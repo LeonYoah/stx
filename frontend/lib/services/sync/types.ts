@@ -193,6 +193,13 @@ export interface SyncGlobalVariable {
   updated_at: string;
 }
 
+export interface SyncJobLogsPodOption {
+  name: string;
+  role: string;
+  phase: string;
+  ready: boolean;
+}
+
 export interface SyncJobLogsResult {
   mode: string;
   source: string;
@@ -205,6 +212,21 @@ export interface SyncJobLogsResult {
   next_offset?: string;
   file_size?: number;
   updated_at: string;
+  /** Kubernetes Application Pod 角色/列表元数据 / Pod role & candidate pod list for Kubernetes Application jobs */
+  role?: string;
+  pod?: string;
+  pods?: SyncJobLogsPodOption[];
+}
+
+export interface SyncJobK8sEvent {
+  type: string;
+  reason: string;
+  message: string;
+  object_kind: string;
+  object_name: string;
+  count: number;
+  first_seen?: string;
+  last_seen?: string;
 }
 
 export interface SyncPreviewDataset {
@@ -801,6 +823,7 @@ export interface SyncTaskActionRequest {
   external_ref?: string;
   schedule_time?: string;
   close_job?: boolean;
+  application_overrides?: Record<string, unknown>;
 }
 
 export interface SchedulerConnection {

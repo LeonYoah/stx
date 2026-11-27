@@ -15,12 +15,7 @@
  * limitations under the License.
  */
 
-// K8sImagePicker 组件单元测试：覆盖默认 docker.io 预填、350ms 防抖探测、
-// 智能粘贴自动吸附（已登记仓库 vs Route A 自定义镜像）、升级预填与单版本输入契约。
-// Unit tests for K8sImagePicker: default docker.io hydration, 350ms debounced tag
-// probing, smart-paste auto-snap (registered vs custom Route A), upgrade initialImage
-// prefill, and single unified engine-version field contract.
-
+import {useState} from 'react';
 import {fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {NextIntlClientProvider} from 'next-intl';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
@@ -60,7 +55,7 @@ describe('K8sImagePicker', () => {
     registryMocks.listRegistryTags.mockResolvedValue(['3.1.1', '3.1.0']);
   });
 
-  it('defaults to docker.io, fetches tags after debounce, and emits {image, seatunnelVersion} only', async () => {
+  it('defaults to docker.io, fetches tags after debounce, and allows free-typing or picking probed tags in one control', async () => {
     const onChange = vi.fn();
     render(
       <NextIntlClientProvider locale='zh' messages={zh}>
@@ -72,7 +67,6 @@ describe('K8sImagePicker', () => {
     expect(repoInput).toHaveValue('apache/seatunnel');
     expect(screen.getByTestId('k8s-version-input')).toBeInTheDocument();
 
-    // 等 350ms 防抖后触发 listRegistryTags / Wait for 350ms debounce to fetch tags
     await waitFor(
       () => {
         expect(registryMocks.listRegistryTags).toHaveBeenCalledWith(1, 'apache/seatunnel');
@@ -80,10 +74,10 @@ describe('K8sImagePicker', () => {
       {timeout: 1500},
     );
 
-    // 切回手动 tag 输入并输入版本，验证 onChange 不含 pullPolicy/pullSecrets
-    // Switch to manual tag input and check emitted payload omits pullPolicy/pullSecrets
-    fireEvent.click(await screen.findByTestId('k8s-image-picker-tag-toggle'));
-    fireEvent.change(screen.getByTestId('k8s-image-picker-tag-input'), {target: {value: '3.2.0'}});
+    // 直接输入任意自定义 tag，同时可从下拉菜单选择探测到的 tag，无需切换模式
+    // Type a custom tag directly or pick a probed tag from the dropdown without toggling modes
+    const tagInput = screen.getByTestId('k8s-image-picker-tag-input');
+    fireEvent.change(tagInput, {target: {value: '3.2.0'}});
 
     const lastCall = onChange.mock.calls.at(-1)?.[0];
     expect(lastCall).toEqual({
@@ -92,9 +86,21 @@ describe('K8sImagePicker', () => {
     });
     expect(lastCall).not.toHaveProperty('pullPolicy');
     expect(lastCall).not.toHaveProperty('pullSecrets');
+
+    // 下拉菜单在输入后自动展开；也可点击箭头收起再展开并选中探测到的 tag
+    // Dropdown opens while typing and can also be toggled via the chevron to pick a probed tag
+    const toggleBtn = await screen.findByTestId('k8s-image-picker-tag-dropdown-btn');
+    if (!screen.queryByTestId('k8s-image-picker-tag-menu')) {
+      fireEvent.click(toggleBtn);
+    }
+    fireEvent.click(screen.getByRole('option', {name: '3.1.1'}));
+    expect(onChange).toHaveBeenLastCalledWith({
+      image: 'apache/seatunnel:3.1.1',
+      seatunnelVersion: '3.1.1',
+    });
   });
 
-  it('snaps pasted registered image to registry mode and unregistered image to custom mode', async () => {
+  it('auto-snaps full image references pasted into the repo input for registered and unregistered registries', async () => {
     const onChange = vi.fn();
     render(
       <NextIntlClientProvider locale='zh' messages={zh}>
@@ -102,18 +108,19 @@ describe('K8sImagePicker', () => {
       </NextIntlClientProvider>,
     );
 
-    const pasteInput = await screen.findByTestId('k8s-image-picker-paste');
-    fireEvent.change(pasteInput, {target: {value: 'harbor.corp.local/data/seatunnel:3.1.1'}});
+    const repoInput = await screen.findByTestId('k8s-image-picker-repo-input');
+    fireEvent.change(repoInput, {target: {value: 'harbor.corp.local/data/seatunnel:3.1.1'}});
 
-    expect(screen.getByTestId('k8s-image-picker-paste-notice')).toHaveTextContent('harbor.corp.local');
+    expect(screen.getByTestId('k8s-image-picker-repo-input')).toHaveValue('data/seatunnel');
+    expect(screen.getByTestId('k8s-image-picker-tag-input')).toHaveValue('3.1.1');
     expect(onChange).toHaveBeenLastCalledWith({
       image: 'harbor.corp.local/data/seatunnel:3.1.1',
       seatunnelVersion: '3.1.1',
     });
 
-    // 粘贴未登记仓库镜像 -> 自动切换自定义模式（Route A）
-    // Paste unregistered image -> snaps to custom mode (Route A)
-    fireEvent.change(pasteInput, {target: {value: 'ghcr.io/custom/seatunnel:3.2.0'}});
+    fireEvent.change(screen.getByTestId('k8s-image-picker-repo-input'), {
+      target: {value: 'ghcr.io/custom/seatunnel:3.2.0'},
+    });
     expect(await screen.findByTestId('k8s-image-picker-custom-input')).toHaveValue('ghcr.io/custom/seatunnel:3.2.0');
     expect(onChange).toHaveBeenLastCalledWith({
       image: 'ghcr.io/custom/seatunnel:3.2.0',
@@ -142,15 +149,13 @@ describe('K8sImagePicker', () => {
     const onChange = vi.fn();
     render(
       <NextIntlClientProvider locale='zh' messages={zh}>
-        <K8sImagePicker value='' onChange={onChange} />
+        <K8sImagePicker value='ghcr.io/custom/seatunnel:latest' onChange={onChange} />
       </NextIntlClientProvider>,
     );
 
-    fireEvent.click(await screen.findByTestId('k8s-image-picker-mode-custom'));
-    fireEvent.change(screen.getByTestId('k8s-image-picker-custom-input'), {
-      target: {value: 'ghcr.io/custom/seatunnel:latest'},
-    });
-
+    expect(await screen.findByTestId('k8s-image-picker-custom-input')).toHaveValue(
+      'ghcr.io/custom/seatunnel:latest',
+    );
     expect(screen.getByTestId('k8s-image-picker-version-warning')).toBeInTheDocument();
     fireEvent.change(screen.getByTestId('k8s-version-input'), {target: {value: '3.1.0'}});
     expect(screen.queryByTestId('k8s-image-picker-version-warning')).not.toBeInTheDocument();
@@ -171,6 +176,82 @@ describe('K8sImagePicker', () => {
     await waitFor(
       () => {
         expect(registryMocks.listRegistryTags).toHaveBeenCalledWith(2, 'data/seatunnel');
+      },
+      {timeout: 1500},
+    );
+  });
+
+  // 回归防护：受控父组件随每次击键更新 value/version 时，绝不得重复请求仓库、闪出骨架屏或丢失输入焦点。
+  // Regression guard: typing under a controlled parent must never refetch registries, flash skeleton, or drop focus.
+  it('does not refetch registries or drop focus when controlled parent updates value/version on every keystroke', async () => {
+    registryMocks.listRegistryTags.mockResolvedValue(['3.1.1', '3.0.0']);
+
+    function ControlledHost() {
+      const [image, setImage] = useState('apache/seatunnel:3.0.0');
+      const [version, setVersion] = useState('3.0.0');
+      return (
+        <NextIntlClientProvider locale='zh' messages={zh}>
+          <K8sImagePicker
+            value={image}
+            version={version}
+            onChange={(next) => {
+              setImage(next.image);
+              setVersion(next.seatunnelVersion);
+            }}
+          />
+        </NextIntlClientProvider>
+      );
+    }
+
+    render(<ControlledHost />);
+
+    const tagInput = await screen.findByTestId('k8s-image-picker-tag-input');
+    expect(tagInput).toHaveValue('3.0.0');
+    expect(registryMocks.listContainerRegistries).toHaveBeenCalledTimes(1);
+
+    tagInput.focus();
+    expect(document.activeElement).toBe(tagInput);
+
+    for (const nextTag of ['3.0.', '3.1', '3.1.', '3.1.1']) {
+      fireEvent.change(tagInput, {target: {value: nextTag}});
+      expect(screen.getByTestId('k8s-image-picker-tag-input')).toBe(tagInput);
+      expect(document.activeElement).toBe(tagInput);
+    }
+    expect(tagInput).toHaveValue('3.1.1');
+    expect(screen.getByTestId('k8s-version-input')).toHaveValue('3.1.1');
+
+    const versionInput = screen.getByTestId('k8s-version-input');
+    versionInput.focus();
+    for (const nextVer of ['3.1.', '3.1.2']) {
+      fireEvent.change(versionInput, {target: {value: nextVer}});
+      expect(screen.getByTestId('k8s-version-input')).toBe(versionInput);
+      expect(document.activeElement).toBe(versionInput);
+    }
+    expect(versionInput).toHaveValue('3.1.2');
+    expect(registryMocks.listContainerRegistries).toHaveBeenCalledTimes(1);
+  });
+
+  it('dynamically picks the latest semver tag when autoSelectLatestTag is enabled and falls back offline', async () => {
+    registryMocks.listRegistryTags.mockResolvedValueOnce(['3.0.0', '3.1.0', '3.2.0-rc1', '3.2.0']);
+    const onChange = vi.fn();
+    render(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <K8sImagePicker
+          value=''
+          version=''
+          autoSelectLatestTag
+          fallbackVersion='3.1.0'
+          onChange={onChange}
+        />
+      </NextIntlClientProvider>,
+    );
+
+    await waitFor(
+      () => {
+        expect(onChange).toHaveBeenLastCalledWith({
+          image: 'apache/seatunnel:3.2.0',
+          seatunnelVersion: '3.2.0',
+        });
       },
       {timeout: 1500},
     );

@@ -122,15 +122,31 @@ func TestSessionConfigValidate_portContract(t *testing.T) {
 			t.Fatalf("unexpected error for adopted without image: %v", err)
 		}
 	})
-	t.Run("external mode requires base url", func(t *testing.T) {
-		cfg := base()
-		cfg.AccessMode = AccessModeExternal
-		if err := cfg.Validate(); err == nil {
-			t.Fatal("expected error for missing external_base_url")
+	t.Run("external mode requires base url only for adopted clusters and validates master_node_port", func(t *testing.T) {
+		adopted := base()
+		adopted.ManagementSource = ManagementSourceAdopted
+		adopted.AccessMode = AccessModeExternal
+		if err := adopted.Validate(); err == nil {
+			t.Fatal("expected error for missing external_base_url on adopted external cluster")
 		}
-		cfg.ExternalBaseURL = "http://127.0.0.1:8080"
-		if err := cfg.Validate(); err != nil {
-			t.Fatalf("unexpected error: %v", err)
+		adopted.ExternalBaseURL = "http://127.0.0.1:8080"
+		if err := adopted.Validate(); err != nil {
+			t.Fatalf("unexpected error for adopted external cluster with url: %v", err)
+		}
+
+		deployed := base()
+		deployed.ManagementSource = ManagementSourceSTXDeployed
+		deployed.AccessMode = AccessModeExternal
+		if err := deployed.Validate(); err != nil {
+			t.Fatalf("stx_deployed external cluster should allow empty external_base_url (auto NodePort), got: %v", err)
+		}
+		deployed.MasterNodePort = 8080
+		if err := deployed.Validate(); err == nil {
+			t.Fatal("expected error for out-of-range master_node_port")
+		}
+		deployed.MasterNodePort = 30880
+		if err := deployed.Validate(); err != nil {
+			t.Fatalf("unexpected error for valid master_node_port: %v", err)
 		}
 	})
 	t.Run("rejects deprecated apiserver_proxy mode", func(t *testing.T) {

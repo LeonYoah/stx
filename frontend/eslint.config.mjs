@@ -96,17 +96,33 @@ const eslintConfig = [
           selector: "Program:has(ImportSpecifier[imported.name='DetailHost']) ImportDeclaration[source.value=/sortable-data-table/]",
           message: '禁止在使用 DetailHost 的页面中引入 SortableDataTable：请统一使用 TableCard + list-detail.module.css（.rowHead / .tableScroll > .row / .rowActive）以保证 #178 零间距联动与名称飞入。',
         },
-        // 全局部署模式硬约束：禁止手写 infra_type !== 'bare_metal' / === 'bare_metal' / === 'kubernetes'，必须走 @/lib/infra helper，避免引入 YARN / Application 时误判。
-        // Global deployment mode guard: forbid raw infra_type comparisons; always use @/lib/infra helpers so future YARN/Application shapes are never misclassified as K8s.
+        // 全局部署模式硬约束：禁止手写 infra_type 原始字面量比较（含 bare_metal / kubernetes* / yarn*），必须走 @/lib/infra helper，避免引入 YARN / Application 时误判。
+        // Global deployment mode guard: forbid raw infra_type literal comparisons (bare_metal / kubernetes* / yarn*); always use @/lib/infra helpers.
         {
-          selector: "BinaryExpression[operator=/^(===|!==|==|!=)$/][left.property.name='infra_type'][right.value=/^(bare_metal|kubernetes)$/]",
-          message: '禁止直接用 infra_type 与 bare_metal/kubernetes 比较：请统一调用 @/lib/infra（isK8sInfra / isBareMetalInfra / getClusterDeployMode 等），避免引入 YARN 时误判。',
+          selector: "BinaryExpression[operator=/^(===|!==|==|!=)$/][left.property.name='infra_type'][right.value=/^(bare_metal|kubernetes|kubernetes_session|kubernetes_application_template|kubernetes_application_instance|yarn|yarn_session|yarn_application_template|yarn_application_instance)$/]",
+          message: '禁止直接用 infra_type 与基础设施字面量比较：请统一调用 @/lib/infra（isK8sInfra / isBareMetalInfra / isK8sAppTemplateInfra / isK8sAppInstanceInfra / isApplicationInfra 等）。',
         },
         {
-          selector: "BinaryExpression[operator=/^(===|!==|==|!=)$/][right.property.name='infra_type'][left.value=/^(bare_metal|kubernetes)$/]",
-          message: '禁止直接用 infra_type 与 bare_metal/kubernetes 比较：请统一调用 @/lib/infra（isK8sInfra / isBareMetalInfra / getClusterDeployMode 等），避免引入 YARN 时误判。',
+          selector: "BinaryExpression[operator=/^(===|!==|==|!=)$/][right.property.name='infra_type'][left.value=/^(bare_metal|kubernetes|kubernetes_session|kubernetes_application_template|kubernetes_application_instance|yarn|yarn_session|yarn_application_template|yarn_application_instance)$/]",
+          message: '禁止直接用 infra_type 与基础设施字面量比较：请统一调用 @/lib/infra（isK8sInfra / isBareMetalInfra / isK8sAppTemplateInfra / isK8sAppInstanceInfra / isApplicationInfra 等）。',
+        },
+        {
+          selector: "BinaryExpression[operator=/^(===|!==|==|!=)$/][right.value=/^(kubernetes_session|kubernetes_application_template|kubernetes_application_instance|yarn_session|yarn_application_template|yarn_application_instance)$/]",
+          message: '禁止业务代码手写 kubernetes_*/yarn_* 部署形态字面量比较：请统一走 @/lib/infra 判定函数。',
+        },
+        {
+          selector: "BinaryExpression[operator=/^(===|!==|==|!=)$/][left.value=/^(kubernetes_session|kubernetes_application_template|kubernetes_application_instance|yarn_session|yarn_application_template|yarn_application_instance)$/]",
+          message: '禁止业务代码手写 kubernetes_*/yarn_* 部署形态字面量比较：请统一走 @/lib/infra 判定函数。',
         },
       ],
+    },
+  },
+  // lib/infra.ts 是全局部署模式判定的唯一真源，允许在此文件内比较原始 infra_type 字面量。
+  // lib/infra.ts is the single source of truth for deployment mode predicates and may compare raw infra_type literals.
+  {
+    files: ['lib/infra.ts'],
+    rules: {
+      'no-restricted-syntax': 'off',
     },
   },
   // 测试与 e2e：partial mock 需要宽松 any（源码保持严格）

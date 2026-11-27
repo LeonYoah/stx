@@ -379,6 +379,7 @@ func Serve() {
 				AssetBaseURL: strings.TrimRight(config.GetExternalURL(), "/") + "/api/v1/agent/assets",
 			})
 			clusterService.SetK8sDependencies(k8sClientManager, k8sJarLoader, k8sHostTypeChecker)
+			clusterService.StartEphemeralClusterCleaner(ctx)
 			bindEngineLocationLookup(clusterService)
 
 			// Inject agent command sender if agent manager is available
@@ -413,9 +414,15 @@ func Serve() {
 				// Cluster CRUD 集群增删改查
 				clusterRouter.POST("", clusterHandler.CreateCluster)
 				clusterRouter.POST("/kubernetes", clusterHandler.CreateKubernetesCluster)
+				clusterRouter.POST("/kubernetes/application-templates", clusterHandler.CreateK8sApplicationTemplateHandler)
 				// 创建向导预检：无集群 ID 前置（部署前校验，不落库）。
 				// Deploy wizard precheck: no cluster ID yet (pre-deploy validation, nothing persisted).
 				clusterRouter.POST("/k8s/precheck", clusterHandler.K8sPrecheckHandler)
+				clusterRouter.POST("/k8s/application-precheck", clusterHandler.K8sApplicationPrecheckHandler)
+				clusterRouter.POST("/k8s/ephemeral/cleanup", clusterHandler.CleanupEphemeralAppClustersHandler)
+				clusterRouter.PUT("/:id/k8s/application-template", clusterHandler.UpdateK8sApplicationTemplateHandler)
+				clusterRouter.GET("/:id/k8s/config-defaults", clusterHandler.GetK8sConfigDefaultsHandler)
+				clusterRouter.GET("/:id/k8s/applications", clusterHandler.ListK8sApplicationsHandler)
 				clusterRouter.POST("/:id/k8s/scale", clusterHandler.ScaleK8s)
 				clusterRouter.POST("/:id/k8s/rollout-restart", clusterHandler.RolloutRestartK8s)
 				clusterRouter.POST("/:id/k8s/upgrade-image", clusterHandler.UpgradeK8sImage)
@@ -941,7 +948,10 @@ func Serve() {
 			syncService := syncapp.NewService(syncRepo)
 			syncService.SetExecutionService(executionService)
 			executionProviders.Register("sync", syncService)
-			syncService.SetEngineClient(syncapp.NewSeaTunnelEngineClient())
+			syncEngineClient := syncapp.NewSeaTunnelEngineClient()
+			syncService.SetEngineClient(syncEngineClient)
+			syncService.SetApplicationClusterProvider(clusterService)
+			syncService.RegisterApplicationBackend(syncapp.NewK8sApplicationBackend(k8sClientManager, syncEngineClient))
 			syncRuntimeResolver := syncapp.NewDefaultClusterRuntimeResolver(clusterRepo, hostRepo)
 			syncRuntimeResolver.SetK8sClientManager(k8sClientManager)
 			syncService.SetRuntimeResolver(syncRuntimeResolver)
@@ -1108,6 +1118,7 @@ func Serve() {
 					syncJobRouter.GET("/:id/plan-dag", syncHandler.GetJobPlanDAG)
 					syncJobRouter.GET("/:id/timeseries", syncHandler.GetJobTimeseries)
 					syncJobRouter.GET("/:id/events", syncHandler.ListJobEvents)
+					syncJobRouter.GET("/:id/k8s-events", syncHandler.GetJobK8sEvents)
 					syncJobRouter.POST("/:id/recover", syncHandler.RecoverJob)
 					syncJobRouter.POST("/:id/cancel", syncHandler.CancelJob)
 				}

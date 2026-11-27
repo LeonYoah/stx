@@ -57,6 +57,23 @@ export function isK8sSessionInfra(infraType?: string | null): boolean {
   return eff === 'kubernetes_session' || eff === LEGACY_K8S_LITERAL;
 }
 
+export function isK8sAppTemplateInfra(infraType?: string | null): boolean {
+  return normalizeInfraType(infraType) === 'kubernetes_application_template';
+}
+
+export function isK8sAppInstanceInfra(infraType?: string | null): boolean {
+  return normalizeInfraType(infraType) === 'kubernetes_application_instance';
+}
+
+export function isEphemeralAppCluster(
+  cluster?: {infra_type?: string | null; auto_registered?: boolean} | null,
+): boolean {
+  if (!cluster) {
+    return false;
+  }
+  return Boolean(cluster.auto_registered) || isK8sAppInstanceInfra(cluster.infra_type);
+}
+
 export function isYarnInfra(infraType?: string | null): boolean {
   const eff = normalizeInfraType(infraType);
   return eff === 'yarn' || eff.startsWith('yarn_');

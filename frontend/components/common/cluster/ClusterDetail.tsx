@@ -45,7 +45,13 @@ import {
   TabsTrigger as ArcTabsTrigger,
 } from '@/components/arc/tabs/tabs';
 import {toast} from '@/lib/toast';
-import {isBareMetalInfra, isK8sInfra} from '@/lib/infra';
+import {
+  isApplicationInfra,
+  isBareMetalInfra,
+  isK8sAppInstanceInfra,
+  isK8sAppTemplateInfra,
+  isK8sInfra,
+} from '@/lib/infra';
 import {
   ArrowLeft,
   Play,
@@ -129,6 +135,8 @@ import {RuntimeStorageFileExplorer} from './RuntimeStorageFileExplorer';
 import {ClusterActions} from './ClusterActions';
 import {ClusterDetailSkeleton} from './ClusterDetailSkeleton';
 import {K8sNodesPanel} from './K8sNodesPanel';
+import {K8sAppRunsPanel} from './K8sAppRunsPanel';
+import {K8sAppTemplateDialog} from './K8sAppTemplateDialog';
 import {K8sUpgradeImageDialog} from './K8sUpgradeImageDialog';
 import {ClusterNodeLogDialog} from './ClusterNodeLogDialog';
 import {
@@ -1737,6 +1745,9 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
   }
 
   const isK8sCluster = isK8sInfra(cluster?.infra_type);
+  const isK8sAppTemplate = isK8sAppTemplateInfra(cluster?.infra_type);
+  const isK8sAppInstance = isK8sAppInstanceInfra(cluster?.infra_type);
+  const isAppCluster = isApplicationInfra(cluster?.infra_type);
   // 配置查找极廉价，不用 useMemo：本组件存在 early return，hooks 位置受限。
   // The config lookup is trivially cheap, so no useMemo: this component has early
   // returns that constrain hook placement.
@@ -2012,25 +2023,33 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
           `/diagnostics?tab=errors&cluster_id=${clusterId}&source=cluster-detail`,
         ),
     },
-    {
-      label: t('stUpgrade.entry'),
-      icon: <Activity className='size-3.5' aria-hidden />,
-      onSelect: () => {
-        // K8s 集群升级即换镜像 Tag（不可变镜像），无二进制分发升级向导。
-        // K8s upgrades mean swapping the image tag (immutable image); there is no
-        // binary-distribution upgrade wizard.
-        if (isK8sCluster) {
-          setK8sUpgradeOpen(true);
-        } else {
-          router.push(`/clusters/${clusterId}/upgrade/prepare`);
-        }
-      },
-    },
-    {
-      label: t('common.edit'),
-      icon: <Pencil className='size-3.5' aria-hidden />,
-      onSelect: () => setIsEditDialogOpen(true),
-    },
+    ...(!isAppCluster
+      ? [
+          {
+            label: t('stUpgrade.entry'),
+            icon: <Activity className='size-3.5' aria-hidden />,
+            onSelect: () => {
+              // K8s 集群升级即换镜像 Tag（不可变镜像），无二进制分发升级向导。
+              // K8s upgrades mean swapping the image tag (immutable image); there is no
+              // binary-distribution upgrade wizard.
+              if (isK8sCluster) {
+                setK8sUpgradeOpen(true);
+              } else {
+                router.push(`/clusters/${clusterId}/upgrade/prepare`);
+              }
+            },
+          },
+        ]
+      : []),
+    ...(!isK8sAppInstance
+      ? [
+          {
+            label: t('common.edit'),
+            icon: <Pencil className='size-3.5' aria-hidden />,
+            onSelect: () => setIsEditDialogOpen(true),
+          },
+        ]
+      : []),
     {
       label: t('common.delete'),
       icon: <Trash2 className='size-3.5' aria-hidden />,
@@ -2124,6 +2143,42 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
         }
       />
 
+      {/* 临时 Application 实例来源导航条 / Ephemeral Application instance provenance bar */}
+      {isK8sAppInstance &&
+      (cluster.parent_cluster_id || cluster.source_job_instance_id) ? (
+        <div
+          className='flex flex-wrap items-center gap-2 rounded-[var(--radius-control)] border-[0.5px] border-border/80 bg-muted/30 px-3 py-2 text-xs'
+          data-testid='k8s-app-instance-provenance'
+        >
+          <SoftChip tone='amber'>{t('cluster.k8s.appInstanceBadge')}</SoftChip>
+          {cluster.parent_cluster_id ? (
+            <ArcButton
+              type='button'
+              size='sm'
+              variant='secondary'
+              onClick={() =>
+                router.push(`/clusters/${cluster.parent_cluster_id}`)
+              }
+            >
+              {t('cluster.k8s.appParentTemplate')} #{cluster.parent_cluster_id}
+            </ArcButton>
+          ) : null}
+          {cluster.source_job_instance_id ? (
+            <ArcButton
+              type='button'
+              size='sm'
+              variant='secondary'
+              onClick={() =>
+                router.push(`/sync?job=${cluster.source_job_instance_id}`)
+              }
+            >
+              {t('cluster.k8s.appOpenSourceJob')} #
+              {cluster.source_job_instance_id}
+            </ArcButton>
+          ) : null}
+        </div>
+      ) : null}
+
       {/* 可关闭单行活跃告警条（Arc Alert）/ Dismissible single-line active alerts banner */}
       {monitoringOverview &&
       monitoringOverview.stats.active_alerts_1h > 0 &&
@@ -2216,7 +2271,12 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
         </ArcTabsContent>
 
         <ArcTabsContent value='nodes'>
-          {activeTab === 'nodes' && isK8sInfra(cluster?.infra_type) ? (
+          {activeTab === 'nodes' && isK8sAppTemplate ? (
+            <div className='px-1 py-2'>
+              <K8sAppRunsPanel clusterId={clusterId} />
+            </div>
+          ) : null}
+          {activeTab === 'nodes' && !isK8sAppTemplate && isK8sInfra(cluster?.infra_type) ? (
             <div className='px-1 py-2'>
               <K8sNodesPanel
                 clusterId={clusterId}
@@ -2260,6 +2320,7 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
                 deploymentMode={cluster.deployment_mode}
                 onConfigChanged={handleConfigChanged}
                 isKubernetes={isK8sCluster}
+                isK8sAppTemplate={isK8sAppTemplate}
                 k8sConfigMapName={(k8sCfg?.configmap_name as string | undefined) ?? undefined}
               />
               <EngineEventChannelCard
@@ -2690,12 +2751,21 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
       />
 
       {/* Edit Cluster Dialog / 编辑集群对话框 */}
-      <EditClusterDialog
-        open={isEditDialogOpen}
-        onOpenChange={setIsEditDialogOpen}
-        cluster={cluster}
-        onSuccess={handleClusterUpdated}
-      />
+      {isK8sAppTemplate ? (
+        <K8sAppTemplateDialog
+          open={isEditDialogOpen}
+          onOpenChange={setIsEditDialogOpen}
+          template={cluster}
+          onSuccess={handleClusterUpdated}
+        />
+      ) : (
+        <EditClusterDialog
+          open={isEditDialogOpen}
+          onOpenChange={setIsEditDialogOpen}
+          cluster={cluster}
+          onSuccess={handleClusterUpdated}
+        />
+      )}
 
       {/* Add Node Dialog / 添加节点对话框 */}
       <AddNodeDialog

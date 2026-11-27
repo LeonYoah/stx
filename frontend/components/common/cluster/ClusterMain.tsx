@@ -40,6 +40,7 @@ import {LayoutGroup, motion} from 'motion/react';
 import {
   Activity,
   ArrowUpRight,
+  ChevronDown,
   Layers,
   LayoutGrid,
   List,
@@ -60,9 +61,11 @@ import {
 } from '@/components/arc/dropdown-menu/dropdown-menu';
 import {EmptyState} from '@/components/arc/empty-state/empty-state';
 import {SearchField} from '@/components/arc/search-field/search-field';
+import {Select} from '@/components/arc/select/select';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import {
   DetailHost,
+  ConfirmDialog,
   ModuleNavTabs,
   NeutralChip,
   SoftChip,
@@ -73,7 +76,12 @@ import {
 } from '@/components/common/layout';
 import layout from '@/components/common/layout/list-detail.module.css';
 import {ViewToggle} from '@/components/common/ViewToggle';
-import {getClusterDeployModeLabel} from '@/lib/infra';
+import {
+  getClusterDeployModeLabel,
+  isApplicationInfra,
+  isK8sAppInstanceInfra,
+  isK8sAppTemplateInfra,
+} from '@/lib/infra';
 import {useViewMorph} from '@/lib/animations/view-morph';
 import services from '@/lib/services';
 import {
@@ -91,6 +99,7 @@ import {ClusterQuickDetail} from './ClusterQuickDetail';
 import {ClusterStatusChip} from './ClusterStatusChip';
 import {CreateClusterDialog} from './CreateClusterDialog';
 import {EditClusterDialog} from './EditClusterDialog';
+import {K8sAppTemplateDialog} from './K8sAppTemplateDialog';
 import {
   getClusterActionFlags,
   useClusterLifecycle,
@@ -100,7 +109,12 @@ const PAGE_SIZE = 12;
 
 type StatusFilter = 'all' | ClusterStatus;
 type ModeFilter = 'all' | DeploymentMode;
+type ScopeFilter = 'managed' | 'app_instances';
 type ViewMode = 'list' | 'grid';
+
+function parseScopeFilter(raw: string | null): ScopeFilter {
+  return raw === 'app_instances' ? 'app_instances' : 'managed';
+}
 
 function parseStatusFilter(raw: string | null): StatusFilter {
   if (
@@ -178,6 +192,60 @@ function ClusterEmptyIllustration() {
   );
 }
 
+/**
+ * Application 临时运行实例空态微缩示意 SVG（作业触发 -> Master/Worker 临时 Pod）。
+ * Miniature SVG for ephemeral Application instances empty state (job trigger -> temporary pods).
+ */
+function AppInstancesEmptyIllustration() {
+  return (
+    <svg
+      width='40'
+      height='32'
+      viewBox='0 0 40 32'
+      fill='none'
+      aria-hidden='true'
+    >
+      <rect
+        x='12'
+        y='3'
+        width='16'
+        height='8'
+        rx='3'
+        stroke='currentColor'
+        strokeWidth='1.4'
+      />
+      <rect
+        x='3'
+        y='19'
+        width='14'
+        height='9'
+        rx='3'
+        stroke='currentColor'
+        strokeWidth='1.4'
+        strokeDasharray='2.5 2'
+      />
+      <rect
+        x='23'
+        y='19'
+        width='14'
+        height='9'
+        rx='3'
+        stroke='currentColor'
+        strokeWidth='1.4'
+        strokeDasharray='2.5 2'
+        strokeOpacity='0.65'
+      />
+      <path
+        d='M20 11V15.5M10 15.5H30M10 15.5V19M30 15.5V19'
+        stroke='currentColor'
+        strokeWidth='1.3'
+        strokeLinecap='round'
+        strokeOpacity='0.6'
+      />
+    </svg>
+  );
+}
+
 export function ClusterMain() {
   const t = useTranslations();
   const router = useRouter();
@@ -186,6 +254,7 @@ export function ClusterMain() {
   const narrow = useDetailNarrow();
 
   // URL 驱动的筛选、视图与选中集群 ID / URL-driven filters, view mode, and selected cluster ID
+  const filterScope = parseScopeFilter(searchParams.get('scope'));
   const filterStatus = parseStatusFilter(searchParams.get('status'));
   const filterMode = parseModeFilter(searchParams.get('mode'));
   const urlQuery = searchParams.get('q') ?? '';
@@ -214,6 +283,11 @@ export function ClusterMain() {
   // 弹窗状态 / Dialog states
   const [isCreateDialogOpen, setIsCreateDialogOpen] = useState(false);
   const [isDeployWizardOpen, setIsDeployWizardOpen] = useState(false);
+  const [isAppTemplateDialogOpen, setIsAppTemplateDialogOpen] = useState(false);
+  const [editingAppTemplate, setEditingAppTemplate] =
+    useState<ClusterInfo | null>(null);
+  const [cleanupDialogOpen, setCleanupDialogOpen] = useState(false);
+  const [cleaningUp, setCleaningUp] = useState(false);
   const [editingCluster, setEditingCluster] = useState<ClusterInfo | null>(
     null,
   );
@@ -279,6 +353,7 @@ export function ClusterMain() {
         name: urlQuery || undefined,
         status: filterStatus !== 'all' ? filterStatus : undefined,
         deployment_mode: filterMode !== 'all' ? filterMode : undefined,
+        ...(filterScope === 'app_instances' ? {scope: 'app_instances'} : {}),
       };
       const result = await services.cluster.getClustersSafe(params);
       if (seq !== reqSeqRef.current) {
@@ -302,7 +377,34 @@ export function ClusterMain() {
         setLoading(false);
       }
     }
-  }, [currentPage, filterMode, filterStatus, t, urlQuery]);
+  }, [currentPage, filterMode, filterScope, filterStatus, t, urlQuery]);
+
+  const handleEditCluster = useCallback((cluster: ClusterInfo) => {
+    if (isK8sAppTemplateInfra(cluster.infra_type)) {
+      setEditingAppTemplate(cluster);
+      return;
+    }
+    setEditingCluster(cluster);
+  }, []);
+
+  const handleCleanupEphemeral = useCallback(async () => {
+    setCleaningUp(true);
+    try {
+      const res = await services.cluster.cleanupEphemeralAppClusters();
+      toast.success(
+        t('cluster.k8s.cleanupEphemeralSuccess', {
+          deleted: res.deleted,
+          skipped: res.skipped,
+        }),
+      );
+      setCleanupDialogOpen(false);
+      void loadClusters();
+    } catch (err) {
+      toast.error((err as Error).message);
+    } finally {
+      setCleaningUp(false);
+    }
+  }, [loadClusters, t]);
 
   useEffect(() => {
     void loadClusters();
@@ -427,36 +529,80 @@ export function ClusterMain() {
               <Plus className='size-3.5' aria-hidden />
               {t('cluster.registerCluster')}
             </Button>
-            <Button
-              type='button'
-              size='sm'
-              onClick={() => setIsDeployWizardOpen(true)}
-            >
-              <Plus className='size-3.5' aria-hidden />
-              {t('cluster.createCluster')}
-            </Button>
+            {/* 统一「创建集群」下拉入口，收敛 Session 部署与 Application 模板创建，保持顶栏双主次清晰层次 */}
+            {/* Unified Create Cluster menu consolidating Session deploy and Application template creation */}
+            <DropdownMenu
+              items={[
+                {
+                  label: t('cluster.k8s.createDropdownSession'),
+                  icon: <Server className='size-3.5' aria-hidden />,
+                  onSelect: () => setIsDeployWizardOpen(true),
+                },
+                {
+                  label: t('cluster.k8s.createDropdownApp'),
+                  icon: <Layers className='size-3.5' aria-hidden />,
+                  onSelect: () => setIsAppTemplateDialogOpen(true),
+                },
+              ]}
+              trigger={
+                <Button
+                  type='button'
+                  size='sm'
+                  data-testid='cluster-create-menu-btn'
+                >
+                  <Plus className='size-3.5' aria-hidden />
+                  {t('cluster.createCluster')}
+                  <ChevronDown className='size-3.5 opacity-80' aria-hidden />
+                </Button>
+              }
+            />
           </div>
         }
       />
 
-      {/* 单行工具栏：状态分段 + 搜索框 + 部署模式分段 + 视图切换与刷新 */}
-      {/* Single-row toolbar: status segments + search + mode segments + view toggle & refresh */}
+      {/* 严格单行工具栏：视图范围分段 + 状态下拉 + 搜索框 + 架构下拉（受管视图）+ 右侧操作 */}
+      {/* Strict single-row toolbar: scope segments + status dropdown + search + mode dropdown (managed only) + right actions */}
       <div className={layout.toolbar}>
         <SegmentedControl
-          label={t('cluster.list.statusFilterLabel')}
-          value={filterStatus}
-          onValueChange={(v) => updateQuery({status: v}, true)}
+          label={t('cluster.k8s.scopeFilterLabel')}
+          value={filterScope}
+          onValueChange={(v) =>
+            updateQuery(
+              {
+                scope: v === 'managed' ? null : v,
+                mode: v === 'app_instances' ? null : filterMode,
+                cluster: null,
+              },
+              true,
+            )
+          }
           options={[
-            {value: 'all', label: t('cluster.allStatuses')},
-            {value: ClusterStatus.RUNNING, label: t('cluster.statuses.running')},
+            {value: 'managed', label: t('cluster.k8s.scopeManaged')},
             {
-              value: ClusterStatus.DEPLOYING,
-              label: t('cluster.statuses.deploying'),
+              value: 'app_instances',
+              label: t('cluster.k8s.scopeAppInstances'),
             },
-            {value: ClusterStatus.STOPPED, label: t('cluster.statuses.stopped')},
-            {value: ClusterStatus.ERROR, label: t('cluster.statuses.error')},
           ]}
         />
+
+        <div className='w-[126px] shrink-0'>
+          <Select
+            aria-label={t('cluster.list.statusFilterLabel')}
+            value={filterStatus}
+            onValueChange={(v) => updateQuery({status: v}, true)}
+            data-testid='cluster-status-filter'
+            options={[
+              {value: 'all', label: t('cluster.allStatuses')},
+              {value: ClusterStatus.RUNNING, label: t('cluster.statuses.running')},
+              {
+                value: ClusterStatus.DEPLOYING,
+                label: t('cluster.statuses.deploying'),
+              },
+              {value: ClusterStatus.STOPPED, label: t('cluster.statuses.stopped')},
+              {value: ClusterStatus.ERROR, label: t('cluster.statuses.error')},
+            ]}
+          />
+        </div>
 
         <div className={layout.toolbarSearch}>
           <SearchField
@@ -477,21 +623,38 @@ export function ClusterMain() {
           />
         </div>
 
-        <SegmentedControl
-          label={t('cluster.list.modeFilterLabel')}
-          value={filterMode}
-          onValueChange={(v) => updateQuery({mode: v}, true)}
-          options={[
-            {value: 'all', label: t('cluster.allModes')},
-            {value: DeploymentMode.HYBRID, label: t('cluster.modes.hybrid')},
-            {
-              value: DeploymentMode.SEPARATED,
-              label: t('cluster.modes.separated'),
-            },
-          ]}
-        />
+        {filterScope === 'managed' ? (
+          <div className='w-[124px] shrink-0'>
+            <Select
+              aria-label={t('cluster.list.modeFilterLabel')}
+              value={filterMode}
+              onValueChange={(v) => updateQuery({mode: v}, true)}
+              data-testid='cluster-mode-filter'
+              options={[
+                {value: 'all', label: t('cluster.allModes')},
+                {value: DeploymentMode.HYBRID, label: t('cluster.modes.hybrid')},
+                {
+                  value: DeploymentMode.SEPARATED,
+                  label: t('cluster.modes.separated'),
+                },
+              ]}
+            />
+          </div>
+        ) : null}
 
         <div className={layout.toolbarRight}>
+          {filterScope === 'app_instances' && clusters.length > 0 ? (
+            <Button
+              type='button'
+              variant='secondary'
+              size='sm'
+              onClick={() => setCleanupDialogOpen(true)}
+              data-testid='cluster-cleanup-ephemeral-btn'
+            >
+              <Trash2 className='size-3.5' aria-hidden />
+              {t('cluster.k8s.cleanupEphemeral')}
+            </Button>
+          ) : null}
           {hasActiveFilters ? (
             <Button
               type='button'
@@ -585,6 +748,33 @@ export function ClusterMain() {
                     </Button>
                   }
                 />
+              ) : filterScope === 'app_instances' ? (
+                <EmptyState
+                  icon={<AppInstancesEmptyIllustration />}
+                  title={t('cluster.k8s.appEmptyInstancesTitle')}
+                  description={t('cluster.k8s.appEmptyInstancesDesc')}
+                  action={
+                    <div className='flex flex-wrap items-center justify-center gap-2'>
+                      <Button
+                        type='button'
+                        size='sm'
+                        onClick={() => router.push('/sync')}
+                      >
+                        <ArrowUpRight className='size-3.5' aria-hidden />
+                        {t('cluster.k8s.appOpenWorkbench')}
+                      </Button>
+                      <Button
+                        type='button'
+                        size='sm'
+                        variant='secondary'
+                        onClick={() => setIsAppTemplateDialogOpen(true)}
+                      >
+                        <Plus className='size-3.5' aria-hidden />
+                        {t('cluster.k8s.createAppTemplate')}
+                      </Button>
+                    </div>
+                  }
+                />
               ) : (
                 <EmptyState
                   icon={<ClusterEmptyIllustration />}
@@ -639,7 +829,7 @@ export function ClusterMain() {
                       operating={operatingClusterId === cluster.id}
                       flyOrigin={flyOriginRef}
                       onSelect={handleOpenCluster}
-                      onEdit={setEditingCluster}
+                      onEdit={handleEditCluster}
                       onLifecycle={requestLifecycle}
                       onDelete={requestDelete}
                     />
@@ -653,7 +843,7 @@ export function ClusterMain() {
                   operatingClusterId={operatingClusterId}
                   flyOrigin={flyOriginRef}
                   onOpen={handleOpenCluster}
-                  onEdit={setEditingCluster}
+                  onEdit={handleEditCluster}
                   onLifecycle={requestLifecycle}
                   onDelete={requestDelete}
                 />
@@ -690,7 +880,7 @@ export function ClusterMain() {
               operatingAction={
                 operatingClusterId === drawerCluster.id ? operatingAction : null
               }
-              onEdit={setEditingCluster}
+              onEdit={handleEditCluster}
               onLifecycle={requestLifecycle}
               onDelete={requestDelete}
             />
@@ -700,6 +890,36 @@ export function ClusterMain() {
 
       {/* 生命周期与删除二次确认弹窗 / Shared lifecycle & delete confirmation dialogs */}
       {lifecycleDialogs}
+
+      {/* 清理已完成临时 Application 实例二次确认弹窗 / Cleanup finished ephemeral instances confirm dialog */}
+      <ConfirmDialog
+        open={cleanupDialogOpen}
+        onOpenChange={setCleanupDialogOpen}
+        title={t('cluster.k8s.cleanupEphemeralTitle')}
+        description={t('cluster.k8s.cleanupEphemeralDesc')}
+        cancelLabel={t('common.cancel')}
+        confirmLabel={t('cluster.k8s.cleanupEphemeral')}
+        confirmVariant='danger'
+        loading={cleaningUp}
+        onConfirm={() => void handleCleanupEphemeral()}
+      />
+
+      {/* 新建 / 编辑 Kubernetes Application 模板弹窗 / Create or edit K8s Application template dialog */}
+      <K8sAppTemplateDialog
+        open={isAppTemplateDialogOpen || editingAppTemplate !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setIsAppTemplateDialogOpen(false);
+            setEditingAppTemplate(null);
+          }
+        }}
+        template={editingAppTemplate}
+        onSuccess={() => {
+          setIsAppTemplateDialogOpen(false);
+          setEditingAppTemplate(null);
+          void loadClusters();
+        }}
+      />
 
       {/* 注册集群对话框 / Register Cluster Dialog */}
       <CreateClusterDialog
@@ -786,6 +1006,9 @@ function ClusterListTable({
           const operating = operatingClusterId === cluster.id;
           const {canStart, canStop, canRestart, canDelete} =
             getClusterActionFlags(cluster);
+          const isApp = isApplicationInfra(cluster.infra_type);
+          const isAppTemplate = isK8sAppTemplateInfra(cluster.infra_type);
+          const isAppInstance = isK8sAppInstanceInfra(cluster.infra_type);
           const modeKey = `cluster.modes.${cluster.deployment_mode}`;
           const modeLabel = t.has(modeKey)
             ? t(modeKey)
@@ -801,36 +1024,44 @@ function ClusterListTable({
               icon: <ArrowUpRight className='size-3.5' aria-hidden />,
               onSelect: () => router.push(`/clusters/${cluster.id}`),
             },
-            {
-              label: t('common.edit'),
-              icon: <Pencil className='size-3.5' aria-hidden />,
-              onSelect: () => onEdit(cluster),
-            },
-            {
-              label: t('stUpgrade.entry'),
-              icon: <Activity className='size-3.5' aria-hidden />,
-              onSelect: () =>
-                router.push(`/clusters/${cluster.id}/upgrade/prepare`),
-            },
-            {
-              label: t('cluster.start'),
-              icon: <Play className='size-3.5' aria-hidden />,
-              disabled: !canStart || operating,
-              separatorBefore: true,
-              onSelect: () => onLifecycle(cluster, OperationType.START),
-            },
-            {
-              label: t('cluster.stop'),
-              icon: <Square className='size-3.5' aria-hidden />,
-              disabled: !canStop || operating,
-              onSelect: () => onLifecycle(cluster, OperationType.STOP),
-            },
-            {
-              label: t('cluster.restart'),
-              icon: <RotateCcw className='size-3.5' aria-hidden />,
-              disabled: !canRestart || operating,
-              onSelect: () => onLifecycle(cluster, OperationType.RESTART),
-            },
+            ...(!isAppInstance
+              ? [
+                  {
+                    label: t('common.edit'),
+                    icon: <Pencil className='size-3.5' aria-hidden />,
+                    onSelect: () => onEdit(cluster),
+                  },
+                ]
+              : []),
+            ...(!isApp
+              ? [
+                  {
+                    label: t('stUpgrade.entry'),
+                    icon: <Activity className='size-3.5' aria-hidden />,
+                    onSelect: () =>
+                      router.push(`/clusters/${cluster.id}/upgrade/prepare`),
+                  },
+                  {
+                    label: t('cluster.start'),
+                    icon: <Play className='size-3.5' aria-hidden />,
+                    disabled: !canStart || operating,
+                    separatorBefore: true,
+                    onSelect: () => onLifecycle(cluster, OperationType.START),
+                  },
+                  {
+                    label: t('cluster.stop'),
+                    icon: <Square className='size-3.5' aria-hidden />,
+                    disabled: !canStop || operating,
+                    onSelect: () => onLifecycle(cluster, OperationType.STOP),
+                  },
+                  {
+                    label: t('cluster.restart'),
+                    icon: <RotateCcw className='size-3.5' aria-hidden />,
+                    disabled: !canRestart || operating,
+                    onSelect: () => onLifecycle(cluster, OperationType.RESTART),
+                  },
+                ]
+              : []),
             {
               label: t('common.delete'),
               icon: <Trash2 className='size-3.5' aria-hidden />,
@@ -877,6 +1108,15 @@ function ClusterListTable({
                     <NeutralChip>{t('cluster.defaultBadge')}</NeutralChip>
                   ) : null}
                   <NeutralChip>{deployModeLabel}</NeutralChip>
+                  {isAppTemplate ? (
+                    <SoftChip tone='blue'>
+                      {t('cluster.k8s.appTemplateBadge')}
+                    </SoftChip>
+                  ) : isAppInstance ? (
+                    <SoftChip tone='amber'>
+                      {t('cluster.k8s.appInstanceBadge')}
+                    </SoftChip>
+                  ) : null}
                   {cluster.config_error ? (
                     <span data-testid={`cluster-config-error-${cluster.id}`}>
                       <SoftChip tone='amber'>

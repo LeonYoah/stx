@@ -49,12 +49,12 @@ func k8sOperationSpecs() []OperationSpec {
 			"stx host k8s-namespaces 1",
 		),
 		k8sReadOperation(
-			"host.k8s-namespace-objects", []string{"host", "k8s-namespace-objects"}, "List existing namespace objects (secrets/serviceaccounts/pvcs)",
+			"host.k8s-namespace-objects", []string{"host", "k8s-namespace-objects"}, "List existing namespace objects (secrets/serviceaccounts/pvcs/configmaps)",
 			"GET", "/api/v1/hosts/:id/k8s/namespaces/:namespace/objects",
 			[]InputSpec{
 				{Name: "id", Location: InputPath, Required: true, Description: "Host ID"},
 				{Name: "namespace", Location: InputPath, Required: true, Description: "Namespace"},
-				{Name: "kind", Location: InputQuery, Required: true, Description: "secrets|serviceaccounts|pvcs"},
+				{Name: "kind", Location: InputQuery, Required: true, Description: "secrets|serviceaccounts|pvcs|configmaps"},
 			},
 			"stx host k8s-namespace-objects 1 seatunnel --kind secrets",
 		),
@@ -164,6 +164,66 @@ func k8sOperationSpecs() []OperationSpec {
 				{Name: "restart", Location: InputBody, Required: false, Description: "Roll restart after update"},
 			},
 			"stx cluster k8s-configmap-update 1 seatunnel.yaml --request-file cm.json --confirm",
+		),
+
+		// Kubernetes Application 模板、预检、默认配置与临时实例管理操作。
+		// Kubernetes Application template, precheck, default config, and ephemeral instance operations.
+		clusterBodyOperation(
+			"cluster.k8s-app-template-create", []string{"cluster", "k8s-app-template-create"}, "Create a Kubernetes Application template",
+			"POST", "/api/v1/clusters/kubernetes/application-templates", RiskR1,
+			"创建 Kubernetes Application 模板登记；选择 STX 托管配置时将创建对应 ConfigMap，并按配置部署伴生 STX Java Proxy。",
+			[]InputSpec{
+				{Name: "name", Location: InputBody, Required: true, Description: "Template name"},
+				{Name: "host_id", Location: InputBody, Required: true, Description: "Kubernetes host ID"},
+				{Name: "namespace", Location: InputBody, Required: true, Description: "Target namespace"},
+				{Name: "image", Location: InputBody, Required: true, Description: "SeaTunnel image"},
+				{Name: "service_account", Location: InputBody, Required: true, Description: "Required Application Engine ServiceAccount"},
+			},
+			"stx cluster k8s-app-template-create --request-file app-template.json --confirm",
+		),
+		clusterBodyOperation(
+			"cluster.k8s-app-template-update", []string{"cluster", "k8s-app-template-update"}, "Update a Kubernetes Application template",
+			"PUT", "/api/v1/clusters/:id/k8s/application-template", RiskR1,
+			"更新 Kubernetes Application 模板配置，将应用于后续新提交的 Application 作业。",
+			[]InputSpec{
+				{Name: "id", Location: InputPath, Required: true, Description: "Template cluster ID"},
+				{Name: "request", Location: InputBody, Required: true, Description: "Updated Application template payload"},
+			},
+			"stx cluster k8s-app-template-update 1 --request-file app-template.json --confirm",
+		),
+		k8sManualReadOperation(
+			"cluster.k8s-app-precheck", []string{"cluster", "k8s-app-precheck"}, "Precheck Kubernetes Application submission readiness",
+			"POST", "/api/v1/clusters/k8s/application-precheck",
+			[]InputSpec{
+				{Name: "host_id", Location: InputBody, Required: true, Description: "Kubernetes host ID"},
+				{Name: "namespace", Location: InputBody, Required: false, Description: "Target namespace"},
+				{Name: "service_account", Location: InputBody, Required: false, Description: "Required Application Engine ServiceAccount"},
+				{Name: "checkpoint_pvc", Location: InputBody, Required: false, Description: "Optional Checkpoint PVC name"},
+				{Name: "image_pull_secrets", Location: InputBody, Required: false, Description: "Optional image pull secrets"},
+			},
+			"stx cluster k8s-app-precheck --host-id 1 --k8s-namespace default --service-account seatunnel-application",
+		),
+		k8sClusterReadOperation(
+			"cluster.k8s-config-defaults", []string{"cluster", "k8s-config-defaults"}, "Read default engine config files from the companion Java Proxy image",
+			"GET", "/api/v1/clusters/:id/k8s/config-defaults",
+			[]InputSpec{{Name: "id", Location: InputPath, Required: true, Description: "Cluster or template ID"}},
+			"stx cluster k8s-config-defaults 1",
+		),
+		k8sClusterReadOperation(
+			"cluster.k8s-applications", []string{"cluster", "k8s-applications"}, "List live Kubernetes Application jobs under a template",
+			"GET", "/api/v1/clusters/:id/k8s/applications",
+			[]InputSpec{{Name: "id", Location: InputPath, Required: true, Description: "Template cluster ID"}},
+			"stx cluster k8s-applications 1",
+		),
+		clusterBodyOperation(
+			"cluster.k8s-ephemeral-cleanup", []string{"cluster", "k8s-ephemeral-cleanup"}, "Clean up finished ephemeral Kubernetes Application instances",
+			"POST", "/api/v1/clusters/k8s/ephemeral/cleanup", RiskR1,
+			"清理已完成且超过保留期的临时 Application 实例登记记录，不影响父模板和历史作业记录。",
+			[]InputSpec{
+				{Name: "cluster_id", Location: InputBody, Required: false, Description: "Optional specific ephemeral cluster ID"},
+				{Name: "older_than_hours", Location: InputBody, Required: false, Description: "Optional minimum age in hours"},
+			},
+			"stx cluster k8s-ephemeral-cleanup --confirm",
 		),
 	}
 }

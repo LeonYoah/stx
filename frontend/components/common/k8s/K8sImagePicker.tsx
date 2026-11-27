@@ -19,10 +19,9 @@
 
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {useTranslations} from 'next-intl';
+import {Check, ChevronDown} from 'lucide-react';
 import {Input} from '@/components/arc/input/input';
 import {Select} from '@/components/arc/select/select';
-import {Combobox} from '@/components/arc/combobox/combobox';
-import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import {Skeleton} from '@/components/arc/skeleton/skeleton';
 import {Button} from '@/components/arc/button/button';
 import {
@@ -33,6 +32,8 @@ import {
   parseImageRef,
   type ContainerRegistry,
 } from '@/lib/services/installer/registry.service';
+import {compareSeatunnelVersions} from '@/lib/seatunnel-version';
+import {cn} from '@/lib/utils';
 
 export interface K8sImagePickerValue {
   image: string;
@@ -43,19 +44,42 @@ interface K8sImagePickerProps {
   value: string;
   version?: string;
   initialImage?: string;
+  autoSelectLatestTag?: boolean;
+  fallbackVersion?: string;
   onChange: (value: K8sImagePickerValue) => void;
   id?: string;
   versionTestId?: string;
 }
 
-type PickerMode = 'registry' | 'custom';
-
 const DOCKER_HUB_HOST = 'docker.io';
 const DOCKER_HUB_DEFAULT_REPO = 'apache/seatunnel';
+const CUSTOM_REGISTRY_VALUE = '__custom__';
 const TAG_DEBOUNCE_MS = 350;
 
-// 解析仓库的默认镜像路径：优先使用仓库登记的 default_repo，docker.io 缺省回落 apache/seatunnel。
-// Resolve a registry's default repository path: prefer configured default_repo, falling back to apache/seatunnel for docker.io.
+function pickLatestSemverTag(tags: string[]): string {
+  const candidates = tags
+    .map((tag) => ({
+      tag,
+      ver: extractVersionFromTag(tag),
+      isPlain: /^v?\d+\.\d+(?:\.\d+)?$/.test(tag.trim()),
+    }))
+    .filter((item) => item.ver !== '');
+  if (candidates.length === 0) {
+    return tags[0] || '';
+  }
+  candidates.sort((a, b) => {
+    const cmp = compareSeatunnelVersions(b.ver, a.ver);
+    if (cmp !== 0) {
+      return cmp;
+    }
+    if (a.isPlain !== b.isPlain) {
+      return a.isPlain ? -1 : 1;
+    }
+    return a.tag.localeCompare(b.tag);
+  });
+  return candidates[0].tag;
+}
+
 function defaultRepoForRegistry(reg: ContainerRegistry | null | undefined): string {
   if (!reg) {
     return '';
@@ -67,16 +91,28 @@ function defaultRepoForRegistry(reg: ContainerRegistry | null | undefined): stri
   return reg.host === DOCKER_HUB_HOST ? DOCKER_HUB_DEFAULT_REPO : '';
 }
 
-// K8sImagePicker 统一镜像选择器：支持快速粘贴自动吸附、已登记仓库三层选择
-// （仓库 → 自动预填默认镜像名 / 手填 → 350ms 防抖实时 tag 探测）与未登记自定义镜像（Route A），
-// 并唯一托管引擎版本字段，不再覆写上层 pullPolicy/pullSecrets。
-// K8sImagePicker unifies registry-guided selection (registry -> prefilled default_repo ->
-// 350ms debounced live tag probing), quick-paste auto-snapping, custom unregistered image
-// input (Route A), and the single engine-version field without overwriting pullPolicy or pullSecrets.
+function looksLikeFullImageRef(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return false;
+  }
+  if (trimmed.includes(':')) {
+    return true;
+  }
+  const firstSlash = trimmed.indexOf('/');
+  if (firstSlash <= 0) {
+    return false;
+  }
+  const firstSegment = trimmed.slice(0, firstSlash);
+  return firstSegment.includes('.') || firstSegment === 'localhost';
+}
+
 export function K8sImagePicker({
   value,
   version: versionProp,
   initialImage,
+  autoSelectLatestTag = false,
+  fallbackVersion,
   onChange,
   id,
   versionTestId = 'k8s-version-input',
@@ -86,25 +122,43 @@ export function K8sImagePicker({
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  const [mode, setMode] = useState<PickerMode>('registry');
-  const [pasteInput, setPasteInput] = useState('');
-  const [pasteNotice, setPasteNotice] = useState<string | null>(null);
-
-  const [registryId, setRegistryId] = useState('');
+  const [registryValue, setRegistryValue] = useState('');
   const [repo, setRepo] = useState('');
   const [tag, setTag] = useState('');
-  const [manualTag, setManualTag] = useState(false);
   const [customImage, setCustomImage] = useState('');
 
   const [tags, setTags] = useState<string[]>([]);
   const [tagsLoading, setTagsLoading] = useState(false);
   const [tagsVerified, setTagsVerified] = useState(true);
+  const [tagMenuOpen, setTagMenuOpen] = useState(false);
 
   const [localVersion, setLocalVersion] = useState(versionProp ?? '');
   const versionTouchedRef = useRef(false);
+  const tagTouchedRef = useRef(false);
   const hydratedRef = useRef(false);
-  const skipNextDefaultResetRef = useRef(false);
+  const loadSeqRef = useRef(0);
+  const lastEmittedImageRef = useRef<string | null>(null);
+  const prevExternalValueRef = useRef(value);
+  const tagBoxRef = useRef<HTMLDivElement | null>(null);
+  const latestPropsRef = useRef({
+    value,
+    initialImage,
+    versionProp,
+    autoSelectLatestTag,
+    fallbackVersion,
+  });
 
+  useEffect(() => {
+    latestPropsRef.current = {
+      value,
+      initialImage,
+      versionProp,
+      autoSelectLatestTag,
+      fallbackVersion,
+    };
+  }, [autoSelectLatestTag, fallbackVersion, initialImage, value, versionProp]);
+
+  const isCustomMode = registryValue === CUSTOM_REGISTRY_VALUE;
   const currentVersion = versionProp !== undefined ? versionProp : localVersion;
 
   const updateVersionState = useCallback(
@@ -117,116 +171,155 @@ export function K8sImagePicker({
     [versionProp],
   );
 
-  // 加载仓库清单；完成后按 value -> initialImage -> 默认 docker.io 顺序回填一次。
-  // Load registry list; on completion hydrate once from value, initialImage, or docker.io.
+  // 记录本次发出的 image，避免受控父组件回传同值时被误判为外部重置。
+  // Record emitted image so controlled parent echoes are not treated as external resets.
+  const emitChange = useCallback(
+    (next: K8sImagePickerValue) => {
+      lastEmittedImageRef.current = next.image;
+      onChange(next);
+    },
+    [onChange],
+  );
+
+  const hydrateFromProps = useCallback(
+    (
+      items: ContainerRegistry[],
+      targetValue: string,
+      targetInitialImage: string,
+      targetVersionProp: string | undefined,
+    ) => {
+      const trimmedValue = targetValue.trim();
+      const trimmedInitial = targetInitialImage.trim();
+      const findByHost = (host: string) =>
+        items.find((item) => item.host.toLowerCase() === host.toLowerCase());
+
+      if (trimmedValue) {
+        const parsed = parseImageRef(trimmedValue);
+        const matched = parsed ? findByHost(parsed.host) : undefined;
+        if (parsed && matched) {
+          setRegistryValue(String(matched.id));
+          setRepo(parsed.repo);
+          setTag(parsed.tag);
+          if (!versionTouchedRef.current && !targetVersionProp) {
+            setLocalVersion(extractVersionFromTag(parsed.tag));
+          }
+        } else {
+          setRegistryValue(CUSTOM_REGISTRY_VALUE);
+          setCustomImage(trimmedValue);
+          if (!versionTouchedRef.current && !targetVersionProp && parsed) {
+            setLocalVersion(extractVersionFromTag(parsed.tag));
+          }
+        }
+        return;
+      }
+
+      if (trimmedInitial) {
+        const parsed = parseImageRef(trimmedInitial);
+        const matched = parsed ? findByHost(parsed.host) : undefined;
+        if (parsed && matched) {
+          setRegistryValue(String(matched.id));
+          setRepo(parsed.repo);
+          setTag('');
+        } else {
+          setRegistryValue(CUSTOM_REGISTRY_VALUE);
+          setCustomImage(trimmedInitial);
+        }
+        return;
+      }
+
+      if (items.length > 0) {
+        const sys = items.find((item) => item.is_system) || items[0];
+        setRegistryValue(String(sys.id));
+        setRepo(defaultRepoForRegistry(sys));
+      } else {
+        setRegistryValue(CUSTOM_REGISTRY_VALUE);
+      }
+    },
+    [],
+  );
+
+  // 仅在挂载或手动重试时拉取仓库列表，绝不依赖受控 value/version，避免击键闪烁骨架屏丢失焦点。
+  // Fetch registries only on mount or retry — never depend on controlled value/version so typing keeps focus.
   const load = useCallback(() => {
+    const seq = ++loadSeqRef.current;
     setLoading(true);
     setLoadError(null);
     listContainerRegistries()
       .then((items) => {
+        if (seq !== loadSeqRef.current) {
+          return;
+        }
         setRegistries(items);
         if (hydratedRef.current) {
           return;
         }
         hydratedRef.current = true;
-
-        const trimmedValue = (value || '').trim();
-        const trimmedInitial = (initialImage || '').trim();
-        const findByHost = (host: string) =>
-          items.find((item) => item.host.toLowerCase() === host.toLowerCase());
-
-        if (trimmedValue) {
-          const parsed = parseImageRef(trimmedValue);
-          const matched = parsed ? findByHost(parsed.host) : undefined;
-          if (parsed && matched) {
-            skipNextDefaultResetRef.current = true;
-            setMode('registry');
-            setRegistryId(String(matched.id));
-            setRepo(parsed.repo);
-            setTag(parsed.tag);
-            if (!versionTouchedRef.current && !versionProp) {
-              updateVersionState(extractVersionFromTag(parsed.tag));
-            }
-          } else {
-            setMode('custom');
-            setCustomImage(trimmedValue);
-            if (!versionTouchedRef.current && !versionProp && parsed) {
-              updateVersionState(extractVersionFromTag(parsed.tag));
-            }
-          }
-          return;
-        }
-
-        if (trimmedInitial) {
-          const parsed = parseImageRef(trimmedInitial);
-          const matched = parsed ? findByHost(parsed.host) : undefined;
-          if (parsed && matched) {
-            skipNextDefaultResetRef.current = true;
-            setMode('registry');
-            setRegistryId(String(matched.id));
-            setRepo(parsed.repo);
-            // 升级场景沿用原仓库与镜像名，清空 tag 让用户选择目标版本。
-            // Upgrade mode keeps registry + repo and clears tag so user picks target version.
-            setTag('');
-          } else {
-            setMode('custom');
-            setCustomImage(trimmedInitial);
-          }
-          return;
-        }
-
-        if (items.length > 0) {
-          const sys = items.find((item) => item.is_system) || items[0];
-          setMode('registry');
-          setRegistryId(String(sys.id));
-          setRepo(defaultRepoForRegistry(sys));
-        }
+        const snapshot = latestPropsRef.current;
+        lastEmittedImageRef.current = snapshot.value;
+        prevExternalValueRef.current = snapshot.value;
+        hydrateFromProps(
+          items,
+          snapshot.value || '',
+          snapshot.initialImage || '',
+          snapshot.versionProp,
+        );
       })
       .catch((err) => {
+        if (seq !== loadSeqRef.current) {
+          return;
+        }
         setLoadError(err instanceof Error ? err.message : String(err));
       })
       .finally(() => {
-        setLoading(false);
+        if (seq === loadSeqRef.current) {
+          setLoading(false);
+        }
       });
-  }, [initialImage, updateVersionState, value, versionProp]);
+  }, [hydrateFromProps]);
 
   useEffect(() => {
     load();
+    return () => {
+      loadSeqRef.current += 1;
+    };
   }, [load]);
 
+  useEffect(() => {
+    const prevValue = prevExternalValueRef.current;
+    prevExternalValueRef.current = value;
+    if (!hydratedRef.current || registries.length === 0) {
+      return;
+    }
+    if (value === prevValue || value === lastEmittedImageRef.current) {
+      return;
+    }
+    lastEmittedImageRef.current = value;
+    hydrateFromProps(registries, value || '', initialImage || '', versionProp);
+  }, [hydrateFromProps, initialImage, registries, value, versionProp]);
+
+  useEffect(() => {
+    if (!tagMenuOpen) {
+      return;
+    }
+    const handlePointerDown = (event: PointerEvent) => {
+      if (tagBoxRef.current && !tagBoxRef.current.contains(event.target as Node)) {
+        setTagMenuOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', handlePointerDown);
+    return () => document.removeEventListener('pointerdown', handlePointerDown);
+  }, [tagMenuOpen]);
+
   const registry = useMemo(
-    () => registries.find((item) => String(item.id) === registryId) || null,
-    [registries, registryId],
+    () =>
+      isCustomMode
+        ? null
+        : registries.find((item) => String(item.id) === registryValue) || null,
+    [isCustomMode, registries, registryValue],
   );
 
-  // 切换仓库时按该仓库配置的默认镜像名预填（若无则置空），并清空 tag 重新探测。
-  // Switching registry prefills its configured default_repo (or empties it) and resets tags for probing.
-  const handleSelectRegistry = (nextId: string) => {
-    const nextReg = registries.find((item) => String(item.id) === nextId) || null;
-    const nextRepo = defaultRepoForRegistry(nextReg);
-    setRegistryId(nextId);
-    setRepo(nextRepo);
-    setTag('');
-    setManualTag(false);
-    setTags([]);
-    setTagsVerified(true);
-    setPasteNotice(null);
-    if (!versionTouchedRef.current) {
-      updateVersionState('');
-    }
-    onChange({
-      image: '',
-      seatunnelVersion: versionTouchedRef.current ? currentVersion : '',
-    });
-  };
-
-  // 防抖探测 tag（350ms），避免输入镜像名时每敲一字请求一次远端仓库。
-  // Debounce tag probing (350ms) so typing a repo name does not spam upstream registries.
   useEffect(() => {
-    if (skipNextDefaultResetRef.current) {
-      skipNextDefaultResetRef.current = false;
-    }
-    if (mode !== 'registry' || !registry || !repo.trim()) {
+    if (isCustomMode || !registry || !repo.trim()) {
       setTags([]);
       setTagsLoading(false);
       return;
@@ -234,19 +327,46 @@ export function K8sImagePicker({
     let cancelled = false;
     setTagsLoading(true);
     const timer = setTimeout(() => {
+      const applyAutoTag = (candidateTag: string) => {
+        const snap = latestPropsRef.current;
+        if (
+          !snap.autoSelectLatestTag ||
+          snap.initialImage?.trim() ||
+          tagTouchedRef.current ||
+          snap.value.trim()
+        ) {
+          return;
+        }
+        const trimmedTag = candidateTag.trim();
+        if (!trimmedTag) {
+          return;
+        }
+        const extracted = extractVersionFromTag(trimmedTag);
+        const nextVer = versionTouchedRef.current ? currentVersion : extracted;
+        setTag(trimmedTag);
+        if (!versionTouchedRef.current) {
+          updateVersionState(nextVer);
+        }
+        emitChange({
+          image: composeImageRef(registry.host, repo.trim(), trimmedTag),
+          seatunnelVersion: nextVer,
+        });
+      };
+
       listRegistryTags(registry.id, repo.trim())
         .then((items) => {
           if (!cancelled) {
             setTags(items);
             setTagsVerified(true);
+            const best = pickLatestSemverTag(items);
+            applyAutoTag(best || latestPropsRef.current.fallbackVersion || '');
           }
         })
         .catch(() => {
-          // 探测失败退化为手动输入并标「未验证」，不死锁用户。
-          // Probe failure degrades to manual input flagged unverified; never deadlocks.
           if (!cancelled) {
             setTags([]);
             setTagsVerified(false);
+            applyAutoTag(latestPropsRef.current.fallbackVersion || '');
           }
         })
         .finally(() => {
@@ -259,21 +379,103 @@ export function K8sImagePicker({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [mode, registry, repo]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isCustomMode, registry, repo]);
 
   const emitRegistry = useCallback(
     (nextHost: string, nextRepo: string, nextTag: string, nextVersion: string) => {
-      onChange({
+      emitChange({
         image: composeImageRef(nextHost, nextRepo, nextTag),
         seatunnelVersion: nextVersion,
       });
     },
-    [onChange],
+    [emitChange],
   );
 
+  const handleSelectRegistry = (nextVal: string) => {
+    setTagMenuOpen(false);
+    if (nextVal === CUSTOM_REGISTRY_VALUE) {
+      const derived = registry ? composeImageRef(registry.host, repo, tag) : '';
+      const nextCustom = customImage || derived;
+      setRegistryValue(CUSTOM_REGISTRY_VALUE);
+      setCustomImage(nextCustom);
+      setTags([]);
+      emitChange({
+        image: nextCustom.trim(),
+        seatunnelVersion: currentVersion,
+      });
+      return;
+    }
+
+    const nextReg = registries.find((item) => String(item.id) === nextVal) || null;
+    if (isCustomMode && customImage.trim()) {
+      const parsed = parseImageRef(customImage);
+      if (parsed && nextReg && parsed.host.toLowerCase() === nextReg.host.toLowerCase()) {
+        setRegistryValue(nextVal);
+        setRepo(parsed.repo);
+        setTag(parsed.tag);
+        emitRegistry(nextReg.host, parsed.repo, parsed.tag, currentVersion);
+        return;
+      }
+    }
+
+    const nextRepo = defaultRepoForRegistry(nextReg);
+    setRegistryValue(nextVal);
+    setRepo(nextRepo);
+    setTag('');
+    setTags([]);
+    setTagsVerified(true);
+    if (!versionTouchedRef.current) {
+      updateVersionState('');
+    }
+    emitChange({
+      image: '',
+      seatunnelVersion: versionTouchedRef.current ? currentVersion : '',
+    });
+  };
+
+  const handleRepoChange = (raw: string) => {
+    // 粘贴完整镜像引用时自动识别并吸附对应仓库与 Tag，省去单独的粘贴输入框。
+    // Auto-parse full image references pasted into the repo field so no separate paste bar is needed.
+    if (looksLikeFullImageRef(raw)) {
+      const trimmed = raw.trim();
+      const parsed = parseImageRef(trimmed);
+      if (parsed) {
+        const matched = registries.find(
+          (item) => item.host.toLowerCase() === parsed.host.toLowerCase(),
+        );
+        const extracted = extractVersionFromTag(parsed.tag);
+        const nextVersion = versionTouchedRef.current ? currentVersion : (extracted || '');
+        if (!versionTouchedRef.current) {
+          updateVersionState(nextVersion);
+        }
+        if (matched) {
+          setRegistryValue(String(matched.id));
+          setRepo(parsed.repo);
+          setTag(parsed.tag);
+          emitRegistry(matched.host, parsed.repo, parsed.tag, nextVersion);
+          return;
+        }
+        setRegistryValue(CUSTOM_REGISTRY_VALUE);
+        setCustomImage(trimmed);
+        emitChange({
+          image: trimmed,
+          seatunnelVersion: nextVersion,
+        });
+        return;
+      }
+    }
+
+    setRepo(raw);
+    setTag('');
+    if (registry) {
+      emitRegistry(registry.host, raw, '', currentVersion);
+    }
+  };
+
   const pickTag = (nextTag: string) => {
+    tagTouchedRef.current = true;
     setTag(nextTag);
-    setPasteNotice(null);
     const extracted = extractVersionFromTag(nextTag);
     const nextVersion = versionTouchedRef.current ? currentVersion : (extracted || '');
     if (!versionTouchedRef.current) {
@@ -284,106 +486,41 @@ export function K8sImagePicker({
     }
   };
 
-  // 智能粘贴识别：命中已登记仓库自动切回三层模式并填值；未命中自动切到自定义模式（Route A）。
-  // Smart paste snapping: matches a registered host into registry mode, or snaps to custom mode (Route A).
-  const handleQuickPaste = (raw: string) => {
-    setPasteInput(raw);
-    const trimmed = raw.trim();
-    if (!trimmed) {
-      setPasteNotice(null);
-      return;
+  const filteredTags = useMemo(() => {
+    const q = tag.trim().toLowerCase();
+    const list = tags.slice(0, 200);
+    if (!q) {
+      return list;
     }
-    const parsed = parseImageRef(trimmed);
-    if (!parsed) {
-      setPasteNotice(null);
-      return;
-    }
-    const matched = registries.find((item) => item.host.toLowerCase() === parsed.host.toLowerCase());
-    const extracted = extractVersionFromTag(parsed.tag);
-    const nextVersion = versionTouchedRef.current ? currentVersion : (extracted || '');
-    if (!versionTouchedRef.current) {
-      updateVersionState(nextVersion);
-    }
+    const matched = list.filter((item) => item.toLowerCase().includes(q));
+    return matched.length > 0 ? matched : list;
+  }, [tag, tags]);
 
-    if (matched) {
-      setMode('registry');
-      setRegistryId(String(matched.id));
-      setRepo(parsed.repo);
-      setTag(parsed.tag);
-      setManualTag(false);
-      setPasteNotice(t('pasteSnappedRegistry', {host: matched.host}));
-      onChange({
-        image: composeImageRef(matched.host, parsed.repo, parsed.tag),
-        seatunnelVersion: nextVersion,
-      });
-    } else {
-      setMode('custom');
-      setCustomImage(trimmed);
-      setPasteNotice(t('pasteSnappedCustom', {host: parsed.host}));
-      onChange({
-        image: trimmed,
-        seatunnelVersion: nextVersion,
-      });
-    }
-  };
-
-  const handleModeChange = (nextModeValue: string) => {
-    const nextMode = nextModeValue as PickerMode;
-    if (nextMode === mode) {
-      return;
-    }
-    setPasteNotice(null);
-    if (nextMode === 'custom') {
-      const derived = registry ? composeImageRef(registry.host, repo, tag) : '';
-      const nextCustom = customImage || derived;
-      setCustomImage(nextCustom);
-      setMode('custom');
-      onChange({
-        image: nextCustom.trim(),
-        seatunnelVersion: currentVersion,
-      });
-      return;
-    }
-
-    // 切回仓库模式时尝试从 customImage 吸附匹配到的已登记仓库。
-    // Switching back to registry mode attempts to snap customImage onto a registered host.
-    const parsed = parseImageRef(customImage);
-    const matched = parsed
-      ? registries.find((item) => item.host.toLowerCase() === parsed.host.toLowerCase())
-      : undefined;
-    if (parsed && matched) {
-      setRegistryId(String(matched.id));
-      setRepo(parsed.repo);
-      setTag(parsed.tag);
-      setMode('registry');
-      emitRegistry(matched.host, parsed.repo, parsed.tag, currentVersion);
-      return;
-    }
-
-    setMode('registry');
-    emitRegistry(registry?.host || '', repo, tag, currentVersion);
-  };
-
-  const tagOptions = useMemo(
-    () => tags.slice(0, 200).map((item) => ({value: item, label: item})),
-    [tags],
+  const registryOptions = useMemo(
+    () => [
+      ...registries.map((item) => ({
+        value: String(item.id),
+        label: item.is_system ? `${item.host} · ${t('officialBadge')}` : item.host,
+      })),
+      {value: CUSTOM_REGISTRY_VALUE, label: t('modeCustom')},
+    ],
+    [registries, t],
   );
-  const useTagCombobox = tagOptions.length > 0 && !manualTag;
 
-  const derived =
-    mode === 'custom'
-      ? customImage.trim()
-      : registry
-        ? composeImageRef(registry.host, repo, tag)
-        : '';
+  const derived = isCustomMode
+    ? customImage.trim()
+    : registry
+      ? composeImageRef(registry.host, repo, tag)
+      : '';
 
-  const activeParsed = mode === 'custom' ? parseImageRef(customImage) : null;
-  const activeTag = mode === 'custom' ? (activeParsed?.tag ?? '') : tag.trim();
+  const activeParsed = isCustomMode ? parseImageRef(customImage) : null;
+  const activeTag = isCustomMode ? (activeParsed?.tag ?? '') : tag.trim();
   const extractedVersion = extractVersionFromTag(activeTag);
-  const versionWarning = Boolean(activeTag) && extractedVersion === '' && currentVersion.trim() === '';
+  const versionWarning =
+    Boolean(activeTag) && extractedVersion === '' && currentVersion.trim() === '';
 
   if (loading) {
-    return <Skeleton lines={3} className='h-9' label={t('registryLabel')} />;
+    return <Skeleton lines={2} className='h-9' label={t('registryLabel')} />;
   }
   if (loadError) {
     return (
@@ -397,109 +534,17 @@ export function K8sImagePicker({
   }
 
   return (
-    <div className='space-y-3' data-testid='k8s-image-picker'>
-      <div className='flex flex-wrap items-center justify-between gap-2'>
-        <SegmentedControl
-          value={mode}
-          onValueChange={handleModeChange}
+    <div className='space-y-2.5' data-testid='k8s-image-picker'>
+      <div className='grid grid-cols-1 gap-2.5 sm:grid-cols-2 sm:items-end'>
+        <Select
           label={t('registryLabel')}
-          options={[
-            {value: 'registry', label: t('modeRegistry'), testId: 'k8s-image-picker-mode-registry'},
-            {value: 'custom', label: t('modeCustom'), testId: 'k8s-image-picker-mode-custom'},
-          ]}
+          value={registryValue}
+          placeholder={t('registryPlaceholder')}
+          options={registryOptions}
+          onValueChange={handleSelectRegistry}
+          data-testid='k8s-image-picker-registry'
         />
-      </div>
-
-      <div className='space-y-1'>
-        <Input
-          label={t('pasteLabel')}
-          value={pasteInput}
-          placeholder={t('pastePlaceholder')}
-          onChange={(event) => handleQuickPaste(event.target.value)}
-          data-testid='k8s-image-picker-paste'
-        />
-        {pasteNotice ? (
-          <p className='text-xs text-muted-foreground' data-testid='k8s-image-picker-paste-notice'>
-            {pasteNotice}
-          </p>
-        ) : null}
-      </div>
-
-      {mode === 'registry' ? (
-        <div className='space-y-2.5'>
-          <Select
-            aria-label={t('registryLabel')}
-            value={registryId}
-            placeholder={t('registryPlaceholder')}
-            options={registries.map((item) => ({
-              value: String(item.id),
-              label: item.is_system ? `${item.host} · ${t('officialBadge')}` : item.host,
-            }))}
-            onValueChange={handleSelectRegistry}
-            data-testid='k8s-image-picker-registry'
-          />
-
-          <div className='space-y-1'>
-            <Input
-              id={id}
-              label={t('repoLabel')}
-              value={repo}
-              placeholder={defaultRepoForRegistry(registry) || DOCKER_HUB_DEFAULT_REPO}
-              onChange={(event) => {
-                const nextRepo = event.target.value;
-                setRepo(nextRepo);
-                setTag('');
-                setPasteNotice(null);
-                if (registry) {
-                  emitRegistry(registry.host, nextRepo, '', currentVersion);
-                }
-              }}
-              data-testid='k8s-image-picker-repo-input'
-            />
-          </div>
-
-          <div className='space-y-1'>
-            {useTagCombobox ? (
-              <Combobox
-                label={t('tagLabel')}
-                value={tag}
-                placeholder={t('tagPlaceholder')}
-                emptyMessage={t('tagEmpty')}
-                options={tagOptions}
-                onValueChange={pickTag}
-                data-testid='k8s-image-picker-tag'
-              />
-            ) : (
-              <Input
-                label={t('tagLabel')}
-                value={tag}
-                placeholder='3.1.1'
-                onChange={(event) => pickTag(event.target.value)}
-                data-testid='k8s-image-picker-tag-input'
-              />
-            )}
-            {tagsLoading ? (
-              <p className='text-xs text-muted-foreground' data-testid='k8s-image-picker-tags-loading'>
-                {t('tagsLoading')}
-              </p>
-            ) : null}
-            {!tagsLoading && tagOptions.length > 0 ? (
-              <button
-                type='button'
-                className='text-xs text-primary underline-offset-2 hover:underline'
-                onClick={() => setManualTag((prev) => !prev)}
-                data-testid='k8s-image-picker-tag-toggle'
-              >
-                {manualTag ? t('tagUseList') : t('tagManualFallback')}
-              </button>
-            ) : null}
-            {!tagsLoading && repo.trim() && !tagsVerified ? (
-              <p className='text-xs text-amber-600 dark:text-amber-400'>{t('tagUnverified')}</p>
-            ) : null}
-          </div>
-        </div>
-      ) : (
-        <div className='space-y-1.5'>
+        {isCustomMode ? (
           <Input
             id={id}
             label={t('customImageLabel')}
@@ -508,51 +553,140 @@ export function K8sImagePicker({
             onChange={(event) => {
               const nextRaw = event.target.value;
               setCustomImage(nextRaw);
-              setPasteNotice(null);
               const parsed = parseImageRef(nextRaw);
               const extracted = parsed ? extractVersionFromTag(parsed.tag) : '';
               const nextVersion = versionTouchedRef.current ? currentVersion : (extracted || '');
               if (!versionTouchedRef.current) {
                 updateVersionState(nextVersion);
               }
-              onChange({
+              emitChange({
                 image: nextRaw.trim(),
                 seatunnelVersion: nextVersion,
               });
             }}
             data-testid='k8s-image-picker-custom-input'
           />
-          <p className='text-xs text-muted-foreground'>{t('customImageHint')}</p>
-        </div>
-      )}
-
-      <div className='space-y-1'>
-        <Input
-          label={t('versionLabel')}
-          value={currentVersion}
-          placeholder='3.1.1'
-          onChange={(event) => {
-            versionTouchedRef.current = true;
-            const nextVersion = updateVersionState(event.target.value);
-            onChange({
-              image: derived,
-              seatunnelVersion: nextVersion,
-            });
-          }}
-          data-testid={versionTestId}
-        />
-        {versionWarning ? (
-          <p className='text-xs text-amber-600 dark:text-amber-400' data-testid='k8s-image-picker-version-warning'>
-            {t('versionUndetermined')}
-          </p>
-        ) : null}
+        ) : (
+          <Input
+            id={id}
+            label={t('repoLabel')}
+            value={repo}
+            placeholder={defaultRepoForRegistry(registry) || DOCKER_HUB_DEFAULT_REPO}
+            onChange={(event) => handleRepoChange(event.target.value)}
+            data-testid='k8s-image-picker-repo-input'
+          />
+        )}
       </div>
 
-      {derived ? (
-        <p className='font-mono text-xs text-muted-foreground' data-testid='k8s-image-picker-derived'>
-          {derived}
-        </p>
-      ) : null}
+      <div className='grid grid-cols-1 gap-2.5 sm:grid-cols-2 sm:items-start'>
+        {!isCustomMode ? (
+          <div ref={tagBoxRef} className='relative space-y-1'>
+            <div className='relative'>
+              <Input
+                label={t('tagLabel')}
+                value={tag}
+                placeholder={tagsLoading ? t('tagsLoading') : fallbackVersion || t('tagPlaceholder')}
+                onFocus={() => {
+                  if (tags.length > 0) {
+                    setTagMenuOpen(true);
+                  }
+                }}
+                onChange={(event) => {
+                  pickTag(event.target.value);
+                  if (tags.length > 0) {
+                    setTagMenuOpen(true);
+                  }
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === 'Escape') {
+                    setTagMenuOpen(false);
+                  } else if (event.key === 'ArrowDown' && tags.length > 0) {
+                    setTagMenuOpen(true);
+                  }
+                }}
+                className={tags.length > 0 ? 'pr-7 font-mono tabular-nums' : 'font-mono tabular-nums'}
+                data-testid='k8s-image-picker-tag-input'
+              />
+              {tags.length > 0 ? (
+                <button
+                  type='button'
+                  tabIndex={-1}
+                  aria-label={t('tagPlaceholder')}
+                  className='absolute right-2 bottom-2 inline-flex size-5 items-center justify-center rounded text-muted-foreground hover:text-foreground'
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => setTagMenuOpen((open) => !open)}
+                  data-testid='k8s-image-picker-tag-dropdown-btn'
+                >
+                  <ChevronDown className='size-3.5' aria-hidden />
+                </button>
+              ) : null}
+            </div>
+            {tagMenuOpen && filteredTags.length > 0 ? (
+              <div
+                role='listbox'
+                aria-label={t('tagLabel')}
+                className='absolute z-50 mt-1 max-h-48 w-full overflow-y-auto rounded-[var(--radius-control)] border border-border bg-popover p-1 shadow-md'
+                data-testid='k8s-image-picker-tag-menu'
+              >
+                {filteredTags.map((item) => {
+                  const selected = item === tag;
+                  return (
+                    <button
+                      key={item}
+                      type='button'
+                      role='option'
+                      aria-selected={selected}
+                      className={cn(
+                        'flex w-full items-center justify-between rounded-sm px-2.5 py-1.5 text-left font-mono text-xs tabular-nums transition-colors',
+                        selected
+                          ? 'bg-accent text-accent-foreground'
+                          : 'text-popover-foreground hover:bg-accent/60',
+                      )}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => {
+                        pickTag(item);
+                        setTagMenuOpen(false);
+                      }}
+                    >
+                      <span className='truncate'>{item}</span>
+                      {selected ? <Check className='size-3.5 shrink-0' aria-hidden /> : null}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : null}
+            {!tagsLoading && repo.trim() && !tagsVerified ? (
+              <p className='text-[11px] text-amber-600 dark:text-amber-400'>{t('tagUnverified')}</p>
+            ) : null}
+          </div>
+        ) : null}
+
+        <div className='space-y-1'>
+          <Input
+            label={t('versionLabel')}
+            value={currentVersion}
+            placeholder={fallbackVersion || '3.1.0'}
+            onChange={(event) => {
+              versionTouchedRef.current = true;
+              const nextVersion = updateVersionState(event.target.value);
+              emitChange({
+                image: derived,
+                seatunnelVersion: nextVersion,
+              });
+            }}
+            className='font-mono tabular-nums'
+            data-testid={versionTestId}
+          />
+          {versionWarning ? (
+            <p
+              className='text-[11px] text-amber-600 dark:text-amber-400'
+              data-testid='k8s-image-picker-version-warning'
+            >
+              {t('versionUndetermined')}
+            </p>
+          ) : null}
+        </div>
+      </div>
     </div>
   );
 }

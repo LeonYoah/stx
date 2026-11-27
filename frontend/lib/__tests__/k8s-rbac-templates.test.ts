@@ -15,14 +15,18 @@
  * limitations under the License.
  */
 
+import fs from 'node:fs';
+import path from 'node:path';
 import {describe, expect, it} from 'vitest';
 import {
+  DEFAULT_SEATUNNEL_APP_SA,
   looksTruncatedK8sToken,
   renderControlPlaneK8sRbacYaml,
   renderK8sCleanupCommand,
   renderK8sExportKubeconfigCommand,
   renderK8sGenerateKubeconfigCommand,
   renderK8sTokenCommand,
+  renderSeaTunnelAppRunnerK8sRbacYaml,
   renderSeaTunnelRunnerK8sRbacYaml,
   sanitizeK8sToken,
 } from '../k8s-rbac-templates';
@@ -44,16 +48,90 @@ describe('k8s-rbac-templates', () => {
     expect(yaml).not.toContain('resources: ["events"]');
   });
 
-  it('renderControlPlaneK8sRbacYaml honors optional delete/secret toggles and never includes proxy or runner SA', () => {
+  it('renderControlPlaneK8sRbacYaml keeps appSubmit zero-delete and gates all delete verbs behind includeDeleteRules', () => {
+    const appOnly = renderControlPlaneK8sRbacYaml('ns-a', 'stx-mgr', {
+      includeAppSubmitRules: true,
+    });
+    expect(appOnly).toContain('apiGroups: ["batch"]');
+    expect(appOnly).toContain('resources: ["jobs"]');
+    expect(appOnly).toContain('verbs: ["get", "list", "create", "patch"]');
+    expect(appOnly).toContain('resources: ["events"]');
+    expect(appOnly).toContain('resources: ["secrets"]');
+    expect(appOnly).toContain('verbs: ["create"]');
+    expect(appOnly).not.toContain('"delete"');
+    expect(appOnly).not.toContain('"deletecollection"');
+
     const expanded = renderControlPlaneK8sRbacYaml('ns-a', 'stx-mgr', {
       includeDeleteRules: true,
       includeSecretRules: true,
+      includeAppSubmitRules: true,
     });
     expect(expanded).not.toContain('seatunnel-runner');
     expect(expanded).not.toContain('services/proxy');
     expect(expanded).not.toContain('pods/proxy');
     expect(expanded).toContain('verbs: ["delete"]');
+    expect(expanded).toContain('verbs: ["delete", "deletecollection"]');
     expect(expanded).toContain('resources: ["secrets"]');
+    expect(expanded).toContain('apiGroups: ["batch"]');
+    expect(expanded).toContain('resources: ["jobs"]');
+    expect(expanded).toContain('resources: ["events"]');
+  });
+
+  it('renderSeaTunnelAppRunnerK8sRbacYaml emits standalone Application runner RBAC with STIP-41 minimal permissions and zero proxy/ClusterRole rules', () => {
+    const yaml = renderSeaTunnelAppRunnerK8sRbacYaml('app-ns', '');
+    expect(yaml).toContain(`name: ${DEFAULT_SEATUNNEL_APP_SA}`);
+    expect(yaml).toContain('namespace: app-ns');
+    expect(yaml).toContain('resources: ["pods"]');
+    expect(yaml).toContain('verbs: ["create", "list", "watch", "delete", "deletecollection"]');
+    expect(yaml).toContain('apiGroups: ["batch"]');
+    expect(yaml).toContain('resources: ["jobs"]');
+    expect(yaml).toContain('verbs: ["get"]');
+    expect(yaml).not.toContain('ClusterRole');
+    expect(yaml).not.toContain('services/proxy');
+    expect(yaml).not.toContain('pods/proxy');
+    expect(yaml).not.toContain('deployments');
+  });
+
+  it('stays 1:1 rule-aligned with backend internal/pkg/k8s/rbac_templates.go', () => {
+    // 跨语言防漂移检查：提取 Go 源码中的 YAML rules 段并与 TS 渲染结果逐条比对。
+    // Cross-language anti-drift guard: extract YAML rules blocks from Go source and assert 1:1 parity with TS output.
+    const goFile = path.resolve(
+      process.cwd(),
+      '../internal/pkg/k8s/rbac_templates.go',
+    );
+    const goSource = fs.readFileSync(goFile, 'utf8');
+    const extractRules = (yamlText: string) =>
+      yamlText
+        .split('\n')
+        .map((line) => line.trim())
+        .filter(
+          (line) =>
+            line.startsWith('- apiGroups:') ||
+            line.startsWith('resources:') ||
+            line.startsWith('verbs:'),
+        );
+
+    const goFuncBody = (fnName: string) => {
+      const start = goSource.indexOf(`func ${fnName}(`);
+      expect(start).toBeGreaterThan(-1);
+      const next = goSource.indexOf('\nfunc ', start + 1);
+      return next > -1 ? goSource.slice(start, next) : goSource.slice(start);
+    };
+
+    const fullControlPlaneTs = renderControlPlaneK8sRbacYaml('ns-x', 'mgr-x', {
+      includeDeleteRules: true,
+      includeSecretRules: true,
+      includeAppSubmitRules: true,
+    });
+    expect(extractRules(fullControlPlaneTs)).toEqual(
+      extractRules(goFuncBody('RenderMinimalRBACYAMLWithOptions')),
+    );
+    expect(extractRules(renderSeaTunnelRunnerK8sRbacYaml('ns-x', 'run-x'))).toEqual(
+      extractRules(goFuncBody('RenderSeaTunnelRunnerRBACYAML')),
+    );
+    expect(extractRules(renderSeaTunnelAppRunnerK8sRbacYaml('ns-x', 'app-x'))).toEqual(
+      extractRules(goFuncBody('RenderSeaTunnelAppRunnerRBACYAML')),
+    );
   });
 
   it('renderSeaTunnelRunnerK8sRbacYaml emits standalone read-only runner RBAC isolated from control-plane rules', () => {

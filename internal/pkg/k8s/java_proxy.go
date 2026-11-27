@@ -23,6 +23,8 @@ import (
 	"encoding/hex"
 	"fmt"
 	"math"
+	"net"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -115,11 +117,24 @@ func (p *JavaProxyManager) EnsureProxy(ctx context.Context, cfg *SessionConfig, 
 		return "", err
 	}
 
+	standaloneProxy := false
 	template, err := p.resolveTargetPodTemplate(ctx, clientset, cfg)
 	if err != nil {
-		return "", err
+		// Application 模板尚无常驻 Master/Worker StatefulSet，允许直接依据 cfg.Image 与 pullSecrets
+		// 构造纯净伴生 Proxy Pod（不叠加用户 ConfigMap，确保 /api/v1/config/defaults 读取镜像原始默认配置）。
+		// Application templates have no persistent Master/Worker StatefulSet yet; build a clean
+		// image-based companion Proxy pod directly (without overlaying user ConfigMaps so
+		// /api/v1/config/defaults always returns authentic image defaults).
+		noWorkloads := strings.TrimSpace(cfg.MasterWorkloadName) == "" &&
+			strings.TrimSpace(cfg.WorkerWorkloadName) == "" &&
+			strings.TrimSpace(cfg.HybridWorkloadName) == ""
+		if !noWorkloads || strings.TrimSpace(cfg.Image) == "" {
+			return "", err
+		}
+		standaloneProxy = true
+		template = buildStandaloneProxyPodTemplate(cfg)
 	}
-	if err := p.ensureProxyDeployment(ctx, clientset, cfg, deploymentName, jarCMName, template, labels); err != nil {
+	if err := p.ensureProxyDeployment(ctx, clientset, cfg, deploymentName, jarCMName, template, labels, standaloneProxy); err != nil {
 		return "", err
 	}
 	if err := p.ensureProxyService(ctx, clientset, cfg, serviceName, labels); err != nil {
@@ -212,6 +227,30 @@ func (p *JavaProxyManager) resolveTargetPodTemplate(ctx context.Context, clients
 		}
 	}
 	return nil, fmt.Errorf("k8s: no target workload found for proxy cloning in namespace %q", cfg.Namespace)
+}
+
+// buildStandaloneProxyPodTemplate 为无常驻 StatefulSet 的 Kubernetes Application 模板构造伴生 Proxy Pod 模板。
+// buildStandaloneProxyPodTemplate synthesizes a companion Proxy pod template for Kubernetes Application templates
+// that have no persistent Master/Worker StatefulSet to clone from.
+func buildStandaloneProxyPodTemplate(cfg *SessionConfig) *corev1.PodSpec {
+	pullSecrets := make([]corev1.LocalObjectReference, 0, len(cfg.ImagePullSecrets))
+	for _, secret := range cfg.ImagePullSecrets {
+		if trimmed := strings.TrimSpace(secret); trimmed != "" {
+			pullSecrets = append(pullSecrets, corev1.LocalObjectReference{Name: trimmed})
+		}
+	}
+	return &corev1.PodSpec{
+		// 伴生 Proxy 只需运行 Java 校验/探活，不继承高权限 Application Master SA，避免扩大攻击面。
+		// Companion proxy only needs JVM validation/probing and intentionally avoids inheriting the Application Master SA.
+		ImagePullSecrets: pullSecrets,
+		Containers: []corev1.Container{
+			{
+				Name:            "stx-java-proxy",
+				Image:           strings.TrimSpace(cfg.Image),
+				ImagePullPolicy: corev1.PullPolicy(cfg.ImagePullPolicy),
+			},
+		},
+	}
 }
 
 // 插件与配置类挂载路径白名单：只有这些路径下的卷才需要被伴生 Proxy 继承。
@@ -443,7 +482,7 @@ func deriveProxyContainerResources(jvmOpts string) corev1.ResourceRequirements {
 	}
 }
 
-func (p *JavaProxyManager) ensureProxyDeployment(ctx context.Context, clientset kubernetes.Interface, cfg *SessionConfig, deploymentName, jarCMName string, template *corev1.PodSpec, labels map[string]string) error {
+func (p *JavaProxyManager) ensureProxyDeployment(ctx context.Context, clientset kubernetes.Interface, cfg *SessionConfig, deploymentName, jarCMName string, template *corev1.PodSpec, labels map[string]string, standalone bool) error {
 	volumes, mounts, initContainers := cloneProxyVolumes(ctx, clientset, cfg.Namespace, template)
 
 	volumes = append(volumes, corev1.Volume{
@@ -467,6 +506,14 @@ func (p *JavaProxyManager) ensureProxyDeployment(ctx context.Context, clientset 
 	var env []corev1.EnvVar
 	var envFrom []corev1.EnvFromSource
 	serviceAccount := cfg.ServiceAccount
+	var automountSA *bool
+	if standalone {
+		// 独立伴生 Proxy（Application 模板）不继承 Master SA 且关闭 SA Token 自动挂载，保持零 K8s API 权限。
+		// Standalone companion Proxy (Application template) never inherits the Master SA and disables token automounting.
+		serviceAccount = ""
+		f := false
+		automountSA = &f
+	}
 	if template != nil {
 		if len(template.Containers) > 0 && template.Containers[0].Image != "" {
 			image = template.Containers[0].Image
@@ -484,7 +531,7 @@ func (p *JavaProxyManager) ensureProxyDeployment(ctx context.Context, clientset 
 			env = template.Containers[0].Env
 			envFrom = template.Containers[0].EnvFrom
 		}
-		if template.ServiceAccountName != "" {
+		if !standalone && template.ServiceAccountName != "" {
 			serviceAccount = template.ServiceAccountName
 		}
 	}
@@ -546,11 +593,12 @@ func (p *JavaProxyManager) ensureProxyDeployment(ctx context.Context, clientset 
 			Template: corev1.PodTemplateSpec{
 				ObjectMeta: metav1.ObjectMeta{Labels: labels},
 				Spec: corev1.PodSpec{
-					ServiceAccountName: serviceAccount,
-					ImagePullSecrets:   pullSecrets,
-					InitContainers:     initContainers,
-					Containers:         []corev1.Container{container},
-					Volumes:            volumes,
+					ServiceAccountName:           serviceAccount,
+					AutomountServiceAccountToken: automountSA,
+					ImagePullSecrets:             pullSecrets,
+					InitContainers:               initContainers,
+					Containers:                   []corev1.Container{container},
+					Volumes:                      volumes,
 				},
 			},
 		},
@@ -584,19 +632,113 @@ func (p *JavaProxyManager) ensureProxyDeployment(ctx context.Context, clientset 
 }
 
 func (p *JavaProxyManager) ensureProxyService(ctx context.Context, clientset kubernetes.Interface, cfg *SessionConfig, serviceName string, labels map[string]string) error {
+	portSpec := corev1.ServicePort{
+		Name:       "http",
+		Port:       int32(cfg.JavaProxy.Port),
+		TargetPort: intstr.FromInt32(int32(cfg.JavaProxy.Port)),
+	}
+	svcType := corev1.ServiceTypeClusterIP
+	if cfg.AccessMode == AccessModeExternal {
+		// 外部部署模式下自动发布为 NodePort，让集群外控制面无需高危 services/proxy 即可直连 STX Java Proxy。
+		// In external access mode, expose as NodePort automatically so an out-of-cluster control plane can reach STX Java Proxy without services/proxy RBAC.
+		svcType = corev1.ServiceTypeNodePort
+		if cfg.JavaProxy.NodePort >= 30000 && cfg.JavaProxy.NodePort <= 32767 {
+			portSpec.NodePort = int32(cfg.JavaProxy.NodePort)
+		}
+	}
 	svc := &corev1.Service{
 		ObjectMeta: metav1.ObjectMeta{Name: serviceName, Namespace: cfg.Namespace, Labels: labels},
 		Spec: corev1.ServiceSpec{
+			Type: svcType,
 			Selector: map[string]string{
 				LabelClusterCodeKey: labels[LabelClusterCodeKey],
 				LabelComponentKey:   "stx-java-proxy",
 			},
-			Ports: []corev1.ServicePort{
-				{Name: "http", Port: int32(cfg.JavaProxy.Port), TargetPort: intstr.FromInt32(int32(cfg.JavaProxy.Port))},
-			},
+			Ports: []corev1.ServicePort{portSpec},
 		},
 	}
 	return upsertService(ctx, clientset, cfg.Namespace, svc)
+}
+
+// ResolveJavaProxyBaseURL 统一解析 K8s 集群/模板的 STX Java Proxy HTTP BaseURL（不含尾部斜杠）：
+// - external 模式：返回用户自备 external_url；
+// - managed/reuse 且集群为 in_cluster：直连集群内 Service DNS；
+// - managed/reuse 且集群为 external：优先使用可选 external_url 覆写，否则回读自动发布的 NodePort Service 并结合外部访问主机/K8s API Host 拼装直连地址。
+// ResolveJavaProxyBaseURL resolves the reachable STX Java Proxy base URL across all modes,
+// including automatic NodePort resolution for external access mode.
+func ResolveJavaProxyBaseURL(ctx context.Context, mgr *ClientManager, cfg *SessionConfig, clusterCode string) (string, error) {
+	if cfg == nil {
+		return "", fmt.Errorf("k8s: session config is nil")
+	}
+	mode := cfg.JavaProxy.Mode
+	if mode == "" {
+		mode = JavaProxyModeManaged
+	}
+	switch mode {
+	case JavaProxyModeDisabled:
+		return "", fmt.Errorf("k8s: stx-java-proxy is disabled")
+	case JavaProxyModeExternal:
+		ext := strings.TrimRight(strings.TrimSpace(cfg.JavaProxy.ExternalURL), "/")
+		if ext == "" {
+			return "", fmt.Errorf("k8s: java_proxy.external_url is empty")
+		}
+		return ext, nil
+	}
+	_, serviceName, _ := ProxyResourceNames(clusterCode)
+	if strings.TrimSpace(cfg.JavaProxy.ServiceName) != "" {
+		serviceName = strings.TrimSpace(cfg.JavaProxy.ServiceName)
+	}
+	port := cfg.JavaProxy.Port
+	if port <= 0 {
+		port = 18080
+	}
+	ns := strings.TrimSpace(cfg.Namespace)
+	if ns == "" {
+		ns = "default"
+	}
+
+	if cfg.AccessMode == AccessModeExternal {
+		if override := strings.TrimRight(strings.TrimSpace(cfg.JavaProxy.ExternalURL), "/"); override != "" {
+			return override, nil
+		}
+		if mgr == nil {
+			return "", fmt.Errorf("k8s: client manager is required to resolve external NodePort proxy")
+		}
+		nodePort := cfg.JavaProxy.NodePort
+		clientset, err := mgr.Clientset(ctx, cfg.HostID)
+		if err != nil {
+			return "", err
+		}
+		if svc, getErr := clientset.CoreV1().Services(ns).Get(ctx, serviceName, metav1.GetOptions{}); getErr == nil && svc != nil {
+			for _, p := range svc.Spec.Ports {
+				if p.NodePort > 0 {
+					nodePort = int(p.NodePort)
+					break
+				}
+			}
+		} else if nodePort <= 0 {
+			return "", fmt.Errorf("k8s: get java proxy service %q failed: %w", serviceName, getErr)
+		}
+		if nodePort <= 0 {
+			return "", fmt.Errorf("k8s: java proxy service %q has no allocated nodePort; set java_proxy_external_url or ensure NodePort is enabled", serviceName)
+		}
+		host := ""
+		if extBase := strings.TrimSpace(cfg.ExternalBaseURL); extBase != "" {
+			if parsed, parseErr := url.Parse(extBase); parseErr == nil && strings.TrimSpace(parsed.Hostname()) != "" {
+				host = parsed.Hostname()
+			}
+		}
+		if host == "" {
+			apiHost, hostErr := mgr.APIHost(ctx, cfg.HostID)
+			if hostErr != nil {
+				return "", hostErr
+			}
+			host = apiHost
+		}
+		return "http://" + net.JoinHostPort(host, strconv.Itoa(nodePort)), nil
+	}
+
+	return fmt.Sprintf("http://%s.%s.svc.cluster.local:%d", serviceName, ns, port), nil
 }
 
 // DeleteProxy 删除伴生 Proxy 的 Deployment/Service/jar ConfigMap；adopted 集群解绑时也只清这些。

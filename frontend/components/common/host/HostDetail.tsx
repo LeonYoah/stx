@@ -860,15 +860,9 @@ export function HostDetail({
                       `host.types.${host.host_type === HostType.BARE_METAL ? 'bareMetal' : host.host_type}`,
                     )}
                   </Badge>
-                  {host.host_type === HostType.KUBERNETES && host.k8s_permission_mode ? (
-                    <Badge
-                      variant={
-                        host.k8s_permission_mode === 'insufficient'
-                          ? 'destructive'
-                          : 'secondary'
-                      }
-                      className='text-[11px]'
-                    >
+                  {host.host_type === HostType.KUBERNETES &&
+                  host.k8s_permission_mode === 'insufficient' ? (
+                    <Badge variant='destructive' className='text-[11px]'>
                       {getK8sPermissionModeLabel(host.k8s_permission_mode, t)}
                     </Badge>
                   ) : null}

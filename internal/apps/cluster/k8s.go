@@ -87,17 +87,19 @@ type K8sClusterCreateRequest struct {
 	MasterServiceName  string `json:"master_service_name"`
 	ClusterServiceName string `json:"cluster_service_name"`
 	MasterHTTPPort     int    `json:"master_http_port"`
+	MasterNodePort     int    `json:"master_node_port"`
 	HazelcastPort      int    `json:"hazelcast_port"`
 	MetricsPort        int    `json:"metrics_port"`
 	MetricsPath        string `json:"metrics_path"`
 	ConfigMapName      string `json:"configmap_name"`
 	LabelSelector      string `json:"label_selector"`
-	// JavaProxy 伴生代理配置；缺省独立部署模式。
-	// JavaProxy holds companion proxy settings; standalone deployment is the default.
+	// JavaProxy STX Java Proxy 配置；缺省自动托管部署。
+	// JavaProxy holds STX Java Proxy settings; managed deployment is the default.
 	JavaProxyMode        string `json:"java_proxy_mode"`
 	JavaProxyJVMOpts     string `json:"java_proxy_jvm_opts"`
 	JavaProxyExternalURL string `json:"java_proxy_external_url"`
 	JavaProxyPort        int    `json:"java_proxy_port"`
+	JavaProxyNodePort    int    `json:"java_proxy_node_port"`
 	MasterCPU            string `json:"master_cpu"`
 	MasterMemory         string `json:"master_memory"`
 	WorkerCPU            string `json:"worker_cpu"`
@@ -146,6 +148,7 @@ func sessionConfigFromRequest(req *K8sClusterCreateRequest) (*k8s.SessionConfig,
 		MasterServiceName:  req.MasterServiceName,
 		ClusterServiceName: req.ClusterServiceName,
 		MasterHTTPPort:     req.MasterHTTPPort,
+		MasterNodePort:     req.MasterNodePort,
 		HazelcastPort:      req.HazelcastPort,
 		MetricsPort:        req.MetricsPort,
 		MetricsPath:        req.MetricsPath,
@@ -157,6 +160,9 @@ func sessionConfigFromRequest(req *K8sClusterCreateRequest) (*k8s.SessionConfig,
 	cfg.JavaProxy.ExternalURL = req.JavaProxyExternalURL
 	if req.JavaProxyPort > 0 {
 		cfg.JavaProxy.Port = req.JavaProxyPort
+	}
+	if req.JavaProxyNodePort > 0 {
+		cfg.JavaProxy.NodePort = req.JavaProxyNodePort
 	}
 	cfg.Resources.Master.CPU = req.MasterCPU
 	cfg.Resources.Master.Memory = req.MasterMemory
@@ -458,8 +464,28 @@ func (s *Service) resolveK8sServiceAccountWithRBAC(ctx context.Context, hostID u
 	return "", true
 }
 
-// EnsureK8sJavaProxy 拉起伴生 Proxy 并探活 /healthz；失败返回状态不报错（不阻断保存）。
-// EnsureK8sJavaProxy starts the companion proxy and probes /healthz; failures are reported
+// resolveK8sJavaProxyTarget 解析 STX Java Proxy 实际目标配置与集群标识（含 reuse_cluster 跳转）。
+// resolveK8sJavaProxyTarget resolves the effective STX Java Proxy config and cluster code (following reuse_cluster).
+func (s *Service) resolveK8sJavaProxyTarget(ctx context.Context, cluster *Cluster) (*k8s.SessionConfig, string, error) {
+	cfg := cluster.K8sSessionConfig()
+	if cfg == nil {
+		return nil, "", errors.New("cluster: k8s session config missing")
+	}
+	targetCfg := cfg
+	targetCode := cluster.EffectiveClusterCode()
+	if cfg.JavaProxy.Mode == k8s.JavaProxyModeReuseCluster && cfg.JavaProxy.ReuseClusterID > 0 {
+		if reuse, err := s.repo.GetByID(ctx, cfg.JavaProxy.ReuseClusterID, false); err == nil && reuse != nil {
+			if reuseCfg := reuse.K8sSessionConfig(); reuseCfg != nil {
+				targetCfg = reuseCfg
+				targetCode = reuse.EffectiveClusterCode()
+			}
+		}
+	}
+	return targetCfg, targetCode, nil
+}
+
+// EnsureK8sJavaProxy 拉起 STX Java Proxy 并探活 /healthz；失败返回状态不报错（不阻断保存）。
+// EnsureK8sJavaProxy starts STX Java Proxy and probes /healthz; failures are reported
 // in the returned status without erroring out (never blocking the save).
 func (s *Service) EnsureK8sJavaProxy(ctx context.Context, cluster *Cluster) *K8sProxyStatus {
 	status := &K8sProxyStatus{PodEvents: []string{}}
@@ -487,9 +513,8 @@ func (s *Service) EnsureK8sJavaProxy(ctx context.Context, cluster *Cluster) *K8s
 		}
 	}
 
-	// external 模式直连用户自备 Proxy；reuse/managed 都走 Namespace 内 Service 寻址。
-	// External mode probes the user-provided proxy directly; reuse/managed resolve the
-	// in-namespace service.
+	// external 模式直连用户自备 Proxy；managed/reuse 统一经 ResolveJavaProxyBaseURL（外部主机自动走 NodePort）。
+	// External mode probes the user-provided proxy directly; managed/reuse resolve via ResolveJavaProxyBaseURL (auto NodePort for external hosts).
 	if mode == k8s.JavaProxyModeExternal {
 		if cfg.JavaProxy.ExternalURL == "" {
 			status.Message = "java proxy external_url is empty"
@@ -499,38 +524,19 @@ func (s *Service) EnsureK8sJavaProxy(ctx context.Context, cluster *Cluster) *K8s
 		probeExternalProxy(status, status.ServiceURL)
 		return status
 	}
-	targetCfg := cfg
-	_, serviceName, _ := k8s.ProxyResourceNames(code)
-	if cfg.JavaProxy.ServiceName != "" {
-		serviceName = cfg.JavaProxy.ServiceName
+	targetCfg, targetCode, err := s.resolveK8sJavaProxyTarget(ctx, cluster)
+	if err != nil {
+		status.Message = err.Error()
+		return status
 	}
-	port := cfg.JavaProxy.Port
-	if mode == k8s.JavaProxyModeReuseCluster && cfg.JavaProxy.ReuseClusterID > 0 {
-		if reuse, err := s.repo.GetByID(ctx, cfg.JavaProxy.ReuseClusterID, false); err == nil && reuse != nil {
-			_, reuseSvc, _ := k8s.ProxyResourceNames(reuse.EffectiveClusterCode())
-			serviceName = reuseSvc
-			if reuseCfg := reuse.K8sSessionConfig(); reuseCfg != nil {
-				targetCfg = reuseCfg
-				if reuseCfg.JavaProxy.ServiceName != "" {
-					serviceName = reuseCfg.JavaProxy.ServiceName
-				}
-				if reuseCfg.JavaProxy.Port > 0 {
-					port = reuseCfg.JavaProxy.Port
-				}
-			}
-		}
-	}
-	if port <= 0 {
-		port = 18080
-	}
-	transport := k8s.NewTransport(s.k8sManager, targetCfg.HostID, targetCfg.Namespace, targetCfg.AccessMode, targetCfg.ExternalBaseURL)
-	baseURL, err := transport.ServiceBaseURL(ctx, serviceName, port)
+	baseURL, err := k8s.ResolveJavaProxyBaseURL(ctx, s.k8sManager, targetCfg, targetCode)
 	if err != nil {
 		status.Message = err.Error()
 		return status
 	}
 	status.ServiceURL = baseURL
 
+	transport := k8s.NewTransport(s.k8sManager, targetCfg.HostID, targetCfg.Namespace, targetCfg.AccessMode, targetCfg.ExternalBaseURL)
 	client, err := transport.HTTPClient(ctx, 5*time.Second)
 	if err != nil {
 		status.Message = err.Error()
@@ -791,6 +797,12 @@ func imageTagVersion(image string) string {
 // GetK8sPods 返回集群 Pod 投影（节点表数据源）。
 // GetK8sPods returns the pod projection backing the node table.
 func (s *Service) GetK8sPods(ctx context.Context, cluster *Cluster) ([]*k8s.PodInfo, error) {
+	if cluster != nil && cluster.IsK8sAppTemplate() {
+		return []*k8s.PodInfo{}, nil
+	}
+	if cluster != nil && cluster.IsK8sAppInstance() {
+		return s.getK8sAppInstancePods(ctx, cluster)
+	}
 	cfg, err := s.requireK8sSession(cluster)
 	if err != nil {
 		return nil, err
@@ -802,6 +814,9 @@ func (s *Service) GetK8sPods(ctx context.Context, cluster *Cluster) ([]*k8s.PodI
 // GetK8sPodLogs 拉取 Pod 日志（替代 Agent 文件日志）。
 // GetK8sPodLogs fetches pod logs (replacing Agent file logs).
 func (s *Service) GetK8sPodLogs(ctx context.Context, cluster *Cluster, podName string, tailLines int) (string, error) {
+	if cluster != nil && cluster.IsK8sAppInstance() {
+		return s.getK8sAppInstancePodLogs(ctx, cluster, podName, tailLines)
+	}
 	cfg, err := s.requireK8sSession(cluster)
 	if err != nil {
 		return "", err
@@ -864,6 +879,9 @@ func (s *Service) DeleteK8sPod(ctx context.Context, cluster *Cluster, podName st
 // ReadK8sConfigMap 读取集群 ConfigMap 全部文件键值。
 // ReadK8sConfigMap reads all file entries of the cluster ConfigMap.
 func (s *Service) ReadK8sConfigMap(ctx context.Context, cluster *Cluster) (map[string]string, error) {
+	if cluster != nil && cluster.IsK8sAppTemplate() {
+		return s.readK8sAppTemplateConfigMap(ctx, cluster)
+	}
 	cfg, err := s.requireK8sSession(cluster)
 	if err != nil {
 		return nil, err
@@ -875,6 +893,9 @@ func (s *Service) ReadK8sConfigMap(ctx context.Context, cluster *Cluster) (map[s
 // WriteK8sConfigMapFile 更新 ConfigMap 单文件，可选滚动生效。
 // WriteK8sConfigMapFile updates a single ConfigMap file with optional rolling restart.
 func (s *Service) WriteK8sConfigMapFile(ctx context.Context, cluster *Cluster, fileName, content string, restart bool) error {
+	if cluster != nil && cluster.IsK8sAppTemplate() {
+		return s.writeK8sAppTemplateConfigMapFile(ctx, cluster, fileName, content)
+	}
 	cfg, err := s.requireK8sSession(cluster)
 	if err != nil {
 		return err
@@ -1200,61 +1221,9 @@ func (s *Service) ListK8sImageConnectors(ctx context.Context, clusterID uint) ([
 	if cluster == nil || !cluster.IsKubernetes() {
 		return nil, errors.New("cluster: not a kubernetes cluster")
 	}
-	cfg := cluster.K8sSessionConfig()
-	if cfg == nil || s.k8sManager == nil {
-		return nil, errors.New("cluster: k8s session config or dependencies missing")
-	}
-	mode := cfg.JavaProxy.Mode
-	if mode == "" {
-		mode = k8s.JavaProxyModeManaged
-	}
-	if mode == k8s.JavaProxyModeDisabled {
-		return nil, errors.New("cluster: java proxy disabled, image connectors unavailable")
-	}
-	var base string
-	var client *http.Client
-	if mode == k8s.JavaProxyModeExternal {
-		if cfg.JavaProxy.ExternalURL == "" {
-			return nil, errors.New("cluster: java proxy external_url is empty")
-		}
-		base = strings.TrimRight(cfg.JavaProxy.ExternalURL, "/")
-		client = &http.Client{Timeout: 15 * time.Second}
-	} else {
-		targetCfg := cfg
-		_, serviceName, _ := k8s.ProxyResourceNames(cluster.EffectiveClusterCode())
-		if cfg.JavaProxy.ServiceName != "" {
-			serviceName = cfg.JavaProxy.ServiceName
-		}
-		port := cfg.JavaProxy.Port
-		if mode == k8s.JavaProxyModeReuseCluster && cfg.JavaProxy.ReuseClusterID > 0 {
-			if reuse, err := s.repo.GetByID(ctx, cfg.JavaProxy.ReuseClusterID, false); err == nil && reuse != nil {
-				_, reuseSvc, _ := k8s.ProxyResourceNames(reuse.EffectiveClusterCode())
-				serviceName = reuseSvc
-				if reuseCfg := reuse.K8sSessionConfig(); reuseCfg != nil {
-					targetCfg = reuseCfg
-					if reuseCfg.JavaProxy.ServiceName != "" {
-						serviceName = reuseCfg.JavaProxy.ServiceName
-					}
-					if reuseCfg.JavaProxy.Port > 0 {
-						port = reuseCfg.JavaProxy.Port
-					}
-				}
-			}
-		}
-		if port <= 0 {
-			port = 18080
-		}
-		transport := k8s.NewTransport(s.k8sManager, targetCfg.HostID, targetCfg.Namespace, targetCfg.AccessMode, targetCfg.ExternalBaseURL)
-		baseURL, err := transport.ServiceBaseURL(ctx, serviceName, port)
-		if err != nil {
-			return nil, err
-		}
-		base = baseURL
-		httpClient, err := transport.HTTPClient(ctx, 15*time.Second)
-		if err != nil {
-			return nil, err
-		}
-		client = httpClient
+	base, client, err := s.resolveK8sJavaProxyHTTPClient(ctx, cluster, 15*time.Second)
+	if err != nil {
+		return nil, err
 	}
 
 	type pluginListResponse struct {
@@ -1302,6 +1271,9 @@ func (s *Service) ListK8sImageConnectors(ctx context.Context, clusterID uint) ([
 // Stop snapshots live replicas before scaling to zero, Start restores the snapshot (at
 // least one), Restart rolls every configured workload.
 func (s *Service) executeK8sLifecycleOperation(ctx context.Context, cluster *Cluster, operation OperationType) (*OperationResult, error) {
+	if cluster != nil && cluster.IsApplication() {
+		return nil, errors.New("cluster: start/stop/restart is not supported for kubernetes application templates or ephemeral instances")
+	}
 	cfg, err := s.requireK8sSession(cluster)
 	if err != nil {
 		return nil, err

@@ -26,6 +26,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -261,6 +262,27 @@ func (m *ClientManager) RESTConfig(ctx context.Context, hostID uint) (*rest.Conf
 	return entry.restConfig, nil
 }
 
+// APIHost 提取指定主机 K8s APIServer 地址中的主机名或 IP，供外部访问模式拼装 NodePort 地址（零额外 RBAC）。
+// APIHost extracts the hostname/IP from the host's K8s API server URL for external NodePort dialing without extra RBAC.
+func (m *ClientManager) APIHost(ctx context.Context, hostID uint) (string, error) {
+	cfg, err := m.RESTConfig(ctx, hostID)
+	if err != nil {
+		return "", err
+	}
+	raw := strings.TrimSpace(cfg.Host)
+	if raw == "" {
+		return "", fmt.Errorf("k8s: host %d api server url is empty", hostID)
+	}
+	if !strings.Contains(raw, "://") {
+		raw = "https://" + raw
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil || strings.TrimSpace(parsed.Hostname()) == "" {
+		return "", fmt.Errorf("k8s: invalid api server url %q", cfg.Host)
+	}
+	return parsed.Hostname(), nil
+}
+
 // Clientset 返回指定主机的 Clientset。
 // Clientset returns the clientset for a host.
 func (m *ClientManager) Clientset(ctx context.Context, hostID uint) (kubernetes.Interface, error) {
@@ -368,6 +390,15 @@ var RBACOptionalRules = []struct {
 	{"", "services", "", "delete"},
 	{"", "configmaps", "", "delete"},
 	{"", "pods", "", "delete"},
+	// Application 提交可选权限：不阻塞仅使用 Session 模式的最小权限主机，但在创建/提交 Application 时由 CanSubmitApplications 校验。
+	// Optional Application submit rules: never block Session-only minimal hosts, checked by CanSubmitApplications for Application mode.
+	{"batch", "jobs", "", "get"},
+	{"batch", "jobs", "", "list"},
+	{"batch", "jobs", "", "create"},
+	{"batch", "jobs", "", "patch"},
+	{"batch", "jobs", "", "delete"},
+	{"", "pods", "", "deletecollection"},
+	{"", "events", "", "list"},
 }
 
 // RBACExtendedRules 用于识别全面授权能力（跨命名空间枚举与自动建 SA/Role/RoleBinding）。
@@ -563,6 +594,46 @@ func CanDeleteWorkloads(items []RBACCheckItem) bool {
 		rbacRuleAllowed(items, "deployments", "delete") &&
 		rbacRuleAllowed(items, "services", "delete") &&
 		rbacRuleAllowed(items, "configmaps", "delete")
+}
+
+// MissingApplicationSubmitRules 返回零删除最小集下缺失的 Application 提交权限明细。
+// MissingApplicationSubmitRules lists missing rules from the zero-delete minimal Application submit set.
+func MissingApplicationSubmitRules(items []RBACCheckItem) []string {
+	required := []struct {
+		label    string
+		resource string
+		verbs    []string
+	}{
+		{"batch/jobs", "jobs", []string{"get", "list", "create", "patch"}},
+		{"pods", "pods", []string{"list"}},
+		{"services", "services", []string{"create"}},
+		{"secrets", "secrets", []string{"create"}},
+	}
+	missing := make([]string, 0)
+	for _, entry := range required {
+		var missingVerbs []string
+		for _, verb := range entry.verbs {
+			if !rbacRuleAllowed(items, entry.resource, verb) {
+				missingVerbs = append(missingVerbs, verb)
+			}
+		}
+		if len(missingVerbs) > 0 {
+			missing = append(missing, fmt.Sprintf("%s (%s)", entry.label, strings.Join(missingVerbs, "/")))
+		}
+	}
+	return missing
+}
+
+// CanSubmitApplications 判断凭据是否具备提交、观测与挂起终止 Kubernetes Application 作业的零删除最小权限。
+// CanSubmitApplications reports whether the credential satisfies the zero-delete minimal Application submit set.
+func CanSubmitApplications(items []RBACCheckItem) bool {
+	return len(MissingApplicationSubmitRules(items)) == 0
+}
+
+// CanDeleteApplications 判断凭据是否支持强制删除 Application Job（否则取消时降级为 suspend 挂起终止）。
+// CanDeleteApplications reports whether the credential can hard-delete Application Jobs (otherwise cancel suspends them).
+func CanDeleteApplications(items []RBACCheckItem) bool {
+	return rbacRuleAllowed(items, "jobs", "delete")
 }
 
 // CanManageRBAC 判断当前凭据是否具备按集群自动创建隔离 ServiceAccount/Role/RoleBinding 的权限。
@@ -772,6 +843,14 @@ func (m *ClientManager) ListNamespaceObjects(ctx context.Context, hostID uint, n
 		}
 	case "pvcs":
 		list, err := clientset.CoreV1().PersistentVolumeClaims(namespace).List(ctx, metav1.ListOptions{})
+		if err != nil {
+			return nil, err
+		}
+		for _, item := range list.Items {
+			names = append(names, item.Name)
+		}
+	case "configmaps":
+		list, err := clientset.CoreV1().ConfigMaps(namespace).List(ctx, metav1.ListOptions{})
 		if err != nil {
 			return nil, err
 		}

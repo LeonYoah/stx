@@ -193,17 +193,19 @@ func (s *Service) k8sSTXJavaProxyStatus(ctx context.Context, clusterInfo *Cluste
 		}
 	}
 
-	// 探活决定 Healthy：managed/reuse 走 K8sTransport 经 API 代理访问 Service。
-	// Health probing decides Healthy: managed/reuse go through K8sTransport via the
-	// apiserver proxy to reach the service.
+	// 探活决定 Healthy：managed/reuse 经 ResolveJavaProxyBaseURL 解析（in_cluster 走集群内 DNS，external 自动走 NodePort 或覆写地址）。
+	// Health probing resolves via ResolveJavaProxyBaseURL (in_cluster DNS or external NodePort/override).
 	if status.Running || mode == k8s.JavaProxyModeReuseCluster {
-		transport := k8s.NewTransport(s.k8sManager, cfg.HostID, targetNs, cfg.AccessMode, cfg.ExternalBaseURL)
-		if base, err := transport.ServiceBaseURL(ctx, targetService, port); err == nil {
-			if client, err := transport.HTTPClient(ctx, 6*time.Second); err == nil {
-				if resp, err := client.Get(strings.TrimRight(base, "/") + "/healthz"); err == nil {
-					resp.Body.Close()
-					status.Healthy = resp.StatusCode >= 200 && resp.StatusCode < 300
-					status.Running = true
+		if targetCfg, targetCode, err := s.resolveK8sJavaProxyTarget(ctx, clusterInfo); err == nil {
+			if base, err := k8s.ResolveJavaProxyBaseURL(ctx, s.k8sManager, targetCfg, targetCode); err == nil {
+				status.Endpoint = base
+				transport := k8s.NewTransport(s.k8sManager, targetCfg.HostID, targetCfg.Namespace, targetCfg.AccessMode, targetCfg.ExternalBaseURL)
+				if client, err := transport.HTTPClient(ctx, 6*time.Second); err == nil {
+					if resp, err := client.Get(strings.TrimRight(base, "/") + "/healthz"); err == nil {
+						resp.Body.Close()
+						status.Healthy = resp.StatusCode >= 200 && resp.StatusCode < 300
+						status.Running = true
+					}
 				}
 			}
 		}

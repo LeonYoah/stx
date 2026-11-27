@@ -29,6 +29,7 @@ import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
 import com.sun.net.httpserver.HttpServer;
 import io.github.leonyoah.stx.proxy.service.catalog.CatalogProbeService;
+import io.github.leonyoah.stx.proxy.service.config.ConfigDefaultsService;
 import io.github.leonyoah.stx.proxy.service.config.ConfigResourceService;
 import io.github.leonyoah.stx.proxy.service.config.ConfigValidationService;
 import io.github.leonyoah.stx.proxy.service.config.PreviewConfigService;
@@ -64,6 +65,7 @@ public class StxJavaProxyServer {
 
     private final HttpServer httpServer;
     private final ExecutorService executorService;
+    private final ConfigDefaultsService configDefaultsService;
     private final ConfigResourceService configResourceService;
     private final ConfigValidationService configValidationService;
     private final CatalogProbeService catalogProbeService;
@@ -86,6 +88,7 @@ public class StxJavaProxyServer {
         this(
                 HttpServer.create(new InetSocketAddress(port), 0),
                 Executors.newFixedThreadPool(workerThreads),
+                new ConfigDefaultsService(),
                 new ConfigResourceService(),
                 new ConfigValidationService(),
                 new CatalogProbeService(),
@@ -108,6 +111,7 @@ public class StxJavaProxyServer {
     StxJavaProxyServer(
             HttpServer httpServer,
             ExecutorService executorService,
+            ConfigDefaultsService configDefaultsService,
             ConfigResourceService configResourceService,
             ConfigValidationService configValidationService,
             CatalogProbeService catalogProbeService,
@@ -127,6 +131,7 @@ public class StxJavaProxyServer {
             SinkSaveModePreviewService sinkSaveModePreviewService) {
         this.httpServer = httpServer;
         this.executorService = executorService;
+        this.configDefaultsService = configDefaultsService;
         this.configResourceService = configResourceService;
         this.configValidationService = configValidationService;
         this.catalogProbeService = catalogProbeService;
@@ -172,6 +177,28 @@ public class StxJavaProxyServer {
                     memory.put("maxMemoryMb", runtime.maxMemory() / (1024 * 1024));
                     resp.put("jvmMemory", memory);
                     writeJson(exchange, 200, resp);
+                });
+        httpServer.createContext(
+                "/api/v1/config/defaults",
+                exchange -> {
+                    try {
+                        String method = exchange.getRequestMethod();
+                        Map<String, Object> request;
+                        if ("GET".equalsIgnoreCase(method)) {
+                            request = Collections.emptyMap();
+                        } else if ("POST".equalsIgnoreCase(method)) {
+                            request = parseRequest(exchange.getRequestBody());
+                        } else {
+                            writeJson(exchange, 405, errorBody("Method not allowed"));
+                            return;
+                        }
+                        writeJson(exchange, 200, configDefaultsService.readDefaults(request));
+                    } catch (ProxyException e) {
+                        writeJson(exchange, e.getStatusCode(), errorBody(e.getMessage()));
+                    } catch (Exception e) {
+                        LOG.error("Failed to read default configs", e);
+                        writeJson(exchange, 500, errorBody(e.getMessage()));
+                    }
                 });
         httpServer.createContext(
                 "/api/v1/config/validate",

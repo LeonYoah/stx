@@ -535,6 +535,11 @@ func (s *Service) collectManagedMetricsTargets(ctx context.Context) ([]*managedM
 	seen := make(map[string]struct{})
 
 	for _, c := range clusters {
+		// 隔离边界 4：Application 模板无常驻引擎 Pod，跳过指标抓取目标生成。
+		// Isolation boundary #4: Application templates host no engine pods; skip metrics scrape target generation.
+		if c == nil || c.IsK8sAppTemplate() {
+			continue
+		}
 		if c.IsKubernetes() {
 			results = append(results, s.collectK8sMetricsTargets(ctx, c, metricsPath)...)
 			continue
@@ -975,6 +980,20 @@ func (s *Service) collectK8sMetricsTargets(ctx context.Context, c *cluster.Clust
 	path := cfg.MetricsPath
 	if path == "" {
 		path = metricsPath
+	}
+	if cfg.AccessMode == k8s.AccessModeExternal {
+		base, baseErr := k8s.ResolveMasterBaseURL(ctx, s.k8sManager, cfg, c.EffectiveClusterCode())
+		if baseErr != nil {
+			return out
+		}
+		return append(out, &managedMetricsTarget{
+			ClusterID:   c.ID,
+			ClusterName: strings.TrimSpace(c.Name),
+			Env:         resolveClusterEnvLabel(c),
+			Target:      c.EffectiveClusterCode(),
+			ProbeURL:    strings.TrimRight(base, "/") + ensureLeadingSlash(path),
+			Transport:   rt,
+		})
 	}
 	for _, pod := range pods {
 		if pod == nil || pod.PodIP == "" {

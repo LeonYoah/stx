@@ -140,6 +140,7 @@ import {
 
 
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
+import {isEphemeralAppCluster} from '@/lib/infra';
 import {JobDetailDialog} from '@/components/common/sync/job-detail/JobDetailDialog';
 import type {JobDetailTab} from '@/components/common/sync/job-detail/types';
 import {
@@ -986,6 +987,8 @@ export function DataSyncStudio() {
     useState<VariableRow | null>(null);
   const [logsDialogOpen, setLogsDialogOpen] = useState(false);
   const [logFilterMode, setLogFilterMode] = useState<LogFilterMode>('all');
+  const [logRole, setLogRole] = useState<'master' | 'worker'>('master');
+  const [logPod, setLogPod] = useState('');
   const [logSearchTerm, setLogSearchTerm] = useState('');
   const [pluginPanelLoading, setPluginPanelLoading] = useState(false);
   const [pluginTemplateLoadingText, setPluginTemplateLoadingText] = useState<
@@ -1178,17 +1181,29 @@ export function DataSyncStudio() {
   // Log / checkpoint data comes from the shared hooks (extracted from the former inline implementation,
   // reused by the dashboard JobDetailHost): the normal view and the expanded dialog each hold their own
   // useJobLogs instance, still sharing the same selectedJobId pointer.
+  const isSelectedK8sAppJob =
+    ((selectedJob?.submit_spec ?? {}) as Record<string, unknown>)[
+      'execution_backend'
+    ] === 'kubernetes_application';
+  useEffect(() => {
+    setLogRole('master');
+    setLogPod('');
+  }, [selectedJobId]);
   const {result: jobLogs, loading: logsLoading} = useJobLogs({
     jobId: selectedJobId,
     enabled: logsVisible,
     keyword: logSearchTerm,
     level: logFilterMode,
+    role: isSelectedK8sAppJob ? logRole : undefined,
+    pod: isSelectedK8sAppJob && logPod ? logPod : undefined,
   });
   const {result: expandedJobLogs, loading: expandedLogsLoading} = useJobLogs({
     jobId: selectedJobId,
     enabled: logsDialogOpen,
     keyword: logSearchTerm,
     level: logFilterMode,
+    role: isSelectedK8sAppJob ? logRole : undefined,
+    pod: isSelectedK8sAppJob && logPod ? logPod : undefined,
     expanded: true,
   });
   const {
@@ -1433,7 +1448,11 @@ export function DataSyncStudio() {
           services.sync.getTree(),
         ]);
         const items = treeData.items || [];
-        const loadedClusters = clusterData.clusters || [];
+        // 硬隔离边界 #2：工作台仅保留受管集群与 Application 模板，剔除临时 Application 实例。
+        // Hard isolation boundary #2: keep only managed clusters & App templates, stripping ephemeral instances.
+        const loadedClusters = (clusterData.clusters || []).filter(
+          (c) => !isEphemeralAppCluster(c),
+        );
         setClusters(loadedClusters);
         setTree(items);
 
@@ -4152,6 +4171,20 @@ export function DataSyncStudio() {
     updateEditor('definition', next);
   };
 
+  // Kubernetes Application 任务级覆盖参数写入 definition.k8s_application，留空时移除键沿用模板默认。
+  // Store task-level Kubernetes Application overrides in definition.k8s_application; remove when empty.
+  const handleAppOverridesChange = (
+    overrides: Record<string, unknown> | null,
+  ) => {
+    const next = {...editor.definition};
+    if (!overrides || Object.keys(overrides).length === 0) {
+      delete next['k8s_application'];
+    } else {
+      next['k8s_application'] = overrides;
+    }
+    updateEditor('definition', next);
+  };
+
   const handleScheduleDraftChange = (value: TaskScheduleValue) => {
     setScheduleDraft(value);
   };
@@ -5583,6 +5616,12 @@ export function DataSyncStudio() {
               stopTimeoutMinutes={getTaskTimeoutMinutes(editor.definition, 'stop_timeout_minutes')}
               timeoutDefaults={taskTimeoutDefaults}
               onTaskTimeoutChange={handleTaskTimeoutChange}
+              appOverrides={
+                (editor.definition?.['k8s_application'] as
+                  | Record<string, unknown>
+                  | undefined) ?? null
+              }
+              onAppOverridesChange={handleAppOverridesChange}
               alertTaskId={editor.id || null}
               alertTaskName={editor.name}
               alertCanEdit={editor.canEdit ?? true}
@@ -5857,6 +5896,10 @@ export function DataSyncStudio() {
                   loading={logsLoading}
                   filterMode={logFilterMode}
                   onFilterChange={setLogFilterMode}
+                  logRole={logRole}
+                  onLogRoleChange={setLogRole}
+                  logPod={logPod}
+                  onLogPodChange={setLogPod}
                   onExpand={() => {
                     setLogsDialogOpen(true);
                   }}
@@ -6389,6 +6432,10 @@ export function DataSyncStudio() {
             loading={logsLoading}
             filterMode={logFilterMode}
             onFilterChange={setLogFilterMode}
+            logRole={logRole}
+            onLogRoleChange={setLogRole}
+            logPod={logPod}
+            onLogPodChange={setLogPod}
             onExpand={() => {
               setLogsDialogOpen(true);
             }}

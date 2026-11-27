@@ -152,3 +152,224 @@
 | 工作台 `local` 本地执行模式 (`sync_local_*`) | 由 K8s App 模式（STIP-41）自然承接，K8s 集群隐藏 `local` 模式 | 🔄 由 App 模式替代 |
 | `stx-java-proxy` 托管与 Runtime Storage 本地探测 | 伴生 `stx-java-proxy` Deployment 统一承接 HTTP 调用 | ✅ 完全替代 |
 
+---
+
+## 6. K8s RBAC 权限与身份治理评审定稿方案（2026-11-28 Infra 专项审查）
+
+基于 Kubernetes 原生控制器（Job Controller / TTL Controller / Garbage Collector）底层机制与 Apache SeaTunnel `seatunnel-resource-managers/kubernetes` 源码级核对，对 STX 管理 Kubernetes 集群的权限与 ServiceAccount 身份模型做如下收敛定稿。
+
+### 6.1 核心身份收敛：从“3 账号”简化为“1 + 1 极简模型”
+
+#### 1. 源码级事实对比：为什么砍掉 Session 模式的 `seatunnel-runner` 引导，而必须保留 App 模式的 `seatunnel-application`？
+
+| 运行模式 | 引擎运行态 SA | 是否需要创建？ | SeaTunnel & STX 源码级依据 |
+| --- | --- | --- | --- |
+| **常驻集群模式**<br>(`kubernetes_session`) | 原设计 `seatunnel-runner`<br>(`endpoints/pods/services: get/list/watch`) | ❌ **完全不需要，彻底移除引导** | 1. 常驻模式的 Master/Worker Pod 由 `StatefulSet` 控制器拉起，引擎自身不创建或删除任何 Pod。<br>2. STX `internal/pkg/k8s/session_render.go` 固定将 `hazelcast-*.yaml` 渲染为 `join.kubernetes.service-dns: <cluster>.<ns>.svc.cluster.local`。`hazelcast-kubernetes` 插件在 `service-dns` 模式下直接走 `DnsEndpointResolver`（CoreDNS 解析），**0 次调用 Kubernetes API Server**。<br>3. 常驻集群默认使用命名空间 `default` SA 且可关闭 Token 挂载（`automountServiceAccountToken: false`）。 |
+| **App 作业模式**<br>(`kubernetes_application`) | `seatunnel-application`<br>(`pods: get/list/watch/create/delete/deletecollection` + `batch/jobs: get`) | ✅ **100% 必须创建** | 1. 提交端（STX 或官方 `seatunnel-application.sh`）在提交时**只创建 1 个跑 Master Pod 的 `batch/v1 Job`、1 个 `Headless Service` 和 1 个 `Secret(job.conf)`，不创建任何 Worker Pod**（`WorkerPodFactory.java`：`Workers are created by the application master, not by the submitter`）。<br>2. Master Pod 启动 `SeatunnelKubernetesApplicationCli` 后，通过 `KubernetesClientFactory.create(..., true)` 读取容器内挂载的 In-Cluster SA Token 连接 K8s API。<br>3. `KubernetesResourceManagerDriver` 在运行期必须执行 5 项 K8s API 调用：<br>① `api.getJob(applicationId)`（`batch/jobs: get`，读取 Owner Job UID 用于给 Worker Pod 挂 `OwnerReference`）；<br>② `api.watchPods(...)`（`pods: list, watch`，启动 `SharedIndexInformer` 监听 Worker 异常退出，`403` 直接判定为 `isNonRetryable` 终止作业）；<br>③ `api.createPod(...)`（`pods: create`，按 `worker-count` 动态拉起 Worker Pod）；<br>④ `api.deletePod(name)`（`pods: delete`，单 Worker 释放或竞态补偿）；<br>⑤ `api.deleteWorkers(job.getName())`（`pods: deletecollection`，作业结束 `finally` 块调 `deleteCollectionNamespacedPod` 批量清理 Worker，若 `403` 会导致已完成作业退出码变 `1` 报错且 Worker 泄漏）。 |
+
+#### 2. 全平台“1 + 1”正交身份与 Token 挂载矩阵（最小攻击面）
+
+```mermaid
+flowchart LR
+    subgraph ControlPlane["1. 控制面身份 (主机级，配 1 次)"]
+        STX["STX Server"] -->|持有 Token / Kubeconfig| ManagerSA["ServiceAccount: stx-manager<br/>负责部署 StatefulSet/Deployment/Job/Service/CM/Secret<br/>以及拉取 Pod 状态、Events 与 Logs"]
+    end
+
+    subgraph DataPlaneSession["2A. 常驻集群数据面 (Session 模式)"]
+        STS["Master / Worker StatefulSet"] -->|service-dns CoreDNS 组网| NoSA["默认 default SA<br/>automountServiceAccountToken: false<br/>【无需任何 K8s RBAC】"]
+        ProxyS["伴生 stx-java-proxy Deployment"] --> NoSA
+    end
+
+    subgraph DataPlaneApp["2B. 作业集群数据面 (Application 模式)"]
+        AppMaster["App Master Pod (batch/v1 Job)"] -->|In-Cluster Token| AppSA["ServiceAccount: seatunnel-application<br/>【必填】仅限管理 Worker Pod 与读自身 Job"]
+        AppWorker["App Worker Pods (由 Master 动态创建)"] --> NoSA2["automountServiceAccountToken: false<br/>【无 Token / 无 K8s RBAC】"]
+        ProxyA["模板伴生 stx-java-proxy Deployment"] --> NoSA2
+    end
+
+    ManagerSA -->|创建 & 管控| STS & ProxyS & AppMaster & ProxyA
+    AppSA -->|动态 create / watch / deletecollection| AppWorker
+```
+
+| 组件 / Pod 角色 | 绑定的 ServiceAccount | `automountServiceAccountToken` | K8s API 权限边界 |
+| --- | --- | --- | --- |
+| **STX Server（控制面）** | `stx-manager`（外部 Token/Kubeconfig） | N/A（集群外或控制面持有） | 单命名空间工作负载部署、配置下发、Job 提交与状态/日志观测 |
+| **Session Master / Worker Pod** | 默认 `default`（高级选项可选填） | **`false`**（未显式指定自定义 SA 时） | **0 权限**（走 CoreDNS `service-dns` 发现） |
+| **伴生 `stx-java-proxy` Pod** | 默认 `default` | **`false`**（Session 与 App 模板统一关闭） | **0 权限**（仅在容器内运行 JVM 做连接器校验与配置解析） |
+| **App Master Job Pod** | `seatunnel-application`（必填，禁止选 `stx-manager`） | **`true`** | 仅限本命名空间 `pods` 管理与 `batch/jobs: get`（碰不到 ConfigMap/Secret/Service/Deployment） |
+| **App Worker Pod** | 同 `kubernetes.service-account` | **`false`**（由 `AbstractWorkloadFactory.podSpec(container, false)` 强制关闭） | **0 权限**（仅通过 Hazelcast TCP 连 Master Pod IP） |
+
+---
+
+### 6.2 Infra 与安全审查发现的机制盲区及修复对策
+
+#### 🔴 P0-1 [K8s 控制器机制缺陷] “零 Delete + `spec.suspend=true`” 不会触发 Job TTL，导致僵尸资源与孤儿 Worker Pod 泄漏
+
+- **问题根因**：
+  1. Kubernetes 的 TTL-After-Finished 控制器（`ttlSecondsAfterFinished`）**仅对已进入终态（`status.conditions` 为 `Complete` 或 `Failed`）的 Job 启动倒计时回收**。
+  2. 当用户在 STX 页面取消作业（`CancelApplication`）或提交中途第 2/3 步失败触发 `compensate()` 回滚时，若 `stx-manager` 没有 `batch/jobs: delete` 权限，`internal/pkg/k8s/application.go` 原逻辑降级为 Patch `spec.suspend=true`。
+  3. 被 `suspend=true` 的 Job 处于 `Suspended` 状态（**既非 `Complete` 也非 `Failed`**），导致 **`ttlSecondsAfterFinished` 永远不会触发**！该 Job 及其通过 `OwnerReference` 关联的 `Secret(job.conf)`、`Headless Service` 将成为永久僵尸对象。
+  4. 同时，App 模式的 Worker Pod 是由 Master Pod 直接调 `CoreV1.CreateNamespacedPod` 创建的独立 Pod（虽挂了 `OwnerReference -> Job`，但不归 Job Controller 的 `suspend` 管辖）。当 Job 仅被 `suspend=true`（Job 对象未被删除）且 `stx-manager` 无 `pods: deletecollection` 权限时，Job Controller 只会杀掉 Master Pod；一旦 Master 被杀前未删完 Worker，**Worker Pod 不会触发 OwnerReference GC，将变成孤儿 Pod 持续空跑消耗 CPU/内存**。
+- **双层闭环修复方案**：
+  1. **RBAC 模板层（推荐标准形态）**：在 `stx-manager-role` 的 Application 可选块中，为 `batch/jobs` 赋予 `delete` 权限，为 `pods` 赋予 `delete`, `deletecollection` 权限。
+     - **安全性保持不变**：依然**不授予 `secrets: delete`、不授予 `services: delete`、不授予 `statefulsets/deployments: delete`**。只要删除瞬态 Owner `Job`，K8s Garbage Collector 就会通过 `OwnerReference -> Job` 自动级联删除该作业的 `Secret(job.conf)`、`Headless Service` 与 `Worker Pods`，绝不会误伤常驻集群或用户自有 Secret。
+  2. **代码兜底增强（应对严禁任何 `delete` 动词的极端合规环境）**：在 `application.go` 的 `deleteApplicationWithClient` 中，当 `Jobs.Delete` 返回 `403 Forbidden` 时，除先挂起/终止 Pod 外，将降级 Patch 改为设置 **`spec.activeDeadlineSeconds = 1`（并保持 `suspend: false` 或配合终止）**，强制让 K8s Job Controller 将 Job 推入 **`Failed (Reason: DeadlineExceeded)` 终态**——一旦进入 `Failed` 终态，K8s 原生 `ttlSecondsAfterFinished` 即可正常接管并在 TTL 到期后自动级联 GC 全部从属资源。
+
+#### 🔴 P0-2 [安全边界认知] Workload `create/patch` + `pods/log: get` 的命名空间内隐式提权防护
+
+- **威胁模型**：在 Kubernetes RBAC 中，即使 `stx-manager` 没有 `secrets: get/list`，只要拥有 `deployments/statefulsets/jobs: create/patch` + `pods/log: get`，攻击者在拿到 Token 后即可通过下发一个挂载同 Namespace 内任意 Secret 或绑定 `seatunnel-application` SA 的 Pod，并将 Secret 内容打印到 stdout 后经 `pods/log` 读走。
+- **生产落地安全基线**：
+  1. **专属 Namespace 铁律**：`seatunnel-min` 必须作为 SeaTunnel 专属工作负载命名空间，严禁与存放核心业务网关私钥、主库 Root 凭据或其他高敏微服务的 Namespace 混用。
+  2. **可吊销 Token 签发规范**：避免使用无绑定对象的纯无状态 `kubectl create token`（泄露后除非删 SA 否则无法单点吊销，且易被公有云 `--service-account-max-token-expiration` 静默截断）。生产环境推荐绑定锚点 Secret 签发（删除该 Secret 即可秒级吊销 Token）：
+     ```bash
+     kubectl -n seatunnel-min create secret generic stx-manager-token-anchor
+     kubectl -n seatunnel-min create token stx-manager \
+       --duration=8760h \
+       --bound-object-kind=Secret \
+       --bound-object-name=stx-manager-token-anchor
+     ```
+  3. **准入控制与 PodSecurity**：建议在目标 Namespace 开启 `pod-security.kubernetes.io/enforce: baseline`（禁止 `privileged`、`hostNetwork`、`hostPath` 节点逃逸）及 `ResourceQuota`。
+
+#### 🟠 P1 [细项补齐] 权限动词对齐
+- `stx-manager-role` 中 `services`、`configmaps` 补齐 `patch` 动词；`replicasets` 补齐 `get` 动词；
+- `seatunnel-application-role` 中 `pods` 补齐 `get` 动词（`["get", "list", "watch", "create", "delete", "deletecollection"]`）。
+
+---
+
+### 6.3 评审定稿的两套标准 RBAC 模板
+
+#### 模板 1：STX 控制面单命名空间权限模板（`stx-manager`）
+
+```yaml
+# STX 控制面单命名空间权限模板 / STX single-namespace control-plane RBAC template
+# 仅授权 STX 控制面在当前命名空间内部署、更新与读取日志 / Scoped strictly to control-plane deploy, update, and logs in one namespace
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: stx-manager
+  namespace: seatunnel-min
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: stx-manager-role
+  namespace: seatunnel-min
+rules:
+  # --- 核心运行时与部署必选权限 / Core runtime & deploy permissions ---
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["services", "configmaps"]
+    verbs: ["get", "list", "create", "update", "patch"]
+  - apiGroups: [""]
+    resources: ["serviceaccounts", "persistentvolumeclaims"]
+    verbs: ["get", "list"]
+  - apiGroups: ["apps"]
+    resources: ["statefulsets", "deployments"]
+    verbs: ["get", "list", "create", "update", "patch"]
+  - apiGroups: ["apps"]
+    resources: ["replicasets"]
+    verbs: ["get", "list"]
+  # --- 可选块：支持提交、观测与回收 Kubernetes Application 作业 ---
+  # --- （secrets 仅盲写 create；删除/TTL 回收 Owner Job 时由 K8s GC 按 OwnerReference 级联清理 Secret/Service/Worker）---
+  # --- Optional: Submit, observe, and reclaim Kubernetes Application jobs ---
+  # --- (blind-create secrets only; OwnerReference -> Job cascades GC for Secret/Service/Worker pods) ---
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["get", "list", "create", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["delete", "deletecollection"]
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["list"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: stx-manager-binding
+  namespace: seatunnel-min
+subjects:
+  - kind: ServiceAccount
+    name: stx-manager
+    namespace: seatunnel-min
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: stx-manager-role
+```
+
+#### 模板 2：SeaTunnel Application 引擎运行账号权限模板（`seatunnel-application`）
+
+```yaml
+# SeaTunnel Kubernetes Application 引擎运行账号权限模板（与 STX 控制面账号完全独立）
+# Standalone SeaTunnel Kubernetes Application engine RBAC template (isolated from STX control-plane SA)
+# Application 模式下 Master Pod 需按需动态创建与回收 Worker Pod，请提前在目标命名空间应用此模板
+# Required in Application mode so the Master Pod can dynamically create and reclaim Worker Pods
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: seatunnel-application
+  namespace: seatunnel-min
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: seatunnel-application-role
+  namespace: seatunnel-min
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch", "create", "delete", "deletecollection"]
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: seatunnel-application-binding
+  namespace: seatunnel-min
+subjects:
+  - kind: ServiceAccount
+    name: seatunnel-application
+    namespace: seatunnel-min
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: seatunnel-application-role
+```
+
+---
+
+### 6.4 关于 Kubebuilder 与 SeaTunnel Operator 的选型结论：坚决不造私有 Operator 轮子
+
+1. **为什么不在 STX 内自研私有 Kubebuilder Operator？**
+   - **避免与上游官方 Operator 协议分叉**：上游 Apache SeaTunnel 后续将推进官方 `seatunnel-kubernetes-operator`。若 STX 现在自造私有 CRD（如 `stx.seatunnel.apache.org`），未来必然面临与官方 CRD 字段/状态机不一致的迁移成本。
+   - **保持“单 Namespace 零 CRD 准入”的核心落地优势**：Kubebuilder Operator 依赖集群级全局资源 `CustomResourceDefinition (CRD)`，要求客户集群授予 `cluster-admin` 权限安装。而大量企业用户仅能提供单 Namespace 的 `Role` 权限，严禁安装全局 CRD。STX 当前的“纯 Go `client-go` 直接编排原生 `StatefulSet` / `batch/v1 Job`”方案恰恰填补了无 Operator 权限的受限租户场景。
+2. **未来如何与上游官方 Operator 无缝协同？**
+   - STX 已在 `internal/apps/sync/application_backend.go` 抽象出平台无关的 `ApplicationBackend` 接口（当前实现为 `K8sApplicationBackend`）；
+   - 待上游官方 SeaTunnel Operator 成熟后，STX 仅需新增一个 `K8sOperatorBackend` 实现（下发官方 CR，由集群内 Operator 代建 Master/Worker Pod，届时引擎 Pod 可实现 100% 零 K8s RBAC、STX 控制面权限也可进一步收敛至仅操作 CRD），工作台、对账、监控与伴生 Proxy 层无需重构。
+   - 若团队参与上游官方 Kubebuilder Operator 建设，当前在 `internal/pkg/k8s/` 中沉淀的 `StatefulSet` 探针、PID 1 优雅退出（120s GracePeriod）、Headless Service `PublishNotReadyAddresses` 及 STIP-41 资源组装逻辑可直接平移复用到官方 Operator 的 `Reconcile` 循环中。
+
+---
+
+### 6.5 STX 代码与产品交互改造落地清单
+
+1. **前端交互瘦身（移除 Session `seatunnel-runner` 冗余引导）**：
+   - `frontend/components/common/host/K8sConnectGuideContent.tsx` & `HostDetail.tsx`：移除主机接入完成页与详情页中的 `K8sEngineSATemplateSection`（不再引导创建 `seatunnel-runner` 及绑定主机级默认引擎 SA），主机接入仅聚焦 `stx-manager` 控制面权限；
+   - `frontend/components/common/cluster/wizard/K8sResourcesStep.tsx`：移除常驻集群创建向导高级选项下的 `K8sEngineSATemplateSection` YAML 引导框，`service_account` 仅保留可选下拉/输入框（默认留空即用 `default`）；
+   - `frontend/components/common/cluster/K8sAppTemplateDialog.tsx`：保留 `seatunnel-application` 必填校验与一键复制 `renderSeaTunnelAppRunnerK8sRbacYaml` 模板引导。
+2. **后端预检、部署与模板对齐**：
+   - `internal/apps/cluster/k8s_precheck.go`：移除最小权限模式下未指定常驻集群 `service_account` 时的 Warning 告警，直接作为 `info` 通过；
+   - `internal/pkg/k8s/session_deploy.go` & `java_proxy.go`：常驻集群未显式指定自定义 SA 时停止自动代建无用的 `<cluster_code>` Role/RoleBinding，且常驻引擎 Pod 与伴生 `stx-java-proxy` Pod 统一设置 `AutomountServiceAccountToken: false`；
+   - `internal/pkg/k8s/application.go`：`deleteApplicationWithClient` 在 `Jobs.Delete` 遇 `403 Forbidden` 时补充 `activeDeadlineSeconds: 1` 终态推动逻辑，确保零 Delete 极端环境下仍能触发 K8s `ttlSecondsAfterFinished` 级联回收；
+   - `internal/pkg/k8s/rbac_templates.go` & `frontend/lib/k8s-rbac-templates.ts`：按 §6.3 定稿模板同步更新 verbs 并通过 `TestRBACTemplatesParityWithFrontendTS` 逐字节一致性校验。
+
+

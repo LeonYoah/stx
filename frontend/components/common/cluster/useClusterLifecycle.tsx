@@ -28,7 +28,12 @@ import {useTranslations} from 'next-intl';
 import {Checkbox} from '@/components/arc/checkbox/checkbox';
 import {ConfirmDialog} from '@/components/common/layout';
 import {toast} from '@/lib/toast';
-import {isK8sInfra} from '@/lib/infra';
+import {
+  isApplicationInfra,
+  isK8sAppInstanceInfra,
+  isK8sAppTemplateInfra,
+  isK8sInfra,
+} from '@/lib/infra';
 import services from '@/lib/services';
 import {
   ClusterStatus,
@@ -46,6 +51,16 @@ export interface ClusterActionFlags {
 export function getClusterActionFlags(
   cluster: Pick<ClusterInfo, 'status' | 'infra_type'>,
 ): ClusterActionFlags {
+  // Application 模板与临时实例不支持 Session 风格的启停/重启；仅支持删除（解绑/清理）。
+  // Application templates & ephemeral instances do not support Session start/stop/restart; only delete.
+  if (isApplicationInfra(cluster.infra_type)) {
+    return {
+      canStart: false,
+      canStop: false,
+      canRestart: false,
+      canDelete: cluster.status !== ClusterStatus.DEPLOYING,
+    };
+  }
   // K8s 集群的"删除"即资源生命周期本身（解绑/卸载工作负载），后端允许运行态删除，前端必须对齐。
   // For K8s clusters deletion IS the resource lifecycle (unbind/uninstall workloads);
   // the backend permits deleting running clusters and the frontend must match.
@@ -245,12 +260,19 @@ export function useClusterLifecycle(
   const isDestructiveLifecycle =
     pendingLifecycle?.operation === OperationType.STOP;
 
-  // adopted=解绑并仅清理 STX Java Proxy；stx_deployed=卸载控制面部署的 K8s 资源；非 K8s 走原文案。
-  // adopted=unbind plus STX Java Proxy cleanup only; stx_deployed=uninstall the control-plane
-  // deployed K8s resources; non-K8s keeps the original copy.
+  // adopted=解绑并仅清理 STX Java Proxy；stx_deployed=卸载控制面部署的 K8s 资源；
+  // app_template=删除模板、托管 ConfigMap 与伴生代理；app_instance=删除临时实例登记；非 K8s 走原文案。
+  // adopted=unbind + proxy cleanup; stx_deployed=uninstall deployed resources;
+  // app_template=remove template, managed ConfigMap & companion proxy; app_instance=remove ephemeral record.
   const deleteDialogK8sKind = (() => {
     if (!pendingDelete || !isK8sInfra(pendingDelete.infra_type)) {
       return null;
+    }
+    if (isK8sAppTemplateInfra(pendingDelete.infra_type)) {
+      return 'app_template';
+    }
+    if (isK8sAppInstanceInfra(pendingDelete.infra_type)) {
+      return 'app_instance';
     }
     const cfg = (pendingDelete.config as Record<string, unknown> | undefined)?.['kubernetes'] as
       | Record<string, unknown>
@@ -313,11 +335,15 @@ export function useClusterLifecycle(
         }}
       >
         <p className='text-sm text-muted-foreground'>
-          {deleteDialogK8sKind === 'adopted'
-            ? t('cluster.k8s.deleteAdoptedDesc')
-            : deleteDialogK8sKind === 'stx_deployed'
-              ? t('cluster.k8s.deleteDeployedDesc')
-              : t('cluster.deleteConfirmWarning')}
+          {deleteDialogK8sKind === 'app_template'
+            ? t('cluster.k8s.deleteAppTemplateDesc')
+            : deleteDialogK8sKind === 'app_instance'
+              ? t('cluster.k8s.deleteEphemeralDesc')
+              : deleteDialogK8sKind === 'adopted'
+                ? t('cluster.k8s.deleteAdoptedDesc')
+                : deleteDialogK8sKind === 'stx_deployed'
+                  ? t('cluster.k8s.deleteDeployedDesc')
+                  : t('cluster.deleteConfirmWarning')}
         </p>
         {deleteDialogK8sKind === null ? (
           <div className='pt-1'>

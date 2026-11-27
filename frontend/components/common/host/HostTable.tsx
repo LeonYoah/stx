@@ -300,8 +300,8 @@ export function HostTable({
                   <span className='font-mono tabular-nums'>
                     {host.k8s_version || '-'}
                   </span>
-                  {host.k8s_permission_mode ? (
-                    <span className='text-[11px] text-muted-foreground'>
+                  {host.k8s_permission_mode === 'insufficient' ? (
+                    <span className='text-[11px] font-medium text-destructive'>
                       {getK8sPermissionModeLabel(host.k8s_permission_mode, t)}
                     </span>
                   ) : null}

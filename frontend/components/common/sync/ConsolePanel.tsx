@@ -25,6 +25,7 @@ import {
   Maximize2,
 } from 'lucide-react';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
+import {Select} from '@/components/arc/select/select';
 import {Badge} from '@/components/ui/badge';
 import {Skeleton} from '@/components/ui/skeleton';
 import {Button} from '@/components/ui/button';
@@ -152,6 +153,10 @@ export function ConsolePanel({
   loading,
   filterMode,
   onFilterChange,
+  logRole = 'master',
+  onLogRoleChange,
+  logPod = '',
+  onLogPodChange,
   onExpand,
 }: {
   job: SyncJobSummary | null;
@@ -159,6 +164,11 @@ export function ConsolePanel({
   loading: boolean;
   filterMode: LogFilterMode;
   onFilterChange: (mode: LogFilterMode) => void;
+  /** Kubernetes Application Pod 角色/实例切换 / Pod role & pod selector for Kubernetes Application jobs */
+  logRole?: 'master' | 'worker';
+  onLogRoleChange?: (role: 'master' | 'worker') => void;
+  logPod?: string;
+  onLogPodChange?: (pod: string) => void;
   /** 大日志弹窗入口；不传时隐藏「展开」按钮（如大盘 JobDetailHost，见该文件头说明）。/ Full log viewer entry; the expand button is hidden when omitted (e.g. the dashboard JobDetailHost, see that file's header note). */
   onExpand?: () => void;
 }) {
@@ -167,6 +177,12 @@ export function ConsolePanel({
     return <div className='text-sm text-muted-foreground'>{t('noLogs')}</div>;
   }
   const displayStatus = getDisplayJobLifecycleStatus(job);
+  const submitSpec = (job.submit_spec ?? {}) as Record<string, unknown>;
+  const isK8sAppJob =
+    submitSpec['execution_backend'] === 'kubernetes_application';
+  const podOptions = (logsResult?.pods || []).filter(
+    (p) => !logRole || p.role === logRole,
+  );
   const combinedLogs = [logsResult?.logs || '', logsResult?.metrics_log || '']
     .filter((part) => part.trim() !== '')
     .join("\n");
@@ -234,7 +250,34 @@ export function ConsolePanel({
                 </Badge>
               ) : null}
             </div>
-            <div className='flex shrink-0 items-center gap-2 whitespace-nowrap'>
+            <div className='flex shrink-0 flex-wrap items-center gap-2 whitespace-nowrap'>
+              {isK8sAppJob && onLogRoleChange ? (
+                <SegmentedControl
+                  label={t('appLogRoleLabel')}
+                  value={logRole}
+                  onValueChange={(value) => {
+                    onLogRoleChange(value as 'master' | 'worker');
+                    onLogPodChange?.('');
+                  }}
+                  options={[
+                    {value: 'master', label: t('appLogRoleMaster')},
+                    {value: 'worker', label: t('appLogRoleWorker')},
+                  ]}
+                />
+              ) : null}
+              {isK8sAppJob && onLogPodChange && podOptions.length > 1 ? (
+                <div className='w-44'>
+                  <Select
+                    aria-label={t('appLogPodSelect')}
+                    value={logPod || podOptions[0]?.name || ''}
+                    onValueChange={onLogPodChange}
+                    options={podOptions.map((p) => ({
+                      value: p.name,
+                      label: p.name,
+                    }))}
+                  />
+                </div>
+              ) : null}
               <SegmentedControl
                 label={t('logs')}
                 value={filterMode}

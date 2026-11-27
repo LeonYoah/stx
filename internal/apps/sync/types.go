@@ -20,6 +20,8 @@ package sync
 import (
 	"encoding/json"
 	"time"
+
+	"github.com/LeonYoah/stx/internal/pkg/k8s"
 )
 
 // CreateTaskRequest represents the payload for creating a sync workspace node.
@@ -112,11 +114,12 @@ type TaskDraftPayload struct {
 
 // TaskActionRequest represents an action request with an optional unsaved draft.
 type TaskActionRequest struct {
-	Draft        *TaskDraftPayload `json:"draft,omitempty"`
-	Variables    map[string]string `json:"variables,omitempty"`
-	ExternalRef  string            `json:"external_ref,omitempty"`
-	ScheduleTime string            `json:"schedule_time,omitempty"`
-	CloseJob     *bool             `json:"close_job,omitempty"`
+	Draft                *TaskDraftPayload            `json:"draft,omitempty"`
+	Variables            map[string]string            `json:"variables,omitempty"`
+	ExternalRef          string                       `json:"external_ref,omitempty"`
+	ScheduleTime         string                       `json:"schedule_time,omitempty"`
+	CloseJob             *bool                        `json:"close_job,omitempty"`
+	ApplicationOverrides *k8s.ApplicationJobOverrides `json:"application_overrides,omitempty"`
 }
 
 // PreviewTaskRequest represents optional preview execution parameters.

@@ -26,6 +26,7 @@ import {DEFAULT_STX_MANAGER_SA} from '@/lib/k8s-rbac-templates';
 import {K8sEngineSATemplateSection} from '@/components/common/host/K8sEngineSATemplateSection';
 import services from '@/lib/services';
 import type {HostInfo} from '@/lib/services/host/types';
+import {memoryToMi} from './K8sWizardSteps';
 import type {K8sWizardFormState} from './types';
 
 interface K8sResourcesStepProps {
@@ -33,67 +34,64 @@ interface K8sResourcesStepProps {
   onChange: (updater: (prev: K8sWizardFormState) => K8sWizardFormState) => void;
 }
 
-const MEMORY_TIERS = ['1Gi', '2Gi', '4Gi', '8Gi', '16Gi'];
-
-// deriveHeapHint 与后端 1/2 推导口径一致的只读提示：Xmx=容器内存/2，Xms=Xmx/2。
-// deriveHeapHint mirrors the backend 1/2 derivation for the read-only hint:
-// Xmx = container memory / 2, Xms = Xmx / 2.
-function deriveHeapHint(memory: string): string {
-  const match = /^\s*(\d+(?:\.\d+)?)(Mi|Gi)\s*$/i.exec(memory || '');
-  if (!match) {return '';}
-  let mi = parseFloat(match[1]);
-  if (/gi/i.test(match[2])) {mi *= 1024;}
-  const xmx = Math.floor(mi / 2);
-  if (xmx < 256) {return '';}
-  return `-Xms${Math.floor(xmx / 2)}m -Xmx${xmx}m`;
+function deriveHeapHintMB(memory: string): string {
+  const mb = memoryToMi(memory);
+  const xmx = Math.floor(mb / 2);
+  if (xmx < 256) {
+    return '';
+  }
+  return `${Math.floor(xmx / 2)} MB / ${xmx} MB`;
 }
 
-// MemoryTierField 内存档位化输入：常用档位下拉 + 自定义输入兜底 + 堆推导只读小字。
-// MemoryTierField is the tiered memory input: quick-pick dropdown, custom-input
-// fallback, and the read-only heap derivation hint.
-function MemoryTierField({label, value, onChange, testId, customLabel, hintLabel}: {
+function MemoryMBField({
+  label,
+  value,
+  onChange,
+  testId,
+  hintText,
+}: {
   label: string;
   value: string;
   onChange: (next: string) => void;
   testId?: string;
-  customLabel: string;
-  hintLabel: string;
+  hintText: string;
 }) {
-  const isTier = MEMORY_TIERS.includes(value);
-  const tierValue = isTier ? value : '__custom__';
-  const hint = deriveHeapHint(value);
+  const numericValue = memoryToMi(value);
+  const displayValue = /^\d+$/.test(value.trim())
+    ? value
+    : numericValue > 0
+      ? String(numericValue)
+      : value;
+
   return (
-    <div className='space-y-1.5'>
-      <Select
+    <div className='space-y-1'>
+      <Input
         label={label}
-        value={tierValue}
-        onValueChange={(next) => {
-          if (next !== '__custom__') {onChange(next);}
-          else if (isTier) {onChange('');}
-        }}
-        options={[...MEMORY_TIERS.map((tier) => ({value: tier, label: tier})), {value: '__custom__', label: customLabel}]}
+        type='number'
+        min={512}
+        step={256}
+        value={displayValue}
+        onChange={(event) => onChange(event.target.value)}
+        placeholder='2048'
+        className='font-mono tabular-nums'
         data-testid={testId}
       />
-      {!isTier ? (
-        <Input
-          label={`${label} · ${customLabel}`}
-          value={value}
-          onChange={(event) => onChange(event.target.value)}
-          placeholder='3Gi'
-          data-testid={testId ? `${testId}-custom` : undefined}
-        />
+      {hintText ? (
+        <p className='text-[11px] text-muted-foreground'>{hintText}</p>
       ) : null}
-      {hint ? <p className='text-xs text-muted-foreground'>{hintLabel.replace('{hint}', hint)}</p> : null}
     </div>
   );
 }
 
-
-// NamespaceObjectField 高级选项对象选择：namespace 内已有对象下拉快选，
-// 查询不到或用户需留空/手填时退化为普通输入。
-// NamespaceObjectField picks existing namespace objects from a dropdown when
-// available, falling back to a plain input for empty/manual values.
-function NamespaceObjectField({label, value, onChange, placeholder, objects, allowAutoLabel, testId}: {
+function NamespaceObjectField({
+  label,
+  value,
+  onChange,
+  placeholder,
+  objects,
+  allowAutoLabel,
+  testId,
+}: {
   label: string;
   value: string;
   onChange: (next: string) => void;
@@ -122,14 +120,17 @@ function NamespaceObjectField({label, value, onChange, placeholder, objects, all
   }
   return (
     <div className='space-y-1.5'>
-      <Input label={label} value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} data-testid={testId} />
+      <Input
+        label={label}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={placeholder}
+        data-testid={testId}
+      />
     </div>
   );
 }
 
-// K8sResourcesStep 统一向导第 2 步（K8s）：目标 K8s 主机 + namespace + 形态资源配比。
-// K8sResourcesStep is wizard step 2 for Kubernetes: target host, namespace, and
-// topology resource sizing.
 export function K8sResourcesStep({form, onChange}: K8sResourcesStepProps) {
   const t = useTranslations();
   const [hosts, setHosts] = useState<HostInfo[]>([]);
@@ -142,15 +143,15 @@ export function K8sResourcesStep({form, onChange}: K8sResourcesStepProps) {
   const [refreshingSAs, setRefreshingSAs] = useState(false);
   const [pvcs, setPvcs] = useState<string[]>([]);
 
-  // 主机清单加载失败必须显式可重试，禁止静默吞错后留下无法解释的空选项。
-  // Host list failures surface a retry action; never swallow errors silently.
   const loadHosts = useCallback(() => {
     setLoading(true);
     setHostError(null);
     services.host
       .getAllHostsByTypeSafe('kubernetes')
       .then((result) => {
-        if (result?.hosts) {setHosts(result.hosts);}
+        if (result?.hosts) {
+          setHosts(result.hosts);
+        }
       })
       .catch((err) => {
         setHostError(err instanceof Error ? err.message : String(err));
@@ -167,25 +168,20 @@ export function K8sResourcesStep({form, onChange}: K8sResourcesStepProps) {
   const patch = (partial: Partial<K8sWizardFormState>) =>
     onChange((prev) => ({...prev, ...partial}));
 
-  // 选择主机后自动带入该主机的默认命名空间、连接方式与预建 ServiceAccount，收敛人工选择负担。
-  // Selecting a host automatically defaults namespace, access mode, and pre-created ServiceAccount to cut decisions.
   const applyHostDefaults = (host?: HostInfo) => {
-    if (!host) {return;}
+    if (!host) {
+      return;
+    }
     const nextAccessMode = host.k8s_access_mode || 'in_cluster';
     patch({
       host_id: host.id,
       namespace: host.k8s_namespace?.trim() || 'default',
       service_account: host.k8s_default_service_account?.trim() || '',
       access_mode: nextAccessMode,
-      ...(nextAccessMode === 'external' && form.java_proxy_mode === 'managed'
-        ? {java_proxy_mode: 'external'}
-        : {}),
+      java_proxy_mode: 'managed',
     });
   };
 
-  // 仅 1 个可用 K8s 主机时自动默认选中，省掉无信息的单选项点击。
-  // Auto-select when exactly one K8s host is available — a single-option click
-  // carries no information.
   useEffect(() => {
     if (!loading && hosts.length === 1 && !form.host_id) {
       applyHostDefaults(hosts[0]);
@@ -193,9 +189,6 @@ export function K8sResourcesStep({form, onChange}: K8sResourcesStepProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hosts, loading]);
 
-  // namespace 下拉随主机选择加载；清单仅供快选，用户仍可输入新建。
-  // 单命名空间授权仅返回唯一可用 namespace 时同步校正表单，避免跨空间误填 403。
-  // The namespace dropdown loads with the chosen host; single-namespace hosts sync to the sole namespace.
   useEffect(() => {
     if (!form.host_id) {
       setNamespaces([]);
@@ -217,8 +210,8 @@ export function K8sResourcesStep({form, onChange}: K8sResourcesStepProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [form.host_id]);
 
-  // 高级选项对象清单随 host+namespace 联动加载；过滤控制面账号防引擎 Pod 误继承，失败保持空表退化为手填。
-  // Advanced object lists load with host+namespace; filter out control-plane SA so engine pods never inherit it.
+  // 过滤控制面账号，避免引擎 Pod 误继承控制面权限。
+  // Filter out the control-plane SA so engine pods never inherit manager privileges.
   const loadServiceAccounts = useCallback(
     async (hostId: number, namespace: string, preferredSA?: string) => {
       setRefreshingSAs(true);
@@ -257,7 +250,9 @@ export function K8sResourcesStep({form, onChange}: K8sResourcesStepProps) {
       services.host
         .listK8sNamespaceObjects(hostId, namespace, kind)
         .then((list) => {
-          if (Array.isArray(list)) {setter(list);}
+          if (Array.isArray(list)) {
+            setter(list);
+          }
         })
         .catch(() => setter([]));
     };
@@ -277,7 +272,10 @@ export function K8sResourcesStep({form, onChange}: K8sResourcesStepProps) {
   );
 
   const separated = form.deployment_mode !== 'hybrid';
-  const heapHintText = (memory: string) => t('cluster.k8s.heapDerivationHint', {hint: deriveHeapHint(memory) || '-'});
+  const heapHint = (memory: string) => {
+    const derived = deriveHeapHintMB(memory);
+    return derived ? t('cluster.k8s.heapDerivationHint', {hint: derived}) : '';
+  };
 
   return (
     <div className='space-y-4' data-testid='k8s-resources-step'>
@@ -307,7 +305,6 @@ export function K8sResourcesStep({form, onChange}: K8sResourcesStepProps) {
               </Button>
             </div>
           ) : null}
-          <p className='text-[11px] text-muted-foreground'>{t('cluster.k8s.hostVersionHint')}</p>
         </div>
         <div className='space-y-1.5'>
           {namespaces.length > 0 && namespaces.includes(form.namespace) ? (
@@ -328,7 +325,9 @@ export function K8sResourcesStep({form, onChange}: K8sResourcesStepProps) {
             />
           )}
           {namespaces.length > 0 && !namespaces.includes(form.namespace) && form.namespace ? (
-            <p className='text-xs text-muted-foreground'>{t('cluster.k8s.namespaceCreateNew')}: {form.namespace}</p>
+            <p className='text-xs text-muted-foreground'>
+              {t('cluster.k8s.namespaceCreateNew')}: {form.namespace}
+            </p>
           ) : null}
         </div>
       </div>
@@ -336,74 +335,80 @@ export function K8sResourcesStep({form, onChange}: K8sResourcesStepProps) {
       {separated ? (
         <div className='space-y-3'>
           <div className='grid grid-cols-3 gap-3'>
-            <div className='space-y-1.5'>
-              <Input
-                label={t('cluster.k8s.masterReplicas')}
-                type='number'
-                min={1}
-                value={form.master_replicas}
-                onChange={(event) => patch({master_replicas: Number(event.target.value) || 1})}
-                data-testid='k8s-master-replicas'
-              />
-            </div>
-            <div className='space-y-1.5'>
-              <Input label={t('cluster.k8s.masterCpu')} value={form.master_cpu} onChange={(e) => patch({master_cpu: e.target.value})} placeholder='0.5' />
-            </div>
-            <MemoryTierField
+            <Input
+              label={t('cluster.k8s.masterReplicas')}
+              type='number'
+              min={1}
+              value={form.master_replicas}
+              onChange={(event) => patch({master_replicas: Number(event.target.value) || 1})}
+              className='font-mono tabular-nums'
+              data-testid='k8s-master-replicas'
+            />
+            <Input
+              label={t('cluster.k8s.masterCpu')}
+              value={form.master_cpu}
+              onChange={(e) => patch({master_cpu: e.target.value})}
+              placeholder='0.5'
+              className='font-mono tabular-nums'
+            />
+            <MemoryMBField
               label={t('cluster.k8s.masterMemory')}
               value={form.master_memory}
               onChange={(next) => patch({master_memory: next})}
               testId='k8s-master-memory'
-              customLabel={t('cluster.k8s.memoryTierCustom')}
-              hintLabel={heapHintText(form.master_memory)}
+              hintText={heapHint(form.master_memory)}
             />
           </div>
           <div className='grid grid-cols-3 gap-3'>
-            <div className='space-y-1.5'>
-              <Input
-                label={t('cluster.k8s.workerReplicas')}
-                type='number'
-                min={1}
-                value={form.worker_replicas}
-                onChange={(event) => patch({worker_replicas: Number(event.target.value) || 1})}
-                data-testid='k8s-worker-replicas'
-              />
-            </div>
-            <div className='space-y-1.5'>
-              <Input label={t('cluster.k8s.workerCpu')} value={form.worker_cpu} onChange={(e) => patch({worker_cpu: e.target.value})} placeholder='1' />
-            </div>
-            <MemoryTierField
+            <Input
+              label={t('cluster.k8s.workerReplicas')}
+              type='number'
+              min={1}
+              value={form.worker_replicas}
+              onChange={(event) => patch({worker_replicas: Number(event.target.value) || 1})}
+              className='font-mono tabular-nums'
+              data-testid='k8s-worker-replicas'
+            />
+            <Input
+              label={t('cluster.k8s.workerCpu')}
+              value={form.worker_cpu}
+              onChange={(e) => patch({worker_cpu: e.target.value})}
+              placeholder='1'
+              className='font-mono tabular-nums'
+            />
+            <MemoryMBField
               label={t('cluster.k8s.workerMemory')}
               value={form.worker_memory}
               onChange={(next) => patch({worker_memory: next})}
               testId='k8s-worker-memory'
-              customLabel={t('cluster.k8s.memoryTierCustom')}
-              hintLabel={heapHintText(form.worker_memory)}
+              hintText={heapHint(form.worker_memory)}
             />
           </div>
         </div>
       ) : (
         <div className='grid grid-cols-3 gap-3'>
-          <div className='space-y-1.5'>
-            <Input
-              label={t('cluster.k8s.hybridReplicas')}
-              type='number'
-              min={1}
-              value={form.hybrid_replicas}
-              onChange={(event) => patch({hybrid_replicas: Number(event.target.value) || 1})}
-              data-testid='k8s-hybrid-replicas'
-            />
-          </div>
-          <div className='space-y-1.5'>
-            <Input label={t('cluster.k8s.hybridCpu')} value={form.hybrid_cpu} onChange={(e) => patch({hybrid_cpu: e.target.value})} placeholder='1' />
-          </div>
-          <MemoryTierField
+          <Input
+            label={t('cluster.k8s.hybridReplicas')}
+            type='number'
+            min={1}
+            value={form.hybrid_replicas}
+            onChange={(event) => patch({hybrid_replicas: Number(event.target.value) || 1})}
+            className='font-mono tabular-nums'
+            data-testid='k8s-hybrid-replicas'
+          />
+          <Input
+            label={t('cluster.k8s.hybridCpu')}
+            value={form.hybrid_cpu}
+            onChange={(e) => patch({hybrid_cpu: e.target.value})}
+            placeholder='1'
+            className='font-mono tabular-nums'
+          />
+          <MemoryMBField
             label={t('cluster.k8s.hybridMemory')}
             value={form.hybrid_memory}
             onChange={(next) => patch({hybrid_memory: next})}
             testId='k8s-hybrid-memory'
-            customLabel={t('cluster.k8s.memoryTierCustom')}
-            hintLabel={heapHintText(form.hybrid_memory)}
+            hintText={heapHint(form.hybrid_memory)}
           />
         </div>
       )}
@@ -418,7 +423,7 @@ export function K8sResourcesStep({form, onChange}: K8sResourcesStepProps) {
           {advancedOpen ? '▾' : '▸'} {t('cluster.k8s.advancedOptions')}
         </button>
         {advancedOpen ? (
-          <div className='mt-3 space-y-2'>
+          <div className='mt-3 space-y-2.5'>
             <div className='grid grid-cols-3 gap-3'>
               <NamespaceObjectField
                 label={t('cluster.k8s.checkpointPvc')}
@@ -445,9 +450,6 @@ export function K8sResourcesStep({form, onChange}: K8sResourcesStepProps) {
                 testId='k8s-service-account'
               />
             </div>
-            <p className='text-[11px] text-muted-foreground'>
-              {t('cluster.k8s.serviceAccountHint')}
-            </p>
             <K8sEngineSATemplateSection
               namespace={form.namespace.trim() || 'seatunnel'}
               onRefreshAccounts={refreshServiceAccounts}

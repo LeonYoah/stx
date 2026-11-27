@@ -244,6 +244,7 @@ export interface K8sWizardFormState {
   image_pull_secrets: string;
   service_account: string;
   access_mode: 'in_cluster' | 'external';
+  master_node_port: string;
   external_base_url: string;
   deployment_mode: 'separated' | 'hybrid';
   master_replicas: number;
@@ -262,6 +263,7 @@ export interface K8sWizardFormState {
   data_size: string;
   java_proxy_mode: string;
   java_proxy_port: string;
+  java_proxy_node_port: string;
   java_proxy_heap: string;
   java_proxy_external_url: string;
   runtime_dynamic_slot: boolean;
@@ -272,24 +274,8 @@ export interface K8sWizardFormState {
   runtime_scheduled_deletion_enable: boolean;
   runtime_job_log_mode: string;
   event_report_enabled: boolean;
-  checkpoint: {
-    enabled: boolean;
-    storage_type: string;
-    namespace: string;
-    endpoint: string;
-    bucket: string;
-    access_key: string;
-    secret_key: string;
-  };
-  imap: {
-    enabled: boolean;
-    storage_type: string;
-    namespace: string;
-    endpoint: string;
-    bucket: string;
-    access_key: string;
-    secret_key: string;
-  };
+  checkpoint: CheckpointConfig;
+  imap: IMAPConfig;
 }
 
 export const INITIAL_K8S_WIZARD_FORM: K8sWizardFormState = {
@@ -304,6 +290,7 @@ export const INITIAL_K8S_WIZARD_FORM: K8sWizardFormState = {
   image_pull_secrets: '',
   service_account: '',
   access_mode: 'in_cluster',
+  master_node_port: '',
   external_base_url: '',
   deployment_mode: 'separated',
   master_replicas: 1,
@@ -312,16 +299,17 @@ export const INITIAL_K8S_WIZARD_FORM: K8sWizardFormState = {
   master_http_port: 8080,
   hazelcast_port: 5801,
   master_cpu: '0.5',
-  master_memory: '2Gi',
+  master_memory: '2048',
   worker_cpu: '1',
-  worker_memory: '2Gi',
+  worker_memory: '2048',
   hybrid_cpu: '1',
-  hybrid_memory: '4Gi',
+  hybrid_memory: '4096',
   checkpoint_pvc: '',
   data_storage_class: '',
   data_size: '',
   java_proxy_mode: 'managed',
   java_proxy_port: '18080',
+  java_proxy_node_port: '',
   java_proxy_heap: '512m',
   java_proxy_external_url: '',
   runtime_dynamic_slot: true,
@@ -333,22 +321,12 @@ export const INITIAL_K8S_WIZARD_FORM: K8sWizardFormState = {
   runtime_job_log_mode: 'mixed',
   event_report_enabled: false,
   checkpoint: {
-    enabled: false,
     storage_type: 'LOCAL_FILE',
-    namespace: '',
-    endpoint: '',
-    bucket: '',
-    access_key: '',
-    secret_key: '',
+    namespace: '/tmp/seatunnel/checkpoint/',
   },
   imap: {
-    enabled: false,
     storage_type: 'DISABLED',
-    namespace: '',
-    endpoint: '',
-    bucket: '',
-    access_key: '',
-    secret_key: '',
+    namespace: '/tmp/seatunnel/imap/',
   },
 };
 

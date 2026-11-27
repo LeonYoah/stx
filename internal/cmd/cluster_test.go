@@ -214,6 +214,75 @@ func TestClusterKubernetesCreateUsesK8sNamespaceFlag(t *testing.T) {
 	}
 }
 
+// TestClusterK8sAppCommandsContract 验证 K8s Application 模板创建/更新、预检及临时实例清理 CLI 命令契约。
+// TestClusterK8sAppCommandsContract verifies CLI command contracts for K8s Application template
+// create/update, precheck, and ephemeral cleanup.
+func TestClusterK8sAppCommandsContract(t *testing.T) {
+	var seen []string
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		if request.URL.Path == "/api/v1/capabilities" {
+			_ = json.NewEncoder(writer).Encode(map[string]any{"data": map[string]any{
+				"operations": []map[string]any{
+					{"operation_id": "cluster.k8s-app-template-create", "revision": 1, "allowed": true, "mode": "normal", "risk": "R1"},
+					{"operation_id": "cluster.k8s-app-template-update", "revision": 1, "allowed": true, "mode": "normal", "risk": "R1"},
+					{"operation_id": "cluster.k8s-ephemeral-cleanup", "revision": 1, "allowed": true, "mode": "normal", "risk": "R1"},
+				},
+			}})
+			return
+		}
+		seen = append(seen, request.Method+" "+request.URL.Path)
+		_ = json.NewEncoder(writer).Encode(map[string]any{"data": map[string]any{"ok": true}})
+	}))
+	defer server.Close()
+
+	store := newExecutionTestStore(t, server.URL, "test-token")
+
+	// 1. Precheck (R0, no confirm required)
+	_, stderr, code := runClusterCommand(t, store,
+		"cluster", "k8s-app-precheck", "--host-id", "2", "--k8s-namespace", "app-ns", "--service-account", "seatunnel-application")
+	if code != int(clioutput.ExitSuccess) {
+		t.Fatalf("k8s-app-precheck failed: code=%d stderr=%s", code, stderr)
+	}
+
+	// 2. Create template (R1, requires --service-account & --confirm)
+	_, stderr, code = runClusterCommand(t, store,
+		"cluster", "k8s-app-template-create",
+		"--name", "app-tpl-cli", "--host-id", "2", "--k8s-namespace", "app-ns",
+		"--image", "apache/seatunnel:3.0.0", "--service-account", "seatunnel-application", "--confirm")
+	if code != int(clioutput.ExitSuccess) {
+		t.Fatalf("k8s-app-template-create failed: code=%d stderr=%s", code, stderr)
+	}
+
+	// 3. Update template via request-file
+	reqFile := filepath.Join(t.TempDir(), "tpl.json")
+	if err := os.WriteFile(reqFile, []byte(`{"name":"app-tpl-cli","host_id":2,"namespace":"app-ns","image":"apache/seatunnel:3.0.0","service_account":"seatunnel-application"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, stderr, code = runClusterCommand(t, store,
+		"cluster", "k8s-app-template-update", "15", "--request-file", reqFile, "--confirm")
+	if code != int(clioutput.ExitSuccess) {
+		t.Fatalf("k8s-app-template-update failed: code=%d stderr=%s", code, stderr)
+	}
+
+	// 4. Cleanup ephemeral instances
+	_, stderr, code = runClusterCommand(t, store,
+		"cluster", "k8s-ephemeral-cleanup", "--older-than-hours", "12", "--confirm")
+	if code != int(clioutput.ExitSuccess) {
+		t.Fatalf("k8s-ephemeral-cleanup failed: code=%d stderr=%s", code, stderr)
+	}
+
+	want := []string{
+		"POST /api/v1/clusters/k8s/application-precheck",
+		"POST /api/v1/clusters/kubernetes/application-templates",
+		"PUT /api/v1/clusters/15/k8s/application-template",
+		"POST /api/v1/clusters/k8s/ephemeral/cleanup",
+	}
+	if strings.Join(seen, ",") != strings.Join(want, ",") {
+		t.Fatalf("unexpected calls: got=%v want=%v", seen, want)
+	}
+}
+
 func runClusterCommand(t *testing.T, store *cliConfig.Store, args ...string) (string, string, int) {
 	t.Helper()
 	storeProvider := func() (*cliConfig.Store, error) { return store, nil }

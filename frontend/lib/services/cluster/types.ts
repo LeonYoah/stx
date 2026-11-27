@@ -179,6 +179,12 @@ export interface ClusterInfo {
   management_source?: string;
   /** K8s namespace / K8s 命名空间 */
   k8s_namespace?: string;
+  /** Whether this cluster is an auto-registered ephemeral Application instance / 是否为自动登记的临时 Application 实例 */
+  auto_registered?: boolean;
+  /** Parent Application template cluster ID / 所属 Application 模板集群 ID */
+  parent_cluster_id?: number;
+  /** Originating sync job instance ID for ephemeral Application clusters / 触发创建临时实例的同步作业 ID */
+  source_job_instance_id?: number;
   /** SeaTunnel version / SeaTunnel 版本 */
   version: string;
   /** Cluster status / 集群状态 */
@@ -949,6 +955,8 @@ export interface ListClustersRequest {
   status?: ClusterStatus;
   /** Filter by deployment mode / 按部署模式过滤 */
   deployment_mode?: DeploymentMode;
+  /** Scope filter: managed (default), app_instances, or all / 视图范围过滤：受管集群与模板、App 运行实例或全部 */
+  scope?: 'managed' | 'app_instances' | 'all';
 }
 
 /**
@@ -1111,4 +1119,138 @@ export interface K8sProxyStatus {
   pod_phase?: string;
   pod_events?: string[];
   service_url?: string;
+}
+
+/**
+ * Kubernetes Application 配置来源模式 / Config source mode for Kubernetes Application templates
+ */
+export type K8sAppConfigSourceMode = 'image_default' | 'external_ref' | 'stx_managed';
+
+export interface K8sAppConfigSource {
+  mode: K8sAppConfigSourceMode;
+  configmap_name?: string;
+  files?: string[];
+}
+
+export interface K8sAppToleration {
+  key?: string;
+  operator?: string;
+  value?: string;
+  effect?: string;
+  toleration_seconds?: number;
+}
+
+export interface K8sAppEnvVar {
+  name: string;
+  value?: string;
+  secret_ref?: string;
+  configmap_ref?: string;
+  key?: string;
+}
+
+export interface K8sAppEnvFrom {
+  source: 'secret' | 'configmap';
+  name: string;
+}
+
+/**
+ * Kubernetes Application 模板创建/更新载荷 / Request payload for creating or updating a K8s Application template
+ */
+export interface K8sAppTemplateRequest {
+  name: string;
+  cluster_code?: string;
+  description?: string;
+  host_id: number;
+  namespace: string;
+  image: string;
+  version?: string;
+  image_pull_policy?: string;
+  image_pull_secrets?: string[];
+  service_account: string;
+  master_cpu_cores?: number;
+  master_memory_mb?: number;
+  master_port?: number;
+  master_http_port?: number;
+  worker_count?: number;
+  worker_cpu_cores?: number;
+  worker_memory_mb?: number;
+  worker_slots?: number;
+  checkpoint_pvc?: string;
+  checkpoint_directory?: string;
+  config_source?: K8sAppConfigSource;
+  managed_files?: Record<string, string>;
+  master_node_selector?: Record<string, string>;
+  worker_node_selector?: Record<string, string>;
+  master_tolerations?: K8sAppToleration[];
+  worker_tolerations?: K8sAppToleration[];
+  env?: K8sAppEnvVar[];
+  env_from?: K8sAppEnvFrom[];
+  retention_seconds?: number;
+  active_deadline_seconds?: number;
+  ephemeral_retention_hours?: number;
+  access_mode?: 'in_cluster' | 'external';
+  java_proxy_mode?: 'managed' | 'reuse_cluster' | 'external' | 'disabled';
+  java_proxy_port?: number;
+  java_proxy_node_port?: number;
+  java_proxy_jvm_opts?: string;
+  java_proxy_external_url?: string;
+}
+
+export interface K8sAppTemplateResponse {
+  cluster: ClusterInfo;
+  proxy_status?: K8sProxyStatus;
+  warnings?: string[];
+}
+
+export interface K8sAppPrecheckRequest {
+  host_id: number;
+  name?: string;
+  namespace?: string;
+  image?: string;
+  service_account?: string;
+  checkpoint_pvc?: string;
+  config_source?: K8sAppConfigSource;
+}
+
+export interface K8sAppPrecheckItem {
+  name: string;
+  passed: boolean;
+  level?: 'error' | 'warning' | 'info';
+  severity?: 'error' | 'warning' | 'info';
+  message: string;
+}
+
+export interface K8sAppPrecheckResult {
+  passed: boolean;
+  items: K8sAppPrecheckItem[];
+  recommended_app_rbac_yaml?: string;
+}
+
+export interface K8sAppRunInfo {
+  application_id: string;
+  job_name: string;
+  namespace: string;
+  phase: string;
+  master_pod?: string;
+  master_phase?: string;
+  worker_pods?: number;
+  worker_ready?: number;
+  started_at?: string;
+  finished_at?: string;
+  message?: string;
+}
+
+export interface K8sAppEphemeralCleanupResult {
+  deleted: number;
+  skipped: number;
+}
+
+export interface K8sAppJobOverrides {
+  worker_count?: number;
+  worker_slots?: number;
+  worker_memory_mb?: number;
+  worker_cpu_cores?: number;
+  master_memory_mb?: number;
+  active_deadline_seconds?: number;
+  node_selector?: Record<string, string>;
 }

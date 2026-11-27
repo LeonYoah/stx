@@ -83,6 +83,7 @@ func (s *Service) reconcileActiveJobs(ctx context.Context) error {
 	}
 	taskCluster := map[uint]uint{}
 	grouped := map[uint][]*JobInstance{}
+	appGrouped := map[uint][]*JobInstance{}
 	var direct []*JobInstance
 	now := time.Now()
 	for _, job := range jobs {
@@ -99,6 +100,10 @@ func (s *Service) reconcileActiveJobs(ctx context.Context) error {
 			continue
 		}
 		clusterID := clusterIDForJob(ctx, s, job, taskCluster)
+		if isApplicationJob(job) && clusterID > 0 {
+			appGrouped[clusterID] = append(appGrouped[clusterID], job)
+			continue
+		}
 		if clusterID == 0 {
 			// 无 cluster_id 但 submit_spec 带引擎地址时仍对账（直连/外部_ref 兜底）。
 			// Still reconcile when cluster_id is missing but submit_spec has an engine endpoint.
@@ -121,6 +126,15 @@ func (s *Service) reconcileActiveJobs(ctx context.Context) error {
 			return nil
 		}, func(err error) {
 			s.reconcile.finish(directEndpointReconcileKey, err, reconcileInterval(), reconcileMaxBackoff())
+		})
+	}
+	for clusterID, items := range appGrouped {
+		cid := clusterID
+		batch := items
+		s.reconcile.tryDispatch(ctx, cid, func(ctx context.Context) error {
+			return s.reconcileApplicationClusterJobs(ctx, cid, batch)
+		}, func(err error) {
+			s.finishClusterReconcile(ctx, cid, err)
 		})
 	}
 	channels := s.eventChannelSnapshot(ctx)

@@ -45,7 +45,12 @@ import {
 } from '@/components/arc/dropdown-menu/dropdown-menu';
 import {NeutralChip, SoftChip} from '@/components/common/layout';
 import {useViewMorph} from '@/lib/animations/view-morph';
-import {getClusterDeployModeLabel} from '@/lib/infra';
+import {
+  getClusterDeployModeLabel,
+  isApplicationInfra,
+  isK8sAppInstanceInfra,
+  isK8sAppTemplateInfra,
+} from '@/lib/infra';
 import {
   OperationType,
   type ClusterInfo,
@@ -83,6 +88,9 @@ export function ClusterCard({
 
   const {canStart, canStop, canRestart, canDelete} =
     getClusterActionFlags(cluster);
+  const isApp = isApplicationInfra(cluster.infra_type);
+  const isAppTemplate = isK8sAppTemplateInfra(cluster.infra_type);
+  const isAppInstance = isK8sAppInstanceInfra(cluster.infra_type);
   const modeKey = `cluster.modes.${cluster.deployment_mode}`;
   const modeLabel = t.has(modeKey) ? t(modeKey) : cluster.deployment_mode;
   const deployModeLabel = getClusterDeployModeLabel(cluster.infra_type);
@@ -96,35 +104,44 @@ export function ClusterCard({
       icon: <ArrowUpRight className='size-3.5' aria-hidden />,
       onSelect: () => router.push(`/clusters/${cluster.id}`),
     },
-    {
-      label: t('common.edit'),
-      icon: <Pencil className='size-3.5' aria-hidden />,
-      onSelect: () => onEdit(cluster),
-    },
-    {
-      label: t('stUpgrade.entry'),
-      icon: <Activity className='size-3.5' aria-hidden />,
-      onSelect: () => router.push(`/clusters/${cluster.id}/upgrade/prepare`),
-    },
-    {
-      label: t('cluster.start'),
-      icon: <Play className='size-3.5' aria-hidden />,
-      disabled: !canStart || operating,
-      separatorBefore: true,
-      onSelect: () => onLifecycle(cluster, OperationType.START),
-    },
-    {
-      label: t('cluster.stop'),
-      icon: <Square className='size-3.5' aria-hidden />,
-      disabled: !canStop || operating,
-      onSelect: () => onLifecycle(cluster, OperationType.STOP),
-    },
-    {
-      label: t('cluster.restart'),
-      icon: <RotateCcw className='size-3.5' aria-hidden />,
-      disabled: !canRestart || operating,
-      onSelect: () => onLifecycle(cluster, OperationType.RESTART),
-    },
+    ...(!isAppInstance
+      ? [
+          {
+            label: t('common.edit'),
+            icon: <Pencil className='size-3.5' aria-hidden />,
+            onSelect: () => onEdit(cluster),
+          },
+        ]
+      : []),
+    ...(!isApp
+      ? [
+          {
+            label: t('stUpgrade.entry'),
+            icon: <Activity className='size-3.5' aria-hidden />,
+            onSelect: () =>
+              router.push(`/clusters/${cluster.id}/upgrade/prepare`),
+          },
+          {
+            label: t('cluster.start'),
+            icon: <Play className='size-3.5' aria-hidden />,
+            disabled: !canStart || operating,
+            separatorBefore: true,
+            onSelect: () => onLifecycle(cluster, OperationType.START),
+          },
+          {
+            label: t('cluster.stop'),
+            icon: <Square className='size-3.5' aria-hidden />,
+            disabled: !canStop || operating,
+            onSelect: () => onLifecycle(cluster, OperationType.STOP),
+          },
+          {
+            label: t('cluster.restart'),
+            icon: <RotateCcw className='size-3.5' aria-hidden />,
+            disabled: !canRestart || operating,
+            onSelect: () => onLifecycle(cluster, OperationType.RESTART),
+          },
+        ]
+      : []),
     {
       label: t('common.delete'),
       icon: <Trash2 className='size-3.5' aria-hidden />,
@@ -226,13 +243,19 @@ export function ClusterCard({
             <ClusterStatusChip cluster={cluster} />
           </motion.span>
           <NeutralChip>{deployModeLabel}</NeutralChip>
-          <motion.span
-            layoutId={morph.id(String(cluster.id), 'mode')}
-            transition={morph.transition}
-            className='inline-flex'
-          >
-            <NeutralChip>{modeLabel}</NeutralChip>
-          </motion.span>
+          {isAppTemplate ? (
+            <SoftChip tone='blue'>{t('cluster.k8s.appTemplateBadge')}</SoftChip>
+          ) : isAppInstance ? (
+            <SoftChip tone='amber'>{t('cluster.k8s.appInstanceBadge')}</SoftChip>
+          ) : (
+            <motion.span
+              layoutId={morph.id(String(cluster.id), 'mode')}
+              transition={morph.transition}
+              className='inline-flex'
+            >
+              <NeutralChip>{modeLabel}</NeutralChip>
+            </motion.span>
+          )}
           {cluster.version ? (
             <span className='font-mono text-xs text-muted-foreground tabular-nums'>
               v{cluster.version}

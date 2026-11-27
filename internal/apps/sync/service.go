@@ -34,6 +34,7 @@ import (
 	"time"
 
 	"github.com/LeonYoah/stx/internal/apps/audit"
+	clusterapp "github.com/LeonYoah/stx/internal/apps/cluster"
 	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
 	"github.com/LeonYoah/stx/internal/config"
 	"github.com/LeonYoah/stx/internal/db"
@@ -94,6 +95,10 @@ type Service struct {
 	// cdcAlerts is the in-memory state of the B4 (CDC delay alert) evaluator: round samples, per-job phase and the
 	// task config cache.
 	cdcAlerts cdcDelayAlertState
+	// appClusterProvider 与 appBackends 支撑 Kubernetes Application 及未来 YARN Application 提交流程。
+	// appClusterProvider and appBackends power Kubernetes Application (and future YARN Application) submission.
+	appClusterProvider ApplicationClusterProvider
+	appBackends        []ApplicationBackend
 }
 
 // ClusterVersionProvider provides SeaTunnel cluster version lookup.
@@ -373,6 +378,11 @@ func (s *Service) CreateTask(ctx context.Context, req *CreateTaskRequest, create
 		return nil, err
 	}
 	if err := validateTaskDefinition(definition); err != nil {
+		return nil, err
+	}
+	// 隔离边界 2：禁止任务绑定 auto_registered=true 的临时运行实例，必须指向父 Application 模板或受管集群。
+	// Isolation boundary #2: forbid targeting auto-registered ephemeral instances; point to the parent template or managed cluster.
+	if err := s.validateTargetClusterAllowed(ctx, req.ClusterID); err != nil {
 		return nil, err
 	}
 	content := strings.TrimSpace(req.Content)
@@ -729,6 +739,9 @@ func (s *Service) UpdateTaskForActor(ctx context.Context, actor executionapp.Act
 	if err := validateTaskDefinition(task.Definition); err != nil {
 		return nil, err
 	}
+	if err := s.validateTargetClusterAllowed(ctx, task.ClusterID); err != nil {
+		return nil, err
+	}
 	if err := s.repo.UpdateTask(ctx, task); err != nil {
 		return nil, err
 	}
@@ -828,6 +841,11 @@ func (s *Service) getTaskForExecution(ctx context.Context, id uint, draft *TaskD
 	}
 	if err := validateTaskDefinition(definition); err != nil {
 		return nil, err
+	}
+	if draft != nil && draft.ClusterID > 0 {
+		if err := s.validateTargetClusterAllowed(ctx, draft.ClusterID); err != nil {
+			return nil, err
+		}
 	}
 	content, err := restoreMaskedTaskContent(format, task.Content.String(), draft.Content)
 	if err != nil {
@@ -1047,6 +1065,9 @@ func (s *Service) ValidateTask(ctx context.Context, id uint, draft *TaskDraftPay
 	if task.NodeType != TaskNodeTypeFile {
 		return nil, ErrTaskNotFile
 	}
+	if err := s.validateTargetClusterAllowed(ctx, task.ClusterID); err != nil {
+		return nil, err
+	}
 	errorsList := []string{}
 	warnings := []string{}
 	if strings.TrimSpace(task.Content.String()) == "" {
@@ -1109,6 +1130,9 @@ func (s *Service) TestTaskConnections(ctx context.Context, id uint, draft *TaskD
 	if task.NodeType != TaskNodeTypeFile {
 		return nil, ErrTaskNotFile
 	}
+	if err := s.validateTargetClusterAllowed(ctx, task.ClusterID); err != nil {
+		return nil, err
+	}
 	req, err := s.buildConfigToolContentRequest(ctx, task, buildTaskVariableRuntime(task, ""))
 	if err != nil {
 		if errors.Is(err, ErrUndefinedTemplateVariable) {
@@ -1160,6 +1184,9 @@ func (s *Service) BuildTaskDAG(ctx context.Context, id uint, draft *TaskDraftPay
 	}
 	if task.NodeType != TaskNodeTypeFile {
 		return nil, ErrTaskNotFile
+	}
+	if err := s.validateTargetClusterAllowed(ctx, task.ClusterID); err != nil {
+		return nil, err
 	}
 	if s.configToolClient != nil && s.configToolResolver != nil {
 		endpoint, err := s.configToolResolver.ResolveConfigToolEndpoint(ctx, task.ClusterID, task.Definition)
@@ -1247,6 +1274,9 @@ func (s *Service) PreviewTask(ctx context.Context, id uint, createdBy uint, opts
 	}
 	if task.NodeType != TaskNodeTypeFile {
 		return nil, ErrTaskNotFile
+	}
+	if err := s.validateTargetClusterAllowed(ctx, task.ClusterID); err != nil {
+		return nil, err
 	}
 	now := time.Now()
 	previewPlatformJobID := s.nextJobID()
@@ -1668,6 +1698,9 @@ func (s *Service) submitNewTask(ctx context.Context, id uint, createdBy uint, op
 	if task.NodeType != TaskNodeTypeFile {
 		return nil, ErrTaskNotFile
 	}
+	if err := s.validateTargetClusterAllowed(ctx, task.ClusterID); err != nil {
+		return nil, err
+	}
 	binding, err := s.repo.GetSchedulerBindingByTaskID(ctx, task.ID)
 	if err != nil {
 		return nil, err
@@ -1731,6 +1764,9 @@ func (s *Service) RecoverJob(ctx context.Context, sourceJobID uint, createdBy ui
 	if task.NodeType != TaskNodeTypeFile {
 		return nil, ErrTaskNotFile
 	}
+	if err := s.validateTargetClusterAllowed(ctx, task.ClusterID); err != nil {
+		return nil, err
+	}
 	if draft != nil && task.CurrentVersion == 0 {
 		return nil, ErrTaskNotPublished
 	}
@@ -1740,6 +1776,15 @@ func (s *Service) RecoverJob(ctx context.Context, sourceJobID uint, createdBy ui
 	if err := s.guardSubmitOutcomePending(ctx, task.ID); err != nil {
 		return nil, err
 	}
+	// Application 模式恢复：按上游 STIP-41 语义生成全新的 application.job-id，并通过 application.restore-job-id 指向源作业。
+	// Application mode recovery: generate a fresh job-id and pass source EngineJobID/PlatformJobID via application.restore-job-id.
+	recoverPlatformJobID := strings.TrimSpace(source.PlatformJobID)
+	var recoverOpts *SubmitOptions
+	if backend, _ := s.applicationBackendForCluster(ctx, task.ClusterID); backend != nil {
+		recoverPlatformJobID = s.nextJobID()
+		restoreFrom := defaultString(strings.TrimSpace(source.EngineJobID), strings.TrimSpace(source.PlatformJobID))
+		recoverOpts = &SubmitOptions{RestoreJobID: restoreFrom}
+	}
 	if draft == nil {
 		submittedContent := strings.TrimSpace(stringValue(source.SubmitSpec, "submitted_content"))
 		if submittedContent != "" {
@@ -1748,17 +1793,17 @@ func (s *Service) RecoverJob(ctx context.Context, sourceJobID uint, createdBy ui
 				task,
 				createdBy,
 				RunTypeRecover,
-				strings.TrimSpace(source.PlatformJobID),
+				recoverPlatformJobID,
 				true,
 				&source.ID,
 				[]byte(submittedContent),
 				normalizeSubmitFormat(stringValue(source.SubmitSpec, "submitted_format", "format")),
 				strings.TrimSpace(stringValue(source.SubmitSpec, "job_name")),
-				nil,
+				recoverOpts,
 			)
 		}
 	}
-	return s.submitTaskInstance(ctx, task, createdBy, RunTypeRecover, strings.TrimSpace(source.PlatformJobID), true, &source.ID, nil, nil)
+	return s.submitTaskInstance(ctx, task, createdBy, RunTypeRecover, recoverPlatformJobID, true, &source.ID, recoverOpts, nil)
 }
 
 func (s *Service) submitTaskInstance(ctx context.Context, task *Task, createdBy uint, runType RunType, platformJobID string, startWithSavepoint bool, recoveredFrom *uint, opts *SubmitOptions, runtime *taskVariableRuntime) (*JobInstance, error) {
@@ -1785,6 +1830,25 @@ func (s *Service) submitTaskInstance(ctx context.Context, task *Task, createdBy 
 }
 
 func (s *Service) submitTaskInstanceWithPayload(ctx context.Context, task *Task, createdBy uint, runType RunType, platformJobID string, startWithSavepoint bool, recoveredFrom *uint, submitBody []byte, submitFormat string, jobName string, opts *SubmitOptions) (*JobInstance, error) {
+	// Application 模板走平台无关的 ApplicationBackend（P2 为 Kubernetes Application，后续 YARN Application 复用）。
+	// Application templates route through the platform-agnostic ApplicationBackend (K8s in P2, future YARN).
+	if backend, template := s.applicationBackendForCluster(ctx, task.ClusterID); backend != nil && template != nil {
+		return s.submitApplicationTaskInstance(
+			ctx,
+			backend,
+			template,
+			task,
+			createdBy,
+			runType,
+			platformJobID,
+			startWithSavepoint,
+			recoveredFrom,
+			submitBody,
+			submitFormat,
+			jobName,
+			opts,
+		)
+	}
 	// 调用方断开（关页面、CLI 超时）不能打断已发出的提交：引擎可能已收到作业，必须留下记录。
 	// A caller disconnect must not abort an in-flight submit: the engine may already have the job, so it must be recorded.
 	ctx = context.WithoutCancel(ctx)
@@ -1969,6 +2033,26 @@ func (s *Service) CancelJob(ctx context.Context, id uint, stopWithSavepoint bool
 			return nil, err
 		}
 		targetStatus = JobStatusCanceled
+	} else if isApplicationJob(instance) {
+		backend, template := s.applicationBackendForJob(ctx, instance)
+		if backend == nil || template == nil {
+			s.restoreJobAfterCancelFailure(ctx, instance, previousStatus)
+			return nil, ErrExecutionTargetUnavailable
+		}
+		cancelOut, cancelErr := backend.Cancel(ctx, template, instance, stopWithSavepoint)
+		if cancelErr != nil {
+			s.restoreJobAfterCancelFailure(ctx, instance, previousStatus)
+			return nil, cancelErr
+		}
+		if cancelOut != nil && cancelOut.Completed {
+			targetStatus = JobStatusCanceled
+			if ephID := uintValue(instance.SubmitSpec, submitSpecEphemeralClusterID); ephID > 0 && s.appClusterProvider != nil {
+				doneAt := time.Now().UTC()
+				_ = s.appClusterProvider.UpdateEphemeralAppClusterStatus(ctx, ephID, clusterapp.ClusterStatusStopped, "", "", &doneAt)
+			}
+		} else if stopWithSavepoint {
+			targetStatus = JobStatusDoingSavepoint
+		}
 	} else {
 		if s.engineClient == nil || strings.TrimSpace(instance.EngineJobID) == "" {
 			s.restoreJobAfterCancelFailure(ctx, instance, previousStatus)
@@ -2848,6 +2932,16 @@ func (s *Service) refreshJobInstance(ctx context.Context, instance *JobInstance)
 	}
 	if submitSpecExecutionMode(instance.SubmitSpec) == "local" {
 		refreshed, err := s.refreshLocalJob(ctx, instance)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.syncPreviewSessionTerminalState(ctx, refreshed); err != nil {
+			return nil, err
+		}
+		return refreshed, nil
+	}
+	if isApplicationJob(instance) {
+		refreshed, err := s.refreshApplicationJob(ctx, instance)
 		if err != nil {
 			return nil, err
 		}

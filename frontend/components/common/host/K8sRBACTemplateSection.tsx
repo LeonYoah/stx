@@ -17,15 +17,6 @@
 
 'use client';
 
-/**
- * STX 控制面单命名空间 RBAC 授权模板生成区（v2 结构化版）：
- * 以 3 格结构化规格条替代三段说明文字，仅生成单命名空间控制面 Role + RoleBinding（不含 ClusterRole 与引擎运行账号），
- * 支持按需勾选删除/Secret 扩展权限并随认证方式与命名空间实时联动更新 YAML 与签发命令。
- * STX control-plane single-namespace RBAC template section (v2 structured layout):
- * replaces multi-paragraph prose with a 3-cell spec strip and renders control-plane Role + RoleBinding only
- * (no ClusterRole or engine runner SA), updating YAML and credential commands live with namespace & auth mode.
- */
-
 import {useEffect, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {Checkbox} from '@/components/arc/checkbox/checkbox';
@@ -59,6 +50,7 @@ export function K8sRBACTemplateSection({
   const [managerSA, setManagerSA] = useState(DEFAULT_STX_MANAGER_SA);
   const [includeDeleteRules, setIncludeDeleteRules] = useState(false);
   const [includeSecretRules, setIncludeSecretRules] = useState(false);
+  const [includeAppSubmitRules, setIncludeAppSubmitRules] = useState(true);
 
   useEffect(() => {
     setOpen(defaultOpen);
@@ -69,6 +61,7 @@ export function K8sRBACTemplateSection({
   const yaml = renderControlPlaneK8sRbacYaml(effectiveNs, effectiveManagerSA, {
     includeDeleteRules,
     includeSecretRules,
+    includeAppSubmitRules,
   });
   const tokenCommand = renderK8sTokenCommand(effectiveNs, effectiveManagerSA);
   const kubeconfigCommand = renderK8sGenerateKubeconfigCommand(
@@ -96,7 +89,6 @@ export function K8sRBACTemplateSection({
           className={collapsible ? 'mt-3 space-y-3' : 'space-y-3'}
           data-testid='k8s-rbac-template-panel'
         >
-          {/* 3 项结构化规格条：去长段解释，一眼看清范围、身份边界与执行前提 / 3-cell structured spec strip */}
           <div className='grid grid-cols-1 gap-2.5 rounded-[var(--radius-control)] bg-muted/40 px-3 py-2 text-xs sm:grid-cols-3 dark:bg-muted/25'>
             <div className='min-w-0'>
               <div className='text-[11px] text-muted-foreground'>
@@ -152,7 +144,7 @@ export function K8sRBACTemplateSection({
             </div>
           </div>
 
-          <div className='grid grid-cols-1 gap-2.5 rounded-[var(--radius-control)] bg-muted/40 p-2.5 sm:grid-cols-2 dark:bg-muted/25'>
+          <div className='grid grid-cols-1 gap-2.5 rounded-[var(--radius-control)] bg-muted/40 p-2.5 sm:grid-cols-3 dark:bg-muted/25'>
             <Checkbox
               checked={includeDeleteRules}
               onCheckedChange={(checked) => setIncludeDeleteRules(checked === true)}
@@ -166,6 +158,13 @@ export function K8sRBACTemplateSection({
               label={t('host.k8sRbacOptSecret')}
               description={t('host.k8sRbacOptSecretDesc')}
               data-testid='k8s-rbac-opt-secret'
+            />
+            <Checkbox
+              checked={includeAppSubmitRules}
+              onCheckedChange={(checked) => setIncludeAppSubmitRules(checked === true)}
+              label={t('host.k8sRbacOptAppSubmit')}
+              description={t('host.k8sRbacOptAppSubmitDesc')}
+              data-testid='k8s-rbac-opt-app-submit'
             />
           </div>
 

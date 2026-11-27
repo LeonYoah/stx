@@ -161,6 +161,44 @@ func (r *Repository) ListWithWarnings(ctx context.Context, filter *ClusterFilter
 	return clusters, total, warnings, nil
 }
 
+// ListByParentClusterID 列出指定父模板下的所有自动注册临时实例（按创建时间倒序）。
+// ListByParentClusterID lists all auto-registered ephemeral instances under a parent template (newest first).
+func (r *Repository) ListByParentClusterID(ctx context.Context, parentID uint, limit int) ([]*Cluster, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 200
+	}
+	var clusters []*Cluster
+	if err := r.db.WithContext(ctx).
+		Omit("Config").
+		Where("parent_cluster_id = ?", parentID).
+		Order("created_at DESC").
+		Limit(limit).
+		Find(&clusters).Error; err != nil {
+		return nil, err
+	}
+	_ = r.hydrateClusterConfigs(ctx, clusters)
+	return clusters, nil
+}
+
+// ListEphemeralInstances 列出所有自动注册的临时运行实例（供手动清理与后台 GC 扫描）。
+// ListEphemeralInstances lists all auto-registered ephemeral instances for manual cleanup and background GC.
+func (r *Repository) ListEphemeralInstances(ctx context.Context, limit int) ([]*Cluster, error) {
+	if limit <= 0 || limit > 1000 {
+		limit = 500
+	}
+	var clusters []*Cluster
+	if err := r.db.WithContext(ctx).
+		Omit("Config").
+		Where("auto_registered = ?", true).
+		Order("created_at ASC").
+		Limit(limit).
+		Find(&clusters).Error; err != nil {
+		return nil, err
+	}
+	_ = r.hydrateClusterConfigs(ctx, clusters)
+	return clusters, nil
+}
+
 // hydrateClusterConfigs 逐行软加载 config：接受 []byte/string，非法 JSON 标记 ConfigScanError。
 // hydrateClusterConfigs soft-loads config per row; accepts []byte/string and sets ConfigScanError on bad JSON.
 func (r *Repository) hydrateClusterConfigs(ctx context.Context, clusters []*Cluster) []string {

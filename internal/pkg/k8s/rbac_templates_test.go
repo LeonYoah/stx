@@ -342,3 +342,94 @@ func TestDeployAndUninstall_SingleNamespaceMinimalRBAC(t *testing.T) {
 		t.Fatalf("expected empty ServiceAccountName when CreateRBAC=false and SA unset, got %q", sts2.Spec.Template.Spec.ServiceAccountName)
 	}
 }
+
+func TestRenderAppSubmitAndAppRunnerRBACYAML(t *testing.T) {
+	controlPlaneYAML := RenderMinimalRBACYAMLWithOptions("ns-app", "stx-manager", MinimalRBACOptions{
+		IncludeAppSubmitRules: true,
+	})
+	docs := decodeYAMLDocs(t, controlPlaneYAML)
+	var managerRole parsedYAMLDoc
+	for _, doc := range docs {
+		if doc.Kind == "Role" && doc.Metadata.Name == "stx-manager-role" {
+			managerRole = doc
+		}
+	}
+	for _, want := range []struct{ group, res, verb string }{
+		{"batch", "jobs", "get"},
+		{"batch", "jobs", "list"},
+		{"batch", "jobs", "create"},
+		{"batch", "jobs", "patch"},
+		{"", "events", "list"},
+		{"", "secrets", "create"},
+	} {
+		if !docCoversRule(managerRole, want.group, want.res, want.verb) {
+			t.Fatalf("app-submit control-plane role missing %s/%s:%s", want.group, want.res, want.verb)
+		}
+	}
+	for _, forbidden := range []struct{ group, res, verb string }{
+		{"batch", "jobs", "delete"},
+		{"", "pods", "delete"},
+		{"", "pods", "deletecollection"},
+		{"", "services", "delete"},
+		{"", "configmaps", "delete"},
+		{"", "secrets", "get"},
+		{"", "secrets", "delete"},
+	} {
+		if docCoversRule(managerRole, forbidden.group, forbidden.res, forbidden.verb) {
+			t.Fatalf("zero-delete app-submit role must not include %s/%s:%s", forbidden.group, forbidden.res, forbidden.verb)
+		}
+	}
+
+	withDeleteYAML := RenderMinimalRBACYAMLWithOptions("ns-app", "stx-manager", MinimalRBACOptions{
+		IncludeDeleteRules:    true,
+		IncludeAppSubmitRules: true,
+	})
+	var delRole parsedYAMLDoc
+	for _, doc := range decodeYAMLDocs(t, withDeleteYAML) {
+		if doc.Kind == "Role" && doc.Metadata.Name == "stx-manager-role" {
+			delRole = doc
+		}
+	}
+	for _, want := range []struct{ group, res, verb string }{
+		{"batch", "jobs", "delete"},
+		{"", "pods", "delete"},
+		{"", "pods", "deletecollection"},
+		{"", "services", "delete"},
+		{"", "configmaps", "delete"},
+	} {
+		if !docCoversRule(delRole, want.group, want.res, want.verb) {
+			t.Fatalf("delete-enabled control-plane role missing %s/%s:%s", want.group, want.res, want.verb)
+		}
+	}
+
+	appRunnerYAML := RenderSeaTunnelAppRunnerRBACYAML("ns-app", "seatunnel-application")
+	appDocs := decodeYAMLDocs(t, appRunnerYAML)
+	var appRole parsedYAMLDoc
+	foundSA := false
+	for _, doc := range appDocs {
+		if doc.Kind == "ServiceAccount" && doc.Metadata.Name == "seatunnel-application" && doc.Metadata.Namespace == "ns-app" {
+			foundSA = true
+		}
+		if doc.Kind == "Role" && doc.Metadata.Name == "seatunnel-application-role" {
+			appRole = doc
+		}
+	}
+	if !foundSA {
+		t.Fatalf("expected seatunnel-application ServiceAccount in ns-app")
+	}
+	for _, want := range []struct{ group, res, verb string }{
+		{"", "pods", "create"},
+		{"", "pods", "list"},
+		{"", "pods", "watch"},
+		{"", "pods", "delete"},
+		{"", "pods", "deletecollection"},
+		{"batch", "jobs", "get"},
+	} {
+		if !docCoversRule(appRole, want.group, want.res, want.verb) {
+			t.Fatalf("app runner role missing %s/%s:%s", want.group, want.res, want.verb)
+		}
+	}
+	if docCoversRule(appRole, "", "services", "patch") {
+		t.Fatalf("app runner role must not include services:patch")
+	}
+}

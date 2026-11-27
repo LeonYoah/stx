@@ -643,34 +643,20 @@ func (r *DefaultConfigToolResolver) resolveK8sConfigToolEndpoint(ctx context.Con
 		return nil, fmt.Errorf("sync: k8s client manager not configured")
 	}
 	targetCfg := cfg
-	_, serviceName, _ := k8s.ProxyResourceNames(clusterObj.EffectiveClusterCode())
-	if cfg.JavaProxy.ServiceName != "" {
-		serviceName = cfg.JavaProxy.ServiceName
-	}
-	port := cfg.JavaProxy.Port
+	targetCode := clusterObj.EffectiveClusterCode()
 	if mode == k8s.JavaProxyModeReuseCluster && cfg.JavaProxy.ReuseClusterID > 0 && r.clusterService != nil {
 		if reuse, err := r.clusterService.Get(ctx, cfg.JavaProxy.ReuseClusterID); err == nil && reuse != nil {
-			_, reuseSvc, _ := k8s.ProxyResourceNames(reuse.EffectiveClusterCode())
-			serviceName = reuseSvc
 			if reuseCfg := reuse.K8sSessionConfig(); reuseCfg != nil {
 				targetCfg = reuseCfg
-				if reuseCfg.JavaProxy.ServiceName != "" {
-					serviceName = reuseCfg.JavaProxy.ServiceName
-				}
-				if reuseCfg.JavaProxy.Port > 0 {
-					port = reuseCfg.JavaProxy.Port
-				}
+				targetCode = reuse.EffectiveClusterCode()
 			}
 		}
 	}
-	if port <= 0 {
-		port = 18080
-	}
-	transport := k8s.NewTransport(r.k8sManager, targetCfg.HostID, targetCfg.Namespace, targetCfg.AccessMode, targetCfg.ExternalBaseURL)
-	base, err := transport.ServiceBaseURL(ctx, serviceName, port)
+	base, err := k8s.ResolveJavaProxyBaseURL(ctx, r.k8sManager, targetCfg, targetCode)
 	if err != nil {
 		return nil, err
 	}
+	transport := k8s.NewTransport(r.k8sManager, targetCfg.HostID, targetCfg.Namespace, targetCfg.AccessMode, targetCfg.ExternalBaseURL)
 	rt, err := transport.RoundTripper(ctx)
 	if err != nil {
 		return nil, err

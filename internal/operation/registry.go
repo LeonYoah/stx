@@ -26,7 +26,7 @@ import (
 
 // RegistryRevision 是操作登记表的兼容修订号。
 // RegistryRevision is the compatibility revision of the operation registry.
-const RegistryRevision = 27
+const RegistryRevision = 28
 
 var registry = append([]OperationSpec{
 	{
@@ -981,6 +981,7 @@ var registry = append([]OperationSpec{
 			{Name: "name", Location: InputQuery, Required: false, Description: "Cluster name filter"},
 			{Name: "status", Location: InputQuery, Required: false, Description: "Cluster status filter"},
 			{Name: "deployment_mode", Location: InputQuery, Required: false, Description: "Deployment mode filter"},
+			{Name: "scope", Location: InputQuery, Required: false, Description: "Cluster scope filter: managed (default), app_instances, or all"},
 		},
 		Example: "stx cluster list --current 1 --size 20",
 		OutputExample: `{

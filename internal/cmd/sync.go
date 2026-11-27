@@ -810,7 +810,7 @@ func newSyncTaskPreviewSaveModeCommand(storeProvider authStoreProvider) *cobra.C
 func newSyncTaskSubmitCommand(storeProvider authStoreProvider) *cobra.Command {
 	var options secureWriteOptions
 	var wait, closeJobFlag, noFollowLogs, eventsJSON bool
-	var timeoutRaw, externalRef, scheduleTime string
+	var timeoutRaw, externalRef, scheduleTime, appOverridesFile string
 	var observationTimeout time.Duration
 	var varFlags []string
 
@@ -864,6 +864,11 @@ func newSyncTaskSubmitCommand(storeProvider authStoreProvider) *cobra.Command {
 			}
 			if closeJob {
 				body["close_job"] = true
+			}
+			if strings.TrimSpace(appOverridesFile) != "" {
+				if err := setJSONFileValue(body, "application_overrides", appOverridesFile); err != nil {
+					return err
+				}
 			}
 
 			var pipe *os.File
@@ -926,6 +931,7 @@ func newSyncTaskSubmitCommand(storeProvider authStoreProvider) *cobra.Command {
 	command.Flags().StringVar(&externalRef, "external-ref", "", "External scheduler reference such as ds:{workflowInstance}:{taskCode}")
 	command.Flags().StringVar(&scheduleTime, "schedule-time", "", "Reference time as RFC3339 or yyyyMMddHHmmss")
 	command.Flags().StringArrayVar(&varFlags, "var", nil, "Per-run variable override as key=value")
+	command.Flags().StringVar(&appOverridesFile, "application-overrides-file", "", "JSON file containing per-run Kubernetes Application overrides")
 	return command
 }
 

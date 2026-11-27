@@ -24,7 +24,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"strings"
 	"time"
 
@@ -173,52 +172,11 @@ func k8sRuntimeStorageBoundaryError(ctx context.Context, storageType string) err
 // k8sProxyHTTPProbe calls the companion proxy's HTTP probe endpoint through K8sTransport.
 // It returns (success, message); an unavailable proxy yields an explicit error.
 func (s *Service) k8sProxyHTTPProbe(ctx context.Context, clusterObj *Cluster, kind string, probeConfig map[string]string) (bool, string, error) {
-	cfg, err := s.requireK8sSession(clusterObj)
-	if err != nil {
-		return false, "", err
+	base, client, resolveErr := s.resolveK8sJavaProxyHTTPClient(ctx, clusterObj, 20*time.Second)
+	if resolveErr != nil {
+		return false, "", fmt.Errorf("%s: %w", locale.Pick(ctx, "STX Java Proxy 不可达，无法校验外部存储连通性", "STX Java Proxy unreachable; external storage connectivity cannot be validated"), resolveErr)
 	}
-	mode := cfg.JavaProxy.Mode
-	if mode == k8s.JavaProxyModeDisabled {
-		return false, "", errors.New(locale.Pick(ctx, "STX Java Proxy 已禁用，无法校验外部存储连通性", "STX Java Proxy is disabled; external storage connectivity cannot be validated"))
-	}
-	var base string
-	var client *http.Client
-	if mode == k8s.JavaProxyModeExternal {
-		// external 模式直连用户自备 Proxy，不经过集群内 Service 寻址。
-		// External mode connects straight to the user-provided proxy without in-cluster service resolution.
-		base = strings.TrimRight(strings.TrimSpace(cfg.JavaProxy.ExternalURL), "/")
-		if base == "" {
-			return false, "", errors.New(locale.Pick(ctx, "STX Java Proxy external 模式缺少 external_url，无法校验外部存储连通性", "STX Java Proxy external mode is missing external_url; external storage connectivity cannot be validated"))
-		}
-		client = &http.Client{Timeout: 20 * time.Second}
-	} else {
-		targetNs := cfg.Namespace
-		_, serviceName, _ := k8s.ProxyResourceNames(clusterObj.EffectiveClusterCode())
-		port := cfg.JavaProxy.Port
-		if port <= 0 {
-			port = 18080
-		}
-		if mode == k8s.JavaProxyModeReuseCluster && cfg.JavaProxy.ReuseClusterID > 0 {
-			if reuse, getErr := s.repo.GetByID(ctx, cfg.JavaProxy.ReuseClusterID, false); getErr == nil && reuse != nil {
-				_, reuseSvc, _ := k8s.ProxyResourceNames(reuse.EffectiveClusterCode())
-				serviceName = reuseSvc
-				if reuseCfg := reuse.K8sSessionConfig(); reuseCfg != nil {
-					targetNs = reuseCfg.Namespace
-				}
-			}
-		}
-		transport := k8s.NewTransport(s.k8sManager, cfg.HostID, targetNs, cfg.AccessMode, cfg.ExternalBaseURL)
-		resolvedBase, resolveErr := transport.ServiceBaseURL(ctx, serviceName, port)
-		if resolveErr != nil {
-			return false, "", fmt.Errorf("%s: %w", locale.Pick(ctx, "STX Java Proxy 不可达，无法校验外部存储连通性", "STX Java Proxy unreachable; external storage connectivity cannot be validated"), resolveErr)
-		}
-		base = strings.TrimRight(resolvedBase, "/")
-		transportClient, clientErr := transport.HTTPClient(ctx, 20*time.Second)
-		if clientErr != nil {
-			return false, "", clientErr
-		}
-		client = transportClient
-	}
+	base = strings.TrimRight(base, "/")
 	// 契约见 tools/stx-java-proxy/API.md：顶层 plugin=hdfs，config 为引擎原生小写键。
 	// Contract per tools/stx-java-proxy/API.md: top-level plugin=hdfs, config uses
 	// engine-native lowercase keys.

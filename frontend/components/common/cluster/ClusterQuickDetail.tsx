@@ -54,7 +54,11 @@ import {
 import type {ClusterMonitoringOverviewData} from '@/lib/services/monitoring';
 import {ClusterStatusChip, NodeStatusChip} from './ClusterStatusChip';
 import {getClusterActionFlags} from './useClusterLifecycle';
-import {getClusterDeployModeLabel} from '@/lib/infra';
+import {
+  getClusterDeployModeLabel,
+  isK8sAppInstanceInfra,
+  isK8sAppTemplateInfra,
+} from '@/lib/infra';
 import {CopyButton} from '@/components/arc/copy-button/copy-button';
 
 const MAX_PREVIEW_NODES = 5;
@@ -173,6 +177,8 @@ export function ClusterQuickDetail({
 
   const {canStart, canStop, canRestart, canDelete} =
     getClusterActionFlags(mergedCluster);
+  const isAppTemplate = isK8sAppTemplateInfra(mergedCluster.infra_type);
+  const isAppInstance = isK8sAppInstanceInfra(mergedCluster.infra_type);
   const busy = operatingAction !== null;
   const totalNodes = statusInfo?.total_nodes ?? mergedCluster.node_count ?? 0;
   const onlineNodes =
@@ -251,17 +257,19 @@ export function ClusterQuickDetail({
               {t('cluster.restart')}
             </Button>
           ) : null}
-          <Button
-            type='button'
-            size='sm'
-            variant='ghost'
-            iconOnly
-            aria-label={t('common.edit')}
-            title={t('common.edit')}
-            onClick={() => onEdit(mergedCluster)}
-          >
-            <Pencil className='size-3.5' aria-hidden />
-          </Button>
+          {!isAppInstance ? (
+            <Button
+              type='button'
+              size='sm'
+              variant='ghost'
+              iconOnly
+              aria-label={t('common.edit')}
+              title={t('common.edit')}
+              onClick={() => onEdit(mergedCluster)}
+            >
+              <Pencil className='size-3.5' aria-hidden />
+            </Button>
+          ) : null}
           <Button
             type='button'
             size='sm'
@@ -350,23 +358,59 @@ export function ClusterQuickDetail({
                 : '-'}
             </dd>
           </div>
-          <div className='col-span-2 min-w-0 space-y-1'>
-            <dt className='text-muted-foreground'>{t('cluster.installDir')}</dt>
-            <dd className='flex items-center gap-1.5 rounded-md bg-muted/50 px-2.5 py-1.5 font-mono text-xs'>
-              <span
-                className='min-w-0 flex-1 truncate'
-                title={mergedCluster.install_dir || '-'}
-              >
-                {mergedCluster.install_dir || '-'}
-              </span>
-              {mergedCluster.install_dir ? (
-                <CopyValueButton
-                  value={mergedCluster.install_dir}
-                  label={t('common.copy')}
-                />
+          {isAppInstance &&
+          (mergedCluster.parent_cluster_id ||
+            mergedCluster.source_job_instance_id) ? (
+            <div className='col-span-2 flex flex-wrap items-center gap-2 pt-1'>
+              {mergedCluster.parent_cluster_id ? (
+                <Button
+                  type='button'
+                  size='sm'
+                  variant='secondary'
+                  onClick={() =>
+                    router.push(`/clusters/${mergedCluster.parent_cluster_id}`)
+                  }
+                >
+                  {t('cluster.k8s.appParentTemplate')} #
+                  {mergedCluster.parent_cluster_id}
+                </Button>
               ) : null}
-            </dd>
-          </div>
+              {mergedCluster.source_job_instance_id ? (
+                <Button
+                  type='button'
+                  size='sm'
+                  variant='secondary'
+                  onClick={() =>
+                    router.push(
+                      `/sync?job=${mergedCluster.source_job_instance_id}`,
+                    )
+                  }
+                >
+                  {t('cluster.k8s.appOpenSourceJob')} #
+                  {mergedCluster.source_job_instance_id}
+                </Button>
+              ) : null}
+            </div>
+          ) : null}
+          {!isAppTemplate && !isAppInstance ? (
+            <div className='col-span-2 min-w-0 space-y-1'>
+              <dt className='text-muted-foreground'>{t('cluster.installDir')}</dt>
+              <dd className='flex items-center gap-1.5 rounded-md bg-muted/50 px-2.5 py-1.5 font-mono text-xs'>
+                <span
+                  className='min-w-0 flex-1 truncate'
+                  title={mergedCluster.install_dir || '-'}
+                >
+                  {mergedCluster.install_dir || '-'}
+                </span>
+                {mergedCluster.install_dir ? (
+                  <CopyValueButton
+                    value={mergedCluster.install_dir}
+                    label={t('common.copy')}
+                  />
+                ) : null}
+              </dd>
+            </div>
+          ) : null}
         </dl>
       </section>
 

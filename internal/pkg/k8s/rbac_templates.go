@@ -23,19 +23,15 @@ import (
 )
 
 const (
-	// DefaultSTXManagerServiceAccount STX 控制面使用的默认 ServiceAccount。
-	// DefaultSTXManagerServiceAccount is the default ServiceAccount used by the STX control plane.
-	DefaultSTXManagerServiceAccount = "stx-manager"
-	// DefaultSeaTunnelRunnerServiceAccount 最小权限模式下 SeaTunnel 引擎 Pod 默认使用的低权限只读 ServiceAccount。
-	// DefaultSeaTunnelRunnerServiceAccount is the default read-only ServiceAccount for SeaTunnel engine pods in minimal RBAC mode.
+	DefaultSTXManagerServiceAccount      = "stx-manager"
 	DefaultSeaTunnelRunnerServiceAccount = "seatunnel-runner"
+	DefaultSeaTunnelAppServiceAccount    = "seatunnel-application"
 )
 
-// MinimalRBACOptions 控制单命名空间控制面权限模板的可选模块拼装。
-// MinimalRBACOptions controls optional capability blocks included in the single-namespace control-plane YAML.
 type MinimalRBACOptions struct {
-	IncludeDeleteRules bool
-	IncludeSecretRules bool
+	IncludeDeleteRules    bool
+	IncludeSecretRules    bool
+	IncludeAppSubmitRules bool
 }
 
 func normalizeTemplateNamespace(namespace string) string {
@@ -63,8 +59,6 @@ func normalizeManagerSA(managerSA ...string) string {
 	return DefaultSTXManagerServiceAccount
 }
 
-// RenderMinimalRBACYAML 生成单命名空间 STX 控制面最小权限 RBAC YAML（仅包含控制面自身所需权限，不包含引擎运行账号）。
-// RenderMinimalRBACYAML renders pure single-namespace STX control-plane RBAC YAML (never bundles engine runner SA).
 func RenderMinimalRBACYAML(namespace string, managerSA ...string) string {
 	return RenderMinimalRBACYAMLWithOptions(
 		namespace,
@@ -76,12 +70,8 @@ func RenderMinimalRBACYAML(namespace string, managerSA ...string) string {
 	)
 }
 
-// RenderMinimalRBACYAMLWithOptions 按按需模块拼装单命名空间 STX 控制面最小权限 RBAC YAML：
-// 1) 严格仅授予 STX 控制面 ServiceAccount 在当前命名空间内的部署、更新与日志读取权限；
-// 2) 仅页面卸载删资源或自动代建 Secret 需要时才附加对应可选权限块；
-// 3) 与 SeaTunnel 引擎运行账号完全解耦。
-// RenderMinimalRBACYAMLWithOptions renders modular single-namespace STX control-plane RBAC YAML
-// with scoped base rules and opt-in capability blocks, strictly decoupled from SeaTunnel engine runner SAs.
+// 与前端 frontend/lib/k8s-rbac-templates.ts 保持逐字节一致（由 TestRBACTemplatesParityWithFrontendTS 强制校验）。
+// Must stay byte-for-byte aligned with frontend/lib/k8s-rbac-templates.ts (enforced by TestRBACTemplatesParityWithFrontendTS).
 func RenderMinimalRBACYAMLWithOptions(namespace, managerSA string, opts MinimalRBACOptions) string {
 	ns := normalizeTemplateNamespace(namespace)
 	manager := normalizeManagerSA(managerSA)
@@ -123,14 +113,20 @@ rules:
 `, manager, ns, manager, ns))
 
 	if opts.IncludeDeleteRules {
-		b.WriteString(`  # --- 可选块：STX 页面一键卸载、失败自动回收与单 Pod 重建；不勾选时缩容至 0 并提示按标签清理命令 ---
-  # --- Optional: UI uninstall, failed deploy reclamation & single-pod recreate ---
+		b.WriteString(`  # --- 可选块：STX 页面直接卸载、强制删除作业与单 Pod 重建；不勾选时缩容/挂起停机并由 K8s TTL 自动回收 ---
+  # --- Optional: UI uninstall, force-delete jobs & single-pod recreate; when omitted, workloads scale to 0 / suspend and GC via TTL ---
   - apiGroups: ["apps"]
     resources: ["statefulsets", "deployments"]
     verbs: ["delete"]
-  - apiGroups: [""]
-    resources: ["services", "configmaps", "pods"]
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
     verbs: ["delete"]
+  - apiGroups: [""]
+    resources: ["services", "configmaps"]
+    verbs: ["delete"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["delete", "deletecollection"]
 `)
 	}
 	if opts.IncludeSecretRules {
@@ -139,6 +135,20 @@ rules:
   - apiGroups: [""]
     resources: ["secrets"]
     verbs: ["get", "list", "create", "update", "delete"]
+`)
+	}
+	if opts.IncludeAppSubmitRules {
+		b.WriteString(`  # --- 可选块：支持提交与观测 Kubernetes Application 作业（零 delete 权限；job.conf Secret 随 Job TTL 自动回收）---
+  # --- Optional: Submit and observe Kubernetes Application jobs (zero-delete; job.conf Secret auto-GCs via Job TTL) ---
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["get", "list", "create", "patch"]
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["list"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["create"]
 `)
 	}
 
@@ -161,8 +171,6 @@ roleRef:
 	return b.String()
 }
 
-// RenderSeaTunnelRunnerRBACYAML 生成独立的 SeaTunnel 引擎运行账号 RBAC YAML（仅包含命名空间内只读发现权限）。
-// RenderSeaTunnelRunnerRBACYAML renders standalone read-only RBAC YAML for SeaTunnel engine Pods in a single namespace.
 func RenderSeaTunnelRunnerRBACYAML(namespace, runnerSA string) string {
 	ns := normalizeTemplateNamespace(namespace)
 	runner := normalizeRunnerSA(runnerSA)
@@ -202,16 +210,57 @@ roleRef:
 `, runner, ns, runner, ns, runner, ns, runner, ns, runner)
 }
 
-// RenderTokenCommand 生成签发控制面 SA 访问令牌的 kubectl 命令。
-// RenderTokenCommand renders the kubectl command to mint a token for the control-plane ServiceAccount.
+func RenderSeaTunnelAppRunnerRBACYAML(namespace, appSA string) string {
+	ns := normalizeTemplateNamespace(namespace)
+	sa := strings.TrimSpace(appSA)
+	if sa == "" {
+		sa = DefaultSeaTunnelAppServiceAccount
+	}
+	return fmt.Sprintf(`# SeaTunnel Kubernetes Application 引擎运行账号权限模板（与 STX 控制面账号完全独立）
+# Standalone SeaTunnel Kubernetes Application engine RBAC template (isolated from STX control-plane SA)
+# Application 模式下 Master Pod 需按需动态创建与回收 Worker Pod，请提前在目标命名空间应用此模板
+# Required in Application mode so the Master Pod can dynamically create and reclaim Worker Pods
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: %s
+  namespace: %s
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: %s-role
+  namespace: %s
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["create", "list", "watch", "delete", "deletecollection"]
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: %s-binding
+  namespace: %s
+subjects:
+  - kind: ServiceAccount
+    name: %s
+    namespace: %s
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: %s-role
+`, sa, ns, sa, ns, sa, ns, sa, ns, sa)
+}
+
 func RenderTokenCommand(namespace string, managerSA ...string) string {
 	ns := normalizeTemplateNamespace(namespace)
 	manager := normalizeManagerSA(managerSA...)
 	return fmt.Sprintf("kubectl -n %s create token %s --duration=8760h", ns, manager)
 }
 
-// RenderKubeconfigCommand 生成将控制面 SA 令牌与当前集群 CA/API 封装为独立 kubeconfig 的脚本。
-// RenderKubeconfigCommand renders a shell command packaging the control-plane SA token and cluster CA into a standalone kubeconfig.
 func RenderKubeconfigCommand(namespace string, managerSA ...string) string {
 	ns := normalizeTemplateNamespace(namespace)
 	manager := normalizeManagerSA(managerSA...)

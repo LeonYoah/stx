@@ -15,17 +15,14 @@
  * limitations under the License.
  */
 
-// Kubernetes 独立 RBAC 授权模板生成器：严格拆分 STX 控制面账号与 SeaTunnel 引擎运行账号，
-// 并与后端 internal/pkg/k8s/rbac_templates.go 保持逐条对齐。
-// Split Kubernetes RBAC YAML generator isolating STX control-plane SA from SeaTunnel engine runner SA,
-// aligned 1:1 with backend internal/pkg/k8s/rbac_templates.go.
-
 export const DEFAULT_STX_MANAGER_SA = 'stx-manager';
 export const DEFAULT_SEATUNNEL_RUNNER_SA = 'seatunnel-runner';
+export const DEFAULT_SEATUNNEL_APP_SA = 'seatunnel-application';
 
 export interface ControlPlaneK8sRbacOptions {
   includeDeleteRules?: boolean;
   includeSecretRules?: boolean;
+  includeAppSubmitRules?: boolean;
 }
 
 export interface K8sCleanupCommandOptions {
@@ -44,19 +41,22 @@ function normalizeRunnerSA(runnerServiceAccount?: string): string {
   return trimmed || DEFAULT_SEATUNNEL_RUNNER_SA;
 }
 
+function normalizeAppSA(appServiceAccount?: string): string {
+  const trimmed = (appServiceAccount || '').trim();
+  return trimmed || DEFAULT_SEATUNNEL_APP_SA;
+}
+
 function normalizeManagerSA(managerServiceAccount?: string): string {
   const trimmed = (managerServiceAccount || '').trim();
   return trimmed || DEFAULT_STX_MANAGER_SA;
 }
 
-// sanitizeK8sToken 去除从终端粘贴时带入的换行与首尾空白，避免整段 JWT 被换行切碎导致 401。
-// sanitizeK8sToken strips embedded line breaks and outer whitespace introduced by terminal copy/paste.
+// 去除终端粘贴带入的折行与空白，避免 JWT 被切碎触发 401。
+// Strip line breaks introduced by terminal copy/paste so JWT auth never breaks with 401.
 export function sanitizeK8sToken(raw?: string): string {
   return (raw || '').replace(/[\r\n]+/g, '').trim();
 }
 
-// looksTruncatedK8sToken 温和判断令牌是否疑似在终端复制时被截断（如仅复制了 JWT 其中一段）。
-// looksTruncatedK8sToken heuristically flags likely truncated JWT tokens (non-blocking UX warning only).
 export function looksTruncatedK8sToken(raw?: string): boolean {
   const cleaned = sanitizeK8sToken(raw);
   if (!cleaned) {
@@ -69,8 +69,8 @@ export function looksTruncatedK8sToken(raw?: string): boolean {
   return cleaned.length < 100;
 }
 
-// renderControlPlaneK8sRbacYaml 生成单命名空间 STX 控制面权限模板（不包含引擎运行账号）。
-// renderControlPlaneK8sRbacYaml renders pure single-namespace STX control-plane RBAC YAML (no engine runner SA).
+// 与后端 internal/pkg/k8s/rbac_templates.go 保持逐字节对齐（受单测强制防漂移）。
+// Must stay byte-for-byte aligned with backend internal/pkg/k8s/rbac_templates.go (enforced by parity tests).
 export function renderControlPlaneK8sRbacYaml(
   namespace?: string,
   managerServiceAccount?: string,
@@ -81,18 +81,25 @@ export function renderControlPlaneK8sRbacYaml(
   const {
     includeDeleteRules = false,
     includeSecretRules = false,
+    includeAppSubmitRules = false,
   } = options || {};
 
   const optionalBlocks: string[] = [];
   if (includeDeleteRules) {
-    optionalBlocks.push(`  # --- 可选块：STX 页面一键卸载、失败自动回收与单 Pod 重建；不勾选时缩容至 0 并提示按标签清理命令 ---
-  # --- Optional: UI uninstall, failed deploy reclamation & single-pod recreate ---
+    optionalBlocks.push(`  # --- 可选块：STX 页面直接卸载、强制删除作业与单 Pod 重建；不勾选时缩容/挂起停机并由 K8s TTL 自动回收 ---
+  # --- Optional: UI uninstall, force-delete jobs & single-pod recreate; when omitted, workloads scale to 0 / suspend and GC via TTL ---
   - apiGroups: ["apps"]
     resources: ["statefulsets", "deployments"]
     verbs: ["delete"]
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["delete"]
   - apiGroups: [""]
-    resources: ["services", "configmaps", "pods"]
-    verbs: ["delete"]`);
+    resources: ["services", "configmaps"]
+    verbs: ["delete"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["delete", "deletecollection"]`);
   }
   if (includeSecretRules) {
     optionalBlocks.push(`  # --- 可选块：STX 自动代建私仓拉取 Secret；由运维预建 imagePullSecrets 时无需勾选 ---
@@ -100,6 +107,19 @@ export function renderControlPlaneK8sRbacYaml(
   - apiGroups: [""]
     resources: ["secrets"]
     verbs: ["get", "list", "create", "update", "delete"]`);
+  }
+  if (includeAppSubmitRules) {
+    optionalBlocks.push(`  # --- 可选块：支持提交与观测 Kubernetes Application 作业（零 delete 权限；job.conf Secret 随 Job TTL 自动回收）---
+  # --- Optional: Submit and observe Kubernetes Application jobs (zero-delete; job.conf Secret auto-GCs via Job TTL) ---
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["get", "list", "create", "patch"]
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["list"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["create"]`);
   }
 
   const optionalYaml = optionalBlocks.length > 0 ? `\n${optionalBlocks.join('\n')}` : '';
@@ -153,8 +173,6 @@ roleRef:
   name: ${manager}-role`;
 }
 
-// renderSeaTunnelRunnerK8sRbacYaml 生成独立的 SeaTunnel 引擎运行账号模板（仅含命名空间只读发现权限）。
-// renderSeaTunnelRunnerK8sRbacYaml renders standalone read-only RBAC YAML for SeaTunnel engine Pods.
 export function renderSeaTunnelRunnerK8sRbacYaml(
   namespace?: string,
   runnerServiceAccount?: string,
@@ -196,8 +214,50 @@ roleRef:
   name: ${runner}-role`;
 }
 
-// renderK8sTokenCommand 生成签发控制面 SA Token 的 kubectl 命令。
-// renderK8sTokenCommand builds the kubectl create token command for the control-plane ServiceAccount.
+export function renderSeaTunnelAppRunnerK8sRbacYaml(
+  namespace?: string,
+  appServiceAccount?: string,
+): string {
+  const ns = normalizeNamespace(namespace);
+  const appSA = normalizeAppSA(appServiceAccount);
+  return `# SeaTunnel Kubernetes Application 引擎运行账号权限模板（与 STX 控制面账号完全独立）
+# Standalone SeaTunnel Kubernetes Application engine RBAC template (isolated from STX control-plane SA)
+# Application 模式下 Master Pod 需按需动态创建与回收 Worker Pod，请提前在目标命名空间应用此模板
+# Required in Application mode so the Master Pod can dynamically create and reclaim Worker Pods
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ${appSA}
+  namespace: ${ns}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ${appSA}-role
+  namespace: ${ns}
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["create", "list", "watch", "delete", "deletecollection"]
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ${appSA}-binding
+  namespace: ${ns}
+subjects:
+  - kind: ServiceAccount
+    name: ${appSA}
+    namespace: ${ns}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ${appSA}-role`;
+}
+
 export function renderK8sTokenCommand(
   namespace?: string,
   managerServiceAccount?: string,
@@ -207,14 +267,10 @@ export function renderK8sTokenCommand(
   return `kubectl -n ${ns} create token ${manager} --duration=8760h`;
 }
 
-// renderK8sExportKubeconfigCommand 生成导出当前上下文并内嵌证书的 kubeconfig 命令。
-// renderK8sExportKubeconfigCommand returns the kubectl command that flattens certificates into a standalone kubeconfig.
 export function renderK8sExportKubeconfigCommand(): string {
   return 'kubectl config view --raw --flatten --minify';
 }
 
-// renderK8sGenerateKubeconfigCommand 将新建控制面 SA 的 Token 与当前集群 API/CA 封装为独立 kubeconfig。
-// renderK8sGenerateKubeconfigCommand generates a shell snippet packaging the minted SA token and cluster CA into a standalone kubeconfig.
 export function renderK8sGenerateKubeconfigCommand(
   namespace?: string,
   managerServiceAccount?: string,

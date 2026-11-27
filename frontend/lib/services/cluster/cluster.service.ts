@@ -75,6 +75,12 @@ import {
   UpdateStxJavaProxyConfigRequest,
   K8sPodInfo,
   K8sProxyStatus,
+  K8sAppTemplateRequest,
+  K8sAppTemplateResponse,
+  K8sAppPrecheckRequest,
+  K8sAppPrecheckResult,
+  K8sAppRunInfo,
+  K8sAppEphemeralCleanupResult,
 } from './types';
 
 /**
@@ -107,6 +113,7 @@ export class ClusterService extends BaseService {
         name: params.name,
         status: params.status,
         deployment_mode: params.deployment_mode,
+        scope: params.scope,
       },
     });
 
@@ -1737,6 +1744,102 @@ export class ClusterService extends BaseService {
       `${this.basePath}/${clusterId}/k8s/java-proxy/retry`,
       {},
     );
+    if (response.data.error_msg) {
+      throw new Error(response.data.error_msg);
+    }
+    return response.data.data;
+  }
+
+  /**
+   * Create a Kubernetes Application template / 创建 Kubernetes Application 模板
+   */
+  static async createK8sApplicationTemplate(
+    data: K8sAppTemplateRequest,
+  ): Promise<K8sAppTemplateResponse> {
+    const response = await apiClient.post<{
+      error_msg: string;
+      data: K8sAppTemplateResponse;
+    }>(`${this.basePath}/kubernetes/application-templates`, data);
+    if (response.data.error_msg) {
+      throw new Error(response.data.error_msg);
+    }
+    return response.data.data;
+  }
+
+  /**
+   * Update a Kubernetes Application template / 更新 Kubernetes Application 模板
+   */
+  static async updateK8sApplicationTemplate(
+    clusterId: number,
+    data: K8sAppTemplateRequest,
+  ): Promise<K8sAppTemplateResponse> {
+    const response = await apiClient.put<{
+      error_msg: string;
+      data: K8sAppTemplateResponse;
+    }>(`${this.basePath}/${clusterId}/k8s/application-template`, data);
+    if (response.data.error_msg) {
+      throw new Error(response.data.error_msg);
+    }
+    return response.data.data;
+  }
+
+  /**
+   * Precheck Kubernetes Application submission readiness / 预检 Kubernetes Application 提交前置条件
+   */
+  static async k8sApplicationPrecheck(
+    data: K8sAppPrecheckRequest,
+  ): Promise<K8sAppPrecheckResult> {
+    const response = await apiClient.post<{
+      error_msg: string;
+      data: K8sAppPrecheckResult;
+    }>(`${this.basePath}/k8s/application-precheck`, data);
+    if (response.data.error_msg) {
+      throw new Error(response.data.error_msg);
+    }
+    return response.data.data;
+  }
+
+  /**
+   * Read authentic image default config files from companion Java Proxy / 从伴生 Java Proxy 读取镜像默认配置文件
+   */
+  static async getK8sConfigDefaults(
+    clusterId: number,
+  ): Promise<Record<string, string>> {
+    const response = await apiClient.get<{
+      error_msg: string;
+      data: Record<string, string>;
+    }>(`${this.basePath}/${clusterId}/k8s/config-defaults`);
+    if (response.data.error_msg) {
+      throw new Error(response.data.error_msg);
+    }
+    return response.data.data || {};
+  }
+
+  /**
+   * List live Kubernetes Application runs under a template / 列出某模板下正在运行或最近的 Application 实例
+   */
+  static async listK8sApplications(clusterId: number): Promise<K8sAppRunInfo[]> {
+    const response = await apiClient.get<{
+      error_msg: string;
+      data: K8sAppRunInfo[];
+    }>(`${this.basePath}/${clusterId}/k8s/applications`);
+    if (response.data.error_msg) {
+      throw new Error(response.data.error_msg);
+    }
+    return response.data.data || [];
+  }
+
+  /**
+   * Clean up finished ephemeral Application cluster records / 清理已完成的临时 Application 实例记录
+   */
+  static async cleanupEphemeralAppClusters(params?: {
+    cluster_id?: number;
+    older_than_hours?: number;
+  }): Promise<K8sAppEphemeralCleanupResult> {
+    const response = await apiClient.post<{
+      error_msg: string;
+      data: K8sAppEphemeralCleanupResult;
+    }>(`${this.basePath}/k8s/ephemeral/cleanup`, params || {});
     if (response.data.error_msg) {
       throw new Error(response.data.error_msg);
     }

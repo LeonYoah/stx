@@ -98,6 +98,8 @@ var (
 	ErrEventChannelNotFound              = errors.New("sync: engine event channel not found")
 	ErrEventChannelVersionUnsupported    = errors.New("sync: engine event reporting requires SeaTunnel 2.3.12 or later")
 	ErrEventChannelExternalURLMissing    = errors.New("sync: app.external_url must be configured so SeaTunnel can reach STX")
+	ErrEphemeralClusterTargetForbidden   = errors.New("sync: cannot target an auto-registered ephemeral cluster; select its parent application template")
+	ErrApplicationSavepointUnavailable   = errors.New("sync: stop-with-savepoint requires reachable master HTTP (in_cluster mode with master_http_port enabled)")
 	ErrEventChannelSecretMissing         = errors.New("sync: app.session_secret must be configured to sign engine event tokens")
 	ErrEventChannelApplierMissing        = errors.New("sync: seatunnel.yaml config applier is not configured")
 	ErrEventChannelUnauthorized          = errors.New("sync: invalid engine event token")

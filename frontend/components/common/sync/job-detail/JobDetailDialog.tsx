@@ -17,13 +17,15 @@
 
 'use client';
 
-import {useMemo, useState, type ReactNode} from 'react';
+import {useCallback, useEffect, useMemo, useState, type ReactNode} from 'react';
 import dynamic from 'next/dynamic';
-import {AlertTriangle} from 'lucide-react';
+import {useRouter} from 'next/navigation';
+import {AlertTriangle, ExternalLink, RefreshCw} from 'lucide-react';
 import {useTranslations} from 'next-intl';
 import {Badge, type BadgeTone} from '@/components/arc/badge/badge';
 import {Button} from '@/components/arc/button/button';
 import {CopyButton} from '@/components/arc/copy-button/copy-button';
+import {EmptyState} from '@/components/arc/empty-state/empty-state';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import {Tabs, TabsContent, TabsList, TabsTrigger} from '@/components/arc/tabs/tabs';
 import {HelpHint} from '@/components/common/HelpHint';
@@ -32,8 +34,17 @@ import {Skeleton} from '@/components/ui/skeleton';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {ExpandableTextPanel} from '@/components/common/layout';
 import {SeaTunnelObserveMenu} from '@/components/common/cluster/SeaTunnelObserveMenu';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
 import {cn} from '@/lib/utils';
-import type {SyncJobInstance} from '@/lib/services/sync';
+import services from '@/lib/services';
+import type {SyncJobInstance, SyncJobK8sEvent} from '@/lib/services/sync';
 import {ConnectorMissingHint} from '../ConnectorMissingHint';
 import {JobEventTimelineContent} from '../JobEventTimelineDialog';
 import {JobOutcomeHints} from '../JobOutcomeHints';
@@ -70,6 +81,11 @@ const SUBMIT_SPEC_FIELDS = [
   'job_name',
   'format',
   'cluster_id',
+  'execution_backend',
+  'application_id',
+  'namespace',
+  'service_account',
+  'ephemeral_cluster_id',
   'engine_api_mode',
   'engine_base_url',
   'engine_version',
@@ -147,13 +163,45 @@ export function JobDetailDialog({
   monacoTheme: string;
 }) {
   const t = useTranslations('workbenchStudio.jobDetail');
+  const tCommon = useTranslations('common');
   const tMetrics = useTranslations('workbenchStudio.jobDetail.metricsView');
   const tStudio = useTranslations('workbenchStudio');
+  const router = useRouter();
   const [errorExpanded, setErrorExpanded] = useState(false);
   const [metricsView, setMetricsView] = useState<'snapshot' | 'trend'>('snapshot');
+  const [k8sEvents, setK8sEvents] = useState<SyncJobK8sEvent[]>([]);
+  const [k8sEventsLoading, setK8sEventsLoading] = useState(false);
+  const [k8sEventsError, setK8sEventsError] = useState<string | null>(null);
 
   const jobDag = job?.result_preview?.job_dag;
   const envOptions = useMemo(() => normalizeJobDag(jobDag).envOptions, [jobDag]);
+  const submitSpecObj = (job?.submit_spec ?? {}) as Record<string, unknown>;
+  const isK8sAppJob =
+    submitSpecObj['execution_backend'] === 'kubernetes_application';
+
+  const loadK8sEvents = useCallback(async () => {
+    if (!job || !isK8sAppJob) {
+      return;
+    }
+    setK8sEventsLoading(true);
+    setK8sEventsError(null);
+    try {
+      const items = await services.sync.getJobK8sEvents(job.id);
+      setK8sEvents(items);
+    } catch (err) {
+      setK8sEventsError(
+        err instanceof Error ? err.message : t('k8sEventsLoadError'),
+      );
+    } finally {
+      setK8sEventsLoading(false);
+    }
+  }, [isK8sAppJob, job, t]);
+
+  useEffect(() => {
+    if (open && tab === 'k8s-events' && isK8sAppJob && job) {
+      void loadK8sEvents();
+    }
+  }, [open, tab, isK8sAppJob, job, loadK8sEvents]);
 
   if (!job) {
     return null;
@@ -165,14 +213,19 @@ export function JobDetailDialog({
   const clusterId = getSyncJobClusterId(job);
   const engineJobId = String(job.engine_job_id || '').trim();
   const local = submitSpecExecutionMode(job.submit_spec) === 'local';
-  const submitSpec = (job.submit_spec ?? {}) as Record<string, unknown>;
+  const submitSpec = submitSpecObj;
+  const applicationId = String(submitSpec['application_id'] || '').trim();
+  const ephemeralClusterId = Number(submitSpec['ephemeral_cluster_id']) || 0;
   const errorMessage = String(job.error_message || '').trim();
 
   const meta: Array<{label: string; value: string; mono?: boolean; copy?: boolean}> = [
     {label: t('meta.platformJobId'), value: job.platform_job_id || '-', mono: true, copy: Boolean(job.platform_job_id)},
+    ...(applicationId
+      ? [{label: t('meta.applicationId'), value: applicationId, mono: true, copy: true}]
+      : []),
     {label: t('meta.engineJobId'), value: engineJobId || '-', mono: true, copy: Boolean(engineJobId)},
     {label: t('meta.mode'), value: `${getRunModeLabel(job, tStudio)}${job.task_version > 0 ? ` · v${job.task_version}` : ''}`},
-    {label: t('meta.channel'), value: local ? 'Local' : getEngineAPIMode(job) === 'v1' ? 'V1' : 'REST V2'},
+    {label: t('meta.channel'), value: isK8sAppJob ? 'Kubernetes Application' : local ? 'Local' : getEngineAPIMode(job) === 'v1' ? 'V1' : 'REST V2'},
     {label: t('meta.startTime'), value: formatJobDateTime(job.started_at), mono: true},
     ...(job.finished_at ? [{label: t('meta.endTime'), value: formatJobDateTime(job.finished_at), mono: true}] : []),
     {label: t('meta.duration'), value: formatJobDuration(job.started_at, job.finished_at), mono: true},
@@ -244,6 +297,27 @@ export function JobDetailDialog({
                 ) : null}
               </div>
             ))}
+            {ephemeralClusterId > 0 ? (
+              <div className='flex min-w-0 items-center gap-1.5'>
+                <dt className='whitespace-nowrap text-muted-foreground'>
+                  {t('meta.ephemeralCluster')}
+                </dt>
+                <dd>
+                  <button
+                    type='button'
+                    data-testid='job-detail-ephemeral-cluster-link'
+                    className='inline-flex items-center gap-1 font-mono text-xs text-primary hover:underline'
+                    onClick={() => {
+                      onOpenChange(false);
+                      router.push(`/clusters/${ephemeralClusterId}`);
+                    }}
+                  >
+                    #{ephemeralClusterId}
+                    <ExternalLink className='size-3' aria-hidden />
+                  </button>
+                </dd>
+              </div>
+            ) : null}
           </dl>
           {errorMessage ? (
             <div className='rounded-md border border-destructive/30 bg-destructive/5 px-2.5 py-1.5 text-xs'>
@@ -286,6 +360,14 @@ export function JobDetailDialog({
               </TooltipTrigger>
               {!realtimeEntry.supported ? <TooltipContent>{t('eventsUnsupported')}</TooltipContent> : null}
             </Tooltip>
+            {isK8sAppJob ? (
+              <TabsTrigger
+                value='k8s-events'
+                data-testid='job-detail-tab-k8s-events'
+              >
+                {t('tabs.k8sEvents')}
+              </TabsTrigger>
+            ) : null}
             <TabsTrigger value='config'>{t('tabs.config')}</TabsTrigger>
             <TabsTrigger value='script'>{t('tabs.script')}</TabsTrigger>
           </TabsList>
@@ -336,6 +418,93 @@ export function JobDetailDialog({
             <TabsContent value='events' className='mt-0! h-full min-h-0'>
               <JobEventTimelineContent job={job} active={tab === 'events' && realtimeEntry.supported} />
             </TabsContent>
+            {isK8sAppJob ? (
+              <TabsContent
+                value='k8s-events'
+                className='mt-0! flex h-full min-h-0 flex-col overflow-hidden'
+                data-testid='job-detail-k8s-events-panel'
+              >
+                <div className='flex items-center justify-between gap-2 pb-2'>
+                  <span className='text-xs text-muted-foreground'>
+                    {applicationId || job.platform_job_id}
+                  </span>
+                  <Button
+                    type='button'
+                    size='sm'
+                    variant='secondary'
+                    iconOnly
+                    loading={k8sEventsLoading}
+                    aria-label={tCommon('refresh')}
+                    title={tCommon('refresh')}
+                    onClick={() => void loadK8sEvents()}
+                  >
+                    <RefreshCw className='size-3.5' aria-hidden />
+                  </Button>
+                </div>
+                {k8sEventsError ? (
+                  <div className='rounded-[var(--radius-control)] border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive'>
+                    {k8sEventsError}
+                  </div>
+                ) : k8sEventsLoading && k8sEvents.length === 0 ? (
+                  <div className='space-y-2'>
+                    <Skeleton className='h-8 w-full' />
+                    <Skeleton className='h-8 w-full' />
+                  </div>
+                ) : k8sEvents.length === 0 ? (
+                  <div className='flex h-full items-center justify-center'>
+                    <EmptyState
+                      title={t('tabs.k8sEvents')}
+                      description={t('k8sEventsEmpty')}
+                    />
+                  </div>
+                ) : (
+                  <div className='min-h-0 flex-1 overflow-auto rounded-[var(--radius-control)] border-[0.5px] border-border/80'>
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>{t('k8sEventsType')}</TableHead>
+                          <TableHead>{t('k8sEventsReason')}</TableHead>
+                          <TableHead>{t('k8sEventsObject')}</TableHead>
+                          <TableHead>{t('k8sEventsMessage')}</TableHead>
+                          <TableHead className='text-right'>{t('k8sEventsCount')}</TableHead>
+                          <TableHead>{t('k8sEventsTime')}</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {k8sEvents.map((ev, idx) => (
+                          <TableRow key={`${ev.object_name}-${ev.reason}-${idx}`}>
+                            <TableCell>
+                              <Badge
+                                size='sm'
+                                tone={ev.type === 'Warning' ? 'warning' : 'neutral'}
+                              >
+                                {ev.type || 'Normal'}
+                              </Badge>
+                            </TableCell>
+                            <TableCell className='font-mono text-xs'>
+                              {ev.reason || '-'}
+                            </TableCell>
+                            <TableCell className='font-mono text-xs text-muted-foreground'>
+                              {ev.object_kind ? `${ev.object_kind}/` : ''}
+                              {ev.object_name || '-'}
+                            </TableCell>
+                            <TableCell className='max-w-[420px] text-xs'>
+                              {ev.message || '-'}
+                            </TableCell>
+                            <TableCell className='text-right font-mono text-xs tabular-nums'>
+                              {ev.count || 1}
+                            </TableCell>
+                            <TableCell className='font-mono text-xs text-muted-foreground tabular-nums'>
+                              {ev.last_seen ? formatJobDateTime(ev.last_seen) : '-'}
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </div>
+                )}
+              </TabsContent>
+            ) : null}
             <TabsContent value='config' className='mt-0! h-full min-h-0 overflow-auto'>
               <div className='grid gap-4 lg:grid-cols-2'>
                 <section>

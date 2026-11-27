@@ -339,6 +339,9 @@ export class SyncService extends BaseService {
       limit_bytes?: number;
       keyword?: string;
       level?: 'warn' | 'error' | 'all';
+      role?: 'master' | 'worker';
+      pod?: string;
+      tail_lines?: number;
       signal?: AbortSignal;
     },
   ): Promise<SyncJobLogsResult> {
@@ -348,6 +351,23 @@ export class SyncService extends BaseService {
       {params: query, signal},
     );
     return response.data.data;
+  }
+
+  static async getJobK8sEvents(
+    jobId: number,
+    signal?: AbortSignal,
+  ): Promise<import('./types').SyncJobK8sEvent[]> {
+    const response = await apiClient.get<
+      ApiResponse<
+        | import('./types').SyncJobK8sEvent[]
+        | {events?: import('./types').SyncJobK8sEvent[]}
+      >
+    >(`${this.basePath}/jobs/${jobId}/k8s-events`, {signal});
+    const data = response.data.data;
+    if (Array.isArray(data)) {
+      return data;
+    }
+    return data?.events ?? [];
   }
 
   /**

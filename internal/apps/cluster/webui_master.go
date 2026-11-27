@@ -261,15 +261,7 @@ func (h *Handler) proxyK8sWebUI(c *gin.Context, clusterObj *Cluster, clusterID u
 		return
 	}
 	transport := k8s.NewTransport(h.service.k8sManager, cfg.HostID, cfg.Namespace, cfg.AccessMode, cfg.ExternalBaseURL)
-	port := cfg.MasterHTTPPort
-	if port <= 0 {
-		port = 8080
-	}
-	serviceName := cfg.MasterServiceName
-	if serviceName == "" {
-		serviceName = cfg.ClusterServiceName
-	}
-	base, err := transport.ServiceBaseURL(c.Request.Context(), serviceName, port)
+	base, err := k8s.ResolveMasterBaseURL(c.Request.Context(), h.service.k8sManager, cfg, clusterObj.EffectiveClusterCode())
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error_msg": err.Error()})
 		return

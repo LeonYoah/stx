@@ -26,6 +26,9 @@ import {
   getRuntimePlatform,
   isApplicationInfra,
   isBareMetalInfra,
+  isEphemeralAppCluster,
+  isK8sAppInstanceInfra,
+  isK8sAppTemplateInfra,
   isK8sInfra,
   isK8sSessionInfra,
   isSessionInfra,
@@ -70,6 +73,28 @@ describe('lib/infra deployment mode contract', () => {
       expect(getClusterDeployMode(value)).toBe('kubernetes_application');
       expect(getClusterDeployModeLabel(value)).toBe('Kubernetes Application');
     }
+    expect(isK8sAppTemplateInfra('kubernetes_application_template')).toBe(true);
+    expect(isK8sAppTemplateInfra('kubernetes_application_instance')).toBe(false);
+    expect(isK8sAppInstanceInfra('kubernetes_application_instance')).toBe(true);
+    expect(isK8sAppInstanceInfra('kubernetes_application_template')).toBe(false);
+    expect(
+      isEphemeralAppCluster({
+        infra_type: 'kubernetes_application_instance',
+        auto_registered: false,
+      }),
+    ).toBe(true);
+    expect(
+      isEphemeralAppCluster({
+        infra_type: 'kubernetes_application_template',
+        auto_registered: false,
+      }),
+    ).toBe(false);
+    expect(
+      isEphemeralAppCluster({
+        infra_type: 'kubernetes_session',
+        auto_registered: true,
+      }),
+    ).toBe(true);
   });
 
   it('never misclassifies future YARN infra types as Kubernetes', () => {

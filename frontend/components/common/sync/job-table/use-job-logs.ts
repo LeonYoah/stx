@@ -42,6 +42,10 @@ export interface UseJobLogsOptions {
   keyword: string;
   /** 级别筛选；'all' 不传 level 参数。/ Level filter; 'all' omits the level param. */
   level: LogFilterMode;
+  /** Kubernetes Application Pod 角色筛选（master/worker），未传时忽略。/ Optional pod role for K8s Application logs. */
+  role?: 'master' | 'worker';
+  /** Kubernetes Application 指定 Pod 名称，未传时忽略。/ Optional specific pod name for K8s Application logs. */
+  pod?: string;
   /** 展开（大日志弹窗）模式：使用更大的分块上下界。/ Expanded (full log viewer) mode: bigger chunk bounds. */
   expanded?: boolean;
 }
@@ -71,6 +75,8 @@ export function useJobLogs({
   enabled,
   keyword,
   level,
+  role,
+  pod,
   expanded = false,
 }: UseJobLogsOptions): UseJobLogsResult {
   const [result, setResult] = useState<SyncJobLogsResult | null>(null);
@@ -102,7 +108,7 @@ export function useJobLogs({
   // Reset on job / keyword / level changes (declared before the load effect so the next load starts from an empty cursor).
   useEffect(() => {
     reset();
-  }, [jobId, keyword, level, reset]);
+  }, [jobId, keyword, level, role, pod, reset]);
 
   const load = useCallback(async () => {
     if (!jobId || !enabled) {
@@ -120,6 +126,8 @@ export function useJobLogs({
         limit_bytes: chunkSizeRef.current,
         keyword: keyword.trim() || undefined,
         level: level === 'all' ? undefined : level,
+        ...(role ? {role} : {}),
+        ...(pod ? {pod} : {}),
         signal: controller.signal,
       });
       if (
@@ -174,7 +182,7 @@ export function useJobLogs({
       }
       setLoading(false);
     }
-  }, [jobId, enabled, keyword, level, baseChunkSize, maxChunkSize]);
+  }, [jobId, enabled, keyword, level, role, pod, baseChunkSize, maxChunkSize]);
 
   // 可见时立即加载；关闭时丢弃进行中的请求（不返回数据，与旧实现一致）。
   // Load immediately while visible; drop in-flight requests when hidden (matching the old behavior).

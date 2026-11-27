@@ -19,6 +19,7 @@ package k8s
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/LeonYoah/stx/internal/seatunnel"
@@ -206,10 +207,17 @@ func renderStoragePluginConfig(spec *SessionStorageSpec, defaultNamespace string
 			"          storage.type: hdfs",
 			"          fs.defaultFS: file:///tmp/")
 	}
-	// 透传向导额外键值（HA/Kerberos 等高级项）。
-	// Pass through wizard extras (HA/Kerberos advanced keys).
-	for key, value := range spec.Extra {
-		lines = append(lines, "          "+key+": "+value)
+	if len(spec.Extra) > 0 {
+		keys := make([]string, 0, len(spec.Extra))
+		for key := range spec.Extra {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		for _, key := range keys {
+			if val := strings.TrimSpace(spec.Extra[key]); val != "" {
+				lines = append(lines, "          "+key+": "+val)
+			}
+		}
 	}
 	return strings.Join(lines, "\n")
 }

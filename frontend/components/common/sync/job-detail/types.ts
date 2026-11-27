@@ -19,4 +19,4 @@
  * 作业详情页签（对照 Flink 作业页签：Overview / Checkpoints / Configuration 等）。
  * Job detail tabs (modeled on Flink's job tabs: Overview / Checkpoints / Configuration, ...).
  */
-export type JobDetailTab = 'topology' | 'metrics' | 'checkpoint' | 'logs' | 'events' | 'config' | 'script';
+export type JobDetailTab = 'topology' | 'metrics' | 'checkpoint' | 'logs' | 'events' | 'k8s-events' | 'config' | 'script';

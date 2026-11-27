@@ -98,7 +98,7 @@ func TestValidateRejectsRepeatedNonQueryInput(t *testing.T) {
 }
 
 func TestRegistryContainsGeneratedCLIReadBatches(t *testing.T) {
-	require.Len(t, Registry(), 309)
+	require.Len(t, Registry(), 316)
 
 	expected := map[string]struct{}{
 		"auth.user-info.get": {}, "auth.profile.update": {}, "admin.user.list": {}, "admin.user.get": {}, "admin.token.list": {},
@@ -147,7 +147,7 @@ func TestRegistryContainsGeneratedCLIReadBatches(t *testing.T) {
 		"sync.task.version.list":   {},
 		"sync.task.dolphin.status": {}, "sync.task.dolphin.script": {},
 		"sync.job.list": {}, "sync.job.sparklines": {}, "sync.job.get": {}, "sync.job.logs": {},
-		"sync.job.checkpoint": {}, "sync.job.preview": {}, "sync.job.realtime": {}, "sync.job.plan-dag": {}, "sync.job.timeseries": {}, "sync.job.events": {},
+		"sync.job.checkpoint": {}, "sync.job.preview": {}, "sync.job.realtime": {}, "sync.job.plan-dag": {}, "sync.job.timeseries": {}, "sync.job.events": {}, "sync.job.k8s-events": {},
 		"sync.event-channel.get": {}, "sync.task.alert.get": {},
 		"sync.variable.list":             {},
 		"sync.scheduler.connection.list": {}, "sync.scheduler.connection.projects": {},
@@ -156,6 +156,7 @@ func TestRegistryContainsGeneratedCLIReadBatches(t *testing.T) {
 		"host.test-connection": {}, "host.k8s-namespaces": {}, "host.k8s-namespace-objects": {}, "host.k8s-discover": {},
 		"cluster.k8s-scale": {}, "cluster.k8s-rollout-restart": {}, "cluster.k8s-upgrade-image": {},
 		"cluster.k8s-java-proxy-retry": {}, "cluster.k8s-pods": {}, "cluster.k8s-pod-logs": {}, "cluster.k8s-configmap": {},
+		"cluster.k8s-config-defaults": {}, "cluster.k8s-applications": {},
 	}
 	actual := make(map[string]struct{})
 	for _, spec := range Registry() {
@@ -525,8 +526,15 @@ func TestK8sOperationsRegistered(t *testing.T) {
 		"cluster.k8s-pods":             {"GET", "/api/v1/clusters/:id/k8s/pods", RiskR0},
 		"cluster.k8s-pod-logs":         {"GET", "/api/v1/clusters/:id/k8s/pods/:pod/logs", RiskR0},
 		"cluster.k8s-java-proxy-retry": {"POST", "/api/v1/clusters/:id/k8s/java-proxy/retry", RiskR1},
-		"cluster.k8s-configmap":        {"GET", "/api/v1/clusters/:id/k8s/configmap", RiskR0},
-		"cluster.k8s-configmap-update": {"PUT", "/api/v1/clusters/:id/k8s/configmap/:file", RiskR1},
+		"cluster.k8s-configmap":           {"GET", "/api/v1/clusters/:id/k8s/configmap", RiskR0},
+		"cluster.k8s-configmap-update":    {"PUT", "/api/v1/clusters/:id/k8s/configmap/:file", RiskR1},
+		"cluster.k8s-app-template-create": {"POST", "/api/v1/clusters/kubernetes/application-templates", RiskR1},
+		"cluster.k8s-app-template-update": {"PUT", "/api/v1/clusters/:id/k8s/application-template", RiskR1},
+		"cluster.k8s-app-precheck":        {"POST", "/api/v1/clusters/k8s/application-precheck", RiskR0},
+		"cluster.k8s-config-defaults":     {"GET", "/api/v1/clusters/:id/k8s/config-defaults", RiskR0},
+		"cluster.k8s-applications":        {"GET", "/api/v1/clusters/:id/k8s/applications", RiskR0},
+		"cluster.k8s-ephemeral-cleanup":   {"POST", "/api/v1/clusters/k8s/ephemeral/cleanup", RiskR1},
+		"sync.job.k8s-events":             {"GET", "/api/v1/sync/jobs/:id/k8s-events", RiskR0},
 	}
 	byID := map[string]OperationSpec{}
 	for _, spec := range Registry() {

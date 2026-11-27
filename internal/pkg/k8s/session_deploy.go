@@ -22,6 +22,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"net"
+	"strconv"
 	"strings"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -408,26 +410,98 @@ func ensureHeadlessServices(ctx context.Context, clientset kubernetes.Interface,
 	if err := upsertService(ctx, clientset, cfg.Namespace, clusterSvc); err != nil {
 		return err
 	}
+	masterPortSpec := corev1.ServicePort{
+		Name:       "http",
+		Port:       int32(cfg.MasterHTTPPort),
+		TargetPort: intstrPort(cfg.MasterHTTPPort),
+	}
+	masterSpec := corev1.ServiceSpec{
+		// Hybrid 形态没有独立 master Pod，REST/WebUI 流量必须落到 hybrid Pod。
+		// Hybrid topology has no dedicated master pod, so REST/WebUI traffic must land on hybrid pods.
+		Selector: podSelectorLabels(code, masterServiceComponent(cfg)),
+		Ports:    []corev1.ServicePort{masterPortSpec},
+	}
+	if cfg.AccessMode == AccessModeExternal {
+		// 外部访问模式下 Master HTTP Service 自动发布为 NodePort，无需用户在集群未创建前手填入口 URL。
+		// External mode exposes the Master HTTP Service as NodePort so users need not pre-enter a URL before deploy.
+		masterSpec.Type = corev1.ServiceTypeNodePort
+		if cfg.MasterNodePort >= 30000 && cfg.MasterNodePort <= 32767 {
+			masterSpec.Ports[0].NodePort = int32(cfg.MasterNodePort)
+		}
+	} else {
+		masterSpec.ClusterIP = corev1.ClusterIPNone
+	}
 	masterSvc := &corev1.Service{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      names.MasterSvc,
 			Namespace: cfg.Namespace,
 			Labels:    sessionLabels(code, clusterID, "master-service"),
 		},
-		Spec: corev1.ServiceSpec{
-			ClusterIP: corev1.ClusterIPNone,
-			// Hybrid 形态没有独立 master Pod，REST/WebUI 流量必须落到 hybrid Pod，
-			// 否则 Endpoints 为空导致 /overview 与作业提交全 503。
-			// Hybrid topology has no dedicated master pod, so REST/WebUI traffic must land
-			// on hybrid pods; otherwise endpoints stay empty and /overview plus job
-			// submission all 503.
-			Selector: podSelectorLabels(code, masterServiceComponent(cfg)),
-			Ports: []corev1.ServicePort{
-				{Name: "http", Port: int32(cfg.MasterHTTPPort), TargetPort: intstrPort(cfg.MasterHTTPPort)},
-			},
-		},
+		Spec: masterSpec,
 	}
 	return upsertService(ctx, clientset, cfg.Namespace, masterSvc)
+}
+
+// ResolveMasterBaseURL 解析 Session 集群 Master HTTP BaseURL：
+// 外部模式优先使用显式 ExternalBaseURL 覆写，否则回读自动发布的 Master NodePort Service 与 K8s API Host 拼接直连地址。
+// ResolveMasterBaseURL resolves the reachable Session Master HTTP base URL, auto-discovering the
+// allocated NodePort in external mode when ExternalBaseURL is unset.
+func ResolveMasterBaseURL(ctx context.Context, mgr *ClientManager, cfg *SessionConfig, clusterCode string) (string, error) {
+	if cfg == nil {
+		return "", fmt.Errorf("k8s: session config is nil")
+	}
+	port := cfg.MasterHTTPPort
+	if port <= 0 {
+		port = 8080
+	}
+	ns := strings.TrimSpace(cfg.Namespace)
+	if ns == "" {
+		ns = "default"
+	}
+	serviceName := strings.TrimSpace(cfg.MasterServiceName)
+	if serviceName == "" {
+		serviceName = strings.TrimSpace(cfg.ClusterServiceName)
+	}
+	if serviceName == "" && strings.TrimSpace(clusterCode) != "" {
+		serviceName = ResourceNamesFor(strings.TrimSpace(clusterCode)).MasterSvc
+	}
+	if cfg.AccessMode == AccessModeExternal {
+		if ext := strings.TrimRight(strings.TrimSpace(cfg.ExternalBaseURL), "/"); ext != "" {
+			return ext, nil
+		}
+		if mgr == nil {
+			return "", fmt.Errorf("k8s: client manager is required to resolve external master NodePort")
+		}
+		nodePort := cfg.MasterNodePort
+		clientset, err := mgr.Clientset(ctx, cfg.HostID)
+		if err != nil {
+			return "", err
+		}
+		if serviceName != "" {
+			if svc, getErr := clientset.CoreV1().Services(ns).Get(ctx, serviceName, metav1.GetOptions{}); getErr == nil && svc != nil {
+				for _, p := range svc.Spec.Ports {
+					if p.NodePort > 0 {
+						nodePort = int(p.NodePort)
+						break
+					}
+				}
+			} else if nodePort <= 0 {
+				return "", fmt.Errorf("k8s: get master service %q failed: %w", serviceName, getErr)
+			}
+		}
+		if nodePort <= 0 {
+			return "", fmt.Errorf("k8s: master service %q has no allocated nodePort; configure external_base_url or redeploy in external mode", serviceName)
+		}
+		apiHost, hostErr := mgr.APIHost(ctx, cfg.HostID)
+		if hostErr != nil {
+			return "", hostErr
+		}
+		return "http://" + net.JoinHostPort(apiHost, strconv.Itoa(nodePort)), nil
+	}
+	if serviceName == "" {
+		return "", fmt.Errorf("k8s: master service name is empty")
+	}
+	return fmt.Sprintf("http://%s.%s.svc.cluster.local:%d", serviceName, ns, port), nil
 }
 
 func upsertService(ctx context.Context, clientset kubernetes.Interface, ns string, svc *corev1.Service) error {
@@ -444,7 +518,27 @@ func upsertService(ctx context.Context, clientset kubernetes.Interface, ns strin
 	if !isOwnedByCluster(existing.Labels, svc.Labels[LabelClusterCodeKey]) {
 		return errResourceConflict("service", svc.Name)
 	}
-	existing.Spec.Ports = svc.Spec.Ports
+	desiredType := svc.Spec.Type
+	if desiredType != "" {
+		existing.Spec.Type = desiredType
+	}
+	ports := make([]corev1.ServicePort, len(svc.Spec.Ports))
+	for i, p := range svc.Spec.Ports {
+		if existing.Spec.Type == corev1.ServiceTypeNodePort && p.NodePort == 0 {
+			// 自动分配模式下保留 K8s 已分配的 NodePort，避免每次重入更新端口漂移或报错。
+			// Preserve K8s-assigned NodePort on updates when desired NodePort is 0 (auto).
+			for _, ep := range existing.Spec.Ports {
+				if (p.Name != "" && ep.Name == p.Name) || ep.Port == p.Port {
+					p.NodePort = ep.NodePort
+					break
+				}
+			}
+		} else if existing.Spec.Type == corev1.ServiceTypeClusterIP {
+			p.NodePort = 0
+		}
+		ports[i] = p
+	}
+	existing.Spec.Ports = ports
 	existing.Spec.Selector = svc.Spec.Selector
 	// ClusterIP 分配后不可变，更新必须保留已有值；仅新建 Headless 时才写 None。
 	// ClusterIP is immutable once allocated, so updates must keep the existing value;

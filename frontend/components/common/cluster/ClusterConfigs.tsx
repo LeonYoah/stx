@@ -92,6 +92,9 @@ interface ClusterConfigsProps {
       node/template/push semantics; saving edits goes through updateK8sConfigMapFile. */
   isKubernetes?: boolean;
   k8sConfigMapName?: string;
+  /** Kubernetes Application 模板：禁用滚动重启并支持从 STX Java Proxy 拉取镜像默认配置。
+      Kubernetes Application template: hides roll-restart and allows loading authentic image defaults from STX Java Proxy. */
+  isK8sAppTemplate?: boolean;
 }
 
 interface DiffRow {
@@ -281,6 +284,7 @@ export function ClusterConfigs({
   onConfigChanged,
   isKubernetes = false,
   k8sConfigMapName,
+  isK8sAppTemplate = false,
 }: ClusterConfigsProps) {
   const t = useTranslations();
   const [configs, setConfigs] = useState<ConfigInfo[]>([]);
@@ -342,6 +346,7 @@ export function ClusterConfigs({
   const [initDialogOpen, setInitDialogOpen] = useState(false);
   const [selectedNodeId, setSelectedNodeId] = useState<string>('');
   const [initLoading, setInitLoading] = useState(false);
+  const [pullingImageDefaults, setPullingImageDefaults] = useState(false);
   const [syncAllLoading, setSyncAllLoading] = useState(false);
   const [logModeSwitching, setLogModeSwitching] = useState(false);
 
@@ -551,7 +556,12 @@ export function ClusterConfigs({
       // checkbox; there is no version/template/node-push semantics.
       if (isKubernetes) {
         const fileName = editingConfig.file_path || editingConfig.config_type;
-        await services.cluster.updateK8sConfigMapFile(clusterId, fileName, editContent, k8sRestartAfterSave);
+        await services.cluster.updateK8sConfigMapFile(
+          clusterId,
+          fileName,
+          editContent,
+          isK8sAppTemplate ? false : k8sRestartAfterSave,
+        );
         toast.success(t('config.saveSuccess'));
         setEditDialogOpen(false);
         await loadData();
@@ -760,6 +770,46 @@ export function ClusterConfigs({
     }
   };
 
+  // Kubernetes Application 模板：通过 STX Java Proxy 拉取镜像真实默认配置并初始化为托管 ConfigMap。
+  // Kubernetes Application template: fetch authentic image default configs via STX Java Proxy and initialize the managed ConfigMap.
+  const handlePullAppImageDefaults = async () => {
+    setPullingImageDefaults(true);
+    try {
+      const defaults = await services.cluster.getK8sConfigDefaults(clusterId);
+      const entries = Object.entries(defaults || {}).filter(
+        ([k, v]) => k.trim() !== '' && typeof v === 'string',
+      );
+      if (entries.length === 0) {
+        toast.warning(t('cluster.k8s.appConfigsPullEmpty'));
+        return;
+      }
+      // 保留已有自定义文件，仅补充缺失的镜像默认文件，避免覆写用户编辑内容。
+      // Preserve existing customized files and only seed missing image default files.
+      const existingNames = new Set(
+        configs.map((c) => c.file_path || c.config_type),
+      );
+      const toWrite = entries.filter(([name]) => !existingNames.has(name));
+      const targets = toWrite.length > 0 ? toWrite : entries;
+      for (const [fileName, content] of targets) {
+        await services.cluster.updateK8sConfigMapFile(
+          clusterId,
+          fileName,
+          content,
+          false,
+        );
+      }
+      toast.success(
+        t('cluster.k8s.appConfigsPullSuccess', {count: targets.length}),
+      );
+      await loadData();
+      notifyConfigChanged();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : t('config.initFailed'));
+    } finally {
+      setPullingImageDefaults(false);
+    }
+  };
+
   const handleSyncToAllNodes = async () => {
     if (!templateConfig) {
       return;
@@ -818,24 +868,44 @@ export function ClusterConfigs({
         </div>
       ) : configs.length === 0 ? (
         <div className='px-6 py-12'>
-          <EmptyState
-            icon={<FileText />}
-            title={t('config.noConfigs')}
-            description={t('config.initHint')}
-            action={
-              nodes.length > 0 ? (
+          {isK8sAppTemplate ? (
+            <EmptyState
+              icon={<FileText />}
+              title={t('cluster.k8s.appConfigsEmptyTitle')}
+              description={t('cluster.k8s.appConfigsEmptyDesc')}
+              action={
                 <Button
                   type='button'
                   size='sm'
-                  onClick={handleOpenInitDialog}
-                  data-testid='cluster-configs-init-button'
+                  loading={pullingImageDefaults}
+                  onClick={() => void handlePullAppImageDefaults()}
+                  data-testid='cluster-configs-pull-image-defaults'
                 >
-                  <FolderSync className='size-3.5' aria-hidden />
-                  {t('config.initFromNode')}
+                  <Download className='size-3.5' aria-hidden />
+                  {t('cluster.k8s.appConfigsPullAction')}
                 </Button>
-              ) : undefined
-            }
-          />
+              }
+            />
+          ) : (
+            <EmptyState
+              icon={<FileText />}
+              title={t('config.noConfigs')}
+              description={t('config.initHint')}
+              action={
+                nodes.length > 0 ? (
+                  <Button
+                    type='button'
+                    size='sm'
+                    onClick={handleOpenInitDialog}
+                    data-testid='cluster-configs-init-button'
+                  >
+                    <FolderSync className='size-3.5' aria-hidden />
+                    {t('config.initFromNode')}
+                  </Button>
+                ) : undefined
+              }
+            />
+          )}
         </div>
       ) : (
         <div className='grid min-h-[520px] lg:grid-cols-[232px_minmax(0,1fr)]'>
@@ -846,6 +916,28 @@ export function ClusterConfigs({
                 {t('config.title')}
               </span>
               <div className='flex items-center gap-1'>
+                {isK8sAppTemplate ? (
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button
+                        type='button'
+                        variant='ghost'
+                        size='sm'
+                        iconOnly
+                        loading={pullingImageDefaults}
+                        onClick={() => void handlePullAppImageDefaults()}
+                        disabled={loading || pullingImageDefaults}
+                        data-testid='cluster-configs-pull-image-defaults'
+                        aria-label={t('cluster.k8s.appConfigsPullAction')}
+                      >
+                        <Download className='size-3.5' aria-hidden />
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent side='bottom' className='max-w-xs text-xs'>
+                      {t('cluster.k8s.appConfigsPullAction')}
+                    </TooltipContent>
+                  </Tooltip>
+                ) : null}
                 {!isKubernetes ? (
                 <Tooltip>
                   <TooltipTrigger asChild>
@@ -1436,7 +1528,7 @@ export function ClusterConfigs({
               />
             ) : null}
             <div className='flex items-center justify-end gap-2 border-t-[0.5px] border-border/80 pt-4'>
-              {isKubernetes ? (
+              {isKubernetes && !isK8sAppTemplate ? (
                 <label className='mr-auto flex items-center gap-2 text-xs text-foreground'>
                   <Checkbox
                     checked={k8sRestartAfterSave}
@@ -1445,6 +1537,10 @@ export function ClusterConfigs({
                   />
                   {t('cluster.k8s.saveAndRollout')}
                 </label>
+              ) : isK8sAppTemplate ? (
+                <span className='mr-auto text-xs text-muted-foreground'>
+                  {t('cluster.k8s.appNoRestartNotice')}
+                </span>
               ) : null}
               <Button
                 type='button'

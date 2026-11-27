@@ -410,6 +410,14 @@ func (s *Service) evaluateK8sClusterHealth(ctx context.Context, cluster *Cluster
 		statusInfo.HealthStatus = HealthStatusUnknown
 		return
 	}
+	if cluster.IsK8sAppTemplate() {
+		s.evaluateK8sAppTemplateHealth(ctx, cluster, statusInfo)
+		return
+	}
+	if cluster.IsK8sAppInstance() {
+		s.evaluateK8sAppInstanceHealth(ctx, cluster, statusInfo)
+		return
+	}
 	cfg := cluster.K8sSessionConfig()
 	if cfg == nil {
 		statusInfo.HealthStatus = HealthStatusUnknown
@@ -518,15 +526,7 @@ func (s *Service) evaluateK8sClusterHealth(ctx context.Context, cluster *Cluster
 
 	if ready > 0 {
 		transport := k8s.NewTransport(s.k8sManager, cfg.HostID, cfg.Namespace, cfg.AccessMode, cfg.ExternalBaseURL)
-		port := cfg.MasterHTTPPort
-		if port <= 0 {
-			port = 8080
-		}
-		serviceName := cfg.MasterServiceName
-		if serviceName == "" {
-			serviceName = cfg.ClusterServiceName
-		}
-		if base, err := transport.ServiceBaseURL(ctx, serviceName, port); err == nil {
+		if base, err := k8s.ResolveMasterBaseURL(ctx, s.k8sManager, cfg, cluster.EffectiveClusterCode()); err == nil {
 			if client, err := transport.HTTPClient(ctx, 8*time.Second); err == nil {
 				resp, err := client.Get(strings.TrimRight(base, "/") + "/overview")
 				if err != nil {

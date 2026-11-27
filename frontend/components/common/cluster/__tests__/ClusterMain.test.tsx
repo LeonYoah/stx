@@ -52,6 +52,7 @@ const startClusterSafe = vi.hoisted(() => vi.fn());
 const stopClusterSafe = vi.hoisted(() => vi.fn());
 const restartClusterSafe = vi.hoisted(() => vi.fn());
 const deleteClusterSafe = vi.hoisted(() => vi.fn());
+const cleanupEphemeralAppClusters = vi.hoisted(() => vi.fn());
 
 vi.mock('@/lib/services', () => ({
   default: {
@@ -64,6 +65,7 @@ vi.mock('@/lib/services', () => ({
       stopClusterSafe,
       restartClusterSafe,
       deleteClusterSafe,
+      cleanupEphemeralAppClusters,
     },
     monitoring: {
       getClusterOverviewSafe,
@@ -81,6 +83,9 @@ vi.mock('../ClusterDeployWizard', () => ({
 }));
 vi.mock('../EditClusterDialog', () => ({
   EditClusterDialog: () => null,
+}));
+vi.mock('../K8sAppTemplateDialog', () => ({
+  K8sAppTemplateDialog: () => null,
 }));
 
 function makeCluster(overrides: Partial<ClusterInfo> = {}): ClusterInfo {

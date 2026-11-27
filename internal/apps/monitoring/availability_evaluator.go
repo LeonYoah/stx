@@ -385,6 +385,13 @@ func (s *Service) EvaluateAvailabilityAlerts(ctx context.Context) error {
 		if item == nil {
 			continue
 		}
+		// 隔离边界 4：Application 模板无常驻节点，自动注册临时实例属于单作业生命周期，
+		// 均不纳入常驻集群可用性告警（node_offline / master_unavailable / worker_insufficient）。
+		// Isolation boundary #4: Application templates have no persistent nodes and ephemeral instances follow
+		// single-job lifecycles; neither should emit long-running cluster availability alerts.
+		if item.IsApplication() || item.AutoRegistered {
+			continue
+		}
 		cfg, err := s.monitorService.GetOrCreateConfig(ctx, item.ID)
 		if err != nil {
 			evalErrs = append(evalErrs, err)

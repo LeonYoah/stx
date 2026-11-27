@@ -826,13 +826,32 @@ func (s *Service) Delete(ctx context.Context, id uint, forceRemoveInstallDir boo
 	// external PVCs are never deleted. Cleanup failures do not block record deletion but
 	// are logged, avoiding invisible leftovers.
 	if cluster.IsKubernetes() {
-		if err := s.DeleteK8sJavaProxy(ctx, cluster); err != nil {
-			log.Printf("[cluster] delete k8s java proxy for cluster %d failed: %v\n", id, err)
-		}
-		cfg := cluster.K8sSessionConfig()
-		if cfg != nil && cfg.ManagementSource == k8s.ManagementSourceSTXDeployed && forceRemoveInstallDir {
-			if err := s.UninstallK8sSession(ctx, cluster); err != nil {
-				log.Printf("[cluster] uninstall k8s session for cluster %d failed: %v\n", id, err)
+		if cluster.IsK8sAppInstance() {
+			// 自动注册临时实例共用父模板的伴生 Proxy，删除实例绝不能删除伴生 Proxy；
+			// 仅当用户显式确认清理 K8s 资源时删除关联的 Application Job。
+			// Auto-registered ephemeral instances share the parent template's companion proxy, so never delete it;
+			// only remove the K8s Application Job when explicitly confirmed.
+			if forceRemoveInstallDir {
+				if err := s.CancelEphemeralK8sApplication(ctx, cluster); err != nil {
+					log.Printf("[cluster] cancel k8s application for ephemeral cluster %d failed: %v\n", id, err)
+				}
+			}
+		} else if cluster.IsK8sAppTemplate() {
+			if err := s.DeleteK8sJavaProxy(ctx, cluster); err != nil {
+				log.Printf("[cluster] delete k8s java proxy for app template %d failed: %v\n", id, err)
+			}
+			if err := s.DeleteManagedAppTemplateConfigMap(ctx, cluster); err != nil {
+				log.Printf("[cluster] delete managed app configmap for template %d failed: %v\n", id, err)
+			}
+		} else {
+			if err := s.DeleteK8sJavaProxy(ctx, cluster); err != nil {
+				log.Printf("[cluster] delete k8s java proxy for cluster %d failed: %v\n", id, err)
+			}
+			cfg := cluster.K8sSessionConfig()
+			if cfg != nil && cfg.ManagementSource == k8s.ManagementSourceSTXDeployed && forceRemoveInstallDir {
+				if err := s.UninstallK8sSession(ctx, cluster); err != nil {
+					log.Printf("[cluster] uninstall k8s session for cluster %d failed: %v\n", id, err)
+				}
 			}
 		}
 	}

@@ -84,8 +84,11 @@ type JavaProxyConfig struct {
 	DeploymentName string        `json:"deployment_name"`
 	ServiceName    string        `json:"service_name"`
 	Port           int           `json:"port"`
-	JVMOpts        string        `json:"jvm_opts"`
-	ExternalURL    string        `json:"external_url"`
+	// NodePort 外部访问模式下托管 Service 的可选 NodePort（0 表示由 K8s 在 30000-32767 自动分配）。
+	// NodePort is the optional NodePort for the managed Service in external access mode (0 = auto-assigned 30000-32767).
+	NodePort    int    `json:"node_port,omitempty"`
+	JVMOpts     string `json:"jvm_opts"`
+	ExternalURL string `json:"external_url"`
 }
 
 // ResourceRequirement master/worker 的资源声明（requests=limits，K8s 集群 immutable QoS 简单化）。
@@ -139,6 +142,7 @@ type SessionConfig struct {
 	MasterServiceName  string `json:"master_service_name"`
 	ClusterServiceName string `json:"cluster_service_name"`
 	MasterHTTPPort     int    `json:"master_http_port"`
+	MasterNodePort     int    `json:"master_node_port,omitempty"`
 	HazelcastPort      int    `json:"hazelcast_port"`
 	MetricsPort        int    `json:"metrics_port"`
 	MetricsPath        string `json:"metrics_path"`
@@ -329,8 +333,11 @@ func (c *SessionConfig) Validate() error {
 	default:
 		return fmt.Errorf("k8s: unsupported access_mode %q", c.AccessMode)
 	}
-	if c.AccessMode == AccessModeExternal && strings.TrimSpace(c.ExternalBaseURL) == "" {
-		return fmt.Errorf("k8s: external_base_url is required when access_mode is external")
+	if c.AccessMode == AccessModeExternal && c.ManagementSource == ManagementSourceAdopted && strings.TrimSpace(c.ExternalBaseURL) == "" {
+		return fmt.Errorf("k8s: external_base_url is required when access_mode is external for adopted clusters")
+	}
+	if c.MasterNodePort != 0 && (c.MasterNodePort < 30000 || c.MasterNodePort > 32767) {
+		return fmt.Errorf("k8s: master_node_port must be 0 (auto) or in range 30000-32767, got %d", c.MasterNodePort)
 	}
 	switch c.JavaProxy.Mode {
 	case JavaProxyModeManaged, JavaProxyModeReuseCluster, JavaProxyModeExternal, JavaProxyModeDisabled:
@@ -339,6 +346,9 @@ func (c *SessionConfig) Validate() error {
 	}
 	if c.JavaProxy.Port < 1 || c.JavaProxy.Port > 65535 {
 		return fmt.Errorf("k8s: java_proxy.port must be in range 1-65535, got %d", c.JavaProxy.Port)
+	}
+	if c.JavaProxy.NodePort != 0 && (c.JavaProxy.NodePort < 30000 || c.JavaProxy.NodePort > 32767) {
+		return fmt.Errorf("k8s: java_proxy.node_port must be 0 (auto) or in range 30000-32767, got %d", c.JavaProxy.NodePort)
 	}
 	return nil
 }

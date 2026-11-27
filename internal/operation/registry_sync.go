@@ -73,6 +73,9 @@ func syncOperationSpecs() []OperationSpec {
 	jobLogsInputs := []InputSpec{
 		{Name: "id", Location: InputPath, Required: true, Description: "Job instance ID"},
 		{Name: "lines", Location: InputQuery, Required: false, Description: "Number of log lines to retrieve"},
+		{Name: "tail_lines", Location: InputQuery, Required: false, Description: "Tail line count for Kubernetes Application pods"},
+		{Name: "role", Location: InputQuery, Required: false, Description: "Pod role filter for Kubernetes Application jobs: master or worker"},
+		{Name: "pod", Location: InputQuery, Required: false, Description: "Specific pod name for Kubernetes Application jobs"},
 		{Name: "all", Location: InputQuery, Required: false, Description: "Retrieve all log content"},
 		{Name: "level", Location: InputQuery, Required: false, Description: "Filter logs by level (DEBUG/INFO/WARN/ERROR)"},
 		{Name: "keyword", Location: InputQuery, Required: false, Description: "Filter logs by keyword"},
@@ -166,6 +169,7 @@ func syncOperationSpecs() []OperationSpec {
 		syncOp("sync.job.get", []string{"sync", "job", "get"}, "Get one SeaTunnel job instance", "GET", "/api/v1/sync/jobs/:id", RiskR0, "", jobIDInput, "stx sync job get 1", true, false),
 		syncOp("sync.job.logs", []string{"sync", "job", "logs"}, "Get SeaTunnel job execution logs", "GET", "/api/v1/sync/jobs/:id/logs", RiskR0, "", jobLogsInputs, "stx sync job logs 1 --lines 200", true, false),
 		syncOp("sync.job.events", []string{"sync", "job", "events"}, "List engine events (status, schema change, CDC delay) of a SeaTunnel job", "GET", "/api/v1/sync/jobs/:id/events", RiskR0, "", jobEventInputs, "stx sync job events 1 --types JOB_STATUS", true, false),
+		syncOp("sync.job.k8s-events", []string{"sync", "job", "k8s-events"}, "List Kubernetes Job/Pod scheduling events for an Application job", "GET", "/api/v1/sync/jobs/:id/k8s-events", RiskR0, "", jobIDInput, "stx sync job k8s-events 1", true, false),
 		syncOp("sync.job.realtime", []string{"sync", "job", "realtime"}, "Get realtime busyness, backpressure and bottleneck hints for a running SeaTunnel 3.x job", "GET", "/api/v1/sync/jobs/:id/realtime", RiskR0, "", realtimeInputs, "stx sync job realtime 1 --window_ms 180000", true, false),
 		syncOp("sync.job.plan-dag", []string{"sync", "job", "plan-dag"}, "Get table schemas and save-mode plans derived from a job's submitted config", "GET", "/api/v1/sync/jobs/:id/plan-dag", RiskR0, "", jobIDInput, "stx sync job plan-dag 1", true, false),
 		syncOp("sync.job.timeseries", []string{"sync", "job", "timeseries"}, "Query metric timeseries for a SeaTunnel job (throughput, rows, CDC delay, checkpoint, busy, backpressure, per-table)", "GET", "/api/v1/sync/jobs/:id/timeseries", RiskR0, "", timeseriesInputs, "stx sync job timeseries 1 --start 2026-11-14T12:00:00Z --end 2026-11-14T13:00:00Z", true, false),

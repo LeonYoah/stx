@@ -38,6 +38,7 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import {toast} from '@/lib/toast';
+import {isK8sAppInstanceInfra} from '@/lib/infra';
 import services from '@/lib/services';
 import type {K8sPodInfo} from '@/lib/services/cluster/types';
 import type {ClusterInfo} from '@/lib/services/cluster/types';
@@ -72,6 +73,7 @@ export function K8sNodesPanel({clusterId, cluster, refreshTrigger, onAfterMutate
   const [restartRole, setRestartRole] = useState<'master' | 'worker' | 'hybrid'>('worker');
   const [deletePodConfirm, setDeletePodConfirm] = useState<string | null>(null);
 
+  const isAppInstance = isK8sAppInstanceInfra(cluster?.infra_type);
   const k8sCfg = useMemo(() => {
     const raw = (cluster?.config as Record<string, unknown> | undefined)?.['kubernetes'];
     return (raw || {}) as Record<string, unknown>;
@@ -278,7 +280,7 @@ export function K8sNodesPanel({clusterId, cluster, refreshTrigger, onAfterMutate
               {t('common.clearFilters')}
             </Button>
           ) : null}
-          {hasMasterWorkload || hasWorkerWorkload ? (
+          {!isAppInstance && (hasMasterWorkload || hasWorkerWorkload) ? (
             <Button
               type='button'
               variant='ghost'
@@ -293,9 +295,11 @@ export function K8sNodesPanel({clusterId, cluster, refreshTrigger, onAfterMutate
               {t('cluster.k8s.rolloutRestart')}
             </Button>
           ) : null}
-          <Button type='button' size='sm' onClick={openScale} disabled={operating} data-testid='k8s-scale-open'>
-            {t('cluster.k8s.adjustReplicas')}
-          </Button>
+          {!isAppInstance ? (
+            <Button type='button' size='sm' onClick={openScale} disabled={operating} data-testid='k8s-scale-open'>
+              {t('cluster.k8s.adjustReplicas')}
+            </Button>
+          ) : null}
         </div>
       </div>
 
@@ -352,7 +356,7 @@ export function K8sNodesPanel({clusterId, cluster, refreshTrigger, onAfterMutate
                     >
                       <FileText className='size-3.5' aria-hidden />
                     </Button>
-                    {pod.role === 'master' || pod.role === 'worker' || pod.role === 'hybrid' ? (
+                    {!isAppInstance && (pod.role === 'master' || pod.role === 'worker' || pod.role === 'hybrid') ? (
                       <Button
                         type='button'
                         variant='ghost'

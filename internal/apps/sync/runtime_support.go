@@ -30,6 +30,7 @@ import (
 
 	clusterapp "github.com/LeonYoah/stx/internal/apps/cluster"
 	hostapp "github.com/LeonYoah/stx/internal/apps/host"
+	"github.com/LeonYoah/stx/internal/pkg/k8s"
 )
 
 type AgentCommandSender interface {
@@ -201,9 +202,12 @@ type JobLogsResult struct {
 	EmptyReason       string `json:"empty_reason,omitempty"`
 	ClusterJobLogMode string `json:"cluster_job_log_mode,omitempty"`
 	ClusterID         uint   `json:"cluster_id,omitempty"`
-	NextOffset        string `json:"next_offset,omitempty"`
-	FileSize          int64  `json:"file_size,omitempty"`
-	UpdatedAt         string `json:"updated_at"`
+	NextOffset        string                      `json:"next_offset,omitempty"`
+	FileSize          int64                       `json:"file_size,omitempty"`
+	PodName           string                      `json:"pod_name,omitempty"`
+	Role              string                      `json:"role,omitempty"`
+	Pods              []k8s.ApplicationPodSummary `json:"pods,omitempty"`
+	UpdatedAt         string                      `json:"updated_at"`
 }
 
 type clusterJobLogPayload struct {

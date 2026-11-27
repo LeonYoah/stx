@@ -630,11 +630,7 @@ func (r *DefaultClusterRuntimeResolver) resolveK8sEndpoints(ctx context.Context,
 		return nil, fmt.Errorf("sync: cluster %d has invalid kubernetes session config", clusterObj.ID)
 	}
 	transport := k8s.NewTransport(r.k8sManager, cfg.HostID, cfg.Namespace, cfg.AccessMode, cfg.ExternalBaseURL)
-	serviceName := cfg.MasterServiceName
-	if serviceName == "" {
-		serviceName = cfg.ClusterServiceName
-	}
-	baseURL, err := transport.ServiceBaseURL(ctx, serviceName, cfg.MasterHTTPPort)
+	baseURL, err := k8s.ResolveMasterBaseURL(ctx, r.k8sManager, cfg, clusterObj.EffectiveClusterCode())
 	if err != nil {
 		return nil, err
 	}

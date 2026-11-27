@@ -282,11 +282,12 @@ type ClusterInfo struct {
 	// ConfigError 非空表示该行 config 列读取/解析失败，集群其余字段仍可用。
 	// ConfigError is set when the config column failed to load/parse; other fields remain usable.
 	ConfigError     string    `json:"config_error,omitempty"`
-	InfraType       string    `json:"infra_type"`
-	K8sHostID       *uint     `json:"k8s_host_id,omitempty"`
-	AutoRegistered  bool      `json:"auto_registered,omitempty"`
-	ParentClusterID *uint     `json:"parent_cluster_id,omitempty"`
-	NodeCount       int       `json:"node_count"`
+	InfraType           string    `json:"infra_type"`
+	K8sHostID           *uint     `json:"k8s_host_id,omitempty"`
+	AutoRegistered      bool      `json:"auto_registered,omitempty"`
+	ParentClusterID     *uint     `json:"parent_cluster_id,omitempty"`
+	SourceJobInstanceID *uint     `json:"source_job_instance_id,omitempty"`
+	NodeCount           int       `json:"node_count"`
 	OnlineNodes     int       `json:"online_nodes"`  // number of nodes whose host is online / 主机在线的节点数
 	HealthStatus    string    `json:"health_status"` // healthy, unhealthy, unknown / 健康状态
 	CreatedAt       time.Time `json:"created_at"`
@@ -306,11 +307,12 @@ func (c *Cluster) ToClusterInfo() *ClusterInfo {
 		InstallDir:      c.InstallDir,
 		Config:          c.Config,
 		ConfigError:     c.ConfigScanError,
-		InfraType:       effectiveInfraType(c.InfraType),
-		K8sHostID:       c.K8sHostID,
-		AutoRegistered:  c.AutoRegistered,
-		ParentClusterID: c.ParentClusterID,
-		NodeCount:       len(c.Nodes),
+		InfraType:           effectiveInfraType(c.InfraType),
+		K8sHostID:           c.K8sHostID,
+		AutoRegistered:      c.AutoRegistered,
+		ParentClusterID:     c.ParentClusterID,
+		SourceJobInstanceID: c.SourceJobInstanceID,
+		NodeCount:           len(c.Nodes),
 		CreatedAt:       c.CreatedAt,
 		UpdatedAt:       c.UpdatedAt,
 	}
@@ -326,6 +328,41 @@ func effectiveInfraType(v string) string {
 // IsKubernetes reports whether the cluster runs on Kubernetes infrastructure.
 func (c *Cluster) IsKubernetes() bool {
 	return infra.IsK8s(c.InfraType)
+}
+
+// IsApplication 判断集群是否属于 Application（单作业独立集群）模式（含模板与临时实例）。
+// IsApplication reports whether the cluster belongs to Application execution mode (template or instance).
+func (c *Cluster) IsApplication() bool {
+	return infra.IsApplication(c.InfraType)
+}
+
+// IsK8sAppTemplate 判断集群是否为 Kubernetes Application 模板。
+// IsK8sAppTemplate reports whether the cluster is a Kubernetes Application template.
+func (c *Cluster) IsK8sAppTemplate() bool {
+	return infra.Effective(c.InfraType) == string(infra.TypeK8sAppTemplate)
+}
+
+// IsK8sAppInstance 判断集群是否为 Kubernetes Application 自动注册临时实例。
+// IsK8sAppInstance reports whether the cluster is an auto-registered Kubernetes Application instance.
+func (c *Cluster) IsK8sAppInstance() bool {
+	return infra.Effective(c.InfraType) == string(infra.TypeK8sAppInstance)
+}
+
+// K8sApplicationConfig 解析 Config["kubernetes_application"] 为强类型 ApplicationTemplateConfig。
+// K8sApplicationConfig parses Config["kubernetes_application"] into ApplicationTemplateConfig.
+func (c *Cluster) K8sApplicationConfig() *k8s.ApplicationTemplateConfig {
+	if c == nil || !c.IsK8sAppTemplate() {
+		return nil
+	}
+	raw, ok := c.Config["kubernetes_application"]
+	if !ok {
+		return nil
+	}
+	cfg, err := k8s.ParseApplicationTemplateConfig(raw)
+	if err != nil {
+		return nil
+	}
+	return cfg
 }
 
 // K8sSessionConfig 解析 Config["kubernetes"] 为 SessionConfig；非 K8s 集群或解析失败返回 nil。

@@ -21,7 +21,11 @@ import {useEffect, useMemo, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {Collapsible as CollapsiblePrimitive} from 'radix-ui';
 import {isSoleDefaultCluster} from '@/lib/cluster-preference';
-import {isBareMetalInfra} from '@/lib/infra';
+import {
+  isBareMetalInfra,
+  isEphemeralAppCluster,
+  isK8sAppTemplateInfra,
+} from '@/lib/infra';
 import {ChevronRight, Plus} from 'lucide-react';
 import {Combobox} from '@/components/arc/combobox/combobox';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
@@ -283,6 +287,8 @@ export function SettingsSidebarPanel({
   stopTimeoutMinutes = '',
   timeoutDefaults,
   onTaskTimeoutChange,
+  appOverrides = null,
+  onAppOverridesChange,
   alertTaskId = null,
   alertTaskName,
   alertCanEdit = false,
@@ -307,6 +313,9 @@ export function SettingsSidebarPanel({
   stopTimeoutMinutes?: string;
   timeoutDefaults?: SyncTaskTimeoutDefaults | null;
   onTaskTimeoutChange?: (key: TaskTimeoutKey, minutes: number | null) => void;
+  /** Kubernetes Application 任务级覆盖参数 / Task-level Kubernetes Application overrides */
+  appOverrides?: Record<string, unknown> | null;
+  onAppOverridesChange?: (next: Record<string, unknown> | null) => void;
   /** 已保存任务的 ID；为空时（新建未保存）不显示告警分组。/ Saved task ID; the alerts group is hidden when empty. */
   alertTaskId?: number | null;
   alertTaskName?: string;
@@ -328,6 +337,45 @@ export function SettingsSidebarPanel({
   const t = useTranslations('workbenchStudio');
   const tCluster = useTranslations('cluster');
   const builtinPreviewNow = useMemo(() => new Date(), []);
+  // 硬隔离边界 #2：工作台目标集群下拉严格过滤掉临时 Application 实例，只允许受管集群与 Application 模板。
+  // Hard isolation boundary #2: strip auto-registered ephemeral Application instances from target cluster choices.
+  const selectableClusters = useMemo(
+    () => clusters.filter((c) => !isEphemeralAppCluster(c)),
+    [clusters],
+  );
+  const selectedCluster = useMemo(
+    () => selectableClusters.find((c) => String(c.id) === String(clusterId)),
+    [selectableClusters, clusterId],
+  );
+  const isAppTemplateSelected = isK8sAppTemplateInfra(
+    selectedCluster?.infra_type,
+  );
+  const [appOverridesOpen, setAppOverridesOpen] = useState(false);
+
+  const updateAppOverrideNumber = (key: string, raw: string) => {
+    if (!onAppOverridesChange) {
+      return;
+    }
+    const next: Record<string, unknown> = {...(appOverrides || {})};
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      delete next[key];
+    } else {
+      const parsed = Number(trimmed);
+      if (!Number.isFinite(parsed) || parsed <= 0) {
+        return;
+      }
+      next[key] = Math.floor(parsed);
+    }
+    onAppOverridesChange(Object.keys(next).length > 0 ? next : null);
+  };
+
+  const hasAppOverrides = Boolean(
+    appOverrides &&
+      Object.values(appOverrides).some(
+        (v) => v !== undefined && v !== null && v !== '',
+      ),
+  );
   return (
     <div className='flex h-full min-h-0 w-full min-w-0 flex-col'>
       {/* 上段：任务高级属性，贴着编辑器。/ Top: task properties beside the editor. */}
@@ -356,8 +404,9 @@ export function SettingsSidebarPanel({
                 options={(() => {
                   // 仅 Standalone 主机集群具备本地进程语义；K8s / YARN 等外部调度形态隐藏 local 模式（后端亦硬拦截）。
                   // Only Standalone host clusters support local process semantics; hide local mode on K8s/YARN.
-                  const selected = clusters.find((c) => String(c.id) === String(clusterId));
-                  const supportsLocal = !selected || isBareMetalInfra(selected.infra_type);
+                  const supportsLocal =
+                    !selectedCluster ||
+                    isBareMetalInfra(selectedCluster.infra_type);
                   const opts = [{value: 'cluster', label: t('clusterMode')}];
                   if (supportsLocal) {
                     opts.push({value: 'local', label: t('localMode')});
@@ -374,13 +423,191 @@ export function SettingsSidebarPanel({
                 emptyMessage={t('unselected')}
                 value={clusterId}
                 onValueChange={onClusterChange}
-                options={clusters.map((cluster) => ({
+                options={selectableClusters.map((cluster) => ({
                   value: String(cluster.id),
-                  label: isSoleDefaultCluster(clusters, cluster.id)
+                  label: isSoleDefaultCluster(selectableClusters, cluster.id)
                     ? `${cluster.name} · ${tCluster('defaultBadge')}`
                     : cluster.name,
                 }))}
               />
+            ) : null}
+
+            {executionMode === 'cluster' &&
+            isAppTemplateSelected &&
+            onAppOverridesChange ? (
+              <CollapsiblePrimitive.Root
+                open={appOverridesOpen}
+                onOpenChange={setAppOverridesOpen}
+                className='space-y-1.5 border-t-[0.5px] border-border/70 pt-2.5'
+                data-testid='sync-app-overrides-section'
+              >
+                <div className='flex min-w-0 items-center gap-1'>
+                  <CollapsiblePrimitive.Trigger
+                    type='button'
+                    data-testid='sync-app-overrides-trigger'
+                    className='flex min-w-0 flex-1 items-center gap-1 rounded-md px-0.5 py-0.5 text-left hover:bg-muted/40'
+                  >
+                    <ChevronRight
+                      className={cn(
+                        'size-3.5 shrink-0 text-muted-foreground transition-transform duration-200',
+                        appOverridesOpen && 'rotate-90',
+                      )}
+                    />
+                    <span className='min-w-0 flex-1 truncate text-[11px] leading-4 text-muted-foreground'>
+                      {t('appOverridesTitle')}
+                      {'：'}
+                      {hasAppOverrides
+                        ? t('appOverridesCustom')
+                        : t('appOverridesDefault')}
+                    </span>
+                    {hasAppOverrides ? (
+                      <Badge
+                        variant='secondary'
+                        className='h-4 shrink-0 px-1 text-[10px]'
+                      >
+                        {t('appOverridesCustom')}
+                      </Badge>
+                    ) : null}
+                  </CollapsiblePrimitive.Trigger>
+                  <HelpHint
+                    side='top'
+                    label={t('appOverridesTitle')}
+                    content={t('appOverridesHint')}
+                  />
+                </div>
+                <CollapsiblePrimitive.Content>
+                  <div className='grid grid-cols-2 gap-2 pt-1'>
+                    <div className='min-w-0 space-y-1'>
+                      <Label className='whitespace-nowrap text-[11px] text-muted-foreground'>
+                        {t('appWorkerCount')}
+                      </Label>
+                      <Input
+                        type='number'
+                        min={1}
+                        data-testid='sync-app-override-worker-count'
+                        className='h-8 rounded-[var(--radius-control)] text-xs tabular-nums'
+                        value={
+                          appOverrides?.['worker_count'] !== undefined
+                            ? String(appOverrides['worker_count'])
+                            : ''
+                        }
+                        onChange={(e) =>
+                          updateAppOverrideNumber('worker_count', e.target.value)
+                        }
+                      />
+                    </div>
+                    <div className='min-w-0 space-y-1'>
+                      <Label className='whitespace-nowrap text-[11px] text-muted-foreground'>
+                        {t('appWorkerSlots')}
+                      </Label>
+                      <Input
+                        type='number'
+                        min={1}
+                        data-testid='sync-app-override-worker-slots'
+                        className='h-8 rounded-[var(--radius-control)] text-xs tabular-nums'
+                        value={
+                          appOverrides?.['worker_slots'] !== undefined
+                            ? String(appOverrides['worker_slots'])
+                            : ''
+                        }
+                        onChange={(e) =>
+                          updateAppOverrideNumber('worker_slots', e.target.value)
+                        }
+                      />
+                    </div>
+                    <div className='min-w-0 space-y-1'>
+                      <Label className='whitespace-nowrap text-[11px] text-muted-foreground'>
+                        {t('appWorkerMemoryMb')}
+                      </Label>
+                      <Input
+                        type='number'
+                        min={512}
+                        step={256}
+                        data-testid='sync-app-override-worker-memory'
+                        className='h-8 rounded-[var(--radius-control)] text-xs tabular-nums'
+                        value={
+                          appOverrides?.['worker_memory_mb'] !== undefined
+                            ? String(appOverrides['worker_memory_mb'])
+                            : ''
+                        }
+                        onChange={(e) =>
+                          updateAppOverrideNumber(
+                            'worker_memory_mb',
+                            e.target.value,
+                          )
+                        }
+                      />
+                    </div>
+                    <div className='min-w-0 space-y-1'>
+                      <Label className='whitespace-nowrap text-[11px] text-muted-foreground'>
+                        {t('appWorkerCpuCores')}
+                      </Label>
+                      <Input
+                        type='number'
+                        min={1}
+                        data-testid='sync-app-override-worker-cpu'
+                        className='h-8 rounded-[var(--radius-control)] text-xs tabular-nums'
+                        value={
+                          appOverrides?.['worker_cpu_cores'] !== undefined
+                            ? String(appOverrides['worker_cpu_cores'])
+                            : ''
+                        }
+                        onChange={(e) =>
+                          updateAppOverrideNumber(
+                            'worker_cpu_cores',
+                            e.target.value,
+                          )
+                        }
+                      />
+                    </div>
+                    <div className='min-w-0 space-y-1'>
+                      <Label className='whitespace-nowrap text-[11px] text-muted-foreground'>
+                        {t('appMasterMemoryMb')}
+                      </Label>
+                      <Input
+                        type='number'
+                        min={512}
+                        step={256}
+                        data-testid='sync-app-override-master-memory'
+                        className='h-8 rounded-[var(--radius-control)] text-xs tabular-nums'
+                        value={
+                          appOverrides?.['master_memory_mb'] !== undefined
+                            ? String(appOverrides['master_memory_mb'])
+                            : ''
+                        }
+                        onChange={(e) =>
+                          updateAppOverrideNumber(
+                            'master_memory_mb',
+                            e.target.value,
+                          )
+                        }
+                      />
+                    </div>
+                    <div className='min-w-0 space-y-1'>
+                      <Label className='whitespace-nowrap text-[11px] text-muted-foreground'>
+                        {t('appActiveDeadlineSec')}
+                      </Label>
+                      <Input
+                        type='number'
+                        min={1}
+                        data-testid='sync-app-override-deadline'
+                        className='h-8 rounded-[var(--radius-control)] text-xs tabular-nums'
+                        value={
+                          appOverrides?.['active_deadline_seconds'] !== undefined
+                            ? String(appOverrides['active_deadline_seconds'])
+                            : ''
+                        }
+                        onChange={(e) =>
+                          updateAppOverrideNumber(
+                            'active_deadline_seconds',
+                            e.target.value,
+                          )
+                        }
+                      />
+                    </div>
+                  </div>
+                </CollapsiblePrimitive.Content>
+              </CollapsiblePrimitive.Root>
             ) : null}
           </div>
 

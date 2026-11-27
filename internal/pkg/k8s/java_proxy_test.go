@@ -333,3 +333,145 @@ func TestDeriveProxyContainerResources(t *testing.T) {
 		}
 	}
 }
+
+// TestEnsureProxyExternalNodePortAndResolveURL 验证外部访问模式下 STX Java Proxy：
+// 1) 自动发布为 NodePort Service（支持自动分配与指定端口，重入更新保留已分配 NodePort）；
+// 2) ResolveJavaProxyBaseURL 依次按自定义 external_url 覆写 > ExternalBaseURL 主机 + NodePort > K8s API Host + NodePort 解析。
+// TestEnsureProxyExternalNodePortAndResolveURL verifies external access mode NodePort exposure,
+// idempotent allocated NodePort preservation, and base URL resolution precedence.
+func TestEnsureProxyExternalNodePortAndResolveURL(t *testing.T) {
+	ctx := context.Background()
+	cs := fake.NewSimpleClientset()
+	mgr := newTestManager(cs)
+	proxyMgr := NewJavaProxyManager(mgr, fakeJarLoader)
+
+	cfg := &SessionConfig{
+		HostID:     1,
+		Namespace:  "app-ns",
+		AccessMode: AccessModeExternal,
+		Image:      "apache/seatunnel:3.1.1",
+		JavaProxy: JavaProxyConfig{
+			Mode:     JavaProxyModeManaged,
+			Port:     18080,
+			NodePort: 31808,
+		},
+	}
+	cfg.ApplyDefaults()
+
+	if _, err := proxyMgr.EnsureProxy(ctx, cfg, "tpl1", 9, "3.x"); err != nil {
+		t.Fatalf("EnsureProxy external failed: %v", err)
+	}
+	svc, err := cs.CoreV1().Services("app-ns").Get(ctx, "stx-java-proxy-tpl1", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get proxy service failed: %v", err)
+	}
+	if svc.Spec.Type != corev1.ServiceTypeNodePort {
+		t.Fatalf("expected ServiceTypeNodePort in external mode, got %s", svc.Spec.Type)
+	}
+	if len(svc.Spec.Ports) != 1 || svc.Spec.Ports[0].NodePort != 31808 {
+		t.Fatalf("expected explicit nodePort 31808, got %+v", svc.Spec.Ports)
+	}
+
+	// 自动分配模式下（desired NodePort=0）再次 EnsureProxy 应保留既有已分配 NodePort
+	// Re-ensuring with NodePort=0 (auto) must preserve the already allocated NodePort.
+	cfgAuto := *cfg
+	cfgAuto.JavaProxy.NodePort = 0
+	if _, err := proxyMgr.EnsureProxy(ctx, &cfgAuto, "tpl1", 9, "3.x"); err != nil {
+		t.Fatalf("EnsureProxy re-run failed: %v", err)
+	}
+	svcAfter, _ := cs.CoreV1().Services("app-ns").Get(ctx, "stx-java-proxy-tpl1", metav1.GetOptions{})
+	if svcAfter.Spec.Ports[0].NodePort != 31808 {
+		t.Fatalf("expected preserved nodePort 31808, got %d", svcAfter.Spec.Ports[0].NodePort)
+	}
+
+	// 1) 无 ExternalBaseURL 时回退 K8s API Host + NodePort
+	base, err := ResolveJavaProxyBaseURL(ctx, mgr, &cfgAuto, "tpl1")
+	if err != nil || base != "http://127.0.0.1:31808" {
+		t.Fatalf("ResolveJavaProxyBaseURL apiHost fallback: got %q err=%v, want http://127.0.0.1:31808", base, err)
+	}
+
+	// 2) 有 ExternalBaseURL 时优先使用其 Host + NodePort
+	cfgWithExt := cfgAuto
+	cfgWithExt.ExternalBaseURL = "http://10.20.30.40:30080"
+	base, err = ResolveJavaProxyBaseURL(ctx, mgr, &cfgWithExt, "tpl1")
+	if err != nil || base != "http://10.20.30.40:31808" {
+		t.Fatalf("ResolveJavaProxyBaseURL ExternalBaseURL host: got %q err=%v, want http://10.20.30.40:31808", base, err)
+	}
+
+	// 3) 有自定义 java_proxy.external_url 覆写时直接返回覆写地址
+	cfgOverride := cfgWithExt
+	cfgOverride.JavaProxy.ExternalURL = "https://proxy.example.com/"
+	base, err = ResolveJavaProxyBaseURL(ctx, mgr, &cfgOverride, "tpl1")
+	if err != nil || base != "https://proxy.example.com" {
+		t.Fatalf("ResolveJavaProxyBaseURL override: got %q err=%v, want https://proxy.example.com", base, err)
+	}
+
+	// 4) in_cluster 模式保持 ClusterIP 与集群内 DNS
+	cfgInCluster := cfgAuto
+	cfgInCluster.AccessMode = AccessModeInCluster
+	base, err = ResolveJavaProxyBaseURL(ctx, mgr, &cfgInCluster, "tpl1")
+	if err != nil || base != "http://stx-java-proxy-tpl1.app-ns.svc.cluster.local:18080" {
+		t.Fatalf("ResolveJavaProxyBaseURL in_cluster: got %q err=%v", base, err)
+	}
+}
+
+func TestDeployExternalMasterNodePortAndResolveURL(t *testing.T) {
+	ctx := context.Background()
+	cs := fake.NewSimpleClientset()
+	mgr := newTestManager(cs)
+	sm := NewSessionManager(mgr)
+
+	cfg := testSessionConfig()
+	cfg.Namespace = "ext-ns"
+	cfg.AccessMode = AccessModeExternal
+	cfg.MasterNodePort = 30880
+
+	if _, err := sm.Deploy(ctx, &DeployOptions{
+		Config:      cfg,
+		ClusterCode: "demo",
+		ClusterID:   12,
+	}); err != nil {
+		t.Fatalf("Deploy external failed: %v", err)
+	}
+
+	clusterSvc, err := cs.CoreV1().Services("ext-ns").Get(ctx, "demo", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get hazelcast service: %v", err)
+	}
+	if clusterSvc.Spec.ClusterIP != corev1.ClusterIPNone {
+		t.Fatalf("hazelcast discovery service must stay headless, got clusterIP=%q", clusterSvc.Spec.ClusterIP)
+	}
+
+	masterSvc, err := cs.CoreV1().Services("ext-ns").Get(ctx, "demo-master", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get master service: %v", err)
+	}
+	if masterSvc.Spec.Type != corev1.ServiceTypeNodePort {
+		t.Fatalf("expected master service NodePort in external mode, got %s", masterSvc.Spec.Type)
+	}
+	if len(masterSvc.Spec.Ports) != 1 || masterSvc.Spec.Ports[0].NodePort != 30880 {
+		t.Fatalf("expected master nodePort 30880, got %+v", masterSvc.Spec.Ports)
+	}
+
+	// Re-deploy with MasterNodePort=0 preserves existing allocated NodePort.
+	cfgAuto := *cfg
+	cfgAuto.MasterNodePort = 0
+	if _, err := sm.Deploy(ctx, &DeployOptions{
+		Config:      &cfgAuto,
+		ClusterCode: "demo",
+		ClusterID:   12,
+	}); err != nil {
+		t.Fatalf("Deploy external re-run failed: %v", err)
+	}
+	resolved, err := ResolveMasterBaseURL(ctx, mgr, &cfgAuto, "demo")
+	if err != nil || resolved != "http://127.0.0.1:30880" {
+		t.Fatalf("ResolveMasterBaseURL auto NodePort: got %q err=%v, want http://127.0.0.1:30880", resolved, err)
+	}
+
+	cfgOverride := cfgAuto
+	cfgOverride.ExternalBaseURL = "https://seatunnel.example.com/"
+	resolved, err = ResolveMasterBaseURL(ctx, mgr, &cfgOverride, "demo")
+	if err != nil || resolved != "https://seatunnel.example.com" {
+		t.Fatalf("ResolveMasterBaseURL override: got %q err=%v", resolved, err)
+	}
+}

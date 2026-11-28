@@ -44,9 +44,9 @@ func setupMonitorServiceTestDB(t *testing.T) (*gorm.DB, func()) {
 		_ = os.RemoveAll(tempDir)
 		t.Fatalf("open database: %v", err)
 	}
-	if err := database.AutoMigrate(&MonitorConfig{}); err != nil {
+	if err := database.AutoMigrate(&MonitorConfig{}, &ProcessEvent{}); err != nil {
 		_ = os.RemoveAll(tempDir)
-		t.Fatalf("migrate monitor config table: %v", err)
+		t.Fatalf("migrate monitor tables: %v", err)
 	}
 
 	cleanup := func() {
@@ -90,6 +90,91 @@ func TestGetOrCreateConfig_normalizesLegacyAutoMonitorFalse(t *testing.T) {
 	}
 }
 
+func TestGetOrCreateConfig_kubernetesReturnsReadOnlyUnsupportedWithoutPersisting(t *testing.T) {
+	database, cleanup := setupMonitorServiceTestDB(t)
+	t.Cleanup(cleanup)
+
+	ctx := context.Background()
+	repo := NewRepository(database)
+	service := NewService(repo)
+	service.SetKubernetesChecker(func(_ context.Context, clusterID uint) bool {
+		return clusterID == 14
+	})
+
+	got, err := service.GetOrCreateConfig(ctx, 14)
+	if err != nil {
+		t.Fatalf("GetOrCreateConfig returned error: %v", err)
+	}
+	if got.ClusterID != 14 {
+		t.Fatalf("cluster_id = %d, want 14", got.ClusterID)
+	}
+	if got.AutoMonitor || got.AutoRestart {
+		t.Fatalf("expected auto_monitor=false and auto_restart=false, got %+v", got)
+	}
+	if got.Supported == nil || *got.Supported {
+		t.Fatalf("expected supported=false, got %+v", got.Supported)
+	}
+	if _, err := repo.GetConfigByClusterID(ctx, 14); err != ErrConfigNotFound {
+		t.Fatalf("expected no persisted config row for kubernetes cluster, got err=%v", err)
+	}
+}
+
+func TestGetLatestSubjectEventByTypesAndProcess_isolatesPods(t *testing.T) {
+	database, cleanup := setupMonitorServiceTestDB(t)
+	t.Cleanup(cleanup)
+
+	ctx := context.Background()
+	repo := NewRepository(database)
+	service := NewService(repo)
+
+	if err := service.RecordEvent(ctx, &ProcessEvent{
+		ClusterID:   14,
+		NodeID:      0,
+		HostID:      15,
+		EventType:   EventTypeNodeOffline,
+		ProcessName: "e2esess-master-0",
+		Role:        "master",
+	}); err != nil {
+		t.Fatalf("record master offline: %v", err)
+	}
+	if err := service.RecordEvent(ctx, &ProcessEvent{
+		ClusterID:   14,
+		NodeID:      0,
+		HostID:      15,
+		EventType:   EventTypeNodeOffline,
+		ProcessName: "e2esess-worker-0",
+		Role:        "worker",
+	}); err != nil {
+		t.Fatalf("record worker offline: %v", err)
+	}
+	if err := service.RecordEvent(ctx, &ProcessEvent{
+		ClusterID:   14,
+		NodeID:      0,
+		HostID:      15,
+		EventType:   EventTypeNodeRecovered,
+		ProcessName: "e2esess-worker-0",
+		Role:        "worker",
+	}); err != nil {
+		t.Fatalf("record worker recovered: %v", err)
+	}
+
+	masterLatest, err := service.GetLatestSubjectEventByTypesAndProcess(ctx, 14, 0, 15, "e2esess-master-0", []ProcessEventType{EventTypeNodeOffline, EventTypeNodeRecovered})
+	if err != nil {
+		t.Fatalf("lookup master latest: %v", err)
+	}
+	if masterLatest == nil || masterLatest.EventType != EventTypeNodeOffline || masterLatest.ProcessName != "e2esess-master-0" {
+		t.Fatalf("unexpected master latest: %+v", masterLatest)
+	}
+
+	workerLatest, err := service.GetLatestSubjectEventByTypesAndProcess(ctx, 14, 0, 15, "e2esess-worker-0", []ProcessEventType{EventTypeNodeOffline, EventTypeNodeRecovered})
+	if err != nil {
+		t.Fatalf("lookup worker latest: %v", err)
+	}
+	if workerLatest == nil || workerLatest.EventType != EventTypeNodeRecovered || workerLatest.ProcessName != "e2esess-worker-0" {
+		t.Fatalf("unexpected worker latest: %+v", workerLatest)
+	}
+}
+
 func TestUpdateConfig_keepsAutoMonitorEnabled(t *testing.T) {
 	database, cleanup := setupMonitorServiceTestDB(t)
 	t.Cleanup(cleanup)
@@ -117,10 +202,6 @@ func boolPtr(value bool) *bool {
 	return &value
 }
 
-// TestUpdateConfig_rejectsKubernetesCluster 验证 K8s 集群的 Agent 自愈配置被明确拒绝：
-// 进程自愈由 kubelet 原生托管，保存只能空转误导。
-// TestUpdateConfig_rejectsKubernetesCluster verifies agent self-healing config is rejected
-// for Kubernetes clusters because self-healing is natively managed by the kubelet.
 func TestUpdateConfig_rejectsKubernetesCluster(t *testing.T) {
 	database, cleanup := setupMonitorServiceTestDB(t)
 	t.Cleanup(cleanup)
@@ -138,7 +219,6 @@ func TestUpdateConfig_rejectsKubernetesCluster(t *testing.T) {
 		t.Fatalf("expected ErrKubernetesMonitorConfigUnsupported, got %v", err)
 	}
 
-	// 非 K8s 集群不受影响 / bare-metal clusters are unaffected
 	if _, err := service.UpdateConfig(ctx, 8, &UpdateMonitorConfigRequest{
 		AutoRestart: boolPtr(true),
 	}); err != nil {

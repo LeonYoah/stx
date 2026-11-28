@@ -31,20 +31,16 @@ import (
 
 	"github.com/LeonYoah/stx/internal/apps/cluster"
 	"github.com/LeonYoah/stx/internal/apps/monitor"
+	"github.com/LeonYoah/stx/internal/pkg/k8s"
 	"github.com/LeonYoah/stx/internal/pkg/promquery"
 )
 
-// 可用性告警的集群规则键（与 cluster_rule_catalog.go 的目录键一致）。
-// Rule keys of the availability alerts (matching the catalog keys in cluster_rule_catalog.go).
 const (
 	clusterRuleKeyAgentOffline       = "agent_offline"
 	clusterRuleKeyMasterUnavailable  = "master_unavailable"
 	clusterRuleKeyWorkerInsufficient = "worker_insufficient"
 )
 
-// 节点离线的判定原因标识；写入事件 Details.reasons 供通知与排查使用。
-// Reason identifiers for node_offline; written to the event Details.reasons for
-// notifications and troubleshooting.
 const (
 	availabilityReasonProcessStopped      = "process_stopped"
 	availabilityReasonProcessMissing      = "process_missing"
@@ -52,11 +48,10 @@ const (
 	availabilityReasonHostVisibilityLost  = "host_visibility_lost"
 	availabilityReasonMetricsEndpointDown = "metrics_endpoint_down"
 	availabilityReasonNodeStateDown       = "node_state_down"
-	// availabilityReasonEngineNotReady 引擎半初始化/僵尸 JVM：up==1 且拿到了真实 JVM
-	// 指标，但 node_state 样本完全缺失（不是 0 而是缺失）。
-	// availabilityReasonEngineNotReady marks a half-initialized / zombie JVM: up==1 with real JVM
-	// metrics present while node_state samples are entirely missing (absent, not zero).
-	availabilityReasonEngineNotReady = "engine_not_ready"
+	availabilityReasonEngineNotReady      = "engine_not_ready"
+	availabilityReasonPodNotReady         = "pod_not_ready"
+	availabilityReasonPodFailed           = "pod_failed"
+	availabilityReasonPodWaiting          = "pod_waiting"
 )
 
 const (
@@ -68,10 +63,6 @@ const (
 	availabilityDetailKeyLegacyOfflineEventID = "offline_event_id"
 )
 
-// availabilityRuleEventTypes 把每条可用性规则映射到它的 firing / recovered 事件类型；
-// 告警实例、投递与生命周期解析都靠这个映射闭环。
-// availabilityRuleEventTypes maps every availability rule to its firing / recovered event
-// types; alert instances, delivery and lifecycle resolution all close the loop through it.
 var availabilityRuleEventTypes = map[string][2]monitor.ProcessEventType{
 	AlertRuleKeyNodeOffline:          {monitor.EventTypeNodeOffline, monitor.EventTypeNodeRecovered},
 	clusterRuleKeyAgentOffline:       {monitor.EventTypeAgentOffline, monitor.EventTypeAgentRecovered},
@@ -79,9 +70,6 @@ var availabilityRuleEventTypes = map[string][2]monitor.ProcessEventType{
 	clusterRuleKeyWorkerInsufficient: {monitor.EventTypeWorkerInsufficient, monitor.EventTypeWorkerRecovered},
 }
 
-// availabilityRecoveredFiringTypes 把恢复事件类型反查回触发类型，供恢复投递找到源事件。
-// availabilityRecoveredFiringTypes maps a recovered event type back to its firing type so
-// recovery delivery can locate the source event.
 var availabilityRecoveredFiringTypes = map[monitor.ProcessEventType]monitor.ProcessEventType{
 	monitor.EventTypeNodeRecovered:   monitor.EventTypeNodeOffline,
 	monitor.EventTypeAgentRecovered:  monitor.EventTypeAgentOffline,
@@ -89,9 +77,6 @@ var availabilityRecoveredFiringTypes = map[monitor.ProcessEventType]monitor.Proc
 	monitor.EventTypeWorkerRecovered: monitor.EventTypeWorkerInsufficient,
 }
 
-// availabilityFiringRecoveredTypes 由触发类型查恢复类型，供告警实例生命周期解析配对。
-// availabilityFiringRecoveredTypes maps a firing event type to its recovered type for
-// alert-instance lifecycle pairing.
 var availabilityFiringRecoveredTypes = map[monitor.ProcessEventType]monitor.ProcessEventType{
 	monitor.EventTypeNodeOffline:        monitor.EventTypeNodeRecovered,
 	monitor.EventTypeAgentOffline:       monitor.EventTypeAgentRecovered,
@@ -99,22 +84,14 @@ var availabilityFiringRecoveredTypes = map[monitor.ProcessEventType]monitor.Proc
 	monitor.EventTypeWorkerInsufficient: monitor.EventTypeWorkerRecovered,
 }
 
-// availabilityPendingKey 标识 pending 计时器里的一个告警主体（规则 + 集群 + 节点 + 主机；
-// 主机 / 集群级主体对应字段为 0）。
-// availabilityPendingKey identifies one alert subject in the pending timer (rule + cluster +
-// node + host; host / cluster scoped subjects leave the respective fields 0).
 type availabilityPendingKey struct {
-	RuleKey   string
-	ClusterID uint
-	NodeID    uint
-	HostID    uint
+	RuleKey     string
+	ClusterID   uint
+	NodeID      uint
+	HostID      uint
+	ProcessName string
 }
 
-// availabilityEvaluator 持有 for 语义的内存 pending 起点：主体一次不满足即清零，
-// 与 Prometheus 的 pending→firing 语义一致；进程重启后靠事件表里的阶段去重而不是 pending。
-// availabilityEvaluator holds the in-memory pending starts implementing the for semantics:
-// a single healthy observation clears the start, matching Prometheus pending→firing;
-// across restarts dedupe relies on the event-table episode, not on pending.
 type availabilityEvaluator struct {
 	mu      sync.Mutex
 	pending map[availabilityPendingKey]time.Time
@@ -124,9 +101,6 @@ func newAvailabilityEvaluator() *availabilityEvaluator {
 	return &availabilityEvaluator{pending: map[availabilityPendingKey]time.Time{}}
 }
 
-// mark 记录主体本轮不健康，返回 pending 起点与是否已持续满 forSeconds。
-// mark records one unhealthy observation and returns the pending start plus whether it has
-// been continuously unhealthy for forSeconds.
 func (e *availabilityEvaluator) mark(key availabilityPendingKey, forSeconds int, now time.Time) (time.Time, bool) {
 	if e == nil {
 		return now.UTC(), true
@@ -153,11 +127,6 @@ func (e *availabilityEvaluator) clear(key availabilityPendingKey) {
 	delete(e.pending, key)
 }
 
-// prune 清理本轮已评估集群中主体已消失（节点 / 主机被移除）遗留的 pending 起点，
-// 未评估到的集群（GetNodes 失败等）保留原状，下轮继续。
-// prune drops pending starts whose subjects disappeared (node / host removed) inside
-// clusters evaluated this tick; clusters that were not evaluated (e.g. GetNodes failed)
-// keep their pending state for the next tick.
 func (e *availabilityEvaluator) prune(evaluatedClusters map[uint]struct{}, seen map[availabilityPendingKey]struct{}) {
 	if e == nil {
 		return
@@ -181,9 +150,6 @@ func (s *Service) ensureAvailabilityEvaluator() *availabilityEvaluator {
 	return s.availabilityEvaluator
 }
 
-// availabilityMetricSignals 是本轮评估的内嵌 TSDB 即时快照：clusterID|instance → down/存在标记。
-// availabilityMetricSignals is the per-tick embedded-TSDB instant snapshot:
-// clusterID|instance → down/presence markers.
 type availabilityMetricSignals struct {
 	endpointDown     map[string]struct{}
 	endpointUp       map[string]struct{}
@@ -196,11 +162,6 @@ func availabilitySignalKey(clusterID uint, instance string) string {
 	return strconv.FormatUint(uint64(clusterID), 10) + "|" + strings.TrimSpace(instance)
 }
 
-// collectAvailabilityMetricSignals 一次性查询 up / node_state 即时样本；观测关闭或查询失败时
-// 返回空快照，进程侧原因照常评估（指标原因缺失不误报）。
-// collectAvailabilityMetricQueries queries up / node_state instant samples once per tick; when
-// observability is off or a query fails it returns an empty snapshot so process-side reasons
-// still evaluate (missing metric evidence never raises a false positive).
 func (s *Service) collectAvailabilityMetricSignals(ctx context.Context, now time.Time) *availabilityMetricSignals {
 	signals := &availabilityMetricSignals{
 		endpointDown:     map[string]struct{}{},
@@ -241,11 +202,6 @@ func (s *Service) collectAvailabilityMetricSignals(ctx context.Context, now time
 	}
 	collect(`up{job="seatunnel_engine_http"}`, signals.endpointDown)
 	collect(`node_state{job="seatunnel_engine_http"}`, signals.nodeStateDown)
-	// 存在性采集：up==1、node_state 任意样本、jvm_threads_current 任意样本分别入位，
-	// 供「引擎半初始化（up=1 + JVM 指标在 + node_state 缺失）」判定，缺失指标绝不误报。
-	// Presence collection: up==1, any node_state sample and any jvm_threads_current sample are
-	// recorded separately for the "half-initialized engine" rule (up=1 + JVM metrics + node_state
-	// missing); absent metrics never raise a false positive.
 	collectPresence := func(expr string, dst map[string]struct{}) {
 		samples, err := promquery.Instant(ctx, expr, now)
 		if err != nil {
@@ -264,23 +220,54 @@ func (s *Service) collectAvailabilityMetricSignals(ctx context.Context, now time
 	return signals
 }
 
-// availabilityNodeOfflineReasons 汇总单个节点当前的全部不健康原因：进程侧原因（与旧
-// evaluateNodeOfflineState 一致，去掉 host_offline）加上内嵌 TSDB 即时样本原因；
-// 同一节点多个原因合并进同一条 node_offline。
-// availabilityNodeOfflineReasons collects every unhealthy reason of one node right now:
-// process-side reasons (same as the retired evaluateNodeOfflineState, minus host_offline)
-// plus embedded-TSDB instant-sample reasons; multiple reasons merge into one node_offline.
+func appendMetricAvailabilityReasons(reasons []string, signals *availabilityMetricSignals, clusterID uint, instance string) []string {
+	if signals == nil || strings.TrimSpace(instance) == "" {
+		return reasons
+	}
+	key := availabilitySignalKey(clusterID, instance)
+	if _, down := signals.endpointDown[key]; down {
+		reasons = append(reasons, availabilityReasonMetricsEndpointDown)
+	}
+	if _, down := signals.nodeStateDown[key]; down {
+		reasons = append(reasons, availabilityReasonNodeStateDown)
+	}
+	if _, up := signals.endpointUp[key]; up {
+		if _, hasJVM := signals.jvmMetricsSeen[key]; hasJVM {
+			if _, hasState := signals.nodeStatePresent[key]; !hasState {
+				reasons = append(reasons, availabilityReasonEngineNotReady)
+			}
+		}
+	}
+	return reasons
+}
+
+func hasAnyAvailabilitySignal(signals *availabilityMetricSignals, clusterID uint, instance string) bool {
+	if signals == nil || strings.TrimSpace(instance) == "" {
+		return false
+	}
+	key := availabilitySignalKey(clusterID, instance)
+	if _, ok := signals.endpointDown[key]; ok {
+		return true
+	}
+	if _, ok := signals.endpointUp[key]; ok {
+		return true
+	}
+	if _, ok := signals.nodeStateDown[key]; ok {
+		return true
+	}
+	if _, ok := signals.nodeStatePresent[key]; ok {
+		return true
+	}
+	_, ok := signals.jvmMetricsSeen[key]
+	return ok
+}
+
 func availabilityNodeOfflineReasons(node *cluster.NodeInfo, signals *availabilityMetricSignals) []string {
 	if node == nil {
 		return nil
 	}
 	reasons := make([]string, 0, 4)
 	if node.IsOnline {
-		// Agent 心跳超时时节点状态是派生值（GetNodes 会把 status 标成 offline），进程侧原因不可信，
-		// 由 agent_offline 承担；引擎指标证据仍然有效，Agent 离线 + up==0 会各出一条告警。
-		// While the agent heartbeat is dead the node status is a derived value (GetNodes marks
-		// it offline), so process-side reasons cannot be trusted and belong to agent_offline;
-		// engine-metric evidence stays valid, and agent offline + up==0 each raise an alert.
 		switch {
 		case node.Status == cluster.NodeStatusOffline:
 			reasons = append(reasons, availabilityReasonHostVisibilityLost)
@@ -292,38 +279,9 @@ func availabilityNodeOfflineReasons(node *cluster.NodeInfo, signals *availabilit
 			reasons = append(reasons, availabilityReasonProcessMissing)
 		}
 	}
-	if signals == nil {
-		return reasons
-	}
-	instance := availabilityNodeInstance(node)
-	if instance == "" {
-		return reasons
-	}
-	key := availabilitySignalKey(node.ClusterID, instance)
-	if _, down := signals.endpointDown[key]; down {
-		reasons = append(reasons, availabilityReasonMetricsEndpointDown)
-	}
-	if _, down := signals.nodeStateDown[key]; down {
-		reasons = append(reasons, availabilityReasonNodeStateDown)
-	}
-	// 引擎半初始化/僵尸 JVM：抓取端点活着且确实拿到了 JVM 指标，但 node_state 样本完全缺失。
-	// 只有 up==1 而没有 jvm_threads_current 时不触发，避免普通 up=1 用例误报。
-	// Half-initialized / zombie JVM: the scrape endpoint is alive and real JVM metrics arrive, yet
-	// node_state samples are entirely missing. Never fires on bare up==1 without jvm_threads_current.
-	if _, up := signals.endpointUp[key]; up {
-		if _, hasJVM := signals.jvmMetricsSeen[key]; hasJVM {
-			if _, hasState := signals.nodeStatePresent[key]; !hasState {
-				reasons = append(reasons, availabilityReasonEngineNotReady)
-			}
-		}
-	}
-	return reasons
+	return appendMetricAvailabilityReasons(reasons, signals, node.ClusterID, availabilityNodeInstance(node))
 }
 
-// availabilityNodeInstance 计算节点的抓取 instance 标签（HostIP:HazelcastPort，与
-// metrics_targets.go 的目标生成一致）。
-// availabilityNodeInstance computes the scrape instance label of a node (HostIP:HazelcastPort,
-// matching the target generation in metrics_targets.go).
 func availabilityNodeInstance(node *cluster.NodeInfo) string {
 	if node == nil {
 		return ""
@@ -335,10 +293,6 @@ func availabilityNodeInstance(node *cluster.NodeInfo) string {
 	return net.JoinHostPort(host, strconv.Itoa(node.HazelcastPort))
 }
 
-// availabilityNodeHealthy 是集群级规则（master / worker 计数）判定“健康节点”的口径：
-// Agent 在线且没有任何节点离线原因。
-// availabilityNodeHealthy is the "healthy node" definition used by cluster-level rules
-// (master / worker counting): agent online and no node-offline reasons.
 func availabilityNodeHealthy(node *cluster.NodeInfo, reasons []string) bool {
 	return node != nil && node.IsOnline && len(reasons) == 0
 }
@@ -360,13 +314,105 @@ func availabilityWorkerRole(node *cluster.NodeInfo, separated bool) bool {
 	return node.Role == cluster.NodeRoleWorker || node.Role == cluster.NodeRoleMasterWorker
 }
 
-// EvaluateAvailabilityAlerts 扫描全部受管集群，按集群规则目录评估 node_offline /
-// agent_offline / master_unavailable / worker_insufficient 四条可用性规则，
-// 触发与恢复都落成 process_events（RecordEvent 钩子负责后续投递）。
-// EvaluateAvailabilityAlerts scans every managed cluster and evaluates the four availability
-// rules of the cluster rule catalog (node_offline / agent_offline / master_unavailable /
-// worker_insufficient); firing and recovery are persisted as process events and the
-// RecordEvent hook takes care of delivery.
+func normalizeK8sPodRole(pod *k8s.PodInfo, cfg *k8s.SessionConfig) string {
+	if pod == nil {
+		return ""
+	}
+	role := strings.ToLower(strings.TrimSpace(pod.Role))
+	switch role {
+	case "hybrid", "master/worker", "master_and_worker":
+		return "hybrid"
+	case "master":
+		return "master"
+	case "worker":
+		return "worker"
+	}
+	if cfg != nil && cfg.IsHybrid() {
+		return "hybrid"
+	}
+	name := strings.ToLower(strings.TrimSpace(pod.WorkloadName))
+	if name == "" {
+		name = strings.ToLower(strings.TrimSpace(pod.Name))
+	}
+	switch {
+	case strings.Contains(name, "-hybrid"):
+		return "hybrid"
+	case strings.Contains(name, "-master"):
+		return "master"
+	default:
+		return "worker"
+	}
+}
+
+func k8sPodMonitorRole(podRole string) string {
+	switch podRole {
+	case "hybrid":
+		return string(cluster.NodeRoleMasterWorker)
+	case "master":
+		return string(cluster.NodeRoleMaster)
+	default:
+		return string(cluster.NodeRoleWorker)
+	}
+}
+
+func k8sPodNodeStatus(pod *k8s.PodInfo) string {
+	if pod == nil {
+		return string(cluster.NodeStatusOffline)
+	}
+	if pod.Ready {
+		return string(cluster.NodeStatusRunning)
+	}
+	if strings.TrimSpace(pod.WaitingReason) != "" ||
+		strings.EqualFold(strings.TrimSpace(pod.Phase), "Failed") ||
+		strings.EqualFold(strings.TrimSpace(pod.Phase), "Unknown") {
+		return string(cluster.NodeStatusError)
+	}
+	if strings.EqualFold(strings.TrimSpace(pod.Phase), "Pending") {
+		return string(cluster.NodeStatusPending)
+	}
+	return string(cluster.NodeStatusStopped)
+}
+
+func dedupeStrings(items []string) []string {
+	if len(items) <= 1 {
+		return items
+	}
+	seen := make(map[string]struct{}, len(items))
+	out := make([]string, 0, len(items))
+	for _, item := range items {
+		if _, ok := seen[item]; ok {
+			continue
+		}
+		seen[item] = struct{}{}
+		out = append(out, item)
+	}
+	return out
+}
+
+func availabilityK8sPodOfflineReasons(item *cluster.Cluster, cfg *k8s.SessionConfig, pod *k8s.PodInfo, podRole string, signals *availabilityMetricSignals) []string {
+	if item == nil || pod == nil {
+		return nil
+	}
+	reasons := make([]string, 0, 4)
+	if strings.TrimSpace(pod.WaitingReason) != "" {
+		reasons = append(reasons, availabilityReasonPodWaiting)
+	}
+	phase := strings.TrimSpace(pod.Phase)
+	if strings.EqualFold(phase, "Failed") || strings.EqualFold(phase, "Unknown") {
+		reasons = append(reasons, availabilityReasonPodFailed)
+	}
+	if !pod.Ready {
+		reasons = append(reasons, availabilityReasonPodNotReady)
+	}
+	podName := strings.TrimSpace(pod.Name)
+	if hasAnyAvailabilitySignal(signals, item.ID, podName) {
+		reasons = appendMetricAvailabilityReasons(reasons, signals, item.ID, podName)
+	} else if cfg != nil && cfg.AccessMode == k8s.AccessModeExternal && (podRole == "master" || podRole == "hybrid") {
+		reasons = appendMetricAvailabilityReasons(reasons, signals, item.ID, item.EffectiveClusterCode())
+	}
+	return dedupeStrings(reasons)
+}
+
 func (s *Service) EvaluateAvailabilityAlerts(ctx context.Context) error {
 	if s == nil || s.clusterService == nil || s.monitorService == nil {
 		return nil
@@ -385,11 +431,13 @@ func (s *Service) EvaluateAvailabilityAlerts(ctx context.Context) error {
 		if item == nil {
 			continue
 		}
-		// 隔离边界 4：Application 模板无常驻节点，自动注册临时实例属于单作业生命周期，
-		// 均不纳入常驻集群可用性告警（node_offline / master_unavailable / worker_insufficient）。
-		// Isolation boundary #4: Application templates have no persistent nodes and ephemeral instances follow
-		// single-job lifecycles; neither should emit long-running cluster availability alerts.
 		if item.IsApplication() || item.AutoRegistered {
+			continue
+		}
+		if item.IsKubernetes() {
+			if err := s.evaluateK8sClusterAvailability(ctx, item, signals, evaluated, seen, now); err != nil {
+				evalErrs = append(evalErrs, err)
+			}
 			continue
 		}
 		cfg, err := s.monitorService.GetOrCreateConfig(ctx, item.ID)
@@ -416,8 +464,195 @@ func (s *Service) EvaluateAvailabilityAlerts(ctx context.Context) error {
 	return errors.Join(evalErrs...)
 }
 
-// evaluateClusterAvailability 评估单个集群的四条可用性规则。
-// evaluateClusterAvailability evaluates the four availability rules of one cluster.
+func (s *Service) evaluateK8sClusterAvailability(
+	ctx context.Context,
+	item *cluster.Cluster,
+	signals *availabilityMetricSignals,
+	evaluated map[uint]struct{},
+	seen map[availabilityPendingKey]struct{},
+	now time.Time,
+) error {
+	if item == nil {
+		return nil
+	}
+	if item.Status == cluster.ClusterStatusCreated || item.Status == cluster.ClusterStatusStopped {
+		evaluated[item.ID] = struct{}{}
+		return nil
+	}
+	if s.k8sManager == nil {
+		return nil
+	}
+	cfg := item.K8sSessionConfig()
+	if cfg == nil {
+		return nil
+	}
+	ops := k8s.NewSessionManager(s.k8sManager)
+	pods, err := ops.SessionPods(ctx, cfg, item.EffectiveClusterCode())
+	if err != nil {
+		return err
+	}
+	evaluated[item.ID] = struct{}{}
+
+	hostID := cfg.HostID
+	if item.K8sHostID != nil && *item.K8sHostID > 0 {
+		hostID = *item.K8sHostID
+	}
+
+	var evalErrs []error
+	rules := map[string]*resolvedRuleConfig{}
+	for _, key := range []string{AlertRuleKeyNodeOffline, clusterRuleKeyMasterUnavailable, clusterRuleKeyWorkerInsufficient} {
+		rule, ruleErr := s.ResolveClusterRule(ctx, key, item.ID)
+		if ruleErr != nil {
+			evalErrs = append(evalErrs, ruleErr)
+			continue
+		}
+		rules[key] = rule
+	}
+
+	actualMasters, healthyMasters := 0, 0
+	actualWorkers, healthyWorkers := 0, 0
+	unhealthyMasterNames := make([]string, 0, 4)
+
+	for _, pod := range pods {
+		if pod == nil || strings.TrimSpace(pod.Name) == "" {
+			continue
+		}
+		podName := strings.TrimSpace(pod.Name)
+		podRole := normalizeK8sPodRole(pod, cfg)
+		monitorRole := k8sPodMonitorRole(podRole)
+		reasons := availabilityK8sPodOfflineReasons(item, cfg, pod, podRole, signals)
+		unhealthy := len(reasons) > 0
+
+		subject := availabilityPendingKey{
+			RuleKey:     AlertRuleKeyNodeOffline,
+			ClusterID:   item.ID,
+			NodeID:      0,
+			HostID:      hostID,
+			ProcessName: podName,
+		}
+		seen[subject] = struct{}{}
+		event := &monitor.ProcessEvent{
+			ClusterID:   item.ID,
+			NodeID:      0,
+			HostID:      hostID,
+			EventType:   monitor.EventTypeNodeOffline,
+			ProcessName: podName,
+			Role:        monitorRole,
+		}
+		details := map[string]string{
+			"reason":          strings.Join(reasons, ","),
+			"reasons":         strings.Join(reasons, ","),
+			"pod_name":        podName,
+			"pod_ip":          strings.TrimSpace(pod.PodIP),
+			"pod_phase":       strings.TrimSpace(pod.Phase),
+			"pod_ready":       strconv.FormatBool(pod.Ready),
+			"waiting_reason":  strings.TrimSpace(pod.WaitingReason),
+			"restarts":        strconv.Itoa(int(pod.Restarts)),
+			"workload_name":   strings.TrimSpace(pod.WorkloadName),
+			"host_name":       podName,
+			"host_ip":         strings.TrimSpace(pod.PodIP),
+			"node_status":     k8sPodNodeStatus(pod),
+			"is_online":       strconv.FormatBool(pod.Ready),
+			"evaluation_mode": availabilityEvaluationMode,
+		}
+		if obsErr := s.observeAvailabilitySubject(ctx, subject, unhealthy, rules[AlertRuleKeyNodeOffline], event, details, now); obsErr != nil {
+			evalErrs = append(evalErrs, obsErr)
+		}
+
+		if podRole == "master" || podRole == "hybrid" {
+			actualMasters++
+			if !unhealthy {
+				healthyMasters++
+			} else {
+				unhealthyMasterNames = append(unhealthyMasterNames, podName)
+			}
+		}
+		if podRole == "worker" || podRole == "hybrid" {
+			actualWorkers++
+			if !unhealthy {
+				healthyWorkers++
+			}
+		}
+	}
+
+	expectedMasters, expectedWorkers := resolveK8sExpectedReplicas(ctx, ops, cfg)
+	deployedMasters := expectedMasters
+	if actualMasters > deployedMasters {
+		deployedMasters = actualMasters
+	}
+	deployedWorkers := expectedWorkers
+	if actualWorkers > deployedWorkers {
+		deployedWorkers = actualWorkers
+	}
+
+	if deployedMasters > 0 {
+		subject := availabilityPendingKey{RuleKey: clusterRuleKeyMasterUnavailable, ClusterID: item.ID}
+		seen[subject] = struct{}{}
+		sort.Strings(unhealthyMasterNames)
+		event := &monitor.ProcessEvent{ClusterID: item.ID, EventType: monitor.EventTypeMasterUnavailable}
+		details := map[string]string{
+			"reason":           availabilityReasonNoHealthyMaster,
+			"deployed_masters": strconv.Itoa(deployedMasters),
+			"healthy_masters":  strconv.Itoa(healthyMasters),
+			"unhealthy_nodes":  strings.Join(unhealthyMasterNames, ","),
+			"evaluation_mode":  availabilityEvaluationMode,
+		}
+		if obsErr := s.observeAvailabilitySubject(ctx, subject, healthyMasters == 0, rules[clusterRuleKeyMasterUnavailable], event, details, now); obsErr != nil {
+			evalErrs = append(evalErrs, obsErr)
+		}
+	}
+
+	if deployedWorkers > 0 {
+		threshold := float64(deployedWorkers)
+		if rule := rules[clusterRuleKeyWorkerInsufficient]; rule != nil && rule.Threshold != nil {
+			threshold = *rule.Threshold
+		}
+		subject := availabilityPendingKey{RuleKey: clusterRuleKeyWorkerInsufficient, ClusterID: item.ID}
+		seen[subject] = struct{}{}
+		event := &monitor.ProcessEvent{ClusterID: item.ID, EventType: monitor.EventTypeWorkerInsufficient}
+		details := map[string]string{
+			"reason":           availabilityReasonWorkerBelowBaseline,
+			"deployed_workers": strconv.Itoa(deployedWorkers),
+			"healthy_workers":  strconv.Itoa(healthyWorkers),
+			"threshold":        strconv.FormatFloat(threshold, 'f', -1, 64),
+			"evaluation_mode":  availabilityEvaluationMode,
+		}
+		if obsErr := s.observeAvailabilitySubject(ctx, subject, float64(healthyWorkers) < threshold, rules[clusterRuleKeyWorkerInsufficient], event, details, now); obsErr != nil {
+			evalErrs = append(evalErrs, obsErr)
+		}
+	}
+
+	return errors.Join(evalErrs...)
+}
+
+func resolveK8sExpectedReplicas(ctx context.Context, ops *k8s.SessionManager, cfg *k8s.SessionConfig) (int, int) {
+	if cfg == nil {
+		return 0, 0
+	}
+	if cfg.IsHybrid() {
+		want := cfg.HybridReplicas
+		if ops != nil && strings.TrimSpace(cfg.HybridWorkloadName) != "" {
+			if n, err := ops.GetReplicas(ctx, cfg, "hybrid"); err == nil {
+				want = n
+			}
+		}
+		return want, want
+	}
+	wantMasters := cfg.MasterReplicas
+	if ops != nil && strings.TrimSpace(cfg.MasterWorkloadName) != "" {
+		if n, err := ops.GetReplicas(ctx, cfg, "master"); err == nil {
+			wantMasters = n
+		}
+	}
+	wantWorkers := cfg.WorkerReplicas
+	if ops != nil && strings.TrimSpace(cfg.WorkerWorkloadName) != "" {
+		if n, err := ops.GetReplicas(ctx, cfg, "worker"); err == nil {
+			wantWorkers = n
+		}
+	}
+	return wantMasters, wantWorkers
+}
+
 func (s *Service) evaluateClusterAvailability(
 	ctx context.Context,
 	item *cluster.Cluster,
@@ -482,9 +717,6 @@ func (s *Service) evaluateClusterAvailability(
 		}
 	}
 
-	// K8s 集群没有 Agent 心跳语义，agent_offline 规则不适用（Pod 健康由集群健康检查与引擎指标承担）。
-	// K8s clusters have no agent heartbeat semantics, so agent_offline does not apply
-	// (pod health is covered by cluster health checks and engine metrics).
 	if !item.IsKubernetes() {
 		s.evaluateAgentOfflineSubjects(ctx, item, evalNodes, rules[clusterRuleKeyAgentOffline], seen, now, &evalErrs)
 	}
@@ -493,10 +725,6 @@ func (s *Service) evaluateClusterAvailability(
 	return errors.Join(evalErrs...)
 }
 
-// evaluateAgentOfflineSubjects 按主机聚合 Agent 心跳：一台主机上任意受管节点离线即算该主机
-// Agent 离线，一台主机只产生一条告警。
-// evaluateAgentOfflineSubjects aggregates agent heartbeat per host: any managed node with a
-// dead agent marks the host offline, and one host produces at most one alert.
 func (s *Service) evaluateAgentOfflineSubjects(
 	ctx context.Context,
 	item *cluster.Cluster,
@@ -545,10 +773,6 @@ func (s *Service) evaluateAgentOfflineSubjects(
 	}
 }
 
-// evaluateMasterUnavailableSubject 评估 master_unavailable：可评估的 master 角色节点存在且
-// 健康数为 0 时触发。
-// evaluateMasterUnavailableSubject evaluates master_unavailable: fires when evaluable
-// master-role nodes exist but none of them is healthy.
 func (s *Service) evaluateMasterUnavailableSubject(
 	ctx context.Context,
 	item *cluster.Cluster,
@@ -575,9 +799,6 @@ func (s *Service) evaluateMasterUnavailableSubject(
 		}
 	}
 	if deployed == 0 {
-		// 集群尚无可评估的 master 节点（安装 / 部署中）时不评估，避免误报。
-		// Clusters with no evaluable master node (installing / deploying) are skipped to
-		// avoid false positives.
 		return
 	}
 	subject := availabilityPendingKey{RuleKey: clusterRuleKeyMasterUnavailable, ClusterID: item.ID}
@@ -596,11 +817,6 @@ func (s *Service) evaluateMasterUnavailableSubject(
 	}
 }
 
-// evaluateWorkerInsufficientSubject 评估 worker_insufficient：健康 worker 数低于阈值；
-// 阈值 nil 时取当前部署的 worker 数，部署数为 0 跳过。
-// evaluateWorkerInsufficientSubject evaluates worker_insufficient: fires when the healthy
-// worker count stays below the threshold; a nil threshold means the deployed worker count,
-// and clusters with zero deployed workers are skipped.
 func (s *Service) evaluateWorkerInsufficientSubject(
 	ctx context.Context,
 	item *cluster.Cluster,
@@ -644,11 +860,6 @@ func (s *Service) evaluateWorkerInsufficientSubject(
 	}
 }
 
-// observeAvailabilitySubject 是每条可用性规则的核心状态机：健康 → 清 pending，阶段仍开 → 写
-// 恢复事件；不健康 → 阶段已开则提醒投递，否则 pending 满 for 后写触发事件。
-// observeAvailabilitySubject is the per-rule state machine: healthy clears pending and closes
-// an open episode with a recovery event; unhealthy either re-dispatches the stored firing
-// event of an open episode or fires once the pending timer covers the rule's for window.
 func (s *Service) observeAvailabilitySubject(
 	ctx context.Context,
 	subject availabilityPendingKey,
@@ -668,8 +879,21 @@ func (s *Service) observeAvailabilitySubject(
 		return nil
 	}
 
-	latest, err := s.monitorService.GetLatestSubjectEventByTypes(ctx, subject.ClusterID, subject.NodeID, subject.HostID,
-		[]monitor.ProcessEventType{types[0], types[1]})
+	var (
+		latest *monitor.ProcessEvent
+		err    error
+	)
+	if strings.TrimSpace(subject.ProcessName) != "" {
+		latest, err = s.monitorService.GetLatestSubjectEventByTypesAndProcess(
+			ctx, subject.ClusterID, subject.NodeID, subject.HostID, subject.ProcessName,
+			[]monitor.ProcessEventType{types[0], types[1]},
+		)
+	} else {
+		latest, err = s.monitorService.GetLatestSubjectEventByTypes(
+			ctx, subject.ClusterID, subject.NodeID, subject.HostID,
+			[]monitor.ProcessEventType{types[0], types[1]},
+		)
+	}
 	if err != nil {
 		return err
 	}
@@ -683,9 +907,6 @@ func (s *Service) observeAvailabilitySubject(
 		return s.recordAvailabilityRecovered(ctx, subject, types[1], latest, now)
 	}
 	if active {
-		// 阶段已触发：沿用既有 firing 事件做提醒投递，下游按冷却 / 去重键控制频率。
-		// Episode already firing: re-dispatch the stored firing event; cooldown and the
-		// dedupe key gate the actual send frequency downstream.
 		return s.DispatchAlertPolicyEvent(ctx, latest)
 	}
 
@@ -709,9 +930,6 @@ func (s *Service) observeAvailabilitySubject(
 	return s.monitorService.RecordEvent(ctx, firingEvent)
 }
 
-// recordAvailabilityRecovered 写入主体的恢复事件（带触发事件 ID，供恢复投递与生命周期解析回溯）。
-// recordAvailabilityRecovered writes the subject's recovery event carrying the firing event id
-// so recovery delivery and lifecycle resolution can trace back.
 func (s *Service) recordAvailabilityRecovered(
 	ctx context.Context,
 	subject availabilityPendingKey,
@@ -723,12 +941,12 @@ func (s *Service) recordAvailabilityRecovered(
 		"recovered_at":    now.UTC().Format(time.RFC3339),
 		"evaluation_mode": availabilityEvaluationMode,
 	}
+	if strings.TrimSpace(subject.ProcessName) != "" {
+		detailMap["pod_name"] = strings.TrimSpace(subject.ProcessName)
+	}
 	if firingEvent != nil && firingEvent.ID > 0 {
 		detailMap[availabilityDetailKeyFiringEventID] = strconv.FormatUint(uint64(firingEvent.ID), 10)
 		if recoveredType == monitor.EventTypeNodeRecovered {
-			// node_recovered 的旧读取方认 offline_event_id；保持写入以兼容恢复投递的解析路径。
-			// Legacy readers of node_recovered look for offline_event_id; keep writing it for
-			// the recovery-dispatch resolution path.
 			detailMap[availabilityDetailKeyLegacyOfflineEventID] = strconv.FormatUint(uint64(firingEvent.ID), 10)
 		}
 	}
@@ -737,26 +955,24 @@ func (s *Service) recordAvailabilityRecovered(
 		return err
 	}
 	event := &monitor.ProcessEvent{
-		ClusterID: subject.ClusterID,
-		NodeID:    subject.NodeID,
-		HostID:    subject.HostID,
-		EventType: recoveredType,
-		Details:   string(raw),
+		ClusterID:   subject.ClusterID,
+		NodeID:      subject.NodeID,
+		HostID:      subject.HostID,
+		EventType:   recoveredType,
+		ProcessName: strings.TrimSpace(subject.ProcessName),
+		Details:     string(raw),
 	}
 	if firingEvent != nil {
 		event.PID = firingEvent.PID
-		event.ProcessName = firingEvent.ProcessName
+		if strings.TrimSpace(firingEvent.ProcessName) != "" {
+			event.ProcessName = firingEvent.ProcessName
+		}
 		event.InstallDir = firingEvent.InstallDir
 		event.Role = firingEvent.Role
 	}
 	return s.monitorService.RecordEvent(ctx, event)
 }
 
-// shouldSuppressAvailabilityDuringStartup 在 STX 冷启动后的 Agent 重连窗口内抑制告警：
-// 这段时间所有主机心跳都还没回来，agent_offline 会全量误报。
-// shouldSuppressAvailabilityDuringStartup suppresses alerts inside the agent reconnect window
-// after an STX cold start: heartbeats have not come back yet and agent_offline would fire
-// everywhere.
 func (s *Service) shouldSuppressAvailabilityDuringStartup(now time.Time) bool {
 	if s == nil || s.nodeHealthEvaluatorStartedAt.IsZero() || s.nodeHealthStartupSuppression <= 0 {
 		return false

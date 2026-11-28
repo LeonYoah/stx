@@ -580,8 +580,20 @@ func ensureSessionStatefulSet(ctx context.Context, clientset kubernetes.Interfac
 	ports := []corev1.ContainerPort{
 		{Name: "hazelcast-port", ContainerPort: int32(cfg.HazelcastPort)},
 	}
+	metricsPort := cfg.MetricsPort
+	if metricsPort <= 0 {
+		metricsPort = cfg.MasterHTTPPort
+	}
+	if metricsPort <= 0 {
+		metricsPort = 8080
+	}
 	if role == "master" || role == "hybrid" {
 		ports = append(ports, corev1.ContainerPort{Name: "http", ContainerPort: int32(cfg.MasterHTTPPort)})
+		if metricsPort != cfg.MasterHTTPPort && metricsPort != cfg.HazelcastPort {
+			ports = append(ports, corev1.ContainerPort{Name: "metrics", ContainerPort: int32(metricsPort)})
+		}
+	} else if metricsPort != cfg.HazelcastPort {
+		ports = append(ports, corev1.ContainerPort{Name: "metrics", ContainerPort: int32(metricsPort)})
 	}
 
 	tcpProbe := func() *corev1.Probe {

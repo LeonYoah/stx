@@ -30,21 +30,13 @@ import (
 	"github.com/LeonYoah/stx/internal/pkg/timex"
 )
 
-// alertStoreKind 是告警的存储种类，只由告警 ID 前缀决定，仅用于内部分发
-// （确认 / 静默 / 关闭 / 退避重试查表），不对外暴露。
-// alertStoreKind is where an alert is stored, derived from the alert ID prefix;
-// used only for internal dispatch (ack / silence / close / retry lookups) and never exposed.
 type alertStoreKind string
 
 const (
-	// alertStoreLocalEvent 对应 local:event:<id>。
-	// alertStoreLocalEvent matches local:event:<id>.
 	alertStoreLocalEvent alertStoreKind = "local_event"
-	// alertStoreMetricRecord 对应 remote:<fingerprint>:<startsAt>。
-	// alertStoreMetricRecord matches remote:<fingerprint>:<startsAt>.
+
 	alertStoreMetricRecord alertStoreKind = "metric_record"
-	// alertStoreSyncEpisode 对应 sync:episode:<id>。
-	// alertStoreSyncEpisode matches sync:episode:<id>.
+
 	alertStoreSyncEpisode alertStoreKind = "sync_episode"
 )
 
@@ -57,8 +49,6 @@ type parsedAlertSourceKey struct {
 	EpisodeID   uint
 }
 
-// ListAlertInstances returns unified alert instances merged from local and remote sources.
-// ListAlertInstances 返回本地与远程来源合并后的统一告警实例列表。
 func (s *Service) ListAlertInstances(ctx context.Context, filter *AlertInstanceFilter) (*AlertInstanceListData, error) {
 	if s.repo == nil {
 		return nil, fmt.Errorf("monitoring repository is not configured")
@@ -79,11 +69,6 @@ func (s *Service) ListAlertInstances(ctx context.Context, filter *AlertInstanceF
 	now := timex.Now()
 	items := make([]*AlertInstance, 0, 32)
 
-	// 类别按规则归属判定：platform_health 同时包含本地事件与集群级作业阶段，
-	// job 只含任务级作业阶段；sync 阶段在 buildSyncAlertInstances 内再按类别过滤。
-	// Category follows rule ownership: platform_health covers both local events and
-	// cluster-level sync episodes, job covers task-level episodes only; sync episodes
-	// are filtered again by category inside buildSyncAlertInstances.
 	includeLocal := filter.SourceType == "" || filter.SourceType == AlertSourceTypePlatformHealth
 	includeRemote := filter.SourceType == "" || filter.SourceType == AlertSourceTypeMetric
 	includeSync := filter.SourceType == "" || filter.SourceType == AlertSourceTypePlatformHealth || filter.SourceType == AlertSourceTypeJob
@@ -110,9 +95,6 @@ func (s *Service) ListAlertInstances(ctx context.Context, filter *AlertInstanceF
 		items = append(items, syncItems...)
 	}
 
-	// scope 派生与过滤：job → job，其余 → cluster；与旧 source_type 过滤并存。
-	// Scope derivation and filtering: job → job, everything else → cluster; it coexists with
-	// the legacy source_type filter.
 	scoped := items[:0]
 	for _, item := range items {
 		if item == nil {
@@ -192,8 +174,6 @@ func (s *Service) ListAlertInstances(ctx context.Context, filter *AlertInstanceF
 	}, nil
 }
 
-// AcknowledgeAlertInstance acknowledges one unified alert instance.
-// AcknowledgeAlertInstance 确认一条统一告警实例。
 func (s *Service) AcknowledgeAlertInstance(ctx context.Context, alertID, operator, note string) (*AlertInstanceActionResult, error) {
 	if s.repo == nil {
 		return nil, fmt.Errorf("monitoring repository is not configured")
@@ -288,8 +268,6 @@ func (s *Service) AcknowledgeAlertInstance(ctx context.Context, alertID, operato
 	}
 }
 
-// SilenceAlertInstance silences one unified alert instance for a duration in minutes.
-// SilenceAlertInstance 将一条统一告警实例静默指定分钟数。
 func (s *Service) SilenceAlertInstance(ctx context.Context, alertID, operator string, durationMinutes int, note string) (*AlertInstanceActionResult, error) {
 	if s.repo == nil {
 		return nil, fmt.Errorf("monitoring repository is not configured")
@@ -385,8 +363,6 @@ func (s *Service) SilenceAlertInstance(ctx context.Context, alertID, operator st
 	}
 }
 
-// CloseAlertInstance manually closes one alert incident and suppresses follow-up notifications for the same incident.
-// CloseAlertInstance 人工关闭一条告警事件，并抑制该事件后续通知。
 func (s *Service) CloseAlertInstance(ctx context.Context, alertID, operator, note string) (*AlertInstanceActionResult, error) {
 	if s.repo == nil {
 		return nil, fmt.Errorf("monitoring repository is not configured")
@@ -464,8 +440,7 @@ func (s *Service) CloseAlertInstance(ctx context.Context, alertID, operator, not
 		}
 		return s.alertInstanceActionOK(state), nil
 	case alertStoreSyncEpisode:
-		// 关闭作用于整个阶段：之后不再提醒；同一个键再出问题时开新阶段。
-		// Closing applies to the whole episode: no more reminders, and the next problem on the key opens a new one.
+
 		clusterID, ruleKey, err := s.syncAlertEpisodeClusterRule(ctx, parsed.EpisodeID)
 		if err != nil {
 			return nil, err
@@ -657,9 +632,36 @@ func (s *Service) resolveLocalAlertLifecycle(ctx context.Context, row *AlertEven
 
 	switch row.EventType {
 	case monitor.EventTypeNodeOffline:
-		recovered, recoveryEvent, err := lookup([]monitor.ProcessEventType{
-			monitor.EventTypeNodeRecovered,
-		})
+		var (
+			recovered     bool
+			recoveryEvent *monitor.ProcessEvent
+			err           error
+		)
+		if row.NodeID == 0 && strings.TrimSpace(row.ProcessName) != "" {
+			if recoveryIndex != nil {
+				recoveryEvent = recoveryIndex.firstPodSubjectAfter(row.ClusterID, row.ProcessName, row.CreatedAt, []monitor.ProcessEventType{
+					monitor.EventTypeNodeRecovered,
+				})
+				recovered = recoveryEvent != nil
+			} else if s.monitorService != nil {
+				events, listErr := s.monitorService.ListClusterEventsAfter(ctx, []uint{row.ClusterID}, row.CreatedAt, []monitor.ProcessEventType{
+					monitor.EventTypeNodeRecovered,
+				})
+				err = listErr
+				for i := range events {
+					if events[i].NodeID == 0 && strings.TrimSpace(events[i].ProcessName) == strings.TrimSpace(row.ProcessName) {
+						e := events[i]
+						recoveryEvent = &e
+						recovered = true
+						break
+					}
+				}
+			}
+		} else {
+			recovered, recoveryEvent, err = lookup([]monitor.ProcessEventType{
+				monitor.EventTypeNodeRecovered,
+			})
+		}
 		if err != nil {
 			return AlertLifecycleStatusFiring, nil, err
 		}
@@ -704,20 +706,41 @@ func (s *Service) resolveLocalAlertLifecycle(ctx context.Context, row *AlertEven
 	}
 }
 
-// localRecoveryIndex 按节点缓存恢复类事件，供一次列表内判定生命周期，避免逐条查库；
-// bySubject 额外按 cluster|node|host 元组索引主机 / 集群级恢复事件。
-// localRecoveryIndex caches recovery events per node so one list can resolve lifecycles
-// without per-row queries; bySubject additionally indexes host / cluster scoped recovery
-// events by the cluster|node|host tuple.
 type localRecoveryIndex struct {
-	byNode    map[uint][]monitor.ProcessEvent
-	bySubject map[string][]monitor.ProcessEvent
+	byNode       map[uint][]monitor.ProcessEvent
+	bySubject    map[string][]monitor.ProcessEvent
+	byPodSubject map[string][]monitor.ProcessEvent
 }
 
 func alertSubjectKey(clusterID, nodeID, hostID uint) string {
 	return strconv.FormatUint(uint64(clusterID), 10) + "|" +
 		strconv.FormatUint(uint64(nodeID), 10) + "|" +
 		strconv.FormatUint(uint64(hostID), 10)
+}
+
+func alertPodSubjectKey(clusterID uint, processName string) string {
+	return strconv.FormatUint(uint64(clusterID), 10) + "|" + strings.TrimSpace(processName)
+}
+
+func (idx *localRecoveryIndex) firstPodSubjectAfter(clusterID uint, processName string, after time.Time, types []monitor.ProcessEventType) *monitor.ProcessEvent {
+	if idx == nil || strings.TrimSpace(processName) == "" {
+		return nil
+	}
+	allowed := make(map[monitor.ProcessEventType]struct{}, len(types))
+	for _, eventType := range types {
+		allowed[eventType] = struct{}{}
+	}
+	key := alertPodSubjectKey(clusterID, processName)
+	for i := range idx.byPodSubject[key] {
+		event := &idx.byPodSubject[key][i]
+		if !event.CreatedAt.UTC().After(timex.Bound(after)) {
+			continue
+		}
+		if _, ok := allowed[event.EventType]; ok {
+			return event
+		}
+	}
+	return nil
 }
 
 func (idx *localRecoveryIndex) firstSubjectAfter(clusterID, nodeID, hostID uint, after time.Time, types []monitor.ProcessEventType) *monitor.ProcessEvent {
@@ -762,7 +785,11 @@ func (idx *localRecoveryIndex) firstAfter(nodeID uint, after time.Time, types []
 
 func (s *Service) loadLocalRecoveryIndex(ctx context.Context, rows []*AlertEventSource) (*localRecoveryIndex, error) {
 	if s.monitorService == nil || len(rows) == 0 {
-		return &localRecoveryIndex{byNode: map[uint][]monitor.ProcessEvent{}, bySubject: map[string][]monitor.ProcessEvent{}}, nil
+		return &localRecoveryIndex{
+			byNode:       map[uint][]monitor.ProcessEvent{},
+			bySubject:    map[string][]monitor.ProcessEvent{},
+			byPodSubject: map[string][]monitor.ProcessEvent{},
+		}, nil
 	}
 	nodeIDs := make([]uint, 0, len(rows))
 	clusterIDs := make([]uint, 0, len(rows))
@@ -790,8 +817,9 @@ func (s *Service) loadLocalRecoveryIndex(ctx context.Context, rows []*AlertEvent
 		}
 	}
 	index := &localRecoveryIndex{
-		byNode:    make(map[uint][]monitor.ProcessEvent, len(nodeIDs)),
-		bySubject: map[string][]monitor.ProcessEvent{},
+		byNode:       make(map[uint][]monitor.ProcessEvent, len(nodeIDs)),
+		bySubject:    map[string][]monitor.ProcessEvent{},
+		byPodSubject: map[string][]monitor.ProcessEvent{},
 	}
 	if len(nodeIDs) > 0 {
 		events, err := s.monitorService.ListNodeEventsAfter(ctx, nodeIDs, minCreated, []monitor.ProcessEventType{
@@ -807,11 +835,6 @@ func (s *Service) loadLocalRecoveryIndex(ctx context.Context, rows []*AlertEvent
 		}
 	}
 	if len(clusterIDs) > 0 {
-		// 主机 / 集群级主体（agent_offline / master_unavailable / worker_insufficient）的恢复事件
-		// node_id 为 0，节点查询取不到；按集群取回后按 subject 元组建索引。
-		// Recovery events of host / cluster scoped subjects (agent_offline /
-		// master_unavailable / worker_insufficient) carry node_id 0 and are invisible to the
-		// node query; fetch them per cluster and index them by the subject tuple.
 		events, err := s.monitorService.ListClusterEventsAfter(ctx, clusterIDs, minCreated, []monitor.ProcessEventType{
 			monitor.EventTypeNodeRecovered,
 			monitor.EventTypeAgentRecovered,
@@ -824,6 +847,10 @@ func (s *Service) loadLocalRecoveryIndex(ctx context.Context, rows []*AlertEvent
 		for _, event := range events {
 			key := alertSubjectKey(event.ClusterID, event.NodeID, event.HostID)
 			index.bySubject[key] = append(index.bySubject[key], event)
+			if event.NodeID == 0 && strings.TrimSpace(event.ProcessName) != "" {
+				podKey := alertPodSubjectKey(event.ClusterID, event.ProcessName)
+				index.byPodSubject[podKey] = append(index.byPodSubject[podKey], event)
+			}
 		}
 	}
 	return index, nil
@@ -1032,10 +1059,6 @@ func buildRemoteAlertSourceKey(fingerprint string, startsAt int64) string {
 	return fmt.Sprintf("remote:%s:%d", strings.TrimSpace(fingerprint), startsAt)
 }
 
-// legacyAlertNameRuleKeys 把迁移前内置 YAML 规则的告警名映射到目录 rule_key。
-// 仅影响展示与 rule_key 派生，不回写存储。
-// legacyAlertNameRuleKeys maps pre-migration built-in YAML alert names onto
-// catalog rule keys. Display/derivation only; stored records are untouched.
 var legacyAlertNameRuleKeys = map[string]string{
 	"SeaTunnelMetricsEndpointDown":       AlertRuleKeyNodeOffline,
 	"SeaTunnelNodeStateDown":             AlertRuleKeyNodeOffline,
@@ -1050,10 +1073,6 @@ var legacyAlertNameRuleKeys = map[string]string{
 	"SeaTunnelThreadDeadlock":            "deadlocked_threads_detected",
 }
 
-// remoteRecordRuleKey 从告警记录的 labels 里取出规则键（评估器写入的 template_key），
-// 解析失败或缺失时返回空串。
-// remoteRecordRuleKey extracts the rule key (the template_key the evaluator writes into
-// rule labels) from a stored alert record, returning "" when absent or unparsable.
 func remoteRecordRuleKey(record *RemoteAlertRecord) string {
 	return strings.TrimSpace(parseRemoteAlertLabels(record)["template_key"])
 }
@@ -1101,22 +1120,8 @@ func parseAlertSourceKey(sourceKey string) (*parsedAlertSourceKey, error) {
 	return nil, fmt.Errorf("invalid alert id")
 }
 
-// remoteAlertStaleThreshold 是没有 ends_at 的旧记录（外部 Alertmanager 时代写入、没有内嵌
-// 评估器的 ValidUntil 概念）判恢复的兜底阈值。
-// remoteAlertStaleThreshold is the fallback age after which a legacy record without ends_at
-// (written by the external Alertmanager stack, which predates the embedded evaluator's
-// ValidUntil) counts as resolved.
 const remoteAlertStaleThreshold = time.Hour
 
-// resolveRemoteLifecycleStatus 把记录状态映射成生命周期状态，第二返回值是按过期推断出的恢复
-// 时间（无则 nil）。接入端点移除后，firing 记录不再保证能等到 resolved 记录：ends_at 已过
-// 判为已恢复（内嵌评估器 firing 时持续以 ValidUntil 刷新它，过期说明重推已停止）；ends_at=0
-// 的旧记录用 last_received_at 兜底。
-// resolveRemoteLifecycleStatus maps the stored status to the lifecycle status; the second return
-// is the resolved time inferred from expiry (nil when absent). With the ingest endpoint removed,
-// a firing record is not guaranteed to meet a resolved twin: a record past ends_at counts as
-// resolved (the embedded evaluator keeps refreshing it to ValidUntil while resending, so expiry
-// means resends stopped), and legacy rows with ends_at=0 fall back to last_received_at.
 func resolveRemoteLifecycleStatus(status string, endsAt int64, lastReceivedAt time.Time, now time.Time) (AlertLifecycleStatus, *time.Time) {
 	if strings.EqualFold(strings.TrimSpace(status), string(AlertLifecycleStatusResolved)) {
 		return AlertLifecycleStatusResolved, nil
@@ -1132,7 +1137,6 @@ func resolveRemoteLifecycleStatus(status string, endsAt int64, lastReceivedAt ti
 	return AlertLifecycleStatusFiring, nil
 }
 
-// firstNonNilTime 返回第一个非空时间指针。/ firstNonNilTime returns the first non-nil time pointer.
 func firstNonNilTime(values ...*time.Time) *time.Time {
 	for _, v := range values {
 		if v != nil {
@@ -1200,9 +1204,6 @@ func applyAlertStateToInstance(item *AlertInstance, state *AlertState) {
 	item.LatestNote = state.Note
 }
 
-// alertInstanceActionOK 在确认 / 静默 / 关闭成功后丢掉集群健康缓存，让首页和大盘告警数立刻对齐。
-// alertInstanceActionOK drops the clusters-health cache after a successful ack / silence / close so home and
-// dashboard alert counts update immediately.
 func (s *Service) alertInstanceActionOK(state *AlertState) *AlertInstanceActionResult {
 	s.invalidateClustersHealthCache()
 	return toAlertInstanceActionResult(state)
@@ -1299,6 +1300,12 @@ func buildLocalAlertSummary(row *AlertEventSource, ruleName string) string {
 		}
 	}
 	if row.EventType == monitor.EventTypeNodeOffline {
+		if row.NodeID == 0 && strings.TrimSpace(row.ProcessName) != "" {
+			if base != "" {
+				return fmt.Sprintf("%s · %s", base, strings.TrimSpace(row.ProcessName))
+			}
+			return fmt.Sprintf("节点离线 · %s", strings.TrimSpace(row.ProcessName))
+		}
 		switch {
 		case base != "" && strings.TrimSpace(row.Hostname) != "":
 			return fmt.Sprintf("%s · %s", base, strings.TrimSpace(row.Hostname))

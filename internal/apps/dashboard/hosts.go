@@ -34,24 +34,11 @@ import (
 	"github.com/LeonYoah/stx/internal/pkg/promquery"
 )
 
-// hostPanels 是每台主机渲染的面板：CPU 利用率按 mode 拆分（已按核数归一成百分比）、
-// 内存按 kind、负载 / 网络 / 磁盘 IO / 文件系统使用率 / TCP / fd。selector 里 %[1]s 固定注入
-// job="stx_host" + host_id=~"…"（一次圈住全部目标主机）；by 子句带 host_id 以便把结果
-// 拆回各台主机。
-// hostPanels are the charts rendered per host: CPU utilization by mode (normalized to
-// percent by core count), memory by kind, load / network / disk IO / filesystem usage /
-// TCP / fds. %[1]s injects job="stx_host" plus a host_id=~"…" selector covering every
-// target host at once; the by clause carries host_id so results can be split back per host.
 var hostPanels = []detailPanel{
 	{key: "cpu", unit: "percent", queries: []detailQuery{
-		// 非 idle 时间占比 × 100 ÷ 核数 = 使用率%；缺 cores 序列时整面板空（agent 版本过旧）。
-		// Non-idle share × 100 ÷ cores = utilization %; a missing cores series empties the
-		// whole panel (agent too old).
 		{dimLabel: "mode", kind: detailRate, expr: `100 * sum by (host_id, mode) (rate(stx_host_cpu_seconds_total{%[1]s, mode!="idle"}[5m])) / on(host_id) group_left() max by (host_id) (stx_host_cpu_cores{%[1]s})`},
 	}},
 	{key: "memory", unit: "bytes", queries: []detailQuery{
-		// 三件套：已用 = total − available，缓存与可用直接读。/ The memory triad:
-		// used = total − available; cached and available read straight through.
 		{dim: "used", expr: `max by (host_id) (stx_host_memory_bytes{%[1]s, kind="total"}) - on(host_id) max by (host_id) (stx_host_memory_bytes{%[1]s, kind="available"})`},
 		{dim: "cached", expr: `max by (host_id) (stx_host_memory_bytes{%[1]s, kind="cached"})`},
 		{dim: "available", expr: `max by (host_id) (stx_host_memory_bytes{%[1]s, kind="available"})`},
@@ -84,13 +71,14 @@ var hostPanels = []detailPanel{
 	}},
 }
 
-// HomeHostEntry 是一台主机 + 它的指标面板。
-// HomeHostEntry is one host plus its metric panels.
 type HomeHostEntry struct {
 	ID               uint          `json:"id"`
 	Name             string        `json:"name"`
 	IP               string        `json:"ip"`
 	HostType         string        `json:"host_type"`
+	Status           string        `json:"status,omitempty"`
+	IsOnline         bool          `json:"is_online"`
+	K8sAPIURL        string        `json:"k8s_api_url,omitempty"`
 	AgentStatus      string        `json:"agent_status"`
 	MetricsSupported bool          `json:"metrics_supported"`
 	CPUCores         int           `json:"cpu_cores,omitempty"`
@@ -100,8 +88,6 @@ type HomeHostEntry struct {
 	Panels           []DetailPanel `json:"panels"`
 }
 
-// HostDashboard 是 GET /api/v1/dashboard/home/hosts 的返回。
-// HostDashboard is the payload of GET /api/v1/dashboard/home/hosts.
 type HostDashboard struct {
 	Source        string          `json:"source"`
 	Reason        string          `json:"reason,omitempty"`
@@ -113,20 +99,23 @@ type HostDashboard struct {
 	PartialErrors []string        `json:"partial_errors,omitempty"`
 }
 
-// HostInventory 解析主机清单（dashboard → host 服务）。
-// HostInventory resolves the host list (dashboard → host service).
 type HostInventory interface {
 	List(ctx context.Context, filter *host.HostFilter) ([]*host.Host, int64, error)
 }
 
-// HostClusterNodes 解析集群节点 → 主机映射（cluster_id 过滤用）。
-// HostClusterNodes resolves cluster nodes → host mapping (for the cluster_id filter).
+type hostLivenessConfig interface {
+	GetHeartbeatTimeout() time.Duration
+	GetProcessStartedAt() time.Time
+}
+
 type HostClusterNodes interface {
 	GetNodes(ctx context.Context, clusterID uint) ([]*cluster.NodeInfo, error)
 }
 
-// HostDashboardService 组装主机视图：清单 + 每台主机的指标面板。
-// HostDashboardService assembles the hosts view: inventory plus per-host metric panels.
+type hostClusterGetter interface {
+	Get(ctx context.Context, id uint) (*cluster.Cluster, error)
+}
+
 type HostDashboardService struct {
 	rangeQuery   func(ctx context.Context, query string, start, end time.Time, step int) ([]promquery.Series, error)
 	instantQuery func(ctx context.Context, query string, at time.Time) ([]promquery.Sample, error)
@@ -135,8 +124,6 @@ type HostDashboardService struct {
 	now          func() time.Time
 }
 
-// NewHostDashboardService 创建主机视图服务。
-// NewHostDashboardService creates the hosts dashboard service.
 func NewHostDashboardService(hosts HostInventory, clusters HostClusterNodes) *HostDashboardService {
 	return &HostDashboardService{
 		rangeQuery:   dashboardPromCache.wrapRange(promquery.Range),
@@ -147,13 +134,6 @@ func NewHostDashboardService(hosts HostInventory, clusters HostClusterNodes) *Ho
 	}
 }
 
-// hostTask 是一条面板查询（并发单元）：一条查询经 host_id=~"…" 覆盖全部目标主机，
-// 结果按 host_id 标签拆回各台主机 —— 查询数从 主机数×13 收敛到固定 13 条，
-// 避免主机一多就把内嵌 PromQL 拖垮。
-// hostTask is one panel query (the concurrency unit): each query covers every target host
-// via host_id=~"…" and results are split back per host by the host_id label — the query
-// count collapses from hosts×13 to a fixed 13, so a large fleet cannot swamp the embedded
-// PromQL engine.
 type hostTask struct {
 	panel int
 	dim   string
@@ -163,11 +143,18 @@ type hostTask struct {
 	err   error
 }
 
-// GetHostDashboard 返回主机清单与每台主机的面板；主机列表不受可观测开关影响，
-// source=none 时面板为空但清单照回（与集群页签同一份降级语义）。
-// GetHostDashboard returns the host inventory plus per-host panels; the inventory is
-// unaffected by the observability switch — with source=none panels come back empty but
-// hosts still list (same degradation semantics as the cluster tab).
+func (s *HostDashboardService) hostLivenessBounds() (time.Duration, time.Time) {
+	timeout := 30 * time.Second
+	var since time.Time
+	if cfg, ok := s.hosts.(hostLivenessConfig); ok {
+		if t := cfg.GetHeartbeatTimeout(); t > 0 {
+			timeout = t
+		}
+		since = cfg.GetProcessStartedAt()
+	}
+	return timeout, since
+}
+
 func (s *HostDashboardService) GetHostDashboard(ctx context.Context, clusterID uint, rangeKey string, custom *promquery.Window) (*HostDashboard, error) {
 	now := s.now().UTC()
 	rangeName, start, end, err := promquery.ResolveWindow(rangeKey, custom, alignPresetNow(now, custom))
@@ -183,9 +170,6 @@ func (s *HostDashboardService) GetHostDashboard(ctx context.Context, clusterID u
 		StepSeconds: step, Hosts: []HomeHostEntry{},
 	}
 
-	// 主机清单：全部主机，绑定 agent 的 bare_metal 才有指标；cluster_id 限定到有节点的子集。
-	// Host inventory: all hosts; only bare_metal hosts with a bound agent carry metrics;
-	// cluster_id narrows to hosts that run nodes of that cluster.
 	hosts, _, err := s.hosts.List(ctx, &host.HostFilter{})
 	if err != nil {
 		return nil, fmt.Errorf("list hosts: %w", err)
@@ -200,6 +184,13 @@ func (s *HostDashboardService) GetHostDashboard(ctx context.Context, clusterID u
 		for _, node := range nodes {
 			if node != nil && node.HostID > 0 {
 				allowed[node.HostID] = true
+			}
+		}
+		if getter, ok := s.clusters.(hostClusterGetter); ok {
+			if c, getErr := getter.Get(ctx, clusterID); getErr == nil && c != nil {
+				if hid := k8sClusterHostID(c); hid > 0 {
+					allowed[hid] = true
+				}
 			}
 		}
 	}
@@ -221,13 +212,18 @@ func (s *HostDashboardService) GetHostDashboard(ctx context.Context, clusterID u
 		out.Source = promquery.SourcePrometheus
 	}
 
+	heartbeatTimeout, processStartedAt := s.hostLivenessBounds()
 	for _, item := range entries {
+		info := item.ToHostInfo(heartbeatTimeout, processStartedAt)
 		entry := HomeHostEntry{
-			ID: item.ID, Name: item.Name, IP: item.IPAddress,
-			HostType:    string(item.HostType),
-			AgentStatus: string(item.AgentStatus),
-			// 指标只有「bare_metal + 已绑定 agent」一条链路（E3 链路 B）。
-			// Metrics only exist through the "bare_metal + bound agent" path (E3 link B).
+			ID:               item.ID,
+			Name:             item.Name,
+			IP:               item.IPAddress,
+			HostType:         string(item.HostType),
+			Status:           string(info.Status),
+			IsOnline:         info.IsOnline,
+			K8sAPIURL:        info.K8sAPIURL,
+			AgentStatus:      string(item.AgentStatus),
 			MetricsSupported: item.HostType == host.HostTypeBareMetal && strings.TrimSpace(item.AgentID) != "",
 			CPUCores:         item.CPUCores,
 			TotalMemoryBytes: item.TotalMemory,
@@ -243,9 +239,6 @@ func (s *HostDashboardService) GetHostDashboard(ctx context.Context, clusterID u
 		return out, nil
 	}
 
-	// 目标主机集合 → 单条 host_id=~"…" 选择器；没有可测主机时直接返回（面板全空）。
-	// The supported-host set becomes a single host_id=~"…" selector; when nothing is
-	// measurable, return early with empty panels.
 	hostIndex := map[uint]int{}
 	ids := make([]string, 0, len(entries))
 	for h, item := range entries {
@@ -259,8 +252,6 @@ func (s *HostDashboardService) GetHostDashboard(ctx context.Context, clusterID u
 	}
 	sel := fmt.Sprintf(`job="stx_host",host_id=~"%s"`, strings.Join(ids, "|"))
 
-	// 每条面板查询并发一次（固定 ~13 条，全部走 wrapRange 缓存）。
-	// Fan out each panel query once (a fixed ~13 queries, all through the wrapRange cache).
 	tasks := []*hostTask{}
 	for p, panel := range hostPanels {
 		for _, q := range panel.queries {
@@ -275,9 +266,6 @@ func (s *HostDashboardService) GetHostDashboard(ctx context.Context, clusterID u
 			task.out, task.err = s.rangeQuery(ctx, task.query, start, end, step)
 		}(task)
 	}
-	// 开机时间是即时查询，与面板扇出并发；只用于卡片头的「已运行 N 天」，失败静默。
-	// Boot time is one instant query fanned out with the panels; it only feeds the
-	// card header's "up N days" line, so a failure is silent.
 	bootByHost := map[uint]float64{}
 	wg.Add(1)
 	go func() {
@@ -295,9 +283,6 @@ func (s *HostDashboardService) GetHostDashboard(ctx context.Context, clusterID u
 	}()
 	wg.Wait()
 
-	// 拆回各台主机：host_id 标签定位 entry，维度标签出图例。
-	// Split back per host: the host_id label locates the entry, the dimension label names
-	// the legend.
 	seriesByHostPanel := map[int]map[int][]DetailSeries{}
 	partialSeen := map[string]bool{}
 	for _, task := range tasks {
@@ -332,8 +317,6 @@ func (s *HostDashboardService) GetHostDashboard(ctx context.Context, clusterID u
 	}
 	for h := range entries {
 		entry := &out.Hosts[h]
-		// 不支持的主机不出面板（而不是一排空图）。/ Unsupported hosts get no panels at all
-		// (rather than a row of empty charts).
 		if !entry.MetricsSupported {
 			continue
 		}
@@ -345,8 +328,6 @@ func (s *HostDashboardService) GetHostDashboard(ctx context.Context, clusterID u
 			sort.Slice(item.Series, func(a, b int) bool { return item.Series[a].Label < item.Series[b].Label })
 			entry.Panels = append(entry.Panels, item)
 		}
-		// 卡片头的「已运行 N 天」由 stx_host_boot_time_seconds 提供。
-		// The header's "up N days" comes from stx_host_boot_time_seconds.
 		if bt := bootByHost[entry.ID]; bt > 0 {
 			ms := int64(bt * 1000)
 			entry.BootTimeMs = &ms
@@ -355,11 +336,6 @@ func (s *HostDashboardService) GetHostDashboard(ctx context.Context, clusterID u
 	return out, nil
 }
 
-// detailSeriesLabel 取序列的图例名：维度标签优先；同面板多查询（dim 非空）时
-// 前置方向词（如 "rx eth0"）避免撞名。
-// detailSeriesLabel picks a series' legend name: the dimension label wins; when a panel
-// merges several queries (dim set) the direction word is prefixed (e.g. "rx eth0") to
-// avoid name collisions.
 func detailSeriesLabel(task *hostTask, serie promquery.Series) string {
 	label := strings.TrimSpace(serie.Metric[task.dimL])
 	if label == "" {
@@ -375,20 +351,14 @@ func detailSeriesLabel(task *hostTask, serie promquery.Series) string {
 	}
 }
 
-// HostDashboardHandler 处理主机视图接口。
-// HostDashboardHandler serves the hosts dashboard endpoint.
 type HostDashboardHandler struct {
 	service *HostDashboardService
 }
 
-// NewHostDashboardHandler 创建主机视图处理器。
-// NewHostDashboardHandler creates the hosts dashboard handler.
 func NewHostDashboardHandler(service *HostDashboardService) *HostDashboardHandler {
 	return &HostDashboardHandler{service: service}
 }
 
-// GetHostDashboard 返回主机清单与每台主机的指标面板。
-// GetHostDashboard returns the host inventory with per-host metric panels.
 // @Summary 首页主机视图（CPU / 内存 / 负载 / 网络 / 磁盘 / 文件系统，按主机分组）
 // @Tags Dashboard
 // @Produce json

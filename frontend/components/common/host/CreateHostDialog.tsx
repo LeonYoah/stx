@@ -17,19 +17,6 @@
 
 'use client';
 
-/**
- * 新增主机引导抽屉（v2 水平 Step Indicator + 全宽单层画布）：
- * - 物理机：2 步精简创建与 Agent 部署引导；
- * - Kubernetes：3 步水平 Step Indicator（1 连接与范围 → 2 授权与凭据 → 3 预检与保存），
- *   命名空间在 Step 1 首屏与 Step 2 顶部均可直接编辑并实时联动控制面 YAML，
- *   Step 3 保存主机后再按需展开独立的 SeaTunnel 引擎运行账号预备与绑定卡片。
- * Create Host onboarding drawer (v2 horizontal Step Indicator + full-width single canvas):
- * - Bare-metal: 2-step form + Agent guide;
- * - Kubernetes: 3-step horizontal stepper (1 Access & Scope → 2 RBAC & Credentials → 3 Verify & Save),
- *   editable namespace on both Step 1 and top of Step 2 live-synced with control-plane YAML,
- *   plus optional post-save SeaTunnel engine SA prep and bind-default on Step 3.
- */
-
 import {Fragment, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {Check} from 'lucide-react';
@@ -157,8 +144,6 @@ export function CreateHostDialog({
     onOpenChange(false);
   };
 
-  // Tip 016：表单字段校验错误就地贴在对应字段下方，不再仅用消失式 Toast 提示。
-  // Tip 016: surface validation errors inline on each offending field instead of ephemeral toasts.
   const validateStep1 = (): boolean => {
     const errors: Partial<Record<CreateFieldErrorKey, string>> = {};
     if (!formData.name || formData.name.trim().length === 0) {
@@ -299,8 +284,6 @@ export function CreateHostDialog({
           finalHost = fresh.data;
         }
       } catch {
-        // 入库已完成，若服务端二次刷新失败保留预检阶段结果。
-        // Persist succeeded; keep Step 3 probe metadata if follow-up refresh fails transiently.
       }
       toast.success(t('host.createSuccess'));
       setCreatedHost(finalHost);
@@ -382,14 +365,10 @@ export function CreateHostDialog({
         title={drawerTitle}
         description={drawerDesc}
         className={cn(
-          // DrawerContent portal 到 body，重挂 .arc-compact 保证密度一致；水平 Step Indicator 释放完整单层画布宽度。
-          // DrawerContent portals to <body>; re-apply .arc-compact and give the single canvas full horizontal breathing room.
           'arc-compact [&>div[class*=body]]:flex [&>div[class*=body]]:flex-1 [&>div[class*=body]]:flex-col [&>div[class*=body]]:p-0!',
           isK8sWizard ? 'w-[min(94vw,760px)]!' : 'w-[min(92vw,560px)]!',
         )}
       >
-        {/* 顶部整合条：主机类型切换 + 水平 Step Indicator（去掉重复的「第 X / 3 步」徽章与 228px 侧栏） */}
-        {/* Unified top bar: host type selector + horizontal Step Indicator (no redundant step counter badge) */}
         <div className='flex shrink-0 flex-wrap items-center justify-between gap-3 border-b-[0.5px] border-border/80 px-5 py-3'>
           {createdHost || step > 1 ? (
             <div className='flex items-center gap-2 text-xs'>
@@ -494,7 +473,6 @@ export function CreateHostDialog({
             <div className='min-h-0 flex-1 overflow-y-auto p-5 lg:p-6'>
               {step === 1 ? (
                 <div className='space-y-5' data-testid='k8s-step-1'>
-                  {/* Step 1 首屏直接开放主机名与命名空间编辑 / Editable host name + namespace right on Step 1 */}
                   <div className='grid grid-cols-1 gap-4 sm:grid-cols-2'>
                     <Input
                       id='name'
@@ -622,11 +600,11 @@ export function CreateHostDialog({
                 </div>
               ) : step === 2 ? (
                 <div className='space-y-4' data-testid='k8s-step-2'>
-                  {/* Step 2 顶部置顶认证方式与命名空间：编辑后实时联动下方控制面 YAML 与命令 */}
-                  {/* Top parameter strip on Step 2: auth mode & editable namespace live-synced with RBAC YAML below */}
-                  <div className='grid grid-cols-1 gap-4 sm:grid-cols-2 sm:items-end'>
-                    <div className='space-y-1.5'>
-                      <Label>{t('host.k8sAuthMode')}</Label>
+                  <div className='grid grid-cols-1 gap-x-4 gap-y-2 sm:grid-cols-2 sm:grid-flow-col sm:grid-rows-[auto_auto] sm:items-center'>
+                    <span className='block text-sm font-medium leading-[var(--leading-body)] text-foreground'>
+                      {t('host.k8sAuthMode')}
+                    </span>
+                    <div className='mb-2 sm:mb-0'>
                       <SegmentedControl
                         label={t('host.k8sAuthMode')}
                         value={k8sAuthMode}
@@ -643,9 +621,14 @@ export function CreateHostDialog({
                         ]}
                       />
                     </div>
+                    <label
+                      htmlFor='k8s_namespace'
+                      className='block text-sm font-medium leading-[var(--leading-body)] text-foreground'
+                    >
+                      {t('host.namespace')}
+                    </label>
                     <Input
                       id='k8s_namespace'
-                      label={t('host.namespace')}
                       value={formData.k8s_namespace}
                       onChange={(e) => {
                         setNamespaceTouched(true);
@@ -855,7 +838,6 @@ export function CreateHostDialog({
             ) : null}
           </div>
         ) : (
-          /* 物理机两步创建与引导 / Bare-metal 2-step form & onboarding guide */
           <div className='flex min-h-0 flex-1 flex-col'>
             <div className='min-h-0 flex-1 overflow-y-auto p-5 lg:p-6'>
               {step === 1 ? (

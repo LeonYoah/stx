@@ -47,21 +47,16 @@ export interface LogFetchResult {
 }
 
 export interface LogViewerCapabilities {
-  /** 文件日志才有 tail/head/all 分块语义；kubectl logs 只有 tail。File logs have tail/head/all chunk semantics; kubectl logs only has tail. */
   modes?: boolean;
-  /** 服务端或客户端 grep 过滤。Server- or client-side grep filtering. */
   filter?: boolean;
-  /** 按日志文件日期读取（仅文件日志）。Read by log-file date (file logs only). */
   date?: boolean;
 }
 
 interface LogViewerDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** 标题区内容（调用方拼名称 chip）。Title area content (caller composes name chips). */
   title: ReactNode;
   description?: ReactNode;
-  /** 数据获取器：日志呈现与基础设施解耦的唯一接缝。The single seam decoupling log presentation from infrastructure. */
   fetcher: (params: LogFetchParams) => Promise<LogFetchResult>;
   capabilities?: LogViewerCapabilities;
 }
@@ -72,13 +67,6 @@ const ALL_CAPABILITIES: Required<LogViewerCapabilities> = {
   date: true,
 };
 
-/**
- * 基础设施无关的日志查看弹窗：呈现层（模式/行数/过滤/复制/刷新/加载条）共享，
- * 数据获取由调用方注入——物理机走 Agent 文件日志，K8s 走 kubectl logs。
- * Infrastructure-agnostic log viewer dialog: the presentation layer (mode/lines/filter/
- * copy/refresh/loading bar) is shared while data acquisition is injected by the caller —
- * bare metal reads file logs through the Agent, K8s streams kubectl logs.
- */
 export function LogViewerDialog({
   open,
   onOpenChange,
@@ -155,7 +143,6 @@ export function LogViewerDialog({
         className='arc-compact flex! h-[min(86vh,760px)]! w-[min(94vw,1040px)]! sm:max-w-none! flex-col! overflow-hidden!'
         bodyClassName='flex min-h-0 flex-1 flex-col gap-0 overflow-hidden p-0!'
       >
-        {/* 查询控制条（单行 0.5px 细线分隔）/ Filter toolbar separated by 0.5px hairline */}
         <div className='flex flex-wrap items-end justify-between gap-2 border-b-[0.5px] border-border/80 px-5 py-3'>
           <div className='flex flex-wrap items-end gap-2'>
             {caps.modes ? (
@@ -212,13 +199,13 @@ export function LogViewerDialog({
             <CopyButton
               value={logContent}
               label={t('cluster.copyLog')}
-              className='h-[var(--control-height-sm)]'
+              size='md'
               disabled={!logContent}
             />
             <Button
               type='button'
               variant='secondary'
-              size='sm'
+              size='md'
               iconOnly
               aria-label={t('common.refresh')}
               title={t('common.refresh')}
@@ -232,7 +219,6 @@ export function LogViewerDialog({
           </div>
         </div>
 
-        {/* 顶部静默加载条，保留旧日志不遮灰 / Hairline loading bar preserving old logs */}
         <TableLoadingBar loading={logLoading} />
 
         {error ? (
@@ -251,7 +237,6 @@ export function LogViewerDialog({
           </div>
         ) : null}
 
-        {/* 原生双向滚动日志区，禁用 ScrollArea 与 break-all / Native bidirectional scroll, no ScrollArea or break-all */}
         <div className='min-h-0 flex-1 overflow-auto bg-muted/20 px-5 py-4'>
           <pre className='font-mono text-xs leading-relaxed whitespace-pre text-foreground/90 select-text'>
             {logContent || t('cluster.noLogs')}

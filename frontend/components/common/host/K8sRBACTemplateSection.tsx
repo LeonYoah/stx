@@ -17,7 +17,7 @@
 
 'use client';
 
-import {useEffect, useState} from 'react';
+import {useEffect, useId, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {Checkbox} from '@/components/arc/checkbox/checkbox';
 import {Input} from '@/components/arc/input/input';
@@ -46,6 +46,7 @@ export function K8sRBACTemplateSection({
   collapsible = true,
 }: K8sRBACTemplateSectionProps) {
   const t = useTranslations();
+  const managerSaInputId = useId();
   const [open, setOpen] = useState(defaultOpen);
   const [managerSA, setManagerSA] = useState(DEFAULT_STX_MANAGER_SA);
   const [includeDeleteRules, setIncludeDeleteRules] = useState(false);
@@ -117,29 +118,36 @@ export function K8sRBACTemplateSection({
             </div>
           </div>
 
-          <div className='grid grid-cols-1 gap-3 sm:grid-cols-2 sm:items-end'>
-            <Input
-              label={t('host.k8sRbacTemplateManagerSa')}
-              value={managerSA}
-              onChange={(e) => setManagerSA(e.target.value)}
-              placeholder={DEFAULT_STX_MANAGER_SA}
-              className='font-mono text-xs'
-              data-testid='k8s-rbac-template-manager-sa'
-            />
-            <div className='flex items-center justify-between gap-2 rounded-[var(--radius-control)] bg-muted/40 px-3 py-1.5 text-[11px] dark:bg-muted/25'>
-              <div className='min-w-0'>
-                <div className='text-muted-foreground'>
-                  {t('host.k8sRbacContextConfirmLabel')}
-                </div>
-                <code className='block truncate font-mono text-foreground'>
-                  {CONTEXT_CHECK_CMD}
-                </code>
-              </div>
+          <div className='grid grid-cols-1 gap-x-3 gap-y-2 sm:grid-cols-2 sm:grid-flow-col sm:grid-rows-[auto_auto] sm:items-center'>
+            <label
+              htmlFor={managerSaInputId}
+              className='block text-sm font-medium leading-[var(--leading-body)] text-foreground'
+            >
+              {t('host.k8sRbacTemplateManagerSa')}
+            </label>
+            <div className='mb-1 sm:mb-0'>
+              <Input
+                id={managerSaInputId}
+                value={managerSA}
+                onChange={(e) => setManagerSA(e.target.value)}
+                placeholder={DEFAULT_STX_MANAGER_SA}
+                className='font-mono text-xs'
+                data-testid='k8s-rbac-template-manager-sa'
+              />
+            </div>
+            <span className='block text-sm font-medium leading-[var(--leading-body)] text-foreground'>
+              {t('host.k8sRbacContextConfirmLabel')}
+            </span>
+            <div className='flex min-h-[var(--control-height-md)] items-center justify-between gap-2 rounded-[var(--radius-control)] bg-muted/40 pl-3 pr-1 text-xs dark:bg-muted/25'>
+              <code className='min-w-0 truncate font-mono text-foreground'>
+                {CONTEXT_CHECK_CMD}
+              </code>
               <CopyButton
                 value={CONTEXT_CHECK_CMD}
                 label={t('common.copy')}
                 variant='plain'
-                className='h-7 shrink-0 px-2 text-xs'
+                size='md'
+                className='shrink-0'
               />
             </div>
           </div>

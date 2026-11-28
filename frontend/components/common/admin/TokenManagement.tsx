@@ -17,14 +17,7 @@
 
 'use client';
 
-/**
- * 令牌管理：TableCard + SegmentedControl（计数来自接口）+ 跨页多选 BatchBar +
- * Arc 新建弹窗；吊销确认仍走 AlertDialog。
- * Token management: TableCard + SegmentedControl (API counts) + cross-page
- * BatchBar + Arc create dialog; revoke confirms stay on AlertDialog.
- */
-
-import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {useCallback, useEffect, useId, useMemo, useRef, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {KeyRound, Plus, RefreshCw, ShieldOff} from 'lucide-react';
 import {toast} from '@/lib/toast';
@@ -72,12 +65,9 @@ type ExpiresPreset = '7d' | '30d' | '90d' | 'never' | 'custom';
 const DEFAULT_PAGE_SIZE = 10;
 const ALL_VALUE = 'all';
 
-/**
- * 管理员令牌管理页：签发永久或定期 CLI 令牌，原文只展示一次。
- * Admin token page: issue permanent or expiring CLI tokens; plaintext is shown once.
- */
 export function TokenManagement() {
   const t = useTranslations();
+  const plaintextTokenInputId = useId();
   const {page, pageSize, filters, setPage, setPageSize, patchFilters, resetFilters} =
     useServerListQuery({
       initialFilters: {name: '', status: ALL_VALUE},
@@ -286,7 +276,6 @@ export function TokenManagement() {
     setBatchResult(outcome);
     setBatchBusy(false);
     setBatchRevokeOpen(false);
-    // 保留失败项勾选以便直接重试，清除已成功或跳过项。Keep failed items selected for retry; clear succeeded/skipped ones.
     setSelectedIds(new Set(failedIds));
     void loadTokens();
     const summary = t('admin.tokenManagement.batchResult', {
@@ -611,20 +600,29 @@ export function TokenManagement() {
               <p className='text-sm text-muted-foreground'>
                 {t('admin.tokenManagement.plaintextOnce')}
               </p>
-              <div className='flex items-end gap-2'>
-                <div className='min-w-0 flex-1'>
-                  <Input
-                    label={t('admin.tokenManagement.plaintextTitle')}
-                    readOnly
-                    value={issuedToken.token}
-                    className='font-mono'
+              <div className='space-y-2'>
+                <label
+                  htmlFor={plaintextTokenInputId}
+                  className='block text-sm font-medium leading-[var(--leading-body)] text-foreground'
+                >
+                  {t('admin.tokenManagement.plaintextTitle')}
+                </label>
+                <div className='flex items-center gap-2'>
+                  <div className='min-w-0 flex-1'>
+                    <Input
+                      id={plaintextTokenInputId}
+                      readOnly
+                      value={issuedToken.token}
+                      className='font-mono'
+                    />
+                  </div>
+                  <CopyButton
+                    value={issuedToken.token || ''}
+                    label={t('common.copy')}
+                    size='md'
+                    iconOnly
                   />
                 </div>
-                <CopyButton
-                  value={issuedToken.token || ''}
-                  label={t('common.copy')}
-                  iconOnly
-                />
               </div>
               <p className='overflow-x-auto text-xs font-mono text-muted-foreground whitespace-nowrap'>
                 stx login --server &lt;url&gt; --token-stdin

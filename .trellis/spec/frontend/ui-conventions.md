@@ -136,6 +136,10 @@
   | 状态标签 | 见 §9 |
 
 - **可访问名称（强制）**：`Select` / `Combobox` 的可见 `label` 可为可选，但**去掉可见标签后必须仍有可见标签或 `aria-label` 之一**，控件不得缺少可访问名称；纯图标按钮同理必须传 `aria-label`（含大盘头部范围选择）。
+- **表单控件同行与操作按钮对齐（外层标签 + 内层 `items-center` + `size='md'`）**：
+  - `Input` / `Select` / `Combobox` 表单区默认且唯一控件高度为 `--control-height-md`（**34px**）；当它们与 `Button`、`CopyButton` 或 `SegmentedControl`（**38px**）同处一行时，同行操作按钮统一传 `size='md'`（**34px**）；`CopyButton` 默认 `size='sm'`（**30px**）仅用于密集工具栏与卡片头部，与表单控件同行配对时必须传 `size='md'`。
+  - **禁止**把自带内部上 `label` + 下 `error/description` 的表单控件直接与裸按钮并排并用 `pt-5` / `sm:pt-5` 等固定顶距硬猜标签高度（实际标签与间距约 `27.6px`，底部 `error/description` 还会把 `items-end` 按钮拽偏），也**禁止**依赖空 `label=''` 占位。
+  - **标准结构**：外层放统一排版的 `<label htmlFor={...}>`（或组标题 `<span>`，保持与 Arc 标签一致的 `text-sm font-medium leading-[var(--leading-body)] text-foreground` 与 `8px` 间距，不给内层 `Input`/`Select` 再传 `label`），内层 `flex items-center` / `grid items-center` 仅包裹等高 `34px` 控件与 `Button size='md'` / `CopyButton size='md'`，校验错误与说明文案统一落在内层行下方；若双列表单各自带标题且混排 `SegmentedControl`（`38px`）与 `Input`（`34px`），使用两行网格（`grid-flow-col grid-rows-[auto_auto] items-center`）对齐标签基线并让控件行垂直居中。
 - **`SegmentedControl` 跨挂载点共享 `layoutGroup`**：同一逻辑分段开关渲染在两个互斥挂载点时（如「通知渠道 | 投递记录」「巡检记录 | 自动」），两处必须传相同的 `layoutGroup` 字符串，确保选中胶囊跨实例平滑形变而非瞬移。
 - **日期范围选择**：全局起止日期走 `components/common/layout/ArcDateRangePicker`（默认 `months={1}`、`maxDate` 用 `useToday()` 避免首帧水合差异、Apply 闭区间写到 `:59.999`）；需分钟精度时开 `withTime`（内置 24h `ClockField`，不用原生 `<input type="time">`）。
 - **剪贴板统一入口**：所有复制一律走 `writeClipboard` / Arc `CopyButton`，**禁止**裸调 `navigator.clipboard.writeText`。CopyButton 的 idle 默认、成功与失败反馈文案由组件内部统一走 i18n（`common.copy/copied/copyFailed`），**业务侧不要再传 `copiedLabel`/`failedLabel`**（特殊场景才允许覆盖）；idle 的 `label` 在同屏多个复制按钮并存时用于区分复制对象（如「复制全文」「复制错误」）。违规由双门禁拦截：eslint `no-restricted-syntax`（裸 clipboard、copiedLabel/failedLabel JSX 属性）+ CI `scripts/check_copy_conventions.py`（`make check_i18n` 同步执行），确需覆盖用 `copy-lint:ignore` 行内注明理由——clipboard API 仅在安全上下文（HTTPS / localhost）存在，HTTP+IP 部署时裸调会静默失败甚至同步抛错（连错误 toast 都不弹）。`writeClipboard` 回落用隐藏 textarea + `execCommand('copy')`，且 textarea 必须挂在打开中的 `[role="dialog"]` 内并显式 `focus()`（Radix 焦点圈禁下挂 body 会让选区不进页面选区，`execCommand` 空复制仍返回 true）。验证此类修复要用内网 IP（非 localhost）访问并用 `xclip -o -selection clipboard` 读回真实剪贴板内容。
@@ -180,7 +184,7 @@
 - [ ] 设计第一优先级落地：表单与流程中系统能推断的字段未重复询问；有安全默认的字段已预置默认值（高危/付费/暴露类无预勾选）；封闭值域用枚举选择控件而非自由输入；低频高级项收进折叠或后续步骤，首屏决策点最少。
 - [ ] 业务页根容器挂 `.arc-compact`，未使用冲突的外层 `max-w-*` 容器；头部用 `WorkspaceHeader` 且图标与 Dock 对齐；新/改图标已列出候选并经确认。
 - [ ] 详情页、右侧详情栏与管理类弹窗均压平为单层画布 + `0.5px` 细线分隔，无嵌套 `<Card>`、无冗余阴影与虚线占位盒；原子字段有防被迫换行保护（`ScrollArea` 内截断用 `w-0 min-w-0 flex-1`）。
-- [ ] 控件与浮层语义准确：`Switch` 即时生效、表单布尔用 `Checkbox`、2–5 短选项用 `SegmentedControl`、`Select`/`Combobox`/纯图标按钮具备可见标签或 `aria-label`、同一区域控件统一（`ui/badge` 豁免）、弹层走 `--radius-popover`；高危确认用具名动作 `AlertDialog`（无 `window.confirm`）；编辑态离开走 `UnsavedChangesDialog` / `DirtyCloseDialog`。
+- [ ] 控件与浮层语义准确：`Switch` 即时生效、表单布尔用 `Checkbox`、2–5 短选项用 `SegmentedControl`、`Select`/`Combobox`/纯图标按钮具备可见标签或 `aria-label`、同一区域控件统一（`ui/badge` 豁免）、表单同行操作按钮使用 `size='md'`（`34px`）配外层标签 + 内层 `items-center`（禁止 `pt-5` 猜高度）、弹层走 `--radius-popover`；高危确认用具名动作 `AlertDialog`（无 `window.confirm`）；编辑态离开走 `UnsavedChangesDialog` / `DirtyCloseDialog`。
 - [ ] 列表页采用单行左对齐工具栏（Arc `SearchField` 支持 Enter、无冗余「搜索」按钮）+ `TableCard`（300/500ms 骨架、刷新保留旧数据可交互只亮 `TableLoadingBar`、卡片内错条重试、区分场景的 Arc `EmptyState`、底部分页）；不新引入 `StatPillsBar`，无按当前页拼凑的假状态计数；筛选/页码同步 URL 并具竞态保护。
 - [ ] 列表 + 详情分栏复用 `DetailHost` 与 #178 联动约束；表/卡切换用 `ViewToggle` + `useViewMorph`；多选批量条用底部浮动 `BatchBar` + `usePagedSelection`（`24px` 首列 & 卡片 Checkbox 均拦截 `[role="checkbox"]` 防误触、切 Scope 清空选择、高危 `forceDelete` 默认不预勾、仅保留失败项重试）；互斥挂载的 `SegmentedControl` 传共享 `layoutGroup`。
 - [ ] 状态标签保留原本 `@/components/ui/badge`（或既有 Arc `Badge`），兼顾浅/深色对比度；K8s Pod 状态徽章与过滤统一走 `frontend/lib/k8s-pod-status.ts`（禁止手写 `pod.ready` 漏判 `Succeeded`）。

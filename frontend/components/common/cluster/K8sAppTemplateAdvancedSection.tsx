@@ -17,7 +17,7 @@
 
 'use client';
 
-import {useState} from 'react';
+import {useId, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {ChevronDown, ChevronRight, Plus, Trash2} from 'lucide-react';
 import {Button} from '@/components/arc/button/button';
@@ -496,10 +496,9 @@ function TolerationRowsEditor({
       {rows.map((row, idx) => (
         <div
           key={row.id}
-          className='grid grid-cols-1 gap-2 rounded-md border border-border/60 bg-background/60 p-2 sm:grid-cols-[1fr_110px_1fr_130px_auto]'
+          className='grid grid-cols-1 gap-2 rounded-md border border-border/60 bg-background/60 p-2 sm:grid-cols-[1fr_110px_1fr_130px_auto] sm:items-center'
         >
           <Input
-            label=''
             aria-label='toleration-key'
             value={row.key}
             placeholder='dedicated'
@@ -532,7 +531,6 @@ function TolerationRowsEditor({
             ]}
           />
           <Input
-            label=''
             aria-label='toleration-value'
             value={row.value}
             disabled={row.operator === 'Exists'}
@@ -573,7 +571,7 @@ function TolerationRowsEditor({
           />
           <Button
             type='button'
-            size='sm'
+            size='md'
             variant='ghost'
             iconOnly
             aria-label={t('common.delete')}
@@ -649,6 +647,7 @@ export function K8sAppTemplateAdvancedSection(
   props: K8sAppTemplateAdvancedSectionProps,
 ) {
   const t = useTranslations();
+  const extraPullSecretsId = useId();
   const [storageOpen, setStorageOpen] = useState(true);
   const [schedulingOpen, setSchedulingOpen] = useState(false);
   const [mountsOpen, setMountsOpen] = useState(false);
@@ -757,11 +756,11 @@ export function K8sAppTemplateAdvancedSection(
         toggleTestId='k8s-app-adv-scheduling-toggle'
         panelTestId='k8s-app-adv-scheduling-panel'
       >
-        <div className='grid grid-cols-1 gap-3 sm:grid-cols-2'>
-          <div className='space-y-1.5'>
-            <span className='block text-xs text-muted-foreground'>
-              {t('cluster.k8s.imagePullPolicy')}
-            </span>
+        <div className='grid grid-cols-1 gap-x-3 gap-y-2 sm:grid-cols-2 sm:grid-flow-col sm:grid-rows-[auto_auto] sm:items-center'>
+          <span className='block text-sm font-medium leading-[var(--leading-body)] text-foreground'>
+            {t('cluster.k8s.imagePullPolicy')}
+          </span>
+          <div className='mb-1 sm:mb-0'>
             <SegmentedControl
               label={t('cluster.k8s.imagePullPolicy')}
               value={props.imagePullPolicy}
@@ -774,8 +773,14 @@ export function K8sAppTemplateAdvancedSection(
               data-testid='k8s-app-image-pull-policy'
             />
           </div>
+          <label
+            htmlFor={extraPullSecretsId}
+            className='block text-sm font-medium leading-[var(--leading-body)] text-foreground'
+          >
+            {t('cluster.k8s.appExtraPullSecretsLabel')}
+          </label>
           <Input
-            label={t('cluster.k8s.appExtraPullSecretsLabel')}
+            id={extraPullSecretsId}
             value={props.extraPullSecretsText}
             onChange={(e) => props.onChangeExtraPullSecretsText(e.target.value)}
             placeholder='registry-secret-a, registry-secret-b'
@@ -960,7 +965,6 @@ export function K8sAppTemplateAdvancedSection(
             >
               <div className='grid grid-cols-1 gap-2 sm:grid-cols-[1fr_auto_auto] sm:items-center'>
                 <Input
-                  label=''
                   aria-label='env-name'
                   value={row.name}
                   placeholder='TZ'
@@ -997,7 +1001,7 @@ export function K8sAppTemplateAdvancedSection(
                 />
                 <Button
                   type='button'
-                  size='sm'
+                  size='md'
                   variant='ghost'
                   iconOnly
                   aria-label={t('common.delete')}
@@ -1012,7 +1016,6 @@ export function K8sAppTemplateAdvancedSection(
               </div>
               {row.sourceType === 'literal' ? (
                 <Input
-                  label=''
                   aria-label='env-value'
                   value={row.value}
                   placeholder='Asia/Shanghai'
@@ -1029,7 +1032,6 @@ export function K8sAppTemplateAdvancedSection(
                 <div className='space-y-1'>
                   <div className='grid grid-cols-1 gap-2 sm:grid-cols-2'>
                     <Input
-                      label=''
                       aria-label='env-ref-name'
                       value={row.refName}
                       placeholder={
@@ -1047,7 +1049,6 @@ export function K8sAppTemplateAdvancedSection(
                       }
                     />
                     <Input
-                      label=''
                       aria-label='env-ref-key'
                       value={row.refKey}
                       placeholder='key'
@@ -1138,9 +1139,8 @@ export function K8sAppTemplateAdvancedSection(
                 key={cm.id}
                 className='space-y-2 rounded-md border border-border/60 bg-background/60 p-2.5'
               >
-                <div className='grid grid-cols-1 gap-2 sm:grid-cols-[1fr_180px_auto]'>
+                <div className='grid grid-cols-1 gap-2 sm:grid-cols-[1fr_180px_auto] sm:items-center'>
                   <Input
-                    label=''
                     aria-label='configmap-entry'
                     value={cm.entry}
                     placeholder='custom-conf'
@@ -1178,7 +1178,7 @@ export function K8sAppTemplateAdvancedSection(
                   />
                   <Button
                     type='button'
-                    size='sm'
+                    size='md'
                     variant='ghost'
                     iconOnly
                     aria-label={t('common.delete')}

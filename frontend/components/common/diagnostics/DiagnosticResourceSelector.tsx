@@ -17,13 +17,15 @@
 
 'use client';
 
-import {useCallback, useEffect, useRef, useState} from 'react';
+import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {Loader2, ShieldAlert} from 'lucide-react';
 import {useTranslations} from 'next-intl';
 import services from '@/lib/services';
 import {useAuth} from '@/hooks/use-auth';
+import {getClusterCapabilities} from '@/lib/cluster-capabilities';
 import {cn} from '@/lib/utils';
 import type {
+  DiagnosticsClusterOption,
   DiagnosticsResourceCode,
   DiagnosticsResourceDefinition,
 } from '@/lib/services/diagnostics';
@@ -31,20 +33,49 @@ import {Badge} from '@/components/ui/badge';
 import {Checkbox} from '@/components/ui/checkbox';
 import {localizeDiagnosticsText} from './text-utils';
 
+const APP_SUPPORTED_DIAGNOSTICS_RESOURCES: DiagnosticsResourceCode[] = [
+  'config_snapshot',
+  'alert_snapshot',
+  'error_context',
+  'process_events',
+];
+
+export function resolveSupportedDiagnosticsResourceSet(
+  clusterOption?: DiagnosticsClusterOption | null,
+  supportedResources?: DiagnosticsResourceCode[] | null,
+): Set<DiagnosticsResourceCode> | null {
+  if (supportedResources && supportedResources.length > 0) {
+    return new Set(supportedResources);
+  }
+  if (
+    clusterOption?.supported_resources &&
+    clusterOption.supported_resources.length > 0
+  ) {
+    return new Set(clusterOption.supported_resources);
+  }
+  if (clusterOption?.infra_type) {
+    const caps = getClusterCapabilities(clusterOption.infra_type);
+    if (caps.isApplication) {
+      return new Set(APP_SUPPORTED_DIAGNOSTICS_RESOURCES);
+    }
+  }
+  return null;
+}
+
 type DiagnosticResourceSelectorProps = {
   selectedResources: DiagnosticsResourceCode[];
   onChange: (resources: DiagnosticsResourceCode[]) => void;
+  clusterOption?: DiagnosticsClusterOption | null;
+  supportedResources?: DiagnosticsResourceCode[] | null;
   disabled?: boolean;
   className?: string;
 };
 
-/**
- * 展示服务端登记的诊断资源，并从同一份目录读取默认选择和风险说明。
- * Render server-registered diagnostics resources with shared defaults and impact descriptions.
- */
 export function DiagnosticResourceSelector({
   selectedResources,
   onChange,
+  clusterOption,
+  supportedResources,
   disabled = false,
   className,
 }: DiagnosticResourceSelectorProps) {
@@ -56,6 +87,12 @@ export function DiagnosticResourceSelector({
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const defaultsAppliedRef = useRef(false);
+
+  const allowedSet = useMemo(
+    () =>
+      resolveSupportedDiagnosticsResourceSet(clusterOption, supportedResources),
+    [clusterOption, supportedResources],
+  );
 
   useEffect(() => {
     let active = true;
@@ -91,14 +128,35 @@ export function DiagnosticResourceSelector({
     defaultsAppliedRef.current = true;
     onChange(
       resources
-        .filter((resource) => resource.default_selected)
+        .filter(
+          (resource) =>
+            resource.default_selected &&
+            (!allowedSet || allowedSet.has(resource.code)),
+        )
         .map((resource) => resource.code),
     );
-  }, [onChange, resources, selectedResources.length]);
+  }, [allowedSet, onChange, resources, selectedResources.length]);
+
+  useEffect(() => {
+    if (!allowedSet || selectedResources.length === 0) {
+      return;
+    }
+    const next = selectedResources.filter((code) => allowedSet.has(code));
+    if (next.length !== selectedResources.length) {
+      onChange(next);
+    }
+  }, [allowedSet, onChange, selectedResources]);
 
   const toggleResource = useCallback(
     (resource: DiagnosticsResourceDefinition, checked: boolean) => {
-      if (disabled || (resource.admin_only && !user?.is_admin)) {
+      const clusterUnsupported = Boolean(
+        allowedSet && !allowedSet.has(resource.code),
+      );
+      if (
+        disabled ||
+        clusterUnsupported ||
+        (resource.admin_only && !user?.is_admin)
+      ) {
         return;
       }
       if (checked) {
@@ -107,7 +165,7 @@ export function DiagnosticResourceSelector({
       }
       onChange(selectedResources.filter((code) => code !== resource.code));
     },
-    [disabled, onChange, selectedResources, user?.is_admin],
+    [allowedSet, disabled, onChange, selectedResources, user?.is_admin],
   );
 
   if (loading) {
@@ -138,19 +196,23 @@ export function DiagnosticResourceSelector({
         {resources.map((resource) => {
           const checked = selectedResources.includes(resource.code);
           const adminLocked = resource.admin_only && !user?.is_admin;
+          const clusterUnsupported = Boolean(
+            allowedSet && !allowedSet.has(resource.code),
+          );
+          const itemDisabled = disabled || adminLocked || clusterUnsupported;
           return (
             <label
               key={resource.code}
               className={cn(
                 'flex items-start gap-2.5 rounded-lg border p-3 transition-colors',
-                checked && 'border-primary/50 bg-primary/5',
-                (disabled || adminLocked) && 'cursor-not-allowed opacity-60',
-                !disabled && !adminLocked && 'cursor-pointer hover:bg-muted/30',
+                checked && !clusterUnsupported && 'border-primary/50 bg-primary/5',
+                itemDisabled && 'cursor-not-allowed opacity-60',
+                !itemDisabled && 'cursor-pointer hover:bg-muted/30',
               )}
             >
               <Checkbox
-                checked={checked}
-                disabled={disabled || adminLocked}
+                checked={checked && !clusterUnsupported}
+                disabled={itemDisabled}
                 onCheckedChange={(value) =>
                   toggleResource(resource, value === true)
                 }
@@ -171,6 +233,15 @@ export function DiagnosticResourceSelector({
                     >
                       <ShieldAlert className='mr-1 h-3 w-3' />
                       {t('adminOnly')}
+                    </Badge>
+                  ) : null}
+                  {clusterUnsupported ? (
+                    <Badge
+                      variant='secondary'
+                      className='h-5 px-1.5 text-[10px]'
+                      data-testid={`diagnostic-resource-unsupported-${resource.code}`}
+                    >
+                      {t('unsupportedForCluster')}
                     </Badge>
                   ) : null}
                 </span>

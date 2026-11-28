@@ -40,12 +40,10 @@ import {
 import {NeutralChip, SoftChip} from '@/components/common/layout';
 import {useViewMorph} from '@/lib/animations/view-morph';
 import {
-  getClusterDeployModeLabel,
-  isApplicationInfra,
-  isK8sAppInstanceInfra,
-  isK8sAppTemplateInfra,
-  isK8sInfra,
-} from '@/lib/infra';
+  getClusterCapabilitiesFromCluster,
+  getClusterK8sImage,
+  getClusterK8sNamespace,
+} from '@/lib/cluster-capabilities';
 import {
   OperationType,
   type ClusterInfo,
@@ -85,15 +83,15 @@ export function ClusterCard({
 
   const {canStart, canStop, canRestart, canDelete} =
     getClusterActionFlags(cluster);
-  const isApp = isApplicationInfra(cluster.infra_type);
-  const isAppTemplate = isK8sAppTemplateInfra(cluster.infra_type);
-  const isAppInstance = isK8sAppInstanceInfra(cluster.infra_type);
+  const caps = getClusterCapabilitiesFromCluster(cluster);
   const modeKey = `cluster.modes.${cluster.deployment_mode}`;
   const modeLabel = t.has(modeKey) ? t(modeKey) : cluster.deployment_mode;
-  const deployModeLabel = getClusterDeployModeLabel(cluster.infra_type);
+  const k8sImage = caps.isKubernetes ? getClusterK8sImage(cluster) : '';
+  const k8sNamespace = caps.isKubernetes ? getClusterK8sNamespace(cluster) : '';
   const totalNodes = cluster.node_count ?? 0;
   const onlineNodes = cluster.online_nodes ?? 0;
-  const hasOfflineNodes = totalNodes > 0 && onlineNodes < totalNodes;
+  const hasOfflineNodes =
+    caps.hasPersistentNodes && totalNodes > 0 && onlineNodes < totalNodes;
 
   const menuItems: DropdownItem[] = [
     {
@@ -101,7 +99,7 @@ export function ClusterCard({
       icon: <ArrowUpRight className='size-3.5' aria-hidden />,
       onSelect: () => router.push(`/clusters/${cluster.id}`),
     },
-    ...(!isAppInstance
+    ...(caps.canEdit
       ? [
           {
             label: t('common.edit'),
@@ -110,7 +108,7 @@ export function ClusterCard({
           },
         ]
       : []),
-    ...(!isApp
+    ...(caps.supportsLifecycleOps
       ? [
           {
             label: t('stUpgrade.entry'),
@@ -120,7 +118,7 @@ export function ClusterCard({
                 onUpgrade(cluster);
                 return;
               }
-              if (isK8sInfra(cluster.infra_type)) {
+              if (caps.isKubernetes) {
                 router.push(`/clusters/${cluster.id}?tab=ops&view=upgrades`);
                 return;
               }
@@ -211,9 +209,17 @@ export function ClusterCard({
             </div>
             <p
               className='truncate text-xs text-muted-foreground'
-              title={cluster.description || cluster.cluster_code || ''}
+              title={
+                cluster.description ||
+                (caps.isK8sAppTemplate ? k8sImage : '') ||
+                cluster.cluster_code ||
+                ''
+              }
             >
-              {cluster.description || cluster.cluster_code || `#${cluster.id}`}
+              {cluster.description ||
+                (caps.isK8sAppTemplate ? k8sImage : '') ||
+                cluster.cluster_code ||
+                `#${cluster.id}`}
             </p>
           </div>
           <div
@@ -246,10 +252,10 @@ export function ClusterCard({
           >
             <ClusterStatusChip cluster={cluster} />
           </motion.span>
-          <NeutralChip>{deployModeLabel}</NeutralChip>
-          {isAppTemplate ? (
+          <NeutralChip>{caps.deployModeLabel}</NeutralChip>
+          {caps.isK8sAppTemplate ? (
             <SoftChip tone='blue'>{t('cluster.k8s.appTemplateBadge')}</SoftChip>
-          ) : isAppInstance ? (
+          ) : caps.isK8sAppInstance ? (
             <SoftChip tone='amber'>{t('cluster.k8s.appInstanceBadge')}</SoftChip>
           ) : (
             <motion.span
@@ -273,21 +279,32 @@ export function ClusterCard({
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => e.stopPropagation()}
       >
-        <div className='flex items-center gap-1.5 text-xs tabular-nums'>
-          <Server className='size-3.5 text-muted-foreground' aria-hidden />
-          <span
-            className={cn(
-              'font-medium',
-              hasOfflineNodes
-                ? 'text-rose-600 dark:text-rose-400'
-                : 'text-foreground',
-            )}
-          >
-            {onlineNodes}
-          </span>
-          <span className='text-muted-foreground'>
-            / {totalNodes} {t('cluster.nodes')}
-          </span>
+        <div className='flex min-w-0 items-center gap-1.5 text-xs tabular-nums'>
+          <Server className='size-3.5 shrink-0 text-muted-foreground' aria-hidden />
+          {caps.hasPersistentNodes ? (
+            <>
+              <span
+                className={cn(
+                  'font-medium',
+                  hasOfflineNodes
+                    ? 'text-rose-600 dark:text-rose-400'
+                    : 'text-foreground',
+                )}
+              >
+                {onlineNodes}
+              </span>
+              <span className='text-muted-foreground'>
+                / {totalNodes} {t('cluster.nodes')}
+              </span>
+            </>
+          ) : (
+            <span
+              className='truncate font-mono text-muted-foreground'
+              title={k8sNamespace || t('cluster.k8s.appTemplateNoNodesShort')}
+            >
+              {k8sNamespace || t('cluster.k8s.appTemplateNoNodesShort')}
+            </span>
+          )}
         </div>
 
         <Button

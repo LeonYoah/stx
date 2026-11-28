@@ -71,6 +71,7 @@ export interface HomeClusterCard {
   id: number;
   name: string;
   version: string;
+  infra_type?: string;
   health_status: 'healthy' | 'degraded' | 'unhealthy' | 'unknown' | string;
   nodes_online: number;
   nodes_total: number;

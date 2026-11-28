@@ -17,13 +17,6 @@
 
 'use client';
 
-/**
- * Kubernetes Application 模板实时运行列表面板：展示当前模板下在 K8s 中运行中与近期保留的
- * STIP-41 Application Job 状态、Master Pod 与 Worker 就绪数。
- * Live Kubernetes Application runs panel for an Application template cluster: shows active and
- * recently retained STIP-41 Application Jobs, Master Pod phase, and ready Worker counts.
- */
-
 import {useCallback, useEffect, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {RefreshCw} from 'lucide-react';
@@ -64,15 +57,15 @@ export function K8sAppRunsPanel({clusterId}: {clusterId: number}) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  const safeRuns = Array.isArray(runs) ? runs : [];
+
   const loadRuns = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
       const items = await services.cluster.listK8sApplications(clusterId);
-      setRuns(items);
+      setRuns(Array.isArray(items) ? items : []);
     } catch (err) {
-      // 加载失败由 TableCard 就地展示并提供重试，不额外弹消失型 toast（016 Toast or notification）。
-      // Load failures stay inline inside TableCard with Retry instead of also firing a transient toast.
       setError((err as Error).message);
     } finally {
       setLoading(false);
@@ -103,7 +96,7 @@ export function K8sAppRunsPanel({clusterId}: {clusterId: number}) {
 
       <TableCard
         loading={loading}
-        hasData={runs.length > 0}
+        hasData={safeRuns.length > 0}
         skeletonColumns={5}
         skeletonRows={3}
         error={error}
@@ -127,7 +120,7 @@ export function K8sAppRunsPanel({clusterId}: {clusterId: number}) {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {runs.map((run) => (
+            {safeRuns.map((run) => (
               <TableRow key={run.application_id}>
                 <TableCell className='font-mono text-xs'>
                   {run.application_id}

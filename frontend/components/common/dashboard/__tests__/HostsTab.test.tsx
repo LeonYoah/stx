@@ -193,7 +193,7 @@ describe('HostsTab', () => {
     ).toBeTruthy();
   });
 
-  it('renders K8s connection status and API Server URL for kubernetes hosts', async () => {
+  it('excludes kubernetes hosts from the dashboard Hosts tab under scheme A', async () => {
     home.getHosts.mockResolvedValue({
       ...payload('prometheus'),
       hosts: [
@@ -211,39 +211,11 @@ describe('HostsTab', () => {
           metrics_supported: false,
           panels: [],
         },
-        {
-          id: 10,
-          name: 'k8s-down',
-          ip: '10.0.0.20',
-          host_type: 'kubernetes',
-          agent_status: 'not_installed',
-          status: 'offline',
-          is_online: false,
-          k8s_api_url: 'https://10.0.0.20:6443',
-          cpu_cores: 0,
-          total_memory_bytes: 0,
-          metrics_supported: false,
-          panels: [],
-        },
       ],
     });
 
     renderTab();
-    expect(await screen.findByText('k8s-dev')).toBeTruthy();
-    expect(screen.getByTestId('host-k8s-api-9').textContent).toContain(
-      'https://127.0.0.1:26443',
-    );
-    expect(screen.getByTestId('host-k8s-status-9').textContent).toBe(
-      zh.dashboard.home.hostsTab.k8sStatus.connected,
-    );
-    expect(screen.getByTestId('host-k8s-status-10').textContent).toBe(
-      zh.dashboard.home.hostsTab.k8sStatus.offline,
-    );
-    expect(screen.getByTestId('host-unsupported-9').textContent).toBe(
-      zh.dashboard.home.hostsTab.k8sUnsupported,
-    );
-    expect(screen.queryByTestId('host-agent-9')).toBeNull();
-    expect(screen.queryByText(zh.host.agentStatuses.notInstalled)).toBeNull();
-    expect(screen.queryByText(/0 核/)).toBeNull();
+    expect(await screen.findByText('当前范围没有主机')).toBeTruthy();
+    expect(screen.queryByText('k8s-dev')).toBeNull();
   });
 });

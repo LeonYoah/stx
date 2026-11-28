@@ -51,12 +51,11 @@ import {ClusterStatusChip, NodeStatusChip} from './ClusterStatusChip';
 import {getClusterActionFlags} from './useClusterLifecycle';
 import {K8sUpgradeImageDialog} from './K8sUpgradeImageDialog';
 import {
-  getClusterDeployModeLabel,
-  isApplicationInfra,
-  isK8sAppInstanceInfra,
-  isK8sAppTemplateInfra,
-  isK8sInfra,
-} from '@/lib/infra';
+  getClusterAppConfigSource,
+  getClusterCapabilitiesFromCluster,
+  getClusterK8sImage,
+  getClusterK8sNamespace,
+} from '@/lib/cluster-capabilities';
 import {CopyButton} from '@/components/arc/copy-button/copy-button';
 
 const MAX_PREVIEW_NODES = 5;
@@ -73,13 +72,6 @@ export interface ClusterQuickDetailProps {
 
 function getRoleKey(role: string): string {
   return role === 'master/worker' ? 'masterWorker' : role;
-}
-
-function extractK8sImage(cluster?: ClusterInfo | null): string {
-  const k8sCfg = (
-    cluster?.config as Record<string, unknown> | undefined
-  )?.['kubernetes'] as Record<string, unknown> | undefined;
-  return typeof k8sCfg?.['image'] === 'string' ? k8sCfg['image'].trim() : '';
 }
 
 interface QuickNodePreviewItem {
@@ -195,10 +187,10 @@ export function ClusterQuickDetail({
 
   const {canStart, canStop, canRestart, canDelete} =
     getClusterActionFlags(mergedCluster);
-  const isK8s = isK8sInfra(mergedCluster.infra_type);
-  const isApp = isApplicationInfra(mergedCluster.infra_type);
-  const isAppTemplate = isK8sAppTemplateInfra(mergedCluster.infra_type);
-  const isAppInstance = isK8sAppInstanceInfra(mergedCluster.infra_type);
+  const caps = getClusterCapabilitiesFromCluster(mergedCluster);
+  const k8sImage = getClusterK8sImage(mergedCluster);
+  const k8sNamespace = getClusterK8sNamespace(mergedCluster);
+  const appConfigSource = getClusterAppConfigSource(mergedCluster);
   const busy = operatingAction !== null;
   const totalNodes = statusInfo?.total_nodes ?? mergedCluster.node_count ?? 0;
   const onlineNodes =
@@ -213,7 +205,7 @@ export function ClusterQuickDetail({
           role: node.role,
           status: node.status,
         }))
-      : isK8s && (statusInfo?.nodes?.length ?? 0) > 0
+      : caps.isKubernetes && (statusInfo?.nodes?.length ?? 0) > 0
         ? statusInfo!.nodes.map((node, index) => ({
             key: `k8s-pod-${node.node_id}-${node.host_name || node.host_ip || index}-${index}`,
             name: node.host_name || node.host_ip || `#${index + 1}`,
@@ -225,7 +217,7 @@ export function ClusterQuickDetail({
   const previewNodes = resolvedNodes.slice(0, MAX_PREVIEW_NODES);
   const modeKey = `cluster.modes.${mergedCluster.deployment_mode}`;
   const modeLabel = t.has(modeKey) ? t(modeKey) : mergedCluster.deployment_mode;
-  const deployModeLabel = getClusterDeployModeLabel(mergedCluster.infra_type);
+  const deployModeLabel = caps.deployModeLabel;
 
   return (
     <div className={layout.detailScroll} data-testid='cluster-quick-detail'>
@@ -294,7 +286,7 @@ export function ClusterQuickDetail({
               {t('cluster.restart')}
             </Button>
           ) : null}
-          {!isAppInstance ? (
+          {caps.canEdit ? (
             <Button
               type='button'
               size='sm'
@@ -392,7 +384,7 @@ export function ClusterQuickDetail({
                 : '-'}
             </dd>
           </div>
-          {isAppInstance &&
+          {caps.isK8sAppInstance &&
           (mergedCluster.parent_cluster_id ||
             mergedCluster.source_job_instance_id) ? (
             <div className='col-span-2 flex flex-wrap items-center gap-2 pt-1'>
@@ -426,7 +418,31 @@ export function ClusterQuickDetail({
               ) : null}
             </div>
           ) : null}
-          {!isAppTemplate && !isAppInstance ? (
+          {caps.isKubernetes ? (
+            <>
+              <div className='min-w-0 space-y-1'>
+                <dt className='text-muted-foreground'>
+                  {t('cluster.k8s.namespace')}
+                </dt>
+                <dd
+                  className='truncate font-mono font-medium'
+                  title={k8sNamespace || '-'}
+                >
+                  {k8sNamespace || '-'}
+                </dd>
+              </div>
+              <div className='min-w-0 space-y-1'>
+                <dt className='text-muted-foreground'>{t('cluster.k8s.image')}</dt>
+                <dd
+                  className='truncate font-mono font-medium'
+                  title={k8sImage || '-'}
+                >
+                  {k8sImage || '-'}
+                </dd>
+              </div>
+            </>
+          ) : null}
+          {caps.hasPersistentNodes && !caps.isKubernetes ? (
             <div className='col-span-2 min-w-0 space-y-1'>
               <dt className='text-muted-foreground'>{t('cluster.installDir')}</dt>
               <dd className='flex items-center gap-1.5 rounded-md bg-muted/50 px-2.5 py-1.5 font-mono text-xs'>
@@ -448,62 +464,104 @@ export function ClusterQuickDetail({
         </dl>
       </section>
 
-      <section className='space-y-3 border-b-[0.5px] border-border/80 py-4'>
-        <div className='flex items-center justify-between gap-2'>
-          <h4 className='text-xs font-medium text-muted-foreground'>
-            {t('cluster.list.quickNodes')}
-          </h4>
-          <span className='text-xs font-medium tabular-nums'>
-            <span
-              className={
-                totalNodes > 0 && onlineNodes < totalNodes
-                  ? 'text-rose-600 dark:text-rose-400'
-                  : 'text-foreground'
+      {caps.isK8sAppTemplate ? (
+        <section
+          className='space-y-3 border-b-[0.5px] border-border/80 py-4'
+          data-testid='cluster-quick-template-summary'
+        >
+          <div className='flex items-center justify-between gap-2'>
+            <h4 className='text-xs font-medium text-muted-foreground'>
+              {t('cluster.k8s.appTemplateSummaryTitle')}
+            </h4>
+            <NeutralChip>
+              {appConfigSource?.mode
+                ? t(`cluster.k8s.configSource_${appConfigSource.mode}`)
+                : t('cluster.k8s.configSource_image_default')}
+            </NeutralChip>
+          </div>
+          <p className='text-xs leading-relaxed text-muted-foreground'>
+            {t('cluster.k8s.appTemplateNoPersistentNodesHint')}
+          </p>
+          <div className='flex flex-wrap items-center gap-2'>
+            <Button
+              type='button'
+              size='sm'
+              variant='secondary'
+              onClick={() =>
+                router.push(`/clusters/${mergedCluster.id}?tab=nodes`)
               }
             >
-              {onlineNodes}
-            </span>
-            <span className='text-muted-foreground'> / {totalNodes}</span>
-          </span>
-        </div>
-
-        {loading && previewNodes.length === 0 ? (
-          <div className='space-y-2'>
-            <Skeleton className='h-8 w-full' />
-            <Skeleton className='h-8 w-full' />
+              {t('cluster.k8s.appRunsTitle')}
+            </Button>
+            <Button
+              type='button'
+              size='sm'
+              variant='secondary'
+              onClick={() =>
+                router.push(`/clusters/${mergedCluster.id}?tab=runtime&view=proxy`)
+              }
+            >
+              {t('cluster.stxJavaProxy.title')}
+            </Button>
           </div>
-        ) : previewNodes.length === 0 ? (
-          <p className='py-2 text-xs text-muted-foreground'>
-            {t('cluster.noNodes')}
-          </p>
-        ) : (
-          <div
-            className='divide-y-[0.5px] divide-border/70'
-            data-testid='cluster-quick-nodes'
-          >
-            {previewNodes.map((node) => {
-              const roleKey = `cluster.roles.${getRoleKey(node.role)}`;
-              const roleLabel = t.has(roleKey) ? t(roleKey) : node.role;
-              return (
-                <div
-                  key={node.key}
-                  className='flex items-center justify-between gap-2 py-2 text-xs'
-                >
-                  <div className='min-w-0 flex-1'>
-                    <div className='truncate font-medium'>{node.name}</div>
-                    <div className='truncate font-mono text-[11px] text-muted-foreground tabular-nums'>
-                      {node.ip}
+        </section>
+      ) : (
+        <section className='space-y-3 border-b-[0.5px] border-border/80 py-4'>
+          <div className='flex items-center justify-between gap-2'>
+            <h4 className='text-xs font-medium text-muted-foreground'>
+              {t('cluster.list.quickNodes')}
+            </h4>
+            <span className='text-xs font-medium tabular-nums'>
+              <span
+                className={
+                  totalNodes > 0 && onlineNodes < totalNodes
+                    ? 'text-rose-600 dark:text-rose-400'
+                    : 'text-foreground'
+                }
+              >
+                {onlineNodes}
+              </span>
+              <span className='text-muted-foreground'> / {totalNodes}</span>
+            </span>
+          </div>
+
+          {loading && previewNodes.length === 0 ? (
+            <div className='space-y-2'>
+              <Skeleton className='h-8 w-full' />
+              <Skeleton className='h-8 w-full' />
+            </div>
+          ) : previewNodes.length === 0 ? (
+            <p className='py-2 text-xs text-muted-foreground'>
+              {t('cluster.noNodes')}
+            </p>
+          ) : (
+            <div
+              className='divide-y-[0.5px] divide-border/70'
+              data-testid='cluster-quick-nodes'
+            >
+              {previewNodes.map((node) => {
+                const roleKey = `cluster.roles.${getRoleKey(node.role)}`;
+                const roleLabel = t.has(roleKey) ? t(roleKey) : node.role;
+                return (
+                  <div
+                    key={node.key}
+                    className='flex items-center justify-between gap-2 py-2 text-xs'
+                  >
+                    <div className='min-w-0 flex-1'>
+                      <div className='truncate font-medium'>{node.name}</div>
+                      <div className='truncate font-mono text-[11px] text-muted-foreground tabular-nums'>
+                        {node.ip}
+                      </div>
+                    </div>
+                    <div className='flex shrink-0 items-center gap-1.5'>
+                      <NeutralChip>{roleLabel}</NeutralChip>
+                      <NodeStatusChip status={node.status} />
                     </div>
                   </div>
-                  <div className='flex shrink-0 items-center gap-1.5'>
-                    <NeutralChip>{roleLabel}</NeutralChip>
-                    <NodeStatusChip status={node.status} />
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
+                );
+              })}
+            </div>
+          )}
 
         <div>
           <Button
@@ -519,6 +577,7 @@ export function ClusterQuickDetail({
           </Button>
         </div>
       </section>
+      )}
 
       <section className='space-y-2.5 pt-4'>
         <h4 className='text-xs font-medium text-muted-foreground'>
@@ -560,7 +619,7 @@ export function ClusterQuickDetail({
             <Bug className='size-3.5' aria-hidden />
             {t('cluster.openDiagnostics')}
           </Button>
-          {!isApp ? (
+          {caps.supportsLifecycleOps ? (
             <Button
               type='button'
               size='sm'
@@ -571,7 +630,7 @@ export function ClusterQuickDetail({
                   onUpgrade(mergedCluster);
                   return;
                 }
-                if (isK8s) {
+                if (caps.isKubernetes) {
                   setK8sUpgradeOpen(true);
                   return;
                 }
@@ -585,12 +644,12 @@ export function ClusterQuickDetail({
         </div>
       </section>
 
-      {!onUpgrade && isK8s && k8sUpgradeOpen ? (
+      {!onUpgrade && caps.supportsUpgradeImage && k8sUpgradeOpen ? (
         <K8sUpgradeImageDialog
           open={k8sUpgradeOpen}
           onOpenChange={setK8sUpgradeOpen}
           clusterId={mergedCluster.id}
-          currentImage={extractK8sImage(mergedCluster)}
+          currentImage={k8sImage}
           onUpgraded={() => void loadSnapshot()}
         />
       ) : null}

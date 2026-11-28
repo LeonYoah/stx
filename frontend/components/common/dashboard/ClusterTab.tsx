@@ -45,6 +45,7 @@ import {
   toLineChartData,
 } from '@/components/common/sync/job-detail/metrics-trend-data';
 import {Badge} from '@/components/ui/badge';
+import {getClusterCapabilities} from '@/lib/cluster-capabilities';
 import {
   HomeService,
   type HomeClusterDashboard,
@@ -68,11 +69,9 @@ const CLUSTER_POLL_MS = 30_000;
 const HEAP_REFERENCE = 85;
 const MAX_COMPOSITION_PERIODS = 24;
 
-/** 提示里用完整时间，坐标轴只留 HH:mm。/ Full time in tooltips, HH:mm on axes. */
 const formatLabel = (ts: number) => formatDateTimeMinuteTz(ts);
 const formatAxis = (ts: number) => formatDateTimeMinuteTz(ts).slice(-5);
 
-/** 引擎作业状态的显示顺序与语义色（状态色只表示状态）。/ Engine job state order and semantic colors. */
 const JOB_STATE_COLORS: Record<string, string> = {
   running: 'var(--info)',
   scheduled: 'var(--series-3)',
@@ -93,13 +92,6 @@ const HEALTH_TONE: Record<string, string> = {
   unhealthy: 'border-red-500/30 bg-red-500/10 text-red-600 dark:text-red-400',
 };
 
-/**
- * 首页集群页签：集群范围选择条（切换范围）→ 节点可用性 → 堆 / CPU / GC / 引擎作业状态趋势 → 节点表 + 异常信号。
- * 未接入 Prometheus 时选择条与节点表照常（Agent 心跳），趋势区显示统一空态。
- * The home cluster tab: cluster scope strip (scope switch) → node availability → heap / CPU / GC / engine job state
- * trends → node table + anomaly signals. Without Prometheus the strip and node table still load (agent heartbeats)
- * and the trend area shows the shared empty state.
- */
 export function ClusterTab({
   query,
   update,
@@ -125,7 +117,6 @@ export function ClusterTab({
           ? {start: query.start, end: query.end}
           : {range: query.range}),
       }),
-    // 自定义时间窗固定不变，不自动刷新。/ A custom window is fixed, so it does not auto-refresh.
     query.start ? 0 : CLUSTER_POLL_MS,
   );
   const data = resource.data;
@@ -139,7 +130,6 @@ export function ClusterTab({
     }
     return map;
   }, [data]);
-  // 节点颜色跟实例名固定，同一节点在各图里同色。/ Node colors follow the instance name across charts.
   const nodeColors = useMemo(
     () =>
       colorByName(
@@ -231,7 +221,25 @@ export function ClusterTab({
     return {series, periods: picked.map(formatAxis)};
   }, [byKey, t]);
 
-  const cards = data?.clusters ?? [];
+  const cards = (data?.clusters ?? []).filter(
+    (card) => getClusterCapabilities(card.infra_type).hasPersistentNodes,
+  );
+  const excludedClusterIds = useMemo(() => {
+    const ids = new Set<number>();
+    for (const card of data?.clusters ?? []) {
+      if (!getClusterCapabilities(card.infra_type).hasPersistentNodes) {
+        ids.add(card.id);
+      }
+    }
+    return ids;
+  }, [data?.clusters]);
+  const visibleNodes = useMemo(
+    () =>
+      (data?.nodes ?? []).filter(
+        (node) => !excludedClusterIds.has(node.cluster_id),
+      ),
+    [data?.nodes, excludedClusterIds],
+  );
   const totals = cards.reduce(
     (acc, card) => ({
       online: acc.online + card.nodes_online,
@@ -265,42 +273,44 @@ export function ClusterTab({
       </span>
     </span>
   );
-  const items = [
-    {
-      key: 'all',
-      title: t('allClusters'),
-      description: cardDescription({...totals, heap: totals.heap || undefined}),
-    },
-    ...cards.map((card) => ({
-      key: String(card.id),
-      title: card.version ? `${card.name} · ${card.version}` : card.name,
-      description: cardDescription({
-        online: card.nodes_online,
-        total: card.nodes_total,
-        running: card.running_jobs,
-        heap: card.max_heap_percent,
-        alerts: card.active_alerts,
-      }),
-      meta: (
-        <Badge
-          variant='outline'
-          className={cn(
-            'rounded-sm px-1.5 py-0 text-[11px]',
-            HEALTH_TONE[card.health_status],
-          )}
-        >
-          {t.has(`health.${card.health_status}`)
-            ? t(`health.${card.health_status}`)
-            : card.health_status}
-        </Badge>
-      ),
-    })),
-  ];
-  // 集群格数据与所选范围无关，切换范围触发的重拉会先把 data 清空；
-  // 留上一份格子让选择条不卸载，键盘焦点才不会掉到 <body>（零塌陷）。
-  // Cluster cells are scope-independent, but a scope-switch refetch clears
-  // data first; keep the previous cells so the strip stays mounted and
-  // keyboard focus is not dropped to <body> (zero-collapse).
+  const items: ClusterScopeItem[] = useMemo(
+    () => [
+      {
+        key: 'all',
+        title: t('allClusters'),
+        description: cardDescription({
+          ...totals,
+          heap: totals.heap || undefined,
+        }),
+      },
+      ...cards.map((card) => ({
+        key: String(card.id),
+        title: card.version ? `${card.name} · ${card.version}` : card.name,
+        description: cardDescription({
+          online: card.nodes_online,
+          total: card.nodes_total,
+          running: card.running_jobs,
+          heap: card.max_heap_percent,
+          alerts: card.active_alerts,
+        }),
+        meta: (
+          <Badge
+            variant='outline'
+            className={cn(
+              'rounded-sm px-1.5 py-0 text-[11px]',
+              HEALTH_TONE[card.health_status],
+            )}
+          >
+            {t.has(`health.${card.health_status}`)
+              ? t(`health.${card.health_status}`)
+              : card.health_status}
+          </Badge>
+        ),
+      })),
+    ],
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- cards/totals derive directly from data
+    [data, format, t],
+  );
   const lastItems = useRef<ClusterScopeItem[]>([]);
   useEffect(() => {
     if (data) {
@@ -385,76 +395,75 @@ export function ClusterTab({
             hint={t('availability.hint', {cell: cellText})}
             testId='home-availability'
           >
-            {availability.length === 0 ? (
-              <p className='py-4 text-center text-xs text-muted-foreground'>
-                {t('availability.empty')}
-              </p>
-            ) : (
-              <div className='flex flex-col gap-2'>
-                {disambiguate(availability).map((item) => {
-                  const ok = item.points.filter(
-                    (point) => point[1] >= 1,
-                  ).length;
-                  const percent = item.points.length
-                    ? (ok / item.points.length) * 100
-                    : 0;
-                  return (
-                    <div
-                      key={item.key}
-                      className='grid grid-cols-[minmax(0,1fr)_3.5rem] items-center gap-x-3 gap-y-1 sm:grid-cols-[minmax(0,10rem)_minmax(0,1fr)_3.5rem]'
-                    >
-                      <span
-                        className='truncate font-mono text-xs text-muted-foreground'
-                        title={item.name}
-                      >
-                        {item.name}
-                      </span>
-                      <StatusBar
-                        // 窄屏：节点名与可用率一行，状态条独占下一行。/ Narrow: name + ratio on one row, the bar below.
-                        className='order-last col-span-2 sm:order-none sm:col-span-1'
-                        label={item.name}
-                        statuses={[
-                          {
-                            id: 'up',
-                            label: t('availability.up'),
-                            color: 'var(--success)',
-                          },
-                          {
-                            id: 'down',
-                            label: t('availability.down'),
-                            color: 'var(--danger)',
-                          },
-                          {
-                            id: 'unknown',
-                            label: t('availability.unknown'),
-                            color: 'var(--text-muted)',
-                          },
-                        ]}
-                        data={item.points.map((point) => ({
-                          id: String(point[0]),
-                          label: formatDateTimeMinuteTz(point[0]),
-                          status: point[1] >= 1 ? 'up' : 'down',
-                        }))}
-                      >
-                        <StatusBarPlot />
-                        <StatusBarTooltip />
-                      </StatusBar>
-                      <span
-                        className={cn(
-                          'text-right text-xs tabular-nums',
-                          percent < 100
-                            ? 'text-foreground'
-                            : 'text-muted-foreground',
-                        )}
-                      >
-                        {format.number(percent, {maximumFractionDigits: 1})}%
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </DashboardPanel>
+                {availability.length === 0 ? (
+                  <p className='py-4 text-center text-xs text-muted-foreground'>
+                    {t('availability.empty')}
+                  </p>
+                ) : (
+                  <div className='flex flex-col gap-2'>
+                    {disambiguate(availability).map((item) => {
+                      const ok = item.points.filter(
+                        (point) => point[1] >= 1,
+                      ).length;
+                      const percent = item.points.length
+                        ? (ok / item.points.length) * 100
+                        : 0;
+                      return (
+                        <div
+                          key={item.key}
+                          className='grid grid-cols-[minmax(0,1fr)_3.5rem] items-center gap-x-3 gap-y-1 sm:grid-cols-[minmax(0,10rem)_minmax(0,1fr)_3.5rem]'
+                        >
+                          <span
+                            className='truncate font-mono text-xs text-muted-foreground'
+                            title={item.name}
+                          >
+                            {item.name}
+                          </span>
+                          <StatusBar
+                            className='order-last col-span-2 sm:order-none sm:col-span-1'
+                            label={item.name}
+                            statuses={[
+                              {
+                                id: 'up',
+                                label: t('availability.up'),
+                                color: 'var(--success)',
+                              },
+                              {
+                                id: 'down',
+                                label: t('availability.down'),
+                                color: 'var(--danger)',
+                              },
+                              {
+                                id: 'unknown',
+                                label: t('availability.unknown'),
+                                color: 'var(--text-muted)',
+                              },
+                            ]}
+                            data={item.points.map((point) => ({
+                              id: String(point[0]),
+                              label: formatDateTimeMinuteTz(point[0]),
+                              status: point[1] >= 1 ? 'up' : 'down',
+                            }))}
+                          >
+                            <StatusBarPlot />
+                            <StatusBarTooltip />
+                          </StatusBar>
+                          <span
+                            className={cn(
+                              'text-right text-xs tabular-nums',
+                              percent < 100
+                                ? 'text-foreground'
+                                : 'text-muted-foreground',
+                            )}
+                          >
+                            {format.number(percent, {maximumFractionDigits: 1})}%
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </DashboardPanel>
 
           <div className='grid gap-3 lg:grid-cols-2'>
             {[
@@ -521,8 +530,6 @@ export function ClusterTab({
             </DashboardPanel>
           </div>
 
-          {/* 节点指标细节：按组懒加载，引擎未上报的组显示空态。/ Node metric details: lazily loaded
-          per group, groups the engine does not report show an empty state. */}
           <ClusterDetailGroups query={query} nodeColors={nodeColors} />
         </>
       ) : null}
@@ -531,7 +538,7 @@ export function ClusterTab({
         <div className='grid gap-3 xl:grid-cols-[minmax(0,1fr)_20rem]'>
           <DashboardPanel
             title={t('nodes.title')}
-            hint={t('nodes.count', {count: data.nodes.length})}
+            hint={t('nodes.count', {count: visibleNodes.length})}
             flush
             className='overflow-hidden'
             testId='home-node-table'
@@ -557,12 +564,12 @@ export function ClusterTab({
                     <StudioTableColumn>{t('nodes.uptime')}</StudioTableColumn>
                   </StudioTableHeader>
                   <StudioTableBody dimmed={resource.refreshing}>
-                    {data.nodes.length === 0 ? (
+                    {visibleNodes.length === 0 ? (
                       <StudioTableEmptyRow colSpan={9}>
                         {t('nodes.empty')}
                       </StudioTableEmptyRow>
                     ) : (
-                      data.nodes.map((node) => {
+                      visibleNodes.map((node) => {
                         const problem = !node.agent_online
                           ? t('nodes.agentOffline')
                           : node.scrape_up === false

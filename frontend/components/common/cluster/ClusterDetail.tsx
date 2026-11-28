@@ -38,12 +38,16 @@ import {
 } from '@/components/arc/tabs/tabs';
 import {toast} from '@/lib/toast';
 import {
-  isApplicationInfra,
-  isBareMetalInfra,
-  isK8sAppInstanceInfra,
-  isK8sAppTemplateInfra,
-  isK8sInfra,
-} from '@/lib/infra';
+  getClusterAppConfigSource,
+  getClusterCapabilitiesFromCluster,
+  getClusterConfigBlocks,
+  getClusterConfigMapName,
+  getClusterK8sImage,
+  getClusterK8sNamespace,
+  getClusterMasterHttpPort,
+  supportsClusterRuntimeStorageQuery,
+  supportsClusterWebUI,
+} from '@/lib/cluster-capabilities';
 import {
   ArrowLeft,
   Play,
@@ -394,19 +398,16 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
     () => pickWebUINode(nodes, cluster?.version, runtimeConfig.enableHTTP),
     [cluster?.version, nodes, runtimeConfig.enableHTTP],
   );
-  const k8sCfg = useMemo(
-    () =>
-      ((cluster?.config as Record<string, unknown> | undefined)?.[
-        'kubernetes'
-      ] || {}) as Record<string, unknown>,
-    [cluster?.config],
+  const clusterCaps = useMemo(
+    () => getClusterCapabilitiesFromCluster(cluster),
+    [cluster],
   );
-  const clusterIsK8s = isK8sInfra(cluster?.infra_type);
-  const clusterIsK8sRef = useRef(clusterIsK8s);
-  clusterIsK8sRef.current = clusterIsK8s;
-  const hasWebUI = clusterIsK8s
-    ? Number(k8sCfg['master_http_port']) > 0
-    : Boolean(webUINode);
+  const clusterCapsRef = useRef(clusterCaps);
+  clusterCapsRef.current = clusterCaps;
+  const clusterRef = useRef(cluster);
+  clusterRef.current = cluster;
+  const clusterIsK8s = clusterCaps.isKubernetes;
+  const hasWebUI = supportsClusterWebUI(cluster, Boolean(webUINode));
   const resolvedRoute = useMemo(
     () => resolveClusterDetailRoute(rawTabParam, rawViewParam, hasWebUI),
     [rawTabParam, rawViewParam, hasWebUI],
@@ -414,7 +415,7 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
   const activeTab = resolvedRoute.tab;
   const runtimeView = resolvedRoute.runtimeView;
   const opsView: OpsSubView =
-    clusterIsK8s && resolvedRoute.opsView === 'guard'
+    !clusterCaps.supportsAgentMonitorConfig && resolvedRoute.opsView === 'guard'
       ? 'diagnostics'
       : resolvedRoute.opsView;
 
@@ -776,6 +777,11 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
 
   const loadRuntimeStorage = useCallback(
     async (forceRefresh = false) => {
+      if (clusterRef.current && !supportsClusterRuntimeStorageQuery(clusterRef.current)) {
+        setRuntimeStorage(null);
+        setRuntimeStorageListing({});
+        return;
+      }
       if (forceRefresh) {
         runtimeStorageListCacheRef.current.clear();
       }
@@ -792,9 +798,11 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
           imap: result.data.imap?.namespace || '',
         });
         const isK8sRuntime =
-          clusterIsK8sRef.current ||
+          clusterCapsRef.current.isKubernetes ||
           result.data.config_source === 'k8s_configmap';
+        const allowListAutoLoad = !clusterCapsRef.current.isApplication;
         if (
+          allowListAutoLoad &&
           shouldAutoLoadRuntimeStorageList(
             isK8sRuntime,
             result.data.checkpoint,
@@ -812,6 +820,7 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
           }));
         }
         if (
+          allowListAutoLoad &&
           shouldAutoLoadRuntimeStorageList(isK8sRuntime, result.data.imap)
         ) {
           void loadRuntimeStorageList(
@@ -904,6 +913,10 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
   );
 
   const loadStxJavaProxyStatus = useCallback(async () => {
+    if (clusterRef.current && !clusterCapsRef.current.supportsCompanionProxy) {
+      setStxJavaProxy(null);
+      return null;
+    }
     setStxJavaProxyLoading(true);
     try {
       const result =
@@ -1132,13 +1145,33 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
     void loadClusterData();
     void loadDiagnosticsSummary();
     void loadMonitoringOverview();
-    void loadRuntimeStorage();
-    void loadStxJavaProxyStatus();
-    void loadEventChannel();
+  }, [loadClusterData, loadDiagnosticsSummary, loadMonitoringOverview]);
+
+  const loadedClusterKey = cluster
+    ? `${cluster.id}:${cluster.infra_type ?? ''}:${getClusterConfigMapName(cluster)}:${getClusterAppConfigSource(cluster).mode}`
+    : '';
+
+  useEffect(() => {
+    if (!loadedClusterKey || !clusterRef.current) {
+      return;
+    }
+    if (supportsClusterRuntimeStorageQuery(clusterRef.current)) {
+      void loadRuntimeStorage();
+    } else {
+      setRuntimeStorage(null);
+    }
+    if (clusterCapsRef.current.supportsCompanionProxy) {
+      void loadStxJavaProxyStatus();
+    } else {
+      setStxJavaProxy(null);
+    }
+    if (clusterCapsRef.current.supportsEventChannel) {
+      void loadEventChannel();
+    } else {
+      setEventChannel(null);
+    }
   }, [
-    loadClusterData,
-    loadDiagnosticsSummary,
-    loadMonitoringOverview,
+    loadedClusterKey,
     loadRuntimeStorage,
     loadStxJavaProxyStatus,
     loadEventChannel,
@@ -1149,14 +1182,23 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
   }, [loadUpgradeTasks, upgradeTasksPage, upgradeTasksPageSize]);
 
   useEffect(() => {
+    if (!clusterRef.current) {
+      return;
+    }
     if (
       activeTab === 'runtime' &&
       (runtimeView === 'checkpoint' || runtimeView === 'imap')
     ) {
-      void loadRuntimeStorage();
+      if (supportsClusterRuntimeStorageQuery(clusterRef.current)) {
+        void loadRuntimeStorage();
+      }
       return;
     }
-    if (activeTab === 'runtime' && runtimeView === 'proxy') {
+    if (
+      activeTab === 'runtime' &&
+      runtimeView === 'proxy' &&
+      clusterCapsRef.current.supportsCompanionProxy
+    ) {
       void loadStxJavaProxyStatus();
     }
   }, [activeTab, runtimeView, loadRuntimeStorage, loadStxJavaProxyStatus]);
@@ -1525,8 +1567,6 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
       } else if (hasAutoRestart) {
         toast.info(t('cluster.batchRestartSuccessAutoRestart'));
       }
-      // 全成功时成功 toast 留给轮询 onSatisfied。
-      // On full accept success, leave the success toast to poll onSatisfied.
     } finally {
       setIsOperating(false);
     }
@@ -1534,7 +1574,7 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
 
   const [k8sPodsError, setK8sPodsError] = useState<string | null>(null);
   const loadK8sPods = useCallback(() => {
-    if (!clusterIsK8s) {
+    if (!clusterCaps.hasRuntimePods) {
       setK8sPods([]);
       setK8sPodsError(null);
       return;
@@ -1548,7 +1588,7 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
       .catch((err) => {
         setK8sPodsError(err instanceof Error ? err.message : String(err));
       });
-  }, [clusterId, clusterIsK8s]);
+  }, [clusterCaps.hasRuntimePods, clusterId]);
 
   useEffect(() => {
     loadK8sPods();
@@ -1575,18 +1615,18 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
     );
   }
 
-  const isK8sCluster = isK8sInfra(cluster?.infra_type);
-  const isK8sAppTemplate = isK8sAppTemplateInfra(cluster?.infra_type);
-  const isK8sAppInstance = isK8sAppInstanceInfra(cluster?.infra_type);
-  const isAppCluster = isApplicationInfra(cluster?.infra_type);
-
-  const canDelete = isK8sCluster
+  const canDelete = clusterCaps.isKubernetes
     ? cluster.status !== ClusterStatus.DEPLOYING
     : cluster.status !== ClusterStatus.RUNNING &&
       cluster.status !== ClusterStatus.DEPLOYING;
   const webUIProxyURL = hasWebUI ? `/api/v1/clusters/${clusterId}/webui/` : '';
-  const webUIMasterAddress = isK8sCluster
-    ? `${(k8sCfg?.namespace as string | undefined) ?? '-'}/${((k8sCfg?.master_service_name || k8sCfg?.cluster_service_name) as string | undefined) ?? 'master'}:${(k8sCfg?.master_http_port as number | undefined) ?? 0}`
+  const k8sNs = getClusterK8sNamespace(cluster);
+  const k8sImage = getClusterK8sImage(cluster);
+  const k8sConfigMapName = getClusterConfigMapName(cluster);
+  const k8sMasterHttpPort = getClusterMasterHttpPort(cluster);
+  const {primaryCfg: k8sPrimaryCfg} = getClusterConfigBlocks(cluster);
+  const webUIMasterAddress = clusterCaps.isKubernetes
+    ? `${k8sNs || '-'}/${((k8sPrimaryCfg['master_service_name'] || k8sPrimaryCfg['cluster_service_name']) as string | undefined) ?? 'master'}:${k8sMasterHttpPort}`
     : webUINode
       ? `${webUINode.host_ip || webUINode.host_name || '-'}:${webUINode.api_port}`
       : '';
@@ -1819,7 +1859,9 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
   const runtimeViewOptions: Array<{value: RuntimeSubView; label: string}> = [
     {value: 'checkpoint', label: t('cluster.list.runtimeViews.checkpoint')},
     {value: 'imap', label: t('cluster.list.runtimeViews.imap')},
-    {value: 'proxy', label: t('cluster.list.runtimeViews.proxy')},
+    ...(clusterCaps.supportsCompanionProxy
+      ? [{value: 'proxy' as const, label: t('cluster.list.runtimeViews.proxy')}]
+      : []),
     ...(hasWebUI
       ? [{value: 'webui' as const, label: t('cluster.list.runtimeViews.webui')}]
       : []),
@@ -1834,13 +1876,13 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
           `/diagnostics?tab=errors&cluster_id=${clusterId}&source=cluster-detail`,
         ),
     },
-    ...(!isAppCluster
+    ...(clusterCaps.supportsLifecycleOps
       ? [
           {
             label: t('stUpgrade.entry'),
             icon: <Activity className='size-3.5' aria-hidden />,
             onSelect: () => {
-              if (isK8sCluster) {
+              if (clusterCaps.isKubernetes) {
                 setK8sUpgradeOpen(true);
               } else {
                 router.push(`/clusters/${clusterId}/upgrade/prepare`);
@@ -1849,7 +1891,7 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
           },
         ]
       : []),
-    ...(!isK8sAppInstance
+    ...(clusterCaps.canEdit
       ? [
           {
             label: t('common.edit'),
@@ -1883,6 +1925,8 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
           <div className='flex flex-wrap items-center gap-1.5'>
             <ClusterStatusChip
               cluster={{
+                infra_type: cluster.infra_type,
+                auto_registered: cluster.auto_registered,
                 status: cluster.status,
                 online_nodes:
                   clusterStatus?.online_nodes ?? cluster.online_nodes,
@@ -1946,7 +1990,7 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
         }
       />
 
-      {isK8sAppInstance &&
+      {clusterCaps.isK8sAppInstance &&
       (cluster.parent_cluster_id || cluster.source_job_instance_id) ? (
         <div
           className='flex flex-wrap items-center gap-2 rounded-[var(--radius-control)] border-[0.5px] border-border/80 bg-muted/30 px-3 py-2 text-xs'
@@ -2070,12 +2114,12 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
         </ArcTabsContent>
 
         <ArcTabsContent value='nodes'>
-          {activeTab === 'nodes' && isK8sAppTemplate ? (
+          {activeTab === 'nodes' && clusterCaps.supportsAppRuns ? (
             <div className='px-1 py-2'>
               <K8sAppRunsPanel clusterId={clusterId} />
             </div>
           ) : null}
-          {activeTab === 'nodes' && !isK8sAppTemplate && isK8sInfra(cluster?.infra_type) ? (
+          {activeTab === 'nodes' && clusterCaps.hasRuntimePods ? (
             <div className='px-1 py-2'>
               <K8sNodesPanel
                 clusterId={clusterId}
@@ -2085,7 +2129,7 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
               />
             </div>
           ) : null}
-          {activeTab === 'nodes' && isBareMetalInfra(cluster?.infra_type) ? (
+          {activeTab === 'nodes' && clusterCaps.isBareMetal ? (
             <ClusterNodesTab
               clusterId={clusterId}
               nodes={nodes}
@@ -2118,14 +2162,16 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
                 clusterId={clusterId}
                 deploymentMode={cluster.deployment_mode}
                 onConfigChanged={handleConfigChanged}
-                isKubernetes={isK8sCluster}
-                isK8sAppTemplate={isK8sAppTemplate}
-                k8sConfigMapName={(k8sCfg?.configmap_name as string | undefined) ?? undefined}
+                isKubernetes={clusterCaps.isKubernetes}
+                isK8sAppTemplate={clusterCaps.isK8sAppTemplate}
+                k8sConfigMapName={k8sConfigMapName || undefined}
               />
-              <EngineEventChannelCard
-                clusterId={clusterId}
-                onConfigChanged={handleConfigChanged}
-              />
+              {clusterCaps.supportsEventChannel ? (
+                <EngineEventChannelCard
+                  clusterId={clusterId}
+                  onConfigChanged={handleConfigChanged}
+                />
+              ) : null}
             </>
           ) : null}
         </ArcTabsContent>
@@ -2200,12 +2246,47 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
                       </h3>
                       <p className='truncate text-xs text-muted-foreground'>
                         {t('cluster.runtimeStorage.configSource', {
-                          source: runtimeStorage?.config_source || '-',
+                          source:
+                            runtimeStorage?.config_source ||
+                            (clusterCaps.isK8sAppTemplate
+                              ? t(
+                                  `cluster.k8s.configSource_${getClusterAppConfigSource(cluster).mode || 'image_default'}`,
+                                )
+                              : '-'),
                         })}
                       </p>
                     </div>
 
-                    {runtimeStorageLoading && !runtimeStorage ? (
+                    {!supportsClusterRuntimeStorageQuery(cluster) ||
+                    (clusterCaps.isApplication &&
+                      !runtimeStorageLoading &&
+                      !runtimeStorage) ? (
+                      <div
+                        className='space-y-3 border-t-[0.5px] border-border/80 pt-5'
+                        data-testid='runtime-storage-app-notice'
+                      >
+                        <ArcAlert
+                          tone='info'
+                          title={t('cluster.k8s.appRuntimeStorageNoticeTitle')}
+                        >
+                          {clusterCaps.isK8sAppTemplate
+                            ? t('cluster.k8s.appRuntimeStorageImageDefaultHint')
+                            : t('cluster.k8s.appInstanceRuntimeStorageHint')}
+                        </ArcAlert>
+                        {clusterCaps.isK8sAppTemplate ? (
+                          <div>
+                            <ArcButton
+                              type='button'
+                              variant='secondary'
+                              size='sm'
+                              onClick={() => requestRouteChange('configs')}
+                            >
+                              {t('cluster.detailTabs.configs')}
+                            </ArcButton>
+                          </div>
+                        ) : null}
+                      </div>
+                    ) : runtimeStorageLoading && !runtimeStorage ? (
                       <div className='space-y-3 border-t-[0.5px] border-border/80 pt-5'>
                         <Skeleton className='h-8 w-full' />
                         <Skeleton className='h-40 w-full' />
@@ -2367,9 +2448,19 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
                           </div>
                         </dl>
 
-                        <div className='border-t-[0.5px] border-border/80 py-4 text-xs text-muted-foreground'>
-                          {stxJavaProxy?.message ||
-                            t('cluster.stxJavaProxy.noStatus')}
+                        <div
+                          className='border-t-[0.5px] border-border/80 py-4 text-xs text-muted-foreground'
+                          data-testid='stx-java-proxy-status-message'
+                        >
+                          {!stxJavaProxy
+                            ? t('cluster.stxJavaProxy.noStatus')
+                            : stxJavaProxy.message?.trim()
+                              ? stxJavaProxy.message
+                              : stxJavaProxy.healthy
+                                ? t('cluster.stxJavaProxy.healthyReadyHint')
+                                : stxJavaProxy.running
+                                  ? t('cluster.stxJavaProxy.unhealthy')
+                                  : t('cluster.stxJavaProxy.stopped')}
                         </div>
 
                         <div className='flex flex-wrap gap-2 border-t-[0.5px] border-border/80 pt-4'>
@@ -2520,19 +2611,23 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
               upgradeTasksTotal={upgradeTasksTotal}
               onUpgradeTasksPageChange={setUpgradeTasksPage}
               onOpenUpgradeTask={openUpgradeTaskDetail}
-              isKubernetes={isK8sCluster}
+              isKubernetes={clusterCaps.isKubernetes}
+              supportsUpgradeImage={
+                clusterCaps.supportsUpgradeImage || clusterCaps.isBareMetal
+              }
+              supportsAgentMonitorConfig={clusterCaps.supportsAgentMonitorConfig}
               onOpenK8sUpgrade={() => setK8sUpgradeOpen(true)}
             />
           ) : null}
         </ArcTabsContent>
       </ArcTabs>
 
-      {isK8sCluster ? (
+      {clusterCaps.supportsUpgradeImage ? (
         <K8sUpgradeImageDialog
           open={k8sUpgradeOpen}
           onOpenChange={setK8sUpgradeOpen}
           clusterId={clusterId}
-          currentImage={(k8sCfg?.image as string | undefined) ?? ''}
+          currentImage={k8sImage}
           onUpgraded={() => {
             void loadClusterData({silent: true});
             setLifecyclePollEpoch((n) => n + 1);
@@ -2546,7 +2641,7 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
         onKeepEditing={() => setPendingRoute(null)}
       />
 
-      {isK8sAppTemplate ? (
+      {clusterCaps.isK8sAppTemplate ? (
         <K8sAppTemplateDialog
           open={isEditDialogOpen}
           onOpenChange={setIsEditDialogOpen}

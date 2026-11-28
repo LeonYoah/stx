@@ -427,4 +427,71 @@ describe('ClusterOverviewTab', () => {
       screen.getByTestId('cluster-overview-webui-status').textContent,
     ).toBe(zhMessages.cluster.httpDisabled);
   });
+
+  it('K8s App Template 隐藏 Web UI 行、展示就绪与镜像默认配置且不显示 0/0 节点', () => {
+    const appTemplate: ClusterInfo = {
+      ...baseCluster,
+      id: 21,
+      name: 'ui-e2e-app',
+      cluster_code: 'ui-e2e-app',
+      infra_type: 'kubernetes_application_template',
+      deployment_mode: DeploymentMode.SEPARATED,
+      node_count: 0,
+      online_nodes: 0,
+      health_status: 'healthy',
+      config: {
+        kubernetes_application: {
+          image: 'apache/seatunnel:2.3.13',
+          namespace: 'seatunnel-app-ns',
+          config_source: {mode: 'image_default'},
+        },
+      },
+    };
+
+    render(
+      <NextIntlClientProvider locale='zh' messages={zhMessages}>
+        <ClusterOverviewTab
+          cluster={appTemplate}
+          clusterStatus={{
+            cluster_id: 21,
+            cluster_name: 'ui-e2e-app',
+            status: ClusterStatus.STOPPED,
+            health_status: HealthStatus.HEALTHY,
+            total_nodes: 0,
+            online_nodes: 0,
+            offline_nodes: 0,
+            running_nodes: 0,
+            health_reasons: [],
+            nodes: [],
+          }}
+          {...baseTabProps}
+          nodes={[]}
+          webUINode={null}
+          k8sPods={[]}
+          stxJavaProxy={{
+            cluster_id: 21,
+            managed: true,
+            running: true,
+            healthy: true,
+            message: '',
+          }}
+        />
+      </NextIntlClientProvider>,
+    );
+
+    expect(
+      screen.queryByTestId('cluster-overview-webui-status'),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByText(zhMessages.cluster.k8s.appTemplateReadyStatus),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(zhMessages.cluster.k8s.appTemplateNoNodesShort),
+    ).toBeInTheDocument();
+    expect(
+      screen.getAllByText(zhMessages.cluster.k8s.configSource_image_default)
+        .length,
+    ).toBeGreaterThanOrEqual(1);
+    expect(screen.queryByText(zhMessages.cluster.noNodes)).not.toBeInTheDocument();
+  });
 });

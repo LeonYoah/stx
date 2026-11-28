@@ -1944,6 +1944,7 @@
       "pid": "PID",
       "logPath": "Log path",
       "noStatus": "stx-java-proxy status is unavailable",
+      "healthyReadyHint": "Proxy service is running normally",
       "start": "Start",
       "stop": "Stop",
       "restart": "Restart",
@@ -2502,7 +2503,21 @@
       "proxyPortLinkedHint": "External mode: container port and NodePort are linked ({port})",
       "proxyPortAutoNodePortHint": "External mode: container {port} → K8s auto-allocates NodePort (set port within 30000–32767 to link both)",
       "proxyPortLegacyNodePortHint": "External mode: container {port} → keeping existing NodePort {nodePort} (set port within 30000–32767 to link both)",
-      "appPrecheckWarning": "Precheck warnings: template can be saved, but host control-plane RBAC is required before submitting jobs"
+      "appPrecheckWarning": "Precheck warnings: template can be saved, but host control-plane RBAC is required before submitting jobs",
+      "appTemplateReadyStatus": "Ready",
+      "appTemplateNoNodesShort": "On-demand · no persistent nodes",
+      "appTemplateSummaryTitle": "Application template summary",
+      "appTemplateNoPersistentNodesHint": "Application templates do not allocate persistent nodes; each execution creates an isolated run instance and cleans it up afterward.",
+      "configSourceLabel": "Runtime config source",
+      "configSource_image_default": "Image built-in defaults",
+      "configSource_stx_managed": "Managed ConfigMap",
+      "configSource_external_ref": "External ConfigMap ref",
+      "appRuntimeStorageNoticeTitle": "Runtime storage & configuration",
+      "appRuntimeStorageImageDefaultHint": "This template does not manage a dedicated runtime-storage ConfigMap and uses engine image built-in defaults on submission. Open Configs to switch to a managed or external ConfigMap.",
+      "appInstanceRuntimeStorageHint": "Ephemeral application runs inherit runtime configuration from their parent template and do not manage standalone mount configs.",
+      "deployModeShortApp": "K8s App",
+      "deployModeShortSession": "K8s Session",
+      "deployModeShortBareMetal": "Bare Metal"
     }
   },
   "audit": {
@@ -4985,6 +5000,7 @@
         "includeThreadDumpHint": "Useful for analyzing thread states, blocking, and deadlocks.",
         "includeJVMDump": "Collect JVM Dump",
         "includeJVMDumpHint": "Large artifact. Enable only when deeper memory analysis is needed.",
+        "unsupportedBundleOptionHint": "This deployment mode does not support collecting this runtime dump.",
         "allNodes": "All Nodes",
         "relatedNodes": "Related Nodes Only",
         "confirmCreate": "Confirm",
@@ -5037,7 +5053,8 @@
       "loading": "Loading diagnostics resources…",
       "loadError": "Failed to load diagnostics resources",
       "selectedCount": "{count} selected",
-      "adminOnly": "Admin only"
+      "adminOnly": "Admin only",
+      "unsupportedForCluster": "Unsupported for cluster"
     },
     "autoPolicies": {
       "create": "New auto-inspection",
@@ -5604,6 +5621,8 @@
     "logs": "Logs",
     "jobs": "Jobs",
     "preview": "Preview",
+    "previewUnsupportedBadge": "Preview unavailable",
+    "previewUnsupportedAppTemplate": "Kubernetes Application templates have no persistent runtime nodes and do not support live data preview. Select a Bare Metal or K8s Session cluster to preview, or submit the job directly.",
     "checkpoint": "Checkpoint",
     "save": "Save",
     "savePending": "Saving",
@@ -7216,6 +7235,7 @@
     "emptyAlertsAction": "View rules",
     "emptyFilteredTitle": "No matching alerts",
     "emptyFilteredDesc": "Nothing matches the current filters. Adjust or clear the filters to see more.",
+    "emptyFilteredWithFiring": "No alerts match the current filters or time window ({count} firing alerts exist overall). Clear filters to view all.",
     "filterLabel": "{field}: {value}",
     "notifyChannelsPlaceholder": "Choose channels",
     "notifyReceiversPlaceholder": "Choose recipients",

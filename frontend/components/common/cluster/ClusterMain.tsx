@@ -68,12 +68,10 @@ import {
 import layout from '@/components/common/layout/list-detail.module.css';
 import {ViewToggle} from '@/components/common/ViewToggle';
 import {
-  getClusterDeployModeLabel,
-  isApplicationInfra,
-  isK8sAppInstanceInfra,
-  isK8sAppTemplateInfra,
-  isK8sInfra,
-} from '@/lib/infra';
+  getClusterCapabilitiesFromCluster,
+  getClusterK8sImage,
+  getClusterK8sNamespace,
+} from '@/lib/cluster-capabilities';
 import {useViewMorph} from '@/lib/animations/view-morph';
 import services from '@/lib/services';
 import {
@@ -130,13 +128,6 @@ function parseModeFilter(raw: string | null): ModeFilter {
 
 function parseViewMode(raw: string | null): ViewMode {
   return raw === 'grid' ? 'grid' : 'list';
-}
-
-function extractK8sImage(cluster?: ClusterInfo | null): string {
-  const k8sCfg = (
-    cluster?.config as Record<string, unknown> | undefined
-  )?.['kubernetes'] as Record<string, unknown> | undefined;
-  return typeof k8sCfg?.['image'] === 'string' ? k8sCfg['image'].trim() : '';
 }
 
 function ClusterEmptyIllustration() {
@@ -365,7 +356,7 @@ export function ClusterMain() {
   }, [currentPage, filterMode, filterScope, filterStatus, t, urlQuery]);
 
   const handleEditCluster = useCallback((cluster: ClusterInfo) => {
-    if (isK8sAppTemplateInfra(cluster.infra_type)) {
+    if (getClusterCapabilitiesFromCluster(cluster).isK8sAppTemplate) {
       setEditingAppTemplate(cluster);
       return;
     }
@@ -374,7 +365,7 @@ export function ClusterMain() {
 
   const handleUpgradeCluster = useCallback(
     (cluster: ClusterInfo) => {
-      if (isK8sInfra(cluster.infra_type)) {
+      if (getClusterCapabilitiesFromCluster(cluster).isKubernetes) {
         setUpgradingK8sCluster(cluster);
         return;
       }
@@ -905,8 +896,23 @@ export function ClusterMain() {
         }}
         template={editingAppTemplate}
         onSuccess={() => {
+          const wasEditing = editingAppTemplate !== null;
           setIsAppTemplateDialogOpen(false);
           setEditingAppTemplate(null);
+          if (
+            !wasEditing &&
+            (filterScope !== 'managed' ||
+              filterStatus !== 'all' ||
+              filterMode !== 'all' ||
+              urlQuery !== '' ||
+              currentPage !== 1)
+          ) {
+            updateQuery(
+              {scope: null, status: null, mode: null, q: null, page: null},
+              true,
+            );
+            return;
+          }
           void loadClusters();
         }}
       />
@@ -954,7 +960,7 @@ export function ClusterMain() {
             }
           }}
           clusterId={upgradingK8sCluster.id}
-          currentImage={extractK8sImage(upgradingK8sCluster)}
+          currentImage={getClusterK8sImage(upgradingK8sCluster)}
           onUpgraded={() => {
             setUpgradingK8sCluster(null);
             setQuickDetailRefreshTick((n) => n + 1);
@@ -1011,17 +1017,26 @@ function ClusterListTable({
           const operating = operatingClusterId === cluster.id;
           const {canStart, canStop, canRestart, canDelete} =
             getClusterActionFlags(cluster);
-          const isApp = isApplicationInfra(cluster.infra_type);
-          const isAppTemplate = isK8sAppTemplateInfra(cluster.infra_type);
-          const isAppInstance = isK8sAppInstanceInfra(cluster.infra_type);
+          const caps = getClusterCapabilitiesFromCluster(cluster);
           const modeKey = `cluster.modes.${cluster.deployment_mode}`;
           const modeLabel = t.has(modeKey)
             ? t(modeKey)
             : cluster.deployment_mode;
-          const deployModeLabel = getClusterDeployModeLabel(cluster.infra_type);
+          const k8sImage = caps.isKubernetes ? getClusterK8sImage(cluster) : '';
+          const k8sNamespace = caps.isKubernetes
+            ? getClusterK8sNamespace(cluster)
+            : '';
           const totalNodes = cluster.node_count ?? 0;
           const onlineNodes = cluster.online_nodes ?? 0;
-          const hasOffline = totalNodes > 0 && onlineNodes < totalNodes;
+          const hasOffline =
+            caps.hasPersistentNodes &&
+            totalNodes > 0 &&
+            onlineNodes < totalNodes;
+          const subText =
+            cluster.description ||
+            (caps.isK8sAppTemplate ? k8sImage : '') ||
+            cluster.cluster_code ||
+            `#${cluster.id}`;
 
           const menuItems: DropdownItem[] = [
             {
@@ -1029,7 +1044,7 @@ function ClusterListTable({
               icon: <ArrowUpRight className='size-3.5' aria-hidden />,
               onSelect: () => router.push(`/clusters/${cluster.id}`),
             },
-            ...(!isAppInstance
+            ...(caps.canEdit
               ? [
                   {
                     label: t('common.edit'),
@@ -1038,7 +1053,7 @@ function ClusterListTable({
                   },
                 ]
               : []),
-            ...(!isApp
+            ...(caps.supportsLifecycleOps
               ? [
                   {
                     label: t('stUpgrade.entry'),
@@ -1084,39 +1099,54 @@ function ClusterListTable({
           return (
             <div
               key={cluster.id}
-              role='button'
-              tabIndex={0}
+              data-cluster-row
               aria-current={isActive ? 'true' : undefined}
               data-testid={`cluster-row-${cluster.id}`}
               className={cn(layout.row, isActive && layout.rowActive)}
-              onClick={(e) => triggerOpen(e.currentTarget)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  triggerOpen(e.currentTarget);
+              onClick={(e) => {
+                if (
+                  (e.target as HTMLElement).closest(
+                    '[data-row-actions], button, a, input, [role="menuitem"]',
+                  )
+                ) {
+                  return;
                 }
+                triggerOpen(e.currentTarget);
               }}
             >
               <div className={layout.rowName}>
-                <div className={layout.rowNameInline}>
-                  <motion.span
-                    layoutId={morph.id(String(cluster.id), 'title')}
-                    transition={morph.transition}
-                    data-detail-name
-                    className={layout.name}
-                    title={cluster.name}
+                <div className={cn(layout.rowNameInline, 'flex-wrap gap-y-1')}>
+                  <button
+                    type='button'
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      const rowEl =
+                        e.currentTarget.closest<HTMLElement>(
+                          '[data-cluster-row]',
+                        );
+                      triggerOpen(rowEl ?? e.currentTarget);
+                    }}
+                    className='min-w-[6rem] max-w-full cursor-pointer rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60'
                   >
-                    {cluster.name}
-                  </motion.span>
+                    <motion.span
+                      layoutId={morph.id(String(cluster.id), 'title')}
+                      transition={morph.transition}
+                      data-detail-name
+                      className={cn(layout.name, 'block')}
+                      title={cluster.name}
+                    >
+                      {cluster.name}
+                    </motion.span>
+                  </button>
                   {isSoleDefaultCluster ? (
                     <NeutralChip>{t('cluster.defaultBadge')}</NeutralChip>
                   ) : null}
-                  <NeutralChip>{deployModeLabel}</NeutralChip>
-                  {isAppTemplate ? (
+                  <NeutralChip>{caps.deployModeLabel}</NeutralChip>
+                  {caps.isK8sAppTemplate ? (
                     <SoftChip tone='blue'>
                       {t('cluster.k8s.appTemplateBadge')}
                     </SoftChip>
-                  ) : isAppInstance ? (
+                  ) : caps.isK8sAppInstance ? (
                     <SoftChip tone='amber'>
                       {t('cluster.k8s.appInstanceBadge')}
                     </SoftChip>
@@ -1129,11 +1159,8 @@ function ClusterListTable({
                     </span>
                   ) : null}
                 </div>
-                <span
-                  className={layout.sub}
-                  title={cluster.description || cluster.cluster_code || ''}
-                >
-                  {cluster.description || cluster.cluster_code || `#${cluster.id}`}
+                <span className={layout.sub} title={subText}>
+                  {subText}
                 </span>
               </div>
 
@@ -1161,23 +1188,34 @@ function ClusterListTable({
                 {cluster.version ? `v${cluster.version}` : '-'}
               </span>
 
-              <span className='truncate text-xs tabular-nums'>
-                <span
-                  className={cn(
-                    'font-medium',
-                    hasOffline
-                      ? 'text-rose-600 dark:text-rose-400'
-                      : 'text-foreground',
-                  )}
-                >
-                  {onlineNodes}
+              {caps.hasPersistentNodes ? (
+                <span className='truncate text-xs tabular-nums'>
+                  <span
+                    className={cn(
+                      'font-medium',
+                      hasOffline
+                        ? 'text-rose-600 dark:text-rose-400'
+                        : 'text-foreground',
+                    )}
+                  >
+                    {onlineNodes}
+                  </span>
+                  <span className='text-muted-foreground'> / {totalNodes}</span>
                 </span>
-                <span className='text-muted-foreground'> / {totalNodes}</span>
-              </span>
+              ) : (
+                <span
+                  className='truncate font-mono text-xs text-muted-foreground'
+                  title={k8sNamespace || t('cluster.k8s.appTemplateNoNodesShort')}
+                >
+                  {k8sNamespace || t('cluster.k8s.appTemplateNoNodesShort')}
+                </span>
+              )}
 
               <div
+                data-row-actions
                 className={layout.rowActions}
                 onClick={(e) => e.stopPropagation()}
+                onPointerDown={(e) => e.stopPropagation()}
                 onKeyDown={(e) => e.stopPropagation()}
               >
                 <Button

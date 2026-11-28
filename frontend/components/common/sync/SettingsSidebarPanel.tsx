@@ -21,11 +21,7 @@ import {useEffect, useMemo, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {Collapsible as CollapsiblePrimitive} from 'radix-ui';
 import {isSoleDefaultCluster} from '@/lib/cluster-preference';
-import {
-  isBareMetalInfra,
-  isEphemeralAppCluster,
-  isK8sAppTemplateInfra,
-} from '@/lib/infra';
+import {getClusterCapabilitiesFromCluster} from '@/lib/cluster-capabilities';
 import {ChevronRight, Plus} from 'lucide-react';
 import {Combobox} from '@/components/arc/combobox/combobox';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
@@ -50,10 +46,6 @@ import type {
   VariableRow,
 } from './sync-studio-utils';
 
-/**
- * 任务级超时输入框：本地保存输入，合法或清空时才写回任务定义，非法时就地提示。
- * Task timeout input: keeps the raw text locally and writes back only valid or cleared values, flagging bad input inline.
- */
 function TaskTimeoutInput({
   label,
   value,
@@ -117,17 +109,12 @@ function TaskTimeoutInput({
 
 const TIMEOUT_OPEN_STORAGE_KEY = 'stx_studio_sidebar_timeout_open';
 
-/** 默认分钟：默认秒缺失时用 5。 / Default minutes: 5 when default seconds are missing. */
 function defaultTimeoutMinutes(defaultSeconds?: number): number {
   return defaultSeconds && defaultSeconds > 0
     ? Math.max(1, Math.round(defaultSeconds / 60))
     : 5;
 }
 
-/**
- * 工作台右侧超时区：默认折叠，摘要显示默认/自定义值；非法输入强制展开；forceMount 保草稿。
- * Workbench right-panel timeouts: collapsed by default with a default/custom summary; invalid input forces open; forceMount keeps drafts.
- */
 function TimeoutSettingsSection({
   submitTimeoutMinutes,
   stopTimeoutMinutes,
@@ -155,7 +142,6 @@ function TimeoutSettingsSection({
         setOpen(false);
       }
     } catch {
-      // ignore storage errors
     }
     setHydrated(true);
   }, []);
@@ -167,7 +153,6 @@ function TimeoutSettingsSection({
     try {
       window.localStorage.setItem(TIMEOUT_OPEN_STORAGE_KEY, open ? '1' : '0');
     } catch {
-      // ignore
     }
   }, [open, hydrated, invalid]);
 
@@ -313,10 +298,8 @@ export function SettingsSidebarPanel({
   stopTimeoutMinutes?: string;
   timeoutDefaults?: SyncTaskTimeoutDefaults | null;
   onTaskTimeoutChange?: (key: TaskTimeoutKey, minutes: number | null) => void;
-  /** Kubernetes Application 任务级覆盖参数 / Task-level Kubernetes Application overrides */
   appOverrides?: Record<string, unknown> | null;
   onAppOverridesChange?: (next: Record<string, unknown> | null) => void;
-  /** 已保存任务的 ID；为空时（新建未保存）不显示告警分组。/ Saved task ID; the alerts group is hidden when empty. */
   alertTaskId?: number | null;
   alertTaskName?: string;
   alertCanEdit?: boolean;
@@ -337,19 +320,32 @@ export function SettingsSidebarPanel({
   const t = useTranslations('workbenchStudio');
   const tCluster = useTranslations('cluster');
   const builtinPreviewNow = useMemo(() => new Date(), []);
-  // 硬隔离边界 #2：工作台目标集群下拉严格过滤掉临时 Application 实例，只允许受管集群与 Application 模板。
-  // Hard isolation boundary #2: strip auto-registered ephemeral Application instances from target cluster choices.
   const selectableClusters = useMemo(
-    () => clusters.filter((c) => !isEphemeralAppCluster(c)),
+    () =>
+      clusters.filter(
+        (c) => !getClusterCapabilitiesFromCluster(c).isEphemeralApp,
+      ),
     [clusters],
   );
   const selectedCluster = useMemo(
     () => selectableClusters.find((c) => String(c.id) === String(clusterId)),
     [selectableClusters, clusterId],
   );
-  const isAppTemplateSelected = isK8sAppTemplateInfra(
-    selectedCluster?.infra_type,
+  const selectedClusterCaps = useMemo(
+    () => getClusterCapabilitiesFromCluster(selectedCluster),
+    [selectedCluster],
   );
+  const isAppTemplateSelected = selectedClusterCaps.isK8sAppTemplate;
+  const formatClusterModeTag = (cluster: ClusterInfo) => {
+    const caps = getClusterCapabilitiesFromCluster(cluster);
+    if (caps.isK8sAppTemplate) {
+      return tCluster('k8s.deployModeShortApp');
+    }
+    if (caps.isK8sSession) {
+      return tCluster('k8s.deployModeShortSession');
+    }
+    return tCluster('k8s.deployModeShortBareMetal');
+  };
   const [appOverridesOpen, setAppOverridesOpen] = useState(false);
 
   const updateAppOverrideNumber = (key: string, raw: string) => {
@@ -378,7 +374,6 @@ export function SettingsSidebarPanel({
   );
   return (
     <div className='flex h-full min-h-0 w-full min-w-0 flex-col'>
-      {/* 上段：任务高级属性，贴着编辑器。/ Top: task properties beside the editor. */}
       <section
         aria-label={t('advancedPropertiesTask')}
         className='flex min-h-0 flex-1 flex-col'
@@ -402,11 +397,8 @@ export function SettingsSidebarPanel({
                   onExecutionModeChange(value as ExecutionMode)
                 }
                 options={(() => {
-                  // 仅 Standalone 主机集群具备本地进程语义；K8s / YARN 等外部调度形态隐藏 local 模式（后端亦硬拦截）。
-                  // Only Standalone host clusters support local process semantics; hide local mode on K8s/YARN.
                   const supportsLocal =
-                    !selectedCluster ||
-                    isBareMetalInfra(selectedCluster.infra_type);
+                    !selectedCluster || selectedClusterCaps.isBareMetal;
                   const opts = [{value: 'cluster', label: t('clusterMode')}];
                   if (supportsLocal) {
                     opts.push({value: 'local', label: t('localMode')});
@@ -417,19 +409,45 @@ export function SettingsSidebarPanel({
             </div>
 
             {executionMode === 'cluster' ? (
-              <Combobox
-                label={t('zetaCluster')}
-                placeholder={t('selectCluster')}
-                emptyMessage={t('unselected')}
-                value={clusterId}
-                onValueChange={onClusterChange}
-                options={selectableClusters.map((cluster) => ({
-                  value: String(cluster.id),
-                  label: isSoleDefaultCluster(selectableClusters, cluster.id)
-                    ? `${cluster.name} · ${tCluster('defaultBadge')}`
-                    : cluster.name,
-                }))}
-              />
+              <div className='space-y-1.5'>
+                <Combobox
+                  label={t('zetaCluster')}
+                  placeholder={t('selectCluster')}
+                  emptyMessage={t('unselected')}
+                  value={clusterId}
+                  onValueChange={onClusterChange}
+                  options={selectableClusters.map((cluster) => {
+                    const modeTag = formatClusterModeTag(cluster);
+                    const defaultSuffix = isSoleDefaultCluster(
+                      selectableClusters,
+                      cluster.id,
+                    )
+                      ? ` · ${tCluster('defaultBadge')}`
+                      : '';
+                    return {
+                      value: String(cluster.id),
+                      label: `${cluster.name} · ${modeTag}${defaultSuffix}`,
+                      keywords: [
+                        cluster.name,
+                        modeTag,
+                        getClusterCapabilitiesFromCluster(cluster)
+                          .deployModeLabel,
+                      ],
+                    };
+                  })}
+                />
+                {selectedCluster ? (
+                  <div
+                    className='flex items-center justify-between gap-2 px-0.5 text-[11px] text-muted-foreground'
+                    data-testid='sync-selected-cluster-mode-badge'
+                  >
+                    <span>{tCluster('k8s.targetEnvironment')}</span>
+                    <Badge variant='secondary' className='font-normal'>
+                      {formatClusterModeTag(selectedCluster)}
+                    </Badge>
+                  </div>
+                ) : null}
+              </div>
             ) : null}
 
             {executionMode === 'cluster' &&
@@ -611,8 +629,6 @@ export function SettingsSidebarPanel({
             ) : null}
           </div>
 
-          {/* 任务变量只保留一个标题。自定义变量、检测到的引用、时间变量都落在这一块里。 */}
-          {/* One Task variables heading. Custom rows, detected refs, and time variables live in this block. */}
           <div className='space-y-2.5'>
             <div className='flex items-center justify-between gap-2'>
               <div className='flex min-w-0 items-center gap-1.5'>
@@ -699,7 +715,6 @@ export function SettingsSidebarPanel({
         </div>
       </section>
 
-      {/* 下段：运行高级属性，贴着底部控制台。/ Bottom: runtime properties beside the console. */}
       <section
         aria-label={t('advancedPropertiesRuntime')}
         className='flex min-h-0 flex-1 flex-col border-t border-border/70'
@@ -710,8 +725,6 @@ export function SettingsSidebarPanel({
           </h2>
         </div>
         <div className='min-h-0 flex-1 space-y-4 overflow-y-auto px-3 py-3'>
-          {/* 实时可观测性：仅集群模式有意义，下次提交生效 */}
-          {/* Realtime observability: meaningful in cluster mode only, applies on the next submit */}
           {executionMode === 'cluster' && onObservabilityModeChange ? (
             <div className='space-y-1.5'>
               <div className='flex items-center gap-2'>
@@ -743,8 +756,6 @@ export function SettingsSidebarPanel({
             </div>
           ) : null}
 
-          {/* 提交/停止超时：默认折叠；留空用全局默认，跟随任务版本，重新发布后生效 */}
-          {/* Submit/stop timeouts: collapsed by default; empty means the global default; versioned with the task and applied after republishing */}
           {executionMode === 'cluster' && onTaskTimeoutChange ? (
             <TimeoutSettingsSection
               submitTimeoutMinutes={submitTimeoutMinutes}
@@ -753,7 +764,6 @@ export function SettingsSidebarPanel({
               onTaskTimeoutChange={onTaskTimeoutChange}
             />
           ) : null}
-          {/* 作业告警：不跟随任务版本，保存即生效 / Job alerts: not versioned with the task, effective on save */}
           {alertTaskId ? (
             <TaskAlertSection
               taskId={alertTaskId}

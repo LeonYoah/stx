@@ -39,17 +39,11 @@ import type {
 } from '@/lib/services/sync';
 export type { SyncTaskTreeNode, SyncTask };
 
-/** 顶栏草稿保存状态 / Top-bar draft save status */
 export type DraftSaveStatus = 'idle' | 'saving' | 'saved' | 'error';
 import type {CustomVariableItem} from './CustomVariableDialog';
 import type {TaskScheduleValue} from './TaskScheduleSidebarPanel';
 import {formatDateTimeTz} from '@/lib/timezone';
 import {isReservedBuiltinVariableKey} from './builtin-time-variables';
-
-// ==========================================
-// 状态与类型定义
-// State and Type Definitions
-// ==========================================
 
 export interface EditorState {
   id?: number;
@@ -133,21 +127,12 @@ export interface UserFacingErrorState {
   category?: ErrorCategory;
   suggestion?: string;
   raw?: string;
-  // 能直接修复的错误给出一个跳转动作（如去插件市场安装连接器）。
-  // Fixable errors carry one navigation action (e.g. install the connector from the plugin market).
   action?: {label: string; href: string};
 }
 
-// 引擎缺连接器的原始措辞（SeaTunnel API-06）；后端已归类的消息里也保留这段原文。
-// The engine's raw "missing connector" wording (SeaTunnel API-06); backend-classified messages keep it verbatim.
 const ENGINE_CONNECTOR_MISSING_PATTERN =
   /Unable to create a (source|sink|transform) for identifier '([^']+)'/i;
 
-// 压平异常链的分层标记；有链时只认某一层确实报「找不到插件」的确定信号，否则深层原因
-// （如 JDBC 连不通）被 API-06 外层措辞包成同一句，不能算缺连接器。
-// Chain-layer markers for flattened exceptions; with a chain present, only a definitive
-// "plugin absent" signal in some layer counts — otherwise a deeper cause (e.g. JDBC
-// unreachable) wrapped in the same API-06 wording must not read as a missing connector.
 const CAUSED_BY_SPLIT = /\s*\|?\s*caused by:/i;
 const PLUGIN_ABSENT_PATTERNS = [
   /could not find any factor/i,
@@ -162,10 +147,6 @@ export interface ConnectorMissingInfo {
   identifier: string;
 }
 
-/**
- * 从错误消息中识别「集群缺连接器」；后端 error_code 与消息原文任一命中即可。
- * Detect "cluster lacks a connector" from an error; either the backend error_code or the raw message is enough.
- */
 export function parseConnectorMissingError(
   message: string,
   errorCode?: string,
@@ -192,8 +173,6 @@ export function parseConnectorMissingError(
   return null;
 }
 
-// 右侧属性边栏选项卡类型：设置 / 定时调度 / 版本历史 / 全局变量
-// Right sidebar tab types: settings / schedule / versions / globals
 export type RightSidebarTab =
   | 'settings'
   | 'templates'
@@ -226,23 +205,12 @@ export type MetricGroupKey =
   | 'status'
   | 'other';
 
-// ==========================================
-// 常量定义
-// Constants
-// ==========================================
-
 export const LOG_CHUNK_BASE_BYTES = 64 * 1024;
 export const LOG_CHUNK_MAX_BYTES = 1024 * 1024;
 export const EXPANDED_LOG_CHUNK_BASE_BYTES = 256 * 1024;
 export const EXPANDED_LOG_CHUNK_MAX_BYTES = 2 * 1024 * 1024;
 export const WORKSPACE_TABS_STORAGE_KEY = 'data-sync-studio:workspace-tabs';
 
-/**
- * 工作台左右侧栏开合偏好（localStorage）。
- * 左右各自独立；无「一键两边都收 / 专注模式」入口（#110 AC3）。
- * Workbench left/right sidebar collapse prefs (localStorage).
- * Sides are independent; no one-click collapse-both / Focus Mode entry (#110 AC3).
- */
 export const STUDIO_LAYOUT_STORAGE_KEY = 'stx_studio_layout_prefs';
 
 export type StudioLayoutPrefs = {
@@ -253,21 +221,14 @@ export type StudioLayoutPrefs = {
   consoleHeight: number;
 };
 
-/** 资源栏宽度下限/上限（px）。 / Explorer width bounds in px. */
 export const STUDIO_LEFT_WIDTH_MIN = 180;
 export const STUDIO_LEFT_WIDTH_MAX = 420;
-/** 右侧栏宽度下限/上限（px）。 / Right sidebar width bounds in px. */
 export const STUDIO_RIGHT_WIDTH_MIN = 280;
 export const STUDIO_RIGHT_WIDTH_MAX = 560;
-/** 控制台高度下限/上限与两档预设（px）。 / Console height bounds and snap presets in px. */
 export const STUDIO_CONSOLE_HEIGHT_MIN = 140;
 export const STUDIO_CONSOLE_HEIGHT_MAX = 560;
 export const STUDIO_CONSOLE_HEIGHT_COMPACT = 260;
 export const STUDIO_CONSOLE_HEIGHT_EXPANDED = 390;
-/**
- * 无 localStorage 记录时：左目录展开、右高级配置收起；之后记住上次开合与尺寸。
- * With no stored record: left explorer open, right advanced sidebar collapsed; then remember last state and sizes.
- */
 export const DEFAULT_STUDIO_LAYOUT_PREFS: StudioLayoutPrefs = {
   leftCollapsed: false,
   rightCollapsed: true,
@@ -299,10 +260,6 @@ function readStoredSize(
   return typeof value === 'number' && Number.isFinite(value) ? clamp(value) : fallback;
 }
 
-/**
- * 从 localStorage 读取工作台侧栏开合偏好；非法或缺失时回落默认值。
- * Read workbench sidebar collapse prefs from localStorage; fall back on invalid/missing data.
- */
 export function readStudioLayoutPrefs(
   storage?: Pick<Storage, 'getItem'> | null,
 ): StudioLayoutPrefs {
@@ -348,10 +305,6 @@ export function readStudioLayoutPrefs(
   }
 }
 
-/**
- * 将工作台侧栏开合偏好写入 localStorage（忽略配额等写入失败）。
- * Persist workbench sidebar collapse prefs to localStorage (ignore write failures).
- */
 export function writeStudioLayoutPrefs(
   prefs: StudioLayoutPrefs,
   storage?: Pick<Storage, 'setItem'> | null,
@@ -374,20 +327,9 @@ export function writeStudioLayoutPrefs(
       } satisfies StudioLayoutPrefs),
     );
   } catch {
-    // 隐私模式 / 配额满时静默忽略，不影响本次会话布局。
-    // Ignore private-mode / quota errors; in-session layout still works.
   }
 }
 
-/**
- * 按左右开合状态生成主网格列宽（收起列 0px 释放宽度；开关在顶栏两端，#110 AC11）。
- * Build main grid column widths (0px when collapsed frees width; toggles live on topbar ends, #110 AC11).
- *
- * 注意：主网格必须 column-gap:0，展开侧用侧栏自身 mr-2/ml-2 补间距，
- * 否则 0px 列旁的 gap 会留下细缝。
- * Note: the main grid must use column-gap:0 and open-side mr-2/ml-2 for spacing,
- * otherwise gap beside a 0px track leaves a hairline seam.
- */
 export function buildStudioGridTemplateColumns(
   leftCollapsed: boolean,
   rightCollapsed: boolean,
@@ -401,10 +343,6 @@ export function buildStudioGridTemplateColumns(
   return `${left} minmax(0,1fr) ${right}`;
 }
 
-/**
- * 编辑区与控制台的行高：最大化时控制台占满，分隔条叠在接缝上不占轨道。
- * Editor/console row heights: console fills the grid when maximized; the divider overlays the seam.
- */
 export function buildStudioGridTemplateRows(
   consoleMaximized: boolean,
   consoleHeight: number = DEFAULT_STUDIO_LAYOUT_PREFS.consoleHeight,
@@ -415,39 +353,17 @@ export function buildStudioGridTemplateRows(
   return `minmax(0,1fr) ${clampStudioConsoleHeight(consoleHeight)}px`;
 }
 
-// ==========================================
-// 响应式布局引擎（纯函数）
-// Responsive layout engine (pure functions)
-// ==========================================
-
-/** 工作台主区宽度模式：宽屏三栏 / 中屏互斥单栏 / 窄屏浮层抽屉。
- *  Workbench width tier: wide three-column / medium single-docked / compact overlay drawers. */
 export type StudioViewportMode = 'wide' | 'medium' | 'compact';
 
-/** 顶栏紧凑档位：完整 / 紧凑图标 / 极窄折叠。
- *  Topbar density tier: full / compact icon actions / narrow folded inspect menu. */
 export type StudioTopbarTier = 'wide' | 'medium' | 'compact';
 
-/** 主区三档断点：≥1280 双侧常驻 / 960–1279 单侧停靠 / <960 浮层抽屉。
- *  Main-grid breakpoints: ≥1280 dual docked / 960–1279 single docked / <960 overlay drawers. */
 export const STUDIO_WIDE_BREAKPOINT = 1280;
 export const STUDIO_MEDIUM_BREAKPOINT = 960;
-/** 顶栏三档断点：≥1200 全显 / 900–1199 图标化 / <900 探查动作并入主菜单。
- *  Topbar breakpoints: ≥1200 full / 900–1199 icon-only / <900 inspect actions fold into the menu. */
 export const STUDIO_TOPBAR_WIDE_BREAKPOINT = 1200;
 export const STUDIO_TOPBAR_MEDIUM_BREAKPOINT = 900;
-/** 任何停靠组合下中栏编辑区必须保留的最小宽度（px）。
- *  Minimum center editor width preserved under any docked combination (px). */
 export const STUDIO_CENTER_MIN_WIDTH = 420;
-/** 控制台动态夹紧时编辑区保留的最小高度（px）。
- *  Minimum editor height preserved while the console height is dynamically clamped (px). */
 export const STUDIO_EDITOR_MIN_HEIGHT = 180;
 
-/**
- * 主区宽度模式：未测量首帧（<=0，含 SSR）一律回落 'wide'，与服务端默认布局一致，零水合差异。
- * Width tier: an unmeasured first frame (<=0, incl. SSR) falls back to 'wide', matching the
- * server-rendered default so hydration stays identical.
- */
 export function resolveStudioViewportMode(
   containerWidth: number,
 ): StudioViewportMode {
@@ -457,10 +373,6 @@ export function resolveStudioViewportMode(
   return containerWidth >= STUDIO_MEDIUM_BREAKPOINT ? 'medium' : 'compact';
 }
 
-/**
- * 顶栏紧凑档位：未测量首帧（<=0）回落 'wide'，与 SSR 输出一致。
- * Topbar tier: an unmeasured first frame (<=0) falls back to 'wide', matching SSR output.
- */
 export function resolveStudioTopbarTier(
   containerWidth: number,
 ): StudioTopbarTier {
@@ -473,12 +385,8 @@ export function resolveStudioTopbarTier(
 }
 
 export interface StudioEffectiveLayoutInput {
-  /** 主工作区容器实测宽高；<=0 表示尚未测量（SSR 首帧）。
-   *  Measured workspace size; <=0 means not measured yet (SSR first frame). */
   containerWidth: number;
   containerHeight: number;
-  /** 用户侧的开合态（渲染态，不区分持久化来源）。
-   *  Rendered collapse flags (user-facing state, regardless of persistence). */
   leftCollapsed: boolean;
   rightCollapsed: boolean;
   leftWidth: number;
@@ -490,34 +398,19 @@ export interface StudioEffectiveLayoutInput {
 export interface StudioEffectiveLayout {
   viewportMode: StudioViewportMode;
   topbarTier: StudioTopbarTier;
-  /** 是否以浮层抽屉承载左右侧栏。 / Whether sidebars render as overlay drawers. */
   overlaySidebars: boolean;
-  /** 实际停靠在网格列中的开合态（窄屏均为收起，中屏双开时右栏暂收）。
-   *  Docked-in-grid collapse flags (both collapsed in compact; medium tucks the right
-   *  when both are open). */
   dockedLeftCollapsed: boolean;
   dockedRightCollapsed: boolean;
-  /** 中栏 ≥420px 保护后的渲染宽度与当前拖拽上限。
-   *  Render widths after the ≥420px center guard plus the live drag ceilings. */
   effectiveLeftWidth: number;
   effectiveRightWidth: number;
   maxLeftWidth: number;
   maxRightWidth: number;
-  /** 矮容器保护编辑区后的渲染控制台高与拖拽上限。
-   *  Render console height after the short-container guard plus its drag ceiling. */
   effectiveConsoleHeight: number;
   maxConsoleHeight: number;
   gridTemplateColumns: string;
   gridTemplateRows: string;
 }
 
-/**
- * 计算本次渲染的安全布局值：宽屏保护中栏、中屏单侧停靠、窄屏浮层抽屉、矮容器夹紧控制台。
- * 所有动态夹紧只作用于渲染值，绝不回写用户已保存的 localStorage 偏好。
- * Resolve safe render-time layout values: the wide tier guards the center column, medium
- * docks at most one sidebar, compact switches to overlay drawers, and short containers
- * clamp the console. Dynamic clamps never write back to persisted localStorage prefs.
- */
 export function resolveEffectiveStudioLayout(
   input: StudioEffectiveLayoutInput,
 ): StudioEffectiveLayout {
@@ -536,9 +429,6 @@ export function resolveEffectiveStudioLayout(
   const overlaySidebars = viewportMode === 'compact';
 
   const dockedLeftCollapsed = overlaySidebars ? true : leftCollapsed;
-  // 中屏只允许单侧停靠：左栏开着时右栏一律按停靠收起（瞬态兜底，不碰存储值）。
-  // Medium docks one side at most: while the left is open the right is treated as
-  // docked-collapsed (a render-time fallback, persisted prefs untouched).
   const dockedRightCollapsed =
     overlaySidebars ||
     rightCollapsed ||
@@ -550,14 +440,8 @@ export function resolveEffectiveStudioLayout(
   let maxRightWidth = STUDIO_RIGHT_WIDTH_MAX;
 
   if (containerWidth > 0 && (!dockedLeftCollapsed || !dockedRightCollapsed)) {
-    // 侧栏预算 = 容器宽 - 中栏下限；停靠侧栏合计不得挤破中栏 420px。
-    // Sidebar budget = container width minus the center floor; docked sidebars may not
-    // squeeze the center under 420px.
     const budget = Math.max(0, containerWidth - STUDIO_CENTER_MIN_WIDTH);
     if (!dockedLeftCollapsed && !dockedRightCollapsed) {
-      // 双侧停靠（仅宽屏可达）：总和超预算时先退到各自下限，剩余空间按超出占比分配。
-      // Dual dock (only reachable in wide): shrink each toward its floor, then split the
-      // leftover budget by overshoot share.
       const floorLeft = Math.min(STUDIO_LEFT_WIDTH_MIN, budget);
       const floorRight = Math.min(STUDIO_RIGHT_WIDTH_MIN, budget);
       const wantLeft = effectiveLeftWidth;
@@ -577,8 +461,6 @@ export function resolveEffectiveStudioLayout(
           );
         }
       }
-      // 拖拽上限联动：一侧越宽，另一侧能拖到的上限越小。
-      // Drag ceilings interlock: the wider one side already is, the less the other may take.
       maxLeftWidth = Math.min(
         STUDIO_LEFT_WIDTH_MAX,
         Math.max(STUDIO_LEFT_WIDTH_MIN, budget - effectiveRightWidth),
@@ -588,9 +470,6 @@ export function resolveEffectiveStudioLayout(
         Math.max(STUDIO_RIGHT_WIDTH_MIN, budget - effectiveLeftWidth),
       );
     } else if (!dockedLeftCollapsed) {
-      // 单侧停靠：预算不足下限时退到 160px 兜底，优先保住中栏而不是侧栏下限。
-      // Single dock: below the floor budget it settles at a 160px fallback — the center
-      // wins over the sidebar's own minimum.
       maxLeftWidth =
         budget >= STUDIO_LEFT_WIDTH_MIN
           ? Math.min(STUDIO_LEFT_WIDTH_MAX, budget)
@@ -609,17 +488,11 @@ export function resolveEffectiveStudioLayout(
   let effectiveConsoleHeight = clampStudioConsoleHeight(consoleHeight);
   if (containerHeight > 0) {
     if (containerHeight - STUDIO_EDITOR_MIN_HEIGHT >= STUDIO_CONSOLE_HEIGHT_MIN) {
-      // 常规高度：控制台高不超过「容器高 - 编辑区下限 180px」，但用户偏好本身不改。
-      // Normal heights: console tops out at container minus the 180px editor floor,
-      // while the stored preference itself stays untouched.
       maxConsoleHeight = Math.min(
         STUDIO_CONSOLE_HEIGHT_MAX,
         containerHeight - STUDIO_EDITOR_MIN_HEIGHT,
       );
     } else {
-      // 极矮容器：编辑区与控制台都保不住下限，控制台按比例 45% 分配，编辑区吃剩余空间。
-      // Extremely short container: neither floor holds, so the console takes ~45%
-      // and the editor keeps the remainder.
       maxConsoleHeight = Math.max(110, Math.floor(containerHeight * 0.45));
     }
     effectiveConsoleHeight = Math.min(
@@ -640,14 +513,7 @@ export function resolveEffectiveStudioLayout(
     maxRightWidth,
     effectiveConsoleHeight,
     maxConsoleHeight,
-    // 直接拼接动态夹紧后的列宽，不再经过 buildStudioGridTemplateColumns 二次夹回下限，
-    // 确保网格轨道与有效宽及分隔条坐标严格一致。
-    // Format columns directly from the dynamically clamped widths without re-clamping via
-    // buildStudioGridTemplateColumns, keeping grid tracks and split handle positions aligned.
     gridTemplateColumns: `${dockedLeftCollapsed ? '0px' : `${effectiveLeftWidth}px`} minmax(0,1fr) ${dockedRightCollapsed ? '0px' : `${effectiveRightWidth}px`}`,
-    // 动态夹紧值可能低于 STUDIO_CONSOLE_HEIGHT_MIN，不能再过 clampStudioConsoleHeight。
-    // The dynamic clamp may dip below STUDIO_CONSOLE_HEIGHT_MIN, so it must not be
-    // re-clamped by clampStudioConsoleHeight.
     gridTemplateRows: consoleMaximized
       ? '0px minmax(0,1fr)'
       : `minmax(0,1fr) ${effectiveConsoleHeight}px`,
@@ -725,11 +591,6 @@ export const ENV_OPTION_METADATA: Record<
     requiredMode: 'OPTIONAL',
   },
 };
-
-// ==========================================
-// Monaco / HOCON 语言辅助函数与变量智能补全
-// Monaco / HOCON Language Helpers & Variable Autocompletion
-// ==========================================
 
 export interface BuiltinVariableSuggestion {
   key: string;
@@ -895,7 +756,6 @@ export function resolveVariableCompletionContext(
     };
   }
 
-  // 若在光标前已存在闭合的 '}}'，说明当前不在变量占位符内部
   const closeIndex = textBefore.indexOf('}}', lastOpenIndex + 2);
   if (closeIndex >= 0) {
     return {
@@ -922,9 +782,8 @@ export function resolveVariableCompletionContext(
 
   const leadingSpaces = rawInside.match(/^\s*/)?.[0] || '';
   const query = rawInside.slice(leadingSpaces.length);
-  const startColumn = lastOpenIndex + 2 + leadingSpaces.length + 1; // 1-based index
+  const startColumn = lastOpenIndex + 2 + leadingSpaces.length + 1;
 
-  // 检查光标后是否有闭合的 '}}' 或未完成的变量标识符
   const closingMatch = textAfter.match(/^([a-zA-Z0-9_.-]*\s*\}\})/);
   let endColumn = column;
   let hasClosingBraces = false;
@@ -967,7 +826,6 @@ export function resolveVariableSuggestions(
   const seenKeys = new Set<string>();
   const suggestions: Monaco.languages.CompletionItem[] = [];
 
-  // 1. 任务自定义变量（最高优先级：前缀 0_，确保模糊搜索与一键回显首选）
   for (const row of customVariables || []) {
     const key = row.key?.trim();
     if (!key || seenKeys.has(key)) {continue;}
@@ -990,7 +848,6 @@ export function resolveVariableSuggestions(
     });
   }
 
-  // 2. 全局变量（次高优先级：前缀 1_）
   for (const gv of globalVariables || []) {
     const key = gv.key?.trim();
     if (!key || seenKeys.has(key)) {continue;}
@@ -1012,7 +869,6 @@ export function resolveVariableSuggestions(
     });
   }
 
-  // 3. 平台内置系统变量（优先级：前缀 2_）
   for (const sys of BUILTIN_VARIABLE_SUGGESTIONS) {
     const key = sys.key;
     if (seenKeys.has(key)) {continue;}
@@ -1156,10 +1012,6 @@ export function formatMetadataValue(value: unknown): string {
   }
 }
 
-/**
- * 将 3.0 valueConstraints 链压成可读摘要（hover 用）。
- * Flatten 3.0 valueConstraints chains into short hover hints.
- */
 export function formatValueConstraintHints(
   optionKey: string,
   constraints: unknown,
@@ -1392,10 +1244,6 @@ export function resolveEnumSuggestRange(position: {
   };
 }
 
-/**
- * 光标是否落在已写完的枚举值末尾（含引号外），此时 Enter 应换行而非再次采纳补全。
- * Whether the cursor sits at/after a finished enum value so Enter should insert a newline.
- */
 export function isCursorAtFinishedEnumValue(
   bounds: OptionAssignmentContext['bounds'],
   column: number,
@@ -1414,13 +1262,9 @@ export function isCursorAtFinishedEnumValue(
   if (!matchesEnum) {
     return false;
   }
-  // 带引号：落在闭合引号上或之后视为写完。
-  // Quoted: finished when cursor is on/after the closing quote.
   if (bounds.quoted) {
     return column >= bounds.endColumn;
   }
-  // 无引号：光标在值末尾或之后视为写完（行尾按 Enter 换行）。
-  // Unquoted: finished when cursor is at/after the value token end.
   return column >= bounds.endColumn;
 }
 
@@ -1490,8 +1334,6 @@ export function ensureSyncHoconLanguage(monaco: typeof Monaco) {
     colors: {},
   });
 
-  // 注册高对比度暗色与亮色差异对比主题，彻底解决暗黑模式下差异行对比度过低、看不清的问题
-  // Register high-contrast dark and light diff themes to resolve dim diff lines in dark mode
   monaco.editor.defineTheme('sync-diff-dark', {
     base: 'vs-dark',
     inherit: true,
@@ -1540,11 +1382,6 @@ export function ensureSyncHoconLanguage(monaco: typeof Monaco) {
     },
   });
 }
-
-// ==========================================
-// 通用与对比工具函数
-// General and Comparison Utilities
-// ==========================================
 
 export function getSyncJobClusterId(job: SyncJobSummary | null): number | null {
   const raw = job?.submit_spec?.cluster_id;
@@ -1611,8 +1448,6 @@ export function isEditorDraftDirty(
   );
 }
 
-// 顶栏保存段跟随草稿，而不是保存成功后的短暂确认。
-// The toolbar save segment follows the draft instead of a short post-save confirmation.
 export type StudioSaveSegment = 'pending' | 'save' | 'saved';
 
 export function studioSaveSegment(input: {
@@ -1623,18 +1458,12 @@ export function studioSaveSegment(input: {
   if (input.pending) {
     return 'pending';
   }
-  // 没有文件，或正文 / 右侧栏把草稿弄脏，都回到「保存」。
-  // No file, or a dirty draft from the body or the right sidebar, returns to Save.
   if (!input.hasFile || input.dirty) {
     return 'save';
   }
   return 'saved';
 }
 
-/**
- * 从编辑器状态构建保存草稿 / 更新任务的请求体（纯函数，供手动保存与离开前批量落盘复用）。
- * Build create/update task payload from editor state (pure; reused by manual save and leave flush).
- */
 export function buildTaskPayloadFromEditor(
   editor: EditorState,
   customVariableRows: VariableRow[],
@@ -1655,8 +1484,6 @@ export function buildTaskPayloadFromEditor(
     job_name: editor.name.trim(),
     definition: {
       ...editor.definition,
-      // 共享字段与后端双写约定保持一致：access_level 为准，is_public 由它推导。
-      // Keep the backend dual-write contract: access_level is canonical and is_public is derived from it.
       access_level: accessLevel,
       is_public: accessLevel !== 'private',
       collaborators: Array.isArray(editor.definition?.collaborators)
@@ -1703,12 +1530,6 @@ export function buildTaskPayloadFromEditor(
   };
 }
 
-/**
- * 是否存在未落盘草稿风险（用于离开拦截 / beforeunload）。
- * Whether unsaved draft risk exists (for leave intercept / beforeunload).
- * 只读任务不计入；保存中或失败未恢复也算风险。
- * Read-only tasks are excluded; in-flight or unrecovered failed saves also count.
- */
 export function hasWorkbenchUnsavedRisk(options: {
   drafts: Record<number, EditorDraftState>;
   saveStatus: DraftSaveStatus;
@@ -1722,10 +1543,6 @@ export function hasWorkbenchUnsavedRisk(options: {
   );
 }
 
-/**
- * 判断站内导航目标是否会离开工作台路由。
- * Whether an in-app navigation target leaves the workbench route.
- */
 export function isLeavingWorkbenchPath(
   href: string,
   currentPathname: string,
@@ -1760,11 +1577,6 @@ export function isLeavingWorkbenchPath(
     pathname === '/workbench' || pathname.startsWith('/workbench/');
   return !stayingOnWorkbench;
 }
-
-// ==========================================
-// Checkpoint 徽章与字段格式化
-// Checkpoint Badges and Field Formatters
-// ==========================================
 
 export function getCheckpointStatusBadgeClass(status?: string): string {
   switch ((status || '').toUpperCase()) {
@@ -1850,7 +1662,6 @@ export function formatCheckpointFieldValue(
   }
   return String(value);
 }
-
 
 export function buildCheckpointInspectSummary(
   result: RuntimeStorageCheckpointInspectResult | null,
@@ -1969,11 +1780,6 @@ export function getPendingActionLabel(
   }
 }
 
-// ==========================================
-// 树操作与过滤工具函数
-// Tree Manipulation and Filtering Utilities
-// ==========================================
-
 export function toObject(value: unknown): Record<string, unknown> {
   if (value && typeof value === 'object' && !Array.isArray(value)) {
     return value as Record<string, unknown>;
@@ -2065,10 +1871,6 @@ export function listMoveTargets(
   return options;
 }
 
-/**
- * 获取树节点的面包屑路径分段列表
- * Retrieve breadcrumb path segments for a tree node
- */
 export function getNodeBreadcrumbSegments(
   nodes: SyncTaskTreeNode[],
   targetId: number | null,
@@ -2108,9 +1910,6 @@ export function patchTreeNode(
         current_version: task.current_version,
         status: task.status,
         job_name: task.job_name,
-        // 权限装饰字段也要同步：共享弹窗保存后树节点的只读/协作标记必须跟随最新权限。
-        // Permission decoration must sync too: after saving the share popover the tree node's
-        // read-only / collaboration markers have to track the latest permissions.
         can_edit: task.can_edit ?? node.can_edit,
         can_run: task.can_run ?? node.can_run,
         is_owner: task.is_owner ?? node.is_owner,
@@ -2137,8 +1936,6 @@ export function isNodeMatchingScope(
     return true;
   }
 
-  // 「我的」按真实创建人判定：后端 is_owner 对管理员恒为 true（可管理语义），不能用作"我创建的"依据。
-  // "Mine" keys off the real creator: backend is_owner is always true for admins (manage semantics), so it can't mean "created by me".
   const isMine =
     Boolean(currentUserId) && node.created_by === currentUserId;
   const isCollaborator = Boolean(node.is_collaborator);
@@ -2148,8 +1945,6 @@ export function isNodeMatchingScope(
   }
 
   if (scope === 'mine_and_public') {
-    // 「我的」= 我创建 + 我协作；他人公开任务不归我，留在「全部」看（保留 scope 值兼容 localStorage 存档）。
-    // "Mine" = created-by-me + collaborated; others' public tasks stay under "All" (scope key kept for localStorage compat).
     return isMine || isCollaborator;
   }
 
@@ -2175,8 +1970,6 @@ export function filterTree(
 
       if (node.node_type === 'folder') {
         const matchesKeyword = !trimmed || node.name.toLowerCase().includes(trimmed);
-        // 有可见子节点时保留路径外壳；空目录按关键字与作用域判定，避免「我的/我的与公开」误藏自己的空文件夹。
-        // Keep path shells when children remain visible; empty folders must still pass keyword + scope so owned empties stay in mine views.
         if (children.length > 0) {
           return {...node, children};
         }
@@ -2198,11 +1991,6 @@ export function filterTree(
     .filter(Boolean) as SyncTaskTreeNode[];
 }
 
-// ==========================================
-// 变量与调度校验工具函数
-// Variable and Schedule Validation Utilities
-// ==========================================
-
 export function detectVariables(content: string): string[] {
   const matches = [...content.matchAll(/\{\{\s*([^{}]+?)\s*\}\}/g)];
   return Array.from(
@@ -2212,12 +2000,8 @@ export function detectVariables(content: string): string[] {
   ).sort();
 }
 
-// 单一实现移至 builtin-time-variables.ts（叶子模块，避免与 CustomVariableDialog 形成环）
-// Canonical implementation moved to builtin-time-variables.ts (leaf module, avoids a cycle with CustomVariableDialog)
 export {isReservedBuiltinVariableKey};
 
-// 校验自定义变量列表的合法性（保留字与重名检查）
-// Validate custom variable rows (check reserved keywords and duplicates)
 export function validateCustomVariableRows(
   rows: VariableRow[],
   t: ReturnType<typeof useTranslations<'workbenchStudio'>>,
@@ -2295,8 +2079,6 @@ export function hasDuplicateWorkspaceName(
   return listSiblingNames(tree, parentId, excludeId).includes(normalized);
 }
 
-// 从 "submit job failed: status=NNN body={...}" 的 body JSON 中取出引擎返回的 message 字段
-// Pull the engine-returned "message" field out of a "submit job failed ... body={...}" envelope
 function extractEngineBodyMessage(raw: string): string | null {
   const match = raw.match(/body=\s*(\{[\s\S]*\})\s*$/);
   if (!match) {
@@ -2312,20 +2094,14 @@ function extractEngineBodyMessage(raw: string): string | null {
       return (parsed as {message: string}).message;
     }
   } catch {
-    // 非 JSON body（如纯文本错误）直接返回 null
-    // Non-JSON body (plain-text errors) just returns null
   }
   return null;
 }
 
-// FQCN 类名缩写为简单名，提升错误可读性
-// Shorten fully-qualified class names to simple names for readability
 function shortenExceptionNames(text: string): string {
   return text.replace(/\b(?:[a-zA-Z_$][\w$]*\.){2,}([A-Z][\w$]*)/g, '$1');
 }
 
-// 堆栈区展示解码后的引擎堆栈（真实换行），信封行保留作上下文
-// Stacktrace view shows the decoded engine stack (real newlines); the envelope line stays as context
 function formatRawForDisplay(raw: string, engineMessage: string): string {
   if (!engineMessage) {
     return raw;
@@ -2337,11 +2113,7 @@ function formatRawForDisplay(raw: string, engineMessage: string): string {
   return head ? `${head}\n\n${engineMessage}` : engineMessage;
 }
 
-// 提取堆栈中最深一层的 Caused by 内容；没有 caused-by 层时返回 null
-// Extract the deepest "Caused by" payload from a stacktrace; null when absent
 function extractDeepestCause(text: string): string | null {
-  // 最后一次 "caused by" 才是最深层；单行 "a | caused by: A | caused by: B" 与 Java 多行堆栈同适用
-  // The last "caused by" is the deepest; covers both single-line pipe form and multi-line Java stacks
   const idx = text.toLowerCase().lastIndexOf('caused by:');
   if (idx < 0) {
     return null;
@@ -2353,8 +2125,6 @@ function extractDeepestCause(text: string): string | null {
   return value || null;
 }
 
-// 把引擎堆栈压缩成 "外层错误描述 — 最深层原因" 的一句话摘要
-// Condense an engine stacktrace into an "outer error — deepest cause" one-liner
 function summarizeEngineMessage(message: string, fallback: string): string {
   const lines = message
     .split(/\r?\n/)
@@ -2385,19 +2155,12 @@ export function formatSyncUserFacingError(
       ? String((error as {errorCode?: unknown}).errorCode ?? '')
       : '';
 
-  // 清洗引擎或包装层的套娃前缀
-  // Clean nested wrapper prefixes from engine or RPC layers
   const cleanMessage = rawMessage
     .replace(/^sync:\s*/, '')
     .replace(/^java\.lang\.RuntimeException:\s*/, '')
     .replace(/^org\.apache\.seatunnel\.common\.exception\.\w+:\s*/, '')
     .trim();
 
-  // 0. 连接器已安装但引擎初始化失败：必须先于缺连接器判定——消息尾部仍带 "Unable to create"
-  // 措辞，不挡掉会被当成缺插件误报；真实 cause 只在引擎 master 日志里。
-  // 0. Installed-but-init-failed must precede the missing-connector check — the message tail
-  // still carries "Unable to create" wording and would otherwise misread as a missing plugin;
-  // the real cause only exists in the engine master log.
   if (
     errorCode === 'connector_init_failed' ||
     /is installed on the cluster but the engine failed to initialize/i.test(rawMessage)
@@ -2411,8 +2174,6 @@ export function formatSyncUserFacingError(
     };
   }
 
-  // 0.1 集群缺连接器：预览会注入 Http sink，用户没写过它，需要单独说明是预览本身依赖 HTTP 连接器。
-  // 0.1 Cluster lacks a connector: preview injects an Http sink the user never wrote, so say preview itself needs it.
   const missingConnector = parseConnectorMissingError(rawMessage, errorCode);
   if (missingConnector) {
     const previewSink =
@@ -2438,8 +2199,6 @@ export function formatSyncUserFacingError(
       },
     };
   }
-  // 1. 未发布版本检查（运行 / 恢复 / 定时等正式入口要求至少发布一次）
-  // Unpublished gate: run / recover / schedule require at least one published version.
   if (rawMessage.includes('sync: task has not been published')) {
     return {
       title: t('saveRequiredTitle'),
@@ -2449,8 +2208,6 @@ export function formatSyncUserFacingError(
     };
   }
 
-  // 1.1 上一次提交结果还在确认中（409）：提示作业和截止时间，避免用户反复点运行
-  // 1.1 Previous submit still being confirmed (409): name the job and deadline so users stop clicking run again
   const pendingSubmit = parseSubmitOutcomePendingError(rawMessage);
   if (pendingSubmit) {
     return {
@@ -2463,9 +2220,6 @@ export function formatSyncUserFacingError(
     };
   }
 
-  // 1.2 未定义模板变量检查（仅匹配明确未定义信号，避免把含「{{变量}}」提示的普通 HOCON 语法错误误报为未定义变量）
-  // Undefined template variable check — only match explicit undefined signals; do not treat ordinary HOCON
-  // syntax errors whose humanized hint merely mentions "{{变量}}" as undefined-variable failures.
   if (
     /undefined template variable/i.test(cleanMessage) ||
     /未在任务自定义变量或全局变量中配置/i.test(cleanMessage)
@@ -2479,11 +2233,6 @@ export function formatSyncUserFacingError(
     };
   }
 
-  // 引擎返回的堆栈解包为 "外层简述 — 最深层 Caused by" 摘要；分类探测先走最深原因，
-  // 中间层包装措辞（如 Failed connecting）不得盖过真实根因，没命中再退回整条消息保持原有匹配宽度。
-  // Engine stacktraces unwrap to an "outer — deepest Caused-by" summary; classification probes
-  // the deepest cause first so intermediate wrappers can't mask the real root cause, then falls
-  // back to the whole message to preserve the original match breadth.
   const engineBodyMessage = extractEngineBodyMessage(rawMessage) ?? '';
   const description = summarizeEngineMessage(
     engineBodyMessage || cleanMessage,
@@ -2499,10 +2248,6 @@ export function formatSyncUserFacingError(
   ].filter((probe): probe is string => Boolean(probe));
 
   for (const probe of probes) {
-    // 2. 库表未找到或 Schema 映射失败（只认明确的表缺失措辞："resolution failed" 会误吞
-    // tablePath 解析里的连接/驱动等深层失败，不再归为库表问题）
-    // Table/schema mismatch — only explicit table-missing wording counts; "resolution failed"
-    // would mislabel deeper tablePath failures (connect/driver) as schema problems.
     if (
       /table[^\n]*(?:doesn't exist|does not exist)/i.test(probe) ||
       /unknown table/i.test(probe) ||
@@ -2518,7 +2263,6 @@ export function formatSyncUserFacingError(
       };
     }
 
-    // 3. 网络连通性或超时
     if (
       /connection.*(?:refused|timed out|reset)/i.test(probe) ||
       /Communications link failure/i.test(probe) ||
@@ -2533,9 +2277,6 @@ export function formatSyncUserFacingError(
       };
     }
 
-    // 4. 账号认证或权限（只认明确的认证失败信号；裸 "password" 会误吞配置/字段类报错）
-    // Auth — only explicit auth-failure signals; a bare "password" would mislabel
-    // config/field errors that merely mention the word.
     if (
       /access denied/i.test(probe) ||
       /authentication failed/i.test(probe) ||
@@ -2552,9 +2293,6 @@ export function formatSyncUserFacingError(
       };
     }
 
-    // 5. HOCON 语法结构错误（含后端 humanize 的「未加双引号的 {{变量}} 或未闭合括号」歧义提示，按语法错误展示）
-    // HOCON syntax/structure errors — including the backend humanized ambiguous hint that mentions
-    // unquoted "{{变量}}" OR unmatched braces; keep those as syntax errors, not undefined variables.
     if (
       /configparsefailed/i.test(probe) ||
       /配置解析失败/i.test(probe) ||
@@ -2572,7 +2310,6 @@ export function formatSyncUserFacingError(
     }
   }
 
-  // 6. 默认通用/运行时错误
   return {
     title: fallbackTitle,
     description: description || t('unknownError'),
@@ -2581,8 +2318,6 @@ export function formatSyncUserFacingError(
   };
 }
 
-// 将 definition 中的 custom_variables 与 custom_variable_types 转换为表格行列表
-// Convert custom_variables and custom_variable_types from task definition into variable rows
 export function toVariableRows(
   value: unknown,
   typesValue?: unknown,
@@ -2607,8 +2342,6 @@ export function toVariableRows(
     });
 }
 
-// 将自定义变量列表转换为任务定义中的键值映射
-// Convert custom variable rows to key-value record for task definition
 export function fromVariableRows(rows: VariableRow[]): Record<string, string> {
   const result: Record<string, string> = {};
   for (const row of rows) {
@@ -2621,8 +2354,6 @@ export function fromVariableRows(rows: VariableRow[]): Record<string, string> {
   return result;
 }
 
-// 将自定义变量列表转换为任务定义中的类型映射
-// Convert custom variable rows to type mapping record for task definition
 export function fromVariableTypes(
   rows: VariableRow[],
 ): Record<string, 'string' | 'secret'> {
@@ -2645,13 +2376,8 @@ export function getExecutionMode(definition: SyncJSON | undefined): ExecutionMod
   return 'cluster';
 }
 
-/** 任务的实时可观测性设置 / Task realtime observability setting. */
 export type ObservabilityMode = 'auto' | 'on' | 'off';
 
-/**
- * 读取任务定义里的实时可观测性设置，缺省或非法值按 auto。
- * Read the realtime observability setting from the task definition; missing or invalid values mean auto.
- */
 export function getObservabilityMode(definition: SyncJSON | undefined): ObservabilityMode {
   const value = String(definition?.observability ?? '').toLowerCase();
   if (value === 'on' || value === 'off') {
@@ -2667,11 +2393,6 @@ const REALTIME_ENGINE_RUNNING_STATUSES = new Set([
   'doing_savepoint',
 ]);
 
-/**
- * 作业的实时诊断入口信息。supported 由后端按集群版本判定后写入 submit_spec.observability，前端不比较版本。
- * Realtime insight entry info for a job. `supported` is decided by the backend from the cluster version and stored
- * in submit_spec.observability; the frontend never compares versions itself.
- */
 export function getRealtimeEntry(job?: SyncJobSummary | null): {
   supported: boolean;
   injected: boolean;
@@ -2680,23 +2401,19 @@ export function getRealtimeEntry(job?: SyncJobSummary | null): {
 } {
   const spec = (job?.submit_spec ?? {}) as Record<string, unknown>;
   const record = (spec.observability ?? {}) as Record<string, unknown>;
+  const isK8sApp = spec.execution_backend === 'kubernetes_application';
   const clusterId = Number(spec.cluster_id ?? 0);
   const engineJobId = String(job?.engine_job_id ?? '').trim();
   return {
-    supported: record.supported === true,
-    injected: record.injected === true,
+    supported: !isK8sApp && record.supported === true,
+    injected: !isK8sApp && record.injected === true,
     running: REALTIME_ENGINE_RUNNING_STATUSES.has(String(job?.status ?? '')),
     webuiPath:
-      clusterId > 0 && engineJobId
+      !isK8sApp && clusterId > 0 && engineJobId
         ? `/api/v1/clusters/${clusterId}/webui/#/jobs/${encodeURIComponent(engineJobId)}`
         : '',
   };
 }
-
-// ==========================================
-// 预览与作业状态工具函数
-// Preview and Job State Utilities
-// ==========================================
 
 export function extractPreviewRows(
   resultPreview: SyncJSON | undefined,
@@ -2825,17 +2542,11 @@ export function getEngineEndpointLabel(job: SyncJobSummary | null): string {
   return '-';
 }
 
-/** 任务级超时覆盖的取值范围（分钟），与后端一致 / Task timeout override range in minutes, matching the backend. */
 export const TASK_TIMEOUT_MIN_MINUTES = 1;
 export const TASK_TIMEOUT_MAX_MINUTES = 120;
 
-/** 任务定义里的超时覆盖键 / Timeout override keys in the task definition. */
 export type TaskTimeoutKey = 'submit_timeout_minutes' | 'stop_timeout_minutes';
 
-/**
- * 读取任务定义里的超时覆盖值（分钟），未设置返回空串，供输入框回显。
- * Read a timeout override (minutes) from the task definition; unset returns '' for the input.
- */
 export function getTaskTimeoutMinutes(definition: SyncJSON | undefined, key: TaskTimeoutKey): string {
   const value = definition?.[key];
   if (value === undefined || value === null || String(value).trim() === '') {
@@ -2844,10 +2555,6 @@ export function getTaskTimeoutMinutes(definition: SyncJSON | undefined, key: Tas
   return String(value).trim();
 }
 
-/**
- * 解析超时输入：空串表示用全局默认（返回 null），合法整数返回分钟数，非法返回 undefined。
- * Parse a timeout input: '' means the global default (null), a valid whole number returns minutes, otherwise undefined.
- */
 export function parseTaskTimeoutInput(raw: string): number | null | undefined {
   const trimmed = raw.trim();
   if (trimmed === '') {
@@ -2863,10 +2570,6 @@ export function parseTaskTimeoutInput(raw: string): number | null | undefined {
   return minutes;
 }
 
-/**
- * 提交请求没拿到回复、仍在等引擎确认的作业。
- * A job whose submit got no reply and is still waiting for the engine to confirm it.
- */
 export function isSubmitOutcomeUnknown(job?: SyncJobSummary | null): boolean {
   return (
     String(job?.status || '').toLowerCase() === 'pending' &&
@@ -2874,46 +2577,28 @@ export function isSubmitOutcomeUnknown(job?: SyncJobSummary | null): boolean {
   );
 }
 
-/**
- * 提交确认超时、已被判为失败的作业。
- * A job whose submit confirmation expired and was marked failed.
- */
 export function isSubmitOutcomeExpired(job?: SyncJobSummary | null): boolean {
   return String(job?.submit_spec?.submit_outcome || '') === 'expired';
 }
 
-/** 提交确认截止时间（RFC3339）/ The submit confirmation deadline (RFC3339). */
 export function getSubmitOutcomeDeadline(job?: SyncJobSummary | null): string | undefined {
   const value = String(job?.submit_spec?.submit_deadline || '').trim();
   return value || undefined;
 }
 
-/** 提交超时时长（分钟），用于提示文案 / The submit timeout in minutes, for hint text. */
 export function getSubmitTimeoutMinutes(job?: SyncJobSummary | null): number {
   const seconds = Number(job?.submit_spec?.submit_timeout_seconds || 0);
   return seconds > 0 ? Math.max(1, Math.round(seconds / 60)) : 5;
 }
 
-/**
- * 停止请求没拿到回复、仍在等引擎确认的作业。
- * A job whose stop request got no reply and is still waiting for the engine to confirm it.
- */
 export function isCancelOutcomeUnknown(job?: SyncJobSummary | null): boolean {
   return String(job?.result_preview?.cancel_outcome || '') === 'unknown';
 }
 
-/** 停止已超时仍未停下（后端派生）/ The stop is overdue and the job has not stopped (derived by the backend). */
 export function isCancelOverdue(job?: SyncJobSummary | null): boolean {
   return job?.cancel_overdue === true;
 }
 
-/**
- * 停止请求越过截止时间后引擎仍报运行：对账已把作业回退为运行中并标记 reverted，提示可重新停止。
- * 仅在作业仍活跃时展示；作业终态或重新发起停止（后端会清掉 cancel_outcome）后不再提示。
- * The stop passed its deadline while the engine still reported the job live: reconciliation reverted
- * the job to running with cancel_outcome=reverted, meaning the stop can be issued again. Only shown
- * while the job is active — a terminal job or a fresh stop (which clears cancel_outcome) ends the hint.
- */
 export function isCancelReverted(job?: SyncJobSummary | null): boolean {
   return (
     String(job?.result_preview?.cancel_outcome || '') === 'reverted' &&
@@ -2921,16 +2606,11 @@ export function isCancelReverted(job?: SyncJobSummary | null): boolean {
   );
 }
 
-/** 停止超时时长（分钟），用于提示文案 / The stop timeout in minutes, for hint text. */
 export function getCancelTimeoutMinutes(job?: SyncJobSummary | null): number {
   const seconds = Number(job?.result_preview?.cancel_timeout_seconds || 0);
   return seconds > 0 ? Math.max(1, Math.round(seconds / 60)) : 5;
 }
 
-/**
- * 解析"上一次提交还在确认中"的 409 文案，取出作业 ID 和截止时间。
- * Parse the 409 "previous submit is still being confirmed" message for the job id and deadline.
- */
 export function parseSubmitOutcomePendingError(message: string): { jobId: string; deadline: string } | null {
   if (!message.includes('previous submit outcome is still being confirmed')) {
     return null;
@@ -3048,6 +2728,12 @@ export function getDisplayJobLifecycleStatus(job: SyncJobSummary | null): string
     .trim()
     .toUpperCase();
   if (rawJobStatus) {
+    if (
+      isJobLifecycleTerminal(job.status) &&
+      !isJobLifecycleTerminal(rawJobStatus)
+    ) {
+      return normalizeJobLifecycleStatus(job.status);
+    }
     return rawJobStatus;
   }
   return String(job.status || '-');
@@ -3116,8 +2802,6 @@ export function getRunModeLabel(
   const externalRef = String(job.external_ref || '')
     .trim()
     .toLowerCase();
-  // Dolphin 触发必须排在内置 schedule 之前，因为外部调度同样把 run_type 写成 schedule。
-  // Dolphin triggers must win over built-in schedule because both persist run_type=schedule.
   if (triggerSource === 'dolphin' || externalRef.startsWith('ds:')) {
     return t('runModeDolphin');
   }
@@ -3132,8 +2816,6 @@ export function getRunModeLabel(
   return t('runModeManual');
 }
 
-// dolphinPushBlockedReason 未发布或没有新版本时禁止更新推送，与后端闸门一致。
-// dolphinPushBlockedReason blocks push when unpublished or when no newer version exists, matching the server gate.
 export function dolphinPushBlockedReason(
   status?: {
     published_version?: number;
@@ -3205,21 +2887,12 @@ export function canRecoverFromJob(job: SyncJobSummary | null): boolean {
   return isJobLifecycleTerminal(getDisplayJobLifecycleStatus(job));
 }
 
-/**
- * 作业行与作业详情共用的操作可用性：恢复（非预览作业显示，终态且有权限时可用）、停止 / 保存点停止（活跃作业显示，
- * 管理员、任务所有者或发起人可用）。两处必须一致，所以只在这里判断。
- * Action availability shared by the job row and the job detail: recover (shown for non-preview jobs, enabled when
- * terminal and permitted) and stop / savepoint stop (shown for active jobs, enabled for admins, task owners or the
- * initiator). Both places must agree, so the rules live only here.
- */
 export function getJobActionState(
   job: SyncJobSummary,
   ctx: {isAdmin: boolean; isOwner: boolean; canRun: boolean; currentUserId?: number; disableRecover: boolean},
 ): {showRecover: boolean; canRecover: boolean; showStop: boolean; canStop: boolean} {
   const showStop = isJobLifecycleActive(getDisplayJobLifecycleStatus(job));
   const external = job.source === 'external';
-  // 后端返回的 can_stop / can_recover 是权威权限；旧接口未返回时退回本地推断。
-  // can_stop / can_recover from the backend are authoritative; fall back to local inference for older responses.
   const permittedRecover = job.can_recover ?? ctx.canRun;
   const permittedStop =
     job.can_stop ??
@@ -3232,21 +2905,12 @@ export function getJobActionState(
   };
 }
 
-// /sync/jobs 摘要行 result_preview 保留的白名单键（与后端 slimJobListRow 一致）。
-// The allow-listed result_preview keys a /sync/jobs summary row keeps (mirrors the backend slimJobListRow).
 const JOB_RESULT_PREVIEW_LIST_KEYS = new Set([
   'job_status',
   'cancel_outcome',
   'cancel_timeout_seconds',
 ]);
 
-/**
- * 该行是否带完整记录的重字段：摘要行 result_preview 只留白名单键、submit_spec 无 submitted_content；
- * 任一重字段出现就说明来源是 getJob 全量（或等效记录），可直接采纳，不必再请求。
- * Whether the row carries full-record heavy fields: a summary row keeps only allow-listed result_preview
- * keys and no submit_spec.submitted_content; any heavy key present means the source is a getJob full
- * record (or equivalent) that can be adopted as-is without refetching.
- */
 export function isFullJobRecord(job: SyncJobSummary | null | undefined): boolean {
   if (!job) {
     return false;
@@ -3259,16 +2923,6 @@ export function isFullJobRecord(job: SyncJobSummary | null | undefined): boolean
   );
 }
 
-/**
- * 把摘要行与已持有的完整记录做字段级合并（不整行替换）：行级字段（status / live / task_name /
- * updated_at 等）取较新一侧的值，result_preview / submit_spec 做键级合并——较新一侧的白名单 /
- * 元数据键覆盖旧值，全量独有的重字段（job_dag / metrics / submitted_content 等）始终保留。
- * Field-level merge of a summary row onto a held full record (never a wholesale replace): row-level
- * fields (status / live / task_name / updated_at ...) come from whichever side is newer, while
- * result_preview / submit_spec merge per-key — the newer side's allow-listed / metadata keys overwrite
- * stale values and the full record's heavy fields (job_dag / metrics / submitted_content ...) always
- * survive.
- */
 export function mergeJobSummaryWithFull(
   row: SyncJobSummary,
   full: SyncJobInstance | null,
@@ -3284,11 +2938,6 @@ export function mergeJobSummaryWithFull(
   }
   const rowTs = Date.parse(row.updated_at || '');
   const fullTs = Date.parse(full.updated_at || '');
-  // 行不比全量旧（含同时刻：行带着 live / task_name 这类全量没有的展示字段）→ 轻字段取行的，
-  // 否则全量整体较新、轻字段也取全量的；两侧的重字段始终由全量保留。
-  // A row not older than the record (equal counts — rows carry live / task_name display fields the
-  // record lacks) supplies light fields; otherwise the record is the newer whole and supplies them too.
-  // Heavy fields always survive from the full record.
   const rowNewer =
     Number.isFinite(rowTs) && (!Number.isFinite(fullTs) || rowTs >= fullTs);
   if (!rowNewer) {
@@ -3299,11 +2948,6 @@ export function mergeJobSummaryWithFull(
       submit_spec: {...rowSpec, ...toObject(full.submit_spec)},
     } as SyncJobInstance;
   }
-  // 行较新时，摘要携带的键集合是权威的：白名单键 / submit_spec 元数据键在行里缺失即表示已被后端清除
-  // （如重试停止时 cancel_outcome 被清空），不能让全量里的旧值残留；只保留摘要按契约不带的重字段。
-  // When the row is newer its key set is authoritative: an allow-listed result_preview key or submit_spec
-  // metadata key missing from the row means the backend cleared it (e.g. cancel_outcome reset on a stop
-  // retry), so stale full-record values must not linger; only the heavy fields summaries never carry survive.
   const fullPreview = toObject(full.result_preview);
   const heavyPreview = Object.fromEntries(
     Object.entries(fullPreview).filter(
@@ -3762,8 +3406,6 @@ export function parseMetricNumber(value: unknown): number | null {
   return null;
 }
 
-// 将表级指标值解析为数值映射表，用于聚合计算
-// Parse table-level metric map to numerical values for aggregation computation
 export function toNumericMetricMap(value: unknown): Record<string, number> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     return {};
@@ -3778,15 +3420,11 @@ export function toNumericMetricMap(value: unknown): Record<string, number> {
   return result;
 }
 
-// 从 SeaTunnel 表级指标 key 去掉 Source[n]. / Sink[n]. 前缀，得到表路径。
-// Strip Source[n]. / Sink[n]. prefix from SeaTunnel table metric keys.
 export function extractMetricTablePath(metricKey: string): string {
   const match = String(metricKey || '').match(/^(Source|Sink)\[\d+\]\.(.+)$/i);
   return (match?.[2] || String(metricKey || '')).trim();
 }
 
-// 配对与多表判定用的逻辑表键（取末段表名，忽略 archive_ 前缀）。
-// Logical table key for pairing / multi-table checks (leaf name, ignore archive_ prefix).
 export function normalizePairingTableKey(tablePath: string): string {
   const path = extractMetricTablePath(tablePath);
   const leaf =
@@ -3794,8 +3432,6 @@ export function normalizePairingTableKey(tablePath: string): string {
   return leaf.replace(/^archive_/, '');
 }
 
-// 按逻辑表去重计数：Source/Sink 两端同一表只算 1，不再把端点当多表。
-// Count unique logical tables; Source/Sink endpoints of the same table count as one.
 export function countLogicalTables(metricKeys: Iterable<string>): number {
   const keys = new Set<string>();
   for (const raw of metricKeys) {
@@ -3807,8 +3443,6 @@ export function countLogicalTables(metricKeys: Iterable<string>): number {
   return keys.size;
 }
 
-// 提取作业运行指标摘要，兼容单表全局指标与 SeaTunnel 3.0 表级细粒度聚合指标
-// Extract job execution metric summary, compatible with single-table global metrics and SeaTunnel 3.0 table-level metrics
 export function extractJobMetricSummary(job: SyncJobInstance): {
   readCount: number | null;
   writeCount: number | null;
@@ -3827,8 +3461,6 @@ export function extractJobMetricSummary(job: SyncJobInstance): {
     parseMetricNumber(metrics.SinkWriteQPS) ??
     parseMetricNumber(metrics.SinkCommittedQPS);
 
-  // 解析 3.0 表级指标映射表，提取涉及的数据表集合
-  // Parse 3.0 table-level metric maps and extract involved table set
   const tableSourceCountMap = toNumericMetricMap(metrics.TableSourceReceivedCount);
   const tableSinkCountMap = toNumericMetricMap(metrics.TableSinkWriteCount);
   const tableSinkCommittedMap = toNumericMetricMap(metrics.TableSinkCommittedCount);
@@ -3840,12 +3472,8 @@ export function extractJobMetricSummary(job: SyncJobInstance): {
     ...Object.keys(tableSinkCountMap),
     ...Object.keys(tableSinkCommittedMap),
   ]);
-  // 多表以逻辑表为准，避免 Source[0].t / Sink[0].t 被计成 2 张表。
-  // Multi-table uses logical tables so Source[0].t / Sink[0].t count as one.
   const tableCount = countLogicalTables(uniqueMetricKeys);
 
-  // 当全局读指标为空但存在表级指标时，汇总表级读取行数
-  // When global read metrics are absent but table-level metrics exist, aggregate table read counts
   if (readCount === null && Object.keys(tableSourceCountMap).length > 0) {
     readCount = Object.values(tableSourceCountMap).reduce(
       (acc, val) => acc + val,
@@ -3853,8 +3481,6 @@ export function extractJobMetricSummary(job: SyncJobInstance): {
     );
   }
 
-  // 当全局写指标为空但存在表级指标时，汇总表级写入行数
-  // When global write metrics are absent but table-level metrics exist, aggregate table write counts
   if (writeCount === null) {
     const sinkMap =
       Object.keys(tableSinkCountMap).length > 0
@@ -3868,8 +3494,6 @@ export function extractJobMetricSummary(job: SyncJobInstance): {
     }
   }
 
-  // 当全局 QPS 为空时，尝试从表级 QPS 中汇总
-  // When global QPS is absent, attempt to aggregate from per-table QPS
   if (readQps === null && Object.keys(tableSourceQpsMap).length > 0) {
     readQps = Object.values(tableSourceQpsMap).reduce(
       (acc, val) => acc + val,
@@ -3909,10 +3533,6 @@ export function formatMetricValue(value: number | null, digits = 0): string {
   return digits > 0 ? value.toFixed(digits) : String(Math.round(value));
 }
 
-/**
- * 将指标值格式化为可读字符串；对象/数组（如 *PerVertex map）不再落到 [object Object]。
- * Format metric values for display; maps/arrays (e.g. *PerVertex) stay readable.
- */
 export function formatMetricDisplayValue(value: unknown): string {
   if (value === null || value === undefined) {
     return '-';
@@ -3952,7 +3572,6 @@ export function formatMetricDisplayValue(value: unknown): string {
     if (entries.length === 0) {
       return '{}';
     }
-    // *PerVertex 等扁平 map：vertexId → 标量 / Flat maps like *PerVertex: vertexId → scalar
     const allPrimitive = entries.every(
       ([, item]) =>
         item === null ||
@@ -3975,11 +3594,6 @@ export function formatMetricDisplayValue(value: unknown): string {
   return String(value);
 }
 
-/**
- * 速率类指标的展示值：数值最多保留 2 位小数（引擎给的是 1.9704569255360194 这类原始浮点），非数值原样返回；完整值放在悬停提示里。
- * Display value for rate metrics: numbers keep at most 2 decimals (the engine reports raw floats such as
- * 1.9704569255360194); non-numeric values pass through. The full value stays in the tooltip.
- */
 export function formatRateDisplay(value: string | number | null | undefined): string {
   if (value === null || value === undefined || value === '') {
     return '-';
@@ -4051,11 +3665,6 @@ export function getPreviewRowKindBadgeClass(value: string): string {
   }
 }
 
-// resolveTaskAccessLevel 是前端解析任务共享级别的唯一入口，语义与后端 Task.AccessLevel() 一致：
-// 合法 access_level 优先（顶层字段先于 definition），无效值回退 is_public 推导，安全默认公开只读。
-// resolveTaskAccessLevel is the single client-side resolver for the task sharing level, mirroring
-// backend Task.AccessLevel(): a valid access_level wins (top-level before definition), invalid values
-// fall back to the is_public derivation, and the safe default is public-read-only.
 export function resolveTaskAccessLevel(
   task?: {
     access_level?: SyncTaskAccessLevel | string | null;
@@ -4141,8 +3750,6 @@ export function extractEditorStateFromTreeNode(
   };
 }
 
-// 从任务定义中解析自定义变量列表
-// Extract custom variable rows from task definition
 export function extractVariableRowsFromDefinition(
   definition: SyncJSON,
 ): VariableRow[] {
@@ -4174,8 +3781,6 @@ export function resolveDefaultPreviewHTTPSinkURL(): string {
 }
 
 export function buildDefaultContent(_format: SyncFormat): string {
-  // 保留模板生成能力供插入/示例使用；新建文件默认不再自动填充。
-  // Keep template generation for insert/demo use; new files no longer auto-fill.
   return (
     'env {\n' +
     '  job.mode = "BATCH"\n' +
@@ -4236,8 +3841,6 @@ export function formatMetricWithUnit(
   if (unit === 'qps') {
     return `${compact} QPS`;
   }
-  // formatMetricCompactValue 的 K / M / B 是数量级后缀，字节速率要并成 KB / MB / GB。
-  // formatMetricCompactValue's K / M / B are magnitude suffixes; byte rates fold them into KB / MB / GB.
   const scaled = compact.match(/^(.*) ([KMB])$/);
   if (scaled) {
     return `${scaled[1]} ${{K: 'KB', M: 'MB', B: 'GB'}[scaled[2] as 'K' | 'M' | 'B']}/s`;
@@ -4416,7 +4019,6 @@ export function buildPairedMetricRows(metrics: Record<string, unknown>) {
       if (sourceRows.length === 1 && sinkRows.length === 1) {
         const source = sourceRows[0];
         const sink = sinkRows[0];
-        // 解析数值以计算条数差额与对等性 / Parse numbers to compute count disparity
         const parseMetricNum = (v: string): number | null => {
           if (!v || v === '-') {return null;}
           const num = Number(v.replace(/,/g, ''));
@@ -4458,7 +4060,6 @@ export type MetricFlowCountState =
   | 'writeZero';
 export type MetricFlowSpeedState = 'idle' | 'balanced' | 'lag' | 'lead';
 
-/** 一句话状态结论的一个分段（i18n key + 插值参数）。 / One segment of the single-line status conclusion (i18n key + params). */
 export interface MetricFlowConclusionSegment {
   key: string;
   values?: Record<string, string | number>;
@@ -4468,27 +4069,17 @@ export interface MetricFlowSummary {
   readCount: number;
   writeCount: number;
   committedCount: number;
-  /** 已写未提交 / written but not yet committed */
   pendingCommitCount: number;
-  /** 已读未写 / read but not yet written */
   backlogCount: number;
-  /** 写超读（引擎放大或多写）/ rows written beyond what was read */
   overWriteCount: number;
   countState: MetricFlowCountState;
   speedState: MetricFlowSpeedState;
-  /** 写速 / 读速；两端都无流速时为 null。 / write/read byte-rate ratio; null when no flow data. */
   speedRatio: number | null;
   hasCommitMetric: boolean;
   tone: MetricFlowTone;
   segments: MetricFlowConclusionSegment[];
 }
 
-/**
- * 把作业累计读 / 写 / 提交汇总成统一流量快照：快照页的 KPI、结论句与分段条都从这里派生，
- * 口径与趋势页 toPipelineShare 的三段拆分保持一致。
- * Roll cumulative read / write / committed into one flow summary; the snapshot KPIs, conclusion
- * and segment bar all derive from it, staying consistent with the toPipelineShare three-way split.
- */
 export function summarizeMetricFlow(
   metrics: Record<string, unknown>,
   opts?: {failed?: boolean},
@@ -4500,9 +4091,6 @@ export function summarizeMetricFlow(
   const writeCount = Math.max(0, parseMetricNumber(metrics.SinkWriteCount) ?? 0);
   const committedRaw = parseMetricNumber(metrics.SinkCommittedCount);
   const hasCommitMetric = committedRaw !== null;
-  // 提交量锚定写入侧：写超读时多写的行也算在已提交里，读侧不再截断。
-  // Committed rows anchor on the write side: rows written beyond the read still
-  // count as committed, so the read side does not clip them.
   const committedCount = Math.max(0, Math.min(committedRaw ?? 0, writeCount));
   const pendingCommitCount = Math.max(0, writeCount - committedCount);
   const backlogCount = Math.max(0, readCount - writeCount);
@@ -4557,8 +4145,6 @@ export function summarizeMetricFlow(
   } else {
     segments.push({key: 'metricFlowBalanced'});
   }
-  // 写速落后独立成段：数量已追平但速率仍落后时也要提示。
-  // Lagging write speed is its own segment so it still warns when counts already caught up.
   if (
     speedState === 'lag' &&
     countState !== 'empty' &&
@@ -4615,25 +4201,15 @@ export type MetricFlowBarSegmentKey =
 export interface MetricFlowBarSegment {
   key: MetricFlowBarSegmentKey;
   value: number;
-  /** 占总刻度份额（0–1）；总刻度是 max(读, 写)。 / Share of the bar scale (0–1); the scale is max(read, write). */
   share: number;
 }
 
 export interface MetricFlowBar {
-  /** 条的总刻度：读取量；写超读时扩到写入量。 / Bar scale: the read count, extended to write when write overshoots. */
   total: number;
   segments: MetricFlowBarSegment[];
-  /** 多写条数（写 > 读），只进图例不占段。 / Rows written beyond read; legend note only, never a segment. */
   overWriteCount: number;
 }
 
-/**
- * 分段条的数值：以读取量为总长，把写入拆成「已提交 / 待提交」两段、差额补「待写」段；
- * 写超读时总刻度扩到写入量。三段互斥且总和不超 1。
- * Segment values for the flow bar: the read count is the full scale, written rows split into
- * committed / pending-commit, and the read-vs-write gap becomes the backlog segment; when write
- * overshoots read the scale extends to write. Segments are exclusive and their shares never exceed 1.
- */
 export function buildMetricFlowBar(
   readCount: number,
   writeCount: number,
@@ -4641,9 +4217,6 @@ export function buildMetricFlowBar(
 ): MetricFlowBar {
   const read = Math.max(0, readCount);
   const write = Math.max(0, writeCount);
-  // 与 summarizeMetricFlow 同口径：提交量锚定写入侧，多写的行不进待提交。
-  // Same contract as summarizeMetricFlow: committed anchors on write; overshoot
-  // rows are reported separately, never as pending commit.
   const committed = Math.max(0, Math.min(committedCount, write));
   const pendingCommit = Math.max(0, write - committed);
   const backlog = Math.max(0, read - write);
@@ -4670,12 +4243,8 @@ export interface MetricFlowSankeyLabels {
 }
 
 export interface MetricFlowSankeyColors {
-  /** 表节点颜色：固定色，或按链路取色（源/目标共用一色，流向带宽按表区分）。
-      / Table node color: a fixed color, or per-link resolver (source and sink share it so band hue follows the table). */
   table: string | ((pair: {srcLabel: string; sinkLabel: string}) => string);
-  /** 已提交节点颜色。 / Committed node color. */
   outcome: string;
-  /** 待提交与待写节点的异常提示色。 / Pending-commit and backlog nodes (warning). */
   warning: string;
 }
 
@@ -4695,21 +4264,10 @@ export interface MetricFlowSankeyLink {
 export interface MetricFlowSankey {
   nodes: MetricFlowSankeyNode[];
   links: MetricFlowSankeyLink[];
-  /** 有流量的配对链路数（Top-N 归并前）；少于 2 时视图应隐藏本图。 / Pair links carrying flow, before the Top-N merge; the chart stays hidden below 2. */
   totalLinks: number;
-  /** 超出 Top-N 后并入「其它」的链路数。 / Links folded into the "other" bucket past Top-N. */
   mergedLinks: number;
 }
 
-/**
- * 按表指标 → 桑基图「源表 → 目标表 → 提交状态」三段流向：源到目标的带宽是写入量，
- * 已读未写挂到「待写」，写入再分流到「已提交 / 待提交」。链路超过 Top-N 时其余合成
- * 「其它 N 张表」一对节点；为零的分支不出节点。配对用 buildPairedMetricRows 的同一份数据。
- * Per-table metrics to a "source table → sink table → commit state" Sankey: the source-to-sink
- * band is the write count, read-but-unwritten rows go to a backlog node, and writes split into
- * committed / pending-commit. Links past Top-N merge into one "other N tables" pair; zero-value
- * branches emit no node. Pairing reuses buildPairedMetricRows.
- */
 export function buildMetricFlowSankey(
   metrics: Record<string, unknown>,
   opts: {
@@ -4734,8 +4292,6 @@ export function buildMetricFlowSankey(
       };
     })
     .filter((link) => link.read > 0 || link.write > 0);
-  // 读量大的链路排前面；排序稳定，读量相同保持配对顺序。
-  // Largest reads first; the sort is stable so ties keep pairing order.
   numbered.sort((a, b) => b.read - a.read);
   const shown = numbered.slice(0, maxLinks);
   const rest = numbered.slice(maxLinks);
@@ -4801,8 +4357,6 @@ export function buildMetricFlowSankey(
       hasBacklog = true;
     }
   }
-  // 结果节点放最后，保证列顺序是 源表 → 目标表 → 提交状态。
-  // Outcome nodes go last so columns order as source tables → sink tables → commit state.
   if (hasCommitted) {
     nodes.push({id: 'o:committed', label: labels.committed, color: colors.outcome});
   }
@@ -4859,11 +4413,6 @@ export function classifyMetricGroup(key: string): MetricGroupKey {
   return 'other';
 }
 
-/**
- * 判断一个引擎指标值是否为 0：数字 / 数字字符串为 0，或按算子 / 按表的 map 里全是 0。全 0 的扩展指标默认折叠，给有数据的指标让位。
- * Whether an engine metric value is zero: a zero number / numeric string, or a per-vertex / per-table map of zeros.
- * All-zero extended metrics are collapsed by default to leave room for metrics with data.
- */
 export function isZeroMetricValue(value: unknown): boolean {
   if (typeof value === 'number') {
     return value === 0;
@@ -5098,29 +4647,17 @@ export function buildInsertedTemplateContent(
   };
 }
 
-/**
- * Normalize curated env seed into a single top-level `env { ... }` block.
- * 将精选 env 种子规范为单个顶层 `env { ... }` 块（种子可能含注释头）。
- */
 function normalizeCuratedEnvBlock(block: string): string {
   const trimmed = block.trim();
   if (!trimmed) {
     return 'env {\n}';
   }
-  // Seed files often start with comments before `env { ... }` — do not wrap again.
-  // 种子常以注释开头再跟 env 块，禁止再次外包一层 env。
   if (/(^|\n)\s*env\s*\{/i.test(trimmed)) {
     return trimmed;
   }
   return `env {\n  ${trimmed.replace(/\n/g, '\n  ')}\n}`;
 }
 
-/**
- * Insert curated seed content by section.
- * 按分区插入精选种子正文。
- * - env/combo: content is a full top-level block or full job
- * - source/transform/sink: content is a single plugin block body
- */
 export function buildInsertedCuratedContent(
   content: string,
   section: 'env' | 'source' | 'transform' | 'sink' | 'combo',
@@ -5213,15 +4750,6 @@ function findMatchingBraceOffset(content: string, openIdx: number): number {
   return -1;
 }
 
-/**
- * 数字输入按 内部 id → platform_job_id → engine_job_id 的顺序精确匹配作业，
- * 顶栏快速打开的建议列表与 Enter 定位共用同一路由。`#` 前缀在此剥除，
- * 非数字输入直接返回空；`firstOnly` 时首个命中即短路后续查询。
- * Matches a numeric input exactly against internal id, platform_job_id, then
- * engine_job_id — shared by the top-bar quick open for remote suggestions and
- * Enter-to-locate. '#' prefixes are stripped here; non-numeric input returns
- * []. With `firstOnly` the first hit short-circuits the remaining lookups.
- */
 export async function findSyncJobsByIdInput(
   listJobs: (
     params: SyncJobListParams,

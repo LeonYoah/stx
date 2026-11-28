@@ -65,18 +65,11 @@ import {
 import {normalizeJobDag} from './dag-model';
 import type {JobDetailTab} from './types';
 
-// React Flow 与 dagre 只在打开拓扑时加载，不进工作台主包。
-// React Flow and dagre load only when the topology opens, keeping them out of the workbench main bundle.
 const JobTopology = dynamic(() => import('./JobTopology'), {
   ssr: false,
   loading: () => <Skeleton className='h-full w-full rounded-lg' />,
 });
 
-// 「配置」页签展示的提交字段（不含提交正文，正文在「脚本」页签）。不展示 submit_spec.mode：它取自任务元数据，
-// 可能与提交内容里引擎实际使用的 env.job.mode 不一致，后者已在 env 配置中列出。
-// Submit fields shown on the Config tab (the submitted body itself lives on the Script tab). submit_spec.mode is left
-// out: it comes from task metadata and can disagree with env.job.mode, which the engine actually uses and which is
-// already listed under env options.
 const SUBMIT_SPEC_FIELDS = [
   'job_name',
   'format',
@@ -128,13 +121,6 @@ function stringifyValue(value: unknown): string {
   return typeof value === 'string' ? value : JSON.stringify(value);
 }
 
-/**
- * 作业详情（对照 Flink 作业页）：头部是状态、时间与操作，页签为拓扑、指标、Checkpoint、日志、事件、配置、脚本。
- * 只渲染当前页签；日志与 Checkpoint 由工作台以插槽传入，与底部面板共用同一份数据。
- * Job detail (modeled on Flink's job page): the header holds status, times and actions; tabs are topology, metrics,
- * checkpoint, logs, events, config and script. Only the active tab renders; logs and checkpoint are slots from the
- * workbench, sharing data with the bottom console.
- */
 export function JobDetailDialog({
   job,
   open,
@@ -246,7 +232,7 @@ export function JobDetailDialog({
             </Badge>
             <JobOutcomeHints job={job} />
             <span className='ml-auto flex items-center gap-1.5'>
-              {clusterId && engineJobId && !local ? (
+              {clusterId && engineJobId && !local && !isK8sAppJob ? (
                 <SeaTunnelObserveMenu clusterId={clusterId} engineJobId={engineJobId} variant='button' />
               ) : null}
               {actions.showRecover ? (

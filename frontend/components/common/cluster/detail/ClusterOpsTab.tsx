@@ -60,6 +60,8 @@ export interface ClusterOpsTabProps {
   onUpgradeTasksPageChange: (page: number) => void;
   onOpenUpgradeTask: (task: UpgradeTaskSummary) => void;
   isKubernetes?: boolean;
+  supportsUpgradeImage?: boolean;
+  supportsAgentMonitorConfig?: boolean;
   onOpenK8sUpgrade?: () => void;
 }
 
@@ -82,10 +84,14 @@ export function ClusterOpsTab({
   onUpgradeTasksPageChange,
   onOpenUpgradeTask,
   isKubernetes = false,
+  supportsUpgradeImage,
+  supportsAgentMonitorConfig,
   onOpenK8sUpgrade,
 }: ClusterOpsTabProps) {
   const t = useTranslations();
   const router = useRouter();
+  const showAgentGuard = supportsAgentMonitorConfig ?? !isKubernetes;
+  const showUpgradeEntry = supportsUpgradeImage ?? true;
   const upgradeTotalPages = Math.max(
     1,
     Math.ceil(upgradeTasksTotal / upgradeTasksPageSize),
@@ -110,18 +116,20 @@ export function ClusterOpsTab({
           value={view}
           onValueChange={(v) => onViewChange(v as OpsSubView)}
           options={[
-            ...(isKubernetes
-              ? []
-              : [{value: 'guard', label: t('cluster.list.opsViews.guard')}]),
+            ...(showAgentGuard
+              ? [{value: 'guard', label: t('cluster.list.opsViews.guard')}]
+              : []),
             {
               value: 'diagnostics',
               label: t('cluster.list.opsViews.diagnostics'),
             },
-            {value: 'upgrades', label: t('cluster.list.opsViews.upgrades')},
+            ...(showUpgradeEntry
+              ? [{value: 'upgrades', label: t('cluster.list.opsViews.upgrades')}]
+              : []),
           ]}
         />
 
-        {view === 'upgrades' ? (
+        {view === 'upgrades' && showUpgradeEntry ? (
           <Button
             type='button'
             size='sm'
@@ -134,7 +142,7 @@ export function ClusterOpsTab({
         ) : null}
       </div>
 
-      {view === 'guard' && !isKubernetes ? (
+      {view === 'guard' && showAgentGuard ? (
         <MonitorConfigPanel
           clusterId={clusterId}
           clusterName={clusterName}

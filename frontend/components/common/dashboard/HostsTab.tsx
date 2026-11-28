@@ -133,15 +133,22 @@ export function HostsTab({query}: {query: DashboardQuery}) {
     query.start ? 0 : HOSTS_POLL_MS,
   );
   const data = resource.data;
+  const hosts = useMemo(
+    () =>
+      (data?.hosts ?? []).filter(
+        (item) => item.host_type !== HostType.KUBERNETES,
+      ),
+    [data?.hosts],
+  );
 
   const panelTitle = (item: HomeDetailPanel) =>
     t.has(`panels.${item.key}`) ? t(`panels.${item.key}`) : item.key;
 
-  const metricsOff = data?.source === 'none';
+  const metricsOff = data?.source === 'none' && hosts.length > 0;
 
   return (
     <section className='flex flex-col gap-3' data-testid='home-hosts'>
-      {metricsOff ? (
+      {metricsOff && data ? (
         <DashboardPanel>
           <TrendEmptyState reason={data.reason} />
         </DashboardPanel>
@@ -161,14 +168,14 @@ export function HostsTab({query}: {query: DashboardQuery}) {
             />
           ))}
         </div>
-      ) : !data || data.hosts.length === 0 ? (
+      ) : !data || hosts.length === 0 ? (
         <DashboardPanel>
           <p className='py-10 text-center text-xs text-muted-foreground'>
             {t('emptyDescription')}
           </p>
         </DashboardPanel>
       ) : (
-        data.hosts.map((item) => (
+        hosts.map((item) => (
           <HostCard
             key={item.id}
             host={item}

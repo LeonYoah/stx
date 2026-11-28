@@ -154,13 +154,62 @@ describe('ClusterQuickDetail', () => {
     expect(screen.queryByText(zh.cluster.noNodes)).not.toBeInTheDocument();
   });
 
-  it('shows empty nodes label when both node list and status nodes are empty', async () => {
+  it('shows empty nodes label for K8s Session when both node list and status nodes are empty', async () => {
+    const emptySessionCluster = makeK8sCluster({
+      id: 12,
+      name: 'empty-session',
+      infra_type: 'kubernetes_session',
+      node_count: 0,
+      online_nodes: 0,
+    });
+    getClusterSafe.mockResolvedValue({success: true, data: emptySessionCluster});
+    getNodesSafe.mockResolvedValue({success: true, data: []});
+    getClusterStatusSafe.mockResolvedValue({
+      success: true,
+      data: {
+        cluster_id: 12,
+        cluster_name: 'empty-session',
+        status: ClusterStatus.RUNNING,
+        health_status: 'healthy',
+        total_nodes: 0,
+        online_nodes: 0,
+        offline_nodes: 0,
+        nodes: [],
+      },
+    });
+
+    render(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <ClusterQuickDetail
+          cluster={emptySessionCluster}
+          operatingAction={null}
+          onEdit={vi.fn()}
+          onLifecycle={vi.fn()}
+          onDelete={vi.fn()}
+        />
+      </NextIntlClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(zh.cluster.noNodes)).toBeInTheDocument();
+    });
+    expect(screen.queryByTestId('cluster-quick-nodes')).not.toBeInTheDocument();
+  });
+
+  it('renders ready template summary without 0/0 nodes or upgrade for K8s App Template', async () => {
     const appTemplate = makeK8sCluster({
       id: 13,
       name: 'st-app',
       infra_type: 'kubernetes_application_template',
       node_count: 0,
       online_nodes: 0,
+      config: {
+        kubernetes_application: {
+          image: 'apache/seatunnel:2.3.13',
+          namespace: 'seatunnel-app-ns',
+          config_source: {mode: 'image_default'},
+        },
+      },
     });
     getClusterSafe.mockResolvedValue({success: true, data: appTemplate});
     getNodesSafe.mockResolvedValue({success: true, data: []});
@@ -169,7 +218,7 @@ describe('ClusterQuickDetail', () => {
       data: {
         cluster_id: 13,
         cluster_name: 'st-app',
-        status: ClusterStatus.RUNNING,
+        status: ClusterStatus.STOPPED,
         health_status: 'healthy',
         total_nodes: 0,
         online_nodes: 0,
@@ -190,9 +239,13 @@ describe('ClusterQuickDetail', () => {
       </NextIntlClientProvider>,
     );
 
-    await waitFor(() => {
-      expect(screen.getByText(zh.cluster.noNodes)).toBeInTheDocument();
-    });
+    const summary = await screen.findByTestId('cluster-quick-template-summary');
+    expect(summary).toBeInTheDocument();
+    expect(screen.getByText(zh.cluster.k8s.appTemplateReadyStatus)).toBeInTheDocument();
+    expect(screen.getByText('seatunnel-app-ns')).toBeInTheDocument();
+    expect(screen.getByText('apache/seatunnel:2.3.13')).toBeInTheDocument();
+    expect(screen.queryByText(zh.cluster.noNodes)).not.toBeInTheDocument();
+    expect(screen.queryByTestId('cluster-quick-upgrade')).not.toBeInTheDocument();
     expect(screen.queryByTestId('cluster-quick-nodes')).not.toBeInTheDocument();
   });
 });

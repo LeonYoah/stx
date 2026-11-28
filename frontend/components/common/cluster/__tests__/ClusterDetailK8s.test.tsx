@@ -15,7 +15,7 @@
  * limitations under the License.
  */
 
-import {render, screen, waitFor} from '@testing-library/react';
+import {fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {NextIntlClientProvider} from 'next-intl';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import zh from '@/lib/i18n/locales/zh.json';
@@ -27,12 +27,18 @@ import {
 import {ClusterDetail} from '../ClusterDetail';
 
 const mockPush = vi.hoisted(() => vi.fn());
-const mockReplace = vi.hoisted(() => vi.fn());
+let currentSearch = 'tab=runtime&view=webui';
+const mockReplace = vi.hoisted(() =>
+  vi.fn((url: string) => {
+    const idx = url.indexOf('?');
+    currentSearch = idx >= 0 ? url.slice(idx + 1) : '';
+  }),
+);
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({push: mockPush, replace: mockReplace}),
   usePathname: () => '/clusters/14',
-  useSearchParams: () => new URLSearchParams('tab=runtime&view=webui'),
+  useSearchParams: () => new URLSearchParams(currentSearch),
 }));
 
 vi.mock('@/lib/toast', () => ({
@@ -166,6 +172,7 @@ function makeK8sCluster(): ClusterInfo {
 describe('ClusterDetail K8s WebUI deep link and runtime storage list guard', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    currentSearch = 'tab=runtime&view=webui';
     Object.defineProperty(window, 'matchMedia', {
       writable: true,
       value: (query: string) => ({
@@ -243,5 +250,82 @@ describe('ClusterDetail K8s WebUI deep link and runtime storage list guard', () 
       expect(getRuntimeStorageSafe).toHaveBeenCalledWith(14);
     });
     expect(listRuntimeStorageSafe).not.toHaveBeenCalled();
+  });
+
+  it('hides WebUI, resolves healthy Java Proxy message fallback, and skips runtime-storage polling for K8s App Template', async () => {
+    const appTemplate: ClusterInfo = {
+      ...makeK8sCluster(),
+      id: 21,
+      name: 'ui-e2e-app',
+      cluster_code: 'ui-e2e-app',
+      infra_type: 'kubernetes_application_template',
+      status: ClusterStatus.STOPPED,
+      node_count: 0,
+      online_nodes: 0,
+      config: {
+        kubernetes_application: {
+          image: 'apache/seatunnel:2.3.13',
+          namespace: 'seatunnel-app-ns',
+          config_source: {mode: 'image_default'},
+        },
+      },
+    };
+    getClusterSafe.mockResolvedValue({success: true, data: appTemplate});
+    getClusterStatusSafe.mockResolvedValue({
+      success: true,
+      data: {
+        cluster_id: 21,
+        cluster_name: 'ui-e2e-app',
+        status: ClusterStatus.STOPPED,
+        online_nodes: 0,
+        total_nodes: 0,
+        offline_nodes: 0,
+        health_status: 'healthy',
+        nodes: [],
+      },
+    });
+    getStxJavaProxyStatusSafe.mockResolvedValue({
+      success: true,
+      data: {
+        cluster_id: 21,
+        managed: true,
+        running: true,
+        healthy: true,
+        message: '',
+      },
+    });
+
+    const {rerender} = render(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <ClusterDetail clusterId={21} />
+      </NextIntlClientProvider>,
+    );
+
+    expect(
+      await screen.findByTestId('runtime-storage-app-notice'),
+    ).toBeInTheDocument();
+    expect(screen.queryByTitle('SeaTunnel Web UI')).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', {name: zh.cluster.list.runtimeViews.webui}),
+    ).not.toBeInTheDocument();
+    expect(getRuntimeStorageSafe).not.toHaveBeenCalled();
+    expect(listRuntimeStorageSafe).not.toHaveBeenCalled();
+
+    fireEvent.click(
+      screen.getByRole('button', {name: zh.cluster.list.runtimeViews.proxy}),
+    );
+    currentSearch = 'tab=runtime&view=proxy';
+    rerender(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <ClusterDetail clusterId={21} />
+      </NextIntlClientProvider>,
+    );
+
+    expect(
+      await screen.findByText(zh.cluster.stxJavaProxy.healthyReadyHint),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(zh.cluster.stxJavaProxy.noStatus),
+    ).not.toBeInTheDocument();
   });
 });

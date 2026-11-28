@@ -1944,6 +1944,7 @@
       "pid": "PID",
       "logPath": "日志路径",
       "noStatus": "当前无法获取 stx-java-proxy 状态",
+      "healthyReadyHint": "当前代理服务运行正常",
       "start": "启动",
       "stop": "停止",
       "restart": "重启",
@@ -2502,7 +2503,21 @@
       "proxyPortLinkedHint": "外部模式：容器端口与 NodePort 已联动一致（{port}）",
       "proxyPortAutoNodePortHint": "外部模式：容器 {port} → K8s 自动分配 NodePort（将端口设为 30000–32767 可联动内外同端口）",
       "proxyPortLegacyNodePortHint": "外部模式：容器 {port} → 保留既有 NodePort {nodePort}（将端口改为 30000–32767 可联动内外同端口）",
-      "appPrecheckWarning": "预检存在权限告警：可保存模板，但需先补齐主机控制面权限后才能提交作业"
+      "appPrecheckWarning": "预检存在权限告警：可保存模板，但需先补齐主机控制面权限后才能提交作业",
+      "appTemplateReadyStatus": "就绪",
+      "appTemplateNoNodesShort": "按需运行 · 无常驻节点",
+      "appTemplateSummaryTitle": "应用模板配置",
+      "appTemplateNoPersistentNodesHint": "应用模板不分配常驻节点，每次执行自动拉起独立运行实例并在结束后清理。",
+      "configSourceLabel": "运行时配置来源",
+      "configSource_image_default": "镜像内置默认配置",
+      "configSource_stx_managed": "平台托管 ConfigMap",
+      "configSource_external_ref": "外部 ConfigMap 引用",
+      "appRuntimeStorageNoticeTitle": "运行时存储与配置说明",
+      "appRuntimeStorageImageDefaultHint": "当前模板未托管独立 runtime-storage ConfigMap，提交作业时将使用引擎镜像内置默认配置；如需自定义请前往「配置管理」切换为平台托管或引用外部 ConfigMap。",
+      "appInstanceRuntimeStorageHint": "临时应用实例运行配置继承自所属应用模板，不支持单独修改挂载配置。",
+      "deployModeShortApp": "K8s App",
+      "deployModeShortSession": "K8s Session",
+      "deployModeShortBareMetal": "物理机"
     }
   },
   "audit": {
@@ -4985,6 +5000,7 @@
         "includeThreadDumpHint": "用于分析线程状态、死锁等问题。",
         "includeJVMDump": "采集 JVM Dump",
         "includeJVMDumpHint": "体积较大，仅在需深入分析内存时开启。",
+        "unsupportedBundleOptionHint": "当前集群部署模式不支持采集该现场转储。",
         "allNodes": "全部节点",
         "relatedNodes": "仅问题相关节点",
         "confirmCreate": "确认生成",
@@ -5037,7 +5053,8 @@
       "loading": "正在加载诊断资源…",
       "loadError": "加载诊断资源失败",
       "selectedCount": "已选 {count} 项",
-      "adminOnly": "仅管理员"
+      "adminOnly": "仅管理员",
+      "unsupportedForCluster": "当前模式不支持"
     },
     "autoPolicies": {
       "create": "新建自动巡检",
@@ -5604,6 +5621,8 @@
     "logs": "日志",
     "jobs": "任务",
     "preview": "预览",
+    "previewUnsupportedBadge": "模板不支持预览",
+    "previewUnsupportedAppTemplate": "Kubernetes Application 模板无常驻执行节点，暂不支持在线数据预览；请选择物理机或 K8s Session 集群执行预览，或直接提交运行。",
     "checkpoint": "Checkpoint",
     "save": "保存",
     "savePending": "保存中",
@@ -7216,6 +7235,7 @@
     "emptyAlertsAction": "查看规则",
     "emptyFilteredTitle": "没有匹配的告警",
     "emptyFilteredDesc": "当前筛选条件下没有结果，试着调整筛选或清除筛选。",
+    "emptyFilteredWithFiring": "当前筛选条件或时间窗口下没有命中告警（全量告警中共有 {count} 条正在触发）。点击清除筛选可查看全部。",
     "filterLabel": "{field}：{value}",
     "notifyChannelsPlaceholder": "选择渠道",
     "notifyReceiversPlaceholder": "选择接收人",

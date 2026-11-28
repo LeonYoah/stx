@@ -88,7 +88,24 @@ vi.mock('../EditClusterDialog', () => ({
   EditClusterDialog: () => null,
 }));
 vi.mock('../K8sAppTemplateDialog', () => ({
-  K8sAppTemplateDialog: () => null,
+  K8sAppTemplateDialog: ({
+    open,
+    onSuccess,
+  }: {
+    open: boolean;
+    onSuccess?: () => void;
+  }) =>
+    open ? (
+      <div data-testid='k8s-app-template-dialog-stub'>
+        <button
+          type='button'
+          data-testid='k8s-app-template-save-stub'
+          onClick={() => onSuccess?.()}
+        >
+          save-template
+        </button>
+      </div>
+    ) : null,
 }));
 
 function makeCluster(overrides: Partial<ClusterInfo> = {}): ClusterInfo {
@@ -599,5 +616,94 @@ describe('ClusterMain', () => {
       await screen.findByRole('menuitem', {name: zh.stUpgrade.entry}),
     );
     expect(mockPush).toHaveBeenCalledWith('/clusters/1/upgrade/prepare');
+  });
+
+  it('renders K8s App Template & Instance names visibly in table view with ready status and non-nested row actions', async () => {
+    const appTemplate = makeCluster({
+      id: 31,
+      name: 'ui-e2e-app',
+      cluster_code: 'ui-e2e-app',
+      infra_type: 'kubernetes_application_template',
+      status: ClusterStatus.STOPPED,
+      health_status: 'healthy',
+      node_count: 0,
+      online_nodes: 0,
+      config: {
+        kubernetes_application: {
+          image: 'apache/seatunnel:2.3.13',
+          namespace: 'seatunnel-app-ns',
+        },
+      },
+    });
+    const appInstance = makeCluster({
+      id: 32,
+      name: 'ui-e2e-app-run-1',
+      cluster_code: 'ui-e2e-app-run-1',
+      infra_type: 'kubernetes_application_instance',
+      status: ClusterStatus.RUNNING,
+      health_status: 'healthy',
+      node_count: 0,
+      online_nodes: 0,
+    });
+    getClustersSafe.mockResolvedValue({
+      success: true,
+      data: {
+        total: 2,
+        clusters: [appTemplate, appInstance],
+      },
+    });
+
+    renderMain();
+
+    const templateRow = await screen.findByTestId('cluster-row-31');
+    const instanceRow = screen.getByTestId('cluster-row-32');
+    expect(within(templateRow).getByText('ui-e2e-app')).toBeInTheDocument();
+    expect(within(instanceRow).getByText('ui-e2e-app-run-1')).toBeInTheDocument();
+    expect(
+      within(templateRow).getByText(zh.cluster.k8s.appTemplateReadyStatus),
+    ).toBeInTheDocument();
+    expect(
+      within(templateRow).queryByText(zh.cluster.healthStatuses.unhealthy),
+    ).not.toBeInTheDocument();
+    expect(within(templateRow).queryByText('0 / 0')).not.toBeInTheDocument();
+
+    expect(templateRow.getAttribute('role')).toBeNull();
+    const moreBtn = within(templateRow).getByRole('button', {
+      name: zh.common.moreActions,
+    });
+    expect(moreBtn.closest('button')).toBe(moreBtn);
+
+    fireEvent.click(moreBtn);
+    expect(getClusterSafe).not.toHaveBeenCalled();
+  });
+
+  it('immediately refreshes cluster list and resets filters after creating a K8s Application template', async () => {
+    currentSearch = 'status=running&page=2';
+    getClustersSafe.mockResolvedValue({
+      success: true,
+      data: {total: 0, clusters: []},
+    });
+
+    renderMain();
+
+    await waitFor(() => {
+      expect(getClustersSafe).toHaveBeenCalledTimes(1);
+    });
+
+    const createMenuBtn = screen.getByTestId('cluster-create-menu-btn');
+    fireEvent.keyDown(createMenuBtn, {key: 'ArrowDown'});
+    fireEvent.click(
+      await screen.findByRole('menuitem', {
+        name: zh.cluster.k8s.createDropdownApp,
+      }),
+    );
+
+    const saveBtn = await screen.findByTestId('k8s-app-template-save-stub');
+    fireEvent.click(saveBtn);
+
+    await waitFor(() => {
+      expect(mockReplace).toHaveBeenCalled();
+    });
+    expect(getClustersSafe.mock.calls.length).toBeGreaterThanOrEqual(2);
   });
 });

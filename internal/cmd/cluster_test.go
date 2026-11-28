@@ -24,6 +24,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -164,7 +165,7 @@ func TestClusterLogModeUpdateSendsBodyAndRestartHint(t *testing.T) {
 	}
 }
 
-func TestClusterKubernetesCreateUsesK8sNamespaceFlag(t *testing.T) {
+func TestClusterKubernetesCreateUsesK8sNamespaceAndAccessModeFlag(t *testing.T) {
 	var gotBody map[string]any
 	var calls int
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
@@ -189,13 +190,19 @@ func TestClusterKubernetesCreateUsesK8sNamespaceFlag(t *testing.T) {
 		"--namespace", "default",
 		"--name", "k8s-prod",
 		"--k8s-namespace", "seatunnel",
-		"--management-source", "adopted",
+		"--management-source", "stx_deployed",
+		"--access-mode", "external",
+		"--image", "apache/seatunnel:3.1.0",
+		"--version", "3.1.0",
 		"--host-id", "2",
 		"--confirm")
 	if exitCode != int(clioutput.ExitSuccess) {
 		t.Fatalf("K8s 创建集群命令失败: code=%d stdout=%s stderr=%s", exitCode, stdout, stderr)
 	}
-	if calls != 1 || gotBody["namespace"] != "seatunnel" || gotBody["name"] != "k8s-prod" || gotBody["management_source"] != "adopted" || gotBody["host_id"] != float64(2) {
+	if calls != 1 || gotBody["namespace"] != "seatunnel" || gotBody["name"] != "k8s-prod" ||
+		gotBody["management_source"] != "stx_deployed" || gotBody["host_id"] != float64(2) ||
+		gotBody["access_mode"] != "external" || gotBody["image"] != "apache/seatunnel:3.1.0" ||
+		gotBody["version"] != "3.1.0" {
 		t.Fatalf("K8s 创建集群正文错误: calls=%d body=%#v", calls, gotBody)
 	}
 
@@ -269,6 +276,293 @@ func TestClusterK8sAppCommandsContract(t *testing.T) {
 	}
 	if strings.Join(seen, ",") != strings.Join(want, ",") {
 		t.Fatalf("unexpected calls: got=%v want=%v", seen, want)
+	}
+}
+
+func TestClusterK8sAppTemplateCreateForwardsAccessModeAndAllFlags(t *testing.T) {
+	var gotBody map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		if request.URL.Path == "/api/v1/capabilities" {
+			writeClusterCapabilities(t, writer, "cluster.k8s-app-template-create", "R1")
+			return
+		}
+		if request.Method != http.MethodPost || request.URL.Path != "/api/v1/clusters/kubernetes/application-templates" {
+			t.Fatalf("unexpected request: %s %s", request.Method, request.URL.Path)
+		}
+		if err := json.NewDecoder(request.Body).Decode(&gotBody); err != nil {
+			t.Fatalf("decode create body: %v", err)
+		}
+		_ = json.NewEncoder(writer).Encode(map[string]any{"data": map[string]any{"cluster": map[string]any{"id": 18}}})
+	}))
+	defer server.Close()
+
+	store := newExecutionTestStore(t, server.URL, "test-token")
+	_, stderr, code := runClusterCommand(t, store,
+		"cluster", "k8s-app-template-create",
+		"--name", "cli-e2e-app",
+		"--description", "app template desc",
+		"--cluster-code", "clie2eapp",
+		"--host-id", "15",
+		"--k8s-namespace", "seatunnel-e2e-session",
+		"--image", "apache/seatunnel:3.1.0",
+		"--version", "3.1.0",
+		"--service-account", "seatunnel-application",
+		"--access-mode", "external",
+		"--image-pull-strategy", "manual",
+		"--image-pull-secrets", "reg-a, reg-b",
+		"--checkpoint-pvc", "stx-ckpt-pvc",
+		"--master-cpu", "2",
+		"--master-memory", "2048",
+		"--worker-count", "3",
+		"--worker-cpu", "4",
+		"--worker-memory", "4096",
+		"--worker-slots", "4",
+		"--ephemeral-retention-hours", "48",
+		"--java-proxy-mode", "managed",
+		"--java-proxy-port", "18080",
+		"--java-proxy-node-port", "31308",
+		"--confirm",
+	)
+	if code != int(clioutput.ExitSuccess) {
+		t.Fatalf("k8s-app-template-create failed: code=%d stderr=%s", code, stderr)
+	}
+	checks := map[string]any{
+		"name":                      "cli-e2e-app",
+		"description":               "app template desc",
+		"cluster_code":              "clie2eapp",
+		"host_id":                   float64(15),
+		"namespace":                 "seatunnel-e2e-session",
+		"image":                     "apache/seatunnel:3.1.0",
+		"version":                   "3.1.0",
+		"service_account":           "seatunnel-application",
+		"access_mode":               "external",
+		"image_pull_strategy":       "manual",
+		"checkpoint_pvc":            "stx-ckpt-pvc",
+		"master_cpu_cores":          float64(2),
+		"master_memory_mb":          float64(2048),
+		"worker_count":              float64(3),
+		"worker_cpu_cores":          float64(4),
+		"worker_memory_mb":          float64(4096),
+		"worker_slots":              float64(4),
+		"ephemeral_retention_hours": float64(48),
+		"java_proxy_mode":           "managed",
+		"java_proxy_port":           float64(18080),
+		"java_proxy_node_port":      float64(31308),
+	}
+	for key, want := range checks {
+		if gotBody[key] != want {
+			t.Fatalf("create body[%q]=%#v, want %#v (full=%#v)", key, gotBody[key], want, gotBody)
+		}
+	}
+	wantSecrets := []any{"reg-a", "reg-b"}
+	if !reflect.DeepEqual(gotBody["image_pull_secrets"], wantSecrets) {
+		t.Fatalf("image_pull_secrets=%#v, want %#v", gotBody["image_pull_secrets"], wantSecrets)
+	}
+}
+
+func TestClusterK8sAppTemplateUpdateMergesExistingAndFlagOverrides(t *testing.T) {
+	var gotBody map[string]any
+	var calls int
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		switch {
+		case request.URL.Path == "/api/v1/capabilities":
+			writeClusterCapabilities(t, writer, "cluster.k8s-app-template-update", "R1")
+		case request.Method == http.MethodGet && request.URL.Path == "/api/v1/clusters/18":
+			calls++
+			_ = json.NewEncoder(writer).Encode(map[string]any{
+				"data": map[string]any{
+					"id":           18,
+					"name":         "cli-e2e-app-h14",
+					"cluster_code": "clie2eapph14",
+					"description":  "old desc",
+					"version":      "3.1.0",
+					"k8s_host_id":  14,
+					"config": map[string]any{
+						"kubernetes_application": map[string]any{
+							"host_id":             14,
+							"namespace":           "seatunnel-app",
+							"access_mode":         "in_cluster",
+							"image":               "apache/seatunnel:3.1.0",
+							"image_pull_strategy": "auto",
+							"service_account":     "seatunnel-application",
+							"master_cpu_cores":    1,
+							"master_memory_mb":    1024,
+							"worker_count":        1,
+							"worker_cpu_cores":    1,
+							"worker_memory_mb":    1024,
+							"config_source": map[string]any{
+								"mode":           "stx_managed",
+								"configmap_name": "stx-app-cfg-clie2eapph14",
+							},
+							"java_proxy": map[string]any{
+								"mode":      "managed",
+								"port":      18080,
+								"node_port": 31308,
+							},
+						},
+					},
+				},
+			})
+		case request.Method == http.MethodPut && request.URL.Path == "/api/v1/clusters/18/k8s/application-template":
+			calls++
+			if err := json.NewDecoder(request.Body).Decode(&gotBody); err != nil {
+				t.Fatalf("decode update body: %v", err)
+			}
+			_ = json.NewEncoder(writer).Encode(map[string]any{"data": map[string]any{"cluster": map[string]any{"id": 18}}})
+		default:
+			t.Fatalf("unexpected request: %s %s", request.Method, request.URL.Path)
+		}
+	}))
+	defer server.Close()
+
+	store := newExecutionTestStore(t, server.URL, "test-token")
+
+	_, stderr, code := runClusterCommand(t, store, "cluster", "k8s-app-template-update", "18", "--confirm")
+	if code != int(clioutput.ExitUsage) || calls != 0 {
+		t.Fatalf("expected ExitUsage with 0 calls when no flags provided, got code=%d calls=%d stderr=%s", code, calls, stderr)
+	}
+
+	_, stderr, code = runClusterCommand(t, store,
+		"cluster", "k8s-app-template-update", "18",
+		"--description", "new desc",
+		"--access-mode", "external",
+		"--image-pull-strategy", "cluster_global",
+		"--worker-count", "3",
+		"--master-cpu", "2",
+		"--master-memory", "2048",
+		"--worker-cpu", "4",
+		"--worker-memory", "4096",
+		"--confirm",
+	)
+	if code != int(clioutput.ExitSuccess) {
+		t.Fatalf("k8s-app-template-update failed: code=%d stderr=%s", code, stderr)
+	}
+	if calls != 2 {
+		t.Fatalf("expected GET + PUT calls, got %d", calls)
+	}
+	checks := map[string]any{
+		"name":                 "cli-e2e-app-h14",
+		"cluster_code":         "clie2eapph14",
+		"description":          "new desc",
+		"host_id":              float64(14),
+		"namespace":            "seatunnel-app",
+		"image":                "apache/seatunnel:3.1.0",
+		"service_account":      "seatunnel-application",
+		"access_mode":          "external",
+		"image_pull_strategy":  "cluster_global",
+		"worker_count":         float64(3),
+		"master_cpu_cores":     float64(2),
+		"master_memory_mb":     float64(2048),
+		"worker_cpu_cores":     float64(4),
+		"worker_memory_mb":     float64(4096),
+		"java_proxy_mode":      "managed",
+		"java_proxy_port":      float64(18080),
+		"java_proxy_node_port": float64(31308),
+	}
+	for key, want := range checks {
+		if gotBody[key] != want {
+			t.Fatalf("update body[%q]=%#v, want %#v (full=%#v)", key, gotBody[key], want, gotBody)
+		}
+	}
+	cfgSrc, _ := gotBody["config_source"].(map[string]any)
+	if cfgSrc["mode"] != "stx_managed" || cfgSrc["configmap_name"] != "stx-app-cfg-clie2eapph14" {
+		t.Fatalf("expected config_source preserved, got %#v", gotBody["config_source"])
+	}
+}
+
+func TestClusterK8sEphemeralCleanupContract(t *testing.T) {
+	var gotBodies []map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		if request.URL.Path == "/api/v1/capabilities" {
+			writeClusterCapabilities(t, writer, "cluster.k8s-ephemeral-cleanup", "R1")
+			return
+		}
+		if request.Method != http.MethodPost || request.URL.Path != "/api/v1/clusters/k8s/ephemeral/cleanup" {
+			t.Fatalf("unexpected cleanup call: %s %s", request.Method, request.URL.Path)
+		}
+		var body map[string]any
+		if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
+			t.Fatalf("decode cleanup body: %v", err)
+		}
+		gotBodies = append(gotBodies, body)
+		_ = json.NewEncoder(writer).Encode(map[string]any{"data": map[string]any{"deleted_count": 0}})
+	}))
+	defer server.Close()
+
+	store := newExecutionTestStore(t, server.URL, "test-token")
+
+	cases := []struct {
+		name string
+		args []string
+		want map[string]any
+	}{
+		{
+			name: "default_safe_only_expired",
+			args: []string{"cluster", "k8s-ephemeral-cleanup", "--confirm"},
+			want: map[string]any{"only_expired": true},
+		},
+		{
+			name: "parent_cluster_id_with_default_only_expired",
+			args: []string{"cluster", "k8s-ephemeral-cleanup", "--parent-cluster-id", "18", "--confirm"},
+			want: map[string]any{"parent_cluster_id": float64(18), "only_expired": true},
+		},
+		{
+			name: "legacy_cluster_id_maps_to_parent_cluster_id",
+			args: []string{"cluster", "k8s-ephemeral-cleanup", "--cluster-id", "18", "--confirm"},
+			want: map[string]any{"parent_cluster_id": float64(18), "only_expired": true},
+		},
+		{
+			name: "older_than_hours_omits_default_only_expired",
+			args: []string{"cluster", "k8s-ephemeral-cleanup", "--parent-cluster-id", "18", "--older-than-hours", "24", "--confirm"},
+			want: map[string]any{"parent_cluster_id": float64(18), "older_than_hours": float64(24)},
+		},
+		{
+			name: "explicit_all_sets_only_expired_false",
+			args: []string{"cluster", "k8s-ephemeral-cleanup", "--all", "--confirm"},
+			want: map[string]any{"only_expired": false},
+		},
+		{
+			name: "delete_k8s_jobs_with_default_only_expired",
+			args: []string{"cluster", "k8s-ephemeral-cleanup", "--delete-k8s-jobs", "--confirm"},
+			want: map[string]any{"only_expired": true, "delete_k8s_jobs": true},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			before := len(gotBodies)
+			_, stderr, code := runClusterCommand(t, store, tc.args...)
+			if code != int(clioutput.ExitSuccess) {
+				t.Fatalf("cleanup %v failed: code=%d stderr=%s", tc.args, code, stderr)
+			}
+			if len(gotBodies) != before+1 {
+				t.Fatalf("expected 1 cleanup request, got %d", len(gotBodies)-before)
+			}
+			if !reflect.DeepEqual(gotBodies[before], tc.want) {
+				t.Fatalf("body=%#v, want %#v", gotBodies[before], tc.want)
+			}
+		})
+	}
+
+	callsBeforeInvalid := len(gotBodies)
+	invalidCases := [][]string{
+		{"cluster", "k8s-ephemeral-cleanup", "--all", "--older-than-hours", "24", "--confirm"},
+		{"cluster", "k8s-ephemeral-cleanup", "--all", "--only-expired=true", "--confirm"},
+		{"cluster", "k8s-ephemeral-cleanup", "--older-than-hours", "0", "--confirm"},
+		{"cluster", "k8s-ephemeral-cleanup", "--parent-cluster-id", "1", "--cluster-id", "2", "--confirm"},
+		{"cluster", "k8s-ephemeral-cleanup", "--parent-cluster-id", "0", "--confirm"},
+	}
+	for _, args := range invalidCases {
+		_, stderr, code := runClusterCommand(t, store, args...)
+		if code != int(clioutput.ExitUsage) {
+			t.Fatalf("expected ExitUsage for %v, got code=%d stderr=%s", args, code, stderr)
+		}
+	}
+	if len(gotBodies) != callsBeforeInvalid {
+		t.Fatalf("invalid cleanup args must not send requests: sent %d", len(gotBodies)-callsBeforeInvalid)
 	}
 }
 

@@ -36,11 +36,15 @@ type syncJobLogsPayload struct {
 }
 
 type jobLogFollowState struct {
-	offset         string
-	lastPoll       time.Time
-	notices        map[string]struct{}
-	lastFailure    time.Time
-	failureBackoff time.Duration
+	offset                 string
+	lastCursor             string
+	lastCursorLog          string
+	lastUnpagedLog         string
+	lastMetricsFingerprint string
+	lastPoll               time.Time
+	notices                map[string]struct{}
+	lastFailure            time.Time
+	failureBackoff         time.Duration
 }
 
 func newJobLogFollowState() *jobLogFollowState {
@@ -83,7 +87,8 @@ func drainJobLogs(ctx context.Context, client *cliClient.Client, events *clioutp
 
 func pullAndEmitJobLogs(ctx context.Context, client *cliClient.Client, events *clioutput.EventWriter, operationID string, jobID uint, state *jobLogFollowState) error {
 	var payload syncJobLogsPayload
-	requestID, err := client.Request(ctx, http.MethodGet, jobLogsPath(jobID, state.offset, jobLogFollowChunkBytes), nil, &payload)
+	prevOffset := strings.TrimSpace(state.offset)
+	requestID, err := client.Request(ctx, http.MethodGet, jobLogsPath(jobID, prevOffset, jobLogFollowChunkBytes), nil, &payload)
 	if err != nil {
 		state.lastFailure = time.Now()
 		if state.failureBackoff < 30*time.Second {
@@ -94,17 +99,49 @@ func pullAndEmitJobLogs(ctx context.Context, client *cliClient.Client, events *c
 	state.lastFailure = time.Time{}
 	state.failureBackoff = jobLogFollowInterval
 
-	if next := strings.TrimSpace(payload.NextOffset); next != "" {
+	next := strings.TrimSpace(payload.NextOffset)
+	if next != "" {
 		state.offset = next
 	}
 
 	emitLogNotices(events, operationID, requestID, jobID, state, payload)
 
-	emitNormalizedLogChunk(events, operationID, requestID, jobID, state.offset, payload.Logs)
+	chunk := incrementalLogDelta(state, prevOffset, next, payload.Logs)
+	if chunk != "" {
+		emitNormalizedLogChunk(events, operationID, requestID, jobID, state.offset, chunk)
+	}
 	if metrics := strings.TrimSpace(payload.MetricsLog); metrics != "" {
-		emitNormalizedLogChunk(events, operationID, requestID, jobID, state.offset, metrics)
+		fp := jobMetricsFingerprint(metrics)
+		if fp != state.lastMetricsFingerprint {
+			state.lastMetricsFingerprint = fp
+			emitNormalizedLogChunk(events, operationID, requestID, jobID, state.offset, metrics)
+		}
 	}
 	return nil
+}
+
+func incrementalLogDelta(state *jobLogFollowState, prevOffset, nextOffset, raw string) string {
+	normalized := normalizeCLILogNewlines(raw)
+	if strings.TrimSpace(normalized) == "" {
+		return ""
+	}
+	if nextOffset == "" {
+		if normalized == state.lastUnpagedLog {
+			return ""
+		}
+		delta := normalized
+		if state.lastUnpagedLog != "" && strings.HasPrefix(normalized, state.lastUnpagedLog) {
+			delta = normalized[len(state.lastUnpagedLog):]
+		}
+		state.lastUnpagedLog = normalized
+		return delta
+	}
+	if nextOffset == prevOffset && prevOffset != "" && normalized == state.lastCursorLog {
+		return ""
+	}
+	state.lastCursor = nextOffset
+	state.lastCursorLog = normalized
+	return normalized
 }
 
 func emitNormalizedLogChunk(events *clioutput.EventWriter, operationID, requestID string, jobID uint, nextOffset, raw string) {
@@ -116,10 +153,7 @@ func emitNormalizedLogChunk(events *clioutput.EventWriter, operationID, requestI
 		return
 	}
 	lines := splitCLILogLines(chunk)
-	// Emit one event per physical line. Default --wait text mode writes the message as
-	// plain text (DS-friendly). --events-json keeps NDJSON log_line envelopes.
-	// 按物理行发事件；默认 --wait 纯文本写出 message（DS 友好）；--events-json 保留 NDJSON。
-	_ = nextOffset // retained for call-site compatibility / 保留参数以兼容调用方
+	_ = nextOffset
 	for _, line := range lines {
 		_ = events.Emit(clioutput.Event{
 			Event:       "log_line",

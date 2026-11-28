@@ -33,23 +33,17 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// jobWaitPollInterval 是 --wait 轮询作业状态的间隔，测试可改短。
-// jobWaitPollInterval is how often --wait polls GetJob; tests may shorten it.
 var jobWaitPollInterval = 5 * time.Second
 
-// jobLogFollowInterval 是 --wait 默认跟随日志的间隔，测试可改短。
-// jobLogFollowInterval is how often --wait pulls incremental job logs by default; tests may shorten it.
 var jobLogFollowInterval = 3 * time.Second
 
 const jobLogFollowChunkBytes = 64 * 1024
 
-// jobMetricsLogInterval 是 --wait 向日志流打印指标快照的默认间隔。
-// jobMetricsLogInterval is how often --wait prints metrics snapshots into the log stream.
 var jobMetricsLogInterval = 30 * time.Second
 
-// defaultJobObservationTimeout 是 sync_state=stale 时 --wait 默认失败前的观察窗口。
-// defaultJobObservationTimeout is the default --wait window before failing when sync_state stays stale.
 const defaultJobObservationTimeout = 3 * time.Minute
+
+const maxDrainJobLogAttempts = 8
 
 type syncJobWaitResult struct {
 	ID               uint                   `json:"id"`
@@ -64,13 +58,9 @@ type syncJobWaitResult struct {
 	SyncState        string                 `json:"sync_state,omitempty"`
 	SyncLagMs        *int64                 `json:"sync_lag_ms,omitempty"`
 	ResultPreview    map[string]interface{} `json:"result_preview,omitempty"`
-	// SubmitSpec 只用来读取 submit_outcome，判断提交结果是否还在确认中。
-	// SubmitSpec is only read for submit_outcome, to tell whether the submit is still being confirmed.
-	SubmitSpec map[string]interface{} `json:"submit_spec,omitempty"`
+	SubmitSpec       map[string]interface{} `json:"submit_spec,omitempty"`
 }
 
-// writeOutcomeWarning 在提交/停止结果未知时返回给用户的提示；结果已确定时返回空串。
-// writeOutcomeWarning returns the user-facing warning when a submit/stop outcome is unknown, or "" when it is settled.
 func writeOutcomeWarning(jobID uint, submitSpec, resultPreview map[string]interface{}) string {
 	if outcome, _ := submitSpec["submit_outcome"].(string); strings.TrimSpace(outcome) == "unknown" {
 		deadline, _ := submitSpec["submit_deadline"].(string)
@@ -83,8 +73,6 @@ func writeOutcomeWarning(jobID uint, submitSpec, resultPreview map[string]interf
 	return ""
 }
 
-// emitWriteOutcomeWarning 把结果未知的提示写到 stderr，业务结果仍写 stdout。
-// emitWriteOutcomeWarning writes the unknown-outcome warning to stderr; the business result still goes to stdout.
 func emitWriteOutcomeWarning(command *cobra.Command, operationID, requestID string, jobID uint, submitSpec, resultPreview map[string]interface{}) {
 	message := writeOutcomeWarning(jobID, submitSpec, resultPreview)
 	if message == "" {
@@ -100,24 +88,16 @@ func emitWriteOutcomeWarning(command *cobra.Command, operationID, requestID stri
 	})
 }
 
-// syncJobWaitConfig 汇总 --wait 轮询、日志跟随、观察超时和 Dolphin 守护管道。
-// syncJobWaitConfig collects --wait polling, log follow, observation timeout, and the Dolphin guard pipe.
 type syncJobWaitConfig struct {
 	Mode               string
 	Timeout            time.Duration
 	ObservationTimeout time.Duration
 	CloseJob           bool
 	FollowLogs         bool
-	// EventsJSON 为 true 时 --wait 向 stderr 写 NDJSON；默认 false 写纯文本（DS/终端友好）。
-	// EventsJSON true writes NDJSON on stderr during --wait; default false writes plain text (DS/terminal friendly).
-	EventsJSON bool
-	// Pipe 向 job-guard 写入 generation / done；非 Dolphin 提交时为 nil。
-	// Pipe writes generation / done to job-guard; nil for non-Dolphin submits.
-	Pipe *os.File
+	EventsJSON         bool
+	Pipe               *os.File
 }
 
-// parseCLIWaitTimeout 解析 --wait 的可选上限；空值表示一直等到作业终态。
-// parseCLIWaitTimeout parses the optional --wait ceiling; empty means wait until the job ends.
 func parseCLIWaitTimeout(raw string) (time.Duration, error) {
 	value := strings.TrimSpace(raw)
 	if value == "" {
@@ -130,9 +110,6 @@ func parseCLIWaitTimeout(raw string) (time.Duration, error) {
 	return timeout, nil
 }
 
-// renderWaitJobResult writes the final job snapshot. Text --wait mode skips the bulky JSON
-// payload (already covered by streamed logs/metrics) and prints a one-line summary instead.
-// renderWaitJobResult 写出终态作业快照；纯文本 --wait 跳过冗长 JSON（日志/指标已流式输出），改打一行摘要。
 func renderWaitJobResult(command *cobra.Command, operationID, requestID string, job syncJobWaitResult, eventsJSON bool) error {
 	if !eventsJSON {
 		line := fmt.Sprintf("[stx] done job_id=%d status=%s", job.ID, strings.TrimSpace(job.Status))
@@ -225,7 +202,7 @@ func waitSyncJob(command *cobra.Command, client *cliClient.Client, operationID s
 		}
 		if streaming && status == "running" {
 			if cfg.FollowLogs {
-				drainJobLogs(signalCtx, client, events, operationID, job.ID, logState, 2)
+				drainJobLogs(signalCtx, client, events, operationID, job.ID, logState, maxDrainJobLogAttempts)
 			}
 			lastMetricsAt, lastMetricsBlock = maybeEmitJobMetricsLog(events, operationID, requestID, job, lastMetricsAt, lastMetricsBlock, false)
 			writeGuardDone(cfg.Pipe)
@@ -236,7 +213,7 @@ func waitSyncJob(command *cobra.Command, client *cliClient.Client, operationID s
 		}
 		if isSyncJobTerminal(status) {
 			if cfg.FollowLogs {
-				drainJobLogs(signalCtx, client, events, operationID, job.ID, logState, 2)
+				drainJobLogs(signalCtx, client, events, operationID, job.ID, logState, maxDrainJobLogAttempts)
 			}
 			_, lastMetricsBlock = maybeEmitJobMetricsLog(events, operationID, requestID, job, lastMetricsAt, lastMetricsBlock, true)
 			writeGuardDone(cfg.Pipe)
@@ -335,8 +312,6 @@ func isWaitTimeout(ctx context.Context, timeout time.Duration) bool {
 	return ctx.Err() == context.DeadlineExceeded
 }
 
-// staleObservationExceeded 判断非终态作业是否在 stale 观察窗内已超过上限。
-// staleObservationExceeded reports whether a non-terminal job exceeded the stale observation window.
 func staleObservationExceeded(job syncJobWaitResult, limit time.Duration, staleSince *time.Time) bool {
 	if limit <= 0 {
 		if staleSince != nil {
@@ -447,7 +422,6 @@ func formatCLIJobMetricsBlock(preview map[string]interface{}, at time.Time, fina
 	if raw, ok := preview["stx_metrics_log"].(string); ok {
 		trimmed := strings.TrimSpace(raw)
 		if trimmed != "" {
-			// Prefer last snapshot block (new ========== or legacy ---------- titles).
 			for _, marker := range []string{"========== STX metrics", "---------- STX metrics"} {
 				if idx := strings.LastIndex(trimmed, marker); idx >= 0 {
 					return strings.TrimSpace(trimmed[idx:])

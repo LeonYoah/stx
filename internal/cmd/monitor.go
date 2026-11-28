@@ -20,15 +20,12 @@ package cmd
 import (
 	"net/http"
 	"net/url"
-	"strings"
 
 	clioutput "github.com/LeonYoah/stx/internal/cli/output"
 	"github.com/LeonYoah/stx/internal/operation"
 	"github.com/spf13/cobra"
 )
 
-// addMonitorWriteCommands 将监控配置写命令挂到生成的 monitor 命令树。
-// addMonitorWriteCommands attaches monitor configuration writes to the generated monitor command tree.
 func addMonitorWriteCommands(root *cobra.Command, storeProvider authStoreProvider) {
 	monitorCommand := childCommand(root, "monitor")
 	if monitorCommand == nil {
@@ -41,8 +38,6 @@ func addMonitorWriteCommands(root *cobra.Command, storeProvider authStoreProvide
 	configCommand.AddCommand(newMonitorConfigUpdateCommand(storeProvider))
 }
 
-// newMonitorConfigUpdateCommand 创建支持单字段参数和完整 JSON 的监控配置更新命令。
-// newMonitorConfigUpdateCommand creates a monitor configuration update command with field flags and complete JSON input.
 func newMonitorConfigUpdateCommand(storeProvider authStoreProvider) *cobra.Command {
 	var options secureWriteOptions
 	var requestFile string
@@ -88,8 +83,6 @@ func newMonitorConfigUpdateCommand(storeProvider authStoreProvider) *cobra.Comma
 	return command
 }
 
-// executeMonitorWrite 使用公共确认、能力检查和结果协议执行监控配置更新。
-// executeMonitorWrite executes a monitor configuration update through common confirmation, capability, and result handling.
 func executeMonitorWrite(command *cobra.Command, storeProvider authStoreProvider, options *secureWriteOptions, path string, body map[string]any, clusterID string) error {
 	const operationID = "monitor.config.update"
 	client, headers, err := prepareSecureWrite(command, storeProvider, operationID, options, monitorOperationImpact(operationID))
@@ -104,8 +97,6 @@ func executeMonitorWrite(command *cobra.Command, storeProvider authStoreProvider
 	return renderWriteResult(command, operationID, requestID, data, "stx monitor config get "+clusterID)
 }
 
-// monitorOperationImpact 返回登记表中的监控写操作影响说明。
-// monitorOperationImpact returns the registered impact message for a monitor write operation.
 func monitorOperationImpact(operationID string) string {
 	for _, spec := range operation.Registry() {
 		if spec.ID == operationID && spec.Impact != nil {
@@ -113,12 +104,4 @@ func monitorOperationImpact(operationID string) string {
 		}
 	}
 	return "this operation changes process monitoring behavior"
-}
-
-// setChangedBool 只在用户显式传入布尔参数时写入请求正文。
-// setChangedBool writes a boolean request field only when the user explicitly supplied the flag.
-func setChangedBool(command *cobra.Command, body map[string]any, flagName string, value bool) {
-	if command.Flags().Changed(flagName) {
-		body[strings.ReplaceAll(flagName, "-", "_")] = value
-	}
 }

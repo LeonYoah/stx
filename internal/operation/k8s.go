@@ -211,8 +211,10 @@ func k8sOperationSpecs() []OperationSpec {
 			"POST", "/api/v1/clusters/k8s/ephemeral/cleanup", RiskR1,
 			"清理已完成且超过保留期的临时 Application 实例登记记录，不影响父模板和历史作业记录。",
 			[]InputSpec{
-				{Name: "cluster_id", Location: InputBody, Required: false, Description: "Optional specific ephemeral cluster ID"},
-				{Name: "older_than_hours", Location: InputBody, Required: false, Description: "Optional minimum age in hours"},
+				{Name: "parent_cluster_id", Flag: "parent-cluster-id", Aliases: []string{"cluster-id"}, Type: "int", Location: InputBody, Required: false, Description: "Optional parent template cluster ID to scope cleanup"},
+				{Name: "older_than_hours", Type: "int", Location: InputBody, Required: false, Description: "Optional minimum finished age in hours"},
+				{Name: "only_expired", Flag: "only-expired", Type: "bool", Location: InputBody, Required: false, Description: "Restrict cleanup to instances past retention hours"},
+				{Name: "delete_k8s_jobs", Flag: "delete-k8s-jobs", Type: "bool", Location: InputBody, Required: false, Description: "Also delete Kubernetes Job resources for cleaned instances"},
 			},
 			"stx cluster k8s-ephemeral-cleanup --confirm",
 		),

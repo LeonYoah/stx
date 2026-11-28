@@ -24,8 +24,6 @@ import (
 	"strings"
 )
 
-// RegistryRevision 是操作登记表的兼容修订号。
-// RegistryRevision is the compatibility revision of the operation registry.
 const RegistryRevision = 28
 
 var registry = append([]OperationSpec{
@@ -981,7 +979,7 @@ var registry = append([]OperationSpec{
 			{Name: "name", Location: InputQuery, Required: false, Description: "Cluster name filter"},
 			{Name: "status", Location: InputQuery, Required: false, Description: "Cluster status filter"},
 			{Name: "deployment_mode", Location: InputQuery, Required: false, Description: "Deployment mode filter"},
-			{Name: "scope", Location: InputQuery, Required: false, Description: "Cluster scope filter: managed (default), app_instances, or all"},
+			{Name: "scope", Location: InputQuery, Required: false, Description: "Cluster scope filter: managed (default), persistent (or session), app_templates, app_instances, or all"},
 		},
 		Example: "stx cluster list --current 1 --size 20",
 		OutputExample: `{
@@ -2019,8 +2017,6 @@ var registry = append([]OperationSpec{
 	},
 }, additionalOperationSpecs()...)
 
-// additionalOperationSpecs 返回分模块维护的补充操作登记。
-// additionalOperationSpecs returns supplemental operation registrations maintained by module.
 func additionalOperationSpecs() []OperationSpec {
 	specs := clusterAdditionalOperationSpecs()
 	specs = append(specs, k8sOperationSpecs()...)
@@ -2038,8 +2034,6 @@ func additionalOperationSpecs() []OperationSpec {
 	return append(specs, diagnosticsReadOperationSpecs()...)
 }
 
-// diagnosticsReadOperationSpecs 登记诊断中心普通 JSON 查询命令。
-// diagnosticsReadOperationSpecs registers diagnostics queries that return regular JSON responses.
 func diagnosticsReadOperationSpecs() []OperationSpec {
 	id := []InputSpec{{Name: "id", Location: InputPath, Required: true, Description: "Resource ID"}}
 	lang := InputSpec{Name: "lang", Location: InputQuery, Description: "Response language: zh or en"}
@@ -2056,8 +2050,6 @@ func diagnosticsReadOperationSpecs() []OperationSpec {
 	}
 	errorCommon = append(errorCommon, timeRange...)
 	errorCommon = append(errorCommon, page...)
-	// 频次过滤只作用于错误组列表（组内聚合字段），事件列表不暴露。
-	// Occurrence filters apply to the group list only (aggregated field); the event list does not expose them.
 	errorOccurrences := []InputSpec{
 		{Name: "min_occurrences", Location: InputQuery, Description: "Minimum occurrence count (inclusive)"},
 		{Name: "max_occurrences", Location: InputQuery, Description: "Maximum occurrence count (inclusive)"},
@@ -2140,10 +2132,6 @@ func diagnosticsReadOperationSpecs() []OperationSpec {
 }`,
 		},
 		{
-			// 巡检记录删除只保留服务端和网页入口：规范禁止 CLI 暴露任何资源删除命令，
-			// 因此不生成命令、不设置命令路径和样例。
-			// Inspection record deletion stays server/web only: CLI specs forbid exposing
-			// any resource deletion command, so no generated command, path, or example.
 			ID:           "diagnostics.inspection.batch-delete",
 			Summary:      "Batch delete inspection reports with bound diagnostic data",
 			GeneratedCLI: false,
@@ -2303,8 +2291,6 @@ func diagnosticsReadOperationSpecs() []OperationSpec {
 	}
 }
 
-// diagnosticsWriteOperation 创建由专用 CLI 处理的诊断写操作登记。
-// diagnosticsWriteOperation creates a diagnostics write registration handled by dedicated CLI code.
 func diagnosticsWriteOperation(operationID string, commandPath []string, summary, method, route string, risk RiskLevel, impact string, usesAgent, async bool, inputs []InputSpec, example string) OperationSpec {
 	inputs = append(inputs,
 		InputSpec{Name: "Idempotency-Key", Location: InputHeader, Required: true, Description: "Stable key for retrying the same request"},
@@ -2318,8 +2304,6 @@ func diagnosticsWriteOperation(operationID string, commandPath []string, summary
 	}
 }
 
-// diagnosticsReadOperation 创建可由普通 GET 构建器执行的诊断查询。
-// diagnosticsReadOperation creates a diagnostics query handled by the regular GET builder.
 func diagnosticsReadOperation(operationID string, commandPath []string, summary, route string, inputs []InputSpec, example string) OperationSpec {
 	return OperationSpec{
 		ID: operationID, CommandPath: commandPath, Summary: summary, GeneratedCLI: true, Method: "GET", Route: route,
@@ -2328,8 +2312,6 @@ func diagnosticsReadOperation(operationID string, commandPath []string, summary,
 	}
 }
 
-// diagnosticsDownloadOperation 登记诊断资源下载操作，由专用 CLI 处理文件落盘。
-// diagnosticsDownloadOperation registers diagnostics downloads handled by the dedicated file-writing CLI.
 func diagnosticsDownloadOperation(operationID string, commandPath []string, summary, route string, inputs []InputSpec, example string) OperationSpec {
 	return OperationSpec{
 		ID: operationID, CommandPath: commandPath, Summary: summary, GeneratedCLI: false, Method: "GET", Route: route,
@@ -2338,8 +2320,6 @@ func diagnosticsDownloadOperation(operationID string, commandPath []string, summ
 	}
 }
 
-// monitorOperationSpecs 登记集群进程监控配置和事件命令。
-// monitorOperationSpecs registers cluster process-monitor configuration and event commands.
 func monitorOperationSpecs() []OperationSpec {
 	clusterID := []InputSpec{{Name: "id", Location: InputPath, Required: true, Description: "Cluster ID"}}
 	eventInputs := append(append([]InputSpec{}, clusterID...),
@@ -2365,8 +2345,6 @@ func monitorOperationSpecs() []OperationSpec {
 	}
 }
 
-// monitoringReadOperationSpecs 登记监控中心首批只读 CLI 操作。
-// monitoringReadOperationSpecs registers the first read-only monitoring CLI operations.
 func monitoringReadOperationSpecs() []OperationSpec {
 	clusterID := []InputSpec{{Name: "id", Location: InputPath, Required: true, Description: "Cluster ID"}}
 	policyID := []InputSpec{{Name: "id", Location: InputPath, Required: true, Description: "Alert policy ID"}}
@@ -2410,8 +2388,6 @@ func monitoringReadOperationSpecs() []OperationSpec {
 	}
 }
 
-// monitoringTimeAndPaginationInputs 返回监控列表共用的时间范围和分页参数。
-// monitoringTimeAndPaginationInputs returns the shared time range and pagination inputs for monitoring lists.
 func monitoringTimeAndPaginationInputs() []InputSpec {
 	return []InputSpec{
 		{Name: "start_time", Location: InputQuery, Description: "Start time in RFC3339 format"},
@@ -2421,8 +2397,6 @@ func monitoringTimeAndPaginationInputs() []InputSpec {
 	}
 }
 
-// monitoringDeliveryFilterInputs 返回通知投递和策略执行记录共用的筛选参数。
-// monitoringDeliveryFilterInputs returns filters shared by notification deliveries and policy executions.
 func monitoringDeliveryFilterInputs(includeResourceIDs bool) []InputSpec {
 	inputs := make([]InputSpec, 0, 9)
 	if includeResourceIDs {
@@ -2441,8 +2415,6 @@ func monitoringDeliveryFilterInputs(includeResourceIDs bool) []InputSpec {
 	return append(inputs, monitoringTimeAndPaginationInputs()...)
 }
 
-// monitoringReadOperation 创建可由普通 GET 构建器生成的监控查询。
-// monitoringReadOperation creates a monitoring query generated by the normal GET builder.
 func monitoringReadOperation(id string, commandPath []string, summary, route string, inputs []InputSpec) OperationSpec {
 	return OperationSpec{
 		ID: id, CommandPath: commandPath, Summary: summary, GeneratedCLI: true, Method: "GET", Route: route,
@@ -2452,8 +2424,6 @@ func monitoringReadOperation(id string, commandPath []string, summary, route str
 	}
 }
 
-// monitoringExampleArgs 根据路径参数和首个查询参数生成可执行示例。
-// monitoringExampleArgs builds an executable example from path inputs and the first query input.
 func monitoringExampleArgs(inputs []InputSpec) string {
 	args := ""
 	for _, input := range inputs {
@@ -2469,8 +2439,6 @@ func monitoringExampleArgs(inputs []InputSpec) string {
 	return args
 }
 
-// monitoringExampleValue 返回监控查询参数的可执行样例值。
-// monitoringExampleValue returns an executable sample value for a monitoring query input.
 func monitoringExampleValue(name string) string {
 	switch name {
 	case "source_type":
@@ -2484,8 +2452,6 @@ func monitoringExampleValue(name string) string {
 	}
 }
 
-// clusterAdditionalOperationSpecs 返回集群模块新增的读写操作登记。
-// clusterAdditionalOperationSpecs returns the additional cluster read and write registrations.
 func clusterAdditionalOperationSpecs() []OperationSpec {
 	return []OperationSpec{
 		clusterBodyOperation("cluster.create", []string{"cluster", "create"}, "Create a cluster", "POST", "/api/v1/clusters", RiskR1,
@@ -2544,8 +2510,6 @@ func clusterAdditionalOperationSpecs() []OperationSpec {
 				{Name: "lines", Location: InputQuery, Required: false, Description: "Number of log lines"}, {Name: "mode", Location: InputQuery, Required: false, Description: "Read mode: tail, head, or all"},
 				{Name: "filter", Location: InputQuery, Required: false, Description: "Log filter pattern"}, {Name: "date", Location: InputQuery, Required: false, Description: "Rolling log date suffix"},
 			}),
-		// 节点生效 JDK：只读，但会让 Agent 执行 <java_home>/bin/java -version。
-		// Node effective JDK: read-only, but makes the Agent run <java_home>/bin/java -version.
 		withUsesAgent(clusterGeneratedOperation("cluster.node.java-runtime", []string{"cluster", "node", "java-runtime"}, "Get the effective JDK of a cluster node", "GET", "/api/v1/clusters/:id/nodes/:nodeId/java-runtime", RiskR0,
 			"查询会让目标 Agent 执行一次 java -version，用于确认节点实际使用的 JDK 路径与版本。", "stx cluster node java-runtime 6 1", clusterNodeIDInputs())),
 		clusterGeneratedOperation("cluster.start", []string{"cluster", "start"}, "Start a cluster", "POST", "/api/v1/clusters/:id/start", RiskR1,
@@ -2560,8 +2524,6 @@ func clusterAdditionalOperationSpecs() []OperationSpec {
 			"停止节点会终止目标 SeaTunnel 进程，可能影响集群任务。", "stx cluster node stop 6 1 --confirm", clusterNodeIDInputs()),
 		clusterGeneratedOperation("cluster.node.restart", []string{"cluster", "node", "restart"}, "Restart a cluster node", "POST", "/api/v1/clusters/:id/nodes/:nodeId/restart", RiskR2,
 			"重启节点会短暂终止并重新创建目标 SeaTunnel 进程。", "stx cluster node restart 6 1 --confirm", clusterNodeIDInputs()),
-		// 集群扩缩容：只登记 API（本任务不提供 CLI 命令）。
-		// Cluster scaling: API-only registrations (no CLI commands in this task).
 		clusterScaleOperationSpec("cluster.scale-out.plan", "Compute a cluster scale-out plan", "POST", "/api/v1/clusters/:id/scale-out/plan", RiskR0, "",
 			[]InputSpec{
 				{Name: "id", Location: InputPath, Required: true, Description: "Cluster ID"},
@@ -2620,8 +2582,6 @@ func clusterAdditionalOperationSpecs() []OperationSpec {
 	}
 }
 
-// stUpgradeOperationSpecs 返回 SeaTunnel 升级模块的 CLI 与能力登记。
-// stUpgradeOperationSpecs returns CLI and capability registrations for SeaTunnel upgrades.
 func stUpgradeOperationSpecs() []OperationSpec {
 	return []OperationSpec{
 		{
@@ -2739,15 +2699,10 @@ func clusterGeneratedOperation(id string, commandPath []string, summary, method,
 	return clusterOperation(id, commandPath, summary, method, route, risk, impact, inputs, example, true)
 }
 
-// clusterNonCLIWriteOperation 登记服务端保留、但禁止通过 CLI 执行的集群写操作。
-// clusterNonCLIWriteOperation registers a server-side cluster write operation that the CLI must not expose.
 func clusterNonCLIWriteOperation(id, summary, method, route string, risk RiskLevel, impact string, inputs []InputSpec) OperationSpec {
 	return clusterOperation(id, nil, summary, method, route, risk, impact, inputs, "", false)
 }
 
-// clusterScaleOperationSpec 登记集群扩缩容 API（不暴露 CLI），并标注是否经过 Agent 与是否异步执行。
-// clusterScaleOperationSpec registers a cluster scaling API (not exposed through CLI) and marks Agent usage and async
-// execution.
 func clusterScaleOperationSpec(id, summary, method, route string, risk RiskLevel, impact string, inputs []InputSpec, usesAgent, async bool) OperationSpec {
 	spec := clusterNonCLIWriteOperation(id, summary, method, route, risk, impact, inputs)
 	spec.UsesAgent = usesAgent
@@ -2814,8 +2769,6 @@ var routeExceptions = []RouteException{
 	{Method: "GET", Route: "/api/v1/agent/assets/stx-java-proxy.sh", Mode: ModeDownload, Reason: "Java Proxy launcher used by the managed runtime setup flow"},
 }
 
-// Registry 返回登记表的副本，调用方不能修改包内数据。
-// Registry returns a copy so callers cannot mutate package-owned data.
 func Registry() []OperationSpec {
 	result := make([]OperationSpec, len(registry))
 	copy(result, registry)
@@ -2830,16 +2783,12 @@ func Registry() []OperationSpec {
 	return result
 }
 
-// RouteExceptions 返回特殊路由例外的副本。
-// RouteExceptions returns a copy of the special-route exceptions.
 func RouteExceptions() []RouteException {
 	result := make([]RouteException, len(routeExceptions))
 	copy(result, routeExceptions)
 	return result
 }
 
-// RegistryDigest 返回登记表内容的稳定 SHA-256 标识。
-// RegistryDigest returns a stable SHA-256 identifier for the registry contents.
 func RegistryDigest() string {
 	content, err := json.Marshal(registry)
 	if err != nil {
@@ -2849,8 +2798,6 @@ func RegistryDigest() string {
 	return fmt.Sprintf("sha256:%x", digest[:])
 }
 
-// withUsesAgent 把操作标记为经过 Agent 执行。
-// withUsesAgent marks an operation as executed through the Agent.
 func withUsesAgent(spec OperationSpec) OperationSpec {
 	spec.UsesAgent = true
 	return spec

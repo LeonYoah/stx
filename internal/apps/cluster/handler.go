@@ -371,18 +371,24 @@ func (h *Handler) ListClusters(c *gin.Context) {
 		return
 	}
 
+	scope, err := NormalizeClusterScope(req.Scope)
+	if err != nil {
+		c.JSON(h.getStatusCodeForError(err), ListClustersResponse{ErrorMsg: err.Error()})
+		return
+	}
+
 	filter := &ClusterFilter{
 		Name:           req.Name,
 		Status:         req.Status,
 		DeploymentMode: req.DeploymentMode,
-		Scope:          req.Scope,
+		Scope:          scope,
 		Page:           req.Current,
 		PageSize:       req.Size,
 	}
 
 	clusters, total, warnings, err := h.service.ListWithInfoAndWarnings(c.Request.Context(), filter)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, ListClustersResponse{ErrorMsg: err.Error()})
+		c.JSON(h.getStatusCodeForError(err), ListClustersResponse{ErrorMsg: err.Error()})
 		return
 	}
 
@@ -1176,6 +1182,7 @@ func (h *Handler) getStatusCodeForError(err error) int {
 		return http.StatusConflict
 	case errors.Is(err, ErrClusterNameEmpty),
 		errors.Is(err, ErrInvalidDeploymentMode),
+		errors.Is(err, ErrInvalidClusterScope),
 		errors.Is(err, ErrInvalidNodeRole):
 		return http.StatusBadRequest
 	case errors.Is(err, ErrClusterHasRunningTask),

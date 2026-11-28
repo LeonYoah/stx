@@ -192,6 +192,34 @@ func (ClusterNode) TableName() string {
 	return "cluster_nodes"
 }
 
+const (
+	ClusterScopeManaged      = "managed"
+	ClusterScopePersistent   = "persistent"
+	ClusterScopeSession      = "session"
+	ClusterScopeAppTemplates = "app_templates"
+	ClusterScopeAppInstances = "app_instances"
+	ClusterScopeAll          = "all"
+)
+
+func NormalizeClusterScope(raw string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "":
+		return "", nil
+	case ClusterScopeManaged:
+		return ClusterScopeManaged, nil
+	case ClusterScopePersistent, ClusterScopeSession:
+		return ClusterScopePersistent, nil
+	case ClusterScopeAppTemplates:
+		return ClusterScopeAppTemplates, nil
+	case ClusterScopeAppInstances:
+		return ClusterScopeAppInstances, nil
+	case ClusterScopeAll:
+		return ClusterScopeAll, nil
+	default:
+		return "", ErrInvalidClusterScope
+	}
+}
+
 type ClusterFilter struct {
 	Name           string         `json:"name"`
 	Status         ClusterStatus  `json:"status"`

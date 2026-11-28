@@ -641,3 +641,22 @@ func TestValidateRejectsReservedCLIFlagCollision(t *testing.T) {
 	err := Validate(specs, RouteExceptions())
 	require.ErrorContains(t, err, "collides with reserved CLI flag")
 }
+
+func TestRegistryClusterListExposesAllScopes(t *testing.T) {
+	for _, spec := range Registry() {
+		if spec.ID != "cluster.list" {
+			continue
+		}
+		for _, input := range spec.Input {
+			if input.Name == "scope" {
+				require.Equal(t, InputQuery, input.Location)
+				for _, scope := range []string{"managed", "persistent", "session", "app_templates", "app_instances", "all"} {
+					require.Contains(t, input.Description, scope)
+				}
+				return
+			}
+		}
+		t.Fatal("cluster.list missing scope query input")
+	}
+	t.Fatal("cluster.list operation missing from registry")
+}

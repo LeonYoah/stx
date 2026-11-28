@@ -672,6 +672,68 @@ func runClusterCommand(t *testing.T, store *cliConfig.Store, args ...string) (st
 	return stdout.String(), stderr.String(), exitCode
 }
 
+func TestClusterListScopeFlagAndHelp(t *testing.T) {
+	store := newExecutionTestStore(t, "http://127.0.0.1:17800", "test-token")
+	helpOut, helpErr, helpCode := runClusterCommand(t, store, "cluster", "list", "--help")
+	if helpCode != int(clioutput.ExitSuccess) {
+		t.Fatalf("cluster list --help failed: code=%d stderr=%s", helpCode, helpErr)
+	}
+	for _, expected := range []string{"--scope", "managed", "persistent", "session", "app_templates", "app_instances", "all"} {
+		if !strings.Contains(helpOut, expected) {
+			t.Fatalf("cluster list --help missing %q:\n%s", expected, helpOut)
+		}
+	}
+
+	var capturedQueries []string
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		if request.URL.Path == "/api/v1/capabilities" {
+			writeClusterCapabilities(t, writer, "cluster.list", "R0")
+			return
+		}
+		if request.Method != http.MethodGet || request.URL.Path != "/api/v1/clusters" {
+			t.Fatalf("unexpected request: %s %s", request.Method, request.URL.Path)
+		}
+		if request.URL.Query().Get("scope") == "bogus" {
+			writer.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(writer).Encode(map[string]any{"error_msg": "cluster: invalid scope"})
+			return
+		}
+		capturedQueries = append(capturedQueries, request.URL.RawQuery)
+		_ = json.NewEncoder(writer).Encode(map[string]any{"data": map[string]any{"total": 0, "clusters": []any{}}})
+	}))
+	defer server.Close()
+
+	store = newExecutionTestStore(t, server.URL, "test-token")
+	for _, args := range [][]string{
+		{"cluster", "list"},
+		{"cluster", "list", "--scope", "persistent"},
+		{"cluster", "list", "--scope", "app_templates"},
+		{"cluster", "list", "--scope", "app_instances"},
+		{"cluster", "list", "--scope", "all"},
+	} {
+		_, stderr, code := runClusterCommand(t, store, args...)
+		if code != int(clioutput.ExitSuccess) {
+			t.Fatalf("command %v failed: code=%d stderr=%s", args, code, stderr)
+		}
+	}
+	wantQueries := []string{
+		"",
+		"scope=persistent",
+		"scope=app_templates",
+		"scope=app_instances",
+		"scope=all",
+	}
+	if !reflect.DeepEqual(capturedQueries, wantQueries) {
+		t.Fatalf("captured queries = %v, want %v", capturedQueries, wantQueries)
+	}
+
+	_, errOut, errCode := runClusterCommand(t, store, "cluster", "list", "--scope", "bogus")
+	if errCode == int(clioutput.ExitSuccess) || !strings.Contains(errOut, "invalid scope") {
+		t.Fatalf("expected non-zero exit with invalid scope error, got code=%d stderr=%s", errCode, errOut)
+	}
+}
+
 func writeClusterCapabilities(t *testing.T, writer http.ResponseWriter, operationID, risk string) {
 	t.Helper()
 	writer.Header().Set("Content-Type", "application/json")

@@ -532,6 +532,13 @@ func (s *Service) getJobLogsForInstance(ctx context.Context, instance *JobInstan
 			}
 			return attachJobMetricsLog(res, instance), nil
 		}
+		reqRole := strings.ToLower(strings.TrimSpace(role))
+		if reqRole == "" || reqRole == k8s.AppRoleMaster {
+			if archivedLogs := rawStringValue(instance.ResultPreview, resultPreviewFinalLogsSnapshotKey); strings.TrimSpace(archivedLogs) != "" {
+				res := buildArchivedApplicationLogsResult(clusterIDForJob(ctx, s, instance, nil), instance, archivedLogs, []k8s.ApplicationPodSummary{}, offset, limitBytes, keyword, level, podName)
+				return attachJobMetricsLog(res, instance), nil
+			}
+		}
 	}
 	clusterID := clusterIDForJob(ctx, s, instance, nil)
 	clusterObj := s.getClusterByID(ctx, clusterID)

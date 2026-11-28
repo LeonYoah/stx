@@ -79,7 +79,7 @@ func (s *Service) collectOneJobCheckpoint(ctx context.Context, job *JobInstance,
 		return
 	}
 	endpoint := s.resolveJobRuntimeEndpoint(ctx, job)
-	if endpoint == nil {
+	if endpoint == nil || isEngineEndpointV1(endpoint) {
 		return
 	}
 	overview, err := s.engineClient.GetJobCheckpointOverview(ctx, endpoint, job.EngineJobID)

@@ -849,18 +849,23 @@ func (c *SeaTunnelEngineClient) getJobInfoV1(ctx context.Context, endpoint *Engi
 }
 
 func (c *SeaTunnelEngineClient) stopJobV1(ctx context.Context, endpoint *EngineEndpoint, jobID string, stopWithSavepoint bool) error {
-	path := "/hazelcast/rest/maps/cancel-job"
-	if stopWithSavepoint {
-		path = "/hazelcast/rest/maps/stop-job"
-	}
-	targetURL, err := buildLegacyEngineURL(endpoint, path, map[string]string{"jobId": strings.TrimSpace(jobID)})
+	trimmedJobID := strings.TrimSpace(jobID)
+	payload, err := json.Marshal(map[string]interface{}{
+		"jobId":               trimmedJobID,
+		"isStopWithSavePoint": stopWithSavepoint,
+	})
 	if err != nil {
 		return err
 	}
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, nil)
+	targetURL, err := buildLegacyEngineURL(endpoint, "/hazelcast/rest/maps/stop-job", map[string]string{"jobId": trimmedJobID})
 	if err != nil {
 		return err
 	}
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(payload))
+	if err != nil {
+		return err
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
 	resp, err := c.clientForEndpoint(endpoint).Do(httpReq)
 	if err != nil {
 		if engineTransportErrorIsAmbiguous(err) {
@@ -878,6 +883,40 @@ func (c *SeaTunnelEngineClient) stopJobV1(ctx context.Context, endpoint *EngineE
 		return stopErr
 	}
 	return nil
+}
+
+func EnginePrometheusMetricsURL(endpoint *EngineEndpoint) (string, error) {
+	if isEngineEndpointV1(endpoint) {
+		return buildLegacyEngineURL(endpoint, "/hazelcast/rest/instance/metrics", nil)
+	}
+	return buildEngineURL(endpoint, "/metrics", nil)
+}
+
+func (c *SeaTunnelEngineClient) GetPrometheusMetrics(ctx context.Context, endpoint *EngineEndpoint) (string, error) {
+	if c == nil || c.httpClient == nil {
+		return "", fmt.Errorf("sync: engine client is not configured")
+	}
+	targetURL, err := EnginePrometheusMetricsURL(endpoint)
+	if err != nil {
+		return "", err
+	}
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
+	if err != nil {
+		return "", err
+	}
+	resp, err := c.clientForEndpoint(endpoint).Do(httpReq)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+	if err != nil {
+		return "", err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return "", fmt.Errorf("sync: get prometheus metrics failed: status=%d body=%s", resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+	return string(body), nil
 }
 
 func (c *SeaTunnelEngineClient) getJobLogsV1(ctx context.Context, endpoint *EngineEndpoint, jobID string) (string, error) {
@@ -1035,10 +1074,17 @@ func normalizeLogNewlines(raw string) string {
 }
 
 func buildLegacyEngineURL(endpoint *EngineEndpoint, path string, params map[string]string) (string, error) {
-	if endpoint == nil || strings.TrimSpace(endpoint.LegacyURL) == "" {
+	if endpoint == nil {
 		return "", fmt.Errorf("sync: legacy engine base url is required")
 	}
-	legacyEndpoint := &EngineEndpoint{BaseURL: endpoint.LegacyURL}
+	base := strings.TrimSpace(endpoint.LegacyURL)
+	if base == "" && isEngineEndpointV1(endpoint) {
+		base = strings.TrimSpace(endpoint.BaseURL)
+	}
+	if base == "" {
+		return "", fmt.Errorf("sync: legacy engine base url is required")
+	}
+	legacyEndpoint := &EngineEndpoint{BaseURL: base}
 	return buildEngineURL(legacyEndpoint, path, params)
 }
 

@@ -33,6 +33,8 @@ const (
 	jobFinalMetricsGiveUpFails       = 3
 	jobFinalMetricsGiveUpAge         = 2 * time.Minute
 	jobTerminalMetricsBackfillWindow = 24 * time.Hour
+	appFastReconcileInterval         = 2500 * time.Millisecond
+	appFastReconcileWindow           = 60 * time.Second
 )
 
 func (s *Service) StartJobReconciler(ctx context.Context) {
@@ -52,15 +54,90 @@ func (s *Service) StartJobReconciler(ctx context.Context) {
 	go func() {
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
+		fastTicker := time.NewTicker(appFastReconcileInterval)
+		defer fastTicker.Stop()
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
 				_ = s.reconcileActiveJobs(ctx)
+			case <-fastTicker.C:
+				if s.hasDueFastReconcileAppJobs(s.appFastReconcile.clock()) {
+					_ = s.reconcileYoungApplicationJobs(ctx)
+				}
 			}
 		}
 	}()
+}
+
+func (s *Service) trackFastReconcileAppJob(job *JobInstance) {
+	if s == nil || job == nil || job.ID == 0 || !isApplicationJob(job) || isFinalNormalizedJobStatus(job.Status) {
+		return
+	}
+	started := job.CreatedAt
+	if job.StartedAt != nil && !job.StartedAt.IsZero() {
+		started = *job.StartedAt
+	}
+	now := s.appFastReconcile.clock()
+	if started.IsZero() {
+		started = now
+	}
+	deadline := started.Add(appFastReconcileWindow)
+	if !now.Before(deadline) {
+		return
+	}
+	s.appFastReconcile.track(job.ID, deadline)
+}
+
+func (s *Service) untrackFastReconcileAppJob(jobID uint) {
+	if s == nil || jobID == 0 {
+		return
+	}
+	s.appFastReconcile.untrack(jobID)
+}
+
+func (s *Service) hasDueFastReconcileAppJobs(now time.Time) bool {
+	if s == nil {
+		return false
+	}
+	return s.appFastReconcile.hasActive(now)
+}
+
+func (s *Service) reconcileYoungApplicationJobs(ctx context.Context) error {
+	if s == nil || s.repo == nil {
+		return nil
+	}
+	now := s.appFastReconcile.clock()
+	ids := s.appFastReconcile.activeJobIDs(now)
+	if len(ids) == 0 {
+		return nil
+	}
+	taskCluster := map[uint]uint{}
+	appGrouped := map[uint][]*JobInstance{}
+	for _, jobID := range ids {
+		job, err := s.repo.GetJobInstanceByID(ctx, jobID)
+		if err != nil || job == nil || !isApplicationJob(job) || isFinalNormalizedJobStatus(job.Status) {
+			s.appFastReconcile.untrack(jobID)
+			continue
+		}
+		clusterID := clusterIDForJob(ctx, s, job, taskCluster)
+		if clusterID == 0 {
+			s.appFastReconcile.untrack(jobID)
+			continue
+		}
+		appGrouped[clusterID] = append(appGrouped[clusterID], job)
+	}
+	for clusterID, items := range appGrouped {
+		cid := clusterID
+		batch := items
+		s.reconcile.tryDispatch(ctx, cid, func(ctx context.Context) error {
+			return s.reconcileApplicationClusterJobs(ctx, cid, batch)
+		}, func(err error) {
+			s.finishClusterReconcile(ctx, cid, err)
+		})
+	}
+	return nil
 }
 
 func (s *Service) reconcileActiveJobs(ctx context.Context) error {
@@ -87,6 +164,7 @@ func (s *Service) reconcileActiveJobs(ctx context.Context) error {
 		}
 		clusterID := clusterIDForJob(ctx, s, job, taskCluster)
 		if isApplicationJob(job) && clusterID > 0 {
+			s.trackFastReconcileAppJob(job)
 			appGrouped[clusterID] = append(appGrouped[clusterID], job)
 			continue
 		}

@@ -28,6 +28,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/LeonYoah/stx/internal/apps/audit"
 	clusterapp "github.com/LeonYoah/stx/internal/apps/cluster"
@@ -35,6 +36,7 @@ import (
 	"github.com/LeonYoah/stx/internal/logger"
 	"github.com/LeonYoah/stx/internal/pkg/infra"
 	"github.com/LeonYoah/stx/internal/pkg/k8s"
+	"github.com/LeonYoah/stx/internal/seatunnel"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 )
@@ -43,11 +45,20 @@ const (
 	submitSpecAppBackendKey        = "execution_backend"
 	submitSpecAppIDKey             = "application_id"
 	submitSpecAppNamespaceKey      = "application_namespace"
+	submitSpecAppMasterPortKey     = "master_port"
 	submitSpecAppMasterHTTPPortKey = "master_http_port"
+	submitSpecAppEnableRestV1Key   = "enable_hazelcast_rest_v1"
 	submitSpecAppAccessModeKey     = "access_mode"
 	submitSpecEphemeralClusterID   = "ephemeral_cluster_id"
 	submitSpecRestoreJobIDKey      = "restore_job_id"
 	appBackendNameK8s              = "kubernetes_application"
+
+	resultPreviewFinalLogsSnapshotKey = "final_logs_snapshot"
+	resultPreviewK8sEventsSnapshotKey = "k8s_events_snapshot"
+	appArchivedSnapshotLogSource      = "archived-snapshot"
+	appFinalLogSnapshotMaxLines       = 500
+	appFinalLogSnapshotMaxBytes       = 64 * 1024
+	appTerminalSnapshotTimeout        = 5 * time.Second
 
 	k8sAppCanceledAnnotationKey = k8s.AppCanceledAnnotationKey
 	appFailureLogTailLines      = 200
@@ -68,16 +79,19 @@ type ApplicationSubmitInput struct {
 	JobName         string
 	JobConfig       string
 	Overrides       *k8s.ApplicationJobOverrides
+	EventReport     *k8s.ApplicationEventReportConfig
 	SyncJobInstance uint
 }
 
 type ApplicationSubmitOutput struct {
-	ApplicationID  string
-	Namespace      string
-	EngineJobID    string
-	MasterHTTPPort int
-	AccessMode     k8s.AccessMode
-	Warnings       []string
+	ApplicationID         string
+	Namespace             string
+	EngineJobID           string
+	MasterPort            int
+	MasterHTTPPort        int
+	EnableHazelcastRestV1 bool
+	AccessMode            k8s.AccessMode
+	Warnings              []string
 }
 
 type ApplicationObserveResult struct {
@@ -220,6 +234,37 @@ func extractTaskApplicationOverrides(def JSONMap, runtimeOv *k8s.ApplicationJobO
 	return &merged
 }
 
+func (s *Service) resolveApplicationEventReportConfig(ctx context.Context, template *clusterapp.Cluster) *k8s.ApplicationEventReportConfig {
+	if s == nil || s.repo == nil || template == nil || template.ID == 0 {
+		return nil
+	}
+	channel, err := s.repo.GetEngineEventChannel(ctx, template.ID)
+	if err != nil || channel == nil || !channel.Enabled || strings.TrimSpace(channel.TokenNonce) == "" {
+		return nil
+	}
+	callbackURL := s.resolveEngineEventsURL(ctx, template.ID)
+	if callbackURL == "" {
+		if tplCfg := template.K8sApplicationConfig(); tplCfg != nil {
+			if override := strings.TrimSpace(tplCfg.STXCallbackURL); override != "" {
+				callbackURL = normalizeCallbackBase(override) + "/api/v1/sync/engine-events/" + strconv.FormatUint(uint64(template.ID), 10)
+			}
+		}
+	}
+	if callbackURL == "" {
+		return nil
+	}
+	token := buildEngineEventToken(template.ID, channel.TokenNonce)
+	if token == "" {
+		return nil
+	}
+	reportNonTerminal := channel.ReportNonTerminal || seatunnel.SupportsNonTerminalJobStateEvents(strings.TrimSpace(template.Version))
+	return &k8s.ApplicationEventReportConfig{
+		CallbackURL:       callbackURL,
+		AuthToken:         token,
+		ReportNonTerminal: reportNonTerminal,
+	}
+}
+
 func (s *Service) submitApplicationTaskInstance(
 	ctx context.Context,
 	backend ApplicationBackend,
@@ -250,6 +295,7 @@ func (s *Service) submitApplicationTaskInstance(
 		taskForObs.EngineVersion = template.Version
 	}
 	submitBody, observability := s.applyObservabilityInjection(ctx, &taskForObs, submitBody, submitFormat)
+	eventReport := s.resolveApplicationEventReportConfig(ctx, template)
 
 	out, err := backend.Submit(ctx, &ApplicationSubmitInput{
 		Cluster:       template,
@@ -259,6 +305,7 @@ func (s *Service) submitApplicationTaskInstance(
 		JobName:       jobName,
 		JobConfig:     string(submitBody),
 		Overrides:     overrides,
+		EventReport:   eventReport,
 	})
 	if err != nil {
 		failedInst := &JobInstance{
@@ -291,7 +338,9 @@ func (s *Service) submitApplicationTaskInstance(
 		submitSpecAppBackendKey:        backend.Name(),
 		submitSpecAppIDKey:             out.ApplicationID,
 		submitSpecAppNamespaceKey:      out.Namespace,
+		submitSpecAppMasterPortKey:     out.MasterPort,
 		submitSpecAppMasterHTTPPortKey: out.MasterHTTPPort,
+		submitSpecAppEnableRestV1Key:   out.EnableHazelcastRestV1,
 		submitSpecAppAccessModeKey:     string(out.AccessMode),
 		submitStopTimeoutSecsKey:       int(effectiveStopTimeout(task) / time.Second),
 	}
@@ -358,6 +407,8 @@ func (s *Service) submitApplicationTaskInstance(
 		}
 	}
 
+	s.registerEventExpectation(ctx, instance, task.ClusterID)
+	s.trackFastReconcileAppJob(instance)
 	s.reportSubmitSucceeded(ctx, task, instance)
 	return instance, nil
 }
@@ -493,6 +544,10 @@ func (s *Service) applyApplicationObservation(ctx context.Context, instance *Job
 		}
 	}
 
+	if terminal {
+		s.archiveApplicationTerminalSnapshots(ctx, instance, obs.MasterPodName)
+	}
+
 	updates["result_preview"] = instance.ResultPreview
 	updates["status"] = nextStatus
 	if nextStatus == JobStatusCanceled {
@@ -526,6 +581,7 @@ func (s *Service) applyApplicationObservation(ctx context.Context, instance *Job
 	instance.SyncFailCount = 0
 
 	if terminal {
+		s.untrackFastReconcileAppJob(instance.ID)
 		finalMetrics := observedMetrics
 		if finalMetrics == nil {
 			finalMetrics = mapValue(instance.ResultPreview, "metrics")
@@ -562,6 +618,157 @@ func (s *Service) applyApplicationObservation(ctx context.Context, instance *Job
 	return instance, nil
 }
 
+func (s *Service) archiveApplicationTerminalSnapshots(ctx context.Context, instance *JobInstance, masterPodName string) {
+	if s == nil || instance == nil || !isApplicationJob(instance) {
+		return
+	}
+	backend, template := s.applicationBackendForJob(ctx, instance)
+	if backend == nil || template == nil {
+		return
+	}
+	if instance.ResultPreview == nil {
+		instance.ResultPreview = JSONMap{}
+	}
+	needLogs := strings.TrimSpace(rawStringValue(instance.ResultPreview, resultPreviewFinalLogsSnapshotKey)) == ""
+	needEvents := len(archivedK8sEventsFromPreview(instance.ResultPreview)) == 0
+	if !needLogs && !needEvents {
+		return
+	}
+	snapCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), appTerminalSnapshotTimeout)
+	defer cancel()
+
+	if needLogs {
+		targetPod := strings.TrimSpace(masterPodName)
+		if targetPod == "" {
+			targetPod = strings.TrimSpace(stringValue(instance.ResultPreview, "master_pod_name"))
+		}
+		res, logErr := backend.GetLogs(snapCtx, template, instance, "", appFinalLogSnapshotMaxBytes, k8s.AppRoleMaster, targetPod, appFinalLogSnapshotMaxLines, "", "")
+		if (logErr != nil || res == nil || strings.TrimSpace(res.Logs) == "") && targetPod != "" {
+			res, logErr = backend.GetLogs(snapCtx, template, instance, "", appFinalLogSnapshotMaxBytes, k8s.AppRoleMaster, "", appFinalLogSnapshotMaxLines, "", "")
+		}
+		if logErr == nil && res != nil && res.Source != appArchivedSnapshotLogSource && strings.TrimSpace(res.Logs) != "" {
+			if snapshot := trimTailSnapshotText(res.Logs, appFinalLogSnapshotMaxLines, appFinalLogSnapshotMaxBytes); strings.TrimSpace(snapshot) != "" {
+				instance.ResultPreview[resultPreviewFinalLogsSnapshotKey] = snapshot
+			}
+		}
+	}
+	if needEvents {
+		events, evErr := backend.GetEvents(snapCtx, template, instance)
+		if evErr == nil && len(events) > 0 {
+			archived := make([]ApplicationK8sEvent, 0, len(events))
+			for _, ev := range events {
+				ev.Message = audit.RedactText(ev.Message)
+				archived = append(archived, ev)
+			}
+			instance.ResultPreview[resultPreviewK8sEventsSnapshotKey] = archived
+		}
+	}
+}
+
+func trimTailSnapshotText(raw string, maxLines, maxBytes int) string {
+	normalized := normalizeLogNewlines(raw)
+	if strings.TrimSpace(normalized) == "" {
+		return ""
+	}
+	redacted := audit.RedactText(normalized)
+	if maxLines > 0 {
+		hasTrailingNewline := strings.HasSuffix(redacted, "\n")
+		trimmed := strings.TrimSuffix(redacted, "\n")
+		lines := strings.Split(trimmed, "\n")
+		if len(lines) > maxLines {
+			lines = lines[len(lines)-maxLines:]
+			redacted = strings.Join(lines, "\n")
+			if hasTrailingNewline {
+				redacted += "\n"
+			}
+		}
+	}
+	if maxBytes > 0 && len(redacted) > maxBytes {
+		start := len(redacted) - maxBytes
+		for start < len(redacted) && !utf8.RuneStart(redacted[start]) {
+			start++
+		}
+		tail := redacted[start:]
+		if idx := strings.IndexByte(tail, '\n'); idx >= 0 && idx+1 < len(tail) {
+			tail = tail[idx+1:]
+		}
+		redacted = tail
+	}
+	return redacted
+}
+
+func rawStringValue(m map[string]interface{}, key string) string {
+	if m == nil {
+		return ""
+	}
+	if value, ok := m[key].(string); ok {
+		return value
+	}
+	return ""
+}
+
+func archivedK8sEventsFromPreview(preview JSONMap) []ApplicationK8sEvent {
+	if preview == nil {
+		return nil
+	}
+	raw, exists := preview[resultPreviewK8sEventsSnapshotKey]
+	if !exists || raw == nil {
+		return nil
+	}
+	if typed, ok := raw.([]ApplicationK8sEvent); ok {
+		if len(typed) == 0 {
+			return nil
+		}
+		out := make([]ApplicationK8sEvent, len(typed))
+		copy(out, typed)
+		return out
+	}
+	encoded, err := json.Marshal(raw)
+	if err != nil {
+		return nil
+	}
+	var decoded []ApplicationK8sEvent
+	if err := json.Unmarshal(encoded, &decoded); err != nil || len(decoded) == 0 {
+		return nil
+	}
+	return decoded
+}
+
+func buildArchivedApplicationLogsResult(
+	clusterID uint,
+	job *JobInstance,
+	archivedLogs string,
+	summaries []k8s.ApplicationPodSummary,
+	offset string,
+	limitBytes int,
+	keyword, level, requestedPodName string,
+) *JobLogsResult {
+	if summaries == nil {
+		summaries = []k8s.ApplicationPodSummary{}
+	}
+	logsText, nextOffset, totalSize, pageEmptyReason := paginateK8sPodLogText(normalizeLogNewlines(archivedLogs), offset, limitBytes, keyword, level)
+	podName := ""
+	if job != nil {
+		podName = strings.TrimSpace(stringValue(job.ResultPreview, "master_pod_name"))
+	}
+	if podName == "" {
+		podName = strings.TrimSpace(requestedPodName)
+	}
+	return &JobLogsResult{
+		Mode:        "application",
+		Source:      appArchivedSnapshotLogSource,
+		Logs:        logsText,
+		EmptyReason: pageEmptyReason,
+		ClusterID:   clusterID,
+		NextOffset:  nextOffset,
+		FileSize:    totalSize,
+		PodName:     podName,
+		Role:        k8s.AppRoleMaster,
+		Pods:        summaries,
+		UpdatedAt:   time.Now().UTC().Format(time.RFC3339),
+	}
+}
+
 func (s *Service) GetJobK8sEventsForActor(ctx context.Context, actor executionapp.Actor, id uint) (*JobK8sEventsResult, error) {
 	instance, err := s.getJobInstanceForActor(ctx, actor, id)
 	if err != nil {
@@ -579,14 +786,25 @@ func (s *Service) GetJobK8sEvents(ctx context.Context, instance *JobInstance) (*
 	res.Namespace = strings.TrimSpace(stringValue(instance.SubmitSpec, submitSpecAppNamespaceKey))
 	backend, template := s.applicationBackendForJob(ctx, instance)
 	if backend == nil || template == nil {
+		if archived := archivedK8sEventsFromPreview(instance.ResultPreview); len(archived) > 0 {
+			res.Events = archived
+		}
 		return res, nil
 	}
 	events, err := backend.GetEvents(ctx, template, instance)
 	if err != nil {
+		if archived := archivedK8sEventsFromPreview(instance.ResultPreview); len(archived) > 0 {
+			res.Events = archived
+			return res, nil
+		}
 		return nil, err
 	}
-	if events != nil {
+	if len(events) > 0 {
 		res.Events = events
+		return res, nil
+	}
+	if archived := archivedK8sEventsFromPreview(instance.ResultPreview); len(archived) > 0 {
+		res.Events = archived
 	}
 	return res, nil
 }
@@ -603,6 +821,7 @@ func (s *Service) GetJobLogsWithAppOptions(ctx context.Context, actor executiona
 type K8sApplicationBackend struct {
 	k8sManager   *k8s.ClientManager
 	engineClient EngineClient
+	prober       appEndpointProber
 }
 
 func NewK8sApplicationBackend(k8sManager *k8s.ClientManager, engineClient EngineClient) *K8sApplicationBackend {
@@ -663,22 +882,26 @@ func (b *K8sApplicationBackend) Submit(ctx context.Context, input *ApplicationSu
 		JobConfig:         input.JobConfig,
 		TemplateClusterID: input.Cluster.ID,
 		SyncJobInstanceID: input.SyncJobInstance,
+		EventReport:       input.EventReport,
 	})
 	if err != nil {
 		return nil, err
 	}
 	httpPort := 0
 	effective := tplCfg.CloneWithOverrides(input.Overrides)
+	effective.ApplyDefaults()
 	if effective.MasterHTTPPort != nil && *effective.MasterHTTPPort > 0 {
 		httpPort = *effective.MasterHTTPPort
 	}
 	return &ApplicationSubmitOutput{
-		ApplicationID:  res.ApplicationID,
-		Namespace:      res.Namespace,
-		EngineJobID:    strconv.FormatInt(jobIDNum, 10),
-		MasterHTTPPort: httpPort,
-		AccessMode:     effective.AccessMode,
-		Warnings:       res.Warnings,
+		ApplicationID:         res.ApplicationID,
+		Namespace:             res.Namespace,
+		EngineJobID:           strconv.FormatInt(jobIDNum, 10),
+		MasterPort:            effective.MasterPort,
+		MasterHTTPPort:        httpPort,
+		EnableHazelcastRestV1: effective.EnableHazelcastRestV1,
+		AccessMode:            effective.AccessMode,
+		Warnings:              res.Warnings,
 	}, nil
 }
 
@@ -761,7 +984,7 @@ func (b *K8sApplicationBackend) ReconcileBatch(ctx context.Context, template *cl
 		}
 
 		if b.engineClient != nil && obs.Status != JobStatusCanceled && strings.TrimSpace(job.EngineJobID) != "" && appMasterPodCanServeHTTP(st) {
-			if ep := resolveApplicationMasterEndpoint(ctx, b.k8sManager, template, nil, job, st.MasterPodName, st.MasterPodIP); ep != nil {
+			if ep := resolveApplicationMasterEndpointWithProber(ctx, b.k8sManager, &b.prober, template, nil, job, st.MasterPodName, st.MasterPodIP); ep != nil {
 				if info, infoErr := b.engineClient.GetJobInfo(ctx, ep, job.EngineJobID); infoErr == nil && info != nil {
 					obs.EngineJobInfo = info
 					if normalized, ok := normalizeEngineStatusIfPresent(info.JobStatus); ok {
@@ -773,6 +996,9 @@ func (b *K8sApplicationBackend) ReconcileBatch(ctx context.Context, template *cl
 							obs.ErrorMessage = msg
 						}
 					}
+				} else if isEngineTransportError(infoErr) {
+					inputs := collectApplicationEndpointInputs(template, nil, job, st.MasterPodName, st.MasterPodIP)
+					b.prober.invalidate(appEndpointProbeKey(appID, inputs))
 				}
 			}
 		}
@@ -1089,7 +1315,7 @@ func (b *K8sApplicationBackend) Cancel(ctx context.Context, template *clusterapp
 		if b.engineClient == nil {
 			return nil, ErrApplicationSavepointUnavailable
 		}
-		ep := resolveApplicationMasterEndpoint(ctx, b.k8sManager, template, nil, job, "", "")
+		ep := resolveApplicationMasterEndpointWithProber(ctx, b.k8sManager, &b.prober, template, nil, job, "", "")
 		if ep == nil {
 			return nil, ErrApplicationSavepointUnavailable
 		}
@@ -1119,9 +1345,17 @@ func (b *K8sApplicationBackend) GetLogs(ctx context.Context, template *clusterap
 	if appID == "" {
 		return nil, ErrJobLogsUnavailable
 	}
+	reqRole := strings.ToLower(strings.TrimSpace(role))
+	allowArchivedFallback := reqRole == "" || reqRole == k8s.AppRoleMaster
+	archivedLogs := rawStringValue(job.ResultPreview, resultPreviewFinalLogsSnapshotKey)
+	hasArchivedLogs := allowArchivedFallback && strings.TrimSpace(archivedLogs) != ""
+
 	appMgr := k8s.NewApplicationManager(b.k8sManager)
 	pods, err := appMgr.GetApplicationPods(ctx, tplCfg.HostID, ns, appID)
 	if err != nil {
+		if hasArchivedLogs {
+			return buildArchivedApplicationLogsResult(template.ID, job, archivedLogs, []k8s.ApplicationPodSummary{}, offset, limitBytes, keyword, level, podName), nil
+		}
 		return &JobLogsResult{
 			Mode:        "application",
 			Source:      "k8s-pod",
@@ -1129,7 +1363,7 @@ func (b *K8sApplicationBackend) GetLogs(ctx context.Context, template *clusterap
 			EmptyReason: "logs_not_ready",
 			ClusterID:   template.ID,
 			PodName:     strings.TrimSpace(podName),
-			Role:        defaultString(strings.ToLower(strings.TrimSpace(role)), k8s.AppRoleMaster),
+			Role:        defaultString(reqRole, k8s.AppRoleMaster),
 			Pods:        []k8s.ApplicationPodSummary{},
 			UpdatedAt:   time.Now().UTC().Format(time.RFC3339),
 		}, nil
@@ -1137,6 +1371,9 @@ func (b *K8sApplicationBackend) GetLogs(ctx context.Context, template *clusterap
 	summaries := summarizeAppPodInfos(pods)
 	selected, resolvedRole, emptyReason := selectApplicationLogPod(pods, role, podName)
 	if selected == nil {
+		if hasArchivedLogs {
+			return buildArchivedApplicationLogsResult(template.ID, job, archivedLogs, summaries, offset, limitBytes, keyword, level, podName), nil
+		}
 		return &JobLogsResult{
 			Mode:        "application",
 			Source:      "k8s-pod",
@@ -1155,6 +1392,9 @@ func (b *K8sApplicationBackend) GetLogs(ctx context.Context, template *clusterap
 	}
 	rawLogs, logErr := appMgr.GetApplicationPodLogs(ctx, tplCfg.HostID, ns, appID, selected.Name, fetchTail, nil)
 	if logErr != nil {
+		if hasArchivedLogs {
+			return buildArchivedApplicationLogsResult(template.ID, job, archivedLogs, summaries, offset, limitBytes, keyword, level, selected.Name), nil
+		}
 		return &JobLogsResult{
 			Mode:        "application",
 			Source:      "k8s-pod",
@@ -1274,20 +1514,40 @@ func filterLogLines(raw, keyword, level string) string {
 
 func (b *K8sApplicationBackend) GetEvents(ctx context.Context, template *clusterapp.Cluster, job *JobInstance) ([]ApplicationK8sEvent, error) {
 	if b.k8sManager == nil || template == nil || job == nil {
+		if job != nil {
+			if archived := archivedK8sEventsFromPreview(job.ResultPreview); len(archived) > 0 {
+				return archived, nil
+			}
+		}
 		return []ApplicationK8sEvent{}, nil
 	}
 	tplCfg := template.K8sApplicationConfig()
 	if tplCfg == nil {
+		if archived := archivedK8sEventsFromPreview(job.ResultPreview); len(archived) > 0 {
+			return archived, nil
+		}
 		return []ApplicationK8sEvent{}, nil
 	}
 	appID := strings.TrimSpace(stringValue(job.SubmitSpec, submitSpecAppIDKey))
 	ns := defaultString(strings.TrimSpace(stringValue(job.SubmitSpec, submitSpecAppNamespaceKey)), tplCfg.Namespace)
 	if appID == "" {
+		if archived := archivedK8sEventsFromPreview(job.ResultPreview); len(archived) > 0 {
+			return archived, nil
+		}
 		return []ApplicationK8sEvent{}, nil
 	}
 	rawEvents, err := k8s.NewApplicationManager(b.k8sManager).GetApplicationEvents(ctx, tplCfg.HostID, ns, appID)
 	if err != nil {
+		if archived := archivedK8sEventsFromPreview(job.ResultPreview); len(archived) > 0 {
+			return archived, nil
+		}
 		return nil, err
+	}
+	if len(rawEvents) == 0 {
+		if archived := archivedK8sEventsFromPreview(job.ResultPreview); len(archived) > 0 {
+			return archived, nil
+		}
+		return []ApplicationK8sEvent{}, nil
 	}
 	out := make([]ApplicationK8sEvent, 0, len(rawEvents))
 	for _, ev := range rawEvents {

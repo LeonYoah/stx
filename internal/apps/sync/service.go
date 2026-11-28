@@ -88,6 +88,8 @@ type Service struct {
 	appClusterProvider  ApplicationClusterProvider
 	appBackends         []ApplicationBackend
 	k8sClientManager    *k8s.ClientManager
+	appEndpointProbe    appEndpointProber
+	appFastReconcile    appFastReconcileTracker
 	appJobFailureHookMu gosync.RWMutex
 	appJobFailureHook   AppJobFailureHook
 }
@@ -1574,6 +1576,15 @@ func (s *Service) GetJobCheckpointSnapshot(
 		)
 		return snapshot, nil
 	}
+	if isEngineEndpointV1(endpoint) {
+		snapshot.EmptyReason = "checkpoint_v1_unsupported"
+		snapshot.Message = locale.Pick(
+			ctx,
+			"当前作业运行在 REST V1（5801）兼容模式，不含 Checkpoint 概览与历史接口，需使用 SeaTunnel 3.2.0+ REST V2。",
+			"This job is using REST V1 (5801) compatibility mode, which does not expose checkpoint overview or history endpoints; SeaTunnel 3.2.0+ REST V2 is required.",
+		)
+		return snapshot, nil
+	}
 	overview, overviewErr := s.engineClient.GetJobCheckpointOverview(ctx, endpoint, instance.EngineJobID)
 	if overviewErr != nil {
 		if isCheckpointFeatureUnsupported(overviewErr) {
@@ -2064,6 +2075,10 @@ func (s *Service) CancelJob(ctx context.Context, id uint, stopWithSavepoint bool
 				instance.ResultPreview = JSONMap{}
 			}
 			instance.ResultPreview["job_status"] = "CANCELED"
+			if isApplicationJob(instance) {
+				s.archiveApplicationTerminalSnapshots(ctx, instance, "")
+				s.untrackFastReconcileAppJob(instance.ID)
+			}
 			_ = s.repo.UpdateJobStatus(ctx, instance.ID, []JobStatus{JobStatusCancelRequested, JobStatusCancelling, JobStatusDoingSavepoint}, map[string]any{
 				"status":         instance.Status,
 				"finished_at":    instance.FinishedAt,
@@ -2111,6 +2126,8 @@ func (s *Service) CancelJob(ctx context.Context, id uint, stopWithSavepoint bool
 		}
 		if cancelOut != nil && cancelOut.Completed {
 			targetStatus = JobStatusCanceled
+			s.archiveApplicationTerminalSnapshots(ctx, instance, "")
+			s.untrackFastReconcileAppJob(instance.ID)
 			if ephID := uintValue(instance.SubmitSpec, submitSpecEphemeralClusterID); ephID > 0 && s.appClusterProvider != nil {
 				doneAt := time.Now().UTC()
 				_ = s.appClusterProvider.UpdateEphemeralAppClusterStatus(ctx, ephID, clusterapp.ClusterStatusStopped, "", "", &doneAt)

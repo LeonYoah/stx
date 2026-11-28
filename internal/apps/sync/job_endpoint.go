@@ -19,11 +19,139 @@ package sync
 
 import (
 	"context"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
 	"strings"
+	gosync "sync"
+	"time"
 
 	clusterapp "github.com/LeonYoah/stx/internal/apps/cluster"
 	"github.com/LeonYoah/stx/internal/pkg/k8s"
 )
+
+const (
+	defaultAppMasterPort           = 5801
+	appEndpointProbeDialTimeout    = 500 * time.Millisecond
+	appEndpointProbeRequestTimeout = 1500 * time.Millisecond
+	appEndpointProbeCacheTTL       = 30 * time.Second
+	appEndpointProbeCacheMaxSize   = 512
+)
+
+type appEndpointProbeResult struct {
+	reachable  bool
+	statusCode int
+}
+
+type appEndpointProbeFunc func(ctx context.Context, rt http.RoundTripper, targetURL string) appEndpointProbeResult
+
+type appEndpointCacheEntry struct {
+	apiMode   string
+	expiresAt time.Time
+}
+
+type appEndpointProber struct {
+	mu    gosync.Mutex
+	cache map[string]appEndpointCacheEntry
+	probe appEndpointProbeFunc
+	now   func() time.Time
+}
+
+func (p *appEndpointProber) clock() time.Time {
+	if p != nil && p.now != nil {
+		return p.now()
+	}
+	return time.Now()
+}
+
+func (p *appEndpointProber) lookup(key string) (string, bool) {
+	if p == nil || key == "" {
+		return "", false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	entry, ok := p.cache[key]
+	if !ok {
+		return "", false
+	}
+	if !p.clock().Before(entry.expiresAt) {
+		delete(p.cache, key)
+		return "", false
+	}
+	return entry.apiMode, true
+}
+
+func (p *appEndpointProber) store(key, apiMode string) {
+	if p == nil || key == "" || apiMode == "" {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.cache == nil {
+		p.cache = map[string]appEndpointCacheEntry{}
+	}
+	now := p.clock()
+	if len(p.cache) >= appEndpointProbeCacheMaxSize {
+		for k, entry := range p.cache {
+			if !now.Before(entry.expiresAt) {
+				delete(p.cache, k)
+			}
+		}
+		if len(p.cache) >= appEndpointProbeCacheMaxSize {
+			p.cache = map[string]appEndpointCacheEntry{}
+		}
+	}
+	p.cache[key] = appEndpointCacheEntry{
+		apiMode:   apiMode,
+		expiresAt: now.Add(appEndpointProbeCacheTTL),
+	}
+}
+
+func (p *appEndpointProber) invalidate(key string) {
+	if p == nil || key == "" {
+		return
+	}
+	p.mu.Lock()
+	delete(p.cache, key)
+	p.mu.Unlock()
+}
+
+func (p *appEndpointProber) doProbe(ctx context.Context, rt http.RoundTripper, targetURL string) appEndpointProbeResult {
+	if p != nil && p.probe != nil {
+		return p.probe(ctx, rt, targetURL)
+	}
+	return defaultAppEndpointProbe(ctx, rt, targetURL)
+}
+
+func defaultAppEndpointProbe(ctx context.Context, rt http.RoundTripper, targetURL string) appEndpointProbeResult {
+	probeCtx, cancel := context.WithTimeout(ctx, appEndpointProbeRequestTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(probeCtx, http.MethodGet, targetURL, nil)
+	if err != nil {
+		return appEndpointProbeResult{}
+	}
+	transport := rt
+	if transport == nil {
+		base := http.DefaultTransport.(*http.Transport).Clone()
+		base.DialContext = (&net.Dialer{
+			Timeout:   appEndpointProbeDialTimeout,
+			KeepAlive: 15 * time.Second,
+		}).DialContext
+		transport = base
+	}
+	client := &http.Client{
+		Transport: transport,
+		Timeout:   appEndpointProbeRequestTimeout,
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return appEndpointProbeResult{}
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	return appEndpointProbeResult{reachable: true, statusCode: resp.StatusCode}
+}
 
 func mergeEndpointProtocolHints(resolved, snapshot *EngineEndpoint) *EngineEndpoint {
 	if resolved == nil {
@@ -228,7 +356,7 @@ func (s *Service) resolveApplicationJobEndpoint(ctx context.Context, job *JobIns
 		return nil
 	}
 	template, ephemeral := s.resolveApplicationClusters(ctx, job, cache)
-	return resolveApplicationMasterEndpoint(ctx, s.resolveK8sManager(), template, ephemeral, job, "", "")
+	return resolveApplicationMasterEndpointWithProber(ctx, s.resolveK8sManager(), &s.appEndpointProbe, template, ephemeral, job, "", "")
 }
 
 func (s *Service) resolveApplicationJobAccessMode(ctx context.Context, job *JobInstance) k8s.AccessMode {
@@ -238,85 +366,159 @@ func (s *Service) resolveApplicationJobAccessMode(ctx context.Context, job *JobI
 			return k8s.AccessModeExternal
 		}
 	}
-	_, _, accessMode, _, _, _, _ := resolveApplicationEndpointInputs(template, ephemeral, job, "", "")
-	return accessMode
+	inputs := collectApplicationEndpointInputs(template, ephemeral, job, "", "")
+	return inputs.accessMode
 }
 
-func resolveApplicationEndpointInputs(
+type applicationEndpointInputs struct {
+	hostID                uint
+	namespace             string
+	accessMode            k8s.AccessMode
+	externalBaseURL       string
+	version               string
+	image                 string
+	httpPort              int
+	httpPortSet           bool
+	masterPort            int
+	enableHazelcastRestV1 bool
+	podName               string
+	podIP                 string
+}
+
+func collectApplicationEndpointInputs(
 	template *clusterapp.Cluster,
 	ephemeral *clusterapp.Cluster,
 	job *JobInstance,
 	podNameOverride string,
 	podIPOverride string,
-) (hostID uint, namespace string, accessMode k8s.AccessMode, externalBaseURL string, httpPort int, podName string, podIP string) {
-	podName = strings.TrimSpace(podNameOverride)
-	podIP = strings.TrimSpace(podIPOverride)
-	httpPortSet := false
+) applicationEndpointInputs {
+	inputs := applicationEndpointInputs{
+		podName: strings.TrimSpace(podNameOverride),
+		podIP:   strings.TrimSpace(podIPOverride),
+	}
 	if template != nil {
+		inputs.version = strings.TrimSpace(template.Version)
 		if tplCfg := template.K8sApplicationConfig(); tplCfg != nil {
-			hostID = tplCfg.HostID
-			namespace = strings.TrimSpace(tplCfg.Namespace)
-			accessMode = k8s.AccessMode(strings.ToLower(strings.TrimSpace(string(tplCfg.AccessMode))))
-			externalBaseURL = strings.TrimSpace(tplCfg.ExternalBaseURL)
-			if tplCfg.MasterHTTPPort != nil {
-				httpPort = *tplCfg.MasterHTTPPort
-				httpPortSet = true
+			inputs.hostID = tplCfg.HostID
+			inputs.namespace = strings.TrimSpace(tplCfg.Namespace)
+			inputs.accessMode = k8s.AccessMode(strings.ToLower(strings.TrimSpace(string(tplCfg.AccessMode))))
+			inputs.externalBaseURL = strings.TrimSpace(tplCfg.ExternalBaseURL)
+			inputs.image = strings.TrimSpace(tplCfg.Image)
+			if inputs.version == "" {
+				inputs.version = strings.TrimSpace(tplCfg.Version)
 			}
+			if tplCfg.MasterHTTPPort != nil {
+				inputs.httpPort = *tplCfg.MasterHTTPPort
+				inputs.httpPortSet = true
+			}
+			if tplCfg.MasterPort > 0 {
+				inputs.masterPort = tplCfg.MasterPort
+			}
+			inputs.enableHazelcastRestV1 = tplCfg.EnableHazelcastRestV1
 		} else if template.K8sHostID != nil {
-			hostID = *template.K8sHostID
+			inputs.hostID = *template.K8sHostID
 		}
 	}
 	if ephemeral != nil {
+		if inputs.version == "" {
+			inputs.version = strings.TrimSpace(ephemeral.Version)
+		}
 		if meta := ephemeral.K8sApplicationInstanceInfo(); meta != nil {
-			if hostID == 0 && meta.HostID > 0 {
-				hostID = meta.HostID
+			if inputs.hostID == 0 && meta.HostID > 0 {
+				inputs.hostID = meta.HostID
 			}
-			if namespace == "" {
-				namespace = strings.TrimSpace(meta.Namespace)
+			if inputs.namespace == "" {
+				inputs.namespace = strings.TrimSpace(meta.Namespace)
 			}
-			if accessMode == "" && strings.TrimSpace(meta.AccessMode) != "" {
-				accessMode = k8s.AccessMode(strings.ToLower(strings.TrimSpace(meta.AccessMode)))
+			if inputs.accessMode == "" && strings.TrimSpace(meta.AccessMode) != "" {
+				inputs.accessMode = k8s.AccessMode(strings.ToLower(strings.TrimSpace(meta.AccessMode)))
 			}
-			if !httpPortSet && meta.MasterHTTPPort > 0 {
-				httpPort = meta.MasterHTTPPort
-				httpPortSet = true
+			if !inputs.httpPortSet && meta.MasterHTTPPort > 0 {
+				inputs.httpPort = meta.MasterHTTPPort
+				inputs.httpPortSet = true
 			}
-			if podName == "" {
-				podName = strings.TrimSpace(meta.MasterPodName)
+			if inputs.podName == "" {
+				inputs.podName = strings.TrimSpace(meta.MasterPodName)
 			}
-			if podIP == "" {
-				podIP = strings.TrimSpace(meta.MasterPodIP)
+			if inputs.podIP == "" {
+				inputs.podIP = strings.TrimSpace(meta.MasterPodIP)
 			}
 		}
 	}
 	if job != nil {
 		if specNS := strings.TrimSpace(stringValue(job.SubmitSpec, submitSpecAppNamespaceKey)); specNS != "" {
-			namespace = specNS
+			inputs.namespace = specNS
 		}
 		if specMode := strings.ToLower(strings.TrimSpace(stringValue(job.SubmitSpec, submitSpecAppAccessModeKey))); specMode != "" {
-			accessMode = k8s.AccessMode(specMode)
+			inputs.accessMode = k8s.AccessMode(specMode)
+		}
+		if specVersion := strings.TrimSpace(stringValue(job.SubmitSpec, "engine_version")); specVersion != "" {
+			inputs.version = specVersion
 		}
 		if specPort, ok := intValue(job.SubmitSpec, submitSpecAppMasterHTTPPortKey); ok {
-			httpPort = specPort
-			httpPortSet = true
+			inputs.httpPort = specPort
+			inputs.httpPortSet = true
 		}
-		if podName == "" {
-			podName = strings.TrimSpace(stringValue(job.ResultPreview, "master_pod_name"))
+		if specMasterPort, ok := intValue(job.SubmitSpec, submitSpecAppMasterPortKey); ok && specMasterPort > 0 {
+			inputs.masterPort = specMasterPort
 		}
-		if podIP == "" {
-			podIP = strings.TrimSpace(stringValue(job.ResultPreview, "master_pod_ip"))
+		if specRestV1, ok := mapBoolValue(job.SubmitSpec, submitSpecAppEnableRestV1Key); ok {
+			inputs.enableHazelcastRestV1 = specRestV1
+		}
+		if inputs.podName == "" {
+			inputs.podName = strings.TrimSpace(stringValue(job.ResultPreview, "master_pod_name"))
+		}
+		if inputs.podIP == "" {
+			inputs.podIP = strings.TrimSpace(stringValue(job.ResultPreview, "master_pod_ip"))
 		}
 	}
-	if !httpPortSet {
-		httpPort = 8080
+	if !inputs.httpPortSet {
+		inputs.httpPort = k8s.DefaultAppMasterHTTPPort(inputs.version, inputs.image)
 	}
-	if namespace == "" {
-		namespace = "default"
+	if inputs.masterPort <= 0 {
+		inputs.masterPort = defaultAppMasterPort
 	}
-	if accessMode == "" {
-		accessMode = k8s.AccessModeInCluster
+	if inputs.namespace == "" {
+		inputs.namespace = "default"
 	}
-	return hostID, namespace, accessMode, externalBaseURL, httpPort, podName, podIP
+	if inputs.accessMode == "" {
+		inputs.accessMode = k8s.AccessModeInCluster
+	}
+	return inputs
+}
+
+func mapBoolValue(m map[string]interface{}, key string) (bool, bool) {
+	if m == nil {
+		return false, false
+	}
+	raw, exists := m[key]
+	if !exists || raw == nil {
+		return false, false
+	}
+	switch v := raw.(type) {
+	case bool:
+		return v, true
+	case string:
+		lower := strings.ToLower(strings.TrimSpace(v))
+		if lower == "true" || lower == "1" {
+			return true, true
+		}
+		if lower == "false" || lower == "0" {
+			return false, true
+		}
+	}
+	return false, false
+}
+
+func appSupportsMasterHTTPV2(version, image string) bool {
+	if strings.TrimSpace(version) != "" {
+		return k8s.SupportsAppMasterHTTPV2(version)
+	}
+	return k8s.DefaultAppMasterHTTPPort("", image) > 0
+}
+
+func isEngineEndpointV1(endpoint *EngineEndpoint) bool {
+	return endpoint != nil && strings.EqualFold(strings.TrimSpace(endpoint.APIMode), "v1")
 }
 
 func resolveApplicationMasterEndpoint(
@@ -328,51 +530,143 @@ func resolveApplicationMasterEndpoint(
 	podNameOverride string,
 	podIPOverride string,
 ) *EngineEndpoint {
+	return resolveApplicationMasterEndpointWithProber(ctx, k8sMgr, nil, template, ephemeral, job, podNameOverride, podIPOverride)
+}
+
+func resolveApplicationMasterEndpointWithProber(
+	ctx context.Context,
+	k8sMgr *k8s.ClientManager,
+	prober *appEndpointProber,
+	template *clusterapp.Cluster,
+	ephemeral *clusterapp.Cluster,
+	job *JobInstance,
+	podNameOverride string,
+	podIPOverride string,
+) *EngineEndpoint {
 	if job == nil || isFinalNormalizedJobStatus(job.Status) {
 		return nil
 	}
-	hostID, namespace, accessMode, externalBaseURL, httpPort, podName, podIP := resolveApplicationEndpointInputs(template, ephemeral, job, podNameOverride, podIPOverride)
-	if httpPort <= 0 {
-		return nil
-	}
+	inputs := collectApplicationEndpointInputs(template, ephemeral, job, podNameOverride, podIPOverride)
 	if template != nil {
 		if tplCfg := template.K8sApplicationConfig(); tplCfg != nil && tplCfg.AccessMode == k8s.AccessModeExternal {
 			return nil
 		}
 	}
-	if accessMode != k8s.AccessModeInCluster {
+	if inputs.accessMode != k8s.AccessModeInCluster {
 		return nil
 	}
 
 	appID := strings.TrimSpace(stringValue(job.SubmitSpec, submitSpecAppIDKey))
-	needsLiveLookup := strings.TrimSpace(podIPOverride) == "" && podIP == ""
-	if needsLiveLookup && k8sMgr != nil && hostID > 0 && appID != "" {
-		st, err := k8s.NewApplicationManager(k8sMgr).GetApplicationStatus(ctx, hostID, namespace, appID)
+	needsLiveLookup := strings.TrimSpace(podIPOverride) == "" && inputs.podIP == ""
+	if needsLiveLookup && k8sMgr != nil && inputs.hostID > 0 && appID != "" {
+		st, err := k8s.NewApplicationManager(k8sMgr).GetApplicationStatus(ctx, inputs.hostID, inputs.namespace, appID)
 		if err != nil || st == nil {
 			return nil
 		}
 		if st.State == k8s.AppStateSucceeded || st.State == k8s.AppStateFailed || st.State == k8s.AppStateCanceled || st.State == k8s.AppStateUnknown {
 			return nil
 		}
-		if podName == "" {
-			podName = strings.TrimSpace(st.MasterPodName)
+		if inputs.podName == "" {
+			inputs.podName = strings.TrimSpace(st.MasterPodName)
 		}
-		if podIP == "" {
-			podIP = strings.TrimSpace(st.MasterPodIP)
+		if inputs.podIP == "" {
+			inputs.podIP = strings.TrimSpace(st.MasterPodIP)
 		}
 	}
-	if strings.TrimSpace(podIP) == "" {
+	if strings.TrimSpace(inputs.podIP) == "" {
 		return nil
 	}
 
-	transport := k8s.NewTransport(k8sMgr, hostID, namespace, k8s.AccessModeInCluster, externalBaseURL)
-	baseURL, rt, err := transport.PodEndpoint(ctx, podName, podIP, httpPort)
-	if err != nil || strings.TrimSpace(baseURL) == "" {
+	transport := k8s.NewTransport(k8sMgr, inputs.hostID, inputs.namespace, k8s.AccessModeInCluster, inputs.externalBaseURL)
+	buildV2 := func() *EngineEndpoint {
+		if inputs.httpPort <= 0 {
+			return nil
+		}
+		baseURL, rt, err := transport.PodEndpoint(ctx, inputs.podName, inputs.podIP, inputs.httpPort)
+		if err != nil || strings.TrimSpace(baseURL) == "" {
+			return nil
+		}
+		return &EngineEndpoint{
+			BaseURL:   baseURL,
+			APIMode:   "v2",
+			Transport: rt,
+		}
+	}
+	buildV1 := func() *EngineEndpoint {
+		if inputs.masterPort <= 0 {
+			return nil
+		}
+		baseURL, rt, err := transport.PodEndpoint(ctx, inputs.podName, inputs.podIP, inputs.masterPort)
+		if err != nil || strings.TrimSpace(baseURL) == "" {
+			return nil
+		}
+		return &EngineEndpoint{
+			BaseURL:   baseURL,
+			LegacyURL: baseURL,
+			APIMode:   "v1",
+			Transport: rt,
+		}
+	}
+
+	supportsV2 := appSupportsMasterHTTPV2(inputs.version, inputs.image)
+	v2EP := buildV2()
+	v1EP := buildV1()
+
+	if !supportsV2 && inputs.enableHazelcastRestV1 && v1EP != nil {
+		return v1EP
+	}
+	if v2EP == nil {
+		if v1EP == nil {
+			return nil
+		}
+		if inputs.enableHazelcastRestV1 {
+			return v1EP
+		}
+		cacheKey := appEndpointProbeKey(appID, inputs)
+		if cachedMode, ok := prober.lookup(cacheKey); ok {
+			if cachedMode == "v1" {
+				return v1EP
+			}
+			return nil
+		}
+		v1URL := strings.TrimRight(v1EP.LegacyURL, "/") + "/hazelcast/rest/maps/overview"
+		res := prober.doProbe(ctx, v1EP.Transport, v1URL)
+		if res.reachable && res.statusCode == http.StatusOK {
+			prober.store(cacheKey, "v1")
+			return v1EP
+		}
 		return nil
 	}
-	return &EngineEndpoint{
-		BaseURL:   baseURL,
-		APIMode:   "v2",
-		Transport: rt,
+
+	cacheKey := appEndpointProbeKey(appID, inputs)
+	if cachedMode, ok := prober.lookup(cacheKey); ok {
+		if cachedMode == "v1" && v1EP != nil {
+			return v1EP
+		}
+		return v2EP
 	}
+
+	v2ProbeURL := strings.TrimRight(v2EP.BaseURL, "/") + "/overview"
+	v2Probe := prober.doProbe(ctx, v2EP.Transport, v2ProbeURL)
+	if v2Probe.reachable {
+		prober.store(cacheKey, "v2")
+		return v2EP
+	}
+
+	if v1EP != nil {
+		v1ProbeURL := strings.TrimRight(v1EP.LegacyURL, "/") + "/hazelcast/rest/maps/overview"
+		v1Probe := prober.doProbe(ctx, v1EP.Transport, v1ProbeURL)
+		if v1Probe.reachable && v1Probe.statusCode == http.StatusOK {
+			prober.store(cacheKey, "v1")
+			return v1EP
+		}
+		if inputs.enableHazelcastRestV1 {
+			return v1EP
+		}
+	}
+	return v2EP
+}
+
+func appEndpointProbeKey(appID string, inputs applicationEndpointInputs) string {
+	return fmt.Sprintf("%s|%s|%d|%d|%s|%t", appID, inputs.podIP, inputs.httpPort, inputs.masterPort, inputs.version, inputs.enableHazelcastRestV1)
 }

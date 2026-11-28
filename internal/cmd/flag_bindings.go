@@ -135,6 +135,22 @@ func (s *bodyFlagSet) bindInt64(command *cobra.Command, target *int64, flagName 
 	})
 }
 
+func (s *bodyFlagSet) bindBool(command *cobra.Command, target *bool, flagName string, defaultValue bool, usage string, jsonKey ...string) {
+	key := resolveFlagJSONKey(flagName, jsonKey...)
+	command.Flags().BoolVar(target, flagName, defaultValue, usage)
+	s.bindings = append(s.bindings, flagBinding{
+		flagNames: []string{flagName},
+		apply: func(cmd *cobra.Command, body map[string]any) error {
+			changed, err := flagNamesChanged(cmd, []string{flagName})
+			if err != nil || !changed {
+				return err
+			}
+			body[key] = *target
+			return nil
+		},
+	})
+}
+
 func (s *bodyFlagSet) anyChanged(command *cobra.Command) bool {
 	for _, b := range s.bindings {
 		changed, err := flagNamesChanged(command, b.flagNames)

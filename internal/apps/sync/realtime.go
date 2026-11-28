@@ -29,6 +29,7 @@ import (
 
 	clusterapp "github.com/LeonYoah/stx/internal/apps/cluster"
 	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
+	"github.com/LeonYoah/stx/internal/pkg/locale"
 	"github.com/LeonYoah/stx/internal/seatunnel"
 )
 
@@ -49,6 +50,7 @@ const (
 
 const (
 	RealtimeReasonVersionUnsupported = "version_unsupported"
+	RealtimeReasonV1Unsupported      = "v1_unsupported"
 	RealtimeReasonNotClusterMode     = "not_cluster_mode"
 	RealtimeReasonNotRunning         = "not_running"
 	RealtimeReasonNotEnabled         = "not_enabled"
@@ -77,6 +79,7 @@ const (
 type JobRealtimeResult struct {
 	Available     bool             `json:"available"`
 	Reason        string           `json:"reason"`
+	Message       string           `json:"message,omitempty"`
 	JobID         uint             `json:"job_id"`
 	EngineJobID   string           `json:"engine_job_id"`
 	ClusterID     uint             `json:"cluster_id"`
@@ -288,9 +291,32 @@ func (s *Service) fetchRealtimeCoalesced(ctx context.Context, client EngineRealt
 	return call.result, call.err
 }
 
+func allEndpointsV1(candidates []*EngineEndpoint) bool {
+	if len(candidates) == 0 {
+		return false
+	}
+	for _, candidate := range candidates {
+		if !isEngineEndpointV1(candidate) {
+			return false
+		}
+	}
+	return true
+}
+
 func (s *Service) fetchRealtime(ctx context.Context, client EngineRealtimeClient, job *JobInstance, clusterID uint, base *JobRealtimeResult) (*JobRealtimeResult, error) {
 	result := *base
 	candidates := s.realtimeCandidates(ctx, job, clusterID)
+	if allEndpointsV1(candidates) {
+		result.Available = false
+		result.Reason = RealtimeReasonV1Unsupported
+		result.Message = locale.Pick(
+			ctx,
+			"当前作业运行在 REST V1（5801）兼容模式，不含实时算子背压指标接口，需使用 SeaTunnel 3.2.0+ REST V2。",
+			"This job is using REST V1 (5801) compatibility mode, which does not expose realtime operator backpressure endpoints; SeaTunnel 3.2.0+ REST V2 is required.",
+		)
+		result.WebUIPath = ""
+		return &result, nil
+	}
 	cacheKey := realtimeMasterCacheKey(job, clusterID, candidates)
 	singleEndpoint := len(candidates) == 1
 	maxAttempts := 2
@@ -448,7 +474,8 @@ func (s *Service) resolveJobWebUIPath(ctx context.Context, job *JobInstance, clu
 		if ephCluster == nil || !ephCluster.Capabilities().SupportsClusterWebUI || ephCluster.Status != clusterapp.ClusterStatusRunning {
 			return ""
 		}
-		if s.resolveJobRuntimeEndpoint(ctx, job) == nil {
+		ep := s.resolveJobRuntimeEndpoint(ctx, job)
+		if ep == nil || isEngineEndpointV1(ep) {
 			return ""
 		}
 		return fmt.Sprintf("/api/v1/clusters/%d/webui/#/jobs/%s", ephID, engineJobID)

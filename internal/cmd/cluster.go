@@ -565,10 +565,14 @@ type k8sAppTemplateOptions struct {
 	accessMode              string
 	externalBaseURL         string
 	stxCallbackURL          string
+	enableEventChannel      bool
+	enableHazelcastRestV1   bool
 	imagePullPolicy         string
 	pullStrategy            string
 	pullSecrets             string
 	checkpointPVC           string
+	secretRef               string
+	startupTimeoutMillis    int64
 	masterCPUCores          int
 	masterMemoryMB          int
 	masterPort              int
@@ -597,10 +601,14 @@ func addK8sAppTemplateFlags(command *cobra.Command, opts *k8sAppTemplateOptions,
 	bindings.bindString(command, &opts.accessMode, "access-mode", "", "Kubernetes access mode (in_cluster or external)")
 	bindings.bindString(command, &opts.externalBaseURL, "external-base-url", "", "External base URL for NodePort/Ingress access")
 	bindings.bindString(command, &opts.stxCallbackURL, "stx-callback-url", "", "STX callback URL reachable from engine Pods")
+	bindings.bindBool(command, &opts.enableEventChannel, "enable-event-channel", false, "Enable template-level engine event reporting channel")
+	bindings.bindBool(command, &opts.enableHazelcastRestV1, "enable-hazelcast-rest-v1", false, "Enable Hazelcast REST V1 on Master port (5801) for 3.1.x compatibility")
 	bindings.bindString(command, &opts.imagePullPolicy, "image-pull-policy", "", "Image pull policy (Always, IfNotPresent, Never)")
 	bindings.bindString(command, &opts.pullStrategy, "image-pull-strategy", "", "Image pull credential strategy (auto, cluster_global, manual)")
 	bindings.bindCSV(command, &opts.pullSecrets, "image-pull-secrets", "", "Comma separated pull secret names", omitEmptyPullSecrets)
 	bindings.bindString(command, &opts.checkpointPVC, "checkpoint-pvc", "", "Optional Checkpoint PVC name")
+	bindings.bindString(command, &opts.secretRef, "secret-ref", "", "Optional existing Kubernetes Secret reference")
+	bindings.bindInt64(command, &opts.startupTimeoutMillis, "startup-timeout-millis", 0, "Application startup timeout in milliseconds")
 	bindings.bindIntAliases(command, &opts.masterCPUCores, "master-cpu", []string{"master-cpu-cores"}, 0, "Master CPU cores", "master_cpu_cores")
 	bindings.bindIntAliases(command, &opts.masterMemoryMB, "master-memory", []string{"master-memory-mb"}, 0, "Master memory in MB", "master_memory_mb")
 	bindings.bindInt(command, &opts.masterPort, "master-port", 0, "Master Hazelcast port")

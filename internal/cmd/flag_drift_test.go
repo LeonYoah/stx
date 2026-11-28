@@ -174,7 +174,7 @@ func inspectCmdFuncBody(fset *token.FileSet, body *ast.BlockStmt, summary *cmdFu
 		}
 		method := sel.Sel.Name
 		switch method {
-		case "bindString", "bindCSV", "bindInt", "bindInt64":
+		case "bindString", "bindCSV", "bindInt", "bindInt64", "bindBool":
 			if len(call.Args) >= 3 {
 				if name, ok := unquoteStringLit(call.Args[2]); ok {
 					summary.registered[name] = struct{}{}
@@ -256,8 +256,9 @@ func TestClusterK8sAppCobraTreeFlagsAndHelp(t *testing.T) {
 	symmetricFlags := []string{
 		"name", "description", "cluster-code", "host-id", "k8s-namespace",
 		"image", "version", "service-account", "access-mode",
-		"external-base-url", "stx-callback-url",
-		"image-pull-policy", "image-pull-strategy", "image-pull-secrets", "checkpoint-pvc",
+		"external-base-url", "stx-callback-url", "enable-event-channel", "enable-hazelcast-rest-v1",
+		"image-pull-policy", "image-pull-strategy", "image-pull-secrets", "checkpoint-pvc", "secret-ref",
+		"startup-timeout-millis",
 		"master-cpu", "master-memory", "master-port", "master-http-port",
 		"worker-count", "worker-cpu", "worker-memory", "worker-slots",
 		"ephemeral-retention-hours", "java-proxy-mode", "java-proxy-port", "java-proxy-node-port",

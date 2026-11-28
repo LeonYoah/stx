@@ -207,12 +207,69 @@ func engineEventsURL(clusterID uint) string {
 	return normalizeCallbackBase(base) + "/api/v1/sync/engine-events/" + strconv.FormatUint(uint64(clusterID), 10)
 }
 
-func (s *Service) resolveEngineEventsURL(ctx context.Context, clusterID uint) string {
-	base := ""
+var _ clusterapp.K8sEventChannelPreparer = (*Service)(nil)
+
+func (s *Service) isKubernetesApplicationTemplate(ctx context.Context, clusterID uint) bool {
+	if s == nil || clusterID == 0 {
+		return false
+	}
+	if clusterObj := s.getClusterByID(ctx, clusterID); clusterObj != nil {
+		return clusterObj.IsK8sAppTemplate()
+	}
+	if detector, ok := s.clusterK8sCallbackProvider.(interface {
+		IsKubernetesApplicationTemplate(ctx context.Context, clusterID uint) bool
+	}); ok && detector != nil {
+		return detector.IsKubernetesApplicationTemplate(ctx, clusterID)
+	}
+	return false
+}
+
+func (s *Service) isKubernetesClusterForEvents(ctx context.Context, clusterID uint) bool {
+	if s == nil || clusterID == 0 {
+		return false
+	}
+	if s.isKubernetesApplicationTemplate(ctx, clusterID) {
+		return true
+	}
+	if s.clusterK8sCallbackProvider != nil && s.clusterK8sCallbackProvider.IsKubernetesCluster(ctx, clusterID) {
+		return true
+	}
+	if clusterObj := s.getClusterByID(ctx, clusterID); clusterObj != nil {
+		return clusterObj.IsKubernetes()
+	}
+	return false
+}
+
+func (s *Service) resolveK8sCallbackOverride(ctx context.Context, clusterID uint) string {
+	if s == nil || clusterID == 0 {
+		return ""
+	}
 	if s.clusterK8sCallbackProvider != nil && s.clusterK8sCallbackProvider.IsKubernetesCluster(ctx, clusterID) {
 		if override, err := s.clusterK8sCallbackProvider.GetK8sSTXCallbackURL(ctx, clusterID); err == nil {
-			base = strings.TrimRight(strings.TrimSpace(override), "/")
+			if trimmed := strings.TrimSpace(override); trimmed != "" {
+				return trimmed
+			}
 		}
+	}
+	if clusterObj := s.getClusterByID(ctx, clusterID); clusterObj != nil {
+		if tplCfg := clusterObj.K8sApplicationConfig(); tplCfg != nil {
+			if trimmed := strings.TrimSpace(tplCfg.STXCallbackURL); trimmed != "" {
+				return trimmed
+			}
+		}
+		if sessCfg := clusterObj.K8sSessionConfig(); sessCfg != nil {
+			if trimmed := strings.TrimSpace(sessCfg.STXCallbackURL); trimmed != "" {
+				return trimmed
+			}
+		}
+	}
+	return ""
+}
+
+func (s *Service) resolveEngineEventsURL(ctx context.Context, clusterID uint) string {
+	base := ""
+	if s.isKubernetesClusterForEvents(ctx, clusterID) {
+		base = strings.TrimRight(s.resolveK8sCallbackOverride(ctx, clusterID), "/")
 	}
 	if base == "" {
 		return engineEventsURL(clusterID)
@@ -248,14 +305,18 @@ func eventChannelState(channel *EngineEventChannel) string {
 }
 
 func (s *Service) clusterVersion(ctx context.Context, clusterID uint) string {
-	if s.clusterVersionProvider == nil || clusterID == 0 {
+	if s == nil || clusterID == 0 {
 		return ""
 	}
-	version, err := s.clusterVersionProvider.GetClusterVersion(ctx, clusterID)
-	if err != nil {
-		return ""
+	if s.clusterVersionProvider != nil {
+		if version, err := s.clusterVersionProvider.GetClusterVersion(ctx, clusterID); err == nil && strings.TrimSpace(version) != "" {
+			return strings.TrimSpace(version)
+		}
 	}
-	return strings.TrimSpace(version)
+	if clusterObj := s.getClusterByID(ctx, clusterID); clusterObj != nil {
+		return strings.TrimSpace(clusterObj.Version)
+	}
+	return ""
 }
 
 func (s *Service) clusterSupportsEventChannel(ctx context.Context, clusterID uint) bool {
@@ -269,6 +330,7 @@ func (s *Service) toEventChannelStatus(ctx context.Context, clusterID uint, chan
 	version := s.clusterVersion(ctx, clusterID)
 	infraSupported := s.clusterSupportsEventChannel(ctx, clusterID)
 	versionSupported := seatunnel.SupportsJobStateEvents(version)
+	isAppTemplate := s.isKubernetesApplicationTemplate(ctx, clusterID)
 	status := &EventChannelStatus{
 		ClusterID:  clusterID,
 		State:      EventChannelStateDisabled,
@@ -277,11 +339,9 @@ func (s *Service) toEventChannelStatus(ctx context.Context, clusterID uint, chan
 		Version:    version,
 		Supported:  infraSupported && versionSupported,
 	}
-	if s.clusterK8sCallbackProvider != nil && s.clusterK8sCallbackProvider.IsKubernetesCluster(ctx, clusterID) {
+	if s.isKubernetesClusterForEvents(ctx, clusterID) {
 		status.IsKubernetes = true
-		if override, err := s.clusterK8sCallbackProvider.GetK8sSTXCallbackURL(ctx, clusterID); err == nil {
-			status.STXCallbackURL = strings.TrimSpace(override)
-		}
+		status.STXCallbackURL = s.resolveK8sCallbackOverride(ctx, clusterID)
 	}
 	if !infraSupported {
 		status.UnsupportedReason = "unsupported_infra_type"
@@ -295,22 +355,26 @@ func (s *Service) toEventChannelStatus(ctx context.Context, clusterID uint, chan
 	if channel == nil {
 		return status
 	}
-	status.Enabled = channel.Enabled
-	status.State = eventChannelState(channel)
-	status.TokenSet = channel.Enabled && strings.TrimSpace(channel.TokenNonce) != ""
-	status.ReportNonTerminal = channel.ReportNonTerminal
-	status.RestartRequired = status.State == EventChannelStatePendingRestart
-	status.ConfigAppliedAt = channel.ConfigAppliedAt
-	status.ConfigApplyError = channel.ConfigApplyError
-	status.LastEventAt = channel.LastEventAt
-	status.LastBatchAt = channel.LastBatchAt
-	status.ReceivedCount = channel.ReceivedCount
-	status.DuplicateCount = channel.DuplicateCount
-	status.DroppedCount = channel.DroppedCount
-	status.ParseErrorCount = channel.ParseErrorCount
-	status.AuthFailCount = channel.AuthFailCount
-	status.ExpectMissedAt = channel.ExpectMissedAt
-	status.ExpectSatisfiedAt = channel.ExpectSatisfiedAt
+	effectiveChannel := *channel
+	if isAppTemplate {
+		effectiveChannel.RestartRequired = false
+	}
+	status.Enabled = effectiveChannel.Enabled
+	status.State = eventChannelState(&effectiveChannel)
+	status.TokenSet = effectiveChannel.Enabled && strings.TrimSpace(effectiveChannel.TokenNonce) != ""
+	status.ReportNonTerminal = effectiveChannel.ReportNonTerminal
+	status.RestartRequired = !isAppTemplate && status.State == EventChannelStatePendingRestart
+	status.ConfigAppliedAt = effectiveChannel.ConfigAppliedAt
+	status.ConfigApplyError = effectiveChannel.ConfigApplyError
+	status.LastEventAt = effectiveChannel.LastEventAt
+	status.LastBatchAt = effectiveChannel.LastBatchAt
+	status.ReceivedCount = effectiveChannel.ReceivedCount
+	status.DuplicateCount = effectiveChannel.DuplicateCount
+	status.DroppedCount = effectiveChannel.DroppedCount
+	status.ParseErrorCount = effectiveChannel.ParseErrorCount
+	status.AuthFailCount = effectiveChannel.AuthFailCount
+	status.ExpectMissedAt = effectiveChannel.ExpectMissedAt
+	status.ExpectSatisfiedAt = effectiveChannel.ExpectSatisfiedAt
 	return status
 }
 
@@ -330,6 +394,80 @@ func (s *Service) EnableEventChannelForInstall(ctx context.Context, clusterID ui
 	enabled := true
 	_, err := s.updateEventChannel(ctx, executionapp.Actor{IsAdmin: true}, clusterID, &UpdateEventChannelRequest{Enabled: &enabled}, version)
 	return err
+}
+
+func (s *Service) PrepareEventChannelForK8sDeploy(ctx context.Context, clusterID uint, version string, callbackURL string) (*clusterapp.K8sEventChannelSettings, error) {
+	if !s.clusterSupportsEventChannel(ctx, clusterID) {
+		return nil, ErrEventChannelUnsupportedInfra
+	}
+	effectiveVersion := strings.TrimSpace(version)
+	if effectiveVersion == "" {
+		effectiveVersion = s.clusterVersion(ctx, clusterID)
+	}
+	if !seatunnel.SupportsJobStateEvents(effectiveVersion) {
+		return nil, ErrEventChannelVersionUnsupported
+	}
+	override := strings.TrimSpace(callbackURL)
+	if override != "" && s.clusterK8sCallbackProvider != nil && s.clusterK8sCallbackProvider.IsKubernetesCluster(ctx, clusterID) {
+		if err := s.clusterK8sCallbackProvider.SetK8sSTXCallbackURL(ctx, clusterID, override); err != nil {
+			return nil, err
+		}
+	}
+	var url string
+	if override != "" {
+		url = normalizeCallbackBase(override) + "/api/v1/sync/engine-events/" + strconv.FormatUint(uint64(clusterID), 10)
+	} else {
+		url = s.resolveEngineEventsURL(ctx, clusterID)
+	}
+	if url == "" {
+		return nil, ErrEventChannelExternalURLMissing
+	}
+	if parsed, parseErr := urlpkg.Parse(url); parseErr == nil {
+		if isLoopbackCallbackHost(parsed.Hostname()) {
+			return nil, ErrEventChannelCallbackLoopback
+		}
+	}
+	if config.Config == nil || strings.TrimSpace(config.Config.App.SessionSecret) == "" {
+		return nil, ErrEventChannelSecretMissing
+	}
+
+	channel, err := s.repo.GetEngineEventChannel(ctx, clusterID)
+	if err != nil && err != ErrEventChannelNotFound {
+		return nil, err
+	}
+	if channel == nil {
+		channel = &EngineEventChannel{ClusterID: clusterID}
+	}
+	previousState := eventChannelState(channel)
+	now := s.events.clock()
+	rotated := false
+	if strings.TrimSpace(channel.TokenNonce) == "" || !channel.Enabled {
+		nonce, nonceErr := newEventTokenNonce()
+		if nonceErr != nil {
+			return nil, nonceErr
+		}
+		channel.TokenNonce = nonce
+		rotated = true
+	}
+	channel.Enabled = true
+	channel.ReportNonTerminal = seatunnel.SupportsNonTerminalJobStateEvents(effectiveVersion)
+	channel.RestartRequired = false
+	channel.ConfigAppliedAt = &now
+	channel.ConfigApplyError = ""
+	if rotated {
+		channel.LastEventAt = nil
+		channel.ExpectMissedAt = nil
+		channel.ExpectSatisfiedAt = nil
+	}
+	if err := s.repo.SaveEngineEventChannel(ctx, channel); err != nil {
+		return nil, err
+	}
+	s.reportEventChannelState(clusterID, previousState, eventChannelState(channel))
+	return &clusterapp.K8sEventChannelSettings{
+		CallbackURL:       url,
+		AuthToken:         buildEngineEventToken(clusterID, channel.TokenNonce),
+		ReportNonTerminal: channel.ReportNonTerminal,
+	}, nil
 }
 
 func (s *Service) EnableEventChannelForK8sDeploy(ctx context.Context, clusterID uint, version string, callbackURL string) error {
@@ -357,7 +495,8 @@ func (s *Service) updateEventChannel(ctx context.Context, actor executionapp.Act
 	if req == nil {
 		req = &UpdateEventChannelRequest{}
 	}
-	if s.eventConfigApplier == nil {
+	isAppTemplate := s.isKubernetesApplicationTemplate(ctx, clusterID)
+	if !isAppTemplate && s.eventConfigApplier == nil {
 		return nil, ErrEventChannelApplierMissing
 	}
 	channel, err := s.repo.GetEngineEventChannel(ctx, clusterID)
@@ -375,13 +514,19 @@ func (s *Service) updateEventChannel(ctx context.Context, actor executionapp.Act
 	userID := uint(actor.UserID)
 	now := s.events.clock()
 
-	isK8s := s.clusterK8sCallbackProvider != nil && s.clusterK8sCallbackProvider.IsKubernetesCluster(ctx, clusterID)
+	isK8s := s.isKubernetesClusterForEvents(ctx, clusterID)
+	callbackOverride := ""
+	callbackOverrideSet := false
 	if req.STXCallbackURL != nil {
 		override := strings.TrimSpace(*req.STXCallbackURL)
+		callbackOverride = override
+		callbackOverrideSet = true
 		switch {
 		case isK8s:
-			if err := s.clusterK8sCallbackProvider.SetK8sSTXCallbackURL(ctx, clusterID, override); err != nil {
-				return nil, err
+			if s.clusterK8sCallbackProvider != nil {
+				if err := s.clusterK8sCallbackProvider.SetK8sSTXCallbackURL(ctx, clusterID, override); err != nil {
+					return nil, err
+				}
 			}
 		case override != "":
 			return nil, ErrEventChannelCallbackNotApplicable
@@ -398,6 +543,9 @@ func (s *Service) updateEventChannel(ctx context.Context, actor executionapp.Act
 			return nil, ErrEventChannelVersionUnsupported
 		}
 		url := s.resolveEngineEventsURL(ctx, clusterID)
+		if isK8s && callbackOverrideSet && callbackOverride != "" && s.clusterK8sCallbackProvider == nil {
+			url = normalizeCallbackBase(callbackOverride) + "/api/v1/sync/engine-events/" + strconv.FormatUint(uint64(clusterID), 10)
+		}
 		if url == "" {
 			return nil, ErrEventChannelExternalURLMissing
 		}
@@ -431,10 +579,16 @@ func (s *Service) updateEventChannel(ctx context.Context, actor executionapp.Act
 			channel.ExpectMissedAt = nil
 			channel.ExpectSatisfiedAt = nil
 		}
-		channel.RestartRequired = versionOverride == ""
+		channel.RestartRequired = !isAppTemplate && versionOverride == ""
 	}
 
-	results, applyErr := s.eventConfigApplier.ApplyEventReportConfig(ctx, clusterID, settings, userID)
+	var results []EngineEventReportNodeResult
+	var applyErr error
+	if isAppTemplate {
+		results = []EngineEventReportNodeResult{{Template: true, Changed: true, Pushed: true}}
+	} else {
+		results, applyErr = s.eventConfigApplier.ApplyEventReportConfig(ctx, clusterID, settings, userID)
+	}
 	channel.Enabled = enable
 	if applyErr != nil {
 		channel.ConfigApplyError = applyErr.Error()

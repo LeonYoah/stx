@@ -1293,14 +1293,46 @@ func TestConfigToolResolverAndEventChannel_K8sApplicationCapabilities(t *testing
 	if err != nil {
 		t.Fatalf("GetEventChannel: %v", err)
 	}
-	if chStatus.Supported || chStatus.UnsupportedReason != "unsupported_infra_type" || strings.TrimSpace(chStatus.Message) == "" {
-		t.Fatalf("expected unsupported event channel status for app template, got %+v", chStatus)
+	if !chStatus.Supported || chStatus.UnsupportedReason != "" || !chStatus.IsKubernetes {
+		t.Fatalf("expected supported k8s event channel status for app template, got %+v", chStatus)
 	}
 
+	origSecret := config.Config.App.SessionSecret
+	origExtURL := config.Config.App.ExternalURL
+	t.Cleanup(func() {
+		config.Config.App.SessionSecret = origSecret
+		config.Config.App.ExternalURL = origExtURL
+	})
+	config.Config.App.SessionSecret = "test-app-event-secret"
+	config.Config.App.ExternalURL = "http://stx.example.com:17800"
+
 	enabled := true
-	_, err = svc.UpdateEventChannelForActor(ctx, executionapp.Actor{UserID: 1, IsAdmin: true}, appTpl.ID, &UpdateEventChannelRequest{Enabled: &enabled})
+	cbURL := "http://stx.stx-system.svc.cluster.local:17800"
+	updated, err := svc.UpdateEventChannelForActor(ctx, executionapp.Actor{UserID: 1, IsAdmin: true}, appTpl.ID, &UpdateEventChannelRequest{
+		Enabled:        &enabled,
+		STXCallbackURL: &cbURL,
+	})
+	if err != nil {
+		t.Fatalf("UpdateEventChannelForActor on app template failed: %v", err)
+	}
+	if !updated.Enabled || !updated.TokenSet || updated.RestartRequired || updated.State != EventChannelStateWaitingEvents {
+		t.Fatalf("unexpected enabled app template event channel status: %+v", updated)
+	}
+	wantEventURL := cbURL + "/api/v1/sync/engine-events/" + strconv.FormatUint(uint64(appTpl.ID), 10)
+	if updated.URL != wantEventURL {
+		t.Fatalf("app template event channel URL = %q, want %q", updated.URL, wantEventURL)
+	}
+
+	instStatus, err := svc.GetEventChannel(ctx, appInst.ID)
+	if err != nil {
+		t.Fatalf("GetEventChannel on app instance: %v", err)
+	}
+	if instStatus.Supported || instStatus.UnsupportedReason != "unsupported_infra_type" || strings.TrimSpace(instStatus.Message) == "" {
+		t.Fatalf("expected unsupported event channel status for ephemeral app instance, got %+v", instStatus)
+	}
+	_, err = svc.UpdateEventChannelForActor(ctx, executionapp.Actor{UserID: 1, IsAdmin: true}, appInst.ID, &UpdateEventChannelRequest{Enabled: &enabled})
 	if !errors.Is(err, ErrEventChannelUnsupportedInfra) {
-		t.Fatalf("expected ErrEventChannelUnsupportedInfra, got %v", err)
+		t.Fatalf("expected ErrEventChannelUnsupportedInfra for ephemeral app instance, got %v", err)
 	}
 	h := NewHandler(svc)
 	if code := h.getStatusCodeForError(err); code != http.StatusBadRequest {

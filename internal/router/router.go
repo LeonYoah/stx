@@ -63,6 +63,7 @@ import (
 	"github.com/LeonYoah/stx/internal/otel_trace"
 	"github.com/LeonYoah/stx/internal/pkg/debugpprof"
 	"github.com/LeonYoah/stx/internal/pkg/embedts"
+	"github.com/LeonYoah/stx/internal/pkg/infra"
 	"github.com/LeonYoah/stx/internal/pkg/k8s"
 	"github.com/LeonYoah/stx/internal/pkg/selfmetrics"
 	"github.com/LeonYoah/stx/internal/pkg/timex"
@@ -398,8 +399,12 @@ func Serve() {
 			monitorRepo := monitor.NewRepository(db.DB(context.Background()))
 			monitorService := monitor.NewService(monitorRepo)
 
-			monitorService.SetKubernetesChecker(func(ctx context.Context, clusterID uint) bool {
-				return clusterService.IsKubernetesCluster(ctx, clusterID)
+			monitorService.SetClusterCapabilityResolver(func(ctx context.Context, clusterID uint) (infra.Capabilities, bool) {
+				c, err := clusterService.Get(ctx, clusterID)
+				if err != nil || c == nil {
+					return infra.Capabilities{}, false
+				}
+				return c.Capabilities(), true
 			})
 			if agentManager != nil {
 				monitorService.SetNodeProvider(&monitorClusterNodeProviderAdapter{
@@ -777,6 +782,7 @@ func Serve() {
 			syncService.SetAlertReporter(syncAlertHub)
 			syncService.SetTaskAlertPolicyStore(monitoringService)
 			monitoringService.SetSyncTaskNameResolver(syncService)
+			syncService.SetAppJobFailureHook(k8sErrorCollector.CaptureAppJobFailure)
 
 			go syncService.BackfillJobDimensions(ctx)
 			syncService.StartPreviewRuntime(ctx)

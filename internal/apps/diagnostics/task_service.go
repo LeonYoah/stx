@@ -303,7 +303,7 @@ func (s *Service) buildDiagnosticTaskNodeTargets(ctx context.Context, clusterID 
 	if err != nil {
 		return nil, err
 	}
-	if clusterInfo.IsKubernetes() {
+	if clusterInfo.Capabilities().IsKubernetes {
 		return s.buildK8sDiagnosticTaskTargets(ctx, clusterInfo, options)
 	}
 	if len(clusterInfo.Nodes) == 0 {

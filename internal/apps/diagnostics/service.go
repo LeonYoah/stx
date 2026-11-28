@@ -32,6 +32,7 @@ import (
 	"github.com/LeonYoah/stx/internal/apps/monitor"
 	monitoringapp "github.com/LeonYoah/stx/internal/apps/monitoring"
 	"github.com/LeonYoah/stx/internal/db"
+	"github.com/LeonYoah/stx/internal/pkg/infra"
 	"github.com/LeonYoah/stx/internal/pkg/k8s"
 	"github.com/LeonYoah/stx/internal/pkg/timex"
 )
@@ -71,7 +72,7 @@ type Service struct {
 	monitorService             processEventReader
 	monitoringService          alertInstanceReader
 	agentSender                diagnosticAgentCommandSender
-	k8sClient                  k8sDiagnosticsClient
+	k8sAccessor                cluster.K8sRuntimeAccessor
 	executionService           *executionapp.Service
 	taskEvents                 *diagnosticTaskEventHub
 	taskEventsOnce             sync.Once
@@ -89,17 +90,32 @@ func (s *Service) SetExecutionService(service *executionapp.Service) {
 }
 
 func (s *Service) SetK8sClientManager(manager *k8s.ClientManager) {
-	if s == nil {
+	if s == nil || manager == nil {
 		return
 	}
-	s.k8sClient = newK8sDiagnosticsClient(manager)
+	if s.k8sAccessor == nil {
+		s.k8sAccessor = newK8sManagerRuntimeAccessor(manager, s.clusterService)
+	}
 }
 
-func (s *Service) setK8sDiagnosticsClient(client k8sDiagnosticsClient) {
+func (s *Service) SetK8sRuntimeAccessor(accessor cluster.K8sRuntimeAccessor) {
 	if s == nil {
 		return
 	}
-	s.k8sClient = client
+	s.k8sAccessor = accessor
+}
+
+func (s *Service) k8sRuntimeAccessor() cluster.K8sRuntimeAccessor {
+	if s == nil {
+		return nil
+	}
+	if s.k8sAccessor != nil {
+		return s.k8sAccessor
+	}
+	if accessor, ok := s.clusterService.(cluster.K8sRuntimeAccessor); ok {
+		return accessor
+	}
+	return nil
 }
 
 func (s *Service) ListLogCursorsByAgent(ctx context.Context, agentID string) ([]*SeatunnelLogCursor, error) {
@@ -140,6 +156,9 @@ func newDiagnosticsService(repo *Repository, configRepo *appconfig.Repository, c
 		monitorService:    monitorService,
 		monitoringService: monitoringService,
 		taskEvents:        newDiagnosticTaskEventHub(),
+	}
+	if accessor, ok := clusterService.(cluster.K8sRuntimeAccessor); ok {
+		svc.k8sAccessor = accessor
 	}
 	if repo != nil {
 		svc.policyChecker = NewAutoPolicyChecker(repo, svc)
@@ -200,16 +219,18 @@ func (s *Service) GetWorkspaceBootstrap(ctx context.Context, req *WorkspaceBoots
 		},
 	}
 
+	seenClusterOptions := make(map[uint]struct{})
 	if s.clusterService != nil {
 		clusters, _, err := s.clusterService.List(ctx, &cluster.ClusterFilter{Page: 1, PageSize: 1000})
 		if err != nil {
 			return nil, err
 		}
 		for _, item := range clusters {
-			result.ClusterOptions = append(result.ClusterOptions, &ClusterOption{
-				ClusterID:   item.ID,
-				ClusterName: item.Name,
-			})
+			if item == nil {
+				continue
+			}
+			result.ClusterOptions = append(result.ClusterOptions, buildDiagnosticClusterOption(item))
+			seenClusterOptions[item.ID] = struct{}{}
 		}
 	}
 
@@ -225,12 +246,56 @@ func (s *Service) GetWorkspaceBootstrap(ctx context.Context, req *WorkspaceBoots
 				return nil, err
 			}
 			contextInfo.ClusterName = clusterInfo.Name
+			if _, exists := seenClusterOptions[clusterInfo.ID]; !exists {
+				result.ClusterOptions = append(result.ClusterOptions, buildDiagnosticClusterOption(clusterInfo))
+			}
 		}
 	}
 	if contextInfo.ClusterID != nil || contextInfo.Source != "" || contextInfo.AlertID != "" {
 		result.EntryContext = contextInfo
 	}
 	return result, nil
+}
+
+func buildDiagnosticClusterOption(item *cluster.Cluster) *ClusterOption {
+	if item == nil {
+		return nil
+	}
+	return &ClusterOption{
+		ClusterID:          item.ID,
+		ClusterName:        item.Name,
+		InfraType:          infra.Effective(item.InfraType),
+		SupportedResources: supportedDiagnosticResourcesForCluster(item),
+	}
+}
+
+func supportedDiagnosticResourcesForCluster(item *cluster.Cluster) []DiagnosticResourceCode {
+	if item == nil {
+		return []DiagnosticResourceCode{}
+	}
+	caps := item.Capabilities()
+	resources := make([]DiagnosticResourceCode, 0, len(diagnosticResourceDefinitions))
+	for _, def := range diagnosticResourceDefinitions {
+		switch def.Code {
+		case DiagnosticResourceErrorContext,
+			DiagnosticResourceProcessEvents,
+			DiagnosticResourceAlertSnapshot:
+			resources = append(resources, def.Code)
+		case DiagnosticResourceConfig:
+			if caps.SupportsConfigMapSnapshot || caps.HasPersistentNodes {
+				resources = append(resources, def.Code)
+			}
+		case DiagnosticResourceLogSample:
+			if caps.HasRuntimePods || (!caps.IsKubernetes && caps.HasPersistentNodes) {
+				resources = append(resources, def.Code)
+			}
+		case DiagnosticResourceThreadDump, DiagnosticResourceJVMDump:
+			if caps.SupportsAgentMonitorConfig {
+				resources = append(resources, def.Code)
+			}
+		}
+	}
+	return resources
 }
 
 func (s *Service) IngestSeatunnelError(ctx context.Context, req *IngestSeatunnelErrorRequest) error {

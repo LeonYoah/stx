@@ -19,178 +19,290 @@ package diagnostics
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
 	"time"
 
-	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/LeonYoah/stx/internal/apps/cluster"
+	"github.com/LeonYoah/stx/internal/pkg/infra"
 	"github.com/LeonYoah/stx/internal/pkg/k8s"
 )
 
-type k8sWarningEvent struct {
-	UID          string
-	Name         string
-	Reason       string
-	Message      string
-	InvolvedKind string
-	InvolvedName string
-	Count        int32
-	FirstSeenAt  time.Time
-	LastSeenAt   time.Time
+type k8sManagerRuntimeAccessor struct {
+	manager  *k8s.ClientManager
+	clusters clusterReader
 }
 
-type k8sDiagnosticsClient interface {
-	SessionPods(ctx context.Context, cfg *k8s.SessionConfig, clusterCode string) ([]*k8s.PodInfo, error)
-	ReadConfigMap(ctx context.Context, cfg *k8s.SessionConfig) (map[string]string, error)
-	PodLogs(ctx context.Context, cfg *k8s.SessionConfig, podName string, tailLines int64, sinceTime *time.Time) (string, error)
-	ListNamespaceWarningEvents(ctx context.Context, cfg *k8s.SessionConfig) ([]k8sWarningEvent, bool, error)
-}
+var _ cluster.K8sRuntimeAccessor = (*k8sManagerRuntimeAccessor)(nil)
 
-type k8sClientManagerAdapter struct {
-	manager *k8s.ClientManager
-}
-
-func newK8sDiagnosticsClient(manager *k8s.ClientManager) k8sDiagnosticsClient {
+func newK8sManagerRuntimeAccessor(manager *k8s.ClientManager, clusters clusterReader) cluster.K8sRuntimeAccessor {
 	if manager == nil {
 		return nil
 	}
-	return &k8sClientManagerAdapter{manager: manager}
+	return &k8sManagerRuntimeAccessor{
+		manager:  manager,
+		clusters: clusters,
+	}
 }
 
-func (a *k8sClientManagerAdapter) SessionPods(ctx context.Context, cfg *k8s.SessionConfig, clusterCode string) ([]*k8s.PodInfo, error) {
-	if a == nil || a.manager == nil || cfg == nil {
+func (a *k8sManagerRuntimeAccessor) ResolveK8sHostAndNamespace(c *cluster.Cluster) (uint, string, bool) {
+	return cluster.ResolveK8sHostAndNamespace(c)
+}
+
+func (a *k8sManagerRuntimeAccessor) ListK8sRuntimePods(ctx context.Context, c *cluster.Cluster) ([]*k8s.PodInfo, error) {
+	if c == nil || !c.IsKubernetes() || !c.Capabilities().HasRuntimePods {
+		return []*k8s.PodInfo{}, nil
+	}
+	if a == nil || a.manager == nil {
 		return nil, fmt.Errorf("k8s: client manager is unavailable")
 	}
-	return k8s.NewSessionManager(a.manager).SessionPods(ctx, cfg, clusterCode)
-}
-
-func (a *k8sClientManagerAdapter) ReadConfigMap(ctx context.Context, cfg *k8s.SessionConfig) (map[string]string, error) {
-	if a == nil || a.manager == nil || cfg == nil {
-		return nil, fmt.Errorf("k8s: client manager is unavailable")
+	if c.IsK8sAppInstance() {
+		meta := c.K8sApplicationInstanceInfo()
+		if meta == nil || strings.TrimSpace(meta.ApplicationID) == "" {
+			return []*k8s.PodInfo{}, nil
+		}
+		return k8s.NewApplicationManager(a.manager).GetApplicationPods(ctx, meta.HostID, meta.Namespace, meta.ApplicationID)
 	}
-	return k8s.NewSessionManager(a.manager).ReadConfigMap(ctx, cfg)
+	cfg := c.K8sSessionConfig()
+	if cfg == nil {
+		return nil, fmt.Errorf("k8s: session config is unavailable")
+	}
+	return k8s.NewSessionManager(a.manager).SessionPods(ctx, cfg, c.EffectiveClusterCode())
 }
 
-func (a *k8sClientManagerAdapter) PodLogs(ctx context.Context, cfg *k8s.SessionConfig, podName string, tailLines int64, sinceTime *time.Time) (string, error) {
-	if a == nil || a.manager == nil || cfg == nil {
+func (a *k8sManagerRuntimeAccessor) ReadK8sPodLogs(ctx context.Context, c *cluster.Cluster, podName string, tailLines int64, since *time.Time) (string, error) {
+	if c == nil || !c.IsKubernetes() {
+		return "", errors.New("k8s: not a kubernetes cluster")
+	}
+	if !c.Capabilities().HasRuntimePods {
+		return "", errors.New("k8s: kubernetes application template has no runtime pods")
+	}
+	if a == nil || a.manager == nil {
 		return "", fmt.Errorf("k8s: client manager is unavailable")
 	}
-	return k8s.NewSessionManager(a.manager).PodLogs(ctx, cfg, podName, tailLines, sinceTime)
+	if c.IsK8sAppInstance() {
+		meta := c.K8sApplicationInstanceInfo()
+		if meta == nil || strings.TrimSpace(meta.ApplicationID) == "" {
+			return "", errors.New("k8s: invalid kubernetes application instance metadata")
+		}
+		return k8s.NewApplicationManager(a.manager).GetApplicationPodLogs(ctx, meta.HostID, meta.Namespace, meta.ApplicationID, podName, tailLines, since)
+	}
+	cfg := c.K8sSessionConfig()
+	if cfg == nil {
+		return "", fmt.Errorf("k8s: session config is unavailable")
+	}
+	return k8s.NewSessionManager(a.manager).PodLogs(ctx, cfg, podName, tailLines, since)
 }
 
-func (a *k8sClientManagerAdapter) ListNamespaceWarningEvents(ctx context.Context, cfg *k8s.SessionConfig) ([]k8sWarningEvent, bool, error) {
-	if a == nil || a.manager == nil || cfg == nil {
-		return nil, false, fmt.Errorf("k8s: client manager is unavailable")
+func (a *k8sManagerRuntimeAccessor) ReadK8sEffectiveConfigFiles(ctx context.Context, c *cluster.Cluster) (string, map[string]string, error) {
+	if c == nil || !c.IsKubernetes() {
+		return "", nil, errors.New("k8s: not a kubernetes cluster")
 	}
-	clientset, err := a.manager.Clientset(ctx, cfg.HostID)
-	if err != nil {
-		return nil, false, err
+	if a == nil || a.manager == nil {
+		return "", nil, fmt.Errorf("k8s: client manager is unavailable")
 	}
-	evList, err := clientset.CoreV1().Events(cfg.Namespace).List(ctx, metav1.ListOptions{
-		FieldSelector: "type=Warning",
-		Limit:         200,
-	})
-	if err != nil {
-		if apierrors.IsForbidden(err) {
-			return nil, true, nil
+	switch {
+	case infra.IsK8sSession(c.InfraType):
+		cfg := c.K8sSessionConfig()
+		if cfg == nil {
+			return "", nil, fmt.Errorf("k8s: session config is unavailable")
 		}
-		return nil, false, fmt.Errorf("k8s: list namespace warning events failed: %w", err)
+		files, err := k8s.NewSessionManager(a.manager).ReadConfigMap(ctx, cfg)
+		if err != nil {
+			return cluster.K8sConfigSourceConfigMap, nil, err
+		}
+		return cluster.K8sConfigSourceConfigMap, files, nil
+	case c.IsK8sAppTemplate():
+		cfg := c.K8sApplicationConfig()
+		if cfg == nil {
+			return "", nil, errors.New("k8s: invalid kubernetes application template config")
+		}
+		switch cfg.ConfigSource.Mode {
+		case "", k8s.ConfigSourceImageDefault:
+			return cluster.K8sConfigSourceImageDefault, map[string]string{}, nil
+		case k8s.ConfigSourceSTXManaged:
+			cmName := strings.TrimSpace(cfg.ConfigSource.ConfigMapName)
+			if cmName == "" {
+				return cluster.K8sConfigSourceSTXManaged, map[string]string{}, nil
+			}
+			files, err := k8s.NewApplicationManager(a.manager).ReadConfigMapByName(ctx, cfg.HostID, cfg.Namespace, cmName)
+			if err != nil {
+				if apierrors.IsNotFound(err) {
+					return cluster.K8sConfigSourceSTXManaged, map[string]string{}, nil
+				}
+				return cluster.K8sConfigSourceSTXManaged, nil, err
+			}
+			return cluster.K8sConfigSourceSTXManaged, files, nil
+		case k8s.ConfigSourceExternalRef:
+			cmName := strings.TrimSpace(cfg.ConfigSource.ConfigMapName)
+			if cmName == "" {
+				return cluster.K8sConfigSourceExternalRef, map[string]string{}, nil
+			}
+			files, err := k8s.NewApplicationManager(a.manager).ReadConfigMapByName(ctx, cfg.HostID, cfg.Namespace, cmName)
+			if err != nil {
+				return cluster.K8sConfigSourceExternalRef, nil, err
+			}
+			return cluster.K8sConfigSourceExternalRef, files, nil
+		default:
+			return cluster.K8sConfigSourceImageDefault, map[string]string{}, nil
+		}
+	case c.IsK8sAppInstance():
+		parentID := resolveK8sAppParentClusterID(c)
+		if parentID > 0 && a.clusters != nil {
+			if parent, err := a.clusters.Get(ctx, parentID); err == nil && parent != nil && parent.IsK8sAppTemplate() {
+				return a.ReadK8sEffectiveConfigFiles(ctx, parent)
+			}
+		}
+		return cluster.K8sConfigSourceImageDefault, map[string]string{}, nil
+	default:
+		return "", map[string]string{}, nil
 	}
-	if evList == nil || len(evList.Items) == 0 {
-		return []k8sWarningEvent{}, false, nil
-	}
+}
 
-	result := make([]k8sWarningEvent, 0, len(evList.Items))
-	for i := range evList.Items {
-		ev := &evList.Items[i]
-		if !strings.EqualFold(strings.TrimSpace(ev.Type), corev1.EventTypeWarning) {
+func (a *k8sManagerRuntimeAccessor) ListK8sWarningEvents(ctx context.Context, c *cluster.Cluster, pods []*k8s.PodInfo) ([]k8s.WarningEvent, error) {
+	if c == nil || !c.IsKubernetes() || a == nil || a.manager == nil {
+		return []k8s.WarningEvent{}, nil
+	}
+	if c.IsK8sAppTemplate() {
+		return []k8s.WarningEvent{}, nil
+	}
+	if c.IsK8sAppInstance() {
+		meta := c.K8sApplicationInstanceInfo()
+		if meta == nil || strings.TrimSpace(meta.ApplicationID) == "" {
+			return []k8s.WarningEvent{}, nil
+		}
+		appEvents, err := k8s.NewApplicationManager(a.manager).GetApplicationEvents(ctx, meta.HostID, meta.Namespace, meta.ApplicationID)
+		if err != nil {
+			if apierrors.IsForbidden(err) {
+				return []k8s.WarningEvent{}, nil
+			}
+			return nil, err
+		}
+		out := make([]k8s.WarningEvent, 0)
+		for _, ev := range appEvents {
+			if !strings.EqualFold(strings.TrimSpace(ev.Type), "Warning") {
+				continue
+			}
+			firstSeen, _ := time.Parse(time.RFC3339, strings.TrimSpace(ev.FirstTimestamp))
+			lastSeen, _ := time.Parse(time.RFC3339, strings.TrimSpace(ev.LastTimestamp))
+			if firstSeen.IsZero() {
+				firstSeen = lastSeen
+			}
+			if lastSeen.IsZero() {
+				lastSeen = firstSeen
+			}
+			count := ev.Count
+			if count <= 0 {
+				count = 1
+			}
+			out = append(out, k8s.WarningEvent{
+				Reason:       strings.TrimSpace(ev.Reason),
+				Message:      strings.TrimSpace(ev.Message),
+				InvolvedKind: strings.TrimSpace(ev.InvolvedKind),
+				InvolvedName: strings.TrimSpace(ev.InvolvedName),
+				Count:        count,
+				FirstSeenAt:  firstSeen.UTC(),
+				LastSeenAt:   lastSeen.UTC(),
+			})
+		}
+		sort.SliceStable(out, func(i, j int) bool {
+			if !out[i].LastSeenAt.Equal(out[j].LastSeenAt) {
+				return out[i].LastSeenAt.After(out[j].LastSeenAt)
+			}
+			if out[i].InvolvedName != out[j].InvolvedName {
+				return out[i].InvolvedName < out[j].InvolvedName
+			}
+			return out[i].Reason < out[j].Reason
+		})
+		return out, nil
+	}
+	cfg := c.K8sSessionConfig()
+	if cfg == nil {
+		return []k8s.WarningEvent{}, nil
+	}
+	events, forbidden, err := a.manager.ListNamespaceWarningEvents(ctx, cfg.HostID, cfg.Namespace)
+	if forbidden {
+		return []k8s.WarningEvent{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if len(events) == 0 {
+		return []k8s.WarningEvent{}, nil
+	}
+	if len(pods) == 0 {
+		if listed, listErr := a.ListK8sRuntimePods(ctx, c); listErr == nil {
+			pods = listed
+		}
+	}
+	exactNames := make(map[string]struct{})
+	prefixes := make([]string, 0, 6)
+	addExact := func(name string) {
+		if trimmed := strings.TrimSpace(name); trimmed != "" {
+			exactNames[trimmed] = struct{}{}
+		}
+	}
+	addPrefix := func(name string) {
+		if trimmed := strings.TrimSpace(name); trimmed != "" {
+			prefixes = append(prefixes, trimmed+"-")
+		}
+	}
+	for _, pod := range pods {
+		if pod != nil {
+			addExact(pod.Name)
+			addExact(pod.WorkloadName)
+			addPrefix(pod.WorkloadName)
+		}
+	}
+	addExact(cfg.MasterWorkloadName)
+	addPrefix(cfg.MasterWorkloadName)
+	addExact(cfg.WorkerWorkloadName)
+	addPrefix(cfg.WorkerWorkloadName)
+	addExact(cfg.HybridWorkloadName)
+	addPrefix(cfg.HybridWorkloadName)
+	addExact(cfg.MasterServiceName)
+	addExact(cfg.ClusterServiceName)
+	addExact(cfg.ConfigMapName)
+	addExact(cfg.JavaProxy.DeploymentName)
+	addPrefix(cfg.JavaProxy.DeploymentName)
+	addExact(cfg.JavaProxy.ServiceName)
+	if code := strings.TrimSpace(c.ClusterCode); code != "" {
+		addExact(code)
+		addPrefix(code)
+	}
+	filtered := make([]k8s.WarningEvent, 0, len(events))
+	for _, ev := range events {
+		name := strings.TrimSpace(ev.InvolvedName)
+		if name == "" {
 			continue
 		}
-		count := ev.Count
-		if ev.Series != nil && ev.Series.Count > count {
-			count = ev.Series.Count
+		if _, ok := exactNames[name]; ok {
+			filtered = append(filtered, ev)
+			continue
 		}
-		if count <= 0 {
-			count = 1
+		for _, prefix := range prefixes {
+			if strings.HasPrefix(name, prefix) {
+				filtered = append(filtered, ev)
+				break
+			}
 		}
-		firstSeen := resolveK8sEventFirstSeen(ev)
-		lastSeen := resolveK8sEventLastSeen(ev)
-		if firstSeen.IsZero() {
-			firstSeen = lastSeen
-		}
-		if lastSeen.IsZero() {
-			lastSeen = firstSeen
-		}
-		result = append(result, k8sWarningEvent{
-			UID:          string(ev.UID),
-			Name:         ev.Name,
-			Reason:       strings.TrimSpace(ev.Reason),
-			Message:      strings.TrimSpace(ev.Message),
-			InvolvedKind: strings.TrimSpace(ev.InvolvedObject.Kind),
-			InvolvedName: strings.TrimSpace(ev.InvolvedObject.Name),
-			Count:        count,
-			FirstSeenAt:  firstSeen,
-			LastSeenAt:   lastSeen,
-		})
 	}
-	sort.SliceStable(result, func(i, j int) bool {
-		if !result[i].LastSeenAt.Equal(result[j].LastSeenAt) {
-			return result[i].LastSeenAt.After(result[j].LastSeenAt)
-		}
-		if result[i].InvolvedName != result[j].InvolvedName {
-			return result[i].InvolvedName < result[j].InvolvedName
-		}
-		return result[i].Reason < result[j].Reason
-	})
-	return result, false, nil
+	return filtered, nil
 }
 
-func resolveK8sEventFirstSeen(ev *corev1.Event) time.Time {
-	if ev == nil {
-		return time.Time{}
+func resolveK8sAppParentClusterID(c *cluster.Cluster) uint {
+	if c == nil {
+		return 0
 	}
-	if !ev.FirstTimestamp.IsZero() {
-		return ev.FirstTimestamp.Time.UTC()
+	if c.ParentClusterID != nil && *c.ParentClusterID > 0 {
+		return *c.ParentClusterID
 	}
-	if !ev.EventTime.IsZero() {
-		return ev.EventTime.Time.UTC()
-	}
-	if !ev.CreationTimestamp.IsZero() {
-		return ev.CreationTimestamp.Time.UTC()
-	}
-	return time.Time{}
-}
-
-func resolveK8sEventLastSeen(ev *corev1.Event) time.Time {
-	if ev == nil {
-		return time.Time{}
-	}
-	if ev.Series != nil && !ev.Series.LastObservedTime.IsZero() {
-		return ev.Series.LastObservedTime.Time.UTC()
-	}
-	if !ev.LastTimestamp.IsZero() {
-		return ev.LastTimestamp.Time.UTC()
-	}
-	if !ev.EventTime.IsZero() {
-		return ev.EventTime.Time.UTC()
-	}
-	if !ev.CreationTimestamp.IsZero() {
-		return ev.CreationTimestamp.Time.UTC()
-	}
-	return time.Time{}
-}
-
-func resolveK8sClusterHostID(clusterInfo *cluster.Cluster, cfg *k8s.SessionConfig) uint {
-	if cfg != nil && cfg.HostID > 0 {
-		return cfg.HostID
-	}
-	if clusterInfo != nil && clusterInfo.K8sHostID != nil {
-		return *clusterInfo.K8sHostID
+	if meta := c.K8sApplicationInstanceInfo(); meta != nil && meta.TemplateID > 0 {
+		return meta.TemplateID
 	}
 	return 0
 }

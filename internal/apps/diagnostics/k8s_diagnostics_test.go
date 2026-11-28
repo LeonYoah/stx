@@ -117,7 +117,7 @@ func TestK8sDiagnostics_ControlPlaneResourcesSucceedWithoutManagedNodes(t *testi
 		},
 	}
 	svc := NewServiceWithRepository(repo, clusters, nil, alerts)
-	svc.setK8sDiagnosticsClient(&fakeK8sDiagnosticsClient{
+	svc.SetK8sRuntimeAccessor(&fakeK8sRuntimeAccessor{
 		podsByCluster: map[string][]*k8s.PodInfo{},
 	})
 
@@ -169,7 +169,7 @@ func TestK8sDiagnostics_FullTaskAndMultiReplicaPodsProduceRedactedArtifacts(t *t
 	clusters := &fakeMultiClusterReader{clusters: []*cluster.Cluster{k8sCluster}}
 	svc := NewServiceWithRepository(repo, clusters, nil, nil)
 
-	k8sClient := &fakeK8sDiagnosticsClient{
+	accessor := &fakeK8sRuntimeAccessor{
 		podsByCluster: map[string][]*k8s.PodInfo{
 			"e2esess": {
 				{Name: "e2esess-master-0", Role: "master", Ready: true, Phase: "Running", PodIP: "10.42.0.10"},
@@ -184,14 +184,14 @@ func TestK8sDiagnostics_FullTaskAndMultiReplicaPodsProduceRedactedArtifacts(t *t
 			"jvm_master_options":    "-Xms512m\n-Xmx1g\n",
 			"log4j2.properties":     "rootLogger.level = INFO\n",
 		},
-		podLogsFn: func(_ context.Context, _ *k8s.SessionConfig, podName string, _ int64, sinceTime *time.Time) (string, error) {
+		podLogsFn: func(_ context.Context, _ *cluster.Cluster, podName string, _ int64, sinceTime *time.Time) (string, error) {
 			if podName == "e2esess-worker-1" && sinceTime != nil {
 				return "", nil
 			}
 			return "2026-11-28 08:00:00,000 INFO  [SeaTunnel] - pod " + podName + " started with token=top-secret-token\n", nil
 		},
 	}
-	svc.setK8sDiagnosticsClient(k8sClient)
+	svc.SetK8sRuntimeAccessor(accessor)
 
 	task, err := svc.CreateDiagnosticTask(ctx, &CreateDiagnosticTaskRequest{
 		ClusterID:     14,
@@ -249,6 +249,260 @@ func TestK8sDiagnostics_FullTaskAndMultiReplicaPodsProduceRedactedArtifacts(t *t
 	assert.Contains(t, string(htmlBytes), "e2esess-worker-1")
 }
 
+func TestK8sDiagnostics_AppTemplateControlPlaneImageDefaultConfigAndPodRejection(t *testing.T) {
+	withTempDiagnosticsStorageDir(t)
+	repo, _ := newFullDiagnosticsTestDB(t)
+	ctx := t.Context()
+
+	tplImageDefault := newK8sAppTemplateClusterFixture(13, 15, "st-app", "stapp", "seatunnel-app", k8s.ConfigSourceImageDefault, "")
+	tplManaged := newK8sAppTemplateClusterFixture(18, 15, "st-app-managed", "stappm", "seatunnel-app", k8s.ConfigSourceSTXManaged, "stappm-config")
+	clusters := &fakeMultiClusterReader{
+		clusters: []*cluster.Cluster{tplImageDefault, tplManaged},
+	}
+	svc := NewServiceWithRepository(repo, clusters, nil, nil)
+	svc.SetK8sRuntimeAccessor(&fakeK8sRuntimeAccessor{
+		configSourceByID: map[uint]string{
+			13: cluster.K8sConfigSourceImageDefault,
+			18: cluster.K8sConfigSourceSTXManaged,
+		},
+		configDataByID: map[uint]map[string]string{
+			13: {},
+			18: {
+				"seatunnel.yaml": "seatunnel:\n  engine:\n    secret:\n      password: tpl-secret-value\n",
+			},
+		},
+	})
+
+	for _, res := range []DiagnosticResourceCode{
+		DiagnosticResourceAlertSnapshot,
+		DiagnosticResourceErrorContext,
+		DiagnosticResourceProcessEvents,
+		DiagnosticResourceConfig,
+	} {
+		t.Run("image_default_template_"+string(res), func(t *testing.T) {
+			task, err := svc.CreateDiagnosticResourceTask(ctx, res, &RunDiagnosticResourceRequest{
+				ClusterID: 13,
+			}, 1, "admin", DiagnosticExecutionRequest{IsAdmin: true})
+			require.NoError(t, err)
+			done := waitDiagnosticTaskTerminal(t, svc, task.ID)
+			require.Equal(t, DiagnosticTaskStatusSucceeded, done.Status, "failure_reason=%s", done.FailureReason)
+
+			if res == DiagnosticResourceConfig {
+				snapBytes, readErr := os.ReadFile(filepath.Join(done.BundleDir, "config-snapshot.json"))
+				require.NoError(t, readErr)
+				assert.Contains(t, string(snapBytes), "image_default")
+				artifacts, artErr := svc.ListDiagnosticTaskArtifacts(ctx, executionapp.Actor{UserID: 1, IsAdmin: true}, done.ID)
+				require.NoError(t, artErr)
+				foundMeta := false
+				for _, art := range artifacts {
+					if art.Name == "app-template-meta.json" {
+						foundMeta = true
+					}
+				}
+				assert.True(t, foundMeta)
+			}
+		})
+	}
+
+	t.Run("stx_managed_template_config_snapshot_redacted", func(t *testing.T) {
+		task, err := svc.CreateDiagnosticResourceTask(ctx, DiagnosticResourceConfig, &RunDiagnosticResourceRequest{
+			ClusterID: 18,
+		}, 1, "admin", DiagnosticExecutionRequest{IsAdmin: true})
+		require.NoError(t, err)
+		done := waitDiagnosticTaskTerminal(t, svc, task.ID)
+		require.Equal(t, DiagnosticTaskStatusSucceeded, done.Status, "failure_reason=%s", done.FailureReason)
+
+		artifacts, err := svc.ListDiagnosticTaskArtifacts(ctx, executionapp.Actor{UserID: 1, IsAdmin: true}, done.ID)
+		require.NoError(t, err)
+		foundYAML := false
+		for _, art := range artifacts {
+			raw, readErr := os.ReadFile(filepath.Join(done.BundleDir, filepath.FromSlash(art.Path)))
+			require.NoError(t, readErr)
+			assert.NotContains(t, string(raw), "tpl-secret-value")
+			if strings.HasSuffix(art.Path, "/seatunnel.yaml") {
+				foundYAML = true
+			}
+		}
+		assert.True(t, foundYAML)
+	})
+
+	t.Run("template_control_plane_and_config_bundle_succeeds", func(t *testing.T) {
+		task, err := svc.CreateDiagnosticTask(ctx, &CreateDiagnosticTaskRequest{
+			ClusterID:     13,
+			TriggerSource: DiagnosticTaskSourceManual,
+			Options: DiagnosticTaskOptions{
+				SelectedResources: []DiagnosticResourceCode{
+					DiagnosticResourceErrorContext,
+					DiagnosticResourceProcessEvents,
+					DiagnosticResourceAlertSnapshot,
+					DiagnosticResourceConfig,
+				},
+			},
+			AutoStart: true,
+		}, 1, "admin")
+		require.NoError(t, err)
+		done := waitDiagnosticTaskTerminal(t, svc, task.ID)
+		require.Equal(t, DiagnosticTaskStatusSucceeded, done.Status, "failure_reason=%s", done.FailureReason)
+	})
+
+	for _, res := range []DiagnosticResourceCode{
+		DiagnosticResourceLogSample,
+		DiagnosticResourceThreadDump,
+		DiagnosticResourceJVMDump,
+	} {
+		t.Run("template_rejects_"+string(res), func(t *testing.T) {
+			_, err := svc.CreateDiagnosticResourceTask(ctx, res, &RunDiagnosticResourceRequest{
+				ClusterID: 13,
+			}, 1, "admin", DiagnosticExecutionRequest{IsAdmin: true})
+			require.ErrorIs(t, err, ErrInvalidDiagnosticTaskRequest)
+			assert.NotContains(t, err.Error(), "has no managed nodes")
+			assert.NotContains(t, err.Error(), "has no pods available")
+		})
+	}
+
+	t.Run("template_rejects_full_bundle", func(t *testing.T) {
+		_, err := svc.CreateDiagnosticTask(ctx, &CreateDiagnosticTaskRequest{
+			ClusterID:     13,
+			TriggerSource: DiagnosticTaskSourceManual,
+		}, 1, "admin")
+		require.ErrorIs(t, err, ErrInvalidDiagnosticTaskRequest)
+		assert.NotContains(t, err.Error(), "has no managed nodes")
+		assert.NotContains(t, err.Error(), "has no pods available")
+	})
+}
+
+func TestK8sDiagnostics_AppInstanceLogSampleConfigSnapshotAndFullBundle(t *testing.T) {
+	withTempDiagnosticsStorageDir(t)
+	repo, _ := newFullDiagnosticsTestDB(t)
+	ctx := t.Context()
+	now := time.Now().UTC()
+
+	tplManaged := newK8sAppTemplateClusterFixture(18, 15, "st-app-managed", "stappm", "seatunnel-app", k8s.ConfigSourceSTXManaged, "stappm-config")
+	tplDefault := newK8sAppTemplateClusterFixture(13, 15, "st-app-default", "stappd", "seatunnel-app", k8s.ConfigSourceImageDefault, "")
+	appManaged := newK8sAppInstanceClusterFixture(23, 18, 15, 25, "seatunnel-app", "st-app-23", cluster.ClusterStatusError, now, now.Format(time.RFC3339))
+	appDefault := newK8sAppInstanceClusterFixture(24, 13, 15, 26, "seatunnel-app", "st-app-24", cluster.ClusterStatusError, now, now.Format(time.RFC3339))
+
+	clusters := &fakeMultiClusterReader{
+		clusters: []*cluster.Cluster{tplManaged, tplDefault, appManaged, appDefault},
+	}
+	svc := NewServiceWithRepository(repo, clusters, nil, nil)
+	svc.SetK8sRuntimeAccessor(&fakeK8sRuntimeAccessor{
+		podsByClusterID: map[uint][]*k8s.PodInfo{
+			23: {
+				{Name: "st-app-23-master-0", Role: "master", Ready: false, Phase: "Failed", PodIP: "10.42.1.23"},
+				{Name: "st-app-23-worker-0", Role: "worker", Ready: false, Phase: "Failed", PodIP: "10.42.1.24"},
+			},
+			24: {
+				{Name: "st-app-24-master-0", Role: "master", Ready: false, Phase: "Failed", PodIP: "10.42.1.25"},
+			},
+		},
+		configSourceByID: map[uint]string{
+			23: cluster.K8sConfigSourceSTXManaged,
+			24: cluster.K8sConfigSourceImageDefault,
+		},
+		configDataByID: map[uint]map[string]string{
+			23: {
+				"seatunnel.yaml": "seatunnel:\n  engine:\n    token: inherited-secret-token\n",
+			},
+			24: {},
+		},
+		podLogsFn: func(_ context.Context, _ *cluster.Cluster, podName string, _ int64, _ *time.Time) (string, error) {
+			return "2026-11-28 08:30:00,000 ERROR [SeaTunnel] - pod " + podName + " failed with password=inst-secret\n", nil
+		},
+	})
+
+	t.Run("app_instance_log_sample_single_resource", func(t *testing.T) {
+		task, err := svc.CreateDiagnosticResourceTask(ctx, DiagnosticResourceLogSample, &RunDiagnosticResourceRequest{
+			ClusterID: 23,
+		}, 1, "admin", DiagnosticExecutionRequest{IsAdmin: true})
+		require.NoError(t, err)
+		done := waitDiagnosticTaskTerminal(t, svc, task.ID)
+		require.Equal(t, DiagnosticTaskStatusSucceeded, done.Status, "failure_reason=%s", done.FailureReason)
+
+		artifacts, err := svc.ListDiagnosticTaskArtifacts(ctx, executionapp.Actor{UserID: 1, IsAdmin: true}, done.ID)
+		require.NoError(t, err)
+		logCount := 0
+		for _, art := range artifacts {
+			if strings.HasPrefix(art.Path, "logs/") {
+				logCount++
+				raw, readErr := os.ReadFile(filepath.Join(done.BundleDir, filepath.FromSlash(art.Path)))
+				require.NoError(t, readErr)
+				assert.NotContains(t, string(raw), "inst-secret")
+			}
+		}
+		assert.Equal(t, 2, logCount)
+	})
+
+	t.Run("app_instance_image_default_config_snapshot", func(t *testing.T) {
+		task, err := svc.CreateDiagnosticResourceTask(ctx, DiagnosticResourceConfig, &RunDiagnosticResourceRequest{
+			ClusterID: 24,
+		}, 1, "admin", DiagnosticExecutionRequest{IsAdmin: true})
+		require.NoError(t, err)
+		done := waitDiagnosticTaskTerminal(t, svc, task.ID)
+		require.Equal(t, DiagnosticTaskStatusSucceeded, done.Status, "failure_reason=%s", done.FailureReason)
+
+		artifacts, err := svc.ListDiagnosticTaskArtifacts(ctx, executionapp.Actor{UserID: 1, IsAdmin: true}, done.ID)
+		require.NoError(t, err)
+		foundMeta := false
+		for _, art := range artifacts {
+			if art.Name == "app-instance-meta.json" {
+				foundMeta = true
+				raw, readErr := os.ReadFile(filepath.Join(done.BundleDir, filepath.FromSlash(art.Path)))
+				require.NoError(t, readErr)
+				assert.Contains(t, string(raw), "st-app-24")
+				assert.Contains(t, string(raw), "image_default")
+			}
+		}
+		assert.True(t, foundMeta)
+	})
+
+	t.Run("app_instance_full_bundle_with_dump_skipped", func(t *testing.T) {
+		task, err := svc.CreateDiagnosticTask(ctx, &CreateDiagnosticTaskRequest{
+			ClusterID:     23,
+			TriggerSource: DiagnosticTaskSourceManual,
+			Options: DiagnosticTaskOptions{
+				IncludeThreadDump: true,
+				IncludeJVMDump:    true,
+			},
+			AutoStart: true,
+		}, 1, "admin")
+		require.NoError(t, err)
+		done := waitDiagnosticTaskTerminal(t, svc, task.ID)
+		require.Equal(t, DiagnosticTaskStatusSucceeded, done.Status, "failure_reason=%s", done.FailureReason)
+
+		stepsByCode := map[DiagnosticStepCode]DiagnosticTaskStep{}
+		for _, st := range done.Steps {
+			stepsByCode[st.Code] = st
+		}
+		assert.Equal(t, DiagnosticTaskStatusSucceeded, stepsByCode[DiagnosticStepCodeCollectConfigSnapshot].Status)
+		assert.Equal(t, DiagnosticTaskStatusSucceeded, stepsByCode[DiagnosticStepCodeCollectLogSample].Status)
+		assert.Equal(t, DiagnosticTaskStatusSkipped, stepsByCode[DiagnosticStepCodeCollectThreadDump].Status)
+		assert.Equal(t, DiagnosticTaskStatusSkipped, stepsByCode[DiagnosticStepCodeCollectJVMDump].Status)
+
+		artifacts, err := svc.ListDiagnosticTaskArtifacts(ctx, executionapp.Actor{UserID: 1, IsAdmin: true}, done.ID)
+		require.NoError(t, err)
+		foundConfig, foundMeta, foundLog := false, false, false
+		for _, art := range artifacts {
+			raw, readErr := os.ReadFile(filepath.Join(done.BundleDir, filepath.FromSlash(art.Path)))
+			require.NoError(t, readErr)
+			assert.NotContains(t, string(raw), "inherited-secret-token")
+			assert.NotContains(t, string(raw), "inst-secret")
+			if strings.HasSuffix(art.Path, "/seatunnel.yaml") {
+				foundConfig = true
+			}
+			if art.Name == "app-instance-meta.json" {
+				foundMeta = true
+			}
+			if strings.HasPrefix(art.Path, "logs/") {
+				foundLog = true
+			}
+		}
+		assert.True(t, foundConfig)
+		assert.True(t, foundMeta)
+		assert.True(t, foundLog)
+	})
+}
+
 func TestK8sDiagnostics_ThreadDumpAndJVMDumpSkipGracefully(t *testing.T) {
 	withTempDiagnosticsStorageDir(t)
 	repo, _ := newFullDiagnosticsTestDB(t)
@@ -257,7 +511,7 @@ func TestK8sDiagnostics_ThreadDumpAndJVMDumpSkipGracefully(t *testing.T) {
 	k8sCluster := newK8sSessionClusterFixture(14, 15, "e2e-sess", "e2esess", "seatunnel-e2e-session")
 	clusters := &fakeMultiClusterReader{clusters: []*cluster.Cluster{k8sCluster}}
 	svc := NewServiceWithRepository(repo, clusters, nil, nil)
-	svc.setK8sDiagnosticsClient(&fakeK8sDiagnosticsClient{
+	svc.SetK8sRuntimeAccessor(&fakeK8sRuntimeAccessor{
 		podsByCluster: map[string][]*k8s.PodInfo{
 			"e2esess": {
 				{Name: "e2esess-master-0", Role: "master", Ready: true, Phase: "Running", PodIP: "10.42.0.10"},
@@ -265,7 +519,7 @@ func TestK8sDiagnostics_ThreadDumpAndJVMDumpSkipGracefully(t *testing.T) {
 			},
 		},
 		configMapData: map[string]string{"seatunnel.yaml": "seatunnel:\n  engine:\n    backup-count: 1\n"},
-		podLogsFn: func(_ context.Context, _ *k8s.SessionConfig, podName string, _ int64, _ *time.Time) (string, error) {
+		podLogsFn: func(_ context.Context, _ *cluster.Cluster, podName string, _ int64, _ *time.Time) (string, error) {
 			return "2026-11-28 08:00:00,000 INFO - " + podName + " ready\n", nil
 		},
 	})
@@ -335,7 +589,7 @@ func TestK8sDiagnostics_HTTPHandlerRoutesForK8sSession(t *testing.T) {
 	execSvc := executionapp.NewService(executionapp.NewRepository(database), providers)
 	svc.SetExecutionService(execSvc)
 	providers.Register(diagnosticExecutionModule, svc)
-	svc.setK8sDiagnosticsClient(&fakeK8sDiagnosticsClient{
+	svc.SetK8sRuntimeAccessor(&fakeK8sRuntimeAccessor{
 		podsByCluster: map[string][]*k8s.PodInfo{
 			"e2esess": {
 				{Name: "e2esess-master-0", Role: "master", Ready: true, Phase: "Running", PodIP: "10.42.0.10"},
@@ -345,7 +599,7 @@ func TestK8sDiagnostics_HTTPHandlerRoutesForK8sSession(t *testing.T) {
 		configMapData: map[string]string{
 			"seatunnel.yaml": "seatunnel:\n  engine:\n    backup-count: 1\n",
 		},
-		podLogsFn: func(_ context.Context, _ *k8s.SessionConfig, podName string, _ int64, _ *time.Time) (string, error) {
+		podLogsFn: func(_ context.Context, _ *cluster.Cluster, podName string, _ int64, _ *time.Time) (string, error) {
 			return "2026-11-28 08:00:00,000 INFO - " + podName + " healthy\n", nil
 		},
 	})
@@ -393,7 +647,7 @@ func TestK8sDiagnostics_HTTPHandlerRoutesForK8sSession(t *testing.T) {
 	}
 }
 
-func TestK8sClientManagerAdapter_FakeClientsetAnd403Events(t *testing.T) {
+func TestK8sManagerRuntimeAccessor_FakeClientsetAnd403Events(t *testing.T) {
 	now := time.Now().UTC()
 	fakeCS := k8sfake.NewSimpleClientset(
 		&corev1.Pod{
@@ -412,6 +666,20 @@ func TestK8sClientManagerAdapter_FakeClientsetAnd403Events(t *testing.T) {
 				Conditions: []corev1.PodCondition{
 					{Type: corev1.PodReady, Status: corev1.ConditionTrue},
 				},
+			},
+		},
+		&corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "st-app-17-master-0",
+				Namespace: "seatunnel-app",
+				Labels: map[string]string{
+					k8s.AppLabelApplicationID: "st-app-17",
+					k8s.AppLabelRole:          k8s.AppRoleMaster,
+				},
+			},
+			Status: corev1.PodStatus{
+				Phase: corev1.PodFailed,
+				PodIP: "10.42.1.17",
 			},
 		},
 		&corev1.ConfigMap{
@@ -433,11 +701,11 @@ func TestK8sClientManagerAdapter_FakeClientsetAnd403Events(t *testing.T) {
 			LastTimestamp:  metav1.NewTime(now),
 		},
 		&corev1.Event{
-			ObjectMeta:     metav1.ObjectMeta{Name: "ev-normal", Namespace: "seatunnel-e2e-session"},
-			Type:           corev1.EventTypeNormal,
-			Reason:         "Started",
-			Message:        "Started container",
-			InvolvedObject: corev1.ObjectReference{Kind: "Pod", Name: "e2esess-master-0"},
+			ObjectMeta:     metav1.ObjectMeta{Name: "ev-other", Namespace: "seatunnel-e2e-session"},
+			Type:           corev1.EventTypeWarning,
+			Reason:         "FailedScheduling",
+			Message:        "unrelated",
+			InvolvedObject: corev1.ObjectReference{Kind: "Pod", Name: "other-app-0"},
 			Count:          1,
 			LastTimestamp:  metav1.NewTime(now),
 		},
@@ -455,30 +723,42 @@ func TestK8sClientManagerAdapter_FakeClientsetAnd403Events(t *testing.T) {
 			return fakeCS, nil
 		},
 	)
-	adapter := newK8sDiagnosticsClient(mgr)
-	cfg := newK8sSessionClusterFixture(14, 15, "e2e-sess", "e2esess", "seatunnel-e2e-session").K8sSessionConfig()
+	sessCluster := newK8sSessionClusterFixture(14, 15, "e2e-sess", "e2esess", "seatunnel-e2e-session")
+	tplCluster := newK8sAppTemplateClusterFixture(16, 15, "st-app", "stapp", "seatunnel-app", k8s.ConfigSourceImageDefault, "")
+	appCluster := newK8sAppInstanceClusterFixture(17, 16, 15, 20, "seatunnel-app", "st-app-17", cluster.ClusterStatusError, now, "")
+	clusters := &fakeMultiClusterReader{clusters: []*cluster.Cluster{sessCluster, tplCluster, appCluster}}
+	accessor := newK8sManagerRuntimeAccessor(mgr, clusters)
 
-	pods, err := adapter.SessionPods(t.Context(), cfg, "e2esess")
+	pods, err := accessor.ListK8sRuntimePods(t.Context(), sessCluster)
 	require.NoError(t, err)
 	require.Len(t, pods, 1)
 	assert.Equal(t, "e2esess-master-0", pods[0].Name)
-	assert.Equal(t, "master", pods[0].Role)
 
-	cm, err := adapter.ReadConfigMap(t.Context(), cfg)
+	appPods, err := accessor.ListK8sRuntimePods(t.Context(), appCluster)
 	require.NoError(t, err)
+	require.Len(t, appPods, 1)
+	assert.Equal(t, "st-app-17-master-0", appPods[0].Name)
+
+	src, cm, err := accessor.ReadK8sEffectiveConfigFiles(t.Context(), sessCluster)
+	require.NoError(t, err)
+	assert.Equal(t, cluster.K8sConfigSourceConfigMap, src)
 	assert.Contains(t, cm["seatunnel.yaml"], "backup-count: 1")
 
-	events, forbidden, err := adapter.ListNamespaceWarningEvents(t.Context(), cfg)
+	appSrc, appCM, err := accessor.ReadK8sEffectiveConfigFiles(t.Context(), appCluster)
 	require.NoError(t, err)
-	assert.False(t, forbidden)
+	assert.Equal(t, cluster.K8sConfigSourceImageDefault, appSrc)
+	assert.Empty(t, appCM)
+
+	events, err := accessor.ListK8sWarningEvents(t.Context(), sessCluster, pods)
+	require.NoError(t, err)
 	require.Len(t, events, 1)
 	assert.Equal(t, "FailedScheduling", events[0].Reason)
+	assert.Equal(t, "e2esess-worker-0", events[0].InvolvedName)
 
 	fakeCS.PrependReactor("list", "events", func(_ k8stesting.Action) (bool, runtime.Object, error) {
 		return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: "events"}, "", nil)
 	})
-	events, forbidden, err = adapter.ListNamespaceWarningEvents(t.Context(), cfg)
+	events, err = accessor.ListK8sWarningEvents(t.Context(), sessCluster, pods)
 	require.NoError(t, err)
-	assert.True(t, forbidden)
-	assert.Nil(t, events)
+	assert.Empty(t, events)
 }

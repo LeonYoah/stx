@@ -19,6 +19,7 @@ package diagnostics
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -27,6 +28,8 @@ import (
 
 	"github.com/LeonYoah/stx/internal/apps/audit"
 	"github.com/LeonYoah/stx/internal/apps/cluster"
+	"github.com/LeonYoah/stx/internal/pkg/infra"
+	"github.com/LeonYoah/stx/internal/pkg/locale"
 	"github.com/LeonYoah/stx/internal/pkg/timex"
 )
 
@@ -111,6 +114,25 @@ func diagnosticTaskRequiresNodeTargets(options DiagnosticTaskOptions) bool {
 	return false
 }
 
+func diagnosticTaskRequiresK8sRuntimePods(options DiagnosticTaskOptions) bool {
+	normalized := options.Normalize()
+	if len(normalized.SelectedResources) == 0 {
+		return true
+	}
+	if normalized.IncludeThreadDump || normalized.IncludeJVMDump {
+		return true
+	}
+	for _, code := range normalized.SelectedResources {
+		switch code {
+		case DiagnosticResourceLogSample,
+			DiagnosticResourceThreadDump,
+			DiagnosticResourceJVMDump:
+			return true
+		}
+	}
+	return false
+}
+
 func diagnosticTaskAllowsEmptyK8sPods(options DiagnosticTaskOptions) bool {
 	normalized := options.Normalize()
 	if len(normalized.SelectedResources) == 0 {
@@ -160,24 +182,48 @@ func uniqueDiagnosticNodeExecutionRole(seen map[string]int, hostID uint, role st
 }
 
 func (s *Service) buildK8sDiagnosticTaskTargets(ctx context.Context, clusterInfo *cluster.Cluster, options DiagnosticTaskOptions) (DiagnosticTaskNodeTargets, error) {
+	caps := clusterInfo.Capabilities()
+	if !caps.HasRuntimePods {
+		if diagnosticTaskRequiresK8sRuntimePods(options) {
+			return nil, fmt.Errorf(
+				"%w: %s",
+				ErrInvalidDiagnosticTaskRequest,
+				locale.Pick(
+					ctx,
+					"Kubernetes Application 模板无常驻运行 Pod，不支持采集日志样本、线程快照、JVM Dump 或整包诊断，请针对具体的 App 运行实例/作业发起诊断",
+					"Kubernetes Application template has no persistent runtime pods; log_sample, thread_dump, jvm_dump, and full bundle diagnostics are unsupported—target a specific Application instance or job instead",
+				),
+			)
+		}
+		return DiagnosticTaskNodeTargets{}, nil
+	}
+
 	requiresTargets := diagnosticTaskRequiresNodeTargets(options)
 	allowsEmptyPods := !requiresTargets || diagnosticTaskAllowsEmptyK8sPods(options)
 
-	cfg := clusterInfo.K8sSessionConfig()
-	if cfg == nil {
+	accessor := s.k8sRuntimeAccessor()
+	var hostID uint
+	var namespace string
+	var ok bool
+	if accessor != nil {
+		hostID, namespace, ok = accessor.ResolveK8sHostAndNamespace(clusterInfo)
+	} else {
+		hostID, namespace, ok = cluster.ResolveK8sHostAndNamespace(clusterInfo)
+	}
+	if !ok {
 		if !requiresTargets {
 			return DiagnosticTaskNodeTargets{}, nil
 		}
-		return nil, fmt.Errorf("%w: kubernetes session config is unavailable for cluster %d", ErrInvalidDiagnosticTaskRequest, clusterInfo.ID)
+		return nil, fmt.Errorf("%w: kubernetes runtime configuration is unavailable for cluster %d", ErrInvalidDiagnosticTaskRequest, clusterInfo.ID)
 	}
-	if s.k8sClient == nil {
+	if accessor == nil {
 		if allowsEmptyPods {
 			return DiagnosticTaskNodeTargets{}, nil
 		}
 		return nil, fmt.Errorf("%w: kubernetes diagnostics client is unavailable", ErrInvalidDiagnosticTaskRequest)
 	}
 
-	pods, err := s.k8sClient.SessionPods(ctx, cfg, clusterInfo.EffectiveClusterCode())
+	pods, err := accessor.ListK8sRuntimePods(ctx, clusterInfo)
 	if err != nil {
 		if allowsEmptyPods {
 			return DiagnosticTaskNodeTargets{}, nil
@@ -185,7 +231,6 @@ func (s *Service) buildK8sDiagnosticTaskTargets(ctx context.Context, clusterInfo
 		return nil, fmt.Errorf("%w: failed to discover kubernetes pods: %v", ErrInvalidDiagnosticTaskRequest, err)
 	}
 
-	hostID := resolveK8sClusterHostID(clusterInfo, cfg)
 	targets := make(DiagnosticTaskNodeTargets, 0, len(pods))
 	for _, pod := range pods {
 		if pod == nil || strings.TrimSpace(pod.Name) == "" {
@@ -198,7 +243,7 @@ func (s *Service) buildK8sDiagnosticTaskTargets(ctx context.Context, clusterInfo
 			HostIP:    strings.TrimSpace(pod.PodIP),
 			Role:      normalizeK8sPodRole(pod.Role),
 			PodName:   podName,
-			Namespace: strings.TrimSpace(cfg.Namespace),
+			Namespace: namespace,
 		})
 	}
 	if len(targets) == 0 && !allowsEmptyPods {
@@ -239,6 +284,29 @@ func (s *Service) skipDiagnosticTaskStep(ctx context.Context, task *DiagnosticTa
 	return s.UpdateDiagnosticTaskStep(ctx, step)
 }
 
+func (s *Service) resolveK8sConfigMapName(ctx context.Context, clusterInfo *cluster.Cluster) (string, *cluster.Cluster) {
+	if clusterInfo == nil {
+		return "", nil
+	}
+	if cfg := clusterInfo.K8sSessionConfig(); cfg != nil {
+		return strings.TrimSpace(cfg.ConfigMapName), nil
+	}
+	if appCfg := clusterInfo.K8sApplicationConfig(); appCfg != nil {
+		return strings.TrimSpace(appCfg.ConfigSource.ConfigMapName), nil
+	}
+	if clusterInfo.IsK8sAppInstance() && s.clusterService != nil {
+		if parentID := resolveK8sAppParentClusterID(clusterInfo); parentID > 0 {
+			if parent, err := s.clusterService.Get(ctx, parentID); err == nil && parent != nil {
+				if appCfg := parent.K8sApplicationConfig(); appCfg != nil {
+					return strings.TrimSpace(appCfg.ConfigSource.ConfigMapName), parent
+				}
+				return "", parent
+			}
+		}
+	}
+	return "", nil
+}
+
 func (s *Service) executeCollectK8sConfigSnapshotStep(
 	ctx context.Context,
 	task *DiagnosticTask,
@@ -248,12 +316,13 @@ func (s *Service) executeCollectK8sConfigSnapshotStep(
 	state *diagnosticBundleExecutionState,
 	bundleDir string,
 ) error {
-	cfg := clusterInfo.K8sSessionConfig()
-	if cfg == nil {
-		return fmt.Errorf("kubernetes session config is unavailable")
-	}
-	if s.k8sClient == nil {
+	accessor := s.k8sRuntimeAccessor()
+	if accessor == nil {
 		return fmt.Errorf("kubernetes diagnostics client is unavailable")
+	}
+	hostID, namespace, ok := accessor.ResolveK8sHostAndNamespace(clusterInfo)
+	if !ok {
+		return fmt.Errorf("kubernetes runtime configuration is unavailable")
 	}
 
 	window := resolveDiagnosticCollectionWindow(task, state.InspectionDetail)
@@ -267,21 +336,28 @@ func (s *Service) executeCollectK8sConfigSnapshotStep(
 	}
 
 	for _, node := range nodeExecs.all() {
-		if err := s.beginDiagnosticNodeStep(ctx, step, node, bilingualText("正在读取 Kubernetes ConfigMap 配置快照。", "Reading Kubernetes ConfigMap snapshot.")); err != nil {
+		if err := s.beginDiagnosticNodeStep(ctx, step, node, bilingualText("正在读取 Kubernetes 配置快照。", "Reading Kubernetes configuration snapshot.")); err != nil {
 			return err
 		}
 	}
 
-	cmData, err := s.k8sClient.ReadConfigMap(ctx, cfg)
+	configSource, cmData, err := accessor.ReadK8sEffectiveConfigFiles(ctx, clusterInfo)
 	if err != nil {
-		detail := fmt.Sprintf("read kubernetes configmap %s/%s failed: %v", cfg.Namespace, cfg.ConfigMapName, err)
+		detail := fmt.Sprintf("read kubernetes config (%s/%s) failed: %v", namespace, configSource, err)
 		for _, node := range nodeExecs.all() {
 			_ = s.finishDiagnosticNodeStep(ctx, step, node, DiagnosticTaskStatusFailed, detail)
 		}
 		return fmt.Errorf("%s", detail)
 	}
 
-	cmSubDirName := sanitizeDiagnosticFileNameSegment(firstNonEmptyString("k8s-configmap-"+cfg.ConfigMapName, "k8s-configmap"))
+	configMapName, parentTemplate := s.resolveK8sConfigMapName(ctx, clusterInfo)
+	cmSubDirRaw := "k8s-config"
+	if configMapName != "" {
+		cmSubDirRaw = "k8s-configmap-" + configMapName
+	} else if configSource != "" {
+		cmSubDirRaw = "k8s-" + configSource
+	}
+	cmSubDirName := sanitizeDiagnosticFileNameSegment(cmSubDirRaw)
 	if cmSubDirName == "" {
 		cmSubDirName = "k8s-configmap"
 	}
@@ -290,8 +366,7 @@ func (s *Service) executeCollectK8sConfigSnapshotStep(
 		return err
 	}
 
-	hostID := resolveK8sClusterHostID(clusterInfo, cfg)
-	hostLabel := firstNonEmptyString(cfg.ConfigMapName, clusterInfo.Name)
+	hostLabel := firstNonEmptyString(configMapName, clusterInfo.Name, configSource)
 	var firstNodeExecID *uint
 	if allNodes := nodeExecs.all(); len(allNodes) > 0 && allNodes[0] != nil {
 		firstNodeExecID = uintPtr(allNodes[0].ID)
@@ -302,9 +377,9 @@ func (s *Service) executeCollectK8sConfigSnapshotStep(
 		ClusterName:        strings.TrimSpace(clusterInfo.Name),
 		DeploymentMode:     strings.TrimSpace(string(clusterInfo.DeploymentMode)),
 		CollectedAt:        timex.Now(),
-		Files:              make([]diagnosticConfigSnapshotFile, 0, len(cmData)),
+		Files:              make([]diagnosticConfigSnapshotFile, 0, len(cmData)+1),
 		KeyHighlights:      make([]diagnosticConfigKeyHighlight, 0, len(cmData)),
-		FilePreviews:       make([]diagnosticConfigFilePreview, 0, len(cmData)),
+		FilePreviews:       make([]diagnosticConfigFilePreview, 0, len(cmData)+1),
 		DirectoryManifests: make([]diagnosticDirectoryManifest, 0),
 		ConfigChanges:      make([]diagnosticConfigChangeRecord, 0),
 		CollectionNotes:    make([]diagnosticConfigSnapshotNote, 0),
@@ -323,7 +398,7 @@ func (s *Service) executeCollectK8sConfigSnapshotStep(
 		if err := os.WriteFile(localPath, []byte(safeContent), 0o644); err != nil {
 			return err
 		}
-		remotePath := fmt.Sprintf("k8s://%s/configmap/%s/%s", cfg.Namespace, cfg.ConfigMapName, key)
+		remotePath := fmt.Sprintf("k8s://%s/configmap/%s/%s", namespace, firstNonEmptyString(configMapName, configSource), key)
 		hash := buildDiagnosticContentHash(safeContent)
 		summary.Files = append(summary.Files, diagnosticConfigSnapshotFile{
 			HostID:      hostID,
@@ -374,38 +449,94 @@ func (s *Service) executeCollectK8sConfigSnapshotStep(
 			StepCode:        step.Code,
 			Level:           DiagnosticLogLevelInfo,
 			EventType:       DiagnosticLogEventTypeSuccess,
-			Message:         bilingualText(fmt.Sprintf("已从 ConfigMap %s 采集 %s 到 %s", cfg.ConfigMapName, key, localPath), fmt.Sprintf("Collected %s from ConfigMap %s to %s", key, cfg.ConfigMapName, localPath)),
+			Message:         bilingualText(fmt.Sprintf("已从 ConfigMap %s 采集 %s 到 %s", firstNonEmptyString(configMapName, configSource), key, localPath), fmt.Sprintf("Collected %s from ConfigMap %s to %s", key, firstNonEmptyString(configMapName, configSource), localPath)),
 			CommandSummary:  remotePath,
 			CreatedAt:       timex.Now(),
 			Metadata: DiagnosticLogMetadata{
-				"namespace":   cfg.Namespace,
-				"configmap":   cfg.ConfigMapName,
-				"remote_path": remotePath,
-				"local_path":  localPath,
-				"hash":        hash,
+				"namespace":     namespace,
+				"config_source": configSource,
+				"configmap":     configMapName,
+				"remote_path":   remotePath,
+				"local_path":    localPath,
+				"hash":          hash,
 			},
 		}); err != nil {
 			return err
 		}
 	}
 
-	if len(keys) == 0 {
+	if configSource == cluster.K8sConfigSourceImageDefault {
+		noteMsg := bilingualText(
+			"当前使用镜像内置默认配置（image_default），未挂载外部 ConfigMap。",
+			"Using built-in image default configuration (image_default); no external ConfigMap is mounted.",
+		)
 		summary.CollectionNotes = append(summary.CollectionNotes, diagnosticConfigSnapshotNote{
 			HostID:     hostID,
 			Role:       "configmap",
-			ConfigType: cfg.ConfigMapName,
+			ConfigType: cluster.K8sConfigSourceImageDefault,
+			Message:    noteMsg,
+		})
+		if err := s.AppendDiagnosticStepLog(ctx, &DiagnosticStepLog{
+			TaskID:          task.ID,
+			TaskStepID:      uintPtr(step.ID),
+			NodeExecutionID: firstNodeExecID,
+			StepCode:        step.Code,
+			Level:           DiagnosticLogLevelInfo,
+			EventType:       DiagnosticLogEventTypeNote,
+			Message:         noteMsg,
+			CommandSummary:  fmt.Sprintf("k8s://%s/config/%s", namespace, cluster.K8sConfigSourceImageDefault),
+			CreatedAt:       timex.Now(),
+			Metadata: DiagnosticLogMetadata{
+				"namespace":     namespace,
+				"config_source": cluster.K8sConfigSourceImageDefault,
+			},
+		}); err != nil {
+			return err
+		}
+	} else if len(keys) == 0 {
+		summary.CollectionNotes = append(summary.CollectionNotes, diagnosticConfigSnapshotNote{
+			HostID:     hostID,
+			Role:       "configmap",
+			ConfigType: firstNonEmptyString(configMapName, configSource),
 			Message:    bilingualText("目标 ConfigMap 不包含配置条目。", "Target ConfigMap contains no configuration entries."),
 		})
 	}
 
+	if clusterInfo.IsK8sAppInstance() || clusterInfo.IsK8sAppTemplate() {
+		if metaErr := s.writeK8sApplicationConfigMetadataArtifact(
+			ctx,
+			task,
+			step,
+			clusterInfo,
+			parentTemplate,
+			hostID,
+			namespace,
+			configSource,
+			configMapName,
+			hostLabel,
+			firstNodeExecID,
+			cmDir,
+			summary,
+			state,
+		); metaErr != nil {
+			return metaErr
+		}
+	}
+
 	for _, node := range nodeExecs.all() {
-		if err := s.finishDiagnosticNodeStep(ctx, step, node, DiagnosticTaskStatusSucceeded, bilingualText("Kubernetes ConfigMap 配置快照采集完成。", "Kubernetes ConfigMap snapshot collected.")); err != nil {
+		if err := s.finishDiagnosticNodeStep(ctx, step, node, DiagnosticTaskStatusSucceeded, bilingualText("Kubernetes 配置快照采集完成。", "Kubernetes configuration snapshot collected.")); err != nil {
 			return err
 		}
 	}
 
 	if s.configRepo != nil {
-		changes, changeErr := s.configRepo.ListUpdatedByClusterBetween(ctx, task.ClusterID, window.Start, window.End)
+		changeClusterID := task.ClusterID
+		if clusterInfo.IsK8sAppInstance() {
+			if parentID := resolveK8sAppParentClusterID(clusterInfo); parentID > 0 {
+				changeClusterID = parentID
+			}
+		}
+		changes, changeErr := s.configRepo.ListUpdatedByClusterBetween(ctx, changeClusterID, window.Start, window.End)
 		if changeErr != nil {
 			summary.CollectionNotes = append(summary.CollectionNotes, diagnosticConfigSnapshotNote{
 				Message: fmt.Sprintf("load config change history failed: %v", changeErr),
@@ -424,6 +555,140 @@ func (s *Service) executeCollectK8sConfigSnapshotStep(
 	})
 }
 
+func (s *Service) writeK8sApplicationConfigMetadataArtifact(
+	ctx context.Context,
+	task *DiagnosticTask,
+	step *DiagnosticTaskStep,
+	clusterInfo *cluster.Cluster,
+	parentTemplate *cluster.Cluster,
+	hostID uint,
+	namespace string,
+	configSource string,
+	configMapName string,
+	hostLabel string,
+	firstNodeExecID *uint,
+	cmDir string,
+	summary *diagnosticConfigSnapshotSummary,
+	state *diagnosticBundleExecutionState,
+) error {
+	payload := map[string]interface{}{
+		"cluster_id":     clusterInfo.ID,
+		"cluster_name":   strings.TrimSpace(clusterInfo.Name),
+		"infra_type":     infra.Effective(clusterInfo.InfraType),
+		"status":         string(clusterInfo.Status),
+		"host_id":        hostID,
+		"namespace":      namespace,
+		"config_source":  configSource,
+		"configmap_name": configMapName,
+	}
+	fileName := "app-template-meta.json"
+	remotePath := fmt.Sprintf("k8s://%s/application-template/%s", namespace, clusterInfo.EffectiveClusterCode())
+	if clusterInfo.IsK8sAppInstance() {
+		fileName = "app-instance-meta.json"
+		if clusterInfo.ParentClusterID != nil {
+			payload["parent_cluster_id"] = *clusterInfo.ParentClusterID
+		}
+		if clusterInfo.SourceJobInstanceID != nil {
+			payload["source_job_instance_id"] = *clusterInfo.SourceJobInstanceID
+		}
+		if meta := clusterInfo.K8sApplicationInstanceInfo(); meta != nil {
+			payload["application_id"] = strings.TrimSpace(meta.ApplicationID)
+			payload["access_mode"] = strings.TrimSpace(meta.AccessMode)
+			payload["master_http_port"] = meta.MasterHTTPPort
+			payload["master_pod_name"] = strings.TrimSpace(meta.MasterPodName)
+			payload["master_pod_ip"] = strings.TrimSpace(meta.MasterPodIP)
+			payload["job_mode"] = strings.TrimSpace(meta.JobMode)
+			payload["template_id"] = meta.TemplateID
+			payload["sync_job_instance_id"] = meta.SyncJobInstanceID
+			payload["finished_at"] = strings.TrimSpace(meta.FinishedAt)
+			remotePath = fmt.Sprintf("k8s://%s/application/%s", namespace, firstNonEmptyString(meta.ApplicationID, clusterInfo.Name))
+		}
+		if parentTemplate != nil {
+			payload["parent_cluster_name"] = strings.TrimSpace(parentTemplate.Name)
+			if tplCfg := parentTemplate.K8sApplicationConfig(); tplCfg != nil {
+				payload["template_image"] = strings.TrimSpace(tplCfg.Image)
+				payload["template_service_account"] = strings.TrimSpace(tplCfg.ServiceAccount)
+				payload["template_version"] = strings.TrimSpace(tplCfg.Version)
+			}
+		}
+	} else if tplCfg := clusterInfo.K8sApplicationConfig(); tplCfg != nil {
+		payload["image"] = strings.TrimSpace(tplCfg.Image)
+		payload["service_account"] = strings.TrimSpace(tplCfg.ServiceAccount)
+		payload["access_mode"] = strings.TrimSpace(string(tplCfg.AccessMode))
+		payload["version"] = firstNonEmptyString(tplCfg.Version, clusterInfo.Version)
+		payload["seatunnel_home"] = strings.TrimSpace(tplCfg.SeatunnelHome)
+		payload["checkpoint_directory"] = strings.TrimSpace(tplCfg.CheckpointDirectory)
+		envNames := make([]string, 0, len(tplCfg.Env))
+		for _, env := range tplCfg.Env {
+			if name := strings.TrimSpace(env.Name); name != "" {
+				envNames = append(envNames, name)
+			}
+		}
+		sort.Strings(envNames)
+		payload["env_names"] = envNames
+	}
+
+	rawBytes, err := json.MarshalIndent(payload, "", "  ")
+	if err != nil {
+		return err
+	}
+	safeContent := audit.RedactText(string(rawBytes))
+	localPath := filepath.Join(cmDir, fileName)
+	if err := os.WriteFile(localPath, []byte(safeContent), 0o644); err != nil {
+		return err
+	}
+	hash := buildDiagnosticContentHash(safeContent)
+	summary.Files = append(summary.Files, diagnosticConfigSnapshotFile{
+		HostID:      hostID,
+		HostName:    hostLabel,
+		Role:        "application",
+		ConfigType:  fileName,
+		RemotePath:  remotePath,
+		LocalPath:   localPath,
+		SizeBytes:   int64(len(safeContent)),
+		ContentHash: hash,
+	})
+	state.Artifacts = append(state.Artifacts, &diagnosticBundleArtifact{
+		StepCode:   step.Code,
+		Category:   "config_snapshot",
+		Format:     "json",
+		Status:     "created",
+		Path:       localPath,
+		RemotePath: remotePath,
+		HostID:     hostID,
+		HostName:   hostLabel,
+		SizeBytes:  int64(len(safeContent)),
+		Message:    fileName,
+	})
+	if preview := buildDiagnosticConfigPreview(safeContent); strings.TrimSpace(preview) != "" {
+		summary.FilePreviews = append(summary.FilePreviews, diagnosticConfigFilePreview{
+			HostID:     hostID,
+			HostName:   hostLabel,
+			Role:       "application",
+			ConfigType: fileName,
+			RemotePath: remotePath,
+			Preview:    preview,
+		})
+	}
+	return s.AppendDiagnosticStepLog(ctx, &DiagnosticStepLog{
+		TaskID:          task.ID,
+		TaskStepID:      uintPtr(step.ID),
+		NodeExecutionID: firstNodeExecID,
+		StepCode:        step.Code,
+		Level:           DiagnosticLogLevelInfo,
+		EventType:       DiagnosticLogEventTypeSuccess,
+		Message:         bilingualText(fmt.Sprintf("已写入脱敏后的 Application 配置元信息 %s", fileName), fmt.Sprintf("Wrote sanitized Application configuration metadata %s", fileName)),
+		CommandSummary:  remotePath,
+		CreatedAt:       timex.Now(),
+		Metadata: DiagnosticLogMetadata{
+			"namespace":     namespace,
+			"config_source": configSource,
+			"local_path":    localPath,
+			"hash":          hash,
+		},
+	})
+}
+
 func (s *Service) executeCollectK8sLogSampleStep(
 	ctx context.Context,
 	task *DiagnosticTask,
@@ -433,12 +698,20 @@ func (s *Service) executeCollectK8sLogSampleStep(
 	state *diagnosticBundleExecutionState,
 	bundleDir string,
 ) error {
-	cfg := clusterInfo.K8sSessionConfig()
-	if cfg == nil {
-		return fmt.Errorf("kubernetes session config is unavailable")
+	if !clusterInfo.Capabilities().HasRuntimePods {
+		return fmt.Errorf("%s", locale.Pick(
+			ctx,
+			"Kubernetes Application 模板无常驻运行 Pod，不支持日志样本采集",
+			"Kubernetes Application template has no persistent runtime pods for log sampling",
+		))
 	}
-	if s.k8sClient == nil {
+	accessor := s.k8sRuntimeAccessor()
+	if accessor == nil {
 		return fmt.Errorf("kubernetes diagnostics client is unavailable")
+	}
+	_, namespace, ok := accessor.ResolveK8sHostAndNamespace(clusterInfo)
+	if !ok {
+		return fmt.Errorf("kubernetes runtime configuration is unavailable")
 	}
 
 	window := resolveDiagnosticCollectionWindow(task, state.InspectionDetail)
@@ -485,11 +758,12 @@ func (s *Service) executeCollectK8sLogSampleStep(
 			}
 		}
 
-		raw, err := s.k8sClient.PodLogs(ctx, cfg, podName, k8sLogSampleWindowTailLines, &since)
+		raw, err := accessor.ReadK8sPodLogs(ctx, clusterInfo, podName, k8sLogSampleWindowTailLines, &since)
 		if err == nil && strings.TrimSpace(raw) == "" {
-			raw, err = s.k8sClient.PodLogs(ctx, cfg, podName, k8sLogSampleFallbackTailLines, nil)
+			raw, err = accessor.ReadK8sPodLogs(ctx, clusterInfo, podName, k8sLogSampleFallbackTailLines, nil)
 		}
-		sourceRef := fmt.Sprintf("k8s://%s/pods/%s", cfg.Namespace, podName)
+		targetNS := firstNonEmptyString(selected.Namespace, namespace)
+		sourceRef := fmt.Sprintf("k8s://%s/pods/%s", targetNS, podName)
 
 		if err != nil {
 			detail := err.Error()

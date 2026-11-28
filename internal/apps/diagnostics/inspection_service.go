@@ -28,7 +28,6 @@ import (
 	"github.com/LeonYoah/stx/internal/apps/cluster"
 	"github.com/LeonYoah/stx/internal/apps/monitor"
 	monitoringapp "github.com/LeonYoah/stx/internal/apps/monitoring"
-	"github.com/LeonYoah/stx/internal/pkg/infra"
 	"github.com/LeonYoah/stx/internal/pkg/timex"
 )
 
@@ -68,15 +67,19 @@ func (s *Service) EvaluateInspectionFindings(ctx context.Context, clusterID uint
 	}
 
 	findings := make([]*ClusterInspectionFinding, 0, 8)
-	k8sPodsChecked := false
-	if clusterInfo, getErr := s.clusterService.Get(ctx, clusterID); getErr == nil && clusterInfo != nil && infra.IsK8sSession(clusterInfo.InfraType) {
-		if cfg := clusterInfo.K8sSessionConfig(); cfg != nil && s.k8sClient != nil {
-			k8sFindings, podsChecked := s.evaluateK8sSessionFindings(ctx, clusterInfo, cfg, lookbackWindow)
+	clusterInfo, getErr := s.clusterService.Get(ctx, clusterID)
+	if getErr == nil && clusterInfo != nil && clusterInfo.Capabilities().IsKubernetes {
+		caps := clusterInfo.Capabilities()
+		if !caps.HasRuntimePods {
+			findings = append(findings, s.evaluateK8sAppTemplateFindings(clusterInfo, statusInfo)...)
+		} else {
+			k8sFindings, podsChecked := s.evaluateK8sRuntimeFindings(ctx, clusterInfo, statusInfo, lookbackWindow)
 			findings = append(findings, k8sFindings...)
-			k8sPodsChecked = podsChecked
+			if !podsChecked && caps.HasPersistentNodes {
+				findings = append(findings, s.evaluateOfflineNodeFindings(statusInfo)...)
+			}
 		}
-	}
-	if !k8sPodsChecked {
+	} else {
 		findings = append(findings, s.evaluateOfflineNodeFindings(statusInfo)...)
 	}
 

@@ -120,4 +120,52 @@ describe('ClusterConfigs', () => {
       await screen.findByTestId('cluster-configs-log-mode-select'),
     ).toBeInTheDocument();
   });
+
+  it('hides edit, init, sync, and rollback controls when readOnly is true', async () => {
+    const mismatchedNodeConfig: ConfigInfo = {
+      ...log4j2Template,
+      id: 9,
+      host_id: 101,
+      host_name: 'node-01',
+      host_ip: '10.0.0.11',
+      is_template: false,
+      match_template: false,
+    };
+    getClusterConfigs.mockResolvedValue([log4j2Template, mismatchedNodeConfig]);
+    getNodesSafe.mockResolvedValue({
+      success: true,
+      data: [{id: 1, host_id: 101, host_name: 'node-01', host_ip: '10.0.0.11'}],
+    });
+
+    render(
+      <NextIntlClientProvider locale='zh' messages={zhMessages}>
+        <ClusterConfigs
+          clusterId={2}
+          deploymentMode='hybrid'
+          isKubernetes={false}
+          readOnly={true}
+        />
+      </NextIntlClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(getClusterConfigs).toHaveBeenCalledWith(2);
+    });
+
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: ConfigTypeNames[ConfigType.LOG4J2],
+      }),
+    );
+
+    const preview = await screen.findByTestId('cluster-configs-template-content');
+    expect(preview.textContent).toContain('routingAppender');
+    expect(screen.queryByTestId('cluster-configs-template-edit')).toBeNull();
+    expect(screen.queryByTestId('cluster-configs-template-sync-all')).toBeNull();
+    expect(screen.queryByTestId('cluster-configs-pending-sync')).toBeNull();
+    expect(screen.queryByTestId('cluster-configs-init-button')).toBeNull();
+    expect(screen.queryByTestId('cluster-configs-log-mode-select')).toBeNull();
+    expect(screen.queryByTestId('cluster-configs-node-sync-9')).toBeNull();
+    expect(screen.queryByTestId('cluster-configs-node-promote-9')).toBeNull();
+  });
 });

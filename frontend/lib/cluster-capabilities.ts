@@ -175,6 +175,20 @@ export function getClusterCapabilitiesFromCluster(
   return getClusterCapabilities(cluster?.infra_type, cluster?.auto_registered);
 }
 
+export function isTerminalK8sAppInstance(
+  cluster?: Pick<ClusterInfo, 'infra_type' | 'auto_registered' | 'status'> | null,
+  liveStatus?: string | null,
+): boolean {
+  const caps = getClusterCapabilitiesFromCluster(cluster);
+  if (!caps.isK8sAppInstance) {
+    return false;
+  }
+  const effectiveStatus = (liveStatus || cluster?.status || '')
+    .toString()
+    .toLowerCase();
+  return effectiveStatus === 'stopped' || effectiveStatus === 'error';
+}
+
 export function getClusterConfigBlocks(
   cluster?: ClusterConfigCarrier | null,
 ): {

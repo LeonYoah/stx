@@ -52,11 +52,12 @@ import type {K8sPodInfo, ClusterInfo} from '@/lib/services/cluster/types';
 interface K8sNodesPanelProps {
   clusterId: number;
   cluster?: ClusterInfo | null;
+  readOnly?: boolean;
   refreshTrigger?: number;
   onAfterMutate?: () => void;
 }
 
-export function K8sNodesPanel({clusterId, cluster, refreshTrigger, onAfterMutate}: K8sNodesPanelProps) {
+export function K8sNodesPanel({clusterId, cluster, readOnly = false, refreshTrigger, onAfterMutate}: K8sNodesPanelProps) {
   const t = useTranslations();
   const [pods, setPods] = useState<K8sPodInfo[]>([]);
   const [loading, setLoading] = useState(false);
@@ -73,6 +74,7 @@ export function K8sNodesPanel({clusterId, cluster, refreshTrigger, onAfterMutate
   const [deletePodConfirm, setDeletePodConfirm] = useState<string | null>(null);
 
   const isAppInstance = isK8sAppInstanceInfra(cluster?.infra_type);
+  const allowRuntimeMutations = !isAppInstance && !readOnly;
   const k8sCfg = useMemo(() => {
     const raw = (cluster?.config as Record<string, unknown> | undefined)?.['kubernetes'];
     return (raw || {}) as Record<string, unknown>;
@@ -271,7 +273,7 @@ export function K8sNodesPanel({clusterId, cluster, refreshTrigger, onAfterMutate
               {t('common.clearFilters')}
             </Button>
           ) : null}
-          {!isAppInstance && (hasMasterWorkload || hasWorkerWorkload) ? (
+          {allowRuntimeMutations && (hasMasterWorkload || hasWorkerWorkload) ? (
             <Button
               type='button'
               variant='ghost'
@@ -286,7 +288,7 @@ export function K8sNodesPanel({clusterId, cluster, refreshTrigger, onAfterMutate
               {t('cluster.k8s.rolloutRestart')}
             </Button>
           ) : null}
-          {!isAppInstance ? (
+          {allowRuntimeMutations ? (
             <Button type='button' size='sm' onClick={openScale} disabled={operating} data-testid='k8s-scale-open'>
               {t('cluster.k8s.adjustReplicas')}
             </Button>
@@ -374,7 +376,7 @@ export function K8sNodesPanel({clusterId, cluster, refreshTrigger, onAfterMutate
                     >
                       <FileText className='size-3.5' aria-hidden />
                     </Button>
-                    {!isAppInstance && (pod.role === 'master' || pod.role === 'worker' || pod.role === 'hybrid') ? (
+                    {allowRuntimeMutations && (pod.role === 'master' || pod.role === 'worker' || pod.role === 'hybrid') ? (
                       <Button
                         type='button'
                         variant='ghost'

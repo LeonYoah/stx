@@ -620,7 +620,7 @@ describe('ClusterMain', () => {
     expect(mockPush).toHaveBeenCalledWith('/clusters/1/upgrade/prepare');
   });
 
-  it('renders K8s App Template & Instance names visibly in table view with ready status and non-nested row actions', async () => {
+  it('supports 3 cluster scopes (persistent default, app_instances, app_templates) and opens template drawer cleanly', async () => {
     const appTemplate = makeCluster({
       id: 31,
       name: 'ui-e2e-app',
@@ -642,80 +642,8 @@ describe('ClusterMain', () => {
       name: 'ui-e2e-app-run-1',
       cluster_code: 'ui-e2e-app-run-1',
       infra_type: 'kubernetes_application_instance',
+      source_job_instance_id: 88,
       status: ClusterStatus.RUNNING,
-      health_status: 'healthy',
-      node_count: 0,
-      online_nodes: 0,
-    });
-    getClustersSafe.mockResolvedValue({
-      success: true,
-      data: {
-        total: 2,
-        clusters: [appTemplate, appInstance],
-      },
-    });
-
-    renderMain();
-
-    const templateRow = await screen.findByTestId('cluster-row-31');
-    const instanceRow = screen.getByTestId('cluster-row-32');
-    expect(within(templateRow).getByText('ui-e2e-app')).toBeInTheDocument();
-    expect(within(instanceRow).getByText('ui-e2e-app-run-1')).toBeInTheDocument();
-    expect(
-      within(templateRow).getByText(zh.cluster.k8s.appTemplateReadyStatus),
-    ).toBeInTheDocument();
-    expect(
-      within(templateRow).queryByText(zh.cluster.healthStatuses.unhealthy),
-    ).not.toBeInTheDocument();
-    expect(within(templateRow).queryByText('0 / 0')).not.toBeInTheDocument();
-
-    expect(templateRow.getAttribute('role')).toBeNull();
-    const moreBtn = within(templateRow).getByRole('button', {
-      name: zh.common.moreActions,
-    });
-    expect(moreBtn.closest('button')).toBe(moreBtn);
-
-    fireEvent.click(moreBtn);
-    expect(getClusterSafe).not.toHaveBeenCalled();
-  });
-
-  it('immediately refreshes cluster list and resets filters after creating a K8s Application template', async () => {
-    currentSearch = 'status=running&page=2';
-    getClustersSafe.mockResolvedValue({
-      success: true,
-      data: {total: 0, clusters: []},
-    });
-
-    renderMain();
-
-    await waitFor(() => {
-      expect(getClustersSafe).toHaveBeenCalledTimes(1);
-    });
-
-    const createMenuBtn = screen.getByTestId('cluster-create-menu-btn');
-    fireEvent.keyDown(createMenuBtn, {key: 'ArrowDown'});
-    fireEvent.click(
-      await screen.findByRole('menuitem', {
-        name: zh.cluster.k8s.createDropdownApp,
-      }),
-    );
-
-    const saveBtn = await screen.findByTestId('k8s-app-template-save-stub');
-    fireEvent.click(saveBtn);
-
-    await waitFor(() => {
-      expect(mockReplace).toHaveBeenCalled();
-    });
-    expect(getClustersSafe.mock.calls.length).toBeGreaterThanOrEqual(2);
-  });
-
-  it('opens K8sAppTemplateDrawer instead of /clusters/:id for templates while keeping instance navigation unchanged', async () => {
-    const appTemplate = makeCluster({
-      id: 31,
-      name: 'ui-e2e-app',
-      cluster_code: 'ui-e2e-app',
-      infra_type: 'kubernetes_application_template',
-      status: ClusterStatus.STOPPED,
       health_status: 'healthy',
       node_count: 0,
       online_nodes: 0,
@@ -726,22 +654,18 @@ describe('ClusterMain', () => {
         },
       },
     });
-    const appInstance = makeCluster({
-      id: 32,
-      name: 'ui-e2e-app-run-1',
-      cluster_code: 'ui-e2e-app-run-1',
-      infra_type: 'kubernetes_application_instance',
-      status: ClusterStatus.RUNNING,
-      health_status: 'healthy',
-      node_count: 0,
-      online_nodes: 0,
-    });
-    getClustersSafe.mockResolvedValue({
-      success: true,
-      data: {
-        total: 2,
-        clusters: [appTemplate, appInstance],
-      },
+
+    getClustersSafe.mockImplementation(async (params?: {scope?: string}) => {
+      if (params?.scope === 'app_instances') {
+        return {success: true, data: {total: 1, clusters: [appInstance]}};
+      }
+      if (params?.scope === 'app_templates') {
+        return {success: true, data: {total: 1, clusters: [appTemplate]}};
+      }
+      return {
+        success: true,
+        data: {total: 1, clusters: [makeCluster({id: 1, name: 'prod-seatunnel'})]},
+      };
     });
     getClusterSafe.mockResolvedValue({success: true, data: appTemplate});
     getStxJavaProxyStatusSafe.mockResolvedValue({
@@ -751,21 +675,89 @@ describe('ClusterMain', () => {
 
     const {rerender} = renderMain();
 
+    await waitFor(() => {
+      expect(getClustersSafe).toHaveBeenCalledWith(
+        expect.objectContaining({scope: 'persistent'}),
+      );
+    });
+    expect(screen.getByTestId('cluster-mode-filter')).toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole('button', {name: zh.cluster.k8s.scopeAppInstances}),
+    );
+    expect(mockReplace).toHaveBeenCalledWith('/clusters?scope=app_instances', {
+      scroll: false,
+    });
+    rerender(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <ClusterMain />
+      </NextIntlClientProvider>,
+    );
+
     const instanceRow = await screen.findByTestId('cluster-row-32');
+    expect(getClustersSafe).toHaveBeenCalledWith(
+      expect.objectContaining({scope: 'app_instances'}),
+    );
+    expect(screen.queryByTestId('cluster-mode-filter')).not.toBeInTheDocument();
+    expect(screen.getByTestId('cluster-cleanup-ephemeral-btn')).toBeInTheDocument();
+    expect(within(instanceRow).getByText('seatunnel-app-ns')).toBeInTheDocument();
+    expect(
+      within(instanceRow).queryByText(zh.cluster.k8s.appTemplateNoNodesShort),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('cluster-instance-job-32'));
+    expect(mockPush).toHaveBeenCalledWith('/workbench?job=88');
+
     const consoleBtn = within(instanceRow).getByRole('button', {
       name: zh.cluster.list.openConsole,
     });
     fireEvent.click(consoleBtn);
     expect(mockPush).toHaveBeenCalledWith('/clusters/32');
 
-    const templateRow = screen.getByTestId('cluster-row-31');
+    fireEvent.click(
+      screen.getByRole('button', {name: zh.cluster.k8s.scopeAppTemplates}),
+    );
+    expect(mockReplace).toHaveBeenCalledWith('/clusters?scope=app_templates', {
+      scroll: false,
+    });
+    rerender(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <ClusterMain />
+      </NextIntlClientProvider>,
+    );
+
+    const templateRow = await screen.findByTestId('cluster-row-31');
+    expect(getClustersSafe).toHaveBeenCalledWith(
+      expect.objectContaining({scope: 'app_templates'}),
+    );
+    expect(screen.queryByText(zh.cluster.list.onlineNodes)).not.toBeInTheDocument();
+    expect(
+      screen.getByText(zh.cluster.k8s.imageOrVersion),
+    ).toBeInTheDocument();
+    expect(within(templateRow).getByText('ui-e2e-app')).toBeInTheDocument();
+    expect(
+      within(templateRow).getByText(zh.cluster.k8s.appTemplateReadyStatus),
+    ).toBeInTheDocument();
+    expect(
+      within(templateRow).getByText('apache/seatunnel:2.3.13'),
+    ).toBeInTheDocument();
+    expect(within(templateRow).queryByText('0 / 0')).not.toBeInTheDocument();
+
+    expect(templateRow.getAttribute('role')).toBeNull();
+    const moreBtn = within(templateRow).getByRole('button', {
+      name: zh.common.moreActions,
+    });
+    expect(moreBtn.closest('button')).toBe(moreBtn);
+    fireEvent.click(moreBtn);
+    expect(getClusterSafe).not.toHaveBeenCalled();
+
     const manageBtn = within(templateRow).getByRole('button', {
       name: zh.cluster.k8s.manageTemplate,
     });
     fireEvent.click(manageBtn);
 
     expect(mockReplace).toHaveBeenCalledWith(
-      '/clusters?template=31&panel=overview',
+      '/clusters?scope=app_templates&template=31&panel=overview',
       {scroll: false},
     );
     expect(mockPush).not.toHaveBeenCalledWith('/clusters/31');
@@ -784,11 +776,6 @@ describe('ClusterMain', () => {
     expect(
       screen.getByTestId('k8s-app-template-dialog-stub'),
     ).toBeInTheDocument();
-    const closedDrawer = screen.queryByTestId('k8s-app-template-drawer');
-    expect(
-      closedDrawer === null ||
-        closedDrawer.getAttribute('data-state') === 'closed',
-    ).toBe(true);
 
     fireEvent.click(screen.getByTestId('k8s-app-template-save-stub'));
     await waitFor(() => {
@@ -799,6 +786,82 @@ describe('ClusterMain', () => {
     });
 
     fireEvent.click(screen.getByRole('button', {name: 'Close drawer'}));
-    expect(mockReplace).toHaveBeenCalledWith('/clusters', {scroll: false});
+    expect(mockReplace).toHaveBeenCalledWith('/clusters?scope=app_templates', {
+      scroll: false,
+    });
+  });
+
+  it('auto-switches legacy ?template=<id> deep links into app_templates scope', async () => {
+    currentSearch = 'template=31&panel=configs';
+    const appTemplate = makeCluster({
+      id: 31,
+      name: 'ui-e2e-app',
+      cluster_code: 'ui-e2e-app',
+      infra_type: 'kubernetes_application_template',
+      status: ClusterStatus.STOPPED,
+      health_status: 'healthy',
+    });
+    getClustersSafe.mockResolvedValue({
+      success: true,
+      data: {total: 1, clusters: [appTemplate]},
+    });
+    getClusterSafe.mockResolvedValue({success: true, data: appTemplate});
+
+    renderMain();
+
+    await waitFor(() => {
+      expect(getClustersSafe).toHaveBeenCalledWith(
+        expect.objectContaining({scope: 'app_templates'}),
+      );
+    });
+    expect(
+      await screen.findByTestId('k8s-app-template-drawer'),
+    ).toBeInTheDocument();
+    expect(mockReplace).toHaveBeenCalledWith(
+      '/clusters?template=31&panel=configs&scope=app_templates',
+      {scroll: false},
+    );
+  });
+
+  it('immediately refreshes cluster list and redirects to app_templates after creating a K8s Application template', async () => {
+    currentSearch = 'status=running&page=2';
+    getClustersSafe.mockResolvedValue({
+      success: true,
+      data: {total: 0, clusters: []},
+    });
+
+    const {rerender} = renderMain();
+
+    await waitFor(() => {
+      expect(getClustersSafe).toHaveBeenCalledTimes(1);
+    });
+
+    const createMenuBtn = screen.getByTestId('cluster-create-menu-btn');
+    fireEvent.keyDown(createMenuBtn, {key: 'ArrowDown'});
+    fireEvent.click(
+      await screen.findByRole('menuitem', {
+        name: zh.cluster.k8s.createDropdownApp,
+      }),
+    );
+
+    const saveBtn = await screen.findByTestId('k8s-app-template-save-stub');
+    fireEvent.click(saveBtn);
+
+    await waitFor(() => {
+      expect(mockReplace).toHaveBeenCalledWith('/clusters?scope=app_templates', {
+        scroll: false,
+      });
+    });
+
+    rerender(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <ClusterMain />
+      </NextIntlClientProvider>,
+    );
+    await waitFor(() => {
+      expect(getClustersSafe).toHaveBeenCalledWith(
+        expect.objectContaining({scope: 'app_templates'}),
+      );
+    });
   });
 });

@@ -697,13 +697,20 @@ export function buildNodeJVMOverride(
   };
 }
 
+export type ClusterListScope =
+  | 'persistent'
+  | 'app_templates'
+  | 'app_instances'
+  | 'managed'
+  | 'all';
+
 export interface ListClustersRequest {
   current: number;
   size: number;
   name?: string;
   status?: ClusterStatus;
   deployment_mode?: DeploymentMode;
-  scope?: 'managed' | 'app_instances' | 'all';
+  scope?: ClusterListScope;
 }
 
 export interface ClusterListData {

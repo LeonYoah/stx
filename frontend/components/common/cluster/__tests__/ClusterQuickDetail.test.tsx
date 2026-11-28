@@ -263,12 +263,16 @@ describe('ClusterQuickDetail', () => {
     );
 
     expect(mockPush).toHaveBeenCalledWith(
-      '/clusters?template=13&panel=overview',
+      '/clusters?scope=app_templates&template=13&panel=overview',
     );
-    expect(mockPush).toHaveBeenCalledWith('/clusters?template=13&panel=runs');
-    expect(mockPush).toHaveBeenCalledWith('/clusters?template=13&panel=proxy');
     expect(mockPush).toHaveBeenCalledWith(
-      '/clusters?template=13&panel=configs',
+      '/clusters?scope=app_templates&template=13&panel=runs',
+    );
+    expect(mockPush).toHaveBeenCalledWith(
+      '/clusters?scope=app_templates&template=13&panel=proxy',
+    );
+    expect(mockPush).toHaveBeenCalledWith(
+      '/clusters?scope=app_templates&template=13&panel=configs',
     );
     expect(mockPush).not.toHaveBeenCalledWith('/clusters/13');
   });
@@ -315,7 +319,10 @@ describe('ClusterQuickDetail', () => {
     });
     fireEvent.click(parentBtn);
     expect(mockPush).toHaveBeenCalledWith(
-      '/clusters?template=13&panel=overview',
+      '/clusters?scope=app_templates&template=13&panel=overview',
     );
+    expect(
+      screen.getByText(zh.cluster.k8s.appInstanceNoRuntimePodsHint),
+    ).toBeInTheDocument();
   });
 });

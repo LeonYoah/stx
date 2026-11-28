@@ -44,6 +44,7 @@ import {
   getClusterK8sImage,
   getClusterK8sNamespace,
   getClusterMasterHttpPort,
+  isTerminalK8sAppInstance,
   supportsClusterRuntimeStorageQuery,
   supportsClusterWebUI,
 } from '@/lib/cluster-capabilities';
@@ -359,6 +360,10 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
     () => getClusterCapabilitiesFromCluster(cluster),
     [cluster],
   );
+  const isTerminalAppInstance = useMemo(
+    () => isTerminalK8sAppInstance(cluster, clusterStatus?.status),
+    [cluster, clusterStatus?.status],
+  );
   const clusterCapsRef = useRef(clusterCaps);
   clusterCapsRef.current = clusterCaps;
   const clusterRef = useRef(cluster);
@@ -381,7 +386,9 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
       return;
     }
     const targetPanel = mapClusterDetailTabToTemplatePanel(rawTabParam);
-    router.replace(`/clusters?template=${cluster.id}&panel=${targetPanel}`);
+    router.replace(
+      `/clusters?scope=app_templates&template=${cluster.id}&panel=${targetPanel}`,
+    );
   }, [cluster, clusterCaps.isK8sAppTemplate, rawTabParam, router]);
 
   useEffect(() => {
@@ -1781,19 +1788,21 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
         }
         actions={
           <div className='flex flex-wrap items-center gap-1.5'>
-            <ClusterActions
-              cluster={cluster}
-              onRestartConfirmed={() => {
-                pendingRestartSuccessToastRef.current = 'cluster';
-                void refreshMainStatusAfterLifecycle(OperationType.RESTART);
-              }}
-              onOperationComplete={(operation) => {
-                if (operation === OperationType.RESTART) {
-                  return;
-                }
-                void refreshMainStatusAfterLifecycle(operation);
-              }}
-            />
+            {!isTerminalAppInstance ? (
+              <ClusterActions
+                cluster={cluster}
+                onRestartConfirmed={() => {
+                  pendingRestartSuccessToastRef.current = 'cluster';
+                  void refreshMainStatusAfterLifecycle(OperationType.RESTART);
+                }}
+                onOperationComplete={(operation) => {
+                  if (operation === OperationType.RESTART) {
+                    return;
+                  }
+                  void refreshMainStatusAfterLifecycle(operation);
+                }}
+              />
+            ) : null}
             <ArcButton
               type='button'
               variant='secondary'
@@ -1842,7 +1851,7 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
               variant='secondary'
               onClick={() =>
                 router.push(
-                  `/clusters?template=${cluster.parent_cluster_id}&panel=overview`,
+                  `/clusters?scope=app_templates&template=${cluster.parent_cluster_id}&panel=overview`,
                 )
               }
             >
@@ -1862,6 +1871,19 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
               {cluster.source_job_instance_id}
             </ArcButton>
           ) : null}
+        </div>
+      ) : null}
+
+      {isTerminalAppInstance ? (
+        <div data-testid='k8s-app-instance-readonly-banner'>
+          <ArcAlert
+            tone='info'
+            title={t('cluster.k8s.appInstanceTerminalBannerTitle')}
+          >
+            <p className='text-xs text-muted-foreground'>
+              {t('cluster.k8s.appInstanceTerminalBannerDesc')}
+            </p>
+          </ArcAlert>
         </div>
       ) : null}
 
@@ -1937,6 +1959,7 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
               monitoringOverview={monitoringOverview}
               diagnosticsGroupTotal={diagnosticsGroupTotal}
               inspectionStarting={inspectionStarting}
+              isReadOnly={isTerminalAppInstance}
               onSwitchJobLogMode={handleSwitchJobLogMode}
               onGoNodes={() => requestRouteChange('nodes')}
               onGoConfigs={() => requestRouteChange('configs')}
@@ -1964,6 +1987,7 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
               <K8sNodesPanel
                 clusterId={clusterId}
                 cluster={cluster}
+                readOnly={isTerminalAppInstance}
                 refreshTrigger={lifecyclePollEpoch}
                 onAfterMutate={() => void loadClusterData({silent: true})}
               />
@@ -2004,6 +2028,7 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
                 onConfigChanged={handleConfigChanged}
                 isKubernetes={clusterCaps.isKubernetes}
                 isK8sAppTemplate={clusterCaps.isK8sAppTemplate}
+                readOnly={!clusterCaps.canEditConfigs || isTerminalAppInstance}
                 k8sConfigMapName={k8sConfigMapName || undefined}
               />
               {clusterCaps.supportsEventChannel ? (
@@ -2018,7 +2043,10 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
 
         <ArcTabsContent value='plugins'>
           {activeTab === 'plugins' ? (
-            <ClusterPlugins clusterId={clusterId} />
+            <ClusterPlugins
+              clusterId={clusterId}
+              readOnly={!clusterCaps.canEdit || isTerminalAppInstance}
+            />
           ) : null}
         </ArcTabsContent>
 
@@ -2136,6 +2164,7 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
                         <RuntimeStorageEditor
                           clusterId={clusterId}
                           kind={runtimeView}
+                          readOnly={!clusterCaps.canEditConfigs || isTerminalAppInstance}
                           spec={
                             runtimeView === 'checkpoint'
                               ? runtimeStorage?.configured_checkpoint ||
@@ -2248,6 +2277,7 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
                 clusterCaps.supportsUpgradeImage || clusterCaps.isBareMetal
               }
               supportsAgentMonitorConfig={clusterCaps.supportsAgentMonitorConfig}
+              readOnly={isTerminalAppInstance}
               onOpenK8sUpgrade={() => setK8sUpgradeOpen(true)}
             />
           ) : null}

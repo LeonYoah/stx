@@ -494,4 +494,53 @@ describe('ClusterOverviewTab', () => {
     ).toBeGreaterThanOrEqual(1);
     expect(screen.queryByText(zhMessages.cluster.noNodes)).not.toBeInTheDocument();
   });
+
+  it('shows ephemeral App runtime pods hint instead of template hint and uses real health status on terminal app instance', () => {
+    render(
+      <NextIntlClientProvider locale='zh' messages={zhMessages}>
+        <ClusterOverviewTab
+          cluster={{
+            ...baseCluster,
+            id: 23,
+            name: 'app-run-finished',
+            cluster_code: 'app-run-finished',
+            infra_type: 'kubernetes_application_instance',
+            status: ClusterStatus.ERROR,
+            health_status: HealthStatus.UNHEALTHY,
+            config: {
+              kubernetes_application: {
+                image: 'apache/seatunnel:3.1.0',
+                namespace: 'seatunnel-app-ns',
+              },
+            },
+          }}
+          clusterStatus={{
+            cluster_id: 23,
+            cluster_name: 'app-run-finished',
+            status: ClusterStatus.ERROR,
+            health_status: HealthStatus.UNHEALTHY,
+            total_nodes: 0,
+            online_nodes: 0,
+            offline_nodes: 0,
+            nodes: [],
+          }}
+          {...baseTabProps}
+          nodes={[]}
+          webUINode={null}
+          k8sPods={[]}
+          isReadOnly={true}
+        />
+      </NextIntlClientProvider>,
+    );
+
+    expect(
+      screen.getByText(zhMessages.cluster.k8s.appInstanceNoRuntimePodsHint),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(zhMessages.cluster.k8s.appTemplateNoPersistentNodesHint),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(zhMessages.cluster.k8s.appTemplateReadyStatus),
+    ).not.toBeInTheDocument();
+  });
 });

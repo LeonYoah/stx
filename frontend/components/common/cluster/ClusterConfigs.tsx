@@ -83,6 +83,7 @@ interface ClusterConfigsProps {
   isKubernetes?: boolean;
   k8sConfigMapName?: string;
   isK8sAppTemplate?: boolean;
+  readOnly?: boolean;
 }
 
 interface DiffRow {
@@ -271,6 +272,7 @@ export function ClusterConfigs({
   isKubernetes = false,
   k8sConfigMapName,
   isK8sAppTemplate = false,
+  readOnly = false,
 }: ClusterConfigsProps) {
   const t = useTranslations();
   const [configs, setConfigs] = useState<ConfigInfo[]>([]);
@@ -493,6 +495,9 @@ export function ClusterConfigs({
   };
 
   const handleEdit = (config: ConfigInfo) => {
+    if (readOnly) {
+      return;
+    }
     setEditingConfig(config);
     setEditContent(config.content);
     setEditComment('');
@@ -577,6 +582,9 @@ export function ClusterConfigs({
   };
 
   const handleSave = async (syncAfterSave = false) => {
+    if (readOnly) {
+      return;
+    }
     if (shouldWarnHazelcastClusterNameChange(editingConfig, editContent)) {
       setPendingSaveSync(syncAfterSave);
       setClusterNameConfirmOpen(true);
@@ -633,7 +641,7 @@ export function ClusterConfigs({
   };
 
   const handleRollback = async (version: number) => {
-    if (!versionConfig) {
+    if (readOnly || !versionConfig) {
       return;
     }
     try {
@@ -659,6 +667,9 @@ export function ClusterConfigs({
   };
 
   const handlePromote = async (config: ConfigInfo) => {
+    if (readOnly) {
+      return;
+    }
     try {
       const promoteResult = await ConfigService.promoteConfig(config.id, {
         comment: t('config.promoteComment'),
@@ -684,6 +695,9 @@ export function ClusterConfigs({
   };
 
   const handleSyncFromTemplate = async (config: ConfigInfo) => {
+    if (readOnly) {
+      return;
+    }
     try {
       const result = await ConfigService.syncFromTemplate(config.id, {
         comment: t('config.syncComment'),
@@ -738,6 +752,9 @@ export function ClusterConfigs({
   };
 
   const handlePullAppImageDefaults = async () => {
+    if (readOnly) {
+      return;
+    }
     setPullingImageDefaults(true);
     try {
       const defaults = await services.cluster.getK8sConfigDefaults(clusterId);
@@ -774,7 +791,7 @@ export function ClusterConfigs({
   };
 
   const handleSyncToAllNodes = async () => {
-    if (!templateConfig) {
+    if (readOnly || !templateConfig) {
       return;
     }
     setSyncAllLoading(true);
@@ -878,7 +895,7 @@ export function ClusterConfigs({
                 {t('config.title')}
               </span>
               <div className='flex items-center gap-1'>
-                {isK8sAppTemplate ? (
+                {isK8sAppTemplate && !readOnly ? (
                   <Tooltip>
                     <TooltipTrigger asChild>
                       <Button
@@ -900,7 +917,7 @@ export function ClusterConfigs({
                     </TooltipContent>
                   </Tooltip>
                 ) : null}
-                {!isKubernetes ? (
+                {!isKubernetes && !readOnly ? (
                 <Tooltip>
                   <TooltipTrigger asChild>
                     <Button
@@ -1015,7 +1032,7 @@ export function ClusterConfigs({
                     {t('config.versions')}
                   </Button>
                   ) : null}
-                  {!isKubernetes ? (
+                  {!isKubernetes && !readOnly ? (
                   <Button
                     type='button'
                     variant={mismatchedNodeCount > 0 ? 'primary' : 'secondary'}
@@ -1030,6 +1047,7 @@ export function ClusterConfigs({
                     {t('config.syncToAllNodes')}
                   </Button>
                   ) : null}
+                  {!readOnly ? (
                   <Button
                     type='button'
                     variant={mismatchedNodeCount > 0 ? 'secondary' : 'primary'}
@@ -1041,12 +1059,13 @@ export function ClusterConfigs({
                     <Edit className='size-3.5' aria-hidden />
                     {t('common.edit')}
                   </Button>
+                  ) : null}
                 </div>
               ) : null}
             </div>
 
             <div className='space-y-3.5 px-5 py-4'>
-              {templateConfig && !isKubernetes && mismatchedNodeCount > 0 ? (
+              {templateConfig && !isKubernetes && !readOnly && mismatchedNodeCount > 0 ? (
                 <div data-testid='cluster-configs-pending-sync'>
                   <ArcAlert
                     tone='warning'
@@ -1071,7 +1090,7 @@ export function ClusterConfigs({
                 </div>
               ) : null}
 
-              {templateConfig && isLog4j2 && !isKubernetes ? (
+              {templateConfig && isLog4j2 && !isKubernetes && !readOnly ? (
                 <div className='flex flex-wrap items-center justify-between gap-3 border-b-[0.5px] border-border/80 pb-3.5 text-xs'>
                   <div className='space-y-0.5'>
                     <div className='flex items-center gap-2'>
@@ -1259,7 +1278,7 @@ export function ClusterConfigs({
                             </TableCell>
                             <TableCell className='text-right'>
                               <div className='flex items-center justify-end gap-1.5'>
-                                {!config.match_template ? (
+                                {!readOnly && !config.match_template ? (
                                   <>
                                     <Button
                                       type='button'
@@ -1303,11 +1322,20 @@ export function ClusterConfigs({
                                     </Button>
                                   }
                                   items={[
-                                    {
-                                      label: t('common.edit'),
-                                      icon: <Edit className='size-3.5' aria-hidden />,
-                                      onSelect: () => handleEdit(config),
-                                    },
+                                    ...(!readOnly
+                                      ? [
+                                          {
+                                            label: t('common.edit'),
+                                            icon: (
+                                              <Edit
+                                                className='size-3.5'
+                                                aria-hidden
+                                              />
+                                            ),
+                                            onSelect: () => handleEdit(config),
+                                          },
+                                        ]
+                                      : []),
                                     {
                                       label: t('config.versions'),
                                       icon: (
@@ -1739,7 +1767,8 @@ export function ClusterConfigs({
                             },
                           ]}
                         />
-                        {selectedVersion.version !== versionConfig?.version ? (
+                        {!readOnly &&
+                        selectedVersion.version !== versionConfig?.version ? (
                           <Button
                             type='button'
                             variant='secondary'

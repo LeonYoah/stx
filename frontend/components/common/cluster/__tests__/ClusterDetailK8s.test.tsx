@@ -54,16 +54,44 @@ vi.mock('@/components/common/onboarding/OnboardingContext', () => ({
   useOnboardingOptional: () => null,
 }));
 
-vi.mock('../ClusterPlugins', () => ({ClusterPlugins: () => null}));
-vi.mock('../ClusterConfigs', () => ({ClusterConfigs: () => null}));
+vi.mock('../ClusterPlugins', () => ({
+  ClusterPlugins: ({readOnly}: {readOnly?: boolean}) => (
+    <div data-testid='cluster-plugins-stub' data-readonly={String(Boolean(readOnly))} />
+  ),
+}));
+vi.mock('../ClusterConfigs', () => ({
+  ClusterConfigs: ({readOnly}: {readOnly?: boolean}) => (
+    <div data-testid='cluster-configs-stub' data-readonly={String(Boolean(readOnly))} />
+  ),
+}));
 vi.mock('../EngineEventChannelCard', () => ({
   EngineEventChannelCard: () => null,
 }));
 vi.mock('../detail/ClusterOverviewTab', () => ({
-  ClusterOverviewTab: () => null,
+  ClusterOverviewTab: ({isReadOnly}: {isReadOnly?: boolean}) => (
+    <div data-testid='cluster-overview-stub' data-readonly={String(Boolean(isReadOnly))} />
+  ),
 }));
-vi.mock('../detail/ClusterOpsTab', () => ({ClusterOpsTab: () => null}));
-vi.mock('../K8sNodesPanel', () => ({K8sNodesPanel: () => null}));
+vi.mock('../detail/ClusterOpsTab', () => ({
+  ClusterOpsTab: ({
+    readOnly,
+    supportsUpgradeImage,
+  }: {
+    readOnly?: boolean;
+    supportsUpgradeImage?: boolean;
+  }) => (
+    <div
+      data-testid='cluster-ops-stub'
+      data-readonly={String(Boolean(readOnly))}
+      data-upgrade={String(Boolean(supportsUpgradeImage))}
+    />
+  ),
+}));
+vi.mock('../K8sNodesPanel', () => ({
+  K8sNodesPanel: ({readOnly}: {readOnly?: boolean}) => (
+    <div data-testid='k8s-nodes-panel-stub' data-readonly={String(Boolean(readOnly))} />
+  ),
+}));
 vi.mock('../AddNodeDialog', () => ({AddNodeDialog: () => null}));
 vi.mock('../EditNodeDialog', () => ({EditNodeDialog: () => null}));
 vi.mock('../RemoveNodeDialog', () => ({RemoveNodeDialog: () => null}));
@@ -280,7 +308,7 @@ describe('ClusterDetail K8s WebUI deep link and runtime storage list guard', () 
 
     await waitFor(() => {
       expect(mockReplace).toHaveBeenCalledWith(
-        '/clusters?template=21&panel=proxy',
+        '/clusters?scope=app_templates&template=21&panel=proxy',
       );
     });
     expect(screen.queryByTestId('cluster-detail-page')).not.toBeInTheDocument();
@@ -328,12 +356,99 @@ describe('ClusterDetail K8s WebUI deep link and runtime storage list guard', () 
       name: `${zh.cluster.k8s.appParentTemplate} #21`,
     });
     fireEvent.click(parentBtn);
-    expect(mockPush).toHaveBeenCalledWith('/clusters?template=21&panel=overview');
+    expect(mockPush).toHaveBeenCalledWith(
+      '/clusters?scope=app_templates&template=21&panel=overview',
+    );
 
     const sourceJobBtn = screen.getByRole('button', {
       name: `${zh.cluster.k8s.appOpenSourceJob} #99`,
     });
     fireEvent.click(sourceJobBtn);
     expect(mockPush).toHaveBeenCalledWith('/workbench?job=99');
+  });
+
+  it('shows terminal read-only banner and enforces readOnly across panels for stopped or error ephemeral App instances', async () => {
+    currentSearch = 'tab=configs';
+    const terminalInstance: ClusterInfo = {
+      ...makeK8sCluster(),
+      id: 23,
+      name: 'ui-e2e-app-run-finished',
+      cluster_code: 'ui-e2e-app-run-finished',
+      infra_type: 'kubernetes_application_instance',
+      parent_cluster_id: 21,
+      source_job_instance_id: 99,
+      status: ClusterStatus.STOPPED,
+      node_count: 0,
+      online_nodes: 0,
+    };
+    getClusterSafe.mockResolvedValue({success: true, data: terminalInstance});
+    getClusterStatusSafe.mockResolvedValue({
+      success: true,
+      data: {
+        cluster_id: 23,
+        cluster_name: 'ui-e2e-app-run-finished',
+        status: ClusterStatus.ERROR,
+        online_nodes: 0,
+        total_nodes: 0,
+        offline_nodes: 0,
+        health_status: 'unhealthy',
+        nodes: [],
+      },
+    });
+
+    const {rerender} = render(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <ClusterDetail clusterId={23} />
+      </NextIntlClientProvider>,
+    );
+
+    const banner = await screen.findByTestId('k8s-app-instance-readonly-banner');
+    expect(banner).toHaveTextContent(zh.cluster.k8s.appInstanceTerminalBannerTitle);
+    expect(screen.getByTestId('cluster-configs-stub')).toHaveAttribute(
+      'data-readonly',
+      'true',
+    );
+    expect(
+      screen.getByRole('button', {
+        name: `${zh.cluster.k8s.appParentTemplate} #21`,
+      }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', {
+        name: `${zh.cluster.k8s.appOpenSourceJob} #99`,
+      }),
+    ).toBeInTheDocument();
+
+    currentSearch = 'tab=nodes';
+    rerender(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <ClusterDetail clusterId={23} />
+      </NextIntlClientProvider>,
+    );
+    expect(await screen.findByTestId('k8s-nodes-panel-stub')).toHaveAttribute(
+      'data-readonly',
+      'true',
+    );
+
+    currentSearch = 'tab=plugins';
+    rerender(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <ClusterDetail clusterId={23} />
+      </NextIntlClientProvider>,
+    );
+    expect(await screen.findByTestId('cluster-plugins-stub')).toHaveAttribute(
+      'data-readonly',
+      'true',
+    );
+
+    currentSearch = 'tab=ops';
+    rerender(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <ClusterDetail clusterId={23} />
+      </NextIntlClientProvider>,
+    );
+    const opsStub = await screen.findByTestId('cluster-ops-stub');
+    expect(opsStub).toHaveAttribute('data-readonly', 'true');
+    expect(opsStub).toHaveAttribute('data-upgrade', 'false');
   });
 });

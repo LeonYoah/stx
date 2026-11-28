@@ -81,6 +81,7 @@ export interface ClusterOverviewTabProps {
   onRetryK8sPods?: () => void;
   diagnosticsGroupTotal?: number;
   inspectionStarting?: boolean;
+  isReadOnly?: boolean;
   onSwitchJobLogMode: (mode: 'per_job' | 'mixed') => Promise<void> | void;
   onGoNodes: () => void;
   onGoConfigs?: () => void;
@@ -154,6 +155,7 @@ export function ClusterOverviewTab({
   onRetryK8sPods,
   diagnosticsGroupTotal = 0,
   inspectionStarting = false,
+  isReadOnly = false,
   onSwitchJobLogMode,
   onGoNodes,
   onGoConfigs,
@@ -479,7 +481,7 @@ export function ClusterOverviewTab({
               </div>
             ) : null}
 
-            {!caps.isKubernetes ? (
+            {!caps.isKubernetes && !isReadOnly ? (
             <div className='col-span-2 min-w-0 space-y-1.5'>
               <dt className='text-muted-foreground'>
                 {t('cluster.logOutputMode')}
@@ -562,7 +564,7 @@ export function ClusterOverviewTab({
             </Button>
           </div>
 
-          {!caps.hasPersistentNodes ? (
+          {caps.isK8sAppTemplate ? (
             <div
               className='rounded-lg bg-muted/35 px-4 py-3 text-xs text-muted-foreground'
               data-testid='cluster-overview-template-summary'
@@ -586,7 +588,9 @@ export function ClusterOverviewTab({
               </div>
             ) : (k8sPods || []).length === 0 ? (
               <p className='py-4 text-xs text-muted-foreground'>
-                {t('cluster.noNodes')}
+                {caps.isK8sAppInstance
+                  ? t('cluster.k8s.appInstanceNoRuntimePodsHint')
+                  : t('cluster.noNodes')}
               </p>
             ) : (
               <div className='divide-y-[0.5px] divide-border/70'>
@@ -872,14 +876,14 @@ export function ClusterOverviewTab({
               <dd className='flex flex-wrap items-center gap-2'>
                 <SoftChip
                   tone={
-                    !caps.hasPersistentNodes &&
+                    caps.isK8sAppTemplate &&
                     effectiveHealth !== HealthStatus.UNHEALTHY &&
                     String(effectiveHealth) !== 'degraded'
                       ? 'emerald'
                       : healthChipTone(effectiveHealth)
                   }
                 >
-                  {!caps.hasPersistentNodes &&
+                  {caps.isK8sAppTemplate &&
                   effectiveHealth !== HealthStatus.UNHEALTHY &&
                   String(effectiveHealth) !== 'degraded'
                     ? t('cluster.k8s.appTemplateReadyStatus')
@@ -892,9 +896,15 @@ export function ClusterOverviewTab({
                       total: totalNodes,
                     })}
                   </span>
-                ) : (
+                ) : caps.isK8sAppTemplate ? (
                   <span className='text-[11px] text-muted-foreground'>
                     {t('cluster.k8s.appTemplateNoNodesShort')}
+                  </span>
+                ) : (
+                  <span className='font-mono text-[11px] text-muted-foreground tabular-nums'>
+                    {(k8sPods || []).length > 0
+                      ? `${(k8sPods || []).filter((pod) => pod.ready).length} / ${(k8sPods || []).length} Pods`
+                      : t('cluster.k8s.ephemeralLabel')}
                   </span>
                 )}
               </dd>

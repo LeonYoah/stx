@@ -227,7 +227,9 @@ export function ClusterQuickDetail({
       onManageTemplate(mergedCluster, targetPanel);
       return;
     }
-    router.push(`/clusters?template=${mergedCluster.id}&panel=${targetPanel}`);
+    router.push(
+      `/clusters?scope=app_templates&template=${mergedCluster.id}&panel=${targetPanel}`,
+    );
   };
 
   return (
@@ -414,7 +416,7 @@ export function ClusterQuickDetail({
                   variant='secondary'
                   onClick={() =>
                     router.push(
-                      `/clusters?template=${mergedCluster.parent_cluster_id}&panel=overview`,
+                      `/clusters?scope=app_templates&template=${mergedCluster.parent_cluster_id}&panel=overview`,
                     )
                   }
                 >
@@ -526,20 +528,28 @@ export function ClusterQuickDetail({
         <section className='space-y-3 border-b-[0.5px] border-border/80 py-4'>
           <div className='flex items-center justify-between gap-2'>
             <h4 className='text-xs font-medium text-muted-foreground'>
-              {t('cluster.list.quickNodes')}
+              {caps.isK8sAppInstance
+                ? t('cluster.detailTabs.nodes')
+                : t('cluster.list.quickNodes')}
             </h4>
-            <span className='text-xs font-medium tabular-nums'>
-              <span
-                className={
-                  totalNodes > 0 && onlineNodes < totalNodes
-                    ? 'text-rose-600 dark:text-rose-400'
-                    : 'text-foreground'
-                }
-              >
-                {onlineNodes}
+            {!caps.isK8sAppInstance ? (
+              <span className='text-xs font-medium tabular-nums'>
+                <span
+                  className={
+                    totalNodes > 0 && onlineNodes < totalNodes
+                      ? 'text-rose-600 dark:text-rose-400'
+                      : 'text-foreground'
+                  }
+                >
+                  {onlineNodes}
+                </span>
+                <span className='text-muted-foreground'> / {totalNodes}</span>
               </span>
-              <span className='text-muted-foreground'> / {totalNodes}</span>
-            </span>
+            ) : previewNodes.length > 0 ? (
+              <span className='font-mono text-xs text-muted-foreground tabular-nums'>
+                {previewNodes.length} Pods
+              </span>
+            ) : null}
           </div>
 
           {loading && previewNodes.length === 0 ? (
@@ -549,7 +559,9 @@ export function ClusterQuickDetail({
             </div>
           ) : previewNodes.length === 0 ? (
             <p className='py-2 text-xs text-muted-foreground'>
-              {t('cluster.noNodes')}
+              {caps.isK8sAppInstance
+                ? t('cluster.k8s.appInstanceNoRuntimePodsHint')
+                : t('cluster.noNodes')}
             </p>
           ) : (
             <div

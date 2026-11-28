@@ -33,6 +33,7 @@ interface RuntimeStorageEditorProps {
   clusterId: number;
   kind: 'checkpoint' | 'imap';
   spec?: RuntimeStorageSpec;
+  readOnly?: boolean;
   onApplied?: () => void;
 }
 
@@ -45,14 +46,11 @@ const STORAGE_TYPE_OPTIONS = [
 const S3_SIMPLE = 'org.apache.hadoop.fs.s3a.SimpleAWSCredentialsProvider';
 const S3_INSTANCE = 'org.apache.hadoop.fs.s3a.InstanceProfileCredentialsProvider';
 
-/**
- * 按 SeaTunnel plugin-config 区分 HDFS / OSS / S3 字段，全量采用 Arc 表单控件。
- * Visual editor with type-specific SeaTunnel plugin-config fields using Arc UI form primitives.
- */
 export function RuntimeStorageEditor({
   clusterId,
   kind,
   spec,
+  readOnly = false,
   onApplied,
 }: RuntimeStorageEditorProps) {
   const t = useTranslations();
@@ -78,8 +76,6 @@ export function RuntimeStorageEditor({
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
-  // 保存后 onApplied 会刷新 spec；保留当次保存成功提示不被 spec 刷新误清。
-  // onApplied refreshes spec after save; preserve the save notice instead of wiping it immediately.
   const preserveNoticeRef = useRef(false);
 
   useEffect(() => {
@@ -120,7 +116,6 @@ export function RuntimeStorageEditor({
     setError('');
   }, [kind, spec]);
 
-  // 切换存储种类（checkpoint ↔ imap）时清空提示 / Clear feedback when switching kind
   useEffect(() => {
     preserveNoticeRef.current = false;
     setNotice('');
@@ -128,6 +123,9 @@ export function RuntimeStorageEditor({
   }, [kind]);
 
   const handleSave = async () => {
+    if (readOnly) {
+      return;
+    }
     setSaving(true);
     setError('');
     setNotice('');
@@ -202,7 +200,7 @@ export function RuntimeStorageEditor({
   };
 
   return (
-    <div className='space-y-4'>
+    <fieldset disabled={readOnly} className='space-y-4'>
       <div className='flex flex-wrap items-center justify-between gap-2'>
         <div>
           <div className='text-sm font-semibold text-foreground'>
@@ -396,17 +394,19 @@ export function RuntimeStorageEditor({
 
       {error ? <ArcAlert tone='danger' title={error} /> : null}
       {notice ? <ArcAlert tone='success' title={notice} /> : null}
-      <div className='flex justify-end'>
-        <Button
-          type='button'
-          size='sm'
-          onClick={() => void handleSave()}
-          loading={saving}
-        >
-          {t('cluster.runtimeStorage.saveAndTest')}
-        </Button>
-      </div>
-    </div>
+      {!readOnly ? (
+        <div className='flex justify-end'>
+          <Button
+            type='button'
+            size='sm'
+            onClick={() => void handleSave()}
+            loading={saving}
+          >
+            {t('cluster.runtimeStorage.saveAndTest')}
+          </Button>
+        </div>
+      ) : null}
+    </fieldset>
   );
 }
 

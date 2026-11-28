@@ -65,6 +65,7 @@ import {formatDateTimeMinuteTz, formatDateTimeTz} from '@/lib/timezone';
 interface ClusterPluginsProps {
   clusterId: number;
   compact?: boolean;
+  readOnly?: boolean;
 }
 
 function getPluginKey(plugin: InstalledPlugin): string {
@@ -74,6 +75,7 @@ function getPluginKey(plugin: InstalledPlugin): string {
 export function ClusterPlugins({
   clusterId,
   compact = false,
+  readOnly = false,
 }: ClusterPluginsProps) {
   const t = useTranslations();
   const router = useRouter();
@@ -351,7 +353,7 @@ export function ClusterPlugins({
               aria-hidden
             />
           </Button>
-          {!isK8sCluster ? (
+          {!isK8sCluster && !readOnly ? (
             <Button type='button' size='sm' onClick={goToPluginsPage}>
               <Plus className='size-3.5' aria-hidden />
               {t('plugin.addPlugin')}
@@ -363,7 +365,7 @@ export function ClusterPlugins({
       <div className={layout.split}>
         <div
             className={layout.listCol}
-            data-mcols={isK8sCluster ? 'cluster-plugins-k8s' : 'cluster-plugins'}
+            data-mcols={isK8sCluster || readOnly ? 'cluster-plugins-k8s' : 'cluster-plugins'}
           >
           {isK8sCluster ? (
             <p className='mb-2 rounded-md border border-border/60 bg-muted/40 px-3 py-2 text-xs text-muted-foreground'>
@@ -399,19 +401,23 @@ export function ClusterPlugins({
                 <EmptyState
                   icon={<Puzzle />}
                   title={t('plugin.noInstalledPlugins')}
-                  description={t('plugin.browsePlugins')}
+                  description={
+                    !isK8sCluster && !readOnly ? t('plugin.browsePlugins') : ''
+                  }
                   action={
-                    <Button type='button' size='sm' onClick={goToPluginsPage}>
-                      <Plus className='size-3.5' aria-hidden />
-                      {t('plugin.browsePlugins')}
-                    </Button>
+                    !isK8sCluster && !readOnly ? (
+                      <Button type='button' size='sm' onClick={goToPluginsPage}>
+                        <Plus className='size-3.5' aria-hidden />
+                        {t('plugin.browsePlugins')}
+                      </Button>
+                    ) : undefined
                   }
                 />
               )
             }
           >
             <div className={layout.rowHead}>
-              {!isK8sCluster ? (
+              {!isK8sCluster && !readOnly ? (
                 <div className='flex items-center'>
                   <Checkbox
                     checked={headerCheckState}
@@ -439,7 +445,7 @@ export function ClusterPlugins({
                     icon: <Eye className='size-3.5' aria-hidden />,
                     onSelect: () => openPluginDetail(plugin),
                   },
-                  ...(!plugin.bundled && !isK8sCluster
+                  ...(!plugin.bundled && !isK8sCluster && !readOnly
                     ? [
                         {
                           label: t('plugin.uninstall'),
@@ -477,7 +483,7 @@ export function ClusterPlugins({
                       }
                     }}
                   >
-                    {!isK8sCluster ? (
+                    {!isK8sCluster && !readOnly ? (
                       <div
                         className='flex items-center'
                         onClick={(event) => event.stopPropagation()}
@@ -576,7 +582,7 @@ export function ClusterPlugins({
             </div>
           </TableCard>
 
-          {selectedNames.size > 0 && !isK8sCluster ? (
+          {selectedNames.size > 0 && !isK8sCluster && !readOnly ? (
             <div
               className={layout.batchBarWrap}
               data-testid='cluster-plugins-batch-bar'
@@ -621,7 +627,11 @@ export function ClusterPlugins({
             <InstalledPluginRailDetail
               plugin={drawerPlugin}
               operating={operating}
-              onUninstall={(name) => setPendingUninstallNames([name])}
+              onUninstall={
+                !isK8sCluster && !readOnly
+                  ? (name) => setPendingUninstallNames([name])
+                  : undefined
+              }
             />
           ) : null}
         </DetailHost>
@@ -680,7 +690,7 @@ function InstalledPluginRailDetail({
 }: {
   plugin: InstalledPlugin;
   operating: boolean;
-  onUninstall: (pluginName: string) => void;
+  onUninstall?: (pluginName: string) => void;
 }) {
   const t = useTranslations();
 
@@ -714,7 +724,7 @@ function InstalledPluginRailDetail({
             <SoftChip tone='rose'>{t('plugin.partialInstalled')}</SoftChip>
           ) : null}
         </div>
-        {!plugin.bundled ? (
+        {!plugin.bundled && onUninstall ? (
           <Button
             type='button'
             variant='secondary'

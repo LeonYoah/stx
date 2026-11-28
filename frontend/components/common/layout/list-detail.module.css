@@ -257,11 +257,16 @@
   --cols: 24px 56px minmax(108px, 0.9fr) 84px minmax(0, 1.5fr) 104px 132px;
 }
 
-/* 集群列表：名称+编码 / 状态 / 部署模式 / 版本 / 在线节点 / 操作。
-   Cluster list: name+code / status / mode / version / online nodes / actions. */
-
 .listCol[data-mcols='clusters'] :is(.row, .rowHead) {
   --cols: minmax(0, 1.8fr) 96px 88px 92px 96px 84px;
+}
+
+.listCol[data-mcols='clusters-app-instances'] :is(.row, .rowHead) {
+  --cols: minmax(0, 1.8fr) 96px minmax(110px, 0.7fr) 92px 84px;
+}
+
+.listCol[data-mcols='clusters-app-templates'] :is(.row, .rowHead) {
+  --cols: minmax(0, 1.5fr) 88px minmax(108px, 0.7fr) minmax(0, 1.2fr) 84px;
 }
 
 /* 集群已安装插件：勾选 / 插件名称+标签 / 分类 / 版本 / 安装时间 / 操作。
@@ -1242,13 +1247,22 @@
   .listCol[data-mcols='inspections'] :is(.row, .rowHead) > :nth-child(6) {
     display: none;
   }
-  /* 窄屏集群行只留名称 + 状态 + 操作。Narrow cluster rows keep name + status + actions. */
   .listCol[data-mcols='clusters'] :is(.row, .rowHead) {
     --cols: minmax(0, 1fr) 88px 40px;
   }
   .listCol[data-mcols='clusters'] :is(.row, .rowHead) > :nth-child(3),
   .listCol[data-mcols='clusters'] :is(.row, .rowHead) > :nth-child(4),
   .listCol[data-mcols='clusters'] :is(.row, .rowHead) > :nth-child(5) {
+    display: none;
+  }
+  .listCol[data-mcols='clusters-app-instances'] :is(.row, .rowHead),
+  .listCol[data-mcols='clusters-app-templates'] :is(.row, .rowHead) {
+    --cols: minmax(0, 1fr) 88px 64px;
+  }
+  .listCol[data-mcols='clusters-app-instances'] :is(.row, .rowHead) > :nth-child(3),
+  .listCol[data-mcols='clusters-app-instances'] :is(.row, .rowHead) > :nth-child(4),
+  .listCol[data-mcols='clusters-app-templates'] :is(.row, .rowHead) > :nth-child(3),
+  .listCol[data-mcols='clusters-app-templates'] :is(.row, .rowHead) > :nth-child(4) {
     display: none;
   }
   /* 窄屏集群插件行只留勾选 + 名称 + 版本 + 操作。Narrow plugin rows keep checkbox + name + version + actions. */

@@ -105,11 +105,17 @@ const PAGE_SIZE = 12;
 
 type StatusFilter = 'all' | ClusterStatus;
 type ModeFilter = 'all' | DeploymentMode;
-type ScopeFilter = 'managed' | 'app_instances';
+type ScopeFilter = 'persistent' | 'app_instances' | 'app_templates';
 type ViewMode = 'list' | 'grid';
 
 function parseScopeFilter(raw: string | null): ScopeFilter {
-  return raw === 'app_instances' ? 'app_instances' : 'managed';
+  if (raw === 'app_instances') {
+    return 'app_instances';
+  }
+  if (raw === 'app_templates') {
+    return 'app_templates';
+  }
+  return 'persistent';
 }
 
 function parseStatusFilter(raw: string | null): StatusFilter {
@@ -241,15 +247,19 @@ export function ClusterMain() {
   const searchParams = useSearchParams();
   const narrow = useDetailNarrow();
 
-  const filterScope = parseScopeFilter(searchParams.get('scope'));
+  const rawScopeParam = searchParams.get('scope');
+  const activeTemplateIdParam = Number(searchParams.get('template')) || null;
+  const activeTemplatePanel = parseK8sTemplatePanel(searchParams.get('panel'));
+  const filterScope: ScopeFilter =
+    activeTemplateIdParam !== null && !rawScopeParam
+      ? 'app_templates'
+      : parseScopeFilter(rawScopeParam);
   const filterStatus = parseStatusFilter(searchParams.get('status'));
   const filterMode = parseModeFilter(searchParams.get('mode'));
   const urlQuery = searchParams.get('q') ?? '';
   const currentPage = Math.max(1, Number(searchParams.get('page')) || 1);
   const viewMode = parseViewMode(searchParams.get('view'));
   const activeClusterIdParam = Number(searchParams.get('cluster')) || null;
-  const activeTemplateIdParam = Number(searchParams.get('template')) || null;
-  const activeTemplatePanel = parseK8sTemplatePanel(searchParams.get('panel'));
 
   const [searchInput, setSearchInput] = useState(urlQuery);
   useEffect(() => {
@@ -337,8 +347,11 @@ export function ClusterMain() {
         size: PAGE_SIZE,
         name: urlQuery || undefined,
         status: filterStatus !== 'all' ? filterStatus : undefined,
-        deployment_mode: filterMode !== 'all' ? filterMode : undefined,
-        ...(filterScope === 'app_instances' ? {scope: 'app_instances'} : {}),
+        deployment_mode:
+          filterScope === 'persistent' && filterMode !== 'all'
+            ? filterMode
+            : undefined,
+        scope: filterScope,
       };
       const result = await services.cluster.getClustersSafe(params);
       if (seq !== reqSeqRef.current) {
@@ -405,6 +418,15 @@ export function ClusterMain() {
   useEffect(() => {
     void loadClusters();
   }, [loadClusters]);
+
+  useEffect(() => {
+    if (
+      activeTemplateIdParam !== null &&
+      rawScopeParam !== 'app_templates'
+    ) {
+      updateQuery({scope: 'app_templates'});
+    }
+  }, [activeTemplateIdParam, rawScopeParam, updateQuery]);
 
   const matchedClusterParam = useMemo(
     () =>
@@ -479,6 +501,7 @@ export function ClusterMain() {
     (cluster: ClusterInfo, panel: K8sTemplatePanel = 'overview') => {
       flyOriginRef.current = null;
       updateQuery({
+        scope: 'app_templates',
         cluster: null,
         template: String(cluster.id),
         panel,
@@ -538,7 +561,9 @@ export function ClusterMain() {
       : undefined;
 
   const hasActiveFilters =
-    Boolean(urlQuery) || filterStatus !== 'all' || filterMode !== 'all';
+    Boolean(urlQuery) ||
+    filterStatus !== 'all' ||
+    (filterScope === 'persistent' && filterMode !== 'all');
 
   const handleClearFilters = useCallback(() => {
     setSearchInput('');
@@ -552,6 +577,12 @@ export function ClusterMain() {
 
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const isSoleDefaultCluster = total === 1 && !hasActiveFilters;
+  const listMcols =
+    filterScope === 'app_templates'
+      ? 'clusters-app-templates'
+      : filterScope === 'app_instances'
+        ? 'clusters-app-instances'
+        : 'clusters';
 
   return (
     <div
@@ -629,18 +660,24 @@ export function ClusterMain() {
           onValueChange={(v) =>
             updateQuery(
               {
-                scope: v === 'managed' ? null : v,
-                mode: v === 'app_instances' ? null : filterMode,
+                scope: v === 'persistent' ? null : v,
+                mode: v === 'persistent' ? filterMode : null,
                 cluster: null,
+                template: null,
+                panel: null,
               },
               true,
             )
           }
           options={[
-            {value: 'managed', label: t('cluster.k8s.scopeManaged')},
+            {value: 'persistent', label: t('cluster.k8s.scopePersistent')},
             {
               value: 'app_instances',
               label: t('cluster.k8s.scopeAppInstances'),
+            },
+            {
+              value: 'app_templates',
+              label: t('cluster.k8s.scopeAppTemplates'),
             },
           ]}
         />
@@ -683,7 +720,7 @@ export function ClusterMain() {
           />
         </div>
 
-        {filterScope === 'managed' ? (
+        {filterScope === 'persistent' ? (
           <div className='w-[124px] shrink-0'>
             <Select
               aria-label={t('cluster.list.modeFilterLabel')}
@@ -770,11 +807,11 @@ export function ClusterMain() {
       </div>
 
       <div className={layout.split}>
-        <div className={layout.listCol} data-mcols='clusters'>
+        <div className={layout.listCol} data-mcols={listMcols}>
           <TableCard
             loading={loading}
             hasData={clusters.length > 0}
-            skeletonColumns={6}
+            skeletonColumns={filterScope === 'persistent' ? 6 : 5}
             skeletonRows={6}
             error={error}
             onRetry={() => void loadClusters()}
@@ -816,7 +853,7 @@ export function ClusterMain() {
                       <Button
                         type='button'
                         size='sm'
-                        onClick={() => router.push('/sync')}
+                        onClick={() => router.push('/workbench')}
                       >
                         <ArrowUpRight className='size-3.5' aria-hidden />
                         {t('cluster.k8s.appOpenWorkbench')}
@@ -831,6 +868,22 @@ export function ClusterMain() {
                         {t('cluster.k8s.createAppTemplate')}
                       </Button>
                     </div>
+                  }
+                />
+              ) : filterScope === 'app_templates' ? (
+                <EmptyState
+                  icon={<AppInstancesEmptyIllustration />}
+                  title={t('cluster.k8s.appEmptyTemplatesTitle')}
+                  description={t('cluster.k8s.appEmptyTemplatesDesc')}
+                  action={
+                    <Button
+                      type='button'
+                      size='sm'
+                      onClick={() => setIsAppTemplateDialogOpen(true)}
+                    >
+                      <Plus className='size-3.5' aria-hidden />
+                      {t('cluster.k8s.createAppTemplate')}
+                    </Button>
                   }
                 />
               ) : (
@@ -901,6 +954,7 @@ export function ClusterMain() {
                 </div>
               ) : (
                 <ClusterListTable
+                  scope={filterScope}
                   clusters={clusters}
                   activeClusterId={activeCluster?.id ?? null}
                   activeTemplateId={activeTemplateIdParam}
@@ -1015,14 +1069,23 @@ export function ClusterMain() {
           }
           if (
             !wasEditing &&
-            (filterScope !== 'managed' ||
+            (filterScope !== 'app_templates' ||
               filterStatus !== 'all' ||
               filterMode !== 'all' ||
               urlQuery !== '' ||
               currentPage !== 1)
           ) {
             updateQuery(
-              {scope: null, status: null, mode: null, q: null, page: null},
+              {
+                scope: 'app_templates',
+                status: null,
+                mode: null,
+                q: null,
+                page: null,
+                cluster: null,
+                template: null,
+                panel: null,
+              },
               true,
             );
             return;
@@ -1087,6 +1150,7 @@ export function ClusterMain() {
 }
 
 interface ClusterListTableProps {
+  scope: ScopeFilter;
   clusters: ClusterInfo[];
   activeClusterId: number | null;
   activeTemplateId: number | null;
@@ -1101,6 +1165,7 @@ interface ClusterListTableProps {
 }
 
 function ClusterListTable({
+  scope,
   clusters,
   activeClusterId,
   activeTemplateId,
@@ -1120,12 +1185,32 @@ function ClusterListTable({
   return (
     <>
       <div className={layout.rowHead} role='row'>
-        <span>{t('cluster.name')}</span>
-        <span>{t('cluster.status')}</span>
-        <span>{t('cluster.deploymentMode')}</span>
-        <span>{t('cluster.version')}</span>
-        <span>{t('cluster.list.onlineNodes')}</span>
-        <span className='text-right'>{t('cluster.actions')}</span>
+        {scope === 'app_templates' ? (
+          <>
+            <span>{t('cluster.k8s.templateName')}</span>
+            <span>{t('cluster.status')}</span>
+            <span>{t('cluster.k8s.namespace')}</span>
+            <span>{t('cluster.k8s.imageOrVersion')}</span>
+            <span className='text-right'>{t('cluster.actions')}</span>
+          </>
+        ) : scope === 'app_instances' ? (
+          <>
+            <span>{t('cluster.k8s.instanceName')}</span>
+            <span>{t('cluster.status')}</span>
+            <span>{t('cluster.k8s.namespace')}</span>
+            <span>{t('cluster.version')}</span>
+            <span className='text-right'>{t('cluster.actions')}</span>
+          </>
+        ) : (
+          <>
+            <span>{t('cluster.name')}</span>
+            <span>{t('cluster.status')}</span>
+            <span>{t('cluster.deploymentMode')}</span>
+            <span>{t('cluster.version')}</span>
+            <span>{t('cluster.list.onlineNodes')}</span>
+            <span className='text-right'>{t('cluster.actions')}</span>
+          </>
+        )}
       </div>
       <div className={layout.tableScroll} data-testid='cluster-list-view'>
         {clusters.map((cluster) => {
@@ -1275,9 +1360,30 @@ function ClusterListTable({
                       {t('cluster.k8s.appTemplateBadge')}
                     </SoftChip>
                   ) : caps.isK8sAppInstance ? (
-                    <SoftChip tone='amber'>
-                      {t('cluster.k8s.appInstanceBadge')}
-                    </SoftChip>
+                    <>
+                      <SoftChip tone='amber'>
+                        {t('cluster.k8s.appInstanceBadge')}
+                      </SoftChip>
+                      {cluster.source_job_instance_id ? (
+                        <button
+                          type='button'
+                          data-testid={`cluster-instance-job-${cluster.id}`}
+                          title={`${t('cluster.k8s.linkedJob')} #${cluster.source_job_instance_id}`}
+                          aria-label={`${t('cluster.k8s.linkedJob')} #${cluster.source_job_instance_id}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            router.push(
+                              `/workbench?job=${cluster.source_job_instance_id}`,
+                            );
+                          }}
+                          className='cursor-pointer rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60'
+                        >
+                          <NeutralChip className='font-mono tabular-nums transition-colors hover:bg-muted'>
+                            #{cluster.source_job_instance_id}
+                          </NeutralChip>
+                        </button>
+                      ) : null}
+                    </>
                   ) : null}
                   {cluster.config_error ? (
                     <span data-testid={`cluster-config-error-${cluster.id}`}>
@@ -1302,41 +1408,72 @@ function ClusterListTable({
                 </motion.span>
               </div>
 
-              <div className='flex min-w-0 items-center'>
-                <motion.span
-                  layoutId={morph.id(String(cluster.id), 'mode')}
-                  transition={morph.transition}
-                  className='inline-flex min-w-0 max-w-full'
-                >
-                  <NeutralChip title={modeLabel}>{modeLabel}</NeutralChip>
-                </motion.span>
-              </div>
-
-              <span className='truncate font-mono text-xs text-muted-foreground tabular-nums'>
-                {cluster.version ? `v${cluster.version}` : '-'}
-              </span>
-
-              {caps.hasPersistentNodes ? (
-                <span className='truncate text-xs tabular-nums'>
+              {scope === 'app_templates' ? (
+                <>
                   <span
-                    className={cn(
-                      'font-medium',
-                      hasOffline
-                        ? 'text-rose-600 dark:text-rose-400'
-                        : 'text-foreground',
-                    )}
+                    className='truncate font-mono text-xs text-muted-foreground'
+                    title={k8sNamespace || '-'}
                   >
-                    {onlineNodes}
+                    {k8sNamespace || '-'}
                   </span>
-                  <span className='text-muted-foreground'> / {totalNodes}</span>
-                </span>
+                  <span
+                    className='truncate font-mono text-xs text-muted-foreground tabular-nums'
+                    title={k8sImage || (cluster.version ? `v${cluster.version}` : '-')}
+                  >
+                    {k8sImage || (cluster.version ? `v${cluster.version}` : '-')}
+                  </span>
+                </>
+              ) : scope === 'app_instances' ? (
+                <>
+                  <span
+                    className='truncate font-mono text-xs text-muted-foreground'
+                    title={k8sNamespace || '-'}
+                  >
+                    {k8sNamespace || '-'}
+                  </span>
+                  <span className='truncate font-mono text-xs text-muted-foreground tabular-nums'>
+                    {cluster.version ? `v${cluster.version}` : '-'}
+                  </span>
+                </>
               ) : (
-                <span
-                  className='truncate font-mono text-xs text-muted-foreground'
-                  title={k8sNamespace || t('cluster.k8s.appTemplateNoNodesShort')}
-                >
-                  {k8sNamespace || t('cluster.k8s.appTemplateNoNodesShort')}
-                </span>
+                <>
+                  <div className='flex min-w-0 items-center'>
+                    <motion.span
+                      layoutId={morph.id(String(cluster.id), 'mode')}
+                      transition={morph.transition}
+                      className='inline-flex min-w-0 max-w-full'
+                    >
+                      <NeutralChip title={modeLabel}>{modeLabel}</NeutralChip>
+                    </motion.span>
+                  </div>
+
+                  <span className='truncate font-mono text-xs text-muted-foreground tabular-nums'>
+                    {cluster.version ? `v${cluster.version}` : '-'}
+                  </span>
+
+                  {caps.hasPersistentNodes ? (
+                    <span className='truncate text-xs tabular-nums'>
+                      <span
+                        className={cn(
+                          'font-medium',
+                          hasOffline
+                            ? 'text-rose-600 dark:text-rose-400'
+                            : 'text-foreground',
+                        )}
+                      >
+                        {onlineNodes}
+                      </span>
+                      <span className='text-muted-foreground'> / {totalNodes}</span>
+                    </span>
+                  ) : (
+                    <span
+                      className='truncate font-mono text-xs text-muted-foreground'
+                      title={k8sNamespace || '-'}
+                    >
+                      {k8sNamespace || '-'}
+                    </span>
+                  )}
+                </>
               )}
 
               <div

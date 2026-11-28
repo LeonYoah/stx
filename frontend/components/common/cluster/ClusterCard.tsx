@@ -266,7 +266,26 @@ export function ClusterCard({
           {caps.isK8sAppTemplate ? (
             <SoftChip tone='blue'>{t('cluster.k8s.appTemplateBadge')}</SoftChip>
           ) : caps.isK8sAppInstance ? (
-            <SoftChip tone='amber'>{t('cluster.k8s.appInstanceBadge')}</SoftChip>
+            <>
+              <SoftChip tone='amber'>{t('cluster.k8s.appInstanceBadge')}</SoftChip>
+              {cluster.source_job_instance_id ? (
+                <button
+                  type='button'
+                  data-testid={`cluster-card-instance-job-${cluster.id}`}
+                  title={`${t('cluster.k8s.linkedJob')} #${cluster.source_job_instance_id}`}
+                  aria-label={`${t('cluster.k8s.linkedJob')} #${cluster.source_job_instance_id}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    router.push(`/workbench?job=${cluster.source_job_instance_id}`);
+                  }}
+                  className='cursor-pointer rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60'
+                >
+                  <NeutralChip className='font-mono tabular-nums transition-colors hover:bg-muted'>
+                    #{cluster.source_job_instance_id}
+                  </NeutralChip>
+                </button>
+              ) : null}
+            </>
           ) : (
             <motion.span
               layoutId={morph.id(String(cluster.id), 'mode')}
@@ -310,9 +329,17 @@ export function ClusterCard({
           ) : (
             <span
               className='truncate font-mono text-muted-foreground'
-              title={k8sNamespace || t('cluster.k8s.appTemplateNoNodesShort')}
+              title={
+                k8sNamespace ||
+                (caps.isK8sAppTemplate
+                  ? t('cluster.k8s.appTemplateNoNodesShort')
+                  : '-')
+              }
             >
-              {k8sNamespace || t('cluster.k8s.appTemplateNoNodesShort')}
+              {k8sNamespace ||
+                (caps.isK8sAppTemplate
+                  ? t('cluster.k8s.appTemplateNoNodesShort')
+                  : '-')}
             </span>
           )}
         </div>

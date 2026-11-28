@@ -62,6 +62,7 @@ export interface ClusterOpsTabProps {
   isKubernetes?: boolean;
   supportsUpgradeImage?: boolean;
   supportsAgentMonitorConfig?: boolean;
+  readOnly?: boolean;
   onOpenK8sUpgrade?: () => void;
 }
 
@@ -86,12 +87,13 @@ export function ClusterOpsTab({
   isKubernetes = false,
   supportsUpgradeImage,
   supportsAgentMonitorConfig,
+  readOnly = false,
   onOpenK8sUpgrade,
 }: ClusterOpsTabProps) {
   const t = useTranslations();
   const router = useRouter();
-  const showAgentGuard = supportsAgentMonitorConfig ?? !isKubernetes;
-  const showUpgradeEntry = supportsUpgradeImage ?? true;
+  const showAgentGuard = (supportsAgentMonitorConfig ?? !isKubernetes) && !readOnly;
+  const showUpgradeEntry = (supportsUpgradeImage ?? true) && !readOnly;
   const upgradeTotalPages = Math.max(
     1,
     Math.ceil(upgradeTasksTotal / upgradeTasksPageSize),

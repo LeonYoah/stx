@@ -183,8 +183,18 @@ type ServiceConfig struct {
 	AssetBaseURL     string
 }
 
+type K8sEventChannelSettings struct {
+	CallbackURL       string
+	AuthToken         string
+	ReportNonTerminal bool
+}
+
 type K8sEventChannelEnabler interface {
 	EnableEventChannelForK8sDeploy(ctx context.Context, clusterID uint, version string, callbackURL string) error
+}
+
+type K8sEventChannelPreparer interface {
+	PrepareEventChannelForK8sDeploy(ctx context.Context, clusterID uint, version string, callbackURL string) (*K8sEventChannelSettings, error)
 }
 
 func (s *Service) SetK8sEventChannelEnabler(enabler K8sEventChannelEnabler) {
@@ -2797,6 +2807,14 @@ func (s *Service) IsKubernetesCluster(ctx context.Context, clusterID uint) bool 
 		return false
 	}
 	return c.IsKubernetes()
+}
+
+func (s *Service) IsKubernetesApplicationTemplate(ctx context.Context, clusterID uint) bool {
+	c, err := s.repo.GetByID(ctx, clusterID, false)
+	if err != nil || c == nil {
+		return false
+	}
+	return c.IsK8sAppTemplate()
 }
 
 func (s *Service) WriteK8sConfigMapFileByID(ctx context.Context, clusterID uint, fileName, content string) error {

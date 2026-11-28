@@ -19,6 +19,7 @@ package k8s
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
@@ -96,5 +97,48 @@ func TestDeploy_workerContainerDeclaresMetricsPort(t *testing.T) {
 				t.Fatalf("master extra metrics port = %v, want %v (ports=%+v)", gotMasterMetrics, tc.wantMasterExtra, masterPorts)
 			}
 		})
+	}
+}
+
+func TestDeploy_preInjectsEventReportIntoInitialConfigMap(t *testing.T) {
+	ctx := context.Background()
+	client := fake.NewSimpleClientset()
+	mgr := newTestManager(client)
+	sm := NewSessionManager(mgr)
+	cfg := testSessionConfig()
+
+	if _, err := sm.Deploy(ctx, &DeployOptions{
+		Config:      cfg,
+		ClusterCode: "evsess",
+		ClusterID:   55,
+		EventReport: &ApplicationEventReportConfig{
+			CallbackURL:       "http://stx.internal:17800/api/v1/sync/engine-events/55",
+			AuthToken:         "tok-55",
+			ReportNonTerminal: true,
+		},
+	}); err != nil {
+		t.Fatalf("Deploy error: %v", err)
+	}
+
+	cm, err := client.CoreV1().ConfigMaps("e2e-ns").Get(ctx, "evsess-configs", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get configmap: %v", err)
+	}
+	stYAML := cm.Data["seatunnel.yaml"]
+	if !strings.Contains(stYAML, "event-report-http") || !strings.Contains(stYAML, "http://stx.internal:17800/api/v1/sync/engine-events/55") || !strings.Contains(stYAML, "Bearer tok-55") || !strings.Contains(stYAML, "report-non-terminal-job-state: true") {
+		t.Fatalf("expected initial ConfigMap seatunnel.yaml to contain event-report-http:\n%s", stYAML)
+	}
+	var createCMIdx, createSTSIdx int
+	createCMIdx, createSTSIdx = -1, -1
+	for i, act := range client.Actions() {
+		if act.GetVerb() == "create" && act.GetResource().Resource == "configmaps" && createCMIdx == -1 {
+			createCMIdx = i
+		}
+		if act.GetVerb() == "create" && act.GetResource().Resource == "statefulsets" && createSTSIdx == -1 {
+			createSTSIdx = i
+		}
+	}
+	if createCMIdx < 0 || createSTSIdx < 0 || createCMIdx >= createSTSIdx {
+		t.Fatalf("expected ConfigMap created before StatefulSet, cmIdx=%d stsIdx=%d", createCMIdx, createSTSIdx)
 	}
 }

@@ -135,14 +135,15 @@ type DeployOptions struct {
 	ClusterCode string
 	ClusterID   uint
 
-	CreateRBAC bool
+	CreateRBAC  bool
+	EventReport *ApplicationEventReportConfig
 }
 
 type DeployResult struct {
 	CreatedResources []string `json:"created_resources"`
 }
 
-func (s *SessionManager) Deploy(ctx context.Context, opts *DeployOptions) (*DeployResult, error) {
+func (s *SessionManager) DeployConfigMap(ctx context.Context, opts *DeployOptions) (*DeployResult, error) {
 	if opts == nil || opts.Config == nil {
 		return nil, fmt.Errorf("k8s: deploy options are required")
 	}
@@ -172,10 +173,31 @@ func (s *SessionManager) Deploy(ctx context.Context, opts *DeployOptions) (*Depl
 		track("serviceaccount", names.ServiceAccount)
 	}
 
-	if err := ensureSessionConfigMap(ctx, clientset, cfg, names, code, opts.ClusterID); err != nil {
+	if err := ensureSessionConfigMap(ctx, clientset, cfg, names, code, opts.ClusterID, opts.EventReport); err != nil {
 		return nil, err
 	}
 	track("configmap", names.ConfigMap)
+	return result, nil
+}
+
+func (s *SessionManager) DeployWorkloads(ctx context.Context, opts *DeployOptions) (*DeployResult, error) {
+	if opts == nil || opts.Config == nil {
+		return nil, fmt.Errorf("k8s: deploy options are required")
+	}
+	cfg := opts.Config
+	code := strings.TrimSpace(opts.ClusterCode)
+	if code == "" {
+		return nil, fmt.Errorf("k8s: cluster code is required")
+	}
+	names := ResourceNamesFor(code)
+	clientset, err := s.manager.Clientset(ctx, cfg.HostID)
+	if err != nil {
+		return nil, err
+	}
+	result := &DeployResult{CreatedResources: []string{}}
+	track := func(kind, name string) {
+		result.CreatedResources = append(result.CreatedResources, kind+"/"+name)
+	}
 
 	if err := ensureHeadlessServices(ctx, clientset, cfg, names, code, opts.ClusterID); err != nil {
 		return nil, err
@@ -199,6 +221,20 @@ func (s *SessionManager) Deploy(ctx context.Context, opts *DeployOptions) (*Depl
 	}
 	track("statefulset", names.WorkerSTS)
 	return result, nil
+}
+
+func (s *SessionManager) Deploy(ctx context.Context, opts *DeployOptions) (*DeployResult, error) {
+	cmRes, err := s.DeployConfigMap(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
+	wlRes, err := s.DeployWorkloads(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
+	return &DeployResult{
+		CreatedResources: append(cmRes.CreatedResources, wlRes.CreatedResources...),
+	}, nil
 }
 
 func engineRoleArg(role string) string {
@@ -300,8 +336,15 @@ func ensureRBAC(ctx context.Context, clientset kubernetes.Interface, ns string, 
 	return nil
 }
 
-func ensureSessionConfigMap(ctx context.Context, clientset kubernetes.Interface, cfg *SessionConfig, names *SessionResourceNames, code string, clusterID uint) error {
+func ensureSessionConfigMap(ctx context.Context, clientset kubernetes.Interface, cfg *SessionConfig, names *SessionResourceNames, code string, clusterID uint, eventReport *ApplicationEventReportConfig) error {
 	files := sessionConfigFiles(cfg, code)
+	if eventReport != nil && strings.TrimSpace(eventReport.CallbackURL) != "" {
+		patched, patchErr := patchSeatunnelYAMLEventReportConfig(files["seatunnel.yaml"], eventReport)
+		if patchErr != nil {
+			return fmt.Errorf("k8s: inject event-report-http into session seatunnel.yaml failed: %w", patchErr)
+		}
+		files["seatunnel.yaml"] = patched
+	}
 	cm := &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      names.ConfigMap,

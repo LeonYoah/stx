@@ -115,6 +115,7 @@ func TestCapabilitiesMatrix(t *testing.T) {
 			want: Capabilities{
 				IsKubernetes:              true,
 				IsApplication:             true,
+				SupportsEventChannel:      true,
 				SupportsConfigMapSnapshot: true,
 				SupportsCompanionProxy:    true,
 				AllowsJobSubmission:       true,

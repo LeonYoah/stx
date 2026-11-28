@@ -112,6 +112,30 @@ type ApplicationConfigSource struct {
 	MountPaths    map[string]string `json:"mount_paths,omitempty"`
 }
 
+type ApplicationConfigMapEntry struct {
+	Entry      string            `json:"entry"`
+	Ref        string            `json:"ref,omitempty"`
+	Name       string            `json:"name,omitempty"`
+	Data       map[string]string `json:"data,omitempty"`
+	MountPaths map[string]string `json:"mount_paths,omitempty"`
+}
+
+func (e *ApplicationConfigMapEntry) UnmarshalJSON(data []byte) error {
+	type alias ApplicationConfigMapEntry
+	var aux struct {
+		alias
+		EntryName string `json:"entry_name,omitempty"`
+	}
+	if err := json.Unmarshal(data, &aux); err != nil {
+		return err
+	}
+	*e = ApplicationConfigMapEntry(aux.alias)
+	if strings.TrimSpace(e.Entry) == "" && strings.TrimSpace(aux.EntryName) != "" {
+		e.Entry = strings.TrimSpace(aux.EntryName)
+	}
+	return nil
+}
+
 type ApplicationToleration struct {
 	Key      string `json:"key"`
 	Operator string `json:"operator,omitempty"`
@@ -152,10 +176,11 @@ type ApplicationTemplateConfig struct {
 	SecretDirectory     string `json:"secret_directory,omitempty"`
 	CheckpointPVC       string `json:"checkpoint_pvc,omitempty"`
 
-	MasterMemoryMB int  `json:"master_memory_mb"`
-	MasterCPUCores int  `json:"master_cpu_cores"`
-	MasterPort     int  `json:"master_port"`
-	MasterHTTPPort *int `json:"master_http_port,omitempty"`
+	MasterMemoryMB        int  `json:"master_memory_mb"`
+	MasterCPUCores        int  `json:"master_cpu_cores"`
+	MasterPort            int  `json:"master_port"`
+	MasterHTTPPort        *int `json:"master_http_port,omitempty"`
+	EnableHazelcastRestV1 bool `json:"enable_hazelcast_rest_v1,omitempty"`
 
 	WorkerCount    int `json:"worker_count"`
 	WorkerMemoryMB int `json:"worker_memory_mb"`
@@ -166,8 +191,11 @@ type ApplicationTemplateConfig struct {
 	RetentionSeconds      int    `json:"retention_seconds"`
 	ActiveDeadlineSeconds *int64 `json:"active_deadline_seconds,omitempty"`
 
-	ConfigSource          ApplicationConfigSource `json:"config_source"`
-	SeatunnelConfigFile   string                  `json:"seatunnel_config_file,omitempty"`
+	ConfigSource          ApplicationConfigSource     `json:"config_source"`
+	ExtraConfigMaps       []ApplicationConfigMapEntry `json:"extra_configmaps,omitempty"`
+	SecretRef             string                      `json:"secret_ref,omitempty"`
+	ExtraSecretData       map[string]string           `json:"extra_secret_data,omitempty"`
+	SeatunnelConfigFile   string                      `json:"seatunnel_config_file,omitempty"`
 	Log4jConfigFile       string                  `json:"log4j_config_file,omitempty"`
 	MasterHazelcastConfig string                  `json:"master_hazelcast_config,omitempty"`
 	WorkerHazelcastConfig string                  `json:"worker_hazelcast_config,omitempty"`
@@ -210,6 +238,56 @@ type ApplicationJobOverrides struct {
 	Env                   []ApplicationEnvVar     `json:"env,omitempty"`
 }
 
+func parseSemverCore(raw string) (major, minor, patch int, ok bool) {
+	v := strings.TrimPrefix(strings.TrimSpace(raw), "v")
+	if v == "" {
+		return 0, 0, 0, false
+	}
+	if idx := strings.IndexAny(v, "-+"); idx >= 0 {
+		v = v[:idx]
+	}
+	parts := strings.Split(v, ".")
+	if len(parts) < 2 || len(parts) > 3 {
+		return 0, 0, 0, false
+	}
+	maj, err := strconv.Atoi(parts[0])
+	if err != nil || maj < 0 {
+		return 0, 0, 0, false
+	}
+	min, err := strconv.Atoi(parts[1])
+	if err != nil || min < 0 {
+		return 0, 0, 0, false
+	}
+	pat := 0
+	if len(parts) == 3 {
+		p, err := strconv.Atoi(parts[2])
+		if err != nil || p < 0 {
+			return 0, 0, 0, false
+		}
+		pat = p
+	}
+	return maj, min, pat, true
+}
+
+func SupportsAppMasterHTTPV2(version string) bool {
+	maj, min, _, ok := parseSemverCore(version)
+	if !ok {
+		return false
+	}
+	return maj > 3 || (maj == 3 && min >= 2)
+}
+
+func DefaultAppMasterHTTPPort(version, image string) int {
+	effective := strings.TrimSpace(version)
+	if effective == "" {
+		effective = imageTagVersionString(image)
+	}
+	if SupportsAppMasterHTTPV2(effective) {
+		return 8080
+	}
+	return 0
+}
+
 func ManagedAppConfigMapName(clusterCode string) string {
 	code := strings.TrimSpace(clusterCode)
 	if code == "" {
@@ -247,7 +325,7 @@ func (c *ApplicationTemplateConfig) ApplyDefaults() {
 		c.MasterPort = 5801
 	}
 	if c.MasterHTTPPort == nil {
-		defaultHTTP := 8080
+		defaultHTTP := DefaultAppMasterHTTPPort(c.Version, c.Image)
 		c.MasterHTTPPort = &defaultHTTP
 	}
 	if c.WorkerCount <= 0 {
@@ -306,6 +384,7 @@ var (
 	reTrailingHyphens = regexp.MustCompile(`-+$`)
 	reEnvVarName      = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 	reDataKey         = regexp.MustCompile(`^[-._a-zA-Z0-9]+$`)
+	reConfigMapEntry  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 )
 
 func (c *ApplicationTemplateConfig) Validate() error {
@@ -388,12 +467,18 @@ func (c *ApplicationTemplateConfig) Validate() error {
 		}
 	}
 	for _, env := range c.Env {
-		if !reEnvVarName.MatchString(env.Name) {
-			return fmt.Errorf("k8s: invalid env var name %q", env.Name)
+		if err := validateApplicationEnvVar(env); err != nil {
+			return err
 		}
-		if env.Name == AppSpecEnvName {
-			return fmt.Errorf("k8s: env must not override %s", AppSpecEnvName)
-		}
+	}
+	if _, err := normalizeApplicationEnvFrom(c.EnvFrom); err != nil {
+		return err
+	}
+	if err := validateApplicationSecretConfig(c.SecretRef, c.ExtraSecretData); err != nil {
+		return err
+	}
+	if err := validateExtraConfigMaps(c); err != nil {
+		return err
 	}
 	switch c.JavaProxy.Mode {
 	case JavaProxyModeManaged, JavaProxyModeReuseCluster, JavaProxyModeExternal, JavaProxyModeDisabled:
@@ -415,6 +500,253 @@ func validateOwnershipLabels(labels map[string]string, field string) error {
 	}
 	if _, bad := labels[AppLabelRole]; bad {
 		return fmt.Errorf("k8s: %s must not override %s", field, AppLabelRole)
+	}
+	return nil
+}
+
+func cutCaseInsensitivePrefix(s, prefix string) (string, bool) {
+	if len(s) < len(prefix) || !strings.EqualFold(s[:len(prefix)], prefix) {
+		return s, false
+	}
+	return s[len(prefix):], true
+}
+
+func parseEnvRefPair(raw string, strictKey bool) (string, string, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", "", false
+	}
+	sep := "/"
+	if !strings.Contains(trimmed, "/") && strings.Contains(trimmed, ":") {
+		sep = ":"
+	}
+	ref, key, found := strings.Cut(trimmed, sep)
+	ref = strings.TrimSpace(ref)
+	key = strings.TrimSpace(key)
+	if !found || ref == "" || key == "" {
+		return "", "", false
+	}
+	if strictKey && !reDataKey.MatchString(key) {
+		return "", "", false
+	}
+	return ref, key, true
+}
+
+func normalizeApplicationEnvVar(env ApplicationEnvVar) ApplicationEnvVar {
+	out := ApplicationEnvVar{
+		Name:         strings.TrimSpace(env.Name),
+		Value:        env.Value,
+		SecretRef:    strings.TrimSpace(env.SecretRef),
+		ConfigMapRef: strings.TrimSpace(env.ConfigMapRef),
+		Key:          strings.TrimSpace(env.Key),
+	}
+	if out.SecretRef != "" {
+		stripped, _ := cutCaseInsensitivePrefix(out.SecretRef, "secret:")
+		if out.Key == "" {
+			if ref, key, ok := parseEnvRefPair(stripped, false); ok {
+				out.SecretRef = ref
+				out.Key = key
+			} else {
+				out.SecretRef = strings.TrimSpace(stripped)
+			}
+		} else {
+			out.SecretRef = strings.TrimSpace(stripped)
+		}
+		out.Value = ""
+		return out
+	}
+	if out.ConfigMapRef != "" {
+		stripped, _ := cutCaseInsensitivePrefix(out.ConfigMapRef, "configmap:")
+		if out.Key == "" {
+			if ref, key, ok := parseEnvRefPair(stripped, false); ok {
+				out.ConfigMapRef = ref
+				out.Key = key
+			} else {
+				out.ConfigMapRef = strings.TrimSpace(stripped)
+			}
+		} else {
+			out.ConfigMapRef = strings.TrimSpace(stripped)
+		}
+		out.Value = ""
+		return out
+	}
+	trimmedVal := strings.TrimSpace(out.Value)
+	if rest, ok := cutCaseInsensitivePrefix(trimmedVal, "secret:"); ok {
+		if ref, key, parsed := parseEnvRefPair(rest, true); parsed {
+			out.SecretRef = ref
+			out.Key = key
+			out.Value = ""
+			return out
+		}
+	}
+	if rest, ok := cutCaseInsensitivePrefix(trimmedVal, "configmap:"); ok {
+		if ref, key, parsed := parseEnvRefPair(rest, true); parsed {
+			out.ConfigMapRef = ref
+			out.Key = key
+			out.Value = ""
+			return out
+		}
+	}
+	return out
+}
+
+func validateApplicationEnvVar(env ApplicationEnvVar) error {
+	if strings.TrimSpace(env.SecretRef) != "" && strings.TrimSpace(env.ConfigMapRef) != "" {
+		return fmt.Errorf("k8s: env %q cannot set both secret_ref and configmap_ref", strings.TrimSpace(env.Name))
+	}
+	norm := normalizeApplicationEnvVar(env)
+	if !reEnvVarName.MatchString(norm.Name) {
+		return fmt.Errorf("k8s: invalid env var name %q", env.Name)
+	}
+	if norm.Name == AppSpecEnvName {
+		return fmt.Errorf("k8s: env must not override %s", AppSpecEnvName)
+	}
+	if norm.SecretRef != "" && norm.Key == "" {
+		return fmt.Errorf("k8s: env %q secret_ref requires a non-empty key", norm.Name)
+	}
+	if norm.ConfigMapRef != "" && norm.Key == "" {
+		return fmt.Errorf("k8s: env %q configmap_ref requires a non-empty key", norm.Name)
+	}
+	return nil
+}
+
+func normalizeApplicationEnvFrom(items []ApplicationEnvFrom) ([]ApplicationEnvFrom, error) {
+	if len(items) == 0 {
+		return nil, nil
+	}
+	var secretName, configMapName string
+	out := make([]ApplicationEnvFrom, 0, 2)
+	for _, item := range items {
+		src := strings.ToLower(strings.TrimSpace(item.Source))
+		name := strings.TrimSpace(item.Name)
+		if name == "" {
+			return nil, fmt.Errorf("k8s: env_from name is required")
+		}
+		switch src {
+		case "secret":
+			if secretName != "" {
+				if secretName == name {
+					continue
+				}
+				return nil, fmt.Errorf("k8s: env_from supports at most one secret source (got %q and %q)", secretName, name)
+			}
+			secretName = name
+			out = append(out, ApplicationEnvFrom{Source: "secret", Name: name})
+		case "configmap":
+			if configMapName != "" {
+				if configMapName == name {
+					continue
+				}
+				return nil, fmt.Errorf("k8s: env_from supports at most one configmap source (got %q and %q)", configMapName, name)
+			}
+			configMapName = name
+			out = append(out, ApplicationEnvFrom{Source: "configmap", Name: name})
+		default:
+			return nil, fmt.Errorf("k8s: env_from source must be secret or configmap, got %q", item.Source)
+		}
+	}
+	return out, nil
+}
+
+func validateApplicationSecretConfig(secretRef string, extraSecretData map[string]string) error {
+	if strings.TrimSpace(secretRef) != "" && len(extraSecretData) > 0 {
+		return fmt.Errorf("k8s: secret_ref and extra_secret_data cannot be used together")
+	}
+	for k := range extraSecretData {
+		if !reDataKey.MatchString(k) {
+			return fmt.Errorf("k8s: invalid extra_secret_data key %q", k)
+		}
+		if k == AppJobConfigKey {
+			return fmt.Errorf("k8s: extra_secret_data must not override %s", AppJobConfigKey)
+		}
+	}
+	return nil
+}
+
+func resolveExtraConfigMapMounts(seatunnelHome string, entry ApplicationConfigMapEntry) (map[string]string, error) {
+	mounts := make(map[string]string)
+	if len(entry.MountPaths) > 0 {
+		for rawKey, rawPath := range entry.MountPaths {
+			k := strings.TrimSpace(rawKey)
+			p := strings.TrimSpace(rawPath)
+			if !reDataKey.MatchString(k) {
+				return nil, fmt.Errorf("k8s: extra_configmaps[%q] has invalid mount key %q", entry.Entry, rawKey)
+			}
+			if !strings.HasPrefix(p, "/") || strings.Contains(p, ":") {
+				return nil, fmt.Errorf("k8s: extra_configmaps[%q] mount path for %q must be an absolute path without ':'", entry.Entry, k)
+			}
+			if len(entry.Data) > 0 {
+				if _, ok := entry.Data[k]; !ok {
+					return nil, fmt.Errorf("k8s: extra_configmaps[%q] mount key %q is not present in data", entry.Entry, k)
+				}
+			}
+			mounts[k] = p
+		}
+		return mounts, nil
+	}
+	if len(entry.Data) > 0 {
+		for k := range entry.Data {
+			mounts[k] = resolveConfigFilePath(seatunnelHome, k)
+		}
+		return mounts, nil
+	}
+	return nil, fmt.Errorf("k8s: extra_configmaps[%q] requires mount_paths when ref is set", entry.Entry)
+}
+
+func validateExtraConfigMaps(c *ApplicationTemplateConfig) error {
+	if len(c.ExtraConfigMaps) == 0 {
+		return nil
+	}
+	seenEntries := make(map[string]bool, len(c.ExtraConfigMaps))
+	usedPaths := make(map[string]string)
+	if _, baseMounts := resolveMountedConfigMapFiles(c); len(baseMounts) > 0 {
+		for _, p := range baseMounts {
+			usedPaths[p] = "config_source"
+		}
+	}
+	for _, raw := range c.ExtraConfigMaps {
+		entry := strings.TrimSpace(raw.Entry)
+		if entry == "" || !reConfigMapEntry.MatchString(entry) {
+			return fmt.Errorf("k8s: invalid extra_configmaps entry name %q", raw.Entry)
+		}
+		lowerEntry := strings.ToLower(entry)
+		if lowerEntry == "runtime" || lowerEntry == "stx_runtime" {
+			return fmt.Errorf("k8s: extra_configmaps entry name %q is reserved", entry)
+		}
+		if seenEntries[lowerEntry] {
+			return fmt.Errorf("k8s: duplicate extra_configmaps entry %q", entry)
+		}
+		seenEntries[lowerEntry] = true
+
+		ref := strings.TrimSpace(raw.Ref)
+		name := strings.TrimSpace(raw.Name)
+		hasData := len(raw.Data) > 0
+		if ref == "" && !hasData {
+			return fmt.Errorf("k8s: extra_configmaps[%q] requires either ref or data", entry)
+		}
+		if ref != "" && hasData {
+			return fmt.Errorf("k8s: extra_configmaps[%q] cannot set both ref and data", entry)
+		}
+		if ref != "" && name != "" {
+			return fmt.Errorf("k8s: extra_configmaps[%q] cannot set both ref and name", entry)
+		}
+		for k := range raw.Data {
+			if !reDataKey.MatchString(k) {
+				return fmt.Errorf("k8s: extra_configmaps[%q] has invalid data key %q", entry, k)
+			}
+		}
+		normalized := raw
+		normalized.Entry = entry
+		mounts, err := resolveExtraConfigMapMounts(c.SeatunnelHome, normalized)
+		if err != nil {
+			return err
+		}
+		for _, p := range mounts {
+			if owner, conflict := usedPaths[p]; conflict {
+				return fmt.Errorf("k8s: extra_configmaps[%q] mount path %q conflicts with %s", entry, p, owner)
+			}
+			usedPaths[p] = "extra_configmaps[" + entry + "]"
+		}
 	}
 	return nil
 }
@@ -553,15 +885,18 @@ func NewApplicationID(name string) string {
 }
 
 type ApplicationSubmitRequest struct {
-	Template          *ApplicationTemplateConfig
-	Overrides         *ApplicationJobOverrides
-	ApplicationID     string
-	ApplicationName   string
-	JobID             int64
-	RestoreJobID      *int64
-	JobConfig         string
-	TemplateClusterID uint
-	SyncJobInstanceID uint
+	Template                *ApplicationTemplateConfig
+	Overrides               *ApplicationJobOverrides
+	ApplicationID           string
+	ApplicationName         string
+	JobID                   int64
+	RestoreJobID            *int64
+	JobConfig               string
+	TemplateClusterID       uint
+	SyncJobInstanceID       uint
+	EventReport             *ApplicationEventReportConfig
+	BaseSeatunnelYAML       string
+	BaseHazelcastMasterYAML string
 }
 
 type AssembledApplication struct {
@@ -723,7 +1058,58 @@ func resolveMountedConfigMapFiles(cfg *ApplicationTemplateConfig) (cmName string
 	return cmName, mounts
 }
 
-func BuildApplicationSpecificationMap(req *ApplicationSubmitRequest, cfg *ApplicationTemplateConfig) (map[string]string, error) {
+type mountedConfigMapSpec struct {
+	Entry         string
+	ConfigMapName string
+	Mounts        map[string]string
+	WorkerMounts  map[string]string
+	UserManaged   bool
+}
+
+type resolvedApplicationPlan struct {
+	EffectiveCfg         *ApplicationTemplateConfig
+	AppID                string
+	NormalizedEnv        []ApplicationEnvVar
+	NormalizedEnvFrom    []ApplicationEnvFrom
+	JobConfigPath        string
+	JobSecretMountDir    string
+	SecretRef            string
+	MountedConfigMaps    []mountedConfigMapSpec
+	CreatedConfigMaps    []*corev1.ConfigMap
+	ReferencedConfigMaps map[string][]string
+	ReferencedSecrets    map[string][]string
+}
+
+func sanitizeDNSLabelFragment(raw string) string {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	s = reNonDNSLabelChar.ReplaceAllString(s, "-")
+	s = reEdgeHyphens.ReplaceAllString(s, "")
+	if s == "" {
+		return "cfg"
+	}
+	return s
+}
+
+func companionConfigMapName(appID, suffix string) string {
+	base := sanitizeDNSLabelFragment(appID)
+	suf := sanitizeDNSLabelFragment(suffix)
+	maxBase := 63 - len(suf) - 1
+	if maxBase < 1 {
+		if len(suf) > 63 {
+			return strings.TrimRight(suf[:63], "-")
+		}
+		return suf
+	}
+	if len(base) > maxBase {
+		base = strings.TrimRight(base[:maxBase], "-")
+		if base == "" {
+			base = "app"
+		}
+	}
+	return base + "-" + suf
+}
+
+func resolveApplicationPlan(req *ApplicationSubmitRequest, cfg *ApplicationTemplateConfig, appID string) (*resolvedApplicationPlan, error) {
 	if req == nil || cfg == nil {
 		return nil, fmt.Errorf("k8s: submit request and template config are required")
 	}
@@ -733,12 +1119,224 @@ func BuildApplicationSpecificationMap(req *ApplicationSubmitRequest, cfg *Applic
 	if strings.TrimSpace(req.JobConfig) == "" {
 		return nil, fmt.Errorf("k8s: job configuration content is required")
 	}
+	effectiveCfg := cfg.CloneWithOverrides(nil)
+	if err := validateApplicationSecretConfig(effectiveCfg.SecretRef, effectiveCfg.ExtraSecretData); err != nil {
+		return nil, err
+	}
+	if err := validateExtraConfigMaps(effectiveCfg); err != nil {
+		return nil, err
+	}
+	normEnv := make([]ApplicationEnvVar, 0, len(effectiveCfg.Env))
+	for _, ev := range effectiveCfg.Env {
+		if err := validateApplicationEnvVar(ev); err != nil {
+			return nil, err
+		}
+		normEnv = append(normEnv, normalizeApplicationEnvVar(ev))
+	}
+	normEnvFrom, err := normalizeApplicationEnvFrom(effectiveCfg.EnvFrom)
+	if err != nil {
+		return nil, err
+	}
+
+	effectiveAppID := strings.TrimSpace(appID)
+	if effectiveAppID == "" {
+		effectiveAppID = "seatunnel"
+	}
+	plan := &resolvedApplicationPlan{
+		EffectiveCfg:         effectiveCfg,
+		AppID:                effectiveAppID,
+		NormalizedEnv:        normEnv,
+		NormalizedEnvFrom:    normEnvFrom,
+		ReferencedConfigMaps: map[string][]string{},
+		ReferencedSecrets:    map[string][]string{},
+	}
+
+	secretDir := strings.TrimRight(effectiveCfg.SecretDirectory, "/")
+	plan.SecretRef = strings.TrimSpace(effectiveCfg.SecretRef)
+	if plan.SecretRef != "" {
+		plan.JobSecretMountDir = secretDir + "-job"
+		plan.JobConfigPath = plan.JobSecretMountDir + "/" + AppJobConfigKey
+		if _, exists := plan.ReferencedSecrets[plan.SecretRef]; !exists {
+			plan.ReferencedSecrets[plan.SecretRef] = nil
+		}
+	} else {
+		plan.JobSecretMountDir = secretDir
+		plan.JobConfigPath = secretDir + "/" + AppJobConfigKey
+	}
+
+	cmLabels := map[string]string{
+		AppLabelApplicationID: effectiveAppID,
+		AppLabelRole:          AppRoleConfiguration,
+	}
+	if req.TemplateClusterID > 0 {
+		cmLabels[AppLabelSTXTemplateID] = strconv.FormatUint(uint64(req.TemplateClusterID), 10)
+	}
+	if req.SyncJobInstanceID > 0 {
+		cmLabels[AppLabelSTXJobInstanceID] = strconv.FormatUint(uint64(req.SyncJobInstanceID), 10)
+	}
+
+	companionData := map[string]string{}
+	companionMasterMounts := map[string]string{}
+	companionWorkerMounts := map[string]string{}
+	overriddenMasterPaths := map[string]bool{}
+	overriddenWorkerPaths := map[string]bool{}
+
+	if req.EventReport != nil && strings.TrimSpace(req.EventReport.CallbackURL) != "" {
+		baseSeatunnel := req.BaseSeatunnelYAML
+		if strings.TrimSpace(baseSeatunnel) == "" {
+			baseSeatunnel = DefaultApplicationSeatunnelYAML()
+		}
+		patchedSeatunnel, patchErr := patchSeatunnelYAMLEventReportConfig(baseSeatunnel, req.EventReport)
+		if patchErr != nil {
+			return nil, fmt.Errorf("k8s: inject event-report-http into seatunnel.yaml failed: %w", patchErr)
+		}
+		seatunnelCfgPath := resolveSeatunnelConfigPath(effectiveCfg.SeatunnelHome, effectiveCfg.SeatunnelConfigFile)
+		companionData["seatunnel.yaml"] = patchedSeatunnel
+		companionMasterMounts["seatunnel.yaml"] = seatunnelCfgPath
+		companionWorkerMounts["seatunnel.yaml"] = seatunnelCfgPath
+		overriddenMasterPaths[seatunnelCfgPath] = true
+		overriddenWorkerPaths[seatunnelCfgPath] = true
+	}
+
+	if effectiveCfg.EnableHazelcastRestV1 {
+		masterHzFile := strings.TrimSpace(effectiveCfg.MasterHazelcastConfig)
+		if masterHzFile == "" {
+			masterHzFile = "hazelcast-master.yaml"
+			effectiveCfg.MasterHazelcastConfig = masterHzFile
+		}
+		baseHz := req.BaseHazelcastMasterYAML
+		if strings.TrimSpace(baseHz) == "" {
+			baseHz = DefaultApplicationHazelcastMasterYAML(effectiveCfg.MasterPort)
+		}
+		patchedHz, patchErr := PatchHazelcastMasterRestV1(baseHz, true)
+		if patchErr != nil {
+			return nil, fmt.Errorf("k8s: enable hazelcast rest-api v1 failed: %w", patchErr)
+		}
+		masterHzPath := resolveConfigFilePath(effectiveCfg.SeatunnelHome, masterHzFile)
+		companionData["hazelcast-master.yaml"] = patchedHz
+		companionMasterMounts["hazelcast-master.yaml"] = masterHzPath
+		overriddenMasterPaths[masterHzPath] = true
+	}
+
+	filterMounts := func(src map[string]string, overridden map[string]bool) map[string]string {
+		if len(src) == 0 {
+			return nil
+		}
+		out := make(map[string]string, len(src))
+		for k, p := range src {
+			if overridden[p] {
+				continue
+			}
+			out[k] = p
+		}
+		if len(out) == 0 {
+			return nil
+		}
+		return out
+	}
+
+	if cmName, baseMounts := resolveMountedConfigMapFiles(effectiveCfg); cmName != "" {
+		masterM := filterMounts(baseMounts, overriddenMasterPaths)
+		workerM := filterMounts(baseMounts, overriddenWorkerPaths)
+		if len(masterM) > 0 || len(workerM) > 0 {
+			plan.MountedConfigMaps = append(plan.MountedConfigMaps, mountedConfigMapSpec{
+				Entry:         "runtime",
+				ConfigMapName: cmName,
+				Mounts:        masterM,
+				WorkerMounts:  workerM,
+				UserManaged:   true,
+			})
+		}
+	}
+
+	for _, rawEntry := range effectiveCfg.ExtraConfigMaps {
+		entry := rawEntry
+		entry.Entry = strings.TrimSpace(rawEntry.Entry)
+		entryMounts, mErr := resolveExtraConfigMapMounts(effectiveCfg.SeatunnelHome, entry)
+		if mErr != nil {
+			return nil, mErr
+		}
+		if ref := strings.TrimSpace(entry.Ref); ref != "" {
+			masterM := filterMounts(entryMounts, overriddenMasterPaths)
+			workerM := filterMounts(entryMounts, overriddenWorkerPaths)
+			if len(masterM) > 0 || len(workerM) > 0 {
+				plan.MountedConfigMaps = append(plan.MountedConfigMaps, mountedConfigMapSpec{
+					Entry:         entry.Entry,
+					ConfigMapName: ref,
+					Mounts:        masterM,
+					WorkerMounts:  workerM,
+					UserManaged:   true,
+				})
+			}
+			continue
+		}
+		cmName := strings.TrimSpace(entry.Name)
+		if cmName == "" {
+			cmName = companionConfigMapName(effectiveAppID, "cfg-"+entry.Entry)
+		}
+		dataCopy := make(map[string]string, len(entry.Data))
+		for k, v := range entry.Data {
+			dataCopy[k] = v
+		}
+		labelsCopy := make(map[string]string, len(cmLabels))
+		for k, v := range cmLabels {
+			labelsCopy[k] = v
+		}
+		plan.CreatedConfigMaps = append(plan.CreatedConfigMaps, &corev1.ConfigMap{
+			TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "ConfigMap"},
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      cmName,
+				Namespace: effectiveCfg.Namespace,
+				Labels:    labelsCopy,
+			},
+			Data: dataCopy,
+		})
+		masterM := filterMounts(entryMounts, overriddenMasterPaths)
+		workerM := filterMounts(entryMounts, overriddenWorkerPaths)
+		if len(masterM) > 0 || len(workerM) > 0 {
+			plan.MountedConfigMaps = append(plan.MountedConfigMaps, mountedConfigMapSpec{
+				Entry:         entry.Entry,
+				ConfigMapName: cmName,
+				Mounts:        masterM,
+				WorkerMounts:  workerM,
+				UserManaged:   false,
+			})
+		}
+	}
+
+	if len(companionData) > 0 {
+		companionName := companionConfigMapName(effectiveAppID, "runtime")
+		labelsCopy := make(map[string]string, len(cmLabels))
+		for k, v := range cmLabels {
+			labelsCopy[k] = v
+		}
+		plan.CreatedConfigMaps = append(plan.CreatedConfigMaps, &corev1.ConfigMap{
+			TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "ConfigMap"},
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      companionName,
+				Namespace: effectiveCfg.Namespace,
+				Labels:    labelsCopy,
+			},
+			Data: companionData,
+		})
+		plan.MountedConfigMaps = append(plan.MountedConfigMaps, mountedConfigMapSpec{
+			Entry:         "stx_runtime",
+			ConfigMapName: companionName,
+			Mounts:        companionMasterMounts,
+			WorkerMounts:  companionWorkerMounts,
+			UserManaged:   false,
+		})
+	}
+
+	return plan, nil
+}
+
+func buildApplicationSpecificationMapFromPlan(req *ApplicationSubmitRequest, plan *resolvedApplicationPlan) map[string]string {
+	cfg := plan.EffectiveCfg
 	appName := strings.TrimSpace(req.ApplicationName)
 	if appName == "" {
 		appName = "seatunnel"
 	}
-	secretDir := strings.TrimRight(cfg.SecretDirectory, "/")
-	jobConfigPath := secretDir + "/" + AppJobConfigKey
 
 	seatunnelCfgPath := resolveSeatunnelConfigPath(cfg.SeatunnelHome, cfg.SeatunnelConfigFile)
 	log4jCfgPath := resolveConfigFilePath(cfg.SeatunnelHome, cfg.Log4jConfigFile)
@@ -768,8 +1366,7 @@ func BuildApplicationSpecificationMap(req *ApplicationSubmitRequest, cfg *Applic
 		"kubernetes.seatunnel-home":                 cfg.SeatunnelHome,
 		"kubernetes.checkpoint-directory":           cfg.CheckpointDirectory,
 		"kubernetes.secret-directory":               cfg.SecretDirectory,
-		"kubernetes.job-config-file":                jobConfigPath,
-		"kubernetes.secret.data." + AppJobConfigKey: "",
+		"kubernetes.job-config-file":                plan.JobConfigPath,
 		"kubernetes.seatunnel-config-file":          seatunnelCfgPath,
 		"kubernetes.log4j-config-file":              log4jCfgPath,
 		"kubernetes.jvm-options-file":               defaultDisabled(jvmCommon),
@@ -784,6 +1381,19 @@ func BuildApplicationSpecificationMap(req *ApplicationSubmitRequest, cfg *Applic
 		"kubernetes.worker.node-selector":           serializeK8sPairs(cfg.WorkerNodeSelector),
 		"kubernetes.master.tolerations":             serializeTolerations(cfg.MasterTolerations),
 		"kubernetes.worker.tolerations":             serializeTolerations(cfg.WorkerTolerations),
+	}
+	if plan.SecretRef != "" {
+		props["kubernetes.secret-ref"] = plan.SecretRef
+	} else {
+		props["kubernetes.secret.data."+AppJobConfigKey] = ""
+		extraKeys := make([]string, 0, len(cfg.ExtraSecretData))
+		for k := range cfg.ExtraSecretData {
+			extraKeys = append(extraKeys, k)
+		}
+		sort.Strings(extraKeys)
+		for _, k := range extraKeys {
+			props["kubernetes.secret.data."+k] = ""
+		}
 	}
 	if req.RestoreJobID != nil && *req.RestoreJobID > 0 {
 		props["application.restore-job-id"] = strconv.FormatInt(*req.RestoreJobID, 10)
@@ -803,24 +1413,39 @@ func BuildApplicationSpecificationMap(req *ApplicationSubmitRequest, cfg *Applic
 	if pvc := strings.TrimSpace(cfg.CheckpointPVC); pvc != "" {
 		props["kubernetes.checkpoint-pvc"] = pvc
 	}
-	for _, env := range cfg.Env {
+	for _, env := range plan.NormalizedEnv {
 		props["kubernetes.env."+env.Name] = serializeEnvVarValue(env)
 	}
-	for _, ef := range cfg.EnvFrom {
-		switch strings.ToLower(strings.TrimSpace(ef.Source)) {
+	for _, ef := range plan.NormalizedEnvFrom {
+		switch ef.Source {
 		case "secret":
-			props["kubernetes.env-from.secret"] = strings.TrimSpace(ef.Name)
+			props["kubernetes.env-from.secret"] = ef.Name
 		case "configmap":
-			props["kubernetes.env-from.configmap"] = strings.TrimSpace(ef.Name)
+			props["kubernetes.env-from.configmap"] = ef.Name
 		}
 	}
-	if cmName, mounts := resolveMountedConfigMapFiles(cfg); cmName != "" {
-		props["kubernetes.configmap.runtime.ref"] = cmName
-		for key, path := range mounts {
-			props["kubernetes.configmap.runtime.mount."+key] = path
+	for _, spec := range plan.MountedConfigMaps {
+		if len(spec.WorkerMounts) == 0 {
+			continue
+		}
+		prefix := "kubernetes.configmap." + spec.Entry + "."
+		props[prefix+"ref"] = spec.ConfigMapName
+		for key, path := range spec.WorkerMounts {
+			props[prefix+"mount."+key] = path
 		}
 	}
-	return props, nil
+	return props
+}
+
+func BuildApplicationSpecificationMap(req *ApplicationSubmitRequest, cfg *ApplicationTemplateConfig) (map[string]string, error) {
+	if req == nil || cfg == nil {
+		return nil, fmt.Errorf("k8s: submit request and template config are required")
+	}
+	plan, err := resolveApplicationPlan(req, cfg, req.ApplicationID)
+	if err != nil {
+		return nil, err
+	}
+	return buildApplicationSpecificationMapFromPlan(req, plan), nil
 }
 
 func defaultDisabled(path string) string {
@@ -831,13 +1456,22 @@ func defaultDisabled(path string) string {
 }
 
 func serializeEnvVarValue(env ApplicationEnvVar) string {
-	if strings.TrimSpace(env.SecretRef) != "" {
-		return "secret:" + strings.TrimSpace(env.SecretRef) + ":" + strings.TrimSpace(env.Key)
+	norm := normalizeApplicationEnvVar(env)
+	if norm.SecretRef != "" {
+		return "secret:" + norm.SecretRef + "/" + norm.Key
 	}
-	if strings.TrimSpace(env.ConfigMapRef) != "" {
-		return "configmap:" + strings.TrimSpace(env.ConfigMapRef) + ":" + strings.TrimSpace(env.Key)
+	if norm.ConfigMapRef != "" {
+		return "configmap:" + norm.ConfigMapRef + "/" + norm.Key
 	}
-	return env.Value
+	return norm.Value
+}
+
+func encodeApplicationSpecificationProps(props map[string]string) (string, error) {
+	encoded := base64.StdEncoding.EncodeToString([]byte(EncodeJavaProperties(props)))
+	if len(encoded) > AppMaxSpecEncodedLen {
+		return "", fmt.Errorf("k8s: localized application specification is too large (%d chars, limit %d)", len(encoded), AppMaxSpecEncodedLen)
+	}
+	return encoded, nil
 }
 
 func EncodeApplicationSpecification(req *ApplicationSubmitRequest, cfg *ApplicationTemplateConfig) (string, error) {
@@ -845,11 +1479,7 @@ func EncodeApplicationSpecification(req *ApplicationSubmitRequest, cfg *Applicat
 	if err != nil {
 		return "", err
 	}
-	encoded := base64.StdEncoding.EncodeToString([]byte(EncodeJavaProperties(props)))
-	if len(encoded) > AppMaxSpecEncodedLen {
-		return "", fmt.Errorf("k8s: localized application specification is too large (%d chars, limit %d)", len(encoded), AppMaxSpecEncodedLen)
-	}
-	return encoded, nil
+	return encodeApplicationSpecificationProps(props)
 }
 
 func AssembleApplicationResources(req *ApplicationSubmitRequest) (*AssembledApplication, error) {
@@ -864,7 +1494,14 @@ func AssembleApplicationResources(req *ApplicationSubmitRequest) (*AssembledAppl
 	if appID == "" {
 		appID = NewApplicationID(req.ApplicationName)
 	}
-	specEncoded, err := EncodeApplicationSpecification(req, cfg)
+	resolvedReq := *req
+	resolvedReq.ApplicationID = appID
+	plan, err := resolveApplicationPlan(&resolvedReq, cfg, appID)
+	if err != nil {
+		return nil, err
+	}
+	cfg = plan.EffectiveCfg
+	specEncoded, err := encodeApplicationSpecificationProps(buildApplicationSpecificationMapFromPlan(&resolvedReq, plan))
 	if err != nil {
 		return nil, err
 	}
@@ -916,60 +1553,60 @@ func AssembleApplicationResources(req *ApplicationSubmitRequest) (*AssembledAppl
 		},
 		{Name: AppSpecEnvName, Value: specEncoded},
 	}
-	refSecrets := map[string][]string{}
-	refConfigMaps := map[string][]string{}
-	for _, ev := range cfg.Env {
-		if strings.TrimSpace(ev.SecretRef) != "" {
+	refSecrets := plan.ReferencedSecrets
+	refConfigMaps := plan.ReferencedConfigMaps
+	for _, ev := range plan.NormalizedEnv {
+		if ev.SecretRef != "" {
 			optFalse := false
 			envVars = append(envVars, corev1.EnvVar{
 				Name: ev.Name,
 				ValueFrom: &corev1.EnvVarSource{
 					SecretKeyRef: &corev1.SecretKeySelector{
-						LocalObjectReference: corev1.LocalObjectReference{Name: strings.TrimSpace(ev.SecretRef)},
-						Key:                  strings.TrimSpace(ev.Key),
+						LocalObjectReference: corev1.LocalObjectReference{Name: ev.SecretRef},
+						Key:                  ev.Key,
 						Optional:             &optFalse,
 					},
 				},
 			})
-			refSecrets[strings.TrimSpace(ev.SecretRef)] = append(refSecrets[strings.TrimSpace(ev.SecretRef)], strings.TrimSpace(ev.Key))
-		} else if strings.TrimSpace(ev.ConfigMapRef) != "" {
+			if ev.SecretRef != appID {
+				refSecrets[ev.SecretRef] = append(refSecrets[ev.SecretRef], ev.Key)
+			}
+		} else if ev.ConfigMapRef != "" {
 			optFalse := false
 			envVars = append(envVars, corev1.EnvVar{
 				Name: ev.Name,
 				ValueFrom: &corev1.EnvVarSource{
 					ConfigMapKeyRef: &corev1.ConfigMapKeySelector{
-						LocalObjectReference: corev1.LocalObjectReference{Name: strings.TrimSpace(ev.ConfigMapRef)},
-						Key:                  strings.TrimSpace(ev.Key),
+						LocalObjectReference: corev1.LocalObjectReference{Name: ev.ConfigMapRef},
+						Key:                  ev.Key,
 						Optional:             &optFalse,
 					},
 				},
 			})
-			refConfigMaps[strings.TrimSpace(ev.ConfigMapRef)] = append(refConfigMaps[strings.TrimSpace(ev.ConfigMapRef)], strings.TrimSpace(ev.Key))
+			refConfigMaps[ev.ConfigMapRef] = append(refConfigMaps[ev.ConfigMapRef], ev.Key)
 		} else {
 			envVars = append(envVars, corev1.EnvVar{Name: ev.Name, Value: ev.Value})
 		}
 	}
-	envFrom := make([]corev1.EnvFromSource, 0, len(cfg.EnvFrom))
-	for _, ef := range cfg.EnvFrom {
+	envFrom := make([]corev1.EnvFromSource, 0, len(plan.NormalizedEnvFrom))
+	for _, ef := range plan.NormalizedEnvFrom {
 		optFalse := false
-		name := strings.TrimSpace(ef.Name)
-		if name == "" {
-			continue
-		}
-		switch strings.ToLower(strings.TrimSpace(ef.Source)) {
+		switch ef.Source {
 		case "secret":
 			envFrom = append(envFrom, corev1.EnvFromSource{
-				SecretRef: &corev1.SecretEnvSource{LocalObjectReference: corev1.LocalObjectReference{Name: name}, Optional: &optFalse},
+				SecretRef: &corev1.SecretEnvSource{LocalObjectReference: corev1.LocalObjectReference{Name: ef.Name}, Optional: &optFalse},
 			})
-			if _, ok := refSecrets[name]; !ok {
-				refSecrets[name] = nil
+			if ef.Name != appID {
+				if _, ok := refSecrets[ef.Name]; !ok {
+					refSecrets[ef.Name] = nil
+				}
 			}
 		case "configmap":
 			envFrom = append(envFrom, corev1.EnvFromSource{
-				ConfigMapRef: &corev1.ConfigMapEnvSource{LocalObjectReference: corev1.LocalObjectReference{Name: name}, Optional: &optFalse},
+				ConfigMapRef: &corev1.ConfigMapEnvSource{LocalObjectReference: corev1.LocalObjectReference{Name: ef.Name}, Optional: &optFalse},
 			})
-			if _, ok := refConfigMaps[name]; !ok {
-				refConfigMaps[name] = nil
+			if _, ok := refConfigMaps[ef.Name]; !ok {
+				refConfigMaps[ef.Name] = nil
 			}
 		}
 	}
@@ -1007,41 +1644,74 @@ func AssembleApplicationResources(req *ApplicationSubmitRequest) (*AssembledAppl
 	}
 
 	secretMode := AppSecretDefaultMode
-	volumes = append(volumes, corev1.Volume{
-		Name: AppSecretVolumeName,
-		VolumeSource: corev1.VolumeSource{
-			Secret: &corev1.SecretVolumeSource{SecretName: appID, DefaultMode: &secretMode},
-		},
-	})
-	mounts = append(mounts, corev1.VolumeMount{
-		Name:      AppSecretVolumeName,
-		MountPath: cfg.SecretDirectory,
-		ReadOnly:  true,
-	})
+	if plan.SecretRef != "" {
+		volumes = append(volumes, corev1.Volume{
+			Name: AppSecretVolumeName,
+			VolumeSource: corev1.VolumeSource{
+				Secret: &corev1.SecretVolumeSource{SecretName: plan.SecretRef, DefaultMode: &secretMode},
+			},
+		})
+		mounts = append(mounts, corev1.VolumeMount{
+			Name:      AppSecretVolumeName,
+			MountPath: cfg.SecretDirectory,
+			ReadOnly:  true,
+		})
+		jobVolName := AppSecretVolumeName + "-job"
+		volumes = append(volumes, corev1.Volume{
+			Name: jobVolName,
+			VolumeSource: corev1.VolumeSource{
+				Secret: &corev1.SecretVolumeSource{SecretName: appID, DefaultMode: &secretMode},
+			},
+		})
+		mounts = append(mounts, corev1.VolumeMount{
+			Name:      jobVolName,
+			MountPath: plan.JobSecretMountDir,
+			ReadOnly:  true,
+		})
+	} else {
+		volumes = append(volumes, corev1.Volume{
+			Name: AppSecretVolumeName,
+			VolumeSource: corev1.VolumeSource{
+				Secret: &corev1.SecretVolumeSource{SecretName: appID, DefaultMode: &secretMode},
+			},
+		})
+		mounts = append(mounts, corev1.VolumeMount{
+			Name:      AppSecretVolumeName,
+			MountPath: cfg.SecretDirectory,
+			ReadOnly:  true,
+		})
+	}
 
-	if cmName, cmMounts := resolveMountedConfigMapFiles(cfg); cmName != "" {
-		volName := AppConfigVolumePrefix + "-0"
+	volIdx := 0
+	for _, spec := range plan.MountedConfigMaps {
+		if len(spec.Mounts) == 0 {
+			continue
+		}
+		volName := fmt.Sprintf("%s-%d", AppConfigVolumePrefix, volIdx)
+		volIdx++
 		volumes = append(volumes, corev1.Volume{
 			Name: volName,
 			VolumeSource: corev1.VolumeSource{
 				ConfigMap: &corev1.ConfigMapVolumeSource{
-					LocalObjectReference: corev1.LocalObjectReference{Name: cmName},
+					LocalObjectReference: corev1.LocalObjectReference{Name: spec.ConfigMapName},
 				},
 			},
 		})
-		keys := make([]string, 0, len(cmMounts))
-		for k := range cmMounts {
+		keys := make([]string, 0, len(spec.Mounts))
+		for k := range spec.Mounts {
 			keys = append(keys, k)
 		}
 		sort.Strings(keys)
 		for _, k := range keys {
 			mounts = append(mounts, corev1.VolumeMount{
 				Name:      volName,
-				MountPath: cmMounts[k],
+				MountPath: spec.Mounts[k],
 				SubPath:   k,
 				ReadOnly:  true,
 			})
-			refConfigMaps[cmName] = append(refConfigMaps[cmName], k)
+			if spec.UserManaged {
+				refConfigMaps[spec.ConfigMapName] = append(refConfigMaps[spec.ConfigMapName], k)
+			}
 		}
 	}
 
@@ -1147,6 +1817,14 @@ func AssembleApplicationResources(req *ApplicationSubmitRequest) (*AssembledAppl
 		},
 	}
 
+	secretStringData := map[string]string{
+		AppJobConfigKey: req.JobConfig,
+	}
+	if plan.SecretRef == "" {
+		for k, v := range cfg.ExtraSecretData {
+			secretStringData[k] = v
+		}
+	}
 	secret := &corev1.Secret{
 		TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "Secret"},
 		ObjectMeta: metav1.ObjectMeta{
@@ -1157,10 +1835,8 @@ func AssembleApplicationResources(req *ApplicationSubmitRequest) (*AssembledAppl
 				AppLabelRole:          AppRoleConfiguration,
 			},
 		},
-		Type: corev1.SecretTypeOpaque,
-		StringData: map[string]string{
-			AppJobConfigKey: req.JobConfig,
-		},
+		Type:       corev1.SecretTypeOpaque,
+		StringData: secretStringData,
 	}
 
 	svcPorts := []corev1.ServicePort{
@@ -1204,6 +1880,7 @@ func AssembleApplicationResources(req *ApplicationSubmitRequest) (*AssembledAppl
 		Job:                  job,
 		Secret:               secret,
 		Service:              service,
+		ConfigMaps:           plan.CreatedConfigMaps,
 		ReferencedConfigMaps: refConfigMaps,
 		ReferencedSecrets:    refSecrets,
 	}, nil
@@ -1284,16 +1961,42 @@ type ApplicationLogResult struct {
 }
 
 func (a *ApplicationManager) SubmitApplication(ctx context.Context, req *ApplicationSubmitRequest) (*ApplicationSubmitResult, error) {
-	assembled, err := AssembleApplicationResources(req)
+	if req == nil || req.Template == nil {
+		return nil, fmt.Errorf("k8s: template config is required")
+	}
+	cfg := req.Template.CloneWithOverrides(req.Overrides)
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
+	clientset, err := a.manager.Clientset(ctx, cfg.HostID)
 	if err != nil {
 		return nil, err
 	}
-	clientset, err := a.manager.Clientset(ctx, req.Template.HostID)
+	submitReq := *req
+	needBaseSeatunnel := submitReq.EventReport != nil && strings.TrimSpace(submitReq.EventReport.CallbackURL) != "" && strings.TrimSpace(submitReq.BaseSeatunnelYAML) == ""
+	needBaseMasterHz := cfg.EnableHazelcastRestV1 && strings.TrimSpace(submitReq.BaseHazelcastMasterYAML) == ""
+	if (needBaseSeatunnel || needBaseMasterHz) && cfg.ConfigSource.Mode != ConfigSourceImageDefault {
+		if cmName := strings.TrimSpace(cfg.ConfigSource.ConfigMapName); cmName != "" {
+			if cm, getErr := clientset.CoreV1().ConfigMaps(cfg.Namespace).Get(ctx, cmName, metav1.GetOptions{}); getErr == nil && cm != nil {
+				if needBaseSeatunnel {
+					if raw, ok := cm.Data["seatunnel.yaml"]; ok && strings.TrimSpace(raw) != "" {
+						submitReq.BaseSeatunnelYAML = raw
+					}
+				}
+				if needBaseMasterHz {
+					if raw, ok := cm.Data["hazelcast-master.yaml"]; ok && strings.TrimSpace(raw) != "" {
+						submitReq.BaseHazelcastMasterYAML = raw
+					}
+				}
+			}
+		}
+	}
+	assembled, err := AssembleApplicationResources(&submitReq)
 	if err != nil {
 		return nil, err
 	}
 	ns := assembled.Namespace
-	warnings, err := a.validateUserManagedResources(ctx, clientset, ns, req.Template.ServiceAccount, assembled)
+	warnings, err := a.validateUserManagedResources(ctx, clientset, ns, cfg.ServiceAccount, assembled)
 	if err != nil {
 		return nil, err
 	}

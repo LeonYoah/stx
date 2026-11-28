@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	urlpkg "net/url"
 	"slices"
 	"sort"
 	"strconv"
@@ -62,10 +63,11 @@ type K8sAppTemplateRequest struct {
 	SecretDirectory     string `json:"secret_directory"`
 	CheckpointPVC       string `json:"checkpoint_pvc"`
 
-	MasterMemoryMB int  `json:"master_memory_mb"`
-	MasterCPUCores int  `json:"master_cpu_cores"`
-	MasterPort     int  `json:"master_port"`
-	MasterHTTPPort *int `json:"master_http_port"`
+	MasterMemoryMB        int  `json:"master_memory_mb"`
+	MasterCPUCores        int  `json:"master_cpu_cores"`
+	MasterPort            int  `json:"master_port"`
+	MasterHTTPPort        *int `json:"master_http_port"`
+	EnableHazelcastRestV1 bool `json:"enable_hazelcast_rest_v1"`
 
 	WorkerCount    int `json:"worker_count"`
 	WorkerMemoryMB int `json:"worker_memory_mb"`
@@ -76,15 +78,18 @@ type K8sAppTemplateRequest struct {
 	RetentionSeconds      int    `json:"retention_seconds"`
 	ActiveDeadlineSeconds *int64 `json:"active_deadline_seconds"`
 
-	ConfigSource          k8s.ApplicationConfigSource `json:"config_source"`
-	ManagedFiles          map[string]string           `json:"managed_files,omitempty"`
-	SeatunnelConfigFile   string                      `json:"seatunnel_config_file"`
-	Log4jConfigFile       string                      `json:"log4j_config_file"`
-	MasterHazelcastConfig string                      `json:"master_hazelcast_config"`
-	WorkerHazelcastConfig string                      `json:"worker_hazelcast_config"`
-	JVMOptionsFile        string                      `json:"jvm_options_file"`
-	MasterJVMOptionsFile  string                      `json:"master_jvm_options_file"`
-	WorkerJVMOptionsFile  string                      `json:"worker_jvm_options_file"`
+	ConfigSource          k8s.ApplicationConfigSource     `json:"config_source"`
+	ExtraConfigMaps       []k8s.ApplicationConfigMapEntry `json:"extra_configmaps,omitempty"`
+	SecretRef             string                          `json:"secret_ref,omitempty"`
+	ExtraSecretData       map[string]string               `json:"extra_secret_data,omitempty"`
+	ManagedFiles          map[string]string               `json:"managed_files,omitempty"`
+	SeatunnelConfigFile   string                          `json:"seatunnel_config_file"`
+	Log4jConfigFile       string                          `json:"log4j_config_file"`
+	MasterHazelcastConfig string                          `json:"master_hazelcast_config"`
+	WorkerHazelcastConfig string                          `json:"worker_hazelcast_config"`
+	JVMOptionsFile        string                          `json:"jvm_options_file"`
+	MasterJVMOptionsFile  string                          `json:"master_jvm_options_file"`
+	WorkerJVMOptionsFile  string                          `json:"worker_jvm_options_file"`
 
 	MasterLabels       map[string]string           `json:"master_labels"`
 	WorkerLabels       map[string]string           `json:"worker_labels"`
@@ -98,6 +103,8 @@ type K8sAppTemplateRequest struct {
 	Env     []k8s.ApplicationEnvVar  `json:"env"`
 	EnvFrom []k8s.ApplicationEnvFrom `json:"env_from"`
 
+	EnableEventChannel bool `json:"enable_event_channel"`
+
 	JavaProxyMode           string `json:"java_proxy_mode"`
 	JavaProxyReuseClusterID uint   `json:"java_proxy_reuse_cluster_id"`
 	JavaProxyJVMOpts        string `json:"java_proxy_jvm_opts"`
@@ -109,21 +116,24 @@ type K8sAppTemplateRequest struct {
 }
 
 type K8sAppPrecheckRequest struct {
-	HostID            uint                        `json:"host_id" binding:"required"`
-	Name              string                      `json:"name"`
-	Namespace         string                      `json:"namespace"`
-	Image             string                      `json:"image"`
-	ImagePullStrategy string                      `json:"image_pull_strategy"`
-	ImagePullSecrets  []string                    `json:"image_pull_secrets"`
-	ServiceAccount    string                      `json:"service_account"`
-	CheckpointPVC     string                      `json:"checkpoint_pvc"`
-	ConfigSource      k8s.ApplicationConfigSource `json:"config_source"`
+	HostID            uint                            `json:"host_id" binding:"required"`
+	Name              string                          `json:"name"`
+	Namespace         string                          `json:"namespace"`
+	Image             string                          `json:"image"`
+	ImagePullStrategy string                          `json:"image_pull_strategy"`
+	ImagePullSecrets  []string                        `json:"image_pull_secrets"`
+	ServiceAccount    string                          `json:"service_account"`
+	CheckpointPVC     string                          `json:"checkpoint_pvc"`
+	ConfigSource      k8s.ApplicationConfigSource     `json:"config_source"`
+	ExtraConfigMaps   []k8s.ApplicationConfigMapEntry `json:"extra_configmaps,omitempty"`
+	SecretRef         string                          `json:"secret_ref,omitempty"`
 }
 
 type K8sAppTemplateResult struct {
-	Cluster     *Cluster        `json:"cluster"`
-	ProxyStatus *K8sProxyStatus `json:"proxy_status,omitempty"`
-	Warnings    []string        `json:"warnings,omitempty"`
+	Cluster             *Cluster        `json:"cluster"`
+	ProxyStatus         *K8sProxyStatus `json:"proxy_status,omitempty"`
+	Warnings            []string        `json:"warnings,omitempty"`
+	EventChannelWarning string          `json:"event_channel_warning,omitempty"`
 }
 
 type K8sAppInstanceMeta struct {
@@ -160,7 +170,96 @@ func (c *Cluster) K8sApplicationInstanceInfo() *K8sAppInstanceMeta {
 	return &out
 }
 
-func appTemplateConfigFromRequest(req *K8sAppTemplateRequest) (*k8s.ApplicationTemplateConfig, error) {
+func validateAppEventCallbackURL(enableEventChannel bool, rawCallbackURL string) error {
+	if !enableEventChannel {
+		return nil
+	}
+	override := strings.TrimSpace(rawCallbackURL)
+	if override == "" {
+		return nil
+	}
+	parsed, parseErr := urlpkg.Parse(override)
+	if parseErr != nil || parsed == nil || IsLoopbackCallbackHost(parsed.Hostname()) {
+		return ErrEventCallbackLoopback
+	}
+	return nil
+}
+
+func resolveAppTemplateVersion(reqVersion, image, fallback string) string {
+	if v := strings.TrimSpace(reqVersion); v != "" {
+		return v
+	}
+	if tag := imageTagVersion(strings.TrimSpace(image)); tag != "" && semverLikeTag(tag) {
+		return tag
+	}
+	return strings.TrimSpace(fallback)
+}
+
+func preserveAppExtraSecretData(prev, next map[string]string, secretRef string) map[string]string {
+	if strings.TrimSpace(secretRef) != "" {
+		return nil
+	}
+	if next == nil {
+		if len(prev) == 0 {
+			return nil
+		}
+		out := make(map[string]string, len(prev))
+		for k, v := range prev {
+			out[k] = v
+		}
+		return out
+	}
+	out := make(map[string]string, len(next))
+	for k, v := range next {
+		if (v == "" || v == "******") && prev != nil {
+			if oldVal, ok := prev[k]; ok {
+				out[k] = oldVal
+				continue
+			}
+		}
+		out[k] = v
+	}
+	return out
+}
+
+func applyManagedHazelcastRestV1(files map[string]string, cfg *k8s.ApplicationTemplateConfig, prevEnabled bool) (map[string]string, bool, error) {
+	if cfg == nil || cfg.ConfigSource.Mode != k8s.ConfigSourceSTXManaged {
+		return files, false, nil
+	}
+	if !cfg.EnableHazelcastRestV1 && !prevEnabled {
+		return files, false, nil
+	}
+	out := make(map[string]string, len(files)+1)
+	for k, v := range files {
+		out[k] = v
+	}
+	if cfg.EnableHazelcastRestV1 {
+		baseHz := out["hazelcast-master.yaml"]
+		if strings.TrimSpace(baseHz) == "" {
+			baseHz = k8s.DefaultApplicationHazelcastMasterYAML(cfg.MasterPort)
+		}
+		patched, err := k8s.PatchHazelcastMasterRestV1(baseHz, true)
+		if err != nil {
+			return nil, false, err
+		}
+		out["hazelcast-master.yaml"] = patched
+		if strings.TrimSpace(cfg.MasterHazelcastConfig) == "" {
+			cfg.MasterHazelcastConfig = "hazelcast-master.yaml"
+		}
+		return out, true, nil
+	}
+	if existingHz, ok := out["hazelcast-master.yaml"]; ok && strings.TrimSpace(existingHz) != "" {
+		patched, err := k8s.PatchHazelcastMasterRestV1(existingHz, false)
+		if err != nil {
+			return nil, false, err
+		}
+		out["hazelcast-master.yaml"] = patched
+		return out, true, nil
+	}
+	return out, false, nil
+}
+
+func appTemplateConfigFromRequest(req *K8sAppTemplateRequest, fallbackVersion string, prevExtraSecrets map[string]string) (*k8s.ApplicationTemplateConfig, error) {
 	pullStrategy := k8s.NormalizeImagePullStrategy(req.ImagePullStrategy)
 	var pullSecrets []string
 	if pullStrategy != k8s.ImagePullStrategyClusterGlobal {
@@ -170,14 +269,18 @@ func appTemplateConfigFromRequest(req *K8sAppTemplateRequest) (*k8s.ApplicationT
 			}
 		}
 	}
+	image := strings.TrimSpace(req.Image)
+	version := resolveAppTemplateVersion(req.Version, image, fallbackVersion)
+	secretRef := strings.TrimSpace(req.SecretRef)
+	extraSecrets := preserveAppExtraSecretData(prevExtraSecrets, req.ExtraSecretData, secretRef)
 	cfg := &k8s.ApplicationTemplateConfig{
 		HostID:                  req.HostID,
 		Namespace:               strings.TrimSpace(req.Namespace),
 		AccessMode:              k8s.AccessMode(strings.TrimSpace(req.AccessMode)),
 		ExternalBaseURL:         strings.TrimSpace(req.ExternalBaseURL),
 		STXCallbackURL:          strings.TrimSpace(req.STXCallbackURL),
-		Version:                 strings.TrimSpace(req.Version),
-		Image:                   strings.TrimSpace(req.Image),
+		Version:                 version,
+		Image:                   image,
 		ImagePullPolicy:         strings.TrimSpace(req.ImagePullPolicy),
 		ImagePullStrategy:       pullStrategy,
 		ImagePullSecrets:        pullSecrets,
@@ -190,6 +293,7 @@ func appTemplateConfigFromRequest(req *K8sAppTemplateRequest) (*k8s.ApplicationT
 		MasterCPUCores:          req.MasterCPUCores,
 		MasterPort:              req.MasterPort,
 		MasterHTTPPort:          req.MasterHTTPPort,
+		EnableHazelcastRestV1:   req.EnableHazelcastRestV1,
 		WorkerCount:             req.WorkerCount,
 		WorkerMemoryMB:          req.WorkerMemoryMB,
 		WorkerCPUCores:          req.WorkerCPUCores,
@@ -198,6 +302,9 @@ func appTemplateConfigFromRequest(req *K8sAppTemplateRequest) (*k8s.ApplicationT
 		RetentionSeconds:        req.RetentionSeconds,
 		ActiveDeadlineSeconds:   req.ActiveDeadlineSeconds,
 		ConfigSource:            req.ConfigSource,
+		ExtraConfigMaps:         req.ExtraConfigMaps,
+		SecretRef:               secretRef,
+		ExtraSecretData:         extraSecrets,
 		SeatunnelConfigFile:     strings.TrimSpace(req.SeatunnelConfigFile),
 		Log4jConfigFile:         strings.TrimSpace(req.Log4jConfigFile),
 		MasterHazelcastConfig:   strings.TrimSpace(req.MasterHazelcastConfig),
@@ -301,7 +408,10 @@ func (s *Service) CreateK8sApplicationTemplate(ctx context.Context, req *K8sAppT
 		return nil, ErrClusterNameDuplicate
 	}
 
-	cfg, err := appTemplateConfigFromRequest(req)
+	if err := validateAppEventCallbackURL(req.EnableEventChannel, req.STXCallbackURL); err != nil {
+		return nil, err
+	}
+	cfg, err := appTemplateConfigFromRequest(req, "", nil)
 	if err != nil {
 		return nil, err
 	}
@@ -337,19 +447,11 @@ func (s *Service) CreateK8sApplicationTemplate(ctx context.Context, req *K8sAppT
 		}
 	}
 
-	version := strings.TrimSpace(req.Version)
-	if version == "" {
-		if tag := imageTagVersion(cfg.Image); tag != "" && semverLikeTag(tag) {
-			version = tag
-		}
-	}
-	cfg.Version = version
-
 	cluster := &Cluster{
 		Name:           strings.TrimSpace(req.Name),
 		ClusterCode:    code,
 		Description:    strings.TrimSpace(req.Description),
-		Version:        version,
+		Version:        cfg.Version,
 		DeploymentMode: DeploymentModeSeparated,
 		Status:         ClusterStatusRunning,
 		InfraType:      string(infra.TypeK8sAppTemplate),
@@ -368,9 +470,15 @@ func (s *Service) CreateK8sApplicationTemplate(ctx context.Context, req *K8sAppT
 	cfg.ImagePullSecrets = append([]string(nil), proxySpec.ImagePullSecrets...)
 
 	if cfg.ConfigSource.Mode == k8s.ConfigSourceSTXManaged {
-		files := req.ManagedFiles
-		if files == nil {
-			files = map[string]string{}
+		files := make(map[string]string, len(req.ManagedFiles))
+		for k, v := range req.ManagedFiles {
+			files[k] = v
+		}
+		var hzErr error
+		files, _, hzErr = applyManagedHazelcastRestV1(files, cfg, false)
+		if hzErr != nil {
+			_ = s.repo.Delete(ctx, cluster.ID)
+			return nil, fmt.Errorf("cluster: enable hazelcast rest v1 failed: %w", hzErr)
 		}
 		if err := appMgr.EnsureManagedAppConfigMap(ctx, cfg.HostID, cfg.Namespace, cfg.ConfigSource.ConfigMapName, cluster.EffectiveClusterCode(), cluster.ID, files); err != nil {
 			_ = s.repo.Delete(ctx, cluster.ID)
@@ -388,12 +496,25 @@ func (s *Service) CreateK8sApplicationTemplate(ctx context.Context, req *K8sAppT
 		return nil, err
 	}
 
+	var eventChannelErr error
+	if req.EnableEventChannel && s.k8sEventChannelEnabler != nil {
+		eventChannelErr = s.k8sEventChannelEnabler.EnableEventChannelForK8sDeploy(ctx, cluster.ID, cluster.Version, cfg.STXCallbackURL)
+		if fresh, getErr := s.repo.GetByID(ctx, cluster.ID, false); getErr == nil && fresh != nil {
+			cluster = fresh
+		}
+	}
+
 	proxyStatus := s.EnsureK8sJavaProxy(ctx, cluster)
-	return &K8sAppTemplateResult{
+	res := &K8sAppTemplateResult{
 		Cluster:     cluster,
 		ProxyStatus: proxyStatus,
 		Warnings:    warnings,
-	}, nil
+	}
+	if eventChannelErr != nil {
+		res.EventChannelWarning = eventChannelErr.Error()
+		res.Warnings = append(res.Warnings, eventChannelErr.Error())
+	}
+	return res, nil
 }
 
 func (s *Service) UpdateK8sApplicationTemplate(ctx context.Context, id uint, req *K8sAppTemplateRequest) (*K8sAppTemplateResult, error) {
@@ -407,6 +528,9 @@ func (s *Service) UpdateK8sApplicationTemplate(ctx context.Context, id uint, req
 	if !existing.IsK8sAppTemplate() {
 		return nil, errors.New("cluster: target cluster is not a kubernetes application template")
 	}
+	if err := validateAppEventCallbackURL(req.EnableEventChannel, req.STXCallbackURL); err != nil {
+		return nil, err
+	}
 	if req.Name != "" && req.Name != existing.Name {
 		if dup, dupErr := s.repo.GetByName(ctx, req.Name); dupErr == nil && dup != nil && dup.ID != existing.ID {
 			return nil, ErrClusterNameDuplicate
@@ -417,11 +541,17 @@ func (s *Service) UpdateK8sApplicationTemplate(ctx context.Context, id uint, req
 		existing.Description = strings.TrimSpace(req.Description)
 	}
 
-	cfg, err := appTemplateConfigFromRequest(req)
+	prevCfg := existing.K8sApplicationConfig()
+	var prevExtraSecrets map[string]string
+	prevRestV1 := false
+	if prevCfg != nil {
+		prevExtraSecrets = prevCfg.ExtraSecretData
+		prevRestV1 = prevCfg.EnableHazelcastRestV1
+	}
+	cfg, err := appTemplateConfigFromRequest(req, existing.Version, prevExtraSecrets)
 	if err != nil {
 		return nil, err
 	}
-	prevCfg := existing.K8sApplicationConfig()
 	if cfg.ConfigSource.Mode == k8s.ConfigSourceSTXManaged {
 		cfg.ConfigSource.ConfigMapName = k8s.ManagedAppConfigMapName(existing.EffectiveClusterCode())
 	}
@@ -447,13 +577,39 @@ func (s *Service) UpdateK8sApplicationTemplate(ctx context.Context, id uint, req
 		}
 	}
 
-	if req.ManagedFiles != nil && cfg.ConfigSource.Mode == k8s.ConfigSourceSTXManaged {
-		if err := appMgr.EnsureManagedAppConfigMap(ctx, cfg.HostID, cfg.Namespace, cfg.ConfigSource.ConfigMapName, existing.EffectiveClusterCode(), existing.ID, req.ManagedFiles); err != nil {
-			return nil, fmt.Errorf("cluster: update managed app configmap failed: %w", err)
+	if cfg.ConfigSource.Mode == k8s.ConfigSourceSTXManaged {
+		if req.ManagedFiles != nil {
+			files, _, hzErr := applyManagedHazelcastRestV1(req.ManagedFiles, cfg, prevRestV1)
+			if hzErr != nil {
+				return nil, fmt.Errorf("cluster: update hazelcast rest v1 failed: %w", hzErr)
+			}
+			if err := appMgr.EnsureManagedAppConfigMap(ctx, cfg.HostID, cfg.Namespace, cfg.ConfigSource.ConfigMapName, existing.EffectiveClusterCode(), existing.ID, files); err != nil {
+				return nil, fmt.Errorf("cluster: update managed app configmap failed: %w", err)
+			}
+			cfg.ConfigSource.Files = sortedMapKeys(files)
+		} else if cfg.EnableHazelcastRestV1 || prevRestV1 {
+			files, readErr := appMgr.ReadConfigMapByName(ctx, cfg.HostID, cfg.Namespace, cfg.ConfigSource.ConfigMapName)
+			if readErr != nil {
+				if !apierrors.IsNotFound(readErr) {
+					return nil, fmt.Errorf("cluster: read managed app configmap failed: %w", readErr)
+				}
+				files = map[string]string{}
+			}
+			patchedFiles, changed, hzErr := applyManagedHazelcastRestV1(files, cfg, prevRestV1)
+			if hzErr != nil {
+				return nil, fmt.Errorf("cluster: update hazelcast rest v1 failed: %w", hzErr)
+			}
+			if changed {
+				if err := appMgr.EnsureManagedAppConfigMap(ctx, cfg.HostID, cfg.Namespace, cfg.ConfigSource.ConfigMapName, existing.EffectiveClusterCode(), existing.ID, patchedFiles); err != nil {
+					return nil, fmt.Errorf("cluster: update managed app configmap failed: %w", err)
+				}
+				cfg.ConfigSource.Files = sortedMapKeys(patchedFiles)
+			} else if prevCfg != nil && len(cfg.ConfigSource.Files) == 0 {
+				cfg.ConfigSource.Files = prevCfg.ConfigSource.Files
+			}
+		} else if prevCfg != nil && len(cfg.ConfigSource.Files) == 0 {
+			cfg.ConfigSource.Files = prevCfg.ConfigSource.Files
 		}
-		cfg.ConfigSource.Files = sortedMapKeys(req.ManagedFiles)
-	} else if cfg.ConfigSource.Mode == k8s.ConfigSourceSTXManaged && prevCfg != nil && len(cfg.ConfigSource.Files) == 0 {
-		cfg.ConfigSource.Files = prevCfg.ConfigSource.Files
 	}
 
 	proxySpec := cfg.CompanionProxySpec()
@@ -479,15 +635,28 @@ func (s *Service) UpdateK8sApplicationTemplate(ctx context.Context, id uint, req
 		return nil, err
 	}
 
+	var eventChannelErr error
+	if req.EnableEventChannel && s.k8sEventChannelEnabler != nil {
+		eventChannelErr = s.k8sEventChannelEnabler.EnableEventChannelForK8sDeploy(ctx, existing.ID, existing.Version, cfg.STXCallbackURL)
+		if fresh, getErr := s.repo.GetByID(ctx, existing.ID, false); getErr == nil && fresh != nil {
+			existing = fresh
+		}
+	}
+
 	var proxyStatus *K8sProxyStatus
 	if companionProxySpecChanged(prevCfg, cfg) {
 		proxyStatus = s.EnsureK8sJavaProxy(ctx, existing)
 	}
-	return &K8sAppTemplateResult{
+	res := &K8sAppTemplateResult{
 		Cluster:     existing,
 		ProxyStatus: proxyStatus,
 		Warnings:    warnings,
-	}, nil
+	}
+	if eventChannelErr != nil {
+		res.EventChannelWarning = eventChannelErr.Error()
+		res.Warnings = append(res.Warnings, eventChannelErr.Error())
+	}
+	return res, nil
 }
 
 func (s *Service) K8sApplicationPrecheck(ctx context.Context, req *K8sAppPrecheckRequest) (*K8sPrecheckResult, error) {
@@ -655,6 +824,32 @@ func (s *Service) K8sApplicationPrecheck(ctx context.Context, req *K8sAppPrechec
 			}
 		} else {
 			add("checkpoint_pvc", "info", true, fmt.Sprintf(locale.Pick(ctx, "已验证 Checkpoint PVC %q 存在", "verified Checkpoint PVC %q exists"), pvc))
+		}
+	}
+	if secretRef := strings.TrimSpace(req.SecretRef); secretRef != "" {
+		if _, err := clientset.CoreV1().Secrets(ns).Get(ctx, secretRef, metav1.GetOptions{}); err != nil {
+			if apierrors.IsForbidden(err) {
+				add("secret_ref", "warning", true, fmt.Sprintf(locale.Pick(ctx, "无权验证外部 Secret %q", "no permission to verify external Secret %q"), secretRef))
+			} else {
+				add("secret_ref", "error", false, fmt.Sprintf(locale.Pick(ctx, "外部 Secret %q 不存在或不可读: %v", "external Secret %q missing or unreadable: %v"), secretRef, err))
+			}
+		} else {
+			add("secret_ref", "info", true, fmt.Sprintf(locale.Pick(ctx, "已验证外部 Secret %q 存在", "verified external Secret %q exists"), secretRef))
+		}
+	}
+	for _, entry := range req.ExtraConfigMaps {
+		cmRef := strings.TrimSpace(entry.Ref)
+		if cmRef == "" {
+			continue
+		}
+		if _, err := clientset.CoreV1().ConfigMaps(ns).Get(ctx, cmRef, metav1.GetOptions{}); err != nil {
+			if apierrors.IsForbidden(err) {
+				add("extra_configmap_"+cmRef, "warning", true, fmt.Sprintf(locale.Pick(ctx, "无权验证附加 ConfigMap %q", "no permission to verify extra ConfigMap %q"), cmRef))
+			} else {
+				add("extra_configmap_"+cmRef, "error", false, fmt.Sprintf(locale.Pick(ctx, "附加 ConfigMap %q 不存在或不可读: %v", "extra ConfigMap %q missing or unreadable: %v"), cmRef, err))
+			}
+		} else {
+			add("extra_configmap_"+cmRef, "info", true, fmt.Sprintf(locale.Pick(ctx, "已验证附加 ConfigMap %q 存在", "verified extra ConfigMap %q exists"), cmRef))
 		}
 	}
 	return result, nil

@@ -73,6 +73,7 @@ func CapabilitiesFor(t Type) Capabilities {
 		return Capabilities{
 			IsKubernetes:              true,
 			IsApplication:             true,
+			SupportsEventChannel:      true,
 			SupportsConfigMapSnapshot: true,
 			SupportsCompanionProxy:    true,
 			AllowsJobSubmission:       true,

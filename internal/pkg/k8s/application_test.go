@@ -20,6 +20,7 @@ package k8s
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -276,7 +277,7 @@ func TestAssembleApplicationResourcesGolden(t *testing.T) {
 		"kubernetes.configmap.runtime.mount.seatunnel.yaml": "/opt/seatunnel/config/seatunnel.yaml",
 		"kubernetes.master.tolerations":                     "dedicated=seatunnel:NoSchedule",
 		"kubernetes.worker.tolerations":                     "batch:NoExecute;spot=true",
-		"kubernetes.env.DB_PASS":                            "secret:db-secret:password",
+		"kubernetes.env.DB_PASS":                            "secret:db-secret/password",
 		"kubernetes.env-from.configmap":                     "shared-env",
 	}
 	for k, want := range wantProps {
@@ -622,4 +623,533 @@ func TestBuildApplicationRuntimeStatusCanceledVsFailed(t *testing.T) {
 	if byID["app-timeout-real"] == nil || byID["app-timeout-real"].State != AppStateFailed {
 		t.Fatalf("expected listed app-timeout-real as FAILED, got %+v", byID["app-timeout-real"])
 	}
+}
+
+func TestSerializeEnvVarValueSlashAndLegacyCompatibility(t *testing.T) {
+	cases := []struct {
+		name string
+		env  ApplicationEnvVar
+		want string
+	}{
+		{
+			name: "structured secret ref uses slash",
+			env:  ApplicationEnvVar{Name: "DB_PASS", SecretRef: "db-secret", Key: "password"},
+			want: "secret:db-secret/password",
+		},
+		{
+			name: "structured configmap ref uses slash",
+			env:  ApplicationEnvVar{Name: "APP_MODE", ConfigMapRef: "app-cfg", Key: "mode"},
+			want: "configmap:app-cfg/mode",
+		},
+		{
+			name: "legacy colon secret value normalizes to slash",
+			env:  ApplicationEnvVar{Name: "DB_PASS", Value: "secret:db-secret:password"},
+			want: "secret:db-secret/password",
+		},
+		{
+			name: "legacy colon configmap value normalizes to slash",
+			env:  ApplicationEnvVar{Name: "APP_MODE", Value: "configmap:app-cfg:mode"},
+			want: "configmap:app-cfg/mode",
+		},
+		{
+			name: "official slash string value preserved",
+			env:  ApplicationEnvVar{Name: "TOKEN", Value: "secret:auth-sec/api_token"},
+			want: "secret:auth-sec/api_token",
+		},
+		{
+			name: "legacy colon inside secret_ref field normalizes to slash",
+			env:  ApplicationEnvVar{Name: "TOKEN", SecretRef: "auth-sec:api_token"},
+			want: "secret:auth-sec/api_token",
+		},
+		{
+			name: "literal value containing colon stays verbatim",
+			env:  ApplicationEnvVar{Name: "ENDPOINT", Value: "http://stx:17800"},
+			want: "http://stx:17800",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := serializeEnvVarValue(tc.env); got != tc.want {
+				t.Fatalf("serializeEnvVarValue(%+v) = %q, want %q", tc.env, got, tc.want)
+			}
+		})
+	}
+
+	tpl := sampleAppTemplate()
+	tpl.Env = []ApplicationEnvVar{
+		{Name: "LEGACY_SEC", Value: "secret:legacy-sec:pw"},
+		{Name: "LEGACY_CM", Value: "configmap:legacy-cm:key1"},
+	}
+	assembled, err := AssembleApplicationResources(&ApplicationSubmitRequest{
+		Template:        tpl,
+		ApplicationID:   "env-compat-0123456789ab",
+		ApplicationName: "env-compat",
+		JobID:           2001,
+		JobConfig:       "env {}",
+	})
+	if err != nil {
+		t.Fatalf("AssembleApplicationResources failed: %v", err)
+	}
+	var specEncoded string
+	var gotSecRef, gotCMRef bool
+	for _, ev := range assembled.Job.Spec.Template.Spec.Containers[0].Env {
+		switch ev.Name {
+		case AppSpecEnvName:
+			specEncoded = ev.Value
+		case "LEGACY_SEC":
+			if ev.ValueFrom != nil && ev.ValueFrom.SecretKeyRef != nil && ev.ValueFrom.SecretKeyRef.Name == "legacy-sec" && ev.ValueFrom.SecretKeyRef.Key == "pw" {
+				gotSecRef = true
+			}
+		case "LEGACY_CM":
+			if ev.ValueFrom != nil && ev.ValueFrom.ConfigMapKeyRef != nil && ev.ValueFrom.ConfigMapKeyRef.Name == "legacy-cm" && ev.ValueFrom.ConfigMapKeyRef.Key == "key1" {
+				gotCMRef = true
+			}
+		}
+	}
+	if !gotSecRef || !gotCMRef {
+		t.Fatalf("expected legacy colon env values to bind Master Pod SecretKeyRef/ConfigMapKeyRef, got sec=%v cm=%v", gotSecRef, gotCMRef)
+	}
+	decoded, _ := base64.StdEncoding.DecodeString(specEncoded)
+	props := decodeJavaPropertiesForTest(string(decoded))
+	if props["kubernetes.env.LEGACY_SEC"] != "secret:legacy-sec/pw" {
+		t.Fatalf("expected slash format for LEGACY_SEC, got %q", props["kubernetes.env.LEGACY_SEC"])
+	}
+	if props["kubernetes.env.LEGACY_CM"] != "configmap:legacy-cm/key1" {
+		t.Fatalf("expected slash format for LEGACY_CM, got %q", props["kubernetes.env.LEGACY_CM"])
+	}
+}
+
+func TestApplicationEnvFromValidationPreventsOverwrite(t *testing.T) {
+	tpl := sampleAppTemplate()
+	tpl.EnvFrom = []ApplicationEnvFrom{
+		{Source: "secret", Name: "sec-a"},
+		{Source: "secret", Name: "sec-b"},
+	}
+	if err := tpl.Validate(); err == nil || !strings.Contains(err.Error(), "at most one secret") {
+		t.Fatalf("expected validation error for multiple secret env_from, got %v", err)
+	}
+
+	tpl.EnvFrom = []ApplicationEnvFrom{
+		{Source: "configmap", Name: "cm-a"},
+		{Source: "configmap", Name: "cm-b"},
+	}
+	if err := tpl.Validate(); err == nil || !strings.Contains(err.Error(), "at most one configmap") {
+		t.Fatalf("expected validation error for multiple configmap env_from, got %v", err)
+	}
+
+	tpl.EnvFrom = []ApplicationEnvFrom{
+		{Source: "secret", Name: "sec-a"},
+		{Source: "secret", Name: "sec-a"},
+		{Source: "configmap", Name: "cm-a"},
+	}
+	if err := tpl.Validate(); err != nil {
+		t.Fatalf("identical duplicate env_from should deduplicate cleanly, got %v", err)
+	}
+	assembled, err := AssembleApplicationResources(&ApplicationSubmitRequest{
+		Template:        tpl,
+		ApplicationID:   "envfrom-0123456789ab",
+		ApplicationName: "envfrom",
+		JobID:           2002,
+		JobConfig:       "env {}",
+	})
+	if err != nil {
+		t.Fatalf("AssembleApplicationResources failed: %v", err)
+	}
+	if len(assembled.Job.Spec.Template.Spec.Containers[0].EnvFrom) != 2 {
+		t.Fatalf("expected 2 deduplicated EnvFrom entries on Master Pod, got %+v", assembled.Job.Spec.Template.Spec.Containers[0].EnvFrom)
+	}
+}
+
+func TestSupportsAppMasterHTTPV2AndVersionAwareDefaults(t *testing.T) {
+	versionCases := []struct {
+		version string
+		want    bool
+	}{
+		{"", false},
+		{"latest", false},
+		{"2.3.12", false},
+		{"3.0.0", false},
+		{"3.1.0", false},
+		{"3.1.9", false},
+		{"3.1.9-SNAPSHOT", false},
+		{"3.2.0", true},
+		{"v3.2.0", true},
+		{"3.2.0-SNAPSHOT", true},
+		{"3.2.1", true},
+		{"3.3.0", true},
+		{"4.0.0", true},
+	}
+	for _, tc := range versionCases {
+		if got := SupportsAppMasterHTTPV2(tc.version); got != tc.want {
+			t.Fatalf("SupportsAppMasterHTTPV2(%q) = %v, want %v", tc.version, got, tc.want)
+		}
+	}
+
+	tpl31 := &ApplicationTemplateConfig{HostID: 1, Namespace: "ns", Image: "apache/seatunnel:3.1.0", ServiceAccount: "sa"}
+	tpl31.ApplyDefaults()
+	if tpl31.MasterHTTPPort == nil || *tpl31.MasterHTTPPort != 0 {
+		t.Fatalf("expected 3.1.0 default master_http_port=0, got %v", tpl31.MasterHTTPPort)
+	}
+
+	tpl32 := &ApplicationTemplateConfig{HostID: 1, Namespace: "ns", Image: "apache/seatunnel:3.2.0", ServiceAccount: "sa"}
+	tpl32.ApplyDefaults()
+	if tpl32.MasterHTTPPort == nil || *tpl32.MasterHTTPPort != 8080 {
+		t.Fatalf("expected 3.2.0 default master_http_port=8080, got %v", tpl32.MasterHTTPPort)
+	}
+
+	explicit8080 := 8080
+	tpl31Explicit := &ApplicationTemplateConfig{HostID: 1, Namespace: "ns", Version: "3.1.0", Image: "apache/seatunnel:3.1.0", ServiceAccount: "sa", MasterHTTPPort: &explicit8080}
+	tpl31Explicit.ApplyDefaults()
+	if *tpl31Explicit.MasterHTTPPort != 8080 {
+		t.Fatalf("expected explicit master_http_port=8080 preserved on 3.1.0, got %d", *tpl31Explicit.MasterHTTPPort)
+	}
+
+	explicitZero := 0
+	tpl32Disabled := &ApplicationTemplateConfig{HostID: 1, Namespace: "ns", Version: "3.2.0", Image: "apache/seatunnel:3.2.0", ServiceAccount: "sa", MasterHTTPPort: &explicitZero}
+	tpl32Disabled.ApplyDefaults()
+	if *tpl32Disabled.MasterHTTPPort != 0 {
+		t.Fatalf("expected explicit master_http_port=0 preserved on 3.2.0, got %d", *tpl32Disabled.MasterHTTPPort)
+	}
+}
+
+func TestEnableHazelcastRestV1PatchAndMasterOnlyMount(t *testing.T) {
+	patched, err := PatchHazelcastMasterRestV1("hazelcast:\n  cluster-name: custom\n  network:\n    rest-api:\n      enabled: false\n", true)
+	if err != nil {
+		t.Fatalf("PatchHazelcastMasterRestV1 enable failed: %v", err)
+	}
+	if !strings.Contains(patched, "enabled: true") || !strings.Contains(patched, "CLUSTER_WRITE") || !strings.Contains(patched, "cluster-name: custom") {
+		t.Fatalf("unexpected patched hazelcast yaml:\n%s", patched)
+	}
+	disabled, err := PatchHazelcastMasterRestV1(patched, false)
+	if err != nil || !strings.Contains(disabled, "enabled: false") {
+		t.Fatalf("expected rest-api disabled, err=%v yaml:\n%s", err, disabled)
+	}
+
+	tpl := &ApplicationTemplateConfig{
+		HostID:                1,
+		Namespace:             "analytics",
+		Image:                 "apache/seatunnel:3.1.0",
+		Version:               "3.1.0",
+		ServiceAccount:        "seatunnel-application",
+		EnableHazelcastRestV1: true,
+	}
+	tpl.ApplyDefaults()
+	assembled, err := AssembleApplicationResources(&ApplicationSubmitRequest{
+		Template:        tpl,
+		ApplicationID:   "hzv1-0123456789ab",
+		ApplicationName: "hzv1",
+		JobID:           2003,
+		JobConfig:       "env {}",
+	})
+	if err != nil {
+		t.Fatalf("AssembleApplicationResources with EnableHazelcastRestV1 failed: %v", err)
+	}
+	if len(assembled.ConfigMaps) != 1 {
+		t.Fatalf("expected 1 companion ConfigMap, got %d", len(assembled.ConfigMaps))
+	}
+	hzContent := assembled.ConfigMaps[0].Data["hazelcast-master.yaml"]
+	if !strings.Contains(hzContent, "enabled: true") || !strings.Contains(hzContent, "CLUSTER_WRITE") {
+		t.Fatalf("companion ConfigMap missing enabled rest-api hazelcast-master.yaml:\n%s", hzContent)
+	}
+	cmdJoined := strings.Join(assembled.Job.Spec.Template.Spec.Containers[0].Command, " ")
+	if !strings.Contains(cmdJoined, "-Dhazelcast.config=/opt/seatunnel/config/hazelcast-master.yaml") {
+		t.Fatalf("Master command missing -Dhazelcast.config: %s", cmdJoined)
+	}
+	var specEncoded string
+	for _, ev := range assembled.Job.Spec.Template.Spec.Containers[0].Env {
+		if ev.Name == AppSpecEnvName {
+			specEncoded = ev.Value
+		}
+	}
+	decoded, _ := base64.StdEncoding.DecodeString(specEncoded)
+	props := decodeJavaPropertiesForTest(string(decoded))
+	if props["kubernetes.master.hazelcast-config"] != "/opt/seatunnel/config/hazelcast-master.yaml" {
+		t.Fatalf("missing kubernetes.master.hazelcast-config in spec: %+v", props)
+	}
+	if _, hasWorkerHz := props["kubernetes.worker.hazelcast-config"]; hasWorkerHz {
+		t.Fatalf("EnableHazelcastRestV1 must not set kubernetes.worker.hazelcast-config")
+	}
+	if _, leakedWorkerMount := props["kubernetes.configmap.stx_runtime.mount.hazelcast-master.yaml"]; leakedWorkerMount {
+		t.Fatalf("hazelcast-master.yaml must only mount on Master Pod, not Worker spec")
+	}
+}
+
+func TestSubmitApplicationEventReportCompanionConfigMapAndOwnerRef(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("image_default injects event-report-http into job-owned companion ConfigMap", func(t *testing.T) {
+		cs := fake.NewSimpleClientset(
+			&corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: "seatunnel-application", Namespace: "analytics"}},
+		)
+		cs.PrependReactor("create", "jobs", func(action k8stesting.Action) (bool, runtime.Object, error) {
+			j := action.(k8stesting.CreateAction).GetObject().(*batchv1.Job)
+			j.UID = types.UID("uid-ev-1")
+			return false, j, nil
+		})
+		tpl := &ApplicationTemplateConfig{
+			HostID:         1,
+			Namespace:      "analytics",
+			Image:          "apache/seatunnel:3.1.0",
+			Version:        "3.1.0",
+			ServiceAccount: "seatunnel-application",
+			ConfigSource:   ApplicationConfigSource{Mode: ConfigSourceImageDefault},
+		}
+		tpl.ApplyDefaults()
+		mgr := NewApplicationManager(newFakeAppClientManager(cs))
+		res, err := mgr.SubmitApplication(ctx, &ApplicationSubmitRequest{
+			Template:        tpl,
+			ApplicationID:   "evapp-0123456789ab",
+			ApplicationName: "evapp",
+			JobID:           3001,
+			JobConfig:       "env {}",
+			EventReport: &ApplicationEventReportConfig{
+				CallbackURL:       "http://stx.example:17800/api/v1/sync/engine-events/7",
+				AuthToken:         "secret-tok",
+				ReportNonTerminal: true,
+			},
+		})
+		if err != nil {
+			t.Fatalf("SubmitApplication failed: %v", err)
+		}
+		cm, err := cs.CoreV1().ConfigMaps("analytics").Get(ctx, res.ApplicationID+"-runtime", metav1.GetOptions{})
+		if err != nil {
+			t.Fatalf("expected companion ConfigMap created: %v", err)
+		}
+		if len(cm.OwnerReferences) != 1 || cm.OwnerReferences[0].UID != types.UID("uid-ev-1") {
+			t.Fatalf("expected Job ownerReference on companion ConfigMap, got %+v", cm.OwnerReferences)
+		}
+		stYAML := cm.Data["seatunnel.yaml"]
+		if !strings.Contains(stYAML, "event-report-http") || !strings.Contains(stYAML, "http://stx.example:17800/api/v1/sync/engine-events/7") || !strings.Contains(stYAML, "Bearer secret-tok") || !strings.Contains(stYAML, "report-non-terminal-job-state: true") {
+			t.Fatalf("unexpected injected seatunnel.yaml:\n%s", stYAML)
+		}
+	})
+
+	t.Run("stx_managed merges base seatunnel.yaml without duplicate mountPath", func(t *testing.T) {
+		cs := fake.NewSimpleClientset(
+			&corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: "seatunnel-application", Namespace: "analytics"}},
+			&corev1.ConfigMap{
+				ObjectMeta: metav1.ObjectMeta{Name: "stx-app-cfg-demo", Namespace: "analytics"},
+				Data: map[string]string{
+					"seatunnel.yaml":          "seatunnel:\n  engine:\n    backup-count: 0\n",
+					"log4j2_client.properties": "rootLogger.level=INFO\n",
+				},
+			},
+		)
+		cs.PrependReactor("create", "jobs", func(action k8stesting.Action) (bool, runtime.Object, error) {
+			j := action.(k8stesting.CreateAction).GetObject().(*batchv1.Job).DeepCopy()
+			j.UID = types.UID("uid-ev-2")
+			return false, j, nil
+		})
+		tpl := &ApplicationTemplateConfig{
+			HostID:         1,
+			Namespace:      "analytics",
+			Image:          "apache/seatunnel:3.1.0",
+			Version:        "3.1.0",
+			ServiceAccount: "seatunnel-application",
+			ConfigSource: ApplicationConfigSource{
+				Mode:          ConfigSourceSTXManaged,
+				ConfigMapName: "stx-app-cfg-demo",
+				Files:         []string{"seatunnel.yaml", "log4j2_client.properties"},
+			},
+		}
+		tpl.ApplyDefaults()
+		mgr := NewApplicationManager(newFakeAppClientManager(cs))
+		res, err := mgr.SubmitApplication(ctx, &ApplicationSubmitRequest{
+			Template:        tpl,
+			ApplicationID:   "evmanaged-0123456789ab",
+			ApplicationName: "evmanaged",
+			JobID:           3002,
+			JobConfig:       "env {}",
+			EventReport: &ApplicationEventReportConfig{
+				CallbackURL:       "http://stx.example:17800/api/v1/sync/engine-events/8",
+				AuthToken:         "Bearer already-prefixed",
+				ReportNonTerminal: true,
+			},
+		})
+		if err != nil {
+			t.Fatalf("SubmitApplication failed: %v", err)
+		}
+		cm, err := cs.CoreV1().ConfigMaps("analytics").Get(ctx, res.ApplicationID+"-runtime", metav1.GetOptions{})
+		if err != nil {
+			t.Fatalf("expected companion ConfigMap: %v", err)
+		}
+		if !strings.Contains(cm.Data["seatunnel.yaml"], "backup-count: 0") || !strings.Contains(cm.Data["seatunnel.yaml"], "Bearer already-prefixed") || strings.Contains(cm.Data["seatunnel.yaml"], "Bearer Bearer") {
+			t.Fatalf("expected merged base seatunnel.yaml without double Bearer:\n%s", cm.Data["seatunnel.yaml"])
+		}
+		job, err := cs.BatchV1().Jobs("analytics").Get(ctx, res.ApplicationID, metav1.GetOptions{})
+		if err != nil {
+			t.Fatalf("get job: %v", err)
+		}
+		seenPaths := map[string]int{}
+		for _, m := range job.Spec.Template.Spec.Containers[0].VolumeMounts {
+			seenPaths[m.MountPath]++
+		}
+		if seenPaths["/opt/seatunnel/config/seatunnel.yaml"] != 1 {
+			t.Fatalf("expected exactly one seatunnel.yaml mount, got %+v", seenPaths)
+		}
+		if seenPaths["/opt/seatunnel/config/log4j2_client.properties"] != 1 {
+			t.Fatalf("expected base log4j2_client.properties mount preserved, got %+v", seenPaths)
+		}
+	})
+}
+
+func TestApplicationExtraConfigMapsAndSecretProtocol(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("extra configmaps ref + inline data + extra_secret_data", func(t *testing.T) {
+		cs := fake.NewSimpleClientset(
+			&corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: "seatunnel-application", Namespace: "analytics"}},
+			&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "hadoop-cm", Namespace: "analytics"}, Data: map[string]string{"core-site.xml": "<configuration/>"}},
+		)
+		cs.PrependReactor("create", "jobs", func(action k8stesting.Action) (bool, runtime.Object, error) {
+			j := action.(k8stesting.CreateAction).GetObject().(*batchv1.Job)
+			j.UID = types.UID("uid-extra-1")
+			return false, j, nil
+		})
+		tpl := &ApplicationTemplateConfig{
+			HostID:         1,
+			Namespace:      "analytics",
+			Image:          "apache/seatunnel:3.2.0",
+			Version:        "3.2.0",
+			ServiceAccount: "seatunnel-application",
+			ExtraConfigMaps: []ApplicationConfigMapEntry{
+				{
+					Entry:      "hadoop",
+					Ref:        "hadoop-cm",
+					MountPaths: map[string]string{"core-site.xml": "/etc/hadoop/core-site.xml"},
+				},
+				{
+					Entry:      "custom",
+					Data:       map[string]string{"extra.properties": "k=v\n"},
+					MountPaths: map[string]string{"extra.properties": "/opt/seatunnel/config/extra.properties"},
+				},
+			},
+			ExtraSecretData: map[string]string{
+				"API_TOKEN": "super-secret-value",
+			},
+		}
+		tpl.ApplyDefaults()
+		mgr := NewApplicationManager(newFakeAppClientManager(cs))
+		res, err := mgr.SubmitApplication(ctx, &ApplicationSubmitRequest{
+			Template:        tpl,
+			ApplicationID:   "extra-0123456789ab",
+			ApplicationName: "extra",
+			JobID:           4001,
+			JobConfig:       "env {}",
+		})
+		if err != nil {
+			t.Fatalf("SubmitApplication failed: %v", err)
+		}
+		createdCM, err := cs.CoreV1().ConfigMaps("analytics").Get(ctx, "extra-0123456789ab-cfg-custom", metav1.GetOptions{})
+		if err != nil {
+			t.Fatalf("expected inline data ConfigMap created: %v", err)
+		}
+		if len(createdCM.OwnerReferences) != 1 || createdCM.OwnerReferences[0].UID != types.UID("uid-extra-1") {
+			t.Fatalf("expected Job ownerReference on inline extra ConfigMap, got %+v", createdCM.OwnerReferences)
+		}
+		sec, err := cs.CoreV1().Secrets("analytics").Get(ctx, res.ApplicationID, metav1.GetOptions{})
+		if err != nil || sec.StringData["API_TOKEN"] != "super-secret-value" || sec.StringData[AppJobConfigKey] != "env {}" {
+			t.Fatalf("expected job secret carrying job.conf and API_TOKEN, err=%v data=%+v", err, sec)
+		}
+		job, err := cs.BatchV1().Jobs("analytics").Get(ctx, res.ApplicationID, metav1.GetOptions{})
+		if err != nil {
+			t.Fatalf("get job: %v", err)
+		}
+		var specEncoded string
+		for _, ev := range job.Spec.Template.Spec.Containers[0].Env {
+			if ev.Name == AppSpecEnvName {
+				specEncoded = ev.Value
+			}
+		}
+		decoded, _ := base64.StdEncoding.DecodeString(specEncoded)
+		if strings.Contains(string(decoded), "super-secret-value") {
+			t.Fatalf("extra_secret_data value leaked into SEATUNNEL_APPLICATION_SPECIFICATION")
+		}
+		props := decodeJavaPropertiesForTest(string(decoded))
+		if props["kubernetes.configmap.hadoop.ref"] != "hadoop-cm" || props["kubernetes.configmap.hadoop.mount.core-site.xml"] != "/etc/hadoop/core-site.xml" {
+			t.Fatalf("missing hadoop extra configmap props: %+v", props)
+		}
+		if props["kubernetes.configmap.custom.ref"] != "extra-0123456789ab-cfg-custom" || props["kubernetes.configmap.custom.mount.extra.properties"] != "/opt/seatunnel/config/extra.properties" {
+			t.Fatalf("missing custom extra configmap props: %+v", props)
+		}
+		if val, ok := props["kubernetes.secret.data.API_TOKEN"]; !ok || val != "" {
+			t.Fatalf("expected empty marker for kubernetes.secret.data.API_TOKEN, ok=%v val=%q", ok, val)
+		}
+	})
+
+	t.Run("secret_ref mounts external secret and separates job.conf secret", func(t *testing.T) {
+		tpl := &ApplicationTemplateConfig{
+			HostID:         1,
+			Namespace:      "analytics",
+			Image:          "apache/seatunnel:3.2.0",
+			Version:        "3.2.0",
+			ServiceAccount: "seatunnel-application",
+			SecretRef:      "corp-runtime-secret",
+		}
+		tpl.ApplyDefaults()
+		assembled, err := AssembleApplicationResources(&ApplicationSubmitRequest{
+			Template:        tpl,
+			ApplicationID:   "secref-0123456789ab",
+			ApplicationName: "secref",
+			JobID:           4002,
+			JobConfig:       "env {}",
+		})
+		if err != nil {
+			t.Fatalf("AssembleApplicationResources failed: %v", err)
+		}
+		if _, ok := assembled.ReferencedSecrets["corp-runtime-secret"]; !ok {
+			t.Fatalf("expected corp-runtime-secret in ReferencedSecrets, got %+v", assembled.ReferencedSecrets)
+		}
+		var specEncoded string
+		for _, ev := range assembled.Job.Spec.Template.Spec.Containers[0].Env {
+			if ev.Name == AppSpecEnvName {
+				specEncoded = ev.Value
+			}
+		}
+		decoded, _ := base64.StdEncoding.DecodeString(specEncoded)
+		props := decodeJavaPropertiesForTest(string(decoded))
+		if props["kubernetes.secret-ref"] != "corp-runtime-secret" {
+			t.Fatalf("expected kubernetes.secret-ref=corp-runtime-secret, got %q", props["kubernetes.secret-ref"])
+		}
+		if _, hasSecretData := props["kubernetes.secret.data.job.conf"]; hasSecretData {
+			t.Fatalf("kubernetes.secret-ref must not coexist with kubernetes.secret.data.*")
+		}
+		if props["kubernetes.job-config-file"] != "/etc/seatunnel-secrets/application-job/job.conf" {
+			t.Fatalf("unexpected job-config-file path: %q", props["kubernetes.job-config-file"])
+		}
+	})
+
+	t.Run("validation rejects secret_ref + extra_secret_data and invalid extra_configmaps", func(t *testing.T) {
+		tpl := sampleAppTemplate()
+		tpl.SecretRef = "ext-sec"
+		tpl.ExtraSecretData = map[string]string{"K": "V"}
+		if err := tpl.Validate(); err == nil || !strings.Contains(err.Error(), "secret_ref") {
+			t.Fatalf("expected mutual exclusion error, got %v", err)
+		}
+
+		tpl.SecretRef = ""
+		tpl.ExtraSecretData = map[string]string{AppJobConfigKey: "bad"}
+		if err := tpl.Validate(); err == nil || !strings.Contains(err.Error(), AppJobConfigKey) {
+			t.Fatalf("expected job.conf override rejection, got %v", err)
+		}
+
+		tpl.ExtraSecretData = nil
+		tpl.ExtraConfigMaps = []ApplicationConfigMapEntry{{Entry: "runtime", Ref: "x", MountPaths: map[string]string{"a": "/a"}}}
+		if err := tpl.Validate(); err == nil || !strings.Contains(err.Error(), "reserved") {
+			t.Fatalf("expected reserved entry rejection, got %v", err)
+		}
+
+		tpl.ExtraConfigMaps = []ApplicationConfigMapEntry{{Entry: "dup", Ref: "x", Data: map[string]string{"a": "1"}}}
+		if err := tpl.Validate(); err == nil || !strings.Contains(err.Error(), "both ref and data") {
+			t.Fatalf("expected ref+data mutual exclusion error, got %v", err)
+		}
+
+		var aliased ApplicationConfigMapEntry
+		if err := json.Unmarshal([]byte(`{"entry_name":"hadoop","ref":"hadoop-cm","mount_paths":{"core-site.xml":"/etc/hadoop/core-site.xml"}}`), &aliased); err != nil {
+			t.Fatalf("unmarshal entry_name alias failed: %v", err)
+		}
+		if aliased.Entry != "hadoop" || aliased.Ref != "hadoop-cm" {
+			t.Fatalf("expected entry_name alias mapped to Entry, got %+v", aliased)
+		}
+	})
 }

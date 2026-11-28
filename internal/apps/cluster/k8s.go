@@ -112,11 +112,12 @@ type K8sClusterCreateRequest struct {
 func sessionConfigFromRequest(req *K8sClusterCreateRequest) (*k8s.SessionConfig, error) {
 	cfg := &k8s.SessionConfig{
 		HostID:             req.HostID,
-		Version:            req.Version,
+		Version:            strings.TrimSpace(req.Version),
 		Namespace:          req.Namespace,
 		ManagementSource:   k8s.ManagementSource(req.ManagementSource),
 		AccessMode:         k8s.AccessMode(req.AccessMode),
 		ExternalBaseURL:    req.ExternalBaseURL,
+		STXCallbackURL:     strings.TrimSpace(req.STXCallbackURL),
 		Image:              req.Image,
 		ImagePullPolicy:    req.ImagePullPolicy,
 		ServiceAccount:     req.ServiceAccount,
@@ -241,7 +242,6 @@ func (s *Service) CreateKubernetes(ctx context.Context, req *K8sClusterCreateReq
 		return nil, err
 	}
 	if req.EnableEventChannel && strings.TrimSpace(req.STXCallbackURL) != "" {
-
 		override := strings.TrimSpace(req.STXCallbackURL)
 		parsed, parseErr := urlpkg.Parse(override)
 		if parseErr != nil || parsed == nil || IsLoopbackCallbackHost(parsed.Hostname()) {
@@ -249,16 +249,23 @@ func (s *Service) CreateKubernetes(ctx context.Context, req *K8sClusterCreateReq
 		}
 	}
 
+	effectiveVersion := strings.TrimSpace(req.Version)
+	if effectiveVersion == "" {
+		if tag := imageTagVersion(cfg.Image); tag != "" && semverLikeTag(tag) {
+			effectiveVersion = tag
+		}
+	}
+	cfg.Version = effectiveVersion
+
 	initialStatus := ClusterStatusCreated
 	if cfg.ManagementSource == k8s.ManagementSourceSTXDeployed {
-
 		initialStatus = ClusterStatusDeploying
 	}
 	cluster := &Cluster{
 		Name:           req.Name,
 		ClusterCode:    code,
 		Description:    req.Description,
-		Version:        req.Version,
+		Version:        effectiveVersion,
 		DeploymentMode: deploymentModeFromRequest(req),
 		Status:         initialStatus,
 		InfraType:      string(infra.TypeK8sSession),
@@ -269,7 +276,6 @@ func (s *Service) CreateKubernetes(ctx context.Context, req *K8sClusterCreateReq
 	if cfg.ManagementSource == k8s.ManagementSourceSTXDeployed {
 		names := k8s.ResourceNamesFor(cluster.EffectiveClusterCode())
 		if cfg.IsHybrid() {
-
 			if cfg.HybridWorkloadName == "" {
 				cfg.HybridWorkloadName = names.MasterSTS + "-hybrid"
 			}
@@ -295,7 +301,6 @@ func (s *Service) CreateKubernetes(ctx context.Context, req *K8sClusterCreateReq
 		}
 	}
 	if cfg.ManagementSource != k8s.ManagementSourceSTXDeployed {
-
 		if missing := verifyAdoptedK8sObjectsExist(ctx, s.k8sManager, cfg); len(missing) > 0 {
 			return nil, fmt.Errorf("%s: %s", locale.Pick(ctx, "纳管对象在 K8s 中不存在", "adoption targets missing in Kubernetes"), strings.Join(missing, "；"))
 		}
@@ -305,47 +310,95 @@ func (s *Service) CreateKubernetes(ctx context.Context, req *K8sClusterCreateReq
 		return nil, err
 	}
 
+	var eventChannelErr error
 	if cfg.ManagementSource == k8s.ManagementSourceSTXDeployed {
-
 		if err := s.ensureK8sRegistryCredential(ctx, cfg, cluster); err != nil {
 			_ = s.repo.Delete(ctx, cluster.ID)
 			return nil, err
 		}
 		resolvedSA, createRBAC := s.resolveK8sServiceAccountWithRBAC(ctx, req.HostID, cfg.Namespace, cfg.ServiceAccount, nil)
 		cfg.ServiceAccount = resolvedSA
-		deployer := k8s.NewSessionManager(s.k8sManager)
-		if _, err := deployer.Deploy(ctx, &k8s.DeployOptions{Config: cfg, ClusterCode: cluster.EffectiveClusterCode(), ClusterID: cluster.ID, CreateRBAC: createRBAC}); err != nil {
 
+		k8sJSON, err := k8sConfigJSON(cfg)
+		if err != nil {
+			_ = s.repo.Delete(ctx, cluster.ID)
+			return nil, err
+		}
+		cluster.Config["kubernetes"] = k8sJSON
+		if err := s.repo.Update(ctx, cluster); err != nil {
+			_ = s.repo.Delete(ctx, cluster.ID)
+			return nil, err
+		}
+
+		deployer := k8s.NewSessionManager(s.k8sManager)
+		deployOpts := &k8s.DeployOptions{
+			Config:      cfg,
+			ClusterCode: cluster.EffectiveClusterCode(),
+			ClusterID:   cluster.ID,
+			CreateRBAC:  createRBAC,
+		}
+		failDeploy := func(deployErr error) (*CreateKubernetesResult, error) {
 			cleanupErr := cleanupFailedK8sDeploy(ctx, s.k8sManager, cfg, cluster.EffectiveClusterCode())
 			if cleanupErr == nil {
 				_ = s.repo.Delete(ctx, cluster.ID)
-				return nil, fmt.Errorf("deploy kubernetes resources: %w", err)
+				return nil, fmt.Errorf("deploy kubernetes resources: %w", deployErr)
 			}
 			cluster.Status = ClusterStatusError
-			cluster.Config["deploy_error"] = fmt.Sprintf("%s: %v; cleanup: %v", locale.Pick(ctx, "部署失败且自动回收不完整", "deploy failed and automatic cleanup incomplete"), err, cleanupErr)
+			cluster.Config["deploy_error"] = fmt.Sprintf("%s: %v; cleanup: %v", locale.Pick(ctx, "部署失败且自动回收不完整", "deploy failed and automatic cleanup incomplete"), deployErr, cleanupErr)
 			_ = s.repo.Update(ctx, cluster)
-			return nil, fmt.Errorf("deploy kubernetes resources: %w", err)
+			return nil, fmt.Errorf("deploy kubernetes resources: %w", deployErr)
+		}
+
+		if req.EnableEventChannel && s.k8sEventChannelEnabler != nil {
+			if preparer, ok := s.k8sEventChannelEnabler.(K8sEventChannelPreparer); ok {
+				prepared, prepErr := preparer.PrepareEventChannelForK8sDeploy(ctx, cluster.ID, effectiveVersion, req.STXCallbackURL)
+				if prepErr != nil {
+					eventChannelErr = prepErr
+				} else if prepared != nil && strings.TrimSpace(prepared.CallbackURL) != "" {
+					deployOpts.EventReport = &k8s.ApplicationEventReportConfig{
+						CallbackURL:       prepared.CallbackURL,
+						AuthToken:         prepared.AuthToken,
+						ReportNonTerminal: prepared.ReportNonTerminal,
+					}
+				}
+				if _, err := deployer.Deploy(ctx, deployOpts); err != nil {
+					return failDeploy(err)
+				}
+			} else {
+				if _, err := deployer.DeployConfigMap(ctx, deployOpts); err != nil {
+					return failDeploy(err)
+				}
+				eventChannelErr = s.k8sEventChannelEnabler.EnableEventChannelForK8sDeploy(ctx, cluster.ID, effectiveVersion, req.STXCallbackURL)
+				if _, err := deployer.DeployWorkloads(ctx, deployOpts); err != nil {
+					return failDeploy(err)
+				}
+			}
+			if fresh, getErr := s.repo.GetByID(ctx, cluster.ID, false); getErr == nil && fresh != nil {
+				cluster = fresh
+			}
+		} else {
+			if _, err := deployer.Deploy(ctx, deployOpts); err != nil {
+				return failDeploy(err)
+			}
+		}
+	} else {
+		k8sJSON, err := k8sConfigJSON(cfg)
+		if err != nil {
+			return nil, err
+		}
+		cluster.Config["kubernetes"] = k8sJSON
+		cluster.Status = ClusterStatusRunning
+		if err := s.repo.Update(ctx, cluster); err != nil {
+			return nil, err
+		}
+		if req.EnableEventChannel && s.k8sEventChannelEnabler != nil {
+			eventChannelErr = s.k8sEventChannelEnabler.EnableEventChannelForK8sDeploy(ctx, cluster.ID, "", req.STXCallbackURL)
+			if fresh, getErr := s.repo.GetByID(ctx, cluster.ID, false); getErr == nil && fresh != nil {
+				cluster = fresh
+			}
 		}
 	}
 
-	k8sJSON, err := k8sConfigJSON(cfg)
-	if err != nil {
-		return nil, err
-	}
-	cluster.Config["kubernetes"] = k8sJSON
-
-	if cfg.ManagementSource != k8s.ManagementSourceSTXDeployed {
-		cluster.Status = ClusterStatusRunning
-	}
-	if err := s.repo.Update(ctx, cluster); err != nil {
-		return nil, err
-	}
-
-	var eventChannelErr error
-	if req.EnableEventChannel && s.k8sEventChannelEnabler != nil {
-
-		eventChannelErr = s.k8sEventChannelEnabler.EnableEventChannelForK8sDeploy(ctx, cluster.ID, req.Version, req.STXCallbackURL)
-	}
 	proxyStatus := s.EnsureK8sJavaProxy(ctx, cluster)
 	result := &CreateKubernetesResult{Cluster: cluster, ProxyStatus: proxyStatus}
 	if eventChannelErr != nil {

@@ -17,13 +17,8 @@
 
 package operation
 
-// k8sOperationSpecs 登记 K8s 会话底座全部新增操作（host 侧只读探活 + cluster 侧生命周期）。
-// k8sOperationSpecs registers every new K8s session-foundation operation (host-side read-only
-// probes plus cluster-side lifecycle operations).
 func k8sOperationSpecs() []OperationSpec {
 	return []OperationSpec{
-		// Host 侧只读操作（R0 无需确认）。
-		// Host-side read-only operations (R0, no confirmation needed).
 		k8sReadOperation(
 			"host.test-connection", []string{"host", "test-connection"}, "Test kubernetes host connectivity and RBAC",
 			"POST", "/api/v1/hosts/:id/test-connection",
@@ -49,29 +44,26 @@ func k8sOperationSpecs() []OperationSpec {
 			"stx host k8s-namespaces 1",
 		),
 		k8sReadOperation(
-			"host.k8s-namespace-objects", []string{"host", "k8s-namespace-objects"}, "List existing namespace objects (secrets/serviceaccounts/pvcs/configmaps)",
+			"host.k8s-namespace-objects", []string{"host", "k8s-namespace-objects"}, "List existing namespace objects (secrets/serviceaccounts/pvcs/configmaps/sa_pull_secrets)",
 			"GET", "/api/v1/hosts/:id/k8s/namespaces/:namespace/objects",
 			[]InputSpec{
 				{Name: "id", Location: InputPath, Required: true, Description: "Host ID"},
 				{Name: "namespace", Location: InputPath, Required: true, Description: "Namespace"},
-				{Name: "kind", Location: InputQuery, Required: true, Description: "secrets|serviceaccounts|pvcs|configmaps"},
+				{Name: "kind", Location: InputQuery, Required: true, Description: "secrets|serviceaccounts|pvcs|configmaps|sa_pull_secrets"},
+				{Name: "sa", Location: InputQuery, Required: false, Description: "ServiceAccount name when kind=sa_pull_secrets"},
 			},
 			"stx host k8s-namespace-objects 1 seatunnel --kind secrets",
 		),
 		k8sReadOperation(
 			"host.k8s-discover", []string{"host", "k8s-discover"}, "Discover adoptable SeaTunnel clusters in a namespace",
 			"GET", "/api/v1/hosts/:id/k8s/discover",
-			// 不登记 namespace 查询参数：生成式 CLI 的 --namespace 已被本地命名空间占用，
-			// 服务端会回退到 Host 默认 Namespace，扫描其他 Namespace 走 API/Web。
-			// The namespace query input is not registered: the generated CLI's --namespace flag is
-			// already taken by the local CLI namespace; the server falls back to the host default
-			// namespace, and scanning other namespaces goes through API/Web.
-			[]InputSpec{{Name: "id", Location: InputPath, Required: true, Description: "Host ID"}},
-			"stx host k8s-discover 1",
+			[]InputSpec{
+				{Name: "id", Location: InputPath, Required: true, Description: "Host ID"},
+				{Name: "namespace", Flag: "k8s-namespace", Location: InputQuery, Required: false, Description: "Target Kubernetes namespace"},
+			},
+			"stx host k8s-discover 1 --k8s-namespace seatunnel",
 		),
 
-		// Cluster 侧生命周期操作。
-		// Cluster-side lifecycle operations.
 		clusterBodyOperation(
 			"cluster.kubernetes-create", []string{"cluster", "kubernetes-create"}, "Create a kubernetes cluster (adopt or deploy)",
 			"POST", "/api/v1/clusters/kubernetes", RiskR1,
@@ -91,8 +83,8 @@ func k8sOperationSpecs() []OperationSpec {
 			"stx cluster k8s-scale 1 --component worker --replicas 3 --confirm",
 			[]InputSpec{
 				{Name: "id", Location: InputPath, Required: true, Description: "Cluster ID"},
-				{Name: "component", Location: InputBody, Required: true, Description: "master or worker"},
-				{Name: "replicas", Location: InputBody, Required: true, Description: "Target replicas"},
+				{Name: "component", Location: InputBody, Required: true, Description: "master, worker, or hybrid"},
+				{Name: "replicas", Location: InputBody, Type: "int", Required: true, Description: "Target replicas"},
 			},
 		),
 		clusterGeneratedOperation(
@@ -102,7 +94,7 @@ func k8sOperationSpecs() []OperationSpec {
 			"stx cluster k8s-rollout-restart 1 --component worker --confirm",
 			[]InputSpec{
 				{Name: "id", Location: InputPath, Required: true, Description: "Cluster ID"},
-				{Name: "component", Location: InputBody, Required: true, Description: "master or worker"},
+				{Name: "component", Location: InputBody, Required: true, Description: "master, worker, or hybrid"},
 			},
 		),
 		clusterNonCLIWriteOperation(
@@ -122,6 +114,7 @@ func k8sOperationSpecs() []OperationSpec {
 			[]InputSpec{
 				{Name: "id", Location: InputPath, Required: true, Description: "Cluster ID"},
 				{Name: "image", Location: InputBody, Required: true, Description: "New image tag"},
+				{Name: "target_version", Flag: "target-version", Location: InputBody, Required: false, Description: "Optional target SeaTunnel version"},
 			},
 		),
 		clusterGeneratedOperation(
@@ -143,7 +136,7 @@ func k8sOperationSpecs() []OperationSpec {
 			[]InputSpec{
 				{Name: "id", Location: InputPath, Required: true, Description: "Cluster ID"},
 				{Name: "pod", Location: InputPath, Required: true, Description: "Pod name"},
-				{Name: "tail_lines", Location: InputQuery, Required: false, Description: "Tail line count"},
+				{Name: "tail_lines", Flag: "tail-lines", Aliases: []string{"tail_lines"}, Location: InputQuery, Required: false, Description: "Tail line count"},
 			},
 			"stx cluster k8s-pod-logs 1 seatunnel-worker-0 --tail-lines 200",
 		),
@@ -166,8 +159,6 @@ func k8sOperationSpecs() []OperationSpec {
 			"stx cluster k8s-configmap-update 1 seatunnel.yaml --request-file cm.json --confirm",
 		),
 
-		// Kubernetes Application 模板、预检、默认配置与临时实例管理操作。
-		// Kubernetes Application template, precheck, default config, and ephemeral instance operations.
 		clusterBodyOperation(
 			"cluster.k8s-app-template-create", []string{"cluster", "k8s-app-template-create"}, "Create a Kubernetes Application template",
 			"POST", "/api/v1/clusters/kubernetes/application-templates", RiskR1,
@@ -228,9 +219,6 @@ func k8sOperationSpecs() []OperationSpec {
 	}
 }
 
-// k8sReadOperation 登记 host 侧只读操作（test-connection 用 POST 但语义只读，不写 K8s 对象）。
-// k8sReadOperation registers host-side read-only operations (test-connection uses POST but is
-// semantically read-only and never writes K8s objects).
 func k8sReadOperation(id string, commandPath []string, summary, method, route string, inputs []InputSpec, example string) OperationSpec {
 	return OperationSpec{
 		ID: id, CommandPath: commandPath, Summary: summary, GeneratedCLI: true, Method: method, Route: route,
@@ -241,16 +229,11 @@ func k8sReadOperation(id string, commandPath []string, summary, method, route st
 	}
 }
 
-// k8sClusterReadOperation 登记 cluster 侧只读操作。
-// k8sClusterReadOperation registers cluster-side read-only operations.
 func k8sClusterReadOperation(id string, commandPath []string, summary, method, route string, inputs []InputSpec, example string) OperationSpec {
 	spec := k8sReadOperation(id, commandPath, summary, method, route, inputs, example)
 	return spec
 }
 
-// k8sManualReadOperation 登记由专用 CLI 处理的 K8s 只读操作（如带凭据文件参数的预检与 kubeconfig 解析）。
-// k8sManualReadOperation registers a read-only K8s operation handled by custom CLI commands
-// (e.g. draft credential probe and kubeconfig inspection with @file inputs).
 func k8sManualReadOperation(id string, commandPath []string, summary, method, route string, inputs []InputSpec, example string) OperationSpec {
 	return OperationSpec{
 		ID: id, CommandPath: commandPath, Summary: summary, GeneratedCLI: false, Method: method, Route: route,

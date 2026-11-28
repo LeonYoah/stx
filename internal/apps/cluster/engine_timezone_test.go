@@ -21,6 +21,8 @@ import (
 	"context"
 	"testing"
 	"time"
+
+	"github.com/LeonYoah/stx/internal/pkg/infra"
 )
 
 func TestEngineLocationUsesOnlineMasterHeartbeatTimezone(t *testing.T) {
@@ -77,5 +79,72 @@ func TestEngineLocationUsesOnlineMasterHeartbeatTimezone(t *testing.T) {
 	loc := service.EngineLocation(context.Background(), clusterInfo.ID)
 	if loc == nil || loc.String() != "Asia/Shanghai" {
 		t.Fatalf("expected Asia/Shanghai from master heartbeat, got %v", loc)
+	}
+}
+
+func TestEngineLocationReturnsUTCForKubernetesWithoutEnvOverride(t *testing.T) {
+	t.Setenv("STX_SEATUNNEL_TIMEZONE", "")
+	db, cleanup := setupServiceTestDB(t)
+	defer cleanup()
+
+	repo := NewRepository(db)
+	hostProvider := NewMockHostProvider()
+	lastHeartbeat := time.Now()
+	hostProvider.AddHost(&HostInfo{
+		ID:            15,
+		Name:          "k8s-host",
+		HostType:      "kubernetes",
+		LastHeartbeat: &lastHeartbeat,
+		Timezone:      "Asia/Shanghai",
+	})
+	service := NewService(repo, hostProvider, nil)
+
+	hostID := uint(15)
+	k8sCluster := &Cluster{
+		Name:           "k8s-tz-default",
+		ClusterCode:    "k8stz",
+		DeploymentMode: DeploymentModeSeparated,
+		Version:        "3.1.0",
+		Status:         ClusterStatusRunning,
+		InfraType:      string(infra.TypeK8sSession),
+		K8sHostID:      &hostID,
+	}
+	if err := repo.Create(context.Background(), k8sCluster); err != nil {
+		t.Fatalf("create k8s cluster: %v", err)
+	}
+
+	loc := service.EngineLocation(context.Background(), k8sCluster.ID)
+	if loc != time.UTC {
+		t.Fatalf("expected time.UTC for k8s cluster, got %v", loc)
+	}
+
+	serviceWithoutHostProvider := NewService(repo, nil, nil)
+	if loc2 := serviceWithoutHostProvider.EngineLocation(context.Background(), k8sCluster.ID); loc2 != time.UTC {
+		t.Fatalf("expected time.UTC for k8s cluster without hostProvider, got %v", loc2)
+	}
+}
+
+func TestEngineLocationHonorsEnvOverrideForKubernetes(t *testing.T) {
+	t.Setenv("STX_SEATUNNEL_TIMEZONE", "Asia/Tokyo")
+	db, cleanup := setupServiceTestDB(t)
+	defer cleanup()
+
+	repo := NewRepository(db)
+	service := NewService(repo, nil, nil)
+	k8sCluster := &Cluster{
+		Name:           "k8s-tz-override",
+		ClusterCode:    "k8stzov",
+		DeploymentMode: DeploymentModeSeparated,
+		Version:        "3.1.0",
+		Status:         ClusterStatusRunning,
+		InfraType:      string(infra.TypeK8sSession),
+	}
+	if err := repo.Create(context.Background(), k8sCluster); err != nil {
+		t.Fatalf("create k8s cluster: %v", err)
+	}
+
+	loc := service.EngineLocation(context.Background(), k8sCluster.ID)
+	if loc == nil || loc.String() != "Asia/Tokyo" {
+		t.Fatalf("expected Asia/Tokyo from env override, got %v", loc)
 	}
 }

@@ -468,8 +468,6 @@ func TestRegistryErrorGroupListExposesOccurrenceFilters(t *testing.T) {
 	spec := byID["diagnostics.error.group.list"]
 	require.Contains(t, spec.Input, InputSpec{Name: "min_occurrences", Location: InputQuery, Description: "Minimum occurrence count (inclusive)"})
 	require.Contains(t, spec.Input, InputSpec{Name: "max_occurrences", Location: InputQuery, Description: "Maximum occurrence count (inclusive)"})
-	// 频次过滤只挂在错误组列表，事件列表不暴露。
-	// Occurrence filters live on the group list only; the event list must not expose them.
 	for _, input := range byID["diagnostics.error.event.list"].Input {
 		require.NotContains(t, []string{"min_occurrences", "max_occurrences"}, input.Name)
 	}
@@ -503,29 +501,25 @@ func TestValidateRejectsNormalRouteException(t *testing.T) {
 	require.ErrorContains(t, err, "invalid exception mode")
 }
 
-// TestK8sOperationsRegistered 锁定 K8s 会话底座全部新增操作的路由/方法/风险等级契约，
-// 防止 CLI 对齐漂移。
-// TestK8sOperationsRegistered pins the route/method/risk contract of every new K8s
-// session-foundation operation, guarding against CLI alignment drift.
 func TestK8sOperationsRegistered(t *testing.T) {
 	expect := map[string]struct {
 		method string
 		route  string
 		risk   RiskLevel
 	}{
-		"host.test-connection":         {"POST", "/api/v1/hosts/:id/test-connection", RiskR0},
-		"host.k8s-test-draft":          {"POST", "/api/v1/hosts/k8s/test-connection", RiskR0},
-		"host.k8s-inspect-kubeconfig":  {"POST", "/api/v1/hosts/k8s/inspect-kubeconfig", RiskR0},
-		"host.k8s-namespaces":          {"GET", "/api/v1/hosts/:id/k8s/namespaces", RiskR0},
-		"host.k8s-namespace-objects":   {"GET", "/api/v1/hosts/:id/k8s/namespaces/:namespace/objects", RiskR0},
-		"host.k8s-discover":            {"GET", "/api/v1/hosts/:id/k8s/discover", RiskR0},
-		"cluster.kubernetes-create":    {"POST", "/api/v1/clusters/kubernetes", RiskR1},
-		"cluster.k8s-scale":            {"POST", "/api/v1/clusters/:id/k8s/scale", RiskR1},
-		"cluster.k8s-rollout-restart":  {"POST", "/api/v1/clusters/:id/k8s/rollout-restart", RiskR1},
-		"cluster.k8s-upgrade-image":    {"POST", "/api/v1/clusters/:id/k8s/upgrade-image", RiskR1},
-		"cluster.k8s-pods":             {"GET", "/api/v1/clusters/:id/k8s/pods", RiskR0},
-		"cluster.k8s-pod-logs":         {"GET", "/api/v1/clusters/:id/k8s/pods/:pod/logs", RiskR0},
-		"cluster.k8s-java-proxy-retry": {"POST", "/api/v1/clusters/:id/k8s/java-proxy/retry", RiskR1},
+		"host.test-connection":            {"POST", "/api/v1/hosts/:id/test-connection", RiskR0},
+		"host.k8s-test-draft":             {"POST", "/api/v1/hosts/k8s/test-connection", RiskR0},
+		"host.k8s-inspect-kubeconfig":     {"POST", "/api/v1/hosts/k8s/inspect-kubeconfig", RiskR0},
+		"host.k8s-namespaces":             {"GET", "/api/v1/hosts/:id/k8s/namespaces", RiskR0},
+		"host.k8s-namespace-objects":      {"GET", "/api/v1/hosts/:id/k8s/namespaces/:namespace/objects", RiskR0},
+		"host.k8s-discover":               {"GET", "/api/v1/hosts/:id/k8s/discover", RiskR0},
+		"cluster.kubernetes-create":       {"POST", "/api/v1/clusters/kubernetes", RiskR1},
+		"cluster.k8s-scale":               {"POST", "/api/v1/clusters/:id/k8s/scale", RiskR1},
+		"cluster.k8s-rollout-restart":     {"POST", "/api/v1/clusters/:id/k8s/rollout-restart", RiskR1},
+		"cluster.k8s-upgrade-image":       {"POST", "/api/v1/clusters/:id/k8s/upgrade-image", RiskR1},
+		"cluster.k8s-pods":                {"GET", "/api/v1/clusters/:id/k8s/pods", RiskR0},
+		"cluster.k8s-pod-logs":            {"GET", "/api/v1/clusters/:id/k8s/pods/:pod/logs", RiskR0},
+		"cluster.k8s-java-proxy-retry":    {"POST", "/api/v1/clusters/:id/k8s/java-proxy/retry", RiskR1},
 		"cluster.k8s-configmap":           {"GET", "/api/v1/clusters/:id/k8s/configmap", RiskR0},
 		"cluster.k8s-configmap-update":    {"PUT", "/api/v1/clusters/:id/k8s/configmap/:file", RiskR1},
 		"cluster.k8s-app-template-create": {"POST", "/api/v1/clusters/kubernetes/application-templates", RiskR1},
@@ -555,4 +549,95 @@ func TestK8sOperationsRegistered(t *testing.T) {
 			t.Fatalf("%s: risk=%v want %v", id, spec.Risk, want.risk)
 		}
 	}
+}
+
+func TestK8sAndSyncLogsCLIFlagsContract(t *testing.T) {
+	byID := map[string]OperationSpec{}
+	for _, spec := range Registry() {
+		byID[spec.ID] = spec
+	}
+
+	findInput := func(spec OperationSpec, name string) (InputSpec, bool) {
+		for _, in := range spec.Input {
+			if in.Name == name {
+				return in, true
+			}
+		}
+		return InputSpec{}, false
+	}
+
+	discover := byID["host.k8s-discover"]
+	nsInput, ok := findInput(discover, "namespace")
+	require.True(t, ok)
+	require.Equal(t, InputQuery, nsInput.Location)
+	require.Equal(t, "k8s-namespace", nsInput.Flag)
+	require.Contains(t, discover.Example, "--k8s-namespace")
+
+	nsObjects := byID["host.k8s-namespace-objects"]
+	saInput, ok := findInput(nsObjects, "sa")
+	require.True(t, ok)
+	require.Equal(t, InputQuery, saInput.Location)
+
+	scale := byID["cluster.k8s-scale"]
+	compInput, ok := findInput(scale, "component")
+	require.True(t, ok)
+	require.Equal(t, InputBody, compInput.Location)
+	require.True(t, compInput.Required)
+	repInput, ok := findInput(scale, "replicas")
+	require.True(t, ok)
+	require.Equal(t, InputBody, repInput.Location)
+	require.Equal(t, "int", repInput.Type)
+	require.True(t, repInput.Required)
+
+	restart := byID["cluster.k8s-rollout-restart"]
+	restartComp, ok := findInput(restart, "component")
+	require.True(t, ok)
+	require.Equal(t, InputBody, restartComp.Location)
+
+	upgrade := byID["cluster.k8s-upgrade-image"]
+	imgInput, ok := findInput(upgrade, "image")
+	require.True(t, ok)
+	require.Equal(t, InputBody, imgInput.Location)
+	tvInput, ok := findInput(upgrade, "target_version")
+	require.True(t, ok)
+	require.Equal(t, InputBody, tvInput.Location)
+	require.Equal(t, "target-version", tvInput.Flag)
+
+	podLogs := byID["cluster.k8s-pod-logs"]
+	tailInput, ok := findInput(podLogs, "tail_lines")
+	require.True(t, ok)
+	require.Equal(t, "tail-lines", tailInput.Flag)
+	require.Contains(t, tailInput.Aliases, "tail_lines")
+
+	jobLogs := byID["sync.job.logs"]
+	_, hasLines := findInput(jobLogs, "lines")
+	_, hasAll := findInput(jobLogs, "all")
+	require.False(t, hasLines)
+	require.False(t, hasAll)
+	_, hasOffset := findInput(jobLogs, "offset")
+	limitInput, hasLimit := findInput(jobLogs, "limit_bytes")
+	require.True(t, hasOffset)
+	require.True(t, hasLimit)
+	require.Equal(t, "limit-bytes", limitInput.Flag)
+	require.Contains(t, limitInput.Aliases, "limit_bytes")
+	require.Contains(t, jobLogs.Example, "--offset")
+	require.Contains(t, jobLogs.Example, "--limit-bytes")
+	require.NotContains(t, jobLogs.Example, "--lines")
+	require.NotContains(t, jobLogs.Example, "--all")
+}
+
+func TestValidateRejectsReservedCLIFlagCollision(t *testing.T) {
+	specs := Registry()
+	for i := range specs {
+		if specs[i].ID == "host.k8s-discover" {
+			for j := range specs[i].Input {
+				if specs[i].Input[j].Name == "namespace" {
+					specs[i].Input[j].Flag = ""
+				}
+			}
+			break
+		}
+	}
+	err := Validate(specs, RouteExceptions())
+	require.ErrorContains(t, err, "collides with reserved CLI flag")
 }

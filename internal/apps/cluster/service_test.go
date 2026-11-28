@@ -20,14 +20,20 @@ package cluster
 import (
 	"context"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	appconfig "github.com/LeonYoah/stx/internal/apps/config"
+	"github.com/LeonYoah/stx/internal/pkg/infra"
+	"github.com/LeonYoah/stx/internal/pkg/k8s"
 	"github.com/LeonYoah/stx/internal/processidentity"
 	"github.com/glebarez/sqlite"
 	"github.com/leanovate/gopter"
@@ -35,6 +41,11 @@ import (
 	"github.com/leanovate/gopter/prop"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/kubernetes/fake"
+	"k8s.io/client-go/rest"
 )
 
 type mockAgentCommand struct {
@@ -44,8 +55,6 @@ type mockAgentCommand struct {
 }
 
 type mockOperationAgentSender struct {
-	// Create 异步拉起伴生 Proxy 会并发写 commands，必须加锁保护。
-	// Create spawns the companion proxy startup asynchronously, so commands needs a lock.
 	mu       sync.Mutex
 	commands []mockAgentCommand
 }
@@ -107,28 +116,20 @@ func (m *mockConfigAgentClient) PushConfig(ctx context.Context, hostID uint, ins
 	return nil
 }
 
-// MockHostProvider implements HostProvider for testing
-// MockHostProvider 实现用于测试的 HostProvider 接口
 type MockHostProvider struct {
 	hosts map[uint]*HostInfo
 }
 
-// NewMockHostProvider creates a new MockHostProvider
-// NewMockHostProvider 创建一个新的 MockHostProvider
 func NewMockHostProvider() *MockHostProvider {
 	return &MockHostProvider{
 		hosts: make(map[uint]*HostInfo),
 	}
 }
 
-// AddHost adds a host to the mock provider
-// AddHost 向模拟提供者添加主机
 func (m *MockHostProvider) AddHost(host *HostInfo) {
 	m.hosts[host.ID] = host
 }
 
-// GetHostByID retrieves host information by ID
-// GetHostByID 根据 ID 获取主机信息
 func (m *MockHostProvider) GetHostByID(ctx context.Context, id uint) (*HostInfo, error) {
 	host, ok := m.hosts[id]
 	if !ok {
@@ -137,8 +138,6 @@ func (m *MockHostProvider) GetHostByID(ctx context.Context, id uint) (*HostInfo,
 	return host, nil
 }
 
-// setupServiceTestDB creates an in-memory SQLite database for service testing
-// setupServiceTestDB 创建用于服务测试的内存 SQLite 数据库
 func setupServiceTestDB(t *testing.T) (*gorm.DB, func()) {
 	tempDir, err := os.MkdirTemp("", "cluster_service_test_*")
 	if err != nil {
@@ -154,8 +153,6 @@ func setupServiceTestDB(t *testing.T) (*gorm.DB, func()) {
 		t.Fatalf("Failed to open database: %v", err)
 	}
 
-	// Auto-migrate models
-	// 自动迁移模型
 	if err := db.AutoMigrate(&Cluster{}, &ClusterNode{}); err != nil {
 		os.RemoveAll(tempDir)
 		t.Fatalf("Failed to migrate: %v", err)
@@ -307,11 +304,6 @@ func TestUpdateNodeSyncsSeatunnelHTTPPortAndRestartsNode(t *testing.T) {
 	}
 }
 
-// mockJavaCheckSender 模拟带 JDK 校验的 Agent：check_java 按 java_home 回执自定义路径与版本；
-// failHomes 中的路径返回不可用。其他命令沿用 mockOperationAgentSender。
-// mockJavaCheckSender fakes a JDK-checking Agent: check_java echoes the java_home as a custom
-// source with a version; paths in failHomes report unusable. Other commands fall through to
-// mockOperationAgentSender.
 type mockJavaCheckSender struct {
 	mockOperationAgentSender
 	failHomes map[string]bool
@@ -328,12 +320,6 @@ func (m *mockJavaCheckSender) SendCommand(ctx context.Context, agentID string, c
 	return m.mockOperationAgentSender.SendCommand(ctx, agentID, commandType, params)
 }
 
-// TestUpdateNodeJavaHome 覆盖节点 JDK 更新：可设置新路径、显式空串清除回自动探测、非法路径与
-// Agent 验活失败均被拒绝且不写库。这是升级为需要更高 JDK 的 SeaTunnel 版本（≥3.1.0）时唯一的换 JDK 出口。
-// TestUpdateNodeJavaHome covers node JDK updates: setting a new path, clearing to auto detection
-// with an explicit empty string, and rejecting invalid paths plus Agent-verified unusable JDKs
-// without persisting. This is the only remediation path when upgrading to a SeaTunnel version
-// that needs a newer JDK (≥3.1.0).
 func TestUpdateNodeJavaHome(t *testing.T) {
 	db, cleanup := setupServiceTestDB(t)
 	defer cleanup()
@@ -364,7 +350,6 @@ func TestUpdateNodeJavaHome(t *testing.T) {
 		t.Fatalf("create node failed: %v", err)
 	}
 
-	// 设置新 JDK 路径并归一化。/ Set a new JDK path, normalized.
 	newHome := "/opt/jdk17/"
 	updated, err := service.UpdateNode(ctx, cluster.ID, node.ID, &UpdateNodeRequest{JavaHome: &newHome})
 	if err != nil {
@@ -378,7 +363,6 @@ func TestUpdateNodeJavaHome(t *testing.T) {
 		t.Fatalf("persisted java_home = %q, err=%v", persisted.JavaHome, err)
 	}
 
-	// 显式空串清除自定义路径。/ An explicit empty string clears the custom path.
 	cleared := ""
 	updated, err = service.UpdateNode(ctx, cluster.ID, node.ID, &UpdateNodeRequest{JavaHome: &cleared})
 	if err != nil {
@@ -388,7 +372,6 @@ func TestUpdateNodeJavaHome(t *testing.T) {
 		t.Fatalf("expected cleared java_home, got %q", updated.JavaHome)
 	}
 
-	// 非法路径被拒且不写库。/ An invalid path is rejected without persisting.
 	bad := "relative/jdk"
 	if _, err := service.UpdateNode(ctx, cluster.ID, node.ID, &UpdateNodeRequest{JavaHome: &bad}); err == nil {
 		t.Fatal("expected invalid java_home to be rejected")
@@ -398,7 +381,6 @@ func TestUpdateNodeJavaHome(t *testing.T) {
 		t.Fatalf("java_home should stay cleared after rejection, got %q", persisted.JavaHome)
 	}
 
-	// Agent 现场校验不通过同样被拒且不写库。/ A JDK the Agent cannot run is also rejected without persisting.
 	missing := "/opt/missing"
 	if _, err := service.UpdateNode(ctx, cluster.ID, node.ID, &UpdateNodeRequest{JavaHome: &missing}); err == nil {
 		t.Fatal("expected Agent-unusable java_home to be rejected")
@@ -409,28 +391,17 @@ func TestUpdateNodeJavaHome(t *testing.T) {
 	}
 }
 
-// genValidHostID generates valid host IDs for tests
-// genValidHostID 为测试生成有效的主机 ID
 func genValidHostID() gopter.Gen {
 	return gen.UIntRange(1, 10000).Map(func(v uint) uint {
 		return v
 	})
 }
 
-// genNodeRole generates valid node roles
-// genNodeRole 生成有效的节点角色
 func genNodeRole() gopter.Gen {
 	return gen.OneConstOf(NodeRoleMaster, NodeRoleWorker)
 }
 
-// **Feature: stx-agent, Property 11: Node Association Validation**
-// **Validates: Requirements 7.2**
-// For any request to add a node to a cluster, if the host's Agent status is not "installed",
-// the system SHALL reject the association and return an error.
-
 func TestProperty_NodeAssociationValidation(t *testing.T) {
-	// **Feature: stx-agent, Property 11: Node Association Validation**
-	// **Validates: Requirements 7.2**
 
 	parameters := gopter.DefaultTestParameters()
 	parameters.MinSuccessfulTests = 100
@@ -446,21 +417,17 @@ func TestProperty_NodeAssociationValidation(t *testing.T) {
 			repo := NewRepository(db)
 			mockHostProvider := NewMockHostProvider()
 
-			// Add a host with agent NOT installed
-			// 添加一个未安装 Agent 的主机
 			mockHostProvider.AddHost(&HostInfo{
 				ID:          hostID,
 				Name:        fmt.Sprintf("host-%d", hostID),
 				HostType:    "bare_metal",
 				IPAddress:   fmt.Sprintf("192.168.1.%d", hostID%255),
-				AgentStatus: "not_installed", // Agent not installed
+				AgentStatus: "not_installed",
 			})
 
 			svc := NewService(repo, mockHostProvider, nil)
 			ctx := context.Background()
 
-			// Create a cluster first
-			// 首先创建一个集群
 			cluster, err := svc.Create(ctx, &CreateClusterRequest{
 				Name:           clusterName,
 				DeploymentMode: DeploymentModeHybrid,
@@ -470,15 +437,11 @@ func TestProperty_NodeAssociationValidation(t *testing.T) {
 				return false
 			}
 
-			// Try to add node with agent not installed
-			// 尝试添加未安装 Agent 的节点
 			_, err = svc.AddNode(ctx, cluster.ID, &AddNodeRequest{
 				HostID: hostID,
 				Role:   role,
 			})
 
-			// Should fail with ErrNodeAgentNotInstalled
-			// 应该返回 ErrNodeAgentNotInstalled 错误
 			if err != ErrNodeAgentNotInstalled {
 				t.Logf("Expected ErrNodeAgentNotInstalled, got: %v", err)
 				return false
@@ -499,23 +462,19 @@ func TestProperty_NodeAssociationValidation(t *testing.T) {
 			repo := NewRepository(db)
 			mockHostProvider := NewMockHostProvider()
 
-			// Add a host with agent installed
-			// 添加一个已安装 Agent 的主机
 			now := time.Now()
 			mockHostProvider.AddHost(&HostInfo{
 				ID:            hostID,
 				Name:          fmt.Sprintf("host-%d", hostID),
 				HostType:      "bare_metal",
 				IPAddress:     fmt.Sprintf("192.168.1.%d", hostID%255),
-				AgentStatus:   "installed", // Agent installed
+				AgentStatus:   "installed",
 				LastHeartbeat: &now,
 			})
 
 			svc := NewService(repo, mockHostProvider, nil)
 			ctx := context.Background()
 
-			// Create a cluster first
-			// 首先创建一个集群
 			cluster, err := svc.Create(ctx, &CreateClusterRequest{
 				Name:           clusterName,
 				DeploymentMode: DeploymentModeHybrid,
@@ -525,8 +484,6 @@ func TestProperty_NodeAssociationValidation(t *testing.T) {
 				return false
 			}
 
-			// Add node with agent installed
-			// 添加已安装 Agent 的节点
 			node, err := svc.AddNode(ctx, cluster.ID, &AddNodeRequest{
 				HostID: hostID,
 				Role:   role,
@@ -536,8 +493,6 @@ func TestProperty_NodeAssociationValidation(t *testing.T) {
 				return false
 			}
 
-			// Verify node was created
-			// 验证节点已创建
 			if node.ClusterID != cluster.ID {
 				t.Logf("Node cluster ID mismatch: expected %d, got %d", cluster.ID, node.ClusterID)
 				return false
@@ -569,20 +524,16 @@ func TestProperty_NodeAssociationValidation(t *testing.T) {
 			repo := NewRepository(db)
 			mockHostProvider := NewMockHostProvider()
 
-			// Add a Docker host (no agent required)
-			// 添加一个 Docker 主机（不需要 Agent）
 			mockHostProvider.AddHost(&HostInfo{
 				ID:          hostID,
 				Name:        fmt.Sprintf("docker-host-%d", hostID),
 				HostType:    "docker",
-				AgentStatus: "", // No agent status for Docker hosts
+				AgentStatus: "",
 			})
 
 			svc := NewService(repo, mockHostProvider, nil)
 			ctx := context.Background()
 
-			// Create a cluster first
-			// 首先创建一个集群
 			cluster, err := svc.Create(ctx, &CreateClusterRequest{
 				Name:           clusterName,
 				DeploymentMode: DeploymentModeHybrid,
@@ -592,8 +543,6 @@ func TestProperty_NodeAssociationValidation(t *testing.T) {
 				return false
 			}
 
-			// Add Docker host as node (should succeed without agent check)
-			// 添加 Docker 主机作为节点（应该成功，无需 Agent 检查）
 			node, err := svc.AddNode(ctx, cluster.ID, &AddNodeRequest{
 				HostID: hostID,
 				Role:   role,
@@ -603,8 +552,6 @@ func TestProperty_NodeAssociationValidation(t *testing.T) {
 				return false
 			}
 
-			// Verify node was created
-			// 验证节点已创建
 			if node == nil {
 				t.Logf("Node should not be nil")
 				return false
@@ -620,14 +567,7 @@ func TestProperty_NodeAssociationValidation(t *testing.T) {
 	properties.TestingRun(t)
 }
 
-// **Feature: stx-agent, Property 12: Cluster Health Status Propagation**
-// **Validates: Requirements 7.6**
-// For any cluster with at least one node whose host status is "offline",
-// the cluster's health status SHALL be marked as "unhealthy".
-
 func TestProperty_ClusterHealthStatusPropagation(t *testing.T) {
-	// **Feature: stx-agent, Property 12: Cluster Health Status Propagation**
-	// **Validates: Requirements 7.6**
 
 	parameters := gopter.DefaultTestParameters()
 	parameters.MinSuccessfulTests = 100
@@ -637,8 +577,6 @@ func TestProperty_ClusterHealthStatusPropagation(t *testing.T) {
 
 	properties.Property("cluster is unhealthy when any node is offline", prop.ForAll(
 		func(clusterName string, onlineHostID uint, offlineHostID uint) bool {
-			// Ensure different host IDs
-			// 确保不同的主机 ID
 			if onlineHostID == offlineHostID {
 				offlineHostID = onlineHostID + 1
 			}
@@ -649,8 +587,6 @@ func TestProperty_ClusterHealthStatusPropagation(t *testing.T) {
 			repo := NewRepository(db)
 			mockHostProvider := NewMockHostProvider()
 
-			// Add an online host (recent heartbeat)
-			// 添加一个在线主机（最近有心跳）
 			recentTime := time.Now()
 			mockHostProvider.AddHost(&HostInfo{
 				ID:            onlineHostID,
@@ -661,9 +597,7 @@ func TestProperty_ClusterHealthStatusPropagation(t *testing.T) {
 				LastHeartbeat: &recentTime,
 			})
 
-			// Add an offline host (old heartbeat)
-			// 添加一个离线主机（旧心跳）
-			oldTime := time.Now().Add(-60 * time.Second) // 60 seconds ago, exceeds 30s timeout
+			oldTime := time.Now().Add(-60 * time.Second)
 			mockHostProvider.AddHost(&HostInfo{
 				ID:            offlineHostID,
 				Name:          fmt.Sprintf("offline-host-%d", offlineHostID),
@@ -678,8 +612,6 @@ func TestProperty_ClusterHealthStatusPropagation(t *testing.T) {
 			})
 			ctx := context.Background()
 
-			// Create a cluster
-			// 创建一个集群
 			cluster, err := svc.Create(ctx, &CreateClusterRequest{
 				Name:           clusterName,
 				DeploymentMode: DeploymentModeHybrid,
@@ -689,8 +621,6 @@ func TestProperty_ClusterHealthStatusPropagation(t *testing.T) {
 				return false
 			}
 
-			// Add online host as master node
-			// 添加在线主机作为 master 节点
 			_, err = svc.AddNode(ctx, cluster.ID, &AddNodeRequest{
 				HostID: onlineHostID,
 				Role:   NodeRoleMaster,
@@ -700,8 +630,6 @@ func TestProperty_ClusterHealthStatusPropagation(t *testing.T) {
 				return false
 			}
 
-			// Add offline host as worker node
-			// 添加离线主机作为 worker 节点
 			_, err = svc.AddNode(ctx, cluster.ID, &AddNodeRequest{
 				HostID: offlineHostID,
 				Role:   NodeRoleWorker,
@@ -711,23 +639,17 @@ func TestProperty_ClusterHealthStatusPropagation(t *testing.T) {
 				return false
 			}
 
-			// Get cluster status
-			// 获取集群状态
 			status, err := svc.GetStatus(ctx, cluster.ID)
 			if err != nil {
 				t.Logf("Failed to get cluster status: %v", err)
 				return false
 			}
 
-			// Verify cluster is unhealthy because one node is offline
-			// 验证集群不健康，因为有一个节点离线
 			if status.HealthStatus != HealthStatusUnhealthy {
 				t.Logf("Cluster should be unhealthy when any node is offline, got: %s", status.HealthStatus)
 				return false
 			}
 
-			// Verify node counts
-			// 验证节点计数
 			if status.TotalNodes != 2 {
 				t.Logf("Expected 2 total nodes, got: %d", status.TotalNodes)
 				return false
@@ -752,8 +674,6 @@ func TestProperty_ClusterHealthStatusPropagation(t *testing.T) {
 
 	properties.Property("cluster is healthy when all nodes are online", prop.ForAll(
 		func(clusterName string, hostID1 uint, hostID2 uint) bool {
-			// Ensure different host IDs
-			// 确保不同的主机 ID
 			if hostID1 == hostID2 {
 				hostID2 = hostID1 + 1
 			}
@@ -764,8 +684,6 @@ func TestProperty_ClusterHealthStatusPropagation(t *testing.T) {
 			repo := NewRepository(db)
 			mockHostProvider := NewMockHostProvider()
 
-			// Add two online hosts (recent heartbeats)
-			// 添加两个在线主机（最近有心跳）
 			recentTime := time.Now()
 			mockHostProvider.AddHost(&HostInfo{
 				ID:            hostID1,
@@ -790,8 +708,6 @@ func TestProperty_ClusterHealthStatusPropagation(t *testing.T) {
 			})
 			ctx := context.Background()
 
-			// Create a cluster
-			// 创建一个集群
 			cluster, err := svc.Create(ctx, &CreateClusterRequest{
 				Name:           clusterName,
 				DeploymentMode: DeploymentModeHybrid,
@@ -801,8 +717,6 @@ func TestProperty_ClusterHealthStatusPropagation(t *testing.T) {
 				return false
 			}
 
-			// Add both hosts as nodes
-			// 添加两个主机作为节点
 			_, err = svc.AddNode(ctx, cluster.ID, &AddNodeRequest{
 				HostID: hostID1,
 				Role:   NodeRoleMaster,
@@ -821,23 +735,17 @@ func TestProperty_ClusterHealthStatusPropagation(t *testing.T) {
 				return false
 			}
 
-			// Get cluster status
-			// 获取集群状态
 			status, err := svc.GetStatus(ctx, cluster.ID)
 			if err != nil {
 				t.Logf("Failed to get cluster status: %v", err)
 				return false
 			}
 
-			// Verify cluster is healthy because all nodes are online
-			// 验证集群健康，因为所有节点都在线
 			if status.HealthStatus != HealthStatusHealthy {
 				t.Logf("Cluster should be healthy when all nodes are online, got: %s", status.HealthStatus)
 				return false
 			}
 
-			// Verify node counts
-			// 验证节点计数
 			if status.TotalNodes != 2 {
 				t.Logf("Expected 2 total nodes, got: %d", status.TotalNodes)
 				return false
@@ -871,8 +779,6 @@ func TestProperty_ClusterHealthStatusPropagation(t *testing.T) {
 			svc := NewService(repo, mockHostProvider, nil)
 			ctx := context.Background()
 
-			// Create a cluster without nodes
-			// 创建一个没有节点的集群
 			cluster, err := svc.Create(ctx, &CreateClusterRequest{
 				Name:           clusterName,
 				DeploymentMode: DeploymentModeHybrid,
@@ -882,16 +788,12 @@ func TestProperty_ClusterHealthStatusPropagation(t *testing.T) {
 				return false
 			}
 
-			// Get cluster status
-			// 获取集群状态
 			status, err := svc.GetStatus(ctx, cluster.ID)
 			if err != nil {
 				t.Logf("Failed to get cluster status: %v", err)
 				return false
 			}
 
-			// Verify cluster health is unknown when no nodes
-			// 验证没有节点时集群健康状态为未知
 			if status.HealthStatus != HealthStatusUnknown {
 				t.Logf("Cluster health should be unknown when no nodes, got: %s", status.HealthStatus)
 				return false
@@ -910,8 +812,6 @@ func TestProperty_ClusterHealthStatusPropagation(t *testing.T) {
 	properties.TestingRun(t)
 }
 
-// TestClusterServiceBasicOperations tests basic CRUD operations
-// TestClusterServiceBasicOperations 测试基本的 CRUD 操作
 func TestClusterServiceBasicOperations(t *testing.T) {
 	db, cleanup := setupServiceTestDB(t)
 	defer cleanup()
@@ -921,8 +821,6 @@ func TestClusterServiceBasicOperations(t *testing.T) {
 	svc := NewService(repo, mockHostProvider, nil)
 	ctx := context.Background()
 
-	// Test Create
-	// 测试创建
 	cluster, err := svc.Create(ctx, &CreateClusterRequest{
 		Name:           "test-cluster",
 		Description:    "Test cluster description",
@@ -939,8 +837,6 @@ func TestClusterServiceBasicOperations(t *testing.T) {
 		t.Errorf("Expected status 'created', got '%s'", cluster.Status)
 	}
 
-	// Test Get
-	// 测试获取
 	retrieved, err := svc.Get(ctx, cluster.ID)
 	if err != nil {
 		t.Fatalf("Failed to get cluster: %v", err)
@@ -949,8 +845,6 @@ func TestClusterServiceBasicOperations(t *testing.T) {
 		t.Errorf("Retrieved cluster name mismatch")
 	}
 
-	// Test Update
-	// 测试更新
 	newName := "updated-cluster"
 	updated, err := svc.Update(ctx, cluster.ID, &UpdateClusterRequest{
 		Name: &newName,
@@ -965,8 +859,6 @@ func TestClusterServiceBasicOperations(t *testing.T) {
 		t.Errorf("Expected ClusterCode to remain immutable 'testcluster', got '%s'", updated.ClusterCode)
 	}
 
-	// Test List
-	// 测试列表
 	clusters, total, err := svc.List(ctx, nil)
 	if err != nil {
 		t.Fatalf("Failed to list clusters: %v", err)
@@ -978,27 +870,17 @@ func TestClusterServiceBasicOperations(t *testing.T) {
 		t.Errorf("Expected 1 cluster in list, got %d", len(clusters))
 	}
 
-	// Test Delete
-	// 测试删除
 	err = svc.Delete(ctx, cluster.ID, false)
 	if err != nil {
 		t.Fatalf("Failed to delete cluster: %v", err)
 	}
 
-	// Verify deletion
-	// 验证删除
 	_, err = svc.Get(ctx, cluster.ID)
 	if err != ErrClusterNotFound {
 		t.Errorf("Expected ErrClusterNotFound after deletion, got: %v", err)
 	}
 }
 
-// TestClusterCode_LifecycleAndRenameImmutability 验证集群编码生命周期：
-// 1. 自定义编码支持合法字符；
-// 2. 纯中文名称自动回退带 ID 兜底；
-// 3. 后续重命名集群绝对不改变 ClusterCode。
-// TestClusterCode_LifecycleAndRenameImmutability verifies cluster code lifecycle:
-// 1. Custom code sanitized; 2. Chinese name falls back to stxcluster<ID>; 3. Rename keeps code immutable.
 func TestClusterCode_LifecycleAndRenameImmutability(t *testing.T) {
 	db, cleanup := setupServiceTestDB(t)
 	defer cleanup()
@@ -1008,8 +890,6 @@ func TestClusterCode_LifecycleAndRenameImmutability(t *testing.T) {
 	svc := NewService(repo, mockHostProvider, nil)
 	ctx := context.Background()
 
-	// 1. 用户自定义合规编码
-	// 1. User specifies custom valid code
 	customCluster, err := svc.Create(ctx, &CreateClusterRequest{
 		Name:           "分析生产-01",
 		ClusterCode:    "myzeta01",
@@ -1023,8 +903,6 @@ func TestClusterCode_LifecycleAndRenameImmutability(t *testing.T) {
 		t.Fatalf("expected cluster_code 'myzeta01', got %q", customCluster.ClusterCode)
 	}
 
-	// 2. 纯中文名称且未指定编码，自动兜底为 stxcluster<ID>
-	// 2. Pure Chinese name without code defaults to stxcluster<ID>
 	chineseCluster, err := svc.Create(ctx, &CreateClusterRequest{
 		Name:           "实时计算平台",
 		DeploymentMode: DeploymentModeHybrid,
@@ -1038,8 +916,6 @@ func TestClusterCode_LifecycleAndRenameImmutability(t *testing.T) {
 		t.Fatalf("expected cluster_code %q, got %q", expectedCode, chineseCluster.ClusterCode)
 	}
 
-	// 3. 重命名两个集群，验证 ClusterCode 绝对不可变
-	// 3. Rename both clusters and verify ClusterCode remains strictly immutable
 	newCustomName := "分析生产-重命名"
 	updatedCustom, err := svc.Update(ctx, customCluster.ID, &UpdateClusterRequest{
 		Name: &newCustomName,
@@ -1069,8 +945,6 @@ func TestClusterCode_LifecycleAndRenameImmutability(t *testing.T) {
 	}
 }
 
-// TestClusterServiceDeleteConstraint tests that running clusters cannot be deleted
-// TestClusterServiceDeleteConstraint 测试运行中的集群不能被删除
 func TestClusterServiceDeleteConstraint(t *testing.T) {
 	db, cleanup := setupServiceTestDB(t)
 	defer cleanup()
@@ -1080,8 +954,6 @@ func TestClusterServiceDeleteConstraint(t *testing.T) {
 	svc := NewService(repo, mockHostProvider, nil)
 	ctx := context.Background()
 
-	// Create a cluster
-	// 创建一个集群
 	cluster, err := svc.Create(ctx, &CreateClusterRequest{
 		Name:           "running-cluster",
 		DeploymentMode: DeploymentModeHybrid,
@@ -1090,22 +962,16 @@ func TestClusterServiceDeleteConstraint(t *testing.T) {
 		t.Fatalf("Failed to create cluster: %v", err)
 	}
 
-	// Set cluster status to running
-	// 设置集群状态为运行中
 	err = svc.UpdateStatus(ctx, cluster.ID, ClusterStatusRunning)
 	if err != nil {
 		t.Fatalf("Failed to update status: %v", err)
 	}
 
-	// Try to delete running cluster
-	// 尝试删除运行中的集群
 	err = svc.Delete(ctx, cluster.ID, false)
 	if err != ErrClusterHasRunningTask {
 		t.Errorf("Expected ErrClusterHasRunningTask, got: %v", err)
 	}
 
-	// Verify cluster still exists
-	// 验证集群仍然存在
 	_, err = svc.Get(ctx, cluster.ID)
 	if err != nil {
 		t.Errorf("Cluster should still exist after failed deletion")
@@ -1310,11 +1176,6 @@ func TestService_EnsureNodeForInstallationCreatesAndRefreshesNode(t *testing.T) 
 	}
 }
 
-// TestService_EnsureNodeForInstallationStoresJavaHome 覆盖 AC1/AC4c/AC1d：节点 JDK 存到 cluster_nodes.java_home，
-// 重新登记时以本次请求为准（为空即恢复自动探测），非法路径被拒绝。
-// TestService_EnsureNodeForInstallationStoresJavaHome covers AC1/AC4c/AC1d: the node JDK is stored in
-// cluster_nodes.java_home, re-registration follows the current request (empty restores auto detection), and
-// invalid paths are rejected.
 func TestService_EnsureNodeForInstallationStoresJavaHome(t *testing.T) {
 	db, cleanup := setupServiceTestDB(t)
 	defer cleanup()
@@ -1679,8 +1540,6 @@ func TestClusterNode_ResolveJVM_usesNodeOverrideOverClusterDefault(t *testing.T)
 	}
 }
 
-// TestService_Create_SeparatedModeValidation tests validation of master and worker roles in separated deployment mode.
-// TestService_Create_SeparatedModeValidation 测试分离部署模式下对 master 和 worker 角色的校验。
 func TestService_Create_SeparatedModeValidation(t *testing.T) {
 	db, cleanup := setupServiceTestDB(t)
 	defer cleanup()
@@ -1694,7 +1553,6 @@ func TestService_Create_SeparatedModeValidation(t *testing.T) {
 	svc := NewService(repo, mockHostProvider, nil)
 	ctx := context.Background()
 
-	// 1. 分离模式下仅包含 master 节点应失败 / Separated mode with only master nodes should fail
 	_, err := svc.Create(ctx, &CreateClusterRequest{
 		Name:           "separated-no-worker",
 		DeploymentMode: DeploymentModeSeparated,
@@ -1706,7 +1564,6 @@ func TestService_Create_SeparatedModeValidation(t *testing.T) {
 		t.Fatalf("expected ErrSeparatedClusterRequiresMasterAndWorker, got %v", err)
 	}
 
-	// 2. 分离模式下仅包含 worker 节点应失败 / Separated mode with only worker nodes should fail
 	_, err = svc.Create(ctx, &CreateClusterRequest{
 		Name:           "separated-no-master",
 		DeploymentMode: DeploymentModeSeparated,
@@ -1718,7 +1575,6 @@ func TestService_Create_SeparatedModeValidation(t *testing.T) {
 		t.Fatalf("expected ErrSeparatedClusterRequiresMasterAndWorker, got %v", err)
 	}
 
-	// 3. 分离模式下同时包含 master 和 worker 节点应成功 / Separated mode with both master and worker nodes should succeed
 	createdCluster, err := svc.Create(ctx, &CreateClusterRequest{
 		Name:           "separated-valid",
 		DeploymentMode: DeploymentModeSeparated,
@@ -1735,8 +1591,6 @@ func TestService_Create_SeparatedModeValidation(t *testing.T) {
 	}
 }
 
-// TestService_CreateFromDiscovery_PopulatesInstallDirAndPortsAndSeedsPID tests auto-filling installDir, port config, and seeding PID on registration.
-// TestService_CreateFromDiscovery_PopulatesInstallDirAndPortsAndSeedsPID 测试注册集群时自动回填安装目录、端口配置以及预置 PID。
 func TestService_CreateFromDiscovery_PopulatesInstallDirAndPortsAndSeedsPID(t *testing.T) {
 	db, cleanup := setupServiceTestDB(t)
 	defer cleanup()
@@ -1750,8 +1604,6 @@ func TestService_CreateFromDiscovery_PopulatesInstallDirAndPortsAndSeedsPID(t *t
 	svc := NewService(repo, mockHostProvider, nil)
 	ctx := context.Background()
 
-	// 省略集群 InstallDir 与 ports 配置；提供带有 PID 和端口的发现节点
-	// Omit cluster InstallDir and cluster Config.ports; provide discovered nodes with PID & ports
 	createdCluster, err := svc.Create(ctx, &CreateClusterRequest{
 		Name:           "discovery-cluster",
 		DeploymentMode: DeploymentModeSeparated,
@@ -1777,12 +1629,10 @@ func TestService_CreateFromDiscovery_PopulatesInstallDirAndPortsAndSeedsPID(t *t
 		t.Fatalf("failed to create cluster: %v", err)
 	}
 
-	// 验证集群安装目录回退 / Verify cluster install dir fallback
 	if createdCluster.InstallDir != "/opt/seatunnel-discovered" {
 		t.Errorf("expected cluster install dir '/opt/seatunnel-discovered', got '%s'", createdCluster.InstallDir)
 	}
 
-	// 验证集群端口配置提取 / Verify cluster port config extraction
 	ports := createdCluster.Config.GetPortConfig()
 	if ports == nil {
 		t.Fatalf("expected cluster port config to be populated, got nil")
@@ -1797,7 +1647,6 @@ func TestService_CreateFromDiscovery_PopulatesInstallDirAndPortsAndSeedsPID(t *t
 		t.Errorf("expected WorkerPort 5802, got %d", ports.WorkerPort)
 	}
 
-	// 验证数据库中节点进程 PID 与状态 / Verify node process PID and status in database
 	nodes, err := repo.GetNodesByClusterID(ctx, createdCluster.ID)
 	if err != nil {
 		t.Fatalf("failed to get nodes: %v", err)
@@ -1825,8 +1674,6 @@ func TestService_CreateFromDiscovery_PopulatesInstallDirAndPortsAndSeedsPID(t *t
 	}
 }
 
-// TestService_RefreshNodeProcessesForStatus_PendingNodeHealing tests self-healing of pending nodes during status refresh.
-// TestService_RefreshNodeProcessesForStatus_PendingNodeHealing 测试状态刷新期间待处理节点的自愈逻辑。
 func TestService_RefreshNodeProcessesForStatus_PendingNodeHealing(t *testing.T) {
 	db, cleanup := setupServiceTestDB(t)
 	defer cleanup()
@@ -1842,8 +1689,6 @@ func TestService_RefreshNodeProcessesForStatus_PendingNodeHealing(t *testing.T) 
 
 	ctx := context.Background()
 
-	// 创建包含一个无 PID 且处于待处理状态节点的集群
-	// Create cluster with a pending node that has no PID
 	cluster := &Cluster{
 		Name:           "pending-heal-cluster",
 		DeploymentMode: DeploymentModeHybrid,
@@ -1868,15 +1713,11 @@ func TestService_RefreshNodeProcessesForStatus_PendingNodeHealing(t *testing.T) 
 		t.Fatalf("failed to add node: %v", err)
 	}
 
-	// 触发 GetStatus，内部会调用 refreshNodeProcessesForStatus
-	// Trigger GetStatus which calls refreshNodeProcessesForStatus
 	statusInfo, err := svc.GetStatus(ctx, cluster.ID)
 	if err != nil {
 		t.Fatalf("GetStatus failed: %v", err)
 	}
 
-	// Agent 模拟返回 PID=4321，检查节点是否已恢复并更新
-	// Agent mock returns PID=4321, check that the node was updated and healed
 	updatedNode, err := repo.GetNodeByID(ctx, node.ID)
 	if err != nil {
 		t.Fatalf("failed to get updated node: %v", err)
@@ -1892,10 +1733,6 @@ func TestService_RefreshNodeProcessesForStatus_PendingNodeHealing(t *testing.T) 
 	}
 }
 
-// TestService_CreateFromDiscovery_SynchronizesAndAutoStartsSTXJavaProxy tests that stx-java-proxy port and JVM options
-// are properly stored, synchronized with port config, and automatically started on registration.
-// TestService_CreateFromDiscovery_SynchronizesAndAutoStartsSTXJavaProxy 测试注册集群时 stx-java-proxy 端口与 JVM 参数
-// 被正确保存、与端口配置同步并自动触发拉起。
 func TestService_CreateFromDiscovery_SynchronizesAndAutoStartsSTXJavaProxy(t *testing.T) {
 	db, cleanup := setupServiceTestDB(t)
 	defer cleanup()
@@ -1911,8 +1748,6 @@ func TestService_CreateFromDiscovery_SynchronizesAndAutoStartsSTXJavaProxy(t *te
 
 	ctx := context.Background()
 
-	// 传入自定义 stx_java_proxy 配置创建集群
-	// Create cluster with custom stx_java_proxy config
 	createdCluster, err := svc.Create(ctx, &CreateClusterRequest{
 		Name:           "proxy-cluster",
 		DeploymentMode: DeploymentModeHybrid,
@@ -1939,7 +1774,6 @@ func TestService_CreateFromDiscovery_SynchronizesAndAutoStartsSTXJavaProxy(t *te
 		t.Fatalf("failed to create cluster: %v", err)
 	}
 
-	// 验证 stx-java-proxy 配置读取 / Verify stx-java-proxy config retrieval
 	proxyCfg := createdCluster.Config.GetSTXJavaProxyConfig()
 	if proxyCfg == nil {
 		t.Fatalf("expected stx_java_proxy config to be present")
@@ -1951,18 +1785,13 @@ func TestService_CreateFromDiscovery_SynchronizesAndAutoStartsSTXJavaProxy(t *te
 		t.Errorf("expected jvm_opts '-Xms256m -Xmx1024m', got '%s'", proxyCfg.JvmOpts)
 	}
 
-	// 验证 ports.java_proxy_port 同步 / Verify ports.java_proxy_port synchronization
 	portCfg := createdCluster.Config.GetPortConfig()
 	if portCfg == nil || portCfg.JavaProxyPort != 18090 {
 		t.Errorf("expected portCfg.JavaProxyPort to be 18090, got %+v", portCfg)
 	}
 
-	// 给异步拉起 goroutine 留出执行窗口
-	// Allow small window for async start goroutine
 	time.Sleep(100 * time.Millisecond)
 
-	// 验证是否向 Agent 发送了 start stx_java_proxy 命令
-	// Verify that the start stx_java_proxy command was dispatched to the Agent
 	foundProxyStart := false
 	for _, cmd := range agentSender.snapshot() {
 		if cmd.commandType == "start" && cmd.params["service"] == "stx_java_proxy" {
@@ -1981,8 +1810,6 @@ func TestService_CreateFromDiscovery_SynchronizesAndAutoStartsSTXJavaProxy(t *te
 	}
 }
 
-// TestService_GetWithInfo_populatesOnlineNodesAndHealth 确保详情接口与列表口径一致地返回 online_nodes/health_status。
-// TestService_GetWithInfo_populatesOnlineNodesAndHealth ensures the detail API fills online_nodes/health_status like the list API.
 func TestService_GetWithInfo_populatesOnlineNodesAndHealth(t *testing.T) {
 	db, cleanup := setupServiceTestDB(t)
 	defer cleanup()
@@ -2043,7 +1870,6 @@ func TestService_GetWithInfo_populatesOnlineNodesAndHealth(t *testing.T) {
 		t.Fatalf("detail %+v differs from list %+v", info, list[0])
 	}
 
-	// 主机离线：详情显示 0 在线且不健康 / host offline: detail shows 0 online and not healthy
 	old := now.Add(-time.Hour)
 	mockHostProvider.AddHost(&HostInfo{ID: 1, Name: "detail-host", HostType: "bare_metal", IPAddress: "127.0.0.3", AgentStatus: "offline", AgentID: "agent-detail", LastHeartbeat: &old})
 	info, err = svc.GetWithInfo(ctx, cluster.ID)
@@ -2059,8 +1885,6 @@ func TestService_GetWithInfo_populatesOnlineNodesAndHealth(t *testing.T) {
 	}
 }
 
-// TestService_CreateFromDiscovery_InheritsDiscoveredClusterNameAsClusterCode 验证从发现/纳管节点导入时自动继承其 cluster-name 作为 ClusterCode。
-// TestService_CreateFromDiscovery_InheritsDiscoveredClusterNameAsClusterCode verifies that importing discovered nodes inherits their cluster-name as ClusterCode.
 func TestService_CreateFromDiscovery_InheritsDiscoveredClusterNameAsClusterCode(t *testing.T) {
 	db, cleanup := setupServiceTestDB(t)
 	defer cleanup()
@@ -2073,8 +1897,6 @@ func TestService_CreateFromDiscovery_InheritsDiscoveredClusterNameAsClusterCode(
 	svc := NewService(repo, mockHostProvider, nil)
 	ctx := context.Background()
 
-	// 未指定 ClusterCode，但发现节点带有 ClusterName "prod-zeta-engine"
-	// ClusterCode is omitted, but discovered node has ClusterName "prod-zeta-engine"
 	cluster, err := svc.Create(ctx, &CreateClusterRequest{
 		Name:           "生产实时计算集群",
 		DeploymentMode: DeploymentModeHybrid,
@@ -2095,5 +1917,142 @@ func TestService_CreateFromDiscovery_InheritsDiscoveredClusterNameAsClusterCode(
 
 	if cluster.ClusterCode != "prodzetaengine" {
 		t.Fatalf("expected cluster code 'prodzetaengine', got %q", cluster.ClusterCode)
+	}
+}
+
+func TestClusterInfoWithStatusSyncsK8sNodeCount(t *testing.T) {
+	overviewServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"projectVersion":"3.1.0"}`))
+	}))
+	defer overviewServer.Close()
+
+	pods := []corev1.Pod{
+		{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "e2esess-master-0",
+				Namespace: "seatunnel",
+				Labels:    map[string]string{"app": "seatunnel"},
+				OwnerReferences: []metav1.OwnerReference{
+					{Kind: "StatefulSet", Name: "e2esess-master"},
+				},
+			},
+			Status: corev1.PodStatus{
+				Phase:      corev1.PodRunning,
+				PodIP:      "10.0.0.1",
+				Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}},
+			},
+		},
+		{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "e2esess-worker-0",
+				Namespace: "seatunnel",
+				Labels:    map[string]string{"app": "seatunnel"},
+				OwnerReferences: []metav1.OwnerReference{
+					{Kind: "StatefulSet", Name: "e2esess-worker"},
+				},
+			},
+			Status: corev1.PodStatus{
+				Phase:      corev1.PodRunning,
+				PodIP:      "10.0.0.2",
+				Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}},
+			},
+		},
+	}
+	client := fake.NewSimpleClientset(&pods[0], &pods[1])
+
+	db, cleanup := setupServiceTestDB(t)
+	defer cleanup()
+	repo := NewRepository(db)
+	svc := NewService(repo, nil, nil)
+	svc.k8sManager = k8s.NewClientManagerWithFactory(
+		func(_ context.Context, _ uint) (*k8s.Credentials, error) {
+			return &k8s.Credentials{AuthMode: k8s.AuthModeToken, APIURL: overviewServer.URL, Token: "tok"}, nil
+		},
+		func(_ *rest.Config) (kubernetes.Interface, error) {
+			return client, nil
+		},
+	)
+
+	ctx := context.Background()
+	hostID := uint(15)
+	c := &Cluster{
+		Name:           "e2e-sess",
+		ClusterCode:    "e2esess",
+		DeploymentMode: DeploymentModeSeparated,
+		Version:        "3.1.0",
+		Status:         ClusterStatusRunning,
+		InfraType:      string(infra.TypeK8sSession),
+		K8sHostID:      &hostID,
+		Config: ClusterConfig{
+			"kubernetes": map[string]interface{}{
+				"host_id":              15,
+				"namespace":            "seatunnel",
+				"access_mode":          "external",
+				"external_base_url":    overviewServer.URL,
+				"cluster_service_name": "e2esess",
+				"master_http_port":     8080,
+				"master_replicas":      1,
+				"worker_replicas":      1,
+				"label_selector":       "app=seatunnel",
+			},
+		},
+	}
+	if err := repo.Create(ctx, c); err != nil {
+		t.Fatalf("create k8s cluster: %v", err)
+	}
+
+	info, err := svc.GetWithInfo(ctx, c.ID)
+	if err != nil {
+		t.Fatalf("GetWithInfo: %v", err)
+	}
+	if info.NodeCount != 2 || info.OnlineNodes != 2 || info.HealthStatus != string(HealthStatusHealthy) {
+		t.Fatalf("expected node_count=2 online_nodes=2 healthy, got node_count=%d online_nodes=%d health=%s", info.NodeCount, info.OnlineNodes, info.HealthStatus)
+	}
+
+	list, _, err := svc.ListWithInfo(ctx, &ClusterFilter{Page: 1, PageSize: 10})
+	if err != nil || len(list) != 1 {
+		t.Fatalf("ListWithInfo: err=%v len=%d", err, len(list))
+	}
+	if list[0].NodeCount != 2 || list[0].OnlineNodes != 2 {
+		t.Fatalf("expected list node_count=2 online_nodes=2, got %d/%d", list[0].NodeCount, list[0].OnlineNodes)
+	}
+}
+
+func TestListExternalDiscoveryClusterIDsSkipsApplicationTemplatesAndInstances(t *testing.T) {
+	db, cleanup := setupServiceTestDB(t)
+	defer cleanup()
+	repo := NewRepository(db)
+	svc := NewService(repo, nil, nil)
+	ctx := context.Background()
+
+	bareRunning := &Cluster{Name: "bare-running", DeploymentMode: DeploymentModeHybrid, Status: ClusterStatusRunning, InfraType: string(infra.TypeBareMetal)}
+	k8sSession := &Cluster{Name: "k8s-session", DeploymentMode: DeploymentModeSeparated, Status: ClusterStatusRunning, InfraType: string(infra.TypeK8sSession)}
+	appTemplate := &Cluster{Name: "app-template", DeploymentMode: DeploymentModeSeparated, Status: ClusterStatusRunning, InfraType: string(infra.TypeK8sAppTemplate)}
+	appInstance := &Cluster{Name: "app-instance", DeploymentMode: DeploymentModeSeparated, Status: ClusterStatusRunning, InfraType: string(infra.TypeK8sAppInstance), AutoRegistered: true}
+	k8sStopped := &Cluster{Name: "k8s-stopped", DeploymentMode: DeploymentModeSeparated, Status: ClusterStatusStopped, InfraType: string(infra.TypeK8sSession)}
+	optedOut := &Cluster{
+		Name:           "opted-out",
+		DeploymentMode: DeploymentModeHybrid,
+		Status:         ClusterStatusRunning,
+		InfraType:      string(infra.TypeBareMetal),
+		Config:         ClusterConfig{"external_job_discovery_enabled": false},
+	}
+
+	for _, item := range []*Cluster{bareRunning, k8sSession, appTemplate, appInstance, k8sStopped, optedOut} {
+		if err := repo.Create(ctx, item); err != nil {
+			t.Fatalf("create %s: %v", item.Name, err)
+		}
+	}
+
+	got, err := svc.ListExternalDiscoveryClusterIDs(ctx)
+	if err != nil {
+		t.Fatalf("ListExternalDiscoveryClusterIDs: %v", err)
+	}
+	sort.Slice(got, func(i, j int) bool { return got[i] < got[j] })
+	want := []uint{bareRunning.ID, k8sSession.ID}
+	sort.Slice(want, func(i, j int) bool { return want[i] < want[j] })
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("expected discovery cluster IDs %v, got %v", want, got)
 	}
 }

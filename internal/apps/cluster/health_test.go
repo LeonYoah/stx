@@ -43,8 +43,6 @@ func (healthHostProvider) GetHostByID(_ context.Context, id uint) (*HostInfo, er
 	return &HostInfo{ID: id, AgentID: fmt.Sprintf("agent-%d", id)}, nil
 }
 
-// healthMemberSender 按 Agent 返回其看到的成员数；0 表示不支持（旧 Agent）。
-// healthMemberSender returns the member count each Agent sees; 0 means unsupported (old Agent).
 type healthMemberSender struct {
 	counts map[string]int
 	calls  int
@@ -132,7 +130,6 @@ func TestEvaluateClusterHealth_UnknownMemberCountDoesNotAlarm(t *testing.T) {
 	if info.HealthStatus != HealthStatusHealthy {
 		t.Fatalf("unknown member counts must not mark unhealthy, got %s %v", info.HealthStatus, info.HealthReasons)
 	}
-	// 缓存：TTL 内不重复探测。Cache: no re-probe within the TTL.
 	calls := sender.calls
 	_, info = healthTestCluster(ClusterStatusRunning, 1, 2)
 	svc.evaluateClusterHealth(context.Background(), cluster, info)
@@ -158,9 +155,6 @@ func TestEvaluateClusterHealth_StoppedClusterDoesNotRequireProcesses(t *testing.
 	}
 }
 
-// healthEngineSender 按 Agent 返回 check_engine_health 的原始 JSON；空串模拟旧 Agent 不支持。
-// healthEngineSender returns a check_engine_health JSON payload per agent; an empty string
-// simulates an old Agent that does not support the command.
 type healthEngineSender struct {
 	payloads    map[string]string
 	engineCalls int
@@ -178,10 +172,6 @@ func (s *healthEngineSender) SendCommand(_ context.Context, agentID, commandType
 	return true, payload, nil
 }
 
-// TestEvaluateClusterHealth_EngineNotReadyIsUnhealthy 半初始化引擎（known+unhealthy）在
-// 单节点集群也要被判为不健康，原因透传。
-// TestEvaluateClusterHealth_EngineNotReadyIsUnhealthy: a half-initialized engine (known+unhealthy)
-// makes even a single-node cluster unhealthy and propagates the reason.
 func TestEvaluateClusterHealth_EngineNotReadyIsUnhealthy(t *testing.T) {
 	sender := &healthEngineSender{payloads: map[string]string{
 		"agent-1": `{"success":false,"details":{"known":"true","healthy":"false","reason":"coordinatorService is null"}}`,
@@ -202,8 +192,6 @@ func TestEvaluateClusterHealth_EngineNotReadyIsUnhealthy(t *testing.T) {
 	}
 }
 
-// TestEvaluateClusterHealth_EngineHealthyStaysHealthy 引擎就绪（known+healthy）不产生原因。
-// TestEvaluateClusterHealth_EngineHealthyStaysHealthy: a ready engine adds no reasons.
 func TestEvaluateClusterHealth_EngineHealthyStaysHealthy(t *testing.T) {
 	sender := &healthEngineSender{payloads: map[string]string{
 		"agent-1": `{"success":true,"details":{"known":"true","healthy":"true"}}`,
@@ -216,10 +204,6 @@ func TestEvaluateClusterHealth_EngineHealthyStaysHealthy(t *testing.T) {
 	}
 }
 
-// TestEvaluateClusterHealth_UnknownEngineStateDoesNotAlarm 未知状态（旧 Agent、REST 不可达）
-// 绝不误报；纯 worker 角色不探测。
-// TestEvaluateClusterHealth_UnknownEngineStateDoesNotAlarm: unknown states (old Agent,
-// unreachable REST) never alarm; worker-only roles are not probed.
 func TestEvaluateClusterHealth_UnknownEngineStateDoesNotAlarm(t *testing.T) {
 	sender := &healthEngineSender{payloads: map[string]string{
 		"agent-1": `{"success":false,"details":{"known":"false","healthy":"false","reason":"connection refused"}}`,
@@ -235,7 +219,6 @@ func TestEvaluateClusterHealth_UnknownEngineStateDoesNotAlarm(t *testing.T) {
 	if sender.engineCalls != 1 {
 		t.Fatalf("worker-only node must not be probed, got %d calls", sender.engineCalls)
 	}
-	// 缓存：TTL 内不重复探测。Cache: no re-probe within the TTL.
 	_, info = healthTestCluster(ClusterStatusRunning, 1, 2)
 	svc.evaluateClusterHealth(context.Background(), cluster, info)
 	if sender.engineCalls != 1 {
@@ -243,17 +226,9 @@ func TestEvaluateClusterHealth_UnknownEngineStateDoesNotAlarm(t *testing.T) {
 	}
 }
 
-// TestEvaluateClusterHealth_HealthReasonDetailsAligned 结构化明细与文案一一对应，
-// 覆盖全部 4 类 code，供前端按 code 单语渲染。
-// TestEvaluateClusterHealth_HealthReasonDetailsAligned: structured details align 1:1
-// with the flat reasons and cover all four codes for locale-aware frontend rendering.
 func TestEvaluateClusterHealth_HealthReasonDetailsAligned(t *testing.T) {
 	sender := &healthMemberSender{counts: map[string]int{"agent-2": 1}}
 	cluster, info := healthTestCluster(ClusterStatusRunning, 1, 2, 3, 4)
-	// 节点 1 离线（node_offline）、节点 4 进程停止（process_not_running）、
-	// 节点 2/3 运行且节点 2 只看到 1/2 成员（member_split_brain）。
-	// Node 1 offline (node_offline), node 4 process stopped (process_not_running),
-	// nodes 2/3 running while node 2 sees only 1/2 members (member_split_brain).
 	info.Nodes[0].IsOnline = false
 	info.Nodes[3].Status = NodeStatusStopped
 	newHealthTestService(sender).evaluateClusterHealth(context.Background(), cluster, info)
@@ -292,10 +267,6 @@ func TestParseMemberCount(t *testing.T) {
 	}
 }
 
-// 启动/重启受理后的宽限期内不做成员一致性告警（Hazelcast 合并需数十秒），
-// 宽限期结束后再看到成员缺失才报脑裂。
-// Within the grace window after an accepted start/restart, member-agreement alarms are
-// skipped (Hazelcast merge takes tens of seconds); missing members alarm only after it ends.
 func TestEvaluateClusterHealth_MemberGraceSuppressesSplitBrain(t *testing.T) {
 	sender := &healthMemberSender{counts: map[string]int{"agent-1": 1, "agent-2": 1, "agent-3": 1}}
 	svc := newHealthTestService(sender)
@@ -307,9 +278,8 @@ func TestEvaluateClusterHealth_MemberGraceSuppressesSplitBrain(t *testing.T) {
 		t.Fatalf("grace window must suppress split-brain alarms, got %s %v", info.HealthStatus, info.HealthReasons)
 	}
 
-	// 宽限期过期：同样的成员缺失必须告警。/ Expired grace: the same missing members must alarm.
 	svc.memberGraceUntil.Store(uint(1), time.Now().Add(-time.Second))
-	svc.memberProbes = memberProbeCache{} // 清缓存，强制重新探测 / clear the cache to force a re-probe
+	svc.memberProbes = memberProbeCache{}
 	_, info = healthTestCluster(ClusterStatusRunning, 1, 2, 3)
 	svc.evaluateClusterHealth(context.Background(), cluster, info)
 	if info.HealthStatus != HealthStatusUnhealthy || len(info.HealthReasons) != 3 {
@@ -317,11 +287,6 @@ func TestEvaluateClusterHealth_MemberGraceSuppressesSplitBrain(t *testing.T) {
 	}
 }
 
-// TestEvaluateK8sClusterHealth_NonRunningZeroPodsAndServiceFallback 验证 K8s 健康检查在非运行态返回 unknown、
-// 运行态 0 Pod 返回 unhealthy，且缺少 MasterServiceName 时自动回落 ClusterServiceName 探活 /overview。
-// TestEvaluateK8sClusterHealth_NonRunningZeroPodsAndServiceFallback verifies K8s health returns unknown
-// when not expecting running, unhealthy when running with 0 pods, and falls back to ClusterServiceName
-// for the /overview probe when MasterServiceName is empty.
 func TestEvaluateK8sClusterHealth_NonRunningZeroPodsAndServiceFallback(t *testing.T) {
 	var overviewPaths []string
 	apiServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -375,16 +340,12 @@ func TestEvaluateK8sClusterHealth_NonRunningZeroPodsAndServiceFallback(t *testin
 		}
 	}
 
-	// 1. 非运行态 + 0 Pod 必须是 unknown，不能误报 healthy。
-	// 1. Non-running status with 0 pods must be unknown, never falsely healthy.
 	infoCreated := &ClusterStatusInfo{ClusterID: 7}
 	newK8sSvc().evaluateClusterHealth(context.Background(), makeCluster(ClusterStatusCreated, 1, 2), infoCreated)
 	if infoCreated.HealthStatus != HealthStatusUnknown {
 		t.Fatalf("created k8s cluster with 0 pods must be unknown, got %s %v", infoCreated.HealthStatus, infoCreated.HealthReasons)
 	}
 
-	// 2. 运行态 + 0 Pod 必须是 unhealthy（0/3）。
-	// 2. Running status with 0 pods must be unhealthy (0/3).
 	infoZero := &ClusterStatusInfo{ClusterID: 7}
 	newK8sSvc().evaluateClusterHealth(context.Background(), makeCluster(ClusterStatusRunning, 1, 2), infoZero)
 	if infoZero.HealthStatus != HealthStatusUnhealthy || len(infoZero.HealthReasonDetails) != 1 ||
@@ -392,8 +353,6 @@ func TestEvaluateK8sClusterHealth_NonRunningZeroPodsAndServiceFallback(t *testin
 		t.Fatalf("running k8s cluster with 0 pods must be unhealthy (0/3), got %s %+v", infoZero.HealthStatus, infoZero.HealthReasonDetails)
 	}
 
-	// 3. 运行态 + 就绪 Pod 满足副本数 + MasterServiceName 为空时回落 ClusterServiceName 探活 /overview。
-	// 3. Running status with ready pods matching replicas and empty MasterServiceName falls back to ClusterServiceName for /overview.
 	readyPod := func(name string) *corev1.Pod {
 		return &corev1.Pod{
 			ObjectMeta: metav1.ObjectMeta{
@@ -421,11 +380,6 @@ func TestEvaluateK8sClusterHealth_NonRunningZeroPodsAndServiceFallback(t *testin
 	}
 }
 
-// TestEvaluateK8sClusterHealth_UsesLiveWorkloadReplicas 验证缩容后健康检查按实时
-// Workload spec.replicas 判定：持久化配置仍是旧副本数，但全部当前 Pod 就绪时必须 healthy。
-// TestEvaluateK8sClusterHealth_UsesLiveWorkloadReplicas verifies health uses live workload
-// spec.replicas after a downscale: the persisted config still holds the old replica count,
-// yet all current pods being ready must yield healthy.
 func TestEvaluateK8sClusterHealth_UsesLiveWorkloadReplicas(t *testing.T) {
 	apiServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -473,9 +427,6 @@ func TestEvaluateK8sClusterHealth_UsesLiveWorkloadReplicas(t *testing.T) {
 	)
 	svc := &Service{k8sManager: mgr}
 
-	// 持久化配置停留在缩容前的 1 master + 2 worker，实时 Workload 已缩到 1+1。
-	// The persisted config still holds the pre-downscale 1 master + 2 workers while the
-	// live workloads are already scaled to 1+1.
 	cluster := &Cluster{
 		ID:          9,
 		ClusterCode: "demo",
@@ -504,8 +455,6 @@ func TestEvaluateK8sClusterHealth_UsesLiveWorkloadReplicas(t *testing.T) {
 	}
 }
 
-// TestScaleK8sComponentPersistsReplicas 验证扩缩容成功后持久化副本数同步更新。
-// TestScaleK8sComponentPersistsReplicas verifies scaling persists the new replica count.
 func TestScaleK8sComponentPersistsReplicas(t *testing.T) {
 	ctx := context.Background()
 	client := fake.NewSimpleClientset()
@@ -573,9 +522,6 @@ func TestScaleK8sComponentPersistsReplicas(t *testing.T) {
 	}
 }
 
-// TestEvaluateK8sClusterHealth_NodeCounts 验证 K8s 健康检查填充 TotalNodes/OnlineNodes/OfflineNodes。
-// TestEvaluateK8sClusterHealth_NodeCounts verifies K8s health evaluation fills
-// TotalNodes/OnlineNodes/OfflineNodes.
 func TestEvaluateK8sClusterHealth_NodeCounts(t *testing.T) {
 	client := fake.NewSimpleClientset()
 	mgr := k8s.NewClientManagerWithFactory(
@@ -614,11 +560,174 @@ func TestEvaluateK8sClusterHealth_NodeCounts(t *testing.T) {
 	if info.OfflineNodes != info.TotalNodes-info.OnlineNodes {
 		t.Fatalf("OfflineNodes = %d inconsistent with total %d online %d", info.OfflineNodes, info.TotalNodes, info.OnlineNodes)
 	}
-	// stopped 集群同样必须填充计数 / stopped clusters must still expose the counts
 	cluster.Status = ClusterStatusStopped
 	info2 := &ClusterStatusInfo{}
 	svc.evaluateK8sClusterHealth(context.Background(), cluster, info2)
 	if info2.TotalNodes != 3 {
 		t.Fatalf("stopped TotalNodes = %d, want 3", info2.TotalNodes)
+	}
+}
+
+func TestEvaluateK8sClusterHealth_PopulatesStatusNodes(t *testing.T) {
+	ctx := context.Background()
+	pods := []corev1.Pod{
+		{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "demo-master-0",
+				Namespace: "seatunnel",
+				Labels:    map[string]string{"app": "seatunnel"},
+				OwnerReferences: []metav1.OwnerReference{
+					{Kind: "StatefulSet", Name: "demo-master"},
+				},
+			},
+			Status: corev1.PodStatus{
+				Phase:      corev1.PodRunning,
+				PodIP:      "10.244.0.10",
+				Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}},
+			},
+		},
+		{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "demo-worker-0",
+				Namespace: "seatunnel",
+				Labels:    map[string]string{"app": "seatunnel"},
+				OwnerReferences: []metav1.OwnerReference{
+					{Kind: "StatefulSet", Name: "demo-worker"},
+				},
+			},
+			Status: corev1.PodStatus{
+				Phase: corev1.PodRunning,
+				PodIP: "10.244.0.11",
+				ContainerStatuses: []corev1.ContainerStatus{
+					{
+						Name:  "seatunnel",
+						State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "CrashLoopBackOff"}},
+					},
+				},
+			},
+		},
+		{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "demo-worker-1",
+				Namespace: "seatunnel",
+				Labels:    map[string]string{"app": "seatunnel"},
+				OwnerReferences: []metav1.OwnerReference{
+					{Kind: "StatefulSet", Name: "demo-worker"},
+				},
+			},
+			Status: corev1.PodStatus{
+				Phase: corev1.PodPending,
+				ContainerStatuses: []corev1.ContainerStatus{
+					{
+						Name:  "seatunnel",
+						State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "ContainerCreating"}},
+					},
+				},
+			},
+		},
+	}
+
+	client := fake.NewSimpleClientset(&pods[0], &pods[1], &pods[2])
+	mgr := k8s.NewClientManagerWithFactory(
+		func(_ context.Context, _ uint) (*k8s.Credentials, error) {
+			return &k8s.Credentials{AuthMode: k8s.AuthModeToken, APIURL: "https://unused", Token: "t"}, nil
+		},
+		func(_ *rest.Config) (kubernetes.Interface, error) {
+			return client, nil
+		},
+	)
+	svc := &Service{k8sManager: mgr}
+	clusterObj := &Cluster{
+		ID:          14,
+		ClusterCode: "demo",
+		Status:      ClusterStatusRunning,
+		InfraType:   string(infra.TypeK8sSession),
+		Config: ClusterConfig{
+			"kubernetes": map[string]interface{}{
+				"host_id":              15,
+				"namespace":            "seatunnel",
+				"access_mode":          "in_cluster",
+				"management_source":    "stx_deployed",
+				"master_replicas":      1,
+				"worker_replicas":      2,
+				"master_workload_name": "demo-master",
+				"worker_workload_name": "demo-worker",
+				"label_selector":       "app=seatunnel",
+			},
+		},
+	}
+
+	info := &ClusterStatusInfo{ClusterID: 14}
+	svc.evaluateK8sClusterHealth(ctx, clusterObj, info)
+	if len(info.Nodes) != 3 {
+		t.Fatalf("expected 3 nodes in statusInfo.Nodes, got %d", len(info.Nodes))
+	}
+
+	byName := make(map[string]*NodeStatusInfo, len(info.Nodes))
+	for _, n := range info.Nodes {
+		byName[n.HostName] = n
+	}
+
+	master := byName["demo-master-0"]
+	if master == nil || master.HostID != 15 || master.HostIP != "10.244.0.10" || master.Role != NodeRoleMaster || !master.IsOnline || master.Status != NodeStatusRunning || master.WaitingReason != "" {
+		t.Fatalf("unexpected master node projection: %#v", master)
+	}
+	worker0 := byName["demo-worker-0"]
+	if worker0 == nil || worker0.HostID != 15 || worker0.HostIP != "10.244.0.11" || worker0.Role != NodeRoleWorker || worker0.IsOnline || worker0.Status != NodeStatusError || worker0.WaitingReason != "CrashLoopBackOff" {
+		t.Fatalf("unexpected worker-0 node projection: %#v", worker0)
+	}
+	worker1 := byName["demo-worker-1"]
+	if worker1 == nil || worker1.Role != NodeRoleWorker || worker1.IsOnline || worker1.Status != NodeStatusPending || worker1.WaitingReason != "ContainerCreating" {
+		t.Fatalf("unexpected worker-1 node projection: %#v", worker1)
+	}
+
+	hybridPod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "hyb-hybrid-0",
+			Namespace: "seatunnel",
+			Labels:    map[string]string{"app": "seatunnel-hybrid", k8s.LabelComponentKey: "hybrid"},
+			OwnerReferences: []metav1.OwnerReference{
+				{Kind: "StatefulSet", Name: "hyb-hybrid"},
+			},
+		},
+		Status: corev1.PodStatus{
+			Phase:      corev1.PodRunning,
+			PodIP:      "10.244.0.20",
+			Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}},
+		},
+	}
+	hybridClient := fake.NewSimpleClientset(hybridPod)
+	hybridMgr := k8s.NewClientManagerWithFactory(
+		func(_ context.Context, _ uint) (*k8s.Credentials, error) {
+			return &k8s.Credentials{AuthMode: k8s.AuthModeToken, APIURL: "https://unused", Token: "t"}, nil
+		},
+		func(_ *rest.Config) (kubernetes.Interface, error) {
+			return hybridClient, nil
+		},
+	)
+	hybridSvc := &Service{k8sManager: hybridMgr}
+	hybridCluster := &Cluster{
+		ID:             15,
+		ClusterCode:    "hyb",
+		DeploymentMode: DeploymentModeHybrid,
+		Status:         ClusterStatusRunning,
+		InfraType:      string(infra.TypeK8sSession),
+		Config: ClusterConfig{
+			"kubernetes": map[string]interface{}{
+				"host_id":              15,
+				"namespace":            "seatunnel",
+				"deployment_mode":      "hybrid",
+				"access_mode":          "in_cluster",
+				"management_source":    "stx_deployed",
+				"hybrid_replicas":      1,
+				"hybrid_workload_name": "hyb-hybrid",
+				"label_selector":       "app=seatunnel-hybrid",
+			},
+		},
+	}
+	hybridInfo := &ClusterStatusInfo{ClusterID: 15}
+	hybridSvc.evaluateK8sClusterHealth(ctx, hybridCluster, hybridInfo)
+	if len(hybridInfo.Nodes) != 1 || hybridInfo.Nodes[0].Role != NodeRoleMasterWorker || !hybridInfo.Nodes[0].IsOnline || hybridInfo.Nodes[0].Status != NodeStatusRunning {
+		t.Fatalf("unexpected hybrid node projection: %#v", hybridInfo.Nodes)
 	}
 }

@@ -15,8 +15,6 @@
  * limitations under the License.
  */
 
-// Package cluster provides cluster management functionality for the STX Agent system.
-// cluster 包提供 STX Agent 系统的集群管理功能。
 package cluster
 
 import (
@@ -24,7 +22,6 @@ import (
 	"errors"
 	"fmt"
 	"github.com/LeonYoah/stx/internal/pkg/locale"
-	"io"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -40,20 +37,14 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// Handler provides HTTP handlers for cluster management operations.
-// Handler 提供集群管理操作的 HTTP 处理器。
 type Handler struct {
 	service             *Service
 	auditRepo           *audit.Repository
 	executionService    *executionapp.Service
 	onOperationExecuted func(context.Context, *OperationEvent) error
-	// webUIMaster 为 Web UI 代理挑选 active master，零值可用。
-	// webUIMaster picks the active master for the Web UI proxy; its zero value is ready to use.
-	webUIMaster webUIMasterSelector
+	webUIMaster         webUIMasterSelector
 }
 
-// OperationEvent represents one cluster operation notification hook payload.
-// OperationEvent 表示一条集群操作通知钩子载荷。
 type OperationEvent struct {
 	ClusterID   uint
 	ClusterName string
@@ -69,15 +60,10 @@ type OperationEvent struct {
 	Trigger     string
 }
 
-// NewHandler creates a new Handler instance.
-// NewHandler 创建一个新的 Handler 实例。
-// auditRepo may be nil; audit logging is skipped when nil.
 func NewHandler(service *Service, auditRepo *audit.Repository) *Handler {
 	return &Handler{service: service, auditRepo: auditRepo}
 }
 
-// SetOnOperationExecuted sets an optional hook invoked after a cluster operation HTTP request succeeds.
-// SetOnOperationExecuted 设置集群操作 HTTP 请求成功后的可选回调。
 func (h *Handler) SetOnOperationExecuted(fn func(context.Context, *OperationEvent) error) {
 	h.onOperationExecuted = fn
 }
@@ -96,8 +82,6 @@ func (h *Handler) buildNodeOperationEvent(ctx context.Context, clusterID uint, n
 		return nil
 	}
 
-	// 无 service 时仍返回带 NodeID 的骨架事件，确保 router 能映射 node_restart_requested。
-	// Even without a service, return a NodeID-scoped skeleton so router can map node_restart_requested.
 	event := &OperationEvent{
 		ClusterID: clusterID,
 		NodeID:    nodeID,
@@ -133,10 +117,6 @@ func (h *Handler) buildNodeOperationEvent(ctx context.Context, clusterID uint, n
 	return event
 }
 
-// ==================== Request/Response Types 请求/响应类型 ====================
-
-// ListClustersRequest represents the request for listing clusters.
-// ListClustersRequest 表示获取集群列表的请求。
 type ListClustersRequest struct {
 	Current        int            `json:"current" form:"current" binding:"min=1"`
 	Size           int            `json:"size" form:"size" binding:"min=1,max=100"`
@@ -146,117 +126,85 @@ type ListClustersRequest struct {
 	Scope          string         `json:"scope" form:"scope"`
 }
 
-// ListClustersResponse represents the response for listing clusters.
-// ListClustersResponse 表示获取集群列表的响应。
 type ListClustersResponse struct {
 	ErrorMsg string `json:"error_msg"`
 	Data     *struct {
 		Total    int64          `json:"total"`
 		Clusters []*ClusterInfo `json:"clusters"`
-		// Warnings 汇总本页 config 软加载失败提示（行内另有 config_error）。
-		// Warnings summarizes config soft-load failures on this page (rows also carry config_error).
-		Warnings []string `json:"warnings,omitempty"`
+		Warnings []string       `json:"warnings,omitempty"`
 	} `json:"data"`
 }
 
-// CreateClusterResponse represents the response for creating a cluster.
-// CreateClusterResponse 表示创建集群的响应。
 type CreateClusterResponse struct {
 	ErrorMsg string       `json:"error_msg"`
 	Data     *ClusterInfo `json:"data"`
 }
 
-// GetClusterResponse represents the response for getting a cluster.
-// GetClusterResponse 表示获取集群详情的响应。
 type GetClusterResponse struct {
 	ErrorMsg string       `json:"error_msg"`
 	Data     *ClusterInfo `json:"data"`
 }
 
-// UpdateClusterResponse represents the response for updating a cluster.
-// UpdateClusterResponse 表示更新集群的响应。
 type UpdateClusterResponse struct {
 	ErrorMsg string       `json:"error_msg"`
 	Data     *ClusterInfo `json:"data"`
 }
 
-// DeleteClusterResponse represents the response for deleting a cluster.
-// DeleteClusterResponse 表示删除集群的响应。
 type DeleteClusterResponse struct {
 	ErrorMsg string `json:"error_msg"`
 	Data     any    `json:"data"`
 }
 
-// AddNodeResponse represents the response for adding a node to a cluster.
-// AddNodeResponse 表示向集群添加节点的响应。
 type AddNodeResponse struct {
 	ErrorMsg string    `json:"error_msg"`
 	Data     *NodeInfo `json:"data"`
 }
 
-// AddNodesResponse represents the response for batch-adding nodes to a cluster.
-// AddNodesResponse 表示批量向集群添加节点的响应。
 type AddNodesResponse struct {
 	ErrorMsg string      `json:"error_msg"`
 	Data     []*NodeInfo `json:"data"`
 }
 
-// RemoveNodeResponse represents the response for removing a node from a cluster.
-// RemoveNodeResponse 表示从集群移除节点的响应。
 type RemoveNodeResponse struct {
 	ErrorMsg string `json:"error_msg"`
 	Data     any    `json:"data"`
 }
 
-// GetNodesResponse represents the response for getting cluster nodes.
-// GetNodesResponse 表示获取集群节点列表的响应。
 type GetNodesResponse struct {
 	ErrorMsg string      `json:"error_msg"`
 	Data     []*NodeInfo `json:"data"`
 }
 
-// ClusterOperationResponse represents the response for cluster operations (start/stop/restart).
-// ClusterOperationResponse 表示集群操作（启动/停止/重启）的响应。
 type ClusterOperationResponse struct {
 	ErrorMsg string           `json:"error_msg"`
 	Data     *OperationResult `json:"data"`
 }
 
-// GetClusterStatusResponse represents the response for getting cluster status.
-// GetClusterStatusResponse 表示获取集群状态的响应。
 type GetClusterStatusResponse struct {
 	ErrorMsg string             `json:"error_msg"`
 	Data     *ClusterStatusInfo `json:"data"`
 }
 
-// ApplyRuntimeStorageResponse 表示保存运行时存储配置的响应。
-// ApplyRuntimeStorageResponse is the response for applying runtime storage settings.
 type ApplyRuntimeStorageResponse struct {
 	ErrorMsg string                     `json:"error_msg"`
 	Data     *ApplyRuntimeStorageResult `json:"data"`
 }
 
-// SwitchJobLogModeResponse represents job log mode switch response.
 type SwitchJobLogModeResponse struct {
 	ErrorMsg string                  `json:"error_msg"`
 	Data     *SwitchJobLogModeResult `json:"data"`
 }
 
-// GetRuntimeStorageResponse 表示运行时存储详情响应。
 type GetRuntimeStorageResponse struct {
 	ErrorMsg string                 `json:"error_msg"`
 	Data     *RuntimeStorageDetails `json:"data"`
 }
 
-// CleanupRuntimeStorageResponse represents runtime storage cleanup response.
-// CleanupRuntimeStorageResponse 表示运行时存储清理响应。
 type CleanupRuntimeStorageResponse struct {
 	ErrorMsg string                       `json:"error_msg"`
 	Data     *RuntimeStorageCleanupResult `json:"data"`
 }
 
-// ValidateRuntimeStorageResponse represents runtime storage connectivity validation response.
-// ValidateRuntimeStorageResponse 表示运行时存储连通性校验响应。
 type ValidateRuntimeStorageResponse struct {
 	ErrorMsg string                                       `json:"error_msg"`
 	Data     *installerapp.RuntimeStorageValidationResult `json:"data"`
@@ -282,7 +230,6 @@ type InspectIMAPRuntimeStorageResponse struct {
 	Data     *RuntimeStorageIMAPInspectResult `json:"data"`
 }
 
-// STXJavaProxyResponse represents a managed stx-java-proxy response.
 type STXJavaProxyResponse struct {
 	ErrorMsg string              `json:"error_msg"`
 	Data     *STXJavaProxyStatus `json:"data"`
@@ -293,17 +240,11 @@ type STXJavaProxyLogPreviewResponse struct {
 	Data     *STXJavaProxyLogPreviewResult `json:"data"`
 }
 
-// PrecheckNodeResponse represents the response for node precheck.
-// PrecheckNodeResponse 表示节点预检查的响应。
 type PrecheckNodeResponse struct {
 	ErrorMsg string          `json:"error_msg"`
 	Data     *PrecheckResult `json:"data"`
 }
 
-// ==================== Cluster CRUD Handlers 集群 CRUD 处理器 ====================
-
-// CreateCluster handles POST /api/v1/clusters - creates a new cluster.
-// CreateCluster 处理 POST /api/v1/clusters - 创建新集群。
 // @Tags clusters
 // @Accept json
 // @Produce json
@@ -330,7 +271,6 @@ func (h *Handler) CreateCluster(c *gin.Context) {
 	c.JSON(http.StatusOK, CreateClusterResponse{Data: cluster.ToClusterInfo()})
 }
 
-// GetSTXJavaProxyStatus handles GET /api/v1/clusters/:id/stx-java-proxy/status.
 func (h *Handler) GetSTXJavaProxyStatus(c *gin.Context) {
 	clusterID, err := strconv.ParseUint(c.Param("id"), 10, 32)
 	if err != nil {
@@ -345,28 +285,24 @@ func (h *Handler) GetSTXJavaProxyStatus(c *gin.Context) {
 	c.JSON(http.StatusOK, STXJavaProxyResponse{Data: status})
 }
 
-// StartSTXJavaProxy handles POST /api/v1/clusters/:id/stx-java-proxy/start.
 func (h *Handler) StartSTXJavaProxy(c *gin.Context) {
 	h.handleSTXJavaProxyOperation(c, func(ctx context.Context, clusterID uint) (*STXJavaProxyStatus, error) {
 		return h.service.StartSTXJavaProxy(ctx, clusterID)
 	})
 }
 
-// StopSTXJavaProxy handles POST /api/v1/clusters/:id/stx-java-proxy/stop.
 func (h *Handler) StopSTXJavaProxy(c *gin.Context) {
 	h.handleSTXJavaProxyOperation(c, func(ctx context.Context, clusterID uint) (*STXJavaProxyStatus, error) {
 		return h.service.StopSTXJavaProxy(ctx, clusterID)
 	})
 }
 
-// RestartSTXJavaProxy handles POST /api/v1/clusters/:id/stx-java-proxy/restart.
 func (h *Handler) RestartSTXJavaProxy(c *gin.Context) {
 	h.handleSTXJavaProxyOperation(c, func(ctx context.Context, clusterID uint) (*STXJavaProxyStatus, error) {
 		return h.service.RestartSTXJavaProxy(ctx, clusterID)
 	})
 }
 
-// UpdateSTXJavaProxyConfig handles PUT /api/v1/clusters/:id/stx-java-proxy/config.
 func (h *Handler) UpdateSTXJavaProxyConfig(c *gin.Context) {
 	clusterID, err := strconv.ParseUint(c.Param("id"), 10, 32)
 	if err != nil {
@@ -386,7 +322,6 @@ func (h *Handler) UpdateSTXJavaProxyConfig(c *gin.Context) {
 	c.JSON(http.StatusOK, STXJavaProxyResponse{Data: status})
 }
 
-// PreviewSTXJavaProxyServiceLog handles GET /api/v1/clusters/:id/stx-java-proxy/logs.
 func (h *Handler) PreviewSTXJavaProxyServiceLog(c *gin.Context) {
 	clusterID, err := strconv.ParseUint(c.Param("id"), 10, 32)
 	if err != nil {
@@ -424,8 +359,6 @@ func (h *Handler) handleSTXJavaProxyOperation(c *gin.Context, fn func(context.Co
 	c.JSON(http.StatusOK, STXJavaProxyResponse{Data: status})
 }
 
-// ListClusters handles GET /api/v1/clusters - lists clusters with filtering and pagination.
-// ListClusters 处理 GET /api/v1/clusters - 获取集群列表（支持过滤和分页）。
 // @Tags clusters
 // @Param request query ListClustersRequest true "查询参数"
 // @Produce json
@@ -438,8 +371,6 @@ func (h *Handler) ListClusters(c *gin.Context) {
 		return
 	}
 
-	// Build filter from request
-	// 从请求构建过滤条件
 	filter := &ClusterFilter{
 		Name:           req.Name,
 		Status:         req.Status,
@@ -468,8 +399,6 @@ func (h *Handler) ListClusters(c *gin.Context) {
 	})
 }
 
-// GetCluster handles GET /api/v1/clusters/:id - gets a cluster by ID.
-// GetCluster 处理 GET /api/v1/clusters/:id - 根据 ID 获取集群详情。
 // @Tags clusters
 // @Produce json
 // @Param id path int true "集群ID"
@@ -492,8 +421,6 @@ func (h *Handler) GetCluster(c *gin.Context) {
 	c.JSON(http.StatusOK, GetClusterResponse{Data: info})
 }
 
-// UpdateCluster handles PUT /api/v1/clusters/:id - updates an existing cluster.
-// UpdateCluster 处理 PUT /api/v1/clusters/:id - 更新现有集群。
 // @Tags clusters
 // @Accept json
 // @Produce json
@@ -527,8 +454,6 @@ func (h *Handler) UpdateCluster(c *gin.Context) {
 	c.JSON(http.StatusOK, UpdateClusterResponse{Data: cluster.ToClusterInfo()})
 }
 
-// DeleteCluster handles DELETE /api/v1/clusters/:id - deletes a cluster.
-// DeleteCluster 处理 DELETE /api/v1/clusters/:id - 删除集群。
 // @Tags clusters
 // @Produce json
 // @Param id path int true "集群ID"
@@ -557,8 +482,6 @@ func (h *Handler) DeleteCluster(c *gin.Context) {
 		return
 	}
 
-	// Get cluster name for logging before deletion
-	// 在删除前获取集群名用于日志记录
 	cluster, err := h.service.Get(c.Request.Context(), uint(clusterID))
 	if err != nil {
 		h.finishDeleteWrite(c, item, "", err)
@@ -582,10 +505,6 @@ func (h *Handler) DeleteCluster(c *gin.Context) {
 	c.JSON(http.StatusOK, DeleteClusterResponse{})
 }
 
-// ==================== Node Management Handlers 节点管理处理器 ====================
-
-// AddNode handles POST /api/v1/clusters/:id/nodes - adds a node to a cluster.
-// AddNode 处理 POST /api/v1/clusters/:id/nodes - 向集群添加节点。
 // @Tags clusters
 // @Accept json
 // @Produce json
@@ -621,8 +540,6 @@ func (h *Handler) AddNode(c *gin.Context) {
 	c.JSON(http.StatusOK, AddNodeResponse{Data: buildNodeInfo(node)})
 }
 
-// AddNodes handles POST /api/v1/clusters/:id/nodes/batch - adds multiple logical nodes for one host atomically.
-// AddNodes 处理 POST /api/v1/clusters/:id/nodes/batch - 为同一主机原子添加多个逻辑节点。
 func (h *Handler) AddNodes(c *gin.Context) {
 	clusterID, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil {
@@ -664,8 +581,6 @@ func (h *Handler) AddNodes(c *gin.Context) {
 	c.JSON(http.StatusOK, AddNodesResponse{Data: nodeInfos})
 }
 
-// RemoveNode handles DELETE /api/v1/clusters/:id/nodes/:nodeId - removes a node from a cluster.
-// RemoveNode 处理 DELETE /api/v1/clusters/:id/nodes/:nodeId - 从集群移除节点。
 // @Tags clusters
 // @Produce json
 // @Param id path int true "集群ID"
@@ -717,8 +632,6 @@ func (h *Handler) RemoveNode(c *gin.Context) {
 	c.JSON(http.StatusOK, RemoveNodeResponse{})
 }
 
-// UpdateNode handles PUT /api/v1/clusters/:id/nodes/:nodeId - updates a node in a cluster.
-// UpdateNode 处理 PUT /api/v1/clusters/:id/nodes/:nodeId - 更新集群中的节点。
 // @Tags clusters
 // @Accept json
 // @Produce json
@@ -804,10 +717,6 @@ func (h *Handler) annotateMasterStates(ctx context.Context, clusterID uint, node
 	}
 }
 
-// ==================== Cluster Operation Handlers 集群操作处理器 ====================
-
-// StartCluster handles POST /api/v1/clusters/:id/start - starts a cluster.
-// StartCluster 处理 POST /api/v1/clusters/:id/start - 启动集群。
 // @Tags clusters
 // @Produce json
 // @Param id path int true "集群ID"
@@ -833,8 +742,6 @@ func (h *Handler) StartCluster(c *gin.Context) {
 	c.JSON(http.StatusOK, ClusterOperationResponse{Data: result})
 }
 
-// StopCluster handles POST /api/v1/clusters/:id/stop - stops a cluster.
-// StopCluster 处理 POST /api/v1/clusters/:id/stop - 停止集群。
 // @Tags clusters
 // @Produce json
 // @Param id path int true "集群ID"
@@ -860,8 +767,6 @@ func (h *Handler) StopCluster(c *gin.Context) {
 	c.JSON(http.StatusOK, ClusterOperationResponse{Data: result})
 }
 
-// RestartCluster handles POST /api/v1/clusters/:id/restart - restarts a cluster.
-// RestartCluster 处理 POST /api/v1/clusters/:id/restart - 重启集群。
 // @Tags clusters
 // @Produce json
 // @Param id path int true "集群ID"
@@ -881,8 +786,6 @@ func (h *Handler) RestartCluster(c *gin.Context) {
 		Success:   true,
 		Message:   locale.Pick(c.Request.Context(), "重启已受理", "restart accepted"),
 	}
-	// 与单节点一致：先记 cluster_restart_requested 并立刻 2xx，避免多节点串行等 Agent 超时拖成错误结果。
-	// Same as single-node: record cluster_restart_requested and return 2xx before multi-node Agent waits.
 	h.notifyOperationExecuted(c.Request.Context(), &OperationEvent{
 		ClusterID:   uint(clusterID),
 		ClusterName: clusterName,
@@ -904,8 +807,6 @@ func (h *Handler) RestartCluster(c *gin.Context) {
 		result, err := h.service.Restart(bgCtx, uint(clusterID))
 		if err != nil {
 			logger.WarnF(bgCtx, "async Restart failed: cluster_id=%d, err=%v", clusterID, err)
-			// 后台失败除日志外再写 restart_failed，供进程事件列表展示。
-			// On background failure also persist restart_failed for the process-event list.
 			h.notifyOperationExecuted(bgCtx, &OperationEvent{
 				ClusterID:   uint(clusterID),
 				ClusterName: clusterName,
@@ -938,8 +839,6 @@ func (h *Handler) RestartCluster(c *gin.Context) {
 	c.JSON(http.StatusOK, ClusterOperationResponse{Data: accepted})
 }
 
-// GetClusterStatus handles GET /api/v1/clusters/:id/status - gets the status of a cluster.
-// GetClusterStatus 处理 GET /api/v1/clusters/:id/status - 获取集群状态。
 // @Tags clusters
 // @Produce json
 // @Param id path int true "集群ID"
@@ -962,8 +861,6 @@ func (h *Handler) GetClusterStatus(c *gin.Context) {
 	c.JSON(http.StatusOK, GetClusterStatusResponse{Data: status})
 }
 
-// GetRuntimeStorage handles GET /api/v1/clusters/:id/runtime-storage.
-// GetRuntimeStorage 处理 GET /api/v1/clusters/:id/runtime-storage。
 func (h *Handler) GetRuntimeStorage(c *gin.Context) {
 	clusterID, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil {
@@ -978,8 +875,6 @@ func (h *Handler) GetRuntimeStorage(c *gin.Context) {
 	c.JSON(http.StatusOK, GetRuntimeStorageResponse{Data: result})
 }
 
-// ValidateRuntimeStorage handles POST /api/v1/clusters/:id/runtime-storage/:kind/validate.
-// ValidateRuntimeStorage 处理 POST /api/v1/clusters/:id/runtime-storage/:kind/validate。
 func (h *Handler) ValidateRuntimeStorage(c *gin.Context) {
 	clusterID, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil {
@@ -995,8 +890,6 @@ func (h *Handler) ValidateRuntimeStorage(c *gin.Context) {
 	c.JSON(http.StatusOK, ValidateRuntimeStorageResponse{Data: result})
 }
 
-// ApplyRuntimeStorage 保存可视化存储设置：先真实读写测试，通过后生成配置版本。
-// ApplyRuntimeStorage saves visual storage settings: probe first, then create a config version.
 func (h *Handler) ApplyRuntimeStorage(c *gin.Context) {
 	clusterID, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil {
@@ -1017,7 +910,6 @@ func (h *Handler) ApplyRuntimeStorage(c *gin.Context) {
 	c.JSON(http.StatusOK, ApplyRuntimeStorageResponse{Data: result})
 }
 
-// SwitchJobLogMode 一键切换集群作业日志输出模式 (单 Job 独立日志模式 vs 共享混合日志模式)
 func (h *Handler) SwitchJobLogMode(c *gin.Context) {
 	clusterID, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil {
@@ -1037,7 +929,6 @@ func (h *Handler) SwitchJobLogMode(c *gin.Context) {
 	c.JSON(http.StatusOK, SwitchJobLogModeResponse{Data: result})
 }
 
-// ListRuntimeStorage handles POST /api/v1/clusters/:id/runtime-storage/:kind/list.
 func (h *Handler) ListRuntimeStorage(c *gin.Context) {
 	clusterID, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil {
@@ -1064,7 +955,6 @@ func (h *Handler) ListRuntimeStorage(c *gin.Context) {
 	c.JSON(http.StatusOK, ListRuntimeStorageResponse{Data: result})
 }
 
-// PreviewRuntimeStorage handles POST /api/v1/clusters/:id/runtime-storage/:kind/preview.
 func (h *Handler) PreviewRuntimeStorage(c *gin.Context) {
 	clusterID, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil {
@@ -1087,7 +977,6 @@ func (h *Handler) PreviewRuntimeStorage(c *gin.Context) {
 	c.JSON(http.StatusOK, PreviewRuntimeStorageResponse{Data: result})
 }
 
-// InspectCheckpointRuntimeStorage handles POST /api/v1/clusters/:id/runtime-storage/checkpoint/inspect.
 func (h *Handler) InspectCheckpointRuntimeStorage(c *gin.Context) {
 	clusterID, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil {
@@ -1118,7 +1007,6 @@ func (h *Handler) InspectCheckpointRuntimeStorage(c *gin.Context) {
 	c.JSON(http.StatusOK, InspectCheckpointRuntimeStorageResponse{Data: result})
 }
 
-// InspectIMAPRuntimeStorage handles POST /api/v1/clusters/:id/runtime-storage/imap/inspect.
 func (h *Handler) InspectIMAPRuntimeStorage(c *gin.Context) {
 	clusterID, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil {
@@ -1139,8 +1027,6 @@ func (h *Handler) InspectIMAPRuntimeStorage(c *gin.Context) {
 	c.JSON(http.StatusOK, InspectIMAPRuntimeStorageResponse{Data: result})
 }
 
-// ProxyWebUI handles proxying the SeaTunnel Web UI through the control plane.
-// ProxyWebUI 处理通过控制平面反向代理 SeaTunnel Web UI。
 func (h *Handler) ProxyWebUI(c *gin.Context) {
 	clusterID, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil {
@@ -1159,8 +1045,6 @@ func (h *Handler) ProxyWebUI(c *gin.Context) {
 		return
 	}
 
-	// 多个在线 master 时优先代理到 active master，否则引擎 UI 的实时背压接口会返回 404。
-	// With several online masters prefer the active master; otherwise the engine UI realtime backpressure API returns 404.
 	targetNode := h.webUIMaster.pick(c.Request.Context(), uint(clusterID), nodes)
 
 	if targetNode == nil {
@@ -1200,6 +1084,7 @@ func (h *Handler) ProxyWebUI(c *gin.Context) {
 		}
 		req.URL.RawPath = req.URL.EscapedPath()
 		req.Host = target.Host
+		req.Header.Del("Accept-Encoding")
 		req.Header.Set("X-Forwarded-Prefix", prefix)
 		req.Header.Set("X-Forwarded-Host", c.Request.Host)
 		if req.TLS != nil {
@@ -1208,27 +1093,7 @@ func (h *Handler) ProxyWebUI(c *gin.Context) {
 			req.Header.Set("X-Forwarded-Proto", "http")
 		}
 	}
-	proxy.ModifyResponse = func(resp *http.Response) error {
-		contentType := strings.ToLower(resp.Header.Get("Content-Type"))
-		shouldRewrite := strings.Contains(contentType, "text/html") ||
-			strings.Contains(contentType, "javascript")
-		if !shouldRewrite {
-			return nil
-		}
-
-		body, err := io.ReadAll(resp.Body)
-		if err != nil {
-			return err
-		}
-		_ = resp.Body.Close()
-
-		content := rewriteSeaTunnelWebUIContent(string(body), contentType, prefix)
-
-		resp.Body = io.NopCloser(strings.NewReader(content))
-		resp.ContentLength = int64(len(content))
-		resp.Header.Set("Content-Length", strconv.Itoa(len(content)))
-		return nil
-	}
+	proxy.ModifyResponse = seaTunnelWebUIModifyResponse(prefix)
 	proxy.ErrorHandler = func(rw http.ResponseWriter, req *http.Request, proxyErr error) {
 		logger.WarnF(c.Request.Context(), "[Cluster] Web UI proxy failed: cluster=%d, target=%s, err=%v", clusterID, target.String(), proxyErr)
 		rw.Header().Set("Content-Type", "application/json")
@@ -1239,8 +1104,6 @@ func (h *Handler) ProxyWebUI(c *gin.Context) {
 	proxy.ServeHTTP(c.Writer, c.Request)
 }
 
-// CleanupIMAPStorage handles POST /api/v1/clusters/:id/runtime-storage/imap/cleanup.
-// CleanupIMAPStorage 处理 POST /api/v1/clusters/:id/runtime-storage/imap/cleanup。
 func (h *Handler) CleanupIMAPStorage(c *gin.Context) {
 	clusterID, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil {
@@ -1255,10 +1118,6 @@ func (h *Handler) CleanupIMAPStorage(c *gin.Context) {
 	c.JSON(http.StatusOK, CleanupRuntimeStorageResponse{Data: result})
 }
 
-// ==================== Node Precheck Handlers 节点预检查处理器 ====================
-
-// PrecheckNode handles POST /api/v1/clusters/:id/nodes/precheck - prechecks a node before adding.
-// PrecheckNode 处理 POST /api/v1/clusters/:id/nodes/precheck - 添加节点前的预检查。
 // @Tags clusters
 // @Accept json
 // @Produce json
@@ -1290,10 +1149,6 @@ func (h *Handler) PrecheckNode(c *gin.Context) {
 	c.JSON(http.StatusOK, PrecheckNodeResponse{Data: result})
 }
 
-// ==================== Helper Methods 辅助方法 ====================
-
-// getClusterNodeResourceName returns display name for cluster_node audit: "集群名（主机名 - 角色）" or "集群名".
-// getClusterNodeResourceName 返回集群节点审计展示名：集群名（主机名 - 角色）或仅集群名。
 func (h *Handler) getClusterNodeResourceName(c *gin.Context, clusterID, nodeID uint) string {
 	clusterName, nodeDisplay := h.service.GetClusterNodeDisplayInfo(c.Request.Context(), clusterID, nodeID)
 	if clusterName == "" {
@@ -1305,8 +1160,6 @@ func (h *Handler) getClusterNodeResourceName(c *gin.Context, clusterID, nodeID u
 	return clusterName
 }
 
-// getClusterNameForAudit returns cluster name by ID for audit log resource_name; empty string on error.
-// getClusterNameForAudit 按 ID 取集群名称用于审计资源名称，失败时返回空字符串。
 func (h *Handler) getClusterNameForAudit(ctx context.Context, clusterID uint) string {
 	cluster, err := h.service.Get(ctx, clusterID)
 	if err != nil || cluster == nil {
@@ -1315,8 +1168,6 @@ func (h *Handler) getClusterNameForAudit(ctx context.Context, clusterID uint) st
 	return cluster.Name
 }
 
-// getStatusCodeForError returns the appropriate HTTP status code for an error.
-// getStatusCodeForError 根据错误返回适当的 HTTP 状态码。
 func (h *Handler) getStatusCodeForError(err error) int {
 	switch {
 	case errors.Is(err, ErrClusterNotFound):
@@ -1351,10 +1202,6 @@ func (h *Handler) getStatusCodeForError(err error) int {
 	}
 }
 
-// ==================== Node Operation Handlers 节点操作处理器 ====================
-
-// StartNode handles POST /api/v1/clusters/:id/nodes/:nodeId/start - starts a node.
-// StartNode 处理 POST /api/v1/clusters/:id/nodes/:nodeId/start - 启动节点。
 func (h *Handler) StartNode(c *gin.Context) {
 	clusterID, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil {
@@ -1387,8 +1234,6 @@ func (h *Handler) StartNode(c *gin.Context) {
 	c.JSON(http.StatusOK, ClusterOperationResponse{Data: result})
 }
 
-// StopNode handles POST /api/v1/clusters/:id/nodes/:nodeId/stop - stops a node.
-// StopNode 处理 POST /api/v1/clusters/:id/nodes/:nodeId/stop - 停止节点。
 func (h *Handler) StopNode(c *gin.Context) {
 	clusterID, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil {
@@ -1429,8 +1274,6 @@ func (h *Handler) StopNode(c *gin.Context) {
 	c.JSON(http.StatusOK, ClusterOperationResponse{Data: result})
 }
 
-// RestartNode handles POST /api/v1/clusters/:id/nodes/:nodeId/restart - restarts a node.
-// RestartNode 处理 POST /api/v1/clusters/:id/nodes/:nodeId/restart - 重启节点。
 func (h *Handler) RestartNode(c *gin.Context) {
 	clusterID, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil {
@@ -1451,10 +1294,6 @@ func (h *Handler) RestartNode(c *gin.Context) {
 		Message:   locale.Pick(c.Request.Context(), "重启已受理", "restart accepted"),
 	}
 
-	// 先落 node_restart_requested，并立刻 2xx 受理返回：Agent 同步等待可达 30s+，
-	// 阻塞 HTTP 会让前端在返回前无法轮询，且超时被误报 500（t4 #186）。
-	// Persist node_restart_requested and return 2xx accepted immediately: Agent sync wait can
-	// exceed 30s, blocking HTTP prevents pre-return poll and timeouts were misreported as 500 (t4 #186).
 	h.notifyOperationExecuted(c.Request.Context(), h.buildNodeOperationEvent(
 		c.Request.Context(),
 		uint(clusterID),
@@ -1475,8 +1314,6 @@ func (h *Handler) RestartNode(c *gin.Context) {
 		result, err := h.service.RestartNode(bgCtx, uint(clusterID), uint(nodeID))
 		if err != nil {
 			logger.WarnF(bgCtx, "async RestartNode failed: cluster_id=%d, node_id=%d, err=%v", clusterID, nodeID, err)
-			// 后台失败除日志外再写 restart_failed，供进程事件列表展示。
-			// On background failure also persist restart_failed for the process-event list.
 			failResult := &OperationResult{
 				ClusterID: uint(clusterID),
 				Operation: OperationRestart,
@@ -1509,8 +1346,6 @@ func (h *Handler) RestartNode(c *gin.Context) {
 	c.JSON(http.StatusOK, ClusterOperationResponse{Data: accepted})
 }
 
-// GetNodeLogsResponse represents the response for getting node logs.
-// GetNodeLogsResponse 表示获取节点日志的响应。
 type GetNodeLogsResponse struct {
 	ErrorMsg string `json:"error_msg"`
 	Data     *struct {
@@ -1518,13 +1353,6 @@ type GetNodeLogsResponse struct {
 	} `json:"data"`
 }
 
-// GetNodeLogs handles GET /api/v1/clusters/:id/nodes/:nodeId/logs - gets node logs.
-// GetNodeLogs 处理 GET /api/v1/clusters/:id/nodes/:nodeId/logs - 获取节点日志。
-// Query parameters:
-// - lines: number of lines (default: 100) / 行数（默认：100）
-// - mode: "tail" (default), "head", "all" / 模式
-// - filter: grep pattern / 过滤模式
-// - date: date for rolling logs (e.g., "2025-11-12-1") / 滚动日志日期
 func (h *Handler) GetNodeLogs(c *gin.Context) {
 	clusterID, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil {
@@ -1538,7 +1366,6 @@ func (h *Handler) GetNodeLogs(c *gin.Context) {
 		return
 	}
 
-	// Parse query parameters / 解析查询参数
 	req := &GetNodeLogsRequest{}
 	if linesStr := c.Query("lines"); linesStr != "" {
 		if lines, err := strconv.Atoi(linesStr); err == nil {
@@ -1561,15 +1388,11 @@ func (h *Handler) GetNodeLogs(c *gin.Context) {
 	}{Logs: logs}})
 }
 
-// GetNodeJavaRuntimeResponse 是节点 JDK 查询的响应。
-// GetNodeJavaRuntimeResponse is the response of the node JDK query.
 type GetNodeJavaRuntimeResponse struct {
 	ErrorMsg string           `json:"error_msg"`
 	Data     *NodeJavaRuntime `json:"data"`
 }
 
-// GetNodeJavaRuntime 返回节点实际生效的 JDK 路径与版本（AC7）。
-// GetNodeJavaRuntime returns the node's effective JDK path and version (AC7).
 // @Summary 查询节点生效的 JDK / Get the node's effective JDK
 // @Tags clusters
 // @Produce json

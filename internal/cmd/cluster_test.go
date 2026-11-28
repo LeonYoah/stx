@@ -164,10 +164,6 @@ func TestClusterLogModeUpdateSendsBodyAndRestartHint(t *testing.T) {
 	}
 }
 
-// TestClusterKubernetesCreateUsesK8sNamespaceFlag 验证 --k8s-namespace 独立传递目标 K8s Namespace，
-// 不与 CLI 凭据库 --namespace 冲突，且缺省时报错。
-// TestClusterKubernetesCreateUsesK8sNamespaceFlag verifies --k8s-namespace sends the target K8s
-// namespace without colliding with the CLI auth store's --namespace flag and fails when omitted.
 func TestClusterKubernetesCreateUsesK8sNamespaceFlag(t *testing.T) {
 	var gotBody map[string]any
 	var calls int
@@ -214,9 +210,6 @@ func TestClusterKubernetesCreateUsesK8sNamespaceFlag(t *testing.T) {
 	}
 }
 
-// TestClusterK8sAppCommandsContract 验证 K8s Application 模板创建/更新、预检及临时实例清理 CLI 命令契约。
-// TestClusterK8sAppCommandsContract verifies CLI command contracts for K8s Application template
-// create/update, precheck, and ephemeral cleanup.
 func TestClusterK8sAppCommandsContract(t *testing.T) {
 	var seen []string
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
@@ -238,14 +231,12 @@ func TestClusterK8sAppCommandsContract(t *testing.T) {
 
 	store := newExecutionTestStore(t, server.URL, "test-token")
 
-	// 1. Precheck (R0, no confirm required)
 	_, stderr, code := runClusterCommand(t, store,
 		"cluster", "k8s-app-precheck", "--host-id", "2", "--k8s-namespace", "app-ns", "--service-account", "seatunnel-application")
 	if code != int(clioutput.ExitSuccess) {
 		t.Fatalf("k8s-app-precheck failed: code=%d stderr=%s", code, stderr)
 	}
 
-	// 2. Create template (R1, requires --service-account & --confirm)
 	_, stderr, code = runClusterCommand(t, store,
 		"cluster", "k8s-app-template-create",
 		"--name", "app-tpl-cli", "--host-id", "2", "--k8s-namespace", "app-ns",
@@ -254,7 +245,6 @@ func TestClusterK8sAppCommandsContract(t *testing.T) {
 		t.Fatalf("k8s-app-template-create failed: code=%d stderr=%s", code, stderr)
 	}
 
-	// 3. Update template via request-file
 	reqFile := filepath.Join(t.TempDir(), "tpl.json")
 	if err := os.WriteFile(reqFile, []byte(`{"name":"app-tpl-cli","host_id":2,"namespace":"app-ns","image":"apache/seatunnel:3.0.0","service_account":"seatunnel-application"}`), 0o600); err != nil {
 		t.Fatal(err)
@@ -265,7 +255,6 @@ func TestClusterK8sAppCommandsContract(t *testing.T) {
 		t.Fatalf("k8s-app-template-update failed: code=%d stderr=%s", code, stderr)
 	}
 
-	// 4. Cleanup ephemeral instances
 	_, stderr, code = runClusterCommand(t, store,
 		"cluster", "k8s-ephemeral-cleanup", "--older-than-hours", "12", "--confirm")
 	if code != int(clioutput.ExitSuccess) {
@@ -283,10 +272,104 @@ func TestClusterK8sAppCommandsContract(t *testing.T) {
 	}
 }
 
+func TestK8sCLIFlagsAndQueriesEndToEnd(t *testing.T) {
+	type capturedRequest struct {
+		method string
+		path   string
+		query  string
+		body   map[string]any
+	}
+	var captured []capturedRequest
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		if request.URL.Path == "/api/v1/capabilities" {
+			_ = json.NewEncoder(writer).Encode(map[string]any{"data": map[string]any{
+				"operations": []map[string]any{
+					{"operation_id": "cluster.k8s-scale", "revision": 1, "allowed": true, "mode": "normal", "risk": "R1"},
+					{"operation_id": "cluster.k8s-rollout-restart", "revision": 1, "allowed": true, "mode": "normal", "risk": "R1"},
+					{"operation_id": "cluster.k8s-upgrade-image", "revision": 1, "allowed": true, "mode": "normal", "risk": "R1"},
+					{"operation_id": "cluster.k8s-pod-logs", "revision": 1, "allowed": true, "mode": "normal", "risk": "R0"},
+					{"operation_id": "host.k8s-discover", "revision": 1, "allowed": true, "mode": "normal", "risk": "R0"},
+					{"operation_id": "host.k8s-namespace-objects", "revision": 1, "allowed": true, "mode": "normal", "risk": "R0"},
+					{"operation_id": "sync.job.logs", "revision": 1, "allowed": true, "mode": "normal", "risk": "R0"},
+				},
+			}})
+			return
+		}
+		var body map[string]any
+		if request.Body != nil {
+			_ = json.NewDecoder(request.Body).Decode(&body)
+		}
+		captured = append(captured, capturedRequest{
+			method: request.Method,
+			path:   request.URL.Path,
+			query:  request.URL.RawQuery,
+			body:   body,
+		})
+		_ = json.NewEncoder(writer).Encode(map[string]any{"data": map[string]any{"ok": true}})
+	}))
+	defer server.Close()
+
+	store := newExecutionTestStore(t, server.URL, "test-token")
+
+	run := func(args ...string) {
+		t.Helper()
+		_, stderr, code := runClusterCommand(t, store, args...)
+		if code != int(clioutput.ExitSuccess) {
+			t.Fatalf("command %v failed: code=%d stderr=%s", args, code, stderr)
+		}
+	}
+
+	run("cluster", "k8s-scale", "14", "--component", "worker", "--replicas", "2", "--confirm")
+	run("cluster", "k8s-rollout-restart", "14", "--component", "worker", "--confirm")
+	run("cluster", "k8s-upgrade-image", "14", "--image", "apache/seatunnel:3.1.1", "--target-version", "3.1.1", "--confirm")
+	run("cluster", "k8s-pod-logs", "14", "e2esess-master-0", "--tail-lines", "20")
+	run("cluster", "k8s-pod-logs", "14", "e2esess-master-0", "--tail_lines", "25")
+	run("host", "k8s-discover", "15", "--namespace", "default", "--k8s-namespace", "seatunnel-e2e-session")
+	run("host", "k8s-namespace-objects", "15", "seatunnel-e2e-session", "--kind", "sa_pull_secrets", "--sa", "default")
+	run("sync", "job", "logs", "12", "--offset", "0", "--limit-bytes", "65536")
+
+	_, stderr, code := runClusterCommand(t, store, "sync", "job", "logs", "12", "--lines", "100")
+	if code != int(clioutput.ExitUsage) || !strings.Contains(stderr, "unknown flag") {
+		t.Fatalf("expected unknown flag usage error for deprecated --lines, got code=%d stderr=%s", code, stderr)
+	}
+
+	if len(captured) != 8 {
+		t.Fatalf("expected 8 requests, got %d: %#v", len(captured), captured)
+	}
+	if captured[0].path != "/api/v1/clusters/14/k8s/scale" || captured[0].body["component"] != "worker" || captured[0].body["replicas"] != float64(2) {
+		t.Fatalf("unexpected k8s-scale request: %#v", captured[0])
+	}
+	if captured[1].path != "/api/v1/clusters/14/k8s/rollout-restart" || captured[1].body["component"] != "worker" {
+		t.Fatalf("unexpected k8s-rollout-restart request: %#v", captured[1])
+	}
+	if captured[2].path != "/api/v1/clusters/14/k8s/upgrade-image" || captured[2].body["image"] != "apache/seatunnel:3.1.1" || captured[2].body["target_version"] != "3.1.1" {
+		t.Fatalf("unexpected k8s-upgrade-image request: %#v", captured[2])
+	}
+	if captured[3].path != "/api/v1/clusters/14/k8s/pods/e2esess-master-0/logs" || captured[3].query != "tail_lines=20" {
+		t.Fatalf("unexpected k8s-pod-logs --tail-lines request: %#v", captured[3])
+	}
+	if captured[4].query != "tail_lines=25" {
+		t.Fatalf("unexpected k8s-pod-logs --tail_lines compat request: %#v", captured[4])
+	}
+	if captured[5].path != "/api/v1/hosts/15/k8s/discover" || captured[5].query != "namespace=seatunnel-e2e-session" {
+		t.Fatalf("unexpected k8s-discover request: %#v", captured[5])
+	}
+	if captured[6].path != "/api/v1/hosts/15/k8s/namespaces/seatunnel-e2e-session/objects" || captured[6].query != "kind=sa_pull_secrets&sa=default" {
+		t.Fatalf("unexpected k8s-namespace-objects request: %#v", captured[6])
+	}
+	if captured[7].path != "/api/v1/sync/jobs/12/logs" || captured[7].query != "limit_bytes=65536&offset=0" {
+		t.Fatalf("unexpected sync job logs request: %#v", captured[7])
+	}
+}
+
 func runClusterCommand(t *testing.T, store *cliConfig.Store, args ...string) (string, string, int) {
 	t.Helper()
 	storeProvider := func() (*cliConfig.Store, error) { return store, nil }
 	root := &cobra.Command{Use: "stx", SilenceUsage: true, SilenceErrors: true}
+	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
+		return clioutput.WrapError(err, clioutput.CodeUsage, err.Error(), clioutput.ExitUsage, false)
+	})
 	clioutput.AddGlobalFlags(root)
 	root.AddCommand(newGeneratedCommands(storeProvider)...)
 	addClusterWriteCommands(root, storeProvider)

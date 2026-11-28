@@ -252,8 +252,6 @@ func (h *Handler) GetWebUIEndpoints(c *gin.Context) {
 	c.JSON(http.StatusOK, WebUIEndpointsResponse{Data: result})
 }
 
-// proxyK8sWebUI K8s 集群 WebUI 代理：经 K8sTransport 反向代理到 master Service（单 master session 模式无需选主）。
-// proxyK8sWebUI proxies the WebUI of a K8s cluster to the master service through K8sTransport.
 func (h *Handler) proxyK8sWebUI(c *gin.Context, clusterObj *Cluster, clusterID uint) {
 	cfg := clusterObj.K8sSessionConfig()
 	if cfg == nil || h.service.k8sManager == nil {
@@ -286,8 +284,6 @@ func (h *Handler) proxyK8sWebUI(c *gin.Context, clusterObj *Cluster, clusterID u
 	proxy := httputil.NewSingleHostReverseProxy(target)
 	proxy.Transport = rt
 	originalDirector := proxy.Director
-	// 外部入口 URL 可能带有前缀路径，重写时需要保留 base 路径再拼接业务路径。
-	// An external base URL may include a path prefix, so rewriting keeps basePath before appending proxyPath.
 	basePath := strings.TrimRight(target.Path, "/")
 	proxy.Director = func(req *http.Request) {
 		originalDirector(req)
@@ -298,18 +294,22 @@ func (h *Handler) proxyK8sWebUI(c *gin.Context, clusterObj *Cluster, clusterID u
 		}
 		req.URL.RawPath = req.URL.EscapedPath()
 		req.Host = target.Host
+		req.Header.Del("Accept-Encoding")
 		req.Header.Set("X-Forwarded-Prefix", prefix)
 		req.Header.Set("X-Forwarded-Host", c.Request.Host)
+		if c.Request.TLS != nil {
+			req.Header.Set("X-Forwarded-Proto", "https")
+		} else {
+			req.Header.Set("X-Forwarded-Proto", "http")
+		}
 	}
+	proxy.ModifyResponse = seaTunnelWebUIModifyResponse(prefix)
 	proxy.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {
 		c.JSON(http.StatusBadGateway, gin.H{"error_msg": err.Error()})
 	}
 	proxy.ServeHTTP(c.Writer, c.Request)
 }
 
-// k8sWebUIEndpoints K8s 集群观测地址：无裸金属节点概念，代理即真相。
-// k8sWebUIEndpoints reports observability endpoints for a K8s cluster: no bare-metal node
-// concept, the proxy is the source of truth.
 func k8sWebUIEndpoints(clusterID uint) *WebUIEndpoints {
 	return &WebUIEndpoints{
 		Available:       true,

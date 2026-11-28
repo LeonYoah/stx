@@ -887,3 +887,118 @@ func TestAppFastReconcileTracker_WindowAndYoungDispatch(t *testing.T) {
 		t.Fatal("expected fast reconcile entry to expire after 60s window")
 	}
 }
+
+func TestAppApplyApplicationObservation_ClearsTransientContainerCreatingOnRunningAndSuccess(t *testing.T) {
+	ctx := context.Background()
+	db := newAppTestDB(t)
+	svc := NewService(NewRepository(db))
+
+	createPendingJob := func(platformID string) *JobInstance {
+		startedAt := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
+		job := &JobInstance{
+			TaskID:        41,
+			TaskVersion:   1,
+			ClusterID:     18,
+			RunType:       RunTypeRun,
+			PlatformJobID: platformID,
+			EngineJobID:   platformID,
+			Status:        JobStatusPending,
+			StartedAt:     &startedAt,
+			SubmitSpec:    JSONMap{"cluster_id": 18},
+			ResultPreview: JSONMap{},
+			CreatedBy:     1,
+		}
+		if err := svc.repo.CreateJobInstance(ctx, job); err != nil {
+			t.Fatalf("create job %s: %v", platformID, err)
+		}
+		return job
+	}
+
+	assertReloaded := func(jobID uint, wantStatus JobStatus, wantErr string) {
+		t.Helper()
+		reloaded, err := svc.GetJob(ctx, jobID)
+		if err != nil {
+			t.Fatalf("GetJob(%d): %v", jobID, err)
+		}
+		if reloaded.Status != wantStatus {
+			t.Fatalf("job %d DB status = %s, want %s", jobID, reloaded.Status, wantStatus)
+		}
+		if reloaded.ErrorMessage != wantErr {
+			t.Fatalf("job %d DB error_message = %q, want %q", jobID, reloaded.ErrorMessage, wantErr)
+		}
+	}
+
+	job1 := createPendingJob("9501")
+	transientMsg := "h14-batch-ok-e0aaf3efa694-rwx77: ContainerCreating "
+
+	updated, err := svc.applyApplicationObservation(ctx, job1, &ApplicationObserveResult{
+		JobID:         job1.ID,
+		Status:        JobStatusPending,
+		RuntimeStatus: "DEPLOYING",
+		ErrorMessage:  transientMsg,
+	})
+	if err != nil {
+		t.Fatalf("apply pending observation: %v", err)
+	}
+	if updated.ErrorMessage != transientMsg {
+		t.Fatalf("pending instance ErrorMessage = %q, want %q", updated.ErrorMessage, transientMsg)
+	}
+	assertReloaded(job1.ID, JobStatusPending, transientMsg)
+
+	updated, err = svc.applyApplicationObservation(ctx, updated, &ApplicationObserveResult{
+		JobID:         job1.ID,
+		Status:        JobStatusRunning,
+		RuntimeStatus: "RUNNING",
+		ErrorMessage:  "",
+	})
+	if err != nil {
+		t.Fatalf("apply running observation: %v", err)
+	}
+	if updated.ErrorMessage != "" {
+		t.Fatalf("running instance ErrorMessage = %q, want empty", updated.ErrorMessage)
+	}
+	assertReloaded(job1.ID, JobStatusRunning, "")
+
+	fin := time.Date(2026, 11, 28, 12, 1, 0, 0, time.UTC)
+	updated, err = svc.applyApplicationObservation(ctx, updated, &ApplicationObserveResult{
+		JobID:         job1.ID,
+		Status:        JobStatusSuccess,
+		RuntimeStatus: "FINISHED",
+		ErrorMessage:  "",
+		FinishedAt:    &fin,
+	})
+	if err != nil {
+		t.Fatalf("apply success observation: %v", err)
+	}
+	if updated.ErrorMessage != "" {
+		t.Fatalf("success instance ErrorMessage = %q, want empty", updated.ErrorMessage)
+	}
+	assertReloaded(job1.ID, JobStatusSuccess, "")
+
+	job2 := createPendingJob("9502")
+	updated2, err := svc.applyApplicationObservation(ctx, job2, &ApplicationObserveResult{
+		JobID:         job2.ID,
+		Status:        JobStatusPending,
+		RuntimeStatus: "DEPLOYING",
+		ErrorMessage:  transientMsg,
+	})
+	if err != nil {
+		t.Fatalf("apply job2 pending observation: %v", err)
+	}
+	assertReloaded(job2.ID, JobStatusPending, transientMsg)
+
+	updated2, err = svc.applyApplicationObservation(ctx, updated2, &ApplicationObserveResult{
+		JobID:         job2.ID,
+		Status:        JobStatusSuccess,
+		RuntimeStatus: "FINISHED",
+		ErrorMessage:  transientMsg,
+		FinishedAt:    &fin,
+	})
+	if err != nil {
+		t.Fatalf("apply job2 success observation: %v", err)
+	}
+	if updated2.ErrorMessage != "" {
+		t.Fatalf("job2 success instance ErrorMessage = %q, want empty", updated2.ErrorMessage)
+	}
+	assertReloaded(job2.ID, JobStatusSuccess, "")
+}

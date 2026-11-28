@@ -550,7 +550,7 @@ func (s *Service) applyApplicationObservation(ctx context.Context, instance *Job
 
 	updates["result_preview"] = instance.ResultPreview
 	updates["status"] = nextStatus
-	if nextStatus == JobStatusCanceled {
+	if nextStatus == JobStatusCanceled || nextStatus == JobStatusSuccess || (nextStatus == JobStatusRunning && strings.TrimSpace(obs.ErrorMessage) == "") {
 		updates["error_message"] = ""
 		instance.ErrorMessage = ""
 	} else if obs.ErrorMessage != "" {
@@ -1010,6 +1010,7 @@ func (b *K8sApplicationBackend) ReconcileBatch(ctx context.Context, template *cl
 			obs.ClusterStatus = clusterapp.ClusterStatusRunning
 		case k8s.AppStateSucceeded:
 			obs.Status = JobStatusSuccess
+			obs.ErrorMessage = ""
 			obs.ClusterStatus = clusterapp.ClusterStatusStopped
 		case k8s.AppStateCanceled:
 			obs.Status = JobStatusCanceled

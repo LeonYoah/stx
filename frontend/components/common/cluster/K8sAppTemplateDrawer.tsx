@@ -53,6 +53,7 @@ import {
   getClusterK8sNamespace,
   getClusterMasterHttpPort,
   getClusterMasterPort,
+  getK8sAppTemplateDefaults,
 } from '@/lib/cluster-capabilities';
 import services from '@/lib/services';
 import type {
@@ -272,21 +273,22 @@ export function K8sAppTemplateDrawer({
   const proxyDisabled = proxyModeRaw === 'disabled';
   const proxyPort = readPositiveNum(jpCfg['port'], 18080);
 
-  const masterCpu = readPositiveNum(appCfg['master_cpu_cores'], 1);
-  const masterMem = readPositiveNum(appCfg['master_memory_mb'], 2048);
+  const templateDefaults = getK8sAppTemplateDefaults(cluster);
+  const masterCpu = templateDefaults.master_cpu_cores;
+  const masterMem = templateDefaults.master_memory_mb;
   const masterHeap =
     readPositiveNum(appCfg['master_jvm_heap_mb'], 0) ||
     deriveK8sHeapMB(`${masterMem}Mi`);
 
-  const workerCount = readPositiveNum(appCfg['worker_count'], 1);
-  const workerCpu = readPositiveNum(appCfg['worker_cpu_cores'], 1);
-  const workerMem = readPositiveNum(appCfg['worker_memory_mb'], 2048);
-  const workerSlots = readPositiveNum(appCfg['worker_slots'], 2);
+  const workerCount = templateDefaults.worker_count;
+  const workerCpu = templateDefaults.worker_cpu_cores;
+  const workerMem = templateDefaults.worker_memory_mb;
+  const workerSlots = templateDefaults.worker_slots;
   const workerHeap =
     readPositiveNum(appCfg['worker_jvm_heap_mb'], 0) ||
     deriveK8sHeapMB(`${workerMem}Mi`);
 
-  const activeDeadline = readNum(appCfg['active_deadline_seconds'], 0);
+  const activeDeadline = templateDefaults.active_deadline_seconds;
   const retentionSeconds = readNum(appCfg['retention_seconds'], 3600);
   const ephemeralRetentionHours = readNum(
     appCfg['ephemeral_retention_hours'],
@@ -363,7 +365,7 @@ export function K8sAppTemplateDrawer({
         data-testid='k8s-app-template-drawer'
       >
         <div className='flex min-h-0 flex-1 flex-col overflow-hidden'>
-          <div className='shrink-0 space-y-3 border-b-[0.5px] border-border/80 bg-background/95 px-6 py-3 backdrop-blur-sm'>
+          <div className='shrink-0 space-y-3 border-b-[0.5px] border-border/80 bg-background px-6 py-3'>
             <div className='flex flex-wrap items-center justify-between gap-2'>
               <div className='flex flex-wrap items-center gap-1.5'>
                 <SoftChip tone='blue'>
@@ -762,6 +764,7 @@ export function K8sAppTemplateDrawer({
                     status={proxyStatus}
                     loading={proxyLoading}
                     isKubernetes={caps.isKubernetes}
+                    insideOverlay
                     onRefresh={loadProxyStatus}
                     onStatusChange={setProxyStatus}
                     variant='section'

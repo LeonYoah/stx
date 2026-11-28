@@ -94,6 +94,16 @@ function readPositiveNumber(...values: unknown[]): number {
   return 0;
 }
 
+function readNonNegativeNumber(...values: unknown[]): number {
+  for (const value of values) {
+    const num = Number(value);
+    if (Number.isFinite(num) && num >= 0) {
+      return num;
+    }
+  }
+  return 0;
+}
+
 function readNonEmptyString(...values: unknown[]): string {
   for (const value of values) {
     if (typeof value === 'string') {
@@ -280,6 +290,33 @@ export function supportsClusterWebUI(
     return getClusterMasterHttpPort(cluster) > 0;
   }
   return Boolean(hasBareMetalWebUINode);
+}
+
+export interface K8sAppTemplateDefaults {
+  worker_count: number;
+  worker_slots: number;
+  worker_memory_mb: number;
+  worker_cpu_cores: number;
+  master_memory_mb: number;
+  master_cpu_cores: number;
+  active_deadline_seconds: number;
+}
+
+export function getK8sAppTemplateDefaults(
+  cluster?: ClusterConfigCarrier | null,
+): K8sAppTemplateDefaults {
+  const {appCfg} = getClusterConfigBlocks(cluster);
+  return {
+    worker_count: readPositiveNumber(appCfg['worker_count']) || 1,
+    worker_slots: readPositiveNumber(appCfg['worker_slots']) || 2,
+    worker_memory_mb: readPositiveNumber(appCfg['worker_memory_mb']) || 2048,
+    worker_cpu_cores: readPositiveNumber(appCfg['worker_cpu_cores']) || 1,
+    master_memory_mb: readPositiveNumber(appCfg['master_memory_mb']) || 2048,
+    master_cpu_cores: readPositiveNumber(appCfg['master_cpu_cores']) || 1,
+    active_deadline_seconds: readNonNegativeNumber(
+      appCfg['active_deadline_seconds'],
+    ),
+  };
 }
 
 export function supportsClusterRuntimeStorageQuery(

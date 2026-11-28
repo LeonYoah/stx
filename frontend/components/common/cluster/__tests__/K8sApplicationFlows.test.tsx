@@ -15,6 +15,7 @@
  * limitations under the License.
  */
 
+import {useState} from 'react';
 import {fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {NextIntlClientProvider} from 'next-intl';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
@@ -184,13 +185,11 @@ describe('Kubernetes Application UI flows', () => {
       expect(screen.getByTestId('k8s-app-sa-suggestions')).toBeTruthy();
     });
 
-    // Security guard: control-plane SA (stx-manager1) and default must NEVER be suggested for engine Pods
     expect(screen.queryByText('stx-manager1')).toBeNull();
     expect(
       screen.getByTestId('k8s-app-sa-suggestions').textContent,
     ).toContain('seatunnel-application');
 
-    // Step 1: fill name and image, clear required SA -> next step must remain disabled
     const nameInput = screen.getByTestId('k8s-app-name-input');
     const imageInput = screen.getByTestId('mock-k8s-image-input');
     const saInput = screen.getByTestId('k8s-app-sa-input');
@@ -201,7 +200,6 @@ describe('Kubernetes Application UI flows', () => {
     fireEvent.change(saInput, {target: {value: ''}});
     expect(nextStepBtn).toBeDisabled();
 
-    // Restore required SA -> precheck & RBAC preview & advance to Step 2 all work
     fireEvent.change(saInput, {target: {value: 'seatunnel-application'}});
     expect(nextStepBtn).not.toBeDisabled();
 
@@ -223,11 +221,9 @@ describe('Kubernetes Application UI flows', () => {
       'batch/jobs OK',
     );
 
-    // Advance to Step 2 (Resources & Proxy)
     fireEvent.click(nextStepBtn);
     expect(screen.getByTestId('k8s-app-step-2')).toBeTruthy();
 
-    // Step 2 assertions: single-Master badge present, Checkpoint PVC omitted, external auto-NodePort shown, MB units, shared 75% heap hint
     expect(screen.getByText('Master 固定单 Pod')).toBeTruthy();
     expect(screen.queryByText('Checkpoint PVC')).toBeNull();
     expect(screen.getByText('外部模式 · 自动发布 NodePort')).toBeTruthy();
@@ -239,7 +235,6 @@ describe('Kubernetes Application UI flows', () => {
       'Xms = Xmx = 1536 MB · 堆外 512 MB',
     );
 
-    // 1B 单端口联动：填 30000-32767 自动联动 NodePort = 31808
     fireEvent.change(screen.getByTestId('k8s-app-proxy-port'), {
       target: {value: '31808'},
     });
@@ -247,7 +242,6 @@ describe('Kubernetes Application UI flows', () => {
       screen.getByTestId('k8s-app-proxy-port-linkage-hint').textContent,
     ).toContain('31808');
 
-    // Advanced section filters out kube-root-ca.crt and stx-java-proxy-jar-* from ConfigMap choices
     fireEvent.click(screen.getByTestId('k8s-app-advanced-toggle'));
     expect(screen.queryByText('kube-root-ca.crt')).toBeNull();
 
@@ -273,8 +267,10 @@ describe('Kubernetes Application UI flows', () => {
     });
   });
 
-  it('SettingsSidebarPanel strips ephemeral Application instances and renders overrides for Application templates', () => {
+  it('SettingsSidebarPanel supports two-level execution mode cascade, direct template defaults without pollution, and single unified scroll container', async () => {
     const onAppOverridesChange = vi.fn();
+    const onExecutionModeChange = vi.fn();
+    const onClusterChange = vi.fn();
     const clusters: ClusterInfo[] = [
       {
         id: 10,
@@ -282,11 +278,36 @@ describe('Kubernetes Application UI flows', () => {
         description: '',
         deployment_mode: DeploymentMode.SEPARATED,
         infra_type: 'kubernetes_application_template',
+        k8s_namespace: 'seatunnel-app',
         version: '3.0.0',
         status: ClusterStatus.RUNNING,
         install_dir: '',
-        config: {},
+        config: {
+          kubernetes_application: {
+            worker_count: 3,
+            worker_slots: 4,
+            worker_memory_mb: 4096,
+            worker_cpu_cores: 2,
+            master_memory_mb: 2048,
+            active_deadline_seconds: 0,
+          },
+        },
         node_count: 0,
+        created_at: '',
+        updated_at: '',
+      },
+      {
+        id: 14,
+        name: 'k8s-session-prod',
+        description: '',
+        deployment_mode: DeploymentMode.SEPARATED,
+        infra_type: 'kubernetes_session',
+        k8s_namespace: 'seatunnel-sess',
+        version: '2.3.13',
+        status: ClusterStatus.RUNNING,
+        install_dir: '',
+        config: {},
+        node_count: 2,
         created_at: '',
         updated_at: '',
       },
@@ -308,39 +329,123 @@ describe('Kubernetes Application UI flows', () => {
       },
     ];
 
-    wrap(
-      <SettingsSidebarPanel
-        executionMode='cluster'
-        clusterId='10'
-        clusters={clusters}
-        detectedVariables={[]}
-        customVariableRows={[]}
-        appOverrides={{worker_count: 2}}
-        onAppOverridesChange={onAppOverridesChange}
-        onExecutionModeChange={() => undefined}
-        onClusterChange={() => undefined}
-        onOpenCreateCustomVariable={() => undefined}
-        onOpenEditCustomVariable={() => undefined}
-        onDeleteCustomVariable={() => undefined}
-        onCopyCustomVariableReference={() => undefined}
-        onCopyCustomVariableValue={() => undefined}
-      />,
+    function Harness() {
+      const [mode, setMode] = useState<'cluster' | 'local'>('cluster');
+      const [clusterId, setClusterId] = useState('10');
+      const [overrides, setOverrides] = useState<Record<string, unknown> | null>(
+        null,
+      );
+      return (
+        <SettingsSidebarPanel
+          executionMode={mode}
+          clusterId={clusterId}
+          clusters={clusters}
+          detectedVariables={[]}
+          customVariableRows={[]}
+          appOverrides={overrides}
+          onAppOverridesChange={(next) => {
+            onAppOverridesChange(next);
+            setOverrides(next);
+          }}
+          onExecutionModeChange={(next) => {
+            onExecutionModeChange(next);
+            setMode(next);
+          }}
+          onClusterChange={(next) => {
+            onClusterChange(next);
+            setClusterId(next);
+          }}
+          onOpenCreateCustomVariable={() => undefined}
+          onOpenEditCustomVariable={() => undefined}
+          onDeleteCustomVariable={() => undefined}
+          onCopyCustomVariableReference={() => undefined}
+          onCopyCustomVariableValue={() => undefined}
+        />
+      );
+    }
+
+    wrap(<Harness />);
+
+    const scrollContainer = screen.getByTestId('sync-settings-scroll-container');
+    expect(scrollContainer).toHaveClass('overflow-y-auto');
+    expect(screen.getByRole('region', {name: '任务高级属性'})).toHaveClass(
+      'shrink-0',
+    );
+    expect(screen.getByRole('region', {name: '运行高级属性'})).toHaveClass(
+      'shrink-0',
+    );
+    expect(screen.queryByText('ephemeral-run-1')).toBeNull();
+    expect(
+      screen.getByLabelText(zh.workbenchStudio.targetAppTemplate),
+    ).toHaveValue(
+      `app-template-prod · seatunnel-app · v3.0.0 · ${zh.cluster.defaultBadge}`,
     );
 
-    // Ephemeral instance must NEVER be offered as selectable target
-    expect(screen.queryByText('ephemeral-run-1')).toBeNull();
-    // Local mode must be hidden when Application template is selected
-    expect(screen.queryByText(zh.workbenchStudio.localMode)).toBeNull();
-    // Application overrides section must appear and emit updates
     expect(screen.getByTestId('sync-app-overrides-section')).toBeTruthy();
     fireEvent.click(screen.getByTestId('sync-app-overrides-trigger'));
-    fireEvent.change(screen.getByTestId('sync-app-override-worker-slots'), {
-      target: {value: '4'},
+
+    const workerCountInput = screen.getByTestId('sync-app-override-worker-count');
+    const workerSlotsInput = screen.getByTestId('sync-app-override-worker-slots');
+    const workerMemInput = screen.getByTestId('sync-app-override-worker-memory');
+    const workerCpuInput = screen.getByTestId('sync-app-override-worker-cpu');
+    const masterMemInput = screen.getByTestId('sync-app-override-master-memory');
+    const deadlineInput = screen.getByTestId('sync-app-override-deadline');
+
+    expect(workerCountInput).toHaveValue(3);
+    expect(workerSlotsInput).toHaveValue(4);
+    expect(workerMemInput).toHaveValue(4096);
+    expect(workerCpuInput).toHaveValue(2);
+    expect(masterMemInput).toHaveValue(2048);
+    expect(deadlineInput).toHaveValue(null);
+    expect(deadlineInput).toHaveAttribute(
+      'placeholder',
+      zh.workbenchStudio.appOverrideUnlimited,
+    );
+    expect(workerSlotsInput).toHaveAttribute('data-overridden', 'false');
+    expect(onAppOverridesChange).not.toHaveBeenCalled();
+
+    fireEvent.change(workerSlotsInput, {target: {value: '8'}});
+    expect(onAppOverridesChange).toHaveBeenLastCalledWith({worker_slots: 8});
+    expect(workerSlotsInput).toHaveAttribute('data-overridden', 'true');
+    expect(screen.getByTestId('sync-app-overrides-reset')).toBeInTheDocument();
+
+    fireEvent.change(workerSlotsInput, {target: {value: '4'}});
+    expect(onAppOverridesChange).toHaveBeenLastCalledWith(null);
+    expect(workerSlotsInput).toHaveAttribute('data-overridden', 'false');
+    expect(screen.queryByTestId('sync-app-overrides-reset')).toBeNull();
+
+    fireEvent.change(workerMemInput, {target: {value: '8192'}});
+    fireEvent.click(screen.getByTestId('sync-app-overrides-reset'));
+    expect(onAppOverridesChange).toHaveBeenLastCalledWith(null);
+    expect(workerMemInput).toHaveValue(4096);
+
+    fireEvent.change(workerCountInput, {target: {value: '5'}});
+    const modeTrigger = screen.getByTestId('sync-execution-mode-select');
+    fireEvent.keyDown(modeTrigger, {key: 'ArrowDown'});
+    fireEvent.click(
+      await screen.findByRole('option', {
+        name: `${zh.workbenchStudio.modeK8sSession} · 1`,
+      }),
+    );
+    expect(onClusterChange).toHaveBeenLastCalledWith('14');
+    expect(onAppOverridesChange).toHaveBeenLastCalledWith(null);
+    expect(
+      screen.getByLabelText(zh.workbenchStudio.targetK8sSessionCluster),
+    ).toHaveValue(
+      `k8s-session-prod · seatunnel-sess · v2.3.13 · ${zh.cluster.defaultBadge}`,
+    );
+    expect(screen.queryByTestId('sync-app-overrides-section')).toBeNull();
+
+    fireEvent.keyDown(screen.getByTestId('sync-execution-mode-select'), {
+      key: 'ArrowDown',
     });
-    expect(onAppOverridesChange).toHaveBeenCalledWith({
-      worker_count: 2,
-      worker_slots: 4,
-    });
+    fireEvent.click(
+      await screen.findByRole('option', {name: zh.workbenchStudio.localMode}),
+    );
+    expect(onExecutionModeChange).toHaveBeenLastCalledWith('local');
+    expect(
+      screen.queryByLabelText(zh.workbenchStudio.targetK8sSessionCluster),
+    ).toBeNull();
   });
 
   it('JobDetailDialog displays Application metadata, ephemeral cluster link, and K8s events tab', async () => {

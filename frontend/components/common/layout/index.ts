@@ -37,4 +37,5 @@ export * from './DirtyCloseGuard';
 export * from './SoftChip';
 export * from './OverflowTooltip';
 export * from './TruncatedText';
+export * from './VirtualizedLogViewer';
 export * from './batch-bar';

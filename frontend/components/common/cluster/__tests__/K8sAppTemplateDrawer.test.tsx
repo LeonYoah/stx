@@ -278,4 +278,104 @@ describe('K8sAppTemplateDrawer', () => {
       expect(getClusterSafe).toHaveBeenCalledTimes(2);
     });
   });
+
+  it('opens proxy runtime log dialog immediately with skeleton and virtualized search/wrap/refresh', async () => {
+    let resolveFirstLog!: (value: {
+      success: boolean;
+      data?: {log_path: string; logs: string};
+      error?: string;
+    }) => void;
+    previewStxJavaProxyServiceLogSafe.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveFirstLog = resolve;
+        }),
+    );
+
+    render(<DrawerHarness initialPanel='proxy' />);
+
+    const viewLogBtn = await screen.findByTestId('stx-java-proxy-view-log');
+    fireEvent.click(viewLogBtn);
+
+    expect(
+      await screen.findByTestId('stx-java-proxy-log-dialog'),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId('virtualized-log-skeleton')).toBeInTheDocument();
+
+    const longLogLines = Array.from({length: 340}, (_, idx) =>
+      idx === 12
+        ? '2026-11-28 ERROR java.lang.IllegalStateException: synthetic deep stack trace ' +
+          'at org.apache.seatunnel.engine.Proxy(Proxy.java:100) '.repeat(6)
+        : `2026-11-28 INFO line-${idx} proxy heartbeat ok`,
+    ).join('\n');
+
+    resolveFirstLog({
+      success: true,
+      data: {
+        log_path: '/var/log/stx-java-proxy.log',
+        logs: longLogLines,
+      },
+    });
+
+    const scrollRegion = await screen.findByTestId('virtualized-log-scroll');
+    expect(scrollRegion).toBeInTheDocument();
+    expect(screen.getByTestId('virtualized-log-line-count')).toHaveTextContent(
+      '340',
+    );
+    expect(scrollRegion.querySelectorAll('div.h-5').length).toBeLessThan(120);
+
+    fireEvent.change(screen.getByTestId('virtualized-log-search'), {
+      target: {value: 'IllegalStateException'},
+    });
+    expect(screen.getByTestId('virtualized-log-line-count')).toHaveTextContent(
+      '1 / 340',
+    );
+
+    const wrapBtn = screen.getByTestId('virtualized-log-wrap-toggle');
+    expect(wrapBtn).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(wrapBtn);
+    expect(wrapBtn).toHaveAttribute('aria-pressed', 'true');
+
+    previewStxJavaProxyServiceLogSafe.mockResolvedValueOnce({
+      success: true,
+      data: {
+        log_path: '/var/log/stx-java-proxy.log',
+        logs: '2026-11-28 INFO refreshed line 1\n2026-11-28 INFO refreshed line 2',
+      },
+    });
+    fireEvent.click(screen.getByTestId('stx-java-proxy-log-refresh'));
+    await waitFor(() => {
+      expect(previewStxJavaProxyServiceLogSafe).toHaveBeenCalledTimes(2);
+      expect(
+        screen.getByTestId('virtualized-log-line-count'),
+      ).toHaveTextContent('0 / 2');
+    });
+  });
+
+  it('shows inline retry error inside proxy log dialog when log preview fails', async () => {
+    previewStxJavaProxyServiceLogSafe
+      .mockResolvedValueOnce({
+        success: false,
+        error: 'proxy pod not found',
+      })
+      .mockResolvedValueOnce({
+        success: true,
+        data: {
+          log_path: '/var/log/stx-java-proxy.log',
+          logs: '2026-11-28 INFO recovered log',
+        },
+      });
+
+    render(<DrawerHarness initialPanel='proxy' />);
+
+    fireEvent.click(await screen.findByTestId('stx-java-proxy-view-log'));
+    const errorBox = await screen.findByTestId('virtualized-log-error');
+    expect(errorBox).toHaveTextContent('proxy pod not found');
+
+    fireEvent.click(
+      errorBox.querySelector('button') ??
+        screen.getByRole('button', {name: zh.common.retry}),
+    );
+    expect(await screen.findByTestId('virtualized-log-scroll')).toBeInTheDocument();
+  });
 });

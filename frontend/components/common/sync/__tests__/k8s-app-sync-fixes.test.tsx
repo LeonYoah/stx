@@ -276,11 +276,12 @@ describe('K8s Application Sync Studio fixes', () => {
     expect(screen.getByTestId('seatunnel-observe-trigger')).toBeInTheDocument();
   });
 
-  it('displays deployment mode badge and labeled options in SettingsSidebarPanel cluster selector', () => {
+  it('renders two-level execution mode select and mode-filtered cluster combobox without legacy badge row', () => {
     const makeCluster = (
       id: number,
       name: string,
       infraType: ClusterInfo['infra_type'],
+      extra?: Partial<ClusterInfo>,
     ): ClusterInfo => ({
       id,
       name,
@@ -297,6 +298,7 @@ describe('K8s Application Sync Studio fixes', () => {
       health_status: 'healthy',
       created_at: '2026-11-28T00:00:00Z',
       updated_at: '2026-11-28T00:00:00Z',
+      ...extra,
     });
 
     render(
@@ -305,8 +307,12 @@ describe('K8s Application Sync Studio fixes', () => {
           executionMode='cluster'
           clusterId='21'
           clusters={[
-            makeCluster(21, 'ui-e2e-app', 'kubernetes_application_template'),
-            makeCluster(14, 'k8s-session-1', 'kubernetes_session'),
+            makeCluster(21, 'ui-e2e-app', 'kubernetes_application_template', {
+              k8s_namespace: 'seatunnel-app',
+            }),
+            makeCluster(14, 'k8s-session-1', 'kubernetes_session', {
+              k8s_namespace: 'seatunnel-sess',
+            }),
             makeCluster(1, 'bm-prod-1', 'bare_metal'),
           ]}
           detectedVariables={[]}
@@ -322,10 +328,22 @@ describe('K8s Application Sync Studio fixes', () => {
       </NextIntlClientProvider>,
     );
 
-    const badgeRow = screen.getByTestId('sync-selected-cluster-mode-badge');
-    expect(badgeRow).toHaveTextContent(zh.cluster.k8s.deployModeShortApp);
-    expect(screen.getByRole('combobox')).toHaveValue(
-      `ui-e2e-app · ${zh.cluster.k8s.deployModeShortApp}`,
+    expect(
+      screen.queryByTestId('sync-selected-cluster-mode-badge'),
+    ).toBeNull();
+    expect(screen.getByTestId('sync-execution-mode-select')).toHaveTextContent(
+      `${zh.workbenchStudio.modeK8sApplication} · 1`,
+    );
+    expect(
+      screen.getByLabelText(zh.workbenchStudio.targetAppTemplate),
+    ).toHaveValue(
+      `ui-e2e-app · seatunnel-app · v2.3.13 · ${zh.cluster.defaultBadge}`,
+    );
+    expect(
+      screen.getByLabelText(zh.workbenchStudio.targetAppTemplate),
+    ).not.toHaveAttribute(
+      'value',
+      expect.stringContaining(zh.cluster.k8s.deployModeShortApp),
     );
   });
 });

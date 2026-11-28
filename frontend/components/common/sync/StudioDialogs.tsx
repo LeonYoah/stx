@@ -18,7 +18,7 @@
 'use client';
 
 import dynamic from 'next/dynamic';
-import {useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode} from 'react';
+import {useEffect, useMemo, useState, type CSSProperties, type ReactNode} from 'react';
 import {useTranslations} from 'next-intl';
 import {
   AlertCircle,
@@ -61,7 +61,6 @@ import {
   formatMetricWithUnit,
   formatRateDisplay,
   getJobSubmittedScript,
-  getLogLineClass,
   getMetricValue,
   isZeroMetricValue,
   summarizeMetricFlow,
@@ -77,10 +76,6 @@ const MonacoEditor = dynamic(() => import('@monaco-editor/react'), {
   ssr: false,
 });
 
-/**
- * 专用的高信噪比错误诊断视图，消除重复文案，提供清晰层级与排查建议
- * High signal-to-noise error diagnostics view, eliminating repetitive text and providing actionable tips
- */
 export function StudioErrorDiagnosticsView({
   error,
   className,
@@ -191,10 +186,6 @@ export function StudioErrorDiagnosticsView({
   );
 }
 
-/**
- * 运行 / 预览 / 恢复失败的限高诊断弹窗，与 DAG 失败共用同一套诊断视图。
- * Height-capped diagnostics dialog for run / preview / recover failures; same view as DAG failures.
- */
 export function StudioActionErrorDialog({
   error,
   onOpenChange,
@@ -228,16 +219,11 @@ export function ValidationResultPanel({result}: {result: SyncValidateResult | nu
       </div>
     );
   }
-  // 列表字段统一兜底为数组：旧版后端在部分路径（如未定义模板变量）会返回 null。
-  // Normalize list fields to arrays: older backends return null on some paths
-  // (e.g. undefined template variables), which used to crash this panel.
   const errors = result.errors ?? [];
   const warnings = result.warnings ?? [];
   const checks = result.checks ?? [];
   const hasChecks = checks.length > 0;
 
-  // 错误去重与智能过滤
-  // Error deduplication and smart filtering
   const cleanSummary = (result.summary || '').replace(/^sync:\s*/, '').trim();
   const filteredErrors = errors.filter((item) => {
     const cleanItem = item.replace(/^sync:\s*/, '').trim();
@@ -403,14 +389,12 @@ export function ValidationResultPanel({result}: {result: SyncValidateResult | nu
   );
 }
 
-/** 结论句与状态点的色调：常态走静音色，异常才用 warning/danger 语义色。 / Tone colors for the conclusion and its dot: muted in normal state, warning/danger semantic tones only on anomalies. */
 const FLOW_TONE_COLOR: Record<MetricFlowTone, string> = {
   neutral: 'var(--muted-foreground)',
   warning: 'var(--warning)',
   danger: 'var(--danger)',
 };
 
-/** 分段条与图例共用的段样式：已提交中性，待提交实心 warning，待写斜纹 warning。 / Segment styles shared by the flow bar and its legend: committed neutral, pending-commit solid warning, backlog hatched warning. */
 const FLOW_BAR_STYLE: Record<MetricFlowBarSegmentKey, CSSProperties> = {
   committed: {background: 'var(--muted-foreground)'},
   pendingCommit: {background: 'var(--warning)'},
@@ -420,7 +404,6 @@ const FLOW_BAR_STYLE: Record<MetricFlowBarSegmentKey, CSSProperties> = {
   },
 };
 
-/** KPI 数字块：大数字 + 单位，悬停给出精确值与速率明细。 / KPI block: headline number + unit, hover for exact value and rate details. */
 function MetricFlowKpi({
   label,
   value,
@@ -465,7 +448,6 @@ function MetricFlowKpi({
   );
 }
 
-/** 可折叠明细行：标题 + 静音 hint，内容展开时才挂载。 / Collapsible detail row: title + muted hint; children mount only when expanded. */
 function MetricFoldRow({
   title,
   hint,
@@ -508,8 +490,6 @@ export function MetricsDialogContent({job}: {job: SyncJobInstance | null}) {
   const allMetricGroups = buildMetricGroups(rawMetrics, t).filter(
     (group) => group.key !== 'read' && group.key !== 'write',
   );
-  // 全为 0 的扩展指标收进「更多指标」一行，非零指标照常分组展示。
-  // All-zero extended metrics fold into the "more metrics" row; non-zero metrics keep their groups.
   const metricGroups = allMetricGroups
     .map((group) => ({...group, items: group.items.filter((item) => !isZeroMetricValue(item.value))}))
     .filter((group) => group.items.length > 0);
@@ -523,7 +503,6 @@ export function MetricsDialogContent({job}: {job: SyncJobInstance | null}) {
   const [tableSearch, setTableSearch] = useState('');
   const sparklinePoints = useWriteRateSparkline(job);
 
-  // 换作业时明细回到默认展开态、搜索清空。 / Per-table details reset to expanded and search clears when switching jobs.
   useEffect(() => {
     setDetailsExpanded(true);
     setMoreExpanded(false);
@@ -1033,83 +1012,4 @@ export function JobScriptDialogContent({
   );
 }
 
-/**
- * 虚拟滚动日志查看器。不传 height 时铺满父容器（父级需是有高度的 flex 子项），按实测高度计算可见行数，
- * 避免固定高度在大屏弹窗里留下大片空白。
- * Virtualized log viewer. Without height it fills its parent (which must be a sized flex child) and computes the
- * visible rows from the measured height, so a fixed height no longer leaves a large blank area in tall dialogs.
- */
-export function VirtualizedLogViewer({
-  lines,
-  height,
-  emptyText,
-  emptyNode,
-}: {
-  lines: string[];
-  height?: number;
-  emptyText: string;
-  emptyNode?: ReactNode;
-}) {
-  const rowHeight = 20;
-  const overscan = 24;
-  const [scrollTop, setScrollTop] = useState(0);
-  const containerRef = useRef<HTMLDivElement | null>(null);
-  const [measuredHeight, setMeasuredHeight] = useState(600);
-  const hasLines = lines.length > 0;
-  useEffect(() => {
-    const element = containerRef.current;
-    if (height !== undefined || !element) {
-      return;
-    }
-    const observer = new ResizeObserver(([entry]) => setMeasuredHeight(entry.contentRect.height));
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [height, hasLines]);
-  const viewportHeight = height ?? measuredHeight;
-  const startIndex = Math.max(Math.floor(scrollTop / rowHeight) - overscan, 0);
-  const visibleCount = Math.ceil(viewportHeight / rowHeight) + overscan * 2;
-  const endIndex = Math.min(startIndex + visibleCount, lines.length);
-  const visibleLines = lines.slice(startIndex, endIndex);
-  if (lines.length === 0) {
-    if (emptyNode) {
-      return <>{emptyNode}</>;
-    }
-    return (
-      <div className='rounded-lg border border-border/60 bg-background/80 p-4 text-sm text-muted-foreground'>
-        {emptyText}
-      </div>
-    );
-  }
-  return (
-    <div
-      ref={containerRef}
-      className={cn(
-        'overflow-auto rounded-lg border border-border/60 bg-background/80 p-0 font-mono text-xs',
-        height === undefined && 'h-full min-h-0',
-      )}
-      style={height !== undefined ? {height} : undefined}
-      onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
-    >
-      <div style={{height: lines.length * rowHeight, position: 'relative'}}>
-        <div
-          style={{
-            position: 'absolute',
-            top: startIndex * rowHeight,
-            left: 0,
-            right: 0,
-          }}
-          className='px-4 py-3'
-        >
-          {visibleLines.map((line, index) => (
-            <div
-              key={`${startIndex + index}-${line.slice(0, 24)}`}
-              className={cn('h-5 whitespace-pre', getLogLineClass(line))}
-            >
-              {line || ' '}
-            </div>
-          ))}
-        </div>
-      </div>
-    </div>
-  );
-}
+export {VirtualizedLogViewer} from '@/components/common/layout';

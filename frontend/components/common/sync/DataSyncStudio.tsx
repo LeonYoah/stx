@@ -3914,40 +3914,59 @@ export function DataSyncStudio() {
     })();
   };
 
-  const handleExecutionModeChange = (value: ExecutionMode) => {
-    updateEditor('definition', {
-      ...editor.definition,
-      execution_mode: value,
+  const updateEditorDefinition = (
+    updater: (prevDefinition: Record<string, unknown>) => Record<string, unknown>,
+  ) => {
+    setEditor((prev) => {
+      const next = {
+        ...prev,
+        definition: updater(prev.definition || {}),
+      };
+      if (next.id) {
+        markEditorDraft(next.id, next, customVariableRowsRef.current, true);
+      }
+      return next;
     });
+  };
+
+  const handleExecutionModeChange = (value: ExecutionMode) => {
+    updateEditorDefinition((def) => ({
+      ...def,
+      execution_mode: value,
+    }));
   };
 
   const handleObservabilityModeChange = (value: ObservabilityMode) => {
-    updateEditor('definition', {
-      ...editor.definition,
+    updateEditorDefinition((def) => ({
+      ...def,
       observability: value,
-    });
+    }));
   };
 
   const handleTaskTimeoutChange = (key: TaskTimeoutKey, minutes: number | null) => {
-    const next = {...editor.definition};
-    if (minutes === null) {
-      delete next[key];
-    } else {
-      next[key] = minutes;
-    }
-    updateEditor('definition', next);
+    updateEditorDefinition((def) => {
+      const next = {...def};
+      if (minutes === null) {
+        delete next[key];
+      } else {
+        next[key] = minutes;
+      }
+      return next;
+    });
   };
 
   const handleAppOverridesChange = (
     overrides: Record<string, unknown> | null,
   ) => {
-    const next = {...editor.definition};
-    if (!overrides || Object.keys(overrides).length === 0) {
-      delete next['k8s_application'];
-    } else {
-      next['k8s_application'] = overrides;
-    }
-    updateEditor('definition', next);
+    updateEditorDefinition((def) => {
+      const next = {...def};
+      if (!overrides || Object.keys(overrides).length === 0) {
+        delete next['k8s_application'];
+      } else {
+        next['k8s_application'] = overrides;
+      }
+      return next;
+    });
   };
 
   const handleScheduleDraftChange = (value: TaskScheduleValue) => {
@@ -5313,10 +5332,13 @@ export function DataSyncStudio() {
               customVariableRows={customVariableRows}
               onExecutionModeChange={handleExecutionModeChange}
               onClusterChange={(value) => {
-                const next =
-                  value === '__empty__' ? '' : value;
+                const next = value === '__empty__' ? '' : value;
                 if (next) {
                   rememberPreferredClusterId(next);
+                }
+                const target = clusters.find((c) => String(c.id) === next);
+                if (!getClusterCapabilitiesFromCluster(target).isK8sAppTemplate) {
+                  handleAppOverridesChange(null);
                 }
                 updateEditor('clusterId', next);
               }}

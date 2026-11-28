@@ -39,9 +39,9 @@ import {Input as ArcInput} from '@/components/arc/input/input';
 import {Skeleton} from '@/components/arc/skeleton/skeleton';
 import {Tooltip} from '@/components/arc/tooltip/tooltip';
 import {
-  ExpandableTextPanel,
   SoftChip,
   TableLoadingBar,
+  VirtualizedLogViewer,
 } from '@/components/common/layout';
 import {deriveProxyContainerMemory} from '@/lib/k8s-proxy-memory';
 import services from '@/lib/services';
@@ -71,6 +71,7 @@ export interface StxJavaProxyPanelProps {
   status: StxJavaProxyStatus | null;
   loading: boolean;
   isKubernetes?: boolean;
+  insideOverlay?: boolean;
   onRefresh: () => Promise<StxJavaProxyStatus | null>;
   onStatusChange: (status: StxJavaProxyStatus | null) => void;
   variant?: 'card' | 'section';
@@ -83,6 +84,7 @@ export function StxJavaProxyPanel({
   status,
   loading,
   isKubernetes = false,
+  insideOverlay = false,
   onRefresh,
   onStatusChange,
   variant = 'card',
@@ -96,6 +98,7 @@ export function StxJavaProxyPanel({
   );
   const [logLoading, setLogLoading] = useState(false);
   const [logOpen, setLogOpen] = useState(false);
+  const [logError, setLogError] = useState<string | null>(null);
   const [logResult, setLogResult] =
     useState<StxJavaProxyLogPreviewResult | null>(null);
   const [configOpen, setConfigOpen] = useState(false);
@@ -105,6 +108,7 @@ export function StxJavaProxyPanel({
   const [saving, setSaving] = useState(false);
 
   const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const logReqSeqRef = useRef(0);
   const clearPollTimer = useCallback(() => {
     if (pollTimerRef.current !== null) {
       clearTimeout(pollTimerRef.current);
@@ -141,24 +145,34 @@ export function StxJavaProxyPanel({
   );
 
   const handlePreviewLog = useCallback(async () => {
+    const seq = ++logReqSeqRef.current;
+    setLogOpen(true);
+    setLogError(null);
     setLogLoading(true);
     try {
       const result = await services.cluster.previewStxJavaProxyServiceLogSafe(
         clusterId,
         {lines: 300},
       );
+      if (seq !== logReqSeqRef.current) {
+        return;
+      }
       if (!result.success || !result.data) {
-        toast.error(
-          result.error || t('cluster.stxJavaProxy.viewRuntimeLogError'),
-        );
+        const message =
+          result.error || t('cluster.stxJavaProxy.viewRuntimeLogError');
+        setLogError(message);
+        if (logResult) {
+          toast.error(message);
+        }
         return;
       }
       setLogResult(result.data);
-      setLogOpen(true);
     } finally {
-      setLogLoading(false);
+      if (seq === logReqSeqRef.current) {
+        setLogLoading(false);
+      }
     }
-  }, [clusterId, t]);
+  }, [clusterId, logResult, t]);
 
   const handleOpenConfig = useCallback(() => {
     const currentOpts = (status?.jvm_opts || '').trim();
@@ -437,7 +451,6 @@ export function StxJavaProxyPanel({
               size='sm'
               onClick={() => void handlePreviewLog()}
               disabled={loading}
-              loading={logLoading}
               data-testid='stx-java-proxy-view-log'
             >
               <FileText className='size-3.5' aria-hidden />
@@ -506,6 +519,7 @@ export function StxJavaProxyPanel({
 
       <ArcDialog open={logOpen} onOpenChange={setLogOpen}>
         <ArcDialogContent
+          blurOverlay={false}
           className='arc-compact w-[min(96vw,1480px)]! h-[86vh]!'
           bodyClassName='flex min-h-0 flex-1 flex-col overflow-hidden p-4!'
           title={t('cluster.stxJavaProxy.viewRuntimeLog')}
@@ -517,20 +531,45 @@ export function StxJavaProxyPanel({
               {logResult?.log_path || status?.log_path || '-'}
             </span>
           }
+          data-testid='stx-java-proxy-log-dialog'
         >
-          <ExpandableTextPanel
-            content={logResult?.logs || '-'}
-            height='flex'
-            className='h-full min-h-0'
-            tone='plain'
-            wrap
-            showExpand={false}
+          <VirtualizedLogViewer
+            content={logResult?.logs ?? ''}
+            loading={logLoading}
+            error={logError}
+            onRetry={() => void handlePreviewLog()}
+            emptyText={t('common.noContent')}
+            searchable
+            searchPlaceholder={t('cluster.stxJavaProxy.logSearchPlaceholder')}
+            clearSearchLabel={t('workbenchStudio.clearSearch')}
+            noSearchMatchText={t('cluster.stxJavaProxy.logSearchEmpty')}
+            wrapToggle
+            wrapLabel={t('cluster.stxJavaProxy.logWrap')}
+            copyable
+            copyLabel={t('common.copyFullText')}
+            headerExtra={
+              <ArcButton
+                type='button'
+                size='sm'
+                variant='secondary'
+                onClick={() => void handlePreviewLog()}
+                disabled={logLoading}
+                data-testid='stx-java-proxy-log-refresh'
+              >
+                <RefreshCw
+                  className={`size-3.5 ${logLoading ? 'animate-spin' : ''}`}
+                  aria-hidden
+                />
+                {t('common.refresh')}
+              </ArcButton>
+            }
           />
         </ArcDialogContent>
       </ArcDialog>
 
       <ArcDialog open={configOpen} onOpenChange={setConfigOpen}>
         <ArcDialogContent
+          blurOverlay={!insideOverlay}
           className='arc-compact w-[min(92vw,580px)]!'
           title={
             <span className='flex items-center gap-2'>

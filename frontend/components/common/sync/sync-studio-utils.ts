@@ -3618,32 +3618,11 @@ export function formatMetricCompactValue(value: number): string {
   return String(Math.round(value));
 }
 
-export function buildDisplayLogLines(logs: string, maxLines: number): string[] {
-  const lines = splitLogLines(logs);
-  if (lines.length <= maxLines) {
-    return lines;
-  }
-  return lines.slice(lines.length - maxLines);
-}
-
-export function splitLogLines(logs: string): string[] {
-  let normalized = String(logs || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-  if (!normalized.includes('\n') && normalized.includes('\\n')) {
-    normalized = normalized.split('\\n').join('\n');
-  }
-  return normalized.split('\n').filter((line) => line.trim() !== '');
-}
-
-export function getLogLineClass(line: string): string {
-  const upper = line.toUpperCase();
-  if (upper.includes(' ERROR ') || upper.includes('ERROR')) {
-    return 'text-red-600 dark:text-red-400';
-  }
-  if (upper.includes(' WARN ') || upper.includes('WARNING')) {
-    return 'text-amber-600 dark:text-amber-400';
-  }
-  return 'text-muted-foreground';
-}
+export {
+  buildDisplayLogLines,
+  getLogLineClass,
+  splitLogLines,
+} from '@/lib/log-utils';
 
 export function getPreviewRowKindBadgeClass(value: string): string {
   const normalized = value.trim().toUpperCase();

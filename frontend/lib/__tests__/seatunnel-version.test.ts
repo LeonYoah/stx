@@ -17,6 +17,7 @@
 
 import {describe, expect, it} from 'vitest';
 import {
+  defaultAppEnableHazelcastRestV1,
   nextEventChannelEnabled,
   supportsAppMasterHttpV2,
 } from '@/lib/seatunnel-version';
@@ -65,5 +66,18 @@ describe('supportsAppMasterHttpV2', () => {
     expect(supportsAppMasterHttpV2('3.1.9')).toBe(true);
     expect(supportsAppMasterHttpV2('3.2.0')).toBe(true);
     expect(supportsAppMasterHttpV2('4.0.0')).toBe(true);
+  });
+});
+
+describe('defaultAppEnableHazelcastRestV1', () => {
+  it('defaults true for 3.1.0 and older or empty versions and false above 3.1.0', () => {
+    expect(defaultAppEnableHazelcastRestV1(undefined)).toBe(true);
+    expect(defaultAppEnableHazelcastRestV1('')).toBe(true);
+    expect(defaultAppEnableHazelcastRestV1('2.3.13')).toBe(true);
+    expect(defaultAppEnableHazelcastRestV1('3.1.0')).toBe(true);
+    expect(defaultAppEnableHazelcastRestV1('v3.1.0')).toBe(true);
+    expect(defaultAppEnableHazelcastRestV1('3.1.1')).toBe(false);
+    expect(defaultAppEnableHazelcastRestV1('3.2.0')).toBe(false);
+    expect(defaultAppEnableHazelcastRestV1('4.0.0')).toBe(false);
   });
 });

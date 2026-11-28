@@ -414,7 +414,7 @@ func collectApplicationEndpointInputs(
 			if tplCfg.MasterPort > 0 {
 				inputs.masterPort = tplCfg.MasterPort
 			}
-			inputs.enableHazelcastRestV1 = tplCfg.EnableHazelcastRestV1
+			inputs.enableHazelcastRestV1 = tplCfg.EffectiveEnableHazelcastRestV1(inputs.version)
 		} else if template.K8sHostID != nil {
 			inputs.hostID = *template.K8sHostID
 		}
@@ -510,13 +510,6 @@ func mapBoolValue(m map[string]interface{}, key string) (bool, bool) {
 	return false, false
 }
 
-func appSupportsMasterHTTPV2(version, image string) bool {
-	if strings.TrimSpace(version) != "" {
-		return k8s.SupportsAppMasterHTTPV2(version)
-	}
-	return k8s.DefaultAppMasterHTTPPort("", image) > 0
-}
-
 func isEngineEndpointV1(endpoint *EngineEndpoint) bool {
 	return endpoint != nil && strings.EqualFold(strings.TrimSpace(endpoint.APIMode), "v1")
 }
@@ -608,13 +601,9 @@ func resolveApplicationMasterEndpointWithProber(
 		}
 	}
 
-	supportsV2 := appSupportsMasterHTTPV2(inputs.version, inputs.image)
 	v2EP := buildV2()
 	v1EP := buildV1()
 
-	if !supportsV2 && inputs.enableHazelcastRestV1 && v1EP != nil {
-		return v1EP
-	}
 	if v2EP == nil {
 		if v1EP == nil {
 			return nil
@@ -658,9 +647,6 @@ func resolveApplicationMasterEndpointWithProber(
 		v1Probe := prober.doProbe(ctx, v1EP.Transport, v1ProbeURL)
 		if v1Probe.reachable && v1Probe.statusCode == http.StatusOK {
 			prober.store(cacheKey, "v1")
-			return v1EP
-		}
-		if inputs.enableHazelcastRestV1 {
 			return v1EP
 		}
 	}

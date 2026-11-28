@@ -60,6 +60,7 @@ import {
 import {isLoopbackCallbackUrl} from '@/lib/backend-base-url';
 import {recommendClusterCode} from '@/lib/cluster-code';
 import {
+  defaultAppEnableHazelcastRestV1,
   isSeatunnelVersionAtLeast,
   nextEventChannelEnabled,
   resolveSeatunnelVersion,
@@ -207,7 +208,7 @@ export function K8sAppTemplateDialog({
   const [checkpointDirectory, setCheckpointDirectory] = useState('');
   const [enableEventChannel, setEnableEventChannel] = useState(true);
   const [stxCallbackUrl, setStxCallbackUrl] = useState('');
-  const [enableHazelcastRestV1, setEnableHazelcastRestV1] = useState(false);
+  const [enableHazelcastRestV1, setEnableHazelcastRestV1] = useState(true);
   const [startupTimeoutMillis, setStartupTimeoutMillis] = useState('120000');
   const [imagePullPolicy, setImagePullPolicy] = useState('IfNotPresent');
   const [extraPullSecretsText, setExtraPullSecretsText] = useState('');
@@ -259,6 +260,7 @@ export function K8sAppTemplateDialog({
   const imageAutoSeededRef = useRef(false);
   const masterHttpPortTouchedRef = useRef(false);
   const eventChannelUserSetRef = useRef(false);
+  const restV1UserSetRef = useRef(false);
 
   const selectedHost = useMemo(
     () => k8sHosts.find((h) => h.id === hostId) ?? null,
@@ -392,6 +394,7 @@ export function K8sAppTemplateDialog({
     imageAutoSeededRef.current = false;
     masterHttpPortTouchedRef.current = false;
     eventChannelUserSetRef.current = false;
+    restV1UserSetRef.current = false;
 
     if (template) {
       const cfg = (template.config || {}) as Record<string, unknown>;
@@ -440,7 +443,11 @@ export function K8sAppTemplateDialog({
       const initStxCallbackUrl = String(appCfg['stx_callback_url'] || '');
       const initEnableEventChannel =
         Boolean(appCfg['enable_event_channel']) || Boolean(initStxCallbackUrl.trim());
-      const initEnableRestV1 = Boolean(appCfg['enable_hazelcast_rest_v1']);
+      const hasExplicitRestV1 = appCfg['enable_hazelcast_rest_v1'] !== undefined;
+      restV1UserSetRef.current = hasExplicitRestV1;
+      const initEnableRestV1 = hasExplicitRestV1
+        ? Boolean(appCfg['enable_hazelcast_rest_v1'])
+        : defaultAppEnableHazelcastRestV1(initVer);
       const initStartupTimeoutMillis = String(
         readNum(appCfg['startup_timeout_millis'], 120000) || 120000,
       );
@@ -649,7 +656,7 @@ export function K8sAppTemplateDialog({
     setCheckpointDirectory('');
     setEnableEventChannel(true);
     setStxCallbackUrl('');
-    setEnableHazelcastRestV1(false);
+    setEnableHazelcastRestV1(true);
     setStartupTimeoutMillis('120000');
     setSplitNodeSelector(false);
     setNodeSelectorText('');
@@ -702,7 +709,7 @@ export function K8sAppTemplateDialog({
       checkpointDirectory: '',
       enableEventChannel: true,
       stxCallbackUrl: '',
-      enableHazelcastRestV1: false,
+      enableHazelcastRestV1: true,
       startupTimeoutMillis: '120000',
       splitNodeSelector: false,
       nodeSelectorText: '',
@@ -1353,6 +1360,10 @@ export function K8sAppTemplateDialog({
                                   : false
                               : false
                             : null;
+                        const derivedRestV1 =
+                          !isEdit && !restV1UserSetRef.current && nextVer.trim()
+                            ? defaultAppEnableHazelcastRestV1(nextVer)
+                            : null;
                         if (!isEdit && !imageAutoSeededRef.current && !image && next.image) {
                           imageAutoSeededRef.current = true;
                           try {
@@ -1365,6 +1376,9 @@ export function K8sAppTemplateDialog({
                             if (derivedEventChannel !== null) {
                               snap.enableEventChannel = derivedEventChannel;
                             }
+                            if (derivedRestV1 !== null) {
+                              snap.enableHazelcastRestV1 = derivedRestV1;
+                            }
                             initialSnapshotRef.current = JSON.stringify(snap);
                           } catch {
                           }
@@ -1374,6 +1388,9 @@ export function K8sAppTemplateDialog({
                         }
                         if (derivedEventChannel !== null) {
                           setEnableEventChannel(derivedEventChannel);
+                        }
+                        if (derivedRestV1 !== null) {
+                          setEnableHazelcastRestV1(derivedRestV1);
                         }
                         setImage(next.image);
                         setVersion(nextVer);
@@ -1811,7 +1828,10 @@ export function K8sAppTemplateDialog({
                           checkpointDirectory={checkpointDirectory}
                           onChangeCheckpointDirectory={setCheckpointDirectory}
                           enableHazelcastRestV1={enableHazelcastRestV1}
-                          onChangeEnableHazelcastRestV1={setEnableHazelcastRestV1}
+                          onChangeEnableHazelcastRestV1={(checked) => {
+                            restV1UserSetRef.current = true;
+                            setEnableHazelcastRestV1(checked);
+                          }}
                           startupTimeoutMillis={startupTimeoutMillis}
                           onChangeStartupTimeoutMillis={setStartupTimeoutMillis}
                           activeDeadlineSec={activeDeadlineSec}

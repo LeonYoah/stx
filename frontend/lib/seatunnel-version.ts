@@ -100,6 +100,17 @@ export function supportsAppMasterHttpV2(version?: string): boolean {
   return compareSeatunnelVersions(trimmed, '3.1.0') > 0;
 }
 
+export function defaultAppEnableHazelcastRestV1(version?: string): boolean {
+  const trimmed = String(version || '')
+    .trim()
+    .replace(/^v/, '')
+    .split(/[-+]/)[0];
+  if (!trimmed) {
+    return true;
+  }
+  return !supportsAppMasterHttpV2(trimmed);
+}
+
 export function supportsSeatunnelEventChannel(version?: string): boolean {
   const trimmed = String(version || '').trim();
   return Boolean(trimmed) && isSeatunnelVersionAtLeast(trimmed, '2.3.12');

@@ -54,7 +54,10 @@ import {
   getClusterMasterPort,
   getK8sAppTemplateDefaults,
 } from '@/lib/cluster-capabilities';
-import {supportsAppMasterHttpV2} from '@/lib/seatunnel-version';
+import {
+  defaultAppEnableHazelcastRestV1,
+  supportsAppMasterHttpV2,
+} from '@/lib/seatunnel-version';
 import {EngineEventChannelCard} from './EngineEventChannelCard';
 import services from '@/lib/services';
 import type {
@@ -269,6 +272,10 @@ export function K8sAppTemplateDrawer({
       : supportsAppMasterHttpV2(cluster?.version)
         ? 8080
         : 0;
+  const enableHazelcastRestV1 =
+    appCfg['enable_hazelcast_rest_v1'] !== undefined
+      ? Boolean(appCfg['enable_hazelcast_rest_v1'])
+      : defaultAppEnableHazelcastRestV1(cluster?.version);
 
   const jpCfg = (appCfg['java_proxy'] ||
     k8sCfg['java_proxy'] ||
@@ -641,6 +648,24 @@ export function K8sAppTemplateDrawer({
                             ? `${masterPort}/${masterHttpPort}`
                             : `${masterPort} (${t('cluster.k8s.appHttpPortDisabledTag')})`}
                         </div>
+                        {!supportsAppMasterHttpV2(cluster.version) ||
+                        enableHazelcastRestV1 ? (
+                          <div
+                            className='space-y-0.5 pt-0.5 text-[11px] text-muted-foreground'
+                            data-testid='template-drawer-rest-v1-status'
+                          >
+                            <div className='font-medium text-foreground'>
+                              {enableHazelcastRestV1
+                                ? t('cluster.k8s.appRestV1EnabledTag')
+                                : t('cluster.k8s.appRestV1DisabledTag')}
+                            </div>
+                            {enableHazelcastRestV1 ? (
+                              <p className='text-[11px] leading-relaxed text-muted-foreground'>
+                                {t('cluster.k8s.appRestV1SecurityNote')}
+                              </p>
+                            ) : null}
+                          </div>
+                        ) : null}
                       </dd>
                     </div>
                     <div className='min-w-0 space-y-1'>

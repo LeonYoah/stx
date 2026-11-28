@@ -432,6 +432,34 @@ describe('K8sAppTemplateDrawer', () => {
 
     await screen.findByTestId('template-drawer-panel-overview');
     expect(screen.getByText(/5801 \(HTTP 已关闭\)/)).toBeInTheDocument();
+    expect(screen.getByTestId('template-drawer-rest-v1-status')).toHaveTextContent(
+      zh.cluster.k8s.appRestV1EnabledTag,
+    );
+    expect(screen.getByTestId('template-drawer-rest-v1-status')).toHaveTextContent(
+      zh.cluster.k8s.appRestV1SecurityNote,
+    );
     expect(screen.getByText(/86400 秒/)).toBeInTheDocument();
+  });
+
+  it('displays disabled 5801 REST V1 status when explicitly disabled on 3.1.0 template', async () => {
+    const base = makeTemplate();
+    const tpl31Disabled: ClusterInfo = {
+      ...base,
+      version: '3.1.0',
+      config: {
+        kubernetes_application: {
+          ...(base.config?.kubernetes_application as Record<string, unknown>),
+          master_http_port: 0,
+          enable_hazelcast_rest_v1: false,
+        },
+      },
+    };
+    getClusterSafe.mockResolvedValue({success: true, data: tpl31Disabled});
+    render(<DrawerHarness initialPanel='overview' />);
+
+    await screen.findByTestId('template-drawer-panel-overview');
+    expect(screen.getByTestId('template-drawer-rest-v1-status')).toHaveTextContent(
+      zh.cluster.k8s.appRestV1DisabledTag,
+    );
   });
 });

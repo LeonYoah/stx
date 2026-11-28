@@ -371,6 +371,41 @@ func TestClusterK8sAppTemplateCreateForwardsAccessModeAndAllFlags(t *testing.T) 
 	if !reflect.DeepEqual(gotBody["image_pull_secrets"], wantSecrets) {
 		t.Fatalf("image_pull_secrets=%#v, want %#v", gotBody["image_pull_secrets"], wantSecrets)
 	}
+
+	gotBody = nil
+	_, stderr, code = runClusterCommand(t, store,
+		"cluster", "k8s-app-template-create",
+		"--name", "cli-e2e-app-default-restv1",
+		"--host-id", "15",
+		"--k8s-namespace", "seatunnel-e2e-session",
+		"--image", "apache/seatunnel:3.1.0",
+		"--service-account", "seatunnel-application",
+		"--confirm",
+	)
+	if code != int(clioutput.ExitSuccess) {
+		t.Fatalf("k8s-app-template-create without rest-v1 flag failed: code=%d stderr=%s", code, stderr)
+	}
+	if _, exists := gotBody["enable_hazelcast_rest_v1"]; exists {
+		t.Fatalf("expected omitted --enable-hazelcast-rest-v1 not sent so backend defaults by version, got %#v", gotBody)
+	}
+
+	gotBody = nil
+	_, stderr, code = runClusterCommand(t, store,
+		"cluster", "k8s-app-template-create",
+		"--name", "cli-e2e-app-disabled-restv1",
+		"--host-id", "15",
+		"--k8s-namespace", "seatunnel-e2e-session",
+		"--image", "apache/seatunnel:3.1.0",
+		"--service-account", "seatunnel-application",
+		"--enable-hazelcast-rest-v1=false",
+		"--confirm",
+	)
+	if code != int(clioutput.ExitSuccess) {
+		t.Fatalf("k8s-app-template-create --enable-hazelcast-rest-v1=false failed: code=%d stderr=%s", code, stderr)
+	}
+	if val, exists := gotBody["enable_hazelcast_rest_v1"]; !exists || val != false {
+		t.Fatalf("expected explicit --enable-hazelcast-rest-v1=false sent as false, got exists=%v val=%#v", exists, val)
+	}
 }
 
 func TestClusterK8sAppTemplateUpdateMergesExistingAndFlagOverrides(t *testing.T) {
@@ -495,6 +530,19 @@ func TestClusterK8sAppTemplateUpdateMergesExistingAndFlagOverrides(t *testing.T)
 	cfgSrc, _ := gotBody["config_source"].(map[string]any)
 	if cfgSrc["mode"] != "stx_managed" || cfgSrc["configmap_name"] != "stx-app-cfg-clie2eapph14" {
 		t.Fatalf("expected config_source preserved, got %#v", gotBody["config_source"])
+	}
+
+	gotBody = nil
+	_, stderr, code = runClusterCommand(t, store,
+		"cluster", "k8s-app-template-update", "18",
+		"--worker-count", "4",
+		"--confirm",
+	)
+	if code != int(clioutput.ExitSuccess) {
+		t.Fatalf("k8s-app-template-update without rest-v1 flag failed: code=%d stderr=%s", code, stderr)
+	}
+	if _, exists := gotBody["enable_hazelcast_rest_v1"]; exists {
+		t.Fatalf("expected update without --enable-hazelcast-rest-v1 not to inject override when existing omits it, got %#v", gotBody)
 	}
 }
 

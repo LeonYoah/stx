@@ -271,6 +271,7 @@ describe('Kubernetes Application UI flows', () => {
           master_http_port: 0,
           image_pull_policy: 'IfNotPresent',
           enable_event_channel: true,
+          enable_hazelcast_rest_v1: true,
         }),
       );
       expect(onSuccess).toHaveBeenCalled();
@@ -560,6 +561,25 @@ describe('Kubernetes Application UI flows', () => {
 
     fireEvent.click(screen.getByTestId('k8s-app-advanced-toggle'));
 
+    const restV1Toggle = screen.getByTestId('k8s-app-rest-v1-toggle');
+    expect(restV1Toggle).toBeChecked();
+    expect(screen.getByText(zh.cluster.k8s.appEnableRestV1Hint)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('k8s-app-prev-step-btn'));
+    fireEvent.change(screen.getByTestId('mock-k8s-image-input'), {
+      target: {value: 'apache/seatunnel:3.1.1'},
+    });
+    fireEvent.click(screen.getByTestId('k8s-app-next-step-btn'));
+    expect(screen.getByTestId('k8s-app-master-http-port-input')).toHaveValue(8080);
+    expect(screen.queryByTestId('k8s-app-rest-v1-toggle')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('k8s-app-prev-step-btn'));
+    fireEvent.change(screen.getByTestId('mock-k8s-image-input'), {
+      target: {value: 'apache/seatunnel:3.1.0'},
+    });
+    fireEvent.click(screen.getByTestId('k8s-app-next-step-btn'));
+    expect(screen.getByTestId('k8s-app-rest-v1-toggle')).toBeChecked();
+
     expect(screen.getByTestId('k8s-app-retention-input')).toHaveValue(86400);
     expect(screen.getByTestId('k8s-app-startup-timeout-input')).toHaveValue(120000);
 
@@ -570,6 +590,9 @@ describe('Kubernetes Application UI flows', () => {
       target: {value: 'http://stx.stx-system.svc.cluster.local:17800'},
     });
     fireEvent.click(screen.getByTestId('k8s-app-rest-v1-toggle'));
+    expect(screen.getByTestId('k8s-app-rest-v1-toggle')).not.toBeChecked();
+    fireEvent.click(screen.getByTestId('k8s-app-rest-v1-toggle'));
+    expect(screen.getByTestId('k8s-app-rest-v1-toggle')).toBeChecked();
 
     fireEvent.click(screen.getByTestId('k8s-app-adv-scheduling-toggle'));
     fireEvent.click(screen.getByRole('button', {name: 'Always'}));
@@ -671,5 +694,49 @@ describe('Kubernetes Application UI flows', () => {
       );
       expect(onSuccess).toHaveBeenCalled();
     });
+  });
+
+  it('K8sAppTemplateDialog preserves explicit false enable_hazelcast_rest_v1 when editing 3.1.0 template', async () => {
+    const onSuccess = vi.fn();
+    wrap(
+      <K8sAppTemplateDialog
+        open
+        template={{
+          id: 91,
+          name: 'app-edit-31',
+          cluster_code: 'appedit31',
+          description: '',
+          deployment_mode: DeploymentMode.SEPARATED,
+          status: ClusterStatus.RUNNING,
+          infra_type: 'kubernetes_application_template',
+          k8s_host_id: 7,
+          k8s_namespace: 'seatunnel',
+          version: '3.1.0',
+          install_dir: '',
+          node_count: 0,
+          created_at: '',
+          updated_at: '',
+          config: {
+            kubernetes_application: {
+              host_id: 7,
+              namespace: 'seatunnel',
+              image: 'apache/seatunnel:3.1.0',
+              service_account: 'seatunnel-application',
+              master_http_port: 0,
+              enable_hazelcast_rest_v1: false,
+            },
+          },
+        }}
+        onOpenChange={() => undefined}
+        onSuccess={onSuccess}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(getHostsSafe).toHaveBeenCalled();
+    });
+    fireEvent.click(screen.getByTestId('k8s-app-step-tab-2'));
+    fireEvent.click(screen.getByTestId('k8s-app-advanced-toggle'));
+    expect(screen.getByTestId('k8s-app-rest-v1-toggle')).not.toBeChecked();
   });
 });

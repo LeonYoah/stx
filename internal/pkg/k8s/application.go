@@ -178,9 +178,9 @@ type ApplicationTemplateConfig struct {
 
 	MasterMemoryMB        int  `json:"master_memory_mb"`
 	MasterCPUCores        int  `json:"master_cpu_cores"`
-	MasterPort            int  `json:"master_port"`
-	MasterHTTPPort        *int `json:"master_http_port,omitempty"`
-	EnableHazelcastRestV1 bool `json:"enable_hazelcast_rest_v1,omitempty"`
+	MasterPort            int   `json:"master_port"`
+	MasterHTTPPort        *int  `json:"master_http_port,omitempty"`
+	EnableHazelcastRestV1 *bool `json:"enable_hazelcast_rest_v1,omitempty"`
 
 	WorkerCount    int `json:"worker_count"`
 	WorkerMemoryMB int `json:"worker_memory_mb"`
@@ -288,6 +288,28 @@ func DefaultAppMasterHTTPPort(version, image string) int {
 	return 0
 }
 
+func DefaultAppEnableHazelcastRestV1(version, image string) bool {
+	effective := strings.TrimSpace(version)
+	if effective == "" {
+		effective = imageTagVersionString(image)
+	}
+	return !SupportsAppMasterHTTPV2(effective)
+}
+
+func (c *ApplicationTemplateConfig) EffectiveEnableHazelcastRestV1(version string) bool {
+	if c == nil {
+		return false
+	}
+	if c.EnableHazelcastRestV1 != nil {
+		return *c.EnableHazelcastRestV1
+	}
+	effective := strings.TrimSpace(version)
+	if effective == "" {
+		effective = strings.TrimSpace(c.Version)
+	}
+	return DefaultAppEnableHazelcastRestV1(effective, c.Image)
+}
+
 func ManagedAppConfigMapName(clusterCode string) string {
 	code := strings.TrimSpace(clusterCode)
 	if code == "" {
@@ -327,6 +349,10 @@ func (c *ApplicationTemplateConfig) ApplyDefaults() {
 	if c.MasterHTTPPort == nil {
 		defaultHTTP := DefaultAppMasterHTTPPort(c.Version, c.Image)
 		c.MasterHTTPPort = &defaultHTTP
+	}
+	if c.EnableHazelcastRestV1 == nil {
+		defaultRestV1 := DefaultAppEnableHazelcastRestV1(c.Version, c.Image)
+		c.EnableHazelcastRestV1 = &defaultRestV1
 	}
 	if c.WorkerCount <= 0 {
 		c.WorkerCount = 1
@@ -1029,6 +1055,31 @@ func resolveJVMOptionsPath(seatunnelHome, val string) string {
 	return resolveConfigFilePath(seatunnelHome, val)
 }
 
+func pathBaseName(raw string) string {
+	p := strings.TrimRight(strings.TrimSpace(raw), "/")
+	if idx := strings.LastIndexByte(p, '/'); idx >= 0 {
+		return p[idx+1:]
+	}
+	return p
+}
+
+func mountsCoverMasterHazelcast(mounts map[string]string, targetPath, defaultPath string) bool {
+	if len(mounts) == 0 {
+		return false
+	}
+	targetBase := pathBaseName(targetPath)
+	for k, p := range mounts {
+		cleanPath := strings.TrimSpace(p)
+		if cleanPath == targetPath || cleanPath == defaultPath {
+			return true
+		}
+		if k == "hazelcast-master.yaml" || (targetBase != "" && k == targetBase) {
+			return true
+		}
+	}
+	return false
+}
+
 func resolveMountedConfigMapFiles(cfg *ApplicationTemplateConfig) (cmName string, mounts map[string]string) {
 	if cfg == nil || cfg.ConfigSource.Mode == ConfigSourceImageDefault {
 		return "", nil
@@ -1200,10 +1251,43 @@ func resolveApplicationPlan(req *ApplicationSubmitRequest, cfg *ApplicationTempl
 		overriddenWorkerPaths[seatunnelCfgPath] = true
 	}
 
-	if effectiveCfg.EnableHazelcastRestV1 {
-		masterHzFile := strings.TrimSpace(effectiveCfg.MasterHazelcastConfig)
-		if masterHzFile == "" {
-			masterHzFile = "hazelcast-master.yaml"
+	type extraConfigMapPlan struct {
+		entry  ApplicationConfigMapEntry
+		mounts map[string]string
+	}
+	extraPlans := make([]extraConfigMapPlan, 0, len(effectiveCfg.ExtraConfigMaps))
+	for _, rawEntry := range effectiveCfg.ExtraConfigMaps {
+		entry := rawEntry
+		entry.Entry = strings.TrimSpace(rawEntry.Entry)
+		entryMounts, mErr := resolveExtraConfigMapMounts(effectiveCfg.SeatunnelHome, entry)
+		if mErr != nil {
+			return nil, mErr
+		}
+		extraPlans = append(extraPlans, extraConfigMapPlan{entry: entry, mounts: entryMounts})
+	}
+
+	baseCMName, baseMounts := resolveMountedConfigMapFiles(effectiveCfg)
+	configuredMasterHzFile := strings.TrimSpace(effectiveCfg.MasterHazelcastConfig)
+	masterHzFile := configuredMasterHzFile
+	if masterHzFile == "" {
+		masterHzFile = "hazelcast-master.yaml"
+	}
+	targetMasterHzPath := resolveConfigFilePath(effectiveCfg.SeatunnelHome, masterHzFile)
+	defaultMasterHzPath := resolveConfigFilePath(effectiveCfg.SeatunnelHome, "hazelcast-master.yaml")
+	userCustomMasterHz := (configuredMasterHzFile != "" && targetMasterHzPath != defaultMasterHzPath) ||
+		(effectiveCfg.ConfigSource.Mode == ConfigSourceExternalRef &&
+			(mountsCoverMasterHazelcast(baseMounts, targetMasterHzPath, defaultMasterHzPath) || strings.TrimSpace(req.BaseHazelcastMasterYAML) != ""))
+	if !userCustomMasterHz {
+		for _, ep := range extraPlans {
+			if mountsCoverMasterHazelcast(ep.mounts, targetMasterHzPath, defaultMasterHzPath) {
+				userCustomMasterHz = true
+				break
+			}
+		}
+	}
+
+	if effectiveCfg.EffectiveEnableHazelcastRestV1("") && !userCustomMasterHz {
+		if configuredMasterHzFile == "" {
 			effectiveCfg.MasterHazelcastConfig = masterHzFile
 		}
 		baseHz := req.BaseHazelcastMasterYAML
@@ -1214,10 +1298,9 @@ func resolveApplicationPlan(req *ApplicationSubmitRequest, cfg *ApplicationTempl
 		if patchErr != nil {
 			return nil, fmt.Errorf("k8s: enable hazelcast rest-api v1 failed: %w", patchErr)
 		}
-		masterHzPath := resolveConfigFilePath(effectiveCfg.SeatunnelHome, masterHzFile)
 		companionData["hazelcast-master.yaml"] = patchedHz
-		companionMasterMounts["hazelcast-master.yaml"] = masterHzPath
-		overriddenMasterPaths[masterHzPath] = true
+		companionMasterMounts["hazelcast-master.yaml"] = targetMasterHzPath
+		overriddenMasterPaths[targetMasterHzPath] = true
 	}
 
 	filterMounts := func(src map[string]string, overridden map[string]bool) map[string]string {
@@ -1237,13 +1320,13 @@ func resolveApplicationPlan(req *ApplicationSubmitRequest, cfg *ApplicationTempl
 		return out
 	}
 
-	if cmName, baseMounts := resolveMountedConfigMapFiles(effectiveCfg); cmName != "" {
+	if baseCMName != "" && len(baseMounts) > 0 {
 		masterM := filterMounts(baseMounts, overriddenMasterPaths)
 		workerM := filterMounts(baseMounts, overriddenWorkerPaths)
 		if len(masterM) > 0 || len(workerM) > 0 {
 			plan.MountedConfigMaps = append(plan.MountedConfigMaps, mountedConfigMapSpec{
 				Entry:         "runtime",
-				ConfigMapName: cmName,
+				ConfigMapName: baseCMName,
 				Mounts:        masterM,
 				WorkerMounts:  workerM,
 				UserManaged:   true,
@@ -1251,13 +1334,9 @@ func resolveApplicationPlan(req *ApplicationSubmitRequest, cfg *ApplicationTempl
 		}
 	}
 
-	for _, rawEntry := range effectiveCfg.ExtraConfigMaps {
-		entry := rawEntry
-		entry.Entry = strings.TrimSpace(rawEntry.Entry)
-		entryMounts, mErr := resolveExtraConfigMapMounts(effectiveCfg.SeatunnelHome, entry)
-		if mErr != nil {
-			return nil, mErr
-		}
+	for _, ep := range extraPlans {
+		entry := ep.entry
+		entryMounts := ep.mounts
 		if ref := strings.TrimSpace(entry.Ref); ref != "" {
 			masterM := filterMounts(entryMounts, overriddenMasterPaths)
 			workerM := filterMounts(entryMounts, overriddenWorkerPaths)
@@ -1976,7 +2055,7 @@ func (a *ApplicationManager) SubmitApplication(ctx context.Context, req *Applica
 	}
 	submitReq := *req
 	needBaseSeatunnel := submitReq.EventReport != nil && strings.TrimSpace(submitReq.EventReport.CallbackURL) != "" && strings.TrimSpace(submitReq.BaseSeatunnelYAML) == ""
-	needBaseMasterHz := cfg.EnableHazelcastRestV1 && strings.TrimSpace(submitReq.BaseHazelcastMasterYAML) == ""
+	needBaseMasterHz := cfg.EffectiveEnableHazelcastRestV1("") && strings.TrimSpace(submitReq.BaseHazelcastMasterYAML) == ""
 	if (needBaseSeatunnel || needBaseMasterHz) && cfg.ConfigSource.Mode != ConfigSourceImageDefault {
 		if cmName := strings.TrimSpace(cfg.ConfigSource.ConfigMapName); cmName != "" {
 			if cm, getErr := clientset.CoreV1().ConfigMaps(cfg.Namespace).Get(ctx, cmName, metav1.GetOptions{}); getErr == nil && cm != nil {

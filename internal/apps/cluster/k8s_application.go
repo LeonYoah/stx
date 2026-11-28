@@ -66,8 +66,8 @@ type K8sAppTemplateRequest struct {
 	MasterMemoryMB        int  `json:"master_memory_mb"`
 	MasterCPUCores        int  `json:"master_cpu_cores"`
 	MasterPort            int  `json:"master_port"`
-	MasterHTTPPort        *int `json:"master_http_port"`
-	EnableHazelcastRestV1 bool `json:"enable_hazelcast_rest_v1"`
+	MasterHTTPPort        *int  `json:"master_http_port"`
+	EnableHazelcastRestV1 *bool `json:"enable_hazelcast_rest_v1"`
 
 	WorkerCount    int `json:"worker_count"`
 	WorkerMemoryMB int `json:"worker_memory_mb"`
@@ -222,18 +222,27 @@ func preserveAppExtraSecretData(prev, next map[string]string, secretRef string) 
 	return out
 }
 
+func copyBoolPtr(v *bool) *bool {
+	if v == nil {
+		return nil
+	}
+	val := *v
+	return &val
+}
+
 func applyManagedHazelcastRestV1(files map[string]string, cfg *k8s.ApplicationTemplateConfig, prevEnabled bool) (map[string]string, bool, error) {
 	if cfg == nil || cfg.ConfigSource.Mode != k8s.ConfigSourceSTXManaged {
 		return files, false, nil
 	}
-	if !cfg.EnableHazelcastRestV1 && !prevEnabled {
+	enabled := cfg.EffectiveEnableHazelcastRestV1("")
+	if !enabled && !prevEnabled {
 		return files, false, nil
 	}
 	out := make(map[string]string, len(files)+1)
 	for k, v := range files {
 		out[k] = v
 	}
-	if cfg.EnableHazelcastRestV1 {
+	if enabled {
 		baseHz := out["hazelcast-master.yaml"]
 		if strings.TrimSpace(baseHz) == "" {
 			baseHz = k8s.DefaultApplicationHazelcastMasterYAML(cfg.MasterPort)
@@ -293,7 +302,7 @@ func appTemplateConfigFromRequest(req *K8sAppTemplateRequest, fallbackVersion st
 		MasterCPUCores:          req.MasterCPUCores,
 		MasterPort:              req.MasterPort,
 		MasterHTTPPort:          req.MasterHTTPPort,
-		EnableHazelcastRestV1:   req.EnableHazelcastRestV1,
+		EnableHazelcastRestV1:   copyBoolPtr(req.EnableHazelcastRestV1),
 		WorkerCount:             req.WorkerCount,
 		WorkerMemoryMB:          req.WorkerMemoryMB,
 		WorkerCPUCores:          req.WorkerCPUCores,
@@ -546,7 +555,7 @@ func (s *Service) UpdateK8sApplicationTemplate(ctx context.Context, id uint, req
 	prevRestV1 := false
 	if prevCfg != nil {
 		prevExtraSecrets = prevCfg.ExtraSecretData
-		prevRestV1 = prevCfg.EnableHazelcastRestV1
+		prevRestV1 = prevCfg.EffectiveEnableHazelcastRestV1("")
 	}
 	cfg, err := appTemplateConfigFromRequest(req, existing.Version, prevExtraSecrets)
 	if err != nil {
@@ -587,7 +596,7 @@ func (s *Service) UpdateK8sApplicationTemplate(ctx context.Context, id uint, req
 				return nil, fmt.Errorf("cluster: update managed app configmap failed: %w", err)
 			}
 			cfg.ConfigSource.Files = sortedMapKeys(files)
-		} else if cfg.EnableHazelcastRestV1 || prevRestV1 {
+		} else if cfg.EffectiveEnableHazelcastRestV1("") || prevRestV1 {
 			files, readErr := appMgr.ReadConfigMapByName(ctx, cfg.HostID, cfg.Namespace, cfg.ConfigSource.ConfigMapName)
 			if readErr != nil {
 				if !apierrors.IsNotFound(readErr) {

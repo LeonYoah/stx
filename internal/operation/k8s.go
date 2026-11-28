@@ -173,7 +173,7 @@ func k8sOperationSpecs() []OperationSpec {
 				{Name: "checkpoint_pvc", Flag: "checkpoint-pvc", Location: InputBody, Required: false, Description: "Optional Checkpoint PVC name"},
 				{Name: "stx_callback_url", Flag: "stx-callback-url", Location: InputBody, Required: false, Description: "STX callback URL reachable from engine Pods"},
 				{Name: "enable_event_channel", Flag: "enable-event-channel", Type: "bool", Location: InputBody, Required: false, Description: "Enable template-level engine event reporting channel"},
-				{Name: "enable_hazelcast_rest_v1", Flag: "enable-hazelcast-rest-v1", Type: "bool", Location: InputBody, Required: false, Description: "Enable Hazelcast REST V1 on Master port (5801) for 3.1.x compatibility"},
+				{Name: "enable_hazelcast_rest_v1", Flag: "enable-hazelcast-rest-v1", Type: "bool", Location: InputBody, Required: false, Description: "Enable Hazelcast REST V1 on Master port (5801, default on for 3.1.0, in-cluster Headless Service only without Basic Auth)"},
 				{Name: "startup_timeout_millis", Flag: "startup-timeout-millis", Type: "int", Location: InputBody, Required: false, Description: "Application startup timeout in milliseconds"},
 				{Name: "secret_ref", Flag: "secret-ref", Location: InputBody, Required: false, Description: "Optional existing Kubernetes Secret reference"},
 			},

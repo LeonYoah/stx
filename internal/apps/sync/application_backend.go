@@ -947,7 +947,7 @@ func (b *K8sApplicationBackend) Submit(ctx context.Context, input *ApplicationSu
 		EngineJobID:           strconv.FormatInt(jobIDNum, 10),
 		MasterPort:            effective.MasterPort,
 		MasterHTTPPort:        httpPort,
-		EnableHazelcastRestV1: effective.EnableHazelcastRestV1,
+		EnableHazelcastRestV1: effective.EffectiveEnableHazelcastRestV1(effective.Version),
 		AccessMode:            effective.AccessMode,
 		Warnings:              res.Warnings,
 	}, nil

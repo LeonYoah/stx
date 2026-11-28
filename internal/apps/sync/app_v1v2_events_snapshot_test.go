@@ -498,6 +498,7 @@ func TestAppTemplateEventChannel_PrepareSubmitInjectAndIngest(t *testing.T) {
 		t.Fatalf("expected ErrEventChannelCallbackLoopback, got %v", err)
 	}
 
+	trueVal := true
 	tplRes, err := clusterSvc.CreateK8sApplicationTemplate(ctx, &clusterapp.K8sAppTemplateRequest{
 		Name:                  "app-event-tpl",
 		HostID:                1,
@@ -506,7 +507,7 @@ func TestAppTemplateEventChannel_PrepareSubmitInjectAndIngest(t *testing.T) {
 		ServiceAccount:        "seatunnel-application",
 		STXCallbackURL:        "http://stx.control-plane.svc.cluster.local:17800",
 		EnableEventChannel:    true,
-		EnableHazelcastRestV1: true,
+		EnableHazelcastRestV1: &trueVal,
 		JavaProxyMode:         string(k8s.JavaProxyModeDisabled),
 	})
 	if err != nil {

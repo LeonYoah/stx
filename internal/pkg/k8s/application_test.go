@@ -837,13 +837,15 @@ func TestEnableHazelcastRestV1PatchAndMasterOnlyMount(t *testing.T) {
 		t.Fatalf("expected rest-api disabled, err=%v yaml:\n%s", err, disabled)
 	}
 
+	trueVal := true
+	falseVal := false
 	tpl := &ApplicationTemplateConfig{
 		HostID:                1,
 		Namespace:             "analytics",
 		Image:                 "apache/seatunnel:3.1.0",
 		Version:               "3.1.0",
 		ServiceAccount:        "seatunnel-application",
-		EnableHazelcastRestV1: true,
+		EnableHazelcastRestV1: &trueVal,
 	}
 	tpl.ApplyDefaults()
 	assembled, err := AssembleApplicationResources(&ApplicationSubmitRequest{
@@ -883,6 +885,166 @@ func TestEnableHazelcastRestV1PatchAndMasterOnlyMount(t *testing.T) {
 	}
 	if _, leakedWorkerMount := props["kubernetes.configmap.stx-runtime.mount.hazelcast-master.yaml"]; leakedWorkerMount {
 		t.Fatalf("hazelcast-master.yaml must only mount on Master Pod, not Worker spec")
+	}
+	if assembled.Service == nil || assembled.Service.Spec.ClusterIP != corev1.ClusterIPNone || assembled.Service.Spec.Type != "" {
+		t.Fatalf("expected Headless Service without NodePort/LoadBalancer, got %+v", assembled.Service)
+	}
+
+	tplDefault31 := &ApplicationTemplateConfig{
+		HostID:         1,
+		Namespace:      "analytics",
+		Image:          "apache/seatunnel:3.1.0",
+		Version:        "3.1.0",
+		ServiceAccount: "seatunnel-application",
+	}
+	tplDefault31.ApplyDefaults()
+	if tplDefault31.EnableHazelcastRestV1 == nil || !*tplDefault31.EnableHazelcastRestV1 || !tplDefault31.EffectiveEnableHazelcastRestV1("") {
+		t.Fatalf("expected 3.1.0 nil EnableHazelcastRestV1 to default true, got %+v", tplDefault31.EnableHazelcastRestV1)
+	}
+
+	tplExplicitOff := &ApplicationTemplateConfig{
+		HostID:                1,
+		Namespace:             "analytics",
+		Image:                 "apache/seatunnel:3.1.0",
+		Version:               "3.1.0",
+		ServiceAccount:        "seatunnel-application",
+		EnableHazelcastRestV1: &falseVal,
+	}
+	tplExplicitOff.ApplyDefaults()
+	if tplExplicitOff.EnableHazelcastRestV1 == nil || *tplExplicitOff.EnableHazelcastRestV1 || tplExplicitOff.EffectiveEnableHazelcastRestV1("") {
+		t.Fatalf("expected explicit false EnableHazelcastRestV1 preserved on 3.1.0, got %+v", tplExplicitOff.EnableHazelcastRestV1)
+	}
+	assembledOff, err := AssembleApplicationResources(&ApplicationSubmitRequest{
+		Template:        tplExplicitOff,
+		ApplicationID:   "hzoff-0123456789ab",
+		ApplicationName: "hzoff",
+		JobID:           2004,
+		JobConfig:       "env {}",
+	})
+	if err != nil {
+		t.Fatalf("AssembleApplicationResources with explicit false failed: %v", err)
+	}
+	if len(assembledOff.ConfigMaps) != 0 {
+		t.Fatalf("expected 0 companion ConfigMaps when EnableHazelcastRestV1=false without event report, got %d", len(assembledOff.ConfigMaps))
+	}
+
+	tpl311 := &ApplicationTemplateConfig{
+		HostID:         1,
+		Namespace:      "analytics",
+		Image:          "apache/seatunnel:3.1.1",
+		Version:        "3.1.1",
+		ServiceAccount: "seatunnel-application",
+	}
+	tpl311.ApplyDefaults()
+	if tpl311.EnableHazelcastRestV1 == nil || *tpl311.EnableHazelcastRestV1 || tpl311.EffectiveEnableHazelcastRestV1("") {
+		t.Fatalf("expected 3.1.1 nil EnableHazelcastRestV1 to default false, got %+v", tpl311.EnableHazelcastRestV1)
+	}
+
+	tplWithEventAndRestV1 := &ApplicationTemplateConfig{
+		HostID:         1,
+		Namespace:      "analytics",
+		Image:          "apache/seatunnel:3.1.0",
+		Version:        "3.1.0",
+		ServiceAccount: "seatunnel-application",
+	}
+	tplWithEventAndRestV1.ApplyDefaults()
+	assembledMerged, err := AssembleApplicationResources(&ApplicationSubmitRequest{
+		Template:        tplWithEventAndRestV1,
+		ApplicationID:   "merged-0123456789ab",
+		ApplicationName: "merged",
+		JobID:           2005,
+		JobConfig:       "env {}",
+		EventReport: &ApplicationEventReportConfig{
+			CallbackURL:       "http://stx.example:17800/api/v1/sync/engine-events/9",
+			AuthToken:         "tok",
+			ReportNonTerminal: true,
+		},
+	})
+	if err != nil {
+		t.Fatalf("AssembleApplicationResources merged companion failed: %v", err)
+	}
+	if len(assembledMerged.ConfigMaps) != 1 {
+		t.Fatalf("expected 1 merged companion ConfigMap, got %d", len(assembledMerged.ConfigMaps))
+	}
+	mergedData := assembledMerged.ConfigMaps[0].Data
+	if !strings.Contains(mergedData["seatunnel.yaml"], "event-report-http") || !strings.Contains(mergedData["hazelcast-master.yaml"], "enabled: true") {
+		t.Fatalf("expected companion ConfigMap to hold both seatunnel.yaml and hazelcast-master.yaml, got %+v", mergedData)
+	}
+
+	tplCustomExtra := &ApplicationTemplateConfig{
+		HostID:         1,
+		Namespace:      "analytics",
+		Image:          "apache/seatunnel:3.1.0",
+		Version:        "3.1.0",
+		ServiceAccount: "seatunnel-application",
+		ExtraConfigMaps: []ApplicationConfigMapEntry{
+			{
+				Entry:      "user-hz",
+				Ref:        "custom-hz-cm",
+				MountPaths: map[string]string{"hazelcast-master.yaml": "/opt/seatunnel/config/hazelcast-master.yaml"},
+			},
+		},
+	}
+	tplCustomExtra.ApplyDefaults()
+	assembledCustomExtra, err := AssembleApplicationResources(&ApplicationSubmitRequest{
+		Template:        tplCustomExtra,
+		ApplicationID:   "custhz-0123456789ab",
+		ApplicationName: "custhz",
+		JobID:           2006,
+		JobConfig:       "env {}",
+		EventReport: &ApplicationEventReportConfig{
+			CallbackURL:       "http://stx.example:17800/api/v1/sync/engine-events/9",
+			AuthToken:         "tok",
+			ReportNonTerminal: true,
+		},
+	})
+	if err != nil {
+		t.Fatalf("AssembleApplicationResources with user extra hazelcast ConfigMap failed: %v", err)
+	}
+	if len(assembledCustomExtra.ConfigMaps) != 1 || assembledCustomExtra.ConfigMaps[0].Data["hazelcast-master.yaml"] != "" {
+		t.Fatalf("expected companion ConfigMap NOT to override user custom hazelcast-master.yaml, got %+v", assembledCustomExtra.ConfigMaps)
+	}
+	if !strings.Contains(assembledCustomExtra.ConfigMaps[0].Data["seatunnel.yaml"], "event-report-http") {
+		t.Fatalf("expected seatunnel.yaml still injected when custom hazelcast ConfigMap skipped")
+	}
+	customMountCount := 0
+	for _, vm := range assembledCustomExtra.Job.Spec.Template.Spec.Containers[0].VolumeMounts {
+		if vm.MountPath == "/opt/seatunnel/config/hazelcast-master.yaml" {
+			customMountCount++
+		}
+	}
+	if customMountCount != 1 {
+		t.Fatalf("expected exactly 1 mount at /opt/seatunnel/config/hazelcast-master.yaml from user ConfigMap, got %d", customMountCount)
+	}
+
+	tplCustomExternal := &ApplicationTemplateConfig{
+		HostID:         1,
+		Namespace:      "analytics",
+		Image:          "apache/seatunnel:3.1.0",
+		Version:        "3.1.0",
+		ServiceAccount: "seatunnel-application",
+		ConfigSource: ApplicationConfigSource{
+			Mode:          ConfigSourceExternalRef,
+			ConfigMapName: "ext-user-cm",
+			Files:         []string{"seatunnel.yaml", "hazelcast-master.yaml"},
+		},
+	}
+	tplCustomExternal.ApplyDefaults()
+	assembledExternal, err := AssembleApplicationResources(&ApplicationSubmitRequest{
+		Template:        tplCustomExternal,
+		ApplicationID:   "exthz-0123456789ab",
+		ApplicationName: "exthz",
+		JobID:           2007,
+		JobConfig:       "env {}",
+	})
+	if err != nil {
+		t.Fatalf("AssembleApplicationResources external hazelcast ConfigMap failed: %v", err)
+	}
+	if len(assembledExternal.ConfigMaps) != 0 {
+		t.Fatalf("expected 0 companion ConfigMaps when external_ref already covers hazelcast-master.yaml, got %+v", assembledExternal.ConfigMaps)
+	}
+	if refs := assembledExternal.ReferencedConfigMaps["ext-user-cm"]; len(refs) != 2 {
+		t.Fatalf("expected external_ref hazelcast-master.yaml mount preserved without conflict, got %+v", refs)
 	}
 }
 

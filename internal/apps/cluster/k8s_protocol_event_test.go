@@ -217,6 +217,48 @@ func TestK8sAppTemplateProtocolFieldsEventChannelAndRestV1(t *testing.T) {
 		t.Fatalf("expected ErrEventCallbackLoopback, got %v", err)
 	}
 
+	trueVal := true
+	falseVal := false
+	res31Default, err := svc.CreateK8sApplicationTemplate(ctx, &K8sAppTemplateRequest{
+		Name:           "default-31-restv1",
+		ClusterCode:    "def31rv1",
+		HostID:         1,
+		Namespace:      "app-ns",
+		Image:          "apache/seatunnel:3.1.0",
+		ServiceAccount: "seatunnel-application",
+		ConfigSource:   k8s.ApplicationConfigSource{Mode: k8s.ConfigSourceSTXManaged},
+		JavaProxyMode:  string(k8s.JavaProxyModeDisabled),
+	})
+	if err != nil {
+		t.Fatalf("CreateK8sApplicationTemplate 3.1.0 default failed: %v", err)
+	}
+	cfg31Default := res31Default.Cluster.K8sApplicationConfig()
+	if cfg31Default == nil || !cfg31Default.EffectiveEnableHazelcastRestV1("") {
+		t.Fatalf("expected 3.1.0 nil enable_hazelcast_rest_v1 to default true, got %+v", cfg31Default)
+	}
+	cmDefault31, err := cs.CoreV1().ConfigMaps("app-ns").Get(ctx, "stx-app-cfg-def31rv1", metav1.GetOptions{})
+	if err != nil || !strings.Contains(cmDefault31.Data["hazelcast-master.yaml"], "enabled: true") {
+		t.Fatalf("expected default 3.1.0 managed ConfigMap to enable rest-api v1, err=%v data=%+v", err, cmDefault31)
+	}
+
+	res31ExplicitFalse, err := svc.CreateK8sApplicationTemplate(ctx, &K8sAppTemplateRequest{
+		Name:                  "explicit-false-31",
+		ClusterCode:           "expfalse31",
+		HostID:                1,
+		Namespace:             "app-ns",
+		Image:                 "apache/seatunnel:3.1.0",
+		ServiceAccount:        "seatunnel-application",
+		EnableHazelcastRestV1: &falseVal,
+		JavaProxyMode:         string(k8s.JavaProxyModeDisabled),
+	})
+	if err != nil {
+		t.Fatalf("CreateK8sApplicationTemplate explicit false failed: %v", err)
+	}
+	cfg31ExplicitFalse := res31ExplicitFalse.Cluster.K8sApplicationConfig()
+	if cfg31ExplicitFalse == nil || cfg31ExplicitFalse.EnableHazelcastRestV1 == nil || *cfg31ExplicitFalse.EnableHazelcastRestV1 {
+		t.Fatalf("expected explicit false enable_hazelcast_rest_v1 preserved on 3.1.0, got %+v", cfg31ExplicitFalse)
+	}
+
 	res31, err := svc.CreateK8sApplicationTemplate(ctx, &K8sAppTemplateRequest{
 		Name:                  "full-protocol-31",
 		ClusterCode:           "full31",
@@ -249,7 +291,7 @@ func TestK8sAppTemplateProtocolFieldsEventChannelAndRestV1(t *testing.T) {
 		ManagedFiles:          map[string]string{"seatunnel.yaml": "seatunnel:\n  engine:\n    backup-count: 0\n"},
 		ExtraConfigMaps:       []k8s.ApplicationConfigMapEntry{{Entry: "custom", Data: map[string]string{"a.conf": "x=1"}}},
 		ExtraSecretData:       map[string]string{"API_KEY": "initial-secret"},
-		EnableHazelcastRestV1: true,
+		EnableHazelcastRestV1: &trueVal,
 		EnableEventChannel:    true,
 		STXCallbackURL:        "http://stx.internal:17800",
 		JavaProxyMode:         string(k8s.JavaProxyModeDisabled),
@@ -264,7 +306,7 @@ func TestK8sAppTemplateProtocolFieldsEventChannelAndRestV1(t *testing.T) {
 	if cfg31.MasterHTTPPort == nil || *cfg31.MasterHTTPPort != 0 {
 		t.Fatalf("expected 3.1.0 default master_http_port=0, got %v", cfg31.MasterHTTPPort)
 	}
-	if !cfg31.EnableHazelcastRestV1 || cfg31.MasterHazelcastConfig != "hazelcast-master.yaml" {
+	if !cfg31.EffectiveEnableHazelcastRestV1("") || cfg31.MasterHazelcastConfig != "hazelcast-master.yaml" {
 		t.Fatalf("expected EnableHazelcastRestV1 + MasterHazelcastConfig set, got %+v", cfg31)
 	}
 	if cfg31.ExtraSecretData["API_KEY"] != "initial-secret" || len(cfg31.ExtraConfigMaps) != 1 || cfg31.CheckpointPVC != "ckpt-pvc" {
@@ -289,7 +331,7 @@ func TestK8sAppTemplateProtocolFieldsEventChannelAndRestV1(t *testing.T) {
 		ServiceAccount:        "seatunnel-application",
 		ConfigSource:          k8s.ApplicationConfigSource{Mode: k8s.ConfigSourceSTXManaged},
 		ExtraSecretData:       map[string]string{"API_KEY": "******"},
-		EnableHazelcastRestV1: false,
+		EnableHazelcastRestV1: &falseVal,
 		JavaProxyMode:         string(k8s.JavaProxyModeDisabled),
 	})
 	if err != nil {
@@ -298,6 +340,9 @@ func TestK8sAppTemplateProtocolFieldsEventChannelAndRestV1(t *testing.T) {
 	updCfg := updRes.Cluster.K8sApplicationConfig()
 	if updCfg.ExtraSecretData["API_KEY"] != "initial-secret" {
 		t.Fatalf("expected masked extra_secret_data preserved on update, got %+v", updCfg.ExtraSecretData)
+	}
+	if updCfg.EnableHazelcastRestV1 == nil || *updCfg.EnableHazelcastRestV1 {
+		t.Fatalf("expected explicit false enable_hazelcast_rest_v1 preserved after update, got %+v", updCfg.EnableHazelcastRestV1)
 	}
 	cmAfter, err := cs.CoreV1().ConfigMaps("app-ns").Get(ctx, "stx-app-cfg-full31", metav1.GetOptions{})
 	if err != nil || !strings.Contains(cmAfter.Data["hazelcast-master.yaml"], "enabled: false") {
@@ -319,6 +364,9 @@ func TestK8sAppTemplateProtocolFieldsEventChannelAndRestV1(t *testing.T) {
 	cfg311 := res311.Cluster.K8sApplicationConfig()
 	if cfg311.MasterHTTPPort == nil || *cfg311.MasterHTTPPort != 8080 {
 		t.Fatalf("expected 3.1.1 default master_http_port=8080, got %v", cfg311.MasterHTTPPort)
+	}
+	if cfg311.EffectiveEnableHazelcastRestV1("") {
+		t.Fatalf("expected 3.1.1 default enable_hazelcast_rest_v1=false, got %+v", cfg311.EnableHazelcastRestV1)
 	}
 
 	res32, err := svc.CreateK8sApplicationTemplate(ctx, &K8sAppTemplateRequest{

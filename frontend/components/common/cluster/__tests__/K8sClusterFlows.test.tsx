@@ -326,9 +326,85 @@ describe('Unified Kubernetes Cluster Flows', () => {
         master_http_port: 8080,
         hazelcast_port: 5801,
         java_proxy_mode: 'managed',
-        enable_event_channel: false,
+        enable_event_channel: true,
       }),
     );
+  });
+
+  it('K8s Session wizard links event report callback URL with loopback guard and passes stx_callback_url through precheck & deploy', async () => {
+    const onOpenChange = vi.fn();
+    const onComplete = vi.fn();
+    render(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <ClusterDeployWizard
+          open
+          onOpenChange={onOpenChange}
+          onComplete={onComplete}
+        />
+      </NextIntlClientProvider>,
+    );
+
+    fireEvent.click(
+      screen.getByRole('button', {name: zh.host.types.kubernetes}),
+    );
+    fireEvent.change(await screen.findByTestId('k8s-name-input'), {
+      target: {value: 'k8s-events-sess'},
+    });
+    expect(await screen.findByTestId('k8s-host-select')).toBeInTheDocument();
+    fireEvent.change(screen.getByTestId('k8s-image-picker-tag-input'), {
+      target: {value: '3.2.0'},
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('k8s-version-input')).toHaveValue('3.2.0');
+    });
+    fireEvent.click(screen.getByRole('button', {name: zh.common.next}));
+    expect(await screen.findByTestId('k8s-resources-step')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', {name: zh.common.next}));
+
+    expect(await screen.findByTestId('k8s-config-step')).toBeInTheDocument();
+    const callbackInput = await screen.findByTestId('k8s-stx-callback-url');
+    expect(screen.getByTestId('k8s-stx-callback-inherit-hint')).toBeInTheDocument();
+
+    fireEvent.change(callbackInput, {
+      target: {value: 'http://127.0.0.1:17800'},
+    });
+    expect(
+      screen.getByTestId('k8s-stx-callback-loopback-error'),
+    ).toHaveTextContent(zh.cluster.k8s.stxCallbackUrlLoopbackError);
+    expect(screen.getByRole('button', {name: zh.common.next})).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
+
+    fireEvent.change(callbackInput, {
+      target: {value: 'http://stx.stx-system.svc.cluster.local:17800'},
+    });
+    expect(
+      screen.queryByTestId('k8s-stx-callback-loopback-error'),
+    ).not.toBeInTheDocument();
+    const nextBtn = screen.getByRole('button', {name: zh.common.next});
+    expect(nextBtn).not.toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(nextBtn);
+
+    await waitFor(() => {
+      expect(apiClientPost).toHaveBeenCalledWith(
+        '/clusters/k8s/precheck',
+        expect.objectContaining({
+          enable_event_channel: true,
+          stx_callback_url: 'http://stx.stx-system.svc.cluster.local:17800',
+        }),
+      );
+    });
+    fireEvent.click(screen.getByRole('button', {name: zh.common.next}));
+
+    await waitFor(() => {
+      expect(createKubernetesCluster).toHaveBeenCalledWith(
+        expect.objectContaining({
+          enable_event_channel: true,
+          stx_callback_url: 'http://stx.stx-system.svc.cluster.local:17800',
+        }),
+      );
+    });
   });
 
   it('K8sResourcesStep excludes control-plane stx-manager and keeps ServiceAccount optional without runner SA YAML guide', async () => {

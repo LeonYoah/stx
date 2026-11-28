@@ -32,6 +32,10 @@ import {Button} from '@/components/ui/button';
 import type {SyncJobLogsResult, SyncJobSummary} from '@/lib/services/sync';
 import {cn} from '@/lib/utils';
 import {TableLoadingBar} from '@/components/common/layout';
+import {
+  extractFinalLogsSnapshot,
+  filterArchivedLogLines,
+} from '@/lib/sync-snapshots';
 import {JobOutcomeHints} from './JobOutcomeHints';
 import {
   buildDisplayLogLines,
@@ -220,7 +224,20 @@ export function ConsolePanel({
   const combinedLogs = [logsResult?.logs || '', logsResult?.metrics_log || '']
     .filter((part) => part.trim() !== '')
     .join('\n');
-  const renderedLines = buildDisplayLogLines(combinedLogs, 800);
+  const archivedSnapshot = extractFinalLogsSnapshot(
+    job.result_preview,
+    isK8sAppJob ? logRole : undefined,
+  );
+  const usingArchivedLogs =
+    combinedLogs.trim() === '' &&
+    (logsResult !== null || !loading) &&
+    Boolean(archivedSnapshot?.logs.trim());
+  const effectiveLogs = usingArchivedLogs
+    ? filterArchivedLogLines(archivedSnapshot!.logs, filterMode)
+    : combinedLogs;
+  const renderedLines = buildDisplayLogLines(effectiveLogs, 800);
+  const effectiveUpdatedAt =
+    logsResult?.updated_at || (usingArchivedLogs ? archivedSnapshot?.updatedAt : '') || '';
   const isK8sPodLogs = logsResult?.source === 'k8s-pod' || isK8sAppJob;
   const isMixedLogMode =
     !isK8sPodLogs &&
@@ -259,8 +276,8 @@ export function ConsolePanel({
           {getEngineEndpointLabel(job)}
         </span>
         <span className='text-muted-foreground'>
-          {logsResult?.updated_at
-            ? formatTimeTz(logsResult.updated_at)
+          {effectiveUpdatedAt
+            ? formatTimeTz(effectiveUpdatedAt)
             : loading
               ? t('loading')
               : '-'}
@@ -272,6 +289,15 @@ export function ConsolePanel({
           <div className='flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-3 py-2 text-xs text-muted-foreground'>
             <div className='flex min-w-0 items-center gap-2 overflow-hidden'>
               <span className='shrink-0'>{t('liveLogs')}</span>
+              {usingArchivedLogs ? (
+                <Badge
+                  className='rounded-sm border-border/60 bg-muted/40 text-[10px] text-muted-foreground'
+                  variant='outline'
+                  data-testid='sync-job-logs-archived-badge'
+                >
+                  {t('archivedSnapshotBadge')}
+                </Badge>
+              ) : null}
               {job.error_message ? (
                 <Badge
                   className='rounded-sm border-red-500/30 bg-red-500/10 text-[10px] text-red-600 dark:text-red-400'
@@ -365,7 +391,13 @@ export function ConsolePanel({
                 {line}
               </div>
             ))
-          ) : logsResult === null ? (
+          ) : logsResult === null && loading ? (
+            <div className='space-y-2' data-testid='sync-job-logs-skeleton'>
+              {Array.from({length: 8}).map((_, index) => (
+                <Skeleton key={index} className='h-3.5' style={{width: `${92 - ((index * 17) % 40)}%`}} />
+              ))}
+            </div>
+          ) : logsResult === null && !usingArchivedLogs ? (
             <div className='space-y-2' data-testid='sync-job-logs-skeleton'>
               {Array.from({length: 8}).map((_, index) => (
                 <Skeleton key={index} className='h-3.5' style={{width: `${92 - ((index * 17) % 40)}%`}} />

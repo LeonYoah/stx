@@ -85,9 +85,11 @@ vi.mock('@/components/common/k8s/K8sImagePicker', () => ({
     <input
       data-testid='mock-k8s-image-input'
       value={value}
-      onChange={(e) =>
-        onChange({image: e.target.value, seatunnelVersion: '3.1.0'})
-      }
+      onChange={(e) => {
+        const val = e.target.value;
+        const tag = val.includes(':') ? val.split(':').pop() || '3.1.0' : '3.1.0';
+        onChange({image: val, seatunnelVersion: tag});
+      }}
     />
   ),
 }));
@@ -261,6 +263,11 @@ describe('Kubernetes Application UI flows', () => {
           java_proxy_node_port: 31808,
           java_proxy_jvm_opts: '-Xmx512m',
           active_deadline_seconds: undefined,
+          retention_seconds: 86400,
+          startup_timeout_millis: 120000,
+          master_http_port: 0,
+          image_pull_policy: 'IfNotPresent',
+          enable_event_channel: true,
         }),
       );
       expect(onSuccess).toHaveBeenCalled();
@@ -506,5 +513,145 @@ describe('Kubernetes Application UI flows', () => {
 
     fireEvent.click(screen.getByTestId('job-detail-ephemeral-cluster-link'));
     expect(mockPush).toHaveBeenCalledWith('/clusters/88');
+  });
+
+  it('derives version-aware master_http_port (3.1.0->0 vs 3.2.0->8080) and serializes official K8s Application advanced groups', async () => {
+    const onSuccess = vi.fn();
+    wrap(
+      <K8sAppTemplateDialog
+        open
+        onOpenChange={() => undefined}
+        onSuccess={onSuccess}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(getHostsSafe).toHaveBeenCalled();
+    });
+
+    fireEvent.change(screen.getByTestId('k8s-app-name-input'), {
+      target: {value: 'app-tpl-adv'},
+    });
+    const imageInput = screen.getByTestId('mock-k8s-image-input');
+    fireEvent.change(imageInput, {target: {value: 'apache/seatunnel:3.2.0'}});
+    fireEvent.click(screen.getByTestId('k8s-app-next-step-btn'));
+
+    expect(screen.getByTestId('k8s-app-master-http-port-input')).toHaveValue(8080);
+
+    fireEvent.click(screen.getByTestId('k8s-app-prev-step-btn'));
+    fireEvent.change(screen.getByTestId('mock-k8s-image-input'), {
+      target: {value: 'apache/seatunnel:3.1.0'},
+    });
+    fireEvent.click(screen.getByTestId('k8s-app-next-step-btn'));
+
+    expect(screen.getByTestId('k8s-app-master-http-port-input')).toHaveValue(0);
+    expect(screen.getByTestId('k8s-app-master-http-31-hint')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('k8s-app-advanced-toggle'));
+
+    expect(screen.getByTestId('k8s-app-retention-input')).toHaveValue(86400);
+    expect(screen.getByTestId('k8s-app-startup-timeout-input')).toHaveValue(120000);
+
+    fireEvent.change(screen.getByTestId('k8s-app-checkpoint-pvc-input'), {
+      target: {value: 'seatunnel-ckpt-pvc'},
+    });
+    fireEvent.change(screen.getByTestId('k8s-app-stx-callback-url'), {
+      target: {value: 'http://stx.stx-system.svc.cluster.local:17800'},
+    });
+    fireEvent.click(screen.getByTestId('k8s-app-rest-v1-toggle'));
+
+    fireEvent.click(screen.getByTestId('k8s-app-adv-scheduling-toggle'));
+    fireEvent.click(screen.getByRole('button', {name: 'Always'}));
+    fireEvent.change(screen.getByTestId('k8s-app-extra-pull-secrets'), {
+      target: {value: 'reg-a, reg-b'},
+    });
+    fireEvent.click(screen.getByTestId('k8s-app-split-node-selector-toggle'));
+    fireEvent.change(screen.getByTestId('k8s-app-master-node-selector'), {
+      target: {value: 'role=master'},
+    });
+    fireEvent.change(screen.getByTestId('k8s-app-worker-node-selector'), {
+      target: {value: 'role=worker'},
+    });
+    fireEvent.click(screen.getByTestId('k8s-app-master-tolerations-add'));
+    fireEvent.change(screen.getByTestId('k8s-app-master-tolerations-key-0'), {
+      target: {value: 'dedicated'},
+    });
+    fireEvent.change(screen.getByTestId('k8s-app-master-tolerations-value-0'), {
+      target: {value: 'seatunnel'},
+    });
+    fireEvent.change(screen.getByTestId('k8s-app-master-labels'), {
+      target: {value: 'team=platform'},
+    });
+
+    fireEvent.click(screen.getByTestId('k8s-app-adv-mounts-toggle'));
+    fireEvent.click(screen.getByTestId('k8s-app-env-add'));
+    fireEvent.change(screen.getByTestId('k8s-app-env-name-0'), {
+      target: {value: 'DB_PASS'},
+    });
+    fireEvent.click(
+      screen.getByRole('button', {name: zh.cluster.k8s.appEnvTypeSecret}),
+    );
+    fireEvent.change(screen.getByTestId('k8s-app-env-ref-0'), {
+      target: {value: 'db-creds'},
+    });
+    fireEvent.change(screen.getByTestId('k8s-app-env-key-0'), {
+      target: {value: 'password'},
+    });
+    fireEvent.change(screen.getByTestId('k8s-app-env-from-configmap'), {
+      target: {value: 'global-env-cm'},
+    });
+    fireEvent.click(screen.getByTestId('k8s-app-extra-cm-add'));
+    fireEvent.change(screen.getByTestId('k8s-app-extra-cm-entry-0'), {
+      target: {value: 'custom-props'},
+    });
+    fireEvent.change(screen.getByTestId('k8s-app-extra-cm-ref-0'), {
+      target: {value: 'custom-props-cm'},
+    });
+    fireEvent.change(screen.getByTestId('k8s-app-extra-cm-mounts-0'), {
+      target: {value: 'app.properties=/opt/seatunnel/config/app.properties'},
+    });
+    fireEvent.click(
+      screen.getByRole('button', {name: zh.cluster.k8s.appSecretModeExtraData}),
+    );
+    fireEvent.change(screen.getByTestId('k8s-app-extra-secret-data'), {
+      target: {value: 'api.key=s3cr3t'},
+    });
+
+    fireEvent.click(screen.getByTestId('k8s-app-submit-btn'));
+    await waitFor(() => {
+      expect(createK8sApplicationTemplate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: 'app-tpl-adv',
+          master_http_port: 0,
+          enable_hazelcast_rest_v1: true,
+          retention_seconds: 86400,
+          startup_timeout_millis: 120000,
+          checkpoint_pvc: 'seatunnel-ckpt-pvc',
+          enable_event_channel: true,
+          stx_callback_url: 'http://stx.stx-system.svc.cluster.local:17800',
+          image_pull_policy: 'Always',
+          image_pull_secrets: ['reg-a', 'reg-b'],
+          master_node_selector: {role: 'master'},
+          worker_node_selector: {role: 'worker'},
+          master_tolerations: [
+            {key: 'dedicated', operator: 'Equal', value: 'seatunnel', effect: 'NoSchedule'},
+          ],
+          master_labels: {team: 'platform'},
+          env: [{name: 'DB_PASS', secret_ref: 'db-creds', key: 'password'}],
+          env_from: [{source: 'configmap', name: 'global-env-cm'}],
+          extra_configmaps: [
+            {
+              entry: 'custom-props',
+              ref: 'custom-props-cm',
+              mount_paths: {
+                'app.properties': '/opt/seatunnel/config/app.properties',
+              },
+            },
+          ],
+          extra_secret_data: {'api.key': 's3cr3t'},
+        }),
+      );
+      expect(onSuccess).toHaveBeenCalled();
+    });
   });
 });

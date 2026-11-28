@@ -36,6 +36,11 @@ import {
 } from '@/components/common/k8s/K8sJavaProxySection';
 import {RuntimeAdvancedConfigCard} from '@/components/common/installer/RuntimeAdvancedConfigCard';
 import {isValidClusterCode, recommendClusterCode} from '@/lib/cluster-code';
+import {isLoopbackCallbackUrl} from '@/lib/backend-base-url';
+import {
+  isSeatunnelVersionAtLeast,
+  supportsSeatunnelEventChannel,
+} from '@/lib/seatunnel-version';
 import services from '@/lib/services';
 import apiClient from '@/lib/services/core/api-client';
 import type {HostInfo} from '@/lib/services/host/types';
@@ -91,6 +96,8 @@ export function k8sVersionCapabilities(version: string): SeaTunnelVersionCapabil
     return null;
   }
   const is3x = major >= 3;
+  const supportsEventChannel = supportsSeatunnelEventChannel(trimmed);
+  const defaultEventChannelEnabled = isSeatunnelVersionAtLeast(trimmed, '3.0.0');
   return {
     supports_dynamic_slot: true,
     supports_slot_num: true,
@@ -100,8 +107,8 @@ export function k8sVersionCapabilities(version: string): SeaTunnelVersionCapabil
     supports_slot_allocation_strategy: is3x,
     supports_http_service: true,
     supports_job_log_mode: is3x,
-    supports_event_channel: is3x,
-    default_event_channel_enabled: is3x,
+    supports_event_channel: supportsEventChannel,
+    default_event_channel_enabled: defaultEventChannelEnabled,
     default_dynamic_slot: true,
     default_static_slot_num: 4,
     default_history_job_expire_minutes: 1440,
@@ -340,8 +347,17 @@ export function K8sBasicContent({form, patch}: StepProps) {
   );
 }
 
-export function K8sConfigContent({form, patch}: StepProps) {
+export function K8sConfigContent({
+  form,
+  patch,
+  onEventChannelUserSet,
+}: StepProps & {onEventChannelUserSet?: () => void}) {
   const t = useTranslations();
+  const versionCaps = k8sVersionCapabilities(form.version);
+  const eventChannelSupported =
+    !form.version.trim() || Boolean(versionCaps?.supports_event_channel);
+  const stxCallbackLoopback =
+    form.event_report_enabled && isLoopbackCallbackUrl(form.stx_callback_url);
 
   const applyCheckpointToImap = () => {
     patch({
@@ -386,23 +402,60 @@ export function K8sConfigContent({form, patch}: StepProps) {
             </button>
           </Tooltip>
         </div>
-        <div className='flex items-center gap-2'>
-          <Checkbox
-            label={t('cluster.k8s.eventReport')}
-            checked={form.event_report_enabled}
-            onCheckedChange={(checked) => patch({event_report_enabled: checked === true})}
-            data-testid='k8s-event-report-toggle'
-          />
-          <Tooltip content={t('cluster.k8s.eventReportHint')}>
-            <button
-              type='button'
-              aria-label={t('cluster.k8s.eventReport')}
-              className='inline-flex size-4 items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-foreground'
-            >
-              <HelpCircle className='size-3.5' aria-hidden />
-            </button>
-          </Tooltip>
-        </div>
+        {eventChannelSupported ? (
+          <div className='space-y-2.5'>
+            <div className='flex items-center gap-2'>
+              <Checkbox
+                label={t('cluster.k8s.eventReport')}
+                checked={form.event_report_enabled}
+                onCheckedChange={(checked) => {
+                  onEventChannelUserSet?.();
+                  patch({event_report_enabled: checked === true});
+                }}
+                data-testid='k8s-event-report-toggle'
+              />
+              <Tooltip content={t('cluster.k8s.eventReportHint')}>
+                <button
+                  type='button'
+                  aria-label={t('cluster.k8s.eventReport')}
+                  className='inline-flex size-4 items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-foreground'
+                >
+                  <HelpCircle className='size-3.5' aria-hidden />
+                </button>
+              </Tooltip>
+            </div>
+            {form.event_report_enabled ? (
+              <div
+                className='space-y-1.5 rounded-[var(--radius-panel)] border border-border/70 bg-muted/20 p-3'
+                data-testid='k8s-event-callback-panel'
+              >
+                <Input
+                  label={t('cluster.k8s.stxCallbackUrl')}
+                  value={form.stx_callback_url}
+                  onChange={(e) => patch({stx_callback_url: e.target.value})}
+                  placeholder='http://stx.stx-system.svc.cluster.local:17800'
+                  className='font-mono text-xs'
+                  data-testid='k8s-stx-callback-url'
+                />
+                {stxCallbackLoopback ? (
+                  <p
+                    className='text-[11px] leading-relaxed text-destructive'
+                    data-testid='k8s-stx-callback-loopback-error'
+                  >
+                    {t('cluster.k8s.stxCallbackUrlLoopbackError')}
+                  </p>
+                ) : (
+                  <p
+                    className='text-[11px] leading-relaxed text-muted-foreground'
+                    data-testid='k8s-stx-callback-inherit-hint'
+                  >
+                    {t('cluster.k8s.stxCallbackUrlHint')}
+                  </p>
+                )}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
       </div>
 
       <div className='space-y-2.5 border-t-[0.5px] border-border/80 pt-3' data-testid='k8s-access-section'>
@@ -595,6 +648,9 @@ export function K8sPrecheckContent({
           ? {hybrid_heap_mb: parseInt(form.hybrid_heap_mb, 10)}
           : {}),
         enable_event_channel: form.event_report_enabled,
+        ...(form.event_report_enabled && form.stx_callback_url.trim()
+          ? {stx_callback_url: form.stx_callback_url.trim()}
+          : {}),
       });
       setResult(response.data);
       onResult?.(response.data);
@@ -729,6 +785,9 @@ export function buildK8sCreatePayload(form: K8sWizardFormState): Record<string, 
       ? {java_proxy_external_url: form.java_proxy_external_url.trim()}
       : {}),
     enable_event_channel: form.event_report_enabled,
+    ...(form.event_report_enabled && form.stx_callback_url.trim()
+      ? {stx_callback_url: form.stx_callback_url.trim()}
+      : {}),
     runtime: {
       dynamic_slot: form.runtime_dynamic_slot,
       ...(parseInt(form.runtime_slot_num, 10) > 0

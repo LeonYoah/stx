@@ -15,11 +15,6 @@
  * limitations under the License.
  */
 
-/**
- * Cluster Deploy Wizard Types
- * 集群部署向导类型定义
- */
-
 import React from 'react';
 import {
   Settings,
@@ -42,10 +37,6 @@ import type {
 } from '@/lib/services/installer/types';
 import {buildSeatunnelInstallDir} from '@/lib/seatunnel-version';
 
-/**
- * Wizard step types
- * 向导步骤类型
- */
 export type DeployWizardStep =
   | 'basic'
   | 'hosts'
@@ -55,10 +46,6 @@ export type DeployWizardStep =
   | 'deploy'
   | 'complete';
 
-/**
- * Step configuration item
- * 步骤配置项
- */
 export interface StepConfig {
   id: DeployWizardStep;
   titleKey: string;
@@ -66,10 +53,6 @@ export interface StepConfig {
   icon: React.ComponentType<{className?: string}>;
 }
 
-/**
- * Wizard step definition list
- * 向导步骤配置列表
- */
 export const WIZARD_STEPS: StepConfig[] = [
   {
     id: 'basic',
@@ -115,25 +98,14 @@ export const WIZARD_STEPS: StepConfig[] = [
   },
 ];
 
-/**
- * Host with role assignment
- * 带角色分配的主机项
- */
 export interface HostWithRole {
   host: HostInfo;
   selected: boolean;
-  /** Single role for hybrid; one or both of MASTER/WORKER for separated / 混合模式为单角色；分离模式为 MASTER/WORKER 之一或两者 */
   roles: NodeRole[];
-  /** Per-host JDK path; empty means auto detection (AC1) / 每主机 JDK 路径，空表示自动探测（AC1） */
   javaHome?: string;
-  /** True when javaHome was auto-prefilled rather than explicitly chosen / 标识当前 javaHome 是否由探测器自动预填而非手动选择 */
   javaHomeAutoPrefilled?: boolean;
 }
 
-/**
- * Host precheck result
- * 主机预检查结果
- */
 export interface HostPrecheckResult {
   hostId: number;
   hostName: string;
@@ -142,10 +114,6 @@ export interface HostPrecheckResult {
   error: string | null;
 }
 
-/**
- * Detailed deploy step item
- * 部署过程单个步骤状态项
- */
 export interface DeployStepItem {
   step: string;
   status: 'pending' | 'running' | 'success' | 'failed';
@@ -154,40 +122,26 @@ export interface DeployStepItem {
   progress?: number;
 }
 
-/**
- * Cluster deploy configuration
- * 集群部署全量配置
- */
 export interface ClusterDeployConfig {
-  // Basic info / 基本信息
   name: string;
-  /** Physical cluster code identifier / 物理集群唯一标识 */
   clusterCode: string;
   description: string;
   deploymentMode: DeploymentMode;
-  // Install config / 安装配置
   version: string;
   installDir: string;
   mirror: MirrorSource;
-  // Port config / 端口配置
   clusterPort: number;
   httpPort: number;
   workerPort: number;
-  /** Managed stx-java-proxy listen port / 托管 stx-java-proxy 监听端口 */
   javaProxyPort: number;
   runtime: RuntimeEngineConfig;
   jvm: JVMConfig;
   checkpoint: CheckpointConfig;
   imap: IMAPConfig;
-  // Plugins / 插件
   selectedPlugins: string[];
   selectedPluginProfiles: Record<string, string[]>;
 }
 
-/**
- * Default cluster deploy configuration
- * 默认集群部署配置
- */
 export const defaultClusterDeployConfig: ClusterDeployConfig = {
   name: '',
   clusterCode: '',
@@ -228,10 +182,6 @@ export const defaultClusterDeployConfig: ClusterDeployConfig = {
   selectedPluginProfiles: {},
 };
 
-/**
- * K8s 部署向导表单状态（模块6统一向导扩展版）。
- * Kubernetes deploy wizard form state (module-6 unified wizard edition).
- */
 export interface K8sWizardFormState {
   host_id: number;
   namespace: string;
@@ -278,6 +228,7 @@ export interface K8sWizardFormState {
   runtime_scheduled_deletion_enable: boolean;
   runtime_job_log_mode: string;
   event_report_enabled: boolean;
+  stx_callback_url: string;
   checkpoint: CheckpointConfig;
   imap: IMAPConfig;
 }
@@ -328,6 +279,7 @@ export const INITIAL_K8S_WIZARD_FORM: K8sWizardFormState = {
   runtime_scheduled_deletion_enable: true,
   runtime_job_log_mode: 'mixed',
   event_report_enabled: false,
+  stx_callback_url: '',
   checkpoint: {
     storage_type: 'LOCAL_FILE',
     namespace: '/tmp/seatunnel/checkpoint/',
@@ -338,7 +290,6 @@ export const INITIAL_K8S_WIZARD_FORM: K8sWizardFormState = {
   },
 };
 
-/** K8s 向导步骤：跳过 plugins / Kubernetes wizard steps: plugins skipped */
 export const K8S_WIZARD_STEPS: StepConfig[] = WIZARD_STEPS.filter(
   (step) => step.id !== 'plugins',
 );

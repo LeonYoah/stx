@@ -89,6 +89,8 @@ const getClusterSafe = vi.hoisted(() => vi.fn());
 const getStxJavaProxyStatusSafe = vi.hoisted(() => vi.fn());
 const restartStxJavaProxySafe = vi.hoisted(() => vi.fn());
 const previewStxJavaProxyServiceLogSafe = vi.hoisted(() => vi.fn());
+const getEventChannel = vi.hoisted(() => vi.fn());
+const updateEventChannel = vi.hoisted(() => vi.fn());
 
 vi.mock('@/lib/services', () => ({
   default: {
@@ -100,6 +102,10 @@ vi.mock('@/lib/services', () => ({
       restartStxJavaProxySafe,
       previewStxJavaProxyServiceLogSafe,
       updateStxJavaProxyConfigSafe: vi.fn(),
+    },
+    sync: {
+      getEventChannel,
+      updateEventChannel,
     },
   },
 }));
@@ -200,6 +206,29 @@ describe('K8sAppTemplateDrawer', () => {
         message: '',
       },
     });
+    getEventChannel.mockResolvedValue({
+      cluster_id: 18,
+      enabled: false,
+      supported: true,
+      state: 'disabled',
+      is_kubernetes: true,
+      version: '3.1.0',
+      url: '',
+      default_url: 'http://stx.example.com:17800/api/v1/sync/engine-events/18',
+      stx_callback_url: '',
+      received_count: 0,
+      duplicate_count: 0,
+      dropped_count: 0,
+      auth_fail_count: 0,
+      report_non_terminal: true,
+    });
+    updateEventChannel.mockResolvedValue({
+      cluster_id: 18,
+      enabled: true,
+      supported: true,
+      state: 'waiting_events',
+      is_kubernetes: true,
+    });
   });
 
   it('maps legacy ClusterDetail tab parameters to template panels consistently', () => {
@@ -258,6 +287,12 @@ describe('K8sAppTemplateDrawer', () => {
     expect(
       await screen.findByTestId('cluster-configs-stub'),
     ).toHaveTextContent('configs:18:k8s=true:tpl=true:cm=k8s-app-sync-cfg');
+    expect(
+      await screen.findByTestId('cluster-event-channel-card'),
+    ).toBeInTheDocument();
+    await waitFor(() => {
+      expect(getEventChannel).toHaveBeenCalledWith(18);
+    });
 
     fireEvent.click(
       screen.getByRole('button', {name: zh.cluster.k8s.templatePanelProxy}),
@@ -377,5 +412,26 @@ describe('K8sAppTemplateDrawer', () => {
         screen.getByRole('button', {name: zh.common.retry}),
     );
     expect(await screen.findByTestId('virtualized-log-scroll')).toBeInTheDocument();
+  });
+
+  it('displays disabled HTTP port tag and 86400s default retention on 3.1.x template without retention override', async () => {
+    const base = makeTemplate();
+    const tpl31: ClusterInfo = {
+      ...base,
+      version: '3.1.0',
+      config: {
+        kubernetes_application: {
+          ...(base.config?.kubernetes_application as Record<string, unknown>),
+          master_http_port: 0,
+          retention_seconds: undefined,
+        },
+      },
+    };
+    getClusterSafe.mockResolvedValue({success: true, data: tpl31});
+    render(<DrawerHarness initialPanel='overview' />);
+
+    await screen.findByTestId('template-drawer-panel-overview');
+    expect(screen.getByText(/5801 \(HTTP 已关闭\)/)).toBeInTheDocument();
+    expect(screen.getByText(/86400 秒/)).toBeInTheDocument();
   });
 });

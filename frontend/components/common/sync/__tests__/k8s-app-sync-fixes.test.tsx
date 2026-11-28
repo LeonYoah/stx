@@ -27,10 +27,12 @@ import {
 import type {SyncJobInstance} from '@/lib/services/sync';
 import {useJobCheckpoint} from '../job-table/use-job-checkpoint';
 import {JobDetailDialog} from '../job-detail/JobDetailDialog';
+import {CheckpointWorkspacePanel} from '../CheckpointPanels';
 import {SettingsSidebarPanel} from '../SettingsSidebarPanel';
 
 const getJobCheckpoint = vi.hoisted(() => vi.fn());
 const getJobK8sEvents = vi.hoisted(() => vi.fn());
+const getJobPlanDag = vi.hoisted(() => vi.fn());
 const getRuntimeStorageSafe = vi.hoisted(() => vi.fn());
 const listRuntimeStorageSafe = vi.hoisted(() => vi.fn());
 
@@ -43,6 +45,7 @@ vi.mock('@/lib/services', () => ({
     sync: {
       getJobCheckpoint,
       getJobK8sEvents,
+      getJobPlanDag,
     },
     cluster: {
       getRuntimeStorageSafe,
@@ -52,7 +55,9 @@ vi.mock('@/lib/services', () => ({
 }));
 
 vi.mock('../job-detail/JobTopology', () => ({
-  default: () => <div data-testid='job-topology-stub' />,
+  default: ({mode}: {mode?: string}) => (
+    <div data-testid='job-topology-stub' data-mode={mode || ''} />
+  ),
 }));
 
 vi.mock('../JobEventTimelineDialog', () => ({
@@ -151,6 +156,12 @@ describe('K8s Application Sync Studio fixes', () => {
       checkpoints: [],
     });
     getJobK8sEvents.mockResolvedValue([]);
+    getJobPlanDag.mockResolvedValue({
+      job_id: 1,
+      available: false,
+      reason: 'no_submitted_content',
+      warnings: [],
+    });
     getRuntimeStorageSafe.mockResolvedValue({
       success: true,
       data: {
@@ -345,5 +356,184 @@ describe('K8s Application Sync Studio fixes', () => {
       'value',
       expect.stringContaining(zh.cluster.k8s.deployModeShortApp),
     );
+  });
+
+  it('falls back to /plan-dag in JobDetailDialog when runtime job_dag is absent and displays archived k8s events', async () => {
+    getJobPlanDag.mockResolvedValue({
+      job_id: 60,
+      available: true,
+      reason: '',
+      warnings: [],
+      webui_job: {
+        jobDag: {
+          jobId: '60',
+          envOptions: {'job.mode': 'BATCH'},
+          vertexInfoMap: {
+            1: {vertexId: 1, type: 'source', connectorType: 'FakeSource', tablePaths: ['fake']},
+            2: {vertexId: 2, type: 'sink', connectorType: 'Assert', tablePaths: ['fake']},
+          },
+          pipelineEdges: {0: [{inputVertexId: 1, targetVertexId: 2}]},
+        },
+      },
+    });
+    getJobK8sEvents.mockResolvedValue([]);
+
+    const finishedAppJob = makeJob({
+      id: 60,
+      status: 'success',
+      submit_spec: {
+        cluster_id: 21,
+        execution_mode: 'cluster',
+        execution_backend: 'kubernetes_application',
+        application_id: 'stx-app-60',
+      },
+      result_preview: {
+        job_status: 'FINISHED',
+        k8s_events_snapshot: [
+          {
+            type: 'Normal',
+            reason: 'Completed',
+            involved_kind: 'Job',
+            involved_name: 'stx-app-60',
+            message: 'Job reached state Complete',
+            count: 1,
+            last_timestamp: '2026-11-28T10:00:00Z',
+          },
+        ],
+      },
+    });
+
+    const {rerender} = render(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <JobDetailDialog
+          job={finishedAppJob}
+          open
+          onOpenChange={vi.fn()}
+          tab='topology'
+          onTabChange={vi.fn()}
+          actionContext={{
+            isAdmin: true,
+            isOwner: true,
+            canRun: true,
+            disableRecover: false,
+          }}
+          onRecover={vi.fn()}
+          onCancel={vi.fn()}
+          onSavepointStop={vi.fn()}
+          logsSlot={null}
+          checkpointSlot={null}
+          monacoTheme='vs'
+        />
+      </NextIntlClientProvider>,
+    );
+
+    expect(
+      await screen.findByTestId('job-detail-plan-dag-badge'),
+    ).toHaveTextContent(zh.workbenchStudio.jobDetail.planDagFallbackBadge);
+    expect(await screen.findByTestId('job-topology-stub')).toHaveAttribute(
+      'data-mode',
+      'plan',
+    );
+    expect(getJobPlanDag).toHaveBeenCalledWith(60, expect.any(Object));
+
+    rerender(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <JobDetailDialog
+          job={finishedAppJob}
+          open
+          onOpenChange={vi.fn()}
+          tab='k8s-events'
+          onTabChange={vi.fn()}
+          actionContext={{
+            isAdmin: true,
+            isOwner: true,
+            canRun: true,
+            disableRecover: false,
+          }}
+          onRecover={vi.fn()}
+          onCancel={vi.fn()}
+          onSavepointStop={vi.fn()}
+          logsSlot={null}
+          checkpointSlot={null}
+          monacoTheme='vs'
+        />
+      </NextIntlClientProvider>,
+    );
+
+    expect(
+      await screen.findByTestId('job-detail-k8s-events-archived-badge'),
+    ).toHaveTextContent(zh.workbenchStudio.jobDetail.archivedSnapshotBadge);
+    expect(screen.getByText('Job reached state Complete')).toBeInTheDocument();
+  });
+
+  it('shows distinct Checkpoint empty guidance for 3.1.x App V1 vs finished jobs', () => {
+    const app31Job = makeJob({
+      id: 70,
+      status: 'running',
+      submit_spec: {
+        cluster_id: 21,
+        execution_mode: 'cluster',
+        execution_backend: 'kubernetes_application',
+        engine_version: '3.1.0',
+        engine_api_mode: 'v1',
+      },
+    });
+    const {rerender} = render(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <CheckpointWorkspacePanel
+          job={app31Job}
+          checkpointSnapshot={{
+            job_instance_id: 70,
+            platform_job_id: 'plat-70',
+            engine_job_id: 'eng-70',
+            status: 'running',
+            available: false,
+            empty_reason: 'checkpoint_v1_unsupported',
+          }}
+          checkpointFiles={[]}
+          onRefresh={vi.fn()}
+        />
+      </NextIntlClientProvider>,
+    );
+    expect(
+      screen.getByText(zh.workbenchStudio.checkpointK8sAppV1Title),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(zh.workbenchStudio.checkpointK8sAppV1Guide),
+    ).toBeInTheDocument();
+
+    const finishedJob = makeJob({
+      id: 71,
+      status: 'success',
+      submit_spec: {
+        cluster_id: 21,
+        execution_mode: 'cluster',
+        execution_backend: 'kubernetes_application',
+        engine_version: '3.2.0',
+        engine_api_mode: 'v2',
+      },
+    });
+    rerender(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <CheckpointWorkspacePanel
+          job={finishedJob}
+          checkpointSnapshot={{
+            job_instance_id: 71,
+            platform_job_id: 'plat-71',
+            engine_job_id: 'eng-71',
+            status: 'success',
+            available: false,
+          }}
+          checkpointFiles={[]}
+          onRefresh={vi.fn()}
+        />
+      </NextIntlClientProvider>,
+    );
+    expect(
+      screen.getByText(zh.workbenchStudio.checkpointFinishedTitle),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(zh.workbenchStudio.checkpointFinishedGuide),
+    ).toBeInTheDocument();
   });
 });

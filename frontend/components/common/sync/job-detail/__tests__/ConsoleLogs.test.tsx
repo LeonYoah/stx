@@ -131,4 +131,34 @@ describe('ConsolePanel logs', () => {
     expect(screen.getByText('2026-10-28 INFO started')).toBeTruthy();
     expect(screen.queryByTestId('sync-job-logs-skeleton')).toBeNull();
   });
+
+  it('falls back to archived final_logs_snapshot when live pod logs return empty', () => {
+    const jobWithSnapshot = {
+      ...k8sAppJob,
+      status: 'success',
+      result_preview: {
+        final_logs_snapshot: {
+          captured_at: '2026-11-28T12:00:00Z',
+          master: '2026-11-28 INFO archived master tail line 1\n2026-11-28 WARN archived warning',
+        },
+      },
+    } as unknown as SyncJobInstance;
+
+    renderLogs(
+      {
+        mode: 'application',
+        source: 'k8s-pod',
+        logs: '',
+        empty_reason: 'logs_not_ready',
+        updated_at: '',
+      },
+      false,
+      jobWithSnapshot,
+    );
+
+    expect(screen.getByTestId('sync-job-logs-archived-badge')).toHaveTextContent(
+      zh.workbenchStudio.archivedSnapshotBadge,
+    );
+    expect(screen.getByText('2026-11-28 INFO archived master tail line 1')).toBeTruthy();
+  });
 });

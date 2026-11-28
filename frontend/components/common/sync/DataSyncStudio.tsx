@@ -91,6 +91,10 @@ import SegmentedControl from '@/components/arc/segmented-control/segmented-contr
 import {useAuth} from '@/hooks/use-auth';
 import {useWorkbenchLeaveGuard} from '@/hooks/use-workbench-leave-guard';
 import {getClusterCapabilitiesFromCluster} from '@/lib/cluster-capabilities';
+import {
+  extractFinalLogsSnapshot,
+  filterArchivedLogLines,
+} from '@/lib/sync-snapshots';
 import services from '@/lib/services';
 import {cn} from '@/lib/utils';
 import type {ClusterInfo} from '@/lib/services/cluster';
@@ -6232,69 +6236,105 @@ export function DataSyncStudio() {
           aria-describedby={undefined}
           title={t('logViewer')}
         >
-          <div className='studio-sidebar-chrome flex flex-wrap items-center justify-between gap-2'>
-            <div className='flex items-center gap-2'>
-              <div className='studio-search-field w-[320px]'>
-                <SearchField
-                  label={t('searchLogKeyword')}
-                  value={logSearchTerm}
-                  onValueChange={setLogSearchTerm}
-                  placeholder={t('searchLogKeyword')}
-                  clearLabel={t('clearSearch')}
-                />
-              </div>
-              <SegmentedControl
-                label={t('logs')}
-                value={logFilterMode}
-                onValueChange={(value) =>
-                  setLogFilterMode(value as LogFilterMode)
-                }
-                options={[
-                  {value: 'all', label: t('all')},
-                  {value: 'warn', label: 'WARN'},
-                  {value: 'error', label: 'ERROR'},
-                ]}
-              />
-            </div>
-            <div className='flex items-center gap-2 text-xs text-muted-foreground'>
-              <span>
-                {expandedLogsLoading
-                  ? t('loadingAllLogs')
-                  : t('totalLines', {
-                      count: splitLogLines(
-                        expandedJobLogs?.logs || jobLogs?.logs || '',
-                      ).length,
-                    })}
-              </span>
-            </div>
-          </div>
-          <div className='min-h-0 flex-1'>
-          <VirtualizedLogViewer
-            lines={splitLogLines(expandedJobLogs?.logs || jobLogs?.logs || '')}
-            emptyText={t('noLogs')}
-            emptyNode={
-              (expandedJobLogs?.source === 'k8s-pod' ||
-                jobLogs?.source === 'k8s-pod' ||
-                (
-                  selectedJob?.submit_spec as Record<string, unknown> | undefined
-                )?.['execution_backend'] === 'kubernetes_application') &&
-              (expandedJobLogs !== null || jobLogs !== null) ? (
-                <K8sPodLogsEmptyBanner />
-              ) : expandedJobLogs?.empty_reason === 'mixed_log_mode' ||
-                jobLogs?.empty_reason === 'mixed_log_mode' ||
-                expandedJobLogs?.cluster_job_log_mode === 'mixed' ||
-                jobLogs?.cluster_job_log_mode === 'mixed' ? (
-                <MixedLogModeBanner
-                  clusterId={
-                    expandedJobLogs?.cluster_id ||
-                    jobLogs?.cluster_id ||
-                    getSyncJobClusterId(selectedJob)
-                  }
-                />
-              ) : undefined
-            }
+          {(() => {
+            const liveText = [
+              expandedJobLogs?.logs || jobLogs?.logs || '',
+              expandedJobLogs?.metrics_log || jobLogs?.metrics_log || '',
+            ]
+              .filter((part) => part.trim() !== '')
+              .join('\n');
+            const isApp =
+              (
+                selectedJob?.submit_spec as Record<string, unknown> | undefined
+              )?.['execution_backend'] === 'kubernetes_application';
+            const archived = extractFinalLogsSnapshot(
+              selectedJob?.result_preview,
+              isApp ? logRole : undefined,
+            );
+            const usingArchived =
+              liveText.trim() === '' &&
+              (expandedJobLogs !== null ||
+                jobLogs !== null ||
+                (!expandedLogsLoading && !logsLoading)) &&
+              Boolean(archived?.logs.trim());
+            const effectiveText = usingArchived
+              ? filterArchivedLogLines(archived!.logs, logFilterMode)
+              : liveText;
+            const lines = splitLogLines(effectiveText);
+            return (
+              <>
+                <div className='studio-sidebar-chrome flex flex-wrap items-center justify-between gap-2'>
+                  <div className='flex items-center gap-2'>
+                    <div className='studio-search-field w-[320px]'>
+                      <SearchField
+                        label={t('searchLogKeyword')}
+                        value={logSearchTerm}
+                        onValueChange={setLogSearchTerm}
+                        placeholder={t('searchLogKeyword')}
+                        clearLabel={t('clearSearch')}
+                      />
+                    </div>
+                    <SegmentedControl
+                      label={t('logs')}
+                      value={logFilterMode}
+                      onValueChange={(value) =>
+                        setLogFilterMode(value as LogFilterMode)
+                      }
+                      options={[
+                        {value: 'all', label: t('all')},
+                        {value: 'warn', label: 'WARN'},
+                        {value: 'error', label: 'ERROR'},
+                      ]}
+                    />
+                  </div>
+                  <div className='flex items-center gap-2 text-xs text-muted-foreground'>
+                    {usingArchived ? (
+                      <Badge
+                        variant='outline'
+                        className='border-border/60 bg-muted/40 text-[10px] text-muted-foreground'
+                      >
+                        {t('archivedSnapshotBadge')}
+                      </Badge>
+                    ) : null}
+                    <span>
+                      {expandedLogsLoading
+                        ? t('loadingAllLogs')
+                        : t('totalLines', {
+                            count: lines.length,
+                          })}
+                    </span>
+                  </div>
+                </div>
+                <div className='min-h-0 flex-1'>
+                  <VirtualizedLogViewer
+                    lines={lines}
+                    emptyText={t('noLogs')}
+                    emptyNode={
+                      !usingArchived &&
+                      (expandedJobLogs?.source === 'k8s-pod' ||
+                        jobLogs?.source === 'k8s-pod' ||
+                        isApp) &&
+                      (expandedJobLogs !== null || jobLogs !== null) ? (
+                        <K8sPodLogsEmptyBanner />
+                      ) : !usingArchived &&
+                        (expandedJobLogs?.empty_reason === 'mixed_log_mode' ||
+                          jobLogs?.empty_reason === 'mixed_log_mode' ||
+                          expandedJobLogs?.cluster_job_log_mode === 'mixed' ||
+                          jobLogs?.cluster_job_log_mode === 'mixed') ? (
+                        <MixedLogModeBanner
+                          clusterId={
+                            expandedJobLogs?.cluster_id ||
+                            jobLogs?.cluster_id ||
+                            getSyncJobClusterId(selectedJob)
+                          }
+                        />
+                      ) : undefined
+                    }
           />
-          </div>
+                </div>
+              </>
+            );
+          })()}
         </ArcDialogContent>
       </ArcDialog>
 

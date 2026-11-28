@@ -87,7 +87,7 @@ describe('getClusterCapabilities', () => {
     expect(caps.supportsRuntimeStorage).toBe(false);
     expect(caps.supportsCompanionProxy).toBe(true);
     expect(caps.supportsAppRuns).toBe(true);
-    expect(caps.supportsEventChannel).toBe(false);
+    expect(caps.supportsEventChannel).toBe(true);
     expect(caps.supportsLifecycleOps).toBe(false);
     expect(caps.canEdit).toBe(true);
   });

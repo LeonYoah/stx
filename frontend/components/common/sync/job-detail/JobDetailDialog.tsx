@@ -63,6 +63,8 @@ import {
   submitSpecExecutionMode,
 } from '../sync-studio-utils';
 import {normalizeJobDag} from './dag-model';
+import {useJobPlanDag} from './use-job-realtime';
+import {extractK8sEventsSnapshot} from '@/lib/sync-snapshots';
 import type {JobDetailTab} from './types';
 
 const JobTopology = dynamic(() => import('./JobTopology'), {
@@ -159,8 +161,43 @@ export function JobDetailDialog({
   const [k8sEventsLoading, setK8sEventsLoading] = useState(false);
   const [k8sEventsError, setK8sEventsError] = useState<string | null>(null);
 
-  const jobDag = job?.result_preview?.job_dag;
-  const envOptions = useMemo(() => normalizeJobDag(jobDag).envOptions, [jobDag]);
+  const runtimeJobDag = job?.result_preview?.job_dag;
+  const hasRuntimeDag = useMemo(
+    () => normalizeJobDag(runtimeJobDag).vertices.length > 0,
+    [runtimeJobDag],
+  );
+  const planDag = useJobPlanDag(
+    job?.id ?? null,
+    open &&
+      Boolean(job?.id) &&
+      !hasRuntimeDag &&
+      (tab === 'topology' || tab === 'config'),
+  );
+  const planFallbackDag =
+    planDag.data?.available && planDag.data.webui_job?.jobDag
+      ? planDag.data.webui_job.jobDag
+      : null;
+  const hasPlanFallbackDag = useMemo(
+    () =>
+      Boolean(planFallbackDag) &&
+      normalizeJobDag(planFallbackDag).vertices.length > 0,
+    [planFallbackDag],
+  );
+  const envOptions = useMemo(
+    () =>
+      normalizeJobDag(
+        hasRuntimeDag
+          ? runtimeJobDag
+          : hasPlanFallbackDag
+            ? planFallbackDag
+            : null,
+      ).envOptions,
+    [hasRuntimeDag, hasPlanFallbackDag, runtimeJobDag, planFallbackDag],
+  );
+  const eventsSnapshot = useMemo(
+    () => extractK8sEventsSnapshot(job?.result_preview),
+    [job?.result_preview],
+  );
   const submitSpecObj = (job?.submit_spec ?? {}) as Record<string, unknown>;
   const isK8sAppJob =
     submitSpecObj['execution_backend'] === 'kubernetes_application';
@@ -203,6 +240,12 @@ export function JobDetailDialog({
   const applicationId = String(submitSpec['application_id'] || '').trim();
   const ephemeralClusterId = Number(submitSpec['ephemeral_cluster_id']) || 0;
   const errorMessage = String(job.error_message || '').trim();
+
+  const usingArchivedK8sEvents =
+    k8sEvents.length === 0 && (eventsSnapshot?.events.length ?? 0) > 0;
+  const displayedK8sEvents = usingArchivedK8sEvents
+    ? eventsSnapshot!.events
+    : k8sEvents;
 
   const meta: Array<{label: string; value: string; mono?: boolean; copy?: boolean}> = [
     {label: t('meta.platformJobId'), value: job.platform_job_id || '-', mono: true, copy: Boolean(job.platform_job_id)},
@@ -379,15 +422,36 @@ export function JobDetailDialog({
 
           <div className='min-h-0 flex-1 px-5 pb-4'>
             <TabsContent value='topology' className='mt-0! h-full min-h-0 overflow-hidden'>
-              {jobDag ? (
+              {hasRuntimeDag ? (
                 <JobTopology
                   mode='runtime'
-                  jobDag={jobDag}
+                  jobDag={runtimeJobDag}
                   metrics={job.result_preview?.metrics}
                   jobId={job.id}
                   realtimeEnabled={tab === 'topology' && realtimeEntry.supported && realtimeEntry.running}
                   running={realtimeEntry.running}
                 />
+              ) : planDag.loading ? (
+                <Skeleton className='h-full w-full rounded-lg' data-testid='job-detail-plan-dag-loading' />
+              ) : hasPlanFallbackDag ? (
+                <div className='flex h-full min-h-0 flex-col gap-2'>
+                  <div
+                    className='flex shrink-0 flex-wrap items-center gap-2'
+                    data-testid='job-detail-plan-dag-badge'
+                  >
+                    <Badge size='sm' tone='info' outline>
+                      {t('planDagFallbackBadge')}
+                    </Badge>
+                  </div>
+                  <div className='min-h-0 flex-1'>
+                    <JobTopology
+                      mode='plan'
+                      jobDag={planFallbackDag}
+                      jobId={job.id}
+                      warnings={planDag.data?.warnings}
+                    />
+                  </div>
+                </div>
               ) : (
                 <div className='flex h-full items-center justify-center text-sm text-muted-foreground'>{t('noRuntimeDag')}</div>
               )}
@@ -411,9 +475,21 @@ export function JobDetailDialog({
                 data-testid='job-detail-k8s-events-panel'
               >
                 <div className='flex items-center justify-between gap-2 pb-2'>
-                  <span className='text-xs text-muted-foreground'>
-                    {applicationId || job.platform_job_id}
-                  </span>
+                  <div className='flex flex-wrap items-center gap-2'>
+                    <span className='text-xs text-muted-foreground'>
+                      {applicationId || job.platform_job_id}
+                    </span>
+                    {usingArchivedK8sEvents && !k8sEventsLoading ? (
+                      <Badge
+                        size='sm'
+                        tone='neutral'
+                        outline
+                        data-testid='job-detail-k8s-events-archived-badge'
+                      >
+                        {t('archivedSnapshotBadge')}
+                      </Badge>
+                    ) : null}
+                  </div>
                   <Button
                     type='button'
                     size='sm'
@@ -427,16 +503,16 @@ export function JobDetailDialog({
                     <RefreshCw className='size-3.5' aria-hidden />
                   </Button>
                 </div>
-                {k8sEventsError ? (
-                  <div className='rounded-[var(--radius-control)] border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive'>
-                    {k8sEventsError}
-                  </div>
-                ) : k8sEventsLoading && k8sEvents.length === 0 ? (
+                {k8sEventsLoading && displayedK8sEvents.length === 0 ? (
                   <div className='space-y-2'>
                     <Skeleton className='h-8 w-full' />
                     <Skeleton className='h-8 w-full' />
                   </div>
-                ) : k8sEvents.length === 0 ? (
+                ) : k8sEventsError && displayedK8sEvents.length === 0 ? (
+                  <div className='rounded-[var(--radius-control)] border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive'>
+                    {k8sEventsError}
+                  </div>
+                ) : displayedK8sEvents.length === 0 ? (
                   <div className='flex h-full items-center justify-center'>
                     <EmptyState
                       title={t('tabs.k8sEvents')}
@@ -457,7 +533,7 @@ export function JobDetailDialog({
                         </TableRow>
                       </TableHeader>
                       <TableBody>
-                        {k8sEvents.map((ev, idx) => (
+                        {displayedK8sEvents.map((ev, idx) => (
                           <TableRow key={`${ev.object_name}-${ev.reason}-${idx}`}>
                             <TableCell>
                               <Badge

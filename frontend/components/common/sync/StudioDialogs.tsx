@@ -115,7 +115,6 @@ export function StudioErrorDiagnosticsView({
 
   return (
     <div className={cn('flex flex-col gap-3 rounded-lg border border-destructive/20 bg-destructive/[0.03] p-4', className)}>
-      {/* 状态与操作横条 */}
       <div className='flex items-center justify-between gap-3'>
         <div className='flex items-center gap-2'>
           <AlertCircle className='size-4 text-destructive shrink-0' />
@@ -130,13 +129,10 @@ export function StudioErrorDiagnosticsView({
         />
       </div>
 
-      {/* 核心错误描述：限高内滚，避免长堆栈把弹窗撑出视口 */}
-      {/* Core error text scrolls inside a cap so a long stack cannot stretch the dialog */}
       <div className='max-h-[40vh] overflow-auto rounded-md border border-destructive/15 bg-background/60 p-3 text-xs leading-relaxed text-foreground font-mono whitespace-pre-wrap break-all'>
         {error.description}
       </div>
 
-      {/* 智能排查建议 */}
       {error.suggestion ? (
         <div className='flex items-start gap-2 rounded-md border border-amber-500/20 bg-amber-500/[0.06] p-3 text-xs text-amber-700 dark:text-amber-300'>
           <Lightbulb className='size-4 shrink-0 text-amber-600 dark:text-amber-400 mt-0.5' />
@@ -147,8 +143,6 @@ export function StudioErrorDiagnosticsView({
         </div>
       ) : null}
 
-      {/* 可直接修复的错误：新标签页打开，避免离开工作台丢掉未保存的草稿。 */}
-      {/* Fixable errors open in a new tab so leaving the workbench never drops an unsaved draft. */}
       {error.action ? (
         <div className='flex justify-end'>
           <Button asChild size='sm' className='h-8 gap-1.5'>
@@ -160,7 +154,6 @@ export function StudioErrorDiagnosticsView({
         </div>
       ) : null}
 
-      {/* 详细技术堆栈（支持折叠） */}
       {error.raw && error.raw !== error.description ? (
         <div className='mt-1 space-y-1.5'>
           <button
@@ -240,7 +233,6 @@ export function ValidationResultPanel({result}: {result: SyncValidateResult | nu
       )}
     >
       <div className='space-y-4'>
-        {/* 校验结论卡片 */}
         <div className='rounded-lg border border-border/60 bg-background/80 p-4'>
           <div className='flex items-center justify-between gap-3'>
             <div className='flex items-center gap-2'>
@@ -270,7 +262,6 @@ export function ValidationResultPanel({result}: {result: SyncValidateResult | nu
           ) : null}
         </div>
 
-        {/* 错误与警告列表 */}
         <div
           className={cn(
             'grid gap-4',
@@ -327,7 +318,6 @@ export function ValidationResultPanel({result}: {result: SyncValidateResult | nu
         </div>
       </div>
 
-      {/* 连接检查结果仅在有数据时呈现 */}
       {hasChecks ? (
         <div className='rounded-lg border border-border/60 bg-background/80 p-4'>
           <div className='mb-3 flex items-center justify-between'>
@@ -531,9 +521,20 @@ export function MetricsDialogContent({job}: {job: SyncJobInstance | null}) {
     );
   }
   if (Object.keys(rawMetrics).length === 0) {
+    const submitSpecObj = (job.submit_spec ?? {}) as Record<string, unknown>;
+    const isK8sApp =
+      submitSpecObj['execution_backend'] === 'kubernetes_application';
     return (
-      <div className='flex items-center justify-center p-8 text-sm text-muted-foreground'>
-        {t('noMetricsOutput')}
+      <div className='flex flex-col items-center justify-center gap-1.5 p-8 text-center text-sm text-muted-foreground'>
+        <span>{t('noMetricsOutput')}</span>
+        {isK8sApp ? (
+          <span
+            className='max-w-lg text-xs text-muted-foreground/85'
+            data-testid='metrics-k8s-app-hint'
+          >
+            {t('noMetricsK8sAppHint')}
+          </span>
+        ) : null}
       </div>
     );
   }
@@ -596,8 +597,6 @@ export function MetricsDialogContent({job}: {job: SyncJobInstance | null}) {
 
   return (
     <div className='space-y-5 overflow-auto pr-1 pt-3'>
-      {/* KPI 行：读 / 写 / 写速 + 一句状态结论。精确值、读写速率与 QPS 都收进悬停提示。 */}
-      {/* KPI row: read / written / write-rate plus a single-line conclusion. Exact values, rates and QPS live in tooltips. */}
       <div className='flex flex-wrap items-end gap-x-8 gap-y-3'>
         <MetricFlowKpi
           label={t('metricFlowKpiRead')}
@@ -619,8 +618,6 @@ export function MetricsDialogContent({job}: {job: SyncJobInstance | null}) {
             </>
           }
         />
-        {/* 速率主值用行/秒：与旁边 sparkline 的 throughput_write（records/s）同口径，字节速率进悬停提示。 */}
-        {/* The headline rate is rows/s to match the sparkline's throughput_write (records/s); bytes/s moves to the tooltip. */}
         <MetricFlowKpi
           label={t('pipelineWriteRate')}
           value={formatRateDisplay(getMetricValue(rawMetrics, 'SinkWriteQPS') as number | string | null | undefined)}
@@ -661,9 +658,6 @@ export function MetricsDialogContent({job}: {job: SyncJobInstance | null}) {
         </div>
       </div>
 
-      {/* 一根分段条替代原三端卡片：总长 = 读取量，写入拆成已提交 / 待提交，差额为待写；写超读时总长扩到写入量。 */}
-      {/* One segmented bar replaces the three endpoint cards: scale is the read count (extended to
-          write on overshoot), written rows split into committed / pending-commit, the gap is backlog. */}
       <div className='space-y-2'>
         <div
           role='img'
@@ -710,9 +704,6 @@ export function MetricsDialogContent({job}: {job: SyncJobInstance | null}) {
         </div>
       </div>
 
-      {/* 逐表明细：默认展开的配对链路表；来源/目标合并成一列「链路」，字节与提交量进悬停提示。 */}
-      {/* Per-table details: the paired link table expanded by default; source/sink merge into one
-          link column while bytes and committed counts move into a hover tooltip. */}
       {pairedMetricRows.length > 0 ? (
         <MetricFoldRow
           title={t('metricFlowPerTable')}
@@ -816,8 +807,6 @@ export function MetricsDialogContent({job}: {job: SyncJobInstance | null}) {
         </MetricFoldRow>
       ) : null}
 
-      {/* 更多指标：分表明细 + 非零扩展分组 + 全为 0 的指标合并进一个折叠行。 */}
-      {/* More metrics: the per-endpoint table, non-zero extended groups and all-zero metrics fold into one row. */}
       {perTableRows.length > 0 || metricGroups.length > 0 || zeroMetricItems.length > 0 ? (
         <MetricFoldRow
           title={t('metricFlowMore')}

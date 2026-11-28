@@ -31,15 +31,12 @@ import {
   type ChipTone,
 } from '@/components/common/layout';
 import {formatDateTimeTz} from '@/lib/timezone';
+import {isLoopbackCallbackUrl} from '@/lib/backend-base-url';
 import services from '@/lib/services';
 import type {SyncEventChannelState, SyncEventChannelStatus} from '@/lib/services/sync';
 
 type PendingAction = 'enable' | 'disable' | 'rotate' | null;
 
-/**
- * 事件通道状态配色（兼容旧导出，实际渲染走 SoftChip 语义 tone）。
- * Event channel state tone class (kept for existing callers; component uses SoftChip tone).
- */
 export function eventChannelStateClass(state: SyncEventChannelState): string {
   switch (state) {
     case 'healthy':
@@ -70,11 +67,6 @@ function eventChannelTone(state: SyncEventChannelState): ChipTone {
   }
 }
 
-/**
- * 集群的 SeaTunnel 事件上报通道卡片：查看状态，开启、关闭、轮换 token（会改写 seatunnel.yaml，需滚动重启生效）。
- * SeaTunnel event report channel card for a cluster: view status and enable, disable or rotate the token (rewrites
- * seatunnel.yaml and needs a rolling restart to take effect).
- */
 export function EngineEventChannelCard({
   clusterId,
   onConfigChanged,
@@ -305,15 +297,7 @@ export function EngineEventChannelCard({
                     ? t('callbackInheritHint', {url: status.default_url || '-'})
                     : t('callbackOverrideHint')}
                 </p>
-                {/^(localhost|127\.|\[?::1\]?|0\.0\.0\.0)/i.test(
-                  (() => {
-                    try {
-                      return new URL(callbackInput.trim() || status.url || '').hostname;
-                    } catch {
-                      return '';
-                    }
-                  })(),
-                ) ? (
+                {isLoopbackCallbackUrl(callbackInput.trim() || status.url || '') ? (
                   <p className='text-[11px] text-amber-700 dark:text-amber-300' data-testid='k8s-callback-loopback-warning'>
                     {t('callbackLoopbackHint')}
                   </p>

@@ -51,10 +51,11 @@ import {
   getClusterConfigMapName,
   getClusterK8sImage,
   getClusterK8sNamespace,
-  getClusterMasterHttpPort,
   getClusterMasterPort,
   getK8sAppTemplateDefaults,
 } from '@/lib/cluster-capabilities';
+import {supportsAppMasterHttpV2} from '@/lib/seatunnel-version';
+import {EngineEventChannelCard} from './EngineEventChannelCard';
 import services from '@/lib/services';
 import type {
   ClusterInfo,
@@ -262,7 +263,12 @@ export function K8sAppTemplateDrawer({
   const k8sConfigMapName = getClusterConfigMapName(cluster);
   const appConfigSource = getClusterAppConfigSource(cluster);
   const masterPort = getClusterMasterPort(cluster) || 5801;
-  const masterHttpPort = getClusterMasterHttpPort(cluster) || 8080;
+  const masterHttpPort =
+    appCfg['master_http_port'] !== undefined
+      ? readNum(appCfg['master_http_port'], 0)
+      : supportsAppMasterHttpV2(cluster?.version)
+        ? 8080
+        : 0;
 
   const jpCfg = (appCfg['java_proxy'] ||
     k8sCfg['java_proxy'] ||
@@ -289,7 +295,7 @@ export function K8sAppTemplateDrawer({
     deriveK8sHeapMB(`${workerMem}Mi`);
 
   const activeDeadline = templateDefaults.active_deadline_seconds;
-  const retentionSeconds = readNum(appCfg['retention_seconds'], 3600);
+  const retentionSeconds = readNum(appCfg['retention_seconds'], 86400);
   const ephemeralRetentionHours = readNum(
     appCfg['ephemeral_retention_hours'],
     24,
@@ -630,7 +636,10 @@ export function K8sAppTemplateDrawer({
                           {t('cluster.k8s.templateJvmHeapDerived', {
                             heap: masterHeap,
                           })}{' '}
-                          · {masterPort}/{masterHttpPort}
+                          ·{' '}
+                          {masterHttpPort > 0
+                            ? `${masterPort}/${masterHttpPort}`
+                            : `${masterPort} (${t('cluster.k8s.appHttpPortDisabledTag')})`}
                         </div>
                       </dd>
                     </div>
@@ -742,7 +751,16 @@ export function K8sAppTemplateDrawer({
                 />
               </div>
             ) : panel === 'configs' ? (
-              <div data-testid='template-drawer-panel-configs'>
+              <div
+                className='space-y-6'
+                data-testid='template-drawer-panel-configs'
+              >
+                {caps.supportsEventChannel ? (
+                  <EngineEventChannelCard
+                    clusterId={cluster.id}
+                    onConfigChanged={() => void loadTemplate({silent: true})}
+                  />
+                ) : null}
                 <ClusterConfigs
                   key={`configs-${cluster.id}-${localRefreshTick}`}
                   clusterId={cluster.id}

@@ -52,13 +52,19 @@ import {
   K8sMemoryMBField,
   K8sRoleMemoryFeedback,
 } from '@/components/common/k8s/K8sMemorySizing';
-import {Textarea} from '@/components/ui/textarea';
 import {
   DEFAULT_SEATUNNEL_APP_SA,
   renderSeaTunnelAppRunnerK8sRbacYaml,
 } from '@/lib/k8s-rbac-templates';
+import {isLoopbackCallbackUrl} from '@/lib/backend-base-url';
 import {recommendClusterCode} from '@/lib/cluster-code';
-import {resolveSeatunnelVersion} from '@/lib/seatunnel-version';
+import {
+  isSeatunnelVersionAtLeast,
+  nextEventChannelEnabled,
+  resolveSeatunnelVersion,
+  supportsAppMasterHttpV2,
+  supportsSeatunnelEventChannel,
+} from '@/lib/seatunnel-version';
 import services from '@/lib/services';
 import type {
   ClusterInfo,
@@ -69,6 +75,27 @@ import type {
 import {HostType, type HostInfo} from '@/lib/services/host/types';
 import {toast} from '@/lib/toast';
 import {cn} from '@/lib/utils';
+import {
+  INITIAL_APP_MOUNT_OVERRIDES,
+  K8sAppTemplateAdvancedSection,
+  RESERVED_CONFIGMAP_ENTRIES,
+  extractEnvFromPair,
+  formatKeyValueLines,
+  mergeImagePullSecrets,
+  parseKeyValueLines,
+  serializeAppEnvVars,
+  serializeEnvFrom,
+  serializeExtraConfigMaps,
+  serializeTolerations,
+  toAppEnvVarDrafts,
+  toConfigMapEntryDrafts,
+  toTolerationDrafts,
+  type AppConfigMapEntryDraft,
+  type AppEnvVarDraft,
+  type AppMountOverridesState,
+  type AppSecretMountMode,
+  type AppTolerationDraft,
+} from './K8sAppTemplateAdvancedSection';
 
 const APPLY_APP_RBAC_CMD = 'kubectl apply -f seatunnel-app-rbac.yaml';
 const NONE_CONFIGMAP_VALUE = '__none__';
@@ -85,8 +112,6 @@ function parseProxyHeap(jvmOpts: unknown): string {
   return '512m';
 }
 
-// 过滤 default 与 STX 控制面账号（stx-manager*），避免误将控制面高权账号赋给引擎 Pod。
-// Filter out default and STX control-plane SAs so engine Pods never inherit manager privileges.
 function isControlPlaneOrDefaultSA(name: string): boolean {
   const lower = name.trim().toLowerCase();
   return (
@@ -97,8 +122,6 @@ function isControlPlaneOrDefaultSA(name: string): boolean {
   );
 }
 
-// 过滤系统证书与 STX 内部代理 jar ConfigMap，避免混入用户配置下拉。
-// Filter out K8s system CA ConfigMaps and STX internal proxy jar ConfigMaps.
 function isSystemConfigMap(name: string): boolean {
   const lower = name.trim().toLowerCase();
   return (
@@ -113,35 +136,6 @@ export interface K8sAppTemplateDialogProps {
   onOpenChange: (open: boolean) => void;
   template?: ClusterInfo | null;
   onSuccess?: (cluster: ClusterInfo) => void;
-}
-
-function parseKeyValueLines(raw: string): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const line of raw.split(/\r?\n/)) {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith('#')) {
-      continue;
-    }
-    const eq = trimmed.indexOf('=');
-    if (eq <= 0) {
-      continue;
-    }
-    const key = trimmed.slice(0, eq).trim();
-    const val = trimmed.slice(eq + 1).trim();
-    if (key) {
-      out[key] = val;
-    }
-  }
-  return out;
-}
-
-function formatKeyValueLines(map?: Record<string, string> | null): string {
-  if (!map) {
-    return '';
-  }
-  return Object.entries(map)
-    .map(([k, v]) => `${k}=${v}`)
-    .join('\n');
 }
 
 function readNum(v: unknown, fallback: number): number {
@@ -204,14 +198,46 @@ export function K8sAppTemplateDialog({
   const [existingConfigMode, setExistingConfigMode] =
     useState<K8sAppConfigSourceMode>('image_default');
   const [externalConfigMap, setExternalConfigMap] = useState('');
-  const preservedCheckpointPvcRef = useRef('');
 
   const [showRbacYaml, setShowRbacYaml] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
+  const [checkpointPvc, setCheckpointPvc] = useState('');
+  const [checkpointDirectory, setCheckpointDirectory] = useState('');
+  const [enableEventChannel, setEnableEventChannel] = useState(false);
+  const [stxCallbackUrl, setStxCallbackUrl] = useState('');
+  const [enableHazelcastRestV1, setEnableHazelcastRestV1] = useState(false);
+  const [startupTimeoutMillis, setStartupTimeoutMillis] = useState('120000');
+  const [imagePullPolicy, setImagePullPolicy] = useState('IfNotPresent');
+  const [extraPullSecretsText, setExtraPullSecretsText] = useState('');
+  const [splitNodeSelector, setSplitNodeSelector] = useState(false);
   const [nodeSelectorText, setNodeSelectorText] = useState('');
-  const [envText, setEnvText] = useState('');
+  const [masterNodeSelectorText, setMasterNodeSelectorText] = useState('');
+  const [workerNodeSelectorText, setWorkerNodeSelectorText] = useState('');
+  const [masterTolerations, setMasterTolerations] = useState<
+    AppTolerationDraft[]
+  >([]);
+  const [workerTolerations, setWorkerTolerations] = useState<
+    AppTolerationDraft[]
+  >([]);
+  const [masterLabelsText, setMasterLabelsText] = useState('');
+  const [workerLabelsText, setWorkerLabelsText] = useState('');
+  const [masterAnnotationsText, setMasterAnnotationsText] = useState('');
+  const [workerAnnotationsText, setWorkerAnnotationsText] = useState('');
+  const [envRows, setEnvRows] = useState<AppEnvVarDraft[]>([]);
+  const [envFromConfigMap, setEnvFromConfigMap] = useState('');
+  const [envFromSecret, setEnvFromSecret] = useState('');
+  const [extraConfigMaps, setExtraConfigMaps] = useState<
+    AppConfigMapEntryDraft[]
+  >([]);
+  const [secretMountMode, setSecretMountMode] =
+    useState<AppSecretMountMode>('none');
+  const [secretRef, setSecretRef] = useState('');
+  const [extraSecretDataText, setExtraSecretDataText] = useState('');
+  const [mountOverrides, setMountOverrides] = useState<AppMountOverridesState>(
+    INITIAL_APP_MOUNT_OVERRIDES,
+  );
   const [activeDeadlineSec, setActiveDeadlineSec] = useState('0');
-  const [retentionSec, setRetentionSec] = useState('3600');
+  const [retentionSec, setRetentionSec] = useState('86400');
   const [ephemeralRetentionHours, setEphemeralRetentionHours] = useState('24');
   const [javaProxyPort, setJavaProxyPort] = useState('18080');
   const [javaProxyHeap, setJavaProxyHeap] = useState('512m');
@@ -229,6 +255,8 @@ export function K8sAppTemplateDialog({
 
   const initialSnapshotRef = useRef<string>('');
   const imageAutoSeededRef = useRef(false);
+  const masterHttpPortTouchedRef = useRef(false);
+  const eventChannelUserSetRef = useRef(false);
 
   const selectedHost = useMemo(
     () => k8sHosts.find((h) => h.id === hostId) ?? null,
@@ -248,6 +276,8 @@ export function K8sAppTemplateDialog({
         version,
         imagePullStrategy,
         imagePullSecret,
+        extraPullSecretsText,
+        imagePullPolicy,
         serviceAccount,
         masterCpu,
         masterMem,
@@ -258,8 +288,30 @@ export function K8sAppTemplateDialog({
         workerMem,
         workerSlots,
         externalConfigMap,
+        checkpointPvc,
+        checkpointDirectory,
+        enableEventChannel,
+        stxCallbackUrl,
+        enableHazelcastRestV1,
+        startupTimeoutMillis,
+        splitNodeSelector,
         nodeSelectorText,
-        envText,
+        masterNodeSelectorText,
+        workerNodeSelectorText,
+        masterTolerations: serializeTolerations(masterTolerations),
+        workerTolerations: serializeTolerations(workerTolerations),
+        masterLabelsText,
+        workerLabelsText,
+        masterAnnotationsText,
+        workerAnnotationsText,
+        env: serializeAppEnvVars(envRows),
+        envFromConfigMap,
+        envFromSecret,
+        extraConfigMaps: serializeExtraConfigMaps(extraConfigMaps),
+        secretMountMode,
+        secretRef,
+        extraSecretDataText,
+        mountOverrides,
         activeDeadlineSec,
         retentionSec,
         ephemeralRetentionHours,
@@ -270,32 +322,56 @@ export function K8sAppTemplateDialog({
       }),
     [
       activeDeadlineSec,
+      checkpointDirectory,
+      checkpointPvc,
       clusterCode,
       description,
-      envText,
+      enableEventChannel,
+      enableHazelcastRestV1,
+      envFromConfigMap,
+      envFromSecret,
+      envRows,
       ephemeralRetentionHours,
       externalConfigMap,
+      extraConfigMaps,
+      extraPullSecretsText,
+      extraSecretDataText,
       image,
+      imagePullPolicy,
       imagePullSecret,
       imagePullStrategy,
       javaProxyExternalUrl,
       javaProxyHeap,
       javaProxyNodePort,
       javaProxyPort,
+      masterAnnotationsText,
       masterCpu,
       masterHttpPort,
+      masterLabelsText,
       masterMem,
+      masterNodeSelectorText,
       masterPort,
+      masterTolerations,
+      mountOverrides,
       name,
       namespace,
       nodeSelectorText,
       retentionSec,
+      secretMountMode,
+      secretRef,
       serviceAccount,
+      splitNodeSelector,
+      startupTimeoutMillis,
+      stxCallbackUrl,
       version,
+      workerAnnotationsText,
       workerCount,
       workerCpu,
+      workerLabelsText,
       workerMem,
+      workerNodeSelectorText,
       workerSlots,
+      workerTolerations,
     ],
   );
 
@@ -312,6 +388,8 @@ export function K8sAppTemplateDialog({
     setDirtyCloseOpen(false);
     setSaTouched(false);
     imageAutoSeededRef.current = false;
+    masterHttpPortTouchedRef.current = false;
+    eventChannelUserSetRef.current = false;
 
     if (template) {
       const cfg = (template.config || {}) as Record<string, unknown>;
@@ -331,6 +409,8 @@ export function K8sAppTemplateDialog({
             .filter(Boolean)
         : [];
       const initPullSecret = rawPullSecrets[0] || '';
+      const initExtraPullSecrets = rawPullSecrets.slice(1).join(', ');
+      const initPullPolicy = String(appCfg['image_pull_policy'] || 'IfNotPresent').trim() || 'IfNotPresent';
       const rawPullStrategy = String(appCfg['image_pull_strategy'] || '').trim();
       const initPullStrategy: K8sImagePullStrategy =
         rawPullStrategy === 'cluster_global' || rawPullStrategy === 'manual'
@@ -342,12 +422,26 @@ export function K8sAppTemplateDialog({
       const initMasterCpu = String(readNum(appCfg['master_cpu_cores'], 1) || 1);
       const initMasterMem = String(readNum(appCfg['master_memory_mb'], 2048) || 2048);
       const initMasterPort = String(readNum(appCfg['master_port'], 5801) || 5801);
-      const initMasterHttpPort = String(readNum(appCfg['master_http_port'], 8080));
+      const hasExplicitHttpPort = appCfg['master_http_port'] !== undefined;
+      masterHttpPortTouchedRef.current = hasExplicitHttpPort;
+      const initMasterHttpPort = hasExplicitHttpPort
+        ? String(readNum(appCfg['master_http_port'], 0))
+        : supportsAppMasterHttpV2(initVer)
+          ? '8080'
+          : '0';
       const initWorkerCount = String(readNum(appCfg['worker_count'], 1) || 1);
       const initWorkerCpu = String(readNum(appCfg['worker_cpu_cores'], 1) || 1);
       const initWorkerMem = String(readNum(appCfg['worker_memory_mb'], 2048) || 2048);
       const initWorkerSlots = String(readNum(appCfg['worker_slots'], 2) || 2);
-      preservedCheckpointPvcRef.current = String(appCfg['checkpoint_pvc'] || '');
+      const initCheckpointPvc = String(appCfg['checkpoint_pvc'] || '');
+      const initCheckpointDirectory = String(appCfg['checkpoint_directory'] || '');
+      const initStxCallbackUrl = String(appCfg['stx_callback_url'] || '');
+      const initEnableEventChannel =
+        Boolean(appCfg['enable_event_channel']) || Boolean(initStxCallbackUrl.trim());
+      const initEnableRestV1 = Boolean(appCfg['enable_hazelcast_rest_v1']);
+      const initStartupTimeoutMillis = String(
+        readNum(appCfg['startup_timeout_millis'], 120000) || 120000,
+      );
       const rawMode = String(cs['mode'] || 'image_default') as K8sAppConfigSourceMode;
       const initMode: K8sAppConfigSourceMode =
         rawMode === 'external_ref' || rawMode === 'stx_managed'
@@ -355,20 +449,56 @@ export function K8sAppTemplateDialog({
           : 'image_default';
       const initExtCm =
         initMode === 'external_ref' ? String(cs['configmap_name'] || '') : '';
-      const initNodeSel = formatKeyValueLines(
-        (appCfg['master_node_selector'] ||
-          appCfg['worker_node_selector'] ||
-          appCfg['node_selector']) as Record<string, string> | undefined,
+      const masterSelMap = appCfg['master_node_selector'] as Record<string, string> | undefined;
+      const workerSelMap = appCfg['worker_node_selector'] as Record<string, string> | undefined;
+      const fallbackSelMap = appCfg['node_selector'] as Record<string, string> | undefined;
+      const initMasterSelText = formatKeyValueLines(masterSelMap);
+      const initWorkerSelText = formatKeyValueLines(workerSelMap);
+      const initSplitSel =
+        Boolean(initMasterSelText || initWorkerSelText) &&
+        initMasterSelText !== initWorkerSelText;
+      const initNodeSel = initSplitSel
+        ? ''
+        : initMasterSelText || initWorkerSelText || formatKeyValueLines(fallbackSelMap);
+      const initMasterTols = toTolerationDrafts(appCfg['master_tolerations']);
+      const initWorkerTols = toTolerationDrafts(appCfg['worker_tolerations']);
+      const initMasterLabelsText = formatKeyValueLines(
+        appCfg['master_labels'] as Record<string, string> | undefined,
       );
-      const envList = Array.isArray(appCfg['env'])
-        ? (appCfg['env'] as Array<{name?: string; value?: string}>)
-        : [];
-      const initEnv = envList
-        .filter((item) => item?.name && item.value !== undefined)
-        .map((item) => `${item.name}=${item.value ?? ''}`)
-        .join('\n');
+      const initWorkerLabelsText = formatKeyValueLines(
+        appCfg['worker_labels'] as Record<string, string> | undefined,
+      );
+      const initMasterAnnText = formatKeyValueLines(
+        appCfg['master_annotations'] as Record<string, string> | undefined,
+      );
+      const initWorkerAnnText = formatKeyValueLines(
+        appCfg['worker_annotations'] as Record<string, string> | undefined,
+      );
+      const initEnvRows = toAppEnvVarDrafts(appCfg['env']);
+      const initEnvFrom = extractEnvFromPair(appCfg['env_from']);
+      const initExtraCms = toConfigMapEntryDrafts(appCfg['extra_configmaps']);
+      const initSecretRef = String(appCfg['secret_ref'] || '');
+      const initExtraSecretDataText = formatKeyValueLines(
+        appCfg['extra_secret_data'] as Record<string, string> | undefined,
+      );
+      const initSecretMode: AppSecretMountMode = initSecretRef.trim()
+        ? 'secret_ref'
+        : initExtraSecretDataText.trim()
+          ? 'extra_secret_data'
+          : 'none';
+      const initMountOverrides: AppMountOverridesState = {
+        seatunnelHome: String(appCfg['seatunnel_home'] || ''),
+        secretDirectory: String(appCfg['secret_directory'] || ''),
+        seatunnelConfigFile: String(appCfg['seatunnel_config_file'] || ''),
+        log4jConfigFile: String(appCfg['log4j_config_file'] || ''),
+        masterHazelcastConfig: String(appCfg['master_hazelcast_config'] || ''),
+        workerHazelcastConfig: String(appCfg['worker_hazelcast_config'] || ''),
+        jvmOptionsFile: String(appCfg['jvm_options_file'] || ''),
+        masterJvmOptionsFile: String(appCfg['master_jvm_options_file'] || ''),
+        workerJvmOptionsFile: String(appCfg['worker_jvm_options_file'] || ''),
+      };
       const initDeadline = String(readNum(appCfg['active_deadline_seconds'], 0));
-      const initRetention = String(readNum(appCfg['retention_seconds'], 3600));
+      const initRetention = String(readNum(appCfg['retention_seconds'], 86400));
       const initEphHours = String(readNum(appCfg['ephemeral_retention_hours'], 24));
       const jpCfg = (appCfg['java_proxy'] || k8sCfg['java_proxy'] || {}) as Record<
         string,
@@ -390,6 +520,8 @@ export function K8sAppTemplateDialog({
       setVersion(initVer);
       setImagePullStrategy(initPullStrategy);
       setImagePullSecret(initPullSecret);
+      setExtraPullSecretsText(initExtraPullSecrets);
+      setImagePullPolicy(initPullPolicy);
       setServiceAccount(initSA);
       setMasterCpu(initMasterCpu);
       setMasterMem(initMasterMem);
@@ -401,8 +533,30 @@ export function K8sAppTemplateDialog({
       setWorkerSlots(initWorkerSlots);
       setExistingConfigMode(initMode);
       setExternalConfigMap(initExtCm);
+      setCheckpointPvc(initCheckpointPvc);
+      setCheckpointDirectory(initCheckpointDirectory);
+      setEnableEventChannel(initEnableEventChannel);
+      setStxCallbackUrl(initStxCallbackUrl);
+      setEnableHazelcastRestV1(initEnableRestV1);
+      setStartupTimeoutMillis(initStartupTimeoutMillis);
+      setSplitNodeSelector(initSplitSel);
       setNodeSelectorText(initNodeSel);
-      setEnvText(initEnv);
+      setMasterNodeSelectorText(initSplitSel ? initMasterSelText : '');
+      setWorkerNodeSelectorText(initSplitSel ? initWorkerSelText : '');
+      setMasterTolerations(initMasterTols);
+      setWorkerTolerations(initWorkerTols);
+      setMasterLabelsText(initMasterLabelsText);
+      setWorkerLabelsText(initWorkerLabelsText);
+      setMasterAnnotationsText(initMasterAnnText);
+      setWorkerAnnotationsText(initWorkerAnnText);
+      setEnvRows(initEnvRows);
+      setEnvFromConfigMap(initEnvFrom.configMap);
+      setEnvFromSecret(initEnvFrom.secret);
+      setExtraConfigMaps(initExtraCms);
+      setSecretMountMode(initSecretMode);
+      setSecretRef(initSecretRef);
+      setExtraSecretDataText(initExtraSecretDataText);
+      setMountOverrides(initMountOverrides);
       setActiveDeadlineSec(initDeadline);
       setRetentionSec(initRetention);
       setEphemeralRetentionHours(initEphHours);
@@ -420,6 +574,8 @@ export function K8sAppTemplateDialog({
         version: initVer,
         imagePullStrategy: initPullStrategy,
         imagePullSecret: initPullSecret,
+        extraPullSecretsText: initExtraPullSecrets,
+        imagePullPolicy: initPullPolicy,
         serviceAccount: initSA,
         masterCpu: initMasterCpu,
         masterMem: initMasterMem,
@@ -430,8 +586,30 @@ export function K8sAppTemplateDialog({
         workerMem: initWorkerMem,
         workerSlots: initWorkerSlots,
         externalConfigMap: initExtCm,
+        checkpointPvc: initCheckpointPvc,
+        checkpointDirectory: initCheckpointDirectory,
+        enableEventChannel: initEnableEventChannel,
+        stxCallbackUrl: initStxCallbackUrl,
+        enableHazelcastRestV1: initEnableRestV1,
+        startupTimeoutMillis: initStartupTimeoutMillis,
+        splitNodeSelector: initSplitSel,
         nodeSelectorText: initNodeSel,
-        envText: initEnv,
+        masterNodeSelectorText: initSplitSel ? initMasterSelText : '',
+        workerNodeSelectorText: initSplitSel ? initWorkerSelText : '',
+        masterTolerations: serializeTolerations(initMasterTols),
+        workerTolerations: serializeTolerations(initWorkerTols),
+        masterLabelsText: initMasterLabelsText,
+        workerLabelsText: initWorkerLabelsText,
+        masterAnnotationsText: initMasterAnnText,
+        workerAnnotationsText: initWorkerAnnText,
+        env: serializeAppEnvVars(initEnvRows),
+        envFromConfigMap: initEnvFrom.configMap,
+        envFromSecret: initEnvFrom.secret,
+        extraConfigMaps: serializeExtraConfigMaps(initExtraCms),
+        secretMountMode: initSecretMode,
+        secretRef: initSecretRef,
+        extraSecretDataText: initExtraSecretDataText,
+        mountOverrides: initMountOverrides,
         activeDeadlineSec: initDeadline,
         retentionSec: initRetention,
         ephemeralRetentionHours: initEphHours,
@@ -443,7 +621,6 @@ export function K8sAppTemplateDialog({
       return;
     }
 
-    preservedCheckpointPvcRef.current = '';
     setName('');
     setClusterCode('');
     setCodeTouched(false);
@@ -453,6 +630,8 @@ export function K8sAppTemplateDialog({
     setVersion('');
     setImagePullStrategy('auto');
     setImagePullSecret('');
+    setExtraPullSecretsText('');
+    setImagePullPolicy('IfNotPresent');
     setServiceAccount(DEFAULT_SEATUNNEL_APP_SA);
     setMasterCpu('1');
     setMasterMem('2048');
@@ -464,10 +643,32 @@ export function K8sAppTemplateDialog({
     setWorkerSlots('2');
     setExistingConfigMode('image_default');
     setExternalConfigMap('');
+    setCheckpointPvc('');
+    setCheckpointDirectory('');
+    setEnableEventChannel(false);
+    setStxCallbackUrl('');
+    setEnableHazelcastRestV1(false);
+    setStartupTimeoutMillis('120000');
+    setSplitNodeSelector(false);
     setNodeSelectorText('');
-    setEnvText('');
+    setMasterNodeSelectorText('');
+    setWorkerNodeSelectorText('');
+    setMasterTolerations([]);
+    setWorkerTolerations([]);
+    setMasterLabelsText('');
+    setWorkerLabelsText('');
+    setMasterAnnotationsText('');
+    setWorkerAnnotationsText('');
+    setEnvRows([]);
+    setEnvFromConfigMap('');
+    setEnvFromSecret('');
+    setExtraConfigMaps([]);
+    setSecretMountMode('none');
+    setSecretRef('');
+    setExtraSecretDataText('');
+    setMountOverrides(INITIAL_APP_MOUNT_OVERRIDES);
     setActiveDeadlineSec('0');
-    setRetentionSec('3600');
+    setRetentionSec('86400');
     setEphemeralRetentionHours('24');
     setJavaProxyPort('18080');
     setJavaProxyHeap('512m');
@@ -483,6 +684,8 @@ export function K8sAppTemplateDialog({
       version: '',
       imagePullStrategy: 'auto',
       imagePullSecret: '',
+      extraPullSecretsText: '',
+      imagePullPolicy: 'IfNotPresent',
       serviceAccount: DEFAULT_SEATUNNEL_APP_SA,
       masterCpu: '1',
       masterMem: '2048',
@@ -493,10 +696,32 @@ export function K8sAppTemplateDialog({
       workerMem: '2048',
       workerSlots: '2',
       externalConfigMap: '',
+      checkpointPvc: '',
+      checkpointDirectory: '',
+      enableEventChannel: false,
+      stxCallbackUrl: '',
+      enableHazelcastRestV1: false,
+      startupTimeoutMillis: '120000',
+      splitNodeSelector: false,
       nodeSelectorText: '',
-      envText: '',
+      masterNodeSelectorText: '',
+      workerNodeSelectorText: '',
+      masterTolerations: [],
+      workerTolerations: [],
+      masterLabelsText: '',
+      workerLabelsText: '',
+      masterAnnotationsText: '',
+      workerAnnotationsText: '',
+      env: [],
+      envFromConfigMap: '',
+      envFromSecret: '',
+      extraConfigMaps: [],
+      secretMountMode: 'none',
+      secretRef: '',
+      extraSecretDataText: '',
+      mountOverrides: INITIAL_APP_MOUNT_OVERRIDES,
       activeDeadlineSec: '0',
-      retentionSec: '3600',
+      retentionSec: '86400',
       ephemeralRetentionHours: '24',
       javaProxyPort: '18080',
       javaProxyHeap: '512m',
@@ -670,11 +895,27 @@ export function K8sAppTemplateDialog({
   }, [hostId, image, imagePullSecret, imagePullStrategy, name, namespace, serviceAccount, t]);
 
   const canAdvanceStep1 = missingFields.length === 0;
+  const step2ValidationError = useMemo(() => {
+    if (enableEventChannel && isLoopbackCallbackUrl(stxCallbackUrl)) {
+      return t('cluster.k8s.stxCallbackUrlLoopbackError');
+    }
+    if (
+      extraConfigMaps.some((cm) =>
+        RESERVED_CONFIGMAP_ENTRIES.has(cm.entry.trim().toLowerCase()),
+      )
+    ) {
+      return t('cluster.k8s.appExtraCmReservedError');
+    }
+    return undefined;
+  }, [enableEventChannel, extraConfigMaps, stxCallbackUrl, t]);
   const submitDisabledReason = canAdvanceStep1
-    ? undefined
+    ? step === 2 || isEdit
+      ? step2ValidationError
+      : undefined
     : t('cluster.k8s.appSubmitDisabledReason', {
         fields: missingFields.join('、'),
       });
+  const canSubmit = canAdvanceStep1 && !step2ValidationError;
 
   const handleRunPrecheck = useCallback(async () => {
     setSaTouched(true);
@@ -685,6 +926,10 @@ export function K8sAppTemplateDialog({
     setPrecheckLoading(true);
     try {
       const extCm = externalConfigMap.trim();
+      const combinedPullSecrets = mergeImagePullSecrets(
+        imagePullStrategy !== 'cluster_global' ? imagePullSecret : '',
+        extraPullSecretsText,
+      );
       const res = await services.cluster.k8sApplicationPrecheck({
         host_id: hostId,
         name: name.trim() || undefined,
@@ -692,10 +937,9 @@ export function K8sAppTemplateDialog({
         image: image.trim() || undefined,
         image_pull_strategy: imagePullStrategy,
         image_pull_secrets:
-          imagePullStrategy !== 'cluster_global' && imagePullSecret.trim()
-            ? [imagePullSecret.trim()]
-            : undefined,
+          combinedPullSecrets.length > 0 ? combinedPullSecrets : undefined,
         service_account: serviceAccount.trim(),
+        checkpoint_pvc: checkpointPvc.trim() || undefined,
         config_source: extCm
           ? {mode: 'external_ref', configmap_name: extCm}
           : undefined,
@@ -707,7 +951,9 @@ export function K8sAppTemplateDialog({
       setPrecheckLoading(false);
     }
   }, [
+    checkpointPvc,
     externalConfigMap,
+    extraPullSecretsText,
     hostId,
     image,
     imagePullSecret,
@@ -718,9 +964,32 @@ export function K8sAppTemplateDialog({
   ]);
 
   const buildPayload = (): K8sAppTemplateRequest => {
-    const envPairs = parseKeyValueLines(envText);
-    const env = Object.entries(envPairs).map(([k, v]) => ({name: k, value: v}));
-    const nodeSelector = parseKeyValueLines(nodeSelectorText);
+    const env = serializeAppEnvVars(envRows);
+    const envFrom = serializeEnvFrom(envFromConfigMap, envFromSecret);
+    const serializedExtraCms = serializeExtraConfigMaps(extraConfigMaps);
+    const unifiedNodeSelector = parseKeyValueLines(nodeSelectorText);
+    const masterNodeSelector = splitNodeSelector
+      ? parseKeyValueLines(masterNodeSelectorText)
+      : unifiedNodeSelector;
+    const workerNodeSelector = splitNodeSelector
+      ? parseKeyValueLines(workerNodeSelectorText)
+      : unifiedNodeSelector;
+    const serializedMasterTols = serializeTolerations(masterTolerations);
+    const serializedWorkerTols = serializeTolerations(workerTolerations);
+    const masterLabels = parseKeyValueLines(masterLabelsText);
+    const workerLabels = parseKeyValueLines(workerLabelsText);
+    const masterAnnotations = parseKeyValueLines(masterAnnotationsText);
+    const workerAnnotations = parseKeyValueLines(workerAnnotationsText);
+    const combinedPullSecrets = mergeImagePullSecrets(
+      imagePullStrategy !== 'cluster_global' ? imagePullSecret : '',
+      extraPullSecretsText,
+    );
+    const extraSecretData =
+      secretMountMode === 'extra_secret_data'
+        ? parseKeyValueLines(extraSecretDataText)
+        : {};
+    const eventChannelSupported =
+      !version.trim() || supportsSeatunnelEventChannel(version);
     const deadlineSec = Number(activeDeadlineSec) || 0;
     const proxyPortNum = Number(javaProxyPort) || 18080;
     const proxyNodePortNum = deriveLinkedProxyNodePort(
@@ -746,9 +1015,10 @@ export function K8sAppTemplateDialog({
       access_mode: effectiveAccessMode,
       image: image.trim(),
       version: version.trim() || undefined,
+      image_pull_policy: imagePullPolicy || 'IfNotPresent',
       image_pull_strategy: imagePullStrategy,
-      ...(imagePullStrategy !== 'cluster_global' && imagePullSecret.trim()
-        ? {image_pull_secrets: [imagePullSecret.trim()]}
+      ...(combinedPullSecrets.length > 0
+        ? {image_pull_secrets: combinedPullSecrets}
         : {}),
       service_account: serviceAccount.trim(),
       master_cpu_cores: Math.max(1, Number(masterCpu) || 1),
@@ -759,19 +1029,98 @@ export function K8sAppTemplateDialog({
       worker_cpu_cores: Math.max(1, Number(workerCpu) || 1),
       worker_memory_mb: Math.max(256, Number(workerMem) || 2048),
       worker_slots: Math.max(1, Number(workerSlots) || 2),
-      checkpoint_pvc: preservedCheckpointPvcRef.current || undefined,
+      checkpoint_pvc: checkpointPvc.trim() || undefined,
+      checkpoint_directory: checkpointDirectory.trim() || undefined,
+      startup_timeout_millis: Math.max(
+        1000,
+        Number(startupTimeoutMillis) || 120000,
+      ),
+      enable_event_channel: eventChannelSupported ? enableEventChannel : false,
+      ...(eventChannelSupported && enableEventChannel && stxCallbackUrl.trim()
+        ? {stx_callback_url: stxCallbackUrl.trim()}
+        : {}),
+      enable_hazelcast_rest_v1: enableHazelcastRestV1,
       config_source: {
         mode: resolvedConfigMode,
         configmap_name:
           resolvedConfigMode === 'external_ref' ? extCm : undefined,
       },
+      ...(mountOverrides.seatunnelHome.trim()
+        ? {seatunnel_home: mountOverrides.seatunnelHome.trim()}
+        : {}),
+      ...(mountOverrides.secretDirectory.trim()
+        ? {secret_directory: mountOverrides.secretDirectory.trim()}
+        : {}),
+      ...(mountOverrides.seatunnelConfigFile.trim()
+        ? {seatunnel_config_file: mountOverrides.seatunnelConfigFile.trim()}
+        : {}),
+      ...(mountOverrides.log4jConfigFile.trim()
+        ? {log4j_config_file: mountOverrides.log4jConfigFile.trim()}
+        : {}),
+      ...(mountOverrides.masterHazelcastConfig.trim()
+        ? {
+            master_hazelcast_config:
+              mountOverrides.masterHazelcastConfig.trim(),
+          }
+        : {}),
+      ...(mountOverrides.workerHazelcastConfig.trim()
+        ? {
+            worker_hazelcast_config:
+              mountOverrides.workerHazelcastConfig.trim(),
+          }
+        : {}),
+      ...(mountOverrides.jvmOptionsFile.trim()
+        ? {jvm_options_file: mountOverrides.jvmOptionsFile.trim()}
+        : {}),
+      ...(mountOverrides.masterJvmOptionsFile.trim()
+        ? {
+            master_jvm_options_file:
+              mountOverrides.masterJvmOptionsFile.trim(),
+          }
+        : {}),
+      ...(mountOverrides.workerJvmOptionsFile.trim()
+        ? {
+            worker_jvm_options_file:
+              mountOverrides.workerJvmOptionsFile.trim(),
+          }
+        : {}),
       master_node_selector:
-        Object.keys(nodeSelector).length > 0 ? nodeSelector : undefined,
+        Object.keys(masterNodeSelector).length > 0
+          ? masterNodeSelector
+          : undefined,
       worker_node_selector:
-        Object.keys(nodeSelector).length > 0 ? nodeSelector : undefined,
+        Object.keys(workerNodeSelector).length > 0
+          ? workerNodeSelector
+          : undefined,
+      master_tolerations:
+        serializedMasterTols.length > 0 ? serializedMasterTols : undefined,
+      worker_tolerations:
+        serializedWorkerTols.length > 0 ? serializedWorkerTols : undefined,
+      master_labels:
+        Object.keys(masterLabels).length > 0 ? masterLabels : undefined,
+      worker_labels:
+        Object.keys(workerLabels).length > 0 ? workerLabels : undefined,
+      master_annotations:
+        Object.keys(masterAnnotations).length > 0
+          ? masterAnnotations
+          : undefined,
+      worker_annotations:
+        Object.keys(workerAnnotations).length > 0
+          ? workerAnnotations
+          : undefined,
       env: env.length > 0 ? env : undefined,
+      env_from: envFrom.length > 0 ? envFrom : undefined,
+      extra_configmaps:
+        serializedExtraCms.length > 0 ? serializedExtraCms : undefined,
+      ...(secretMountMode === 'secret_ref' && secretRef.trim()
+        ? {secret_ref: secretRef.trim()}
+        : {}),
+      ...(secretMountMode === 'extra_secret_data' &&
+      Object.keys(extraSecretData).length > 0
+        ? {extra_secret_data: extraSecretData}
+        : {}),
       active_deadline_seconds: deadlineSec > 0 ? deadlineSec : undefined,
-      retention_seconds: Math.max(1, Number(retentionSec) || 3600),
+      retention_seconds: Math.max(1, Number(retentionSec) || 86400),
       ephemeral_retention_hours: Math.max(
         1,
         Number(ephemeralRetentionHours) || 24,
@@ -793,7 +1142,7 @@ export function K8sAppTemplateDialog({
   const handleSubmit = async () => {
     setSaTouched(true);
     setSubmitError(null);
-    if (!canAdvanceStep1) {
+    if (!canSubmit) {
       return;
     }
     setSubmitting(true);
@@ -968,19 +1317,53 @@ export function K8sAppTemplateDialog({
                       autoSelectLatestTag={!isEdit}
                       fallbackVersion={recommendedVersion}
                       onChange={(next) => {
+                        const nextVer = next.seatunnelVersion;
+                        const derivedHttpPort =
+                          !isEdit &&
+                          !masterHttpPortTouchedRef.current &&
+                          nextVer.trim()
+                            ? supportsAppMasterHttpV2(nextVer)
+                              ? '8080'
+                              : '0'
+                            : null;
+                        const derivedEventChannel =
+                          !isEdit && nextVer.trim()
+                            ? supportsSeatunnelEventChannel(nextVer)
+                              ? isSeatunnelVersionAtLeast(nextVer, '3.0.0')
+                                ? nextEventChannelEnabled(
+                                    true,
+                                    enableEventChannel,
+                                    eventChannelUserSetRef.current,
+                                  )
+                                : eventChannelUserSetRef.current
+                                  ? enableEventChannel
+                                  : false
+                              : false
+                            : null;
                         if (!isEdit && !imageAutoSeededRef.current && !image && next.image) {
                           imageAutoSeededRef.current = true;
                           try {
                             const snap = JSON.parse(initialSnapshotRef.current || '{}');
                             snap.image = next.image;
                             snap.version = next.seatunnelVersion;
+                            if (derivedHttpPort !== null) {
+                              snap.masterHttpPort = derivedHttpPort;
+                            }
+                            if (derivedEventChannel !== null) {
+                              snap.enableEventChannel = derivedEventChannel;
+                            }
                             initialSnapshotRef.current = JSON.stringify(snap);
                           } catch {
-                            // ignore malformed snapshot
                           }
                         }
+                        if (derivedHttpPort !== null) {
+                          setMasterHttpPort(derivedHttpPort);
+                        }
+                        if (derivedEventChannel !== null) {
+                          setEnableEventChannel(derivedEventChannel);
+                        }
                         setImage(next.image);
-                        setVersion(next.seatunnelVersion);
+                        setVersion(nextVer);
                       }}
                     />
 
@@ -1217,10 +1600,23 @@ export function K8sAppTemplateDialog({
                             type='number'
                             min={0}
                             value={masterHttpPort}
-                            onChange={(e) => setMasterHttpPort(e.target.value)}
+                            onChange={(e) => {
+                              masterHttpPortTouchedRef.current = true;
+                              setMasterHttpPort(e.target.value);
+                            }}
                             className='font-mono tabular-nums'
+                            data-testid='k8s-app-master-http-port-input'
                           />
                         </div>
+                        {Boolean(version.trim()) &&
+                        !supportsAppMasterHttpV2(version) ? (
+                          <p
+                            className='text-[11px] leading-relaxed text-muted-foreground'
+                            data-testid='k8s-app-master-http-31-hint'
+                          >
+                            {t('cluster.k8s.appMasterHttpPort31Hint')}
+                          </p>
+                        ) : null}
                         <K8sRoleMemoryFeedback
                           memory={masterMem}
                           testId='k8s-app-master-heap-hint'
@@ -1349,100 +1745,70 @@ export function K8sAppTemplateDialog({
                           )}
                         </div>
 
-                        <div className='grid grid-cols-1 gap-3 sm:grid-cols-3'>
-                          <div className='space-y-1'>
-                            <div className='flex items-center gap-1'>
-                              <span className='text-xs text-muted-foreground'>
-                                {t('cluster.k8s.appActiveDeadlineLabel')}
-                              </span>
-                              <HelpBadge
-                                label={t('cluster.k8s.appActiveDeadlineLabel')}
-                                content={t('cluster.k8s.appActiveDeadlineTooltip')}
-                              />
-                            </div>
-                            <Input
-                              label=''
-                              aria-label={t('cluster.k8s.appActiveDeadlineLabel')}
-                              type='number'
-                              min={0}
-                              value={activeDeadlineSec}
-                              onChange={(e) => setActiveDeadlineSec(e.target.value)}
-                              placeholder='0'
-                              className='font-mono tabular-nums'
-                            />
-                          </div>
-                          <div className='space-y-1'>
-                            <div className='flex items-center gap-1'>
-                              <span className='text-xs text-muted-foreground'>
-                                {t('cluster.k8s.appRetentionLabel')}
-                              </span>
-                              <HelpBadge
-                                label={t('cluster.k8s.appRetentionLabel')}
-                                content={t('cluster.k8s.appRetentionTooltip')}
-                              />
-                            </div>
-                            <Input
-                              label=''
-                              aria-label={t('cluster.k8s.appRetentionLabel')}
-                              type='number'
-                              min={0}
-                              value={retentionSec}
-                              onChange={(e) => setRetentionSec(e.target.value)}
-                              placeholder='3600'
-                              className='font-mono tabular-nums'
-                            />
-                          </div>
-                          <div className='space-y-1'>
-                            <div className='flex items-center gap-1'>
-                              <span className='text-xs text-muted-foreground'>
-                                {t('cluster.k8s.appEphemeralRetentionLabel')}
-                              </span>
-                              <HelpBadge
-                                label={t('cluster.k8s.appEphemeralRetentionLabel')}
-                                content={t('cluster.k8s.appEphemeralRetentionTooltip')}
-                              />
-                            </div>
-                            <Input
-                              label=''
-                              aria-label={t('cluster.k8s.appEphemeralRetentionLabel')}
-                              type='number'
-                              min={1}
-                              value={ephemeralRetentionHours}
-                              onChange={(e) =>
-                                setEphemeralRetentionHours(e.target.value)
-                              }
-                              placeholder='24'
-                              className='font-mono tabular-nums'
-                            />
-                          </div>
-                        </div>
-
-                        <div className='grid grid-cols-1 gap-3 sm:grid-cols-2'>
-                          <div className='space-y-1'>
-                            <label className='text-xs text-muted-foreground'>
-                              {t('cluster.k8s.appNodeSelector')}
-                            </label>
-                            <Textarea
-                              value={nodeSelectorText}
-                              onChange={(e) => setNodeSelectorText(e.target.value)}
-                              rows={3}
-                              className='rounded-[var(--radius-control)] font-mono text-xs'
-                              placeholder='workload=seatunnel'
-                            />
-                          </div>
-                          <div className='space-y-1'>
-                            <label className='text-xs text-muted-foreground'>
-                              {t('cluster.k8s.appEnvVars')}
-                            </label>
-                            <Textarea
-                              value={envText}
-                              onChange={(e) => setEnvText(e.target.value)}
-                              rows={3}
-                              className='rounded-[var(--radius-control)] font-mono text-xs'
-                              placeholder='TZ=Asia/Shanghai'
-                            />
-                          </div>
-                        </div>
+                        <K8sAppTemplateAdvancedSection
+                          version={version}
+                          checkpointPvc={checkpointPvc}
+                          onChangeCheckpointPvc={setCheckpointPvc}
+                          checkpointDirectory={checkpointDirectory}
+                          onChangeCheckpointDirectory={setCheckpointDirectory}
+                          enableEventChannel={enableEventChannel}
+                          onChangeEnableEventChannel={(checked) => {
+                            eventChannelUserSetRef.current = true;
+                            setEnableEventChannel(checked);
+                          }}
+                          stxCallbackUrl={stxCallbackUrl}
+                          onChangeStxCallbackUrl={setStxCallbackUrl}
+                          enableHazelcastRestV1={enableHazelcastRestV1}
+                          onChangeEnableHazelcastRestV1={setEnableHazelcastRestV1}
+                          startupTimeoutMillis={startupTimeoutMillis}
+                          onChangeStartupTimeoutMillis={setStartupTimeoutMillis}
+                          activeDeadlineSec={activeDeadlineSec}
+                          onChangeActiveDeadlineSec={setActiveDeadlineSec}
+                          retentionSec={retentionSec}
+                          onChangeRetentionSec={setRetentionSec}
+                          ephemeralRetentionHours={ephemeralRetentionHours}
+                          onChangeEphemeralRetentionHours={setEphemeralRetentionHours}
+                          imagePullPolicy={imagePullPolicy}
+                          onChangeImagePullPolicy={setImagePullPolicy}
+                          extraPullSecretsText={extraPullSecretsText}
+                          onChangeExtraPullSecretsText={setExtraPullSecretsText}
+                          splitNodeSelector={splitNodeSelector}
+                          onChangeSplitNodeSelector={setSplitNodeSelector}
+                          nodeSelectorText={nodeSelectorText}
+                          onChangeNodeSelectorText={setNodeSelectorText}
+                          masterNodeSelectorText={masterNodeSelectorText}
+                          onChangeMasterNodeSelectorText={setMasterNodeSelectorText}
+                          workerNodeSelectorText={workerNodeSelectorText}
+                          onChangeWorkerNodeSelectorText={setWorkerNodeSelectorText}
+                          masterTolerations={masterTolerations}
+                          onChangeMasterTolerations={setMasterTolerations}
+                          workerTolerations={workerTolerations}
+                          onChangeWorkerTolerations={setWorkerTolerations}
+                          masterLabelsText={masterLabelsText}
+                          onChangeMasterLabelsText={setMasterLabelsText}
+                          workerLabelsText={workerLabelsText}
+                          onChangeWorkerLabelsText={setWorkerLabelsText}
+                          masterAnnotationsText={masterAnnotationsText}
+                          onChangeMasterAnnotationsText={setMasterAnnotationsText}
+                          workerAnnotationsText={workerAnnotationsText}
+                          onChangeWorkerAnnotationsText={setWorkerAnnotationsText}
+                          envRows={envRows}
+                          onChangeEnvRows={setEnvRows}
+                          envFromConfigMap={envFromConfigMap}
+                          onChangeEnvFromConfigMap={setEnvFromConfigMap}
+                          envFromSecret={envFromSecret}
+                          onChangeEnvFromSecret={setEnvFromSecret}
+                          extraConfigMaps={extraConfigMaps}
+                          onChangeExtraConfigMaps={setExtraConfigMaps}
+                          secretMountMode={secretMountMode}
+                          onChangeSecretMountMode={setSecretMountMode}
+                          secretRef={secretRef}
+                          onChangeSecretRef={setSecretRef}
+                          extraSecretDataText={extraSecretDataText}
+                          onChangeExtraSecretDataText={setExtraSecretDataText}
+                          mountOverrides={mountOverrides}
+                          onChangeMountOverrides={setMountOverrides}
+                        />
                       </div>
                     ) : null}
                   </section>
@@ -1500,7 +1866,7 @@ export function K8sAppTemplateDialog({
                       type='button'
                       size='sm'
                       loading={submitting}
-                      disabled={!canAdvanceStep1}
+                      disabled={!canSubmit}
                       onClick={() => void handleSubmit()}
                       data-testid='k8s-app-submit-btn'
                     >

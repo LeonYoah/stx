@@ -844,18 +844,33 @@ export interface K8sAppEnvFrom {
   name: string;
 }
 
+export interface K8sAppConfigMapEntry {
+  entry: string;
+  ref?: string;
+  name?: string;
+  data?: Record<string, string>;
+  mount_paths?: Record<string, string>;
+}
+
 export interface K8sAppTemplateRequest {
   name: string;
   cluster_code?: string;
   description?: string;
   host_id: number;
   namespace: string;
+  access_mode?: 'in_cluster' | 'external';
+  external_base_url?: string;
+  stx_callback_url?: string;
+  enable_event_channel?: boolean;
+  enable_hazelcast_rest_v1?: boolean;
   image: string;
   version?: string;
   image_pull_policy?: string;
   image_pull_strategy?: 'auto' | 'cluster_global' | 'manual';
   image_pull_secrets?: string[];
   service_account: string;
+  seatunnel_home?: string;
+  secret_directory?: string;
   master_cpu_cores?: number;
   master_memory_mb?: number;
   master_port?: number;
@@ -866,18 +881,32 @@ export interface K8sAppTemplateRequest {
   worker_slots?: number;
   checkpoint_pvc?: string;
   checkpoint_directory?: string;
+  startup_timeout_millis?: number;
   config_source?: K8sAppConfigSource;
   managed_files?: Record<string, string>;
+  seatunnel_config_file?: string;
+  log4j_config_file?: string;
+  master_hazelcast_config?: string;
+  worker_hazelcast_config?: string;
+  jvm_options_file?: string;
+  master_jvm_options_file?: string;
+  worker_jvm_options_file?: string;
+  master_labels?: Record<string, string>;
+  worker_labels?: Record<string, string>;
+  master_annotations?: Record<string, string>;
+  worker_annotations?: Record<string, string>;
   master_node_selector?: Record<string, string>;
   worker_node_selector?: Record<string, string>;
   master_tolerations?: K8sAppToleration[];
   worker_tolerations?: K8sAppToleration[];
   env?: K8sAppEnvVar[];
   env_from?: K8sAppEnvFrom[];
+  extra_configmaps?: K8sAppConfigMapEntry[];
+  secret_ref?: string;
+  extra_secret_data?: Record<string, string>;
   retention_seconds?: number;
   active_deadline_seconds?: number;
   ephemeral_retention_hours?: number;
-  access_mode?: 'in_cluster' | 'external';
   java_proxy_mode?: 'managed' | 'reuse_cluster' | 'external' | 'disabled';
   java_proxy_port?: number;
   java_proxy_node_port?: number;

@@ -15,18 +15,10 @@
  * limitations under the License.
  */
 
-/** 控制面 API 默认地址（同机部署）。 / Default control-plane API URL for same-host deploys. */
 export const DEFAULT_BACKEND_BASE_URL = 'http://127.0.0.1:17800';
 
 type EnvLike = Record<string, string | undefined>;
 
-/**
- * 解析前端服务端转发用的后端地址。
- * Resolve the backend origin used by the frontend server-side /api proxy.
- *
- * 优先 `BACKEND_BASE_URL`（服务端变量）；兼容旧名 `NEXT_PUBLIC_BACKEND_BASE_URL`。
- * Prefer server-only `BACKEND_BASE_URL`; keep `NEXT_PUBLIC_BACKEND_BASE_URL` as an alias.
- */
 export function resolveBackendBaseURL(
   env: EnvLike = process.env as EnvLike,
 ): string {
@@ -35,6 +27,24 @@ export function resolveBackendBaseURL(
     trimEnv(env.NEXT_PUBLIC_BACKEND_BASE_URL) ||
     DEFAULT_BACKEND_BASE_URL;
   return raw.replace(/\/+$/, '');
+}
+
+export function isLoopbackCallbackUrl(rawUrl: string): boolean {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) {
+    return false;
+  }
+  let hostname = '';
+  try {
+    hostname = new URL(trimmed).hostname;
+  } catch {
+    try {
+      hostname = new URL(`http://${trimmed}`).hostname;
+    } catch {
+      return false;
+    }
+  }
+  return /^(localhost|127\.|\[?::1\]?|0\.0\.0\.0)/i.test(hostname);
 }
 
 function trimEnv(value: string | undefined): string {

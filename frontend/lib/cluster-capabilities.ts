@@ -160,7 +160,8 @@ export function getClusterCapabilities(
     supportsCompanionProxy:
       (isBareMetal || isK8sSession || isK8sAppTemplate) && !isEphemeralApp,
     supportsAppRuns: isK8sAppTemplate,
-    supportsEventChannel: (isBareMetal || isK8sSession) && !isEphemeralApp,
+    supportsEventChannel:
+      (isBareMetal || isK8sSession || isK8sAppTemplate) && !isEphemeralApp,
     supportsLifecycleOps: !nonPersistentApp,
     supportsAgentMonitorConfig: isBareMetal && !isEphemeralApp,
     canEdit: !isK8sAppInstance && !isEphemeralApp,

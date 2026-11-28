@@ -718,14 +718,178 @@ func TestReconcileStaleK8sAppSyncAlertEpisodes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetOverview: %v", err)
 	}
-	if overview.Stats.DegradedClusters != 0 {
-		t.Fatalf("expected DegradedClusters=0 after app template convergence, got %+v", overview.Stats)
+	if overview.Stats.TotalClusters != 1 || overview.Stats.DegradedClusters != 0 {
+		t.Fatalf("expected TotalClusters=1 and DegradedClusters=0 after app template convergence, got %+v", overview.Stats)
 	}
 	health, err := service.GetPlatformHealth(ctx)
 	if err != nil {
 		t.Fatalf("GetPlatformHealth: %v", err)
 	}
-	if health.DegradedClusters != 0 || health.ActiveAlerts != 0 {
-		t.Fatalf("expected no degraded clusters or active alerts, got %+v", health)
+	if health.TotalClusters != 1 || health.DegradedClusters != 0 || health.ActiveAlerts != 0 {
+		t.Fatalf("expected TotalClusters=1 with no degraded clusters or active alerts, got %+v", health)
+	}
+}
+
+func TestOverviewPlatformHealthAndScrape_excludeK8sAppTemplatesAndInstances(t *testing.T) {
+	now := time.Now().UTC()
+	hosts := map[uint]*clusterapp.HostInfo{
+		1: {
+			ID:            1,
+			Name:          "bm-1",
+			IPAddress:     "10.0.0.1",
+			AgentID:       "agent-1",
+			AgentStatus:   "installed",
+			LastHeartbeat: &now,
+		},
+	}
+	service, database, ctx := setupIntegrationStatusService(t, hosts)
+	clientset := fake.NewSimpleClientset(
+		makeK8sSTS("st-ns", "e2esess-master", 1),
+		makeK8sSTS("st-ns", "e2esess-worker", 1),
+		makeK8sPod("st-ns", "e2esess", "e2esess-master-0", "master", "10.244.0.10", true, corev1.PodRunning, ""),
+		makeK8sPod("st-ns", "e2esess", "e2esess-worker-0", "worker", "10.244.0.11", true, corev1.PodRunning, ""),
+	)
+	k8sMgr := newFakeK8sManagerForMonitoring(clientset)
+	service.SetK8sClientManager(k8sMgr)
+
+	bmCluster := &clusterapp.Cluster{
+		Name:           "bm-runtime",
+		DeploymentMode: clusterapp.DeploymentModeHybrid,
+		Version:        "3.1.0",
+		Status:         clusterapp.ClusterStatusRunning,
+		InstallDir:     "/opt/seatunnel",
+		InfraType:      string(infra.TypeBareMetal),
+		CreatedBy:      1,
+	}
+	if err := database.WithContext(ctx).Create(bmCluster).Error; err != nil {
+		t.Fatalf("create bmCluster: %v", err)
+	}
+	if err := database.WithContext(ctx).Create(&clusterapp.ClusterNode{
+		ClusterID:     bmCluster.ID,
+		HostID:        1,
+		Role:          clusterapp.NodeRoleMasterWorker,
+		InstallDir:    "/opt/seatunnel",
+		HazelcastPort: 5801,
+		Status:        clusterapp.NodeStatusRunning,
+		ProcessPID:    1001,
+	}).Error; err != nil {
+		t.Fatalf("create bm node: %v", err)
+	}
+
+	sessCluster := seedK8sSessionCluster(t, service, ctx, k8s.AccessModeInCluster, "", false)
+
+	hostID := uint(15)
+	appTpl1 := &clusterapp.Cluster{
+		Name:           "app-tpl-1",
+		ClusterCode:    "apptpl1",
+		DeploymentMode: clusterapp.DeploymentModeSeparated,
+		Version:        "3.1.0",
+		Status:         clusterapp.ClusterStatusRunning,
+		InfraType:      string(infra.TypeK8sAppTemplate),
+		K8sHostID:      &hostID,
+		CreatedBy:      1,
+	}
+	appTpl2 := &clusterapp.Cluster{
+		Name:           "app-tpl-2",
+		ClusterCode:    "apptpl2",
+		DeploymentMode: clusterapp.DeploymentModeSeparated,
+		Version:        "3.1.0",
+		Status:         clusterapp.ClusterStatusRunning,
+		InfraType:      string(infra.TypeK8sAppTemplate),
+		K8sHostID:      &hostID,
+		CreatedBy:      1,
+	}
+	appInst := &clusterapp.Cluster{
+		Name:           "app-inst-1",
+		ClusterCode:    "appinst1",
+		DeploymentMode: clusterapp.DeploymentModeSeparated,
+		Version:        "3.1.0",
+		Status:         clusterapp.ClusterStatusError,
+		InfraType:      string(infra.TypeK8sAppInstance),
+		AutoRegistered: true,
+		K8sHostID:      &hostID,
+		CreatedBy:      1,
+	}
+	for _, c := range []*clusterapp.Cluster{appTpl1, appTpl2, appInst} {
+		if err := database.WithContext(ctx).Create(c).Error; err != nil {
+			t.Fatalf("create %s: %v", c.Name, err)
+		}
+	}
+
+	if err := database.WithContext(ctx).Create(&RemoteAlertRecord{
+		Fingerprint:    "fp-sess-warn",
+		Status:         "firing",
+		AlertName:      "MemoryUsageHigh",
+		Severity:       "warning",
+		ClusterID:      "2",
+		ClusterName:    sessCluster.Name,
+		StartsAt:       now.Add(-5 * time.Minute).Unix(),
+		LastReceivedAt: now,
+	}).Error; err != nil {
+		t.Fatalf("create warning alert: %v", err)
+	}
+
+	overview, err := service.GetOverview(ctx)
+	if err != nil {
+		t.Fatalf("GetOverview: %v", err)
+	}
+	if overview.Stats.TotalClusters != 2 || len(overview.Clusters) != 2 {
+		t.Fatalf("expected only 2 runtime clusters in monitoring overview, got stats=%+v clusters=%+v", overview.Stats, overview.Clusters)
+	}
+	if overview.Stats.HealthyClusters != 1 || overview.Stats.DegradedClusters != 1 || overview.Stats.UnhealthyClusters != 0 {
+		t.Fatalf("unexpected overview health breakdown: %+v", overview.Stats)
+	}
+	for _, item := range overview.Clusters {
+		if item.ClusterID == appTpl1.ID || item.ClusterID == appTpl2.ID || item.ClusterID == appInst.ID {
+			t.Fatalf("app template or instance leaked into overview: %+v", item)
+		}
+	}
+
+	platformHealth, err := service.GetPlatformHealth(ctx)
+	if err != nil {
+		t.Fatalf("GetPlatformHealth: %v", err)
+	}
+	if platformHealth.TotalClusters != 2 || platformHealth.HealthyClusters != 1 || platformHealth.DegradedClusters != 1 || platformHealth.UnhealthyClusters != 0 || platformHealth.HealthStatus != "degraded" {
+		t.Fatalf("unexpected platform health: %+v", platformHealth)
+	}
+
+	clustersHealth, err := service.GetClustersHealth(ctx)
+	if err != nil {
+		t.Fatalf("GetClustersHealth: %v", err)
+	}
+	if clustersHealth.Total != 2 || len(clustersHealth.Clusters) != 2 {
+		t.Fatalf("expected 2 runtime clusters in clusters health, got %+v", clustersHealth)
+	}
+
+	for _, excludedID := range []uint{appTpl1.ID, appInst.ID} {
+		scopedHealth, err := service.GetClustersHealthFor(ctx, excludedID)
+		if err != nil {
+			t.Fatalf("GetClustersHealthFor(%d): %v", excludedID, err)
+		}
+		if scopedHealth.Total != 0 || len(scopedHealth.Clusters) != 0 {
+			t.Fatalf("expected empty clusters health for non-runtime cluster %d, got %+v", excludedID, scopedHealth)
+		}
+	}
+
+	targets, err := service.collectManagedMetricsTargets(ctx)
+	if err != nil {
+		t.Fatalf("collectManagedMetricsTargets: %v", err)
+	}
+	for _, target := range targets {
+		if target.ClusterID == appTpl1.ID || target.ClusterID == appTpl2.ID || target.ClusterID == appInst.ID {
+			t.Fatalf("app cluster leaked into scrape targets: %+v", target)
+		}
+	}
+	if len(targets) != 3 {
+		t.Fatalf("expected 1 bare-metal + 2 k8s session targets, got %d: %+v", len(targets), targets)
+	}
+
+	if err := service.EvaluateAvailabilityAlerts(ctx); err != nil {
+		t.Fatalf("EvaluateAvailabilityAlerts: %v", err)
+	}
+	for _, excludedID := range []uint{appTpl1.ID, appTpl2.ID, appInst.ID} {
+		if got := countAvailabilityEvents(t, database, excludedID, monitor.EventTypeNodeOffline); got != 0 {
+			t.Fatalf("expected 0 availability events for cluster %d, got %d", excludedID, got)
+		}
 	}
 }

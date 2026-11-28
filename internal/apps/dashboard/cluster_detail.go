@@ -203,10 +203,23 @@ func (s *ClusterDashboardService) resolveSchedMembersReference(ctx context.Conte
 	if s.clusters == nil || clusterID == 0 {
 		return 0, false
 	}
+	c := s.lookupCluster(ctx, clusterID)
+	if c != nil {
+		caps := c.Capabilities()
+		if !caps.HasPersistentNodes && !caps.HasRuntimePods {
+			return 0, false
+		}
+	}
 	if getter, ok := s.clusters.(clusterStatusGetter); ok {
 		if status, err := getter.GetStatus(ctx, clusterID); err == nil && status != nil {
 			return float64(status.TotalNodes), true
 		}
+	}
+	if c != nil && c.Capabilities().IsKubernetes {
+		if pods, ok, err := s.listK8sRuntimePods(ctx, c); ok && err == nil {
+			return float64(len(pods)), true
+		}
+		return 0, false
 	}
 	if nodes, err := s.clusters.GetNodes(ctx, clusterID); err == nil {
 		return float64(len(nodes)), true
@@ -265,6 +278,14 @@ func (s *ClusterDashboardService) GetClusterDetail(ctx context.Context, clusterI
 			for _, item := range items {
 				if item != nil {
 					clusterNames[strconv.FormatUint(uint64(item.ID), 10)] = item.Name
+				}
+			}
+		}
+		if clusterID > 0 {
+			key := strconv.FormatUint(uint64(clusterID), 10)
+			if _, ok := clusterNames[key]; !ok {
+				if c := s.lookupCluster(ctx, clusterID); c != nil {
+					clusterNames[key] = c.Name
 				}
 			}
 		}

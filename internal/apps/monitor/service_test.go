@@ -26,6 +26,8 @@ import (
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
+
+	"github.com/LeonYoah/stx/internal/pkg/infra"
 )
 
 func setupMonitorServiceTestDB(t *testing.T) (*gorm.DB, func()) {
@@ -223,5 +225,79 @@ func TestUpdateConfig_rejectsKubernetesCluster(t *testing.T) {
 		AutoRestart: boolPtr(true),
 	}); err != nil {
 		t.Fatalf("bare-metal update must not be rejected: %v", err)
+	}
+}
+
+func TestGetOrCreateConfig_usesCapabilitiesSupportsAgentMonitorConfig(t *testing.T) {
+	database, cleanup := setupMonitorServiceTestDB(t)
+	t.Cleanup(cleanup)
+
+	ctx := context.Background()
+	repo := NewRepository(database)
+	service := NewService(repo)
+	typesByCluster := map[uint]infra.Type{
+		1: infra.TypeBareMetal,
+		2: infra.TypeK8sSession,
+		3: infra.TypeK8sAppTemplate,
+		4: infra.TypeK8sAppInstance,
+		5: infra.TypeYarnSession,
+	}
+	service.SetClusterCapabilityResolver(func(_ context.Context, clusterID uint) (infra.Capabilities, bool) {
+		tpe, ok := typesByCluster[clusterID]
+		if !ok {
+			return infra.Capabilities{}, false
+		}
+		return infra.CapabilitiesFor(tpe), true
+	})
+
+	bmCfg, err := service.GetOrCreateConfig(ctx, 1)
+	if err != nil {
+		t.Fatalf("bare_metal GetOrCreateConfig: %v", err)
+	}
+	if !bmCfg.AutoMonitor || (bmCfg.Supported != nil && !*bmCfg.Supported) {
+		t.Fatalf("expected bare_metal monitor config supported, got %+v", bmCfg)
+	}
+
+	for _, id := range []uint{2, 3, 4, 5} {
+		cfg, err := service.GetOrCreateConfig(ctx, id)
+		if err != nil {
+			t.Fatalf("cluster %d GetOrCreateConfig: %v", id, err)
+		}
+		if cfg.Supported == nil || *cfg.Supported || cfg.AutoMonitor || cfg.AutoRestart {
+			t.Fatalf("expected unsupported read-only config for cluster %d, got %+v", id, cfg)
+		}
+		if _, err := repo.GetConfigByClusterID(ctx, id); err != ErrConfigNotFound {
+			t.Fatalf("cluster %d must not persist monitor config, got %v", id, err)
+		}
+		if _, err := service.UpdateConfig(ctx, id, &UpdateMonitorConfigRequest{AutoRestart: boolPtr(true)}); err != ErrKubernetesMonitorConfigUnsupported {
+			t.Fatalf("cluster %d UpdateConfig err = %v, want ErrKubernetesMonitorConfigUnsupported", id, err)
+		}
+	}
+}
+
+func TestGetOrCreateConfig_fallsBackToClusterTableInfraType(t *testing.T) {
+	database, cleanup := setupMonitorServiceTestDB(t)
+	t.Cleanup(cleanup)
+
+	ctx := context.Background()
+	if err := database.Exec(`CREATE TABLE clusters (id INTEGER PRIMARY KEY, infra_type TEXT)`).Error; err != nil {
+		t.Fatalf("create clusters table: %v", err)
+	}
+	if err := database.Exec(`INSERT INTO clusters (id, infra_type) VALUES (10, 'bare_metal'), (11, 'kubernetes_application_template'), (12, 'yarn_session')`).Error; err != nil {
+		t.Fatalf("seed clusters: %v", err)
+	}
+
+	service := NewService(NewRepository(database))
+	if cfg, err := service.GetOrCreateConfig(ctx, 10); err != nil || !cfg.AutoMonitor {
+		t.Fatalf("expected bare_metal supported, got cfg=%+v err=%v", cfg, err)
+	}
+	for _, id := range []uint{11, 12} {
+		cfg, err := service.GetOrCreateConfig(ctx, id)
+		if err != nil {
+			t.Fatalf("cluster %d GetOrCreateConfig: %v", id, err)
+		}
+		if cfg.Supported == nil || *cfg.Supported {
+			t.Fatalf("cluster %d expected supported=false from DB infra_type, got %+v", id, cfg)
+		}
 	}
 }

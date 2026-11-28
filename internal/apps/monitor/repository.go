@@ -59,6 +59,19 @@ func (r *Repository) DeleteConfigByClusterID(ctx context.Context, clusterID uint
 	return r.db.WithContext(ctx).Where("cluster_id = ?", clusterID).Delete(&MonitorConfig{}).Error
 }
 
+func (r *Repository) GetClusterInfraType(ctx context.Context, clusterID uint) (string, bool) {
+	if r == nil || r.db == nil || clusterID == 0 || !r.db.Migrator().HasTable("clusters") {
+		return "", false
+	}
+	var row struct {
+		InfraType string `gorm:"column:infra_type"`
+	}
+	if err := r.db.WithContext(ctx).Table("clusters").Select("infra_type").Where("id = ?", clusterID).Take(&row).Error; err != nil {
+		return "", false
+	}
+	return row.InfraType, true
+}
+
 func (r *Repository) CreateEvent(ctx context.Context, event *ProcessEvent) error {
 	return r.db.WithContext(ctx).Create(event).Error
 }

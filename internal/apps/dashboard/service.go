@@ -68,20 +68,17 @@ type k8sClusterOverviewSnapshot struct {
 	workerNodes  int
 }
 
-func k8sClusterHostID(c *cluster.Cluster) uint {
+func isRuntimeDashboardCluster(c *cluster.Cluster) bool {
 	if c == nil {
-		return 0
+		return false
 	}
-	if c.K8sHostID != nil && *c.K8sHostID > 0 {
-		return *c.K8sHostID
-	}
-	if cfg := c.K8sSessionConfig(); cfg != nil && cfg.HostID > 0 {
-		return cfg.HostID
-	}
-	if appCfg := c.K8sApplicationConfig(); appCfg != nil && appCfg.HostID > 0 {
-		return appCfg.HostID
-	}
-	return 0
+	caps := c.Capabilities()
+	return caps.CountsAsRuntimeCluster && caps.HasPersistentNodes
+}
+
+func k8sClusterHostID(c *cluster.Cluster) uint {
+	hostID, _, _ := cluster.ResolveK8sHostAndNamespace(c)
+	return hostID
 }
 
 func k8sSessionExpectedCounts(cfg *k8s.SessionConfig) (total, master, worker int) {
@@ -111,7 +108,7 @@ func (s *OverviewService) resolveK8sClusterOverview(ctx context.Context, c *clus
 		status:       c.Status,
 		healthStatus: cluster.HealthStatusUnknown,
 	}
-	if c.IsK8sAppTemplate() {
+	if !c.Capabilities().HasPersistentNodes {
 		return snap
 	}
 	cfg := c.K8sSessionConfig()
@@ -208,13 +205,13 @@ func (s *OverviewService) GetOverviewStats(ctx context.Context) (*OverviewStats,
 	if err != nil {
 		return nil, err
 	}
-	stats.TotalClusters = len(clusters)
 
 	for _, c := range clusters {
-		if c == nil {
+		if !isRuntimeDashboardCluster(c) {
 			continue
 		}
-		if c.IsKubernetes() {
+		stats.TotalClusters++
+		if c.Capabilities().IsKubernetes {
 			snap := s.resolveK8sClusterOverview(ctx, c)
 			stats.TotalNodes += snap.totalNodes
 			stats.RunningNodes += snap.runningNodes
@@ -278,21 +275,24 @@ func (s *OverviewService) GetClusterSummaries(ctx context.Context, limit int) ([
 		limit = 5
 	}
 
-	clusters, _, err := s.clusterRepo.List(ctx, &cluster.ClusterFilter{PageSize: limit})
+	clusters, _, err := s.clusterRepo.List(ctx, &cluster.ClusterFilter{PageSize: 1000})
 	if err != nil {
 		return nil, err
 	}
 
-	summaries := make([]*ClusterSummary, 0, len(clusters))
+	summaries := make([]*ClusterSummary, 0, limit)
 	for _, c := range clusters {
-		if c == nil {
+		if len(summaries) >= limit {
+			break
+		}
+		if !isRuntimeDashboardCluster(c) {
 			continue
 		}
-		if c.IsKubernetes() {
+		if c.Capabilities().IsKubernetes {
 			snap := s.resolveK8sClusterOverview(ctx, c)
 			status := string(snap.status)
 			if snap.healthStatus == cluster.HealthStatusUnhealthy ||
-				(!c.IsK8sAppTemplate() && snap.status == cluster.ClusterStatusRunning && snap.totalNodes > 0 && snap.onlineNodes == 0) {
+				(snap.status == cluster.ClusterStatusRunning && snap.totalNodes > 0 && snap.onlineNodes == 0) {
 				status = "unhealthy"
 			}
 			summaries = append(summaries, &ClusterSummary{
@@ -356,10 +356,10 @@ func (s *OverviewService) GetHostSummaries(ctx context.Context, limit int) ([]*H
 	clusters, _, _ := s.clusterRepo.List(ctx, &cluster.ClusterFilter{PageSize: 1000})
 	hostNodeCount := make(map[uint]int)
 	for _, c := range clusters {
-		if c == nil {
+		if !isRuntimeDashboardCluster(c) {
 			continue
 		}
-		if c.IsKubernetes() {
+		if c.Capabilities().IsKubernetes {
 			if hid := k8sClusterHostID(c); hid > 0 {
 				snap := s.resolveK8sClusterOverview(ctx, c)
 				hostNodeCount[hid] += snap.totalNodes

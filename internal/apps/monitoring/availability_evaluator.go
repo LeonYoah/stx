@@ -434,10 +434,11 @@ func (s *Service) EvaluateAvailabilityAlerts(ctx context.Context) error {
 		if item == nil {
 			continue
 		}
-		if item.IsApplication() || item.AutoRegistered {
+		caps := item.Capabilities()
+		if !caps.SupportsAvailabilityAlerts {
 			continue
 		}
-		if item.IsKubernetes() {
+		if caps.IsKubernetes {
 			if err := s.evaluateK8sClusterAvailability(ctx, item, signals, evaluated, seen, now); err != nil {
 				evalErrs = append(evalErrs, err)
 			}
@@ -475,7 +476,8 @@ func (s *Service) isK8sApplicationCluster(ctx context.Context, clusterID uint) b
 	if err != nil || c == nil {
 		return false
 	}
-	return c.IsK8sAppTemplate() || c.IsK8sAppInstance()
+	caps := c.Capabilities()
+	return caps.IsKubernetes && caps.IsApplication
 }
 
 func (s *Service) reconcileStaleK8sAppSyncAlertEpisodes(ctx context.Context, clusters []*cluster.Cluster) error {
@@ -518,7 +520,11 @@ func (s *Service) reconcileStaleK8sAppSyncAlertEpisodes(ctx context.Context, clu
 			c = loaded
 			clusterByID[ep.ClusterID] = c
 		}
-		if c == nil || !(c.IsK8sAppTemplate() || c.IsK8sAppInstance()) {
+		if c == nil {
+			continue
+		}
+		caps := c.Capabilities()
+		if !caps.IsKubernetes || !caps.IsApplication {
 			continue
 		}
 		ep.Status = SyncAlertEpisodeResolved
@@ -540,6 +546,10 @@ func (s *Service) evaluateK8sClusterAvailability(
 	now time.Time,
 ) error {
 	if item == nil {
+		return nil
+	}
+	caps := item.Capabilities()
+	if !caps.SupportsAvailabilityAlerts || !caps.IsKubernetes {
 		return nil
 	}
 	if item.Status == cluster.ClusterStatusCreated || item.Status == cluster.ClusterStatusStopped {
@@ -728,7 +738,7 @@ func (s *Service) evaluateClusterAvailability(
 	seen map[availabilityPendingKey]struct{},
 	now time.Time,
 ) error {
-	if item == nil {
+	if item == nil || !item.Capabilities().SupportsAvailabilityAlerts {
 		return nil
 	}
 	evalNodes := make([]*cluster.NodeInfo, 0, len(nodes))
@@ -784,7 +794,7 @@ func (s *Service) evaluateClusterAvailability(
 		}
 	}
 
-	if !item.IsKubernetes() {
+	if item.Capabilities().SupportsAgentMonitorConfig {
 		s.evaluateAgentOfflineSubjects(ctx, item, evalNodes, rules[clusterRuleKeyAgentOffline], seen, now, &evalErrs)
 	}
 	s.evaluateMasterUnavailableSubject(ctx, item, evalNodes, reasonsByNode, rules[clusterRuleKeyMasterUnavailable], seen, now, &evalErrs)

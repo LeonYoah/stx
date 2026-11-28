@@ -23,8 +23,11 @@ import (
 	"log"
 	"time"
 
+	"github.com/LeonYoah/stx/internal/pkg/infra"
 	"github.com/LeonYoah/stx/internal/processidentity"
 )
+
+type ClusterCapabilityResolver func(ctx context.Context, clusterID uint) (infra.Capabilities, bool)
 
 type AgentConfigSender interface {
 	SendMonitorConfig(ctx context.Context, agentID string, config *MonitorConfig, processes []*TrackedProcessInfo) error
@@ -51,11 +54,11 @@ type NodeInfoForMonitor struct {
 }
 
 type Service struct {
-	repo            *Repository
-	configSender    AgentConfigSender
-	nodeProvider    ClusterNodeProvider
-	onEventRecorded func(context.Context, *ProcessEvent) error
-	k8sChecker      func(ctx context.Context, clusterID uint) bool
+	repo               *Repository
+	configSender       AgentConfigSender
+	nodeProvider       ClusterNodeProvider
+	onEventRecorded    func(context.Context, *ProcessEvent) error
+	capabilityResolver ClusterCapabilityResolver
 }
 
 func NewService(repo *Repository) *Service {
@@ -68,8 +71,35 @@ func (s *Service) SetConfigSender(sender AgentConfigSender) {
 	s.configSender = sender
 }
 
+func (s *Service) SetClusterCapabilityResolver(resolver ClusterCapabilityResolver) {
+	s.capabilityResolver = resolver
+}
+
 func (s *Service) SetKubernetesChecker(checker func(ctx context.Context, clusterID uint) bool) {
-	s.k8sChecker = checker
+	if checker == nil {
+		s.capabilityResolver = nil
+		return
+	}
+	s.capabilityResolver = func(ctx context.Context, clusterID uint) (infra.Capabilities, bool) {
+		if checker(ctx, clusterID) {
+			return infra.CapabilitiesFor(infra.TypeK8sSession), true
+		}
+		return infra.Capabilities{}, false
+	}
+}
+
+func (s *Service) supportsAgentMonitorConfig(ctx context.Context, clusterID uint) bool {
+	if s.capabilityResolver != nil {
+		if caps, ok := s.capabilityResolver(ctx, clusterID); ok {
+			return caps.SupportsAgentMonitorConfig
+		}
+	}
+	if s.repo != nil {
+		if infraType, ok := s.repo.GetClusterInfraType(ctx, clusterID); ok {
+			return infra.CapabilitiesOf(infraType).SupportsAgentMonitorConfig
+		}
+	}
+	return infra.CapabilitiesFor(infra.TypeBareMetal).SupportsAgentMonitorConfig
 }
 
 func (s *Service) SetNodeProvider(provider ClusterNodeProvider) {
@@ -85,7 +115,7 @@ func (s *Service) GetConfig(ctx context.Context, clusterID uint) (*MonitorConfig
 }
 
 func (s *Service) GetOrCreateConfig(ctx context.Context, clusterID uint) (*MonitorConfig, error) {
-	if s.k8sChecker != nil && s.k8sChecker(ctx, clusterID) {
+	if !s.supportsAgentMonitorConfig(ctx, clusterID) {
 		unsupported := false
 		return &MonitorConfig{
 			ClusterID:   clusterID,
@@ -148,7 +178,7 @@ func (s *Service) GetOrCreateConfig(ctx context.Context, clusterID uint) (*Monit
 }
 
 func (s *Service) UpdateConfig(ctx context.Context, clusterID uint, req *UpdateMonitorConfigRequest) (*MonitorConfig, error) {
-	if s.k8sChecker != nil && s.k8sChecker(ctx, clusterID) {
+	if !s.supportsAgentMonitorConfig(ctx, clusterID) {
 		return nil, ErrKubernetesMonitorConfigUnsupported
 	}
 

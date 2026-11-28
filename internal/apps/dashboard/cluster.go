@@ -33,6 +33,7 @@ import (
 
 	"github.com/LeonYoah/stx/internal/apps/cluster"
 	"github.com/LeonYoah/stx/internal/apps/monitoring"
+	"github.com/LeonYoah/stx/internal/pkg/infra"
 	"github.com/LeonYoah/stx/internal/pkg/k8s"
 	"github.com/LeonYoah/stx/internal/pkg/promquery"
 )
@@ -50,8 +51,16 @@ type ClusterNodeSource interface {
 	GetNodes(ctx context.Context, clusterID uint) ([]*cluster.NodeInfo, error)
 }
 
+type clusterGetter interface {
+	Get(ctx context.Context, id uint) (*cluster.Cluster, error)
+}
+
 type clusterStatusGetter interface {
 	GetStatus(ctx context.Context, clusterID uint) (*cluster.ClusterStatusInfo, error)
+}
+
+type clusterK8sRuntimePodsLister interface {
+	ListK8sRuntimePods(ctx context.Context, c *cluster.Cluster) ([]*k8s.PodInfo, error)
 }
 
 type clusterK8sPodsGetter interface {
@@ -66,6 +75,7 @@ type ClusterCard struct {
 	ID             uint     `json:"id"`
 	Name           string   `json:"name"`
 	Version        string   `json:"version"`
+	InfraType      string   `json:"infra_type"`
 	HealthStatus   string   `json:"health_status"`
 	NodesOnline    int      `json:"nodes_online"`
 	NodesTotal     int      `json:"nodes_total"`
@@ -252,8 +262,122 @@ func (s *ClusterDashboardService) recordK8sPodAddr(meta *clusterInventoryMeta, c
 	meta.podHazelcastAddrByRow[clusterID][instance] = net.JoinHostPort(strings.TrimSpace(podIP), strconv.Itoa(hazelcastPort))
 }
 
+func (s *ClusterDashboardService) lookupCluster(ctx context.Context, clusterID uint) *cluster.Cluster {
+	if s.clusters == nil || clusterID == 0 {
+		return nil
+	}
+	if getter, ok := s.clusters.(clusterGetter); ok {
+		if c, err := getter.Get(ctx, clusterID); err == nil && c != nil {
+			return c
+		}
+	}
+	if items, _, err := s.clusters.List(ctx, &cluster.ClusterFilter{Page: 1, PageSize: 1000}); err == nil {
+		for _, item := range items {
+			if item != nil && item.ID == clusterID {
+				return item
+			}
+		}
+	}
+	return nil
+}
+
+func (s *ClusterDashboardService) listK8sRuntimePods(ctx context.Context, c *cluster.Cluster) ([]*k8s.PodInfo, bool, error) {
+	if accessor, ok := s.clusters.(cluster.K8sRuntimeAccessor); ok {
+		pods, err := accessor.ListK8sRuntimePods(ctx, c)
+		return pods, true, err
+	}
+	if lister, ok := s.clusters.(clusterK8sRuntimePodsLister); ok {
+		pods, err := lister.ListK8sRuntimePods(ctx, c)
+		return pods, true, err
+	}
+	if podsGetter, ok := s.clusters.(clusterK8sPodsGetter); ok {
+		pods, err := podsGetter.GetK8sPods(ctx, c)
+		return pods, true, err
+	}
+	return nil, false, nil
+}
+
+func (s *ClusterDashboardService) appendK8sStatusNodes(ctx context.Context, out *ClusterDashboard, c *cluster.Cluster, cfg *k8s.SessionConfig, hazelcastPort int, meta *clusterInventoryMeta) bool {
+	getter, ok := s.clusters.(clusterStatusGetter)
+	if !ok {
+		return false
+	}
+	statusInfo, err := getter.GetStatus(ctx, c.ID)
+	if err != nil || statusInfo == nil || len(statusInfo.Nodes) == 0 {
+		return false
+	}
+	for i, node := range statusInfo.Nodes {
+		if node == nil {
+			continue
+		}
+		instance := strings.TrimSpace(node.HostName)
+		if instance == "" {
+			instance = strings.TrimSpace(node.HostIP)
+		}
+		nodeID := node.NodeID
+		if nodeID == 0 {
+			nodeID = syntheticK8sNodeID(c.ID, instance, i)
+		}
+		role := normalizeK8sDashboardRole(string(node.Role), cfg)
+		status := strings.TrimSpace(string(node.Status))
+		if status == "" {
+			if node.IsOnline {
+				status = string(cluster.NodeStatusRunning)
+			} else {
+				status = string(cluster.NodeStatusOffline)
+			}
+		}
+		out.Nodes = append(out.Nodes, ClusterNodeRow{
+			ClusterID:   c.ID,
+			ClusterName: c.Name,
+			NodeID:      nodeID,
+			Instance:    instance,
+			Role:        role,
+			Status:      status,
+			AgentOnline: node.IsOnline,
+		})
+		s.recordK8sPodAddr(meta, c.ID, instance, node.HostIP, hazelcastPort)
+	}
+	return true
+}
+
+func (s *ClusterDashboardService) appendK8sPodNodes(ctx context.Context, out *ClusterDashboard, c *cluster.Cluster, cfg *k8s.SessionConfig, hazelcastPort int, meta *clusterInventoryMeta) bool {
+	pods, ok, err := s.listK8sRuntimePods(ctx, c)
+	if !ok {
+		return false
+	}
+	if err != nil {
+		out.PartialErrors = append(out.PartialErrors, "nodes")
+		return true
+	}
+	for i, pod := range pods {
+		if pod == nil {
+			continue
+		}
+		instance := strings.TrimSpace(pod.Name)
+		if instance == "" {
+			instance = strings.TrimSpace(pod.PodIP)
+		}
+		out.Nodes = append(out.Nodes, ClusterNodeRow{
+			ClusterID:   c.ID,
+			ClusterName: c.Name,
+			NodeID:      syntheticK8sNodeID(c.ID, instance, i),
+			Instance:    instance,
+			Role:        normalizeK8sDashboardRole(pod.Role, cfg),
+			Status:      k8sPodDashboardStatus(pod),
+			AgentOnline: pod.Ready,
+		})
+		s.recordK8sPodAddr(meta, c.ID, instance, pod.PodIP, hazelcastPort)
+	}
+	return true
+}
+
 func (s *ClusterDashboardService) fillK8sInventoryNodes(ctx context.Context, out *ClusterDashboard, c *cluster.Cluster, meta *clusterInventoryMeta) {
-	if c == nil || c.IsK8sAppTemplate() {
+	if c == nil {
+		return
+	}
+	caps := c.Capabilities()
+	if !caps.IsKubernetes || !caps.HasRuntimePods {
 		return
 	}
 	cfg := c.K8sSessionConfig()
@@ -267,69 +391,38 @@ func (s *ClusterDashboardService) fillK8sInventoryNodes(ctx context.Context, out
 		}
 	}
 
-	if getter, ok := s.clusters.(clusterStatusGetter); ok {
-		if statusInfo, err := getter.GetStatus(ctx, c.ID); err == nil && statusInfo != nil && len(statusInfo.Nodes) > 0 {
-			for i, node := range statusInfo.Nodes {
-				if node == nil {
-					continue
-				}
-				instance := strings.TrimSpace(node.HostName)
-				if instance == "" {
-					instance = strings.TrimSpace(node.HostIP)
-				}
-				nodeID := node.NodeID
-				if nodeID == 0 {
-					nodeID = syntheticK8sNodeID(c.ID, instance, i)
-				}
-				role := normalizeK8sDashboardRole(string(node.Role), cfg)
-				status := strings.TrimSpace(string(node.Status))
-				if status == "" {
-					if node.IsOnline {
-						status = string(cluster.NodeStatusRunning)
-					} else {
-						status = string(cluster.NodeStatusOffline)
-					}
-				}
-				out.Nodes = append(out.Nodes, ClusterNodeRow{
-					ClusterID:   c.ID,
-					ClusterName: c.Name,
-					NodeID:      nodeID,
-					Instance:    instance,
-					Role:        role,
-					Status:      status,
-					AgentOnline: node.IsOnline,
-				})
-				s.recordK8sPodAddr(meta, c.ID, instance, node.HostIP, hazelcastPort)
-			}
+	if caps.IsApplication {
+		if s.appendK8sPodNodes(ctx, out, c, cfg, hazelcastPort, meta) {
 			return
 		}
+		s.appendK8sStatusNodes(ctx, out, c, cfg, hazelcastPort, meta)
+		return
 	}
 
-	if podsGetter, ok := s.clusters.(clusterK8sPodsGetter); ok {
-		pods, err := podsGetter.GetK8sPods(ctx, c)
-		if err != nil {
-			out.PartialErrors = append(out.PartialErrors, "nodes")
-			return
+	if s.appendK8sStatusNodes(ctx, out, c, cfg, hazelcastPort, meta) {
+		return
+	}
+	s.appendK8sPodNodes(ctx, out, c, cfg, hazelcastPort, meta)
+}
+
+func (s *ClusterDashboardService) fillBareMetalInventoryNodes(ctx context.Context, out *ClusterDashboard, c *cluster.Cluster) {
+	nodes, err := s.clusters.GetNodes(ctx, c.ID)
+	if err != nil {
+		out.PartialErrors = append(out.PartialErrors, "nodes")
+		return
+	}
+	for _, node := range nodes {
+		if node == nil {
+			continue
 		}
-		for i, pod := range pods {
-			if pod == nil {
-				continue
-			}
-			instance := strings.TrimSpace(pod.Name)
-			if instance == "" {
-				instance = strings.TrimSpace(pod.PodIP)
-			}
-			out.Nodes = append(out.Nodes, ClusterNodeRow{
-				ClusterID:   c.ID,
-				ClusterName: c.Name,
-				NodeID:      syntheticK8sNodeID(c.ID, instance, i),
-				Instance:    instance,
-				Role:        normalizeK8sDashboardRole(pod.Role, cfg),
-				Status:      k8sPodDashboardStatus(pod),
-				AgentOnline: pod.Ready,
-			})
-			s.recordK8sPodAddr(meta, c.ID, instance, pod.PodIP, hazelcastPort)
+		row := ClusterNodeRow{
+			ClusterID: c.ID, ClusterName: c.Name, NodeID: node.ID, Role: string(node.Role),
+			Status: string(node.Status), AgentOnline: node.IsOnline,
 		}
+		if host := strings.TrimSpace(node.HostIP); host != "" && node.HazelcastPort > 0 {
+			row.Instance = net.JoinHostPort(host, strconv.Itoa(node.HazelcastPort))
+		}
+		out.Nodes = append(out.Nodes, row)
 	}
 }
 
@@ -364,11 +457,19 @@ func (s *ClusterDashboardService) fillInventory(ctx context.Context, out *Cluste
 		}
 	}
 	sort.Slice(clusters, func(i, j int) bool { return clusters[i].ID < clusters[j].ID })
+	matchedCluster := false
 	for _, c := range clusters {
-		if c == nil {
+		if !isRuntimeDashboardCluster(c) {
 			continue
 		}
-		card := ClusterCard{ID: c.ID, Name: c.Name, Version: c.Version, HealthStatus: "unknown", RunningJobs: running[c.ID]}
+		card := ClusterCard{
+			ID:           c.ID,
+			Name:         c.Name,
+			Version:      c.Version,
+			InfraType:    infra.Effective(c.InfraType),
+			HealthStatus: "unknown",
+			RunningJobs:  running[c.ID],
+		}
 		if item := health[c.ID]; item != nil {
 			card.HealthStatus = item.HealthStatus
 			card.NodesOnline, card.NodesTotal = item.OnlineNodes, item.TotalNodes
@@ -378,27 +479,23 @@ func (s *ClusterDashboardService) fillInventory(ctx context.Context, out *Cluste
 		if clusterID > 0 && c.ID != clusterID {
 			continue
 		}
-		if c.IsKubernetes() {
+		if clusterID > 0 && c.ID == clusterID {
+			matchedCluster = true
+		}
+		if c.Capabilities().IsKubernetes {
 			s.fillK8sInventoryNodes(ctx, out, c, meta)
 			continue
 		}
-		nodes, err := s.clusters.GetNodes(ctx, c.ID)
-		if err != nil {
-			out.PartialErrors = append(out.PartialErrors, "nodes")
-			continue
-		}
-		for _, node := range nodes {
-			if node == nil {
-				continue
+		s.fillBareMetalInventoryNodes(ctx, out, c)
+	}
+	if clusterID > 0 && !matchedCluster {
+		if target := s.lookupCluster(ctx, clusterID); target != nil {
+			caps := target.Capabilities()
+			if caps.IsKubernetes && caps.HasRuntimePods {
+				s.fillK8sInventoryNodes(ctx, out, target, meta)
+			} else if !caps.IsKubernetes && caps.HasPersistentNodes {
+				s.fillBareMetalInventoryNodes(ctx, out, target)
 			}
-			row := ClusterNodeRow{
-				ClusterID: c.ID, ClusterName: c.Name, NodeID: node.ID, Role: string(node.Role),
-				Status: string(node.Status), AgentOnline: node.IsOnline,
-			}
-			if host := strings.TrimSpace(node.HostIP); host != "" && node.HazelcastPort > 0 {
-				row.Instance = net.JoinHostPort(host, strconv.Itoa(node.HazelcastPort))
-			}
-			out.Nodes = append(out.Nodes, row)
 		}
 	}
 	return meta

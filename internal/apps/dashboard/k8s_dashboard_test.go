@@ -30,8 +30,10 @@ import (
 	"gorm.io/gorm/logger"
 
 	"github.com/LeonYoah/stx/internal/apps/cluster"
+	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
 	"github.com/LeonYoah/stx/internal/apps/host"
 	"github.com/LeonYoah/stx/internal/apps/monitoring"
+	syncapp "github.com/LeonYoah/stx/internal/apps/sync"
 	"github.com/LeonYoah/stx/internal/pkg/infra"
 	"github.com/LeonYoah/stx/internal/pkg/k8s"
 	"github.com/LeonYoah/stx/internal/pkg/promquery"
@@ -132,13 +134,23 @@ func TestOverviewService_k8sClusterStatusAndHostNodeCounts(t *testing.T) {
 		InfraType:      string(infra.TypeK8sAppTemplate),
 		K8sHostID:      &k8sHostID,
 	}
+	appInstance := &cluster.Cluster{
+		Name:           "st-app-run-1",
+		ClusterCode:    "stapp1",
+		DeploymentMode: cluster.DeploymentModeSeparated,
+		Version:        "3.1.0",
+		Status:         cluster.ClusterStatusError,
+		InfraType:      string(infra.TypeK8sAppInstance),
+		AutoRegistered: true,
+		K8sHostID:      &k8sHostID,
+	}
 	bmCluster := &cluster.Cluster{
 		Name:           "bm-cluster",
 		DeploymentMode: cluster.DeploymentModeHybrid,
 		Version:        "3.1.0",
 		Status:         cluster.ClusterStatusRunning,
 	}
-	for _, c := range []*cluster.Cluster{bmCluster, k8sCluster, appTemplate} {
+	for _, c := range []*cluster.Cluster{bmCluster, k8sCluster, appTemplate, appInstance} {
 		if err := db.Create(c).Error; err != nil {
 			t.Fatalf("create cluster %s: %v", c.Name, err)
 		}
@@ -180,13 +192,22 @@ func TestOverviewService_k8sClusterStatusAndHostNodeCounts(t *testing.T) {
 	if stats.OnlineHosts != 2 || stats.TotalHosts != 2 {
 		t.Fatalf("hosts stats = %d/%d, want 2/2", stats.OnlineHosts, stats.TotalHosts)
 	}
-	if stats.RunningClusters != 2 || stats.TotalNodes != 3 || stats.RunningNodes != 3 {
-		t.Fatalf("unexpected overview stats: %+v", stats)
+	if stats.TotalClusters != 2 || stats.RunningClusters != 2 || stats.StoppedClusters != 0 || stats.ErrorClusters != 0 {
+		t.Fatalf("unexpected cluster stats (ghost clusters detected): %+v", stats)
+	}
+	if stats.TotalClusters != stats.RunningClusters+stats.StoppedClusters+stats.ErrorClusters {
+		t.Fatalf("total_clusters=%d must match status buckets: %+v", stats.TotalClusters, stats)
+	}
+	if stats.TotalNodes != 3 || stats.RunningNodes != 3 {
+		t.Fatalf("unexpected node stats: %+v", stats)
 	}
 
 	summaries, err := svc.GetClusterSummaries(ctx, 10)
 	if err != nil {
 		t.Fatalf("GetClusterSummaries: %v", err)
+	}
+	if len(summaries) != 2 {
+		t.Fatalf("expected only 2 runtime clusters in summaries, got %d: %+v", len(summaries), summaries)
 	}
 	byID := map[uint]*ClusterSummary{}
 	for _, s := range summaries {
@@ -196,8 +217,8 @@ func TestOverviewService_k8sClusterStatusAndHostNodeCounts(t *testing.T) {
 	if k8sSummary == nil || k8sSummary.Status != "running" || k8sSummary.TotalNodes != 2 || k8sSummary.OnlineNodes != 2 || k8sSummary.MasterNodes != 1 || k8sSummary.WorkerNodes != 1 {
 		t.Fatalf("unexpected k8s summary: %+v", k8sSummary)
 	}
-	if byID[appTemplate.ID] == nil || byID[appTemplate.ID].Status == "unhealthy" {
-		t.Fatalf("app template must not be marked unhealthy: %+v", byID[appTemplate.ID])
+	if byID[appTemplate.ID] != nil || byID[appInstance.ID] != nil {
+		t.Fatalf("app template or instance must be excluded from overview summaries: %+v", byID)
 	}
 
 	hostSummaries, err := svc.GetHostSummaries(ctx, 10)
@@ -225,16 +246,24 @@ func TestOverviewService_k8sClusterStatusAndHostNodeCounts(t *testing.T) {
 }
 
 type fakeK8sClusterSource struct {
-	clusters []*cluster.Cluster
-	statuses map[uint]*cluster.ClusterStatusInfo
-	pods     map[uint][]*k8s.PodInfo
+	clusters              []*cluster.Cluster
+	byID                  map[uint]*cluster.Cluster
+	nodes                 map[uint][]*cluster.NodeInfo
+	statuses              map[uint]*cluster.ClusterStatusInfo
+	pods                  map[uint][]*k8s.PodInfo
+	listRuntimePodsCalled map[uint]int
 }
+
+var _ cluster.K8sRuntimeAccessor = (*fakeK8sClusterSource)(nil)
 
 func (f *fakeK8sClusterSource) List(context.Context, *cluster.ClusterFilter) ([]*cluster.Cluster, int64, error) {
 	return f.clusters, int64(len(f.clusters)), nil
 }
 
 func (f *fakeK8sClusterSource) Get(_ context.Context, id uint) (*cluster.Cluster, error) {
+	if c, ok := f.byID[id]; ok {
+		return c, nil
+	}
 	for _, c := range f.clusters {
 		if c.ID == id {
 			return c, nil
@@ -243,7 +272,10 @@ func (f *fakeK8sClusterSource) Get(_ context.Context, id uint) (*cluster.Cluster
 	return nil, cluster.ErrClusterNotFound
 }
 
-func (f *fakeK8sClusterSource) GetNodes(context.Context, uint) ([]*cluster.NodeInfo, error) {
+func (f *fakeK8sClusterSource) GetNodes(_ context.Context, clusterID uint) ([]*cluster.NodeInfo, error) {
+	if list, ok := f.nodes[clusterID]; ok {
+		return list, nil
+	}
 	return []*cluster.NodeInfo{}, nil
 }
 
@@ -254,8 +286,28 @@ func (f *fakeK8sClusterSource) GetStatus(_ context.Context, clusterID uint) (*cl
 	return nil, cluster.ErrClusterNotFound
 }
 
-func (f *fakeK8sClusterSource) GetK8sPods(_ context.Context, c *cluster.Cluster) ([]*k8s.PodInfo, error) {
+func (f *fakeK8sClusterSource) ResolveK8sHostAndNamespace(c *cluster.Cluster) (uint, string, bool) {
+	return cluster.ResolveK8sHostAndNamespace(c)
+}
+
+func (f *fakeK8sClusterSource) ListK8sRuntimePods(_ context.Context, c *cluster.Cluster) ([]*k8s.PodInfo, error) {
+	if f.listRuntimePodsCalled == nil {
+		f.listRuntimePodsCalled = map[uint]int{}
+	}
+	f.listRuntimePodsCalled[c.ID]++
 	return f.pods[c.ID], nil
+}
+
+func (f *fakeK8sClusterSource) ReadK8sPodLogs(context.Context, *cluster.Cluster, string, int64, *time.Time) (string, error) {
+	return "", nil
+}
+
+func (f *fakeK8sClusterSource) ReadK8sEffectiveConfigFiles(context.Context, *cluster.Cluster) (string, map[string]string, error) {
+	return "", map[string]string{}, nil
+}
+
+func (f *fakeK8sClusterSource) ListK8sWarningEvents(context.Context, *cluster.Cluster, []*k8s.PodInfo) ([]k8s.WarningEvent, error) {
+	return []k8s.WarningEvent{}, nil
 }
 
 type fakeSingleClusterHealth struct {
@@ -331,6 +383,9 @@ func TestClusterDashboard_k8sInventoryFromStatusAndPodsAndDirectSignals(t *testi
 		if err != nil {
 			t.Fatalf("GetClusterDashboard: %v", err)
 		}
+		if len(got.Clusters) != 1 || got.Clusters[0].InfraType != string(infra.TypeK8sSession) {
+			t.Fatalf("expected cluster card with infra_type=kubernetes_session, got %+v", got.Clusters)
+		}
 		if len(got.Nodes) != 2 {
 			t.Fatalf("expected 2 k8s pod rows, got %+v", got.Nodes)
 		}
@@ -351,7 +406,7 @@ func TestClusterDashboard_k8sInventoryFromStatusAndPodsAndDirectSignals(t *testi
 		}
 	})
 
-	t.Run("falls back to GetK8sPods when statusInfo.Nodes is empty", func(t *testing.T) {
+	t.Run("falls back to K8sRuntimeAccessor.ListK8sRuntimePods when statusInfo.Nodes is empty", func(t *testing.T) {
 		src := &fakeK8sClusterSource{
 			clusters: []*cluster.Cluster{externalCluster},
 			statuses: map[uint]*cluster.ClusterStatusInfo{
@@ -381,6 +436,9 @@ func TestClusterDashboard_k8sInventoryFromStatusAndPodsAndDirectSignals(t *testi
 		if err != nil {
 			t.Fatalf("GetClusterDashboard: %v", err)
 		}
+		if src.listRuntimePodsCalled[14] != 1 {
+			t.Fatalf("expected ListK8sRuntimePods called once for cluster 14, got %d", src.listRuntimePodsCalled[14])
+		}
 		if len(got.Nodes) != 2 {
 			t.Fatalf("expected 2 fallback pod rows, got %+v", got.Nodes)
 		}
@@ -393,12 +451,94 @@ func TestClusterDashboard_k8sInventoryFromStatusAndPodsAndDirectSignals(t *testi
 	})
 }
 
-func TestClusterDetail_schedMembersReferenceUsesStatusTotalNodes(t *testing.T) {
+func TestClusterDashboard_excludesAppTemplatesAndDrillsDownEphemeralInstance(t *testing.T) {
+	withPrometheus(t, false)
+	hostID := uint(15)
+	bmCluster := &cluster.Cluster{ID: 1, Name: "bm-prod", Version: "3.1.0", InfraType: ""}
+	sessCluster := &cluster.Cluster{ID: 14, Name: "k8s-sess", Version: "3.1.0", InfraType: string(infra.TypeK8sSession), K8sHostID: &hostID}
+	appTpl := &cluster.Cluster{ID: 18, Name: "app-tpl", Version: "3.1.0", InfraType: string(infra.TypeK8sAppTemplate), K8sHostID: &hostID}
+	appInst := &cluster.Cluster{ID: 17, Name: "app-inst-17", Version: "3.1.0", InfraType: string(infra.TypeK8sAppInstance), AutoRegistered: true, K8sHostID: &hostID}
+
+	src := &fakeK8sClusterSource{
+		clusters: []*cluster.Cluster{bmCluster, sessCluster, appTpl},
+		byID: map[uint]*cluster.Cluster{
+			1:  bmCluster,
+			14: sessCluster,
+			17: appInst,
+			18: appTpl,
+		},
+		nodes: map[uint][]*cluster.NodeInfo{
+			1: {{ID: 101, HostIP: "10.0.0.1", HazelcastPort: 5801, Role: cluster.NodeRoleMasterWorker, Status: cluster.NodeStatusRunning, IsOnline: true}},
+		},
+		pods: map[uint][]*k8s.PodInfo{
+			14: {{Name: "sess-master-0", Role: "master", PodIP: "10.244.0.10", Ready: true, Phase: "Running"}},
+			17: {
+				{Name: "app-17-master-0", Role: "master", PodIP: "10.244.1.10", Ready: false, Phase: "Failed"},
+				{Name: "app-17-worker-0", Role: "worker", PodIP: "10.244.1.11", Ready: false, Phase: "Succeeded"},
+			},
+		},
+	}
+
+	svc := NewClusterDashboardService(
+		fakeSingleClusterHealth{items: []*monitoring.ClusterHealthItem{
+			{ClusterID: 1, HealthStatus: "healthy", TotalNodes: 1, OnlineNodes: 1},
+			{ClusterID: 14, HealthStatus: "healthy", TotalNodes: 1, OnlineNodes: 1},
+		}},
+		src,
+		fakeRunning{},
+	)
+	svc.now = func() time.Time { return time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC) }
+
+	all, err := svc.GetClusterDashboard(context.Background(), 0, "1h", nil)
+	if err != nil {
+		t.Fatalf("GetClusterDashboard(0): %v", err)
+	}
+	if len(all.Clusters) != 2 {
+		t.Fatalf("expected only 2 persistent clusters, got %+v", all.Clusters)
+	}
+	if all.Clusters[0].ID != 1 || all.Clusters[0].InfraType != string(infra.TypeBareMetal) {
+		t.Fatalf("unexpected bare-metal card: %+v", all.Clusters[0])
+	}
+	if all.Clusters[1].ID != 14 || all.Clusters[1].InfraType != string(infra.TypeK8sSession) {
+		t.Fatalf("unexpected k8s session card: %+v", all.Clusters[1])
+	}
+	if len(all.Nodes) != 2 {
+		t.Fatalf("expected 2 nodes from persistent clusters only, got %+v", all.Nodes)
+	}
+
+	instView, err := svc.GetClusterDashboard(context.Background(), 17, "1h", nil)
+	if err != nil {
+		t.Fatalf("GetClusterDashboard(17): %v", err)
+	}
+	if len(instView.Clusters) != 2 {
+		t.Fatalf("card list should still keep persistent clusters only, got %+v", instView.Clusters)
+	}
+	if src.listRuntimePodsCalled[17] != 1 {
+		t.Fatalf("expected ListK8sRuntimePods called for ephemeral app instance 17, got %d", src.listRuntimePodsCalled[17])
+	}
+	if len(instView.Nodes) != 2 || instView.Nodes[0].Instance != "app-17-master-0" || instView.Nodes[0].Status != "error" || instView.Nodes[1].Status != "stopped" {
+		t.Fatalf("unexpected ephemeral app instance nodes: %+v", instView.Nodes)
+	}
+
+	tplView, err := svc.GetClusterDashboard(context.Background(), 18, "1h", nil)
+	if err != nil {
+		t.Fatalf("GetClusterDashboard(18): %v", err)
+	}
+	if len(tplView.Nodes) != 0 {
+		t.Fatalf("expected empty nodes for app template 18, got %+v", tplView.Nodes)
+	}
+}
+
+func TestClusterDetail_schedMembersReferenceUsesStatusTotalNodesAndCapabilities(t *testing.T) {
 	withPrometheus(t, true)
 	src := &fakeK8sClusterSource{
-		clusters: []*cluster.Cluster{{ID: 14, Name: "e2e-sess", InfraType: string(infra.TypeK8sSession)}},
+		clusters: []*cluster.Cluster{
+			{ID: 14, Name: "e2e-sess", InfraType: string(infra.TypeK8sSession)},
+			{ID: 18, Name: "app-tpl", InfraType: string(infra.TypeK8sAppTemplate)},
+		},
 		statuses: map[uint]*cluster.ClusterStatusInfo{
 			14: {ClusterID: 14, TotalNodes: 3, OnlineNodes: 3},
+			18: {ClusterID: 18, TotalNodes: 0, OnlineNodes: 0},
 		},
 	}
 	svc := NewClusterDashboardService(fakeSingleClusterHealth{}, src, fakeRunning{})
@@ -409,7 +549,7 @@ func TestClusterDetail_schedMembersReferenceUsesStatusTotalNodes(t *testing.T) {
 
 	got, err := svc.GetClusterDetail(context.Background(), 14, "1h", nil, "sched")
 	if err != nil {
-		t.Fatalf("GetClusterDetail: %v", err)
+		t.Fatalf("GetClusterDetail(14): %v", err)
 	}
 	var members *DetailPanel
 	for i := range got.Panels {
@@ -419,6 +559,16 @@ func TestClusterDetail_schedMembersReferenceUsesStatusTotalNodes(t *testing.T) {
 	}
 	if members == nil || members.Reference == nil || *members.Reference != 3 {
 		t.Fatalf("expected members reference=3 from status.TotalNodes, got %+v", members)
+	}
+
+	tplDetail, err := svc.GetClusterDetail(context.Background(), 18, "1h", nil, "sched")
+	if err != nil {
+		t.Fatalf("GetClusterDetail(18): %v", err)
+	}
+	for i := range tplDetail.Panels {
+		if tplDetail.Panels[i].Key == "members" && tplDetail.Panels[i].Reference != nil {
+			t.Fatalf("expected nil members reference for app template 18, got %+v", *tplDetail.Panels[i].Reference)
+		}
 	}
 }
 
@@ -432,31 +582,162 @@ func (fakeK8sHostInventory) List(context.Context, *host.HostFilter) ([]*host.Hos
 	}, 2, nil
 }
 
-func TestHostDashboard_k8sClusterFilterAndEntryFields(t *testing.T) {
+func TestHostDashboard_planAOnlyReturnsBareMetalHosts(t *testing.T) {
 	withPrometheus(t, false)
 	hostID := uint(15)
 	src := &fakeK8sClusterSource{
 		clusters: []*cluster.Cluster{
+			{
+				ID:        1,
+				Name:      "bm-cluster",
+				InfraType: string(infra.TypeBareMetal),
+			},
 			{
 				ID:        14,
 				Name:      "e2e-sess",
 				InfraType: string(infra.TypeK8sSession),
 				K8sHostID: &hostID,
 			},
+			{
+				ID:        18,
+				Name:      "app-tpl",
+				InfraType: string(infra.TypeK8sAppTemplate),
+				K8sHostID: &hostID,
+			},
+		},
+		nodes: map[uint][]*cluster.NodeInfo{
+			1: {{ID: 10, HostID: 1}},
 		},
 	}
 	svc := NewHostDashboardService(fakeK8sHostInventory{}, src)
 	svc.now = func() time.Time { return time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC) }
 
-	got, err := svc.GetHostDashboard(context.Background(), 14, "1h", nil)
+	all, err := svc.GetHostDashboard(context.Background(), 0, "1h", nil)
 	if err != nil {
-		t.Fatalf("GetHostDashboard: %v", err)
+		t.Fatalf("GetHostDashboard(0): %v", err)
 	}
-	if len(got.Hosts) != 1 {
-		t.Fatalf("expected k8s host 15 for cluster_id=14, got %+v", got.Hosts)
+	if len(all.Hosts) != 1 || all.Hosts[0].ID != 1 || all.Hosts[0].HostType != string(host.HostTypeBareMetal) {
+		t.Fatalf("expected only bare-metal host 1, got %+v", all.Hosts)
 	}
-	entry := got.Hosts[0]
-	if entry.ID != 15 || entry.HostType != "kubernetes" || entry.Status != "connected" || !entry.IsOnline || entry.K8sAPIURL != "https://10.0.0.15:6443" || entry.MetricsSupported {
-		t.Fatalf("unexpected k8s HomeHostEntry: %+v", entry)
+
+	bmScoped, err := svc.GetHostDashboard(context.Background(), 1, "1h", nil)
+	if err != nil {
+		t.Fatalf("GetHostDashboard(1): %v", err)
+	}
+	if len(bmScoped.Hosts) != 1 || bmScoped.Hosts[0].ID != 1 {
+		t.Fatalf("expected bare-metal host 1 for cluster 1, got %+v", bmScoped.Hosts)
+	}
+
+	for _, k8sClusterID := range []uint{14, 18} {
+		got, err := svc.GetHostDashboard(context.Background(), k8sClusterID, "1h", nil)
+		if err != nil {
+			t.Fatalf("GetHostDashboard(%d): %v", k8sClusterID, err)
+		}
+		if got.Hosts == nil || len(got.Hosts) != 0 {
+			t.Fatalf("expected empty bare-metal hosts list for k8s cluster %d, got %+v", k8sClusterID, got.Hosts)
+		}
+	}
+}
+
+type fakeAppTemplateJobSource struct {
+	templateClusterID uint
+	lastCalendarID    uint
+	lastAnnotationID  uint
+}
+
+func (f *fakeAppTemplateJobSource) DescribeJobsForDashboard(_ context.Context, _ executionapp.Actor, ids []uint) (map[uint]syncapp.JobBrief, error) {
+	out := map[uint]syncapp.JobBrief{}
+	for _, id := range ids {
+		if id == 26 {
+			out[id] = syncapp.JobBrief{
+				ID:        26,
+				TaskID:    88,
+				ClusterID: f.templateClusterID,
+				Name:      "k8s-app-batch-job",
+				Sources:   []string{"FakeSource"},
+				Sinks:     []string{"Console"},
+				Viewable:  true,
+			}
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeAppTemplateJobSource) JobRunCalendar(_ context.Context, clusterID uint, weeks int, _ time.Time) (*syncapp.JobCalendar, error) {
+	f.lastCalendarID = clusterID
+	return &syncapp.JobCalendar{Weeks: weeks, EndDate: "2026-11-28"}, nil
+}
+
+func (f *fakeAppTemplateJobSource) JobAnnotationsBetween(_ context.Context, _ executionapp.Actor, clusterID uint, _, _ time.Time) ([]syncapp.JobAnnotation, error) {
+	f.lastAnnotationID = clusterID
+	return []syncapp.JobAnnotation{{TsMs: 1000, Kind: "job_failed", Title: "k8s-app-failed", JobID: 23, TaskID: 87, Viewable: true}}, nil
+}
+
+func TestJobAndVolumeDashboard_preserveK8sAppTemplateJobs(t *testing.T) {
+	withPrometheus(t, true)
+	const appTplID = uint(18)
+
+	jobSource := &fakeAppTemplateJobSource{templateClusterID: appTplID}
+	var jobQueries []string
+	jobSvc := NewJobDashboardService(jobSource)
+	jobSvc.now = func() time.Time { return time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC) }
+	jobSvc.rangeQuery = func(_ context.Context, q string, _, _ time.Time, _ int) ([]promquery.Series, error) {
+		recordQuery(&jobQueries, q)
+		return []promquery.Series{{Metric: map[string]string{}, Points: [][2]float64{{1000, 12}}}}, nil
+	}
+	jobSvc.instantQuery = func(_ context.Context, q string, _ time.Time) ([]promquery.Sample, error) {
+		recordQuery(&jobQueries, q)
+		if strings.Contains(q, "increase(stx_job_sink_write_rows_total") {
+			return []promquery.Sample{{Metric: map[string]string{"job_id": "26"}, Value: 3600}}, nil
+		}
+		return nil, nil
+	}
+
+	gotJobs, err := jobSvc.GetJobDashboard(context.Background(), executionapp.Actor{UserID: 1, IsAdmin: true}, appTplID, "1h", nil, 16)
+	if err != nil {
+		t.Fatalf("GetJobDashboard(appTplID): %v", err)
+	}
+	if jobSource.lastCalendarID != appTplID || jobSource.lastAnnotationID != appTplID {
+		t.Fatalf("expected job calendar & annotations scoped to app template %d, got cal=%d ann=%d", appTplID, jobSource.lastCalendarID, jobSource.lastAnnotationID)
+	}
+	if len(gotJobs.TopWrite) != 1 || gotJobs.TopWrite[0].JobID != 26 || gotJobs.TopWrite[0].ClusterID != appTplID {
+		t.Fatalf("expected k8s app template job in top_write, got %+v", gotJobs.TopWrite)
+	}
+	if len(gotJobs.Annotations) != 1 || gotJobs.Annotations[0].JobID != 23 {
+		t.Fatalf("expected failed k8s app template job annotation preserved, got %+v", gotJobs.Annotations)
+	}
+	if len(gotJobs.Throughput) != 4 || len(gotJobs.Throughput[0].Points) != 1 {
+		t.Fatalf("expected throughput curves for k8s app template jobs, got %+v", gotJobs.Throughput)
+	}
+	for _, q := range jobQueries {
+		if !strings.Contains(q, `cluster_id="18"`) {
+			t.Fatalf("expected job query scoped to app template cluster_id=18, got %s", q)
+		}
+	}
+
+	clusterSource := &fakeK8sClusterSource{
+		clusters: []*cluster.Cluster{
+			{ID: appTplID, Name: "cli-e2e-app-h14", InfraType: string(infra.TypeK8sAppTemplate)},
+		},
+	}
+	volSvc := NewVolumeService(nil, clusterSource)
+	volSvc.now = func() time.Time { return time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC) }
+	volSvc.oldestSample = func() (time.Time, bool) { return time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC), true }
+	volSvc.instantQuery = func(_ context.Context, _ string, _ time.Time) ([]promquery.Sample, error) {
+		return []promquery.Sample{{Metric: map[string]string{"cluster_id": "18"}, Value: 500}}, nil
+	}
+	volSvc.rangeQuery = func(_ context.Context, _ string, start, end time.Time, _ int) ([]promquery.Series, error) {
+		return []promquery.Series{{Metric: map[string]string{"cluster_id": "18"}, Points: [][2]float64{{float64(end.UnixMilli()), 500}}}}, nil
+	}
+
+	gotVol, err := volSvc.GetVolume(context.Background(), executionapp.Actor{UserID: 1, IsAdmin: true}, appTplID, "1h", nil, "quarter_hour", "cluster")
+	if err != nil {
+		t.Fatalf("GetVolume(appTplID): %v", err)
+	}
+	if gotVol.Totals == nil || gotVol.Totals.Window.WriteRows != 500 || gotVol.Totals.Window.ReadRows != 500 {
+		t.Fatalf("expected k8s app template volume totals preserved, got %+v", gotVol.Totals)
+	}
+	if gotVol.Groups["18"] != "cli-e2e-app-h14" {
+		t.Fatalf("expected app template cluster name resolved in volume split=cluster, got %+v", gotVol.Groups)
 	}
 }

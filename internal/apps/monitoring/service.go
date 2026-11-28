@@ -144,15 +144,34 @@ func (s *Service) collectOverviewActiveAlertStats(ctx context.Context, clusters 
 	return statsMap
 }
 
+func isRuntimeMonitoringCluster(c *cluster.Cluster) bool {
+	if c == nil {
+		return false
+	}
+	caps := c.Capabilities()
+	return caps.CountsAsRuntimeCluster && caps.HasPersistentNodes
+}
+
+func filterRuntimeMonitoringClusters(clusters []*cluster.Cluster) []*cluster.Cluster {
+	filtered := make([]*cluster.Cluster, 0, len(clusters))
+	for _, c := range clusters {
+		if isRuntimeMonitoringCluster(c) {
+			filtered = append(filtered, c)
+		}
+	}
+	return filtered
+}
+
 func (s *Service) GetOverview(ctx context.Context) (*OverviewData, error) {
 	now := timex.Now()
 	since24h := now.Add(-24 * time.Hour)
 	since1h := now.Add(-1 * time.Hour)
 
-	clusters, _, err := s.clusterService.List(ctx, &cluster.ClusterFilter{Page: 1, PageSize: 1000})
+	rawClusters, _, err := s.clusterService.List(ctx, &cluster.ClusterFilter{Page: 1, PageSize: 1000})
 	if err != nil {
 		return nil, err
 	}
+	clusters := filterRuntimeMonitoringClusters(rawClusters)
 
 	alertStatsMap := s.collectOverviewActiveAlertStats(ctx, clusters, now)
 
@@ -597,10 +616,14 @@ func (s *Service) collectManagedMetricsTargets(ctx context.Context) ([]*managedM
 	seen := make(map[string]struct{})
 
 	for _, c := range clusters {
-		if c == nil || c.IsK8sAppTemplate() {
+		if c == nil {
 			continue
 		}
-		if c.IsKubernetes() {
+		caps := c.Capabilities()
+		if !caps.SupportsRuntimeMetricsScrape {
+			continue
+		}
+		if caps.IsKubernetes {
 			results = append(results, s.collectK8sMetricsTargets(ctx, c, metricsPath)...)
 			continue
 		}
@@ -981,7 +1004,11 @@ func (s *Service) SetK8sClientManager(mgr *k8s.ClientManager) {
 
 func (s *Service) collectK8sMetricsTargets(ctx context.Context, c *cluster.Cluster, metricsPath string) []*managedMetricsTarget {
 	out := []*managedMetricsTarget{}
-	if s.k8sManager == nil || c == nil || c.IsApplication() {
+	if s.k8sManager == nil || c == nil {
+		return out
+	}
+	caps := c.Capabilities()
+	if !caps.IsKubernetes || !caps.SupportsRuntimeMetricsScrape {
 		return out
 	}
 	cfg := c.K8sSessionConfig()

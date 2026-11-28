@@ -170,26 +170,26 @@ func (s *HostDashboardService) GetHostDashboard(ctx context.Context, clusterID u
 		StepSeconds: step, Hosts: []HomeHostEntry{},
 	}
 
-	hosts, _, err := s.hosts.List(ctx, &host.HostFilter{})
+	hosts, _, err := s.hosts.List(ctx, &host.HostFilter{HostType: host.HostTypeBareMetal})
 	if err != nil {
 		return nil, fmt.Errorf("list hosts: %w", err)
 	}
 	allowed := map[uint]bool(nil)
 	if clusterID > 0 && s.clusters != nil {
-		nodes, err := s.clusters.GetNodes(ctx, clusterID)
-		if err != nil {
-			return nil, fmt.Errorf("list cluster nodes: %w", err)
-		}
-		allowed = map[uint]bool{}
-		for _, node := range nodes {
-			if node != nil && node.HostID > 0 {
-				allowed[node.HostID] = true
+		if getter, ok := s.clusters.(hostClusterGetter); ok {
+			if c, getErr := getter.Get(ctx, clusterID); getErr == nil && c != nil && !c.Capabilities().SupportsAgentMonitorConfig {
+				allowed = map[uint]bool{}
 			}
 		}
-		if getter, ok := s.clusters.(hostClusterGetter); ok {
-			if c, getErr := getter.Get(ctx, clusterID); getErr == nil && c != nil {
-				if hid := k8sClusterHostID(c); hid > 0 {
-					allowed[hid] = true
+		if allowed == nil {
+			nodes, err := s.clusters.GetNodes(ctx, clusterID)
+			if err != nil {
+				return nil, fmt.Errorf("list cluster nodes: %w", err)
+			}
+			allowed = map[uint]bool{}
+			for _, node := range nodes {
+				if node != nil && node.HostID > 0 {
+					allowed[node.HostID] = true
 				}
 			}
 		}
@@ -197,6 +197,9 @@ func (s *HostDashboardService) GetHostDashboard(ctx context.Context, clusterID u
 	entries := []*host.Host{}
 	for _, item := range hosts {
 		if item == nil {
+			continue
+		}
+		if item.HostType != "" && item.HostType != host.HostTypeBareMetal {
 			continue
 		}
 		if allowed != nil && !allowed[item.ID] {
@@ -215,16 +218,20 @@ func (s *HostDashboardService) GetHostDashboard(ctx context.Context, clusterID u
 	heartbeatTimeout, processStartedAt := s.hostLivenessBounds()
 	for _, item := range entries {
 		info := item.ToHostInfo(heartbeatTimeout, processStartedAt)
+		hostType := item.HostType
+		if hostType == "" {
+			hostType = host.HostTypeBareMetal
+		}
 		entry := HomeHostEntry{
 			ID:               item.ID,
 			Name:             item.Name,
 			IP:               item.IPAddress,
-			HostType:         string(item.HostType),
+			HostType:         string(hostType),
 			Status:           string(info.Status),
 			IsOnline:         info.IsOnline,
 			K8sAPIURL:        info.K8sAPIURL,
 			AgentStatus:      string(item.AgentStatus),
-			MetricsSupported: item.HostType == host.HostTypeBareMetal && strings.TrimSpace(item.AgentID) != "",
+			MetricsSupported: strings.TrimSpace(item.AgentID) != "",
 			CPUCores:         item.CPUCores,
 			TotalMemoryBytes: item.TotalMemory,
 			Panels:           []DetailPanel{},

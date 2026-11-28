@@ -28,7 +28,6 @@ import {
   DialogContent as ArcDialogContent,
 } from '@/components/arc/dialog/dialog';
 import {DropdownMenu as ArcDropdownMenu} from '@/components/arc/dropdown-menu/dropdown-menu';
-import {Input as ArcInput} from '@/components/arc/input/input';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import {
   Tabs as ArcTabs,
@@ -50,9 +49,6 @@ import {
 } from '@/lib/cluster-capabilities';
 import {
   ArrowLeft,
-  Play,
-  Square,
-  RotateCcw,
   Pencil,
   Trash2,
   RefreshCw,
@@ -64,9 +60,6 @@ import {
   Database,
   Layers,
   MoreHorizontal,
-  Cpu,
-  SlidersHorizontal,
-  HelpCircle,
 } from 'lucide-react';
 import {Tooltip} from '@/components/arc/tooltip/tooltip';
 import {
@@ -109,7 +102,6 @@ import {
   RuntimeStoragePreviewResult,
   RuntimeStorageCheckpointInspectResult,
   RuntimeStorageIMAPInspectResult,
-  StxJavaProxyLogPreviewResult,
   StxJavaProxyStatus,
 } from '@/lib/services/cluster/types';
 import type {UpgradeTaskSummary} from '@/lib/services/st-upgrade';
@@ -124,7 +116,6 @@ import type {ScaleOperationInfo} from '@/lib/services/cluster/scale.types';
 import {EditNodeDialog} from './EditNodeDialog';
 import {ClusterPlugins} from './ClusterPlugins';
 import {ClusterConfigs} from './ClusterConfigs';
-import {deriveProxyContainerMemory} from '@/lib/k8s-proxy-memory';
 import {EngineEventChannelCard} from './EngineEventChannelCard';
 import {SeaTunnelObserveMenu} from './SeaTunnelObserveMenu';
 import {RuntimeStorageEditor} from './RuntimeStorageEditor';
@@ -134,7 +125,9 @@ import {ClusterDetailSkeleton} from './ClusterDetailSkeleton';
 import {K8sNodesPanel} from './K8sNodesPanel';
 import {K8sAppRunsPanel} from './K8sAppRunsPanel';
 import {K8sAppTemplateDialog} from './K8sAppTemplateDialog';
+import {mapClusterDetailTabToTemplatePanel} from './K8sAppTemplateDrawer';
 import {K8sUpgradeImageDialog} from './K8sUpgradeImageDialog';
+import {StxJavaProxyPanel} from './StxJavaProxyPanel';
 import {ClusterNodeLogDialog} from './ClusterNodeLogDialog';
 import {
   baselinePidsFromNodes,
@@ -156,19 +149,6 @@ import {CopyButton} from '@/components/arc/copy-button/copy-button';
 
 interface ClusterDetailProps {
   clusterId: number;
-}
-
-function getRoleTranslationKey(role: string): string {
-  if (!role || typeof role !== 'string') {
-    return 'undefined';
-  }
-  if (role === 'master/worker') {
-    return 'masterWorker';
-  }
-  if (role === 'master' || role === 'worker') {
-    return role;
-  }
-  return 'undefined';
 }
 
 function formatBytes(bytes?: number): string {
@@ -290,29 +270,6 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
   const [eventChannel, setEventChannel] =
     useState<SyncEventChannelStatus | null>(null);
   const [stxJavaProxyLoading, setStxJavaProxyLoading] = useState(false);
-  const [stxJavaProxyLogLoading, setStxJavaProxyLogLoading] = useState(false);
-  const [stxJavaProxyLogOpen, setStxJavaProxyLogOpen] = useState(false);
-  const [stxJavaProxyLogResult, setStxJavaProxyLogResult] =
-    useState<StxJavaProxyLogPreviewResult | null>(null);
-  const [stxJavaProxyOperating, setStxJavaProxyOperating] = useState<
-    'start' | 'stop' | 'restart' | null
-  >(null);
-  const [stxJavaProxyConfigOpen, setStxJavaProxyConfigOpen] = useState(false);
-  const [stxJavaProxyJvmPreset, setStxJavaProxyJvmPreset] = useState<
-    '512m' | '1024m' | '2048m' | '4096m' | 'custom'
-  >('512m');
-  const [stxJavaProxyJvmOptsInput, setStxJavaProxyJvmOptsInput] = useState('');
-  const [stxJavaProxyRestartOnSave, setStxJavaProxyRestartOnSave] =
-    useState(true);
-  const [stxJavaProxySaving, setStxJavaProxySaving] = useState(false);
-  const proxyPollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const clearProxyPollTimer = useCallback(() => {
-    if (proxyPollTimerRef.current !== null) {
-      clearTimeout(proxyPollTimerRef.current);
-      proxyPollTimerRef.current = null;
-    }
-  }, []);
-  useEffect(() => clearProxyPollTimer, [clearProxyPollTimer]);
   const [runtimeStorageLoading, setRuntimeStorageLoading] = useState(false);
   const [runtimeStorageValidationLoading, setRuntimeStorageValidationLoading] =
     useState<'checkpoint' | 'imap' | null>(null);
@@ -420,6 +377,17 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
       : resolvedRoute.opsView;
 
   useEffect(() => {
+    if (!cluster || !clusterCaps.isK8sAppTemplate) {
+      return;
+    }
+    const targetPanel = mapClusterDetailTabToTemplatePanel(rawTabParam);
+    router.replace(`/clusters?template=${cluster.id}&panel=${targetPanel}`);
+  }, [cluster, clusterCaps.isK8sAppTemplate, rawTabParam, router]);
+
+  useEffect(() => {
+    if (clusterCaps.isK8sAppTemplate) {
+      return;
+    }
     const rewrite = getLegacyClusterRouteRewrite(rawTabParam, resolvedRoute, {
       clusterDataReady: !loading,
     });
@@ -427,7 +395,13 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
       return;
     }
     updateRouteQuery(rewrite.tab, rewrite.view);
-  }, [loading, rawTabParam, resolvedRoute, updateRouteQuery]);
+  }, [
+    clusterCaps.isK8sAppTemplate,
+    loading,
+    rawTabParam,
+    resolvedRoute,
+    updateRouteQuery,
+  ]);
 
   const requestRouteChange = useCallback(
     (tab: ClusterDetailTab, view?: string | null) => {
@@ -913,7 +887,11 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
   );
 
   const loadStxJavaProxyStatus = useCallback(async () => {
-    if (clusterRef.current && !clusterCapsRef.current.supportsCompanionProxy) {
+    if (
+      clusterRef.current &&
+      (clusterCapsRef.current.isK8sAppTemplate ||
+        !clusterCapsRef.current.supportsCompanionProxy)
+    ) {
       setStxJavaProxy(null);
       return null;
     }
@@ -931,165 +909,6 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
       setStxJavaProxyLoading(false);
     }
   }, [clusterId]);
-
-  const handleStxJavaProxyOperation = useCallback(
-    async (operation: 'start' | 'stop' | 'restart') => {
-      setStxJavaProxyOperating(operation);
-      try {
-        const result =
-          operation === 'start'
-            ? await services.cluster.startStxJavaProxySafe(clusterId)
-            : operation === 'stop'
-              ? await services.cluster.stopStxJavaProxySafe(clusterId)
-              : await services.cluster.restartStxJavaProxySafe(clusterId);
-        if (!result.success || !result.data) {
-          toast.error(
-            result.error || t(`cluster.stxJavaProxy.${operation}Error`),
-          );
-          return;
-        }
-        setStxJavaProxy(result.data);
-        toast.success(
-          result.data.message || t(`cluster.stxJavaProxy.${operation}Success`),
-        );
-      } finally {
-        setStxJavaProxyOperating(null);
-      }
-    },
-    [clusterId, t],
-  );
-
-  const handlePreviewStxJavaProxyLog = useCallback(async () => {
-    setStxJavaProxyLogLoading(true);
-    try {
-      const result = await services.cluster.previewStxJavaProxyServiceLogSafe(
-        clusterId,
-        {
-          lines: 300,
-        },
-      );
-      if (!result.success || !result.data) {
-        toast.error(
-          result.error || t('cluster.stxJavaProxy.viewRuntimeLogError'),
-        );
-        return;
-      }
-      setStxJavaProxyLogResult(result.data);
-      setStxJavaProxyLogOpen(true);
-    } finally {
-      setStxJavaProxyLogLoading(false);
-    }
-  }, [clusterId, t]);
-
-  const handleOpenStxJavaProxyConfig = useCallback(() => {
-    const currentOpts = (stxJavaProxy?.jvm_opts || '').trim();
-    setStxJavaProxyJvmOptsInput(currentOpts);
-    setStxJavaProxyRestartOnSave(true);
-    if (!currentOpts || currentOpts.includes('-Xmx512m')) {
-      setStxJavaProxyJvmPreset('512m');
-    } else if (
-      currentOpts.includes('-Xmx1024m') ||
-      currentOpts.includes('-Xmx1g') ||
-      currentOpts.includes('-Xmx1G')
-    ) {
-      setStxJavaProxyJvmPreset('1024m');
-    } else if (
-      currentOpts.includes('-Xmx2048m') ||
-      currentOpts.includes('-Xmx2g') ||
-      currentOpts.includes('-Xmx2G')
-    ) {
-      setStxJavaProxyJvmPreset('2048m');
-    } else if (
-      currentOpts.includes('-Xmx4096m') ||
-      currentOpts.includes('-Xmx4g') ||
-      currentOpts.includes('-Xmx4G')
-    ) {
-      setStxJavaProxyJvmPreset('4096m');
-    } else {
-      setStxJavaProxyJvmPreset('custom');
-    }
-    setStxJavaProxyConfigOpen(true);
-  }, [stxJavaProxy?.jvm_opts]);
-
-  const handleSelectJvmPreset = useCallback(
-    (preset: '512m' | '1024m' | '2048m' | '4096m' | 'custom') => {
-      setStxJavaProxyJvmPreset(preset);
-      switch (preset) {
-        case '512m':
-          setStxJavaProxyJvmOptsInput('-Xms64m -Xmx512m');
-          break;
-        case '1024m':
-          setStxJavaProxyJvmOptsInput('-Xms128m -Xmx1024m');
-          break;
-        case '2048m':
-          setStxJavaProxyJvmOptsInput('-Xms256m -Xmx2048m');
-          break;
-        case '4096m':
-          setStxJavaProxyJvmOptsInput('-Xms512m -Xmx4096m');
-          break;
-        case 'custom':
-          break;
-      }
-    },
-    [],
-  );
-
-  const handleSaveStxJavaProxyConfig = useCallback(async () => {
-    setStxJavaProxySaving(true);
-    try {
-      const result = await services.cluster.updateStxJavaProxyConfigSafe(
-        clusterId,
-        {
-          jvm_opts: stxJavaProxyJvmOptsInput.trim(),
-          restart: stxJavaProxyRestartOnSave,
-        },
-      );
-      if (!result.success || !result.data) {
-        toast.error(
-          result.error || t('cluster.stxJavaProxy.configFailed'),
-        );
-        return;
-      }
-      setStxJavaProxy(result.data);
-      toast.success(
-        result.data.message || t('cluster.stxJavaProxy.configSuccess'),
-      );
-      setStxJavaProxyConfigOpen(false);
-      void loadStxJavaProxyStatus();
-      if (stxJavaProxyRestartOnSave) {
-        clearProxyPollTimer();
-        let attempt = 0;
-        const chain = async () => {
-          attempt += 1;
-          const status = await loadStxJavaProxyStatus();
-          const healthy = Boolean(
-            status &&
-            typeof status === 'object' &&
-            ((status as {healthy?: boolean}).healthy || (status as {status?: string}).status === 'running'),
-          );
-          if (!healthy && attempt < 12) {
-            proxyPollTimerRef.current = setTimeout(() => {
-              void chain();
-            }, 5000);
-          } else {
-            proxyPollTimerRef.current = null;
-          }
-        };
-        proxyPollTimerRef.current = setTimeout(() => {
-          void chain();
-        }, 5000);
-      }
-    } finally {
-      setStxJavaProxySaving(false);
-    }
-  }, [
-    clusterId,
-    stxJavaProxyJvmOptsInput,
-    stxJavaProxyRestartOnSave,
-    t,
-    loadStxJavaProxyStatus,
-    clearProxyPollTimer,
-  ]);
 
   const handleStartInspection = useCallback(async () => {
     setInspectionStarting(true);
@@ -1155,6 +974,12 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
     if (!loadedClusterKey || !clusterRef.current) {
       return;
     }
+    if (clusterCapsRef.current.isK8sAppTemplate) {
+      setRuntimeStorage(null);
+      setStxJavaProxy(null);
+      setEventChannel(null);
+      return;
+    }
     if (supportsClusterRuntimeStorageQuery(clusterRef.current)) {
       void loadRuntimeStorage();
     } else {
@@ -1178,11 +1003,20 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
   ]);
 
   useEffect(() => {
+    if (!cluster || clusterCaps.isK8sAppTemplate) {
+      return;
+    }
     void loadUpgradeTasks(upgradeTasksPage, upgradeTasksPageSize);
-  }, [loadUpgradeTasks, upgradeTasksPage, upgradeTasksPageSize]);
+  }, [
+    cluster,
+    clusterCaps.isK8sAppTemplate,
+    loadUpgradeTasks,
+    upgradeTasksPage,
+    upgradeTasksPageSize,
+  ]);
 
   useEffect(() => {
-    if (!clusterRef.current) {
+    if (!clusterRef.current || clusterCapsRef.current.isK8sAppTemplate) {
       return;
     }
     if (
@@ -1615,6 +1449,10 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
     );
   }
 
+  if (clusterCaps.isK8sAppTemplate) {
+    return <ClusterDetailSkeleton />;
+  }
+
   const canDelete = clusterCaps.isKubernetes
     ? cluster.status !== ClusterStatus.DEPLOYING
     : cluster.status !== ClusterStatus.RUNNING &&
@@ -2003,7 +1841,9 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
               size='sm'
               variant='secondary'
               onClick={() =>
-                router.push(`/clusters/${cluster.parent_cluster_id}`)
+                router.push(
+                  `/clusters?template=${cluster.parent_cluster_id}&panel=overview`,
+                )
               }
             >
               {t('cluster.k8s.appParentTemplate')} #{cluster.parent_cluster_id}
@@ -2321,222 +2161,14 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
               ) : null}
 
               {runtimeView === 'proxy' ? (
-                <div
-                  className='overflow-hidden rounded-(--radius-panel) border border-(--border) bg-card'
-                  data-testid='stx-java-proxy-card'
-                >
-                  <TableLoadingBar loading={stxJavaProxyLoading} />
-                  <div className='px-6 py-5'>
-                    <div className='flex flex-wrap items-center justify-between gap-3 pb-4'>
-                      <div className='flex items-center gap-1.5'>
-                        <h3 className='text-sm font-semibold text-foreground'>
-                          {t('cluster.stxJavaProxy.title')}
-                        </h3>
-                        <Tooltip content={t('cluster.stxJavaProxy.description')} side='top'>
-                          <button
-                              type='button'
-                              className='text-muted-foreground/70 hover:text-foreground'
-                              aria-label={t('cluster.stxJavaProxy.description')}
-                            >
-                              <HelpCircle className='size-3.5' />
-                            </button>
-                        </Tooltip>
-                      </div>
-                      <SoftChip
-                        tone={
-                          stxJavaProxy?.healthy
-                            ? 'emerald'
-                            : stxJavaProxy?.running
-                              ? 'amber'
-                              : 'muted'
-                        }
-                      >
-                        {stxJavaProxy?.healthy
-                          ? t('cluster.stxJavaProxy.healthy')
-                          : stxJavaProxy?.running
-                            ? t('cluster.stxJavaProxy.unhealthy')
-                            : t('cluster.stxJavaProxy.stopped')}
-                      </SoftChip>
-                    </div>
-
-                    {stxJavaProxyLoading && !stxJavaProxy ? (
-                      <div className='space-y-3 border-t-[0.5px] border-border/80 pt-4'>
-                        <Skeleton className='h-20 w-full' />
-                        <Skeleton className='h-9 w-64' />
-                      </div>
-                    ) : (
-                      <>
-                        <dl className='grid grid-cols-2 gap-x-6 gap-y-4 border-t-[0.5px] border-border/80 py-5 text-xs xl:grid-cols-4'>
-                          <div className='min-w-0 space-y-1'>
-                            <dt className='text-muted-foreground'>
-                              {t('cluster.stxJavaProxy.deploymentNode')}
-                            </dt>
-                            <dd className='truncate font-medium text-foreground'>
-                              {stxJavaProxy?.host_name || '-'}
-                              {stxJavaProxy?.role
-                                ? ` (${t(`cluster.roles.${getRoleTranslationKey(stxJavaProxy.role)}`)})`
-                                : ''}
-                            </dd>
-                          </div>
-                          <div className='min-w-0 space-y-1'>
-                            <dt className='text-muted-foreground'>
-                              {t('cluster.stxJavaProxy.endpoint')}
-                            </dt>
-                            <dd
-                              className='truncate font-mono font-medium tabular-nums'
-                              title={stxJavaProxy?.endpoint || '-'}
-                            >
-                              {stxJavaProxy?.endpoint || '-'}
-                            </dd>
-                          </div>
-                          <div className='min-w-0 space-y-1'>
-                            <dt className='text-muted-foreground'>
-                              {t('cluster.stxJavaProxy.pid')}
-                            </dt>
-                            <dd className='font-mono font-medium tabular-nums'>
-                              {stxJavaProxy?.pid ?? '-'}
-                            </dd>
-                          </div>
-                          <div className='min-w-0 space-y-1'>
-                            <dt className='text-muted-foreground'>
-                              {t('cluster.stxJavaProxy.logPath')}
-                            </dt>
-                            <dd
-                              className='truncate font-mono font-medium'
-                              title={stxJavaProxy?.log_path || '-'}
-                            >
-                              {stxJavaProxy?.log_path?.trim()
-                                ? stxJavaProxy.log_path
-                                : '-'}
-                            </dd>
-                          </div>
-                          <div className='min-w-0 space-y-1'>
-                            <dt className='text-muted-foreground'>
-                              {t('cluster.stxJavaProxy.jvmMemoryMax')}
-                            </dt>
-                            <dd className='font-mono font-medium tabular-nums'>
-                              {stxJavaProxy?.jvm_memory?.maxMemoryMb
-                                ? `${stxJavaProxy.jvm_memory.maxMemoryMb} MB`
-                                : '512 MB'}
-                            </dd>
-                          </div>
-                          <div className='min-w-0 space-y-1'>
-                            <dt className='text-muted-foreground'>
-                              {t('cluster.stxJavaProxy.jvmMemoryUsage')}
-                            </dt>
-                            <dd className='font-mono font-medium tabular-nums'>
-                              {stxJavaProxy?.jvm_memory?.usedMemoryBytes != null
-                                ? `${Math.round(stxJavaProxy.jvm_memory.usedMemoryBytes / (1024 * 1024))} MB / ${Math.round((stxJavaProxy.jvm_memory.totalMemoryBytes || 0) / (1024 * 1024))} MB`
-                                : '-'}
-                            </dd>
-                          </div>
-                          <div className='col-span-2 min-w-0 space-y-1'>
-                            <dt className='text-muted-foreground'>
-                              {t('cluster.stxJavaProxy.jvmOpts')}
-                            </dt>
-                            <dd
-                              className='truncate font-mono font-medium'
-                              title={
-                                stxJavaProxy?.jvm_opts ||
-                                t('cluster.stxJavaProxy.jvmOptsDefault')
-                              }
-                            >
-                              {stxJavaProxy?.jvm_opts?.trim()
-                                ? stxJavaProxy.jvm_opts
-                                : t('cluster.stxJavaProxy.jvmOptsDefault')}
-                            </dd>
-                          </div>
-                        </dl>
-
-                        <div
-                          className='border-t-[0.5px] border-border/80 py-4 text-xs text-muted-foreground'
-                          data-testid='stx-java-proxy-status-message'
-                        >
-                          {!stxJavaProxy
-                            ? t('cluster.stxJavaProxy.noStatus')
-                            : stxJavaProxy.message?.trim()
-                              ? stxJavaProxy.message
-                              : stxJavaProxy.healthy
-                                ? t('cluster.stxJavaProxy.healthyReadyHint')
-                                : stxJavaProxy.running
-                                  ? t('cluster.stxJavaProxy.unhealthy')
-                                  : t('cluster.stxJavaProxy.stopped')}
-                        </div>
-
-                        <div className='flex flex-wrap gap-2 border-t-[0.5px] border-border/80 pt-4'>
-                          <ArcButton
-                            type='button'
-                            variant='secondary'
-                            size='sm'
-                            onClick={handleOpenStxJavaProxyConfig}
-                            disabled={
-                              stxJavaProxyLoading ||
-                              stxJavaProxyOperating !== null
-                            }
-                            data-testid='stx-java-proxy-config-btn'
-                          >
-                            <SlidersHorizontal className='size-3.5' aria-hidden />
-                            {t('cluster.stxJavaProxy.configureMemory')}
-                          </ArcButton>
-                          <ArcButton
-                            type='button'
-                            variant='secondary'
-                            size='sm'
-                            onClick={() => void handlePreviewStxJavaProxyLog()}
-                            disabled={stxJavaProxyLoading}
-                            loading={stxJavaProxyLogLoading}
-                            data-testid='stx-java-proxy-view-log'
-                          >
-                            <FileText className='size-3.5' aria-hidden />
-                            {t('cluster.stxJavaProxy.viewRuntimeLog')}
-                          </ArcButton>
-                          <ArcButton
-                            type='button'
-                            variant='secondary'
-                            size='sm'
-                            onClick={() =>
-                              void handleStxJavaProxyOperation('start')
-                            }
-                            disabled={stxJavaProxyOperating !== null}
-                            loading={stxJavaProxyOperating === 'start'}
-                            data-testid='stx-java-proxy-start'
-                          >
-                            <Play className='size-3.5' aria-hidden />
-                            {t('cluster.stxJavaProxy.start')}
-                          </ArcButton>
-                          <ArcButton
-                            type='button'
-                            variant='secondary'
-                            size='sm'
-                            onClick={() =>
-                              void handleStxJavaProxyOperation('restart')
-                            }
-                            disabled={stxJavaProxyOperating !== null}
-                            loading={stxJavaProxyOperating === 'restart'}
-                            data-testid='stx-java-proxy-restart'
-                          >
-                            <RotateCcw className='size-3.5' aria-hidden />
-                            {t('cluster.stxJavaProxy.restart')}
-                          </ArcButton>
-                          <ArcButton
-                            type='button'
-                            variant='secondary'
-                            size='sm'
-                            onClick={() =>
-                              void handleStxJavaProxyOperation('stop')
-                            }
-                            disabled={stxJavaProxyOperating !== null}
-                            loading={stxJavaProxyOperating === 'stop'}
-                            data-testid='stx-java-proxy-stop'
-                          >
-                            <Square className='size-3.5' aria-hidden />
-                            {t('cluster.stxJavaProxy.stop')}
-                          </ArcButton>
-                        </div>
-                      </>
-                    )}
-                  </div>
-                </div>
+                <StxJavaProxyPanel
+                  clusterId={clusterId}
+                  status={stxJavaProxy}
+                  loading={stxJavaProxyLoading}
+                  isKubernetes={clusterIsK8s}
+                  onRefresh={loadStxJavaProxyStatus}
+                  onStatusChange={setStxJavaProxy}
+                />
               ) : null}
 
               {runtimeView === 'webui' && hasWebUI ? (
@@ -2989,149 +2621,6 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
               tone='plain'
               wrap
             />
-          </div>
-        </ArcDialogContent>
-      </ArcDialog>
-
-      <ArcDialog
-        open={stxJavaProxyLogOpen}
-        onOpenChange={setStxJavaProxyLogOpen}
-      >
-        <ArcDialogContent
-          className='arc-compact w-[min(96vw,1480px)]! h-[86vh]!'
-          bodyClassName='flex min-h-0 flex-1 flex-col overflow-hidden p-4!'
-          title={t('cluster.stxJavaProxy.viewRuntimeLog')}
-          description={
-            <span
-              className='block truncate font-mono text-xs'
-              title={
-                stxJavaProxyLogResult?.log_path || stxJavaProxy?.log_path || '-'
-              }
-            >
-              {stxJavaProxyLogResult?.log_path || stxJavaProxy?.log_path || '-'}
-            </span>
-          }
-        >
-          <ExpandableTextPanel
-            content={stxJavaProxyLogResult?.logs || '-'}
-            height='flex'
-            className='h-full min-h-0'
-            tone='plain'
-            wrap
-            showExpand={false}
-          />
-        </ArcDialogContent>
-      </ArcDialog>
-
-      <ArcDialog
-        open={stxJavaProxyConfigOpen}
-        onOpenChange={setStxJavaProxyConfigOpen}
-      >
-        <ArcDialogContent
-          className='arc-compact w-[min(92vw,580px)]!'
-          title={
-            <span className='flex items-center gap-2'>
-              <Cpu className='size-4 text-primary' aria-hidden />
-              {t('cluster.stxJavaProxy.configDialogTitle')}
-            </span>
-          }
-        >
-          <div className='space-y-5 text-sm'>
-            <div className='space-y-2'>
-              <div className='text-xs font-medium text-foreground'>
-                {t('cluster.stxJavaProxy.presetLabel')}
-              </div>
-              <div className='grid grid-cols-2 gap-2 sm:grid-cols-3'>
-                {[
-                  {id: '512m', label: t('cluster.stxJavaProxy.preset512m')},
-                  {id: '1024m', label: t('cluster.stxJavaProxy.preset1g')},
-                  {id: '2048m', label: t('cluster.stxJavaProxy.preset2g')},
-                  {id: '4096m', label: t('cluster.stxJavaProxy.preset4g')},
-                  {id: 'custom', label: t('cluster.stxJavaProxy.presetCustom')},
-                ].map((preset) => (
-                  <ArcButton
-                    key={preset.id}
-                    type='button'
-                    variant={
-                      stxJavaProxyJvmPreset === preset.id
-                        ? 'primary'
-                        : 'secondary'
-                    }
-                    size='sm'
-                    onClick={() =>
-                      handleSelectJvmPreset(
-                        preset.id as
-                          | '512m'
-                          | '1024m'
-                          | '2048m'
-                          | '4096m'
-                          | 'custom',
-                      )
-                    }
-                  >
-                    {preset.label}
-                  </ArcButton>
-                ))}
-              </div>
-            </div>
-
-            <div className='border-t-[0.5px] border-border/80 pt-4'>
-              <ArcInput
-                id='stx-java-proxy-jvm-opts'
-                label={t('cluster.stxJavaProxy.jvmOptsField')}
-                description={t('cluster.stxJavaProxy.jvmOptsHelp')}
-                value={stxJavaProxyJvmOptsInput}
-                onChange={(e) => {
-                  setStxJavaProxyJvmOptsInput(e.target.value);
-                  setStxJavaProxyJvmPreset('custom');
-                }}
-                placeholder={t('cluster.stxJavaProxy.jvmOptsPlaceholder')}
-                className='font-mono text-xs'
-                data-testid='stx-java-proxy-jvm-opts-input'
-              />
-            </div>
-
-            {clusterIsK8s ? (
-              <p className='text-xs text-muted-foreground' data-testid='k8s-proxy-memory-hint'>
-                {t('cluster.stxJavaProxy.k8sMemorySyncHint', {
-                  memory: deriveProxyContainerMemory(stxJavaProxyJvmOptsInput).limitDisplay,
-                })}
-              </p>
-            ) : null}
-
-            <div className='border-t-[0.5px] border-border/80 pt-4'>
-              <ArcCheckbox
-                id='stx-java-proxy-restart-save'
-                label={t('cluster.stxJavaProxy.restartImmediately')}
-                checked={stxJavaProxyRestartOnSave}
-                onCheckedChange={(checked) =>
-                  setStxJavaProxyRestartOnSave(checked === true)
-                }
-              />
-            </div>
-
-            <div className='flex items-center justify-end gap-2 border-t-[0.5px] border-border/80 pt-4'>
-              <ArcButton
-                type='button'
-                variant='secondary'
-                size='sm'
-                onClick={() => setStxJavaProxyConfigOpen(false)}
-                disabled={stxJavaProxySaving}
-              >
-                {t('common.cancel')}
-              </ArcButton>
-              <ArcButton
-                type='button'
-                size='sm'
-                onClick={() => void handleSaveStxJavaProxyConfig()}
-                loading={stxJavaProxySaving}
-                data-testid='stx-java-proxy-save-config-btn'
-              >
-                {stxJavaProxySaving
-                  ? t('cluster.stxJavaProxy.saving')
-                  : t('cluster.stxJavaProxy.saveAndApply')}
-              </ArcButton>
-            </div>
           </div>
         </ArcDialogContent>
       </ArcDialog>

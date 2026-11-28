@@ -17,13 +17,6 @@
 
 'use client';
 
-/**
- * 集群已安装插件列表组件：遵循「列表 + DetailHost 右侧常驻详情栏（#178 联动压缩 + 名称飞入 + J/K 切换）+
- * 多选浮动 BatchBar 批量卸载」设计范式；行尾仅保留轻操作，详情压平为单层 0.5px 细线画布。
- * Cluster installed plugins: list + persistent DetailHost rail (#178 linked motion, name fly-in, J/K nav) +
- * multi-select floating BatchBar for batch uninstall; flat single-layer 0.5px hairline detail pane.
- */
-
 import {useState, useEffect, useCallback, useMemo, useRef} from 'react';
 import {useTranslations} from 'next-intl';
 import {useRouter} from 'next/navigation';
@@ -71,20 +64,22 @@ import {formatDateTimeMinuteTz, formatDateTimeTz} from '@/lib/timezone';
 
 interface ClusterPluginsProps {
   clusterId: number;
+  compact?: boolean;
 }
 
 function getPluginKey(plugin: InstalledPlugin): string {
   return `${plugin.id}:${plugin.plugin_name}:${plugin.version}`;
 }
 
-export function ClusterPlugins({clusterId}: ClusterPluginsProps) {
+export function ClusterPlugins({
+  clusterId,
+  compact = false,
+}: ClusterPluginsProps) {
   const t = useTranslations();
   const router = useRouter();
-  const narrow = useDetailNarrow();
+  const narrow = useDetailNarrow() || compact;
 
   const [plugins, setPlugins] = useState<InstalledPlugin[]>([]);
-  // K8s 集群插件遵循不可变镜像原则：只读展示，不提供安装/卸载写操作入口。
-  // K8s cluster plugins follow the immutable-image principle: read-only view, no install/uninstall entry points.
   const [isK8sCluster, setIsK8sCluster] = useState(false);
   const [loading, setLoading] = useState(true);
   const [hasLoaded, setHasLoaded] = useState(false);
@@ -92,14 +87,12 @@ export function ClusterPlugins({clusterId}: ClusterPluginsProps) {
   const [searchKeyword, setSearchKeyword] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'partial'>('all');
 
-  // 右侧常驻详情栏状态与名称飞入起点 / Persistent detail rail state & fly-in origin
   const [activeKey, setActiveKey] = useState<string | null>(null);
   const [drawerPlugin, setDrawerPlugin] = useState<InstalledPlugin | null>(
     null,
   );
   const flyOriginRef = useRef<HTMLElement | null>(null);
 
-  // 多选与批量卸载确认 / Multi-select & uninstall confirmation
   const [selectedNames, setSelectedNames] = useState<Set<string>>(new Set());
   const [pendingUninstallNames, setPendingUninstallNames] = useState<string[]>(
     [],
@@ -113,8 +106,6 @@ export function ClusterPlugins({clusterId}: ClusterPluginsProps) {
       const data = await services.plugin.listInstalledPlugins(clusterId);
       try {
         const info = await services.cluster.getCluster(clusterId);
-        // 统一走 @/lib/infra 判定 K8s 集群形态（兼容历史字面值 kubernetes 与新契约值）。
-        // Use shared @/lib/infra predicate for K8s detection (covers legacy kubernetes & contractual shapes).
         setIsK8sCluster(isK8sInfra(info.infra_type));
       } catch {
         setIsK8sCluster(false);
@@ -124,7 +115,6 @@ export function ClusterPlugins({clusterId}: ClusterPluginsProps) {
       }
       const list = data || [];
       setPlugins(list);
-      // 移除已不存在的勾选项 / Prune stale selections
       const existingNames = new Set(
         list.filter((p) => !p.bundled).map((p) => p.plugin_name),
       );
@@ -205,7 +195,6 @@ export function ClusterPlugins({clusterId}: ClusterPluginsProps) {
     [],
   );
 
-  // J / K 键盘切换上一条/下一条插件详情 / J/K navigation for DetailHost
   const detailNav: DetailNav | undefined = useMemo(() => {
     if (activeIndex < 0 || filteredPlugins.length <= 1) {
       return undefined;
@@ -317,7 +306,6 @@ export function ClusterPlugins({clusterId}: ClusterPluginsProps) {
 
   return (
     <div className='space-y-4'>
-      {/* 顶部单行工具条 / Single-row toolbar */}
       <div className='flex flex-wrap items-center justify-between gap-2'>
         <div className='flex flex-wrap items-center gap-2'>
           <div className={layout.toolbarSearch}>
@@ -372,8 +360,6 @@ export function ClusterPlugins({clusterId}: ClusterPluginsProps) {
         </div>
       </div>
 
-      {/* 列表 + DetailHost 右侧常驻详情栏（#178 联动压缩 + 名称飞入 + J/K 切换） */}
-      {/* List + persistent DetailHost rail (#178 linked motion + name fly-in + J/K nav) */}
       <div className={layout.split}>
         <div
             className={layout.listCol}
@@ -491,7 +477,6 @@ export function ClusterPlugins({clusterId}: ClusterPluginsProps) {
                       }
                     }}
                   >
-                    {/* 多选框 / Multi-select checkbox */}
                     {!isK8sCluster ? (
                       <div
                         className='flex items-center'
@@ -511,7 +496,6 @@ export function ClusterPlugins({clusterId}: ClusterPluginsProps) {
                       </div>
                     ) : null}
 
-                    {/* 插件名与状态标签（同时保留 E2E view 锚点）/ Name & chips (preserves E2E view anchor) */}
                     <div className='flex min-w-0 items-center gap-1.5'>
                       <button
                         type='button'
@@ -546,7 +530,6 @@ export function ClusterPlugins({clusterId}: ClusterPluginsProps) {
                       ) : null}
                     </div>
 
-                    {/* 分类 / Category */}
                     <div className='min-w-0'>
                       {plugin.category ? (
                         <NeutralChip>
@@ -557,17 +540,14 @@ export function ClusterPlugins({clusterId}: ClusterPluginsProps) {
                       )}
                     </div>
 
-                    {/* 版本 / Version */}
                     <span className='truncate font-mono text-xs tabular-nums text-foreground'>
                       {plugin.version || '—'}
                     </span>
 
-                    {/* 安装时间 / Installed at */}
                     <span className='truncate font-mono text-xs tabular-nums text-muted-foreground'>
                       {formatDateTimeMinuteTz(plugin.installed_at)}
                     </span>
 
-                    {/* 行尾轻操作 / Trailing ellipsis menu */}
                     <div
                       className='flex justify-end'
                       onClick={(event) => event.stopPropagation()}
@@ -596,8 +576,6 @@ export function ClusterPlugins({clusterId}: ClusterPluginsProps) {
             </div>
           </TableCard>
 
-          {/* 悬浮多选批量条：位于列表卡内部底端，详情栏打开时也居中不遮挡 */}
-          {/* Floating multi-select batch bar anchored inside listCol */}
           {selectedNames.size > 0 && !isK8sCluster ? (
             <div
               className={layout.batchBarWrap}
@@ -625,7 +603,6 @@ export function ClusterPlugins({clusterId}: ClusterPluginsProps) {
           ) : null}
         </div>
 
-        {/* 右侧常驻详情栏：单层扁平画布 + 0.5px 细线 / Persistent right detail rail */}
         <DetailHost
           open={railOpen}
           hasContent={drawerPlugin !== null}
@@ -650,7 +627,6 @@ export function ClusterPlugins({clusterId}: ClusterPluginsProps) {
         </DetailHost>
       </div>
 
-      {/* 单项 / 批量卸载二次确认（具名动词）/ Single or batch uninstall confirmation */}
       <ConfirmDialog
         open={pendingUninstallNames.length > 0}
         onOpenChange={(open) => {
@@ -697,10 +673,6 @@ function splitDependencies(items: PluginDependency[]) {
   return {attachedConnectors, extraDependencies};
 }
 
-/**
- * 右侧常驻插件详情内容：单层扁平画布 + 0.5px 细线分组，零嵌套卡片，兼容既有 E2E testid。
- * Persistent plugin rail detail: flat single-layer surface with 0.5px hairlines and preserved E2E testid.
- */
 function InstalledPluginRailDetail({
   plugin,
   operating,
@@ -727,7 +699,6 @@ function InstalledPluginRailDetail({
       data-testid={`cluster-plugin-detail-dialog-${plugin.plugin_name}`}
       className='space-y-0 px-5 pb-6'
     >
-      {/* 顶部状态标签与操作 / Top status chips & uninstall action */}
       <div className='flex flex-wrap items-center justify-between gap-2 pb-4'>
         <div className='flex flex-wrap items-center gap-1.5'>
           <NeutralChip className='font-mono tabular-nums'>
@@ -757,7 +728,6 @@ function InstalledPluginRailDetail({
         ) : null}
       </div>
 
-      {/* 基础元信息 / Metadata */}
       <dl className='grid grid-cols-1 gap-y-3 border-t-[0.5px] border-border/80 py-4 text-xs'>
         <div className='min-w-0 space-y-0.5'>
           <dt className='text-muted-foreground'>{t('plugin.installedAt')}</dt>
@@ -779,7 +749,6 @@ function InstalledPluginRailDetail({
         </div>
       </dl>
 
-      {/* 已选场景 / Selected profiles */}
       <section className='space-y-2 border-t-[0.5px] border-border/80 py-4'>
         <h4 className='flex items-center gap-1.5 text-xs font-semibold text-foreground'>
           <Layers3 className='size-3.5 text-muted-foreground' aria-hidden />
@@ -800,7 +769,6 @@ function InstalledPluginRailDetail({
         )}
       </section>
 
-      {/* 自动附带连接器 / Attached connectors */}
       <section className='space-y-2 border-t-[0.5px] border-border/80 py-4'>
         <h4 className='flex items-center gap-1.5 text-xs font-semibold text-foreground'>
           <Package className='size-3.5 text-muted-foreground' aria-hidden />
@@ -821,7 +789,6 @@ function InstalledPluginRailDetail({
         )}
       </section>
 
-      {/* 额外依赖清单（0.5px 细线行，适配侧栏宽度无横向挤压）/ Extra dependencies */}
       <section className='space-y-2 border-t-[0.5px] border-border/80 pt-4'>
         <h4 className='text-xs font-semibold text-foreground'>
           {t('plugin.extraDependencies')}

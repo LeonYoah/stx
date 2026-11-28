@@ -15,14 +15,6 @@
  * limitations under the License.
  */
 
-/**
- * Cluster Components Module
- * 集群组件模块
- *
- * Exports all cluster-related components.
- * 导出所有集群相关组件。
- */
-
 export {ClusterMain} from './ClusterMain';
 export {ClusterCard} from './ClusterCard';
 export {ClusterQuickDetail} from './ClusterQuickDetail';
@@ -43,3 +35,11 @@ export {MonitorConfigPanel} from './MonitorConfigPanel';
 export {ProcessEventList} from './ProcessEventList';
 export {ClusterDetailSkeleton} from './ClusterDetailSkeleton';
 export {ClusterNodeLogDialog} from './ClusterNodeLogDialog';
+export {K8sAppTemplateDialog} from './K8sAppTemplateDialog';
+export {
+  K8sAppTemplateDrawer,
+  mapClusterDetailTabToTemplatePanel,
+  parseK8sTemplatePanel,
+  type K8sTemplatePanel,
+} from './K8sAppTemplateDrawer';
+export {StxJavaProxyPanel} from './StxJavaProxyPanel';

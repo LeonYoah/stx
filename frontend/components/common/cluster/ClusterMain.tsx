@@ -90,6 +90,11 @@ import {ClusterStatusChip} from './ClusterStatusChip';
 import {CreateClusterDialog} from './CreateClusterDialog';
 import {EditClusterDialog} from './EditClusterDialog';
 import {K8sAppTemplateDialog} from './K8sAppTemplateDialog';
+import {
+  K8sAppTemplateDrawer,
+  parseK8sTemplatePanel,
+  type K8sTemplatePanel,
+} from './K8sAppTemplateDrawer';
 import {K8sUpgradeImageDialog} from './K8sUpgradeImageDialog';
 import {
   getClusterActionFlags,
@@ -243,6 +248,8 @@ export function ClusterMain() {
   const currentPage = Math.max(1, Number(searchParams.get('page')) || 1);
   const viewMode = parseViewMode(searchParams.get('view'));
   const activeClusterIdParam = Number(searchParams.get('cluster')) || null;
+  const activeTemplateIdParam = Number(searchParams.get('template')) || null;
+  const activeTemplatePanel = parseK8sTemplatePanel(searchParams.get('panel'));
 
   const [searchInput, setSearchInput] = useState(urlQuery);
   useEffect(() => {
@@ -272,6 +279,8 @@ export function ClusterMain() {
   const [upgradingK8sCluster, setUpgradingK8sCluster] =
     useState<ClusterInfo | null>(null);
   const [quickDetailRefreshTick, setQuickDetailRefreshTick] = useState(0);
+  const [templateDrawerRefreshTick, setTemplateDrawerRefreshTick] =
+    useState(0);
   const [lastDrawerCluster, setLastDrawerCluster] =
     useState<ClusterInfo | null>(null);
 
@@ -397,7 +406,7 @@ export function ClusterMain() {
     void loadClusters();
   }, [loadClusters]);
 
-  const activeCluster = useMemo(
+  const matchedClusterParam = useMemo(
     () =>
       activeClusterIdParam
         ? (clusters.find((c) => c.id === activeClusterIdParam) ?? null)
@@ -405,13 +414,46 @@ export function ClusterMain() {
     [activeClusterIdParam, clusters],
   );
 
+  const activeCluster = useMemo(
+    () =>
+      matchedClusterParam &&
+      !getClusterCapabilitiesFromCluster(matchedClusterParam).isK8sAppTemplate
+        ? matchedClusterParam
+        : null,
+    [matchedClusterParam],
+  );
+
   useEffect(() => {
-    if (activeCluster) {
+    if (
+      matchedClusterParam &&
+      getClusterCapabilitiesFromCluster(matchedClusterParam).isK8sAppTemplate
+    ) {
+      updateQuery({
+        cluster: null,
+        template: String(matchedClusterParam.id),
+        panel: 'overview',
+      });
+    }
+  }, [matchedClusterParam, updateQuery]);
+
+  useEffect(() => {
+    if (
+      activeCluster &&
+      !getClusterCapabilitiesFromCluster(activeCluster).isK8sAppTemplate
+    ) {
       setLastDrawerCluster(activeCluster);
     }
   }, [activeCluster]);
 
   const drawerCluster = activeCluster ?? lastDrawerCluster;
+
+  const activeTemplateInitialCluster = useMemo(
+    () =>
+      activeTemplateIdParam
+        ? (clusters.find((c) => c.id === activeTemplateIdParam) ?? null)
+        : null,
+    [activeTemplateIdParam, clusters],
+  );
 
   const {
     operatingClusterId,
@@ -421,39 +463,75 @@ export function ClusterMain() {
     dialogs: lifecycleDialogs,
   } = useClusterLifecycle({
     onComplete: (cluster, action) => {
-      if (action === 'delete' && activeClusterIdParam === cluster.id) {
-        updateQuery({cluster: null});
+      if (action === 'delete') {
+        if (activeClusterIdParam === cluster.id) {
+          updateQuery({cluster: null});
+        }
+        if (activeTemplateIdParam === cluster.id) {
+          updateQuery({template: null, panel: null});
+        }
       }
       void loadClusters();
     },
   });
 
-  const handleOpenCluster = useCallback(
-    (cluster: ClusterInfo | null) => {
-      updateQuery({cluster: cluster ? String(cluster.id) : null});
+  const handleOpenTemplate = useCallback(
+    (cluster: ClusterInfo, panel: K8sTemplatePanel = 'overview') => {
+      flyOriginRef.current = null;
+      updateQuery({
+        cluster: null,
+        template: String(cluster.id),
+        panel,
+      });
     },
     [updateQuery],
   );
 
+  const handleOpenCluster = useCallback(
+    (cluster: ClusterInfo | null) => {
+      if (
+        cluster &&
+        getClusterCapabilitiesFromCluster(cluster).isK8sAppTemplate
+      ) {
+        handleOpenTemplate(cluster, 'overview');
+        return;
+      }
+      updateQuery({
+        cluster: cluster ? String(cluster.id) : null,
+        template: null,
+        panel: null,
+      });
+    },
+    [handleOpenTemplate, updateQuery],
+  );
+
+  const nonTemplateClusters = useMemo(
+    () =>
+      clusters.filter(
+        (c) => !getClusterCapabilitiesFromCluster(c).isK8sAppTemplate,
+      ),
+    [clusters],
+  );
+
   const activeIndex = activeCluster
-    ? clusters.findIndex((c) => c.id === activeCluster.id)
+    ? nonTemplateClusters.findIndex((c) => c.id === activeCluster.id)
     : -1;
 
   const detailNav: DetailNav | undefined =
     activeIndex >= 0
       ? {
           index: activeIndex,
-          total: clusters.length,
+          total: nonTemplateClusters.length,
           onPrev: () => {
             if (activeIndex > 0) {
               flyOriginRef.current = null;
-              handleOpenCluster(clusters[activeIndex - 1]);
+              handleOpenCluster(nonTemplateClusters[activeIndex - 1]);
             }
           },
           onNext: () => {
-            if (activeIndex < clusters.length - 1) {
+            if (activeIndex < nonTemplateClusters.length - 1) {
               flyOriginRef.current = null;
-              handleOpenCluster(clusters[activeIndex + 1]);
+              handleOpenCluster(nonTemplateClusters[activeIndex + 1]);
             }
           },
         }
@@ -804,7 +882,12 @@ export function ClusterMain() {
                     <ClusterCard
                       key={cluster.id}
                       cluster={cluster}
-                      active={activeCluster?.id === cluster.id}
+                      active={
+                        getClusterCapabilitiesFromCluster(cluster)
+                          .isK8sAppTemplate
+                          ? activeTemplateIdParam === cluster.id
+                          : activeCluster?.id === cluster.id
+                      }
                       isDefault={isSoleDefaultCluster}
                       operating={operatingClusterId === cluster.id}
                       flyOrigin={flyOriginRef}
@@ -820,6 +903,7 @@ export function ClusterMain() {
                 <ClusterListTable
                   clusters={clusters}
                   activeClusterId={activeCluster?.id ?? null}
+                  activeTemplateId={activeTemplateIdParam}
                   isSoleDefaultCluster={isSoleDefaultCluster}
                   operatingClusterId={operatingClusterId}
                   flyOrigin={flyOriginRef}
@@ -867,10 +951,36 @@ export function ClusterMain() {
               onUpgrade={handleUpgradeCluster}
               onLifecycle={requestLifecycle}
               onDelete={requestDelete}
+              onManageTemplate={handleOpenTemplate}
             />
           ) : null}
         </DetailHost>
       </div>
+
+      <K8sAppTemplateDrawer
+        open={activeTemplateIdParam !== null && editingAppTemplate === null}
+        templateId={activeTemplateIdParam}
+        initialCluster={activeTemplateInitialCluster}
+        panel={activeTemplatePanel}
+        onPanelChange={(nextPanel) =>
+          updateQuery({panel: nextPanel === 'overview' ? null : nextPanel})
+        }
+        onOpenChange={(open) => {
+          if (!open) {
+            updateQuery({template: null, panel: null});
+          }
+        }}
+        onEdit={(template) => setEditingAppTemplate(template)}
+        onDelete={requestDelete}
+        onRedirectNonTemplate={(nonTemplateCluster) =>
+          updateQuery({
+            template: null,
+            panel: null,
+            cluster: String(nonTemplateCluster.id),
+          })
+        }
+        refreshTick={templateDrawerRefreshTick}
+      />
 
       {lifecycleDialogs}
 
@@ -899,6 +1009,10 @@ export function ClusterMain() {
           const wasEditing = editingAppTemplate !== null;
           setIsAppTemplateDialogOpen(false);
           setEditingAppTemplate(null);
+          if (wasEditing) {
+            setTemplateDrawerRefreshTick((v) => v + 1);
+            setQuickDetailRefreshTick((v) => v + 1);
+          }
           if (
             !wasEditing &&
             (filterScope !== 'managed' ||
@@ -975,6 +1089,7 @@ export function ClusterMain() {
 interface ClusterListTableProps {
   clusters: ClusterInfo[];
   activeClusterId: number | null;
+  activeTemplateId: number | null;
   isSoleDefaultCluster: boolean;
   operatingClusterId: number | null;
   flyOrigin: RefObject<HTMLElement | null>;
@@ -988,6 +1103,7 @@ interface ClusterListTableProps {
 function ClusterListTable({
   clusters,
   activeClusterId,
+  activeTemplateId,
   isSoleDefaultCluster,
   operatingClusterId,
   flyOrigin,
@@ -1013,11 +1129,13 @@ function ClusterListTable({
       </div>
       <div className={layout.tableScroll} data-testid='cluster-list-view'>
         {clusters.map((cluster) => {
-          const isActive = activeClusterId === cluster.id;
           const operating = operatingClusterId === cluster.id;
           const {canStart, canStop, canRestart, canDelete} =
             getClusterActionFlags(cluster);
           const caps = getClusterCapabilitiesFromCluster(cluster);
+          const isActive = caps.isK8sAppTemplate
+            ? activeTemplateId === cluster.id
+            : activeClusterId === cluster.id;
           const modeKey = `cluster.modes.${cluster.deployment_mode}`;
           const modeLabel = t.has(modeKey)
             ? t(modeKey)
@@ -1038,11 +1156,21 @@ function ClusterListTable({
             cluster.cluster_code ||
             `#${cluster.id}`;
 
+          const openPrimaryEntry = () => {
+            if (caps.isK8sAppTemplate) {
+              onOpen(cluster);
+              return;
+            }
+            router.push(`/clusters/${cluster.id}`);
+          };
+
           const menuItems: DropdownItem[] = [
             {
-              label: t('cluster.list.openConsole'),
+              label: caps.isK8sAppTemplate
+                ? t('cluster.k8s.manageTemplate')
+                : t('cluster.list.openConsole'),
               icon: <ArrowUpRight className='size-3.5' aria-hidden />,
-              onSelect: () => router.push(`/clusters/${cluster.id}`),
+              onSelect: openPrimaryEntry,
             },
             ...(caps.canEdit
               ? [
@@ -1223,9 +1351,23 @@ function ClusterListTable({
                   variant='ghost'
                   size='sm'
                   iconOnly
-                  aria-label={t('cluster.list.openConsole')}
-                  title={t('cluster.list.openConsole')}
-                  onClick={() => router.push(`/clusters/${cluster.id}`)}
+                  aria-label={
+                    caps.isK8sAppTemplate
+                      ? t('cluster.k8s.manageTemplate')
+                      : t('cluster.list.openConsole')
+                  }
+                  title={
+                    caps.isK8sAppTemplate
+                      ? t('cluster.k8s.manageTemplate')
+                      : t('cluster.list.openConsole')
+                  }
+                  onClick={() => {
+                    if (caps.isK8sAppTemplate) {
+                      triggerOpen(null);
+                      return;
+                    }
+                    router.push(`/clusters/${cluster.id}`);
+                  }}
                 >
                   <ArrowUpRight className='size-3.5' aria-hidden />
                 </Button>

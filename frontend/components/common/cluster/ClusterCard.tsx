@@ -93,11 +93,21 @@ export function ClusterCard({
   const hasOfflineNodes =
     caps.hasPersistentNodes && totalNodes > 0 && onlineNodes < totalNodes;
 
+  const openPrimaryEntry = () => {
+    if (caps.isK8sAppTemplate) {
+      onSelect(cluster);
+      return;
+    }
+    router.push(`/clusters/${cluster.id}`);
+  };
+
   const menuItems: DropdownItem[] = [
     {
-      label: t('cluster.list.openConsole'),
+      label: caps.isK8sAppTemplate
+        ? t('cluster.k8s.manageTemplate')
+        : t('cluster.list.openConsole'),
       icon: <ArrowUpRight className='size-3.5' aria-hidden />,
-      onSelect: () => router.push(`/clusters/${cluster.id}`),
+      onSelect: openPrimaryEntry,
     },
     ...(caps.canEdit
       ? [
@@ -311,9 +321,11 @@ export function ClusterCard({
           type='button'
           variant='ghost'
           size='sm'
-          onClick={() => router.push(`/clusters/${cluster.id}`)}
+          onClick={openPrimaryEntry}
         >
-          {t('cluster.list.openConsole')}
+          {caps.isK8sAppTemplate
+            ? t('cluster.k8s.manageTemplate')
+            : t('cluster.list.openConsole')}
           <ArrowUpRight className='size-3.5' aria-hidden />
         </Button>
       </div>

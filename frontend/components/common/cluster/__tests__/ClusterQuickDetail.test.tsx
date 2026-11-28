@@ -15,7 +15,7 @@
  * limitations under the License.
  */
 
-import {render, screen, waitFor, within} from '@testing-library/react';
+import {fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import {NextIntlClientProvider} from 'next-intl';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import zh from '@/lib/i18n/locales/zh.json';
@@ -196,7 +196,7 @@ describe('ClusterQuickDetail', () => {
     expect(screen.queryByTestId('cluster-quick-nodes')).not.toBeInTheDocument();
   });
 
-  it('renders ready template summary without 0/0 nodes or upgrade for K8s App Template', async () => {
+  it('renders ready template summary and routes template actions to template drawer URL without 0/0 nodes', async () => {
     const appTemplate = makeK8sCluster({
       id: 13,
       name: 'st-app',
@@ -247,5 +247,75 @@ describe('ClusterQuickDetail', () => {
     expect(screen.queryByText(zh.cluster.noNodes)).not.toBeInTheDocument();
     expect(screen.queryByTestId('cluster-quick-upgrade')).not.toBeInTheDocument();
     expect(screen.queryByTestId('cluster-quick-nodes')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('cluster-quick-open-console'));
+    fireEvent.click(
+      screen.getByRole('button', {name: zh.cluster.k8s.appRunsTitle}),
+    );
+    fireEvent.click(
+      screen.getByRole('button', {name: zh.cluster.stxJavaProxy.title}),
+    );
+    fireEvent.click(
+      screen.getByRole('button', {name: zh.cluster.detailTabs.configs}),
+    );
+    fireEvent.click(
+      screen.getByRole('button', {name: zh.cluster.detailTabs.plugins}),
+    );
+
+    expect(mockPush).toHaveBeenCalledWith(
+      '/clusters?template=13&panel=overview',
+    );
+    expect(mockPush).toHaveBeenCalledWith('/clusters?template=13&panel=runs');
+    expect(mockPush).toHaveBeenCalledWith('/clusters?template=13&panel=proxy');
+    expect(mockPush).toHaveBeenCalledWith(
+      '/clusters?template=13&panel=configs',
+    );
+    expect(mockPush).not.toHaveBeenCalledWith('/clusters/13');
+  });
+
+  it('routes parent template button on ephemeral instance quick detail to template drawer URL', async () => {
+    const appInstance = makeK8sCluster({
+      id: 22,
+      name: 'st-app-run-1',
+      infra_type: 'kubernetes_application_instance',
+      parent_cluster_id: 13,
+      node_count: 0,
+      online_nodes: 0,
+    });
+    getClusterSafe.mockResolvedValue({success: true, data: appInstance});
+    getNodesSafe.mockResolvedValue({success: true, data: []});
+    getClusterStatusSafe.mockResolvedValue({
+      success: true,
+      data: {
+        cluster_id: 22,
+        cluster_name: 'st-app-run-1',
+        status: ClusterStatus.RUNNING,
+        health_status: 'healthy',
+        total_nodes: 0,
+        online_nodes: 0,
+        offline_nodes: 0,
+        nodes: [],
+      },
+    });
+
+    render(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <ClusterQuickDetail
+          cluster={appInstance}
+          operatingAction={null}
+          onEdit={vi.fn()}
+          onLifecycle={vi.fn()}
+          onDelete={vi.fn()}
+        />
+      </NextIntlClientProvider>,
+    );
+
+    const parentBtn = await screen.findByRole('button', {
+      name: `${zh.cluster.k8s.appParentTemplate} #13`,
+    });
+    fireEvent.click(parentBtn);
+    expect(mockPush).toHaveBeenCalledWith(
+      '/clusters?template=13&panel=overview',
+    );
   });
 });

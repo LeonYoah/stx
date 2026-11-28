@@ -54,6 +54,7 @@ const restartClusterSafe = vi.hoisted(() => vi.fn());
 const deleteClusterSafe = vi.hoisted(() => vi.fn());
 const cleanupEphemeralAppClusters = vi.hoisted(() => vi.fn());
 const upgradeK8sImage = vi.hoisted(() => vi.fn());
+const getStxJavaProxyStatusSafe = vi.hoisted(() => vi.fn());
 
 vi.mock('@/lib/services', () => ({
   default: {
@@ -68,6 +69,7 @@ vi.mock('@/lib/services', () => ({
       deleteClusterSafe,
       cleanupEphemeralAppClusters,
       upgradeK8sImage,
+      getStxJavaProxyStatusSafe,
     },
     monitoring: {
       getClusterOverviewSafe,
@@ -705,5 +707,98 @@ describe('ClusterMain', () => {
       expect(mockReplace).toHaveBeenCalled();
     });
     expect(getClustersSafe.mock.calls.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('opens K8sAppTemplateDrawer instead of /clusters/:id for templates while keeping instance navigation unchanged', async () => {
+    const appTemplate = makeCluster({
+      id: 31,
+      name: 'ui-e2e-app',
+      cluster_code: 'ui-e2e-app',
+      infra_type: 'kubernetes_application_template',
+      status: ClusterStatus.STOPPED,
+      health_status: 'healthy',
+      node_count: 0,
+      online_nodes: 0,
+      config: {
+        kubernetes_application: {
+          image: 'apache/seatunnel:2.3.13',
+          namespace: 'seatunnel-app-ns',
+        },
+      },
+    });
+    const appInstance = makeCluster({
+      id: 32,
+      name: 'ui-e2e-app-run-1',
+      cluster_code: 'ui-e2e-app-run-1',
+      infra_type: 'kubernetes_application_instance',
+      status: ClusterStatus.RUNNING,
+      health_status: 'healthy',
+      node_count: 0,
+      online_nodes: 0,
+    });
+    getClustersSafe.mockResolvedValue({
+      success: true,
+      data: {
+        total: 2,
+        clusters: [appTemplate, appInstance],
+      },
+    });
+    getClusterSafe.mockResolvedValue({success: true, data: appTemplate});
+    getStxJavaProxyStatusSafe.mockResolvedValue({
+      success: true,
+      data: {cluster_id: 31, managed: true, running: true, healthy: true},
+    });
+
+    const {rerender} = renderMain();
+
+    const instanceRow = await screen.findByTestId('cluster-row-32');
+    const consoleBtn = within(instanceRow).getByRole('button', {
+      name: zh.cluster.list.openConsole,
+    });
+    fireEvent.click(consoleBtn);
+    expect(mockPush).toHaveBeenCalledWith('/clusters/32');
+
+    const templateRow = screen.getByTestId('cluster-row-31');
+    const manageBtn = within(templateRow).getByRole('button', {
+      name: zh.cluster.k8s.manageTemplate,
+    });
+    fireEvent.click(manageBtn);
+
+    expect(mockReplace).toHaveBeenCalledWith(
+      '/clusters?template=31&panel=overview',
+      {scroll: false},
+    );
+    expect(mockPush).not.toHaveBeenCalledWith('/clusters/31');
+
+    rerender(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <ClusterMain />
+      </NextIntlClientProvider>,
+    );
+
+    expect(
+      await screen.findByTestId('k8s-app-template-drawer'),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('template-drawer-edit-btn'));
+    expect(
+      screen.getByTestId('k8s-app-template-dialog-stub'),
+    ).toBeInTheDocument();
+    const closedDrawer = screen.queryByTestId('k8s-app-template-drawer');
+    expect(
+      closedDrawer === null ||
+        closedDrawer.getAttribute('data-state') === 'closed',
+    ).toBe(true);
+
+    fireEvent.click(screen.getByTestId('k8s-app-template-save-stub'));
+    await waitFor(() => {
+      expect(screen.getByTestId('k8s-app-template-drawer')).toHaveAttribute(
+        'data-state',
+        'open',
+      );
+    });
+
+    fireEvent.click(screen.getByRole('button', {name: 'Close drawer'}));
+    expect(mockReplace).toHaveBeenCalledWith('/clusters', {scroll: false});
   });
 });

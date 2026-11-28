@@ -252,7 +252,7 @@ describe('ClusterDetail K8s WebUI deep link and runtime storage list guard', () 
     expect(listRuntimeStorageSafe).not.toHaveBeenCalled();
   });
 
-  it('hides WebUI, resolves healthy Java Proxy message fallback, and skips runtime-storage polling for K8s App Template', async () => {
+  it('redirects legacy K8s App Template /clusters/:id routes to /clusters?template=<id>&panel=<mapped> without polling runtime storage or proxy', async () => {
     const appTemplate: ClusterInfo = {
       ...makeK8sCluster(),
       id: 21,
@@ -271,12 +271,45 @@ describe('ClusterDetail K8s WebUI deep link and runtime storage list guard', () 
       },
     };
     getClusterSafe.mockResolvedValue({success: true, data: appTemplate});
+
+    render(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <ClusterDetail clusterId={21} />
+      </NextIntlClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(mockReplace).toHaveBeenCalledWith(
+        '/clusters?template=21&panel=proxy',
+      );
+    });
+    expect(screen.queryByTestId('cluster-detail-page')).not.toBeInTheDocument();
+    expect(getRuntimeStorageSafe).not.toHaveBeenCalled();
+    expect(listRuntimeStorageSafe).not.toHaveBeenCalled();
+    expect(getStxJavaProxyStatusSafe).not.toHaveBeenCalled();
+  });
+
+  it('routes parent template button on ephemeral K8s App Instance detail page to /clusters?template=<parentId>&panel=overview', async () => {
+    currentSearch = '';
+    const appInstance: ClusterInfo = {
+      ...makeK8sCluster(),
+      id: 22,
+      name: 'ui-e2e-app-run-1',
+      cluster_code: 'ui-e2e-app-run-1',
+      infra_type: 'kubernetes_application_instance',
+      parent_cluster_id: 21,
+      source_job_instance_id: 99,
+      status: ClusterStatus.RUNNING,
+      node_count: 0,
+      online_nodes: 0,
+    };
+    getClusterSafe.mockResolvedValue({success: true, data: appInstance});
     getClusterStatusSafe.mockResolvedValue({
       success: true,
       data: {
-        cluster_id: 21,
-        cluster_name: 'ui-e2e-app',
-        status: ClusterStatus.STOPPED,
+        cluster_id: 22,
+        cluster_name: 'ui-e2e-app-run-1',
+        status: ClusterStatus.RUNNING,
         online_nodes: 0,
         total_nodes: 0,
         offline_nodes: 0,
@@ -284,48 +317,17 @@ describe('ClusterDetail K8s WebUI deep link and runtime storage list guard', () 
         nodes: [],
       },
     });
-    getStxJavaProxyStatusSafe.mockResolvedValue({
-      success: true,
-      data: {
-        cluster_id: 21,
-        managed: true,
-        running: true,
-        healthy: true,
-        message: '',
-      },
+
+    render(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <ClusterDetail clusterId={22} />
+      </NextIntlClientProvider>,
+    );
+
+    const parentBtn = await screen.findByRole('button', {
+      name: `${zh.cluster.k8s.appParentTemplate} #21`,
     });
-
-    const {rerender} = render(
-      <NextIntlClientProvider locale='zh' messages={zh}>
-        <ClusterDetail clusterId={21} />
-      </NextIntlClientProvider>,
-    );
-
-    expect(
-      await screen.findByTestId('runtime-storage-app-notice'),
-    ).toBeInTheDocument();
-    expect(screen.queryByTitle('SeaTunnel Web UI')).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole('button', {name: zh.cluster.list.runtimeViews.webui}),
-    ).not.toBeInTheDocument();
-    expect(getRuntimeStorageSafe).not.toHaveBeenCalled();
-    expect(listRuntimeStorageSafe).not.toHaveBeenCalled();
-
-    fireEvent.click(
-      screen.getByRole('button', {name: zh.cluster.list.runtimeViews.proxy}),
-    );
-    currentSearch = 'tab=runtime&view=proxy';
-    rerender(
-      <NextIntlClientProvider locale='zh' messages={zh}>
-        <ClusterDetail clusterId={21} />
-      </NextIntlClientProvider>,
-    );
-
-    expect(
-      await screen.findByText(zh.cluster.stxJavaProxy.healthyReadyHint),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByText(zh.cluster.stxJavaProxy.noStatus),
-    ).not.toBeInTheDocument();
+    fireEvent.click(parentBtn);
+    expect(mockPush).toHaveBeenCalledWith('/clusters?template=21&panel=overview');
   });
 });

@@ -57,6 +57,7 @@ import {
   getClusterK8sNamespace,
 } from '@/lib/cluster-capabilities';
 import {CopyButton} from '@/components/arc/copy-button/copy-button';
+import type {K8sTemplatePanel} from './K8sAppTemplateDrawer';
 
 const MAX_PREVIEW_NODES = 5;
 
@@ -68,6 +69,7 @@ export interface ClusterQuickDetailProps {
   onUpgrade?: (cluster: ClusterInfo) => void;
   onLifecycle: (cluster: ClusterInfo, operation: OperationType) => void;
   onDelete: (cluster: ClusterInfo) => void;
+  onManageTemplate?: (cluster: ClusterInfo, panel?: K8sTemplatePanel) => void;
 }
 
 function getRoleKey(role: string): string {
@@ -108,6 +110,7 @@ export function ClusterQuickDetail({
   onUpgrade,
   onLifecycle,
   onDelete,
+  onManageTemplate,
 }: ClusterQuickDetailProps) {
   const t = useTranslations();
   const router = useRouter();
@@ -219,6 +222,14 @@ export function ClusterQuickDetail({
   const modeLabel = t.has(modeKey) ? t(modeKey) : mergedCluster.deployment_mode;
   const deployModeLabel = caps.deployModeLabel;
 
+  const openTemplatePanel = (targetPanel: K8sTemplatePanel = 'overview') => {
+    if (onManageTemplate) {
+      onManageTemplate(mergedCluster, targetPanel);
+      return;
+    }
+    router.push(`/clusters?template=${mergedCluster.id}&panel=${targetPanel}`);
+  };
+
   return (
     <div className={layout.detailScroll} data-testid='cluster-quick-detail'>
       <div className='space-y-3 border-b-[0.5px] border-border/80 pb-4'>
@@ -241,10 +252,18 @@ export function ClusterQuickDetail({
           <Button
             type='button'
             size='sm'
-            onClick={() => router.push(`/clusters/${mergedCluster.id}`)}
+            onClick={() => {
+              if (caps.isK8sAppTemplate) {
+                openTemplatePanel('overview');
+                return;
+              }
+              router.push(`/clusters/${mergedCluster.id}`);
+            }}
             data-testid='cluster-quick-open-console'
           >
-            {t('cluster.list.openConsole')}
+            {caps.isK8sAppTemplate
+              ? t('cluster.k8s.manageTemplate')
+              : t('cluster.list.openConsole')}
             <ArrowRight className='size-3.5' aria-hidden />
           </Button>
           {canStart ? (
@@ -394,7 +413,9 @@ export function ClusterQuickDetail({
                   size='sm'
                   variant='secondary'
                   onClick={() =>
-                    router.push(`/clusters/${mergedCluster.parent_cluster_id}`)
+                    router.push(
+                      `/clusters?template=${mergedCluster.parent_cluster_id}&panel=overview`,
+                    )
                   }
                 >
                   {t('cluster.k8s.appParentTemplate')} #
@@ -487,9 +508,7 @@ export function ClusterQuickDetail({
               type='button'
               size='sm'
               variant='secondary'
-              onClick={() =>
-                router.push(`/clusters/${mergedCluster.id}?tab=nodes`)
-              }
+              onClick={() => openTemplatePanel('runs')}
             >
               {t('cluster.k8s.appRunsTitle')}
             </Button>
@@ -497,9 +516,7 @@ export function ClusterQuickDetail({
               type='button'
               size='sm'
               variant='secondary'
-              onClick={() =>
-                router.push(`/clusters/${mergedCluster.id}?tab=runtime&view=proxy`)
-              }
+              onClick={() => openTemplatePanel('proxy')}
             >
               {t('cluster.stxJavaProxy.title')}
             </Button>
@@ -588,9 +605,13 @@ export function ClusterQuickDetail({
             type='button'
             size='sm'
             variant='secondary'
-            onClick={() =>
-              router.push(`/clusters/${mergedCluster.id}?tab=configs`)
-            }
+            onClick={() => {
+              if (caps.isK8sAppTemplate) {
+                openTemplatePanel('configs');
+                return;
+              }
+              router.push(`/clusters/${mergedCluster.id}?tab=configs`);
+            }}
           >
             <FileCode2 className='size-3.5' aria-hidden />
             {t('cluster.detailTabs.configs')}
@@ -599,9 +620,13 @@ export function ClusterQuickDetail({
             type='button'
             size='sm'
             variant='secondary'
-            onClick={() =>
-              router.push(`/clusters/${mergedCluster.id}?tab=plugins`)
-            }
+            onClick={() => {
+              if (caps.isK8sAppTemplate) {
+                openTemplatePanel('proxy');
+                return;
+              }
+              router.push(`/clusters/${mergedCluster.id}?tab=plugins`);
+            }}
           >
             <Boxes className='size-3.5' aria-hidden />
             {t('cluster.detailTabs.plugins')}

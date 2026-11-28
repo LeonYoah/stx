@@ -31,7 +31,6 @@ import (
 	"github.com/LeonYoah/stx/internal/pkg/k8s"
 )
 
-// ConfigToolClient talks to stx-java-proxy config APIs.
 type ConfigToolClient interface {
 	InspectDAG(ctx context.Context, endpoint *ConfigToolEndpoint, req *ConfigToolContentRequest) (*ConfigToolDAGResponse, error)
 	InspectWebUIDAG(ctx context.Context, endpoint *ConfigToolEndpoint, req *ConfigToolContentRequest) (*ConfigToolWebUIDAGResponse, error)
@@ -45,21 +44,15 @@ type ConfigToolClient interface {
 	PreviewSinkSaveMode(ctx context.Context, endpoint *ConfigToolEndpoint, req *ConfigToolSinkSaveModePreviewRequest) (*ConfigToolSinkSaveModePreviewResponse, error)
 }
 
-// ConfigToolEndpoint 携带伴生 Proxy 端点地址与可选 Transport；K8s 集群按
-// 集群解析服务地址并保持传输隔离，避免进程级全局注册表的凭据串用。
-// ConfigToolEndpoint carries the companion proxy endpoint URL plus an optional transport,
-// isolating per-cluster resolution from any process-wide global registry.
 type ConfigToolEndpoint struct {
 	BaseURL   string
 	Transport http.RoundTripper
 }
 
-// ConfigToolResolver resolves java-proxy endpoint for a sync task.
 type ConfigToolResolver interface {
 	ResolveConfigToolEndpoint(ctx context.Context, clusterID uint, taskDefinition JSONMap) (*ConfigToolEndpoint, error)
 }
 
-// ConfigToolContentRequest represents shared content/filePath input.
 type ConfigToolContentRequest struct {
 	Content       string   `json:"content,omitempty"`
 	ContentFormat string   `json:"contentFormat,omitempty"`
@@ -67,7 +60,6 @@ type ConfigToolContentRequest struct {
 	Variables     []string `json:"variables,omitempty"`
 }
 
-// ConfigToolPreviewRequest represents preview derive request.
 type ConfigToolPreviewRequest struct {
 	ConfigToolContentRequest
 	SourceNodeID          string                 `json:"sourceNodeId,omitempty"`
@@ -84,26 +76,22 @@ type ConfigToolPreviewRequest struct {
 	HttpSink              map[string]interface{} `json:"httpSink,omitempty"`
 }
 
-// ConfigToolValidateRequest represents config validation / connection test input.
 type ConfigToolValidateRequest struct {
 	ConfigToolContentRequest
 	TestConnection bool `json:"testConnection"`
 }
 
-// ConfigToolPluginListRequest represents plugin discovery input.
 type ConfigToolPluginListRequest struct {
 	PluginType string   `json:"pluginType"`
 	PluginJars []string `json:"pluginJars,omitempty"`
 }
 
-// ConfigToolPluginFactoryInfo mirrors java-proxy plugin list entry.
 type ConfigToolPluginFactoryInfo struct {
 	FactoryIdentifier string `json:"factoryIdentifier"`
 	ClassName         string `json:"className,omitempty"`
 	Origin            string `json:"origin,omitempty"`
 }
 
-// ConfigToolPluginListResponse mirrors java-proxy plugin list response.
 type ConfigToolPluginListResponse struct {
 	OK         bool                          `json:"ok"`
 	PluginType string                        `json:"pluginType"`
@@ -111,7 +99,6 @@ type ConfigToolPluginListResponse struct {
 	Warnings   []string                      `json:"warnings"`
 }
 
-// ConfigToolPluginOptionsRequest represents plugin schema inspection input.
 type ConfigToolPluginOptionsRequest struct {
 	PluginType        string   `json:"pluginType"`
 	FactoryIdentifier string   `json:"factoryIdentifier"`
@@ -119,7 +106,6 @@ type ConfigToolPluginOptionsRequest struct {
 	IncludeSupplement bool     `json:"includeSupplement"`
 }
 
-// ConfigToolPluginOptionDescriptor mirrors java-proxy plugin option descriptor.
 type ConfigToolPluginOptionDescriptor struct {
 	Key                 string      `json:"key"`
 	Type                string      `json:"type,omitempty"`
@@ -137,7 +123,6 @@ type ConfigToolPluginOptionDescriptor struct {
 	Advanced            bool        `json:"advanced"`
 }
 
-// ConfigToolPluginOptionsResponse mirrors java-proxy plugin options response.
 type ConfigToolPluginOptionsResponse struct {
 	OK                bool                               `json:"ok"`
 	PluginType        string                             `json:"pluginType"`
@@ -148,7 +133,6 @@ type ConfigToolPluginOptionsResponse struct {
 	Warnings          []string                           `json:"warnings"`
 }
 
-// ConfigToolPluginTemplateRequest represents plugin template rendering input.
 type ConfigToolPluginTemplateRequest struct {
 	PluginType        string   `json:"pluginType"`
 	FactoryIdentifier string   `json:"factoryIdentifier"`
@@ -158,7 +142,6 @@ type ConfigToolPluginTemplateRequest struct {
 	IncludeAdvanced   bool     `json:"includeAdvanced"`
 }
 
-// ConfigToolPluginTemplateResponse mirrors java-proxy template response.
 type ConfigToolPluginTemplateResponse struct {
 	OK                bool     `json:"ok"`
 	PluginType        string   `json:"pluginType"`
@@ -168,7 +151,6 @@ type ConfigToolPluginTemplateResponse struct {
 	Warnings          []string `json:"warnings"`
 }
 
-// ConfigToolPluginEnumValuesRequest represents plugin enum values input.
 type ConfigToolPluginEnumValuesRequest struct {
 	PluginType        string   `json:"pluginType"`
 	FactoryIdentifier string   `json:"factoryIdentifier"`
@@ -177,7 +159,6 @@ type ConfigToolPluginEnumValuesRequest struct {
 	IncludeSupplement bool     `json:"includeSupplement"`
 }
 
-// ConfigToolPluginEnumValuesResponse mirrors java-proxy enum values response.
 type ConfigToolPluginEnumValuesResponse struct {
 	OK                bool     `json:"ok"`
 	PluginType        string   `json:"pluginType"`
@@ -187,7 +168,6 @@ type ConfigToolPluginEnumValuesResponse struct {
 	Warnings          []string `json:"warnings"`
 }
 
-// ConfigToolSinkSaveModePreviewRequest represents sink save mode preview input.
 type ConfigToolSinkSaveModePreviewRequest struct {
 	ConfigToolContentRequest
 	SinkIndex          *int     `json:"sinkIndex,omitempty"`
@@ -196,7 +176,6 @@ type ConfigToolSinkSaveModePreviewRequest struct {
 	IncludeInfoPreview bool     `json:"includeInfoPreview"`
 }
 
-// ConfigToolSinkSaveModePreviewAction mirrors one java-proxy save mode preview action.
 type ConfigToolSinkSaveModePreviewAction struct {
 	Phase      string `json:"phase,omitempty"`
 	ActionType string `json:"actionType,omitempty"`
@@ -205,7 +184,6 @@ type ConfigToolSinkSaveModePreviewAction struct {
 	Native     bool   `json:"native"`
 }
 
-// ConfigToolSinkSaveModePreviewTable mirrors per-table preview details.
 type ConfigToolSinkSaveModePreviewTable struct {
 	TablePath      string                                `json:"tablePath,omitempty"`
 	Supported      bool                                  `json:"supported"`
@@ -216,7 +194,6 @@ type ConfigToolSinkSaveModePreviewTable struct {
 	Warnings       []string                              `json:"warnings,omitempty"`
 }
 
-// ConfigToolSinkSaveModePreviewResponse mirrors java-proxy save mode preview response.
 type ConfigToolSinkSaveModePreviewResponse struct {
 	OK             bool                                  `json:"ok"`
 	Connector      string                                `json:"connector,omitempty"`
@@ -231,13 +208,11 @@ type ConfigToolSinkSaveModePreviewResponse struct {
 	Warnings       []string                              `json:"warnings,omitempty"`
 }
 
-// ConfigToolGraph mirrors java-proxy DAG payload.
 type ConfigToolGraph struct {
 	Nodes []map[string]interface{} `json:"nodes"`
 	Edges []map[string]interface{} `json:"edges"`
 }
 
-// ConfigToolDAGResponse mirrors java-proxy dag response.
 type ConfigToolDAGResponse struct {
 	OK             bool            `json:"ok"`
 	Message        string          `json:"message,omitempty"`
@@ -249,7 +224,6 @@ type ConfigToolDAGResponse struct {
 	Graph          ConfigToolGraph `json:"graph"`
 }
 
-// ConfigToolPreviewResponse mirrors java-proxy preview response.
 type ConfigToolPreviewResponse struct {
 	OK             bool                   `json:"ok"`
 	Message        string                 `json:"message,omitempty"`
@@ -264,7 +238,6 @@ type ConfigToolPreviewResponse struct {
 	SimpleGraph    bool                   `json:"simpleGraph"`
 }
 
-// ConfigToolWebUIDAGVertexInfo mirrors webui vertex payload from java-proxy.
 type ConfigToolWebUIDAGVertexInfo struct {
 	VertexID         int                                           `json:"vertexId"`
 	Type             string                                        `json:"type"`
@@ -276,13 +249,11 @@ type ConfigToolWebUIDAGVertexInfo struct {
 	SaveModeWarnings []string                                      `json:"saveModeWarnings,omitempty"`
 }
 
-// ConfigToolWebUIDAGEdge mirrors webui edge payload from java-proxy.
 type ConfigToolWebUIDAGEdge struct {
 	InputVertexID  int `json:"inputVertexId"`
 	TargetVertexID int `json:"targetVertexId"`
 }
 
-// ConfigToolWebUIJobDAG mirrors webui compatible jobDag payload.
 type ConfigToolWebUIJobDAG struct {
 	JobID         string                                  `json:"jobId"`
 	PipelineEdges map[string][]ConfigToolWebUIDAGEdge     `json:"pipelineEdges"`
@@ -290,7 +261,6 @@ type ConfigToolWebUIJobDAG struct {
 	EnvOptions    map[string]interface{}                  `json:"envOptions"`
 }
 
-// ConfigToolWebUIDAGResponse mirrors java-proxy webui dag preview response.
 type ConfigToolWebUIDAGResponse struct {
 	JobID          string                 `json:"jobId"`
 	JobName        string                 `json:"jobName"`
@@ -305,8 +275,6 @@ type ConfigToolWebUIDAGResponse struct {
 	Warnings       []string               `json:"warnings"`
 }
 
-// ConfigToolValidationCheck 表示 java-proxy 返回的单个连接器探测条目。
-// ConfigToolValidationCheck represents one connector validation result from java-proxy.
 type ConfigToolValidationCheck struct {
 	NodeID        string `json:"nodeId"`
 	Kind          string `json:"kind"`
@@ -317,7 +285,6 @@ type ConfigToolValidationCheck struct {
 	Message       string `json:"message"`
 }
 
-// ConfigToolValidateResponse mirrors java-proxy config validation response.
 type ConfigToolValidateResponse struct {
 	OK       bool                        `json:"ok"`
 	Valid    bool                        `json:"valid"`
@@ -327,7 +294,6 @@ type ConfigToolValidateResponse struct {
 	Checks   []ConfigToolValidationCheck `json:"checks"`
 }
 
-// ConfigToolError captures structured proxy request failures.
 type ConfigToolError struct {
 	StatusCode int
 	Path       string
@@ -346,22 +312,16 @@ func (e *ConfigToolError) Error() string {
 	return fmt.Sprintf("sync: config tool request failed: status=%d body=%s", e.StatusCode, e.RawBody)
 }
 
-// DefaultConfigToolClient is the default java-proxy HTTP client.
 type DefaultConfigToolClient struct {
 	httpClient *http.Client
 }
 
-// NewDefaultConfigToolClient creates a config tool client.
 func NewDefaultConfigToolClient() *DefaultConfigToolClient {
 	return &DefaultConfigToolClient{
 		httpClient: &http.Client{Timeout: 30 * time.Second},
 	}
 }
 
-// clientForEndpoint 按端点选择 HTTP client：携带定制 Transport 时使用注入客户端，
-// 其余回落默认 client。
-// clientForEndpoint picks the HTTP client per endpoint: endpoints with an injected transport
-// use a dedicated client while everything else falls back to the default client.
 func (c *DefaultConfigToolClient) clientForEndpoint(endpoint *ConfigToolEndpoint) *http.Client {
 	if endpoint != nil && endpoint.Transport != nil {
 		return &http.Client{Timeout: 30 * time.Second, Transport: endpoint.Transport}
@@ -369,7 +329,6 @@ func (c *DefaultConfigToolClient) clientForEndpoint(endpoint *ConfigToolEndpoint
 	return c.httpClient
 }
 
-// InspectDAG calls /api/v1/config/dag.
 func (c *DefaultConfigToolClient) InspectDAG(ctx context.Context, endpoint *ConfigToolEndpoint, req *ConfigToolContentRequest) (*ConfigToolDAGResponse, error) {
 	var result ConfigToolDAGResponse
 	if err := c.postJSON(ctx, endpoint, "/api/v1/config/dag", req, &result); err != nil {
@@ -378,7 +337,6 @@ func (c *DefaultConfigToolClient) InspectDAG(ctx context.Context, endpoint *Conf
 	return &result, nil
 }
 
-// InspectWebUIDAG calls /api/v1/config/webui-dag.
 func (c *DefaultConfigToolClient) InspectWebUIDAG(ctx context.Context, endpoint *ConfigToolEndpoint, req *ConfigToolContentRequest) (*ConfigToolWebUIDAGResponse, error) {
 	var result ConfigToolWebUIDAGResponse
 	if err := c.postJSON(ctx, endpoint, "/api/v1/config/webui-dag", req, &result); err != nil {
@@ -387,7 +345,6 @@ func (c *DefaultConfigToolClient) InspectWebUIDAG(ctx context.Context, endpoint 
 	return &result, nil
 }
 
-// ValidateConfig calls /api/v1/config/validate.
 func (c *DefaultConfigToolClient) ValidateConfig(ctx context.Context, endpoint *ConfigToolEndpoint, req *ConfigToolValidateRequest) (*ConfigToolValidateResponse, error) {
 	var result ConfigToolValidateResponse
 	if err := c.postJSON(ctx, endpoint, "/api/v1/config/validate", req, &result); err != nil {
@@ -396,7 +353,6 @@ func (c *DefaultConfigToolClient) ValidateConfig(ctx context.Context, endpoint *
 	return &result, nil
 }
 
-// DeriveSourcePreview calls /api/v1/config/preview/source.
 func (c *DefaultConfigToolClient) DeriveSourcePreview(ctx context.Context, endpoint *ConfigToolEndpoint, req *ConfigToolPreviewRequest) (*ConfigToolPreviewResponse, error) {
 	var result ConfigToolPreviewResponse
 	if err := c.postJSON(ctx, endpoint, "/api/v1/config/preview/source", req, &result); err != nil {
@@ -405,7 +361,6 @@ func (c *DefaultConfigToolClient) DeriveSourcePreview(ctx context.Context, endpo
 	return &result, nil
 }
 
-// DeriveTransformPreview calls /api/v1/config/preview/transform.
 func (c *DefaultConfigToolClient) DeriveTransformPreview(ctx context.Context, endpoint *ConfigToolEndpoint, req *ConfigToolPreviewRequest) (*ConfigToolPreviewResponse, error) {
 	var result ConfigToolPreviewResponse
 	if err := c.postJSON(ctx, endpoint, "/api/v1/config/preview/transform", req, &result); err != nil {
@@ -414,7 +369,6 @@ func (c *DefaultConfigToolClient) DeriveTransformPreview(ctx context.Context, en
 	return &result, nil
 }
 
-// ListPlugins calls /api/v1/plugin/list.
 func (c *DefaultConfigToolClient) ListPlugins(ctx context.Context, endpoint *ConfigToolEndpoint, req *ConfigToolPluginListRequest) (*ConfigToolPluginListResponse, error) {
 	var result ConfigToolPluginListResponse
 	if err := c.postJSON(ctx, endpoint, "/api/v1/plugin/list", req, &result); err != nil {
@@ -423,7 +377,6 @@ func (c *DefaultConfigToolClient) ListPlugins(ctx context.Context, endpoint *Con
 	return &result, nil
 }
 
-// GetPluginOptions calls /api/v1/plugin/options.
 func (c *DefaultConfigToolClient) GetPluginOptions(ctx context.Context, endpoint *ConfigToolEndpoint, req *ConfigToolPluginOptionsRequest) (*ConfigToolPluginOptionsResponse, error) {
 	var result ConfigToolPluginOptionsResponse
 	if err := c.postJSON(ctx, endpoint, "/api/v1/plugin/options", req, &result); err != nil {
@@ -432,7 +385,6 @@ func (c *DefaultConfigToolClient) GetPluginOptions(ctx context.Context, endpoint
 	return &result, nil
 }
 
-// RenderPluginTemplate calls /api/v1/plugin/template.
 func (c *DefaultConfigToolClient) RenderPluginTemplate(ctx context.Context, endpoint *ConfigToolEndpoint, req *ConfigToolPluginTemplateRequest) (*ConfigToolPluginTemplateResponse, error) {
 	var result ConfigToolPluginTemplateResponse
 	if err := c.postJSON(ctx, endpoint, "/api/v1/plugin/template", req, &result); err != nil {
@@ -441,7 +393,6 @@ func (c *DefaultConfigToolClient) RenderPluginTemplate(ctx context.Context, endp
 	return &result, nil
 }
 
-// PreviewSinkSaveMode calls /api/v1/config/preview/sink-savemode.
 func (c *DefaultConfigToolClient) PreviewSinkSaveMode(ctx context.Context, endpoint *ConfigToolEndpoint, req *ConfigToolSinkSaveModePreviewRequest) (*ConfigToolSinkSaveModePreviewResponse, error) {
 	var result ConfigToolSinkSaveModePreviewResponse
 	if err := c.postJSON(ctx, endpoint, "/api/v1/config/preview/sink-savemode", req, &result); err != nil {
@@ -450,7 +401,6 @@ func (c *DefaultConfigToolClient) PreviewSinkSaveMode(ctx context.Context, endpo
 	return &result, nil
 }
 
-// ListPluginEnumValues calls /api/v1/plugin/enum-values.
 func (c *DefaultConfigToolClient) ListPluginEnumValues(ctx context.Context, endpoint *ConfigToolEndpoint, req *ConfigToolPluginEnumValuesRequest) (*ConfigToolPluginEnumValuesResponse, error) {
 	var result ConfigToolPluginEnumValuesResponse
 	if err := c.postJSON(ctx, endpoint, "/api/v1/plugin/enum-values", req, &result); err != nil {
@@ -503,7 +453,7 @@ func parseConfigToolError(statusCode int, path string, body []byte) error {
 		return &ConfigToolError{
 			StatusCode: statusCode,
 			Path:       path,
-			Message:    humanizeConfigToolMessage(path, message),
+			Message:    humanizeConfigToolMessageWithStatus(statusCode, path, message),
 			RawBody:    trimmed,
 			ErrorType:  inferConfigToolErrorType(message),
 		}
@@ -531,16 +481,11 @@ func inferConfigToolErrorType(message string) string {
 	}
 }
 
-// humanizeResolutionDetail 全局转译常见数据库与连接器底层报错为人类可读说明
-// humanizeResolutionDetail globally translates common database and connector errors into human-readable explanations
 func humanizeResolutionDetail(detail string) string {
 	lower := strings.ToLower(detail)
 	switch {
 	case strings.Contains(lower, "can not find catalog table with factoryid"):
 		return fmt.Sprintf("目标数据库中未找到匹配的物理表元数据（物理表不存在或已被删除，请检查 table-names / table-pattern 配置或在数据库中建表） | %s", detail)
-	// 「表不存在」只认带 table 语境的措辞：裸 "does not exist" 会误吞路径/文件/用户等不相干错误。
-	// Table-missing only counts with table context: a bare "does not exist" would swallow unrelated
-	// path/file/user failures.
 	case strings.Contains(lower, "table") && (strings.Contains(lower, "doesn't exist") || strings.Contains(lower, "does not exist")):
 		return fmt.Sprintf("指定数据表在数据库中不存在（请核对表名拼写或在数据库中建表） | %s", detail)
 	case strings.Contains(lower, "access denied for user") || strings.Contains(lower, "password authentication failed"):
@@ -553,6 +498,10 @@ func humanizeResolutionDetail(detail string) string {
 }
 
 func humanizeConfigToolMessage(path string, message string) string {
+	return humanizeConfigToolMessageWithStatus(0, path, message)
+}
+
+func humanizeConfigToolMessageWithStatus(statusCode int, path string, message string) string {
 	trimmed := strings.TrimSpace(message)
 	if inferConfigToolErrorType(trimmed) == "config_parse_error" {
 		detail := strings.TrimSpace(strings.TrimPrefix(trimmed, "Config parse failed:"))
@@ -571,22 +520,22 @@ func humanizeConfigToolMessage(path string, message string) string {
 	case "/api/v1/config/validate":
 		return fmt.Sprintf("sync: 配置校验失败：%s", humanizeResolutionDetail(trimmed))
 	default:
-		return fmt.Sprintf("sync: config tool request failed: status? message=%s", humanizeResolutionDetail(trimmed))
+		if statusCode > 0 {
+			return fmt.Sprintf("sync: config tool request failed: status=%d message=%s", statusCode, humanizeResolutionDetail(trimmed))
+		}
+		return fmt.Sprintf("sync: config tool request failed: %s", humanizeResolutionDetail(trimmed))
 	}
 }
 
-// DefaultConfigToolResolver resolves java-proxy endpoint using cluster managed status or task override.
 type DefaultConfigToolResolver struct {
 	clusterService *clusterapp.Service
 	k8sManager     *k8s.ClientManager
 }
 
-// NewDefaultConfigToolResolver creates a config tool resolver.
 func NewDefaultConfigToolResolver(clusterService *clusterapp.Service) *DefaultConfigToolResolver {
 	return &DefaultConfigToolResolver{clusterService: clusterService}
 }
 
-// ResolveConfigToolEndpoint resolves java-proxy endpoint.
 func (r *DefaultConfigToolResolver) ResolveConfigToolEndpoint(ctx context.Context, clusterID uint, taskDefinition JSONMap) (*ConfigToolEndpoint, error) {
 	if endpoint := strings.TrimSpace(stringValue(taskDefinition, "proxy_base_url", "java_proxy_base_url", "config_tool_base_url")); endpoint != "" {
 		return &ConfigToolEndpoint{BaseURL: endpoint}, nil
@@ -594,9 +543,7 @@ func (r *DefaultConfigToolResolver) ResolveConfigToolEndpoint(ctx context.Contex
 	if r == nil || r.clusterService == nil {
 		return nil, fmt.Errorf("sync: config tool resolver is not configured")
 	}
-	// K8s 集群的伴生 Proxy 经 K8sTransport 寻址，Transport 随端点返回。
-	// For K8s clusters the companion proxy is addressed via K8sTransport, with the
-	// transport traveling alongside the endpoint.
+
 	if clusterObj, err := r.clusterService.Get(ctx, clusterID); err == nil && clusterObj != nil && clusterObj.IsKubernetes() {
 		return r.resolveK8sConfigToolEndpoint(ctx, clusterObj)
 	}
@@ -610,16 +557,10 @@ func (r *DefaultConfigToolResolver) ResolveConfigToolEndpoint(ctx context.Contex
 	return &ConfigToolEndpoint{BaseURL: strings.TrimSpace(status.Endpoint)}, nil
 }
 
-// SetK8sManager 注入共享 K8sClientManager（结构体字段注入，替代包级全局变量）。
-// SetK8sManager injects the shared K8sClientManager as a struct field, replacing the former
-// package-level global.
 func (r *DefaultConfigToolResolver) SetK8sManager(mgr *k8s.ClientManager) {
 	r.k8sManager = mgr
 }
 
-// resolveK8sConfigToolEndpoint 按伴生 Proxy 模式解析端点与 Transport（对齐 managed/reuse/external/disabled）。
-// resolveK8sConfigToolEndpoint resolves the companion proxy endpoint and transport across all
-// proxy modes (managed/reuse/external/disabled).
 func (r *DefaultConfigToolResolver) resolveK8sConfigToolEndpoint(ctx context.Context, clusterObj *clusterapp.Cluster) (*ConfigToolEndpoint, error) {
 	cfg := clusterObj.K8sSessionConfig()
 	if cfg == nil {

@@ -544,7 +544,7 @@ func (s *Service) GetJobLogsWithAppOptions(ctx context.Context, actor executiona
 			return attachJobMetricsLog(res, instance), nil
 		}
 	}
-	return s.GetJobLogs(ctx, id, offset, limitBytes, keyword, level)
+	return s.getJobLogsWithOptions(ctx, id, offset, limitBytes, keyword, level, role, podName, tailLines)
 }
 
 type K8sApplicationBackend struct {

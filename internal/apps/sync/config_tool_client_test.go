@@ -146,8 +146,6 @@ func TestDefaultConfigToolClientParsesFriendlyConfigErrors(t *testing.T) {
 	}
 }
 
-// TestDefaultConfigToolClientHumanizesResolutionErrors 测试各种数据库与连接器常见报错的全局人性化转译
-// TestDefaultConfigToolClientHumanizesResolutionErrors verifies global humanization of common database & connector errors
 func TestDefaultConfigToolClientHumanizesResolutionErrors(t *testing.T) {
 	testCases := []struct {
 		name        string
@@ -197,10 +195,6 @@ func TestDefaultConfigToolClientHumanizesResolutionErrors(t *testing.T) {
 	}
 }
 
-// TestDefaultConfigToolResolverK8sProxyModes 验证 K8s 伴生 Proxy 四种模式（disabled/external/managed/reuse_cluster）
-// 的端点与 Transport 解析行为。
-// TestDefaultConfigToolResolverK8sProxyModes verifies endpoint and transport resolution across all four
-// K8s companion proxy modes (disabled, external, managed, and reuse_cluster).
 func TestDefaultConfigToolResolverK8sProxyModes(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{
 		Logger: gormlogger.Default.LogMode(gormlogger.Silent),
@@ -329,5 +323,30 @@ func TestDefaultConfigToolResolverK8sProxyModes(t *testing.T) {
 	}
 	if reuseEP.BaseURL != wantManaged || reuseEP.Transport == nil {
 		t.Fatalf("reuse_cluster must target reused cluster namespace/service/port: got %q want %q", reuseEP.BaseURL, wantManaged)
+	}
+}
+
+func TestDefaultConfigToolClientPreviewErrorIncludesNumericStatus(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"ok":      false,
+			"message": "Preview derivation failed: unexpected method",
+		})
+	}))
+	defer server.Close()
+
+	client := NewDefaultConfigToolClient()
+	_, err := client.DeriveSourcePreview(context.Background(), testEndpoint(server.URL), &ConfigToolPreviewRequest{
+		ConfigToolContentRequest: ConfigToolContentRequest{Content: "env {}", ContentFormat: "hocon"},
+	})
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	if strings.Contains(err.Error(), "status?") {
+		t.Fatalf("error message must not contain literal 'status?': %v", err)
+	}
+	if !strings.Contains(err.Error(), "status=500 message=Preview derivation failed: unexpected method") {
+		t.Fatalf("unexpected error message: %v", err)
 	}
 }

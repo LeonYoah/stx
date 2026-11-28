@@ -28,6 +28,7 @@ import (
 	"net/http"
 	neturl "net/url"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -39,7 +40,6 @@ import (
 
 const engineEndpointHeartbeatTimeout = 30 * time.Second
 
-// EngineClient submits and manages jobs on SeaTunnel Engine REST API V2.
 type EngineClient interface {
 	Submit(ctx context.Context, req *EngineSubmitRequest) (*EngineSubmitResponse, error)
 	GetJobInfo(ctx context.Context, endpoint *EngineEndpoint, jobID string) (*EngineJobInfo, error)
@@ -51,20 +51,15 @@ type EngineClient interface {
 	GetJobLogs(ctx context.Context, endpoint *EngineEndpoint, jobID string) (string, error)
 }
 
-// EngineEndpoint describes one SeaTunnel REST endpoint.
 type EngineEndpoint struct {
 	BaseURL     string
 	ContextPath string
 	LegacyURL   string
 	APIMode     string
-	// Transport 可选的按端点定制 RoundTripper（K8s apiserver_proxy 需要注入 API Server
-	// 的 TLS 与认证）；为空走共享默认 Transport。
-	// Transport optionally customizes the RoundTripper per endpoint (K8s apiserver_proxy
-	// requires the API server's TLS and auth material); empty means the shared default transport.
+
 	Transport http.RoundTripper
 }
 
-// EngineSubmitRequest describes one submit request.
 type EngineSubmitRequest struct {
 	Endpoint           *EngineEndpoint
 	Format             string
@@ -74,7 +69,6 @@ type EngineSubmitRequest struct {
 	Body               []byte
 }
 
-// EngineSubmitResponse describes submit response payload.
 type EngineSubmitResponse struct {
 	JobID           string `json:"jobId"`
 	JobName         string `json:"jobName"`
@@ -84,8 +78,6 @@ type EngineSubmitResponse struct {
 	EngineMethod    string `json:"engineMethod,omitempty"`
 }
 
-// EngineJobListItem 是 running/finished 列表接口返回的单条作业摘要。
-// EngineJobListItem is one job row from running/finished list APIs.
 type EngineJobListItem struct {
 	JobID        string      `json:"jobId"`
 	JobName      string      `json:"jobName"`
@@ -93,13 +85,11 @@ type EngineJobListItem struct {
 	CreateTime   string      `json:"createTime"`
 	FinishedTime string      `json:"finishTime"`
 	ErrorMsg     interface{} `json:"errorMsg"`
-	// JobDag / Metrics 与 /job-info 同源：已结束作业直接用列表项，不再逐个拉详情。
-	// JobDag / Metrics match /job-info, so finished jobs use the list item without a per-job detail call.
+
 	JobDag  map[string]interface{} `json:"jobDag"`
 	Metrics map[string]interface{} `json:"metrics"`
 }
 
-// EngineJobInfo describes job-info response subset used by sync studio.
 type EngineJobInfo struct {
 	JobID        string                 `json:"jobId"`
 	JobName      string                 `json:"jobName"`
@@ -111,14 +101,12 @@ type EngineJobInfo struct {
 	Metrics      map[string]interface{} `json:"metrics"`
 }
 
-// EngineCheckpointOverview describes one checkpoint overview payload from the engine.
 type EngineCheckpointOverview struct {
 	JobID     string                      `json:"jobId"`
 	UpdatedAt int64                       `json:"updatedAt"`
 	Pipelines []*EngineCheckpointPipeline `json:"pipelines"`
 }
 
-// EngineCheckpointPipeline describes one pipeline checkpoint summary.
 type EngineCheckpointPipeline struct {
 	PipelineID      int                           `json:"pipelineId"`
 	Counts          map[string]int64              `json:"counts"`
@@ -129,7 +117,6 @@ type EngineCheckpointPipeline struct {
 	History         []*EngineCheckpointRecord     `json:"history,omitempty"`
 }
 
-// EngineCheckpoint describes one checkpoint metadata record.
 type EngineCheckpoint struct {
 	CheckpointID       int64  `json:"checkpointId"`
 	CheckpointType     string `json:"checkpointType"`
@@ -141,7 +128,6 @@ type EngineCheckpoint struct {
 	FailureReason      string `json:"failureReason,omitempty"`
 }
 
-// EngineCheckpointInProgress describes one running checkpoint progress row.
 type EngineCheckpointInProgress struct {
 	CheckpointID     int64  `json:"checkpointId"`
 	CheckpointType   string `json:"checkpointType"`
@@ -150,34 +136,23 @@ type EngineCheckpointInProgress struct {
 	Total            int64  `json:"total"`
 }
 
-// EngineCheckpointRecord describes one checkpoint history row.
 type EngineCheckpointRecord struct {
 	PipelineID int               `json:"pipelineId"`
 	Checkpoint *EngineCheckpoint `json:"checkpoint"`
 }
 
-// ClusterRuntimeResolver resolves SeaTunnel engine API endpoints from cluster metadata.
 type ClusterRuntimeResolver interface {
 	ResolveEngineEndpoint(ctx context.Context, clusterID uint, taskDefinition JSONMap) (*EngineEndpoint, error)
 }
 
-// SeaTunnelEngineClient is the default REST V2 engine client.
 type SeaTunnelEngineClient struct {
 	httpClient *http.Client
 }
 
-// defaultEngineRequestTimeout 是未配置时请求引擎 REST 接口的 HTTP 超时。
-// defaultEngineRequestTimeout is the HTTP timeout for engine REST calls when nothing is configured.
 const defaultEngineRequestTimeout = 15 * time.Second
 
-// defaultEngineDialTimeoutCap 是 TCP 建连超时上限；必须严格小于总请求超时，避免不可达 IP 先触发
-// Client.Timeout 被误判成结果未知（ErrEngineCallOutcomeUnknown）。
-// defaultEngineDialTimeoutCap caps the TCP dial timeout; it must stay strictly below the overall request timeout
-// so unreachable IPs fail with a dial *net.OpError instead of hitting Client.Timeout as an unknown outcome.
 const defaultEngineDialTimeoutCap = 5 * time.Second
 
-// engineDialTimeout 计算与总请求超时匹配的 TCP 建连超时：取 min(5s, timeout/2)。
-// engineDialTimeout computes the TCP dial timeout paired with the request timeout: min(5s, timeout/2).
 func engineDialTimeout(requestTimeout time.Duration) time.Duration {
 	if requestTimeout <= 0 {
 		return defaultEngineDialTimeoutCap
@@ -192,9 +167,6 @@ func engineDialTimeout(requestTimeout time.Duration) time.Duration {
 	return defaultEngineDialTimeoutCap
 }
 
-// newSeaTunnelEngineClientWithTimeout 按指定总超时构造引擎客户端，并克隆默认 Transport 配独立短建连超时。
-// newSeaTunnelEngineClientWithTimeout builds an engine client with the given request timeout and a cloned transport
-// whose DialContext timeout is strictly shorter than the request timeout.
 func newSeaTunnelEngineClientWithTimeout(timeout time.Duration) *SeaTunnelEngineClient {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.DialContext = (&net.Dialer{
@@ -209,15 +181,10 @@ func newSeaTunnelEngineClientWithTimeout(timeout time.Duration) *SeaTunnelEngine
 	}
 }
 
-// NewSeaTunnelEngineClient 创建引擎客户端，HTTP 超时取 sync.engine_request_timeout_seconds（读写请求共用）。
-// NewSeaTunnelEngineClient creates the engine client; its HTTP timeout comes from
-// sync.engine_request_timeout_seconds and is shared by read and write calls.
 func NewSeaTunnelEngineClient() *SeaTunnelEngineClient {
 	return newSeaTunnelEngineClientWithTimeout(engineRequestTimeout())
 }
 
-// engineRequestTimeout 读取配置的引擎请求超时；没有配置或配置不是正数时用 15 秒。
-// engineRequestTimeout reads the configured engine request timeout; it falls back to 15s when unset or not positive.
 func engineRequestTimeout() time.Duration {
 	if config.Config == nil || config.Config.Sync.EngineRequestTimeoutSeconds <= 0 {
 		return defaultEngineRequestTimeout
@@ -225,11 +192,6 @@ func engineRequestTimeout() time.Duration {
 	return time.Duration(config.Config.Sync.EngineRequestTimeoutSeconds) * time.Second
 }
 
-// clientForEndpoint 选择请求客户端：端点带定制 Transport 时包装同超时独立 client，
-// 否则走共享 client（裸金属路径零变化）。
-// clientForEndpoint picks the request client: endpoints with a custom Transport get a
-// standalone client with the same timeout, otherwise the shared client is used
-// (bare-metal paths unchanged).
 func (c *SeaTunnelEngineClient) clientForEndpoint(endpoint *EngineEndpoint) *http.Client {
 	if endpoint == nil || endpoint.Transport == nil {
 		return c.httpClient
@@ -237,7 +199,6 @@ func (c *SeaTunnelEngineClient) clientForEndpoint(endpoint *EngineEndpoint) *htt
 	return &http.Client{Transport: endpoint.Transport, Timeout: c.httpClient.Timeout}
 }
 
-// Submit submits one SeaTunnel job.
 func (c *SeaTunnelEngineClient) Submit(ctx context.Context, req *EngineSubmitRequest) (*EngineSubmitResponse, error) {
 	if req == nil || req.Endpoint == nil {
 		return nil, fmt.Errorf("sync: engine endpoint is required")
@@ -266,8 +227,7 @@ func (c *SeaTunnelEngineClient) Submit(ctx context.Context, req *EngineSubmitReq
 	httpReq.Header.Set("Content-Type", "text/plain; charset=utf-8")
 	resp, err := c.clientForEndpoint(req.Endpoint).Do(httpReq)
 	if err != nil {
-		// 请求可能已送达（超时、连接中断）时不能再走 v1 重提，否则同一 jobId 会被提交两次。
-		// When the request may have arrived (timeout, dropped connection), never resubmit through v1.
+
 		if engineTransportErrorIsAmbiguous(err) {
 			return nil, newEngineCallUnknownError(err, "v2", req.Endpoint.BaseURL, targetURL)
 		}
@@ -319,9 +279,6 @@ func (c *SeaTunnelEngineClient) Submit(ctx context.Context, req *EngineSubmitReq
 	return result, nil
 }
 
-// decodeAcceptedSubmitResponse 解析 2xx 提交响应；正文不是 JSON 时引擎也已受理，返回空结果由调用方补 jobId。
-// decodeAcceptedSubmitResponse parses a 2xx submit response; a non-JSON body still means the engine accepted the job,
-// so an empty result is returned and the caller fills in the requested jobId.
 func decodeAcceptedSubmitResponse(body []byte) *EngineSubmitResponse {
 	var result EngineSubmitResponse
 	if err := json.Unmarshal(body, &result); err != nil {
@@ -330,8 +287,6 @@ func decodeAcceptedSubmitResponse(body []byte) *EngineSubmitResponse {
 	return &result
 }
 
-// ListRunningJobs 拉取当前运行中的作业列表。
-// ListRunningJobs fetches all currently running jobs from the engine.
 func (c *SeaTunnelEngineClient) ListRunningJobs(ctx context.Context, endpoint *EngineEndpoint) ([]*EngineJobListItem, error) {
 	return c.listEngineJobs(ctx, endpoint, []string{
 		"/running-jobs",
@@ -339,8 +294,6 @@ func (c *SeaTunnelEngineClient) ListRunningJobs(ctx context.Context, endpoint *E
 	})
 }
 
-// ListFinishedJobs 拉取已完成作业列表，state 为空时尝试不带状态的路径。
-// ListFinishedJobs fetches finished jobs; when state is empty a path without state is tried first.
 func (c *SeaTunnelEngineClient) ListFinishedJobs(ctx context.Context, endpoint *EngineEndpoint, state string) ([]*EngineJobListItem, error) {
 	trimmedState := strings.TrimSpace(state)
 	if trimmedState == "" {
@@ -356,11 +309,6 @@ func (c *SeaTunnelEngineClient) ListFinishedJobs(ctx context.Context, endpoint *
 	})
 }
 
-// listEngineJobs 依次尝试各个路径（v2，再 v1 兼容路径）。连接已建立后超时或中断说明引擎很忙，换路径只会再等一次，
-// 所以直接返回；连接被拒等拨号失败仍尝试下一个路径（例如没开 v2 REST）。
-// listEngineJobs tries each path in turn (v2, then the v1 compatibility path). A timeout or drop after the
-// connection is up means the engine is busy and another path would only wait again, so it returns at once;
-// dial failures such as a refused connection still move on (for example when v2 REST is not enabled).
 func (c *SeaTunnelEngineClient) listEngineJobs(ctx context.Context, endpoint *EngineEndpoint, paths []string) ([]*EngineJobListItem, error) {
 	var lastErr error
 	for _, path := range paths {
@@ -415,7 +363,6 @@ func (c *SeaTunnelEngineClient) getEngineJobListOnce(ctx context.Context, endpoi
 	return items, nil
 }
 
-// GetJobInfo fetches one job info.
 func (c *SeaTunnelEngineClient) GetJobInfo(ctx context.Context, endpoint *EngineEndpoint, jobID string) (*EngineJobInfo, error) {
 	if endpoint != nil && strings.EqualFold(strings.TrimSpace(endpoint.APIMode), "v1") {
 		return c.getJobInfoV1(ctx, endpoint, jobID)
@@ -449,7 +396,6 @@ func (c *SeaTunnelEngineClient) GetJobInfo(ctx context.Context, endpoint *Engine
 	return &result, nil
 }
 
-// GetJobCheckpointOverview fetches one job checkpoint overview from REST V2.
 func (c *SeaTunnelEngineClient) GetJobCheckpointOverview(ctx context.Context, endpoint *EngineEndpoint, jobID string) (*EngineCheckpointOverview, error) {
 	if endpoint != nil && strings.EqualFold(strings.TrimSpace(endpoint.APIMode), "v1") {
 		return nil, fmt.Errorf("sync: checkpoint overview is not supported by legacy engine api")
@@ -481,7 +427,6 @@ func (c *SeaTunnelEngineClient) GetJobCheckpointOverview(ctx context.Context, en
 	return &result, nil
 }
 
-// GetJobCheckpointHistory fetches job checkpoint history from REST V2.
 func (c *SeaTunnelEngineClient) GetJobCheckpointHistory(ctx context.Context, endpoint *EngineEndpoint, jobID string, pipelineID *int, limit int, status string) ([]*EngineCheckpointRecord, error) {
 	if endpoint != nil && strings.EqualFold(strings.TrimSpace(endpoint.APIMode), "v1") {
 		return nil, fmt.Errorf("sync: checkpoint history is not supported by legacy engine api")
@@ -523,7 +468,6 @@ func (c *SeaTunnelEngineClient) GetJobCheckpointHistory(ctx context.Context, end
 	return records, nil
 }
 
-// StopJob cancels one running job.
 func (c *SeaTunnelEngineClient) StopJob(ctx context.Context, endpoint *EngineEndpoint, jobID string, stopWithSavepoint bool) error {
 	if endpoint != nil && strings.EqualFold(strings.TrimSpace(endpoint.APIMode), "v1") {
 		return c.stopJobV1(ctx, endpoint, jobID, stopWithSavepoint)
@@ -570,7 +514,6 @@ func endpointLegacyURL(endpoint *EngineEndpoint) string {
 	return endpoint.LegacyURL
 }
 
-// GetJobLogs fetches one job log payload through SeaTunnel REST APIs.
 func (c *SeaTunnelEngineClient) GetJobLogs(ctx context.Context, endpoint *EngineEndpoint, jobID string) (string, error) {
 	if endpoint != nil && strings.EqualFold(strings.TrimSpace(endpoint.APIMode), "v1") {
 		return c.getJobLogsV1(ctx, endpoint, jobID)
@@ -598,29 +541,20 @@ func (c *SeaTunnelEngineClient) GetJobLogs(ctx context.Context, endpoint *Engine
 	return c.resolveJobLogPayload(ctx, endpoint, body)
 }
 
-// DefaultClusterRuntimeResolver resolves engine endpoint via cluster and host records.
 type DefaultClusterRuntimeResolver struct {
 	clusterRepo *clusterapp.Repository
 	hostRepo    *hostapp.Repository
 	k8sManager  *k8s.ClientManager
 }
 
-// NewDefaultClusterRuntimeResolver creates a runtime resolver.
 func NewDefaultClusterRuntimeResolver(clusterRepo *clusterapp.Repository, hostRepo *hostapp.Repository) *DefaultClusterRuntimeResolver {
 	return &DefaultClusterRuntimeResolver{clusterRepo: clusterRepo, hostRepo: hostRepo}
 }
 
-// SetK8sClientManager 注入 K8sClientManager；K8s 集群的引擎端点经 K8sTransport 解析。
-// SetK8sClientManager injects the K8sClientManager; K8s cluster engine endpoints resolve
-// through K8sTransport.
 func (r *DefaultClusterRuntimeResolver) SetK8sClientManager(mgr *k8s.ClientManager) {
 	r.k8sManager = mgr
 }
 
-// resolveK8sEndpoints 为 K8s 集群构造端点：BaseURL 按连接方式指向集群内 Service 或外部入口，
-// URL 拼接逻辑与裸金属完全一致。
-// resolveK8sEndpoints builds endpoints for K8s clusters using in-cluster Service DNS or
-// external base URL; URL joining logic stays identical to bare metal.
 func (r *DefaultClusterRuntimeResolver) resolveK8sEndpoints(ctx context.Context, clusterObj *clusterapp.Cluster) ([]*EngineEndpoint, error) {
 	if r.k8sManager == nil {
 		return nil, fmt.Errorf("sync: k8s client manager not configured")
@@ -630,25 +564,89 @@ func (r *DefaultClusterRuntimeResolver) resolveK8sEndpoints(ctx context.Context,
 		return nil, fmt.Errorf("sync: cluster %d has invalid kubernetes session config", clusterObj.ID)
 	}
 	transport := k8s.NewTransport(r.k8sManager, cfg.HostID, cfg.Namespace, cfg.AccessMode, cfg.ExternalBaseURL)
-	baseURL, err := k8s.ResolveMasterBaseURL(ctx, r.k8sManager, cfg, clusterObj.EffectiveClusterCode())
+	rt, err := transport.RoundTripper(ctx)
 	if err != nil {
 		return nil, err
 	}
-	rt, err := transport.RoundTripper(ctx)
+	if transport.AccessMode() == k8s.AccessModeInCluster {
+		if podEndpoints := r.resolveInClusterMasterPodEndpoints(ctx, transport, rt, cfg, clusterObj.EffectiveClusterCode()); len(podEndpoints) > 1 {
+			return podEndpoints, nil
+		}
+	}
+	baseURL, err := k8s.ResolveMasterBaseURL(ctx, r.k8sManager, cfg, clusterObj.EffectiveClusterCode())
 	if err != nil {
 		return nil, err
 	}
 	return []*EngineEndpoint{{BaseURL: baseURL, Transport: rt}}, nil
 }
 
-// ClusterEngineEndpointLister 是可选能力：列出集群全部在线节点的引擎地址，供只能访问 active master 的接口（/metrics/realtime）逐个探测。
-// ClusterEngineEndpointLister is an optional capability listing every online node endpoint so master-only APIs
-// (such as /metrics/realtime) can probe them one by one.
+func (r *DefaultClusterRuntimeResolver) resolveInClusterMasterPodEndpoints(ctx context.Context, transport *k8s.Transport, rt http.RoundTripper, cfg *k8s.SessionConfig, clusterCode string) []*EngineEndpoint {
+	pods, err := k8s.NewSessionManager(r.k8sManager).SessionPods(ctx, cfg, clusterCode)
+	if err != nil || len(pods) == 0 {
+		return nil
+	}
+	masterPods := make([]*k8s.PodInfo, 0, len(pods))
+	for _, pod := range pods {
+		if !isMasterCapableK8sPod(cfg, pod) || strings.TrimSpace(pod.PodIP) == "" {
+			continue
+		}
+		masterPods = append(masterPods, pod)
+	}
+	if len(masterPods) <= 1 {
+		return nil
+	}
+	sort.SliceStable(masterPods, func(i, j int) bool {
+		if masterPods[i].Ready != masterPods[j].Ready {
+			return masterPods[i].Ready
+		}
+		return masterPods[i].Name < masterPods[j].Name
+	})
+	port := cfg.MasterHTTPPort
+	if port <= 0 {
+		port = 8080
+	}
+	endpoints := make([]*EngineEndpoint, 0, len(masterPods))
+	for _, pod := range masterPods {
+		podURL, urlErr := transport.PodBaseURL(ctx, pod.Name, pod.PodIP, port)
+		if urlErr != nil || strings.TrimSpace(podURL) == "" {
+			continue
+		}
+		endpoints = append(endpoints, &EngineEndpoint{BaseURL: podURL, Transport: rt})
+	}
+	return endpoints
+}
+
+func isMasterCapableK8sPod(cfg *k8s.SessionConfig, pod *k8s.PodInfo) bool {
+	if cfg == nil || pod == nil {
+		return false
+	}
+	role := strings.ToLower(strings.TrimSpace(pod.Role))
+	if role == "" {
+		switch {
+		case cfg.HybridWorkloadName != "" && pod.WorkloadName == cfg.HybridWorkloadName:
+			role = "hybrid"
+		case cfg.MasterWorkloadName != "" && pod.WorkloadName == cfg.MasterWorkloadName:
+			role = "master"
+		case cfg.WorkerWorkloadName != "" && pod.WorkloadName == cfg.WorkerWorkloadName:
+			role = "worker"
+		case strings.Contains(strings.ToLower(pod.Name), "-hybrid"):
+			role = "hybrid"
+		case strings.Contains(strings.ToLower(pod.Name), "-master"):
+			role = "master"
+		case strings.Contains(strings.ToLower(pod.Name), "-worker"):
+			role = "worker"
+		}
+	}
+	if cfg.IsHybrid() {
+		return role == "hybrid" || role == "master"
+	}
+	return role == "master"
+}
+
 type ClusterEngineEndpointLister interface {
 	ListEngineEndpoints(ctx context.Context, clusterID uint, taskDefinition JSONMap) ([]*EngineEndpoint, error)
 }
 
-// ResolveEngineEndpoint resolves one endpoint from cluster metadata.
 func (r *DefaultClusterRuntimeResolver) ResolveEngineEndpoint(ctx context.Context, clusterID uint, taskDefinition JSONMap) (*EngineEndpoint, error) {
 	endpoints, err := r.ListEngineEndpoints(ctx, clusterID, taskDefinition)
 	if err != nil {
@@ -657,14 +655,11 @@ func (r *DefaultClusterRuntimeResolver) ResolveEngineEndpoint(ctx context.Contex
 	return endpoints[0], nil
 }
 
-// ListEngineEndpoints 按节点顺序返回全部在线节点的引擎地址；任务定义显式指定地址时只返回该地址。
-// ListEngineEndpoints returns endpoints of all online nodes in node order; an explicit task definition endpoint is
-// returned alone.
 func (r *DefaultClusterRuntimeResolver) ListEngineEndpoints(ctx context.Context, clusterID uint, taskDefinition JSONMap) ([]*EngineEndpoint, error) {
 	if endpoint := endpointFromTaskDefinition(taskDefinition); endpoint != nil {
 		return []*EngineEndpoint{endpoint}, nil
 	}
-	if r == nil || r.clusterRepo == nil || r.hostRepo == nil {
+	if r == nil || r.clusterRepo == nil {
 		return nil, fmt.Errorf("sync: runtime resolver is not configured")
 	}
 	clusterObj, err := r.clusterRepo.GetByID(ctx, clusterID, true)
@@ -673,6 +668,9 @@ func (r *DefaultClusterRuntimeResolver) ListEngineEndpoints(ctx context.Context,
 	}
 	if clusterObj.IsKubernetes() {
 		return r.resolveK8sEndpoints(ctx, clusterObj)
+	}
+	if r.hostRepo == nil {
+		return nil, fmt.Errorf("sync: runtime resolver is not configured")
 	}
 	endpoints := make([]*EngineEndpoint, 0, len(clusterObj.Nodes))
 	for _, node := range clusterObj.Nodes {
@@ -736,8 +734,7 @@ func shouldFallbackToLegacy(statusCode int, responseBody string) bool {
 	if statusCode == http.StatusNotFound && (strings.Contains(body, "no context found") || strings.Contains(body, "404")) {
 		return true
 	}
-	// 504 表示请求可能已到达引擎，按结果未知处理，不能回退 v1 重提。
-	// 504 means the request may have reached the engine; it is handled as unknown and never resubmitted via v1.
+
 	if statusCode == http.StatusBadGateway || statusCode == http.StatusServiceUnavailable {
 		return true
 	}
@@ -980,8 +977,7 @@ func formatLogPayload(body []byte) string {
 	}
 	var pretty interface{}
 	if json.Unmarshal(body, &pretty) == nil {
-		// JSON string payloads must keep real newlines; MarshalIndent would re-escape them.
-		// JSON 字符串载荷必须保留真实换行，MarshalIndent 会再次转义。
+
 		if asString, ok := pretty.(string); ok {
 			return normalizeLogNewlines(asString)
 		}
@@ -993,8 +989,6 @@ func formatLogPayload(body []byte) string {
 	return normalizeLogNewlines(trimmed)
 }
 
-// normalizeLogNewlines 统一 CRLF/CR，并在整段没有真实换行但含字面 \n 时还原换行。
-// normalizeLogNewlines normalizes CRLF/CR and unescapes literal \n when no real newlines exist.
 func normalizeLogNewlines(raw string) string {
 	if raw == "" {
 		return ""
@@ -1069,16 +1063,14 @@ func normalizeJobStatus(status string) JobStatus {
 	case "RUNNING":
 		return JobStatusRunning
 	case "DOING_SAVEPOINT":
-		// Keep engine-aligned: do not collapse into running.
-		// 与引擎对齐：不要折叠成 running。
+
 		return JobStatusDoingSavepoint
 	case "SAVEPOINT_DONE":
 		return JobStatusSavepointDone
 	case "FINISHED", "SUCCESS":
 		return JobStatusSuccess
 	case "FAILING":
-		// FAILING is transitional; stay non-terminal so reconciler keeps polling until FAILED.
-		// FAILING 为过渡态；保持非终态以便对账器继续拉到 FAILED。
+
 		return JobStatusFailing
 	case "FAILED":
 		return JobStatusFailed

@@ -23,6 +23,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -196,12 +197,11 @@ type JobLogsResult struct {
 	Mode   string `json:"mode"`
 	Source string `json:"source"`
 	Logs   string `json:"logs"`
-	// MetricsLog 为基于 result_preview.metrics 的最新可读快照，不计入 offset。
-	// MetricsLog is the latest human-readable metrics snapshot from result_preview; not covered by offset.
-	MetricsLog        string `json:"metrics_log,omitempty"`
-	EmptyReason       string `json:"empty_reason,omitempty"`
-	ClusterJobLogMode string `json:"cluster_job_log_mode,omitempty"`
-	ClusterID         uint   `json:"cluster_id,omitempty"`
+
+	MetricsLog        string                      `json:"metrics_log,omitempty"`
+	EmptyReason       string                      `json:"empty_reason,omitempty"`
+	ClusterJobLogMode string                      `json:"cluster_job_log_mode,omitempty"`
+	ClusterID         uint                        `json:"cluster_id,omitempty"`
 	NextOffset        string                      `json:"next_offset,omitempty"`
 	FileSize          int64                       `json:"file_size,omitempty"`
 	PodName           string                      `json:"pod_name,omitempty"`
@@ -240,10 +240,54 @@ func (s *Service) SetClusterVersionProvider(provider ClusterVersionProvider) {
 	s.clusterVersionProvider = provider
 }
 
-// SetClusterK8sCallbackProvider 注入 K8s 回调地址覆写读写器。
-// SetClusterK8sCallbackProvider injects the Kubernetes callback override accessor.
 func (s *Service) SetClusterK8sCallbackProvider(provider ClusterK8sCallbackProvider) {
 	s.clusterK8sCallbackProvider = provider
+}
+
+func (s *Service) SetK8sClientManager(mgr *k8s.ClientManager) {
+	s.k8sClientManager = mgr
+}
+
+func (s *Service) resolveK8sManager() *k8s.ClientManager {
+	if s == nil {
+		return nil
+	}
+	if s.k8sClientManager != nil {
+		return s.k8sClientManager
+	}
+	for _, b := range s.appBackends {
+		if kb, ok := b.(*K8sApplicationBackend); ok && kb != nil && kb.k8sManager != nil {
+			return kb.k8sManager
+		}
+	}
+	if dr, ok := s.runtimeResolver.(*DefaultClusterRuntimeResolver); ok && dr != nil && dr.k8sManager != nil {
+		return dr.k8sManager
+	}
+	return nil
+}
+
+func (s *Service) getClusterByID(ctx context.Context, clusterID uint) *clusterapp.Cluster {
+	if s == nil || clusterID == 0 {
+		return nil
+	}
+	if s.appClusterProvider != nil {
+		if c, err := s.appClusterProvider.Get(ctx, clusterID); err == nil && c != nil {
+			return c
+		}
+	}
+	if getter, ok := s.clusterLogProvider.(interface {
+		Get(ctx context.Context, id uint) (*clusterapp.Cluster, error)
+	}); ok && getter != nil {
+		if c, err := getter.Get(ctx, clusterID); err == nil && c != nil {
+			return c
+		}
+	}
+	if dr, ok := s.runtimeResolver.(*DefaultClusterRuntimeResolver); ok && dr != nil && dr.clusterRepo != nil {
+		if c, err := dr.clusterRepo.GetByID(ctx, clusterID, false); err == nil && c != nil {
+			return c
+		}
+	}
+	return nil
 }
 
 func taskExecutionMode(task *Task) string {
@@ -265,8 +309,6 @@ func submitSpecExecutionMode(spec JSONMap) string {
 	return "cluster"
 }
 
-// submitLocalTaskInstance 在 Agent 本地启动作业；启动失败上报 A1（数据预览除外）。
-// submitLocalTaskInstance starts the job locally through the Agent; a start failure reports A1 (except previews).
 func (s *Service) submitLocalTaskInstance(ctx context.Context, task *Task, createdBy uint, runType RunType, platformJobID string, body []byte, format, jobName string, opts *SubmitOptions) (result *JobInstance, submitErr error) {
 	defer func() {
 		if submitErr != nil {
@@ -447,6 +489,10 @@ func (s *Service) stopLocalJob(ctx context.Context, instance *JobInstance) error
 }
 
 func (s *Service) GetJobLogs(ctx context.Context, id uint, offset string, limitBytes int, keyword string, level string) (*JobLogsResult, error) {
+	return s.getJobLogsWithOptions(ctx, id, offset, limitBytes, keyword, level, "", "", 0)
+}
+
+func (s *Service) getJobLogsWithOptions(ctx context.Context, id uint, offset string, limitBytes int, keyword, level, role, podName string, tailLines int) (*JobLogsResult, error) {
 	instance, err := s.repo.GetJobInstanceByID(ctx, id)
 	if err != nil {
 		return nil, err
@@ -470,8 +516,16 @@ func (s *Service) GetJobLogs(ctx context.Context, id uint, offset string, limitB
 		}
 		return attachJobMetricsLog(result, instance), err
 	}
+	clusterID := clusterIDForJob(ctx, s, instance, nil)
+	clusterObj := s.getClusterByID(ctx, clusterID)
+	if (clusterObj != nil && clusterObj.IsKubernetes()) || s.clusterIsKubernetes(ctx, clusterID) {
+		result, logErr := s.getK8sSessionJobLogs(ctx, clusterObj, clusterID, instance, offset, limitBytes, keyword, level, role, podName, tailLines)
+		if logErr != nil {
+			return nil, logErr
+		}
+		return attachJobMetricsLog(result, instance), nil
+	}
 	result, err := s.getClusterJobLogs(ctx, instance, offset, limitBytes, keyword, level)
-	clusterID := uintValue(instance.SubmitSpec, "cluster_id")
 	if errors.Is(err, ErrJobLogsUnavailable) {
 		emptyResult.Mode = "cluster"
 		emptyResult.Source = "agent-file"
@@ -491,6 +545,316 @@ func (s *Service) GetJobLogs(ctx context.Context, id uint, offset string, limitB
 		result.ClusterJobLogMode = "per_job"
 	}
 	return attachJobMetricsLog(result, instance), err
+}
+
+const (
+	defaultK8sLogTailLines  int64 = 2000
+	defaultK8sLogChunkBytes int   = 64 * 1024
+	maxK8sLogChunkBytes     int   = 1024 * 1024
+)
+
+var seatunnelLogLinePrefixPattern = regexp.MustCompile(`^\d{4}[-/]\d{2}[-/]\d{2}[T\s]\d{2}:\d{2}:\d{2}`)
+
+type k8sPodLogEntry struct {
+	pod     *k8s.PodInfo
+	content string
+}
+
+func (s *Service) getK8sSessionJobLogs(ctx context.Context, clusterObj *clusterapp.Cluster, clusterID uint, instance *JobInstance, offset string, limitBytes int, keyword, level, role, podName string, tailLines int) (*JobLogsResult, error) {
+	k8sMgr := s.resolveK8sManager()
+	if clusterObj == nil || k8sMgr == nil {
+		return emptyK8sSessionPodLogs(clusterID, nil, role, podName), nil
+	}
+	cfg := clusterObj.K8sSessionConfig()
+	if cfg == nil {
+		return emptyK8sSessionPodLogs(clusterID, nil, role, podName), nil
+	}
+	sm := k8s.NewSessionManager(k8sMgr)
+	pods, err := sm.SessionPods(ctx, cfg, clusterObj.EffectiveClusterCode())
+	if err != nil {
+		return nil, err
+	}
+	selected := selectK8sSessionLogPods(pods, role, podName)
+	podSummaries := summarizeK8sSessionPods(selected)
+	if len(selected) == 0 {
+		return emptyK8sSessionPodLogs(clusterID, podSummaries, role, podName), nil
+	}
+	fetchTail := int64(tailLines)
+	if fetchTail <= 0 {
+		fetchTail = defaultK8sLogTailLines
+	}
+	entries := make([]k8sPodLogEntry, 0, len(selected))
+	var lastErr error
+	for _, pod := range selected {
+		raw, podErr := sm.PodLogs(ctx, cfg, pod.Name, fetchTail, nil)
+		if podErr != nil {
+			lastErr = podErr
+			continue
+		}
+		entries = append(entries, k8sPodLogEntry{
+			pod:     pod,
+			content: normalizeLogNewlines(raw),
+		})
+	}
+	if len(entries) == 0 && lastErr != nil {
+		if allK8sPodsPendingOrWaiting(selected) {
+			return emptyK8sSessionPodLogs(clusterID, podSummaries, role, podName), nil
+		}
+		return nil, lastErr
+	}
+	fullText := assembleK8sSessionJobLogs(entries, strings.TrimSpace(instance.EngineJobID))
+	chunk, nextOffset, totalSize := sliceLogChunkByOffset(fullText, offset, limitBytes)
+	filtered := filterLogLines(chunk, keyword, level)
+	emptyReason := ""
+	if totalSize == 0 {
+		emptyReason = "logs_not_ready"
+	}
+	resolvedPodName := strings.TrimSpace(podName)
+	resolvedRole := strings.ToLower(strings.TrimSpace(role))
+	if resolvedPodName == "" && len(selected) == 1 {
+		resolvedPodName = selected[0].Name
+		if resolvedRole == "" {
+			resolvedRole = selected[0].Role
+		}
+	}
+	return &JobLogsResult{
+		Mode:        "cluster",
+		Source:      "k8s-pod",
+		Logs:        filtered,
+		EmptyReason: emptyReason,
+		ClusterID:   clusterID,
+		NextOffset:  nextOffset,
+		FileSize:    totalSize,
+		PodName:     resolvedPodName,
+		Role:        resolvedRole,
+		Pods:        podSummaries,
+		UpdatedAt:   time.Now().Format(time.RFC3339),
+	}, nil
+}
+
+func emptyK8sSessionPodLogs(clusterID uint, pods []k8s.ApplicationPodSummary, role, podName string) *JobLogsResult {
+	if pods == nil {
+		pods = []k8s.ApplicationPodSummary{}
+	}
+	return &JobLogsResult{
+		Mode:        "cluster",
+		Source:      "k8s-pod",
+		Logs:        "",
+		EmptyReason: "logs_not_ready",
+		ClusterID:   clusterID,
+		PodName:     strings.TrimSpace(podName),
+		Role:        strings.ToLower(strings.TrimSpace(role)),
+		Pods:        pods,
+		UpdatedAt:   time.Now().Format(time.RFC3339),
+	}
+}
+
+func effectiveK8sSessionPodRole(pod *k8s.PodInfo) string {
+	if pod == nil {
+		return ""
+	}
+	if role := strings.ToLower(strings.TrimSpace(pod.Role)); role != "" {
+		return role
+	}
+	name := strings.ToLower(strings.TrimSpace(pod.Name))
+	workload := strings.ToLower(strings.TrimSpace(pod.WorkloadName))
+	for _, role := range []string{"hybrid", "master", "worker"} {
+		if strings.Contains(workload, "-"+role) || strings.Contains(name, "-"+role) {
+			return role
+		}
+	}
+	return ""
+}
+
+func selectK8sSessionLogPods(pods []*k8s.PodInfo, role, podName string) []*k8s.PodInfo {
+	targetPod := strings.TrimSpace(podName)
+	targetRole := strings.ToLower(strings.TrimSpace(role))
+	selected := make([]*k8s.PodInfo, 0, len(pods))
+	for _, pod := range pods {
+		if pod == nil {
+			continue
+		}
+		if targetPod != "" && pod.Name != targetPod {
+			continue
+		}
+		if targetRole != "" && effectiveK8sSessionPodRole(pod) != targetRole {
+			continue
+		}
+		selected = append(selected, pod)
+	}
+	sort.SliceStable(selected, func(i, j int) bool {
+		pi := k8sPodLogRolePriority(effectiveK8sSessionPodRole(selected[i]))
+		pj := k8sPodLogRolePriority(effectiveK8sSessionPodRole(selected[j]))
+		if pi != pj {
+			return pi < pj
+		}
+		return selected[i].Name < selected[j].Name
+	})
+	return selected
+}
+
+func k8sPodLogRolePriority(role string) int {
+	switch strings.ToLower(strings.TrimSpace(role)) {
+	case "hybrid":
+		return 0
+	case "master":
+		return 1
+	case "worker":
+		return 2
+	default:
+		return 3
+	}
+}
+
+func summarizeK8sSessionPods(pods []*k8s.PodInfo) []k8s.ApplicationPodSummary {
+	out := make([]k8s.ApplicationPodSummary, 0, len(pods))
+	for _, pod := range pods {
+		if pod == nil {
+			continue
+		}
+		summary := k8s.ApplicationPodSummary{
+			Name:          pod.Name,
+			Role:          effectiveK8sSessionPodRole(pod),
+			Phase:         pod.Phase,
+			Ready:         pod.Ready,
+			PodIP:         pod.PodIP,
+			NodeName:      pod.NodeName,
+			RestartCount:  pod.Restarts,
+			WaitingReason: pod.WaitingReason,
+		}
+		if !pod.StartedAt.IsZero() {
+			summary.CreatedAt = pod.StartedAt.UTC().Format(time.RFC3339)
+		}
+		out = append(out, summary)
+	}
+	return out
+}
+
+func allK8sPodsPendingOrWaiting(pods []*k8s.PodInfo) bool {
+	if len(pods) == 0 {
+		return true
+	}
+	for _, pod := range pods {
+		if pod == nil {
+			continue
+		}
+		if pod.Ready || (strings.EqualFold(pod.Phase, "Running") && strings.TrimSpace(pod.WaitingReason) == "") {
+			return false
+		}
+	}
+	return true
+}
+
+func assembleK8sSessionJobLogs(entries []k8sPodLogEntry, engineJobID string) string {
+	if engineJobID != "" {
+		matched := make([]k8sPodLogEntry, 0, len(entries))
+		for _, entry := range entries {
+			if filtered := filterLinesByEngineJobID(entry.content, engineJobID); strings.TrimSpace(filtered) != "" {
+				matched = append(matched, k8sPodLogEntry{pod: entry.pod, content: filtered})
+			}
+		}
+		if len(matched) > 0 {
+			return joinK8sPodLogEntries(matched)
+		}
+	}
+	nonEmpty := make([]k8sPodLogEntry, 0, len(entries))
+	for _, entry := range entries {
+		if strings.TrimSpace(entry.content) != "" {
+			nonEmpty = append(nonEmpty, entry)
+		}
+	}
+	return joinK8sPodLogEntries(nonEmpty)
+}
+
+func joinK8sPodLogEntries(entries []k8sPodLogEntry) string {
+	if len(entries) == 0 {
+		return ""
+	}
+	if len(entries) == 1 {
+		return strings.TrimRight(entries[0].content, "\r\n")
+	}
+	sections := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		body := strings.TrimRight(entry.content, "\r\n")
+		if strings.TrimSpace(body) == "" {
+			continue
+		}
+		role := strings.TrimSpace(entry.pod.Role)
+		if role != "" {
+			sections = append(sections, fmt.Sprintf("=== %s (%s) ===\n%s", entry.pod.Name, role, body))
+		} else {
+			sections = append(sections, fmt.Sprintf("=== %s ===\n%s", entry.pod.Name, body))
+		}
+	}
+	return strings.Join(sections, "\n")
+}
+
+func filterLinesByEngineJobID(raw string, engineJobID string) string {
+	jobID := strings.TrimSpace(engineJobID)
+	if jobID == "" || strings.TrimSpace(raw) == "" {
+		return ""
+	}
+	lines := strings.Split(normalizeLogNewlines(raw), "\n")
+	kept := make([]string, 0, len(lines))
+	inMatch := false
+	for _, rawLine := range lines {
+		line := strings.TrimRight(rawLine, "\r")
+		if strings.Contains(line, jobID) {
+			inMatch = true
+			kept = append(kept, line)
+			continue
+		}
+		if inMatch {
+			if strings.TrimSpace(line) == "" || seatunnelLogLinePrefixPattern.MatchString(line) {
+				inMatch = false
+				continue
+			}
+			kept = append(kept, line)
+		}
+	}
+	return strings.Join(kept, "\n")
+}
+
+func sliceLogChunkByOffset(fullText string, rawOffset string, limitBytes int) (string, string, int64) {
+	totalSize := int64(len(fullText))
+	if limitBytes <= 0 {
+		limitBytes = defaultK8sLogChunkBytes
+	}
+	if limitBytes > maxK8sLogChunkBytes {
+		limitBytes = maxK8sLogChunkBytes
+	}
+	var start int64
+	trimmedOffset := strings.TrimSpace(rawOffset)
+	if trimmedOffset == "" {
+		start = totalSize - int64(limitBytes)
+		if start < 0 {
+			start = 0
+		}
+	} else {
+		parsed, err := strconv.ParseInt(trimmedOffset, 10, 64)
+		if err != nil || parsed < 0 {
+			start = totalSize - int64(limitBytes)
+			if start < 0 {
+				start = 0
+			}
+		} else if parsed > totalSize {
+			start = 0
+		} else {
+			start = parsed
+		}
+	}
+	end := start + int64(limitBytes)
+	if end > totalSize {
+		end = totalSize
+	}
+	buf := fullText[start:end]
+	if end < totalSize && len(buf) > 0 {
+		if idx := strings.LastIndexByte(buf, '\n'); idx >= 0 {
+			buf = buf[:idx+1]
+		}
+	}
+	nextOffset := start + int64(len(buf))
+	return buf, strconv.FormatInt(nextOffset, 10), totalSize
 }
 
 func (s *Service) getLocalJobLogs(ctx context.Context, instance *JobInstance, offset string, limitBytes int, keyword string, level string) (*JobLogsResult, error) {
@@ -695,8 +1059,7 @@ func mergeLogChunks(chunks []string) string {
 	for _, chunk := range chunks {
 		chunk = normalizeLogNewlines(chunk)
 		for _, line := range strings.Split(chunk, "\n") {
-			// Keep indentation; only drop completely empty lines between nodes.
-			// 保留缩进；仅丢掉节点之间的空行。
+
 			if strings.TrimSpace(line) == "" {
 				continue
 			}
@@ -763,8 +1126,7 @@ func (s *Service) CollectPreview(ctx context.Context, req *PreviewCollectRequest
 	if datasetName == "" {
 		datasetName = "preview_dataset"
 	}
-	// 提取 Schema 声明顺序并对齐预览列
-	// Extract schema declaration order and align preview columns
+
 	schemaOrder := extractPreviewSchemaOrderFromJob(instance, "")
 	if len(schemaOrder) == 0 && instance.TaskID > 0 {
 		if task, taskErr := s.repo.GetTaskByID(ctx, instance.TaskID); taskErr == nil && task != nil {

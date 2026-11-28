@@ -16,7 +16,10 @@
  */
 
 import {describe, expect, it} from 'vitest';
-import {nextEventChannelEnabled} from '@/lib/seatunnel-version';
+import {
+  nextEventChannelEnabled,
+  supportsAppMasterHttpV2,
+} from '@/lib/seatunnel-version';
 
 describe('nextEventChannelEnabled', () => {
   it('defaults on for a supported version until the user changes it', () => {
@@ -41,5 +44,26 @@ describe('nextEventChannelEnabled 复用于 enable_http 版本切换', () => {
     expect(offIn238).toBe(false);
     expect(nextEventChannelEnabled(true, offIn238, false)).toBe(true);
     expect(nextEventChannelEnabled(true, false, true)).toBe(false);
+  });
+});
+
+describe('supportsAppMasterHttpV2', () => {
+  it('returns true strictly for SeaTunnel versions greater than 3.1.0', () => {
+    expect(supportsAppMasterHttpV2(undefined)).toBe(false);
+    expect(supportsAppMasterHttpV2('')).toBe(false);
+    expect(supportsAppMasterHttpV2('latest')).toBe(false);
+    expect(supportsAppMasterHttpV2('2.3.13')).toBe(false);
+    expect(supportsAppMasterHttpV2('3.0.0')).toBe(false);
+    expect(supportsAppMasterHttpV2('3.1')).toBe(false);
+    expect(supportsAppMasterHttpV2('3.1.0')).toBe(false);
+    expect(supportsAppMasterHttpV2('v3.1.0')).toBe(false);
+    expect(supportsAppMasterHttpV2('3.1.0-SNAPSHOT')).toBe(false);
+
+    expect(supportsAppMasterHttpV2('3.1.1')).toBe(true);
+    expect(supportsAppMasterHttpV2('v3.1.1')).toBe(true);
+    expect(supportsAppMasterHttpV2('3.1.1-SNAPSHOT')).toBe(true);
+    expect(supportsAppMasterHttpV2('3.1.9')).toBe(true);
+    expect(supportsAppMasterHttpV2('3.2.0')).toBe(true);
+    expect(supportsAppMasterHttpV2('4.0.0')).toBe(true);
   });
 });

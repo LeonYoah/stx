@@ -304,6 +304,23 @@ func TestK8sAppTemplateProtocolFieldsEventChannelAndRestV1(t *testing.T) {
 		t.Fatalf("expected hazelcast rest-api disabled on update, err=%v yaml:\n%s", err, cmAfter.Data["hazelcast-master.yaml"])
 	}
 
+	res311, err := svc.CreateK8sApplicationTemplate(ctx, &K8sAppTemplateRequest{
+		Name:           "default-311",
+		ClusterCode:    "def311",
+		HostID:         1,
+		Namespace:      "app-ns",
+		Image:          "apache/seatunnel:3.1.1",
+		ServiceAccount: "seatunnel-application",
+		JavaProxyMode:  string(k8s.JavaProxyModeDisabled),
+	})
+	if err != nil {
+		t.Fatalf("CreateK8sApplicationTemplate 3.1.1 failed: %v", err)
+	}
+	cfg311 := res311.Cluster.K8sApplicationConfig()
+	if cfg311.MasterHTTPPort == nil || *cfg311.MasterHTTPPort != 8080 {
+		t.Fatalf("expected 3.1.1 default master_http_port=8080, got %v", cfg311.MasterHTTPPort)
+	}
+
 	res32, err := svc.CreateK8sApplicationTemplate(ctx, &K8sAppTemplateRequest{
 		Name:           "default-32",
 		ClusterCode:    "def32",

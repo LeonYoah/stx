@@ -311,8 +311,8 @@ func (s *Service) fetchRealtime(ctx context.Context, client EngineRealtimeClient
 		result.Reason = RealtimeReasonV1Unsupported
 		result.Message = locale.Pick(
 			ctx,
-			"当前作业运行在 REST V1（5801）兼容模式，不含实时算子背压指标接口，需使用 SeaTunnel 3.2.0+ REST V2。",
-			"This job is using REST V1 (5801) compatibility mode, which does not expose realtime operator backpressure endpoints; SeaTunnel 3.2.0+ REST V2 is required.",
+			"当前作业运行在 REST V1（5801）兼容模式，不含实时算子背压指标接口，需 SeaTunnel 3.1.0 后续版本开启 REST V2 端口。",
+			"This job is using REST V1 (5801) compatibility mode, which does not expose realtime operator backpressure endpoints; SeaTunnel versions after 3.1.0 support enabling the REST V2 port.",
 		)
 		result.WebUIPath = ""
 		return &result, nil

@@ -270,11 +270,11 @@ func parseSemverCore(raw string) (major, minor, patch int, ok bool) {
 }
 
 func SupportsAppMasterHTTPV2(version string) bool {
-	maj, min, _, ok := parseSemverCore(version)
+	maj, min, pat, ok := parseSemverCore(version)
 	if !ok {
 		return false
 	}
-	return maj > 3 || (maj == 3 && min >= 2)
+	return maj > 3 || (maj == 3 && (min > 1 || (min == 1 && pat > 0)))
 }
 
 func DefaultAppMasterHTTPPort(version, image string) int {

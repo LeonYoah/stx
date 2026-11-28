@@ -93,11 +93,11 @@ export function supportsAppMasterHttpV2(version?: string): boolean {
   const trimmed = String(version || '')
     .trim()
     .replace(/^v/, '')
-    .split('-')[0];
-  if (!trimmed) {
+    .split(/[-+]/)[0];
+  if (!trimmed || !/^\d+\.\d+(?:\.\d+)?$/.test(trimmed)) {
     return false;
   }
-  return isSeatunnelVersionAtLeast(trimmed, '3.2.0');
+  return compareSeatunnelVersions(trimmed, '3.1.0') > 0;
 }
 
 export function supportsSeatunnelEventChannel(version?: string): boolean {

@@ -518,7 +518,7 @@ describe('Kubernetes Application UI flows', () => {
     expect(mockPush).toHaveBeenCalledWith('/clusters/88');
   });
 
-  it('derives version-aware master_http_port (3.1.0->0 vs 3.2.0->8080) and serializes official K8s Application advanced groups', async () => {
+  it('derives version-aware master_http_port (3.1.0->0 vs >3.1.0->8080) and serializes official K8s Application advanced groups', async () => {
     const onSuccess = vi.fn();
     wrap(
       <K8sAppTemplateDialog
@@ -536,7 +536,15 @@ describe('Kubernetes Application UI flows', () => {
       target: {value: 'app-tpl-adv'},
     });
     const imageInput = screen.getByTestId('mock-k8s-image-input');
-    fireEvent.change(imageInput, {target: {value: 'apache/seatunnel:3.2.0'}});
+    fireEvent.change(imageInput, {target: {value: 'apache/seatunnel:3.1.1'}});
+    fireEvent.click(screen.getByTestId('k8s-app-next-step-btn'));
+
+    expect(screen.getByTestId('k8s-app-master-http-port-input')).toHaveValue(8080);
+
+    fireEvent.click(screen.getByTestId('k8s-app-prev-step-btn'));
+    fireEvent.change(screen.getByTestId('mock-k8s-image-input'), {
+      target: {value: 'apache/seatunnel:3.2.0'},
+    });
     fireEvent.click(screen.getByTestId('k8s-app-next-step-btn'));
 
     expect(screen.getByTestId('k8s-app-master-http-port-input')).toHaveValue(8080);

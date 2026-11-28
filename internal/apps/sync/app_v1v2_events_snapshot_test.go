@@ -389,12 +389,12 @@ func TestAppJobV1Mode_JobInfoStopSavepointPrometheusAndGracefulDegradation(t *te
 	if err := json.Unmarshal(cpRec.Body.Bytes(), &cpResp); err != nil {
 		t.Fatalf("decode checkpoint response: %v", err)
 	}
-	if cpResp.ErrorMsg != "" || cpResp.Data == nil || cpResp.Data.Available || cpResp.Data.EmptyReason != "checkpoint_v1_unsupported" || !strings.Contains(cpResp.Data.Message, "3.2.0+") {
+	if cpResp.ErrorMsg != "" || cpResp.Data == nil || cpResp.Data.Available || cpResp.Data.EmptyReason != "checkpoint_v1_unsupported" || !strings.Contains(cpResp.Data.Message, "3.1.0 后续版本") || strings.Contains(cpResp.Data.Message, "3.2.0") {
 		t.Fatalf("unexpected V1 checkpoint graceful response: %+v", cpResp)
 	}
 
 	cpEn, err := svc.GetJobCheckpointSnapshot(locale.WithLocale(ctx, locale.EN), reloaded.ID, nil, 10, "")
-	if err != nil || cpEn.Available || !strings.Contains(cpEn.Message, "3.2.0+") || !strings.Contains(cpEn.Message, "REST V1") {
+	if err != nil || cpEn.Available || !strings.Contains(cpEn.Message, "versions after 3.1.0") || strings.Contains(cpEn.Message, "3.2.0") || !strings.Contains(cpEn.Message, "REST V1") {
 		t.Fatalf("unexpected EN V1 checkpoint message: err=%v snap=%+v", err, cpEn)
 	}
 
@@ -410,7 +410,7 @@ func TestAppJobV1Mode_JobInfoStopSavepointPrometheusAndGracefulDegradation(t *te
 	if err := json.Unmarshal(rtRec.Body.Bytes(), &rtResp); err != nil {
 		t.Fatalf("decode realtime response: %v", err)
 	}
-	if rtResp.ErrorMsg != "" || rtResp.Data == nil || rtResp.Data.Available || rtResp.Data.Reason != RealtimeReasonV1Unsupported || rtResp.Data.WebUIPath != "" || !strings.Contains(rtResp.Data.Message, "3.2.0+") {
+	if rtResp.ErrorMsg != "" || rtResp.Data == nil || rtResp.Data.Available || rtResp.Data.Reason != RealtimeReasonV1Unsupported || rtResp.Data.WebUIPath != "" || !strings.Contains(rtResp.Data.Message, "3.1.0 后续版本") || strings.Contains(rtResp.Data.Message, "3.2.0") {
 		t.Fatalf("unexpected V1 realtime graceful response: %+v", rtResp)
 	}
 	if rtResp.Data.Vertices == nil || rtResp.Data.Edges == nil || rtResp.Data.Hints == nil {

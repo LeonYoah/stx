@@ -769,9 +769,15 @@ func TestSupportsAppMasterHTTPV2AndVersionAwareDefaults(t *testing.T) {
 		{"latest", false},
 		{"2.3.12", false},
 		{"3.0.0", false},
+		{"3.1", false},
 		{"3.1.0", false},
-		{"3.1.9", false},
-		{"3.1.9-SNAPSHOT", false},
+		{"v3.1.0", false},
+		{"3.1.0-SNAPSHOT", false},
+		{"3.1.1", true},
+		{"v3.1.1", true},
+		{"3.1.1-SNAPSHOT", true},
+		{"3.1.9", true},
+		{"3.1.9-SNAPSHOT", true},
 		{"3.2.0", true},
 		{"v3.2.0", true},
 		{"3.2.0-SNAPSHOT", true},
@@ -791,6 +797,12 @@ func TestSupportsAppMasterHTTPV2AndVersionAwareDefaults(t *testing.T) {
 		t.Fatalf("expected 3.1.0 default master_http_port=0, got %v", tpl31.MasterHTTPPort)
 	}
 
+	tpl311 := &ApplicationTemplateConfig{HostID: 1, Namespace: "ns", Image: "apache/seatunnel:3.1.1", ServiceAccount: "sa"}
+	tpl311.ApplyDefaults()
+	if tpl311.MasterHTTPPort == nil || *tpl311.MasterHTTPPort != 8080 {
+		t.Fatalf("expected 3.1.1 default master_http_port=8080, got %v", tpl311.MasterHTTPPort)
+	}
+
 	tpl32 := &ApplicationTemplateConfig{HostID: 1, Namespace: "ns", Image: "apache/seatunnel:3.2.0", ServiceAccount: "sa"}
 	tpl32.ApplyDefaults()
 	if tpl32.MasterHTTPPort == nil || *tpl32.MasterHTTPPort != 8080 {
@@ -805,10 +817,10 @@ func TestSupportsAppMasterHTTPV2AndVersionAwareDefaults(t *testing.T) {
 	}
 
 	explicitZero := 0
-	tpl32Disabled := &ApplicationTemplateConfig{HostID: 1, Namespace: "ns", Version: "3.2.0", Image: "apache/seatunnel:3.2.0", ServiceAccount: "sa", MasterHTTPPort: &explicitZero}
-	tpl32Disabled.ApplyDefaults()
-	if *tpl32Disabled.MasterHTTPPort != 0 {
-		t.Fatalf("expected explicit master_http_port=0 preserved on 3.2.0, got %d", *tpl32Disabled.MasterHTTPPort)
+	tpl311Disabled := &ApplicationTemplateConfig{HostID: 1, Namespace: "ns", Version: "3.1.1", Image: "apache/seatunnel:3.1.1", ServiceAccount: "sa", MasterHTTPPort: &explicitZero}
+	tpl311Disabled.ApplyDefaults()
+	if *tpl311Disabled.MasterHTTPPort != 0 {
+		t.Fatalf("expected explicit master_http_port=0 preserved on 3.1.1, got %d", *tpl311Disabled.MasterHTTPPort)
 	}
 }
 

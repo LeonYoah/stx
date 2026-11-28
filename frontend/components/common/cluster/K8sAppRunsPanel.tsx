@@ -33,6 +33,7 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import services from '@/lib/services';
+import {resolveK8sPhaseTone} from '@/lib/k8s-pod-status';
 import type {K8sAppRunInfo} from '@/lib/services/cluster/types';
 import {formatDateTimeMinuteTz} from '@/lib/timezone';
 
@@ -80,31 +81,6 @@ function resolveRunState(run: K8sAppRunInfo): string {
     return phase;
   }
   return k8sState;
-}
-
-function phaseTone(
-  phase?: string | null,
-): 'emerald' | 'rose' | 'amber' | 'muted' {
-  const upper = (typeof phase === 'string' ? phase : '').trim().toUpperCase();
-  if (
-    upper === 'RUNNING' ||
-    upper === 'SUCCEEDED' ||
-    upper === 'FINISHED' ||
-    upper === 'SUCCESS'
-  ) {
-    return 'emerald';
-  }
-  if (upper === 'FAILED' || upper === 'ERROR') {
-    return 'rose';
-  }
-  if (
-    upper === 'DEPLOYING' ||
-    upper === 'PENDING' ||
-    upper === 'SUBMITTING'
-  ) {
-    return 'amber';
-  }
-  return 'muted';
 }
 
 export function K8sAppRunsPanel({clusterId}: {clusterId: number}) {
@@ -296,7 +272,7 @@ export function K8sAppRunsPanel({clusterId}: {clusterId: number}) {
                     </TableCell>
                     <TableCell className='px-2.5 py-2'>
                       <div className='flex flex-col items-start gap-1'>
-                        <SoftChip tone={phaseTone(state)}>
+                        <SoftChip tone={resolveK8sPhaseTone(state)}>
                           {state || '-'}
                         </SoftChip>
                         {failureMessage ? (

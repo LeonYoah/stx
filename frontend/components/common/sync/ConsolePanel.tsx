@@ -40,14 +40,13 @@ import {JobOutcomeHints} from './JobOutcomeHints';
 import {
   buildDisplayLogLines,
   getDisplayJobLifecycleStatus,
-  getEngineAPIMode,
   getEngineEndpointLabel,
+  getExecutionChannelLabel,
   formatJobSyncLagHint,
   getJobStatusBadgeClass,
   getJobStatusLabel,
   getLogLineClass,
   getSyncJobClusterId,
-  submitSpecExecutionMode,
   type LogFilterMode,
 } from './sync-studio-utils';
 import {formatTimeTz} from '@/lib/timezone';
@@ -265,13 +264,7 @@ export function ConsolePanel({
             {formatJobSyncLagHint(job)}
           </Badge>
         ) : null}
-        <Badge variant='outline'>
-          {getEngineAPIMode(job) === 'v1'
-            ? 'Legacy REST V1'
-            : submitSpecExecutionMode(job.submit_spec) === 'local'
-              ? 'Local Agent'
-              : 'REST V2'}
-        </Badge>
+        <Badge variant='outline'>{getExecutionChannelLabel(job, 'console')}</Badge>
         <span className='min-w-0 flex-1 truncate text-muted-foreground'>
           {getEngineEndpointLabel(job)}
         </span>

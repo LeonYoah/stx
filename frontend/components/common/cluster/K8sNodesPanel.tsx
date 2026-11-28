@@ -46,6 +46,11 @@ import {
 } from '@/components/ui/table';
 import {toast} from '@/lib/toast';
 import {isK8sAppInstanceInfra} from '@/lib/infra';
+import {
+  getK8sPodBadgeTone,
+  isK8sPodAbnormal,
+  isK8sPodReadyHealthy,
+} from '@/lib/k8s-pod-status';
 import services from '@/lib/services';
 import type {K8sPodInfo, ClusterInfo} from '@/lib/services/cluster/types';
 
@@ -114,8 +119,8 @@ export function K8sNodesPanel({clusterId, cluster, readOnly = false, refreshTrig
   const filtered = useMemo(() => {
     const keyword = search.trim().toLowerCase();
     return pods.filter((pod) => {
-      if (statusFilter === 'ready' && !(pod.ready && pod.phase === 'Running')) {return false;}
-      if (statusFilter === 'abnormal' && pod.ready && pod.phase === 'Running') {return false;}
+      if (statusFilter === 'ready' && !isK8sPodReadyHealthy(pod)) {return false;}
+      if (statusFilter === 'abnormal' && !isK8sPodAbnormal(pod)) {return false;}
       if (roleFilter !== 'all' && pod.role !== roleFilter) {return false;}
       if (keyword) {
         const hay = `${pod.name} ${pod.pod_ip} ${pod.node_name}`.toLowerCase();
@@ -358,8 +363,8 @@ export function K8sNodesPanel({clusterId, cluster, readOnly = false, refreshTrig
                 <TableCell className='text-xs'>{pod.node_name || '-'}</TableCell>
                 <TableCell className='font-mono text-xs tabular-nums'>{pod.pod_ip || '-'}</TableCell>
                 <TableCell>
-                  <SoftChip tone={pod.ready && pod.phase === 'Running' ? 'emerald' : 'rose'}>
-                    {pod.ready && pod.phase === 'Running' ? t('cluster.k8s.filterReady') : pod.phase || t('cluster.k8s.filterAbnormal')}
+                  <SoftChip tone={getK8sPodBadgeTone(pod)}>
+                    {isK8sPodReadyHealthy(pod) ? t('cluster.k8s.filterReady') : pod.phase || t('cluster.k8s.filterAbnormal')}
                   </SoftChip>
                 </TableCell>
                 <TableCell className='text-xs tabular-nums'>{pod.restarts}</TableCell>

@@ -43,6 +43,7 @@ export type DraftSaveStatus = 'idle' | 'saving' | 'saved' | 'error';
 import type {CustomVariableItem} from './CustomVariableDialog';
 import type {TaskScheduleValue} from './TaskScheduleSidebarPanel';
 import {formatDateTimeTz} from '@/lib/timezone';
+import {supportsAppMasterHttpV2} from '@/lib/seatunnel-version';
 import {isReservedBuiltinVariableKey} from './builtin-time-variables';
 
 export interface EditorState {
@@ -2511,12 +2512,63 @@ export function formatCellValue(value: unknown): string {
   return String(value);
 }
 
-export function getEngineAPIMode(job: SyncJobSummary | null): string {
+export function getEngineAPIMode(
+  job: {submit_spec?: SyncJSON | SyncJobListSubmitSpec} | null,
+): string {
   const mode = job?.submit_spec?.engine_api_mode;
   if (typeof mode === 'string' && mode.trim()) {
     return mode.trim().toLowerCase();
   }
   return 'v2';
+}
+
+export function isK8sApplicationJob(
+  spec: SyncJSON | SyncJobListSubmitSpec | undefined,
+): boolean {
+  return (
+    typeof spec?.execution_backend === 'string' &&
+    spec.execution_backend.trim().toLowerCase() === 'kubernetes_application'
+  );
+}
+
+export function getExecutionChannelLabel(
+  job: {submit_spec?: SyncJSON | SyncJobListSubmitSpec} | null,
+  variant: 'table' | 'console' | 'detail' = 'table',
+): string {
+  const spec = job?.submit_spec;
+  if (isK8sApplicationJob(spec)) {
+    const rawMode =
+      typeof spec?.engine_api_mode === 'string'
+        ? spec.engine_api_mode.trim().toLowerCase()
+        : '';
+    if (rawMode === 'v2') {
+      return 'K8s App · V2';
+    }
+    if (rawMode === 'v1') {
+      return 'K8s App · V1';
+    }
+    if (rawMode === 'none') {
+      return 'K8s App';
+    }
+    const engineVersion =
+      typeof spec?.engine_version === 'string'
+        ? spec.engine_version.trim()
+        : '';
+    if (engineVersion && supportsAppMasterHttpV2(engineVersion)) {
+      return 'K8s App · V2';
+    }
+    if (spec?.enable_hazelcast_rest_v1 === true) {
+      return 'K8s App · V1';
+    }
+    return 'K8s App';
+  }
+  if (submitSpecExecutionMode(spec) === 'local') {
+    return variant === 'console' ? 'Local Agent' : 'Local';
+  }
+  if (getEngineAPIMode(job) === 'v1') {
+    return variant === 'console' ? 'Legacy REST V1' : 'V1';
+  }
+  return 'REST V2';
 }
 
 export function submitSpecExecutionMode(

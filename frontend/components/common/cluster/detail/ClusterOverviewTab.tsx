@@ -60,6 +60,10 @@ import type {
 } from '@/lib/services/sync/types';
 import {formatDateTimeMinuteTz} from '@/lib/timezone';
 import {NodeStatusChip} from '../ClusterStatusChip';
+import {
+  getK8sPodBadgeTone,
+  isK8sPodReadyHealthy,
+} from '@/lib/k8s-pod-status';
 import type {RuntimeSubView} from './cluster-detail-tabs';
 import {CopyButton} from '@/components/arc/copy-button/copy-button';
 
@@ -613,12 +617,12 @@ export function ClusterOverviewTab({
                       ) : null}
                     </div>
                     <span className='justify-self-end'>
-                      {pod.ready ? (
+                      {isK8sPodReadyHealthy(pod) ? (
                         <SoftChip tone='emerald'>
                           {t('cluster.k8s.filterReady')}
                         </SoftChip>
                       ) : (
-                        <SoftChip tone='rose'>
+                        <SoftChip tone={getK8sPodBadgeTone(pod)}>
                           {pod.phase || t('cluster.k8s.filterAbnormal')}
                         </SoftChip>
                       )}

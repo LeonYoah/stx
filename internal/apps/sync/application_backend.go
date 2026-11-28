@@ -322,10 +322,24 @@ func (s *Service) submitApplicationTaskInstance(
 		return nil, err
 	}
 
+	engineVersion := strings.TrimSpace(defaultString(task.EngineVersion, template.Version))
+	if engineVersion == "" && template != nil {
+		if tplCfg := template.K8sApplicationConfig(); tplCfg != nil {
+			engineVersion = strings.TrimSpace(tplCfg.Version)
+		}
+	}
+	engineAPIMode := "none"
+	if k8s.SupportsAppMasterHTTPV2(engineVersion) {
+		engineAPIMode = "v2"
+	} else if out.EnableHazelcastRestV1 {
+		engineAPIMode = "v1"
+	}
+
 	now := time.Now().UTC()
 	spec := JSONMap{
 		"mode":                         task.Mode,
-		"engine_version":               defaultString(task.EngineVersion, template.Version),
+		"engine_version":               engineVersion,
+		"engine_api_mode":              engineAPIMode,
 		"cluster_id":                   task.ClusterID,
 		"format":                       submitFormat,
 		"submitted_content":            string(submitBody),

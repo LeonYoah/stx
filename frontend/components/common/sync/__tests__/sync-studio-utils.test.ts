@@ -33,6 +33,7 @@ import {
   detectVariables,
   dolphinPushBlockedReason,
   getDisplayJobLifecycleStatus,
+  getExecutionChannelLabel,
   EMPTY_EDITOR,
   filterTree,
   extractJobMetricSummary,
@@ -1565,5 +1566,118 @@ describe('getDisplayJobLifecycleStatus', () => {
       result_preview: {job_status: 'FINISHED'},
     } as unknown as SyncJobInstance;
     expect(getDisplayJobLifecycleStatus(activeRunning)).toBe('FINISHED');
+  });
+});
+
+describe('getExecutionChannelLabel', () => {
+  it('labels kubernetes application jobs by explicit mode, version, or legacy V1 flag without mislabeling 3.1.0 as REST V2', () => {
+    expect(
+      getExecutionChannelLabel({
+        submit_spec: {
+          execution_backend: 'kubernetes_application',
+          engine_version: '3.1.0',
+          engine_api_mode: 'none',
+        },
+      }),
+    ).toBe('K8s App');
+
+    expect(
+      getExecutionChannelLabel({
+        submit_spec: {
+          execution_backend: 'kubernetes_application',
+          engine_version: '3.1.0',
+          engine_api_mode: 'v1',
+        },
+      }),
+    ).toBe('K8s App · V1');
+
+    expect(
+      getExecutionChannelLabel({
+        submit_spec: {
+          execution_backend: 'kubernetes_application',
+          engine_version: '3.1.1',
+          engine_api_mode: 'v2',
+        },
+      }),
+    ).toBe('K8s App · V2');
+
+    expect(
+      getExecutionChannelLabel({
+        submit_spec: {
+          execution_backend: 'kubernetes_application',
+          engine_version: '3.1.0',
+          enable_hazelcast_rest_v1: true,
+        },
+      }),
+    ).toBe('K8s App · V1');
+
+    expect(
+      getExecutionChannelLabel({
+        submit_spec: {
+          execution_backend: 'kubernetes_application',
+          engine_version: '3.1.0',
+        },
+      }),
+    ).toBe('K8s App');
+
+    expect(
+      getExecutionChannelLabel({
+        submit_spec: {
+          execution_backend: 'kubernetes_application',
+          engine_version: '3.1.1',
+        },
+      }),
+    ).toBe('K8s App · V2');
+
+    expect(
+      getExecutionChannelLabel(
+        {
+          submit_spec: {
+            execution_backend: 'kubernetes_application',
+            engine_version: '3.1.0',
+            engine_api_mode: 'v1',
+          },
+        },
+        'console',
+      ),
+    ).toBe('K8s App · V1');
+
+    expect(
+      getExecutionChannelLabel(
+        {
+          submit_spec: {
+            execution_backend: 'kubernetes_application',
+            engine_version: '3.1.0',
+            engine_api_mode: 'none',
+          },
+        },
+        'detail',
+      ),
+    ).toBe('K8s App');
+  });
+
+  it('keeps Local, V1, and REST V2 labels for non-K8s-Application jobs', () => {
+    expect(
+      getExecutionChannelLabel({submit_spec: {execution_mode: 'local'}}),
+    ).toBe('Local');
+    expect(
+      getExecutionChannelLabel(
+        {submit_spec: {execution_mode: 'local'}},
+        'console',
+      ),
+    ).toBe('Local Agent');
+    expect(
+      getExecutionChannelLabel({submit_spec: {engine_api_mode: 'v1'}}),
+    ).toBe('V1');
+    expect(
+      getExecutionChannelLabel(
+        {submit_spec: {engine_api_mode: 'v1'}},
+        'console',
+      ),
+    ).toBe('Legacy REST V1');
+    expect(
+      getExecutionChannelLabel({submit_spec: {engine_api_mode: 'v2'}}),
+    ).toBe('REST V2');
+    expect(getExecutionChannelLabel(null)).toBe('REST V2');
   });
 });

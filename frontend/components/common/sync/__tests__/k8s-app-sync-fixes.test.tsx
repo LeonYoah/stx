@@ -24,11 +24,14 @@ import {
   DeploymentMode,
   type ClusterInfo,
 } from '@/lib/services/cluster/types';
-import type {SyncJobInstance} from '@/lib/services/sync';
+import type {SyncJobInstance, SyncJobSummary} from '@/lib/services/sync';
 import {useJobCheckpoint} from '../job-table/use-job-checkpoint';
 import {JobDetailDialog} from '../job-detail/JobDetailDialog';
 import {CheckpointWorkspacePanel} from '../CheckpointPanels';
 import {SettingsSidebarPanel} from '../SettingsSidebarPanel';
+import {ConsolePanel} from '../ConsolePanel';
+import {RunModeCell} from '../job-table/job-table-columns';
+import type {JobTableContext} from '../job-table/types';
 
 const getJobCheckpoint = vi.hoisted(() => vi.fn());
 const getJobK8sEvents = vi.hoisted(() => vi.fn());
@@ -535,5 +538,148 @@ describe('K8s Application Sync Studio fixes', () => {
     expect(
       screen.getByText(zh.workbenchStudio.checkpointFinishedGuide),
     ).toBeInTheDocument();
+  });
+});
+
+describe('Execution channel badges in RunModeCell and ConsolePanel', () => {
+  const tableCtx = {
+    t: ((key: string) => key) as unknown as JobTableContext['t'],
+  } as unknown as JobTableContext;
+
+  const makeSummary = (submitSpec: Record<string, unknown>): SyncJobSummary =>
+    ({
+      id: 36,
+      task_id: 12,
+      task_version: 1,
+      run_type: 'run',
+      source: 'stx',
+      platform_job_id: 'plat-36',
+      engine_job_id: 'eng-36',
+      status: 'success',
+      mode: 'batch',
+      error_message: '',
+      created_at: '2026-11-28T00:00:00Z',
+      submit_spec: submitSpec,
+      result_preview: {},
+    }) as unknown as SyncJobSummary;
+
+  it('renders K8s App channel labels instead of REST V2 in RunModeCell', () => {
+    const cases = [
+      {
+        spec: {
+          execution_backend: 'kubernetes_application',
+          engine_version: '3.1.0',
+          engine_api_mode: 'none',
+        },
+        expected: 'K8s App',
+      },
+      {
+        spec: {
+          execution_backend: 'kubernetes_application',
+          engine_version: '3.1.0',
+          engine_api_mode: 'v1',
+        },
+        expected: 'K8s App · V1',
+      },
+      {
+        spec: {
+          execution_backend: 'kubernetes_application',
+          engine_version: '3.1.1',
+          engine_api_mode: 'v2',
+        },
+        expected: 'K8s App · V2',
+      },
+      {
+        spec: {
+          execution_backend: 'kubernetes_application',
+          engine_version: '3.1.0',
+          enable_hazelcast_rest_v1: true,
+        },
+        expected: 'K8s App · V1',
+      },
+      {
+        spec: {
+          execution_mode: 'local',
+        },
+        expected: 'Local',
+      },
+      {
+        spec: {
+          engine_api_mode: 'v1',
+        },
+        expected: 'V1',
+      },
+      {
+        spec: {
+          engine_api_mode: 'v2',
+        },
+        expected: 'REST V2',
+      },
+    ];
+
+    for (const tc of cases) {
+      const {unmount} = render(
+        <RunModeCell job={makeSummary(tc.spec)} ctx={tableCtx} />,
+      );
+      expect(screen.getByText(tc.expected)).toBeInTheDocument();
+      unmount();
+    }
+  });
+
+  it('renders K8s App channel labels instead of REST V2 in ConsolePanel', () => {
+    const cases = [
+      {
+        spec: {
+          execution_backend: 'kubernetes_application',
+          engine_version: '3.1.0',
+          engine_api_mode: 'none',
+        },
+        expected: 'K8s App',
+      },
+      {
+        spec: {
+          execution_backend: 'kubernetes_application',
+          engine_version: '3.1.0',
+          engine_api_mode: 'v1',
+        },
+        expected: 'K8s App · V1',
+      },
+      {
+        spec: {
+          execution_backend: 'kubernetes_application',
+          engine_version: '3.1.1',
+          engine_api_mode: 'v2',
+        },
+        expected: 'K8s App · V2',
+      },
+      {
+        spec: {
+          execution_mode: 'local',
+        },
+        expected: 'Local Agent',
+      },
+      {
+        spec: {
+          engine_api_mode: 'v1',
+        },
+        expected: 'Legacy REST V1',
+      },
+    ];
+
+    for (const tc of cases) {
+      const {unmount} = render(
+        <NextIntlClientProvider locale='zh' messages={zh}>
+          <ConsolePanel
+            job={makeSummary(tc.spec)}
+            logsResult={null}
+            loading={false}
+            filterMode='all'
+            onFilterChange={vi.fn()}
+          />
+        </NextIntlClientProvider>,
+      );
+      expect(screen.getByText(tc.expected)).toBeInTheDocument();
+      unmount();
+    }
   });
 });

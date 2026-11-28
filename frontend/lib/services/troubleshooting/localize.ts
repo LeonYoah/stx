@@ -17,10 +17,6 @@
 
 import type {TroubleshootingMemoryEntry} from './types';
 
-/**
- * 官方经典排障预置类型内容接口
- * Content contract for preset classic troubleshooting solutions
- */
 export interface PresetLocalizationContent {
   title: string;
   root_cause: string;
@@ -30,10 +26,6 @@ export interface PresetLocalizationContent {
   author: string;
 }
 
-/**
- * 官方经典方案内容定义，跟随全局语言切分（zh / en）
- * Preset solutions partitioned by global language (zh / en)
- */
 export const PRESET_LOCALIZATIONS: Record<
   'zh' | 'en',
   Record<string, PresetLocalizationContent>
@@ -56,7 +48,7 @@ export const PRESET_LOCALIZATIONS: Record<
     slot_not_enough: {
       title: 'Worker 节点 Slot 耗尽 (SlotNotEnoughException) 恢复方案',
       root_cause:
-        '提交的任务并行度总和超过了当前集群全部处于 ACTIVE 状态的 Worker 节点空闲槽位总和。',
+        '提交的任务并行度总和超过了当前集群全部处于 ACTIVE 状态的 Worker 节点空闲 Slot 总和。',
       solution:
         '1. 快速应急：在「集群管理 -> 节点列表」中水平新增部署 1~2 台 Worker 节点。\n2. 如果资源足够，可以建议开启动态 slot 机制。\n3. 检查是否有僵死作业未释放资源：在运行作业列表中排查并取消异常悬挂的任务。',
       actions_taken: [
@@ -186,10 +178,6 @@ export const PRESET_LOCALIZATIONS: Record<
   },
 };
 
-/**
- * 归一化提取预置类型标识
- * Normalize and resolve preset key from entry
- */
 export function resolvePresetKey(
   entry?: TroubleshootingMemoryEntry | null,
 ): string | null {
@@ -221,10 +209,6 @@ export function resolvePresetKey(
   return null;
 }
 
-/**
- * 根据当前语言环境获取排障方案内容（仅对官方经典预置经验按全局语言切分，用户自定义经验保持原样）
- * Resolve localized memory entry based on current locale (only adapts presets; user entries remain as-is)
- */
 export function getLocalizedMemory(
   entry: TroubleshootingMemoryEntry | null | undefined,
   locale: string = 'zh',
@@ -233,8 +217,6 @@ export function getLocalizedMemory(
     return null;
   }
 
-  // 用户自定义经验不考虑语言切换，直接原样呈现
-  // User custom entries are preserved as-is without language adaptation
   const key = resolvePresetKey(entry);
   if (!key) {
     return entry;
@@ -257,10 +239,6 @@ export function getLocalizedMemory(
   };
 }
 
-/**
- * 判断经验条目是否匹配搜索关键字（官方经典预置方案支持在双语两版词汇中跨语言模糊命中）
- * Check whether a memory entry matches search keyword (presets check both Chinese and English representations)
- */
 export function matchesMemoryKeyword(
   entry: TroubleshootingMemoryEntry,
   rawKeyword: string,
@@ -270,8 +248,6 @@ export function matchesMemoryKeyword(
     return true;
   }
 
-  // 1. 基础字段匹配
-  // 1. Check primary entry fields
   const baseFields = [
     entry.title,
     entry.fingerprint,
@@ -291,8 +267,6 @@ export function matchesMemoryKeyword(
     }
   }
 
-  // 2. 针对官方预置经典方案，跨语言检查全局双语词库
-  // 2. For preset solutions, check bilingual dictionary across languages
   const key = resolvePresetKey(entry);
   if (key) {
     for (const lang of ['zh', 'en'] as const) {

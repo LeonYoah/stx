@@ -543,4 +543,95 @@ describe('ClusterOverviewTab', () => {
       screen.queryByText(zhMessages.cluster.k8s.appTemplateReadyStatus),
     ).not.toBeInTheDocument();
   });
+
+  it('renders Succeeded K8s pods as emerald and Running not-ready pods as amber in overview list', () => {
+    render(
+      <NextIntlClientProvider locale='zh' messages={zhMessages}>
+        <ClusterOverviewTab
+          cluster={{
+            ...baseCluster,
+            id: 24,
+            name: 'app-run-pods',
+            cluster_code: 'app-run-pods',
+            infra_type: 'kubernetes_application_instance',
+            status: ClusterStatus.RUNNING,
+            health_status: HealthStatus.HEALTHY,
+            config: {
+              kubernetes_application: {
+                image: 'apache/seatunnel:3.1.0',
+                namespace: 'seatunnel-app-ns',
+              },
+            },
+          }}
+          clusterStatus={{
+            cluster_id: 24,
+            cluster_name: 'app-run-pods',
+            status: ClusterStatus.RUNNING,
+            health_status: HealthStatus.HEALTHY,
+            total_nodes: 0,
+            online_nodes: 0,
+            offline_nodes: 0,
+            nodes: [],
+          }}
+          {...baseTabProps}
+          nodes={[]}
+          webUINode={null}
+          k8sPods={[
+            {
+              name: 'pod-succeeded',
+              role: 'master',
+              ready: false,
+              phase: 'Succeeded',
+              pod_ip: '10.244.0.10',
+              node_name: 'k8s-node-1',
+              restarts: 0,
+              workload_kind: 'Job',
+              workload_name: 'pod-succeeded',
+            },
+            {
+              name: 'pod-running-ready',
+              role: 'worker',
+              ready: true,
+              phase: 'Running',
+              pod_ip: '10.244.0.11',
+              node_name: 'k8s-node-1',
+              restarts: 0,
+              workload_kind: 'Job',
+              workload_name: 'pod-running-ready',
+            },
+            {
+              name: 'pod-running-not-ready',
+              role: 'worker',
+              ready: false,
+              phase: 'Running',
+              pod_ip: '10.244.0.12',
+              node_name: 'k8s-node-1',
+              restarts: 0,
+              workload_kind: 'Job',
+              workload_name: 'pod-running-not-ready',
+            },
+            {
+              name: 'pod-failed',
+              role: 'worker',
+              ready: false,
+              phase: 'Failed',
+              pod_ip: '10.244.0.13',
+              node_name: 'k8s-node-1',
+              restarts: 1,
+              workload_kind: 'Job',
+              workload_name: 'pod-failed',
+            },
+          ]}
+        />
+      </NextIntlClientProvider>,
+    );
+
+    expect(screen.getByText('Succeeded')).toHaveClass('bg-emerald-500/10');
+    expect(screen.getByText('Succeeded')).not.toHaveClass('bg-rose-500/10');
+    expect(screen.getByText(zhMessages.cluster.k8s.filterReady)).toHaveClass(
+      'bg-emerald-500/10',
+    );
+    expect(screen.getByText('Running')).toHaveClass('bg-amber-500/10');
+    expect(screen.getByText('Failed')).toHaveClass('bg-rose-500/10');
+  });
 });

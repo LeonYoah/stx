@@ -557,6 +557,9 @@ func TestAppTemplateEventChannel_PrepareSubmitInjectAndIngest(t *testing.T) {
 	if mp, ok := intValue(job.SubmitSpec, submitSpecAppMasterPortKey); !ok || mp != 5801 {
 		t.Fatalf("expected master_port=5801 persisted in submit_spec, got %+v", job.SubmitSpec)
 	}
+	if mode := stringValue(job.SubmitSpec, "engine_api_mode"); mode != "v1" {
+		t.Fatalf("expected engine_api_mode=v1 persisted in submit_spec, got %+v", job.SubmitSpec)
+	}
 
 	runtimeCM, err := cs.CoreV1().ConfigMaps("app-ns").Get(ctx, appID+"-runtime", metav1.GetOptions{})
 	if err != nil {
@@ -1002,4 +1005,91 @@ func TestAppApplyApplicationObservation_ClearsTransientContainerCreatingOnRunnin
 		t.Fatalf("job2 success instance ErrorMessage = %q, want empty", updated2.ErrorMessage)
 	}
 	assertReloaded(job2.ID, JobStatusSuccess, "")
+}
+
+func TestAppSubmitEngineAPIModeInSubmitSpec(t *testing.T) {
+	ctx := context.Background()
+	db := newAppTestDB(t)
+
+	cs := fake.NewSimpleClientset(
+		&corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: "seatunnel-application", Namespace: "app-ns"}},
+	)
+	cs.PrependReactor("create", "jobs", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		j := action.(k8stesting.CreateAction).GetObject().(*batchv1.Job).DeepCopy()
+		j.UID = types.UID("uid-" + j.Name)
+		return false, j, nil
+	})
+	k8sMgr := k8s.NewClientManagerWithFactory(
+		func(_ context.Context, _ uint) (*k8s.Credentials, error) {
+			return &k8s.Credentials{AuthMode: k8s.AuthModeToken, APIURL: "https://127.0.0.1:6443", Token: "tok"}, nil
+		},
+		func(_ *rest.Config) (kubernetes.Interface, error) { return cs, nil },
+	)
+
+	clusterRepo := clusterapp.NewRepository(db)
+	clusterSvc := clusterapp.NewService(clusterRepo, nil, &clusterapp.ServiceConfig{HeartbeatTimeout: 30 * time.Second})
+	clusterSvc.SetK8sDependencies(k8sMgr, func(string) ([]byte, error) { return []byte("jar"), nil }, func(context.Context, uint) (bool, error) { return true, nil })
+
+	svc := NewService(NewRepository(db))
+	svc.SetK8sClientManager(k8sMgr)
+	svc.SetApplicationClusterProvider(clusterSvc)
+	svc.SetClusterVersionProvider(clusterSvc)
+	svc.RegisterApplicationBackend(NewK8sApplicationBackend(k8sMgr, nil))
+
+	folder, err := svc.CreateTask(ctx, &CreateTaskRequest{NodeType: string(TaskNodeTypeFolder), Name: "mode-folder"}, 1)
+	if err != nil {
+		t.Fatalf("create folder: %v", err)
+	}
+
+	falseVal := false
+	trueVal := true
+	cases := []struct {
+		name         string
+		image        string
+		enableRestV1 *bool
+		wantMode     string
+	}{
+		{name: "tpl-310-none", image: "apache/seatunnel:3.1.0", enableRestV1: &falseVal, wantMode: "none"},
+		{name: "tpl-310-v1", image: "apache/seatunnel:3.1.0", enableRestV1: &trueVal, wantMode: "v1"},
+		{name: "tpl-311-v2", image: "apache/seatunnel:3.1.1", enableRestV1: &falseVal, wantMode: "v2"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			tplRes, err := clusterSvc.CreateK8sApplicationTemplate(ctx, &clusterapp.K8sAppTemplateRequest{
+				Name:                  tc.name,
+				HostID:                1,
+				Namespace:             "app-ns",
+				Image:                 tc.image,
+				ServiceAccount:        "seatunnel-application",
+				EnableHazelcastRestV1: tc.enableRestV1,
+				JavaProxyMode:         string(k8s.JavaProxyModeDisabled),
+			})
+			if err != nil {
+				t.Fatalf("CreateK8sApplicationTemplate(%s): %v", tc.name, err)
+			}
+			task, err := svc.CreateTask(ctx, &CreateTaskRequest{
+				ParentID:      &folder.ID,
+				NodeType:      string(TaskNodeTypeFile),
+				Name:          "task-" + tc.name,
+				ClusterID:     tplRes.Cluster.ID,
+				Mode:          string(TaskModeBatch),
+				ContentFormat: string(ContentFormatHOCON),
+				Content:       "env { job.mode = BATCH }\nsource { FakeSource {} }\nsink { Console {} }\n",
+			}, 1)
+			if err != nil {
+				t.Fatalf("create task(%s): %v", tc.name, err)
+			}
+			if _, _, err := svc.PublishTask(ctx, task.ID, "v1", 1); err != nil {
+				t.Fatalf("publish task(%s): %v", tc.name, err)
+			}
+			job, err := svc.SubmitTask(ctx, task.ID, 1, nil)
+			if err != nil {
+				t.Fatalf("SubmitTask(%s): %v", tc.name, err)
+			}
+			if got := stringValue(job.SubmitSpec, "engine_api_mode"); got != tc.wantMode {
+				t.Fatalf("submit_spec.engine_api_mode = %q, want %q (submit_spec=%+v)", got, tc.wantMode, job.SubmitSpec)
+			}
+		})
+	}
 }

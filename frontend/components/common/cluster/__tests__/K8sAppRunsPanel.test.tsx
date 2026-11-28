@@ -252,4 +252,21 @@ describe('ClusterService.listK8sApplications & K8sAppRunsPanel', () => {
     ).toBeInTheDocument();
     expect(listK8sApplications).toHaveBeenCalledTimes(2);
   });
+
+  it('renders SUCCEEDED phase badge with emerald tone via shared phase helper', async () => {
+    listK8sApplications.mockResolvedValueOnce([
+      {
+        ...runningRunFromBackend,
+        cluster_id: 35,
+        application_id: 'h14-batch-ok-succeeded',
+        status: ClusterStatus.STOPPED,
+        phase: 'SUCCEEDED',
+        k8s_state: 'SUCCEEDED',
+      },
+    ]);
+    renderPanel();
+
+    const succeededChip = await screen.findByText('SUCCEEDED');
+    expect(succeededChip).toHaveClass('bg-emerald-500/10');
+  });
 });

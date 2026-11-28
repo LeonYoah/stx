@@ -348,7 +348,9 @@ export interface SyncJobListSubmitSpec {
   format?: unknown;
   submitted_format?: unknown;
   cluster_id?: unknown;
+  execution_backend?: unknown;
   engine_api_mode?: unknown;
+  enable_hazelcast_rest_v1?: unknown;
   engine_base_url?: unknown;
   engine_legacy_base_url?: unknown;
   engine_version?: unknown;

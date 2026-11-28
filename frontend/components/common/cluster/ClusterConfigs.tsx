@@ -17,13 +17,6 @@
 
 'use client';
 
-/**
- * 集群配置工作台：采用左侧配置文件清单 + 右侧单层扁平画布（配置预览 + 同页节点同步状态），
- * 去掉右上角文件下拉框、内部二级 Tab 嵌套与 StatPillsBar，减少跳转步骤。
- * Cluster configs workbench: left file rail + right flat single-layer surface (content preview +
- * inline node sync status) without nested tabs, hidden dropdowns, or StatPillsBar.
- */
-
 import {useState, useEffect, useCallback, useMemo, useRef} from 'react';
 import {useTranslations} from 'next-intl';
 import {
@@ -87,13 +80,8 @@ interface ClusterConfigsProps {
   clusterId: number;
   deploymentMode: string;
   onConfigChanged?: () => void;
-  /** K8s 集群配置唯一真相是 ConfigMap：无节点/模板/下发概念，编辑保存走 updateK8sConfigMapFile。
-      K8s clusters treat the in-cluster ConfigMap as the single source of truth — no
-      node/template/push semantics; saving edits goes through updateK8sConfigMapFile. */
   isKubernetes?: boolean;
   k8sConfigMapName?: string;
-  /** Kubernetes Application 模板：禁用滚动重启并支持从 STX Java Proxy 拉取镜像默认配置。
-      Kubernetes Application template: hides roll-restart and allows loading authentic image defaults from STX Java Proxy. */
   isK8sAppTemplate?: boolean;
 }
 
@@ -211,8 +199,6 @@ function shouldWarnSeatunnelPortSync(
   return nextPort !== null && currentPort !== nextPort;
 }
 
-// extractHazelcastClusterName 从 Hazelcast 配置文件内容中提取 cluster-name。
-// extractHazelcastClusterName extracts cluster-name from Hazelcast configuration text.
 function extractHazelcastClusterName(content: string): string | null {
   const lines = content.split(/\r?\n/);
   let topSectionIndent: number | null = null;
@@ -299,11 +285,6 @@ export function ClusterConfigs({
     if (!isKubernetes) {
       return getConfigTypesForMode(deploymentMode);
     }
-    // K8s 文件清单以 ConfigMap 实际内容为准：先排已知类型，再追加自定义文件名，
-    // 避免硬编码漏掉 ConfigMap 里真实挂载的文件。
-    // For K8s the file rail follows the actual ConfigMap contents: known types first,
-    // then any custom file names, so nothing mounted in the ConfigMap is hidden by
-    // a hardcoded list.
     const known = getConfigTypesForMode(deploymentMode).filter((type) =>
       configs.some((c) => c.config_type === type),
     );
@@ -316,7 +297,6 @@ export function ClusterConfigs({
     availableConfigTypes[0],
   );
 
-  // 编辑弹窗状态与脏态拦截 / Edit dialog state & dirty close guard
   const [editDialogOpen, setEditDialogOpen] = useState(false);
   const [dirtyCloseOpen, setDirtyCloseOpen] = useState(false);
   const [editingConfig, setEditingConfig] = useState<ConfigInfo | null>(null);
@@ -330,7 +310,6 @@ export function ClusterConfigs({
   const [pendingSaveSync, setPendingSaveSync] = useState(false);
   const [repairing, setRepairing] = useState(false);
 
-  // 版本历史弹窗状态 / Version history dialog state
   const [versionDialogOpen, setVersionDialogOpen] = useState(false);
   const [versionConfig, setVersionConfig] = useState<ConfigInfo | null>(null);
   const [versions, setVersions] = useState<ConfigVersionInfo[]>([]);
@@ -342,7 +321,6 @@ export function ClusterConfigs({
     'preview',
   );
 
-  // 初始化弹窗状态 / Init from node dialog state
   const [initDialogOpen, setInitDialogOpen] = useState(false);
   const [selectedNodeId, setSelectedNodeId] = useState<string>('');
   const [initLoading, setInitLoading] = useState(false);
@@ -350,7 +328,6 @@ export function ClusterConfigs({
   const [syncAllLoading, setSyncAllLoading] = useState(false);
   const [logModeSwitching, setLogModeSwitching] = useState(false);
 
-  // 节点筛选状态 / Inline node filter state
   const [nodeFilter, setNodeFilter] = useState<'all' | 'matched' | 'mismatched'>(
     'all',
   );
@@ -409,11 +386,6 @@ export function ClusterConfigs({
     void loadData();
   }, [loadData]);
 
-  // K8s 文件名来自 ConfigMap 实际内容，初始选中的裸机枚举值可能不在其中，
-  // 必须自动校正到第一个真实文件，否则右侧永远空态。
-  // K8s file names come from the actual ConfigMap contents, so the initially selected
-  // bare-metal enum value may not exist; correct it to the first real file or the
-  // right pane stays empty forever.
   useEffect(() => {
     if (!isKubernetes || availableConfigTypes.length === 0) {
       return;
@@ -423,8 +395,6 @@ export function ClusterConfigs({
     }
   }, [isKubernetes, availableConfigTypes, selectedConfigType]);
 
-  // 统计每个配置文件的待同步/异常节点数，在左侧文件清单直接透出
-  // Per-file mismatch/pending counts surfaced directly in the left file rail
   const fileAlertCountByType = useMemo(() => {
     const map: Partial<Record<ConfigType, number>> = {};
     for (const cfg of configs) {
@@ -551,9 +521,6 @@ export function ClusterConfigs({
     setSaveMode(syncAfterSave ? 'save-and-sync' : 'save');
     setSaving(true);
     try {
-      // K8s：写回 ConfigMap 并按勾选滚动重启生效；无版本/模板/节点推送语义。
-      // K8s: write back into the ConfigMap and optionally roll-restart per the
-      // checkbox; there is no version/template/node-push semantics.
       if (isKubernetes) {
         const fileName = editingConfig.file_path || editingConfig.config_type;
         await services.cluster.updateK8sConfigMapFile(
@@ -770,8 +737,6 @@ export function ClusterConfigs({
     }
   };
 
-  // Kubernetes Application 模板：通过 STX Java Proxy 拉取镜像真实默认配置并初始化为托管 ConfigMap。
-  // Kubernetes Application template: fetch authentic image default configs via STX Java Proxy and initialize the managed ConfigMap.
   const handlePullAppImageDefaults = async () => {
     setPullingImageDefaults(true);
     try {
@@ -783,8 +748,6 @@ export function ClusterConfigs({
         toast.warning(t('cluster.k8s.appConfigsPullEmpty'));
         return;
       }
-      // 保留已有自定义文件，仅补充缺失的镜像默认文件，避免覆写用户编辑内容。
-      // Preserve existing customized files and only seed missing image default files.
       const existingNames = new Set(
         configs.map((c) => c.file_path || c.config_type),
       );
@@ -909,7 +872,6 @@ export function ClusterConfigs({
         </div>
       ) : (
         <div className='grid min-h-[520px] lg:grid-cols-[232px_minmax(0,1fr)]'>
-          {/* 左侧配置文件清单：平铺全部文件并透出未对齐节点数 / Left file rail with per-file drift indicator */}
           <aside className='flex flex-col border-b-[0.5px] border-border/80 lg:border-r-[0.5px] lg:border-b-0'>
             <div className='flex items-center justify-between gap-2 border-b-[0.5px] border-border/80 px-4 py-3'>
               <span className='text-xs font-semibold text-foreground'>
@@ -989,7 +951,6 @@ export function ClusterConfigs({
                   <button
                     key={type}
                     type='button'
-                    // 固定按钮无障碍名称，避免待同步角标数字拼入 getByRole 匹配串 / Keep button accessible name stable when alert count badge renders
                     aria-label={ConfigTypeNames[type] || type}
                     onClick={() => handleSelectFile(type)}
                     data-testid={`cluster-configs-file-${type}`}
@@ -1016,10 +977,7 @@ export function ClusterConfigs({
             </nav>
           </aside>
 
-          {/* 右侧单层工作区：上段配置内容，下段节点同步状态（0.5px 细线分隔，零二级 Tab） */}
-          {/* Right flat single-layer pane: config content above, node sync table below via 0.5px hairline */}
           <div className='min-w-0 divide-y-[0.5px] divide-border/80'>
-            {/* 顶栏：文件名、版本、更新时间与主次动作 / Top bar */}
             <div className='flex flex-wrap items-center justify-between gap-3 px-5 py-3.5'>
               <div className='flex min-w-0 flex-wrap items-center gap-2'>
                 <h3 className='truncate font-mono text-sm font-semibold text-foreground'>
@@ -1087,7 +1045,6 @@ export function ClusterConfigs({
               ) : null}
             </div>
 
-            {/* 配置内容区 / Config content section */}
             <div className='space-y-3.5 px-5 py-4'>
               {templateConfig && !isKubernetes && mismatchedNodeCount > 0 ? (
                 <div data-testid='cluster-configs-pending-sync'>
@@ -1114,7 +1071,7 @@ export function ClusterConfigs({
                 </div>
               ) : null}
 
-              {templateConfig && isLog4j2 ? (
+              {templateConfig && isLog4j2 && !isKubernetes ? (
                 <div className='flex flex-wrap items-center justify-between gap-3 border-b-[0.5px] border-border/80 pb-3.5 text-xs'>
                   <div className='space-y-0.5'>
                     <div className='flex items-center gap-2'>
@@ -1183,8 +1140,6 @@ export function ClusterConfigs({
             </div>
 
             {!isKubernetes ? (<>
-            {/* 同页节点同步状态区：一眼查看全部节点一致性，无需切 Tab */}
-            {/* Inline node sync status table right below content, no secondary tab switch */}
             <div className='space-y-3 px-5 py-4'>
               <div className='flex flex-wrap items-center justify-between gap-2'>
                 <div className='flex items-center gap-2'>
@@ -1378,7 +1333,6 @@ export function ClusterConfigs({
         </div>
       )}
 
-      {/* 从节点初始化弹窗 / Init from node dialog */}
       <Dialog open={initDialogOpen} onOpenChange={setInitDialogOpen}>
         <DialogContent
           className='arc-compact w-[min(92vw,580px)]!'
@@ -1454,7 +1408,6 @@ export function ClusterConfigs({
         </DialogContent>
       </Dialog>
 
-      {/* 配置编辑弹窗（含脏态关闭拦截与智能修复）/ Config edit dialog with dirty guard & smart repair */}
       <Dialog open={editDialogOpen} onOpenChange={requestCloseEditDialog}>
         <DialogContent
           className='arc-compact w-[min(94vw,1040px)]!'
@@ -1595,7 +1548,6 @@ export function ClusterConfigs({
         onKeepEditing={() => setDirtyCloseOpen(false)}
       />
 
-      {/* 集群标识修改级联风险警示对话框 / Cluster Name Change Cascading Risk Warning Dialog */}
       <ConfirmDialog
         open={clusterNameConfirmOpen}
         onOpenChange={(open) => {
@@ -1657,8 +1609,6 @@ export function ClusterConfigs({
         </ul>
       </ConfirmDialog>
 
-      {/* 版本历史弹窗：压平为单层左右分栏，左侧精简列表点击即选，右侧 SegmentedControl 切预览/对比 */}
-      {/* Version history dialog: flat single-layer split, clickable version rail on left, SegmentedControl preview/compare on right */}
       <Dialog open={versionDialogOpen} onOpenChange={setVersionDialogOpen}>
         <DialogContent
           className='arc-compact w-[min(95vw,1180px)]!'
@@ -1694,7 +1644,6 @@ export function ClusterConfigs({
             </div>
           ) : (
             <div className='grid h-[64vh] min-h-0 overflow-hidden lg:grid-cols-[260px_minmax(0,1fr)]'>
-              {/* 左侧精简版本清单 / Compact version rail */}
               <div className='min-h-0 divide-y-[0.5px] divide-border/70 overflow-y-auto border-b-[0.5px] border-border/80 lg:border-r-[0.5px] lg:border-b-0'>
                 {versions.map((version) => {
                   const selected = version.id === selectedVersionId;
@@ -1756,7 +1705,6 @@ export function ClusterConfigs({
                 })}
               </div>
 
-              {/* 右侧预览与对比区 / Right preview & diff pane */}
               <div className='flex min-h-0 min-w-0 flex-col'>
                 {selectedVersion ? (
                   <>
@@ -1905,7 +1853,7 @@ export function ClusterConfigs({
       </Dialog>
 
       <ConfirmDialog
-        open={pendingLogMode !== null}
+        open={!isKubernetes && pendingLogMode !== null}
         onOpenChange={(open) => {
           if (!open) {
             setPendingLogMode(null);

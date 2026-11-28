@@ -1,0 +1,247 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *    http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import {render, screen, waitFor} from '@testing-library/react';
+import {NextIntlClientProvider} from 'next-intl';
+import {beforeEach, describe, expect, it, vi} from 'vitest';
+import zh from '@/lib/i18n/locales/zh.json';
+import {
+  ClusterStatus,
+  DeploymentMode,
+  type ClusterInfo,
+} from '@/lib/services/cluster/types';
+import {ClusterDetail} from '../ClusterDetail';
+
+const mockPush = vi.hoisted(() => vi.fn());
+const mockReplace = vi.hoisted(() => vi.fn());
+
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({push: mockPush, replace: mockReplace}),
+  usePathname: () => '/clusters/14',
+  useSearchParams: () => new URLSearchParams('tab=runtime&view=webui'),
+}));
+
+vi.mock('@/lib/toast', () => ({
+  toast: {
+    success: vi.fn(),
+    error: vi.fn(),
+    warning: vi.fn(),
+    info: vi.fn(),
+  },
+}));
+
+vi.mock('@/components/common/onboarding/OnboardingContext', () => ({
+  useOnboardingOptional: () => null,
+}));
+
+vi.mock('../ClusterPlugins', () => ({ClusterPlugins: () => null}));
+vi.mock('../ClusterConfigs', () => ({ClusterConfigs: () => null}));
+vi.mock('../EngineEventChannelCard', () => ({
+  EngineEventChannelCard: () => null,
+}));
+vi.mock('../detail/ClusterOverviewTab', () => ({
+  ClusterOverviewTab: () => null,
+}));
+vi.mock('../detail/ClusterOpsTab', () => ({ClusterOpsTab: () => null}));
+vi.mock('../K8sNodesPanel', () => ({K8sNodesPanel: () => null}));
+vi.mock('../AddNodeDialog', () => ({AddNodeDialog: () => null}));
+vi.mock('../EditNodeDialog', () => ({EditNodeDialog: () => null}));
+vi.mock('../RemoveNodeDialog', () => ({RemoveNodeDialog: () => null}));
+vi.mock('../EditClusterDialog', () => ({EditClusterDialog: () => null}));
+vi.mock('../K8sUpgradeImageDialog', () => ({K8sUpgradeImageDialog: () => null}));
+vi.mock('../ClusterNodeLogDialog', () => ({
+  ClusterNodeLogDialog: () => null,
+}));
+vi.mock('../scale/ScaleOperationProgress', () => ({
+  ScaleOperationProgress: () => null,
+}));
+vi.mock('../SeaTunnelObserveMenu', () => ({
+  SeaTunnelObserveMenu: () => null,
+}));
+vi.mock('../RuntimeStorageEditor', () => ({
+  RuntimeStorageEditor: () => null,
+}));
+vi.mock('../RuntimeStorageFileExplorer', () => ({
+  RuntimeStorageFileExplorer: () => null,
+}));
+vi.mock('@/components/common/sync/CheckpointPanels', () => ({
+  CheckpointInspectDialog: () => null,
+}));
+
+const getClusterSafe = vi.hoisted(() => vi.fn());
+const getNodesSafe = vi.hoisted(() => vi.fn());
+const getClusterStatusSafe = vi.hoisted(() => vi.fn());
+const getRuntimeStorageSafe = vi.hoisted(() => vi.fn());
+const listRuntimeStorageSafe = vi.hoisted(() => vi.fn());
+const getStxJavaProxyStatusSafe = vi.hoisted(() => vi.fn());
+const getK8sPods = vi.hoisted(() => vi.fn());
+
+vi.mock('@/lib/services', () => ({
+  default: {
+    cluster: {
+      getClusterSafe,
+      getNodesSafe,
+      getClusterStatusSafe,
+      getNodeJavaRuntime: vi.fn(),
+      getRuntimeStorageSafe,
+      listRuntimeStorageSafe,
+      getStxJavaProxyStatusSafe,
+      getK8sPods,
+      startClusterSafe: vi.fn(),
+      stopClusterSafe: vi.fn(),
+      restartClusterSafe: vi.fn(),
+      deleteClusterSafe: vi.fn(),
+    },
+    clusterScale: {
+      listOperations: vi.fn().mockResolvedValue([]),
+    },
+    diagnostics: {
+      getErrorGroupsSafe: vi.fn().mockResolvedValue({
+        success: true,
+        data: {items: [], total: 0},
+      }),
+    },
+    monitoring: {
+      getClusterOverviewSafe: vi.fn().mockResolvedValue({success: true, data: null}),
+    },
+    sync: {
+      getEventChannel: vi.fn().mockResolvedValue(null),
+    },
+    stUpgrade: {
+      listTasksSafe: vi.fn().mockResolvedValue({success: true, data: {items: [], total: 0}}),
+    },
+  },
+}));
+
+vi.mock('@/lib/services/monitor', () => ({
+  listProcessEvents: vi.fn().mockResolvedValue({events: [], total: 0}),
+}));
+
+vi.mock('@/lib/timezone', () => ({
+  formatDateTimeMinuteTz: (value: string) => value,
+}));
+
+function makeK8sCluster(): ClusterInfo {
+  return {
+    id: 14,
+    name: 'e2e-session',
+    cluster_code: 'e2e-session',
+    description: '',
+    deployment_mode: DeploymentMode.SEPARATED,
+    infra_type: 'kubernetes_session',
+    version: '3.1.0',
+    status: ClusterStatus.RUNNING,
+    install_dir: '',
+    config: {
+      kubernetes: {
+        image: 'apache/seatunnel:3.1.0-e2e-upgrade',
+        namespace: 'seatunnel-e2e-session',
+        master_service_name: 'e2esess-master',
+        master_http_port: 8080,
+        hazelcast_port: 5801,
+      },
+    },
+    node_count: 2,
+    online_nodes: 2,
+    health_status: 'healthy',
+    created_at: '2026-11-28T00:00:00Z',
+    updated_at: '2026-11-28T00:00:00Z',
+  };
+}
+
+describe('ClusterDetail K8s WebUI deep link and runtime storage list guard', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    Object.defineProperty(window, 'matchMedia', {
+      writable: true,
+      value: (query: string) => ({
+        matches: false,
+        media: query,
+        onchange: null,
+        addListener: () => undefined,
+        removeListener: () => undefined,
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+        dispatchEvent: () => false,
+      }),
+    });
+
+    getClusterSafe.mockResolvedValue({success: true, data: makeK8sCluster()});
+    getNodesSafe.mockResolvedValue({success: true, data: []});
+    getClusterStatusSafe.mockResolvedValue({
+      success: true,
+      data: {
+        cluster_id: 14,
+        cluster_name: 'e2e-session',
+        status: ClusterStatus.RUNNING,
+        online_nodes: 2,
+        total_nodes: 2,
+        offline_nodes: 0,
+        health_status: 'healthy',
+        nodes: [],
+      },
+    });
+    getK8sPods.mockResolvedValue([]);
+    getStxJavaProxyStatusSafe.mockResolvedValue({
+      success: true,
+      data: {enabled: false, service_status: 'stopped'},
+    });
+    getRuntimeStorageSafe.mockResolvedValue({
+      success: true,
+      data: {
+        cluster_id: 14,
+        config_source: 'k8s_configmap',
+        checkpoint: {
+          kind: 'checkpoint',
+          enabled: true,
+          storage_type: 'LOCAL_FILE',
+          external: false,
+          namespace: '/tmp/seatunnel/checkpoint_snapshot',
+          size_available: false,
+          total_size_bytes: 0,
+          cleanup_supported: false,
+        },
+        imap: {
+          kind: 'imap',
+          enabled: false,
+          storage_type: 'DISABLED',
+          external: false,
+          size_available: false,
+          total_size_bytes: 0,
+          cleanup_supported: false,
+        },
+      },
+    });
+    listRuntimeStorageSafe.mockResolvedValue({success: true, data: {items: []}});
+  });
+
+  it('opens the WebUI iframe directly on ?tab=runtime&view=webui and skips runtime-storage list for K8s LOCAL_FILE', async () => {
+    render(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <ClusterDetail clusterId={14} />
+      </NextIntlClientProvider>,
+    );
+
+    const iframe = await screen.findByTitle('SeaTunnel Web UI');
+    expect(iframe).toHaveAttribute('src', '/api/v1/clusters/14/webui/');
+
+    await waitFor(() => {
+      expect(getRuntimeStorageSafe).toHaveBeenCalledWith(14);
+    });
+    expect(listRuntimeStorageSafe).not.toHaveBeenCalled();
+  });
+});

@@ -17,15 +17,6 @@
 
 'use client';
 
-/**
- * 集群管理列表主组件：对齐告警中心、诊断中心与主机管理的新一代控制台范式。
- * .arc-compact + 单行工具栏（状态/模式 SegmentedControl、SearchField、ViewToggle）+
- * TableCard（默认表格、卡片双视图与 useViewMorph 共享形变）+ DetailHost 常驻右侧速览栏
- * （#178 联动压暗、凹圆角、名称飞入、J/K 导航）+ URL 同步与请求序号竞态保护。
- * Cluster management main component aligned with monitoring/diagnostics/hosts:
- * .arc-compact + single-row toolbar + TableCard (list default / grid with useViewMorph) +
- * DetailHost persistent quick-detail rail (#178 linked motion) + URL sync & race guard.
- */
 import {
   useCallback,
   useEffect,
@@ -81,6 +72,7 @@ import {
   isApplicationInfra,
   isK8sAppInstanceInfra,
   isK8sAppTemplateInfra,
+  isK8sInfra,
 } from '@/lib/infra';
 import {useViewMorph} from '@/lib/animations/view-morph';
 import services from '@/lib/services';
@@ -100,6 +92,7 @@ import {ClusterStatusChip} from './ClusterStatusChip';
 import {CreateClusterDialog} from './CreateClusterDialog';
 import {EditClusterDialog} from './EditClusterDialog';
 import {K8sAppTemplateDialog} from './K8sAppTemplateDialog';
+import {K8sUpgradeImageDialog} from './K8sUpgradeImageDialog';
 import {
   getClusterActionFlags,
   useClusterLifecycle,
@@ -139,10 +132,13 @@ function parseViewMode(raw: string | null): ViewMode {
   return raw === 'grid' ? 'grid' : 'list';
 }
 
-/**
- * 首次空态微缩集群拓扑示意 SVG（遵循 Empty States Note：随主题变量自适应，无外部资源）。
- * Miniature cluster topology SVG for first-run empty state, theme-adaptive and self-contained.
- */
+function extractK8sImage(cluster?: ClusterInfo | null): string {
+  const k8sCfg = (
+    cluster?.config as Record<string, unknown> | undefined
+  )?.['kubernetes'] as Record<string, unknown> | undefined;
+  return typeof k8sCfg?.['image'] === 'string' ? k8sCfg['image'].trim() : '';
+}
+
 function ClusterEmptyIllustration() {
   return (
     <svg
@@ -192,10 +188,6 @@ function ClusterEmptyIllustration() {
   );
 }
 
-/**
- * Application 临时运行实例空态微缩示意 SVG（作业触发 -> Master/Worker 临时 Pod）。
- * Miniature SVG for ephemeral Application instances empty state (job trigger -> temporary pods).
- */
 function AppInstancesEmptyIllustration() {
   return (
     <svg
@@ -253,7 +245,6 @@ export function ClusterMain() {
   const searchParams = useSearchParams();
   const narrow = useDetailNarrow();
 
-  // URL 驱动的筛选、视图与选中集群 ID / URL-driven filters, view mode, and selected cluster ID
   const filterScope = parseScopeFilter(searchParams.get('scope'));
   const filterStatus = parseStatusFilter(searchParams.get('status'));
   const filterMode = parseModeFilter(searchParams.get('mode'));
@@ -267,7 +258,6 @@ export function ClusterMain() {
     setSearchInput(urlQuery);
   }, [urlQuery]);
 
-  // 列表数据与请求状态（刷新失败保留旧数据供卡片内重试）/ List data & status (retain stale rows on error)
   const [clusters, setClusters] = useState<ClusterInfo[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -276,11 +266,8 @@ export function ClusterMain() {
   const [refreshTick, setRefreshTick] = useState(0);
   const reqSeqRef = useRef(0);
   const searchRef = useRef<HTMLInputElement>(null);
-  // 名称飞入来源行：仅点击/回车打开时写入，J/K、头部 ↑↓ 与深链不写。
-  // Fly-in origin row: set only on click/Enter open — never on J/K, arrows, or deep links.
   const flyOriginRef = useRef<HTMLElement | null>(null);
 
-  // 弹窗状态 / Dialog states
   const [isCreateDialogOpen, setIsCreateDialogOpen] = useState(false);
   const [isDeployWizardOpen, setIsDeployWizardOpen] = useState(false);
   const [isAppTemplateDialogOpen, setIsAppTemplateDialogOpen] = useState(false);
@@ -291,7 +278,9 @@ export function ClusterMain() {
   const [editingCluster, setEditingCluster] = useState<ClusterInfo | null>(
     null,
   );
-  // 关闭详情栏时保留最后一份集群对象，直到退场动画播完卸载 / Keep last cluster for exit animation
+  const [upgradingK8sCluster, setUpgradingK8sCluster] =
+    useState<ClusterInfo | null>(null);
+  const [quickDetailRefreshTick, setQuickDetailRefreshTick] = useState(0);
   const [lastDrawerCluster, setLastDrawerCluster] =
     useState<ClusterInfo | null>(null);
 
@@ -314,7 +303,6 @@ export function ClusterMain() {
     [pathname, router, searchParams],
   );
 
-  // 「/」快捷键聚焦搜索框 / '/' shortcut focuses search field
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
@@ -330,7 +318,6 @@ export function ClusterMain() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  // 搜索防抖同步到 URL（300ms），避免每击键发一次请求 / Debounce search input to URL
   useEffect(() => {
     if (searchInput === urlQuery) {
       return undefined;
@@ -344,8 +331,6 @@ export function ClusterMain() {
   const loadClusters = useCallback(async () => {
     const seq = ++reqSeqRef.current;
     setLoading(true);
-    // 成功前保留旧 error，避免无数据重试窗口落到空态「还没有纳管集群」。
-    // Keep prior error until success so a no-data retry cannot fall through to the empty state.
     try {
       const params: ListClustersRequest = {
         current: currentPage,
@@ -386,6 +371,17 @@ export function ClusterMain() {
     }
     setEditingCluster(cluster);
   }, []);
+
+  const handleUpgradeCluster = useCallback(
+    (cluster: ClusterInfo) => {
+      if (isK8sInfra(cluster.infra_type)) {
+        setUpgradingK8sCluster(cluster);
+        return;
+      }
+      router.push(`/clusters/${cluster.id}/upgrade/prepare`);
+    },
+    [router],
+  );
 
   const handleCleanupEphemeral = useCallback(async () => {
     setCleaningUp(true);
@@ -459,7 +455,6 @@ export function ClusterMain() {
           total: clusters.length,
           onPrev: () => {
             if (activeIndex > 0) {
-              // J/K 与头部 ↑↓ 切换不触发名称飞入 / Never fly on J/K or header arrow navigation
               flyOriginRef.current = null;
               handleOpenCluster(clusters[activeIndex - 1]);
             }
@@ -529,8 +524,6 @@ export function ClusterMain() {
               <Plus className='size-3.5' aria-hidden />
               {t('cluster.registerCluster')}
             </Button>
-            {/* 统一「创建集群」下拉入口，收敛 Session 部署与 Application 模板创建，保持顶栏双主次清晰层次 */}
-            {/* Unified Create Cluster menu consolidating Session deploy and Application template creation */}
             <DropdownMenu
               items={[
                 {
@@ -560,8 +553,6 @@ export function ClusterMain() {
         }
       />
 
-      {/* 严格单行工具栏：视图范围分段 + 状态下拉 + 搜索框 + 架构下拉（受管视图）+ 右侧操作 */}
-      {/* Strict single-row toolbar: scope segments + status dropdown + search + mode dropdown (managed only) + right actions */}
       <div className={layout.toolbar}>
         <SegmentedControl
           label={t('cluster.k8s.scopeFilterLabel')}
@@ -709,8 +700,6 @@ export function ClusterMain() {
         </div>
       </div>
 
-      {/* 主内容分栏：唯一主卡片 TableCard + DetailHost 右侧常驻速览栏 */}
-      {/* Main split: single TableCard + persistent DetailHost rail */}
       <div className={layout.split}>
         <div className={layout.listCol} data-mcols='clusters'>
           <TableCard
@@ -830,6 +819,7 @@ export function ClusterMain() {
                       flyOrigin={flyOriginRef}
                       onSelect={handleOpenCluster}
                       onEdit={handleEditCluster}
+                      onUpgrade={handleUpgradeCluster}
                       onLifecycle={requestLifecycle}
                       onDelete={requestDelete}
                     />
@@ -844,6 +834,7 @@ export function ClusterMain() {
                   flyOrigin={flyOriginRef}
                   onOpen={handleOpenCluster}
                   onEdit={handleEditCluster}
+                  onUpgrade={handleUpgradeCluster}
                   onLifecycle={requestLifecycle}
                   onDelete={requestDelete}
                 />
@@ -880,7 +871,9 @@ export function ClusterMain() {
               operatingAction={
                 operatingClusterId === drawerCluster.id ? operatingAction : null
               }
+              refreshTick={quickDetailRefreshTick}
               onEdit={handleEditCluster}
+              onUpgrade={handleUpgradeCluster}
               onLifecycle={requestLifecycle}
               onDelete={requestDelete}
             />
@@ -888,10 +881,8 @@ export function ClusterMain() {
         </DetailHost>
       </div>
 
-      {/* 生命周期与删除二次确认弹窗 / Shared lifecycle & delete confirmation dialogs */}
       {lifecycleDialogs}
 
-      {/* 清理已完成临时 Application 实例二次确认弹窗 / Cleanup finished ephemeral instances confirm dialog */}
       <ConfirmDialog
         open={cleanupDialogOpen}
         onOpenChange={setCleanupDialogOpen}
@@ -904,7 +895,6 @@ export function ClusterMain() {
         onConfirm={() => void handleCleanupEphemeral()}
       />
 
-      {/* 新建 / 编辑 Kubernetes Application 模板弹窗 / Create or edit K8s Application template dialog */}
       <K8sAppTemplateDialog
         open={isAppTemplateDialogOpen || editingAppTemplate !== null}
         onOpenChange={(open) => {
@@ -921,7 +911,6 @@ export function ClusterMain() {
         }}
       />
 
-      {/* 注册集群对话框 / Register Cluster Dialog */}
       <CreateClusterDialog
         open={isCreateDialogOpen}
         onOpenChange={setIsCreateDialogOpen}
@@ -931,7 +920,6 @@ export function ClusterMain() {
         }}
       />
 
-      {/* 部署集群向导 / Deploy Cluster Wizard */}
       <ClusterDeployWizard
         open={isDeployWizardOpen}
         onOpenChange={setIsDeployWizardOpen}
@@ -940,7 +928,6 @@ export function ClusterMain() {
         }}
       />
 
-      {/* 编辑集群对话框 / Edit Cluster Dialog */}
       {editingCluster ? (
         <EditClusterDialog
           open={editingCluster !== null}
@@ -957,6 +944,24 @@ export function ClusterMain() {
           }}
         />
       ) : null}
+
+      {upgradingK8sCluster ? (
+        <K8sUpgradeImageDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) {
+              setUpgradingK8sCluster(null);
+            }
+          }}
+          clusterId={upgradingK8sCluster.id}
+          currentImage={extractK8sImage(upgradingK8sCluster)}
+          onUpgraded={() => {
+            setUpgradingK8sCluster(null);
+            setQuickDetailRefreshTick((n) => n + 1);
+            void loadClusters();
+          }}
+        />
+      ) : null}
     </div>
   );
 }
@@ -969,6 +974,7 @@ interface ClusterListTableProps {
   flyOrigin: RefObject<HTMLElement | null>;
   onOpen: (cluster: ClusterInfo) => void;
   onEdit: (cluster: ClusterInfo) => void;
+  onUpgrade: (cluster: ClusterInfo) => void;
   onLifecycle: (cluster: ClusterInfo, operation: OperationType) => void;
   onDelete: (cluster: ClusterInfo) => void;
 }
@@ -981,6 +987,7 @@ function ClusterListTable({
   flyOrigin,
   onOpen,
   onEdit,
+  onUpgrade,
   onLifecycle,
   onDelete,
 }: ClusterListTableProps) {
@@ -998,8 +1005,6 @@ function ClusterListTable({
         <span>{t('cluster.list.onlineNodes')}</span>
         <span className='text-right'>{t('cluster.actions')}</span>
       </div>
-      {/* 行必须是 .tableScroll 的直接子元素，以满足 #178 联动 CSS :has() 选择器约束。
-          Rows must be direct children of .tableScroll for #178 linked-motion :has() rules. */}
       <div className={layout.tableScroll} data-testid='cluster-list-view'>
         {clusters.map((cluster) => {
           const isActive = activeClusterId === cluster.id;
@@ -1038,8 +1043,7 @@ function ClusterListTable({
                   {
                     label: t('stUpgrade.entry'),
                     icon: <Activity className='size-3.5' aria-hidden />,
-                    onSelect: () =>
-                      router.push(`/clusters/${cluster.id}/upgrade/prepare`),
+                    onSelect: () => onUpgrade(cluster),
                   },
                   {
                     label: t('cluster.start'),

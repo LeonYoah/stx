@@ -53,6 +53,7 @@ const stopClusterSafe = vi.hoisted(() => vi.fn());
 const restartClusterSafe = vi.hoisted(() => vi.fn());
 const deleteClusterSafe = vi.hoisted(() => vi.fn());
 const cleanupEphemeralAppClusters = vi.hoisted(() => vi.fn());
+const upgradeK8sImage = vi.hoisted(() => vi.fn());
 
 vi.mock('@/lib/services', () => ({
   default: {
@@ -66,6 +67,7 @@ vi.mock('@/lib/services', () => ({
       restartClusterSafe,
       deleteClusterSafe,
       cleanupEphemeralAppClusters,
+      upgradeK8sImage,
     },
     monitoring: {
       getClusterOverviewSafe,
@@ -73,8 +75,9 @@ vi.mock('@/lib/services', () => ({
   },
 }));
 
-// 子弹窗与向导不参与列表交互单测，避免拉入无关服务依赖
-// Stub dialogs/wizards in list tests to keep focus on ClusterMain interactions
+vi.mock('@/components/common/k8s/K8sImagePicker', () => ({
+  K8sImagePicker: () => <div data-testid='k8s-image-picker-stub' />,
+}));
 vi.mock('../CreateClusterDialog', () => ({
   CreateClusterDialog: () => null,
 }));
@@ -207,8 +210,6 @@ describe('ClusterMain', () => {
       screen.getByText(zh.cluster.healthStatuses.unhealthy),
     ).toBeInTheDocument();
 
-    // 顶栏保持统一的「注册集群」「创建集群」双入口，无割裂的独立 K8s 按钮。
-    // Header keeps unified Register + Create buttons without an isolated K8s button.
     expect(
       screen.getByRole('button', {name: zh.cluster.registerCluster}),
     ).toBeInTheDocument();
@@ -277,7 +278,6 @@ describe('ClusterMain', () => {
       ).toBeInTheDocument();
     });
 
-    // 切换到带筛选条件时显示筛选空态 / Filtered empty state when filters are active
     currentSearch = 'status=running';
     getClustersSafe.mockResolvedValueOnce({
       success: true,
@@ -307,7 +307,6 @@ describe('ClusterMain', () => {
     await waitFor(() => {
       expect(screen.getByText('network timeout')).toBeInTheDocument();
     });
-    // 旧数据仍然可见 / Stale rows stay visible
     expect(screen.getByTestId('cluster-row-1')).toBeInTheDocument();
   });
 
@@ -464,11 +463,141 @@ describe('ClusterMain', () => {
     await waitFor(() => {
       expect(restartClusterSafe).toHaveBeenCalledWith(1);
     });
-    // 确认当下不应立刻因 onComplete 再拉列表；结束后才应多一次。
-    // Confirm must not loadClusters via onComplete; one more load happens after finish.
     await waitFor(() => {
       expect(getClustersSafe.mock.calls.length).toBeGreaterThan(loadsBefore);
     });
     expect(restartClusterSafe).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens K8sUpgradeImageDialog instead of bare-metal wizard from table row and quick detail for K8s cluster', async () => {
+    const k8sCluster = makeCluster({
+      id: 14,
+      name: 'k8s-session-demo',
+      cluster_code: 'k8s-session-demo',
+      infra_type: 'kubernetes_session',
+      deployment_mode: DeploymentMode.SEPARATED,
+      config: {
+        kubernetes: {
+          image: 'apache/seatunnel:3.1.0',
+          namespace: 'seatunnel-e2e-session',
+        },
+      },
+    });
+
+    getClustersSafe.mockResolvedValue({
+      success: true,
+      data: {
+        total: 1,
+        clusters: [k8sCluster],
+      },
+    });
+    getClusterSafe.mockResolvedValue({
+      success: true,
+      data: k8sCluster,
+    });
+
+    const {rerender} = renderMain();
+    await waitFor(() => {
+      expect(screen.getByTestId('cluster-row-14')).toBeInTheDocument();
+    });
+
+    const row = screen.getByTestId('cluster-row-14');
+    fireEvent.keyDown(
+      within(row).getByRole('button', {name: zh.common.moreActions}),
+      {key: 'ArrowDown'},
+    );
+    fireEvent.click(
+      await screen.findByRole('menuitem', {name: zh.stUpgrade.entry}),
+    );
+
+    expect(
+      await screen.findByTestId('k8s-upgrade-image-dialog'),
+    ).toBeInTheDocument();
+    expect(mockPush).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', {name: zh.common.cancel}));
+    await waitFor(() => {
+      expect(
+        screen.queryByTestId('k8s-upgrade-image-dialog'),
+      ).not.toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByTestId('cluster-row-14'));
+    rerender(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <ClusterMain />
+      </NextIntlClientProvider>,
+    );
+    const upgradeQuickBtn = await screen.findByTestId('cluster-quick-upgrade');
+    fireEvent.click(upgradeQuickBtn);
+    expect(
+      await screen.findByTestId('k8s-upgrade-image-dialog'),
+    ).toBeInTheDocument();
+    expect(mockPush).not.toHaveBeenCalled();
+  });
+
+  it('routes grid card upgrade action to K8sUpgradeImageDialog for K8s cluster and /upgrade/prepare for bare-metal', async () => {
+    currentSearch = 'view=grid';
+    const k8sCluster = makeCluster({
+      id: 14,
+      name: 'k8s-session-demo',
+      cluster_code: 'k8s-session-demo',
+      infra_type: 'kubernetes_session',
+      deployment_mode: DeploymentMode.SEPARATED,
+      config: {
+        kubernetes: {
+          image: 'apache/seatunnel:3.1.0',
+          namespace: 'seatunnel-e2e-session',
+        },
+      },
+    });
+    const bareCluster = makeCluster({
+      id: 1,
+      name: 'prod-seatunnel',
+      infra_type: 'bare_metal',
+    });
+
+    getClustersSafe.mockResolvedValue({
+      success: true,
+      data: {
+        total: 2,
+        clusters: [k8sCluster, bareCluster],
+      },
+    });
+    getClusterSafe.mockImplementation(async (id: number) => ({
+      success: true,
+      data: id === 14 ? k8sCluster : bareCluster,
+    }));
+
+    renderMain();
+    const card = await screen.findByTestId('cluster-card-14');
+    fireEvent.keyDown(
+      within(card).getByRole('button', {name: zh.common.moreActions}),
+      {key: 'ArrowDown'},
+    );
+    fireEvent.click(
+      await screen.findByRole('menuitem', {name: zh.stUpgrade.entry}),
+    );
+    expect(
+      await screen.findByTestId('k8s-upgrade-image-dialog'),
+    ).toBeInTheDocument();
+    expect(mockPush).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', {name: zh.common.cancel}));
+    await waitFor(() => {
+      expect(
+        screen.queryByTestId('k8s-upgrade-image-dialog'),
+      ).not.toBeInTheDocument();
+    });
+
+    const bareCard = screen.getByTestId('cluster-card-1');
+    fireEvent.keyDown(
+      within(bareCard).getByRole('button', {name: zh.common.moreActions}),
+      {key: 'ArrowDown'},
+    );
+    fireEvent.click(
+      await screen.findByRole('menuitem', {name: zh.stUpgrade.entry}),
+    );
+    expect(mockPush).toHaveBeenCalledWith('/clusters/1/upgrade/prepare');
   });
 });

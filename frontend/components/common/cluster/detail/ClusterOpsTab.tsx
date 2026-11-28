@@ -17,12 +17,6 @@
 
 'use client';
 
-/**
- * 集群详情「运维」Tab：以 Arc SegmentedControl 承载「守护与自愈 | 诊断异常 | 升级记录」三视图，
- * 单层扁平画布 + 0.5px 细线分隔。
- * Cluster detail Operations tab: Arc SegmentedControl switching Guard & Auto-Restart,
- * Diagnostics, and Upgrade Records in flat single-layer 0.5px hairline surfaces.
- */
 import {useRouter} from 'next/navigation';
 import {useTranslations} from 'next-intl';
 import {Activity, ArrowUpRight, Bug} from 'lucide-react';
@@ -53,13 +47,11 @@ export interface ClusterOpsTabProps {
   view: OpsSubView;
   onViewChange: (view: OpsSubView) => void;
   onGuardDirtyChange: (dirty: boolean) => void;
-  // 诊断摘要 / Diagnostics summary
   diagnosticsGroups: DiagnosticsErrorGroup[];
   diagnosticsGroupTotal: number;
   diagnosticsLoading: boolean;
   inspectionStarting: boolean;
   onStartInspection: () => void;
-  // 升级记录 / Upgrade records
   upgradeTasks: UpgradeTaskSummary[];
   upgradeTasksLoading: boolean;
   upgradeTasksPage: number;
@@ -67,7 +59,6 @@ export interface ClusterOpsTabProps {
   upgradeTasksTotal: number;
   onUpgradeTasksPageChange: (page: number) => void;
   onOpenUpgradeTask: (task: UpgradeTaskSummary) => void;
-  /** K8s 集群升级走镜像 Tag 替换而非二进制升级向导。K8s upgrades swap the image tag instead of the binary upgrade wizard. */
   isKubernetes?: boolean;
   onOpenK8sUpgrade?: () => void;
 }
@@ -93,6 +84,16 @@ export function ClusterOpsTab({
   isKubernetes = false,
   onOpenK8sUpgrade,
 }: ClusterOpsTabProps) {
+  const t = useTranslations();
+  const router = useRouter();
+  const upgradeTotalPages = Math.max(
+    1,
+    Math.ceil(upgradeTasksTotal / upgradeTasksPageSize),
+  );
+  const upgradeButtonLabel = isKubernetes
+    ? t('cluster.k8s.upgradeImage')
+    : t('stUpgrade.entry');
+
   const openUpgradeEntry = () => {
     if (isKubernetes) {
       onOpenK8sUpgrade?.();
@@ -100,12 +101,6 @@ export function ClusterOpsTab({
       router.push(`/clusters/${clusterId}/upgrade/prepare`);
     }
   };
-  const t = useTranslations();
-  const router = useRouter();
-  const upgradeTotalPages = Math.max(
-    1,
-    Math.ceil(upgradeTasksTotal / upgradeTasksPageSize),
-  );
 
   return (
     <div className='space-y-4' data-testid='cluster-ops-panel'>
@@ -115,9 +110,6 @@ export function ClusterOpsTab({
           value={view}
           onValueChange={(v) => onViewChange(v as OpsSubView)}
           options={[
-            // K8s 无主机 Agent，进程自愈由 kubelet 原生托管，「守护与自愈」配置只会空转误导。
-            // Kubernetes has no host agent; self-healing is kubelet-native so the guard
-            // view would idle and mislead, hence it is hidden.
             ...(isKubernetes
               ? []
               : [{value: 'guard', label: t('cluster.list.opsViews.guard')}]),
@@ -137,7 +129,7 @@ export function ClusterOpsTab({
             data-testid='cluster-ops-upgrade-entry'
           >
             <Activity className='size-3.5' aria-hidden />
-            {t('stUpgrade.entry')}
+            {upgradeButtonLabel}
           </Button>
         ) : null}
       </div>
@@ -295,18 +287,24 @@ export function ClusterOpsTab({
           empty={
             <EmptyState
               icon={<Activity className='size-6' aria-hidden />}
-              title={t('stUpgrade.noUpgradeRecords')}
-              description={t('stUpgrade.prepareDescription')}
+              title={
+                isKubernetes
+                  ? t('cluster.k8s.noUpgradeRecords')
+                  : t('stUpgrade.noUpgradeRecords')
+              }
+              description={
+                isKubernetes
+                  ? t('cluster.k8s.upgradeRecordsEmptyDesc')
+                  : t('stUpgrade.prepareDescription')
+              }
               action={
                 <Button
                   type='button'
                   size='sm'
-                  onClick={() =>
-                    openUpgradeEntry()
-                  }
+                  onClick={() => openUpgradeEntry()}
                 >
                   <Activity className='size-3.5' aria-hidden />
-                  {t('stUpgrade.entry')}
+                  {upgradeButtonLabel}
                 </Button>
               }
             />

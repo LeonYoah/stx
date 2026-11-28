@@ -609,11 +609,18 @@
         "legendAll": "全部",
         "time": "时间",
         "unsupported": "该主机未绑定 Agent，无主机指标",
+        "k8sUnsupported": "Kubernetes 控制面主机通过 K8s API 纳管，无需安装主机 Agent",
         "noSamples": "等待 Agent 上报主机指标…",
         "emptyDescription": "当前范围没有主机",
         "spec": "{cores} 核 · 内存 {memory}",
         "heartbeat": "心跳 {at}",
         "partial": "部分面板查询失败：{keys}",
+        "k8sStatus": {
+          "connected": "K8s 已连接",
+          "pending": "K8s 待连接",
+          "offline": "K8s 离线",
+          "error": "K8s 连接异常"
+        },
         "agentStatus": {
           "installed": "Agent 在线",
           "offline": "Agent 离线",
@@ -2284,6 +2291,8 @@
       "upgradeCurrentImage": "当前镜像",
       "upgradeTargetImage": "目标镜像",
       "upgradeImmutableDesc": "遵循不可变镜像原则：滚动升级 Master/Worker 与 STX Java Proxy 至新镜像 Tag",
+      "noUpgradeRecords": "暂无镜像升级记录",
+      "upgradeRecordsEmptyDesc": "Kubernetes 集群通过替换容器镜像 Tag 完成不可变滚动升级；可在概览或节点页查看当前镜像，或点击下方按钮发起镜像升级。",
       "deleteAdoptedDesc": "将从控制面解绑该集群并清理 STX 创建的 STX Java Proxy，不会删除或修改用户原有的 SeaTunnel Kubernetes 工作负载。",
       "deleteDeployedDesc": "将卸载控制面部署的 Kubernetes 资源（StatefulSet、Service、ConfigMap 等，不删除外部 PVC）。",
       "deleteAppTemplateDesc": "将删除该 Application 模板登记、其 STX 托管 ConfigMap 与 STX Java Proxy，不影响已结束或运行中的作业记录。",

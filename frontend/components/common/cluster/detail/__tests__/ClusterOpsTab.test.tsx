@@ -27,9 +27,6 @@ vi.mock('next/navigation', () => ({
   useSearchParams: () => new URLSearchParams(),
 }));
 
-// MonitorConfigPanel 挂载即会请求 /monitor-config；用探针验证 K8s 下绝不挂载。
-// MonitorConfigPanel fetches /monitor-config on mount; the probe asserts it never
-// mounts for Kubernetes clusters.
 const monitorPanelProbe = vi.hoisted(() => vi.fn());
 vi.mock('../../MonitorConfigPanel', () => ({
   MonitorConfigPanel: (props: unknown) => {
@@ -90,5 +87,26 @@ describe('ClusterOpsTab K8s guard boundary', () => {
     monitorPanelProbe.mockClear();
     renderTab({isKubernetes: false, view: 'guard'});
     expect(monitorPanelProbe).toHaveBeenCalled();
+  });
+
+  it('K8s 集群升级记录空态展示镜像升级文案并回调 K8s 升级入口', () => {
+    const onOpenK8sUpgrade = vi.fn();
+    renderTab({
+      isKubernetes: true,
+      view: 'upgrades',
+      upgradeTasks: [],
+      onOpenK8sUpgrade,
+    });
+    expect(
+      screen.getByText(zhMessages.cluster.k8s.noUpgradeRecords),
+    ).toBeTruthy();
+    expect(
+      screen.getByText(zhMessages.cluster.k8s.upgradeRecordsEmptyDesc),
+    ).toBeTruthy();
+    expect(
+      screen.queryByText(zhMessages.stUpgrade.prepareDescription),
+    ).toBeNull();
+    screen.getByTestId('cluster-ops-upgrade-entry').click();
+    expect(onOpenK8sUpgrade).toHaveBeenCalledTimes(1);
   });
 });

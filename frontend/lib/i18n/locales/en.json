@@ -609,11 +609,18 @@
         "legendAll": "All",
         "time": "Time",
         "unsupported": "No agent bound to this host — host metrics unavailable",
+        "k8sUnsupported": "Kubernetes control-plane host managed via K8s API (no host agent required)",
         "noSamples": "Waiting for the agent to report host metrics…",
         "emptyDescription": "No hosts in this scope",
         "spec": "{cores} cores · {memory} memory",
         "heartbeat": "Heartbeat {at}",
         "partial": "Some panels failed to query: {keys}",
+        "k8sStatus": {
+          "connected": "K8s connected",
+          "pending": "K8s pending",
+          "offline": "K8s offline",
+          "error": "K8s error"
+        },
         "agentStatus": {
           "installed": "Agent online",
           "offline": "Agent offline",
@@ -2284,6 +2291,8 @@
       "upgradeCurrentImage": "Current image",
       "upgradeTargetImage": "Target image",
       "upgradeImmutableDesc": "Following the immutable-image principle: rolls Master/Worker and the STX Java Proxy to the new image tag",
+      "noUpgradeRecords": "No image upgrade records yet.",
+      "upgradeRecordsEmptyDesc": "Kubernetes clusters upgrade immutably by rolling workloads to a new container image tag. Review the current image in Overview or Nodes, or click below to upgrade the image.",
       "deleteAdoptedDesc": "This unbinds the cluster from the control plane and removes the STX Java Proxy created by STX. Your existing SeaTunnel Kubernetes workloads will not be deleted or modified.",
       "deleteDeployedDesc": "This uninstalls the Kubernetes resources deployed by the control plane (StatefulSet, Service, ConfigMap, etc.; external PVCs are not deleted).",
       "deleteAppTemplateDesc": "Removes this Application template, its STX-managed ConfigMap, and STX Java Proxy without deleting existing job history.",

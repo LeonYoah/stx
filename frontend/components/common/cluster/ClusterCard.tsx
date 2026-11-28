@@ -17,12 +17,6 @@
 
 'use client';
 
-/**
- * 集群卡片视图项：单层扁平画布 + 0.5px 细线底栏 + useViewMorph 共享元素形变锚点，
- * 配合 ClusterMain 卡片视图与 DetailHost 速览栏联动。
- * Cluster grid card item: flat single-layer surface with 0.5px hairline footer and
- * useViewMorph shared layout anchors for ClusterMain grid view and DetailHost integration.
- */
 import type {RefObject} from 'react';
 import {useRouter} from 'next/navigation';
 import {useTranslations} from 'next-intl';
@@ -50,6 +44,7 @@ import {
   isApplicationInfra,
   isK8sAppInstanceInfra,
   isK8sAppTemplateInfra,
+  isK8sInfra,
 } from '@/lib/infra';
 import {
   OperationType,
@@ -67,6 +62,7 @@ export interface ClusterCardProps {
   flyOrigin?: RefObject<HTMLElement | null>;
   onSelect: (cluster: ClusterInfo) => void;
   onEdit: (cluster: ClusterInfo) => void;
+  onUpgrade?: (cluster: ClusterInfo) => void;
   onLifecycle: (cluster: ClusterInfo, operation: OperationType) => void;
   onDelete: (cluster: ClusterInfo) => void;
 }
@@ -79,6 +75,7 @@ export function ClusterCard({
   flyOrigin,
   onSelect,
   onEdit,
+  onUpgrade,
   onLifecycle,
   onDelete,
 }: ClusterCardProps) {
@@ -118,8 +115,17 @@ export function ClusterCard({
           {
             label: t('stUpgrade.entry'),
             icon: <Activity className='size-3.5' aria-hidden />,
-            onSelect: () =>
-              router.push(`/clusters/${cluster.id}/upgrade/prepare`),
+            onSelect: () => {
+              if (onUpgrade) {
+                onUpgrade(cluster);
+                return;
+              }
+              if (isK8sInfra(cluster.infra_type)) {
+                router.push(`/clusters/${cluster.id}?tab=ops&view=upgrades`);
+                return;
+              }
+              router.push(`/clusters/${cluster.id}/upgrade/prepare`);
+            },
           },
           {
             label: t('cluster.start'),
@@ -179,7 +185,6 @@ export function ClusterCard({
           : 'border-(--border) hover:bg-muted/30',
       )}
     >
-      {/* 卡片主体 / Card body */}
       <div className='flex flex-1 flex-col gap-3 px-4 pt-4 pb-3.5'>
         <div className='flex items-start justify-between gap-2'>
           <div className='min-w-0 flex-1 space-y-1'>
@@ -233,7 +238,6 @@ export function ClusterCard({
           </div>
         </div>
 
-        {/* 核心元信息紧凑横条 / Compact metadata row */}
         <div className='flex flex-wrap items-center gap-2 pt-0.5'>
           <motion.span
             layoutId={morph.id(String(cluster.id), 'status')}
@@ -264,7 +268,6 @@ export function ClusterCard({
         </div>
       </div>
 
-      {/* 0.5px 细线底栏 / 0.5px hairline footer */}
       <div
         className='flex items-center justify-between gap-2 border-t-[0.5px] border-border/80 px-4 py-2.5'
         onClick={(e) => e.stopPropagation()}

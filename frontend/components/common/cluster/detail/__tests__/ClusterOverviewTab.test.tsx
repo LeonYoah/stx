@@ -90,8 +90,6 @@ const baseStatus = {
   nodes: [],
 };
 
-// CJK 检测：断言英文环境下不出现中文字符（无中英混排）。
-// CJK detector: asserts the English locale shows no Chinese characters (no mixed-language output).
 const CJK_RE = /[\u3400-\u9fff\uf900-\ufaff]/;
 
 describe('ClusterOverviewTab', () => {
@@ -286,8 +284,6 @@ describe('ClusterOverviewTab', () => {
       '节点 ada 的 SeaTunnel 引擎未就绪：coordinatorService is null',
     );
     expect(alert).toHaveTextContent('节点 worker-b 离线');
-    // 中文环境不得出现英文半句（无中英混排）。
-    // The zh locale must not surface the English half (no mixed-language output).
     expect(alert.textContent).not.toContain('engine on node');
     expect(alert.textContent).not.toContain('is offline');
   });
@@ -360,5 +356,75 @@ describe('ClusterOverviewTab', () => {
       'SeaTunnel process on node ada is not running (status: stopped)',
     );
     expect(alert.textContent ?? '').not.toMatch(CJK_RE);
+  });
+
+  it('K8s Session 集群展示当前镜像并按 master_http_port 判断 Web UI 状态', () => {
+    const k8sCluster: ClusterInfo = {
+      ...baseCluster,
+      id: 14,
+      name: 'e2e-session',
+      cluster_code: 'e2e-session',
+      infra_type: 'kubernetes_session',
+      deployment_mode: DeploymentMode.SEPARATED,
+      config: {
+        kubernetes: {
+          image: 'apache/seatunnel:3.1.0-e2e-upgrade',
+          namespace: 'seatunnel-e2e-session',
+          master_service_name: 'e2esess-master',
+          master_http_port: 8080,
+          hazelcast_port: 5801,
+        },
+      },
+    };
+
+    const {unmount} = render(
+      <NextIntlClientProvider locale='zh' messages={zhMessages}>
+        <ClusterOverviewTab
+          cluster={k8sCluster}
+          clusterStatus={{...baseStatus, cluster_id: 14}}
+          {...baseTabProps}
+          nodes={[]}
+          webUINode={null}
+          k8sPods={[]}
+        />
+      </NextIntlClientProvider>,
+    );
+
+    expect(
+      screen.getByTestId('cluster-overview-k8s-image').textContent,
+    ).toContain('apache/seatunnel:3.1.0-e2e-upgrade');
+    expect(
+      screen.getByTestId('cluster-overview-webui-status').textContent,
+    ).toBe(zhMessages.common.enabled);
+    unmount();
+
+    const k8sHttpDisabledCluster: ClusterInfo = {
+      ...k8sCluster,
+      config: {
+        kubernetes: {
+          image: 'apache/seatunnel:3.1.0',
+          namespace: 'seatunnel-e2e-session',
+          master_http_port: 0,
+          hazelcast_port: 5801,
+        },
+      },
+    };
+
+    render(
+      <NextIntlClientProvider locale='zh' messages={zhMessages}>
+        <ClusterOverviewTab
+          cluster={k8sHttpDisabledCluster}
+          clusterStatus={{...baseStatus, cluster_id: 14}}
+          {...baseTabProps}
+          nodes={[]}
+          webUINode={null}
+          k8sPods={[]}
+        />
+      </NextIntlClientProvider>,
+    );
+
+    expect(
+      screen.getByTestId('cluster-overview-webui-status').textContent,
+    ).toBe(zhMessages.cluster.httpDisabled);
   });
 });

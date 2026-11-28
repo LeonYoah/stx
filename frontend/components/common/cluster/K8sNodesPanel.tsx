@@ -21,12 +21,19 @@ import {useCallback, useEffect, useMemo, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {FileText, RotateCw} from 'lucide-react';
 import {Button} from '@/components/arc/button/button';
+import {CopyButton} from '@/components/arc/copy-button/copy-button';
 import {Dialog, DialogContent} from '@/components/arc/dialog/dialog';
 import {Input} from '@/components/arc/input/input';
 import {EmptyState} from '@/components/arc/empty-state/empty-state';
 import {SearchField} from '@/components/arc/search-field/search-field';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
-import {ConfirmDialog, NeutralChip, SoftChip, TableCard} from '@/components/common/layout';
+import {
+  ConfirmDialog,
+  NeutralChip,
+  SoftChip,
+  TableCard,
+  TruncatedText,
+} from '@/components/common/layout';
 import {LogViewerDialog} from './LogViewerDialog';
 import layout from '@/components/common/layout/list-detail.module.css';
 import {
@@ -40,8 +47,7 @@ import {
 import {toast} from '@/lib/toast';
 import {isK8sAppInstanceInfra} from '@/lib/infra';
 import services from '@/lib/services';
-import type {K8sPodInfo} from '@/lib/services/cluster/types';
-import type {ClusterInfo} from '@/lib/services/cluster/types';
+import type {K8sPodInfo, ClusterInfo} from '@/lib/services/cluster/types';
 
 interface K8sNodesPanelProps {
   clusterId: number;
@@ -50,13 +56,6 @@ interface K8sNodesPanelProps {
   onAfterMutate?: () => void;
 }
 
-/**
- * K8s 集群节点面板：与物理机节点 Tab 同一套视觉语言（筛选工具栏 + 表格 + 行内操作），
- * 唯一主按钮是「调整副本数」；配置/升级/Proxy 一律归属于各自 Tab，不在此堆砌。
- * K8s cluster nodes panel sharing the bare-metal nodes tab visual language (filter
- * toolbar + table + row actions) with a single primary "adjust replicas" button;
- * config/upgrade/proxy concerns live in their own tabs and are never stacked here.
- */
 export function K8sNodesPanel({clusterId, cluster, refreshTrigger, onAfterMutate}: K8sNodesPanelProps) {
   const t = useTranslations();
   const [pods, setPods] = useState<K8sPodInfo[]>([]);
@@ -78,12 +77,10 @@ export function K8sNodesPanel({clusterId, cluster, refreshTrigger, onAfterMutate
     const raw = (cluster?.config as Record<string, unknown> | undefined)?.['kubernetes'];
     return (raw || {}) as Record<string, unknown>;
   }, [cluster]);
+  const currentImage =
+    typeof k8sCfg['image'] === 'string' ? k8sCfg['image'].trim() : '';
   const hasMasterWorkload = Boolean(k8sCfg['master_workload_name']);
   const hasWorkerWorkload = Boolean(k8sCfg['worker_workload_name']);
-  // hybrid 形态只有单一混合工作负载：扩缩容/滚动重启/角色筛选统一收敛到 hybrid，
-  // 不再展示不存在的 master/worker 分离操作。
-  // Hybrid topology has a single mixed workload: scale/rollout/role filtering converge
-  // on hybrid instead of showing nonexistent separated master/worker operations.
   const isHybrid = String(k8sCfg['deployment_mode'] || '').toLowerCase() === 'hybrid' || Boolean(k8sCfg['hybrid_workload_name']);
   const hasHybridWorkload = Boolean(k8sCfg['hybrid_workload_name']);
   const expectedMaster = Number(k8sCfg['master_replicas']) || 1;
@@ -181,9 +178,6 @@ export function K8sNodesPanel({clusterId, cluster, refreshTrigger, onAfterMutate
     }
   };
 
-  // 单 Pod 在 K8s 里没有「重启」语义：Pod 不可变，正确的单粒度操作是删除后由控制器重建。
-  // A single pod has no "restart" semantics in Kubernetes: pods are immutable, so the
-  // correct pod-level operation is deletion followed by controller recreation.
   const doDeletePod = async (podName: string) => {
     setOperating(true);
     try {
@@ -203,9 +197,6 @@ export function K8sNodesPanel({clusterId, cluster, refreshTrigger, onAfterMutate
     setLogPod(podName);
   };
 
-  // kubectl logs 只有 tail 语义：行数下传给后端，grep 过滤在客户端做（结果集已由 tailLines 约束）。
-  // kubectl logs only has tail semantics: the line count goes to the backend while grep
-  // filtering happens client-side (the result set is already bounded by tailLines).
   const logFetcher = useCallback(
     async (params: {lines: number; filter?: string}) => {
       if (!logPod) {
@@ -215,11 +206,11 @@ export function K8sNodesPanel({clusterId, cluster, refreshTrigger, onAfterMutate
         const content = await services.cluster.getK8sPodLogs(clusterId, logPod, params.lines);
         if (params.filter) {
           const needle = params.filter.toLowerCase();
-          const filtered = content
+          const filteredLines = content
             .split('\n')
             .filter((line) => line.toLowerCase().includes(needle))
             .join('\n');
-          return {logs: filtered};
+          return {logs: filteredLines};
         }
         return {logs: content};
       } catch (e) {
@@ -302,6 +293,33 @@ export function K8sNodesPanel({clusterId, cluster, refreshTrigger, onAfterMutate
           ) : null}
         </div>
       </div>
+
+      {cluster ? (
+        <div
+          className='flex items-center gap-2 rounded-md bg-muted/40 px-3 py-1.5 text-xs'
+          data-testid='k8s-nodes-current-image'
+        >
+          <span className='shrink-0 text-muted-foreground'>
+            {t('cluster.k8s.upgradeCurrentImage')}
+          </span>
+          <TruncatedText
+            text={currentImage}
+            fallback='-'
+            mono
+            alwaysTooltip
+            className='min-w-0 flex-1 font-medium text-foreground'
+          />
+          {currentImage ? (
+            <CopyButton
+              value={currentImage}
+              label={t('common.copy')}
+              variant='plain'
+              iconOnly
+              className='h-5 w-5 min-h-0 shrink-0'
+            />
+          ) : null}
+        </div>
+      ) : null}
 
       <TableCard
         loading={loading}

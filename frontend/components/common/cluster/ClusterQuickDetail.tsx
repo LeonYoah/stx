@@ -17,12 +17,6 @@
 
 'use client';
 
-/**
- * 集群右侧常驻速览栏内容：单层扁平画布 + 留白与 0.5px 细线自然分组，
- * 供集群列表页 DetailHost 展示核心规格、节点健康速览、活跃告警与完整控制台入口。
- * Cluster persistent rail quick-detail view: flat single-layer surface separated by
- * whitespace and 0.5px hairlines, displaying specs, node health preview, alerts, and console entry.
- */
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {useRouter} from 'next/navigation';
 import {useTranslations} from 'next-intl';
@@ -54,10 +48,13 @@ import {
 import type {ClusterMonitoringOverviewData} from '@/lib/services/monitoring';
 import {ClusterStatusChip, NodeStatusChip} from './ClusterStatusChip';
 import {getClusterActionFlags} from './useClusterLifecycle';
+import {K8sUpgradeImageDialog} from './K8sUpgradeImageDialog';
 import {
   getClusterDeployModeLabel,
+  isApplicationInfra,
   isK8sAppInstanceInfra,
   isK8sAppTemplateInfra,
+  isK8sInfra,
 } from '@/lib/infra';
 import {CopyButton} from '@/components/arc/copy-button/copy-button';
 
@@ -66,13 +63,22 @@ const MAX_PREVIEW_NODES = 5;
 export interface ClusterQuickDetailProps {
   cluster: ClusterInfo;
   operatingAction: OperationType | 'delete' | null;
+  refreshTick?: number;
   onEdit: (cluster: ClusterInfo) => void;
+  onUpgrade?: (cluster: ClusterInfo) => void;
   onLifecycle: (cluster: ClusterInfo, operation: OperationType) => void;
   onDelete: (cluster: ClusterInfo) => void;
 }
 
 function getRoleKey(role: string): string {
   return role === 'master/worker' ? 'masterWorker' : role;
+}
+
+function extractK8sImage(cluster?: ClusterInfo | null): string {
+  const k8sCfg = (
+    cluster?.config as Record<string, unknown> | undefined
+  )?.['kubernetes'] as Record<string, unknown> | undefined;
+  return typeof k8sCfg?.['image'] === 'string' ? k8sCfg['image'].trim() : '';
 }
 
 function CopyValueButton({
@@ -96,7 +102,9 @@ function CopyValueButton({
 export function ClusterQuickDetail({
   cluster,
   operatingAction,
+  refreshTick = 0,
   onEdit,
+  onUpgrade,
   onLifecycle,
   onDelete,
 }: ClusterQuickDetailProps) {
@@ -110,6 +118,7 @@ export function ClusterQuickDetail({
     useState<ClusterMonitoringOverviewData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [k8sUpgradeOpen, setK8sUpgradeOpen] = useState(false);
   const reqSeqRef = useRef(0);
 
   useEffect(() => {
@@ -166,7 +175,7 @@ export function ClusterQuickDetail({
 
   useEffect(() => {
     void loadSnapshot();
-  }, [loadSnapshot]);
+  }, [loadSnapshot, refreshTick]);
 
   const mergedCluster: ClusterInfo = {
     ...detail,
@@ -177,6 +186,8 @@ export function ClusterQuickDetail({
 
   const {canStart, canStop, canRestart, canDelete} =
     getClusterActionFlags(mergedCluster);
+  const isK8s = isK8sInfra(mergedCluster.infra_type);
+  const isApp = isApplicationInfra(mergedCluster.infra_type);
   const isAppTemplate = isK8sAppTemplateInfra(mergedCluster.infra_type);
   const isAppInstance = isK8sAppInstanceInfra(mergedCluster.infra_type);
   const busy = operatingAction !== null;
@@ -191,7 +202,6 @@ export function ClusterQuickDetail({
 
   return (
     <div className={layout.detailScroll} data-testid='cluster-quick-detail'>
-      {/* 顶部主动作与生命周期控制 / Primary console entry and lifecycle actions */}
       <div className='space-y-3 border-b-[0.5px] border-border/80 pb-4'>
         <div className='flex flex-wrap items-center gap-2'>
           <ClusterStatusChip cluster={mergedCluster} />
@@ -285,7 +295,6 @@ export function ClusterQuickDetail({
         </div>
       </div>
 
-      {/* 活跃告警单行提示 / Active alerts inline alert */}
       {activeAlerts > 0 ? (
         <div className='border-b-[0.5px] border-border/80 py-4'>
           <Alert
@@ -310,7 +319,6 @@ export function ClusterQuickDetail({
         </div>
       ) : null}
 
-      {/* 加载错误内联重试 / Inline error with retry */}
       {error ? (
         <div className='flex items-center justify-between gap-2 border-b-[0.5px] border-border/80 py-3 text-xs text-destructive'>
           <span className='min-w-0 truncate' title={error}>
@@ -327,7 +335,6 @@ export function ClusterQuickDetail({
         </div>
       ) : null}
 
-      {/* 分组 1：核心规格 / Section 1: Core specifications */}
       <section className='space-y-3 border-b-[0.5px] border-border/80 py-4'>
         <h4 className='text-xs font-medium text-muted-foreground'>
           {t('cluster.list.quickSpecs')}
@@ -414,7 +421,6 @@ export function ClusterQuickDetail({
         </dl>
       </section>
 
-      {/* 分组 2：节点健康速览 / Section 2: Node health preview */}
       <section className='space-y-3 border-b-[0.5px] border-border/80 py-4'>
         <div className='flex items-center justify-between gap-2'>
           <h4 className='text-xs font-medium text-muted-foreground'>
@@ -486,7 +492,6 @@ export function ClusterQuickDetail({
         </div>
       </section>
 
-      {/* 分组 3：快捷入口 / Section 3: Quick links */}
       <section className='space-y-2.5 pt-4'>
         <h4 className='text-xs font-medium text-muted-foreground'>
           {t('cluster.list.quickLinks')}
@@ -527,19 +532,40 @@ export function ClusterQuickDetail({
             <Bug className='size-3.5' aria-hidden />
             {t('cluster.openDiagnostics')}
           </Button>
-          <Button
-            type='button'
-            size='sm'
-            variant='secondary'
-            onClick={() =>
-              router.push(`/clusters/${mergedCluster.id}/upgrade/prepare`)
-            }
-          >
-            <Activity className='size-3.5' aria-hidden />
-            {t('stUpgrade.entry')}
-          </Button>
+          {!isApp ? (
+            <Button
+              type='button'
+              size='sm'
+              variant='secondary'
+              data-testid='cluster-quick-upgrade'
+              onClick={() => {
+                if (onUpgrade) {
+                  onUpgrade(mergedCluster);
+                  return;
+                }
+                if (isK8s) {
+                  setK8sUpgradeOpen(true);
+                  return;
+                }
+                router.push(`/clusters/${mergedCluster.id}/upgrade/prepare`);
+              }}
+            >
+              <Activity className='size-3.5' aria-hidden />
+              {t('stUpgrade.entry')}
+            </Button>
+          ) : null}
         </div>
       </section>
+
+      {!onUpgrade && isK8s && k8sUpgradeOpen ? (
+        <K8sUpgradeImageDialog
+          open={k8sUpgradeOpen}
+          onOpenChange={setK8sUpgradeOpen}
+          clusterId={mergedCluster.id}
+          currentImage={extractK8sImage(mergedCluster)}
+          onUpgraded={() => void loadSnapshot()}
+        />
+      ) : null}
     </div>
   );
 }

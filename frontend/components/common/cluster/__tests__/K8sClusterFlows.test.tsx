@@ -234,6 +234,9 @@ describe('Unified Kubernetes Cluster Flows', () => {
         host_id: 7,
         namespace: 'seatunnel',
         management_source: 'adopted',
+        access_mode: 'in_cluster',
+        master_replicas: 2,
+        worker_replicas: 3,
         master_service_name: 'st-deploy-master',
         cluster_service_name: 'st-deploy',
         master_workload_name: 'st-deploy-master',
@@ -246,6 +249,194 @@ describe('Unified Kubernetes Cluster Flows', () => {
       }),
     );
     expect(toastWarning).toHaveBeenCalled();
+    expect(onSuccess).toHaveBeenCalledTimes(1);
+  });
+
+  it('CreateClusterDialog inherits external host access_mode, backfills NodePort/version/replicas, and aligns Scan button', async () => {
+    const onSuccess = vi.fn();
+    const externalHost: HostInfo = {
+      ...K8S_HOST,
+      id: 15,
+      name: 'k8s-ext',
+      k8s_namespace: 'seatunnel-e2e-session',
+      k8s_access_mode: 'external',
+    };
+    getAllHostsByTypeSafe.mockImplementation(async (hostType?: HostType) => ({
+      success: true,
+      hosts: hostType === HostType.KUBERNETES ? [externalHost] : [],
+    }));
+    listK8sNamespaces.mockResolvedValue(['seatunnel-e2e-session', 'default']);
+    discoverK8sClusters.mockResolvedValue([
+      {
+        base_name: 'e2esess',
+        namespace: 'seatunnel-e2e-session',
+        version: '3.1.0',
+        master: {
+          kind: 'StatefulSet',
+          name: 'e2esess-master',
+          replicas: 1,
+          ready_replicas: 1,
+          image: 'apache/seatunnel:3.1.0-e2e-upgrade',
+        },
+        worker: {
+          kind: 'StatefulSet',
+          name: 'e2esess-worker',
+          replicas: 1,
+          ready_replicas: 1,
+          image: 'apache/seatunnel:3.1.0-e2e-upgrade',
+        },
+        services: ['e2esess', 'e2esess-master'],
+        master_service_type: 'NodePort',
+        master_node_port: 31398,
+        configmap_name: 'e2esess-configs',
+        label_selector: 'stx.seatunnel.apache.org/cluster-code=e2esess',
+        master_http_port: 8080,
+        hazelcast_port: 5801,
+      },
+    ]);
+    createKubernetesCluster.mockResolvedValue({
+      cluster: {id: 35},
+      proxy_status: {healthy: true},
+    });
+
+    render(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <CreateClusterDialog
+          open
+          onOpenChange={vi.fn()}
+          onSuccess={onSuccess}
+        />
+      </NextIntlClientProvider>,
+    );
+
+    fireEvent.click(
+      screen.getByRole('button', {name: zh.host.types.kubernetes}),
+    );
+
+    const scanRow = await screen.findByTestId('k8s-adopt-scan-row');
+    expect(scanRow.className).toContain('sm:items-end');
+    expect(scanRow.innerHTML).not.toContain('sm:pt-5');
+    const scanBtn = screen.getByTestId('k8s-adopt-scan-btn');
+    expect(scanBtn.className).toMatch(/md/);
+
+    const candidate = await screen.findByTestId('k8s-discovered-card-0');
+    fireEvent.click(candidate);
+
+    const nodePortHint = await screen.findByTestId('k8s-adopt-nodeport-hint');
+    expect(nodePortHint.textContent).toContain('31398');
+    expect(screen.queryByTestId('k8s-adopt-external-url')).not.toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole('button', {name: zh.cluster.registerCluster}),
+    );
+
+    await waitFor(() => {
+      expect(createKubernetesCluster).toHaveBeenCalledTimes(1);
+    });
+    expect(createKubernetesCluster).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: 'e2esess',
+        version: '3.1.0',
+        host_id: 15,
+        namespace: 'seatunnel-e2e-session',
+        management_source: 'adopted',
+        access_mode: 'external',
+        master_node_port: 31398,
+        master_replicas: 1,
+        worker_replicas: 1,
+        master_service_name: 'e2esess-master',
+        cluster_service_name: 'e2esess',
+        label_selector: 'stx.seatunnel.apache.org/cluster-code=e2esess',
+        image: 'apache/seatunnel:3.1.0-e2e-upgrade',
+      }),
+    );
+    expect(onSuccess).toHaveBeenCalledTimes(1);
+  });
+
+  it('CreateClusterDialog discloses required external_base_url when external host adopts non-NodePort service', async () => {
+    const onSuccess = vi.fn();
+    const externalHost: HostInfo = {
+      ...K8S_HOST,
+      id: 16,
+      name: 'k8s-ext-clusterip',
+      k8s_namespace: 'seatunnel',
+      k8s_access_mode: 'external',
+    };
+    getAllHostsByTypeSafe.mockImplementation(async (hostType?: HostType) => ({
+      success: true,
+      hosts: hostType === HostType.KUBERNETES ? [externalHost] : [],
+    }));
+    discoverK8sClusters.mockResolvedValue([
+      {
+        base_name: 'st-cip',
+        namespace: 'seatunnel',
+        version: '3.1.0',
+        master: {
+          kind: 'StatefulSet',
+          name: 'st-cip-master',
+          replicas: 1,
+          ready_replicas: 1,
+          image: 'apache/seatunnel:3.1.0',
+        },
+        services: ['st-cip-master', 'st-cip'],
+        master_service_type: 'ClusterIP',
+        master_node_port: 0,
+        master_http_port: 8080,
+        hazelcast_port: 5801,
+      },
+    ]);
+    createKubernetesCluster.mockResolvedValue({
+      cluster: {id: 36},
+      proxy_status: {healthy: true},
+    });
+
+    render(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <CreateClusterDialog
+          open
+          onOpenChange={vi.fn()}
+          onSuccess={onSuccess}
+        />
+      </NextIntlClientProvider>,
+    );
+
+    fireEvent.click(
+      screen.getByRole('button', {name: zh.host.types.kubernetes}),
+    );
+
+    const candidate = await screen.findByTestId('k8s-discovered-card-0');
+    fireEvent.click(candidate);
+
+    const externalUrlInput = await screen.findByTestId('k8s-adopt-external-url');
+    expect(externalUrlInput).toBeInTheDocument();
+    expect(screen.queryByTestId('k8s-adopt-nodeport-hint')).not.toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole('button', {name: zh.cluster.registerCluster}),
+    );
+    expect(createKubernetesCluster).not.toHaveBeenCalled();
+    expect(
+      await screen.findByText(zh.cluster.k8s.adoptExternalUrlRequired),
+    ).toBeInTheDocument();
+
+    fireEvent.change(externalUrlInput, {
+      target: {value: 'http://10.0.0.1:30080'},
+    });
+    fireEvent.click(
+      screen.getByRole('button', {name: zh.cluster.registerCluster}),
+    );
+
+    await waitFor(() => {
+      expect(createKubernetesCluster).toHaveBeenCalledTimes(1);
+    });
+    expect(createKubernetesCluster).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: 'st-cip',
+        access_mode: 'external',
+        external_base_url: 'http://10.0.0.1:30080',
+        master_replicas: 1,
+      }),
+    );
     expect(onSuccess).toHaveBeenCalledTimes(1);
   });
 

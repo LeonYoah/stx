@@ -925,10 +925,6 @@ func (s *Service) GetHeartbeatTimeout() time.Duration {
 	return s.heartbeatTimeout
 }
 
-// GetHostByID implements cluster.HostProvider interface.
-// GetHostByID 实现 cluster.HostProvider 接口。
-// This method is used by cluster service to get host information.
-// 此方法由集群服务用于获取主机信息。
 func (s *Service) GetHostByID(ctx context.Context, id uint) (*cluster.HostInfo, error) {
 	host, err := s.repo.GetByID(ctx, id)
 	if err != nil {
@@ -949,6 +945,7 @@ func (s *Service) GetHostByID(ctx context.Context, id uint) (*cluster.HostInfo, 
 		Timezone:                 host.Timezone,
 		K8sNamespace:             host.K8sNamespace,
 		K8sDefaultServiceAccount: host.K8sDefaultServiceAccount,
+		K8sAccessMode:            host.K8sAccessMode,
 	}, nil
 }
 

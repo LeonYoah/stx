@@ -1186,7 +1186,8 @@ func (h *Handler) getStatusCodeForError(err error) int {
 		errors.Is(err, ErrInvalidNodeRole):
 		return http.StatusBadRequest
 	case errors.Is(err, ErrClusterHasRunningTask),
-		errors.Is(err, ErrNodeStillRunning):
+		errors.Is(err, ErrNodeStillRunning),
+		errors.Is(err, ErrK8sClusterAlreadyAdopted):
 		return http.StatusConflict
 	case errors.Is(err, ErrNodeNotFound):
 		return http.StatusNotFound
@@ -1202,6 +1203,7 @@ func (h *Handler) getStatusCodeForError(err error) int {
 		errors.Is(err, ErrInvalidNodeJVMOverride),
 		errors.Is(err, ErrPrecheckFailed),
 		errors.Is(err, javaruntime.ErrInvalidJavaHome),
+		errors.Is(err, ErrK8sAdoptExternalURLRequired),
 		errors.Is(err, ErrSeparatedClusterRequiresMasterAndWorker):
 		return http.StatusBadRequest
 	default:

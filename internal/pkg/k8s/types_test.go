@@ -66,6 +66,47 @@ func TestParseSessionConfig_nilGivesDefaults(t *testing.T) {
 	}
 }
 
+func TestExtractSemverHelpers(t *testing.T) {
+	tagCases := map[string]string{
+		"3.1.0":             "3.1.0",
+		"v3.1.0":            "3.1.0",
+		"V3.1.0":            "3.1.0",
+		"3.1.0-e2e-upgrade": "3.1.0",
+		"v3.1.0-alpine":     "3.1.0",
+		"v3.1.0-rc1":        "3.1.0",
+		"2.3.13-jdk11":      "2.3.13",
+		"3.1.0+build.1":     "3.1.0",
+		"latest":            "",
+		"prod-202604":       "",
+		"3.1":               "",
+		"1.2.3.4":           "",
+		"v1.2.x":            "",
+		"3.1.0-":            "",
+		"":                  "",
+	}
+	for tag, want := range tagCases {
+		if got := ExtractSemverFromTag(tag); got != want {
+			t.Fatalf("ExtractSemverFromTag(%q) = %q, want %q", tag, got, want)
+		}
+	}
+
+	imageCases := map[string]string{
+		"apache/seatunnel:3.1.0-e2e-upgrade":              "3.1.0",
+		"apache/seatunnel:v3.1.0-alpine":                  "3.1.0",
+		"registry.example.com:5000/seatunnel:2.3.13-jdk11": "2.3.13",
+		"apache/seatunnel:latest":                         "",
+		"harbor.corp/seatunnel:prod-202604":               "",
+		"apache/seatunnel@sha256:abcdef":                  "",
+		"registry.example.com:5000/seatunnel":             "",
+		"":                                                "",
+	}
+	for image, want := range imageCases {
+		if got := ExtractSemverFromImage(image); got != want {
+			t.Fatalf("ExtractSemverFromImage(%q) = %q, want %q", image, got, want)
+		}
+	}
+}
+
 func TestSessionConfigValidate_portContract(t *testing.T) {
 	base := func() *SessionConfig {
 		cfg, _ := ParseSessionConfig(map[string]interface{}{
@@ -114,20 +155,31 @@ func TestSessionConfigValidate_portContract(t *testing.T) {
 		if err := cfg.Validate(); err == nil {
 			t.Fatal("expected error for empty image in stx_deployed")
 		}
-		// 纳管模式允许空镜像：伴生 Proxy 从目标 Workload Pod 模板提取镜像。
-		// Adopted mode permits an empty image since the companion proxy clones
-		// it from the target workload pod template.
 		cfg.ManagementSource = ManagementSourceAdopted
 		if err := cfg.Validate(); err != nil {
 			t.Fatalf("unexpected error for adopted without image: %v", err)
 		}
 	})
-	t.Run("external mode requires base url only for adopted clusters and validates master_node_port", func(t *testing.T) {
+	t.Run("external mode adopted allows NodePort or service lookup and rejects fully empty access", func(t *testing.T) {
 		adopted := base()
 		adopted.ManagementSource = ManagementSourceAdopted
 		adopted.AccessMode = AccessModeExternal
 		if err := adopted.Validate(); err == nil {
-			t.Fatal("expected error for missing external_base_url on adopted external cluster")
+			t.Fatal("expected error when external adopted cluster has neither external_base_url, master_node_port, nor service name")
+		}
+		adoptedWithNodePort := base()
+		adoptedWithNodePort.ManagementSource = ManagementSourceAdopted
+		adoptedWithNodePort.AccessMode = AccessModeExternal
+		adoptedWithNodePort.MasterNodePort = 31398
+		if err := adoptedWithNodePort.Validate(); err != nil {
+			t.Fatalf("unexpected error for adopted external cluster with master_node_port: %v", err)
+		}
+		adoptedWithService := base()
+		adoptedWithService.ManagementSource = ManagementSourceAdopted
+		adoptedWithService.AccessMode = AccessModeExternal
+		adoptedWithService.MasterServiceName = "e2esess-master"
+		if err := adoptedWithService.Validate(); err != nil {
+			t.Fatalf("unexpected error for adopted external cluster with master_service_name: %v", err)
 		}
 		adopted.ExternalBaseURL = "http://127.0.0.1:8080"
 		if err := adopted.Validate(); err != nil {

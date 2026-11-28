@@ -61,6 +61,7 @@ type HostInfo struct {
 	Timezone                 string
 	K8sNamespace             string
 	K8sDefaultServiceAccount string
+	K8sAccessMode            string
 }
 
 func (h *HostInfo) IsOnline(timeout time.Duration) bool {

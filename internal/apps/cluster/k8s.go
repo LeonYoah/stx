@@ -237,23 +237,30 @@ func (s *Service) CreateKubernetes(ctx context.Context, req *K8sClusterCreateReq
 		code = SanitizeClusterCode(req.Name, 0)
 	}
 
-	cfg, err := sessionConfigFromRequest(req)
+	resolvedReq := *req
+	if strings.TrimSpace(resolvedReq.AccessMode) == "" && s.hostProvider != nil && resolvedReq.HostID > 0 {
+		if hostInfo, hostErr := s.hostProvider.GetHostByID(ctx, resolvedReq.HostID); hostErr == nil && hostInfo != nil {
+			if inheritedMode := strings.TrimSpace(hostInfo.K8sAccessMode); inheritedMode != "" {
+				resolvedReq.AccessMode = inheritedMode
+			}
+		}
+	}
+
+	cfg, err := sessionConfigFromRequest(&resolvedReq)
 	if err != nil {
 		return nil, err
 	}
-	if req.EnableEventChannel && strings.TrimSpace(req.STXCallbackURL) != "" {
-		override := strings.TrimSpace(req.STXCallbackURL)
+	if resolvedReq.EnableEventChannel && strings.TrimSpace(resolvedReq.STXCallbackURL) != "" {
+		override := strings.TrimSpace(resolvedReq.STXCallbackURL)
 		parsed, parseErr := urlpkg.Parse(override)
 		if parseErr != nil || parsed == nil || IsLoopbackCallbackHost(parsed.Hostname()) {
 			return nil, ErrEventCallbackLoopback
 		}
 	}
 
-	effectiveVersion := strings.TrimSpace(req.Version)
+	effectiveVersion := strings.TrimSpace(resolvedReq.Version)
 	if effectiveVersion == "" {
-		if tag := imageTagVersion(cfg.Image); tag != "" && semverLikeTag(tag) {
-			effectiveVersion = tag
-		}
+		effectiveVersion = k8s.ExtractSemverFromImage(cfg.Image)
 	}
 	cfg.Version = effectiveVersion
 
@@ -262,14 +269,14 @@ func (s *Service) CreateKubernetes(ctx context.Context, req *K8sClusterCreateReq
 		initialStatus = ClusterStatusDeploying
 	}
 	cluster := &Cluster{
-		Name:           req.Name,
+		Name:           resolvedReq.Name,
 		ClusterCode:    code,
-		Description:    req.Description,
+		Description:    resolvedReq.Description,
 		Version:        effectiveVersion,
-		DeploymentMode: deploymentModeFromRequest(req),
+		DeploymentMode: deploymentModeFromRequest(&resolvedReq),
 		Status:         initialStatus,
 		InfraType:      string(infra.TypeK8sSession),
-		K8sHostID:      &req.HostID,
+		K8sHostID:      &resolvedReq.HostID,
 		Config:         ClusterConfig{},
 	}
 
@@ -301,8 +308,34 @@ func (s *Service) CreateKubernetes(ctx context.Context, req *K8sClusterCreateReq
 		}
 	}
 	if cfg.ManagementSource != k8s.ManagementSourceSTXDeployed {
-		if missing := verifyAdoptedK8sObjectsExist(ctx, s.k8sManager, cfg); len(missing) > 0 {
+		if dupErr := s.checkDuplicateAdoptedK8sWorkload(ctx, cfg); dupErr != nil {
+			return nil, dupErr
+		}
+		missing, observed, accessErr := verifyAdoptedK8sObjects(ctx, s.k8sManager, cfg)
+		if len(missing) > 0 {
 			return nil, fmt.Errorf("%s: %s", locale.Pick(ctx, "纳管对象在 K8s 中不存在", "adoption targets missing in Kubernetes"), strings.Join(missing, "；"))
+		}
+		if accessErr != nil {
+			return nil, accessErr
+		}
+		if observed != nil {
+			if strings.TrimSpace(cfg.Image) == "" && observed.Image != "" {
+				cfg.Image = observed.Image
+			}
+			if resolvedReq.MasterReplicas <= 0 && observed.MasterReplicas > 0 {
+				cfg.MasterReplicas = observed.MasterReplicas
+			}
+			if resolvedReq.WorkerReplicas <= 0 && observed.WorkerReplicas > 0 {
+				cfg.WorkerReplicas = observed.WorkerReplicas
+			}
+			if resolvedReq.HybridReplicas <= 0 && observed.HybridReplicas > 0 {
+				cfg.HybridReplicas = observed.HybridReplicas
+			}
+			if effectiveVersion == "" && cfg.Image != "" {
+				effectiveVersion = k8s.ExtractSemverFromImage(cfg.Image)
+				cfg.Version = effectiveVersion
+				cluster.Version = effectiveVersion
+			}
 		}
 	}
 
@@ -643,8 +676,8 @@ func (s *Service) UpgradeK8sImage(ctx context.Context, cluster *Cluster, image s
 	cfg.Image = image
 	if resolvedVersion != "" {
 		cluster.Version = resolvedVersion
-	} else if tag := imageTagVersion(image); tag != "" && semverLikeTag(tag) {
-		cluster.Version = tag
+	} else if ver := k8s.ExtractSemverFromImage(image); ver != "" {
+		cluster.Version = ver
 	}
 	k8sJSON, err := k8sConfigJSON(cfg)
 	if err != nil {
@@ -658,23 +691,65 @@ func (s *Service) UpgradeK8sImage(ctx context.Context, cluster *Cluster, image s
 	return s.repo.Update(ctx, cluster)
 }
 
+func (s *Service) checkDuplicateAdoptedK8sWorkload(ctx context.Context, cfg *k8s.SessionConfig) error {
+	if s.repo == nil || cfg == nil || cfg.HostID == 0 {
+		return nil
+	}
+	targetNS := strings.TrimSpace(cfg.Namespace)
+	if targetNS == "" {
+		targetNS = "default"
+	}
+	targetWorkload := strings.TrimSpace(cfg.MasterWorkloadName)
+	if cfg.IsHybrid() {
+		targetWorkload = strings.TrimSpace(cfg.HybridWorkloadName)
+	}
+	if targetWorkload == "" {
+		return nil
+	}
+	existingClusters, _, err := s.repo.List(ctx, &ClusterFilter{Scope: ClusterScopePersistent})
+	if err != nil {
+		return err
+	}
+	for _, existing := range existingClusters {
+		if existing == nil || !infra.IsK8sSession(existing.InfraType) {
+			continue
+		}
+		existingCfg := existing.K8sSessionConfig()
+		if existingCfg == nil {
+			continue
+		}
+		existingHostID := existingCfg.HostID
+		if existingHostID == 0 && existing.K8sHostID != nil {
+			existingHostID = *existing.K8sHostID
+		}
+		if existingHostID != cfg.HostID {
+			continue
+		}
+		existingNS := strings.TrimSpace(existingCfg.Namespace)
+		if existingNS == "" {
+			existingNS = "default"
+		}
+		if existingNS != targetNS {
+			continue
+		}
+		existingWorkload := strings.TrimSpace(existingCfg.MasterWorkloadName)
+		if existingCfg.IsHybrid() {
+			existingWorkload = strings.TrimSpace(existingCfg.HybridWorkloadName)
+		}
+		if existingWorkload != "" && strings.EqualFold(existingWorkload, targetWorkload) {
+			return fmt.Errorf("%w: %s", ErrK8sClusterAlreadyAdopted, fmt.Sprintf(
+				locale.Pick(ctx,
+					"目标工作负载 %s/%s 已由集群「%s」（ID=%d）注册，请勿重复纳管",
+					"target workload %s/%s is already registered by cluster %q (ID=%d); duplicate adoption is not allowed"),
+				targetNS, targetWorkload, existing.Name, existing.ID,
+			))
+		}
+	}
+	return nil
+}
+
 func semverLikeTag(tag string) bool {
-	trimmed := strings.TrimPrefix(strings.TrimSpace(tag), "v")
-	parts := strings.Split(trimmed, ".")
-	if len(parts) != 3 {
-		return false
-	}
-	for _, part := range parts {
-		if part == "" {
-			return false
-		}
-		for _, r := range part {
-			if r < '0' || r > '9' {
-				return false
-			}
-		}
-	}
-	return true
+	return k8s.ExtractSemverFromTag(tag) != ""
 }
 
 func imageTagVersion(image string) string {

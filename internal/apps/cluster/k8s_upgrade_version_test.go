@@ -28,36 +28,35 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 )
 
-// TestImageTagVersionPriority 验证版本回写优先级：targetVersion 永远优先；
-// 非语义化 tag（prod-202604）绝不回写，语义化 tag 仅在无 targetVersion 时回退。
 func TestImageTagVersionPriority(t *testing.T) {
 	assert.Equal(t, "prod-202604", imageTagVersion("harbor.corp/seatunnel:prod-202604"))
 	assert.False(t, semverLikeTag("prod-202604"), "non-semver tag must never overwrite version")
 	assert.True(t, semverLikeTag("3.1.0"))
 	assert.True(t, semverLikeTag("v3.1.0"))
+	assert.True(t, semverLikeTag("3.1.0-e2e-upgrade"))
+	assert.True(t, semverLikeTag("v3.1.0-rc1"))
+	assert.True(t, semverLikeTag("2.3.13-jdk11"))
 	assert.False(t, semverLikeTag("3.1"))
 	assert.False(t, semverLikeTag("latest"))
-	// 场景：harbor.corp/seatunnel:prod-202604 + targetVersion=3.1.0 → 版本必须是 3.1.0。
-	// Scenario: harbor.corp/seatunnel:prod-202604 with targetVersion=3.1.0 must yield 3.1.0.
+	assert.Equal(t, "3.1.0", k8s.ExtractSemverFromImage("apache/seatunnel:3.1.0-e2e-upgrade"))
+	assert.Equal(t, "3.1.0", k8s.ExtractSemverFromImage("apache/seatunnel:v3.1.0-rc1"))
+	assert.Equal(t, "2.3.13", k8s.ExtractSemverFromImage("apache/seatunnel:2.3.13-jdk11"))
+	assert.Equal(t, "", k8s.ExtractSemverFromImage("harbor.corp/seatunnel:prod-202604"))
+	assert.Equal(t, "", k8s.ExtractSemverFromImage("apache/seatunnel:latest"))
+
 	version := ""
 	targetVersion := "3.1.0"
 	if targetVersion != "" {
 		version = targetVersion
-	} else if tag := imageTagVersion("harbor.corp/seatunnel:prod-202604"); tag != "" && semverLikeTag(tag) {
-		version = tag
+	} else if ver := k8s.ExtractSemverFromImage("harbor.corp/seatunnel:prod-202604"); ver != "" {
+		version = ver
 	}
 	assert.Equal(t, "3.1.0", version)
 }
 
-// TestEnsureRegistryCredentialCreatesNamespace 验证全新 namespace 场景：
-// 代建凭据先自建命名空间，Secret 创建不再必炸 not found。
 func TestEnsureRegistryCredentialCreatesNamespace(t *testing.T) {
 	clientset := fake.NewSimpleClientset()
-	// 不预建 namespace：模拟全新命名空间部署。
-	// No pre-created namespace: simulates a brand-new namespace deploy.
 	ctx := context.Background()
-	// 直接验证 EnsureNamespace 幂等创建。
-	// Verify idempotent creation through EnsureNamespace directly.
 	require.NoError(t, k8s.EnsureNamespace(ctx, clientset, "brand-new-ns"))
 	_, err := clientset.CoreV1().Namespaces().Get(ctx, "brand-new-ns", metav1.GetOptions{})
 	require.NoError(t, err)
@@ -68,4 +67,5 @@ func TestSemverLikeTagEdge(t *testing.T) {
 	assert.False(t, semverLikeTag(""))
 	assert.False(t, semverLikeTag("v1.2.x"))
 	assert.False(t, semverLikeTag("1.2.3.4"))
+	assert.False(t, semverLikeTag("3.1.0-"))
 }

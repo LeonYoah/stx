@@ -17,16 +17,6 @@
 
 'use client';
 
-/**
- * Create Cluster Dialog Component
- * 创建集群对话框组件
- *
- * Dialog for registering an existing SeaTunnel cluster.
- * Supports process discovery to auto-fill cluster info from running processes.
- * 用于注册已有 SeaTunnel 集群的对话框。
- * 支持进程发现以从运行中的进程自动填充集群信息。
- */
-
 import {useState, useEffect, useRef} from 'react';
 import {useRouter} from 'next/navigation';
 import {useTranslations} from 'next-intl';
@@ -76,10 +66,6 @@ interface CreateClusterDialogProps {
   onSuccess: () => void;
 }
 
-/**
- * Create Cluster Dialog Component
- * 创建集群对话框组件
- */
 export function CreateClusterDialog({open, onOpenChange, onSuccess}: CreateClusterDialogProps) {
   const t = useTranslations();
   const router = useRouter();
@@ -92,36 +78,28 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess}: CreateClust
   }));
   const [k8sErrors, setK8sErrors] = useState<K8sAdoptFormErrors>({});
 
-  // Form state / 表单状态
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [deploymentMode, setDeploymentMode] = useState<DeploymentMode>(DeploymentMode.HYBRID);
   const [version, setVersion] = useState('');
 
-  // Host and discovery state / 主机和发现状态
   const [availableHosts, setAvailableHosts] = useState<HostInfo[]>([]);
   const [selectedHostIds, setSelectedHostIds] = useState<Set<number>>(new Set());
   const [discoveryLoading, setDiscoveryLoading] = useState(false);
-  // Map of hostId -> discovered processes / 主机ID -> 发现的进程映射
   const [discoveredProcessesByHost, setDiscoveredProcessesByHost] = useState<
     Map<number, DiscoveredProcess[]>
   >(new Map());
   const [selectedProcesses, setSelectedProcesses] = useState<Set<string>>(new Set());
-  // 扫描失败的主机数，就地告警展示 / Failed-host count shown as an inline warning
   const [failedHostCount, setFailedHostCount] = useState(0);
-  // 是否已执行过至少一次发现，用于 0 进程时给出就地提示 / Tracks completed scan so 0 results show inline feedback
   const [hasDiscovered, setHasDiscovered] = useState(false);
-  /** process key -> java_home (AC1e/AC1f) / 进程键到 JDK */
   const [javaHomesByKey, setJavaHomesByKey] = useState<Record<string, string>>({});
 
-  // Advanced settings state (stx-java-proxy & JVM) / 高级配置状态（stx-java-proxy 与 JVM 参数）
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [autoStartProxy, setAutoStartProxy] = useState(true);
   const [proxyPort, setProxyPort] = useState<number>(18080);
   const [proxyJvmOpts, setProxyJvmOpts] = useState<string>('-Xms128m -Xmx512m');
   const [proxyJvmPreset, setProxyJvmPreset] = useState<string>('512m');
 
-  // Inline validation & dirty-close state / 就地校验与脏态关闭状态
   const [formErrors, setFormErrors] = useState<{name?: string; version?: string; nodes?: string}>({});
   const [dirtyCloseOpen, setDirtyCloseOpen] = useState(false);
   const nodesSectionRef = useRef<HTMLDivElement>(null);
@@ -132,6 +110,7 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess}: CreateClust
     infraTarget === 'kubernetes'
       ? k8sForm.name.trim().length > 0 ||
         k8sForm.description.trim().length > 0 ||
+        k8sForm.external_base_url.trim().length > 0 ||
         k8sForm.master_service_name.trim().length > 0 ||
         k8sForm.cluster_service_name.trim().length > 0 ||
         k8sForm.master_workload_name.trim().length > 0
@@ -142,20 +121,12 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess}: CreateClust
         selectedProcesses.size > 0;
   useBeforeUnload(open && dirty);
 
-  /**
-   * Load available hosts when dialog opens
-   * 对话框打开时加载可用主机
-   */
   useEffect(() => {
     if (open) {
       loadAvailableHosts();
     }
   }, [open]);
 
-  /**
-   * Load available hosts with Agent installed
-   * 加载已安装 Agent 的可用主机
-   */
   const loadAvailableHosts = async () => {
     setLoadingHosts(true);
     try {
@@ -175,10 +146,6 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess}: CreateClust
     }
   };
 
-  /**
-   * Reset form
-   * 重置表单
-   */
   const resetForm = () => {
     setInfraTarget('bare_metal');
     setK8sForm({...INITIAL_K8S_ADOPT_FORM});
@@ -201,16 +168,10 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess}: CreateClust
     setProxyJvmPreset('512m');
   };
 
-  /**
-   * Toggle host selection
-   * 切换主机选择
-   */
   const toggleHostSelection = (hostId: number) => {
     const newSelected = new Set(selectedHostIds);
     if (newSelected.has(hostId)) {
       newSelected.delete(hostId);
-      // 取消主机时同步清理该主机下的发现进程与勾选键，避免已选计数失真
-      // Clear discovered processes and selected keys for the unchecked host to keep counts accurate
       const newProcesses = new Map(discoveredProcessesByHost);
       newProcesses.delete(hostId);
       setDiscoveredProcessesByHost(newProcesses);
@@ -235,18 +196,10 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess}: CreateClust
     setSelectedHostIds(newSelected);
   };
 
-  /**
-   * Select all hosts
-   * 全选主机
-   */
   const selectAllHosts = () => {
     setSelectedHostIds(new Set(availableHosts.map((h) => h.id)));
   };
 
-  /**
-   * Deselect all hosts
-   * 取消全选主机
-   */
   const deselectAllHosts = () => {
     setSelectedHostIds(new Set());
     setDiscoveredProcessesByHost(new Map());
@@ -255,10 +208,6 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess}: CreateClust
     setHasDiscovered(false);
   };
 
-  /**
-   * Handle process discovery for all selected hosts
-   * 处理所有选中主机的进程发现
-   */
   const handleDiscoverProcesses = async () => {
     if (selectedHostIds.size === 0) {
       return;
@@ -274,8 +223,6 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess}: CreateClust
     let failedHosts = 0;
 
     try {
-      // Discover processes on all selected hosts in parallel
-      // 并行在所有选中的主机上发现进程
       const hostIds = Array.from(selectedHostIds);
       const results = await Promise.allSettled(
         hostIds.map((hostId) => services.discovery.discoverProcesses(hostId))
@@ -296,15 +243,12 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess}: CreateClust
       setHasDiscovered(true);
 
       if (totalProcesses > 0) {
-        // Auto-select all discovered processes by default to save user manual clicks
-        // 发现后默认全选所有扫描出的进程，减少用户逐个点击的成本
         const allKeys = new Set<string>();
         newProcessesByHost.forEach((procs, hId) => {
           procs.forEach((p) => allKeys.add(getProcessKey(hId, p)));
         });
         setSelectedProcesses(allKeys);
         setFormErrors((prev) => ({...prev, nodes: undefined}));
-        // Prefill process JDK when Agent reported it (AC1f) / 有进程 JDK 时预填（AC1f）
         const seeded: Record<string, string> = {};
         newProcessesByHost.forEach((procs, hId) => {
           procs.forEach((proc) => {
@@ -316,8 +260,6 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess}: CreateClust
         });
         setJavaHomesByKey(seeded);
 
-        // Auto-detect deployment mode from all discovered processes
-        // 从所有发现的进程自动检测部署模式
         const allProcesses = Array.from(newProcessesByHost.values()).flat();
         autoDetectDeploymentMode(allProcesses);
       }
@@ -328,10 +270,6 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess}: CreateClust
     }
   };
 
-  /**
-   * Auto-detect deployment mode and version from discovered processes
-   * 从发现的进程自动检测部署模式和版本
-   */
   const autoDetectDeploymentMode = (processes: DiscoveredProcess[]) => {
     const hasMaster = processes.some((p) => p.role === 'master');
     const hasWorker = processes.some((p) => p.role === 'worker');
@@ -343,8 +281,6 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess}: CreateClust
       setDeploymentMode(DeploymentMode.HYBRID);
     }
 
-    // Auto-fill version from first process with valid version (always update if found)
-    // 从第一个有效版本的进程自动填充版本（发现后始终更新）
     const processWithVersion = processes.find((p) => p.version && p.version !== 'unknown');
     if (processWithVersion) {
       setVersion(processWithVersion.version);
@@ -352,10 +288,6 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess}: CreateClust
     }
   };
 
-  /**
-   * Toggle process selection
-   * 切换进程选择
-   */
   const toggleProcessSelection = (processKey: string) => {
     const newSelected = new Set(selectedProcesses);
     if (newSelected.has(processKey)) {
@@ -367,10 +299,6 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess}: CreateClust
     setFormErrors((prev) => ({...prev, nodes: undefined}));
   };
 
-  /**
-   * Select all discovered processes
-   * 全选所有发现的进程
-   */
   const selectAllProcesses = () => {
     const allKeys = new Set<string>();
     discoveredProcessesByHost.forEach((procs, hId) => {
@@ -380,18 +308,10 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess}: CreateClust
     setFormErrors((prev) => ({...prev, nodes: undefined}));
   };
 
-  /**
-   * Deselect all processes
-   * 取消全选进程
-   */
   const deselectAllProcesses = () => {
     setSelectedProcesses(new Set());
   };
 
-  /**
-   * Toggle all processes for a specific host
-   * 切换特定主机下所有进程的选择
-   */
   const toggleHostProcesses = (hostId: number) => {
     const hostProcs = discoveredProcessesByHost.get(hostId) || [];
     const hostKeys = hostProcs.map((p) => getProcessKey(hostId, p));
@@ -406,22 +326,14 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess}: CreateClust
     setFormErrors((prev) => ({...prev, nodes: undefined}));
   };
 
-  /**
-   * Parse selected process key to get hostId, pid, installDir
-   * 解析选中的进程键获取主机ID、PID、安装目录
-   */
   const parseProcessKey = (key: string) => {
     const parts = key.split('-');
     const hostId = parseInt(parts[0], 10);
     const pid = parseInt(parts[1], 10);
-    const installDir = parts.slice(2).join('-'); // install_dir may contain '-'
+    const installDir = parts.slice(2).join('-');
     return {hostId, pid, installDir};
   };
 
-  /**
-   * Get selected processes with host info
-   * 获取选中的进程及其主机信息
-   */
   const getSelectedProcessesWithHost = () => {
     const result: Array<{
       hostId: number;
@@ -459,10 +371,6 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess}: CreateClust
     return result;
   };
 
-  /**
-   * Inline validation: fill every error at once, then move focus to the first one.
-   * 就地校验：一次性填好全部错误，再把焦点移到第一处。
-   */
   const validateForm = (selectedCount: number) => {
     const errors: {name?: string; version?: string; nodes?: string} = {};
     if (!name.trim()) {
@@ -484,10 +392,6 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess}: CreateClust
     return errors;
   };
 
-  /**
-   * Handle submit
-   * 处理提交
-   */
   const handleSubmit = async () => {
     if (infraTarget === 'kubernetes') {
       const nextErrors: K8sAdoptFormErrors = {};
@@ -500,8 +404,21 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess}: CreateClust
       if (!k8sForm.name.trim()) {
         nextErrors.name = t('cluster.nameRequired');
       }
+      const needsExternalUrl =
+        k8sForm.access_mode === 'external' &&
+        k8sForm.master_node_port <= 0 &&
+        Boolean(k8sForm.master_service_type) &&
+        k8sForm.master_service_type !== 'NodePort';
+      if (needsExternalUrl && !k8sForm.external_base_url.trim()) {
+        nextErrors.external_base_url = t('cluster.k8s.adoptExternalUrlRequired');
+      }
       setK8sErrors(nextErrors);
-      if (nextErrors.host || nextErrors.namespace || nextErrors.name) {
+      if (
+        nextErrors.host ||
+        nextErrors.namespace ||
+        nextErrors.name ||
+        nextErrors.external_base_url
+      ) {
         return;
       }
 
@@ -513,6 +430,7 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess}: CreateClust
           host_id: k8sForm.host_id,
           namespace: k8sForm.namespace.trim(),
           management_source: 'adopted',
+          access_mode: k8sForm.access_mode || 'in_cluster',
           master_service_name: k8sForm.master_service_name.trim(),
           cluster_service_name: k8sForm.cluster_service_name.trim(),
           master_workload_name: k8sForm.master_workload_name.trim(),
@@ -522,6 +440,21 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess}: CreateClust
           master_http_port: k8sForm.master_http_port,
           hazelcast_port: k8sForm.hazelcast_port,
         };
+        if (k8sForm.version.trim()) {
+          payload.version = k8sForm.version.trim();
+        }
+        if (k8sForm.external_base_url.trim()) {
+          payload.external_base_url = k8sForm.external_base_url.trim();
+        }
+        if (k8sForm.master_node_port > 0) {
+          payload.master_node_port = k8sForm.master_node_port;
+        }
+        if (k8sForm.master_replicas > 0) {
+          payload.master_replicas = k8sForm.master_replicas;
+        }
+        if (k8sForm.worker_replicas > 0) {
+          payload.worker_replicas = k8sForm.worker_replicas;
+        }
         if (k8sForm.master_workload_kind) {
           payload.master_workload_kind = k8sForm.master_workload_kind;
         }
@@ -545,8 +478,6 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess}: CreateClust
           | undefined;
         const proxyStatus = created?.proxy_status;
         if (proxyStatus && !proxyStatus.healthy) {
-          // 探活失败不阻断保存，直接提示事件以便在集群详情页一键重试。
-          // Proxy probe failure never blocks saving; surface pod events so the user can retry in detail view.
           const events = (proxyStatus.pod_events || []).slice(0, 3).join(' · ');
           toast.warning(
             `${t('cluster.k8s.proxyUnhealthy')}: ${proxyStatus.message || ''}${events ? ` · ${events}` : ''}`,
@@ -570,8 +501,6 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess}: CreateClust
     const errors = validateForm(selectedProcessInfo.length);
     setFormErrors(errors);
     if (errors.nodes || errors.name || errors.version) {
-      // 按文档顺序聚焦首个错误：节点区在最上方，其次是名称，最后是版本。
-      // Focus the first error in document order: the nodes section is on top, then name, then version.
       if (errors.nodes) {
         nodesSectionRef.current?.scrollIntoView({block: 'start'});
       } else if (errors.name) {
@@ -584,11 +513,6 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess}: CreateClust
 
     setLoading(true);
     try {
-      // Build nodes from selected processes / 从选中的进程构建节点
-      // In separated mode, each process (master/worker) is a separate node
-      // 在分离模式下，每个进程（master/worker）是一个独立的节点
-      // Only merge if same role on same host+installDir (shouldn't happen normally)
-      // 只有在同一主机+安装目录上有相同角色时才合并（正常情况下不会发生）
       const nodeMap = new Map<
         string,
         {
@@ -604,13 +528,10 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess}: CreateClust
       >();
 
       selectedProcessInfo.forEach((proc) => {
-        // Key includes role to keep master and worker as separate nodes
-        // 键包含角色以保持 master 和 worker 作为独立节点
         const nodeKey = `${proc.hostId}-${proc.installDir}-${proc.role}`;
         const existing = nodeMap.get(nodeKey);
         if (existing) {
           existing.pids.push(proc.pid);
-          // Use the port if available / 如果有端口则使用
           if (proc.hazelcastPort > 0) {
             existing.hazelcastPort = proc.hazelcastPort;
           }
@@ -637,7 +558,6 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess}: CreateClust
         }
       });
 
-      // Convert to nodes array with discovered PID / 转换为包含发现 PID 的节点数组
       const nodes = Array.from(nodeMap.values()).map((node) => ({
         host_id: node.hostId,
         install_dir: node.installDir,
@@ -675,8 +595,6 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess}: CreateClust
 
       if (result.success) {
         toast.success(t('cluster.createSuccess'));
-        // Trigger initial config sync and java-proxy startup in background
-        // 后台静默触发首次集群配置拉取与 stx-java-proxy 辅助服务拉起
         if (result.data?.id) {
           const createdClusterId = result.data.id;
           const targetNode =
@@ -702,10 +620,6 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess}: CreateClust
     }
   };
 
-  /**
-   * Handle close: confirm first when the form is dirty.
-   * 处理关闭：表单有未保存输入时先弹脏态确认。
-   */
   const handleClose = (nextOpen: boolean) => {
     if (!nextOpen) {
       if (loading) {
@@ -720,24 +634,15 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess}: CreateClust
     onOpenChange(nextOpen);
   };
 
-  /** Discard edits and close / 放弃修改并关闭 */
   const discardAndClose = () => {
     setDirtyCloseOpen(false);
     resetForm();
     onOpenChange(false);
   };
 
-  /**
-   * Get process key for selection (includes hostId)
-   * 获取进程选择的键（包含主机ID）
-   */
   const getProcessKey = (hostId: number, proc: DiscoveredProcess) =>
     `${hostId}-${proc.pid}-${proc.install_dir}`;
 
-  /**
-   * Get host name by id
-   * 根据ID获取主机名
-   */
   const getHostName = (hostId: number) => {
     const host = availableHosts.find((h) => h.id === hostId);
     return host ? `${host.name} (${host.ip_address})` : `Host ${hostId}`;
@@ -792,7 +697,6 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess}: CreateClust
               />
             ) : (
               <>
-            {/* Step 1: pick hosts & discover processes / 第一步：选择主机并发现进程 */}
             <section ref={nodesSectionRef} className='space-y-3'>
               <div className='flex items-center justify-between'>
                 <span className='text-xs font-medium text-foreground'>
@@ -820,7 +724,6 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess}: CreateClust
                 )}
               </div>
 
-              {/* Missed-node reminder / 漏选节点提醒 */}
               <Alert
                 tone='info'
                 title={t('discovery.missedNodesReminderTitle')}
@@ -857,7 +760,6 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess}: CreateClust
                 />
               ) : (
                 <div className='space-y-2'>
-                  {/* Host list with checkboxes / 带复选框的主机列表 */}
                   <div className='max-h-[150px] divide-y-[0.5px] divide-border/80 overflow-y-auto rounded-md border border-border/80'>
                     {availableHosts.map((host) => {
                       const isSelected = selectedHostIds.has(host.id);
@@ -886,7 +788,6 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess}: CreateClust
                       );
                     })}
                   </div>
-                  {/* Discover button / 发现按钮 */}
                   <Button
                     type='button'
                     variant='secondary'
@@ -904,7 +805,6 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess}: CreateClust
                 </div>
               )}
 
-              {/* Hosts that failed discovery / 发现失败的主机提示 */}
               {failedHostCount > 0 ? (
                 <Alert
                   tone='warning'
@@ -912,7 +812,6 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess}: CreateClust
                 />
               ) : null}
 
-              {/* 扫描完成但未发现任何进程时的就地反馈 / Inline feedback when scan succeeds with zero processes */}
               {hasDiscovered &&
               !discoveryLoading &&
               totalDiscoveredProcesses === 0 &&
@@ -920,7 +819,6 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess}: CreateClust
                 <Alert tone='info' title={t('discovery.noProcessesFound')} />
               ) : null}
 
-              {/* Discovered Processes by Host / 按主机分组的发现进程 */}
               {totalDiscoveredProcesses > 0 && (
                 <div className='space-y-2'>
                   <div className='flex items-center justify-between'>
@@ -950,7 +848,6 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess}: CreateClust
                     {Array.from(discoveredProcessesByHost.entries()).map(
                       ([hostId, processes]) => (
                         <div key={hostId} className='border-b last:border-b-0'>
-                          {/* Host header / 主机标题 */}
                           <div className='sticky top-0 z-10 flex items-center justify-between bg-muted/50 px-3 py-2'>
                             <div className='flex items-center gap-2'>
                               <Server className='h-4 w-4 text-muted-foreground' />
@@ -973,7 +870,6 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess}: CreateClust
                               {t('discovery.selectAllOnHost')}
                             </Button>
                           </div>
-                          {/* Processes / 进程列表 */}
                           <div className='divide-y-[0.5px] divide-border/80'>
                             {processes.map((proc) => {
                               const key = getProcessKey(hostId, proc);
@@ -1023,7 +919,6 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess}: CreateClust
                                       copyable
                                       className='mt-1 text-xs text-muted-foreground'
                                     />
-                                    {/* Port info / 端口信息 */}
                                     <div className='mt-1 flex items-center gap-3 font-mono text-xs text-muted-foreground tabular-nums'>
                                       {proc.hazelcast_port > 0 && (
                                         <span>
@@ -1076,9 +971,7 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess}: CreateClust
               )}
             </section>
 
-            {/* Step 2: cluster basics / 第二步：集群基本信息 */}
             <section className='space-y-4 border-t-[0.5px] border-border/80 pt-4'>
-              {/* Cluster Name / 集群名称 */}
               <Input
                 ref={nameInputRef}
                 id='name'
@@ -1093,7 +986,6 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess}: CreateClust
                 error={formErrors.name}
               />
 
-              {/* Description / 描述 */}
               <div className='space-y-1.5'>
                 <label
                   htmlFor='description'
@@ -1110,7 +1002,6 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess}: CreateClust
                 />
               </div>
 
-              {/* Deployment Mode / 部署模式 */}
               <div className='space-y-2'>
                 <span className='block text-xs font-medium text-foreground'>
                   {t('cluster.deploymentMode')}{' '}
@@ -1140,7 +1031,6 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess}: CreateClust
                 </p>
               </div>
 
-              {/* Version / 版本 */}
               <Input
                 ref={versionInputRef}
                 id='version'
@@ -1156,7 +1046,6 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess}: CreateClust
                 error={formErrors.version}
               />
 
-              {/* Advanced Settings Section / 高级配置部分 */}
               <div className='border-t-[0.5px] border-border/80 pt-3'>
                 <button
                   type='button'
@@ -1178,7 +1067,6 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess}: CreateClust
                   )}
                 </button>
 
-                {/* 平滑展开：grid-rows 过渡避免高度跳变 / Smooth expand via grid-rows transition */}
                 <div
                   className={`grid transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
                     showAdvanced
@@ -1188,7 +1076,6 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess}: CreateClust
                 >
                   <div className='overflow-hidden'>
                     <div className='space-y-4 pt-3'>
-                      {/* Proxy Service Description & Toggle / 代理服务说明与开关 */}
                       <div className='space-y-2'>
                         <div className='flex items-center gap-2'>
                           <span className='text-xs font-semibold text-foreground'>
@@ -1220,7 +1107,6 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess}: CreateClust
                         </div>
                       </div>
 
-                      {/* Proxy Port / 代理端口 */}
                       <Input
                         id='proxy-port'
                         type='number'
@@ -1236,7 +1122,6 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess}: CreateClust
                         className='font-mono tabular-nums'
                       />
 
-                      {/* JVM Options / JVM 参数与预设 */}
                       <div className='space-y-2'>
                         <span className='block text-xs font-medium text-foreground'>
                           {t('cluster.stxJavaProxy.presetLabel')}

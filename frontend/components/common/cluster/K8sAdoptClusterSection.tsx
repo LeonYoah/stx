@@ -17,11 +17,6 @@
 
 'use client';
 
-/**
- * Kubernetes 已有集群纳管区块：嵌入「注册集群」对话框，支持按 K8s 主机与命名空间扫描并自动回填。
- * Kubernetes adopt-existing section embedded in Register Cluster dialog with namespace discovery & backfill.
- */
-
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {
@@ -40,7 +35,7 @@ import {Skeleton} from '@/components/arc/skeleton/skeleton';
 import {NeutralChip, SoftChip} from '@/components/common/layout';
 import {Textarea} from '@/components/ui/textarea';
 import services from '@/lib/services';
-import {HostInfo, HostType} from '@/lib/services/host/types';
+import {HostInfo, HostType, K8sAccessMode} from '@/lib/services/host/types';
 import {cn} from '@/lib/utils';
 
 export interface K8sAdoptFormState {
@@ -48,12 +43,19 @@ export interface K8sAdoptFormState {
   namespace: string;
   name: string;
   description: string;
+  version: string;
+  access_mode: K8sAccessMode;
+  external_base_url: string;
   master_service_name: string;
+  master_service_type: string;
+  master_node_port: number;
   cluster_service_name: string;
   master_workload_name: string;
   worker_workload_name: string;
   master_workload_kind: string;
   worker_workload_kind: string;
+  master_replicas: number;
+  worker_replicas: number;
   configmap_name: string;
   label_selector: string;
   image: string;
@@ -66,12 +68,19 @@ export const INITIAL_K8S_ADOPT_FORM: K8sAdoptFormState = {
   namespace: 'default',
   name: '',
   description: '',
+  version: '',
+  access_mode: 'in_cluster',
+  external_base_url: '',
   master_service_name: '',
+  master_service_type: '',
+  master_node_port: 0,
   cluster_service_name: '',
   master_workload_name: '',
   worker_workload_name: '',
   master_workload_kind: '',
   worker_workload_kind: '',
+  master_replicas: 0,
+  worker_replicas: 0,
   configmap_name: '',
   label_selector: '',
   image: '',
@@ -83,11 +92,13 @@ export interface K8sAdoptFormErrors {
   host?: string;
   namespace?: string;
   name?: string;
+  external_base_url?: string;
 }
 
 export interface DiscoveredK8sCluster {
   base_name?: string;
   namespace?: string;
+  version?: string;
   master?: {
     kind?: string;
     name?: string;
@@ -103,6 +114,8 @@ export interface DiscoveredK8sCluster {
     image?: string;
   };
   services?: string[];
+  master_service_type?: string;
+  master_node_port?: number;
   configmap_name?: string;
   label_selector?: string;
   master_http_port?: number;
@@ -152,8 +165,6 @@ export function K8sAdoptClusterSection({
   const scanSeqRef = useRef(0);
   const autoFilledNameRef = useRef<string>('');
 
-  // 加载 K8s 主机列表，首个可用主机自动预选以减少点击。
-  // Load K8s hosts and preselect the first available host to cut extra clicks.
   useEffect(() => {
     if (!active) {
       return;
@@ -170,14 +181,27 @@ export function K8sAdoptClusterSection({
         setK8sHosts(items);
         if (items.length > 0) {
           onChange((prev) => {
-            if (prev.host_id > 0 && items.some((h) => h.id === prev.host_id)) {
-              return prev;
+            const matched =
+              prev.host_id > 0
+                ? items.find((h) => h.id === prev.host_id)
+                : undefined;
+            if (matched) {
+              const nextAccessMode: K8sAccessMode =
+                matched.k8s_access_mode || 'in_cluster';
+              if (prev.access_mode === nextAccessMode) {
+                return prev;
+              }
+              return {
+                ...prev,
+                access_mode: nextAccessMode,
+              };
             }
             const first = items[0];
             return {
               ...prev,
               host_id: first.id,
               namespace: first.k8s_namespace?.trim() || prev.namespace || 'default',
+              access_mode: first.k8s_access_mode || 'in_cluster',
             };
           });
         }
@@ -192,8 +216,6 @@ export function K8sAdoptClusterSection({
     };
   }, [active, onChange]);
 
-  // 切换主机时拉取可见命名空间；无集群级 list 权限时静默回退为手工输入框。
-  // Fetch visible namespaces on host switch; fall back silently to text input on namespace-scoped RBAC.
   useEffect(() => {
     if (!active || !form.host_id) {
       setNamespaces([]);
@@ -247,8 +269,6 @@ export function K8sAdoptClusterSection({
     }
   }, [t]);
 
-  // 主机或命名空间变化时自动扫描当前命名空间下的 SeaTunnel 工作负载。
-  // Auto-scan the chosen namespace whenever host or namespace changes.
   useEffect(() => {
     if (!active || !form.host_id || !form.namespace.trim()) {
       return;
@@ -261,8 +281,6 @@ export function K8sAdoptClusterSection({
   }, [active, form.host_id, form.namespace, runDiscovery]);
 
   const pickDiscovered = (d: DiscoveredK8sCluster, key: string) => {
-    // master service 命名通常含 master；cluster service 为 headless 基础名，取剩余候选。
-    // Master service usually contains "master"; cluster service is the headless base name from remaining candidates.
     const svcs = d.services || [];
     const masterSvc = svcs.find((s) => s.toLowerCase().includes('master')) || '';
     const clusterSvc =
@@ -271,6 +289,7 @@ export function K8sAdoptClusterSection({
     const suggestedName = d.base_name || d.master?.name || '';
     setSelectedCandidate(key);
     onClearError('name');
+    onClearError('external_base_url');
     onChange((prev) => {
       const shouldReplaceName =
         !prev.name.trim() || prev.name === autoFilledNameRef.current;
@@ -280,20 +299,21 @@ export function K8sAdoptClusterSection({
       return {
         ...prev,
         name: shouldReplaceName ? suggestedName : prev.name,
+        version: d.version || '',
         master_service_name: masterSvc,
+        master_service_type: d.master_service_type || '',
+        master_node_port: d.master_node_port || 0,
         cluster_service_name: clusterSvc,
         master_workload_name: d.master?.name || '',
         worker_workload_name: d.worker?.name || '',
-        // 透传 StatefulSet / Deployment 类型，避免纳管 Deployment 集群时被默认回退为 StatefulSet。
-        // Preserve StatefulSet/Deployment kinds so adopted Deployment clusters never fall back to StatefulSet.
         master_workload_kind: d.master?.kind || '',
         worker_workload_kind: d.worker?.kind || '',
+        master_replicas: d.master?.replicas ?? 0,
+        worker_replicas: d.worker?.replicas ?? 0,
         configmap_name: d.configmap_name || '',
         label_selector: d.label_selector || '',
         master_http_port: d.master_http_port || prev.master_http_port || 8080,
         hazelcast_port: d.hazelcast_port || prev.hazelcast_port || 5801,
-        // 同步回填发现到的镜像：纳管 Deployment 集群时伴生 Proxy 依赖此字段兜底。
-        // Backfill the discovered image as fallback for companion proxy on Deployment clusters.
         image: d.master?.image || d.worker?.image || '',
       };
     });
@@ -324,12 +344,22 @@ export function K8sAdoptClusterSection({
     );
   }
 
+  const isExternalMode = form.access_mode === 'external';
+  const hasDetectedNodePort =
+    form.master_node_port > 0 || form.master_service_type === 'NodePort';
+  const requiresExternalBaseUrl =
+    isExternalMode &&
+    !hasDetectedNodePort &&
+    Boolean(form.master_service_type);
+
   return (
     <div className='space-y-5' data-testid='k8s-adopt-section'>
-      {/* 第一段：选择 K8s 主机与命名空间并发现已有集群 / Step 1: pick K8s host + namespace & discover */}
       <section className='space-y-3'>
-        <div className='grid grid-cols-1 items-start gap-3 sm:grid-cols-[1fr_1fr_auto]'>
-          <div className='space-y-1'>
+        <div className='space-y-1.5'>
+          <div
+            className='grid grid-cols-1 gap-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end'
+            data-testid='k8s-adopt-scan-row'
+          >
             <Select
               id='k8s-adopt-host'
               label={`${t('cluster.k8s.host')} *`}
@@ -343,22 +373,19 @@ export function K8sAdoptClusterSection({
                 const id = Number(v) || 0;
                 const picked = k8sHosts.find((h) => h.id === id);
                 onClearError('host');
+                onClearError('external_base_url');
                 onChange((prev) => ({
                   ...prev,
                   host_id: id,
                   namespace: picked?.k8s_namespace?.trim() || prev.namespace || 'default',
+                  access_mode: picked?.k8s_access_mode || 'in_cluster',
+                  master_service_type: '',
+                  master_node_port: 0,
                 }));
               }}
             />
-            {errors.host ? (
-              <p className='text-xs text-destructive' role='alert'>
-                {errors.host}
-              </p>
-            ) : null}
-          </div>
 
-          {namespaces.length > 0 ? (
-            <div className='space-y-1'>
+            {namespaces.length > 0 ? (
               <Select
                 id='k8s-adopt-namespace'
                 label={`${t('host.namespace')} *`}
@@ -373,36 +400,40 @@ export function K8sAdoptClusterSection({
                 }
                 onValueChange={(v) => {
                   onClearError('namespace');
-                  onChange((prev) => ({...prev, namespace: v}));
+                  onChange((prev) => ({
+                    ...prev,
+                    namespace: v,
+                    master_service_type: '',
+                    master_node_port: 0,
+                  }));
                 }}
               />
-              {errors.namespace ? (
-                <p className='text-xs text-destructive' role='alert'>
-                  {errors.namespace}
-                </p>
-              ) : null}
-            </div>
-          ) : (
-            <Input
-              id='k8s-adopt-namespace-input'
-              label={t('host.namespace')}
-              required
-              value={form.namespace}
-              error={errors.namespace}
-              onChange={(e) => {
-                onClearError('namespace');
-                onChange((prev) => ({...prev, namespace: e.target.value}));
-              }}
-              placeholder='default'
-              className='font-mono text-xs'
-            />
-          )}
+            ) : (
+              <Input
+                id='k8s-adopt-namespace-input'
+                label={`${t('host.namespace')} *`}
+                required
+                aria-invalid={Boolean(errors.namespace) || undefined}
+                value={form.namespace}
+                onChange={(e) => {
+                  onClearError('namespace');
+                  onChange((prev) => ({
+                    ...prev,
+                    namespace: e.target.value,
+                    master_service_type: '',
+                    master_node_port: 0,
+                  }));
+                }}
+                placeholder='default'
+                className='font-mono text-xs'
+              />
+            )}
 
-          <div className='sm:pt-5'>
             <Button
               type='button'
               variant='secondary'
-              size='sm'
+              size='md'
+              data-testid='k8s-adopt-scan-btn'
               loading={discovering}
               disabled={!form.host_id || !form.namespace.trim() || discovering}
               onClick={() => void runDiscovery(form.host_id, form.namespace)}
@@ -411,6 +442,26 @@ export function K8sAdoptClusterSection({
               {t('cluster.k8s.scanNamespace')}
             </Button>
           </div>
+
+          {errors.host || errors.namespace ? (
+            <div className='grid grid-cols-1 gap-3 sm:grid-cols-[1fr_1fr_auto]'>
+              <div>
+                {errors.host ? (
+                  <p className='text-xs text-destructive' role='alert'>
+                    {errors.host}
+                  </p>
+                ) : null}
+              </div>
+              <div>
+                {errors.namespace ? (
+                  <p className='text-xs text-destructive' role='alert'>
+                    {errors.namespace}
+                  </p>
+                ) : null}
+              </div>
+              <div aria-hidden />
+            </div>
+          ) : null}
         </div>
 
         {scanError ? <Alert tone='warning' title={scanError} /> : null}
@@ -448,11 +499,18 @@ export function K8sAdoptClusterSection({
                       <span className='truncate text-xs font-semibold text-foreground'>
                         {item.base_name || item.master?.name || `cluster-${idx + 1}`}
                       </span>
-                      {item.master?.kind ? (
-                        <NeutralChip className='font-mono text-[10px]'>
-                          {item.master.kind}
-                        </NeutralChip>
-                      ) : null}
+                      <div className='flex shrink-0 items-center gap-1'>
+                        {item.version ? (
+                          <NeutralChip className='font-mono text-[10px] tabular-nums'>
+                            v{item.version}
+                          </NeutralChip>
+                        ) : null}
+                        {item.master?.kind ? (
+                          <NeutralChip className='font-mono text-[10px]'>
+                            {item.master.kind}
+                          </NeutralChip>
+                        ) : null}
+                      </div>
                     </div>
                     <div className='flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-muted-foreground tabular-nums'>
                       {item.master ? (
@@ -467,6 +525,11 @@ export function K8sAdoptClusterSection({
                       ) : null}
                       {item.master_http_port ? (
                         <span>HTTP {item.master_http_port}</span>
+                      ) : null}
+                      {item.master_node_port ? (
+                        <span>NodePort {item.master_node_port}</span>
+                      ) : item.master_service_type ? (
+                        <span>{item.master_service_type}</span>
                       ) : null}
                     </div>
                     {item.master?.image || item.worker?.image ? (
@@ -484,7 +547,6 @@ export function K8sAdoptClusterSection({
         ) : null}
       </section>
 
-      {/* 第二段：集群基本信息与服务端口 / Step 2: cluster basics & service endpoints */}
       <section className='space-y-4 border-t-[0.5px] border-border/80 pt-4'>
         <Input
           id='k8s-adopt-name'
@@ -523,7 +585,12 @@ export function K8sAdoptClusterSection({
             label={t('cluster.k8s.masterService')}
             value={form.master_service_name}
             onChange={(e) =>
-              onChange((prev) => ({...prev, master_service_name: e.target.value}))
+              onChange((prev) => ({
+                ...prev,
+                master_service_name: e.target.value,
+                master_service_type: '',
+                master_node_port: 0,
+              }))
             }
             placeholder='seatunnel-master'
             className='font-mono text-xs'
@@ -573,7 +640,51 @@ export function K8sAdoptClusterSection({
           />
         </div>
 
-        {/* 高级工作负载与镜像配置 / Advanced workload & image overrides */}
+        {isExternalMode ? (
+          hasDetectedNodePort ? (
+            <Alert
+              tone='info'
+              data-testid='k8s-adopt-nodeport-hint'
+              title={
+                form.master_node_port > 0
+                  ? t('cluster.k8s.adoptExternalNodePortHint', {
+                      port: form.master_node_port,
+                    })
+                  : t('cluster.k8s.adoptExternalNodePortAutoHint')
+              }
+            />
+          ) : (
+            <Input
+              id='k8s-adopt-external-url'
+              data-testid='k8s-adopt-external-url'
+              label={
+                requiresExternalBaseUrl
+                  ? `${t('cluster.k8s.externalBaseUrl')} *`
+                  : t('cluster.k8s.externalBaseUrl')
+              }
+              required={requiresExternalBaseUrl}
+              description={
+                form.master_service_type
+                  ? t('cluster.k8s.adoptExternalUrlRequiredHint', {
+                      type: form.master_service_type,
+                    })
+                  : t('cluster.k8s.adoptExternalUrlManualHint')
+              }
+              value={form.external_base_url}
+              error={errors.external_base_url}
+              onChange={(e) => {
+                onClearError('external_base_url');
+                onChange((prev) => ({
+                  ...prev,
+                  external_base_url: e.target.value,
+                }));
+              }}
+              placeholder='http://192.168.1.10:30080'
+              className='font-mono text-xs'
+            />
+          )
+        ) : null}
+
         <div className='border-t-[0.5px] border-border/80 pt-3'>
           <button
             type='button'
@@ -676,18 +787,45 @@ export function K8sAdoptClusterSection({
                     placeholder='app=seatunnel'
                     className='font-mono text-xs'
                   />
+                  <Input
+                    id='k8s-adopt-image'
+                    label={t('cluster.k8s.image')}
+                    description={t('cluster.k8s.optionalImageHint')}
+                    value={form.image}
+                    onChange={(e) =>
+                      onChange((prev) => ({...prev, image: e.target.value}))
+                    }
+                    placeholder='apache/seatunnel:3.1.0'
+                    className='font-mono text-xs'
+                  />
+                  <Input
+                    id='k8s-adopt-version'
+                    data-testid='k8s-adopt-version'
+                    label={t('cluster.k8s.version')}
+                    description={t('cluster.k8s.versionAutoHint')}
+                    value={form.version}
+                    onChange={(e) =>
+                      onChange((prev) => ({...prev, version: e.target.value}))
+                    }
+                    placeholder='3.1.0'
+                    className='font-mono text-xs tabular-nums'
+                  />
                 </div>
-                <Input
-                  id='k8s-adopt-image'
-                  label={t('cluster.k8s.image')}
-                  description={t('cluster.k8s.optionalImageHint')}
-                  value={form.image}
-                  onChange={(e) =>
-                    onChange((prev) => ({...prev, image: e.target.value}))
-                  }
-                  placeholder='apache/seatunnel:3.1.0'
-                  className='font-mono text-xs'
-                />
+                {isExternalMode && hasDetectedNodePort ? (
+                  <Input
+                    id='k8s-adopt-external-url-override'
+                    label={t('cluster.k8s.externalBaseUrlOverride')}
+                    value={form.external_base_url}
+                    onChange={(e) =>
+                      onChange((prev) => ({
+                        ...prev,
+                        external_base_url: e.target.value,
+                      }))
+                    }
+                    placeholder={t('cluster.k8s.externalBaseUrlOverridePlaceholder')}
+                    className='font-mono text-xs'
+                  />
+                ) : null}
               </div>
             </div>
           </div>

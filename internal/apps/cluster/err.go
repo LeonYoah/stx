@@ -38,6 +38,8 @@ var (
 	ErrInvalidNodeJVMOverride                  = errors.New("cluster: jvm override must be greater than 0 when provided")
 	ErrPrecheckFailed                          = errors.New("cluster: node precheck failed")
 	ErrRegistrySecretForbidden                 = errors.New("cluster: missing namespace secrets permission for registry pull secret")
+	ErrK8sClusterAlreadyAdopted                = errors.New("cluster: kubernetes workload is already registered")
+	ErrK8sAdoptExternalURLRequired             = errors.New("cluster: external_base_url is required when adopted master service is not NodePort")
 	ErrSeparatedClusterRequiresMasterAndWorker = errors.New("cluster: separated deployment mode requires at least one master and one worker node")
 
 	ErrClusterScaleInProgress         = errors.New("cluster: another scaling operation is running on this cluster")

@@ -46,9 +46,10 @@ import (
 )
 
 const (
-	AppLabelApplicationID = "seatunnel.apache.org/application-id"
-	AppLabelRole          = "seatunnel.apache.org/role"
-	AppRoleMaster         = "master"
+	AppLabelApplicationID    = "seatunnel.apache.org/application-id"
+	AppLabelRole             = "seatunnel.apache.org/role"
+	AppCanceledAnnotationKey = "stx.seatunnel.apache.org/canceled"
+	AppRoleMaster            = "master"
 	AppRoleWorker         = "worker"
 	AppRoleConfiguration  = "configuration"
 
@@ -1230,6 +1231,7 @@ const (
 	AppStateRunning   ApplicationRuntimeState = "RUNNING"
 	AppStateSucceeded ApplicationRuntimeState = "SUCCEEDED"
 	AppStateFailed    ApplicationRuntimeState = "FAILED"
+	AppStateCanceled  ApplicationRuntimeState = "CANCELED"
 	AppStateUnknown   ApplicationRuntimeState = "UNKNOWN"
 )
 
@@ -1438,7 +1440,7 @@ func (a *ApplicationManager) deleteApplicationWithClient(ctx context.Context, cl
 	fg := metav1.DeletePropagationForeground
 	if err := clientset.BatchV1().Jobs(namespace).Delete(ctx, appID, metav1.DeleteOptions{PropagationPolicy: &fg}); err != nil && !apierrors.IsNotFound(err) {
 		if apierrors.IsForbidden(err) {
-			deadlinePatch := []byte(`{"spec":{"activeDeadlineSeconds":1,"suspend":false}}`)
+			deadlinePatch := []byte(fmt.Sprintf(`{"metadata":{"annotations":{"%s":"true"}},"spec":{"activeDeadlineSeconds":1,"suspend":false}}`, AppCanceledAnnotationKey))
 			if _, patchErr := clientset.BatchV1().Jobs(namespace).Patch(ctx, appID, types.MergePatchType, deadlinePatch, metav1.PatchOptions{}); patchErr != nil && !apierrors.IsNotFound(patchErr) {
 				errs = append(errs, fmt.Sprintf("terminate job via activeDeadlineSeconds after forbidden delete: %v", patchErr))
 			}
@@ -1572,8 +1574,14 @@ func buildApplicationRuntimeStatus(namespace string, job *batchv1.Job, pods []co
 		return res.Pods[i].Name < res.Pods[j].Name
 	})
 
+	canceled := isJobMarkedCanceled(job)
 	for _, cond := range job.Status.Conditions {
 		if cond.Type == batchv1.JobFailed && cond.Status == corev1.ConditionTrue {
+			if canceled && isDeadlineExceededCondition(cond) {
+				res.State = AppStateCanceled
+				res.FailureReason = ""
+				return res
+			}
 			res.State = AppStateFailed
 			res.FailureReason = strings.TrimSpace(cond.Reason + ": " + cond.Message)
 			if res.FailureReason == ":" {
@@ -1585,6 +1593,11 @@ func buildApplicationRuntimeStatus(namespace string, job *batchv1.Job, pods []co
 			res.State = AppStateSucceeded
 			return res
 		}
+	}
+	if canceled && job.Status.Active == 0 && job.Status.Succeeded == 0 && (job.DeletionTimestamp != nil || (job.Spec.ActiveDeadlineSeconds != nil && *job.Spec.ActiveDeadlineSeconds == 1)) {
+		res.State = AppStateCanceled
+		res.FailureReason = ""
+		return res
 	}
 	if job.Status.Failed > 0 {
 		res.State = AppStateFailed
@@ -1608,6 +1621,20 @@ func buildApplicationRuntimeStatus(namespace string, job *batchv1.Job, pods []co
 		res.FailureReason = strings.Join(podFailureHints, "; ")
 	}
 	return res
+}
+
+func isJobMarkedCanceled(job *batchv1.Job) bool {
+	if job == nil || len(job.Annotations) == 0 {
+		return false
+	}
+	return strings.EqualFold(strings.TrimSpace(job.Annotations[AppCanceledAnnotationKey]), "true")
+}
+
+func isDeadlineExceededCondition(cond batchv1.JobCondition) bool {
+	if strings.EqualFold(strings.TrimSpace(cond.Reason), "DeadlineExceeded") {
+		return true
+	}
+	return strings.Contains(strings.ToLower(strings.TrimSpace(cond.Message)), "active longer than specified deadline")
 }
 
 func resolveApplicationPodRole(p *corev1.Pod) string {

@@ -966,6 +966,12 @@ func (s *Service) ListK8sApplications(ctx context.Context, templateID uint) ([]*
 			row.RunningWorkers = live.RunningWorkers
 			row.TotalWorkers = live.TotalWorkers
 			row.FailureReason = live.FailureReason
+			if live.State == k8s.AppStateCanceled {
+				row.Status = ClusterStatusStopped
+				row.FailureReason = ""
+			} else if live.State == k8s.AppStateSucceeded {
+				row.Status = ClusterStatusStopped
+			}
 		}
 		items = append(items, row)
 	}
@@ -1239,7 +1245,7 @@ func (s *Service) evaluateK8sAppInstanceHealth(ctx context.Context, c *Cluster, 
 	for _, p := range st.Pods {
 		podInfo := applicationPodSummaryToPodInfo(p)
 		nodeStatus := k8sPodNodeStatus(podInfo)
-		isCompleted := strings.EqualFold(strings.TrimSpace(p.Phase), string(corev1.PodSucceeded)) || st.State == k8s.AppStateSucceeded
+		isCompleted := strings.EqualFold(strings.TrimSpace(p.Phase), string(corev1.PodSucceeded)) || st.State == k8s.AppStateSucceeded || st.State == k8s.AppStateCanceled
 		if p.Ready {
 			online++
 			running++
@@ -1265,7 +1271,7 @@ func (s *Service) evaluateK8sAppInstanceHealth(ctx context.Context, c *Cluster, 
 	case k8s.AppStateRunning:
 		statusInfo.Status = ClusterStatusRunning
 		statusInfo.HealthStatus = HealthStatusHealthy
-	case k8s.AppStateSucceeded:
+	case k8s.AppStateSucceeded, k8s.AppStateCanceled:
 		statusInfo.Status = ClusterStatusStopped
 		statusInfo.HealthStatus = HealthStatusHealthy
 	case k8s.AppStateFailed:

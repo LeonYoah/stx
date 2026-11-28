@@ -375,3 +375,78 @@ func TestEvaluateInspectionFindings_K8sAppInstanceDetectsFailuresAndIgnoresSucce
 	assert.Equal(t, 0, succeededRes.CriticalCount)
 	assert.Equal(t, 0, succeededRes.WarningCount)
 }
+
+func TestEvaluateInspectionFindings_K8sCanceledAppIgnoresDeadlineExceeded(t *testing.T) {
+	repo, _ := newFullDiagnosticsTestDB(t)
+	ctx := t.Context()
+	now := time.Now().UTC()
+
+	canceledApp := newK8sAppInstanceClusterFixture(26, 18, 14, 28, "seatunnel-app", "w3-cdc-app-canceled", cluster.ClusterStatusError, now, now.Format(time.RFC3339))
+	realDeadlineApp := newK8sAppInstanceClusterFixture(27, 18, 14, 29, "seatunnel-app", "w3-cdc-app-timeout", cluster.ClusterStatusError, now, now.Format(time.RFC3339))
+
+	clusters := &fakeMultiClusterReader{
+		clusters: []*cluster.Cluster{canceledApp, realDeadlineApp},
+		status: map[uint]*cluster.ClusterStatusInfo{
+			26: {
+				ClusterID:    26,
+				ClusterName:  "w3-cdc-app-canceled",
+				Status:       cluster.ClusterStatusStopped,
+				HealthStatus: cluster.HealthStatusHealthy,
+			},
+			27: {
+				ClusterID:     27,
+				ClusterName:   "w3-cdc-app-timeout",
+				Status:        cluster.ClusterStatusError,
+				HealthStatus:  cluster.HealthStatusUnhealthy,
+				HealthReasons: []string{"DeadlineExceeded: Job was active longer than specified deadline"},
+			},
+		},
+	}
+
+	svc := NewServiceWithRepository(repo, clusters, nil, nil)
+	svc.SetK8sRuntimeAccessor(&fakeK8sRuntimeAccessor{
+		podsByClusterID: map[uint][]*k8s.PodInfo{
+			26: {
+				{Name: "w3-cdc-app-canceled-master", Role: "master", Ready: false, Phase: "Failed"},
+			},
+			27: {},
+		},
+		warningsByID: map[uint][]k8s.WarningEvent{
+			26: {
+				{
+					Reason:       "DeadlineExceeded",
+					Message:      "Job was active longer than specified deadline",
+					InvolvedKind: "Job",
+					InvolvedName: "w3-cdc-app-canceled",
+					Count:        1,
+					LastSeenAt:   now.Add(-1 * time.Minute),
+				},
+			},
+			27: {
+				{
+					Reason:       "DeadlineExceeded",
+					Message:      "Job was active longer than specified deadline",
+					InvolvedKind: "Job",
+					InvolvedName: "w3-cdc-app-timeout",
+					Count:        1,
+					LastSeenAt:   now.Add(-1 * time.Minute),
+				},
+			},
+		},
+	})
+
+	canceledRes, err := svc.EvaluateInspectionFindings(ctx, 26, 30*time.Minute, 1)
+	require.NoError(t, err)
+	assert.Equal(t, 0, canceledRes.FindingTotal, "canceled zero-delete app instance must not report DeadlineExceeded or failed findings")
+	assert.Equal(t, 0, canceledRes.CriticalCount)
+	assert.Equal(t, 0, canceledRes.WarningCount)
+
+	timeoutRes, err := svc.EvaluateInspectionFindings(ctx, 27, 30*time.Minute, 1)
+	require.NoError(t, err)
+	require.GreaterOrEqual(t, timeoutRes.FindingTotal, 1)
+	codes27 := map[string]int{}
+	for _, f := range timeoutRes.Findings {
+		codes27[f.CheckCode]++
+	}
+	assert.Equal(t, 1, codes27[inspectionCheckK8sWarningEvent])
+}

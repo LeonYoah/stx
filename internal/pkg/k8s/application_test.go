@@ -515,4 +515,111 @@ func TestCancelApplicationZeroDeleteSuspendFallback(t *testing.T) {
 	if job.Spec.Suspend == nil || *job.Spec.Suspend {
 		t.Fatalf("expected job.Spec.Suspend=false so Job Controller reaches Failed/DeadlineExceeded for TTL GC, got %v", job.Spec.Suspend)
 	}
+	if job.Annotations[AppCanceledAnnotationKey] != "true" {
+		t.Fatalf("expected %s=true annotation on zero-delete canceled job, got %+v", AppCanceledAnnotationKey, job.Annotations)
+	}
+}
+
+func TestBuildApplicationRuntimeStatusCanceledVsFailed(t *testing.T) {
+	ctx := context.Background()
+	deadlineOne := int64(1)
+	cs := fake.NewSimpleClientset(
+		&batchv1.Job{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:        "app-canceled-zd",
+				Namespace:   "ns1",
+				Labels:      map[string]string{AppLabelApplicationID: "app-canceled-zd"},
+				Annotations: map[string]string{AppCanceledAnnotationKey: "true"},
+			},
+			Spec: batchv1.JobSpec{ActiveDeadlineSeconds: &deadlineOne},
+			Status: batchv1.JobStatus{
+				Failed: 1,
+				Conditions: []batchv1.JobCondition{{
+					Type:    batchv1.JobFailed,
+					Status:  corev1.ConditionTrue,
+					Reason:  "DeadlineExceeded",
+					Message: "Job was active longer than specified deadline",
+				}},
+			},
+		},
+		&corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "app-canceled-zd-master",
+				Namespace: "ns1",
+				Labels:    map[string]string{AppLabelApplicationID: "app-canceled-zd", AppLabelRole: AppRoleMaster},
+			},
+			Status: corev1.PodStatus{Phase: corev1.PodFailed},
+		},
+		&batchv1.Job{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "app-timeout-real",
+				Namespace: "ns1",
+				Labels:    map[string]string{AppLabelApplicationID: "app-timeout-real"},
+			},
+			Spec: batchv1.JobSpec{ActiveDeadlineSeconds: &deadlineOne},
+			Status: batchv1.JobStatus{
+				Failed: 1,
+				Conditions: []batchv1.JobCondition{{
+					Type:    batchv1.JobFailed,
+					Status:  corev1.ConditionTrue,
+					Reason:  "DeadlineExceeded",
+					Message: "Job was active longer than specified deadline",
+				}},
+			},
+		},
+		&batchv1.Job{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:        "app-canceled-after-fail",
+				Namespace:   "ns1",
+				Labels:      map[string]string{AppLabelApplicationID: "app-canceled-after-fail"},
+				Annotations: map[string]string{AppCanceledAnnotationKey: "true"},
+			},
+			Status: batchv1.JobStatus{
+				Failed: 1,
+				Conditions: []batchv1.JobCondition{{
+					Type:    batchv1.JobFailed,
+					Status:  corev1.ConditionTrue,
+					Reason:  "BackoffLimitExceeded",
+					Message: "Job has reached the specified backoff limit",
+				}},
+			},
+		},
+	)
+
+	mgr := NewApplicationManager(newFakeAppClientManager(cs))
+
+	canceledStatus, err := mgr.GetApplicationStatus(ctx, 1, "ns1", "app-canceled-zd")
+	if err != nil {
+		t.Fatalf("GetApplicationStatus canceled failed: %v", err)
+	}
+	if canceledStatus.State != AppStateCanceled || canceledStatus.FailureReason != "" {
+		t.Fatalf("expected AppStateCanceled with empty failure reason, got %+v", canceledStatus)
+	}
+
+	timeoutStatus, err := mgr.GetApplicationStatus(ctx, 1, "ns1", "app-timeout-real")
+	if err != nil {
+		t.Fatalf("GetApplicationStatus real timeout failed: %v", err)
+	}
+	if timeoutStatus.State != AppStateFailed || !strings.Contains(timeoutStatus.FailureReason, "DeadlineExceeded") {
+		t.Fatalf("expected AppStateFailed with DeadlineExceeded for unannotated timeout, got %+v", timeoutStatus)
+	}
+
+	backoffStatus, err := mgr.GetApplicationStatus(ctx, 1, "ns1", "app-canceled-after-fail")
+	if err != nil {
+		t.Fatalf("GetApplicationStatus backoff failed: %v", err)
+	}
+	if backoffStatus.State != AppStateFailed || !strings.Contains(backoffStatus.FailureReason, "BackoffLimitExceeded") {
+		t.Fatalf("expected AppStateFailed for BackoffLimitExceeded even with canceled annotation, got %+v", backoffStatus)
+	}
+
+	byID, err := mgr.ListApplications(ctx, 1, "ns1", "")
+	if err != nil {
+		t.Fatalf("ListApplications failed: %v", err)
+	}
+	if byID["app-canceled-zd"] == nil || byID["app-canceled-zd"].State != AppStateCanceled || byID["app-canceled-zd"].FailureReason != "" {
+		t.Fatalf("expected listed app-canceled-zd as CANCELED without failure reason, got %+v", byID["app-canceled-zd"])
+	}
+	if byID["app-timeout-real"] == nil || byID["app-timeout-real"].State != AppStateFailed {
+		t.Fatalf("expected listed app-timeout-real as FAILED, got %+v", byID["app-timeout-real"])
+	}
 }

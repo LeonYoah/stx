@@ -153,7 +153,7 @@ func (s *Service) evaluateK8sRuntimeFindings(
 			findings = append(findings, evaluateK8sPodHealthFindings(clusterInfo, statusInfo, namespace, hostID, pods)...)
 		}
 
-		warningFindings := s.evaluateK8sWarningEventFindings(ctx, accessor, clusterInfo, namespace, hostID, pods, lookbackWindow)
+		warningFindings := s.evaluateK8sWarningEventFindings(ctx, accessor, clusterInfo, statusInfo, namespace, hostID, pods, lookbackWindow)
 		findings = append(findings, warningFindings...)
 	}
 
@@ -214,7 +214,7 @@ func evaluateK8sPodHealthFindings(
 		role := normalizeK8sPodRole(pod.Role)
 		phase := firstNonEmptyString(strings.TrimSpace(pod.Phase), "Unknown")
 		waitingReason := strings.TrimSpace(pod.WaitingReason)
-		completedPod := isK8sCompletedPodPhase(phase)
+		completedPod := isK8sCompletedPodPhase(phase) || (isK8sCompletedAppInstance(clusterInfo, statusInfo) && waitingReason == "")
 
 		if !completedPod {
 			if waitingReason != "" {
@@ -271,6 +271,7 @@ func (s *Service) evaluateK8sWarningEventFindings(
 	ctx context.Context,
 	accessor cluster.K8sRuntimeAccessor,
 	clusterInfo *cluster.Cluster,
+	statusInfo *cluster.ClusterStatusInfo,
 	namespace string,
 	hostID uint,
 	pods []*k8s.PodInfo,
@@ -292,6 +293,7 @@ func (s *Service) evaluateK8sWarningEventFindings(
 	cutoff := timex.Now().Add(-lookbackWindow)
 	findings := make([]*ClusterInspectionFinding, 0)
 	seen := make(map[string]struct{})
+	completedAppInstance := isK8sCompletedAppInstance(clusterInfo, statusInfo)
 
 	for _, ev := range events {
 		if !ev.LastSeenAt.IsZero() && ev.LastSeenAt.Before(cutoff) {
@@ -300,6 +302,9 @@ func (s *Service) evaluateK8sWarningEventFindings(
 		kind := firstNonEmptyString(ev.InvolvedKind, "Object")
 		name := firstNonEmptyString(ev.InvolvedName, namespace)
 		reason := firstNonEmptyString(ev.Reason, "Warning")
+		if completedAppInstance && strings.EqualFold(strings.TrimSpace(reason), "DeadlineExceeded") {
+			continue
+		}
 		dedupeKey := fmt.Sprintf("%s/%s:%s", kind, name, reason)
 		if _, exists := seen[dedupeKey]; exists {
 			continue

@@ -811,3 +811,98 @@ func TestK8sAppWebUIAndRuntimeStorageAndHealth(t *testing.T) {
 		t.Fatalf("expected 2 populated Nodes with 0 offline_nodes and healthy+stopped for Succeeded batch job, got %+v", doneStatus)
 	}
 }
+
+func TestK8sAppCanceledZeroDeleteStatusAndList(t *testing.T) {
+	ctx := context.Background()
+	deadlineOne := int64(1)
+	now := metav1.NewTime(time.Now().UTC().Add(-1 * time.Minute))
+	cs := fake.NewSimpleClientset(
+		&corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: "seatunnel-application", Namespace: "app-ns"}},
+		&batchv1.Job{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "canceled-zd-app",
+				Namespace: "app-ns",
+				Labels: map[string]string{
+					k8s.AppLabelApplicationID: "canceled-zd-app",
+					k8s.AppLabelSTXTemplateID: "1",
+				},
+				Annotations: map[string]string{k8s.AppCanceledAnnotationKey: "true"},
+			},
+			Spec: batchv1.JobSpec{ActiveDeadlineSeconds: &deadlineOne},
+			Status: batchv1.JobStatus{
+				Failed: 1,
+				Conditions: []batchv1.JobCondition{{
+					Type:    batchv1.JobFailed,
+					Status:  corev1.ConditionTrue,
+					Reason:  "DeadlineExceeded",
+					Message: "Job was active longer than specified deadline",
+				}},
+			},
+		},
+		&corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:              "canceled-zd-app-master",
+				Namespace:         "app-ns",
+				CreationTimestamp: now,
+				Labels: map[string]string{
+					k8s.AppLabelApplicationID: "canceled-zd-app",
+					k8s.AppLabelRole:          "master",
+				},
+			},
+			Status: corev1.PodStatus{
+				Phase: corev1.PodFailed,
+				PodIP: "10.244.0.120",
+			},
+		},
+	)
+
+	svc := setupK8sAppTestService(t, cs)
+	tplRes, err := svc.CreateK8sApplicationTemplate(ctx, &K8sAppTemplateRequest{
+		Name:           "cancel-tpl",
+		ClusterCode:    "cncltpl",
+		HostID:         1,
+		Namespace:      "app-ns",
+		AccessMode:     string(k8s.AccessModeExternal),
+		Image:          "apache/seatunnel:3.1.1",
+		ServiceAccount: "seatunnel-application",
+		ConfigSource:   k8s.ApplicationConfigSource{Mode: k8s.ConfigSourceImageDefault},
+		JavaProxyMode:  string(k8s.JavaProxyModeDisabled),
+	})
+	if err != nil {
+		t.Fatalf("create template: %v", err)
+	}
+	canceledInst, err := svc.RegisterEphemeralAppCluster(ctx, &RegisterEphemeralAppClusterRequest{
+		TemplateClusterID: tplRes.Cluster.ID,
+		SyncJobInstanceID: 301,
+		ApplicationID:     "canceled-zd-app",
+		HostID:            1,
+		Namespace:         "app-ns",
+		AccessMode:        k8s.AccessModeExternal,
+		Version:           "3.1.1",
+		Image:             "apache/seatunnel:3.1.1",
+		MasterHTTPPort:    8080,
+	})
+	if err != nil {
+		t.Fatalf("register canceled instance: %v", err)
+	}
+	_ = svc.UpdateEphemeralAppClusterStatus(ctx, canceledInst.ID, ClusterStatusError, "canceled-zd-app-master", "10.244.0.120", nil)
+
+	canceledStatus, err := svc.GetStatus(ctx, canceledInst.ID)
+	if err != nil {
+		t.Fatalf("GetStatus canceled instance: %v", err)
+	}
+	if canceledStatus.Status != ClusterStatusStopped || canceledStatus.HealthStatus != HealthStatusHealthy || canceledStatus.OfflineNodes != 0 || len(canceledStatus.HealthReasons) != 0 {
+		t.Fatalf("expected stopped/healthy with 0 offline nodes and empty HealthReasons for canceled job, got %+v", canceledStatus)
+	}
+
+	runs, err := svc.ListK8sApplications(ctx, tplRes.Cluster.ID)
+	if err != nil {
+		t.Fatalf("ListK8sApplications failed: %v", err)
+	}
+	if len(runs) != 1 {
+		t.Fatalf("expected 1 run, got %d", len(runs))
+	}
+	if runs[0].Status != ClusterStatusStopped || runs[0].K8sState != k8s.AppStateCanceled || runs[0].FailureReason != "" {
+		t.Fatalf("expected stopped + CANCELED + empty FailureReason, got %+v", runs[0])
+	}
+}

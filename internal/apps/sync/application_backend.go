@@ -49,7 +49,7 @@ const (
 	submitSpecRestoreJobIDKey      = "restore_job_id"
 	appBackendNameK8s              = "kubernetes_application"
 
-	k8sAppCanceledAnnotationKey = "stx.seatunnel.apache.org/canceled"
+	k8sAppCanceledAnnotationKey = k8s.AppCanceledAnnotationKey
 	appFailureLogTailLines      = 200
 	appFailureSummaryMaxRunes   = 512
 )
@@ -740,6 +740,11 @@ func (b *K8sApplicationBackend) ReconcileBatch(ctx context.Context, template *cl
 		case k8s.AppStateSucceeded:
 			obs.Status = JobStatusSuccess
 			obs.ClusterStatus = clusterapp.ClusterStatusStopped
+		case k8s.AppStateCanceled:
+			obs.Status = JobStatusCanceled
+			obs.RuntimeStatus = "CANCELED"
+			obs.ErrorMessage = ""
+			obs.ClusterStatus = clusterapp.ClusterStatusStopped
 		case k8s.AppStateFailed:
 			if b.isZeroDeleteCanceledJob(ctx, tplCfg.HostID, ns, appID, job, st) {
 				obs.Status = JobStatusCanceled
@@ -799,7 +804,7 @@ func appMasterPodCanServeHTTP(st *k8s.ApplicationRuntimeStatus) bool {
 			}
 		}
 	}
-	return !hasMasterSummary && st.State != k8s.AppStateFailed && st.State != k8s.AppStateSucceeded
+	return !hasMasterSummary && st.State != k8s.AppStateFailed && st.State != k8s.AppStateSucceeded && st.State != k8s.AppStateCanceled
 }
 
 func isDeadlineExceededFailure(msg string) bool {

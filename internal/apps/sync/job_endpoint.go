@@ -320,7 +320,7 @@ func resolveApplicationMasterEndpoint(
 		if err != nil || st == nil {
 			return nil
 		}
-		if st.State == k8s.AppStateSucceeded || st.State == k8s.AppStateFailed || st.State == k8s.AppStateUnknown {
+		if st.State == k8s.AppStateSucceeded || st.State == k8s.AppStateFailed || st.State == k8s.AppStateCanceled || st.State == k8s.AppStateUnknown {
 			return nil
 		}
 		if podName == "" {

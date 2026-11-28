@@ -69,6 +69,18 @@ func ProxyResourceNames(clusterCode string) (deployment, service, jarConfigMap s
 }
 
 func (p *JavaProxyManager) EnsureProxy(ctx context.Context, cfg *SessionConfig, clusterCode string, clusterID uint, epoch string) (sha256Hex string, err error) {
+	if cfg == nil {
+		return "", fmt.Errorf("k8s: session config is nil")
+	}
+	return p.EnsureProxyWithSpec(ctx, cfg.CompanionProxySpec(), clusterCode, clusterID, epoch)
+}
+
+func (p *JavaProxyManager) EnsureProxyWithSpec(ctx context.Context, spec *CompanionProxySpec, clusterCode string, clusterID uint, epoch string) (sha256Hex string, err error) {
+	if spec == nil {
+		return "", fmt.Errorf("k8s: companion proxy spec is nil")
+	}
+	spec = spec.Clone()
+	spec.ApplyDefaults()
 	if p.jarLoader == nil {
 		return "", fmt.Errorf("k8s: proxy jar loader is not configured")
 	}
@@ -82,17 +94,17 @@ func (p *JavaProxyManager) EnsureProxy(ctx context.Context, cfg *SessionConfig, 
 	sum := sha256.Sum256(jarBytes)
 	sha256Hex = hex.EncodeToString(sum[:])
 
-	clientset, err := p.manager.Clientset(ctx, cfg.HostID)
+	clientset, err := p.manager.Clientset(ctx, spec.HostID)
 	if err != nil {
 		return "", err
 	}
-	ns := cfg.Namespace
+	ns := spec.Namespace
 	deploymentName, serviceName, jarCMName := ProxyResourceNames(clusterCode)
-	if cfg.JavaProxy.DeploymentName != "" {
-		deploymentName = cfg.JavaProxy.DeploymentName
+	if spec.JavaProxy.DeploymentName != "" {
+		deploymentName = spec.JavaProxy.DeploymentName
 	}
-	if cfg.JavaProxy.ServiceName != "" {
-		serviceName = cfg.JavaProxy.ServiceName
+	if spec.JavaProxy.ServiceName != "" {
+		serviceName = spec.JavaProxy.ServiceName
 	}
 	labels := sessionLabels(clusterCode, clusterID, "stx-java-proxy")
 
@@ -100,23 +112,23 @@ func (p *JavaProxyManager) EnsureProxy(ctx context.Context, cfg *SessionConfig, 
 		return "", err
 	}
 
-	standaloneProxy := false
-	template, err := p.resolveTargetPodTemplate(ctx, clientset, cfg)
-	if err != nil {
-
-		noWorkloads := strings.TrimSpace(cfg.MasterWorkloadName) == "" &&
-			strings.TrimSpace(cfg.WorkerWorkloadName) == "" &&
-			strings.TrimSpace(cfg.HybridWorkloadName) == ""
-		if !noWorkloads || strings.TrimSpace(cfg.Image) == "" {
+	standaloneProxy := spec.Standalone || len(spec.CloneWorkloads) == 0
+	var template *corev1.PodSpec
+	if standaloneProxy {
+		if strings.TrimSpace(spec.Image) == "" {
+			return "", fmt.Errorf("k8s: image is required for standalone companion proxy")
+		}
+		template = buildStandaloneProxyPodTemplateForSpec(spec)
+	} else {
+		template, err = p.resolveTargetPodTemplateForSpec(ctx, clientset, spec)
+		if err != nil {
 			return "", err
 		}
-		standaloneProxy = true
-		template = buildStandaloneProxyPodTemplate(cfg)
 	}
-	if err := p.ensureProxyDeployment(ctx, clientset, cfg, deploymentName, jarCMName, template, labels, standaloneProxy); err != nil {
+	if err := p.ensureProxyDeploymentForSpec(ctx, clientset, spec, deploymentName, jarCMName, template, labels, standaloneProxy); err != nil {
 		return "", err
 	}
-	if err := p.ensureProxyService(ctx, clientset, cfg, serviceName, labels); err != nil {
+	if err := p.ensureProxyServiceForSpec(ctx, clientset, spec, serviceName, labels); err != nil {
 		return "", err
 	}
 	return sha256Hex, nil
@@ -172,57 +184,50 @@ func (p *JavaProxyManager) ensureJarConfigMap(ctx context.Context, clientset kub
 }
 
 func (p *JavaProxyManager) resolveTargetPodTemplate(ctx context.Context, clientset kubernetes.Interface, cfg *SessionConfig) (*corev1.PodSpec, error) {
-	proxyTargets := []struct{ kind, name string }{
-		{cfg.MasterWorkloadKind, cfg.MasterWorkloadName},
-		{cfg.WorkerWorkloadKind, cfg.WorkerWorkloadName},
-	}
-	if cfg.IsHybrid() {
-
-		proxyTargets = []struct{ kind, name string }{{"StatefulSet", cfg.HybridWorkloadName}}
-	}
-	for _, target := range proxyTargets {
-		if target.name == "" {
-			continue
-		}
-		switch target.kind {
-		case "StatefulSet", "":
-			sts, err := clientset.AppsV1().StatefulSets(cfg.Namespace).Get(ctx, target.name, metav1.GetOptions{})
-			if err == nil {
-				spec := sts.Spec.Template.Spec.DeepCopy()
-				return spec, nil
-			}
-			if !apierrors.IsNotFound(err) {
-				return nil, fmt.Errorf("k8s: get statefulset %q failed: %w", target.name, err)
-			}
-		case "Deployment":
-			dep, err := clientset.AppsV1().Deployments(cfg.Namespace).Get(ctx, target.name, metav1.GetOptions{})
-			if err == nil {
-				spec := dep.Spec.Template.Spec.DeepCopy()
-				return spec, nil
-			}
-			if !apierrors.IsNotFound(err) {
-				return nil, fmt.Errorf("k8s: get deployment %q failed: %w", target.name, err)
-			}
-		}
-	}
-	return nil, fmt.Errorf("k8s: no target workload found for proxy cloning in namespace %q", cfg.Namespace)
+	return p.resolveTargetPodTemplateForSpec(ctx, clientset, cfg.CompanionProxySpec())
 }
 
-func buildStandaloneProxyPodTemplate(cfg *SessionConfig) *corev1.PodSpec {
-	pullSecrets := make([]corev1.LocalObjectReference, 0, len(cfg.ImagePullSecrets))
-	for _, secret := range cfg.ImagePullSecrets {
+func (p *JavaProxyManager) resolveTargetPodTemplateForSpec(ctx context.Context, clientset kubernetes.Interface, spec *CompanionProxySpec) (*corev1.PodSpec, error) {
+	for _, target := range spec.CloneWorkloads {
+		if strings.TrimSpace(target.Name) == "" {
+			continue
+		}
+		switch target.Kind {
+		case "StatefulSet", "":
+			sts, err := clientset.AppsV1().StatefulSets(spec.Namespace).Get(ctx, target.Name, metav1.GetOptions{})
+			if err == nil {
+				return sts.Spec.Template.Spec.DeepCopy(), nil
+			}
+			if !apierrors.IsNotFound(err) {
+				return nil, fmt.Errorf("k8s: get statefulset %q failed: %w", target.Name, err)
+			}
+		case "Deployment":
+			dep, err := clientset.AppsV1().Deployments(spec.Namespace).Get(ctx, target.Name, metav1.GetOptions{})
+			if err == nil {
+				return dep.Spec.Template.Spec.DeepCopy(), nil
+			}
+			if !apierrors.IsNotFound(err) {
+				return nil, fmt.Errorf("k8s: get deployment %q failed: %w", target.Name, err)
+			}
+		}
+	}
+	return nil, fmt.Errorf("k8s: no target workload found for proxy cloning in namespace %q", spec.Namespace)
+}
+
+func buildStandaloneProxyPodTemplateForSpec(spec *CompanionProxySpec) *corev1.PodSpec {
+	pullSecrets := make([]corev1.LocalObjectReference, 0, len(spec.ImagePullSecrets))
+	for _, secret := range spec.ImagePullSecrets {
 		if trimmed := strings.TrimSpace(secret); trimmed != "" {
 			pullSecrets = append(pullSecrets, corev1.LocalObjectReference{Name: trimmed})
 		}
 	}
 	return &corev1.PodSpec{
-
 		ImagePullSecrets: pullSecrets,
 		Containers: []corev1.Container{
 			{
 				Name:            "stx-java-proxy",
-				Image:           strings.TrimSpace(cfg.Image),
-				ImagePullPolicy: corev1.PullPolicy(cfg.ImagePullPolicy),
+				Image:           strings.TrimSpace(spec.Image),
+				ImagePullPolicy: corev1.PullPolicy(spec.ImagePullPolicy),
 			},
 		},
 	}
@@ -422,8 +427,8 @@ func deriveProxyContainerResources(jvmOpts string) corev1.ResourceRequirements {
 	}
 }
 
-func (p *JavaProxyManager) ensureProxyDeployment(ctx context.Context, clientset kubernetes.Interface, cfg *SessionConfig, deploymentName, jarCMName string, template *corev1.PodSpec, labels map[string]string, standalone bool) error {
-	volumes, mounts, initContainers := cloneProxyVolumes(ctx, clientset, cfg.Namespace, template)
+func (p *JavaProxyManager) ensureProxyDeploymentForSpec(ctx context.Context, clientset kubernetes.Interface, spec *CompanionProxySpec, deploymentName, jarCMName string, template *corev1.PodSpec, labels map[string]string, standalone bool) error {
+	volumes, mounts, initContainers := cloneProxyVolumes(ctx, clientset, spec.Namespace, template)
 
 	volumes = append(volumes, corev1.Volume{
 		Name: "stx-java-proxy-jar",
@@ -441,11 +446,11 @@ func (p *JavaProxyManager) ensureProxyDeployment(ctx context.Context, clientset 
 		ReadOnly:  true,
 	})
 
-	image := cfg.Image
+	image := spec.Image
 	pullSecrets := []corev1.LocalObjectReference{}
 	var env []corev1.EnvVar
 	var envFrom []corev1.EnvFromSource
-	serviceAccount := cfg.ServiceAccount
+	serviceAccount := spec.ServiceAccount
 	disableAutomount := false
 	automountSA := &disableAutomount
 	if standalone {
@@ -471,13 +476,13 @@ func (p *JavaProxyManager) ensureProxyDeployment(ctx context.Context, clientset 
 		}
 	}
 
-	javaArgs := splitJVMOpts(cfg.JavaProxy.JVMOpts)
+	javaArgs := splitJVMOpts(spec.JavaProxy.JVMOpts)
 
-	if parseJVMMemoryFlagMi(cfg.JavaProxy.JVMOpts, "-xmx") <= 0 && !hasJVMFlag(cfg.JavaProxy.JVMOpts, "maxrampercentage") {
+	if parseJVMMemoryFlagMi(spec.JavaProxy.JVMOpts, "-xmx") <= 0 && !hasJVMFlag(spec.JavaProxy.JVMOpts, "maxrampercentage") {
 		javaArgs = append(javaArgs, "-XX:MaxRAMPercentage=70.0")
 	}
 	javaArgs = append(javaArgs,
-		fmt.Sprintf("-Dstx.java.proxy.port=%d", cfg.JavaProxy.Port),
+		fmt.Sprintf("-Dstx.java.proxy.port=%d", spec.JavaProxy.Port),
 		"-DSEATUNNEL_HOME="+seaTunnelHomeInPod,
 		"-Dstx.java.proxy.seatunnel.home="+seaTunnelHomeInPod,
 		"-cp", proxyStartupCP,
@@ -487,18 +492,18 @@ func (p *JavaProxyManager) ensureProxyDeployment(ctx context.Context, clientset 
 	container := corev1.Container{
 		Name:            "stx-java-proxy",
 		Image:           image,
-		ImagePullPolicy: corev1.PullPolicy(cfg.ImagePullPolicy),
+		ImagePullPolicy: corev1.PullPolicy(spec.ImagePullPolicy),
 		Command:         append([]string{"java"}, javaArgs...),
-		Ports:           []corev1.ContainerPort{{Name: "http", ContainerPort: int32(cfg.JavaProxy.Port)}},
+		Ports:           []corev1.ContainerPort{{Name: "http", ContainerPort: int32(spec.JavaProxy.Port)}},
 		VolumeMounts:    mounts,
 		Env:             env,
 		EnvFrom:         envFrom,
-		Resources:       deriveProxyContainerResources(cfg.JavaProxy.JVMOpts),
+		Resources:       deriveProxyContainerResources(spec.JavaProxy.JVMOpts),
 		ReadinessProbe: &corev1.Probe{
 			ProbeHandler: corev1.ProbeHandler{
 				HTTPGet: &corev1.HTTPGetAction{
 					Path: proxyHealthPath,
-					Port: intstr.FromInt32(int32(cfg.JavaProxy.Port)),
+					Port: intstr.FromInt32(int32(spec.JavaProxy.Port)),
 				},
 			},
 			InitialDelaySeconds: 10,
@@ -516,7 +521,7 @@ func (p *JavaProxyManager) ensureProxyDeployment(ctx context.Context, clientset 
 	deployment := &appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      deploymentName,
-			Namespace: cfg.Namespace,
+			Namespace: spec.Namespace,
 			Labels:    labels,
 		},
 		Spec: appsv1.DeploymentSpec{
@@ -537,9 +542,9 @@ func (p *JavaProxyManager) ensureProxyDeployment(ctx context.Context, clientset 
 	}
 
 	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		existing, getErr := clientset.AppsV1().Deployments(cfg.Namespace).Get(ctx, deploymentName, metav1.GetOptions{})
+		existing, getErr := clientset.AppsV1().Deployments(spec.Namespace).Get(ctx, deploymentName, metav1.GetOptions{})
 		if apierrors.IsNotFound(getErr) {
-			if _, createErr := clientset.AppsV1().Deployments(cfg.Namespace).Create(ctx, deployment, metav1.CreateOptions{}); createErr != nil {
+			if _, createErr := clientset.AppsV1().Deployments(spec.Namespace).Create(ctx, deployment, metav1.CreateOptions{}); createErr != nil {
 				return fmt.Errorf("k8s: create proxy deployment failed: %w", createErr)
 			}
 			return nil
@@ -558,7 +563,7 @@ func (p *JavaProxyManager) ensureProxyDeployment(ctx context.Context, clientset 
 		for k, v := range labels {
 			existing.Labels[k] = v
 		}
-		_, updateErr := clientset.AppsV1().Deployments(cfg.Namespace).Update(ctx, existing, metav1.UpdateOptions{})
+		_, updateErr := clientset.AppsV1().Deployments(spec.Namespace).Update(ctx, existing, metav1.UpdateOptions{})
 		return updateErr
 	})
 	if err != nil {
@@ -571,24 +576,26 @@ func (p *JavaProxyManager) ensureProxyDeployment(ctx context.Context, clientset 
 }
 
 func (p *JavaProxyManager) ensureProxyService(ctx context.Context, clientset kubernetes.Interface, cfg *SessionConfig, serviceName string, labels map[string]string) error {
+	return p.ensureProxyServiceForSpec(ctx, clientset, cfg.CompanionProxySpec(), serviceName, labels)
+}
+
+func (p *JavaProxyManager) ensureProxyServiceForSpec(ctx context.Context, clientset kubernetes.Interface, spec *CompanionProxySpec, serviceName string, labels map[string]string) error {
 	portSpec := corev1.ServicePort{
 		Name:       "http",
-		Port:       int32(cfg.JavaProxy.Port),
-		TargetPort: intstr.FromInt32(int32(cfg.JavaProxy.Port)),
+		Port:       int32(spec.JavaProxy.Port),
+		TargetPort: intstr.FromInt32(int32(spec.JavaProxy.Port)),
 	}
 	svcType := corev1.ServiceTypeClusterIP
-	if cfg.AccessMode == AccessModeExternal {
-
+	if spec.AccessMode == AccessModeExternal {
 		svcType = corev1.ServiceTypeNodePort
-		if cfg.JavaProxy.NodePort >= 30000 && cfg.JavaProxy.NodePort <= 32767 {
-			portSpec.NodePort = int32(cfg.JavaProxy.NodePort)
-		} else if cfg.JavaProxy.NodePort == 0 && cfg.JavaProxy.Port >= 30000 && cfg.JavaProxy.Port <= 32767 {
-
-			portSpec.NodePort = int32(cfg.JavaProxy.Port)
+		if spec.JavaProxy.NodePort >= 30000 && spec.JavaProxy.NodePort <= 32767 {
+			portSpec.NodePort = int32(spec.JavaProxy.NodePort)
+		} else if spec.JavaProxy.NodePort == 0 && spec.JavaProxy.Port >= 30000 && spec.JavaProxy.Port <= 32767 {
+			portSpec.NodePort = int32(spec.JavaProxy.Port)
 		}
 	}
 	svc := &corev1.Service{
-		ObjectMeta: metav1.ObjectMeta{Name: serviceName, Namespace: cfg.Namespace, Labels: labels},
+		ObjectMeta: metav1.ObjectMeta{Name: serviceName, Namespace: spec.Namespace, Labels: labels},
 		Spec: corev1.ServiceSpec{
 			Type: svcType,
 			Selector: map[string]string{
@@ -598,14 +605,21 @@ func (p *JavaProxyManager) ensureProxyService(ctx context.Context, clientset kub
 			Ports: []corev1.ServicePort{portSpec},
 		},
 	}
-	return upsertService(ctx, clientset, cfg.Namespace, svc)
+	return upsertService(ctx, clientset, spec.Namespace, svc)
 }
 
 func ResolveJavaProxyBaseURL(ctx context.Context, mgr *ClientManager, cfg *SessionConfig, clusterCode string) (string, error) {
 	if cfg == nil {
 		return "", fmt.Errorf("k8s: session config is nil")
 	}
-	mode := cfg.JavaProxy.Mode
+	return ResolveCompanionProxyBaseURL(ctx, mgr, cfg.CompanionProxySpec(), clusterCode)
+}
+
+func ResolveCompanionProxyBaseURL(ctx context.Context, mgr *ClientManager, spec *CompanionProxySpec, clusterCode string) (string, error) {
+	if spec == nil {
+		return "", fmt.Errorf("k8s: companion proxy spec is nil")
+	}
+	mode := spec.JavaProxy.Mode
 	if mode == "" {
 		mode = JavaProxyModeManaged
 	}
@@ -613,34 +627,34 @@ func ResolveJavaProxyBaseURL(ctx context.Context, mgr *ClientManager, cfg *Sessi
 	case JavaProxyModeDisabled:
 		return "", fmt.Errorf("k8s: stx-java-proxy is disabled")
 	case JavaProxyModeExternal:
-		ext := strings.TrimRight(strings.TrimSpace(cfg.JavaProxy.ExternalURL), "/")
+		ext := strings.TrimRight(strings.TrimSpace(spec.JavaProxy.ExternalURL), "/")
 		if ext == "" {
 			return "", fmt.Errorf("k8s: java_proxy.external_url is empty")
 		}
 		return ext, nil
 	}
 	_, serviceName, _ := ProxyResourceNames(clusterCode)
-	if strings.TrimSpace(cfg.JavaProxy.ServiceName) != "" {
-		serviceName = strings.TrimSpace(cfg.JavaProxy.ServiceName)
+	if strings.TrimSpace(spec.JavaProxy.ServiceName) != "" {
+		serviceName = strings.TrimSpace(spec.JavaProxy.ServiceName)
 	}
-	port := cfg.JavaProxy.Port
+	port := spec.JavaProxy.Port
 	if port <= 0 {
 		port = 18080
 	}
-	ns := strings.TrimSpace(cfg.Namespace)
+	ns := strings.TrimSpace(spec.Namespace)
 	if ns == "" {
 		ns = "default"
 	}
 
-	if cfg.AccessMode == AccessModeExternal {
-		if override := strings.TrimRight(strings.TrimSpace(cfg.JavaProxy.ExternalURL), "/"); override != "" {
+	if spec.AccessMode == AccessModeExternal {
+		if override := strings.TrimRight(strings.TrimSpace(spec.JavaProxy.ExternalURL), "/"); override != "" {
 			return override, nil
 		}
 		if mgr == nil {
 			return "", fmt.Errorf("k8s: client manager is required to resolve external NodePort proxy")
 		}
-		nodePort := cfg.JavaProxy.NodePort
-		clientset, err := mgr.Clientset(ctx, cfg.HostID)
+		nodePort := spec.JavaProxy.NodePort
+		clientset, err := mgr.Clientset(ctx, spec.HostID)
 		if err != nil {
 			return "", err
 		}
@@ -658,13 +672,13 @@ func ResolveJavaProxyBaseURL(ctx context.Context, mgr *ClientManager, cfg *Sessi
 			return "", fmt.Errorf("k8s: java proxy service %q has no allocated nodePort; set java_proxy_external_url or ensure NodePort is enabled", serviceName)
 		}
 		host := ""
-		if extBase := strings.TrimSpace(cfg.ExternalBaseURL); extBase != "" {
+		if extBase := strings.TrimSpace(spec.ExternalBaseURL); extBase != "" {
 			if parsed, parseErr := url.Parse(extBase); parseErr == nil && strings.TrimSpace(parsed.Hostname()) != "" {
 				host = parsed.Hostname()
 			}
 		}
 		if host == "" {
-			apiHost, hostErr := mgr.APIHost(ctx, cfg.HostID)
+			apiHost, hostErr := mgr.APIHost(ctx, spec.HostID)
 			if hostErr != nil {
 				return "", hostErr
 			}
@@ -677,17 +691,27 @@ func ResolveJavaProxyBaseURL(ctx context.Context, mgr *ClientManager, cfg *Sessi
 }
 
 func (p *JavaProxyManager) DeleteProxy(ctx context.Context, cfg *SessionConfig, clusterCode string) error {
-	clientset, err := p.manager.Clientset(ctx, cfg.HostID)
+	if cfg == nil {
+		return fmt.Errorf("k8s: session config is nil")
+	}
+	return p.DeleteProxyWithSpec(ctx, cfg.CompanionProxySpec(), clusterCode)
+}
+
+func (p *JavaProxyManager) DeleteProxyWithSpec(ctx context.Context, spec *CompanionProxySpec, clusterCode string) error {
+	if spec == nil {
+		return fmt.Errorf("k8s: companion proxy spec is nil")
+	}
+	clientset, err := p.manager.Clientset(ctx, spec.HostID)
 	if err != nil {
 		return err
 	}
-	ns := cfg.Namespace
+	ns := spec.Namespace
 	deploymentName, serviceName, jarCMName := ProxyResourceNames(clusterCode)
-	if cfg.JavaProxy.DeploymentName != "" {
-		deploymentName = cfg.JavaProxy.DeploymentName
+	if spec.JavaProxy.DeploymentName != "" {
+		deploymentName = spec.JavaProxy.DeploymentName
 	}
-	if cfg.JavaProxy.ServiceName != "" {
-		serviceName = cfg.JavaProxy.ServiceName
+	if spec.JavaProxy.ServiceName != "" {
+		serviceName = spec.JavaProxy.ServiceName
 	}
 	var errs []string
 	var forbidden []string
@@ -763,17 +787,27 @@ type ProxyStatus struct {
 }
 
 func (p *JavaProxyManager) GetProxyStatus(ctx context.Context, cfg *SessionConfig, clusterCode string) (*ProxyStatus, error) {
-	clientset, err := p.manager.Clientset(ctx, cfg.HostID)
+	if cfg == nil {
+		return nil, fmt.Errorf("k8s: session config is nil")
+	}
+	return p.GetProxyStatusWithSpec(ctx, cfg.CompanionProxySpec(), clusterCode)
+}
+
+func (p *JavaProxyManager) GetProxyStatusWithSpec(ctx context.Context, spec *CompanionProxySpec, clusterCode string) (*ProxyStatus, error) {
+	if spec == nil {
+		return nil, fmt.Errorf("k8s: companion proxy spec is nil")
+	}
+	clientset, err := p.manager.Clientset(ctx, spec.HostID)
 	if err != nil {
 		return nil, err
 	}
-	ns := cfg.Namespace
+	ns := spec.Namespace
 	deploymentName, serviceName, _ := ProxyResourceNames(clusterCode)
-	if cfg.JavaProxy.DeploymentName != "" {
-		deploymentName = cfg.JavaProxy.DeploymentName
+	if spec.JavaProxy.DeploymentName != "" {
+		deploymentName = spec.JavaProxy.DeploymentName
 	}
-	if cfg.JavaProxy.ServiceName != "" {
-		serviceName = cfg.JavaProxy.ServiceName
+	if spec.JavaProxy.ServiceName != "" {
+		serviceName = spec.JavaProxy.ServiceName
 	}
 	status := &ProxyStatus{DeploymentName: deploymentName, ServiceName: serviceName, PodEvents: []string{}}
 	dep, err := clientset.AppsV1().Deployments(ns).Get(ctx, deploymentName, metav1.GetOptions{})
@@ -807,21 +841,31 @@ func (p *JavaProxyManager) GetProxyStatus(ctx context.Context, cfg *SessionConfi
 	return status, nil
 }
 
-func resolveProxyDeploymentName(cfg *SessionConfig, clusterCode string) string {
+func resolveProxyDeploymentNameForSpec(spec *CompanionProxySpec, clusterCode string) string {
 	deploymentName, _, _ := ProxyResourceNames(clusterCode)
-	if cfg.JavaProxy.DeploymentName != "" {
-		deploymentName = cfg.JavaProxy.DeploymentName
+	if spec != nil && spec.JavaProxy.DeploymentName != "" {
+		deploymentName = spec.JavaProxy.DeploymentName
 	}
 	return deploymentName
 }
 
 func (p *JavaProxyManager) StopProxy(ctx context.Context, cfg *SessionConfig, clusterCode string) error {
-	clientset, err := p.manager.Clientset(ctx, cfg.HostID)
+	if cfg == nil {
+		return fmt.Errorf("k8s: session config is nil")
+	}
+	return p.StopProxyWithSpec(ctx, cfg.CompanionProxySpec(), clusterCode)
+}
+
+func (p *JavaProxyManager) StopProxyWithSpec(ctx context.Context, spec *CompanionProxySpec, clusterCode string) error {
+	if spec == nil {
+		return fmt.Errorf("k8s: companion proxy spec is nil")
+	}
+	clientset, err := p.manager.Clientset(ctx, spec.HostID)
 	if err != nil {
 		return err
 	}
-	deploymentName := resolveProxyDeploymentName(cfg, clusterCode)
-	dep, err := clientset.AppsV1().Deployments(cfg.Namespace).Get(ctx, deploymentName, metav1.GetOptions{})
+	deploymentName := resolveProxyDeploymentNameForSpec(spec, clusterCode)
+	dep, err := clientset.AppsV1().Deployments(spec.Namespace).Get(ctx, deploymentName, metav1.GetOptions{})
 	if err != nil {
 		return fmt.Errorf("k8s: get proxy deployment failed: %w", err)
 	}
@@ -829,41 +873,61 @@ func (p *JavaProxyManager) StopProxy(ctx context.Context, cfg *SessionConfig, cl
 		return errResourceConflict("deployment", deploymentName)
 	}
 	patch := []byte(`{"spec":{"replicas":0}}`)
-	if _, err := clientset.AppsV1().Deployments(cfg.Namespace).Patch(ctx, deploymentName, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
+	if _, err := clientset.AppsV1().Deployments(spec.Namespace).Patch(ctx, deploymentName, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
 		return fmt.Errorf("k8s: stop proxy deployment failed: %w", err)
 	}
 	return nil
 }
 
 func (p *JavaProxyManager) RestartProxy(ctx context.Context, cfg *SessionConfig, clusterCode string, clusterID uint, epoch string) error {
-	if _, err := p.EnsureProxy(ctx, cfg, clusterCode, clusterID, epoch); err != nil {
+	if cfg == nil {
+		return fmt.Errorf("k8s: session config is nil")
+	}
+	return p.RestartProxyWithSpec(ctx, cfg.CompanionProxySpec(), clusterCode, clusterID, epoch)
+}
+
+func (p *JavaProxyManager) RestartProxyWithSpec(ctx context.Context, spec *CompanionProxySpec, clusterCode string, clusterID uint, epoch string) error {
+	if spec == nil {
+		return fmt.Errorf("k8s: companion proxy spec is nil")
+	}
+	if _, err := p.EnsureProxyWithSpec(ctx, spec, clusterCode, clusterID, epoch); err != nil {
 		return err
 	}
-	clientset, err := p.manager.Clientset(ctx, cfg.HostID)
+	clientset, err := p.manager.Clientset(ctx, spec.HostID)
 	if err != nil {
 		return err
 	}
-	deploymentName := resolveProxyDeploymentName(cfg, clusterCode)
+	deploymentName := resolveProxyDeploymentNameForSpec(spec, clusterCode)
 	restartedAt := time.Now().UTC().Format(time.RFC3339)
 	patch := []byte(fmt.Sprintf(`{"spec":{"template":{"metadata":{"annotations":{"kubectl.kubernetes.io/restartedAt":%q}}}}}`, restartedAt))
-	if _, err := clientset.AppsV1().Deployments(cfg.Namespace).Patch(ctx, deploymentName, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
+	if _, err := clientset.AppsV1().Deployments(spec.Namespace).Patch(ctx, deploymentName, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
 		return fmt.Errorf("k8s: restart proxy deployment failed: %w", err)
 	}
 	return nil
 }
 
 func (p *JavaProxyManager) GetProxyLogs(ctx context.Context, cfg *SessionConfig, clusterCode string, tailLines int64) (string, string, error) {
-	clientset, err := p.manager.Clientset(ctx, cfg.HostID)
+	if cfg == nil {
+		return "", "", fmt.Errorf("k8s: session config is nil")
+	}
+	return p.GetProxyLogsWithSpec(ctx, cfg.CompanionProxySpec(), clusterCode, tailLines)
+}
+
+func (p *JavaProxyManager) GetProxyLogsWithSpec(ctx context.Context, spec *CompanionProxySpec, clusterCode string, tailLines int64) (string, string, error) {
+	if spec == nil {
+		return "", "", fmt.Errorf("k8s: companion proxy spec is nil")
+	}
+	clientset, err := p.manager.Clientset(ctx, spec.HostID)
 	if err != nil {
 		return "", "", err
 	}
-	deploymentName := resolveProxyDeploymentName(cfg, clusterCode)
-	dep, err := clientset.AppsV1().Deployments(cfg.Namespace).Get(ctx, deploymentName, metav1.GetOptions{})
+	deploymentName := resolveProxyDeploymentNameForSpec(spec, clusterCode)
+	dep, err := clientset.AppsV1().Deployments(spec.Namespace).Get(ctx, deploymentName, metav1.GetOptions{})
 	if err != nil {
 		return "", "", fmt.Errorf("k8s: get proxy deployment failed: %w", err)
 	}
 	selector := labels.SelectorFromSet(dep.Spec.Selector.MatchLabels).String()
-	pods, err := clientset.CoreV1().Pods(cfg.Namespace).List(ctx, metav1.ListOptions{LabelSelector: selector})
+	pods, err := clientset.CoreV1().Pods(spec.Namespace).List(ctx, metav1.ListOptions{LabelSelector: selector})
 	if err != nil {
 		return "", "", fmt.Errorf("k8s: list proxy pods failed: %w", err)
 	}
@@ -889,7 +953,7 @@ func (p *JavaProxyManager) GetProxyLogs(ctx context.Context, cfg *SessionConfig,
 	}
 	const maxLogBytes int64 = 2 * 1024 * 1024
 	limitBytes := maxLogBytes
-	stream, err := clientset.CoreV1().Pods(cfg.Namespace).GetLogs(podName, &corev1.PodLogOptions{
+	stream, err := clientset.CoreV1().Pods(spec.Namespace).GetLogs(podName, &corev1.PodLogOptions{
 		TailLines:  &tailLines,
 		LimitBytes: &limitBytes,
 	}).Stream(ctx)

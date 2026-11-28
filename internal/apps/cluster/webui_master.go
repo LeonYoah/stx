@@ -19,18 +19,19 @@ package cluster
 
 import (
 	"context"
-	"github.com/LeonYoah/stx/internal/pkg/locale"
+	"errors"
 	"net/http"
+	"net/http/httputil"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/LeonYoah/stx/internal/pkg/k8s"
+	"github.com/LeonYoah/stx/internal/pkg/locale"
 	"github.com/LeonYoah/stx/internal/seatunnel"
 	"github.com/gin-gonic/gin"
-	"net/http/httputil"
-	"net/url"
 )
 
 const (
@@ -212,7 +213,19 @@ func (h *Handler) GetWebUIEndpoints(c *gin.Context) {
 		c.JSON(h.getStatusCodeForError(err), WebUIEndpointsResponse{ErrorMsg: err.Error()})
 		return
 	}
+	if !clusterInfo.Capabilities().SupportsClusterWebUI {
+		c.JSON(http.StatusOK, WebUIEndpointsResponse{Data: &WebUIEndpoints{
+			Available:       false,
+			Reason:          "unsupported_infra_type",
+			JobPathTemplate: "#/jobs/{job_id}",
+		}})
+		return
+	}
 	if clusterInfo.IsKubernetes() {
+		if clusterInfo.IsK8sAppInstance() {
+			c.JSON(http.StatusOK, WebUIEndpointsResponse{Data: h.k8sAppInstanceWebUIEndpoints(c.Request.Context(), clusterInfo)})
+			return
+		}
 		c.JSON(http.StatusOK, WebUIEndpointsResponse{Data: k8sWebUIEndpoints(uint(clusterID))})
 		return
 	}
@@ -252,22 +265,110 @@ func (h *Handler) GetWebUIEndpoints(c *gin.Context) {
 	c.JSON(http.StatusOK, WebUIEndpointsResponse{Data: result})
 }
 
+func (h *Handler) k8sAppInstanceWebUIEndpoints(ctx context.Context, clusterObj *Cluster) *WebUIEndpoints {
+	unavailable := func(reason string) *WebUIEndpoints {
+		return &WebUIEndpoints{
+			Available:       false,
+			Reason:          reason,
+			JobPathTemplate: "#/jobs/{job_id}",
+		}
+	}
+	if clusterObj == nil || clusterObj.Status != ClusterStatusRunning {
+		return unavailable("application_not_running")
+	}
+	base, rt, err := h.service.resolveK8sAppInstanceWebUIEndpoint(ctx, clusterObj)
+	if err != nil {
+		return unavailable(err.Error())
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, webUIMasterProbeTimeout)
+	defer cancel()
+	req, reqErr := http.NewRequestWithContext(probeCtx, http.MethodGet, strings.TrimRight(base, "/")+"/overview", nil)
+	if reqErr != nil {
+		return unavailable("master_unreachable")
+	}
+	client := &http.Client{Transport: rt, Timeout: webUIMasterProbeTimeout}
+	resp, probeErr := client.Do(req)
+	if probeErr != nil {
+		return unavailable("master_unreachable")
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden || resp.StatusCode >= 500 {
+		return unavailable("master_unreachable")
+	}
+	return k8sWebUIEndpoints(clusterObj.ID)
+}
+
+func (s *Service) resolveK8sAppInstanceWebUIEndpoint(ctx context.Context, clusterObj *Cluster) (string, http.RoundTripper, error) {
+	if s.k8sManager == nil || clusterObj == nil {
+		return "", nil, errors.New("application_not_running")
+	}
+	meta := clusterObj.K8sApplicationInstanceInfo()
+	if meta == nil || strings.TrimSpace(meta.ApplicationID) == "" || meta.HostID == 0 {
+		return "", nil, errors.New("application_not_running")
+	}
+	st, err := k8s.NewApplicationManager(s.k8sManager).GetApplicationStatus(ctx, meta.HostID, meta.Namespace, meta.ApplicationID)
+	if err != nil || st == nil || st.State != k8s.AppStateRunning {
+		return "", nil, errors.New("application_not_running")
+	}
+	podName := strings.TrimSpace(st.MasterPodName)
+	podIP := strings.TrimSpace(st.MasterPodIP)
+	if podName == "" {
+		podName = strings.TrimSpace(meta.MasterPodName)
+	}
+	if podIP == "" {
+		podIP = strings.TrimSpace(meta.MasterPodIP)
+	}
+	port := meta.MasterHTTPPort
+	if port <= 0 {
+		port = 8080
+	}
+	accessMode := k8s.AccessMode(strings.TrimSpace(meta.AccessMode))
+	if accessMode == "" {
+		accessMode = k8s.AccessModeInCluster
+	}
+	transport := k8s.NewTransport(s.k8sManager, meta.HostID, meta.Namespace, accessMode, "")
+	base, rt, epErr := transport.PodEndpoint(ctx, podName, podIP, port)
+	if epErr != nil {
+		return "", nil, errors.New("master_unreachable")
+	}
+	return base, rt, nil
+}
+
 func (h *Handler) proxyK8sWebUI(c *gin.Context, clusterObj *Cluster, clusterID uint) {
-	cfg := clusterObj.K8sSessionConfig()
-	if cfg == nil || h.service.k8sManager == nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error_msg": locale.Pick(c.Request.Context(), "K8s 会话配置缺失", "K8s session config missing")})
+	if !clusterObj.Capabilities().SupportsClusterWebUI {
+		c.JSON(http.StatusBadRequest, gin.H{"error_msg": locale.Pick(c.Request.Context(), "当前集群部署模式不支持 SeaTunnel Web UI", "SeaTunnel Web UI is not supported for this cluster deployment mode")})
 		return
 	}
-	transport := k8s.NewTransport(h.service.k8sManager, cfg.HostID, cfg.Namespace, cfg.AccessMode, cfg.ExternalBaseURL)
-	base, err := k8s.ResolveMasterBaseURL(c.Request.Context(), h.service.k8sManager, cfg, clusterObj.EffectiveClusterCode())
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error_msg": err.Error()})
-		return
-	}
-	rt, err := transport.RoundTripper(c.Request.Context())
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error_msg": err.Error()})
-		return
+	var base string
+	var rt http.RoundTripper
+	var err error
+	if clusterObj.IsK8sAppInstance() {
+		if clusterObj.Status != ClusterStatusRunning {
+			c.JSON(http.StatusBadRequest, gin.H{"error_msg": locale.Pick(c.Request.Context(), "Application 实例未处于运行态，无法访问 Web UI", "Application instance is not running; Web UI is unavailable")})
+			return
+		}
+		base, rt, err = h.service.resolveK8sAppInstanceWebUIEndpoint(c.Request.Context(), clusterObj)
+		if err != nil {
+			c.JSON(http.StatusBadGateway, gin.H{"error_msg": locale.Pick(c.Request.Context(), "Application 实例 Master Web UI 当前不可达", "Application instance Master Web UI is currently unreachable")})
+			return
+		}
+	} else {
+		cfg := clusterObj.K8sSessionConfig()
+		if cfg == nil || h.service.k8sManager == nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error_msg": locale.Pick(c.Request.Context(), "K8s 会话配置缺失", "K8s session config missing")})
+			return
+		}
+		transport := k8s.NewTransport(h.service.k8sManager, cfg.HostID, cfg.Namespace, cfg.AccessMode, cfg.ExternalBaseURL)
+		base, err = k8s.ResolveMasterBaseURL(c.Request.Context(), h.service.k8sManager, cfg, clusterObj.EffectiveClusterCode())
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error_msg": err.Error()})
+			return
+		}
+		rt, err = transport.RoundTripper(c.Request.Context())
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error_msg": err.Error()})
+			return
+		}
 	}
 	target, err := url.Parse(base)
 	if err != nil {

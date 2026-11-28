@@ -368,32 +368,14 @@ func (s *Service) resolveK8sServiceAccountWithRBAC(ctx context.Context, hostID u
 	return "", false
 }
 
-func (s *Service) resolveK8sJavaProxyTarget(ctx context.Context, cluster *Cluster) (*k8s.SessionConfig, string, error) {
-	cfg := cluster.K8sSessionConfig()
-	if cfg == nil {
-		return nil, "", errors.New("cluster: k8s session config missing")
-	}
-	targetCfg := cfg
-	targetCode := cluster.EffectiveClusterCode()
-	if cfg.JavaProxy.Mode == k8s.JavaProxyModeReuseCluster && cfg.JavaProxy.ReuseClusterID > 0 {
-		if reuse, err := s.repo.GetByID(ctx, cfg.JavaProxy.ReuseClusterID, false); err == nil && reuse != nil {
-			if reuseCfg := reuse.K8sSessionConfig(); reuseCfg != nil {
-				targetCfg = reuseCfg
-				targetCode = reuse.EffectiveClusterCode()
-			}
-		}
-	}
-	return targetCfg, targetCode, nil
-}
-
 func (s *Service) EnsureK8sJavaProxy(ctx context.Context, cluster *Cluster) *K8sProxyStatus {
 	status := &K8sProxyStatus{PodEvents: []string{}}
-	cfg := cluster.K8sSessionConfig()
-	if cfg == nil || s.k8sManager == nil || s.k8sJarLoader == nil {
-		status.Message = "k8s session config or dependencies missing"
+	spec := cluster.K8sCompanionProxyConfig()
+	if spec == nil || s.k8sManager == nil || s.k8sJarLoader == nil {
+		status.Message = "k8s companion proxy config or dependencies missing"
 		return status
 	}
-	mode := cfg.JavaProxy.Mode
+	mode := spec.JavaProxy.Mode
 	if mode == "" {
 		mode = k8s.JavaProxyModeManaged
 	}
@@ -405,35 +387,37 @@ func (s *Service) EnsureK8sJavaProxy(ctx context.Context, cluster *Cluster) *K8s
 	code := cluster.EffectiveClusterCode()
 	proxyMgr := k8s.NewJavaProxyManager(s.k8sManager, s.k8sJarLoader)
 	if mode == k8s.JavaProxyModeManaged {
+		deploySpec := spec.Clone()
+		s.enrichStandaloneProxyPullSecrets(ctx, deploySpec)
 		epoch := seatunnel.ProxyEpochForVersion(cluster.Version)
-		if _, err := proxyMgr.EnsureProxy(ctx, cfg, code, cluster.ID, epoch); err != nil {
+		if _, err := proxyMgr.EnsureProxyWithSpec(ctx, deploySpec, code, cluster.ID, epoch); err != nil {
 			status.Message = err.Error()
 			return status
 		}
 	}
 
 	if mode == k8s.JavaProxyModeExternal {
-		if cfg.JavaProxy.ExternalURL == "" {
+		if spec.JavaProxy.ExternalURL == "" {
 			status.Message = "java proxy external_url is empty"
 			return status
 		}
-		status.ServiceURL = strings.TrimRight(cfg.JavaProxy.ExternalURL, "/")
+		status.ServiceURL = strings.TrimRight(spec.JavaProxy.ExternalURL, "/")
 		probeExternalProxy(status, status.ServiceURL)
 		return status
 	}
-	targetCfg, targetCode, err := s.resolveK8sJavaProxyTarget(ctx, cluster)
+	targetSpec, targetCode, err := s.ResolveK8sCompanionProxyTarget(ctx, cluster)
 	if err != nil {
 		status.Message = err.Error()
 		return status
 	}
-	baseURL, err := k8s.ResolveJavaProxyBaseURL(ctx, s.k8sManager, targetCfg, targetCode)
+	baseURL, err := k8s.ResolveCompanionProxyBaseURL(ctx, s.k8sManager, targetSpec, targetCode)
 	if err != nil {
 		status.Message = err.Error()
 		return status
 	}
 	status.ServiceURL = baseURL
 
-	transport := k8s.NewTransport(s.k8sManager, targetCfg.HostID, targetCfg.Namespace, targetCfg.AccessMode, targetCfg.ExternalBaseURL)
+	transport := k8s.NewTransport(s.k8sManager, targetSpec.HostID, targetSpec.Namespace, targetSpec.AccessMode, targetSpec.ExternalBaseURL)
 	client, err := transport.HTTPClient(ctx, 5*time.Second)
 	if err != nil {
 		status.Message = err.Error()
@@ -453,7 +437,7 @@ func (s *Service) EnsureK8sJavaProxy(ctx context.Context, cluster *Cluster) *K8s
 		}
 		if time.Now().After(deadline) {
 			status.Message = "proxy healthz probe timeout"
-			if ps, psErr := proxyMgr.GetProxyStatus(ctx, cfg, code); psErr == nil && ps != nil {
+			if ps, psErr := proxyMgr.GetProxyStatusWithSpec(ctx, targetSpec, targetCode); psErr == nil && ps != nil {
 				status.PodEvents = ps.PodEvents
 			}
 			break
@@ -484,12 +468,15 @@ func probeExternalProxy(status *K8sProxyStatus, baseURL string) {
 }
 
 func (s *Service) DeleteK8sJavaProxy(ctx context.Context, cluster *Cluster) error {
-	cfg := cluster.K8sSessionConfig()
-	if cfg == nil || s.k8sManager == nil {
+	spec := cluster.K8sCompanionProxyConfig()
+	if spec == nil || s.k8sManager == nil {
+		return nil
+	}
+	if spec.JavaProxy.Mode == k8s.JavaProxyModeReuseCluster || spec.JavaProxy.Mode == k8s.JavaProxyModeExternal || spec.JavaProxy.Mode == k8s.JavaProxyModeDisabled {
 		return nil
 	}
 	proxyMgr := k8s.NewJavaProxyManager(s.k8sManager, s.k8sJarLoader)
-	return proxyMgr.DeleteProxy(ctx, cfg, cluster.EffectiveClusterCode())
+	return proxyMgr.DeleteProxyWithSpec(ctx, spec, cluster.EffectiveClusterCode())
 }
 
 func (s *Service) UninstallK8sSession(ctx context.Context, cluster *Cluster) error {
@@ -505,6 +492,9 @@ func (s *Service) UninstallK8sSession(ctx context.Context, cluster *Cluster) err
 }
 
 func (s *Service) ScaleK8sComponent(ctx context.Context, cluster *Cluster, component string, replicas int) error {
+	if cluster == nil || !cluster.Capabilities().SupportsScale {
+		return errors.New("cluster: scaling is not supported for this deployment mode")
+	}
 	cfg, err := s.requireK8sSession(cluster)
 	if err != nil {
 		return err
@@ -535,6 +525,9 @@ func (s *Service) ScaleK8sComponent(ctx context.Context, cluster *Cluster, compo
 }
 
 func (s *Service) RolloutRestartK8s(ctx context.Context, cluster *Cluster, component string) error {
+	if cluster == nil || !cluster.Capabilities().SupportsRolloutRestart {
+		return errors.New("cluster: rollout restart is not supported for this deployment mode")
+	}
 	cfg, err := s.requireK8sSession(cluster)
 	if err != nil {
 		return err
@@ -544,6 +537,9 @@ func (s *Service) RolloutRestartK8s(ctx context.Context, cluster *Cluster, compo
 }
 
 func (s *Service) UpgradeK8sImage(ctx context.Context, cluster *Cluster, image string, targetVersion ...string) error {
+	if cluster == nil || !cluster.Capabilities().SupportsImageUpgrade {
+		return errors.New("cluster: immutable image upgrade is not supported for this deployment mode")
+	}
 	cfg, err := s.requireK8sSession(cluster)
 	if err != nil {
 		return err
@@ -644,49 +640,11 @@ func imageTagVersion(image string) string {
 }
 
 func (s *Service) GetK8sPods(ctx context.Context, cluster *Cluster) ([]*k8s.PodInfo, error) {
-	if cluster != nil && cluster.IsK8sAppTemplate() {
-		return []*k8s.PodInfo{}, nil
-	}
-	if cluster != nil && cluster.IsK8sAppInstance() {
-		return s.getK8sAppInstancePods(ctx, cluster)
-	}
-	cfg, err := s.requireK8sSession(cluster)
-	if err != nil {
-		return nil, err
-	}
-	ops := k8s.NewSessionManager(s.k8sManager)
-	return ops.SessionPods(ctx, cfg, cluster.EffectiveClusterCode())
+	return s.ListK8sRuntimePods(ctx, cluster)
 }
 
 func (s *Service) GetK8sPodLogs(ctx context.Context, cluster *Cluster, podName string, tailLines int) (string, error) {
-	if cluster != nil && cluster.IsK8sAppInstance() {
-		return s.getK8sAppInstancePodLogs(ctx, cluster, podName, tailLines)
-	}
-	cfg, err := s.requireK8sSession(cluster)
-	if err != nil {
-		return "", err
-	}
-	ops := k8s.NewSessionManager(s.k8sManager)
-
-	allowed := false
-	if pods, err := ops.SessionPods(ctx, cfg, cluster.EffectiveClusterCode()); err == nil {
-		for _, pod := range pods {
-			if pod.Name == podName {
-				allowed = true
-				break
-			}
-		}
-	}
-	if !allowed {
-		proxyDeployment, _, _ := k8s.ProxyResourceNames(cluster.EffectiveClusterCode())
-		if strings.HasPrefix(podName, proxyDeployment+"-") {
-			allowed = true
-		}
-	}
-	if !allowed {
-		return "", fmt.Errorf("cluster: pod %q does not belong to this cluster", podName)
-	}
-	return ops.PodLogs(ctx, cfg, podName, int64(tailLines), nil)
+	return s.ReadK8sPodLogs(ctx, cluster, podName, int64(tailLines), nil)
 }
 
 func (s *Service) DeleteK8sPod(ctx context.Context, cluster *Cluster, podName string) error {
@@ -713,15 +671,14 @@ func (s *Service) DeleteK8sPod(ctx context.Context, cluster *Cluster, podName st
 }
 
 func (s *Service) ReadK8sConfigMap(ctx context.Context, cluster *Cluster) (map[string]string, error) {
-	if cluster != nil && cluster.IsK8sAppTemplate() {
-		return s.readK8sAppTemplateConfigMap(ctx, cluster)
-	}
-	cfg, err := s.requireK8sSession(cluster)
+	_, files, err := s.ReadK8sEffectiveConfigFiles(ctx, cluster)
 	if err != nil {
 		return nil, err
 	}
-	ops := k8s.NewSessionManager(s.k8sManager)
-	return ops.ReadConfigMap(ctx, cfg)
+	if files == nil {
+		return map[string]string{}, nil
+	}
+	return files, nil
 }
 
 func (s *Service) WriteK8sConfigMapFile(ctx context.Context, cluster *Cluster, fileName, content string, restart bool) error {
@@ -1070,7 +1027,7 @@ func (s *Service) ListK8sImageConnectors(ctx context.Context, clusterID uint) ([
 }
 
 func (s *Service) executeK8sLifecycleOperation(ctx context.Context, cluster *Cluster, operation OperationType) (*OperationResult, error) {
-	if cluster != nil && cluster.IsApplication() {
+	if cluster == nil || !cluster.Capabilities().HasPersistentNodes {
 		return nil, errors.New("cluster: start/stop/restart is not supported for kubernetes application templates or ephemeral instances")
 	}
 	cfg, err := s.requireK8sSession(cluster)
@@ -1185,23 +1142,34 @@ func (s *Service) executeK8sLifecycleOperation(ctx context.Context, cluster *Clu
 }
 
 func (s *Service) ensureK8sRegistryCredential(ctx context.Context, cfg *k8s.SessionConfig, cluster *Cluster) error {
-	if s.k8sManager == nil {
+	if cfg == nil {
 		return nil
 	}
-	strategy := k8s.NormalizeImagePullStrategy(cfg.ImagePullStrategy)
+	spec := cfg.CompanionProxySpec()
+	if err := s.ensureK8sRegistryCredentialForSpec(ctx, spec, cluster); err != nil {
+		return err
+	}
+	cfg.ImagePullSecrets = append([]string(nil), spec.ImagePullSecrets...)
+	return nil
+}
+
+func (s *Service) ensureK8sRegistryCredentialForSpec(ctx context.Context, spec *k8s.CompanionProxySpec, cluster *Cluster) error {
+	if s.k8sManager == nil || spec == nil {
+		return nil
+	}
+	strategy := k8s.NormalizeImagePullStrategy(spec.ImagePullStrategy)
 	if strategy == k8s.ImagePullStrategyClusterGlobal {
-		cfg.ImagePullSecrets = nil
+		spec.ImagePullSecrets = nil
 		return nil
 	}
-	imageRef := strings.TrimSpace(cfg.Image)
+	imageRef := strings.TrimSpace(spec.Image)
 	if imageRef == "" {
 		return nil
 	}
 	names := k8s.ResourceNamesFor(cluster.EffectiveClusterCode())
-	for _, secretName := range cfg.ImagePullSecrets {
+	for _, secretName := range spec.ImagePullSecrets {
 		trimmed := strings.TrimSpace(secretName)
 		if trimmed != "" && trimmed != names.RegistryCredentialSecret {
-
 			return nil
 		}
 	}
@@ -1219,64 +1187,63 @@ func (s *Service) ensureK8sRegistryCredential(ctx context.Context, cfg *k8s.Sess
 	if err != nil || row == nil || !row.HasCredentials() {
 		return nil
 	}
-	clientset, err := s.k8sManager.Clientset(ctx, cfg.HostID)
+	clientset, err := s.k8sManager.Clientset(ctx, spec.HostID)
 	if err != nil {
 		return err
 	}
-
-	if saSecrets, saErr := k8s.ServiceAccountPullSecrets(ctx, clientset, cfg.Namespace, cfg.ServiceAccount); saErr == nil && len(saSecrets) > 0 {
+	if saSecrets, saErr := k8s.ServiceAccountPullSecrets(ctx, clientset, spec.Namespace, spec.ServiceAccount); saErr == nil && len(saSecrets) > 0 {
 		return nil
 	}
 	password, err := row.DecryptPassword()
 	if err != nil {
 		return fmt.Errorf("cluster: decrypt registry credential: %w", err)
 	}
-	if err := k8s.EnsureNamespace(ctx, clientset, cfg.Namespace); err != nil {
+	if err := k8s.EnsureNamespace(ctx, clientset, spec.Namespace); err != nil {
 		return err
 	}
-	secretName, err := k8s.EnsureRegistryCredentialSecret(ctx, clientset, cfg.Namespace, cluster.EffectiveClusterCode(), row.Host, row.Username, password)
+	secretName, err := k8s.EnsureRegistryCredentialSecret(ctx, clientset, spec.Namespace, cluster.EffectiveClusterCode(), row.Host, row.Username, password)
 	if err != nil {
 		if apierrors.IsForbidden(err) {
 			return fmt.Errorf("%w: %s", ErrRegistrySecretForbidden, fmt.Sprintf(locale.Pick(ctx, "缺少命名空间 secrets 写权限，无法为仓库 %s 自动代建拉取 Secret；请授予 secrets 权限、切换为「集群已全局配置」，或指定已有 imagePullSecrets", "missing namespace secrets write permission to auto-create pull secret for registry %s; grant secrets permissions, select cluster-global pull, or specify an existing imagePullSecret"), row.Host))
 		}
 		return err
 	}
-	for _, existing := range cfg.ImagePullSecrets {
+	for _, existing := range spec.ImagePullSecrets {
 		if existing == secretName {
 			return nil
 		}
 	}
-	cfg.ImagePullSecrets = append(cfg.ImagePullSecrets, secretName)
+	spec.ImagePullSecrets = append(spec.ImagePullSecrets, secretName)
 	return nil
 }
 
-func (s *Service) syncCompanionProxySAPullSecrets(ctx context.Context, cfg *k8s.ApplicationTemplateConfig, companionCfg *k8s.SessionConfig) {
-	if s.k8sManager == nil || cfg == nil || companionCfg == nil {
+func (s *Service) enrichStandaloneProxyPullSecrets(ctx context.Context, spec *k8s.CompanionProxySpec) {
+	if s.k8sManager == nil || spec == nil || !spec.Standalone {
 		return
 	}
-	if len(companionCfg.ImagePullSecrets) > 0 || k8s.NormalizeImagePullStrategy(cfg.ImagePullStrategy) == k8s.ImagePullStrategyClusterGlobal {
+	if len(spec.ImagePullSecrets) > 0 || k8s.NormalizeImagePullStrategy(spec.ImagePullStrategy) == k8s.ImagePullStrategyClusterGlobal {
 		return
 	}
-	engineSA := strings.TrimSpace(cfg.ServiceAccount)
+	engineSA := strings.TrimSpace(spec.ServiceAccount)
 	if engineSA == "" || engineSA == "default" {
 		return
 	}
-	clientset, err := s.k8sManager.Clientset(ctx, cfg.HostID)
+	clientset, err := s.k8sManager.Clientset(ctx, spec.HostID)
 	if err != nil {
 		return
 	}
-	engineSecrets, err := k8s.ServiceAccountPullSecrets(ctx, clientset, cfg.Namespace, engineSA)
+	engineSecrets, err := k8s.ServiceAccountPullSecrets(ctx, clientset, spec.Namespace, engineSA)
 	if err != nil || len(engineSecrets) == 0 {
 		return
 	}
-	defaultSecrets, _ := k8s.ServiceAccountPullSecrets(ctx, clientset, cfg.Namespace, "default")
+	defaultSecrets, _ := k8s.ServiceAccountPullSecrets(ctx, clientset, spec.Namespace, "default")
 	defaultSet := make(map[string]struct{}, len(defaultSecrets))
 	for _, name := range defaultSecrets {
 		defaultSet[name] = struct{}{}
 	}
 	for _, name := range engineSecrets {
 		if _, ok := defaultSet[name]; !ok {
-			companionCfg.ImagePullSecrets = append(companionCfg.ImagePullSecrets, name)
+			spec.ImagePullSecrets = append(spec.ImagePullSecrets, name)
 		}
 	}
 }

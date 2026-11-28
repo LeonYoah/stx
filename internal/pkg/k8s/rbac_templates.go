@@ -136,8 +136,8 @@ rules:
 `)
 	}
 	if opts.IncludeAppSubmitRules {
-		b.WriteString(`  # --- 可选块：支持提交、观测与回收 Kubernetes Application 作业（OwnerReference 级联清理，不授予 Secret/Service/常驻工作负载删除权）---
-  # --- Optional: Submit, observe, and reclaim Kubernetes Application jobs (OwnerReference cascades GC; no Secret/Service/workload delete) ---
+		b.WriteString(`  # --- 可选块：支持提交、观测与回收 Kubernetes Application 作业（含 job.conf Secret 读取、创建与回滚清理；删除模板 Proxy 或托管 ConfigMap 请同时勾选删除权限）---
+  # --- Optional: Submit, observe, and reclaim Kubernetes Application jobs (includes job.conf Secret get/create/delete rollback; enable Delete rules to delete template Proxy or managed ConfigMaps) ---
   - apiGroups: ["batch"]
     resources: ["jobs"]
     verbs: ["get", "list", "create", "patch", "delete"]
@@ -149,7 +149,7 @@ rules:
     verbs: ["list"]
   - apiGroups: [""]
     resources: ["secrets"]
-    verbs: ["create"]
+    verbs: ["get", "create", "delete"]
 `)
 	}
 

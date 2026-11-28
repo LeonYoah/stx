@@ -29,18 +29,12 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// executeK8sSTXJavaProxyCommand 是六个标准 Proxy 接口的 K8s 适配层：
-// 把 K8s 伴生 Proxy 的 Deployment 语义映射成与物理机一致的 *STXJavaProxyStatus，
-// 前端无需感知基础设施差异。
-// executeK8sSTXJavaProxyCommand adapts the six standard proxy APIs for K8s: the companion
-// proxy Deployment semantics are mapped onto the same *STXJavaProxyStatus contract used by
-// bare-metal clusters so the frontend never needs to care about infrastructure differences.
 func (s *Service) executeK8sSTXJavaProxyCommand(ctx context.Context, clusterInfo *Cluster, commandType string) (*STXJavaProxyStatus, error) {
-	cfg := clusterInfo.K8sSessionConfig()
-	if cfg == nil {
-		return nil, fmt.Errorf("cluster: k8s session config missing")
+	spec := clusterInfo.K8sCompanionProxyConfig()
+	if spec == nil {
+		return nil, fmt.Errorf("cluster: k8s companion proxy config missing")
 	}
-	mode := cfg.JavaProxy.Mode
+	mode := spec.JavaProxy.Mode
 	if mode == "" {
 		mode = k8s.JavaProxyModeManaged
 	}
@@ -65,14 +59,16 @@ func (s *Service) executeK8sSTXJavaProxyCommand(ctx context.Context, clusterInfo
 		if mode != k8s.JavaProxyModeManaged {
 			return nil, fmt.Errorf("cluster: stop is only supported for managed java proxy mode")
 		}
-		if err := proxyMgr.StopProxy(ctx, cfg, code); err != nil {
+		if err := proxyMgr.StopProxyWithSpec(ctx, spec, code); err != nil {
 			return s.k8sSTXJavaProxyStatus(ctx, clusterInfo), err
 		}
 		return s.k8sSTXJavaProxyStatus(ctx, clusterInfo), nil
 	case "restart":
 		if mode == k8s.JavaProxyModeManaged {
+			restartSpec := spec.Clone()
+			s.enrichStandaloneProxyPullSecrets(ctx, restartSpec)
 			epoch := seatunnel.ProxyEpochForVersion(clusterInfo.Version)
-			if err := proxyMgr.RestartProxy(ctx, cfg, code, clusterInfo.ID, epoch); err != nil {
+			if err := proxyMgr.RestartProxyWithSpec(ctx, restartSpec, code, clusterInfo.ID, epoch); err != nil {
 				return s.k8sSTXJavaProxyStatus(ctx, clusterInfo), err
 			}
 			return s.k8sSTXJavaProxyStatus(ctx, clusterInfo), nil
@@ -80,21 +76,13 @@ func (s *Service) executeK8sSTXJavaProxyCommand(ctx context.Context, clusterInfo
 		if mode == k8s.JavaProxyModeDisabled {
 			return nil, fmt.Errorf("cluster: java proxy is disabled for this cluster")
 		}
-		// reuse/external 的 Proxy 生命周期不归本集群管，重探活并返回最新状态。
-		// reuse/external proxy lifecycles are not owned by this cluster; re-probe and
-		// return the latest status.
 		return s.k8sSTXJavaProxyStatus(ctx, clusterInfo), nil
 	}
 	return nil, fmt.Errorf("cluster: unsupported stx java proxy command %q", commandType)
 }
 
-// k8sSTXJavaProxyStatus 把 K8s 伴生 Proxy 的实时状态映射为标准契约。
-// 注意 Role 必须留空：前端会把非空 role 拼进 cluster.roles.<role> 翻译键，填值会渲染出"(未定义)"。
-// k8sSTXJavaProxyStatus maps the live state of the companion proxy onto the standard
-// contract. Role must stay empty: the frontend interpolates a non-empty role into the
-// cluster.roles.<role> translation key, which would render as "(undefined)".
 func (s *Service) k8sSTXJavaProxyStatus(ctx context.Context, clusterInfo *Cluster) *STXJavaProxyStatus {
-	cfg := clusterInfo.K8sSessionConfig()
+	spec := clusterInfo.K8sCompanionProxyConfig()
 	status := &STXJavaProxyStatus{
 		ClusterID:   clusterInfo.ID,
 		ClusterName: clusterInfo.Name,
@@ -102,36 +90,32 @@ func (s *Service) k8sSTXJavaProxyStatus(ctx context.Context, clusterInfo *Cluste
 		Service:     "stx_java_proxy",
 		Role:        "",
 	}
-	if cfg == nil {
-		status.Message = "k8s session config missing"
+	if spec == nil {
+		status.Message = "k8s companion proxy config missing"
 		return status
 	}
-	mode := cfg.JavaProxy.Mode
+	mode := spec.JavaProxy.Mode
 	if mode == "" {
 		mode = k8s.JavaProxyModeManaged
 	}
-	port := cfg.JavaProxy.Port
+	port := spec.JavaProxy.Port
 	if port <= 0 {
 		port = 18080
 	}
 	status.Port = port
-	status.JvmOpts = cfg.JavaProxy.JVMOpts
+	status.JvmOpts = spec.JavaProxy.JVMOpts
 	status.Managed = mode == k8s.JavaProxyModeManaged
-	// K8s 无 Agent 上报进程内存，堆上限与 -Xmx 等价，直接从 jvm_opts 派生回填，
-	// 否则前端永远落入 512 MB 兜底默认值。
-	// K8s has no agent-reported process memory; the heap ceiling equals -Xmx, so derive
-	// it from jvm_opts or the frontend falls back to the 512 MB placeholder forever.
 	if xmxMi := k8s.JVMHeapMaxMi(status.JvmOpts); xmxMi > 0 {
 		status.JvmMemory = map[string]interface{}{"maxMemoryMb": xmxMi}
 	}
 
 	code := clusterInfo.EffectiveClusterCode()
 	deploymentName, serviceName, _ := k8s.ProxyResourceNames(code)
-	if cfg.JavaProxy.DeploymentName != "" {
-		deploymentName = cfg.JavaProxy.DeploymentName
+	if spec.JavaProxy.DeploymentName != "" {
+		deploymentName = spec.JavaProxy.DeploymentName
 	}
-	if cfg.JavaProxy.ServiceName != "" {
-		serviceName = cfg.JavaProxy.ServiceName
+	if spec.JavaProxy.ServiceName != "" {
+		serviceName = spec.JavaProxy.ServiceName
 	}
 
 	switch mode {
@@ -140,7 +124,7 @@ func (s *Service) k8sSTXJavaProxyStatus(ctx context.Context, clusterInfo *Cluste
 		return status
 	case k8s.JavaProxyModeExternal:
 		status.HostName = "external"
-		status.Endpoint = strings.TrimRight(cfg.JavaProxy.ExternalURL, "/")
+		status.Endpoint = strings.TrimRight(spec.JavaProxy.ExternalURL, "/")
 		if status.Endpoint != "" && probeK8sProxyHealthzDirect(status.Endpoint) {
 			status.Running = true
 			status.Healthy = true
@@ -150,39 +134,45 @@ func (s *Service) k8sSTXJavaProxyStatus(ctx context.Context, clusterInfo *Cluste
 		return status
 	}
 
-	targetNs := cfg.Namespace
+	targetNs := spec.Namespace
 	targetService := serviceName
-	if mode == k8s.JavaProxyModeReuseCluster && cfg.JavaProxy.ReuseClusterID > 0 {
-		if reuse, err := s.repo.GetByID(ctx, cfg.JavaProxy.ReuseClusterID, false); err == nil && reuse != nil {
-			if reuseCfg := reuse.K8sSessionConfig(); reuseCfg != nil {
-				targetNs = reuseCfg.Namespace
-				_, reuseSvc, _ := k8s.ProxyResourceNames(reuse.EffectiveClusterCode())
-				if reuseCfg.JavaProxy.ServiceName != "" {
-					reuseSvc = reuseCfg.JavaProxy.ServiceName
+	if mode == k8s.JavaProxyModeReuseCluster && spec.JavaProxy.ReuseClusterID > 0 {
+		if targetSpec, targetCode, targetErr := s.ResolveK8sCompanionProxyTarget(ctx, clusterInfo); targetErr == nil && targetSpec != nil {
+			targetNs = targetSpec.Namespace
+			_, reuseSvc, _ := k8s.ProxyResourceNames(targetCode)
+			if targetSpec.JavaProxy.ServiceName != "" {
+				reuseSvc = targetSpec.JavaProxy.ServiceName
+			}
+			targetService = reuseSvc
+			if targetSpec.JavaProxy.Port > 0 {
+				port = targetSpec.JavaProxy.Port
+				status.Port = port
+			}
+			if targetSpec.JavaProxy.JVMOpts != "" {
+				status.JvmOpts = targetSpec.JavaProxy.JVMOpts
+				if xmxMi := k8s.JVMHeapMaxMi(status.JvmOpts); xmxMi > 0 {
+					status.JvmMemory = map[string]interface{}{"maxMemoryMb": xmxMi}
 				}
-				targetService = reuseSvc
 			}
 		}
 		status.HostName = fmt.Sprintf("%s/%s", targetNs, targetService)
 	} else {
-		status.HostName = fmt.Sprintf("%s/%s", cfg.Namespace, deploymentName)
+		status.HostName = fmt.Sprintf("%s/%s", spec.Namespace, deploymentName)
 	}
 	status.Endpoint = fmt.Sprintf("http://%s.%s.svc:%d", targetService, targetNs, port)
 
-	if mode == k8s.JavaProxyModeManaged {
+	if mode == k8s.JavaProxyModeManaged && s.k8sManager != nil {
 		proxyMgr := k8s.NewJavaProxyManager(s.k8sManager, s.k8sJarLoader)
-		if ps, err := proxyMgr.GetProxyStatus(ctx, cfg, code); err == nil && ps != nil {
-			// 读取 Deployment 判定期望副本：spec.replicas == 0 即为 stopped。
-			// Read the deployment for desired replicas: spec.replicas == 0 means stopped.
+		if ps, err := proxyMgr.GetProxyStatusWithSpec(ctx, spec, code); err == nil && ps != nil {
 			desired := int32(1)
-			if clientset, cerr := s.k8sManager.Clientset(ctx, cfg.HostID); cerr == nil {
-				if dep, derr := clientset.AppsV1().Deployments(cfg.Namespace).Get(ctx, deploymentName, metav1.GetOptions{}); derr == nil && dep.Spec.Replicas != nil {
+			if clientset, cerr := s.k8sManager.Clientset(ctx, spec.HostID); cerr == nil {
+				if dep, derr := clientset.AppsV1().Deployments(spec.Namespace).Get(ctx, deploymentName, metav1.GetOptions{}); derr == nil && dep.Spec.Replicas != nil {
 					desired = *dep.Spec.Replicas
 				}
 			}
 			status.Running = ps.Exists && desired > 0
 			if ps.Exists {
-				status.LogPath = firstActiveProxyPodName(ctx, s, cfg, code)
+				status.LogPath = firstActiveProxyPodName(ctx, s, spec, code)
 			}
 			if !status.Running {
 				if len(ps.PodEvents) > 0 {
@@ -193,13 +183,17 @@ func (s *Service) k8sSTXJavaProxyStatus(ctx context.Context, clusterInfo *Cluste
 		}
 	}
 
-	// 探活决定 Healthy：managed/reuse 经 ResolveJavaProxyBaseURL 解析（in_cluster 走集群内 DNS，external 自动走 NodePort 或覆写地址）。
-	// Health probing resolves via ResolveJavaProxyBaseURL (in_cluster DNS or external NodePort/override).
-	if status.Running || mode == k8s.JavaProxyModeReuseCluster {
-		if targetCfg, targetCode, err := s.resolveK8sJavaProxyTarget(ctx, clusterInfo); err == nil {
-			if base, err := k8s.ResolveJavaProxyBaseURL(ctx, s.k8sManager, targetCfg, targetCode); err == nil {
+	if (status.Running || mode == k8s.JavaProxyModeReuseCluster) && s.k8sManager != nil {
+		if targetSpec, targetCode, err := s.ResolveK8sCompanionProxyTarget(ctx, clusterInfo); err == nil {
+			if targetSpec.JavaProxy.Mode == k8s.JavaProxyModeDisabled {
+				status.Running = false
+				status.Healthy = false
+				status.Message = "java proxy disabled"
+				return status
+			}
+			if base, err := k8s.ResolveCompanionProxyBaseURL(ctx, s.k8sManager, targetSpec, targetCode); err == nil {
 				status.Endpoint = base
-				transport := k8s.NewTransport(s.k8sManager, targetCfg.HostID, targetCfg.Namespace, targetCfg.AccessMode, targetCfg.ExternalBaseURL)
+				transport := k8s.NewTransport(s.k8sManager, targetSpec.HostID, targetSpec.Namespace, targetSpec.AccessMode, targetSpec.ExternalBaseURL)
 				if client, err := transport.HTTPClient(ctx, 6*time.Second); err == nil {
 					if resp, err := client.Get(strings.TrimRight(base, "/") + "/healthz"); err == nil {
 						resp.Body.Close()
@@ -216,20 +210,15 @@ func (s *Service) k8sSTXJavaProxyStatus(ctx context.Context, clusterInfo *Cluste
 	return status
 }
 
-// probeK8sProxyHealthzDirect 直连探活外部 Proxy。
-// probeK8sProxyHealthzDirect probes an external proxy endpoint directly.
 func probeK8sProxyHealthzDirect(baseURL string) bool {
 	probe := &K8sProxyStatus{PodEvents: []string{}}
 	probeExternalProxy(probe, baseURL)
 	return probe.Healthy
 }
 
-// firstActiveProxyPodName 返回第一个活跃 Proxy Pod 名（用于日志卡片副标题），失败返回空串。
-// firstActiveProxyPodName returns the first active proxy pod name (for the log card
-// subtitle), or empty on failure.
-func firstActiveProxyPodName(ctx context.Context, s *Service, cfg *k8s.SessionConfig, code string) string {
+func firstActiveProxyPodName(ctx context.Context, s *Service, spec *k8s.CompanionProxySpec, code string) string {
 	proxyMgr := k8s.NewJavaProxyManager(s.k8sManager, s.k8sJarLoader)
-	podName, _, err := proxyMgr.GetProxyLogs(ctx, cfg, code, 1)
+	podName, _, err := proxyMgr.GetProxyLogsWithSpec(ctx, spec, code, 1)
 	if err != nil {
 		return ""
 	}

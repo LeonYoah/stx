@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -34,6 +35,7 @@ import (
 	"github.com/LeonYoah/stx/internal/pkg/infra"
 	"github.com/LeonYoah/stx/internal/pkg/k8s"
 	"github.com/LeonYoah/stx/internal/pkg/locale"
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -53,9 +55,7 @@ type K8sAppTemplateRequest struct {
 	ImagePullPolicy   string   `json:"image_pull_policy"`
 	ImagePullStrategy string   `json:"image_pull_strategy"`
 	ImagePullSecrets  []string `json:"image_pull_secrets"`
-	// ServiceAccount Application 模式必填，Master Pod 用于动态创建/回收 Worker Pod。
-	// ServiceAccount is REQUIRED in Application mode so Master Pods can create/reclaim Worker Pods.
-	ServiceAccount string `json:"service_account" binding:"required"`
+	ServiceAccount    string   `json:"service_account" binding:"required"`
 
 	SeatunnelHome       string `json:"seatunnel_home"`
 	CheckpointDirectory string `json:"checkpoint_directory"`
@@ -108,8 +108,6 @@ type K8sAppTemplateRequest struct {
 	EphemeralRetentionHours int `json:"ephemeral_retention_hours"`
 }
 
-// K8sAppPrecheckRequest Kubernetes Application 模板提交前预检请求体：仅 host_id 必填，其余字段按填写情况逐项体检。
-// K8sAppPrecheckRequest is the precheck payload for a Kubernetes Application template: only host_id is required.
 type K8sAppPrecheckRequest struct {
 	HostID            uint                        `json:"host_id" binding:"required"`
 	Name              string                      `json:"name"`
@@ -122,8 +120,6 @@ type K8sAppPrecheckRequest struct {
 	ConfigSource      k8s.ApplicationConfigSource `json:"config_source"`
 }
 
-// K8sAppTemplateResult 创建/更新 Kubernetes Application 模板的结果。
-// K8sAppTemplateResult returns the template cluster, companion proxy health, and non-blocking warnings.
 type K8sAppTemplateResult struct {
 	Cluster     *Cluster        `json:"cluster"`
 	ProxyStatus *K8sProxyStatus `json:"proxy_status,omitempty"`
@@ -248,10 +244,42 @@ func structToJSONMap(v interface{}) (map[string]interface{}, error) {
 	return out, nil
 }
 
-// CreateK8sApplicationTemplate 创建 Kubernetes Application 模板：
-// 校验必填 ServiceAccount 与 K8s 主机、同步托管 ConfigMap（若选 stx_managed）、落库并自动拉起伴生 Proxy。
-// CreateK8sApplicationTemplate creates a Kubernetes Application template, validating required SA and host,
-// syncing the managed ConfigMap when enabled, persisting metadata, and starting the companion proxy.
+func companionProxySpecChanged(prev, next *k8s.ApplicationTemplateConfig) bool {
+	if prev == nil || next == nil {
+		return true
+	}
+	return prev.HostID != next.HostID ||
+		prev.Namespace != next.Namespace ||
+		prev.AccessMode != next.AccessMode ||
+		prev.ExternalBaseURL != next.ExternalBaseURL ||
+		prev.Image != next.Image ||
+		prev.ImagePullPolicy != next.ImagePullPolicy ||
+		prev.ImagePullStrategy != next.ImagePullStrategy ||
+		prev.ServiceAccount != next.ServiceAccount ||
+		prev.JavaProxy != next.JavaProxy ||
+		!slices.Equal(prev.ImagePullSecrets, next.ImagePullSecrets)
+}
+
+func (s *Service) verifyK8sAppTemplateServiceAccount(ctx context.Context, appMgr *k8s.ApplicationManager, cfg *k8s.ApplicationTemplateConfig) ([]string, error) {
+	warnings := make([]string, 0)
+	saExists, saForbidden, saErr := appMgr.VerifyServiceAccountExists(ctx, cfg.HostID, cfg.Namespace, cfg.ServiceAccount)
+	if saErr != nil {
+		return nil, fmt.Errorf("cluster: verify application service_account failed: %w", saErr)
+	}
+	if saForbidden {
+		warnings = append(warnings, locale.Pick(ctx,
+			fmt.Sprintf("当前凭据无权读取 ServiceAccount %q，已跳过存在性校验", cfg.ServiceAccount),
+			fmt.Sprintf("no permission to verify ServiceAccount %q; skipped existence check", cfg.ServiceAccount)))
+		return warnings, nil
+	}
+	if !saExists {
+		return nil, errors.New(locale.Pick(ctx,
+			fmt.Sprintf("目标命名空间 %s 下未找到 Application 引擎运行账号 ServiceAccount %q，请先应用引擎 RBAC 模板", cfg.Namespace, cfg.ServiceAccount),
+			fmt.Sprintf("Application engine ServiceAccount %q not found in namespace %s; apply the engine RBAC template first", cfg.ServiceAccount, cfg.Namespace)))
+	}
+	return warnings, nil
+}
+
 func (s *Service) CreateK8sApplicationTemplate(ctx context.Context, req *K8sAppTemplateRequest) (*K8sAppTemplateResult, error) {
 	if s.k8sManager == nil {
 		return nil, errors.New("cluster: k8s dependencies not configured")
@@ -288,21 +316,10 @@ func (s *Service) CreateK8sApplicationTemplate(ctx context.Context, req *K8sAppT
 		}
 	}
 
-	warnings := make([]string, 0)
 	appMgr := k8s.NewApplicationManager(s.k8sManager)
-	saExists, saForbidden, saErr := appMgr.VerifyServiceAccountExists(ctx, cfg.HostID, cfg.Namespace, cfg.ServiceAccount)
-	if saErr != nil {
-		return nil, fmt.Errorf("cluster: verify application service_account failed: %w", saErr)
-	}
-	if saForbidden {
-		warnings = append(warnings, locale.Pick(ctx,
-			fmt.Sprintf("当前凭据无权读取 ServiceAccount %q，已跳过存在性校验", cfg.ServiceAccount),
-			fmt.Sprintf("no permission to verify ServiceAccount %q; skipped existence check", cfg.ServiceAccount)))
-	} else if !saExists {
-		return nil, fmt.Errorf(locale.Pick(ctx,
-			"目标命名空间 %s 下未找到 Application 引擎运行账号 ServiceAccount %q，请先应用引擎 RBAC 模板",
-			"Application engine ServiceAccount %q not found in namespace %s; apply the engine RBAC template first"),
-			cfg.Namespace, cfg.ServiceAccount)
+	warnings, err := s.verifyK8sAppTemplateServiceAccount(ctx, appMgr, cfg)
+	if err != nil {
+		return nil, err
 	}
 
 	if cfg.ConfigSource.Mode == k8s.ConfigSourceExternalRef {
@@ -343,13 +360,12 @@ func (s *Service) CreateK8sApplicationTemplate(ctx context.Context, req *K8sAppT
 		return nil, err
 	}
 
-	companionCfg := cfg.ToCompanionSessionConfig(cfg.ConfigSource.ConfigMapName)
-	if err := s.ensureK8sRegistryCredential(ctx, companionCfg, cluster); err != nil {
+	proxySpec := cfg.CompanionProxySpec()
+	if err := s.ensureK8sRegistryCredentialForSpec(ctx, proxySpec, cluster); err != nil {
 		_ = s.repo.Delete(ctx, cluster.ID)
 		return nil, err
 	}
-	cfg.ImagePullSecrets = append([]string(nil), companionCfg.ImagePullSecrets...)
-	s.syncCompanionProxySAPullSecrets(ctx, cfg, companionCfg)
+	cfg.ImagePullSecrets = append([]string(nil), proxySpec.ImagePullSecrets...)
 
 	if cfg.ConfigSource.Mode == k8s.ConfigSourceSTXManaged {
 		files := req.ManagedFiles
@@ -367,12 +383,7 @@ func (s *Service) CreateK8sApplicationTemplate(ctx context.Context, req *K8sAppT
 	if err != nil {
 		return nil, err
 	}
-	k8sMap, err := k8sConfigJSON(companionCfg)
-	if err != nil {
-		return nil, err
-	}
 	cluster.Config["kubernetes_application"] = appMap
-	cluster.Config["kubernetes"] = k8sMap
 	if err := s.repo.Update(ctx, cluster); err != nil {
 		return nil, err
 	}
@@ -415,8 +426,27 @@ func (s *Service) UpdateK8sApplicationTemplate(ctx context.Context, id uint, req
 		cfg.ConfigSource.ConfigMapName = k8s.ManagedAppConfigMapName(existing.EffectiveClusterCode())
 	}
 
-	warnings := make([]string, 0)
 	appMgr := k8s.NewApplicationManager(s.k8sManager)
+	warnings, err := s.verifyK8sAppTemplateServiceAccount(ctx, appMgr, cfg)
+	if err != nil {
+		return nil, err
+	}
+
+	if cfg.ConfigSource.Mode == k8s.ConfigSourceExternalRef {
+		cmFiles, cmErr := appMgr.ReadConfigMapByName(ctx, cfg.HostID, cfg.Namespace, cfg.ConfigSource.ConfigMapName)
+		if cmErr != nil {
+			if apierrors.IsForbidden(cmErr) {
+				warnings = append(warnings, locale.Pick(ctx,
+					fmt.Sprintf("无权预检外部 ConfigMap %q，将在作业提交时校验", cfg.ConfigSource.ConfigMapName),
+					fmt.Sprintf("no permission to verify ConfigMap %q; will validate on submit", cfg.ConfigSource.ConfigMapName)))
+			} else {
+				return nil, fmt.Errorf("cluster: external configmap %q unavailable: %w", cfg.ConfigSource.ConfigMapName, cmErr)
+			}
+		} else if len(cfg.ConfigSource.Files) == 0 && len(cfg.ConfigSource.MountPaths) == 0 && len(cmFiles) > 0 {
+			cfg.ConfigSource.Files = sortedMapKeys(cmFiles)
+		}
+	}
+
 	if req.ManagedFiles != nil && cfg.ConfigSource.Mode == k8s.ConfigSourceSTXManaged {
 		if err := appMgr.EnsureManagedAppConfigMap(ctx, cfg.HostID, cfg.Namespace, cfg.ConfigSource.ConfigMapName, existing.EffectiveClusterCode(), existing.ID, req.ManagedFiles); err != nil {
 			return nil, fmt.Errorf("cluster: update managed app configmap failed: %w", err)
@@ -426,12 +456,11 @@ func (s *Service) UpdateK8sApplicationTemplate(ctx context.Context, id uint, req
 		cfg.ConfigSource.Files = prevCfg.ConfigSource.Files
 	}
 
-	companionCfg := cfg.ToCompanionSessionConfig(cfg.ConfigSource.ConfigMapName)
-	if err := s.ensureK8sRegistryCredential(ctx, companionCfg, existing); err != nil {
+	proxySpec := cfg.CompanionProxySpec()
+	if err := s.ensureK8sRegistryCredentialForSpec(ctx, proxySpec, existing); err != nil {
 		return nil, err
 	}
-	cfg.ImagePullSecrets = append([]string(nil), companionCfg.ImagePullSecrets...)
-	s.syncCompanionProxySAPullSecrets(ctx, cfg, companionCfg)
+	cfg.ImagePullSecrets = append([]string(nil), proxySpec.ImagePullSecrets...)
 	if cfg.Version != "" {
 		existing.Version = cfg.Version
 	}
@@ -441,21 +470,17 @@ func (s *Service) UpdateK8sApplicationTemplate(ctx context.Context, id uint, req
 	if err != nil {
 		return nil, err
 	}
-	k8sMap, err := k8sConfigJSON(companionCfg)
-	if err != nil {
-		return nil, err
-	}
 	if existing.Config == nil {
 		existing.Config = ClusterConfig{}
 	}
 	existing.Config["kubernetes_application"] = appMap
-	existing.Config["kubernetes"] = k8sMap
+	delete(existing.Config, "kubernetes")
 	if err := s.repo.Update(ctx, existing); err != nil {
 		return nil, err
 	}
 
 	var proxyStatus *K8sProxyStatus
-	if prevCfg == nil || prevCfg.Image != cfg.Image || prevCfg.JavaProxy != cfg.JavaProxy {
+	if companionProxySpecChanged(prevCfg, cfg) {
 		proxyStatus = s.EnsureK8sJavaProxy(ctx, existing)
 	}
 	return &K8sAppTemplateResult{
@@ -465,8 +490,6 @@ func (s *Service) UpdateK8sApplicationTemplate(ctx context.Context, id uint, req
 	}, nil
 }
 
-// K8sApplicationPrecheck 针对 Kubernetes Application 模板执行前置体检（连通性 / App 提交 RBAC / 必填 SA / 外部 ConfigMap / PVC）。
-// K8sApplicationPrecheck validates connectivity, App submit RBAC, required ServiceAccount, ConfigMap, and PVC before saving.
 func (s *Service) K8sApplicationPrecheck(ctx context.Context, req *K8sAppPrecheckRequest) (*K8sPrecheckResult, error) {
 	if s.k8sManager == nil {
 		return nil, errors.New("cluster: k8s dependencies not configured")
@@ -531,15 +554,52 @@ func (s *Service) K8sApplicationPrecheck(ctx context.Context, req *K8sAppPrechec
 	} else {
 		appMgr := k8s.NewApplicationManager(s.k8sManager)
 		exists, forbidden, saErr := appMgr.VerifyServiceAccountExists(ctx, req.HostID, ns, sa)
+		saCheckable := false
 		switch {
 		case saErr != nil:
 			add("service_account", "error", false, fmt.Sprintf(locale.Pick(ctx, "检查 ServiceAccount 失败: %v", "failed to verify ServiceAccount: %v"), saErr))
 		case forbidden:
 			add("service_account", "warning", true, fmt.Sprintf(locale.Pick(ctx, "无权读取 ServiceAccount %q，请确认已在命名空间 %s 中创建", "no permission to inspect ServiceAccount %q; ensure it exists in namespace %s"), sa, ns))
+			saCheckable = true
 		case !exists:
-			add("service_account", "error", false, fmt.Sprintf(locale.Pick(ctx, "命名空间 %s 中未找到 ServiceAccount %q，请先应用下方的引擎账号 RBAC YAML", "ServiceAccount %q not found in namespace %s; apply the engine RBAC YAML below first"), ns, sa))
+			add("service_account", "error", false, locale.Pick(ctx,
+				fmt.Sprintf("命名空间 %s 中未找到 ServiceAccount %q，请先应用下方的引擎账号 RBAC YAML", ns, sa),
+				fmt.Sprintf("ServiceAccount %q not found in namespace %s; apply the engine RBAC YAML below first", sa, ns)))
 		default:
 			add("service_account", "info", true, fmt.Sprintf(locale.Pick(ctx, "已检测到 ServiceAccount %q", "verified ServiceAccount %q exists"), sa))
+			saCheckable = true
+		}
+
+		if saCheckable {
+			rbacRes, verifyErr := s.k8sManager.VerifyApplicationEngineServiceAccountRBAC(ctx, req.HostID, ns, sa)
+			if verifyErr != nil {
+				add("service_account_rbac", "warning", true, fmt.Sprintf(locale.Pick(ctx,
+					"校验引擎 ServiceAccount %q RBAC 权限时发生异常（%v），请确认已授予 pods(get/list/watch/create/delete) 与 batch/jobs(get)",
+					"failed to verify RBAC for engine ServiceAccount %q (%v); ensure pods(get/list/watch/create/delete) and batch/jobs(get) are granted"), sa, verifyErr))
+			} else if rbacRes != nil {
+				switch rbacRes.Status {
+				case k8s.EngineSARBACAllowed:
+					add("service_account_rbac", "info", true, fmt.Sprintf(locale.Pick(ctx,
+						"已验证引擎 ServiceAccount %q 具备动态管理 Worker Pod 所需权限（pods: get/list/watch/create/delete, batch/jobs: get）",
+						"verified engine ServiceAccount %q has required RBAC permissions (pods: get/list/watch/create/delete, batch/jobs: get)"), sa))
+				case k8s.EngineSARBACDenied:
+					missingZH := strings.Join(rbacRes.MissingRules, "、")
+					missingEN := strings.Join(rbacRes.MissingRules, ", ")
+					if rbacRes.IsControlPlaneSelf {
+						add("service_account_rbac", "error", false, locale.Pick(ctx,
+							fmt.Sprintf("引擎 ServiceAccount %q 为控制面账号且缺少必要权限：%s；请勿复用控制面账号，改用独立的 seatunnel-application 引擎账号并应用引擎 RBAC YAML", sa, missingZH),
+							fmt.Sprintf("engine ServiceAccount %q is the control-plane account and lacks required permissions: %s; do not reuse the control-plane SA, apply the dedicated seatunnel-application engine RBAC YAML instead", sa, missingEN)))
+					} else {
+						add("service_account_rbac", "error", false, locale.Pick(ctx,
+							fmt.Sprintf("引擎 ServiceAccount %q 缺少运行时必要权限：%s；Master Pod 将无法创建 Worker Pod，请应用引擎账号 RBAC YAML", sa, missingZH),
+							fmt.Sprintf("engine ServiceAccount %q lacks required runtime permissions: %s; Master Pods cannot create Worker Pods until the engine RBAC YAML is applied", sa, missingEN)))
+					}
+				default:
+					add("service_account_rbac", "warning", true, locale.Pick(ctx,
+						fmt.Sprintf("当前凭据无权校验目标 ServiceAccount %q 的 RBAC 绑定（需 SubjectAccessReview 或读取 RoleBinding 权限），请确认已在命名空间 %s 应用引擎账号 RBAC YAML（pods: get/list/watch/create/delete, batch/jobs: get）", sa, ns),
+						fmt.Sprintf("current credential cannot verify RBAC bindings for ServiceAccount %q (requires SubjectAccessReview or RoleBinding read permission); ensure the engine RBAC YAML (pods: get/list/watch/create/delete, batch/jobs: get) is applied in namespace %s", sa, ns)))
+				}
+			}
 		}
 	}
 
@@ -600,8 +660,6 @@ func (s *Service) K8sApplicationPrecheck(ctx context.Context, req *K8sAppPrechec
 	return result, nil
 }
 
-// GetK8sConfigDefaults 通过伴生 stx-java-proxy 拉取镜像内置默认配置文件内容（Stage 2B 托管 ConfigMap 初始化）。
-// GetK8sConfigDefaults fetches default config files from the SeaTunnel image via the companion stx-java-proxy.
 func (s *Service) GetK8sConfigDefaults(ctx context.Context, clusterID uint) (map[string]string, error) {
 	c, err := s.repo.GetByID(ctx, clusterID, false)
 	if err != nil {
@@ -643,45 +701,23 @@ func (s *Service) resolveK8sJavaProxyHTTPClient(ctx context.Context, c *Cluster,
 	if s.k8sManager == nil {
 		return "", nil, errors.New("cluster: k8s dependencies missing")
 	}
-	targetCfg, targetCode, err := s.resolveK8sJavaProxyTarget(ctx, c)
+	targetSpec, targetCode, err := s.ResolveK8sCompanionProxyTarget(ctx, c)
 	if err != nil {
 		return "", nil, err
 	}
-	baseURL, err := k8s.ResolveJavaProxyBaseURL(ctx, s.k8sManager, targetCfg, targetCode)
+	baseURL, err := k8s.ResolveCompanionProxyBaseURL(ctx, s.k8sManager, targetSpec, targetCode)
 	if err != nil {
 		return "", nil, err
 	}
-	if targetCfg.JavaProxy.Mode == k8s.JavaProxyModeExternal {
+	if targetSpec.JavaProxy.Mode == k8s.JavaProxyModeExternal {
 		return baseURL, &http.Client{Timeout: timeout}, nil
 	}
-	transport := k8s.NewTransport(s.k8sManager, targetCfg.HostID, targetCfg.Namespace, targetCfg.AccessMode, targetCfg.ExternalBaseURL)
+	transport := k8s.NewTransport(s.k8sManager, targetSpec.HostID, targetSpec.Namespace, targetSpec.AccessMode, targetSpec.ExternalBaseURL)
 	client, err := transport.HTTPClient(ctx, timeout)
 	if err != nil {
 		return "", nil, err
 	}
 	return baseURL, client, nil
-}
-
-func (s *Service) readK8sAppTemplateConfigMap(ctx context.Context, c *Cluster) (map[string]string, error) {
-	if s.k8sManager == nil {
-		return nil, errors.New("cluster: k8s dependencies not configured")
-	}
-	cfg := c.K8sApplicationConfig()
-	if cfg == nil {
-		return nil, errors.New("cluster: invalid kubernetes application template config")
-	}
-	if cfg.ConfigSource.Mode == k8s.ConfigSourceImageDefault || strings.TrimSpace(cfg.ConfigSource.ConfigMapName) == "" {
-		return map[string]string{}, nil
-	}
-	appMgr := k8s.NewApplicationManager(s.k8sManager)
-	files, err := appMgr.ReadConfigMapByName(ctx, cfg.HostID, cfg.Namespace, cfg.ConfigSource.ConfigMapName)
-	if err != nil {
-		if apierrors.IsNotFound(err) && cfg.ConfigSource.Mode == k8s.ConfigSourceSTXManaged {
-			return map[string]string{}, nil
-		}
-		return nil, err
-	}
-	return files, nil
 }
 
 func (s *Service) writeK8sAppTemplateConfigMapFile(ctx context.Context, c *Cluster, fileName, content string) error {
@@ -695,8 +731,6 @@ func (s *Service) writeK8sAppTemplateConfigMapFile(ctx context.Context, c *Clust
 	if cfg.ConfigSource.Mode == k8s.ConfigSourceExternalRef {
 		return errors.New("cluster: external_ref configmap is read-only; switch to stx_managed or edit in Kubernetes directly")
 	}
-	// 新建模板默认为 image_default；首次在详情页「配置管理」保存时自动升级为 stx_managed 并落盘托管 ConfigMap。
-	// Newly created templates start in image_default; saving from the Configs workbench automatically promotes them to stx_managed.
 	cfg.ConfigSource.Mode = k8s.ConfigSourceSTXManaged
 	cmName := strings.TrimSpace(cfg.ConfigSource.ConfigMapName)
 	if cmName == "" {
@@ -724,15 +758,11 @@ func (s *Service) writeK8sAppTemplateConfigMapFile(ctx context.Context, c *Clust
 	if err != nil {
 		return err
 	}
-	k8sMap, err := k8sConfigJSON(cfg.ToCompanionSessionConfig(cmName))
-	if err != nil {
-		return err
-	}
 	if c.Config == nil {
 		c.Config = ClusterConfig{}
 	}
 	c.Config["kubernetes_application"] = appMap
-	c.Config["kubernetes"] = k8sMap
+	delete(c.Config, "kubernetes")
 	return s.repo.Update(ctx, c)
 }
 
@@ -784,24 +814,6 @@ func (s *Service) RegisterEphemeralAppCluster(ctx context.Context, req *Register
 	if err != nil {
 		return nil, err
 	}
-	sc := &k8s.SessionConfig{
-		HostID:            req.HostID,
-		Namespace:         req.Namespace,
-		ManagementSource:  k8s.ManagementSourceAdopted,
-		AccessMode:        req.AccessMode,
-		Image:             req.Image,
-		MasterServiceName: meta.ApplicationID,
-		MasterHTTPPort:    req.MasterHTTPPort,
-		JavaProxy: k8s.JavaProxyConfig{
-			Mode:           k8s.JavaProxyModeReuseCluster,
-			ReuseClusterID: req.TemplateClusterID,
-		},
-	}
-	sc.ApplyDefaults()
-	k8sMap, err := k8sConfigJSON(sc)
-	if err != nil {
-		return nil, err
-	}
 	parentID := req.TemplateClusterID
 	jobID := req.SyncJobInstanceID
 	hostID := req.HostID
@@ -818,7 +830,6 @@ func (s *Service) RegisterEphemeralAppCluster(ctx context.Context, req *Register
 		ParentClusterID:     &parentID,
 		SourceJobInstanceID: &jobID,
 		Config: ClusterConfig{
-			"kubernetes":                      k8sMap,
 			"kubernetes_application_instance": metaMap,
 		},
 	}
@@ -882,20 +893,20 @@ func (s *Service) CancelEphemeralK8sApplication(ctx context.Context, c *Cluster)
 }
 
 type K8sApplicationRunSummary struct {
-	ClusterID           uint                         `json:"cluster_id,omitempty"`
-	ApplicationID       string                       `json:"application_id"`
-	Namespace           string                       `json:"namespace"`
-	ParentClusterID     uint                         `json:"parent_cluster_id"`
-	SourceJobInstanceID *uint                        `json:"source_job_instance_id,omitempty"`
-	Status              ClusterStatus                `json:"status"`
-	K8sState            k8s.ApplicationRuntimeState  `json:"k8s_state"`
-	MasterPodName       string                       `json:"master_pod_name,omitempty"`
-	MasterPodIP         string                       `json:"master_pod_ip,omitempty"`
-	RunningWorkers      int                          `json:"running_workers"`
-	TotalWorkers        int                          `json:"total_workers"`
-	FailureReason       string                       `json:"failure_reason,omitempty"`
-	CreatedAt           time.Time                    `json:"created_at"`
-	FinishedAt          string                       `json:"finished_at,omitempty"`
+	ClusterID           uint                        `json:"cluster_id,omitempty"`
+	ApplicationID       string                      `json:"application_id"`
+	Namespace           string                      `json:"namespace"`
+	ParentClusterID     uint                        `json:"parent_cluster_id"`
+	SourceJobInstanceID *uint                       `json:"source_job_instance_id,omitempty"`
+	Status              ClusterStatus               `json:"status"`
+	K8sState            k8s.ApplicationRuntimeState `json:"k8s_state"`
+	MasterPodName       string                      `json:"master_pod_name,omitempty"`
+	MasterPodIP         string                      `json:"master_pod_ip,omitempty"`
+	RunningWorkers      int                         `json:"running_workers"`
+	TotalWorkers        int                         `json:"total_workers"`
+	FailureReason       string                      `json:"failure_reason,omitempty"`
+	CreatedAt           time.Time                   `json:"created_at"`
+	FinishedAt          string                      `json:"finished_at,omitempty"`
 }
 
 func (s *Service) ListK8sApplications(ctx context.Context, templateID uint) ([]*K8sApplicationRunSummary, error) {
@@ -963,10 +974,29 @@ func (s *Service) ListK8sApplications(ctx context.Context, templateID uint) ([]*
 
 type CleanupEphemeralRequest struct {
 	ParentClusterID uint `json:"parent_cluster_id,omitempty"`
-	// OnlyExpired 为 true 时仅清理超过保留期（ephemeral_retention_hours）的终态实例；手动清理默认 false（清全部终态）。
-	// OnlyExpired restricts cleanup to instances past retention hours; manual cleanup defaults to false (all terminal).
-	OnlyExpired   bool `json:"only_expired,omitempty"`
-	DeleteK8sJobs bool `json:"delete_k8s_jobs,omitempty"`
+	ClusterID       uint `json:"cluster_id,omitempty"`
+	OlderThanHours  *int `json:"older_than_hours,omitempty"`
+	OnlyExpired     bool `json:"only_expired,omitempty"`
+	All             bool `json:"all,omitempty"`
+	DeleteK8sJobs   bool `json:"delete_k8s_jobs,omitempty"`
+
+	onlyExpiredExplicit bool
+}
+
+func (r *CleanupEphemeralRequest) UnmarshalJSON(data []byte) error {
+	type alias CleanupEphemeralRequest
+	var aux alias
+	if err := json.Unmarshal(data, &aux); err != nil {
+		return err
+	}
+	*r = CleanupEphemeralRequest(aux)
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err == nil {
+		if _, ok := raw["only_expired"]; ok {
+			r.onlyExpiredExplicit = true
+		}
+	}
+	return nil
 }
 
 type CleanupEphemeralResult struct {
@@ -980,38 +1010,49 @@ func (s *Service) CleanupEphemeralAppClusters(ctx context.Context, req *CleanupE
 	if req == nil {
 		req = &CleanupEphemeralRequest{}
 	}
+	parentID := req.ParentClusterID
+	if parentID == 0 {
+		parentID = req.ClusterID
+	}
 	rows, err := s.repo.ListEphemeralInstances(ctx, 500)
 	if err != nil {
 		return nil, err
 	}
 	now := time.Now().UTC()
 	res := &CleanupEphemeralResult{DeletedIDs: []uint{}, Warnings: []string{}}
+	deleteAllTerminal := req.OlderThanHours == nil && (req.All || (req.onlyExpiredExplicit && !req.OnlyExpired))
 	for _, row := range rows {
 		if row == nil || !row.AutoRegistered {
 			continue
 		}
-		if req.ParentClusterID > 0 && (row.ParentClusterID == nil || *row.ParentClusterID != req.ParentClusterID) {
+		if parentID > 0 && (row.ParentClusterID == nil || *row.ParentClusterID != parentID) {
 			continue
 		}
-		// 仅清理终态临时实例，绝不清理仍在部署或运行中的实例。
-		// Only clean up terminal ephemeral instances; never delete deploying/running ones.
 		if row.Status == ClusterStatusRunning || row.Status == ClusterStatusDeploying {
 			res.SkippedCount++
 			continue
 		}
-		if req.OnlyExpired {
-			retentionHours := 24
-			refTime := row.UpdatedAt.UTC()
-			if meta := row.K8sApplicationInstanceInfo(); meta != nil {
-				if meta.EphemeralRetentionHours > 0 {
-					retentionHours = meta.EphemeralRetentionHours
-				}
-				if meta.FinishedAt != "" {
-					if parsed, parseErr := time.Parse(time.RFC3339, meta.FinishedAt); parseErr == nil {
-						refTime = parsed.UTC()
-					}
+		refTime := row.UpdatedAt.UTC()
+		if refTime.IsZero() {
+			refTime = row.CreatedAt.UTC()
+		}
+		retentionHours := 24
+		if meta := row.K8sApplicationInstanceInfo(); meta != nil {
+			if meta.EphemeralRetentionHours > 0 {
+				retentionHours = meta.EphemeralRetentionHours
+			}
+			if meta.FinishedAt != "" {
+				if parsed, parseErr := time.Parse(time.RFC3339, meta.FinishedAt); parseErr == nil {
+					refTime = parsed.UTC()
 				}
 			}
+		}
+		if req.OlderThanHours != nil {
+			if *req.OlderThanHours > 0 && now.Sub(refTime) < time.Duration(*req.OlderThanHours)*time.Hour {
+				res.SkippedCount++
+				continue
+			}
+		} else if !deleteAllTerminal {
 			if now.Sub(refTime) < time.Duration(retentionHours)*time.Hour {
 				res.SkippedCount++
 				continue
@@ -1061,18 +1102,122 @@ func (s *Service) evaluateK8sAppTemplateHealth(ctx context.Context, c *Cluster, 
 		statusInfo.HealthStatus = HealthStatusUnknown
 		return
 	}
-	// Application 模板无常驻节点，只检验 K8s 主机连通性（不把 0 Pod 误报为不健康）。
-	// Application templates have no persistent pods; check host API reachability rather than failing on 0 pods.
 	statusInfo.TotalNodes = 0
 	statusInfo.OnlineNodes = 0
 	statusInfo.RunningNodes = 0
 	statusInfo.OfflineNodes = 0
 	if _, err := s.k8sManager.ServerVersion(ctx, cfg.HostID); err != nil {
 		statusInfo.HealthStatus = HealthStatusUnhealthy
-		statusInfo.HealthReasons = append(statusInfo.HealthReasons, locale.Pick(ctx, "Kubernetes 主机不可达: "+err.Error(), "Kubernetes host unreachable: "+err.Error()))
+		reason := locale.Pick(ctx, "Kubernetes 主机不可达: "+err.Error(), "Kubernetes host unreachable: "+err.Error())
+		statusInfo.HealthReasons = append(statusInfo.HealthReasons, reason)
+		statusInfo.HealthReasonDetails = append(statusInfo.HealthReasonDetails, ClusterHealthReason{
+			Code:   ClusterHealthReasonEngineNotReady,
+			Detail: err.Error(),
+		})
 		return
 	}
+	if proxyReason := s.checkK8sCompanionProxyHealth(ctx, c); proxyReason != "" {
+		statusInfo.HealthStatus = HealthStatusUnhealthy
+		statusInfo.HealthReasons = append(statusInfo.HealthReasons, proxyReason)
+		statusInfo.HealthReasonDetails = append(statusInfo.HealthReasonDetails, ClusterHealthReason{
+			Code:   ClusterHealthReasonProxyUnhealthy,
+			Detail: proxyReason,
+		})
+		return
+	}
+	statusInfo.Status = ClusterStatusRunning
 	statusInfo.HealthStatus = HealthStatusHealthy
+}
+
+func (s *Service) checkK8sCompanionProxyHealth(ctx context.Context, c *Cluster) string {
+	spec := c.K8sCompanionProxyConfig()
+	if spec == nil {
+		return ""
+	}
+	mode := spec.JavaProxy.Mode
+	if mode == "" {
+		mode = k8s.JavaProxyModeManaged
+	}
+	if mode == k8s.JavaProxyModeDisabled {
+		return ""
+	}
+	targetSpec := spec
+	targetCode := c.EffectiveClusterCode()
+	if mode == k8s.JavaProxyModeReuseCluster {
+		resolved, code, err := s.ResolveK8sCompanionProxyTarget(ctx, c)
+		if err != nil {
+			return locale.Pick(ctx, "复用的伴生 stx-java-proxy 不可用: "+err.Error(), "reused companion stx-java-proxy unavailable: "+err.Error())
+		}
+		targetSpec = resolved
+		targetCode = code
+		mode = targetSpec.JavaProxy.Mode
+		if mode == "" {
+			mode = k8s.JavaProxyModeManaged
+		}
+		if mode == k8s.JavaProxyModeDisabled {
+			return locale.Pick(ctx, "复用的伴生 stx-java-proxy 已禁用", "reused companion stx-java-proxy is disabled")
+		}
+	}
+	if mode == k8s.JavaProxyModeExternal {
+		ext := strings.TrimRight(strings.TrimSpace(targetSpec.JavaProxy.ExternalURL), "/")
+		if ext == "" {
+			return locale.Pick(ctx, "伴生 stx-java-proxy 外部地址未配置", "companion stx-java-proxy external URL is not configured")
+		}
+		if !probeK8sProxyHealthzDirect(ext) {
+			return locale.Pick(ctx, "伴生 stx-java-proxy 外部探活失败", "companion stx-java-proxy external health check failed")
+		}
+		return ""
+	}
+	proxyMgr := k8s.NewJavaProxyManager(s.k8sManager, s.k8sJarLoader)
+	ps, err := proxyMgr.GetProxyStatusWithSpec(ctx, targetSpec, targetCode)
+	if err != nil {
+		return locale.Pick(ctx, "伴生 stx-java-proxy 状态查询失败: "+err.Error(), "companion stx-java-proxy status check failed: "+err.Error())
+	}
+	if ps == nil || !ps.Exists {
+		return locale.Pick(ctx, "伴生 stx-java-proxy 未部署", "companion stx-java-proxy deployment is missing")
+	}
+	if clientset, cerr := s.k8sManager.Clientset(ctx, targetSpec.HostID); cerr == nil {
+		if dep, derr := clientset.AppsV1().Deployments(targetSpec.Namespace).Get(ctx, ps.DeploymentName, metav1.GetOptions{}); derr == nil && dep != nil && dep.Spec.Replicas != nil && *dep.Spec.Replicas == 0 {
+			return locale.Pick(ctx, "伴生 stx-java-proxy 已停止", "companion stx-java-proxy is stopped")
+		}
+	}
+	if !ps.Ready {
+		if len(ps.PodEvents) > 0 {
+			return locale.Pick(ctx,
+				"伴生 stx-java-proxy 未就绪: "+strings.Join(ps.PodEvents, "；"),
+				"companion stx-java-proxy is not ready: "+strings.Join(ps.PodEvents, "; "))
+		}
+		return locale.Pick(ctx, "伴生 stx-java-proxy 未就绪", "companion stx-java-proxy is not ready")
+	}
+	if targetSpec.AccessMode == k8s.AccessModeExternal {
+		if _, err := k8s.ResolveCompanionProxyBaseURL(ctx, s.k8sManager, targetSpec, targetCode); err != nil {
+			return locale.Pick(ctx, "伴生 stx-java-proxy 外部入口不可达: "+err.Error(), "companion stx-java-proxy external endpoint unavailable: "+err.Error())
+		}
+	}
+	return ""
+}
+
+func applicationPodSummaryToPodInfo(p k8s.ApplicationPodSummary) *k8s.PodInfo {
+	info := &k8s.PodInfo{
+		Name:          p.Name,
+		Role:          p.Role,
+		Ready:         p.Ready,
+		Phase:         p.Phase,
+		PodIP:         p.PodIP,
+		NodeName:      p.NodeName,
+		Restarts:      p.RestartCount,
+		WaitingReason: p.WaitingReason,
+	}
+	if p.StartedAt != "" {
+		if parsed, err := time.Parse(time.RFC3339, p.StartedAt); err == nil {
+			info.StartedAt = parsed.UTC()
+		}
+	} else if p.CreatedAt != "" {
+		if parsed, err := time.Parse(time.RFC3339, p.CreatedAt); err == nil {
+			info.StartedAt = parsed.UTC()
+		}
+	}
+	return info
 }
 
 func (s *Service) evaluateK8sAppInstanceHealth(ctx context.Context, c *Cluster, statusInfo *ClusterStatusInfo) {
@@ -1087,22 +1232,44 @@ func (s *Service) evaluateK8sAppInstanceHealth(ctx context.Context, c *Cluster, 
 		statusInfo.HealthReasons = append(statusInfo.HealthReasons, err.Error())
 		return
 	}
-	ready := 0
+	nodes := make([]*NodeStatusInfo, 0, len(st.Pods))
+	online := 0
+	running := 0
+	offline := 0
 	for _, p := range st.Pods {
+		podInfo := applicationPodSummaryToPodInfo(p)
+		nodeStatus := k8sPodNodeStatus(podInfo)
+		isCompleted := strings.EqualFold(strings.TrimSpace(p.Phase), string(corev1.PodSucceeded)) || st.State == k8s.AppStateSucceeded
 		if p.Ready {
-			ready++
+			online++
+			running++
+		} else if !isCompleted {
+			offline++
 		}
+		nodes = append(nodes, &NodeStatusInfo{
+			HostID:        meta.HostID,
+			HostName:      p.Name,
+			HostIP:        p.PodIP,
+			Role:          k8sPodNodeRole(p.Role),
+			Status:        nodeStatus,
+			IsOnline:      p.Ready,
+			WaitingReason: p.WaitingReason,
+		})
 	}
-	statusInfo.TotalNodes = len(st.Pods)
-	statusInfo.OnlineNodes = ready
-	statusInfo.RunningNodes = ready
-	if len(st.Pods) > ready {
-		statusInfo.OfflineNodes = len(st.Pods) - ready
-	}
+	statusInfo.Nodes = nodes
+	statusInfo.TotalNodes = len(nodes)
+	statusInfo.OnlineNodes = online
+	statusInfo.RunningNodes = running
+	statusInfo.OfflineNodes = offline
 	switch st.State {
-	case k8s.AppStateRunning, k8s.AppStateSucceeded:
+	case k8s.AppStateRunning:
+		statusInfo.Status = ClusterStatusRunning
+		statusInfo.HealthStatus = HealthStatusHealthy
+	case k8s.AppStateSucceeded:
+		statusInfo.Status = ClusterStatusStopped
 		statusInfo.HealthStatus = HealthStatusHealthy
 	case k8s.AppStateFailed:
+		statusInfo.Status = ClusterStatusError
 		statusInfo.HealthStatus = HealthStatusUnhealthy
 		if st.FailureReason != "" {
 			statusInfo.HealthReasons = append(statusInfo.HealthReasons, st.FailureReason)
@@ -1110,43 +1277,6 @@ func (s *Service) evaluateK8sAppInstanceHealth(ctx context.Context, c *Cluster, 
 	default:
 		statusInfo.HealthStatus = HealthStatusUnknown
 	}
-}
-
-func (s *Service) getK8sAppInstancePods(ctx context.Context, c *Cluster) ([]*k8s.PodInfo, error) {
-	meta := c.K8sApplicationInstanceInfo()
-	if meta == nil || meta.ApplicationID == "" || s.k8sManager == nil {
-		return []*k8s.PodInfo{}, nil
-	}
-	st, err := k8s.NewApplicationManager(s.k8sManager).GetApplicationStatus(ctx, meta.HostID, meta.Namespace, meta.ApplicationID)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]*k8s.PodInfo, 0, len(st.Pods))
-	for _, p := range st.Pods {
-		out = append(out, &k8s.PodInfo{
-			Name:          p.Name,
-			Role:          p.Role,
-			Phase:         p.Phase,
-			PodIP:         p.PodIP,
-			NodeName:      p.NodeName,
-			Ready:         p.Ready,
-			Restarts:      p.RestartCount,
-			WaitingReason: p.WaitingReason,
-		})
-	}
-	return out, nil
-}
-
-func (s *Service) getK8sAppInstancePodLogs(ctx context.Context, c *Cluster, podName string, tailLines int) (string, error) {
-	meta := c.K8sApplicationInstanceInfo()
-	if meta == nil || meta.ApplicationID == "" || s.k8sManager == nil {
-		return "", errors.New("cluster: invalid kubernetes application instance metadata")
-	}
-	res, err := k8s.NewApplicationManager(s.k8sManager).GetApplicationLogs(ctx, meta.HostID, meta.Namespace, meta.ApplicationID, "", podName, int64(tailLines))
-	if err != nil {
-		return "", err
-	}
-	return res.Logs, nil
 }
 
 func sortedMapKeys(m map[string]string) []string {
@@ -1158,8 +1288,6 @@ func sortedMapKeys(m map[string]string) []string {
 	return keys
 }
 
-
-// CreateK8sApplicationTemplateHandler handles POST /api/v1/clusters/kubernetes/application-templates.
 // @Summary 创建 Kubernetes Application 模板 / Create a Kubernetes Application template
 // @Tags clusters
 // @Produce json
@@ -1180,7 +1308,6 @@ func (h *Handler) CreateK8sApplicationTemplateHandler(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"error_msg": "", "data": result})
 }
 
-// UpdateK8sApplicationTemplateHandler handles PUT /api/v1/clusters/:id/k8s/application-template.
 // @Summary 更新 Kubernetes Application 模板 / Update a Kubernetes Application template
 // @Tags clusters
 // @Produce json
@@ -1207,7 +1334,6 @@ func (h *Handler) UpdateK8sApplicationTemplateHandler(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"error_msg": "", "data": result})
 }
 
-// K8sApplicationPrecheckHandler handles POST /api/v1/clusters/k8s/application-precheck.
 // @Summary Kubernetes Application 模板预检 / Precheck a Kubernetes Application template
 // @Tags clusters
 // @Produce json
@@ -1228,7 +1354,6 @@ func (h *Handler) K8sApplicationPrecheckHandler(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"error_msg": "", "data": res})
 }
 
-// GetK8sConfigDefaultsHandler handles GET /api/v1/clusters/:id/k8s/config-defaults.
 // @Summary 拉取镜像默认配置文件 / Fetch image default configuration files via companion proxy
 // @Tags clusters
 // @Produce json
@@ -1248,7 +1373,6 @@ func (h *Handler) GetK8sConfigDefaultsHandler(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"error_msg": "", "data": gin.H{"files": files}})
 }
 
-// ListK8sApplicationsHandler handles GET /api/v1/clusters/:id/k8s/applications.
 // @Summary 列出模板下的 Application 运行实例 / List Application runs under a template
 // @Tags clusters
 // @Produce json
@@ -1271,7 +1395,6 @@ func (h *Handler) ListK8sApplicationsHandler(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"error_msg": "", "data": gin.H{"items": items}})
 }
 
-// CleanupEphemeralAppClustersHandler handles POST /api/v1/clusters/k8s/ephemeral/cleanup.
 // @Summary 批量清理终态自动注册临时实例 / Clean up terminal auto-registered ephemeral instances
 // @Tags clusters
 // @Produce json

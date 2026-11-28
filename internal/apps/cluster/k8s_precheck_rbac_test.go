@@ -299,7 +299,7 @@ func TestK8sPrecheck_ZeroSecretsAndZeroProxy_InClusterAndCredentialChecks(t *tes
 		HostID: 1, Namespace: "seatunnel-prod", Image: "harbor.corp.com/team/seatunnel:3.1.1",
 		ServiceAccount: "seatunnel-runner-bound",
 	}
-	companionCfg := appCfg.ToCompanionSessionConfig("")
-	svc.syncCompanionProxySAPullSecrets(context.Background(), appCfg, companionCfg)
-	assert.Equal(t, []string{"ns-global-harbor"}, companionCfg.ImagePullSecrets)
+	companionSpec := appCfg.CompanionProxySpec()
+	svc.enrichStandaloneProxyPullSecrets(context.Background(), companionSpec)
+	assert.Equal(t, []string{"ns-global-harbor"}, companionSpec.ImagePullSecrets)
 }

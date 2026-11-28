@@ -347,7 +347,9 @@ func TestRenderAppSubmitAndAppRunnerRBACYAML(t *testing.T) {
 		{"", "pods", "delete"},
 		{"", "pods", "deletecollection"},
 		{"", "events", "list"},
+		{"", "secrets", "get"},
 		{"", "secrets", "create"},
+		{"", "secrets", "delete"},
 	} {
 		if !docCoversRule(managerRole, want.group, want.res, want.verb) {
 			t.Fatalf("app-submit control-plane role missing %s/%s:%s", want.group, want.res, want.verb)
@@ -359,8 +361,8 @@ func TestRenderAppSubmitAndAppRunnerRBACYAML(t *testing.T) {
 		{"apps", "deployments", "delete"},
 		{"", "services", "delete"},
 		{"", "configmaps", "delete"},
-		{"", "secrets", "get"},
-		{"", "secrets", "delete"},
+		{"", "secrets", "list"},
+		{"", "secrets", "update"},
 	} {
 		if docCoversRule(managerRole, forbidden.group, forbidden.res, forbidden.verb) {
 			t.Fatalf("app-submit role must not include %s/%s:%s", forbidden.group, forbidden.res, forbidden.verb)

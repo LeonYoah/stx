@@ -26,6 +26,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"net/url"
 	"strings"
 	"sync"
@@ -87,22 +88,27 @@ type rbacCacheEntry struct {
 }
 
 type clientEntry struct {
-	fingerprint string
-	restConfig  *rest.Config
-	clientset   kubernetes.Interface
-	rbacMu      sync.RWMutex
-	rbacCache   map[string]rbacCacheEntry
+	fingerprint   string
+	restConfig    *rest.Config
+	clientset     kubernetes.Interface
+	rbacMu        sync.RWMutex
+	rbacCache     map[string]rbacCacheEntry
+	transportMu   sync.Mutex
+	httpTransport http.RoundTripper
 }
 
 type ClientsetFactory func(cfg *rest.Config) (kubernetes.Interface, error)
 
+type TransportFactory func(cfg *rest.Config) (http.RoundTripper, error)
+
 type ClientManager struct {
-	loader       CredentialsLoader
-	factory      ClientsetFactory
-	mu           sync.RWMutex
-	cache        map[uint]*clientEntry
-	rbacCacheTTL time.Duration
-	nowFn        func() time.Time
+	loader           CredentialsLoader
+	factory          ClientsetFactory
+	transportFactory TransportFactory
+	mu               sync.RWMutex
+	cache            map[uint]*clientEntry
+	rbacCacheTTL     time.Duration
+	nowFn            func() time.Time
 }
 
 func NewClientManager(loader CredentialsLoader) *ClientManager {
@@ -124,6 +130,16 @@ func NewClientManagerWithFactory(loader CredentialsLoader, factory ClientsetFact
 	}
 }
 
+func (m *ClientManager) SetTransportFactory(factory TransportFactory) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.transportFactory = factory
+	m.cache = map[uint]*clientEntry{}
+}
+
 func (m *ClientManager) Invalidate(hostID uint) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -132,12 +148,14 @@ func (m *ClientManager) Invalidate(hostID uint) {
 
 func (m *ClientManager) WithCredentials(cred *Credentials) *ClientManager {
 	factory := m.factory
-	return NewClientManagerWithFactory(
+	cloned := NewClientManagerWithFactory(
 		func(context.Context, uint) (*Credentials, error) {
 			return cred, nil
 		},
 		factory,
 	)
+	cloned.transportFactory = m.transportFactory
+	return cloned
 }
 
 func ParseKubeconfigServerURL(kubeconfig string) (string, error) {
@@ -681,26 +699,30 @@ func ParseBearerTokenServiceAccount(token string) (namespace, name string) {
 	return parseServiceAccountUsername(claims.Sub)
 }
 
-func (m *ClientManager) WhoAmIServiceAccount(ctx context.Context, hostID uint) string {
+func (m *ClientManager) WhoAmIServiceAccountRef(ctx context.Context, hostID uint) (namespace, name string) {
 	entry, err := m.entry(ctx, hostID)
 	if err != nil || entry == nil {
-		return ""
+		return "", ""
 	}
 	if entry.restConfig != nil && entry.restConfig.BearerToken != "" {
-		if _, name := ParseBearerTokenServiceAccount(entry.restConfig.BearerToken); name != "" {
-			return name
+		if ns, sa := ParseBearerTokenServiceAccount(entry.restConfig.BearerToken); sa != "" {
+			return ns, sa
 		}
 	}
 	if entry.clientset == nil {
-		return ""
+		return "", ""
 	}
 	subCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	resp, err := entry.clientset.AuthenticationV1().SelfSubjectReviews().Create(subCtx, &authenticationv1.SelfSubjectReview{}, metav1.CreateOptions{})
 	if err != nil || resp == nil {
-		return ""
+		return "", ""
 	}
-	_, name := parseServiceAccountUsername(resp.Status.UserInfo.Username)
+	return parseServiceAccountUsername(resp.Status.UserInfo.Username)
+}
+
+func (m *ClientManager) WhoAmIServiceAccount(ctx context.Context, hostID uint) string {
+	_, name := m.WhoAmIServiceAccountRef(ctx, hostID)
 	return name
 }
 

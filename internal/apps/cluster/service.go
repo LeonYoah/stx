@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/LeonYoah/stx/internal/pkg/infra"
 	"github.com/LeonYoah/stx/internal/pkg/k8s"
 	"github.com/LeonYoah/stx/internal/pkg/locale"
 	"log"
@@ -83,6 +84,7 @@ const (
 	ClusterHealthReasonProcessNotRunning ClusterHealthReasonCode = "process_not_running"
 	ClusterHealthReasonMemberSplitBrain  ClusterHealthReasonCode = "member_split_brain"
 	ClusterHealthReasonEngineNotReady    ClusterHealthReasonCode = "engine_not_ready"
+	ClusterHealthReasonProxyUnhealthy    ClusterHealthReasonCode = "proxy_unhealthy"
 )
 
 type ClusterHealthReason struct {
@@ -2774,7 +2776,7 @@ func (s *Service) ListExternalDiscoveryClusterIDs(ctx context.Context) ([]uint, 
 		if item == nil {
 			continue
 		}
-		if item.IsK8sAppTemplate() || item.IsK8sAppInstance() {
+		if !item.Capabilities().SupportsExternalJobDiscovery {
 			continue
 		}
 		switch item.Status {
@@ -2816,11 +2818,11 @@ func (s *Service) GetK8sSTXCallbackURL(ctx context.Context, clusterID uint) (str
 	if c == nil {
 		return "", ErrClusterNotFound
 	}
-	cfg := c.K8sSessionConfig()
-	if cfg == nil {
+	spec := c.K8sCompanionProxyConfig()
+	if spec == nil {
 		return "", nil
 	}
-	return strings.TrimSpace(cfg.STXCallbackURL), nil
+	return strings.TrimSpace(spec.STXCallbackURL), nil
 }
 
 func (s *Service) SetK8sSTXCallbackURL(ctx context.Context, clusterID uint, callbackURL string) error {
@@ -2834,13 +2836,28 @@ func (s *Service) SetK8sSTXCallbackURL(ctx context.Context, clusterID uint, call
 	if !c.IsKubernetes() {
 		return fmt.Errorf("cluster: stx_callback_url override only applies to kubernetes clusters")
 	}
-	raw, ok := c.Config["kubernetes"].(map[string]interface{})
-	if !ok {
-		return fmt.Errorf("cluster: kubernetes session config missing")
+	trimmed := strings.TrimSpace(callbackURL)
+	switch {
+	case infra.IsK8sSession(c.InfraType):
+		raw, ok := c.Config["kubernetes"].(map[string]interface{})
+		if !ok {
+			return fmt.Errorf("cluster: kubernetes session config missing")
+		}
+		raw["stx_callback_url"] = trimmed
+		c.Config["kubernetes"] = raw
+		return s.repo.Update(ctx, c)
+	case c.IsK8sAppTemplate():
+		raw, ok := c.Config["kubernetes_application"].(map[string]interface{})
+		if !ok {
+			return fmt.Errorf("cluster: kubernetes application config missing")
+		}
+		raw["stx_callback_url"] = trimmed
+		c.Config["kubernetes_application"] = raw
+		delete(c.Config, "kubernetes")
+		return s.repo.Update(ctx, c)
+	default:
+		return fmt.Errorf("cluster: stx_callback_url override is not supported for this deployment mode")
 	}
-	raw["stx_callback_url"] = strings.TrimSpace(callbackURL)
-	c.Config["kubernetes"] = raw
-	return s.repo.Update(ctx, c)
 }
 
 func (s *Service) ReadK8sConfigMapByID(ctx context.Context, clusterID uint) (map[string]string, error) {

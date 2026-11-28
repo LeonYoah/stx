@@ -95,6 +95,26 @@ func newSharedDirectTransport() *http.Transport {
 	return base
 }
 
+func (t *Transport) PodEndpoint(ctx context.Context, podName, podIP string, port int) (string, http.RoundTripper, error) {
+	switch t.accessMode {
+	case AccessModeInCluster:
+		if strings.TrimSpace(podIP) == "" {
+			return "", nil, fmt.Errorf("k8s: pod ip is required for in_cluster pod access")
+		}
+		if port <= 0 || port > 65535 {
+			return "", nil, fmt.Errorf("k8s: invalid pod port %d", port)
+		}
+		return fmt.Sprintf("http://%s:%d", strings.TrimSpace(podIP), port), sharedDirectTransport, nil
+	case AccessModeExternal:
+		if t.manager == nil {
+			return "", nil, fmt.Errorf("k8s: client manager is required for external pod proxy")
+		}
+		return t.manager.PodProxyEndpoint(ctx, t.hostID, t.namespace, podName, port)
+	default:
+		return "", nil, fmt.Errorf("k8s: unsupported access mode %q", t.accessMode)
+	}
+}
+
 func (t *Transport) RoundTripper(_ context.Context) (http.RoundTripper, error) {
 	return sharedDirectTransport, nil
 }

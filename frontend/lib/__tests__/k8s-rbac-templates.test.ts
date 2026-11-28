@@ -60,7 +60,7 @@ describe('k8s-rbac-templates', () => {
     expect(appOnly).toContain('verbs: ["delete", "deletecollection"]');
     expect(appOnly).toContain('resources: ["events"]');
     expect(appOnly).toContain('resources: ["secrets"]');
-    expect(appOnly).toContain('verbs: ["create"]');
+    expect(appOnly).toContain('verbs: ["get", "create", "delete"]');
     expect(appOnly).not.toContain('persistentvolumeclaims');
     expect(appOnly).not.toContain('resources: ["statefulsets", "deployments"]\n    verbs: ["delete"]');
     expect(appOnly).not.toContain('resources: ["services", "configmaps"]\n    verbs: ["delete"]');

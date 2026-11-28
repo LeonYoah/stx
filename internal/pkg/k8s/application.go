@@ -532,42 +532,6 @@ func mergeStringMap(base, extra map[string]string) map[string]string {
 	return out
 }
 
-func (c *ApplicationTemplateConfig) ToCompanionSessionConfig(managedConfigMapName string) *SessionConfig {
-	sc := &SessionConfig{
-		HostID:            c.HostID,
-		Namespace:         c.Namespace,
-		ManagementSource:  ManagementSourceSTXDeployed,
-		AccessMode:        c.AccessMode,
-		ExternalBaseURL:   c.ExternalBaseURL,
-		STXCallbackURL:    c.STXCallbackURL,
-		Version:           c.Version,
-		Image:             c.Image,
-		ImagePullPolicy:   c.ImagePullPolicy,
-		ImagePullStrategy: c.ImagePullStrategy,
-		ImagePullSecrets:  append([]string(nil), c.ImagePullSecrets...),
-		ServiceAccount:    c.ServiceAccount,
-		HazelcastPort:     c.MasterPort,
-		JavaProxy:         c.JavaProxy,
-	}
-	if c.MasterHTTPPort != nil && *c.MasterHTTPPort > 0 {
-		sc.MasterHTTPPort = *c.MasterHTTPPort
-	} else {
-		sc.MasterHTTPPort = 8080
-	}
-	switch c.ConfigSource.Mode {
-	case ConfigSourceExternalRef:
-		sc.ConfigMapName = c.ConfigSource.ConfigMapName
-	case ConfigSourceSTXManaged:
-		if strings.TrimSpace(c.ConfigSource.ConfigMapName) != "" {
-			sc.ConfigMapName = c.ConfigSource.ConfigMapName
-		} else {
-			sc.ConfigMapName = managedConfigMapName
-		}
-	}
-	sc.ApplyDefaults()
-	return sc
-}
-
 func NewApplicationID(name string) string {
 	prefix := strings.ToLower(strings.TrimSpace(name))
 	prefix = reNonDNSLabelChar.ReplaceAllString(prefix, "-")
@@ -1279,6 +1243,7 @@ type ApplicationPodSummary struct {
 	RestartCount  int32  `json:"restart_count"`
 	WaitingReason string `json:"waiting_reason,omitempty"`
 	Message       string `json:"message,omitempty"`
+	StartedAt     string `json:"started_at,omitempty"`
 	CreatedAt     string `json:"created_at,omitempty"`
 }
 
@@ -1536,7 +1501,7 @@ func (a *ApplicationManager) ListApplications(ctx context.Context, hostID uint, 
 	if err != nil {
 		return nil, fmt.Errorf("k8s: list application jobs failed: %w", err)
 	}
-	podsList, err := clientset.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{LabelSelector: selector})
+	podsList, err := clientset.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{LabelSelector: AppLabelApplicationID})
 	podsByApp := map[string][]corev1.Pod{}
 	if err == nil && podsList != nil {
 		for _, p := range podsList.Items {
@@ -1645,14 +1610,50 @@ func buildApplicationRuntimeStatus(namespace string, job *batchv1.Job, pods []co
 	return res
 }
 
+func resolveApplicationPodRole(p *corev1.Pod) string {
+	if p == nil {
+		return ""
+	}
+	if role := strings.ToLower(strings.TrimSpace(p.Labels[AppLabelRole])); role != "" {
+		return role
+	}
+	lowerName := strings.ToLower(strings.TrimSpace(p.Name))
+	switch {
+	case strings.Contains(lowerName, "-worker"):
+		return AppRoleWorker
+	case strings.Contains(lowerName, "-master"):
+		return AppRoleMaster
+	default:
+		return ""
+	}
+}
+
+func resolveApplicationPodStartTime(p *corev1.Pod) time.Time {
+	if p == nil {
+		return time.Time{}
+	}
+	if p.Status.StartTime != nil && !p.Status.StartTime.IsZero() {
+		return p.Status.StartTime.Time.UTC()
+	}
+	if !p.CreationTimestamp.IsZero() {
+		return p.CreationTimestamp.Time.UTC()
+	}
+	return time.Time{}
+}
+
 func summarizeApplicationPod(p *corev1.Pod) ApplicationPodSummary {
 	summary := ApplicationPodSummary{
-		Name:      p.Name,
-		Role:      p.Labels[AppLabelRole],
-		Phase:     string(p.Status.Phase),
-		PodIP:     p.Status.PodIP,
-		NodeName:  p.Spec.NodeName,
-		CreatedAt: p.CreationTimestamp.UTC().Format(time.RFC3339),
+		Name:     p.Name,
+		Role:     resolveApplicationPodRole(p),
+		Phase:    string(p.Status.Phase),
+		PodIP:    p.Status.PodIP,
+		NodeName: p.Spec.NodeName,
+	}
+	if !p.CreationTimestamp.IsZero() {
+		summary.CreatedAt = p.CreationTimestamp.UTC().Format(time.RFC3339)
+	}
+	if started := resolveApplicationPodStartTime(p); !started.IsZero() {
+		summary.StartedAt = started.Format(time.RFC3339)
 	}
 	for _, cond := range p.Status.Conditions {
 		if cond.Type == corev1.PodReady && cond.Status == corev1.ConditionTrue {
@@ -1678,6 +1679,99 @@ func summarizeApplicationPod(p *corev1.Pod) ApplicationPodSummary {
 		}
 	}
 	return summary
+}
+
+func (a *ApplicationManager) GetApplicationPods(ctx context.Context, hostID uint, namespace, appID string) ([]*PodInfo, error) {
+	if strings.TrimSpace(appID) == "" {
+		return []*PodInfo{}, nil
+	}
+	clientset, err := a.manager.Clientset(ctx, hostID)
+	if err != nil {
+		return nil, err
+	}
+	selector := fmt.Sprintf("%s=%s", AppLabelApplicationID, strings.TrimSpace(appID))
+	podList, err := clientset.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{LabelSelector: selector})
+	if err != nil {
+		return nil, fmt.Errorf("k8s: list application pods failed: %w", err)
+	}
+	infos := make([]*PodInfo, 0, len(podList.Items))
+	for i := range podList.Items {
+		pod := &podList.Items[i]
+		info := podToInfo(pod)
+		if role := resolveApplicationPodRole(pod); role != "" {
+			info.Role = role
+		}
+		if info.StartedAt.IsZero() {
+			info.StartedAt = resolveApplicationPodStartTime(pod)
+		}
+		if info.WaitingReason == "" {
+			summary := summarizeApplicationPod(pod)
+			info.WaitingReason = summary.WaitingReason
+		}
+		infos = append(infos, info)
+	}
+	sort.Slice(infos, func(i, j int) bool {
+		if infos[i].Role != infos[j].Role {
+			return infos[i].Role == AppRoleMaster
+		}
+		return infos[i].Name < infos[j].Name
+	})
+	return infos, nil
+}
+
+func (a *ApplicationManager) GetApplicationPodLogs(ctx context.Context, hostID uint, namespace, appID, podName string, tailLines int64, since *time.Time) (string, error) {
+	trimmedPod := strings.TrimSpace(podName)
+	if trimmedPod == "" {
+		return "", fmt.Errorf("k8s: pod name is required")
+	}
+	clientset, err := a.manager.Clientset(ctx, hostID)
+	if err != nil {
+		return "", err
+	}
+	selector := fmt.Sprintf("%s=%s", AppLabelApplicationID, strings.TrimSpace(appID))
+	podList, err := clientset.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{LabelSelector: selector})
+	if err != nil {
+		return "", fmt.Errorf("k8s: list application pods failed: %w", err)
+	}
+	var matchedPod *corev1.Pod
+	for i := range podList.Items {
+		if podList.Items[i].Name == trimmedPod {
+			matchedPod = &podList.Items[i]
+			break
+		}
+	}
+	if matchedPod == nil {
+		return "", fmt.Errorf("k8s: pod %q does not belong to application %q", trimmedPod, appID)
+	}
+	if tailLines <= 0 {
+		tailLines = 500
+	}
+	const maxApplicationLogBytes int64 = 2 * 1024 * 1024
+	limitBytes := maxApplicationLogBytes
+	opts := &corev1.PodLogOptions{
+		TailLines:  &tailLines,
+		LimitBytes: &limitBytes,
+	}
+	if since != nil {
+		t := metav1.NewTime(*since)
+		opts.SinceTime = &t
+	}
+	for _, c := range matchedPod.Spec.Containers {
+		if c.Name == AppContainerName {
+			opts.Container = AppContainerName
+			break
+		}
+	}
+	stream, err := clientset.CoreV1().Pods(namespace).GetLogs(trimmedPod, opts).Stream(ctx)
+	if err != nil {
+		return "", fmt.Errorf("k8s: read logs for pod %q failed: %w", trimmedPod, err)
+	}
+	defer stream.Close()
+	raw, err := io.ReadAll(io.LimitReader(stream, maxApplicationLogBytes))
+	if err != nil {
+		return "", fmt.Errorf("k8s: read logs stream for pod %q failed: %w", trimmedPod, err)
+	}
+	return string(raw), nil
 }
 
 func (a *ApplicationManager) GetApplicationEvents(ctx context.Context, hostID uint, namespace, appID string) ([]ApplicationEvent, error) {

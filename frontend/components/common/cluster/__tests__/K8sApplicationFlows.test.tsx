@@ -228,6 +228,9 @@ describe('Kubernetes Application UI flows', () => {
 
     expect(screen.getByText('Master 固定单 Pod')).toBeTruthy();
     expect(screen.queryByText('Checkpoint PVC')).toBeNull();
+    expect(screen.getByTestId('k8s-app-event-channel-section')).toBeTruthy();
+    expect(screen.getByTestId('k8s-app-event-channel-toggle')).toBeChecked();
+    expect(screen.getByTestId('k8s-app-stx-callback-url')).toBeTruthy();
     expect(screen.getByText('外部模式 · 自动发布 NodePort')).toBeTruthy();
     expect(screen.getByTestId('k8s-app-proxy-derived-memory').textContent).toContain('MB');
     expect(screen.getByTestId('k8s-app-master-heap-hint').textContent).toContain(
@@ -602,8 +605,15 @@ describe('Kubernetes Application UI flows', () => {
     });
     fireEvent.click(screen.getByTestId('k8s-app-extra-cm-add'));
     fireEvent.change(screen.getByTestId('k8s-app-extra-cm-entry-0'), {
+      target: {value: 'bad_entry'},
+    });
+    expect(screen.getByTestId('k8s-app-extra-cm-invalid-0')).toBeInTheDocument();
+    expect(screen.getByTestId('k8s-app-submit-btn')).toBeDisabled();
+
+    fireEvent.change(screen.getByTestId('k8s-app-extra-cm-entry-0'), {
       target: {value: 'custom-props'},
     });
+    expect(screen.queryByTestId('k8s-app-extra-cm-invalid-0')).toBeNull();
     fireEvent.change(screen.getByTestId('k8s-app-extra-cm-ref-0'), {
       target: {value: 'custom-props-cm'},
     });

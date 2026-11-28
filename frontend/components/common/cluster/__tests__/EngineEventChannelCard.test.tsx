@@ -65,7 +65,6 @@ describe('EngineEventChannelCard K8s 回调覆写', () => {
     getEventChannel.mockResolvedValue({...baseStatus, is_kubernetes: true, stx_callback_url: ''});
     renderCard();
     await screen.findByTestId('k8s-callback-override');
-    // 继承的是 127.0.0.1 默认地址 → 必须显示回环警告 / inherited loopback default must warn
     await screen.findByTestId('k8s-callback-loopback-warning');
   });
 
@@ -100,5 +99,62 @@ describe('EngineEventChannelCard K8s 回调覆写', () => {
     await waitFor(() =>
       expect(screen.queryByTestId('k8s-callback-loopback-warning')).toBeNull(),
     );
+  });
+
+  it('shows deployment-mode message instead of 2.3.12 version error when unsupported_reason is unsupported_infra_type', async () => {
+    getEventChannel.mockResolvedValue({
+      ...baseStatus,
+      version: '3.1.0',
+      supported: false,
+      unsupported_reason: 'unsupported_infra_type',
+      message: '当前集群部署模式不支持常驻引擎事件通道',
+    });
+    renderCard();
+
+    const msg = await screen.findByTestId('cluster-event-channel-unsupported');
+    expect(msg).toHaveTextContent('当前集群部署模式不支持常驻引擎事件通道');
+    expect(msg.textContent).not.toContain('2.3.12');
+  });
+
+  it('blocks enabling K8s event channel on loopback URL and submits inline callback override together on confirm', async () => {
+    getEventChannel.mockResolvedValue({
+      ...baseStatus,
+      is_kubernetes: true,
+      stx_callback_url: '',
+    });
+    updateEventChannel.mockResolvedValue({
+      ...baseStatus,
+      enabled: true,
+      state: 'waiting_events',
+      token_set: true,
+      is_kubernetes: true,
+      stx_callback_url: 'http://192.168.0.105:17800',
+      url: 'http://192.168.0.105:17800/api/v1/sync/engine-events/5',
+    });
+    renderCard();
+
+    const enableBtn = await screen.findByTestId('cluster-event-channel-enable');
+    fireEvent.click(enableBtn);
+
+    expect(
+      await screen.findByTestId('k8s-callback-loopback-block-error'),
+    ).toBeInTheDocument();
+    expect(updateEventChannel).not.toHaveBeenCalled();
+
+    const input = screen.getByTestId('k8s-callback-override').querySelector('input')!;
+    fireEvent.change(input, {target: {value: 'http://192.168.0.105:17800'}});
+    expect(screen.queryByTestId('k8s-callback-loopback-block-error')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('cluster-event-channel-enable'));
+    fireEvent.click(
+      await screen.findByRole('button', {name: zhMessages.cluster.eventChannel.confirmAction}),
+    );
+
+    await waitFor(() => {
+      expect(updateEventChannel).toHaveBeenCalledWith(5, {
+        enabled: true,
+        stx_callback_url: 'http://192.168.0.105:17800',
+      });
+    });
   });
 });

@@ -109,13 +109,10 @@ describe('MetricsDialogContent', () => {
     expect(screen.getByText(copy.metricFlowKpiRead)).toBeInTheDocument();
     expect(screen.getByText(copy.metricFlowKpiWrite)).toBeInTheDocument();
     expect(screen.getByText(copy.pipelineWriteRate)).toBeInTheDocument();
-    // 状态条已删除：不再出现 Engine 芯片、状态徽章与「吞吐达成」。
-    // The status strip is gone: no Engine chip, no status badge, no sync-ratio label.
     expect(screen.queryByText(/^Engine:/)).not.toBeInTheDocument();
     expect(screen.queryByText('吞吐达成:')).not.toBeInTheDocument();
     expect(screen.getByText(`${copy.metricFlowBalanced} · ${copy.metricFlowAllCommitted}`)).toBeInTheDocument();
     expect(screen.getByRole('img')).toBeInTheDocument();
-    // 终态作业不请求 timeseries。 / Terminal jobs never fetch timeseries.
     expect(SyncService.getJobTimeseries).not.toHaveBeenCalled();
   });
 
@@ -148,7 +145,6 @@ describe('MetricsDialogContent', () => {
     expect(screen.getByText(copy.metricFlowLink)).toBeInTheDocument();
     fireEvent.click(fold);
     expect(screen.queryByText(copy.metricFlowLink)).not.toBeInTheDocument();
-    // 链路数 ≤ 5 时搜索框不渲染。 / Search stays hidden at 5 links or fewer.
     expect(screen.queryByPlaceholderText(copy.pipelineSearchTable)).not.toBeInTheDocument();
   });
 
@@ -213,5 +209,39 @@ describe('MetricsDialogContent', () => {
   it('keeps the empty state for jobs without metrics', () => {
     renderSnapshot(job());
     expect(screen.getByText(copy.noMetricsOutput)).toBeInTheDocument();
+  });
+
+  it('shows honest terminal metrics hints for empty and incomplete kubernetes_application jobs', () => {
+    const emptyAppJob = job({
+      status: 'success',
+      submit_spec: {
+        execution_backend: 'kubernetes_application',
+      },
+      result_preview: {},
+    });
+    const {rerender} = renderSnapshot(emptyAppJob);
+    expect(screen.getByTestId('metrics-k8s-app-hint')).toHaveTextContent(
+      copy.noMetricsK8sAppHint,
+    );
+
+    const incompleteAppJob = job({
+      status: 'success',
+      submit_spec: {
+        execution_backend: 'kubernetes_application',
+      },
+      result_preview: {
+        metrics: {
+          SourceReceivedCount: 500,
+        },
+      },
+    });
+    rerender(
+      <NextIntlClientProvider locale='zh' messages={zh} timeZone='Asia/Shanghai'>
+        <MetricsDialogContent job={incompleteAppJob} />
+      </NextIntlClientProvider>,
+    );
+    expect(
+      screen.getByTestId('metrics-k8s-app-incomplete-hint'),
+    ).toHaveTextContent(copy.noMetricsK8sAppIncompleteTitle);
   });
 });

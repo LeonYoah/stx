@@ -31,6 +31,7 @@ import {
 } from 'lucide-react';
 import {Alert} from '@/components/arc/alert/alert';
 import {Button} from '@/components/arc/button/button';
+import {Checkbox} from '@/components/arc/checkbox/checkbox';
 import {CopyButton} from '@/components/arc/copy-button/copy-button';
 import {Drawer, DrawerContent} from '@/components/arc/drawer/drawer';
 import {Input} from '@/components/arc/input/input';
@@ -76,6 +77,7 @@ import {HostType, type HostInfo} from '@/lib/services/host/types';
 import {toast} from '@/lib/toast';
 import {cn} from '@/lib/utils';
 import {
+  CONFIGMAP_ENTRY_DNS_LABEL_RE,
   INITIAL_APP_MOUNT_OVERRIDES,
   K8sAppTemplateAdvancedSection,
   RESERVED_CONFIGMAP_ENTRIES,
@@ -203,7 +205,7 @@ export function K8sAppTemplateDialog({
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [checkpointPvc, setCheckpointPvc] = useState('');
   const [checkpointDirectory, setCheckpointDirectory] = useState('');
-  const [enableEventChannel, setEnableEventChannel] = useState(false);
+  const [enableEventChannel, setEnableEventChannel] = useState(true);
   const [stxCallbackUrl, setStxCallbackUrl] = useState('');
   const [enableHazelcastRestV1, setEnableHazelcastRestV1] = useState(false);
   const [startupTimeoutMillis, setStartupTimeoutMillis] = useState('120000');
@@ -645,7 +647,7 @@ export function K8sAppTemplateDialog({
     setExternalConfigMap('');
     setCheckpointPvc('');
     setCheckpointDirectory('');
-    setEnableEventChannel(false);
+    setEnableEventChannel(true);
     setStxCallbackUrl('');
     setEnableHazelcastRestV1(false);
     setStartupTimeoutMillis('120000');
@@ -698,7 +700,7 @@ export function K8sAppTemplateDialog({
       externalConfigMap: '',
       checkpointPvc: '',
       checkpointDirectory: '',
-      enableEventChannel: false,
+      enableEventChannel: true,
       stxCallbackUrl: '',
       enableHazelcastRestV1: false,
       startupTimeoutMillis: '120000',
@@ -905,6 +907,17 @@ export function K8sAppTemplateDialog({
       )
     ) {
       return t('cluster.k8s.appExtraCmReservedError');
+    }
+    if (
+      extraConfigMaps.some((cm) => {
+        const trimmed = cm.entry.trim();
+        return (
+          trimmed !== '' &&
+          (trimmed.length > 63 || !CONFIGMAP_ENTRY_DNS_LABEL_RE.test(trimmed))
+        );
+      })
+    ) {
+      return t('cluster.k8s.appExtraCmInvalidEntryError');
     }
     return undefined;
   }, [enableEventChannel, extraConfigMaps, stxCallbackUrl, t]);
@@ -1686,6 +1699,52 @@ export function K8sAppTemplateDialog({
                     className='space-y-3 border-b-[0.5px] border-border/80 pb-4'
                   />
 
+                  {!version.trim() || supportsSeatunnelEventChannel(version) ? (
+                    <section
+                      className='space-y-2.5 border-b-[0.5px] border-border/80 pb-4'
+                      data-testid='k8s-app-event-channel-section'
+                    >
+                      <div className='space-y-1'>
+                        <Checkbox
+                          label={t('cluster.k8s.eventReport')}
+                          checked={enableEventChannel}
+                          onCheckedChange={(checked) => {
+                            eventChannelUserSetRef.current = true;
+                            setEnableEventChannel(checked === true);
+                          }}
+                          data-testid='k8s-app-event-channel-toggle'
+                        />
+                        <p className='text-[11px] leading-relaxed text-muted-foreground'>
+                          {t('cluster.eventChannel.purposeLine')}
+                        </p>
+                      </div>
+                      {enableEventChannel ? (
+                        <div className='space-y-1.5 rounded-md border border-border/60 bg-muted/20 p-2.5'>
+                          <Input
+                            label={t('cluster.k8s.stxCallbackUrl')}
+                            value={stxCallbackUrl}
+                            onChange={(e) => setStxCallbackUrl(e.target.value)}
+                            placeholder='http://stx.stx-system.svc.cluster.local:17800'
+                            className='font-mono text-xs'
+                            data-testid='k8s-app-stx-callback-url'
+                          />
+                          {isLoopbackCallbackUrl(stxCallbackUrl) ? (
+                            <p
+                              className='text-[11px] text-destructive'
+                              data-testid='k8s-app-stx-callback-loopback-error'
+                            >
+                              {t('cluster.k8s.stxCallbackUrlLoopbackError')}
+                            </p>
+                          ) : (
+                            <p className='text-[11px] text-muted-foreground'>
+                              {t('cluster.k8s.stxCallbackUrlHint')}
+                            </p>
+                          )}
+                        </div>
+                      ) : null}
+                    </section>
+                  ) : null}
+
                   <section className='space-y-3'>
                     <button
                       type='button'
@@ -1751,13 +1810,6 @@ export function K8sAppTemplateDialog({
                           onChangeCheckpointPvc={setCheckpointPvc}
                           checkpointDirectory={checkpointDirectory}
                           onChangeCheckpointDirectory={setCheckpointDirectory}
-                          enableEventChannel={enableEventChannel}
-                          onChangeEnableEventChannel={(checked) => {
-                            eventChannelUserSetRef.current = true;
-                            setEnableEventChannel(checked);
-                          }}
-                          stxCallbackUrl={stxCallbackUrl}
-                          onChangeStxCallbackUrl={setStxCallbackUrl}
                           enableHazelcastRestV1={enableHazelcastRestV1}
                           onChangeEnableHazelcastRestV1={setEnableHazelcastRestV1}
                           startupTimeoutMillis={startupTimeoutMillis}

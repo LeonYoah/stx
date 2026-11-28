@@ -82,6 +82,8 @@ export function EngineEventChannelCard({
   const [submitting, setSubmitting] = useState(false);
   const [callbackInput, setCallbackInput] = useState('');
   const [callbackSaving, setCallbackSaving] = useState(false);
+  const [enableBlockError, setEnableBlockError] = useState<string | null>(null);
+  const callbackInputRef = useRef<HTMLInputElement>(null);
   const callbackDirtyRef = useRef(false);
   const loadedRef = useRef(false);
 
@@ -110,8 +112,36 @@ export function EngineEventChannelCard({
     void load();
   }, [load]);
 
+  const getEffectiveCallback = () =>
+    callbackInput.trim() ||
+    status?.stx_callback_url?.trim() ||
+    status?.default_url?.trim() ||
+    status?.url?.trim() ||
+    '';
+
+  const handleRequestEnable = () => {
+    if (status?.is_kubernetes && isLoopbackCallbackUrl(getEffectiveCallback())) {
+      setEnableBlockError(t('callbackLoopbackEnableBlocked'));
+      callbackInputRef.current?.focus();
+      return;
+    }
+    setEnableBlockError(null);
+    setPendingAction('enable');
+  };
+
   const confirmAction = async () => {
     if (!pendingAction) {
+      return;
+    }
+    const trimmedCallback = callbackInput.trim();
+    if (
+      pendingAction === 'enable' &&
+      status?.is_kubernetes &&
+      isLoopbackCallbackUrl(getEffectiveCallback())
+    ) {
+      setEnableBlockError(t('callbackLoopbackEnableBlocked'));
+      setPendingAction(null);
+      callbackInputRef.current?.focus();
       return;
     }
     setSubmitting(true);
@@ -119,9 +149,17 @@ export function EngineEventChannelCard({
       const request =
         pendingAction === 'rotate'
           ? {rotate_token: true}
-          : {enabled: pendingAction === 'enable'};
+          : pendingAction === 'enable'
+            ? {
+                enabled: true,
+                ...(trimmedCallback ? {stx_callback_url: trimmedCallback} : {}),
+              }
+            : {enabled: false};
       const next = await services.sync.updateEventChannel(clusterId, request);
       setStatus(next);
+      callbackDirtyRef.current = false;
+      setCallbackInput(next.stx_callback_url || '');
+      setEnableBlockError(null);
       if (next.config_apply_error) {
         toast.warning(t('appliedWithErrors', {errors: next.config_apply_error}));
       } else {
@@ -216,7 +254,7 @@ export function EngineEventChannelCard({
               type='button'
               size='sm'
               disabled={submitting || !status?.supported}
-              onClick={() => setPendingAction('enable')}
+              onClick={handleRequestEnable}
               data-testid='cluster-event-channel-enable'
             >
               {t('enable')}
@@ -233,8 +271,14 @@ export function EngineEventChannelCard({
         ) : !status ? null : (
           <>
             {!status.supported ? (
-              <p className='text-amber-700 dark:text-amber-300'>
-                {t('unsupported', {version: status.version || '-'})}
+              <p
+                className='text-amber-700 dark:text-amber-300'
+                data-testid='cluster-event-channel-unsupported'
+              >
+                {status.unsupported_reason === 'version_unsupported' ||
+                status.unsupported_reason === 'version_too_low'
+                  ? t('unsupported', {version: status.version || '-'})
+                  : status.message || t('unsupportedInfra')}
               </p>
             ) : null}
             {status.supported && !status.enabled ? (
@@ -271,15 +315,19 @@ export function EngineEventChannelCard({
               <div className='space-y-1.5 rounded-(--radius-panel) border border-border/60 bg-muted/20 px-3 py-2.5' data-testid='k8s-callback-override'>
                 <div className='flex flex-wrap items-center gap-2'>
                   <input
+                    ref={callbackInputRef}
                     type='text'
                     value={callbackInput}
                     onChange={(e) => {
                       callbackDirtyRef.current = true;
+                      setEnableBlockError(null);
                       setCallbackInput(e.target.value);
                     }}
                     placeholder='http://stx.stx-system.svc.cluster.local:17800'
                     aria-label={t('callbackOverrideLabel')}
-                    className='h-7 min-w-0 flex-1 rounded-md border border-border bg-transparent px-2 font-mono text-[11px] outline-none focus:border-primary'
+                    className={`h-7 min-w-0 flex-1 rounded-md border bg-transparent px-2 font-mono text-[11px] outline-none focus:border-primary ${
+                      enableBlockError ? 'border-destructive' : 'border-border'
+                    }`}
                   />
                   <Button
                     type='button'
@@ -292,6 +340,11 @@ export function EngineEventChannelCard({
                     {t('callbackSave')}
                   </Button>
                 </div>
+                {enableBlockError ? (
+                  <p className='text-[11px] text-destructive' data-testid='k8s-callback-loopback-block-error'>
+                    {enableBlockError}
+                  </p>
+                ) : null}
                 <p className='text-[11px] leading-relaxed text-muted-foreground'>
                   {callbackInput.trim() === ''
                     ? t('callbackInheritHint', {url: status.default_url || '-'})

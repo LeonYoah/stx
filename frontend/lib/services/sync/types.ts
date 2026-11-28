@@ -657,6 +657,8 @@ export interface SyncEventChannelStatus {
   url: string;
   version: string;
   supported: boolean;
+  unsupported_reason?: string;
+  message?: string;
   report_non_terminal: boolean;
   restart_required: boolean;
   config_applied_at?: string;

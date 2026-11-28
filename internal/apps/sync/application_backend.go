@@ -734,6 +734,52 @@ func archivedK8sEventsFromPreview(preview JSONMap) []ApplicationK8sEvent {
 	return decoded
 }
 
+func isTerminalAppJobStatus(status JobStatus) bool {
+	switch status {
+	case JobStatusSuccess, JobStatusFailed, JobStatusCanceled, JobStatusSavepointDone:
+		return true
+	default:
+		return false
+	}
+}
+
+func k8sEventMergeKey(ev ApplicationK8sEvent) string {
+	return strings.Join([]string{
+		strings.ToLower(strings.TrimSpace(ev.InvolvedKind)),
+		strings.TrimSpace(ev.InvolvedName),
+		strings.TrimSpace(ev.Reason),
+		strings.TrimSpace(ev.FirstTimestamp),
+	}, "\x00")
+}
+
+func mergeApplicationK8sEvents(live, archived []ApplicationK8sEvent) []ApplicationK8sEvent {
+	if len(live) == 0 {
+		out := make([]ApplicationK8sEvent, len(archived))
+		copy(out, archived)
+		return out
+	}
+	if len(archived) == 0 {
+		out := make([]ApplicationK8sEvent, len(live))
+		copy(out, live)
+		return out
+	}
+	merged := make([]ApplicationK8sEvent, 0, len(live)+len(archived))
+	seen := make(map[string]struct{}, len(live)+len(archived))
+	for _, ev := range live {
+		merged = append(merged, ev)
+		seen[k8sEventMergeKey(ev)] = struct{}{}
+	}
+	for _, ev := range archived {
+		key := k8sEventMergeKey(ev)
+		if _, exists := seen[key]; exists {
+			continue
+		}
+		seen[key] = struct{}{}
+		merged = append(merged, ev)
+	}
+	return merged
+}
+
 func buildArchivedApplicationLogsResult(
 	clusterID uint,
 	job *JobInstance,
@@ -785,26 +831,28 @@ func (s *Service) GetJobK8sEvents(ctx context.Context, instance *JobInstance) (*
 	res.ApplicationID = strings.TrimSpace(stringValue(instance.SubmitSpec, submitSpecAppIDKey))
 	res.Namespace = strings.TrimSpace(stringValue(instance.SubmitSpec, submitSpecAppNamespaceKey))
 	backend, template := s.applicationBackendForJob(ctx, instance)
+	archived := archivedK8sEventsFromPreview(instance.ResultPreview)
 	if backend == nil || template == nil {
-		if archived := archivedK8sEventsFromPreview(instance.ResultPreview); len(archived) > 0 {
+		if len(archived) > 0 {
 			res.Events = archived
 		}
 		return res, nil
 	}
 	events, err := backend.GetEvents(ctx, template, instance)
 	if err != nil {
-		if archived := archivedK8sEventsFromPreview(instance.ResultPreview); len(archived) > 0 {
+		if len(archived) > 0 {
 			res.Events = archived
 			return res, nil
 		}
 		return nil, err
 	}
+	if len(archived) > 0 && (isTerminalAppJobStatus(instance.Status) || len(events) < len(archived)) {
+		res.Events = mergeApplicationK8sEvents(events, archived)
+		return res, nil
+	}
 	if len(events) > 0 {
 		res.Events = events
 		return res, nil
-	}
-	if archived := archivedK8sEventsFromPreview(instance.ResultPreview); len(archived) > 0 {
-		res.Events = archived
 	}
 	return res, nil
 }
@@ -1561,6 +1609,11 @@ func (b *K8sApplicationBackend) GetEvents(ctx context.Context, template *cluster
 			FirstTimestamp: ev.FirstTimestamp,
 			LastTimestamp:  ev.LastTimestamp,
 		})
+	}
+	if isTerminalAppJobStatus(job.Status) {
+		if archived := archivedK8sEventsFromPreview(job.ResultPreview); len(archived) > 0 {
+			return mergeApplicationK8sEvents(out, archived), nil
+		}
 	}
 	return out, nil
 }

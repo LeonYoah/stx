@@ -27,11 +27,7 @@ import SegmentedControl from '@/components/arc/segmented-control/segmented-contr
 import {Select} from '@/components/arc/select/select';
 import {NeutralChip} from '@/components/common/layout';
 import {Textarea} from '@/components/ui/textarea';
-import {isLoopbackCallbackUrl} from '@/lib/backend-base-url';
-import {
-  supportsAppMasterHttpV2,
-  supportsSeatunnelEventChannel,
-} from '@/lib/seatunnel-version';
+import {supportsAppMasterHttpV2} from '@/lib/seatunnel-version';
 import type {
   K8sAppConfigMapEntry,
   K8sAppEnvFrom,
@@ -94,7 +90,8 @@ export const INITIAL_APP_MOUNT_OVERRIDES: AppMountOverridesState = {
   workerJvmOptionsFile: '',
 };
 
-export const RESERVED_CONFIGMAP_ENTRIES = new Set(['runtime', 'stx_runtime']);
+export const RESERVED_CONFIGMAP_ENTRIES = new Set(['runtime', 'stx-runtime']);
+export const CONFIGMAP_ENTRY_DNS_LABEL_RE = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/;
 
 export function parseKeyValueLines(raw: string): Record<string, string> {
   const out: Record<string, string> = {};
@@ -596,10 +593,6 @@ export interface K8sAppTemplateAdvancedSectionProps {
   onChangeCheckpointPvc: (v: string) => void;
   checkpointDirectory: string;
   onChangeCheckpointDirectory: (v: string) => void;
-  enableEventChannel: boolean;
-  onChangeEnableEventChannel: (checked: boolean) => void;
-  stxCallbackUrl: string;
-  onChangeStxCallbackUrl: (v: string) => void;
   enableHazelcastRestV1: boolean;
   onChangeEnableHazelcastRestV1: (checked: boolean) => void;
   startupTimeoutMillis: string;
@@ -660,14 +653,10 @@ export function K8sAppTemplateAdvancedSection(
   const [schedulingOpen, setSchedulingOpen] = useState(false);
   const [mountsOpen, setMountsOpen] = useState(false);
 
-  const eventChannelSupported =
-    !props.version.trim() || supportsSeatunnelEventChannel(props.version);
   const showRestV1Toggle =
     (Boolean(props.version.trim()) &&
       !supportsAppMasterHttpV2(props.version)) ||
     props.enableHazelcastRestV1;
-  const stxCallbackLoopback =
-    props.enableEventChannel && isLoopbackCallbackUrl(props.stxCallbackUrl);
 
   return (
     <div className='space-y-3'>
@@ -743,43 +732,6 @@ export function K8sAppTemplateAdvancedSection(
             className='font-mono tabular-nums'
           />
         </div>
-
-        {eventChannelSupported ? (
-          <div className='space-y-2 border-t-[0.5px] border-border/80 pt-2.5'>
-            <Checkbox
-              label={t('cluster.k8s.eventReport')}
-              checked={props.enableEventChannel}
-              onCheckedChange={(checked) =>
-                props.onChangeEnableEventChannel(checked === true)
-              }
-              data-testid='k8s-app-event-channel-toggle'
-            />
-            {props.enableEventChannel ? (
-              <div className='space-y-1.5 rounded-md border border-border/60 bg-background/60 p-2.5'>
-                <Input
-                  label={t('cluster.k8s.stxCallbackUrl')}
-                  value={props.stxCallbackUrl}
-                  onChange={(e) => props.onChangeStxCallbackUrl(e.target.value)}
-                  placeholder='http://stx.stx-system.svc.cluster.local:17800'
-                  className='font-mono text-xs'
-                  data-testid='k8s-app-stx-callback-url'
-                />
-                {stxCallbackLoopback ? (
-                  <p
-                    className='text-[11px] text-destructive'
-                    data-testid='k8s-app-stx-callback-loopback-error'
-                  >
-                    {t('cluster.k8s.stxCallbackUrlLoopbackError')}
-                  </p>
-                ) : (
-                  <p className='text-[11px] text-muted-foreground'>
-                    {t('cluster.k8s.stxCallbackUrlHint')}
-                  </p>
-                )}
-              </div>
-            ) : null}
-          </div>
-        ) : null}
 
         {showRestV1Toggle ? (
           <div className='space-y-1 border-t-[0.5px] border-border/80 pt-2.5'>
@@ -1172,9 +1124,15 @@ export function K8sAppTemplateAdvancedSection(
             </Button>
           </div>
           {props.extraConfigMaps.map((cm, idx) => {
+            const trimmedEntry = cm.entry.trim();
             const isReserved = RESERVED_CONFIGMAP_ENTRIES.has(
-              cm.entry.trim().toLowerCase(),
+              trimmedEntry.toLowerCase(),
             );
+            const isInvalidEntry =
+              !isReserved &&
+              trimmedEntry !== '' &&
+              (trimmedEntry.length > 63 ||
+                !CONFIGMAP_ENTRY_DNS_LABEL_RE.test(trimmedEntry));
             return (
               <div
                 key={cm.id}
@@ -1239,6 +1197,13 @@ export function K8sAppTemplateAdvancedSection(
                     data-testid={`k8s-app-extra-cm-reserved-${idx}`}
                   >
                     {t('cluster.k8s.appExtraCmReservedError')}
+                  </p>
+                ) : isInvalidEntry ? (
+                  <p
+                    className='text-[11px] text-destructive'
+                    data-testid={`k8s-app-extra-cm-invalid-${idx}`}
+                  >
+                    {t('cluster.k8s.appExtraCmInvalidEntryError')}
                   </p>
                 ) : null}
                 {cm.mode === 'ref' ? (

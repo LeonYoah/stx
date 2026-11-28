@@ -2135,6 +2135,7 @@
       "never": "never",
       "description": "Job submission and status sync use control-plane polling by default, so disabling this channel does not affect regular jobs. When enabled, the engine additionally pushes schema-change events (DDL timeline) and CDC lag metrics for delay alerting.",
       "unsupported": "Cluster version {version} does not support event reporting (requires SeaTunnel 2.3.12+).",
+      "unsupportedInfra": "Engine event channel is not supported for this cluster deployment mode.",
       "lastEvent": "Last event: {time}",
       "counters": "received {received} · duplicates {duplicates} · dropped {dropped}",
       "authFails": "{count} token failures",
@@ -2173,7 +2174,8 @@
       "callbackSaved": "Callback URL override saved",
       "callbackInheritHint": "Empty inherits the platform default external address: {url}. In Kubernetes, make sure engine pods can reach it (prefer an in-cluster Service DNS name).",
       "callbackOverrideHint": "Cluster-level override active: engine pods report events to this address, which must be reachable from inside the cluster.",
-      "callbackLoopbackHint": "A loopback address (127.0.0.1/localhost) inside a pod resolves to the container itself, not the STX control plane — reporting will always fail. Use a cluster-reachable address."
+      "callbackLoopbackHint": "A loopback address (127.0.0.1/localhost) inside a pod resolves to the container itself, not the STX control plane — reporting will always fail. Use a cluster-reachable address.",
+      "callbackLoopbackEnableBlocked": "Callback URL points to a loopback address (127.0.0.1/localhost) unreachable from inside Pods. Enter a cluster-reachable STX address before enabling."
     },
     "observe": {
       "open": "Open SeaTunnel cluster observation",
@@ -2558,7 +2560,8 @@
       "imagePullPolicy": "Image pull policy",
       "appHttpPortDisabledTag": "HTTP disabled",
       "appMasterHttpPort31Hint": "SeaTunnel 3.1.x Application mode disables 8080 REST V2 (defaults to 0); upgrade to 3.2.0+ to default to 8080.",
-      "appExtraCmReservedError": "extra_configmaps entry name cannot be reserved runtime or stx_runtime",
+      "appExtraCmReservedError": "extra_configmaps entry name cannot be reserved runtime or stx-runtime",
+      "appExtraCmInvalidEntryError": "extra_configmaps entry name must be a lowercase DNS label (lowercase letters, digits, and hyphens only)",
       "appAddToleration": "Add toleration",
       "appTolerationAnyEffect": "Any effect",
       "appAdvGroupStorageEvents": "Storage & Events",
@@ -5946,7 +5949,8 @@
     "noConnectionChecks": "No connection checks to display.",
     "noMetrics": "No metrics available.",
     "noMetricsOutput": "No metrics output for the current task.",
-    "noMetricsK8sAppHint": "For short-lived Kubernetes Application jobs or SeaTunnel 3.1.x without 5801 REST V1 enabled, the engine may exit before runtime metrics are collected.",
+    "noMetricsK8sAppHint": "Kubernetes Application containers exit immediately upon completion. Short-lived runs or default SeaTunnel 3.1.x images may leave terminal metrics incomplete (live metrics require SeaTunnel 3.2.0+ REST V2 or in-cluster 5801 REST V1).",
+    "noMetricsK8sAppIncompleteTitle": "Terminal metrics may be incomplete",
     "metric": "Metric",
     "value": "Value",
     "rootFolder": "/ Root",

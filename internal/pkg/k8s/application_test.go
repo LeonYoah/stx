@@ -869,7 +869,7 @@ func TestEnableHazelcastRestV1PatchAndMasterOnlyMount(t *testing.T) {
 	if _, hasWorkerHz := props["kubernetes.worker.hazelcast-config"]; hasWorkerHz {
 		t.Fatalf("EnableHazelcastRestV1 must not set kubernetes.worker.hazelcast-config")
 	}
-	if _, leakedWorkerMount := props["kubernetes.configmap.stx_runtime.mount.hazelcast-master.yaml"]; leakedWorkerMount {
+	if _, leakedWorkerMount := props["kubernetes.configmap.stx-runtime.mount.hazelcast-master.yaml"]; leakedWorkerMount {
 		t.Fatalf("hazelcast-master.yaml must only mount on Master Pod, not Worker spec")
 	}
 }
@@ -921,6 +921,26 @@ func TestSubmitApplicationEventReportCompanionConfigMapAndOwnerRef(t *testing.T)
 		stYAML := cm.Data["seatunnel.yaml"]
 		if !strings.Contains(stYAML, "event-report-http") || !strings.Contains(stYAML, "http://stx.example:17800/api/v1/sync/engine-events/7") || !strings.Contains(stYAML, "Bearer secret-tok") || !strings.Contains(stYAML, "report-non-terminal-job-state: true") {
 			t.Fatalf("unexpected injected seatunnel.yaml:\n%s", stYAML)
+		}
+		createdJob, err := cs.BatchV1().Jobs("analytics").Get(ctx, res.ApplicationID, metav1.GetOptions{})
+		if err != nil {
+			t.Fatalf("get created job failed: %v", err)
+		}
+		var specEncoded string
+		for _, ev := range createdJob.Spec.Template.Spec.Containers[0].Env {
+			if ev.Name == AppSpecEnvName {
+				specEncoded = ev.Value
+			}
+		}
+		decodedSpec, _ := base64.StdEncoding.DecodeString(specEncoded)
+		specProps := decodeJavaPropertiesForTest(string(decodedSpec))
+		if specProps["kubernetes.configmap.stx-runtime.ref"] != res.ApplicationID+"-runtime" {
+			t.Fatalf("expected legal stx-runtime companion ConfigMap entry, got spec: %+v", specProps)
+		}
+		for k := range specProps {
+			if strings.Contains(k, "stx_runtime") {
+				t.Fatalf("unexpected legacy stx_runtime key in spec: %s", k)
+			}
 		}
 	})
 
@@ -1137,6 +1157,16 @@ func TestApplicationExtraConfigMapsAndSecretProtocol(t *testing.T) {
 		tpl.ExtraConfigMaps = []ApplicationConfigMapEntry{{Entry: "runtime", Ref: "x", MountPaths: map[string]string{"a": "/a"}}}
 		if err := tpl.Validate(); err == nil || !strings.Contains(err.Error(), "reserved") {
 			t.Fatalf("expected reserved entry rejection, got %v", err)
+		}
+		tpl.ExtraConfigMaps = []ApplicationConfigMapEntry{{Entry: "stx-runtime", Ref: "x", MountPaths: map[string]string{"a": "/a"}}}
+		if err := tpl.Validate(); err == nil || !strings.Contains(err.Error(), "reserved") {
+			t.Fatalf("expected stx-runtime reserved entry rejection, got %v", err)
+		}
+		for _, badEntry := range []string{"bad_entry", "BadUpper", "bad.dot", "-leading"} {
+			tpl.ExtraConfigMaps = []ApplicationConfigMapEntry{{Entry: badEntry, Ref: "x", MountPaths: map[string]string{"a": "/a"}}}
+			if err := tpl.Validate(); err == nil || !strings.Contains(err.Error(), "invalid extra_configmaps entry") {
+				t.Fatalf("expected invalid DNS label rejection for %q, got %v", badEntry, err)
+			}
 		}
 
 		tpl.ExtraConfigMaps = []ApplicationConfigMapEntry{{Entry: "dup", Ref: "x", Data: map[string]string{"a": "1"}}}

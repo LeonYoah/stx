@@ -378,13 +378,15 @@ func (c *ApplicationTemplateConfig) ApplyDefaults() {
 	}
 }
 
+const appCompanionConfigMapEntry = "stx-runtime"
+
 var (
 	reNonDNSLabelChar = regexp.MustCompile(`[^a-z0-9-]`)
 	reEdgeHyphens     = regexp.MustCompile(`^-+|-+$`)
 	reTrailingHyphens = regexp.MustCompile(`-+$`)
 	reEnvVarName      = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 	reDataKey         = regexp.MustCompile(`^[-._a-zA-Z0-9]+$`)
-	reConfigMapEntry  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+	reConfigMapEntry  = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`)
 )
 
 func (c *ApplicationTemplateConfig) Validate() error {
@@ -706,11 +708,11 @@ func validateExtraConfigMaps(c *ApplicationTemplateConfig) error {
 	}
 	for _, raw := range c.ExtraConfigMaps {
 		entry := strings.TrimSpace(raw.Entry)
-		if entry == "" || !reConfigMapEntry.MatchString(entry) {
+		if entry == "" || len(entry) > 63 || !reConfigMapEntry.MatchString(entry) {
 			return fmt.Errorf("k8s: invalid extra_configmaps entry name %q", raw.Entry)
 		}
 		lowerEntry := strings.ToLower(entry)
-		if lowerEntry == "runtime" || lowerEntry == "stx_runtime" {
+		if lowerEntry == "runtime" || lowerEntry == appCompanionConfigMapEntry {
 			return fmt.Errorf("k8s: extra_configmaps entry name %q is reserved", entry)
 		}
 		if seenEntries[lowerEntry] {
@@ -1320,7 +1322,7 @@ func resolveApplicationPlan(req *ApplicationSubmitRequest, cfg *ApplicationTempl
 			Data: companionData,
 		})
 		plan.MountedConfigMaps = append(plan.MountedConfigMaps, mountedConfigMapSpec{
-			Entry:         "stx_runtime",
+			Entry:         appCompanionConfigMapEntry,
 			ConfigMapName: companionName,
 			Mounts:        companionMasterMounts,
 			WorkerMounts:  companionWorkerMounts,

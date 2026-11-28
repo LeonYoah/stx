@@ -2135,6 +2135,7 @@
       "never": "从未",
       "description": "作业提交与状态同步默认走控制面定时轮询，关闭本通道不影响普通作业运行。开启后引擎额外推送 Schema 变更事件（DDL 时间线）与 CDC 延迟指标，用于延迟告警。",
       "unsupported": "当前集群版本 {version} 不支持事件上报（需要 SeaTunnel 2.3.12 及以上）。",
+      "unsupportedInfra": "当前集群部署模式不支持常驻引擎事件通道。",
       "lastEvent": "最近事件：{time}",
       "counters": "已接收 {received} · 重复 {duplicates} · 丢弃 {dropped}",
       "authFails": "令牌校验失败 {count} 次",
@@ -2173,7 +2174,8 @@
       "callbackSaved": "回调地址覆写已保存",
       "callbackInheritHint": "留空则继承平台默认对外地址：{url}。K8s 内请确保引擎 Pod 能主动访问该地址（同集群建议填内部 Service DNS）。",
       "callbackOverrideHint": "集群级覆写已生效：引擎 Pod 将使用该地址上报事件，需可从集群内部访问。",
-      "callbackLoopbackHint": "回环地址（127.0.0.1/localhost）在 Pod 内指向容器自身而非 STX 控制面，上报必然失败，请改为集群内可达地址。"
+      "callbackLoopbackHint": "回环地址（127.0.0.1/localhost）在 Pod 内指向容器自身而非 STX 控制面，上报必然失败，请改为集群内可达地址。",
+      "callbackLoopbackEnableBlocked": "当前回调地址为回环地址（127.0.0.1/localhost），Pod 内无法连通 STX 控制面，请先修改为集群可达地址后再启用。"
     },
     "observe": {
       "open": "跳转到 SeaTunnel 集群观测",
@@ -2558,7 +2560,8 @@
       "imagePullPolicy": "镜像拉取策略",
       "appHttpPortDisabledTag": "HTTP 已关闭",
       "appMasterHttpPort31Hint": "SeaTunnel 3.1.x Application 模式禁用 8080 REST V2（默认 0 关闭）；升级至 3.2.0+ 默认开启 8080。",
-      "appExtraCmReservedError": "extra_configmaps 条目名不能使用保留名 runtime 或 stx_runtime",
+      "appExtraCmReservedError": "extra_configmaps 条目名不能使用保留名 runtime 或 stx-runtime",
+      "appExtraCmInvalidEntryError": "extra_configmaps 条目名必须为小写 DNS 标签（仅含小写字母、数字和连字符 -，不可含下划线或大写）",
       "appAddToleration": "添加容忍度",
       "appTolerationAnyEffect": "任意效果",
       "appAdvGroupStorageEvents": "存储与事件",
@@ -5946,7 +5949,8 @@
     "noConnectionChecks": "当前没有可展示的连接检查结果。",
     "noMetrics": "暂无指标数据。",
     "noMetricsOutput": "当前任务暂无指标输出。",
-    "noMetricsK8sAppHint": "K8s Application 作业若运行耗时极短或运行于 3.1.x（未开启 5801 REST V1），引擎退出后可能未能采集到运行时指标。",
+    "noMetricsK8sAppHint": "K8s Application 作业结束后容器立即退出，短时任务或 SeaTunnel 3.1.x 默认镜像可能存在终态指标未完整采集的情况（实时指标需 SeaTunnel 3.2.0+ REST V2 或集群内启用 5801 REST V1）。",
+    "noMetricsK8sAppIncompleteTitle": "终态指标可能未完整采集",
     "metric": "指标",
     "value": "值",
     "rootFolder": "/ 根目录",

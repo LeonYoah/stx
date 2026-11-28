@@ -31,6 +31,7 @@ import {
   Lightbulb,
   Search,
 } from 'lucide-react';
+import {Alert} from '@/components/arc/alert/alert';
 import {Badge} from '@/components/ui/badge';
 import {Button} from '@/components/ui/button';
 import {
@@ -520,20 +521,29 @@ export function MetricsDialogContent({job}: {job: SyncJobInstance | null}) {
       </div>
     );
   }
+  const submitSpecObj = (job.submit_spec ?? {}) as Record<string, unknown>;
+  const isK8sApp =
+    submitSpecObj['execution_backend'] === 'kubernetes_application';
+  const statusLower = String(job.status || '').toLowerCase();
+  const isTerminalStatus =
+    statusLower === 'success' ||
+    statusLower === 'failed' ||
+    statusLower === 'canceled' ||
+    statusLower === 'savepoint_done';
+
   if (Object.keys(rawMetrics).length === 0) {
-    const submitSpecObj = (job.submit_spec ?? {}) as Record<string, unknown>;
-    const isK8sApp =
-      submitSpecObj['execution_backend'] === 'kubernetes_application';
     return (
-      <div className='flex flex-col items-center justify-center gap-1.5 p-8 text-center text-sm text-muted-foreground'>
+      <div className='flex flex-col items-center justify-center gap-3 p-8 text-center text-sm text-muted-foreground'>
         <span>{t('noMetricsOutput')}</span>
         {isK8sApp ? (
-          <span
-            className='max-w-lg text-xs text-muted-foreground/85'
+          <Alert
+            tone='info'
+            title={t('noMetricsK8sAppIncompleteTitle')}
+            className='max-w-xl text-left'
             data-testid='metrics-k8s-app-hint'
           >
             {t('noMetricsK8sAppHint')}
-          </span>
+          </Alert>
         ) : null}
       </div>
     );
@@ -548,6 +558,13 @@ export function MetricsDialogContent({job}: {job: SyncJobInstance | null}) {
     flow.writeCount,
     flow.committedCount,
   );
+  const incompleteK8sAppMetrics =
+    isK8sApp &&
+    isTerminalStatus &&
+    (bar.total === 0 ||
+      rawMetrics['SourceReceivedCount'] == null ||
+      rawMetrics['SinkWriteCount'] == null ||
+      (status === 'SUCCESS' && flow.readCount > 0 && flow.writeCount === 0));
   const conclusion = flow.segments
     .map((segment) => t(segment.key, segment.values))
     .join(' · ');
@@ -597,6 +614,15 @@ export function MetricsDialogContent({job}: {job: SyncJobInstance | null}) {
 
   return (
     <div className='space-y-5 overflow-auto pr-1 pt-3'>
+      {incompleteK8sAppMetrics ? (
+        <Alert
+          tone='info'
+          title={t('noMetricsK8sAppIncompleteTitle')}
+          data-testid='metrics-k8s-app-incomplete-hint'
+        >
+          {t('noMetricsK8sAppHint')}
+        </Alert>
+      ) : null}
       <div className='flex flex-wrap items-end gap-x-8 gap-y-3'>
         <MetricFlowKpi
           label={t('metricFlowKpiRead')}

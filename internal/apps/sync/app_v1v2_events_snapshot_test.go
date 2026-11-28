@@ -774,6 +774,25 @@ func TestAppTerminalSnapshots_ArchiveRedactAndFallbackAfterPodAndEventsGone(t *t
 	if len(evRes.Events) != 2 {
 		t.Fatalf("expected 2 archived K8s events after K8s event expiration, got %+v", evRes)
 	}
+
+	_ = rawCS.CoreV1().Events("app-ns").Delete(ctx, "ev-pulled", metav1.DeleteOptions{})
+	if _, createErr := rawCS.CoreV1().Events("app-ns").Create(ctx, &corev1.Event{
+		ObjectMeta:     metav1.ObjectMeta{Name: "ev-completed", Namespace: "app-ns"},
+		InvolvedObject: corev1.ObjectReference{Kind: "Job", Name: "app-snap-1"},
+		Type:           "Normal",
+		Reason:         "Completed",
+		Message:        "Job completed",
+		Count:          1,
+	}, metav1.CreateOptions{}); createErr != nil {
+		t.Fatalf("recreate job event failed: %v", createErr)
+	}
+	mergedRes, err := svc.GetJobK8sEventsForActor(ctx, admin, job.ID)
+	if err != nil {
+		t.Fatalf("GetJobK8sEvents partial live merge: %v", err)
+	}
+	if len(mergedRes.Events) != 2 {
+		t.Fatalf("expected deleted pod event merged with live job event (2 total, no loss/duplication), got %+v", mergedRes.Events)
+	}
 }
 
 func TestAppFastReconcileTracker_WindowAndYoungDispatch(t *testing.T) {

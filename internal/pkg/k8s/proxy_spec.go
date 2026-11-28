@@ -88,7 +88,11 @@ func (c *SessionConfig) CompanionProxySpec() *CompanionProxySpec {
 	var targets []ProxyCloneTarget
 	if c.IsHybrid() {
 		if strings.TrimSpace(c.HybridWorkloadName) != "" {
-			targets = []ProxyCloneTarget{{Kind: "StatefulSet", Name: c.HybridWorkloadName}}
+			kind := strings.TrimSpace(c.MasterWorkloadKind)
+			if kind == "" {
+				kind = "StatefulSet"
+			}
+			targets = []ProxyCloneTarget{{Kind: kind, Name: c.HybridWorkloadName}}
 		}
 	} else {
 		if strings.TrimSpace(c.MasterWorkloadName) != "" {

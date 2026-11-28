@@ -412,9 +412,11 @@ func readJSONFile(path string, target any) error {
 
 func newClusterKubernetesCreateCommand(storeProvider authStoreProvider) *cobra.Command {
 	var options secureWriteOptions
-	var name, k8sNamespace, managementSource, accessMode, image, version, requestFile string
+	var name, k8sNamespace, managementSource, accessMode, image, version, deploymentMode string
+	var hybridWorkloadName, masterWorkloadName, workerWorkloadName, masterWorkloadKind, workerWorkloadKind string
+	var masterServiceName, clusterServiceName, labelSelector, externalBaseURL, javaProxyMode, requestFile string
 	var hostID int64
-	var masterNodePort, javaProxyNodePort int
+	var hybridReplicas, masterNodePort, javaProxyNodePort int
 	bindings := &bodyFlagSet{}
 	command := &cobra.Command{
 		Use:     "kubernetes-create",
@@ -458,6 +460,18 @@ func newClusterKubernetesCreateCommand(storeProvider authStoreProvider) *cobra.C
 	command.Flags().Int64Var(&hostID, "host-id", 0, "Kubernetes host ID")
 	bindings.bindString(command, &image, "image", "", "SeaTunnel image")
 	bindings.bindString(command, &version, "version", "", "SeaTunnel version")
+	bindings.bindString(command, &deploymentMode, "deployment-mode", "", "Deployment mode (separated or hybrid)")
+	bindings.bindString(command, &hybridWorkloadName, "hybrid-workload-name", "", "Hybrid StatefulSet or Deployment workload name (required for hybrid adoption)")
+	bindings.bindInt(command, &hybridReplicas, "hybrid-replicas", 0, "Hybrid workload replicas")
+	bindings.bindString(command, &masterWorkloadName, "master-workload-name", "", "Master workload name")
+	bindings.bindString(command, &workerWorkloadName, "worker-workload-name", "", "Worker workload name")
+	bindings.bindString(command, &masterWorkloadKind, "master-workload-kind", "", "Master or hybrid workload kind (StatefulSet or Deployment)")
+	bindings.bindString(command, &workerWorkloadKind, "worker-workload-kind", "", "Worker workload kind (StatefulSet or Deployment)")
+	bindings.bindString(command, &masterServiceName, "master-service-name", "", "Master Service name")
+	bindings.bindString(command, &clusterServiceName, "cluster-service-name", "", "Cluster Service name")
+	bindings.bindString(command, &labelSelector, "label-selector", "", "Pod label selector for engine workload")
+	bindings.bindString(command, &externalBaseURL, "external-base-url", "", "External base URL for Master HTTP access in external mode")
+	bindings.bindString(command, &javaProxyMode, "java-proxy-mode", "", "Companion Java Proxy mode (managed, reuse_cluster, external, disabled)")
 	command.Flags().IntVar(&masterNodePort, "master-node-port", 0, "Optional Master HTTP NodePort (30000-32767) in external mode")
 	command.Flags().IntVar(&javaProxyNodePort, "java-proxy-node-port", 0, "Optional STX Java Proxy NodePort (30000-32767) in external mode")
 	command.Flags().StringVar(&requestFile, "request-file", "", "JSON file containing the complete request body")
@@ -794,6 +808,8 @@ func hasRequiredK8sAppTemplateFields(body map[string]any) bool {
 
 func newClusterK8sAppPrecheckCommand(storeProvider authStoreProvider) *cobra.Command {
 	var hostID int64
+	var templateClusterID uint
+	var exposeMasterNodePort bool
 	var k8sNamespace, image, serviceAccount, checkpointPVC, pullStrategy, pullSecrets, requestFile string
 	command := &cobra.Command{
 		Use:     "k8s-app-precheck",
@@ -820,6 +836,12 @@ func newClusterK8sAppPrecheckCommand(storeProvider authStoreProvider) *cobra.Com
 				if secrets := splitCSVFlags(pullSecrets); len(secrets) > 0 {
 					body["image_pull_secrets"] = secrets
 				}
+				if command.Flags().Changed("expose-master-node-port") {
+					body["expose_master_node_port"] = exposeMasterNodePort
+				}
+				if command.Flags().Changed("template-cluster-id") && templateClusterID > 0 {
+					body["template_cluster_id"] = templateClusterID
+				}
 			}
 			client, err := clientForNamespace(storeProvider, "")
 			if err != nil {
@@ -840,6 +862,8 @@ func newClusterK8sAppPrecheckCommand(storeProvider authStoreProvider) *cobra.Com
 	command.Flags().StringVar(&checkpointPVC, "checkpoint-pvc", "", "Optional Checkpoint PVC name")
 	command.Flags().StringVar(&pullStrategy, "image-pull-strategy", "", "Image pull credential strategy (auto, cluster_global, manual)")
 	command.Flags().StringVar(&pullSecrets, "image-pull-secrets", "", "Comma separated pull secret names")
+	command.Flags().BoolVar(&exposeMasterNodePort, "expose-master-node-port", false, "Check services delete RBAC required to reclaim temporary <appID>-rest NodePort Services")
+	command.Flags().UintVar(&templateClusterID, "template-cluster-id", 0, "Optional existing Application template cluster ID to inherit expose_master_node_port setting")
 	command.Flags().StringVar(&requestFile, "request-file", "", "JSON file containing the complete request body")
 	return command
 }

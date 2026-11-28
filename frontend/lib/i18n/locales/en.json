@@ -2267,6 +2267,8 @@
       "masterService": "Master Service Name",
       "clusterService": "Cluster Service Name",
       "advancedWorkload": "Advanced Workload & Image Settings",
+      "hybridWorkloadName": "Hybrid Workload Name",
+      "hybridWorkloadKind": "Hybrid Workload Kind",
       "masterWorkloadName": "Master Workload Name",
       "workerWorkloadName": "Worker Workload Name",
       "masterWorkloadKind": "Master Workload Kind",

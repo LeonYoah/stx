@@ -26,6 +26,8 @@ import (
 	"github.com/LeonYoah/stx/internal/apps/auth"
 	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
 	"github.com/LeonYoah/stx/internal/logger"
+	"github.com/LeonYoah/stx/internal/pkg/k8s"
+	"github.com/LeonYoah/stx/internal/pkg/locale"
 	"github.com/gin-gonic/gin"
 )
 
@@ -39,8 +41,45 @@ const (
 	clusterNodeRemoveImpact = "移除节点会删除节点定义；如果节点仍在运行，应先停止节点。"
 )
 
-// SetExecutionService 注入公共执行服务，供删除类写接口做 R2 确认。
-// SetExecutionService injects the shared execution service for R2 confirmation on delete writes.
+func (h *Handler) clusterDeleteImpactMessage(ctx context.Context, clusterID uint, forceDelete bool) string {
+	if h != nil && h.service != nil {
+		if cluster, err := h.service.Get(ctx, clusterID); err == nil && cluster != nil && cluster.IsKubernetes() {
+			if cluster.IsK8sAppInstance() {
+				if forceDelete {
+					return locale.Pick(ctx,
+						"删除临时 Application 实例将移除控制面登记记录，并取消仍在运行的 Kubernetes Job；不影响父模板、STX Java Proxy 与历史作业记录。",
+						"Deleting this ephemeral Application instance removes its control-plane record and cancels its Kubernetes Job if still running; parent template, STX Java Proxy, and job history remain intact.")
+				}
+				return locale.Pick(ctx,
+					"删除临时 Application 实例将移除控制面登记记录；不影响父模板、STX Java Proxy 与历史作业记录。",
+					"Deleting this ephemeral Application instance removes its control-plane record; parent template, STX Java Proxy, and job history remain intact.")
+			}
+			if cluster.IsK8sAppTemplate() {
+				return locale.Pick(ctx,
+					"删除 Kubernetes Application 模板将移除模板登记、其 STX 托管 ConfigMap 与伴生 STX Java Proxy，不会删除历史作业记录。",
+					"Deleting this Kubernetes Application template removes the template record, its STX-managed ConfigMap, and companion STX Java Proxy without deleting job history.")
+			}
+			cfg := cluster.K8sSessionConfig()
+			if cfg != nil && cfg.ManagementSource == k8s.ManagementSourceSTXDeployed {
+				if forceDelete {
+					return locale.Pick(ctx,
+						"删除由 STX 部署的 Kubernetes 集群将移除控制面登记与伴生 STX Java Proxy，并在目标命名空间卸载 STX 管理的 StatefulSet、Service 与 ConfigMap（不删除外部 PVC）。",
+						"Deleting this STX-deployed Kubernetes cluster removes its control-plane record and companion STX Java Proxy, and uninstalls STX-managed StatefulSets, Services, and ConfigMaps in the target namespace (external PVCs are preserved).")
+				}
+				return locale.Pick(ctx,
+					"删除由 STX 部署的 Kubernetes 集群将移除控制面登记与伴生 STX Java Proxy；如需同时卸载命名空间内的引擎工作负载，请启用 force_delete。",
+					"Deleting this STX-deployed Kubernetes cluster removes its control-plane record and companion STX Java Proxy; pass force_delete to also uninstall engine workloads in the namespace.")
+			}
+			return locale.Pick(ctx,
+				"解绑已纳管的 Kubernetes 集群将移除控制面登记并清理伴生 STX Java Proxy，不会删除或修改用户原有的 SeaTunnel Kubernetes 工作负载与服务。",
+				"Unbinding this adopted Kubernetes cluster removes its control-plane record and companion STX Java Proxy without deleting or modifying your existing SeaTunnel Kubernetes workloads or Services.")
+		}
+	}
+	return locale.Pick(ctx,
+		clusterDeleteImpact,
+		"Deleting this cluster removes its cluster definition and node records; the cluster must be stopped first, and force_delete also asks Agents to remove node installation directories.")
+}
+
 func (h *Handler) SetExecutionService(svc *executionapp.Service) {
 	if h == nil {
 		return
@@ -58,8 +97,6 @@ func (h *Handler) beginDeleteWrite(c *gin.Context, operationID, moduleRef, impac
 	if user != nil {
 		actor.IsAdmin = user.IsAdmin
 	}
-	// Web 与 CLI/API 一律走 R2：缺确认编号只返回 confirmation_id，不执行删除。
-	// Web and CLI/API both use R2: without a confirmation ID only confirmation_id is returned; delete does not run.
 	return h.executionService.BeginSynchronous(c.Request.Context(), actor, executionapp.SynchronousInput{
 		OperationID:    operationID,
 		Module:         clusterExecutionModule,

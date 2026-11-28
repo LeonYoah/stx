@@ -48,7 +48,7 @@ describe('k8s-rbac-templates', () => {
     expect(yaml).not.toContain('resources: ["events"]');
   });
 
-  it('renderControlPlaneK8sRbacYaml grants job/pod lifecycle delete for appSubmit while gating workload/service/secret delete behind includeDeleteRules', () => {
+  it('renderControlPlaneK8sRbacYaml grants job/pod/service reclaim delete for appSubmit while gating workload/configmap/secret delete behind includeDeleteRules', () => {
     const appOnly = renderControlPlaneK8sRbacYaml('ns-a', 'stx-mgr', {
       includeAppSubmitRules: true,
     });
@@ -58,10 +58,13 @@ describe('k8s-rbac-templates', () => {
     expect(appOnly).toContain('resources: ["jobs"]');
     expect(appOnly).toContain('verbs: ["get", "list", "create", "patch", "delete"]');
     expect(appOnly).toContain('verbs: ["delete", "deletecollection"]');
+    expect(appOnly).toContain('resources: ["services"]\n    verbs: ["delete"]');
     expect(appOnly).toContain('resources: ["events"]');
     expect(appOnly).toContain('resources: ["secrets"]');
     expect(appOnly).toContain('verbs: ["get", "create", "delete"]');
     expect(appOnly).not.toContain('persistentvolumeclaims');
+    expect(appOnly).not.toContain('services/proxy');
+    expect(appOnly).not.toContain('pods/proxy');
     expect(appOnly).not.toContain('resources: ["statefulsets", "deployments"]\n    verbs: ["delete"]');
     expect(appOnly).not.toContain('resources: ["services", "configmaps"]\n    verbs: ["delete"]');
 

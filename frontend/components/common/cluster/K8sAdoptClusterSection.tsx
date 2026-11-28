@@ -30,13 +30,17 @@ import {Alert} from '@/components/arc/alert/alert';
 import {Button} from '@/components/arc/button/button';
 import {EmptyState} from '@/components/arc/empty-state/empty-state';
 import {Input} from '@/components/arc/input/input';
+import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import {Select} from '@/components/arc/select/select';
 import {Skeleton} from '@/components/arc/skeleton/skeleton';
 import {NeutralChip, SoftChip} from '@/components/common/layout';
 import {Textarea} from '@/components/ui/textarea';
 import services from '@/lib/services';
+import type {DiscoveredK8sCluster} from '@/lib/services/cluster/types';
 import {HostInfo, HostType, K8sAccessMode} from '@/lib/services/host/types';
 import {cn} from '@/lib/utils';
+
+export type {DiscoveredK8sCluster} from '@/lib/services/cluster/types';
 
 export interface K8sAdoptFormState {
   host_id: number;
@@ -44,12 +48,15 @@ export interface K8sAdoptFormState {
   name: string;
   description: string;
   version: string;
+  deployment_mode: 'separated' | 'hybrid';
   access_mode: K8sAccessMode;
   external_base_url: string;
   master_service_name: string;
   master_service_type: string;
   master_node_port: number;
   cluster_service_name: string;
+  hybrid_workload_name: string;
+  hybrid_replicas: number;
   master_workload_name: string;
   worker_workload_name: string;
   master_workload_kind: string;
@@ -69,12 +76,15 @@ export const INITIAL_K8S_ADOPT_FORM: K8sAdoptFormState = {
   name: '',
   description: '',
   version: '',
+  deployment_mode: 'separated',
   access_mode: 'in_cluster',
   external_base_url: '',
   master_service_name: '',
   master_service_type: '',
   master_node_port: 0,
   cluster_service_name: '',
+  hybrid_workload_name: '',
+  hybrid_replicas: 0,
   master_workload_name: '',
   worker_workload_name: '',
   master_workload_kind: '',
@@ -95,33 +105,6 @@ export interface K8sAdoptFormErrors {
   external_base_url?: string;
 }
 
-export interface DiscoveredK8sCluster {
-  base_name?: string;
-  namespace?: string;
-  version?: string;
-  master?: {
-    kind?: string;
-    name?: string;
-    replicas?: number;
-    ready_replicas?: number;
-    image?: string;
-  };
-  worker?: {
-    kind?: string;
-    name?: string;
-    replicas?: number;
-    ready_replicas?: number;
-    image?: string;
-  };
-  services?: string[];
-  master_service_type?: string;
-  master_node_port?: number;
-  configmap_name?: string;
-  label_selector?: string;
-  master_http_port?: number;
-  hazelcast_port?: number;
-}
-
 interface K8sAdoptClusterSectionProps {
   active: boolean;
   form: K8sAdoptFormState;
@@ -131,9 +114,18 @@ interface K8sAdoptClusterSectionProps {
   onNavigateToHosts: () => void;
 }
 
+function isHybridDiscovered(item: DiscoveredK8sCluster): boolean {
+  return (
+    item.deployment_mode === 'hybrid' ||
+    Boolean(item.hybrid_workload_name || item.hybrid?.name)
+  );
+}
+
 function candidateKey(item: DiscoveredK8sCluster, idx: number): string {
   return (
     item.base_name ||
+    item.hybrid_workload_name ||
+    item.hybrid?.name ||
     item.master?.name ||
     item.worker?.name ||
     `candidate-${idx}`
@@ -281,12 +273,24 @@ export function K8sAdoptClusterSection({
   }, [active, form.host_id, form.namespace, runDiscovery]);
 
   const pickDiscovered = (d: DiscoveredK8sCluster, key: string) => {
+    const hybridMode = isHybridDiscovered(d);
     const svcs = d.services || [];
-    const masterSvc = svcs.find((s) => s.toLowerCase().includes('master')) || '';
+    const masterSvc =
+      d.master_service_name ||
+      svcs.find((s) => s.toLowerCase().includes('master')) ||
+      (hybridMode
+        ? svcs.find((s) => !s.toLowerCase().includes('proxy')) || ''
+        : '');
     const clusterSvc =
       svcs.find((s) => s !== masterSvc && !s.toLowerCase().includes('proxy')) ||
       '';
-    const suggestedName = d.base_name || d.master?.name || '';
+    const hybridWorkloadName =
+      d.hybrid_workload_name || d.hybrid?.name || '';
+    const hybridWorkloadKind =
+      d.hybrid_workload_kind || d.hybrid?.kind || '';
+    const hybridReplicas = d.hybrid_replicas ?? d.hybrid?.replicas ?? 0;
+    const suggestedName =
+      d.base_name || hybridWorkloadName || d.master?.name || '';
     setSelectedCandidate(key);
     onClearError('name');
     onClearError('external_base_url');
@@ -300,21 +304,31 @@ export function K8sAdoptClusterSection({
         ...prev,
         name: shouldReplaceName ? suggestedName : prev.name,
         version: d.version || '',
+        deployment_mode: hybridMode ? 'hybrid' : 'separated',
         master_service_name: masterSvc,
         master_service_type: d.master_service_type || '',
         master_node_port: d.master_node_port || 0,
         cluster_service_name: clusterSvc,
-        master_workload_name: d.master?.name || '',
-        worker_workload_name: d.worker?.name || '',
-        master_workload_kind: d.master?.kind || '',
-        worker_workload_kind: d.worker?.kind || '',
-        master_replicas: d.master?.replicas ?? 0,
-        worker_replicas: d.worker?.replicas ?? 0,
+        hybrid_workload_name: hybridMode ? hybridWorkloadName : '',
+        hybrid_replicas: hybridMode ? hybridReplicas : 0,
+        master_workload_name: hybridMode ? '' : d.master?.name || '',
+        worker_workload_name: hybridMode ? '' : d.worker?.name || '',
+        master_workload_kind: hybridMode
+          ? hybridWorkloadKind
+          : d.master?.kind || '',
+        worker_workload_kind: hybridMode ? '' : d.worker?.kind || '',
+        master_replicas: hybridMode ? hybridReplicas : d.master?.replicas ?? 0,
+        worker_replicas: hybridMode ? 0 : d.worker?.replicas ?? 0,
         configmap_name: d.configmap_name || '',
         label_selector: d.label_selector || '',
         master_http_port: d.master_http_port || prev.master_http_port || 8080,
         hazelcast_port: d.hazelcast_port || prev.hazelcast_port || 5801,
-        image: d.master?.image || d.worker?.image || '',
+        image:
+          d.image ||
+          d.hybrid?.image ||
+          d.master?.image ||
+          d.worker?.image ||
+          '',
       };
     });
   };
@@ -482,6 +496,21 @@ export function K8sAdoptClusterSection({
               {discovered.map((item, idx) => {
                 const key = candidateKey(item, idx);
                 const selected = selectedCandidate === key;
+                const hybridMode = isHybridDiscovered(item);
+                const displayKind =
+                  (hybridMode
+                    ? item.hybrid_workload_kind || item.hybrid?.kind
+                    : item.master?.kind) || '';
+                const displayImage =
+                  item.image ||
+                  item.hybrid?.image ||
+                  item.master?.image ||
+                  item.worker?.image ||
+                  '';
+                const hybridDesired =
+                  item.hybrid?.replicas ?? item.hybrid_replicas ?? 0;
+                const hybridReady =
+                  item.hybrid?.ready_replicas ?? hybridDesired;
                 return (
                   <button
                     key={key}
@@ -497,32 +526,48 @@ export function K8sAdoptClusterSection({
                   >
                     <div className='flex items-center justify-between gap-2'>
                       <span className='truncate text-xs font-semibold text-foreground'>
-                        {item.base_name || item.master?.name || `cluster-${idx + 1}`}
+                        {item.base_name ||
+                          item.hybrid_workload_name ||
+                          item.master?.name ||
+                          `cluster-${idx + 1}`}
                       </span>
                       <div className='flex shrink-0 items-center gap-1'>
+                        {hybridMode ? (
+                          <NeutralChip className='text-[10px]'>
+                            {t('cluster.k8s.modeHybrid')}
+                          </NeutralChip>
+                        ) : null}
                         {item.version ? (
                           <NeutralChip className='font-mono text-[10px] tabular-nums'>
                             v{item.version}
                           </NeutralChip>
                         ) : null}
-                        {item.master?.kind ? (
+                        {displayKind ? (
                           <NeutralChip className='font-mono text-[10px]'>
-                            {item.master.kind}
+                            {displayKind}
                           </NeutralChip>
                         ) : null}
                       </div>
                     </div>
                     <div className='flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-muted-foreground tabular-nums'>
-                      {item.master ? (
+                      {hybridMode ? (
                         <SoftChip tone='blue'>
-                          M {item.master.ready_replicas ?? 0}/{item.master.replicas ?? 0}
+                          H {hybridReady}/{hybridDesired}
                         </SoftChip>
-                      ) : null}
-                      {item.worker ? (
-                        <SoftChip tone='emerald'>
-                          W {item.worker.ready_replicas ?? 0}/{item.worker.replicas ?? 0}
-                        </SoftChip>
-                      ) : null}
+                      ) : (
+                        <>
+                          {item.master ? (
+                            <SoftChip tone='blue'>
+                              M {item.master.ready_replicas ?? 0}/{item.master.replicas ?? 0}
+                            </SoftChip>
+                          ) : null}
+                          {item.worker ? (
+                            <SoftChip tone='emerald'>
+                              W {item.worker.ready_replicas ?? 0}/{item.worker.replicas ?? 0}
+                            </SoftChip>
+                          ) : null}
+                        </>
+                      )}
                       {item.master_http_port ? (
                         <span>HTTP {item.master_http_port}</span>
                       ) : null}
@@ -532,9 +577,9 @@ export function K8sAdoptClusterSection({
                         <span>{item.master_service_type}</span>
                       ) : null}
                     </div>
-                    {item.master?.image || item.worker?.image ? (
+                    {displayImage ? (
                       <span className='truncate font-mono text-[11px] text-muted-foreground'>
-                        {item.master?.image || item.worker?.image}
+                        {displayImage}
                       </span>
                     ) : null}
                   </button>
@@ -713,55 +758,106 @@ export function K8sAdoptClusterSection({
           >
             <div className='overflow-hidden'>
               <div className='space-y-3 pt-3'>
+                <div className='flex flex-wrap items-center justify-between gap-2'>
+                  <span className='text-xs font-medium text-foreground'>
+                    {t('cluster.k8s.deploymentMode')}
+                  </span>
+                  <SegmentedControl
+                    label={t('cluster.k8s.deploymentMode')}
+                    value={form.deployment_mode}
+                    onValueChange={(v) =>
+                      onChange((prev) => ({
+                        ...prev,
+                        deployment_mode: v as 'separated' | 'hybrid',
+                      }))
+                    }
+                    options={[
+                      {value: 'separated', label: t('cluster.k8s.modeSeparated')},
+                      {value: 'hybrid', label: t('cluster.k8s.modeHybrid')},
+                    ]}
+                  />
+                </div>
                 <div className='grid grid-cols-1 gap-3 sm:grid-cols-2'>
-                  <Input
-                    id='k8s-adopt-master-wl'
-                    label={t('cluster.k8s.masterWorkloadName')}
-                    value={form.master_workload_name}
-                    onChange={(e) =>
-                      onChange((prev) => ({
-                        ...prev,
-                        master_workload_name: e.target.value,
-                      }))
-                    }
-                    className='font-mono text-xs'
-                  />
-                  <Select
-                    id='k8s-adopt-master-kind'
-                    label={t('cluster.k8s.masterWorkloadKind')}
-                    value={form.master_workload_kind || 'StatefulSet'}
-                    options={[
-                      {value: 'StatefulSet', label: 'StatefulSet'},
-                      {value: 'Deployment', label: 'Deployment'},
-                    ]}
-                    onValueChange={(v) =>
-                      onChange((prev) => ({...prev, master_workload_kind: v}))
-                    }
-                  />
-                  <Input
-                    id='k8s-adopt-worker-wl'
-                    label={t('cluster.k8s.workerWorkloadName')}
-                    value={form.worker_workload_name}
-                    onChange={(e) =>
-                      onChange((prev) => ({
-                        ...prev,
-                        worker_workload_name: e.target.value,
-                      }))
-                    }
-                    className='font-mono text-xs'
-                  />
-                  <Select
-                    id='k8s-adopt-worker-kind'
-                    label={t('cluster.k8s.workerWorkloadKind')}
-                    value={form.worker_workload_kind || 'StatefulSet'}
-                    options={[
-                      {value: 'StatefulSet', label: 'StatefulSet'},
-                      {value: 'Deployment', label: 'Deployment'},
-                    ]}
-                    onValueChange={(v) =>
-                      onChange((prev) => ({...prev, worker_workload_kind: v}))
-                    }
-                  />
+                  {form.deployment_mode === 'hybrid' ? (
+                    <>
+                      <Input
+                        id='k8s-adopt-hybrid-wl'
+                        data-testid='k8s-adopt-hybrid-wl'
+                        label={t('cluster.k8s.hybridWorkloadName')}
+                        value={form.hybrid_workload_name}
+                        onChange={(e) =>
+                          onChange((prev) => ({
+                            ...prev,
+                            hybrid_workload_name: e.target.value,
+                          }))
+                        }
+                        className='font-mono text-xs'
+                      />
+                      <Select
+                        id='k8s-adopt-hybrid-kind'
+                        label={t('cluster.k8s.hybridWorkloadKind')}
+                        value={form.master_workload_kind || 'StatefulSet'}
+                        options={[
+                          {value: 'StatefulSet', label: 'StatefulSet'},
+                          {value: 'Deployment', label: 'Deployment'},
+                        ]}
+                        onValueChange={(v) =>
+                          onChange((prev) => ({...prev, master_workload_kind: v}))
+                        }
+                      />
+                    </>
+                  ) : (
+                    <>
+                      <Input
+                        id='k8s-adopt-master-wl'
+                        label={t('cluster.k8s.masterWorkloadName')}
+                        value={form.master_workload_name}
+                        onChange={(e) =>
+                          onChange((prev) => ({
+                            ...prev,
+                            master_workload_name: e.target.value,
+                          }))
+                        }
+                        className='font-mono text-xs'
+                      />
+                      <Select
+                        id='k8s-adopt-master-kind'
+                        label={t('cluster.k8s.masterWorkloadKind')}
+                        value={form.master_workload_kind || 'StatefulSet'}
+                        options={[
+                          {value: 'StatefulSet', label: 'StatefulSet'},
+                          {value: 'Deployment', label: 'Deployment'},
+                        ]}
+                        onValueChange={(v) =>
+                          onChange((prev) => ({...prev, master_workload_kind: v}))
+                        }
+                      />
+                      <Input
+                        id='k8s-adopt-worker-wl'
+                        label={t('cluster.k8s.workerWorkloadName')}
+                        value={form.worker_workload_name}
+                        onChange={(e) =>
+                          onChange((prev) => ({
+                            ...prev,
+                            worker_workload_name: e.target.value,
+                          }))
+                        }
+                        className='font-mono text-xs'
+                      />
+                      <Select
+                        id='k8s-adopt-worker-kind'
+                        label={t('cluster.k8s.workerWorkloadKind')}
+                        value={form.worker_workload_kind || 'StatefulSet'}
+                        options={[
+                          {value: 'StatefulSet', label: 'StatefulSet'},
+                          {value: 'Deployment', label: 'Deployment'},
+                        ]}
+                        onValueChange={(v) =>
+                          onChange((prev) => ({...prev, worker_workload_kind: v}))
+                        }
+                      />
+                    </>
+                  )}
                   <Input
                     id='k8s-adopt-configmap'
                     label={t('cluster.k8s.configmapName')}

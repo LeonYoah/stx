@@ -418,6 +418,102 @@ func TestK8sApplicationPrecheckRBACRejectionAndDegradation(t *testing.T) {
 			t.Fatalf("expected warning service_account_rbac item, got %+v", res.Items)
 		}
 	})
+
+	t.Run("checks services delete RBAC when expose_master_node_port is enabled", func(t *testing.T) {
+		newSSARFake := func(allowServicesDelete bool) *fake.Clientset {
+			cs := fake.NewSimpleClientset(
+				&corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: "seatunnel-application", Namespace: "app-ns"}},
+			)
+			cs.PrependReactor("create", "selfsubjectaccessreviews", func(action k8stesting.Action) (bool, runtime.Object, error) {
+				review := action.(k8stesting.CreateAction).GetObject().(*authv1.SelfSubjectAccessReview).DeepCopy()
+				ra := review.Spec.ResourceAttributes
+				if ra != nil && ra.Resource == "services" && ra.Verb == "delete" {
+					review.Status.Allowed = allowServicesDelete
+				} else {
+					review.Status.Allowed = true
+				}
+				return true, review, nil
+			})
+			cs.PrependReactor("create", "subjectaccessreviews", func(action k8stesting.Action) (bool, runtime.Object, error) {
+				review := action.(k8stesting.CreateAction).GetObject().(*authv1.SubjectAccessReview).DeepCopy()
+				review.Status.Allowed = true
+				return true, review, nil
+			})
+			return cs
+		}
+
+		svcDenied := setupK8sAppTestService(t, newSSARFake(false))
+		deniedRes, err := svcDenied.K8sApplicationPrecheck(ctx, &K8sAppPrecheckRequest{
+			HostID:               1,
+			Namespace:            "app-ns",
+			ServiceAccount:       "seatunnel-application",
+			ExposeMasterNodePort: true,
+		})
+		if err != nil {
+			t.Fatalf("precheck with denied services:delete failed: %v", err)
+		}
+		if deniedRes.Passed {
+			t.Fatalf("expected precheck Passed=false when expose_master_node_port=true and services:delete denied, got %+v", deniedRes)
+		}
+		foundCleanupErr := false
+		for _, item := range deniedRes.Items {
+			if item.Name == "rbac_rest_nodeport_cleanup" && !item.Passed && item.Level == "error" && strings.Contains(item.Message, "services (delete)") {
+				foundCleanupErr = true
+			}
+		}
+		if !foundCleanupErr {
+			t.Fatalf("expected rbac_rest_nodeport_cleanup error item mentioning services (delete), got %+v", deniedRes.Items)
+		}
+
+		tplRes, err := svcDenied.CreateK8sApplicationTemplate(ctx, &K8sAppTemplateRequest{
+			Name:                 "tpl-expose-nodeport",
+			HostID:               1,
+			Namespace:            "app-ns",
+			AccessMode:           string(k8s.AccessModeExternal),
+			Image:                "apache/seatunnel:3.1.0",
+			ServiceAccount:       "seatunnel-application",
+			ExposeMasterNodePort: true,
+			JavaProxyMode:        string(k8s.JavaProxyModeDisabled),
+		})
+		if err != nil {
+			t.Fatalf("create template with expose_master_node_port failed: %v", err)
+		}
+		inheritedRes, err := svcDenied.K8sApplicationPrecheck(ctx, &K8sAppPrecheckRequest{
+			HostID:            1,
+			Namespace:         "app-ns",
+			ServiceAccount:    "seatunnel-application",
+			TemplateClusterID: tplRes.Cluster.ID,
+		})
+		if err != nil {
+			t.Fatalf("precheck inheriting template_cluster_id failed: %v", err)
+		}
+		if inheritedRes.Passed {
+			t.Fatalf("expected precheck Passed=false when template has expose_master_node_port=true and services:delete denied, got %+v", inheritedRes)
+		}
+
+		svcAllowed := setupK8sAppTestService(t, newSSARFake(true))
+		allowedRes, err := svcAllowed.K8sApplicationPrecheck(ctx, &K8sAppPrecheckRequest{
+			HostID:               1,
+			Namespace:            "app-ns",
+			ServiceAccount:       "seatunnel-application",
+			ExposeMasterNodePort: true,
+		})
+		if err != nil {
+			t.Fatalf("precheck with allowed services:delete failed: %v", err)
+		}
+		if !allowedRes.Passed {
+			t.Fatalf("expected precheck Passed=true when services:delete allowed, got %+v", allowedRes)
+		}
+		foundCleanupPass := false
+		for _, item := range allowedRes.Items {
+			if item.Name == "rbac_rest_nodeport_cleanup" && item.Passed && item.Level == "info" {
+				foundCleanupPass = true
+			}
+		}
+		if !foundCleanupPass {
+			t.Fatalf("expected rbac_rest_nodeport_cleanup info pass item, got %+v", allowedRes.Items)
+		}
+	})
 }
 
 func TestUpdateK8sApplicationTemplateReconcilesProxyAndValidatesSA(t *testing.T) {

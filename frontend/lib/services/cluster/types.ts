@@ -812,6 +812,36 @@ export interface K8sProxyStatus {
   service_url?: string;
 }
 
+export interface DiscoveredK8sWorkloadSummary {
+  kind?: string;
+  name?: string;
+  replicas?: number;
+  ready_replicas?: number;
+  image?: string;
+}
+
+export interface DiscoveredK8sCluster {
+  base_name?: string;
+  namespace?: string;
+  deployment_mode?: 'separated' | 'hybrid' | string;
+  version?: string;
+  image?: string;
+  master?: DiscoveredK8sWorkloadSummary;
+  worker?: DiscoveredK8sWorkloadSummary;
+  hybrid?: DiscoveredK8sWorkloadSummary;
+  hybrid_workload_name?: string;
+  hybrid_workload_kind?: string;
+  hybrid_replicas?: number;
+  services?: string[];
+  master_service_name?: string;
+  master_service_type?: string;
+  master_node_port?: number;
+  configmap_name?: string;
+  label_selector?: string;
+  master_http_port?: number;
+  hazelcast_port?: number;
+}
+
 export type K8sAppConfigSourceMode =
   | 'image_default'
   | 'external_ref'
@@ -931,6 +961,8 @@ export interface K8sAppPrecheckRequest {
   service_account?: string;
   checkpoint_pvc?: string;
   config_source?: K8sAppConfigSource;
+  expose_master_node_port?: boolean;
+  template_cluster_id?: number;
 }
 
 export interface K8sAppPrecheckItem {

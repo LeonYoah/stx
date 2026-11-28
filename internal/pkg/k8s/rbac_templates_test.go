@@ -337,6 +337,7 @@ func TestRenderAppSubmitAndAppRunnerRBACYAML(t *testing.T) {
 	}
 	for _, want := range []struct{ group, res, verb string }{
 		{"", "services", "patch"},
+		{"", "services", "delete"},
 		{"", "configmaps", "patch"},
 		{"apps", "replicasets", "get"},
 		{"batch", "jobs", "get"},
@@ -357,9 +358,10 @@ func TestRenderAppSubmitAndAppRunnerRBACYAML(t *testing.T) {
 	}
 	for _, forbidden := range []struct{ group, res, verb string }{
 		{"", "persistentvolumeclaims", "get"},
+		{"", "pods/proxy", "get"},
+		{"", "services/proxy", "get"},
 		{"apps", "statefulsets", "delete"},
 		{"apps", "deployments", "delete"},
-		{"", "services", "delete"},
 		{"", "configmaps", "delete"},
 		{"", "secrets", "list"},
 		{"", "secrets", "update"},

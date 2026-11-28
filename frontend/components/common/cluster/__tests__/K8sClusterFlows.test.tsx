@@ -440,6 +440,103 @@ describe('Unified Kubernetes Cluster Flows', () => {
     expect(onSuccess).toHaveBeenCalledTimes(1);
   });
 
+  it('CreateClusterDialog displays and adopts discovered Hybrid K8s cluster with hybrid_workload_name', async () => {
+    const onSuccess = vi.fn();
+    const externalHost: HostInfo = {
+      ...K8S_HOST,
+      id: 16,
+      name: 'k8s-ext-hybrid',
+      k8s_namespace: 'e2e-adopt-mix',
+      k8s_access_mode: 'external',
+    };
+    getAllHostsByTypeSafe.mockImplementation(async (hostType?: HostType) => ({
+      success: true,
+      hosts: hostType === HostType.KUBERNETES ? [externalHost] : [],
+    }));
+    listK8sNamespaces.mockResolvedValue(['e2e-adopt-mix', 'default']);
+    discoverK8sClusters.mockResolvedValue([
+      {
+        base_name: 'legacy-st',
+        namespace: 'e2e-adopt-mix',
+        deployment_mode: 'hybrid',
+        version: '3.1.0',
+        image: 'apache/seatunnel:3.1.0-e2e-adopt',
+        hybrid: {
+          kind: 'StatefulSet',
+          name: 'legacy-st-hybrid',
+          replicas: 2,
+          ready_replicas: 2,
+          image: 'apache/seatunnel:3.1.0-e2e-adopt',
+        },
+        hybrid_workload_name: 'legacy-st-hybrid',
+        hybrid_workload_kind: 'StatefulSet',
+        hybrid_replicas: 2,
+        services: ['legacy-st-svc'],
+        master_service_name: 'legacy-st-svc',
+        master_service_type: 'ClusterIP',
+        master_node_port: 0,
+        label_selector: 'app=legacy-st',
+        master_http_port: 8080,
+        hazelcast_port: 5801,
+      },
+    ]);
+    createKubernetesCluster.mockResolvedValue({
+      cluster: {id: 40},
+      proxy_status: {healthy: true},
+    });
+
+    render(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <CreateClusterDialog
+          open
+          onOpenChange={vi.fn()}
+          onSuccess={onSuccess}
+        />
+      </NextIntlClientProvider>,
+    );
+
+    fireEvent.click(
+      screen.getByRole('button', {name: zh.host.types.kubernetes}),
+    );
+
+    const candidate = await screen.findByTestId('k8s-discovered-card-0');
+    expect(candidate.textContent).toContain(zh.cluster.k8s.modeHybrid);
+    expect(candidate.textContent).toContain('H 2/2');
+    expect(candidate.textContent).toContain('ClusterIP');
+    fireEvent.click(candidate);
+
+    const externalUrlInput = await screen.findByTestId('k8s-adopt-external-url');
+    fireEvent.change(externalUrlInput, {
+      target: {value: 'http://127.0.0.1:18089'},
+    });
+
+    fireEvent.click(
+      screen.getByRole('button', {name: zh.cluster.registerCluster}),
+    );
+
+    await waitFor(() => {
+      expect(createKubernetesCluster).toHaveBeenCalledTimes(1);
+    });
+    expect(createKubernetesCluster).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: 'legacy-st',
+        host_id: 16,
+        namespace: 'e2e-adopt-mix',
+        management_source: 'adopted',
+        deployment_mode: 'hybrid',
+        hybrid_workload_name: 'legacy-st-hybrid',
+        hybrid_replicas: 2,
+        master_workload_kind: 'StatefulSet',
+        master_service_name: 'legacy-st-svc',
+        label_selector: 'app=legacy-st',
+        external_base_url: 'http://127.0.0.1:18089',
+        version: '3.1.0',
+        image: 'apache/seatunnel:3.1.0-e2e-adopt',
+      }),
+    );
+    expect(onSuccess).toHaveBeenCalledTimes(1);
+  });
+
   it('ClusterDeployWizard walks the unified 6-step Kubernetes wizard and deploys stx_deployed cluster', async () => {
     const onComplete = vi.fn();
     const onOpenChange = vi.fn();

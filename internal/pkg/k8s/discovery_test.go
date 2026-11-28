@@ -224,4 +224,185 @@ func TestDiscover_fallsBackToMatchLabelsAndHandlesNonSemverClusterIP(t *testing.
 	if group.MasterHTTPPort != 8081 {
 		t.Fatalf("MasterHTTPPort = %d, want 8081", group.MasterHTTPPort)
 	}
+	if group.DeploymentMode != "separated" {
+		t.Fatalf("DeploymentMode = %q, want separated", group.DeploymentMode)
+	}
+	if group.MasterServiceName != "custom-master" {
+		t.Fatalf("MasterServiceName = %q, want custom-master", group.MasterServiceName)
+	}
+}
+
+func TestDiscover_detectsNonStandardHybridWorkloadAndFiltersDummyAndProxy(t *testing.T) {
+	hybridSTS := &appsv1.StatefulSet{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "legacy-st-hybrid",
+			Namespace: "e2e-adopt-mix",
+			Labels:    map[string]string{"app": "legacy-st"},
+		},
+		Spec: appsv1.StatefulSetSpec{
+			Replicas: int32ptr(2),
+			Selector: &metav1.LabelSelector{
+				MatchLabels: map[string]string{"app": "legacy-st"},
+			},
+			Template: corev1.PodTemplateSpec{
+				ObjectMeta: metav1.ObjectMeta{
+					Labels: map[string]string{"app": "legacy-st"},
+				},
+				Spec: corev1.PodSpec{
+					Containers: []corev1.Container{
+						{
+							Name:  "seatunnel",
+							Image: "apache/seatunnel:3.1.0-e2e-adopt",
+							Ports: []corev1.ContainerPort{
+								{Name: "hazelcast", ContainerPort: 5801},
+								{Name: "http", ContainerPort: 8080},
+							},
+						},
+					},
+				},
+			},
+		},
+		Status: appsv1.StatefulSetStatus{ReadyReplicas: 2},
+	}
+	legacySvc := &corev1.Service{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "legacy-cluster-svc",
+			Namespace: "e2e-adopt-mix",
+		},
+		Spec: corev1.ServiceSpec{
+			Type:     corev1.ServiceTypeClusterIP,
+			Selector: map[string]string{"app": "legacy-st"},
+			Ports: []corev1.ServicePort{
+				{Name: "hazelcast", Port: 5801},
+				{Name: "http", Port: 8080},
+			},
+		},
+	}
+	proxyDeploy := &appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "stx-java-proxy-other",
+			Namespace: "e2e-adopt-mix",
+			Labels:    map[string]string{LabelComponentKey: "stx-java-proxy"},
+		},
+		Spec: appsv1.DeploymentSpec{
+			Replicas: int32ptr(1),
+			Template: corev1.PodTemplateSpec{
+				Spec: corev1.PodSpec{
+					Containers: []corev1.Container{{Name: "proxy", Image: "apache/seatunnel:3.1.0"}},
+				},
+			},
+		},
+	}
+	proxySvc := &corev1.Service{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "stx-java-proxy-other",
+			Namespace: "e2e-adopt-mix",
+		},
+		Spec: corev1.ServiceSpec{
+			Type:  corev1.ServiceTypeClusterIP,
+			Ports: []corev1.ServicePort{{Name: "http", Port: 18080}},
+		},
+	}
+	dummyDeploy := &appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "biz-dummy",
+			Namespace: "e2e-adopt-mix",
+		},
+		Spec: appsv1.DeploymentSpec{
+			Replicas: int32ptr(1),
+			Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": "biz-dummy"}},
+			Template: corev1.PodTemplateSpec{
+				ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{"app": "biz-dummy"}},
+				Spec: corev1.PodSpec{
+					Containers: []corev1.Container{
+						{
+							Name:  "web",
+							Image: "nginx:1.27",
+							Ports: []corev1.ContainerPort{{Name: "http", ContainerPort: 8080}},
+						},
+					},
+				},
+			},
+		},
+	}
+	dummySvc := &corev1.Service{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "biz-dummy",
+			Namespace: "e2e-adopt-mix",
+		},
+		Spec: corev1.ServiceSpec{
+			Type:     corev1.ServiceTypeClusterIP,
+			Selector: map[string]string{"app": "biz-dummy"},
+			Ports:    []corev1.ServicePort{{Name: "http", Port: 8080}},
+		},
+	}
+	markerOnlySTS := &appsv1.StatefulSet{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "custom-engine-node",
+			Namespace: "e2e-adopt-mix",
+		},
+		Spec: appsv1.StatefulSetSpec{
+			Replicas: int32ptr(1),
+			Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": "custom-engine"}},
+			Template: corev1.PodTemplateSpec{
+				ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{"app": "custom-engine"}},
+				Spec: corev1.PodSpec{
+					Containers: []corev1.Container{
+						{
+							Name:  "engine",
+							Image: "corp.registry/data-engine:prod",
+							Ports: []corev1.ContainerPort{{Name: "hazelcast", ContainerPort: 5801}},
+							Env:   []corev1.EnvVar{{Name: "SEATUNNEL_HOME", Value: "/opt/seatunnel"}},
+						},
+					},
+				},
+			},
+		},
+		Status: appsv1.StatefulSetStatus{ReadyReplicas: 1},
+	}
+
+	client := fake.NewSimpleClientset(hybridSTS, legacySvc, proxyDeploy, proxySvc, dummyDeploy, dummySvc, markerOnlySTS)
+	discoverer := NewDiscoverer(newTestManager(client))
+	found, err := discoverer.Discover(context.Background(), 1, "e2e-adopt-mix")
+	if err != nil {
+		t.Fatalf("Discover failed: %v", err)
+	}
+	if len(found) != 2 {
+		t.Fatalf("expected 2 hybrid clusters (excluding biz-dummy & stx-java-proxy-other), got %d: %+v", len(found), found)
+	}
+
+	byWorkload := map[string]*DiscoveredCluster{}
+	for _, item := range found {
+		byWorkload[item.HybridWorkloadName] = item
+	}
+	legacy := byWorkload["legacy-st-hybrid"]
+	if legacy == nil {
+		t.Fatalf("expected legacy-st-hybrid to be discovered, got %+v", found)
+	}
+	if legacy.DeploymentMode != "hybrid" {
+		t.Fatalf("DeploymentMode = %q, want hybrid", legacy.DeploymentMode)
+	}
+	if legacy.HybridWorkloadKind != "StatefulSet" || legacy.HybridReplicas != 2 {
+		t.Fatalf("unexpected hybrid workload metadata: kind=%q replicas=%d", legacy.HybridWorkloadKind, legacy.HybridReplicas)
+	}
+	if legacy.Image != "apache/seatunnel:3.1.0-e2e-adopt" || legacy.Version != "3.1.0" {
+		t.Fatalf("unexpected image/version: image=%q version=%q", legacy.Image, legacy.Version)
+	}
+	if legacy.LabelSelector != "app=legacy-st" {
+		t.Fatalf("LabelSelector = %q, want app=legacy-st", legacy.LabelSelector)
+	}
+	if legacy.MasterServiceName != "legacy-cluster-svc" || legacy.MasterServiceType != "ClusterIP" || legacy.MasterNodePort != 0 {
+		t.Fatalf("unexpected service association: name=%q type=%q nodePort=%d", legacy.MasterServiceName, legacy.MasterServiceType, legacy.MasterNodePort)
+	}
+	if len(legacy.Services) != 1 || legacy.Services[0] != "legacy-cluster-svc" {
+		t.Fatalf("unexpected Services = %v", legacy.Services)
+	}
+	if legacy.MasterHTTPPort != 8080 || legacy.HazelcastPort != 5801 {
+		t.Fatalf("unexpected ports: http=%d hz=%d", legacy.MasterHTTPPort, legacy.HazelcastPort)
+	}
+
+	markerCluster := byWorkload["custom-engine-node"]
+	if markerCluster == nil || markerCluster.DeploymentMode != "hybrid" || markerCluster.LabelSelector != "app=custom-engine" {
+		t.Fatalf("expected port+marker hybrid workload custom-engine-node, got %+v", markerCluster)
+	}
 }

@@ -2267,6 +2267,8 @@
       "masterService": "Master Service 名称",
       "clusterService": "集群 Service 名称",
       "advancedWorkload": "高级工作负载与镜像配置",
+      "hybridWorkloadName": "Hybrid 工作负载名称",
+      "hybridWorkloadKind": "Hybrid 工作负载类型",
       "masterWorkloadName": "Master 工作负载名称",
       "workerWorkloadName": "Worker 工作负载名称",
       "masterWorkloadKind": "Master 工作负载类型",

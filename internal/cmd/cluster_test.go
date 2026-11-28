@@ -215,10 +215,37 @@ func TestClusterKubernetesCreateUsesK8sNamespaceAndAccessModeFlag(t *testing.T) 
 	if exitCode != int(clioutput.ExitUsage) || !strings.Contains(stderr, "--k8s-namespace") || calls != 1 {
 		t.Fatalf("缺少 --k8s-namespace 时未按预期报错: code=%d calls=%d stderr=%s", exitCode, calls, stderr)
 	}
+
+	gotBody = nil
+	_, stderr, exitCode = runClusterCommand(t, store,
+		"cluster", "kubernetes-create",
+		"--name", "legacy-hybrid",
+		"--k8s-namespace", "e2e-adopt-mix",
+		"--management-source", "adopted",
+		"--deployment-mode", "hybrid",
+		"--hybrid-workload-name", "legacy-st-hybrid",
+		"--hybrid-replicas", "2",
+		"--master-service-name", "legacy-st-svc",
+		"--label-selector", "app=legacy-st",
+		"--external-base-url", "http://127.0.0.1:18089",
+		"--host-id", "16",
+		"--confirm")
+	if exitCode != int(clioutput.ExitSuccess) {
+		t.Fatalf("Hybrid 纳管命令失败: code=%d stderr=%s", exitCode, stderr)
+	}
+	if gotBody["deployment_mode"] != "hybrid" ||
+		gotBody["hybrid_workload_name"] != "legacy-st-hybrid" ||
+		gotBody["hybrid_replicas"] != float64(2) ||
+		gotBody["master_service_name"] != "legacy-st-svc" ||
+		gotBody["label_selector"] != "app=legacy-st" ||
+		gotBody["external_base_url"] != "http://127.0.0.1:18089" {
+		t.Fatalf("Hybrid 纳管正文错误: body=%#v", gotBody)
+	}
 }
 
 func TestClusterK8sAppCommandsContract(t *testing.T) {
 	var seen []string
+	var precheckBody map[string]any
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		writer.Header().Set("Content-Type", "application/json")
 		if request.URL.Path == "/api/v1/capabilities" {
@@ -231,6 +258,9 @@ func TestClusterK8sAppCommandsContract(t *testing.T) {
 			}})
 			return
 		}
+		if request.URL.Path == "/api/v1/clusters/k8s/application-precheck" {
+			_ = json.NewDecoder(request.Body).Decode(&precheckBody)
+		}
 		seen = append(seen, request.Method+" "+request.URL.Path)
 		_ = json.NewEncoder(writer).Encode(map[string]any{"data": map[string]any{"ok": true}})
 	}))
@@ -239,9 +269,12 @@ func TestClusterK8sAppCommandsContract(t *testing.T) {
 	store := newExecutionTestStore(t, server.URL, "test-token")
 
 	_, stderr, code := runClusterCommand(t, store,
-		"cluster", "k8s-app-precheck", "--host-id", "2", "--k8s-namespace", "app-ns", "--service-account", "seatunnel-application")
+		"cluster", "k8s-app-precheck", "--host-id", "2", "--k8s-namespace", "app-ns", "--service-account", "seatunnel-application", "--expose-master-node-port")
 	if code != int(clioutput.ExitSuccess) {
 		t.Fatalf("k8s-app-precheck failed: code=%d stderr=%s", code, stderr)
+	}
+	if precheckBody["expose_master_node_port"] != true {
+		t.Fatalf("expected expose_master_node_port=true in precheck body, got %#v", precheckBody)
 	}
 
 	_, stderr, code = runClusterCommand(t, store,

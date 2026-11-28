@@ -2466,9 +2466,9 @@ func clusterAdditionalOperationSpecs() []OperationSpec {
 			[]InputSpec{{Name: "id", Location: InputPath, Required: true, Description: "Cluster ID"}, {Name: "request", Location: InputBody, Required: true, Description: "Fields to update"}},
 			"stx cluster update 6 --description test --confirm"),
 		clusterNonCLIWriteOperation("cluster.delete", "Delete a cluster", "DELETE", "/api/v1/clusters/:id", RiskR2,
-			"删除集群会移除集群定义和节点记录；集群必须先停止，force_delete 还会请求 Agent 删除节点安装目录。", []InputSpec{
+			"删除集群会移除控制面集群登记；裸机集群必须先停止（force_delete 会请求 Agent 删除节点安装目录），Kubernetes 集群会清理伴生 STX Java Proxy（stx_deployed 且 force_delete 会卸载对应 K8s 工作负载）。", []InputSpec{
 				{Name: "id", Location: InputPath, Required: true, Description: "Cluster ID"},
-				{Name: "force_delete", Location: InputQuery, Required: false, Description: "Remove node installation directories after deletion; the cluster must already be stopped"},
+				{Name: "force_delete", Location: InputQuery, Required: false, Description: "Remove node installation directories (bare metal) or uninstall STX-deployed Kubernetes workloads / cancel active ephemeral jobs"},
 			}),
 		clusterBodyOperation("cluster.node.add", []string{"cluster", "node", "add"}, "Add a cluster node", "POST", "/api/v1/clusters/:id/nodes", RiskR1,
 			"新增节点会修改集群部署定义，并可能在目标主机执行预检查。",

@@ -478,7 +478,8 @@ func (h *Handler) DeleteCluster(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, DeleteClusterResponse{ErrorMsg: err.Error()})
 		return
 	}
-	item, existing, beginErr := h.beginDeleteWrite(c, clusterDeleteOperationID, moduleRefUint(clusterID), clusterDeleteImpact, requestHash)
+	impact := h.clusterDeleteImpactMessage(c.Request.Context(), uint(clusterID), forceDelete)
+	item, existing, beginErr := h.beginDeleteWrite(c, clusterDeleteOperationID, moduleRefUint(clusterID), impact, requestHash)
 	if beginErr != nil {
 		executionapp.WriteError(c, beginErr)
 		return

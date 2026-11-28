@@ -117,17 +117,19 @@ type K8sAppTemplateRequest struct {
 }
 
 type K8sAppPrecheckRequest struct {
-	HostID            uint                            `json:"host_id" binding:"required"`
-	Name              string                          `json:"name"`
-	Namespace         string                          `json:"namespace"`
-	Image             string                          `json:"image"`
-	ImagePullStrategy string                          `json:"image_pull_strategy"`
-	ImagePullSecrets  []string                        `json:"image_pull_secrets"`
-	ServiceAccount    string                          `json:"service_account"`
-	CheckpointPVC     string                          `json:"checkpoint_pvc"`
-	ConfigSource      k8s.ApplicationConfigSource     `json:"config_source"`
-	ExtraConfigMaps   []k8s.ApplicationConfigMapEntry `json:"extra_configmaps,omitempty"`
-	SecretRef         string                          `json:"secret_ref,omitempty"`
+	HostID               uint                            `json:"host_id" binding:"required"`
+	Name                 string                          `json:"name"`
+	Namespace            string                          `json:"namespace"`
+	Image                string                          `json:"image"`
+	ImagePullStrategy    string                          `json:"image_pull_strategy"`
+	ImagePullSecrets     []string                        `json:"image_pull_secrets"`
+	ServiceAccount       string                          `json:"service_account"`
+	CheckpointPVC        string                          `json:"checkpoint_pvc"`
+	ConfigSource         k8s.ApplicationConfigSource     `json:"config_source"`
+	ExtraConfigMaps      []k8s.ApplicationConfigMapEntry `json:"extra_configmaps,omitempty"`
+	SecretRef            string                          `json:"secret_ref,omitempty"`
+	ExposeMasterNodePort bool                            `json:"expose_master_node_port,omitempty"`
+	TemplateClusterID    uint                            `json:"template_cluster_id,omitempty"`
 }
 
 type K8sAppTemplateResult struct {
@@ -705,6 +707,15 @@ func (s *Service) K8sApplicationPrecheck(ctx context.Context, req *K8sAppPrechec
 	}
 	add("api_connectivity", "info", true, fmt.Sprintf(locale.Pick(ctx, "API 可达，目标命名空间 %q 可访问", "API reachable; namespace %q accessible"), ns))
 
+	exposeMasterNodePort := req.ExposeMasterNodePort
+	if !exposeMasterNodePort && req.TemplateClusterID > 0 && s.repo != nil {
+		if tpl, tplErr := s.repo.GetByID(ctx, req.TemplateClusterID, false); tplErr == nil && tpl != nil && tpl.IsK8sAppTemplate() {
+			if tplCfg := tpl.K8sApplicationConfig(); tplCfg != nil && tplCfg.ExposeMasterNodePort {
+				exposeMasterNodePort = true
+			}
+		}
+	}
+
 	var rbacItems []k8s.RBACCheckItem
 	if items, rbacErr := s.k8sManager.PrecheckRBAC(ctx, req.HostID, ns); rbacErr == nil {
 		rbacItems = items
@@ -726,6 +737,21 @@ func (s *Service) K8sApplicationPrecheck(ctx context.Context, req *K8sAppPrechec
 				fmt.Sprintf("主机控制面凭据（非下方引擎 SA）缺少 Application 提交权限：%s。请在「主机管理」中更新目标主机的控制面 RBAC 模板并重新应用", missingText),
 				fmt.Sprintf("Host control-plane credential (not the engine SA below) lacks Application submit permissions: %s. Update and re-apply the host's control-plane RBAC template in Host Management", missingTextEN)))
 		}
+		if exposeMasterNodePort {
+			if k8s.CanDeleteServices(rbacItems) {
+				add("rbac_rest_nodeport_cleanup", "info", true, locale.Pick(ctx,
+					fmt.Sprintf("主机控制面凭据在命名空间 %s 具备 services (delete) 权限，可在作业进入终态时自动回收伴随 <appID>-rest NodePort Service", ns),
+					fmt.Sprintf("Host control-plane credential has services (delete) permission in namespace %s to reclaim temporary <appID>-rest NodePort Services when jobs finish", ns)))
+			} else {
+				add("rbac_rest_nodeport_cleanup", "error", false, locale.Pick(ctx,
+					fmt.Sprintf("已开启「临时暴露 Master NodePort」，但主机控制面凭据在命名空间 %s 缺少 services (delete) 权限，作业结束后伴随 <appID>-rest NodePort Service 将无法自动回收并持续泄漏端口；请在「主机管理」中更新最小 RBAC Role（勾选 Application 提交权限）并重新应用", ns),
+					fmt.Sprintf("Temporary Master NodePort exposure is enabled, but the host control-plane credential lacks services (delete) permission in namespace %s, which will leak <appID>-rest NodePort Services after jobs finish; update and re-apply the minimal RBAC Role (with Application submit rules) in Host Management", ns)))
+			}
+		}
+	} else if exposeMasterNodePort {
+		add("rbac_rest_nodeport_cleanup", "warning", true, locale.Pick(ctx,
+			fmt.Sprintf("无法校验命名空间 %s 的 services (delete) 权限（%v）；开启临时暴露 Master NodePort 时请确认最小 RBAC Role 已授予 services delete 权限以回收 <appID>-rest Service", ns, rbacErr),
+			fmt.Sprintf("Could not verify services (delete) permission in namespace %s (%v); ensure the minimal RBAC Role grants services delete when temporary Master NodePort exposure is enabled", ns, rbacErr)))
 	}
 
 	sa := strings.TrimSpace(req.ServiceAccount)

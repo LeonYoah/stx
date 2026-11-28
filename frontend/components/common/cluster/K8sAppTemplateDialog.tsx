@@ -971,6 +971,8 @@ export function K8sAppTemplateDialog({
         config_source: extCm
           ? {mode: 'external_ref', configmap_name: extCm}
           : undefined,
+        expose_master_node_port:
+          effectiveAccessMode === 'external' ? exposeMasterNodePort : false,
       });
       setPrecheckResult(res);
     } catch (err) {
@@ -980,6 +982,8 @@ export function K8sAppTemplateDialog({
     }
   }, [
     checkpointPvc,
+    effectiveAccessMode,
+    exposeMasterNodePort,
     externalConfigMap,
     extraPullSecretsText,
     hostId,
@@ -1202,7 +1206,12 @@ export function K8sAppTemplateDialog({
   };
 
   const hasControlPlaneRbacWarning = Boolean(
-    precheckResult?.items.some((item) => item.name === 'rbac_app_submit' && !item.passed),
+    precheckResult?.items.some(
+      (item) =>
+        (item.name === 'rbac_app_submit' ||
+          item.name === 'rbac_rest_nodeport_cleanup') &&
+        !item.passed,
+    ),
   );
 
   return (

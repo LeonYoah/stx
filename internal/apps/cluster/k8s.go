@@ -94,12 +94,13 @@ type K8sClusterCreateRequest struct {
 	DataStorageClass     string `json:"data_storage_class"`
 	DataSize             string `json:"data_size"`
 
-	ImagePullStrategy string `json:"image_pull_strategy"`
-	ImagePullSecrets  string `json:"image_pull_secrets"`
-	DeploymentMode    string `json:"deployment_mode"`
-	HybridReplicas    int    `json:"hybrid_replicas"`
-	HybridCPU         string `json:"hybrid_cpu"`
-	HybridMemory      string `json:"hybrid_memory"`
+	ImagePullStrategy  string `json:"image_pull_strategy"`
+	ImagePullSecrets   string `json:"image_pull_secrets"`
+	DeploymentMode     string `json:"deployment_mode"`
+	HybridWorkloadName string `json:"hybrid_workload_name,omitempty"`
+	HybridReplicas     int    `json:"hybrid_replicas"`
+	HybridCPU          string `json:"hybrid_cpu"`
+	HybridMemory       string `json:"hybrid_memory"`
 
 	EnableEventChannel bool                      `json:"enable_event_channel"`
 	STXCallbackURL     string                    `json:"stx_callback_url"`
@@ -154,7 +155,11 @@ func sessionConfigFromRequest(req *K8sClusterCreateRequest) (*k8s.SessionConfig,
 	cfg.Storage.DataStorageClass = req.DataStorageClass
 	cfg.Storage.DataSize = req.DataSize
 	cfg.DeploymentMode = strings.ToLower(strings.TrimSpace(req.DeploymentMode))
+	cfg.HybridWorkloadName = strings.TrimSpace(req.HybridWorkloadName)
 	cfg.HybridReplicas = req.HybridReplicas
+	if cfg.DeploymentMode == "" && cfg.HybridWorkloadName != "" && strings.TrimSpace(cfg.MasterWorkloadName) == "" && strings.TrimSpace(cfg.WorkerWorkloadName) == "" {
+		cfg.DeploymentMode = "hybrid"
+	}
 	if req.HybridCPU != "" || req.HybridMemory != "" {
 		cfg.Resources.Hybrid = &k8s.ResourceRequirement{CPU: req.HybridCPU, Memory: req.HybridMemory}
 	}
@@ -179,6 +184,12 @@ func sessionConfigFromRequest(req *K8sClusterCreateRequest) (*k8s.SessionConfig,
 
 func deploymentModeFromRequest(req *K8sClusterCreateRequest) DeploymentMode {
 	if strings.EqualFold(strings.TrimSpace(req.DeploymentMode), "hybrid") {
+		return DeploymentModeHybrid
+	}
+	if strings.TrimSpace(req.DeploymentMode) == "" &&
+		strings.TrimSpace(req.HybridWorkloadName) != "" &&
+		strings.TrimSpace(req.MasterWorkloadName) == "" &&
+		strings.TrimSpace(req.WorkerWorkloadName) == "" {
 		return DeploymentModeHybrid
 	}
 	return DeploymentModeSeparated
@@ -330,6 +341,9 @@ func (s *Service) CreateKubernetes(ctx context.Context, req *K8sClusterCreateReq
 			}
 			if resolvedReq.HybridReplicas <= 0 && observed.HybridReplicas > 0 {
 				cfg.HybridReplicas = observed.HybridReplicas
+			}
+			if cfg.IsHybrid() && resolvedReq.MasterReplicas <= 0 && observed.HybridReplicas > 0 {
+				cfg.MasterReplicas = observed.HybridReplicas
 			}
 			if effectiveVersion == "" && cfg.Image != "" {
 				effectiveVersion = k8s.ExtractSemverFromImage(cfg.Image)
@@ -733,8 +747,10 @@ func (s *Service) checkDuplicateAdoptedK8sWorkload(ctx context.Context, cfg *k8s
 			continue
 		}
 		existingWorkload := strings.TrimSpace(existingCfg.MasterWorkloadName)
-		if existingCfg.IsHybrid() {
-			existingWorkload = strings.TrimSpace(existingCfg.HybridWorkloadName)
+		if existingCfg.IsHybrid() || existing.DeploymentMode == DeploymentModeHybrid {
+			if hw := strings.TrimSpace(existingCfg.HybridWorkloadName); hw != "" {
+				existingWorkload = hw
+			}
 		}
 		if existingWorkload != "" && strings.EqualFold(existingWorkload, targetWorkload) {
 			return fmt.Errorf("%w: %s", ErrK8sClusterAlreadyAdopted, fmt.Sprintf(

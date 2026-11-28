@@ -624,6 +624,10 @@ func CanDeleteApplications(items []RBACCheckItem) bool {
 	return rbacRuleAllowed(items, "jobs", "delete")
 }
 
+func CanDeleteServices(items []RBACCheckItem) bool {
+	return rbacRuleAllowed(items, "services", "delete")
+}
+
 func CanManageRBAC(items []RBACCheckItem) bool {
 	return rbacRuleAllowed(items, "serviceaccounts", "create") &&
 		rbacRuleAllowed(items, "roles", "create") &&

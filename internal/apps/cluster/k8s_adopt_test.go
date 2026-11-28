@@ -243,3 +243,104 @@ func TestCreateKubernetesAdopt_blocksDuplicateWorkloadRegistration(t *testing.T)
 	assert.Equal(t, int64(1), total)
 	assert.Len(t, clusters, 1)
 }
+
+func TestCreateKubernetesAdopt_hybridWorkloadBackfillsImageVersionAndBlocksDuplicate(t *testing.T) {
+	ctx := context.Background()
+	cs := fake.NewSimpleClientset(
+		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "e2e-adopt-mix"}},
+		&appsv1.StatefulSet{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "legacy-st-hybrid",
+				Namespace: "e2e-adopt-mix",
+				Labels:    map[string]string{"app": "legacy-st"},
+			},
+			Spec: appsv1.StatefulSetSpec{
+				Replicas: int32Ptr(2),
+				Template: corev1.PodTemplateSpec{
+					Spec: corev1.PodSpec{
+						Containers: []corev1.Container{{Name: "seatunnel", Image: "apache/seatunnel:3.1.0-e2e-adopt"}},
+					},
+				},
+			},
+		},
+		&corev1.Service{
+			ObjectMeta: metav1.ObjectMeta{Name: "legacy-st-svc", Namespace: "e2e-adopt-mix"},
+			Spec: corev1.ServiceSpec{
+				Type:  corev1.ServiceTypeClusterIP,
+				Ports: []corev1.ServicePort{{Name: "http", Port: 8080}},
+			},
+		},
+	)
+	hosts := NewMockHostProvider()
+	hosts.AddHost(&HostInfo{
+		ID:            16,
+		Name:          "k8s-external-hybrid",
+		HostType:      "kubernetes",
+		K8sNamespace:  "e2e-adopt-mix",
+		K8sAccessMode: string(k8s.AccessModeExternal),
+	})
+	svc := setupAdoptTestService(t, cs, hosts)
+
+	_, missingErr := svc.CreateKubernetes(ctx, &K8sClusterCreateRequest{
+		Name:              "hybrid-missing-workload",
+		HostID:            16,
+		ManagementSource:  string(k8s.ManagementSourceAdopted),
+		Namespace:         "e2e-adopt-mix",
+		DeploymentMode:    "hybrid",
+		ExternalBaseURL:   "http://127.0.0.1:18089",
+		MasterServiceName: "legacy-st-svc",
+		JavaProxyMode:     string(k8s.JavaProxyModeDisabled),
+	})
+	require.Error(t, missingErr)
+	assert.Contains(t, missingErr.Error(), "hybrid_workload_name")
+
+	res, err := svc.CreateKubernetes(ctx, &K8sClusterCreateRequest{
+		Name:               "legacy-hybrid-adopted",
+		HostID:             16,
+		ManagementSource:   string(k8s.ManagementSourceAdopted),
+		Namespace:          "e2e-adopt-mix",
+		DeploymentMode:     "hybrid",
+		HybridWorkloadName: "legacy-st-hybrid",
+		MasterServiceName:  "legacy-st-svc",
+		LabelSelector:      "app=legacy-st",
+		ExternalBaseURL:    "http://127.0.0.1:18089",
+		JavaProxyMode:      string(k8s.JavaProxyModeDisabled),
+	})
+	require.NoError(t, err)
+	require.NotNil(t, res)
+	require.NotNil(t, res.Cluster)
+	assert.Equal(t, DeploymentModeHybrid, res.Cluster.DeploymentMode)
+	assert.Equal(t, "3.1.0", res.Cluster.Version)
+
+	cfg := res.Cluster.K8sSessionConfig()
+	require.NotNil(t, cfg)
+	assert.Equal(t, "hybrid", cfg.DeploymentMode)
+	assert.Equal(t, "legacy-st-hybrid", cfg.HybridWorkloadName)
+	assert.Equal(t, "apache/seatunnel:3.1.0-e2e-adopt", cfg.Image)
+	assert.Equal(t, "3.1.0", cfg.Version)
+	assert.Equal(t, 2, cfg.HybridReplicas)
+	assert.Equal(t, 2, cfg.MasterReplicas)
+
+	proxySpec := res.Cluster.K8sCompanionProxyConfig()
+	require.NotNil(t, proxySpec)
+	assert.False(t, proxySpec.Standalone)
+	assert.Equal(t, "apache/seatunnel:3.1.0-e2e-adopt", proxySpec.Image)
+	require.Len(t, proxySpec.CloneWorkloads, 1)
+	assert.Equal(t, k8s.ProxyCloneTarget{Kind: "StatefulSet", Name: "legacy-st-hybrid"}, proxySpec.CloneWorkloads[0])
+
+	_, dupErr := svc.CreateKubernetes(ctx, &K8sClusterCreateRequest{
+		Name:               "legacy-hybrid-duplicate",
+		HostID:             16,
+		ManagementSource:   string(k8s.ManagementSourceAdopted),
+		Namespace:          "e2e-adopt-mix",
+		DeploymentMode:     "hybrid",
+		HybridWorkloadName: "legacy-st-hybrid",
+		MasterServiceName:  "legacy-st-svc",
+		ExternalBaseURL:    "http://127.0.0.1:18089",
+		JavaProxyMode:      string(k8s.JavaProxyModeDisabled),
+	})
+	require.Error(t, dupErr)
+	assert.True(t, errors.Is(dupErr, ErrK8sClusterAlreadyAdopted))
+	handler := NewHandler(svc, nil)
+	assert.Equal(t, http.StatusConflict, handler.getStatusCodeForError(dupErr))
+}

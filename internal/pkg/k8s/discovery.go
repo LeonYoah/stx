@@ -37,18 +37,25 @@ type WorkloadSummary struct {
 }
 
 type DiscoveredCluster struct {
-	BaseName          string           `json:"base_name"`
-	Namespace         string           `json:"namespace"`
-	Version           string           `json:"version,omitempty"`
-	Master            *WorkloadSummary `json:"master,omitempty"`
-	Worker            *WorkloadSummary `json:"worker,omitempty"`
-	Services          []string         `json:"services"`
-	MasterServiceType string           `json:"master_service_type,omitempty"`
-	MasterNodePort    int              `json:"master_node_port,omitempty"`
-	ConfigMapName     string           `json:"configmap_name,omitempty"`
-	LabelSelector     string           `json:"label_selector,omitempty"`
-	MasterHTTPPort    int              `json:"master_http_port"`
-	HazelcastPort     int              `json:"hazelcast_port"`
+	BaseName           string           `json:"base_name"`
+	Namespace          string           `json:"namespace"`
+	DeploymentMode     string           `json:"deployment_mode,omitempty"`
+	Version            string           `json:"version,omitempty"`
+	Image              string           `json:"image,omitempty"`
+	Master             *WorkloadSummary `json:"master,omitempty"`
+	Worker             *WorkloadSummary `json:"worker,omitempty"`
+	Hybrid             *WorkloadSummary `json:"hybrid,omitempty"`
+	HybridWorkloadName string           `json:"hybrid_workload_name,omitempty"`
+	HybridWorkloadKind string           `json:"hybrid_workload_kind,omitempty"`
+	HybridReplicas     int32            `json:"hybrid_replicas,omitempty"`
+	Services           []string         `json:"services"`
+	MasterServiceName  string           `json:"master_service_name,omitempty"`
+	MasterServiceType  string           `json:"master_service_type,omitempty"`
+	MasterNodePort     int              `json:"master_node_port,omitempty"`
+	ConfigMapName      string           `json:"configmap_name,omitempty"`
+	LabelSelector      string           `json:"label_selector,omitempty"`
+	MasterHTTPPort     int              `json:"master_http_port"`
+	HazelcastPort      int              `json:"hazelcast_port"`
 }
 
 type Discoverer struct {
@@ -63,20 +70,140 @@ func isSeaTunnelImage(image string) bool {
 	return strings.Contains(strings.ToLower(image), "seatunnel")
 }
 
-func workloadRole(name string) string {
+func isJavaProxyWorkload(name string, labelSets ...map[string]string) bool {
+	for _, labels := range labelSets {
+		if strings.EqualFold(strings.TrimSpace(labels[LabelComponentKey]), "stx-java-proxy") {
+			return true
+		}
+	}
+	lowerName := strings.ToLower(strings.TrimSpace(name))
+	return lowerName == "stx-java-proxy" || strings.HasPrefix(lowerName, "stx-java-proxy-")
+}
+
+func seaTunnelContainerImage(spec *corev1.PodSpec) string {
+	if spec == nil || len(spec.Containers) == 0 {
+		return ""
+	}
+	for _, c := range spec.Containers {
+		if isSeaTunnelImage(c.Image) {
+			return c.Image
+		}
+	}
+	return spec.Containers[0].Image
+}
+
+func hasSeaTunnelContainerPort(spec *corev1.PodSpec) bool {
+	if spec == nil {
+		return false
+	}
+	for _, c := range spec.Containers {
+		for _, p := range c.Ports {
+			lowerName := strings.ToLower(strings.TrimSpace(p.Name))
+			if p.ContainerPort == 5801 || p.ContainerPort == 8080 || strings.Contains(lowerName, "hazelcast") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func hasSeaTunnelMarker(name string, spec *corev1.PodSpec, labelSets ...map[string]string) bool {
+	if strings.Contains(strings.ToLower(name), "seatunnel") {
+		return true
+	}
+	for _, labels := range labelSets {
+		for k, v := range labels {
+			if strings.Contains(strings.ToLower(k), "seatunnel") || strings.Contains(strings.ToLower(v), "seatunnel") {
+				return true
+			}
+		}
+	}
+	if spec == nil {
+		return false
+	}
+	for _, c := range spec.Containers {
+		if strings.Contains(strings.ToLower(c.Name), "seatunnel") {
+			return true
+		}
+		for _, arg := range c.Command {
+			if strings.Contains(strings.ToLower(arg), "seatunnel") {
+				return true
+			}
+		}
+		for _, arg := range c.Args {
+			if strings.Contains(strings.ToLower(arg), "seatunnel") {
+				return true
+			}
+		}
+		for _, env := range c.Env {
+			if strings.Contains(strings.ToLower(env.Name), "seatunnel") || strings.Contains(strings.ToLower(env.Value), "seatunnel") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func isSeaTunnelWorkload(name string, spec *corev1.PodSpec, labelSets ...map[string]string) bool {
+	if isJavaProxyWorkload(name, labelSets...) {
+		return false
+	}
+	if spec == nil || len(spec.Containers) == 0 {
+		return false
+	}
+	for _, c := range spec.Containers {
+		if isSeaTunnelImage(c.Image) {
+			return true
+		}
+	}
+	return hasSeaTunnelContainerPort(spec) && hasSeaTunnelMarker(name, spec, labelSets...)
+}
+
+func roleFromLabels(labelSets ...map[string]string) string {
+	roleKeys := []string{LabelComponentKey, "component", "role", "seatunnel.apache.org/role"}
+	for _, labels := range labelSets {
+		for _, key := range roleKeys {
+			switch strings.ToLower(strings.TrimSpace(labels[key])) {
+			case "hybrid", "master/worker":
+				return "hybrid"
+			case "master":
+				return "master"
+			case "worker":
+				return "worker"
+			}
+		}
+	}
+	return ""
+}
+
+func workloadRole(name string, labelSets ...map[string]string) string {
+	if labeled := roleFromLabels(labelSets...); labeled != "" {
+		return labeled
+	}
 	lower := strings.ToLower(name)
+	if strings.HasSuffix(lower, "-hybrid") || strings.Contains(lower, "hybrid") {
+		return "hybrid"
+	}
 	if strings.HasSuffix(lower, "-master") || strings.Contains(lower, "master") {
 		return "master"
 	}
 	if strings.HasSuffix(lower, "-worker") || strings.Contains(lower, "worker") {
 		return "worker"
 	}
-	return ""
+	return "hybrid"
 }
 
 func baseNameOf(name, role string) string {
 	lower := strings.ToLower(name)
 	switch role {
+	case "hybrid":
+		if idx := strings.LastIndex(lower, "-master-hybrid"); idx > 0 {
+			return name[:idx]
+		}
+		if idx := strings.LastIndex(lower, "-hybrid"); idx > 0 {
+			return name[:idx]
+		}
+		return name
 	case "master":
 		if idx := strings.LastIndex(lower, "-master"); idx > 0 {
 			return name[:idx]
@@ -130,20 +257,57 @@ func formatMatchLabelsSelector(matchLabels map[string]string) string {
 	return strings.Join(all, ",")
 }
 
-func deriveLabelSelector(labels, matchLabels map[string]string) string {
-	if code := strings.TrimSpace(labels[LabelClusterCodeKey]); code != "" {
-		return LabelClusterCodeKey + "=" + code
+func deriveLabelSelector(labels, matchLabels, podLabels map[string]string) string {
+	for _, set := range []map[string]string{labels, matchLabels, podLabels} {
+		if code := strings.TrimSpace(set[LabelClusterCodeKey]); code != "" {
+			return LabelClusterCodeKey + "=" + code
+		}
 	}
-	if code := strings.TrimSpace(matchLabels[LabelClusterCodeKey]); code != "" {
-		return LabelClusterCodeKey + "=" + code
+	for _, set := range []map[string]string{labels, matchLabels, podLabels} {
+		if instance := strings.TrimSpace(set["app.kubernetes.io/instance"]); instance != "" {
+			return "app.kubernetes.io/instance=" + instance
+		}
 	}
-	if instance := strings.TrimSpace(labels["app.kubernetes.io/instance"]); instance != "" {
-		return "app.kubernetes.io/instance=" + instance
+	if sel := formatMatchLabelsSelector(matchLabels); sel != "" {
+		return sel
 	}
-	if instance := strings.TrimSpace(matchLabels["app.kubernetes.io/instance"]); instance != "" {
-		return "app.kubernetes.io/instance=" + instance
+	return formatMatchLabelsSelector(podLabels)
+}
+
+func mergeLabelMaps(base, override map[string]string) map[string]string {
+	if len(base) == 0 && len(override) == 0 {
+		return nil
 	}
-	return formatMatchLabelsSelector(matchLabels)
+	merged := make(map[string]string, len(base)+len(override))
+	for k, v := range base {
+		merged[k] = v
+	}
+	for k, v := range override {
+		merged[k] = v
+	}
+	return merged
+}
+
+func serviceSelectorMatchesPodLabels(selector map[string]string, podLabelsList []map[string]string) bool {
+	if len(selector) == 0 {
+		return false
+	}
+	for _, podLabels := range podLabelsList {
+		if len(podLabels) == 0 {
+			continue
+		}
+		matched := true
+		for k, v := range selector {
+			if podLabels[k] != v {
+				matched = false
+				break
+			}
+		}
+		if matched {
+			return true
+		}
+	}
+	return false
 }
 
 func isJavaProxyService(svc *corev1.Service) bool {
@@ -157,13 +321,16 @@ func isJavaProxyService(svc *corev1.Service) bool {
 	return lowerName == "stx-java-proxy" || strings.HasPrefix(lowerName, "stx-java-proxy-")
 }
 
-func serviceBelongsToGroup(svc *corev1.Service, base string, group *DiscoveredCluster, groupCode string) bool {
+func serviceBelongsToGroup(svc *corev1.Service, base string, group *DiscoveredCluster, groupCode string, podLabelsList []map[string]string) bool {
 	if svc == nil || isJavaProxyService(svc) {
 		return false
 	}
 	svcCode := strings.TrimSpace(svc.Labels[LabelClusterCodeKey])
 	if svcCode != "" && groupCode != "" {
 		return svcCode == groupCode
+	}
+	if serviceSelectorMatchesPodLabels(svc.Spec.Selector, podLabelsList) {
+		return true
 	}
 	if svcCode != "" && groupCode == "" {
 		return svc.Name == base || strings.HasPrefix(svc.Name, base+"-")
@@ -177,6 +344,9 @@ func serviceBelongsToGroup(svc *corev1.Service, base string, group *DiscoveredCl
 	if group.Worker != nil && svc.Name == group.Worker.Name {
 		return true
 	}
+	if group.HybridWorkloadName != "" && svc.Name == group.HybridWorkloadName {
+		return true
+	}
 	return false
 }
 
@@ -186,15 +356,25 @@ func masterServiceRank(svc *corev1.Service, base string, group *DiscoveredCluste
 	}
 	component := strings.ToLower(strings.TrimSpace(svc.Labels[LabelComponentKey]))
 	if component == "master-service" || component == "master" {
-		return 4
+		return 6
 	}
 	if group.Master != nil && svc.Name == group.Master.Name {
-		return 3
+		return 5
 	}
 	if svc.Name == base+"-master" {
-		return 2
+		return 4
 	}
 	if strings.Contains(strings.ToLower(svc.Name), "master") {
+		return 3
+	}
+	httpPort, nodePort := extractMasterServicePorts(svc)
+	if httpPort > 0 || nodePort > 0 {
+		if nodePort > 0 {
+			return 3
+		}
+		if svc.Spec.ClusterIP != corev1.ClusterIPNone {
+			return 2
+		}
 		return 1
 	}
 	return 0
@@ -277,12 +457,33 @@ func (d *Discoverer) Discover(ctx context.Context, hostID uint, namespace string
 
 	groups := map[string]*DiscoveredCluster{}
 	groupCodes := map[string]string{}
-	addWorkload := func(_ string, summary *WorkloadSummary, labels, matchLabels map[string]string) {
-		role := workloadRole(summary.Name)
+	groupPodLabels := map[string][]map[string]string{}
+	addWorkload := func(summary *WorkloadSummary, labels, matchLabels, podLabels map[string]string, configMapName string) {
+		role := workloadRole(summary.Name, labels, matchLabels, podLabels)
 		if role == "" {
 			return
 		}
 		base := baseNameOf(summary.Name, role)
+		if role == "hybrid" {
+			if existing, ok := groups[base]; ok && (existing.Master != nil || existing.Worker != nil) {
+				base = summary.Name
+			}
+		} else {
+			if existing, ok := groups[base]; ok && existing.Hybrid != nil && existing.Master == nil && existing.Worker == nil {
+				oldKey := existing.HybridWorkloadName
+				if oldKey == "" {
+					oldKey = base + "-hybrid"
+				}
+				if oldKey != base {
+					groups[oldKey] = existing
+					groupCodes[oldKey] = groupCodes[base]
+					groupPodLabels[oldKey] = groupPodLabels[base]
+					delete(groups, base)
+					delete(groupCodes, base)
+					delete(groupPodLabels, base)
+				}
+			}
+		}
 		group, ok := groups[base]
 		if !ok {
 			group = &DiscoveredCluster{
@@ -293,84 +494,93 @@ func (d *Discoverer) Discover(ctx context.Context, hostID uint, namespace string
 			}
 			groups[base] = group
 		}
-		if role == "master" && group.Master == nil {
-			group.Master = summary
+		switch role {
+		case "master":
+			if group.Master == nil {
+				group.Master = summary
+			}
+		case "worker":
+			if group.Worker == nil {
+				group.Worker = summary
+			}
+		case "hybrid":
+			if group.Hybrid == nil {
+				group.Hybrid = summary
+				group.HybridWorkloadName = summary.Name
+				group.HybridWorkloadKind = summary.Kind
+				group.HybridReplicas = summary.Replicas
+			}
 		}
-		if role == "worker" && group.Worker == nil {
-			group.Worker = summary
+		if merged := mergeLabelMaps(matchLabels, podLabels); len(merged) > 0 {
+			groupPodLabels[base] = append(groupPodLabels[base], merged)
 		}
-		if code := strings.TrimSpace(labels[LabelClusterCodeKey]); code != "" && groupCodes[base] == "" {
-			groupCodes[base] = code
-		} else if code := strings.TrimSpace(matchLabels[LabelClusterCodeKey]); code != "" && groupCodes[base] == "" {
-			groupCodes[base] = code
+		for _, set := range []map[string]string{labels, matchLabels, podLabels} {
+			if code := strings.TrimSpace(set[LabelClusterCodeKey]); code != "" && groupCodes[base] == "" {
+				groupCodes[base] = code
+				break
+			}
 		}
-		if selector := deriveLabelSelector(labels, matchLabels); selector != "" {
+		if selector := deriveLabelSelector(labels, matchLabels, podLabels); selector != "" {
 			if group.LabelSelector == "" || strings.HasPrefix(selector, LabelClusterCodeKey+"=") {
 				group.LabelSelector = selector
 			}
 		}
+		if summary.Image != "" && (group.Image == "" || role == "master" || role == "hybrid") {
+			group.Image = summary.Image
+		}
 		if ver := ExtractSemverFromImage(summary.Image); ver != "" {
-			if group.Version == "" || role == "master" {
+			if group.Version == "" || role == "master" || role == "hybrid" {
 				group.Version = ver
 			}
+		}
+		if configMapName != "" && group.ConfigMapName == "" {
+			group.ConfigMapName = configMapName
 		}
 	}
 
 	for i := range stsList.Items {
 		sts := &stsList.Items[i]
-		image := firstContainerImage(&sts.Spec.Template.Spec)
-		if !isSeaTunnelImage(image) {
-			continue
-		}
-		replicas := int32(1)
-		if sts.Spec.Replicas != nil {
-			replicas = *sts.Spec.Replicas
-		}
 		var matchLabels map[string]string
 		if sts.Spec.Selector != nil {
 			matchLabels = sts.Spec.Selector.MatchLabels
 		}
-		addWorkload("StatefulSet", &WorkloadSummary{
+		if !isSeaTunnelWorkload(sts.Name, &sts.Spec.Template.Spec, sts.Labels, matchLabels, sts.Spec.Template.Labels) {
+			continue
+		}
+		image := seaTunnelContainerImage(&sts.Spec.Template.Spec)
+		replicas := int32(1)
+		if sts.Spec.Replicas != nil {
+			replicas = *sts.Spec.Replicas
+		}
+		addWorkload(&WorkloadSummary{
 			Kind:          "StatefulSet",
 			Name:          sts.Name,
 			Replicas:      replicas,
 			ReadyReplicas: sts.Status.ReadyReplicas,
 			Image:         image,
-		}, sts.Labels, matchLabels)
-		if cm := configMapNameFromPodSpec(&sts.Spec.Template.Spec); cm != "" {
-			base := baseNameOf(sts.Name, workloadRole(sts.Name))
-			if group, ok := groups[base]; ok && group.ConfigMapName == "" {
-				group.ConfigMapName = cm
-			}
-		}
+		}, sts.Labels, matchLabels, sts.Spec.Template.Labels, configMapNameFromPodSpec(&sts.Spec.Template.Spec))
 	}
 	for i := range deployList.Items {
 		dep := &deployList.Items[i]
-		image := firstContainerImage(&dep.Spec.Template.Spec)
-		if !isSeaTunnelImage(image) {
-			continue
-		}
-		replicas := int32(1)
-		if dep.Spec.Replicas != nil {
-			replicas = *dep.Spec.Replicas
-		}
 		var matchLabels map[string]string
 		if dep.Spec.Selector != nil {
 			matchLabels = dep.Spec.Selector.MatchLabels
 		}
-		addWorkload("Deployment", &WorkloadSummary{
+		if !isSeaTunnelWorkload(dep.Name, &dep.Spec.Template.Spec, dep.Labels, matchLabels, dep.Spec.Template.Labels) {
+			continue
+		}
+		image := seaTunnelContainerImage(&dep.Spec.Template.Spec)
+		replicas := int32(1)
+		if dep.Spec.Replicas != nil {
+			replicas = *dep.Spec.Replicas
+		}
+		addWorkload(&WorkloadSummary{
 			Kind:          "Deployment",
 			Name:          dep.Name,
 			Replicas:      replicas,
 			ReadyReplicas: dep.Status.ReadyReplicas,
 			Image:         image,
-		}, dep.Labels, matchLabels)
-		if cm := configMapNameFromPodSpec(&dep.Spec.Template.Spec); cm != "" {
-			base := baseNameOf(dep.Name, workloadRole(dep.Name))
-			if group, ok := groups[base]; ok && group.ConfigMapName == "" {
-				group.ConfigMapName = cm
-			}
-		}
+		}, dep.Labels, matchLabels, dep.Spec.Template.Labels, configMapNameFromPodSpec(&dep.Spec.Template.Spec))
 	}
 
 	matchedServices := make(map[string][]*corev1.Service, len(groups))
@@ -380,7 +590,7 @@ func (d *Discoverer) Discover(ctx context.Context, hostID uint, namespace string
 			continue
 		}
 		for base, group := range groups {
-			if serviceBelongsToGroup(svc, base, group, groupCodes[base]) {
+			if serviceBelongsToGroup(svc, base, group, groupCodes[base], groupPodLabels[base]) {
 				group.Services = appendUniqueString(group.Services, svc.Name)
 				matchedServices[base] = append(matchedServices[base], svc)
 			}
@@ -389,10 +599,16 @@ func (d *Discoverer) Discover(ctx context.Context, hostID uint, namespace string
 
 	result := make([]*DiscoveredCluster, 0, len(groups))
 	for base, group := range groups {
-		if group.Master == nil && group.Worker == nil {
+		if group.Master == nil && group.Worker == nil && group.Hybrid == nil {
 			continue
 		}
+		if group.Master != nil || group.Worker != nil {
+			group.DeploymentMode = "separated"
+		} else {
+			group.DeploymentMode = "hybrid"
+		}
 		svcs := matchedServices[base]
+		sort.Slice(svcs, func(i, j int) bool { return svcs[i].Name < svcs[j].Name })
 		if hzPort := extractHazelcastPort(svcs); hzPort > 0 {
 			group.HazelcastPort = hzPort
 		}
@@ -411,6 +627,7 @@ func (d *Discoverer) Discover(ctx context.Context, hostID uint, namespace string
 			}
 		}
 		if masterSvc != nil {
+			group.MasterServiceName = masterSvc.Name
 			httpPort, nodePort := extractMasterServicePorts(masterSvc)
 			if httpPort > 0 {
 				group.MasterHTTPPort = httpPort
@@ -436,13 +653,6 @@ func (d *Discoverer) Discover(ctx context.Context, hostID uint, namespace string
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].BaseName < result[j].BaseName })
 	return result, nil
-}
-
-func firstContainerImage(spec *corev1.PodSpec) string {
-	if spec == nil || len(spec.Containers) == 0 {
-		return ""
-	}
-	return spec.Containers[0].Image
 }
 
 func configMapNameFromPodSpec(spec *corev1.PodSpec) string {

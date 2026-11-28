@@ -113,7 +113,8 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess}: CreateClust
         k8sForm.external_base_url.trim().length > 0 ||
         k8sForm.master_service_name.trim().length > 0 ||
         k8sForm.cluster_service_name.trim().length > 0 ||
-        k8sForm.master_workload_name.trim().length > 0
+        k8sForm.master_workload_name.trim().length > 0 ||
+        k8sForm.hybrid_workload_name.trim().length > 0
       : name.trim().length > 0 ||
         description.trim().length > 0 ||
         version.trim().length > 0 ||
@@ -424,22 +425,46 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess}: CreateClust
 
       setLoading(true);
       try {
+        const isHybridAdopt = k8sForm.deployment_mode === 'hybrid';
         const payload: Record<string, unknown> = {
           name: k8sForm.name.trim(),
           description: k8sForm.description.trim() || undefined,
           host_id: k8sForm.host_id,
           namespace: k8sForm.namespace.trim(),
           management_source: 'adopted',
+          deployment_mode: k8sForm.deployment_mode,
           access_mode: k8sForm.access_mode || 'in_cluster',
           master_service_name: k8sForm.master_service_name.trim(),
           cluster_service_name: k8sForm.cluster_service_name.trim(),
-          master_workload_name: k8sForm.master_workload_name.trim(),
-          worker_workload_name: k8sForm.worker_workload_name.trim(),
           configmap_name: k8sForm.configmap_name.trim(),
           label_selector: k8sForm.label_selector.trim(),
           master_http_port: k8sForm.master_http_port,
           hazelcast_port: k8sForm.hazelcast_port,
         };
+        if (isHybridAdopt) {
+          payload.hybrid_workload_name = k8sForm.hybrid_workload_name.trim();
+          if (k8sForm.hybrid_replicas > 0) {
+            payload.hybrid_replicas = k8sForm.hybrid_replicas;
+          }
+          if (k8sForm.master_workload_kind) {
+            payload.master_workload_kind = k8sForm.master_workload_kind;
+          }
+        } else {
+          payload.master_workload_name = k8sForm.master_workload_name.trim();
+          payload.worker_workload_name = k8sForm.worker_workload_name.trim();
+          if (k8sForm.master_replicas > 0) {
+            payload.master_replicas = k8sForm.master_replicas;
+          }
+          if (k8sForm.worker_replicas > 0) {
+            payload.worker_replicas = k8sForm.worker_replicas;
+          }
+          if (k8sForm.master_workload_kind) {
+            payload.master_workload_kind = k8sForm.master_workload_kind;
+          }
+          if (k8sForm.worker_workload_kind) {
+            payload.worker_workload_kind = k8sForm.worker_workload_kind;
+          }
+        }
         if (k8sForm.version.trim()) {
           payload.version = k8sForm.version.trim();
         }
@@ -448,18 +473,6 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess}: CreateClust
         }
         if (k8sForm.master_node_port > 0) {
           payload.master_node_port = k8sForm.master_node_port;
-        }
-        if (k8sForm.master_replicas > 0) {
-          payload.master_replicas = k8sForm.master_replicas;
-        }
-        if (k8sForm.worker_replicas > 0) {
-          payload.worker_replicas = k8sForm.worker_replicas;
-        }
-        if (k8sForm.master_workload_kind) {
-          payload.master_workload_kind = k8sForm.master_workload_kind;
-        }
-        if (k8sForm.worker_workload_kind) {
-          payload.worker_workload_kind = k8sForm.worker_workload_kind;
         }
         if (k8sForm.image.trim()) {
           payload.image = k8sForm.image.trim();

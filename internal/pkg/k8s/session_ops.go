@@ -63,9 +63,16 @@ func (s *SessionManager) ListPodsByLabel(ctx context.Context, cfg *SessionConfig
 	return infos, nil
 }
 
+func hybridWorkloadKindFor(cfg *SessionConfig) string {
+	if cfg != nil && strings.EqualFold(strings.TrimSpace(cfg.MasterWorkloadKind), "Deployment") {
+		return "Deployment"
+	}
+	return "StatefulSet"
+}
+
 func workloadTargetForRole(cfg *SessionConfig, role string) (string, string) {
 	if cfg.IsHybrid() {
-		return "StatefulSet", cfg.HybridWorkloadName
+		return hybridWorkloadKindFor(cfg), cfg.HybridWorkloadName
 	}
 	if role == "master" {
 		return cfg.MasterWorkloadKind, cfg.MasterWorkloadName
@@ -138,7 +145,7 @@ func (s *SessionManager) SessionPods(ctx context.Context, cfg *SessionConfig, cl
 	}
 	pods = engineOnly
 
-	usesDeployment := !cfg.IsHybrid() && (strings.EqualFold(cfg.MasterWorkloadKind, "Deployment") || strings.EqualFold(cfg.WorkerWorkloadKind, "Deployment"))
+	usesDeployment := strings.EqualFold(cfg.MasterWorkloadKind, "Deployment") || (!cfg.IsHybrid() && strings.EqualFold(cfg.WorkerWorkloadKind, "Deployment"))
 	var rsToDeploy map[string]string
 	resolveReplicaSets := func(clientset kubernetes.Interface) map[string]string {
 		if rsToDeploy != nil {
@@ -326,8 +333,7 @@ func (s *SessionManager) RolloutRestart(ctx context.Context, cfg *SessionConfig,
 	}
 	targets := []struct{ kind, name string }{}
 	if cfg.IsHybrid() {
-
-		targets = append(targets, struct{ kind, name string }{"StatefulSet", cfg.HybridWorkloadName})
+		targets = append(targets, struct{ kind, name string }{hybridWorkloadKindFor(cfg), cfg.HybridWorkloadName})
 	} else {
 		if role == "" || role == "master" {
 			targets = append(targets, struct{ kind, name string }{cfg.MasterWorkloadKind, cfg.MasterWorkloadName})
@@ -371,7 +377,7 @@ func (s *SessionManager) UpgradeImage(ctx context.Context, cfg *SessionConfig, i
 		{cfg.WorkerWorkloadKind, cfg.WorkerWorkloadName},
 	}
 	if cfg.IsHybrid() {
-		upgradeTargets = []struct{ kind, name string }{{"StatefulSet", cfg.HybridWorkloadName}}
+		upgradeTargets = []struct{ kind, name string }{{hybridWorkloadKindFor(cfg), cfg.HybridWorkloadName}}
 	}
 	for _, target := range upgradeTargets {
 		if target.name == "" {
@@ -623,7 +629,7 @@ func (s *SessionManager) GetWorkloadStatus(ctx context.Context, cfg *SessionConf
 		result = append(result, status)
 	}
 	if cfg.IsHybrid() {
-		collect("hybrid", "StatefulSet", cfg.HybridWorkloadName)
+		collect("hybrid", hybridWorkloadKindFor(cfg), cfg.HybridWorkloadName)
 	} else {
 		collect("master", cfg.MasterWorkloadKind, cfg.MasterWorkloadName)
 		collect("worker", cfg.WorkerWorkloadKind, cfg.WorkerWorkloadName)

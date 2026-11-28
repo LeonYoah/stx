@@ -107,8 +107,11 @@ func verifyAdoptedK8sObjects(ctx context.Context, mgr *k8s.ClientManager, cfg *k
 	}
 	objects := make([]namedObject, 0)
 	if cfg.IsHybrid() {
-		if cfg.HybridWorkloadName != "" {
-			objects = append(objects, namedObject{kind: normalizeAdoptedWorkloadKind(cfg.MasterWorkloadKind), name: cfg.HybridWorkloadName, role: "hybrid"})
+		hybridName := strings.TrimSpace(cfg.HybridWorkloadName)
+		if hybridName == "" {
+			missing = append(missing, fmt.Sprintf("%s/<hybrid_workload_name> (ns %s)", normalizeAdoptedWorkloadKind(cfg.MasterWorkloadKind), ns))
+		} else {
+			objects = append(objects, namedObject{kind: normalizeAdoptedWorkloadKind(cfg.MasterWorkloadKind), name: hybridName, role: "hybrid"})
 		}
 	} else {
 		if cfg.MasterWorkloadName != "" {
@@ -140,14 +143,21 @@ func verifyAdoptedK8sObjects(ctx context.Context, mgr *k8s.ClientManager, cfg *k
 				if img := firstPodContainerImage(&sts.Spec.Template.Spec); img != "" && (snapshot.Image == "" || obj.role == "master" || obj.role == "hybrid") {
 					snapshot.Image = img
 				}
-				if sts.Spec.Replicas != nil && *sts.Spec.Replicas > 0 {
+				replicas := 0
+				if sts.Spec.Replicas != nil {
+					replicas = int(*sts.Spec.Replicas)
+				} else if obj.role == "hybrid" {
+					replicas = 1
+				}
+				if replicas > 0 {
 					switch obj.role {
 					case "hybrid":
-						snapshot.HybridReplicas = int(*sts.Spec.Replicas)
+						snapshot.HybridReplicas = replicas
+						snapshot.MasterReplicas = replicas
 					case "master":
-						snapshot.MasterReplicas = int(*sts.Spec.Replicas)
+						snapshot.MasterReplicas = replicas
 					case "worker":
-						snapshot.WorkerReplicas = int(*sts.Spec.Replicas)
+						snapshot.WorkerReplicas = replicas
 					}
 				}
 			}
@@ -158,14 +168,21 @@ func verifyAdoptedK8sObjects(ctx context.Context, mgr *k8s.ClientManager, cfg *k
 				if img := firstPodContainerImage(&dep.Spec.Template.Spec); img != "" && (snapshot.Image == "" || obj.role == "master" || obj.role == "hybrid") {
 					snapshot.Image = img
 				}
-				if dep.Spec.Replicas != nil && *dep.Spec.Replicas > 0 {
+				replicas := 0
+				if dep.Spec.Replicas != nil {
+					replicas = int(*dep.Spec.Replicas)
+				} else if obj.role == "hybrid" {
+					replicas = 1
+				}
+				if replicas > 0 {
 					switch obj.role {
 					case "hybrid":
-						snapshot.HybridReplicas = int(*dep.Spec.Replicas)
+						snapshot.HybridReplicas = replicas
+						snapshot.MasterReplicas = replicas
 					case "master":
-						snapshot.MasterReplicas = int(*dep.Spec.Replicas)
+						snapshot.MasterReplicas = replicas
 					case "worker":
-						snapshot.WorkerReplicas = int(*dep.Spec.Replicas)
+						snapshot.WorkerReplicas = replicas
 					}
 				}
 			}

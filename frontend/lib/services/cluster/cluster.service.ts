@@ -1513,17 +1513,21 @@ export class ClusterService extends BaseService {
 
   static async listK8sApplications(clusterId: number): Promise<K8sAppRunInfo[]> {
     const response = await apiClient.get<{
-      error_msg: string;
+      error_msg?: string;
       data: K8sAppRunInfo[] | {items?: K8sAppRunInfo[] | null} | null;
     }>(`${this.basePath}/${clusterId}/k8s/applications`);
-    if (response.data.error_msg) {
+    if (response.data?.error_msg) {
       throw new Error(response.data.error_msg);
     }
-    const payload = response.data.data;
-    if (Array.isArray(payload)) {
-      return payload;
-    }
-    return Array.isArray(payload?.items) ? payload.items : [];
+    const payload = response.data?.data;
+    const rawItems = Array.isArray(payload)
+      ? payload
+      : Array.isArray(payload?.items)
+        ? payload.items
+        : [];
+    return rawItems.filter(
+      (item): item is K8sAppRunInfo => Boolean(item && typeof item === 'object'),
+    );
   }
 
   static async cleanupEphemeralAppClusters(params?: {

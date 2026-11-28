@@ -18,11 +18,12 @@
 'use client';
 
 import {useCallback, useEffect, useState} from 'react';
+import Link from 'next/link';
 import {useTranslations} from 'next-intl';
 import {RefreshCw} from 'lucide-react';
 import {Button} from '@/components/arc/button/button';
 import {EmptyState} from '@/components/arc/empty-state/empty-state';
-import {SoftChip, TableCard} from '@/components/common/layout';
+import {SoftChip, TableCard, TruncatedText} from '@/components/common/layout';
 import {
   Table,
   TableBody,
@@ -35,17 +36,72 @@ import services from '@/lib/services';
 import type {K8sAppRunInfo} from '@/lib/services/cluster/types';
 import {formatDateTimeMinuteTz} from '@/lib/timezone';
 
+function readNonEmptyString(...values: unknown[]): string {
+  for (const value of values) {
+    if (typeof value === 'string') {
+      const trimmed = value.trim();
+      if (trimmed) {
+        return trimmed;
+      }
+    }
+  }
+  return '';
+}
+
+function readPositiveId(...values: unknown[]): number | null {
+  for (const value of values) {
+    if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+      return value;
+    }
+  }
+  return null;
+}
+
+function readCount(...values: unknown[]): number {
+  for (const value of values) {
+    if (typeof value === 'number' && Number.isFinite(value) && value >= 0) {
+      return value;
+    }
+  }
+  return 0;
+}
+
+function resolveRunState(run: K8sAppRunInfo): string {
+  const k8sState = readNonEmptyString(run.k8s_state);
+  if (k8sState && k8sState.toUpperCase() !== 'UNKNOWN') {
+    return k8sState;
+  }
+  const status = readNonEmptyString(run.status);
+  if (status) {
+    return status;
+  }
+  const phase = readNonEmptyString(run.phase);
+  if (phase) {
+    return phase;
+  }
+  return k8sState;
+}
+
 function phaseTone(
-  phase: string,
+  phase?: string | null,
 ): 'emerald' | 'rose' | 'amber' | 'muted' {
-  const upper = phase.trim().toUpperCase();
-  if (upper === 'RUNNING' || upper === 'SUCCEEDED' || upper === 'FINISHED') {
+  const upper = (typeof phase === 'string' ? phase : '').trim().toUpperCase();
+  if (
+    upper === 'RUNNING' ||
+    upper === 'SUCCEEDED' ||
+    upper === 'FINISHED' ||
+    upper === 'SUCCESS'
+  ) {
     return 'emerald';
   }
-  if (upper === 'FAILED') {
+  if (upper === 'FAILED' || upper === 'ERROR') {
     return 'rose';
   }
-  if (upper === 'PENDING' || upper === 'SUBMITTING') {
+  if (
+    upper === 'DEPLOYING' ||
+    upper === 'PENDING' ||
+    upper === 'SUBMITTING'
+  ) {
     return 'amber';
   }
   return 'muted';
@@ -57,7 +113,11 @@ export function K8sAppRunsPanel({clusterId}: {clusterId: number}) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const safeRuns = Array.isArray(runs) ? runs : [];
+  const safeRuns = Array.isArray(runs)
+    ? runs.filter((item): item is K8sAppRunInfo =>
+        Boolean(item && typeof item === 'object'),
+      )
+    : [];
 
   const loadRuns = useCallback(async () => {
     setLoading(true);
@@ -66,7 +126,7 @@ export function K8sAppRunsPanel({clusterId}: {clusterId: number}) {
       const items = await services.cluster.listK8sApplications(clusterId);
       setRuns(Array.isArray(items) ? items : []);
     } catch (err) {
-      setError((err as Error).message);
+      setError(err instanceof Error ? err.message : String(err));
     } finally {
       setLoading(false);
     }
@@ -97,7 +157,7 @@ export function K8sAppRunsPanel({clusterId}: {clusterId: number}) {
       <TableCard
         loading={loading}
         hasData={safeRuns.length > 0}
-        skeletonColumns={5}
+        skeletonColumns={6}
         skeletonRows={3}
         error={error}
         onRetry={() => void loadRuns()}
@@ -108,43 +168,131 @@ export function K8sAppRunsPanel({clusterId}: {clusterId: number}) {
           />
         }
       >
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>{t('cluster.k8s.appRunId')}</TableHead>
-              <TableHead>{t('cluster.k8s.appRunJobName')}</TableHead>
-              <TableHead>{t('cluster.k8s.appRunPhase')}</TableHead>
-              <TableHead>{t('cluster.k8s.appRunMaster')}</TableHead>
-              <TableHead>{t('cluster.k8s.appRunWorkers')}</TableHead>
-              <TableHead>{t('cluster.updatedAt')}</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {safeRuns.map((run) => (
-              <TableRow key={run.application_id}>
-                <TableCell className='font-mono text-xs'>
-                  {run.application_id}
-                </TableCell>
-                <TableCell className='font-mono text-xs text-muted-foreground'>
-                  {run.job_name}
-                </TableCell>
-                <TableCell>
-                  <SoftChip tone={phaseTone(run.phase)}>{run.phase}</SoftChip>
-                </TableCell>
-                <TableCell className='font-mono text-xs'>
-                  {run.master_pod || '-'}
-                  {run.master_phase ? ` (${run.master_phase})` : ''}
-                </TableCell>
-                <TableCell className='font-mono text-xs tabular-nums'>
-                  {run.worker_ready ?? 0} / {run.worker_pods ?? 0}
-                </TableCell>
-                <TableCell className='text-xs text-muted-foreground tabular-nums'>
-                  {run.started_at ? formatDateTimeMinuteTz(run.started_at) : '-'}
-                </TableCell>
+        <div className='overflow-x-auto'>
+          <Table className='[&_tr]:border-b-[0.5px] [&_tr]:border-border/70'>
+            <TableHeader>
+              <TableRow>
+                <TableHead className='pl-4'>
+                  {t('cluster.k8s.appRunId')}
+                </TableHead>
+                <TableHead>{t('cluster.k8s.appRunJobName')}</TableHead>
+                <TableHead>{t('cluster.k8s.appRunPhase')}</TableHead>
+                <TableHead>{t('cluster.k8s.appRunMaster')}</TableHead>
+                <TableHead>{t('cluster.k8s.appRunWorkers')}</TableHead>
+                <TableHead className='pr-4'>{t('cluster.updatedAt')}</TableHead>
               </TableRow>
-            ))}
-          </TableBody>
-        </Table>
+            </TableHeader>
+            <TableBody>
+              {safeRuns.map((run, index) => {
+                const appId = readNonEmptyString(run.application_id);
+                const namespace = readNonEmptyString(run.namespace);
+                const jobName = readNonEmptyString(run.job_name);
+                const ephemeralClusterId = readPositiveId(
+                  run.cluster_id,
+                  run.ephemeral_cluster_id,
+                );
+                const syncJobId = readPositiveId(
+                  run.source_job_instance_id,
+                  run.job_id,
+                );
+                const state = resolveRunState(run);
+                const failureMessage = readNonEmptyString(
+                  run.failure_reason,
+                  run.message,
+                );
+                const masterPodName = readNonEmptyString(
+                  run.master_pod_name,
+                  run.master_pod,
+                );
+                const masterMeta = readNonEmptyString(
+                  run.master_pod_ip,
+                  run.master_phase,
+                );
+                const runningWorkers = readCount(
+                  run.running_workers,
+                  run.worker_ready,
+                );
+                const totalWorkers = readCount(
+                  run.total_workers,
+                  run.worker_pods,
+                );
+                const displayTimestamp = readNonEmptyString(
+                  run.finished_at,
+                  run.created_at,
+                  run.started_at,
+                );
+                const rowKey = ephemeralClusterId
+                  ? `${ephemeralClusterId}-${appId || index}`
+                  : appId || `run-${index}`;
+
+                return (
+                  <TableRow key={rowKey}>
+                    <TableCell className='pl-4 font-mono text-xs'>
+                      {appId && ephemeralClusterId ? (
+                        <Link
+                          href={`/clusters/${ephemeralClusterId}`}
+                          className='text-primary underline-offset-2 hover:underline'
+                        >
+                          {appId}
+                        </Link>
+                      ) : (
+                        appId || '-'
+                      )}
+                    </TableCell>
+                    <TableCell className='font-mono text-xs text-muted-foreground'>
+                      {jobName || syncJobId || namespace ? (
+                        <div className='flex flex-col gap-0.5'>
+                          {jobName ? <span>{jobName}</span> : null}
+                          {syncJobId ? (
+                            <Link
+                              href={`/sync?job=${syncJobId}`}
+                              aria-label={`${t('cluster.k8s.appOpenSourceJob')} #${syncJobId}`}
+                              className='text-primary tabular-nums underline-offset-2 hover:underline'
+                            >
+                              #{syncJobId}
+                            </Link>
+                          ) : null}
+                          {namespace ? (
+                            <span className='text-[11px] text-muted-foreground'>
+                              {namespace}
+                            </span>
+                          ) : null}
+                        </div>
+                      ) : (
+                        '-'
+                      )}
+                    </TableCell>
+                    <TableCell>
+                      <div className='flex flex-col items-start gap-1'>
+                        <SoftChip tone={phaseTone(state)}>
+                          {state || '-'}
+                        </SoftChip>
+                        {failureMessage ? (
+                          <TruncatedText
+                            text={failureMessage}
+                            className='max-w-xs text-xs text-rose-600 dark:text-rose-400'
+                          />
+                        ) : null}
+                      </div>
+                    </TableCell>
+                    <TableCell className='font-mono text-xs'>
+                      {masterPodName || '-'}
+                      {masterMeta ? ` (${masterMeta})` : ''}
+                    </TableCell>
+                    <TableCell className='font-mono text-xs tabular-nums'>
+                      {runningWorkers} / {totalWorkers}
+                    </TableCell>
+                    <TableCell className='pr-4 text-xs whitespace-nowrap text-muted-foreground tabular-nums'>
+                      {displayTimestamp
+                        ? formatDateTimeMinuteTz(displayTimestamp)
+                        : '-'}
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
+        </div>
       </TableCard>
     </div>
   );

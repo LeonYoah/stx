@@ -15,13 +15,16 @@
  * limitations under the License.
  */
 
-import {render, screen, waitFor} from '@testing-library/react';
+import {fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {NextIntlClientProvider} from 'next-intl';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import zh from '@/lib/i18n/locales/zh.json';
 import apiClient from '@/lib/services/core/api-client';
 import {ClusterService} from '@/lib/services/cluster/cluster.service';
-import type {K8sAppRunInfo} from '@/lib/services/cluster/types';
+import {
+  ClusterStatus,
+  type K8sAppRunInfo,
+} from '@/lib/services/cluster/types';
 import {K8sAppRunsPanel} from '../K8sAppRunsPanel';
 
 const listK8sApplications = vi.hoisted(() => vi.fn());
@@ -45,17 +48,58 @@ vi.mock('@/lib/timezone', () => ({
   formatDateTimeMinuteTz: (value: string) => value,
 }));
 
-const sampleRun: K8sAppRunInfo = {
-  application_id: 'app-run-1',
-  namespace: 'seatunnel-app-ns',
-  job_name: 'seatunnel-app-job-1',
-  phase: 'RUNNING',
-  master_pod: 'seatunnel-app-job-1-master-0',
-  master_phase: 'Running',
-  worker_pods: 2,
-  worker_ready: 2,
-  started_at: '2026-11-28T10:00:00Z',
+const runningRunFromBackend: K8sAppRunInfo = {
+  cluster_id: 24,
+  application_id: 'h14-batch-ok-run-1',
+  namespace: 'seatunnel-app',
+  parent_cluster_id: 18,
+  source_job_instance_id: 26,
+  status: ClusterStatus.RUNNING,
+  k8s_state: 'RUNNING',
+  master_pod_name: 'h14-batch-ok-run-1-master',
+  master_pod_ip: '10.244.0.12',
+  running_workers: 2,
+  total_workers: 2,
+  created_at: '2026-11-28T09:44:36Z',
 };
+
+const failedRunFromBackend: K8sAppRunInfo = {
+  cluster_id: 23,
+  application_id: 'h14-batch-init-fail-run-2',
+  namespace: 'seatunnel-app',
+  parent_cluster_id: 18,
+  source_job_instance_id: 25,
+  status: ClusterStatus.ERROR,
+  k8s_state: 'FAILED',
+  master_pod_name: 'h14-batch-init-fail-run-2-master',
+  running_workers: 0,
+  total_workers: 1,
+  failure_reason: 'ExitCode 1: invalid FakeSource config',
+  created_at: '2026-11-28T09:30:00Z',
+  finished_at: '2026-11-28T09:31:05Z',
+};
+
+const retainedRunWithoutLiveJob: K8sAppRunInfo = {
+  cluster_id: 21,
+  application_id: 'h14-batch-ok-archived',
+  namespace: 'seatunnel-app',
+  parent_cluster_id: 18,
+  source_job_instance_id: null,
+  status: ClusterStatus.STOPPED,
+  k8s_state: 'UNKNOWN',
+  running_workers: 0,
+  total_workers: 0,
+  created_at: '2026-11-28T08:00:00Z',
+  finished_at: '2026-11-28T08:05:00Z',
+};
+
+function renderPanel() {
+  return render(
+    <NextIntlClientProvider locale='zh' messages={zh}>
+      <K8sAppRunsPanel clusterId={18} />
+    </NextIntlClientProvider>,
+  );
+}
 
 describe('ClusterService.listK8sApplications & K8sAppRunsPanel', () => {
   beforeEach(() => {
@@ -67,11 +111,11 @@ describe('ClusterService.listK8sApplications & K8sAppRunsPanel', () => {
     apiClientGet.mockResolvedValueOnce({
       data: {
         error_msg: '',
-        data: {items: [sampleRun]},
+        data: {items: [runningRunFromBackend]},
       },
     });
-    const unwrapped = await ClusterService.listK8sApplications(42);
-    expect(unwrapped).toEqual([sampleRun]);
+    const unwrapped = await ClusterService.listK8sApplications(18);
+    expect(unwrapped).toEqual([runningRunFromBackend]);
 
     apiClientGet.mockResolvedValueOnce({
       data: {
@@ -79,40 +123,110 @@ describe('ClusterService.listK8sApplications & K8sAppRunsPanel', () => {
         data: {items: null},
       },
     });
-    expect(await ClusterService.listK8sApplications(42)).toEqual([]);
+    expect(await ClusterService.listK8sApplications(18)).toEqual([]);
 
     apiClientGet.mockResolvedValueOnce({
       data: {
         error_msg: '',
-        data: [sampleRun],
+        data: [runningRunFromBackend],
       },
     });
-    expect(await ClusterService.listK8sApplications(42)).toEqual([sampleRun]);
+    expect(await ClusterService.listK8sApplications(18)).toEqual([
+      runningRunFromBackend,
+    ]);
+
+    apiClientGet.mockResolvedValueOnce({
+      data: {
+        error_msg: '',
+        data: {items: [null, runningRunFromBackend, undefined]},
+      },
+    });
+    expect(await ClusterService.listK8sApplications(18)).toEqual([
+      runningRunFromBackend,
+    ]);
   });
 
-  it('renders application run rows without crashing', async () => {
-    listK8sApplications.mockResolvedValueOnce([sampleRun]);
-    render(
-      <NextIntlClientProvider locale='zh' messages={zh}>
-        <K8sAppRunsPanel clusterId={42} />
-      </NextIntlClientProvider>,
-    );
+  it('renders backend K8sApplicationRunSummary rows without phase and preserves links', async () => {
+    listK8sApplications.mockResolvedValueOnce([
+      runningRunFromBackend,
+      failedRunFromBackend,
+      retainedRunWithoutLiveJob,
+    ]);
+    renderPanel();
 
-    expect(await screen.findByText('app-run-1')).toBeInTheDocument();
-    expect(screen.getByText('seatunnel-app-job-1')).toBeInTheDocument();
+    const appLink = await screen.findByRole('link', {
+      name: 'h14-batch-ok-run-1',
+    });
+    expect(appLink).toHaveAttribute('href', '/clusters/24');
+
+    const jobLink = screen.getByRole('link', {
+      name: `${zh.cluster.k8s.appOpenSourceJob} #26`,
+    });
+    expect(jobLink).toHaveAttribute('href', '/sync?job=26');
+    expect(jobLink).toHaveTextContent('#26');
+
+    expect(screen.getByText('RUNNING')).toBeInTheDocument();
+    expect(screen.getByText('FAILED')).toBeInTheDocument();
+    expect(screen.getByText('stopped')).toBeInTheDocument();
+    expect(
+      screen.getByText('ExitCode 1: invalid FakeSource config'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText('h14-batch-ok-run-1-master (10.244.0.12)'),
+    ).toBeInTheDocument();
     expect(screen.getByText('2 / 2')).toBeInTheDocument();
+    expect(screen.getByText('0 / 1')).toBeInTheDocument();
+    expect(screen.getByText('0 / 0')).toBeInTheDocument();
+    expect(screen.getByText('2026-11-28T09:44:36Z')).toBeInTheDocument();
+    expect(screen.getByText('2026-11-28T09:31:05Z')).toBeInTheDocument();
+  });
+
+  it('does not crash on empty objects or records with all optional fields undefined', async () => {
+    const emptyRecord = {} as unknown as K8sAppRunInfo;
+    const minimalRecord = {
+      application_id: 'minimal-run',
+      namespace: '',
+      k8s_state: undefined,
+      status: undefined,
+      phase: undefined,
+      running_workers: undefined,
+      total_workers: undefined,
+      created_at: undefined,
+      finished_at: undefined,
+    } as unknown as K8sAppRunInfo;
+
+    listK8sApplications.mockResolvedValueOnce([emptyRecord, minimalRecord]);
+    renderPanel();
+
+    expect(await screen.findByText('minimal-run')).toBeInTheDocument();
+    expect(screen.getAllByText('0 / 0')).toHaveLength(2);
+    expect(screen.getAllByText('-').length).toBeGreaterThanOrEqual(4);
   });
 
   it('guards against non-array payloads and renders empty state when list is empty', async () => {
-    listK8sApplications.mockResolvedValueOnce({items: []} as unknown as K8sAppRunInfo[]);
-    render(
-      <NextIntlClientProvider locale='zh' messages={zh}>
-        <K8sAppRunsPanel clusterId={42} />
-      </NextIntlClientProvider>,
-    );
+    listK8sApplications.mockResolvedValueOnce({
+      items: [],
+    } as unknown as K8sAppRunInfo[]);
+    renderPanel();
 
     await waitFor(() => {
       expect(screen.getByText(zh.cluster.k8s.appRunsEmpty)).toBeInTheDocument();
     });
+  });
+
+  it('renders error state and retries loading when retry button is clicked', async () => {
+    listK8sApplications
+      .mockRejectedValueOnce(new Error('network down'))
+      .mockResolvedValueOnce([runningRunFromBackend]);
+    renderPanel();
+
+    expect(await screen.findByText('network down')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', {name: zh.common.retry}));
+
+    expect(
+      await screen.findByRole('link', {name: 'h14-batch-ok-run-1'}),
+    ).toBeInTheDocument();
+    expect(listK8sApplications).toHaveBeenCalledTimes(2);
   });
 });

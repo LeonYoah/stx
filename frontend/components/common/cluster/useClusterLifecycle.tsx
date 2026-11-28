@@ -17,12 +17,6 @@
 
 'use client';
 
-/**
- * 集群生命周期与删除操作共享 Hook：收敛原 ClusterCard / ClusterActions 重复的
- * 启停重启请求、自动重启托管检测与具名二次确认弹窗。
- * Shared cluster lifecycle and delete hook: consolidates duplicated start/stop/restart,
- * auto-restart detection, and named AlertDialog confirmations across views.
- */
 import {useCallback, useState, type ReactNode} from 'react';
 import {useTranslations} from 'next-intl';
 import {Checkbox} from '@/components/arc/checkbox/checkbox';
@@ -48,11 +42,49 @@ export interface ClusterActionFlags {
   canDelete: boolean;
 }
 
+export type ClusterDeleteK8sKind =
+  | 'app_template'
+  | 'app_instance'
+  | 'stx_deployed'
+  | 'adopted'
+  | null;
+
+export function getClusterDeleteK8sKind(
+  cluster: Pick<ClusterInfo, 'infra_type' | 'config'>,
+): ClusterDeleteK8sKind {
+  if (!isK8sInfra(cluster.infra_type)) {
+    return null;
+  }
+  if (isK8sAppTemplateInfra(cluster.infra_type)) {
+    return 'app_template';
+  }
+  if (isK8sAppInstanceInfra(cluster.infra_type)) {
+    return 'app_instance';
+  }
+  const cfg = (cluster.config as Record<string, unknown> | undefined)?.[
+    'kubernetes'
+  ] as Record<string, unknown> | undefined;
+  const source = cfg?.['management_source'];
+  return source === 'stx_deployed' ? 'stx_deployed' : 'adopted';
+}
+
+export function resolveClusterDeleteForce(
+  cluster: Pick<ClusterInfo, 'infra_type' | 'config'>,
+  forceRemoveBareMetalInstallDir: boolean,
+): boolean {
+  const k8sKind = getClusterDeleteK8sKind(cluster);
+  if (k8sKind === 'stx_deployed' || k8sKind === 'app_instance') {
+    return true;
+  }
+  if (k8sKind === null) {
+    return forceRemoveBareMetalInstallDir;
+  }
+  return false;
+}
+
 export function getClusterActionFlags(
   cluster: Pick<ClusterInfo, 'status' | 'infra_type'>,
 ): ClusterActionFlags {
-  // Application 模板与临时实例不支持 Session 风格的启停/重启；仅支持删除（解绑/清理）。
-  // Application templates & ephemeral instances do not support Session start/stop/restart; only delete.
   if (isApplicationInfra(cluster.infra_type)) {
     return {
       canStart: false,
@@ -61,9 +93,6 @@ export function getClusterActionFlags(
       canDelete: cluster.status !== ClusterStatus.DEPLOYING,
     };
   }
-  // K8s 集群的"删除"即资源生命周期本身（解绑/卸载工作负载），后端允许运行态删除，前端必须对齐。
-  // For K8s clusters deletion IS the resource lifecycle (unbind/uninstall workloads);
-  // the backend permits deleting running clusters and the frontend must match.
   const isK8s = isK8sInfra(cluster.infra_type);
   return {
     canStart:
@@ -85,11 +114,6 @@ interface PendingLifecycle {
 
 export interface UseClusterLifecycleOptions {
   onComplete?: (cluster: ClusterInfo, action: OperationType | 'delete') => void;
-  /**
-   * 重启确认后、POST 返回前触发：详情页用它立刻开轮询，勿与 onComplete 混用以免重采 baseline。
-   * Fires after restart confirm, before POST returns: detail pages start poll here;
-   * do not also refresh baseline from onComplete.
-   */
   onRestartConfirmed?: (cluster: ClusterInfo) => void;
 }
 
@@ -124,10 +148,6 @@ export function useClusterLifecycle(
       setOperatingAction(operation);
       setPendingLifecycle(null);
 
-      // 重启：POST 可能阻塞数十秒后 500/超时，但事件与新 PID 已异步到达。
-      // 确认后立刻 onRestartConfirmed 开轮询；结束后仍调 onComplete（含失败）刷新列表。
-      // Restart: POST may block then 500/timeout while events/new PID land async.
-      // Fire onRestartConfirmed immediately for poll; always call onComplete after finish (incl. failure).
       if (operation === OperationType.RESTART) {
         onRestartConfirmed?.(cluster);
         toast.info(t('cluster.restartAccepted'));
@@ -166,8 +186,6 @@ export function useClusterLifecycle(
             }[operation];
             toast.success(successMessage);
           } else if (isAutoRestart) {
-            // 受理已 toast；自动重启托管仅补充说明，成功仍等轮询 onSatisfied。
-            // Accepted already toasted; auto-restart only adds a note — success waits for poll onSatisfied.
             toast.info(t('cluster.restartSuccessAutoRestart'));
           }
           onComplete?.(cluster, operation);
@@ -178,8 +196,6 @@ export function useClusterLifecycle(
             [OperationType.RESTART]: t('cluster.restartError'),
           }[operation];
           toast.error(result.error || fallbackError);
-          // 失败也通知调用方：列表页需刷新；详情页勿在 onComplete 里对 RESTART 重采 baseline。
-          // Notify on failure too: list refreshes; detail must not recapture RESTART baseline in onComplete.
           onComplete?.(cluster, operation);
         }
       } finally {
@@ -260,26 +276,9 @@ export function useClusterLifecycle(
   const isDestructiveLifecycle =
     pendingLifecycle?.operation === OperationType.STOP;
 
-  // adopted=解绑并仅清理 STX Java Proxy；stx_deployed=卸载控制面部署的 K8s 资源；
-  // app_template=删除模板、托管 ConfigMap 与伴生代理；app_instance=删除临时实例登记；非 K8s 走原文案。
-  // adopted=unbind + proxy cleanup; stx_deployed=uninstall deployed resources;
-  // app_template=remove template, managed ConfigMap & companion proxy; app_instance=remove ephemeral record.
-  const deleteDialogK8sKind = (() => {
-    if (!pendingDelete || !isK8sInfra(pendingDelete.infra_type)) {
-      return null;
-    }
-    if (isK8sAppTemplateInfra(pendingDelete.infra_type)) {
-      return 'app_template';
-    }
-    if (isK8sAppInstanceInfra(pendingDelete.infra_type)) {
-      return 'app_instance';
-    }
-    const cfg = (pendingDelete.config as Record<string, unknown> | undefined)?.['kubernetes'] as
-      | Record<string, unknown>
-      | undefined;
-    const source = cfg?.['management_source'];
-    return source === 'stx_deployed' ? 'stx_deployed' : 'adopted';
-  })();
+  const deleteDialogK8sKind = pendingDelete
+    ? getClusterDeleteK8sKind(pendingDelete)
+    : null;
 
   const dialogs = (
     <>
@@ -324,12 +323,10 @@ export function useClusterLifecycle(
         confirmVariant='danger'
         onConfirm={() => {
           if (pendingDelete) {
-            // stx_deployed 的删除文案已承诺卸载 K8s 资源，必须强制携带 force 标志，
-            // 否则 StatefulSet/ConfigMap 等主工作负载会成为孤儿残留。
-            // stx_deployed delete copy already promises uninstalling the K8s resources, so
-            // the force flag must ride along or StatefulSets/ConfigMaps are orphaned.
-            const force =
-              forceDelete || deleteDialogK8sKind === 'stx_deployed';
+            const force = resolveClusterDeleteForce(
+              pendingDelete,
+              forceDelete,
+            );
             void executeDelete(pendingDelete, force);
           }
         }}

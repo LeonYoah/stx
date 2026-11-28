@@ -461,5 +461,8 @@ describe('K8sAppTemplateDrawer', () => {
     expect(screen.getByTestId('template-drawer-rest-v1-status')).toHaveTextContent(
       zh.cluster.k8s.appRestV1DisabledTag,
     );
+    expect(
+      screen.getByText(/完成后 Master Pod 保留时长（秒）/),
+    ).toBeInTheDocument();
   });
 });

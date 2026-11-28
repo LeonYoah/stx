@@ -581,6 +581,9 @@ describe('Kubernetes Application UI flows', () => {
     expect(screen.getByTestId('k8s-app-rest-v1-toggle')).toBeChecked();
 
     expect(screen.getByTestId('k8s-app-retention-input')).toHaveValue(86400);
+    expect(
+      screen.getByText(zh.cluster.k8s.appRetentionLabel),
+    ).toBeInTheDocument();
     expect(screen.getByTestId('k8s-app-startup-timeout-input')).toHaveValue(120000);
 
     fireEvent.change(screen.getByTestId('k8s-app-checkpoint-pvc-input'), {

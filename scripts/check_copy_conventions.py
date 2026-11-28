@@ -14,17 +14,6 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""复制规范硬门禁：违规即失败，无基线。
-Copy conventions hard gate: any violation fails the build; no baseline.
-
-规则 Rules:
-1. 禁止裸调 navigator.clipboard / execCommand 复制，唯一实现点在 use-copy-feedback.ts。
-   Raw navigator.clipboard / execCommand copy is forbidden outside use-copy-feedback.ts.
-2. 禁止 JSX 传 copiedLabel= / failedLabel=：反馈文案由 CopyButton 内部 i18n 统一。
-   JSX copiedLabel=/failedLabel= props are forbidden; CopyButton owns feedback labels via i18n.
-3. 禁止在国际化文案中出现生造语法（*/proxy）或底层连接方式枚举名（in_cluster / apiserver_proxy）。
-   Forbidden UI copy red-lines: fabricated */proxy syntax or raw access-mode enums in locale JSONs.
-"""
 import json
 import re
 import sys
@@ -38,13 +27,15 @@ IGNORE_MARK = "copy-lint:ignore"
 RAW_CLIPBOARD_RE = re.compile(r"navigator\.clipboard|execCommand\(\s*['\"]copy['\"]")
 JSX_LABEL_RE = re.compile(r"\b(?:copiedLabel|failedLabel)=\{")
 FORBIDDEN_LOCALE_COPY_RE = re.compile(r"\*/proxy|\bin_cluster\b|\bapiserver_proxy\b")
+FORBIDDEN_ZH_LOCALE_SLOT_RE = re.compile(r"槽位")
+UNRELEASED_LOCALE_VERSION_RE = re.compile(r"(?<![\d.])3\.2\.0(?![\d.])")
 
 EXCLUDE_DIRS = {"node_modules", ".next", "prototype", "e2e"}
 
 
-def iter_frontend_files():
+def iter_frontend_files(frontend_dir: Path = FRONTEND):
     for suffix in ("*.ts", "*.tsx"):
-        for path in sorted(FRONTEND.rglob(suffix)):
+        for path in sorted(frontend_dir.rglob(suffix)):
             if any(part in EXCLUDE_DIRS for part in path.parts):
                 continue
             yield path
@@ -59,23 +50,38 @@ def iter_locale_strings(node, prefix=""):
             yield from iter_locale_strings(v, key)
 
 
-def scan_locales():
+def scan_locales(locales_dir: Path = LOCALES_DIR):
     violations = []
-    for path in sorted(LOCALES_DIR.glob("*.json")):
+    for path in sorted(locales_dir.glob("*.json")):
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             continue
-        rel = path.relative_to(FRONTEND).as_posix()
+        rel = (
+            path.relative_to(FRONTEND).as_posix()
+            if path.is_relative_to(FRONTEND)
+            else path.name
+        )
+        is_zh = path.name == "zh.json"
         for key, value in iter_locale_strings(data):
+            if IGNORE_MARK in value:
+                continue
             m = FORBIDDEN_LOCALE_COPY_RE.search(value)
             if m:
                 violations.append((rel, 0, "FORBIDDEN_LOCALE_COPY", f"{key}: matched {m.group(0)!r}"))
+            if is_zh and FORBIDDEN_ZH_LOCALE_SLOT_RE.search(value):
+                violations.append((rel, 0, "FORBIDDEN_ZH_SLOT_TERM", f"{key}: matched '槽位' (use 'Slot')"))
+            if UNRELEASED_LOCALE_VERSION_RE.search(value):
+                violations.append((rel, 0, "UNRELEASED_VERSION_COPY", f"{key}: matched '3.2.0'"))
     return violations
 
 
-def scan_file(path):
-    rel = path.relative_to(FRONTEND).as_posix()
+def scan_file(path: Path, frontend_dir: Path = FRONTEND):
+    rel = (
+        path.relative_to(frontend_dir).as_posix()
+        if path.is_relative_to(frontend_dir)
+        else path.name
+    )
     is_clipboard_lib = rel == CLIPBOARD_LIB
     violations = []
     try:
@@ -103,7 +109,7 @@ def main():
     print(f"copy conventions: {len(all_violations)} violation(s):")
     for rel, lineno, rule, snippet in all_violations:
         print(f"  {rel}:{lineno} [{rule}] {snippet[:100]}")
-    print("修复方式：复制统一走 writeClipboard / Arc CopyButton；反馈文案由组件内部 i18n 控制；locale 文案禁止出现 */proxy 或 in_cluster/apiserver_proxy 等底层枚举。")
+    print("修复方式：复制统一走 writeClipboard / Arc CopyButton；反馈文案由组件内部 i18n 控制；中文术语用 Slot（不用槽位）；locale 文案禁止出现 3.2.0、*/proxy 或 in_cluster/apiserver_proxy。")
     return 1
 
 

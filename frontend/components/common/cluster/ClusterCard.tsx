@@ -33,6 +33,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import {Button} from '@/components/arc/button/button';
+import {Checkbox} from '@/components/arc/checkbox/checkbox';
 import {
   DropdownMenu,
   type DropdownItem,
@@ -55,10 +56,12 @@ import {getClusterActionFlags} from './useClusterLifecycle';
 export interface ClusterCardProps {
   cluster: ClusterInfo;
   active?: boolean;
+  selected?: boolean;
   isDefault?: boolean;
   operating?: boolean;
   flyOrigin?: RefObject<HTMLElement | null>;
   onSelect: (cluster: ClusterInfo) => void;
+  onToggleSelect?: (cluster: ClusterInfo, selected: boolean) => void;
   onEdit: (cluster: ClusterInfo) => void;
   onUpgrade?: (cluster: ClusterInfo) => void;
   onLifecycle: (cluster: ClusterInfo, operation: OperationType) => void;
@@ -68,10 +71,12 @@ export interface ClusterCardProps {
 export function ClusterCard({
   cluster,
   active = false,
+  selected = false,
   isDefault = false,
   operating = false,
   flyOrigin,
   onSelect,
+  onToggleSelect,
   onEdit,
   onUpgrade,
   onLifecycle,
@@ -179,8 +184,24 @@ export function ClusterCard({
       tabIndex={0}
       aria-pressed={active}
       data-testid={`cluster-card-${cluster.id}`}
-      onClick={(e) => handleOpen(e.currentTarget)}
+      onClick={(e) => {
+        if (
+          (e.target as HTMLElement).closest(
+            'button, a, input, select, [role="menu"], [role="menuitem"], [role="checkbox"], [data-card-select]',
+          )
+        ) {
+          return;
+        }
+        handleOpen(e.currentTarget);
+      }}
       onKeyDown={(e) => {
+        if (
+          (e.target as HTMLElement).closest(
+            '[role="checkbox"], [data-card-select]',
+          )
+        ) {
+          return;
+        }
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
           handleOpen(e.currentTarget);
@@ -195,6 +216,20 @@ export function ClusterCard({
     >
       <div className='flex flex-1 flex-col gap-3 px-4 pt-4 pb-3.5'>
         <div className='flex items-start justify-between gap-2'>
+          {onToggleSelect ? (
+            <div
+              data-card-select
+              className='shrink-0 pt-0.5'
+              onClick={(e) => e.stopPropagation()}
+              onKeyDown={(e) => e.stopPropagation()}
+            >
+              <Checkbox
+                checked={selected}
+                onCheckedChange={(v) => onToggleSelect(cluster, v === true)}
+                aria-label={t('cluster.selectRow', {name: cluster.name})}
+              />
+            </div>
+          ) : null}
           <div className='min-w-0 flex-1 space-y-1'>
             <div className='flex min-w-0 items-center gap-1.5'>
               <motion.span

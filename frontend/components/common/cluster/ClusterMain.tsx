@@ -46,6 +46,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import {Button} from '@/components/arc/button/button';
+import {Checkbox} from '@/components/arc/checkbox/checkbox';
 import {
   DropdownMenu,
   type DropdownItem,
@@ -55,6 +56,7 @@ import {SearchField} from '@/components/arc/search-field/search-field';
 import {Select} from '@/components/arc/select/select';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import {
+  BatchBar,
   DetailHost,
   ConfirmDialog,
   ModuleNavTabs,
@@ -63,6 +65,7 @@ import {
   TableCard,
   WorkspaceHeader,
   useDetailNarrow,
+  usePagedSelection,
   type DetailNav,
 } from '@/components/common/layout';
 import layout from '@/components/common/layout/list-detail.module.css';
@@ -72,6 +75,7 @@ import {
   getClusterK8sImage,
   getClusterK8sNamespace,
 } from '@/lib/cluster-capabilities';
+import {isBareMetalInfra, isK8sInfra} from '@/lib/infra';
 import {useViewMorph} from '@/lib/animations/view-morph';
 import services from '@/lib/services';
 import {
@@ -98,6 +102,7 @@ import {
 import {K8sUpgradeImageDialog} from './K8sUpgradeImageDialog';
 import {
   getClusterActionFlags,
+  resolveClusterDeleteForce,
   useClusterLifecycle,
 } from './useClusterLifecycle';
 
@@ -293,6 +298,37 @@ export function ClusterMain() {
     useState(0);
   const [lastDrawerCluster, setLastDrawerCluster] =
     useState<ClusterInfo | null>(null);
+  const [batchBusy, setBatchBusy] = useState(false);
+  const [batchDeleteOpen, setBatchDeleteOpen] = useState(false);
+  const [batchForceDelete, setBatchForceDelete] = useState(false);
+  const [batchResult, setBatchResult] = useState<{
+    ok: number;
+    skipped: number;
+    failed: number;
+  } | null>(null);
+  const selectedClustersMapRef = useRef<Map<number, ClusterInfo>>(new Map());
+
+  const pageIds = useMemo(() => clusters.map((c) => c.id), [clusters]);
+  const {
+    ids: selectedIds,
+    setIds: setSelectedIds,
+    toggle: toggleSelect,
+    togglePage: toggleSelectPage,
+    clear: clearSelection,
+    pageAllSelected,
+    pageSomeSelected,
+  } = usePagedSelection(pageIds);
+
+  useEffect(() => {
+    for (const c of clusters) {
+      selectedClustersMapRef.current.set(c.id, c);
+    }
+  }, [clusters]);
+
+  useEffect(() => {
+    clearSelection();
+    setBatchResult(null);
+  }, [filterScope, clearSelection]);
 
   const updateQuery = useCallback(
     (updates: Record<string, string | null>, resetPage = false) => {
@@ -486,6 +522,7 @@ export function ClusterMain() {
   } = useClusterLifecycle({
     onComplete: (cluster, action) => {
       if (action === 'delete') {
+        toggleSelect(cluster.id, false);
         if (activeClusterIdParam === cluster.id) {
           updateQuery({cluster: null});
         }
@@ -496,6 +533,99 @@ export function ClusterMain() {
       void loadClusters();
     },
   });
+
+  const selectedClusters = useMemo(
+    () =>
+      Array.from(selectedIds).map(
+        (id) =>
+          clusters.find((c) => c.id === id) ??
+          selectedClustersMapRef.current.get(id) ??
+          ({id, name: `#${id}`, status: ClusterStatus.STOPPED} as ClusterInfo),
+      ),
+    [clusters, selectedIds],
+  );
+  const batchDeletableClusters = useMemo(
+    () => selectedClusters.filter((c) => getClusterActionFlags(c).canDelete),
+    [selectedClusters],
+  );
+  const batchSkippedCount =
+    selectedClusters.length - batchDeletableClusters.length;
+  const batchHasBareMetal = useMemo(
+    () =>
+      batchDeletableClusters.some((c) => isBareMetalInfra(c.infra_type)),
+    [batchDeletableClusters],
+  );
+  const batchHasK8s = useMemo(
+    () => batchDeletableClusters.some((c) => isK8sInfra(c.infra_type)),
+    [batchDeletableClusters],
+  );
+
+  const runBatchDelete = useCallback(async () => {
+    const ids = Array.from(selectedIds);
+    if (ids.length === 0 || batchBusy) {
+      return;
+    }
+    setBatchBusy(true);
+    setBatchResult(null);
+    const outcome = {ok: 0, skipped: 0, failed: 0};
+    const failedIds: number[] = [];
+    for (const id of ids) {
+      const target =
+        clusters.find((c) => c.id === id) ??
+        selectedClustersMapRef.current.get(id);
+      if (target && !getClusterActionFlags(target).canDelete) {
+        outcome.skipped += 1;
+        continue;
+      }
+      const force = target
+        ? resolveClusterDeleteForce(target, batchForceDelete)
+        : batchForceDelete;
+      const result = await services.cluster.deleteClusterSafe(id, {
+        forceDelete: force,
+      });
+      if (result.success) {
+        outcome.ok += 1;
+        if (activeClusterIdParam === id) {
+          updateQuery({cluster: null});
+        }
+        if (activeTemplateIdParam === id) {
+          updateQuery({template: null, panel: null});
+        }
+      } else {
+        outcome.failed += 1;
+        failedIds.push(id);
+      }
+    }
+    setBatchResult(outcome);
+    setBatchBusy(false);
+    setBatchDeleteOpen(false);
+    setBatchForceDelete(false);
+    setSelectedIds(new Set(failedIds));
+    void loadClusters();
+    const summary = t('cluster.batchResult', {
+      ok: outcome.ok,
+      skipped: outcome.skipped,
+      failed: outcome.failed,
+    });
+    if (outcome.failed > 0 && outcome.ok === 0 && outcome.skipped === 0) {
+      toast.error(summary);
+    } else if (outcome.failed > 0 || outcome.skipped > 0) {
+      toast.warning(summary);
+    } else {
+      toast.success(summary);
+    }
+  }, [
+    activeClusterIdParam,
+    activeTemplateIdParam,
+    batchBusy,
+    batchForceDelete,
+    clusters,
+    loadClusters,
+    selectedIds,
+    setSelectedIds,
+    t,
+    updateQuery,
+  ]);
 
   const handleOpenTemplate = useCallback(
     (cluster: ClusterInfo, panel: K8sTemplatePanel = 'overview') => {
@@ -657,7 +787,9 @@ export function ClusterMain() {
         <SegmentedControl
           label={t('cluster.k8s.scopeFilterLabel')}
           value={filterScope}
-          onValueChange={(v) =>
+          onValueChange={(v) => {
+            clearSelection();
+            setBatchResult(null);
             updateQuery(
               {
                 scope: v === 'persistent' ? null : v,
@@ -667,8 +799,8 @@ export function ClusterMain() {
                 panel: null,
               },
               true,
-            )
-          }
+            );
+          }}
           options={[
             {value: 'persistent', label: t('cluster.k8s.scopePersistent')},
             {
@@ -811,7 +943,7 @@ export function ClusterMain() {
           <TableCard
             loading={loading}
             hasData={clusters.length > 0}
-            skeletonColumns={filterScope === 'persistent' ? 6 : 5}
+            skeletonColumns={filterScope === 'persistent' ? 7 : 6}
             skeletonRows={6}
             error={error}
             onRetry={() => void loadClusters()}
@@ -941,10 +1073,14 @@ export function ClusterMain() {
                           ? activeTemplateIdParam === cluster.id
                           : activeCluster?.id === cluster.id
                       }
+                      selected={selectedIds.has(cluster.id)}
                       isDefault={isSoleDefaultCluster}
                       operating={operatingClusterId === cluster.id}
                       flyOrigin={flyOriginRef}
                       onSelect={handleOpenCluster}
+                      onToggleSelect={(target, checked) =>
+                        toggleSelect(target.id, checked)
+                      }
                       onEdit={handleEditCluster}
                       onUpgrade={handleUpgradeCluster}
                       onLifecycle={requestLifecycle}
@@ -958,6 +1094,11 @@ export function ClusterMain() {
                   clusters={clusters}
                   activeClusterId={activeCluster?.id ?? null}
                   activeTemplateId={activeTemplateIdParam}
+                  selectedIds={selectedIds}
+                  pageAllSelected={pageAllSelected}
+                  pageSomeSelected={pageSomeSelected}
+                  onToggleSelect={toggleSelect}
+                  onToggleSelectPage={toggleSelectPage}
                   isSoleDefaultCluster={isSoleDefaultCluster}
                   operatingClusterId={operatingClusterId}
                   flyOrigin={flyOriginRef}
@@ -970,6 +1111,39 @@ export function ClusterMain() {
               )}
             </LayoutGroup>
           </TableCard>
+
+          <BatchBar
+            selectedCount={selectedIds.size}
+            busy={batchBusy}
+            testId='cluster-batch-bar'
+            result={
+              batchResult
+                ? t('cluster.batchResult', {
+                    ok: batchResult.ok,
+                    skipped: batchResult.skipped,
+                    failed: batchResult.failed,
+                  })
+                : null
+            }
+            onClear={() => {
+              clearSelection();
+              setBatchResult(null);
+            }}
+          >
+            <Button
+              type='button'
+              size='sm'
+              variant='secondary'
+              disabled={batchBusy || selectedIds.size === 0}
+              onClick={() => {
+                setBatchForceDelete(false);
+                setBatchDeleteOpen(true);
+              }}
+            >
+              <Trash2 className='size-3.5' aria-hidden />
+              {t('cluster.batchDelete')}
+            </Button>
+          </BatchBar>
         </div>
 
         <DetailHost
@@ -1037,6 +1211,51 @@ export function ClusterMain() {
       />
 
       {lifecycleDialogs}
+
+      <ConfirmDialog
+        open={batchDeleteOpen}
+        onOpenChange={(open) => {
+          if (!open) {
+            setBatchDeleteOpen(false);
+            setBatchForceDelete(false);
+          }
+        }}
+        title={t('cluster.batchDeleteConfirmTitle')}
+        description={t('cluster.batchDeleteConfirmDesc', {
+          count: selectedIds.size,
+        })}
+        cancelLabel={t('common.cancel')}
+        confirmLabel={t('common.delete')}
+        confirmVariant='danger'
+        loading={batchBusy}
+        dialogTestId='cluster-batch-delete-dialog'
+        onConfirm={() => void runBatchDelete()}
+      >
+        <div className='space-y-2.5'>
+          {batchHasK8s ? (
+            <p className='text-xs leading-relaxed text-muted-foreground'>
+              {t('cluster.batchDeleteK8sHint')}
+            </p>
+          ) : null}
+          {batchSkippedCount > 0 ? (
+            <p
+              className='text-xs leading-relaxed text-amber-700 dark:text-amber-300'
+              data-testid='cluster-batch-delete-skipped-hint'
+            >
+              {t('cluster.batchDeleteSkippedHint', {
+                count: batchSkippedCount,
+              })}
+            </p>
+          ) : null}
+          {batchHasBareMetal ? (
+            <Checkbox
+              checked={batchForceDelete}
+              onCheckedChange={(v) => setBatchForceDelete(v === true)}
+              label={t('cluster.forceDeleteOption')}
+            />
+          ) : null}
+        </div>
+      </ConfirmDialog>
 
       <ConfirmDialog
         open={cleanupDialogOpen}
@@ -1154,6 +1373,11 @@ interface ClusterListTableProps {
   clusters: ClusterInfo[];
   activeClusterId: number | null;
   activeTemplateId: number | null;
+  selectedIds: Set<number>;
+  pageAllSelected: boolean;
+  pageSomeSelected: boolean;
+  onToggleSelect: (id: number, on: boolean) => void;
+  onToggleSelectPage: (on: boolean) => void;
   isSoleDefaultCluster: boolean;
   operatingClusterId: number | null;
   flyOrigin: RefObject<HTMLElement | null>;
@@ -1169,6 +1393,11 @@ function ClusterListTable({
   clusters,
   activeClusterId,
   activeTemplateId,
+  selectedIds,
+  pageAllSelected,
+  pageSomeSelected,
+  onToggleSelect,
+  onToggleSelectPage,
   isSoleDefaultCluster,
   operatingClusterId,
   flyOrigin,
@@ -1185,6 +1414,13 @@ function ClusterListTable({
   return (
     <>
       <div className={layout.rowHead} role='row'>
+        <Checkbox
+          checked={
+            pageAllSelected ? true : pageSomeSelected ? 'indeterminate' : false
+          }
+          onCheckedChange={(v) => onToggleSelectPage(v === true)}
+          aria-label={t('cluster.selectAll')}
+        />
         {scope === 'app_templates' ? (
           <>
             <span>{t('cluster.k8s.templateName')}</span>
@@ -1319,7 +1555,7 @@ function ClusterListTable({
               onClick={(e) => {
                 if (
                   (e.target as HTMLElement).closest(
-                    '[data-row-actions], button, a, input, [role="menuitem"]',
+                    '[data-row-actions], button, a, input, [role="menuitem"], [role="checkbox"]',
                   )
                 ) {
                   return;
@@ -1327,6 +1563,11 @@ function ClusterListTable({
                 triggerOpen(e.currentTarget);
               }}
             >
+              <Checkbox
+                checked={selectedIds.has(cluster.id)}
+                onCheckedChange={(v) => onToggleSelect(cluster.id, v === true)}
+                aria-label={t('cluster.selectRow', {name: cluster.name})}
+              />
               <div className={layout.rowName}>
                 <div className={cn(layout.rowNameInline, 'flex-wrap gap-y-1')}>
                   <button

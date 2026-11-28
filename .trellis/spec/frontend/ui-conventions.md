@@ -90,8 +90,10 @@
 - **表卡切换与共享形变（`ViewToggle` + `useViewMorph`）**：
   - 列表在表格与卡片网格间切换统一用 `components/common/ViewToggle.tsx`（16px 图标 + `ariaLabel`），直接并入卡片头或工具栏右侧。
   - 共享元素形变调用 `lib/animations/view-morph.ts` 的 `useViewMorph(scope)`：同一 item 在双视图使用相同 `part` 锚点生成 `layoutId`，Motion 以 200ms tween 做 FLIP 形变，外层包 `LayoutGroup`，`useReducedMotion` 自动退化。
-- **底部浮动批量操作条（`BatchBar`）**：
-  - 多选批量操作统一复用 `components/common/layout/batch-bar.tsx`（搭配 `usePagedSelection`），浮于底部 Dock 上方（`bottom-24`）且仅在 `selectedCount > 0` 时出现（清除收敛为紧凑 X 图标按钮）；**禁止**在表格头部或上方插入占位横条顶高表格；分栏页面与底部分页共存时定位在分页栏上方，不遮挡页码。
+- **底部浮动批量操作条（`BatchBar`）与列表多选**：
+  - 多选批量操作统一复用 `components/common/layout/batch-bar.tsx`（搭配 `usePagedSelection`），浮于底部 Dock 上方（`bottom-24`）且仅在 `selectedCount > 0`（或展示刚结束的 `result`）时出现（清除收敛为紧凑 X 图标按钮）；**禁止**在表格头部或上方插入占位横条顶高表格；分栏页面与底部分页共存时定位在分页栏上方，不遮挡页码。
+  - **表/卡多选一致契约**：表格在 `list-detail.module.css` 首列预留 `24px` 放 `@/components/arc/checkbox/checkbox`（表头全选当前页，响应式 `@media` 同步调整隐藏列的 `:nth-child` 索引）；表/卡切换页面（如 `/clusters`）必须在卡片视图同步提供勾选框；行与卡片的 `onClick` 必须拦截 `[role="checkbox"]` 防止勾选误触打开详情；切换主作用域/Tab（如 `scope`）时自动 `clear()` 选中集合。
+  - **批量执行结果语义**：批量确认弹窗必须明确展示选中数量与破坏性影响（高危附加清理如裸机 `forceDelete` 不得预勾选）；不可操作项自动计入 `skipped` 并给出可读提示，不阻塞其余项；执行结束刷新列表并将选中集合收敛为仅保留 `failedIds`，便于一键重试。
 
 ---
 
@@ -152,6 +154,7 @@
 - **已有 Arc `Badge` 维持现状**：工作台定时侧栏、作业详情、升级向导以及 `SegmentedControl` / `chip-group` 计数处已使用的 Arc `Badge` 保持不动。
 - **一致性与深色可读性**：同一域内配色与尺寸保持统一；新增或顺手修改时必须同时带好浅色与 `dark:` 对比度变体。
 - **文案走 next-intl**：未知后端状态值用 `t.has()` 兜底。
+- **K8s Pod 状态与阶段徽章**：禁止在组件内手写 `pod.ready` 二分标红或 `pod.ready && pod.phase === 'Running'` 这类漏判终态的内联判断（已由 `frontend/eslint.config.mjs` 的 `no-restricted-syntax` 硬门禁拦截）；必须统一复用 `frontend/lib/k8s-pod-status.ts`（`resolveK8sPhaseTone` / `isK8sPodReadyHealthy` / `isK8sPodAbnormal` / `getK8sPodBadgeTone`），确保 `Succeeded` / `Finished` / `Success` 呈绿色且不落入异常筛选。
 
 ---
 
@@ -179,8 +182,8 @@
 - [ ] 详情页、右侧详情栏与管理类弹窗均压平为单层画布 + `0.5px` 细线分隔，无嵌套 `<Card>`、无冗余阴影与虚线占位盒；原子字段有防被迫换行保护（`ScrollArea` 内截断用 `w-0 min-w-0 flex-1`）。
 - [ ] 控件与浮层语义准确：`Switch` 即时生效、表单布尔用 `Checkbox`、2–5 短选项用 `SegmentedControl`、`Select`/`Combobox`/纯图标按钮具备可见标签或 `aria-label`、同一区域控件统一（`ui/badge` 豁免）、弹层走 `--radius-popover`；高危确认用具名动作 `AlertDialog`（无 `window.confirm`）；编辑态离开走 `UnsavedChangesDialog` / `DirtyCloseDialog`。
 - [ ] 列表页采用单行左对齐工具栏（Arc `SearchField` 支持 Enter、无冗余「搜索」按钮）+ `TableCard`（300/500ms 骨架、刷新保留旧数据可交互只亮 `TableLoadingBar`、卡片内错条重试、区分场景的 Arc `EmptyState`、底部分页）；不新引入 `StatPillsBar`，无按当前页拼凑的假状态计数；筛选/页码同步 URL 并具竞态保护。
-- [ ] 列表 + 详情分栏复用 `DetailHost` 与 #178 联动约束；表/卡切换用 `ViewToggle` + `useViewMorph`；多选批量条用底部浮动 `BatchBar`；互斥挂载的 `SegmentedControl` 传共享 `layoutGroup`。
-- [ ] 状态标签保留原本 `@/components/ui/badge`（或既有 Arc `Badge`），兼顾浅/深色对比度。
+- [ ] 列表 + 详情分栏复用 `DetailHost` 与 #178 联动约束；表/卡切换用 `ViewToggle` + `useViewMorph`；多选批量条用底部浮动 `BatchBar` + `usePagedSelection`（`24px` 首列 & 卡片 Checkbox 均拦截 `[role="checkbox"]` 防误触、切 Scope 清空选择、高危 `forceDelete` 默认不预勾、仅保留失败项重试）；互斥挂载的 `SegmentedControl` 传共享 `layoutGroup`。
+- [ ] 状态标签保留原本 `@/components/ui/badge`（或既有 Arc `Badge`），兼顾浅/深色对比度；K8s Pod 状态徽章与过滤统一走 `frontend/lib/k8s-pod-status.ts`（禁止手写 `pod.ready` 漏判 `Succeeded`）。
 - [ ] 数值统一 `tabular-nums`，路径/标识符/日志无 `break-all` 硬折；长 mono 日志不包 Radix `ScrollArea`；Arc 弹窗显式声明宽度（`w-[min(...)]!`）且 Portal 节点挂 `.arc-compact`（存量 shadcn 弹窗宽度写 `sm:max-w-*`）。
 - [ ] 敏感凭据不回显明文、编辑留空保留原值；异步资源创建后有心跳闭环向导。
 - [ ] 中英文文案完整且单语展示，动态后端值先 `t.has()` 检查，`translation-coverage.test.ts` 通过；时间走 `lib/timezone`；无底层实现名泄露。

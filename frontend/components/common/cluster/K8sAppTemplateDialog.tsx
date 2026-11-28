@@ -209,6 +209,7 @@ export function K8sAppTemplateDialog({
   const [enableEventChannel, setEnableEventChannel] = useState(true);
   const [stxCallbackUrl, setStxCallbackUrl] = useState('');
   const [enableHazelcastRestV1, setEnableHazelcastRestV1] = useState(true);
+  const [exposeMasterNodePort, setExposeMasterNodePort] = useState(false);
   const [startupTimeoutMillis, setStartupTimeoutMillis] = useState('120000');
   const [imagePullPolicy, setImagePullPolicy] = useState('IfNotPresent');
   const [extraPullSecretsText, setExtraPullSecretsText] = useState('');
@@ -297,6 +298,7 @@ export function K8sAppTemplateDialog({
         enableEventChannel,
         stxCallbackUrl,
         enableHazelcastRestV1,
+        exposeMasterNodePort,
         startupTimeoutMillis,
         splitNodeSelector,
         nodeSelectorText,
@@ -332,6 +334,7 @@ export function K8sAppTemplateDialog({
       description,
       enableEventChannel,
       enableHazelcastRestV1,
+      exposeMasterNodePort,
       envFromConfigMap,
       envFromSecret,
       envRows,
@@ -448,6 +451,7 @@ export function K8sAppTemplateDialog({
       const initEnableRestV1 = hasExplicitRestV1
         ? Boolean(appCfg['enable_hazelcast_rest_v1'])
         : defaultAppEnableHazelcastRestV1(initVer);
+      const initExposeMasterNodePort = Boolean(appCfg['expose_master_node_port']);
       const initStartupTimeoutMillis = String(
         readNum(appCfg['startup_timeout_millis'], 120000) || 120000,
       );
@@ -547,6 +551,7 @@ export function K8sAppTemplateDialog({
       setEnableEventChannel(initEnableEventChannel);
       setStxCallbackUrl(initStxCallbackUrl);
       setEnableHazelcastRestV1(initEnableRestV1);
+      setExposeMasterNodePort(initExposeMasterNodePort);
       setStartupTimeoutMillis(initStartupTimeoutMillis);
       setSplitNodeSelector(initSplitSel);
       setNodeSelectorText(initNodeSel);
@@ -600,6 +605,7 @@ export function K8sAppTemplateDialog({
         enableEventChannel: initEnableEventChannel,
         stxCallbackUrl: initStxCallbackUrl,
         enableHazelcastRestV1: initEnableRestV1,
+        exposeMasterNodePort: initExposeMasterNodePort,
         startupTimeoutMillis: initStartupTimeoutMillis,
         splitNodeSelector: initSplitSel,
         nodeSelectorText: initNodeSel,
@@ -657,6 +663,7 @@ export function K8sAppTemplateDialog({
     setEnableEventChannel(true);
     setStxCallbackUrl('');
     setEnableHazelcastRestV1(true);
+    setExposeMasterNodePort(false);
     setStartupTimeoutMillis('120000');
     setSplitNodeSelector(false);
     setNodeSelectorText('');
@@ -710,6 +717,7 @@ export function K8sAppTemplateDialog({
       enableEventChannel: true,
       stxCallbackUrl: '',
       enableHazelcastRestV1: true,
+      exposeMasterNodePort: false,
       startupTimeoutMillis: '120000',
       splitNodeSelector: false,
       nodeSelectorText: '',
@@ -1060,6 +1068,8 @@ export function K8sAppTemplateDialog({
         ? {stx_callback_url: stxCallbackUrl.trim()}
         : {}),
       enable_hazelcast_rest_v1: enableHazelcastRestV1,
+      expose_master_node_port:
+        effectiveAccessMode === 'external' ? exposeMasterNodePort : false,
       config_source: {
         mode: resolvedConfigMode,
         configmap_name:
@@ -1439,7 +1449,7 @@ export function K8sAppTemplateDialog({
                         <Button
                           type='button'
                           variant='secondary'
-                          size='sm'
+                          size='md'
                           loading={precheckLoading}
                           disabled={!hostId || !serviceAccount.trim()}
                           onClick={() => void handleRunPrecheck()}
@@ -1715,6 +1725,31 @@ export function K8sAppTemplateDialog({
                     linkageHintTestId='k8s-app-proxy-port-linkage-hint'
                     className='space-y-3 border-b-[0.5px] border-border/80 pb-4'
                   />
+
+                  {effectiveAccessMode === 'external' ? (
+                    <section
+                      className='space-y-1.5 border-b-[0.5px] border-border/80 pb-4'
+                      data-testid='k8s-app-expose-nodeport-section'
+                    >
+                      <div className='flex items-center gap-1.5'>
+                        <Checkbox
+                          label={t('cluster.k8s.appExposeMasterNodePortLabel')}
+                          checked={exposeMasterNodePort}
+                          onCheckedChange={(checked) =>
+                            setExposeMasterNodePort(checked === true)
+                          }
+                          data-testid='k8s-app-expose-nodeport-toggle'
+                        />
+                        <HelpBadge
+                          label={t('cluster.k8s.appExposeMasterNodePortLabel')}
+                          content={t('cluster.k8s.appExposeMasterNodePortTooltip')}
+                        />
+                      </div>
+                      <p className='text-[11px] leading-relaxed text-muted-foreground'>
+                        {t('cluster.k8s.appExposeMasterNodePortSummary')}
+                      </p>
+                    </section>
+                  ) : null}
 
                   {!version.trim() || supportsSeatunnelEventChannel(version) ? (
                     <section

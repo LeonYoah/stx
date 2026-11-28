@@ -174,6 +174,7 @@ func k8sOperationSpecs() []OperationSpec {
 				{Name: "stx_callback_url", Flag: "stx-callback-url", Location: InputBody, Required: false, Description: "STX callback URL reachable from engine Pods"},
 				{Name: "enable_event_channel", Flag: "enable-event-channel", Type: "bool", Location: InputBody, Required: false, Description: "Enable template-level engine event reporting channel"},
 				{Name: "enable_hazelcast_rest_v1", Flag: "enable-hazelcast-rest-v1", Type: "bool", Location: InputBody, Required: false, Description: "Enable Hazelcast REST V1 on Master port (5801, default on for 3.1.0, in-cluster Headless Service only without Basic Auth)"},
+				{Name: "expose_master_node_port", Flag: "expose-master-node-port", Type: "bool", Location: InputBody, Required: false, Description: "Expose a temporary NodePort Service (<appID>-rest) in external mode for metrics and REST access (auto-deleted on job completion)"},
 				{Name: "startup_timeout_millis", Flag: "startup-timeout-millis", Type: "int", Location: InputBody, Required: false, Description: "Application startup timeout in milliseconds"},
 				{Name: "secret_ref", Flag: "secret-ref", Location: InputBody, Required: false, Description: "Optional existing Kubernetes Secret reference"},
 			},

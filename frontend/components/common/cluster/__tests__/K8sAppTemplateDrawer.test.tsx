@@ -465,4 +465,65 @@ describe('K8sAppTemplateDrawer', () => {
       screen.getByText(/完成后 Master Pod 保留时长（秒）/),
     ).toBeInTheDocument();
   });
+
+  it('displays temporary NodePort status in overview only for external templates', async () => {
+    const base = makeTemplate();
+    const externalOff: ClusterInfo = {
+      ...base,
+      version: '3.1.0',
+      config: {
+        kubernetes_application: {
+          ...(base.config?.kubernetes_application as Record<string, unknown>),
+          access_mode: 'external',
+          expose_master_node_port: false,
+        },
+      },
+    };
+    getClusterSafe.mockResolvedValueOnce({success: true, data: externalOff});
+    const {unmount} = render(<DrawerHarness initialPanel='overview' />);
+
+    await screen.findByTestId('template-drawer-panel-overview');
+    expect(
+      screen.getByTestId('template-drawer-expose-nodeport-status'),
+    ).toHaveTextContent(zh.cluster.k8s.appExposeMasterNodePortDisabledTag);
+    unmount();
+
+    const externalOn: ClusterInfo = {
+      ...base,
+      version: '3.1.0',
+      config: {
+        kubernetes_application: {
+          ...(base.config?.kubernetes_application as Record<string, unknown>),
+          access_mode: 'external',
+          expose_master_node_port: true,
+        },
+      },
+    };
+    getClusterSafe.mockResolvedValueOnce({success: true, data: externalOn});
+    const {unmount: unmountOn} = render(<DrawerHarness initialPanel='overview' />);
+
+    await screen.findByTestId('template-drawer-panel-overview');
+    expect(
+      screen.getByTestId('template-drawer-expose-nodeport-status'),
+    ).toHaveTextContent(zh.cluster.k8s.appExposeMasterNodePortEnabledTag);
+    unmountOn();
+
+    const inCluster: ClusterInfo = {
+      ...base,
+      version: '3.1.0',
+      config: {
+        kubernetes_application: {
+          ...(base.config?.kubernetes_application as Record<string, unknown>),
+          access_mode: 'in_cluster',
+        },
+      },
+    };
+    getClusterSafe.mockResolvedValueOnce({success: true, data: inCluster});
+    render(<DrawerHarness initialPanel='overview' />);
+
+    await screen.findByTestId('template-drawer-panel-overview');
+    expect(
+      screen.queryByTestId('template-drawer-expose-nodeport-status'),
+    ).toBeNull();
+  });
 });

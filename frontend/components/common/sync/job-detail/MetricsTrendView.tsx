@@ -19,7 +19,7 @@
 
 import {useCallback, useEffect, useMemo, useState, type CSSProperties, type ReactNode} from 'react';
 import {useTranslations} from 'next-intl';
-import {Activity} from 'lucide-react';
+import {Activity, HelpCircle} from 'lucide-react';
 import {BarChart} from '@/components/arc/bar-chart/bar-chart';
 import {BrushChart} from '@/components/arc/brush-chart/brush-chart';
 import {DonutChart} from '@/components/arc/donut-chart/donut-chart';
@@ -32,7 +32,7 @@ import {useLocale} from '@/lib/i18n';
 import {cn} from '@/lib/utils';
 import {SankeyChart} from '@/components/charts/sankey-chart';
 import {type SyncJobInstance, type SyncJobTimeseries} from '@/lib/services/sync';
-import {buildMetricFlowSankey, buildPairedMetricRows, toObject} from '../sync-studio-utils';
+import {buildMetricFlowSankey, buildPairedMetricRows, isK8sApplicationJob, toObject} from '../sync-studio-utils';
 import {fetchJobTimeseriesCached} from './metric-timeseries';
 import {
   TREND_COLORS,
@@ -57,10 +57,6 @@ const LIFETIME = 'lifetime';
 
 type RangeKey = (typeof RANGES)[number];
 
-/**
- * 趋势时间窗：相对当前的预设、作业全程，或日历选出的自定义起止（毫秒）。
- * Trend window: a preset relative to now, the job's lifetime, or a custom start/end (ms) picked on the calendar.
- */
 type TrendSelection =
   | {kind: 'preset'; range: RangeKey}
   | {kind: 'lifetime'}
@@ -71,36 +67,34 @@ const isRunningStatus = (status?: string) => {
   return value === 'running' || value === 'pending' || value.includes('cancel') || value.includes('savepoint');
 };
 
-/**
- * 默认时间窗：已结束的作业看全程（相对当前的预设一过就看不到它了），运行中的看最近 1 小时。
- * Default window: finished jobs show their lifetime (a now-relative preset soon scrolls past them); running jobs show the
- * last hour.
- */
+const isTerminalStatus = (status?: string) => {
+  const value = String(status || '').trim().toLowerCase();
+  return (
+    value === 'success' ||
+    value === 'finished' ||
+    value === 'failed' ||
+    value === 'canceled' ||
+    value === 'cancelled' ||
+    value === 'savepoint_done'
+  );
+};
+
 const defaultSelection = (job: SyncJobInstance | null): TrendSelection =>
   job && !isRunningStatus(job.status) && jobLifetimeWindow(job, false, Date.now())
     ? {kind: 'lifetime'}
     : {kind: 'preset', range: '1h'};
 
-/**
- * 指标趋势视图：Arc 折线 / 刷选 / 柱状 / 环形图 + 内置监控时序。
- * Metrics trend view: Arc line / brush / bar / donut charts over built-in monitoring series.
- */
 export function MetricsTrendView({job, active}: {job: SyncJobInstance | null; active: boolean}) {
   const t = useTranslations('workbenchStudio.jobDetail.metricsView');
   const {locale} = useLocale();
   const intlLocale = locale === 'zh' ? 'zh-CN' : 'en-US';
   const [selection, setSelection] = useState<TrendSelection>(() => defaultSelection(job));
   const [selectionJobId, setSelectionJobId] = useState(job?.id);
-  // 换作业时回到该作业的默认时间窗（渲染期重置，避免先用旧窗口发一次请求）。
-  // Switching jobs resets to that job's default window (reset during render so the old window is never queried).
   if (selectionJobId !== job?.id) {
     setSelectionJobId(job?.id);
     setSelection(defaultSelection(job));
   }
   const [autoRefresh, setAutoRefresh] = useState(true);
-  // 日历选择被截成最近一年时置位，控件旁给出可见提示；下次选择时清除。
-  // Set when a calendar pick was trimmed to the last year so a notice shows next to the
-  // control; cleared on the next selection.
   const [rangeTrimmed, setRangeTrimmed] = useState(false);
   const [data, setData] = useState<SyncJobTimeseries | null>(null);
   const [loading, setLoading] = useState(false);
@@ -139,16 +133,11 @@ export function MetricsTrendView({job, active}: {job: SyncJobInstance | null; ac
     } else {
       const lifetime = jobLifetimeWindow(job, running, Date.now());
       if (!lifetime) {return;}
-      // 运行中不传 end，让后端取当前时间，自动刷新时窗口跟着往后长。
-      // While running, omit end so the backend uses now and the window grows with each auto refresh.
       query = running ? {start: lifetime.start} : lifetime;
     }
     setLoading(true);
     setError(null);
     try {
-      // 走共享 TTL 缓存：快照 sparkline 与切回趋势视图复用同一份时序；缓存请求不可中断，过期结果在这里丢弃。
-      // Share the TTL cache: the snapshot sparkline and returning to this view reuse one fetch;
-      // cached requests are not abortable, so stale results get dropped here.
       const result = await fetchJobTimeseriesCached(job.id, query);
       if (signal?.aborted) {
         return;
@@ -156,8 +145,6 @@ export function MetricsTrendView({job, active}: {job: SyncJobInstance | null; ac
       setData(result);
       setFetchedAt(Date.now());
     } catch (err) {
-      // 切时间窗会 abort 上一请求，不要把 Canceled 当成可见错误。
-      // Switching the range aborts the previous request; do not surface that as an error.
       if (signal?.aborted) {
         return;
       }
@@ -177,7 +164,6 @@ export function MetricsTrendView({job, active}: {job: SyncJobInstance | null; ac
   }, [active, job?.id, load]);
 
   useEffect(() => {
-    // 自定义起止是固定窗口，刷新也不会有新数据。 / A custom window is fixed, so refreshing would add nothing.
     if (!active || !autoRefresh || !running || !job?.id || selection.kind === 'custom') {return;}
     const timer = window.setInterval(() => {
       void load();
@@ -185,8 +171,6 @@ export function MetricsTrendView({job, active}: {job: SyncJobInstance | null; ac
     return () => window.clearInterval(timer);
   }, [active, autoRefresh, running, job?.id, load, selection.kind]);
 
-  // 选择器回显：自定义显示所选起止，作业全程显示后端实际查询的窗口，预设显示占位文案。
-  // Picker echo: custom shows the chosen bounds, lifetime the window the backend actually queried, presets a placeholder.
   const pickerValue = useMemo<DateRange | null>(() => {
     if (selection.kind === 'custom') {
       return {start: new Date(selection.window.start), end: new Date(selection.window.end)};
@@ -202,8 +186,6 @@ export function MetricsTrendView({job, active}: {job: SyncJobInstance | null; ac
   }, [job, running]);
   const handlePickRange = useCallback((picked: DateRange) => {
     const end = picked.end.getTime();
-    // 与后端同样限制一年，超出时保留靠近结束的一段并给出可见提示。 / Cap at one year like the
-    // backend, keeping the part nearest the end and surfacing a visible notice.
     const start = picked.start.getTime();
     setRangeTrimmed(start < end - MAX_TREND_WINDOW_MS);
     setSelection({kind: 'custom', window: {start: Math.max(start, end - MAX_TREND_WINDOW_MS), end}});
@@ -226,8 +208,6 @@ export function MetricsTrendView({job, active}: {job: SyncJobInstance | null; ac
   );
 
   const charts = useMemo(() => {
-    // 忙碌度与背压按算子名共用一套颜色，同一算子在两张图里同色。
-    // Busy and backpressure share one name-to-color map so a vertex keeps its color in both charts.
     const vertexColors = colorByName(
       [...seriesByKey('busy'), ...seriesByKey('backpressure')].map((item) => item.label || item.key),
     );
@@ -263,9 +243,6 @@ export function MetricsTrendView({job, active}: {job: SyncJobInstance | null; ac
     );
     const cdcPoints = seriesByKey('cdc_delay')[0]?.points ?? [];
     const checkpointPoints = seriesByKey('checkpoint_duration')[0]?.points ?? [];
-    // 表级序列：表名在两图间固定同色，读/写用名字后缀区分；后端聚合桶 `other` 显示为「其他」。
-    // Per-table series: a table keeps one color in both charts, direction shows as a name suffix;
-    // the backend overflow bucket `other` renders as the localized label.
     const tableNames = ['table_throughput_read', 'table_throughput_write', 'table_rows_read', 'table_rows_write']
       .flatMap((key) => seriesByKey(key).map((item) => item.label || item.key));
     const tableColors = colorByTable(tableNames);
@@ -342,14 +319,8 @@ export function MetricsTrendView({job, active}: {job: SyncJobInstance | null; ac
     };
   }, [annotationLabel, data?.annotations, data?.step_seconds, formatDateTime, formatTime, seriesByKey, t]);
 
-  // 数据流向桑基图：取快照按表指标（配对行 + TableSinkCommittedCount），不依赖时序，
-  // 所以终态 / 未开监控 / 时序加载中的作业也能显示。链路数 < 2 时整块隐藏。
-  // The data-flow Sankey reads snapshot per-table metrics (paired rows + TableSinkCommittedCount),
-  // not timeseries, so terminal jobs and disabled/loading monitoring still show it; hidden below 2 links.
   const flowSankey = useMemo(() => {
     const metrics = toObject(job?.result_preview?.metrics);
-    // 与按表曲线同一套配色：同一张表在桑基图和下方按表图里同色。未匹配（「其它」归并）退回中性色。
-    // Same palette as the per-table charts so a table keeps its color here; unmatched (merged "other") falls back to neutral.
     const tableColors = colorByTable(
       buildPairedMetricRows(metrics).map((row) => row.sinkTable || row.sinkNode),
     );
@@ -370,10 +341,6 @@ export function MetricsTrendView({job, active}: {job: SyncJobInstance | null; ac
       maxLinks: 8,
     });
   }, [job, t]);
-  // beUI 自己做占位符插值（{count}/{source}/{share}），必须走 t.raw 取未插值模板，
-  // 直接 t() 会被 next-intl 当成缺参报错。
-  // beUI interpolates placeholders ({count}/{source}/{share}) itself, so pass raw
-  // templates via t.raw; plain t() would throw missing-argument errors.
   const sankeyLabels = useMemo(
     () => ({
       label: t.raw('sankey.label'),
@@ -399,6 +366,18 @@ export function MetricsTrendView({job, active}: {job: SyncJobInstance | null; ac
   const formatRate = (value: number) => value.toLocaleString(intlLocale, {maximumFractionDigits: 1});
   const formatSeconds = (value: number) => `${value.toLocaleString(intlLocale, {maximumFractionDigits: 2})}`;
 
+  const showK8sAppTerminalHint =
+    isK8sApplicationJob(job?.submit_spec) && isTerminalStatus(job?.status);
+  const k8sAppTerminalHint = showK8sAppTerminalHint ? (
+    <p
+      className='flex items-center gap-1.5 text-xs leading-relaxed text-muted-foreground'
+      data-testid='metrics-trend-k8s-app-snapshot-hint'
+    >
+      <HelpCircle className='size-3.5 shrink-0' aria-hidden />
+      <span>{t('k8sAppTerminalSnapshotHint')}</span>
+    </p>
+  ) : null;
+
   const flowSection = flowSankey.totalLinks >= 2 ? (
     <TrendSection title={t('charts.flow')} unit={t('unit.rows')} className='md:col-span-2'>
       <SankeyChart
@@ -419,6 +398,7 @@ export function MetricsTrendView({job, active}: {job: SyncJobInstance | null; ac
     return (
       <div className='flex flex-col gap-4'>
         <div className='flex h-40 items-center justify-center text-sm text-muted-foreground'>{t('loading')}</div>
+        {flowSection ? k8sAppTerminalHint : null}
         {flowSection}
       </div>
     );
@@ -433,14 +413,12 @@ export function MetricsTrendView({job, active}: {job: SyncJobInstance | null; ac
             <div className='mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-lg bg-muted text-muted-foreground'>
               <Activity className='h-5 w-5' />
             </div>
-            {/* 未开启 / 暂不可用都只留说明：前端没有开启入口，不放假 CTA；文案负责把“怎么开”说清楚。
-                Only explanatory copy for both states: there is no in-app switch to link to, so the
-                description itself explains how to enable monitoring instead of a fake CTA. */}
             <div className='text-[15px] font-medium'>{disabled ? t('emptyTitle') : t('unavailableTitle')}</div>
             <p className='mt-2 text-[12.5px] leading-relaxed text-muted-foreground'>{disabled ? t('emptyBody') : t('unavailableBody')}</p>
             <p className='mt-5 border-t border-border pt-3 text-xs text-muted-foreground'>{t('emptySnapshotHint')}</p>
           </div>
         </div>
+        {flowSection ? k8sAppTerminalHint : null}
         {flowSection}
       </div>
     );
@@ -497,6 +475,8 @@ export function MetricsTrendView({job, active}: {job: SyncJobInstance | null; ac
 
       {error ? <div className='rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive'>{error}</div> : null}
 
+      {k8sAppTerminalHint}
+
       <HeroStrip job={job} data={data} t={t} />
 
       <div className='grid gap-4 md:grid-cols-2'>
@@ -530,12 +510,7 @@ export function MetricsTrendView({job, active}: {job: SyncJobInstance | null; ac
             formatValue={formatCount}
           />
         </TrendSection>
-        {/* 数据流向放在总览两张图之后、表级分解之前：先看总量曲线，再看当前数据在哪一段。
-            The data-flow Sankey sits after the totals and before the per-table breakdown: totals
-            first, then where the data currently sits. */}
         {flowSection}
-        {/* 表级分解紧跟总览两张图；作业没有表级指标时整块不渲染（如 FakeSource 单流）。 / The per-table
-            breakdown follows the totals; it stays hidden for jobs without per-table metrics (e.g. a single FakeSource stream). */}
         {charts.hasTableSeries ? (
           <TrendSection title={t('charts.tableThroughput')} unit='records/s'>
             <LineChart
@@ -570,8 +545,6 @@ export function MetricsTrendView({job, active}: {job: SyncJobInstance | null; ac
             />
           </TrendSection>
         ) : null}
-        {/* 吞吐 / 条数对批任务也成立；CDC 放第三，避免离线作业一上来先看到 CDC。
-            Throughput and row counts apply to batch jobs too; CDC is third so offline jobs do not lead with it. */}
         <TrendSection title={t('charts.cdc')} unit={t('unit.seconds')} className='md:col-span-2'>
           <BrushChart
             data={charts.cdc}
@@ -590,8 +563,6 @@ export function MetricsTrendView({job, active}: {job: SyncJobInstance | null; ac
         <TrendSection
           title={t('charts.checkpoint')}
           unit={t('unit.seconds')}
-          // Arc BarChart 只读 --accent；在本区块内把它换成 Checkpoint 阶段色，不影响别处。
-          // Arc BarChart only reads --accent; rebind it to the checkpoint color inside this section only.
           style={{'--accent': TREND_COLORS.checkpoint} as CSSProperties}
         >
           <BarChart
@@ -707,8 +678,6 @@ function HeroStrip({
   const writeQps = Number(metrics.SinkWriteQPS ?? 0);
   const lag = Math.max(0, readQps - writeQps);
   const cdc = job.cdc_delay?.latest_ms != null ? job.cdc_delay.latest_ms / 1000 : null;
-  // 读 / 写卡片带与折线同色的小色标，把顶部数字和下方曲线对上。
-  // Read / write cards carry a swatch in the line color, tying the numbers to the curves below.
   const items: {k: string; v: string; u: string; color?: string}[] = [
     {k: t('hero.readQps'), v: fmtNum(readQps), u: 'rec/s', color: TREND_COLORS.read},
     {k: t('hero.writeQps'), v: fmtNum(writeQps), u: 'rec/s', color: TREND_COLORS.write},

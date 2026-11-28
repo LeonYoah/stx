@@ -1357,3 +1357,192 @@ func TestApplicationExtraConfigMapsAndSecretProtocol(t *testing.T) {
 		}
 	})
 }
+
+func TestApplicationCompanionRestNodePortService(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("defaults false and does not create companion service in external mode unless explicitly enabled", func(t *testing.T) {
+		tpl := &ApplicationTemplateConfig{
+			HostID:         1,
+			Namespace:      "analytics",
+			AccessMode:     AccessModeExternal,
+			Image:          "apache/seatunnel:3.1.0",
+			ServiceAccount: "seatunnel-application",
+		}
+		tpl.ApplyDefaults()
+		if tpl.ExposeMasterNodePort {
+			t.Fatalf("ExposeMasterNodePort must default false")
+		}
+		assembled, err := AssembleApplicationResources(&ApplicationSubmitRequest{
+			Template:        tpl,
+			ApplicationID:   "extoff-0123456789ab",
+			ApplicationName: "extoff",
+			JobID:           5001,
+			JobConfig:       "env {}",
+		})
+		if err != nil {
+			t.Fatalf("AssembleApplicationResources failed: %v", err)
+		}
+		if assembled.RestNodePortService != nil {
+			t.Fatalf("expected no RestNodePortService when ExposeMasterNodePort is false, got %+v", assembled.RestNodePortService)
+		}
+		if assembled.Service == nil || assembled.Service.Spec.ClusterIP != corev1.ClusterIPNone {
+			t.Fatalf("expected Headless Service unchanged, got %+v", assembled.Service)
+		}
+	})
+
+	t.Run("in_cluster mode never creates companion NodePort service even if flag is true", func(t *testing.T) {
+		tpl := &ApplicationTemplateConfig{
+			HostID:               1,
+			Namespace:            "analytics",
+			AccessMode:           AccessModeInCluster,
+			Image:                "apache/seatunnel:3.1.1",
+			ServiceAccount:       "seatunnel-application",
+			ExposeMasterNodePort: true,
+		}
+		tpl.ApplyDefaults()
+		assembled, err := AssembleApplicationResources(&ApplicationSubmitRequest{
+			Template:        tpl,
+			ApplicationID:   "incl-0123456789ab",
+			ApplicationName: "incl",
+			JobID:           5002,
+			JobConfig:       "env {}",
+		})
+		if err != nil {
+			t.Fatalf("AssembleApplicationResources failed: %v", err)
+		}
+		if assembled.RestNodePortService != nil {
+			t.Fatalf("in_cluster must not create companion NodePort service, got %+v", assembled.RestNodePortService)
+		}
+	})
+
+	t.Run("external 3.1.0 with rest v1 enabled creates <appID>-rest NodePort targeting 5801 and keeps headless service", func(t *testing.T) {
+		cs := fake.NewSimpleClientset(
+			&corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: "seatunnel-application", Namespace: "analytics"}},
+		)
+		cs.PrependReactor("create", "jobs", func(action k8stesting.Action) (bool, runtime.Object, error) {
+			j := action.(k8stesting.CreateAction).GetObject().(*batchv1.Job)
+			j.UID = types.UID("job-uid-v1")
+			return false, j, nil
+		})
+		tpl := &ApplicationTemplateConfig{
+			HostID:               1,
+			Namespace:            "analytics",
+			AccessMode:           AccessModeExternal,
+			Image:                "apache/seatunnel:3.1.0",
+			ServiceAccount:       "seatunnel-application",
+			ExposeMasterNodePort: true,
+		}
+		tpl.ApplyDefaults()
+		mgr := NewApplicationManager(newFakeAppClientManager(cs))
+		res, err := mgr.SubmitApplication(ctx, &ApplicationSubmitRequest{
+			Template:        tpl,
+			ApplicationID:   "extv1-0123456789ab",
+			ApplicationName: "extv1",
+			JobID:           5003,
+			JobConfig:       "env {}",
+		})
+		if err != nil {
+			t.Fatalf("SubmitApplication failed: %v", err)
+		}
+		wantRestSvc := ApplicationRestNodePortServiceName(res.ApplicationID)
+		if res.RestNodePortService != wantRestSvc || res.RestNodePortAPIMode != "v1" || res.RestNodePortTargetPort != 5801 {
+			t.Fatalf("unexpected RestNodePort result: %+v", res)
+		}
+		headless, err := cs.CoreV1().Services("analytics").Get(ctx, res.ApplicationID, metav1.GetOptions{})
+		if err != nil || headless.Spec.ClusterIP != corev1.ClusterIPNone || !headless.Spec.PublishNotReadyAddresses {
+			t.Fatalf("expected Headless Service untouched, err=%v svc=%+v", err, headless)
+		}
+		restSvc, err := cs.CoreV1().Services("analytics").Get(ctx, wantRestSvc, metav1.GetOptions{})
+		if err != nil {
+			t.Fatalf("expected companion NodePort service %q: %v", wantRestSvc, err)
+		}
+		if restSvc.Spec.Type != corev1.ServiceTypeNodePort || len(restSvc.Spec.Ports) != 1 || restSvc.Spec.Ports[0].Port != 5801 || restSvc.Spec.Ports[0].Name != "hazelcast" {
+			t.Fatalf("unexpected companion v1 service spec: %+v", restSvc.Spec)
+		}
+		if restSvc.Spec.Selector[AppLabelApplicationID] != res.ApplicationID || restSvc.Spec.Selector[AppLabelRole] != AppRoleMaster {
+			t.Fatalf("unexpected companion selector: %+v", restSvc.Spec.Selector)
+		}
+		if len(restSvc.OwnerReferences) != 1 || restSvc.OwnerReferences[0].Kind != "Job" || restSvc.OwnerReferences[0].UID != types.UID("job-uid-v1") {
+			t.Fatalf("expected Master Job ownerReference on companion service, got %+v", restSvc.OwnerReferences)
+		}
+
+		restSvc.Spec.Ports[0].NodePort = 31580
+		if _, err := cs.CoreV1().Services("analytics").Update(ctx, restSvc, metav1.UpdateOptions{}); err != nil {
+			t.Fatalf("update nodeport failed: %v", err)
+		}
+		epExt, targetPort, portName, err := mgr.ResolveRestNodePortEndpoint(ctx, 1, "analytics", wantRestSvc, "https://203.0.113.10:17800/stx")
+		if err != nil || epExt != "http://203.0.113.10:31580" || targetPort != 5801 || portName != "hazelcast" {
+			t.Fatalf("ResolveRestNodePortEndpoint with external_base_url mismatch: ep=%q port=%d name=%q err=%v", epExt, targetPort, portName, err)
+		}
+		epAPI, _, _, err := mgr.ResolveRestNodePortEndpoint(ctx, 1, "analytics", wantRestSvc, "")
+		if err != nil || epAPI != "http://127.0.0.1:31580" {
+			t.Fatalf("ResolveRestNodePortEndpoint fallback to APIHost mismatch: ep=%q err=%v", epAPI, err)
+		}
+
+		if err := mgr.DeleteRestNodePortService(ctx, 1, "analytics", wantRestSvc); err != nil {
+			t.Fatalf("DeleteRestNodePortService failed: %v", err)
+		}
+		if _, err := cs.CoreV1().Services("analytics").Get(ctx, wantRestSvc, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+			t.Fatalf("expected companion service deleted, got err=%v", err)
+		}
+		if err := mgr.DeleteRestNodePortService(ctx, 1, "analytics", wantRestSvc); err != nil {
+			t.Fatalf("DeleteRestNodePortService must be idempotent on NotFound: %v", err)
+		}
+	})
+
+	t.Run("external 3.1.1+ creates <appID>-rest NodePort targeting 8080 V2", func(t *testing.T) {
+		tpl := &ApplicationTemplateConfig{
+			HostID:               1,
+			Namespace:            "analytics",
+			AccessMode:           AccessModeExternal,
+			Image:                "apache/seatunnel:3.1.1",
+			ServiceAccount:       "seatunnel-application",
+			ExposeMasterNodePort: true,
+		}
+		tpl.ApplyDefaults()
+		assembled, err := AssembleApplicationResources(&ApplicationSubmitRequest{
+			Template:        tpl,
+			ApplicationID:   "extv2-0123456789ab",
+			ApplicationName: "extv2",
+			JobID:           5004,
+			JobConfig:       "env {}",
+		})
+		if err != nil {
+			t.Fatalf("AssembleApplicationResources failed: %v", err)
+		}
+		if assembled.RestNodePortService == nil || assembled.RestNodePortAPIMode != "v2" || assembled.RestNodePortTargetPort != 8080 {
+			t.Fatalf("expected v2 8080 companion service, got svc=%+v mode=%q port=%d", assembled.RestNodePortService, assembled.RestNodePortAPIMode, assembled.RestNodePortTargetPort)
+		}
+		if len(assembled.RestNodePortService.Spec.Ports) != 1 || assembled.RestNodePortService.Spec.Ports[0].Port != 8080 || assembled.RestNodePortService.Spec.Ports[0].Name != "http" {
+			t.Fatalf("unexpected v2 companion ports: %+v", assembled.RestNodePortService.Spec.Ports)
+		}
+	})
+
+	t.Run("external 3.1.0 with rest v1 explicitly disabled creates no companion NodePort service", func(t *testing.T) {
+		falseVal := false
+		tpl := &ApplicationTemplateConfig{
+			HostID:                1,
+			Namespace:             "analytics",
+			AccessMode:            AccessModeExternal,
+			Image:                 "apache/seatunnel:3.1.0",
+			ServiceAccount:        "seatunnel-application",
+			EnableHazelcastRestV1: &falseVal,
+			ExposeMasterNodePort:  true,
+		}
+		tpl.ApplyDefaults()
+		assembled, err := AssembleApplicationResources(&ApplicationSubmitRequest{
+			Template:        tpl,
+			ApplicationID:   "extnone-0123456789ab",
+			ApplicationName: "extnone",
+			JobID:           5005,
+			JobConfig:       "env {}",
+		})
+		if err != nil {
+			t.Fatalf("AssembleApplicationResources failed: %v", err)
+		}
+		if assembled.RestNodePortService != nil {
+			t.Fatalf("expected nil RestNodePortService when neither V2 nor V1 is enabled, got %+v", assembled.RestNodePortService)
+		}
+	})
+}

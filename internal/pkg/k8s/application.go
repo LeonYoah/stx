@@ -27,6 +27,8 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net"
+	"net/url"
 	"regexp"
 	"sort"
 	"strconv"
@@ -76,6 +78,7 @@ const (
 	AppCheckpointVolumeName  = "checkpoints"
 	AppHazelcastPortName     = "hazelcast"
 	AppHTTPPortName          = "http"
+	AppRestServiceSuffix     = "rest"
 	AppSecretDefaultMode     = int32(0400)
 	AppTerminationGraceSecs  = int64(120)
 	AppMaxSpecEncodedLen     = 96 * 1024
@@ -176,11 +179,12 @@ type ApplicationTemplateConfig struct {
 	SecretDirectory     string `json:"secret_directory,omitempty"`
 	CheckpointPVC       string `json:"checkpoint_pvc,omitempty"`
 
-	MasterMemoryMB        int  `json:"master_memory_mb"`
-	MasterCPUCores        int  `json:"master_cpu_cores"`
+	MasterMemoryMB        int   `json:"master_memory_mb"`
+	MasterCPUCores        int   `json:"master_cpu_cores"`
 	MasterPort            int   `json:"master_port"`
 	MasterHTTPPort        *int  `json:"master_http_port,omitempty"`
 	EnableHazelcastRestV1 *bool `json:"enable_hazelcast_rest_v1,omitempty"`
+	ExposeMasterNodePort  bool  `json:"expose_master_node_port,omitempty"`
 
 	WorkerCount    int `json:"worker_count"`
 	WorkerMemoryMB int `json:"worker_memory_mb"`
@@ -296,6 +300,16 @@ func DefaultAppEnableHazelcastRestV1(version, image string) bool {
 	return !SupportsAppMasterHTTPV2(effective)
 }
 
+func (c *ApplicationTemplateConfig) EffectiveVersion() string {
+	if c == nil {
+		return ""
+	}
+	if v := strings.TrimSpace(c.Version); v != "" {
+		return v
+	}
+	return imageTagVersionString(c.Image)
+}
+
 func (c *ApplicationTemplateConfig) EffectiveEnableHazelcastRestV1(version string) bool {
 	if c == nil {
 		return false
@@ -308,6 +322,41 @@ func (c *ApplicationTemplateConfig) EffectiveEnableHazelcastRestV1(version strin
 		effective = strings.TrimSpace(c.Version)
 	}
 	return DefaultAppEnableHazelcastRestV1(effective, c.Image)
+}
+
+func ApplicationRestNodePortServiceName(appID string) string {
+	trimmed := strings.TrimSpace(appID)
+	if trimmed == "" {
+		return ""
+	}
+	if len(trimmed)+1+len(AppRestServiceSuffix) <= 63 {
+		return trimmed + "-" + AppRestServiceSuffix
+	}
+	return companionConfigMapName(trimmed, AppRestServiceSuffix)
+}
+
+func (c *ApplicationTemplateConfig) ResolveRestNodePortTarget() (targetPort int, portName string, apiMode string, enabled bool) {
+	if c == nil || c.AccessMode != AccessModeExternal || !c.ExposeMasterNodePort {
+		return 0, "", "", false
+	}
+	version := c.EffectiveVersion()
+	if SupportsAppMasterHTTPV2(version) {
+		httpPort := 8080
+		if c.MasterHTTPPort != nil {
+			httpPort = *c.MasterHTTPPort
+		}
+		if httpPort > 0 {
+			return httpPort, AppHTTPPortName, "v2", true
+		}
+	}
+	if c.EffectiveEnableHazelcastRestV1(version) {
+		masterPort := c.MasterPort
+		if masterPort <= 0 {
+			masterPort = 5801
+		}
+		return masterPort, AppHazelcastPortName, "v1", true
+	}
+	return 0, "", "", false
 }
 
 func ManagedAppConfigMapName(clusterCode string) string {
@@ -928,14 +977,17 @@ type ApplicationSubmitRequest struct {
 }
 
 type AssembledApplication struct {
-	ApplicationID        string
-	Namespace            string
-	Job                  *batchv1.Job
-	Secret               *corev1.Secret
-	Service              *corev1.Service
-	ConfigMaps           []*corev1.ConfigMap
-	ReferencedConfigMaps map[string][]string
-	ReferencedSecrets    map[string][]string
+	ApplicationID          string
+	Namespace              string
+	Job                    *batchv1.Job
+	Secret                 *corev1.Secret
+	Service                *corev1.Service
+	RestNodePortService    *corev1.Service
+	RestNodePortAPIMode    string
+	RestNodePortTargetPort int
+	ConfigMaps             []*corev1.ConfigMap
+	ReferencedConfigMaps   map[string][]string
+	ReferencedSecrets      map[string][]string
 }
 
 func EncodeJavaProperties(kv map[string]string) string {
@@ -1955,15 +2007,53 @@ func AssembleApplicationResources(req *ApplicationSubmitRequest) (*AssembledAppl
 		},
 	}
 
+	var restNodePortService *corev1.Service
+	var restNodePortAPIMode string
+	var restNodePortTargetPort int
+	if targetPort, portName, apiMode, ok := cfg.ResolveRestNodePortTarget(); ok {
+		restSvcLabels := make(map[string]string, len(ownerLabels))
+		for k, v := range ownerLabels {
+			restSvcLabels[k] = v
+		}
+		restNodePortService = &corev1.Service{
+			TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "Service"},
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      ApplicationRestNodePortServiceName(appID),
+				Namespace: cfg.Namespace,
+				Labels:    restSvcLabels,
+			},
+			Spec: corev1.ServiceSpec{
+				Type: corev1.ServiceTypeNodePort,
+				Selector: map[string]string{
+					AppLabelApplicationID: appID,
+					AppLabelRole:          AppRoleMaster,
+				},
+				Ports: []corev1.ServicePort{
+					{
+						Name:       portName,
+						Protocol:   corev1.ProtocolTCP,
+						Port:       int32(targetPort),
+						TargetPort: intstr.FromInt32(int32(targetPort)),
+					},
+				},
+			},
+		}
+		restNodePortAPIMode = apiMode
+		restNodePortTargetPort = targetPort
+	}
+
 	return &AssembledApplication{
-		ApplicationID:        appID,
-		Namespace:            cfg.Namespace,
-		Job:                  job,
-		Secret:               secret,
-		Service:              service,
-		ConfigMaps:           plan.CreatedConfigMaps,
-		ReferencedConfigMaps: refConfigMaps,
-		ReferencedSecrets:    refSecrets,
+		ApplicationID:          appID,
+		Namespace:              cfg.Namespace,
+		Job:                    job,
+		Secret:                 secret,
+		Service:                service,
+		RestNodePortService:    restNodePortService,
+		RestNodePortAPIMode:    restNodePortAPIMode,
+		RestNodePortTargetPort: restNodePortTargetPort,
+		ConfigMaps:             plan.CreatedConfigMaps,
+		ReferencedConfigMaps:   refConfigMaps,
+		ReferencedSecrets:      refSecrets,
 	}, nil
 }
 
@@ -1976,10 +2066,13 @@ func NewApplicationManager(manager *ClientManager) *ApplicationManager {
 }
 
 type ApplicationSubmitResult struct {
-	ApplicationID string   `json:"application_id"`
-	Namespace     string   `json:"namespace"`
-	JobUID        string   `json:"job_uid"`
-	Warnings      []string `json:"warnings,omitempty"`
+	ApplicationID          string   `json:"application_id"`
+	Namespace              string   `json:"namespace"`
+	JobUID                 string   `json:"job_uid"`
+	RestNodePortService    string   `json:"rest_node_port_service,omitempty"`
+	RestNodePortAPIMode    string   `json:"rest_node_port_api_mode,omitempty"`
+	RestNodePortTargetPort int      `json:"rest_node_port_target_port,omitempty"`
+	Warnings               []string `json:"warnings,omitempty"`
 }
 
 type ApplicationRuntimeState string
@@ -2111,6 +2204,14 @@ func (a *ApplicationManager) SubmitApplication(ctx context.Context, req *Applica
 			return nil, compensate(fmt.Errorf("k8s: create application headless service %q failed: %w", assembled.Service.Name, err))
 		}
 	}
+	restNodePortServiceName := ""
+	if assembled.RestNodePortService != nil {
+		assembled.RestNodePortService.OwnerReferences = []metav1.OwnerReference{ownerRef}
+		if _, err := clientset.CoreV1().Services(ns).Create(ctx, assembled.RestNodePortService, metav1.CreateOptions{}); err != nil {
+			return nil, compensate(fmt.Errorf("k8s: create application rest nodeport service %q failed: %w", assembled.RestNodePortService.Name, err))
+		}
+		restNodePortServiceName = assembled.RestNodePortService.Name
+	}
 	for _, cm := range assembled.ConfigMaps {
 		cm.OwnerReferences = []metav1.OwnerReference{ownerRef}
 		if _, err := clientset.CoreV1().ConfigMaps(ns).Create(ctx, cm, metav1.CreateOptions{}); err != nil {
@@ -2124,10 +2225,13 @@ func (a *ApplicationManager) SubmitApplication(ctx context.Context, req *Applica
 	}
 
 	return &ApplicationSubmitResult{
-		ApplicationID: assembled.ApplicationID,
-		Namespace:     ns,
-		JobUID:        string(createdJob.UID),
-		Warnings:      warnings,
+		ApplicationID:          assembled.ApplicationID,
+		Namespace:              ns,
+		JobUID:                 string(createdJob.UID),
+		RestNodePortService:    restNodePortServiceName,
+		RestNodePortAPIMode:    assembled.RestNodePortAPIMode,
+		RestNodePortTargetPort: assembled.RestNodePortTargetPort,
+		Warnings:               warnings,
 	}, nil
 }
 
@@ -2242,10 +2346,92 @@ func (a *ApplicationManager) deleteApplicationWithClient(ctx context.Context, cl
 	if err := clientset.CoreV1().Pods(namespace).DeleteCollection(ctx, metav1.DeleteOptions{PropagationPolicy: &bg}, metav1.ListOptions{LabelSelector: appSelector}); err != nil && !apierrors.IsNotFound(err) && !apierrors.IsForbidden(err) {
 		errs = append(errs, fmt.Sprintf("delete app pods: %v", err))
 	}
+	if restSvcName := ApplicationRestNodePortServiceName(appID); restSvcName != "" {
+		if err := clientset.CoreV1().Services(namespace).Delete(ctx, restSvcName, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) && !apierrors.IsForbidden(err) {
+			errs = append(errs, fmt.Sprintf("delete rest nodeport service: %v", err))
+		}
+	}
 	if len(errs) > 0 {
 		return fmt.Errorf("k8s: delete application %q failed: %s", appID, strings.Join(errs, "; "))
 	}
 	return nil
+}
+
+func (a *ApplicationManager) DeleteRestNodePortService(ctx context.Context, hostID uint, namespace, serviceName string) error {
+	svcName := strings.TrimSpace(serviceName)
+	if svcName == "" || hostID == 0 || a == nil || a.manager == nil {
+		return nil
+	}
+	ns := strings.TrimSpace(namespace)
+	if ns == "" {
+		ns = "default"
+	}
+	clientset, err := a.manager.Clientset(ctx, hostID)
+	if err != nil {
+		return err
+	}
+	if err := clientset.CoreV1().Services(ns).Delete(ctx, svcName, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
+		return err
+	}
+	return nil
+}
+
+func extractExternalHost(externalBaseURL string) string {
+	raw := strings.TrimSpace(externalBaseURL)
+	if raw == "" {
+		return ""
+	}
+	if !strings.Contains(raw, "://") {
+		raw = "http://" + raw
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(parsed.Hostname())
+}
+
+func (a *ApplicationManager) ResolveRestNodePortEndpoint(ctx context.Context, hostID uint, namespace, serviceName, externalBaseURL string) (baseURL string, targetPort int, portName string, err error) {
+	if a == nil || a.manager == nil {
+		return "", 0, "", fmt.Errorf("k8s: client manager is required to resolve rest nodeport endpoint")
+	}
+	svcName := strings.TrimSpace(serviceName)
+	if hostID == 0 || svcName == "" {
+		return "", 0, "", fmt.Errorf("k8s: host_id and service_name are required")
+	}
+	ns := strings.TrimSpace(namespace)
+	if ns == "" {
+		ns = "default"
+	}
+	clientset, err := a.manager.Clientset(ctx, hostID)
+	if err != nil {
+		return "", 0, "", err
+	}
+	svc, err := clientset.CoreV1().Services(ns).Get(ctx, svcName, metav1.GetOptions{})
+	if err != nil {
+		return "", 0, "", fmt.Errorf("k8s: get rest nodeport service %q failed: %w", svcName, err)
+	}
+	nodePort := 0
+	for _, p := range svc.Spec.Ports {
+		if p.NodePort > 0 {
+			nodePort = int(p.NodePort)
+			targetPort = int(p.Port)
+			portName = strings.TrimSpace(p.Name)
+			break
+		}
+	}
+	if nodePort <= 0 {
+		return "", 0, "", fmt.Errorf("k8s: rest service %q has no allocated nodePort", svcName)
+	}
+	host := extractExternalHost(externalBaseURL)
+	if host == "" {
+		apiHost, hostErr := a.manager.APIHost(ctx, hostID)
+		if hostErr != nil {
+			return "", 0, "", hostErr
+		}
+		host = apiHost
+	}
+	return "http://" + net.JoinHostPort(host, strconv.Itoa(nodePort)), targetPort, portName, nil
 }
 
 func (a *ApplicationManager) GetApplicationStatus(ctx context.Context, hostID uint, namespace, appID string) (*ApplicationRuntimeStatus, error) {

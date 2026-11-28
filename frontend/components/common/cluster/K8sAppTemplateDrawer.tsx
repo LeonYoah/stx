@@ -323,6 +323,7 @@ export function K8sAppTemplateDrawer({
   const accessModeRaw = String(
     appCfg['access_mode'] || k8sCfg['access_mode'] || '',
   ).trim();
+  const exposeMasterNodePort = Boolean(appCfg['expose_master_node_port']);
   const externalBaseUrl = String(
     appCfg['external_base_url'] || k8sCfg['external_base_url'] || '',
   ).trim();
@@ -590,6 +591,21 @@ export function K8sAppTemplateDrawer({
                         ) : null}
                       </dd>
                     </div>
+                    {accessModeRaw === 'external' ? (
+                      <div
+                        className='min-w-0 space-y-1'
+                        data-testid='template-drawer-expose-nodeport-status'
+                      >
+                        <dt className='text-muted-foreground'>
+                          {t('cluster.k8s.appExposeMasterNodePortDrawerLabel')}
+                        </dt>
+                        <dd className='font-medium text-foreground'>
+                          {exposeMasterNodePort
+                            ? t('cluster.k8s.appExposeMasterNodePortEnabledTag')
+                            : t('cluster.k8s.appExposeMasterNodePortDisabledTag')}
+                        </dd>
+                      </div>
+                    ) : null}
                     <div className='min-w-0 space-y-1'>
                       <dt className='text-muted-foreground'>
                         {t('cluster.k8s.pullCredentialTitle')}

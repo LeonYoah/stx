@@ -17,6 +17,7 @@
 
 'use client';
 
+import {HelpCircle} from 'lucide-react';
 import {Badge} from '@/components/ui/badge';
 import {Checkbox} from '@/components/arc/checkbox/checkbox';
 import {TruncatedText, mergeIdsIntoSelection} from '@/components/common/layout';
@@ -37,6 +38,7 @@ import {
   getJobStatusBadgeClass,
   getJobStatusLabel,
   getRunModeLabel,
+  isK8sApplicationJob,
 } from '../sync-studio-utils';
 import {JobRowActions} from './JobRowActions';
 import {
@@ -277,12 +279,44 @@ function RatesCell({job, ctx}: CellProps) {
   );
 }
 
+function isTerminalJobStatus(status?: string): boolean {
+  const value = String(status || '').trim().toLowerCase();
+  return (
+    value === 'success' ||
+    value === 'finished' ||
+    value === 'failed' ||
+    value === 'canceled' ||
+    value === 'cancelled' ||
+    value === 'savepoint_done'
+  );
+}
+
 function TotalsCell({job, ctx}: CellProps) {
   const live = job.live;
   const tableCount = live?.table_count ?? 0;
+  const showK8sAppSnapshotHint =
+    isK8sApplicationJob(job.submit_spec) && isTerminalJobStatus(job.status);
   return (
     <div className='flex items-center justify-end gap-1.5 whitespace-nowrap tabular-nums'>
       <span>{formatTotalPair(live?.read_total, live?.write_total)}</span>
+      {showK8sAppSnapshotHint ? (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <button
+              type='button'
+              aria-label={ctx.t('k8sAppSnapshotHintLabel')}
+              data-testid={`${ctx.testIdPrefix}-k8s-app-snapshot-hint-${job.id}`}
+              className='inline-flex shrink-0 items-center text-muted-foreground/70 transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring'
+              onClick={(event) => event.stopPropagation()}
+            >
+              <HelpCircle className='size-3' aria-hidden />
+            </button>
+          </TooltipTrigger>
+          <TooltipContent side='top' className='max-w-xs whitespace-normal text-xs leading-relaxed'>
+            {ctx.t('k8sAppSnapshotHint')}
+          </TooltipContent>
+        </Tooltip>
+      ) : null}
       {tableCount > 1 ? (
         <Tooltip>
           <TooltipTrigger asChild>

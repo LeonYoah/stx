@@ -1538,7 +1538,7 @@ func (s *Service) GetJobCheckpointSnapshot(
 			)
 			return snapshot, nil
 		}
-		if s.resolveApplicationJobAccessMode(ctx, instance) == k8s.AccessModeExternal {
+		if s.resolveApplicationJobAccessMode(ctx, instance) == k8s.AccessModeExternal && !s.hasApplicationRestNodePortService(ctx, instance) {
 			snapshot.EmptyReason = "checkpoint_endpoint_unreachable"
 			snapshot.Message = locale.Pick(
 				ctx,

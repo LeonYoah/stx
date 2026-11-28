@@ -1093,3 +1093,301 @@ func TestAppSubmitEngineAPIModeInSubmitSpec(t *testing.T) {
 		})
 	}
 }
+
+func TestAppExternalCompanionNodePort_SubmitResolveAndReclaim(t *testing.T) {
+	ctx := context.Background()
+	db := newAppTestDB(t)
+
+	var v1Hits, v2Hits int
+	v1Server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		v1Hits++
+		switch {
+		case r.URL.Path == "/hazelcast/rest/maps/overview":
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"projectVersion":"3.1.0"}`))
+		case strings.HasPrefix(r.URL.Path, "/hazelcast/rest/maps/job-info/"):
+			jobID := strings.TrimPrefix(r.URL.Path, "/hazelcast/rest/maps/job-info/")
+			_ = json.NewEncoder(w).Encode(EngineJobInfo{
+				JobID:     jobID,
+				JobName:   "ext-v1-job",
+				JobStatus: "RUNNING",
+				Metrics: map[string]interface{}{
+					"SourceReceivedCount": "420",
+					"SinkWriteCount":      "420",
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer v1Server.Close()
+	v1Host, v1Port := splitTestServerHostPort(t, v1Server.URL)
+
+	v2Server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		v2Hits++
+		switch {
+		case r.URL.Path == "/overview":
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"projectVersion":"3.1.1"}`))
+		case strings.HasPrefix(r.URL.Path, "/job-info/"):
+			jobID := strings.TrimPrefix(r.URL.Path, "/job-info/")
+			_ = json.NewEncoder(w).Encode(EngineJobInfo{
+				JobID:     jobID,
+				JobName:   "ext-v2-job",
+				JobStatus: "RUNNING",
+				Metrics: map[string]interface{}{
+					"SourceReceivedCount": "950",
+					"SinkWriteCount":      "950",
+				},
+			})
+		case strings.HasPrefix(r.URL.Path, "/jobs/checkpoints/history/"):
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`[]`))
+		case strings.HasPrefix(r.URL.Path, "/jobs/checkpoints/"):
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"pipelines":[]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer v2Server.Close()
+	v2Host, v2Port := splitTestServerHostPort(t, v2Server.URL)
+
+	apiServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Fatalf("external companion NodePort must never call K8s API pods/proxy, got %s %s", r.Method, r.URL.Path)
+	}))
+	defer apiServer.Close()
+
+	cs := fake.NewSimpleClientset(
+		&corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: "seatunnel-application", Namespace: "app-ns"}},
+	)
+	cs.PrependReactor("create", "jobs", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		j := action.(k8stesting.CreateAction).GetObject().(*batchv1.Job)
+		j.UID = types.UID("uid-" + j.Name)
+		j.Status.Active = 1
+		return false, j, nil
+	})
+	cs.PrependReactor("create", "services", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		svcObj := action.(k8stesting.CreateAction).GetObject().(*corev1.Service)
+		if svcObj.Spec.Type == corev1.ServiceTypeNodePort && len(svcObj.Spec.Ports) > 0 {
+			if svcObj.Spec.Ports[0].Port == 8080 {
+				svcObj.Spec.Ports[0].NodePort = int32(v2Port)
+			} else {
+				svcObj.Spec.Ports[0].NodePort = int32(v1Port)
+			}
+		}
+		return false, svcObj, nil
+	})
+
+	k8sMgr := k8s.NewClientManagerWithFactory(
+		func(_ context.Context, _ uint) (*k8s.Credentials, error) {
+			return &k8s.Credentials{AuthMode: k8s.AuthModeToken, APIURL: apiServer.URL, Token: "tok"}, nil
+		},
+		func(_ *rest.Config) (kubernetes.Interface, error) { return cs, nil },
+	)
+
+	clusterRepo := clusterapp.NewRepository(db)
+	clusterSvc := clusterapp.NewService(clusterRepo, nil, &clusterapp.ServiceConfig{HeartbeatTimeout: 30 * time.Second})
+	clusterSvc.SetK8sDependencies(k8sMgr, func(string) ([]byte, error) { return []byte("jar"), nil }, func(context.Context, uint) (bool, error) { return true, nil })
+
+	engineClient := NewSeaTunnelEngineClient()
+	svc := NewService(NewRepository(db))
+	svc.SetEngineClient(engineClient)
+	svc.SetK8sClientManager(k8sMgr)
+	svc.SetApplicationClusterProvider(clusterSvc)
+	svc.SetClusterVersionProvider(clusterSvc)
+	svc.RegisterApplicationBackend(NewK8sApplicationBackend(k8sMgr, engineClient))
+
+	folder, err := svc.CreateTask(ctx, &CreateTaskRequest{NodeType: string(TaskNodeTypeFolder), Name: "ext-np-folder"}, 1)
+	if err != nil {
+		t.Fatalf("create folder: %v", err)
+	}
+
+	tplV1Res, err := clusterSvc.CreateK8sApplicationTemplate(ctx, &clusterapp.K8sAppTemplateRequest{
+		Name:                 "ext-np-v1",
+		HostID:               1,
+		Namespace:            "app-ns",
+		AccessMode:           string(k8s.AccessModeExternal),
+		Image:                "apache/seatunnel:3.1.0",
+		ServiceAccount:       "seatunnel-application",
+		ExposeMasterNodePort: true,
+		JavaProxyMode:        string(k8s.JavaProxyModeDisabled),
+	})
+	if err != nil {
+		t.Fatalf("create v1 template: %v", err)
+	}
+	taskV1, err := svc.CreateTask(ctx, &CreateTaskRequest{
+		ParentID:      &folder.ID,
+		NodeType:      string(TaskNodeTypeFile),
+		Name:          "task-ext-v1",
+		ClusterID:     tplV1Res.Cluster.ID,
+		Mode:          string(TaskModeBatch),
+		ContentFormat: string(ContentFormatHOCON),
+		Content:       "env { job.mode = BATCH }\nsource { FakeSource {} }\nsink { Console {} }\n",
+	}, 1)
+	if err != nil {
+		t.Fatalf("create v1 task: %v", err)
+	}
+	if _, _, err := svc.PublishTask(ctx, taskV1.ID, "v1", 1); err != nil {
+		t.Fatalf("publish v1 task: %v", err)
+	}
+	jobV1, err := svc.SubmitTask(ctx, taskV1.ID, 1, nil)
+	if err != nil {
+		t.Fatalf("submit v1 task: %v", err)
+	}
+	appIDV1 := stringValue(jobV1.SubmitSpec, submitSpecAppIDKey)
+	wantRestV1 := k8s.ApplicationRestNodePortServiceName(appIDV1)
+	if exposed, ok := mapBoolValue(jobV1.SubmitSpec, submitSpecAppExposeMasterNodePortKey); !ok || !exposed {
+		t.Fatalf("expected submit_spec.expose_master_node_port=true, got %+v", jobV1.SubmitSpec)
+	}
+	if gotSvc := stringValue(jobV1.SubmitSpec, submitSpecAppRestNodePortServiceKey); gotSvc != wantRestV1 {
+		t.Fatalf("expected submit_spec.rest_node_port_service=%q, got %q", wantRestV1, gotSvc)
+	}
+	if gotMode := stringValue(jobV1.SubmitSpec, submitSpecAppRestNodePortAPIModeKey); gotMode != "v1" {
+		t.Fatalf("expected submit_spec.rest_node_port_api_mode=v1, got %q", gotMode)
+	}
+
+	if _, err := cs.CoreV1().Pods("app-ns").Create(ctx, &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      appIDV1 + "-master",
+			Namespace: "app-ns",
+			Labels:    map[string]string{k8s.AppLabelApplicationID: appIDV1, k8s.AppLabelRole: k8s.AppRoleMaster},
+		},
+		Status: corev1.PodStatus{
+			Phase:      corev1.PodRunning,
+			PodIP:      "10.244.0.10",
+			Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}},
+		},
+	}, metav1.CreateOptions{}); err != nil {
+		t.Fatalf("create v1 master pod: %v", err)
+	}
+
+	epV1 := svc.resolveJobRuntimeEndpoint(ctx, jobV1)
+	if epV1 == nil || epV1.APIMode != "v1" || epV1.LegacyURL != fmt.Sprintf("http://%s:%d", v1Host, v1Port) {
+		t.Fatalf("expected external companion V1 NodePort endpoint via APIHost fallback, got %+v", epV1)
+	}
+
+	if err := svc.reconcileApplicationClusterJobs(ctx, tplV1Res.Cluster.ID, []*JobInstance{jobV1}); err != nil {
+		t.Fatalf("reconcile running v1 job: %v", err)
+	}
+	reloadedV1, err := svc.GetJob(ctx, jobV1.ID)
+	if err != nil {
+		t.Fatalf("GetJob v1: %v", err)
+	}
+	if reloadedV1.Status != JobStatusRunning || mapValue(reloadedV1.ResultPreview, "metrics") == nil || v1Hits == 0 {
+		t.Fatalf("expected live V1 metrics collected over NodePort while running, status=%s hits=%d preview=%+v", reloadedV1.Status, v1Hits, reloadedV1.ResultPreview)
+	}
+	if _, err := cs.CoreV1().Services("app-ns").Get(ctx, wantRestV1, metav1.GetOptions{}); err != nil {
+		t.Fatalf("companion NodePort service must remain while job is running: %v", err)
+	}
+
+	k8sJobV1, err := cs.BatchV1().Jobs("app-ns").Get(ctx, appIDV1, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get k8s job v1: %v", err)
+	}
+	k8sJobV1.Status = batchv1.JobStatus{
+		Succeeded:  1,
+		Conditions: []batchv1.JobCondition{{Type: batchv1.JobComplete, Status: corev1.ConditionTrue}},
+	}
+	if _, err := cs.BatchV1().Jobs("app-ns").UpdateStatus(ctx, k8sJobV1, metav1.UpdateOptions{}); err != nil {
+		t.Fatalf("update k8s job v1 status: %v", err)
+	}
+	if err := svc.reconcileApplicationClusterJobs(ctx, tplV1Res.Cluster.ID, []*JobInstance{reloadedV1}); err != nil {
+		t.Fatalf("reconcile terminal v1 job: %v", err)
+	}
+	if _, err := cs.CoreV1().Services("app-ns").Get(ctx, wantRestV1, metav1.GetOptions{}); err == nil {
+		t.Fatalf("expected companion NodePort service %q reclaimed immediately on terminal status", wantRestV1)
+	}
+	if _, err := cs.BatchV1().Jobs("app-ns").Get(ctx, appIDV1, metav1.GetOptions{}); err != nil {
+		t.Fatalf("Master Job must be retained for log TTL after reclaiming NodePort service: %v", err)
+	}
+	if _, err := cs.CoreV1().Pods("app-ns").Get(ctx, appIDV1+"-master", metav1.GetOptions{}); err != nil {
+		t.Fatalf("Master Pod must be retained for log TTL after reclaiming NodePort service: %v", err)
+	}
+
+	tplV2Res, err := clusterSvc.CreateK8sApplicationTemplate(ctx, &clusterapp.K8sAppTemplateRequest{
+		Name:                 "ext-np-v2",
+		HostID:               1,
+		Namespace:            "app-ns",
+		AccessMode:           string(k8s.AccessModeExternal),
+		ExternalBaseURL:      "http://" + net.JoinHostPort(v2Host, "30080"),
+		Image:                "apache/seatunnel:3.1.1",
+		ServiceAccount:       "seatunnel-application",
+		ExposeMasterNodePort: true,
+		JavaProxyMode:        string(k8s.JavaProxyModeDisabled),
+	})
+	if err != nil {
+		t.Fatalf("create v2 template: %v", err)
+	}
+	taskV2, err := svc.CreateTask(ctx, &CreateTaskRequest{
+		ParentID:      &folder.ID,
+		NodeType:      string(TaskNodeTypeFile),
+		Name:          "task-ext-v2",
+		ClusterID:     tplV2Res.Cluster.ID,
+		Mode:          string(TaskModeStreaming),
+		ContentFormat: string(ContentFormatHOCON),
+		Content:       "env { job.mode = STREAMING }\nsource { FakeSource {} }\nsink { Console {} }\n",
+	}, 1)
+	if err != nil {
+		t.Fatalf("create v2 task: %v", err)
+	}
+	if _, _, err := svc.PublishTask(ctx, taskV2.ID, "v1", 1); err != nil {
+		t.Fatalf("publish v2 task: %v", err)
+	}
+	jobV2, err := svc.SubmitTask(ctx, taskV2.ID, 1, nil)
+	if err != nil {
+		t.Fatalf("submit v2 task: %v", err)
+	}
+	appIDV2 := stringValue(jobV2.SubmitSpec, submitSpecAppIDKey)
+	wantRestV2 := k8s.ApplicationRestNodePortServiceName(appIDV2)
+	if gotMode := stringValue(jobV2.SubmitSpec, submitSpecAppRestNodePortAPIModeKey); gotMode != "v2" {
+		t.Fatalf("expected submit_spec.rest_node_port_api_mode=v2, got %q", gotMode)
+	}
+
+	epV2 := svc.resolveJobRuntimeEndpoint(ctx, jobV2)
+	if epV2 == nil || epV2.APIMode != "v2" || epV2.BaseURL != fmt.Sprintf("http://%s:%d", v2Host, v2Port) {
+		t.Fatalf("expected external companion V2 NodePort endpoint via external_base_url host, got %+v", epV2)
+	}
+
+	cpSnap, err := svc.GetJobCheckpointSnapshot(ctx, jobV2.ID, nil, 10, "")
+	if err != nil {
+		t.Fatalf("GetJobCheckpointSnapshot over external V2 NodePort failed: %v", err)
+	}
+	if cpSnap.EmptyReason == "checkpoint_endpoint_unreachable" {
+		t.Fatalf("external job with companion NodePort must not be short-circuited as unreachable: %+v", cpSnap)
+	}
+	if v2Hits == 0 {
+		t.Fatalf("expected V2 NodePort endpoint called during checkpoint lookup")
+	}
+
+	if _, err := svc.CancelJob(ctx, jobV2.ID, false); err != nil {
+		t.Fatalf("CancelJob v2 failed: %v", err)
+	}
+	if _, err := cs.CoreV1().Services("app-ns").Get(ctx, wantRestV2, metav1.GetOptions{}); err == nil {
+		t.Fatalf("expected companion NodePort service %q reclaimed immediately on CancelJob", wantRestV2)
+	}
+
+	jobFail, err := svc.SubmitTask(ctx, taskV1.ID, 1, nil)
+	if err != nil {
+		t.Fatalf("submit fail-reclaim task: %v", err)
+	}
+	appIDFail := stringValue(jobFail.SubmitSpec, submitSpecAppIDKey)
+	wantRestFail := k8s.ApplicationRestNodePortServiceName(appIDFail)
+	k8sJobFail, err := cs.BatchV1().Jobs("app-ns").Get(ctx, appIDFail, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get k8s job fail: %v", err)
+	}
+	k8sJobFail.Status = batchv1.JobStatus{
+		Failed:     1,
+		Conditions: []batchv1.JobCondition{{Type: batchv1.JobFailed, Status: corev1.ConditionTrue, Reason: "BackoffLimitExceeded"}},
+	}
+	if _, err := cs.BatchV1().Jobs("app-ns").UpdateStatus(ctx, k8sJobFail, metav1.UpdateOptions{}); err != nil {
+		t.Fatalf("update k8s job fail status: %v", err)
+	}
+	if err := svc.reconcileApplicationClusterJobs(ctx, tplV1Res.Cluster.ID, []*JobInstance{jobFail}); err != nil {
+		t.Fatalf("reconcile failed job: %v", err)
+	}
+	if _, err := cs.CoreV1().Services("app-ns").Get(ctx, wantRestFail, metav1.GetOptions{}); err == nil {
+		t.Fatalf("expected companion NodePort service %q reclaimed immediately on failed status", wantRestFail)
+	}
+}

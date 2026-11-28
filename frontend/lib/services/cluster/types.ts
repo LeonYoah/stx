@@ -863,6 +863,7 @@ export interface K8sAppTemplateRequest {
   stx_callback_url?: string;
   enable_event_channel?: boolean;
   enable_hazelcast_rest_v1?: boolean;
+  expose_master_node_port?: boolean;
   image: string;
   version?: string;
   image_pull_policy?: string;

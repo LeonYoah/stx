@@ -201,6 +201,14 @@ export function JobDetailDialog({
   const submitSpecObj = (job?.submit_spec ?? {}) as Record<string, unknown>;
   const isK8sAppJob =
     submitSpecObj['execution_backend'] === 'kubernetes_application';
+  const statusLower = String(job?.status || '').trim().toLowerCase();
+  const isTerminalJobStatus =
+    statusLower === 'success' ||
+    statusLower === 'finished' ||
+    statusLower === 'failed' ||
+    statusLower === 'canceled' ||
+    statusLower === 'cancelled' ||
+    statusLower === 'savepoint_done';
 
   const loadK8sEvents = useCallback(async () => {
     if (!job || !isK8sAppJob) {
@@ -430,6 +438,7 @@ export function JobDetailDialog({
                   jobId={job.id}
                   realtimeEnabled={tab === 'topology' && realtimeEntry.supported && realtimeEntry.running}
                   running={realtimeEntry.running}
+                  k8sAppTerminalSnapshot={isK8sAppJob && isTerminalJobStatus}
                 />
               ) : planDag.loading ? (
                 <Skeleton className='h-full w-full rounded-lg' data-testid='job-detail-plan-dag-loading' />

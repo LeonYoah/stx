@@ -385,4 +385,42 @@ func TestK8sAppTemplateProtocolFieldsEventChannelAndRestV1(t *testing.T) {
 	if cfg32.MasterHTTPPort == nil || *cfg32.MasterHTTPPort != 8080 {
 		t.Fatalf("expected 3.2.0 default master_http_port=8080, got %v", cfg32.MasterHTTPPort)
 	}
+	if cfg32.ExposeMasterNodePort {
+		t.Fatalf("expected expose_master_node_port default false, got true")
+	}
+
+	resExtNP, err := svc.CreateK8sApplicationTemplate(ctx, &K8sAppTemplateRequest{
+		Name:                 "ext-nodeport-tpl",
+		ClusterCode:          "extnp",
+		HostID:               1,
+		Namespace:            "app-ns",
+		AccessMode:           string(k8s.AccessModeExternal),
+		Image:                "apache/seatunnel:3.1.0",
+		ServiceAccount:       "seatunnel-application",
+		ExposeMasterNodePort: true,
+		JavaProxyMode:        string(k8s.JavaProxyModeDisabled),
+	})
+	if err != nil {
+		t.Fatalf("CreateK8sApplicationTemplate with expose_master_node_port failed: %v", err)
+	}
+	if cfg := resExtNP.Cluster.K8sApplicationConfig(); cfg == nil || !cfg.ExposeMasterNodePort {
+		t.Fatalf("expected expose_master_node_port=true persisted on create, got %+v", cfg)
+	}
+
+	updExtNP, err := svc.UpdateK8sApplicationTemplate(ctx, resExtNP.Cluster.ID, &K8sAppTemplateRequest{
+		Name:                 "ext-nodeport-tpl",
+		HostID:               1,
+		Namespace:            "app-ns",
+		AccessMode:           string(k8s.AccessModeExternal),
+		Image:                "apache/seatunnel:3.1.0",
+		ServiceAccount:       "seatunnel-application",
+		ExposeMasterNodePort: false,
+		JavaProxyMode:        string(k8s.JavaProxyModeDisabled),
+	})
+	if err != nil {
+		t.Fatalf("UpdateK8sApplicationTemplate clearing expose_master_node_port failed: %v", err)
+	}
+	if cfg := updExtNP.Cluster.K8sApplicationConfig(); cfg == nil || cfg.ExposeMasterNodePort {
+		t.Fatalf("expected expose_master_node_port=false persisted on update, got %+v", cfg)
+	}
 }

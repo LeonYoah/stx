@@ -231,6 +231,10 @@ describe('Kubernetes Application UI flows', () => {
     expect(screen.getByTestId('k8s-app-event-channel-section')).toBeTruthy();
     expect(screen.getByTestId('k8s-app-event-channel-toggle')).toBeChecked();
     expect(screen.getByTestId('k8s-app-stx-callback-url')).toBeTruthy();
+    expect(screen.getByTestId('k8s-app-expose-nodeport-section')).toBeTruthy();
+    expect(
+      screen.getByTestId('k8s-app-expose-nodeport-toggle'),
+    ).not.toBeChecked();
     expect(screen.getByText('外部模式 · 自动发布 NodePort')).toBeTruthy();
     expect(screen.getByTestId('k8s-app-proxy-derived-memory').textContent).toContain('MB');
     expect(screen.getByTestId('k8s-app-master-heap-hint').textContent).toContain(
@@ -272,6 +276,7 @@ describe('Kubernetes Application UI flows', () => {
           image_pull_policy: 'IfNotPresent',
           enable_event_channel: true,
           enable_hazelcast_rest_v1: true,
+          expose_master_node_port: false,
         }),
       );
       expect(onSuccess).toHaveBeenCalled();
@@ -741,5 +746,98 @@ describe('Kubernetes Application UI flows', () => {
     fireEvent.click(screen.getByTestId('k8s-app-step-tab-2'));
     fireEvent.click(screen.getByTestId('k8s-app-advanced-toggle'));
     expect(screen.getByTestId('k8s-app-rest-v1-toggle')).not.toBeChecked();
+  });
+
+  it('K8sAppTemplateDialog exposes temporary NodePort toggle only in external mode and submits true when checked', async () => {
+    const onSuccess = vi.fn();
+    const {unmount} = wrap(
+      <K8sAppTemplateDialog
+        open
+        onOpenChange={() => undefined}
+        onSuccess={onSuccess}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(getHostsSafe).toHaveBeenCalled();
+      expect(screen.getByTestId('k8s-app-sa-suggestions')).toBeTruthy();
+    });
+    fireEvent.change(screen.getByTestId('k8s-app-name-input'), {
+      target: {value: 'app-ext-np'},
+    });
+    fireEvent.change(screen.getByTestId('mock-k8s-image-input'), {
+      target: {value: 'apache/seatunnel:3.1.0'},
+    });
+    fireEvent.change(screen.getByTestId('k8s-app-sa-input'), {
+      target: {value: 'seatunnel-application'},
+    });
+    fireEvent.click(screen.getByTestId('k8s-app-next-step-btn'));
+
+    const toggle = screen.getByTestId('k8s-app-expose-nodeport-toggle');
+    expect(toggle).not.toBeChecked();
+    fireEvent.click(toggle);
+    expect(toggle).toBeChecked();
+
+    fireEvent.click(screen.getByTestId('k8s-app-submit-btn'));
+    await waitFor(() => {
+      expect(createK8sApplicationTemplate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: 'app-ext-np',
+          access_mode: 'external',
+          expose_master_node_port: true,
+        }),
+      );
+    });
+    unmount();
+
+    createK8sApplicationTemplate.mockClear();
+    getHostsSafe.mockResolvedValueOnce({
+      success: true,
+      data: {
+        total: 1,
+        hosts: [
+          {
+            id: 8,
+            name: 'k8s-incluster-host',
+            host_type: HostType.KUBERNETES,
+            status: HostStatus.CONNECTED,
+            k8s_namespace: 'seatunnel',
+            k8s_access_mode: 'in_cluster',
+          },
+        ],
+      },
+    });
+    wrap(
+      <K8sAppTemplateDialog
+        open
+        onOpenChange={() => undefined}
+        onSuccess={onSuccess}
+      />,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId('k8s-app-name-input')).toBeTruthy();
+      expect(screen.getByTestId('k8s-app-sa-suggestions')).toBeTruthy();
+    });
+    fireEvent.change(screen.getByTestId('k8s-app-name-input'), {
+      target: {value: 'app-incluster-np'},
+    });
+    fireEvent.change(screen.getByTestId('mock-k8s-image-input'), {
+      target: {value: 'apache/seatunnel:3.1.0'},
+    });
+    fireEvent.change(screen.getByTestId('k8s-app-sa-input'), {
+      target: {value: 'seatunnel-application'},
+    });
+    fireEvent.click(screen.getByTestId('k8s-app-next-step-btn'));
+    expect(screen.queryByTestId('k8s-app-expose-nodeport-section')).toBeNull();
+    fireEvent.click(screen.getByTestId('k8s-app-submit-btn'));
+    await waitFor(() => {
+      expect(createK8sApplicationTemplate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: 'app-incluster-np',
+          access_mode: 'in_cluster',
+          expose_master_node_port: false,
+        }),
+      );
+    });
   });
 });

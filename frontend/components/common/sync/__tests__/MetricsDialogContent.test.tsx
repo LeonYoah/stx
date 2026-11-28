@@ -243,5 +243,47 @@ describe('MetricsDialogContent', () => {
     expect(
       screen.getByTestId('metrics-k8s-app-incomplete-hint'),
     ).toHaveTextContent(copy.noMetricsK8sAppIncompleteTitle);
+    expect(
+      screen.getByTestId('metrics-k8s-app-incomplete-hint'),
+    ).toHaveTextContent(copy.k8sAppTerminalMetricsSnapshotHint);
+
+    const completeAppJob = job({
+      status: 'success',
+      submit_spec: {
+        execution_backend: 'kubernetes_application',
+      },
+      result_preview: {
+        metrics: healthyMetrics,
+      },
+    });
+    rerender(
+      <NextIntlClientProvider locale='zh' messages={zh} timeZone='Asia/Shanghai'>
+        <MetricsDialogContent job={completeAppJob} />
+      </NextIntlClientProvider>,
+    );
+    const snapshotAlerts = screen.getAllByTestId('metrics-k8s-app-incomplete-hint');
+    expect(snapshotAlerts).toHaveLength(1);
+    expect(snapshotAlerts[0]).toHaveTextContent(
+      copy.k8sAppTerminalMetricsSnapshotTitle,
+    );
+    expect(snapshotAlerts[0]).toHaveTextContent(
+      copy.k8sAppTerminalMetricsSnapshotHint,
+    );
+
+    const runningAppJob = job({
+      status: 'running',
+      submit_spec: {
+        execution_backend: 'kubernetes_application',
+      },
+      result_preview: {
+        metrics: healthyMetrics,
+      },
+    });
+    rerender(
+      <NextIntlClientProvider locale='zh' messages={zh} timeZone='Asia/Shanghai'>
+        <MetricsDialogContent job={runningAppJob} />
+      </NextIntlClientProvider>,
+    );
+    expect(screen.queryByTestId('metrics-k8s-app-incomplete-hint')).toBeNull();
   });
 });

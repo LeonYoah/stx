@@ -567,6 +567,7 @@ type k8sAppTemplateOptions struct {
 	stxCallbackURL          string
 	enableEventChannel      bool
 	enableHazelcastRestV1   bool
+	exposeMasterNodePort    bool
 	imagePullPolicy         string
 	pullStrategy            string
 	pullSecrets             string
@@ -603,6 +604,7 @@ func addK8sAppTemplateFlags(command *cobra.Command, opts *k8sAppTemplateOptions,
 	bindings.bindString(command, &opts.stxCallbackURL, "stx-callback-url", "", "STX callback URL reachable from engine Pods")
 	bindings.bindBool(command, &opts.enableEventChannel, "enable-event-channel", false, "Enable template-level engine event reporting channel")
 	bindings.bindBool(command, &opts.enableHazelcastRestV1, "enable-hazelcast-rest-v1", false, "Enable Hazelcast REST V1 on Master port (5801, default on for 3.1.0, in-cluster Headless Service only without Basic Auth)")
+	bindings.bindBool(command, &opts.exposeMasterNodePort, "expose-master-node-port", false, "Expose a temporary NodePort Service (<appID>-rest) in external mode for metrics and REST access (auto-deleted on job completion)")
 	bindings.bindString(command, &opts.imagePullPolicy, "image-pull-policy", "", "Image pull policy (Always, IfNotPresent, Never)")
 	bindings.bindString(command, &opts.pullStrategy, "image-pull-strategy", "", "Image pull credential strategy (auto, cluster_global, manual)")
 	bindings.bindCSV(command, &opts.pullSecrets, "image-pull-secrets", "", "Comma separated pull secret names", omitEmptyPullSecrets)

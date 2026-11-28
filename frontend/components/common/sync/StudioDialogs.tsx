@@ -527,8 +527,10 @@ export function MetricsDialogContent({job}: {job: SyncJobInstance | null}) {
   const statusLower = String(job.status || '').toLowerCase();
   const isTerminalStatus =
     statusLower === 'success' ||
+    statusLower === 'finished' ||
     statusLower === 'failed' ||
     statusLower === 'canceled' ||
+    statusLower === 'cancelled' ||
     statusLower === 'savepoint_done';
 
   if (Object.keys(rawMetrics).length === 0) {
@@ -614,13 +616,17 @@ export function MetricsDialogContent({job}: {job: SyncJobInstance | null}) {
 
   return (
     <div className='space-y-5 overflow-auto pr-1 pt-3'>
-      {incompleteK8sAppMetrics ? (
+      {isK8sApp && isTerminalStatus ? (
         <Alert
           tone='info'
-          title={t('noMetricsK8sAppIncompleteTitle')}
+          title={
+            incompleteK8sAppMetrics
+              ? t('noMetricsK8sAppIncompleteTitle')
+              : t('k8sAppTerminalMetricsSnapshotTitle')
+          }
           data-testid='metrics-k8s-app-incomplete-hint'
         >
-          {t('noMetricsK8sAppHint')}
+          {t('k8sAppTerminalMetricsSnapshotHint')}
         </Alert>
       ) : null}
       <div className='flex flex-wrap items-end gap-x-8 gap-y-3'>

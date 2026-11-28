@@ -312,6 +312,7 @@ func TestClusterK8sAppTemplateCreateForwardsAccessModeAndAllFlags(t *testing.T) 
 		"--stx-callback-url", "http://stx.internal:17800",
 		"--enable-event-channel",
 		"--enable-hazelcast-rest-v1",
+		"--expose-master-node-port",
 		"--image-pull-policy", "Always",
 		"--image-pull-strategy", "manual",
 		"--image-pull-secrets", "reg-a, reg-b",
@@ -346,6 +347,7 @@ func TestClusterK8sAppTemplateCreateForwardsAccessModeAndAllFlags(t *testing.T) 
 		"stx_callback_url":          "http://stx.internal:17800",
 		"enable_event_channel":      true,
 		"enable_hazelcast_rest_v1":  true,
+		"expose_master_node_port":   true,
 		"image_pull_policy":         "Always",
 		"image_pull_strategy":       "manual",
 		"checkpoint_pvc":            "stx-ckpt-pvc",
@@ -387,6 +389,9 @@ func TestClusterK8sAppTemplateCreateForwardsAccessModeAndAllFlags(t *testing.T) 
 	}
 	if _, exists := gotBody["enable_hazelcast_rest_v1"]; exists {
 		t.Fatalf("expected omitted --enable-hazelcast-rest-v1 not sent so backend defaults by version, got %#v", gotBody)
+	}
+	if _, exists := gotBody["expose_master_node_port"]; exists {
+		t.Fatalf("expected omitted --expose-master-node-port not sent so backend defaults false, got %#v", gotBody)
 	}
 
 	gotBody = nil
@@ -478,6 +483,7 @@ func TestClusterK8sAppTemplateUpdateMergesExistingAndFlagOverrides(t *testing.T)
 		"--stx-callback-url", "http://stx.updated:17800",
 		"--enable-event-channel=true",
 		"--enable-hazelcast-rest-v1=false",
+		"--expose-master-node-port=true",
 		"--image-pull-policy", "IfNotPresent",
 		"--image-pull-strategy", "cluster_global",
 		"--checkpoint-pvc", "ckpt-pvc-v2",
@@ -508,6 +514,7 @@ func TestClusterK8sAppTemplateUpdateMergesExistingAndFlagOverrides(t *testing.T)
 		"stx_callback_url":         "http://stx.updated:17800",
 		"enable_event_channel":     true,
 		"enable_hazelcast_rest_v1": false,
+		"expose_master_node_port":  true,
 		"image_pull_policy":        "IfNotPresent",
 		"image_pull_strategy":      "cluster_global",
 		"checkpoint_pvc":           "ckpt-pvc-v2",
@@ -543,6 +550,9 @@ func TestClusterK8sAppTemplateUpdateMergesExistingAndFlagOverrides(t *testing.T)
 	}
 	if _, exists := gotBody["enable_hazelcast_rest_v1"]; exists {
 		t.Fatalf("expected update without --enable-hazelcast-rest-v1 not to inject override when existing omits it, got %#v", gotBody)
+	}
+	if _, exists := gotBody["expose_master_node_port"]; exists {
+		t.Fatalf("expected update without --expose-master-node-port not to inject override when existing omits it, got %#v", gotBody)
 	}
 }
 

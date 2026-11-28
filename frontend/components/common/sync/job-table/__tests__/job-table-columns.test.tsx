@@ -23,8 +23,6 @@ import type {SyncJobInstance} from '@/lib/services/sync';
 import {JobTable} from '../JobTable';
 import {DEFAULT_JOB_LIST_QUERY, type JobListQuery} from '../types';
 
-// jsdom 缺少 matchMedia / ResizeObserver（StudioTable 与 Arc 组件会用到）。
-// jsdom lacks matchMedia / ResizeObserver (StudioTable and Arc components need them).
 if (typeof window.matchMedia !== 'function') {
   window.matchMedia = ((query: string) => ({
     matches: false,
@@ -155,7 +153,6 @@ describe('JobTable column registry', () => {
 
     renderTable(items, {preset: 'task'});
     expect(screen.queryByText('集群')).toBeNull();
-    // task 预设仍有公共列。/ Shared columns remain on the task preset.
     expect(screen.getByText('读取 / 写入条数')).toBeTruthy();
   });
 
@@ -179,14 +176,10 @@ describe('JobTable column registry', () => {
 
   it('select-all merges the page into the selection instead of replacing it', () => {
     const onChange = vi.fn();
-    // 999 代表在其他页勾选的作业；全选本页不能把它冲掉。
-    // 999 stands for a job picked on another page; page select-all must not drop it.
     renderTable([job(1, 'running'), job(2, 'running')], {
       selection: {ids: new Set([999]), onChange},
     });
     const header = screen.getByRole('checkbox', {name: '全选本页'});
-    // 表头状态只看本页：跨页勾选不显示半选。
-    // The header only reflects the current page: off-page picks don't mark it.
     expect(header).toHaveAttribute('aria-checked', 'false');
     fireEvent.click(header);
     expect(onChange).toHaveBeenCalledWith(new Set([999, 1, 2]));
@@ -263,7 +256,6 @@ describe('JobTable column registry', () => {
     );
     const badge = screen.getByTestId('job-multi-table-1');
     expect(badge.textContent).toContain('3');
-    // 单表作业不出现徽章。/ Single-table jobs get no badge.
     expect(screen.queryByTestId('job-multi-table-2')).toBeNull();
     fireEvent.click(badge);
     expect(onOpenDetail).toHaveBeenCalledWith(
@@ -352,13 +344,10 @@ describe('JobTable column registry', () => {
     ]);
     const ext = screen.getByTestId('job-row-7');
     expect(within(ext).getByText('外部')).toBeTruthy();
-    // 「外部提交」与来源徽标同义，不重复渲染。/ "外部提交" duplicates the source badge and is not rendered twice.
     expect(within(ext).queryByText('外部提交')).toBeNull();
-    // 缺 jobDag 的外部作业 mode 为空时显示占位符。/ External jobs without jobDag show the mode placeholder.
     expect(
       within(ext).getByText('外部').parentElement!.textContent,
     ).toContain('-');
-    // 悬浮提示不再出现「任务 #0」。/ The hover tooltip no longer says "Task #0".
     const extSub = within(ext).getByText('#7 · e7');
     Object.defineProperty(extSub, 'scrollWidth', {configurable: true, value: 200});
     Object.defineProperty(extSub, 'clientWidth', {configurable: true, value: 80});
@@ -374,7 +363,6 @@ describe('JobTable column registry', () => {
     expect(screen.getByRole('tooltip').textContent).toBe('任务 #18 · e8');
     fireEvent.blur(stxSub);
 
-    // 「在工作台打开」对外部作业隐藏。/ "Open in workbench" is hidden for external jobs.
     const extTrigger = within(ext).getByRole('button', {name: '更多操作'});
     fireEvent.pointerDown(extTrigger);
     expect(
@@ -392,5 +380,71 @@ describe('JobTable column registry', () => {
     fireEvent.pointerDown(trigger);
     await screen.findByRole('menu');
     expect(screen.getByText('在工作台打开')).toBeTruthy();
+  });
+
+  it('shows a snapshot tooltip trigger in TotalsCell only for terminal kubernetes_application rows', async () => {
+    const onRowActivate = vi.fn();
+    render(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <JobTable
+          preset='global'
+          data={{
+            items: [
+              job(31, 'success', {
+                submit_spec: {
+                  job_name: 'app-done-metrics',
+                  execution_backend: 'kubernetes_application',
+                },
+                live: {read_total: 1200, write_total: 1180},
+              }),
+              job(32, 'failed', {
+                submit_spec: {
+                  job_name: 'app-failed-empty',
+                  execution_backend: 'kubernetes_application',
+                },
+              }),
+              job(33, 'running', {
+                submit_spec: {
+                  job_name: 'app-running',
+                  execution_backend: 'kubernetes_application',
+                },
+                live: {read_total: 100, write_total: 100},
+              }),
+              job(34, 'success', {
+                submit_spec: {job_name: 'session-done'},
+                live: {read_total: 500, write_total: 500},
+              }),
+            ],
+            total: 4,
+            loading: false,
+            refreshing: false,
+            error: null,
+            updatedAt: null,
+          }}
+          query={DEFAULT_JOB_LIST_QUERY}
+          onQueryChange={vi.fn()}
+          pageSize={50}
+          actor={{isAdmin: true, isOwner: false, canRun: true, disableRecover: false}}
+          onRowActivate={onRowActivate}
+          onOpenDetail={vi.fn()}
+          onAction={vi.fn()}
+          testIdPrefix='job'
+        />
+      </NextIntlClientProvider>,
+    );
+
+    const hintWithCounts = screen.getByTestId('job-k8s-app-snapshot-hint-31');
+    expect(hintWithCounts).toBeTruthy();
+    expect(screen.getByTestId('job-k8s-app-snapshot-hint-32')).toBeTruthy();
+    expect(screen.queryByTestId('job-k8s-app-snapshot-hint-33')).toBeNull();
+    expect(screen.queryByTestId('job-k8s-app-snapshot-hint-34')).toBeNull();
+
+    fireEvent.click(hintWithCounts);
+    expect(onRowActivate).not.toHaveBeenCalled();
+
+    fireEvent.focus(hintWithCounts);
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(
+      zh.jobTable.k8sAppSnapshotHint,
+    );
   });
 });

@@ -63,11 +63,12 @@ type K8sAppTemplateRequest struct {
 	SecretDirectory     string `json:"secret_directory"`
 	CheckpointPVC       string `json:"checkpoint_pvc"`
 
-	MasterMemoryMB        int  `json:"master_memory_mb"`
-	MasterCPUCores        int  `json:"master_cpu_cores"`
-	MasterPort            int  `json:"master_port"`
+	MasterMemoryMB        int   `json:"master_memory_mb"`
+	MasterCPUCores        int   `json:"master_cpu_cores"`
+	MasterPort            int   `json:"master_port"`
 	MasterHTTPPort        *int  `json:"master_http_port"`
 	EnableHazelcastRestV1 *bool `json:"enable_hazelcast_rest_v1"`
+	ExposeMasterNodePort  bool  `json:"expose_master_node_port,omitempty"`
 
 	WorkerCount    int `json:"worker_count"`
 	WorkerMemoryMB int `json:"worker_memory_mb"`
@@ -303,6 +304,7 @@ func appTemplateConfigFromRequest(req *K8sAppTemplateRequest, fallbackVersion st
 		MasterPort:              req.MasterPort,
 		MasterHTTPPort:          req.MasterHTTPPort,
 		EnableHazelcastRestV1:   copyBoolPtr(req.EnableHazelcastRestV1),
+		ExposeMasterNodePort:    req.ExposeMasterNodePort,
 		WorkerCount:             req.WorkerCount,
 		WorkerMemoryMB:          req.WorkerMemoryMB,
 		WorkerCPUCores:          req.WorkerCPUCores,

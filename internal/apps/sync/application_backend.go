@@ -45,10 +45,13 @@ const (
 	submitSpecAppBackendKey        = "execution_backend"
 	submitSpecAppIDKey             = "application_id"
 	submitSpecAppNamespaceKey      = "application_namespace"
-	submitSpecAppMasterPortKey     = "master_port"
-	submitSpecAppMasterHTTPPortKey = "master_http_port"
-	submitSpecAppEnableRestV1Key   = "enable_hazelcast_rest_v1"
-	submitSpecAppAccessModeKey     = "access_mode"
+	submitSpecAppMasterPortKey           = "master_port"
+	submitSpecAppMasterHTTPPortKey       = "master_http_port"
+	submitSpecAppEnableRestV1Key         = "enable_hazelcast_rest_v1"
+	submitSpecAppExposeMasterNodePortKey = "expose_master_node_port"
+	submitSpecAppRestNodePortServiceKey  = "rest_node_port_service"
+	submitSpecAppRestNodePortAPIModeKey  = "rest_node_port_api_mode"
+	submitSpecAppAccessModeKey           = "access_mode"
 	submitSpecEphemeralClusterID   = "ephemeral_cluster_id"
 	submitSpecRestoreJobIDKey      = "restore_job_id"
 	appBackendNameK8s              = "kubernetes_application"
@@ -90,6 +93,9 @@ type ApplicationSubmitOutput struct {
 	MasterPort            int
 	MasterHTTPPort        int
 	EnableHazelcastRestV1 bool
+	ExposeMasterNodePort  bool
+	RestNodePortService   string
+	RestNodePortAPIMode   string
 	AccessMode            k8s.AccessMode
 	Warnings              []string
 }
@@ -357,6 +363,13 @@ func (s *Service) submitApplicationTaskInstance(
 		submitSpecAppEnableRestV1Key:   out.EnableHazelcastRestV1,
 		submitSpecAppAccessModeKey:     string(out.AccessMode),
 		submitStopTimeoutSecsKey:       int(effectiveStopTimeout(task) / time.Second),
+	}
+	if out.ExposeMasterNodePort && strings.TrimSpace(out.RestNodePortService) != "" {
+		spec[submitSpecAppExposeMasterNodePortKey] = true
+		spec[submitSpecAppRestNodePortServiceKey] = strings.TrimSpace(out.RestNodePortService)
+		if strings.TrimSpace(out.RestNodePortAPIMode) != "" {
+			spec[submitSpecAppRestNodePortAPIModeKey] = strings.TrimSpace(out.RestNodePortAPIMode)
+		}
 	}
 	if restoreJobID != "" {
 		spec[submitSpecRestoreJobIDKey] = restoreJobID
@@ -962,6 +975,9 @@ func (b *K8sApplicationBackend) Submit(ctx context.Context, input *ApplicationSu
 		MasterPort:            effective.MasterPort,
 		MasterHTTPPort:        httpPort,
 		EnableHazelcastRestV1: effective.EffectiveEnableHazelcastRestV1(effective.Version),
+		ExposeMasterNodePort:  strings.TrimSpace(res.RestNodePortService) != "",
+		RestNodePortService:   strings.TrimSpace(res.RestNodePortService),
+		RestNodePortAPIMode:   strings.TrimSpace(res.RestNodePortAPIMode),
 		AccessMode:            effective.AccessMode,
 		Warnings:              res.Warnings,
 	}, nil
@@ -1000,6 +1016,7 @@ func (b *K8sApplicationBackend) ReconcileBatch(ctx context.Context, template *cl
 			}
 		}
 		if !found || st == nil {
+			b.reclaimRestNodePortService(ctx, appMgr, tplCfg.HostID, ns, job)
 			out = append(out, &ApplicationObserveResult{
 				JobID:          job.ID,
 				Status:         JobStatusFailed,
@@ -1051,8 +1068,10 @@ func (b *K8sApplicationBackend) ReconcileBatch(ctx context.Context, template *cl
 				if info, infoErr := b.engineClient.GetJobInfo(ctx, ep, job.EngineJobID); infoErr == nil && info != nil {
 					obs.EngineJobInfo = info
 					if normalized, ok := normalizeEngineStatusIfPresent(info.JobStatus); ok {
-						obs.Status = normalized
-						obs.RuntimeStatus = info.JobStatus
+						if !isTerminalAppJobStatus(obs.Status) || isTerminalAppJobStatus(normalized) {
+							obs.Status = normalized
+							obs.RuntimeStatus = info.JobStatus
+						}
 					}
 					if info.ErrorMsg != nil {
 						if msg := strings.TrimSpace(fmt.Sprint(info.ErrorMsg)); msg != "" && msg != "<nil>" {
@@ -1072,9 +1091,41 @@ func (b *K8sApplicationBackend) ReconcileBatch(ctx context.Context, template *cl
 			}
 		}
 
+		if isTerminalAppJobStatus(obs.Status) {
+			b.reclaimRestNodePortService(ctx, appMgr, tplCfg.HostID, ns, job)
+		}
+
 		out = append(out, obs)
 	}
 	return out, nil
+}
+
+func restNodePortServiceForJob(job *JobInstance) string {
+	if job == nil || job.SubmitSpec == nil {
+		return ""
+	}
+	if svc := strings.TrimSpace(stringValue(job.SubmitSpec, submitSpecAppRestNodePortServiceKey)); svc != "" {
+		return svc
+	}
+	if exposed, ok := mapBoolValue(job.SubmitSpec, submitSpecAppExposeMasterNodePortKey); ok && exposed {
+		if appID := strings.TrimSpace(stringValue(job.SubmitSpec, submitSpecAppIDKey)); appID != "" {
+			return k8s.ApplicationRestNodePortServiceName(appID)
+		}
+	}
+	return ""
+}
+
+func (b *K8sApplicationBackend) reclaimRestNodePortService(ctx context.Context, appMgr *k8s.ApplicationManager, hostID uint, namespace string, job *JobInstance) {
+	if appMgr == nil || hostID == 0 || job == nil {
+		return
+	}
+	svcName := restNodePortServiceForJob(job)
+	if svcName == "" {
+		return
+	}
+	if err := appMgr.DeleteRestNodePortService(ctx, hostID, namespace, svcName); err != nil {
+		logger.WarnF(ctx, "[Sync] reclaim rest nodeport service %s/%s for job %d failed: %v", namespace, svcName, job.ID, err)
+	}
 }
 
 func appMasterPodCanServeHTTP(st *k8s.ApplicationRuntimeStatus) bool {
@@ -1389,9 +1440,11 @@ func (b *K8sApplicationBackend) Cancel(ctx context.Context, template *clusterapp
 	}
 
 	b.markJobCanceledAnnotation(ctx, tplCfg.HostID, ns, appID)
-	if err := k8s.NewApplicationManager(b.k8sManager).CancelApplication(ctx, tplCfg.HostID, ns, appID); err != nil {
+	appMgr := k8s.NewApplicationManager(b.k8sManager)
+	if err := appMgr.CancelApplication(ctx, tplCfg.HostID, ns, appID); err != nil {
 		return nil, err
 	}
+	b.reclaimRestNodePortService(ctx, appMgr, tplCfg.HostID, ns, job)
 	return &ApplicationCancelOutput{Completed: true}, nil
 }
 

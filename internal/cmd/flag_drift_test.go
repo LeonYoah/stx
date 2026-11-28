@@ -256,7 +256,7 @@ func TestClusterK8sAppCobraTreeFlagsAndHelp(t *testing.T) {
 	symmetricFlags := []string{
 		"name", "description", "cluster-code", "host-id", "k8s-namespace",
 		"image", "version", "service-account", "access-mode",
-		"external-base-url", "stx-callback-url", "enable-event-channel", "enable-hazelcast-rest-v1",
+		"external-base-url", "stx-callback-url", "enable-event-channel", "enable-hazelcast-rest-v1", "expose-master-node-port",
 		"image-pull-policy", "image-pull-strategy", "image-pull-secrets", "checkpoint-pvc", "secret-ref",
 		"startup-timeout-millis",
 		"master-cpu", "master-memory", "master-port", "master-http-port",

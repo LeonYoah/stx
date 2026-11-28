@@ -370,6 +370,12 @@ func (s *Service) resolveApplicationJobAccessMode(ctx context.Context, job *JobI
 	return inputs.accessMode
 }
 
+func (s *Service) hasApplicationRestNodePortService(ctx context.Context, job *JobInstance) bool {
+	template, ephemeral := s.resolveApplicationClusters(ctx, job, nil)
+	inputs := collectApplicationEndpointInputs(template, ephemeral, job, "", "")
+	return inputs.exposeMasterNodePort || strings.TrimSpace(inputs.restNodePortService) != ""
+}
+
 type applicationEndpointInputs struct {
 	hostID                uint
 	namespace             string
@@ -381,6 +387,9 @@ type applicationEndpointInputs struct {
 	httpPortSet           bool
 	masterPort            int
 	enableHazelcastRestV1 bool
+	exposeMasterNodePort  bool
+	restNodePortService   string
+	restNodePortAPIMode   string
 	podName               string
 	podIP                 string
 }
@@ -415,6 +424,7 @@ func collectApplicationEndpointInputs(
 				inputs.masterPort = tplCfg.MasterPort
 			}
 			inputs.enableHazelcastRestV1 = tplCfg.EffectiveEnableHazelcastRestV1(inputs.version)
+			inputs.exposeMasterNodePort = tplCfg.ExposeMasterNodePort
 		} else if template.K8sHostID != nil {
 			inputs.hostID = *template.K8sHostID
 		}
@@ -464,6 +474,16 @@ func collectApplicationEndpointInputs(
 		}
 		if specRestV1, ok := mapBoolValue(job.SubmitSpec, submitSpecAppEnableRestV1Key); ok {
 			inputs.enableHazelcastRestV1 = specRestV1
+		}
+		if specExpose, ok := mapBoolValue(job.SubmitSpec, submitSpecAppExposeMasterNodePortKey); ok {
+			inputs.exposeMasterNodePort = specExpose
+		}
+		if specSvc := strings.TrimSpace(stringValue(job.SubmitSpec, submitSpecAppRestNodePortServiceKey)); specSvc != "" {
+			inputs.restNodePortService = specSvc
+			inputs.exposeMasterNodePort = true
+		}
+		if specAPIMode := strings.ToLower(strings.TrimSpace(stringValue(job.SubmitSpec, submitSpecAppRestNodePortAPIModeKey))); specAPIMode != "" {
+			inputs.restNodePortAPIMode = specAPIMode
 		}
 		if inputs.podName == "" {
 			inputs.podName = strings.TrimSpace(stringValue(job.ResultPreview, "master_pod_name"))
@@ -540,16 +560,20 @@ func resolveApplicationMasterEndpointWithProber(
 		return nil
 	}
 	inputs := collectApplicationEndpointInputs(template, ephemeral, job, podNameOverride, podIPOverride)
+	appID := strings.TrimSpace(stringValue(job.SubmitSpec, submitSpecAppIDKey))
+	isExternal := inputs.accessMode == k8s.AccessModeExternal
 	if template != nil {
 		if tplCfg := template.K8sApplicationConfig(); tplCfg != nil && tplCfg.AccessMode == k8s.AccessModeExternal {
-			return nil
+			isExternal = true
 		}
+	}
+	if isExternal {
+		return resolveExternalApplicationNodePortEndpoint(ctx, k8sMgr, appID, inputs)
 	}
 	if inputs.accessMode != k8s.AccessModeInCluster {
 		return nil
 	}
 
-	appID := strings.TrimSpace(stringValue(job.SubmitSpec, submitSpecAppIDKey))
 	needsLiveLookup := strings.TrimSpace(podIPOverride) == "" && inputs.podIP == ""
 	if needsLiveLookup && k8sMgr != nil && inputs.hostID > 0 && appID != "" {
 		st, err := k8s.NewApplicationManager(k8sMgr).GetApplicationStatus(ctx, inputs.hostID, inputs.namespace, appID)
@@ -655,4 +679,69 @@ func resolveApplicationMasterEndpointWithProber(
 
 func appEndpointProbeKey(appID string, inputs applicationEndpointInputs) string {
 	return fmt.Sprintf("%s|%s|%d|%d|%s|%t", appID, inputs.podIP, inputs.httpPort, inputs.masterPort, inputs.version, inputs.enableHazelcastRestV1)
+}
+
+func resolveExternalApplicationNodePortEndpoint(
+	ctx context.Context,
+	k8sMgr *k8s.ClientManager,
+	appID string,
+	inputs applicationEndpointInputs,
+) *EngineEndpoint {
+	serviceName := strings.TrimSpace(inputs.restNodePortService)
+	if serviceName == "" && inputs.exposeMasterNodePort && appID != "" {
+		serviceName = k8s.ApplicationRestNodePortServiceName(appID)
+	}
+	if serviceName == "" || k8sMgr == nil || inputs.hostID == 0 {
+		return nil
+	}
+	baseURL, targetPort, portName, err := k8s.NewApplicationManager(k8sMgr).ResolveRestNodePortEndpoint(
+		ctx,
+		inputs.hostID,
+		inputs.namespace,
+		serviceName,
+		inputs.externalBaseURL,
+	)
+	if err != nil || strings.TrimSpace(baseURL) == "" {
+		return nil
+	}
+	transport := k8s.NewTransport(k8sMgr, inputs.hostID, inputs.namespace, k8s.AccessModeExternal, inputs.externalBaseURL)
+	rt, _ := transport.RoundTripper(ctx)
+	if resolveRestNodePortAPIMode(inputs, targetPort, portName) == "v2" {
+		return &EngineEndpoint{
+			BaseURL:   baseURL,
+			APIMode:   "v2",
+			Transport: rt,
+		}
+	}
+	return &EngineEndpoint{
+		BaseURL:   baseURL,
+		LegacyURL: baseURL,
+		APIMode:   "v1",
+		Transport: rt,
+	}
+}
+
+func resolveRestNodePortAPIMode(inputs applicationEndpointInputs, targetPort int, portName string) string {
+	switch strings.ToLower(strings.TrimSpace(inputs.restNodePortAPIMode)) {
+	case "v2":
+		return "v2"
+	case "v1":
+		return "v1"
+	}
+	switch strings.ToLower(strings.TrimSpace(portName)) {
+	case k8s.AppHTTPPortName:
+		return "v2"
+	case k8s.AppHazelcastPortName:
+		return "v1"
+	}
+	if inputs.httpPort > 0 && targetPort == inputs.httpPort {
+		return "v2"
+	}
+	if targetPort > 0 && targetPort == inputs.masterPort {
+		return "v1"
+	}
+	if k8s.SupportsAppMasterHTTPV2(inputs.version) && inputs.httpPort > 0 {
+		return "v2"
+	}
+	return "v1"
 }

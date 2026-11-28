@@ -75,14 +75,6 @@ func attachMinimalRBACReactors(client *fake.Clientset, ns string, denyRequired b
 	})
 }
 
-// TestK8sPrecheck_SingleNamespaceMinimalRBAC 验证单命名空间最小权限下的 precheck 与 SA 自动推导：
-// 1) namespaces Get 403 且扩展 RBAC 均 denied 时，api_connectivity 与 rbac 仍判定通过；
-// 2) 核心权限（如 statefulsets/create）缺失时精确阻断；
-// 3) resolveK8sServiceAccountWithRBAC 按 host default -> seatunnel-runner 优先级推导。
-// TestK8sPrecheck_SingleNamespaceMinimalRBAC validates precheck and SA inference under single-NS minimal RBAC:
-// 1) api_connectivity and rbac pass when Namespaces().Get returns 403 and extended rules are denied;
-// 2) missing required rules block deployment;
-// 3) resolveK8sServiceAccountWithRBAC falls back host default -> seatunnel-runner -> default.
 func TestK8sPrecheck_SingleNamespaceMinimalRBAC(t *testing.T) {
 	client := fake.NewSimpleClientset(&corev1.ServiceAccount{
 		ObjectMeta: metav1.ObjectMeta{Name: k8s.DefaultSeaTunnelRunnerServiceAccount, Namespace: "seatunnel-prod"},
@@ -113,14 +105,12 @@ func TestK8sPrecheck_SingleNamespaceMinimalRBAC(t *testing.T) {
 	assert.True(t, itemsByName["api_connectivity"].Passed)
 	require.NotNil(t, itemsByName["rbac"])
 	assert.True(t, itemsByName["rbac"].Passed)
-	assert.Contains(t, itemsByName["rbac"].Message, k8s.DefaultSeaTunnelRunnerServiceAccount)
+	assert.Equal(t, "info", itemsByName["rbac"].Level)
 
 	sa, createRBAC := svc.resolveK8sServiceAccountWithRBAC(context.Background(), 1, "seatunnel-prod", "", nil)
 	assert.False(t, createRBAC)
-	assert.Equal(t, k8s.DefaultSeaTunnelRunnerServiceAccount, sa)
+	assert.Equal(t, "", sa)
 
-	// Host 指定了自定义默认 SA 时，主机默认优先于自动探测。
-	// Host-configured default SA takes precedence over auto-detected seatunnel-runner.
 	hosts.AddHost(&HostInfo{
 		ID:                       2,
 		Name:                     "k8s-custom-sa",
@@ -132,8 +122,6 @@ func TestK8sPrecheck_SingleNamespaceMinimalRBAC(t *testing.T) {
 	assert.False(t, createRBAC2)
 	assert.Equal(t, "custom-runner", sa2)
 
-	// referenced_objects 校验 custom-runner 缺失时阻断。
-	// Missing host-configured default SA blocks precheck at referenced_objects.
 	resMissing, err := svc.K8sPrecheck(context.Background(), &K8sPrecheckRequest{
 		HostID:         2,
 		Namespace:      "seatunnel-prod",
@@ -144,8 +132,6 @@ func TestK8sPrecheck_SingleNamespaceMinimalRBAC(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, resMissing.Passed)
 
-	// 缺少核心 required 规则时必须阻断。
-	// Missing a required rule must block deployment.
 	clientDeny := fake.NewSimpleClientset()
 	attachMinimalRBACReactors(clientDeny, "seatunnel-prod", true)
 	mgrDeny := newLifecycleTestManager(clientDeny)
@@ -174,8 +160,6 @@ func TestK8sPrecheck_ZeroSecretsAndZeroProxy_InClusterAndCredentialChecks(t *tes
 		Host: "harbor.corp.com", Username: "robot", Password: encPass, ProbeStatus: "ok",
 	}).Error)
 
-	// 构造零 secrets + 零 */proxy 的大厂最小权限环境。
-	// Build a strict enterprise minimal RBAC mock with zero secrets and zero */proxy rules.
 	client := fake.NewSimpleClientset(&corev1.ServiceAccount{
 		ObjectMeta: metav1.ObjectMeta{Name: k8s.DefaultSeaTunnelRunnerServiceAccount, Namespace: "seatunnel-prod"},
 	})
@@ -219,7 +203,6 @@ func TestK8sPrecheck_ZeroSecretsAndZeroProxy_InClusterAndCredentialChecks(t *tes
 	svc := NewService(NewRepository(db), hosts, nil)
 	svc.SetK8sDependencies(mgr, nil, nil)
 
-	// 1) 已下线的 apiserver_proxy 模式必须明确阻断。
 	resProxyUnsupported, err := svc.K8sPrecheck(context.Background(), &K8sPrecheckRequest{
 		HostID: 1, Namespace: "seatunnel-prod", AccessMode: "apiserver_proxy",
 		ClusterName: "c1", DeploymentMode: "hybrid", HybridMemory: "1Gi",
@@ -228,7 +211,6 @@ func TestK8sPrecheck_ZeroSecretsAndZeroProxy_InClusterAndCredentialChecks(t *tes
 	require.NoError(t, err)
 	assert.False(t, resProxyUnsupported.Passed)
 
-	// 2) in_cluster 模式下，公开镜像（零 secrets + 零 proxy）全部通过。
 	resInClusterPublic, err := svc.K8sPrecheck(context.Background(), &K8sPrecheckRequest{
 		HostID: 1, Namespace: "seatunnel-prod", AccessMode: "in_cluster",
 		ClusterName: "c1", DeploymentMode: "hybrid", HybridMemory: "1Gi",
@@ -237,7 +219,6 @@ func TestK8sPrecheck_ZeroSecretsAndZeroProxy_InClusterAndCredentialChecks(t *tes
 	require.NoError(t, err)
 	assert.True(t, resInClusterPublic.Passed)
 
-	// 3) 未填 image_pull_secrets 但选中带凭据的 harbor.corp.com 时，因缺 secrets 权限精确阻断并给二选一指引。
 	resNeedSecretPerm, err := svc.K8sPrecheck(context.Background(), &K8sPrecheckRequest{
 		HostID: 1, Namespace: "seatunnel-prod", AccessMode: "in_cluster",
 		ClusterName: "c1", DeploymentMode: "hybrid", HybridMemory: "1Gi",
@@ -246,7 +227,6 @@ func TestK8sPrecheck_ZeroSecretsAndZeroProxy_InClusterAndCredentialChecks(t *tes
 	require.NoError(t, err)
 	assert.False(t, resNeedSecretPerm.Passed)
 
-	// 4) 手动指定已有 image_pull_secrets 后，不代建 Secret；Secrets.Get 403 降级为 warning，预检通过！
 	resManualSecret, err := svc.K8sPrecheck(context.Background(), &K8sPrecheckRequest{
 		HostID: 1, Namespace: "seatunnel-prod", AccessMode: "in_cluster",
 		ClusterName: "c1", DeploymentMode: "hybrid", HybridMemory: "1Gi",
@@ -256,7 +236,6 @@ func TestK8sPrecheck_ZeroSecretsAndZeroProxy_InClusterAndCredentialChecks(t *tes
 	require.NoError(t, err)
 	assert.True(t, resManualSecret.Passed)
 
-	// 5) 未登记私仓（路线 A）不阻断，只给 warning。
 	resUnregistered, err := svc.K8sPrecheck(context.Background(), &K8sPrecheckRequest{
 		HostID: 1, Namespace: "seatunnel-prod", AccessMode: "in_cluster",
 		ClusterName: "c1", DeploymentMode: "hybrid", HybridMemory: "1Gi",
@@ -265,7 +244,6 @@ func TestK8sPrecheck_ZeroSecretsAndZeroProxy_InClusterAndCredentialChecks(t *tes
 	require.NoError(t, err)
 	assert.True(t, resUnregistered.Passed)
 
-	// 6) ensureK8sRegistryCredential：手填 Secret 优先跳过代建；无手填且遇到 403 返回 ErrRegistrySecretForbidden。
 	cfgSkip := &k8s.SessionConfig{
 		HostID: 1, Namespace: "seatunnel-prod", Image: "harbor.corp.com/team/seatunnel:3.1.1",
 		ImagePullSecrets: []string{"precreated-harbor-secret"},
@@ -279,8 +257,6 @@ func TestK8sPrecheck_ZeroSecretsAndZeroProxy_InClusterAndCredentialChecks(t *tes
 	credErr := svc.ensureK8sRegistryCredential(context.Background(), cfgForbidden, &Cluster{ClusterCode: "c1"})
 	require.ErrorIs(t, credErr, ErrRegistrySecretForbidden)
 
-	// 7) cluster_global 策略：无 secrets 写权限且选中带凭据私仓，预检通过且不代建、不注入 Secret。
-	// cluster_global strategy: passes precheck and skips secret creation/injection without secrets RBAC.
 	resClusterGlobal, err := svc.K8sPrecheck(context.Background(), &K8sPrecheckRequest{
 		HostID: 1, Namespace: "seatunnel-prod", AccessMode: "in_cluster",
 		ClusterName: "c1", DeploymentMode: "hybrid", HybridMemory: "1Gi",
@@ -297,8 +273,6 @@ func TestK8sPrecheck_ZeroSecretsAndZeroProxy_InClusterAndCredentialChecks(t *tes
 	require.NoError(t, svc.ensureK8sRegistryCredential(context.Background(), cfgGlobal, &Cluster{ClusterCode: "c1"}))
 	assert.Empty(t, cfgGlobal.ImagePullSecrets)
 
-	// 8) 目标 ServiceAccount 已在命名空间绑定 imagePullSecrets：自动识别复用，无 secrets 写权限也不阻断、不报 403。
-	// Target SA already binds imagePullSecrets in namespace: auto-detected, passes precheck and skips auto-creation.
 	_, err = client.CoreV1().ServiceAccounts("seatunnel-prod").Create(context.Background(), &corev1.ServiceAccount{
 		ObjectMeta:       metav1.ObjectMeta{Name: "seatunnel-runner-bound", Namespace: "seatunnel-prod"},
 		ImagePullSecrets: []corev1.LocalObjectReference{{Name: "ns-global-harbor"}},
@@ -321,8 +295,6 @@ func TestK8sPrecheck_ZeroSecretsAndZeroProxy_InClusterAndCredentialChecks(t *tes
 	require.NoError(t, svc.ensureK8sRegistryCredential(context.Background(), cfgSABound, &Cluster{ClusterCode: "c1"}))
 	assert.Empty(t, cfgSABound.ImagePullSecrets)
 
-	// 9) Application 伴生 Proxy 透传引擎 SA 绑定的 imagePullSecrets（default SA 未绑时）。
-	// Application companion Proxy inherits engine SA imagePullSecrets when default SA lacks them.
 	appCfg := &k8s.ApplicationTemplateConfig{
 		HostID: 1, Namespace: "seatunnel-prod", Image: "harbor.corp.com/team/seatunnel:3.1.1",
 		ServiceAccount: "seatunnel-runner-bound",

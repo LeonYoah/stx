@@ -17,11 +17,6 @@
 
 'use client';
 
-/**
- * 主机详情与原地编辑体：供 DetailHost 插槽使用（支持只读浏览 ↔ 原地编辑切换 + 未保存脏态上报）。
- * Host detail & in-place edit body for the DetailHost slot (view ↔ edit toggle with dirty state guard).
- */
-
 import {useEffect, useMemo, useRef, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {Badge} from '@/components/ui/badge';
@@ -62,7 +57,6 @@ import {
 import {formatDateTimeTz} from '@/lib/timezone';
 import {cn} from '@/lib/utils';
 import layout from '@/components/common/layout/list-detail.module.css';
-import {K8sEngineSATemplateSection} from './K8sEngineSATemplateSection';
 import {K8sKubeconfigField} from './K8sKubeconfigField';
 import {K8sRBACTemplateSection} from './K8sRBACTemplateSection';
 import {RotateK8sCredentialDialog} from './RotateK8sCredentialDialog';
@@ -132,10 +126,6 @@ function getStatusBadgeVariant(
   }
 }
 
-/**
- * 从安装命令生成卸载命令，移除安装专属参数（如 --host-id、--auth-token）
- * Generate uninstall command from install command, stripping install-only flags
- */
 function getUninstallCommand(installCmd: string): string {
   if (!installCmd) {
     return '';
@@ -222,8 +212,6 @@ export function HostDetail({
     onDirtyChange?.(isDirty);
   }, [isDirty, onDirtyChange]);
 
-  // 切换主机、刚进入编辑态或尚未修改时收到后台最新详情，均同步表单初值，避免覆写用户已输入内容。
-  // Re-seed form on host switch, entering edit mode, or clean background refresh without clobbering dirty input.
   useEffect(() => {
     if (!host) {
       return;
@@ -413,14 +401,6 @@ export function HostDetail({
             : {}),
         };
       } else if (host.host_type === HostType.KUBERNETES) {
-        // 仅提交当前认证方式对应字段，防止切换模式时另一模式的空/旧值污染请求。
-        // Send only fields belonging to the active auth mode so switching modes stays clean.
-        const nextDefaultSA = formData.k8s_default_service_account?.trim() || '';
-        const prevDefaultSA = (host.k8s_default_service_account || '').trim();
-        const defaultSAPatch =
-          nextDefaultSA !== prevDefaultSA
-            ? {k8s_default_service_account: nextDefaultSA}
-            : {};
         if (k8sAuthMode === 'kubeconfig') {
           const overrideUrl = formData.k8s_api_url?.trim() || '';
           const origUrl = (host.k8s_api_url || '').trim();
@@ -430,7 +410,6 @@ export function HostDetail({
             k8s_auth_mode: 'kubeconfig',
             k8s_access_mode: k8sAccessMode,
             k8s_namespace: formData.k8s_namespace?.trim() || 'default',
-            ...defaultSAPatch,
             ...(formData.k8s_kubeconfig?.trim()
               ? {k8s_kubeconfig: formData.k8s_kubeconfig.trim()}
               : {}),
@@ -451,7 +430,6 @@ export function HostDetail({
             k8s_access_mode: k8sAccessMode,
             k8s_api_url: formData.k8s_api_url?.trim(),
             k8s_namespace: formData.k8s_namespace?.trim() || 'default',
-            ...defaultSAPatch,
             k8s_insecure_skip_tls: skipTLS,
             ...(cleanedToken ? {k8s_token: cleanedToken} : {}),
             ...(!skipTLS && formData.k8s_ca_cert?.trim()
@@ -494,8 +472,6 @@ export function HostDetail({
           </div>
         ) : host ? (
           editing ? (
-            /* 原地编辑态：复用 DetailHost 单层画布，按 0.5px 细线分隔，不再叠加模态弹窗。
-               In-place edit mode: flat single canvas inside DetailHost instead of stacking a modal dialog. */
             <div className='space-y-4' data-testid='host-detail-edit-form'>
               <section className={cn(layout.detailSection, layout.detailSectionFirst)}>
                 <div className='flex flex-wrap items-center gap-2'>
@@ -807,28 +783,6 @@ export function HostDetail({
                         namespace={formData.k8s_namespace?.trim() || 'seatunnel'}
                         authMode={k8sAuthMode}
                       />
-
-                      <div className='space-y-2 border-t-[0.5px] border-border/80 pt-4'>
-                        <div className='text-xs font-medium text-foreground'>
-                          {t('host.k8sEngineSaSectionTitle')}
-                        </div>
-                        <Input
-                          id='edit-k8s_default_service_account'
-                          label={t('host.k8sDefaultServiceAccount')}
-                          value={formData.k8s_default_service_account || ''}
-                          onChange={(e) =>
-                            setFormData({
-                              ...formData,
-                              k8s_default_service_account: e.target.value,
-                            })
-                          }
-                          placeholder='seatunnel-runner'
-                          className='font-mono text-xs'
-                        />
-                        <p className='text-[11px] text-muted-foreground'>
-                          {t('host.k8sDefaultServiceAccountHint')}
-                        </p>
-                      </div>
                     </>
                   ) : null}
                 </div>
@@ -836,8 +790,6 @@ export function HostDetail({
             </div>
           ) : (
             <>
-              {/* 单层扁平布局：DetailHost 已是唯一外框，各组信息仅用留白 + 0.5px 细线分隔。
-                  Single-layer flat layout: DetailHost is the only frame; groups use whitespace + 0.5px hairlines. */}
               <section className={cn(layout.detailSection, layout.detailSectionFirst)}>
                 <div className='flex flex-wrap items-center gap-2'>
                   <Badge
@@ -1226,41 +1178,6 @@ export function HostDetail({
                     host={host}
                     onRotated={(updated) => onUpdated?.(updated)}
                   />
-                </section>
-              ) : null}
-
-              {host.host_type === HostType.KUBERNETES ? (
-                <section
-                  className={layout.detailSection}
-                  data-testid='host-detail-engine-sa-section'
-                >
-                  <div className={layout.detailSectionHead}>
-                    <h3 className={layout.sectionTitle}>
-                      {t('host.k8sEngineSaSectionTitle')}
-                    </h3>
-                  </div>
-                  <div className='space-y-2.5 text-xs'>
-                    <div className='flex items-baseline justify-between gap-3'>
-                      <span className='text-muted-foreground'>
-                        {t('host.k8sDefaultServiceAccount')}
-                      </span>
-                      <span className='font-mono font-medium text-foreground'>
-                        {host.k8s_default_service_account ||
-                          t('host.k8sEngineSaAutoLabel')}
-                      </span>
-                    </div>
-                    <p className='text-[11px] text-muted-foreground'>
-                      {t('host.k8sEngineSaSectionDesc')}
-                    </p>
-                    <K8sEngineSATemplateSection
-                      namespace={host.k8s_namespace || 'seatunnel'}
-                      initialRunnerSA={
-                        host.k8s_default_service_account || undefined
-                      }
-                      hostId={host.id}
-                      onBoundDefaultSA={(updated) => onUpdated?.(updated)}
-                    />
-                  </div>
                 </section>
               ) : null}
 

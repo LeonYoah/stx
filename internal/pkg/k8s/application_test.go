@@ -52,8 +52,6 @@ func newFakeAppClientManager(cs *fake.Clientset) *ClientManager {
 	)
 }
 
-// decodeJavaPropertiesForTest 实现最小 Java Properties 解码器用于 Golden Test 往返校验。
-// decodeJavaPropertiesForTest implements a minimal Java Properties parser for golden round-trip checks.
 func decodeJavaPropertiesForTest(raw string) map[string]string {
 	out := map[string]string{}
 	for _, line := range strings.Split(raw, "\n") {
@@ -152,10 +150,6 @@ func sampleAppTemplate() *ApplicationTemplateConfig {
 	return cfg
 }
 
-// TestAssembleApplicationResourcesGolden 对照上游 KubernetesApplicationResourcesTest 逐项校验
-// Owner Job、Master Pod、JVM 命令、探针、0400 Secret、Headless Service 与 Base64 Properties 契约。
-// TestAssembleApplicationResourcesGolden verifies exact STIP-41 wire parity against upstream
-// KubernetesApplicationResourcesTest.
 func TestAssembleApplicationResourcesGolden(t *testing.T) {
 	restoreID := int64(999888)
 	req := &ApplicationSubmitRequest{
@@ -172,7 +166,6 @@ func TestAssembleApplicationResourcesGolden(t *testing.T) {
 		t.Fatalf("AssembleApplicationResources failed: %v", err)
 	}
 
-	// 1) Job spec 校验 / Owner Job assertions
 	job := assembled.Job
 	if job.Spec.Suspend == nil || !*job.Spec.Suspend {
 		t.Fatalf("owner job must start suspended")
@@ -193,7 +186,6 @@ func TestAssembleApplicationResourcesGolden(t *testing.T) {
 		t.Fatalf("unexpected activeDeadlineSeconds: %v", job.Spec.ActiveDeadlineSeconds)
 	}
 
-	// 2) Master Pod 校验 / Master Pod assertions
 	podSpec := job.Spec.Template.Spec
 	if podSpec.ServiceAccountName != "seatunnel-application" {
 		t.Fatalf("expected serviceAccount seatunnel-application, got %q", podSpec.ServiceAccountName)
@@ -214,7 +206,7 @@ func TestAssembleApplicationResourcesGolden(t *testing.T) {
 	if c.Name != AppContainerName {
 		t.Fatalf("expected container name %q, got %q", AppContainerName, c.Name)
 	}
-	// 2048 * 3 / 4 = 1536m
+
 	cmdJoined := strings.Join(c.Command, " ")
 	for _, want := range []string{
 		"java",
@@ -244,7 +236,6 @@ func TestAssembleApplicationResourcesGolden(t *testing.T) {
 		t.Fatalf("expected Guaranteed 2048Mi memory, got req=%v lim=%v", c.Resources.Requests.Memory(), c.Resources.Limits.Memory())
 	}
 
-	// 3) SEATUNNEL_APPLICATION_SPECIFICATION 解码与凭据安全校验 / Spec decode & secret hygiene
 	var encodedSpec string
 	for _, ev := range c.Env {
 		if ev.Name == AppSpecEnvName {
@@ -264,29 +255,29 @@ func TestAssembleApplicationResourcesGolden(t *testing.T) {
 	}
 	props := decodeJavaPropertiesForTest(decodedStr)
 	wantProps := map[string]string{
-		"format.version":                             "V1",
-		"application.name":                           "orders-sync",
-		"application.job-id":                         "123456789",
-		"application.restore-job-id":                 "999888",
-		"application.worker-count":                   "3",
-		"application.worker.memory-mb":               "4096",
-		"application.worker.cpu-cores":               "2",
-		"application.worker.slots":                   "4",
-		"application.master.memory-mb":               "2048",
-		"application.master.cpu-cores":               "2",
-		"application.master.port":                    "5801",
-		"application.master.http-port":               "8080",
-		"kubernetes.namespace":                       "analytics",
-		"kubernetes.service-account":                 "seatunnel-application",
-		"kubernetes.job-config-file":                 "/etc/seatunnel-secrets/application/job.conf",
-		"kubernetes.secret.data.job.conf":            "",
-		"kubernetes.checkpoint-pvc":                  "existing-checkpoints",
-		"kubernetes.configmap.runtime.ref":           "seatunnel-runtime",
+		"format.version":                                    "V1",
+		"application.name":                                  "orders-sync",
+		"application.job-id":                                "123456789",
+		"application.restore-job-id":                        "999888",
+		"application.worker-count":                          "3",
+		"application.worker.memory-mb":                      "4096",
+		"application.worker.cpu-cores":                      "2",
+		"application.worker.slots":                          "4",
+		"application.master.memory-mb":                      "2048",
+		"application.master.cpu-cores":                      "2",
+		"application.master.port":                           "5801",
+		"application.master.http-port":                      "8080",
+		"kubernetes.namespace":                              "analytics",
+		"kubernetes.service-account":                        "seatunnel-application",
+		"kubernetes.job-config-file":                        "/etc/seatunnel-secrets/application/job.conf",
+		"kubernetes.secret.data.job.conf":                   "",
+		"kubernetes.checkpoint-pvc":                         "existing-checkpoints",
+		"kubernetes.configmap.runtime.ref":                  "seatunnel-runtime",
 		"kubernetes.configmap.runtime.mount.seatunnel.yaml": "/opt/seatunnel/config/seatunnel.yaml",
-		"kubernetes.master.tolerations":              "dedicated=seatunnel:NoSchedule",
-		"kubernetes.worker.tolerations":              "batch:NoExecute;spot=true",
-		"kubernetes.env.DB_PASS":                     "secret:db-secret:password",
-		"kubernetes.env-from.configmap":              "shared-env",
+		"kubernetes.master.tolerations":                     "dedicated=seatunnel:NoSchedule",
+		"kubernetes.worker.tolerations":                     "batch:NoExecute;spot=true",
+		"kubernetes.env.DB_PASS":                            "secret:db-secret:password",
+		"kubernetes.env-from.configmap":                     "shared-env",
 	}
 	for k, want := range wantProps {
 		if got, ok := props[k]; !ok || got != want {
@@ -297,7 +288,6 @@ func TestAssembleApplicationResourcesGolden(t *testing.T) {
 		t.Fatalf("inline job.config must be omitted when kubernetes.job-config-file is set")
 	}
 
-	// 4) Secret 与 Headless Service 校验 / Secret & Headless Service assertions
 	if assembled.Secret == nil || assembled.Secret.StringData["job.conf"] != req.JobConfig {
 		t.Fatalf("expected application secret carrying job.conf")
 	}
@@ -481,7 +471,6 @@ func TestApplicationStatusEventsAndManagedConfigMap(t *testing.T) {
 		t.Fatalf("unexpected events: err=%v events=%+v", err, events)
 	}
 
-	// STX 托管 ConfigMap 创建、读取与删除 / STX-managed ConfigMap lifecycle
 	if err := mgr.EnsureManagedAppConfigMap(ctx, 1, "ns1", "stx-app-cfg-demo", "demo", 9, map[string]string{"seatunnel.yaml": "seatunnel:\n  engine:\n    backup-count: 0\n"}); err != nil {
 		t.Fatalf("EnsureManagedAppConfigMap failed: %v", err)
 	}
@@ -514,13 +503,16 @@ func TestCancelApplicationZeroDeleteSuspendFallback(t *testing.T) {
 
 	mgr := NewApplicationManager(newFakeAppClientManager(cs))
 	if err := mgr.CancelApplication(ctx, 1, "ns1", "app-zd-1"); err != nil {
-		t.Fatalf("CancelApplication under zero-delete RBAC should suspend instead of failing: %v", err)
+		t.Fatalf("CancelApplication under zero-delete RBAC should terminate via activeDeadlineSeconds instead of failing: %v", err)
 	}
 	job, err := cs.BatchV1().Jobs("ns1").Get(ctx, "app-zd-1", metav1.GetOptions{})
 	if err != nil {
-		t.Fatalf("get job after suspend fallback: %v", err)
+		t.Fatalf("get job after activeDeadlineSeconds fallback: %v", err)
 	}
-	if job.Spec.Suspend == nil || !*job.Spec.Suspend {
-		t.Fatalf("expected job.Spec.Suspend=true after forbidden delete fallback, got %v", job.Spec.Suspend)
+	if job.Spec.ActiveDeadlineSeconds == nil || *job.Spec.ActiveDeadlineSeconds != 1 {
+		t.Fatalf("expected job.Spec.ActiveDeadlineSeconds=1 after forbidden delete fallback, got %v", job.Spec.ActiveDeadlineSeconds)
+	}
+	if job.Spec.Suspend == nil || *job.Spec.Suspend {
+		t.Fatalf("expected job.Spec.Suspend=false so Job Controller reaches Failed/DeadlineExceeded for TTL GC, got %v", job.Spec.Suspend)
 	}
 }

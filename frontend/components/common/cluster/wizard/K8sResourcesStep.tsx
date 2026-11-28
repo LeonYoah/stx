@@ -28,7 +28,6 @@ import {
   MIN_K8S_MEMORY_MB,
 } from '@/components/common/k8s/K8sMemorySizing';
 import {DEFAULT_STX_MANAGER_SA} from '@/lib/k8s-rbac-templates';
-import {K8sEngineSATemplateSection} from '@/components/common/host/K8sEngineSATemplateSection';
 import services from '@/lib/services';
 import type {K8sWizardFormState} from './types';
 
@@ -92,37 +91,24 @@ export function K8sResourcesStep({form, onChange}: K8sResourcesStepProps) {
   const t = useTranslations();
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [serviceAccounts, setServiceAccounts] = useState<string[]>([]);
-  const [refreshingSAs, setRefreshingSAs] = useState(false);
 
   const patch = (partial: Partial<K8sWizardFormState>) =>
     onChange((prev) => ({...prev, ...partial}));
 
-  // 过滤控制面账号，避免引擎 Pod 误继承控制面权限。
-  // Filter out the control-plane SA so engine pods never inherit manager privileges.
-  const loadServiceAccounts = useCallback(
-    async (hostId: number, namespace: string, preferredSA?: string) => {
-      setRefreshingSAs(true);
-      try {
-        const list = await services.host.listK8sNamespaceObjects(
-          hostId,
-          namespace,
-          'serviceaccounts',
-        );
-        if (Array.isArray(list)) {
-          const filtered = list.filter((sa) => sa !== DEFAULT_STX_MANAGER_SA);
-          setServiceAccounts(filtered);
-          if (preferredSA && filtered.includes(preferredSA)) {
-            onChange((prev) => ({...prev, service_account: preferredSA}));
-          }
-        }
-      } catch {
-        setServiceAccounts([]);
-      } finally {
-        setRefreshingSAs(false);
+  const loadServiceAccounts = useCallback(async (hostId: number, namespace: string) => {
+    try {
+      const list = await services.host.listK8sNamespaceObjects(
+        hostId,
+        namespace,
+        'serviceaccounts',
+      );
+      if (Array.isArray(list)) {
+        setServiceAccounts(list.filter((sa) => sa !== DEFAULT_STX_MANAGER_SA));
       }
-    },
-    [onChange],
-  );
+    } catch {
+      setServiceAccounts([]);
+    }
+  }, []);
 
   useEffect(() => {
     if (!form.host_id || !form.namespace.trim()) {
@@ -131,16 +117,6 @@ export function K8sResourcesStep({form, onChange}: K8sResourcesStepProps) {
     }
     void loadServiceAccounts(form.host_id, form.namespace.trim());
   }, [form.host_id, form.namespace, loadServiceAccounts]);
-
-  const refreshServiceAccounts = useCallback(
-    async (preferredSA: string) => {
-      if (!form.host_id || !form.namespace.trim()) {
-        return;
-      }
-      await loadServiceAccounts(form.host_id, form.namespace.trim(), preferredSA);
-    },
-    [form.host_id, form.namespace, loadServiceAccounts],
-  );
 
   const separated = form.deployment_mode !== 'hybrid';
 
@@ -304,11 +280,6 @@ export function K8sResourcesStep({form, onChange}: K8sResourcesStepProps) {
               objects={serviceAccounts}
               allowAutoLabel={t('cluster.k8s.serviceAccountAuto')}
               testId='k8s-service-account'
-            />
-            <K8sEngineSATemplateSection
-              namespace={form.namespace.trim() || 'seatunnel'}
-              onRefreshAccounts={refreshServiceAccounts}
-              refreshing={refreshingSAs}
             />
           </div>
         ) : null}

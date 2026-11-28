@@ -17,17 +17,6 @@
 
 'use client';
 
-/**
- * Kubernetes 控制面连通性与 RBAC 权限体检引导组件（v2 Structured Output 版）：
- * - 保存前：以单张结构化验证卡展示 1 行 4 阶段流水线 + 2x2 键值字段（身份/权限范围/RBAC 核验/到期）+ 行内明细；
- *   保留 Tip 017 的 300ms/500ms 防闪烁延迟、固定最小高度防跳动与随时取消；
- * - 保存后：展示结构化接入完成卡（直达部署集群/主机详情），并紧跟可选「预备 SeaTunnel 引擎运行账号」结构化卡片，
- *   保持双 SA 清单完全隔离的同时允许一键检测并设为本主机默认以供后续部署自动复用。
- * Kubernetes control-plane probe & post-save onboarding component (v2 structured-output layout):
- * renders a single structured verification card before saving (1-row 4-stage pipeline + 2x2 KV grid + inline details),
- * and a post-save completion card with an optional isolated SeaTunnel engine SA prep & bind-default card.
- */
-
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {
@@ -49,7 +38,6 @@ import {
   K8sTestConnectionResult,
 } from '@/lib/services/host/types';
 import {formatDateTimeTz} from '@/lib/timezone';
-import {K8sEngineSATemplateSection} from './K8sEngineSATemplateSection';
 import {K8sRBACTemplateSection} from './K8sRBACTemplateSection';
 import {
   getK8sConnectErrorHint,
@@ -101,8 +89,6 @@ function isAbortError(err: unknown): boolean {
   );
 }
 
-// resolveStageStatuses 将异步探测周期与后端错误码映射为 4 阶段状态指示（Tip 017）。
-// resolveStageStatuses maps live probe timing and classified backend errors onto the 4-stage pipeline.
 function resolveStageStatuses(params: {
   isBusy: boolean;
   elapsedSec: number;
@@ -147,7 +133,6 @@ export function K8sConnectGuideContent({
   draft,
   savedHost = null,
   onConnected,
-  onHostUpdated,
   onBackToEdit,
   onSaveHost,
   savingHost = false,
@@ -168,7 +153,6 @@ export function K8sConnectGuideContent({
   const [errorMsg, setErrorMsg] = useState('');
   const [result, setResult] = useState<K8sTestConnectionResult | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
-  const [enginePrepOpen, setEnginePrepOpen] = useState(true);
 
   const onConnectedRef = useRef(onConnected);
   onConnectedRef.current = onConnected;
@@ -188,8 +172,6 @@ export function K8sConnectGuideContent({
     setEffectiveSavedHost(savedHost);
   }, [savedHost]);
 
-  // Tip 017：加载超过 300ms 才显示指示器，显现后至少驻留 500ms 防闪烁；并按 3s / 10s 更新阶段与慢响应提示。
-  // Tip 017: delay loader by 300ms and hold at least 500ms once visible; track elapsed seconds for stage & slow hints.
   useEffect(() => {
     if (minHoldTimerRef.current) {
       clearTimeout(minHoldTimerRef.current);
@@ -385,135 +367,62 @@ export function K8sConnectGuideContent({
     t('host.k8sGuide.stageAuth'),
     t('host.k8sGuide.stageRbac'),
   ];
-  const boundRunnerSA = effectiveSavedHost?.k8s_default_service_account?.trim() || '';
 
   return (
     <div className='space-y-4' data-testid='k8s-connect-guide'>
       {effectiveSavedHost ? (
-        <>
-          {/* 保存完成后的结构化结果卡：字段芯片 + 直达操作 / Structured post-save completion card */}
-          <div
-            className='flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-control)] bg-emerald-500/10 px-4 py-3 text-xs'
-            data-testid='k8s-guide-saved-banner'
-          >
-            <div className='flex min-w-0 flex-wrap items-center gap-2'>
-              <span className='inline-flex items-center gap-1.5 font-semibold text-emerald-700 dark:text-emerald-300'>
-                <Check className='size-3.5' aria-hidden />
-                {t('host.k8sGuide.savedBannerTitle')}
-              </span>
-              <Badge variant='outline' className='font-mono text-[11px]'>
-                {effectiveSavedHost.name}
-              </Badge>
-              <Badge variant='outline' className='font-mono text-[11px]'>
-                ns: {namespace}
-              </Badge>
-              <Badge
-                variant={boundRunnerSA ? 'default' : 'outline'}
-                className={
-                  boundRunnerSA
-                    ? 'border-emerald-500/30 bg-emerald-500/15 font-mono text-[11px] text-emerald-700 dark:text-emerald-300'
-                    : 'text-[11px]'
-                }
-                data-testid='k8s-guide-saved-engine-sa-chip'
-              >
-                {boundRunnerSA
-                  ? t('host.k8sEngineSaBoundBadge', {sa: boundRunnerSA})
-                  : t('host.k8sEngineSaAutoLabel')}
-              </Badge>
-            </div>
-            <div className='flex flex-wrap items-center gap-2'>
-              {onViewDetail ? (
-                <Button
-                  type='button'
-                  size='sm'
-                  variant='secondary'
-                  onClick={() => {
-                    onClose?.();
-                    onViewDetail(effectiveSavedHost);
-                  }}
-                  data-testid='k8s-guide-view-detail'
-                >
-                  {t('host.installGuide.viewHostDetail')}
-                </Button>
-              ) : null}
-              {onDeployCluster ? (
-                <Button
-                  type='button'
-                  size='sm'
-                  onClick={() => {
-                    onClose?.();
-                    onDeployCluster(effectiveSavedHost);
-                  }}
-                  data-testid='k8s-guide-deploy-cluster'
-                >
-                  {t('host.k8sGuide.deployClusterAction')}
-                </Button>
-              ) : null}
-            </div>
+        <div
+          className='flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-control)] bg-emerald-500/10 px-4 py-3 text-xs'
+          data-testid='k8s-guide-saved-banner'
+        >
+          <div className='flex min-w-0 flex-wrap items-center gap-2'>
+            <span className='inline-flex items-center gap-1.5 font-semibold text-emerald-700 dark:text-emerald-300'>
+              <Check className='size-3.5' aria-hidden />
+              {t('host.k8sGuide.savedBannerTitle')}
+            </span>
+            <Badge variant='outline' className='font-mono text-[11px]'>
+              {effectiveSavedHost.name}
+            </Badge>
+            <Badge variant='outline' className='font-mono text-[11px]'>
+              ns: {namespace}
+            </Badge>
           </div>
-
-          {/* 可选预备 SeaTunnel 引擎运行账号结构化卡片：与控制面 YAML 独立，绑定后后续建集群自动复用 */}
-          {/* Optional SeaTunnel engine SA prep card: isolated from control-plane YAML, reused on deploy once bound */}
-          <div
-            className='overflow-hidden rounded-[var(--radius-control)] bg-muted/35 dark:bg-muted/25'
-            data-testid='k8s-guide-engine-sa-card'
-          >
-            <div className='flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs'>
-              <div className='flex min-w-0 flex-wrap items-center gap-2'>
-                <span className='font-medium text-foreground'>
-                  {t('host.k8sEngineSaPrepTitle')}
-                </span>
-                <Badge variant='outline' className='text-[11px]'>
-                  {t('host.k8sEngineSaPrepBadge')}
-                </Badge>
-                {boundRunnerSA ? (
-                  <Badge
-                    variant='default'
-                    className='border-emerald-500/30 bg-emerald-500/15 font-mono text-[11px] text-emerald-700 dark:text-emerald-300'
-                  >
-                    {t('host.k8sEngineSaBoundBadge', {sa: boundRunnerSA})}
-                  </Badge>
-                ) : null}
-              </div>
+          <div className='flex flex-wrap items-center gap-2'>
+            {onViewDetail ? (
               <Button
                 type='button'
                 size='sm'
                 variant='secondary'
-                onClick={() => setEnginePrepOpen((prev) => !prev)}
-                data-testid='k8s-guide-engine-sa-toggle'
+                onClick={() => {
+                  onClose?.();
+                  onViewDetail(effectiveSavedHost);
+                }}
+                data-testid='k8s-guide-view-detail'
               >
-                {enginePrepOpen
-                  ? `${t('host.k8sEngineSaCollapse')} ▾`
-                  : `${t('host.k8sEngineSaExpand')} ▸`}
+                {t('host.installGuide.viewHostDetail')}
               </Button>
-            </div>
-            {enginePrepOpen ? (
-              <div className='space-y-3 border-t-[0.5px] border-border/70 px-4 py-3'>
-                <p className='rounded-md bg-background/70 px-3 py-2 text-xs text-muted-foreground dark:bg-background/40'>
-                  {t('host.k8sEngineSaSectionDesc')}
-                </p>
-                <K8sEngineSATemplateSection
-                  collapsible={false}
-                  namespace={namespace}
-                  hostId={effectiveSavedHost.id}
-                  initialRunnerSA={boundRunnerSA || undefined}
-                  onBoundDefaultSA={(updated) => {
-                    setEffectiveSavedHost(updated);
-                    onHostUpdated?.(updated);
-                  }}
-                />
-              </div>
+            ) : null}
+            {onDeployCluster ? (
+              <Button
+                type='button'
+                size='sm'
+                onClick={() => {
+                  onClose?.();
+                  onDeployCluster(effectiveSavedHost);
+                }}
+                data-testid='k8s-guide-deploy-cluster'
+              >
+                {t('host.k8sGuide.deployClusterAction')}
+              </Button>
             ) : null}
           </div>
-        </>
+        </div>
       ) : (
-        /* 保存前 / 既有主机重测：单张 Structured Output 预检卡片 / Structured verification card */
         <div
           className='overflow-hidden rounded-[var(--radius-control)] bg-muted/35 dark:bg-muted/25'
           aria-busy={isBusy}
           aria-live='polite'
         >
-          {/* 卡片头部：主机名 + 命名空间 + 草稿标记 + 连通结论 / Card header */}
           <div className='flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs'>
             <div className='flex min-w-0 flex-wrap items-center gap-2'>
               <Cloud className='size-4 shrink-0 text-primary' aria-hidden />
@@ -568,7 +477,6 @@ export function K8sConnectGuideContent({
             ) : null}
           </div>
 
-          {/* 1 行 4 阶段微缩流水线（横向 4 格，节省 ~120px 垂直空间） / Compact 1-row 4-stage strip */}
           <div className='border-t-[0.5px] border-border/70 px-4 py-2.5'>
             <div
               className='grid grid-cols-2 gap-2 sm:grid-cols-4'
@@ -623,7 +531,6 @@ export function K8sConnectGuideContent({
             </div>
           </div>
 
-          {/* 结果主体（预留最小高度防止内容到达跳动 / Reserved min-height body） */}
           <div className='min-h-[112px] border-t-[0.5px] border-border/70 px-4 py-3'>
             {isBusy && showLoader ? (
               <div className='flex flex-wrap items-center justify-between gap-2 py-2 text-xs'>
@@ -683,7 +590,6 @@ export function K8sConnectGuideContent({
                 />
               </div>
             ) : !isBusy && result?.connected ? (
-              /* Structured Output 2x2 键值网格（零冗余长句） / Structured 2x2 KV grid */
               <div className='space-y-3'>
                 <dl className='grid grid-cols-1 gap-x-6 gap-y-3 text-xs sm:grid-cols-2'>
                   <div>
@@ -814,7 +720,6 @@ export function K8sConnectGuideContent({
         </div>
       )}
 
-      {/* 底部操作栏 / Footer actions */}
       <div className='flex flex-wrap items-center justify-between gap-2 border-t-[0.5px] border-border/80 pt-3'>
         <div className='flex items-center gap-2'>
           {onBackToEdit && !effectiveSavedHost ? (

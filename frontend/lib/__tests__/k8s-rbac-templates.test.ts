@@ -48,18 +48,22 @@ describe('k8s-rbac-templates', () => {
     expect(yaml).not.toContain('resources: ["events"]');
   });
 
-  it('renderControlPlaneK8sRbacYaml keeps appSubmit zero-delete and gates all delete verbs behind includeDeleteRules', () => {
+  it('renderControlPlaneK8sRbacYaml grants job/pod lifecycle delete for appSubmit while gating workload/service/secret delete behind includeDeleteRules', () => {
     const appOnly = renderControlPlaneK8sRbacYaml('ns-a', 'stx-mgr', {
       includeAppSubmitRules: true,
     });
+    expect(appOnly).toContain('verbs: ["get", "list", "create", "update", "patch"]');
+    expect(appOnly).toContain('resources: ["replicasets"]');
     expect(appOnly).toContain('apiGroups: ["batch"]');
     expect(appOnly).toContain('resources: ["jobs"]');
-    expect(appOnly).toContain('verbs: ["get", "list", "create", "patch"]');
+    expect(appOnly).toContain('verbs: ["get", "list", "create", "patch", "delete"]');
+    expect(appOnly).toContain('verbs: ["delete", "deletecollection"]');
     expect(appOnly).toContain('resources: ["events"]');
     expect(appOnly).toContain('resources: ["secrets"]');
     expect(appOnly).toContain('verbs: ["create"]');
-    expect(appOnly).not.toContain('"delete"');
-    expect(appOnly).not.toContain('"deletecollection"');
+    expect(appOnly).not.toContain('persistentvolumeclaims');
+    expect(appOnly).not.toContain('resources: ["statefulsets", "deployments"]\n    verbs: ["delete"]');
+    expect(appOnly).not.toContain('resources: ["services", "configmaps"]\n    verbs: ["delete"]');
 
     const expanded = renderControlPlaneK8sRbacYaml('ns-a', 'stx-mgr', {
       includeDeleteRules: true,
@@ -82,7 +86,7 @@ describe('k8s-rbac-templates', () => {
     expect(yaml).toContain(`name: ${DEFAULT_SEATUNNEL_APP_SA}`);
     expect(yaml).toContain('namespace: app-ns');
     expect(yaml).toContain('resources: ["pods"]');
-    expect(yaml).toContain('verbs: ["create", "list", "watch", "delete", "deletecollection"]');
+    expect(yaml).toContain('verbs: ["get", "list", "watch", "create", "delete", "deletecollection"]');
     expect(yaml).toContain('apiGroups: ["batch"]');
     expect(yaml).toContain('resources: ["jobs"]');
     expect(yaml).toContain('verbs: ["get"]');
@@ -93,8 +97,6 @@ describe('k8s-rbac-templates', () => {
   });
 
   it('stays 1:1 rule-aligned with backend internal/pkg/k8s/rbac_templates.go', () => {
-    // 跨语言防漂移检查：提取 Go 源码中的 YAML rules 段并与 TS 渲染结果逐条比对。
-    // Cross-language anti-drift guard: extract YAML rules blocks from Go source and assert 1:1 parity with TS output.
     const goFile = path.resolve(
       process.cwd(),
       '../internal/pkg/k8s/rbac_templates.go',

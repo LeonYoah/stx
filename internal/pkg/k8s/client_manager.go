@@ -42,21 +42,14 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 )
 
-// AuthMode K8s 主机认证模式。
-// AuthMode selects how STX authenticates to a Kubernetes API server.
 type AuthMode string
 
 const (
-	// AuthModeKubeconfig 使用完整 kubeconfig 内容认证（默认）。
-	// AuthModeKubeconfig authenticates with full kubeconfig content (default).
 	AuthModeKubeconfig AuthMode = "kubeconfig"
-	// AuthModeToken 使用 API URL + Bearer Token（可选 CA）认证。
-	// AuthModeToken authenticates with API URL + bearer token (optional CA).
+
 	AuthModeToken AuthMode = "token"
 )
 
-// Credentials 是构建 K8s 客户端所需的明文凭据（已解密）。
-// Credentials holds decrypted plaintext credential material for building K8s clients.
 type Credentials struct {
 	AuthMode        AuthMode
 	APIURL          string
@@ -67,8 +60,6 @@ type Credentials struct {
 	InsecureSkipTLS bool
 }
 
-// fingerprint 计算凭据指纹用于缓存失效；只哈希材料本身，不输出到日志。
-// fingerprint hashes credential material for cache invalidation; it is never logged.
 func (c *Credentials) fingerprint() string {
 	h := sha256.New()
 	h.Write([]byte(c.AuthMode))
@@ -86,63 +77,59 @@ func (c *Credentials) fingerprint() string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// CredentialsLoader 按主机 ID 加载明文凭据；由 host 域注入实现，避免 pkg/k8s 反向依赖业务域。
-// CredentialsLoader loads plaintext credentials by host ID; the host domain injects the
-// implementation so pkg/k8s does not depend back on business domains.
 type CredentialsLoader func(ctx context.Context, hostID uint) (*Credentials, error)
+
+const defaultPrecheckRBACCacheTTL = 30 * time.Second
+
+type rbacCacheEntry struct {
+	items     []RBACCheckItem
+	expiresAt time.Time
+}
 
 type clientEntry struct {
 	fingerprint string
 	restConfig  *rest.Config
 	clientset   kubernetes.Interface
+	rbacMu      sync.RWMutex
+	rbacCache   map[string]rbacCacheEntry
 }
 
-// ClientsetFactory 从 rest.Config 构建 Clientset；默认为 kubernetes.NewForConfig，
-// 测试可注入 fake clientset 工厂。
-// ClientsetFactory builds a clientset from a rest.Config; it defaults to
-// kubernetes.NewForConfig and tests may inject a fake clientset factory.
 type ClientsetFactory func(cfg *rest.Config) (kubernetes.Interface, error)
 
-// ClientManager 按主机缓存 Clientset 与 RESTConfig；凭据指纹变化自动失效重建。
-// ClientManager caches clientsets and REST configs per host; entries rebuild automatically
-// when the credential fingerprint changes.
 type ClientManager struct {
-	loader  CredentialsLoader
-	factory ClientsetFactory
-	mu      sync.RWMutex
-	cache   map[uint]*clientEntry
+	loader       CredentialsLoader
+	factory      ClientsetFactory
+	mu           sync.RWMutex
+	cache        map[uint]*clientEntry
+	rbacCacheTTL time.Duration
+	nowFn        func() time.Time
 }
 
-// NewClientManager 创建客户端管理器。
-// NewClientManager creates a client manager.
 func NewClientManager(loader CredentialsLoader) *ClientManager {
 	return NewClientManagerWithFactory(loader, nil)
 }
 
-// NewClientManagerWithFactory 创建带自定义 Clientset 工厂的管理器（测试注入 fake clientset）。
-// NewClientManagerWithFactory creates a manager with a custom clientset factory
-// (tests inject fake clientsets).
 func NewClientManagerWithFactory(loader CredentialsLoader, factory ClientsetFactory) *ClientManager {
 	if factory == nil {
 		factory = func(cfg *rest.Config) (kubernetes.Interface, error) {
 			return kubernetes.NewForConfig(cfg)
 		}
 	}
-	return &ClientManager{loader: loader, factory: factory, cache: map[uint]*clientEntry{}}
+	return &ClientManager{
+		loader:       loader,
+		factory:      factory,
+		cache:        map[uint]*clientEntry{},
+		rbacCacheTTL: defaultPrecheckRBACCacheTTL,
+		nowFn:        time.Now,
+	}
 }
 
-// Invalidate 主动失效指定主机的缓存（凭据更新、连接失败自愈时调用）。
-// Invalidate drops the cached entry for a host (call after credential updates or on
-// connection-failure healing).
 func (m *ClientManager) Invalidate(hostID uint) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	delete(m.cache, hostID)
 }
 
-// WithCredentials 返回临时绑定指定明文凭据的独立 ClientManager（不读写缓存，用于保存前预检或凭据轮换测试）。
-// WithCredentials returns an ephemeral ClientManager bound to the given plaintext credentials
-// without touching cache or persisted storage, used for pre-save probes and credential rotation checks.
 func (m *ClientManager) WithCredentials(cred *Credentials) *ClientManager {
 	factory := m.factory
 	return NewClientManagerWithFactory(
@@ -153,8 +140,6 @@ func (m *ClientManager) WithCredentials(cred *Credentials) *ClientManager {
 	)
 }
 
-// ParseKubeconfigServerURL 解析 kubeconfig 内容并提取内嵌的 API Server 地址。
-// ParseKubeconfigServerURL validates kubeconfig YAML and extracts its embedded API server URL.
 func ParseKubeconfigServerURL(kubeconfig string) (string, error) {
 	if strings.TrimSpace(kubeconfig) == "" {
 		return "", fmt.Errorf("k8s: kubeconfig content is required")
@@ -166,10 +151,6 @@ func ParseKubeconfigServerURL(kubeconfig string) (string, error) {
 	return strings.TrimRight(strings.TrimSpace(cfg.Host), "/"), nil
 }
 
-// BuildRESTConfig 从凭据构建 rest.Config；kubeconfig 模式直接解析内嵌连接与 TLS 配置，
-// token 模式使用显式 API URL + Bearer Token（可选 CA 或跳过 TLS 校验）。
-// BuildRESTConfig builds a rest.Config from credentials; kubeconfig mode parses embedded
-// server and TLS config directly, while token mode uses explicit API URL + bearer token.
 func BuildRESTConfig(cred *Credentials) (*rest.Config, error) {
 	if cred == nil {
 		return nil, fmt.Errorf("k8s: credentials are required")
@@ -229,8 +210,7 @@ func (m *ClientManager) entry(ctx context.Context, hostID uint) (*clientEntry, e
 	if err != nil {
 		return nil, err
 	}
-	// 客户端单请求 15s 超时 + 5s TCP 建连超时 + 放宽 QPS/Burst，避免 54 条 SSAR 预检被 client-go 默认 5 QPS 限速拖到 9 秒。
-	// Use a 15s request timeout, 5s TCP dial timeout, and higher QPS/Burst so 54 SSAR checks don't stall on client-go's default 5 QPS throttle.
+
 	restConfig.Timeout = 15 * time.Second
 	if restConfig.QPS <= 0 || restConfig.QPS < 50 {
 		restConfig.QPS = 50
@@ -245,15 +225,18 @@ func (m *ClientManager) entry(ctx context.Context, hostID uint) (*clientEntry, e
 	if err != nil {
 		return nil, fmt.Errorf("k8s: build clientset failed: %w", err)
 	}
-	entry := &clientEntry{fingerprint: fp, restConfig: restConfig, clientset: clientset}
+	entry := &clientEntry{
+		fingerprint: fp,
+		restConfig:  restConfig,
+		clientset:   clientset,
+		rbacCache:   map[string]rbacCacheEntry{},
+	}
 	m.mu.Lock()
 	m.cache[hostID] = entry
 	m.mu.Unlock()
 	return entry, nil
 }
 
-// RESTConfig 返回指定主机的 rest.Config。
-// RESTConfig returns the rest.Config for a host.
 func (m *ClientManager) RESTConfig(ctx context.Context, hostID uint) (*rest.Config, error) {
 	entry, err := m.entry(ctx, hostID)
 	if err != nil {
@@ -262,8 +245,6 @@ func (m *ClientManager) RESTConfig(ctx context.Context, hostID uint) (*rest.Conf
 	return entry.restConfig, nil
 }
 
-// APIHost 提取指定主机 K8s APIServer 地址中的主机名或 IP，供外部访问模式拼装 NodePort 地址（零额外 RBAC）。
-// APIHost extracts the hostname/IP from the host's K8s API server URL for external NodePort dialing without extra RBAC.
 func (m *ClientManager) APIHost(ctx context.Context, hostID uint) (string, error) {
 	cfg, err := m.RESTConfig(ctx, hostID)
 	if err != nil {
@@ -283,8 +264,6 @@ func (m *ClientManager) APIHost(ctx context.Context, hostID uint) (string, error
 	return parsed.Hostname(), nil
 }
 
-// Clientset 返回指定主机的 Clientset。
-// Clientset returns the clientset for a host.
 func (m *ClientManager) Clientset(ctx context.Context, hostID uint) (kubernetes.Interface, error) {
 	entry, err := m.entry(ctx, hostID)
 	if err != nil {
@@ -294,35 +273,23 @@ func (m *ClientManager) Clientset(ctx context.Context, hostID uint) (kubernetes.
 }
 
 const (
-	// RBACScopeRequired 单命名空间最小权限运行必需的核心权限。
-	// RBACScopeRequired marks core permissions strictly required for single-namespace runtime operations.
 	RBACScopeRequired = "required"
-	// RBACScopeOptional 按需可选能力权限（私仓 Secret 自动代建 / 页面卸载删资源 / 重建单 Pod）。
-	// RBACScopeOptional marks capability-gated optional rules (auto pull-secret / workload & pod delete).
+
 	RBACScopeOptional = "optional"
-	// RBACScopeExtended 跨命名空间发现或自动创建每集群专属 RBAC 所需的扩展权限。
-	// RBACScopeExtended marks extended permissions needed for multi-namespace listing or auto per-cluster RBAC.
+
 	RBACScopeExtended = "extended"
 )
 
-// PermissionMode 根据 RBAC 预检结果推断出的 K8s 主机授权模式。
-// PermissionMode represents the authorization tier inferred from RBAC precheck results.
 type PermissionMode string
 
 const (
-	// PermissionModeFull 全面授权：核心权限齐备，且可列举命名空间与自动创建专属 RBAC。
-	// PermissionModeFull grants all core rules plus cluster-wide namespace listing and per-cluster RBAC provisioning.
 	PermissionModeFull PermissionMode = "full"
-	// PermissionModeMinimal 最小授权：核心单命名空间运行时权限齐备，但受限于单命名空间或禁止自动建 RBAC。
-	// PermissionModeMinimal grants all core single-namespace rules while extended cluster/RBAC permissions are absent.
+
 	PermissionModeMinimal PermissionMode = "minimal"
-	// PermissionModeInsufficient 权限不足：存在核心运行时权限缺失。
-	// PermissionModeInsufficient indicates one or more core runtime rules are denied.
+
 	PermissionModeInsufficient PermissionMode = "insufficient"
 )
 
-// RBACCheckItem 单项 RBAC 预检结果。
-// RBACCheckItem is one RBAC precheck outcome.
 type RBACCheckItem struct {
 	Resource string `json:"resource"`
 	Verb     string `json:"verb"`
@@ -331,11 +298,6 @@ type RBACCheckItem struct {
 	Scope    string `json:"scope,omitempty"`
 }
 
-// RBACRequiredRules 核心运行时与部署必选权限（零 delete、零 secrets、零 */proxy）：
-// 即使在禁止 delete、secrets 与 apiserver proxy 的生产受限命名空间中也能通过基础体检，
-// 完整支持部署、纳管、扩缩容、启停（replicas=0）、配置下发、滚动升级与日志查看。
-// RBACRequiredRules defines the lean zero-delete core runtime/deploy rules (no delete,
-// no secrets, no */proxy) so strict production namespaces pass minimal onboarding cleanly.
 var RBACRequiredRules = []struct {
 	Group       string
 	Resource    string
@@ -368,10 +330,6 @@ var RBACRequiredRules = []struct {
 	{"", "serviceaccounts", "", "list"},
 }
 
-// RBACOptionalRules 按需探测的高敏/场景化权限：
-// - secrets: 仅 STX 自动代建私仓拉取 Secret 与下拉枚举时使用；
-// - statefulsets/deployments/services/configmaps(delete) & pods(delete): 仅页面卸载集群、失败回滚与重建单 Pod 使用。
-// RBACOptionalRules probes capability-gated rules evaluated dynamically per scenario.
 var RBACOptionalRules = []struct {
 	Group       string
 	Resource    string
@@ -388,8 +346,7 @@ var RBACOptionalRules = []struct {
 	{"", "services", "", "delete"},
 	{"", "configmaps", "", "delete"},
 	{"", "pods", "", "delete"},
-	// Application 提交可选权限：不阻塞仅使用 Session 模式的最小权限主机，但在创建/提交 Application 时由 CanSubmitApplications 校验。
-	// Optional Application submit rules: never block Session-only minimal hosts, checked by CanSubmitApplications for Application mode.
+
 	{"batch", "jobs", "", "get"},
 	{"batch", "jobs", "", "list"},
 	{"batch", "jobs", "", "create"},
@@ -399,10 +356,6 @@ var RBACOptionalRules = []struct {
 	{"", "events", "", "list"},
 }
 
-// RBACExtendedRules 用于识别全面授权能力（跨命名空间枚举与自动建 SA/Role/RoleBinding）。
-// 缺少这些权限不阻塞单命名空间最小权限部署，系统会自动回退到单命名空间预建身份模式。
-// RBACExtendedRules probes elevated capabilities (cluster-scoped namespace listing and
-// automatic per-cluster RBAC creation). Missing these does not block single-namespace minimal mode.
 var RBACExtendedRules = []struct {
 	Group         string
 	Resource      string
@@ -419,17 +372,43 @@ var RBACExtendedRules = []struct {
 	{"", "endpoints", "", "list", false},
 }
 
-// PrecheckRBAC 对目标 Namespace 执行只读 SelfSubjectAccessReview 预检，不写入任何 K8s 对象。
-// PrecheckRBAC runs read-only SelfSubjectAccessReview checks against the target namespace
-// without writing any K8s object.
+func (m *ClientManager) now() time.Time {
+	if m.nowFn != nil {
+		return m.nowFn()
+	}
+	return time.Now()
+}
+
+func (m *ClientManager) rbacTTL() time.Duration {
+	if m.rbacCacheTTL > 0 {
+		return m.rbacCacheTTL
+	}
+	return defaultPrecheckRBACCacheTTL
+}
+
+func cloneRBACCheckItems(items []RBACCheckItem) []RBACCheckItem {
+	out := make([]RBACCheckItem, len(items))
+	copy(out, items)
+	return out
+}
+
 func (m *ClientManager) PrecheckRBAC(ctx context.Context, hostID uint, namespace string) ([]RBACCheckItem, error) {
-	clientset, err := m.Clientset(ctx, hostID)
+	entry, err := m.entry(ctx, hostID)
 	if err != nil {
 		return nil, err
 	}
 	if namespace == "" {
 		namespace = "default"
 	}
+	now := m.now()
+	entry.rbacMu.RLock()
+	if cached, ok := entry.rbacCache[namespace]; ok && now.Before(cached.expiresAt) {
+		entry.rbacMu.RUnlock()
+		return cloneRBACCheckItems(cached.items), nil
+	}
+	entry.rbacMu.RUnlock()
+
+	clientset := entry.clientset
 
 	type rbacRuleSpec struct {
 		ns          string
@@ -475,8 +454,6 @@ func (m *ClientManager) PrecheckRBAC(ctx context.Context, hostID uint, namespace
 		})
 	}
 
-	// 并发执行 SSAR 预检并保持确定性顺序；遇非 403 网络/超时错误立即取消并返回错误，避免误判为「权限不足」。
-	// Run SSAR checks concurrently with deterministic ordering; abort on transport/timeout errors so they never masquerade as insufficient RBAC.
 	items := make([]RBACCheckItem, len(specs))
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -540,11 +517,18 @@ func (m *ClientManager) PrecheckRBAC(ctx context.Context, hostID uint, namespace
 	if ctx.Err() != nil {
 		return nil, fmt.Errorf("k8s: rbac precheck cancelled: %w", ctx.Err())
 	}
+	entry.rbacMu.Lock()
+	if entry.rbacCache == nil {
+		entry.rbacCache = map[string]rbacCacheEntry{}
+	}
+	entry.rbacCache[namespace] = rbacCacheEntry{
+		items:     cloneRBACCheckItems(items),
+		expiresAt: m.now().Add(m.rbacTTL()),
+	}
+	entry.rbacMu.Unlock()
 	return items, nil
 }
 
-// AllRequiredRBACAllowed 判断所有核心（required）RBAC 检查是否全部放行。
-// AllRequiredRBACAllowed reports whether every core (required) RBAC check is allowed.
 func AllRequiredRBACAllowed(items []RBACCheckItem) bool {
 	if len(items) == 0 {
 		return false
@@ -571,22 +555,16 @@ func rbacRuleAllowed(items []RBACCheckItem, resource, verb string) bool {
 	return false
 }
 
-// CanManageSecrets 判断凭据是否支持 STX 自动代建、更新与回收私有仓库拉取 Secret。
-// CanManageSecrets reports whether STX can materialize and reclaim private registry secrets.
 func CanManageSecrets(items []RBACCheckItem) bool {
 	return rbacRuleAllowed(items, "secrets", "get") &&
 		rbacRuleAllowed(items, "secrets", "create") &&
 		rbacRuleAllowed(items, "secrets", "update")
 }
 
-// CanDeletePods 判断凭据是否支持手动删除单个 Pod 触发重建。
-// CanDeletePods reports whether single-pod deletion is permitted.
 func CanDeletePods(items []RBACCheckItem) bool {
 	return rbacRuleAllowed(items, "pods", "delete")
 }
 
-// CanDeleteWorkloads 判断凭据是否支持卸载集群或失败回滚时自动删除 STX 创建的 K8s 资源。
-// CanDeleteWorkloads reports whether STX can delete workloads, services, and configmaps on teardown.
 func CanDeleteWorkloads(items []RBACCheckItem) bool {
 	return rbacRuleAllowed(items, "statefulsets", "delete") &&
 		rbacRuleAllowed(items, "deployments", "delete") &&
@@ -594,8 +572,6 @@ func CanDeleteWorkloads(items []RBACCheckItem) bool {
 		rbacRuleAllowed(items, "configmaps", "delete")
 }
 
-// MissingApplicationSubmitRules 返回零删除最小集下缺失的 Application 提交权限明细。
-// MissingApplicationSubmitRules lists missing rules from the zero-delete minimal Application submit set.
 func MissingApplicationSubmitRules(items []RBACCheckItem) []string {
 	required := []struct {
 		label    string
@@ -622,21 +598,14 @@ func MissingApplicationSubmitRules(items []RBACCheckItem) []string {
 	return missing
 }
 
-// CanSubmitApplications 判断凭据是否具备提交、观测与挂起终止 Kubernetes Application 作业的零删除最小权限。
-// CanSubmitApplications reports whether the credential satisfies the zero-delete minimal Application submit set.
 func CanSubmitApplications(items []RBACCheckItem) bool {
 	return len(MissingApplicationSubmitRules(items)) == 0
 }
 
-// CanDeleteApplications 判断凭据是否支持强制删除 Application Job（否则取消时降级为 suspend 挂起终止）。
-// CanDeleteApplications reports whether the credential can hard-delete Application Jobs (otherwise cancel suspends them).
 func CanDeleteApplications(items []RBACCheckItem) bool {
 	return rbacRuleAllowed(items, "jobs", "delete")
 }
 
-// CanManageRBAC 判断当前凭据是否具备按集群自动创建隔离 ServiceAccount/Role/RoleBinding 的权限。
-// CanManageRBAC reports whether the credential can provision per-cluster SA/Role/RoleBinding
-// (including endpoints read access required by K8s privilege-escalation rules).
 func CanManageRBAC(items []RBACCheckItem) bool {
 	return rbacRuleAllowed(items, "serviceaccounts", "create") &&
 		rbacRuleAllowed(items, "roles", "create") &&
@@ -644,14 +613,10 @@ func CanManageRBAC(items []RBACCheckItem) bool {
 		rbacRuleAllowed(items, "endpoints", "list")
 }
 
-// CanListNamespaces 判断当前凭据是否具备集群级列举 Namespace 的权限。
-// CanListNamespaces reports whether the credential has cluster-scoped namespaces list permission.
 func CanListNamespaces(items []RBACCheckItem) bool {
 	return rbacRuleAllowed(items, "namespaces", "list")
 }
 
-// EvaluatePermissionMode 根据预检结果自动归纳授权模式（full / minimal / insufficient）。
-// EvaluatePermissionMode infers the effective permission tier (full / minimal / insufficient).
 func EvaluatePermissionMode(items []RBACCheckItem) PermissionMode {
 	if !AllRequiredRBACAllowed(items) {
 		return PermissionModeInsufficient
@@ -662,8 +627,6 @@ func EvaluatePermissionMode(items []RBACCheckItem) PermissionMode {
 	return PermissionModeMinimal
 }
 
-// ServerVersion 读取 API Server 版本，用于连通性测试；优先走支持 ctx 取消/超时的 /version 请求。
-// ServerVersion reads the API server version for connectivity tests, preferring a context-aware /version call.
 func (m *ClientManager) ServerVersion(ctx context.Context, hostID uint) (string, error) {
 	clientset, err := m.Clientset(ctx, hostID)
 	if err != nil {
@@ -700,8 +663,6 @@ func parseServiceAccountUsername(username string) (namespace, name string) {
 	return parts[0], parts[1]
 }
 
-// ParseBearerTokenServiceAccount 从 K8s ServiceAccount JWT payload 的 sub 字段提取命名空间与 SA 名称（仅做只读身份识别，不替代 API Server 验签）。
-// ParseBearerTokenServiceAccount extracts namespace and SA name from a K8s ServiceAccount JWT sub claim (read-only hint; API server still verifies signatures).
 func ParseBearerTokenServiceAccount(token string) (namespace, name string) {
 	parts := strings.Split(strings.TrimSpace(token), ".")
 	if len(parts) != 3 || parts[1] == "" {
@@ -720,8 +681,6 @@ func ParseBearerTokenServiceAccount(token string) (namespace, name string) {
 	return parseServiceAccountUsername(claims.Sub)
 }
 
-// WhoAmIServiceAccount 尽最大努力识别当前控制面凭据对应的 ServiceAccount 名称，供前端动态排除自身高权限身份。
-// WhoAmIServiceAccount best-effort identifies the control-plane credential's ServiceAccount name so UI excludes it from runner SA picks.
 func (m *ClientManager) WhoAmIServiceAccount(ctx context.Context, hostID uint) string {
 	entry, err := m.entry(ctx, hostID)
 	if err != nil || entry == nil {
@@ -745,8 +704,6 @@ func (m *ClientManager) WhoAmIServiceAccount(ctx context.Context, hostID uint) s
 	return name
 }
 
-// ClassifyK8sError 将底层 client-go / 网络错误归纳为前端可映射的稳定错误码。
-// ClassifyK8sError maps client-go and transport errors to stable error codes for UI guidance.
 func ClassifyK8sError(err error) string {
 	if err == nil {
 		return ""
@@ -790,8 +747,6 @@ func ClassifyK8sError(err error) string {
 	}
 }
 
-// ListNamespaces 列举集群 Namespace 名称，用于主机发现向导。
-// ListNamespaces lists namespace names for the host discovery wizard.
 func (m *ClientManager) ListNamespaces(ctx context.Context, hostID uint) ([]string, error) {
 	clientset, err := m.Clientset(ctx, hostID)
 	if err != nil {
@@ -808,10 +763,6 @@ func (m *ClientManager) ListNamespaces(ctx context.Context, hostID uint) ([]stri
 	return names, nil
 }
 
-// ListNamespaceObjects 按 kind 列出 namespace 内已有对象名（secrets/serviceaccounts/pvcs），
-// 供创建向导高级选项下拉选择；未知 kind 返回错误。
-// ListNamespaceObjects lists existing object names in a namespace by kind
-// (secrets/serviceaccounts/pvcs) for the wizard advanced dropdowns; unknown kinds error.
 func (m *ClientManager) ListNamespaceObjects(ctx context.Context, hostID uint, namespace, kind string) ([]string, error) {
 	clientset, err := m.Clientset(ctx, hostID)
 	if err != nil {
@@ -825,8 +776,7 @@ func (m *ClientManager) ListNamespaceObjects(ctx context.Context, hostID uint, n
 			return nil, err
 		}
 		for _, item := range list.Items {
-			// 仅列出镜像拉取凭据类型 Secret，避免将 TLS/Token/普通业务 Secret 混入拉取凭据下拉框。
-			// Filter to image-pull Secret types so TLS/token/opaque Secrets never clutter pull-secret picks.
+
 			if item.Type == corev1.SecretTypeDockerConfigJson || item.Type == corev1.SecretTypeDockercfg {
 				names = append(names, item.Name)
 			}
@@ -865,12 +815,8 @@ func (m *ClientManager) ListNamespaceObjects(ctx context.Context, hostID uint, n
 	return names, nil
 }
 
-// InspectNamespaceRBACCapabilities 实时探测当前主机凭据在目标命名空间内的可选能力标签（如 manage_secrets），
-// 供部署向导与模板表单按主机真实 RBAC 自动联动，无需全量 SSAR。
-// InspectNamespaceRBACCapabilities probes lightweight optional RBAC capability tags (e.g. manage_secrets)
-// in the target namespace so deploy forms adapt live to the host's actual permissions.
 func (m *ClientManager) InspectNamespaceRBACCapabilities(ctx context.Context, hostID uint, namespace string) ([]string, error) {
-	clientset, err := m.Clientset(ctx, hostID)
+	entry, err := m.entry(ctx, hostID)
 	if err != nil {
 		return nil, err
 	}
@@ -878,6 +824,17 @@ func (m *ClientManager) InspectNamespaceRBACCapabilities(ctx context.Context, ho
 	if ns == "" {
 		ns = "default"
 	}
+	entry.rbacMu.RLock()
+	if cached, ok := entry.rbacCache[ns]; ok && m.now().Before(cached.expiresAt) {
+		entry.rbacMu.RUnlock()
+		if CanManageSecrets(cached.items) {
+			return []string{"manage_secrets"}, nil
+		}
+		return []string{}, nil
+	}
+	entry.rbacMu.RUnlock()
+
+	clientset := entry.clientset
 	verbs := []string{"get", "create", "update"}
 	for _, verb := range verbs {
 		review, reviewErr := clientset.AuthorizationV1().SelfSubjectAccessReviews().Create(ctx, &authv1.SelfSubjectAccessReview{
@@ -899,10 +856,6 @@ func (m *ClientManager) InspectNamespaceRBACCapabilities(ctx context.Context, ho
 	return []string{"manage_secrets"}, nil
 }
 
-// ServiceAccountPullSecrets 读取目标 ServiceAccount 上由管理员预绑定的 imagePullSecrets 名称；
-// 仅依赖最小权限中的 serviceaccounts:get，不要求 secrets 权限。
-// ServiceAccountPullSecrets reads admin-bound imagePullSecrets names on the target ServiceAccount
-// using only minimal serviceaccounts:get RBAC (zero secrets permissions required).
 func ServiceAccountPullSecrets(ctx context.Context, clientset kubernetes.Interface, namespace, serviceAccount string) ([]string, error) {
 	if clientset == nil {
 		return nil, nil
@@ -935,8 +888,6 @@ func ServiceAccountPullSecrets(ctx context.Context, clientset kubernetes.Interfa
 	return out, nil
 }
 
-// InspectServiceAccountPullSecrets 按主机与命名空间探测指定 ServiceAccount 已绑定的拉取凭据名称。
-// InspectServiceAccountPullSecrets probes imagePullSecrets bound to a ServiceAccount on a K8s host.
 func (m *ClientManager) InspectServiceAccountPullSecrets(ctx context.Context, hostID uint, namespace, serviceAccount string) ([]string, error) {
 	clientset, err := m.Clientset(ctx, hostID)
 	if err != nil {

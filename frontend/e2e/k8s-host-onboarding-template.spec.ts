@@ -15,9 +15,6 @@
  * limitations under the License.
  */
 
-// Kubernetes 主机接入 3 步宽抽屉、双 SA 职责拆分、分层预检阻断及主机详情/安全清理 E2E 用例。
-// E2E spec for Kubernetes host onboarding 3-step Drawer, dual-SA split, pre-save probe gates, and safe cleanup.
-
 import {expect, test} from '@playwright/test';
 
 const SAMPLE_KUBECONFIG = `apiVersion: v1
@@ -249,20 +246,17 @@ test.describe('kubernetes host onboarding & dual-SA split', () => {
     await expect(page.getByTestId('k8s-step-1')).toBeVisible();
     await expect(page.locator('#k8s_default_service_account')).toHaveCount(0);
 
-    // 切换集群外入口，确认通信路径提示同步变化 / Pick external endpoint & check traffic flow hint
     await page.getByTestId('k8s-access-mode-external').click();
     await expect(
       page.getByText(/API Server（状态与日志）|API Server \(status & logs\)/i),
     ).toBeVisible();
 
-    // 空名称触发行内报错 / Empty host name validates inline
     await page.getByTestId('k8s-step1-next').click();
     await expect(page.locator('#name-error')).toBeVisible();
 
     await page.locator('#name').fill('e2e-k8s-prod');
     await page.getByTestId('k8s-step1-next').click();
 
-    // Step 2：Plan A 仅单命名空间控制面模板，无 ClusterRole、无 runner SA、无 proxy / Step 2 checks
     await expect(page.getByTestId('k8s-step-2')).toBeVisible();
     const yamlPre = page.getByTestId('k8s-rbac-template-yaml');
     await expect(yamlPre).toContainText('name: stx-manager');
@@ -271,7 +265,6 @@ test.describe('kubernetes host onboarding & dual-SA split', () => {
     await expect(yamlPre).not.toContainText('services/proxy');
     await expect(yamlPre).not.toContainText('pods/proxy');
 
-    // 粘贴多上下文回环 Kubeconfig → 警告 → 覆写公网/内网可达地址后警告消失 / Kubeconfig inspect + override
     await page.locator('#k8s_kubeconfig').fill(SAMPLE_KUBECONFIG);
     await expect(page.getByTestId('create-kubeconfig-warnings')).toBeVisible();
     await page
@@ -279,7 +272,6 @@ test.describe('kubernetes host onboarding & dual-SA split', () => {
       .fill('https://10.20.30.40:6443');
     await expect(page.getByTestId('create-kubeconfig-warnings')).toHaveCount(0);
 
-    // Step 3：先无状态预检再落库 / Step 3 pre-save probe gates persist
     await page.getByTestId('k8s-step2-next').click();
     await expect(page.getByTestId('k8s-guide-stage-list')).toBeVisible();
     await expect(page.getByTestId('k8s-guide-draft-notice')).toBeVisible();
@@ -291,9 +283,7 @@ test.describe('kubernetes host onboarding & dual-SA split', () => {
     await saveBtn.click();
 
     await expect(page.getByTestId('k8s-guide-saved-banner')).toBeVisible();
-    await expect(page.getByTestId('k8s-guide-engine-sa-card')).toBeVisible();
-    await page.getByTestId('k8s-engine-sa-bind-btn').click();
-    await expect(page.getByTestId('k8s-guide-saved-engine-sa-chip')).toContainText('seatunnel-runner');
+    await expect(page.getByTestId('k8s-guide-engine-sa-card')).toHaveCount(0);
     await expect(page.getByTestId('k8s-guide-deploy-cluster')).toBeVisible();
     expect(callOrder).toEqual(['draft-probe', 'create-host']);
     expect(createPayload).toBeTruthy();
@@ -372,7 +362,6 @@ test.describe('kubernetes host onboarding & dual-SA split', () => {
     await page.getByTestId('k8s-prep-mode-existing').click();
     await page.getByTestId('k8s-step1-next').click();
 
-    // 默认已折叠模板；切 Token 并验证 401 阻断保存 / Prep=existing starts collapsed; Token mode 401 blocks save
     await expect(page.getByTestId('k8s-rbac-template-panel')).toHaveCount(0);
     await page.getByRole('button', {name: 'Token'}).click();
     await page.locator('#k8s_api_url').fill('https://10.0.0.20:6443');
@@ -382,7 +371,6 @@ test.describe('kubernetes host onboarding & dual-SA split', () => {
     await expect(page.getByText(/401/)).toBeVisible();
     await expect(page.getByTestId('k8s-guide-save-host')).toBeDisabled();
 
-    // 返回修改后保留表单值，切为 403 权限不足再进入预检 / Back retains inputs; 403 auto-opens template and blocks save
     await page.getByTestId('k8s-guide-back-edit').click();
     await expect(page.locator('#k8s_api_url')).toHaveValue('https://10.0.0.20:6443');
     probeBehavior = 'insufficient';
@@ -423,22 +411,14 @@ test.describe('kubernetes host onboarding & dual-SA split', () => {
     await expect(row).toBeVisible();
     await row.click();
 
-    // 详情侧栏：验证过期提醒、独立引擎运行身份区块与纯 runner YAML / Detail rail dual-SA split
     await expect(page.getByTestId('host-detail-k8s-expiry')).toContainText(/已过期|Expired/i);
-    const engineSection = page.getByTestId('host-detail-engine-sa-section');
-    await expect(engineSection).toBeVisible();
-    await engineSection.getByTestId('k8s-engine-sa-template-toggle').click();
-    const engineYaml = engineSection.getByTestId('k8s-engine-sa-template-yaml');
-    await expect(engineYaml).toContainText('name: seatunnel-runner');
-    await expect(engineYaml).not.toContainText('stx-manager');
+    await expect(page.getByTestId('host-detail-engine-sa-section')).toHaveCount(0);
 
-    // 轮换凭据弹窗需先探测才解锁保存 / Rotation dialog locks apply before test
     await page.getByTestId('k8s-rotate-credential-btn').click();
     await expect(page.getByTestId('k8s-rotate-dialog')).toBeVisible();
     await expect(page.getByTestId('k8s-rotate-apply-btn')).toBeDisabled();
     await page.keyboard.press('Escape');
 
-    // 行菜单删除：默认只清 stx-manager，勾选后才清 seatunnel-runner / Delete cleanup defaults safe
     await row.locator('button[aria-haspopup="menu"]').click();
     await page.getByRole('menuitem', {name: /删除|Delete/i}).click();
     const cleanupPanel = page.getByTestId('k8s-delete-cleanup-panel');

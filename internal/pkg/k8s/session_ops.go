@@ -30,26 +30,23 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/util/retry"
 )
 
-// PodInfo 一个受管 Pod 的投影信息，用于节点表与健康判定。
-// PodInfo is the projection of one managed pod for node tables and health checks.
 type PodInfo struct {
-	Name         string    `json:"name"`
-	Role         string    `json:"role"`
-	Ready        bool      `json:"ready"`
-	Phase        string    `json:"phase"`
-	PodIP        string    `json:"pod_ip"`
-	NodeName     string    `json:"node_name"`
-	StartedAt    time.Time `json:"started_at,omitempty"`
-	Restarts     int32     `json:"restarts"`
+	Name          string    `json:"name"`
+	Role          string    `json:"role"`
+	Ready         bool      `json:"ready"`
+	Phase         string    `json:"phase"`
+	PodIP         string    `json:"pod_ip"`
+	NodeName      string    `json:"node_name"`
+	StartedAt     time.Time `json:"started_at,omitempty"`
+	Restarts      int32     `json:"restarts"`
 	WaitingReason string    `json:"waiting_reason,omitempty"`
-	WorkloadKind string    `json:"workload_kind"`
-	WorkloadName string    `json:"workload_name"`
+	WorkloadKind  string    `json:"workload_kind"`
+	WorkloadName  string    `json:"workload_name"`
 }
 
-// ListPodsByLabel 按标签选择器列出 Pod 投影。
-// ListPodsByLabel lists pod projections by label selector.
 func (s *SessionManager) ListPodsByLabel(ctx context.Context, cfg *SessionConfig, labelSelector string) ([]*PodInfo, error) {
 	clientset, err := s.manager.Clientset(ctx, cfg.HostID)
 	if err != nil {
@@ -66,12 +63,6 @@ func (s *SessionManager) ListPodsByLabel(ctx context.Context, cfg *SessionConfig
 	return infos, nil
 }
 
-// workloadTargetForRole 解析角色对应的工作负载 kind/name；hybrid 形态只有一个混合
-// 工作负载，role "master"/"worker" 与 "hybrid" 都归一到同一目标，避免误查不存在的
-// 分离 StatefulSet。
-// workloadTargetForRole resolves a role to its workload kind/name; hybrid topology has a
-// single mixed workload, so "master"/"worker"/"hybrid" all resolve to the same target
-// instead of nonexistent separated StatefulSets.
 func workloadTargetForRole(cfg *SessionConfig, role string) (string, string) {
 	if cfg.IsHybrid() {
 		return "StatefulSet", cfg.HybridWorkloadName
@@ -99,11 +90,7 @@ func podToInfo(pod *corev1.Pod) *PodInfo {
 	}
 	for _, cs := range pod.Status.ContainerStatuses {
 		info.Restarts += cs.RestartCount
-		// 容器等待原因（ImagePullBackOff/CrashLoopBackOff 等）是引擎启动失败的唯一直接信号，
-		// 透出给健康检查让用户在状态里看到真实原因而非笼统的"未就绪"。
-		// The container waiting reason (ImagePullBackOff/CrashLoopBackOff etc.) is the only
-		// direct signal of engine boot failure; surface it so health checks show the real
-		// cause instead of a generic "not ready".
+
 		if cs.State.Waiting != nil && cs.State.Waiting.Reason != "" {
 			if info.WaitingReason == "" {
 				info.WaitingReason = cs.State.Waiting.Reason
@@ -119,9 +106,7 @@ func podToInfo(pod *corev1.Pod) *PodInfo {
 			break
 		}
 	}
-	// hybrid 必须先于 -master 判定：<code>-master-hybrid 含 "-master" 子串会被误判成 master。
-	// Hybrid must be checked before -master: <code>-master-hybrid contains "-master"
-	// and would be misclassified as master.
+
 	if strings.Contains(info.WorkloadName, "-hybrid") || pod.Labels[LabelComponentKey] == "hybrid" {
 		info.Role = "hybrid"
 	} else if strings.Contains(info.WorkloadName, "-master") {
@@ -132,8 +117,6 @@ func podToInfo(pod *corev1.Pod) *PodInfo {
 	return info
 }
 
-// SessionPods 按集群配置同时返回 master / worker 两组 Pod 投影。
-// SessionPods returns master and worker pod projections per the cluster config.
 func (s *SessionManager) SessionPods(ctx context.Context, cfg *SessionConfig, clusterCode string) ([]*PodInfo, error) {
 	selector := cfg.LabelSelector
 	if strings.TrimSpace(selector) == "" {
@@ -143,11 +126,6 @@ func (s *SessionManager) SessionPods(ctx context.Context, cfg *SessionConfig, cl
 	if err != nil {
 		return nil, err
 	}
-	// 引擎节点面板只应呈现引擎工作负载 Pod：STX Java Proxy 等基础设施 Pod 也带
-	// cluster-code 标签，必须从选择器结果中剔除（Proxy 管控统一在运行时 Tab）。
-	// The engine nodes panel must only show engine workload pods: infrastructure pods
-	// like the STX Java Proxy also carry the cluster-code label and must be filtered
-	// out of the selector results (proxy management lives in the runtime tab).
 	engineOnly := pods[:0]
 	for _, pod := range pods {
 		if pod.WorkloadKind == "Deployment" && strings.HasPrefix(pod.WorkloadName, "stx-java-proxy-") {
@@ -159,27 +137,18 @@ func (s *SessionManager) SessionPods(ctx context.Context, cfg *SessionConfig, cl
 		engineOnly = append(engineOnly, pod)
 	}
 	pods = engineOnly
-	// 工作负载归属必须恒为增量合并而非空列表兜底：选择器一旦命中任何 Pod（例如 proxy），
-	// 纯 fallback 会把未带标签的引擎 Pod 全部掩盖。
-	// Workload attribution must always merge additively instead of acting as an
-	// empty-list fallback: once the selector hits any pod (e.g. the proxy), a pure
-	// fallback would mask every unlabeled engine pod.
-	if cfg.MasterWorkloadName != "" || cfg.WorkerWorkloadName != "" || cfg.HybridWorkloadName != "" {
-		clientset, err := s.manager.Clientset(ctx, cfg.HostID)
-		if err != nil {
-			return nil, err
+
+	usesDeployment := !cfg.IsHybrid() && (strings.EqualFold(cfg.MasterWorkloadKind, "Deployment") || strings.EqualFold(cfg.WorkerWorkloadKind, "Deployment"))
+	var rsToDeploy map[string]string
+	resolveReplicaSets := func(clientset kubernetes.Interface) map[string]string {
+		if rsToDeploy != nil {
+			return rsToDeploy
 		}
-		list, err := clientset.CoreV1().Pods(cfg.Namespace).List(ctx, metav1.ListOptions{})
-		if err != nil {
-			return nil, fmt.Errorf("k8s: list pods failed: %w", err)
+		rsToDeploy = map[string]string{}
+		if !usesDeployment {
+			return rsToDeploy
 		}
-		// Deployment 集群中 Pod 的直接 owner 是 ReplicaSet（<deploy>-<hash>），
-		// 必须先建立 ReplicaSet→Deployment 映射才能正确归属。
-		// In Deployment clusters the pod's direct owner is a ReplicaSet (<deploy>-<hash>),
-		// so a ReplicaSet→Deployment map is required for correct attribution.
-		rsToDeploy := map[string]string{}
-		rsList, rsErr := clientset.AppsV1().ReplicaSets(cfg.Namespace).List(ctx, metav1.ListOptions{})
-		if rsErr == nil {
+		if rsList, rsErr := clientset.AppsV1().ReplicaSets(cfg.Namespace).List(ctx, metav1.ListOptions{}); rsErr == nil {
 			for i := range rsList.Items {
 				rs := &rsList.Items[i]
 				for _, ref := range rs.OwnerReferences {
@@ -190,6 +159,71 @@ func (s *SessionManager) SessionPods(ctx context.Context, cfg *SessionConfig, cl
 				}
 			}
 		}
+		return rsToDeploy
+	}
+
+	if usesDeployment {
+		hasReplicaSetOwner := false
+		for _, pod := range pods {
+			if pod.WorkloadKind == "ReplicaSet" {
+				hasReplicaSetOwner = true
+				break
+			}
+		}
+		if hasReplicaSetOwner {
+			clientset, err := s.manager.Clientset(ctx, cfg.HostID)
+			if err != nil {
+				return nil, err
+			}
+			rsMap := resolveReplicaSets(clientset)
+			for _, pod := range pods {
+				if pod.WorkloadKind == "ReplicaSet" {
+					if deployName, ok := rsMap[pod.WorkloadName]; ok {
+						pod.WorkloadKind = "Deployment"
+						pod.WorkloadName = deployName
+					}
+				}
+			}
+		}
+	}
+
+	expectedWorkloads := make([]string, 0, 2)
+	if cfg.IsHybrid() {
+		if cfg.HybridWorkloadName != "" {
+			expectedWorkloads = append(expectedWorkloads, cfg.HybridWorkloadName)
+		}
+	} else {
+		if cfg.MasterWorkloadName != "" {
+			expectedWorkloads = append(expectedWorkloads, cfg.MasterWorkloadName)
+		}
+		if cfg.WorkerWorkloadName != "" {
+			expectedWorkloads = append(expectedWorkloads, cfg.WorkerWorkloadName)
+		}
+	}
+	coveredWorkloads := make(map[string]bool, len(pods))
+	for _, pod := range pods {
+		if pod.WorkloadName != "" {
+			coveredWorkloads[pod.WorkloadName] = true
+		}
+	}
+	missingExpectedWorkload := false
+	for _, wl := range expectedWorkloads {
+		if !coveredWorkloads[wl] {
+			missingExpectedWorkload = true
+			break
+		}
+	}
+
+	if cfg.ManagementSource == ManagementSourceAdopted && len(expectedWorkloads) > 0 && missingExpectedWorkload {
+		clientset, err := s.manager.Clientset(ctx, cfg.HostID)
+		if err != nil {
+			return nil, err
+		}
+		list, err := clientset.CoreV1().Pods(cfg.Namespace).List(ctx, metav1.ListOptions{})
+		if err != nil {
+			return nil, fmt.Errorf("k8s: list pods failed: %w", err)
+		}
+		rsMap := resolveReplicaSets(clientset)
 		seen := map[string]bool{}
 		for _, pod := range pods {
 			seen[pod.Name] = true
@@ -198,7 +232,7 @@ func (s *SessionManager) SessionPods(ctx context.Context, cfg *SessionConfig, cl
 			pod := &list.Items[i]
 			info := podToInfo(pod)
 			if info.WorkloadKind == "ReplicaSet" {
-				if deployName, ok := rsToDeploy[info.WorkloadName]; ok {
+				if deployName, ok := rsMap[info.WorkloadName]; ok {
 					info.WorkloadKind = "Deployment"
 					info.WorkloadName = deployName
 				}
@@ -224,8 +258,6 @@ func (s *SessionManager) SessionPods(ctx context.Context, cfg *SessionConfig, cl
 	return pods, nil
 }
 
-// Scale 调整 master/worker 工作负载副本数（仅 StatefulSet/Deployment）。
-// Scale adjusts master/worker workload replicas (StatefulSet/Deployment only).
 func (s *SessionManager) Scale(ctx context.Context, cfg *SessionConfig, role string, replicas int) error {
 	if replicas < 0 {
 		return fmt.Errorf("k8s: replicas must be >= 0, got %d", replicas)
@@ -254,8 +286,6 @@ func (s *SessionManager) Scale(ctx context.Context, cfg *SessionConfig, role str
 	return nil
 }
 
-// GetReplicas 读取工作负载当前期望副本数，用于停止/启动对称恢复。
-// GetReplicas reads the current desired replicas so stop/start can restore symmetrically.
 func (s *SessionManager) GetReplicas(ctx context.Context, cfg *SessionConfig, role string) (int, error) {
 	clientset, err := s.manager.Clientset(ctx, cfg.HostID)
 	if err != nil {
@@ -289,9 +319,6 @@ func (s *SessionManager) GetReplicas(ctx context.Context, cfg *SessionConfig, ro
 	}
 }
 
-// RolloutRestart 通过重启注解触发工作负载滚动重启；role 为空时同时重启 master 与 worker。
-// RolloutRestart triggers a rolling restart via the restart annotation; an empty role
-// restarts both master and worker.
 func (s *SessionManager) RolloutRestart(ctx context.Context, cfg *SessionConfig, role string) error {
 	clientset, err := s.manager.Clientset(ctx, cfg.HostID)
 	if err != nil {
@@ -299,9 +326,7 @@ func (s *SessionManager) RolloutRestart(ctx context.Context, cfg *SessionConfig,
 	}
 	targets := []struct{ kind, name string }{}
 	if cfg.IsHybrid() {
-		// hybrid 形态只有单一工作负载：任意角色（含空）都收敛到它，避免误查不存在的分离 STS。
-		// Hybrid topology has a single workload: any role (including empty) converges on
-		// it instead of nonexistent separated StatefulSets.
+
 		targets = append(targets, struct{ kind, name string }{"StatefulSet", cfg.HybridWorkloadName})
 	} else {
 		if role == "" || role == "master" {
@@ -333,11 +358,6 @@ func (s *SessionManager) RolloutRestart(ctx context.Context, cfg *SessionConfig,
 	return nil
 }
 
-// UpgradeImage 不可变镜像升级：同时 Patch master/worker 容器镜像，K8s 原生执行 RollingUpdate；
-// 伴生 Proxy 的同步滚动由调用方追加 PatchProxyImage 完成。
-// UpgradeImage patches master/worker container images for immutable-tag upgrades and lets
-// K8s perform the RollingUpdate; the companion proxy rollout is done separately via
-// PatchProxyImage by the caller.
 func (s *SessionManager) UpgradeImage(ctx context.Context, cfg *SessionConfig, image string) error {
 	if strings.TrimSpace(image) == "" {
 		return fmt.Errorf("k8s: image is required")
@@ -360,9 +380,7 @@ func (s *SessionManager) UpgradeImage(ctx context.Context, cfg *SessionConfig, i
 		if err := patchWorkloadImage(ctx, clientset, cfg.Namespace, target.kind, target.name, image); err != nil {
 			return err
 		}
-		// 升级到私仓镜像时必须同步 imagePullSecrets，否则滚动后的新 Pod 拉取失败卡在 ImagePullBackOff。
-		// Upgrading to a private-registry image must sync imagePullSecrets, otherwise the
-		// rolled pods fail to pull and stall in ImagePullBackOff.
+
 		if len(cfg.ImagePullSecrets) > 0 {
 			if err := patchWorkloadImagePullSecrets(ctx, clientset, cfg.Namespace, target.kind, target.name, cfg.ImagePullSecrets); err != nil {
 				return err
@@ -372,9 +390,6 @@ func (s *SessionManager) UpgradeImage(ctx context.Context, cfg *SessionConfig, i
 	return nil
 }
 
-// patchWorkloadImagePullSecrets 合并写入工作负载的 imagePullSecrets（保留既有项）。
-// patchWorkloadImagePullSecrets merges imagePullSecrets into the workload pod spec,
-// keeping existing entries.
 func patchWorkloadImagePullSecrets(ctx context.Context, clientset kubernetes.Interface, ns, kind, name string, secrets []string) error {
 	if len(secrets) == 0 {
 		return nil
@@ -401,8 +416,6 @@ func patchWorkloadImagePullSecrets(ctx context.Context, clientset kubernetes.Int
 	}
 }
 
-// PatchProxyImage 同步滚动伴生 Proxy Deployment 的镜像。
-// PatchProxyImage rolls the companion proxy Deployment image in lockstep.
 func (s *SessionManager) PatchProxyImage(ctx context.Context, cfg *SessionConfig, deploymentName, image string) error {
 	if deploymentName == "" {
 		return nil
@@ -419,11 +432,7 @@ func (s *SessionManager) PatchProxyImage(ctx context.Context, cfg *SessionConfig
 	if err := patchWorkloadImage(ctx, clientset, cfg.Namespace, "Deployment", deploymentName, image); err != nil {
 		return err
 	}
-	// 伴生 Proxy 与引擎同镜像：升级到私仓镜像时若不同步 imagePullSecrets，
-	// Proxy 新 Pod 必卡 ImagePullBackOff 而引擎侧正常，形成半升级的隐蔽漂移。
-	// The companion proxy shares the engine image: without syncing imagePullSecrets on
-	// a private-registry upgrade the proxy's new pods stall in ImagePullBackOff while
-	// the engine rolls fine — a silent half-upgraded drift.
+
 	if len(cfg.ImagePullSecrets) > 0 {
 		if err := patchWorkloadImagePullSecrets(ctx, clientset, cfg.Namespace, "Deployment", deploymentName, cfg.ImagePullSecrets); err != nil {
 			return err
@@ -434,9 +443,7 @@ func (s *SessionManager) PatchProxyImage(ctx context.Context, cfg *SessionConfig
 
 func patchWorkloadImage(ctx context.Context, clientset kubernetes.Interface, ns, kind, name, image string) error {
 	patch := []byte(fmt.Sprintf(`{"spec":{"template":{"spec":{"containers":[{"name":%q,"image":%q}]}}}}`, name, image))
-	// 容器名与工作负载名一致（STX 部署契约）；adopted 场景容器名可能不同，退化为按第一容器 patch。
-	// Container name matches workload name per the STX deploy contract; for adopted clusters
-	// the container name may differ, so fall back to patching the first container.
+
 	switch kind {
 	case "StatefulSet", "":
 		sts, err := clientset.AppsV1().StatefulSets(ns).Get(ctx, name, metav1.GetOptions{})
@@ -468,8 +475,6 @@ func patchWorkloadImage(ctx context.Context, clientset kubernetes.Interface, ns,
 	return nil
 }
 
-// ReadConfigMap 读取集群 ConfigMap 全部键值。
-// ReadConfigMap reads all keys of the cluster ConfigMap.
 func (s *SessionManager) ReadConfigMap(ctx context.Context, cfg *SessionConfig) (map[string]string, error) {
 	clientset, err := s.manager.Clientset(ctx, cfg.HostID)
 	if err != nil {
@@ -490,9 +495,6 @@ func (s *SessionManager) ReadConfigMap(ctx context.Context, cfg *SessionConfig) 
 	return data, nil
 }
 
-// WriteConfigMapFile 更新 ConfigMap 单个键；可选随后滚动重启集群使配置生效。
-// WriteConfigMapFile updates one ConfigMap key; optionally rolling-restarts the cluster
-// afterwards to apply it.
 func (s *SessionManager) WriteConfigMapFile(ctx context.Context, cfg *SessionConfig, key, content string, restart bool) error {
 	if key == "" {
 		return fmt.Errorf("k8s: config key is required")
@@ -501,15 +503,22 @@ func (s *SessionManager) WriteConfigMapFile(ctx context.Context, cfg *SessionCon
 	if err != nil {
 		return err
 	}
-	cm, err := clientset.CoreV1().ConfigMaps(cfg.Namespace).Get(ctx, cfg.ConfigMapName, metav1.GetOptions{})
+	err = retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		cm, getErr := clientset.CoreV1().ConfigMaps(cfg.Namespace).Get(ctx, cfg.ConfigMapName, metav1.GetOptions{})
+		if getErr != nil {
+			return fmt.Errorf("k8s: get configmap %q failed: %w", cfg.ConfigMapName, getErr)
+		}
+		if cm.Data == nil {
+			cm.Data = map[string]string{}
+		}
+		cm.Data[key] = content
+		_, updateErr := clientset.CoreV1().ConfigMaps(cfg.Namespace).Update(ctx, cm, metav1.UpdateOptions{})
+		return updateErr
+	})
 	if err != nil {
-		return fmt.Errorf("k8s: get configmap %q failed: %w", cfg.ConfigMapName, err)
-	}
-	if cm.Data == nil {
-		cm.Data = map[string]string{}
-	}
-	cm.Data[key] = content
-	if _, err := clientset.CoreV1().ConfigMaps(cfg.Namespace).Update(ctx, cm, metav1.UpdateOptions{}); err != nil {
+		if strings.HasPrefix(err.Error(), "k8s:") {
+			return err
+		}
 		return fmt.Errorf("k8s: update configmap %q failed: %w", cfg.ConfigMapName, err)
 	}
 	if restart {
@@ -518,9 +527,6 @@ func (s *SessionManager) WriteConfigMapFile(ctx context.Context, cfg *SessionCon
 	return nil
 }
 
-// PodLogs 读取 Pod 日志；tailLines<=0 取默认 500，sinceTime 可选增量游标。
-// PodLogs reads pod logs; non-positive tailLines falls back to 500, and sinceTime is an
-// optional incremental cursor.
 func (s *SessionManager) PodLogs(ctx context.Context, cfg *SessionConfig, podName string, tailLines int64, sinceTime *time.Time) (string, error) {
 	clientset, err := s.manager.Clientset(ctx, cfg.HostID)
 	if err != nil {
@@ -529,7 +535,9 @@ func (s *SessionManager) PodLogs(ctx context.Context, cfg *SessionConfig, podNam
 	if tailLines <= 0 {
 		tailLines = 500
 	}
-	opts := &corev1.PodLogOptions{TailLines: &tailLines}
+	const maxLogBytes int64 = 2 * 1024 * 1024
+	limitBytes := maxLogBytes
+	opts := &corev1.PodLogOptions{TailLines: &tailLines, LimitBytes: &limitBytes}
 	if sinceTime != nil {
 		since := metav1.NewTime(*sinceTime)
 		opts.SinceTime = &since
@@ -539,16 +547,13 @@ func (s *SessionManager) PodLogs(ctx context.Context, cfg *SessionConfig, podNam
 		return "", fmt.Errorf("k8s: read pod %q logs failed: %w", podName, err)
 	}
 	defer stream.Close()
-	data, err := io.ReadAll(io.LimitReader(stream, 2*1024*1024))
+	data, err := io.ReadAll(io.LimitReader(stream, maxLogBytes))
 	if err != nil {
 		return "", fmt.Errorf("k8s: read pod %q logs stream failed: %w", podName, err)
 	}
 	return string(data), nil
 }
 
-// DeletePod 删除指定 Pod；工作负载控制器会自动重建，用于单 Pod 卡死时的强制轮换。
-// DeletePod deletes the given pod; the owning workload controller recreates it,
-// which is the Kubernetes-native way to force-rotate a single stuck pod.
 func (s *SessionManager) DeletePod(ctx context.Context, cfg *SessionConfig, podName string) error {
 	clientset, err := s.manager.Clientset(ctx, cfg.HostID)
 	if err != nil {
@@ -560,9 +565,6 @@ func (s *SessionManager) DeletePod(ctx context.Context, cfg *SessionConfig, podN
 	return nil
 }
 
-// WorkloadStatus 汇总 master/worker 工作负载的期望与就绪副本数，用于双校验健康检查第一段。
-// WorkloadStatus aggregates desired and ready replicas of master/worker workloads for the
-// first stage of the double health check.
 type WorkloadStatus struct {
 	Role         string `json:"role"`
 	WorkloadKind string `json:"workload_kind"`
@@ -574,10 +576,6 @@ type WorkloadStatus struct {
 	Exists       bool   `json:"exists"`
 }
 
-// GetWorkloadStatus 读取 master/worker 工作负载状态；资源不存在时 Exists=false 而非报错，
-// 便于健康检查输出明确原因。
-// GetWorkloadStatus reads master/worker workload status; missing resources yield Exists=false
-// instead of an error so health checks can surface explicit causes.
 func (s *SessionManager) GetWorkloadStatus(ctx context.Context, cfg *SessionConfig) ([]*WorkloadStatus, error) {
 	clientset, err := s.manager.Clientset(ctx, cfg.HostID)
 	if err != nil {

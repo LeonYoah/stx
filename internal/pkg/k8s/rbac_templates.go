@@ -70,8 +70,6 @@ func RenderMinimalRBACYAML(namespace string, managerSA ...string) string {
 	)
 }
 
-// 与前端 frontend/lib/k8s-rbac-templates.ts 保持逐字节一致（由 TestRBACTemplatesParityWithFrontendTS 强制校验）。
-// Must stay byte-for-byte aligned with frontend/lib/k8s-rbac-templates.ts (enforced by TestRBACTemplatesParityWithFrontendTS).
 func RenderMinimalRBACYAMLWithOptions(namespace, managerSA string, opts MinimalRBACOptions) string {
 	ns := normalizeTemplateNamespace(namespace)
 	manager := normalizeManagerSA(managerSA)
@@ -100,7 +98,7 @@ rules:
     verbs: ["get"]
   - apiGroups: [""]
     resources: ["services", "configmaps"]
-    verbs: ["get", "list", "create", "update"]
+    verbs: ["get", "list", "create", "update", "patch"]
   - apiGroups: [""]
     resources: ["serviceaccounts"]
     verbs: ["get", "list"]
@@ -109,7 +107,7 @@ rules:
     verbs: ["get", "list", "create", "update", "patch"]
   - apiGroups: ["apps"]
     resources: ["replicasets"]
-    verbs: ["list"]
+    verbs: ["get", "list"]
 `, manager, ns, manager, ns))
 
 	if opts.IncludeDeleteRules {
@@ -138,11 +136,14 @@ rules:
 `)
 	}
 	if opts.IncludeAppSubmitRules {
-		b.WriteString(`  # --- 可选块：支持提交与观测 Kubernetes Application 作业（零 delete 权限；job.conf Secret 随 Job TTL 自动回收）---
-  # --- Optional: Submit and observe Kubernetes Application jobs (zero-delete; job.conf Secret auto-GCs via Job TTL) ---
+		b.WriteString(`  # --- 可选块：支持提交、观测与回收 Kubernetes Application 作业（OwnerReference 级联清理，不授予 Secret/Service/常驻工作负载删除权）---
+  # --- Optional: Submit, observe, and reclaim Kubernetes Application jobs (OwnerReference cascades GC; no Secret/Service/workload delete) ---
   - apiGroups: ["batch"]
     resources: ["jobs"]
-    verbs: ["get", "list", "create", "patch"]
+    verbs: ["get", "list", "create", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["delete", "deletecollection"]
   - apiGroups: [""]
     resources: ["events"]
     verbs: ["list"]
@@ -234,7 +235,7 @@ metadata:
 rules:
   - apiGroups: [""]
     resources: ["pods"]
-    verbs: ["create", "list", "watch", "delete", "deletecollection"]
+    verbs: ["get", "list", "watch", "create", "delete", "deletecollection"]
   - apiGroups: ["batch"]
     resources: ["jobs"]
     verbs: ["get"]

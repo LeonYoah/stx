@@ -15,13 +15,6 @@
  * limitations under the License.
  */
 
-// Kubernetes 主机接入、凭据解析、双身份拆分、轮换与删除清理测试：
-// 覆盖 3 步宽抽屉（Step 1 连接方式与路径 → Step 2 Plan A 控制面 YAML + kubeconfig/token 解析 →
-// Step 3 4 阶段无状态预检 + 保存后引导）、详情页双 SA 独立区块、轮换先测后换与安全清理清单。
-// Tests for redesigned Kubernetes host onboarding, dual-SA isolation, rotation & cleanup:
-// 3-step Drawer (Step 1 access/prep → Step 2 Plan A control-plane YAML + kubeconfig/token →
-// Step 3 4-stage probe + post-save handoff), HostDetail dual-SA blocks, rotation, and safe delete cleanup.
-
 import {fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {NextIntlClientProvider} from 'next-intl';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
@@ -229,15 +222,12 @@ describe('Kubernetes Host Onboarding, Dual-SA Split, Rotation & Cleanup', () => 
 
     fireEvent.click(screen.getByTestId('host-type-kubernetes'));
     expect(screen.getByTestId('k8s-step-1')).toBeInTheDocument();
-    // Step 1 首屏直接可见可编辑命名空间且无 seatunnel-runner 干扰 / Step 1 exposes namespace cleanly with zero engine SA clutter
     expect(document.getElementById('k8s_namespace')).toHaveValue('seatunnel');
     expect(document.getElementById('k8s_default_service_account')).not.toBeInTheDocument();
 
-    // 选择集群外入口并验证流向说明切换 / Pick external endpoint via RadioCards
     fireEvent.click(screen.getByTestId('k8s-access-mode-external'));
     expect(screen.getByText(zh.host.k8sAccessFlowExternal)).toBeInTheDocument();
 
-    // Step 1 空名称走行内校验 / Empty host name validates inline
     fireEvent.click(screen.getByTestId('k8s-step1-next'));
     expect(document.getElementById('name-error')).toHaveTextContent(zh.host.errors.nameRequired);
     expect(toastError).not.toHaveBeenCalled();
@@ -247,7 +237,6 @@ describe('Kubernetes Host Onboarding, Dual-SA Split, Rotation & Cleanup', () => 
     });
     fireEvent.click(screen.getByTestId('k8s-step1-next'));
 
-    // Step 2：Plan A 纯控制面模板默认展开（因为默认选了先生成模板）且无引擎 SA / Step 2 shows Plan A control-plane YAML only
     expect(screen.getByTestId('k8s-step-2')).toBeInTheDocument();
     const yamlPre = screen.getByTestId('k8s-rbac-template-yaml');
     expect(yamlPre.textContent).toContain('name: stx-manager');
@@ -265,7 +254,6 @@ describe('Kubernetes Host Onboarding, Dual-SA Split, Rotation & Cleanup', () => 
     });
     expect(screen.queryByTestId('create-kubeconfig-warnings')).not.toBeInTheDocument();
 
-    // Step 3：无状态 4 阶段预检，通过前不落库 / Step 3 runs stateless 4-stage probe before persisting
     fireEvent.click(screen.getByTestId('k8s-step2-next'));
     await waitFor(() => {
       expect(testK8sDraftConnection).toHaveBeenCalledTimes(1);
@@ -274,7 +262,6 @@ describe('Kubernetes Host Onboarding, Dual-SA Split, Rotation & Cleanup', () => 
     expect(screen.getByTestId('k8s-guide-draft-notice')).toBeInTheDocument();
     expect(screen.getByTestId('k8s-guide-stage-list')).toHaveTextContent(zh.host.k8sGuide.stageRbac);
     expect(await screen.findByText('stx-manager')).toBeInTheDocument();
-    // 校验 optional 权限不误计入核心必选（应显示 核心 1/1 · 扩展 0/2） / Optional rules must not count as required
     expect(screen.getByTestId('k8s-connect-guide')).toHaveTextContent('核心 1/1 · 扩展 0/2');
     expect(screen.getByTestId('k8s-guide-rbac-details-toggle')).toBeInTheDocument();
 
@@ -296,41 +283,11 @@ describe('Kubernetes Host Onboarding, Dual-SA Split, Rotation & Cleanup', () => 
       });
     });
 
-    // 保存后出现可选预备引擎 SA 卡片：未建时拦截绑定，建好后一键检测并设为本主机默认
-    // Post-save optional engine SA card: blocks binding when missing, binds default once detected
-    expect(await screen.findByTestId('k8s-guide-engine-sa-card')).toBeInTheDocument();
-    fireEvent.click(screen.getByTestId('k8s-engine-sa-bind-btn'));
-    expect(await screen.findByTestId('k8s-engine-sa-bind-feedback')).toHaveTextContent(
-      'seatunnel-runner',
-    );
-    expect(updateHostSafe).not.toHaveBeenCalled();
-
-    listK8sNamespaceObjects.mockResolvedValueOnce(['default', 'seatunnel-runner']);
-    updateHostSafe.mockResolvedValueOnce({
-      success: true,
-      data: makeK8sHost({
-        id: 101,
-        name: 'k8s-dev',
-        k8s_namespace: 'seatunnel-dev',
-        k8s_access_mode: 'external',
-        k8s_default_service_account: 'seatunnel-runner',
-      }),
-    });
-    fireEvent.click(screen.getByTestId('k8s-engine-sa-bind-btn'));
-    await waitFor(() => {
-      expect(updateHostSafe).toHaveBeenCalledWith(101, {
-        k8s_default_service_account: 'seatunnel-runner',
-      });
-    });
-    expect(screen.getByTestId('k8s-guide-saved-engine-sa-chip')).toHaveTextContent(
-      'seatunnel-runner',
-    );
-
-    // 保存后出现前往部署集群出口 / Post-save banner exposes Deploy Cluster CTA
     const deployBtn = await screen.findByTestId('k8s-guide-deploy-cluster');
+    expect(screen.queryByTestId('k8s-guide-engine-sa-card')).not.toBeInTheDocument();
     fireEvent.click(deployBtn);
     expect(onDeployCluster).toHaveBeenCalledTimes(1);
-    expect(onSuccess).toHaveBeenCalledTimes(2);
+    expect(onSuccess).toHaveBeenCalledTimes(1);
   });
 
   it('CreateHostDialog Step 2 prep=existing collapses RBAC template, strips wrapped JWT, and warns on skip TLS', async () => {
@@ -378,7 +335,7 @@ describe('Kubernetes Host Onboarding, Dual-SA Split, Rotation & Cleanup', () => 
     expect(createHostSafe).not.toHaveBeenCalled();
   });
 
-  it('HostDetail separates control-plane & engine SA sections, verifies before rotating credential, and keeps edit mode-exclusive', async () => {
+  it('HostDetail focuses on control-plane RBAC without runner SA guide, verifies before rotating credential, and keeps edit mode-exclusive', async () => {
     const updatedHost = makeK8sHost({
       k8s_auth_mode: 'token',
       has_k8s_token: true,
@@ -404,15 +361,8 @@ describe('Kubernetes Host Onboarding, Dual-SA Split, Rotation & Cleanup', () => 
     expect(screen.getByTestId('host-detail-k8s-expiry')).toHaveTextContent(
       zh.host.k8sCredentialExpired,
     );
-    // 详情页独立渲染引擎默认运行身份区块及独立模板 / Separate engine SA block with standalone YAML template
-    const engineSection = screen.getByTestId('host-detail-engine-sa-section');
-    expect(engineSection).toHaveTextContent(zh.host.k8sEngineSaAutoLabel);
-    fireEvent.click(screen.getByTestId('k8s-engine-sa-template-toggle'));
-    const engineYaml = screen.getByTestId('k8s-engine-sa-template-yaml');
-    expect(engineYaml.textContent).toContain('name: seatunnel-runner');
-    expect(engineYaml.textContent).not.toContain('stx-manager');
+    expect(screen.queryByTestId('host-detail-engine-sa-section')).not.toBeInTheDocument();
 
-    // 轮换凭据弹窗：未通过探测前不能提交 / Rotation dialog disables Apply until probed
     fireEvent.click(screen.getByTestId('k8s-rotate-credential-btn'));
     expect(await screen.findByTestId('k8s-rotate-dialog')).toBeInTheDocument();
     expect(screen.getByTestId('k8s-rotate-apply-btn')).toBeDisabled();

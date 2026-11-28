@@ -89,7 +89,6 @@ func TestK8sApplicationBackendSubmitReconcileRecoverCancelEvents(t *testing.T) {
 	syncSvc.SetApplicationClusterProvider(clusterSvc)
 	syncSvc.RegisterApplicationBackend(NewK8sApplicationBackend(k8sMgr, nil))
 
-	// 创建目录与任务指向父模板 / Create folder & task pointing to parent template
 	folder, err := syncSvc.CreateTask(ctx, &CreateTaskRequest{
 		NodeType: string(TaskNodeTypeFolder),
 		Name:     "k8s-app-folder",
@@ -119,8 +118,6 @@ func TestK8sApplicationBackendSubmitReconcileRecoverCancelEvents(t *testing.T) {
 		t.Fatalf("publish task: %v", err)
 	}
 
-	// 1) 提交任务：验证 cluster_id 留在父模板且自动登记临时实例
-	// 1) Submit task: verify cluster_id stays on parent template and ephemeral instance is auto-registered
 	job, err := syncSvc.SubmitTask(ctx, task.ID, 1, nil)
 	if err != nil {
 		t.Fatalf("SubmitTask on K8s Application template failed: %v", err)
@@ -134,7 +131,6 @@ func TestK8sApplicationBackendSubmitReconcileRecoverCancelEvents(t *testing.T) {
 		t.Fatalf("expected application_id and ephemeral_cluster_id in submit_spec, got %+v", job.SubmitSpec)
 	}
 
-	// 2) 隔离边界 2：禁止新建或修改任务绑定到临时实例 / Boundary #2: forbid targeting ephemeral cluster
 	if _, err := syncSvc.CreateTask(ctx, &CreateTaskRequest{
 		ParentID:      &folder.ID,
 		NodeType:      string(TaskNodeTypeFile),
@@ -147,8 +143,6 @@ func TestK8sApplicationBackendSubmitReconcileRecoverCancelEvents(t *testing.T) {
 		t.Fatalf("expected ErrEphemeralClusterTargetForbidden, got %v", err)
 	}
 
-	// 3) 模拟 K8s Pod 运行与 Event 并验证对账 + Events 接口
-	// 3) Simulate running K8s Job/Pod + Event and verify reconcile + K8s Events API
 	createdJob, err := cs.BatchV1().Jobs("app-ns").Get(ctx, appID, metav1.GetOptions{})
 	if err != nil {
 		t.Fatalf("expected K8s Job %q to exist: %v", appID, err)
@@ -195,7 +189,6 @@ func TestK8sApplicationBackendSubmitReconcileRecoverCancelEvents(t *testing.T) {
 		t.Fatalf("unexpected K8s events: err=%v res=%+v", err, evRes)
 	}
 
-	// 4) RecoverJob 必须生成新的 PlatformJobID + 携带 restore_job_id / RecoverJob generates new jobId + restore_job_id
 	recovered, err := syncSvc.RecoverJob(ctx, job.ID, 1, nil)
 	if err != nil {
 		t.Fatalf("RecoverJob failed: %v", err)
@@ -207,7 +200,6 @@ func TestK8sApplicationBackendSubmitReconcileRecoverCancelEvents(t *testing.T) {
 		t.Fatalf("expected restore_job_id=%q, got %q", job.EngineJobID, gotRestore)
 	}
 
-	// 5) CancelJob 取消原始作业并同步临时实例状态 / CancelJob terminates K8s Job & updates ephemeral row
 	canceled, err := syncSvc.CancelJob(ctx, job.ID, false)
 	if err != nil {
 		t.Fatalf("CancelJob failed: %v", err)
@@ -218,5 +210,77 @@ func TestK8sApplicationBackendSubmitReconcileRecoverCancelEvents(t *testing.T) {
 	ephAfter, _ := clusterSvc.Get(ctx, ephID)
 	if ephAfter.Status != clusterapp.ClusterStatusStopped {
 		t.Fatalf("expected ephemeral cluster stopped after cancel, got %s", ephAfter.Status)
+	}
+}
+
+func TestK8sApplicationBackendReconcileBatchSkipsNPlusOneInSameNamespace(t *testing.T) {
+	ctx := context.Background()
+	cs := fake.NewSimpleClientset()
+	getJobCalls := 0
+	cs.PrependReactor("get", "jobs", func(k8stesting.Action) (bool, runtime.Object, error) {
+		getJobCalls++
+		return false, nil, nil
+	})
+	k8sMgr := k8s.NewClientManagerWithFactory(
+		func(_ context.Context, _ uint) (*k8s.Credentials, error) {
+			return &k8s.Credentials{AuthMode: k8s.AuthModeToken, APIURL: "https://127.0.0.1:6443", Token: "tok"}, nil
+		},
+		func(_ *rest.Config) (kubernetes.Interface, error) { return cs, nil },
+	)
+
+	backend := NewK8sApplicationBackend(k8sMgr, nil)
+	tpl := &clusterapp.Cluster{
+		ID:        1,
+		InfraType: string(infra.TypeK8sAppTemplate),
+		Config: clusterapp.ClusterConfig{
+			"kubernetes_application": map[string]interface{}{
+				"host_id":         1,
+				"namespace":       "app-ns",
+				"image":           "apache/seatunnel:3.1.0",
+				"service_account": "seatunnel-application",
+			},
+		},
+	}
+
+	results, err := backend.ReconcileBatch(ctx, tpl, []*JobInstance{
+		{
+			ID: 10,
+			SubmitSpec: JSONMap{
+				submitSpecAppIDKey:        "expired-same-ns-1",
+				submitSpecAppNamespaceKey: "app-ns",
+			},
+		},
+		{
+			ID: 11,
+			SubmitSpec: JSONMap{
+				submitSpecAppIDKey:        "expired-same-ns-2",
+				submitSpecAppNamespaceKey: "",
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("ReconcileBatch failed: %v", err)
+	}
+	if len(results) != 2 || !results[0].ObserveMissing || !results[1].ObserveMissing {
+		t.Fatalf("expected both expired same-ns jobs marked ObserveMissing, got %+v", results)
+	}
+	if getJobCalls != 0 {
+		t.Fatalf("expected 0 N+1 GetApplicationStatus job gets in same namespace, got %d", getJobCalls)
+	}
+
+	_, err = backend.ReconcileBatch(ctx, tpl, []*JobInstance{
+		{
+			ID: 12,
+			SubmitSpec: JSONMap{
+				submitSpecAppIDKey:        "cross-ns-job",
+				submitSpecAppNamespaceKey: "other-ns",
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("ReconcileBatch cross-ns failed: %v", err)
+	}
+	if getJobCalls != 1 {
+		t.Fatalf("expected 1 GetApplicationStatus fallback for different namespace, got %d", getJobCalls)
 	}
 }

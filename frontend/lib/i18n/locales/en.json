@@ -1285,7 +1285,7 @@
     "k8sRbacOptSecret": "Auto-create image pull Secrets",
     "k8sRbacOptSecretDesc": "Skip when pull Secrets are pre-created",
     "k8sRbacOptAppSubmit": "Kubernetes Application job submission",
-    "k8sRbacOptAppSubmitDesc": "Zero-delete: grants batch/jobs CRUD (no delete), events list, and write-only job.conf Secret create (recommended)",
+    "k8sRbacOptAppSubmitDesc": "Grants batch/jobs & pods lifecycle cleanup, events list, and write-only job.conf Secret create (no Secret/Service/workload delete)",
     "k8sRbacTemplateYamlLabel": "Control-Plane Manifest",
     "k8sRbacTemplateTokenLabel": "Mint {sa} Token",
     "k8sRbacTemplateTokenHint": "Pipe to | pbcopy to avoid terminal line wraps",

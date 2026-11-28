@@ -15,13 +15,6 @@
  * limitations under the License.
  */
 
-// 集群注册（纳管）与部署向导中的 Kubernetes 融合流程测试：
-// 1. CreateClusterDialog 切到 Kubernetes 后自动发现并保留 Deployment workload_kind 与 image；
-// 2. ClusterDeployWizard 切到 Kubernetes 后收起裸机步骤条并提交 stx_deployed 请求。
-// Unified Kubernetes cluster registration (adopt) & deployment wizard tests:
-// 1. CreateClusterDialog switches to Kubernetes, discovers a Deployment cluster, and preserves workload_kind + image;
-// 2. ClusterDeployWizard switches to Kubernetes, hides the bare-metal stepper, and submits stx_deployed payload.
-
 import {fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {NextIntlClientProvider} from 'next-intl';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
@@ -289,16 +282,12 @@ describe('Unified Kubernetes Cluster Flows', () => {
       </NextIntlClientProvider>,
     );
 
-    // 裸机 7 步；切到 Kubernetes 后变 6 步（跳过 plugins）。
-    // Bare-metal has 7 steps; switching to Kubernetes yields 6 (plugins skipped).
     expect(screen.getByText('1 / 7')).toBeInTheDocument();
     fireEvent.click(
       screen.getByRole('button', {name: zh.host.types.kubernetes}),
     );
     expect(await screen.findByText('1 / 6')).toBeInTheDocument();
 
-    // Step1 basic（2B 同构）：名称 + 自动选中的 K8s 主机/命名空间 + 镜像选择。
-    // Step 1 basic (2B isomorphic): name, auto-selected K8s host/namespace, and image picker.
     fireEvent.change(await screen.findByTestId('k8s-name-input'), {
       target: {value: 'k8s-prod'},
     });
@@ -311,23 +300,15 @@ describe('Unified Kubernetes Cluster Flows', () => {
     });
     fireEvent.click(screen.getByRole('button', {name: zh.common.next}));
 
-    // Step2 hosts：纯副本与资源配比。
-    // Step 2 hosts: replicas and compute resources.
     expect(await screen.findByTestId('k8s-resources-step')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', {name: zh.common.next}));
 
-    // Step3 config：默认直达。
-    // Step 3 config: defaults pass straight through.
     expect(await screen.findByTestId('k8s-config-step')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', {name: zh.common.next}));
 
-    // Step4 precheck：真实端点结果渲染后进入部署步。
-    // Step 4 precheck: the real endpoint result renders before entering deploy.
     expect(await screen.findByTestId('k8s-precheck-item-api_connectivity')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', {name: zh.common.next}));
 
-    // Step5 deploy：自动启动并提交扩展负载。
-    // Step 5 deploy: auto-starts and submits the extended payload.
     await waitFor(() => {
       expect(createKubernetesCluster).toHaveBeenCalledTimes(1);
     });
@@ -350,11 +331,11 @@ describe('Unified Kubernetes Cluster Flows', () => {
     );
   });
 
-  it('K8sResourcesStep excludes control-plane stx-manager and renders standalone engine SA template with refresh', async () => {
+  it('K8sResourcesStep excludes control-plane stx-manager and keeps ServiceAccount optional without runner SA YAML guide', async () => {
     listK8sNamespaceObjects.mockImplementation(
       async (_hostId: number, _ns: string, kind: string) => {
         if (kind === 'serviceaccounts') {
-          return ['stx-manager', 'default', 'seatunnel-runner'];
+          return ['stx-manager', 'default', 'custom-sa'];
         }
         return [];
       },
@@ -379,23 +360,14 @@ describe('Unified Kubernetes Cluster Flows', () => {
 
     fireEvent.click(screen.getByTestId('k8s-advanced-toggle'));
     expect(screen.queryByTestId('k8s-checkpoint-pvc')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('k8s-engine-sa-template-toggle')).not.toBeInTheDocument();
     await waitFor(() => {
       expect(screen.getByTestId('k8s-service-account')).toHaveAttribute('role', 'combobox');
     });
     const saSelect = screen.getByTestId('k8s-service-account');
     fireEvent.keyDown(saSelect, {key: 'ArrowDown'});
-    expect(await screen.findByRole('option', {name: 'seatunnel-runner'})).toBeInTheDocument();
+    expect(await screen.findByRole('option', {name: 'custom-sa'})).toBeInTheDocument();
     expect(screen.queryByRole('option', {name: 'stx-manager'})).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByTestId('k8s-engine-sa-template-toggle'));
-    const yaml = screen.getByTestId('k8s-engine-sa-template-yaml');
-    expect(yaml.textContent).toContain('name: seatunnel-runner');
-    expect(yaml.textContent).not.toContain('stx-manager');
-
-    fireEvent.click(screen.getByTestId('k8s-engine-sa-refresh-btn'));
-    await waitFor(() => {
-      expect(listK8sNamespaceObjects).toHaveBeenCalledWith(7, 'seatunnel', 'serviceaccounts');
-    });
   });
 
   it('deriveK8sSessionHeapMB mirrors backend 75% derivation and K8sResourcesStep supports editable heap with large-job 512MB hint', async () => {
@@ -476,7 +448,6 @@ describe('Unified Kubernetes Cluster Flows', () => {
     expect(screen.queryByTestId('k8s-pull-secret-section')).not.toBeInTheDocument();
     expect(screen.getByTestId('k8s-pull-secret-public-toggle')).toBeInTheDocument();
 
-    // 公开镜像点开折叠入口即可看到 2 选 1 切换（自动 | 指定已有 Secret）。
     fireEvent.click(screen.getByTestId('k8s-pull-secret-public-toggle'));
     expect(screen.getByTestId('k8s-pull-secret-section')).toBeInTheDocument();
     expect(screen.queryByRole('button', {name: zh.cluster.k8s.pullStrategyClusterGlobal})).not.toBeInTheDocument();
@@ -511,7 +482,6 @@ describe('Unified Kubernetes Cluster Flows', () => {
     fireEvent.click(screen.getByRole('button', {name: zh.cluster.k8s.pullStrategyManual}));
     expect(onChange).toHaveBeenCalledWith({strategy: 'manual', secretName: ''});
 
-    // 与主机 RBAC 联动：SA 未绑定且主机未授予 secrets 写权限（rbac_capabilities=[]）时自动收敛为 cluster_global。
     onChange.mockClear();
     listK8sNamespaceObjects.mockImplementation(async () => []);
     rerender(

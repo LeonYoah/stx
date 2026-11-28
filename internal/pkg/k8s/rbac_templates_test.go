@@ -108,10 +108,6 @@ func docCoversRule(doc parsedYAMLDoc, group, resource string, verb string) bool 
 	return false
 }
 
-// TestRenderMinimalRBACYAML 验证单命名空间控制面模板严格隔离 SeaTunnel 引擎运行身份，
-// 且完整覆盖 RBACRequiredRules 全部必需权限而不包含 ClusterRole 或 */proxy。
-// TestRenderMinimalRBACYAML verifies single-namespace control-plane YAML omits runner SA,
-// covers every rule in RBACRequiredRules, and never emits ClusterRole or */proxy.
 func TestRenderMinimalRBACYAML(t *testing.T) {
 	raw := RenderMinimalRBACYAML("seatunnel-prod", "stx-manager")
 	docs := decodeYAMLDocs(t, raw)
@@ -146,8 +142,7 @@ func TestRenderMinimalRBACYAML(t *testing.T) {
 			t.Fatalf("control-plane role missing required rule group=%q resource=%q verb=%q", rule.Group, res, rule.Verb)
 		}
 	}
-	// 默认控制面模板严格不含 delete、secrets，且不包含多余权限。
-	// Default control-plane template omits delete, secrets, and unused rules.
+
 	if docCoversRule(managerRole, "batch", "jobs", "delete") || docCoversRule(managerRole, "", "events", "list") || docCoversRule(managerRole, "", "pods", "create") {
 		t.Fatalf("control-plane role must not contain unused batch/jobs, events, or pods create rules")
 	}
@@ -163,8 +158,6 @@ func TestRenderMinimalRBACYAML(t *testing.T) {
 		t.Fatalf("unexpected token command: %q", cmd)
 	}
 
-	// 可选模块组合：开启 delete/secrets 精确反映在 YAML 中，且仍不包含 runner SA 与 proxy 子资源。
-	// Modular options: enabling delete/secrets updates YAML cleanly while keeping runner SA and proxy subresources out.
 	bare := RenderMinimalRBACYAMLWithOptions("seatunnel-prod", "stx-manager", MinimalRBACOptions{})
 	if strings.Contains(bare, DefaultSeaTunnelRunnerServiceAccount) || strings.Contains(bare, "services/proxy") || strings.Contains(bare, "pods/proxy") || strings.Contains(bare, `resources: ["secrets"]`) || strings.Contains(bare, `"delete"`) {
 		t.Fatalf("expected bare control-plane YAML without optional blocks, got:\n%s", bare)
@@ -193,8 +186,6 @@ func TestRenderMinimalRBACYAML(t *testing.T) {
 	}
 }
 
-// TestRenderSeaTunnelRunnerRBACYAML 验证引擎运行账号模板严格独立且只读。
-// TestRenderSeaTunnelRunnerRBACYAML verifies standalone engine runner YAML stays read-only and isolated.
 func TestRenderSeaTunnelRunnerRBACYAML(t *testing.T) {
 	raw := RenderSeaTunnelRunnerRBACYAML("seatunnel-prod", "st-runner")
 	if strings.Contains(raw, DefaultSTXManagerServiceAccount) || strings.Contains(raw, "ClusterRole") {
@@ -236,11 +227,8 @@ func TestRenderSeaTunnelRunnerRBACYAML(t *testing.T) {
 	}
 }
 
-// TestParseBearerTokenServiceAccountAndErrorClassification 验证 JWT 身份解析与错误码分类。
-// TestParseBearerTokenServiceAccountAndErrorClassification verifies JWT sub parsing and error classification.
 func TestParseBearerTokenServiceAccountAndErrorClassification(t *testing.T) {
-	// eyJzdWIiOiJzeXN0ZW06c2VydmljZWFjY291bnQ6c2VhdHVubmVsLWZ1bGw6c3R4LW1hbmFnZXItZnVsbCJ9
-	// = {"sub":"system:serviceaccount:seatunnel-full:stx-manager-full"}
+
 	jwt := "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJzeXN0ZW06c2VydmljZWFjY291bnQ6c2VhdHVubmVsLWZ1bGw6c3R4LW1hbmFnZXItZnVsbCJ9.sig"
 	ns, sa := ParseBearerTokenServiceAccount(jwt)
 	if ns != "seatunnel-full" || sa != "stx-manager-full" {
@@ -257,14 +245,6 @@ func TestParseBearerTokenServiceAccountAndErrorClassification(t *testing.T) {
 	}
 }
 
-// TestDeployAndUninstall_SingleNamespaceMinimalRBAC 验证单命名空间最小权限下：
-// 1) Namespaces().Get 返回 403 时 Deploy 不中断，且 CreateRBAC=false 不创建 Role/RoleBinding/SA；
-// 2) 指定 runnerSA（或留空）准确写入 StatefulSet ServiceAccountName；
-// 3) Uninstall 遇到 Roles/RoleBindings/SA 403 Forbidden 时容忍跳过并完成其余工作负载回收。
-// TestDeployAndUninstall_SingleNamespaceMinimalRBAC verifies single-NS minimal RBAC:
-// 1) 403 on Namespaces().Get does not fail Deploy, and CreateRBAC=false skips RBAC creation;
-// 2) runner SA or empty SA maps accurately to StatefulSet.Spec.Template.Spec.ServiceAccountName;
-// 3) Uninstall ignores 403 on optional per-cluster RBAC cleanup.
 func TestDeployAndUninstall_SingleNamespaceMinimalRBAC(t *testing.T) {
 	client := fake.NewSimpleClientset(&corev1.ServiceAccount{
 		ObjectMeta: metav1.ObjectMeta{Name: DefaultSeaTunnelRunnerServiceAccount, Namespace: "ns-min"},
@@ -307,22 +287,20 @@ func TestDeployAndUninstall_SingleNamespaceMinimalRBAC(t *testing.T) {
 	if masterSTS.Spec.Template.Spec.ServiceAccountName != DefaultSeaTunnelRunnerServiceAccount {
 		t.Fatalf("master SA=%q want %q", masterSTS.Spec.Template.Spec.ServiceAccountName, DefaultSeaTunnelRunnerServiceAccount)
 	}
+	if masterSTS.Spec.Template.Spec.AutomountServiceAccountToken != nil {
+		t.Fatalf("custom SA should leave AutomountServiceAccountToken nil, got %v", *masterSTS.Spec.Template.Spec.AutomountServiceAccountToken)
+	}
 
-	// Uninstall 必须容忍 Roles/RoleBindings 403 并成功删除工作负载。
-	// Uninstall must tolerate 403 on Roles/RoleBindings and finish reclaiming workloads.
 	if err := sm.Uninstall(context.Background(), cfg, "min"); err != nil {
 		t.Fatalf("uninstall under single-namespace minimal RBAC failed: %v", err)
 	}
 	if _, err := client.AppsV1().StatefulSets("ns-min").Get(context.Background(), "min-master", metav1.GetOptions{}); !apierrors.IsNotFound(err) {
 		t.Fatalf("expected master statefulset to be deleted, got %v", err)
 	}
-	// 预建的 runner SA 未带 stx 归属标签，不得被删除。
-	// Pre-created runner SA without STX ownership labels must stay untouched.
 	if _, err := client.CoreV1().ServiceAccounts("ns-min").Get(context.Background(), DefaultSeaTunnelRunnerServiceAccount, metav1.GetOptions{}); err != nil {
 		t.Fatalf("runner SA must remain intact after uninstall: %v", err)
 	}
 
-	// Empty SA with CreateRBAC=false keeps ServiceAccountName empty (uses namespace default).
 	cfgEmptySA := testSessionConfig()
 	cfgEmptySA.Namespace = "ns-min"
 	cfgEmptySA.ServiceAccount = ""
@@ -341,6 +319,9 @@ func TestDeployAndUninstall_SingleNamespaceMinimalRBAC(t *testing.T) {
 	if strings.TrimSpace(sts2.Spec.Template.Spec.ServiceAccountName) != "" {
 		t.Fatalf("expected empty ServiceAccountName when CreateRBAC=false and SA unset, got %q", sts2.Spec.Template.Spec.ServiceAccountName)
 	}
+	if sts2.Spec.Template.Spec.AutomountServiceAccountToken == nil || *sts2.Spec.Template.Spec.AutomountServiceAccountToken {
+		t.Fatalf("expected AutomountServiceAccountToken=false when SA unset, got %v", sts2.Spec.Template.Spec.AutomountServiceAccountToken)
+	}
 }
 
 func TestRenderAppSubmitAndAppRunnerRBACYAML(t *testing.T) {
@@ -355,10 +336,16 @@ func TestRenderAppSubmitAndAppRunnerRBACYAML(t *testing.T) {
 		}
 	}
 	for _, want := range []struct{ group, res, verb string }{
+		{"", "services", "patch"},
+		{"", "configmaps", "patch"},
+		{"apps", "replicasets", "get"},
 		{"batch", "jobs", "get"},
 		{"batch", "jobs", "list"},
 		{"batch", "jobs", "create"},
 		{"batch", "jobs", "patch"},
+		{"batch", "jobs", "delete"},
+		{"", "pods", "delete"},
+		{"", "pods", "deletecollection"},
 		{"", "events", "list"},
 		{"", "secrets", "create"},
 	} {
@@ -367,16 +354,16 @@ func TestRenderAppSubmitAndAppRunnerRBACYAML(t *testing.T) {
 		}
 	}
 	for _, forbidden := range []struct{ group, res, verb string }{
-		{"batch", "jobs", "delete"},
-		{"", "pods", "delete"},
-		{"", "pods", "deletecollection"},
+		{"", "persistentvolumeclaims", "get"},
+		{"apps", "statefulsets", "delete"},
+		{"apps", "deployments", "delete"},
 		{"", "services", "delete"},
 		{"", "configmaps", "delete"},
 		{"", "secrets", "get"},
 		{"", "secrets", "delete"},
 	} {
 		if docCoversRule(managerRole, forbidden.group, forbidden.res, forbidden.verb) {
-			t.Fatalf("zero-delete app-submit role must not include %s/%s:%s", forbidden.group, forbidden.res, forbidden.verb)
+			t.Fatalf("app-submit role must not include %s/%s:%s", forbidden.group, forbidden.res, forbidden.verb)
 		}
 	}
 
@@ -418,6 +405,7 @@ func TestRenderAppSubmitAndAppRunnerRBACYAML(t *testing.T) {
 		t.Fatalf("expected seatunnel-application ServiceAccount in ns-app")
 	}
 	for _, want := range []struct{ group, res, verb string }{
+		{"", "pods", "get"},
 		{"", "pods", "create"},
 		{"", "pods", "list"},
 		{"", "pods", "watch"},

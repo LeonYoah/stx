@@ -37,40 +37,27 @@ import (
 	"github.com/LeonYoah/stx/internal/pkg/locale"
 	"github.com/LeonYoah/stx/internal/seatunnel"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// ErrK8sHostInvalid 表示创建 K8s 集群时引用的主机不存在或类型不符。
-// ErrK8sHostInvalid means the referenced host is missing or not a kubernetes host.
 var ErrK8sHostInvalid = errors.New("cluster: k8s host invalid or not kubernetes type")
 
-// ErrEventCallbackLoopback 事件通道回调地址为回环/未指定地址，引擎 Pod 内无法到达控制面。
-// ErrEventCallbackLoopback rejects loopback/unspecified event callback addresses that
-// engine pods can never reach the control plane through.
 var ErrEventCallbackLoopback = errors.New("cluster: event channel callback URL host is loopback; inside engine pods it resolves to the container itself, not the STX control plane")
 
-// SetK8sDependencies 注入 K8s 依赖；jarLoader 读取伴生 Proxy jar 字节，生产实现从 lib/ 加载。
-// SetK8sDependencies injects K8s dependencies; jarLoader loads companion proxy jar bytes
-// (production implementation reads from lib/).
 func (s *Service) SetK8sDependencies(mgr *k8s.ClientManager, jarLoader k8s.ProxyJarLoader, hostTypeChecker K8sHostTypeChecker) {
 	s.k8sManager = mgr
 	s.k8sJarLoader = jarLoader
 	s.k8sHostTypeChecker = hostTypeChecker
 }
 
-// K8sHostTypeChecker 解耦 host 域：只回答「该主机是否为 kubernetes 类型」。
-// K8sHostTypeChecker decouples the host domain: it only answers whether a host is kubernetes-typed.
 type K8sHostTypeChecker func(ctx context.Context, hostID uint) (isK8s bool, err error)
 
-// K8sClusterCreateRequest 是 K8s 集群创建请求（纳管或一键部署共用）。
-// K8sClusterCreateRequest is the K8s cluster creation request shared by adopt and deploy flows.
 type K8sClusterCreateRequest struct {
 	Name        string `json:"name" binding:"required"`
 	ClusterCode string `json:"cluster_code"`
 	Description string `json:"description"`
 	Version     string `json:"version"`
 	HostID      uint   `json:"host_id" binding:"required"`
-	// management_source: adopted / stx_deployed
+
 	ManagementSource   string `json:"management_source" binding:"required"`
 	Namespace          string `json:"namespace" binding:"required"`
 	AccessMode         string `json:"access_mode"`
@@ -93,8 +80,7 @@ type K8sClusterCreateRequest struct {
 	MetricsPath        string `json:"metrics_path"`
 	ConfigMapName      string `json:"configmap_name"`
 	LabelSelector      string `json:"label_selector"`
-	// JavaProxy STX Java Proxy 配置；缺省自动托管部署。
-	// JavaProxy holds STX Java Proxy settings; managed deployment is the default.
+
 	JavaProxyMode        string `json:"java_proxy_mode"`
 	JavaProxyJVMOpts     string `json:"java_proxy_jvm_opts"`
 	JavaProxyExternalURL string `json:"java_proxy_external_url"`
@@ -107,17 +93,14 @@ type K8sClusterCreateRequest struct {
 	CheckpointPVC        string `json:"checkpoint_pvc"`
 	DataStorageClass     string `json:"data_storage_class"`
 	DataSize             string `json:"data_size"`
-	// 统一创建向导扩展字段：均为可选，空值保持既有渲染行为。
-	// Unified wizard extension fields: all optional, empty keeps existing rendering.
+
 	ImagePullStrategy string `json:"image_pull_strategy"`
 	ImagePullSecrets  string `json:"image_pull_secrets"`
-	DeploymentMode   string `json:"deployment_mode"`
-	HybridReplicas   int    `json:"hybrid_replicas"`
-	HybridCPU        string `json:"hybrid_cpu"`
-	HybridMemory     string `json:"hybrid_memory"`
-	// JVM/Runtime/Checkpoint/IMAP 草稿直接复用 k8s 包类型，前后端同构。
-	// JVM/Runtime/Checkpoint/IMAP drafts reuse the k8s package types so frontend and
-	// backend share one shape.
+	DeploymentMode    string `json:"deployment_mode"`
+	HybridReplicas    int    `json:"hybrid_replicas"`
+	HybridCPU         string `json:"hybrid_cpu"`
+	HybridMemory      string `json:"hybrid_memory"`
+
 	EnableEventChannel bool                      `json:"enable_event_channel"`
 	STXCallbackURL     string                    `json:"stx_callback_url"`
 	JVM                *k8s.SessionJVMConfig     `json:"jvm,omitempty"`
@@ -126,9 +109,6 @@ type K8sClusterCreateRequest struct {
 	IMAP               *k8s.SessionStorageSpec   `json:"imap,omitempty"`
 }
 
-// sessionConfigFromRequest 将请求映射为 SessionConfig 并应用默认值与端口契约校验。
-// sessionConfigFromRequest maps the request into a SessionConfig, applying defaults and
-// port-contract validation.
 func sessionConfigFromRequest(req *K8sClusterCreateRequest) (*k8s.SessionConfig, error) {
 	cfg := &k8s.SessionConfig{
 		HostID:             req.HostID,
@@ -196,11 +176,6 @@ func sessionConfigFromRequest(req *K8sClusterCreateRequest) (*k8s.SessionConfig,
 	return cfg, nil
 }
 
-// deploymentModeFromRequest 按请求形态写集群实体，hybrid 误判会导致健康检查与生命周期
-// 全部按分离双 workload 统计而永远红。
-// deploymentModeFromRequest persists the requested topology onto the cluster entity;
-// misclassifying hybrid makes health checks and lifecycle expect two separated workloads
-// and stay red forever.
 func deploymentModeFromRequest(req *K8sClusterCreateRequest) DeploymentMode {
 	if strings.EqualFold(strings.TrimSpace(req.DeploymentMode), "hybrid") {
 		return DeploymentModeHybrid
@@ -208,8 +183,6 @@ func deploymentModeFromRequest(req *K8sClusterCreateRequest) DeploymentMode {
 	return DeploymentModeSeparated
 }
 
-// k8sConfigJSON 将 SessionConfig 序列化为 Config["kubernetes"] 的 JSON 对象。
-// k8sConfigJSON serializes the SessionConfig into the Config["kubernetes"] JSON object.
 func k8sConfigJSON(cfg *k8s.SessionConfig) (map[string]interface{}, error) {
 	raw, err := json.Marshal(cfg)
 	if err != nil {
@@ -222,8 +195,6 @@ func k8sConfigJSON(cfg *k8s.SessionConfig) (map[string]interface{}, error) {
 	return out, nil
 }
 
-// K8sProxyStatus 伴生 Proxy 健康视图，保存接口一并返回给前端展示。
-// K8sProxyStatus is the companion proxy health view returned alongside save responses.
 type K8sProxyStatus struct {
 	Healthy    bool     `json:"healthy"`
 	Message    string   `json:"message,omitempty"`
@@ -232,20 +203,12 @@ type K8sProxyStatus struct {
 	ServiceURL string   `json:"service_url,omitempty"`
 }
 
-// CreateKubernetesResult 创建结果：集群实体 + 伴生 Proxy 状态（失败不阻断保存）。
-// CreateKubernetesResult pairs the cluster entity with companion proxy status
-// (proxy failure does not block saving).
 type CreateKubernetesResult struct {
 	Cluster             *Cluster        `json:"cluster"`
 	ProxyStatus         *K8sProxyStatus `json:"proxy_status,omitempty"`
 	EventChannelWarning string          `json:"event_channel_warning,omitempty"`
 }
 
-// CreateKubernetes 创建 K8s 集群：stx_deployed 先落 K8s 资源，adopted 直接引用既有 Workload；
-// 两者保存后都自动拉起伴生 Proxy 并经 K8sTransport 探活 /healthz。
-// CreateKubernetes creates a K8s cluster: stx_deployed provisions K8s resources first while
-// adopted references existing workloads; both auto-start the companion proxy after saving and
-// probe /healthz through K8sTransport.
 func (s *Service) CreateKubernetes(ctx context.Context, req *K8sClusterCreateRequest) (*CreateKubernetesResult, error) {
 	if s.k8sManager == nil {
 		return nil, errors.New("cluster: k8s dependencies not configured")
@@ -273,18 +236,12 @@ func (s *Service) CreateKubernetes(ctx context.Context, req *K8sClusterCreateReq
 		code = SanitizeClusterCode(req.Name, 0)
 	}
 
-	// 纯校验全部前置：在任何 DB 写入与 K8s 资源创建之前失败直接返回，
-	// 不留半成品记录也无孤儿资源可清。
-	// All pure validation happens first: failures return before any DB write or
-	// K8s resource creation, leaving neither half-baked rows nor orphans to clean.
 	cfg, err := sessionConfigFromRequest(req)
 	if err != nil {
 		return nil, err
 	}
 	if req.EnableEventChannel && strings.TrimSpace(req.STXCallbackURL) != "" {
-		// 回环预检：用户显式覆写回环地址必然后报失败，在创建任何资源前 400。
-		// Loopback pre-check: an explicit loopback override guarantees report failure,
-		// so reject with 400 before creating any resource.
+
 		override := strings.TrimSpace(req.STXCallbackURL)
 		parsed, parseErr := urlpkg.Parse(override)
 		if parseErr != nil || parsed == nil || IsLoopbackCallbackHost(parsed.Hostname()) {
@@ -294,11 +251,7 @@ func (s *Service) CreateKubernetes(ctx context.Context, req *K8sClusterCreateReq
 
 	initialStatus := ClusterStatusCreated
 	if cfg.ManagementSource == k8s.ManagementSourceSTXDeployed {
-		// stx_deployed 初始即 deploying：部署中的集群由健康检查在 Pod 全部 Ready
-		// 且 master /overview 可达后自动收敛 running，绝不先谎报 running。
-		// stx_deployed starts as deploying: health checks converge it to running only
-		// after every pod is Ready and the master /overview answers — never lie
-		// running up front.
+
 		initialStatus = ClusterStatusDeploying
 	}
 	cluster := &Cluster{
@@ -312,19 +265,11 @@ func (s *Service) CreateKubernetes(ctx context.Context, req *K8sClusterCreateReq
 		K8sHostID:      &req.HostID,
 		Config:         ClusterConfig{},
 	}
-	// stx_deployed 采用确定性命名回填工作负载/服务/ConfigMap，保证伴生 Proxy 克隆与
-	// 后续运维（scale/rollout/logs）不依赖用户显式输入；adopted 必须保留用户输入的既有命名。
-	// stx_deployed backfills workload/service/ConfigMap names with deterministic naming so
-	// proxy cloning and later operations (scale/rollout/logs) don't depend on explicit input;
-	// adopted clusters must keep the user-supplied existing names.
+
 	if cfg.ManagementSource == k8s.ManagementSourceSTXDeployed {
 		names := k8s.ResourceNamesFor(cluster.EffectiveClusterCode())
 		if cfg.IsHybrid() {
-			// hybrid 形态只有混合 StatefulSet：回填 HybridWorkloadName 且保持分离命名为空，
-			// 避免运维操作误查不存在的 master/worker StatefulSet。
-			// Hybrid topology has only the mixed StatefulSet: backfill HybridWorkloadName and
-			// keep the separated names empty so operations never probe nonexistent
-			// master/worker StatefulSets.
+
 			if cfg.HybridWorkloadName == "" {
 				cfg.HybridWorkloadName = names.MasterSTS + "-hybrid"
 			}
@@ -350,11 +295,7 @@ func (s *Service) CreateKubernetes(ctx context.Context, req *K8sClusterCreateReq
 		}
 	}
 	if cfg.ManagementSource != k8s.ManagementSourceSTXDeployed {
-		// adopted 纳管先真查：namespace/workload/service/configmap 任一缺失即 400 列明，
-		// 不创建任何 DB 记录，避免脏数据。
-		// Adopted clusters are verified for real first: any missing
-		// namespace/workload/service/configmap yields a 400 listing every absent object,
-		// and no DB row is ever created.
+
 		if missing := verifyAdoptedK8sObjectsExist(ctx, s.k8sManager, cfg); len(missing) > 0 {
 			return nil, fmt.Errorf("%s: %s", locale.Pick(ctx, "纳管对象在 K8s 中不存在", "adoption targets missing in Kubernetes"), strings.Join(missing, "；"))
 		}
@@ -365,11 +306,7 @@ func (s *Service) CreateKubernetes(ctx context.Context, req *K8sClusterCreateReq
 	}
 
 	if cfg.ManagementSource == k8s.ManagementSourceSTXDeployed {
-		// 注册镜像携带私有仓库凭据时，先在目标 namespace 代建 dockerconfigjson Secret
-		// 并并入 imagePullSecrets：用户零 kubectl 操作即可拉取私有镜像。
-		// When the registered image carries private-registry credentials, materialize the
-		// dockerconfigjson secret in the target namespace and merge it into imagePullSecrets
-		// so private pulls need zero manual kubectl work.
+
 		if err := s.ensureK8sRegistryCredential(ctx, cfg, cluster); err != nil {
 			_ = s.repo.Delete(ctx, cluster.ID)
 			return nil, err
@@ -378,12 +315,7 @@ func (s *Service) CreateKubernetes(ctx context.Context, req *K8sClusterCreateReq
 		cfg.ServiceAccount = resolvedSA
 		deployer := k8s.NewSessionManager(s.k8sManager)
 		if _, err := deployer.Deploy(ctx, &k8s.DeployOptions{Config: cfg, ClusterCode: cluster.EffectiveClusterCode(), ClusterID: cluster.ID, CreateRBAC: createRBAC}); err != nil {
-			// 中途失败按归属标签逆序回收 stx 自建的资源（保留用户既有资源）：
-			// 回收成功则删库返回原始错误；回收失败保留记录并标记 error 供人工重试。
-			// A mid-deploy failure cleans up stx-created resources in reverse order by
-			// ownership labels (user resources are never touched): successful cleanup
-			// deletes the row and returns the original error; failed cleanup keeps the
-			// row, marks it error with a summary so it can be retried manually.
+
 			cleanupErr := cleanupFailedK8sDeploy(ctx, s.k8sManager, cfg, cluster.EffectiveClusterCode())
 			if cleanupErr == nil {
 				_ = s.repo.Delete(ctx, cluster.ID)
@@ -401,11 +333,7 @@ func (s *Service) CreateKubernetes(ctx context.Context, req *K8sClusterCreateReq
 		return nil, err
 	}
 	cluster.Config["kubernetes"] = k8sJSON
-	// adopted 纳管成功即 running（对象已验证存在）；stx_deployed 保持 deploying，
-	// 由健康检查在 Pod 全部 Ready 且 master /overview 200 后自动收敛 running。
-	// Adopted clusters go running immediately (objects verified present); stx_deployed
-	// stays deploying until health checks converge it to running once every pod is
-	// Ready and master /overview answers 200.
+
 	if cfg.ManagementSource != k8s.ManagementSourceSTXDeployed {
 		cluster.Status = ClusterStatusRunning
 	}
@@ -415,12 +343,7 @@ func (s *Service) CreateKubernetes(ctx context.Context, req *K8sClusterCreateReq
 
 	var eventChannelErr error
 	if req.EnableEventChannel && s.k8sEventChannelEnabler != nil {
-		// 此时 Pod 仍在拉镜像/启动，ConfigMap 写入几乎总是先于引擎进程读取；
-		// 失败不阻断集群创建，返回 warning 由前端提示稍后手工开启。
-		// Pods are still pulling images/starting at this point, so the ConfigMap write
-		// almost always lands before the engine process reads it; a failure does not
-		// block cluster creation and is surfaced as a warning so the user can enable
-		// the channel manually later.
+
 		eventChannelErr = s.k8sEventChannelEnabler.EnableEventChannelForK8sDeploy(ctx, cluster.ID, req.Version, req.STXCallbackURL)
 	}
 	proxyStatus := s.EnsureK8sJavaProxy(ctx, cluster)
@@ -431,11 +354,7 @@ func (s *Service) CreateKubernetes(ctx context.Context, req *K8sClusterCreateReq
 	return result, nil
 }
 
-// resolveK8sServiceAccountWithRBAC 在无建 RBAC 权限的最小授权模式或主机配置了默认 SA 时，
-// 依次按「显式指定 -> 主机默认 SA -> seatunnel-runner -> default」确定工作负载 ServiceAccount 与是否代建 RBAC。
-// resolveK8sServiceAccountWithRBAC resolves the workload ServiceAccount and whether STX should
-// provision per-cluster RBAC (explicit SA -> host default SA -> seatunnel-runner -> default).
-func (s *Service) resolveK8sServiceAccountWithRBAC(ctx context.Context, hostID uint, namespace, explicitSA string, precomputedRBAC []k8s.RBACCheckItem) (string, bool) {
+func (s *Service) resolveK8sServiceAccountWithRBAC(ctx context.Context, hostID uint, _ string, explicitSA string, _ []k8s.RBACCheckItem) (string, bool) {
 	if sa := strings.TrimSpace(explicitSA); sa != "" {
 		return sa, false
 	}
@@ -446,30 +365,9 @@ func (s *Service) resolveK8sServiceAccountWithRBAC(ctx context.Context, hostID u
 			}
 		}
 	}
-	if s.k8sManager == nil || hostID == 0 {
-		return "", true
-	}
-	rbacItems := precomputedRBAC
-	if len(rbacItems) == 0 {
-		var err error
-		rbacItems, err = s.k8sManager.PrecheckRBAC(ctx, hostID, namespace)
-		if err != nil {
-			return "", true
-		}
-	}
-	if k8s.AllRequiredRBACAllowed(rbacItems) && !k8s.CanManageRBAC(rbacItems) {
-		if clientset, err := s.k8sManager.Clientset(ctx, hostID); err == nil {
-			if _, getErr := clientset.CoreV1().ServiceAccounts(namespace).Get(ctx, k8s.DefaultSeaTunnelRunnerServiceAccount, metav1.GetOptions{}); getErr == nil {
-				return k8s.DefaultSeaTunnelRunnerServiceAccount, false
-			}
-		}
-		return "default", false
-	}
-	return "", true
+	return "", false
 }
 
-// resolveK8sJavaProxyTarget 解析 STX Java Proxy 实际目标配置与集群标识（含 reuse_cluster 跳转）。
-// resolveK8sJavaProxyTarget resolves the effective STX Java Proxy config and cluster code (following reuse_cluster).
 func (s *Service) resolveK8sJavaProxyTarget(ctx context.Context, cluster *Cluster) (*k8s.SessionConfig, string, error) {
 	cfg := cluster.K8sSessionConfig()
 	if cfg == nil {
@@ -488,9 +386,6 @@ func (s *Service) resolveK8sJavaProxyTarget(ctx context.Context, cluster *Cluste
 	return targetCfg, targetCode, nil
 }
 
-// EnsureK8sJavaProxy 拉起 STX Java Proxy 并探活 /healthz；失败返回状态不报错（不阻断保存）。
-// EnsureK8sJavaProxy starts STX Java Proxy and probes /healthz; failures are reported
-// in the returned status without erroring out (never blocking the save).
 func (s *Service) EnsureK8sJavaProxy(ctx context.Context, cluster *Cluster) *K8sProxyStatus {
 	status := &K8sProxyStatus{PodEvents: []string{}}
 	cfg := cluster.K8sSessionConfig()
@@ -517,8 +412,6 @@ func (s *Service) EnsureK8sJavaProxy(ctx context.Context, cluster *Cluster) *K8s
 		}
 	}
 
-	// external 模式直连用户自备 Proxy；managed/reuse 统一经 ResolveJavaProxyBaseURL（外部主机自动走 NodePort）。
-	// External mode probes the user-provided proxy directly; managed/reuse resolve via ResolveJavaProxyBaseURL (auto NodePort for external hosts).
 	if mode == k8s.JavaProxyModeExternal {
 		if cfg.JavaProxy.ExternalURL == "" {
 			status.Message = "java proxy external_url is empty"
@@ -547,9 +440,6 @@ func (s *Service) EnsureK8sJavaProxy(ctx context.Context, cluster *Cluster) *K8s
 		return status
 	}
 
-	// 探活采用短等待（就绪即返回），超时不阻断保存：前端展示 proxy_status 与 PodEvents 并可一键重试。
-	// The probe uses a short wait (returning as soon as ready); timeout never blocks saving —
-	// the UI shows proxy_status with pod events and offers one-click retry.
 	deadline := time.Now().Add(18 * time.Second)
 	for {
 		resp, err := client.Get(baseURL + "/healthz")
@@ -578,9 +468,6 @@ func (s *Service) EnsureK8sJavaProxy(ctx context.Context, cluster *Cluster) *K8s
 	return status
 }
 
-// probeExternalProxy 对外部 Proxy 做一次短探活；失败仅落状态不报错。
-// probeExternalProxy runs one short health probe against an external proxy; failures only
-// land in the status without erroring.
 func probeExternalProxy(status *K8sProxyStatus, baseURL string) {
 	client := &http.Client{Timeout: 5 * time.Second}
 	resp, err := client.Get(baseURL + "/healthz")
@@ -596,9 +483,6 @@ func probeExternalProxy(status *K8sProxyStatus, baseURL string) {
 	status.Message = fmt.Sprintf("external proxy healthz status %d", resp.StatusCode)
 }
 
-// DeleteK8sJavaProxy 仅清理伴生 Proxy（adopted 删除边界内唯一允许触碰的 K8s 资源）。
-// DeleteK8sJavaProxy removes only the companion proxy — the single K8s resource the adopted
-// deletion boundary is allowed to touch.
 func (s *Service) DeleteK8sJavaProxy(ctx context.Context, cluster *Cluster) error {
 	cfg := cluster.K8sSessionConfig()
 	if cfg == nil || s.k8sManager == nil {
@@ -608,9 +492,6 @@ func (s *Service) DeleteK8sJavaProxy(ctx context.Context, cluster *Cluster) erro
 	return proxyMgr.DeleteProxy(ctx, cfg, cluster.EffectiveClusterCode())
 }
 
-// UninstallK8sSession 卸载 stx_deployed 集群的 K8s 资源（显式勾选才调用；永不删外部 PVC）。
-// UninstallK8sSession tears down stx_deployed K8s resources (only when explicitly confirmed;
-// external PVCs are never deleted).
 func (s *Service) UninstallK8sSession(ctx context.Context, cluster *Cluster) error {
 	cfg := cluster.K8sSessionConfig()
 	if cfg == nil || s.k8sManager == nil {
@@ -623,8 +504,6 @@ func (s *Service) UninstallK8sSession(ctx context.Context, cluster *Cluster) err
 	return deployer.Uninstall(ctx, cfg, cluster.EffectiveClusterCode())
 }
 
-// ScaleK8sComponent 扩缩容 master/worker StatefulSet。
-// ScaleK8sComponent scales the master/worker StatefulSet.
 func (s *Service) ScaleK8sComponent(ctx context.Context, cluster *Cluster, component string, replicas int) error {
 	cfg, err := s.requireK8sSession(cluster)
 	if err != nil {
@@ -637,11 +516,7 @@ func (s *Service) ScaleK8sComponent(ctx context.Context, cluster *Cluster, compo
 	if err := ops.Scale(ctx, cfg, component, replicas); err != nil {
 		return err
 	}
-	// 扩缩容成功后同步持久化期望副本数：健康检查与停止/启动恢复都读这份配置，
-	// 不落库会在缩容后按旧副本数误报不健康。
-	// Persist the desired replicas after scaling: health checks and stop/start restore
-	// both read this config, and skipping the write would false-positive unhealthy
-	// after a downscale.
+
 	if component == "hybrid" {
 		cfg.HybridReplicas = replicas
 	} else if component == "master" {
@@ -659,8 +534,6 @@ func (s *Service) ScaleK8sComponent(ctx context.Context, cluster *Cluster, compo
 	return s.repo.Update(ctx, cluster)
 }
 
-// RolloutRestartK8s 滚动重启 master/worker。
-// RolloutRestartK8s performs a rolling restart of master/worker.
 func (s *Service) RolloutRestartK8s(ctx context.Context, cluster *Cluster, component string) error {
 	cfg, err := s.requireK8sSession(cluster)
 	if err != nil {
@@ -670,20 +543,12 @@ func (s *Service) RolloutRestartK8s(ctx context.Context, cluster *Cluster, compo
 	return ops.RolloutRestart(ctx, cfg, component)
 }
 
-// UpgradeK8sImage 不可变镜像升级：滚动更新 master/worker 镜像 Tag，并同步滚动伴生 Proxy。
-// UpgradeK8sImage performs immutable-image upgrade: rolls master/worker to the new tag and
-// rolls the companion proxy in sync.
 func (s *Service) UpgradeK8sImage(ctx context.Context, cluster *Cluster, image string, targetVersion ...string) error {
 	cfg, err := s.requireK8sSession(cluster)
 	if err != nil {
 		return err
 	}
-	// 期望态先落库再对账：任何中途失败都留下 upgrade_target_image/status=failed
-	// 漂移记录，详情页与 CLI 可据此重试；重试走同一幂等路径（每一步都已存在即跳过）。
-	// The desired state is persisted before reconciliation: any mid-upgrade failure
-	// leaves an upgrade_target_image/status=failed drift record that the detail page
-	// and CLI can retry; retries follow the same idempotent path (each step skips
-	// work already done).
+
 	resolvedVersion := ""
 	if len(targetVersion) > 0 {
 		resolvedVersion = strings.TrimSpace(targetVersion[0])
@@ -703,9 +568,6 @@ func (s *Service) UpgradeK8sImage(ctx context.Context, cluster *Cluster, image s
 		return step
 	}
 
-	// 对账步骤 1：私仓凭据 Secret 代建 + imagePullSecrets 并入（幂等）。
-	// Reconciliation step 1: materialize the registry credential secret and merge
-	// imagePullSecrets (idempotent).
 	originalImage := cfg.Image
 	cfg.Image = image
 	if err := s.ensureK8sRegistryCredential(ctx, cfg, cluster); err != nil {
@@ -714,18 +576,11 @@ func (s *Service) UpgradeK8sImage(ctx context.Context, cluster *Cluster, image s
 	}
 	cfg.Image = originalImage
 
-	// 对账步骤 2：引擎工作负载镜像 + imagePullSecrets（幂等 patch，K8s 原生滚动）。
-	// Reconciliation step 2: engine workload images + imagePullSecrets (idempotent
-	// patches; K8s performs the rolling update natively).
 	ops := k8s.NewSessionManager(s.k8sManager)
 	if err := ops.UpgradeImage(ctx, cfg, image); err != nil {
 		return fail(err)
 	}
 
-	// 对账步骤 3：managed 伴生 Proxy 同步滚动（含 imagePullSecrets）；reuse/external/
-	// disabled 的 Proxy 生命周期不归本集群管。
-	// Reconciliation step 3: managed companion proxy rolls in lockstep (imagePullSecrets
-	// included); reuse/external/disabled proxies have lifecycles outside this cluster.
 	if mode := cfg.JavaProxy.Mode; mode == "" || mode == k8s.JavaProxyModeManaged {
 		proxyDeployment, _, _ := k8s.ProxyResourceNames(cluster.EffectiveClusterCode())
 		if cfg.JavaProxy.DeploymentName != "" {
@@ -736,11 +591,6 @@ func (s *Service) UpgradeK8sImage(ctx context.Context, cluster *Cluster, image s
 		}
 	}
 
-	// 对账步骤 4：单次写回 cfg.Image + cluster.Version 并清理临时期望态。
-	// 版本优先级：显式 targetVersion > 语义化镜像 tag；非语义化 tag 绝不回写版本。
-	// Reconciliation step 4: a single write-back of cfg.Image + cluster.Version with the
-	// temporary desired state cleared. Version priority: explicit targetVersion wins over
-	// a semantic tag; non-semver tags never overwrite the version.
 	cfg.Image = image
 	if resolvedVersion != "" {
 		cluster.Version = resolvedVersion
@@ -759,8 +609,6 @@ func (s *Service) UpgradeK8sImage(ctx context.Context, cluster *Cluster, image s
 	return s.repo.Update(ctx, cluster)
 }
 
-// semverLikeTag 判定 tag 是否为语义化版本号（v?X.Y.Z）。
-// semverLikeTag reports whether a tag is a semantic version (v?X.Y.Z).
 func semverLikeTag(tag string) bool {
 	trimmed := strings.TrimPrefix(strings.TrimSpace(tag), "v")
 	parts := strings.Split(trimmed, ".")
@@ -780,9 +628,6 @@ func semverLikeTag(tag string) bool {
 	return true
 }
 
-// imageTagVersion 提取镜像 Tag 作为版本号；digest 引用与 latest 不视为具体版本。
-// imageTagVersion extracts the image tag as a version; digest references and latest do
-// not count as concrete versions.
 func imageTagVersion(image string) string {
 	if strings.Contains(image, "@sha256:") {
 		return ""
@@ -798,8 +643,6 @@ func imageTagVersion(image string) string {
 	return tag
 }
 
-// GetK8sPods 返回集群 Pod 投影（节点表数据源）。
-// GetK8sPods returns the pod projection backing the node table.
 func (s *Service) GetK8sPods(ctx context.Context, cluster *Cluster) ([]*k8s.PodInfo, error) {
 	if cluster != nil && cluster.IsK8sAppTemplate() {
 		return []*k8s.PodInfo{}, nil
@@ -815,8 +658,6 @@ func (s *Service) GetK8sPods(ctx context.Context, cluster *Cluster) ([]*k8s.PodI
 	return ops.SessionPods(ctx, cfg, cluster.EffectiveClusterCode())
 }
 
-// GetK8sPodLogs 拉取 Pod 日志（替代 Agent 文件日志）。
-// GetK8sPodLogs fetches pod logs (replacing Agent file logs).
 func (s *Service) GetK8sPodLogs(ctx context.Context, cluster *Cluster, podName string, tailLines int) (string, error) {
 	if cluster != nil && cluster.IsK8sAppInstance() {
 		return s.getK8sAppInstancePodLogs(ctx, cluster, podName, tailLines)
@@ -826,10 +667,7 @@ func (s *Service) GetK8sPodLogs(ctx context.Context, cluster *Cluster, podName s
 		return "", err
 	}
 	ops := k8s.NewSessionManager(s.k8sManager)
-	// 越权防护：只允许读取本集群引擎 Pod 或本集群伴生 Proxy Pod 的日志，
-	// 拒绝读取同 Namespace 其他 Pod。
-	// Authorization guard: only engine pods of this cluster or its companion proxy pod
-	// may be read; other pods in the same namespace are rejected.
+
 	allowed := false
 	if pods, err := ops.SessionPods(ctx, cfg, cluster.EffectiveClusterCode()); err == nil {
 		for _, pod := range pods {
@@ -851,12 +689,6 @@ func (s *Service) GetK8sPodLogs(ctx context.Context, cluster *Cluster, podName s
 	return ops.PodLogs(ctx, cfg, podName, int64(tailLines), nil)
 }
 
-// DeleteK8sPod 删除集群内单个引擎 Pod，由工作负载控制器自动重建。
-// 只允许删除本集群引擎 Pod（SessionPods 投影已排除 Proxy 等基础设施 Pod），
-// 拒绝删除同命名空间内不属于本集群的 Pod。
-// DeleteK8sPod deletes a single engine pod so its workload controller recreates it.
-// Only engine pods of this cluster may be deleted (the SessionPods projection already
-// excludes infrastructure pods such as the proxy); foreign pods in the namespace are rejected.
 func (s *Service) DeleteK8sPod(ctx context.Context, cluster *Cluster, podName string) error {
 	cfg, err := s.requireK8sSession(cluster)
 	if err != nil {
@@ -880,8 +712,6 @@ func (s *Service) DeleteK8sPod(ctx context.Context, cluster *Cluster, podName st
 	return ops.DeletePod(ctx, cfg, podName)
 }
 
-// ReadK8sConfigMap 读取集群 ConfigMap 全部文件键值。
-// ReadK8sConfigMap reads all file entries of the cluster ConfigMap.
 func (s *Service) ReadK8sConfigMap(ctx context.Context, cluster *Cluster) (map[string]string, error) {
 	if cluster != nil && cluster.IsK8sAppTemplate() {
 		return s.readK8sAppTemplateConfigMap(ctx, cluster)
@@ -894,8 +724,6 @@ func (s *Service) ReadK8sConfigMap(ctx context.Context, cluster *Cluster) (map[s
 	return ops.ReadConfigMap(ctx, cfg)
 }
 
-// WriteK8sConfigMapFile 更新 ConfigMap 单文件，可选滚动生效。
-// WriteK8sConfigMapFile updates a single ConfigMap file with optional rolling restart.
 func (s *Service) WriteK8sConfigMapFile(ctx context.Context, cluster *Cluster, fileName, content string, restart bool) error {
 	if cluster != nil && cluster.IsK8sAppTemplate() {
 		return s.writeK8sAppTemplateConfigMapFile(ctx, cluster, fileName, content)
@@ -908,14 +736,6 @@ func (s *Service) WriteK8sConfigMapFile(ctx context.Context, cluster *Cluster, f
 	return ops.WriteConfigMapFile(ctx, cfg, fileName, content, restart)
 }
 
-// IsLoopbackCallbackHost 判定回调主机是否为回环/未指定地址：Pod 内的 127.0.0.1/localhost
-// 指向容器自身而非 STX 控制面，写进引擎配置必然上报失败，必须拦截。
-// 该判定是控制面唯一权威实现，sync 包事件通道校验复用此函数。
-// IsLoopbackCallbackHost reports whether the callback host is loopback/unspecified:
-// inside a pod 127.0.0.1/localhost resolves to the container itself rather than the STX
-// control plane, so writing it into engine config guarantees report failure.
-// This is the single authoritative control-plane implementation, reused by the sync
-// package's event channel validation.
 func IsLoopbackCallbackHost(host string) bool {
 	host = strings.ToLower(strings.TrimSpace(host))
 	if host == "" || host == "localhost" || host == "::1" || host == "[::1]" || host == "0.0.0.0" || host == "::" {
@@ -938,9 +758,6 @@ func (s *Service) requireK8sSession(cluster *Cluster) (*k8s.SessionConfig, error
 	return cfg, nil
 }
 
-// ==================== HTTP Handlers HTTP 处理器 ====================
-
-// CreateKubernetesCluster handles POST /api/v1/clusters/kubernetes.
 // @Summary 创建 K8s 集群（纳管或部署） / Create a kubernetes cluster (adopt or deploy)
 // @Tags clusters
 // @Produce json
@@ -961,8 +778,6 @@ func (h *Handler) CreateKubernetesCluster(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"error_msg": "", "data": result})
 }
 
-// loadK8sCluster 读取并校验 K8s 集群实体。
-// loadK8sCluster loads and validates the K8s cluster entity.
 func (h *Handler) loadK8sCluster(c *gin.Context) (*Cluster, bool) {
 	var idReq struct {
 		ID uint `uri:"id" binding:"required"`
@@ -983,7 +798,6 @@ func (h *Handler) loadK8sCluster(c *gin.Context) (*Cluster, bool) {
 	return cluster, true
 }
 
-// ScaleK8s handles POST /api/v1/clusters/:id/k8s/scale.
 // @Summary 扩缩容 K8s 组件 / Scale a kubernetes component
 // @Tags clusters
 // @Produce json
@@ -1011,7 +825,6 @@ func (h *Handler) ScaleK8s(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"error_msg": "", "data": gin.H{"success": true}})
 }
 
-// RolloutRestartK8s handles POST /api/v1/clusters/:id/k8s/rollout-restart.
 // @Summary 滚动重启 K8s 组件 / Rolling-restart a kubernetes component
 // @Tags clusters
 // @Produce json
@@ -1038,7 +851,6 @@ func (h *Handler) RolloutRestartK8s(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"error_msg": "", "data": gin.H{"success": true}})
 }
 
-// UpgradeK8sImage handles POST /api/v1/clusters/:id/k8s/upgrade-image.
 // @Summary 不可变镜像升级 / Immutable-image upgrade
 // @Tags clusters
 // @Produce json
@@ -1066,7 +878,6 @@ func (h *Handler) UpgradeK8sImage(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"error_msg": "", "data": gin.H{"success": true}})
 }
 
-// GetK8sPods handles GET /api/v1/clusters/:id/k8s/pods.
 // @Summary 列出集群 Pod / List cluster pods
 // @Tags clusters
 // @Produce json
@@ -1089,7 +900,6 @@ func (h *Handler) GetK8sPodsHandler(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"error_msg": "", "data": pods})
 }
 
-// GetK8sPodLogsHandler handles GET /api/v1/clusters/:id/k8s/pods/:pod/logs.
 // @Summary 读取 Pod 日志 / Read pod logs
 // @Tags clusters
 // @Produce json
@@ -1118,7 +928,6 @@ func (h *Handler) GetK8sPodLogsHandler(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"error_msg": "", "data": gin.H{"logs": logs}})
 }
 
-// DeleteK8sPodHandler handles DELETE /api/v1/clusters/:id/k8s/pods/:pod.
 // @Summary 删除 Pod（重建自愈） / Delete a pod for recreation
 // @Tags clusters
 // @Produce json
@@ -1138,8 +947,6 @@ func (h *Handler) DeleteK8sPodHandler(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"error_msg": "", "data": gin.H{"success": true}})
 }
 
-// RetryK8sJavaProxy handles POST /api/v1/clusters/:id/k8s/java-proxy/retry — 一键重试拉起伴生 Proxy。
-// RetryK8sJavaProxy re-triggers companion proxy provisioning after a failed auto-start.
 // @Summary 重试伴生 Proxy 拉起 / Retry companion proxy bootstrap
 // @Tags clusters
 // @Produce json
@@ -1159,7 +966,6 @@ func (h *Handler) RetryK8sJavaProxy(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"error_msg": "", "data": status})
 }
 
-// GetK8sConfigMap handles GET /api/v1/clusters/:id/k8s/configmap.
 // @Summary 读取集群 ConfigMap / Read the cluster ConfigMap
 // @Tags clusters
 // @Produce json
@@ -1182,7 +988,6 @@ func (h *Handler) GetK8sConfigMap(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"error_msg": "", "data": data})
 }
 
-// UpdateK8sConfigMapFile handles PUT /api/v1/clusters/:id/k8s/configmap/:file.
 // @Summary 回写 ConfigMap 文件 / Write back a ConfigMap file
 // @Tags clusters
 // @Produce json
@@ -1212,11 +1017,6 @@ func (h *Handler) UpdateK8sConfigMapFile(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"error_msg": "", "data": gin.H{"success": true}})
 }
 
-// ListK8sImageConnectors 经伴生 Proxy 读取镜像内置连接器清单（source/sink/transform 三类合并去重）。
-// 插件页只读边界的数据源；Proxy 不可达时返回错误由调用方降级为空。
-// ListK8sImageConnectors reads image-bundled connectors through the companion proxy (merging
-// source/sink/transform with dedupe). It backs the read-only plugin page; proxy-unreachable
-// errors are returned so callers can degrade to empty.
 func (s *Service) ListK8sImageConnectors(ctx context.Context, clusterID uint) ([]*pluginapp.ImageConnector, error) {
 	cluster, err := s.repo.GetByID(ctx, clusterID, false)
 	if err != nil {
@@ -1269,11 +1069,6 @@ func (s *Service) ListK8sImageConnectors(ctx context.Context, clusterID uint) ([
 	return out, nil
 }
 
-// executeK8sLifecycleOperation 实现 K8s 集群统一的 Start/Stop/Restart：
-// Stop 先快照实时副本数再缩 0，Start 恢复快照副本（至少 1），Restart 全量滚动重启。
-// executeK8sLifecycleOperation implements the unified K8s Start/Stop/Restart lifecycle:
-// Stop snapshots live replicas before scaling to zero, Start restores the snapshot (at
-// least one), Restart rolls every configured workload.
 func (s *Service) executeK8sLifecycleOperation(ctx context.Context, cluster *Cluster, operation OperationType) (*OperationResult, error) {
 	if cluster != nil && cluster.IsApplication() {
 		return nil, errors.New("cluster: start/stop/restart is not supported for kubernetes application templates or ephemeral instances")
@@ -1308,9 +1103,7 @@ func (s *Service) executeK8sLifecycleOperation(ctx context.Context, cluster *Clu
 		return result, nil
 
 	case OperationStop:
-		// 快照实时副本：外部 kubectl scale 修改过的也要以真实值为准，否则 Start 恢复错误副本数。
-		// Snapshot live replicas: even externally kubectl-scaled values must win, or Start
-		// would restore the wrong replica count.
+
 		if cfg.IsHybrid() {
 			if cfg.HybridWorkloadName != "" {
 				if n, err := ops.GetReplicas(ctx, cfg, "hybrid"); err == nil && n > 0 {
@@ -1391,14 +1184,6 @@ func (s *Service) executeK8sLifecycleOperation(ctx context.Context, cluster *Clu
 	return nil, fmt.Errorf("cluster: unsupported operation %q for kubernetes cluster", operation)
 }
 
-// ensureK8sRegistryCredential 解析镜像所在仓库凭据并按优先级决定是否代建拉取 Secret：
-// 1) strategy=cluster_global 时直接跳过（由命名空间 SA / Webhook / 节点免密拉取，不注入不代建）；
-// 2) strategy=manual 或用户已显式指定非 STX 代建的 Secret 时尊重用户配置，不代建、不覆盖；
-// 3) 目标 ServiceAccount 在 K8s 已由管理员绑定 imagePullSecrets 时直接复用，跳过代建（不报 403）；
-// 4) 未命中上述条件时按镜像 host 匹配已登记凭据仓库并代建 Secret；遇 403 返回三选一指引。
-// ensureK8sRegistryCredential resolves image-pull credentials by precedence:
-// cluster_global skips injection, manual/explicit secrets win, SA-bound pullSecrets skip auto-creation,
-// and credentialed registries materialize a Secret (returning actionable guidance on 403).
 func (s *Service) ensureK8sRegistryCredential(ctx context.Context, cfg *k8s.SessionConfig, cluster *Cluster) error {
 	if s.k8sManager == nil {
 		return nil
@@ -1416,8 +1201,7 @@ func (s *Service) ensureK8sRegistryCredential(ctx context.Context, cfg *k8s.Sess
 	for _, secretName := range cfg.ImagePullSecrets {
 		trimmed := strings.TrimSpace(secretName)
 		if trimmed != "" && trimmed != names.RegistryCredentialSecret {
-			// 用户已显式指定集群既有拉取 Secret，优先尊重，不再多此一举代建。
-			// User-supplied imagePullSecret wins; skip auto-provisioning.
+
 			return nil
 		}
 	}
@@ -1439,8 +1223,7 @@ func (s *Service) ensureK8sRegistryCredential(ctx context.Context, cfg *k8s.Sess
 	if err != nil {
 		return err
 	}
-	// 先检测目标 ServiceAccount 是否已由管理员预绑定 imagePullSecrets，避免与命名空间全局配置冲突或误报 403。
-	// Check whether the target ServiceAccount already carries admin-bound imagePullSecrets before auto-creating.
+
 	if saSecrets, saErr := k8s.ServiceAccountPullSecrets(ctx, clientset, cfg.Namespace, cfg.ServiceAccount); saErr == nil && len(saSecrets) > 0 {
 		return nil
 	}
@@ -1467,11 +1250,6 @@ func (s *Service) ensureK8sRegistryCredential(ctx context.Context, cfg *k8s.Sess
 	return nil
 }
 
-// syncCompanionProxySAPullSecrets 为独立运行的 Application 伴生 Proxy 补齐引擎 SA 已绑定的拉取 Secret：
-// 伴生 Proxy 刻意跑在 default SA 上以保持零 K8s API 权限，若管理员仅给引擎 SA 绑了 imagePullSecrets，
-// 这里将其名称透传给伴生 Proxy 的 PodSpec，确保伴生 Proxy 与引擎 Pod 使用同一私仓镜像时均可拉通。
-// syncCompanionProxySAPullSecrets copies engine SA imagePullSecrets to the standalone companion Proxy
-// (which intentionally runs under the default SA with zero K8s API privileges) when default SA lacks them.
 func (s *Service) syncCompanionProxySAPullSecrets(ctx context.Context, cfg *k8s.ApplicationTemplateConfig, companionCfg *k8s.SessionConfig) {
 	if s.k8sManager == nil || cfg == nil || companionCfg == nil {
 		return
@@ -1503,9 +1281,6 @@ func (s *Service) syncCompanionProxySAPullSecrets(ctx context.Context, cfg *k8s.
 	}
 }
 
-// findContainerRegistryByHost 按 host 精确查登记仓库；未登记返回 (nil, nil)。
-// findContainerRegistryByHost looks up the registered registry by exact host;
-// an unregistered host yields (nil, nil).
 func (s *Service) findContainerRegistryByHost(ctx context.Context, host string) (*installerapp.ContainerRegistry, error) {
 	if s.repo == nil || s.repo.db == nil {
 		return nil, nil

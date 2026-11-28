@@ -35,8 +35,6 @@ import (
 	"k8s.io/client-go/kubernetes"
 )
 
-// K8sPrecheckRequest 创建向导预检输入：主机 + namespace + 部署规格。
-// K8sPrecheckRequest is the deploy-wizard precheck input: host, namespace, and spec.
 type K8sPrecheckRequest struct {
 	HostID             uint   `json:"host_id" binding:"required,min=1"`
 	Namespace          string `json:"namespace"`
@@ -61,26 +59,18 @@ type K8sPrecheckRequest struct {
 	STXCallbackURL     string `json:"stx_callback_url"`
 }
 
-// K8sPrecheckItem 单项预检结果。
-// K8sPrecheckItem is one precheck outcome.
 type K8sPrecheckItem struct {
 	Name    string `json:"name"`
 	Passed  bool   `json:"passed"`
-	Level   string `json:"level"` // error / warning / info
+	Level   string `json:"level"`
 	Message string `json:"message"`
 }
 
-// K8sPrecheckResult 预检汇总：passed=false 时部署按钮必须禁用。
-// K8sPrecheckResult summarizes the precheck; the deploy button must stay disabled
-// while passed is false.
 type K8sPrecheckResult struct {
 	Passed bool               `json:"passed"`
 	Items  []*K8sPrecheckItem `json:"items"`
 }
 
-// K8sPrecheck 创建集群预检：API 连通 / RBAC / 资源冲突 / pvc+secrets+sa / 配比。
-// K8sPrecheck runs pre-deploy checks: API connectivity, RBAC, resource conflicts,
-// pvc+secrets+sa existence, and sizing validation.
 func (s *Service) K8sPrecheck(ctx context.Context, req *K8sPrecheckRequest) (*K8sPrecheckResult, error) {
 	if s.k8sManager == nil {
 		return nil, fmt.Errorf("cluster: k8s dependencies not configured")
@@ -102,9 +92,7 @@ func (s *Service) K8sPrecheck(ctx context.Context, req *K8sPrecheckRequest) (*K8
 		add("api_connectivity", "error", false, fmt.Sprintf(locale.Pick(ctx, "Kubernetes API 不可达: %v", "Kubernetes API unreachable: %v"), err))
 		return result, nil
 	}
-	// 连通性：读 namespace 即证明 API 与基本权限可用；单命名空间最小权限返回 403 时退化为命名空间内 ConfigMap 只读列表探测。
-	// Connectivity: reading the namespace proves the API and basic permissions; on 403 under single-namespace minimal RBAC,
-	// probe namespace-scoped ConfigMaps list instead.
+
 	if _, err := clientset.CoreV1().Namespaces().Get(ctx, namespace, metav1.GetOptions{}); err != nil {
 		if apierrors.IsForbidden(err) {
 			if _, nsErr := clientset.CoreV1().ConfigMaps(namespace).List(ctx, metav1.ListOptions{Limit: 1}); nsErr != nil {
@@ -121,9 +109,6 @@ func (s *Service) K8sPrecheck(ctx context.Context, req *K8sPrecheckRequest) (*K8
 		add("api_connectivity", "info", true, fmt.Sprintf(locale.Pick(ctx, "API 可达，namespace %q 存在", "API reachable, namespace %q exists"), namespace))
 	}
 
-	// RBAC SelfSubjectAccessReview：区分核心运行时权限（required）、按需能力（optional）与全面权限（extended）。
-	// RBAC via SelfSubjectAccessReview: separate core required rules from optional capability-gated
-	// rules and extended multi-namespace/RBAC provisioning rules.
 	rbacItems, err := s.k8sManager.PrecheckRBAC(ctx, req.HostID, namespace)
 	if err != nil {
 		add("rbac", "error", false, fmt.Sprintf(locale.Pick(ctx, "RBAC 预检失败: %v", "RBAC precheck failed: %v"), err))
@@ -152,13 +137,11 @@ func (s *Service) K8sPrecheck(ctx context.Context, req *K8sPrecheckRequest) (*K8
 				if effectiveSA != "" && effectiveSA != "default" {
 					add("rbac", "info", true, fmt.Sprintf(locale.Pick(ctx, "RBAC 核心权限齐备（最小权限模式，将使用预建 ServiceAccount %q）", "Core RBAC permissions complete (minimal mode, using pre-created ServiceAccount %q)"), effectiveSA))
 				} else {
-					add("rbac", "warning", true, locale.Pick(ctx, "RBAC 核心权限齐备（最小权限模式，无自动创建 RBAC 权限；建议指定预建的 SeaTunnel ServiceAccount，未指定时将回退命名空间 default）", "Core RBAC permissions complete (minimal mode without RBAC creation; recommend specifying a pre-created SeaTunnel ServiceAccount, otherwise namespace default is used)"))
+					add("rbac", "info", true, locale.Pick(ctx, "RBAC 核心权限齐备（最小权限模式，常驻集群使用默认 ServiceAccount 且关闭 Token 挂载）", "Core RBAC permissions complete (minimal mode; session pods use default ServiceAccount with token automount disabled)"))
 				}
 			}
 		}
 
-		// 访问通道校验：仅支持 in_cluster（集群内直连）或 external（外部入口）。
-		// Access-mode validation: only in_cluster and external are supported.
 		accessMode := strings.TrimSpace(req.AccessMode)
 		if accessMode == "" {
 			accessMode = string(k8s.AccessModeInCluster)
@@ -168,14 +151,8 @@ func (s *Service) K8sPrecheck(ctx context.Context, req *K8sPrecheckRequest) (*K8
 		}
 	}
 
-	// 资源冲突：同名 StatefulSet/Service/ConfigMap 已存在时阻塞部署。
-	// Resource conflicts: existing same-name workloads/services/configmaps block deploy.
 	conflicts := []string{}
-	// 命名口径必须与 CreateKubernetes 完全一致：显式 cluster_code 优先，
-	// 否则回退 SanitizeClusterCode(cluster_name)，否则预检与实部署检查的就不是同一批资源。
-	// The naming must match CreateKubernetes exactly: an explicit cluster_code wins,
-	// otherwise fall back to SanitizeClusterCode(cluster_name); otherwise precheck and
-	// the real deploy would examine different resources.
+
 	code := strings.TrimSpace(req.ClusterCode)
 	if code == "" {
 		code = SanitizeClusterCode(req.ClusterName, 0)
@@ -202,10 +179,6 @@ func (s *Service) K8sPrecheck(ctx context.Context, req *K8sPrecheckRequest) (*K8
 		add("resource_conflict", "info", true, locale.Pick(ctx, "无同名资源冲突", "no conflicting resources"))
 	}
 
-	// pvc / secrets / serviceaccount 存在性：引用了（含主机默认 ServiceAccount）就必须在；
-	// 最小权限禁掉 secrets get 时遇到 403 不误报「不存在」，转为 warning 提示运维自行确认。
-	// pvc/secret/serviceaccount existence: referenced objects must exist; 403 Forbidden on
-	// Secrets.Get under minimal RBAC becomes a warning instead of false-reporting NotFound.
 	missing := []string{}
 	unverifiedObjects := []string{}
 	manualSecrets := []string{}
@@ -258,15 +231,8 @@ func (s *Service) K8sPrecheck(ctx context.Context, req *K8sPrecheckRequest) (*K8
 		add("version", "info", true, fmt.Sprintf(locale.Pick(ctx, "引擎版本 %s", "engine version %s"), req.Version))
 	}
 
-	// 配比真校验：JVM 堆不得超过容器内存 80%（与创建向导红线一致）；
-	// 事件通道开启时回调地址不得回环。两项失败均为 error 级阻断。
-	// Real sizing validation: the JVM heap must not exceed 80% of container memory
-	// (same red line as the deploy wizard); with the event channel on, the callback
-	// address must not be loopback. Both failures are error-level blockers.
 	sizingProblems := []string{}
-	// 分角色堆优先于统一 Xmx：向导按角色输入堆上限后，统一 Xmx 仅作历史兜底。
-	// Per-role heaps win over the shared Xmx: once the wizard carries per-role heap
-	// ceilings, the shared Xmx only serves as a legacy fallback.
+
 	roleHeaps := []struct {
 		role   string
 		heapMi int
@@ -308,10 +274,7 @@ func (s *Service) K8sPrecheck(ctx context.Context, req *K8sPrecheckRequest) (*K8
 			sizingProblems = append(sizingProblems, fmt.Sprintf(locale.Pick(ctx, "%s 堆 %dMi 超过容器内存 %dMi 的 80%%（%dMi）", "%s heap %dMi exceeds 80%% of container memory %dMi (%dMi)"), rh.role, rh.heapMi, containerMi, containerMi*4/5))
 		}
 	}
-	// 无显式堆时堆按容器内存 75% 自动推导，内存必须可解析且 >= 256 MB；
-	// 堆或堆外低于 512 MB 仅给柔和 warning（大任务不建议低于 512 MB），不阻断用户配置。
-	// Without explicit heaps, heap derives as 75% of container memory (>= 256 MB floor);
-	// heap or off-heap under 512 MB yields a soft warning instead of blocking.
+
 	sizingWarnings := []string{}
 	noExplicitHeap := req.MasterHeapMB <= 0 && req.WorkerHeapMB <= 0 && req.HybridHeapMB <= 0 && strings.TrimSpace(req.JvmXmx) == ""
 	if noExplicitHeap {
@@ -408,12 +371,7 @@ func (s *Service) K8sPrecheck(ctx context.Context, req *K8sPrecheckRequest) (*K8
 	}
 	eventChannelWarning := ""
 	if req.EnableEventChannel {
-		// 预检口径必须与真实生效路径一致：override 为空时实际生效的是控制面
-		// app.external_url，回环或为空只给 warning（部署后可在事件通道卡片覆写），
-		// 绝不谎报"可达性预检通过"。
-		// The precheck must mirror the effective path: with no override the live base is
-		// the control-plane app.external_url; loopback or empty yields a warning (the
-		// event channel card offers post-deploy override), never a false "reachable" pass.
+
 		effective := strings.TrimSpace(req.STXCallbackURL)
 		if effective == "" {
 			effective = strings.TrimSpace(config.GetExternalURL())
@@ -444,8 +402,6 @@ func (s *Service) K8sPrecheck(ctx context.Context, req *K8sPrecheckRequest) (*K8
 	return result, nil
 }
 
-// K8sPrecheckHandler handles POST /api/v1/clusters/k8s/precheck.
-// K8sPrecheckHandler 处理创建向导 K8s 预检请求。
 // @Summary K8s 创建预检 / Kubernetes creation precheck
 // @Tags clusters
 // @Produce json
@@ -466,15 +422,6 @@ func (h *Handler) K8sPrecheckHandler(c *gin.Context) {
 	c.JSON(http.StatusOK, result)
 }
 
-// precheckK8sImagePull 统一校验 Session 与 Application 模式的私仓拉取凭据：
-// 1) cluster_global → 由命名空间/节点全局免密拉取，不代建也不报 403；
-// 2) manual / 已填 imagePullSecrets → 尊重指定 Secret（manual 为空则阻断提示）；
-// 3) 目标 SA 已在 K8s 绑定 imagePullSecrets → 自动识别并复用，跳过代建；
-// 4) 命中带凭据的已登记仓库 → 有 secrets 写权限则自动代建，缺权限给三选一指引；
-// 5) 公共或未登记仓库 → 放行（未登记私仓给 warning）。
-// precheckK8sImagePull runs the shared image-pull credential precheck for both Session
-// and Application modes, honoring cluster_global, manual secrets, SA-bound pullSecrets,
-// and STX-managed registry credentials.
 func (s *Service) precheckK8sImagePull(
 	ctx context.Context,
 	clientset kubernetes.Interface,
@@ -548,9 +495,6 @@ func (s *Service) precheckK8sImagePull(
 	}
 }
 
-// validateContainerMemoryFloor 校验容器内存可解析且不低于最小可启动下限（256 MB）。
-// validateContainerMemoryFloor validates container memory parses and meets the 256 MB
-// startup floor; empty problem string means pass.
 func validateContainerMemoryFloor(ctx context.Context, role string, raw string) string {
 	trimmed := strings.TrimSpace(raw)
 	quantity, parseErr := resource.ParseQuantity(trimmed)

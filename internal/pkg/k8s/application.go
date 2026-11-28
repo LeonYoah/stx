@@ -25,6 +25,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"regexp"
 	"sort"
@@ -37,15 +38,13 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/util/retry"
 )
 
-// 上游 Apache SeaTunnel STIP-41 Kubernetes Application Wire Contract 常量；
-// 严禁随意改动任何键名或标签，必须与 KubernetesConstants.java 逐字节对齐。
-// Upstream Apache SeaTunnel STIP-41 Kubernetes Application wire-contract constants;
-// must stay byte-aligned with KubernetesConstants.java.
 const (
 	AppLabelApplicationID = "seatunnel.apache.org/application-id"
 	AppLabelRole          = "seatunnel.apache.org/role"
@@ -84,14 +83,10 @@ const (
 	AppProbeTimeoutSec       = int32(2)
 	AppProbeFailureThreshold = int32(3)
 
-	// AppLabelSTXTemplateID / AppLabelSTXJobInstanceID 为 STX 侧追踪标签（不覆盖上游归属标签）。
-	// AppLabelSTXTemplateID / AppLabelSTXJobInstanceID are STX tracking labels (never override upstream ownership labels).
 	AppLabelSTXTemplateID    = "stx.seatunnel.apache.org/template-id"
 	AppLabelSTXJobInstanceID = "stx.seatunnel.apache.org/sync-job-id"
 )
 
-// AppMandatoryJVMModuleFlags 对齐上游 KubernetesConstants.MANDATORY_JVM_MODULE_FLAGS。
-// AppMandatoryJVMModuleFlags mirrors upstream KubernetesConstants.MANDATORY_JVM_MODULE_FLAGS.
 var AppMandatoryJVMModuleFlags = []string{
 	"--add-opens=java.base/java.lang=ALL-UNNAMED",
 	"--add-opens=java.base/java.net=ALL-UNNAMED",
@@ -105,8 +100,8 @@ type ConfigSourceMode string
 
 const (
 	ConfigSourceImageDefault ConfigSourceMode = "image_default"
-	ConfigSourceExternalRef ConfigSourceMode = "external_ref"
-	ConfigSourceSTXManaged ConfigSourceMode = "stx_managed"
+	ConfigSourceExternalRef  ConfigSourceMode = "external_ref"
+	ConfigSourceSTXManaged   ConfigSourceMode = "stx_managed"
 )
 
 type ApplicationConfigSource struct {
@@ -116,13 +111,11 @@ type ApplicationConfigSource struct {
 	MountPaths    map[string]string `json:"mount_paths,omitempty"`
 }
 
-// ApplicationToleration 描述一条 Pod 容忍规则，序列化格式对齐 KubernetesToleration.java（key[=value][:Effect]）。
-// ApplicationToleration represents a Pod toleration serialized as key[=value][:Effect] matching KubernetesToleration.java.
 type ApplicationToleration struct {
 	Key      string `json:"key"`
-	Operator string `json:"operator,omitempty"` // Equal / Exists
+	Operator string `json:"operator,omitempty"`
 	Value    string `json:"value,omitempty"`
-	Effect   string `json:"effect,omitempty"` // NoSchedule / PreferNoSchedule / NoExecute
+	Effect   string `json:"effect,omitempty"`
 }
 
 type ApplicationEnvVar struct {
@@ -134,7 +127,7 @@ type ApplicationEnvVar struct {
 }
 
 type ApplicationEnvFrom struct {
-	Source string `json:"source"` // secret / configmap
+	Source string `json:"source"`
 	Name   string `json:"name"`
 }
 
@@ -150,8 +143,7 @@ type ApplicationTemplateConfig struct {
 	ImagePullPolicy   string   `json:"image_pull_policy"`
 	ImagePullStrategy string   `json:"image_pull_strategy,omitempty"`
 	ImagePullSecrets  []string `json:"image_pull_secrets,omitempty"`
-	// ServiceAccount Application 模式必填（不回退 default），用于 Master Pod 动态管理 Worker Pod。
-	// ServiceAccount is REQUIRED in Application mode (never falls back to default) so the master pod can manage worker pods.
+
 	ServiceAccount string `json:"service_account"`
 
 	SeatunnelHome       string `json:"seatunnel_home,omitempty"`
@@ -196,8 +188,6 @@ type ApplicationTemplateConfig struct {
 
 	JavaProxy JavaProxyConfig `json:"java_proxy"`
 
-	// EphemeralRetentionHours 终态自动注册临时实例在 STX 数据库中的保留小时数（默认 24h）。
-	// EphemeralRetentionHours controls how long terminal auto-registered instance rows stay in STX DB (default 24h).
 	EphemeralRetentionHours int `json:"ephemeral_retention_hours,omitempty"`
 }
 
@@ -227,8 +217,6 @@ func ManagedAppConfigMapName(clusterCode string) string {
 	return "stx-app-cfg-" + code
 }
 
-// ApplyDefaults 为 ApplicationTemplateConfig 填充安全默认值（绝不静默填充 ServiceAccount）。
-// ApplyDefaults populates safe defaults for ApplicationTemplateConfig (never defaults ServiceAccount).
 func (c *ApplicationTemplateConfig) ApplyDefaults() {
 	if strings.TrimSpace(c.Namespace) == "" {
 		c.Namespace = "default"
@@ -319,8 +307,6 @@ var (
 	reDataKey         = regexp.MustCompile(`^[-._a-zA-Z0-9]+$`)
 )
 
-// Validate 校验 ApplicationTemplateConfig 的所有契约约束（含必填 ServiceAccount）。
-// Validate enforces every contract constraint of ApplicationTemplateConfig, including required ServiceAccount.
 func (c *ApplicationTemplateConfig) Validate() error {
 	if c.HostID == 0 {
 		return fmt.Errorf("k8s: host_id is required")
@@ -546,26 +532,22 @@ func mergeStringMap(base, extra map[string]string) map[string]string {
 	return out
 }
 
-// ToCompanionSessionConfig 将 Application 模板的公共元数据映射为 SessionConfig，
-// 使伴生 stx-java-proxy 与 ConfigToolResolver 复用同一套托管/寻址逻辑，无常驻 Workload 名称。
-// ToCompanionSessionConfig projects an Application template onto SessionConfig (with empty workload names)
-// so companion stx-java-proxy hosting and ConfigToolResolver work without code duplication.
 func (c *ApplicationTemplateConfig) ToCompanionSessionConfig(managedConfigMapName string) *SessionConfig {
 	sc := &SessionConfig{
-		HostID:           c.HostID,
-		Namespace:        c.Namespace,
-		ManagementSource: ManagementSourceSTXDeployed,
-		AccessMode:       c.AccessMode,
-		ExternalBaseURL:  c.ExternalBaseURL,
-		STXCallbackURL:   c.STXCallbackURL,
+		HostID:            c.HostID,
+		Namespace:         c.Namespace,
+		ManagementSource:  ManagementSourceSTXDeployed,
+		AccessMode:        c.AccessMode,
+		ExternalBaseURL:   c.ExternalBaseURL,
+		STXCallbackURL:    c.STXCallbackURL,
 		Version:           c.Version,
 		Image:             c.Image,
 		ImagePullPolicy:   c.ImagePullPolicy,
 		ImagePullStrategy: c.ImagePullStrategy,
 		ImagePullSecrets:  append([]string(nil), c.ImagePullSecrets...),
-		ServiceAccount:   c.ServiceAccount,
-		HazelcastPort:    c.MasterPort,
-		JavaProxy:        c.JavaProxy,
+		ServiceAccount:    c.ServiceAccount,
+		HazelcastPort:     c.MasterPort,
+		JavaProxy:         c.JavaProxy,
 	}
 	if c.MasterHTTPPort != nil && *c.MasterHTTPPort > 0 {
 		sc.MasterHTTPPort = *c.MasterHTTPPort
@@ -617,17 +599,15 @@ type ApplicationSubmitRequest struct {
 	SyncJobInstanceID uint
 }
 
-// AssembledApplication 保存按 STIP-41 装饰器顺序装配出的所有 K8s 资源（创建顺序：Job -> Secret -> ConfigMaps -> Service）。
-// AssembledApplication holds all assembled K8s resources in STIP-41 decorator order.
 type AssembledApplication struct {
-	ApplicationID string
-	Namespace     string
-	Job           *batchv1.Job
-	Secret        *corev1.Secret
-	Service       *corev1.Service
-	ConfigMaps    []*corev1.ConfigMap
+	ApplicationID        string
+	Namespace            string
+	Job                  *batchv1.Job
+	Secret               *corev1.Secret
+	Service              *corev1.Service
+	ConfigMaps           []*corev1.ConfigMap
 	ReferencedConfigMaps map[string][]string
-	ReferencedSecrets map[string][]string
+	ReferencedSecrets    map[string][]string
 }
 
 func EncodeJavaProperties(kv map[string]string) string {
@@ -804,41 +784,41 @@ func BuildApplicationSpecificationMap(req *ApplicationSubmitRequest, cfg *Applic
 	workerHz := resolveConfigFilePath(cfg.SeatunnelHome, cfg.WorkerHazelcastConfig)
 
 	props := map[string]string{
-		"format.version":                         AppFormatVersion,
-		"application.name":                       appName,
-		"application.job-id":                     strconv.FormatInt(req.JobID, 10),
-		"application.worker-count":               strconv.Itoa(cfg.WorkerCount),
-		"application.worker.memory-mb":           strconv.Itoa(cfg.WorkerMemoryMB),
-		"application.worker.cpu-cores":           strconv.Itoa(cfg.WorkerCPUCores),
-		"application.worker.slots":               strconv.Itoa(cfg.WorkerSlots),
-		"application.master.memory-mb":           strconv.Itoa(cfg.MasterMemoryMB),
-		"application.master.cpu-cores":           strconv.Itoa(cfg.MasterCPUCores),
-		"application.master.port":                strconv.Itoa(cfg.MasterPort),
-		"application.startup-timeout-millis":     strconv.FormatInt(cfg.StartupTimeoutMillis, 10),
-		"kubernetes.namespace":                   cfg.Namespace,
-		"kubernetes.image":                       cfg.Image,
-		"kubernetes.image-pull-policy":           cfg.ImagePullPolicy,
-		"kubernetes.image-pull-secrets":          strings.Join(cfg.ImagePullSecrets, ","),
-		"kubernetes.service-account":             cfg.ServiceAccount,
-		"kubernetes.seatunnel-home":              cfg.SeatunnelHome,
-		"kubernetes.checkpoint-directory":        cfg.CheckpointDirectory,
-		"kubernetes.secret-directory":            cfg.SecretDirectory,
-		"kubernetes.job-config-file":             jobConfigPath,
+		"format.version":                            AppFormatVersion,
+		"application.name":                          appName,
+		"application.job-id":                        strconv.FormatInt(req.JobID, 10),
+		"application.worker-count":                  strconv.Itoa(cfg.WorkerCount),
+		"application.worker.memory-mb":              strconv.Itoa(cfg.WorkerMemoryMB),
+		"application.worker.cpu-cores":              strconv.Itoa(cfg.WorkerCPUCores),
+		"application.worker.slots":                  strconv.Itoa(cfg.WorkerSlots),
+		"application.master.memory-mb":              strconv.Itoa(cfg.MasterMemoryMB),
+		"application.master.cpu-cores":              strconv.Itoa(cfg.MasterCPUCores),
+		"application.master.port":                   strconv.Itoa(cfg.MasterPort),
+		"application.startup-timeout-millis":        strconv.FormatInt(cfg.StartupTimeoutMillis, 10),
+		"kubernetes.namespace":                      cfg.Namespace,
+		"kubernetes.image":                          cfg.Image,
+		"kubernetes.image-pull-policy":              cfg.ImagePullPolicy,
+		"kubernetes.image-pull-secrets":             strings.Join(cfg.ImagePullSecrets, ","),
+		"kubernetes.service-account":                cfg.ServiceAccount,
+		"kubernetes.seatunnel-home":                 cfg.SeatunnelHome,
+		"kubernetes.checkpoint-directory":           cfg.CheckpointDirectory,
+		"kubernetes.secret-directory":               cfg.SecretDirectory,
+		"kubernetes.job-config-file":                jobConfigPath,
 		"kubernetes.secret.data." + AppJobConfigKey: "",
-		"kubernetes.seatunnel-config-file":       seatunnelCfgPath,
-		"kubernetes.log4j-config-file":           log4jCfgPath,
-		"kubernetes.jvm-options-file":            defaultDisabled(jvmCommon),
-		"kubernetes.master.jvm-options-file":     defaultDisabled(jvmMaster),
-		"kubernetes.worker.jvm-options-file":     defaultDisabled(jvmWorker),
+		"kubernetes.seatunnel-config-file":          seatunnelCfgPath,
+		"kubernetes.log4j-config-file":              log4jCfgPath,
+		"kubernetes.jvm-options-file":               defaultDisabled(jvmCommon),
+		"kubernetes.master.jvm-options-file":        defaultDisabled(jvmMaster),
+		"kubernetes.worker.jvm-options-file":        defaultDisabled(jvmWorker),
 		"kubernetes.finished-job-retention-seconds": strconv.Itoa(cfg.RetentionSeconds),
-		"kubernetes.master.labels":               serializeK8sPairs(cfg.MasterLabels),
-		"kubernetes.worker.labels":               serializeK8sPairs(cfg.WorkerLabels),
-		"kubernetes.master.annotations":          serializeK8sPairs(cfg.MasterAnnotations),
-		"kubernetes.worker.annotations":          serializeK8sPairs(cfg.WorkerAnnotations),
-		"kubernetes.master.node-selector":        serializeK8sPairs(cfg.MasterNodeSelector),
-		"kubernetes.worker.node-selector":        serializeK8sPairs(cfg.WorkerNodeSelector),
-		"kubernetes.master.tolerations":          serializeTolerations(cfg.MasterTolerations),
-		"kubernetes.worker.tolerations":          serializeTolerations(cfg.WorkerTolerations),
+		"kubernetes.master.labels":                  serializeK8sPairs(cfg.MasterLabels),
+		"kubernetes.worker.labels":                  serializeK8sPairs(cfg.WorkerLabels),
+		"kubernetes.master.annotations":             serializeK8sPairs(cfg.MasterAnnotations),
+		"kubernetes.worker.annotations":             serializeK8sPairs(cfg.WorkerAnnotations),
+		"kubernetes.master.node-selector":           serializeK8sPairs(cfg.MasterNodeSelector),
+		"kubernetes.worker.node-selector":           serializeK8sPairs(cfg.WorkerNodeSelector),
+		"kubernetes.master.tolerations":             serializeTolerations(cfg.MasterTolerations),
+		"kubernetes.worker.tolerations":             serializeTolerations(cfg.WorkerTolerations),
 	}
 	if req.RestoreJobID != nil && *req.RestoreJobID > 0 {
 		props["application.restore-job-id"] = strconv.FormatInt(*req.RestoreJobID, 10)
@@ -895,10 +875,6 @@ func serializeEnvVarValue(env ApplicationEnvVar) string {
 	return env.Value
 }
 
-// EncodeApplicationSpecification 编码 SEATUNNEL_APPLICATION_SPECIFICATION 环境变量（Base64 UTF-8 Properties），
-// 并强制校验不超过上游 96 KiB 上限。
-// EncodeApplicationSpecification encodes SEATUNNEL_APPLICATION_SPECIFICATION (Base64 UTF-8 Properties)
-// and enforces the upstream 96 KiB limit.
 func EncodeApplicationSpecification(req *ApplicationSubmitRequest, cfg *ApplicationTemplateConfig) (string, error) {
 	props, err := BuildApplicationSpecificationMap(req, cfg)
 	if err != nil {
@@ -1276,8 +1252,6 @@ func NewApplicationManager(manager *ClientManager) *ApplicationManager {
 	return &ApplicationManager{manager: manager}
 }
 
-// ApplicationSubmitResult 记录一次原子提交的输出结果。
-// ApplicationSubmitResult describes the outcome of an atomic Application submission.
 type ApplicationSubmitResult struct {
 	ApplicationID string   `json:"application_id"`
 	Namespace     string   `json:"namespace"`
@@ -1342,14 +1316,6 @@ type ApplicationLogResult struct {
 	Pods          []ApplicationPodSummary `json:"pods"`
 }
 
-// SubmitApplication 按上游 STIP-41 原子协议提交 Application：
-// 1) 前置校验 SA/ConfigMap/Secret（403 降级为 warning）；
-// 2) 创建 suspend=true Owner Job；
-// 3) 附加 OwnerReference 创建 Secret 与 Headless Service；
-// 4) Patch Job spec.suspend=false；任一步骤失败或结果不明时补偿清理整个 Application。
-// SubmitApplication atomically submits a Kubernetes Application following STIP-41:
-// pre-validate -> create suspended owner Job -> create owned Secret & Service -> unsuspend Job
-// with automatic compensation cleanup on failure.
 func (a *ApplicationManager) SubmitApplication(ctx context.Context, req *ApplicationSubmitRequest) (*ApplicationSubmitResult, error) {
 	assembled, err := AssembleApplicationResources(req)
 	if err != nil {
@@ -1507,11 +1473,9 @@ func (a *ApplicationManager) deleteApplicationWithClient(ctx context.Context, cl
 	fg := metav1.DeletePropagationForeground
 	if err := clientset.BatchV1().Jobs(namespace).Delete(ctx, appID, metav1.DeleteOptions{PropagationPolicy: &fg}); err != nil && !apierrors.IsNotFound(err) {
 		if apierrors.IsForbidden(err) {
-			// 零 delete 权限环境下通过挂起 Job 立即终止全部活跃 Pod，对象交由 TTL 自动回收。
-			// Under zero-delete RBAC, suspend the Job to stop all active Pods immediately; K8s TTL handles GC.
-			suspendPatch := []byte(`[{"op":"replace","path":"/spec/suspend","value":true}]`)
-			if _, patchErr := clientset.BatchV1().Jobs(namespace).Patch(ctx, appID, types.JSONPatchType, suspendPatch, metav1.PatchOptions{}); patchErr != nil && !apierrors.IsNotFound(patchErr) {
-				errs = append(errs, fmt.Sprintf("suspend job after forbidden delete: %v", patchErr))
+			deadlinePatch := []byte(`{"spec":{"activeDeadlineSeconds":1,"suspend":false}}`)
+			if _, patchErr := clientset.BatchV1().Jobs(namespace).Patch(ctx, appID, types.MergePatchType, deadlinePatch, metav1.PatchOptions{}); patchErr != nil && !apierrors.IsNotFound(patchErr) {
+				errs = append(errs, fmt.Sprintf("terminate job via activeDeadlineSeconds after forbidden delete: %v", patchErr))
 			}
 		} else {
 			errs = append(errs, fmt.Sprintf("delete job: %v", err))
@@ -1643,8 +1607,6 @@ func buildApplicationRuntimeStatus(namespace string, job *batchv1.Job, pods []co
 		return res.Pods[i].Name < res.Pods[j].Name
 	})
 
-	// 判定顺序对齐 KubernetesApplicationClient.getStatus：Failed -> Complete -> Active+RunningWorker -> Deploying。
-	// Precedence matches KubernetesApplicationClient.getStatus: Failed -> Complete -> Active+RunningWorker -> Deploying.
 	for _, cond := range job.Status.Conditions {
 		if cond.Type == batchv1.JobFailed && cond.Status == corev1.ConditionTrue {
 			res.State = AppStateFailed
@@ -1730,18 +1692,61 @@ func (a *ApplicationManager) GetApplicationEvents(ctx context.Context, hostID ui
 			objectNames[p.Name] = true
 		}
 	}
-	evList, err := clientset.CoreV1().Events(namespace).List(ctx, metav1.ListOptions{})
-	if err != nil {
-		if apierrors.IsForbidden(err) {
-			return []ApplicationEvent{}, nil
+
+	const maxPerObjectEventQueries = 20
+	const fallbackEventListLimit int64 = 500
+	rawEvents := make([]corev1.Event, 0)
+	seenEvents := map[string]bool{}
+	appendFiltered := func(items []corev1.Event) {
+		for _, ev := range items {
+			if !objectNames[ev.InvolvedObject.Name] {
+				continue
+			}
+			key := string(ev.UID)
+			if key == "" {
+				key = ev.Name + "|" + ev.InvolvedObject.Name + "|" + ev.Reason + "|" + ev.Message
+			}
+			if seenEvents[key] {
+				continue
+			}
+			seenEvents[key] = true
+			rawEvents = append(rawEvents, ev)
 		}
-		return nil, fmt.Errorf("k8s: list events failed: %w", err)
 	}
-	events := make([]ApplicationEvent, 0)
-	for _, ev := range evList.Items {
-		if !objectNames[ev.InvolvedObject.Name] {
-			continue
+
+	if len(objectNames) <= maxPerObjectEventQueries {
+		sortedNames := make([]string, 0, len(objectNames))
+		for name := range objectNames {
+			sortedNames = append(sortedNames, name)
 		}
+		sort.Strings(sortedNames)
+		for _, name := range sortedNames {
+			evList, listErr := clientset.CoreV1().Events(namespace).List(ctx, metav1.ListOptions{
+				FieldSelector: fields.OneTermEqualSelector("involvedObject.name", name).String(),
+			})
+			if listErr != nil {
+				if apierrors.IsForbidden(listErr) {
+					return []ApplicationEvent{}, nil
+				}
+				return nil, fmt.Errorf("k8s: list events failed: %w", listErr)
+			}
+			appendFiltered(evList.Items)
+		}
+	} else {
+		evList, listErr := clientset.CoreV1().Events(namespace).List(ctx, metav1.ListOptions{
+			Limit: fallbackEventListLimit,
+		})
+		if listErr != nil {
+			if apierrors.IsForbidden(listErr) {
+				return []ApplicationEvent{}, nil
+			}
+			return nil, fmt.Errorf("k8s: list events failed: %w", listErr)
+		}
+		appendFiltered(evList.Items)
+	}
+
+	events := make([]ApplicationEvent, 0, len(rawEvents))
+	for _, ev := range rawEvents {
 		item := ApplicationEvent{
 			Type:         ev.Type,
 			Reason:       ev.Reason,
@@ -1795,8 +1800,7 @@ func (a *ApplicationManager) GetApplicationLogs(ctx context.Context, hostID uint
 	}
 	selectedPod := ""
 	if trimmed := strings.TrimSpace(podName); trimmed != "" {
-		// 越权保护：只允许读取属于当前 Application 的 Pod 日志。
-		// Authorization guard: only pods belonging to this application may be read.
+
 		for _, p := range summaries {
 			if p.Name == trimmed {
 				selectedPod = p.Name
@@ -1832,12 +1836,20 @@ func (a *ApplicationManager) GetApplicationLogs(ctx context.Context, hostID uint
 	if tailLines <= 0 {
 		tailLines = 500
 	}
-	raw, err := clientset.CoreV1().Pods(namespace).GetLogs(selectedPod, &corev1.PodLogOptions{
-		Container: AppContainerName,
-		TailLines: &tailLines,
-	}).Do(ctx).Raw()
+	const maxApplicationLogBytes int64 = 2 * 1024 * 1024
+	limitBytes := maxApplicationLogBytes
+	stream, err := clientset.CoreV1().Pods(namespace).GetLogs(selectedPod, &corev1.PodLogOptions{
+		Container:  AppContainerName,
+		TailLines:  &tailLines,
+		LimitBytes: &limitBytes,
+	}).Stream(ctx)
 	if err != nil {
 		return result, fmt.Errorf("k8s: read logs for pod %q failed: %w", selectedPod, err)
+	}
+	defer stream.Close()
+	raw, err := io.ReadAll(io.LimitReader(stream, maxApplicationLogBytes))
+	if err != nil {
+		return result, fmt.Errorf("k8s: read logs stream for pod %q failed: %w", selectedPod, err)
 	}
 	result.Logs = string(raw)
 	return result, nil
@@ -1861,9 +1873,6 @@ func (a *ApplicationManager) VerifyServiceAccountExists(ctx context.Context, hos
 	return false, false, getErr
 }
 
-// EnsureManagedAppConfigMap 幂等创建或更新 STX 托管的 Application 模板 ConfigMap（归属标签防误覆写用户资源）。
-// EnsureManagedAppConfigMap idempotently creates/updates the STX-managed Application template ConfigMap
-// with ownership-label conflict protection.
 func (a *ApplicationManager) EnsureManagedAppConfigMap(ctx context.Context, hostID uint, namespace, cmName, clusterCode string, clusterID uint, files map[string]string) error {
 	clientset, err := a.manager.Clientset(ctx, hostID)
 	if err != nil {
@@ -1875,31 +1884,38 @@ func (a *ApplicationManager) EnsureManagedAppConfigMap(ctx context.Context, host
 		}
 	}
 	labels := sessionLabels(clusterCode, clusterID, "application-config")
-	existing, err := clientset.CoreV1().ConfigMaps(namespace).Get(ctx, cmName, metav1.GetOptions{})
-	if apierrors.IsNotFound(err) {
-		cm := &corev1.ConfigMap{
-			ObjectMeta: metav1.ObjectMeta{Name: cmName, Namespace: namespace, Labels: labels},
-			Data:       files,
+	err = retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		existing, getErr := clientset.CoreV1().ConfigMaps(namespace).Get(ctx, cmName, metav1.GetOptions{})
+		if apierrors.IsNotFound(getErr) {
+			cm := &corev1.ConfigMap{
+				ObjectMeta: metav1.ObjectMeta{Name: cmName, Namespace: namespace, Labels: labels},
+				Data:       files,
+			}
+			if _, createErr := clientset.CoreV1().ConfigMaps(namespace).Create(ctx, cm, metav1.CreateOptions{}); createErr != nil {
+				return fmt.Errorf("k8s: create managed app configmap %q failed: %w", cmName, createErr)
+			}
+			return nil
 		}
-		if _, err := clientset.CoreV1().ConfigMaps(namespace).Create(ctx, cm, metav1.CreateOptions{}); err != nil {
-			return fmt.Errorf("k8s: create managed app configmap %q failed: %w", cmName, err)
+		if getErr != nil {
+			return fmt.Errorf("k8s: get managed app configmap %q failed: %w", cmName, getErr)
 		}
-		return nil
-	}
+		if !isOwnedByCluster(existing.Labels, clusterCode) {
+			return errResourceConflict("configmap", cmName)
+		}
+		existing.Data = files
+		if existing.Labels == nil {
+			existing.Labels = map[string]string{}
+		}
+		for k, v := range labels {
+			existing.Labels[k] = v
+		}
+		_, updateErr := clientset.CoreV1().ConfigMaps(namespace).Update(ctx, existing, metav1.UpdateOptions{})
+		return updateErr
+	})
 	if err != nil {
-		return fmt.Errorf("k8s: get managed app configmap %q failed: %w", cmName, err)
-	}
-	if !isOwnedByCluster(existing.Labels, clusterCode) {
-		return errResourceConflict("configmap", cmName)
-	}
-	existing.Data = files
-	if existing.Labels == nil {
-		existing.Labels = map[string]string{}
-	}
-	for k, v := range labels {
-		existing.Labels[k] = v
-	}
-	if _, err := clientset.CoreV1().ConfigMaps(namespace).Update(ctx, existing, metav1.UpdateOptions{}); err != nil {
+		if strings.HasPrefix(err.Error(), "k8s:") {
+			return err
+		}
 		return fmt.Errorf("k8s: update managed app configmap %q failed: %w", cmName, err)
 	}
 	return nil
@@ -1921,8 +1937,6 @@ func (a *ApplicationManager) ReadConfigMapByName(ctx context.Context, hostID uin
 	return out, nil
 }
 
-// DeleteManagedAppConfigMap 删除 STX 托管的 Application 模板 ConfigMap（校验归属标签，永不删外部 ConfigMap）。
-// DeleteManagedAppConfigMap deletes an STX-managed Application template ConfigMap after verifying ownership labels.
 func (a *ApplicationManager) DeleteManagedAppConfigMap(ctx context.Context, hostID uint, namespace, cmName, clusterCode string) error {
 	clientset, err := a.manager.Clientset(ctx, hostID)
 	if err != nil {

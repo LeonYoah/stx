@@ -83,8 +83,6 @@ type ApplicationObserveResult struct {
 }
 
 type ApplicationCancelOutput struct {
-	// Completed 为 true 表示作业已在平台侧立即终止；false 表示正在 Savepoint 停止中需等对账确认。
-	// Completed=true means the application was terminated immediately; false means stop-with-savepoint is in progress.
 	Completed bool
 }
 
@@ -307,8 +305,6 @@ func (s *Service) submitApplicationTaskInstance(
 		return nil, err
 	}
 
-	// 自动注册临时实例记录（Boundary #3：sync_job_instances.cluster_id 仍指向父模板，临时实例 ID 放 submit_spec）。
-	// Register ephemeral cluster row (Boundary #3: job.cluster_id stays on the parent template).
 	if s.appClusterProvider != nil && template != nil {
 		tplCfg := template.K8sApplicationConfig()
 		retentionHours := 24
@@ -411,8 +407,7 @@ func (s *Service) applyApplicationObservation(ctx context.Context, instance *Job
 	if isFinalNormalizedJobStatus(previousStatus) {
 		return instance, nil
 	}
-	// 状态防倒退保护（遵循 execution-security-guidelines.md §1.1）。
-	// Status regression guard per execution-security-guidelines.md §1.1.
+
 	if previousStatus == JobStatusRunning && nextStatus == JobStatusPending {
 		nextStatus = JobStatusRunning
 	}
@@ -552,9 +547,6 @@ func (s *Service) GetJobLogsWithAppOptions(ctx context.Context, actor executiona
 	return s.GetJobLogs(ctx, id, offset, limitBytes, keyword, level)
 }
 
-
-// K8sApplicationBackend 实现基于纯 Go STIP-41 提交器的 Kubernetes Application 执行后端。
-// K8sApplicationBackend implements ApplicationBackend using the pure-Go STIP-41 K8s submitter.
 type K8sApplicationBackend struct {
 	k8sManager   *k8s.ClientManager
 	engineClient EngineClient
@@ -662,9 +654,11 @@ func (b *K8sApplicationBackend) ReconcileBatch(ctx context.Context, template *cl
 		st, found := listed[appID]
 		if !found || st == nil {
 			ns := defaultString(strings.TrimSpace(stringValue(job.SubmitSpec, submitSpecAppNamespaceKey)), tplCfg.Namespace)
-			if single, getErr := appMgr.GetApplicationStatus(ctx, tplCfg.HostID, ns, appID); getErr == nil && single != nil && single.State != k8s.AppStateUnknown {
-				st = single
-				found = true
+			if ns != tplCfg.Namespace {
+				if single, getErr := appMgr.GetApplicationStatus(ctx, tplCfg.HostID, ns, appID); getErr == nil && single != nil && single.State != k8s.AppStateUnknown {
+					st = single
+					found = true
+				}
 			}
 		}
 		if !found || st == nil {
@@ -701,10 +695,6 @@ func (b *K8sApplicationBackend) ReconcileBatch(ctx context.Context, template *cl
 			obs.ClusterStatus = clusterapp.ClusterStatusDeploying
 		}
 
-		// 若处于 in_cluster 模式且开启了 Master HTTP 端口，尝试直连 Master /job-info/{jobId} 补齐实时指标与 Savepoint 状态；
-		// 不可达时静默降级为 K8s Job/Pod 状态，绝不阻塞对账。
-		// When in_cluster + MasterHTTPPort is enabled and MasterPodIP is live, best-effort enrich via /job-info/{jobId};
-		// failures degrade silently to K8s Job/Pod state.
 		if b.engineClient != nil && tplCfg.AccessMode == k8s.AccessModeInCluster && tplCfg.MasterHTTPPort != nil && *tplCfg.MasterHTTPPort > 0 && st.MasterPodIP != "" && strings.TrimSpace(job.EngineJobID) != "" {
 			ep := &EngineEndpoint{
 				BaseURL: fmt.Sprintf("http://%s:%d", st.MasterPodIP, *tplCfg.MasterHTTPPort),
@@ -808,8 +798,7 @@ func (b *K8sApplicationBackend) GetLogs(ctx context.Context, template *clusterap
 	}
 	res, err := k8s.NewApplicationManager(b.k8sManager).GetApplicationLogs(ctx, tplCfg.HostID, ns, appID, role, podName, int64(tailLines))
 	if err != nil {
-		// Pod 刚调度或尚未启动时降级为空结果，不报错。
-		// Degrade cleanly when Pod is still scheduling / container creating.
+
 		return &JobLogsResult{
 			Mode:        "application",
 			Source:      "k8s-pod",

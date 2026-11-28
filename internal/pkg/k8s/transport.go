@@ -26,10 +26,6 @@ import (
 	"time"
 )
 
-// Transport 按访问模式（集群内直连 / 外部入口）为集群内 HTTP 端点构造 BaseURL 与直连 RoundTripper，
-// 供 EngineClient / ConfigToolClient / embedts 抓取器 / WebUI 代理统一复用。
-// Transport builds base URLs and direct RoundTrippers for Kubernetes HTTP endpoints
-// (in_cluster or external), shared by EngineClient / ConfigToolClient / embedts / WebUI proxy.
 type Transport struct {
 	manager         *ClientManager
 	hostID          uint
@@ -38,8 +34,6 @@ type Transport struct {
 	externalBaseURL string
 }
 
-// NewTransport 创建集群级传输器。
-// NewTransport creates a cluster-scoped transport.
 func NewTransport(manager *ClientManager, hostID uint, namespace string, accessMode AccessMode, externalBaseURL string) *Transport {
 	if accessMode == "" {
 		accessMode = AccessModeInCluster
@@ -56,14 +50,10 @@ func NewTransport(manager *ClientManager, hostID uint, namespace string, accessM
 	}
 }
 
-// AccessMode 返回当前传输模式。
-// AccessMode returns the current access mode.
 func (t *Transport) AccessMode() AccessMode {
 	return t.accessMode
 }
 
-// ServiceBaseURL 返回访问指定 Service 端口的 BaseURL（不含尾部斜杠）。
-// ServiceBaseURL returns the base URL for reaching a service port (no trailing slash).
 func (t *Transport) ServiceBaseURL(_ context.Context, serviceName string, port int) (string, error) {
 	switch t.accessMode {
 	case AccessModeInCluster:
@@ -78,8 +68,6 @@ func (t *Transport) ServiceBaseURL(_ context.Context, serviceName string, port i
 	}
 }
 
-// PodBaseURL 返回访问指定 Pod 端口的 BaseURL（不含尾部斜杠）。
-// PodBaseURL returns the base URL for reaching a pod port (no trailing slash).
 func (t *Transport) PodBaseURL(_ context.Context, _ string, podIP string, port int) (string, error) {
 	switch t.accessMode {
 	case AccessModeInCluster:
@@ -97,17 +85,20 @@ func (t *Transport) PodBaseURL(_ context.Context, _ string, podIP string, port i
 	}
 }
 
-// RoundTripper 返回直连 HTTP Transport（带 5s TCP 建连超时与 keep-alive）。
-// RoundTripper returns a direct HTTP transport configured with a 5s dial timeout and keep-alive.
-func (t *Transport) RoundTripper(_ context.Context) (http.RoundTripper, error) {
+var sharedDirectTransport = newSharedDirectTransport()
+
+func newSharedDirectTransport() *http.Transport {
 	base := http.DefaultTransport.(*http.Transport).Clone()
 	base.DialContext = (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext
-	return base, nil
+	base.IdleConnTimeout = 90 * time.Second
+	base.MaxIdleConnsPerHost = 16
+	return base
 }
 
-// HTTPClient 构造带正确传输的 http.Client，timeout<=0 时用 15s 默认。
-// HTTPClient builds an http.Client with the proper transport; a non-positive timeout falls
-// back to 15s.
+func (t *Transport) RoundTripper(_ context.Context) (http.RoundTripper, error) {
+	return sharedDirectTransport, nil
+}
+
 func (t *Transport) HTTPClient(ctx context.Context, timeout time.Duration) (*http.Client, error) {
 	rt, err := t.RoundTripper(ctx)
 	if err != nil {

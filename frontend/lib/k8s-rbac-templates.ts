@@ -51,8 +51,6 @@ function normalizeManagerSA(managerServiceAccount?: string): string {
   return trimmed || DEFAULT_STX_MANAGER_SA;
 }
 
-// 去除终端粘贴带入的折行与空白，避免 JWT 被切碎触发 401。
-// Strip line breaks introduced by terminal copy/paste so JWT auth never breaks with 401.
 export function sanitizeK8sToken(raw?: string): string {
   return (raw || '').replace(/[\r\n]+/g, '').trim();
 }
@@ -69,8 +67,6 @@ export function looksTruncatedK8sToken(raw?: string): boolean {
   return cleaned.length < 100;
 }
 
-// 与后端 internal/pkg/k8s/rbac_templates.go 保持逐字节对齐（受单测强制防漂移）。
-// Must stay byte-for-byte aligned with backend internal/pkg/k8s/rbac_templates.go (enforced by parity tests).
 export function renderControlPlaneK8sRbacYaml(
   namespace?: string,
   managerServiceAccount?: string,
@@ -109,11 +105,14 @@ export function renderControlPlaneK8sRbacYaml(
     verbs: ["get", "list", "create", "update", "delete"]`);
   }
   if (includeAppSubmitRules) {
-    optionalBlocks.push(`  # --- 可选块：支持提交与观测 Kubernetes Application 作业（零 delete 权限；job.conf Secret 随 Job TTL 自动回收）---
-  # --- Optional: Submit and observe Kubernetes Application jobs (zero-delete; job.conf Secret auto-GCs via Job TTL) ---
+    optionalBlocks.push(`  # --- 可选块：支持提交、观测与回收 Kubernetes Application 作业（OwnerReference 级联清理，不授予 Secret/Service/常驻工作负载删除权）---
+  # --- Optional: Submit, observe, and reclaim Kubernetes Application jobs (OwnerReference cascades GC; no Secret/Service/workload delete) ---
   - apiGroups: ["batch"]
     resources: ["jobs"]
-    verbs: ["get", "list", "create", "patch"]
+    verbs: ["get", "list", "create", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["delete", "deletecollection"]
   - apiGroups: [""]
     resources: ["events"]
     verbs: ["list"]
@@ -147,7 +146,7 @@ rules:
     verbs: ["get"]
   - apiGroups: [""]
     resources: ["services", "configmaps"]
-    verbs: ["get", "list", "create", "update"]
+    verbs: ["get", "list", "create", "update", "patch"]
   - apiGroups: [""]
     resources: ["serviceaccounts"]
     verbs: ["get", "list"]
@@ -156,7 +155,7 @@ rules:
     verbs: ["get", "list", "create", "update", "patch"]
   - apiGroups: ["apps"]
     resources: ["replicasets"]
-    verbs: ["list"]${optionalYaml}
+    verbs: ["get", "list"]${optionalYaml}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -238,7 +237,7 @@ metadata:
 rules:
   - apiGroups: [""]
     resources: ["pods"]
-    verbs: ["create", "list", "watch", "delete", "deletecollection"]
+    verbs: ["get", "list", "watch", "create", "delete", "deletecollection"]
   - apiGroups: ["batch"]
     resources: ["jobs"]
     verbs: ["get"]
@@ -302,10 +301,6 @@ users:
 EOF`;
 }
 
-// renderK8sCleanupCommand 生成从目标 Kubernetes 集群手动清理 STX 控制面授权对象的命令；
-// 仅在明确勾选 includeRunner 时才附带引擎运行账号清理，防止误删存量集群使用的 ServiceAccount。
-// renderK8sCleanupCommand builds kubectl cleanup commands for the control-plane SA;
-// engine runner SA cleanup is only emitted when includeRunner=true to avoid breaking running clusters.
 export function renderK8sCleanupCommand(
   namespace?: string,
   managerServiceAccount?: string,

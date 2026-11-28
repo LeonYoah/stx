@@ -197,6 +197,7 @@ import {
 } from './VersionSidebarPanel';
 import {
   ConsolePanel,
+  K8sPodLogsEmptyBanner,
   MixedLogModeBanner,
 } from './ConsolePanel';
 import {
@@ -3448,6 +3449,66 @@ export function DataSyncStudio() {
     void selectNodeRef.current?.(node);
   }, [searchParams, tree, loading, tAlert]);
 
+  useEffect(() => {
+    if (parseJobDeepLink(searchParams) || loading) {
+      return;
+    }
+    const rawJob = searchParams.get('job')?.trim() ?? '';
+    if (!/^\d+$/.test(rawJob)) {
+      return;
+    }
+    const jobId = Number(rawJob);
+    if (!Number.isSafeInteger(jobId) || jobId <= 0) {
+      return;
+    }
+    const key = `job:${jobId}`;
+    if (appliedDeepLinkKeyRef.current === key) {
+      return;
+    }
+    appliedDeepLinkKeyRef.current = key;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const job = await services.sync.getJob(jobId);
+        if (cancelled || !job?.task_id) {
+          if (!cancelled) {
+            toast.warning(tAlert('deepLinkJobNotFound', {id: jobId}));
+          }
+          return;
+        }
+        const node = findTreeNode(tree, job.task_id);
+        if (!node || node.node_type !== 'file') {
+          if (!cancelled) {
+            toast.warning(tAlert('deepLinkTaskNotFound', {id: job.task_id}));
+          }
+          return;
+        }
+        const ancestorFolderIds: number[] = [];
+        let cursor = node.parent_id ? findTreeNode(tree, node.parent_id) : null;
+        while (cursor) {
+          if (cursor.node_type === 'folder') {
+            ancestorFolderIds.unshift(cursor.id);
+          }
+          cursor = cursor.parent_id
+            ? findTreeNode(tree, cursor.parent_id)
+            : null;
+        }
+        setExpandedFolderIds((current) =>
+          Array.from(new Set([...current, ...ancestorFolderIds])),
+        );
+        deepLinkRef.current = {taskId: job.task_id, jobId: job.id};
+        await selectNodeRef.current?.(node);
+      } catch {
+        if (!cancelled) {
+          toast.warning(tAlert('deepLinkJobNotFound', {id: jobId}));
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [searchParams, tree, loading, tAlert]);
+
   const handleCloseTab = async (taskId: number) => {
     setOpenTabs((current) => current.filter((tab) => tab.id !== taskId));
     if (selectedNodeId !== taskId) {
@@ -6026,6 +6087,7 @@ export function DataSyncStudio() {
             onLogRoleChange={setLogRole}
             logPod={logPod}
             onLogPodChange={setLogPod}
+            onOpenK8sEvents={() => setDetailTab('k8s-events')}
             onExpand={() => {
               setLogsDialogOpen(true);
             }}
@@ -6189,10 +6251,17 @@ export function DataSyncStudio() {
             lines={splitLogLines(expandedJobLogs?.logs || jobLogs?.logs || '')}
             emptyText={t('noLogs')}
             emptyNode={
-              expandedJobLogs?.empty_reason === 'mixed_log_mode' ||
-              jobLogs?.empty_reason === 'mixed_log_mode' ||
-              expandedJobLogs?.cluster_job_log_mode === 'mixed' ||
-              jobLogs?.cluster_job_log_mode === 'mixed' ? (
+              (expandedJobLogs?.source === 'k8s-pod' ||
+                jobLogs?.source === 'k8s-pod' ||
+                (
+                  selectedJob?.submit_spec as Record<string, unknown> | undefined
+                )?.['execution_backend'] === 'kubernetes_application') &&
+              (expandedJobLogs !== null || jobLogs !== null) ? (
+                <K8sPodLogsEmptyBanner />
+              ) : expandedJobLogs?.empty_reason === 'mixed_log_mode' ||
+                jobLogs?.empty_reason === 'mixed_log_mode' ||
+                expandedJobLogs?.cluster_job_log_mode === 'mixed' ||
+                jobLogs?.cluster_job_log_mode === 'mixed' ? (
                 <MixedLogModeBanner
                   clusterId={
                     expandedJobLogs?.cluster_id ||

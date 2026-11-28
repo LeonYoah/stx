@@ -329,5 +329,11 @@ describe('ClusterDetail K8s WebUI deep link and runtime storage list guard', () 
     });
     fireEvent.click(parentBtn);
     expect(mockPush).toHaveBeenCalledWith('/clusters?template=21&panel=overview');
+
+    const sourceJobBtn = screen.getByRole('button', {
+      name: `${zh.cluster.k8s.appOpenSourceJob} #99`,
+    });
+    fireEvent.click(sourceJobBtn);
+    expect(mockPush).toHaveBeenCalledWith('/workbench?job=99');
   });
 });

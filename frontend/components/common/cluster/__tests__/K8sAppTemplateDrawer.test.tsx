@@ -245,6 +245,12 @@ describe('K8sAppTemplateDrawer', () => {
     expect(
       await screen.findByTestId('k8s-app-runs-panel-stub'),
     ).toHaveTextContent('runs:18');
+    expect(screen.getByTestId('template-drawer-scroll-body')).toHaveClass(
+      'min-w-0',
+    );
+    expect(screen.getByTestId('template-drawer-panel-runs')).toHaveClass(
+      'min-w-0',
+    );
 
     fireEvent.click(
       screen.getByRole('button', {name: zh.cluster.k8s.templatePanelConfigs}),

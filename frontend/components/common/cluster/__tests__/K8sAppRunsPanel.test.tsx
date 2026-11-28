@@ -79,6 +79,20 @@ const failedRunFromBackend: K8sAppRunInfo = {
   finished_at: '2026-11-28T09:31:05Z',
 };
 
+const canceledRunFromBackend: K8sAppRunInfo = {
+  cluster_id: 26,
+  application_id: 'w3-cdc-app-7b1e36a45466',
+  namespace: 'seatunnel-app',
+  parent_cluster_id: 18,
+  source_job_instance_id: 28,
+  status: ClusterStatus.STOPPED,
+  k8s_state: 'CANCELED',
+  running_workers: 0,
+  total_workers: 0,
+  created_at: '2026-11-28T11:30:26Z',
+  finished_at: '2026-11-28T11:32:57Z',
+};
+
 const retainedRunWithoutLiveJob: K8sAppRunInfo = {
   cluster_id: 21,
   application_id: 'h14-batch-ok-archived',
@@ -146,10 +160,11 @@ describe('ClusterService.listK8sApplications & K8sAppRunsPanel', () => {
     ]);
   });
 
-  it('renders backend K8sApplicationRunSummary rows without phase and preserves links', async () => {
+  it('renders backend K8sApplicationRunSummary rows without phase and preserves workbench links and scroll container', async () => {
     listK8sApplications.mockResolvedValueOnce([
       runningRunFromBackend,
       failedRunFromBackend,
+      canceledRunFromBackend,
       retainedRunWithoutLiveJob,
     ]);
     renderPanel();
@@ -162,21 +177,29 @@ describe('ClusterService.listK8sApplications & K8sAppRunsPanel', () => {
     const jobLink = screen.getByRole('link', {
       name: `${zh.cluster.k8s.appOpenSourceJob} #26`,
     });
-    expect(jobLink).toHaveAttribute('href', '/sync?job=26');
+    expect(jobLink).toHaveAttribute('href', '/workbench?job=26');
     expect(jobLink).toHaveTextContent('#26');
 
+    const canceledJobLink = screen.getByRole('link', {
+      name: `${zh.cluster.k8s.appOpenSourceJob} #28`,
+    });
+    expect(canceledJobLink).toHaveAttribute('href', '/workbench?job=28');
+
+    expect(screen.getByTestId('k8s-app-runs-table-scroll')).toHaveClass(
+      'overflow-x-auto',
+    );
     expect(screen.getByText('RUNNING')).toBeInTheDocument();
     expect(screen.getByText('FAILED')).toBeInTheDocument();
+    expect(screen.getByText('CANCELED')).toBeInTheDocument();
     expect(screen.getByText('stopped')).toBeInTheDocument();
     expect(
       screen.getByText('ExitCode 1: invalid FakeSource config'),
     ).toBeInTheDocument();
-    expect(
-      screen.getByText('h14-batch-ok-run-1-master (10.244.0.12)'),
-    ).toBeInTheDocument();
+    expect(screen.getByText('h14-batch-ok-run-1-master')).toBeInTheDocument();
+    expect(screen.getByText('10.244.0.12')).toBeInTheDocument();
     expect(screen.getByText('2 / 2')).toBeInTheDocument();
     expect(screen.getByText('0 / 1')).toBeInTheDocument();
-    expect(screen.getByText('0 / 0')).toBeInTheDocument();
+    expect(screen.getAllByText('0 / 0')).toHaveLength(2);
     expect(screen.getByText('2026-11-28T09:44:36Z')).toBeInTheDocument();
     expect(screen.getByText('2026-11-28T09:31:05Z')).toBeInTheDocument();
   });

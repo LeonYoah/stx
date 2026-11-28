@@ -429,7 +429,7 @@ export function ClusterQuickDetail({
                   variant='secondary'
                   onClick={() =>
                     router.push(
-                      `/sync?job=${mergedCluster.source_job_instance_id}`,
+                      `/workbench?job=${mergedCluster.source_job_instance_id}`,
                     )
                   }
                 >

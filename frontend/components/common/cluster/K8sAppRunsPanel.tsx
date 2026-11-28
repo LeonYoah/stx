@@ -137,7 +137,7 @@ export function K8sAppRunsPanel({clusterId}: {clusterId: number}) {
   }, [loadRuns]);
 
   return (
-    <div className='space-y-3' data-testid='k8s-app-runs-panel'>
+    <div className='min-w-0 space-y-3' data-testid='k8s-app-runs-panel'>
       <div className='flex items-center justify-between gap-2'>
         <h3 className='text-sm font-medium text-foreground'>
           {t('cluster.k8s.appRunsTitle')}
@@ -161,6 +161,7 @@ export function K8sAppRunsPanel({clusterId}: {clusterId: number}) {
         skeletonRows={3}
         error={error}
         onRetry={() => void loadRuns()}
+        bodyClassName='min-w-0'
         empty={
           <EmptyState
             title={t('cluster.k8s.appRunsTitle')}
@@ -168,18 +169,31 @@ export function K8sAppRunsPanel({clusterId}: {clusterId: number}) {
           />
         }
       >
-        <div className='overflow-x-auto'>
+        <div
+          className='w-full min-w-0 overflow-x-auto'
+          data-testid='k8s-app-runs-table-scroll'
+        >
           <Table className='[&_tr]:border-b-[0.5px] [&_tr]:border-border/70'>
             <TableHeader>
               <TableRow>
-                <TableHead className='pl-4'>
+                <TableHead className='h-9 px-2.5 pl-4 text-xs'>
                   {t('cluster.k8s.appRunId')}
                 </TableHead>
-                <TableHead>{t('cluster.k8s.appRunJobName')}</TableHead>
-                <TableHead>{t('cluster.k8s.appRunPhase')}</TableHead>
-                <TableHead>{t('cluster.k8s.appRunMaster')}</TableHead>
-                <TableHead>{t('cluster.k8s.appRunWorkers')}</TableHead>
-                <TableHead className='pr-4'>{t('cluster.updatedAt')}</TableHead>
+                <TableHead className='h-9 px-2.5 text-xs'>
+                  {t('cluster.k8s.appRunJobName')}
+                </TableHead>
+                <TableHead className='h-9 px-2.5 text-xs'>
+                  {t('cluster.k8s.appRunPhase')}
+                </TableHead>
+                <TableHead className='h-9 px-2.5 text-xs'>
+                  {t('cluster.k8s.appRunMaster')}
+                </TableHead>
+                <TableHead className='h-9 px-2.5 text-center text-xs'>
+                  {t('cluster.k8s.appRunWorkers')}
+                </TableHead>
+                <TableHead className='h-9 px-2.5 pr-4 text-right text-xs'>
+                  {t('cluster.updatedAt')}
+                </TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -227,25 +241,41 @@ export function K8sAppRunsPanel({clusterId}: {clusterId: number}) {
 
                 return (
                   <TableRow key={rowKey}>
-                    <TableCell className='pl-4 font-mono text-xs'>
+                    <TableCell className='px-2.5 py-2 pl-4 font-mono text-xs'>
                       {appId && ephemeralClusterId ? (
                         <Link
                           href={`/clusters/${ephemeralClusterId}`}
-                          className='text-primary underline-offset-2 hover:underline'
+                          className='inline-block max-w-[168px] align-middle text-primary underline-offset-2 hover:underline'
                         >
-                          {appId}
+                          <TruncatedText
+                            text={appId}
+                            mono
+                            className='max-w-[168px] text-primary'
+                          />
                         </Link>
+                      ) : appId ? (
+                        <TruncatedText
+                          text={appId}
+                          mono
+                          className='max-w-[168px]'
+                        />
                       ) : (
-                        appId || '-'
+                        '-'
                       )}
                     </TableCell>
-                    <TableCell className='font-mono text-xs text-muted-foreground'>
+                    <TableCell className='px-2.5 py-2 font-mono text-xs text-muted-foreground'>
                       {jobName || syncJobId || namespace ? (
-                        <div className='flex flex-col gap-0.5'>
-                          {jobName ? <span>{jobName}</span> : null}
+                        <div className='flex max-w-[120px] flex-col gap-0.5'>
+                          {jobName ? (
+                            <TruncatedText
+                              text={jobName}
+                              mono
+                              className='max-w-[120px] text-xs'
+                            />
+                          ) : null}
                           {syncJobId ? (
                             <Link
-                              href={`/sync?job=${syncJobId}`}
+                              href={`/workbench?job=${syncJobId}`}
                               aria-label={`${t('cluster.k8s.appOpenSourceJob')} #${syncJobId}`}
                               className='text-primary tabular-nums underline-offset-2 hover:underline'
                             >
@@ -253,16 +283,18 @@ export function K8sAppRunsPanel({clusterId}: {clusterId: number}) {
                             </Link>
                           ) : null}
                           {namespace ? (
-                            <span className='text-[11px] text-muted-foreground'>
-                              {namespace}
-                            </span>
+                            <TruncatedText
+                              text={namespace}
+                              mono
+                              className='max-w-[120px] text-[11px] text-muted-foreground'
+                            />
                           ) : null}
                         </div>
                       ) : (
                         '-'
                       )}
                     </TableCell>
-                    <TableCell>
+                    <TableCell className='px-2.5 py-2'>
                       <div className='flex flex-col items-start gap-1'>
                         <SoftChip tone={phaseTone(state)}>
                           {state || '-'}
@@ -270,19 +302,33 @@ export function K8sAppRunsPanel({clusterId}: {clusterId: number}) {
                         {failureMessage ? (
                           <TruncatedText
                             text={failureMessage}
-                            className='max-w-xs text-xs text-rose-600 dark:text-rose-400'
+                            className='max-w-[152px] text-xs text-rose-600 dark:text-rose-400'
                           />
                         ) : null}
                       </div>
                     </TableCell>
-                    <TableCell className='font-mono text-xs'>
-                      {masterPodName || '-'}
-                      {masterMeta ? ` (${masterMeta})` : ''}
+                    <TableCell className='px-2.5 py-2 font-mono text-xs'>
+                      {masterPodName || masterMeta ? (
+                        <div className='flex max-w-[172px] flex-col gap-0.5'>
+                          <TruncatedText
+                            text={masterPodName}
+                            mono
+                            className='max-w-[172px] text-xs'
+                          />
+                          {masterMeta ? (
+                            <span className='text-[11px] text-muted-foreground tabular-nums'>
+                              {masterMeta}
+                            </span>
+                          ) : null}
+                        </div>
+                      ) : (
+                        '-'
+                      )}
                     </TableCell>
-                    <TableCell className='font-mono text-xs tabular-nums'>
+                    <TableCell className='px-2.5 py-2 text-center font-mono text-xs tabular-nums'>
                       {runningWorkers} / {totalWorkers}
                     </TableCell>
-                    <TableCell className='pr-4 text-xs whitespace-nowrap text-muted-foreground tabular-nums'>
+                    <TableCell className='px-2.5 py-2 pr-4 text-right text-xs whitespace-nowrap text-muted-foreground tabular-nums'>
                       {displayTimestamp
                         ? formatDateTimeMinuteTz(displayTimestamp)
                         : '-'}

@@ -467,7 +467,7 @@ export function K8sAppTemplateDrawer({
           </div>
 
           <div
-            className='min-h-0 flex-1 overflow-y-auto px-6 py-5'
+            className='min-h-0 min-w-0 flex-1 overflow-y-auto px-6 py-5'
             data-testid='template-drawer-scroll-body'
           >
             {loading && !cluster ? (
@@ -733,7 +733,7 @@ export function K8sAppTemplateDrawer({
                 </section>
               </div>
             ) : panel === 'runs' ? (
-              <div data-testid='template-drawer-panel-runs'>
+              <div className='min-w-0' data-testid='template-drawer-panel-runs'>
                 <K8sAppRunsPanel
                   key={`runs-${cluster.id}-${localRefreshTick}`}
                   clusterId={cluster.id}

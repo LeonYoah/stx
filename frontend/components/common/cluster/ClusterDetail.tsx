@@ -1855,7 +1855,7 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
               size='sm'
               variant='secondary'
               onClick={() =>
-                router.push(`/sync?job=${cluster.source_job_instance_id}`)
+                router.push(`/workbench?job=${cluster.source_job_instance_id}`)
               }
             >
               {t('cluster.k8s.appOpenSourceJob')} #

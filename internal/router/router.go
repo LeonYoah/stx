@@ -615,16 +615,14 @@ func Serve() {
 			diagnosticsService.SetHostReader(hostService)
 			diagnosticsService.SetAgentCommandSender(&agentCommandSenderAdapter{manager: agentManager, auditRepo: auditRepo})
 			diagnosticsService.SetExecutionService(executionService)
+			diagnosticsService.SetK8sClientManager(k8sClientManager)
 			executionProviders.Register("diagnostics", diagnosticsService)
-			// 启动时收尾上次进程遗留的非终态巡检记录/诊断任务，避免列表永远转圈。
-			// Close non-terminal inspection reports/diagnostic tasks orphaned by the
-			// previous process at startup so lists stop spinning forever.
 			diagnosticsService.ReconcileInterruptedDiagnostics(ctx, time.Now())
 			diagnosticsService.StartAutoPolicyRuntime(ctx)
-			// 升级兼容：旧 PROM_*/NODE_UNHEALTHY 条件的巡检策略不会触发，启动时扫出并 WARN。
-			// Upgrade compatibility: policies with legacy PROM_*/NODE_UNHEALTHY conditions never
-			// fire under the embedded monitor; surface them with one WARN at startup.
 			diagnosticsService.WarnOnInvalidAutoPolicies(ctx)
+			k8sErrorCollector := diagnostics.NewK8sErrorLogCollector(diagnosticsService, k8sClientManager)
+			k8sErrorCollector.Start(ctx)
+			defer k8sErrorCollector.Stop()
 			diagnosticsHandler := diagnostics.NewHandler(diagnosticsService)
 			diagnosticsHandler.SetAuditRepository(auditRepo)
 

@@ -274,28 +274,23 @@ type diagnosticPrometheusSeriesSummary struct {
 }
 
 type diagnosticBundleHTMLPayload struct {
-	Language    DiagnosticLanguage `json:"language"`
-	GeneratedAt time.Time          `json:"generated_at"`
-	// Summary：保留任务元信息与少量观测指标 / Keep task metadata and a few observed metrics
-	Health diagnosticBundleHTMLHealthSummary `json:"health"`
-	// 3.0 信息组织：发现项、分类、时间线、关键信号 / Organize findings, categories, timeline and signals
-	Findings             []diagnosticBundleHTMLFindingCard  `json:"findings"`
-	Categories           []diagnosticBundleHTMLCategoryCard `json:"categories"`
-	Timeline             []diagnosticBundleHTMLTimelineItem `json:"timeline"`
-	KeySignals           []diagnosticBundleHTMLSignalCard   `json:"key_signals"`
-	CollectionIncomplete bool                               `json:"collection_incomplete"`
-	// Critical Findings：按严重级别排序的关键发现（来自巡检发现或错误/告警上下文）
-	Inspection *diagnosticBundleHTMLInspectionPanel `json:"inspection,omitempty"`
-	// Evidence：证据详情，按需展开
-	ErrorContext    *diagnosticBundleHTMLErrorPanel      `json:"error_context,omitempty"`
-	AlertSnapshot   *diagnosticBundleHTMLAlertPanel      `json:"alert_snapshot,omitempty"`
-	ProcessEvents   *diagnosticBundleHTMLProcessPanel    `json:"process_events,omitempty"`
-	ConfigSnapshot  *diagnosticBundleHTMLConfigPanel     `json:"config_snapshot,omitempty"`
-	MetricsSnapshot *diagnosticBundleHTMLMetricsPanel    `json:"metrics_snapshot,omitempty"`
-	ThreadDumps     []diagnosticBundleHTMLThreadDumpItem `json:"thread_dumps,omitempty"`
-	ArtifactGroups  []diagnosticBundleHTMLArtifactGroup  `json:"artifact_groups"`
+	Language             DiagnosticLanguage                   `json:"language"`
+	GeneratedAt          time.Time                            `json:"generated_at"`
+	Health               diagnosticBundleHTMLHealthSummary    `json:"health"`
+	Findings             []diagnosticBundleHTMLFindingCard    `json:"findings"`
+	Categories           []diagnosticBundleHTMLCategoryCard   `json:"categories"`
+	Timeline             []diagnosticBundleHTMLTimelineItem   `json:"timeline"`
+	KeySignals           []diagnosticBundleHTMLSignalCard     `json:"key_signals"`
+	CollectionIncomplete bool                                 `json:"collection_incomplete"`
+	Inspection           *diagnosticBundleHTMLInspectionPanel `json:"inspection,omitempty"`
+	ErrorContext         *diagnosticBundleHTMLErrorPanel      `json:"error_context,omitempty"`
+	AlertSnapshot        *diagnosticBundleHTMLAlertPanel      `json:"alert_snapshot,omitempty"`
+	ProcessEvents        *diagnosticBundleHTMLProcessPanel    `json:"process_events,omitempty"`
+	ConfigSnapshot       *diagnosticBundleHTMLConfigPanel     `json:"config_snapshot,omitempty"`
+	MetricsSnapshot      *diagnosticBundleHTMLMetricsPanel    `json:"metrics_snapshot,omitempty"`
+	ThreadDumps          []diagnosticBundleHTMLThreadDumpItem `json:"thread_dumps,omitempty"`
+	ArtifactGroups       []diagnosticBundleHTMLArtifactGroup  `json:"artifact_groups"`
 
-	// 附录类信息：任务概览、执行过程、溯源与建议，弱化展示
 	Cluster            *diagnosticBundleHTMLClusterSummary `json:"cluster,omitempty"`
 	Task               diagnosticBundleHTMLTaskSummary     `json:"task"`
 	TaskExecution      diagnosticBundleHTMLExecutionPanel  `json:"task_execution"`
@@ -453,8 +448,6 @@ type diagnosticBundleHTMLProcessPanel struct {
 	Events []diagnosticBundleHTMLProcessEvent `json:"events"`
 }
 
-// diagnosticBundleHTMLConfigFileEntry 将单份配置的关键摘要与原始内容预览聚合展示。
-// diagnosticBundleHTMLConfigFileEntry aggregates key highlights and raw content preview for a single config file.
 type diagnosticBundleHTMLConfigFileEntry struct {
 	HostID     uint                       `json:"host_id"`
 	HostName   string                     `json:"host_name,omitempty"`
@@ -483,8 +476,6 @@ type diagnosticBundleHTMLConfigPanel struct {
 	CollectionNotes    []diagnosticConfigSnapshotNote        `json:"collection_notes"`
 }
 
-// diagnosticBundleHTMLThreadDumpItem 描述节点线程栈快照及其本地预览。
-// diagnosticBundleHTMLThreadDumpItem describes a node thread dump snapshot and its local preview.
 type diagnosticBundleHTMLThreadDumpItem struct {
 	HostID       uint   `json:"host_id"`
 	HostName     string `json:"host_name,omitempty"`
@@ -751,11 +742,7 @@ func (s *Service) runDiagnosticTask(ctx context.Context, task *DiagnosticTask) e
 			UpdatedAt:   step.UpdatedAt,
 		}
 	}
-	nodesByClusterNodeID := make(map[uint]*DiagnosticNodeExecution, len(task.NodeExecutions))
-	for _, node := range task.NodeExecutions {
-		copyNode := node
-		nodesByClusterNodeID[node.ClusterNodeID] = &copyNode
-	}
+	nodeExecs := newDiagnosticNodeExecutionIndex(task.NodeExecutions)
 
 	state := &diagnosticBundleExecutionState{}
 	bundleDir := diagnosticTaskBundleDir(task.ID)
@@ -793,7 +780,7 @@ func (s *Service) runDiagnosticTask(ctx context.Context, task *DiagnosticTask) e
 			return err
 		}
 
-		stepErr := s.executeDiagnosticPlanStep(ctx, task, step, planStep, nodesByClusterNodeID, state, bundleDir)
+		stepErr := s.executeDiagnosticPlanStep(ctx, task, step, planStep, nodeExecs, state, bundleDir)
 		if stepErr != nil {
 			if err := s.failDiagnosticTaskStep(ctx, task, step, stepErr); err != nil {
 				return err
@@ -817,8 +804,10 @@ func (s *Service) runDiagnosticTask(ctx context.Context, task *DiagnosticTask) e
 			continue
 		}
 
-		if err := s.finishDiagnosticTaskStep(ctx, task, step, bilingualText("步骤执行完成。", "Step completed.")); err != nil {
-			return err
+		if step.Status != DiagnosticTaskStatusSkipped {
+			if err := s.finishDiagnosticTaskStep(ctx, task, step, bilingualText("步骤执行完成。", "Step completed.")); err != nil {
+				return err
+			}
 		}
 		if cancelled, err := s.cancelDiagnosticTaskAtBoundary(ctx, task.ID); err != nil || cancelled {
 			return err
@@ -854,8 +843,6 @@ func (s *Service) runDiagnosticTask(ctx context.Context, task *DiagnosticTask) e
 	if err := s.syncExecutionFromDiagnosticTask(ctx, task); err != nil {
 		return err
 	}
-	// 完成状态落库后重新渲染静态报告，避免在渲染步骤尚为 running 时留下过期状态。
-	// Refresh the static report after final status is persisted; the render step is still running when its first draft is written.
 	if task.IndexPath != "" {
 		finalTask, loadErr := s.repo.GetDiagnosticTaskByID(ctx, task.ID)
 		if loadErr != nil {
@@ -894,7 +881,7 @@ func (s *Service) runDiagnosticTask(ctx context.Context, task *DiagnosticTask) e
 	return nil
 }
 
-func (s *Service) executeDiagnosticPlanStep(ctx context.Context, task *DiagnosticTask, step *DiagnosticTaskStep, planStep DiagnosticPlanStep, nodesByClusterNodeID map[uint]*DiagnosticNodeExecution, state *diagnosticBundleExecutionState, bundleDir string) error {
+func (s *Service) executeDiagnosticPlanStep(ctx context.Context, task *DiagnosticTask, step *DiagnosticTaskStep, planStep DiagnosticPlanStep, nodeExecs *diagnosticNodeExecutionIndex, state *diagnosticBundleExecutionState, bundleDir string) error {
 	switch step.Code {
 	case DiagnosticStepCodeCollectErrorContext:
 		return s.executeCollectErrorContextStep(ctx, task, step, state, bundleDir)
@@ -903,13 +890,13 @@ func (s *Service) executeDiagnosticPlanStep(ctx context.Context, task *Diagnosti
 	case DiagnosticStepCodeCollectAlertSnapshot:
 		return s.executeCollectAlertSnapshotStep(ctx, task, step, state, bundleDir)
 	case DiagnosticStepCodeCollectConfigSnapshot:
-		return s.executeCollectConfigSnapshotStep(ctx, task, step, nodesByClusterNodeID, state, bundleDir)
+		return s.executeCollectConfigSnapshotStep(ctx, task, step, nodeExecs, state, bundleDir)
 	case DiagnosticStepCodeCollectLogSample:
-		return s.executeCollectLogSampleStep(ctx, task, step, nodesByClusterNodeID, state, bundleDir)
+		return s.executeCollectLogSampleStep(ctx, task, step, nodeExecs, state, bundleDir)
 	case DiagnosticStepCodeCollectThreadDump:
-		return s.executeCollectThreadDumpStep(ctx, task, step, nodesByClusterNodeID, state, bundleDir)
+		return s.executeCollectThreadDumpStep(ctx, task, step, nodeExecs, state, bundleDir)
 	case DiagnosticStepCodeCollectJVMDump:
-		return s.executeCollectJVMDumpStep(ctx, task, step, nodesByClusterNodeID, state, bundleDir)
+		return s.executeCollectJVMDumpStep(ctx, task, step, nodeExecs, state, bundleDir)
 	case DiagnosticStepCodeAssembleManifest:
 		return s.executeAssembleManifestStep(ctx, task, step, state, bundleDir)
 	case DiagnosticStepCodeRenderHTMLSummary:
@@ -1113,18 +1100,17 @@ func (s *Service) executeCollectAlertSnapshotStep(ctx context.Context, task *Dia
 	return nil
 }
 
-func (s *Service) executeCollectConfigSnapshotStep(ctx context.Context, task *DiagnosticTask, step *DiagnosticTaskStep, nodesByClusterNodeID map[uint]*DiagnosticNodeExecution, state *diagnosticBundleExecutionState, bundleDir string) error {
-	if s.clusterService == nil {
-		return fmt.Errorf("cluster service is unavailable")
+func (s *Service) executeCollectConfigSnapshotStep(ctx context.Context, task *DiagnosticTask, step *DiagnosticTaskStep, nodeExecs *diagnosticNodeExecutionIndex, state *diagnosticBundleExecutionState, bundleDir string) error {
+	clusterInfo, err := s.resolveTaskCluster(ctx, task, state)
+	if err != nil {
+		return err
+	}
+	if clusterInfo.IsKubernetes() {
+		return s.executeCollectK8sConfigSnapshotStep(ctx, task, step, clusterInfo, nodeExecs, state, bundleDir)
 	}
 	if s.agentSender == nil {
 		return fmt.Errorf("agent sender is unavailable")
 	}
-	clusterInfo, err := s.clusterService.Get(ctx, task.ClusterID)
-	if err != nil {
-		return err
-	}
-	state.ClusterSnapshot = clusterInfo
 	window := resolveDiagnosticCollectionWindow(task, state.InspectionDetail)
 	state.WindowStart = timePtr(window.Start)
 	state.WindowEnd = timePtr(window.End)
@@ -1148,7 +1134,7 @@ func (s *Service) executeCollectConfigSnapshotStep(ctx context.Context, task *Di
 	var successCount int
 	var errs []string
 	for _, selected := range sortedDiagnosticTaskTargets(task.SelectedNodes) {
-		node := nodesByClusterNodeID[selected.ClusterNodeID]
+		node := nodeExecs.get(selected)
 		if node == nil {
 			continue
 		}
@@ -1901,7 +1887,12 @@ func buildDiagnosticContentHash(content string) string {
 	return fmt.Sprintf("%x", sum[:8])
 }
 
-func (s *Service) executeCollectLogSampleStep(ctx context.Context, task *DiagnosticTask, step *DiagnosticTaskStep, nodesByClusterNodeID map[uint]*DiagnosticNodeExecution, state *diagnosticBundleExecutionState, bundleDir string) error {
+func (s *Service) executeCollectLogSampleStep(ctx context.Context, task *DiagnosticTask, step *DiagnosticTaskStep, nodeExecs *diagnosticNodeExecutionIndex, state *diagnosticBundleExecutionState, bundleDir string) error {
+	if s.clusterService != nil {
+		if clusterInfo, err := s.resolveTaskCluster(ctx, task, state); err == nil && clusterInfo != nil && clusterInfo.IsKubernetes() {
+			return s.executeCollectK8sLogSampleStep(ctx, task, step, clusterInfo, nodeExecs, state, bundleDir)
+		}
+	}
 	if s.agentSender == nil {
 		return fmt.Errorf("agent sender is unavailable")
 	}
@@ -1916,7 +1907,7 @@ func (s *Service) executeCollectLogSampleStep(ctx context.Context, task *Diagnos
 	var successCount int
 	var errs []string
 	for _, selected := range sortedDiagnosticTaskTargets(task.SelectedNodes) {
-		node := nodesByClusterNodeID[selected.ClusterNodeID]
+		node := nodeExecs.get(selected)
 		if node == nil {
 			continue
 		}
@@ -2010,7 +2001,12 @@ func (s *Service) executeCollectLogSampleStep(ctx context.Context, task *Diagnos
 	return nil
 }
 
-func (s *Service) executeCollectThreadDumpStep(ctx context.Context, task *DiagnosticTask, step *DiagnosticTaskStep, nodesByClusterNodeID map[uint]*DiagnosticNodeExecution, state *diagnosticBundleExecutionState, bundleDir string) error {
+func (s *Service) executeCollectThreadDumpStep(ctx context.Context, task *DiagnosticTask, step *DiagnosticTaskStep, nodeExecs *diagnosticNodeExecutionIndex, state *diagnosticBundleExecutionState, bundleDir string) error {
+	if s.clusterService != nil {
+		if clusterInfo, err := s.resolveTaskCluster(ctx, task, state); err == nil && clusterInfo != nil && clusterInfo.IsKubernetes() {
+			return s.executeSkipK8sUnsupportedDumpStep(ctx, task, step, nodeExecs, "线程栈", "thread dump")
+		}
+	}
 	if s.agentSender == nil {
 		return fmt.Errorf("agent sender is unavailable")
 	}
@@ -2021,7 +2017,7 @@ func (s *Service) executeCollectThreadDumpStep(ctx context.Context, task *Diagno
 	var successCount int
 	var errs []string
 	for _, selected := range sortedDiagnosticTaskTargets(task.SelectedNodes) {
-		node := nodesByClusterNodeID[selected.ClusterNodeID]
+		node := nodeExecs.get(selected)
 		if node == nil {
 			continue
 		}
@@ -2099,7 +2095,12 @@ func (s *Service) executeCollectThreadDumpStep(ctx context.Context, task *Diagno
 	return nil
 }
 
-func (s *Service) executeCollectJVMDumpStep(ctx context.Context, task *DiagnosticTask, step *DiagnosticTaskStep, nodesByClusterNodeID map[uint]*DiagnosticNodeExecution, state *diagnosticBundleExecutionState, bundleDir string) error {
+func (s *Service) executeCollectJVMDumpStep(ctx context.Context, task *DiagnosticTask, step *DiagnosticTaskStep, nodeExecs *diagnosticNodeExecutionIndex, state *diagnosticBundleExecutionState, bundleDir string) error {
+	if s.clusterService != nil {
+		if clusterInfo, err := s.resolveTaskCluster(ctx, task, state); err == nil && clusterInfo != nil && clusterInfo.IsKubernetes() {
+			return s.executeSkipK8sUnsupportedDumpStep(ctx, task, step, nodeExecs, "JVM Dump", "JVM dump")
+		}
+	}
 	if s.agentSender == nil {
 		return fmt.Errorf("agent sender is unavailable")
 	}
@@ -2111,7 +2112,7 @@ func (s *Service) executeCollectJVMDumpStep(ctx context.Context, task *Diagnosti
 	var skippedCount int
 	var errs []string
 	for _, selected := range sortedDiagnosticTaskTargets(task.SelectedNodes) {
-		node := nodesByClusterNodeID[selected.ClusterNodeID]
+		node := nodeExecs.get(selected)
 		if node == nil {
 			continue
 		}
@@ -2225,6 +2226,9 @@ func (s *Service) executeAssembleManifestStep(ctx context.Context, task *Diagnos
 }
 
 func (s *Service) executeRenderHTMLSummaryStep(ctx context.Context, task *DiagnosticTask, step *DiagnosticTaskStep, state *diagnosticBundleExecutionState, bundleDir string) error {
+	if state != nil && state.ClusterSnapshot == nil && s.clusterService != nil {
+		_, _ = s.resolveTaskCluster(ctx, task, state)
+	}
 	indexPath := filepath.Join(bundleDir, "index.html")
 	htmlArtifact := &diagnosticBundleArtifact{
 		StepCode: step.Code,
@@ -2235,8 +2239,6 @@ func (s *Service) executeRenderHTMLSummaryStep(ctx context.Context, task *Diagno
 		Message:  bilingualText("离线诊断报告", "Offline diagnostic report"),
 	}
 
-	// 重新拉取最新的任务步骤与节点执行状态，确保报告中附录步骤与节点不再显示初始等待状态
-	// Re-fetch latest task steps and node executions from repo to ensure appendix steps and nodes do not show initial pending state
 	if s.repo != nil {
 		if freshSteps, err := s.repo.ListDiagnosticTaskSteps(ctx, task.ID); err == nil && len(freshSteps) > 0 {
 			task.Steps = make([]DiagnosticTaskStep, 0, len(freshSteps))
@@ -2413,9 +2415,6 @@ type diagnosticPrometheusSignalSpec struct {
 }
 
 func (s *Service) collectDiagnosticPrometheusSnapshot(ctx context.Context, task *DiagnosticTask, window diagnosticCollectionWindow) (*diagnosticPrometheusSnapshot, error) {
-	// 监控不可用时跳过快照即可，诊断流程继续走其余采集。
-	// Skip the snapshot when monitoring is unavailable; the diagnostics flow continues with the
-	// remaining collectors.
 	if promquery.UnavailableReason() != "" || task == nil || task.ClusterID == 0 {
 		return nil, nil
 	}
@@ -2600,10 +2599,6 @@ func queryDiagnosticPrometheusSignal(ctx context.Context, window diagnosticColle
 	}, nil
 }
 
-// summarizeDiagnosticPrometheusSeries 汇总单条区间序列的 min/max/last 与阈值触达情况；
-// promquery.Series.Points 的形状是 [毫秒时间戳, 值]。
-// summarizeDiagnosticPrometheusSeries summarizes one range series' min/max/last plus the
-// threshold-breach flag; promquery.Series.Points are [epoch ms, value] pairs.
 func summarizeDiagnosticPrometheusSeries(item promquery.Series, comparator string, threshold float64) (diagnosticPrometheusSeriesSummary, bool) {
 	summary := diagnosticPrometheusSeriesSummary{
 		Instance: firstNonEmptyString(strings.TrimSpace(item.Metric["instance"]), strings.TrimSpace(item.Metric["cluster"]), "-"),
@@ -2902,8 +2897,6 @@ func buildDiagnosticBundleHTMLPayload(task *DiagnosticTask, state *diagnosticBun
 		TaskExecution:      buildDiagnosticBundleHTMLExecutionPanel(task),
 		ArtifactGroups:     buildDiagnosticBundleHTMLArtifactGroups(bundleDir, artifacts),
 	}
-	// 任务或步骤失败时，不把缺失的发现项称为零问题。
-	// Failed task or steps cannot be presented as a clean zero-finding result.
 	payload.CollectionIncomplete = task == nil || task.Status == DiagnosticTaskStatusFailed || task.Status == DiagnosticTaskStatusCancelled
 	if task != nil {
 		for _, step := range task.Steps {
@@ -2930,8 +2923,7 @@ func buildDiagnosticBundleHTMLPayload(task *DiagnosticTask, state *diagnosticBun
 		payload.PassedChecks = buildDiagnosticBundleHTMLPassedChecks(task, state, artifacts)
 		return payload
 	}
-	// Evidence & 附录
-	payload.Cluster = buildDiagnosticBundleHTMLClusterSummary(state.ClusterSnapshot)
+	payload.Cluster = buildDiagnosticBundleHTMLClusterSummary(state.ClusterSnapshot, task)
 	payload.Inspection = buildDiagnosticBundleHTMLInspectionPanel(state.InspectionDetail)
 	payload.ErrorContext = buildDiagnosticBundleHTMLErrorPanel(bundleDir, task.ID, state.ErrorGroup, state.ErrorEvents, state.LogSamples)
 	payload.AlertSnapshot = buildDiagnosticBundleHTMLAlertPanel(state.AlertSnapshot)
@@ -3007,7 +2999,7 @@ func buildDiagnosticBundleHTMLTraceItems(task *DiagnosticTask) []diagnosticBundl
 	return items
 }
 
-func buildDiagnosticBundleHTMLClusterSummary(snapshot *cluster.Cluster) *diagnosticBundleHTMLClusterSummary {
+func buildDiagnosticBundleHTMLClusterSummary(snapshot *cluster.Cluster, task *DiagnosticTask) *diagnosticBundleHTMLClusterSummary {
 	if snapshot == nil {
 		return nil
 	}
@@ -3023,12 +3015,31 @@ func buildDiagnosticBundleHTMLClusterSummary(snapshot *cluster.Cluster) *diagnos
 			ProcessPID:    node.ProcessPID,
 		})
 	}
+	if len(nodes) == 0 && snapshot.IsKubernetes() && task != nil && len(task.SelectedNodes) > 0 {
+		for _, selected := range sortedDiagnosticTaskTargets(task.SelectedNodes) {
+			nodes = append(nodes, diagnosticBundleHTMLClusterNode{
+				ClusterNodeID: selected.ClusterNodeID,
+				HostLabel:     resolveDiagnosticHostLabel(selected.HostName, selected.HostID, selected.HostIP),
+				Role:          normalizeDiagnosticDisplayText(selected.Role),
+				HostID:        selected.HostID,
+				InstallDir:    normalizeDiagnosticDisplayText(selected.Namespace),
+				Status:        normalizeDiagnosticDisplayText(string(snapshot.Status)),
+			})
+		}
+	}
 	sort.SliceStable(nodes, func(i, j int) bool {
 		if nodes[i].HostID != nodes[j].HostID {
 			return nodes[i].HostID < nodes[j].HostID
 		}
-		return nodes[i].Role < nodes[j].Role
+		if nodes[i].Role != nodes[j].Role {
+			return nodes[i].Role < nodes[j].Role
+		}
+		return nodes[i].HostLabel < nodes[j].HostLabel
 	})
+	nodeCount := len(snapshot.Nodes)
+	if nodeCount == 0 && len(nodes) > 0 {
+		nodeCount = len(nodes)
+	}
 	return &diagnosticBundleHTMLClusterSummary{
 		ID:             snapshot.ID,
 		Name:           normalizeDiagnosticDisplayText(snapshot.Name),
@@ -3036,7 +3047,7 @@ func buildDiagnosticBundleHTMLClusterSummary(snapshot *cluster.Cluster) *diagnos
 		Status:         normalizeDiagnosticDisplayText(string(snapshot.Status)),
 		DeploymentMode: normalizeDiagnosticDisplayText(string(snapshot.DeploymentMode)),
 		InstallDir:     normalizeDiagnosticDisplayText(snapshot.InstallDir),
-		NodeCount:      len(snapshot.Nodes),
+		NodeCount:      nodeCount,
 		Nodes:          nodes,
 	}
 }
@@ -3216,8 +3227,6 @@ func buildDiagnosticBundleHTMLProcessPanel(events []*monitor.ProcessEvent) *diag
 	return panel
 }
 
-// buildDiagnosticBundleHTMLThreadDumps 收集线程栈快照文件并提取预览文本与元数据。
-// buildDiagnosticBundleHTMLThreadDumps collects thread dump snapshot files and extracts preview text and metadata.
 func buildDiagnosticBundleHTMLThreadDumps(bundleDir string, artifacts []*diagnosticBundleArtifact, task *DiagnosticTask) []diagnosticBundleHTMLThreadDumpItem {
 	var dumpArtifacts []*diagnosticBundleArtifact
 	for _, art := range artifacts {
@@ -3226,8 +3235,6 @@ func buildDiagnosticBundleHTMLThreadDumps(bundleDir string, artifacts []*diagnos
 		}
 	}
 
-	// 兜底扫描磁盘 thread-dumps 目录（用于离线重算或测试重建）
-	// Fallback to scanning disk thread-dumps directory (for offline rebuild or test fixtures)
 	dumpDir := filepath.Join(bundleDir, "thread-dumps")
 	if len(dumpArtifacts) == 0 && strings.TrimSpace(bundleDir) != "" {
 		entries, err := os.ReadDir(dumpDir)
@@ -3255,8 +3262,6 @@ func buildDiagnosticBundleHTMLThreadDumps(bundleDir string, artifacts []*diagnos
 		return nil
 	}
 
-	// 建立选定节点查找索引
-	// Build lookup index for selected task nodes
 	targetByHostID := make(map[uint]DiagnosticTaskNodeTarget)
 	if task != nil {
 		for _, node := range task.SelectedNodes {
@@ -3298,8 +3303,6 @@ func buildDiagnosticBundleHTMLThreadDumps(bundleDir string, artifacts []*diagnos
 		role := ""
 		nodeID := art.NodeID
 
-		// 从文件名推断 host 和 role（例如 thread-dump-host-10-hybrid.txt）
-		// Infer host and role from filename (e.g. thread-dump-host-10-hybrid.txt)
 		baseName := filepath.Base(filePath)
 		if hostID == 0 {
 			var parsedHost uint
@@ -3381,13 +3384,10 @@ func buildDiagnosticBundleHTMLConfigPanel(summary *diagnosticConfigSnapshotSumma
 		recentChanges = recentChanges[:8]
 	}
 
-	// 聚合每个配置文件对应的关键摘要与文本预览
-	// Aggregate key highlights and raw content preview per configuration file
 	fileEntries := make([]diagnosticBundleHTMLConfigFileEntry, 0, len(summary.Files)+len(summary.FilePreviews))
 	previewMap := make(map[string]string, len(summary.FilePreviews))
 	for _, p := range summary.FilePreviews {
 		key := fmt.Sprintf("%d:%s:%s", p.HostID, p.ConfigType, p.RemotePath)
-		// 历史快照也在渲染前再次遮盖，避免旧数据直达报告。 / Redact legacy previews again before rendering to avoid exposing old snapshots.
 		previewMap[key] = audit.RedactText(p.Preview)
 	}
 	itemsMap := make(map[string][]diagnosticConfigKeyValue, len(summary.KeyHighlights))
@@ -3401,8 +3401,6 @@ func buildDiagnosticBundleHTMLConfigPanel(summary *diagnosticConfigSnapshotSumma
 	}
 
 	seenKeys := make(map[string]bool)
-	// 优先根据 Files 列表按序构建
-	// Build by Files list in priority order
 	for _, file := range summary.Files {
 		key := fmt.Sprintf("%d:%s:%s", file.HostID, file.ConfigType, file.RemotePath)
 		seenKeys[key] = true
@@ -3419,8 +3417,6 @@ func buildDiagnosticBundleHTMLConfigPanel(summary *diagnosticConfigSnapshotSumma
 		})
 	}
 
-	// 兜底处理仅存在于 KeyHighlights 或 FilePreviews 中的配置（例如单测或历史数据）
-	// Fallback for configs only existing in KeyHighlights or FilePreviews (e.g. unit tests or legacy data)
 	for _, h := range summary.KeyHighlights {
 		key := fmt.Sprintf("%d:%s:%s", h.HostID, h.ConfigType, h.RemotePath)
 		if seenKeys[key] {
@@ -3458,8 +3454,6 @@ func buildDiagnosticBundleHTMLConfigPanel(summary *diagnosticConfigSnapshotSumma
 		})
 	}
 
-	// 历史摘要和预览也要走同一套遮盖，避免兼容字段再次带出明文。
-	// Apply the same redaction to legacy summary fields to prevent plaintext from resurfacing.
 	safeHighlights := append([]diagnosticConfigKeyHighlight(nil), summary.KeyHighlights...)
 	for i := range safeHighlights {
 		key := fmt.Sprintf("%d:%s:%s", safeHighlights[i].HostID, safeHighlights[i].ConfigType, safeHighlights[i].RemotePath)
@@ -3589,8 +3583,6 @@ func buildDiagnosticBundleHTMLHealthSummary(task *DiagnosticTask, state *diagnos
 
 	if state != nil && state.InspectionDetail != nil && state.InspectionDetail.Report != nil {
 		report := state.InspectionDetail.Report
-		// 只描述本次巡检产生的发现项，不把统计值写成集群健康判断。
-		// Describe findings from this inspection without turning counts into a cluster health verdict.
 		switch {
 		case report.Status == InspectionReportStatusFailed:
 			summary.Title = bilingualText("本次巡检未完成", "This Inspection Did Not Complete")
@@ -3608,7 +3600,6 @@ func buildDiagnosticBundleHTMLHealthSummary(task *DiagnosticTask, state *diagnos
 			fmt.Sprintf("%d findings were generated in the inspection window (%d critical / %d warning / %d info).", report.FindingTotal, report.CriticalCount, report.WarningCount, report.InfoCount),
 		)
 		summary.PrimaryFocus = buildDiagnosticPrimaryFocus(state)
-		// 仅保留与“时间范围 + 发现数”直接相关的少量指标
 		windowLabel := fmt.Sprintf("%d min", firstNonZeroInt(report.LookbackMinutes, defaultInspectionLookbackMinutes))
 		windowNote := ""
 		if state.WindowStart != nil && state.WindowEnd != nil {
@@ -3646,7 +3637,6 @@ func buildDiagnosticBundleHTMLHealthSummary(task *DiagnosticTask, state *diagnos
 			})
 		}
 	} else {
-		// 无巡检上下文时，仅给出非常简短的概览
 		window := resolveDiagnosticCollectionWindow(task, nil)
 		if state != nil {
 			if state.WindowStart != nil && state.WindowEnd != nil {
@@ -3709,8 +3699,6 @@ func buildDiagnosticBundleHTMLFindingCards(task *DiagnosticTask, state *diagnost
 		items = append(items, item)
 	}
 
-	// 已由巡检发现关联的错误组不再重复生成一条相同证据。
-	// Do not duplicate an error group already represented by an inspection finding.
 	coveredErrorGroup := false
 	if state != nil && state.ErrorGroup != nil && state.InspectionDetail != nil {
 		for _, finding := range state.InspectionDetail.Findings {
@@ -3757,15 +3745,11 @@ func buildDiagnosticBundleHTMLFindingCards(task *DiagnosticTask, state *diagnost
 		}
 	}
 
-	// 指标越阈项来自明确的信号与实例；普通巡检发现不按名称猜测指标归属。
-	// Metric findings have explicit signal and instance references; never match ordinary findings by title.
 	if state != nil {
 		for _, metricFinding := range buildDiagnosticMetricFindings(state.MetricsSnapshot) {
 			appendItem(metricFinding)
 		}
 	}
-	// 先展示严重与告警，但保留所有发现项，不因为版面限制丢弃证据。
-	// Prioritize critical and warning findings without discarding evidence to fit a layout.
 	sort.SliceStable(items, func(i, j int) bool {
 		severityRank := func(value string) int {
 			switch strings.ToLower(value) {
@@ -3784,8 +3768,6 @@ func buildDiagnosticBundleHTMLFindingCards(task *DiagnosticTask, state *diagnost
 	return items
 }
 
-// resolveDiagnosticFindingOrigin 只使用已知节点信息，不猜测未采集的检查范围。
-// resolveDiagnosticFindingOrigin uses known node metadata without inferring uncollected scope.
 func resolveDiagnosticFindingOrigin(finding *ClusterInspectionFindingInfo) string {
 	if finding == nil || (finding.RelatedHostID == 0 && finding.RelatedNodeID == 0 && strings.TrimSpace(finding.RelatedHostName) == "") {
 		return ""
@@ -3849,8 +3831,6 @@ func buildDiagnosticBundleHTMLCategoryCards(task *DiagnosticTask, state *diagnos
 	return cards
 }
 
-// buildDiagnosticBundleHTMLTimeline 只列出带原始时间的记录，来源与时间并列展示。
-// buildDiagnosticBundleHTMLTimeline lists timestamped records with their source, without claiming causation.
 func buildDiagnosticBundleHTMLTimeline(task *DiagnosticTask, state *diagnosticBundleExecutionState) []diagnosticBundleHTMLTimelineItem {
 	items := make([]diagnosticBundleHTMLTimelineItem, 0, 16)
 	appendItem := func(at time.Time, tone, title, details, source string) {
@@ -3913,16 +3893,12 @@ func buildDiagnosticBundleHTMLTimeline(task *DiagnosticTask, state *diagnosticBu
 	return items
 }
 
-// buildDiagnosticBundleHTMLSignalCards 保留所有有实例的信号，按实际实例分别展示。
-// buildDiagnosticBundleHTMLSignalCards retains every collected instance instead of hiding non-priority signals.
 func buildDiagnosticBundleHTMLSignalCards(state *diagnosticBundleExecutionState) []diagnosticBundleHTMLSignalCard {
 	if state == nil || state.MetricsSnapshot == nil {
 		return nil
 	}
 	snapshot := state.MetricsSnapshot
 	cards := make([]diagnosticBundleHTMLSignalCard, 0)
-	// 核心指标优先，其余已采集的信号仍完整保留。
-	// Prioritize core signals while retaining all other collected signals.
 	signals := append([]diagnosticPrometheusSignal(nil), snapshot.Signals...)
 	priority := map[string]int{"cpu_usage_high": 0, "memory_usage_high": 1, "old_gen_usage_high": 2, "gc_time_ratio_high": 3}
 	sort.SliceStable(signals, func(i, j int) bool {
@@ -4085,8 +4061,6 @@ func resolveDiagnosticRiskTone(task *DiagnosticTask, state *diagnosticBundleExec
 				return "warning"
 			}
 		}
-		// 检查 Prometheus 指标快照中的异常风险等级（防 nil 保护）
-		// Inspect risk tone from Prometheus signals with nil-safety protection.
 		if state.MetricsSnapshot != nil {
 			for _, signal := range state.MetricsSnapshot.Signals {
 				status := strings.ToLower(strings.TrimSpace(signal.Status))
@@ -4374,7 +4348,6 @@ func buildDiagnosticBundleHTMLRecommendations(task *DiagnosticTask, state *diagn
 		})
 	}
 
-	// 优先从巡检发现中挑选 1~2 条最关键建议
 	if state != nil && state.InspectionDetail != nil {
 		for _, finding := range state.InspectionDetail.Findings {
 			if finding == nil {
@@ -4389,7 +4362,6 @@ func buildDiagnosticBundleHTMLRecommendations(task *DiagnosticTask, state *diagn
 			}
 		}
 	}
-	// 兜底：针对错误组或告警给出 1 条高层动作建议
 	if len(items) == 0 && state != nil && state.ErrorGroup != nil {
 		appendAdvice(
 			bilingualText("优先排查错误组根因", "Prioritize the root cause of the error group"),
@@ -4405,7 +4377,6 @@ func buildDiagnosticBundleHTMLRecommendations(task *DiagnosticTask, state *diagn
 			)
 		}
 	}
-	// 不再强行追加通用长段落，仅在确有 JVM Dump 时补充一条提示
 	if task != nil && task.Options.IncludeJVMDump {
 		appendAdvice(
 			bilingualText("复查 JVM Dump 元数据", "Review JVM dump metadata"),
@@ -4548,8 +4519,6 @@ func resolveDiagnosticBundleRelativePath(bundleDir, path string) string {
 		return ""
 	}
 	relative, err := filepath.Rel(trimmedBundle, trimmedPath)
-	// 离线报告只链接诊断包内部文件，不能把任意本机路径当成可点开的证据。
-	// Offline evidence links must stay inside the bundle, never point to arbitrary local paths.
 	if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) || filepath.IsAbs(relative) {
 		return ""
 	}
@@ -4568,8 +4537,6 @@ func readDiagnosticArtifactPreview(artifact *diagnosticBundleArtifact) (string, 
 	if path == "" {
 		return "", ""
 	}
-	// 二进制产物和大文件不进入 HTML 正文，预览也再次遮盖敏感文字。
-	// Never inline binary or full large artifacts; redact the bounded preview again.
 	if category == "jvm_dump" || strings.EqualFold(artifact.Format, "hprof") {
 		return "", bilingualText("二进制文件不提供文字预览。", "Binary artifact has no text preview.")
 	}
@@ -4650,8 +4617,6 @@ func formatDiagnosticBundleTimeValue(value time.Time) string {
 	return value.In(diagnosticDisplayLocation()).Format("2006-01-02 15:04:05 MST")
 }
 
-// diagnosticDisplayLocation 返回报告展示时区（app.display_timezone，兼容 STX_REPORT_TIMEZONE）。
-// diagnosticDisplayLocation returns the report display location (app.display_timezone, legacy STX_REPORT_TIMEZONE).
 func diagnosticDisplayLocation() *time.Location {
 	return timex.DisplayLocation()
 }
@@ -4870,7 +4835,6 @@ func buildDiagnosticLogCandidates(target DiagnosticTaskNodeTarget, errorEvents [
 			}
 		}
 	}
-	// target.InstallDir 是远端 Seatunnel 安装路径，通常运行在 Linux 上，这里必须使用 POSIX 路径拼接。
 	defaultLog := path.Join(target.InstallDir, "logs", diagnosticDefaultLogFile(target.Role))
 	if _, ok := seen[defaultLog]; !ok {
 		candidates = append(candidates, defaultLog)
@@ -4895,7 +4859,6 @@ func (s *Service) collectDiagnosticWindowedLogSnippet(ctx context.Context, targe
 			"end_time":   window.End.Format(time.RFC3339),
 		}
 		if isDiagnosticCurrentLogDay(day, window.End, loc) {
-			// current active file
 		} else {
 			params["date"] = day.Format("2006-01-02")
 		}
@@ -4921,8 +4884,6 @@ func (s *Service) collectDiagnosticWindowedLogSnippet(ctx context.Context, targe
 	return snippet, "", nil
 }
 
-// diagnosticLogLocation 解析该节点日志里的无偏移时间：优先该主机心跳时区，没有时再回退集群 Master。
-// diagnosticLogLocation parses naive times in that node's logs: the host heartbeat zone first, then the cluster master.
 func (s *Service) diagnosticLogLocation(ctx context.Context, target DiagnosticTaskNodeTarget, clusterID uint) *time.Location {
 	if s != nil && s.hostService != nil && target.HostID > 0 {
 		if host, err := s.hostService.GetHostByID(ctx, target.HostID); err == nil && host != nil && strings.TrimSpace(host.Timezone) != "" {
@@ -5103,7 +5064,10 @@ func sortedDiagnosticTaskTargets(targets DiagnosticTaskNodeTargets) []Diagnostic
 		if items[i].HostID != items[j].HostID {
 			return items[i].HostID < items[j].HostID
 		}
-		return items[i].Role < items[j].Role
+		if items[i].Role != items[j].Role {
+			return items[i].Role < items[j].Role
+		}
+		return items[i].HostName < items[j].HostName
 	})
 	return items
 }

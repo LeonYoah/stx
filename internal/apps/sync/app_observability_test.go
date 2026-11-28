@@ -21,17 +21,23 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/LeonYoah/stx/internal/apps/auth"
 	clusterapp "github.com/LeonYoah/stx/internal/apps/cluster"
 	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
 	"github.com/LeonYoah/stx/internal/config"
 	"github.com/LeonYoah/stx/internal/pkg/infra"
 	"github.com/LeonYoah/stx/internal/pkg/k8s"
+	"github.com/LeonYoah/stx/internal/pkg/locale"
+	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 	gormlogger "gorm.io/gorm/logger"
@@ -236,9 +242,28 @@ func TestResolveJobRuntimeEndpoints_ApplicationInClusterAndExternal(t *testing.T
 		},
 	}
 	extEps := svc.resolveJobRuntimeEndpoints(ctx, extJob)
-	wantProxy := apiServer.URL + "/api/v1/namespaces/app-ns/pods/http:app-ext-1-master:8080/proxy"
-	if len(extEps) != 1 || extEps[0].BaseURL != wantProxy || extEps[0].Transport == nil {
-		t.Fatalf("unexpected external pod proxy endpoint: %+v want %q", extEps, wantProxy)
+	if len(extEps) != 0 {
+		t.Fatalf("external mode must never construct pods/proxy endpoint, got %+v", extEps)
+	}
+
+	finishedInJob := &JobInstance{
+		ID:          4,
+		ClusterID:   18,
+		EngineJobID: "5004",
+		Status:      JobStatusSuccess,
+		SubmitSpec: JSONMap{
+			"cluster_id":              18,
+			submitSpecAppBackendKey:   appBackendNameK8s,
+			submitSpecAppIDKey:        "app-in-done",
+			submitSpecAppNamespaceKey: "app-ns",
+		},
+		ResultPreview: JSONMap{
+			"master_pod_name": "app-in-done-master",
+			"master_pod_ip":   "10.244.0.16",
+		},
+	}
+	if eps := svc.resolveJobRuntimeEndpoints(ctx, finishedInJob); len(eps) != 0 {
+		t.Fatalf("finished K8s Application job must return empty endpoints, got %+v", eps)
 	}
 
 	disabledJob := &JobInstance{
@@ -258,7 +283,7 @@ func TestResolveJobRuntimeEndpoints_ApplicationInClusterAndExternal(t *testing.T
 	}
 }
 
-func TestK8sApplicationExternalPodProxyJobInfoMetricsRealtimeAndCheckpoint(t *testing.T) {
+func TestK8sApplicationExternalNoPodProxyAndGracefulObservability(t *testing.T) {
 	originalObs := config.Config.Observability.Enabled
 	t.Cleanup(func() { config.Config.Observability.Enabled = originalObs })
 	config.Config.Observability.Enabled = true
@@ -266,11 +291,170 @@ func TestK8sApplicationExternalPodProxyJobInfoMetricsRealtimeAndCheckpoint(t *te
 	ctx := context.Background()
 	db := newAppTestDB(t)
 
-	proxyPrefix := "/api/v1/namespaces/app-ns/pods/http:app-stream-1-master:8080/proxy"
-	var sawJobInfo, sawCheckpoint, sawRealtimeJobs, sawRealtimeVertices, sawRealtimeEdges bool
 	apiServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/proxy") || strings.Contains(r.URL.RawPath, "/proxy") {
+			t.Fatalf("external mode must never request pods/proxy, got %s %s", r.Method, r.URL.Path)
+		}
+		http.NotFound(w, r)
+	}))
+	defer apiServer.Close()
+
+	cs := fake.NewSimpleClientset(
+		&batchv1.Job{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "app-stream-ext-1",
+				Namespace: "app-ns",
+				Labels:    map[string]string{k8s.AppLabelApplicationID: "app-stream-ext-1"},
+			},
+			Status: batchv1.JobStatus{Active: 1},
+		},
+		&corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "app-stream-ext-1-master",
+				Namespace: "app-ns",
+				Labels: map[string]string{
+					k8s.AppLabelApplicationID: "app-stream-ext-1",
+					k8s.AppLabelRole:          k8s.AppRoleMaster,
+				},
+			},
+			Status: corev1.PodStatus{
+				Phase: corev1.PodRunning,
+				PodIP: "10.244.9.10",
+				Conditions: []corev1.PodCondition{
+					{Type: corev1.PodReady, Status: corev1.ConditionTrue},
+				},
+			},
+		},
+	)
+	k8sMgr := k8s.NewClientManagerWithFactory(
+		func(_ context.Context, _ uint) (*k8s.Credentials, error) {
+			return &k8s.Credentials{AuthMode: k8s.AuthModeToken, APIURL: apiServer.URL, Token: "tok"}, nil
+		},
+		func(_ *rest.Config) (kubernetes.Interface, error) { return cs, nil },
+	)
+
+	tpl := newAppTemplateCluster(18, k8s.AccessModeExternal, 8080)
+	eph := newAppInstanceCluster(24, 18, "app-stream-ext-1", clusterapp.ClusterStatusRunning, k8s.AccessModeExternal, "app-stream-ext-1-master", "10.244.9.10")
+	provider := &multiClusterProvider{clusters: map[uint]*clusterapp.Cluster{18: tpl, 24: eph}}
+
+	engineClient := NewSeaTunnelEngineClient()
+	svc := NewService(NewRepository(db))
+	svc.SetEngineClient(engineClient)
+	svc.SetK8sClientManager(k8sMgr)
+	svc.SetApplicationClusterProvider(provider)
+	svc.SetRuntimeResolver(panicRuntimeResolver{t: t})
+	svc.SetClusterVersionProvider(fixedClusterVersionProvider{version: "3.1.0"})
+	svc.RegisterApplicationBackend(NewK8sApplicationBackend(k8sMgr, engineClient))
+
+	now := time.Now().UTC()
+	job := &JobInstance{
+		TaskID:        10,
+		TaskVersion:   1,
+		ClusterID:     18,
+		RunType:       RunTypeRun,
+		PlatformJobID: "7001",
+		EngineJobID:   "7001",
+		Status:        JobStatusPending,
+		StartedAt:     &now,
+		SubmitSpec: JSONMap{
+			"cluster_id":                   18,
+			"engine_version":               "3.1.0",
+			submitSpecAppBackendKey:        appBackendNameK8s,
+			submitSpecAppIDKey:             "app-stream-ext-1",
+			submitSpecAppNamespaceKey:      "app-ns",
+			submitSpecEphemeralClusterID:   24,
+			submitSpecAppAccessModeKey:     string(k8s.AccessModeExternal),
+			submitSpecAppMasterHTTPPortKey: 8080,
+			"observability": map[string]any{
+				"injected": true,
+				"reason":   observabilityReasonInjected,
+			},
+		},
+		ResultPreview: JSONMap{},
+		CreatedBy:     1,
+	}
+	if err := svc.repo.CreateJobInstance(ctx, job); err != nil {
+		t.Fatalf("create job: %v", err)
+	}
+
+	if err := svc.reconcileApplicationClusterJobs(ctx, 18, []*JobInstance{job}); err != nil {
+		t.Fatalf("reconcileApplicationClusterJobs: %v", err)
+	}
+	reloaded, err := svc.GetJob(ctx, job.ID)
+	if err != nil {
+		t.Fatalf("GetJob: %v", err)
+	}
+	if reloaded.Status != JobStatusRunning {
+		t.Fatalf("expected running status from K8s reconcile, got %s", reloaded.Status)
+	}
+	if stringValue(reloaded.ResultPreview, "master_pod_name") != "app-stream-ext-1-master" {
+		t.Fatalf("expected master_pod_name preserved, got %+v", reloaded.ResultPreview)
+	}
+
+	cpSnap, err := svc.GetJobCheckpointSnapshot(ctx, reloaded.ID, nil, 10, "")
+	if err != nil {
+		t.Fatalf("external GetJobCheckpointSnapshot must degrade without error, got: %v", err)
+	}
+	if cpSnap.Available || cpSnap.EmptyReason != "checkpoint_endpoint_unreachable" || strings.TrimSpace(cpSnap.Message) == "" {
+		t.Fatalf("expected graceful unavailable checkpoint snapshot, got %+v", cpSnap)
+	}
+	if strings.Contains(cpSnap.Message, "pods/proxy") || strings.Contains(cpSnap.Message, "status=403") {
+		t.Fatalf("checkpoint message must not expose raw proxy/403 details, got %q", cpSnap.Message)
+	}
+
+	enSnap, err := svc.GetJobCheckpointSnapshot(locale.WithLocale(ctx, locale.EN), reloaded.ID, nil, 10, "")
+	if err != nil || enSnap.Available || !strings.Contains(strings.ToLower(enSnap.Message), "external") {
+		t.Fatalf("expected english unavailable message for EN locale, err=%v snap=%+v", err, enSnap)
+	}
+
+	gin.SetMode(gin.TestMode)
+	handler := NewHandler(svc)
+	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		auth.SetUserToContext(c, &auth.User{ID: 1, Username: "admin", IsActive: true, IsAdmin: true})
+		c.Next()
+	})
+	router.GET("/api/v1/sync/jobs/:id/checkpoint", handler.GetJobCheckpointSnapshot)
+	httpResp := httptest.NewRecorder()
+	router.ServeHTTP(httpResp, httptest.NewRequest(http.MethodGet, "/api/v1/sync/jobs/"+strconv.FormatUint(uint64(reloaded.ID), 10)+"/checkpoint", nil))
+	if httpResp.Code != http.StatusOK {
+		t.Fatalf("expected HTTP 200 for external checkpoint snapshot, got %d body=%s", httpResp.Code, httpResp.Body.String())
+	}
+	var decoded CheckpointSnapshotResponse
+	if err := json.Unmarshal(httpResp.Body.Bytes(), &decoded); err != nil {
+		t.Fatalf("decode checkpoint response: %v", err)
+	}
+	if decoded.ErrorMsg != "" || decoded.Data == nil || decoded.Data.Available || decoded.Data.EmptyReason != "checkpoint_endpoint_unreachable" {
+		t.Fatalf("unexpected HTTP checkpoint response: %+v", decoded)
+	}
+
+	rtRes, err := svc.getJobRealtime(ctx, reloaded, realtimeDefaultWindowMs)
+	if err != nil {
+		t.Fatalf("getJobRealtime: %v", err)
+	}
+	if rtRes.Available || rtRes.Reason != RealtimeReasonMasterUnreachable || rtRes.WebUIPath != "" {
+		t.Fatalf("expected external realtime unavailable without WebUIPath, got %+v", rtRes)
+	}
+
+	svc.collectJobObservabilityMetrics(ctx)
+
+	if _, err := svc.CancelJob(ctx, reloaded.ID, true); !errors.Is(err, ErrApplicationSavepointUnavailable) {
+		t.Fatalf("expected ErrApplicationSavepointUnavailable for external stop-with-savepoint, got %v", err)
+	}
+}
+
+func TestK8sApplicationInClusterObservabilityAndGracefulDegradation(t *testing.T) {
+	originalObs := config.Config.Observability.Enabled
+	t.Cleanup(func() { config.Config.Observability.Enabled = originalObs })
+	config.Config.Observability.Enabled = true
+
+	ctx := context.Background()
+	db := newAppTestDB(t)
+
+	var sawJobInfo, sawCheckpoint, sawRealtimeJobs, sawRealtimeVertices, sawRealtimeEdges bool
+	podServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case proxyPrefix + "/job-info/7001":
+		case "/job-info/7001":
 			sawJobInfo = true
 			_ = json.NewEncoder(w).Encode(EngineJobInfo{
 				JobID:     "7001",
@@ -286,7 +470,7 @@ func TestK8sApplicationExternalPodProxyJobInfoMetricsRealtimeAndCheckpoint(t *te
 					"SinkWriteQPS":        "120.5",
 				},
 			})
-		case proxyPrefix + "/jobs/checkpoints/7001":
+		case "/jobs/checkpoints/7001":
 			sawCheckpoint = true
 			_ = json.NewEncoder(w).Encode(EngineCheckpointOverview{
 				JobID: "7001",
@@ -300,12 +484,12 @@ func TestK8sApplicationExternalPodProxyJobInfoMetricsRealtimeAndCheckpoint(t *te
 					},
 				}},
 			})
-		case proxyPrefix + "/jobs/checkpoints/history/7001":
+		case "/jobs/checkpoints/history/7001":
 			_ = json.NewEncoder(w).Encode([]*EngineCheckpointRecord{})
-		case proxyPrefix + "/metrics/realtime/jobs":
+		case "/metrics/realtime/jobs":
 			sawRealtimeJobs = true
 			_ = json.NewEncoder(w).Encode(EngineRealtimeJobs{Jobs: []EngineRealtimeJobMeta{}})
-		case proxyPrefix + "/metrics/realtime/jobs/7001/vertices":
+		case "/metrics/realtime/jobs/7001/vertices":
 			sawRealtimeVertices = true
 			enabled := true
 			_ = json.NewEncoder(w).Encode(EngineRealtimeSeries{
@@ -316,7 +500,7 @@ func TestK8sApplicationExternalPodProxyJobInfoMetricsRealtimeAndCheckpoint(t *te
 					Points:   repeatPoint(3, map[string]any{"sourceReadRatio": 0.4}),
 				}},
 			})
-		case proxyPrefix + "/metrics/realtime/jobs/7001/edges":
+		case "/metrics/realtime/jobs/7001/edges":
 			sawRealtimeEdges = true
 			enabled := true
 			_ = json.NewEncoder(w).Encode(EngineRealtimeSeries{
@@ -328,7 +512,20 @@ func TestK8sApplicationExternalPodProxyJobInfoMetricsRealtimeAndCheckpoint(t *te
 			http.NotFound(w, r)
 		}
 	}))
-	defer apiServer.Close()
+	defer podServer.Close()
+
+	parsedPodURL, err := url.Parse(podServer.URL)
+	if err != nil {
+		t.Fatalf("parse podServer URL: %v", err)
+	}
+	podHost, podPortStr, err := net.SplitHostPort(parsedPodURL.Host)
+	if err != nil {
+		t.Fatalf("split host port: %v", err)
+	}
+	podPort, err := strconv.Atoi(podPortStr)
+	if err != nil {
+		t.Fatalf("parse pod port: %v", err)
+	}
 
 	cs := fake.NewSimpleClientset(
 		&batchv1.Job{
@@ -350,7 +547,7 @@ func TestK8sApplicationExternalPodProxyJobInfoMetricsRealtimeAndCheckpoint(t *te
 			},
 			Status: corev1.PodStatus{
 				Phase: corev1.PodRunning,
-				PodIP: "10.244.9.10",
+				PodIP: podHost,
 				Conditions: []corev1.PodCondition{
 					{Type: corev1.PodReady, Status: corev1.ConditionTrue},
 				},
@@ -359,13 +556,13 @@ func TestK8sApplicationExternalPodProxyJobInfoMetricsRealtimeAndCheckpoint(t *te
 	)
 	k8sMgr := k8s.NewClientManagerWithFactory(
 		func(_ context.Context, _ uint) (*k8s.Credentials, error) {
-			return &k8s.Credentials{AuthMode: k8s.AuthModeToken, APIURL: apiServer.URL, Token: "tok"}, nil
+			return &k8s.Credentials{AuthMode: k8s.AuthModeToken, APIURL: "https://127.0.0.1:6443", Token: "tok"}, nil
 		},
 		func(_ *rest.Config) (kubernetes.Interface, error) { return cs, nil },
 	)
 
-	tpl := newAppTemplateCluster(18, k8s.AccessModeExternal, 8080)
-	eph := newAppInstanceCluster(24, 18, "app-stream-1", clusterapp.ClusterStatusRunning, k8s.AccessModeExternal, "app-stream-1-master", "10.244.9.10")
+	tpl := newAppTemplateCluster(18, k8s.AccessModeInCluster, podPort)
+	eph := newAppInstanceCluster(24, 18, "app-stream-1", clusterapp.ClusterStatusRunning, k8s.AccessModeInCluster, "app-stream-1-master", podHost)
 	provider := &multiClusterProvider{clusters: map[uint]*clusterapp.Cluster{18: tpl, 24: eph}}
 
 	engineClient := NewSeaTunnelEngineClient()
@@ -394,8 +591,8 @@ func TestK8sApplicationExternalPodProxyJobInfoMetricsRealtimeAndCheckpoint(t *te
 			submitSpecAppIDKey:             "app-stream-1",
 			submitSpecAppNamespaceKey:      "app-ns",
 			submitSpecEphemeralClusterID:   24,
-			submitSpecAppAccessModeKey:     string(k8s.AccessModeExternal),
-			submitSpecAppMasterHTTPPortKey: 8080,
+			submitSpecAppAccessModeKey:     string(k8s.AccessModeInCluster),
+			submitSpecAppMasterHTTPPortKey: podPort,
 			"observability": map[string]any{
 				"injected": true,
 				"reason":   observabilityReasonInjected,
@@ -412,7 +609,7 @@ func TestK8sApplicationExternalPodProxyJobInfoMetricsRealtimeAndCheckpoint(t *te
 		t.Fatalf("reconcileApplicationClusterJobs: %v", err)
 	}
 	if !sawJobInfo {
-		t.Fatal("expected external mode ReconcileBatch to fetch /job-info via APIServer Pod Proxy")
+		t.Fatal("expected in_cluster mode ReconcileBatch to fetch /job-info directly from Master Pod IP")
 	}
 
 	reloaded, err := svc.GetJob(ctx, job.ID)
@@ -456,8 +653,8 @@ func TestK8sApplicationExternalPodProxyJobInfoMetricsRealtimeAndCheckpoint(t *te
 	if err != nil {
 		t.Fatalf("GetJobCheckpointSnapshot: %v", err)
 	}
-	if !sawCheckpoint || cpSnap.Overview == nil || len(cpSnap.Overview.Pipelines) != 1 {
-		t.Fatalf("expected checkpoint overview via pod proxy, saw=%v snap=%+v", sawCheckpoint, cpSnap)
+	if !sawCheckpoint || !cpSnap.Available || cpSnap.Overview == nil || len(cpSnap.Overview.Pipelines) != 1 {
+		t.Fatalf("expected available checkpoint overview via direct pod IP, saw=%v snap=%+v", sawCheckpoint, cpSnap)
 	}
 
 	rtRes, err := svc.getJobRealtime(ctx, reloaded, realtimeDefaultWindowMs)
@@ -465,15 +662,82 @@ func TestK8sApplicationExternalPodProxyJobInfoMetricsRealtimeAndCheckpoint(t *te
 		t.Fatalf("getJobRealtime: %v", err)
 	}
 	if !sawRealtimeJobs || !sawRealtimeVertices || !sawRealtimeEdges || !rtRes.Available {
-		t.Fatalf("expected realtime available via pod proxy, saw=(%v,%v,%v) res=%+v", sawRealtimeJobs, sawRealtimeVertices, sawRealtimeEdges, rtRes)
+		t.Fatalf("expected realtime available via direct pod IP, saw=(%v,%v,%v) res=%+v", sawRealtimeJobs, sawRealtimeVertices, sawRealtimeEdges, rtRes)
 	}
 	wantWebUI := "/api/v1/clusters/24/webui/#/jobs/7001"
 	if rtRes.WebUIPath != wantWebUI {
 		t.Fatalf("expected WebUIPath=%q pointing to ephemeral cluster, got %q", wantWebUI, rtRes.WebUIPath)
 	}
 
+	podServer.Close()
+	refusedSnap, err := svc.GetJobCheckpointSnapshot(ctx, reloaded.ID, nil, 10, "")
+	if err != nil {
+		t.Fatalf("expected connection refused to degrade gracefully, got error: %v", err)
+	}
+	if refusedSnap.Available || refusedSnap.EmptyReason != "checkpoint_endpoint_unreachable" || strings.TrimSpace(refusedSnap.Message) == "" {
+		t.Fatalf("expected unavailable checkpoint snapshot on connection refused, got %+v", refusedSnap)
+	}
+	if strings.Contains(strings.ToLower(refusedSnap.Message), "connection refused") {
+		t.Fatalf("checkpoint message should stay friendly without raw dial error, got %q", refusedSnap.Message)
+	}
+
+	forbiddenServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"kind":"Status","apiVersion":"v1","metadata":{},"status":"Failure","message":"pods \"http:app:8080\" is forbidden"}`))
+	}))
+	defer forbiddenServer.Close()
+	parsedForbiddenURL, _ := url.Parse(forbiddenServer.URL)
+	fHost, fPortStr, _ := net.SplitHostPort(parsedForbiddenURL.Host)
+	fPort, _ := strconv.Atoi(fPortStr)
+	reloaded.SubmitSpec[submitSpecAppMasterHTTPPortKey] = fPort
+	reloaded.ResultPreview["master_pod_ip"] = fHost
+	if err := svc.repo.UpdateJobInstance(ctx, reloaded); err != nil {
+		t.Fatalf("update job for 403 test: %v", err)
+	}
+	forbiddenSnap, err := svc.GetJobCheckpointSnapshot(ctx, reloaded.ID, nil, 10, "")
+	if err != nil {
+		t.Fatalf("expected HTTP 403 to degrade gracefully, got error: %v", err)
+	}
+	if forbiddenSnap.Available || forbiddenSnap.EmptyReason != "checkpoint_endpoint_unreachable" {
+		t.Fatalf("expected unavailable checkpoint snapshot on 403, got %+v", forbiddenSnap)
+	}
+	if strings.Contains(forbiddenSnap.Message, `"kind":"Status"`) || strings.Contains(forbiddenSnap.Message, "pods/proxy") {
+		t.Fatalf("checkpoint message must not leak raw K8s 403 JSON, got %q", forbiddenSnap.Message)
+	}
+
+	gin.SetMode(gin.TestMode)
+	inHandler := NewHandler(svc)
+	inRouter := gin.New()
+	inRouter.Use(func(c *gin.Context) {
+		auth.SetUserToContext(c, &auth.User{ID: 1, Username: "admin", IsActive: true, IsAdmin: true})
+		c.Next()
+	})
+	inRouter.GET("/api/v1/sync/jobs/:id/checkpoint", inHandler.GetJobCheckpointSnapshot)
+	forbiddenHTTPResp := httptest.NewRecorder()
+	inRouter.ServeHTTP(forbiddenHTTPResp, httptest.NewRequest(http.MethodGet, "/api/v1/sync/jobs/"+strconv.FormatUint(uint64(reloaded.ID), 10)+"/checkpoint", nil))
+	if forbiddenHTTPResp.Code != http.StatusOK {
+		t.Fatalf("expected HTTP 200 when in_cluster checkpoint endpoint returns 403, got %d body=%s", forbiddenHTTPResp.Code, forbiddenHTTPResp.Body.String())
+	}
+	var forbiddenDecoded CheckpointSnapshotResponse
+	if err := json.Unmarshal(forbiddenHTTPResp.Body.Bytes(), &forbiddenDecoded); err != nil {
+		t.Fatalf("decode 403 checkpoint response: %v", err)
+	}
+	if forbiddenDecoded.ErrorMsg != "" || forbiddenDecoded.Data == nil || forbiddenDecoded.Data.Available || forbiddenDecoded.Data.EmptyReason != "checkpoint_endpoint_unreachable" {
+		t.Fatalf("unexpected HTTP 403 degraded checkpoint response: %+v", forbiddenDecoded)
+	}
+
 	eph.Status = clusterapp.ClusterStatusStopped
 	reloaded.Status = JobStatusSuccess
+	if err := svc.repo.UpdateJobInstance(ctx, reloaded); err != nil {
+		t.Fatalf("update job to finished: %v", err)
+	}
+	finishedSnap, err := svc.GetJobCheckpointSnapshot(ctx, reloaded.ID, nil, 10, "")
+	if err != nil {
+		t.Fatalf("GetJobCheckpointSnapshot finished: %v", err)
+	}
+	if finishedSnap.Available || finishedSnap.EmptyReason != "checkpoint_job_finished" || strings.TrimSpace(finishedSnap.Message) == "" {
+		t.Fatalf("expected checkpoint_job_finished for finished app job, got %+v", finishedSnap)
+	}
 	stoppedRes, err := svc.getJobRealtime(ctx, reloaded, realtimeDefaultWindowMs)
 	if err != nil {
 		t.Fatalf("getJobRealtime stopped: %v", err)

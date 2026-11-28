@@ -396,9 +396,25 @@ func (c *SeaTunnelEngineClient) GetJobInfo(ctx context.Context, endpoint *Engine
 	return &result, nil
 }
 
+type engineHTTPStatusError struct {
+	operation  string
+	statusCode int
+	body       string
+}
+
+func (e *engineHTTPStatusError) Error() string {
+	if e == nil {
+		return ""
+	}
+	return fmt.Sprintf("sync: %s failed: status=%d body=%s", e.operation, e.statusCode, e.body)
+}
+
 func (c *SeaTunnelEngineClient) GetJobCheckpointOverview(ctx context.Context, endpoint *EngineEndpoint, jobID string) (*EngineCheckpointOverview, error) {
 	if endpoint != nil && strings.EqualFold(strings.TrimSpace(endpoint.APIMode), "v1") {
 		return nil, fmt.Errorf("sync: checkpoint overview is not supported by legacy engine api")
+	}
+	if c == nil || c.httpClient == nil {
+		return nil, fmt.Errorf("sync: engine client is not configured")
 	}
 	targetURL, err := buildEngineURL(endpoint, "/jobs/checkpoints/"+neturl.PathEscape(strings.TrimSpace(jobID)), nil)
 	if err != nil {
@@ -413,16 +429,23 @@ func (c *SeaTunnelEngineClient) GetJobCheckpointOverview(ctx context.Context, en
 		return nil, err
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
 	if err != nil {
 		return nil, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("sync: get checkpoint overview failed: status=%d body=%s", resp.StatusCode, strings.TrimSpace(string(body)))
+		return nil, &engineHTTPStatusError{
+			operation:  "get checkpoint overview",
+			statusCode: resp.StatusCode,
+			body:       strings.TrimSpace(string(body)),
+		}
 	}
 	var result EngineCheckpointOverview
 	if err := json.Unmarshal(body, &result); err != nil {
 		return nil, err
+	}
+	if result.Pipelines == nil {
+		result.Pipelines = []*EngineCheckpointPipeline{}
 	}
 	return &result, nil
 }
@@ -430,6 +453,9 @@ func (c *SeaTunnelEngineClient) GetJobCheckpointOverview(ctx context.Context, en
 func (c *SeaTunnelEngineClient) GetJobCheckpointHistory(ctx context.Context, endpoint *EngineEndpoint, jobID string, pipelineID *int, limit int, status string) ([]*EngineCheckpointRecord, error) {
 	if endpoint != nil && strings.EqualFold(strings.TrimSpace(endpoint.APIMode), "v1") {
 		return nil, fmt.Errorf("sync: checkpoint history is not supported by legacy engine api")
+	}
+	if c == nil || c.httpClient == nil {
+		return nil, fmt.Errorf("sync: engine client is not configured")
 	}
 	params := map[string]string{}
 	if pipelineID != nil && *pipelineID > 0 {
@@ -454,12 +480,16 @@ func (c *SeaTunnelEngineClient) GetJobCheckpointHistory(ctx context.Context, end
 		return nil, err
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
 	if err != nil {
 		return nil, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("sync: get checkpoint history failed: status=%d body=%s", resp.StatusCode, strings.TrimSpace(string(body)))
+		return nil, &engineHTTPStatusError{
+			operation:  "get checkpoint history",
+			statusCode: resp.StatusCode,
+			body:       strings.TrimSpace(string(body)),
+		}
 	}
 	records := make([]*EngineCheckpointRecord, 0)
 	if err := json.Unmarshal(body, &records); err != nil {

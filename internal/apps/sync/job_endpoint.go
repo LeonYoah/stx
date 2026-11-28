@@ -203,9 +203,9 @@ func (s *Service) resolveJobEngineEndpointCached(ctx context.Context, job *JobIn
 	return s.resolveJobRuntimeEndpointCached(ctx, job, cache)
 }
 
-func (s *Service) resolveApplicationJobEndpoint(ctx context.Context, job *JobInstance, cache *jobEndpointResolveCache) *EngineEndpoint {
+func (s *Service) resolveApplicationClusters(ctx context.Context, job *JobInstance, cache *jobEndpointResolveCache) (*clusterapp.Cluster, *clusterapp.Cluster) {
 	if s == nil || job == nil {
-		return nil
+		return nil, nil
 	}
 	var taskCluster map[uint]uint
 	if cache != nil {
@@ -220,36 +220,43 @@ func (s *Service) resolveApplicationJobEndpoint(ctx context.Context, job *JobIns
 	if ephID := uintValue(job.SubmitSpec, submitSpecEphemeralClusterID); ephID > 0 {
 		ephemeral = s.getClusterByID(ctx, ephID)
 	}
+	return template, ephemeral
+}
+
+func (s *Service) resolveApplicationJobEndpoint(ctx context.Context, job *JobInstance, cache *jobEndpointResolveCache) *EngineEndpoint {
+	if s == nil || job == nil {
+		return nil
+	}
+	template, ephemeral := s.resolveApplicationClusters(ctx, job, cache)
 	return resolveApplicationMasterEndpoint(ctx, s.resolveK8sManager(), template, ephemeral, job, "", "")
 }
 
-func resolveApplicationMasterEndpoint(
-	ctx context.Context,
-	k8sMgr *k8s.ClientManager,
+func (s *Service) resolveApplicationJobAccessMode(ctx context.Context, job *JobInstance) k8s.AccessMode {
+	template, ephemeral := s.resolveApplicationClusters(ctx, job, nil)
+	if template != nil {
+		if tplCfg := template.K8sApplicationConfig(); tplCfg != nil && tplCfg.AccessMode == k8s.AccessModeExternal {
+			return k8s.AccessModeExternal
+		}
+	}
+	_, _, accessMode, _, _, _, _ := resolveApplicationEndpointInputs(template, ephemeral, job, "", "")
+	return accessMode
+}
+
+func resolveApplicationEndpointInputs(
 	template *clusterapp.Cluster,
 	ephemeral *clusterapp.Cluster,
 	job *JobInstance,
 	podNameOverride string,
 	podIPOverride string,
-) *EngineEndpoint {
-	if job == nil {
-		return nil
-	}
-	var (
-		hostID          uint
-		namespace       string
-		accessMode      k8s.AccessMode
-		externalBaseURL string
-		httpPort        int
-		httpPortSet     bool
-		podName         = strings.TrimSpace(podNameOverride)
-		podIP           = strings.TrimSpace(podIPOverride)
-	)
+) (hostID uint, namespace string, accessMode k8s.AccessMode, externalBaseURL string, httpPort int, podName string, podIP string) {
+	podName = strings.TrimSpace(podNameOverride)
+	podIP = strings.TrimSpace(podIPOverride)
+	httpPortSet := false
 	if template != nil {
 		if tplCfg := template.K8sApplicationConfig(); tplCfg != nil {
 			hostID = tplCfg.HostID
 			namespace = strings.TrimSpace(tplCfg.Namespace)
-			accessMode = tplCfg.AccessMode
+			accessMode = k8s.AccessMode(strings.ToLower(strings.TrimSpace(string(tplCfg.AccessMode))))
 			externalBaseURL = strings.TrimSpace(tplCfg.ExternalBaseURL)
 			if tplCfg.MasterHTTPPort != nil {
 				httpPort = *tplCfg.MasterHTTPPort
@@ -268,7 +275,7 @@ func resolveApplicationMasterEndpoint(
 				namespace = strings.TrimSpace(meta.Namespace)
 			}
 			if accessMode == "" && strings.TrimSpace(meta.AccessMode) != "" {
-				accessMode = k8s.AccessMode(strings.TrimSpace(meta.AccessMode))
+				accessMode = k8s.AccessMode(strings.ToLower(strings.TrimSpace(meta.AccessMode)))
 			}
 			if !httpPortSet && meta.MasterHTTPPort > 0 {
 				httpPort = meta.MasterHTTPPort
@@ -282,22 +289,26 @@ func resolveApplicationMasterEndpoint(
 			}
 		}
 	}
-	appID := strings.TrimSpace(stringValue(job.SubmitSpec, submitSpecAppIDKey))
-	if specNS := strings.TrimSpace(stringValue(job.SubmitSpec, submitSpecAppNamespaceKey)); specNS != "" {
-		namespace = specNS
-	}
-	if specMode := strings.TrimSpace(stringValue(job.SubmitSpec, submitSpecAppAccessModeKey)); specMode != "" {
-		accessMode = k8s.AccessMode(specMode)
-	}
-	if specPort, ok := intValue(job.SubmitSpec, submitSpecAppMasterHTTPPortKey); ok {
-		httpPort = specPort
-		httpPortSet = true
+	if job != nil {
+		if specNS := strings.TrimSpace(stringValue(job.SubmitSpec, submitSpecAppNamespaceKey)); specNS != "" {
+			namespace = specNS
+		}
+		if specMode := strings.ToLower(strings.TrimSpace(stringValue(job.SubmitSpec, submitSpecAppAccessModeKey))); specMode != "" {
+			accessMode = k8s.AccessMode(specMode)
+		}
+		if specPort, ok := intValue(job.SubmitSpec, submitSpecAppMasterHTTPPortKey); ok {
+			httpPort = specPort
+			httpPortSet = true
+		}
+		if podName == "" {
+			podName = strings.TrimSpace(stringValue(job.ResultPreview, "master_pod_name"))
+		}
+		if podIP == "" {
+			podIP = strings.TrimSpace(stringValue(job.ResultPreview, "master_pod_ip"))
+		}
 	}
 	if !httpPortSet {
 		httpPort = 8080
-	}
-	if httpPort <= 0 {
-		return nil
 	}
 	if namespace == "" {
 		namespace = "default"
@@ -305,16 +316,36 @@ func resolveApplicationMasterEndpoint(
 	if accessMode == "" {
 		accessMode = k8s.AccessModeInCluster
 	}
-	if podName == "" {
-		podName = strings.TrimSpace(stringValue(job.ResultPreview, "master_pod_name"))
+	return hostID, namespace, accessMode, externalBaseURL, httpPort, podName, podIP
+}
+
+func resolveApplicationMasterEndpoint(
+	ctx context.Context,
+	k8sMgr *k8s.ClientManager,
+	template *clusterapp.Cluster,
+	ephemeral *clusterapp.Cluster,
+	job *JobInstance,
+	podNameOverride string,
+	podIPOverride string,
+) *EngineEndpoint {
+	if job == nil || isFinalNormalizedJobStatus(job.Status) {
+		return nil
 	}
-	if podIP == "" {
-		podIP = strings.TrimSpace(stringValue(job.ResultPreview, "master_pod_ip"))
+	hostID, namespace, accessMode, externalBaseURL, httpPort, podName, podIP := resolveApplicationEndpointInputs(template, ephemeral, job, podNameOverride, podIPOverride)
+	if httpPort <= 0 {
+		return nil
+	}
+	if template != nil {
+		if tplCfg := template.K8sApplicationConfig(); tplCfg != nil && tplCfg.AccessMode == k8s.AccessModeExternal {
+			return nil
+		}
+	}
+	if accessMode != k8s.AccessModeInCluster {
+		return nil
 	}
 
-	needsLiveLookup := strings.TrimSpace(podNameOverride) == "" && strings.TrimSpace(podIPOverride) == "" &&
-		((accessMode == k8s.AccessModeExternal && podName == "") ||
-			(accessMode == k8s.AccessModeInCluster && podIP == ""))
+	appID := strings.TrimSpace(stringValue(job.SubmitSpec, submitSpecAppIDKey))
+	needsLiveLookup := strings.TrimSpace(podIPOverride) == "" && podIP == ""
 	if needsLiveLookup && k8sMgr != nil && hostID > 0 && appID != "" {
 		st, err := k8s.NewApplicationManager(k8sMgr).GetApplicationStatus(ctx, hostID, namespace, appID)
 		if err != nil || st == nil {
@@ -330,8 +361,11 @@ func resolveApplicationMasterEndpoint(
 			podIP = strings.TrimSpace(st.MasterPodIP)
 		}
 	}
+	if strings.TrimSpace(podIP) == "" {
+		return nil
+	}
 
-	transport := k8s.NewTransport(k8sMgr, hostID, namespace, accessMode, externalBaseURL)
+	transport := k8s.NewTransport(k8sMgr, hostID, namespace, k8s.AccessModeInCluster, externalBaseURL)
 	baseURL, rt, err := transport.PodEndpoint(ctx, podName, podIP, httpPort)
 	if err != nil || strings.TrimSpace(baseURL) == "" {
 		return nil

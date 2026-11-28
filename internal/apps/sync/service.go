@@ -41,6 +41,7 @@ import (
 	"github.com/LeonYoah/stx/internal/db"
 	"github.com/LeonYoah/stx/internal/logger"
 	"github.com/LeonYoah/stx/internal/pkg/k8s"
+	"github.com/LeonYoah/stx/internal/pkg/locale"
 	"github.com/LeonYoah/stx/internal/pkg/schedulex"
 	"github.com/LeonYoah/stx/internal/pkg/syncalert"
 	"github.com/LeonYoah/stx/internal/pkg/timex"
@@ -1513,29 +1514,84 @@ func (s *Service) GetJobCheckpointSnapshot(
 		PlatformJobID: strings.TrimSpace(instance.PlatformJobID),
 		EngineJobID:   strings.TrimSpace(instance.EngineJobID),
 		Status:        string(instance.Status),
+		Available:     false,
 		History:       []*EngineCheckpointRecord{},
 	}
 	if submitSpecExecutionMode(instance.SubmitSpec) == "local" {
 		snapshot.EmptyReason = "checkpoint_not_supported_local"
-		snapshot.Message = "Checkpoint overview is unavailable for local execution mode."
+		snapshot.Message = locale.Pick(
+			ctx,
+			"本地执行模式不支持 Checkpoint 概览。",
+			"Checkpoint overview is unavailable for local execution mode.",
+		)
 		return snapshot, nil
+	}
+	if isApplicationJob(instance) {
+		if isFinalNormalizedJobStatus(instance.Status) {
+			snapshot.EmptyReason = "checkpoint_job_finished"
+			snapshot.Message = locale.Pick(
+				ctx,
+				"K8s Application 作业已结束，临时 Master Pod 已退出，实时 Checkpoint 概览不可用。",
+				"K8s Application job has finished and its ephemeral Master Pod is no longer running; live checkpoint overview is unavailable.",
+			)
+			return snapshot, nil
+		}
+		if s.resolveApplicationJobAccessMode(ctx, instance) == k8s.AccessModeExternal {
+			snapshot.EmptyReason = "checkpoint_endpoint_unreachable"
+			snapshot.Message = locale.Pick(
+				ctx,
+				"当前 K8s 接入模式为外部访问，控制面无法直连作业临时 Master Pod，实时 Checkpoint 概览不可用。",
+				"Live checkpoint overview is unavailable in external access mode because the control plane cannot directly reach ephemeral job Master Pods.",
+			)
+			return snapshot, nil
+		}
 	}
 	if s.engineClient == nil || strings.TrimSpace(instance.EngineJobID) == "" {
 		snapshot.EmptyReason = "checkpoint_not_ready"
-		snapshot.Message = "Checkpoint overview is not ready yet."
+		snapshot.Message = locale.Pick(
+			ctx,
+			"Checkpoint 概览尚未就绪。",
+			"Checkpoint overview is not ready yet.",
+		)
 		return snapshot, nil
 	}
 	endpoint := s.resolveJobEngineEndpoint(ctx, instance)
 	if endpoint == nil {
+		if isApplicationJob(instance) {
+			snapshot.EmptyReason = "checkpoint_endpoint_unreachable"
+			snapshot.Message = locale.Pick(
+				ctx,
+				"当前无法连接到 K8s Application 作业 Master HTTP 端点，实时 Checkpoint 概览不可用。",
+				"K8s Application Master HTTP endpoint is currently unavailable; live checkpoint overview cannot be queried.",
+			)
+			return snapshot, nil
+		}
 		snapshot.EmptyReason = "checkpoint_not_ready"
-		snapshot.Message = "Checkpoint endpoint is unavailable."
+		snapshot.Message = locale.Pick(
+			ctx,
+			"Checkpoint 端点暂不可用。",
+			"Checkpoint endpoint is unavailable.",
+		)
 		return snapshot, nil
 	}
 	overview, overviewErr := s.engineClient.GetJobCheckpointOverview(ctx, endpoint, instance.EngineJobID)
 	if overviewErr != nil {
 		if isCheckpointFeatureUnsupported(overviewErr) {
 			snapshot.EmptyReason = "checkpoint_unsupported"
-			snapshot.Message = "Checkpoint overview is only supported on SeaTunnel >= 2.3.13. Please upgrade the cluster version."
+			snapshot.Message = locale.Pick(
+				ctx,
+				"仅 SeaTunnel 2.3.13 及以上版本支持 Checkpoint 概览，请升级集群版本。",
+				"Checkpoint overview is only supported on SeaTunnel >= 2.3.13. Please upgrade the cluster version.",
+			)
+			return snapshot, nil
+		}
+		if isCheckpointEndpointUnavailable(overviewErr) || isApplicationJob(instance) {
+			snapshot.EmptyReason = "checkpoint_endpoint_unreachable"
+			snapshot.Message = locale.Pick(
+				ctx,
+				"引擎 Checkpoint HTTP 端点当前不可达（端口未开启或无访问权限），实时 Checkpoint 概览不可用。",
+				"Engine checkpoint HTTP endpoint is currently unreachable (port disabled or access denied); live checkpoint overview is unavailable.",
+			)
 			return snapshot, nil
 		}
 		return nil, overviewErr
@@ -1544,17 +1600,39 @@ func (s *Service) GetJobCheckpointSnapshot(
 	if historyErr != nil {
 		if isCheckpointFeatureUnsupported(historyErr) {
 			snapshot.EmptyReason = "checkpoint_unsupported"
-			snapshot.Message = "Checkpoint history is only supported on SeaTunnel >= 2.3.13. Please upgrade the cluster version."
+			snapshot.Message = locale.Pick(
+				ctx,
+				"仅 SeaTunnel 2.3.13 及以上版本支持 Checkpoint 历史，请升级集群版本。",
+				"Checkpoint history is only supported on SeaTunnel >= 2.3.13. Please upgrade the cluster version.",
+			)
 			snapshot.Overview = overview
 			return snapshot, nil
 		}
+		if isCheckpointEndpointUnavailable(historyErr) || isApplicationJob(instance) {
+			snapshot.EmptyReason = "checkpoint_endpoint_unreachable"
+			snapshot.Message = locale.Pick(
+				ctx,
+				"引擎 Checkpoint 历史端点当前不可达（端口未开启或无访问权限），Checkpoint 历史暂不可用。",
+				"Engine checkpoint history endpoint is currently unreachable (port disabled or access denied); checkpoint history is unavailable.",
+			)
+			return snapshot, nil
+		}
 		return nil, historyErr
+	}
+	if history == nil {
+		history = []*EngineCheckpointRecord{}
 	}
 	snapshot.Overview = overview
 	snapshot.History = history
 	if overview == nil || len(overview.Pipelines) == 0 {
 		snapshot.EmptyReason = "checkpoint_not_ready"
-		snapshot.Message = "No checkpoint records have been reported for this job yet."
+		snapshot.Message = locale.Pick(
+			ctx,
+			"当前作业尚未上报任何 Checkpoint 记录。",
+			"No checkpoint records have been reported for this job yet.",
+		)
+	} else {
+		snapshot.Available = true
 	}
 	return snapshot, nil
 }
@@ -1563,10 +1641,58 @@ func isCheckpointFeatureUnsupported(err error) bool {
 	if err == nil {
 		return false
 	}
+	var httpErr *engineHTTPStatusError
+	if errors.As(err, &httpErr) && httpErr.statusCode == http.StatusNotFound {
+		return true
+	}
 	message := strings.ToLower(strings.TrimSpace(err.Error()))
 	return strings.Contains(message, "status=404") ||
 		strings.Contains(message, "no context found") ||
 		strings.Contains(message, "not supported by legacy engine api")
+}
+
+func isCheckpointEndpointUnavailable(err error) bool {
+	if err == nil {
+		return false
+	}
+	if isEngineTransportError(err) {
+		return true
+	}
+	var httpErr *engineHTTPStatusError
+	if errors.As(err, &httpErr) {
+		switch httpErr.statusCode {
+		case http.StatusUnauthorized,
+			http.StatusForbidden,
+			http.StatusBadGateway,
+			http.StatusServiceUnavailable,
+			http.StatusGatewayTimeout:
+			return true
+		}
+	}
+	lower := strings.ToLower(strings.TrimSpace(err.Error()))
+	for _, token := range []string{
+		"engine base url is required",
+		"engine client is not configured",
+		"status=401",
+		"status=403",
+		"status=502",
+		"status=503",
+		"status=504",
+		"pods/proxy",
+		"services/proxy",
+		"is forbidden",
+		"connection refused",
+		"connection reset",
+		"i/o timeout",
+		"no such host",
+		"network is unreachable",
+		"context deadline exceeded",
+	} {
+		if strings.Contains(lower, token) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Service) cleanupExpiredPreviewSessions(ctx context.Context, ttl time.Duration) error {

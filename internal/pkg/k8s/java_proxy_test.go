@@ -475,3 +475,65 @@ func TestDeployExternalMasterNodePortAndResolveURL(t *testing.T) {
 		t.Fatalf("ResolveMasterBaseURL override: got %q err=%v", resolved, err)
 	}
 }
+
+func TestProxyServiceLinkedNodePortAndSAPullSecrets(t *testing.T) {
+	ctx := context.Background()
+	cs := fake.NewSimpleClientset(&corev1.ServiceAccount{
+		ObjectMeta: metav1.ObjectMeta{Name: "seatunnel-application", Namespace: "ext-ns"},
+		ImagePullSecrets: []corev1.LocalObjectReference{
+			{Name: "corp-harbor"},
+			{Name: "corp-harbor"},
+			{Name: "backup-reg"},
+		},
+	})
+	pm := NewJavaProxyManager(nil, nil)
+	labels := map[string]string{LabelClusterCodeKey: "demo", LabelComponentKey: "stx-java-proxy"}
+
+	// 1B 联动：external 模式下代理端口落在 30000-32767 且 NodePort 未单设时自动保持内外一致。
+	// 1B linkage: in external mode, a proxy port inside 30000-32767 with NodePort=0 aligns NodePort automatically.
+	cfgLinked := &SessionConfig{
+		HostID:     1,
+		Namespace:  "ext-ns",
+		AccessMode: AccessModeExternal,
+		JavaProxy:  JavaProxyConfig{Port: 31808, NodePort: 0},
+	}
+	if err := pm.ensureProxyService(ctx, cs, cfgLinked, "demo-proxy-linked", labels); err != nil {
+		t.Fatalf("ensureProxyService linked failed: %v", err)
+	}
+	svcLinked, err := cs.CoreV1().Services("ext-ns").Get(ctx, "demo-proxy-linked", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get linked proxy svc: %v", err)
+	}
+	if svcLinked.Spec.Type != corev1.ServiceTypeNodePort || svcLinked.Spec.Ports[0].NodePort != 31808 || svcLinked.Spec.Ports[0].Port != 31808 {
+		t.Fatalf("expected linked NodePort=Port=31808, got type=%s ports=%+v", svcLinked.Spec.Type, svcLinked.Spec.Ports)
+	}
+
+	// 端口不在 30000-32767 区间时交由 K8s 自动分配（NodePort=0）。
+	// Ports outside 30000-32767 stay NodePort=0 for K8s auto-allocation.
+	cfgAuto := &SessionConfig{
+		HostID:     1,
+		Namespace:  "ext-ns",
+		AccessMode: AccessModeExternal,
+		JavaProxy:  JavaProxyConfig{Port: 18080, NodePort: 0},
+	}
+	if err := pm.ensureProxyService(ctx, cs, cfgAuto, "demo-proxy-auto", labels); err != nil {
+		t.Fatalf("ensureProxyService auto failed: %v", err)
+	}
+	svcAuto, err := cs.CoreV1().Services("ext-ns").Get(ctx, "demo-proxy-auto", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get auto proxy svc: %v", err)
+	}
+	if svcAuto.Spec.Type != corev1.ServiceTypeNodePort || svcAuto.Spec.Ports[0].NodePort != 0 {
+		t.Fatalf("expected auto NodePort=0, got type=%s ports=%+v", svcAuto.Spec.Type, svcAuto.Spec.Ports)
+	}
+
+	// SA imagePullSecrets 探测与去重。
+	// ServiceAccount imagePullSecrets inspection and deduplication.
+	saSecrets, err := ServiceAccountPullSecrets(ctx, cs, "ext-ns", "seatunnel-application")
+	if err != nil {
+		t.Fatalf("ServiceAccountPullSecrets failed: %v", err)
+	}
+	if len(saSecrets) != 2 || saSecrets[0] != "corp-harbor" || saSecrets[1] != "backup-reg" {
+		t.Fatalf("unexpected SA pull secrets: %+v", saSecrets)
+	}
+}

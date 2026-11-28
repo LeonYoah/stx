@@ -372,4 +372,20 @@ roleRef:
    - `internal/pkg/k8s/application.go`：`deleteApplicationWithClient` 在 `Jobs.Delete` 遇 `403 Forbidden` 时补充 `activeDeadlineSeconds: 1` 终态推动逻辑，确保零 Delete 极端环境下仍能触发 K8s `ttlSecondsAfterFinished` 级联回收；
    - `internal/pkg/k8s/rbac_templates.go` & `frontend/lib/k8s-rbac-templates.ts`：按 §6.3 定稿模板同步更新 verbs 并通过 `TestRBACTemplatesParityWithFrontendTS` 逐字节一致性校验。
 
+---
+
+### 6.6 `internal/pkg/k8s` Go Client 性能、内存与可靠性专项优化清单
+
+遵循“无状态按需调用、不引入重型 `SharedInformer` 长连接（避免强制要求全资源 `watch` 权限及多集群长连接开销）”的前提，针对现有 `client-go` 适配层存在的连接泄漏、读放大与并发冲突做以下 6 项生产级优化：
+
+| 优先级 | 优化项 | 定位文件与行号 | 现状问题与风险 | 优化实现方案 |
+| --- | --- | --- | --- | --- |
+| 🔴 **P0** | **1. `Transport` 连接池单例复用（防 FD / Goroutine 泄漏）** | `internal/pkg/k8s/transport.go:100-119` | `RoundTripper()` 每次被 `HTTPClient()` 调用都执行 `http.DefaultTransport.Clone()` 创建全新的 `*http.Transport` 连接池且不调 `CloseIdleConnections()`，导致健康探活（`/overview`）、指标抓取（`/metrics`）与伴生 Proxy 请求无法复用 TCP Keep-Alive，高并发下泄漏空闲连接 goroutine 与 Socket FD。 | 在 `package k8s` 定义包级共享的 `sharedDirectTransport *http.Transport`（`DialTimeout: 5s, KeepAlive: 30s, IdleConnTimeout: 90s, MaxIdleConnsPerHost: 16`），所有 `Transport.RoundTripper` 直接复用该单例。 |
+| 🔴 **P0** | **2. 消除 3 处 K8s API 读放大与 N+1 回查** | ① `internal/pkg/k8s/session_ops.go:167-182`<br>② `internal/pkg/k8s/application.go:1728`<br>③ `internal/apps/sync/application_backend.go:649-670` | ① `SessionPods` 已按 `cluster-code` Label 查出 Pod 后，因 `cfg.MasterWorkloadName != ""` 恒成立，仍无条件发起全命名空间无过滤的 `Pods(ns).List({})` + `ReplicaSets(ns).List({})`（哪怕是 `stx_deployed` `StatefulSet` 集群）；<br>② `GetApplicationEvents` 调 `Events(ns).List({})` 无过滤拉取全命名空间近 1h 全部事件（繁忙环境可达上万条）到内存再过滤；<br>③ `ReconcileBatch` 在 `ListApplications` 未命中已 TTL 过期的 Job 时，即便 `ns == tplCfg.Namespace` 仍逐个发起 `GetApplicationStatus`（N+1 次必 404 的 `Jobs.Get`）。 | ① `SessionPods` 仅在 `ManagementSource == ManagementSourceAdopted` 且按 Label 未找齐期望 Workload Pod 时才回退全表扫描，且仅当 `MasterWorkloadKind/WorkerWorkloadKind == "Deployment"` 时才查 `ReplicaSets`；<br>② `GetApplicationEvents` 按目标对象使用 `FieldSelector: "involvedObject.name=..."` 服务端过滤（回退时加 `Limit: 500`）；<br>③ `ReconcileBatch` 当 `ns == tplCfg.Namespace` 且 `ListApplications` 已成功返回时，未命中的 `appID` 直接记为 `ObserveMissing: true`，消除 N+1 单查。 |
+| 🟠 **P1** | **3. `GetApplicationLogs` 服务端 `LimitBytes` 限流（防大日志 OOM）** | `internal/pkg/k8s/application.go:1830-1837` | 仅传了 `TailLines: 500` 未传 `LimitBytes`，且直接调 `.Do(ctx).Raw()` 全量缓冲；若单行含巨型 JSON/堆栈（500 行可达数十 MB），会直接冲高 STX 堆内存。 | 与 `session_ops.go:537-542` 对齐：在 `PodLogOptions` 中显式设置服务端 `LimitBytes: int64ptr(2 * 1024 * 1024)`，并改用 `.Stream(ctx)` + `io.LimitReader(stream, 2*1024*1024)` 安全读取。 |
+| 🟠 **P1** | **4. `Get + Update` 乐观并发冲突自愈（`RetryOnConflict`）** | `internal/pkg/k8s/session_deploy.go`<br>`internal/pkg/k8s/java_proxy.go`<br>`internal/pkg/k8s/session_ops.go` | `StatefulSet` / `Deployment` 滚动期间 K8s Controller 会高频回写 `.status` 递增 `resourceVersion`；裸调 `Get + Update` 若撞上状态更新窗口会偶发 `409 Conflict` 失败。 | 使用 `k8s.io/client-go/util/retry.RetryOnConflict(retry.DefaultRetry, ...)` 包装 `Get -> 校验归属标签并合并期望字段 -> Update` 流程。 |
+| 🟠 **P1** | **5. 零 Delete 模式 `CancelApplication` 推动 `Failed` 终态触发 TTL GC** | `internal/pkg/k8s/application.go:1503-1514` | `Jobs.Delete` 返 `403` 时原逻辑仅 Patch `/spec/suspend=true`，`Suspended` 状态永不触发 `ttlSecondsAfterFinished`，导致 `Job/Secret/Service` 永久残留。 | 降级时 Patch `{"spec":{"activeDeadlineSeconds":1,"suspend":false}}`（或配合挂起后置超时），让 Job Controller 将其标记为 `Failed (DeadlineExceeded)` 终态，从而激活 K8s `ttlSecondsAfterFinished` 自动级联回收。 |
+| 🟡 **P2** | **6. `PrecheckRBAC` 54 次 SSAR 预检短时缓存** | `internal/pkg/k8s/client_manager.go:427-546` | 每次主机测试、常驻向导预检、App 模板预检均并发打 50+ 个 `SelfSubjectAccessReview` POST 请求，在开启 Audit Log 的生产 K8s 集群中产生高频审计噪音。 | 在 `clientEntry` 内按 `(credentialFingerprint, namespace)` 增加 30 秒 TTL 内存缓存（调用 `Invalidate(hostID)` 时同步清除），向导内连续预检/部署直接命中缓存。 |
+
+
 

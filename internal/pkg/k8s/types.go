@@ -116,6 +116,29 @@ type SessionStorage struct {
 	DataSize         string `json:"data_size"`
 }
 
+// ImagePullStrategy 定义 K8s 镜像拉取凭据处理策略：
+// - auto（默认）：显式 Secret > 目标 SA 已绑定凭据 > STX 已登记私仓自动代建；
+// - cluster_global：由命名空间/节点全局免密（SA / Webhook / containerd）拉取，不代建不注入 Secret；
+// - manual：仅使用显式指定的 imagePullSecrets，不自动代建。
+// ImagePullStrategy controls how Kubernetes image-pull credentials are handled:
+// auto (explicit > SA-bound > auto-provision), cluster_global (no secret injected), or manual.
+const (
+	ImagePullStrategyAuto          = "auto"
+	ImagePullStrategyClusterGlobal = "cluster_global"
+	ImagePullStrategyManual        = "manual"
+)
+
+func NormalizeImagePullStrategy(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case ImagePullStrategyClusterGlobal:
+		return ImagePullStrategyClusterGlobal
+	case ImagePullStrategyManual:
+		return ImagePullStrategyManual
+	default:
+		return ImagePullStrategyAuto
+	}
+}
+
 // SessionConfig 常驻 K8s 集群配置，与 Cluster.Config["kubernetes"] 一一对应。
 // SessionConfig is the session-cluster configuration mirroring Cluster.Config["kubernetes"].
 type SessionConfig struct {
@@ -126,11 +149,12 @@ type SessionConfig struct {
 	ExternalBaseURL  string           `json:"external_base_url"`
 	STXCallbackURL   string           `json:"stx_callback_url"`
 
-	Version          string   `json:"version,omitempty"`
-	Image            string   `json:"image"`
-	ImagePullPolicy  string   `json:"image_pull_policy"`
-	ImagePullSecrets []string `json:"image_pull_secrets"`
-	ServiceAccount   string   `json:"service_account"`
+	Version           string   `json:"version,omitempty"`
+	Image             string   `json:"image"`
+	ImagePullPolicy   string   `json:"image_pull_policy"`
+	ImagePullStrategy string   `json:"image_pull_strategy,omitempty"`
+	ImagePullSecrets  []string `json:"image_pull_secrets"`
+	ServiceAccount    string   `json:"service_account"`
 
 	MasterWorkloadKind string `json:"master_workload_kind"`
 	MasterWorkloadName string `json:"master_workload_name"`

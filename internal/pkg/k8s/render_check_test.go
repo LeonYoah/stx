@@ -59,63 +59,78 @@ func TestRenderPerRoleHeap(t *testing.T) {
 		JVM:            &SessionJVMConfig{MasterHeapMB: 1024, WorkerHeapMB: 3072},
 	}
 	files := sessionConfigFiles(cfg, "demo")
-	assert.Contains(t, files["jvm_master_options"], "-Xmx1024m")
-	assert.Contains(t, files["jvm_master_options"], "-Xms512m")
-	assert.Contains(t, files["jvm_worker_options"], "-Xmx3072m")
+	assert.Contains(t, files["jvm_master_options"], "-Xms1024m -Xmx1024m")
+	assert.Contains(t, files["jvm_worker_options"], "-Xms3072m -Xmx3072m")
 	hybrid := &SessionConfig{MasterHTTPPort: 8080, DeploymentMode: "hybrid", JVM: &SessionJVMConfig{HybridHeapMB: 2048}}
 	hf := sessionConfigFiles(hybrid, "demo")
-	assert.Contains(t, hf["jvm_options"], "-Xmx2048m")
+	assert.Contains(t, hf["jvm_options"], "-Xms2048m -Xmx2048m")
 }
 
-// TestRenderHeapDerivesFromContainerMemory 验证未显式配置堆时按容器内存 1/2 自动推导，
-// 用户只需调整容器内存；显式 heap_mb 仍优先。
-// TestRenderHeapDerivesFromContainerMemory verifies heap auto-derives as half the
-// container memory when not explicitly set; explicit heap_mb still wins.
+// TestRenderHeapDerivesFromContainerMemory 验证未显式配置堆时默认按容器内存 75% 推导
+// 且 Xms = Xmx，小容器不回落 2g 且动态收敛 MaxMetaspaceSize，用户显式 heap_mb 始终优先。
+// TestRenderHeapDerivesFromContainerMemory verifies heap auto-derives as 75% of container memory
+// with Xms = Xmx, small containers never fall back to 2g, MaxMetaspaceSize scales with off-heap,
+// and explicit heap_mb always wins.
 func TestRenderHeapDerivesFromContainerMemory(t *testing.T) {
+	cases := []struct {
+		memory        string
+		wantHeap      string
+		wantMetaspace string
+	}{
+		{"256Mi", "-Xms192m -Xmx192m", "-XX:MaxMetaspaceSize=32m"},
+		{"512Mi", "-Xms384m -Xmx384m", "-XX:MaxMetaspaceSize=64m"},
+		{"1Gi", "-Xms768m -Xmx768m", "-XX:MaxMetaspaceSize=128m"},
+		{"2Gi", "-Xms1536m -Xmx1536m", "-XX:MaxMetaspaceSize=256m"},
+		{"4Gi", "-Xms3072m -Xmx3072m", "-XX:MaxMetaspaceSize=512m"},
+		{"8Gi", "-Xms6144m -Xmx6144m", "-XX:MaxMetaspaceSize=1024m"},
+		{"16Gi", "-Xms12288m -Xmx12288m", "-XX:MaxMetaspaceSize=2048m"},
+		{"32Gi", "-Xms24576m -Xmx24576m", "-XX:MaxMetaspaceSize=2048m"},
+	}
+	for _, tc := range cases {
+		files := sessionConfigFiles(&SessionConfig{
+			Resources: SessionResources{Master: ResourceRequirement{CPU: "1", Memory: tc.memory}},
+		}, "derive-"+tc.memory)
+		assert.Contains(t, files["jvm_master_options"], tc.wantHeap, "memory=%s", tc.memory)
+		assert.Contains(t, files["jvm_master_options"], tc.wantMetaspace, "memory=%s", tc.memory)
+	}
+
+	// 显式 heap_mb 覆盖推导；显式 Xms 仍优先。
+	// Explicit heap_mb overrides derivation; explicit Xms still takes precedence.
 	cfg := &SessionConfig{
 		Resources: SessionResources{
 			Master: ResourceRequirement{CPU: "1", Memory: "2Gi"},
 			Worker: ResourceRequirement{CPU: "1", Memory: "4Gi"},
 		},
+		JVM: &SessionJVMConfig{MasterHeapMB: 1500},
 	}
 	files := sessionConfigFiles(cfg, "derive-demo")
-	// 2Gi → 堆 1024m，Xms 半量 512m；4Gi → 堆 2048m。
-	// 2Gi yields a 1024m heap with 512m Xms; 4Gi yields 2048m.
-	assert.Contains(t, files["jvm_master_options"], "-Xmx1024m")
-	assert.Contains(t, files["jvm_master_options"], "-Xms512m")
-	assert.Contains(t, files["jvm_worker_options"], "-Xmx2048m")
+	assert.Contains(t, files["jvm_master_options"], "-Xms1500m -Xmx1500m")
+	assert.Contains(t, files["jvm_master_options"], "-XX:MaxMetaspaceSize=256m")
+	assert.Contains(t, files["jvm_worker_options"], "-Xms3072m -Xmx3072m")
 
-	// 显式 heap_mb 覆盖推导。
-	// Explicit heap_mb overrides derivation.
-	cfg.JVM = &SessionJVMConfig{MasterHeapMB: 1500}
-	files = sessionConfigFiles(cfg, "derive-demo")
-	assert.Contains(t, files["jvm_master_options"], "-Xmx1500m")
+	cfgWithXms := &SessionConfig{
+		Resources: SessionResources{Master: ResourceRequirement{CPU: "1", Memory: "2Gi"}},
+		JVM:       &SessionJVMConfig{MasterHeapMB: 1500, Xms: "768m"},
+	}
+	assert.Contains(t, sessionConfigFiles(cfgWithXms, "derive-xms")["jvm_master_options"], "-Xms768m -Xmx1500m")
 
 	// hybrid 指针空安全 + 推导。
 	// Hybrid nil-pointer safety plus derivation.
 	hybridCfg := &SessionConfig{
-		DeploymentMode:   "hybrid",
-		HybridReplicas:   1,
-		Resources:        SessionResources{Hybrid: &ResourceRequirement{CPU: "1", Memory: "4Gi"}},
+		DeploymentMode: "hybrid",
+		HybridReplicas: 1,
+		Resources:      SessionResources{Hybrid: &ResourceRequirement{CPU: "1", Memory: "4Gi"}},
 	}
 	hf := sessionConfigFiles(hybridCfg, "derive-hybrid")
-	assert.Contains(t, hf["jvm_options"], "-Xmx2048m")
+	assert.Contains(t, hf["jvm_options"], "-Xms3072m -Xmx3072m")
+	assert.Contains(t, hf["jvm_options"], "-XX:MaxMetaspaceSize=512m")
 
-	// 无资源声明回落保守默认 2g。
-	// Missing resource sizing falls back to the conservative 2g default.
+	// 无资源声明或不可解析回落保守默认 2g；小容器有界推导不回落 2g。
+	// Missing or unparseable memory falls back to 2g; valid small containers never fall back to 2g.
 	empty := sessionConfigFiles(&SessionConfig{}, "derive-empty")
-	assert.Contains(t, empty["jvm_master_options"], "-Xmx2g")
+	assert.Contains(t, empty["jvm_master_options"], "-Xms2g -Xmx2g")
+	assert.Contains(t, empty["jvm_master_options"], "-XX:MaxMetaspaceSize=2g")
 	assert.Equal(t, 0, deriveHeapFromContainerMemory("not-a-quantity"))
-	assert.Equal(t, 0, deriveHeapFromContainerMemory("256Mi"))
-
-	// 工单验收口径：1Gi → -Xms256m -Xmx512m；4Gi → -Xms1024m -Xmx2048m。
-	// Acceptance contract: 1Gi yields -Xms256m -Xmx512m; 4Gi yields -Xms1024m -Xmx2048m.
-	oneGi := sessionConfigFiles(&SessionConfig{
-		Resources: SessionResources{Master: ResourceRequirement{CPU: "1", Memory: "1Gi"}},
-	}, "derive-1gi")
-	assert.Contains(t, oneGi["jvm_master_options"], "-Xms256m -Xmx512m")
-	fourGi := sessionConfigFiles(&SessionConfig{
-		Resources: SessionResources{Master: ResourceRequirement{CPU: "1", Memory: "4Gi"}},
-	}, "derive-4gi")
-	assert.Contains(t, fourGi["jvm_master_options"], "-Xms1024m -Xmx2048m")
+	assert.Equal(t, 192, deriveHeapFromContainerMemory("256Mi"))
+	assert.Equal(t, 384, deriveHeapFromContainerMemory("512Mi"))
 }

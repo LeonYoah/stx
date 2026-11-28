@@ -115,7 +115,7 @@
 
 ## 8. Arc 与 beUI 组件约定
 
-- **安装与许可**：免费 Arc 组件装入 `frontend/components/arc/`（`cd frontend && pnpm dlx shadcn@latest add @uiarc/<name> --yes`），不覆盖 `components/ui/`，不安装 `@uiarc-pro`；beUI 放在 `components/motion/` / `components/charts/`（不覆盖仓库 `lib/i18n/`、`lib/utils.ts`、`lib/ease.ts`）。两类 vendored 文件均须保留 MIT 头、登记 `licenses/third_party_mit_files.txt`；对组件做局部 STX 扩展必须加双语 `Local modification` 注释以便升级 diff 合并。
+- **安装与许可**：免费 Arc 组件装入 `frontend/components/arc/`（`cd frontend && pnpm dlx shadcn@latest add @uiarc/<name> --yes`），不覆盖 `components/ui/`，不安装 `@uiarc-pro`；beUI 放在 `components/motion/` / `components/charts/`（不覆盖仓库 `lib/i18n/`、`lib/utils.ts`、`lib/ease.ts`）。两类 vendored 文件均须保留 MIT 头、登记 `licenses/third_party_mit_files.txt`。
 - **主题与全局半胶囊尺度**：`app/layout.tsx` 引入一次 `@/components/arc/foundation.css`，`ThemeProvider` 的 `ArcThemeAttribute` 同步 `html[data-theme]`。`foundation.css` `:root` 与 `app/globals.css` `.arc-compact` 统一半胶囊控制台尺度（`ConfirmMorph` / `Switch` 保持胶囊；不叠 `corner-shape: superellipse`）：
   - `--radius-control: 0.875rem`（**14px**）、`--radius-panel: 1rem`（**16px**）、`--radius-popover: 0.75rem`（**12px**）、`--control-height-sm: 1.875rem`（**30px**）、`--control-height-md: 2.125rem`（**34px**）；
   - 挂到 `<body>` 下的独立 Portal 表面（如自定义内容节点或抽屉/弹窗内容区）仍推荐显式附带 `.arc-compact` 以保证紧凑密度一致。
@@ -184,5 +184,5 @@
 - [ ] 数值统一 `tabular-nums`，路径/标识符/日志无 `break-all` 硬折；长 mono 日志不包 Radix `ScrollArea`；Arc 弹窗显式声明宽度（`w-[min(...)]!`）且 Portal 节点挂 `.arc-compact`（存量 shadcn 弹窗宽度写 `sm:max-w-*`）。
 - [ ] 敏感凭据不回显明文、编辑留空保留原值；异步资源创建后有心跳闭环向导。
 - [ ] 中英文文案完整且单语展示，动态后端值先 `t.has()` 检查，`translation-coverage.test.ts` 通过；时间走 `lib/timezone`；无底层实现名泄露。
-- [ ] 新增/修改注释遵循「中文在前，英文在后」双语规范；vendored 组件保留 MIT 头与本地改动标注。
+- [ ] 未新增普通代码注释且已清理编辑文件中的旧注释（仅保留 License 头与 linter/类型指令）；vendored 组件保留 MIT 头。
 - [ ] 大盘保持 `KpiStrip` / `ThroughputTabs` / `DashboardPanel` / `ClusterScopeStrip`，且未恢复「全部/正式/预览」分段；指标条涨跌符号仅用于「越大越好」的写入速率。

@@ -149,7 +149,7 @@ rules:
     resources: ["services", "configmaps"]
     verbs: ["get", "list", "create", "update"]
   - apiGroups: [""]
-    resources: ["serviceaccounts", "persistentvolumeclaims"]
+    resources: ["serviceaccounts"]
     verbs: ["get", "list"]
   - apiGroups: ["apps"]
     resources: ["statefulsets", "deployments"]

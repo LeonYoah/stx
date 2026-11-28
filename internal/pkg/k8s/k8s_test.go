@@ -528,9 +528,8 @@ func TestRBACRequiredRulesFollowRealModel(t *testing.T) {
 		"deployments":            {"apps", "deployments", ""},
 		"replicasets":            {"apps", "replicasets", ""},
 		"services":               {"", "services", ""},
-		"configmaps":             {"", "configmaps", ""},
-		"serviceaccounts":        {"", "serviceaccounts", ""},
-		"persistentvolumeclaims": {"", "persistentvolumeclaims", ""},
+		"configmaps":      {"", "configmaps", ""},
+		"serviceaccounts": {"", "serviceaccounts", ""},
 	}
 	seenRequired := map[string]bool{}
 	for _, rule := range RBACRequiredRules {

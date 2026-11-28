@@ -366,8 +366,6 @@ var RBACRequiredRules = []struct {
 	{"", "configmaps", "", "update"},
 	{"", "serviceaccounts", "", "get"},
 	{"", "serviceaccounts", "", "list"},
-	{"", "persistentvolumeclaims", "", "get"},
-	{"", "persistentvolumeclaims", "", "list"},
 }
 
 // RBACOptionalRules 按需探测的高敏/场景化权限：
@@ -857,8 +855,92 @@ func (m *ClientManager) ListNamespaceObjects(ctx context.Context, hostID uint, n
 		for _, item := range list.Items {
 			names = append(names, item.Name)
 		}
+	case "sa_pull_secrets":
+		return ServiceAccountPullSecrets(ctx, clientset, namespace, "default")
+	case "rbac_capabilities":
+		return m.InspectNamespaceRBACCapabilities(ctx, hostID, namespace)
 	default:
 		return nil, fmt.Errorf("k8s: unsupported object kind %q", kind)
 	}
 	return names, nil
+}
+
+// InspectNamespaceRBACCapabilities 实时探测当前主机凭据在目标命名空间内的可选能力标签（如 manage_secrets），
+// 供部署向导与模板表单按主机真实 RBAC 自动联动，无需全量 SSAR。
+// InspectNamespaceRBACCapabilities probes lightweight optional RBAC capability tags (e.g. manage_secrets)
+// in the target namespace so deploy forms adapt live to the host's actual permissions.
+func (m *ClientManager) InspectNamespaceRBACCapabilities(ctx context.Context, hostID uint, namespace string) ([]string, error) {
+	clientset, err := m.Clientset(ctx, hostID)
+	if err != nil {
+		return nil, err
+	}
+	ns := strings.TrimSpace(namespace)
+	if ns == "" {
+		ns = "default"
+	}
+	verbs := []string{"get", "create", "update"}
+	for _, verb := range verbs {
+		review, reviewErr := clientset.AuthorizationV1().SelfSubjectAccessReviews().Create(ctx, &authv1.SelfSubjectAccessReview{
+			Spec: authv1.SelfSubjectAccessReviewSpec{
+				ResourceAttributes: &authv1.ResourceAttributes{
+					Namespace: ns,
+					Resource:  "secrets",
+					Verb:      verb,
+				},
+			},
+		}, metav1.CreateOptions{})
+		if reviewErr != nil {
+			return nil, reviewErr
+		}
+		if !review.Status.Allowed {
+			return []string{}, nil
+		}
+	}
+	return []string{"manage_secrets"}, nil
+}
+
+// ServiceAccountPullSecrets 读取目标 ServiceAccount 上由管理员预绑定的 imagePullSecrets 名称；
+// 仅依赖最小权限中的 serviceaccounts:get，不要求 secrets 权限。
+// ServiceAccountPullSecrets reads admin-bound imagePullSecrets names on the target ServiceAccount
+// using only minimal serviceaccounts:get RBAC (zero secrets permissions required).
+func ServiceAccountPullSecrets(ctx context.Context, clientset kubernetes.Interface, namespace, serviceAccount string) ([]string, error) {
+	if clientset == nil {
+		return nil, nil
+	}
+	ns := strings.TrimSpace(namespace)
+	if ns == "" {
+		ns = "default"
+	}
+	saName := strings.TrimSpace(serviceAccount)
+	if saName == "" {
+		saName = "default"
+	}
+	sa, err := clientset.CoreV1().ServiceAccounts(ns).Get(ctx, saName, metav1.GetOptions{})
+	if err != nil {
+		return nil, err
+	}
+	seen := make(map[string]struct{}, len(sa.ImagePullSecrets))
+	out := make([]string, 0, len(sa.ImagePullSecrets))
+	for _, ref := range sa.ImagePullSecrets {
+		name := strings.TrimSpace(ref.Name)
+		if name == "" {
+			continue
+		}
+		if _, dup := seen[name]; dup {
+			continue
+		}
+		seen[name] = struct{}{}
+		out = append(out, name)
+	}
+	return out, nil
+}
+
+// InspectServiceAccountPullSecrets 按主机与命名空间探测指定 ServiceAccount 已绑定的拉取凭据名称。
+// InspectServiceAccountPullSecrets probes imagePullSecrets bound to a ServiceAccount on a K8s host.
+func (m *ClientManager) InspectServiceAccountPullSecrets(ctx context.Context, hostID uint, namespace, serviceAccount string) ([]string, error) {
+	clientset, err := m.Clientset(ctx, hostID)
+	if err != nil {
+		return nil, err
+	}
+	return ServiceAccountPullSecrets(ctx, clientset, namespace, serviceAccount)
 }

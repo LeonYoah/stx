@@ -109,7 +109,8 @@ type K8sClusterCreateRequest struct {
 	DataSize             string `json:"data_size"`
 	// 统一创建向导扩展字段：均为可选，空值保持既有渲染行为。
 	// Unified wizard extension fields: all optional, empty keeps existing rendering.
-	ImagePullSecrets string `json:"image_pull_secrets"`
+	ImagePullStrategy string `json:"image_pull_strategy"`
+	ImagePullSecrets  string `json:"image_pull_secrets"`
 	DeploymentMode   string `json:"deployment_mode"`
 	HybridReplicas   int    `json:"hybrid_replicas"`
 	HybridCPU        string `json:"hybrid_cpu"`
@@ -176,9 +177,12 @@ func sessionConfigFromRequest(req *K8sClusterCreateRequest) (*k8s.SessionConfig,
 	if req.HybridCPU != "" || req.HybridMemory != "" {
 		cfg.Resources.Hybrid = &k8s.ResourceRequirement{CPU: req.HybridCPU, Memory: req.HybridMemory}
 	}
-	for _, secret := range strings.Split(req.ImagePullSecrets, ",") {
-		if trimmed := strings.TrimSpace(secret); trimmed != "" {
-			cfg.ImagePullSecrets = append(cfg.ImagePullSecrets, trimmed)
+	cfg.ImagePullStrategy = k8s.NormalizeImagePullStrategy(req.ImagePullStrategy)
+	if cfg.ImagePullStrategy != k8s.ImagePullStrategyClusterGlobal {
+		for _, secret := range strings.Split(req.ImagePullSecrets, ",") {
+			if trimmed := strings.TrimSpace(secret); trimmed != "" {
+				cfg.ImagePullSecrets = append(cfg.ImagePullSecrets, trimmed)
+			}
 		}
 	}
 	cfg.JVM = req.JVM
@@ -1388,16 +1392,20 @@ func (s *Service) executeK8sLifecycleOperation(ctx context.Context, cluster *Clu
 }
 
 // ensureK8sRegistryCredential 解析镜像所在仓库凭据并按优先级决定是否代建拉取 Secret：
-// 1) 用户已显式指定任意非 STX 代建的 Secret 时尊重用户配置，不代建、不覆盖；
-// 2) 未手动指定时，按镜像 host 精确匹配仓库（含配置了凭据的 docker.io），命中则代建；
-// 3) 遇 K8s secrets 403 权限不足时返回 ErrRegistrySecretForbidden 并给出二选一指引；
-// 4) 匿名或未登记仓库静默跳过（走路线 A 放行）。
-// ensureK8sRegistryCredential resolves registry credentials with clear precedence:
-// user-supplied imagePullSecrets take precedence (no auto-creation); otherwise matching
-// credentialed registries (including authenticated docker.io) materialize a secret, and
-// 403 Forbidden errors map to ErrRegistrySecretForbidden with actionable guidance.
+// 1) strategy=cluster_global 时直接跳过（由命名空间 SA / Webhook / 节点免密拉取，不注入不代建）；
+// 2) strategy=manual 或用户已显式指定非 STX 代建的 Secret 时尊重用户配置，不代建、不覆盖；
+// 3) 目标 ServiceAccount 在 K8s 已由管理员绑定 imagePullSecrets 时直接复用，跳过代建（不报 403）；
+// 4) 未命中上述条件时按镜像 host 匹配已登记凭据仓库并代建 Secret；遇 403 返回三选一指引。
+// ensureK8sRegistryCredential resolves image-pull credentials by precedence:
+// cluster_global skips injection, manual/explicit secrets win, SA-bound pullSecrets skip auto-creation,
+// and credentialed registries materialize a Secret (returning actionable guidance on 403).
 func (s *Service) ensureK8sRegistryCredential(ctx context.Context, cfg *k8s.SessionConfig, cluster *Cluster) error {
 	if s.k8sManager == nil {
+		return nil
+	}
+	strategy := k8s.NormalizeImagePullStrategy(cfg.ImagePullStrategy)
+	if strategy == k8s.ImagePullStrategyClusterGlobal {
+		cfg.ImagePullSecrets = nil
 		return nil
 	}
 	imageRef := strings.TrimSpace(cfg.Image)
@@ -1413,6 +1421,9 @@ func (s *Service) ensureK8sRegistryCredential(ctx context.Context, cfg *k8s.Sess
 			return nil
 		}
 	}
+	if strategy == k8s.ImagePullStrategyManual {
+		return nil
+	}
 	if s.repo == nil || s.repo.db == nil {
 		return nil
 	}
@@ -1424,13 +1435,18 @@ func (s *Service) ensureK8sRegistryCredential(ctx context.Context, cfg *k8s.Sess
 	if err != nil || row == nil || !row.HasCredentials() {
 		return nil
 	}
-	password, err := row.DecryptPassword()
-	if err != nil {
-		return fmt.Errorf("cluster: decrypt registry credential: %w", err)
-	}
 	clientset, err := s.k8sManager.Clientset(ctx, cfg.HostID)
 	if err != nil {
 		return err
+	}
+	// 先检测目标 ServiceAccount 是否已由管理员预绑定 imagePullSecrets，避免与命名空间全局配置冲突或误报 403。
+	// Check whether the target ServiceAccount already carries admin-bound imagePullSecrets before auto-creating.
+	if saSecrets, saErr := k8s.ServiceAccountPullSecrets(ctx, clientset, cfg.Namespace, cfg.ServiceAccount); saErr == nil && len(saSecrets) > 0 {
+		return nil
+	}
+	password, err := row.DecryptPassword()
+	if err != nil {
+		return fmt.Errorf("cluster: decrypt registry credential: %w", err)
 	}
 	if err := k8s.EnsureNamespace(ctx, clientset, cfg.Namespace); err != nil {
 		return err
@@ -1438,7 +1454,7 @@ func (s *Service) ensureK8sRegistryCredential(ctx context.Context, cfg *k8s.Sess
 	secretName, err := k8s.EnsureRegistryCredentialSecret(ctx, clientset, cfg.Namespace, cluster.EffectiveClusterCode(), row.Host, row.Username, password)
 	if err != nil {
 		if apierrors.IsForbidden(err) {
-			return fmt.Errorf("%w: %s", ErrRegistrySecretForbidden, fmt.Sprintf(locale.Pick(ctx, "缺少命名空间 secrets 写权限，无法为仓库 %s 自动代建拉取 Secret；请授予 secrets 权限或在高级选项指定已有 imagePullSecrets", "missing namespace secrets write permission to auto-create pull secret for registry %s; grant secrets permissions or specify an existing imagePullSecret in advanced options"), row.Host))
+			return fmt.Errorf("%w: %s", ErrRegistrySecretForbidden, fmt.Sprintf(locale.Pick(ctx, "缺少命名空间 secrets 写权限，无法为仓库 %s 自动代建拉取 Secret；请授予 secrets 权限、切换为「集群已全局配置」，或指定已有 imagePullSecrets", "missing namespace secrets write permission to auto-create pull secret for registry %s; grant secrets permissions, select cluster-global pull, or specify an existing imagePullSecret"), row.Host))
 		}
 		return err
 	}
@@ -1449,6 +1465,42 @@ func (s *Service) ensureK8sRegistryCredential(ctx context.Context, cfg *k8s.Sess
 	}
 	cfg.ImagePullSecrets = append(cfg.ImagePullSecrets, secretName)
 	return nil
+}
+
+// syncCompanionProxySAPullSecrets 为独立运行的 Application 伴生 Proxy 补齐引擎 SA 已绑定的拉取 Secret：
+// 伴生 Proxy 刻意跑在 default SA 上以保持零 K8s API 权限，若管理员仅给引擎 SA 绑了 imagePullSecrets，
+// 这里将其名称透传给伴生 Proxy 的 PodSpec，确保伴生 Proxy 与引擎 Pod 使用同一私仓镜像时均可拉通。
+// syncCompanionProxySAPullSecrets copies engine SA imagePullSecrets to the standalone companion Proxy
+// (which intentionally runs under the default SA with zero K8s API privileges) when default SA lacks them.
+func (s *Service) syncCompanionProxySAPullSecrets(ctx context.Context, cfg *k8s.ApplicationTemplateConfig, companionCfg *k8s.SessionConfig) {
+	if s.k8sManager == nil || cfg == nil || companionCfg == nil {
+		return
+	}
+	if len(companionCfg.ImagePullSecrets) > 0 || k8s.NormalizeImagePullStrategy(cfg.ImagePullStrategy) == k8s.ImagePullStrategyClusterGlobal {
+		return
+	}
+	engineSA := strings.TrimSpace(cfg.ServiceAccount)
+	if engineSA == "" || engineSA == "default" {
+		return
+	}
+	clientset, err := s.k8sManager.Clientset(ctx, cfg.HostID)
+	if err != nil {
+		return
+	}
+	engineSecrets, err := k8s.ServiceAccountPullSecrets(ctx, clientset, cfg.Namespace, engineSA)
+	if err != nil || len(engineSecrets) == 0 {
+		return
+	}
+	defaultSecrets, _ := k8s.ServiceAccountPullSecrets(ctx, clientset, cfg.Namespace, "default")
+	defaultSet := make(map[string]struct{}, len(defaultSecrets))
+	for _, name := range defaultSecrets {
+		defaultSet[name] = struct{}{}
+	}
+	for _, name := range engineSecrets {
+		if _, ok := defaultSet[name]; !ok {
+			companionCfg.ImagePullSecrets = append(companionCfg.ImagePullSecrets, name)
+		}
+	}
 }
 
 // findContainerRegistryByHost 按 host 精确查登记仓库；未登记返回 (nil, nil)。

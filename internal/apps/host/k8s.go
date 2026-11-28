@@ -442,11 +442,16 @@ func (h *Handler) ListK8sNamespaceObjects(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error_msg": err.Error()})
 		return
 	}
-	names, err := mgr.ListNamespaceObjects(c.Request.Context(), uint(id), namespace, kind)
+	var names []string
+	if kind == "sa_pull_secrets" {
+		names, err = mgr.InspectServiceAccountPullSecrets(c.Request.Context(), uint(id), namespace, c.Query("sa"))
+	} else {
+		names, err = mgr.ListNamespaceObjects(c.Request.Context(), uint(id), namespace, kind)
+	}
 	if err != nil {
-		// 最小权限环境可能未授予 secrets list；优雅返回空列表让前端退化为手动输入。
-		// Minimal RBAC setups may omit secrets list; return an empty list so UI degrades to manual input.
-		if apierrors.IsForbidden(err) {
+		// 最小权限环境或目标 SA 尚未创建时优雅返回空列表，不中断表单交互。
+		// Return an empty list gracefully when RBAC forbids listing or the target SA does not exist yet.
+		if apierrors.IsForbidden(err) || apierrors.IsNotFound(err) {
 			c.JSON(http.StatusOK, gin.H{"error_msg": "", "data": []string{}})
 			return
 		}

@@ -17,7 +17,7 @@
 
 'use client';
 
-import {useEffect, useState} from 'react';
+import {useCallback, useEffect, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {HelpCircle, Layers, Server} from 'lucide-react';
 import {Input} from '@/components/arc/input/input';
@@ -27,12 +27,18 @@ import {Select} from '@/components/arc/select/select';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import {RadioCards} from '@/components/arc/radio-cards/radio-cards';
 import {Tooltip} from '@/components/arc/tooltip/tooltip';
-import {NeutralChip, SoftChip} from '@/components/common/layout';
+import {SoftChip} from '@/components/common/layout';
 import {K8sImagePicker} from '@/components/common/k8s/K8sImagePicker';
+import {K8sImagePullSecretField} from '@/components/common/k8s/K8sImagePullSecretField';
+import {
+  deriveLinkedProxyNodePort,
+  K8sJavaProxySection,
+} from '@/components/common/k8s/K8sJavaProxySection';
 import {RuntimeAdvancedConfigCard} from '@/components/common/installer/RuntimeAdvancedConfigCard';
 import {isValidClusterCode, recommendClusterCode} from '@/lib/cluster-code';
-import {deriveProxyContainerMemory} from '@/lib/k8s-proxy-memory';
+import services from '@/lib/services';
 import apiClient from '@/lib/services/core/api-client';
+import type {HostInfo} from '@/lib/services/host/types';
 import type {RuntimeEngineConfig, SeaTunnelVersionCapabilities} from '@/lib/services/installer/types';
 import {RuntimeStorageSections, toK8sSessionStoragePayload} from './RuntimeStorageFields';
 import type {K8sWizardFormState} from './types';
@@ -43,13 +49,6 @@ interface StepProps {
   form: K8sWizardFormState;
   patch: Patch;
 }
-
-const PROXY_HEAP_CHOICES = [
-  {value: '512m', label: '512 MB'},
-  {value: '1024m', label: '1024 MB'},
-  {value: '2048m', label: '2048 MB'},
-  {value: '4096m', label: '4096 MB'},
-] as const;
 
 export function memoryToMi(input: string): number {
   const match = input.trim().match(/^(\d+(?:\.\d+)?)(Mi|Gi|MB|GB|M|G)?$/i);
@@ -121,7 +120,76 @@ export function k8sVersionCapabilities(version: string): SeaTunnelVersionCapabil
 export function K8sBasicContent({form, patch}: StepProps) {
   const t = useTranslations();
   const [codeTouched, setCodeTouched] = useState(Boolean(form.cluster_code));
+  const [hosts, setHosts] = useState<HostInfo[]>([]);
+  const [hostsLoading, setHostsLoading] = useState(false);
+  const [hostError, setHostError] = useState<string | null>(null);
+  const [namespaces, setNamespaces] = useState<string[]>([]);
   const codeInvalid = form.cluster_code.length > 0 && !isValidClusterCode(form.cluster_code);
+
+  const loadHosts = useCallback(() => {
+    setHostsLoading(true);
+    setHostError(null);
+    services.host
+      .getAllHostsByTypeSafe('kubernetes')
+      .then((result) => {
+        if (result?.hosts) {
+          setHosts(result.hosts);
+        }
+      })
+      .catch((err) => {
+        setHostError(err instanceof Error ? err.message : String(err));
+      })
+      .finally(() => {
+        setHostsLoading(false);
+      });
+  }, []);
+
+  useEffect(() => {
+    loadHosts();
+  }, [loadHosts]);
+
+  const applyHostDefaults = (host?: HostInfo) => {
+    if (!host) {
+      return;
+    }
+    const nextAccessMode = host.k8s_access_mode || 'in_cluster';
+    patch({
+      host_id: host.id,
+      namespace: host.k8s_namespace?.trim() || 'default',
+      service_account: host.k8s_default_service_account?.trim() || '',
+      access_mode: nextAccessMode,
+      java_proxy_mode: 'managed',
+    });
+  };
+
+  useEffect(() => {
+    if (!hostsLoading && hosts.length === 1 && !form.host_id) {
+      applyHostDefaults(hosts[0]);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hosts, hostsLoading]);
+
+  useEffect(() => {
+    if (!form.host_id) {
+      setNamespaces([]);
+      return;
+    }
+    services.host
+      .listK8sNamespaces(form.host_id)
+      .then((list) => {
+        if (Array.isArray(list)) {
+          setNamespaces(list);
+          if (list.length === 1 && list[0]) {
+            patch({namespace: list[0]});
+          }
+        }
+      })
+      .catch(() => {
+        setNamespaces([]);
+      });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [form.host_id]);
+
   return (
     <div className='space-y-4' data-testid='k8s-basic-step'>
       <div className='grid grid-cols-2 gap-4'>
@@ -155,6 +223,62 @@ export function K8sBasicContent({form, patch}: StepProps) {
         </div>
       </div>
 
+      <div className='grid grid-cols-2 gap-4'>
+        <div className='space-y-1.5'>
+          <Select
+            label={t('cluster.k8s.targetHost')}
+            value={form.host_id ? String(form.host_id) : ''}
+            onValueChange={(value) => {
+              const chosen = hosts.find((item) => String(item.id) === value);
+              if (chosen) {
+                applyHostDefaults(chosen);
+              } else {
+                patch({host_id: Number(value)});
+              }
+            }}
+            disabled={hostsLoading}
+            placeholder={t('cluster.k8s.selectHost')}
+            options={hosts.map((host) => ({
+              value: String(host.id),
+              label: `${host.name}${host.k8s_namespace ? ` (${host.k8s_namespace})` : ''}`,
+            }))}
+            data-testid='k8s-host-select'
+          />
+          {hostError ? (
+            <div className='flex items-center gap-2'>
+              <p className='text-xs text-destructive'>{hostError}</p>
+              <Button type='button' variant='secondary' size='sm' onClick={loadHosts}>
+                {t('common.retry')}
+              </Button>
+            </div>
+          ) : null}
+        </div>
+        <div className='space-y-1.5'>
+          {namespaces.length > 0 && namespaces.includes(form.namespace) ? (
+            <Select
+              label={t('cluster.k8s.namespace')}
+              value={form.namespace}
+              onValueChange={(value) => patch({namespace: value})}
+              options={namespaces.map((ns) => ({value: ns, label: ns}))}
+              data-testid='k8s-namespace-select'
+            />
+          ) : (
+            <Input
+              label={t('cluster.k8s.namespace')}
+              value={form.namespace}
+              onChange={(event) => patch({namespace: event.target.value})}
+              placeholder='default'
+              data-testid='k8s-namespace-input'
+            />
+          )}
+          {namespaces.length > 0 && !namespaces.includes(form.namespace) && form.namespace ? (
+            <p className='text-xs text-muted-foreground'>
+              {t('cluster.k8s.namespaceCreateNew')}: {form.namespace}
+            </p>
+          ) : null}
+        </div>
+      </div>
+
       <div className='space-y-1.5'>
         <p className='text-sm font-medium'>{t('cluster.k8s.deploymentMode')}</p>
         <RadioCards
@@ -178,7 +302,7 @@ export function K8sBasicContent({form, patch}: StepProps) {
         />
       </div>
 
-      <div className='space-y-1.5'>
+      <div className='space-y-2.5'>
         <p className='text-sm font-medium'>{t('cluster.k8s.image')}</p>
         <K8sImagePicker
           value={form.image}
@@ -189,6 +313,21 @@ export function K8sBasicContent({form, patch}: StepProps) {
               version: next.seatunnelVersion,
             })
           }
+        />
+        <K8sImagePullSecretField
+          hostId={form.host_id}
+          namespace={form.namespace}
+          image={form.image}
+          serviceAccount={form.service_account}
+          strategy={form.image_pull_strategy}
+          secretName={form.image_pull_secrets}
+          onChange={(next) =>
+            patch({
+              image_pull_strategy: next.strategy,
+              image_pull_secrets: next.secretName,
+            })
+          }
+          testIdPrefix='k8s-session-pull-secret'
         />
       </div>
 
@@ -203,7 +342,6 @@ export function K8sBasicContent({form, patch}: StepProps) {
 
 export function K8sConfigContent({form, patch}: StepProps) {
   const t = useTranslations();
-  const proxyMem = deriveProxyContainerMemory(`-Xmx${form.java_proxy_heap}`);
 
   const applyCheckpointToImap = () => {
     patch({
@@ -328,72 +466,21 @@ export function K8sConfigContent({form, patch}: StepProps) {
         ) : null}
       </div>
 
-      <div className='space-y-2.5 border-t-[0.5px] border-border/80 pt-3' data-testid='k8s-proxy-section'>
-        <div className='flex flex-wrap items-center gap-1.5'>
-          <p className='text-sm font-medium'>{t('cluster.k8s.proxyTitle')}</p>
-          <NeutralChip>{t('cluster.k8s.appJavaProxyRequiredBadge')}</NeutralChip>
-          {form.access_mode === 'external' ? (
-            <SoftChip tone='blue'>{t('cluster.k8s.proxyNodePortAutoBadge')}</SoftChip>
-          ) : null}
-          <Tooltip content={t('cluster.k8s.appJavaProxyTooltip')}>
-            <button
-              type='button'
-              aria-label={t('cluster.k8s.proxyTitle')}
-              className='inline-flex size-4 items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-foreground'
-            >
-              <HelpCircle className='size-3.5' aria-hidden />
-            </button>
-          </Tooltip>
-        </div>
-        <div className='grid grid-cols-1 gap-3 sm:grid-cols-2'>
-          <Input
-            label={t('cluster.k8s.proxyPort')}
-            type='number'
-            min={1024}
-            max={65535}
-            value={form.java_proxy_port}
-            onChange={(e) => patch({java_proxy_port: e.target.value})}
-            placeholder='18080'
-            className='font-mono tabular-nums'
-            data-testid='k8s-proxy-port'
-          />
-          <Select
-            label={t('cluster.k8s.proxyHeap')}
-            value={form.java_proxy_heap}
-            onValueChange={(value) => patch({java_proxy_heap: value})}
-            options={[...PROXY_HEAP_CHOICES]}
-            data-testid='k8s-proxy-heap'
-          />
-        </div>
-        {form.access_mode === 'external' ? (
-          <div className='grid grid-cols-1 gap-3 sm:grid-cols-2'>
-            <Input
-              label={t('cluster.k8s.proxyNodePort')}
-              type='number'
-              min={30000}
-              max={32767}
-              value={form.java_proxy_node_port}
-              onChange={(e) => patch({java_proxy_node_port: e.target.value})}
-              placeholder={t('cluster.k8s.proxyNodePortPlaceholder')}
-              className='font-mono tabular-nums'
-              data-testid='k8s-proxy-node-port'
-            />
-            <Input
-              label={t('cluster.k8s.proxyExternalUrlOverride')}
-              value={form.java_proxy_external_url}
-              onChange={(e) => patch({java_proxy_external_url: e.target.value})}
-              placeholder={t('cluster.k8s.proxyExternalUrlOverridePlaceholder')}
-              data-testid='k8s-proxy-external-url'
-            />
-          </div>
-        ) : null}
-        <p className='text-[11px] text-muted-foreground' data-testid='k8s-proxy-derived-memory'>
-          {t('cluster.k8s.proxyDerivedMemory', {
-            limit: `${proxyMem.limitMi} MB`,
-            request: `${proxyMem.requestMi} MB`,
-          })}
-        </p>
-      </div>
+      <K8sJavaProxySection
+        accessMode={form.access_mode}
+        port={form.java_proxy_port}
+        nodePort={form.java_proxy_node_port}
+        heap={form.java_proxy_heap}
+        externalUrl={form.java_proxy_external_url}
+        onChangePort={(nextPort, linkedNodePort) =>
+          patch({
+            java_proxy_port: nextPort,
+            java_proxy_node_port: linkedNodePort,
+          })
+        }
+        onChangeHeap={(nextHeap) => patch({java_proxy_heap: nextHeap})}
+        onChangeExternalUrl={(nextUrl) => patch({java_proxy_external_url: nextUrl})}
+      />
 
       <RuntimeAdvancedConfigCard
         compact
@@ -490,12 +577,23 @@ export function K8sPrecheckContent({
         access_mode: form.access_mode,
         version: form.version,
         image: form.image,
-        image_pull_secrets: form.image_pull_secrets,
+        image_pull_strategy: form.image_pull_strategy,
+        image_pull_secrets:
+          form.image_pull_strategy === 'cluster_global' ? '' : form.image_pull_secrets,
         service_account: form.service_account,
         checkpoint_pvc: form.checkpoint_pvc,
         master_memory: normalizeK8sMemoryQuantity(form.master_memory, 2048),
         worker_memory: normalizeK8sMemoryQuantity(form.worker_memory, 2048),
         hybrid_memory: normalizeK8sMemoryQuantity(form.hybrid_memory, 4096),
+        ...(parseInt(form.master_heap_mb, 10) > 0
+          ? {master_heap_mb: parseInt(form.master_heap_mb, 10)}
+          : {}),
+        ...(parseInt(form.worker_heap_mb, 10) > 0
+          ? {worker_heap_mb: parseInt(form.worker_heap_mb, 10)}
+          : {}),
+        ...(parseInt(form.hybrid_heap_mb, 10) > 0
+          ? {hybrid_heap_mb: parseInt(form.hybrid_heap_mb, 10)}
+          : {}),
         enable_event_channel: form.event_report_enabled,
       });
       setResult(response.data);
@@ -553,7 +651,11 @@ export function K8sPrecheckContent({
 
 export function buildK8sCreatePayload(form: K8sWizardFormState): Record<string, unknown> {
   const masterNodePort = parseInt(form.master_node_port, 10);
-  const proxyNodePort = parseInt(form.java_proxy_node_port, 10);
+  const proxyNodePort = deriveLinkedProxyNodePort(
+    form.java_proxy_port,
+    form.access_mode,
+    form.java_proxy_node_port,
+  );
   const checkpointPayload = toK8sSessionStoragePayload(form.checkpoint, true);
   const imapPayload = toK8sSessionStoragePayload(
     form.imap,
@@ -579,7 +681,9 @@ export function buildK8sCreatePayload(form: K8sWizardFormState): Record<string, 
       : {}),
     image: form.image,
     image_pull_policy: form.image_pull_policy,
-    image_pull_secrets: form.image_pull_secrets,
+    image_pull_strategy: form.image_pull_strategy,
+    image_pull_secrets:
+      form.image_pull_strategy === 'cluster_global' ? '' : form.image_pull_secrets,
     service_account: form.service_account,
     deployment_mode: form.deployment_mode,
     master_replicas: form.master_replicas,
@@ -593,6 +697,23 @@ export function buildK8sCreatePayload(form: K8sWizardFormState): Record<string, 
     worker_memory: normalizeK8sMemoryQuantity(form.worker_memory, 2048),
     hybrid_cpu: form.hybrid_cpu,
     hybrid_memory: normalizeK8sMemoryQuantity(form.hybrid_memory, 4096),
+    ...(parseInt(form.master_heap_mb, 10) > 0 ||
+    parseInt(form.worker_heap_mb, 10) > 0 ||
+    parseInt(form.hybrid_heap_mb, 10) > 0
+      ? {
+          jvm: {
+            ...(parseInt(form.master_heap_mb, 10) > 0
+              ? {master_heap_mb: parseInt(form.master_heap_mb, 10)}
+              : {}),
+            ...(parseInt(form.worker_heap_mb, 10) > 0
+              ? {worker_heap_mb: parseInt(form.worker_heap_mb, 10)}
+              : {}),
+            ...(parseInt(form.hybrid_heap_mb, 10) > 0
+              ? {hybrid_heap_mb: parseInt(form.hybrid_heap_mb, 10)}
+              : {}),
+          },
+        }
+      : {}),
     checkpoint_pvc: form.checkpoint_pvc,
     data_storage_class: form.data_storage_class,
     data_size: form.data_size,

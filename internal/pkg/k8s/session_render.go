@@ -321,6 +321,12 @@ func renderJVMOptions() string {
 	return renderJVMOptionsWithConfig(nil)
 }
 
+// MinSessionContainerMemoryMi 是可运行最小 JVM 的容器内存硬下限（MiB）；
+// 堆外低于 512 MB 在预检侧给出柔和提醒（大任务不建议低于 512 MB），不做强制阻断。
+// MinSessionContainerMemoryMi is the hard container memory floor (MiB) for starting a JVM;
+// sub-512MB off-heap surfaces a soft warning in precheck instead of blocking user choice.
+const MinSessionContainerMemoryMi = 256
+
 // renderJVMOptionsWithConfig 按 JVM 草稿渲染堆内存与附加参数；空草稿保持保守默认。
 // renderJVMOptionsWithConfig renders heap and extra options from the JVM draft; an
 // empty draft keeps the conservative default.
@@ -339,16 +345,26 @@ func renderJVMOptionsForRole(jvm *SessionJVMConfig, role string, containerMemory
 			heapMB = jvm.HybridHeapMB
 		}
 	}
+	derivedHeap, derivedMetaspace, containerKnown := deriveSessionJVMResources(containerMemory)
 	if heapMB <= 0 && (jvm == nil || strings.TrimSpace(jvm.Xmx) == "") {
-		// 堆跟随容器内存自动推导（1/2）：用户只需调整容器内存，无需理解 JVM 堆；
-		// 显式 heap_mb 或 Xmx 仍是给进阶用户的覆盖通道。推导失败回落保守默认。
-		// Heap derives from container memory automatically (1/2) so users only size
-		// the container; explicit heap_mb or Xmx remains the power-user override.
-		// Unparseable memory falls back to the conservative default.
-		heapMB = deriveHeapFromContainerMemory(containerMemory)
+		// 未显式指定堆时按容器内存自动推导，避免小容器回落 2g 导致 OOMKilled。
+		// Derive heap from container memory when unset so small containers never fall back to 2g and OOMKill.
+		heapMB = derivedHeap
+	}
+	maxMetaspaceMB := 0
+	if containerKnown {
+		maxMetaspaceMB = derivedMetaspace
+		if heapMB > 0 {
+			// 显式覆写堆时按剩余堆外预算收口 Metaspace 上限，防止堆 + Metaspace 突破容器限制。
+			// Recompute Metaspace cap from remaining off-heap budget when heap is explicitly overridden.
+			containerMi := parseContainerMemoryMi(containerMemory)
+			if containerMi > heapMB {
+				maxMetaspaceMB = deriveMaxMetaspaceMB(containerMi - heapMB)
+			}
+		}
 	}
 	if heapMB <= 0 {
-		return renderJVMOptionsWithConfig(jvm)
+		return renderJVMOptionsWithResources(jvm, maxMetaspaceMB)
 	}
 	clone := SessionJVMConfig{}
 	if jvm != nil {
@@ -356,31 +372,79 @@ func renderJVMOptionsForRole(jvm *SessionJVMConfig, role string, containerMemory
 	}
 	clone.Xmx = fmt.Sprintf("%dm", heapMB)
 	if strings.TrimSpace(clone.Xms) == "" {
-		// Xms 缺省取堆上限的一半，避免起步即全额堆造成的虚占。
-		// Xms defaults to half the heap ceiling to avoid idle full-heap reservation.
-		clone.Xms = fmt.Sprintf("%dm", heapMB/2)
+		// Guaranteed QoS 容器内存已整块预留，Xms = Xmx 对齐官方默认并避免运行时扩堆抖动。
+		// Guaranteed-QoS pods already reserve full memory, so Xms = Xmx matches upstream defaults and avoids resize GC pauses.
+		clone.Xms = fmt.Sprintf("%dm", heapMB)
 	}
-	return renderJVMOptionsWithConfig(&clone)
+	return renderJVMOptionsWithResources(&clone, maxMetaspaceMB)
 }
 
-// deriveHeapFromContainerMemory 按容器内存量的 1/2 推导堆上限（Mi）；
-// 解析失败或过小（<256Mi）返回 0，由调用方回落默认值。
-// deriveHeapFromContainerMemory derives the heap ceiling (Mi) as half the container
-// memory quantity; unparseable or tiny (<256Mi) values yield 0 so callers fall back.
-func deriveHeapFromContainerMemory(memory string) int {
+func parseContainerMemoryMi(memory string) int {
 	quantity, err := resource.ParseQuantity(strings.TrimSpace(memory))
 	if err != nil {
 		return 0
 	}
 	mi := int(quantity.Value() / (1024 * 1024))
-	heap := mi / 2
-	if heap < 256 {
+	if mi <= 0 {
 		return 0
 	}
-	return heap
+	return mi
+}
+
+func deriveMaxMetaspaceMB(offHeapMB int) int {
+	if offHeapMB <= 0 {
+		return 0
+	}
+	meta := ((offHeapMB / 2) / 64) * 64
+	if meta < 32 {
+		meta = offHeapMB / 2
+		if meta < 1 {
+			meta = 1
+		}
+	}
+	if meta > 2048 {
+		meta = 2048
+	}
+	return meta
+}
+
+// deriveSessionJVMResources 按容器内存的 75% 推导默认 JVM 堆（对齐上游 STIP-41，64Mi 向下对齐，Xms = Xmx），
+// 并按剩余堆外预算收敛 MaxMetaspaceSize；不做小容器强制扣减，由用户按需通过 heap_mb 覆写。
+// deriveSessionJVMResources derives default JVM heap as 75% of container memory (aligned down to 64Mi, Xms = Xmx,
+// matching upstream STIP-41) and caps MaxMetaspaceSize from remaining off-heap; users may override via heap_mb.
+func deriveSessionJVMResources(memory string) (heapMB int, maxMetaspaceMB int, ok bool) {
+	mi := parseContainerMemoryMi(memory)
+	if mi <= 0 {
+		return 0, 0, false
+	}
+	heapMB = ((mi * 3 / 4) / 64) * 64
+	if heapMB < 64 {
+		heapMB = mi * 3 / 4
+		if heapMB < 1 {
+			heapMB = 1
+		}
+	}
+	maxMetaspaceMB = deriveMaxMetaspaceMB(mi - heapMB)
+	return heapMB, maxMetaspaceMB, true
+}
+
+// deriveHeapFromContainerMemory 返回按容器内存推导的 JVM 堆上限（Mi）；
+// 无法解析时返回 0 交由调用方回落默认配置。
+// deriveHeapFromContainerMemory returns the derived JVM heap ceiling (Mi) for a
+// container memory quantity, or 0 when unparseable so callers fall back to defaults.
+func deriveHeapFromContainerMemory(memory string) int {
+	heapMB, _, ok := deriveSessionJVMResources(memory)
+	if !ok {
+		return 0
+	}
+	return heapMB
 }
 
 func renderJVMOptionsWithConfig(jvm *SessionJVMConfig) string {
+	return renderJVMOptionsWithResources(jvm, 0)
+}
+
+func renderJVMOptionsWithResources(jvm *SessionJVMConfig, maxMetaspaceMB int) string {
 	heap := "-Xms2g -Xmx2g"
 	extra := ""
 	if jvm != nil {
@@ -388,10 +452,10 @@ func renderJVMOptionsWithConfig(jvm *SessionJVMConfig) string {
 		xmx := strings.TrimSpace(jvm.Xmx)
 		if xms != "" || xmx != "" {
 			if xms == "" {
-				xms = "2g"
+				xms = xmx
 			}
 			if xmx == "" {
-				xmx = "2g"
+				xmx = xms
 			}
 			heap = "-Xms" + xms + " -Xmx" + xmx
 		}
@@ -401,12 +465,16 @@ func renderJVMOptionsWithConfig(jvm *SessionJVMConfig) string {
 			}
 		}
 	}
+	metaspace := "2g"
+	if maxMetaspaceMB > 0 {
+		metaspace = fmt.Sprintf("%dm", maxMetaspaceMB)
+	}
 	return heap + "\n" + extra + `# JVM Dump
 -XX:+HeapDumpOnOutOfMemoryError
 -XX:HeapDumpPath=/tmp/seatunnel/dump/zeta-server
 
 # Metaspace
--XX:MaxMetaspaceSize=2g
+-XX:MaxMetaspaceSize=` + metaspace + `
 
 # G1GC
 -XX:+UseG1GC

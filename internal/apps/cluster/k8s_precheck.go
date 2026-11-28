@@ -32,6 +32,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes"
 )
 
 // K8sPrecheckRequest 创建向导预检输入：主机 + namespace + 部署规格。
@@ -45,6 +46,7 @@ type K8sPrecheckRequest struct {
 	DeploymentMode     string `json:"deployment_mode"`
 	Image              string `json:"image"`
 	Version            string `json:"version"`
+	ImagePullStrategy  string `json:"image_pull_strategy"`
 	ImagePullSecrets   string `json:"image_pull_secrets"`
 	ServiceAccount     string `json:"service_account"`
 	CheckpointPVC      string `json:"checkpoint_pvc"`
@@ -205,11 +207,15 @@ func (s *Service) K8sPrecheck(ctx context.Context, req *K8sPrecheckRequest) (*K8
 	// pvc/secret/serviceaccount existence: referenced objects must exist; 403 Forbidden on
 	// Secrets.Get under minimal RBAC becomes a warning instead of false-reporting NotFound.
 	missing := []string{}
-	unverifiedSecrets := []string{}
+	unverifiedObjects := []string{}
 	manualSecrets := []string{}
 	if pvc := strings.TrimSpace(req.CheckpointPVC); pvc != "" {
 		if _, err := clientset.CoreV1().PersistentVolumeClaims(namespace).Get(ctx, pvc, metav1.GetOptions{}); err != nil {
-			missing = append(missing, "PersistentVolumeClaim/"+pvc)
+			if apierrors.IsForbidden(err) {
+				unverifiedObjects = append(unverifiedObjects, "PersistentVolumeClaim/"+pvc)
+			} else {
+				missing = append(missing, "PersistentVolumeClaim/"+pvc)
+			}
 		}
 	}
 	for _, secret := range strings.Split(req.ImagePullSecrets, ",") {
@@ -220,7 +226,7 @@ func (s *Service) K8sPrecheck(ctx context.Context, req *K8sPrecheckRequest) (*K8
 		manualSecrets = append(manualSecrets, secret)
 		if _, err := clientset.CoreV1().Secrets(namespace).Get(ctx, secret, metav1.GetOptions{}); err != nil {
 			if apierrors.IsForbidden(err) {
-				unverifiedSecrets = append(unverifiedSecrets, secret)
+				unverifiedObjects = append(unverifiedObjects, "Secret/"+secret)
 			} else {
 				missing = append(missing, "Secret/"+secret)
 			}
@@ -239,45 +245,13 @@ func (s *Service) K8sPrecheck(ctx context.Context, req *K8sPrecheckRequest) (*K8
 	}
 	if len(missing) > 0 {
 		add("referenced_objects", "error", false, fmt.Sprintf(locale.Pick(ctx, "引用对象不存在: %s", "referenced objects do not exist: %s"), strings.Join(missing, ", ")))
-	} else if len(unverifiedSecrets) > 0 {
-		add("referenced_objects", "warning", true, fmt.Sprintf(locale.Pick(ctx, "未授予 secrets 读取权限，无法校验 Secret %s 是否存在，请确认运维已在命名空间预建", "secrets read permission absent, cannot verify Secret %s; confirm it is pre-created in the namespace"), strings.Join(unverifiedSecrets, ", ")))
+	} else if len(unverifiedObjects) > 0 {
+		add("referenced_objects", "warning", true, fmt.Sprintf(locale.Pick(ctx, "缺少对应读取权限，无法校验 %s 是否存在，请确认运维已在命名空间预建", "read permission absent, cannot verify %s; confirm it is pre-created in the namespace"), strings.Join(unverifiedObjects, ", ")))
 	} else {
-		add("referenced_objects", "info", true, locale.Pick(ctx, "引用的 PVC/Secret/ServiceAccount 均存在或未引用", "referenced PVC/Secret/ServiceAccount all exist or are unused"))
+		add("referenced_objects", "info", true, locale.Pick(ctx, "引用的对象均存在或未引用", "referenced objects exist or are unused"))
 	}
 
-	// 镜像仓库与拉取凭据校验（路线 A）：
-	// 1) 用户已显式指定 imagePullSecrets → 尊重已有 Secret，不代建；
-	// 2) 命中带凭据的已登记仓库（含认证 docker.io）→ 校验是否具备 secrets 写权限，缺失则精确阻断并给二选一指引；
-	// 3) 匿名仓库 / 未登记仓库 → 放行（未登记私仓无手动 Secret 时仅给 warning 提醒）。
-	// Registry and pull-credential precheck (Route A): user-supplied secrets skip auto-creation;
-	// credentialed registries require namespace secrets write permission or an explicit manual secret;
-	// unregistered private registries warn without hard blocking.
-	imageHost := installerapp.RegistryImageHost(req.Image)
-	if len(manualSecrets) > 0 {
-		add("registry", "info", true, fmt.Sprintf(locale.Pick(ctx, "将使用用户指定的 imagePullSecrets（%s），不自动代建 Secret", "using user-specified imagePullSecrets (%s); skipping auto pull-secret creation"), strings.Join(manualSecrets, ", ")))
-	} else if imageHost != "" {
-		row, _ := s.findContainerRegistryByHost(ctx, imageHost)
-		switch {
-		case row != nil && row.HasCredentials():
-			if len(rbacItems) > 0 && !k8s.CanManageSecrets(rbacItems) {
-				add("registry", "error", false, fmt.Sprintf(locale.Pick(ctx, "仓库 %s 已登记凭据，但当前 K8s 凭据缺少命名空间 secrets(get/create/update) 权限，无法自动代建拉取 Secret；请授予 secrets 权限，或在高级选项指定运维预建的 imagePullSecrets", "registry %s has credentials, but the K8s token lacks namespace secrets(get/create/update) permission to auto-create the pull secret; grant secrets permissions or specify a pre-created imagePullSecret in advanced options"), imageHost))
-			} else {
-				add("registry", "info", true, fmt.Sprintf(locale.Pick(ctx, "仓库 %s 已登记（含凭据），拉取 Secret 将自动代建", "registry %s is registered with credentials; the pull secret will be materialized automatically"), imageHost))
-			}
-		case row != nil:
-			if row.IsSystem {
-				add("registry", "info", true, locale.Pick(ctx, "docker.io 官方仓库（匿名），无需拉取凭据", "docker.io official registry (anonymous), no pull credentials needed"))
-			} else {
-				add("registry", "info", true, fmt.Sprintf(locale.Pick(ctx, "仓库 %s 已登记（匿名）", "registry %s is registered (anonymous)"), imageHost))
-			}
-		case imageHost == installerapp.DockerHubRegistryHost:
-			add("registry", "info", true, locale.Pick(ctx, "docker.io 公共镜像，无需凭据", "docker.io public image, no credentials needed"))
-		default:
-			add("registry", "warning", true, fmt.Sprintf(locale.Pick(ctx, "镜像仓库 %s 未在 STX 登记且未指定 imagePullSecrets；若集群未配置节点免密或 ServiceAccount 拉取凭据，拉取可能失败", "registry %s is unregistered and no imagePullSecrets were provided; ensure nodes have pull access or ServiceAccount credentials"), imageHost))
-		}
-	} else {
-		add("registry", "info", true, locale.Pick(ctx, "镜像仓库校验已跳过（镜像尚未填写）", "registry check skipped (image not specified)"))
-	}
+	s.precheckK8sImagePull(ctx, clientset, rbacItems, namespace, req.Image, saToCheck, req.ImagePullStrategy, manualSecrets, add)
 	if !semverLikeTag(strings.TrimSpace(req.Version)) {
 		add("version", "warning", true, fmt.Sprintf(locale.Pick(ctx, "版本 %q 不是确定性语义版本（如 3.1.0），配置渲染将按保守默认生成", "version %q is not a deterministic semver (e.g. 3.1.0); config rendering will fall back to conservative defaults"), req.Version))
 	} else {
@@ -334,11 +308,11 @@ func (s *Service) K8sPrecheck(ctx context.Context, req *K8sPrecheckRequest) (*K8
 			sizingProblems = append(sizingProblems, fmt.Sprintf(locale.Pick(ctx, "%s 堆 %dMi 超过容器内存 %dMi 的 80%%（%dMi）", "%s heap %dMi exceeds 80%% of container memory %dMi (%dMi)"), rh.role, rh.heapMi, containerMi, containerMi*4/5))
 		}
 	}
-	// 无显式堆时堆按容器内存 1/2 自动推导：内存必须可解析且 >= 512Mi，
-	// 否则推导返回 0 回落保守默认 -Xmx2g，小容器必然 OOM。
-	// Without explicit heaps the heap derives as half the container memory, so memory
-	// must parse and be at least 512Mi — otherwise derivation yields 0 and the
-	// conservative -Xmx2g fallback OOMs small containers.
+	// 无显式堆时堆按容器内存 75% 自动推导，内存必须可解析且 >= 256 MB；
+	// 堆或堆外低于 512 MB 仅给柔和 warning（大任务不建议低于 512 MB），不阻断用户配置。
+	// Without explicit heaps, heap derives as 75% of container memory (>= 256 MB floor);
+	// heap or off-heap under 512 MB yields a soft warning instead of blocking.
+	sizingWarnings := []string{}
 	noExplicitHeap := req.MasterHeapMB <= 0 && req.WorkerHeapMB <= 0 && req.HybridHeapMB <= 0 && strings.TrimSpace(req.JvmXmx) == ""
 	if noExplicitHeap {
 		memCheck := []struct {
@@ -364,6 +338,34 @@ func (s *Service) K8sPrecheck(ctx context.Context, req *K8sPrecheckRequest) (*K8
 		for _, mem := range memCheck {
 			if problem := validateContainerMemoryFloor(ctx, mem.role, mem.raw); problem != "" {
 				sizingProblems = append(sizingProblems, problem)
+				continue
+			}
+			if q, err := resource.ParseQuantity(strings.TrimSpace(mem.raw)); err == nil {
+				containerMi := int(q.Value() / (1024 * 1024))
+				derivedHeap := ((containerMi * 3 / 4) / 64) * 64
+				offHeap := containerMi - derivedHeap
+				if derivedHeap < 512 || offHeap < 512 {
+					sizingWarnings = append(sizingWarnings, fmt.Sprintf(locale.Pick(ctx,
+						"%s 堆 %d MB / 堆外 %d MB，大任务不建议低于 512 MB",
+						"%s heap %d MB / off-heap %d MB; values below 512 MB are not recommended for large jobs"),
+						mem.role, derivedHeap, offHeap))
+				}
+			}
+		}
+	} else {
+		for _, rh := range roleHeaps {
+			if rh.heapMi <= 0 {
+				continue
+			}
+			if q, err := resource.ParseQuantity(strings.TrimSpace(rh.memory)); err == nil {
+				containerMi := int(q.Value() / (1024 * 1024))
+				offHeap := containerMi - rh.heapMi
+				if containerMi > 0 && (rh.heapMi < 512 || offHeap < 512) {
+					sizingWarnings = append(sizingWarnings, fmt.Sprintf(locale.Pick(ctx,
+						"%s 堆 %d MB / 堆外 %d MB，大任务不建议低于 512 MB",
+						"%s heap %d MB / off-heap %d MB; values below 512 MB are not recommended for large jobs"),
+						rh.role, rh.heapMi, offHeap))
+				}
 			}
 		}
 	}
@@ -429,10 +431,14 @@ func (s *Service) K8sPrecheck(ctx context.Context, req *K8sPrecheckRequest) (*K8
 	if len(sizingProblems) > 0 {
 		add("sizing", "error", false, strings.Join(sizingProblems, "；"))
 	} else {
+		warnings := append([]string{}, sizingWarnings...)
 		if eventChannelWarning != "" {
-			add("sizing", "warning", true, locale.Pick(ctx, "容器内存与堆配比合规；", "container memory and heap sizing compliant; ")+eventChannelWarning)
+			warnings = append(warnings, eventChannelWarning)
+		}
+		if len(warnings) > 0 {
+			add("sizing", "warning", true, locale.Pick(ctx, "容器内存与堆配比合规；", "container memory and heap sizing compliant; ")+strings.Join(warnings, "；"))
 		} else {
-			add("sizing", "info", true, locale.Pick(ctx, "容器内存与堆配比合规（堆按容器内存 1/2 自动推导）", "container memory and heap sizing compliant (heap auto-derives as half the container memory)"))
+			add("sizing", "info", true, locale.Pick(ctx, "容器内存与堆配比合规（默认按容器内存 75% 推导，Xms = Xmx）", "container memory and heap sizing compliant (defaults to 75% of container memory with Xms = Xmx)"))
 		}
 	}
 	return result, nil
@@ -460,9 +466,91 @@ func (h *Handler) K8sPrecheckHandler(c *gin.Context) {
 	c.JSON(http.StatusOK, result)
 }
 
-// validateContainerMemoryFloor 校验容器内存可解析且不低于 512Mi（堆自动推导下限）。
-// validateContainerMemoryFloor validates container memory parses and meets the 512Mi
-// floor required by heap auto-derivation; empty problem string means pass.
+// precheckK8sImagePull 统一校验 Session 与 Application 模式的私仓拉取凭据：
+// 1) cluster_global → 由命名空间/节点全局免密拉取，不代建也不报 403；
+// 2) manual / 已填 imagePullSecrets → 尊重指定 Secret（manual 为空则阻断提示）；
+// 3) 目标 SA 已在 K8s 绑定 imagePullSecrets → 自动识别并复用，跳过代建；
+// 4) 命中带凭据的已登记仓库 → 有 secrets 写权限则自动代建，缺权限给三选一指引；
+// 5) 公共或未登记仓库 → 放行（未登记私仓给 warning）。
+// precheckK8sImagePull runs the shared image-pull credential precheck for both Session
+// and Application modes, honoring cluster_global, manual secrets, SA-bound pullSecrets,
+// and STX-managed registry credentials.
+func (s *Service) precheckK8sImagePull(
+	ctx context.Context,
+	clientset kubernetes.Interface,
+	rbacItems []k8s.RBACCheckItem,
+	namespace string,
+	image string,
+	serviceAccount string,
+	rawStrategy string,
+	manualSecrets []string,
+	add func(name, level string, passed bool, msg string),
+) {
+	strategy := k8s.NormalizeImagePullStrategy(rawStrategy)
+	imageHost := installerapp.RegistryImageHost(image)
+	if strategy == k8s.ImagePullStrategyClusterGlobal {
+		add("registry", "info", true, locale.Pick(ctx,
+			"已选择由集群或命名空间全局拉取镜像（复用 SA、Webhook 或节点免密），不代建或注入 Secret",
+			"Using cluster/namespace global image pull (SA, Webhook, or node credentials); no pull Secret will be created or injected"))
+		return
+	}
+	if len(manualSecrets) > 0 {
+		add("registry", "info", true, fmt.Sprintf(locale.Pick(ctx,
+			"将使用指定的 imagePullSecrets（%s），不自动代建 Secret",
+			"using specified imagePullSecrets (%s); skipping auto pull-secret creation"), strings.Join(manualSecrets, ", ")))
+		return
+	}
+	if strategy == k8s.ImagePullStrategyManual {
+		add("registry", "error", false, locale.Pick(ctx,
+			"已选择「指定已有 Secret」，请填写或选择至少一个命名空间拉取 Secret",
+			"Manual pull-secret strategy selected; specify at least one existing imagePullSecret"))
+		return
+	}
+	if imageHost == "" {
+		add("registry", "info", true, locale.Pick(ctx, "镜像仓库校验已跳过（镜像尚未填写）", "registry check skipped (image not specified)"))
+		return
+	}
+	if saSecrets, saErr := k8s.ServiceAccountPullSecrets(ctx, clientset, namespace, serviceAccount); saErr == nil && len(saSecrets) > 0 {
+		effectiveSA := strings.TrimSpace(serviceAccount)
+		if effectiveSA == "" {
+			effectiveSA = "default"
+		}
+		add("registry", "info", true, fmt.Sprintf(locale.Pick(ctx,
+			"已检测到 ServiceAccount %q 绑定了拉取凭据（%s），将直接复用且不代建 Secret",
+			"ServiceAccount %q already binds imagePullSecrets (%s); reusing without creating a Secret"),
+			effectiveSA, strings.Join(saSecrets, ", ")))
+		return
+	}
+	row, _ := s.findContainerRegistryByHost(ctx, imageHost)
+	switch {
+	case row != nil && row.HasCredentials():
+		if len(rbacItems) > 0 && !k8s.CanManageSecrets(rbacItems) {
+			add("registry", "error", false, fmt.Sprintf(locale.Pick(ctx,
+				"仓库 %s 已登记凭据，但当前 K8s 凭据缺少命名空间 secrets(get/create/update) 权限，无法自动代建拉取 Secret；请授予 secrets 权限、切换为「集群已全局配置」，或指定已有 imagePullSecrets",
+				"registry %s has credentials, but the K8s token lacks namespace secrets(get/create/update) permission to auto-create the pull secret; grant secrets permissions, switch to cluster-global pull, or specify an existing imagePullSecret"), imageHost))
+		} else {
+			add("registry", "info", true, fmt.Sprintf(locale.Pick(ctx,
+				"仓库 %s 已登记（含凭据），拉取 Secret 将自动代建",
+				"registry %s is registered with credentials; the pull secret will be materialized automatically"), imageHost))
+		}
+	case row != nil:
+		if row.IsSystem {
+			add("registry", "info", true, locale.Pick(ctx, "docker.io 官方仓库（匿名），无需拉取凭据", "docker.io official registry (anonymous), no pull credentials needed"))
+		} else {
+			add("registry", "info", true, fmt.Sprintf(locale.Pick(ctx, "仓库 %s 已登记（匿名）", "registry %s is registered (anonymous)"), imageHost))
+		}
+	case imageHost == installerapp.DockerHubRegistryHost:
+		add("registry", "info", true, locale.Pick(ctx, "docker.io 公共镜像，无需凭据", "docker.io public image, no credentials needed"))
+	default:
+		add("registry", "warning", true, fmt.Sprintf(locale.Pick(ctx,
+			"镜像仓库 %s 未在 STX 登记且未指定 imagePullSecrets；若集群未配置节点免密或 ServiceAccount 拉取凭据，拉取可能失败",
+			"registry %s is unregistered and no imagePullSecrets were provided; ensure nodes have pull access or ServiceAccount credentials"), imageHost))
+	}
+}
+
+// validateContainerMemoryFloor 校验容器内存可解析且不低于最小可启动下限（256 MB）。
+// validateContainerMemoryFloor validates container memory parses and meets the 256 MB
+// startup floor; empty problem string means pass.
 func validateContainerMemoryFloor(ctx context.Context, role string, raw string) string {
 	trimmed := strings.TrimSpace(raw)
 	quantity, parseErr := resource.ParseQuantity(trimmed)
@@ -470,8 +558,8 @@ func validateContainerMemoryFloor(ctx context.Context, role string, raw string) 
 		return fmt.Sprintf(locale.Pick(ctx, "%s 容器内存 %q 无法解析", "%s container memory %q is unparseable"), role, trimmed)
 	}
 	containerMi := int(quantity.Value() / (1024 * 1024))
-	if containerMi < 512 {
-		return fmt.Sprintf(locale.Pick(ctx, "%s 容器内存 %dMi 低于下限 512Mi（堆自动推导要求）", "%s container memory %dMi is below the 512Mi minimum (required by heap auto-derivation)"), role, containerMi)
+	if containerMi < k8s.MinSessionContainerMemoryMi {
+		return fmt.Sprintf(locale.Pick(ctx, "%s 容器内存 %d MB 低于下限 %d MB", "%s container memory %d MB is below the %d MB minimum"), role, containerMi, k8s.MinSessionContainerMemoryMi)
 	}
 	return ""
 }

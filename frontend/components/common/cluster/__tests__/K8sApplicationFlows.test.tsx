@@ -46,6 +46,12 @@ const k8sApplicationPrecheck = vi.hoisted(() => vi.fn());
 const getK8sConfigDefaults = vi.hoisted(() => vi.fn());
 const getK8sConfigMap = vi.hoisted(() => vi.fn());
 const getJobK8sEvents = vi.hoisted(() => vi.fn());
+const listContainerRegistries = vi.hoisted(() => vi.fn());
+
+vi.mock('@/lib/services/installer/registry.service', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/services/installer/registry.service')>();
+  return {...actual, listContainerRegistries};
+});
 
 vi.mock('@/lib/services', () => ({
   default: {
@@ -125,6 +131,10 @@ describe('Kubernetes Application UI flows', () => {
       },
     });
     listK8sNamespaces.mockResolvedValue(['seatunnel', 'analytics']);
+    listContainerRegistries.mockResolvedValue([
+      {id: 1, host: 'docker.io', is_system: true, has_auth: false},
+      {id: 2, host: 'harbor.corp.com', has_auth: true},
+    ]);
     listK8sNamespaceObjects.mockImplementation(
       async (_hostId: number, _ns: string, kind: string) => {
         if (kind === 'serviceaccounts') {
@@ -217,15 +227,25 @@ describe('Kubernetes Application UI flows', () => {
     fireEvent.click(nextStepBtn);
     expect(screen.getByTestId('k8s-app-step-2')).toBeTruthy();
 
-    // Step 2 assertions: single-Master badge present, Checkpoint PVC omitted, external auto-NodePort shown, MB units
+    // Step 2 assertions: single-Master badge present, Checkpoint PVC omitted, external auto-NodePort shown, MB units, shared 75% heap hint
     expect(screen.getByText('Master 固定单 Pod')).toBeTruthy();
     expect(screen.queryByText('Checkpoint PVC')).toBeNull();
     expect(screen.getByText('外部模式 · 自动发布 NodePort')).toBeTruthy();
     expect(screen.getByTestId('k8s-app-proxy-derived-memory').textContent).toContain('MB');
+    expect(screen.getByTestId('k8s-app-master-heap-hint').textContent).toContain(
+      'Xms = Xmx = 1536 MB · 堆外 512 MB',
+    );
+    expect(screen.getByTestId('k8s-app-worker-heap-hint').textContent).toContain(
+      'Xms = Xmx = 1536 MB · 堆外 512 MB',
+    );
 
-    fireEvent.change(screen.getByTestId('k8s-app-proxy-node-port'), {
+    // 1B 单端口联动：填 30000-32767 自动联动 NodePort = 31808
+    fireEvent.change(screen.getByTestId('k8s-app-proxy-port'), {
       target: {value: '31808'},
     });
+    expect(
+      screen.getByTestId('k8s-app-proxy-port-linkage-hint').textContent,
+    ).toContain('31808');
 
     // Advanced section filters out kube-root-ca.crt and stx-java-proxy-jar-* from ConfigMap choices
     fireEvent.click(screen.getByTestId('k8s-app-advanced-toggle'));
@@ -241,8 +261,9 @@ describe('Kubernetes Application UI flows', () => {
           access_mode: 'external',
           service_account: 'seatunnel-application',
           image: 'apache/seatunnel:3.1.0',
+          image_pull_strategy: 'auto',
           java_proxy_mode: 'managed',
-          java_proxy_port: 18080,
+          java_proxy_port: 31808,
           java_proxy_node_port: 31808,
           java_proxy_jvm_opts: '-Xmx512m',
           active_deadline_seconds: undefined,

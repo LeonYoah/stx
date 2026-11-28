@@ -165,6 +165,13 @@ export function ClusterDeployWizard({
     k8sForm.master_memory,
     k8sForm.worker_memory,
     k8sForm.hybrid_memory,
+    k8sForm.master_heap_mb,
+    k8sForm.worker_heap_mb,
+    k8sForm.hybrid_heap_mb,
+    k8sForm.image,
+    k8sForm.image_pull_strategy,
+    k8sForm.image_pull_secrets,
+    k8sForm.service_account,
     k8sForm.event_report_enabled,
   ]);
 
@@ -571,7 +578,16 @@ export function ClusterDeployWizard({
           ) {
             return t('cluster.clusterCodeInvalid');
           }
-          return k8sForm.name.trim().length > 0 && k8sForm.image.trim().length > 0
+          if (
+            k8sForm.image_pull_strategy === 'manual' &&
+            k8sForm.image_pull_secrets.trim().length === 0
+          ) {
+            return t('cluster.k8s.pullSecretManualRequired');
+          }
+          return k8sForm.name.trim().length > 0 &&
+            k8sForm.host_id > 0 &&
+            k8sForm.namespace.trim().length > 0 &&
+            k8sForm.image.trim().length > 0
             ? null
             : t('cluster.k8s.nextDisabledK8s');
         case 'hosts':

@@ -278,4 +278,56 @@ func TestK8sPrecheck_ZeroSecretsAndZeroProxy_InClusterAndCredentialChecks(t *tes
 	}
 	credErr := svc.ensureK8sRegistryCredential(context.Background(), cfgForbidden, &Cluster{ClusterCode: "c1"})
 	require.ErrorIs(t, credErr, ErrRegistrySecretForbidden)
+
+	// 7) cluster_global 策略：无 secrets 写权限且选中带凭据私仓，预检通过且不代建、不注入 Secret。
+	// cluster_global strategy: passes precheck and skips secret creation/injection without secrets RBAC.
+	resClusterGlobal, err := svc.K8sPrecheck(context.Background(), &K8sPrecheckRequest{
+		HostID: 1, Namespace: "seatunnel-prod", AccessMode: "in_cluster",
+		ClusterName: "c1", DeploymentMode: "hybrid", HybridMemory: "1Gi",
+		Image: "harbor.corp.com/team/seatunnel:3.1.1", Version: "3.1.1",
+		ImagePullStrategy: k8s.ImagePullStrategyClusterGlobal,
+	})
+	require.NoError(t, err)
+	assert.True(t, resClusterGlobal.Passed)
+
+	cfgGlobal := &k8s.SessionConfig{
+		HostID: 1, Namespace: "seatunnel-prod", Image: "harbor.corp.com/team/seatunnel:3.1.1",
+		ImagePullStrategy: k8s.ImagePullStrategyClusterGlobal,
+	}
+	require.NoError(t, svc.ensureK8sRegistryCredential(context.Background(), cfgGlobal, &Cluster{ClusterCode: "c1"}))
+	assert.Empty(t, cfgGlobal.ImagePullSecrets)
+
+	// 8) 目标 ServiceAccount 已在命名空间绑定 imagePullSecrets：自动识别复用，无 secrets 写权限也不阻断、不报 403。
+	// Target SA already binds imagePullSecrets in namespace: auto-detected, passes precheck and skips auto-creation.
+	_, err = client.CoreV1().ServiceAccounts("seatunnel-prod").Create(context.Background(), &corev1.ServiceAccount{
+		ObjectMeta:       metav1.ObjectMeta{Name: "seatunnel-runner-bound", Namespace: "seatunnel-prod"},
+		ImagePullSecrets: []corev1.LocalObjectReference{{Name: "ns-global-harbor"}},
+	}, metav1.CreateOptions{})
+	require.NoError(t, err)
+
+	resSABound, err := svc.K8sPrecheck(context.Background(), &K8sPrecheckRequest{
+		HostID: 1, Namespace: "seatunnel-prod", AccessMode: "in_cluster",
+		ClusterName: "c1", DeploymentMode: "hybrid", HybridMemory: "1Gi",
+		Image: "harbor.corp.com/team/seatunnel:3.1.1", Version: "3.1.1",
+		ServiceAccount: "seatunnel-runner-bound",
+	})
+	require.NoError(t, err)
+	assert.True(t, resSABound.Passed)
+
+	cfgSABound := &k8s.SessionConfig{
+		HostID: 1, Namespace: "seatunnel-prod", Image: "harbor.corp.com/team/seatunnel:3.1.1",
+		ServiceAccount: "seatunnel-runner-bound",
+	}
+	require.NoError(t, svc.ensureK8sRegistryCredential(context.Background(), cfgSABound, &Cluster{ClusterCode: "c1"}))
+	assert.Empty(t, cfgSABound.ImagePullSecrets)
+
+	// 9) Application 伴生 Proxy 透传引擎 SA 绑定的 imagePullSecrets（default SA 未绑时）。
+	// Application companion Proxy inherits engine SA imagePullSecrets when default SA lacks them.
+	appCfg := &k8s.ApplicationTemplateConfig{
+		HostID: 1, Namespace: "seatunnel-prod", Image: "harbor.corp.com/team/seatunnel:3.1.1",
+		ServiceAccount: "seatunnel-runner-bound",
+	}
+	companionCfg := appCfg.ToCompanionSessionConfig("")
+	svc.syncCompanionProxySAPullSecrets(context.Background(), appCfg, companionCfg)
+	assert.Equal(t, []string{"ns-global-harbor"}, companionCfg.ImagePullSecrets)
 }

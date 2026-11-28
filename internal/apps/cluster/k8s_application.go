@@ -49,9 +49,10 @@ type K8sAppTemplateRequest struct {
 	ExternalBaseURL string `json:"external_base_url"`
 	STXCallbackURL  string `json:"stx_callback_url"`
 
-	Image            string   `json:"image" binding:"required"`
-	ImagePullPolicy  string   `json:"image_pull_policy"`
-	ImagePullSecrets []string `json:"image_pull_secrets"`
+	Image             string   `json:"image" binding:"required"`
+	ImagePullPolicy   string   `json:"image_pull_policy"`
+	ImagePullStrategy string   `json:"image_pull_strategy"`
+	ImagePullSecrets  []string `json:"image_pull_secrets"`
 	// ServiceAccount Application 模式必填，Master Pod 用于动态创建/回收 Worker Pod。
 	// ServiceAccount is REQUIRED in Application mode so Master Pods can create/reclaim Worker Pods.
 	ServiceAccount string `json:"service_account" binding:"required"`
@@ -110,13 +111,15 @@ type K8sAppTemplateRequest struct {
 // K8sAppPrecheckRequest Kubernetes Application 模板提交前预检请求体：仅 host_id 必填，其余字段按填写情况逐项体检。
 // K8sAppPrecheckRequest is the precheck payload for a Kubernetes Application template: only host_id is required.
 type K8sAppPrecheckRequest struct {
-	HostID         uint                        `json:"host_id" binding:"required"`
-	Name           string                      `json:"name"`
-	Namespace      string                      `json:"namespace"`
-	Image          string                      `json:"image"`
-	ServiceAccount string                      `json:"service_account"`
-	CheckpointPVC  string                      `json:"checkpoint_pvc"`
-	ConfigSource   k8s.ApplicationConfigSource `json:"config_source"`
+	HostID            uint                        `json:"host_id" binding:"required"`
+	Name              string                      `json:"name"`
+	Namespace         string                      `json:"namespace"`
+	Image             string                      `json:"image"`
+	ImagePullStrategy string                      `json:"image_pull_strategy"`
+	ImagePullSecrets  []string                    `json:"image_pull_secrets"`
+	ServiceAccount    string                      `json:"service_account"`
+	CheckpointPVC     string                      `json:"checkpoint_pvc"`
+	ConfigSource      k8s.ApplicationConfigSource `json:"config_source"`
 }
 
 // K8sAppTemplateResult 创建/更新 Kubernetes Application 模板的结果。
@@ -162,6 +165,15 @@ func (c *Cluster) K8sApplicationInstanceInfo() *K8sAppInstanceMeta {
 }
 
 func appTemplateConfigFromRequest(req *K8sAppTemplateRequest) (*k8s.ApplicationTemplateConfig, error) {
+	pullStrategy := k8s.NormalizeImagePullStrategy(req.ImagePullStrategy)
+	var pullSecrets []string
+	if pullStrategy != k8s.ImagePullStrategyClusterGlobal {
+		for _, s := range req.ImagePullSecrets {
+			if trimmed := strings.TrimSpace(s); trimmed != "" {
+				pullSecrets = append(pullSecrets, trimmed)
+			}
+		}
+	}
 	cfg := &k8s.ApplicationTemplateConfig{
 		HostID:                  req.HostID,
 		Namespace:               strings.TrimSpace(req.Namespace),
@@ -171,7 +183,8 @@ func appTemplateConfigFromRequest(req *K8sAppTemplateRequest) (*k8s.ApplicationT
 		Version:                 strings.TrimSpace(req.Version),
 		Image:                   strings.TrimSpace(req.Image),
 		ImagePullPolicy:         strings.TrimSpace(req.ImagePullPolicy),
-		ImagePullSecrets:        req.ImagePullSecrets,
+		ImagePullStrategy:       pullStrategy,
+		ImagePullSecrets:        pullSecrets,
 		ServiceAccount:          strings.TrimSpace(req.ServiceAccount),
 		SeatunnelHome:           strings.TrimSpace(req.SeatunnelHome),
 		CheckpointDirectory:     strings.TrimSpace(req.CheckpointDirectory),
@@ -336,6 +349,7 @@ func (s *Service) CreateK8sApplicationTemplate(ctx context.Context, req *K8sAppT
 		return nil, err
 	}
 	cfg.ImagePullSecrets = append([]string(nil), companionCfg.ImagePullSecrets...)
+	s.syncCompanionProxySAPullSecrets(ctx, cfg, companionCfg)
 
 	if cfg.ConfigSource.Mode == k8s.ConfigSourceSTXManaged {
 		files := req.ManagedFiles
@@ -353,7 +367,7 @@ func (s *Service) CreateK8sApplicationTemplate(ctx context.Context, req *K8sAppT
 	if err != nil {
 		return nil, err
 	}
-	k8sMap, err := k8sConfigJSON(cfg.ToCompanionSessionConfig(cfg.ConfigSource.ConfigMapName))
+	k8sMap, err := k8sConfigJSON(companionCfg)
 	if err != nil {
 		return nil, err
 	}
@@ -417,6 +431,7 @@ func (s *Service) UpdateK8sApplicationTemplate(ctx context.Context, id uint, req
 		return nil, err
 	}
 	cfg.ImagePullSecrets = append([]string(nil), companionCfg.ImagePullSecrets...)
+	s.syncCompanionProxySAPullSecrets(ctx, cfg, companionCfg)
 	if cfg.Version != "" {
 		existing.Version = cfg.Version
 	}
@@ -426,7 +441,7 @@ func (s *Service) UpdateK8sApplicationTemplate(ctx context.Context, id uint, req
 	if err != nil {
 		return nil, err
 	}
-	k8sMap, err := k8sConfigJSON(cfg.ToCompanionSessionConfig(cfg.ConfigSource.ConfigMapName))
+	k8sMap, err := k8sConfigJSON(companionCfg)
 	if err != nil {
 		return nil, err
 	}
@@ -487,7 +502,9 @@ func (s *Service) K8sApplicationPrecheck(ctx context.Context, req *K8sAppPrechec
 	}
 	add("api_connectivity", "info", true, fmt.Sprintf(locale.Pick(ctx, "API 可达，目标命名空间 %q 可访问", "API reachable; namespace %q accessible"), ns))
 
-	if rbacItems, rbacErr := s.k8sManager.PrecheckRBAC(ctx, req.HostID, ns); rbacErr == nil {
+	var rbacItems []k8s.RBACCheckItem
+	if items, rbacErr := s.k8sManager.PrecheckRBAC(ctx, req.HostID, ns); rbacErr == nil {
+		rbacItems = items
 		missing := k8s.MissingApplicationSubmitRules(rbacItems)
 		if len(missing) == 0 {
 			if k8s.CanDeleteApplications(rbacItems) {
@@ -539,6 +556,34 @@ func (s *Service) K8sApplicationPrecheck(ctx context.Context, req *K8sAppPrechec
 		} else {
 			add("config_source", "info", true, fmt.Sprintf(locale.Pick(ctx, "已验证外部 ConfigMap %q 存在", "verified external ConfigMap %q exists"), cmName))
 		}
+	}
+
+	manualSecrets := make([]string, 0, len(req.ImagePullSecrets))
+	for _, secret := range req.ImagePullSecrets {
+		if trimmed := strings.TrimSpace(secret); trimmed != "" {
+			manualSecrets = append(manualSecrets, trimmed)
+		}
+	}
+	if len(manualSecrets) > 0 && k8s.NormalizeImagePullStrategy(req.ImagePullStrategy) != k8s.ImagePullStrategyClusterGlobal {
+		missingSecrets := []string{}
+		unverifiedSecrets := []string{}
+		for _, secret := range manualSecrets {
+			if _, err := clientset.CoreV1().Secrets(ns).Get(ctx, secret, metav1.GetOptions{}); err != nil {
+				if apierrors.IsForbidden(err) {
+					unverifiedSecrets = append(unverifiedSecrets, secret)
+				} else {
+					missingSecrets = append(missingSecrets, secret)
+				}
+			}
+		}
+		if len(missingSecrets) > 0 {
+			add("image_pull_secrets", "error", false, fmt.Sprintf(locale.Pick(ctx, "拉取 Secret 不存在: %s", "imagePullSecrets not found: %s"), strings.Join(missingSecrets, ", ")))
+		} else if len(unverifiedSecrets) > 0 {
+			add("image_pull_secrets", "warning", true, fmt.Sprintf(locale.Pick(ctx, "无权验证拉取 Secret %s，请确认已在命名空间 %s 中预建", "no permission to verify imagePullSecrets %s; ensure they exist in namespace %s"), strings.Join(unverifiedSecrets, ", "), ns))
+		}
+	}
+	if strings.TrimSpace(req.Image) != "" {
+		s.precheckK8sImagePull(ctx, clientset, rbacItems, ns, req.Image, sa, req.ImagePullStrategy, manualSecrets, add)
 	}
 
 	if pvc := strings.TrimSpace(req.CheckpointPVC); pvc != "" {

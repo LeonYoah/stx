@@ -531,7 +531,7 @@ func newClusterK8sConfigmapUpdateCommand(storeProvider authStoreProvider) *cobra
 // no confirmation needed).
 func newClusterK8sPrecheckCommand(storeProvider authStoreProvider) *cobra.Command {
 	var hostID int64
-	var namespace, clusterName, deploymentMode, pullSecrets, serviceAccount, checkpointPVC, requestFile string
+	var namespace, clusterName, deploymentMode, image, pullStrategy, pullSecrets, serviceAccount, checkpointPVC, requestFile string
 	command := &cobra.Command{
 		Use:     "k8s-precheck",
 		Short:   "Pre-deploy validation for a Kubernetes cluster",
@@ -547,13 +547,15 @@ func newClusterK8sPrecheckCommand(storeProvider authStoreProvider) *cobra.Comman
 					return clioutput.NewError(clioutput.CodeUsage, "--host-id is required", clioutput.ExitUsage, false)
 				}
 				body = map[string]any{
-					"host_id":            hostID,
-					"namespace":          namespace,
-					"cluster_name":       clusterName,
-					"deployment_mode":    deploymentMode,
-					"image_pull_secrets": pullSecrets,
-					"service_account":    serviceAccount,
-					"checkpoint_pvc":     checkpointPVC,
+					"host_id":             hostID,
+					"namespace":           namespace,
+					"cluster_name":        clusterName,
+					"deployment_mode":     deploymentMode,
+					"image":               strings.TrimSpace(image),
+					"image_pull_strategy": strings.TrimSpace(pullStrategy),
+					"image_pull_secrets":  pullSecrets,
+					"service_account":     serviceAccount,
+					"checkpoint_pvc":      checkpointPVC,
 				}
 			}
 			// 预检是只读校验（R0），不走写操作确认链。
@@ -574,6 +576,8 @@ func newClusterK8sPrecheckCommand(storeProvider authStoreProvider) *cobra.Comman
 	command.Flags().StringVar(&namespace, "namespace", "", "Target namespace")
 	command.Flags().StringVar(&clusterName, "cluster-name", "", "Planned cluster name for conflict checks")
 	command.Flags().StringVar(&deploymentMode, "deployment-mode", "", "separated or hybrid")
+	command.Flags().StringVar(&image, "image", "", "SeaTunnel container image")
+	command.Flags().StringVar(&pullStrategy, "image-pull-strategy", "", "Image pull credential strategy (auto, cluster_global, manual)")
 	command.Flags().StringVar(&pullSecrets, "image-pull-secrets", "", "Comma separated pull secret names")
 	command.Flags().StringVar(&serviceAccount, "service-account", "", "Service account name")
 	command.Flags().StringVar(&checkpointPVC, "checkpoint-pvc", "", "Checkpoint PVC name")
@@ -585,9 +589,9 @@ func newClusterK8sPrecheckCommand(storeProvider authStoreProvider) *cobra.Comman
 // newClusterK8sAppTemplateCreateCommand creates a Kubernetes Application template registration.
 func newClusterK8sAppTemplateCreateCommand(storeProvider authStoreProvider) *cobra.Command {
 	var options secureWriteOptions
-	var name, k8sNamespace, image, version, serviceAccount, accessMode, requestFile string
+	var name, k8sNamespace, image, version, serviceAccount, accessMode, pullStrategy, pullSecrets, requestFile string
 	var hostID int64
-	var javaProxyNodePort int
+	var javaProxyPort, javaProxyNodePort int
 	command := &cobra.Command{
 		Use:     "k8s-app-template-create",
 		Short:   "Create a Kubernetes Application template",
@@ -612,6 +616,13 @@ func newClusterK8sAppTemplateCreateCommand(storeProvider authStoreProvider) *cob
 				}
 				setChangedString(command, body, "version", version)
 				setChangedString(command, body, "access_mode", accessMode)
+				setChangedString(command, body, "image_pull_strategy", pullStrategy)
+				if secrets := splitCSVFlags(pullSecrets); len(secrets) > 0 {
+					body["image_pull_secrets"] = secrets
+				}
+				if javaProxyPort > 0 {
+					body["java_proxy_port"] = javaProxyPort
+				}
 				if javaProxyNodePort > 0 {
 					body["java_proxy_node_port"] = javaProxyNodePort
 				}
@@ -627,7 +638,10 @@ func newClusterK8sAppTemplateCreateCommand(storeProvider authStoreProvider) *cob
 	command.Flags().StringVar(&version, "version", "", "SeaTunnel engine version")
 	command.Flags().StringVar(&serviceAccount, "service-account", "", "Required Application Engine ServiceAccount")
 	command.Flags().StringVar(&accessMode, "access-mode", "", "Kubernetes access mode (in_cluster or external)")
-	command.Flags().IntVar(&javaProxyNodePort, "java-proxy-node-port", 0, "Optional NodePort (30000-32767) for STX Java Proxy in external mode")
+	command.Flags().StringVar(&pullStrategy, "image-pull-strategy", "", "Image pull credential strategy (auto, cluster_global, manual)")
+	command.Flags().StringVar(&pullSecrets, "image-pull-secrets", "", "Comma separated pull secret names")
+	command.Flags().IntVar(&javaProxyPort, "java-proxy-port", 0, "STX Java Proxy port (30000-32767 auto-aligns NodePort in external mode)")
+	command.Flags().IntVar(&javaProxyNodePort, "java-proxy-node-port", 0, "Optional NodePort (30000-32767) override for STX Java Proxy in external mode")
 	command.Flags().StringVar(&requestFile, "request-file", "", "JSON file containing the complete request body")
 	return command
 }
@@ -663,7 +677,7 @@ func newClusterK8sAppTemplateUpdateCommand(storeProvider authStoreProvider) *cob
 // newClusterK8sAppPrecheckCommand runs read-only precheck for Kubernetes Application submission (R0).
 func newClusterK8sAppPrecheckCommand(storeProvider authStoreProvider) *cobra.Command {
 	var hostID int64
-	var k8sNamespace, serviceAccount, checkpointPVC, pullSecrets, requestFile string
+	var k8sNamespace, image, serviceAccount, checkpointPVC, pullStrategy, pullSecrets, requestFile string
 	command := &cobra.Command{
 		Use:     "k8s-app-precheck",
 		Short:   "Precheck Kubernetes Application submission readiness",
@@ -679,11 +693,15 @@ func newClusterK8sAppPrecheckCommand(storeProvider authStoreProvider) *cobra.Com
 					return clioutput.NewError(clioutput.CodeUsage, "--host-id is required", clioutput.ExitUsage, false)
 				}
 				body = map[string]any{
-					"host_id":            hostID,
-					"namespace":          strings.TrimSpace(k8sNamespace),
-					"service_account":    strings.TrimSpace(serviceAccount),
-					"checkpoint_pvc":     strings.TrimSpace(checkpointPVC),
-					"image_pull_secrets": strings.TrimSpace(pullSecrets),
+					"host_id":             hostID,
+					"namespace":           strings.TrimSpace(k8sNamespace),
+					"image":               strings.TrimSpace(image),
+					"service_account":     strings.TrimSpace(serviceAccount),
+					"checkpoint_pvc":      strings.TrimSpace(checkpointPVC),
+					"image_pull_strategy": strings.TrimSpace(pullStrategy),
+				}
+				if secrets := splitCSVFlags(pullSecrets); len(secrets) > 0 {
+					body["image_pull_secrets"] = secrets
 				}
 			}
 			client, err := clientForNamespace(storeProvider, "")
@@ -700,11 +718,24 @@ func newClusterK8sAppPrecheckCommand(storeProvider authStoreProvider) *cobra.Com
 	}
 	command.Flags().Int64Var(&hostID, "host-id", 0, "Kubernetes host ID")
 	command.Flags().StringVar(&k8sNamespace, "k8s-namespace", "", "Target Kubernetes namespace")
+	command.Flags().StringVar(&image, "image", "", "SeaTunnel container image")
 	command.Flags().StringVar(&serviceAccount, "service-account", "", "Required Application Engine ServiceAccount")
 	command.Flags().StringVar(&checkpointPVC, "checkpoint-pvc", "", "Optional Checkpoint PVC name")
+	command.Flags().StringVar(&pullStrategy, "image-pull-strategy", "", "Image pull credential strategy (auto, cluster_global, manual)")
 	command.Flags().StringVar(&pullSecrets, "image-pull-secrets", "", "Comma separated pull secret names")
 	command.Flags().StringVar(&requestFile, "request-file", "", "JSON file containing the complete request body")
 	return command
+}
+
+func splitCSVFlags(raw string) []string {
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
 }
 
 // newClusterK8sEphemeralCleanupCommand 清理已完成的临时 Kubernetes Application 实例登记。

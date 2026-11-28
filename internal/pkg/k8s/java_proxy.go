@@ -644,6 +644,10 @@ func (p *JavaProxyManager) ensureProxyService(ctx context.Context, clientset kub
 		svcType = corev1.ServiceTypeNodePort
 		if cfg.JavaProxy.NodePort >= 30000 && cfg.JavaProxy.NodePort <= 32767 {
 			portSpec.NodePort = int32(cfg.JavaProxy.NodePort)
+		} else if cfg.JavaProxy.NodePort == 0 && cfg.JavaProxy.Port >= 30000 && cfg.JavaProxy.Port <= 32767 {
+			// 外部模式下若代理监听端口本身落在 NodePort 区间且未单独覆写 NodePort，自动保持内外同端口一致。
+			// When the proxy listen port itself sits in 30000-32767 in external mode with no override, align NodePort to match.
+			portSpec.NodePort = int32(cfg.JavaProxy.Port)
 		}
 	}
 	svc := &corev1.Service{

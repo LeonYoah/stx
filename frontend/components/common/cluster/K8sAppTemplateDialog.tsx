@@ -37,10 +37,22 @@ import {Input} from '@/components/arc/input/input';
 import {Select} from '@/components/arc/select/select';
 import {Tooltip} from '@/components/arc/tooltip/tooltip';
 import {DisabledReasonTooltip} from '@/components/common/DisabledReasonTooltip';
-import {DirtyCloseDialog, NeutralChip, SoftChip} from '@/components/common/layout';
+import {DirtyCloseDialog, NeutralChip} from '@/components/common/layout';
 import {K8sImagePicker} from '@/components/common/k8s/K8sImagePicker';
+import {
+  K8sImagePullSecretField,
+  type K8sImagePullStrategy,
+} from '@/components/common/k8s/K8sImagePullSecretField';
+import {
+  deriveLinkedProxyNodePort,
+  K8sJavaProxySection,
+  PROXY_HEAP_CHOICES,
+} from '@/components/common/k8s/K8sJavaProxySection';
+import {
+  K8sMemoryMBField,
+  K8sRoleMemoryFeedback,
+} from '@/components/common/k8s/K8sMemorySizing';
 import {Textarea} from '@/components/ui/textarea';
-import {deriveProxyContainerMemory} from '@/lib/k8s-proxy-memory';
 import {
   DEFAULT_SEATUNNEL_APP_SA,
   renderSeaTunnelAppRunnerK8sRbacYaml,
@@ -58,12 +70,6 @@ import {HostType, type HostInfo} from '@/lib/services/host/types';
 import {toast} from '@/lib/toast';
 import {cn} from '@/lib/utils';
 
-const PROXY_HEAP_CHOICES = [
-  {value: '512m', label: '512 MB'},
-  {value: '1024m', label: '1024 MB'},
-  {value: '2048m', label: '2048 MB'},
-  {value: '4096m', label: '4096 MB'},
-] as const;
 const APPLY_APP_RBAC_CMD = 'kubectl apply -f seatunnel-app-rbac.yaml';
 const NONE_CONFIGMAP_VALUE = '__none__';
 
@@ -180,6 +186,9 @@ export function K8sAppTemplateDialog({
   const [namespace, setNamespace] = useState('seatunnel');
   const [image, setImage] = useState('');
   const [version, setVersion] = useState('');
+  const [imagePullStrategy, setImagePullStrategy] =
+    useState<K8sImagePullStrategy>('auto');
+  const [imagePullSecret, setImagePullSecret] = useState('');
   const [recommendedVersion, setRecommendedVersion] = useState('');
   const [serviceAccount, setServiceAccount] = useState(DEFAULT_SEATUNNEL_APP_SA);
 
@@ -237,6 +246,8 @@ export function K8sAppTemplateDialog({
         namespace,
         image,
         version,
+        imagePullStrategy,
+        imagePullSecret,
         serviceAccount,
         masterCpu,
         masterMem,
@@ -265,6 +276,8 @@ export function K8sAppTemplateDialog({
       ephemeralRetentionHours,
       externalConfigMap,
       image,
+      imagePullSecret,
+      imagePullStrategy,
       javaProxyExternalUrl,
       javaProxyHeap,
       javaProxyNodePort,
@@ -312,6 +325,19 @@ export function K8sAppTemplateDialog({
       const initNs = String(appCfg['namespace'] || template.k8s_namespace || 'seatunnel');
       const initImg = String(appCfg['image'] || k8sCfg['image'] || '');
       const initVer = template.version || '';
+      const rawPullSecrets = Array.isArray(appCfg['image_pull_secrets'])
+        ? (appCfg['image_pull_secrets'] as unknown[])
+            .map((s) => String(s || '').trim())
+            .filter(Boolean)
+        : [];
+      const initPullSecret = rawPullSecrets[0] || '';
+      const rawPullStrategy = String(appCfg['image_pull_strategy'] || '').trim();
+      const initPullStrategy: K8sImagePullStrategy =
+        rawPullStrategy === 'cluster_global' || rawPullStrategy === 'manual'
+          ? rawPullStrategy
+          : initPullSecret
+            ? 'manual'
+            : 'auto';
       const initSA = String(appCfg['service_account'] || DEFAULT_SEATUNNEL_APP_SA);
       const initMasterCpu = String(readNum(appCfg['master_cpu_cores'], 1) || 1);
       const initMasterMem = String(readNum(appCfg['master_memory_mb'], 2048) || 2048);
@@ -362,6 +388,8 @@ export function K8sAppTemplateDialog({
       setNamespace(initNs);
       setImage(initImg);
       setVersion(initVer);
+      setImagePullStrategy(initPullStrategy);
+      setImagePullSecret(initPullSecret);
       setServiceAccount(initSA);
       setMasterCpu(initMasterCpu);
       setMasterMem(initMasterMem);
@@ -390,6 +418,8 @@ export function K8sAppTemplateDialog({
         namespace: initNs,
         image: initImg,
         version: initVer,
+        imagePullStrategy: initPullStrategy,
+        imagePullSecret: initPullSecret,
         serviceAccount: initSA,
         masterCpu: initMasterCpu,
         masterMem: initMasterMem,
@@ -421,6 +451,8 @@ export function K8sAppTemplateDialog({
     setNamespace('seatunnel');
     setImage('');
     setVersion('');
+    setImagePullStrategy('auto');
+    setImagePullSecret('');
     setServiceAccount(DEFAULT_SEATUNNEL_APP_SA);
     setMasterCpu('1');
     setMasterMem('2048');
@@ -449,6 +481,8 @@ export function K8sAppTemplateDialog({
       namespace: 'seatunnel',
       image: '',
       version: '',
+      imagePullStrategy: 'auto',
+      imagePullSecret: '',
       serviceAccount: DEFAULT_SEATUNNEL_APP_SA,
       masterCpu: '1',
       masterMem: '2048',
@@ -626,11 +660,14 @@ export function K8sAppTemplateDialog({
     if (!image.trim()) {
       missing.push(t('cluster.k8s.image'));
     }
+    if (imagePullStrategy === 'manual' && !imagePullSecret.trim()) {
+      missing.push(t('cluster.k8s.imagePullSecrets'));
+    }
     if (!serviceAccount.trim()) {
       missing.push(t('cluster.k8s.appServiceAccountLabel'));
     }
     return missing;
-  }, [hostId, image, name, namespace, serviceAccount, t]);
+  }, [hostId, image, imagePullSecret, imagePullStrategy, name, namespace, serviceAccount, t]);
 
   const canAdvanceStep1 = missingFields.length === 0;
   const submitDisabledReason = canAdvanceStep1
@@ -652,6 +689,12 @@ export function K8sAppTemplateDialog({
         host_id: hostId,
         name: name.trim() || undefined,
         namespace: namespace.trim() || 'default',
+        image: image.trim() || undefined,
+        image_pull_strategy: imagePullStrategy,
+        image_pull_secrets:
+          imagePullStrategy !== 'cluster_global' && imagePullSecret.trim()
+            ? [imagePullSecret.trim()]
+            : undefined,
         service_account: serviceAccount.trim(),
         config_source: extCm
           ? {mode: 'external_ref', configmap_name: extCm}
@@ -663,7 +706,16 @@ export function K8sAppTemplateDialog({
     } finally {
       setPrecheckLoading(false);
     }
-  }, [externalConfigMap, hostId, name, namespace, serviceAccount]);
+  }, [
+    externalConfigMap,
+    hostId,
+    image,
+    imagePullSecret,
+    imagePullStrategy,
+    name,
+    namespace,
+    serviceAccount,
+  ]);
 
   const buildPayload = (): K8sAppTemplateRequest => {
     const envPairs = parseKeyValueLines(envText);
@@ -671,7 +723,11 @@ export function K8sAppTemplateDialog({
     const nodeSelector = parseKeyValueLines(nodeSelectorText);
     const deadlineSec = Number(activeDeadlineSec) || 0;
     const proxyPortNum = Number(javaProxyPort) || 18080;
-    const proxyNodePortNum = Number(javaProxyNodePort) || 0;
+    const proxyNodePortNum = deriveLinkedProxyNodePort(
+      javaProxyPort,
+      effectiveAccessMode,
+      javaProxyNodePort,
+    );
     const extCm = externalConfigMap.trim();
 
     let resolvedConfigMode: K8sAppConfigSourceMode = 'image_default';
@@ -690,14 +746,18 @@ export function K8sAppTemplateDialog({
       access_mode: effectiveAccessMode,
       image: image.trim(),
       version: version.trim() || undefined,
+      image_pull_strategy: imagePullStrategy,
+      ...(imagePullStrategy !== 'cluster_global' && imagePullSecret.trim()
+        ? {image_pull_secrets: [imagePullSecret.trim()]}
+        : {}),
       service_account: serviceAccount.trim(),
       master_cpu_cores: Math.max(1, Number(masterCpu) || 1),
-      master_memory_mb: Math.max(512, Number(masterMem) || 2048),
+      master_memory_mb: Math.max(256, Number(masterMem) || 2048),
       master_port: Math.max(1, Number(masterPort) || 5801),
       master_http_port: Math.max(0, Number(masterHttpPort) || 0),
       worker_count: Math.max(1, Number(workerCount) || 1),
       worker_cpu_cores: Math.max(1, Number(workerCpu) || 1),
-      worker_memory_mb: Math.max(512, Number(workerMem) || 2048),
+      worker_memory_mb: Math.max(256, Number(workerMem) || 2048),
       worker_slots: Math.max(1, Number(workerSlots) || 2),
       checkpoint_pvc: preservedCheckpointPvcRef.current || undefined,
       config_source: {
@@ -762,7 +822,6 @@ export function K8sAppTemplateDialog({
     }
   };
 
-  const proxyMem = deriveProxyContainerMemory(`-Xmx${javaProxyHeap}`);
   const hasControlPlaneRbacWarning = Boolean(
     precheckResult?.items.some((item) => item.name === 'rbac_app_submit' && !item.passed),
   );
@@ -923,6 +982,20 @@ export function K8sAppTemplateDialog({
                         setImage(next.image);
                         setVersion(next.seatunnelVersion);
                       }}
+                    />
+
+                    <K8sImagePullSecretField
+                      hostId={hostId}
+                      namespace={namespace}
+                      image={image}
+                      serviceAccount={serviceAccount}
+                      strategy={imagePullStrategy}
+                      secretName={imagePullSecret}
+                      onChange={(next) => {
+                        setImagePullStrategy(next.strategy);
+                        setImagePullSecret(next.secretName);
+                      }}
+                      testIdPrefix='k8s-app-pull-secret'
                     />
                   </section>
 
@@ -1114,152 +1187,108 @@ export function K8sAppTemplateDialog({
                         {t('cluster.k8s.appMasterFixedSinglePod')}
                       </NeutralChip>
                     </div>
-                    <div className='grid grid-cols-2 gap-3 sm:grid-cols-4'>
-                      <Input
-                        label={t('cluster.k8s.appMasterCpu')}
-                        type='number'
-                        min={1}
-                        value={masterCpu}
-                        onChange={(e) => setMasterCpu(e.target.value)}
-                        className='font-mono tabular-nums'
-                      />
-                      <Input
-                        label={t('cluster.k8s.appMasterMemory')}
-                        type='number'
-                        min={512}
-                        step={256}
-                        value={masterMem}
-                        onChange={(e) => setMasterMem(e.target.value)}
-                        className='font-mono tabular-nums'
-                      />
-                      <Input
-                        label={t('cluster.k8s.appMasterPort')}
-                        type='number'
-                        min={1}
-                        value={masterPort}
-                        onChange={(e) => setMasterPort(e.target.value)}
-                        className='font-mono tabular-nums'
-                      />
-                      <Input
-                        label={t('cluster.k8s.appMasterHttpPort')}
-                        type='number'
-                        min={0}
-                        value={masterHttpPort}
-                        onChange={(e) => setMasterHttpPort(e.target.value)}
-                        className='font-mono tabular-nums'
-                      />
-                      <Input
-                        label={t('cluster.k8s.appWorkerCount')}
-                        type='number'
-                        min={1}
-                        value={workerCount}
-                        onChange={(e) => setWorkerCount(e.target.value)}
-                        className='font-mono tabular-nums'
-                        data-testid='k8s-app-worker-count-input'
-                      />
-                      <Input
-                        label={t('cluster.k8s.appWorkerCpu')}
-                        type='number'
-                        min={1}
-                        value={workerCpu}
-                        onChange={(e) => setWorkerCpu(e.target.value)}
-                        className='font-mono tabular-nums'
-                      />
-                      <Input
-                        label={t('cluster.k8s.appWorkerMemory')}
-                        type='number'
-                        min={512}
-                        step={256}
-                        value={workerMem}
-                        onChange={(e) => setWorkerMem(e.target.value)}
-                        className='font-mono tabular-nums'
-                      />
-                      <Input
-                        label={t('cluster.k8s.appWorkerSlots')}
-                        type='number'
-                        min={1}
-                        value={workerSlots}
-                        onChange={(e) => setWorkerSlots(e.target.value)}
-                        className='font-mono tabular-nums'
-                      />
+                    <div className='space-y-3'>
+                      <div className='space-y-1.5'>
+                        <div className='grid grid-cols-2 gap-3 sm:grid-cols-4'>
+                          <Input
+                            label={t('cluster.k8s.appMasterCpu')}
+                            type='number'
+                            min={1}
+                            value={masterCpu}
+                            onChange={(e) => setMasterCpu(e.target.value)}
+                            className='font-mono tabular-nums'
+                          />
+                          <K8sMemoryMBField
+                            label={t('cluster.k8s.appMasterMemory')}
+                            value={masterMem}
+                            onChange={setMasterMem}
+                            testId='k8s-app-master-memory'
+                          />
+                          <Input
+                            label={t('cluster.k8s.appMasterPort')}
+                            type='number'
+                            min={1}
+                            value={masterPort}
+                            onChange={(e) => setMasterPort(e.target.value)}
+                            className='font-mono tabular-nums'
+                          />
+                          <Input
+                            label={t('cluster.k8s.appMasterHttpPort')}
+                            type='number'
+                            min={0}
+                            value={masterHttpPort}
+                            onChange={(e) => setMasterHttpPort(e.target.value)}
+                            className='font-mono tabular-nums'
+                          />
+                        </div>
+                        <K8sRoleMemoryFeedback
+                          memory={masterMem}
+                          testId='k8s-app-master-heap-hint'
+                        />
+                      </div>
+
+                      <div className='space-y-1.5'>
+                        <div className='grid grid-cols-2 gap-3 sm:grid-cols-4'>
+                          <Input
+                            label={t('cluster.k8s.appWorkerCount')}
+                            type='number'
+                            min={1}
+                            value={workerCount}
+                            onChange={(e) => setWorkerCount(e.target.value)}
+                            className='font-mono tabular-nums'
+                            data-testid='k8s-app-worker-count-input'
+                          />
+                          <Input
+                            label={t('cluster.k8s.appWorkerCpu')}
+                            type='number'
+                            min={1}
+                            value={workerCpu}
+                            onChange={(e) => setWorkerCpu(e.target.value)}
+                            className='font-mono tabular-nums'
+                          />
+                          <K8sMemoryMBField
+                            label={t('cluster.k8s.appWorkerMemory')}
+                            value={workerMem}
+                            onChange={setWorkerMem}
+                            testId='k8s-app-worker-memory'
+                          />
+                          <Input
+                            label={t('cluster.k8s.appWorkerSlots')}
+                            type='number'
+                            min={1}
+                            value={workerSlots}
+                            onChange={(e) => setWorkerSlots(e.target.value)}
+                            className='font-mono tabular-nums'
+                          />
+                        </div>
+                        <K8sRoleMemoryFeedback
+                          memory={workerMem}
+                          testId='k8s-app-worker-heap-hint'
+                        />
+                      </div>
                     </div>
                   </section>
 
-                  <section
+                  <K8sJavaProxySection
+                    accessMode={effectiveAccessMode}
+                    port={javaProxyPort}
+                    nodePort={javaProxyNodePort}
+                    heap={javaProxyHeap}
+                    externalUrl={javaProxyExternalUrl}
+                    onChangePort={(nextPort, linkedNodePort) => {
+                      setJavaProxyPort(nextPort);
+                      setJavaProxyNodePort(linkedNodePort);
+                    }}
+                    onChangeHeap={setJavaProxyHeap}
+                    onChangeExternalUrl={setJavaProxyExternalUrl}
+                    sectionTestId='k8s-app-proxy-section'
+                    portTestId='k8s-app-proxy-port'
+                    heapTestId='k8s-app-proxy-heap'
+                    externalUrlTestId='k8s-app-proxy-external-url'
+                    derivedMemoryTestId='k8s-app-proxy-derived-memory'
+                    linkageHintTestId='k8s-app-proxy-port-linkage-hint'
                     className='space-y-3 border-b-[0.5px] border-border/80 pb-4'
-                    data-testid='k8s-app-proxy-section'
-                  >
-                    <div className='flex flex-wrap items-center gap-1.5'>
-                      <h3 className='text-xs font-semibold text-foreground'>
-                        {t('cluster.k8s.proxyTitle')}
-                      </h3>
-                      <NeutralChip>
-                        {t('cluster.k8s.appJavaProxyRequiredBadge')}
-                      </NeutralChip>
-                      {effectiveAccessMode === 'external' ? (
-                        <SoftChip tone='blue'>
-                          {t('cluster.k8s.proxyNodePortAutoBadge')}
-                        </SoftChip>
-                      ) : null}
-                      <HelpBadge
-                        label={t('cluster.k8s.proxyTitle')}
-                        content={t('cluster.k8s.appJavaProxyTooltip')}
-                      />
-                    </div>
-                    <div className='grid grid-cols-1 gap-3 sm:grid-cols-2'>
-                      <Input
-                        label={t('cluster.k8s.proxyPort')}
-                        type='number'
-                        min={1024}
-                        max={65535}
-                        value={javaProxyPort}
-                        onChange={(e) => setJavaProxyPort(e.target.value)}
-                        placeholder='18080'
-                        className='font-mono tabular-nums'
-                        data-testid='k8s-app-proxy-port'
-                      />
-                      <Select
-                        label={t('cluster.k8s.proxyHeap')}
-                        value={javaProxyHeap}
-                        onValueChange={setJavaProxyHeap}
-                        options={[...PROXY_HEAP_CHOICES]}
-                        data-testid='k8s-app-proxy-heap'
-                      />
-                    </div>
-                    {effectiveAccessMode === 'external' ? (
-                      <div className='grid grid-cols-1 gap-3 sm:grid-cols-2'>
-                        <Input
-                          label={t('cluster.k8s.proxyNodePort')}
-                          type='number'
-                          min={30000}
-                          max={32767}
-                          value={javaProxyNodePort}
-                          onChange={(e) => setJavaProxyNodePort(e.target.value)}
-                          placeholder={t('cluster.k8s.proxyNodePortPlaceholder')}
-                          className='font-mono tabular-nums'
-                          data-testid='k8s-app-proxy-node-port'
-                        />
-                        <Input
-                          label={t('cluster.k8s.proxyExternalUrlOverride')}
-                          value={javaProxyExternalUrl}
-                          onChange={(e) => setJavaProxyExternalUrl(e.target.value)}
-                          placeholder={t(
-                            'cluster.k8s.proxyExternalUrlOverridePlaceholder',
-                          )}
-                          data-testid='k8s-app-proxy-external-url'
-                        />
-                      </div>
-                    ) : null}
-                    <p
-                      className='text-[11px] text-muted-foreground'
-                      data-testid='k8s-app-proxy-derived-memory'
-                    >
-                      {t('cluster.k8s.proxyDerivedMemory', {
-                        limit: `${proxyMem.limitMi} MB`,
-                        request: `${proxyMem.requestMi} MB`,
-                      })}
-                    </p>
-                  </section>
+                  />
 
                   <section className='space-y-3'>
                     <button

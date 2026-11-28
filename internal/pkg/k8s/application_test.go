@@ -218,6 +218,7 @@ func TestAssembleApplicationResourcesGolden(t *testing.T) {
 	cmdJoined := strings.Join(c.Command, " ")
 	for _, want := range []string{
 		"java",
+		"-Xms1536m",
 		"-Xmx1536m",
 		"-XX:+ExitOnOutOfMemoryError",
 		"--add-opens=java.base/java.lang=ALL-UNNAMED",

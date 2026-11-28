@@ -241,6 +241,7 @@ export interface K8sWizardFormState {
   image: string;
   version: string;
   image_pull_policy: string;
+  image_pull_strategy: 'auto' | 'cluster_global' | 'manual';
   image_pull_secrets: string;
   service_account: string;
   access_mode: 'in_cluster' | 'external';
@@ -254,10 +255,13 @@ export interface K8sWizardFormState {
   hazelcast_port: number;
   master_cpu: string;
   master_memory: string;
+  master_heap_mb: string;
   worker_cpu: string;
   worker_memory: string;
+  worker_heap_mb: string;
   hybrid_cpu: string;
   hybrid_memory: string;
+  hybrid_heap_mb: string;
   checkpoint_pvc: string;
   data_storage_class: string;
   data_size: string;
@@ -287,6 +291,7 @@ export const INITIAL_K8S_WIZARD_FORM: K8sWizardFormState = {
   image: '',
   version: '',
   image_pull_policy: 'IfNotPresent',
+  image_pull_strategy: 'auto',
   image_pull_secrets: '',
   service_account: '',
   access_mode: 'in_cluster',
@@ -300,10 +305,13 @@ export const INITIAL_K8S_WIZARD_FORM: K8sWizardFormState = {
   hazelcast_port: 5801,
   master_cpu: '0.5',
   master_memory: '2048',
+  master_heap_mb: '',
   worker_cpu: '1',
   worker_memory: '2048',
+  worker_heap_mb: '',
   hybrid_cpu: '1',
   hybrid_memory: '4096',
+  hybrid_heap_mb: '',
   checkpoint_pvc: '',
   data_storage_class: '',
   data_size: '',

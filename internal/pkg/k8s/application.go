@@ -145,10 +145,11 @@ type ApplicationTemplateConfig struct {
 	ExternalBaseURL string     `json:"external_base_url,omitempty"`
 	STXCallbackURL  string     `json:"stx_callback_url,omitempty"`
 
-	Version          string   `json:"version,omitempty"`
-	Image            string   `json:"image"`
-	ImagePullPolicy  string   `json:"image_pull_policy"`
-	ImagePullSecrets []string `json:"image_pull_secrets,omitempty"`
+	Version           string   `json:"version,omitempty"`
+	Image             string   `json:"image"`
+	ImagePullPolicy   string   `json:"image_pull_policy"`
+	ImagePullStrategy string   `json:"image_pull_strategy,omitempty"`
+	ImagePullSecrets  []string `json:"image_pull_secrets,omitempty"`
 	// ServiceAccount Application 模式必填（不回退 default），用于 Master Pod 动态管理 Worker Pod。
 	// ServiceAccount is REQUIRED in Application mode (never falls back to default) so the master pod can manage worker pods.
 	ServiceAccount string `json:"service_account"`
@@ -557,10 +558,11 @@ func (c *ApplicationTemplateConfig) ToCompanionSessionConfig(managedConfigMapNam
 		AccessMode:       c.AccessMode,
 		ExternalBaseURL:  c.ExternalBaseURL,
 		STXCallbackURL:   c.STXCallbackURL,
-		Version:          c.Version,
-		Image:            c.Image,
-		ImagePullPolicy:  c.ImagePullPolicy,
-		ImagePullSecrets: append([]string(nil), c.ImagePullSecrets...),
+		Version:           c.Version,
+		Image:             c.Image,
+		ImagePullPolicy:   c.ImagePullPolicy,
+		ImagePullStrategy: c.ImagePullStrategy,
+		ImagePullSecrets:  append([]string(nil), c.ImagePullSecrets...),
 		ServiceAccount:   c.ServiceAccount,
 		HazelcastPort:    c.MasterPort,
 		JavaProxy:        c.JavaProxy,
@@ -926,13 +928,16 @@ func AssembleApplicationResources(req *ApplicationSubmitRequest) (*AssembledAppl
 		return nil, err
 	}
 
-	heapMB := int64(cfg.MasterMemoryMB) * 3 / 4
-	if heapMB < 1 {
-		heapMB = 1
+	heapMB := (int64(cfg.MasterMemoryMB) * 3 / 4 / 64) * 64
+	if heapMB < 64 {
+		heapMB = int64(cfg.MasterMemoryMB) * 3 / 4
+		if heapMB < 1 {
+			heapMB = 1
+		}
 	}
 	home := cfg.SeatunnelHome
-	cmd := make([]string, 0, 24)
-	cmd = append(cmd, "java", fmt.Sprintf("-Xmx%dm", heapMB), "-XX:+ExitOnOutOfMemoryError")
+	cmd := make([]string, 0, 26)
+	cmd = append(cmd, "java", fmt.Sprintf("-Xms%dm", heapMB), fmt.Sprintf("-Xmx%dm", heapMB), "-XX:+ExitOnOutOfMemoryError")
 	cmd = append(cmd, AppMandatoryJVMModuleFlags...)
 	cmd = append(cmd,
 		"-Dhazelcast.logging.type=log4j2",

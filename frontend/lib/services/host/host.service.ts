@@ -451,9 +451,15 @@ export class HostService extends BaseService {
   /**
    * List existing namespace objects by kind / 按 kind 列出 namespace 内已有对象
    */
-  static async listK8sNamespaceObjects(hostId: number, namespace: string, kind: string): Promise<string[]> {
+  static async listK8sNamespaceObjects(
+    hostId: number,
+    namespace: string,
+    kind: string,
+    extraParams?: Record<string, string>,
+  ): Promise<string[]> {
+    const query = new URLSearchParams({kind, ...(extraParams || {})});
     const response = await apiClient.get<{error_msg: string; data: string[]}>(
-      `${this.basePath}/${hostId}/k8s/namespaces/${encodeURIComponent(namespace)}/objects?kind=${encodeURIComponent(kind)}`,
+      `${this.basePath}/${hostId}/k8s/namespaces/${encodeURIComponent(namespace)}/objects?${query.toString()}`,
     );
     if (response.data.error_msg) {
       throw new Error(response.data.error_msg);

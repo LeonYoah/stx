@@ -21,12 +21,15 @@ import {useCallback, useEffect, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {Input} from '@/components/arc/input/input';
 import {Select} from '@/components/arc/select/select';
-import {Button} from '@/components/arc/button/button';
+import {
+  deriveK8sHeapMB,
+  K8sMemoryMBField,
+  K8sRoleMemoryFeedback,
+  MIN_K8S_MEMORY_MB,
+} from '@/components/common/k8s/K8sMemorySizing';
 import {DEFAULT_STX_MANAGER_SA} from '@/lib/k8s-rbac-templates';
 import {K8sEngineSATemplateSection} from '@/components/common/host/K8sEngineSATemplateSection';
 import services from '@/lib/services';
-import type {HostInfo} from '@/lib/services/host/types';
-import {memoryToMi} from './K8sWizardSteps';
 import type {K8sWizardFormState} from './types';
 
 interface K8sResourcesStepProps {
@@ -34,54 +37,8 @@ interface K8sResourcesStepProps {
   onChange: (updater: (prev: K8sWizardFormState) => K8sWizardFormState) => void;
 }
 
-function deriveHeapHintMB(memory: string): string {
-  const mb = memoryToMi(memory);
-  const xmx = Math.floor(mb / 2);
-  if (xmx < 256) {
-    return '';
-  }
-  return `${Math.floor(xmx / 2)} MB / ${xmx} MB`;
-}
-
-function MemoryMBField({
-  label,
-  value,
-  onChange,
-  testId,
-  hintText,
-}: {
-  label: string;
-  value: string;
-  onChange: (next: string) => void;
-  testId?: string;
-  hintText: string;
-}) {
-  const numericValue = memoryToMi(value);
-  const displayValue = /^\d+$/.test(value.trim())
-    ? value
-    : numericValue > 0
-      ? String(numericValue)
-      : value;
-
-  return (
-    <div className='space-y-1'>
-      <Input
-        label={label}
-        type='number'
-        min={512}
-        step={256}
-        value={displayValue}
-        onChange={(event) => onChange(event.target.value)}
-        placeholder='2048'
-        className='font-mono tabular-nums'
-        data-testid={testId}
-      />
-      {hintText ? (
-        <p className='text-[11px] text-muted-foreground'>{hintText}</p>
-      ) : null}
-    </div>
-  );
-}
+export const MIN_K8S_SESSION_MEMORY_MB = MIN_K8S_MEMORY_MB;
+export const deriveK8sSessionHeapMB = deriveK8sHeapMB;
 
 function NamespaceObjectField({
   label,
@@ -133,82 +90,12 @@ function NamespaceObjectField({
 
 export function K8sResourcesStep({form, onChange}: K8sResourcesStepProps) {
   const t = useTranslations();
-  const [hosts, setHosts] = useState<HostInfo[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [hostError, setHostError] = useState<string | null>(null);
-  const [namespaces, setNamespaces] = useState<string[]>([]);
   const [advancedOpen, setAdvancedOpen] = useState(false);
-  const [secrets, setSecrets] = useState<string[]>([]);
   const [serviceAccounts, setServiceAccounts] = useState<string[]>([]);
   const [refreshingSAs, setRefreshingSAs] = useState(false);
-  const [pvcs, setPvcs] = useState<string[]>([]);
-
-  const loadHosts = useCallback(() => {
-    setLoading(true);
-    setHostError(null);
-    services.host
-      .getAllHostsByTypeSafe('kubernetes')
-      .then((result) => {
-        if (result?.hosts) {
-          setHosts(result.hosts);
-        }
-      })
-      .catch((err) => {
-        setHostError(err instanceof Error ? err.message : String(err));
-      })
-      .finally(() => {
-        setLoading(false);
-      });
-  }, []);
-
-  useEffect(() => {
-    loadHosts();
-  }, [loadHosts]);
 
   const patch = (partial: Partial<K8sWizardFormState>) =>
     onChange((prev) => ({...prev, ...partial}));
-
-  const applyHostDefaults = (host?: HostInfo) => {
-    if (!host) {
-      return;
-    }
-    const nextAccessMode = host.k8s_access_mode || 'in_cluster';
-    patch({
-      host_id: host.id,
-      namespace: host.k8s_namespace?.trim() || 'default',
-      service_account: host.k8s_default_service_account?.trim() || '',
-      access_mode: nextAccessMode,
-      java_proxy_mode: 'managed',
-    });
-  };
-
-  useEffect(() => {
-    if (!loading && hosts.length === 1 && !form.host_id) {
-      applyHostDefaults(hosts[0]);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hosts, loading]);
-
-  useEffect(() => {
-    if (!form.host_id) {
-      setNamespaces([]);
-      return;
-    }
-    services.host
-      .listK8sNamespaces(form.host_id)
-      .then((list) => {
-        if (Array.isArray(list)) {
-          setNamespaces(list);
-          if (list.length === 1 && list[0]) {
-            patch({namespace: list[0]});
-          }
-        }
-      })
-      .catch(() => {
-        setNamespaces([]);
-      });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [form.host_id]);
 
   // 过滤控制面账号，避免引擎 Pod 误继承控制面权限。
   // Filter out the control-plane SA so engine pods never inherit manager privileges.
@@ -239,26 +126,10 @@ export function K8sResourcesStep({form, onChange}: K8sResourcesStepProps) {
 
   useEffect(() => {
     if (!form.host_id || !form.namespace.trim()) {
-      setSecrets([]);
       setServiceAccounts([]);
-      setPvcs([]);
       return;
     }
-    const hostId = form.host_id;
-    const namespace = form.namespace.trim();
-    const load = (kind: string, setter: (names: string[]) => void) => {
-      services.host
-        .listK8sNamespaceObjects(hostId, namespace, kind)
-        .then((list) => {
-          if (Array.isArray(list)) {
-            setter(list);
-          }
-        })
-        .catch(() => setter([]));
-    };
-    load('secrets', setSecrets);
-    void loadServiceAccounts(hostId, namespace);
-    load('pvcs', setPvcs);
+    void loadServiceAccounts(form.host_id, form.namespace.trim());
   }, [form.host_id, form.namespace, loadServiceAccounts]);
 
   const refreshServiceAccounts = useCallback(
@@ -272,143 +143,144 @@ export function K8sResourcesStep({form, onChange}: K8sResourcesStepProps) {
   );
 
   const separated = form.deployment_mode !== 'hybrid';
-  const heapHint = (memory: string) => {
-    const derived = deriveHeapHintMB(memory);
-    return derived ? t('cluster.k8s.heapDerivationHint', {hint: derived}) : '';
-  };
 
   return (
     <div className='space-y-4' data-testid='k8s-resources-step'>
-      <div className='grid grid-cols-2 gap-4'>
-        <div className='space-y-1.5'>
-          <Select
-            label={t('cluster.k8s.targetHost')}
-            value={form.host_id ? String(form.host_id) : ''}
-            onValueChange={(value) => {
-              const chosen = hosts.find((item) => String(item.id) === value);
-              if (chosen) {
-                applyHostDefaults(chosen);
-              } else {
-                patch({host_id: Number(value)});
-              }
-            }}
-            disabled={loading}
-            placeholder={t('cluster.k8s.selectHost')}
-            options={hosts.map((host) => ({value: String(host.id), label: host.name}))}
-            data-testid='k8s-host-select'
-          />
-          {hostError ? (
-            <div className='flex items-center gap-2'>
-              <p className='text-xs text-destructive'>{hostError}</p>
-              <Button type='button' variant='secondary' size='sm' onClick={loadHosts}>
-                {t('common.retry')}
-              </Button>
-            </div>
-          ) : null}
-        </div>
-        <div className='space-y-1.5'>
-          {namespaces.length > 0 && namespaces.includes(form.namespace) ? (
-            <Select
-              label={t('cluster.k8s.namespace')}
-              value={form.namespace}
-              onValueChange={(value) => patch({namespace: value})}
-              options={namespaces.map((ns) => ({value: ns, label: ns}))}
-              data-testid='k8s-namespace-select'
-            />
-          ) : (
-            <Input
-              label={t('cluster.k8s.namespace')}
-              value={form.namespace}
-              onChange={(event) => patch({namespace: event.target.value})}
-              placeholder='default'
-              data-testid='k8s-namespace-input'
-            />
-          )}
-          {namespaces.length > 0 && !namespaces.includes(form.namespace) && form.namespace ? (
-            <p className='text-xs text-muted-foreground'>
-              {t('cluster.k8s.namespaceCreateNew')}: {form.namespace}
-            </p>
-          ) : null}
-        </div>
-      </div>
-
       {separated ? (
-        <div className='space-y-3'>
-          <div className='grid grid-cols-3 gap-3'>
-            <Input
-              label={t('cluster.k8s.masterReplicas')}
-              type='number'
-              min={1}
-              value={form.master_replicas}
-              onChange={(event) => patch({master_replicas: Number(event.target.value) || 1})}
-              className='font-mono tabular-nums'
-              data-testid='k8s-master-replicas'
-            />
-            <Input
-              label={t('cluster.k8s.masterCpu')}
-              value={form.master_cpu}
-              onChange={(e) => patch({master_cpu: e.target.value})}
-              placeholder='0.5'
-              className='font-mono tabular-nums'
-            />
-            <MemoryMBField
-              label={t('cluster.k8s.masterMemory')}
-              value={form.master_memory}
-              onChange={(next) => patch({master_memory: next})}
-              testId='k8s-master-memory'
-              hintText={heapHint(form.master_memory)}
+        <div className='space-y-4'>
+          <div className='space-y-1.5'>
+            <div className='grid grid-cols-2 gap-3 sm:grid-cols-4'>
+              <Input
+                label={t('cluster.k8s.masterReplicas')}
+                type='number'
+                min={1}
+                value={form.master_replicas}
+                onChange={(event) => patch({master_replicas: Number(event.target.value) || 1})}
+                className='font-mono tabular-nums'
+                data-testid='k8s-master-replicas'
+              />
+              <Input
+                label={t('cluster.k8s.masterCpu')}
+                value={form.master_cpu}
+                onChange={(e) => patch({master_cpu: e.target.value})}
+                placeholder='0.5'
+                className='font-mono tabular-nums'
+              />
+              <K8sMemoryMBField
+                label={t('cluster.k8s.masterMemory')}
+                value={form.master_memory}
+                onChange={(next) => patch({master_memory: next})}
+                testId='k8s-master-memory'
+              />
+              <Input
+                label={t('cluster.k8s.masterJvmHeap')}
+                type='number'
+                min={128}
+                step={64}
+                value={form.master_heap_mb}
+                onChange={(e) => patch({master_heap_mb: e.target.value})}
+                placeholder={t('cluster.k8s.heapAutoPlaceholder', {
+                  heap: deriveK8sHeapMB(form.master_memory) || 1536,
+                })}
+                className='font-mono tabular-nums'
+                data-testid='k8s-master-heap'
+              />
+            </div>
+            <K8sRoleMemoryFeedback
+              memory={form.master_memory}
+              heapRaw={form.master_heap_mb}
+              testId='k8s-master-heap-hint'
             />
           </div>
-          <div className='grid grid-cols-3 gap-3'>
-            <Input
-              label={t('cluster.k8s.workerReplicas')}
-              type='number'
-              min={1}
-              value={form.worker_replicas}
-              onChange={(event) => patch({worker_replicas: Number(event.target.value) || 1})}
-              className='font-mono tabular-nums'
-              data-testid='k8s-worker-replicas'
-            />
-            <Input
-              label={t('cluster.k8s.workerCpu')}
-              value={form.worker_cpu}
-              onChange={(e) => patch({worker_cpu: e.target.value})}
-              placeholder='1'
-              className='font-mono tabular-nums'
-            />
-            <MemoryMBField
-              label={t('cluster.k8s.workerMemory')}
-              value={form.worker_memory}
-              onChange={(next) => patch({worker_memory: next})}
-              testId='k8s-worker-memory'
-              hintText={heapHint(form.worker_memory)}
+
+          <div className='space-y-1.5'>
+            <div className='grid grid-cols-2 gap-3 sm:grid-cols-4'>
+              <Input
+                label={t('cluster.k8s.workerReplicas')}
+                type='number'
+                min={1}
+                value={form.worker_replicas}
+                onChange={(event) => patch({worker_replicas: Number(event.target.value) || 1})}
+                className='font-mono tabular-nums'
+                data-testid='k8s-worker-replicas'
+              />
+              <Input
+                label={t('cluster.k8s.workerCpu')}
+                value={form.worker_cpu}
+                onChange={(e) => patch({worker_cpu: e.target.value})}
+                placeholder='1'
+                className='font-mono tabular-nums'
+              />
+              <K8sMemoryMBField
+                label={t('cluster.k8s.workerMemory')}
+                value={form.worker_memory}
+                onChange={(next) => patch({worker_memory: next})}
+                testId='k8s-worker-memory'
+              />
+              <Input
+                label={t('cluster.k8s.workerJvmHeap')}
+                type='number'
+                min={128}
+                step={64}
+                value={form.worker_heap_mb}
+                onChange={(e) => patch({worker_heap_mb: e.target.value})}
+                placeholder={t('cluster.k8s.heapAutoPlaceholder', {
+                  heap: deriveK8sHeapMB(form.worker_memory) || 1536,
+                })}
+                className='font-mono tabular-nums'
+                data-testid='k8s-worker-heap'
+              />
+            </div>
+            <K8sRoleMemoryFeedback
+              memory={form.worker_memory}
+              heapRaw={form.worker_heap_mb}
+              testId='k8s-worker-heap-hint'
             />
           </div>
         </div>
       ) : (
-        <div className='grid grid-cols-3 gap-3'>
-          <Input
-            label={t('cluster.k8s.hybridReplicas')}
-            type='number'
-            min={1}
-            value={form.hybrid_replicas}
-            onChange={(event) => patch({hybrid_replicas: Number(event.target.value) || 1})}
-            className='font-mono tabular-nums'
-            data-testid='k8s-hybrid-replicas'
-          />
-          <Input
-            label={t('cluster.k8s.hybridCpu')}
-            value={form.hybrid_cpu}
-            onChange={(e) => patch({hybrid_cpu: e.target.value})}
-            placeholder='1'
-            className='font-mono tabular-nums'
-          />
-          <MemoryMBField
-            label={t('cluster.k8s.hybridMemory')}
-            value={form.hybrid_memory}
-            onChange={(next) => patch({hybrid_memory: next})}
-            testId='k8s-hybrid-memory'
-            hintText={heapHint(form.hybrid_memory)}
+        <div className='space-y-1.5'>
+          <div className='grid grid-cols-2 gap-3 sm:grid-cols-4'>
+            <Input
+              label={t('cluster.k8s.hybridReplicas')}
+              type='number'
+              min={1}
+              value={form.hybrid_replicas}
+              onChange={(event) => patch({hybrid_replicas: Number(event.target.value) || 1})}
+              className='font-mono tabular-nums'
+              data-testid='k8s-hybrid-replicas'
+            />
+            <Input
+              label={t('cluster.k8s.hybridCpu')}
+              value={form.hybrid_cpu}
+              onChange={(e) => patch({hybrid_cpu: e.target.value})}
+              placeholder='1'
+              className='font-mono tabular-nums'
+            />
+            <K8sMemoryMBField
+              label={t('cluster.k8s.hybridMemory')}
+              value={form.hybrid_memory}
+              onChange={(next) => patch({hybrid_memory: next})}
+              testId='k8s-hybrid-memory'
+            />
+            <Input
+              label={t('cluster.k8s.hybridJvmHeap')}
+              type='number'
+              min={128}
+              step={64}
+              value={form.hybrid_heap_mb}
+              onChange={(e) => patch({hybrid_heap_mb: e.target.value})}
+              placeholder={t('cluster.k8s.heapAutoPlaceholder', {
+                heap: deriveK8sHeapMB(form.hybrid_memory) || 3072,
+              })}
+              className='font-mono tabular-nums'
+              data-testid='k8s-hybrid-heap'
+            />
+          </div>
+          <K8sRoleMemoryFeedback
+            memory={form.hybrid_memory}
+            heapRaw={form.hybrid_heap_mb}
+            testId='k8s-hybrid-heap-hint'
           />
         </div>
       )}
@@ -424,32 +296,15 @@ export function K8sResourcesStep({form, onChange}: K8sResourcesStepProps) {
         </button>
         {advancedOpen ? (
           <div className='mt-3 space-y-2.5'>
-            <div className='grid grid-cols-3 gap-3'>
-              <NamespaceObjectField
-                label={t('cluster.k8s.checkpointPvc')}
-                value={form.checkpoint_pvc}
-                onChange={(next) => patch({checkpoint_pvc: next})}
-                placeholder={t('cluster.k8s.optionalPlaceholder')}
-                objects={pvcs}
-                testId='k8s-checkpoint-pvc'
-              />
-              <NamespaceObjectField
-                label={t('cluster.k8s.imagePullSecrets')}
-                value={form.image_pull_secrets}
-                onChange={(next) => patch({image_pull_secrets: next})}
-                placeholder={t('cluster.k8s.optionalPlaceholder')}
-                objects={secrets}
-              />
-              <NamespaceObjectField
-                label={t('cluster.k8s.serviceAccount')}
-                value={form.service_account}
-                onChange={(next) => patch({service_account: next})}
-                placeholder={t('cluster.k8s.optionalPlaceholder')}
-                objects={serviceAccounts}
-                allowAutoLabel={t('cluster.k8s.serviceAccountAuto')}
-                testId='k8s-service-account'
-              />
-            </div>
+            <NamespaceObjectField
+              label={t('cluster.k8s.serviceAccount')}
+              value={form.service_account}
+              onChange={(next) => patch({service_account: next})}
+              placeholder={t('cluster.k8s.optionalPlaceholder')}
+              objects={serviceAccounts}
+              allowAutoLabel={t('cluster.k8s.serviceAccountAuto')}
+              testId='k8s-service-account'
+            />
             <K8sEngineSATemplateSection
               namespace={form.namespace.trim() || 'seatunnel'}
               onRefreshAccounts={refreshServiceAccounts}

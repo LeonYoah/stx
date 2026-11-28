@@ -34,7 +34,12 @@ import {
 } from '@/lib/services/host/types';
 import {CreateClusterDialog} from '../CreateClusterDialog';
 import {ClusterDeployWizard} from '../ClusterDeployWizard';
-import {K8sResourcesStep} from '../wizard/K8sResourcesStep';
+import {
+  deriveK8sSessionHeapMB,
+  K8sResourcesStep,
+} from '../wizard/K8sResourcesStep';
+import {deriveLinkedProxyNodePort} from '@/components/common/k8s/K8sJavaProxySection';
+import {K8sImagePullSecretField} from '@/components/common/k8s/K8sImagePullSecretField';
 import {INITIAL_K8S_WIZARD_FORM, type K8sWizardFormState} from '../wizard/types';
 
 const mockPush = vi.hoisted(() => vi.fn());
@@ -292,13 +297,13 @@ describe('Unified Kubernetes Cluster Flows', () => {
     );
     expect(await screen.findByText('1 / 6')).toBeInTheDocument();
 
-    // Step1 basic：名称 + 三层镜像选择（docker.io 预填仓库与镜像名，输入 tag 提取版本）。
-    // Step 1 basic: name plus the three-tier picker (docker.io prefills registry
-    // and repository; typing the tag extracts the version).
+    // Step1 basic（2B 同构）：名称 + 自动选中的 K8s 主机/命名空间 + 镜像选择。
+    // Step 1 basic (2B isomorphic): name, auto-selected K8s host/namespace, and image picker.
     fireEvent.change(await screen.findByTestId('k8s-name-input'), {
       target: {value: 'k8s-prod'},
     });
-    fireEvent.change(await screen.findByTestId('k8s-image-picker-tag-input'), {
+    expect(await screen.findByTestId('k8s-host-select')).toBeInTheDocument();
+    fireEvent.change(screen.getByTestId('k8s-image-picker-tag-input'), {
       target: {value: '3.2.0'},
     });
     await waitFor(() => {
@@ -306,13 +311,9 @@ describe('Unified Kubernetes Cluster Flows', () => {
     });
     fireEvent.click(screen.getByRole('button', {name: zh.common.next}));
 
-    // Step2 hosts：唯一 K8s 主机自动默认选中，只需填 namespace。
-    // Step 2 hosts: the single Kubernetes host auto-selects; only the namespace
-    // needs filling.
-    expect(await screen.findByTestId('k8s-host-select')).toBeInTheDocument();
-    fireEvent.change(screen.getByTestId('k8s-namespace-input'), {
-      target: {value: 'seatunnel'},
-    });
+    // Step2 hosts：纯副本与资源配比。
+    // Step 2 hosts: replicas and compute resources.
+    expect(await screen.findByTestId('k8s-resources-step')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', {name: zh.common.next}));
 
     // Step3 config：默认直达。
@@ -377,6 +378,7 @@ describe('Unified Kubernetes Cluster Flows', () => {
     );
 
     fireEvent.click(screen.getByTestId('k8s-advanced-toggle'));
+    expect(screen.queryByTestId('k8s-checkpoint-pvc')).not.toBeInTheDocument();
     await waitFor(() => {
       expect(screen.getByTestId('k8s-service-account')).toHaveAttribute('role', 'combobox');
     });
@@ -394,5 +396,140 @@ describe('Unified Kubernetes Cluster Flows', () => {
     await waitFor(() => {
       expect(listK8sNamespaceObjects).toHaveBeenCalledWith(7, 'seatunnel', 'serviceaccounts');
     });
+  });
+
+  it('deriveK8sSessionHeapMB mirrors backend 75% derivation and K8sResourcesStep supports editable heap with large-job 512MB hint', async () => {
+    expect(deriveK8sSessionHeapMB('')).toBe(0);
+    expect(deriveK8sSessionHeapMB('invalid')).toBe(0);
+    expect(deriveK8sSessionHeapMB('256')).toBe(192);
+    expect(deriveK8sSessionHeapMB('512')).toBe(384);
+    expect(deriveK8sSessionHeapMB('1024')).toBe(768);
+    expect(deriveK8sSessionHeapMB('2048')).toBe(1536);
+    expect(deriveK8sSessionHeapMB('4096')).toBe(3072);
+    expect(deriveK8sSessionHeapMB('8192')).toBe(6144);
+    expect(deriveK8sSessionHeapMB('16384')).toBe(12288);
+    expect(deriveK8sSessionHeapMB('32768')).toBe(24576);
+
+    const onChange = vi.fn();
+    const form: K8sWizardFormState = {
+      ...INITIAL_K8S_WIZARD_FORM,
+      host_id: 7,
+      namespace: 'seatunnel',
+      master_memory: '2048',
+      worker_memory: '1024',
+    };
+    render(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <K8sResourcesStep form={form} onChange={onChange} />
+      </NextIntlClientProvider>,
+    );
+
+    expect(screen.getByTestId('k8s-master-heap-hint').textContent).toContain(
+      'Xms = Xmx = 1536 MB · 堆外 512 MB',
+    );
+    expect(screen.getByTestId('k8s-worker-heap-hint').textContent).toContain(
+      '大任务不建议低于 512 MB',
+    );
+    fireEvent.change(screen.getByTestId('k8s-master-heap'), {target: {value: '1280'}});
+    expect(onChange).toHaveBeenCalled();
+    await waitFor(() => {
+      expect(listK8sNamespaceObjects).toHaveBeenCalledWith(7, 'seatunnel', 'serviceaccounts');
+    });
+    expect(listK8sNamespaceObjects).not.toHaveBeenCalledWith(7, 'seatunnel', 'pvcs');
+  });
+
+  it('K8sImagePullSecretField hides on public docker.io, detects SA pullSecrets, and supports 3-state strategy + 1B linked proxy port', async () => {
+    expect(deriveLinkedProxyNodePort('31808', 'external')).toBe(31808);
+    expect(deriveLinkedProxyNodePort('18080', 'external')).toBe(0);
+    expect(deriveLinkedProxyNodePort('18080', 'external', '31808')).toBe(31808);
+    expect(deriveLinkedProxyNodePort('31808', 'in_cluster')).toBe(0);
+
+    listContainerRegistries.mockResolvedValue([
+      {id: 1, host: 'docker.io', is_system: true, has_auth: false},
+      {id: 2, host: 'harbor.corp.com', has_auth: true},
+    ]);
+    listK8sNamespaceObjects.mockImplementation(
+      async (_hostId: number, _ns: string, kind: string) => {
+        if (kind === 'sa_pull_secrets') {
+          return ['corp-harbor-secret'];
+        }
+        if (kind === 'secrets') {
+          return ['corp-harbor-secret'];
+        }
+        return [];
+      },
+    );
+
+    const onChange = vi.fn();
+    const {rerender} = render(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <K8sImagePullSecretField
+          hostId={7}
+          namespace='seatunnel'
+          image='apache/seatunnel:3.1.0'
+          strategy='auto'
+          secretName=''
+          onChange={onChange}
+        />
+      </NextIntlClientProvider>,
+    );
+    expect(screen.queryByTestId('k8s-pull-secret-section')).not.toBeInTheDocument();
+    expect(screen.getByTestId('k8s-pull-secret-public-toggle')).toBeInTheDocument();
+
+    // 公开镜像点开折叠入口即可看到 2 选 1 切换（自动 | 指定已有 Secret）。
+    fireEvent.click(screen.getByTestId('k8s-pull-secret-public-toggle'));
+    expect(screen.getByTestId('k8s-pull-secret-section')).toBeInTheDocument();
+    expect(screen.queryByRole('button', {name: zh.cluster.k8s.pullStrategyClusterGlobal})).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', {name: zh.cluster.k8s.pullSecretCollapseAction}));
+    expect(screen.queryByTestId('k8s-pull-secret-section')).not.toBeInTheDocument();
+
+    rerender(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <K8sImagePullSecretField
+          hostId={7}
+          namespace='seatunnel'
+          image='harbor.corp.com/team/seatunnel:3.1.0'
+          serviceAccount='seatunnel-runner'
+          strategy='auto'
+          secretName=''
+          onChange={onChange}
+        />
+      </NextIntlClientProvider>,
+    );
+
+    const detected = await screen.findByTestId('k8s-pull-secret-sa-detected');
+    expect(detected.textContent).toContain('corp-harbor-secret');
+    expect(listK8sNamespaceObjects).toHaveBeenCalledWith(
+      7,
+      'seatunnel',
+      'sa_pull_secrets',
+      {sa: 'seatunnel-runner'},
+    );
+
+    fireEvent.click(screen.getByTestId('k8s-pull-secret-override-btn'));
+    expect(screen.getByTestId('k8s-pull-secret-section')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', {name: zh.cluster.k8s.pullStrategyManual}));
+    expect(onChange).toHaveBeenCalledWith({strategy: 'manual', secretName: ''});
+
+    // 与主机 RBAC 联动：SA 未绑定且主机未授予 secrets 写权限（rbac_capabilities=[]）时自动收敛为 cluster_global。
+    onChange.mockClear();
+    listK8sNamespaceObjects.mockImplementation(async () => []);
+    rerender(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <K8sImagePullSecretField
+          hostId={8}
+          namespace='seatunnel-min'
+          image='harbor.corp.com/team/seatunnel:3.1.0'
+          serviceAccount='seatunnel-runner'
+          strategy='auto'
+          secretName=''
+          onChange={onChange}
+        />
+      </NextIntlClientProvider>,
+    );
+    await waitFor(() => {
+      expect(onChange).toHaveBeenCalledWith({strategy: 'cluster_global', secretName: ''});
+    });
+    expect(screen.getByTestId('k8s-pull-secret-hint').textContent).toContain('未开启自动代建 Secret');
   });
 });

@@ -1165,6 +1165,7 @@ export interface K8sAppTemplateRequest {
   image: string;
   version?: string;
   image_pull_policy?: string;
+  image_pull_strategy?: 'auto' | 'cluster_global' | 'manual';
   image_pull_secrets?: string[];
   service_account: string;
   master_cpu_cores?: number;
@@ -1207,6 +1208,8 @@ export interface K8sAppPrecheckRequest {
   name?: string;
   namespace?: string;
   image?: string;
+  image_pull_strategy?: 'auto' | 'cluster_global' | 'manual';
+  image_pull_secrets?: string[];
   service_account?: string;
   checkpoint_pvc?: string;
   config_source?: K8sAppConfigSource;

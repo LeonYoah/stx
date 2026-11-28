@@ -26,18 +26,10 @@ import (
 )
 
 const (
-	// jobObsCollectorInterval 是 Checkpoint / busy / backpressure 后台采集间隔。
-	// jobObsCollectorInterval is the background interval for Checkpoint / busy / backpressure collection.
-	jobObsCollectorInterval = 60 * time.Second
-	// jobObsCollectorWindowMs 是采集 busy/bp 时请求引擎的窗口。
-	// jobObsCollectorWindowMs is the engine window requested when collecting busy/bp.
+	jobObsCollectorInterval       = 60 * time.Second
 	jobObsCollectorWindowMs int64 = 180000
 )
 
-// StartJobObservabilityCollector 在 STX observability 开启时，后台采集运行中作业的 Checkpoint；
-// busy/backpressure（realtime）仅在作业开启引擎可观测性时采集。
-// StartJobObservabilityCollector starts background Checkpoint collection for running jobs when STX observability
-// is enabled; busy/backpressure (realtime) still requires the job's engine observability.
 func (s *Service) StartJobObservabilityCollector(ctx context.Context) {
 	if s == nil || s.repo == nil {
 		return
@@ -72,11 +64,7 @@ func (s *Service) collectJobObservabilityMetrics(ctx context.Context) {
 		if job == nil || !isRealtimeObservableStatus(job.Status) {
 			continue
 		}
-		// Checkpoint is core engine REST (/jobs/checkpoints); gate only on STX observability (checked above).
-		// Checkpoint 是引擎核心 REST（/jobs/checkpoints），只受上方 STX observability 开关约束。
 		s.collectOneJobCheckpoint(ctx, job, exporter)
-		// Busy / backpressure still require engine.observability on the job.
-		// 忙碌度 / 背压仍要求作业开启 engine.observability。
 		if jobHasEngineObservability(job) {
 			s.collectOneJobRealtime(ctx, job, exporter)
 		}
@@ -84,18 +72,14 @@ func (s *Service) collectJobObservabilityMetrics(ctx context.Context) {
 }
 
 func (s *Service) collectOneJobCheckpoint(ctx context.Context, job *JobInstance, exporter *jobPrometheusExporter) {
-	if job == nil || exporter == nil || s.engineClient == nil || s.runtimeResolver == nil {
+	if job == nil || exporter == nil || s.engineClient == nil {
 		return
 	}
 	if strings.TrimSpace(job.EngineJobID) == "" {
 		return
 	}
-	clusterID := clusterIDForJob(ctx, s, job, map[uint]uint{})
-	if clusterID == 0 {
-		return
-	}
-	endpoint, err := s.runtimeResolver.ResolveEngineEndpoint(ctx, clusterID, nil)
-	if err != nil || endpoint == nil {
+	endpoint := s.resolveJobRuntimeEndpoint(ctx, job)
+	if endpoint == nil {
 		return
 	}
 	overview, err := s.engineClient.GetJobCheckpointOverview(ctx, endpoint, job.EngineJobID)
@@ -119,8 +103,6 @@ func (s *Service) collectOneJobCheckpoint(ctx context.Context, job *JobInstance,
 			}
 		}
 		if cp := pipe.LatestFailed; cp != nil {
-			// Count presence of a latest failed as at least one failure signal when counts map is empty.
-			// counts 为空时，存在 LatestFailed 也至少记一次失败信号。
 			if pipe.Counts == nil {
 				failedTotal++
 			}
@@ -133,8 +115,6 @@ func (s *Service) collectOneJobRealtime(ctx context.Context, job *JobInstance, e
 	if job == nil || exporter == nil {
 		return
 	}
-	// Reuse the coalesced realtime path so master discovery / caches stay shared with the UI.
-	// 复用带合并的 realtime 路径，与 UI 共享 master 发现与缓存。
 	result, err := s.getJobRealtime(ctx, job, jobObsCollectorWindowMs)
 	if err != nil || result == nil || !result.Available {
 		return

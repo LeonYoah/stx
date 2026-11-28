@@ -27,6 +27,7 @@ import (
 	gosync "sync"
 	"time"
 
+	clusterapp "github.com/LeonYoah/stx/internal/apps/cluster"
 	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
 	"github.com/LeonYoah/stx/internal/seatunnel"
 )
@@ -219,9 +220,7 @@ func (s *Service) getJobRealtime(ctx context.Context, job *JobInstance, windowMs
 	}
 	clusterID := clusterIDForJob(ctx, s, job, map[uint]uint{})
 	result.ClusterID = clusterID
-	if clusterID > 0 {
-		result.WebUIPath = fmt.Sprintf("/api/v1/clusters/%d/webui/#/jobs/%s", clusterID, result.EngineJobID)
-	}
+	result.WebUIPath = s.resolveJobWebUIPath(ctx, job, clusterID, result.EngineJobID)
 	version := strings.TrimSpace(stringValue(job.SubmitSpec, "engine_version"))
 	if s.clusterVersionProvider != nil && clusterID > 0 {
 		if resolved, err := s.clusterVersionProvider.GetClusterVersion(ctx, clusterID); err == nil && strings.TrimSpace(resolved) != "" {
@@ -292,7 +291,7 @@ func (s *Service) fetchRealtimeCoalesced(ctx context.Context, client EngineRealt
 func (s *Service) fetchRealtime(ctx context.Context, client EngineRealtimeClient, job *JobInstance, clusterID uint, base *JobRealtimeResult) (*JobRealtimeResult, error) {
 	result := *base
 	candidates := s.realtimeCandidates(ctx, job, clusterID)
-	cacheKey := realtimeMasterCacheKey(clusterID, candidates)
+	cacheKey := realtimeMasterCacheKey(job, clusterID, candidates)
 	singleEndpoint := len(candidates) == 1
 	maxAttempts := 2
 	if singleEndpoint {
@@ -302,6 +301,9 @@ func (s *Service) fetchRealtime(ctx context.Context, client EngineRealtimeClient
 		master := s.locateRealtimeMaster(ctx, client, cacheKey, candidates)
 		if master == nil {
 			result.Reason = RealtimeReasonMasterUnreachable
+			if isApplicationJob(job) {
+				result.WebUIPath = ""
+			}
 			return &result, nil
 		}
 		vertices, edges, err := fetchRealtimeSeriesWithRetry(ctx, client, master, result.EngineJobID, result.WindowMs, singleEndpoint)
@@ -311,12 +313,18 @@ func (s *Service) fetchRealtime(ctx context.Context, client EngineRealtimeClient
 				continue
 			}
 			result.Reason = RealtimeReasonMasterUnreachable
+			if isApplicationJob(job) {
+				result.WebUIPath = ""
+			}
 			return &result, nil
 		}
 		result.FetchedAtMs = s.realtime.clock().UnixMilli()
 		return interpretRealtimeSeries(&result, job, vertices, edges), nil
 	}
 	result.Reason = RealtimeReasonMasterUnreachable
+	if isApplicationJob(job) {
+		result.WebUIPath = ""
+	}
 	return &result, nil
 }
 
@@ -424,34 +432,49 @@ func hasRealtimePoints(result *JobRealtimeResult) bool {
 	return false
 }
 
-func (s *Service) realtimeCandidates(ctx context.Context, job *JobInstance, clusterID uint) []*EngineEndpoint {
-	snapshot := endpointFromSubmitSpec(job.SubmitSpec)
-	taskDef := s.taskDefinitionForJob(ctx, job, nil)
-	if lister, ok := s.runtimeResolver.(ClusterEngineEndpointLister); ok && lister != nil && clusterID > 0 {
-		if endpoints, err := lister.ListEngineEndpoints(ctx, clusterID, taskDef); err == nil && len(endpoints) > 0 {
-			merged := make([]*EngineEndpoint, 0, len(endpoints))
-			for _, ep := range endpoints {
-				if mergedEP := mergeEndpointProtocolHints(ep, snapshot); mergedEP != nil {
-					merged = append(merged, mergedEP)
-				}
-			}
-			if len(merged) > 0 {
-				return merged
-			}
+func (s *Service) resolveJobWebUIPath(ctx context.Context, job *JobInstance, clusterID uint, engineJobID string) string {
+	if strings.TrimSpace(engineJobID) == "" || job == nil {
+		return ""
+	}
+	if isApplicationJob(job) {
+		if !isRealtimeObservableStatus(job.Status) {
+			return ""
 		}
-	}
-	if s.runtimeResolver != nil && clusterID > 0 {
-		if endpoint, err := s.runtimeResolver.ResolveEngineEndpoint(ctx, clusterID, taskDef); err == nil && endpoint != nil {
-			return []*EngineEndpoint{mergeEndpointProtocolHints(endpoint, snapshot)}
+		ephID := uintValue(job.SubmitSpec, submitSpecEphemeralClusterID)
+		if ephID == 0 {
+			return ""
 		}
+		ephCluster := s.getClusterByID(ctx, ephID)
+		if ephCluster == nil || !ephCluster.Capabilities().SupportsClusterWebUI || ephCluster.Status != clusterapp.ClusterStatusRunning {
+			return ""
+		}
+		if s.resolveJobRuntimeEndpoint(ctx, job) == nil {
+			return ""
+		}
+		return fmt.Sprintf("/api/v1/clusters/%d/webui/#/jobs/%s", ephID, engineJobID)
 	}
-	if snapshot != nil {
-		return []*EngineEndpoint{snapshot}
+	if clusterID == 0 {
+		return ""
 	}
-	return nil
+	if clusterObj := s.getClusterByID(ctx, clusterID); clusterObj != nil && !clusterObj.Capabilities().SupportsClusterWebUI {
+		return ""
+	}
+	return fmt.Sprintf("/api/v1/clusters/%d/webui/#/jobs/%s", clusterID, engineJobID)
 }
 
-func realtimeMasterCacheKey(clusterID uint, candidates []*EngineEndpoint) string {
+func (s *Service) realtimeCandidates(ctx context.Context, job *JobInstance, _ uint) []*EngineEndpoint {
+	return s.resolveJobRuntimeEndpoints(ctx, job)
+}
+
+func realtimeMasterCacheKey(job *JobInstance, clusterID uint, candidates []*EngineEndpoint) string {
+	if isApplicationJob(job) {
+		if appID := strings.TrimSpace(stringValue(job.SubmitSpec, submitSpecAppIDKey)); appID != "" {
+			return "app:" + appID
+		}
+		if job.ID > 0 {
+			return "job:" + strconv.FormatUint(uint64(job.ID), 10)
+		}
+	}
 	if clusterID > 0 {
 		return "cluster:" + strconv.FormatUint(uint64(clusterID), 10)
 	}

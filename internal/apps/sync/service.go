@@ -31,6 +31,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	gosync "sync"
 	"time"
 
 	"github.com/LeonYoah/stx/internal/apps/audit"
@@ -83,9 +84,44 @@ type Service struct {
 
 	cdcAlerts cdcDelayAlertState
 
-	appClusterProvider ApplicationClusterProvider
-	appBackends        []ApplicationBackend
-	k8sClientManager   *k8s.ClientManager
+	appClusterProvider  ApplicationClusterProvider
+	appBackends         []ApplicationBackend
+	k8sClientManager    *k8s.ClientManager
+	appJobFailureHookMu gosync.RWMutex
+	appJobFailureHook   AppJobFailureHook
+}
+
+type AppJobFailureHook func(ctx context.Context, templateClusterID uint, ephemeralClusterID uint, jobID uint, applicationID string)
+
+func (s *Service) SetAppJobFailureHook(hook AppJobFailureHook) {
+	if s == nil {
+		return
+	}
+	s.appJobFailureHookMu.Lock()
+	s.appJobFailureHook = hook
+	s.appJobFailureHookMu.Unlock()
+}
+
+func (s *Service) notifyAppJobFailure(ctx context.Context, instance *JobInstance) {
+	if s == nil || instance == nil {
+		return
+	}
+	s.appJobFailureHookMu.RLock()
+	hook := s.appJobFailureHook
+	s.appJobFailureHookMu.RUnlock()
+	if hook == nil {
+		return
+	}
+	templateClusterID := clusterIDForJob(ctx, s, instance, nil)
+	ephemeralClusterID := uintValue(instance.SubmitSpec, submitSpecEphemeralClusterID)
+	jobID := instance.ID
+	appID := strings.TrimSpace(stringValue(instance.SubmitSpec, submitSpecAppIDKey))
+	detached := context.WithoutCancel(ctx)
+	go func() {
+		hookCtx, cancel := context.WithTimeout(detached, 10*time.Second)
+		defer cancel()
+		hook(hookCtx, templateClusterID, ephemeralClusterID, jobID, appID)
+	}()
 }
 
 type ClusterVersionProvider interface {
@@ -1197,7 +1233,10 @@ func (s *Service) PreviewTask(ctx context.Context, id uint, createdBy uint, opts
 	if err := s.validateTargetClusterAllowed(ctx, task.ClusterID); err != nil {
 		return nil, err
 	}
-	now := time.Now()
+	if clusterObj := s.getClusterByID(ctx, task.ClusterID); clusterObj != nil && !clusterObj.Capabilities().SupportsPreview {
+		return nil, ErrPreviewUnsupportedForCluster
+	}
+	now := time.Now().UTC()
 	previewPlatformJobID := s.nextJobID()
 	instance := &JobInstance{
 		TaskID:        task.ID,
@@ -1877,15 +1916,23 @@ func (s *Service) CancelJob(ctx context.Context, id uint, stopWithSavepoint bool
 
 		isDoingSavepoint := strings.EqualFold(strings.TrimSpace(stringValue(instance.ResultPreview, "job_status")), "DOING_SAVEPOINT")
 		if !stopWithSavepoint && isDoingSavepoint {
-			now := time.Now()
+			now := time.Now().UTC()
 			if submitSpecExecutionMode(instance.SubmitSpec) == "local" {
 				_ = s.stopLocalJob(ctx, instance)
+			} else if isApplicationJob(instance) {
+				if backend, template := s.applicationBackendForJob(ctx, instance); backend != nil && template != nil {
+					_, _ = backend.Cancel(ctx, template, instance, false)
+				}
+				if ephID := uintValue(instance.SubmitSpec, submitSpecEphemeralClusterID); ephID > 0 && s.appClusterProvider != nil {
+					_ = s.appClusterProvider.UpdateEphemeralAppClusterStatus(ctx, ephID, clusterapp.ClusterStatusStopped, "", "", &now)
+				}
 			} else if s.engineClient != nil && strings.TrimSpace(instance.EngineJobID) != "" {
 				if endpoint := s.resolveJobEngineEndpoint(ctx, instance); endpoint != nil {
 					_ = s.engineClient.StopJob(ctx, endpoint, instance.EngineJobID, false)
 				}
 			}
 			instance.Status = JobStatusCanceled
+			instance.ErrorMessage = ""
 			instance.FinishedAt = &now
 			if instance.ResultPreview == nil {
 				instance.ResultPreview = JSONMap{}
@@ -1903,7 +1950,7 @@ func (s *Service) CancelJob(ctx context.Context, id uint, stopWithSavepoint bool
 		return instance, nil
 	}
 	previousStatus := instance.Status
-	s.applyCancelDeadline(ctx, instance, time.Now())
+	s.applyCancelDeadline(ctx, instance, time.Now().UTC())
 	if err := s.repo.UpdateJobStatus(ctx, instance.ID, []JobStatus{JobStatusPending, JobStatusRunning}, map[string]any{
 		"status":         JobStatusCancelRequested,
 		"error_message":  "",
@@ -1915,6 +1962,7 @@ func (s *Service) CancelJob(ctx context.Context, id uint, stopWithSavepoint bool
 		return nil, err
 	}
 	instance.Status = JobStatusCancelRequested
+	instance.ErrorMessage = ""
 
 	targetStatus := JobStatusCancelling
 	var stopUnknownErr error
@@ -1966,9 +2014,10 @@ func (s *Service) CancelJob(ctx context.Context, id uint, stopWithSavepoint bool
 		}
 	}
 
-	now := time.Now()
+	now := time.Now().UTC()
 	instance.Status = targetStatus
-	if targetStatus == JobStatusCancelling {
+	instance.ErrorMessage = ""
+	if !isFinalNormalizedJobStatus(targetStatus) {
 		instance.FinishedAt = nil
 		instance.ResultPreview = mergeJobRuntimeInfo(instance.ResultPreview, &EngineJobInfo{
 			JobID:     instance.EngineJobID,
@@ -1981,7 +2030,7 @@ func (s *Service) CancelJob(ctx context.Context, id uint, stopWithSavepoint bool
 			JobID:        instance.EngineJobID,
 			JobName:      strings.TrimSpace(stringValue(instance.SubmitSpec, "job_name")),
 			JobStatus:    "CANCELED",
-			FinishedTime: now.Format(time.DateTime),
+			FinishedTime: now.Format(time.RFC3339),
 		})
 	}
 	if stopUnknownErr != nil {
@@ -2518,10 +2567,8 @@ func (s *Service) resolveClusterCallbackBaseURL(ctx context.Context, clusterID u
 	}
 	if base == "" && s.clusterIsKubernetes(ctx, clusterID) {
 		if c := s.getClusterByID(ctx, clusterID); c != nil {
-			if cfg := c.K8sSessionConfig(); cfg != nil && strings.TrimSpace(cfg.STXCallbackURL) != "" {
-				base = strings.TrimRight(strings.TrimSpace(cfg.STXCallbackURL), "/")
-			} else if appCfg := c.K8sApplicationConfig(); appCfg != nil && strings.TrimSpace(appCfg.STXCallbackURL) != "" {
-				base = strings.TrimRight(strings.TrimSpace(appCfg.STXCallbackURL), "/")
+			if spec := c.K8sCompanionProxyConfig(); spec != nil && strings.TrimSpace(spec.STXCallbackURL) != "" {
+				base = strings.TrimRight(strings.TrimSpace(spec.STXCallbackURL), "/")
 			}
 		}
 	}

@@ -23,24 +23,35 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/LeonYoah/stx/internal/apps/audit"
 	clusterapp "github.com/LeonYoah/stx/internal/apps/cluster"
 	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
 	"github.com/LeonYoah/stx/internal/logger"
 	"github.com/LeonYoah/stx/internal/pkg/infra"
 	"github.com/LeonYoah/stx/internal/pkg/k8s"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 )
 
 const (
-	submitSpecAppBackendKey      = "execution_backend"
-	submitSpecAppIDKey           = "application_id"
-	submitSpecAppNamespaceKey    = "application_namespace"
-	submitSpecEphemeralClusterID = "ephemeral_cluster_id"
-	submitSpecRestoreJobIDKey    = "restore_job_id"
-	appBackendNameK8s            = "kubernetes_application"
+	submitSpecAppBackendKey        = "execution_backend"
+	submitSpecAppIDKey             = "application_id"
+	submitSpecAppNamespaceKey      = "application_namespace"
+	submitSpecAppMasterHTTPPortKey = "master_http_port"
+	submitSpecAppAccessModeKey     = "access_mode"
+	submitSpecEphemeralClusterID   = "ephemeral_cluster_id"
+	submitSpecRestoreJobIDKey      = "restore_job_id"
+	appBackendNameK8s              = "kubernetes_application"
+
+	k8sAppCanceledAnnotationKey = "stx.seatunnel.apache.org/canceled"
+	appFailureLogTailLines      = 200
+	appFailureSummaryMaxRunes   = 512
 )
 
 type ApplicationClusterProvider interface {
@@ -109,7 +120,7 @@ type ApplicationBackend interface {
 	Submit(ctx context.Context, input *ApplicationSubmitInput) (*ApplicationSubmitOutput, error)
 	ReconcileBatch(ctx context.Context, template *clusterapp.Cluster, jobs []*JobInstance) ([]*ApplicationObserveResult, error)
 	Cancel(ctx context.Context, template *clusterapp.Cluster, job *JobInstance, stopWithSavepoint bool) (*ApplicationCancelOutput, error)
-	GetLogs(ctx context.Context, template *clusterapp.Cluster, job *JobInstance, role, podName string, tailLines int, keyword, level string) (*JobLogsResult, error)
+	GetLogs(ctx context.Context, template *clusterapp.Cluster, job *JobInstance, offset string, limitBytes int, role, podName string, tailLines int, keyword, level string) (*JobLogsResult, error)
 	GetEvents(ctx context.Context, template *clusterapp.Cluster, job *JobInstance) ([]ApplicationK8sEvent, error)
 }
 
@@ -234,6 +245,11 @@ func (s *Service) submitApplicationTaskInstance(
 		runtimeOverrides = opts.ApplicationOverrides
 	}
 	overrides := extractTaskApplicationOverrides(task.Definition, runtimeOverrides)
+	taskForObs := *task
+	if strings.TrimSpace(taskForObs.EngineVersion) == "" && template != nil {
+		taskForObs.EngineVersion = template.Version
+	}
+	submitBody, observability := s.applyObservabilityInjection(ctx, &taskForObs, submitBody, submitFormat)
 
 	out, err := backend.Submit(ctx, &ApplicationSubmitInput{
 		Cluster:       template,
@@ -259,22 +275,25 @@ func (s *Service) submitApplicationTaskInstance(
 		return nil, err
 	}
 
-	now := time.Now()
+	now := time.Now().UTC()
 	spec := JSONMap{
-		"mode":                    task.Mode,
-		"engine_version":          defaultString(task.EngineVersion, template.Version),
-		"cluster_id":              task.ClusterID,
-		"format":                  submitFormat,
-		"submitted_content":       string(submitBody),
-		"submitted_format":        submitFormat,
-		"job_name":                jobName,
-		"trigger_source":          triggerSourceForSubmit(runType, opts),
-		"platform_job_id":         platformJobID,
-		"start_with_savepoint":    startWithSavepoint,
-		submitSpecAppBackendKey:   backend.Name(),
-		submitSpecAppIDKey:        out.ApplicationID,
-		submitSpecAppNamespaceKey: out.Namespace,
-		submitStopTimeoutSecsKey:  int(effectiveStopTimeout(task) / time.Second),
+		"mode":                         task.Mode,
+		"engine_version":               defaultString(task.EngineVersion, template.Version),
+		"cluster_id":                   task.ClusterID,
+		"format":                       submitFormat,
+		"submitted_content":            string(submitBody),
+		"submitted_format":             submitFormat,
+		"job_name":                     jobName,
+		"trigger_source":               triggerSourceForSubmit(runType, opts),
+		"platform_job_id":              platformJobID,
+		"start_with_savepoint":         startWithSavepoint,
+		"observability":                observability.toMap(),
+		submitSpecAppBackendKey:        backend.Name(),
+		submitSpecAppIDKey:             out.ApplicationID,
+		submitSpecAppNamespaceKey:      out.Namespace,
+		submitSpecAppMasterHTTPPortKey: out.MasterHTTPPort,
+		submitSpecAppAccessModeKey:     string(out.AccessMode),
+		submitStopTimeoutSecsKey:       int(effectiveStopTimeout(task) / time.Second),
 	}
 	if restoreJobID != "" {
 		spec[submitSpecRestoreJobIDKey] = restoreJobID
@@ -411,12 +430,28 @@ func (s *Service) applyApplicationObservation(ctx context.Context, instance *Job
 	if previousStatus == JobStatusRunning && nextStatus == JobStatusPending {
 		nextStatus = JobStatusRunning
 	}
-	if isCancellingJobStatus(previousStatus) && (nextStatus == JobStatusPending || nextStatus == JobStatusRunning) {
-		nextStatus = previousStatus
+	if isCancellingJobStatus(previousStatus) {
+		switch {
+		case nextStatus == JobStatusPending || nextStatus == JobStatusRunning:
+			nextStatus = previousStatus
+		case nextStatus == JobStatusFailed && isDeadlineExceededFailure(obs.ErrorMessage):
+			nextStatus = JobStatusCanceled
+			obs.RuntimeStatus = "CANCELED"
+			obs.ErrorMessage = ""
+			obs.ClusterStatus = clusterapp.ClusterStatusStopped
+		case nextStatus == JobStatusSuccess && previousStatus != JobStatusDoingSavepoint:
+			nextStatus = JobStatusCanceled
+			obs.RuntimeStatus = "CANCELED"
+			obs.ErrorMessage = ""
+			obs.ClusterStatus = clusterapp.ClusterStatusStopped
+		}
 	}
 	if obs.ObserveMissing {
 		if isCancellingJobStatus(previousStatus) {
 			nextStatus = JobStatusCanceled
+			obs.RuntimeStatus = "CANCELED"
+			obs.ErrorMessage = ""
+			obs.ClusterStatus = clusterapp.ClusterStatusStopped
 		} else {
 			nextStatus = JobStatusFailed
 			if obs.ErrorMessage == "" {
@@ -426,37 +461,52 @@ func (s *Service) applyApplicationObservation(ctx context.Context, instance *Job
 	}
 
 	now := time.Now().UTC()
+	terminal := isFinalNormalizedJobStatus(nextStatus)
 	updates := map[string]any{
 		"last_synced_at":  &now,
 		"sync_state":      JobSyncStateOK,
 		"sync_fail_count": 0,
 	}
+	if instance.ResultPreview == nil {
+		instance.ResultPreview = JSONMap{}
+	}
 	if obs.EngineJobInfo != nil {
 		instance.ResultPreview = mergeJobRuntimeInfo(instance.ResultPreview, obs.EngineJobInfo)
-	} else {
-		if instance.ResultPreview == nil {
-			instance.ResultPreview = JSONMap{}
-		}
-		if obs.RuntimeStatus != "" {
-			instance.ResultPreview["job_status"] = obs.RuntimeStatus
-		}
-		if obs.MasterPodName != "" {
-			instance.ResultPreview["master_pod_name"] = obs.MasterPodName
-		}
-		if obs.MasterPodIP != "" {
-			instance.ResultPreview["master_pod_ip"] = obs.MasterPodIP
+	} else if obs.RuntimeStatus != "" {
+		instance.ResultPreview["job_status"] = obs.RuntimeStatus
+	}
+	if obs.MasterPodName != "" {
+		instance.ResultPreview["master_pod_name"] = obs.MasterPodName
+	}
+	if obs.MasterPodIP != "" {
+		instance.ResultPreview["master_pod_ip"] = obs.MasterPodIP
+	}
+
+	var observedMetrics map[string]interface{}
+	if obs.EngineJobInfo != nil && obs.EngineJobInfo.Metrics != nil {
+		observedMetrics = obs.EngineJobInfo.Metrics
+		instance.ResultPreview = maybeRecordMetricsLog(instance.ResultPreview, observedMetrics, now, terminal)
+	} else if terminal && !hasFinalMetricsLog(instance.ResultPreview) {
+		if existing := mapValue(instance.ResultPreview, "metrics"); len(existing) > 0 {
+			observedMetrics = existing
+			instance.ResultPreview = maybeRecordMetricsLog(instance.ResultPreview, existing, now, true)
 		}
 	}
+
 	updates["result_preview"] = instance.ResultPreview
 	updates["status"] = nextStatus
-	if obs.ErrorMessage != "" {
+	if nextStatus == JobStatusCanceled {
+		updates["error_message"] = ""
+		instance.ErrorMessage = ""
+	} else if obs.ErrorMessage != "" {
 		updates["error_message"] = obs.ErrorMessage
 		instance.ErrorMessage = obs.ErrorMessage
 	}
 	var finishedAt *time.Time
-	if isFinalNormalizedJobStatus(nextStatus) {
+	if terminal {
 		if obs.FinishedAt != nil {
-			finishedAt = obs.FinishedAt
+			fin := obs.FinishedAt.UTC()
+			finishedAt = &fin
 		} else {
 			finishedAt = &now
 		}
@@ -475,9 +525,19 @@ func (s *Service) applyApplicationObservation(ctx context.Context, instance *Job
 	instance.SyncState = JobSyncStateOK
 	instance.SyncFailCount = 0
 
+	if terminal {
+		finalMetrics := observedMetrics
+		if finalMetrics == nil {
+			finalMetrics = mapValue(instance.ResultPreview, "metrics")
+		}
+		getJobPrometheusExporter().observeJobMetrics(instance, finalMetrics)
+	} else if observedMetrics != nil {
+		getJobPrometheusExporter().observeJobMetrics(instance, observedMetrics)
+	}
+
 	if ephID := uintValue(instance.SubmitSpec, submitSpecEphemeralClusterID); ephID > 0 && s.appClusterProvider != nil {
 		clusterStatus := obs.ClusterStatus
-		if clusterStatus == "" {
+		if clusterStatus == "" || terminal {
 			switch nextStatus {
 			case JobStatusRunning, JobStatusDoingSavepoint, JobStatusCancelling:
 				clusterStatus = clusterapp.ClusterStatusRunning
@@ -495,6 +555,9 @@ func (s *Service) applyApplicationObservation(ctx context.Context, instance *Job
 	_ = s.syncExecutionFromJob(ctx, instance)
 	if previousStatus != nextStatus {
 		s.reportJobTransition(ctx, instance, previousStatus)
+		if nextStatus == JobStatusFailed {
+			s.notifyAppJobFailure(ctx, instance)
+		}
 	}
 	return instance, nil
 }
@@ -534,17 +597,7 @@ func (s *Service) GetJobLogsWithAppOptions(ctx context.Context, actor executiona
 		return nil, err
 	}
 	s.markJobWatched(id)
-	if isApplicationJob(instance) {
-		backend, template := s.applicationBackendForJob(ctx, instance)
-		if backend != nil && template != nil {
-			res, logErr := backend.GetLogs(ctx, template, instance, role, podName, tailLines, keyword, level)
-			if logErr != nil {
-				return nil, logErr
-			}
-			return attachJobMetricsLog(res, instance), nil
-		}
-	}
-	return s.getJobLogsWithOptions(ctx, id, offset, limitBytes, keyword, level, role, podName, tailLines)
+	return s.getJobLogsForInstance(ctx, instance, offset, limitBytes, keyword, level, role, podName, tailLines)
 }
 
 type K8sApplicationBackend struct {
@@ -651,9 +704,9 @@ func (b *K8sApplicationBackend) ReconcileBatch(ctx context.Context, template *cl
 		if appID == "" {
 			continue
 		}
+		ns := defaultString(strings.TrimSpace(stringValue(job.SubmitSpec, submitSpecAppNamespaceKey)), tplCfg.Namespace)
 		st, found := listed[appID]
 		if !found || st == nil {
-			ns := defaultString(strings.TrimSpace(stringValue(job.SubmitSpec, submitSpecAppNamespaceKey)), tplCfg.Namespace)
 			if ns != tplCfg.Namespace {
 				if single, getErr := appMgr.GetApplicationStatus(ctx, tplCfg.HostID, ns, appID); getErr == nil && single != nil && single.State != k8s.AppStateUnknown {
 					st = single
@@ -688,35 +741,306 @@ func (b *K8sApplicationBackend) ReconcileBatch(ctx context.Context, template *cl
 			obs.Status = JobStatusSuccess
 			obs.ClusterStatus = clusterapp.ClusterStatusStopped
 		case k8s.AppStateFailed:
-			obs.Status = JobStatusFailed
-			obs.ClusterStatus = clusterapp.ClusterStatusError
+			if b.isZeroDeleteCanceledJob(ctx, tplCfg.HostID, ns, appID, job, st) {
+				obs.Status = JobStatusCanceled
+				obs.RuntimeStatus = "CANCELED"
+				obs.ErrorMessage = ""
+				obs.ClusterStatus = clusterapp.ClusterStatusStopped
+			} else {
+				obs.Status = JobStatusFailed
+				obs.ClusterStatus = clusterapp.ClusterStatusError
+			}
 		default:
 			obs.Status = JobStatusPending
 			obs.ClusterStatus = clusterapp.ClusterStatusDeploying
 		}
 
-		if b.engineClient != nil && tplCfg.AccessMode == k8s.AccessModeInCluster && tplCfg.MasterHTTPPort != nil && *tplCfg.MasterHTTPPort > 0 && st.MasterPodIP != "" && strings.TrimSpace(job.EngineJobID) != "" {
-			ep := &EngineEndpoint{
-				BaseURL: fmt.Sprintf("http://%s:%d", st.MasterPodIP, *tplCfg.MasterHTTPPort),
-				APIMode: "v2",
-			}
-			if info, infoErr := b.engineClient.GetJobInfo(ctx, ep, job.EngineJobID); infoErr == nil && info != nil {
-				obs.EngineJobInfo = info
-				if normalized, ok := normalizeEngineStatusIfPresent(info.JobStatus); ok {
-					obs.Status = normalized
-					obs.RuntimeStatus = info.JobStatus
-				}
-				if info.ErrorMsg != nil {
-					if msg := strings.TrimSpace(fmt.Sprint(info.ErrorMsg)); msg != "" && msg != "<nil>" {
-						obs.ErrorMessage = msg
+		if b.engineClient != nil && obs.Status != JobStatusCanceled && strings.TrimSpace(job.EngineJobID) != "" && appMasterPodCanServeHTTP(st) {
+			if ep := resolveApplicationMasterEndpoint(ctx, b.k8sManager, template, nil, job, st.MasterPodName, st.MasterPodIP); ep != nil {
+				if info, infoErr := b.engineClient.GetJobInfo(ctx, ep, job.EngineJobID); infoErr == nil && info != nil {
+					obs.EngineJobInfo = info
+					if normalized, ok := normalizeEngineStatusIfPresent(info.JobStatus); ok {
+						obs.Status = normalized
+						obs.RuntimeStatus = info.JobStatus
+					}
+					if info.ErrorMsg != nil {
+						if msg := strings.TrimSpace(fmt.Sprint(info.ErrorMsg)); msg != "" && msg != "<nil>" {
+							obs.ErrorMessage = msg
+						}
 					}
 				}
+			}
+		}
+
+		if obs.Status == JobStatusFailed && isGenericK8sJobFailure(obs.ErrorMessage) {
+			if detail := b.extractFailedAppPodError(ctx, appMgr, tplCfg.HostID, ns, appID, st); detail != "" {
+				obs.ErrorMessage = detail
 			}
 		}
 
 		out = append(out, obs)
 	}
 	return out, nil
+}
+
+func appMasterPodCanServeHTTP(st *k8s.ApplicationRuntimeStatus) bool {
+	if st == nil {
+		return false
+	}
+	if st.State == k8s.AppStateRunning {
+		return true
+	}
+	hasMasterSummary := false
+	for _, p := range st.Pods {
+		if strings.EqualFold(strings.TrimSpace(p.Role), k8s.AppRoleMaster) {
+			hasMasterSummary = true
+			if strings.EqualFold(strings.TrimSpace(p.Phase), "Running") {
+				return true
+			}
+		}
+	}
+	return !hasMasterSummary && st.State != k8s.AppStateFailed && st.State != k8s.AppStateSucceeded
+}
+
+func isDeadlineExceededFailure(msg string) bool {
+	lower := strings.ToLower(strings.TrimSpace(msg))
+	return strings.Contains(lower, "deadlineexceeded") || strings.Contains(lower, "active longer than specified deadline")
+}
+
+func isGenericK8sJobFailure(msg string) bool {
+	trimmed := strings.TrimSpace(msg)
+	if trimmed == "" {
+		return true
+	}
+	lower := strings.ToLower(trimmed)
+	return strings.Contains(lower, "backofflimitexceeded") ||
+		strings.Contains(lower, "reached the specified backoff limit") ||
+		lower == "kubernetes job failed" ||
+		lower == "kubernetes job pod failed"
+}
+
+func (b *K8sApplicationBackend) isZeroDeleteCanceledJob(ctx context.Context, hostID uint, namespace, appID string, job *JobInstance, st *k8s.ApplicationRuntimeStatus) bool {
+	if st == nil || st.State != k8s.AppStateFailed || !isDeadlineExceededFailure(st.FailureReason) {
+		return false
+	}
+	if job != nil {
+		if job.Status == JobStatusCanceled || isCancellingJobStatus(job.Status) {
+			return true
+		}
+		if strings.TrimSpace(stringValue(job.ResultPreview, cancelRequestedAtKey)) != "" {
+			return true
+		}
+	}
+	return b.jobHasCanceledAnnotation(ctx, hostID, namespace, appID)
+}
+
+func (b *K8sApplicationBackend) jobHasCanceledAnnotation(ctx context.Context, hostID uint, namespace, appID string) bool {
+	if b == nil || b.k8sManager == nil || hostID == 0 || strings.TrimSpace(appID) == "" {
+		return false
+	}
+	cs, err := b.k8sManager.Clientset(ctx, hostID)
+	if err != nil || cs == nil {
+		return false
+	}
+	k8sJob, err := cs.BatchV1().Jobs(namespace).Get(ctx, appID, metav1.GetOptions{})
+	if err != nil || k8sJob == nil || k8sJob.Annotations == nil {
+		return false
+	}
+	return strings.EqualFold(strings.TrimSpace(k8sJob.Annotations[k8sAppCanceledAnnotationKey]), "true")
+}
+
+func (b *K8sApplicationBackend) markJobCanceledAnnotation(ctx context.Context, hostID uint, namespace, appID string) {
+	if b == nil || b.k8sManager == nil || hostID == 0 || strings.TrimSpace(appID) == "" {
+		return
+	}
+	cs, err := b.k8sManager.Clientset(ctx, hostID)
+	if err != nil || cs == nil {
+		return
+	}
+	patchBytes, err := json.Marshal(map[string]any{
+		"metadata": map[string]any{
+			"annotations": map[string]string{
+				k8sAppCanceledAnnotationKey: "true",
+			},
+		},
+	})
+	if err != nil {
+		return
+	}
+	_, _ = cs.BatchV1().Jobs(namespace).Patch(ctx, appID, types.MergePatchType, patchBytes, metav1.PatchOptions{})
+}
+
+func (b *K8sApplicationBackend) extractFailedAppPodError(ctx context.Context, appMgr *k8s.ApplicationManager, hostID uint, namespace, appID string, st *k8s.ApplicationRuntimeStatus) string {
+	if appMgr == nil || st == nil {
+		return ""
+	}
+	targetPod := strings.TrimSpace(st.MasterPodName)
+	if targetPod == "" {
+		for _, p := range st.Pods {
+			if strings.EqualFold(p.Role, k8s.AppRoleMaster) && strings.TrimSpace(p.Name) != "" {
+				targetPod = strings.TrimSpace(p.Name)
+				break
+			}
+		}
+	}
+	if targetPod == "" {
+		for _, p := range st.Pods {
+			if strings.EqualFold(p.Phase, "Failed") && strings.TrimSpace(p.Name) != "" {
+				targetPod = strings.TrimSpace(p.Name)
+				break
+			}
+		}
+	}
+	if targetPod != "" {
+		if rawLogs, err := appMgr.GetApplicationPodLogs(ctx, hostID, namespace, appID, targetPod, appFailureLogTailLines, nil); err == nil {
+			if summary := extractApplicationFailureSummary(rawLogs); summary != "" {
+				return summary
+			}
+		}
+	}
+	return summarizeFailedAppPodHints(st.Pods)
+}
+
+func summarizeFailedAppPodHints(pods []k8s.ApplicationPodSummary) string {
+	hints := make([]string, 0, len(pods))
+	for _, p := range pods {
+		reason := strings.TrimSpace(p.WaitingReason)
+		if reason == "" || strings.EqualFold(reason, "Error") || strings.EqualFold(reason, "Completed") {
+			continue
+		}
+		if msg := strings.TrimSpace(p.Message); msg != "" {
+			hints = append(hints, fmt.Sprintf("%s: %s (%s)", p.Name, reason, msg))
+		} else {
+			hints = append(hints, fmt.Sprintf("%s: %s", p.Name, reason))
+		}
+	}
+	if len(hints) == 0 {
+		return ""
+	}
+	return truncateFailureSummary(audit.RedactText(strings.Join(hints, "; ")))
+}
+
+var (
+	javaExceptionLinePattern = regexp.MustCompile(`([a-zA-Z0-9_.$]+(?:Exception|Error))\s*:\s*(.+)`)
+	errorLogPrefixPattern    = regexp.MustCompile(`^\d{4}[-/]\d{2}[-/]\d{2}[T\s]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?\s+(?:ERROR|FATAL)\s+(?:\[[^\]]*\]\s*)*(?:-\s*)?`)
+)
+
+func extractApplicationFailureSummary(rawLogs string) string {
+	normalized := normalizeLogNewlines(rawLogs)
+	if strings.TrimSpace(normalized) == "" {
+		return ""
+	}
+	rawLines := strings.Split(normalized, "\n")
+	lines := make([]string, 0, len(rawLines))
+	for _, raw := range rawLines {
+		line := strings.TrimSpace(raw)
+		if line != "" {
+			lines = append(lines, line)
+		}
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+
+	var causedByCandidate string
+	var exceptionCandidate string
+	var errorLineCandidate string
+
+	for i := len(lines) - 1; i >= 0; i-- {
+		line := lines[i]
+		if strings.HasPrefix(line, "at ") || strings.HasPrefix(line, "... ") {
+			continue
+		}
+		if strings.HasPrefix(line, "Caused by:") {
+			detail := strings.TrimSpace(strings.TrimPrefix(line, "Caused by:"))
+			if detail != "" {
+				if causedByCandidate == "" || (hasConcreteFailureDetail(detail) && !hasConcreteFailureDetail(causedByCandidate)) {
+					causedByCandidate = detail
+				}
+				if hasConcreteFailureDetail(causedByCandidate) {
+					break
+				}
+			}
+			continue
+		}
+		if exceptionCandidate == "" && isExceptionFailureLine(line) {
+			exceptionCandidate = stripLeadingLogPrefix(line)
+		}
+		if errorLineCandidate == "" && isErrorLogLine(line) {
+			cleaned := stripLeadingLogPrefix(line)
+			if cleaned != "" && !isBoilerplateErrorLine(cleaned) {
+				errorLineCandidate = cleaned
+			}
+		}
+	}
+
+	chosen := causedByCandidate
+	if chosen == "" {
+		chosen = exceptionCandidate
+	}
+	if chosen == "" {
+		chosen = errorLineCandidate
+	}
+	if chosen == "" {
+		return ""
+	}
+	return truncateFailureSummary(audit.RedactText(chosen))
+}
+
+func hasConcreteFailureDetail(line string) bool {
+	lower := strings.ToLower(line)
+	if strings.Contains(line, "ErrorCode:[") ||
+		strings.Contains(lower, "is forbidden") ||
+		strings.Contains(lower, "cannot create resource") ||
+		strings.Contains(lower, "assertconnectorexception") ||
+		strings.Contains(lower, "optionvalidationexception") ||
+		strings.Contains(lower, "access denied") {
+		return true
+	}
+	idx := strings.Index(line, ":")
+	return idx > 0 && strings.TrimSpace(line[idx+1:]) != ""
+}
+
+func isExceptionFailureLine(line string) bool {
+	lower := strings.ToLower(line)
+	if strings.Contains(lower, "is forbidden") || strings.Contains(lower, "cannot create resource") || strings.Contains(line, "ErrorCode:[") {
+		return true
+	}
+	if match := javaExceptionLinePattern.FindStringSubmatch(line); len(match) >= 3 {
+		return strings.TrimSpace(match[2]) != ""
+	}
+	return false
+}
+
+func isErrorLogLine(line string) bool {
+	return strings.Contains(line, " ERROR ") || strings.Contains(line, "[ERROR]") || strings.Contains(line, " FATAL ")
+}
+
+func isBoilerplateErrorLine(line string) bool {
+	lower := strings.ToLower(strings.TrimSpace(line))
+	return strings.HasSuffix(lower, "failed with exception:") ||
+		strings.HasSuffix(lower, "failed with exception") ||
+		lower == "exception in thread \"main\""
+}
+
+func stripLeadingLogPrefix(line string) string {
+	trimmed := strings.TrimSpace(line)
+	if loc := errorLogPrefixPattern.FindStringIndex(trimmed); loc != nil && loc[0] == 0 {
+		stripped := strings.TrimSpace(trimmed[loc[1]:])
+		if stripped != "" {
+			return stripped
+		}
+	}
+	return trimmed
+}
+
+func truncateFailureSummary(raw string) string {
+	cleaned := strings.Join(strings.Fields(strings.TrimSpace(raw)), " ")
+	runes := []rune(cleaned)
+	if len(runes) <= appFailureSummaryMaxRunes {
+		return cleaned
+	}
+	return string(runes[:appFailureSummaryMaxRunes-3]) + "..."
 }
 
 func normalizeEngineStatusIfPresent(raw string) (JobStatus, bool) {
@@ -757,16 +1081,12 @@ func (b *K8sApplicationBackend) Cancel(ctx context.Context, template *clusterapp
 	}
 
 	if stopWithSavepoint {
-		if tplCfg.AccessMode != k8s.AccessModeInCluster || tplCfg.MasterHTTPPort == nil || *tplCfg.MasterHTTPPort <= 0 || b.engineClient == nil {
+		if b.engineClient == nil {
 			return nil, ErrApplicationSavepointUnavailable
 		}
-		targetHost := fmt.Sprintf("%s.%s.svc.cluster.local", appID, ns)
-		if podIP := strings.TrimSpace(stringValue(job.ResultPreview, "master_pod_ip")); podIP != "" {
-			targetHost = podIP
-		}
-		ep := &EngineEndpoint{
-			BaseURL: fmt.Sprintf("http://%s:%d", targetHost, *tplCfg.MasterHTTPPort),
-			APIMode: "v2",
+		ep := resolveApplicationMasterEndpoint(ctx, b.k8sManager, template, nil, job, "", "")
+		if ep == nil {
+			return nil, ErrApplicationSavepointUnavailable
 		}
 		if err := b.engineClient.StopJob(ctx, ep, job.EngineJobID, true); err != nil {
 			return nil, err
@@ -774,13 +1094,14 @@ func (b *K8sApplicationBackend) Cancel(ctx context.Context, template *clusterapp
 		return &ApplicationCancelOutput{Completed: false}, nil
 	}
 
+	b.markJobCanceledAnnotation(ctx, tplCfg.HostID, ns, appID)
 	if err := k8s.NewApplicationManager(b.k8sManager).CancelApplication(ctx, tplCfg.HostID, ns, appID); err != nil {
 		return nil, err
 	}
 	return &ApplicationCancelOutput{Completed: true}, nil
 }
 
-func (b *K8sApplicationBackend) GetLogs(ctx context.Context, template *clusterapp.Cluster, job *JobInstance, role, podName string, tailLines int, keyword, level string) (*JobLogsResult, error) {
+func (b *K8sApplicationBackend) GetLogs(ctx context.Context, template *clusterapp.Cluster, job *JobInstance, offset string, limitBytes int, role, podName string, tailLines int, keyword, level string) (*JobLogsResult, error) {
 	if b.k8sManager == nil || template == nil || job == nil {
 		return nil, ErrJobLogsUnavailable
 	}
@@ -793,54 +1114,137 @@ func (b *K8sApplicationBackend) GetLogs(ctx context.Context, template *clusterap
 	if appID == "" {
 		return nil, ErrJobLogsUnavailable
 	}
-	if tailLines <= 0 {
-		tailLines = 500
-	}
-	res, err := k8s.NewApplicationManager(b.k8sManager).GetApplicationLogs(ctx, tplCfg.HostID, ns, appID, role, podName, int64(tailLines))
+	appMgr := k8s.NewApplicationManager(b.k8sManager)
+	pods, err := appMgr.GetApplicationPods(ctx, tplCfg.HostID, ns, appID)
 	if err != nil {
-
 		return &JobLogsResult{
 			Mode:        "application",
 			Source:      "k8s-pod",
 			Logs:        "",
 			EmptyReason: "logs_not_ready",
 			ClusterID:   template.ID,
-			PodName:     resPodName(res),
+			PodName:     strings.TrimSpace(podName),
 			Role:        defaultString(strings.ToLower(strings.TrimSpace(role)), k8s.AppRoleMaster),
-			Pods:        resPods(res),
-			UpdatedAt:   time.Now().Format(time.RFC3339),
+			Pods:        []k8s.ApplicationPodSummary{},
+			UpdatedAt:   time.Now().UTC().Format(time.RFC3339),
 		}, nil
 	}
-	logsText := filterLogLines(res.Logs, keyword, level)
-	emptyReason := ""
-	if strings.TrimSpace(logsText) == "" {
-		emptyReason = "logs_not_ready"
+	summaries := summarizeAppPodInfos(pods)
+	selected, resolvedRole, emptyReason := selectApplicationLogPod(pods, role, podName)
+	if selected == nil {
+		return &JobLogsResult{
+			Mode:        "application",
+			Source:      "k8s-pod",
+			Logs:        "",
+			EmptyReason: emptyReason,
+			ClusterID:   template.ID,
+			PodName:     strings.TrimSpace(podName),
+			Role:        resolvedRole,
+			Pods:        summaries,
+			UpdatedAt:   time.Now().UTC().Format(time.RFC3339),
+		}, nil
 	}
+	fetchTail := int64(tailLines)
+	if fetchTail <= 0 {
+		fetchTail = defaultK8sLogTailLines
+	}
+	rawLogs, logErr := appMgr.GetApplicationPodLogs(ctx, tplCfg.HostID, ns, appID, selected.Name, fetchTail, nil)
+	if logErr != nil {
+		return &JobLogsResult{
+			Mode:        "application",
+			Source:      "k8s-pod",
+			Logs:        "",
+			EmptyReason: "logs_not_ready",
+			ClusterID:   template.ID,
+			PodName:     selected.Name,
+			Role:        resolvedRole,
+			Pods:        summaries,
+			UpdatedAt:   time.Now().UTC().Format(time.RFC3339),
+		}, nil
+	}
+	logsText, nextOffset, totalSize, pageEmptyReason := paginateK8sPodLogText(normalizeLogNewlines(rawLogs), offset, limitBytes, keyword, level)
 	return &JobLogsResult{
 		Mode:        "application",
 		Source:      "k8s-pod",
 		Logs:        logsText,
-		EmptyReason: emptyReason,
+		EmptyReason: pageEmptyReason,
 		ClusterID:   template.ID,
-		PodName:     res.PodName,
-		Role:        res.Role,
-		Pods:        res.Pods,
-		UpdatedAt:   time.Now().Format(time.RFC3339),
+		NextOffset:  nextOffset,
+		FileSize:    totalSize,
+		PodName:     selected.Name,
+		Role:        resolvedRole,
+		Pods:        summaries,
+		UpdatedAt:   time.Now().UTC().Format(time.RFC3339),
 	}, nil
 }
 
-func resPodName(res *k8s.ApplicationLogResult) string {
-	if res == nil {
-		return ""
+func summarizeAppPodInfos(pods []*k8s.PodInfo) []k8s.ApplicationPodSummary {
+	out := make([]k8s.ApplicationPodSummary, 0, len(pods))
+	for _, pod := range pods {
+		if pod == nil {
+			continue
+		}
+		summary := k8s.ApplicationPodSummary{
+			Name:          pod.Name,
+			Role:          strings.ToLower(strings.TrimSpace(pod.Role)),
+			Phase:         pod.Phase,
+			Ready:         pod.Ready,
+			PodIP:         pod.PodIP,
+			NodeName:      pod.NodeName,
+			RestartCount:  pod.Restarts,
+			WaitingReason: pod.WaitingReason,
+		}
+		if !pod.StartedAt.IsZero() {
+			ts := pod.StartedAt.UTC().Format(time.RFC3339)
+			summary.CreatedAt = ts
+			summary.StartedAt = ts
+		}
+		out = append(out, summary)
 	}
-	return res.PodName
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Role != out[j].Role {
+			return out[i].Role == k8s.AppRoleMaster
+		}
+		return out[i].Name < out[j].Name
+	})
+	return out
 }
 
-func resPods(res *k8s.ApplicationLogResult) []k8s.ApplicationPodSummary {
-	if res == nil || res.Pods == nil {
-		return []k8s.ApplicationPodSummary{}
+func selectApplicationLogPod(pods []*k8s.PodInfo, role, podName string) (*k8s.PodInfo, string, string) {
+	reqRole := strings.ToLower(strings.TrimSpace(role))
+	reqPod := strings.TrimSpace(podName)
+	if reqPod != "" {
+		for _, pod := range pods {
+			if pod != nil && pod.Name == reqPod {
+				podRole := strings.ToLower(strings.TrimSpace(pod.Role))
+				if reqRole != "" && podRole != "" && podRole != reqRole {
+					return nil, reqRole, "pod_role_mismatch"
+				}
+				return pod, defaultString(podRole, reqRole), ""
+			}
+		}
+		return nil, defaultString(reqRole, k8s.AppRoleMaster), "pod_not_found"
 	}
-	return res.Pods
+	if reqRole != "" {
+		for _, pod := range pods {
+			if pod != nil && strings.EqualFold(strings.TrimSpace(pod.Role), reqRole) {
+				return pod, reqRole, ""
+			}
+		}
+		if reqRole == k8s.AppRoleWorker {
+			return nil, k8s.AppRoleWorker, "no_worker_pods"
+		}
+		return nil, reqRole, "logs_not_ready"
+	}
+	for _, pod := range pods {
+		if pod != nil && strings.EqualFold(strings.TrimSpace(pod.Role), k8s.AppRoleMaster) {
+			return pod, k8s.AppRoleMaster, ""
+		}
+	}
+	if len(pods) > 0 && pods[0] != nil {
+		return pods[0], defaultString(strings.ToLower(strings.TrimSpace(pods[0].Role)), k8s.AppRoleMaster), ""
+	}
+	return nil, k8s.AppRoleMaster, "logs_not_ready"
 }
 
 func filterLogLines(raw, keyword, level string) string {

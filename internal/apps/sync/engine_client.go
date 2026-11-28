@@ -559,6 +559,9 @@ func (r *DefaultClusterRuntimeResolver) resolveK8sEndpoints(ctx context.Context,
 	if r.k8sManager == nil {
 		return nil, fmt.Errorf("sync: k8s client manager not configured")
 	}
+	if !clusterObj.Capabilities().IsSession {
+		return nil, fmt.Errorf("sync: cluster %d is not a kubernetes session cluster", clusterObj.ID)
+	}
 	cfg := clusterObj.K8sSessionConfig()
 	if cfg == nil {
 		return nil, fmt.Errorf("sync: cluster %d has invalid kubernetes session config", clusterObj.ID)

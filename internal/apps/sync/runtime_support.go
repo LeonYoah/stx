@@ -497,6 +497,13 @@ func (s *Service) getJobLogsWithOptions(ctx context.Context, id uint, offset str
 	if err != nil {
 		return nil, err
 	}
+	return s.getJobLogsForInstance(ctx, instance, offset, limitBytes, keyword, level, role, podName, tailLines)
+}
+
+func (s *Service) getJobLogsForInstance(ctx context.Context, instance *JobInstance, offset string, limitBytes int, keyword, level, role, podName string, tailLines int) (*JobLogsResult, error) {
+	if instance == nil {
+		return nil, ErrJobInstanceNotFound
+	}
 	if limitBytes < 0 {
 		limitBytes = 0
 	}
@@ -505,7 +512,7 @@ func (s *Service) getJobLogsWithOptions(ctx context.Context, id uint, offset str
 		NextOffset:  "",
 		FileSize:    0,
 		EmptyReason: "logs_not_ready",
-		UpdatedAt:   time.Now().Format(time.RFC3339),
+		UpdatedAt:   time.Now().UTC().Format(time.RFC3339),
 	}
 	if submitSpecExecutionMode(instance.SubmitSpec) == "local" {
 		result, err := s.getLocalJobLogs(ctx, instance, offset, limitBytes, keyword, level)
@@ -515,6 +522,16 @@ func (s *Service) getJobLogsWithOptions(ctx context.Context, id uint, offset str
 			return attachJobMetricsLog(emptyResult, instance), nil
 		}
 		return attachJobMetricsLog(result, instance), err
+	}
+	if isApplicationJob(instance) {
+		backend, template := s.applicationBackendForJob(ctx, instance)
+		if backend != nil && template != nil {
+			res, logErr := backend.GetLogs(ctx, template, instance, offset, limitBytes, role, podName, tailLines, keyword, level)
+			if logErr != nil {
+				return nil, logErr
+			}
+			return attachJobMetricsLog(res, instance), nil
+		}
 	}
 	clusterID := clusterIDForJob(ctx, s, instance, nil)
 	clusterObj := s.getClusterByID(ctx, clusterID)
@@ -603,12 +620,7 @@ func (s *Service) getK8sSessionJobLogs(ctx context.Context, clusterObj *clustera
 		return nil, lastErr
 	}
 	fullText := assembleK8sSessionJobLogs(entries, strings.TrimSpace(instance.EngineJobID))
-	chunk, nextOffset, totalSize := sliceLogChunkByOffset(fullText, offset, limitBytes)
-	filtered := filterLogLines(chunk, keyword, level)
-	emptyReason := ""
-	if totalSize == 0 {
-		emptyReason = "logs_not_ready"
-	}
+	filtered, nextOffset, totalSize, emptyReason := paginateK8sPodLogText(fullText, offset, limitBytes, keyword, level)
 	resolvedPodName := strings.TrimSpace(podName)
 	resolvedRole := strings.ToLower(strings.TrimSpace(role))
 	if resolvedPodName == "" && len(selected) == 1 {
@@ -628,7 +640,7 @@ func (s *Service) getK8sSessionJobLogs(ctx context.Context, clusterObj *clustera
 		PodName:     resolvedPodName,
 		Role:        resolvedRole,
 		Pods:        podSummaries,
-		UpdatedAt:   time.Now().Format(time.RFC3339),
+		UpdatedAt:   time.Now().UTC().Format(time.RFC3339),
 	}, nil
 }
 
@@ -636,16 +648,21 @@ func emptyK8sSessionPodLogs(clusterID uint, pods []k8s.ApplicationPodSummary, ro
 	if pods == nil {
 		pods = []k8s.ApplicationPodSummary{}
 	}
+	normalizedRole := strings.ToLower(strings.TrimSpace(role))
+	emptyReason := "logs_not_ready"
+	if normalizedRole == k8s.AppRoleWorker {
+		emptyReason = "no_worker_pods"
+	}
 	return &JobLogsResult{
 		Mode:        "cluster",
 		Source:      "k8s-pod",
 		Logs:        "",
-		EmptyReason: "logs_not_ready",
+		EmptyReason: emptyReason,
 		ClusterID:   clusterID,
 		PodName:     strings.TrimSpace(podName),
-		Role:        strings.ToLower(strings.TrimSpace(role)),
+		Role:        normalizedRole,
 		Pods:        pods,
-		UpdatedAt:   time.Now().Format(time.RFC3339),
+		UpdatedAt:   time.Now().UTC().Format(time.RFC3339),
 	}
 }
 
@@ -813,6 +830,16 @@ func filterLinesByEngineJobID(raw string, engineJobID string) string {
 		}
 	}
 	return strings.Join(kept, "\n")
+}
+
+func paginateK8sPodLogText(fullText, rawOffset string, limitBytes int, keyword, level string) (string, string, int64, string) {
+	chunk, nextOffset, totalSize := sliceLogChunkByOffset(fullText, rawOffset, limitBytes)
+	filtered := filterLogLines(chunk, keyword, level)
+	emptyReason := ""
+	if totalSize == 0 {
+		emptyReason = "logs_not_ready"
+	}
+	return filtered, nextOffset, totalSize, emptyReason
 }
 
 func sliceLogChunkByOffset(fullText string, rawOffset string, limitBytes int) (string, string, int64) {

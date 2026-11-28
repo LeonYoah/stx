@@ -562,11 +562,11 @@ func (r *DefaultConfigToolResolver) SetK8sManager(mgr *k8s.ClientManager) {
 }
 
 func (r *DefaultConfigToolResolver) resolveK8sConfigToolEndpoint(ctx context.Context, clusterObj *clusterapp.Cluster) (*ConfigToolEndpoint, error) {
-	cfg := clusterObj.K8sSessionConfig()
-	if cfg == nil {
-		return nil, fmt.Errorf("sync: cluster %d has invalid kubernetes session config", clusterObj.ID)
+	spec := clusterObj.K8sCompanionProxyConfig()
+	if spec == nil {
+		return nil, fmt.Errorf("sync: cluster %d has invalid kubernetes companion proxy config", clusterObj.ID)
 	}
-	mode := cfg.JavaProxy.Mode
+	mode := spec.JavaProxy.Mode
 	if mode == "" {
 		mode = k8s.JavaProxyModeManaged
 	}
@@ -574,30 +574,42 @@ func (r *DefaultConfigToolResolver) resolveK8sConfigToolEndpoint(ctx context.Con
 	case k8s.JavaProxyModeDisabled:
 		return nil, fmt.Errorf("sync: stx-java-proxy is disabled for kubernetes cluster %d", clusterObj.ID)
 	case k8s.JavaProxyModeExternal:
-		ext := strings.TrimRight(strings.TrimSpace(cfg.JavaProxy.ExternalURL), "/")
+		ext := strings.TrimRight(strings.TrimSpace(spec.JavaProxy.ExternalURL), "/")
+		if ext == "" {
+			return nil, fmt.Errorf("sync: java proxy external_url is empty for cluster %d", clusterObj.ID)
+		}
+		return &ConfigToolEndpoint{BaseURL: ext}, nil
+	}
+	targetSpec, targetCode, err := r.clusterService.ResolveK8sCompanionProxyTarget(ctx, clusterObj)
+	if err != nil {
+		return nil, err
+	}
+	switch targetSpec.JavaProxy.Mode {
+	case k8s.JavaProxyModeDisabled:
+		return nil, fmt.Errorf("sync: stx-java-proxy is disabled for kubernetes cluster %d", clusterObj.ID)
+	case k8s.JavaProxyModeExternal:
+		ext := strings.TrimRight(strings.TrimSpace(targetSpec.JavaProxy.ExternalURL), "/")
 		if ext == "" {
 			return nil, fmt.Errorf("sync: java proxy external_url is empty for cluster %d", clusterObj.ID)
 		}
 		return &ConfigToolEndpoint{BaseURL: ext}, nil
 	}
 	if r.k8sManager == nil {
-		return nil, fmt.Errorf("sync: k8s client manager not configured")
-	}
-	targetCfg := cfg
-	targetCode := clusterObj.EffectiveClusterCode()
-	if mode == k8s.JavaProxyModeReuseCluster && cfg.JavaProxy.ReuseClusterID > 0 && r.clusterService != nil {
-		if reuse, err := r.clusterService.Get(ctx, cfg.JavaProxy.ReuseClusterID); err == nil && reuse != nil {
-			if reuseCfg := reuse.K8sSessionConfig(); reuseCfg != nil {
-				targetCfg = reuseCfg
-				targetCode = reuse.EffectiveClusterCode()
-			}
+		base, transport, epErr := r.clusterService.ResolveK8sCompanionProxyEndpoint(ctx, clusterObj)
+		if epErr != nil {
+			return nil, epErr
 		}
+		rt, rtErr := transport.RoundTripper(ctx)
+		if rtErr != nil {
+			return nil, rtErr
+		}
+		return &ConfigToolEndpoint{BaseURL: base, Transport: rt}, nil
 	}
-	base, err := k8s.ResolveJavaProxyBaseURL(ctx, r.k8sManager, targetCfg, targetCode)
+	base, err := k8s.ResolveCompanionProxyBaseURL(ctx, r.k8sManager, targetSpec, targetCode)
 	if err != nil {
 		return nil, err
 	}
-	transport := k8s.NewTransport(r.k8sManager, targetCfg.HostID, targetCfg.Namespace, targetCfg.AccessMode, targetCfg.ExternalBaseURL)
+	transport := k8s.NewTransport(r.k8sManager, targetSpec.HostID, targetSpec.Namespace, targetSpec.AccessMode, targetSpec.ExternalBaseURL)
 	rt, err := transport.RoundTripper(ctx)
 	if err != nil {
 		return nil, err

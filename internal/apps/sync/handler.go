@@ -39,18 +39,13 @@ import (
 	"github.com/LeonYoah/stx/internal/pkg/syncalert"
 )
 
-// Handler 提供数据同步工作台 HTTP 处理器。
-// Handler provides HTTP handlers for sync studio APIs.
 type Handler struct {
 	service   *Service
 	auditRepo *audit.Repository
 }
 
-// NewHandler creates a new sync handler.
 func NewHandler(service *Service) *Handler { return &Handler{service: service} }
 
-// SetAuditRepository 配置工作台写操作使用的审计仓库。
-// SetAuditRepository configures the audit repository for sync writes.
 func (h *Handler) SetAuditRepository(repo *audit.Repository) { h.auditRepo = repo }
 
 type TaskResponse struct {
@@ -94,36 +89,26 @@ type DAGResponse struct {
 	Data     *DAGResult `json:"data"`
 }
 type JobResponse struct {
-	// ErrorCode 只在有专门处理的失败上下发（如 connector_missing），CLI 与前端据此给出指引。
-	// ErrorCode is only set for failures with dedicated handling (e.g. connector_missing) so CLI and UI can guide the user.
 	ErrorCode string       `json:"error_code,omitempty"`
 	ErrorMsg  string       `json:"error_msg"`
 	Data      *JobInstance `json:"data"`
 }
 
-// JobRealtimeResponse 包装作业实时指标结果。
-// JobRealtimeResponse wraps the job realtime metrics result.
 type JobRealtimeResponse struct {
 	ErrorMsg string             `json:"error_msg"`
 	Data     *JobRealtimeResult `json:"data"`
 }
 
-// JobPlanDAGResponse 包装作业计划 DAG 结果。
-// JobPlanDAGResponse wraps the job plan DAG result.
 type JobPlanDAGResponse struct {
 	ErrorMsg string            `json:"error_msg"`
 	Data     *JobPlanDAGResult `json:"data"`
 }
 
-// JobTimeseriesResponse 包装作业时序查询结果。
-// JobTimeseriesResponse wraps the job timeseries query result.
 type JobTimeseriesResponse struct {
 	ErrorMsg string               `json:"error_msg"`
 	Data     *JobTimeseriesResult `json:"data"`
 }
 
-// JobSparklinesResponse 是 sparklines 接口的响应外壳。
-// JobSparklinesResponse is the envelope of the sparklines endpoint.
 type JobSparklinesResponse struct {
 	ErrorMsg string               `json:"error_msg"`
 	Data     *JobSparklinesResult `json:"data"`
@@ -149,7 +134,6 @@ type BasicResponse struct {
 	Data     interface{} `json:"data"`
 }
 
-// CreateTask handles POST /api/v1/sync/tasks.
 func (h *Handler) CreateTask(c *gin.Context) {
 	var req CreateTaskRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -166,7 +150,6 @@ func (h *Handler) CreateTask(c *gin.Context) {
 	c.JSON(http.StatusOK, TaskResponse{Data: sanitizeTaskForResponse(task)})
 }
 
-// ListTasks handles GET /api/v1/sync/tasks.
 func (h *Handler) ListTasks(c *gin.Context) {
 	filter := &TaskFilter{Name: c.Query("name"), Page: parsePositiveInt(c.Query("current"), 1), Size: parsePositiveInt(c.Query("size"), 200)}
 	if status := c.Query("status"); status != "" {
@@ -180,7 +163,6 @@ func (h *Handler) ListTasks(c *gin.Context) {
 	c.JSON(http.StatusOK, TaskListResponse{Data: &TaskListData{Total: total, Items: sanitizeTasksForResponse(tasks)}})
 }
 
-// GetTaskTree handles GET /api/v1/sync/tree.
 func (h *Handler) GetTaskTree(c *gin.Context) {
 	items, err := h.service.GetTaskTreeForActor(c.Request.Context(), currentExecutionActor(c))
 	if err != nil {
@@ -190,7 +172,6 @@ func (h *Handler) GetTaskTree(c *gin.Context) {
 	c.JSON(http.StatusOK, TaskTreeResponse{Data: &TaskTreeData{Items: sanitizeTaskTreeForResponse(items)}})
 }
 
-// GetTask handles GET /api/v1/sync/tasks/:id.
 func (h *Handler) GetTask(c *gin.Context) {
 	id, ok := parseUintParam(c, "id")
 	if !ok {
@@ -207,8 +188,6 @@ func (h *Handler) GetTask(c *gin.Context) {
 	c.JSON(http.StatusOK, TaskResponse{Data: response})
 }
 
-// GetTaskPermissions 处理 GET /api/v1/sync/tasks/:id/permissions。
-// GetTaskPermissions handles GET /api/v1/sync/tasks/:id/permissions.
 // @Summary 获取同步任务共享权限
 // @Tags Sync
 // @Produce json
@@ -232,8 +211,6 @@ func (h *Handler) GetTaskPermissions(c *gin.Context) {
 	c.JSON(http.StatusOK, TaskPermissionsResponse{Data: permissions})
 }
 
-// UpdateTaskPermissions 处理 PUT /api/v1/sync/tasks/:id/permissions。
-// UpdateTaskPermissions handles PUT /api/v1/sync/tasks/:id/permissions.
 // @Summary 更新同步任务共享权限
 // @Tags Sync
 // @Accept json
@@ -270,7 +247,6 @@ func (h *Handler) UpdateTaskPermissions(c *gin.Context) {
 	c.JSON(http.StatusOK, TaskPermissionsResponse{Data: after})
 }
 
-// ListGlobalVariables handles GET /api/v1/sync/global-variables.
 func (h *Handler) ListGlobalVariables(c *gin.Context) {
 	page := parsePositiveInt(c.Query("current"), 1)
 	size := parsePositiveInt(c.Query("size"), 20)
@@ -282,8 +258,6 @@ func (h *Handler) ListGlobalVariables(c *gin.Context) {
 	c.JSON(http.StatusOK, GlobalVariableListResponse{Data: &GlobalVariableListData{Total: total, Items: items}})
 }
 
-// CreateGlobalVariable 处理 POST /api/v1/sync/global-variables。
-// CreateGlobalVariable handles POST /api/v1/sync/global-variables.
 func (h *Handler) CreateGlobalVariable(c *gin.Context) {
 	var req CreateGlobalVariableRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -298,7 +272,6 @@ func (h *Handler) CreateGlobalVariable(c *gin.Context) {
 	c.JSON(http.StatusOK, GlobalVariableResponse{Data: item})
 }
 
-// UpdateGlobalVariable handles PUT /api/v1/sync/global-variables/:id.
 func (h *Handler) UpdateGlobalVariable(c *gin.Context) {
 	actor := currentExecutionActor(c)
 	id, ok := parseUintParam(c, "id")
@@ -319,7 +292,6 @@ func (h *Handler) UpdateGlobalVariable(c *gin.Context) {
 	c.JSON(http.StatusOK, GlobalVariableResponse{Data: item})
 }
 
-// DeleteGlobalVariable handles DELETE /api/v1/sync/global-variables/:id.
 func (h *Handler) DeleteGlobalVariable(c *gin.Context) {
 	actor := currentExecutionActor(c)
 	id, ok := parseUintParam(c, "id")
@@ -334,7 +306,6 @@ func (h *Handler) DeleteGlobalVariable(c *gin.Context) {
 	c.JSON(http.StatusOK, BasicResponse{Data: gin.H{"deleted": true}})
 }
 
-// UpdateTask handles PUT /api/v1/sync/tasks/:id.
 func (h *Handler) UpdateTask(c *gin.Context) {
 	id, ok := parseUintParam(c, "id")
 	if !ok {
@@ -359,7 +330,6 @@ func (h *Handler) UpdateTask(c *gin.Context) {
 	c.JSON(http.StatusOK, TaskResponse{Data: sanitizeTaskForResponse(task)})
 }
 
-// DeleteTask handles DELETE /api/v1/sync/tasks/:id.
 func (h *Handler) DeleteTask(c *gin.Context) {
 	id, ok := parseUintParam(c, "id")
 	if !ok {
@@ -373,7 +343,6 @@ func (h *Handler) DeleteTask(c *gin.Context) {
 	c.JSON(http.StatusOK, BasicResponse{Data: gin.H{"deleted": true}})
 }
 
-// PublishTask handles POST /api/v1/sync/tasks/:id/publish.
 func (h *Handler) PublishTask(c *gin.Context) {
 	id, ok := parseUintParam(c, "id")
 	if !ok {
@@ -399,7 +368,6 @@ func (h *Handler) PublishTask(c *gin.Context) {
 	c.JSON(http.StatusOK, TaskVersionResponse{Data: sanitizeTaskVersionForResponse(version)})
 }
 
-// ListTaskVersions handles GET /api/v1/sync/tasks/:id/versions.
 func (h *Handler) ListTaskVersions(c *gin.Context) {
 	id, ok := parseUintParam(c, "id")
 	if !ok {
@@ -416,7 +384,6 @@ func (h *Handler) ListTaskVersions(c *gin.Context) {
 	c.JSON(http.StatusOK, TaskVersionListResponse{Data: &TaskVersionListData{Total: total, Items: sanitizeTaskVersionsForResponse(versions)}})
 }
 
-// RollbackTaskVersion handles POST /api/v1/sync/tasks/:id/versions/:versionId/rollback.
 func (h *Handler) RollbackTaskVersion(c *gin.Context) {
 	id, ok := parseUintParam(c, "id")
 	if !ok {
@@ -436,7 +403,6 @@ func (h *Handler) RollbackTaskVersion(c *gin.Context) {
 	c.JSON(http.StatusOK, TaskResponse{Data: sanitizeTaskForResponse(task)})
 }
 
-// DeleteTaskVersion handles DELETE /api/v1/sync/tasks/:id/versions/:versionId.
 func (h *Handler) DeleteTaskVersion(c *gin.Context) {
 	id, ok := parseUintParam(c, "id")
 	if !ok {
@@ -455,7 +421,6 @@ func (h *Handler) DeleteTaskVersion(c *gin.Context) {
 	c.JSON(http.StatusOK, BasicResponse{Data: gin.H{"deleted": true}})
 }
 
-// ValidateTask handles POST /api/v1/sync/tasks/:id/validate.
 func (h *Handler) ValidateTask(c *gin.Context) {
 	id, ok := parseUintParam(c, "id")
 	if !ok {
@@ -477,7 +442,6 @@ func (h *Handler) ValidateTask(c *gin.Context) {
 	c.JSON(http.StatusOK, ValidateResponse{Data: sanitizeValidateResultForResponse(result)})
 }
 
-// TestTaskConnections handles POST /api/v1/sync/tasks/:id/test-connections.
 func (h *Handler) TestTaskConnections(c *gin.Context) {
 	id, ok := parseUintParam(c, "id")
 	if !ok {
@@ -499,7 +463,6 @@ func (h *Handler) TestTaskConnections(c *gin.Context) {
 	c.JSON(http.StatusOK, ValidateResponse{Data: sanitizeValidateResultForResponse(result)})
 }
 
-// GetTaskDAG handles POST /api/v1/sync/tasks/:id/dag.
 func (h *Handler) GetTaskDAG(c *gin.Context) {
 	id, ok := parseUintParam(c, "id")
 	if !ok {
@@ -521,7 +484,6 @@ func (h *Handler) GetTaskDAG(c *gin.Context) {
 	c.JSON(http.StatusOK, DAGResponse{Data: sanitizeDAGResultForResponse(result)})
 }
 
-// PreviewTask handles POST /api/v1/sync/tasks/:id/preview.
 func (h *Handler) PreviewTask(c *gin.Context) {
 	id, ok := parseUintParam(c, "id")
 	if !ok {
@@ -543,7 +505,6 @@ func (h *Handler) PreviewTask(c *gin.Context) {
 	c.JSON(http.StatusOK, JobResponse{Data: sanitizeJobForResponse(job)})
 }
 
-// SubmitTask handles POST /api/v1/sync/tasks/:id/submit.
 func (h *Handler) SubmitTask(c *gin.Context) {
 	id, ok := parseUintParam(c, "id")
 	if !ok {
@@ -604,10 +565,6 @@ func (h *Handler) SubmitTask(c *gin.Context) {
 	c.JSON(http.StatusOK, JobResponse{Data: sanitizeJobForResponse(job)})
 }
 
-// ListJobs handles GET /api/v1/sync/jobs.
-// ListJobs 返回作业列表；不带扩展参数时与旧接口一致，扩展参数用于首页全局作业列表。
-// ListJobs returns job instances; without the extended parameters it behaves as before, and they serve the home
-// page's global job list.
 // @Summary 作业实例列表（支持全局筛选、排序与当前值）
 // @Tags Sync
 // @Produce json
@@ -633,15 +590,11 @@ func (h *Handler) SubmitTask(c *gin.Context) {
 // @Router /api/v1/sync/jobs [get]
 func (h *Handler) ListJobs(c *gin.Context) {
 	filter := &JobFilter{
-		// current / size 是网页端参数名，page / page_size 是 CLI 登记的参数名，两套都认。
-		// current / size are the web parameter names and page / page_size the CLI ones; both are accepted.
 		Page:          parsePositiveInt(firstQuery(c, "current", "page"), 1),
 		Size:          parsePositiveInt(firstQuery(c, "size", "page_size"), 50),
 		PlatformJobID: strings.TrimSpace(c.Query("platform_job_id")),
 		EngineJobID:   strings.TrimSpace(c.Query("engine_job_id")),
 	}
-	// job_id は UI の #N 表示＝内部数値 ID の完全一致検索（クイック定位用）。
-	// job_id filters by the internal numeric id (the UI's #N display) for quick locate.
 	if raw := strings.TrimSpace(c.Query("job_id")); raw != "" {
 		parsed, err := strconv.ParseUint(raw, 10, 64)
 		if err != nil {
@@ -661,8 +614,6 @@ func (h *Handler) ListJobs(c *gin.Context) {
 	if runType := c.Query("run_type"); runType != "" {
 		filter.RunType = RunType(runType)
 	}
-	// 全局作业列表的扩展参数；都不传时与旧接口完全一致。
-	// Extended global job list parameters; with none set the endpoint behaves exactly as before.
 	if raw := strings.TrimSpace(c.Query("status_group")); raw != "" {
 		statuses, err := ResolveJobStatusGroups(raw)
 		if err != nil {
@@ -694,9 +645,6 @@ func (h *Handler) ListJobs(c *gin.Context) {
 	filter.Keyword = strings.TrimSpace(c.Query("keyword"))
 	filter.Sort = c.Query("sort")
 	filter.Order = c.Query("order")
-	// 活跃窗口：自定义 start/end 优先，其次 range 预设（服务端按请求时刻滚动求窗，轮询时窗口随时间滑动）。
-	// Active window: custom start/end wins over a range preset (resolved server-side per request, so polls
-	// see a rolling window).
 	if window, err := promquery.ParseWindow(c.Query("start"), c.Query("end"), time.Now()); err != nil {
 		c.JSON(http.StatusBadRequest, JobListResponse{ErrorMsg: err.Error()})
 		return
@@ -720,8 +668,6 @@ func (h *Handler) ListJobs(c *gin.Context) {
 	c.JSON(http.StatusOK, JobListResponse{Data: data})
 }
 
-// GetJobSparklines 批量返回作业近一段时间的读 / 写速率迷你曲线（Prometheus）。
-// GetJobSparklines returns recent read / write rate sparklines for many jobs (Prometheus).
 // @Summary 批量获取作业速率迷你曲线
 // @Tags Sync
 // @Produce json
@@ -745,7 +691,6 @@ func (h *Handler) GetJobSparklines(c *gin.Context) {
 	c.JSON(http.StatusOK, JobSparklinesResponse{Data: data})
 }
 
-// GetJob handles GET /api/v1/sync/jobs/:id.
 func (h *Handler) GetJob(c *gin.Context) {
 	id, ok := parseUintParam(c, "id")
 	if !ok {
@@ -762,9 +707,6 @@ func (h *Handler) GetJob(c *gin.Context) {
 	c.JSON(http.StatusOK, JobResponse{Data: sanitizeJobForResponse(job)})
 }
 
-// GetJobRealtime 处理 GET /api/v1/sync/jobs/:id/realtime：返回引擎实时指标与瓶颈提示，引擎不可用时以 available=false 表达。
-// GetJobRealtime handles GET /api/v1/sync/jobs/:id/realtime: it returns engine realtime metrics and bottleneck
-// hints, expressing engine unavailability as available=false.
 // @Summary 获取作业实时指标与瓶颈提示
 // @Tags Sync
 // @Produce json
@@ -790,8 +732,6 @@ func (h *Handler) GetJobRealtime(c *gin.Context) {
 	c.JSON(http.StatusOK, JobRealtimeResponse{Data: result})
 }
 
-// GetJobTimeseries 处理 GET /api/v1/sync/jobs/:id/timeseries：按 PromQL 模板查 Prometheus，无本地兜底。
-// GetJobTimeseries handles GET /api/v1/sync/jobs/:id/timeseries: queries Prometheus via PromQL templates with no local fallback.
 // @Summary 获取作业指标时序
 // @Tags Sync
 // @Produce json
@@ -811,8 +751,6 @@ func (h *Handler) GetJobTimeseries(c *gin.Context) {
 		return
 	}
 	rangeKey := strings.TrimSpace(c.Query("range"))
-	// start/end 给出时按自定义时间窗查询（作业全程、日历选择），优先于 range。
-	// When start/end are given, query that custom window (job lifetime, calendar pick); it wins over range.
 	window, err := ParseJobTimeseriesWindow(c.Query("start"), c.Query("end"), time.Now())
 	if err != nil {
 		c.JSON(http.StatusBadRequest, JobTimeseriesResponse{ErrorMsg: err.Error()})
@@ -828,9 +766,6 @@ func (h *Handler) GetJobTimeseries(c *gin.Context) {
 	c.JSON(http.StatusOK, JobTimeseriesResponse{Data: result})
 }
 
-// GetJobPlanDAG 处理 GET /api/v1/sync/jobs/:id/plan-dag：用提交时的配置推导表结构与建表计划，拿不到时以 available=false 表达。
-// GetJobPlanDAG handles GET /api/v1/sync/jobs/:id/plan-dag: it derives table schemas and save-mode plans from the
-// submitted config, expressing unavailability as available=false.
 // @Summary 获取作业提交配置推导的计划 DAG（表结构与建表计划）
 // @Tags Sync
 // @Produce json
@@ -854,7 +789,6 @@ func (h *Handler) GetJobPlanDAG(c *gin.Context) {
 	c.JSON(http.StatusOK, JobPlanDAGResponse{Data: result})
 }
 
-// GetJobLogs handles GET /api/v1/sync/jobs/:id/logs.
 func (h *Handler) GetJobLogs(c *gin.Context) {
 	id, ok := parseUintParam(c, "id")
 	if !ok {
@@ -888,7 +822,6 @@ func (h *Handler) GetJobLogs(c *gin.Context) {
 	c.JSON(http.StatusOK, JobLogsResponse{Data: sanitizeJobLogsForResponse(result)})
 }
 
-// GetJobK8sEvents handles GET /api/v1/sync/jobs/:id/k8s-events.
 // @Summary 获取 Application 作业的 K8s 事件 / List Kubernetes events for an Application job
 // @Tags sync
 // @Produce json
@@ -909,7 +842,6 @@ func (h *Handler) GetJobK8sEvents(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"error_msg": "", "data": result})
 }
 
-// GetPreviewSnapshot handles GET /api/v1/sync/jobs/:id/preview.
 func (h *Handler) GetPreviewSnapshot(c *gin.Context) {
 	id, ok := parseUintParam(c, "id")
 	if !ok {
@@ -924,7 +856,6 @@ func (h *Handler) GetPreviewSnapshot(c *gin.Context) {
 	c.JSON(http.StatusOK, PreviewSnapshotResponse{Data: sanitizePreviewSnapshotForResponse(result)})
 }
 
-// GetJobCheckpointSnapshot handles GET /api/v1/sync/jobs/:id/checkpoint.
 func (h *Handler) GetJobCheckpointSnapshot(c *gin.Context) {
 	id, ok := parseUintParam(c, "id")
 	if !ok {
@@ -955,7 +886,6 @@ func (h *Handler) GetJobCheckpointSnapshot(c *gin.Context) {
 	c.JSON(http.StatusOK, CheckpointSnapshotResponse{Data: result})
 }
 
-// CollectPreview handles POST /api/v1/sync/preview/collect.
 func (h *Handler) CollectPreview(c *gin.Context) {
 	rawBody, _ := c.GetRawData()
 	c.Request.Body = io.NopCloser(bytes.NewReader(rawBody))
@@ -999,7 +929,6 @@ func validatePreviewCollectAuthToken(platformJobID, token string) bool {
 	return hmac.Equal([]byte(expected), []byte(token))
 }
 
-// RecoverJob handles POST /api/v1/sync/jobs/:id/recover.
 func (h *Handler) RecoverJob(c *gin.Context) {
 	id, ok := parseUintParam(c, "id")
 	if !ok {
@@ -1035,7 +964,6 @@ func (h *Handler) RecoverJob(c *gin.Context) {
 	c.JSON(http.StatusOK, JobResponse{Data: sanitizeJobForResponse(job)})
 }
 
-// CancelJob handles POST /api/v1/sync/jobs/:id/cancel.
 func (h *Handler) CancelJob(c *gin.Context) {
 	id, ok := parseUintParam(c, "id")
 	if !ok {
@@ -1055,8 +983,6 @@ func (h *Handler) CancelJob(c *gin.Context) {
 	c.JSON(http.StatusOK, JobResponse{Data: sanitizeJobForResponse(job)})
 }
 
-// CancelJobByRef 处理 POST /api/v1/sync/jobs/cancel-by-ref。
-// CancelJobByRef handles POST /api/v1/sync/jobs/cancel-by-ref.
 // @Summary 按外部调度引用停止作业
 // @Tags Sync
 // @Accept json
@@ -1094,13 +1020,11 @@ func (h *Handler) getStatusCodeForError(err error) int {
 		return http.StatusServiceUnavailable
 	case errors.Is(err, ErrTaskReadOnly), errors.Is(err, ErrTaskPermissionDenied), errors.Is(err, ErrEventChannelPermissionDenied), errors.Is(err, ErrGlobalVariablePermissionDenied), errors.Is(err, ErrCuratedTemplatePermissionDenied), errors.Is(err, ErrCuratedTemplateBuiltinReadonly):
 		return http.StatusForbidden
-	case errors.Is(err, ErrTaskNameRequired), errors.Is(err, ErrTaskNameInvalid), errors.Is(err, ErrTaskParentCycle), errors.Is(err, ErrRootFileNotAllowed), errors.Is(err, ErrInvalidTaskMode), errors.Is(err, ErrInvalidTaskStatus), errors.Is(err, ErrInvalidRunType), errors.Is(err, ErrInvalidPreviewMode), errors.Is(err, ErrTaskDefinitionEmpty), errors.Is(err, ErrPreviewHTTPSinkEmpty), errors.Is(err, ErrTaskNotPublished), errors.Is(err, ErrInvalidNodeType), errors.Is(err, ErrParentTaskNotFolder), errors.Is(err, ErrFolderContentUnsupported), errors.Is(err, ErrTaskNotFile), errors.Is(err, ErrInvalidContentFormat), errors.Is(err, ErrRecoverSourceRequired), errors.Is(err, ErrLocalClusterRequired), errors.Is(err, ErrLocalSavepointUnsupported), errors.Is(err, ErrPreviewPayloadInvalid), errors.Is(err, ErrGlobalVariableKeyRequired), errors.Is(err, ErrGlobalVariableKeyInvalid), errors.Is(err, ErrReservedBuiltinVariableKey), errors.Is(err, ErrExecutionTargetClusterMismatch), errors.Is(err, ErrMaskedSecretCannotBeRestored), errors.Is(err, ErrInvalidTaskCollaborator), errors.Is(err, ErrInvalidTaskAccessLevel), errors.Is(err, ErrCuratedTemplateNameRequired), errors.Is(err, ErrCuratedTemplateContentRequired), errors.Is(err, ErrCuratedTemplateSectionInvalid), errors.Is(err, ErrCuratedBuiltinIDRequired), errors.Is(err, ErrUnreplacedVariable), errors.Is(err, ErrUndefinedTemplateVariable), errors.Is(err, ErrInvalidScheduleTime), errors.Is(err, ErrSchedulerConnectionInvalid), errors.Is(err, ErrDolphinPushInvalid), errors.Is(err, ErrDolphinCycle), errors.Is(err, ErrScheduleLockedByDolphin), errors.Is(err, ErrDolphinNodeMissing), errors.Is(err, ErrDolphinUnsupportedVersion), errors.Is(err, ErrEventChannelVersionUnsupported), errors.Is(err, ErrEventChannelExternalURLMissing), errors.Is(err, ErrEventChannelSecretMissing), errors.Is(err, ErrEventChannelCallbackLoopback), errors.Is(err, ErrEventChannelCallbackNotApplicable), errors.Is(err, ErrInvalidTaskTimeout), errors.Is(err, ErrInvalidJobListQuery), errors.Is(err, ErrEphemeralClusterTargetForbidden), errors.Is(err, ErrApplicationSavepointUnavailable):
+	case errors.Is(err, ErrTaskNameRequired), errors.Is(err, ErrTaskNameInvalid), errors.Is(err, ErrTaskParentCycle), errors.Is(err, ErrRootFileNotAllowed), errors.Is(err, ErrInvalidTaskMode), errors.Is(err, ErrInvalidTaskStatus), errors.Is(err, ErrInvalidRunType), errors.Is(err, ErrInvalidPreviewMode), errors.Is(err, ErrTaskDefinitionEmpty), errors.Is(err, ErrPreviewHTTPSinkEmpty), errors.Is(err, ErrPreviewUnsupportedForCluster), errors.Is(err, ErrTaskNotPublished), errors.Is(err, ErrInvalidNodeType), errors.Is(err, ErrParentTaskNotFolder), errors.Is(err, ErrFolderContentUnsupported), errors.Is(err, ErrTaskNotFile), errors.Is(err, ErrInvalidContentFormat), errors.Is(err, ErrRecoverSourceRequired), errors.Is(err, ErrLocalClusterRequired), errors.Is(err, ErrLocalSavepointUnsupported), errors.Is(err, ErrPreviewPayloadInvalid), errors.Is(err, ErrGlobalVariableKeyRequired), errors.Is(err, ErrGlobalVariableKeyInvalid), errors.Is(err, ErrReservedBuiltinVariableKey), errors.Is(err, ErrExecutionTargetClusterMismatch), errors.Is(err, ErrMaskedSecretCannotBeRestored), errors.Is(err, ErrInvalidTaskCollaborator), errors.Is(err, ErrInvalidTaskAccessLevel), errors.Is(err, ErrCuratedTemplateNameRequired), errors.Is(err, ErrCuratedTemplateContentRequired), errors.Is(err, ErrCuratedTemplateSectionInvalid), errors.Is(err, ErrCuratedBuiltinIDRequired), errors.Is(err, ErrUnreplacedVariable), errors.Is(err, ErrUndefinedTemplateVariable), errors.Is(err, ErrInvalidScheduleTime), errors.Is(err, ErrSchedulerConnectionInvalid), errors.Is(err, ErrDolphinPushInvalid), errors.Is(err, ErrDolphinCycle), errors.Is(err, ErrScheduleLockedByDolphin), errors.Is(err, ErrDolphinNodeMissing), errors.Is(err, ErrDolphinUnsupportedVersion), errors.Is(err, ErrEventChannelUnsupportedInfra), errors.Is(err, ErrEventChannelVersionUnsupported), errors.Is(err, ErrEventChannelExternalURLMissing), errors.Is(err, ErrEventChannelSecretMissing), errors.Is(err, ErrEventChannelCallbackLoopback), errors.Is(err, ErrEventChannelCallbackNotApplicable), errors.Is(err, ErrInvalidTaskTimeout), errors.Is(err, ErrInvalidJobListQuery), errors.Is(err, ErrEphemeralClusterTargetForbidden), errors.Is(err, ErrApplicationSavepointUnavailable):
 		return http.StatusBadRequest
 	case errors.Is(err, ErrTaskArchived), errors.Is(err, ErrJobAlreadyFinished), errors.Is(err, ErrJobStatusChanged), errors.Is(err, ErrGlobalVariableKeyDuplicate), errors.Is(err, ErrTaskNameDuplicate), errors.Is(err, executionapp.ErrIdempotencyConflict), errors.Is(err, ErrAttachGenerationMismatch), errors.Is(err, ErrJobCancellingTimeout), errors.Is(err, ErrDolphinVersionConflict), errors.Is(err, ErrSchedulerBindingExists), errors.Is(err, ErrDolphinPushNoNewVersion), errors.Is(err, ErrSubmitOutcomePending):
 		return http.StatusConflict
 	case errors.Is(err, ErrConnectorMissing), errors.Is(err, ErrConnectorInitFailed):
-		// 集群状态不满足任务前提，重试不会成功；409 让 CLI 归为冲突而不是可重试的服务端错误。
-		// The cluster does not meet the job's precondition and retrying will not help; 409 keeps the CLI from treating it as a retryable server error.
 		return http.StatusConflict
 	default:
 		return http.StatusInternalServerError

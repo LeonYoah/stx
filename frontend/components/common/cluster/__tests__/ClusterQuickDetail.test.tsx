@@ -1,0 +1,198 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *    http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import {render, screen, waitFor, within} from '@testing-library/react';
+import {NextIntlClientProvider} from 'next-intl';
+import {beforeEach, describe, expect, it, vi} from 'vitest';
+import zh from '@/lib/i18n/locales/zh.json';
+import {
+  ClusterStatus,
+  DeploymentMode,
+  NodeRole,
+  NodeStatus,
+  type ClusterInfo,
+} from '@/lib/services/cluster/types';
+import {ClusterQuickDetail} from '../ClusterQuickDetail';
+
+const mockPush = vi.hoisted(() => vi.fn());
+
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({push: mockPush}),
+}));
+
+const getClusterSafe = vi.hoisted(() => vi.fn());
+const getClusterStatusSafe = vi.hoisted(() => vi.fn());
+const getNodesSafe = vi.hoisted(() => vi.fn());
+const getClusterOverviewSafe = vi.hoisted(() => vi.fn());
+
+vi.mock('@/lib/services', () => ({
+  default: {
+    cluster: {
+      getClusterSafe,
+      getClusterStatusSafe,
+      getNodesSafe,
+    },
+    monitoring: {
+      getClusterOverviewSafe,
+    },
+  },
+}));
+
+vi.mock('../K8sUpgradeImageDialog', () => ({
+  K8sUpgradeImageDialog: () => null,
+}));
+
+function makeK8sCluster(overrides: Partial<ClusterInfo> = {}): ClusterInfo {
+  return {
+    id: 14,
+    name: 'e2e-sess',
+    cluster_code: 'e2esess',
+    description: '',
+    infra_type: 'kubernetes_session',
+    deployment_mode: DeploymentMode.SEPARATED,
+    version: '3.1.0',
+    status: ClusterStatus.RUNNING,
+    install_dir: '',
+    config: {
+      kubernetes: {
+        image: 'apache/seatunnel:3.1.0-e2e-upgrade',
+        namespace: 'seatunnel-e2e-session',
+      },
+    },
+    node_count: 2,
+    online_nodes: 2,
+    health_status: 'healthy',
+    created_at: '2026-11-28T00:00:00Z',
+    updated_at: '2026-11-28T00:00:00Z',
+    ...overrides,
+  };
+}
+
+describe('ClusterQuickDetail', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    getClusterOverviewSafe.mockResolvedValue({
+      success: true,
+      data: {stats: {active_alerts_1h: 0}},
+    });
+  });
+
+  it('renders K8s pod nodes from cluster status when getNodesSafe returns empty', async () => {
+    const k8sCluster = makeK8sCluster();
+    getClusterSafe.mockResolvedValue({success: true, data: k8sCluster});
+    getNodesSafe.mockResolvedValue({success: true, data: []});
+    getClusterStatusSafe.mockResolvedValue({
+      success: true,
+      data: {
+        cluster_id: 14,
+        cluster_name: 'e2e-sess',
+        status: ClusterStatus.RUNNING,
+        health_status: 'healthy',
+        total_nodes: 2,
+        online_nodes: 2,
+        offline_nodes: 0,
+        nodes: [
+          {
+            node_id: 0,
+            host_id: 15,
+            host_name: 'e2esess-master-0',
+            host_ip: '192.168.194.15',
+            role: NodeRole.MASTER,
+            status: NodeStatus.RUNNING,
+            is_online: true,
+            process_pid: 0,
+            process_status: 'running',
+          },
+          {
+            node_id: 0,
+            host_id: 15,
+            host_name: 'e2esess-worker-0',
+            host_ip: '192.168.194.16',
+            role: NodeRole.WORKER,
+            status: NodeStatus.RUNNING,
+            is_online: true,
+            process_pid: 0,
+            process_status: 'running',
+          },
+        ],
+      },
+    });
+
+    render(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <ClusterQuickDetail
+          cluster={k8sCluster}
+          operatingAction={null}
+          onEdit={vi.fn()}
+          onLifecycle={vi.fn()}
+          onDelete={vi.fn()}
+        />
+      </NextIntlClientProvider>,
+    );
+
+    const list = await screen.findByTestId('cluster-quick-nodes');
+    expect(within(list).getByText('e2esess-master-0')).toBeInTheDocument();
+    expect(within(list).getByText('192.168.194.15')).toBeInTheDocument();
+    expect(within(list).getByText('e2esess-worker-0')).toBeInTheDocument();
+    expect(within(list).getByText('192.168.194.16')).toBeInTheDocument();
+    expect(within(list).getByText(zh.cluster.roles.master)).toBeInTheDocument();
+    expect(within(list).getByText(zh.cluster.roles.worker)).toBeInTheDocument();
+    expect(screen.queryByText(zh.cluster.noNodes)).not.toBeInTheDocument();
+  });
+
+  it('shows empty nodes label when both node list and status nodes are empty', async () => {
+    const appTemplate = makeK8sCluster({
+      id: 13,
+      name: 'st-app',
+      infra_type: 'kubernetes_application_template',
+      node_count: 0,
+      online_nodes: 0,
+    });
+    getClusterSafe.mockResolvedValue({success: true, data: appTemplate});
+    getNodesSafe.mockResolvedValue({success: true, data: []});
+    getClusterStatusSafe.mockResolvedValue({
+      success: true,
+      data: {
+        cluster_id: 13,
+        cluster_name: 'st-app',
+        status: ClusterStatus.RUNNING,
+        health_status: 'healthy',
+        total_nodes: 0,
+        online_nodes: 0,
+        offline_nodes: 0,
+        nodes: [],
+      },
+    });
+
+    render(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <ClusterQuickDetail
+          cluster={appTemplate}
+          operatingAction={null}
+          onEdit={vi.fn()}
+          onLifecycle={vi.fn()}
+          onDelete={vi.fn()}
+        />
+      </NextIntlClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(zh.cluster.noNodes)).toBeInTheDocument();
+    });
+    expect(screen.queryByTestId('cluster-quick-nodes')).not.toBeInTheDocument();
+  });
+});

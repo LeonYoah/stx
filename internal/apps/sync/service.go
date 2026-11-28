@@ -1202,9 +1202,10 @@ func (s *Service) PreviewTask(ctx context.Context, id uint, createdBy uint, opts
 	instance := &JobInstance{
 		TaskID:        task.ID,
 		TaskVersion:   task.CurrentVersion,
+		ClusterID:     task.ClusterID,
 		RunType:       RunTypePreview,
 		Status:        JobStatusSuccess,
-		SubmitSpec:    JSONMap{"mode": task.Mode, "preview": true},
+		SubmitSpec:    JSONMap{"mode": task.Mode, "preview": true, "cluster_id": task.ClusterID},
 		ResultPreview: JSONMap{"rows": []map[string]interface{}{}},
 		StartedAt:     &now,
 		CreatedBy:     createdBy,
@@ -2508,12 +2509,85 @@ func (s *Service) derivePreviewPayload(ctx context.Context, task *Task, platform
 	return []byte(resp.Content), normalizeSubmitFormat(resp.ContentFormat), resp, nil
 }
 
+func (s *Service) resolveClusterCallbackBaseURL(ctx context.Context, clusterID uint) string {
+	base := ""
+	if s.clusterK8sCallbackProvider != nil && s.clusterK8sCallbackProvider.IsKubernetesCluster(ctx, clusterID) {
+		if override, err := s.clusterK8sCallbackProvider.GetK8sSTXCallbackURL(ctx, clusterID); err == nil {
+			base = strings.TrimRight(strings.TrimSpace(override), "/")
+		}
+	}
+	if base == "" && s.clusterIsKubernetes(ctx, clusterID) {
+		if c := s.getClusterByID(ctx, clusterID); c != nil {
+			if cfg := c.K8sSessionConfig(); cfg != nil && strings.TrimSpace(cfg.STXCallbackURL) != "" {
+				base = strings.TrimRight(strings.TrimSpace(cfg.STXCallbackURL), "/")
+			} else if appCfg := c.K8sApplicationConfig(); appCfg != nil && strings.TrimSpace(appCfg.STXCallbackURL) != "" {
+				base = strings.TrimRight(strings.TrimSpace(appCfg.STXCallbackURL), "/")
+			}
+		}
+	}
+	if base == "" && config.Config != nil {
+		base = strings.TrimRight(strings.TrimSpace(config.GetExternalURL()), "/")
+	}
+	if base == "" {
+		return ""
+	}
+	return normalizeCallbackBase(base)
+}
+
+func (s *Service) rewritePreviewHTTPSinkForCluster(ctx context.Context, clusterID uint, httpSink map[string]interface{}) map[string]interface{} {
+	if !s.clusterIsKubernetes(ctx, clusterID) {
+		return httpSink
+	}
+	cloned := cloneAnyMap(httpSink)
+	rawURL, _ := cloned["url"].(string)
+	rawURL = strings.TrimSpace(rawURL)
+	var parsedRaw *url.URL
+	needsRewrite := rawURL == ""
+	if !needsRewrite {
+		parsed, err := url.Parse(rawURL)
+		if err != nil {
+			return cloned
+		}
+		parsedRaw = parsed
+		needsRewrite = strings.TrimSpace(parsed.Host) == "" || isLoopbackCallbackHost(parsed.Hostname())
+	}
+	if !needsRewrite {
+		return cloned
+	}
+	callbackBase := s.resolveClusterCallbackBaseURL(ctx, clusterID)
+	if callbackBase == "" {
+		return cloned
+	}
+	parsedBase, err := url.Parse(callbackBase)
+	if err != nil || strings.TrimSpace(parsedBase.Host) == "" || isLoopbackCallbackHost(parsedBase.Hostname()) {
+		return cloned
+	}
+	path := "/api/v1/sync/preview/collect"
+	rawQuery := ""
+	if parsedRaw != nil {
+		if trimmedPath := strings.TrimSpace(parsedRaw.Path); trimmedPath != "" && trimmedPath != "/" {
+			if strings.HasPrefix(trimmedPath, "/") {
+				path = trimmedPath
+			} else {
+				path = "/" + trimmedPath
+			}
+		}
+		rawQuery = parsedRaw.RawQuery
+	}
+	parsedBase.Path = strings.TrimRight(parsedBase.Path, "/") + path
+	parsedBase.RawQuery = rawQuery
+	parsedBase.Fragment = ""
+	cloned["url"] = parsedBase.String()
+	return cloned
+}
+
 func (s *Service) buildConfigToolPreviewRequest(ctx context.Context, task *Task, platformJobID string, opts *PreviewTaskRequest) (*ConfigToolPreviewRequest, error) {
 	contentReq, err := s.buildConfigToolContentRequest(ctx, task, buildTaskVariableRuntime(task, platformJobID))
 	if err != nil {
 		return nil, err
 	}
 	httpSink := mapValue(task.Definition, "preview_http_sink", "http_sink")
+	httpSink = s.rewritePreviewHTTPSinkForCluster(ctx, task.ClusterID, httpSink)
 	if len(httpSink) == 0 {
 		return nil, ErrPreviewHTTPSinkEmpty
 	}

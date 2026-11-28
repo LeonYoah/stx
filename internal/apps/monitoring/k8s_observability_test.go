@@ -42,6 +42,7 @@ import (
 	"github.com/LeonYoah/stx/internal/pkg/embedts"
 	"github.com/LeonYoah/stx/internal/pkg/infra"
 	"github.com/LeonYoah/stx/internal/pkg/k8s"
+	"github.com/LeonYoah/stx/internal/pkg/syncalert"
 )
 
 func newFakeK8sManagerForMonitoring(clientset kubernetes.Interface) *k8s.ClientManager {
@@ -587,5 +588,144 @@ func TestEvaluateAvailabilityAlerts_k8sHybridAndTSDBSignals(t *testing.T) {
 	}
 	if got := countAvailabilityEvents(t, database, c.ID, monitor.EventTypeWorkerInsufficient); got != 1 {
 		t.Fatalf("expected worker_insufficient for hybrid cluster, got %d", got)
+	}
+}
+
+func TestReconcileStaleK8sAppSyncAlertEpisodes(t *testing.T) {
+	service, database, ctx := setupIntegrationStatusService(t, nil)
+	hostID := uint(15)
+
+	appTpl := &clusterapp.Cluster{
+		Name:           "st-app",
+		ClusterCode:    "stapp",
+		DeploymentMode: clusterapp.DeploymentModeSeparated,
+		Version:        "3.1.0",
+		Status:         clusterapp.ClusterStatusRunning,
+		InfraType:      string(infra.TypeK8sAppTemplate),
+		K8sHostID:      &hostID,
+		CreatedBy:      1,
+	}
+	appInst := &clusterapp.Cluster{
+		Name:           "st-app-run-1",
+		ClusterCode:    "stapp1",
+		DeploymentMode: clusterapp.DeploymentModeSeparated,
+		Version:        "3.1.0",
+		Status:         clusterapp.ClusterStatusRunning,
+		InfraType:      string(infra.TypeK8sAppInstance),
+		AutoRegistered: true,
+		K8sHostID:      &hostID,
+		CreatedBy:      1,
+	}
+	sess := seedK8sSessionCluster(t, service, ctx, k8s.AccessModeInCluster, "", false)
+	for _, c := range []*clusterapp.Cluster{appTpl, appInst} {
+		if err := database.WithContext(ctx).Create(c).Error; err != nil {
+			t.Fatalf("create cluster %s: %v", c.Name, err)
+		}
+	}
+
+	now := time.Now().UTC()
+	epTpl := &SyncAlertEpisode{
+		Scope:           SyncAlertEpisodeScopeCluster,
+		ClusterID:       appTpl.ID,
+		RuleKey:         syncalert.RuleStatusUnavailable,
+		Status:          SyncAlertEpisodeFiring,
+		Severity:        AlertSeverityWarning,
+		ClusterName:     appTpl.Name,
+		OccurrenceCount: 72,
+		FirstFiredAt:    now.Add(-2 * time.Hour),
+		LastOccurredAt:  now.Add(-1 * time.Minute),
+		LastMessage:     "sync: no usable engine endpoint",
+	}
+	epInst := &SyncAlertEpisode{
+		Scope:           SyncAlertEpisodeScopeCluster,
+		ClusterID:       appInst.ID,
+		RuleKey:         syncalert.RuleStatusUnavailable,
+		Status:          SyncAlertEpisodeFiring,
+		Severity:        AlertSeverityWarning,
+		ClusterName:     appInst.Name,
+		OccurrenceCount: 3,
+		FirstFiredAt:    now.Add(-30 * time.Minute),
+		LastOccurredAt:  now.Add(-1 * time.Minute),
+		LastMessage:     "sync: no usable engine endpoint",
+	}
+	epSess := &SyncAlertEpisode{
+		Scope:           SyncAlertEpisodeScopeCluster,
+		ClusterID:       sess.ID,
+		RuleKey:         syncalert.RuleStatusUnavailable,
+		Status:          SyncAlertEpisodeFiring,
+		Severity:        AlertSeverityWarning,
+		ClusterName:     sess.Name,
+		OccurrenceCount: 2,
+		FirstFiredAt:    now.Add(-20 * time.Minute),
+		LastOccurredAt:  now.Add(-1 * time.Minute),
+		LastMessage:     "connection refused",
+	}
+	for _, ep := range []*SyncAlertEpisode{epTpl, epInst, epSess} {
+		if err := service.repo.CreateSyncAlertEpisode(ctx, ep); err != nil {
+			t.Fatalf("create episode: %v", err)
+		}
+	}
+
+	hubCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	hub := service.NewSyncAlertHub()
+	hub.Start(hubCtx)
+
+	gotTpl, err := service.repo.GetSyncAlertEpisodeByID(ctx, epTpl.ID)
+	if err != nil {
+		t.Fatalf("reload epTpl: %v", err)
+	}
+	if gotTpl.Status != SyncAlertEpisodeResolved || gotTpl.ResolveReason != syncAlertResolveClosed || gotTpl.ResolvedAt == nil {
+		t.Fatalf("expected app template episode auto-resolved, got %+v", gotTpl)
+	}
+	gotInst, err := service.repo.GetSyncAlertEpisodeByID(ctx, epInst.ID)
+	if err != nil {
+		t.Fatalf("reload epInst: %v", err)
+	}
+	if gotInst.Status != SyncAlertEpisodeResolved || gotInst.ResolveReason != syncAlertResolveClosed {
+		t.Fatalf("expected app instance episode auto-resolved, got %+v", gotInst)
+	}
+	gotSess, err := service.repo.GetSyncAlertEpisodeByID(ctx, epSess.ID)
+	if err != nil {
+		t.Fatalf("reload epSess: %v", err)
+	}
+	if gotSess.Status != SyncAlertEpisodeFiring {
+		t.Fatalf("expected k8s session episode to stay firing, got %+v", gotSess)
+	}
+
+	if err := hub.handle(ctx, syncalert.Signal{
+		Kind:       syncalert.KindObserve,
+		RuleKey:    syncalert.RuleStatusUnavailable,
+		ClusterID:  appTpl.ID,
+		Message:    "sync: no usable engine endpoint",
+		OccurredAt: now,
+		Since:      now.Add(-time.Hour),
+	}); err != nil {
+		t.Fatalf("hub handle observe for app template: %v", err)
+	}
+	firingTpl, err := service.repo.FindFiringSyncAlertEpisode(ctx, SyncAlertEpisodeScopeCluster, appTpl.ID, 0, syncalert.RuleStatusUnavailable)
+	if err != nil {
+		t.Fatalf("find firing for app template: %v", err)
+	}
+	if firingTpl != nil {
+		t.Fatalf("expected no firing episode recreated for app template, got %+v", firingTpl)
+	}
+
+	if err := database.WithContext(ctx).Delete(epSess).Error; err != nil {
+		t.Fatalf("delete session episode: %v", err)
+	}
+	overview, err := service.GetOverview(ctx)
+	if err != nil {
+		t.Fatalf("GetOverview: %v", err)
+	}
+	if overview.Stats.DegradedClusters != 0 {
+		t.Fatalf("expected DegradedClusters=0 after app template convergence, got %+v", overview.Stats)
+	}
+	health, err := service.GetPlatformHealth(ctx)
+	if err != nil {
+		t.Fatalf("GetPlatformHealth: %v", err)
+	}
+	if health.DegradedClusters != 0 || health.ActiveAlerts != 0 {
+		t.Fatalf("expected no degraded clusters or active alerts, got %+v", health)
 	}
 }

@@ -44,6 +44,7 @@ import {
   type ClusterInfo,
   type ClusterStatusInfo,
   type NodeInfo,
+  type NodeStatus,
 } from '@/lib/services/cluster/types';
 import type {ClusterMonitoringOverviewData} from '@/lib/services/monitoring';
 import {ClusterStatusChip, NodeStatusChip} from './ClusterStatusChip';
@@ -79,6 +80,14 @@ function extractK8sImage(cluster?: ClusterInfo | null): string {
     cluster?.config as Record<string, unknown> | undefined
   )?.['kubernetes'] as Record<string, unknown> | undefined;
   return typeof k8sCfg?.['image'] === 'string' ? k8sCfg['image'].trim() : '';
+}
+
+interface QuickNodePreviewItem {
+  key: string;
+  name: string;
+  ip: string;
+  role: string;
+  status: NodeStatus;
 }
 
 function CopyValueButton({
@@ -195,7 +204,25 @@ export function ClusterQuickDetail({
   const onlineNodes =
     statusInfo?.online_nodes ?? mergedCluster.online_nodes ?? 0;
   const activeAlerts = monitoringOverview?.stats.active_alerts_1h ?? 0;
-  const previewNodes = nodes.slice(0, MAX_PREVIEW_NODES);
+  const resolvedNodes: QuickNodePreviewItem[] =
+    nodes.length > 0
+      ? nodes.map((node) => ({
+          key: `node-${node.id}`,
+          name: node.host_name || node.host_ip || `#${node.id}`,
+          ip: node.host_ip || '-',
+          role: node.role,
+          status: node.status,
+        }))
+      : isK8s && (statusInfo?.nodes?.length ?? 0) > 0
+        ? statusInfo!.nodes.map((node, index) => ({
+            key: `k8s-pod-${node.node_id}-${node.host_name || node.host_ip || index}-${index}`,
+            name: node.host_name || node.host_ip || `#${index + 1}`,
+            ip: node.host_ip || '-',
+            role: node.role,
+            status: node.status,
+          }))
+        : [];
+  const previewNodes = resolvedNodes.slice(0, MAX_PREVIEW_NODES);
   const modeKey = `cluster.modes.${mergedCluster.deployment_mode}`;
   const modeLabel = t.has(modeKey) ? t(modeKey) : mergedCluster.deployment_mode;
   const deployModeLabel = getClusterDeployModeLabel(mergedCluster.infra_type);
@@ -440,7 +467,7 @@ export function ClusterQuickDetail({
           </span>
         </div>
 
-        {loading && nodes.length === 0 ? (
+        {loading && previewNodes.length === 0 ? (
           <div className='space-y-2'>
             <Skeleton className='h-8 w-full' />
             <Skeleton className='h-8 w-full' />
@@ -450,21 +477,22 @@ export function ClusterQuickDetail({
             {t('cluster.noNodes')}
           </p>
         ) : (
-          <div className='divide-y-[0.5px] divide-border/70'>
+          <div
+            className='divide-y-[0.5px] divide-border/70'
+            data-testid='cluster-quick-nodes'
+          >
             {previewNodes.map((node) => {
               const roleKey = `cluster.roles.${getRoleKey(node.role)}`;
               const roleLabel = t.has(roleKey) ? t(roleKey) : node.role;
               return (
                 <div
-                  key={node.id}
+                  key={node.key}
                   className='flex items-center justify-between gap-2 py-2 text-xs'
                 >
                   <div className='min-w-0 flex-1'>
-                    <div className='truncate font-medium'>
-                      {node.host_name || node.host_ip || `#${node.id}`}
-                    </div>
+                    <div className='truncate font-medium'>{node.name}</div>
                     <div className='truncate font-mono text-[11px] text-muted-foreground tabular-nums'>
-                      {node.host_ip || '-'}
+                      {node.ip}
                     </div>
                   </div>
                   <div className='flex shrink-0 items-center gap-1.5'>

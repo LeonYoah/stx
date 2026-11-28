@@ -306,3 +306,208 @@ func TestGetJobLogsK8sSessionReturnsLogsNotReadyWhenNoPods(t *testing.T) {
 		t.Fatalf("expected source=k8s-pod empty_reason=logs_not_ready without mixed_log_mode, got %+v", res)
 	}
 }
+
+type capturePreviewConfigToolClient struct {
+	*stubConfigToolClient
+	lastPreviewReq *ConfigToolPreviewRequest
+}
+
+func (c *capturePreviewConfigToolClient) DeriveSourcePreview(_ context.Context, _ *ConfigToolEndpoint, req *ConfigToolPreviewRequest) (*ConfigToolPreviewResponse, error) {
+	c.lastPreviewReq = req
+	return &ConfigToolPreviewResponse{
+		OK:            true,
+		Content:       "env { job.mode = \"BATCH\" }\nsource { FakeSource {} }\nsink { Http {} }",
+		ContentFormat: "hocon",
+	}, nil
+}
+
+type capturePreviewEngineClient struct {
+	stubEngineClient
+}
+
+func (c *capturePreviewEngineClient) Submit(_ context.Context, _ *EngineSubmitRequest) (*EngineSubmitResponse, error) {
+	return &EngineSubmitResponse{
+		JobID:   "91001",
+		APIMode: "v2",
+	}, nil
+}
+
+func TestPreviewTaskAssignsClusterIDAndRewritesK8sCallbackURL(t *testing.T) {
+	ctx := context.Background()
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{
+		Logger: gormlogger.Default.LogMode(gormlogger.Silent),
+	})
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	if err := db.AutoMigrate(&Task{}, &TaskVersion{}, &JobInstance{}, &TaskSchedulerBinding{}, &GlobalVariable{}, &PreviewSession{}, &PreviewTable{}, &PreviewRow{}); err != nil {
+		t.Fatalf("automigrate: %v", err)
+	}
+
+	k8sCluster := &clusterapp.Cluster{
+		ID:             14,
+		Name:           "e2e-sess",
+		ClusterCode:    "e2esess",
+		DeploymentMode: clusterapp.DeploymentModeSeparated,
+		InfraType:      string(infra.TypeK8sSession),
+		Config: clusterapp.ClusterConfig{
+			"kubernetes": map[string]interface{}{
+				"host_id":          15,
+				"namespace":        "seatunnel-e2e-session",
+				"stx_callback_url": "http://192.168.0.105:17800",
+			},
+		},
+	}
+
+	service := NewService(NewRepository(db))
+	service.SetApplicationClusterProvider(staticK8sClusterProvider{cluster: k8sCluster})
+	toolClient := &capturePreviewConfigToolClient{stubConfigToolClient: &stubConfigToolClient{}}
+	service.SetConfigToolClient(toolClient)
+	service.SetConfigToolResolver(&stubConfigToolResolver{endpoint: "http://127.0.0.1:32147"})
+	service.SetRuntimeResolver(&staticRuntimeResolver{endpoint: &EngineEndpoint{BaseURL: "http://127.0.0.1:31398"}})
+	service.SetEngineClient(&capturePreviewEngineClient{})
+
+	folder, err := service.CreateTask(ctx, &CreateTaskRequest{
+		NodeType: string(TaskNodeTypeFolder),
+		Name:     "preview-folder",
+	}, 1)
+	if err != nil {
+		t.Fatalf("create folder: %v", err)
+	}
+
+	k8sTask, err := service.CreateTask(ctx, &CreateTaskRequest{
+		ParentID:      &folder.ID,
+		NodeType:      string(TaskNodeTypeFile),
+		Name:          "k8s-preview-loopback",
+		ClusterID:     14,
+		Mode:          string(TaskModeBatch),
+		ContentFormat: string(ContentFormatHOCON),
+		Content:       "env { job.mode = \"BATCH\" }\nsource { FakeSource {} }\nsink { Console {} }",
+		Definition: JSONMap{
+			"execution_mode": "cluster",
+			"preview_http_sink": map[string]interface{}{
+				"array_mode": false,
+				"url":        "http://127.0.0.1:17800/api/v1/sync/preview/collect",
+			},
+		},
+	}, 1)
+	if err != nil {
+		t.Fatalf("create k8s task: %v", err)
+	}
+
+	job, err := service.PreviewTask(ctx, k8sTask.ID, 1, nil)
+	if err != nil {
+		t.Fatalf("PreviewTask k8s: %v", err)
+	}
+	if job.ClusterID != 14 {
+		t.Fatalf("expected job.ClusterID=14, got %d", job.ClusterID)
+	}
+	persisted, err := service.GetJob(ctx, job.ID)
+	if err != nil {
+		t.Fatalf("GetJob: %v", err)
+	}
+	if persisted.ClusterID != 14 {
+		t.Fatalf("expected persisted ClusterID=14, got %d", persisted.ClusterID)
+	}
+	if cid, ok := intValue(persisted.SubmitSpec, "cluster_id"); !ok || cid != 14 {
+		t.Fatalf("expected submit_spec.cluster_id=14, got %#v", persisted.SubmitSpec)
+	}
+	if toolClient.lastPreviewReq == nil || toolClient.lastPreviewReq.HttpSink == nil {
+		t.Fatalf("expected preview request http sink, got %#v", toolClient.lastPreviewReq)
+	}
+	gotURL, _ := toolClient.lastPreviewReq.HttpSink["url"].(string)
+	if !strings.HasPrefix(gotURL, "http://192.168.0.105:17800/api/v1/sync/preview/collect?") {
+		t.Fatalf("expected loopback url rewritten to stx_callback_url, got %q", gotURL)
+	}
+	if arrayMode, ok := toolClient.lastPreviewReq.HttpSink["array_mode"].(bool); !ok || arrayMode {
+		t.Fatalf("expected array_mode=false preserved, got %#v", toolClient.lastPreviewReq.HttpSink["array_mode"])
+	}
+
+	emptyURLTask, err := service.CreateTask(ctx, &CreateTaskRequest{
+		ParentID:      &folder.ID,
+		NodeType:      string(TaskNodeTypeFile),
+		Name:          "k8s-preview-empty-url",
+		ClusterID:     14,
+		Mode:          string(TaskModeBatch),
+		ContentFormat: string(ContentFormatHOCON),
+		Content:       "env { job.mode = \"BATCH\" }\nsource { FakeSource {} }\nsink { Console {} }",
+		Definition: JSONMap{
+			"execution_mode": "cluster",
+			"preview_http_sink": map[string]interface{}{
+				"url": "",
+			},
+		},
+	}, 1)
+	if err != nil {
+		t.Fatalf("create empty url task: %v", err)
+	}
+	if _, err := service.PreviewTask(ctx, emptyURLTask.ID, 1, nil); err != nil {
+		t.Fatalf("PreviewTask empty url: %v", err)
+	}
+	gotEmptyURL, _ := toolClient.lastPreviewReq.HttpSink["url"].(string)
+	if !strings.HasPrefix(gotEmptyURL, "http://192.168.0.105:17800/api/v1/sync/preview/collect?") {
+		t.Fatalf("expected empty url filled from stx_callback_url, got %q", gotEmptyURL)
+	}
+
+	explicitURLTask, err := service.CreateTask(ctx, &CreateTaskRequest{
+		ParentID:      &folder.ID,
+		NodeType:      string(TaskNodeTypeFile),
+		Name:          "k8s-preview-explicit-url",
+		ClusterID:     14,
+		Mode:          string(TaskModeBatch),
+		ContentFormat: string(ContentFormatHOCON),
+		Content:       "env { job.mode = \"BATCH\" }\nsource { FakeSource {} }\nsink { Console {} }",
+		Definition: JSONMap{
+			"execution_mode": "cluster",
+			"preview_http_sink": map[string]interface{}{
+				"url": "http://10.20.0.8:17800/api/v1/sync/preview/collect",
+			},
+		},
+	}, 1)
+	if err != nil {
+		t.Fatalf("create explicit url task: %v", err)
+	}
+	if _, err := service.PreviewTask(ctx, explicitURLTask.ID, 1, nil); err != nil {
+		t.Fatalf("PreviewTask explicit url: %v", err)
+	}
+	gotExplicitURL, _ := toolClient.lastPreviewReq.HttpSink["url"].(string)
+	if !strings.HasPrefix(gotExplicitURL, "http://10.20.0.8:17800/api/v1/sync/preview/collect?") {
+		t.Fatalf("expected explicit non-loopback url preserved, got %q", gotExplicitURL)
+	}
+
+	bareCluster := &clusterapp.Cluster{
+		ID:        2,
+		Name:      "bare-metal",
+		InfraType: string(infra.TypeBareMetal),
+	}
+	service.SetApplicationClusterProvider(staticK8sClusterProvider{cluster: bareCluster})
+	bareTask, err := service.CreateTask(ctx, &CreateTaskRequest{
+		ParentID:      &folder.ID,
+		NodeType:      string(TaskNodeTypeFile),
+		Name:          "bare-preview-loopback",
+		ClusterID:     2,
+		Mode:          string(TaskModeBatch),
+		ContentFormat: string(ContentFormatHOCON),
+		Content:       "env { job.mode = \"BATCH\" }\nsource { FakeSource {} }\nsink { Console {} }",
+		Definition: JSONMap{
+			"execution_mode": "cluster",
+			"preview_http_sink": map[string]interface{}{
+				"url": "http://127.0.0.1:17800/api/v1/sync/preview/collect",
+			},
+		},
+	}, 1)
+	if err != nil {
+		t.Fatalf("create bare task: %v", err)
+	}
+	bareJob, err := service.PreviewTask(ctx, bareTask.ID, 1, nil)
+	if err != nil {
+		t.Fatalf("PreviewTask bare: %v", err)
+	}
+	if bareJob.ClusterID != 2 {
+		t.Fatalf("expected bareJob.ClusterID=2, got %d", bareJob.ClusterID)
+	}
+	gotBareURL, _ := toolClient.lastPreviewReq.HttpSink["url"].(string)
+	if !strings.HasPrefix(gotBareURL, "http://127.0.0.1:17800/api/v1/sync/preview/collect?") {
+		t.Fatalf("expected bare-metal loopback url preserved, got %q", gotBareURL)
+	}
+}

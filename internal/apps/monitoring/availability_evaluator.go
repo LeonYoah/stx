@@ -427,6 +427,9 @@ func (s *Service) EvaluateAvailabilityAlerts(ctx context.Context) error {
 	seen := map[availabilityPendingKey]struct{}{}
 	evaluated := map[uint]struct{}{}
 	var evalErrs []error
+	if err := s.reconcileStaleK8sAppSyncAlertEpisodes(ctx, clusters); err != nil {
+		evalErrs = append(evalErrs, err)
+	}
 	for _, item := range clusters {
 		if item == nil {
 			continue
@@ -462,6 +465,70 @@ func (s *Service) EvaluateAvailabilityAlerts(ctx context.Context) error {
 		evaluator.prune(evaluated, seen)
 	}
 	return errors.Join(evalErrs...)
+}
+
+func (s *Service) isK8sApplicationCluster(ctx context.Context, clusterID uint) bool {
+	if s == nil || s.clusterService == nil || clusterID == 0 {
+		return false
+	}
+	c, err := s.clusterService.Get(ctx, clusterID)
+	if err != nil || c == nil {
+		return false
+	}
+	return c.IsK8sAppTemplate() || c.IsK8sAppInstance()
+}
+
+func (s *Service) reconcileStaleK8sAppSyncAlertEpisodes(ctx context.Context, clusters []*cluster.Cluster) error {
+	if s == nil || s.repo == nil || s.clusterService == nil {
+		return nil
+	}
+	s.syncAlertEpisodeMu.Lock()
+	defer s.syncAlertEpisodeMu.Unlock()
+
+	episodes, err := s.repo.ListFiringSyncAlertEpisodes(ctx, 500)
+	if err != nil {
+		return err
+	}
+	targets := make([]*SyncAlertEpisode, 0)
+	for _, ep := range episodes {
+		if ep == nil || ep.Scope != SyncAlertEpisodeScopeCluster || ep.RuleKey != "sync_status_unavailable" || ep.ClusterID == 0 {
+			continue
+		}
+		targets = append(targets, ep)
+	}
+	if len(targets) == 0 {
+		return nil
+	}
+
+	clusterByID := make(map[uint]*cluster.Cluster, len(clusters))
+	for _, c := range clusters {
+		if c != nil && c.ID > 0 {
+			clusterByID[c.ID] = c
+		}
+	}
+	now := timeNowUTC()
+	var errs []error
+	for _, ep := range targets {
+		c, ok := clusterByID[ep.ClusterID]
+		if !ok {
+			loaded, getErr := s.clusterService.Get(ctx, ep.ClusterID)
+			if getErr != nil {
+				continue
+			}
+			c = loaded
+			clusterByID[ep.ClusterID] = c
+		}
+		if c == nil || !(c.IsK8sAppTemplate() || c.IsK8sAppInstance()) {
+			continue
+		}
+		ep.Status = SyncAlertEpisodeResolved
+		ep.ResolvedAt = &now
+		ep.ResolveReason = syncAlertResolveClosed
+		if saveErr := s.repo.SaveSyncAlertEpisode(ctx, ep); saveErr != nil {
+			errs = append(errs, saveErr)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 func (s *Service) evaluateK8sClusterAvailability(

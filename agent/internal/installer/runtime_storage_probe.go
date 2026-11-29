@@ -46,6 +46,7 @@ const (
 	stxJavaProxyHomeEnvVar        = "STX_JAVA_PROXY_HOME"
 	stxJavaProxyJarEnvVar         = "STX_JAVA_PROXY_JAR"
 	stxJavaProxyScriptEnvVar      = "STX_JAVA_PROXY_SCRIPT"
+	stxJavaProxyLaunchEnvVar      = "STX_JAVA_PROXY_LAUNCH"
 	stxJavaProxyEndpointEnvVar    = "STX_JAVA_PROXY_ENDPOINT"
 	stxJavaProxyPortEnvVar        = "STX_JAVA_PROXY_PORT"
 	stxJavaProxyVersionEnvVar     = "STX_JAVA_PROXY_VERSION"
@@ -635,11 +636,8 @@ func ensureSTXJavaProxyService(
 		logger.WarnF(ctx, "[stx-java-proxy] ensure support assets before resolve failed: %v", err)
 	}
 
-	// 默认 Go 直启不依赖脚本；只有显式设置 STX_JAVA_PROXY_SCRIPT 时才强制走脚本路径（兼容旧测试与人工脚本）。
-	// The default direct-Java launch needs no script; only an explicit STX_JAVA_PROXY_SCRIPT forces
-	// the script path (keeps mock-script tests and manual launches working).
 	scriptPath := ""
-	if strings.TrimSpace(os.Getenv(stxJavaProxyScriptEnvVar)) != "" {
+	if stxJavaProxyScriptLaunchRequested() {
 		var err error
 		scriptPath, err = resolveSTXJavaProxyScriptPath(installDir)
 		if err != nil {
@@ -661,8 +659,8 @@ func ensureSTXJavaProxyService(
 	if len(optionalJvmOpts) > 0 && strings.TrimSpace(optionalJvmOpts[0]) != "" {
 		jvmOpts = strings.TrimSpace(optionalJvmOpts[0])
 		_ = os.WriteFile(filepath.Join(stateDir, "service.jvm_opts"), []byte(jvmOpts+"\n"), 0o644)
-	} else if bytes, err := os.ReadFile(filepath.Join(stateDir, "service.jvm_opts")); err == nil {
-		jvmOpts = strings.TrimSpace(string(bytes))
+	} else {
+		jvmOpts = readSTXJavaProxyPersistedJvmOpts(stateDir)
 	}
 
 	// 用户/集群指定端口优先写入，后续候选与启动都会认这个端口。
@@ -790,15 +788,14 @@ func startSTXJavaProxyService(
 		}
 	}
 
-	// 生效 JVM 参数解析：调用方 > 落盘 > 环境变量；直启与脚本路径共用。
-	// Effective JVM opts resolution: caller arg > persisted file > env var; shared by both launch paths.
 	effectiveJvmOpts := ""
 	if len(optionalJvmOpts) > 0 && strings.TrimSpace(optionalJvmOpts[0]) != "" {
 		effectiveJvmOpts = strings.TrimSpace(optionalJvmOpts[0])
-	} else if bytes, err := os.ReadFile(filepath.Join(stateDir, "service.jvm_opts")); err == nil {
-		effectiveJvmOpts = strings.TrimSpace(string(bytes))
-	} else if envVal := strings.TrimSpace(os.Getenv(stxJavaProxyJvmOptsEnvVar)); envVal != "" {
-		effectiveJvmOpts = envVal
+		_ = os.WriteFile(filepath.Join(stateDir, "service.jvm_opts"), []byte(effectiveJvmOpts+"\n"), 0o644)
+	} else if persisted := readSTXJavaProxyPersistedJvmOpts(stateDir); persisted != "" {
+		effectiveJvmOpts = persisted
+	} else {
+		effectiveJvmOpts = strings.TrimSpace(os.Getenv(stxJavaProxyJvmOptsEnvVar))
 	}
 
 	if scriptPath == "" {
@@ -1530,6 +1527,18 @@ func dedupeStrings(values []string) []string {
 		result = append(result, clean)
 	}
 	return result
+}
+
+func stxJavaProxyScriptLaunchRequested() bool {
+	return strings.EqualFold(strings.TrimSpace(os.Getenv(stxJavaProxyLaunchEnvVar)), "script")
+}
+
+func readSTXJavaProxyPersistedJvmOpts(stateDir string) string {
+	bytes, err := os.ReadFile(filepath.Join(stateDir, "service.jvm_opts"))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(bytes))
 }
 
 func firstNonBlank(values ...string) string {

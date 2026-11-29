@@ -21,6 +21,8 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
+	"sort"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -395,5 +397,33 @@ func TestAutomountServiceAccountTokenDisabledForSessionAndCompanionProxy(t *test
 	}
 	if dep.Spec.Template.Spec.AutomountServiceAccountToken == nil || *dep.Spec.Template.Spec.AutomountServiceAccountToken {
 		t.Fatalf("session companion proxy must disable AutomountServiceAccountToken")
+	}
+}
+
+func TestListNamespaceObjects_FiltersSystemAndSTXConfigMaps(t *testing.T) {
+	ctx := context.Background()
+	cs := fake.NewSimpleClientset(
+		&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "my-seatunnel-cfg", Namespace: "app-ns"}},
+		&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "team-hadoop-conf", Namespace: "app-ns", Labels: map[string]string{"app.kubernetes.io/managed-by": "helm"}}},
+		&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "kube-root-ca.crt", Namespace: "app-ns"}},
+		&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "istio-ca-root-cert", Namespace: "app-ns"}},
+		&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "stx-java-proxy-jar-demo", Namespace: "app-ns"}},
+		&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "stx-app-cfg-demo", Namespace: "app-ns"}},
+		&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "stx-app-runtime-demo", Namespace: "app-ns"}},
+		&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "custom-managed-by-stx", Namespace: "app-ns", Labels: map[string]string{LabelManagedByKey: LabelManagedByValue}}},
+		&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "legacy-job-runtime", Namespace: "app-ns", Labels: map[string]string{AppLabelApplicationID: "job-abc"}}},
+		&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "session-cluster-cm", Namespace: "app-ns", Labels: map[string]string{LabelClusterCodeKey: "prod"}}},
+		&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "template-labeled-cm", Namespace: "app-ns", Labels: map[string]string{AppLabelSTXTemplateID: "12"}}},
+		&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "proxy-component-cm", Namespace: "app-ns", Labels: map[string]string{LabelComponentKey: "stx-java-proxy"}}},
+	)
+	mgr := newTestManager(cs)
+	names, err := mgr.ListNamespaceObjects(ctx, 1, "app-ns", "configmaps")
+	if err != nil {
+		t.Fatalf("ListNamespaceObjects(configmaps) failed: %v", err)
+	}
+	sort.Strings(names)
+	want := []string{"my-seatunnel-cfg", "team-hadoop-conf"}
+	if !slices.Equal(names, want) {
+		t.Fatalf("ListNamespaceObjects(configmaps) = %v, want %v", names, want)
 	}
 }

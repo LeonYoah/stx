@@ -392,4 +392,52 @@ func TestK8sRuntimeAccessorReadsAppInstanceRuntimeConfigMap(t *testing.T) {
 		!strings.Contains(rFiles["hazelcast-master.yaml"], "cluster-name: tpl") {
 		t.Fatalf("expected fallback to parent template when runtime ConfigMap is absent, got src=%q files=%+v err=%v", rSrc, rFiles, err)
 	}
+
+	if _, err := cs.CoreV1().ConfigMaps("app-ns").Create(ctx, &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Name: k8s.TemplateRuntimeConfigMapName("rtmgtpl"), Namespace: "app-ns"},
+		Data: map[string]string{
+			"seatunnel.yaml": "seatunnel:\n  engine:\n    backup-count: 1\n    event-report-http:\n      url: http://stx/template-shared-events\n",
+		},
+	}, metav1.CreateOptions{}); err != nil {
+		t.Fatalf("seed template-level runtime ConfigMap failed: %v", err)
+	}
+
+	tplRuntimeSrc, tplRuntimeFiles, err := accessor.ReadK8sEffectiveConfigFiles(ctx, reclaimedInst)
+	if err != nil || tplRuntimeSrc != K8sConfigSourceSTXManaged ||
+		!strings.Contains(tplRuntimeFiles["seatunnel.yaml"], "http://stx/template-shared-events") ||
+		!strings.Contains(tplRuntimeFiles["hazelcast-master.yaml"], "cluster-name: tpl") {
+		t.Fatalf("expected tier-2 template runtime ConfigMap merged with parent stx-app-cfg-*, got src=%q files=%+v err=%v", tplRuntimeSrc, tplRuntimeFiles, err)
+	}
+
+	legacyPrecedenceSrc, legacyPrecedenceFiles, err := accessor.ReadK8sEffectiveConfigFiles(ctx, managedInst)
+	if err != nil || legacyPrecedenceSrc != K8sConfigSourceSTXManaged ||
+		!strings.Contains(legacyPrecedenceFiles["seatunnel.yaml"], "http://stx/events-2") {
+		t.Fatalf("expected tier-1 legacy <appID>-runtime to take precedence over template runtime ConfigMap, got src=%q files=%+v err=%v", legacyPrecedenceSrc, legacyPrecedenceFiles, err)
+	}
+
+	if _, err := cs.CoreV1().ConfigMaps("app-ns").Create(ctx, &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Name: k8s.TemplateRuntimeConfigMapName("rtimgtpl"), Namespace: "app-ns"},
+		Data: map[string]string{
+			"seatunnel.yaml": "seatunnel:\n  engine:\n    event-report-http:\n      url: http://stx/img-template-shared\n",
+		},
+	}, metav1.CreateOptions{}); err != nil {
+		t.Fatalf("seed image_default template-level runtime ConfigMap failed: %v", err)
+	}
+	imgSharedInst, err := svc.RegisterEphemeralAppCluster(ctx, &RegisterEphemeralAppClusterRequest{
+		TemplateClusterID: imgTpl.Cluster.ID,
+		SyncJobInstanceID: 64,
+		ApplicationID:     "run-img-shared-04",
+		HostID:            1,
+		Namespace:         "app-ns",
+		AccessMode:        k8s.AccessModeInCluster,
+		Version:           "3.1.1",
+		Image:             "apache/seatunnel:3.1.1",
+	})
+	if err != nil {
+		t.Fatalf("register img shared ephemeral instance: %v", err)
+	}
+	imgSharedSrc, imgSharedFiles, err := accessor.ReadK8sEffectiveConfigFiles(ctx, imgSharedInst)
+	if err != nil || imgSharedSrc != K8sConfigSourceConfigMap || !strings.Contains(imgSharedFiles["seatunnel.yaml"], "http://stx/img-template-shared") {
+		t.Fatalf("expected image_default instance to read tier-2 template runtime ConfigMap, got src=%q files=%+v err=%v", imgSharedSrc, imgSharedFiles, err)
+	}
 }

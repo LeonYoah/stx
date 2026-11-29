@@ -424,7 +424,25 @@ func TestClusterK8sAppTemplateCreateForwardsAccessModeAndAllFlags(t *testing.T) 
 		t.Fatalf("expected omitted --enable-hazelcast-rest-v1 not sent so backend defaults by version, got %#v", gotBody)
 	}
 	if _, exists := gotBody["expose_master_node_port"]; exists {
-		t.Fatalf("expected omitted --expose-master-node-port not sent so backend defaults false, got %#v", gotBody)
+		t.Fatalf("expected omitted --expose-master-node-port not sent so backend defaults by access_mode, got %#v", gotBody)
+	}
+
+	gotBody = nil
+	_, stderr, code = runClusterCommand(t, store,
+		"cluster", "k8s-app-template-create",
+		"--name", "cli-e2e-app-ext-default-np",
+		"--host-id", "15",
+		"--k8s-namespace", "seatunnel-e2e-session",
+		"--access-mode", "external",
+		"--image", "apache/seatunnel:3.1.0",
+		"--service-account", "seatunnel-application",
+		"--confirm",
+	)
+	if code != int(clioutput.ExitSuccess) {
+		t.Fatalf("k8s-app-template-create external default failed: code=%d stderr=%s", code, stderr)
+	}
+	if _, exists := gotBody["expose_master_node_port"]; exists {
+		t.Fatalf("expected omitted --expose-master-node-port in external mode to defer to backend default true, got %#v", gotBody)
 	}
 
 	gotBody = nil
@@ -433,16 +451,21 @@ func TestClusterK8sAppTemplateCreateForwardsAccessModeAndAllFlags(t *testing.T) 
 		"--name", "cli-e2e-app-disabled-restv1",
 		"--host-id", "15",
 		"--k8s-namespace", "seatunnel-e2e-session",
+		"--access-mode", "external",
 		"--image", "apache/seatunnel:3.1.0",
 		"--service-account", "seatunnel-application",
 		"--enable-hazelcast-rest-v1=false",
+		"--expose-master-node-port=false",
 		"--confirm",
 	)
 	if code != int(clioutput.ExitSuccess) {
-		t.Fatalf("k8s-app-template-create --enable-hazelcast-rest-v1=false failed: code=%d stderr=%s", code, stderr)
+		t.Fatalf("k8s-app-template-create --enable-hazelcast-rest-v1=false --expose-master-node-port=false failed: code=%d stderr=%s", code, stderr)
 	}
 	if val, exists := gotBody["enable_hazelcast_rest_v1"]; !exists || val != false {
 		t.Fatalf("expected explicit --enable-hazelcast-rest-v1=false sent as false, got exists=%v val=%#v", exists, val)
+	}
+	if val, exists := gotBody["expose_master_node_port"]; !exists || val != false {
+		t.Fatalf("expected explicit --expose-master-node-port=false sent as false, got exists=%v val=%#v", exists, val)
 	}
 }
 
@@ -586,6 +609,19 @@ func TestClusterK8sAppTemplateUpdateMergesExistingAndFlagOverrides(t *testing.T)
 	}
 	if _, exists := gotBody["expose_master_node_port"]; exists {
 		t.Fatalf("expected update without --expose-master-node-port not to inject override when existing omits it, got %#v", gotBody)
+	}
+
+	gotBody = nil
+	_, stderr, code = runClusterCommand(t, store,
+		"cluster", "k8s-app-template-update", "18",
+		"--expose-master-node-port=false",
+		"--confirm",
+	)
+	if code != int(clioutput.ExitSuccess) {
+		t.Fatalf("k8s-app-template-update --expose-master-node-port=false failed: code=%d stderr=%s", code, stderr)
+	}
+	if val, exists := gotBody["expose_master_node_port"]; !exists || val != false {
+		t.Fatalf("expected update with --expose-master-node-port=false to send explicit false, got exists=%v val=%#v", exists, val)
 	}
 }
 

@@ -24,6 +24,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -230,11 +231,68 @@ func TestK8sApplicationTemplateManagedConfigMapAndEphemeralIsolation(t *testing.
 		t.Fatalf("expected cleaned K8s Job to be deleted, err=%v", err)
 	}
 
+	if _, err := cs.CoreV1().ConfigMaps("app-ns").Create(ctx, &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      k8s.TemplateRuntimeConfigMapName("prodapp"),
+			Namespace: "app-ns",
+			Labels: map[string]string{
+				k8s.LabelManagedByKey:     k8s.LabelManagedByValue,
+				k8s.LabelComponentKey:     k8s.AppComponentRuntimeConfig,
+				k8s.LabelClusterCodeKey:   "prodapp",
+				k8s.AppLabelSTXTemplateID: strconv.FormatUint(uint64(tpl.ID), 10),
+			},
+		},
+		Data: map[string]string{"seatunnel.yaml": "seatunnel: {}"},
+	}, metav1.CreateOptions{}); err != nil {
+		t.Fatalf("seed template runtime ConfigMap failed: %v", err)
+	}
+
 	if err := svc.Delete(ctx, tpl.ID, false); err != nil {
 		t.Fatalf("Delete template failed: %v", err)
 	}
 	if _, err := cs.CoreV1().ConfigMaps("app-ns").Get(ctx, "stx-app-cfg-prodapp", metav1.GetOptions{}); !apierrors.IsNotFound(err) {
 		t.Fatalf("expected managed ConfigMap to be deleted on template removal, err=%v", err)
+	}
+	if _, err := cs.CoreV1().ConfigMaps("app-ns").Get(ctx, k8s.TemplateRuntimeConfigMapName("prodapp"), metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("expected template runtime ConfigMap to be deleted on template removal, err=%v", err)
+	}
+
+	imgTplRes, err := svc.CreateK8sApplicationTemplate(ctx, &K8sAppTemplateRequest{
+		Name:           "img-runtime-cleanup",
+		ClusterCode:    "imgrt",
+		HostID:         1,
+		Namespace:      "app-ns",
+		Image:          "apache/seatunnel:3.1.0",
+		ServiceAccount: "seatunnel-application",
+		ConfigSource:   k8s.ApplicationConfigSource{Mode: k8s.ConfigSourceImageDefault},
+		JavaProxyMode:  string(k8s.JavaProxyModeDisabled),
+	})
+	if err != nil {
+		t.Fatalf("create image_default template failed: %v", err)
+	}
+	if _, err := cs.CoreV1().ConfigMaps("app-ns").Create(ctx, &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      k8s.TemplateRuntimeConfigMapName("imgrt"),
+			Namespace: "app-ns",
+			Labels: map[string]string{
+				k8s.LabelManagedByKey:     k8s.LabelManagedByValue,
+				k8s.LabelComponentKey:     k8s.AppComponentRuntimeConfig,
+				k8s.LabelClusterCodeKey:   "imgrt",
+				k8s.AppLabelSTXTemplateID: strconv.FormatUint(uint64(imgTplRes.Cluster.ID), 10),
+			},
+		},
+		Data: map[string]string{"hazelcast-master.yaml": "hazelcast: {}"},
+	}, metav1.CreateOptions{}); err != nil {
+		t.Fatalf("seed image_default template runtime ConfigMap failed: %v", err)
+	}
+	if err := svc.DeleteManagedAppTemplateConfigMap(ctx, imgTplRes.Cluster); err != nil {
+		t.Fatalf("DeleteManagedAppTemplateConfigMap for image_default failed: %v", err)
+	}
+	if _, err := cs.CoreV1().ConfigMaps("app-ns").Get(ctx, k8s.TemplateRuntimeConfigMapName("imgrt"), metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("expected image_default template runtime ConfigMap deleted, err=%v", err)
+	}
+	if err := svc.DeleteManagedAppTemplateConfigMap(ctx, imgTplRes.Cluster); err != nil {
+		t.Fatalf("DeleteManagedAppTemplateConfigMap must be idempotent on NotFound: %v", err)
 	}
 }
 
@@ -465,6 +523,7 @@ func TestK8sApplicationPrecheckRBACRejectionAndDegradation(t *testing.T) {
 			t.Fatalf("expected rbac_rest_nodeport_cleanup error item mentioning services (delete), got %+v", deniedRes.Items)
 		}
 
+		trueVal := true
 		tplRes, err := svcDenied.CreateK8sApplicationTemplate(ctx, &K8sAppTemplateRequest{
 			Name:                 "tpl-expose-nodeport",
 			HostID:               1,
@@ -472,7 +531,7 @@ func TestK8sApplicationPrecheckRBACRejectionAndDegradation(t *testing.T) {
 			AccessMode:           string(k8s.AccessModeExternal),
 			Image:                "apache/seatunnel:3.1.0",
 			ServiceAccount:       "seatunnel-application",
-			ExposeMasterNodePort: true,
+			ExposeMasterNodePort: &trueVal,
 			JavaProxyMode:        string(k8s.JavaProxyModeDisabled),
 		})
 		if err != nil {
@@ -489,6 +548,33 @@ func TestK8sApplicationPrecheckRBACRejectionAndDegradation(t *testing.T) {
 		}
 		if inheritedRes.Passed {
 			t.Fatalf("expected precheck Passed=false when template has expose_master_node_port=true and services:delete denied, got %+v", inheritedRes)
+		}
+
+		falseVal := false
+		tplOffRes, err := svcDenied.CreateK8sApplicationTemplate(ctx, &K8sAppTemplateRequest{
+			Name:                 "tpl-expose-nodeport-off",
+			HostID:               1,
+			Namespace:            "app-ns",
+			AccessMode:           string(k8s.AccessModeExternal),
+			Image:                "apache/seatunnel:3.1.0",
+			ServiceAccount:       "seatunnel-application",
+			ExposeMasterNodePort: &falseVal,
+			JavaProxyMode:        string(k8s.JavaProxyModeDisabled),
+		})
+		if err != nil {
+			t.Fatalf("create template with expose_master_node_port=false failed: %v", err)
+		}
+		offPrecheck, err := svcDenied.K8sApplicationPrecheck(ctx, &K8sAppPrecheckRequest{
+			HostID:            1,
+			Namespace:         "app-ns",
+			ServiceAccount:    "seatunnel-application",
+			TemplateClusterID: tplOffRes.Cluster.ID,
+		})
+		if err != nil {
+			t.Fatalf("precheck inheriting explicit-false template failed: %v", err)
+		}
+		if !offPrecheck.Passed {
+			t.Fatalf("expected precheck Passed=true when template explicitly disables expose_master_node_port, got %+v", offPrecheck)
 		}
 
 		svcAllowed := setupK8sAppTestService(t, newSSARFake(true))

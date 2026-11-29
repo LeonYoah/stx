@@ -260,6 +260,10 @@ func (c *ClusterInfo) Capabilities() infra.Capabilities {
 }
 
 func (c *Cluster) ToClusterInfo() *ClusterInfo {
+	cfg := c.Config
+	if c.IsK8sAppTemplate() {
+		cfg = normalizeK8sAppTemplateConfigMap(c)
+	}
 	return &ClusterInfo{
 		ID:                  c.ID,
 		Name:                c.Name,
@@ -269,7 +273,7 @@ func (c *Cluster) ToClusterInfo() *ClusterInfo {
 		Version:             c.Version,
 		Status:              c.Status,
 		InstallDir:          c.InstallDir,
-		Config:              c.Config,
+		Config:              cfg,
 		ConfigError:         c.ConfigScanError,
 		InfraType:           effectiveInfraType(c.InfraType),
 		K8sHostID:           c.K8sHostID,
@@ -280,6 +284,31 @@ func (c *Cluster) ToClusterInfo() *ClusterInfo {
 		CreatedAt:           c.CreatedAt,
 		UpdatedAt:           c.UpdatedAt,
 	}
+}
+
+func normalizeK8sAppTemplateConfigMap(c *Cluster) ClusterConfig {
+	if c == nil || c.Config == nil {
+		return nil
+	}
+	rawApp, ok := c.Config["kubernetes_application"].(map[string]interface{})
+	if !ok {
+		return c.Config
+	}
+	appCfg := c.K8sApplicationConfig()
+	if appCfg == nil {
+		return c.Config
+	}
+	cfgCopy := make(ClusterConfig, len(c.Config))
+	for k, v := range c.Config {
+		cfgCopy[k] = v
+	}
+	appCopy := make(map[string]interface{}, len(rawApp)+1)
+	for k, v := range rawApp {
+		appCopy[k] = v
+	}
+	appCopy["expose_master_node_port"] = k8s.EffectiveExposeMasterNodePort(appCfg)
+	cfgCopy["kubernetes_application"] = appCopy
+	return cfgCopy
 }
 
 func effectiveInfraType(v string) string {

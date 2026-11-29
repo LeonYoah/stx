@@ -828,8 +828,11 @@ func (m *ClientManager) ListNamespaceObjects(ctx context.Context, hostID uint, n
 		if err != nil {
 			return nil, err
 		}
-		for _, item := range list.Items {
-			names = append(names, item.Name)
+		for i := range list.Items {
+			if isFilteredNamespaceConfigMap(&list.Items[i]) {
+				continue
+			}
+			names = append(names, list.Items[i].Name)
 		}
 	case "sa_pull_secrets":
 		return ServiceAccountPullSecrets(ctx, clientset, namespace, "default")
@@ -839,6 +842,37 @@ func (m *ClientManager) ListNamespaceObjects(ctx context.Context, hostID uint, n
 		return nil, fmt.Errorf("k8s: unsupported object kind %q", kind)
 	}
 	return names, nil
+}
+
+func isFilteredNamespaceConfigMap(cm *corev1.ConfigMap) bool {
+	if cm == nil {
+		return true
+	}
+	name := strings.TrimSpace(cm.Name)
+	switch name {
+	case "kube-root-ca.crt", "istio-ca-root-cert":
+		return true
+	}
+	for _, prefix := range []string{"stx-java-proxy-jar-", "stx-app-cfg-", "stx-app-runtime-"} {
+		if strings.HasPrefix(name, prefix) {
+			return true
+		}
+	}
+	if len(cm.Labels) == 0 {
+		return false
+	}
+	if strings.EqualFold(strings.TrimSpace(cm.Labels[LabelManagedByKey]), LabelManagedByValue) {
+		return true
+	}
+	if strings.EqualFold(strings.TrimSpace(cm.Labels[LabelComponentKey]), "stx-java-proxy") {
+		return true
+	}
+	for _, key := range []string{AppLabelApplicationID, LabelClusterCodeKey, AppLabelSTXTemplateID} {
+		if _, exists := cm.Labels[key]; exists {
+			return true
+		}
+	}
+	return false
 }
 
 func (m *ClientManager) InspectNamespaceRBACCapabilities(ctx context.Context, hostID uint, namespace string) ([]string, error) {

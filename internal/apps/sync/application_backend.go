@@ -370,6 +370,8 @@ func (s *Service) submitApplicationTaskInstance(
 		if strings.TrimSpace(out.RestNodePortAPIMode) != "" {
 			spec[submitSpecAppRestNodePortAPIModeKey] = strings.TrimSpace(out.RestNodePortAPIMode)
 		}
+	} else {
+		spec[submitSpecAppExposeMasterNodePortKey] = false
 	}
 	if restoreJobID != "" {
 		spec[submitSpecRestoreJobIDKey] = restoreJobID
@@ -949,15 +951,16 @@ func (b *K8sApplicationBackend) Submit(ctx context.Context, input *ApplicationSu
 
 	appMgr := k8s.NewApplicationManager(b.k8sManager)
 	res, err := appMgr.SubmitApplication(ctx, &k8s.ApplicationSubmitRequest{
-		Template:          tplCfg,
-		Overrides:         input.Overrides,
-		ApplicationName:   appName,
-		JobID:             jobIDNum,
-		RestoreJobID:      restorePtr,
-		JobConfig:         input.JobConfig,
-		TemplateClusterID: input.Cluster.ID,
-		SyncJobInstanceID: input.SyncJobInstance,
-		EventReport:       input.EventReport,
+		Template:            tplCfg,
+		Overrides:           input.Overrides,
+		ApplicationName:     appName,
+		JobID:               jobIDNum,
+		RestoreJobID:        restorePtr,
+		JobConfig:           input.JobConfig,
+		TemplateClusterID:   input.Cluster.ID,
+		TemplateClusterCode: input.Cluster.EffectiveClusterCode(),
+		SyncJobInstanceID:   input.SyncJobInstance,
+		EventReport:         input.EventReport,
 	})
 	if err != nil {
 		return nil, err
@@ -1016,7 +1019,7 @@ func (b *K8sApplicationBackend) ReconcileBatch(ctx context.Context, template *cl
 			}
 		}
 		if !found || st == nil {
-			b.reclaimRestNodePortService(ctx, appMgr, tplCfg.HostID, ns, job)
+			b.reclaimTerminalServices(ctx, appMgr, tplCfg.HostID, ns, job)
 			out = append(out, &ApplicationObserveResult{
 				JobID:          job.ID,
 				Status:         JobStatusFailed,
@@ -1092,7 +1095,7 @@ func (b *K8sApplicationBackend) ReconcileBatch(ctx context.Context, template *cl
 		}
 
 		if isTerminalAppJobStatus(obs.Status) {
-			b.reclaimRestNodePortService(ctx, appMgr, tplCfg.HostID, ns, job)
+			b.reclaimTerminalServices(ctx, appMgr, tplCfg.HostID, ns, job)
 		}
 
 		out = append(out, obs)
@@ -1113,6 +1116,18 @@ func restNodePortServiceForJob(job *JobInstance) string {
 		}
 	}
 	return ""
+}
+
+func (b *K8sApplicationBackend) reclaimTerminalServices(ctx context.Context, appMgr *k8s.ApplicationManager, hostID uint, namespace string, job *JobInstance) {
+	if appMgr == nil || hostID == 0 || job == nil {
+		return
+	}
+	if appID := strings.TrimSpace(stringValue(job.SubmitSpec, submitSpecAppIDKey)); appID != "" {
+		if err := appMgr.DeleteApplicationService(ctx, hostID, namespace, appID); err != nil {
+			logger.WarnF(ctx, "[Sync] reclaim headless service %s/%s for job %d failed: %v", namespace, appID, job.ID, err)
+		}
+	}
+	b.reclaimRestNodePortService(ctx, appMgr, hostID, namespace, job)
 }
 
 func (b *K8sApplicationBackend) reclaimRestNodePortService(ctx context.Context, appMgr *k8s.ApplicationManager, hostID uint, namespace string, job *JobInstance) {
@@ -1444,7 +1459,7 @@ func (b *K8sApplicationBackend) Cancel(ctx context.Context, template *clusterapp
 	if err := appMgr.CancelApplication(ctx, tplCfg.HostID, ns, appID); err != nil {
 		return nil, err
 	}
-	b.reclaimRestNodePortService(ctx, appMgr, tplCfg.HostID, ns, job)
+	b.reclaimTerminalServices(ctx, appMgr, tplCfg.HostID, ns, job)
 	return &ApplicationCancelOutput{Completed: true}, nil
 }
 

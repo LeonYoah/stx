@@ -385,8 +385,57 @@ func TestK8sAppTemplateProtocolFieldsEventChannelAndRestV1(t *testing.T) {
 	if cfg32.MasterHTTPPort == nil || *cfg32.MasterHTTPPort != 8080 {
 		t.Fatalf("expected 3.2.0 default master_http_port=8080, got %v", cfg32.MasterHTTPPort)
 	}
-	if cfg32.ExposeMasterNodePort {
-		t.Fatalf("expected expose_master_node_port default false, got true")
+	if k8s.EffectiveExposeMasterNodePort(cfg32) || cfg32.ExposeMasterNodePort == nil || *cfg32.ExposeMasterNodePort {
+		t.Fatalf("expected in_cluster expose_master_node_port default false, got %+v", cfg32.ExposeMasterNodePort)
+	}
+
+	resExtDefault, err := svc.CreateK8sApplicationTemplate(ctx, &K8sAppTemplateRequest{
+		Name:           "ext-default-np-tpl",
+		ClusterCode:    "extdefnp",
+		HostID:         1,
+		Namespace:      "app-ns",
+		AccessMode:     string(k8s.AccessModeExternal),
+		Image:          "apache/seatunnel:3.1.0",
+		ServiceAccount: "seatunnel-application",
+		JavaProxyMode:  string(k8s.JavaProxyModeDisabled),
+	})
+	if err != nil {
+		t.Fatalf("CreateK8sApplicationTemplate external default failed: %v", err)
+	}
+	if cfg := resExtDefault.Cluster.K8sApplicationConfig(); cfg == nil || cfg.ExposeMasterNodePort == nil || !*cfg.ExposeMasterNodePort || !k8s.EffectiveExposeMasterNodePort(cfg) {
+		t.Fatalf("expected external template expose_master_node_port default true, got %+v", cfg)
+	}
+	extDefaultInfo, err := svc.GetWithInfo(ctx, resExtDefault.Cluster.ID)
+	if err != nil {
+		t.Fatalf("GetWithInfo external default failed: %v", err)
+	}
+	if rawApp, _ := extDefaultInfo.Config["kubernetes_application"].(map[string]interface{}); rawApp["expose_master_node_port"] != true {
+		t.Fatalf("expected GetWithInfo expose_master_node_port=true, got %+v", rawApp["expose_master_node_port"])
+	}
+
+	resExtOff, err := svc.CreateK8sApplicationTemplate(ctx, &K8sAppTemplateRequest{
+		Name:                 "ext-explicit-off-tpl",
+		ClusterCode:          "extoff",
+		HostID:               1,
+		Namespace:            "app-ns",
+		AccessMode:           string(k8s.AccessModeExternal),
+		Image:                "apache/seatunnel:3.1.0",
+		ServiceAccount:       "seatunnel-application",
+		ExposeMasterNodePort: &falseVal,
+		JavaProxyMode:        string(k8s.JavaProxyModeDisabled),
+	})
+	if err != nil {
+		t.Fatalf("CreateK8sApplicationTemplate external explicit false failed: %v", err)
+	}
+	if cfg := resExtOff.Cluster.K8sApplicationConfig(); cfg == nil || cfg.ExposeMasterNodePort == nil || *cfg.ExposeMasterNodePort || k8s.EffectiveExposeMasterNodePort(cfg) {
+		t.Fatalf("expected external template explicit expose_master_node_port=false preserved, got %+v", cfg)
+	}
+	extOffInfo, err := svc.GetWithInfo(ctx, resExtOff.Cluster.ID)
+	if err != nil {
+		t.Fatalf("GetWithInfo external explicit false failed: %v", err)
+	}
+	if rawApp, _ := extOffInfo.Config["kubernetes_application"].(map[string]interface{}); rawApp["expose_master_node_port"] != false {
+		t.Fatalf("expected GetWithInfo explicit false preserved, got %+v", rawApp["expose_master_node_port"])
 	}
 
 	resExtNP, err := svc.CreateK8sApplicationTemplate(ctx, &K8sAppTemplateRequest{
@@ -397,13 +446,13 @@ func TestK8sAppTemplateProtocolFieldsEventChannelAndRestV1(t *testing.T) {
 		AccessMode:           string(k8s.AccessModeExternal),
 		Image:                "apache/seatunnel:3.1.0",
 		ServiceAccount:       "seatunnel-application",
-		ExposeMasterNodePort: true,
+		ExposeMasterNodePort: &trueVal,
 		JavaProxyMode:        string(k8s.JavaProxyModeDisabled),
 	})
 	if err != nil {
 		t.Fatalf("CreateK8sApplicationTemplate with expose_master_node_port failed: %v", err)
 	}
-	if cfg := resExtNP.Cluster.K8sApplicationConfig(); cfg == nil || !cfg.ExposeMasterNodePort {
+	if cfg := resExtNP.Cluster.K8sApplicationConfig(); cfg == nil || !k8s.EffectiveExposeMasterNodePort(cfg) {
 		t.Fatalf("expected expose_master_node_port=true persisted on create, got %+v", cfg)
 	}
 
@@ -414,13 +463,48 @@ func TestK8sAppTemplateProtocolFieldsEventChannelAndRestV1(t *testing.T) {
 		AccessMode:           string(k8s.AccessModeExternal),
 		Image:                "apache/seatunnel:3.1.0",
 		ServiceAccount:       "seatunnel-application",
-		ExposeMasterNodePort: false,
+		ExposeMasterNodePort: &falseVal,
 		JavaProxyMode:        string(k8s.JavaProxyModeDisabled),
 	})
 	if err != nil {
 		t.Fatalf("UpdateK8sApplicationTemplate clearing expose_master_node_port failed: %v", err)
 	}
-	if cfg := updExtNP.Cluster.K8sApplicationConfig(); cfg == nil || cfg.ExposeMasterNodePort {
+	if cfg := updExtNP.Cluster.K8sApplicationConfig(); cfg == nil || cfg.ExposeMasterNodePort == nil || *cfg.ExposeMasterNodePort || k8s.EffectiveExposeMasterNodePort(cfg) {
 		t.Fatalf("expected expose_master_node_port=false persisted on update, got %+v", cfg)
+	}
+
+	legacyRaw := resExtNP.Cluster.Config["kubernetes_application"].(map[string]interface{})
+	delete(legacyRaw, "expose_master_node_port")
+	resExtNP.Cluster.Config["kubernetes_application"] = legacyRaw
+	if err := svc.repo.Update(ctx, resExtNP.Cluster); err != nil {
+		t.Fatalf("simulate legacy db record without expose_master_node_port failed: %v", err)
+	}
+	legacyDetail, err := svc.GetWithInfo(ctx, resExtNP.Cluster.ID)
+	if err != nil {
+		t.Fatalf("GetWithInfo legacy record failed: %v", err)
+	}
+	if rawApp, _ := legacyDetail.Config["kubernetes_application"].(map[string]interface{}); rawApp["expose_master_node_port"] != true {
+		t.Fatalf("expected legacy external template detail response to normalize expose_master_node_port=true, got %+v", rawApp)
+	}
+	listedInfos, _, err := svc.ListWithInfo(ctx, &ClusterFilter{Scope: ClusterScopeAppTemplates, Page: 1, PageSize: 20})
+	if err != nil {
+		t.Fatalf("ListWithInfo app templates failed: %v", err)
+	}
+	foundLegacy := false
+	for _, item := range listedInfos {
+		if item.ID == resExtNP.Cluster.ID {
+			foundLegacy = true
+			if rawApp, _ := item.Config["kubernetes_application"].(map[string]interface{}); rawApp["expose_master_node_port"] != true {
+				t.Fatalf("expected legacy external template list response to normalize expose_master_node_port=true, got %+v", rawApp)
+			}
+		}
+		if item.ID == resExtOff.Cluster.ID {
+			if rawApp, _ := item.Config["kubernetes_application"].(map[string]interface{}); rawApp["expose_master_node_port"] != false {
+				t.Fatalf("expected explicit-false template list response to stay false, got %+v", rawApp)
+			}
+		}
+	}
+	if !foundLegacy {
+		t.Fatalf("expected legacy template in ListWithInfo results")
 	}
 }

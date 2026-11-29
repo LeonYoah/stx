@@ -22,7 +22,10 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	batchv1 "k8s.io/api/batch/v1"
@@ -1360,21 +1363,71 @@ func TestApplicationExtraConfigMapsAndSecretProtocol(t *testing.T) {
 
 func TestApplicationCompanionRestNodePortService(t *testing.T) {
 	ctx := context.Background()
+	trueVal := true
+	falseVal := false
 
-	t.Run("defaults false and does not create companion service in external mode unless explicitly enabled", func(t *testing.T) {
-		tpl := &ApplicationTemplateConfig{
+	t.Run("tri-state default enables NodePort in external mode and disables in in_cluster mode, honoring explicit false", func(t *testing.T) {
+		if !DefaultAppExposeMasterNodePort(string(AccessModeExternal)) {
+			t.Fatalf("DefaultAppExposeMasterNodePort(external) must be true")
+		}
+		if DefaultAppExposeMasterNodePort(string(AccessModeInCluster)) || DefaultAppExposeMasterNodePort("") {
+			t.Fatalf("DefaultAppExposeMasterNodePort(in_cluster/empty) must be false")
+		}
+		if EffectiveExposeMasterNodePort(nil) {
+			t.Fatalf("EffectiveExposeMasterNodePort(nil) must be false")
+		}
+		if !EffectiveExposeMasterNodePort(&ApplicationTemplateConfig{AccessMode: AccessModeExternal}) {
+			t.Fatalf("EffectiveExposeMasterNodePort(external, nil) must default true")
+		}
+		if EffectiveExposeMasterNodePort(&ApplicationTemplateConfig{AccessMode: AccessModeExternal, ExposeMasterNodePort: &falseVal}) {
+			t.Fatalf("EffectiveExposeMasterNodePort(external, explicit false) must be false")
+		}
+		if EffectiveExposeMasterNodePort(&ApplicationTemplateConfig{AccessMode: AccessModeInCluster}) {
+			t.Fatalf("EffectiveExposeMasterNodePort(in_cluster, nil) must default false")
+		}
+		if !EffectiveExposeMasterNodePort(&ApplicationTemplateConfig{AccessMode: AccessModeInCluster, ExposeMasterNodePort: &trueVal}) {
+			t.Fatalf("EffectiveExposeMasterNodePort(in_cluster, explicit true) must preserve true")
+		}
+
+		extDefault := &ApplicationTemplateConfig{
 			HostID:         1,
 			Namespace:      "analytics",
 			AccessMode:     AccessModeExternal,
 			Image:          "apache/seatunnel:3.1.0",
 			ServiceAccount: "seatunnel-application",
 		}
-		tpl.ApplyDefaults()
-		if tpl.ExposeMasterNodePort {
-			t.Fatalf("ExposeMasterNodePort must default false")
+		extDefault.ApplyDefaults()
+		if extDefault.ExposeMasterNodePort == nil || !*extDefault.ExposeMasterNodePort {
+			t.Fatalf("external mode ExposeMasterNodePort must default true, got %+v", extDefault.ExposeMasterNodePort)
 		}
-		assembled, err := AssembleApplicationResources(&ApplicationSubmitRequest{
-			Template:        tpl,
+		assembledDefault, err := AssembleApplicationResources(&ApplicationSubmitRequest{
+			Template:        extDefault,
+			ApplicationID:   "exton-0123456789ab",
+			ApplicationName: "exton",
+			JobID:           5000,
+			JobConfig:       "env {}",
+		})
+		if err != nil {
+			t.Fatalf("AssembleApplicationResources failed: %v", err)
+		}
+		if assembledDefault.RestNodePortService == nil || assembledDefault.RestNodePortAPIMode != "v1" || assembledDefault.RestNodePortTargetPort != 5801 {
+			t.Fatalf("expected default external mode to create companion NodePort service, got %+v", assembledDefault.RestNodePortService)
+		}
+
+		extExplicitOff := &ApplicationTemplateConfig{
+			HostID:               1,
+			Namespace:            "analytics",
+			AccessMode:           AccessModeExternal,
+			Image:                "apache/seatunnel:3.1.0",
+			ServiceAccount:       "seatunnel-application",
+			ExposeMasterNodePort: &falseVal,
+		}
+		extExplicitOff.ApplyDefaults()
+		if extExplicitOff.ExposeMasterNodePort == nil || *extExplicitOff.ExposeMasterNodePort {
+			t.Fatalf("explicit false ExposeMasterNodePort must be preserved, got %+v", extExplicitOff.ExposeMasterNodePort)
+		}
+		assembledOff, err := AssembleApplicationResources(&ApplicationSubmitRequest{
+			Template:        extExplicitOff,
 			ApplicationID:   "extoff-0123456789ab",
 			ApplicationName: "extoff",
 			JobID:           5001,
@@ -1383,11 +1436,23 @@ func TestApplicationCompanionRestNodePortService(t *testing.T) {
 		if err != nil {
 			t.Fatalf("AssembleApplicationResources failed: %v", err)
 		}
-		if assembled.RestNodePortService != nil {
-			t.Fatalf("expected no RestNodePortService when ExposeMasterNodePort is false, got %+v", assembled.RestNodePortService)
+		if assembledOff.RestNodePortService != nil {
+			t.Fatalf("expected no RestNodePortService when ExposeMasterNodePort is explicitly false, got %+v", assembledOff.RestNodePortService)
 		}
-		if assembled.Service == nil || assembled.Service.Spec.ClusterIP != corev1.ClusterIPNone {
-			t.Fatalf("expected Headless Service unchanged, got %+v", assembled.Service)
+		if assembledOff.Service == nil || assembledOff.Service.Spec.ClusterIP != corev1.ClusterIPNone {
+			t.Fatalf("expected Headless Service unchanged, got %+v", assembledOff.Service)
+		}
+
+		inClusterDefault := &ApplicationTemplateConfig{
+			HostID:         1,
+			Namespace:      "analytics",
+			AccessMode:     AccessModeInCluster,
+			Image:          "apache/seatunnel:3.1.1",
+			ServiceAccount: "seatunnel-application",
+		}
+		inClusterDefault.ApplyDefaults()
+		if inClusterDefault.ExposeMasterNodePort == nil || *inClusterDefault.ExposeMasterNodePort {
+			t.Fatalf("in_cluster mode ExposeMasterNodePort must default false, got %+v", inClusterDefault.ExposeMasterNodePort)
 		}
 	})
 
@@ -1398,7 +1463,7 @@ func TestApplicationCompanionRestNodePortService(t *testing.T) {
 			AccessMode:           AccessModeInCluster,
 			Image:                "apache/seatunnel:3.1.1",
 			ServiceAccount:       "seatunnel-application",
-			ExposeMasterNodePort: true,
+			ExposeMasterNodePort: &trueVal,
 		}
 		tpl.ApplyDefaults()
 		assembled, err := AssembleApplicationResources(&ApplicationSubmitRequest{
@@ -1431,7 +1496,7 @@ func TestApplicationCompanionRestNodePortService(t *testing.T) {
 			AccessMode:           AccessModeExternal,
 			Image:                "apache/seatunnel:3.1.0",
 			ServiceAccount:       "seatunnel-application",
-			ExposeMasterNodePort: true,
+			ExposeMasterNodePort: &trueVal,
 		}
 		tpl.ApplyDefaults()
 		mgr := NewApplicationManager(newFakeAppClientManager(cs))
@@ -1489,6 +1554,26 @@ func TestApplicationCompanionRestNodePortService(t *testing.T) {
 		if err := mgr.DeleteRestNodePortService(ctx, 1, "analytics", wantRestSvc); err != nil {
 			t.Fatalf("DeleteRestNodePortService must be idempotent on NotFound: %v", err)
 		}
+		if err := mgr.DeleteApplicationService(ctx, 1, "analytics", res.ApplicationID); err != nil {
+			t.Fatalf("DeleteApplicationService failed: %v", err)
+		}
+		if _, err := cs.CoreV1().Services("analytics").Get(ctx, res.ApplicationID, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+			t.Fatalf("expected headless service deleted, got err=%v", err)
+		}
+		if err := mgr.DeleteApplicationService(ctx, 1, "analytics", res.ApplicationID); err != nil {
+			t.Fatalf("DeleteApplicationService must be idempotent on NotFound: %v", err)
+		}
+	})
+
+	t.Run("DeleteApplicationService ignores Forbidden for zero-delete RBAC hosts", func(t *testing.T) {
+		cs := fake.NewSimpleClientset()
+		cs.PrependReactor("delete", "services", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+			return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: "services"}, "app-1", errors.New("forbidden"))
+		})
+		mgr := NewApplicationManager(newFakeAppClientManager(cs))
+		if err := mgr.DeleteApplicationService(ctx, 1, "analytics", "app-1"); err != nil {
+			t.Fatalf("DeleteApplicationService must ignore Forbidden, got %v", err)
+		}
 	})
 
 	t.Run("external 3.1.1+ creates <appID>-rest NodePort targeting 8080 V2", func(t *testing.T) {
@@ -1498,7 +1583,7 @@ func TestApplicationCompanionRestNodePortService(t *testing.T) {
 			AccessMode:           AccessModeExternal,
 			Image:                "apache/seatunnel:3.1.1",
 			ServiceAccount:       "seatunnel-application",
-			ExposeMasterNodePort: true,
+			ExposeMasterNodePort: &trueVal,
 		}
 		tpl.ApplyDefaults()
 		assembled, err := AssembleApplicationResources(&ApplicationSubmitRequest{
@@ -1520,7 +1605,6 @@ func TestApplicationCompanionRestNodePortService(t *testing.T) {
 	})
 
 	t.Run("external 3.1.0 with rest v1 explicitly disabled creates no companion NodePort service", func(t *testing.T) {
-		falseVal := false
 		tpl := &ApplicationTemplateConfig{
 			HostID:                1,
 			Namespace:             "analytics",
@@ -1528,7 +1612,7 @@ func TestApplicationCompanionRestNodePortService(t *testing.T) {
 			Image:                 "apache/seatunnel:3.1.0",
 			ServiceAccount:        "seatunnel-application",
 			EnableHazelcastRestV1: &falseVal,
-			ExposeMasterNodePort:  true,
+			ExposeMasterNodePort:  &trueVal,
 		}
 		tpl.ApplyDefaults()
 		assembled, err := AssembleApplicationResources(&ApplicationSubmitRequest{
@@ -1543,6 +1627,200 @@ func TestApplicationCompanionRestNodePortService(t *testing.T) {
 		}
 		if assembled.RestNodePortService != nil {
 			t.Fatalf("expected nil RestNodePortService when neither V2 nor V1 is enabled, got %+v", assembled.RestNodePortService)
+		}
+	})
+}
+
+func TestTemplateRuntimeConfigMapReuseAndConcurrency(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("TemplateRuntimeConfigMapName normalizes to legal DNS label", func(t *testing.T) {
+		cases := []struct {
+			in   string
+			want string
+		}{
+			{in: "prodapp", want: "stx-app-runtime-prodapp"},
+			{in: " My_Prod.App! ", want: "stx-app-runtime-my-prod-app"},
+			{in: "", want: "stx-app-runtime-seatunnel"},
+			{in: "---", want: "stx-app-runtime-seatunnel"},
+			{in: strings.Repeat("a", 80), want: "stx-app-runtime-" + strings.Repeat("a", 47)},
+		}
+		for _, tc := range cases {
+			got := TemplateRuntimeConfigMapName(tc.in)
+			if got != tc.want {
+				t.Fatalf("TemplateRuntimeConfigMapName(%q) = %q, want %q", tc.in, got, tc.want)
+			}
+			if len(got) > 63 || !reConfigMapEntry.MatchString(got) {
+				t.Fatalf("TemplateRuntimeConfigMapName(%q) produced invalid DNS label %q", tc.in, got)
+			}
+		}
+	})
+
+	t.Run("reuses single template-level runtime ConfigMap across jobs without OwnerReference", func(t *testing.T) {
+		cs := fake.NewSimpleClientset(
+			&corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: "seatunnel-application", Namespace: "analytics"}},
+		)
+		var uidSeq atomic.Int32
+		cs.PrependReactor("create", "jobs", func(action k8stesting.Action) (bool, runtime.Object, error) {
+			j := action.(k8stesting.CreateAction).GetObject().(*batchv1.Job).DeepCopy()
+			j.UID = types.UID(fmt.Sprintf("uid-tpl-%d", uidSeq.Add(1)))
+			return false, j, nil
+		})
+		tpl := &ApplicationTemplateConfig{
+			HostID:         1,
+			Namespace:      "analytics",
+			Image:          "apache/seatunnel:3.1.0",
+			Version:        "3.1.0",
+			ServiceAccount: "seatunnel-application",
+			ConfigSource:   ApplicationConfigSource{Mode: ConfigSourceImageDefault},
+		}
+		tpl.ApplyDefaults()
+		mgr := NewApplicationManager(newFakeAppClientManager(cs))
+
+		for i, appID := range []string{"tpljob-111111111111", "tpljob-222222222222"} {
+			res, err := mgr.SubmitApplication(ctx, &ApplicationSubmitRequest{
+				Template:            tpl,
+				ApplicationID:       appID,
+				ApplicationName:     "tpljob",
+				JobID:               int64(6000 + i),
+				JobConfig:           "env {}",
+				TemplateClusterID:   42,
+				TemplateClusterCode: "prodapp",
+				SyncJobInstanceID:   uint(900 + i),
+				EventReport: &ApplicationEventReportConfig{
+					CallbackURL:       "http://stx.example:17800/api/v1/sync/engine-events/42",
+					AuthToken:         "tok-1",
+					ReportNonTerminal: true,
+				},
+			})
+			if err != nil {
+				t.Fatalf("SubmitApplication #%d failed: %v", i, err)
+			}
+			if _, err := cs.CoreV1().ConfigMaps("analytics").Get(ctx, res.ApplicationID+"-runtime", metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+				t.Fatalf("expected no per-job runtime ConfigMap %s-runtime, got err=%v", res.ApplicationID, err)
+			}
+		}
+
+		cmList, err := cs.CoreV1().ConfigMaps("analytics").List(ctx, metav1.ListOptions{})
+		if err != nil {
+			t.Fatalf("list configmaps: %v", err)
+		}
+		if len(cmList.Items) != 1 || cmList.Items[0].Name != "stx-app-runtime-prodapp" {
+			t.Fatalf("expected exactly one template runtime ConfigMap stx-app-runtime-prodapp, got %+v", cmList.Items)
+		}
+		cm := cmList.Items[0]
+		if len(cm.OwnerReferences) != 0 {
+			t.Fatalf("template runtime ConfigMap must not have Job OwnerReferences, got %+v", cm.OwnerReferences)
+		}
+		if cm.Labels[LabelManagedByKey] != LabelManagedByValue ||
+			cm.Labels[LabelComponentKey] != AppComponentRuntimeConfig ||
+			cm.Labels[LabelClusterCodeKey] != "prodapp" ||
+			cm.Labels[AppLabelSTXTemplateID] != "42" {
+			t.Fatalf("unexpected template runtime ConfigMap labels: %+v", cm.Labels)
+		}
+		if _, hasApp := cm.Labels[AppLabelApplicationID]; hasApp {
+			t.Fatalf("template runtime ConfigMap must not carry %s label", AppLabelApplicationID)
+		}
+		if _, hasJob := cm.Labels[AppLabelSTXJobInstanceID]; hasJob {
+			t.Fatalf("template runtime ConfigMap must not carry %s label", AppLabelSTXJobInstanceID)
+		}
+		if !strings.Contains(cm.Data["seatunnel.yaml"], "tok-1") || !strings.Contains(cm.Data["hazelcast-master.yaml"], "enabled: true") {
+			t.Fatalf("unexpected template runtime ConfigMap data: %+v", cm.Data)
+		}
+
+		_, err = mgr.SubmitApplication(ctx, &ApplicationSubmitRequest{
+			Template:            tpl,
+			ApplicationID:       "tpljob-333333333333",
+			ApplicationName:     "tpljob",
+			JobID:               6003,
+			JobConfig:           "env {}",
+			TemplateClusterID:   42,
+			TemplateClusterCode: "prodapp",
+			EventReport: &ApplicationEventReportConfig{
+				CallbackURL:       "http://stx.example:17800/api/v1/sync/engine-events/42",
+				AuthToken:         "tok-updated",
+				ReportNonTerminal: true,
+			},
+		})
+		if err != nil {
+			t.Fatalf("SubmitApplication update sync failed: %v", err)
+		}
+		updatedCM, err := cs.CoreV1().ConfigMaps("analytics").Get(ctx, "stx-app-runtime-prodapp", metav1.GetOptions{})
+		if err != nil || !strings.Contains(updatedCM.Data["seatunnel.yaml"], "tok-updated") {
+			t.Fatalf("expected template runtime ConfigMap updated in place, err=%v data=%+v", err, updatedCM.Data)
+		}
+	})
+
+	t.Run("retries on Create AlreadyExists and Update Conflict and handles concurrent submissions", func(t *testing.T) {
+		cs := fake.NewSimpleClientset(
+			&corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: "seatunnel-application", Namespace: "analytics"}},
+		)
+		var injectedAlreadyExists atomic.Bool
+		var injectedConflict atomic.Bool
+		cs.PrependReactor("create", "configmaps", func(action k8stesting.Action) (bool, runtime.Object, error) {
+			cm := action.(k8stesting.CreateAction).GetObject().(*corev1.ConfigMap).DeepCopy()
+			if cm.Name == "stx-app-runtime-racecode" && injectedAlreadyExists.CompareAndSwap(false, true) {
+				existing := cm.DeepCopy()
+				existing.Data = map[string]string{"seatunnel.yaml": "old-content"}
+				_ = cs.Tracker().Add(existing)
+				return true, nil, apierrors.NewAlreadyExists(schema.GroupResource{Resource: "configmaps"}, cm.Name)
+			}
+			return false, nil, nil
+		})
+		cs.PrependReactor("update", "configmaps", func(action k8stesting.Action) (bool, runtime.Object, error) {
+			cm := action.(k8stesting.UpdateAction).GetObject().(*corev1.ConfigMap)
+			if cm.Name == "stx-app-runtime-racecode" && injectedConflict.CompareAndSwap(false, true) {
+				return true, nil, apierrors.NewConflict(schema.GroupResource{Resource: "configmaps"}, cm.Name, errors.New("rv mismatch"))
+			}
+			return false, nil, nil
+		})
+
+		tpl := &ApplicationTemplateConfig{
+			HostID:         1,
+			Namespace:      "analytics",
+			Image:          "apache/seatunnel:3.1.0",
+			Version:        "3.1.0",
+			ServiceAccount: "seatunnel-application",
+		}
+		tpl.ApplyDefaults()
+		mgr := NewApplicationManager(newFakeAppClientManager(cs))
+
+		var wg sync.WaitGroup
+		errCh := make(chan error, 5)
+		for i := 0; i < 5; i++ {
+			wg.Add(1)
+			go func(idx int) {
+				defer wg.Done()
+				_, err := mgr.SubmitApplication(ctx, &ApplicationSubmitRequest{
+					Template:            tpl,
+					ApplicationID:       fmt.Sprintf("racejob-%012d", idx),
+					ApplicationName:     "racejob",
+					JobID:               int64(7000 + idx),
+					JobConfig:           "env {}",
+					TemplateClusterID:   77,
+					TemplateClusterCode: "racecode",
+					EventReport: &ApplicationEventReportConfig{
+						CallbackURL:       "http://stx.example:17800/api/v1/sync/engine-events/77",
+						AuthToken:         "race-token",
+						ReportNonTerminal: true,
+					},
+				})
+				if err != nil {
+					errCh <- err
+				}
+			}(i)
+		}
+		wg.Wait()
+		close(errCh)
+		for err := range errCh {
+			t.Fatalf("concurrent SubmitApplication failed: %v", err)
+		}
+		if !injectedAlreadyExists.Load() || !injectedConflict.Load() {
+			t.Fatalf("expected both AlreadyExists and Conflict retry paths exercised")
+		}
+		cm, err := cs.CoreV1().ConfigMaps("analytics").Get(ctx, "stx-app-runtime-racecode", metav1.GetOptions{})
+		if err != nil || !strings.Contains(cm.Data["seatunnel.yaml"], "race-token") {
+			t.Fatalf("expected final synced template runtime ConfigMap, err=%v cm=%+v", err, cm)
 		}
 	})
 }

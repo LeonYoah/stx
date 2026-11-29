@@ -210,6 +210,7 @@ func (s *Service) ReadK8sEffectiveConfigFiles(ctx context.Context, c *Cluster) (
 		parentSource := K8sConfigSourceImageDefault
 		var parentErr error
 		var parentID uint
+		var parentCluster *Cluster
 		if c.ParentClusterID != nil && *c.ParentClusterID > 0 {
 			parentID = *c.ParentClusterID
 		} else if meta := c.K8sApplicationInstanceInfo(); meta != nil && meta.TemplateID > 0 {
@@ -217,6 +218,7 @@ func (s *Service) ReadK8sEffectiveConfigFiles(ctx context.Context, c *Cluster) (
 		}
 		if parentID > 0 && s.repo != nil {
 			if parent, err := s.repo.GetByID(ctx, parentID, false); err == nil && parent != nil && parent.IsK8sAppTemplate() {
+				parentCluster = parent
 				var src string
 				src, parentFiles, parentErr = s.ReadK8sEffectiveConfigFiles(ctx, parent)
 				if src != "" {
@@ -224,10 +226,25 @@ func (s *Service) ReadK8sEffectiveConfigFiles(ctx context.Context, c *Cluster) (
 				}
 			}
 		}
-		if meta := c.K8sApplicationInstanceInfo(); meta != nil && strings.TrimSpace(meta.ApplicationID) != "" {
-			if hostID, ns, ok := ResolveK8sHostAndNamespace(c); ok {
-				runtimeCMName := k8s.CompanionRuntimeConfigMapName(meta.ApplicationID)
-				runtimeFiles, runtimeErr := k8s.NewApplicationManager(s.k8sManager).ReadConfigMapByName(ctx, hostID, ns, runtimeCMName)
+		if hostID, ns, ok := ResolveK8sHostAndNamespace(c); ok {
+			candidates := make([]string, 0, 2)
+			if meta := c.K8sApplicationInstanceInfo(); meta != nil && strings.TrimSpace(meta.ApplicationID) != "" {
+				candidates = append(candidates, k8s.CompanionRuntimeConfigMapName(meta.ApplicationID))
+			}
+			if parentCluster != nil {
+				tplRuntimeCM := k8s.TemplateRuntimeConfigMapName(parentCluster.EffectiveClusterCode())
+				if len(candidates) == 0 || candidates[0] != tplRuntimeCM {
+					candidates = append(candidates, tplRuntimeCM)
+				}
+			} else if parentID > 0 {
+				tplRuntimeCM := k8s.TemplateRuntimeConfigMapName(fmt.Sprintf("tpl-%d", parentID))
+				if len(candidates) == 0 || candidates[0] != tplRuntimeCM {
+					candidates = append(candidates, tplRuntimeCM)
+				}
+			}
+			appMgr := k8s.NewApplicationManager(s.k8sManager)
+			for _, runtimeCMName := range candidates {
+				runtimeFiles, runtimeErr := appMgr.ReadConfigMapByName(ctx, hostID, ns, runtimeCMName)
 				if runtimeErr == nil {
 					merged := make(map[string]string, len(parentFiles)+len(runtimeFiles))
 					if parentErr == nil {

@@ -370,10 +370,8 @@ func (s *Service) resolveApplicationJobAccessMode(ctx context.Context, job *JobI
 	return inputs.accessMode
 }
 
-func (s *Service) hasApplicationRestNodePortService(ctx context.Context, job *JobInstance) bool {
-	template, ephemeral := s.resolveApplicationClusters(ctx, job, nil)
-	inputs := collectApplicationEndpointInputs(template, ephemeral, job, "", "")
-	return inputs.exposeMasterNodePort || strings.TrimSpace(inputs.restNodePortService) != ""
+func (s *Service) hasApplicationRestNodePortService(_ context.Context, job *JobInstance) bool {
+	return restNodePortServiceForJob(job) != ""
 }
 
 type applicationEndpointInputs struct {
@@ -424,7 +422,7 @@ func collectApplicationEndpointInputs(
 				inputs.masterPort = tplCfg.MasterPort
 			}
 			inputs.enableHazelcastRestV1 = tplCfg.EffectiveEnableHazelcastRestV1(inputs.version)
-			inputs.exposeMasterNodePort = tplCfg.ExposeMasterNodePort
+			inputs.exposeMasterNodePort = k8s.EffectiveExposeMasterNodePort(tplCfg)
 		} else if template.K8sHostID != nil {
 			inputs.hostID = *template.K8sHostID
 		}

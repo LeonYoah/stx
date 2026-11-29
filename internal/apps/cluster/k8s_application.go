@@ -68,7 +68,7 @@ type K8sAppTemplateRequest struct {
 	MasterPort            int   `json:"master_port"`
 	MasterHTTPPort        *int  `json:"master_http_port"`
 	EnableHazelcastRestV1 *bool `json:"enable_hazelcast_rest_v1"`
-	ExposeMasterNodePort  bool  `json:"expose_master_node_port,omitempty"`
+	ExposeMasterNodePort  *bool `json:"expose_master_node_port,omitempty"`
 
 	WorkerCount    int `json:"worker_count"`
 	WorkerMemoryMB int `json:"worker_memory_mb"`
@@ -306,7 +306,7 @@ func appTemplateConfigFromRequest(req *K8sAppTemplateRequest, fallbackVersion st
 		MasterPort:              req.MasterPort,
 		MasterHTTPPort:          req.MasterHTTPPort,
 		EnableHazelcastRestV1:   copyBoolPtr(req.EnableHazelcastRestV1),
-		ExposeMasterNodePort:    req.ExposeMasterNodePort,
+		ExposeMasterNodePort:    copyBoolPtr(req.ExposeMasterNodePort),
 		WorkerCount:             req.WorkerCount,
 		WorkerMemoryMB:          req.WorkerMemoryMB,
 		WorkerCPUCores:          req.WorkerCPUCores,
@@ -710,7 +710,7 @@ func (s *Service) K8sApplicationPrecheck(ctx context.Context, req *K8sAppPrechec
 	exposeMasterNodePort := req.ExposeMasterNodePort
 	if !exposeMasterNodePort && req.TemplateClusterID > 0 && s.repo != nil {
 		if tpl, tplErr := s.repo.GetByID(ctx, req.TemplateClusterID, false); tplErr == nil && tpl != nil && tpl.IsK8sAppTemplate() {
-			if tplCfg := tpl.K8sApplicationConfig(); tplCfg != nil && tplCfg.ExposeMasterNodePort {
+			if tplCfg := tpl.K8sApplicationConfig(); tplCfg != nil && tplCfg.AccessMode == k8s.AccessModeExternal && k8s.EffectiveExposeMasterNodePort(tplCfg) {
 				exposeMasterNodePort = true
 			}
 		}
@@ -1003,10 +1003,22 @@ func (s *Service) DeleteManagedAppTemplateConfigMap(ctx context.Context, c *Clus
 		return nil
 	}
 	cfg := c.K8sApplicationConfig()
-	if cfg == nil || cfg.ConfigSource.Mode != k8s.ConfigSourceSTXManaged || strings.TrimSpace(cfg.ConfigSource.ConfigMapName) == "" {
+	if cfg == nil {
 		return nil
 	}
-	return k8s.NewApplicationManager(s.k8sManager).DeleteManagedAppConfigMap(ctx, cfg.HostID, cfg.Namespace, cfg.ConfigSource.ConfigMapName, c.EffectiveClusterCode())
+	appMgr := k8s.NewApplicationManager(s.k8sManager)
+	code := c.EffectiveClusterCode()
+	var errs []error
+	if cfg.ConfigSource.Mode == k8s.ConfigSourceSTXManaged && strings.TrimSpace(cfg.ConfigSource.ConfigMapName) != "" {
+		if err := appMgr.DeleteManagedAppConfigMap(ctx, cfg.HostID, cfg.Namespace, cfg.ConfigSource.ConfigMapName, code); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	runtimeCMName := k8s.TemplateRuntimeConfigMapName(code)
+	if err := appMgr.DeleteManagedAppConfigMap(ctx, cfg.HostID, cfg.Namespace, runtimeCMName, code); err != nil {
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
 }
 
 type RegisterEphemeralAppClusterRequest struct {

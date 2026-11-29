@@ -26,6 +26,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"net"
 	"net/url"
@@ -89,6 +90,9 @@ const (
 
 	AppLabelSTXTemplateID    = "stx.seatunnel.apache.org/template-id"
 	AppLabelSTXJobInstanceID = "stx.seatunnel.apache.org/sync-job-id"
+
+	AppTemplateRuntimeConfigMapPrefix = "stx-app-runtime-"
+	AppComponentRuntimeConfig         = "application-runtime-config"
 )
 
 var AppMandatoryJVMModuleFlags = []string{
@@ -184,7 +188,7 @@ type ApplicationTemplateConfig struct {
 	MasterPort            int   `json:"master_port"`
 	MasterHTTPPort        *int  `json:"master_http_port,omitempty"`
 	EnableHazelcastRestV1 *bool `json:"enable_hazelcast_rest_v1,omitempty"`
-	ExposeMasterNodePort  bool  `json:"expose_master_node_port,omitempty"`
+	ExposeMasterNodePort  *bool `json:"expose_master_node_port,omitempty"`
 
 	WorkerCount    int `json:"worker_count"`
 	WorkerMemoryMB int `json:"worker_memory_mb"`
@@ -300,6 +304,24 @@ func DefaultAppEnableHazelcastRestV1(version, image string) bool {
 	return !SupportsAppMasterHTTPV2(effective)
 }
 
+func DefaultAppExposeMasterNodePort(accessMode string) bool {
+	return strings.EqualFold(strings.TrimSpace(accessMode), string(AccessModeExternal))
+}
+
+func EffectiveExposeMasterNodePort(c *ApplicationTemplateConfig) bool {
+	if c == nil {
+		return false
+	}
+	if c.ExposeMasterNodePort != nil {
+		return *c.ExposeMasterNodePort
+	}
+	return DefaultAppExposeMasterNodePort(string(c.AccessMode))
+}
+
+func (c *ApplicationTemplateConfig) EffectiveExposeMasterNodePort() bool {
+	return EffectiveExposeMasterNodePort(c)
+}
+
 func (c *ApplicationTemplateConfig) EffectiveVersion() string {
 	if c == nil {
 		return ""
@@ -336,7 +358,7 @@ func ApplicationRestNodePortServiceName(appID string) string {
 }
 
 func (c *ApplicationTemplateConfig) ResolveRestNodePortTarget() (targetPort int, portName string, apiMode string, enabled bool) {
-	if c == nil || c.AccessMode != AccessModeExternal || !c.ExposeMasterNodePort {
+	if c == nil || c.AccessMode != AccessModeExternal || !EffectiveExposeMasterNodePort(c) {
 		return 0, "", "", false
 	}
 	version := c.EffectiveVersion()
@@ -365,6 +387,23 @@ func ManagedAppConfigMapName(clusterCode string) string {
 		code = "seatunnel"
 	}
 	return "stx-app-cfg-" + code
+}
+
+func TemplateRuntimeConfigMapName(clusterCode string) string {
+	code := strings.ToLower(strings.TrimSpace(clusterCode))
+	code = reNonDNSLabelChar.ReplaceAllString(code, "-")
+	code = reEdgeHyphens.ReplaceAllString(code, "")
+	if code == "" {
+		code = "seatunnel"
+	}
+	maxCodeLen := 63 - len(AppTemplateRuntimeConfigMapPrefix)
+	if len(code) > maxCodeLen {
+		code = reTrailingHyphens.ReplaceAllString(code[:maxCodeLen], "")
+		if code == "" {
+			code = "seatunnel"
+		}
+	}
+	return AppTemplateRuntimeConfigMapPrefix + code
 }
 
 func (c *ApplicationTemplateConfig) ApplyDefaults() {
@@ -402,6 +441,10 @@ func (c *ApplicationTemplateConfig) ApplyDefaults() {
 	if c.EnableHazelcastRestV1 == nil {
 		defaultRestV1 := DefaultAppEnableHazelcastRestV1(c.Version, c.Image)
 		c.EnableHazelcastRestV1 = &defaultRestV1
+	}
+	if c.ExposeMasterNodePort == nil {
+		defaultExpose := DefaultAppExposeMasterNodePort(string(c.AccessMode))
+		c.ExposeMasterNodePort = &defaultExpose
 	}
 	if c.WorkerCount <= 0 {
 		c.WorkerCount = 1
@@ -970,6 +1013,7 @@ type ApplicationSubmitRequest struct {
 	RestoreJobID            *int64
 	JobConfig               string
 	TemplateClusterID       uint
+	TemplateClusterCode     string
 	SyncJobInstanceID       uint
 	EventReport             *ApplicationEventReportConfig
 	BaseSeatunnelYAML       string
@@ -977,17 +1021,18 @@ type ApplicationSubmitRequest struct {
 }
 
 type AssembledApplication struct {
-	ApplicationID          string
-	Namespace              string
-	Job                    *batchv1.Job
-	Secret                 *corev1.Secret
-	Service                *corev1.Service
-	RestNodePortService    *corev1.Service
-	RestNodePortAPIMode    string
-	RestNodePortTargetPort int
-	ConfigMaps             []*corev1.ConfigMap
-	ReferencedConfigMaps   map[string][]string
-	ReferencedSecrets      map[string][]string
+	ApplicationID            string
+	Namespace                string
+	Job                      *batchv1.Job
+	Secret                   *corev1.Secret
+	Service                  *corev1.Service
+	RestNodePortService      *corev1.Service
+	RestNodePortAPIMode      string
+	RestNodePortTargetPort   int
+	ConfigMaps               []*corev1.ConfigMap
+	TemplateRuntimeConfigMap *corev1.ConfigMap
+	ReferencedConfigMaps     map[string][]string
+	ReferencedSecrets        map[string][]string
 }
 
 func EncodeJavaProperties(kv map[string]string) string {
@@ -1172,17 +1217,18 @@ type mountedConfigMapSpec struct {
 }
 
 type resolvedApplicationPlan struct {
-	EffectiveCfg         *ApplicationTemplateConfig
-	AppID                string
-	NormalizedEnv        []ApplicationEnvVar
-	NormalizedEnvFrom    []ApplicationEnvFrom
-	JobConfigPath        string
-	JobSecretMountDir    string
-	SecretRef            string
-	MountedConfigMaps    []mountedConfigMapSpec
-	CreatedConfigMaps    []*corev1.ConfigMap
-	ReferencedConfigMaps map[string][]string
-	ReferencedSecrets    map[string][]string
+	EffectiveCfg             *ApplicationTemplateConfig
+	AppID                    string
+	NormalizedEnv            []ApplicationEnvVar
+	NormalizedEnvFrom        []ApplicationEnvFrom
+	JobConfigPath            string
+	JobSecretMountDir        string
+	SecretRef                string
+	MountedConfigMaps        []mountedConfigMapSpec
+	CreatedConfigMaps        []*corev1.ConfigMap
+	TemplateRuntimeConfigMap *corev1.ConfigMap
+	ReferencedConfigMaps     map[string][]string
+	ReferencedSecrets        map[string][]string
 }
 
 func sanitizeDNSLabelFragment(raw string) string {
@@ -1216,6 +1262,27 @@ func companionConfigMapName(appID, suffix string) string {
 
 func CompanionRuntimeConfigMapName(appID string) string {
 	return companionConfigMapName(appID, "runtime")
+}
+
+func resolveTemplateRuntimeClusterCode(req *ApplicationSubmitRequest, cfg *ApplicationTemplateConfig) (string, bool) {
+	if req == nil {
+		return "", false
+	}
+	if code := strings.TrimSpace(req.TemplateClusterCode); code != "" {
+		return code, true
+	}
+	if req.TemplateClusterID == 0 {
+		return "", false
+	}
+	if cfg != nil && cfg.ConfigSource.Mode == ConfigSourceSTXManaged {
+		cmName := strings.TrimSpace(cfg.ConfigSource.ConfigMapName)
+		if strings.HasPrefix(cmName, "stx-app-cfg-") {
+			if code := strings.TrimSpace(strings.TrimPrefix(cmName, "stx-app-cfg-")); code != "" {
+				return code, true
+			}
+		}
+	}
+	return fmt.Sprintf("tpl-%d", req.TemplateClusterID), true
 }
 
 func resolveApplicationPlan(req *ApplicationSubmitRequest, cfg *ApplicationTemplateConfig, appID string) (*resolvedApplicationPlan, error) {
@@ -1442,20 +1509,42 @@ func resolveApplicationPlan(req *ApplicationSubmitRequest, cfg *ApplicationTempl
 	}
 
 	if len(companionData) > 0 {
-		companionName := CompanionRuntimeConfigMapName(effectiveAppID)
-		labelsCopy := make(map[string]string, len(cmLabels))
-		for k, v := range cmLabels {
-			labelsCopy[k] = v
+		var companionName string
+		if templateCode, templateScoped := resolveTemplateRuntimeClusterCode(req, effectiveCfg); templateScoped {
+			companionName = TemplateRuntimeConfigMapName(templateCode)
+			runtimeLabels := map[string]string{
+				LabelManagedByKey:   LabelManagedByValue,
+				LabelComponentKey:   AppComponentRuntimeConfig,
+				LabelClusterCodeKey: templateCode,
+			}
+			if req.TemplateClusterID > 0 {
+				runtimeLabels[AppLabelSTXTemplateID] = strconv.FormatUint(uint64(req.TemplateClusterID), 10)
+			}
+			plan.TemplateRuntimeConfigMap = &corev1.ConfigMap{
+				TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "ConfigMap"},
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      companionName,
+					Namespace: effectiveCfg.Namespace,
+					Labels:    runtimeLabels,
+				},
+				Data: companionData,
+			}
+		} else {
+			companionName = CompanionRuntimeConfigMapName(effectiveAppID)
+			labelsCopy := make(map[string]string, len(cmLabels))
+			for k, v := range cmLabels {
+				labelsCopy[k] = v
+			}
+			plan.CreatedConfigMaps = append(plan.CreatedConfigMaps, &corev1.ConfigMap{
+				TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "ConfigMap"},
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      companionName,
+					Namespace: effectiveCfg.Namespace,
+					Labels:    labelsCopy,
+				},
+				Data: companionData,
+			})
 		}
-		plan.CreatedConfigMaps = append(plan.CreatedConfigMaps, &corev1.ConfigMap{
-			TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "ConfigMap"},
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      companionName,
-				Namespace: effectiveCfg.Namespace,
-				Labels:    labelsCopy,
-			},
-			Data: companionData,
-		})
 		plan.MountedConfigMaps = append(plan.MountedConfigMaps, mountedConfigMapSpec{
 			Entry:         appCompanionConfigMapEntry,
 			ConfigMapName: companionName,
@@ -2047,17 +2136,18 @@ func AssembleApplicationResources(req *ApplicationSubmitRequest) (*AssembledAppl
 	}
 
 	return &AssembledApplication{
-		ApplicationID:          appID,
-		Namespace:              cfg.Namespace,
-		Job:                    job,
-		Secret:                 secret,
-		Service:                service,
-		RestNodePortService:    restNodePortService,
-		RestNodePortAPIMode:    restNodePortAPIMode,
-		RestNodePortTargetPort: restNodePortTargetPort,
-		ConfigMaps:             plan.CreatedConfigMaps,
-		ReferencedConfigMaps:   refConfigMaps,
-		ReferencedSecrets:      refSecrets,
+		ApplicationID:            appID,
+		Namespace:                cfg.Namespace,
+		Job:                      job,
+		Secret:                   secret,
+		Service:                  service,
+		RestNodePortService:      restNodePortService,
+		RestNodePortAPIMode:      restNodePortAPIMode,
+		RestNodePortTargetPort:   restNodePortTargetPort,
+		ConfigMaps:               plan.CreatedConfigMaps,
+		TemplateRuntimeConfigMap: plan.TemplateRuntimeConfigMap,
+		ReferencedConfigMaps:     refConfigMaps,
+		ReferencedSecrets:        refSecrets,
 	}, nil
 }
 
@@ -2177,6 +2267,11 @@ func (a *ApplicationManager) SubmitApplication(ctx context.Context, req *Applica
 	warnings, err := a.validateUserManagedResources(ctx, clientset, ns, cfg.ServiceAccount, assembled)
 	if err != nil {
 		return nil, err
+	}
+	if assembled.TemplateRuntimeConfigMap != nil {
+		if err := a.ensureTemplateRuntimeConfigMap(ctx, clientset, assembled.TemplateRuntimeConfigMap); err != nil {
+			return nil, err
+		}
 	}
 
 	var createdJob *batchv1.Job
@@ -2350,6 +2445,9 @@ func (a *ApplicationManager) deleteApplicationWithClient(ctx context.Context, cl
 	if err := clientset.CoreV1().Pods(namespace).DeleteCollection(ctx, metav1.DeleteOptions{PropagationPolicy: &bg}, metav1.ListOptions{LabelSelector: appSelector}); err != nil && !apierrors.IsNotFound(err) && !apierrors.IsForbidden(err) {
 		errs = append(errs, fmt.Sprintf("delete app pods: %v", err))
 	}
+	if err := clientset.CoreV1().Services(namespace).Delete(ctx, appID, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) && !apierrors.IsForbidden(err) {
+		errs = append(errs, fmt.Sprintf("delete headless service: %v", err))
+	}
 	if restSvcName := ApplicationRestNodePortServiceName(appID); restSvcName != "" {
 		if err := clientset.CoreV1().Services(namespace).Delete(ctx, restSvcName, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) && !apierrors.IsForbidden(err) {
 			errs = append(errs, fmt.Sprintf("delete rest nodeport service: %v", err))
@@ -2357,6 +2455,25 @@ func (a *ApplicationManager) deleteApplicationWithClient(ctx context.Context, cl
 	}
 	if len(errs) > 0 {
 		return fmt.Errorf("k8s: delete application %q failed: %s", appID, strings.Join(errs, "; "))
+	}
+	return nil
+}
+
+func (a *ApplicationManager) DeleteApplicationService(ctx context.Context, hostID uint, namespace, serviceName string) error {
+	svcName := strings.TrimSpace(serviceName)
+	if svcName == "" || hostID == 0 || a == nil || a.manager == nil {
+		return nil
+	}
+	ns := strings.TrimSpace(namespace)
+	if ns == "" {
+		ns = "default"
+	}
+	clientset, err := a.manager.Clientset(ctx, hostID)
+	if err != nil {
+		return err
+	}
+	if err := clientset.CoreV1().Services(ns).Delete(ctx, svcName, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) && !apierrors.IsForbidden(err) {
+		return err
 	}
 	return nil
 }
@@ -3032,6 +3149,68 @@ func (a *ApplicationManager) ReadConfigMapByName(ctx context.Context, hostID uin
 	return out, nil
 }
 
+func templateRuntimeLabelsMatch(existing, desired map[string]string) bool {
+	if _, hasApp := existing[AppLabelApplicationID]; hasApp {
+		return false
+	}
+	if _, hasJob := existing[AppLabelSTXJobInstanceID]; hasJob {
+		return false
+	}
+	for k, v := range desired {
+		if existing[k] != v {
+			return false
+		}
+	}
+	return true
+}
+
+func (a *ApplicationManager) ensureTemplateRuntimeConfigMap(ctx context.Context, clientset kubernetes.Interface, desired *corev1.ConfigMap) error {
+	if desired == nil {
+		return nil
+	}
+	clusterCode := strings.TrimSpace(desired.Labels[LabelClusterCodeKey])
+	err := retry.OnError(retry.DefaultRetry, func(err error) bool {
+		return apierrors.IsConflict(err) || apierrors.IsAlreadyExists(err)
+	}, func() error {
+		existing, getErr := clientset.CoreV1().ConfigMaps(desired.Namespace).Get(ctx, desired.Name, metav1.GetOptions{})
+		if apierrors.IsNotFound(getErr) {
+			cm := desired.DeepCopy()
+			cm.OwnerReferences = nil
+			_, createErr := clientset.CoreV1().ConfigMaps(desired.Namespace).Create(ctx, cm, metav1.CreateOptions{})
+			return createErr
+		}
+		if getErr != nil {
+			return getErr
+		}
+		if clusterCode != "" && !isOwnedByCluster(existing.Labels, clusterCode) {
+			return errResourceConflict("configmap", desired.Name)
+		}
+		if maps.Equal(existing.Data, desired.Data) && templateRuntimeLabelsMatch(existing.Labels, desired.Labels) && len(existing.OwnerReferences) == 0 {
+			return nil
+		}
+		updated := existing.DeepCopy()
+		updated.Data = maps.Clone(desired.Data)
+		if updated.Labels == nil {
+			updated.Labels = map[string]string{}
+		}
+		delete(updated.Labels, AppLabelApplicationID)
+		delete(updated.Labels, AppLabelSTXJobInstanceID)
+		for k, v := range desired.Labels {
+			updated.Labels[k] = v
+		}
+		updated.OwnerReferences = nil
+		_, updateErr := clientset.CoreV1().ConfigMaps(desired.Namespace).Update(ctx, updated, metav1.UpdateOptions{})
+		return updateErr
+	})
+	if err != nil {
+		if strings.HasPrefix(err.Error(), "k8s:") {
+			return err
+		}
+		return fmt.Errorf("k8s: ensure template runtime configmap %q failed: %w", desired.Name, err)
+	}
+	return nil
+}
+
 func (a *ApplicationManager) DeleteManagedAppConfigMap(ctx context.Context, hostID uint, namespace, cmName, clusterCode string) error {
 	clientset, err := a.manager.Clientset(ctx, hostID)
 	if err != nil {
@@ -3047,5 +3226,8 @@ func (a *ApplicationManager) DeleteManagedAppConfigMap(ctx context.Context, host
 	if !isOwnedByCluster(cm.Labels, clusterCode) {
 		return nil
 	}
-	return clientset.CoreV1().ConfigMaps(namespace).Delete(ctx, cmName, metav1.DeleteOptions{})
+	if err := clientset.CoreV1().ConfigMaps(namespace).Delete(ctx, cmName, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
+		return err
+	}
+	return nil
 }

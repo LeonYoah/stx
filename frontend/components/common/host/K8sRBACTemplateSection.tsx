@@ -22,6 +22,7 @@ import {useTranslations} from 'next-intl';
 import {Checkbox} from '@/components/arc/checkbox/checkbox';
 import {Input} from '@/components/arc/input/input';
 import {CopyButton} from '@/components/arc/copy-button/copy-button';
+import {HelpPopover} from '@/components/common/layout';
 import {type K8sAuthMode} from '@/lib/services/host/types';
 import {
   DEFAULT_STX_MANAGER_SA,
@@ -152,28 +153,46 @@ export function K8sRBACTemplateSection({
             </div>
           </div>
 
-          <div className='grid grid-cols-1 gap-2.5 rounded-[var(--radius-control)] bg-muted/40 p-2.5 sm:grid-cols-3 dark:bg-muted/25'>
-            <Checkbox
-              checked={includeDeleteRules}
-              onCheckedChange={(checked) => setIncludeDeleteRules(checked === true)}
-              label={t('host.k8sRbacOptDelete')}
-              description={t('host.k8sRbacOptDeleteDesc')}
-              data-testid='k8s-rbac-opt-delete'
-            />
-            <Checkbox
-              checked={includeSecretRules}
-              onCheckedChange={(checked) => setIncludeSecretRules(checked === true)}
-              label={t('host.k8sRbacOptSecret')}
-              description={t('host.k8sRbacOptSecretDesc')}
-              data-testid='k8s-rbac-opt-secret'
-            />
-            <Checkbox
-              checked={includeAppSubmitRules}
-              onCheckedChange={(checked) => setIncludeAppSubmitRules(checked === true)}
-              label={t('host.k8sRbacOptAppSubmit')}
-              description={t('host.k8sRbacOptAppSubmitDesc')}
-              data-testid='k8s-rbac-opt-app-submit'
-            />
+          <div className='flex flex-wrap items-center gap-x-5 gap-y-2 rounded-[var(--radius-control)] bg-muted/40 px-3 py-2.5 dark:bg-muted/25'>
+            <div className='inline-flex items-center gap-1.5'>
+              <Checkbox
+                checked={includeDeleteRules}
+                onCheckedChange={(checked) => setIncludeDeleteRules(checked === true)}
+                label={t('host.k8sRbacOptDelete')}
+                data-testid='k8s-rbac-opt-delete'
+              />
+              <HelpPopover
+                content={t('host.k8sRbacOptDeleteDesc')}
+                label={t('host.k8sRbacOptDelete')}
+                data-testid='k8s-rbac-opt-delete-help'
+              />
+            </div>
+            <div className='inline-flex items-center gap-1.5'>
+              <Checkbox
+                checked={includeSecretRules}
+                onCheckedChange={(checked) => setIncludeSecretRules(checked === true)}
+                label={t('host.k8sRbacOptSecret')}
+                data-testid='k8s-rbac-opt-secret'
+              />
+              <HelpPopover
+                content={t('host.k8sRbacOptSecretDesc')}
+                label={t('host.k8sRbacOptSecret')}
+                data-testid='k8s-rbac-opt-secret-help'
+              />
+            </div>
+            <div className='inline-flex items-center gap-1.5'>
+              <Checkbox
+                checked={includeAppSubmitRules}
+                onCheckedChange={(checked) => setIncludeAppSubmitRules(checked === true)}
+                label={t('host.k8sRbacOptAppSubmit')}
+                data-testid='k8s-rbac-opt-app-submit'
+              />
+              <HelpPopover
+                content={t('host.k8sRbacOptAppSubmitDesc')}
+                label={t('host.k8sRbacOptAppSubmit')}
+                data-testid='k8s-rbac-opt-app-submit-help'
+              />
+            </div>
           </div>
 
           <div className='space-y-1.5'>

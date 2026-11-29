@@ -18,7 +18,9 @@
 package k8s
 
 import (
+	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"sort"
@@ -603,6 +605,47 @@ func (s *SessionManager) PodLogs(ctx context.Context, cfg *SessionConfig, podNam
 		return "", fmt.Errorf("k8s: read pod %q logs stream failed: %w", podName, err)
 	}
 	return string(data), nil
+}
+
+func readFirstNLogLines(r io.Reader, maxLines int64, maxBytes int64) (string, error) {
+	if maxLines <= 0 {
+		maxLines = 500
+	}
+	if maxBytes > 0 {
+		r = io.LimitReader(r, maxBytes)
+	}
+	br := bufio.NewReaderSize(r, 32*1024)
+	var b strings.Builder
+	var lines int64
+	for lines < maxLines {
+		line, err := br.ReadString('\n')
+		if len(line) > 0 {
+			b.WriteString(line)
+			lines++
+		}
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			return b.String(), err
+		}
+	}
+	return b.String(), nil
+}
+
+func (s *SessionManager) PodHeadLogs(ctx context.Context, cfg *SessionConfig, podName string, lines int64) (string, error) {
+	clamped := ClampPodLogTailLines(lines, 500)
+	limitBytes := PodLogLimitBytesForTailLines(clamped)
+	stream, err := s.StreamPodLogs(ctx, cfg, podName, limitBytes)
+	if err != nil {
+		return "", err
+	}
+	defer stream.Close()
+	data, err := readFirstNLogLines(stream, clamped, limitBytes)
+	if err != nil {
+		return "", fmt.Errorf("k8s: read pod %q head logs failed: %w", podName, err)
+	}
+	return data, nil
 }
 
 func (s *SessionManager) StreamPodLogs(ctx context.Context, cfg *SessionConfig, podName string, maxBytes int64) (io.ReadCloser, error) {

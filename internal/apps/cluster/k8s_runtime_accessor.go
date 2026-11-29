@@ -132,6 +132,10 @@ func (s *Service) ensureK8sSessionPodAllowed(ctx context.Context, ops *k8s.Sessi
 }
 
 func (s *Service) ReadK8sPodLogs(ctx context.Context, c *Cluster, podName string, tailLines int64, since *time.Time) (string, error) {
+	return s.ReadK8sPodLogsWithMode(ctx, c, podName, tailLines, "tail", since)
+}
+
+func (s *Service) ReadK8sPodLogsWithMode(ctx context.Context, c *Cluster, podName string, lines int64, mode string, since *time.Time) (string, error) {
 	if c == nil || !c.IsKubernetes() {
 		return "", errors.New("cluster: not a kubernetes cluster")
 	}
@@ -141,12 +145,17 @@ func (s *Service) ReadK8sPodLogs(ctx context.Context, c *Cluster, podName string
 	if !c.Capabilities().HasRuntimePods {
 		return "", errors.New("cluster: kubernetes application template has no runtime pods")
 	}
+	isHead := strings.EqualFold(strings.TrimSpace(mode), "head")
 	if c.IsK8sAppInstance() {
 		meta := c.K8sApplicationInstanceInfo()
 		if meta == nil || strings.TrimSpace(meta.ApplicationID) == "" {
 			return "", errors.New("cluster: invalid kubernetes application instance metadata")
 		}
-		return k8s.NewApplicationManager(s.k8sManager).GetApplicationPodLogs(ctx, meta.HostID, meta.Namespace, meta.ApplicationID, podName, tailLines, since)
+		appMgr := k8s.NewApplicationManager(s.k8sManager)
+		if isHead {
+			return appMgr.GetApplicationPodHeadLogs(ctx, meta.HostID, meta.Namespace, meta.ApplicationID, podName, lines)
+		}
+		return appMgr.GetApplicationPodLogs(ctx, meta.HostID, meta.Namespace, meta.ApplicationID, podName, lines, since)
 	}
 	cfg, err := s.requireK8sSession(c)
 	if err != nil {
@@ -156,7 +165,10 @@ func (s *Service) ReadK8sPodLogs(ctx context.Context, c *Cluster, podName string
 	if err := s.ensureK8sSessionPodAllowed(ctx, ops, cfg, c, podName); err != nil {
 		return "", err
 	}
-	return ops.PodLogs(ctx, cfg, podName, tailLines, since)
+	if isHead {
+		return ops.PodHeadLogs(ctx, cfg, podName, lines)
+	}
+	return ops.PodLogs(ctx, cfg, podName, lines, since)
 }
 
 func sanitizeClusterLogFilenamePart(raw string) string {

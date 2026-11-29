@@ -2889,6 +2889,21 @@ func (a *ApplicationManager) GetApplicationPodLogs(ctx context.Context, hostID u
 	return string(raw), nil
 }
 
+func (a *ApplicationManager) GetApplicationPodHeadLogs(ctx context.Context, hostID uint, namespace, appID, podName string, lines int64) (string, error) {
+	clamped := ClampPodLogTailLines(lines, 500)
+	limitBytes := PodLogLimitBytesForTailLines(clamped)
+	stream, err := a.StreamApplicationPodLogs(ctx, hostID, namespace, appID, podName, limitBytes)
+	if err != nil {
+		return "", err
+	}
+	defer stream.Close()
+	data, err := readFirstNLogLines(stream, clamped, limitBytes)
+	if err != nil {
+		return "", fmt.Errorf("k8s: read head logs for pod %q failed: %w", podName, err)
+	}
+	return data, nil
+}
+
 func (a *ApplicationManager) StreamApplicationPodLogs(ctx context.Context, hostID uint, namespace, appID, podName string, maxBytes int64) (io.ReadCloser, error) {
 	trimmedPod := strings.TrimSpace(podName)
 	if trimmedPod == "" {

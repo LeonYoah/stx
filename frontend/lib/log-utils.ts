@@ -15,6 +15,8 @@
  * limitations under the License.
  */
 
+export type LogLevelFilter = 'all' | 'warn' | 'error';
+
 export function splitLogLines(logs: string): string[] {
   let normalized = String(logs || '')
     .replace(/\r\n/g, '\n')
@@ -31,6 +33,60 @@ export function buildDisplayLogLines(logs: string, maxLines: number): string[] {
     return lines;
   }
   return lines.slice(lines.length - maxLines);
+}
+
+const ERROR_TOKEN_RE = /(?:^|[\s[("':,])(ERROR|FATAL)(?:$|[\s\])"':,])/i;
+const WARN_TOKEN_RE = /(?:^|[\s[("':,])(WARN|WARNING)(?:$|[\s\])"':,])/i;
+const INFO_TOKEN_RE = /(?:^|[\s[("':,])(INFO|DEBUG|TRACE)(?:$|[\s\])"':,])/i;
+const STACK_CONTINUATION_RE = /^(?:\s+at\s+|\s*\.\.\.\s+\d+\s+more\b|Caused by:|Suppressed:|\t)/;
+
+export function detectLogLineLevel(line: string): 'error' | 'warn' | 'info' | null {
+  if (STACK_CONTINUATION_RE.test(line)) {
+    return null;
+  }
+  if (ERROR_TOKEN_RE.test(line)) {
+    return 'error';
+  }
+  if (WARN_TOKEN_RE.test(line)) {
+    return 'warn';
+  }
+  if (INFO_TOKEN_RE.test(line)) {
+    return 'info';
+  }
+  return null;
+}
+
+export function filterLogLines(
+  lines: string[],
+  options: {level?: LogLevelFilter; keyword?: string},
+): string[] {
+  const level = options.level ?? 'all';
+  const normalizedKeyword = (options.keyword ?? '').trim().toLowerCase();
+
+  let levelFiltered = lines;
+  if (level !== 'all') {
+    const matched: string[] = [];
+    let inMatchedBlock = false;
+    for (const line of lines) {
+      const detected = detectLogLineLevel(line);
+      if (detected === level) {
+        matched.push(line);
+        inMatchedBlock = true;
+      } else if (detected === null && inMatchedBlock) {
+        matched.push(line);
+      } else {
+        inMatchedBlock = false;
+      }
+    }
+    levelFiltered = matched;
+  }
+
+  if (!normalizedKeyword) {
+    return levelFiltered;
+  }
+  return levelFiltered.filter((line) =>
+    line.toLowerCase().includes(normalizedKeyword),
+  );
 }
 
 export function getLogLineClass(line: string): string {

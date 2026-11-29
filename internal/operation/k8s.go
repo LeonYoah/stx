@@ -138,9 +138,10 @@ func k8sOperationSpecs() []OperationSpec {
 			[]InputSpec{
 				{Name: "id", Location: InputPath, Required: true, Description: "Cluster ID"},
 				{Name: "pod", Location: InputPath, Required: true, Description: "Pod name"},
-				{Name: "tail_lines", Flag: "tail-lines", Aliases: []string{"tail_lines"}, Location: InputQuery, Required: false, Description: "Tail line count"},
+				{Name: "tail_lines", Flag: "tail-lines", Aliases: []string{"tail_lines"}, Location: InputQuery, Required: false, Description: "Line count (tail or head)"},
+				{Name: "mode", Location: InputQuery, Required: false, Description: "Read mode: tail (default) or head"},
 			},
-			"stx cluster k8s-pod-logs 1 seatunnel-worker-0 --tail-lines 200",
+			"stx cluster k8s-pod-logs 1 seatunnel-worker-0 --tail-lines 200 --mode tail",
 		),
 		k8sClusterDownloadOperation(
 			"cluster.k8s-pod-logs-download", []string{"cluster", "k8s-pod-logs-download"}, "Download full kubernetes pod logs",

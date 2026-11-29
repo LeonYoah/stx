@@ -20,19 +20,24 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type KeyboardEvent,
   type ReactNode,
 } from 'react';
 import {useTranslations} from 'next-intl';
-import {Download, RefreshCw} from 'lucide-react';
+import {SlidersHorizontal, X} from 'lucide-react';
 import {toast} from '@/lib/toast';
-import {CopyButton} from '@/components/arc/copy-button/copy-button';
 import {Button} from '@/components/arc/button/button';
 import {Dialog, DialogContent} from '@/components/arc/dialog/dialog';
 import {Input} from '@/components/arc/input/input';
-import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/arc/popover/popover';
+import {Select} from '@/components/arc/select/select';
 import {Tooltip} from '@/components/arc/tooltip/tooltip';
 import {VirtualizedLogViewer} from '@/components/common/layout';
 import {cn} from '@/lib/utils';
@@ -51,6 +56,7 @@ export interface LogFetchResult {
 
 export interface LogViewerCapabilities {
   modes?: boolean;
+  allMode?: boolean;
   filter?: boolean;
   date?: boolean;
 }
@@ -67,11 +73,25 @@ interface LogViewerDialogProps {
 
 const ALL_CAPABILITIES: Required<LogViewerCapabilities> = {
   modes: true,
+  allMode: true,
   filter: true,
   date: true,
 };
 
-const LOG_LINE_PRESETS = [200, 1000, 5000] as const;
+const TAIL_RANGE_PRESETS = [200, 1000, 2000, 5000, 10000] as const;
+const HEAD_RANGE_PRESETS = [200, 1000, 5000] as const;
+
+function parseRangeKey(rangeKey: string): {mode: string; lines: number} {
+  if (rangeKey === 'all') {
+    return {mode: 'all', lines: 2000};
+  }
+  const [modePart, linesPart] = rangeKey.split(':');
+  const parsedLines = Number(linesPart);
+  return {
+    mode: modePart === 'head' ? 'head' : 'tail',
+    lines: Number.isFinite(parsedLines) && parsedLines > 0 ? parsedLines : 200,
+  };
+}
 
 export function LogViewerDialog({
   open,
@@ -84,11 +104,14 @@ export function LogViewerDialog({
 }: LogViewerDialogProps) {
   const t = useTranslations();
   const caps = {...ALL_CAPABILITIES, ...capabilities};
+  const hasAdvancedPopover = Boolean(caps.date || caps.filter);
 
-  const [logLines, setLogLines] = useState<number>(200);
-  const [logMode, setLogMode] = useState<string>('tail');
-  const [logFilter, setLogFilter] = useState<string>('');
+  const [rangeKey, setRangeKey] = useState<string>('tail:200');
+  const [serverFilter, setServerFilter] = useState<string>('');
   const [logDate, setLogDate] = useState<string>('');
+  const [draftServerFilter, setDraftServerFilter] = useState<string>('');
+  const [draftLogDate, setDraftLogDate] = useState<string>('');
+  const [advancedOpen, setAdvancedOpen] = useState(false);
 
   const [logContent, setLogContent] = useState<string>('');
   const [logLoading, setLogLoading] = useState(false);
@@ -96,14 +119,43 @@ export function LogViewerDialog({
   const [error, setError] = useState<string | null>(null);
   const reqSeqRef = useRef(0);
 
+  const {mode: logMode, lines: logLines} = useMemo(
+    () => parseRangeKey(rangeKey),
+    [rangeKey],
+  );
+
+  const rangeOptions = useMemo(() => {
+    const options: {value: string; label: string}[] = TAIL_RANGE_PRESETS.map(
+      (count) => ({
+        value: `tail:${count}`,
+        label: t('common.logRangeTail', {count}),
+      }),
+    );
+    if (caps.modes) {
+      for (const count of HEAD_RANGE_PRESETS) {
+        options.push({
+          value: `head:${count}`,
+          label: t('common.logRangeHead', {count}),
+        });
+      }
+    }
+    if (caps.modes && caps.allMode) {
+      options.push({
+        value: 'all',
+        label: t('common.logRangeAll'),
+      });
+    }
+    return options;
+  }, [caps.allMode, caps.modes, t]);
+
   const buildCurrentParams = useCallback(
     (): LogFetchParams => ({
       lines: logLines,
       mode: logMode,
-      filter: logFilter || undefined,
-      date: logDate || undefined,
+      filter: serverFilter.trim() || undefined,
+      date: logDate.trim() || undefined,
     }),
-    [logDate, logFilter, logLines, logMode],
+    [logDate, logLines, logMode, serverFilter],
   );
 
   const fetchLogs = useCallback(async () => {
@@ -154,184 +206,206 @@ export function LogViewerDialog({
     } else {
       setLogContent('');
       setError(null);
+      setAdvancedOpen(false);
     }
   }, [open, fetchLogs]);
 
-  const handleKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+  const handleAdvancedOpenChange = (nextOpen: boolean) => {
+    if (nextOpen) {
+      setDraftServerFilter(serverFilter);
+      setDraftLogDate(logDate);
+    }
+    setAdvancedOpen(nextOpen);
+  };
+
+  const applyAdvancedOptions = () => {
+    setServerFilter(draftServerFilter.trim());
+    setLogDate(draftLogDate.trim());
+    setAdvancedOpen(false);
+  };
+
+  const handleAdvancedKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter') {
       e.preventDefault();
-      void fetchLogs();
+      applyAdvancedOptions();
     }
   };
+
+  const activeAdvancedCount =
+    (logDate.trim() ? 1 : 0) + (serverFilter.trim() ? 1 : 0);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         title={title}
         description={description}
-        className='arc-compact flex! h-[min(86vh,760px)]! w-[min(94vw,1040px)]! sm:max-w-none! flex-col! overflow-hidden!'
-        bodyClassName='flex min-h-0 flex-1 flex-col gap-0 overflow-hidden p-0!'
+        className='arc-compact flex! h-[min(88vh,800px)]! w-[min(95vw,1180px)]! sm:max-w-none! flex-col! overflow-hidden!'
+        bodyClassName='flex min-h-0 flex-1 flex-col gap-0 overflow-hidden p-4!'
       >
-        <div className='flex flex-wrap items-end justify-between gap-2 border-b-[0.5px] border-border/80 px-5 py-3'>
-          <div className='flex flex-wrap items-end gap-2'>
-            {caps.modes ? (
-              <SegmentedControl
-                label={t('cluster.logMode')}
-                value={logMode}
-                onValueChange={setLogMode}
-                options={[
-                  {value: 'tail', label: t('cluster.logModeTail')},
-                  {value: 'head', label: t('cluster.logModeHead')},
-                  {value: 'all', label: t('cluster.logModeAll')},
-                ]}
-              />
-            ) : null}
-            <div className='flex items-end gap-1.5'>
-              <div className='w-24'>
-                <Input
-                  type='number'
-                  label={t('cluster.logLines')}
-                  value={String(logLines)}
-                  onChange={(e) => setLogLines(Number(e.target.value) || 100)}
-                  onKeyDown={handleKeyDown}
-                  min={10}
-                  max={10000}
-                  className='tabular-nums'
+        <VirtualizedLogViewer
+          content={logContent}
+          loading={logLoading}
+          error={error}
+          onRetry={() => void fetchLogs()}
+          emptyText={t('cluster.noLogs')}
+          searchable
+          levelFilterable
+          wrapToggle
+          copyable
+          copyLabel={t('cluster.copyLog')}
+          onDownload={onDownload ? () => handleDownload() : undefined}
+          downloading={downloading}
+          downloadLabel={t('cluster.downloadFullLogs')}
+          downloadTestId='cluster-log-download-btn'
+          onRefresh={() => void fetchLogs()}
+          refreshing={logLoading}
+          refreshTestId='cluster-log-refresh-btn'
+          toolbarLeftExtra={
+            <>
+              <div className='w-[132px]'>
+                <Select
+                  aria-label={t('common.logRangeSelect')}
+                  data-testid='log-range-select'
+                  value={rangeKey}
+                  onValueChange={setRangeKey}
+                  options={rangeOptions}
                 />
               </div>
-              <div
-                className='inline-flex h-[34px] items-center rounded-md border-[0.5px] border-border/80 bg-muted/30 p-0.5'
-                role='group'
-                aria-label={t('cluster.logLines')}
-              >
-                {LOG_LINE_PRESETS.map((preset) => {
-                  const active = logLines === preset;
-                  return (
+              {hasAdvancedPopover ? (
+                <Popover
+                  open={advancedOpen}
+                  onOpenChange={handleAdvancedOpenChange}
+                >
+                  <Tooltip content={t('common.logAdvancedOptions')}>
+                    <PopoverTrigger asChild>
+                      <Button
+                        type='button'
+                        variant={activeAdvancedCount > 0 ? 'primary' : 'secondary'}
+                        size='md'
+                        iconOnly
+                        aria-label={t('common.logAdvancedOptions')}
+                        data-testid='log-advanced-options-btn'
+                        className='relative'
+                      >
+                        <SlidersHorizontal className='size-3.5' aria-hidden />
+                        {activeAdvancedCount > 0 ? (
+                          <span
+                            className='absolute top-1.5 right-1.5 size-1.5 rounded-full bg-current'
+                            aria-hidden
+                          />
+                        ) : null}
+                      </Button>
+                    </PopoverTrigger>
+                  </Tooltip>
+                  <PopoverContent
+                    align='start'
+                    className='arc-compact w-72 space-y-3 p-3.5'
+                    data-testid='log-advanced-options-popover'
+                  >
+                    {caps.date ? (
+                      <Input
+                        type='text'
+                        label={t('cluster.logDate')}
+                        value={draftLogDate}
+                        onChange={(e) => setDraftLogDate(e.target.value)}
+                        onKeyDown={handleAdvancedKeyDown}
+                        placeholder='2026-11-22-1'
+                        className='font-mono tabular-nums'
+                        data-testid='log-date-input'
+                      />
+                    ) : null}
+                    {caps.filter ? (
+                      <Input
+                        type='text'
+                        label={t('common.logServerFilter')}
+                        description={t('common.logServerFilterHint')}
+                        value={draftServerFilter}
+                        onChange={(e) => setDraftServerFilter(e.target.value)}
+                        onKeyDown={handleAdvancedKeyDown}
+                        placeholder='grep pattern'
+                        data-testid='log-server-filter-input'
+                      />
+                    ) : null}
+                    <div className='flex items-center justify-between pt-1'>
+                      <Button
+                        type='button'
+                        variant='ghost'
+                        size='sm'
+                        disabled={
+                          !draftLogDate &&
+                          !draftServerFilter &&
+                          activeAdvancedCount === 0
+                        }
+                        onClick={() => {
+                          setDraftLogDate('');
+                          setDraftServerFilter('');
+                          setLogDate('');
+                          setServerFilter('');
+                          setAdvancedOpen(false);
+                        }}
+                      >
+                        {t('common.reset')}
+                      </Button>
+                      <Button
+                        type='button'
+                        variant='primary'
+                        size='sm'
+                        onClick={applyAdvancedOptions}
+                        data-testid='log-advanced-apply-btn'
+                      >
+                        {t('common.logApply')}
+                      </Button>
+                    </div>
+                  </PopoverContent>
+                </Popover>
+              ) : null}
+            </>
+          }
+          footerLeft={
+            activeAdvancedCount > 0 ? (
+              <div className='flex flex-wrap items-center gap-1.5'>
+                {logDate.trim() ? (
+                  <span
+                    className='inline-flex items-center gap-1 rounded-md border-[0.5px] border-border/80 bg-background/80 px-2 py-0.5 font-mono text-[11px] text-foreground tabular-nums'
+                    data-testid='log-active-date-chip'
+                  >
+                    {t('cluster.logDate')}: {logDate.trim()}
                     <button
-                      key={preset}
                       type='button'
-                      onClick={() => setLogLines(preset)}
-                      data-testid={`log-lines-preset-${preset}`}
-                      aria-pressed={active}
+                      aria-label={t('common.clearFilters')}
+                      onClick={() => setLogDate('')}
                       className={cn(
-                        'h-full rounded px-2 text-xs font-medium tabular-nums transition-colors',
-                        active
-                          ? 'bg-background text-foreground shadow-xs'
-                          : 'text-muted-foreground hover:text-foreground',
+                        'rounded p-0.5 text-muted-foreground transition-colors hover:text-foreground',
                       )}
                     >
-                      {preset}
+                      <X className='size-3' aria-hidden />
                     </button>
-                  );
-                })}
+                  </span>
+                ) : null}
+                {serverFilter.trim() ? (
+                  <span
+                    className='inline-flex items-center gap-1 rounded-md border-[0.5px] border-border/80 bg-background/80 px-2 py-0.5 font-mono text-[11px] text-foreground'
+                    data-testid='log-active-server-filter-chip'
+                  >
+                    grep: {serverFilter.trim()}
+                    <button
+                      type='button'
+                      aria-label={t('common.clearFilters')}
+                      onClick={() => setServerFilter('')}
+                      className={cn(
+                        'rounded p-0.5 text-muted-foreground transition-colors hover:text-foreground',
+                      )}
+                    >
+                      <X className='size-3' aria-hidden />
+                    </button>
+                  </span>
+                ) : null}
               </div>
-            </div>
-            {caps.filter ? (
-              <div className='w-36'>
-                <Input
-                  type='text'
-                  label={t('cluster.logFilter')}
-                  value={logFilter}
-                  onChange={(e) => setLogFilter(e.target.value)}
-                  onKeyDown={handleKeyDown}
-                  placeholder='grep pattern'
-                />
-              </div>
-            ) : null}
-            {caps.date ? (
-              <div className='w-32'>
-                <Input
-                  type='text'
-                  label={t('cluster.logDate')}
-                  value={logDate}
-                  onChange={(e) => setLogDate(e.target.value)}
-                  onKeyDown={handleKeyDown}
-                  placeholder='2026-11-22-1'
-                  className='font-mono tabular-nums'
-                />
-              </div>
-            ) : null}
-          </div>
-          <div className='flex shrink-0 items-center gap-1.5'>
-            <CopyButton
-              value={logContent}
-              label={t('cluster.copyLog')}
-              size='md'
-              disabled={!logContent}
-            />
-            {onDownload ? (
-              <Tooltip content={t('cluster.downloadFullLogs')}>
-                <Button
-                  type='button'
-                  variant='secondary'
-                  size='md'
-                  iconOnly
-                  loading={downloading}
-                  disabled={downloading}
-                  aria-label={t('cluster.downloadFullLogs')}
-                  onClick={() => void handleDownload()}
-                  data-testid='cluster-log-download-btn'
-                >
-                  <Download className='size-3.5' aria-hidden />
-                </Button>
-              </Tooltip>
-            ) : null}
-            <Tooltip content={t('common.refresh')}>
-              <Button
-                type='button'
-                variant='secondary'
-                size='md'
-                iconOnly
-                aria-label={t('common.refresh')}
-                onClick={() => void fetchLogs()}
-              >
-                <RefreshCw
-                  className={`size-3.5 ${logLoading ? 'animate-spin' : ''}`}
-                  aria-hidden
-                />
-              </Button>
-            </Tooltip>
-          </div>
-        </div>
-
-        {error && logContent ? (
-          <div className='flex items-center justify-between gap-2 border-b-[0.5px] border-border/80 px-5 py-2 text-xs text-destructive'>
-            <span className='min-w-0 truncate' title={error}>
-              {error}
-            </span>
-            <Button
-              type='button'
-              variant='ghost'
-              size='sm'
-              onClick={() => void fetchLogs()}
-            >
-              {t('monitoring.retry')}
-            </Button>
-          </div>
-        ) : null}
-
-        <div className='flex min-h-0 flex-1 flex-col px-5 py-3'>
-          <VirtualizedLogViewer
-            content={logContent}
-            loading={logLoading}
-            error={error}
-            onRetry={() => void fetchLogs()}
-            emptyText={t('cluster.noLogs')}
-            className='min-h-0 flex-1'
-            data-testid='cluster-log-viewer'
-          />
-        </div>
-
-        <div className='flex shrink-0 items-center justify-end border-t-[0.5px] border-border/80 px-5 py-3'>
-          <Button
-            type='button'
-            variant='secondary'
-            size='sm'
-            onClick={() => onOpenChange(false)}
-          >
-            {t('common.close')}
-          </Button>
-        </div>
+            ) : null
+          }
+          className='min-h-0 flex-1'
+          data-testid='cluster-log-viewer'
+        />
       </DialogContent>
     </Dialog>
   );

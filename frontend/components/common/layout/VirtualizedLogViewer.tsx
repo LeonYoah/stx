@@ -23,16 +23,24 @@ import {
   useMemo,
   useRef,
   useState,
+  type KeyboardEvent,
   type ReactNode,
 } from 'react';
 import {useTranslations} from 'next-intl';
-import {AlertCircle} from 'lucide-react';
+import {AlertCircle, Download, RefreshCw, WrapText} from 'lucide-react';
 import {Button as ArcButton} from '@/components/arc/button/button';
 import {CopyButton} from '@/components/arc/copy-button/copy-button';
 import {SearchField} from '@/components/arc/search-field/search-field';
+import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import {Skeleton} from '@/components/arc/skeleton/skeleton';
+import {Tooltip} from '@/components/arc/tooltip/tooltip';
 import {TableLoadingBar} from '@/components/common/layout/TableLoadingBar';
-import {getLogLineClass, splitLogLines} from '@/lib/log-utils';
+import {
+  filterLogLines,
+  getLogLineClass,
+  splitLogLines,
+  type LogLevelFilter,
+} from '@/lib/log-utils';
 import {cn} from '@/lib/utils';
 
 export interface VirtualizedLogViewerProps {
@@ -45,16 +53,37 @@ export interface VirtualizedLogViewerProps {
   error?: string | null;
   onRetry?: () => void;
   searchable?: boolean;
+  searchQuery?: string;
+  onSearchChange?: (query: string) => void;
+  onSearchSubmit?: (query: string) => void;
+  clientFilterKeyword?: boolean;
   searchPlaceholder?: string;
+  searchTestId?: string;
   clearSearchLabel?: string;
   noSearchMatchText?: string;
+  levelFilterable?: boolean;
+  level?: LogLevelFilter;
+  onLevelChange?: (level: LogLevelFilter) => void;
+  clientFilterLevel?: boolean;
   wrapToggle?: boolean;
   defaultWrap?: boolean;
   wrapLabel?: string;
   copyable?: boolean;
   copyText?: string;
   copyLabel?: string;
+  onDownload?: () => Promise<void> | void;
+  downloading?: boolean;
+  downloadLabel?: string;
+  downloadTestId?: string;
+  onRefresh?: () => void;
+  refreshing?: boolean;
+  refreshLabel?: string;
+  refreshTestId?: string;
+  toolbarLeftExtra?: ReactNode;
   headerExtra?: ReactNode;
+  footerLeft?: ReactNode;
+  footerRight?: ReactNode;
+  showFooter?: boolean;
   className?: string;
   viewerClassName?: string;
   'data-testid'?: string;
@@ -100,26 +129,60 @@ export function VirtualizedLogViewer({
   error = null,
   onRetry,
   searchable = false,
+  searchQuery: controlledSearchQuery,
+  onSearchChange,
+  onSearchSubmit,
+  clientFilterKeyword,
   searchPlaceholder,
+  searchTestId,
   clearSearchLabel,
   noSearchMatchText,
+  levelFilterable = false,
+  level: controlledLevel,
+  onLevelChange,
+  clientFilterLevel,
   wrapToggle = false,
   defaultWrap = false,
   wrapLabel,
   copyable = false,
   copyText,
   copyLabel,
+  onDownload,
+  downloading = false,
+  downloadLabel,
+  downloadTestId,
+  onRefresh,
+  refreshing = false,
+  refreshLabel,
+  refreshTestId,
+  toolbarLeftExtra,
   headerExtra,
+  footerLeft,
+  footerRight,
+  showFooter,
   className,
   viewerClassName,
   'data-testid': testId,
 }: VirtualizedLogViewerProps) {
   const tCommon = useTranslations('common');
   const [scrollTop, setScrollTop] = useState(0);
-  const [searchQuery, setSearchQuery] = useState('');
+  const [internalSearchQuery, setInternalSearchQuery] = useState('');
+  const [internalLevel, setInternalLevel] = useState<LogLevelFilter>('all');
   const [wrap, setWrap] = useState(defaultWrap);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [viewportSize, setViewportSize] = useState({width: 900, height: 600});
+
+  const activeSearchQuery =
+    controlledSearchQuery !== undefined
+      ? controlledSearchQuery
+      : internalSearchQuery;
+  const activeLevel =
+    controlledLevel !== undefined ? controlledLevel : internalLevel;
+
+  const shouldClientFilterKeyword =
+    clientFilterKeyword ?? (searchable && onSearchChange === undefined);
+  const shouldClientFilterLevel =
+    clientFilterLevel ?? (levelFilterable && onLevelChange === undefined);
 
   const allLines = useMemo(() => {
     if (linesProp !== undefined) {
@@ -128,25 +191,48 @@ export function VirtualizedLogViewer({
     return splitLogLines(content ?? '');
   }, [linesProp, content]);
 
+  const filteredLines = useMemo(() => {
+    const levelToApply: LogLevelFilter = shouldClientFilterLevel
+      ? activeLevel
+      : 'all';
+    const keywordToApply = shouldClientFilterKeyword ? activeSearchQuery : '';
+    if (levelToApply === 'all' && !keywordToApply.trim()) {
+      return allLines;
+    }
+    return filterLogLines(allLines, {
+      level: levelToApply,
+      keyword: keywordToApply,
+    });
+  }, [
+    activeLevel,
+    activeSearchQuery,
+    allLines,
+    shouldClientFilterKeyword,
+    shouldClientFilterLevel,
+  ]);
+
+  const hasActiveClientFilter = Boolean(
+    (shouldClientFilterKeyword && activeSearchQuery.trim()) ||
+      (shouldClientFilterLevel && activeLevel !== 'all'),
+  );
+
+  const hasAnyActiveFilter = Boolean(
+    (searchable && activeSearchQuery.trim()) ||
+      (levelFilterable && activeLevel !== 'all'),
+  );
+
   const rawTextForCopy = useMemo(() => {
     if (copyText !== undefined) {
       return copyText;
+    }
+    if (hasActiveClientFilter) {
+      return filteredLines.join('\n');
     }
     if (typeof content === 'string' && content.length > 0) {
       return content;
     }
     return allLines.join('\n');
-  }, [allLines, content, copyText]);
-
-  const normalizedQuery = searchQuery.trim().toLowerCase();
-  const filteredLines = useMemo(() => {
-    if (!searchable || !normalizedQuery) {
-      return allLines;
-    }
-    return allLines.filter((line) =>
-      line.toLowerCase().includes(normalizedQuery),
-    );
-  }, [allLines, normalizedQuery, searchable]);
+  }, [allLines, content, copyText, filteredLines, hasActiveClientFilter]);
 
   const hasLines = filteredLines.length > 0;
 
@@ -184,21 +270,65 @@ export function VirtualizedLogViewer({
     return () => observer.disconnect();
   }, [height, hasLines, wrap]);
 
-  const handleSearchChange = useCallback((next: string) => {
-    setSearchQuery(next);
+  const resetScroll = useCallback(() => {
     setScrollTop(0);
     if (containerRef.current) {
       containerRef.current.scrollTop = 0;
     }
   }, []);
 
+  const handleSearchChange = useCallback(
+    (next: string) => {
+      if (controlledSearchQuery === undefined) {
+        setInternalSearchQuery(next);
+      }
+      onSearchChange?.(next);
+      resetScroll();
+    },
+    [controlledSearchQuery, onSearchChange, resetScroll],
+  );
+
+  const handleSearchKeyDown = useCallback(
+    (event: KeyboardEvent<HTMLInputElement>) => {
+      if (event.key === 'Enter' && onSearchSubmit) {
+        event.preventDefault();
+        onSearchSubmit(activeSearchQuery);
+      }
+    },
+    [activeSearchQuery, onSearchSubmit],
+  );
+
+  const handleLevelChange = useCallback(
+    (next: LogLevelFilter) => {
+      if (controlledLevel === undefined) {
+        setInternalLevel(next);
+      }
+      onLevelChange?.(next);
+      resetScroll();
+    },
+    [controlledLevel, onLevelChange, resetScroll],
+  );
+
+  const handleClearFilters = useCallback(() => {
+    if (searchable && activeSearchQuery) {
+      handleSearchChange('');
+    }
+    if (levelFilterable && activeLevel !== 'all') {
+      handleLevelChange('all');
+    }
+  }, [
+    activeLevel,
+    activeSearchQuery,
+    handleLevelChange,
+    handleSearchChange,
+    levelFilterable,
+    searchable,
+  ]);
+
   const handleToggleWrap = useCallback(() => {
     setWrap((prev) => !prev);
-    setScrollTop(0);
-    if (containerRef.current) {
-      containerRef.current.scrollTop = 0;
-    }
-  }, []);
+    resetScroll();
+  }, [resetScroll]);
 
   const viewportHeight = height ?? viewportSize.height;
 
@@ -213,39 +343,37 @@ export function VirtualizedLogViewer({
     const offsets = new Array<number>(filteredLines.length + 1);
     offsets[0] = 0;
     for (let i = 0; i < filteredLines.length; i += 1) {
-      const visualRows = Math.max(
-        1,
-        Math.ceil(Math.max(1, filteredLines[i].length) / charsPerLine),
-      );
-      offsets[i + 1] = offsets[i] + visualRows * ROW_HEIGHT;
+      const len = Math.max(1, filteredLines[i].length);
+      const rows = Math.max(1, Math.ceil(len / charsPerLine));
+      offsets[i + 1] = offsets[i] + rows * ROW_HEIGHT;
     }
     return offsets;
   }, [filteredLines, viewportSize.width, wrap]);
 
   let startIndex = 0;
-  let endIndex = 0;
+  let endIndex = filteredLines.length;
   let topPadding = 0;
   let bottomPadding = 0;
 
   if (filteredLines.length > 0) {
     if (wrap && wrappedMetrics) {
+      const totalHeight = wrappedMetrics[filteredLines.length];
       const firstVisible = findFirstVisibleWrappedIndex(
         wrappedMetrics,
         scrollTop,
       );
       startIndex = Math.max(0, firstVisible - OVERSCAN);
-      const bottomEdge = scrollTop + viewportHeight;
-      let cursor = firstVisible;
+      const bottomTarget = scrollTop + viewportHeight;
+      let lastVisible = firstVisible;
       while (
-        cursor < filteredLines.length &&
-        wrappedMetrics[cursor] < bottomEdge
+        lastVisible < filteredLines.length &&
+        wrappedMetrics[lastVisible] < bottomTarget
       ) {
-        cursor += 1;
+        lastVisible += 1;
       }
-      endIndex = Math.min(filteredLines.length, cursor + OVERSCAN);
+      endIndex = Math.min(filteredLines.length, lastVisible + OVERSCAN);
       topPadding = wrappedMetrics[startIndex];
-      bottomPadding =
-        wrappedMetrics[filteredLines.length] - wrappedMetrics[endIndex];
+      bottomPadding = Math.max(0, totalHeight - wrappedMetrics[endIndex]);
     } else {
       startIndex = Math.max(Math.floor(scrollTop / ROW_HEIGHT) - OVERSCAN, 0);
       const visibleCount = Math.ceil(viewportHeight / ROW_HEIGHT) + OVERSCAN * 2;
@@ -257,15 +385,30 @@ export function VirtualizedLogViewer({
 
   const visibleLines = filteredLines.slice(startIndex, endIndex);
   const showToolbar = Boolean(
-    searchable || wrapToggle || copyable || headerExtra,
+    searchable ||
+      levelFilterable ||
+      toolbarLeftExtra ||
+      wrapToggle ||
+      copyable ||
+      onDownload ||
+      onRefresh ||
+      headerExtra,
   );
+  const shouldShowFooter = showFooter ?? Boolean(showToolbar || footerLeft || footerRight);
+  const resolvedWrapTooltip = wrap
+    ? tCommon('logUnwrap')
+    : wrapLabel || tCommon('logWrap');
+  const resolvedCopyTooltip = copyLabel || tCommon('copy');
+  const resolvedDownloadTooltip = downloadLabel || tCommon('logDownload');
+  const resolvedRefreshTooltip = refreshLabel || tCommon('refresh');
 
   const renderBody = () => {
     if (loading && allLines.length === 0) {
       return (
         <div
-          className='flex h-full min-h-0 flex-col justify-start gap-2.5 overflow-hidden rounded-lg border border-border/60 bg-background/80 p-4'
+          className='flex h-full min-h-0 flex-col justify-start gap-2.5 overflow-hidden p-4'
           data-testid='virtualized-log-skeleton'
+          aria-busy='true'
         >
           {Array.from({length: 12}).map((_, index) => (
             <Skeleton
@@ -283,7 +426,7 @@ export function VirtualizedLogViewer({
     if (error && allLines.length === 0) {
       return (
         <div
-          className='flex h-full min-h-0 flex-col items-center justify-center gap-3 rounded-lg border border-destructive/30 bg-destructive/5 p-6 text-center'
+          className='flex h-full min-h-0 flex-col items-center justify-center gap-3 bg-destructive/5 p-6 text-center'
           role='alert'
           data-testid='virtualized-log-error'
         >
@@ -307,10 +450,10 @@ export function VirtualizedLogViewer({
 
     if (allLines.length === 0) {
       if (emptyNode) {
-        return <>{emptyNode}</>;
+        return <div className='flex h-full min-h-0 flex-col p-4'>{emptyNode}</div>;
       }
       return (
-        <div className='rounded-lg border border-border/60 bg-background/80 p-4 text-sm text-muted-foreground'>
+        <div className='flex h-full min-h-0 items-center justify-center p-6 text-sm text-muted-foreground'>
           {emptyText}
         </div>
       );
@@ -318,144 +461,269 @@ export function VirtualizedLogViewer({
 
     if (filteredLines.length === 0) {
       return (
-        <div className='flex h-full min-h-0 items-center justify-center rounded-lg border border-border/60 bg-background/80 p-6 text-sm text-muted-foreground'>
-          {noSearchMatchText || emptyText}
+        <div
+          className='flex h-full min-h-0 flex-col items-center justify-center gap-3 p-6 text-center text-sm text-muted-foreground'
+          role='status'
+          aria-live='polite'
+          data-testid='virtualized-log-no-matches'
+        >
+          <span>{noSearchMatchText || tCommon('logNoMatches')}</span>
+          {hasAnyActiveFilter ? (
+            <ArcButton
+              type='button'
+              size='sm'
+              variant='secondary'
+              onClick={handleClearFilters}
+            >
+              {tCommon('clearFilters')}
+            </ArcButton>
+          ) : null}
         </div>
       );
     }
 
     return (
-      <div className='relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-border/60 bg-background/80'>
-        <TableLoadingBar loading={loading && allLines.length > 0} />
-        <div
-          ref={containerRef}
-          data-testid='virtualized-log-scroll'
-          className={cn(
-            'overflow-auto p-0 font-mono text-xs',
-            height === undefined && 'min-h-0 flex-1',
-            viewerClassName,
-          )}
-          style={height !== undefined ? {height} : undefined}
-          onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
-        >
-          {wrap ? (
+      <div
+        ref={containerRef}
+        data-testid='virtualized-log-scroll'
+        className={cn(
+          'overflow-auto p-0 font-mono text-xs',
+          height === undefined && 'min-h-0 flex-1',
+          viewerClassName,
+        )}
+        style={height !== undefined ? {height} : undefined}
+        onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
+      >
+        {wrap ? (
+          <div
+            className='px-4 py-3'
+            style={{
+              minHeight:
+                (wrappedMetrics?.[filteredLines.length] ?? 0) + WRAPPED_PADDING_Y,
+            }}
+          >
+            {topPadding > 0 ? (
+              <div style={{height: topPadding}} aria-hidden />
+            ) : null}
+            {visibleLines.map((line, index) => (
+              <div
+                key={`${startIndex + index}-${line.slice(0, 24)}`}
+                className={cn(
+                  'min-h-5 leading-5 whitespace-pre-wrap break-all',
+                  getLogLineClass(line),
+                )}
+              >
+                {line || ' '}
+              </div>
+            ))}
+            {bottomPadding > 0 ? (
+              <div style={{height: bottomPadding}} aria-hidden />
+            ) : null}
+          </div>
+        ) : (
+          <div
+            style={{
+              height: filteredLines.length * ROW_HEIGHT + WRAPPED_PADDING_Y,
+              position: 'relative',
+            }}
+          >
             <div
-              className='px-4 py-3'
               style={{
-                minHeight:
-                  (wrappedMetrics?.[filteredLines.length] ?? 0) +
-                  WRAPPED_PADDING_Y,
+                position: 'absolute',
+                top: startIndex * ROW_HEIGHT,
+                left: 0,
+                right: 0,
               }}
+              className='min-w-max px-4 py-3'
             >
-              {topPadding > 0 ? (
-                <div style={{height: topPadding}} aria-hidden />
-              ) : null}
               {visibleLines.map((line, index) => (
                 <div
                   key={`${startIndex + index}-${line.slice(0, 24)}`}
-                  className={cn(
-                    'min-h-5 leading-5 whitespace-pre-wrap break-all',
-                    getLogLineClass(line),
-                  )}
+                  className={cn('h-5 leading-5 whitespace-pre', getLogLineClass(line))}
                 >
                   {line || ' '}
                 </div>
               ))}
-              {bottomPadding > 0 ? (
-                <div style={{height: bottomPadding}} aria-hidden />
-              ) : null}
             </div>
-          ) : (
-            <div
-              style={{
-                height: filteredLines.length * ROW_HEIGHT + WRAPPED_PADDING_Y,
-                position: 'relative',
-              }}
-            >
-              <div
-                style={{
-                  position: 'absolute',
-                  top: startIndex * ROW_HEIGHT,
-                  left: 0,
-                  right: 0,
-                }}
-                className='min-w-max px-4 py-3'
-              >
-                {visibleLines.map((line, index) => (
-                  <div
-                    key={`${startIndex + index}-${line.slice(0, 24)}`}
-                    className={cn('h-5 leading-5 whitespace-pre', getLogLineClass(line))}
-                  >
-                    {line || ' '}
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
+          </div>
+        )}
       </div>
     );
   };
 
-  if (!showToolbar) {
-    return renderBody();
+  if (!showToolbar && !shouldShowFooter) {
+    return (
+      <div
+        className={cn(
+          'relative flex h-full min-h-0 flex-col overflow-hidden rounded-lg border-[0.5px] border-border/80 bg-background/80',
+          className,
+        )}
+        data-testid={testId}
+      >
+        <TableLoadingBar loading={loading && allLines.length > 0} />
+        {renderBody()}
+      </div>
+    );
   }
 
   return (
     <div
-      className={cn('flex h-full min-h-0 flex-col gap-3', className)}
+      className={cn('flex h-full min-h-0 flex-col gap-2.5', className)}
       data-testid={testId}
     >
-      <div className='flex flex-wrap items-center justify-between gap-2'>
-        <div className='flex min-w-0 flex-1 flex-wrap items-center gap-2'>
-          {searchable ? (
-            <div className='w-full max-w-[320px] [&_label]:sr-only'>
-              <SearchField
-                label={searchPlaceholder || tCommon('search')}
-                placeholder={searchPlaceholder || tCommon('search')}
-                clearLabel={clearSearchLabel}
-                value={searchQuery}
-                onValueChange={handleSearchChange}
-                data-testid='virtualized-log-search'
+      {showToolbar ? (
+        <div className='flex flex-wrap items-start justify-between gap-2'>
+          <div className='flex min-w-0 flex-1 flex-wrap items-center gap-2'>
+            {searchable ? (
+              <div className='w-full max-w-[200px] xl:max-w-[240px] [&_label]:sr-only'>
+                <SearchField
+                  label={searchPlaceholder || tCommon('logSearchPlaceholder')}
+                  placeholder={searchPlaceholder || tCommon('logSearchPlaceholder')}
+                  clearLabel={clearSearchLabel || tCommon('clearFilters')}
+                  value={activeSearchQuery}
+                  onValueChange={handleSearchChange}
+                  onKeyDown={handleSearchKeyDown}
+                  data-testid={searchTestId || 'virtualized-log-search'}
+                />
+              </div>
+            ) : null}
+            {levelFilterable ? (
+              <SegmentedControl
+                label={tCommon('logLevel')}
+                value={activeLevel}
+                onValueChange={(value) => handleLevelChange(value as LogLevelFilter)}
+                options={[
+                  {value: 'all', label: tCommon('logLevelAll')},
+                  {value: 'warn', label: 'WARN'},
+                  {value: 'error', label: 'ERROR'},
+                ]}
               />
+            ) : null}
+            {toolbarLeftExtra}
+          </div>
+          <div className='flex shrink-0 items-center gap-1.5 pt-0.5'>
+            {wrapToggle ? (
+              <Tooltip content={resolvedWrapTooltip}>
+                <ArcButton
+                  type='button'
+                  size='md'
+                  iconOnly
+                  variant={wrap ? 'primary' : 'secondary'}
+                  aria-pressed={wrap}
+                  aria-label={resolvedWrapTooltip}
+                  onClick={handleToggleWrap}
+                  data-testid='virtualized-log-wrap-toggle'
+                >
+                  <WrapText className='size-3.5' aria-hidden />
+                </ArcButton>
+              </Tooltip>
+            ) : null}
+            {copyable ? (
+              <Tooltip content={resolvedCopyTooltip}>
+                <CopyButton
+                  value={rawTextForCopy}
+                  label={resolvedCopyTooltip}
+                  size='md'
+                  iconOnly
+                  disabled={!rawTextForCopy}
+                />
+              </Tooltip>
+            ) : null}
+            {onDownload ? (
+              <Tooltip content={resolvedDownloadTooltip}>
+                <ArcButton
+                  type='button'
+                  size='md'
+                  iconOnly
+                  variant='secondary'
+                  loading={downloading}
+                  disabled={downloading}
+                  aria-label={resolvedDownloadTooltip}
+                  onClick={() => void onDownload()}
+                  data-testid={downloadTestId || 'virtualized-log-download-btn'}
+                >
+                  <Download className='size-3.5' aria-hidden />
+                </ArcButton>
+              </Tooltip>
+            ) : null}
+            {onRefresh ? (
+              <Tooltip content={resolvedRefreshTooltip}>
+                <ArcButton
+                  type='button'
+                  size='md'
+                  iconOnly
+                  variant='secondary'
+                  disabled={refreshing}
+                  aria-label={resolvedRefreshTooltip}
+                  onClick={onRefresh}
+                  data-testid={refreshTestId || 'virtualized-log-refresh-btn'}
+                >
+                  <RefreshCw
+                    className={cn('size-3.5', refreshing && 'animate-spin')}
+                    aria-hidden
+                  />
+                </ArcButton>
+              </Tooltip>
+            ) : null}
+            {headerExtra}
+          </div>
+        </div>
+      ) : null}
+
+      <div className='relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border-[0.5px] border-border/80 bg-background/80'>
+        <TableLoadingBar loading={loading && allLines.length > 0} />
+        {error && allLines.length > 0 ? (
+          <div className='flex shrink-0 items-center justify-between gap-2 border-b-[0.5px] border-border/80 bg-destructive/5 px-3.5 py-1.5 text-xs text-destructive'>
+            <span className='min-w-0 truncate'>{error}</span>
+            {onRetry ? (
+              <ArcButton
+                type='button'
+                variant='ghost'
+                size='sm'
+                onClick={onRetry}
+              >
+                {tCommon('retry')}
+              </ArcButton>
+            ) : null}
+          </div>
+        ) : null}
+        <div className='flex min-h-0 flex-1 flex-col'>{renderBody()}</div>
+        {shouldShowFooter ? (
+          <div className='flex shrink-0 flex-wrap items-center justify-between gap-2 border-t-[0.5px] border-border/80 bg-muted/20 px-3.5 py-1.5 text-xs text-muted-foreground'>
+            <div className='flex flex-wrap items-center gap-2'>
+              {allLines.length > 0 ? (
+                <span
+                  className='tabular-nums'
+                  data-testid='virtualized-log-line-count'
+                >
+                  {hasActiveClientFilter
+                    ? tCommon('logFilteredLineCount', {
+                        matched: filteredLines.length,
+                        total: allLines.length,
+                      })
+                    : tCommon('logLineCount', {count: allLines.length})}
+                </span>
+              ) : null}
+              {hasActiveClientFilter ? (
+                <button
+                  type='button'
+                  onClick={handleClearFilters}
+                  data-testid='virtualized-log-clear-filters'
+                  className='text-xs text-primary hover:underline'
+                >
+                  {tCommon('clearFilters')}
+                </button>
+              ) : null}
+              {footerLeft}
             </div>
-          ) : null}
-          {allLines.length > 0 ? (
-            <span
-              className='text-xs text-muted-foreground tabular-nums'
-              data-testid='virtualized-log-line-count'
-            >
-              {normalizedQuery
-                ? `${filteredLines.length} / ${allLines.length}`
-                : String(allLines.length)}
-            </span>
-          ) : null}
-        </div>
-        <div className='flex shrink-0 items-center gap-2'>
-          {wrapToggle ? (
-            <ArcButton
-              type='button'
-              size='sm'
-              variant={wrap ? 'primary' : 'secondary'}
-              aria-pressed={wrap}
-              onClick={handleToggleWrap}
-              data-testid='virtualized-log-wrap-toggle'
-            >
-              {wrapLabel || 'Wrap'}
-            </ArcButton>
-          ) : null}
-          {copyable && rawTextForCopy ? (
-            <CopyButton
-              value={rawTextForCopy}
-              label={copyLabel}
-              variant='outline'
-              className='h-7.5 px-2.5 text-xs'
-            />
-          ) : null}
-          {headerExtra}
-        </div>
+            {footerRight ? (
+              <div className='flex flex-wrap items-center gap-2'>
+                {footerRight}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
       </div>
-      <div className='flex min-h-0 flex-1 flex-col'>{renderBody()}</div>
     </div>
   );
 }

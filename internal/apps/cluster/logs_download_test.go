@@ -124,7 +124,15 @@ func TestDownloadK8sPodLogsHandler_SessionAndAppInstance(t *testing.T) {
 	handler := NewHandler(svc, nil)
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
+	router.GET("/api/v1/clusters/:id/k8s/pods/:pod/logs", handler.GetK8sPodLogsHandler)
 	router.GET("/api/v1/clusters/:id/k8s/pods/:pod/logs/download", handler.DownloadK8sPodLogsHandler)
+
+	recHead := httptest.NewRecorder()
+	reqHead := httptest.NewRequest(http.MethodGet, "/api/v1/clusters/1/k8s/pods/sess-master-0/logs?mode=head&tail_lines=200", nil)
+	router.ServeHTTP(recHead, reqHead)
+	if recHead.Code != http.StatusOK {
+		t.Fatalf("session pod head logs failed: code=%d body=%s", recHead.Code, recHead.Body.String())
+	}
 
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/clusters/1/k8s/pods/sess-master-0/logs/download", nil)

@@ -1438,10 +1438,15 @@ export class ClusterService extends BaseService {
     }
   }
 
-  static async getK8sPodLogs(clusterId: number, podName: string, tailLines = 500): Promise<string> {
+  static async getK8sPodLogs(
+    clusterId: number,
+    podName: string,
+    tailLines = 500,
+    mode: 'tail' | 'head' = 'tail',
+  ): Promise<string> {
     const response = await apiClient.get<{error_msg: string; data: {logs?: string}}>(
       `${this.basePath}/${clusterId}/k8s/pods/${encodeURIComponent(podName)}/logs`,
-      {params: {tail_lines: tailLines}},
+      {params: {tail_lines: tailLines, ...(mode === 'head' ? {mode: 'head'} : {})}},
     );
     if (response.data.error_msg) {
       throw new Error(response.data.error_msg);

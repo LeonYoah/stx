@@ -793,6 +793,10 @@ func (s *Service) GetK8sPodLogs(ctx context.Context, cluster *Cluster, podName s
 	return s.ReadK8sPodLogs(ctx, cluster, podName, int64(tailLines), nil)
 }
 
+func (s *Service) GetK8sPodLogsWithMode(ctx context.Context, cluster *Cluster, podName string, lines int, mode string) (string, error) {
+	return s.ReadK8sPodLogsWithMode(ctx, cluster, podName, int64(lines), mode, nil)
+}
+
 func (s *Service) OpenK8sPodLogsDownload(ctx context.Context, cluster *Cluster, podName string) (io.ReadCloser, string, string, error) {
 	return s.OpenK8sPodLogsStream(ctx, cluster, podName, k8s.MaxPodLogDownloadBytes)
 }
@@ -1021,13 +1025,21 @@ func (h *Handler) GetK8sPodLogsHandler(c *gin.Context) {
 	}
 	podName := c.Param("pod")
 	tail := 500
-	if v := c.Query("tail_lines"); v != "" {
+	rawLines := c.Query("tail_lines")
+	if rawLines == "" {
+		rawLines = c.Query("lines")
+	}
+	if rawLines != "" {
 		var n int
-		if _, err := fmt.Sscanf(v, "%d", &n); err == nil && n > 0 {
+		if _, err := fmt.Sscanf(rawLines, "%d", &n); err == nil && n > 0 {
 			tail = n
 		}
 	}
-	logs, err := h.service.GetK8sPodLogs(c.Request.Context(), cluster, podName, tail)
+	mode := strings.ToLower(strings.TrimSpace(c.Query("mode")))
+	if mode != "head" {
+		mode = "tail"
+	}
+	logs, err := h.service.GetK8sPodLogsWithMode(c.Request.Context(), cluster, podName, tail, mode)
 	if err != nil {
 		c.JSON(h.getStatusCodeForError(err), gin.H{"error_msg": err.Error()})
 		return

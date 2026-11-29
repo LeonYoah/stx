@@ -32,7 +32,6 @@ import {
   Dialog as ArcDialog,
   DialogContent as ArcDialogContent,
 } from '@/components/arc/dialog/dialog';
-import {SearchField} from '@/components/arc/search-field/search-field';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import {Select} from '@/components/arc/select/select';
 import {Tooltip} from '@/components/arc/tooltip/tooltip';
@@ -497,16 +496,19 @@ export function ConsolePanel({
                 </ArcButton>
               </Tooltip>
               {onExpand ? (
-                <ArcButton
-                  type='button'
-                  size='md'
-                  variant='ghost'
-                  onClick={onExpand}
-                  data-testid='console-logs-expand-btn'
-                >
-                  <Maximize2 className='size-3.5' aria-hidden />
-                  {t('expand')}
-                </ArcButton>
+                <Tooltip content={t('expand')}>
+                  <ArcButton
+                    type='button'
+                    size='md'
+                    variant='secondary'
+                    iconOnly
+                    aria-label={t('expand')}
+                    onClick={onExpand}
+                    data-testid='console-logs-expand-btn'
+                  >
+                    <Maximize2 className='size-3.5' aria-hidden />
+                  </ArcButton>
+                </Tooltip>
               ) : null}
             </div>
           </div>
@@ -719,174 +721,162 @@ export function ExpandedJobLogsDialog({
       <ArcDialogContent
         blurOverlay={false}
         className='arc-compact h-[88vh]! w-[min(96vw,1400px)]!'
-        bodyClassName='flex min-h-0 flex-1 flex-col gap-3 overflow-hidden'
+        bodyClassName='flex min-h-0 flex-1 flex-col gap-0 overflow-hidden p-4!'
         aria-describedby={undefined}
         title={t('logViewer')}
         data-testid='sync-job-logs-expanded-dialog'
       >
-        <div className='studio-sidebar-chrome flex flex-wrap items-center justify-between gap-2'>
-          <div className='flex flex-wrap items-center gap-2'>
-            <div className='w-[280px] [&_label]:sr-only'>
-              <SearchField
-                label={t('searchLogKeyword')}
-                value={keyword}
-                onValueChange={onKeywordChange}
-                placeholder={t('searchLogKeyword')}
-                clearLabel={t('clearSearch')}
-                data-testid='expanded-logs-keyword-search'
-              />
-            </div>
-            <SegmentedControl
-              label={t('logs')}
-              value={filterMode}
-              onValueChange={(value) => onFilterChange(value as LogFilterMode)}
-              options={[
-                {value: 'all', label: t('all')},
-                {value: 'warn', label: 'WARN'},
-                {value: 'error', label: 'ERROR'},
-              ]}
-            />
-            {isK8sAppJob && onLogRoleChange ? (
-              <SegmentedControl
-                label={t('appLogRoleLabel')}
-                value={logRole}
-                onValueChange={(value) => {
-                  onLogRoleChange(value as 'master' | 'worker');
-                  onLogPodChange?.('');
-                }}
-                options={[
-                  {value: 'master', label: t('appLogRoleMaster')},
-                  {value: 'worker', label: t('appLogRoleWorker')},
-                ]}
-              />
-            ) : null}
-            {isK8sAppJob && onLogPodChange && podOptions.length > 1 ? (
-              <div className='w-44'>
-                <Select
-                  aria-label={t('appLogPodSelect')}
-                  value={logPod || podOptions[0]?.name || ''}
-                  onValueChange={onLogPodChange}
-                  options={podOptions.map((p) => ({
-                    value: p.name,
-                    label: p.name,
-                  }))}
-                />
-              </div>
-            ) : null}
-          </div>
-          <div className='flex flex-wrap items-center gap-2 text-xs text-muted-foreground'>
-            {usingArchivedLogs ? (
-              <Badge
-                variant='outline'
-                className='border-border/60 bg-muted/40 text-[10px] text-muted-foreground'
-              >
-                {t('archivedSnapshotBadge')}
-              </Badge>
-            ) : null}
-            {showTailWindow ? (
-              onTailLinesChange ? (
-                <div className='w-32' data-testid='expanded-logs-tail-window'>
-                  <Select
-                    aria-label={t('logTailWindowSelect')}
-                    value={String(effectiveTailLines)}
-                    onValueChange={(value) => {
-                      const parsed = Number(value);
-                      if (Number.isFinite(parsed) && parsed > 0) {
-                        onTailLinesChange(parsed);
+        <VirtualizedLogViewer
+          lines={lines}
+          loading={loading}
+          emptyText={t('noLogs')}
+          emptyNode={
+            !usingArchivedLogs &&
+            isK8sPodLogs &&
+            logsResult !== null ? (
+              <K8sPodLogsEmptyBanner
+                onOpenK8sEvents={
+                  isK8sAppJob && onOpenK8sEvents
+                    ? () => {
+                        onOpenChange(false);
+                        onOpenK8sEvents();
                       }
-                    }}
-                    options={JOB_LOG_TAIL_PRESETS.map((count) => ({
-                      value: String(count),
-                      label: t('logTailWindow', {count}),
+                    : undefined
+                }
+              />
+            ) : !usingArchivedLogs && isMixedLogMode ? (
+              <MixedLogModeBanner clusterId={clusterId} />
+            ) : undefined
+          }
+          searchable
+          searchQuery={keyword}
+          onSearchChange={onKeywordChange}
+          clientFilterKeyword={false}
+          searchPlaceholder={t('searchLogKeyword')}
+          searchTestId='expanded-logs-keyword-search'
+          clearSearchLabel={t('clearSearch')}
+          levelFilterable
+          level={filterMode}
+          onLevelChange={(value) => onFilterChange(value as LogFilterMode)}
+          clientFilterLevel={false}
+          wrapToggle
+          copyable
+          copyText={effectiveLogs}
+          onDownload={job?.id ? () => handleDownload() : undefined}
+          downloading={isDownloading}
+          downloadLabel={t('downloadFullLogs')}
+          downloadTestId='expanded-logs-download-btn'
+          toolbarLeftExtra={
+            <>
+              {isK8sAppJob && onLogRoleChange ? (
+                <SegmentedControl
+                  label={t('appLogRoleLabel')}
+                  value={logRole}
+                  onValueChange={(value) => {
+                    onLogRoleChange(value as 'master' | 'worker');
+                    onLogPodChange?.('');
+                  }}
+                  options={[
+                    {value: 'master', label: t('appLogRoleMaster')},
+                    {value: 'worker', label: t('appLogRoleWorker')},
+                  ]}
+                />
+              ) : null}
+              {isK8sAppJob && onLogPodChange && podOptions.length > 1 ? (
+                <div className='w-44'>
+                  <Select
+                    aria-label={t('appLogPodSelect')}
+                    value={logPod || podOptions[0]?.name || ''}
+                    onValueChange={onLogPodChange}
+                    options={podOptions.map((p) => ({
+                      value: p.name,
+                      label: p.name,
                     }))}
                   />
                 </div>
-              ) : (
-                <span
-                  className='whitespace-nowrap tabular-nums'
-                  data-testid='expanded-logs-tail-window'
+              ) : null}
+              {showTailWindow ? (
+                onTailLinesChange ? (
+                  <div className='w-32' data-testid='expanded-logs-tail-window'>
+                    <Select
+                      aria-label={t('logTailWindowSelect')}
+                      value={String(effectiveTailLines)}
+                      onValueChange={(value) => {
+                        const parsed = Number(value);
+                        if (Number.isFinite(parsed) && parsed > 0) {
+                          onTailLinesChange(parsed);
+                        }
+                      }}
+                      options={JOB_LOG_TAIL_PRESETS.map((count) => ({
+                        value: String(count),
+                        label: t('logTailWindow', {count}),
+                      }))}
+                    />
+                  </div>
+                ) : (
+                  <span
+                    className='whitespace-nowrap text-xs text-muted-foreground tabular-nums'
+                    data-testid='expanded-logs-tail-window'
+                  >
+                    {t('logTailWindow', {count: effectiveTailLines})}
+                  </span>
+                )
+              ) : null}
+            </>
+          }
+          footerLeft={
+            <>
+              {usingArchivedLogs ? (
+                <Badge
+                  variant='outline'
+                  className='border-border/60 bg-muted/40 text-[10px] text-muted-foreground'
                 >
-                  {t('logTailWindow', {count: effectiveTailLines})}
-                </span>
-              )
-            ) : null}
-            {showTruncatedHint ? (
+                  {t('archivedSnapshotBadge')}
+                </Badge>
+              ) : null}
               <span
-                className='whitespace-nowrap text-amber-600 dark:text-amber-400'
-                data-testid='expanded-logs-truncated-hint'
+                className='whitespace-nowrap tabular-nums'
+                data-testid='expanded-logs-total-lines'
               >
-                {t('logTruncatedHint')}
+                {loading && lines.length === 0
+                  ? t('loadingAllLogs')
+                  : t('totalLines', {
+                      count: lines.length,
+                    })}
               </span>
-            ) : null}
-            <span
-              className='whitespace-nowrap tabular-nums'
-              data-testid='expanded-logs-total-lines'
-            >
-              {loading && lines.length === 0
-                ? t('loadingAllLogs')
-                : t('totalLines', {
-                    count: lines.length,
-                  })}
-            </span>
-            {hasMoreLogs && onLoadEarlier ? (
-              <ArcButton
-                type='button'
-                size='md'
-                variant='secondary'
-                loading={loadingEarlier}
-                disabled={loadingEarlier}
-                onClick={onLoadEarlier}
-                data-testid='expanded-logs-load-earlier-btn'
-              >
-                <History className='size-3.5' aria-hidden />
-                {loadingEarlier ? t('loadingEarlierLogs') : t('loadEarlierLogs')}
-              </ArcButton>
-            ) : null}
-            {job?.id ? (
-              <Tooltip content={t('downloadFullLogs')}>
+            </>
+          }
+          footerRight={
+            <>
+              {showTruncatedHint ? (
+                <span
+                  className='whitespace-nowrap text-amber-600 dark:text-amber-400'
+                  data-testid='expanded-logs-truncated-hint'
+                >
+                  {t('logTruncatedHint')}
+                </span>
+              ) : null}
+              {hasMoreLogs && onLoadEarlier ? (
                 <ArcButton
                   type='button'
-                  size='md'
+                  size='sm'
                   variant='secondary'
-                  iconOnly
-                  loading={isDownloading}
-                  disabled={isDownloading}
-                  aria-label={t('downloadFullLogs')}
-                  onClick={() => void handleDownload()}
-                  data-testid='expanded-logs-download-btn'
+                  loading={loadingEarlier}
+                  disabled={loadingEarlier}
+                  onClick={onLoadEarlier}
+                  data-testid='expanded-logs-load-earlier-btn'
                 >
-                  <Download className='size-3.5' aria-hidden />
+                  <History className='size-3.5' aria-hidden />
+                  {loadingEarlier
+                    ? t('loadingEarlierLogs')
+                    : t('loadEarlierLogs')}
                 </ArcButton>
-              </Tooltip>
-            ) : null}
-          </div>
-        </div>
-        <div className='min-h-0 flex-1'>
-          <VirtualizedLogViewer
-            lines={lines}
-            loading={loading}
-            emptyText={t('noLogs')}
-            emptyNode={
-              !usingArchivedLogs &&
-              isK8sPodLogs &&
-              logsResult !== null ? (
-                <K8sPodLogsEmptyBanner
-                  onOpenK8sEvents={
-                    isK8sAppJob && onOpenK8sEvents
-                      ? () => {
-                          onOpenChange(false);
-                          onOpenK8sEvents();
-                        }
-                      : undefined
-                  }
-                />
-              ) : !usingArchivedLogs && isMixedLogMode ? (
-                <MixedLogModeBanner clusterId={clusterId} />
-              ) : undefined
-            }
-            data-testid='expanded-virtualized-log-viewer'
-          />
-        </div>
+              ) : null}
+            </>
+          }
+          className='min-h-0 flex-1'
+          data-testid='expanded-virtualized-log-viewer'
+        />
       </ArcDialogContent>
     </ArcDialog>
   );

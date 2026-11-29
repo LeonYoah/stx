@@ -205,20 +205,18 @@ export function K8sNodesPanel({clusterId, cluster, readOnly = false, refreshTrig
   };
 
   const logFetcher = useCallback(
-    async (params: {lines: number; filter?: string}) => {
+    async (params: {lines: number; mode: string}) => {
       if (!logPod) {
         return {error: t('cluster.getLogsError')};
       }
       try {
-        const content = await services.cluster.getK8sPodLogs(clusterId, logPod, params.lines);
-        if (params.filter) {
-          const needle = params.filter.toLowerCase();
-          const filteredLines = content
-            .split('\n')
-            .filter((line) => line.toLowerCase().includes(needle))
-            .join('\n');
-          return {logs: filteredLines};
-        }
+        const mode = params.mode === 'head' ? 'head' : 'tail';
+        const content = await services.cluster.getK8sPodLogs(
+          clusterId,
+          logPod,
+          params.lines,
+          mode,
+        );
         return {logs: content};
       } catch (e) {
         return {error: (e as Error).message};
@@ -492,7 +490,7 @@ export function K8sNodesPanel({clusterId, cluster, readOnly = false, refreshTrig
           onDownload={async () => {
             await services.cluster.downloadK8sPodLogs(clusterId, logPod);
           }}
-          capabilities={{modes: false, date: false}}
+          capabilities={{modes: true, allMode: false, filter: false, date: false}}
         />
       ) : null}
     </div>

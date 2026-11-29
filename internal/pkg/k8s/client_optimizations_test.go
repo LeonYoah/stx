@@ -595,4 +595,23 @@ func TestPodLogWindowScalingAndStreaming(t *testing.T) {
 	if captureCS.lastOpts == nil || captureCS.lastOpts.TailLines != nil || captureCS.lastOpts.LimitBytes == nil || *captureCS.lastOpts.LimitBytes != MaxPodLogDownloadBytes {
 		t.Fatalf("unexpected PodLogOptions for StreamPodLogs: %+v", captureCS.lastOpts)
 	}
+
+	headApp, err := appMgr.GetApplicationPodHeadLogs(ctx, 1, "app-ns", "app-1", "app-1-master", 2)
+	if err != nil {
+		t.Fatalf("GetApplicationPodHeadLogs failed: %v", err)
+	}
+	if headApp != "line-1\nline-2\n" {
+		t.Fatalf("GetApplicationPodHeadLogs = %q, want first 2 lines", headApp)
+	}
+	if captureCS.lastOpts == nil || captureCS.lastOpts.TailLines != nil {
+		t.Fatalf("expected nil TailLines for head logs, got %+v", captureCS.lastOpts)
+	}
+
+	headSession, err := sessionMgr.PodHeadLogs(ctx, &SessionConfig{HostID: 1, Namespace: "app-ns"}, "app-1-master", 1)
+	if err != nil {
+		t.Fatalf("PodHeadLogs failed: %v", err)
+	}
+	if headSession != "line-1\n" {
+		t.Fatalf("PodHeadLogs = %q, want first line", headSession)
+	}
 }

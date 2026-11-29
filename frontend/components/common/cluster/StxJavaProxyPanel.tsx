@@ -543,26 +543,14 @@ export function StxJavaProxyPanel({
             searchPlaceholder={t('cluster.stxJavaProxy.logSearchPlaceholder')}
             clearSearchLabel={t('workbenchStudio.clearSearch')}
             noSearchMatchText={t('cluster.stxJavaProxy.logSearchEmpty')}
+            levelFilterable
             wrapToggle
             wrapLabel={t('cluster.stxJavaProxy.logWrap')}
             copyable
             copyLabel={t('common.copyFullText')}
-            headerExtra={
-              <ArcButton
-                type='button'
-                size='sm'
-                variant='secondary'
-                onClick={() => void handlePreviewLog()}
-                disabled={logLoading}
-                data-testid='stx-java-proxy-log-refresh'
-              >
-                <RefreshCw
-                  className={`size-3.5 ${logLoading ? 'animate-spin' : ''}`}
-                  aria-hidden
-                />
-                {t('common.refresh')}
-              </ArcButton>
-            }
+            onRefresh={() => void handlePreviewLog()}
+            refreshing={logLoading}
+            refreshTestId='stx-java-proxy-log-refresh'
           />
         </ArcDialogContent>
       </ArcDialog>

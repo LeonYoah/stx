@@ -35,6 +35,7 @@ import {
 import {SearchField} from '@/components/arc/search-field/search-field';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import {Select} from '@/components/arc/select/select';
+import {Tooltip} from '@/components/arc/tooltip/tooltip';
 import {Badge} from '@/components/ui/badge';
 import {Button} from '@/components/ui/button';
 import {Skeleton} from '@/components/ui/skeleton';
@@ -52,6 +53,7 @@ import {cn} from '@/lib/utils';
 import {JobOutcomeHints} from './JobOutcomeHints';
 import {
   DEFAULT_JOB_LOG_TAIL_LINES,
+  JOB_LOG_TAIL_PRESETS,
   buildDisplayLogLines,
   formatJobSyncLagHint,
   getDisplayJobLifecycleStatus,
@@ -304,6 +306,7 @@ export interface ConsolePanelProps {
   logPod?: string;
   onLogPodChange?: (pod: string) => void;
   tailLines?: number;
+  onTailLinesChange?: (tailLines: number) => void;
   hasMoreLogs?: boolean;
   loadingEarlier?: boolean;
   onLoadEarlier?: () => void;
@@ -324,6 +327,7 @@ export function ConsolePanel({
   logPod = '',
   onLogPodChange,
   tailLines,
+  onTailLinesChange,
   hasMoreLogs = false,
   loadingEarlier = false,
   onLoadEarlier,
@@ -363,7 +367,7 @@ export function ConsolePanel({
 
   const displayStatus = getDisplayJobLifecycleStatus(job);
   const displayLineLimit =
-    tailLines && tailLines > DEFAULT_JOB_LOG_TAIL_LINES ? tailLines : 800;
+    tailLines && tailLines !== DEFAULT_JOB_LOG_TAIL_LINES ? tailLines : 800;
   const renderedLines = buildDisplayLogLines(effectiveLogs, displayLineLimit);
   const effectiveTailLines =
     tailLines ?? logsResult?.tail_lines ?? DEFAULT_JOB_LOG_TAIL_LINES;
@@ -477,18 +481,21 @@ export function ConsolePanel({
                   {value: 'error', label: 'ERROR'},
                 ]}
               />
-              <ArcButton
-                type='button'
-                size='md'
-                variant='secondary'
-                loading={isDownloading}
-                disabled={isDownloading}
-                onClick={() => void handleDownload()}
-                data-testid='console-logs-download-btn'
-              >
-                <Download className='size-3.5' aria-hidden />
-                {t('downloadFullLogs')}
-              </ArcButton>
+              <Tooltip content={t('downloadFullLogs')}>
+                <ArcButton
+                  type='button'
+                  size='md'
+                  variant='secondary'
+                  iconOnly
+                  loading={isDownloading}
+                  disabled={isDownloading}
+                  aria-label={t('downloadFullLogs')}
+                  onClick={() => void handleDownload()}
+                  data-testid='console-logs-download-btn'
+                >
+                  <Download className='size-3.5' aria-hidden />
+                </ArcButton>
+              </Tooltip>
               {onExpand ? (
                 <ArcButton
                   type='button'
@@ -518,17 +525,36 @@ export function ConsolePanel({
             </div>
             <div className='flex shrink-0 flex-wrap items-center gap-2'>
               {showTailWindow ? (
-                <span
-                  className='whitespace-nowrap tabular-nums'
-                  data-testid='console-logs-tail-window'
-                >
-                  {t('logTailWindow', {count: effectiveTailLines})}
-                </span>
+                onTailLinesChange ? (
+                  <div className='w-32' data-testid='console-logs-tail-window'>
+                    <Select
+                      aria-label={t('logTailWindowSelect')}
+                      value={String(effectiveTailLines)}
+                      onValueChange={(value) => {
+                        const parsed = Number(value);
+                        if (Number.isFinite(parsed) && parsed > 0) {
+                          onTailLinesChange(parsed);
+                        }
+                      }}
+                      options={JOB_LOG_TAIL_PRESETS.map((count) => ({
+                        value: String(count),
+                        label: t('logTailWindow', {count}),
+                      }))}
+                    />
+                  </div>
+                ) : (
+                  <span
+                    className='whitespace-nowrap tabular-nums'
+                    data-testid='console-logs-tail-window'
+                  >
+                    {t('logTailWindow', {count: effectiveTailLines})}
+                  </span>
+                )
               ) : null}
               {hasMoreLogs && onLoadEarlier ? (
                 <ArcButton
                   type='button'
-                  size='sm'
+                  size='md'
                   variant='secondary'
                   loading={loadingEarlier}
                   disabled={loadingEarlier}
@@ -623,6 +649,7 @@ export interface ExpandedJobLogsDialogProps {
   logPod?: string;
   onLogPodChange?: (pod: string) => void;
   tailLines?: number;
+  onTailLinesChange?: (tailLines: number) => void;
   hasMoreLogs?: boolean;
   loadingEarlier?: boolean;
   onLoadEarlier?: () => void;
@@ -646,6 +673,7 @@ export function ExpandedJobLogsDialog({
   logPod = '',
   onLogPodChange,
   tailLines,
+  onTailLinesChange,
   hasMoreLogs = false,
   loadingEarlier = false,
   onLoadEarlier,
@@ -756,12 +784,31 @@ export function ExpandedJobLogsDialog({
               </Badge>
             ) : null}
             {showTailWindow ? (
-              <span
-                className='whitespace-nowrap tabular-nums'
-                data-testid='expanded-logs-tail-window'
-              >
-                {t('logTailWindow', {count: effectiveTailLines})}
-              </span>
+              onTailLinesChange ? (
+                <div className='w-32' data-testid='expanded-logs-tail-window'>
+                  <Select
+                    aria-label={t('logTailWindowSelect')}
+                    value={String(effectiveTailLines)}
+                    onValueChange={(value) => {
+                      const parsed = Number(value);
+                      if (Number.isFinite(parsed) && parsed > 0) {
+                        onTailLinesChange(parsed);
+                      }
+                    }}
+                    options={JOB_LOG_TAIL_PRESETS.map((count) => ({
+                      value: String(count),
+                      label: t('logTailWindow', {count}),
+                    }))}
+                  />
+                </div>
+              ) : (
+                <span
+                  className='whitespace-nowrap tabular-nums'
+                  data-testid='expanded-logs-tail-window'
+                >
+                  {t('logTailWindow', {count: effectiveTailLines})}
+                </span>
+              )
             ) : null}
             {showTruncatedHint ? (
               <span
@@ -796,18 +843,21 @@ export function ExpandedJobLogsDialog({
               </ArcButton>
             ) : null}
             {job?.id ? (
-              <ArcButton
-                type='button'
-                size='md'
-                variant='secondary'
-                loading={isDownloading}
-                disabled={isDownloading}
-                onClick={() => void handleDownload()}
-                data-testid='expanded-logs-download-btn'
-              >
-                <Download className='size-3.5' aria-hidden />
-                {t('downloadFullLogs')}
-              </ArcButton>
+              <Tooltip content={t('downloadFullLogs')}>
+                <ArcButton
+                  type='button'
+                  size='md'
+                  variant='secondary'
+                  iconOnly
+                  loading={isDownloading}
+                  disabled={isDownloading}
+                  aria-label={t('downloadFullLogs')}
+                  onClick={() => void handleDownload()}
+                  data-testid='expanded-logs-download-btn'
+                >
+                  <Download className='size-3.5' aria-hidden />
+                </ArcButton>
+              </Tooltip>
             ) : null}
           </div>
         </div>

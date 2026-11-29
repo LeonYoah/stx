@@ -17,6 +17,7 @@
 
 import {BaseService} from '../core/base.service';
 import apiClient from '../core/api-client';
+import {downloadBlobFromEndpoint} from '../core/download';
 import {createWebExecutionHeaders} from '../core/execution-headers';
 import {localizeBackendText} from '@/lib/i18n/localize-text';
 import {
@@ -1446,6 +1447,44 @@ export class ClusterService extends BaseService {
       throw new Error(response.data.error_msg);
     }
     return response.data.data?.logs || '';
+  }
+
+  static async downloadK8sPodLogs(clusterId: number, podName: string): Promise<string> {
+    const safePod = podName.trim().replace(/[^a-zA-Z0-9._-]/g, '_') || 'pod';
+    return downloadBlobFromEndpoint(
+      `${this.basePath}/${clusterId}/k8s/pods/${encodeURIComponent(podName)}/logs/download`,
+      `stx-cluster-${clusterId}-${safePod}.log`,
+    );
+  }
+
+  static async downloadNodeLogs(
+    clusterId: number,
+    nodeId: number,
+    params?: {
+      lines?: number;
+      mode?: string;
+      filter?: string;
+      date?: string;
+    },
+  ): Promise<string> {
+    const query: Record<string, string | number> = {};
+    if (params?.lines && params.lines > 0) {
+      query.lines = params.lines;
+    }
+    if (params?.mode?.trim()) {
+      query.mode = params.mode.trim();
+    }
+    if (params?.filter?.trim()) {
+      query.filter = params.filter.trim();
+    }
+    if (params?.date?.trim()) {
+      query.date = params.date.trim();
+    }
+    return downloadBlobFromEndpoint(
+      `${this.basePath}/${clusterId}/nodes/${nodeId}/logs/download`,
+      `stx-cluster-${clusterId}-node-${nodeId}.log`,
+      query,
+    );
   }
 
   static async getK8sConfigMap(clusterId: number): Promise<Record<string, string>> {

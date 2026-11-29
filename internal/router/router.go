@@ -342,6 +342,7 @@ func Serve() {
 				clusterRouter.POST("/:id/k8s/upgrade-image", clusterHandler.UpgradeK8sImage)
 				clusterRouter.GET("/:id/k8s/pods", clusterHandler.GetK8sPodsHandler)
 				clusterRouter.GET("/:id/k8s/pods/:pod/logs", clusterHandler.GetK8sPodLogsHandler)
+				clusterRouter.GET("/:id/k8s/pods/:pod/logs/download", clusterHandler.DownloadK8sPodLogsHandler)
 				clusterRouter.DELETE("/:id/k8s/pods/:pod", clusterHandler.DeleteK8sPodHandler)
 				clusterRouter.POST("/:id/k8s/java-proxy/retry", clusterHandler.RetryK8sJavaProxy)
 				clusterRouter.GET("/:id/k8s/configmap", clusterHandler.GetK8sConfigMap)
@@ -371,6 +372,7 @@ func Serve() {
 				clusterRouter.POST("/:id/nodes/:nodeId/stop", clusterHandler.StopNode)
 				clusterRouter.POST("/:id/nodes/:nodeId/restart", clusterHandler.RestartNode)
 				clusterRouter.GET("/:id/nodes/:nodeId/logs", clusterHandler.GetNodeLogs)
+				clusterRouter.GET("/:id/nodes/:nodeId/logs/download", clusterHandler.DownloadNodeLogs)
 				clusterRouter.GET("/:id/nodes/:nodeId/java-runtime", clusterHandler.GetNodeJavaRuntime)
 
 				clusterRouter.POST("/:id/start", clusterHandler.StartCluster)

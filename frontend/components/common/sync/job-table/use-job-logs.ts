@@ -52,6 +52,7 @@ export interface UseJobLogsResult {
   hasMoreLogs: boolean;
   loadingEarlier: boolean;
   loadEarlierLogs: () => void;
+  setTailLinesWindow: (tailLines: number) => void;
   reload: () => void;
   reset: () => void;
 }
@@ -217,6 +218,32 @@ export function useJobLogs({
     void load();
   }, [load]);
 
+  const setTailLinesWindow = useCallback(
+    (rawTailLines: number) => {
+      if (!jobId || !enabled) {
+        return;
+      }
+      const nextTail = Math.max(
+        1,
+        Math.min(MAX_JOB_LOG_TAIL_LINES, Math.floor(rawTailLines)),
+      );
+      if (!Number.isFinite(nextTail) || nextTail === tailLinesRef.current) {
+        return;
+      }
+      pendingTailRollbackRef.current = tailLinesRef.current;
+      tailLinesRef.current = nextTail;
+      setTailLines(nextTail);
+      offsetRef.current = '';
+      setOffset('');
+      chunkSizeRef.current =
+        nextTail > DEFAULT_JOB_LOG_TAIL_LINES ? maxChunkSize : baseChunkSize;
+      loadingEarlierRef.current = true;
+      setLoadingEarlier(true);
+      void load();
+    },
+    [baseChunkSize, enabled, jobId, load, maxChunkSize],
+  );
+
   const loadEarlierLogs = useCallback(() => {
     if (!jobId || !enabled || loadingEarlierRef.current) {
       return;
@@ -225,16 +252,8 @@ export function useJobLogs({
     if (nextTail === null) {
       return;
     }
-    pendingTailRollbackRef.current = tailLinesRef.current;
-    tailLinesRef.current = nextTail;
-    setTailLines(nextTail);
-    offsetRef.current = '';
-    setOffset('');
-    chunkSizeRef.current = maxChunkSize;
-    loadingEarlierRef.current = true;
-    setLoadingEarlier(true);
-    void load();
-  }, [enabled, jobId, load, maxChunkSize]);
+    setTailLinesWindow(nextTail);
+  }, [enabled, jobId, setTailLinesWindow]);
 
   const hasMoreLogs =
     Boolean(result?.has_more) && tailLines < MAX_JOB_LOG_TAIL_LINES;
@@ -247,6 +266,7 @@ export function useJobLogs({
     hasMoreLogs,
     loadingEarlier,
     loadEarlierLogs,
+    setTailLinesWindow,
     reload,
     reset,
   };

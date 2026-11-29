@@ -286,4 +286,25 @@ describe('useJobLogs', () => {
     });
     expect(getJobLogs).toHaveBeenCalledTimes(2);
   });
+
+  it('setTailLinesWindow 直接切换到指定行数档位并重置游标拉取', async () => {
+    getJobLogs.mockResolvedValueOnce(
+      makeResult('initial 2000', 'o1', {has_more: true, tail_lines: 2000}),
+    );
+    const {result} = renderHook(() => useJobLogs(baseProps));
+    await waitFor(() => expect(result.current.tailLines).toBe(2000));
+
+    getJobLogs.mockResolvedValueOnce(
+      makeResult('direct 1000', 'o2', {has_more: true, tail_lines: 1000}),
+    );
+    await act(async () => {
+      result.current.setTailLinesWindow(1000);
+    });
+    await waitFor(() => expect(result.current.result?.logs).toBe('direct 1000'));
+    expect(result.current.tailLines).toBe(1000);
+    expect(getJobLogs).toHaveBeenLastCalledWith(
+      1,
+      expect.objectContaining({offset: undefined, tail_lines: 1000}),
+    );
+  });
 });

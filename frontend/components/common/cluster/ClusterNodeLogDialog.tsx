@@ -32,11 +32,6 @@ interface ClusterNodeLogDialogProps {
   clusterId: number;
 }
 
-/**
- * 物理机节点日志弹窗：呈现层完全复用 LogViewerDialog，只注入 Agent 文件日志获取器。
- * Bare-metal node log dialog: the presentation layer is entirely the shared
- * LogViewerDialog; only the Agent file-log fetcher is injected here.
- */
 export function ClusterNodeLogDialog({
   open,
   onOpenChange,
@@ -62,6 +57,19 @@ export function ClusterNodeLogDialog({
       return {error: result.error || t('cluster.getLogsError')};
     },
     [clusterId, node, t],
+  );
+
+  const handleDownload = useCallback(
+    async (params: LogFetchParams) => {
+      if (!node) {
+        return;
+      }
+      await services.cluster.downloadNodeLogs(clusterId, node.id, {
+        filter: params.filter,
+        date: params.date,
+      });
+    },
+    [clusterId, node],
   );
 
   const titleNode = (
@@ -93,6 +101,7 @@ export function ClusterNodeLogDialog({
         ) : undefined
       }
       fetcher={fetcher}
+      onDownload={node ? handleDownload : undefined}
     />
   );
 }

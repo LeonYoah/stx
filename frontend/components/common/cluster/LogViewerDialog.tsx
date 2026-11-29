@@ -26,13 +26,16 @@ import {
   type ReactNode,
 } from 'react';
 import {useTranslations} from 'next-intl';
-import {RefreshCw} from 'lucide-react';
+import {Download, RefreshCw} from 'lucide-react';
+import {toast} from '@/lib/toast';
 import {CopyButton} from '@/components/arc/copy-button/copy-button';
 import {Button} from '@/components/arc/button/button';
 import {Dialog, DialogContent} from '@/components/arc/dialog/dialog';
 import {Input} from '@/components/arc/input/input';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
-import {TableLoadingBar} from '@/components/common/layout';
+import {Tooltip} from '@/components/arc/tooltip/tooltip';
+import {VirtualizedLogViewer} from '@/components/common/layout';
+import {cn} from '@/lib/utils';
 
 export interface LogFetchParams {
   lines: number;
@@ -58,6 +61,7 @@ interface LogViewerDialogProps {
   title: ReactNode;
   description?: ReactNode;
   fetcher: (params: LogFetchParams) => Promise<LogFetchResult>;
+  onDownload?: (params: LogFetchParams) => Promise<void>;
   capabilities?: LogViewerCapabilities;
 }
 
@@ -67,12 +71,15 @@ const ALL_CAPABILITIES: Required<LogViewerCapabilities> = {
   date: true,
 };
 
+const LOG_LINE_PRESETS = [200, 1000, 5000] as const;
+
 export function LogViewerDialog({
   open,
   onOpenChange,
   title,
   description,
   fetcher,
+  onDownload,
   capabilities,
 }: LogViewerDialogProps) {
   const t = useTranslations();
@@ -85,20 +92,26 @@ export function LogViewerDialog({
 
   const [logContent, setLogContent] = useState<string>('');
   const [logLoading, setLogLoading] = useState(false);
+  const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const reqSeqRef = useRef(0);
+
+  const buildCurrentParams = useCallback(
+    (): LogFetchParams => ({
+      lines: logLines,
+      mode: logMode,
+      filter: logFilter || undefined,
+      date: logDate || undefined,
+    }),
+    [logDate, logFilter, logLines, logMode],
+  );
 
   const fetchLogs = useCallback(async () => {
     const seq = ++reqSeqRef.current;
     setLogLoading(true);
     setError(null);
     try {
-      const result = await fetcher({
-        lines: logLines,
-        mode: logMode,
-        filter: logFilter || undefined,
-        date: logDate || undefined,
-      });
+      const result = await fetcher(buildCurrentParams());
       if (seq !== reqSeqRef.current) {
         return;
       }
@@ -117,7 +130,23 @@ export function LogViewerDialog({
         setLogLoading(false);
       }
     }
-  }, [fetcher, logDate, logFilter, logLines, logMode, t]);
+  }, [buildCurrentParams, fetcher, t]);
+
+  const handleDownload = useCallback(async () => {
+    if (!onDownload || downloading) {
+      return;
+    }
+    setDownloading(true);
+    try {
+      await onDownload(buildCurrentParams());
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : t('cluster.downloadLogsFailed'),
+      );
+    } finally {
+      setDownloading(false);
+    }
+  }, [buildCurrentParams, downloading, onDownload, t]);
 
   useEffect(() => {
     if (open) {
@@ -157,17 +186,45 @@ export function LogViewerDialog({
                 ]}
               />
             ) : null}
-            <div className='w-24'>
-              <Input
-                type='number'
-                label={t('cluster.logLines')}
-                value={String(logLines)}
-                onChange={(e) => setLogLines(Number(e.target.value) || 100)}
-                onKeyDown={handleKeyDown}
-                min={10}
-                max={10000}
-                className='tabular-nums'
-              />
+            <div className='flex items-end gap-1.5'>
+              <div className='w-24'>
+                <Input
+                  type='number'
+                  label={t('cluster.logLines')}
+                  value={String(logLines)}
+                  onChange={(e) => setLogLines(Number(e.target.value) || 100)}
+                  onKeyDown={handleKeyDown}
+                  min={10}
+                  max={10000}
+                  className='tabular-nums'
+                />
+              </div>
+              <div
+                className='inline-flex h-[34px] items-center rounded-md border-[0.5px] border-border/80 bg-muted/30 p-0.5'
+                role='group'
+                aria-label={t('cluster.logLines')}
+              >
+                {LOG_LINE_PRESETS.map((preset) => {
+                  const active = logLines === preset;
+                  return (
+                    <button
+                      key={preset}
+                      type='button'
+                      onClick={() => setLogLines(preset)}
+                      data-testid={`log-lines-preset-${preset}`}
+                      aria-pressed={active}
+                      className={cn(
+                        'h-full rounded px-2 text-xs font-medium tabular-nums transition-colors',
+                        active
+                          ? 'bg-background text-foreground shadow-xs'
+                          : 'text-muted-foreground hover:text-foreground',
+                      )}
+                    >
+                      {preset}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
             {caps.filter ? (
               <div className='w-36'>
@@ -202,26 +259,42 @@ export function LogViewerDialog({
               size='md'
               disabled={!logContent}
             />
-            <Button
-              type='button'
-              variant='secondary'
-              size='md'
-              iconOnly
-              aria-label={t('common.refresh')}
-              title={t('common.refresh')}
-              onClick={() => void fetchLogs()}
-            >
-              <RefreshCw
-                className={`size-3.5 ${logLoading ? 'animate-spin' : ''}`}
-                aria-hidden
-              />
-            </Button>
+            {onDownload ? (
+              <Tooltip content={t('cluster.downloadFullLogs')}>
+                <Button
+                  type='button'
+                  variant='secondary'
+                  size='md'
+                  iconOnly
+                  loading={downloading}
+                  disabled={downloading}
+                  aria-label={t('cluster.downloadFullLogs')}
+                  onClick={() => void handleDownload()}
+                  data-testid='cluster-log-download-btn'
+                >
+                  <Download className='size-3.5' aria-hidden />
+                </Button>
+              </Tooltip>
+            ) : null}
+            <Tooltip content={t('common.refresh')}>
+              <Button
+                type='button'
+                variant='secondary'
+                size='md'
+                iconOnly
+                aria-label={t('common.refresh')}
+                onClick={() => void fetchLogs()}
+              >
+                <RefreshCw
+                  className={`size-3.5 ${logLoading ? 'animate-spin' : ''}`}
+                  aria-hidden
+                />
+              </Button>
+            </Tooltip>
           </div>
         </div>
 
-        <TableLoadingBar loading={logLoading} />
-
-        {error ? (
+        {error && logContent ? (
           <div className='flex items-center justify-between gap-2 border-b-[0.5px] border-border/80 px-5 py-2 text-xs text-destructive'>
             <span className='min-w-0 truncate' title={error}>
               {error}
@@ -237,10 +310,16 @@ export function LogViewerDialog({
           </div>
         ) : null}
 
-        <div className='min-h-0 flex-1 overflow-auto bg-muted/20 px-5 py-4'>
-          <pre className='font-mono text-xs leading-relaxed whitespace-pre text-foreground/90 select-text'>
-            {logContent || t('cluster.noLogs')}
-          </pre>
+        <div className='flex min-h-0 flex-1 flex-col px-5 py-3'>
+          <VirtualizedLogViewer
+            content={logContent}
+            loading={logLoading}
+            error={error}
+            onRetry={() => void fetchLogs()}
+            emptyText={t('cluster.noLogs')}
+            className='min-h-0 flex-1'
+            data-testid='cluster-log-viewer'
+          />
         </div>
 
         <div className='flex shrink-0 items-center justify-end border-t-[0.5px] border-border/80 px-5 py-3'>

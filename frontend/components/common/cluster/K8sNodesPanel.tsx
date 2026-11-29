@@ -489,6 +489,9 @@ export function K8sNodesPanel({clusterId, cluster, readOnly = false, refreshTrig
             </span>
           }
           fetcher={logFetcher}
+          onDownload={async () => {
+            await services.cluster.downloadK8sPodLogs(clusterId, logPod);
+          }}
           capabilities={{modes: false, date: false}}
         />
       ) : null}

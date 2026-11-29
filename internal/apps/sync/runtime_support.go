@@ -18,7 +18,6 @@
 package sync
 
 import (
-	"bufio"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -26,7 +25,6 @@ import (
 	"fmt"
 	"hash/fnv"
 	"io"
-	"net/http"
 	"regexp"
 	"sort"
 	"strconv"
@@ -1496,64 +1494,7 @@ func jobLogsDownloadFilename(jobID uint, role string) string {
 }
 
 func streamRedactedLogs(w io.Writer, r io.Reader, maxBytes int64) (int64, error) {
-	if maxBytes > 0 {
-		r = io.LimitReader(r, maxBytes)
-	}
-	br := bufio.NewReaderSize(r, 64*1024)
-	flusher, _ := w.(http.Flusher)
-	var written int64
-	var sinceFlush int64
-	const maxChunkBeforeFlush = 64 * 1024
-	const maxLineBytes = 256 * 1024
-	var lineBuf strings.Builder
-	flushChunk := func(raw string) error {
-		if raw == "" {
-			return nil
-		}
-		redacted := audit.RedactText(raw)
-		n, err := io.WriteString(w, redacted)
-		written += int64(n)
-		sinceFlush += int64(n)
-		if err != nil {
-			return err
-		}
-		if flusher != nil && sinceFlush >= maxChunkBeforeFlush {
-			flusher.Flush()
-			sinceFlush = 0
-		}
-		return nil
-	}
-	for {
-		frag, err := br.ReadSlice('\n')
-		if len(frag) > 0 {
-			lineBuf.Write(frag)
-		}
-		if err == bufio.ErrBufferFull {
-			if lineBuf.Len() >= maxLineBytes {
-				if wErr := flushChunk(lineBuf.String()); wErr != nil {
-					return written, wErr
-				}
-				lineBuf.Reset()
-			}
-			continue
-		}
-		if lineBuf.Len() > 0 {
-			if wErr := flushChunk(lineBuf.String()); wErr != nil {
-				return written, wErr
-			}
-			lineBuf.Reset()
-		}
-		if err != nil {
-			if errors.Is(err, io.EOF) {
-				break
-			}
-			return written, err
-		}
-	}
-	if flusher != nil && sinceFlush > 0 {
-		flusher.Flush()
-	}
-	return written, nil
+	return audit.StreamRedactedText(w, r, maxBytes)
 }
 
 func (s *Service) getLocalJobLogs(ctx context.Context, instance *JobInstance, offset string, limitBytes int, keyword string, level string) (*JobLogsResult, error) {

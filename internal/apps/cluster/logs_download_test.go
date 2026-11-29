@@ -1,0 +1,225 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *    http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package cluster
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/LeonYoah/stx/internal/pkg/infra"
+	"github.com/LeonYoah/stx/internal/pkg/k8s"
+	"github.com/gin-gonic/gin"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes/fake"
+)
+
+type fakeLogDownloadHostProvider struct {
+	hosts map[uint]*HostInfo
+}
+
+func (p *fakeLogDownloadHostProvider) GetHostByID(_ context.Context, id uint) (*HostInfo, error) {
+	if h, ok := p.hosts[id]; ok {
+		return h, nil
+	}
+	return nil, ErrClusterNotFound
+}
+
+type recordingNodeLogSender struct {
+	lastParams map[string]string
+	output     string
+}
+
+func (s *recordingNodeLogSender) SendCommand(_ context.Context, _, _ string, params map[string]string) (bool, string, error) {
+	copied := make(map[string]string, len(params))
+	for k, v := range params {
+		copied[k] = v
+	}
+	s.lastParams = copied
+	return true, s.output, nil
+}
+
+func TestDownloadK8sPodLogsHandler_SessionAndAppInstance(t *testing.T) {
+	ctx := context.Background()
+	cs := fake.NewSimpleClientset(
+		&corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "sess-master-0",
+				Namespace: "sess-ns",
+				Labels: map[string]string{
+					k8s.LabelClusterCodeKey: "sesscode",
+					k8s.LabelComponentKey:   "master",
+				},
+			},
+		},
+		&corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "run-app-01-master-xyz",
+				Namespace: "app-ns",
+				Labels: map[string]string{
+					k8s.AppLabelApplicationID: "run-app-01",
+					k8s.AppLabelRole:          "master",
+				},
+			},
+			Spec: corev1.PodSpec{
+				Containers: []corev1.Container{{Name: k8s.AppContainerName}},
+			},
+		},
+	)
+
+	svc := setupK8sAppTestService(t, cs)
+	hostID := uint(1)
+	sessCluster := &Cluster{
+		Name:        "sess-dl",
+		ClusterCode: "sesscode",
+		InfraType:   string(infra.TypeK8sSession),
+		K8sHostID:   &hostID,
+		Config: ClusterConfig{
+			"kubernetes": map[string]interface{}{
+				"host_id":   1,
+				"namespace": "sess-ns",
+			},
+		},
+	}
+	if err := svc.repo.Create(ctx, sessCluster); err != nil {
+		t.Fatalf("create session cluster: %v", err)
+	}
+
+	appCluster := &Cluster{
+		Name:        "app-dl",
+		ClusterCode: "appcode",
+		InfraType:   string(infra.TypeK8sAppInstance),
+		K8sHostID:   &hostID,
+		Config: ClusterConfig{
+			"kubernetes_application_instance": map[string]interface{}{
+				"host_id":        1,
+				"namespace":      "app-ns",
+				"application_id": "run-app-01",
+			},
+		},
+	}
+	if err := svc.repo.Create(ctx, appCluster); err != nil {
+		t.Fatalf("create app cluster: %v", err)
+	}
+
+	handler := NewHandler(svc, nil)
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.GET("/api/v1/clusters/:id/k8s/pods/:pod/logs/download", handler.DownloadK8sPodLogsHandler)
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/clusters/1/k8s/pods/sess-master-0/logs/download", nil)
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("session pod download failed: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if rec.Header().Get("X-STX-Log-Source") != "k8s-session-pod" {
+		t.Fatalf("unexpected source header: %q", rec.Header().Get("X-STX-Log-Source"))
+	}
+	if rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("unexpected cache header: %q", rec.Header().Get("Cache-Control"))
+	}
+	if !strings.Contains(rec.Header().Get("Content-Disposition"), `filename="stx-cluster-1-sess-master-0.log"`) {
+		t.Fatalf("unexpected disposition header: %q", rec.Header().Get("Content-Disposition"))
+	}
+
+	recForeign := httptest.NewRecorder()
+	reqForeign := httptest.NewRequest(http.MethodGet, "/api/v1/clusters/1/k8s/pods/foreign-pod/logs/download", nil)
+	router.ServeHTTP(recForeign, reqForeign)
+	if recForeign.Code == http.StatusOK {
+		t.Fatalf("expected foreign pod download to fail, got 200")
+	}
+
+	recApp := httptest.NewRecorder()
+	reqApp := httptest.NewRequest(http.MethodGet, "/api/v1/clusters/2/k8s/pods/run-app-01-master-xyz/logs/download", nil)
+	router.ServeHTTP(recApp, reqApp)
+	if recApp.Code != http.StatusOK {
+		t.Fatalf("app pod download failed: code=%d body=%s", recApp.Code, recApp.Body.String())
+	}
+	if recApp.Header().Get("X-STX-Log-Source") != "k8s-application-pod" {
+		t.Fatalf("unexpected app source header: %q", recApp.Header().Get("X-STX-Log-Source"))
+	}
+}
+
+func TestDownloadNodeLogs_DefaultsToAllAndRedactsSecrets(t *testing.T) {
+	ctx := context.Background()
+	svc := setupK8sAppTestService(t, fake.NewSimpleClientset())
+	now := time.Now()
+	svc.hostProvider = &fakeLogDownloadHostProvider{
+		hosts: map[uint]*HostInfo{
+			10: {ID: 10, AgentID: "agent-10", LastHeartbeat: &now},
+		},
+	}
+	sender := &recordingNodeLogSender{
+		output: "2026-11-29 INFO start\npassword=super-secret-value\n",
+	}
+	svc.agentSender = sender
+
+	c := &Cluster{
+		Name:           "bm-1",
+		DeploymentMode: DeploymentModeHybrid,
+		Version:        "3.1.0",
+		InstallDir:     "/opt/seatunnel",
+	}
+	if err := svc.repo.Create(ctx, c); err != nil {
+		t.Fatalf("create cluster: %v", err)
+	}
+	node := &ClusterNode{
+		ClusterID: c.ID,
+		HostID:    10,
+		Role:      NodeRoleMasterWorker,
+	}
+	if err := svc.repo.AddNode(ctx, node); err != nil {
+		t.Fatalf("add node: %v", err)
+	}
+
+	handler := NewHandler(svc, nil)
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.GET("/api/v1/clusters/:id/nodes/:nodeId/logs/download", handler.DownloadNodeLogs)
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/clusters/1/nodes/1/logs/download", nil)
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("node download failed: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if sender.lastParams["mode"] != "all" {
+		t.Fatalf("expected default mode=all, got %+v", sender.lastParams)
+	}
+	if strings.Contains(rec.Body.String(), "super-secret-value") || !strings.Contains(rec.Body.String(), "******") {
+		t.Fatalf("expected secret redaction in downloaded node logs, got %q", rec.Body.String())
+	}
+	if !strings.Contains(rec.Header().Get("Content-Disposition"), `filename="stx-cluster-1-node-1.log"`) {
+		t.Fatalf("unexpected disposition header: %q", rec.Header().Get("Content-Disposition"))
+	}
+
+	recFiltered := httptest.NewRecorder()
+	reqFiltered := httptest.NewRequest(http.MethodGet, "/api/v1/clusters/1/nodes/1/logs/download?mode=tail&lines=1000&filter=WARN&date=2026-11-29", nil)
+	router.ServeHTTP(recFiltered, reqFiltered)
+	if recFiltered.Code != http.StatusOK {
+		t.Fatalf("filtered node download failed: code=%d body=%s", recFiltered.Code, recFiltered.Body.String())
+	}
+	if sender.lastParams["mode"] != "tail" || sender.lastParams["lines"] != "1000" || sender.lastParams["filter"] != "WARN" || sender.lastParams["date"] != "2026-11-29" {
+		t.Fatalf("unexpected filtered params: %+v", sender.lastParams)
+	}
+}

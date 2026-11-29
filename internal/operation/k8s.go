@@ -142,6 +142,15 @@ func k8sOperationSpecs() []OperationSpec {
 			},
 			"stx cluster k8s-pod-logs 1 seatunnel-worker-0 --tail-lines 200",
 		),
+		k8sClusterDownloadOperation(
+			"cluster.k8s-pod-logs-download", []string{"cluster", "k8s-pod-logs-download"}, "Download full kubernetes pod logs",
+			"/api/v1/clusters/:id/k8s/pods/:pod/logs/download",
+			[]InputSpec{
+				{Name: "id", Location: InputPath, Required: true, Description: "Cluster ID"},
+				{Name: "pod", Location: InputPath, Required: true, Description: "Pod name"},
+			},
+			"stx cluster k8s-pod-logs-download 1 seatunnel-worker-0 --file ./stx-cluster-1-seatunnel-worker-0.log",
+		),
 		k8sClusterReadOperation(
 			"cluster.k8s-configmap", []string{"cluster", "k8s-configmap"}, "Read kubernetes cluster configmap entries",
 			"GET", "/api/v1/clusters/:id/k8s/configmap",
@@ -264,6 +273,16 @@ func k8sManualReadOperation(id string, commandPath []string, summary, method, ro
 		Mode: ModeNormal, AuthRequired: true, Risk: RiskR0, Revision: 1, SupportsPick: true,
 		Input:         inputs,
 		OutputExample: `{"api_version":"v1","operation_id":"` + id + `","request_id":"req_example","data":{},"result_meta":{"complete":true}}`,
+		Example:       example,
+	}
+}
+
+func k8sClusterDownloadOperation(id string, commandPath []string, summary, route string, inputs []InputSpec, example string) OperationSpec {
+	return OperationSpec{
+		ID: id, CommandPath: commandPath, Summary: summary, GeneratedCLI: false, Method: "GET", Route: route,
+		Mode: ModeDownload, AuthRequired: true, Risk: RiskR0, Revision: 1,
+		Input:         inputs,
+		OutputExample: `{"api_version":"v1","operation_id":"` + id + `","request_id":"req_example","data":{"cluster_id":1,"pod":"seatunnel-worker-0","file":"/tmp/stx-cluster-1-seatunnel-worker-0.log","size":1024,"sha256":"..."},"result_meta":{"complete":true}}`,
 		Example:       example,
 	}
 }

@@ -119,6 +119,9 @@ export function JobDetailHost({
   const handleExpandedLoadEarlier = expandedLogs.result
     ? expandedLogs.loadEarlierLogs
     : logs.loadEarlierLogs;
+  const handleExpandedTailLinesChange = expandedLogs.result
+    ? expandedLogs.setTailLinesWindow
+    : logs.setTailLinesWindow;
 
   return (
     <>
@@ -157,6 +160,7 @@ export function JobDetailHost({
             logPod={logPod}
             onLogPodChange={setLogPod}
             tailLines={logs.tailLines}
+            onTailLinesChange={logs.setTailLinesWindow}
             hasMoreLogs={logs.hasMoreLogs}
             loadingEarlier={logs.loadingEarlier}
             onLoadEarlier={logs.loadEarlierLogs}
@@ -190,6 +194,7 @@ export function JobDetailHost({
         logPod={logPod}
         onLogPodChange={setLogPod}
         tailLines={expandedTailLines}
+        onTailLinesChange={handleExpandedTailLinesChange}
         hasMoreLogs={expandedHasMoreLogs}
         loadingEarlier={expandedLoadingEarlier}
         onLoadEarlier={handleExpandedLoadEarlier}

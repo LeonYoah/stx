@@ -23,6 +23,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	urlpkg "net/url"
 	"strings"
@@ -30,6 +31,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/LeonYoah/stx/internal/apps/audit"
 	installerapp "github.com/LeonYoah/stx/internal/apps/installer"
 	pluginapp "github.com/LeonYoah/stx/internal/apps/plugin"
 	"github.com/LeonYoah/stx/internal/pkg/infra"
@@ -791,6 +793,10 @@ func (s *Service) GetK8sPodLogs(ctx context.Context, cluster *Cluster, podName s
 	return s.ReadK8sPodLogs(ctx, cluster, podName, int64(tailLines), nil)
 }
 
+func (s *Service) OpenK8sPodLogsDownload(ctx context.Context, cluster *Cluster, podName string) (io.ReadCloser, string, string, error) {
+	return s.OpenK8sPodLogsStream(ctx, cluster, podName, k8s.MaxPodLogDownloadBytes)
+}
+
 func (s *Service) DeleteK8sPod(ctx context.Context, cluster *Cluster, podName string) error {
 	cfg, err := s.requireK8sSession(cluster)
 	if err != nil {
@@ -1027,6 +1033,36 @@ func (h *Handler) GetK8sPodLogsHandler(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"error_msg": "", "data": gin.H{"logs": logs}})
+}
+
+// @Summary 流式下载 Pod 完整日志 / Stream full logs of a Kubernetes pod
+// @Tags clusters
+// @Produce plain
+// @Param id path int true "集群 ID / Cluster ID"
+// @Param pod path string true "Pod 名 / Pod name"
+// @Success 200 {string} string
+// @Router /api/v1/clusters/{id}/k8s/pods/{pod}/logs/download [get]
+func (h *Handler) DownloadK8sPodLogsHandler(c *gin.Context) {
+	cluster, ok := h.loadK8sCluster(c)
+	if !ok {
+		return
+	}
+	podName := c.Param("pod")
+	stream, filename, source, err := h.service.OpenK8sPodLogsDownload(c.Request.Context(), cluster, podName)
+	if err != nil {
+		c.JSON(h.getStatusCodeForError(err), gin.H{"error_msg": err.Error()})
+		return
+	}
+	defer stream.Close()
+
+	c.Header("Content-Type", "text/plain; charset=utf-8")
+	c.Header("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filename))
+	c.Header("Cache-Control", "no-store")
+	if source != "" {
+		c.Header("X-STX-Log-Source", source)
+	}
+	c.Status(http.StatusOK)
+	_, _ = audit.StreamRedactedText(c.Writer, stream, k8s.MaxPodLogDownloadBytes)
 }
 
 // @Summary 删除 Pod（重建自愈） / Delete a pod for recreation

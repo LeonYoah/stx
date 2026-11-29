@@ -38,6 +38,7 @@ func addClusterWriteCommands(root *cobra.Command, storeProvider authStoreProvide
 	clusterCommand.AddCommand(newClusterCreateCommand(storeProvider), newClusterUpdateCommand(storeProvider))
 	clusterCommand.AddCommand(
 		newClusterKubernetesCreateCommand(storeProvider),
+		newClusterK8sPodLogsDownloadCommand(storeProvider),
 		newClusterK8sConfigmapUpdateCommand(storeProvider),
 		newClusterK8sAppConfigResetCommand(storeProvider),
 		newClusterK8sPrecheckCommand(storeProvider),
@@ -63,6 +64,7 @@ func addClusterWriteCommands(root *cobra.Command, storeProvider authStoreProvide
 		newClusterNodeAddBatchCommand(storeProvider),
 		newClusterNodeUpdateCommand(storeProvider),
 		newClusterNodePrecheckCommand(storeProvider),
+		newClusterNodeLogsDownloadCommand(storeProvider),
 	)
 }
 

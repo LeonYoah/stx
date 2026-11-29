@@ -21,6 +21,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"sort"
 	"strings"
 	"time"
@@ -105,6 +106,31 @@ func (s *Service) ListK8sRuntimePods(ctx context.Context, c *Cluster) ([]*k8s.Po
 	return k8s.NewSessionManager(s.k8sManager).SessionPods(ctx, cfg, c.EffectiveClusterCode())
 }
 
+func (s *Service) ensureK8sSessionPodAllowed(ctx context.Context, ops *k8s.SessionManager, cfg *k8s.SessionConfig, c *Cluster, podName string) error {
+	allowed := false
+	if pods, podErr := ops.SessionPods(ctx, cfg, c.EffectiveClusterCode()); podErr == nil {
+		for _, pod := range pods {
+			if pod.Name == podName {
+				allowed = true
+				break
+			}
+		}
+	}
+	if !allowed {
+		proxyDeployment, _, _ := k8s.ProxyResourceNames(c.EffectiveClusterCode())
+		if cfg.JavaProxy.DeploymentName != "" {
+			proxyDeployment = cfg.JavaProxy.DeploymentName
+		}
+		if strings.HasPrefix(podName, proxyDeployment+"-") {
+			allowed = true
+		}
+	}
+	if !allowed {
+		return fmt.Errorf("cluster: pod %q does not belong to this cluster", podName)
+	}
+	return nil
+}
+
 func (s *Service) ReadK8sPodLogs(ctx context.Context, c *Cluster, podName string, tailLines int64, since *time.Time) (string, error) {
 	if c == nil || !c.IsKubernetes() {
 		return "", errors.New("cluster: not a kubernetes cluster")
@@ -127,28 +153,72 @@ func (s *Service) ReadK8sPodLogs(ctx context.Context, c *Cluster, podName string
 		return "", err
 	}
 	ops := k8s.NewSessionManager(s.k8sManager)
-	allowed := false
-	if pods, podErr := ops.SessionPods(ctx, cfg, c.EffectiveClusterCode()); podErr == nil {
-		for _, pod := range pods {
-			if pod.Name == podName {
-				allowed = true
-				break
-			}
-		}
-	}
-	if !allowed {
-		proxyDeployment, _, _ := k8s.ProxyResourceNames(c.EffectiveClusterCode())
-		if cfg.JavaProxy.DeploymentName != "" {
-			proxyDeployment = cfg.JavaProxy.DeploymentName
-		}
-		if strings.HasPrefix(podName, proxyDeployment+"-") {
-			allowed = true
-		}
-	}
-	if !allowed {
-		return "", fmt.Errorf("cluster: pod %q does not belong to this cluster", podName)
+	if err := s.ensureK8sSessionPodAllowed(ctx, ops, cfg, c, podName); err != nil {
+		return "", err
 	}
 	return ops.PodLogs(ctx, cfg, podName, tailLines, since)
+}
+
+func sanitizeClusterLogFilenamePart(raw string) string {
+	var b strings.Builder
+	for _, r := range strings.TrimSpace(raw) {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_', r == '.':
+			b.WriteRune(r)
+		default:
+			b.WriteByte('_')
+		}
+	}
+	return strings.Trim(b.String(), "._-")
+}
+
+func k8sPodLogsDownloadFilename(clusterID uint, podName string) string {
+	safePod := sanitizeClusterLogFilenamePart(podName)
+	if safePod == "" {
+		safePod = "pod"
+	}
+	return fmt.Sprintf("stx-cluster-%d-%s.log", clusterID, safePod)
+}
+
+func (s *Service) OpenK8sPodLogsStream(ctx context.Context, c *Cluster, podName string, maxBytes int64) (io.ReadCloser, string, string, error) {
+	if c == nil || !c.IsKubernetes() {
+		return nil, "", "", errors.New("cluster: not a kubernetes cluster")
+	}
+	if s.k8sManager == nil {
+		return nil, "", "", errors.New("cluster: k8s dependencies not configured")
+	}
+	if !c.Capabilities().HasRuntimePods {
+		return nil, "", "", errors.New("cluster: kubernetes application template has no runtime pods")
+	}
+	trimmedPod := strings.TrimSpace(podName)
+	if trimmedPod == "" {
+		return nil, "", "", errors.New("cluster: pod name is required")
+	}
+	filename := k8sPodLogsDownloadFilename(c.ID, trimmedPod)
+	if c.IsK8sAppInstance() {
+		meta := c.K8sApplicationInstanceInfo()
+		if meta == nil || strings.TrimSpace(meta.ApplicationID) == "" {
+			return nil, "", "", errors.New("cluster: invalid kubernetes application instance metadata")
+		}
+		stream, err := k8s.NewApplicationManager(s.k8sManager).StreamApplicationPodLogs(ctx, meta.HostID, meta.Namespace, meta.ApplicationID, trimmedPod, maxBytes)
+		if err != nil {
+			return nil, "", "", err
+		}
+		return stream, filename, "k8s-application-pod", nil
+	}
+	cfg, err := s.requireK8sSession(c)
+	if err != nil {
+		return nil, "", "", err
+	}
+	ops := k8s.NewSessionManager(s.k8sManager)
+	if err := s.ensureK8sSessionPodAllowed(ctx, ops, cfg, c, trimmedPod); err != nil {
+		return nil, "", "", err
+	}
+	stream, err := ops.StreamPodLogs(ctx, cfg, trimmedPod, maxBytes)
+	if err != nil {
+		return nil, "", "", err
+	}
+	return stream, filename, "k8s-session-pod", nil
 }
 
 func (s *Service) ReadK8sEffectiveConfigFiles(ctx context.Context, c *Cluster) (string, map[string]string, error) {

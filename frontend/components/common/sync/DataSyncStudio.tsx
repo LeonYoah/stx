@@ -1041,6 +1041,7 @@ export function DataSyncStudio() {
     hasMoreLogs: jobLogsHasMore,
     loadingEarlier: jobLogsLoadingEarlier,
     loadEarlierLogs: loadEarlierJobLogs,
+    setTailLinesWindow: setJobLogsTailLines,
   } = useJobLogs({
     jobId: selectedJobId,
     enabled: logsVisible,
@@ -1056,6 +1057,7 @@ export function DataSyncStudio() {
     hasMoreLogs: expandedLogsHasMore,
     loadingEarlier: expandedLogsLoadingEarlier,
     loadEarlierLogs: loadEarlierExpandedLogs,
+    setTailLinesWindow: setExpandedJobLogsTailLines,
   } = useJobLogs({
     jobId: selectedJobId,
     enabled: logsDialogOpen,
@@ -5599,6 +5601,7 @@ export function DataSyncStudio() {
                   logPod={logPod}
                   onLogPodChange={setLogPod}
                   tailLines={jobLogsTailLines}
+                  onTailLinesChange={setJobLogsTailLines}
                   hasMoreLogs={jobLogsHasMore}
                   loadingEarlier={jobLogsLoadingEarlier}
                   onLoadEarlier={loadEarlierJobLogs}
@@ -6125,6 +6128,7 @@ export function DataSyncStudio() {
             logPod={logPod}
             onLogPodChange={setLogPod}
             tailLines={jobLogsTailLines}
+            onTailLinesChange={setJobLogsTailLines}
             hasMoreLogs={jobLogsHasMore}
             loadingEarlier={jobLogsLoadingEarlier}
             onLoadEarlier={loadEarlierJobLogs}
@@ -6263,6 +6267,9 @@ export function DataSyncStudio() {
         logPod={logPod}
         onLogPodChange={setLogPod}
         tailLines={expandedJobLogs ? expandedLogsTailLines : jobLogsTailLines}
+        onTailLinesChange={
+          expandedJobLogs ? setExpandedJobLogsTailLines : setJobLogsTailLines
+        }
         hasMoreLogs={expandedJobLogs ? expandedLogsHasMore : jobLogsHasMore}
         loadingEarlier={
           expandedJobLogs ? expandedLogsLoadingEarlier : jobLogsLoadingEarlier

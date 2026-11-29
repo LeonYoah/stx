@@ -20,12 +20,8 @@ package cmd
 import (
 	"fmt"
 	"net/url"
-	"os"
-	"path/filepath"
 	"strings"
-	"time"
 
-	clioutput "github.com/LeonYoah/stx/internal/cli/output"
 	"github.com/spf13/cobra"
 )
 
@@ -53,25 +49,6 @@ func newSyncJobLogsDownloadCommand(storeProvider authStoreProvider) *cobra.Comma
 			if targetPath == "" {
 				targetPath = defaultJobLogsDownloadFilename(jobID, role)
 			}
-			finalPath, err := filepath.Abs(targetPath)
-			if err != nil {
-				return clioutput.WrapError(err, clioutput.CodeUsage, "resolve output path", clioutput.ExitUsage, false)
-			}
-			if _, err := os.Stat(finalPath); err == nil {
-				return clioutput.NewError(clioutput.CodeConflict, "download target already exists", clioutput.ExitConflict, false)
-			} else if !os.IsNotExist(err) {
-				return clioutput.WrapError(err, clioutput.CodeFileTransfer, "inspect download target", clioutput.ExitFileTransfer, false)
-			}
-			if err := os.MkdirAll(filepath.Dir(finalPath), 0o755); err != nil {
-				return clioutput.WrapError(err, clioutput.CodeFileTransfer, "create download directory", clioutput.ExitFileTransfer, false)
-			}
-			tempFile, err := os.CreateTemp(filepath.Dir(finalPath), ".stx-job-logs-*.part")
-			if err != nil {
-				return clioutput.WrapError(err, clioutput.CodeFileTransfer, "create temporary download file", clioutput.ExitFileTransfer, false)
-			}
-			tempPath := tempFile.Name()
-			defer func() { _ = os.Remove(tempPath) }()
-
 			query := url.Values{}
 			if trimmedRole := strings.TrimSpace(role); trimmedRole != "" {
 				query.Set("role", trimmedRole)
@@ -83,17 +60,7 @@ func newSyncJobLogsDownloadCommand(storeProvider authStoreProvider) *cobra.Comma
 			if encoded := query.Encode(); encoded != "" {
 				endpoint += "?" + encoded
 			}
-			requestID, err := client.WithTimeout(5*time.Minute).Download(command.Context(), endpoint, tempFile)
-			if closeErr := tempFile.Close(); err == nil && closeErr != nil {
-				err = closeErr
-			}
-			if err != nil {
-				return err
-			}
-			if err := os.Rename(tempPath, finalPath); err != nil {
-				return clioutput.WrapError(err, clioutput.CodeFileTransfer, "store downloaded job logs", clioutput.ExitFileTransfer, false)
-			}
-			checksum, size, err := checksumFile(finalPath)
+			finalPath, requestID, size, checksum, err := downloadLogEndpointToFile(command, client, endpoint, targetPath, ".stx-job-logs-*.part")
 			if err != nil {
 				return err
 			}

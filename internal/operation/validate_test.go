@@ -98,7 +98,7 @@ func TestValidateRejectsRepeatedNonQueryInput(t *testing.T) {
 }
 
 func TestRegistryContainsGeneratedCLIReadBatches(t *testing.T) {
-	require.Len(t, Registry(), 318)
+	require.Len(t, Registry(), 320)
 
 	expected := map[string]struct{}{
 		"auth.user-info.get": {}, "auth.profile.update": {}, "admin.user.list": {}, "admin.user.get": {}, "admin.token.list": {},
@@ -519,6 +519,7 @@ func TestK8sOperationsRegistered(t *testing.T) {
 		"cluster.k8s-upgrade-image":       {"POST", "/api/v1/clusters/:id/k8s/upgrade-image", RiskR1},
 		"cluster.k8s-pods":                {"GET", "/api/v1/clusters/:id/k8s/pods", RiskR0},
 		"cluster.k8s-pod-logs":            {"GET", "/api/v1/clusters/:id/k8s/pods/:pod/logs", RiskR0},
+		"cluster.k8s-pod-logs-download":   {"GET", "/api/v1/clusters/:id/k8s/pods/:pod/logs/download", RiskR0},
 		"cluster.k8s-java-proxy-retry":    {"POST", "/api/v1/clusters/:id/k8s/java-proxy/retry", RiskR1},
 		"cluster.k8s-configmap":           {"GET", "/api/v1/clusters/:id/k8s/configmap", RiskR0},
 		"cluster.k8s-configmap-update":    {"PUT", "/api/v1/clusters/:id/k8s/configmap/:file", RiskR1},
@@ -640,6 +641,18 @@ func TestK8sAndSyncLogsCLIFlagsContract(t *testing.T) {
 	_, hasPod := findInput(logsDownload, "pod")
 	require.True(t, hasRole)
 	require.True(t, hasPod)
+
+	podLogsDownload, hasPodLogsDownload := byID["cluster.k8s-pod-logs-download"]
+	require.True(t, hasPodLogsDownload)
+	require.False(t, podLogsDownload.GeneratedCLI)
+	require.Equal(t, ModeDownload, podLogsDownload.Mode)
+	require.Equal(t, []string{"cluster", "k8s-pod-logs-download"}, podLogsDownload.CommandPath)
+
+	nodeLogsDownload, hasNodeLogsDownload := byID["cluster.node.logs-download"]
+	require.True(t, hasNodeLogsDownload)
+	require.False(t, nodeLogsDownload.GeneratedCLI)
+	require.Equal(t, ModeDownload, nodeLogsDownload.Mode)
+	require.Equal(t, []string{"cluster", "node", "logs-download"}, nodeLogsDownload.CommandPath)
 }
 
 func TestValidateRejectsReservedCLIFlagCollision(t *testing.T) {

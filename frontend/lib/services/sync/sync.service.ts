@@ -17,6 +17,7 @@
 
 import {BaseService} from '../core/base.service';
 import apiClient from '../core/api-client';
+import {downloadBlobFromEndpoint} from '../core/download';
 import {createWebExecutionHeaders} from '../core/execution-headers';
 import {normalizeSyncJobK8sEvent} from '@/lib/sync-snapshots';
 import type {ApiResponse} from '../core/types';
@@ -73,23 +74,6 @@ import type {
   DolphinPushResult,
   DolphinTaskStatus,
 } from './types';
-
-function parseLogDownloadFilename(disposition: string): string {
-  if (!disposition) {
-    return '';
-  }
-  const utf8Match = disposition.match(/filename\*\s*=\s*UTF-8''([^;]+)/i);
-  if (utf8Match?.[1]) {
-    try {
-      return decodeURIComponent(utf8Match[1].trim()).replace(/[/\\]/g, '_');
-    } catch {
-      return utf8Match[1].trim().replace(/[/\\]/g, '_');
-    }
-  }
-  const plainMatch = disposition.match(/filename\s*=\s*"([^"]+)"|filename\s*=\s*([^;\s]+)/i);
-  const raw = plainMatch?.[1] || plainMatch?.[2] || '';
-  return raw.trim().replace(/[/\\]/g, '_');
-}
 
 function normalizeTaskAlertConfig(data: SyncTaskAlertConfig | null | undefined): SyncTaskAlertConfig {
   return {
@@ -383,58 +367,11 @@ export class SyncService extends BaseService {
     if (params?.pod?.trim()) {
       query.pod = params.pod.trim();
     }
-    const response = await apiClient.get<Blob>(
+    return downloadBlobFromEndpoint(
       `${this.basePath}/jobs/${jobId}/logs/download`,
-      {
-        params: query,
-        responseType: 'blob',
-        timeout: 0,
-        validateStatus: (status) =>
-          (status >= 200 && status < 300) || status === 400 || status === 404,
-      },
+      `stx-job-${jobId}${params?.role ? `-${params.role}` : ''}.log`,
+      query,
     );
-    if (response.status >= 400) {
-      let message = '';
-      if (response.data instanceof Blob) {
-        try {
-          const raw = await response.data.text();
-          const parsed = JSON.parse(raw) as {error_msg?: string};
-          message = parsed.error_msg || raw;
-        } catch {
-          message = '';
-        }
-      }
-      throw new Error(message || `Download failed (${response.status})`);
-    }
-    const disposition =
-      typeof response.headers?.['content-disposition'] === 'string'
-        ? response.headers['content-disposition']
-        : '';
-    const filename =
-      parseLogDownloadFilename(disposition) ||
-      `stx-job-${jobId}${params?.role ? `-${params.role}` : ''}.log`;
-    const blob =
-      response.data instanceof Blob
-        ? response.data
-        : new Blob([String(response.data ?? '')], {
-            type: 'text/plain;charset=utf-8',
-          });
-    if (
-      typeof document !== 'undefined' &&
-      typeof URL !== 'undefined' &&
-      typeof URL.createObjectURL === 'function'
-    ) {
-      const objectUrl = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = objectUrl;
-      link.download = filename;
-      link.style.display = 'none';
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
-    }
-    return filename;
   }
 
   static async getJobK8sEvents(

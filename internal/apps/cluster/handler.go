@@ -34,6 +34,7 @@ import (
 	installerapp "github.com/LeonYoah/stx/internal/apps/installer"
 	"github.com/LeonYoah/stx/internal/apps/javaruntime"
 	"github.com/LeonYoah/stx/internal/logger"
+	"github.com/LeonYoah/stx/internal/pkg/k8s"
 	"github.com/gin-gonic/gin"
 )
 
@@ -1400,6 +1401,55 @@ func (h *Handler) GetNodeLogs(c *gin.Context) {
 	c.JSON(http.StatusOK, GetNodeLogsResponse{Data: &struct {
 		Logs string `json:"logs"`
 	}{Logs: logs}})
+}
+
+// @Summary 下载节点日志 / Download cluster node logs
+// @Tags clusters
+// @Produce plain
+// @Param id path int true "集群 ID / Cluster ID"
+// @Param nodeId path int true "节点 ID / Node ID"
+// @Success 200 {string} string
+// @Router /api/v1/clusters/{id}/nodes/{nodeId}/logs/download [get]
+func (h *Handler) DownloadNodeLogs(c *gin.Context) {
+	clusterID, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, GetNodeLogsResponse{ErrorMsg: locale.Pick(c.Request.Context(), "无效的集群 ID", "Invalid cluster ID")})
+		return
+	}
+
+	nodeID, err := strconv.ParseUint(c.Param("nodeId"), 10, 64)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, GetNodeLogsResponse{ErrorMsg: locale.Pick(c.Request.Context(), "无效的节点 ID", "Invalid node ID")})
+		return
+	}
+
+	req := &GetNodeLogsRequest{}
+	if linesStr := c.Query("lines"); linesStr != "" {
+		if lines, err := strconv.Atoi(linesStr); err == nil {
+			req.Lines = lines
+		}
+	}
+	req.Mode = strings.TrimSpace(c.Query("mode"))
+	req.Filter = c.Query("filter")
+	req.Date = c.Query("date")
+	if req.Mode == "" && req.Lines <= 0 {
+		req.Mode = "all"
+	}
+
+	logs, err := h.service.GetNodeLogs(c.Request.Context(), uint(clusterID), uint(nodeID), req)
+	if err != nil {
+		statusCode := h.getStatusCodeForError(err)
+		c.JSON(statusCode, GetNodeLogsResponse{ErrorMsg: err.Error()})
+		return
+	}
+
+	filename := fmt.Sprintf("stx-cluster-%d-node-%d.log", clusterID, nodeID)
+	c.Header("Content-Type", "text/plain; charset=utf-8")
+	c.Header("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filename))
+	c.Header("Cache-Control", "no-store")
+	c.Header("X-STX-Log-Source", "agent-file")
+	c.Status(http.StatusOK)
+	_, _ = audit.StreamRedactedText(c.Writer, strings.NewReader(logs), k8s.MaxPodLogDownloadBytes)
 }
 
 type GetNodeJavaRuntimeResponse struct {

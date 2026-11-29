@@ -281,12 +281,45 @@ describe('ConsolePanel logs', () => {
       },
     );
 
-    fireEvent.click(screen.getByTestId('console-logs-download-btn'));
+    const downloadBtn = screen.getByTestId('console-logs-download-btn');
+    expect(downloadBtn.getAttribute('aria-label')).toBe(
+      zh.workbenchStudio.downloadFullLogs,
+    );
+    expect(downloadBtn.textContent?.trim()).toBe('');
+    fireEvent.click(downloadBtn);
     await waitFor(() =>
       expect(downloadJobLogs).toHaveBeenCalledWith(33, {
         role: 'worker',
         pod: 'app-worker-1',
       }),
     );
+  });
+
+  it('renders interactive tail-line selector when onTailLinesChange is provided', () => {
+    const onTailLinesChange = vi.fn();
+    renderLogs(
+      {
+        mode: 'application',
+        source: 'k8s-pod',
+        logs: '2026-11-28 INFO line 1',
+        has_more: true,
+        tail_lines: 1000,
+        updated_at: '2026-11-28T12:00:00Z',
+      },
+      false,
+      k8sAppJob,
+      undefined,
+      {
+        tailLines: 1000,
+        onTailLinesChange,
+      },
+    );
+
+    expect(screen.getByTestId('console-logs-tail-window')).toHaveTextContent(
+      '最近 1000 行',
+    );
+    expect(
+      screen.getByLabelText(zh.workbenchStudio.logTailWindowSelect),
+    ).toBeTruthy();
   });
 });

@@ -613,7 +613,7 @@ func TestResolveSTXJavaProxyLaunchSettingsFollowsConfDirAndExports(t *testing.T)
 	if err := os.WriteFile(filepath.Join(home, "conf", stxJavaProxyEnvFileName), []byte("EXTRA_PROXY_CLASSPATH=/ignored.jar\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(confDir, stxJavaProxyEnvFileName), []byte("EXTRA_PROXY_CLASSPATH=/custom.jar\nexport STX_CONNECTOR_PATHS=/opt/connectors\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(confDir, stxJavaProxyEnvFileName), []byte("EXTRA_PROXY_CLASSPATH=/custom.jar\nexport STX_CONNECTOR_PATHS=/opt/connectors\nexport PATH=/nonexistent\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv(stxJavaProxyHomeEnvVar, home)

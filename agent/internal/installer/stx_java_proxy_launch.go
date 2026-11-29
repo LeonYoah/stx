@@ -126,7 +126,7 @@ if [ -n "${proxy_env}" ]; then
   . "${proxy_env}" >/dev/null 2>&1 || exit 1
 fi
 printf '%s\0%s\0%s\0' "${STX_JAVA_PROXY_JVM_OPTS:-}" "${JAVA_OPTS:-}" "${EXTRA_PROXY_CLASSPATH:-}"
-env -0`
+command -p env -0`
 
 func resolveSTXJavaProxyLaunchSettings(ctx context.Context, installDir string, pinnedEnv []string, jvmOpts string) (stxJavaProxyLaunchSettings, error) {
 	settings := stxJavaProxyLaunchSettings{

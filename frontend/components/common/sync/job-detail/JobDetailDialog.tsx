@@ -530,15 +530,15 @@ export function JobDetailDialog({
                   </div>
                 ) : (
                   <div className='min-h-0 flex-1 overflow-auto rounded-[var(--radius-control)] border-[0.5px] border-border/80'>
-                    <Table className='table-fixed'>
+                    <Table className='table-fixed min-w-[760px]'>
                       <TableHeader>
                         <TableRow>
-                          <TableHead className='w-[88px]'>{t('k8sEventsType')}</TableHead>
-                          <TableHead className='w-[170px]'>{t('k8sEventsReason')}</TableHead>
-                          <TableHead className='w-[220px]'>{t('k8sEventsObject')}</TableHead>
+                          <TableHead className='w-[76px]'>{t('k8sEventsType')}</TableHead>
+                          <TableHead className='w-[120px]'>{t('k8sEventsReason')}</TableHead>
+                          <TableHead className='w-[140px]'>{t('k8sEventsObject')}</TableHead>
                           <TableHead>{t('k8sEventsMessage')}</TableHead>
-                          <TableHead className='w-[64px] text-right'>{t('k8sEventsCount')}</TableHead>
-                          <TableHead className='w-[156px]'>{t('k8sEventsTime')}</TableHead>
+                          <TableHead className='w-[52px] text-right'>{t('k8sEventsCount')}</TableHead>
+                          <TableHead className='w-[142px]'>{t('k8sEventsTime')}</TableHead>
                         </TableRow>
                       </TableHeader>
                       <TableBody>

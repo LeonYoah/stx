@@ -474,6 +474,15 @@ describe('K8s Application Sync Studio fixes', () => {
     const eventObjectCell = eventObjectText.closest('td');
     const eventTable = eventMessageCell?.closest('table');
     expect(eventTable?.className).toContain('table-fixed');
+    expect(eventTable?.className).toContain('min-w-[760px]');
+    const headerCells = Array.from(
+      eventTable?.querySelectorAll('thead th') ?? [],
+    );
+    expect(headerCells[0]?.className).toContain('w-[76px]');
+    expect(headerCells[1]?.className).toContain('w-[120px]');
+    expect(headerCells[2]?.className).toContain('w-[140px]');
+    expect(headerCells[4]?.className).toContain('w-[52px]');
+    expect(headerCells[5]?.className).toContain('w-[142px]');
     expect(eventReasonCell?.className).toContain('overflow-hidden');
     expect(eventObjectCell?.className).toContain('overflow-hidden');
     expect(eventMessageCell?.className).toContain('overflow-hidden');

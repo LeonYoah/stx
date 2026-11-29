@@ -121,6 +121,7 @@ func TestInstallScriptGenerate(t *testing.T) {
 		"/api/v1/agent/assets/stx-java-proxy.jar?version=${epoch}",
 		"/api/v1/agent/assets/stx-java-proxy.sh",
 		"STX_JAVA_PROXY_HOME",
+		"STX_JAVA_PROXY_SCRIPT",
 		"STX_JAVA_PROXY_ASSET_BASE",
 		"stx-agent",
 		seatunnelmeta.STXJavaProxyJarFileName(seatunnelmeta.DefaultSTXJavaProxyVersion),
@@ -131,9 +132,6 @@ func TestInstallScriptGenerate(t *testing.T) {
 		if !strings.Contains(script, expected) {
 			t.Errorf("Generated script missing expected content: %s", expected)
 		}
-	}
-	if strings.Contains(script, "STX_JAVA_PROXY_SCRIPT") {
-		t.Error("Generated script must not export STX_JAVA_PROXY_SCRIPT, the agent launches stx-java-proxy directly")
 	}
 }
 

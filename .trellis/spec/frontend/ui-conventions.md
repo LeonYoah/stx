@@ -26,6 +26,7 @@
 - **排版与原子信息防碎裂**：
   - 计数、版本号、端口、PID、内存、进度、时间等数字字段一律加 `tabular-nums`，防止更新时列宽跳动。
   - ID / Key / 路径 / URL / 命令 / 状态胶囊等原子信息**禁止** `break-all` 硬折断；表格列与紧凑详情中的截断文本/路径统一复用 `components/common/layout/TruncatedText`（长路径使用 `mode='path'` 中间省略保留尾部关键段，并按需开启 `copyable` 一键复制），截断胶囊统一复用 `SoftChip`（传 `truncate`）/ `NeutralChip`；两者共享零静止开销的 `useOverflowTooltip`（静止态零 Radix/Portal 实例，仅在溢出后悬停 180ms 弹出主题化浮层），禁止仅靠原生 HTML `title` 属性兜底。单行长文本也可按场景选用 `overflow-x-auto whitespace-nowrap`，或弹性流整体换行（`inline-flex items-center flex-wrap` + `shrink-0 whitespace-nowrap`）。
+  - **表格长文本列规范（ESLint 硬门禁）**：固定宽表使用 `<Table className='table-fixed'>` + 明确列宽（`<TableHead className='w-[...]'>`），长文本列单元格加 `overflow-hidden` 并统一使用 `@/components/common/layout` 的 `<TruncatedText>`（单行 `...` 省略 + 悬停 `OverflowTooltipPortal` 展开全部，不换行撑高行高）；确需多行换行时，必须在 `<TableCell>` 上显式同时写 `whitespace-normal break-words`（覆盖底层 `ui/table.tsx` 默认 `whitespace-nowrap`），禁止裸写 `<TableCell className='max-w-*'>` 或仅写 `break-all`/`break-words` 漏写 `whitespace-normal`（已由 `frontend/eslint.config.mjs` 的 `no-restricted-syntax` 守卫静态拦截）。
   - **Radix `ScrollArea` 内截断坑**：`ScrollArea` 内部默认 `display: table; min-width: 100%`，弹性子项只写 `min-w-0 flex-1` + `truncate` 仍会被撑宽；截断子项须用 `w-0 min-w-0 flex-1`（或固定 `max-w-*`），树视口需覆写为 `display: block; min-width: 0`。
 - **反噪音与渐进式披露**：
   - 严禁在列表或卡片顶部堆砌静态长说明；解释性文案收进 `Tooltip`、`HelpHint`、Placeholder、`EmptyState` 或极紧凑单行提示条。
@@ -46,7 +47,9 @@
   - **值选择 vs 动作菜单**：选值用 `Select` / `Combobox`（选中后回显当前值）；执行动作（编辑、重启、升级、删除）用 Arc `DropdownMenu`（触发按钮保持原名，不放进表单字段区）。
   - **`StatPillsBar` 已弃用**：新代码严禁使用（仅历史未迁页面暂留，最后一处迁走后删除）。状态筛选统一走 Arc `SegmentedControl`（单选，2–5 项或后端仅接单值）或 Arc `chip-group`（多选，如作业 7 态），严禁将 `StatPillsBar` 用作跨 Tab 跳转或往搜索框写字符串的混杂控件。
 - **浮层与确认分级**：
-  - `Tooltip`：纯文本补充（图标按钮说明、截断全文、禁用原因），严禁在 `Tooltip` 内放可点击操作。
+  - **小提示（Tooltip vs Popover）规范**：
+    - Arc `<Tooltip>`（`@/components/arc/tooltip/tooltip`）：**仅限单行短提示（约 ≤35 字）**，用于图标按钮说明、截断全文、禁用原因、通道协议简注（如 `REST V1 · 5801`）；严禁在 `Tooltip` 内放可点击操作，严禁把多行解释塞进反色窄 `<Tooltip>`。
+    - `<HelpPopover>`（`@/components/common/layout/HelpPopover`，基于 `@uiarc/popover`）：多行解释、风险说明、参数细则、回收/隔离机制必须使用 `<HelpPopover>`（暗色卡片面 `var(--surface)`、`w-80 max-w-[min(90vw,360px)]`，支持点击/键盘打开与多段排版）；表单控件下方行内说明最多保留 **1 句短话**，避免挤占垂直空间。
   - `AlertDialog`（`ui/alert-dialog`）：高危、不可逆、批量或跨节点/跨人影响的二次确认（如启停/重启/删除集群、批量节点操作）；必须写清受影响对象与不可逆后果，确认按钮使用**具名动作**（如「停止集群」「删除集群」），禁止泛化的「确定」；用普通 `Dialog` 承载的纯确认应改为 `AlertDialog`。
   - Arc `ConfirmMorph`：单条、不可撤回、只涉及自身且有按钮可锚定的轻量行内确认（每行最多锚定 1 个）；能撤回的操作可不确认。**全站禁止 `window.confirm`**。
   - Arc `Dialog`（`@/components/arc/dialog/dialog`）：短表单、独立配置或聚焦查看；内容节点必挂 `.arc-compact`，尺寸显式写 `w-[min(...)]!` / `max-h-[85vh]!`。
@@ -128,6 +131,7 @@
   |---|---|
   | 少量选项下拉 | Arc `Select`；2–5 个短选项且互斥的筛选用 `SegmentedControl` |
   | 可搜索 / 长列表 / 数量不固定的数据 | Arc `Combobox` |
+  | 短提示 / 多行帮助 | 单行短提示（≤35 字）用 Arc `Tooltip`；多行解释/参数细则用 `HelpPopover`（`@uiarc/popover`） |
   | 行内操作 | 统一走 Arc `Button` ghost + `iconOnly`（`MoreHorizontal`）+ Arc `DropdownMenu`（破坏性项 `destructive` + `separatorBefore`，对齐告警中心）；不在表尾手拼零散定制图标按钮组 |
   | 行内轻确认 | Arc `ConfirmMorph`（§3） |
   | 复制文本 | Arc `CopyButton`（`components/arc/copy-button`）；需要自定义触发形态时至少复用 `writeClipboard`（`components/arc/lib/use-copy-feedback`） |
@@ -188,7 +192,7 @@
 - [ ] 列表页采用单行左对齐工具栏（Arc `SearchField` 支持 Enter、无冗余「搜索」按钮）+ `TableCard`（300/500ms 骨架、刷新保留旧数据可交互只亮 `TableLoadingBar`、卡片内错条重试、区分场景的 Arc `EmptyState`、底部分页）；不新引入 `StatPillsBar`，无按当前页拼凑的假状态计数；筛选/页码同步 URL 并具竞态保护。
 - [ ] 列表 + 详情分栏复用 `DetailHost` 与 #178 联动约束；表/卡切换用 `ViewToggle` + `useViewMorph`；多选批量条用底部浮动 `BatchBar` + `usePagedSelection`（`24px` 首列 & 卡片 Checkbox 均拦截 `[role="checkbox"]` 防误触、切 Scope 清空选择、高危 `forceDelete` 默认不预勾、仅保留失败项重试）；互斥挂载的 `SegmentedControl` 传共享 `layoutGroup`。
 - [ ] 状态标签保留原本 `@/components/ui/badge`（或既有 Arc `Badge`），兼顾浅/深色对比度；K8s Pod 状态徽章与过滤统一走 `frontend/lib/k8s-pod-status.ts`（禁止手写 `pod.ready` 漏判 `Succeeded`）。
-- [ ] 数值统一 `tabular-nums`，路径/标识符/日志无 `break-all` 硬折；长 mono 日志不包 Radix `ScrollArea`；Arc 弹窗显式声明宽度（`w-[min(...)]!`）且 Portal 节点挂 `.arc-compact`（存量 shadcn 弹窗宽度写 `sm:max-w-*`）。
+- [ ] 数值统一 `tabular-nums`，路径/标识符/日志无 `break-all` 硬折；长文本表格列用 `table-fixed` + `<TruncatedText>` + `overflow-hidden`（或显式 `whitespace-normal break-words`），长 mono 日志不包 Radix `ScrollArea`；Arc `Tooltip` 仅限 ≤35 字单行短提示，多行帮助用 `<HelpPopover>`，行内副标题最多 1 句短话；Arc 弹窗显式声明宽度（`w-[min(...)]!`）且 Portal 节点挂 `.arc-compact`（存量 shadcn 弹窗宽度写 `sm:max-w-*`）。
 - [ ] 敏感凭据不回显明文、编辑留空保留原值；异步资源创建后有心跳闭环向导。
 - [ ] 中英文文案完整且单语展示，动态后端值先 `t.has()` 检查，`translation-coverage.test.ts` 通过；时间走 `lib/timezone`；无底层实现名泄露。
 - [ ] 未新增普通代码注释且已清理编辑文件中的旧注释（仅保留 License 头与 linter/类型指令）；vendored 组件保留 MIT 头。

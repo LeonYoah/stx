@@ -34,6 +34,7 @@ import {
   dolphinPushBlockedReason,
   getDisplayJobLifecycleStatus,
   getExecutionChannelLabel,
+  getK8sAppProtocolLabel,
   EMPTY_EDITOR,
   filterTree,
   extractJobMetricSummary,
@@ -1570,7 +1571,7 @@ describe('getDisplayJobLifecycleStatus', () => {
 });
 
 describe('getExecutionChannelLabel', () => {
-  it('labels kubernetes application jobs by explicit mode, version, or legacy V1 flag without mislabeling 3.1.0 as REST V2', () => {
+  it('returns K8s App in table variant and explicit protocol in detail/console variants without double v1 ambiguity', () => {
     expect(
       getExecutionChannelLabel({
         submit_spec: {
@@ -1589,7 +1590,7 @@ describe('getExecutionChannelLabel', () => {
           engine_api_mode: 'v1',
         },
       }),
-    ).toBe('K8s App · V1');
+    ).toBe('K8s App');
 
     expect(
       getExecutionChannelLabel({
@@ -1599,35 +1600,55 @@ describe('getExecutionChannelLabel', () => {
           engine_api_mode: 'v2',
         },
       }),
-    ).toBe('K8s App · V2');
+    ).toBe('K8s App');
 
     expect(
-      getExecutionChannelLabel({
+      getK8sAppProtocolLabel({
+        submit_spec: {
+          execution_backend: 'kubernetes_application',
+          engine_version: '3.1.0',
+          engine_api_mode: 'v1',
+        },
+      }),
+    ).toBe('REST V1 · 5801');
+
+    expect(
+      getK8sAppProtocolLabel({
         submit_spec: {
           execution_backend: 'kubernetes_application',
           engine_version: '3.1.0',
           enable_hazelcast_rest_v1: true,
         },
       }),
-    ).toBe('K8s App · V1');
+    ).toBe('REST V1 · 5801');
 
     expect(
-      getExecutionChannelLabel({
-        submit_spec: {
-          execution_backend: 'kubernetes_application',
-          engine_version: '3.1.0',
-        },
-      }),
-    ).toBe('K8s App');
-
-    expect(
-      getExecutionChannelLabel({
+      getK8sAppProtocolLabel({
         submit_spec: {
           execution_backend: 'kubernetes_application',
           engine_version: '3.1.1',
         },
       }),
-    ).toBe('K8s App · V2');
+    ).toBe('REST V2 · 8080');
+
+    expect(
+      getK8sAppProtocolLabel({
+        submit_spec: {
+          execution_backend: 'kubernetes_application',
+          engine_version: '3.1.0',
+          engine_api_mode: 'none',
+        },
+      }),
+    ).toBeNull();
+
+    expect(
+      getK8sAppProtocolLabel({
+        submit_spec: {
+          execution_backend: 'kubernetes_application',
+          engine_version: '3.1.0',
+        },
+      }),
+    ).toBeNull();
 
     expect(
       getExecutionChannelLabel(
@@ -1641,6 +1662,32 @@ describe('getExecutionChannelLabel', () => {
         'console',
       ),
     ).toBe('K8s App · V1');
+
+    expect(
+      getExecutionChannelLabel(
+        {
+          submit_spec: {
+            execution_backend: 'kubernetes_application',
+            engine_version: '3.1.0',
+            engine_api_mode: 'v1',
+          },
+        },
+        'detail',
+      ),
+    ).toBe('K8s App (REST V1 · 5801)');
+
+    expect(
+      getExecutionChannelLabel(
+        {
+          submit_spec: {
+            execution_backend: 'kubernetes_application',
+            engine_version: '3.1.1',
+            engine_api_mode: 'v2',
+          },
+        },
+        'detail',
+      ),
+    ).toBe('K8s App (REST V2 · 8080)');
 
     expect(
       getExecutionChannelLabel(

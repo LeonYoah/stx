@@ -18,11 +18,13 @@
 'use client';
 
 import {useTranslations} from 'next-intl';
-import {HelpCircle} from 'lucide-react';
 import {Input} from '@/components/arc/input/input';
 import {Select} from '@/components/arc/select/select';
-import {Tooltip} from '@/components/arc/tooltip/tooltip';
-import {NeutralChip, SoftChip} from '@/components/common/layout';
+import {
+  HelpPopover,
+  NeutralChip,
+  SoftChip,
+} from '@/components/common/layout';
 import {deriveProxyContainerMemory} from '@/lib/k8s-proxy-memory';
 
 export const PROXY_HEAP_CHOICES = [
@@ -116,15 +118,10 @@ export function K8sJavaProxySection({
         {accessMode === 'external' ? (
           <SoftChip tone='blue'>{t('cluster.k8s.proxyNodePortAutoBadge')}</SoftChip>
         ) : null}
-        <Tooltip content={t('cluster.k8s.appJavaProxyTooltip')}>
-          <button
-            type='button'
-            aria-label={t('cluster.k8s.proxyTitle')}
-            className='inline-flex size-4 items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-foreground'
-          >
-            <HelpCircle className='size-3.5' aria-hidden />
-          </button>
-        </Tooltip>
+        <HelpPopover
+          label={t('cluster.k8s.proxyTitle')}
+          content={t('cluster.k8s.appJavaProxyTooltip')}
+        />
       </div>
 
       <div className='grid grid-cols-1 gap-3 sm:grid-cols-2'>

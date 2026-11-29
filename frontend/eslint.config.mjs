@@ -115,6 +115,21 @@ const k8sPodStatusRestrictedSyntaxRules = [
   },
 ];
 
+const tableCellRestrictedSyntaxRules = [
+  {
+    selector:
+      "JSXOpeningElement[name.name='TableCell']:has(JSXAttribute[name.name='className'] :matches(Literal[value=/\\bbreak-(?:all|words)\\b/], TemplateElement[value.raw=/\\bbreak-(?:all|words)\\b/])):not(:has(JSXAttribute[name.name='className'] :matches(Literal[value=/\\bwhitespace-(?:normal|pre-wrap)\\b/], TemplateElement[value.raw=/\\bwhitespace-(?:normal|pre-wrap)\\b/])))",
+    message:
+      'TableCell 默认自带 whitespace-nowrap：使用 break-all / break-words 必须显式加 whitespace-normal 或 whitespace-pre-wrap，否则长文本不会换行而越界。',
+  },
+  {
+    selector:
+      "JSXOpeningElement[name.name='TableCell']:has(JSXAttribute[name.name='className'] :matches(Literal[value=/\\bmax-w-/], TemplateElement[value.raw=/\\bmax-w-/])):not(:has(JSXAttribute[name.name='className'] :matches(Literal[value=/\\b(?:whitespace-normal|whitespace-pre-wrap|truncate|overflow-hidden)\\b/], TemplateElement[value.raw=/\\b(?:whitespace-normal|whitespace-pre-wrap|truncate|overflow-hidden)\\b/])))",
+    message:
+      'TableCell 设置 max-w-* 时不可直接裸放文本：请补上 overflow-hidden（推荐搭配 <TruncatedText>）或显式加 whitespace-normal，避免横跨挤压邻列。',
+  },
+];
+
 const eslintConfig = [
   {
     ignores: [
@@ -144,6 +159,7 @@ const eslintConfig = [
         'error',
         ...baseRestrictedSyntaxRules,
         ...k8sPodStatusRestrictedSyntaxRules,
+        ...tableCellRestrictedSyntaxRules,
       ],
     },
   },

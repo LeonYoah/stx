@@ -441,10 +441,33 @@ describe('JobTable column registry', () => {
 
     fireEvent.click(hintWithCounts);
     expect(onRowActivate).not.toHaveBeenCalled();
+    expect(
+      await screen.findByText(zh.jobTable.k8sAppSnapshotHint),
+    ).toBeInTheDocument();
+  });
 
-    fireEvent.focus(hintWithCounts);
+  it('shows v1 and K8s App without duplicate V1 suffix in RunModeCell and exposes protocol in Arc tooltip', async () => {
+    renderTable([
+      job(35, 'running', {
+        task_version: 1,
+        submit_spec: {
+          job_name: 'app-v1-check',
+          execution_backend: 'kubernetes_application',
+          engine_version: '3.1.0',
+          engine_api_mode: 'v1',
+        },
+      }),
+    ]);
+
+    const row = screen.getByTestId('job-row-35');
+    expect(within(row).getByText('v1')).toBeInTheDocument();
+    const channelEl = within(row).getByText('K8s App');
+    expect(channelEl).toBeInTheDocument();
+    expect(within(row).queryByText('K8s App · V1')).toBeNull();
+
+    fireEvent.focus(channelEl);
     expect(await screen.findByRole('tooltip')).toHaveTextContent(
-      zh.jobTable.k8sAppSnapshotHint,
+      'REST V1 · 5801',
     );
   });
 });

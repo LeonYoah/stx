@@ -144,7 +144,14 @@ describe('Kubernetes Application UI flows', () => {
           return ['default', 'stx-manager1', 'seatunnel-application'];
         }
         if (kind === 'configmaps') {
-          return ['kube-root-ca.crt', 'stx-java-proxy-jar-old', 'team-seatunnel-cfg'];
+          return [
+            'kube-root-ca.crt',
+            'stx-java-proxy-jar-old',
+            'stx-app-cfg-app-tpl-1',
+            'stx-app-runtime-app-tpl-1',
+            'legacy-job-runtime',
+            'team-seatunnel-cfg',
+          ];
         }
         return [];
       },
@@ -234,7 +241,16 @@ describe('Kubernetes Application UI flows', () => {
     expect(screen.getByTestId('k8s-app-expose-nodeport-section')).toBeTruthy();
     expect(
       screen.getByTestId('k8s-app-expose-nodeport-toggle'),
-    ).not.toBeChecked();
+    ).toBeChecked();
+    expect(
+      screen.getByText(zh.cluster.k8s.appExposeMasterNodePortSummary),
+    ).toBeInTheDocument();
+    const nodePortHelpBtn = screen.getByRole('button', {
+      name: `${zh.cluster.k8s.appExposeMasterNodePortLabel} 说明`,
+    });
+    fireEvent.click(nodePortHelpBtn);
+    expect(await screen.findByText(/不开启时：/)).toBeInTheDocument();
+    expect(screen.getByText(/开启后：/)).toBeInTheDocument();
     expect(screen.getByText('外部模式 · 自动发布 NodePort')).toBeTruthy();
     expect(screen.getByTestId('k8s-app-proxy-derived-memory').textContent).toContain('MB');
     expect(screen.getByTestId('k8s-app-master-heap-hint').textContent).toContain(
@@ -253,6 +269,9 @@ describe('Kubernetes Application UI flows', () => {
 
     fireEvent.click(screen.getByTestId('k8s-app-advanced-toggle'));
     expect(screen.queryByText('kube-root-ca.crt')).toBeNull();
+    expect(screen.queryByText('stx-app-cfg-app-tpl-1')).toBeNull();
+    expect(screen.queryByText('stx-app-runtime-app-tpl-1')).toBeNull();
+    expect(screen.queryByText('legacy-job-runtime')).toBeNull();
 
     const submitBtn = screen.getByTestId('k8s-app-submit-btn');
     fireEvent.click(submitBtn);
@@ -276,7 +295,7 @@ describe('Kubernetes Application UI flows', () => {
           image_pull_policy: 'IfNotPresent',
           enable_event_channel: true,
           enable_hazelcast_rest_v1: true,
-          expose_master_node_port: false,
+          expose_master_node_port: true,
         }),
       );
       expect(onSuccess).toHaveBeenCalled();
@@ -569,6 +588,13 @@ describe('Kubernetes Application UI flows', () => {
     const restV1Toggle = screen.getByTestId('k8s-app-rest-v1-toggle');
     expect(restV1Toggle).toBeChecked();
     expect(screen.getByText(zh.cluster.k8s.appEnableRestV1Hint)).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('k8s-app-rest-v1-help'));
+    expect(
+      await screen.findByText(/hazelcast-master\.yaml/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/仅限集群内 Headless Service 访问/),
+    ).toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId('k8s-app-prev-step-btn'));
     fireEvent.change(screen.getByTestId('mock-k8s-image-input'), {
@@ -748,8 +774,32 @@ describe('Kubernetes Application UI flows', () => {
     expect(screen.getByTestId('k8s-app-rest-v1-toggle')).not.toBeChecked();
   });
 
-  it('K8sAppTemplateDialog exposes temporary NodePort toggle only in external mode and submits true when checked', async () => {
+  it('K8sAppTemplateDialog defaults temporary NodePort to checked in external mode, allows unchecking, and syncs on host switch until manually changed', async () => {
     const onSuccess = vi.fn();
+    getHostsSafe.mockResolvedValueOnce({
+      success: true,
+      data: {
+        total: 2,
+        hosts: [
+          {
+            id: 7,
+            name: 'k8s-prod-host',
+            host_type: HostType.KUBERNETES,
+            status: HostStatus.CONNECTED,
+            k8s_namespace: 'seatunnel',
+            k8s_access_mode: 'external',
+          },
+          {
+            id: 8,
+            name: 'k8s-incluster-host',
+            host_type: HostType.KUBERNETES,
+            status: HostStatus.CONNECTED,
+            k8s_namespace: 'seatunnel',
+            k8s_access_mode: 'in_cluster',
+          },
+        ],
+      },
+    });
     const {unmount} = wrap(
       <K8sAppTemplateDialog
         open
@@ -774,9 +824,9 @@ describe('Kubernetes Application UI flows', () => {
     fireEvent.click(screen.getByTestId('k8s-app-next-step-btn'));
 
     const toggle = screen.getByTestId('k8s-app-expose-nodeport-toggle');
-    expect(toggle).not.toBeChecked();
-    fireEvent.click(toggle);
     expect(toggle).toBeChecked();
+    fireEvent.click(toggle);
+    expect(toggle).not.toBeChecked();
 
     fireEvent.click(screen.getByTestId('k8s-app-submit-btn'));
     await waitFor(() => {
@@ -784,7 +834,7 @@ describe('Kubernetes Application UI flows', () => {
         expect.objectContaining({
           name: 'app-ext-np',
           access_mode: 'external',
-          expose_master_node_port: true,
+          expose_master_node_port: false,
         }),
       );
     });
@@ -839,5 +889,103 @@ describe('Kubernetes Application UI flows', () => {
         }),
       );
     });
+  });
+
+  it('K8sAppTemplateDialog syncs default NodePort on host switch until user manually edits', async () => {
+    getHostsSafe.mockResolvedValueOnce({
+      success: true,
+      data: {
+        total: 2,
+        hosts: [
+          {
+            id: 7,
+            name: 'k8s-prod-host',
+            host_type: HostType.KUBERNETES,
+            status: HostStatus.CONNECTED,
+            k8s_namespace: 'seatunnel',
+            k8s_access_mode: 'external',
+          },
+          {
+            id: 8,
+            name: 'k8s-incluster-host',
+            host_type: HostType.KUBERNETES,
+            status: HostStatus.CONNECTED,
+            k8s_namespace: 'seatunnel',
+            k8s_access_mode: 'in_cluster',
+          },
+        ],
+      },
+    });
+    wrap(
+      <K8sAppTemplateDialog
+        open
+        onOpenChange={() => undefined}
+        onSuccess={() => undefined}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('k8s-app-sa-suggestions')).toBeTruthy();
+    });
+    fireEvent.change(screen.getByTestId('k8s-app-name-input'), {
+      target: {value: 'app-host-switch'},
+    });
+    fireEvent.change(screen.getByTestId('mock-k8s-image-input'), {
+      target: {value: 'apache/seatunnel:3.1.0'},
+    });
+    fireEvent.change(screen.getByTestId('k8s-app-sa-input'), {
+      target: {value: 'seatunnel-application'},
+    });
+
+    const hostTrigger = screen.getByRole('combobox', {
+      name: zh.cluster.k8s.targetHost,
+    });
+    fireEvent.click(hostTrigger);
+    fireEvent.click(
+      await screen.findByRole('option', {
+        name: 'k8s-incluster-host (seatunnel)',
+      }),
+    );
+
+    fireEvent.click(screen.getByTestId('k8s-app-next-step-btn'));
+    expect(screen.queryByTestId('k8s-app-expose-nodeport-section')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('k8s-app-prev-step-btn'));
+    fireEvent.click(
+      screen.getByRole('combobox', {name: zh.cluster.k8s.targetHost}),
+    );
+    fireEvent.click(
+      await screen.findByRole('option', {
+        name: 'k8s-prod-host (seatunnel)',
+      }),
+    );
+
+    fireEvent.click(screen.getByTestId('k8s-app-next-step-btn'));
+    const toggle = screen.getByTestId('k8s-app-expose-nodeport-toggle');
+    expect(toggle).toBeChecked();
+
+    fireEvent.click(toggle);
+    expect(toggle).not.toBeChecked();
+
+    fireEvent.click(screen.getByTestId('k8s-app-prev-step-btn'));
+    fireEvent.click(
+      screen.getByRole('combobox', {name: zh.cluster.k8s.targetHost}),
+    );
+    fireEvent.click(
+      await screen.findByRole('option', {
+        name: 'k8s-incluster-host (seatunnel)',
+      }),
+    );
+    fireEvent.click(
+      screen.getByRole('combobox', {name: zh.cluster.k8s.targetHost}),
+    );
+    fireEvent.click(
+      await screen.findByRole('option', {
+        name: 'k8s-prod-host (seatunnel)',
+      }),
+    );
+
+    fireEvent.click(screen.getByTestId('k8s-app-next-step-btn'));
+    expect(screen.getByTestId('k8s-app-expose-nodeport-toggle')).not.toBeChecked();
   });
 });

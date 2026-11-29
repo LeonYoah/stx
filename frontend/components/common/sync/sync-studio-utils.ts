@@ -2531,33 +2531,56 @@ export function isK8sApplicationJob(
   );
 }
 
+export function getK8sAppProtocolLabel(
+  job: {submit_spec?: SyncJSON | SyncJobListSubmitSpec} | null,
+): string | null {
+  const spec = job?.submit_spec;
+  if (!isK8sApplicationJob(spec)) {
+    return null;
+  }
+  const rawMode =
+    typeof spec?.engine_api_mode === 'string'
+      ? spec.engine_api_mode.trim().toLowerCase()
+      : '';
+  if (rawMode === 'v2') {
+    return 'REST V2 · 8080';
+  }
+  if (rawMode === 'v1') {
+    return 'REST V1 · 5801';
+  }
+  if (rawMode === 'none') {
+    return null;
+  }
+  const engineVersion =
+    typeof spec?.engine_version === 'string'
+      ? spec.engine_version.trim()
+      : '';
+  if (engineVersion && supportsAppMasterHttpV2(engineVersion)) {
+    return 'REST V2 · 8080';
+  }
+  if (spec?.enable_hazelcast_rest_v1 === true) {
+    return 'REST V1 · 5801';
+  }
+  return null;
+}
+
 export function getExecutionChannelLabel(
   job: {submit_spec?: SyncJSON | SyncJobListSubmitSpec} | null,
   variant: 'table' | 'console' | 'detail' = 'table',
 ): string {
   const spec = job?.submit_spec;
   if (isK8sApplicationJob(spec)) {
-    const rawMode =
-      typeof spec?.engine_api_mode === 'string'
-        ? spec.engine_api_mode.trim().toLowerCase()
-        : '';
-    if (rawMode === 'v2') {
-      return 'K8s App · V2';
-    }
-    if (rawMode === 'v1') {
-      return 'K8s App · V1';
-    }
-    if (rawMode === 'none') {
+    const protocol = getK8sAppProtocolLabel(job);
+    if (variant === 'table') {
       return 'K8s App';
     }
-    const engineVersion =
-      typeof spec?.engine_version === 'string'
-        ? spec.engine_version.trim()
-        : '';
-    if (engineVersion && supportsAppMasterHttpV2(engineVersion)) {
+    if (variant === 'detail') {
+      return protocol ? `K8s App (${protocol})` : 'K8s App';
+    }
+    if (protocol === 'REST V2 · 8080') {
       return 'K8s App · V2';
     }
-    if (spec?.enable_hazelcast_rest_v1 === true) {
+    if (protocol === 'REST V1 · 5801') {
       return 'K8s App · V1';
     }
     return 'K8s App';

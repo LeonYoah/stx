@@ -32,7 +32,7 @@ import {HelpHint} from '@/components/common/HelpHint';
 import {Dialog, DialogContent} from '@/components/arc/dialog/dialog';
 import {Skeleton} from '@/components/ui/skeleton';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
-import {ExpandableTextPanel} from '@/components/common/layout';
+import {ExpandableTextPanel, TruncatedText} from '@/components/common/layout';
 import {SeaTunnelObserveMenu} from '@/components/common/cluster/SeaTunnelObserveMenu';
 import {
   Table,
@@ -542,34 +542,36 @@ export function JobDetailDialog({
                         </TableRow>
                       </TableHeader>
                       <TableBody>
-                        {displayedK8sEvents.map((ev, idx) => (
-                          <TableRow key={`${ev.object_name}-${ev.reason}-${idx}`}>
-                            <TableCell className='align-top'>
-                              <Badge
-                                size='sm'
-                                tone={ev.type === 'Warning' ? 'warning' : 'neutral'}
-                              >
-                                {ev.type || 'Normal'}
-                              </Badge>
-                            </TableCell>
-                            <TableCell className='align-top font-mono text-xs whitespace-normal break-words'>
-                              {ev.reason || '-'}
-                            </TableCell>
-                            <TableCell className='align-top font-mono text-xs text-muted-foreground whitespace-normal break-all'>
-                              {ev.object_kind ? `${ev.object_kind}/` : ''}
-                              {ev.object_name || '-'}
-                            </TableCell>
-                            <TableCell className='align-top text-xs whitespace-normal break-words'>
-                              {ev.message || '-'}
-                            </TableCell>
-                            <TableCell className='align-top text-right font-mono text-xs whitespace-nowrap tabular-nums'>
-                              {ev.count || 1}
-                            </TableCell>
-                            <TableCell className='align-top font-mono text-xs text-muted-foreground whitespace-nowrap tabular-nums'>
-                              {ev.last_seen ? formatJobDateTime(ev.last_seen) : '-'}
-                            </TableCell>
-                          </TableRow>
-                        ))}
+                        {displayedK8sEvents.map((ev, idx) => {
+                          const objectText = `${ev.object_kind ? `${ev.object_kind}/` : ''}${ev.object_name || '-'}`;
+                          return (
+                            <TableRow key={`${ev.object_name}-${ev.reason}-${idx}`}>
+                              <TableCell>
+                                <Badge
+                                  size='sm'
+                                  tone={ev.type === 'Warning' ? 'warning' : 'neutral'}
+                                >
+                                  {ev.type || 'Normal'}
+                                </Badge>
+                              </TableCell>
+                              <TableCell className='overflow-hidden font-mono text-xs'>
+                                <TruncatedText text={ev.reason} mono />
+                              </TableCell>
+                              <TableCell className='overflow-hidden font-mono text-xs text-muted-foreground'>
+                                <TruncatedText text={objectText} mono />
+                              </TableCell>
+                              <TableCell className='overflow-hidden text-xs'>
+                                <TruncatedText text={ev.message} />
+                              </TableCell>
+                              <TableCell className='text-right font-mono text-xs whitespace-nowrap tabular-nums'>
+                                {ev.count || 1}
+                              </TableCell>
+                              <TableCell className='font-mono text-xs text-muted-foreground whitespace-nowrap tabular-nums'>
+                                {ev.last_seen ? formatJobDateTime(ev.last_seen) : '-'}
+                              </TableCell>
+                            </TableRow>
+                          );
+                        })}
                       </TableBody>
                     </Table>
                   </div>

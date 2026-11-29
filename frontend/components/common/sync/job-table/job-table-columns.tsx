@@ -17,10 +17,14 @@
 
 'use client';
 
-import {HelpCircle} from 'lucide-react';
 import {Badge} from '@/components/ui/badge';
 import {Checkbox} from '@/components/arc/checkbox/checkbox';
-import {TruncatedText, mergeIdsIntoSelection} from '@/components/common/layout';
+import {Tooltip as ArcTooltip} from '@/components/arc/tooltip/tooltip';
+import {
+  HelpPopover,
+  TruncatedText,
+  mergeIdsIntoSelection,
+} from '@/components/common/layout';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {Sparkline} from '@/components/charts/sparkline';
 import type {SyncJobListSort, SyncJobSummary} from '@/lib/services/sync';
@@ -37,6 +41,7 @@ import {
   getExecutionChannelLabel,
   getJobStatusBadgeClass,
   getJobStatusLabel,
+  getK8sAppProtocolLabel,
   getRunModeLabel,
   isK8sApplicationJob,
 } from '../sync-studio-utils';
@@ -154,6 +159,8 @@ function JobNameCell({job, ctx}: CellProps) {
 export function RunModeCell({job, ctx}: CellProps) {
   const t = ctx.t;
   const external = job.source === 'external';
+  const channelLabel = getExecutionChannelLabel(job);
+  const k8sAppProtocol = getK8sAppProtocolLabel(job);
   return (
     <div className='flex items-center gap-1 whitespace-nowrap'>
       <Badge
@@ -186,9 +193,17 @@ export function RunModeCell({job, ctx}: CellProps) {
           v{job.task_version}
         </span>
       ) : null}
-      <span className='font-mono text-[10px] text-muted-foreground'>
-        {getExecutionChannelLabel(job)}
-      </span>
+      {k8sAppProtocol ? (
+        <ArcTooltip content={k8sAppProtocol}>
+          <span className='cursor-default font-mono text-[10px] text-muted-foreground'>
+            {channelLabel}
+          </span>
+        </ArcTooltip>
+      ) : (
+        <span className='font-mono text-[10px] text-muted-foreground'>
+          {channelLabel}
+        </span>
+      )}
     </div>
   );
 }
@@ -300,22 +315,14 @@ function TotalsCell({job, ctx}: CellProps) {
     <div className='flex items-center justify-end gap-1.5 whitespace-nowrap tabular-nums'>
       <span>{formatTotalPair(live?.read_total, live?.write_total)}</span>
       {showK8sAppSnapshotHint ? (
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <button
-              type='button'
-              aria-label={ctx.t('k8sAppSnapshotHintLabel')}
-              data-testid={`${ctx.testIdPrefix}-k8s-app-snapshot-hint-${job.id}`}
-              className='inline-flex shrink-0 items-center text-muted-foreground/70 transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring'
-              onClick={(event) => event.stopPropagation()}
-            >
-              <HelpCircle className='size-3' aria-hidden />
-            </button>
-          </TooltipTrigger>
-          <TooltipContent side='top' className='max-w-xs whitespace-normal text-xs leading-relaxed'>
-            {ctx.t('k8sAppSnapshotHint')}
-          </TooltipContent>
-        </Tooltip>
+        <HelpPopover
+          ariaLabel={ctx.t('k8sAppSnapshotHintLabel')}
+          content={ctx.t('k8sAppSnapshotHint')}
+          side='top'
+          align='end'
+          iconClassName='size-3'
+          data-testid={`${ctx.testIdPrefix}-k8s-app-snapshot-hint-${job.id}`}
+        />
       ) : null}
       {tableCount > 1 ? (
         <Tooltip>

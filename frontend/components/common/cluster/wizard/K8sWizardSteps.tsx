@@ -19,15 +19,14 @@
 
 import {useCallback, useEffect, useState} from 'react';
 import {useTranslations} from 'next-intl';
-import {HelpCircle, Layers, Server} from 'lucide-react';
+import {Layers, Server} from 'lucide-react';
 import {Input} from '@/components/arc/input/input';
 import {Checkbox} from '@/components/arc/checkbox/checkbox';
 import {Button} from '@/components/arc/button/button';
 import {Select} from '@/components/arc/select/select';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import {RadioCards} from '@/components/arc/radio-cards/radio-cards';
-import {Tooltip} from '@/components/arc/tooltip/tooltip';
-import {SoftChip} from '@/components/common/layout';
+import {HelpPopover, SoftChip} from '@/components/common/layout';
 import {K8sImagePicker} from '@/components/common/k8s/K8sImagePicker';
 import {K8sImagePullSecretField} from '@/components/common/k8s/K8sImagePullSecretField';
 import {
@@ -392,15 +391,10 @@ export function K8sConfigContent({
       <div className='space-y-2 border-t-[0.5px] border-border/80 pt-3'>
         <div className='flex items-center gap-2 text-sm font-medium' data-testid='k8s-enable-http-locked'>
           <Checkbox checked disabled label={t('cluster.k8s.enableHttp')} />
-          <Tooltip content={t('cluster.k8s.enableHttpLockedHint')}>
-            <button
-              type='button'
-              aria-label={t('cluster.k8s.enableHttp')}
-              className='inline-flex size-4 items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-foreground'
-            >
-              <HelpCircle className='size-3.5' aria-hidden />
-            </button>
-          </Tooltip>
+          <HelpPopover
+            label={t('cluster.k8s.enableHttp')}
+            content={t('cluster.k8s.enableHttpLockedHint')}
+          />
         </div>
         {eventChannelSupported ? (
           <div className='space-y-2.5'>
@@ -414,15 +408,10 @@ export function K8sConfigContent({
                 }}
                 data-testid='k8s-event-report-toggle'
               />
-              <Tooltip content={t('cluster.k8s.eventReportHint')}>
-                <button
-                  type='button'
-                  aria-label={t('cluster.k8s.eventReport')}
-                  className='inline-flex size-4 items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-foreground'
-                >
-                  <HelpCircle className='size-3.5' aria-hidden />
-                </button>
-              </Tooltip>
+              <HelpPopover
+                label={t('cluster.k8s.eventReport')}
+                content={t('cluster.k8s.eventReportHint')}
+              />
             </div>
             {form.event_report_enabled ? (
               <div
@@ -464,21 +453,14 @@ export function K8sConfigContent({
           {form.access_mode === 'external' ? (
             <SoftChip tone='blue'>{t('cluster.k8s.proxyNodePortAutoBadge')}</SoftChip>
           ) : null}
-          <Tooltip
+          <HelpPopover
+            label={t('cluster.k8s.accessMode')}
             content={
               form.access_mode === 'external'
                 ? t('host.k8sAccessModeExternalDesc')
                 : t('host.k8sAccessModeInClusterDesc')
             }
-          >
-            <button
-              type='button'
-              aria-label={t('cluster.k8s.accessMode')}
-              className='inline-flex size-4 items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-foreground'
-            >
-              <HelpCircle className='size-3.5' aria-hidden />
-            </button>
-          </Tooltip>
+          />
         </div>
         <SegmentedControl
           label={t('cluster.k8s.accessMode')}

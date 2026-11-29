@@ -15,7 +15,7 @@
  * limitations under the License.
  */
 
-import {act, render, screen} from '@testing-library/react';
+import {act, fireEvent, render, screen} from '@testing-library/react';
 import {NextIntlClientProvider} from 'next-intl';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import zh from '@/lib/i18n/locales/zh.json';
@@ -466,19 +466,36 @@ describe('K8s Application Sync Studio fixes', () => {
     expect(
       await screen.findByTestId('job-detail-k8s-events-archived-badge'),
     ).toHaveTextContent(zh.workbenchStudio.jobDetail.archivedSnapshotBadge);
-    const eventMessageCell = screen
-      .getByText('Job reached state Complete')
-      .closest('td');
-    const eventReasonCell = screen.getByText('Completed').closest('td');
-    const eventObjectCell = screen.getByText('Job/stx-app-60').closest('td');
+    const eventMessageText = screen.getByText('Job reached state Complete');
+    const eventReasonText = screen.getByText('Completed');
+    const eventObjectText = screen.getByText('Job/stx-app-60');
+    const eventMessageCell = eventMessageText.closest('td');
+    const eventReasonCell = eventReasonText.closest('td');
+    const eventObjectCell = eventObjectText.closest('td');
     const eventTable = eventMessageCell?.closest('table');
     expect(eventTable?.className).toContain('table-fixed');
-    expect(eventReasonCell?.className).toContain('whitespace-normal');
-    expect(eventReasonCell?.className).toContain('break-words');
-    expect(eventObjectCell?.className).toContain('whitespace-normal');
-    expect(eventObjectCell?.className).toContain('break-all');
-    expect(eventMessageCell?.className).toContain('whitespace-normal');
-    expect(eventMessageCell?.className).toContain('break-words');
+    expect(eventReasonCell?.className).toContain('overflow-hidden');
+    expect(eventObjectCell?.className).toContain('overflow-hidden');
+    expect(eventMessageCell?.className).toContain('overflow-hidden');
+    expect(eventReasonText.className).toContain('truncate');
+    expect(eventObjectText.className).toContain('truncate');
+    expect(eventMessageText.className).toContain('truncate');
+
+    Object.defineProperty(eventMessageText, 'scrollWidth', {
+      configurable: true,
+      value: 420,
+    });
+    Object.defineProperty(eventMessageText, 'clientWidth', {
+      configurable: true,
+      value: 160,
+    });
+    fireEvent.focus(eventMessageText);
+    const overflowTooltip = document.querySelector(
+      '[data-slot="overflow-tooltip"]',
+    );
+    expect(overflowTooltip).not.toBeNull();
+    expect(overflowTooltip).toHaveTextContent('Job reached state Complete');
+    fireEvent.blur(eventMessageText);
   });
 
   it('shows distinct Checkpoint empty guidance for 3.1.x App V1 vs finished jobs', () => {
@@ -575,7 +592,7 @@ describe('Execution channel badges in RunModeCell and ConsolePanel', () => {
       result_preview: {},
     }) as unknown as SyncJobSummary;
 
-  it('renders K8s App channel labels instead of REST V2 in RunModeCell', () => {
+  it('renders K8s App in RunModeCell without duplicate V1 and exposes protocol tooltip on hover', async () => {
     const cases = [
       {
         spec: {
@@ -584,6 +601,7 @@ describe('Execution channel badges in RunModeCell and ConsolePanel', () => {
           engine_api_mode: 'none',
         },
         expected: 'K8s App',
+        tooltip: null,
       },
       {
         spec: {
@@ -591,7 +609,8 @@ describe('Execution channel badges in RunModeCell and ConsolePanel', () => {
           engine_version: '3.1.0',
           engine_api_mode: 'v1',
         },
-        expected: 'K8s App · V1',
+        expected: 'K8s App',
+        tooltip: 'REST V1 · 5801',
       },
       {
         spec: {
@@ -599,7 +618,8 @@ describe('Execution channel badges in RunModeCell and ConsolePanel', () => {
           engine_version: '3.1.1',
           engine_api_mode: 'v2',
         },
-        expected: 'K8s App · V2',
+        expected: 'K8s App',
+        tooltip: 'REST V2 · 8080',
       },
       {
         spec: {
@@ -607,31 +627,99 @@ describe('Execution channel badges in RunModeCell and ConsolePanel', () => {
           engine_version: '3.1.0',
           enable_hazelcast_rest_v1: true,
         },
-        expected: 'K8s App · V1',
+        expected: 'K8s App',
+        tooltip: 'REST V1 · 5801',
       },
       {
         spec: {
           execution_mode: 'local',
         },
         expected: 'Local',
+        tooltip: null,
       },
       {
         spec: {
           engine_api_mode: 'v1',
         },
         expected: 'V1',
+        tooltip: null,
       },
       {
         spec: {
           engine_api_mode: 'v2',
         },
         expected: 'REST V2',
+        tooltip: null,
       },
     ];
 
     for (const tc of cases) {
       const {unmount} = render(
         <RunModeCell job={makeSummary(tc.spec)} ctx={tableCtx} />,
+      );
+      const cell = screen.getByText(tc.expected);
+      expect(cell).toBeInTheDocument();
+      expect(screen.queryByText('K8s App · V1')).toBeNull();
+      expect(screen.queryByText('K8s App · V2')).toBeNull();
+      if (tc.tooltip) {
+        fireEvent.focus(cell);
+        expect(await screen.findByRole('tooltip')).toHaveTextContent(tc.tooltip);
+      }
+      unmount();
+    }
+  });
+
+  it('renders clear protocol channel labels in JobDetailDialog meta bar', () => {
+    const cases = [
+      {
+        spec: {
+          execution_backend: 'kubernetes_application',
+          engine_version: '3.1.0',
+          engine_api_mode: 'v1',
+        },
+        expected: 'K8s App (REST V1 · 5801)',
+      },
+      {
+        spec: {
+          execution_backend: 'kubernetes_application',
+          engine_version: '3.1.1',
+          engine_api_mode: 'v2',
+        },
+        expected: 'K8s App (REST V2 · 8080)',
+      },
+      {
+        spec: {
+          execution_backend: 'kubernetes_application',
+          engine_version: '3.1.0',
+          engine_api_mode: 'none',
+        },
+        expected: 'K8s App',
+      },
+    ];
+
+    for (const tc of cases) {
+      const {unmount} = render(
+        <NextIntlClientProvider locale='zh' messages={zh}>
+          <JobDetailDialog
+            job={makeJob({id: 88, submit_spec: tc.spec})}
+            open
+            onOpenChange={vi.fn()}
+            tab='topology'
+            onTabChange={vi.fn()}
+            actionContext={{
+              isAdmin: true,
+              isOwner: true,
+              canRun: true,
+              disableRecover: false,
+            }}
+            onRecover={vi.fn()}
+            onCancel={vi.fn()}
+            onSavepointStop={vi.fn()}
+            logsSlot={null}
+            checkpointSlot={null}
+            monacoTheme='vs'
+          />
+        </NextIntlClientProvider>,
       );
       expect(screen.getByText(tc.expected)).toBeInTheDocument();
       unmount();

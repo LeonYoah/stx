@@ -356,7 +356,7 @@ export function ClusterNodesTab({
                         ) : null}
                       </div>
                     </TableCell>
-                    <TableCell className='max-w-[220px] font-mono text-xs'>
+                    <TableCell className='max-w-[220px] overflow-hidden font-mono text-xs'>
                       <TruncatedText
                         text={node.install_dir}
                         mode='path'

@@ -25,7 +25,6 @@ import {
   ChevronDown,
   ChevronRight,
   ExternalLink,
-  HelpCircle,
   ShieldCheck,
   XCircle,
 } from 'lucide-react';
@@ -36,9 +35,12 @@ import {CopyButton} from '@/components/arc/copy-button/copy-button';
 import {Drawer, DrawerContent} from '@/components/arc/drawer/drawer';
 import {Input} from '@/components/arc/input/input';
 import {Select} from '@/components/arc/select/select';
-import {Tooltip} from '@/components/arc/tooltip/tooltip';
 import {DisabledReasonTooltip} from '@/components/common/DisabledReasonTooltip';
-import {DirtyCloseDialog, NeutralChip} from '@/components/common/layout';
+import {
+  DirtyCloseDialog,
+  HelpPopover,
+  NeutralChip,
+} from '@/components/common/layout';
 import {K8sImagePicker} from '@/components/common/k8s/K8sImagePicker';
 import {
   K8sImagePullSecretField,
@@ -130,7 +132,10 @@ function isSystemConfigMap(name: string): boolean {
   return (
     lower === 'kube-root-ca.crt' ||
     lower.startsWith('stx-java-proxy-jar-') ||
-    lower.startsWith('istio-ca-root-cert')
+    lower.startsWith('istio-ca-root-cert') ||
+    lower.startsWith('stx-app-cfg-') ||
+    lower.startsWith('stx-app-runtime-') ||
+    lower.endsWith('-runtime')
   );
 }
 
@@ -147,17 +152,7 @@ function readNum(v: unknown, fallback: number): number {
 }
 
 function HelpBadge({label, content}: {label: string; content: string}) {
-  return (
-    <Tooltip content={content}>
-      <button
-        type='button'
-        aria-label={label}
-        className='inline-flex size-4 items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-foreground'
-      >
-        <HelpCircle className='size-3.5' aria-hidden />
-      </button>
-    </Tooltip>
-  );
+  return <HelpPopover label={label} content={content} />;
 }
 
 export function K8sAppTemplateDialog({
@@ -259,9 +254,11 @@ export function K8sAppTemplateDialog({
 
   const initialSnapshotRef = useRef<string>('');
   const imageAutoSeededRef = useRef(false);
+  const hostAutoSeededRef = useRef(false);
   const masterHttpPortTouchedRef = useRef(false);
   const eventChannelUserSetRef = useRef(false);
   const restV1UserSetRef = useRef(false);
+  const exposeNodePortUserSetRef = useRef(false);
 
   const selectedHost = useMemo(
     () => k8sHosts.find((h) => h.id === hostId) ?? null,
@@ -395,9 +392,11 @@ export function K8sAppTemplateDialog({
     setDirtyCloseOpen(false);
     setSaTouched(false);
     imageAutoSeededRef.current = false;
+    hostAutoSeededRef.current = false;
     masterHttpPortTouchedRef.current = false;
     eventChannelUserSetRef.current = false;
     restV1UserSetRef.current = false;
+    exposeNodePortUserSetRef.current = false;
 
     if (template) {
       const cfg = (template.config || {}) as Record<string, unknown>;
@@ -451,7 +450,14 @@ export function K8sAppTemplateDialog({
       const initEnableRestV1 = hasExplicitRestV1
         ? Boolean(appCfg['enable_hazelcast_rest_v1'])
         : defaultAppEnableHazelcastRestV1(initVer);
-      const initExposeMasterNodePort = Boolean(appCfg['expose_master_node_port']);
+      exposeNodePortUserSetRef.current = true;
+      const initAccessMode = String(
+        appCfg['access_mode'] || k8sCfg['access_mode'] || '',
+      ).trim();
+      const initExposeMasterNodePort =
+        appCfg['expose_master_node_port'] !== undefined
+          ? Boolean(appCfg['expose_master_node_port'])
+          : initAccessMode === 'external';
       const initStartupTimeoutMillis = String(
         readNum(appCfg['startup_timeout_millis'], 120000) || 120000,
       );
@@ -806,6 +812,23 @@ export function K8sAppTemplateDialog({
   useEffect(() => {
     k8sHostsRef.current = k8sHosts;
   }, [k8sHosts]);
+
+  useEffect(() => {
+    if (!open || template || exposeNodePortUserSetRef.current || !selectedHost) {
+      return;
+    }
+    const defaultExpose = effectiveAccessMode === 'external';
+    setExposeMasterNodePort(defaultExpose);
+    if (!hostAutoSeededRef.current) {
+      hostAutoSeededRef.current = true;
+      try {
+        const snap = JSON.parse(initialSnapshotRef.current || '{}');
+        snap.exposeMasterNodePort = defaultExpose;
+        initialSnapshotRef.current = JSON.stringify(snap);
+      } catch {
+      }
+    }
+  }, [open, template, selectedHost, effectiveAccessMode]);
 
   useEffect(() => {
     if (!open || !hostId) {
@@ -1744,9 +1767,10 @@ export function K8sAppTemplateDialog({
                         <Checkbox
                           label={t('cluster.k8s.appExposeMasterNodePortLabel')}
                           checked={exposeMasterNodePort}
-                          onCheckedChange={(checked) =>
-                            setExposeMasterNodePort(checked === true)
-                          }
+                          onCheckedChange={(checked) => {
+                            exposeNodePortUserSetRef.current = true;
+                            setExposeMasterNodePort(checked === true);
+                          }}
                           data-testid='k8s-app-expose-nodeport-toggle'
                         />
                         <HelpBadge

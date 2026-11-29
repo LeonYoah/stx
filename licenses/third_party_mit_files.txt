@@ -214,3 +214,4 @@ frontend/components/motion/table/utils.ts
 frontend/components/arc/toast-stack/toast-stack.tsx
 frontend/components/arc/password-field/password-field.tsx
 frontend/components/arc/password-strength/password-strength.tsx
+frontend/components/arc/popover/popover.tsx

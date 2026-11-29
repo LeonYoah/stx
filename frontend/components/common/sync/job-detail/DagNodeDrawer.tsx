@@ -506,7 +506,7 @@ export function DagNodeDrawer({
                   <TableBody>
                     {tableMetrics.slice(0, limit).map((row) => (
                       <TableRow key={row.path}>
-                        <TableCell className='max-w-[260px] px-2 py-1.5 font-mono'>
+                        <TableCell className='max-w-[260px] overflow-hidden px-2 py-1.5 font-mono'>
                           <span className='block truncate' title={row.path}>{shortTablePath(row.path, 36)}</span>
                         </TableCell>
                         <TableCell className='px-2 py-1.5 font-mono'>{formatCount(row.count)}</TableCell>

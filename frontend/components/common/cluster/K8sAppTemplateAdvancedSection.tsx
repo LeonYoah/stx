@@ -25,7 +25,7 @@ import {Checkbox} from '@/components/arc/checkbox/checkbox';
 import {Input} from '@/components/arc/input/input';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import {Select} from '@/components/arc/select/select';
-import {NeutralChip} from '@/components/common/layout';
+import {HelpPopover, NeutralChip} from '@/components/common/layout';
 import {Textarea} from '@/components/ui/textarea';
 import {supportsAppMasterHttpV2} from '@/lib/seatunnel-version';
 import type {
@@ -647,6 +647,7 @@ export function K8sAppTemplateAdvancedSection(
   props: K8sAppTemplateAdvancedSectionProps,
 ) {
   const t = useTranslations();
+  const checkpointPvcId = useId();
   const extraPullSecretsId = useId();
   const [storageOpen, setStorageOpen] = useState(true);
   const [schedulingOpen, setSchedulingOpen] = useState(false);
@@ -668,8 +669,21 @@ export function K8sAppTemplateAdvancedSection(
       >
         <div className='grid grid-cols-1 gap-3 sm:grid-cols-2'>
           <div className='space-y-1'>
+            <div className='mb-2 flex items-center gap-1.5'>
+              <label
+                htmlFor={checkpointPvcId}
+                className='text-sm font-medium leading-[var(--leading-body)] text-foreground'
+              >
+                {t('cluster.k8s.checkpointPvc')}
+              </label>
+              <HelpPopover
+                label={t('cluster.k8s.checkpointPvc')}
+                content={t('cluster.k8s.appCheckpointPvcDetail')}
+                data-testid='k8s-app-checkpoint-pvc-help'
+              />
+            </div>
             <Input
-              label={t('cluster.k8s.checkpointPvc')}
+              id={checkpointPvcId}
               value={props.checkpointPvc}
               onChange={(e) => props.onChangeCheckpointPvc(e.target.value)}
               placeholder='seatunnel-checkpoints-pvc'
@@ -734,14 +748,21 @@ export function K8sAppTemplateAdvancedSection(
 
         {showRestV1Toggle ? (
           <div className='space-y-1 border-t-[0.5px] border-border/80 pt-2.5'>
-            <Checkbox
-              label={t('cluster.k8s.appEnableRestV1Label')}
-              checked={props.enableHazelcastRestV1}
-              onCheckedChange={(checked) =>
-                props.onChangeEnableHazelcastRestV1(checked === true)
-              }
-              data-testid='k8s-app-rest-v1-toggle'
-            />
+            <div className='flex items-center gap-1.5'>
+              <Checkbox
+                label={t('cluster.k8s.appEnableRestV1Label')}
+                checked={props.enableHazelcastRestV1}
+                onCheckedChange={(checked) =>
+                  props.onChangeEnableHazelcastRestV1(checked === true)
+                }
+                data-testid='k8s-app-rest-v1-toggle'
+              />
+              <HelpPopover
+                label={t('cluster.k8s.appEnableRestV1Label')}
+                content={t('cluster.k8s.appEnableRestV1Detail')}
+                data-testid='k8s-app-rest-v1-help'
+              />
+            </div>
             <p className='text-[11px] leading-relaxed text-muted-foreground'>
               {t('cluster.k8s.appEnableRestV1Hint')}
             </p>

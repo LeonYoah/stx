@@ -62,11 +62,6 @@ function sortValue(row: OperatorRow, key: SortKey): number {
   }
 }
 
-/**
- * 算子列表（对照 Flink job-overview-list）：各列可排序，点行与点节点等价；SeaTunnel 没有的子任务 / 并行度 / 每算子时间不展示。
- * Operator list (modeled on Flink's job-overview-list): sortable columns and row clicks equal node clicks; subtasks,
- * per-operator parallelism and timings that SeaTunnel lacks are omitted.
- */
 export function OperatorList({
   vertices,
   mode,
@@ -146,7 +141,7 @@ export function OperatorList({
               onClick={() => onSelectVertex(selected ? null : row.vertex.vertexId)}
               data-state={selected ? 'selected' : undefined}
             >
-              <TableCell className={cn('sticky left-0 max-w-[320px] bg-background px-2 py-1.5', selected && 'bg-primary/5')}>
+              <TableCell className={cn('sticky left-0 max-w-[320px] overflow-hidden bg-background px-2 py-1.5', selected && 'bg-primary/5')}>
                 <div className='flex min-w-0 items-center gap-1.5'>
                   <span className='font-mono text-[10px] text-muted-foreground'>#{row.vertex.vertexId}</span>
                   <span className='truncate font-medium' title={row.vertex.rawName}>

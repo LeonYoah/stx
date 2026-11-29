@@ -25,6 +25,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/LeonYoah/stx/agent/internal/javaenv"
 	processmanager "github.com/LeonYoah/stx/agent/internal/process"
@@ -34,66 +35,138 @@ import (
 // stxJavaProxyMainClass is the proxy entry class, identical to APP_MAIN in scripts/stx-java-proxy.sh.
 const stxJavaProxyMainClass = "io.github.leonyoah.stx.proxy.StxJavaProxyApplication"
 
-// stxJavaProxyExtraClasspathEnvVar 兼容脚本的 EXTRA_PROXY_CLASSPATH 追加路径。
-// stxJavaProxyExtraClasspathEnvVar keeps parity with the script's EXTRA_PROXY_CLASSPATH append.
-const stxJavaProxyExtraClasspathEnvVar = "EXTRA_PROXY_CLASSPATH"
+const (
+	stxJavaProxyExtraClasspathEnvVar = "EXTRA_PROXY_CLASSPATH"
+	stxJavaProxyConfDirEnvVar        = "STX_JAVA_PROXY_CONF_DIR"
+	stxJavaProxyEnvFileName          = "stx-java-proxy-env.sh"
+	stxJavaProxyXmxAliasPrefix       = "-Dstx.java.proxy.xmx="
+	stxJavaProxyEnvFileLoadTimeout   = 10 * time.Second
+)
 
-// stxJavaProxyClasspath 组装与脚本一致的 classpath：<installDir>/lib/*:starter.jar:<proxy jar>，
-// 末尾兼容 EXTRA_PROXY_CLASSPATH。
-// stxJavaProxyClasspath builds the same classpath as the script:
-// <installDir>/lib/*:starter.jar:<proxy jar>, honoring EXTRA_PROXY_CLASSPATH at the end.
-func stxJavaProxyClasspath(installDir, jarPath string) string {
+type stxJavaProxyLaunchSettings struct {
+	JvmOpts        string
+	ExtraClasspath string
+	Env            []string
+}
+
+func stxJavaProxyClasspath(installDir, jarPath, extraClasspath string) string {
 	classpath := strings.Join([]string{
 		filepath.Join(installDir, "lib", "*"),
 		filepath.Join(installDir, "starter", "seatunnel-starter.jar"),
 		jarPath,
 	}, string(os.PathListSeparator))
-	if extra := strings.TrimSpace(os.Getenv(stxJavaProxyExtraClasspathEnvVar)); extra != "" {
+	if extra := strings.TrimSpace(extraClasspath); extra != "" {
 		classpath += string(os.PathListSeparator) + extra
 	}
 	return classpath
 }
 
-// stxJavaProxyJVMArgs 组装 JVM 参数：未出现 -Xmx 时注入与脚本相同的默认堆 -Xms64m -Xmx512m。
-// stxJavaProxyJVMArgs assembles JVM arguments: when no -Xmx is present it injects the same
-// default heap as the script (-Xms64m -Xmx512m).
 func stxJavaProxyJVMArgs(jvmOpts string) []string {
 	args := strings.Fields(jvmOpts)
-	hasXmx := false
+	customXmx := ""
 	for _, arg := range args {
 		if strings.HasPrefix(arg, "-Xmx") {
-			hasXmx = true
-			break
+			return args
+		}
+		if customXmx == "" && strings.HasPrefix(arg, stxJavaProxyXmxAliasPrefix) {
+			customXmx = strings.TrimPrefix(arg, stxJavaProxyXmxAliasPrefix)
 		}
 	}
-	if !hasXmx {
-		args = append([]string{"-Xms64m", "-Xmx512m"}, args...)
+	if customXmx != "" {
+		return append(args, "-Xmx"+customXmx)
 	}
-	return args
+	return append([]string{"-Xms64m", "-Xmx512m"}, args...)
 }
 
-// buildSTXJavaProxyJavaArgv 组装 <java_home>/bin/java 的完整 argv：JVM 参数 + 端口 / SEATUNNEL_HOME
-// 系统属性 + -cp + 主类，与脚本最终 exec 的命令行等价。
-// buildSTXJavaProxyJavaArgv builds the full argv for <java_home>/bin/java: JVM flags + port and
-// SEATUNNEL_HOME system properties + -cp + main class, equivalent to the script's final exec line.
-func buildSTXJavaProxyJavaArgv(installDir, jarPath string, port int, jvmOpts string) []string {
-	argv := stxJavaProxyJVMArgs(jvmOpts)
+func buildSTXJavaProxyJavaArgv(installDir, jarPath string, port int, settings stxJavaProxyLaunchSettings) []string {
+	argv := stxJavaProxyJVMArgs(settings.JvmOpts)
 	argv = append(argv,
 		fmt.Sprintf("-Dstx.java.proxy.port=%d", port),
 		"-DSEATUNNEL_HOME="+installDir,
 		"-Dstx.java.proxy.seatunnel.home="+installDir,
-		"-cp", stxJavaProxyClasspath(installDir, jarPath),
+		"-cp", stxJavaProxyClasspath(installDir, jarPath, settings.ExtraClasspath),
 		stxJavaProxyMainClass,
 	)
 	return argv
 }
 
-// startSTXJavaProxyServiceDirect 不走脚本，直接用已解析的 java 二进制拉起代理：
-// stdout/stderr 追加到 stateDir/service.log，stdin 指向 /dev/null，进程脱离会话后立即落盘
-// service.pid / service.port / service.jvm_opts，再等健康端点。
-// startSTXJavaProxyServiceDirect launches the proxy with the resolved java binary without the
-// script: stdout/stderr append to stateDir/service.log, stdin is /dev/null, and after the
-// detached start it persists service.pid / service.port / service.jvm_opts before waiting for health.
+func stxJavaProxyHasEnvFiles(installDir, proxyHome string) bool {
+	candidates := []string{
+		filepath.Join(installDir, "config", "seatunnel-env.sh"),
+		filepath.Join(proxyHome, "conf", stxJavaProxyEnvFileName),
+		filepath.Join(proxyHome, "config", stxJavaProxyEnvFileName),
+		filepath.Join(installDir, "config", stxJavaProxyEnvFileName),
+	}
+	if confDir := strings.TrimSpace(os.Getenv(stxJavaProxyConfDirEnvVar)); confDir != "" {
+		candidates = append(candidates, filepath.Join(confDir, stxJavaProxyEnvFileName))
+	}
+	for _, candidate := range candidates {
+		if fileExists(candidate) {
+			return true
+		}
+	}
+	return false
+}
+
+const stxJavaProxyEnvFileLoaderScript = `install_dir="$1"; proxy_home="$2"
+if [ -f "${install_dir}/config/seatunnel-env.sh" ]; then
+  . "${install_dir}/config/seatunnel-env.sh" >/dev/null 2>&1 || exit 1
+fi
+proxy_env=""
+if [ -n "${STX_JAVA_PROXY_CONF_DIR:-}" ] && [ -f "${STX_JAVA_PROXY_CONF_DIR}/stx-java-proxy-env.sh" ]; then
+  proxy_env="${STX_JAVA_PROXY_CONF_DIR}/stx-java-proxy-env.sh"
+elif [ -f "${proxy_home}/conf/stx-java-proxy-env.sh" ]; then
+  proxy_env="${proxy_home}/conf/stx-java-proxy-env.sh"
+elif [ -f "${proxy_home}/config/stx-java-proxy-env.sh" ]; then
+  proxy_env="${proxy_home}/config/stx-java-proxy-env.sh"
+elif [ -f "${install_dir}/config/stx-java-proxy-env.sh" ]; then
+  proxy_env="${install_dir}/config/stx-java-proxy-env.sh"
+fi
+if [ -n "${proxy_env}" ]; then
+  . "${proxy_env}" >/dev/null 2>&1 || exit 1
+fi
+printf '%s\0%s\0%s\0' "${STX_JAVA_PROXY_JVM_OPTS:-}" "${JAVA_OPTS:-}" "${EXTRA_PROXY_CLASSPATH:-}"
+command -p env -0`
+
+func resolveSTXJavaProxyLaunchSettings(ctx context.Context, installDir string, pinnedEnv []string, jvmOpts string) (stxJavaProxyLaunchSettings, error) {
+	settings := stxJavaProxyLaunchSettings{
+		JvmOpts:        strings.TrimSpace(jvmOpts),
+		ExtraClasspath: strings.TrimSpace(os.Getenv(stxJavaProxyExtraClasspathEnvVar)),
+	}
+	proxyHome := resolveSTXJavaProxyHome(installDir)
+	if !stxJavaProxyHasEnvFiles(installDir, proxyHome) {
+		return settings, nil
+	}
+	loadCtx, cancel := context.WithTimeout(ctx, stxJavaProxyEnvFileLoadTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(loadCtx, "bash", "-c", stxJavaProxyEnvFileLoaderScript, "stx-java-proxy-env", installDir, proxyHome)
+	env := make([]string, 0, len(os.Environ())+len(pinnedEnv))
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "JAVA_OPTS=") && !strings.HasPrefix(kv, stxJavaProxyJvmOptsEnvVar+"=") {
+			env = append(env, kv)
+		}
+	}
+	cmd.Env = append(env, pinnedEnv...)
+	out, err := cmd.Output()
+	if err != nil {
+		return settings, fmt.Errorf("load stx-java-proxy env files for %s: %w", installDir, err)
+	}
+	fields := strings.Split(string(out), "\x00")
+	if len(fields) < 4 {
+		return settings, fmt.Errorf("load stx-java-proxy env files for %s: unexpected output", installDir)
+	}
+	if settings.JvmOpts == "" {
+		settings.JvmOpts = firstNonBlank(strings.TrimSpace(fields[0]), strings.TrimSpace(fields[1]))
+	}
+	settings.ExtraClasspath = strings.TrimSpace(fields[2])
+	for _, kv := range fields[3:] {
+		if strings.Contains(kv, "=") {
+			settings.Env = append(settings.Env, kv)
+		}
+	}
+	return settings, nil
+}
+
 func startSTXJavaProxyServiceDirect(
 	ctx context.Context,
 	installDir string,
@@ -137,13 +210,25 @@ func startSTXJavaProxyServiceDirect(
 	}
 	defer devNull.Close()
 
-	cmd := exec.Command(javaBin, buildSTXJavaProxyJavaArgv(installDir, jarPath, port, jvmOpts)...)
+	settings, err := resolveSTXJavaProxyLaunchSettings(ctx, installDir, stxJavaProxyServicePinnedEnv(installDir, jarPath, port, seatunnelVersion, jvmOpts), jvmOpts)
+	if err != nil {
+		return "", err
+	}
+
+	cmd := exec.Command(javaBin, buildSTXJavaProxyJavaArgv(installDir, jarPath, port, settings)...)
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
 	cmd.Stdin = devNull
 	processmanager.SetDetachedSession(cmd)
-	env := stxJavaProxyServiceEnv(installDir, jarPath, port, seatunnelVersion, jvmOpts)
+	env := settings.Env
+	if env == nil {
+		env = os.Environ()
+	}
+	env = append(env, stxJavaProxyServicePinnedEnv(installDir, jarPath, port, seatunnelVersion, settings.JvmOpts)...)
 	env = append(env, fmt.Sprintf("%s=%s", javaenv.EnvJavaBin, javaBin))
+	if settings.ExtraClasspath != "" {
+		env = append(env, fmt.Sprintf("%s=%s", stxJavaProxyExtraClasspathEnvVar, settings.ExtraClasspath))
+	}
 	if rt.JavaHome != "" {
 		env = append(env, "JAVA_HOME="+rt.JavaHome)
 	}
@@ -159,7 +244,6 @@ func startSTXJavaProxyServiceDirect(
 	if err := os.WriteFile(filepath.Join(stateDir, "service.port"), []byte(strconv.Itoa(port)+"\n"), 0o644); err != nil {
 		return "", fmt.Errorf("persist stx-java-proxy port: %w", err)
 	}
-	_ = os.WriteFile(filepath.Join(stateDir, "service.jvm_opts"), []byte(jvmOpts+"\n"), 0o644)
 	// 后台回收子进程：Release() 会让退出的 java 变成僵尸，kill(0) 仍判活、stop 探测失真；
 	// goroutine 里 Wait() 在退出时及时收尸，进程本身仍由 setsid 脱离会话。
 	// Reap the child in the background: after Release() an exited java stays a zombie so kill(0)
@@ -176,21 +260,32 @@ func startSTXJavaProxyServiceDirect(
 	return baseURL, nil
 }
 
-// stxJavaProxyServiceEnv 组装代理子进程环境：与脚本路径一致（SEATUNNEL_HOME、代理 home、jar、
-// 端口、代际与生效的 JVM 参数）。
-// stxJavaProxyServiceEnv assembles the child environment identically to the script path
-// (SEATUNNEL_HOME, proxy home, jar, port, epoch and effective JVM opts).
-func stxJavaProxyServiceEnv(installDir, jarPath string, port int, seatunnelVersion, jvmOpts string) []string {
-	env := append(
-		os.Environ(),
+func stxJavaProxyServicePinnedEnv(installDir, jarPath string, port int, seatunnelVersion, jvmOpts string) []string {
+	env := []string{
 		fmt.Sprintf("SEATUNNEL_HOME=%s", installDir),
 		fmt.Sprintf("%s=%s", stxJavaProxyHomeEnvVar, resolveSTXJavaProxyHome(installDir)),
 		fmt.Sprintf("%s=%s", stxJavaProxyJarEnvVar, jarPath),
 		fmt.Sprintf("%s=%d", stxJavaProxyPortEnvVar, port),
 		fmt.Sprintf("%s=%s", stxJavaProxyVersionEnvVar, defaultSTXJavaProxyVersion(seatunnelVersion)),
-	)
+	}
 	if strings.TrimSpace(jvmOpts) != "" {
 		env = append(env, fmt.Sprintf("%s=%s", stxJavaProxyJvmOptsEnvVar, jvmOpts))
 	}
 	return env
+}
+
+func stxJavaProxyShellExportPrefix(env []string) string {
+	var b strings.Builder
+	for _, kv := range env {
+		key, value, ok := strings.Cut(kv, "=")
+		if !ok || key == "" {
+			continue
+		}
+		b.WriteString("export ")
+		b.WriteString(key)
+		b.WriteString("='")
+		b.WriteString(strings.ReplaceAll(value, "'", `'\''`))
+		b.WriteString("'; ")
+	}
+	return b.String()
 }

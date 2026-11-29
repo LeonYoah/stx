@@ -41,13 +41,12 @@ func TestStxJavaProxyClasspath(t *testing.T) {
 	installDir := filepath.Join("/opt", "seatunnel-3.0.0")
 	jar := filepath.Join("/home", "lib", "stx-java-proxy-v3.jar")
 	want := filepath.Join(installDir, "lib", "*") + sep + filepath.Join(installDir, "starter", "seatunnel-starter.jar") + sep + jar
-	if got := stxJavaProxyClasspath(installDir, jar); got != want {
+	if got := stxJavaProxyClasspath(installDir, jar, ""); got != want {
 		t.Fatalf("classpath = %q, want %q", got, want)
 	}
 
-	t.Setenv(stxJavaProxyExtraClasspathEnvVar, "/extra/a.jar"+sep+"/extra/b.jar")
 	want += sep + "/extra/a.jar" + sep + "/extra/b.jar"
-	if got := stxJavaProxyClasspath(installDir, jar); got != want {
+	if got := stxJavaProxyClasspath(installDir, jar, "/extra/a.jar"+sep+"/extra/b.jar"); got != want {
 		t.Fatalf("classpath with EXTRA = %q, want %q", got, want)
 	}
 }
@@ -68,6 +67,18 @@ func TestStxJavaProxyJVMArgs(t *testing.T) {
 	if len(args) != 3 || args[2] != "-XX:+UseG1GC" {
 		t.Fatalf("caller opts must be preserved after defaults, got %v", args)
 	}
+	args = stxJavaProxyJVMArgs("-Dstx.java.proxy.xmx=1024m -Dfoo=bar")
+	if strings.Join(args, " ") != "-Dstx.java.proxy.xmx=1024m -Dfoo=bar -Xmx1024m" {
+		t.Fatalf("xmx alias must become -Xmx without default heap, got %v", args)
+	}
+	args = stxJavaProxyJVMArgs("-Dstx.java.proxy.xmx=1024m -Xmx2g")
+	if strings.Join(args, " ") != "-Dstx.java.proxy.xmx=1024m -Xmx2g" {
+		t.Fatalf("explicit -Xmx must win over the alias, got %v", args)
+	}
+	args = stxJavaProxyJVMArgs("-Dstx.java.proxy.xmx=")
+	if len(args) != 3 || args[1] != "-Xmx512m" {
+		t.Fatalf("empty alias must fall back to default heap, got %v", args)
+	}
 }
 
 // TestBuildSTXJavaProxyJavaArgv 校验完整 argv：端口 / SEATUNNEL_HOME 系统属性、-cp 与主类。
@@ -76,7 +87,7 @@ func TestStxJavaProxyJVMArgs(t *testing.T) {
 func TestBuildSTXJavaProxyJavaArgv(t *testing.T) {
 	installDir := filepath.Join("/opt", "seatunnel-3.0.0")
 	jar := filepath.Join("/home", "lib", "stx-java-proxy-v3.jar")
-	argv := buildSTXJavaProxyJavaArgv(installDir, jar, 18080, "-Dfoo=1")
+	argv := buildSTXJavaProxyJavaArgv(installDir, jar, 18080, stxJavaProxyLaunchSettings{JvmOpts: "-Dfoo=1"})
 	joined := strings.Join(argv, " ")
 	for _, marker := range []string{
 		"-Dstx.java.proxy.port=18080",
@@ -100,7 +111,7 @@ func TestBuildSTXJavaProxyJavaArgv(t *testing.T) {
 	if cpIdx <= 0 || mainIdx != len(argv)-1 || cpIdx+2 != mainIdx {
 		t.Fatalf("argv layout must be '... -cp <classpath> <main>', got %v", argv)
 	}
-	if argv[cpIdx+1] != stxJavaProxyClasspath(installDir, jar) {
+	if argv[cpIdx+1] != stxJavaProxyClasspath(installDir, jar, "") {
 		t.Fatalf("classpath arg = %q", argv[cpIdx+1])
 	}
 }
@@ -236,8 +247,8 @@ func TestStartSTXJavaProxyServiceDirectLifecycle(t *testing.T) {
 	if got, _ := os.ReadFile(filepath.Join(stateDir, "service.port")); strings.TrimSpace(string(got)) != strconv.Itoa(port) {
 		t.Fatalf("service.port = %q", got)
 	}
-	if got, _ := os.ReadFile(filepath.Join(stateDir, "service.jvm_opts")); strings.TrimSpace(string(got)) != "-Xmx128m" {
-		t.Fatalf("service.jvm_opts = %q", got)
+	if _, err := os.Stat(filepath.Join(stateDir, "service.jvm_opts")); !os.IsNotExist(err) {
+		t.Fatalf("direct launch must not persist service.jvm_opts itself, stat err = %v", err)
 	}
 
 	// 传给 java 的 argv：自定义 -Xmx 不重复注入，端口属性 / -cp / 主类齐备。
@@ -285,10 +296,6 @@ func TestStartSTXJavaProxyServiceDirectLifecycle(t *testing.T) {
 	}
 }
 
-// TestStartSTXJavaProxyServiceScriptOverride 显式 STX_JAVA_PROXY_SCRIPT 仍走脚本路径：
-// mock 脚本直接回显端口，验证旧测试契约不受影响。
-// TestStartSTXJavaProxyServiceScriptOverride: an explicit STX_JAVA_PROXY_SCRIPT keeps the script
-// path — the mock script echoes the port, proving the legacy contract is intact.
 func TestStartSTXJavaProxyServiceScriptOverride(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("mock script needs a POSIX shell / mock 脚本需要 POSIX shell")
@@ -297,19 +304,13 @@ func TestStartSTXJavaProxyServiceScriptOverride(t *testing.T) {
 	installDir := t.TempDir()
 	jarPath, stateDir := prepareProxyInstallDir(t, home, installDir)
 
-	// mock 脚本：从 STX_JAVA_PROXY_PORT 环境变量取端口应答健康检查（复用 python3）。
-	// The mock script reads STX_JAVA_PROXY_PORT from env and serves health on it (python3 again).
 	if _, err := exec.LookPath("python3"); err != nil {
 		t.Skip("python3 not available / 无 python3")
 	}
 	marker := filepath.Join(t.TempDir(), "script-used")
 	scriptPath := filepath.Join(t.TempDir(), "stx-java-proxy.sh")
-	// mock 脚本与真实 stx-java-proxy.sh 一样把 SEATUNNEL_HOME 注入代理命令行，
-	// 保证归属校验能识别进程所属 installDir。
-	// Like the real stx-java-proxy.sh, the mock injects SEATUNNEL_HOME into the proxy
-	// cmdline so ownership checks can attribute the process to its installDir.
 	script := `#!/bin/sh
-touch "` + marker + `"
+printf '%s' "${SEATUNNEL_HOME:-}" > "` + marker + `"
 exec python3 -c '
 import http.server,os,socketserver
 # io.github.leonyoah.stx.proxy.StxJavaProxyApplication
@@ -330,6 +331,13 @@ S(("127.0.0.1",port),H).serve_forever()
 		t.Fatal(err)
 	}
 
+	profileHome := t.TempDir()
+	profile := "export SEATUNNEL_HOME=/root/apache-seatunnel-stale\nexport STX_JAVA_PROXY_PORT=1\n"
+	if err := os.WriteFile(filepath.Join(profileHome, ".bash_profile"), []byte(profile), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", profileHome)
+
 	port := freeTCPPort(t)
 	t.Setenv(stxJavaProxyHomeEnvVar, home)
 	t.Setenv(stxJavaProxyScriptEnvVar, scriptPath)
@@ -349,8 +357,12 @@ S(("127.0.0.1",port),H).serve_forever()
 	if baseURL != stxJavaProxyServiceBaseURL(port) {
 		t.Fatalf("baseURL = %q", baseURL)
 	}
-	if !fileExists(marker) {
-		t.Fatal("STX_JAVA_PROXY_SCRIPT path must execute the script")
+	seenHome, err := os.ReadFile(marker)
+	if err != nil {
+		t.Fatalf("STX_JAVA_PROXY_SCRIPT path must execute the script: %v", err)
+	}
+	if string(seenHome) != installDir {
+		t.Fatalf("script SEATUNNEL_HOME = %q, want %q", seenHome, installDir)
 	}
 }
 
@@ -484,5 +496,207 @@ func TestManagedSTXJavaProxyDualInstallDirIsolation(t *testing.T) {
 	statusB, err = GetManagedSTXJavaProxyServiceStatus(ctx, installDirB)
 	if err != nil || statusB.Running || statusB.Healthy || statusB.PID != 0 {
 		t.Fatalf("stopped B must report running=false healthy=false pid=0, got %+v err=%v", statusB, err)
+	}
+}
+
+func TestSTXJavaProxyShellExportPrefixQuotesValues(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs a POSIX shell")
+	}
+	prefix := stxJavaProxyShellExportPrefix([]string{"SEATUNNEL_HOME=/opt/sea tunnel's $HOME", "broken"})
+	out, err := exec.Command("bash", "-c", prefix+`printf '%s' "$SEATUNNEL_HOME"`).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(out) != "/opt/sea tunnel's $HOME" {
+		t.Fatalf("SEATUNNEL_HOME = %q", out)
+	}
+}
+
+func TestSTXJavaProxyScriptLaunchRequested(t *testing.T) {
+	t.Setenv(stxJavaProxyScriptEnvVar, "/usr/local/lib/stx-agent/scripts/stx-java-proxy.sh")
+	t.Setenv(stxJavaProxyLaunchEnvVar, "")
+	if stxJavaProxyScriptLaunchRequested() {
+		t.Fatal("legacy STX_JAVA_PROXY_SCRIPT alone must not force the script launch")
+	}
+	t.Setenv(stxJavaProxyLaunchEnvVar, " Script ")
+	if !stxJavaProxyScriptLaunchRequested() {
+		t.Fatal("STX_JAVA_PROXY_LAUNCH=script must select the script launch")
+	}
+}
+
+func TestResolveSTXJavaProxyLaunchSettingsLoadsEnvFiles(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("env files need a POSIX shell")
+	}
+	home := t.TempDir()
+	installDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(installDir, "config"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(home, "conf"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	seatunnelEnv := "echo noisy\nJAVA_OPTS=\"-Xmx700m -Dseen.home=${SEATUNNEL_HOME}\"\nSEATUNNEL_HOME=/root/stale\n"
+	if err := os.WriteFile(filepath.Join(installDir, "config", "seatunnel-env.sh"), []byte(seatunnelEnv), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	proxyEnv := filepath.Join(home, "conf", stxJavaProxyEnvFileName)
+	if err := os.WriteFile(proxyEnv, []byte("EXTRA_PROXY_CLASSPATH=/extra/x.jar\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(installDir, "config", stxJavaProxyEnvFileName), []byte("EXTRA_PROXY_CLASSPATH=/ignored.jar\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(stxJavaProxyHomeEnvVar, home)
+	t.Setenv(stxJavaProxyConfDirEnvVar, "")
+	t.Setenv(stxJavaProxyExtraClasspathEnvVar, "")
+	t.Setenv("JAVA_OPTS", "-Xmx9g")
+	t.Setenv(stxJavaProxyJvmOptsEnvVar, "-Xmx8g")
+
+	pinned := stxJavaProxyServicePinnedEnv(installDir, "/proxy.jar", 18080, "2.3.13", "")
+	settings, err := resolveSTXJavaProxyLaunchSettings(context.Background(), installDir, pinned, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if settings.JvmOpts != "-Xmx700m -Dseen.home="+installDir {
+		t.Fatalf("JvmOpts = %q", settings.JvmOpts)
+	}
+	if settings.ExtraClasspath != "/extra/x.jar" {
+		t.Fatalf("ExtraClasspath = %q", settings.ExtraClasspath)
+	}
+
+	pinned = stxJavaProxyServicePinnedEnv(installDir, "/proxy.jar", 18080, "2.3.13", "-Xmx256m")
+	settings, err = resolveSTXJavaProxyLaunchSettings(context.Background(), installDir, pinned, "-Xmx256m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if settings.JvmOpts != "-Xmx256m" {
+		t.Fatalf("explicit opts must win over JAVA_OPTS, got %q", settings.JvmOpts)
+	}
+
+	if err := os.WriteFile(proxyEnv, []byte("STX_JAVA_PROXY_JVM_OPTS=\"$STX_JAVA_PROXY_JVM_OPTS -Dfrom.file=1\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	settings, err = resolveSTXJavaProxyLaunchSettings(context.Background(), installDir, pinned, "-Xmx256m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if settings.JvmOpts != "-Xmx256m" {
+		t.Fatalf("explicit opts must win over env file STX_JAVA_PROXY_JVM_OPTS, got %q", settings.JvmOpts)
+	}
+	settings, err = resolveSTXJavaProxyLaunchSettings(context.Background(), installDir, stxJavaProxyServicePinnedEnv(installDir, "/proxy.jar", 18080, "2.3.13", ""), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if settings.JvmOpts != "-Dfrom.file=1" {
+		t.Fatalf("env file STX_JAVA_PROXY_JVM_OPTS = %q", settings.JvmOpts)
+	}
+}
+
+func TestResolveSTXJavaProxyLaunchSettingsFollowsConfDirAndExports(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("env files need a POSIX shell")
+	}
+	home := t.TempDir()
+	installDir := t.TempDir()
+	confDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(installDir, "config"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(home, "conf"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(installDir, "config", "seatunnel-env.sh"), []byte("STX_JAVA_PROXY_CONF_DIR="+confDir+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "conf", stxJavaProxyEnvFileName), []byte("EXTRA_PROXY_CLASSPATH=/ignored.jar\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(confDir, stxJavaProxyEnvFileName), []byte("EXTRA_PROXY_CLASSPATH=/custom.jar\nexport STX_CONNECTOR_PATHS=/opt/connectors\nexport PATH=/nonexistent\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(stxJavaProxyHomeEnvVar, home)
+	t.Setenv(stxJavaProxyConfDirEnvVar, "")
+	t.Setenv(stxJavaProxyExtraClasspathEnvVar, "")
+	t.Setenv("STX_CONNECTOR_PATHS", "")
+
+	settings, err := resolveSTXJavaProxyLaunchSettings(context.Background(), installDir, stxJavaProxyServicePinnedEnv(installDir, "/proxy.jar", 18080, "2.3.13", ""), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if settings.ExtraClasspath != "/custom.jar" {
+		t.Fatalf("ExtraClasspath = %q, want the STX_JAVA_PROXY_CONF_DIR file set by seatunnel-env.sh", settings.ExtraClasspath)
+	}
+	found := false
+	for _, kv := range settings.Env {
+		if kv == "STX_CONNECTOR_PATHS=/opt/connectors" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("exported STX_CONNECTOR_PATHS must reach the proxy env, got %v", settings.Env)
+	}
+}
+
+func TestEnsureSTXJavaProxyServiceLegacyScriptEnvUsesDirectLaunch(t *testing.T) {
+	home := t.TempDir()
+	installDir := t.TempDir()
+	capture := filepath.Join(t.TempDir(), "argv.txt")
+	jdk := writeFakeJavaProxyJDK(t, filepath.Join(t.TempDir(), "jdk17"), capture)
+	_, stateDir := prepareProxyInstallDir(t, home, installDir)
+	if err := os.WriteFile(filepath.Join(stateDir, "service.jvm_opts"), []byte("\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(home, "conf"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "conf", stxJavaProxyEnvFileName), []byte("EXTRA_PROXY_CLASSPATH=/extra/x.jar\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(t.TempDir(), "script-used")
+	legacyScript := filepath.Join(t.TempDir(), "stx-java-proxy.sh")
+	if err := os.WriteFile(legacyScript, []byte("#!/bin/sh\ntouch \""+marker+"\"\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv(stxJavaProxyHomeEnvVar, home)
+	t.Setenv(stxJavaProxyScriptEnvVar, legacyScript)
+	t.Setenv(stxJavaProxyLaunchEnvVar, "")
+	t.Setenv(stxJavaProxyConfDirEnvVar, "")
+	t.Setenv(stxJavaProxyEndpointEnvVar, "")
+	t.Setenv(stxJavaProxyJarEnvVar, "")
+	t.Setenv(stxJavaProxyPortEnvVar, "")
+	t.Setenv(stxJavaProxyExtraClasspathEnvVar, "")
+	t.Setenv("JAVA_OPTS", "-Xmx9g")
+	t.Setenv(stxJavaProxyJvmOptsEnvVar, "-Dstx.java.proxy.xmx=300m")
+
+	ctx := javaenv.WithHome(context.Background(), jdk)
+	port := freeTCPPort(t)
+	if _, err := ensureSTXJavaProxyService(ctx, installDir, "2.3.13", port); err != nil {
+		t.Fatalf("ensure: %v", err)
+	}
+	t.Cleanup(func() { _, _ = StopManagedSTXJavaProxyService(context.Background(), installDir) })
+
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("legacy STX_JAVA_PROXY_SCRIPT must not be executed, stat err = %v", err)
+	}
+	var argvText string
+	for i := 0; i < 40; i++ {
+		if data, err := os.ReadFile(capture); err == nil && len(data) > 0 {
+			argvText = string(data)
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	for _, want := range []string{"-Xmx300m", "/extra/x.jar", "-DSEATUNNEL_HOME=" + installDir} {
+		if !strings.Contains(argvText, want) {
+			t.Fatalf("argv missing %q: %q", want, argvText)
+		}
+	}
+	for _, unwanted := range []string{"-Xmx9g", "-Xmx512m"} {
+		if strings.Contains(argvText, unwanted) {
+			t.Fatalf("argv must not contain %q: %q", unwanted, argvText)
+		}
 	}
 }

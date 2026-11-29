@@ -90,6 +90,29 @@ describe('getClusterCapabilities', () => {
     expect(caps.supportsEventChannel).toBe(true);
     expect(caps.supportsLifecycleOps).toBe(false);
     expect(caps.canEdit).toBe(true);
+    expect(caps.canEditConfigs).toBe(true);
+
+    const extCaps = getClusterCapabilities(
+      'kubernetes_application_template',
+      false,
+      'external_ref',
+    );
+    expect(extCaps.canEdit).toBe(true);
+    expect(extCaps.canEditConfigs).toBe(false);
+
+    const extFromCluster = getClusterCapabilitiesFromCluster({
+      infra_type: 'kubernetes_application_template',
+      config: {
+        kubernetes_application: {
+          config_source: {
+            mode: 'external_ref',
+            configmap_name: 'ext-cm',
+          },
+        },
+      },
+    });
+    expect(extFromCluster.canEdit).toBe(true);
+    expect(extFromCluster.canEditConfigs).toBe(false);
   });
 
   it('derives capabilities for kubernetes_application_instance clusters', () => {

@@ -211,7 +211,7 @@ describe('MetricsDialogContent', () => {
     expect(screen.getByText(copy.noMetricsOutput)).toBeInTheDocument();
   });
 
-  it('shows honest terminal metrics hints for empty and incomplete kubernetes_application jobs', () => {
+  it('shows compact terminal snapshot badge with HelpPopover instead of large alert for kubernetes_application jobs', async () => {
     const emptyAppJob = job({
       status: 'success',
       submit_spec: {
@@ -221,8 +221,10 @@ describe('MetricsDialogContent', () => {
     });
     const {rerender} = renderSnapshot(emptyAppJob);
     expect(screen.getByTestId('metrics-k8s-app-hint')).toHaveTextContent(
-      copy.noMetricsK8sAppHint,
+      copy.noMetricsK8sAppCompact,
     );
+    fireEvent.click(screen.getByTestId('metrics-k8s-app-hint-help'));
+    expect(await screen.findByText(copy.noMetricsK8sAppHint)).toBeInTheDocument();
 
     const incompleteAppJob = job({
       status: 'success',
@@ -240,12 +242,13 @@ describe('MetricsDialogContent', () => {
         <MetricsDialogContent job={incompleteAppJob} />
       </NextIntlClientProvider>,
     );
-    expect(
-      screen.getByTestId('metrics-k8s-app-incomplete-hint'),
-    ).toHaveTextContent(copy.noMetricsK8sAppIncompleteTitle);
-    expect(
-      screen.getByTestId('metrics-k8s-app-incomplete-hint'),
-    ).toHaveTextContent(copy.k8sAppTerminalMetricsSnapshotHint);
+    expect(screen.queryByTestId('metrics-k8s-app-incomplete-hint')).toBeNull();
+    expect(screen.getByTestId('metrics-k8s-app-snapshot-badge')).toHaveTextContent(
+      copy.k8sAppPreExitSnapshotBadge,
+    );
+    fireEvent.click(screen.getByTestId('metrics-k8s-app-snapshot-help'));
+    expect(await screen.findByText(copy.noMetricsK8sAppIncompleteTitle)).toBeInTheDocument();
+    expect(screen.getByText(copy.k8sAppTerminalMetricsSnapshotHint)).toBeInTheDocument();
 
     const completeAppJob = job({
       status: 'success',
@@ -261,14 +264,11 @@ describe('MetricsDialogContent', () => {
         <MetricsDialogContent job={completeAppJob} />
       </NextIntlClientProvider>,
     );
-    const snapshotAlerts = screen.getAllByTestId('metrics-k8s-app-incomplete-hint');
-    expect(snapshotAlerts).toHaveLength(1);
-    expect(snapshotAlerts[0]).toHaveTextContent(
-      copy.k8sAppTerminalMetricsSnapshotTitle,
+    expect(screen.queryByTestId('metrics-k8s-app-incomplete-hint')).toBeNull();
+    expect(screen.getByTestId('metrics-k8s-app-snapshot-badge')).toHaveTextContent(
+      copy.k8sAppPreExitSnapshotBadge,
     );
-    expect(snapshotAlerts[0]).toHaveTextContent(
-      copy.k8sAppTerminalMetricsSnapshotHint,
-    );
+    expect(await screen.findByText(copy.k8sAppTerminalMetricsSnapshotTitle)).toBeInTheDocument();
 
     const runningAppJob = job({
       status: 'running',
@@ -285,5 +285,6 @@ describe('MetricsDialogContent', () => {
       </NextIntlClientProvider>,
     );
     expect(screen.queryByTestId('metrics-k8s-app-incomplete-hint')).toBeNull();
+    expect(screen.queryByTestId('metrics-k8s-app-snapshot-badge')).toBeNull();
   });
 });

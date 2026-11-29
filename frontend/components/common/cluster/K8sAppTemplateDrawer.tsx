@@ -809,6 +809,8 @@ export function K8sAppTemplateDrawer({
                   onConfigChanged={() => void loadTemplate({silent: true})}
                   isKubernetes={caps.isKubernetes}
                   isK8sAppTemplate={caps.isK8sAppTemplate}
+                  readOnly={!caps.canEditConfigs}
+                  appConfigSourceMode={appConfigSource.mode}
                   k8sConfigMapName={k8sConfigMapName || undefined}
                 />
               </div>

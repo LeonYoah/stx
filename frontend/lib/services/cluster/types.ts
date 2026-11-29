@@ -1018,6 +1018,14 @@ export interface K8sAppEphemeralCleanupResult {
   skipped: number;
 }
 
+export interface ResetK8sAppConfigMapFileResult {
+  cluster_id: number;
+  file_name: string;
+  mode: 'stx_managed' | 'image_default';
+  configmap_name: string;
+  files: string[];
+}
+
 export interface K8sAppJobOverrides {
   worker_count?: number;
   worker_slots?: number;

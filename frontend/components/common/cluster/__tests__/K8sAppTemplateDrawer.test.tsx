@@ -58,13 +58,21 @@ vi.mock('../ClusterConfigs', () => ({
     isKubernetes,
     isK8sAppTemplate,
     k8sConfigMapName,
+    readOnly,
+    appConfigSourceMode,
   }: {
     clusterId: number;
     isKubernetes?: boolean;
     isK8sAppTemplate?: boolean;
     k8sConfigMapName?: string;
+    readOnly?: boolean;
+    appConfigSourceMode?: string;
   }) => (
-    <div data-testid='cluster-configs-stub'>
+    <div
+      data-testid='cluster-configs-stub'
+      data-readonly={String(Boolean(readOnly))}
+      data-source-mode={appConfigSourceMode || ''}
+    >
       configs:{clusterId}:k8s={String(isKubernetes)}:tpl=
       {String(isK8sAppTemplate)}:cm={k8sConfigMapName || ''}
     </div>
@@ -525,5 +533,28 @@ describe('K8sAppTemplateDrawer', () => {
     expect(
       screen.queryByTestId('template-drawer-expose-nodeport-status'),
     ).toBeNull();
+  });
+
+  it('passes readOnly=true and appConfigSourceMode=external_ref to ClusterConfigs for external_ref templates', async () => {
+    const base = makeTemplate();
+    const externalTpl: ClusterInfo = {
+      ...base,
+      config: {
+        kubernetes_application: {
+          ...(base.config?.kubernetes_application as Record<string, unknown>),
+          config_source: {
+            mode: 'external_ref',
+            configmap_name: 'team-ext-cfg',
+          },
+        },
+      },
+    };
+    getClusterSafe.mockResolvedValue({success: true, data: externalTpl});
+    render(<DrawerHarness initialPanel='configs' />);
+
+    const stub = await screen.findByTestId('cluster-configs-stub');
+    expect(stub).toHaveAttribute('data-readonly', 'true');
+    expect(stub).toHaveAttribute('data-source-mode', 'external_ref');
+    expect(stub).toHaveTextContent('cm=team-ext-cfg');
   });
 });

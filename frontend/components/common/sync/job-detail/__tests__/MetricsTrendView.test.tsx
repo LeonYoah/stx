@@ -361,7 +361,7 @@ describe('MetricsTrendView', () => {
     expect(screen.getByRole('button', {name: copy.rangeLifetime})).toHaveAttribute('aria-pressed', 'false');
   });
 
-  it('shows restrained snapshot notice only for terminal kubernetes_application jobs', async () => {
+  it('shows compact pre-exit snapshot badge with HelpPopover only for terminal kubernetes_application jobs', async () => {
     vi.mocked(SyncService.getJobTimeseries).mockResolvedValue(emptyPrometheus());
     const {unmount} = renderTrend(
       job({
@@ -369,9 +369,11 @@ describe('MetricsTrendView', () => {
         submit_spec: {cluster_id: 1, execution_backend: 'kubernetes_application'},
       }),
     );
-    expect(
-      await screen.findByTestId('metrics-trend-k8s-app-snapshot-hint'),
-    ).toHaveTextContent(copy.k8sAppTerminalSnapshotHint);
+    const badge = await screen.findByTestId('metrics-trend-k8s-app-snapshot-hint');
+    expect(badge).toHaveTextContent(copy.k8sAppPreExitSnapshotBadge);
+    expect(badge).not.toHaveTextContent(copy.k8sAppTerminalSnapshotHint);
+    fireEvent.click(screen.getByTestId('metrics-trend-k8s-app-snapshot-help'));
+    expect(await screen.findByText(copy.k8sAppTerminalSnapshotHint)).toBeInTheDocument();
     unmount();
 
     vi.mocked(SyncService.getJobTimeseries).mockResolvedValue({
@@ -387,18 +389,22 @@ describe('MetricsTrendView', () => {
     } as SyncJobTimeseries);
     const {unmount: unmountOff} = renderTrend(
       job({
+        id: 27,
         status: 'failed',
         submit_spec: {cluster_id: 1, execution_backend: 'kubernetes_application'},
       }),
     );
-    expect(
-      await screen.findByTestId('metrics-trend-k8s-app-snapshot-hint'),
-    ).toHaveTextContent(copy.k8sAppTerminalSnapshotHint);
+    await screen.findByText(copy.emptyTitle);
+    const offBadge = await screen.findByTestId('metrics-trend-k8s-app-snapshot-hint');
+    expect(offBadge).toHaveTextContent(copy.k8sAppPreExitSnapshotBadge);
+    fireEvent.click(screen.getByTestId('metrics-trend-k8s-app-snapshot-help'));
+    expect(await screen.findByText(copy.k8sAppTerminalSnapshotHint)).toBeInTheDocument();
     unmountOff();
 
     vi.mocked(SyncService.getJobTimeseries).mockResolvedValue(emptyPrometheus());
     renderTrend(
       job({
+        id: 28,
         status: 'running',
         submit_spec: {cluster_id: 1, execution_backend: 'kubernetes_application'},
       }),

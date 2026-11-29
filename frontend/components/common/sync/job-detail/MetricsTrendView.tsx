@@ -19,7 +19,7 @@
 
 import {useCallback, useEffect, useMemo, useState, type CSSProperties, type ReactNode} from 'react';
 import {useTranslations} from 'next-intl';
-import {Activity, HelpCircle} from 'lucide-react';
+import {Activity} from 'lucide-react';
 import {BarChart} from '@/components/arc/bar-chart/bar-chart';
 import {BrushChart} from '@/components/arc/brush-chart/brush-chart';
 import {DonutChart} from '@/components/arc/donut-chart/donut-chart';
@@ -28,6 +28,7 @@ import SegmentedControl from '@/components/arc/segmented-control/segmented-contr
 import {Switch} from '@/components/arc/switch/switch';
 import type {DateRange} from '@/components/arc/date-range-picker/date-range-picker';
 import {ArcDateRangePicker} from '@/components/common/layout/ArcDateRangePicker';
+import {HelpPopover} from '@/components/common/layout';
 import {useLocale} from '@/lib/i18n';
 import {cn} from '@/lib/utils';
 import {SankeyChart} from '@/components/charts/sankey-chart';
@@ -368,18 +369,29 @@ export function MetricsTrendView({job, active}: {job: SyncJobInstance | null; ac
 
   const showK8sAppTerminalHint =
     isK8sApplicationJob(job?.submit_spec) && isTerminalStatus(job?.status);
-  const k8sAppTerminalHint = showK8sAppTerminalHint ? (
-    <p
-      className='flex items-center gap-1.5 text-xs leading-relaxed text-muted-foreground'
+  const k8sAppTerminalBadge = showK8sAppTerminalHint ? (
+    <span
       data-testid='metrics-trend-k8s-app-snapshot-hint'
+      className='inline-flex shrink-0 items-center gap-1 rounded-md border border-border/70 bg-muted/50 px-2 py-0.5 text-[11px] font-medium text-muted-foreground'
     >
-      <HelpCircle className='size-3.5 shrink-0' aria-hidden />
-      <span>{t('k8sAppTerminalSnapshotHint')}</span>
-    </p>
+      <span>{t('k8sAppPreExitSnapshotBadge')}</span>
+      <HelpPopover
+        side='bottom'
+        align='end'
+        content={t('k8sAppTerminalSnapshotHint')}
+        label={t('k8sAppPreExitSnapshotBadge')}
+        data-testid='metrics-trend-k8s-app-snapshot-help'
+      />
+    </span>
   ) : null;
 
   const flowSection = flowSankey.totalLinks >= 2 ? (
-    <TrendSection title={t('charts.flow')} unit={t('unit.rows')} className='md:col-span-2'>
+    <TrendSection
+      title={t('charts.flow')}
+      unit={t('unit.rows')}
+      className='md:col-span-2'
+      badge={loading || !data || data.source === 'none' || data.reason === 'observability_disabled' || data.reason === 'prometheus_unavailable' ? k8sAppTerminalBadge : null}
+    >
       <SankeyChart
         nodes={flowSankey.nodes}
         links={flowSankey.links}
@@ -398,7 +410,6 @@ export function MetricsTrendView({job, active}: {job: SyncJobInstance | null; ac
     return (
       <div className='flex flex-col gap-4'>
         <div className='flex h-40 items-center justify-center text-sm text-muted-foreground'>{t('loading')}</div>
-        {flowSection ? k8sAppTerminalHint : null}
         {flowSection}
       </div>
     );
@@ -416,9 +427,11 @@ export function MetricsTrendView({job, active}: {job: SyncJobInstance | null; ac
             <div className='text-[15px] font-medium'>{disabled ? t('emptyTitle') : t('unavailableTitle')}</div>
             <p className='mt-2 text-[12.5px] leading-relaxed text-muted-foreground'>{disabled ? t('emptyBody') : t('unavailableBody')}</p>
             <p className='mt-5 border-t border-border pt-3 text-xs text-muted-foreground'>{t('emptySnapshotHint')}</p>
+            {!flowSection && k8sAppTerminalBadge ? (
+              <div className='mt-2 flex justify-center'>{k8sAppTerminalBadge}</div>
+            ) : null}
           </div>
         </div>
-        {flowSection ? k8sAppTerminalHint : null}
         {flowSection}
       </div>
     );
@@ -462,6 +475,7 @@ export function MetricsTrendView({job, active}: {job: SyncJobInstance | null; ac
           {loading ? ` · ${t('loading')}` : null}
         </span>
         <div className='ml-auto flex items-center gap-2 text-xs'>
+          {k8sAppTerminalBadge}
           <span className='text-muted-foreground'>{t('source')}</span>
           <span className='inline-flex items-center gap-1.5 rounded border border-border px-2 py-0.5'>
             <span className='h-1.5 w-1.5 rounded-full bg-emerald-500' />
@@ -474,8 +488,6 @@ export function MetricsTrendView({job, active}: {job: SyncJobInstance | null; ac
       </div>
 
       {error ? <div className='rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive'>{error}</div> : null}
-
-      {k8sAppTerminalHint}
 
       <HeroStrip job={job} data={data} t={t} />
 
@@ -643,12 +655,14 @@ function EngineObsEmpty({t}: {t: ReturnType<typeof useTranslations>}) {
 function TrendSection({
   title,
   unit,
+  badge,
   className,
   style,
   children,
 }: {
   title: string;
   unit?: string;
+  badge?: ReactNode;
   className?: string;
   style?: CSSProperties;
   children: ReactNode;
@@ -658,6 +672,7 @@ function TrendSection({
       <div className='mb-2 flex h-5 items-center gap-2'>
         <h3 className='text-[13px] font-medium'>{title}</h3>
         {unit ? <span className='text-[11.5px] text-muted-foreground'>{unit}</span> : null}
+        {badge ? <div className='ml-auto flex items-center'>{badge}</div> : null}
       </div>
       {children}
     </section>

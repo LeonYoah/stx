@@ -29,6 +29,7 @@ import {Popover, PopoverContent, PopoverTrigger} from '@/components/ui/popover';
 import {Table, TableBody, TableCell, TableHead, TableHeader, TableRow} from '@/components/ui/table';
 import {Tabs, TabsContent, TabsList, TabsTrigger} from '@/components/arc/tabs/tabs';
 import {HelpHint} from '@/components/common/HelpHint';
+import {HelpPopover} from '@/components/common/layout';
 import {cn} from '@/lib/utils';
 import type {SyncSinkSaveModePreviewTable} from '@/lib/services/sync';
 import {
@@ -472,23 +473,30 @@ export function DagNodeDrawer({
 
         {runtime ? (
           <TabsContent value='metrics' className='mt-0! h-full min-h-0 flex-1 overflow-auto px-3 py-3'>
-            <div className='flex items-center gap-2'>
-              <Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t('searchTables')} className='h-7 flex-1 text-xs' />
+            <div className='flex flex-wrap items-center gap-2'>
+              <Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t('searchTables')} className='h-7 min-w-[100px] flex-1 text-xs' />
               <Button variant={metricSort === 'count' ? 'secondary' : 'ghost'} size='sm' className='h-7 text-xs' onClick={() => setMetricSort('count')}>
                 {t('sortByCount')}
               </Button>
               <Button variant={metricSort === 'qps' ? 'secondary' : 'ghost'} size='sm' className='h-7 text-xs' onClick={() => setMetricSort('qps')}>
                 {t('sortByQps')}
               </Button>
+              {k8sAppTerminalSnapshot ? (
+                <span
+                  data-testid='dag-node-k8s-app-snapshot-hint'
+                  className='inline-flex shrink-0 items-center gap-1 rounded-md border border-border/70 bg-muted/50 px-2 py-0.5 text-[11px] font-medium text-muted-foreground'
+                >
+                  <span>{t('k8sAppPreExitSnapshotBadge')}</span>
+                  <HelpPopover
+                    side='bottom'
+                    align='end'
+                    content={t('k8sAppTerminalSnapshotHint')}
+                    label={t('k8sAppPreExitSnapshotBadge')}
+                    data-testid='dag-node-k8s-app-snapshot-help'
+                  />
+                </span>
+              ) : null}
             </div>
-            {k8sAppTerminalSnapshot ? (
-              <p
-                className='mt-2 text-[11px] leading-relaxed text-muted-foreground'
-                data-testid='dag-node-k8s-app-snapshot-hint'
-              >
-                {t('k8sAppTerminalSnapshotHint')}
-              </p>
-            ) : null}
             {vertex.type === 'transform' ? (
               <p className='mt-3 text-xs text-muted-foreground'>{t('transformNoMetrics')}</p>
             ) : (

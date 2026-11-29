@@ -2030,6 +2030,7 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
                 isK8sAppTemplate={clusterCaps.isK8sAppTemplate}
                 isK8sAppInstance={clusterCaps.isK8sAppInstance}
                 readOnly={!clusterCaps.canEditConfigs || isTerminalAppInstance}
+                appConfigSourceMode={getClusterAppConfigSource(cluster).mode}
                 k8sConfigMapName={k8sConfigMapName || undefined}
               />
               {clusterCaps.supportsEventChannel ? (

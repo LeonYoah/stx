@@ -24,6 +24,9 @@ import {ClusterConfigs} from '../ClusterConfigs';
 
 const getClusterConfigs = vi.hoisted(() => vi.fn());
 const getNodesSafe = vi.hoisted(() => vi.fn());
+const getK8sConfigDefaults = vi.hoisted(() => vi.fn());
+const updateK8sConfigMapFile = vi.hoisted(() => vi.fn());
+const resetK8sAppConfigMapFile = vi.hoisted(() => vi.fn());
 
 vi.mock('@/lib/services/config', async () => {
   const actual = await vi.importActual<typeof import('@/lib/services/config')>(
@@ -43,6 +46,9 @@ vi.mock('@/lib/services', () => ({
     cluster: {
       getNodesSafe,
       switchJobLogModeSafe: vi.fn(),
+      getK8sConfigDefaults,
+      updateK8sConfigMapFile,
+      resetK8sAppConfigMapFile,
     },
   },
 }));
@@ -70,11 +76,48 @@ const log4j2Template: ConfigInfo = {
   updated_by: 1,
 };
 
+const STANDARD_APP_DEFAULTS: Record<string, string> = {
+  'seatunnel.yaml': 'seatunnel:\n  engine:\n    checkpoint:\n      interval: 10000',
+  'log4j2_client.properties': 'rootLogger.level = info',
+  'log4j2.properties': 'rootLogger.level = info',
+  jvm_options: '-Xms2g\n-Xmx2g',
+  jvm_master_options: '-Xms2g\n-Xmx2g',
+  jvm_worker_options: '-Xms4g\n-Xmx4g',
+  'hazelcast-master.yaml': 'hazelcast:\n  network:\n    port:\n      port: 5801',
+  'hazelcast-worker.yaml': 'hazelcast:\n  network:\n    port:\n      port: 5802',
+  'hazelcast.yaml': 'hazelcast:\n  cluster-name: seatunnel',
+};
+
+function makeTemplateConfig(fileName: string, content: string): ConfigInfo {
+  return {
+    id: 0,
+    cluster_id: 31,
+    host_id: null,
+    config_type: fileName as ConfigType,
+    file_path: fileName,
+    content,
+    version: 1,
+    is_template: true,
+    match_template: true,
+    updated_at: '2026-11-28T00:00:00Z',
+    updated_by: 1,
+  };
+}
+
 describe('ClusterConfigs', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     getClusterConfigs.mockResolvedValue([log4j2Template]);
     getNodesSafe.mockResolvedValue({success: true, data: []});
+    getK8sConfigDefaults.mockResolvedValue({});
+    updateK8sConfigMapFile.mockResolvedValue(undefined);
+    resetK8sAppConfigMapFile.mockResolvedValue({
+      cluster_id: 31,
+      file_name: 'seatunnel.yaml',
+      mode: 'image_default',
+      configmap_name: '',
+      files: [],
+    });
   });
 
   it('hides the bare-metal log4j2 job log mode switcher on Kubernetes clusters', async () => {
@@ -185,7 +228,7 @@ describe('ClusterConfigs', () => {
 
     const tplHint = await screen.findByTestId('cluster-configs-app-partial-hint');
     expect(tplHint.textContent).toContain(
-      zhMessages.cluster.k8s.appConfigsPartialHint,
+      zhMessages.cluster.k8s.appConfigsManagedShortHint,
     );
     firstRender.unmount();
 
@@ -225,5 +268,253 @@ describe('ClusterConfigs', () => {
       expect(getClusterConfigs).toHaveBeenCalledWith(14);
     });
     expect(screen.queryByTestId('cluster-configs-app-partial-hint')).toBeNull();
+  });
+
+  it('lists all 9 standard files on K8s App template, previews image defaults, and saves single-file overrides', async () => {
+    getClusterConfigs.mockResolvedValue([]);
+    getK8sConfigDefaults.mockResolvedValue(STANDARD_APP_DEFAULTS);
+    const onConfigChanged = vi.fn();
+
+    render(
+      <NextIntlClientProvider locale='zh' messages={zhMessages}>
+        <ClusterConfigs
+          clusterId={31}
+          deploymentMode='separated'
+          isKubernetes={true}
+          isK8sAppTemplate={true}
+          appConfigSourceMode='image_default'
+          onConfigChanged={onConfigChanged}
+        />
+      </NextIntlClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(getK8sConfigDefaults).toHaveBeenCalledWith(31);
+    });
+
+    for (const fileName of Object.keys(STANDARD_APP_DEFAULTS)) {
+      const btn = screen.getByTestId(`cluster-configs-file-${fileName}`);
+      expect(btn).toBeInTheDocument();
+      expect(btn).toHaveTextContent(
+        zhMessages.cluster.k8s.appConfigImageDefaultBadge,
+      );
+    }
+    expect(
+      screen.getByTestId('cluster-configs-file-log4j2_client.properties'),
+    ).toHaveTextContent(ConfigTypeNames[ConfigType.LOG4J2_CLIENT]);
+
+    fireEvent.click(screen.getByTestId('cluster-configs-file-jvm_master_options'));
+    expect(screen.getByTestId('cluster-configs-template-content')).toHaveTextContent(
+      '-Xms2g',
+    );
+    expect(screen.queryByTestId('cluster-configs-app-reset-file')).toBeNull();
+    expect(screen.queryByTestId('cluster-configs-app-diff-toggle')).toBeNull();
+
+    const customizeBtn = screen.getByTestId('cluster-configs-template-edit');
+    expect(customizeBtn).toHaveTextContent(
+      zhMessages.cluster.k8s.appConfigCustomizeAction,
+    );
+    fireEvent.click(customizeBtn);
+
+    const textarea = await screen.findByTestId('cluster-configs-edit-content');
+    fireEvent.change(textarea, {target: {value: '-Xms3g\n-Xmx3g'}});
+
+    getClusterConfigs.mockResolvedValue([
+      makeTemplateConfig('jvm_master_options', '-Xms3g\n-Xmx3g'),
+    ]);
+    fireEvent.click(screen.getByTestId('cluster-configs-save-primary'));
+
+    await waitFor(() => {
+      expect(updateK8sConfigMapFile).toHaveBeenCalledTimes(1);
+    });
+    expect(updateK8sConfigMapFile).toHaveBeenCalledWith(
+      31,
+      'jvm_master_options',
+      '-Xms3g\n-Xmx3g',
+      false,
+    );
+    await waitFor(() => {
+      expect(onConfigChanged).toHaveBeenCalled();
+    });
+    expect(
+      screen.getByTestId('cluster-configs-file-jvm_master_options'),
+    ).toHaveTextContent(zhMessages.cluster.k8s.appConfigCustomizedBadge);
+    expect(
+      screen.getByTestId('cluster-configs-file-seatunnel.yaml'),
+    ).toHaveTextContent(zhMessages.cluster.k8s.appConfigImageDefaultBadge);
+  });
+
+  it('supports comparing with image default and resetting a single customized standard file', async () => {
+    const customSeatunnel =
+      'seatunnel:\n  engine:\n    checkpoint:\n      interval: 30000';
+    getClusterConfigs.mockResolvedValue([
+      makeTemplateConfig('seatunnel.yaml', customSeatunnel),
+    ]);
+    getK8sConfigDefaults.mockResolvedValue(STANDARD_APP_DEFAULTS);
+
+    render(
+      <NextIntlClientProvider locale='zh' messages={zhMessages}>
+        <ClusterConfigs
+          clusterId={31}
+          deploymentMode='separated'
+          isKubernetes={true}
+          isK8sAppTemplate={true}
+          appConfigSourceMode='stx_managed'
+          k8sConfigMapName='stx-app-cfg-demo'
+        />
+      </NextIntlClientProvider>,
+    );
+
+    const diffToggle = await screen.findByTestId('cluster-configs-app-diff-toggle');
+    fireEvent.click(diffToggle);
+    const diffView = await screen.findByTestId('cluster-configs-app-diff-view');
+    expect(diffView).toHaveTextContent('interval: 10000');
+    expect(diffView).toHaveTextContent('interval: 30000');
+    expect(diffView).toHaveTextContent('1 行有差异');
+
+    fireEvent.click(screen.getByTestId('cluster-configs-app-reset-file'));
+    const confirmBtn = await screen.findByRole('button', {
+      name: zhMessages.cluster.k8s.appConfigResetAction,
+    });
+    getClusterConfigs.mockResolvedValue([]);
+    fireEvent.click(confirmBtn);
+
+    await waitFor(() => {
+      expect(resetK8sAppConfigMapFile).toHaveBeenCalledWith(
+        31,
+        'seatunnel.yaml',
+      );
+    });
+    await waitFor(() => {
+      expect(
+        screen.getByTestId('cluster-configs-file-seatunnel.yaml'),
+      ).toHaveTextContent(zhMessages.cluster.k8s.appConfigImageDefaultBadge);
+    });
+  });
+
+  it('supports adding custom non-default files with validation and removing them via reset', async () => {
+    getClusterConfigs.mockResolvedValue([
+      makeTemplateConfig('krb5.conf', '[libdefaults]\n  default_realm = EXAMPLE.COM'),
+    ]);
+    getK8sConfigDefaults.mockResolvedValue(STANDARD_APP_DEFAULTS);
+
+    render(
+      <NextIntlClientProvider locale='zh' messages={zhMessages}>
+        <ClusterConfigs
+          clusterId={31}
+          deploymentMode='separated'
+          isKubernetes={true}
+          isK8sAppTemplate={true}
+          appConfigSourceMode='stx_managed'
+          k8sConfigMapName='stx-app-cfg-demo'
+        />
+      </NextIntlClientProvider>,
+    );
+
+    await screen.findByTestId('cluster-configs-file-krb5.conf');
+    fireEvent.click(screen.getByTestId('cluster-configs-add-custom-file'));
+
+    const nameInput = await screen.findByTestId('cluster-configs-custom-file-input');
+    fireEvent.change(nameInput, {target: {value: '../bad/path'}});
+    fireEvent.click(screen.getByTestId('cluster-configs-custom-file-confirm'));
+    expect(
+      screen.getAllByText(zhMessages.cluster.k8s.appConfigInvalidFileName).length,
+    ).toBeGreaterThan(0);
+
+    fireEvent.change(nameInput, {target: {value: 'core-site.xml'}});
+    fireEvent.click(screen.getByTestId('cluster-configs-custom-file-confirm'));
+
+    const editTextarea = await screen.findByTestId('cluster-configs-edit-content');
+    fireEvent.change(editTextarea, {target: {value: '<configuration/>'}});
+    getClusterConfigs.mockResolvedValue([
+      makeTemplateConfig('krb5.conf', '[libdefaults]'),
+      makeTemplateConfig('core-site.xml', '<configuration/>'),
+    ]);
+    fireEvent.click(screen.getByTestId('cluster-configs-save-primary'));
+
+    await waitFor(() => {
+      expect(updateK8sConfigMapFile).toHaveBeenCalledWith(
+        31,
+        'core-site.xml',
+        '<configuration/>',
+        false,
+      );
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('cluster-configs-template-content')).toHaveTextContent(
+        '<configuration/>',
+      );
+    });
+    expect(screen.queryByTestId('cluster-configs-app-diff-toggle')).toBeNull();
+    fireEvent.click(screen.getByTestId('cluster-configs-app-remove-file'));
+    const removeBtn = await screen.findByRole('button', {
+      name: zhMessages.cluster.k8s.appConfigRemoveAction,
+    });
+    getClusterConfigs.mockResolvedValue([makeTemplateConfig('krb5.conf', '[libdefaults]')]);
+    fireEvent.click(removeBtn);
+
+    await waitFor(() => {
+      expect(resetK8sAppConfigMapFile).toHaveBeenCalledWith(31, 'core-site.xml');
+    });
+  });
+
+  it('enforces readOnly UI and skips config-defaults for external_ref templates', async () => {
+    getClusterConfigs.mockResolvedValue([
+      makeTemplateConfig('seatunnel.yaml', 'seatunnel:\n  engine: {}'),
+    ]);
+
+    render(
+      <NextIntlClientProvider locale='zh' messages={zhMessages}>
+        <ClusterConfigs
+          clusterId={31}
+          deploymentMode='separated'
+          isKubernetes={true}
+          isK8sAppTemplate={true}
+          readOnly={true}
+          appConfigSourceMode='external_ref'
+          k8sConfigMapName='team-external-cm'
+        />
+      </NextIntlClientProvider>,
+    );
+
+    const hint = await screen.findByTestId('cluster-configs-external-readonly-hint');
+    expect(hint).toHaveTextContent(
+      zhMessages.cluster.k8s.appConfigsExternalReadOnlyHint,
+    );
+    expect(getK8sConfigDefaults).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('cluster-configs-template-edit')).toBeNull();
+    expect(screen.queryByTestId('cluster-configs-add-custom-file')).toBeNull();
+    expect(screen.queryByTestId('cluster-configs-app-reset-file')).toBeNull();
+    expect(screen.queryByTestId('cluster-configs-app-diff-toggle')).toBeNull();
+  });
+
+  it('degrades gracefully when config-defaults fails and still allows editing managed files', async () => {
+    getClusterConfigs.mockResolvedValue([
+      makeTemplateConfig('seatunnel.yaml', 'seatunnel:\n  engine: {}'),
+    ]);
+    getK8sConfigDefaults.mockRejectedValue(new Error('proxy stopped'));
+
+    render(
+      <NextIntlClientProvider locale='zh' messages={zhMessages}>
+        <ClusterConfigs
+          clusterId={31}
+          deploymentMode='separated'
+          isKubernetes={true}
+          isK8sAppTemplate={true}
+          appConfigSourceMode='stx_managed'
+          k8sConfigMapName='stx-app-cfg-demo'
+        />
+      </NextIntlClientProvider>,
+    );
+
+    const hint = await screen.findByTestId('cluster-configs-app-partial-hint');
+    expect(hint).toHaveTextContent(
+      zhMessages.cluster.k8s.appConfigsDefaultsUnavailableHint,
+    );
+    expect(screen.getByTestId('cluster-configs-template-edit')).toBeInTheDocument();
+    expect(screen.getByTestId('cluster-configs-template-content')).toHaveTextContent(
+      'seatunnel:',
+    );
   });
 });

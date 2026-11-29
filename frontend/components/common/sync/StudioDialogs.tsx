@@ -31,7 +31,6 @@ import {
   Lightbulb,
   Search,
 } from 'lucide-react';
-import {Alert} from '@/components/arc/alert/alert';
 import {Badge} from '@/components/ui/badge';
 import {Button} from '@/components/ui/button';
 import {
@@ -50,7 +49,7 @@ import {
 } from '@/components/ui/table';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {cn} from '@/lib/utils';
-import {ExpandableTextPanel} from '@/components/common/layout';
+import {ExpandableTextPanel, HelpPopover} from '@/components/common/layout';
 import type {SyncJobInstance, SyncValidateResult} from '@/lib/services/sync';
 import {
   buildMetricGroups,
@@ -535,17 +534,23 @@ export function MetricsDialogContent({job}: {job: SyncJobInstance | null}) {
 
   if (Object.keys(rawMetrics).length === 0) {
     return (
-      <div className='flex flex-col items-center justify-center gap-3 p-8 text-center text-sm text-muted-foreground'>
+      <div className='flex flex-col items-center justify-center gap-2 p-8 text-center text-sm text-muted-foreground'>
         <span>{t('noMetricsOutput')}</span>
         {isK8sApp ? (
-          <Alert
-            tone='info'
-            title={t('noMetricsK8sAppIncompleteTitle')}
-            className='max-w-xl text-left'
+          <div
             data-testid='metrics-k8s-app-hint'
+            className='inline-flex items-center gap-1.5 text-xs text-muted-foreground'
           >
-            {t('noMetricsK8sAppHint')}
-          </Alert>
+            <span>{t('noMetricsK8sAppCompact')}</span>
+            <HelpPopover
+              side='bottom'
+              align='center'
+              title={t('noMetricsK8sAppIncompleteTitle')}
+              content={t('noMetricsK8sAppHint')}
+              label={t('k8sAppPreExitSnapshotBadge')}
+              data-testid='metrics-k8s-app-hint-help'
+            />
+          </div>
         ) : null}
       </div>
     );
@@ -616,19 +621,6 @@ export function MetricsDialogContent({job}: {job: SyncJobInstance | null}) {
 
   return (
     <div className='space-y-5 overflow-auto pr-1 pt-3'>
-      {isK8sApp && isTerminalStatus ? (
-        <Alert
-          tone='info'
-          title={
-            incompleteK8sAppMetrics
-              ? t('noMetricsK8sAppIncompleteTitle')
-              : t('k8sAppTerminalMetricsSnapshotTitle')
-          }
-          data-testid='metrics-k8s-app-incomplete-hint'
-        >
-          {t('k8sAppTerminalMetricsSnapshotHint')}
-        </Alert>
-      ) : null}
       <div className='flex flex-wrap items-end gap-x-8 gap-y-3'>
         <MetricFlowKpi
           label={t('metricFlowKpiRead')}
@@ -678,15 +670,37 @@ export function MetricsDialogContent({job}: {job: SyncJobInstance | null}) {
             />
           ) : null}
         </MetricFlowKpi>
-        <div className='ml-auto flex min-w-0 items-center gap-2 pb-0.5'>
-          <span
-            aria-hidden
-            className='size-1.5 shrink-0 rounded-full'
-            style={{background: toneColor}}
-          />
-          <span className='text-xs' style={{color: toneColor}}>
-            {conclusion}
-          </span>
+        <div className='ml-auto flex min-w-0 flex-col items-end justify-between gap-1.5 self-stretch pb-0.5'>
+          {isK8sApp && isTerminalStatus ? (
+            <span
+              data-testid='metrics-k8s-app-snapshot-badge'
+              className='inline-flex items-center gap-1 rounded-md border border-border/70 bg-muted/50 px-2 py-0.5 text-[11px] font-medium text-muted-foreground'
+            >
+              <span>{t('k8sAppPreExitSnapshotBadge')}</span>
+              <HelpPopover
+                side='bottom'
+                align='end'
+                title={
+                  incompleteK8sAppMetrics
+                    ? t('noMetricsK8sAppIncompleteTitle')
+                    : t('k8sAppTerminalMetricsSnapshotTitle')
+                }
+                content={t('k8sAppTerminalMetricsSnapshotHint')}
+                label={t('k8sAppPreExitSnapshotBadge')}
+                data-testid='metrics-k8s-app-snapshot-help'
+              />
+            </span>
+          ) : null}
+          <div className='mt-auto flex min-w-0 items-center gap-2'>
+            <span
+              aria-hidden
+              className='size-1.5 shrink-0 rounded-full'
+              style={{background: toneColor}}
+            />
+            <span className='text-xs' style={{color: toneColor}}>
+              {conclusion}
+            </span>
+          </div>
         </div>
       </div>
 

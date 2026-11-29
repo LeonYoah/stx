@@ -119,6 +119,7 @@ function readNonEmptyString(...values: unknown[]): string {
 export function getClusterCapabilities(
   infraType?: string | null,
   autoRegistered?: boolean,
+  configSourceMode?: ClusterAppConfigSourceMode,
 ): ClusterCapabilities {
   const platform = getRuntimePlatform(infraType);
   const executionMode = getClusterExecutionMode(infraType);
@@ -137,6 +138,8 @@ export function getClusterCapabilities(
   });
 
   const nonPersistentApp = isK8sAppTemplate || isK8sAppInstance || isEphemeralApp;
+  const isExternalRefAppTemplate =
+    isK8sAppTemplate && configSourceMode === 'external_ref';
 
   return {
     platform,
@@ -165,15 +168,21 @@ export function getClusterCapabilities(
     supportsLifecycleOps: !nonPersistentApp,
     supportsAgentMonitorConfig: isBareMetal && !isEphemeralApp,
     canEdit: !isK8sAppInstance && !isEphemeralApp,
-    canEditConfigs: !isK8sAppInstance && !isEphemeralApp,
+    canEditConfigs:
+      !isK8sAppInstance && !isEphemeralApp && !isExternalRefAppTemplate,
     canDelete: true,
   };
 }
 
 export function getClusterCapabilitiesFromCluster(
-  cluster?: Pick<ClusterInfo, 'infra_type' | 'auto_registered'> | null,
+  cluster?: ClusterConfigCarrier | null,
 ): ClusterCapabilities {
-  return getClusterCapabilities(cluster?.infra_type, cluster?.auto_registered);
+  const configSourceMode = getClusterAppConfigSource(cluster).mode;
+  return getClusterCapabilities(
+    cluster?.infra_type,
+    cluster?.auto_registered,
+    configSourceMode,
+  );
 }
 
 export function isTerminalK8sAppInstance(

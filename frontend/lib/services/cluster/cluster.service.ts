@@ -73,6 +73,7 @@ import {
   K8sAppPrecheckResult,
   K8sAppRunInfo,
   K8sAppEphemeralCleanupResult,
+  ResetK8sAppConfigMapFileResult,
 } from './types';
 
 export class ClusterService extends BaseService {
@@ -1445,6 +1446,29 @@ export class ClusterService extends BaseService {
     if (response.data.error_msg) {
       throw new Error(response.data.error_msg);
     }
+  }
+
+  static async resetK8sAppConfigMapFile(
+    clusterId: number,
+    fileName: string,
+  ): Promise<ResetK8sAppConfigMapFileResult> {
+    const response = await apiClient.post<{
+      error_msg: string;
+      data: ResetK8sAppConfigMapFileResult;
+    }>(`${this.basePath}/${clusterId}/k8s/configmap/reset`, {
+      file_name: fileName,
+    });
+    if (response.data.error_msg) {
+      throw new Error(response.data.error_msg);
+    }
+    const payload = response.data.data;
+    return {
+      cluster_id: payload?.cluster_id ?? clusterId,
+      file_name: payload?.file_name ?? fileName,
+      mode: payload?.mode ?? 'image_default',
+      configmap_name: payload?.configmap_name ?? '',
+      files: Array.isArray(payload?.files) ? payload.files : [],
+    };
   }
 
   static async retryK8sJavaProxy(clusterId: number): Promise<K8sProxyStatus> {

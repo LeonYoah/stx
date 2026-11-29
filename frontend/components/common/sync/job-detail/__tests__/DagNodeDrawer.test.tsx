@@ -124,7 +124,7 @@ describe('DagNodeDrawer', () => {
     expect(await screen.findByRole('tooltip')).toHaveTextContent(labels.planPreviewHint);
   });
 
-  it('shows terminal K8s Application snapshot hint in metrics tab only when k8sAppTerminalSnapshot is true', () => {
+  it('shows compact pre-exit snapshot badge with HelpPopover in metrics tab only when k8sAppTerminalSnapshot is true', async () => {
     const labels = zh.workbenchStudio.jobDetail;
     const {rerender} = render(
       wrap(
@@ -139,9 +139,11 @@ describe('DagNodeDrawer', () => {
       ),
     );
     fireEvent.mouseDown(screen.getByRole('tab', {name: labels.tab.metrics}), {button: 0});
-    expect(
-      screen.getByTestId('dag-node-k8s-app-snapshot-hint'),
-    ).toHaveTextContent(labels.k8sAppTerminalSnapshotHint);
+    const badge = screen.getByTestId('dag-node-k8s-app-snapshot-hint');
+    expect(badge).toHaveTextContent(labels.k8sAppPreExitSnapshotBadge);
+    expect(badge).not.toHaveTextContent(labels.k8sAppTerminalSnapshotHint);
+    fireEvent.click(screen.getByTestId('dag-node-k8s-app-snapshot-help'));
+    expect(await screen.findByText(labels.k8sAppTerminalSnapshotHint)).toBeInTheDocument();
 
     rerender(
       wrap(

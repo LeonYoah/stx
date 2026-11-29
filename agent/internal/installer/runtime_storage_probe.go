@@ -801,16 +801,10 @@ func startSTXJavaProxyService(
 		effectiveJvmOpts = envVal
 	}
 
-	// scriptPath 为空说明未显式指定 STX_JAVA_PROXY_SCRIPT：Go 直接用 java 二进制拉起。
-	// An empty scriptPath means STX_JAVA_PROXY_SCRIPT was not set: launch java directly from Go.
 	if scriptPath == "" {
 		return startSTXJavaProxyServiceDirect(ctx, installDir, jarPath, stateDir, port, effectiveJvmOpts, seatunnelVersion)
 	}
 
-	// 当配置了节点 JDK 时，在 bash -lc 读取完 login profile 后再将 <java_home>/bin 置入 PATH 最前并导出 STX_JAVA_BIN，
-	// 确保即使旧版 stx-java-proxy.sh 直接 exec java，也会严格命中指定 JDK 而非 /usr/bin/java。
-	// When a node JDK is configured, prepend <java_home>/bin to PATH after bash -lc loads login profiles and export
-	// STX_JAVA_BIN so even legacy stx-java-proxy.sh scripts that run `exec java` still launch the specified JDK.
 	javaPrefix := ""
 	if resolved, resolveErr := javaenv.Resolve(javaenv.HomeFromContext(ctx)); resolveErr == nil && resolved != nil && resolved.Source == javaenv.SourceCustom && strings.TrimSpace(resolved.JavaBin) != "" {
 		javaBinDir := filepath.Dir(resolved.JavaBin)
@@ -821,9 +815,11 @@ func startSTXJavaProxyService(
 			javaBinDir,
 		)
 	}
+	pinnedEnv := stxJavaProxyServicePinnedEnv(installDir, jarPath, port, seatunnelVersion, effectiveJvmOpts)
 	command := fmt.Sprintf(
-		"%snohup bash %q -Dstx.java.proxy.port=%d >> %q 2>&1 < /dev/null & echo $!",
+		"%s%snohup bash %q -Dstx.java.proxy.port=%d >> %q 2>&1 < /dev/null & echo $!",
 		javaPrefix,
+		stxJavaProxyShellExportPrefix(pinnedEnv),
 		scriptPath,
 		port,
 		logPath,
@@ -832,7 +828,7 @@ func startSTXJavaProxyService(
 	defer cancel()
 
 	cmd := exec.CommandContext(startCtx, "bash", "-lc", command)
-	env := stxJavaProxyServiceEnv(installDir, jarPath, port, seatunnelVersion, effectiveJvmOpts)
+	env := append(os.Environ(), pinnedEnv...)
 	env = appendSTXJavaProxyJavaEnv(ctx, env)
 	cmd.Env = env
 	output, err := cmd.CombinedOutput()

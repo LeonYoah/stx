@@ -176,21 +176,36 @@ func startSTXJavaProxyServiceDirect(
 	return baseURL, nil
 }
 
-// stxJavaProxyServiceEnv 组装代理子进程环境：与脚本路径一致（SEATUNNEL_HOME、代理 home、jar、
-// 端口、代际与生效的 JVM 参数）。
-// stxJavaProxyServiceEnv assembles the child environment identically to the script path
-// (SEATUNNEL_HOME, proxy home, jar, port, epoch and effective JVM opts).
-func stxJavaProxyServiceEnv(installDir, jarPath string, port int, seatunnelVersion, jvmOpts string) []string {
-	env := append(
-		os.Environ(),
+func stxJavaProxyServicePinnedEnv(installDir, jarPath string, port int, seatunnelVersion, jvmOpts string) []string {
+	env := []string{
 		fmt.Sprintf("SEATUNNEL_HOME=%s", installDir),
 		fmt.Sprintf("%s=%s", stxJavaProxyHomeEnvVar, resolveSTXJavaProxyHome(installDir)),
 		fmt.Sprintf("%s=%s", stxJavaProxyJarEnvVar, jarPath),
 		fmt.Sprintf("%s=%d", stxJavaProxyPortEnvVar, port),
 		fmt.Sprintf("%s=%s", stxJavaProxyVersionEnvVar, defaultSTXJavaProxyVersion(seatunnelVersion)),
-	)
+	}
 	if strings.TrimSpace(jvmOpts) != "" {
 		env = append(env, fmt.Sprintf("%s=%s", stxJavaProxyJvmOptsEnvVar, jvmOpts))
 	}
 	return env
+}
+
+func stxJavaProxyServiceEnv(installDir, jarPath string, port int, seatunnelVersion, jvmOpts string) []string {
+	return append(os.Environ(), stxJavaProxyServicePinnedEnv(installDir, jarPath, port, seatunnelVersion, jvmOpts)...)
+}
+
+func stxJavaProxyShellExportPrefix(env []string) string {
+	var b strings.Builder
+	for _, kv := range env {
+		key, value, ok := strings.Cut(kv, "=")
+		if !ok || key == "" {
+			continue
+		}
+		b.WriteString("export ")
+		b.WriteString(key)
+		b.WriteString("='")
+		b.WriteString(strings.ReplaceAll(value, "'", `'\''`))
+		b.WriteString("'; ")
+	}
+	return b.String()
 }

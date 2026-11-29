@@ -285,10 +285,6 @@ func TestStartSTXJavaProxyServiceDirectLifecycle(t *testing.T) {
 	}
 }
 
-// TestStartSTXJavaProxyServiceScriptOverride 显式 STX_JAVA_PROXY_SCRIPT 仍走脚本路径：
-// mock 脚本直接回显端口，验证旧测试契约不受影响。
-// TestStartSTXJavaProxyServiceScriptOverride: an explicit STX_JAVA_PROXY_SCRIPT keeps the script
-// path — the mock script echoes the port, proving the legacy contract is intact.
 func TestStartSTXJavaProxyServiceScriptOverride(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("mock script needs a POSIX shell / mock 脚本需要 POSIX shell")
@@ -297,19 +293,13 @@ func TestStartSTXJavaProxyServiceScriptOverride(t *testing.T) {
 	installDir := t.TempDir()
 	jarPath, stateDir := prepareProxyInstallDir(t, home, installDir)
 
-	// mock 脚本：从 STX_JAVA_PROXY_PORT 环境变量取端口应答健康检查（复用 python3）。
-	// The mock script reads STX_JAVA_PROXY_PORT from env and serves health on it (python3 again).
 	if _, err := exec.LookPath("python3"); err != nil {
 		t.Skip("python3 not available / 无 python3")
 	}
 	marker := filepath.Join(t.TempDir(), "script-used")
 	scriptPath := filepath.Join(t.TempDir(), "stx-java-proxy.sh")
-	// mock 脚本与真实 stx-java-proxy.sh 一样把 SEATUNNEL_HOME 注入代理命令行，
-	// 保证归属校验能识别进程所属 installDir。
-	// Like the real stx-java-proxy.sh, the mock injects SEATUNNEL_HOME into the proxy
-	// cmdline so ownership checks can attribute the process to its installDir.
 	script := `#!/bin/sh
-touch "` + marker + `"
+printf '%s' "${SEATUNNEL_HOME:-}" > "` + marker + `"
 exec python3 -c '
 import http.server,os,socketserver
 # io.github.leonyoah.stx.proxy.StxJavaProxyApplication
@@ -330,6 +320,13 @@ S(("127.0.0.1",port),H).serve_forever()
 		t.Fatal(err)
 	}
 
+	profileHome := t.TempDir()
+	profile := "export SEATUNNEL_HOME=/root/apache-seatunnel-stale\nexport STX_JAVA_PROXY_PORT=1\n"
+	if err := os.WriteFile(filepath.Join(profileHome, ".bash_profile"), []byte(profile), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", profileHome)
+
 	port := freeTCPPort(t)
 	t.Setenv(stxJavaProxyHomeEnvVar, home)
 	t.Setenv(stxJavaProxyScriptEnvVar, scriptPath)
@@ -349,8 +346,12 @@ S(("127.0.0.1",port),H).serve_forever()
 	if baseURL != stxJavaProxyServiceBaseURL(port) {
 		t.Fatalf("baseURL = %q", baseURL)
 	}
-	if !fileExists(marker) {
-		t.Fatal("STX_JAVA_PROXY_SCRIPT path must execute the script")
+	seenHome, err := os.ReadFile(marker)
+	if err != nil {
+		t.Fatalf("STX_JAVA_PROXY_SCRIPT path must execute the script: %v", err)
+	}
+	if string(seenHome) != installDir {
+		t.Fatalf("script SEATUNNEL_HOME = %q, want %q", seenHome, installDir)
 	}
 }
 
@@ -484,5 +485,19 @@ func TestManagedSTXJavaProxyDualInstallDirIsolation(t *testing.T) {
 	statusB, err = GetManagedSTXJavaProxyServiceStatus(ctx, installDirB)
 	if err != nil || statusB.Running || statusB.Healthy || statusB.PID != 0 {
 		t.Fatalf("stopped B must report running=false healthy=false pid=0, got %+v err=%v", statusB, err)
+	}
+}
+
+func TestSTXJavaProxyShellExportPrefixQuotesValues(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs a POSIX shell")
+	}
+	prefix := stxJavaProxyShellExportPrefix([]string{"SEATUNNEL_HOME=/opt/sea tunnel's $HOME", "broken"})
+	out, err := exec.Command("bash", "-c", prefix+`printf '%s' "$SEATUNNEL_HOME"`).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(out) != "/opt/sea tunnel's $HOME" {
+		t.Fatalf("SEATUNNEL_HOME = %q", out)
 	}
 }

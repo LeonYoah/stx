@@ -77,8 +77,20 @@ export function RuntimeStorageEditor({
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const preserveNoticeRef = useRef(false);
+  const prevKindRef = useRef(kind);
+  const prevSpecKerberosRef = useRef(
+    Boolean(spec?.kerberos_principal || spec?.kerberos_keytab_file_path),
+  );
 
   useEffect(() => {
+    const kindChanged = prevKindRef.current !== kind;
+    prevKindRef.current = kind;
+    const nextSpecKerberos = Boolean(
+      spec?.kerberos_principal || spec?.kerberos_keytab_file_path,
+    );
+    const specKerberosChanged = prevSpecKerberosRef.current !== nextSpecKerberos;
+    prevSpecKerberosRef.current = nextSpecKerberos;
+
     const type = (
       spec?.storage_type ||
       (kind === 'imap' && spec && !spec.enabled ? 'DISABLED' : 'LOCAL_FILE')
@@ -101,9 +113,15 @@ export function RuntimeStorageEditor({
     setHaNamenodes(spec?.hdfs_ha_namenodes || 'nn1,nn2');
     setRpc1(spec?.hdfs_namenode_rpc_address_1 || '');
     setRpc2(spec?.hdfs_namenode_rpc_address_2 || '');
-    setKerberos(
-      Boolean(spec?.kerberos_principal || spec?.kerberos_keytab_file_path),
-    );
+    setKerberos((prev) => {
+      if (nextSpecKerberos) {
+        return true;
+      }
+      if (kindChanged || specKerberosChanged) {
+        return false;
+      }
+      return prev;
+    });
     setPrincipal(spec?.kerberos_principal || '');
     setKeytab(spec?.kerberos_keytab_file_path || '');
     setHdfsSitePath(spec?.hdfs_site_path || '');
@@ -288,7 +306,14 @@ export function RuntimeStorageEditor({
               <Checkbox
                 label={t('installer.hdfsKerberos')}
                 checked={kerberos}
-                onCheckedChange={(checked) => setKerberos(checked === true)}
+                onCheckedChange={(checked) => {
+                  const next = checked === true;
+                  setKerberos(next);
+                  if (!next) {
+                    setPrincipal('');
+                    setKeytab('');
+                  }
+                }}
               />
               {kerberos ? (
                 <div className='grid gap-4 md:grid-cols-2'>

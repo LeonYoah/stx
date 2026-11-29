@@ -17,6 +17,7 @@
 
 'use client';
 
+import {useEffect, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {Copy, Database} from 'lucide-react';
 import {Alert} from '@/components/arc/alert/alert';
@@ -49,8 +50,6 @@ export interface K8sSessionStoragePayload {
   extra?: Record<string, string>;
 }
 
-// 将通用的 CheckpointConfig / IMAPConfig 转为 K8s 后端 SessionStorageSpec 结构，确保 VM 与 K8s 向导复用同一存储模型。
-// Converts the shared CheckpointConfig / IMAPConfig shape into the K8s backend SessionStorageSpec payload.
 export function toK8sSessionStoragePayload(
   store: StorageFieldsValue,
   enabled: boolean,
@@ -133,12 +132,26 @@ function RemoteStorageFields({
   onPatch: (updates: Partial<StorageFieldsValue>) => void;
 }) {
   const t = useTranslations();
+  const hasKerberosValues =
+    Boolean(store.kerberos_principal) ||
+    Boolean(store.kerberos_keytab_file_path);
+  const [kerberosOpen, setKerberosOpen] = useState(hasKerberosValues);
+
+  useEffect(() => {
+    if (hasKerberosValues) {
+      setKerberosOpen(true);
+    }
+  }, [hasKerberosValues]);
+
+  useEffect(() => {
+    if (store.storage_type !== 'HDFS') {
+      setKerberosOpen(false);
+    }
+  }, [store.storage_type]);
 
   if (store.storage_type === 'HDFS') {
     const haEnabled = Boolean(store.hdfs_ha_enabled);
-    const kerberosEnabled =
-      Boolean(store.kerberos_principal) ||
-      Boolean(store.kerberos_keytab_file_path);
+    const kerberosEnabled = kerberosOpen || hasKerberosValues;
 
     return (
       <div className='space-y-2.5'>
@@ -223,15 +236,17 @@ function RemoteStorageFields({
           checked={kerberosEnabled}
           onCheckedChange={(checked) => {
             if (checked === true) {
+              setKerberosOpen(true);
               onPatch({
                 kerberos_principal: store.kerberos_principal || '',
                 kerberos_keytab_file_path: store.kerberos_keytab_file_path || '',
               });
               return;
             }
+            setKerberosOpen(false);
             onPatch({
-              kerberos_principal: undefined,
-              kerberos_keytab_file_path: undefined,
+              kerberos_principal: '',
+              kerberos_keytab_file_path: '',
             });
           }}
           label={t('installer.hdfsKerberos')}

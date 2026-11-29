@@ -15,14 +15,6 @@
  * limitations under the License.
  */
 
-/**
- * Configuration Step Component
- * 配置步骤组件
- *
- * Allows users to configure installation options.
- * 允许用户配置安装选项。
- */
-
 'use client';
 
 import {useEffect, useMemo, useRef, useState} from 'react';
@@ -113,7 +105,6 @@ interface InstallWizardConfig {
   clusterId: string;
   clusterPort: number;
   httpPort: number;
-  /** Managed stx-java-proxy listen port / 托管 stx-java-proxy 监听端口 */
   javaProxyPort: number;
   runtime: RuntimeEngineConfig;
   jvm: JVMConfig;
@@ -123,13 +114,9 @@ interface InstallWizardConfig {
 }
 
 interface ConfigStepProps {
-  /** Current configuration / 当前配置 */
   config: InstallWizardConfig;
-  /** Callback when configuration changes / 配置变化时的回调 */
   onConfigChange: (updates: Partial<InstallWizardConfig>) => void;
-  /** Host IDs used for connectivity validation / 用于联通性校验的主机 ID 列表 */
   hostIds?: Array<number | string>;
-  /** 主机总内存（字节），有值时参与堆上限校验 / Host total memory in bytes when available for heap checks */
   hostMemoryBytes?: number;
 }
 
@@ -148,8 +135,43 @@ export function ConfigStep({
   >({});
   const [validatingKind, setValidatingKind] =
     useState<RuntimeStorageValidationKind | null>(null);
+  const hasCheckpointKerberosValues =
+    Boolean(config.checkpoint.kerberos_principal) ||
+    Boolean(config.checkpoint.kerberos_keytab_file_path);
+  const [checkpointKerberosOpen, setCheckpointKerberosOpen] = useState(
+    hasCheckpointKerberosValues,
+  );
+  const hasImapKerberosValues =
+    Boolean(config.imap.kerberos_principal) ||
+    Boolean(config.imap.kerberos_keytab_file_path);
+  const [imapKerberosOpen, setImapKerberosOpen] = useState(
+    hasImapKerberosValues,
+  );
 
-  // Get available versions / 获取可用版本
+  useEffect(() => {
+    if (hasCheckpointKerberosValues) {
+      setCheckpointKerberosOpen(true);
+    }
+  }, [hasCheckpointKerberosValues]);
+
+  useEffect(() => {
+    if (config.checkpoint.storage_type !== 'HDFS') {
+      setCheckpointKerberosOpen(false);
+    }
+  }, [config.checkpoint.storage_type]);
+
+  useEffect(() => {
+    if (hasImapKerberosValues) {
+      setImapKerberosOpen(true);
+    }
+  }, [hasImapKerberosValues]);
+
+  useEffect(() => {
+    if (config.imap.storage_type !== 'HDFS') {
+      setImapKerberosOpen(false);
+    }
+  }, [config.imap.storage_type]);
+
   const availableVersions = packages?.versions || [];
   const localPackages = packages?.local_packages || [];
   const recommendedVersion = packages?.recommended_version;
@@ -162,8 +184,6 @@ export function ConfigStep({
     versionCapabilities?.supports_event_channel,
   );
 
-  // Unsupported SeaTunnel versions cannot use per_job; coerce to mixed.
-  // 不支持的 SeaTunnel 版本无法使用 per_job，回退为 mixed。
   useEffect(() => {
     if (!versionCapabilities || versionCapabilities.supports_job_log_mode) {
       return;
@@ -179,8 +199,6 @@ export function ConfigStep({
     });
   }, [versionCapabilities]);
 
-  // 3.0 及以上默认勾选事件通道；用户改过之后保留选择。低于 3.0 不写。
-  // 3.0+ defaults the event channel on; a user change is kept. Older versions leave it off.
   useEffect(() => {
     if (!versionCapabilities) {
       return;
@@ -201,7 +219,6 @@ export function ConfigStep({
     });
   }, [versionCapabilities]);
 
-  // Handle JVM config change / 处理 JVM 配置变化
   const handleJvmChange = (key: keyof JVMConfig, value: number) => {
     onConfigChange({
       jvm: {...config.jvm, [key]: value},
@@ -213,7 +230,6 @@ export function ConfigStep({
     return code ? t(heapFieldErrorKey(code)) : undefined;
   };
 
-  // Handle checkpoint config change / 处理检查点配置变化
   const handleCheckpointChange = (
     key: keyof CheckpointConfig,
     value: string | number | boolean | undefined,
@@ -405,7 +421,6 @@ export function ConfigStep({
   return (
     <ScrollArea className='h-[500px] pr-4'>
       <div className='space-y-6'>
-        {/* Install Mode / 安装模式 */}
         <Card>
           <CardHeader className='pb-3'>
             <CardTitle className='text-base flex items-center gap-2'>
@@ -419,7 +434,6 @@ export function ConfigStep({
           </CardHeader>
           <CardContent>
             <div className='grid grid-cols-2 gap-4'>
-              {/* Online mode / 在线模式 */}
               <div
                 className={cn(
                   'relative flex flex-col p-4 rounded-lg border-2 cursor-pointer transition-colors',
@@ -438,7 +452,6 @@ export function ConfigStep({
                 </p>
               </div>
 
-              {/* Offline mode / 离线模式 */}
               <div
                 className={cn(
                   'relative flex flex-col p-4 rounded-lg border-2 cursor-pointer transition-colors',
@@ -458,10 +471,8 @@ export function ConfigStep({
               </div>
             </div>
 
-            {/* Online mode options / 在线模式选项 */}
             {config.installMode === 'online' && (
               <div className='mt-4 space-y-4'>
-                {/* Mirror source / 镜像源 */}
                 <div className='space-y-2'>
                   <Label>{t('installer.mirrorSource')}</Label>
                   <Select
@@ -487,7 +498,6 @@ export function ConfigStep({
                   </Select>
                 </div>
 
-                {/* Version selection / 版本选择 */}
                 <div className='space-y-2'>
                   <Label>{t('installer.version')}</Label>
                   <Select
@@ -528,10 +538,8 @@ export function ConfigStep({
               </div>
             )}
 
-            {/* Offline mode options / 离线模式选项 */}
             {config.installMode === 'offline' && (
               <div className='mt-4 space-y-4'>
-                {/* Local package selection / 本地安装包选择 */}
                 <div className='space-y-2'>
                   <Label>{t('installer.selectPackage')}</Label>
                   {localPackages.length > 0 ? (
@@ -598,7 +606,6 @@ export function ConfigStep({
           </CardContent>
         </Card>
 
-        {/* Deployment Mode / 部署模式 */}
         <Card>
           <CardHeader className='pb-3'>
             <CardTitle className='text-base flex items-center gap-2'>
@@ -608,7 +615,6 @@ export function ConfigStep({
           </CardHeader>
           <CardContent>
             <div className='grid grid-cols-2 gap-4'>
-              {/* Hybrid mode / 混合模式 */}
               <div
                 className={cn(
                   'relative flex flex-col p-4 rounded-lg border-2 cursor-pointer transition-colors',
@@ -627,7 +633,6 @@ export function ConfigStep({
                 </p>
               </div>
 
-              {/* Separated mode / 分离模式 */}
               <div
                 className={cn(
                   'relative flex flex-col p-4 rounded-lg border-2 cursor-pointer transition-colors',
@@ -649,7 +654,6 @@ export function ConfigStep({
               </div>
             </div>
 
-            {/* Node role (for separated mode) / 节点角色（分离模式） */}
             {config.deploymentMode === 'separated' && (
               <div className='mt-4 space-y-2'>
                 <Label>{t('installer.nodeRole')}</Label>
@@ -676,7 +680,6 @@ export function ConfigStep({
           </CardContent>
         </Card>
 
-        {/* JVM Configuration / JVM 配置 */}
         <Card>
           <CardHeader className='pb-3'>
             <CardTitle className='text-base flex items-center gap-2'>
@@ -927,7 +930,6 @@ export function ConfigStep({
         </Card>
 
 
-        {/* Checkpoint Configuration / 检查点配置 */}
         <Card>
           <CardHeader className='pb-3'>
             <div className='flex items-start justify-between gap-3'>
@@ -1125,35 +1127,36 @@ export function ConfigStep({
                 <div className='flex items-center space-x-2'>
                   <Checkbox
                     id='checkpoint-hdfs-kerberos'
-                    checked={
-                      Boolean(config.checkpoint.kerberos_principal) ||
-                      Boolean(config.checkpoint.kerberos_keytab_file_path)
-                    }
+                    checked={checkpointKerberosOpen || hasCheckpointKerberosValues}
                     onCheckedChange={(checked) => {
                       if (checked === true) {
-                        handleCheckpointChange(
-                          'kerberos_principal',
-                          config.checkpoint.kerberos_principal || '',
-                        );
-                        handleCheckpointChange(
-                          'kerberos_keytab_file_path',
-                          config.checkpoint.kerberos_keytab_file_path || '',
-                        );
+                        setCheckpointKerberosOpen(true);
+                        onConfigChange({
+                          checkpoint: {
+                            ...config.checkpoint,
+                            kerberos_principal:
+                              config.checkpoint.kerberos_principal || '',
+                            kerberos_keytab_file_path:
+                              config.checkpoint.kerberos_keytab_file_path || '',
+                          },
+                        });
                         return;
                       }
-                      handleCheckpointChange('kerberos_principal', undefined);
-                      handleCheckpointChange(
-                        'kerberos_keytab_file_path',
-                        undefined,
-                      );
+                      setCheckpointKerberosOpen(false);
+                      onConfigChange({
+                        checkpoint: {
+                          ...config.checkpoint,
+                          kerberos_principal: '',
+                          kerberos_keytab_file_path: '',
+                        },
+                      });
                     }}
                   />
                   <Label htmlFor='checkpoint-hdfs-kerberos'>
                     {t('installer.hdfsKerberos')}
                   </Label>
                 </div>
-                {(Boolean(config.checkpoint.kerberos_principal) ||
-                  Boolean(config.checkpoint.kerberos_keytab_file_path)) && (
+                {(checkpointKerberosOpen || hasCheckpointKerberosValues) && (
                   <div className='grid grid-cols-2 gap-4 rounded-md border bg-muted/30 p-3'>
                     <div className='space-y-2'>
                       <Label>{t('installer.kerberosPrincipal')}</Label>
@@ -1390,7 +1393,6 @@ export function ConfigStep({
           </CardContent>
         </Card>
 
-        {/* IMAP Configuration / IMAP 配置 */}
         <Card>
           <CardHeader className='pb-3'>
             <div className='flex items-start justify-between gap-3'>
@@ -1416,7 +1418,6 @@ export function ConfigStep({
             </div>
           </CardHeader>
           <CardContent className='space-y-4'>
-            {/* 按场景只给一行建议 / One scenario-specific suggestion line */}
             <p
               className='flex items-center gap-1.5 text-xs text-muted-foreground'
               data-testid='install-imap-suggestion'
@@ -1600,35 +1601,36 @@ export function ConfigStep({
                     <div className='flex items-center space-x-2'>
                       <Checkbox
                         id='imap-hdfs-kerberos'
-                        checked={
-                          Boolean(config.imap.kerberos_principal) ||
-                          Boolean(config.imap.kerberos_keytab_file_path)
-                        }
+                        checked={imapKerberosOpen || hasImapKerberosValues}
                         onCheckedChange={(checked) => {
                           if (checked === true) {
-                            handleImapChange(
-                              'kerberos_principal',
-                              config.imap.kerberos_principal || '',
-                            );
-                            handleImapChange(
-                              'kerberos_keytab_file_path',
-                              config.imap.kerberos_keytab_file_path || '',
-                            );
+                            setImapKerberosOpen(true);
+                            onConfigChange({
+                              imap: {
+                                ...config.imap,
+                                kerberos_principal:
+                                  config.imap.kerberos_principal || '',
+                                kerberos_keytab_file_path:
+                                  config.imap.kerberos_keytab_file_path || '',
+                              },
+                            });
                             return;
                           }
-                          handleImapChange('kerberos_principal', undefined);
-                          handleImapChange(
-                            'kerberos_keytab_file_path',
-                            undefined,
-                          );
+                          setImapKerberosOpen(false);
+                          onConfigChange({
+                            imap: {
+                              ...config.imap,
+                              kerberos_principal: '',
+                              kerberos_keytab_file_path: '',
+                            },
+                          });
                         }}
                       />
                       <Label htmlFor='imap-hdfs-kerberos'>
                         {t('installer.hdfsKerberos')}
                       </Label>
                     </div>
-                    {(Boolean(config.imap.kerberos_principal) ||
-                      Boolean(config.imap.kerberos_keytab_file_path)) && (
+                    {(imapKerberosOpen || hasImapKerberosValues) && (
                       <div className='grid grid-cols-2 gap-4 rounded-md border bg-muted/30 p-3'>
                         <div className='space-y-2'>
                           <Label>{t('installer.kerberosPrincipal')}</Label>

@@ -177,6 +177,52 @@ func TestHostWriteRequiresConfirmationBeforeNetwork(t *testing.T) {
 	}
 }
 
+func TestHostK8sLocalCommands(t *testing.T) {
+	var sawGet, sawPost bool
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		if request.URL.Path == "/api/v1/capabilities" {
+			_ = json.NewEncoder(writer).Encode(map[string]any{"data": map[string]any{
+				"operations": []map[string]any{
+					{"operation_id": "host.k8s-local", "revision": 1, "allowed": true, "mode": "normal", "risk": "R0"},
+					{"operation_id": "host.k8s-local-register", "revision": 1, "allowed": true, "mode": "normal", "risk": "R1"},
+				},
+			}})
+			return
+		}
+		if request.Method == http.MethodGet && request.URL.Path == "/api/v1/hosts/k8s/local" {
+			sawGet = true
+			_ = json.NewEncoder(writer).Encode(map[string]any{"data": map[string]any{"available": true, "target_namespaces": []string{"stx-system"}}})
+			return
+		}
+		if request.Method == http.MethodPost && request.URL.Path == "/api/v1/hosts/k8s/local" {
+			sawPost = true
+			if request.Header.Get("X-STX-Confirm") != "true" {
+				t.Fatalf("register must carry X-STX-Confirm header: %#v", request.Header)
+			}
+			_ = json.NewEncoder(writer).Encode(map[string]any{"data": map[string]any{"id": 42, "name": "本集群"}})
+			return
+		}
+		t.Fatalf("unexpected request: %s %s", request.Method, request.URL.Path)
+	}))
+	defer server.Close()
+
+	store := newExecutionTestStore(t, server.URL, "test-token")
+	if _, stderr, code := runHostWriteCommand(t, store, "host", "k8s", "local"); code != int(clioutput.ExitSuccess) {
+		t.Fatalf("host k8s local failed: code=%d stderr=%s", code, stderr)
+	}
+	_, stderr, code := runHostWriteCommand(t, store, "host", "k8s", "local", "register")
+	if code != int(clioutput.ExitConflict) {
+		t.Fatalf("register without --confirm must require confirmation: code=%d stderr=%s", code, stderr)
+	}
+	if _, stderr, code = runHostWriteCommand(t, store, "host", "k8s", "local", "register", "--confirm"); code != int(clioutput.ExitSuccess) {
+		t.Fatalf("host k8s local register failed: code=%d stderr=%s", code, stderr)
+	}
+	if !sawGet || !sawPost {
+		t.Fatalf("expected GET and POST requests, sawGet=%v sawPost=%v", sawGet, sawPost)
+	}
+}
+
 func runHostWriteCommand(t *testing.T, store *cliConfig.Store, args ...string) (string, string, int) {
 	t.Helper()
 	storeProvider := func() (*cliConfig.Store, error) { return store, nil }

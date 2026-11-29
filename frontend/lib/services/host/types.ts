@@ -15,9 +15,20 @@
  * limitations under the License.
  */
 
-export type K8sAuthMode = 'kubeconfig' | 'token';
+export type K8sAuthMode = 'kubeconfig' | 'token' | 'in_cluster';
 
 export type K8sAccessMode = 'in_cluster' | 'external';
+
+export interface LocalClusterInfo {
+  available: boolean;
+  namespace?: string;
+  service_account?: string;
+  api_url?: string;
+  target_namespaces: string[];
+  host_id?: number;
+  host_name?: string;
+  dismissed: boolean;
+}
 
 export type K8sNamespaceObjectKind =
   | 'configmaps'

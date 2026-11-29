@@ -26,10 +26,12 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	_ "github.com/LeonYoah/stx/docs"
@@ -243,6 +245,22 @@ func Serve() {
 			k8sClientManager := k8s.NewClientManager(host.K8sCredentialsLoaderFromRepository(hostRepo))
 			hostHandler.SetK8sClientManager(k8sClientManager)
 
+			localRuntime := k8s.DetectLocalRuntime()
+			if localRuntime.InPod && localRuntime.AutoRegister {
+				go func() {
+					registerCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+					defer cancel()
+					registeredHost, err := hostService.EnsureLocalCluster(registerCtx, false)
+					if err != nil {
+						logger.WarnF(registerCtx, "[API] 本集群自动登记失败: %v / auto-register local cluster failed: %v", err, err)
+						return
+					}
+					if registeredHost != nil {
+						logger.InfoF(registerCtx, "[API] 本集群自动登记完成: %s (id=%d) / auto-registered local cluster host", registeredHost.Name, registeredHost.ID)
+					}
+				}()
+			}
+
 			k8sJarLoader := func(epoch string) ([]byte, error) {
 				path := filepath.Join("lib", seatunnel.STXJavaProxyJarFileName(epoch))
 				data, err := os.ReadFile(path)
@@ -273,6 +291,8 @@ func Serve() {
 				hostRouter.GET("/:id/install-command", hostHandler.GetInstallCommand)
 				hostRouter.POST("/k8s/test-connection", hostHandler.TestK8sDraftConnection)
 				hostRouter.POST("/k8s/inspect-kubeconfig", hostHandler.InspectK8sKubeconfig)
+				hostRouter.GET("/k8s/local", hostHandler.GetLocalCluster)
+				hostRouter.POST("/k8s/local", hostHandler.RegisterLocalCluster)
 				hostRouter.POST("/:id/test-connection", hostHandler.TestK8sConnection)
 				hostRouter.GET("/:id/k8s/namespaces", hostHandler.ListK8sNamespaces)
 				hostRouter.GET("/:id/k8s/namespaces/:namespace/objects", hostHandler.ListK8sNamespaceObjects)
@@ -298,6 +318,17 @@ func Serve() {
 				AssetBaseURL: strings.TrimRight(config.GetExternalURL(), "/") + "/api/v1/agent/assets",
 			})
 			clusterService.SetK8sDependencies(k8sClientManager, k8sJarLoader, k8sHostTypeChecker)
+			hostHandler.SetAdoptedK8sWorkloadLookup(func(ctx context.Context, hostID uint, namespace string) (map[string]host.AdoptedRef, error) {
+				workloads, err := clusterService.AdoptedK8sWorkloads(ctx, hostID, namespace)
+				if err != nil {
+					return nil, err
+				}
+				refs := make(map[string]host.AdoptedRef, len(workloads))
+				for name, item := range workloads {
+					refs[name] = host.AdoptedRef{ID: item.ID, Name: item.Name}
+				}
+				return refs, nil
+			})
 			clusterService.StartEphemeralClusterCleaner(ctx)
 			bindEngineLocationLookup(clusterService)
 			overviewService.SetClusterStatusProvider(clusterService)
@@ -1131,9 +1162,25 @@ func Serve() {
 	defer debugpprof.Stop()
 
 	log.Printf("HTTP server starting on %s\n", config.Config.App.Addr)
-	if err := r.Run(config.Config.App.Addr); err != nil {
+	shutdownCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	httpServer := &http.Server{Addr: config.Config.App.Addr, Handler: r}
+	shutdownDone := make(chan struct{})
+	go func() {
+		defer close(shutdownDone)
+		<-shutdownCtx.Done()
+		log.Printf("[API] http server shutting down")
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		if err := httpServer.Shutdown(cleanupCtx); err != nil {
+			log.Printf("[API] http server shutdown failed: %v\n", err)
+		}
+	}()
+	if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatalf("[API] serve api failed: %v\n", err)
 	}
+	stop()
+	<-shutdownDone
 }
 
 func debugPprofHandler(c *gin.Context) {

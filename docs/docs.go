@@ -820,6 +820,67 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/clusters/k8s/application-precheck": {
+            "post": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "clusters"
+                ],
+                "summary": "Kubernetes Application 模板预检 / Precheck a Kubernetes Application template",
+                "parameters": [
+                    {
+                        "description": "预检请求 / Precheck request",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/cluster.K8sAppPrecheckRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/clusters/k8s/ephemeral/cleanup": {
+            "post": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "clusters"
+                ],
+                "summary": "批量清理终态自动注册临时实例 / Clean up terminal auto-registered ephemeral instances",
+                "parameters": [
+                    {
+                        "description": "清理选项 / Cleanup options",
+                        "name": "body",
+                        "in": "body",
+                        "schema": {
+                            "$ref": "#/definitions/cluster.CleanupEphemeralRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/clusters/k8s/precheck": {
             "post": {
                 "produces": [
@@ -870,6 +931,37 @@ const docTemplate = `{
                         "schema": {
                             "type": "object",
                             "additionalProperties": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/clusters/kubernetes/application-templates": {
+            "post": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "clusters"
+                ],
+                "summary": "创建 Kubernetes Application 模板 / Create a Kubernetes Application template",
+                "parameters": [
+                    {
+                        "description": "模板配置 / Template config",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/cluster.K8sAppTemplateRequest"
                         }
                     }
                 ],
@@ -1230,6 +1322,102 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/clusters/{id}/k8s/application-template": {
+            "put": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "clusters"
+                ],
+                "summary": "更新 Kubernetes Application 模板 / Update a Kubernetes Application template",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "模板集群 ID / Template Cluster ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "模板配置 / Template config",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/cluster.K8sAppTemplateRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/clusters/{id}/k8s/applications": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "clusters"
+                ],
+                "summary": "列出模板下的 Application 运行实例 / List Application runs under a template",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "模板 ID / Template ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/clusters/{id}/k8s/config-defaults": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "clusters"
+                ],
+                "summary": "拉取镜像默认配置文件 / Fetch image default configuration files via companion proxy",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "集群/模板 ID / Cluster or Template ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/clusters/{id}/k8s/configmap": {
             "get": {
                 "produces": [
@@ -1246,6 +1434,44 @@ const docTemplate = `{
                         "name": "id",
                         "in": "path",
                         "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/clusters/{id}/k8s/configmap/reset": {
+            "post": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "clusters"
+                ],
+                "summary": "恢复模板单个 ConfigMap 文件为镜像默认 / Reset one K8s Application template ConfigMap file to image default",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "模板集群 ID / Template Cluster ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "重置请求 / Reset request",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/cluster.K8sAppConfigMapResetRequest"
+                        }
                     }
                 ],
                 "responses": {
@@ -1430,6 +1656,41 @@ const docTemplate = `{
                         "schema": {
                             "type": "object",
                             "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/clusters/{id}/k8s/pods/{pod}/logs/download": {
+            "get": {
+                "produces": [
+                    "text/plain"
+                ],
+                "tags": [
+                    "clusters"
+                ],
+                "summary": "流式下载 Pod 完整日志 / Stream full logs of a Kubernetes pod",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "集群 ID / Cluster ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Pod 名 / Pod name",
+                        "name": "pod",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "string"
                         }
                     }
                 }
@@ -1870,6 +2131,41 @@ const docTemplate = `{
                         "description": "OK",
                         "schema": {
                             "$ref": "#/definitions/cluster.GetNodeJavaRuntimeResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/clusters/{id}/nodes/{nodeId}/logs/download": {
+            "get": {
+                "produces": [
+                    "text/plain"
+                ],
+                "tags": [
+                    "clusters"
+                ],
+                "summary": "下载节点日志 / Download cluster node logs",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "集群 ID / Cluster ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "节点 ID / Node ID",
+                        "name": "nodeId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "string"
                         }
                     }
                 }
@@ -3979,6 +4275,112 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/hosts/k8s/inspect-kubeconfig": {
+            "post": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "hosts"
+                ],
+                "summary": "解析 kubeconfig 上下文与警告 / Inspect kubeconfig contexts and warnings",
+                "parameters": [
+                    {
+                        "description": "解析请求 / Inspect request",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/host.InspectK8sKubeconfigRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/hosts/k8s/local": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "hosts"
+                ],
+                "summary": "本集群运行时信息与登记状态 / Local in-cluster runtime and registration state",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            },
+            "post": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "hosts"
+                ],
+                "summary": "登记本集群为 K8s 主机 / Register the local in-cluster host",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/hosts/k8s/test-connection": {
+            "post": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "hosts"
+                ],
+                "summary": "预检未保存 K8s 凭据连通性与 RBAC / Probe draft kubernetes credentials",
+                "parameters": [
+                    {
+                        "description": "预检请求 / Draft probe request",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/host.K8sDraftTestRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/hosts/{id}": {
             "get": {
                 "produces": [
@@ -4522,7 +4924,7 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
-                        "description": "secrets|serviceaccounts|pvcs",
+                        "description": "secrets|all_secrets|serviceaccounts|pvcs|configmaps|sa_pull_secrets",
                         "name": "kind",
                         "in": "query",
                         "required": true
@@ -4798,8 +5200,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": true
+                            "$ref": "#/definitions/installer.ContainerRegistryRequest"
                         }
                     }
                 ],
@@ -4825,7 +5226,7 @@ const docTemplate = `{
                 "tags": [
                     "packages"
                 ],
-                "summary": "注册前测试仓库连通性 / Probe a registry before registration",
+                "summary": "注册或编辑前测试仓库连通性（管理员） / Probe a registry before save (admin)",
                 "parameters": [
                     {
                         "description": "仓库信息 / Registry payload",
@@ -4833,7 +5234,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/installer.ContainerRegistryRequest"
+                            "$ref": "#/definitions/installer.ContainerRegistryProbeRequest"
                         }
                     }
                 ],
@@ -4871,8 +5272,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": true
+                            "$ref": "#/definitions/installer.ContainerRegistryRequest"
                         }
                     }
                 ],
@@ -6083,6 +6483,35 @@ const docTemplate = `{
                         "description": "Not Found",
                         "schema": {
                             "$ref": "#/definitions/sync.JobEventListResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/sync/jobs/{id}/k8s-events": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "sync"
+                ],
+                "summary": "获取 Application 作业的 K8s 事件 / List Kubernetes events for an Application job",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "作业实例 ID / Job instance ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
                         }
                     }
                 }
@@ -7797,41 +8226,30 @@ const docTemplate = `{
             ],
             "properties": {
                 "api_port": {
-                    "description": "REST API port (Master only, optional) / REST API 端口（仅 Master，可选）",
                     "type": "integer"
                 },
                 "hazelcast_port": {
-                    "description": "Port configuration based on node role / 基于节点角色的端口配置\nMaster: hazelcast_port (default 5801) + api_port (default 8080, optional)\nWorker: hazelcast_port (default 5802)\nHybrid: hazelcast_port (5801) + worker_port (5802)",
                     "type": "integer"
                 },
                 "host_id": {
                     "type": "integer"
                 },
                 "install_dir": {
-                    "description": "SeaTunnel installation directory / SeaTunnel 安装目录",
                     "type": "string"
                 },
                 "java_home": {
-                    "description": "JavaHome 是该节点指定的 JDK 目录，为空时自动探测。/ JavaHome is the node's JDK directory; empty means auto detection.",
                     "type": "string"
                 },
                 "overrides": {
-                    "description": "Node-level JSON overrides / 节点级 JSON 覆盖配置",
-                    "allOf": [
-                        {
-                            "$ref": "#/definitions/cluster.NodeOverrides"
-                        }
-                    ]
+                    "$ref": "#/definitions/cluster.NodeOverrides"
                 },
                 "role": {
                     "$ref": "#/definitions/cluster.NodeRole"
                 },
                 "skip_precheck": {
-                    "description": "Whether to skip precheck / 是否跳过预检查",
                     "type": "boolean"
                 },
                 "worker_port": {
-                    "description": "Worker hazelcast port (Hybrid only) / Worker Hazelcast 端口（仅混合模式）",
                     "type": "integer"
                 }
             }
@@ -7844,6 +8262,29 @@ const docTemplate = `{
                 },
                 "error_msg": {
                     "type": "string"
+                }
+            }
+        },
+        "cluster.CleanupEphemeralRequest": {
+            "type": "object",
+            "properties": {
+                "all": {
+                    "type": "boolean"
+                },
+                "cluster_id": {
+                    "type": "integer"
+                },
+                "delete_k8s_jobs": {
+                    "type": "boolean"
+                },
+                "older_than_hours": {
+                    "type": "integer"
+                },
+                "only_expired": {
+                    "type": "boolean"
+                },
+                "parent_cluster_id": {
+                    "type": "integer"
                 }
             }
         },
@@ -7880,13 +8321,15 @@ const docTemplate = `{
                 "node_offline",
                 "process_not_running",
                 "member_split_brain",
-                "engine_not_ready"
+                "engine_not_ready",
+                "proxy_unhealthy"
             ],
             "x-enum-varnames": [
                 "ClusterHealthReasonNodeOffline",
                 "ClusterHealthReasonProcessNotRunning",
                 "ClusterHealthReasonMemberSplitBrain",
-                "ClusterHealthReasonEngineNotReady"
+                "ClusterHealthReasonEngineNotReady",
+                "ClusterHealthReasonProxyUnhealthy"
             ]
         },
         "cluster.ClusterInfo": {
@@ -7902,7 +8345,6 @@ const docTemplate = `{
                     "$ref": "#/definitions/cluster.ClusterConfig"
                 },
                 "config_error": {
-                    "description": "ConfigError 非空表示该行 config 列读取/解析失败，集群其余字段仍可用。\nConfigError is set when the config column failed to load/parse; other fields remain usable.",
                     "type": "string"
                 },
                 "created_at": {
@@ -7915,7 +8357,6 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "health_status": {
-                    "description": "healthy, unhealthy, unknown / 健康状态",
                     "type": "string"
                 },
                 "id": {
@@ -7937,10 +8378,12 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "online_nodes": {
-                    "description": "number of nodes whose host is online / 主机在线的节点数",
                     "type": "integer"
                 },
                 "parent_cluster_id": {
+                    "type": "integer"
+                },
+                "source_job_instance_id": {
                     "type": "integer"
                 },
                 "status": {
@@ -7992,14 +8435,12 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "health_reason_details": {
-                    "description": "HealthReasonDetails 与 HealthReasons 一一对应的结构化原因，供前端按 code 做单语渲染。\nHealthReasonDetails mirrors HealthReasons 1:1 as structured entries so the frontend can localize by code.",
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/cluster.ClusterHealthReason"
                     }
                 },
                 "health_reasons": {
-                    "description": "HealthReasons 解释 health_status 不健康的原因（离线、进程未运行、成员分裂）。\nHealthReasons explains why health_status is not healthy (offline, process down, split members).",
                     "type": "array",
                     "items": {
                         "type": "string"
@@ -8021,7 +8462,6 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "running_nodes": {
-                    "description": "RunningNodes 是主机在线且 SeaTunnel 进程运行中的节点数。\nRunningNodes counts nodes whose host is online and whose SeaTunnel process is running.",
                     "type": "integer"
                 },
                 "status": {
@@ -8060,7 +8500,6 @@ const docTemplate = `{
                     "maxLength": 100
                 },
                 "nodes": {
-                    "description": "Nodes to auto-create from discovery (optional)\n从发现自动创建的节点（可选）",
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/cluster.CreateNodeFromDiscovery"
@@ -8086,35 +8525,27 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "api_port": {
-                    "description": "REST API port (optional) / REST API 端口（可选）",
                     "type": "integer"
                 },
                 "cluster_name": {
-                    "description": "Hazelcast cluster-name (optional) / Hazelcast 集群标识（可选）",
                     "type": "string"
                 },
                 "hazelcast_port": {
-                    "description": "Hazelcast cluster port (optional) / Hazelcast 集群端口（可选）",
                     "type": "integer"
                 },
                 "host_id": {
-                    "description": "Host ID / 主机 ID",
                     "type": "integer"
                 },
                 "install_dir": {
-                    "description": "SeaTunnel installation directory / SeaTunnel 安装目录",
                     "type": "string"
                 },
                 "java_home": {
-                    "description": "JavaHome 是纳管时给定的节点 JDK；空表示自动探测。优先填进程实际 JDK（AC1e / AC1f）。\nJavaHome is the node JDK given at registration; empty means auto detection. Prefer the process's actual JDK (AC1e / AC1f).",
                     "type": "string"
                 },
                 "pid": {
-                    "description": "Process ID / 进程 ID",
                     "type": "integer"
                 },
                 "role": {
-                    "description": "Node role: master, worker, hybrid / 节点角色",
                     "type": "string"
                 }
             }
@@ -8199,6 +8630,307 @@ const docTemplate = `{
                 "HealthStatusUnknown"
             ]
         },
+        "cluster.K8sAppConfigMapResetRequest": {
+            "type": "object",
+            "required": [
+                "file_name"
+            ],
+            "properties": {
+                "file_name": {
+                    "type": "string"
+                }
+            }
+        },
+        "cluster.K8sAppPrecheckRequest": {
+            "type": "object",
+            "required": [
+                "host_id"
+            ],
+            "properties": {
+                "checkpoint_pvc": {
+                    "type": "string"
+                },
+                "config_source": {
+                    "$ref": "#/definitions/k8s.ApplicationConfigSource"
+                },
+                "expose_master_node_port": {
+                    "type": "boolean"
+                },
+                "extra_configmaps": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/k8s.ApplicationConfigMapEntry"
+                    }
+                },
+                "host_id": {
+                    "type": "integer"
+                },
+                "image": {
+                    "type": "string"
+                },
+                "image_pull_secrets": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "image_pull_strategy": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "namespace": {
+                    "type": "string"
+                },
+                "secret_ref": {
+                    "type": "string"
+                },
+                "service_account": {
+                    "type": "string"
+                },
+                "template_cluster_id": {
+                    "type": "integer"
+                }
+            }
+        },
+        "cluster.K8sAppTemplateRequest": {
+            "type": "object",
+            "required": [
+                "host_id",
+                "image",
+                "name",
+                "namespace",
+                "service_account"
+            ],
+            "properties": {
+                "access_mode": {
+                    "type": "string"
+                },
+                "active_deadline_seconds": {
+                    "type": "integer"
+                },
+                "checkpoint_directory": {
+                    "type": "string"
+                },
+                "checkpoint_pvc": {
+                    "type": "string"
+                },
+                "cluster_code": {
+                    "type": "string"
+                },
+                "config_source": {
+                    "$ref": "#/definitions/k8s.ApplicationConfigSource"
+                },
+                "description": {
+                    "type": "string"
+                },
+                "enable_event_channel": {
+                    "type": "boolean"
+                },
+                "enable_hazelcast_rest_v1": {
+                    "type": "boolean"
+                },
+                "env": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/k8s.ApplicationEnvVar"
+                    }
+                },
+                "env_from": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/k8s.ApplicationEnvFrom"
+                    }
+                },
+                "ephemeral_retention_hours": {
+                    "type": "integer"
+                },
+                "expose_master_node_port": {
+                    "type": "boolean"
+                },
+                "external_base_url": {
+                    "type": "string"
+                },
+                "extra_configmaps": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/k8s.ApplicationConfigMapEntry"
+                    }
+                },
+                "extra_secret_data": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "host_id": {
+                    "type": "integer"
+                },
+                "image": {
+                    "type": "string"
+                },
+                "image_pull_policy": {
+                    "type": "string"
+                },
+                "image_pull_secrets": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "image_pull_strategy": {
+                    "type": "string"
+                },
+                "java_proxy_external_url": {
+                    "type": "string"
+                },
+                "java_proxy_jvm_opts": {
+                    "type": "string"
+                },
+                "java_proxy_mode": {
+                    "type": "string"
+                },
+                "java_proxy_node_port": {
+                    "type": "integer"
+                },
+                "java_proxy_port": {
+                    "type": "integer"
+                },
+                "java_proxy_reuse_cluster_id": {
+                    "type": "integer"
+                },
+                "jvm_options_file": {
+                    "type": "string"
+                },
+                "log4j_config_file": {
+                    "type": "string"
+                },
+                "managed_files": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "master_annotations": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "master_cpu_cores": {
+                    "type": "integer"
+                },
+                "master_hazelcast_config": {
+                    "type": "string"
+                },
+                "master_http_port": {
+                    "type": "integer"
+                },
+                "master_jvm_options_file": {
+                    "type": "string"
+                },
+                "master_labels": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "master_memory_mb": {
+                    "type": "integer"
+                },
+                "master_node_selector": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "master_port": {
+                    "type": "integer"
+                },
+                "master_tolerations": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/k8s.ApplicationToleration"
+                    }
+                },
+                "name": {
+                    "type": "string"
+                },
+                "namespace": {
+                    "type": "string"
+                },
+                "retention_seconds": {
+                    "type": "integer"
+                },
+                "seatunnel_config_file": {
+                    "type": "string"
+                },
+                "seatunnel_home": {
+                    "type": "string"
+                },
+                "secret_directory": {
+                    "type": "string"
+                },
+                "secret_ref": {
+                    "type": "string"
+                },
+                "service_account": {
+                    "type": "string"
+                },
+                "startup_timeout_millis": {
+                    "type": "integer"
+                },
+                "stx_callback_url": {
+                    "type": "string"
+                },
+                "version": {
+                    "type": "string"
+                },
+                "worker_annotations": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "worker_count": {
+                    "type": "integer"
+                },
+                "worker_cpu_cores": {
+                    "type": "integer"
+                },
+                "worker_hazelcast_config": {
+                    "type": "string"
+                },
+                "worker_jvm_options_file": {
+                    "type": "string"
+                },
+                "worker_labels": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "worker_memory_mb": {
+                    "type": "integer"
+                },
+                "worker_node_selector": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "worker_slots": {
+                    "type": "integer"
+                },
+                "worker_tolerations": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/k8s.ApplicationToleration"
+                    }
+                }
+            }
+        },
         "cluster.ListClustersResponse": {
             "type": "object",
             "properties": {
@@ -8215,7 +8947,6 @@ const docTemplate = `{
                             "type": "integer"
                         },
                         "warnings": {
-                            "description": "Warnings 汇总本页 config 软加载失败提示（行内另有 config_error）。\nWarnings summarizes config soft-load failures on this page (rows also carry config_error).",
                             "type": "array",
                             "items": {
                                 "type": "string"
@@ -8412,30 +9143,25 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "is_online": {
-                    "description": "Whether host is online / 主机是否在线",
                     "type": "boolean"
                 },
                 "member_count": {
-                    "description": "MemberCount 是该节点看到的 Hazelcast 成员数；未知（Agent 不支持或 REST 不可达）时为空。\nMemberCount is the number of Hazelcast members seen by this node; nil when unknown.",
                     "type": "integer"
                 },
                 "node_id": {
                     "type": "integer"
                 },
                 "process_pid": {
-                    "description": "SeaTunnel process PID / SeaTunnel 进程 PID",
                     "type": "integer"
                 },
                 "role": {
                     "$ref": "#/definitions/cluster.NodeRole"
                 },
                 "status": {
-                    "description": "Unified status: pending, installing, running, stopped, error / 统一状态",
-                    "allOf": [
-                        {
-                            "$ref": "#/definitions/cluster.NodeStatus"
-                        }
-                    ]
+                    "$ref": "#/definitions/cluster.NodeStatus"
+                },
+                "waiting_reason": {
+                    "type": "string"
                 }
             }
         },
@@ -8479,15 +9205,12 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "message": {
-                    "description": "Detail message / 详细信息",
                     "type": "string"
                 },
                 "name": {
-                    "description": "Check name / 检查名称",
                     "type": "string"
                 },
                 "status": {
-                    "description": "passed, failed, skipped / 通过、失败、跳过",
                     "type": "string"
                 }
             }
@@ -9316,31 +10039,21 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "api_port": {
-                    "description": "REST API port (Master only, optional) / REST API 端口（仅 Master，可选）",
                     "type": "integer"
                 },
                 "hazelcast_port": {
-                    "description": "Hazelcast cluster port / Hazelcast 集群端口",
                     "type": "integer"
                 },
                 "install_dir": {
-                    "description": "SeaTunnel installation directory / SeaTunnel 安装目录",
                     "type": "string"
                 },
                 "java_home": {
-                    "description": "JavaHome 显式指定该节点的新 JDK 目录；显式空串表示清除自定义路径回到自动探测。\n升级为需要更高 JDK 的 SeaTunnel 版本（≥3.1.0）时用于换 JDK 后重跑预检。\nJavaHome explicitly sets the node's JDK directory; an explicit empty string clears the\ncustom path back to auto detection. Used to swap JDKs (e.g. before upgrading to a\nSeaTunnel ≥3.1.0 target that requires Java 11+) and rerun precheck.",
                     "type": "string"
                 },
                 "overrides": {
-                    "description": "Node-level JSON overrides / 节点级 JSON 覆盖配置",
-                    "allOf": [
-                        {
-                            "$ref": "#/definitions/cluster.NodeOverrides"
-                        }
-                    ]
+                    "$ref": "#/definitions/cluster.NodeOverrides"
                 },
                 "worker_port": {
-                    "description": "Worker hazelcast port (Hybrid only) / Worker Hazelcast 端口（仅混合模式）",
                     "type": "integer"
                 }
             }
@@ -9504,6 +10217,9 @@ const docTemplate = `{
                 },
                 "id": {
                     "type": "integer"
+                },
+                "infra_type": {
+                    "type": "string"
                 },
                 "max_heap_percent": {
                     "type": "number"
@@ -9770,7 +10486,6 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "kind": {
-                    "description": "node_restart|members_change",
                     "type": "string"
                 },
                 "label": {
@@ -9891,6 +10606,12 @@ const docTemplate = `{
                 "ip": {
                     "type": "string"
                 },
+                "is_online": {
+                    "type": "boolean"
+                },
+                "k8s_api_url": {
+                    "type": "string"
+                },
                 "last_heartbeat_ms": {
                     "type": "integer"
                 },
@@ -9905,6 +10626,9 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/dashboard.DetailPanel"
                     }
+                },
+                "status": {
+                    "type": "string"
                 },
                 "total_memory_bytes": {
                     "type": "integer"
@@ -11258,7 +11982,6 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "docker_api_url": {
-                    "description": "docker fields / Docker 字段",
                     "type": "string"
                 },
                 "docker_cert_path": {
@@ -11271,17 +11994,24 @@ const docTemplate = `{
                     "$ref": "#/definitions/host.HostType"
                 },
                 "ip_address": {
-                    "description": "bare_metal fields / 物理机字段",
+                    "type": "string"
+                },
+                "k8s_access_mode": {
                     "type": "string"
                 },
                 "k8s_api_url": {
-                    "description": "kubernetes fields / Kubernetes 字段",
                     "type": "string"
                 },
                 "k8s_auth_mode": {
                     "type": "string"
                 },
                 "k8s_ca_cert": {
+                    "type": "string"
+                },
+                "k8s_context": {
+                    "type": "string"
+                },
+                "k8s_default_service_account": {
                     "type": "string"
                 },
                 "k8s_insecure_skip_tls": {
@@ -11371,7 +12101,6 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "cpu_usage": {
-                    "description": "Common fields / 通用字段",
                     "type": "number"
                 },
                 "created_at": {
@@ -11384,7 +12113,6 @@ const docTemplate = `{
                     "type": "number"
                 },
                 "docker_api_url": {
-                    "description": "docker fields / Docker 字段",
                     "type": "string"
                 },
                 "docker_tls_enabled": {
@@ -11394,7 +12122,6 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "has_k8s_kubeconfig": {
-                    "description": "HasK8sKubeconfig / HasK8sToken 仅表达「已配置凭据」，明文永不出库。\nHasK8sKubeconfig / HasK8sToken only indicate credentials exist; plaintext never leaves the server.",
                     "type": "boolean"
                 },
                 "has_k8s_token": {
@@ -11407,23 +12134,33 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "ip_address": {
-                    "description": "bare_metal fields / 物理机字段",
                     "type": "string"
                 },
                 "is_online": {
                     "type": "boolean"
                 },
+                "k8s_access_mode": {
+                    "type": "string"
+                },
                 "k8s_api_url": {
-                    "description": "kubernetes fields / Kubernetes 字段",
                     "type": "string"
                 },
                 "k8s_auth_mode": {
+                    "type": "string"
+                },
+                "k8s_credential_expires_at": {
+                    "type": "string"
+                },
+                "k8s_default_service_account": {
                     "type": "string"
                 },
                 "k8s_insecure_skip_tls": {
                     "type": "boolean"
                 },
                 "k8s_namespace": {
+                    "type": "string"
+                },
+                "k8s_permission_mode": {
                     "type": "string"
                 },
                 "k8s_version": {
@@ -11492,6 +12229,49 @@ const docTemplate = `{
                 "HostTypeKubernetes"
             ]
         },
+        "host.InspectK8sKubeconfigRequest": {
+            "type": "object",
+            "properties": {
+                "context": {
+                    "type": "string"
+                },
+                "kubeconfig": {
+                    "type": "string"
+                }
+            }
+        },
+        "host.K8sDraftTestRequest": {
+            "type": "object",
+            "properties": {
+                "host_id": {
+                    "type": "integer"
+                },
+                "k8s_api_url": {
+                    "type": "string"
+                },
+                "k8s_auth_mode": {
+                    "type": "string"
+                },
+                "k8s_ca_cert": {
+                    "type": "string"
+                },
+                "k8s_context": {
+                    "type": "string"
+                },
+                "k8s_insecure_skip_tls": {
+                    "type": "boolean"
+                },
+                "k8s_kubeconfig": {
+                    "type": "string"
+                },
+                "k8s_namespace": {
+                    "type": "string"
+                },
+                "k8s_token": {
+                    "type": "string"
+                }
+            }
+        },
         "host.ListHostsResponse": {
             "type": "object",
             "properties": {
@@ -11521,7 +12301,6 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "docker_api_url": {
-                    "description": "docker fields / Docker 字段",
                     "type": "string"
                 },
                 "docker_cert_path": {
@@ -11531,17 +12310,24 @@ const docTemplate = `{
                     "type": "boolean"
                 },
                 "ip_address": {
-                    "description": "bare_metal fields / 物理机字段",
+                    "type": "string"
+                },
+                "k8s_access_mode": {
                     "type": "string"
                 },
                 "k8s_api_url": {
-                    "description": "kubernetes fields / Kubernetes 字段",
                     "type": "string"
                 },
                 "k8s_auth_mode": {
                     "type": "string"
                 },
                 "k8s_ca_cert": {
+                    "type": "string"
+                },
+                "k8s_context": {
+                    "type": "string"
+                },
+                "k8s_default_service_account": {
                     "type": "string"
                 },
                 "k8s_insecure_skip_tls": {
@@ -11575,9 +12361,32 @@ const docTemplate = `{
                 }
             }
         },
+        "installer.ContainerRegistryProbeRequest": {
+            "type": "object",
+            "properties": {
+                "default_repo": {
+                    "type": "string"
+                },
+                "host": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "password": {
+                    "type": "string"
+                },
+                "username": {
+                    "type": "string"
+                }
+            }
+        },
         "installer.ContainerRegistryRequest": {
             "type": "object",
             "properties": {
+                "default_repo": {
+                    "type": "string"
+                },
                 "host": {
                     "type": "string"
                 },
@@ -11898,27 +12707,132 @@ const docTemplate = `{
                 }
             }
         },
+        "k8s.ApplicationConfigMapEntry": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "entry": {
+                    "type": "string"
+                },
+                "mount_paths": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "name": {
+                    "type": "string"
+                },
+                "ref": {
+                    "type": "string"
+                }
+            }
+        },
+        "k8s.ApplicationConfigSource": {
+            "type": "object",
+            "properties": {
+                "configmap_name": {
+                    "type": "string"
+                },
+                "files": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "mode": {
+                    "$ref": "#/definitions/k8s.ConfigSourceMode"
+                },
+                "mount_paths": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "k8s.ApplicationEnvFrom": {
+            "type": "object",
+            "properties": {
+                "name": {
+                    "type": "string"
+                },
+                "source": {
+                    "type": "string"
+                }
+            }
+        },
+        "k8s.ApplicationEnvVar": {
+            "type": "object",
+            "properties": {
+                "configmap_ref": {
+                    "type": "string"
+                },
+                "key": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "secret_ref": {
+                    "type": "string"
+                },
+                "value": {
+                    "type": "string"
+                }
+            }
+        },
+        "k8s.ApplicationToleration": {
+            "type": "object",
+            "properties": {
+                "effect": {
+                    "type": "string"
+                },
+                "key": {
+                    "type": "string"
+                },
+                "operator": {
+                    "type": "string"
+                },
+                "value": {
+                    "type": "string"
+                }
+            }
+        },
+        "k8s.ConfigSourceMode": {
+            "type": "string",
+            "enum": [
+                "image_default",
+                "external_ref",
+                "stx_managed"
+            ],
+            "x-enum-varnames": [
+                "ConfigSourceImageDefault",
+                "ConfigSourceExternalRef",
+                "ConfigSourceSTXManaged"
+            ]
+        },
         "monitor.MonitorConfig": {
             "type": "object",
             "properties": {
                 "auto_monitor": {
-                    "description": "是否启用自动监控 / Whether auto monitoring is enabled",
                     "type": "boolean"
                 },
                 "auto_restart": {
-                    "description": "是否启用自动拉起 / Whether auto restart is enabled",
                     "type": "boolean"
                 },
                 "cluster_id": {
-                    "description": "关联的集群 ID / Associated cluster ID",
                     "type": "integer"
                 },
                 "config_version": {
-                    "description": "配置版本号 / Config version number",
                     "type": "integer"
                 },
                 "cooldown_period": {
-                    "description": "冷却时间（秒，30分钟）/ Cooldown period (seconds, 30 minutes)",
                     "type": "integer"
                 },
                 "created_at": {
@@ -11928,23 +12842,21 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "last_sync_at": {
-                    "description": "最后同步时间 / Last sync time",
                     "type": "string"
                 },
                 "max_restarts": {
-                    "description": "最大重启次数 / Max restart count",
                     "type": "integer"
                 },
                 "monitor_interval": {
-                    "description": "监控间隔（秒）/ Monitor interval (seconds)",
                     "type": "integer"
                 },
                 "restart_delay": {
-                    "description": "重启延迟（秒）/ Restart delay (seconds)",
                     "type": "integer"
                 },
+                "supported": {
+                    "type": "boolean"
+                },
                 "time_window": {
-                    "description": "时间窗口（秒，5分钟）/ Time window (seconds, 5 minutes)",
                     "type": "integer"
                 },
                 "updated_at": {
@@ -13636,7 +14548,6 @@ const docTemplate = `{
                     }
                 },
                 "default_url": {
-                    "description": "DefaultURL 不应用集群覆写时的默认接收地址（前端展示\"继承值\"参考）。\nDefaultURL is the receiver URL without the cluster override (frontend reference display).",
                     "type": "string"
                 },
                 "dropped_count": {
@@ -13655,13 +14566,15 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "is_kubernetes": {
-                    "description": "IsKubernetes 标识 K8s 集群（前端据此展示回调地址覆写输入）。\nIsKubernetes marks Kubernetes clusters (the frontend shows the callback override input).",
                     "type": "boolean"
                 },
                 "last_batch_at": {
                     "type": "string"
                 },
                 "last_event_at": {
+                    "type": "string"
+                },
+                "message": {
                     "type": "string"
                 },
                 "parse_error_count": {
@@ -13680,7 +14593,6 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "stx_callback_url": {
-                    "description": "STXCallbackURL 当前集群级回调覆写；空串表示继承全局 app.external_url。\nSTXCallbackURL is the cluster-level callback override; empty inherits global app.external_url.",
                     "type": "string"
                 },
                 "supported": {
@@ -13688,6 +14600,9 @@ const docTemplate = `{
                 },
                 "token_set": {
                     "type": "boolean"
+                },
+                "unsupported_reason": {
+                    "type": "string"
                 },
                 "url": {
                     "type": "string"
@@ -14047,7 +14962,6 @@ const docTemplate = `{
                     }
                 },
                 "status_counts": {
-                    "description": "StatusCounts 只在 with_counts=1 时返回：按状态组计数，不受状态筛选影响。\nStatusCounts is returned only with with_counts=1: counts per status group, ignoring the status filter.",
                     "type": "object",
                     "additionalProperties": {
                         "type": "integer",
@@ -14185,6 +15099,9 @@ const docTemplate = `{
                 "job_id": {
                     "type": "integer"
                 },
+                "message": {
+                    "type": "string"
+                },
                 "observability": {
                     "$ref": "#/definitions/sync.JSONMap"
                 },
@@ -14215,7 +15132,6 @@ const docTemplate = `{
                     "$ref": "#/definitions/sync.JobInstance"
                 },
                 "error_code": {
-                    "description": "ErrorCode 只在有专门处理的失败上下发（如 connector_missing），CLI 与前端据此给出指引。\nErrorCode is only set for failures with dedicated handling (e.g. connector_missing) so CLI and UI can guide the user.",
                     "type": "string"
                 },
                 "error_msg": {
@@ -14756,7 +15672,6 @@ const docTemplate = `{
                     "type": "boolean"
                 },
                 "stx_callback_url": {
-                    "description": "STXCallbackURL 仅对 K8s 集群有效：非 nil 时持久化集群级回调地址覆写，\n显式传空串表示清除覆写回归全局 app.external_url。\nSTXCallbackURL only applies to Kubernetes clusters: a non-nil value persists a\ncluster-level callback override, while an explicit empty string clears it back\nto the global app.external_url.",
                     "type": "string"
                 }
             }
@@ -14765,7 +15680,6 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "access_level": {
-                    "description": "AccessLevel 是新式三态共享级别；与 is_public 同传时必须保持一致。\nAccessLevel is the new three-state sharing level; when sent together with is_public they must agree.",
                     "type": "string"
                 },
                 "collaborator_ids": {

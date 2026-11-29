@@ -36,6 +36,8 @@ const testK8sConnection = vi.hoisted(() => vi.fn());
 const testK8sDraftConnection = vi.hoisted(() => vi.fn());
 const inspectK8sKubeconfig = vi.hoisted(() => vi.fn());
 const listK8sNamespaceObjects = vi.hoisted(() => vi.fn());
+const getLocalClusterSafe = vi.hoisted(() => vi.fn());
+const registerLocalClusterSafe = vi.hoisted(() => vi.fn());
 const toastSuccess = vi.hoisted(() => vi.fn());
 const toastError = vi.hoisted(() => vi.fn());
 
@@ -49,6 +51,8 @@ vi.mock('@/lib/services', () => ({
       testK8sDraftConnection,
       inspectK8sKubeconfig,
       listK8sNamespaceObjects,
+      getLocalClusterSafe,
+      registerLocalClusterSafe,
     },
   },
 }));
@@ -186,6 +190,11 @@ describe('Kubernetes Host Onboarding, Dual-SA Split, Rotation & Cleanup', () => 
       }),
     });
     listK8sNamespaceObjects.mockResolvedValue(['default']);
+    getLocalClusterSafe.mockResolvedValue(null);
+    registerLocalClusterSafe.mockResolvedValue({
+      success: true,
+      data: makeK8sHost({id: 9, name: '本集群', k8s_auth_mode: 'in_cluster'}),
+    });
     Object.defineProperty(window, 'matchMedia', {
       writable: true,
       value: vi.fn().mockImplementation((query: string) => ({
@@ -225,6 +234,7 @@ describe('Kubernetes Host Onboarding, Dual-SA Split, Rotation & Cleanup', () => 
     expect(document.getElementById('k8s_namespace')).toHaveValue('seatunnel');
     expect(document.getElementById('k8s_default_service_account')).not.toBeInTheDocument();
 
+    fireEvent.click(screen.getByTestId('k8s-step1-optional-toggle'));
     fireEvent.click(screen.getByTestId('k8s-access-mode-external'));
     expect(screen.getByText(zh.host.k8sAccessFlowExternal)).toBeInTheDocument();
 
@@ -493,5 +503,86 @@ describe('Kubernetes Host Onboarding, Dual-SA Split, Rotation & Cleanup', () => 
     const expiringRow = screen.getByTestId('host-row-52');
     expect(expiringRow).toHaveTextContent(zh.host.statuses.connected);
     expect(expiringRow).toHaveTextContent(zh.host.k8sCredentialExpiringSoon);
+  });
+
+  it('CreateHostDialog shows the local-cluster card when the runtime is available and unregistered, and registers on click', async () => {
+    const onSuccess = vi.fn();
+    const onOpenChange = vi.fn();
+    getLocalClusterSafe.mockResolvedValue({
+      available: true,
+      namespace: 'stx-system',
+      service_account: 'stx',
+      api_url: 'https://kubernetes.default.svc',
+      target_namespaces: ['stx-system'],
+      dismissed: false,
+    });
+
+    render(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <CreateHostDialog
+          open
+          onOpenChange={onOpenChange}
+          onSuccess={onSuccess}
+        />
+      </NextIntlClientProvider>,
+    );
+
+    fireEvent.click(screen.getByTestId('host-type-kubernetes'));
+
+    const card = await screen.findByTestId('local-cluster-card');
+    expect(card).toHaveTextContent(zh.host.localClusterCardTitle);
+
+    fireEvent.click(screen.getByTestId('local-cluster-register-btn'));
+
+    await waitFor(() => {
+      expect(registerLocalClusterSafe).toHaveBeenCalledTimes(1);
+    });
+    await waitFor(() => {
+      expect(toastSuccess).toHaveBeenCalledWith(
+        zh.host.localClusterRegisterSuccess,
+      );
+    });
+    expect(onSuccess).toHaveBeenCalledTimes(1);
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it('CreateHostDialog hides the local-cluster card when unavailable or already registered, and defaults access mode to external', async () => {
+    getLocalClusterSafe.mockResolvedValue({available: false, target_namespaces: [], dismissed: false});
+
+    const {unmount} = render(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <CreateHostDialog open onOpenChange={vi.fn()} onSuccess={vi.fn()} />
+      </NextIntlClientProvider>,
+    );
+
+    fireEvent.click(screen.getByTestId('host-type-kubernetes'));
+    await waitFor(() => {
+      expect(getLocalClusterSafe).toHaveBeenCalled();
+    });
+    expect(screen.queryByTestId('local-cluster-card')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('k8s-step1-optional-toggle'));
+    expect(screen.getByText(zh.host.k8sAccessFlowExternal)).toBeInTheDocument();
+    unmount();
+
+    getLocalClusterSafe.mockResolvedValue({
+      available: true,
+      namespace: 'stx-system',
+      service_account: 'stx',
+      target_namespaces: ['stx-system'],
+      host_id: 9,
+      host_name: '本集群',
+      dismissed: false,
+    });
+    render(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <CreateHostDialog open onOpenChange={vi.fn()} onSuccess={vi.fn()} />
+      </NextIntlClientProvider>,
+    );
+    fireEvent.click(screen.getByTestId('host-type-kubernetes'));
+    await waitFor(() => {
+      expect(getLocalClusterSafe).toHaveBeenCalledTimes(2);
+    });
+    expect(screen.queryByTestId('local-cluster-card')).not.toBeInTheDocument();
   });
 });

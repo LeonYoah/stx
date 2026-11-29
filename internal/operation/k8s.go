@@ -63,6 +63,19 @@ func k8sOperationSpecs() []OperationSpec {
 			},
 			"stx host k8s-discover 1 --k8s-namespace seatunnel",
 		),
+		k8sReadOperation(
+			"host.k8s-local", []string{"host", "k8s", "local"}, "Show local in-cluster runtime and registration state",
+			"GET", "/api/v1/hosts/k8s/local",
+			[]InputSpec{},
+			"stx host k8s local",
+		),
+		clusterGeneratedOperation(
+			"host.k8s-local-register", []string{"host", "k8s", "local", "register"}, "Register the local in-cluster kubernetes host",
+			"POST", "/api/v1/hosts/k8s/local", RiskR1,
+			"登记本集群会创建一条 kubernetes 主机登记记录（in_cluster 认证），仅在 STX 运行于 Pod 内时可用。",
+			"stx host k8s local register --confirm",
+			[]InputSpec{},
+		),
 
 		clusterBodyOperation(
 			"cluster.kubernetes-create", []string{"cluster", "kubernetes-create"}, "Create a kubernetes cluster (adopt or deploy)",

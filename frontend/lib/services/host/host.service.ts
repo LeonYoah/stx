@@ -34,6 +34,7 @@ import {
   K8sTestConnectionResult,
   GetInstallCommandResponse,
   InstallCommandData,
+  LocalClusterInfo,
 } from './types';
 
 export class HostService extends BaseService {
@@ -384,6 +385,66 @@ export class HostService extends BaseService {
       return Array.isArray(list) ? list : [];
     } catch {
       return [];
+    }
+  }
+
+  static async getLocalCluster(
+    options?: {signal?: AbortSignal},
+  ): Promise<LocalClusterInfo> {
+    const response = await apiClient.get<{
+      error_msg: string;
+      data: LocalClusterInfo;
+    }>(
+      `${this.basePath}/k8s/local`,
+      options?.signal ? {signal: options.signal} : undefined,
+    );
+    if (response.data.error_msg) {
+      throw new Error(response.data.error_msg);
+    }
+    return response.data.data;
+  }
+
+  static async getLocalClusterSafe(
+    options?: {signal?: AbortSignal},
+  ): Promise<LocalClusterInfo | null> {
+    try {
+      const info = await this.getLocalCluster(options);
+      if (info && !Array.isArray(info.target_namespaces)) {
+        info.target_namespaces = [];
+      }
+      return info;
+    } catch {
+      return null;
+    }
+  }
+
+  static async registerLocalCluster(): Promise<HostInfo> {
+    const executionHeaders = createWebExecutionHeaders(
+      'host.k8s-local-register',
+    );
+    const response = await apiClient.post<CreateHostResponse>(
+      `${this.basePath}/k8s/local`,
+      {},
+      {headers: executionHeaders.headers},
+    );
+    if (response.data.error_msg) {
+      throw new Error(response.data.error_msg);
+    }
+    return response.data.data;
+  }
+
+  static async registerLocalClusterSafe(): Promise<{
+    success: boolean;
+    data?: HostInfo;
+    error?: string;
+  }> {
+    try {
+      const result = await this.registerLocalCluster();
+      return {success: true, data: result};
+    } catch (error) {
+      const errorMessage =
+        error instanceof Error ? error.message : '接入本集群失败';
+      return {success: false, error: errorMessage};
     }
   }
 

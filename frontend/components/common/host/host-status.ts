@@ -25,6 +25,15 @@ import {
   type K8sRBACCheckItem,
 } from '@/lib/services/host/types';
 
+export function isLocalK8sHost(
+  host: Pick<HostInfo, 'host_type' | 'k8s_auth_mode'> | null | undefined,
+): boolean {
+  return (
+    host?.host_type === HostType.KUBERNETES &&
+    host.k8s_auth_mode === 'in_cluster'
+  );
+}
+
 export function isK8sCredentialExpired(
   host: Pick<HostInfo, 'host_type' | 'k8s_credential_expires_at'>,
 ): boolean {

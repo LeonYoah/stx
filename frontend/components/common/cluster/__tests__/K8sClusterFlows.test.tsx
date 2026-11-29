@@ -934,4 +934,52 @@ describe('Unified Kubernetes Cluster Flows', () => {
     fireEvent.focus(adoptCmInput);
     expect(screen.getByRole('option', {name: 'adopt-cm-a'})).toBeInTheDocument();
   });
+
+  it('K8sAdoptClusterSection disables already-adopted candidates and marks the adopting cluster', async () => {
+    discoverK8sClusters.mockResolvedValue([
+      {
+        base_name: 'st-taken',
+        namespace: 'seatunnel',
+        already_adopted: true,
+        adopted_cluster_id: 41,
+        adopted_cluster_name: 'prod-existing',
+        master: {kind: 'Deployment', name: 'st-taken-master', replicas: 1, ready_replicas: 1},
+        worker: {kind: 'Deployment', name: 'st-taken-worker', replicas: 1, ready_replicas: 1},
+      },
+      {
+        base_name: 'st-free',
+        namespace: 'seatunnel',
+        master: {kind: 'Deployment', name: 'st-free-master', replicas: 1, ready_replicas: 1},
+        worker: {kind: 'Deployment', name: 'st-free-worker', replicas: 1, ready_replicas: 1},
+      },
+    ]);
+
+    render(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <CreateClusterDialog
+          open
+          onOpenChange={vi.fn()}
+          onSuccess={vi.fn()}
+        />
+      </NextIntlClientProvider>,
+    );
+
+    fireEvent.click(
+      screen.getByRole('button', {name: zh.host.types.kubernetes}),
+    );
+
+    const adoptedCard = await screen.findByTestId('k8s-discovered-card-0');
+    expect(adoptedCard).toBeDisabled();
+    expect(screen.getByTestId('k8s-discovered-adopted-0')).toHaveTextContent(
+      zh.cluster.k8s.alreadyAdopted.replace('{name}', 'prod-existing'),
+    );
+
+    fireEvent.click(adoptedCard);
+    expect(document.getElementById('k8s-adopt-name')).not.toHaveValue('st-taken');
+
+    const freeCard = screen.getByTestId('k8s-discovered-card-1');
+    expect(freeCard).not.toBeDisabled();
+    fireEvent.click(freeCard);
+    expect(document.getElementById('k8s-adopt-name')).toHaveValue('st-free');
+  });
 });

@@ -26,6 +26,7 @@ import {
   renderK8sExportKubeconfigCommand,
   renderK8sGenerateKubeconfigCommand,
   renderK8sTokenCommand,
+  renderNamespaceGrantYAML,
   renderSeaTunnelAppRunnerK8sRbacYaml,
   renderSeaTunnelRunnerK8sRbacYaml,
   sanitizeK8sToken,
@@ -129,7 +130,10 @@ describe('k8s-rbac-templates', () => {
       includeAppSubmitRules: true,
     });
     expect(extractRules(fullControlPlaneTs)).toEqual(
-      extractRules(goFuncBody('RenderMinimalRBACYAMLWithOptions')),
+      extractRules(
+        goFuncBody('RenderMinimalRBACYAMLWithOptions') +
+          goFuncBody('writeManagerRoleRules'),
+      ),
     );
     expect(extractRules(renderSeaTunnelRunnerK8sRbacYaml('ns-x', 'run-x'))).toEqual(
       extractRules(goFuncBody('RenderSeaTunnelRunnerRBACYAML')),
@@ -137,6 +141,75 @@ describe('k8s-rbac-templates', () => {
     expect(extractRules(renderSeaTunnelAppRunnerK8sRbacYaml('ns-x', 'app-x'))).toEqual(
       extractRules(goFuncBody('RenderSeaTunnelAppRunnerRBACYAML')),
     );
+  });
+
+  it('renderNamespaceGrantYAML emits Role+RoleBinding only, no ServiceAccount doc, no proxy subresources, subject namespaced to the release namespace', () => {
+    const yaml = renderNamespaceGrantYAML('seatunnel-prod', 'stx-system', 'stx', {
+      includeDeleteRules: true,
+      includeSecretRules: true,
+      includeAppSubmitRules: true,
+    });
+    expect(yaml).not.toContain('\nkind: ServiceAccount\n');
+    expect(yaml).not.toContain('pods/proxy');
+    expect(yaml).not.toContain('services/proxy');
+    expect(yaml).toContain('kind: Role\n');
+    expect(yaml).toContain('kind: RoleBinding');
+    expect(yaml).toContain('name: stx-role');
+    expect(yaml).toContain('namespace: seatunnel-prod');
+    expect(yaml).toContain('    name: stx\n    namespace: stx-system');
+    expect(yaml).toContain('resources: ["secrets"]');
+    expect(yaml).toContain('apiGroups: ["batch"]');
+
+    const minimal = renderNamespaceGrantYAML('seatunnel-prod', 'stx-system', 'stx');
+    expect(minimal).not.toContain('resources: ["secrets"]');
+    expect(minimal).not.toContain('resources: ["jobs"]');
+    expect(minimal).toContain('resources: ["replicasets"]');
+  });
+
+  it('renderNamespaceGrantYAML matches the Go RenderNamespaceGrantYAML snapshot byte for byte', () => {
+    const expected = `apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: stx-role
+  namespace: seatunnel-prod
+rules:
+  # --- 核心运行时与部署必选权限 / Core runtime & deploy permissions ---
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["services", "configmaps"]
+    verbs: ["get", "list", "create", "update", "patch"]
+  - apiGroups: [""]
+    resources: ["serviceaccounts"]
+    verbs: ["get", "list"]
+  - apiGroups: ["apps"]
+    resources: ["statefulsets", "deployments"]
+    verbs: ["get", "list", "create", "update", "patch"]
+  - apiGroups: ["apps"]
+    resources: ["replicasets"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: stx-binding
+  namespace: seatunnel-prod
+subjects:
+  - kind: ServiceAccount
+    name: stx
+    namespace: stx-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: stx-role
+`;
+    expect(
+      renderNamespaceGrantYAML('seatunnel-prod', 'stx-system', 'stx'),
+    ).toBe(expected);
   });
 
   it('renderSeaTunnelRunnerK8sRbacYaml emits standalone read-only runner RBAC isolated from control-plane rules', () => {

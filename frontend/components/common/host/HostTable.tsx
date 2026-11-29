@@ -71,6 +71,7 @@ import {
   getK8sCredentialExpiryState,
   getK8sPermissionModeLabel,
   isK8sCredentialExpired,
+  isLocalK8sHost,
 } from './host-status';
 
 interface HostTableProps {
@@ -231,6 +232,11 @@ export function HostTable({
                   className={layout.name}
                   detailName
                 />
+                {isLocalK8sHost(host) ? (
+                  <Badge variant='secondary' className='shrink-0 text-[11px]'>
+                    {t('host.localClusterBadge')}
+                  </Badge>
+                ) : null}
               </div>
               {host.description ? (
                 <TruncatedText text={host.description} className={layout.sub} />
@@ -295,8 +301,9 @@ export function HostTable({
                       {getK8sPermissionModeLabel(host.k8s_permission_mode, t)}
                     </span>
                   ) : null}
-                  {getK8sCredentialExpiryState(host.k8s_credential_expires_at) ===
-                  'expiring_soon' ? (
+                  {!isLocalK8sHost(host) &&
+                  getK8sCredentialExpiryState(host.k8s_credential_expires_at) ===
+                    'expiring_soon' ? (
                     <span className='text-[11px] font-medium text-amber-600 dark:text-amber-400'>
                       {t('host.k8sCredentialExpiringSoon')}
                     </span>

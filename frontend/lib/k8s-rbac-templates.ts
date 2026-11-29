@@ -67,80 +67,15 @@ export function looksTruncatedK8sToken(raw?: string): boolean {
   return cleaned.length < 100;
 }
 
-export function renderControlPlaneK8sRbacYaml(
-  namespace?: string,
-  managerServiceAccount?: string,
-  options?: ControlPlaneK8sRbacOptions,
-): string {
-  const ns = normalizeNamespace(namespace);
-  const manager = normalizeManagerSA(managerServiceAccount);
+function managerRoleRules(options?: ControlPlaneK8sRbacOptions): string {
   const {
     includeDeleteRules = false,
     includeSecretRules = false,
     includeAppSubmitRules = false,
   } = options || {};
 
-  const optionalBlocks: string[] = [];
-  if (includeDeleteRules) {
-    optionalBlocks.push(`  # --- 可选块：STX 页面直接卸载、强制删除作业与单 Pod 重建；不勾选时缩容/挂起停机并由 K8s TTL 自动回收 ---
-  # --- Optional: UI uninstall, force-delete jobs & single-pod recreate; when omitted, workloads scale to 0 / suspend and GC via TTL ---
-  - apiGroups: ["apps"]
-    resources: ["statefulsets", "deployments"]
-    verbs: ["delete"]
-  - apiGroups: ["batch"]
-    resources: ["jobs"]
-    verbs: ["delete"]
-  - apiGroups: [""]
-    resources: ["services", "configmaps"]
-    verbs: ["delete"]
-  - apiGroups: [""]
-    resources: ["pods"]
-    verbs: ["delete", "deletecollection"]`);
-  }
-  if (includeSecretRules) {
-    optionalBlocks.push(`  # --- 可选块：STX 自动代建私仓拉取 Secret；由运维预建 imagePullSecrets 时无需勾选 ---
-  # --- Optional: STX auto pull-secret provisioning; skip when admins pre-create imagePullSecrets ---
-  - apiGroups: [""]
-    resources: ["secrets"]
-    verbs: ["get", "list", "create", "update", "delete"]`);
-  }
-  if (includeAppSubmitRules) {
-    optionalBlocks.push(`  # --- 可选块：支持提交、观测与回收 Kubernetes Application 作业（含 job.conf Secret 读取、创建与回滚清理及临时 -rest Service 回收；删除模板 Proxy 或托管 ConfigMap 请同时勾选删除权限）---
-  # --- Optional: Submit, observe, and reclaim Kubernetes Application jobs (includes job.conf Secret get/create/delete rollback and temporary -rest Service reclaim; enable Delete rules to delete template Proxy or managed ConfigMaps) ---
-  - apiGroups: ["batch"]
-    resources: ["jobs"]
-    verbs: ["get", "list", "create", "patch", "delete"]
-  - apiGroups: [""]
-    resources: ["pods"]
-    verbs: ["delete", "deletecollection"]
-  - apiGroups: [""]
-    resources: ["services"]
-    verbs: ["delete"]
-  - apiGroups: [""]
-    resources: ["events"]
-    verbs: ["list"]
-  - apiGroups: [""]
-    resources: ["secrets"]
-    verbs: ["get", "create", "delete"]`);
-  }
-
-  const optionalYaml = optionalBlocks.length > 0 ? `\n${optionalBlocks.join('\n')}` : '';
-
-  return `# STX 控制面单命名空间权限模板 / STX single-namespace control-plane RBAC template
-# 仅授权 STX 控制面在当前命名空间内部署、更新与读取日志 / Scoped strictly to control-plane deploy, update, and logs in one namespace
-apiVersion: v1
-kind: ServiceAccount
-metadata:
-  name: ${manager}
-  namespace: ${ns}
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  name: ${manager}-role
-  namespace: ${ns}
-rules:
-  # --- 核心运行时与部署必选权限 / Core runtime & deploy permissions ---
+  const blocks: string[] = [
+    `  # --- 核心运行时与部署必选权限 / Core runtime & deploy permissions ---
   - apiGroups: [""]
     resources: ["pods"]
     verbs: ["get", "list"]
@@ -158,8 +93,80 @@ rules:
     verbs: ["get", "list", "create", "update", "patch"]
   - apiGroups: ["apps"]
     resources: ["replicasets"]
-    verbs: ["get", "list"]${optionalYaml}
+    verbs: ["get", "list"]
+`,
+  ];
+  if (includeDeleteRules) {
+    blocks.push(`  # --- 可选块：STX 页面直接卸载、强制删除作业与单 Pod 重建；不勾选时缩容/挂起停机并由 K8s TTL 自动回收 ---
+  # --- Optional: UI uninstall, force-delete jobs & single-pod recreate; when omitted, workloads scale to 0 / suspend and GC via TTL ---
+  - apiGroups: ["apps"]
+    resources: ["statefulsets", "deployments"]
+    verbs: ["delete"]
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["delete"]
+  - apiGroups: [""]
+    resources: ["services", "configmaps"]
+    verbs: ["delete"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["delete", "deletecollection"]
+`);
+  }
+  if (includeSecretRules) {
+    blocks.push(`  # --- 可选块：STX 自动代建私仓拉取 Secret；由运维预建 imagePullSecrets 时无需勾选 ---
+  # --- Optional: STX auto pull-secret provisioning; skip when admins pre-create imagePullSecrets ---
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get", "list", "create", "update", "delete"]
+`);
+  }
+  if (includeAppSubmitRules) {
+    blocks.push(`  # --- 可选块：支持提交、观测与回收 Kubernetes Application 作业（含 job.conf Secret 读取、创建与回滚清理及临时 -rest Service 回收；删除模板 Proxy 或托管 ConfigMap 请同时勾选删除权限）---
+  # --- Optional: Submit, observe, and reclaim Kubernetes Application jobs (includes job.conf Secret get/create/delete rollback and temporary -rest Service reclaim; enable Delete rules to delete template Proxy or managed ConfigMaps) ---
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["get", "list", "create", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["delete", "deletecollection"]
+  - apiGroups: [""]
+    resources: ["services"]
+    verbs: ["delete"]
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["list"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get", "create", "delete"]
+`);
+  }
+  return blocks.join('');
+}
+
+export function renderControlPlaneK8sRbacYaml(
+  namespace?: string,
+  managerServiceAccount?: string,
+  options?: ControlPlaneK8sRbacOptions,
+): string {
+  const ns = normalizeNamespace(namespace);
+  const manager = normalizeManagerSA(managerServiceAccount);
+
+  return `# STX 控制面单命名空间权限模板 / STX single-namespace control-plane RBAC template
+# 仅授权 STX 控制面在当前命名空间内部署、更新与读取日志 / Scoped strictly to control-plane deploy, update, and logs in one namespace
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ${manager}
+  namespace: ${ns}
 ---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ${manager}-role
+  namespace: ${ns}
+rules:
+${managerRoleRules(options)}---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
@@ -173,6 +180,39 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
   name: ${manager}-role`;
+}
+
+export function renderNamespaceGrantYAML(
+  targetNs?: string,
+  subjectNs?: string,
+  subjectSA?: string,
+  options?: ControlPlaneK8sRbacOptions,
+): string {
+  const target = normalizeNamespace(targetNs);
+  const subject = normalizeManagerSA(subjectSA);
+  const subjectNamespace = (subjectNs || '').trim() || target;
+
+  return `apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ${subject}-role
+  namespace: ${target}
+rules:
+${managerRoleRules(options)}---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ${subject}-binding
+  namespace: ${target}
+subjects:
+  - kind: ServiceAccount
+    name: ${subject}
+    namespace: ${subjectNamespace}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ${subject}-role
+`;
 }
 
 export function renderSeaTunnelRunnerK8sRbacYaml(

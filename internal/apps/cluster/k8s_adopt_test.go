@@ -23,6 +23,7 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/LeonYoah/stx/internal/pkg/infra"
 	"github.com/LeonYoah/stx/internal/pkg/k8s"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -343,4 +344,62 @@ func TestCreateKubernetesAdopt_hybridWorkloadBackfillsImageVersionAndBlocksDupli
 	assert.True(t, errors.Is(dupErr, ErrK8sClusterAlreadyAdopted))
 	handler := NewHandler(svc, nil)
 	assert.Equal(t, http.StatusConflict, handler.getStatusCodeForError(dupErr))
+}
+
+func TestAdoptedK8sWorkloads(t *testing.T) {
+	ctx := context.Background()
+	svc := setupAdoptTestService(t, fake.NewSimpleClientset(), NewMockHostProvider())
+	hostID := uint(15)
+	otherHostID := uint(99)
+	seed := func(name string, mode DeploymentMode, k8sHostID *uint, cfg *k8s.SessionConfig) *Cluster {
+		t.Helper()
+		cluster := &Cluster{
+			Name:           name,
+			DeploymentMode: mode,
+			Status:         ClusterStatusRunning,
+			InfraType:      string(infra.TypeK8sSession),
+			K8sHostID:      k8sHostID,
+			Config:         ClusterConfig{"kubernetes": cfg},
+		}
+		require.NoError(t, svc.repo.Create(ctx, cluster))
+		return cluster
+	}
+
+	hybrid := seed("st-hybrid", DeploymentModeHybrid, &hostID, &k8s.SessionConfig{
+		HostID: hostID, Namespace: "seatunnel", ManagementSource: k8s.ManagementSourceAdopted,
+		DeploymentMode: "hybrid", HybridWorkloadName: "Legacy-St-Hybrid",
+	})
+	separated := seed("st-separated", DeploymentModeSeparated, &hostID, &k8s.SessionConfig{
+		HostID: hostID, Namespace: "seatunnel", ManagementSource: k8s.ManagementSourceAdopted,
+		MasterWorkloadName: "E2e-Master", WorkerWorkloadName: "e2e-worker",
+	})
+	seed("st-other-host", DeploymentModeSeparated, &otherHostID, &k8s.SessionConfig{
+		HostID: otherHostID, Namespace: "seatunnel", ManagementSource: k8s.ManagementSourceAdopted,
+		MasterWorkloadName: "other-host-master",
+	})
+	seed("st-other-ns", DeploymentModeSeparated, &hostID, &k8s.SessionConfig{
+		HostID: hostID, Namespace: "logs", ManagementSource: k8s.ManagementSourceAdopted,
+		MasterWorkloadName: "other-ns-master",
+	})
+
+	adopted, err := svc.AdoptedK8sWorkloads(ctx, hostID, "seatunnel")
+	require.NoError(t, err)
+	require.Len(t, adopted, 3)
+	assert.Equal(t, hybrid.ID, adopted["legacy-st-hybrid"].ID)
+	assert.Equal(t, separated.ID, adopted["e2e-master"].ID)
+	assert.Equal(t, separated.ID, adopted["e2e-worker"].ID)
+
+	otherNS, err := svc.AdoptedK8sWorkloads(ctx, hostID, "logs")
+	require.NoError(t, err)
+	require.Len(t, otherNS, 1)
+	assert.Contains(t, otherNS, "other-ns-master")
+
+	otherHost, err := svc.AdoptedK8sWorkloads(ctx, otherHostID, "seatunnel")
+	require.NoError(t, err)
+	require.Len(t, otherHost, 1)
+	assert.Contains(t, otherHost, "other-host-master")
+
+	empty, err := svc.AdoptedK8sWorkloads(ctx, 77, "seatunnel")
+	require.NoError(t, err)
+	assert.Empty(t, empty)
 }

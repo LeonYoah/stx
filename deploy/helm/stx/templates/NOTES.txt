@@ -1,0 +1,16 @@
+STX deployed.
+
+Access the console via port-forward:
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "stx.frontendServiceName" . }} 17880:{{ .Values.service.frontendPort }}
+  then open http://127.0.0.1:17880
+
+{{- if not .Values.auth.existingSecret }}
+Initial admin credentials:
+  username: admin
+  password: kubectl -n {{ .Release.Namespace }} get secret {{ include "stx.authSecretName" . }} -o jsonpath='{.data.{{ .Values.auth.adminPasswordKey }}}' | base64 -d
+{{- end }}
+
+{{- if .Values.localCluster.autoRegister }}
+The local cluster is registered automatically as host "本集群" (STX_K8S_LOCAL_AUTO_REGISTER=true).
+Target namespaces: {{ include "stx.targetNamespaces" . }}
+{{- end }}

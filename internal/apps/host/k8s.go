@@ -19,6 +19,7 @@ package host
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -27,6 +28,9 @@ import (
 	"github.com/gin-gonic/gin"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
+	"github.com/LeonYoah/stx/internal/apps/audit"
+	"github.com/LeonYoah/stx/internal/apps/auth"
+	"github.com/LeonYoah/stx/internal/logger"
 	"github.com/LeonYoah/stx/internal/pkg/k8s"
 	"github.com/LeonYoah/stx/internal/utils/secretbox"
 )
@@ -144,6 +148,17 @@ func (h *Handler) buildK8sManager() (*k8s.ClientManager, error) {
 
 func (h *Handler) SetK8sClientManager(m *k8s.ClientManager) {
 	h.k8sManager = m
+}
+
+type AdoptedRef struct {
+	ID   uint   `json:"id"`
+	Name string `json:"name"`
+}
+
+type AdoptedK8sWorkloadLookup func(ctx context.Context, hostID uint, namespace string) (map[string]AdoptedRef, error)
+
+func (h *Handler) SetAdoptedK8sWorkloadLookup(fn AdoptedK8sWorkloadLookup) {
+	h.adoptedLookup = fn
 }
 
 // @Summary 测试 K8s 主机连通性与 RBAC / Test kubernetes host connectivity and RBAC
@@ -327,6 +342,15 @@ func (h *Handler) ListK8sNamespaces(c *gin.Context) {
 	namespaces, err := mgr.ListNamespaces(c.Request.Context(), uint(id))
 	if err != nil {
 		if apierrors.IsForbidden(err) {
+			if k8sHost, getErr := h.service.repo.GetByID(c.Request.Context(), uint(id)); getErr == nil && k8sHost != nil &&
+				strings.TrimSpace(k8sHost.K8sAuthMode) == string(k8s.AuthModeInCluster) {
+				targetNamespaces := detectLocalRuntime().TargetNamespaces
+				if targetNamespaces == nil {
+					targetNamespaces = []string{}
+				}
+				c.JSON(http.StatusOK, gin.H{"error_msg": "", "data": targetNamespaces})
+				return
+			}
 			fallbackNS := h.service.defaultK8sNamespace(c.Request.Context(), uint(id))
 			c.JSON(http.StatusOK, gin.H{"error_msg": "", "data": []string{fallbackNS}})
 			return
@@ -371,7 +395,41 @@ func (h *Handler) DiscoverK8sSeaTunnelClusters(c *gin.Context) {
 	if clusters == nil {
 		clusters = []*k8s.DiscoveredCluster{}
 	}
+	if h.adoptedLookup != nil {
+		if adopted, lookupErr := h.adoptedLookup(c.Request.Context(), uint(id), namespace); lookupErr == nil {
+			for _, item := range clusters {
+				for _, workloadName := range discoveredWorkloadNames(item) {
+					if ref, ok := adopted[strings.ToLower(workloadName)]; ok {
+						item.AlreadyAdopted = true
+						item.AdoptedClusterID = ref.ID
+						item.AdoptedClusterName = ref.Name
+						break
+					}
+				}
+			}
+		}
+	}
 	c.JSON(http.StatusOK, gin.H{"error_msg": "", "data": clusters})
+}
+
+func discoveredWorkloadNames(item *k8s.DiscoveredCluster) []string {
+	names := make([]string, 0, 4)
+	if item == nil {
+		return names
+	}
+	if item.Master != nil {
+		names = append(names, item.Master.Name)
+	}
+	if item.Worker != nil {
+		names = append(names, item.Worker.Name)
+	}
+	if item.Hybrid != nil {
+		names = append(names, item.Hybrid.Name)
+	}
+	if name := strings.TrimSpace(item.HybridWorkloadName); name != "" {
+		names = append(names, name)
+	}
+	return names
 }
 
 // @Summary 列出 namespace 内已有对象 / List existing namespace objects by kind
@@ -417,4 +475,39 @@ func (h *Handler) ListK8sNamespaceObjects(c *gin.Context) {
 		names = []string{}
 	}
 	c.JSON(http.StatusOK, gin.H{"error_msg": "", "data": names})
+}
+
+// @Summary 本集群运行时信息与登记状态 / Local in-cluster runtime and registration state
+// @Tags hosts
+// @Produce json
+// @Success 200 {object} map[string]interface{}
+// @Router /api/v1/hosts/k8s/local [get]
+func (h *Handler) GetLocalCluster(c *gin.Context) {
+	info, err := h.service.LocalClusterInfo(c.Request.Context())
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error_msg": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"error_msg": "", "data": info})
+}
+
+// @Summary 登记本集群为 K8s 主机 / Register the local in-cluster host
+// @Tags hosts
+// @Produce json
+// @Success 200 {object} CreateHostResponse
+// @Router /api/v1/hosts/k8s/local [post]
+func (h *Handler) RegisterLocalCluster(c *gin.Context) {
+	host, err := h.service.EnsureLocalCluster(c.Request.Context(), true)
+	if err != nil {
+		if errors.Is(err, ErrLocalClusterUnavailable) {
+			c.JSON(http.StatusBadRequest, CreateHostResponse{ErrorMsg: err.Error()})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, CreateHostResponse{ErrorMsg: err.Error()})
+		return
+	}
+	_ = audit.RecordFromGin(c, h.auditRepo, auth.GetUserIDFromContext(c), auth.GetUsernameFromContext(c),
+		"create", "host", audit.UintID(host.ID), host.Name, hostWriteAuditDetails("host.k8s-local-register"))
+	logger.InfoF(c.Request.Context(), "[Host] 登记本集群主机成功: %s (type: %s)", host.Name, host.HostType)
+	c.JSON(http.StatusOK, CreateHostResponse{Data: host.ToHostInfo(h.service.GetHeartbeatTimeout(), h.service.GetProcessStartedAt())})
 }

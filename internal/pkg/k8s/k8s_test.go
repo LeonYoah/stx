@@ -132,9 +132,7 @@ func TestDeploy_createsFullResourceSet(t *testing.T) {
 	if masterSvc.Spec.Ports[0].Port != 8080 {
 		t.Fatalf("master service port expected 8080, got %d", masterSvc.Spec.Ports[0].Port)
 	}
-	// 端口名对齐上游 application 模式约定（apache/seatunnel#13277），支持按名寻址 services/http:<svc>:<port>/proxy。
-	// The port name follows the upstream application-mode convention (apache/seatunnel#13277),
-	// enabling name-addressed access like services/http:<svc>:<port>/proxy.
+
 	if masterSvc.Spec.Ports[0].Name != "http" {
 		t.Fatalf("master service port name expected http, got %q", masterSvc.Spec.Ports[0].Name)
 	}
@@ -202,8 +200,7 @@ func TestUninstall_removesSTXResourcesButNeverPVC(t *testing.T) {
 	if _, err := sm.Deploy(context.Background(), &DeployOptions{Config: cfg, ClusterCode: "e2e", ClusterID: 42, CreateRBAC: true}); err != nil {
 		t.Fatalf("deploy error: %v", err)
 	}
-	// 模拟外部 Checkpoint PVC（STX 从不创建也不删除）。
-	// Simulate an external checkpoint PVC (STX never creates nor deletes it).
+
 	if _, err := client.CoreV1().PersistentVolumeClaims("e2e-ns").Create(context.Background(), &corev1.PersistentVolumeClaim{
 		ObjectMeta: metav1.ObjectMeta{Name: "external-checkpoint", Namespace: "e2e-ns"},
 		Spec:       corev1.PersistentVolumeClaimSpec{AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce}},
@@ -462,10 +459,21 @@ users:
 			t.Fatalf("unexpected extracted server url %q", serverURL)
 		}
 	})
-	t.Run("unsupported mode including removed in_cluster", func(t *testing.T) {
-		if _, err := BuildRESTConfig(&Credentials{AuthMode: "in_cluster"}); err == nil {
-			t.Fatal("expected in_cluster auth mode to be rejected")
+	t.Run("in_cluster mode delegates to in-cluster config", func(t *testing.T) {
+		original := inClusterConfigFn
+		inClusterConfigFn = func() (*rest.Config, error) {
+			return &rest.Config{Host: "https://kubernetes.default.svc"}, nil
 		}
+		defer func() { inClusterConfigFn = original }()
+		cfg, err := BuildRESTConfig(&Credentials{AuthMode: AuthModeInCluster})
+		if err != nil {
+			t.Fatalf("expected in_cluster config, got error: %v", err)
+		}
+		if cfg.Host != "https://kubernetes.default.svc" {
+			t.Fatalf("unexpected host %q", cfg.Host)
+		}
+	})
+	t.Run("unsupported modes are rejected", func(t *testing.T) {
 		if _, err := BuildRESTConfig(&Credentials{AuthMode: "bogus"}); err == nil {
 			t.Fatal("expected error")
 		}
@@ -511,23 +519,17 @@ func TestTransport_baseURLs(t *testing.T) {
 	}
 }
 
-// TestRBACRequiredRulesFollowRealModel 逐条断言核心与按需 RBAC 规则遵循真实 K8s 模型：
-// 1) 核心 RBACRequiredRules 不包含 secrets、*/proxy、pods(create/watch/delete)、batch/jobs、events；
-// 2) 高敏/场景化能力拆入 RBACOptionalRules（secrets 与 workload/pods delete），全表不包含 services/proxy 与 pods/proxy；
-// 3) services 不含 patch。
-// TestRBACRequiredRulesFollowRealModel asserts lean required rules and capability-gated
-// optional rules follow the real K8s RBAC model without proxy subresources or dead permissions.
 func TestRBACRequiredRulesFollowRealModel(t *testing.T) {
 	expectRequired := map[string]struct {
 		group       string
 		resource    string
 		subresource string
 	}{
-		"pods":                   {"", "pods", ""},
-		"statefulsets":           {"apps", "statefulsets", ""},
-		"deployments":            {"apps", "deployments", ""},
-		"replicasets":            {"apps", "replicasets", ""},
-		"services":               {"", "services", ""},
+		"pods":            {"", "pods", ""},
+		"statefulsets":    {"apps", "statefulsets", ""},
+		"deployments":     {"apps", "deployments", ""},
+		"replicasets":     {"apps", "replicasets", ""},
+		"services":        {"", "services", ""},
 		"configmaps":      {"", "configmaps", ""},
 		"serviceaccounts": {"", "serviceaccounts", ""},
 	}
@@ -565,8 +567,6 @@ func TestRBACRequiredRulesFollowRealModel(t *testing.T) {
 		t.Fatal("missing required subresource rule pods/log")
 	}
 
-	// secrets 与全部 delete 权限留在 RBACOptionalRules 按需判定，且全表不请求 services/proxy 或 pods/proxy。
-	// secrets and delete verbs live in RBACOptionalRules; proxy subresources are never requested.
 	seenOptionalDelete := map[string]bool{}
 	seenOptional := map[string]bool{}
 	for _, rule := range RBACOptionalRules {
@@ -592,10 +592,6 @@ func TestRBACRequiredRulesFollowRealModel(t *testing.T) {
 	}
 }
 
-// TestPermissionModeZeroDeleteAndUninstallFallback 验证零 delete 最小权限可直接获判 minimal，
-// 且 Uninstall 遇 403 时将 StatefulSet/Deployment 缩容至 0 并返回按标签精确清理命令。
-// TestPermissionModeZeroDeleteAndUninstallFallback verifies zero-delete tokens evaluate to
-// PermissionModeMinimal and Uninstall on 403 scales workloads to 0 with ManualCleanupCommand.
 func TestPermissionModeZeroDeleteAndUninstallFallback(t *testing.T) {
 	items := make([]RBACCheckItem, 0, len(RBACRequiredRules)+len(RBACOptionalRules))
 	for _, rule := range RBACRequiredRules {
@@ -645,9 +641,7 @@ func TestPermissionModeZeroDeleteAndUninstallFallback(t *testing.T) {
 }
 
 func TestDeploy_refusesForeignResources(t *testing.T) {
-	// 同名但非本集群拥有的资源（无标签或 cluster-code 不匹配）必须拒绝覆盖且保持原样。
-	// Same-named resources not owned by this cluster (no labels or a different
-	// cluster-code) must be rejected and left untouched.
+
 	foreignLabels := []map[string]string{
 		nil,
 		{LabelManagedByKey: LabelManagedByValue, LabelClusterCodeKey: "other-cluster"},
@@ -754,9 +748,6 @@ func TestUninstall_skipsForeignResources(t *testing.T) {
 	cfg := testSessionConfig()
 	ctx := context.Background()
 
-	// 先正常部署一套本集群资源，再植入同名异集群资源验证跳过语义。
-	// Deploy own resources first, then plant same-named foreign resources to verify
-	// the skip semantics.
 	if _, err := sm.Deploy(ctx, &DeployOptions{Config: cfg, ClusterCode: "e2e", ClusterID: 42, CreateRBAC: true}); err != nil {
 		t.Fatalf("deploy: %v", err)
 	}
@@ -788,9 +779,7 @@ func TestUninstall_skipsForeignResources(t *testing.T) {
 }
 
 func TestUninstall_neverDeletesForeignSameNamedResources(t *testing.T) {
-	// 构造恶意场景：同名资源存在但属于其他 cluster-code，Uninstall 必须跳过。
-	// Adversarial case: same-named resources owned by a different cluster-code must
-	// be skipped by Uninstall.
+
 	client := fake.NewSimpleClientset()
 	mgr := newTestManager(client)
 	sm := NewSessionManager(mgr)
@@ -825,11 +814,7 @@ func TestUninstall_neverDeletesForeignSameNamedResources(t *testing.T) {
 }
 
 func TestSessionPods_tracesDeploymentThroughReplicaSet(t *testing.T) {
-	// 纳管 Deployment 且 LabelSelector 为空时，Pod 的直接 owner 是 ReplicaSet；
-	// 必须追溯到上层 Deployment 才能正确列出并标记 master/worker 角色。
-	// When adopting Deployments with an empty LabelSelector, the pod's direct owner is
-	// a ReplicaSet; tracing up to the owning Deployment is required for correct listing
-	// and master/worker role attribution.
+
 	client := fake.NewSimpleClientset()
 	mgr := newTestManager(client)
 	sm := NewSessionManager(mgr)

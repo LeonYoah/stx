@@ -33,3 +33,15 @@
 - **引擎运行身份（SeaTunnel Pod 用）**：
   - **Kubernetes Session**：默认采用 `service-dns` 发现，不调用 K8s API；引擎 SA（`seatunnel-runner`）为**可选**（主机保存完成后及详情页支持独立预备并一键检测绑定默认，后续部署自动复用；严禁复用 `stx-manager`）。
   - **Kubernetes Application（P2）**：作业无需提前注册常驻集群，Master Pod 需动态创建/回收 Worker Pod（上游 `seatunnel-application` Role：`pods` 增删查监控 + `batch/jobs` 读取），引擎 SA 为**必填项**（不可静默回退 `default`）。
+
+---
+
+## 4. K8s 主机接入：安装形态与集群接入分离
+
+- **安装形态**指 STX 自身怎么装（二进制 / Compose / Helm、前后端分离或合一、SQLite 或外部数据库）。它只出现在 Helm values 和文档里，产品界面里不出现。
+- **集群接入**只有两种叫法：
+  - **本集群（Local cluster）**：STX 运行所在的那个集群。数据特征是 `host_type=kubernetes` 且 `k8s_auth_mode=in_cluster`，前端统一用 `isLocalK8sHost` 判断。
+  - **Kubernetes 集群**：除本集群以外的所有集群。禁止在文案里使用「外部 K8s 集群」或「外部主机」，因为 STX 的部署位置与这些集群是否在 K8s 上无关。
+- **`in_cluster` 认证**只在 `k8s.DetectLocalRuntime().InPod` 为真时允许使用。本集群由 `EnsureLocalCluster` 幂等登记；用户删除本集群主机后，会写入 `data/k8s-local-cluster.dismissed` 标记，之后启动时不再自动重建。
+- **访问方式**不作为主表单上的平级选项。默认值按认证方式推断：`in_cluster` 认证对应 `in_cluster`（直连集群网络），其他认证方式对应 `external`（集群外入口）。用户要改时，到折叠的高级选项里改。
+- **不提供 apiserver 代理访问模式**：控制面 RBAC（包括 Go 模板、前端模板和 Helm `rbac.yaml`）一律不包含 `pods/proxy` 和 `services/proxy`，这一点由 `rbac_templates_test.go` 和 `deploy/helm/stx/chart_test.go` 守护。

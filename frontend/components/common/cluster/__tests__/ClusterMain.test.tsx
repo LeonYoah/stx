@@ -56,9 +56,15 @@ const deleteClusterSafe = vi.hoisted(() => vi.fn());
 const cleanupEphemeralAppClusters = vi.hoisted(() => vi.fn());
 const upgradeK8sImage = vi.hoisted(() => vi.fn());
 const getStxJavaProxyStatusSafe = vi.hoisted(() => vi.fn());
+const getLocalClusterSafe = vi.hoisted(() => vi.fn());
+const discoverK8sClusters = vi.hoisted(() => vi.fn());
 
 vi.mock('@/lib/services', () => ({
   default: {
+    host: {
+      getLocalClusterSafe,
+      discoverK8sClusters,
+    },
     cluster: {
       getClustersSafe,
       getClusterSafe,
@@ -189,6 +195,8 @@ describe('ClusterMain', () => {
         nodes: [],
       },
     });
+    getLocalClusterSafe.mockResolvedValue(null);
+    discoverK8sClusters.mockResolvedValue([]);
     getNodesSafe.mockResolvedValue({
       success: true,
       data: [
@@ -1092,5 +1100,61 @@ describe('ClusterMain', () => {
     await waitFor(() => {
       expect(deleteClusterSafe).toHaveBeenCalledWith(32, {forceDelete: true});
     });
+  });
+
+  it('shows the local-cluster adopt banner when the local cluster has unadopted SeaTunnel workloads', async () => {
+    getLocalClusterSafe.mockResolvedValue({
+      available: true,
+      namespace: 'stx-system',
+      service_account: 'stx',
+      api_url: 'https://kubernetes.default.svc',
+      target_namespaces: ['seatunnel', 'stx-system'],
+      host_id: 7,
+      host_name: '本集群',
+      dismissed: false,
+    });
+    discoverK8sClusters.mockImplementation(async (_hostId: number, ns: string) =>
+      ns === 'seatunnel'
+        ? [
+            {base_name: 'st-one', already_adopted: true, adopted_cluster_name: 'prod'},
+            {base_name: 'st-two'},
+          ]
+        : [],
+    );
+
+    renderMain();
+
+    const banner = await screen.findByTestId('local-cluster-adopt-banner');
+    expect(banner).toHaveTextContent(
+      zh.cluster.list.localClusterAdoptHint.replace('{count}', '1'),
+    );
+    expect(discoverK8sClusters).toHaveBeenCalledWith(7, 'seatunnel');
+    expect(discoverK8sClusters).toHaveBeenCalledWith(7, 'stx-system');
+
+    fireEvent.click(screen.getByTestId('local-cluster-adopt-action'));
+  });
+
+  it('hides the local-cluster adopt banner when every discovered workload is already adopted', async () => {
+    getLocalClusterSafe.mockResolvedValue({
+      available: true,
+      namespace: 'stx-system',
+      service_account: 'stx',
+      target_namespaces: ['seatunnel'],
+      host_id: 7,
+      host_name: '本集群',
+      dismissed: false,
+    });
+    discoverK8sClusters.mockResolvedValue([
+      {base_name: 'st-one', already_adopted: true, adopted_cluster_name: 'prod'},
+    ]);
+
+    renderMain();
+
+    await waitFor(() => {
+      expect(discoverK8sClusters).toHaveBeenCalledWith(7, 'seatunnel');
+    });
+    expect(
+      screen.queryByTestId('local-cluster-adopt-banner'),
+    ).not.toBeInTheDocument();
   });
 });

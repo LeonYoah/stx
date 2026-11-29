@@ -27,8 +27,6 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// addHostWriteCommands 将主机新增和修改命令挂到现有主机命令树。
-// addHostWriteCommands attaches host create and update commands to the existing host command tree.
 func addHostWriteCommands(root *cobra.Command, storeProvider authStoreProvider) {
 	hostCommand := childCommand(root, "host")
 	if hostCommand == nil {
@@ -126,10 +124,6 @@ func newHostUpdateCommand(storeProvider authStoreProvider) *cobra.Command {
 	return command
 }
 
-// setK8sCredentialFlags 把 K8s 凭据类参数写入请求体；kubeconfig/token 支持 @文件路径 读取，
-// 避免长文本直接暴露在命令行与 shell 历史中。
-// setK8sCredentialFlags writes K8s credential flags into the request body; kubeconfig/token
-// support @file references so long secrets stay out of the command line and shell history.
 func setK8sCredentialFlags(command *cobra.Command, body map[string]any) {
 	setChangedString(command, body, "k8s-auth-mode", mustGetStringFlag(command, "k8s-auth-mode"))
 	setChangedString(command, body, "k8s-access-mode", mustGetStringFlag(command, "k8s-access-mode"))
@@ -160,8 +154,6 @@ func resolveFileReference(value string) string {
 	return string(data)
 }
 
-// resolveFileReferenceFlag 解析 @路径 引用；非 @ 前缀按原文使用。
-// resolveFileReferenceFlag resolves @path references; non-@ values pass through unchanged.
 func resolveFileReferenceFlag(command *cobra.Command, name string) string {
 	if !command.Flags().Changed(name) {
 		return ""
@@ -170,10 +162,8 @@ func resolveFileReferenceFlag(command *cobra.Command, name string) string {
 	return resolveFileReference(v)
 }
 
-// addK8sCredentialFlags 登记 K8s 凭据类参数。
-// addK8sCredentialFlags registers K8s credential flags.
 func addK8sCredentialFlags(command *cobra.Command) {
-	command.Flags().String("k8s-auth-mode", "", "Kubernetes auth mode: kubeconfig or token")
+	command.Flags().String("k8s-auth-mode", "", "Kubernetes auth mode: kubeconfig, token, or in_cluster (Pod only)")
 	command.Flags().String("k8s-access-mode", "", "Kubernetes access mode: in_cluster or external")
 	command.Flags().String("k8s-context", "", "Kubeconfig context name to activate")
 	command.Flags().String("k8s-default-service-account", "", "Default Kubernetes ServiceAccount for SeaTunnel engine pods (minimal RBAC mode)")
@@ -183,8 +173,6 @@ func addK8sCredentialFlags(command *cobra.Command) {
 	command.Flags().Bool("k8s-insecure-skip-tls", false, "Skip API server TLS verification (token mode, test only)")
 }
 
-// newHostTestK8sCommand 对未保存的 K8s 凭据草稿或轮换凭据执行只读连通性与 RBAC 预检（R0，无需 --confirm）。
-// newHostTestK8sCommand probes draft or rotation Kubernetes credentials without writing DB state (R0, no confirmation).
 func newHostTestK8sCommand(storeProvider authStoreProvider) *cobra.Command {
 	var namespace, k8sAPIURL, k8sNamespace, requestFile string
 	var hostID uint
@@ -228,8 +216,6 @@ func newHostTestK8sCommand(storeProvider authStoreProvider) *cobra.Command {
 	return command
 }
 
-// newHostInspectKubeconfigCommand 解析 kubeconfig 上下文、API 地址、到期时间与便携性警告（R0，无需 --confirm）。
-// newHostInspectKubeconfigCommand inspects kubeconfig contexts, endpoints, expirations, and warnings (R0).
 func newHostInspectKubeconfigCommand(storeProvider authStoreProvider) *cobra.Command {
 	var namespace, kubeconfig, k8sContext, requestFile string
 	command := &cobra.Command{
@@ -269,8 +255,6 @@ func newHostInspectKubeconfigCommand(storeProvider authStoreProvider) *cobra.Com
 	return command
 }
 
-// addHostFields 登记主机新增和修改共用的非敏感参数。
-// addHostFields registers non-sensitive flags shared by host create and update commands.
 func addHostFields(command *cobra.Command, name, description, ipAddress *string, sshPort *int, dockerAPIURL *string, dockerTLSEnabled *bool, dockerCertPath, k8sAPIURL, k8sNamespace *string) {
 	command.Flags().StringVar(name, "name", "", "Host name")
 	command.Flags().StringVar(description, "description", "", "Host description")
@@ -283,8 +267,6 @@ func addHostFields(command *cobra.Command, name, description, ipAddress *string,
 	command.Flags().StringVar(k8sNamespace, "k8s-namespace", "", "Kubernetes namespace")
 }
 
-// executeHostWrite 使用公共确认、能力检查和结果格式执行主机写请求。
-// executeHostWrite executes a host write using shared confirmation, capability checks, and result rendering.
 func executeHostWrite(command *cobra.Command, storeProvider authStoreProvider, operationID string, options *secureWriteOptions, method, path string, body map[string]any, nextCommand string) error {
 	client, headers, err := prepareSecureWrite(command, storeProvider, operationID, options, hostOperationImpact(operationID))
 	if err != nil {

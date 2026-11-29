@@ -425,3 +425,106 @@ func TestRenderAppSubmitAndAppRunnerRBACYAML(t *testing.T) {
 		t.Fatalf("app runner role must not include services:patch")
 	}
 }
+
+func TestRenderNamespaceGrantYAML(t *testing.T) {
+	content := RenderNamespaceGrantYAML("seatunnel-prod", "stx-system", "stx", MinimalRBACOptions{
+		IncludeDeleteRules:    true,
+		IncludeSecretRules:    true,
+		IncludeAppSubmitRules: true,
+	})
+	if strings.Contains(content, "pods/proxy") || strings.Contains(content, "services/proxy") {
+		t.Fatalf("namespace grant must not include proxy subresources")
+	}
+	docs := decodeYAMLDocs(t, content)
+	if len(docs) != 2 {
+		t.Fatalf("expected exactly Role+RoleBinding docs, got %d", len(docs))
+	}
+	var role, binding parsedYAMLDoc
+	for _, doc := range docs {
+		if doc.Kind == "ServiceAccount" {
+			t.Fatalf("namespace grant must not emit a ServiceAccount document")
+		}
+		switch doc.Kind {
+		case "Role":
+			role = doc
+		case "RoleBinding":
+			binding = doc
+		default:
+			t.Fatalf("unexpected doc kind %q", doc.Kind)
+		}
+	}
+	if role.Metadata.Name != "stx-role" || role.Metadata.Namespace != "seatunnel-prod" {
+		t.Fatalf("unexpected role meta: %+v", role.Metadata)
+	}
+	if !docCoversRule(role, "", "pods", "list") || !docCoversRule(role, "apps", "statefulsets", "patch") {
+		t.Fatalf("role must include core manager rules")
+	}
+	if !docCoversRule(role, "apps", "statefulsets", "delete") || !docCoversRule(role, "", "secrets", "create") || !docCoversRule(role, "batch", "jobs", "create") {
+		t.Fatalf("role must include optional rule blocks")
+	}
+	if binding.Metadata.Name != "stx-binding" || binding.Metadata.Namespace != "seatunnel-prod" {
+		t.Fatalf("unexpected binding meta: %+v", binding.Metadata)
+	}
+	if len(binding.Subjects) != 1 || binding.Subjects[0].Kind != "ServiceAccount" || binding.Subjects[0].Name != "stx" || binding.Subjects[0].Namespace != "stx-system" {
+		t.Fatalf("subject must point at the release namespace serviceaccount: %+v", binding.Subjects)
+	}
+	if binding.RoleRef.Name != "stx-role" {
+		t.Fatalf("roleRef must reference the role: %+v", binding.RoleRef)
+	}
+
+	minimal := RenderNamespaceGrantYAML("seatunnel-prod", "stx-system", "stx", MinimalRBACOptions{})
+	minimalDocs := decodeYAMLDocs(t, minimal)
+	for _, doc := range minimalDocs {
+		if doc.Kind == "Role" {
+			if docCoversRule(doc, "", "secrets", "create") || docCoversRule(doc, "batch", "jobs", "create") {
+				t.Fatalf("minimal grant must not include optional rules")
+			}
+		}
+	}
+}
+
+func TestRenderNamespaceGrantYAMLFixedSnapshot(t *testing.T) {
+	const expected = `apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: stx-role
+  namespace: seatunnel-prod
+rules:
+  # --- 核心运行时与部署必选权限 / Core runtime & deploy permissions ---
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["services", "configmaps"]
+    verbs: ["get", "list", "create", "update", "patch"]
+  - apiGroups: [""]
+    resources: ["serviceaccounts"]
+    verbs: ["get", "list"]
+  - apiGroups: ["apps"]
+    resources: ["statefulsets", "deployments"]
+    verbs: ["get", "list", "create", "update", "patch"]
+  - apiGroups: ["apps"]
+    resources: ["replicasets"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: stx-binding
+  namespace: seatunnel-prod
+subjects:
+  - kind: ServiceAccount
+    name: stx
+    namespace: stx-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: stx-role
+`
+	if got := RenderNamespaceGrantYAML("seatunnel-prod", "stx-system", "stx", MinimalRBACOptions{}); got != expected {
+		t.Fatalf("namespace grant snapshot mismatch:\n%s", got)
+	}
+}

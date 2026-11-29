@@ -17,7 +17,7 @@
 
 'use client';
 
-import {Fragment, useState} from 'react';
+import {Fragment, useEffect, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {Check} from 'lucide-react';
 import {Badge} from '@/components/ui/badge';
@@ -39,6 +39,7 @@ import {
   K8sAccessMode,
   K8sAuthMode,
   K8sTestConnectionResult,
+  LocalClusterInfo,
 } from '@/lib/services/host/types';
 import {
   looksTruncatedK8sToken,
@@ -64,7 +65,7 @@ const INITIAL_FORM_DATA: CreateHostRequest = {
   k8s_kubeconfig: '',
   k8s_token: '',
   k8s_auth_mode: 'kubeconfig',
-  k8s_access_mode: 'in_cluster',
+  k8s_access_mode: 'external',
   k8s_ca_cert: '',
   k8s_insecure_skip_tls: false,
 };
@@ -113,7 +114,46 @@ export function CreateHostDialog({
   const k8sAuthMode: K8sAuthMode =
     formData.k8s_auth_mode === 'token' ? 'token' : 'kubeconfig';
   const k8sAccessMode: K8sAccessMode =
-    formData.k8s_access_mode || 'in_cluster';
+    formData.k8s_access_mode || 'external';
+
+  const [localCluster, setLocalCluster] = useState<LocalClusterInfo | null>(null);
+  const [registeringLocal, setRegisteringLocal] = useState(false);
+
+  useEffect(() => {
+    if (!open) {
+      setLocalCluster(null);
+      return;
+    }
+    let cancelled = false;
+    void Promise.resolve(services.host.getLocalClusterSafe?.())
+      .then((result) => {
+        if (!cancelled && result) {
+          setLocalCluster(result);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [open]);
+
+  const handleRegisterLocal = async () => {
+    setRegisteringLocal(true);
+    try {
+      const result = await services.host.registerLocalClusterSafe();
+      if (result.success && result.data) {
+        toast.success(t('host.localClusterRegisterSuccess'));
+        onSuccess(result.data);
+        handleClose();
+      } else {
+        toast.error(result.error || t('host.createError'));
+      }
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : t('host.createError'));
+    } finally {
+      setRegisteringLocal(false);
+    }
+  };
 
   const clearFieldError = (key: CreateFieldErrorKey) => {
     setFieldErrors((prev) => {
@@ -473,6 +513,33 @@ export function CreateHostDialog({
             <div className='min-h-0 flex-1 overflow-y-auto p-5 lg:p-6'>
               {step === 1 ? (
                 <div className='space-y-5' data-testid='k8s-step-1'>
+                  {localCluster?.available && !localCluster.host_id ? (
+                    <div
+                      className='rounded-[var(--radius-control)] border border-border/80 bg-muted/30 px-4 py-3 dark:bg-muted/20'
+                      data-testid='local-cluster-card'
+                    >
+                      <div className='flex flex-wrap items-center justify-between gap-3'>
+                        <div className='min-w-0 space-y-0.5'>
+                          <p className='text-sm font-medium text-foreground'>
+                            {t('host.localClusterCardTitle')}
+                          </p>
+                          <p className='text-xs text-muted-foreground'>
+                            {t('host.localClusterCardDesc')}
+                          </p>
+                        </div>
+                        <Button
+                          type='button'
+                          size='sm'
+                          loading={registeringLocal}
+                          disabled={registeringLocal}
+                          onClick={() => void handleRegisterLocal()}
+                          data-testid='local-cluster-register-btn'
+                        >
+                          {t('host.localClusterCardAction')}
+                        </Button>
+                      </div>
+                    </div>
+                  ) : null}
                   <div className='grid grid-cols-1 gap-4 sm:grid-cols-2'>
                     <Input
                       id='name'
@@ -499,46 +566,6 @@ export function CreateHostDialog({
                       placeholder='seatunnel'
                       className='font-mono text-xs'
                     />
-                  </div>
-
-                  <div className='space-y-2.5 border-t-[0.5px] border-border/80 pt-4'>
-                    <Label>{t('host.k8sAccessMode')}</Label>
-                    <RadioCards
-                      layout='grid'
-                      minColumnWidth={210}
-                      value={k8sAccessMode}
-                      onValueChange={(value) =>
-                        setFormData({
-                          ...formData,
-                          k8s_access_mode: value as K8sAccessMode,
-                        })
-                      }
-                      options={[
-                        {
-                          value: 'in_cluster',
-                          label: (
-                            <span data-testid='k8s-access-mode-in_cluster'>
-                              {t('host.k8sAccessModeInCluster')}
-                            </span>
-                          ),
-                          description: t('host.k8sAccessModeInClusterDesc'),
-                        },
-                        {
-                          value: 'external',
-                          label: (
-                            <span data-testid='k8s-access-mode-external'>
-                              {t('host.k8sAccessModeExternal')}
-                            </span>
-                          ),
-                          description: t('host.k8sAccessModeExternalDesc'),
-                        },
-                      ]}
-                    />
-                    <div className='rounded-[var(--radius-control)] bg-muted/40 px-3 py-2 text-xs text-muted-foreground dark:bg-muted/25'>
-                      {k8sAccessMode === 'external'
-                        ? t('host.k8sAccessFlowExternal')
-                        : t('host.k8sAccessFlowInCluster')}
-                    </div>
                   </div>
 
                   <div className='space-y-2.5 border-t-[0.5px] border-border/80 pt-4'>
@@ -584,7 +611,46 @@ export function CreateHostDialog({
                       {optionalOpen ? '▾' : '▸'} {t('host.optionalSettings')}
                     </button>
                     {optionalOpen ? (
-                      <div className='mt-3'>
+                      <div className='mt-3 space-y-4'>
+                        <div className='space-y-2.5'>
+                          <Label>{t('host.k8sAccessMode')}</Label>
+                          <RadioCards
+                            layout='grid'
+                            minColumnWidth={210}
+                            value={k8sAccessMode}
+                            onValueChange={(value) =>
+                              setFormData({
+                                ...formData,
+                                k8s_access_mode: value as K8sAccessMode,
+                              })
+                            }
+                            options={[
+                              {
+                                value: 'in_cluster',
+                                label: (
+                                  <span data-testid='k8s-access-mode-in_cluster'>
+                                    {t('host.k8sAccessModeInCluster')}
+                                  </span>
+                                ),
+                                description: t('host.k8sAccessModeInClusterDesc'),
+                              },
+                              {
+                                value: 'external',
+                                label: (
+                                  <span data-testid='k8s-access-mode-external'>
+                                    {t('host.k8sAccessModeExternal')}
+                                  </span>
+                                ),
+                                description: t('host.k8sAccessModeExternalDesc'),
+                              },
+                            ]}
+                          />
+                          <div className='rounded-[var(--radius-control)] bg-muted/40 px-3 py-2 text-xs text-muted-foreground dark:bg-muted/25'>
+                            {k8sAccessMode === 'external'
+                              ? t('host.k8sAccessFlowExternal')
+                              : t('host.k8sAccessFlowInCluster')}
+                          </div>
+                        </div>
                         <Input
                           id='description'
                           label={t('host.descriptionLabel')}

@@ -722,9 +722,33 @@ func (s *Service) checkDuplicateAdoptedK8sWorkload(ctx context.Context, cfg *k8s
 	if targetWorkload == "" {
 		return nil
 	}
-	existingClusters, _, err := s.repo.List(ctx, &ClusterFilter{Scope: ClusterScopePersistent})
+	adopted, err := s.AdoptedK8sWorkloads(ctx, cfg.HostID, targetNS)
 	if err != nil {
 		return err
+	}
+	if existing, ok := adopted[strings.ToLower(targetWorkload)]; ok {
+		return fmt.Errorf("%w: %s", ErrK8sClusterAlreadyAdopted, fmt.Sprintf(
+			locale.Pick(ctx,
+				"目标工作负载 %s/%s 已由集群「%s」（ID=%d）注册，请勿重复纳管",
+				"target workload %s/%s is already registered by cluster %q (ID=%d); duplicate adoption is not allowed"),
+			targetNS, targetWorkload, existing.Name, existing.ID,
+		))
+	}
+	return nil
+}
+
+func (s *Service) AdoptedK8sWorkloads(ctx context.Context, hostID uint, namespace string) (map[string]*Cluster, error) {
+	adopted := map[string]*Cluster{}
+	if s.repo == nil || hostID == 0 {
+		return adopted, nil
+	}
+	targetNS := strings.TrimSpace(namespace)
+	if targetNS == "" {
+		targetNS = "default"
+	}
+	existingClusters, _, err := s.repo.List(ctx, &ClusterFilter{Scope: ClusterScopePersistent})
+	if err != nil {
+		return nil, err
 	}
 	for _, existing := range existingClusters {
 		if existing == nil || !infra.IsK8sSession(existing.InfraType) {
@@ -738,7 +762,7 @@ func (s *Service) checkDuplicateAdoptedK8sWorkload(ctx context.Context, cfg *k8s
 		if existingHostID == 0 && existing.K8sHostID != nil {
 			existingHostID = *existing.K8sHostID
 		}
-		if existingHostID != cfg.HostID {
+		if existingHostID != hostID {
 			continue
 		}
 		existingNS := strings.TrimSpace(existingCfg.Namespace)
@@ -748,22 +772,30 @@ func (s *Service) checkDuplicateAdoptedK8sWorkload(ctx context.Context, cfg *k8s
 		if existingNS != targetNS {
 			continue
 		}
-		existingWorkload := strings.TrimSpace(existingCfg.MasterWorkloadName)
-		if existingCfg.IsHybrid() || existing.DeploymentMode == DeploymentModeHybrid {
-			if hw := strings.TrimSpace(existingCfg.HybridWorkloadName); hw != "" {
-				existingWorkload = hw
-			}
-		}
-		if existingWorkload != "" && strings.EqualFold(existingWorkload, targetWorkload) {
-			return fmt.Errorf("%w: %s", ErrK8sClusterAlreadyAdopted, fmt.Sprintf(
-				locale.Pick(ctx,
-					"目标工作负载 %s/%s 已由集群「%s」（ID=%d）注册，请勿重复纳管",
-					"target workload %s/%s is already registered by cluster %q (ID=%d); duplicate adoption is not allowed"),
-				targetNS, targetWorkload, existing.Name, existing.ID,
-			))
+		for _, name := range adoptedK8sWorkloadNames(existingCfg, existing.DeploymentMode) {
+			adopted[strings.ToLower(name)] = existing
 		}
 	}
-	return nil
+	return adopted, nil
+}
+
+func adoptedK8sWorkloadNames(cfg *k8s.SessionConfig, deploymentMode DeploymentMode) []string {
+	if cfg == nil {
+		return nil
+	}
+	names := make([]string, 0, 3)
+	if cfg.IsHybrid() || deploymentMode == DeploymentModeHybrid {
+		if hybrid := strings.TrimSpace(cfg.HybridWorkloadName); hybrid != "" {
+			names = append(names, hybrid)
+		}
+	}
+	if master := strings.TrimSpace(cfg.MasterWorkloadName); master != "" {
+		names = append(names, master)
+	}
+	if worker := strings.TrimSpace(cfg.WorkerWorkloadName); worker != "" {
+		names = append(names, worker)
+	}
+	return names
 }
 
 func semverLikeTag(tag string) bool {

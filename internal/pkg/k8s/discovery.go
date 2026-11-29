@@ -56,6 +56,10 @@ type DiscoveredCluster struct {
 	LabelSelector      string           `json:"label_selector,omitempty"`
 	MasterHTTPPort     int              `json:"master_http_port"`
 	HazelcastPort      int              `json:"hazelcast_port"`
+
+	AlreadyAdopted     bool   `json:"already_adopted"`
+	AdoptedClusterID   uint   `json:"adopted_cluster_id,omitempty"`
+	AdoptedClusterName string `json:"adopted_cluster_name,omitempty"`
 }
 
 type Discoverer struct {

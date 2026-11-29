@@ -53,8 +53,8 @@ const (
 	AppLabelRole             = "seatunnel.apache.org/role"
 	AppCanceledAnnotationKey = "stx.seatunnel.apache.org/canceled"
 	AppRoleMaster            = "master"
-	AppRoleWorker         = "worker"
-	AppRoleConfiguration  = "configuration"
+	AppRoleWorker            = "worker"
+	AppRoleConfiguration     = "configuration"
 
 	AppFormatVersion        = "V1"
 	AppContainerName        = "seatunnel"
@@ -204,12 +204,12 @@ type ApplicationTemplateConfig struct {
 	SecretRef             string                      `json:"secret_ref,omitempty"`
 	ExtraSecretData       map[string]string           `json:"extra_secret_data,omitempty"`
 	SeatunnelConfigFile   string                      `json:"seatunnel_config_file,omitempty"`
-	Log4jConfigFile       string                  `json:"log4j_config_file,omitempty"`
-	MasterHazelcastConfig string                  `json:"master_hazelcast_config,omitempty"`
-	WorkerHazelcastConfig string                  `json:"worker_hazelcast_config,omitempty"`
-	JVMOptionsFile        string                  `json:"jvm_options_file,omitempty"`
-	MasterJVMOptionsFile  string                  `json:"master_jvm_options_file,omitempty"`
-	WorkerJVMOptionsFile  string                  `json:"worker_jvm_options_file,omitempty"`
+	Log4jConfigFile       string                      `json:"log4j_config_file,omitempty"`
+	MasterHazelcastConfig string                      `json:"master_hazelcast_config,omitempty"`
+	WorkerHazelcastConfig string                      `json:"worker_hazelcast_config,omitempty"`
+	JVMOptionsFile        string                      `json:"jvm_options_file,omitempty"`
+	MasterJVMOptionsFile  string                      `json:"master_jvm_options_file,omitempty"`
+	WorkerJVMOptionsFile  string                      `json:"worker_jvm_options_file,omitempty"`
 
 	MasterLabels       map[string]string       `json:"master_labels,omitempty"`
 	WorkerLabels       map[string]string       `json:"worker_labels,omitempty"`

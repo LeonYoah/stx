@@ -83,6 +83,7 @@ import {
   DeploymentMode,
   OperationType,
   type ClusterInfo,
+  type DiscoveredK8sCluster,
   type ListClustersRequest,
 } from '@/lib/services/cluster/types';
 import {toast} from '@/lib/toast';
@@ -282,6 +283,15 @@ export function ClusterMain() {
   const flyOriginRef = useRef<HTMLElement | null>(null);
 
   const [isCreateDialogOpen, setIsCreateDialogOpen] = useState(false);
+  const [adoptPreset, setAdoptPreset] = useState<{
+    hostId: number;
+    namespace: string;
+  } | null>(null);
+  const [localAdoptHint, setLocalAdoptHint] = useState<{
+    hostId: number;
+    namespace: string;
+    count: number;
+  } | null>(null);
   const [isDeployWizardOpen, setIsDeployWizardOpen] = useState(false);
   const [isAppTemplateDialogOpen, setIsAppTemplateDialogOpen] = useState(false);
   const [editingAppTemplate, setEditingAppTemplate] =
@@ -324,6 +334,51 @@ export function ClusterMain() {
       selectedClustersMapRef.current.set(c.id, c);
     }
   }, [clusters]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadLocalAdoptHint = async () => {
+      const info = await services.host.getLocalClusterSafe?.();
+      if (cancelled || !info?.available || !info.host_id) {
+        return;
+      }
+      const namespaces = (info.target_namespaces || [])
+        .map((ns) => ns.trim())
+        .filter(Boolean);
+      let firstPendingNs = '';
+      let pendingCount = 0;
+      for (const ns of namespaces) {
+        try {
+          const list = (await services.host.discoverK8sClusters(
+            info.host_id,
+            ns,
+          )) as DiscoveredK8sCluster[];
+          if (cancelled) {
+            return;
+          }
+          const pending = (Array.isArray(list) ? list : []).filter(
+            (item) => !item.already_adopted,
+          );
+          if (pending.length > 0 && !firstPendingNs) {
+            firstPendingNs = ns;
+          }
+          pendingCount += pending.length;
+        } catch {
+        }
+      }
+      if (!cancelled && pendingCount > 0 && firstPendingNs) {
+        setLocalAdoptHint({
+          hostId: info.host_id,
+          namespace: firstPendingNs,
+          count: pendingCount,
+        });
+      }
+    };
+    void loadLocalAdoptHint();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     clearSelection();
@@ -1057,6 +1112,34 @@ export function ClusterMain() {
                 {t('cluster.list.configWarnings', {count: warnings.length})}
               </div>
             ) : null}
+            {!error && localAdoptHint ? (
+              <div
+                className='flex flex-wrap items-center justify-between gap-2 border-b border-(--border) bg-sky-500/5 px-4 py-2 text-xs'
+                role='status'
+                data-testid='local-cluster-adopt-banner'
+              >
+                <span className='text-sky-800 dark:text-sky-200'>
+                  {t('cluster.list.localClusterAdoptHint', {
+                    count: localAdoptHint.count,
+                  })}
+                </span>
+                <Button
+                  type='button'
+                  size='sm'
+                  variant='secondary'
+                  onClick={() => {
+                    setAdoptPreset({
+                      hostId: localAdoptHint.hostId,
+                      namespace: localAdoptHint.namespace,
+                    });
+                    setIsCreateDialogOpen(true);
+                  }}
+                  data-testid='local-cluster-adopt-action'
+                >
+                  {t('cluster.list.localClusterAdoptAction')}
+                </Button>
+              </div>
+            ) : null}
             <LayoutGroup>
               {viewMode === 'grid' ? (
                 <div
@@ -1315,9 +1398,19 @@ export function ClusterMain() {
 
       <CreateClusterDialog
         open={isCreateDialogOpen}
-        onOpenChange={setIsCreateDialogOpen}
+        onOpenChange={(nextOpen) => {
+          setIsCreateDialogOpen(nextOpen);
+          if (!nextOpen) {
+            setAdoptPreset(null);
+          }
+        }}
+        initialInfraTarget={adoptPreset ? 'kubernetes' : undefined}
+        initialK8sHostId={adoptPreset?.hostId}
+        initialK8sNamespace={adoptPreset?.namespace}
         onSuccess={() => {
           setIsCreateDialogOpen(false);
+          setAdoptPreset(null);
+          setLocalAdoptHint(null);
           void loadClusters();
         }}
       />

@@ -70,7 +70,9 @@ import {
   getK8sRbacScopeLabel,
   isK8sCredentialExpired,
   isK8sRbacRequired,
+  isLocalK8sHost,
 } from './host-status';
+import {LocalClusterGrantSection} from './LocalClusterGrantSection';
 
 interface HostDetailProps {
   host: HostInfo | null;
@@ -137,7 +139,12 @@ function buildEditForm(host: HostInfo | null): UpdateHostRequest {
     k8s_api_url: host.k8s_api_url || '',
     k8s_namespace: host.k8s_namespace || 'default',
     k8s_default_service_account: host.k8s_default_service_account || '',
-    k8s_auth_mode: host.k8s_auth_mode === 'token' ? 'token' : 'kubeconfig',
+    k8s_auth_mode:
+      host.k8s_auth_mode === 'in_cluster'
+        ? 'in_cluster'
+        : host.k8s_auth_mode === 'token'
+          ? 'token'
+          : 'kubeconfig',
     k8s_access_mode: host.k8s_access_mode || 'in_cluster',
     k8s_kubeconfig: '',
     k8s_context: '',
@@ -180,7 +187,11 @@ export function HostDetail({
   const wasEditingRef = useRef<boolean>(editing);
 
   const k8sAuthMode: K8sAuthMode =
-    formData.k8s_auth_mode === 'token' ? 'token' : 'kubeconfig';
+    formData.k8s_auth_mode === 'in_cluster'
+      ? 'in_cluster'
+      : formData.k8s_auth_mode === 'token'
+        ? 'token'
+        : 'kubeconfig';
   const k8sAccessMode: K8sAccessMode =
     formData.k8s_access_mode || 'in_cluster';
 
@@ -330,7 +341,7 @@ export function HostDetail({
       }
     }
 
-    if (host.host_type === HostType.KUBERNETES) {
+    if (host.host_type === HostType.KUBERNETES && k8sAuthMode !== 'in_cluster') {
       if (k8sAuthMode === 'kubeconfig') {
         if (
           !host.has_k8s_kubeconfig &&
@@ -386,7 +397,15 @@ export function HostDetail({
             : {}),
         };
       } else if (host.host_type === HostType.KUBERNETES) {
-        if (k8sAuthMode === 'kubeconfig') {
+        if (k8sAuthMode === 'in_cluster') {
+          payload = {
+            name: formData.name?.trim(),
+            description: formData.description,
+            k8s_auth_mode: 'in_cluster',
+            k8s_access_mode: 'in_cluster',
+            k8s_namespace: formData.k8s_namespace?.trim() || 'default',
+          };
+        } else if (k8sAuthMode === 'kubeconfig') {
           const overrideUrl = formData.k8s_api_url?.trim() || '';
           const origUrl = (host.k8s_api_url || '').trim();
           payload = {
@@ -566,6 +585,21 @@ export function HostDetail({
                   ) : null}
 
                   {host.host_type === HostType.KUBERNETES ? (
+                    isLocalK8sHost(host) ? (
+                      <Input
+                        id='edit-k8s_namespace'
+                        label={t('host.namespace')}
+                        value={formData.k8s_namespace || ''}
+                        onChange={(e) =>
+                          setFormData({
+                            ...formData,
+                            k8s_namespace: e.target.value,
+                          })
+                        }
+                        placeholder='seatunnel'
+                        className='font-mono text-xs'
+                      />
+                    ) : (
                     <>
                       <div className='space-y-1.5'>
                         <Label>{t('host.k8sAccessMode')}</Label>
@@ -769,6 +803,7 @@ export function HostDetail({
                         authMode={k8sAuthMode}
                       />
                     </>
+                    )
                   ) : null}
                 </div>
               </section>
@@ -798,6 +833,11 @@ export function HostDetail({
                       `host.types.${host.host_type === HostType.BARE_METAL ? 'bareMetal' : host.host_type}`,
                     )}
                   </Badge>
+                  {isLocalK8sHost(host) ? (
+                    <Badge variant='secondary' className='text-[11px]'>
+                      {t('host.localClusterBadge')}
+                    </Badge>
+                  ) : null}
                   {host.host_type === HostType.KUBERNETES &&
                   host.k8s_permission_mode === 'insufficient' ? (
                     <Badge variant='destructive' className='text-[11px]'>
@@ -994,7 +1034,11 @@ export function HostDetail({
                     <div className={layout.detailKvItem}>
                       <dt className={layout.detailKvKey}>{t('host.k8sAuthMode')}</dt>
                       <dd className={layout.detailKvVal}>
-                        {host.k8s_auth_mode === 'token' ? 'Token' : 'Kubeconfig'}
+                        {host.k8s_auth_mode === 'in_cluster'
+                          ? t('host.k8sAuthModeInCluster')
+                          : host.k8s_auth_mode === 'token'
+                            ? 'Token'
+                            : 'Kubeconfig'}
                       </dd>
                     </div>
                     <div className={layout.detailKvItem}>
@@ -1011,6 +1055,7 @@ export function HostDetail({
                         {host.k8s_version || '-'}
                       </dd>
                     </div>
+                    {!isLocalK8sHost(host) ? (
                     <div className={layout.detailKvItem} data-testid='host-detail-k8s-expiry'>
                       <dt className={layout.detailKvKey}>
                         {t('host.k8sCredentialExpiry')}
@@ -1040,6 +1085,7 @@ export function HostDetail({
                         )}
                       </dd>
                     </div>
+                    ) : null}
                   </dl>
                 ) : null}
               </section>
@@ -1059,16 +1105,18 @@ export function HostDetail({
                       >
                         {t('host.testK8sConnection')}
                       </Button>
-                      <Button
-                        type='button'
-                        size='sm'
-                        variant='secondary'
-                        onClick={() => setRotateOpen(true)}
-                        data-testid='k8s-rotate-credential-btn'
-                      >
-                        <KeyRound className='size-3.5' aria-hidden />
-                        {t('host.k8sRotateCredential')}
-                      </Button>
+                      {!isLocalK8sHost(host) ? (
+                        <Button
+                          type='button'
+                          size='sm'
+                          variant='secondary'
+                          onClick={() => setRotateOpen(true)}
+                          data-testid='k8s-rotate-credential-btn'
+                        >
+                          <KeyRound className='size-3.5' aria-hidden />
+                          {t('host.k8sRotateCredential')}
+                        </Button>
+                      ) : null}
                       {k8sTestResult?.connected && k8sTestResult.permission_mode ? (
                         <Badge
                           variant={
@@ -1153,10 +1201,12 @@ export function HostDetail({
                         ) : null}
                       </div>
                     ) : null}
-                    <K8sRBACTemplateSection
-                      namespace={host.k8s_namespace || 'seatunnel'}
-                      authMode={host.k8s_auth_mode}
-                    />
+                    {!isLocalK8sHost(host) ? (
+                      <K8sRBACTemplateSection
+                        namespace={host.k8s_namespace || 'seatunnel'}
+                        authMode={host.k8s_auth_mode}
+                      />
+                    ) : null}
                   </div>
                   <RotateK8sCredentialDialog
                     open={rotateOpen}
@@ -1166,6 +1216,8 @@ export function HostDetail({
                   />
                 </section>
               ) : null}
+
+              {isLocalK8sHost(host) ? <LocalClusterGrantSection /> : null}
 
               {host.host_type === HostType.BARE_METAL ? (
                 <section className={layout.detailSection}>

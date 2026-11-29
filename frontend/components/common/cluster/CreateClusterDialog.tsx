@@ -64,9 +64,12 @@ interface CreateClusterDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onSuccess: () => void;
+  initialInfraTarget?: RegisterInfraTarget;
+  initialK8sHostId?: number;
+  initialK8sNamespace?: string;
 }
 
-export function CreateClusterDialog({open, onOpenChange, onSuccess}: CreateClusterDialogProps) {
+export function CreateClusterDialog({open, onOpenChange, onSuccess, initialInfraTarget, initialK8sHostId, initialK8sNamespace}: CreateClusterDialogProps) {
   const t = useTranslations();
   const router = useRouter();
   const [loading, setLoading] = useState(false);
@@ -125,8 +128,18 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess}: CreateClust
   useEffect(() => {
     if (open) {
       loadAvailableHosts();
+      if (initialInfraTarget) {
+        setInfraTarget(initialInfraTarget);
+      }
+      if (initialK8sHostId || initialK8sNamespace?.trim()) {
+        setK8sForm((prev) => ({
+          ...prev,
+          host_id: initialK8sHostId ?? prev.host_id,
+          namespace: initialK8sNamespace?.trim() || prev.namespace,
+        }));
+      }
     }
-  }, [open]);
+  }, [open, initialInfraTarget, initialK8sHostId, initialK8sNamespace]);
 
   const loadAvailableHosts = async () => {
     setLoadingHosts(true);
@@ -698,6 +711,8 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess}: CreateClust
                 active={open && infraTarget === 'kubernetes'}
                 form={k8sForm}
                 errors={k8sErrors}
+                initialHostId={initialK8sHostId}
+                initialNamespace={initialK8sNamespace}
                 onChange={setK8sForm}
                 onClearError={(field) =>
                   setK8sErrors((prev) => ({...prev, [field]: undefined}))

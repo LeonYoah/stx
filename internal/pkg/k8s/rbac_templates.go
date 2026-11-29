@@ -89,7 +89,31 @@ metadata:
   name: %s-role
   namespace: %s
 rules:
-  # --- 核心运行时与部署必选权限 / Core runtime & deploy permissions ---
+`, manager, ns, manager, ns))
+
+	writeManagerRoleRules(&b, opts)
+
+	b.WriteString(fmt.Sprintf(`---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: %s-binding
+  namespace: %s
+subjects:
+  - kind: ServiceAccount
+    name: %s
+    namespace: %s
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: %s-role
+`, manager, ns, manager, ns, manager))
+
+	return b.String()
+}
+
+func writeManagerRoleRules(b *strings.Builder, opts MinimalRBACOptions) {
+	b.WriteString(`  # --- 核心运行时与部署必选权限 / Core runtime & deploy permissions ---
   - apiGroups: [""]
     resources: ["pods"]
     verbs: ["get", "list"]
@@ -108,7 +132,7 @@ rules:
   - apiGroups: ["apps"]
     resources: ["replicasets"]
     verbs: ["get", "list"]
-`, manager, ns, manager, ns))
+`)
 
 	if opts.IncludeDeleteRules {
 		b.WriteString(`  # --- 可选块：STX 页面直接卸载、强制删除作业与单 Pod 重建；不勾选时缩容/挂起停机并由 K8s TTL 自动回收 ---
@@ -155,7 +179,25 @@ rules:
     verbs: ["get", "create", "delete"]
 `)
 	}
+}
 
+func RenderNamespaceGrantYAML(targetNs, subjectNs, subjectSA string, opts MinimalRBACOptions) string {
+	target := normalizeTemplateNamespace(targetNs)
+	subject := normalizeManagerSA(subjectSA)
+	subjectNamespace := strings.TrimSpace(subjectNs)
+	if subjectNamespace == "" {
+		subjectNamespace = target
+	}
+
+	var b strings.Builder
+	b.WriteString(fmt.Sprintf(`apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: %s-role
+  namespace: %s
+rules:
+`, subject, target))
+	writeManagerRoleRules(&b, opts)
 	b.WriteString(fmt.Sprintf(`---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -170,8 +212,7 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
   name: %s-role
-`, manager, ns, manager, ns, manager))
-
+`, subject, target, subject, subjectNamespace, subject))
 	return b.String()
 }
 

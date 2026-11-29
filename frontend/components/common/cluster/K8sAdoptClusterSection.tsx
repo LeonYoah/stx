@@ -110,6 +110,8 @@ interface K8sAdoptClusterSectionProps {
   active: boolean;
   form: K8sAdoptFormState;
   errors: K8sAdoptFormErrors;
+  initialHostId?: number;
+  initialNamespace?: string;
   onChange: (updater: (prev: K8sAdoptFormState) => K8sAdoptFormState) => void;
   onClearError: (field: keyof K8sAdoptFormErrors) => void;
   onNavigateToHosts: () => void;
@@ -137,6 +139,8 @@ export function K8sAdoptClusterSection({
   active,
   form,
   errors,
+  initialHostId,
+  initialNamespace,
   onChange,
   onClearError,
   onNavigateToHosts,
@@ -158,6 +162,21 @@ export function K8sAdoptClusterSection({
   const nsSeqRef = useRef(0);
   const scanSeqRef = useRef(0);
   const autoFilledNameRef = useRef<string>('');
+
+  useEffect(() => {
+    if (!active) {
+      return;
+    }
+    const initNs = initialNamespace?.trim();
+    if (!initialHostId && !initNs) {
+      return;
+    }
+    onChange((prev) => ({
+      ...prev,
+      host_id: prev.host_id > 0 ? prev.host_id : (initialHostId ?? prev.host_id),
+      namespace: initNs || prev.namespace,
+    }));
+  }, [active, initialHostId, initialNamespace, onChange]);
 
   useEffect(() => {
     if (!active) {
@@ -499,6 +518,7 @@ export function K8sAdoptClusterSection({
               {discovered.map((item, idx) => {
                 const key = candidateKey(item, idx);
                 const selected = selectedCandidate === key;
+                const adopted = Boolean(item.already_adopted);
                 const hybridMode = isHybridDiscovered(item);
                 const displayKind =
                   (hybridMode
@@ -519,12 +539,16 @@ export function K8sAdoptClusterSection({
                     key={key}
                     type='button'
                     data-testid={`k8s-discovered-card-${idx}`}
+                    disabled={adopted}
+                    aria-disabled={adopted || undefined}
                     onClick={() => pickDiscovered(item, key)}
                     className={cn(
                       'flex flex-col gap-1.5 rounded-md border px-3 py-2.5 text-left transition-colors',
-                      selected
-                        ? 'border-primary bg-primary/8'
-                        : 'border-border/80 hover:border-foreground/30 hover:bg-muted/40',
+                      adopted
+                        ? 'cursor-not-allowed border-border/60 opacity-60'
+                        : selected
+                          ? 'border-primary bg-primary/8'
+                          : 'border-border/80 hover:border-foreground/30 hover:bg-muted/40',
                     )}
                   >
                     <div className='flex items-center justify-between gap-2'>
@@ -549,6 +573,15 @@ export function K8sAdoptClusterSection({
                           <NeutralChip className='font-mono text-[10px]'>
                             {displayKind}
                           </NeutralChip>
+                        ) : null}
+                        {adopted ? (
+                          <span data-testid={`k8s-discovered-adopted-${idx}`}>
+                            <NeutralChip className='text-[10px]'>
+                              {t('cluster.k8s.alreadyAdopted', {
+                                name: item.adopted_cluster_name || '',
+                              })}
+                            </NeutralChip>
+                          </span>
                         ) : null}
                       </div>
                     </div>

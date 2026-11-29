@@ -28,6 +28,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -49,6 +50,8 @@ const (
 	AuthModeKubeconfig AuthMode = "kubeconfig"
 
 	AuthModeToken AuthMode = "token"
+
+	AuthModeInCluster AuthMode = "in_cluster"
 )
 
 type Credentials struct {
@@ -64,6 +67,9 @@ type Credentials struct {
 func (c *Credentials) fingerprint() string {
 	h := sha256.New()
 	h.Write([]byte(c.AuthMode))
+	if c.AuthMode == AuthModeInCluster {
+		return hex.EncodeToString(h.Sum(nil))
+	}
 	h.Write([]byte{0})
 	h.Write([]byte(c.APIURL))
 	h.Write([]byte{0})
@@ -205,6 +211,8 @@ func BuildRESTConfig(cred *Credentials) (*rest.Config, error) {
 			cfg.TLSClientConfig.CAData = []byte(cred.CACert)
 		}
 		return cfg, nil
+	case AuthModeInCluster:
+		return inClusterConfigFn()
 	default:
 		return nil, fmt.Errorf("k8s: unsupported auth mode %q", mode)
 	}
@@ -708,8 +716,14 @@ func (m *ClientManager) WhoAmIServiceAccountRef(ctx context.Context, hostID uint
 	if err != nil || entry == nil {
 		return "", ""
 	}
-	if entry.restConfig != nil && entry.restConfig.BearerToken != "" {
-		if ns, sa := ParseBearerTokenServiceAccount(entry.restConfig.BearerToken); sa != "" {
+	if entry.restConfig != nil {
+		token := entry.restConfig.BearerToken
+		if token == "" && entry.restConfig.BearerTokenFile != "" {
+			if data, readErr := os.ReadFile(entry.restConfig.BearerTokenFile); readErr == nil {
+				token = strings.TrimSpace(string(data))
+			}
+		}
+		if ns, sa := ParseBearerTokenServiceAccount(token); sa != "" {
 			return ns, sa
 		}
 	}

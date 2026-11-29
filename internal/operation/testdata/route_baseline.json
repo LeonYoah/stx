@@ -2,11 +2,11 @@
   "version": 1,
   "baseline_date": "2026-11-29",
   "summary": {
-    "route_count": 349,
+    "route_count": 350,
     "swagger_path_count": 153,
     "swagger_operation_count": 177,
     "swagger_documented_routes": 177,
-    "registered_operations": 317,
+    "registered_operations": 318,
     "route_exceptions": 32,
     "historical_gaps": 0
   },
@@ -589,7 +589,7 @@
     {
       "method": "GET",
       "path": "/api/v1/clusters/:id/plugins",
-      "source": "internal/router/router.go:987",
+      "source": "internal/router/router.go:988",
       "status": "operation",
       "operation_id": "cluster.plugin.list",
       "mode": "normal",
@@ -598,7 +598,7 @@
     {
       "method": "POST",
       "path": "/api/v1/clusters/:id/plugins",
-      "source": "internal/router/router.go:989",
+      "source": "internal/router/router.go:990",
       "status": "operation",
       "operation_id": "cluster.plugin.install",
       "mode": "normal",
@@ -607,7 +607,7 @@
     {
       "method": "DELETE",
       "path": "/api/v1/clusters/:id/plugins/:name",
-      "source": "internal/router/router.go:991",
+      "source": "internal/router/router.go:992",
       "status": "exception",
       "mode": "server_only",
       "swagger": true
@@ -615,7 +615,7 @@
     {
       "method": "PUT",
       "path": "/api/v1/clusters/:id/plugins/:name/disable",
-      "source": "internal/router/router.go:995",
+      "source": "internal/router/router.go:996",
       "status": "operation",
       "operation_id": "cluster.plugin.disable",
       "mode": "normal",
@@ -624,7 +624,7 @@
     {
       "method": "PUT",
       "path": "/api/v1/clusters/:id/plugins/:name/enable",
-      "source": "internal/router/router.go:993",
+      "source": "internal/router/router.go:994",
       "status": "operation",
       "operation_id": "cluster.plugin.enable",
       "mode": "normal",
@@ -633,7 +633,7 @@
     {
       "method": "GET",
       "path": "/api/v1/clusters/:id/plugins/:name/progress",
-      "source": "internal/router/router.go:997",
+      "source": "internal/router/router.go:998",
       "status": "operation",
       "operation_id": "cluster.plugin.progress.get",
       "mode": "normal",
@@ -1544,7 +1544,7 @@
     {
       "method": "POST",
       "path": "/api/v1/hosts/:id/install",
-      "source": "internal/router/router.go:1110",
+      "source": "internal/router/router.go:1111",
       "status": "operation",
       "operation_id": "host.install.start",
       "mode": "normal",
@@ -1562,7 +1562,7 @@
     {
       "method": "POST",
       "path": "/api/v1/hosts/:id/install/cancel",
-      "source": "internal/router/router.go:1116",
+      "source": "internal/router/router.go:1117",
       "status": "operation",
       "operation_id": "host.install.cancel",
       "mode": "normal",
@@ -1571,7 +1571,7 @@
     {
       "method": "POST",
       "path": "/api/v1/hosts/:id/install/retry",
-      "source": "internal/router/router.go:1114",
+      "source": "internal/router/router.go:1115",
       "status": "operation",
       "operation_id": "host.install.retry",
       "mode": "normal",
@@ -1580,7 +1580,7 @@
     {
       "method": "GET",
       "path": "/api/v1/hosts/:id/install/status",
-      "source": "internal/router/router.go:1112",
+      "source": "internal/router/router.go:1113",
       "status": "operation",
       "operation_id": "host.install.status.get",
       "mode": "normal",
@@ -1589,7 +1589,7 @@
     {
       "method": "GET",
       "path": "/api/v1/hosts/:id/java-runtimes",
-      "source": "internal/router/router.go:1106",
+      "source": "internal/router/router.go:1107",
       "status": "operation",
       "operation_id": "host.java-runtimes.list",
       "mode": "normal",
@@ -1625,7 +1625,7 @@
     {
       "method": "POST",
       "path": "/api/v1/hosts/:id/precheck",
-      "source": "internal/router/router.go:1107",
+      "source": "internal/router/router.go:1108",
       "status": "operation",
       "operation_id": "host.precheck",
       "mode": "normal",
@@ -1661,7 +1661,7 @@
     {
       "method": "POST",
       "path": "/api/v1/installer/runtime-storage/validate",
-      "source": "internal/router/router.go:1108",
+      "source": "internal/router/router.go:1109",
       "status": "operation",
       "operation_id": "installer.runtime-storage.validate",
       "mode": "normal",
@@ -2212,7 +2212,7 @@
     {
       "method": "GET",
       "path": "/api/v1/plugins",
-      "source": "internal/router/router.go:952",
+      "source": "internal/router/router.go:953",
       "status": "operation",
       "operation_id": "plugin.list",
       "mode": "normal",
@@ -2221,7 +2221,7 @@
     {
       "method": "GET",
       "path": "/api/v1/plugins/:name",
-      "source": "internal/router/router.go:962",
+      "source": "internal/router/router.go:963",
       "status": "operation",
       "operation_id": "plugin.get",
       "mode": "normal",
@@ -2230,7 +2230,7 @@
     {
       "method": "GET",
       "path": "/api/v1/plugins/:name/dependencies",
-      "source": "internal/router/router.go:970",
+      "source": "internal/router/router.go:971",
       "status": "operation",
       "operation_id": "plugin.dependency.list",
       "mode": "normal",
@@ -2239,7 +2239,7 @@
     {
       "method": "POST",
       "path": "/api/v1/plugins/:name/dependencies",
-      "source": "internal/router/router.go:982",
+      "source": "internal/router/router.go:983",
       "status": "operation",
       "operation_id": "plugin.dependency.add",
       "mode": "normal",
@@ -2248,7 +2248,7 @@
     {
       "method": "DELETE",
       "path": "/api/v1/plugins/:name/dependencies/:depId",
-      "source": "internal/router/router.go:984",
+      "source": "internal/router/router.go:985",
       "status": "exception",
       "mode": "server_only",
       "swagger": true
@@ -2256,7 +2256,7 @@
     {
       "method": "POST",
       "path": "/api/v1/plugins/:name/dependencies/disables",
-      "source": "internal/router/router.go:974",
+      "source": "internal/router/router.go:975",
       "status": "operation",
       "operation_id": "plugin.dependency.disable",
       "mode": "normal",
@@ -2265,7 +2265,7 @@
     {
       "method": "DELETE",
       "path": "/api/v1/plugins/:name/dependencies/disables/:disableId",
-      "source": "internal/router/router.go:976",
+      "source": "internal/router/router.go:977",
       "status": "exception",
       "mode": "server_only",
       "swagger": false
@@ -2273,7 +2273,7 @@
     {
       "method": "POST",
       "path": "/api/v1/plugins/:name/dependencies/upload",
-      "source": "internal/router/router.go:972",
+      "source": "internal/router/router.go:973",
       "status": "operation",
       "operation_id": "plugin.dependency.upload",
       "mode": "normal",
@@ -2282,7 +2282,7 @@
     {
       "method": "POST",
       "path": "/api/v1/plugins/:name/download",
-      "source": "internal/router/router.go:964",
+      "source": "internal/router/router.go:965",
       "status": "operation",
       "operation_id": "plugin.download.start",
       "mode": "normal",
@@ -2291,7 +2291,7 @@
     {
       "method": "GET",
       "path": "/api/v1/plugins/:name/download/status",
-      "source": "internal/router/router.go:966",
+      "source": "internal/router/router.go:967",
       "status": "operation",
       "operation_id": "plugin.download.status.get",
       "mode": "normal",
@@ -2300,7 +2300,7 @@
     {
       "method": "DELETE",
       "path": "/api/v1/plugins/:name/local",
-      "source": "internal/router/router.go:968",
+      "source": "internal/router/router.go:969",
       "status": "exception",
       "mode": "server_only",
       "swagger": true
@@ -2308,7 +2308,7 @@
     {
       "method": "GET",
       "path": "/api/v1/plugins/:name/official-dependencies",
-      "source": "internal/router/router.go:978",
+      "source": "internal/router/router.go:979",
       "status": "operation",
       "operation_id": "plugin.official-dependency.list",
       "mode": "normal",
@@ -2317,7 +2317,7 @@
     {
       "method": "POST",
       "path": "/api/v1/plugins/:name/official-dependencies/analyze",
-      "source": "internal/router/router.go:980",
+      "source": "internal/router/router.go:981",
       "status": "operation",
       "operation_id": "plugin.official-dependency.analyze",
       "mode": "normal",
@@ -2326,7 +2326,7 @@
     {
       "method": "POST",
       "path": "/api/v1/plugins/download-all",
-      "source": "internal/router/router.go:960",
+      "source": "internal/router/router.go:961",
       "status": "operation",
       "operation_id": "plugin.download-all.start",
       "mode": "normal",
@@ -2335,7 +2335,7 @@
     {
       "method": "GET",
       "path": "/api/v1/plugins/downloads",
-      "source": "internal/router/router.go:958",
+      "source": "internal/router/router.go:959",
       "status": "operation",
       "operation_id": "plugin.download.list",
       "mode": "normal",
@@ -2344,7 +2344,7 @@
     {
       "method": "GET",
       "path": "/api/v1/plugins/local",
-      "source": "internal/router/router.go:956",
+      "source": "internal/router/router.go:957",
       "status": "operation",
       "operation_id": "plugin.local.list",
       "mode": "normal",
@@ -2353,7 +2353,7 @@
     {
       "method": "POST",
       "path": "/api/v1/plugins/refresh",
-      "source": "internal/router/router.go:954",
+      "source": "internal/router/router.go:955",
       "status": "operation",
       "operation_id": "plugin.refresh",
       "mode": "normal",
@@ -2362,7 +2362,7 @@
     {
       "method": "POST",
       "path": "/api/v1/self-upgrade/check",
-      "source": "internal/router/router.go:1095",
+      "source": "internal/router/router.go:1096",
       "status": "operation",
       "operation_id": "self_upgrade.check",
       "mode": "normal",
@@ -2371,7 +2371,7 @@
     {
       "method": "POST",
       "path": "/api/v1/self-upgrade/execute",
-      "source": "internal/router/router.go:1100",
+      "source": "internal/router/router.go:1101",
       "status": "operation",
       "operation_id": "self_upgrade.execute",
       "mode": "normal",
@@ -2380,7 +2380,7 @@
     {
       "method": "GET",
       "path": "/api/v1/self-upgrade/history",
-      "source": "internal/router/router.go:1103",
+      "source": "internal/router/router.go:1104",
       "status": "operation",
       "operation_id": "self_upgrade.history",
       "mode": "normal",
@@ -2389,7 +2389,7 @@
     {
       "method": "GET",
       "path": "/api/v1/self-upgrade/stage",
-      "source": "internal/router/router.go:1098",
+      "source": "internal/router/router.go:1099",
       "status": "operation",
       "operation_id": "self_upgrade.stage.get",
       "mode": "normal",
@@ -2398,7 +2398,7 @@
     {
       "method": "POST",
       "path": "/api/v1/self-upgrade/stage/cancel",
-      "source": "internal/router/router.go:1099",
+      "source": "internal/router/router.go:1100",
       "status": "operation",
       "operation_id": "self_upgrade.stage.cancel",
       "mode": "normal",
@@ -2407,7 +2407,7 @@
     {
       "method": "POST",
       "path": "/api/v1/self-upgrade/stage/download",
-      "source": "internal/router/router.go:1096",
+      "source": "internal/router/router.go:1097",
       "status": "operation",
       "operation_id": "self_upgrade.stage",
       "mode": "normal",
@@ -2416,7 +2416,7 @@
     {
       "method": "POST",
       "path": "/api/v1/self-upgrade/stage/import",
-      "source": "internal/router/router.go:1097",
+      "source": "internal/router/router.go:1098",
       "status": "operation",
       "operation_id": "self_upgrade.stage.import",
       "mode": "normal",
@@ -2425,7 +2425,7 @@
     {
       "method": "GET",
       "path": "/api/v1/self-upgrade/status",
-      "source": "internal/router/router.go:1094",
+      "source": "internal/router/router.go:1095",
       "status": "operation",
       "operation_id": "self_upgrade.status",
       "mode": "normal",
@@ -2434,7 +2434,7 @@
     {
       "method": "GET",
       "path": "/api/v1/self-upgrade/tasks/:id",
-      "source": "internal/router/router.go:1101",
+      "source": "internal/router/router.go:1102",
       "status": "operation",
       "operation_id": "self_upgrade.task.get",
       "mode": "normal",
@@ -2443,7 +2443,7 @@
     {
       "method": "POST",
       "path": "/api/v1/self-upgrade/tasks/:id/cancel",
-      "source": "internal/router/router.go:1102",
+      "source": "internal/router/router.go:1103",
       "status": "operation",
       "operation_id": "self_upgrade.task.cancel",
       "mode": "normal",
@@ -2452,7 +2452,7 @@
     {
       "method": "POST",
       "path": "/api/v1/st-upgrade/execute",
-      "source": "internal/router/router.go:1076",
+      "source": "internal/router/router.go:1077",
       "status": "operation",
       "operation_id": "stupgrade.plan.execute",
       "mode": "normal",
@@ -2461,7 +2461,7 @@
     {
       "method": "POST",
       "path": "/api/v1/st-upgrade/plan",
-      "source": "internal/router/router.go:1074",
+      "source": "internal/router/router.go:1075",
       "status": "operation",
       "operation_id": "stupgrade.plan.create",
       "mode": "normal",
@@ -2470,7 +2470,7 @@
     {
       "method": "GET",
       "path": "/api/v1/st-upgrade/plans/:id",
-      "source": "internal/router/router.go:1075",
+      "source": "internal/router/router.go:1076",
       "status": "operation",
       "operation_id": "stupgrade.plan.get",
       "mode": "normal",
@@ -2479,7 +2479,7 @@
     {
       "method": "POST",
       "path": "/api/v1/st-upgrade/precheck",
-      "source": "internal/router/router.go:1073",
+      "source": "internal/router/router.go:1074",
       "status": "operation",
       "operation_id": "stupgrade.precheck",
       "mode": "normal",
@@ -2488,7 +2488,7 @@
     {
       "method": "GET",
       "path": "/api/v1/st-upgrade/tasks",
-      "source": "internal/router/router.go:1077",
+      "source": "internal/router/router.go:1078",
       "status": "operation",
       "operation_id": "stupgrade.task.list",
       "mode": "normal",
@@ -2497,7 +2497,7 @@
     {
       "method": "GET",
       "path": "/api/v1/st-upgrade/tasks/:id",
-      "source": "internal/router/router.go:1078",
+      "source": "internal/router/router.go:1079",
       "status": "operation",
       "operation_id": "stupgrade.task.get",
       "mode": "normal",
@@ -2506,7 +2506,7 @@
     {
       "method": "GET",
       "path": "/api/v1/st-upgrade/tasks/:id/events/stream",
-      "source": "internal/router/router.go:1081",
+      "source": "internal/router/router.go:1082",
       "status": "exception",
       "mode": "watch",
       "swagger": false
@@ -2514,7 +2514,7 @@
     {
       "method": "GET",
       "path": "/api/v1/st-upgrade/tasks/:id/logs",
-      "source": "internal/router/router.go:1080",
+      "source": "internal/router/router.go:1081",
       "status": "operation",
       "operation_id": "stupgrade.task.logs",
       "mode": "normal",
@@ -2523,7 +2523,7 @@
     {
       "method": "GET",
       "path": "/api/v1/st-upgrade/tasks/:id/steps",
-      "source": "internal/router/router.go:1079",
+      "source": "internal/router/router.go:1080",
       "status": "operation",
       "operation_id": "stupgrade.task.steps",
       "mode": "normal",
@@ -2675,7 +2675,7 @@
     {
       "method": "POST",
       "path": "/api/v1/sync/jobs/:id/cancel",
-      "source": "internal/router/router.go:917",
+      "source": "internal/router/router.go:918",
       "status": "operation",
       "operation_id": "sync.job.cancel",
       "mode": "normal",
@@ -2693,7 +2693,7 @@
     {
       "method": "GET",
       "path": "/api/v1/sync/jobs/:id/events",
-      "source": "internal/router/router.go:914",
+      "source": "internal/router/router.go:915",
       "status": "operation",
       "operation_id": "sync.job.events",
       "mode": "normal",
@@ -2702,7 +2702,7 @@
     {
       "method": "GET",
       "path": "/api/v1/sync/jobs/:id/k8s-events",
-      "source": "internal/router/router.go:915",
+      "source": "internal/router/router.go:916",
       "status": "operation",
       "operation_id": "sync.job.k8s-events",
       "mode": "normal",
@@ -2719,8 +2719,17 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/sync/jobs/:id/logs/download",
+      "source": "internal/router/router.go:911",
+      "status": "operation",
+      "operation_id": "sync.job.logs.download",
+      "mode": "download",
+      "swagger": false
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/sync/jobs/:id/plan-dag",
-      "source": "internal/router/router.go:912",
+      "source": "internal/router/router.go:913",
       "status": "operation",
       "operation_id": "sync.job.plan-dag",
       "mode": "normal",
@@ -2738,7 +2747,7 @@
     {
       "method": "GET",
       "path": "/api/v1/sync/jobs/:id/realtime",
-      "source": "internal/router/router.go:911",
+      "source": "internal/router/router.go:912",
       "status": "operation",
       "operation_id": "sync.job.realtime",
       "mode": "normal",
@@ -2747,7 +2756,7 @@
     {
       "method": "POST",
       "path": "/api/v1/sync/jobs/:id/recover",
-      "source": "internal/router/router.go:916",
+      "source": "internal/router/router.go:917",
       "status": "operation",
       "operation_id": "sync.job.recover",
       "mode": "normal",
@@ -2756,7 +2765,7 @@
     {
       "method": "GET",
       "path": "/api/v1/sync/jobs/:id/timeseries",
-      "source": "internal/router/router.go:913",
+      "source": "internal/router/router.go:914",
       "status": "operation",
       "operation_id": "sync.job.timeseries",
       "mode": "normal",

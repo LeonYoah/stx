@@ -70,13 +70,19 @@ func syncOperationSpecs() []OperationSpec {
 
 	jobLogsInputs := []InputSpec{
 		{Name: "id", Location: InputPath, Required: true, Description: "Job instance ID"},
-		{Name: "tail_lines", Flag: "tail-lines", Aliases: []string{"tail_lines"}, Location: InputQuery, Required: false, Description: "Tail line count for Kubernetes Application pods"},
-		{Name: "role", Location: InputQuery, Required: false, Description: "Pod role filter for Kubernetes Application jobs: master or worker"},
-		{Name: "pod", Location: InputQuery, Required: false, Description: "Specific pod name for Kubernetes Application jobs"},
+		{Name: "tail_lines", Flag: "tail-lines", Aliases: []string{"tail_lines"}, Location: InputQuery, Required: false, Description: "Tail line count for Kubernetes pods (default 2000, max 10000)"},
+		{Name: "role", Location: InputQuery, Required: false, Description: "Pod role filter for Kubernetes jobs: master or worker"},
+		{Name: "pod", Location: InputQuery, Required: false, Description: "Specific pod name for Kubernetes jobs"},
 		{Name: "level", Location: InputQuery, Required: false, Description: "Filter logs by level (DEBUG/INFO/WARN/ERROR)"},
 		{Name: "keyword", Location: InputQuery, Required: false, Description: "Filter logs by keyword"},
 		{Name: "offset", Location: InputQuery, Required: false, Description: "Offset token for incremental reading"},
 		{Name: "limit_bytes", Flag: "limit-bytes", Aliases: []string{"limit_bytes"}, Location: InputQuery, Required: false, Description: "Maximum bytes to return"},
+	}
+
+	jobLogsDownloadInputs := []InputSpec{
+		{Name: "id", Location: InputPath, Required: true, Description: "Job instance ID"},
+		{Name: "role", Location: InputQuery, Required: false, Description: "Optional pod role filter: master or worker"},
+		{Name: "pod", Location: InputQuery, Required: false, Description: "Optional specific pod name"},
 	}
 
 	realtimeInputs := []InputSpec{
@@ -157,6 +163,7 @@ func syncOperationSpecs() []OperationSpec {
 		syncOp("sync.job.sparklines", []string{"sync", "job", "sparklines"}, "Get recent read/write rate sparklines for many SeaTunnel jobs in one call", "GET", "/api/v1/sync/jobs/sparklines", RiskR0, "", jobSparklineInputs, "stx sync job sparklines --ids 1,2,3 --range 1h", true, false),
 		syncOp("sync.job.get", []string{"sync", "job", "get"}, "Get one SeaTunnel job instance", "GET", "/api/v1/sync/jobs/:id", RiskR0, "", jobIDInput, "stx sync job get 1", true, false),
 		syncOp("sync.job.logs", []string{"sync", "job", "logs"}, "Get SeaTunnel job execution logs", "GET", "/api/v1/sync/jobs/:id/logs", RiskR0, "", jobLogsInputs, "stx sync job logs 1 --offset 0 --limit-bytes 65536", true, false),
+		syncDownloadOp("sync.job.logs.download", []string{"sync", "job", "logs-download"}, "Download full SeaTunnel job or pod logs", "/api/v1/sync/jobs/:id/logs/download", jobLogsDownloadInputs, "stx sync job logs-download 1 --role master --file ./stx-job-1-master.log"),
 		syncOp("sync.job.events", []string{"sync", "job", "events"}, "List engine events (status, schema change, CDC delay) of a SeaTunnel job", "GET", "/api/v1/sync/jobs/:id/events", RiskR0, "", jobEventInputs, "stx sync job events 1 --types JOB_STATUS", true, false),
 		syncOp("sync.job.k8s-events", []string{"sync", "job", "k8s-events"}, "List Kubernetes Job/Pod scheduling events for an Application job", "GET", "/api/v1/sync/jobs/:id/k8s-events", RiskR0, "", jobIDInput, "stx sync job k8s-events 1", true, false),
 		syncOp("sync.job.realtime", []string{"sync", "job", "realtime"}, "Get realtime busyness, backpressure and bottleneck hints for a running SeaTunnel 3.x job", "GET", "/api/v1/sync/jobs/:id/realtime", RiskR0, "", realtimeInputs, "stx sync job realtime 1 --window_ms 180000", true, false),
@@ -260,6 +267,30 @@ func syncOp(id string, commandPath []string, summary, method, route string, risk
   "operation_id": %q,
   "request_id": "req_example",
   "data": {},
+  "result_meta": {"complete": true}
+}`, id),
+	}
+}
+
+func syncDownloadOp(id string, commandPath []string, summary, route string, inputs []InputSpec, example string) OperationSpec {
+	return OperationSpec{
+		ID:           id,
+		CommandPath:  commandPath,
+		Summary:      summary,
+		GeneratedCLI: false,
+		Method:       "GET",
+		Route:        route,
+		Mode:         ModeDownload,
+		AuthRequired: true,
+		Risk:         RiskR0,
+		Revision:     1,
+		Input:        inputs,
+		Example:      example,
+		OutputExample: fmt.Sprintf(`{
+  "api_version": "v1",
+  "operation_id": %q,
+  "request_id": "req_example",
+  "data": {"job_id": 1, "file": "/tmp/stx-job-1-master.log", "size": 1024, "sha256": "..."},
   "result_meta": {"complete": true}
 }`, id),
 	}

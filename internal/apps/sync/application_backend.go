@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"io"
 	"regexp"
 	"sort"
 	"strconv"
@@ -143,6 +144,12 @@ type ApplicationBackend interface {
 	GetLogs(ctx context.Context, template *clusterapp.Cluster, job *JobInstance, offset string, limitBytes int, role, podName string, tailLines int, keyword, level string) (*JobLogsResult, error)
 	GetEvents(ctx context.Context, template *clusterapp.Cluster, job *JobInstance) ([]ApplicationK8sEvent, error)
 }
+
+type ApplicationLogStreamer interface {
+	OpenLogStream(ctx context.Context, template *clusterapp.Cluster, job *JobInstance, role, podName string, maxBytes int64) (io.ReadCloser, string, string, error)
+}
+
+var errApplicationLogRoleMismatch = errors.New("sync: requested pod does not match role")
 
 func (s *Service) SetApplicationClusterProvider(provider ApplicationClusterProvider) {
 	s.appClusterProvider = provider
@@ -821,7 +828,7 @@ func buildArchivedApplicationLogsResult(
 	if summaries == nil {
 		summaries = []k8s.ApplicationPodSummary{}
 	}
-	logsText, nextOffset, totalSize, pageEmptyReason := paginateK8sPodLogText(normalizeLogNewlines(archivedLogs), offset, limitBytes, keyword, level)
+	logsText, nextOffset, totalSize, pageEmptyReason, cursorReset, _ := paginateK8sPodLogText(normalizeLogNewlines(archivedLogs), offset, limitBytes, keyword, level)
 	podName := ""
 	if job != nil {
 		podName = strings.TrimSpace(stringValue(job.ResultPreview, "master_pod_name"))
@@ -837,6 +844,9 @@ func buildArchivedApplicationLogsResult(
 		ClusterID:   clusterID,
 		NextOffset:  nextOffset,
 		FileSize:    totalSize,
+		HasMore:     false,
+		Truncated:   true,
+		CursorReset: cursorReset,
 		PodName:     podName,
 		Role:        k8s.AppRoleMaster,
 		Pods:        summaries,
@@ -1517,10 +1527,8 @@ func (b *K8sApplicationBackend) GetLogs(ctx context.Context, template *clusterap
 			UpdatedAt:   time.Now().UTC().Format(time.RFC3339),
 		}, nil
 	}
-	fetchTail := int64(tailLines)
-	if fetchTail <= 0 {
-		fetchTail = defaultK8sLogTailLines
-	}
+	fetchTail := k8s.ClampPodLogTailLines(int64(tailLines), defaultK8sLogTailLines)
+	podLimitBytes := k8s.PodLogLimitBytesForTailLines(fetchTail)
 	rawLogs, logErr := appMgr.GetApplicationPodLogs(ctx, tplCfg.HostID, ns, appID, selected.Name, fetchTail, nil)
 	if logErr != nil {
 		if hasArchivedLogs {
@@ -1532,13 +1540,18 @@ func (b *K8sApplicationBackend) GetLogs(ctx context.Context, template *clusterap
 			Logs:        "",
 			EmptyReason: "logs_not_ready",
 			ClusterID:   template.ID,
+			TailLines:   int(fetchTail),
 			PodName:     selected.Name,
 			Role:        resolvedRole,
 			Pods:        summaries,
 			UpdatedAt:   time.Now().UTC().Format(time.RFC3339),
 		}, nil
 	}
-	logsText, nextOffset, totalSize, pageEmptyReason := paginateK8sPodLogText(normalizeLogNewlines(rawLogs), offset, limitBytes, keyword, level)
+	normalized := normalizeLogNewlines(rawLogs)
+	hitPodWindowLimit := k8sPodLogsHitWindowLimit(rawLogs, normalized, fetchTail, podLimitBytes)
+	effectiveLimit := effectiveK8sLogChunkLimit(offset, limitBytes, fetchTail, podLimitBytes)
+	logsText, nextOffset, totalSize, pageEmptyReason, cursorReset, clippedByChunk := paginateK8sPodLogText(normalized, offset, effectiveLimit, keyword, level)
+	hitWindow := hitPodWindowLimit || clippedByChunk
 	return &JobLogsResult{
 		Mode:        "application",
 		Source:      "k8s-pod",
@@ -1547,11 +1560,47 @@ func (b *K8sApplicationBackend) GetLogs(ctx context.Context, template *clusterap
 		ClusterID:   template.ID,
 		NextOffset:  nextOffset,
 		FileSize:    totalSize,
+		HasMore:     hitWindow && fetchTail < k8s.MaxPodLogTailLines,
+		Truncated:   hitWindow,
+		CursorReset: cursorReset,
+		TailLines:   int(fetchTail),
 		PodName:     selected.Name,
 		Role:        resolvedRole,
 		Pods:        summaries,
 		UpdatedAt:   time.Now().UTC().Format(time.RFC3339),
 	}, nil
+}
+
+func (b *K8sApplicationBackend) OpenLogStream(ctx context.Context, template *clusterapp.Cluster, job *JobInstance, role, podName string, maxBytes int64) (io.ReadCloser, string, string, error) {
+	if b.k8sManager == nil || template == nil || job == nil {
+		return nil, "", "", ErrJobLogsUnavailable
+	}
+	tplCfg := template.K8sApplicationConfig()
+	if tplCfg == nil {
+		return nil, "", "", ErrJobLogsUnavailable
+	}
+	appID := strings.TrimSpace(stringValue(job.SubmitSpec, submitSpecAppIDKey))
+	ns := defaultString(strings.TrimSpace(stringValue(job.SubmitSpec, submitSpecAppNamespaceKey)), tplCfg.Namespace)
+	if appID == "" {
+		return nil, "", "", ErrJobLogsUnavailable
+	}
+	appMgr := k8s.NewApplicationManager(b.k8sManager)
+	pods, err := appMgr.GetApplicationPods(ctx, tplCfg.HostID, ns, appID)
+	if err != nil {
+		return nil, "", "", ErrJobLogsUnavailable
+	}
+	selected, resolvedRole, emptyReason := selectApplicationLogPod(pods, role, podName)
+	if selected == nil {
+		if emptyReason == "pod_role_mismatch" {
+			return nil, "", resolvedRole, fmt.Errorf("%w: pod %q does not match role %q", errApplicationLogRoleMismatch, strings.TrimSpace(podName), resolvedRole)
+		}
+		return nil, "", resolvedRole, ErrJobLogsUnavailable
+	}
+	stream, err := appMgr.StreamApplicationPodLogs(ctx, tplCfg.HostID, ns, appID, selected.Name, maxBytes)
+	if err != nil {
+		return nil, selected.Name, resolvedRole, ErrJobLogsUnavailable
+	}
+	return stream, selected.Name, resolvedRole, nil
 }
 
 func summarizeAppPodInfos(pods []*k8s.PodInfo) []k8s.ApplicationPodSummary {

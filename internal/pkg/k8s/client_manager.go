@@ -802,10 +802,20 @@ func (m *ClientManager) ListNamespaceObjects(ctx context.Context, hostID uint, n
 			return nil, err
 		}
 		for _, item := range list.Items {
-
 			if item.Type == corev1.SecretTypeDockerConfigJson || item.Type == corev1.SecretTypeDockercfg {
 				names = append(names, item.Name)
 			}
+		}
+	case "all_secrets":
+		list, err := clientset.CoreV1().Secrets(namespace).List(ctx, metav1.ListOptions{})
+		if err != nil {
+			return nil, err
+		}
+		for i := range list.Items {
+			if isFilteredNamespaceSecret(&list.Items[i]) {
+				continue
+			}
+			names = append(names, list.Items[i].Name)
 		}
 	case "serviceaccounts":
 		list, err := clientset.CoreV1().ServiceAccounts(namespace).List(ctx, metav1.ListOptions{})
@@ -842,6 +852,30 @@ func (m *ClientManager) ListNamespaceObjects(ctx context.Context, hostID uint, n
 		return nil, fmt.Errorf("k8s: unsupported object kind %q", kind)
 	}
 	return names, nil
+}
+
+func isFilteredNamespaceSecret(sec *corev1.Secret) bool {
+	if sec == nil {
+		return true
+	}
+	if sec.Type == corev1.SecretTypeServiceAccountToken {
+		return true
+	}
+	if len(sec.Labels) == 0 {
+		return false
+	}
+	if strings.EqualFold(strings.TrimSpace(sec.Labels[LabelManagedByKey]), LabelManagedByValue) {
+		return true
+	}
+	if strings.EqualFold(strings.TrimSpace(sec.Labels["stx.seatunnel.apache.org/managed-by"]), LabelManagedByValue) {
+		return true
+	}
+	for _, key := range []string{AppLabelApplicationID, AppLabelSTXJobInstanceID, AppLabelSTXTemplateID, LabelClusterCodeKey} {
+		if _, exists := sec.Labels[key]; exists {
+			return true
+		}
+	}
+	return false
 }
 
 func isFilteredNamespaceConfigMap(cm *corev1.ConfigMap) bool {

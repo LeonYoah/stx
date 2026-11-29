@@ -2861,11 +2861,8 @@ func (a *ApplicationManager) GetApplicationPodLogs(ctx context.Context, hostID u
 	if matchedPod == nil {
 		return "", fmt.Errorf("k8s: pod %q does not belong to application %q", trimmedPod, appID)
 	}
-	if tailLines <= 0 {
-		tailLines = 500
-	}
-	const maxApplicationLogBytes int64 = 2 * 1024 * 1024
-	limitBytes := maxApplicationLogBytes
+	tailLines = ClampPodLogTailLines(tailLines, 500)
+	limitBytes := PodLogLimitBytesForTailLines(tailLines)
 	opts := &corev1.PodLogOptions{
 		TailLines:  &tailLines,
 		LimitBytes: &limitBytes,
@@ -2885,11 +2882,55 @@ func (a *ApplicationManager) GetApplicationPodLogs(ctx context.Context, hostID u
 		return "", fmt.Errorf("k8s: read logs for pod %q failed: %w", trimmedPod, err)
 	}
 	defer stream.Close()
-	raw, err := io.ReadAll(io.LimitReader(stream, maxApplicationLogBytes))
+	raw, err := io.ReadAll(io.LimitReader(stream, limitBytes))
 	if err != nil {
 		return "", fmt.Errorf("k8s: read logs stream for pod %q failed: %w", trimmedPod, err)
 	}
 	return string(raw), nil
+}
+
+func (a *ApplicationManager) StreamApplicationPodLogs(ctx context.Context, hostID uint, namespace, appID, podName string, maxBytes int64) (io.ReadCloser, error) {
+	trimmedPod := strings.TrimSpace(podName)
+	if trimmedPod == "" {
+		return nil, fmt.Errorf("k8s: pod name is required")
+	}
+	clientset, err := a.manager.Clientset(ctx, hostID)
+	if err != nil {
+		return nil, err
+	}
+	selector := fmt.Sprintf("%s=%s", AppLabelApplicationID, strings.TrimSpace(appID))
+	podList, err := clientset.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{LabelSelector: selector})
+	if err != nil {
+		return nil, fmt.Errorf("k8s: list application pods failed: %w", err)
+	}
+	var matchedPod *corev1.Pod
+	for i := range podList.Items {
+		if podList.Items[i].Name == trimmedPod {
+			matchedPod = &podList.Items[i]
+			break
+		}
+	}
+	if matchedPod == nil {
+		return nil, fmt.Errorf("k8s: pod %q does not belong to application %q", trimmedPod, appID)
+	}
+	limitBytes := ClampPodLogDownloadBytes(maxBytes)
+	opts := &corev1.PodLogOptions{
+		LimitBytes: &limitBytes,
+	}
+	for _, c := range matchedPod.Spec.Containers {
+		if c.Name == AppContainerName {
+			opts.Container = AppContainerName
+			break
+		}
+	}
+	stream, err := clientset.CoreV1().Pods(namespace).GetLogs(trimmedPod, opts).Stream(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("k8s: stream logs for pod %q failed: %w", trimmedPod, err)
+	}
+	return &limitedReadCloser{
+		Reader: io.LimitReader(stream, limitBytes),
+		closer: stream,
+	}, nil
 }
 
 func (a *ApplicationManager) GetApplicationEvents(ctx context.Context, hostID uint, namespace, appID string) ([]ApplicationEvent, error) {
@@ -3045,11 +3086,8 @@ func (a *ApplicationManager) GetApplicationLogs(ctx context.Context, hostID uint
 	if selectedPod == "" {
 		return result, nil
 	}
-	if tailLines <= 0 {
-		tailLines = 500
-	}
-	const maxApplicationLogBytes int64 = 2 * 1024 * 1024
-	limitBytes := maxApplicationLogBytes
+	tailLines = ClampPodLogTailLines(tailLines, 500)
+	limitBytes := PodLogLimitBytesForTailLines(tailLines)
 	stream, err := clientset.CoreV1().Pods(namespace).GetLogs(selectedPod, &corev1.PodLogOptions{
 		Container:  AppContainerName,
 		TailLines:  &tailLines,
@@ -3059,7 +3097,7 @@ func (a *ApplicationManager) GetApplicationLogs(ctx context.Context, hostID uint
 		return result, fmt.Errorf("k8s: read logs for pod %q failed: %w", selectedPod, err)
 	}
 	defer stream.Close()
-	raw, err := io.ReadAll(io.LimitReader(stream, maxApplicationLogBytes))
+	raw, err := io.ReadAll(io.LimitReader(stream, limitBytes))
 	if err != nil {
 		return result, fmt.Errorf("k8s: read logs stream for pod %q failed: %w", selectedPod, err)
 	}

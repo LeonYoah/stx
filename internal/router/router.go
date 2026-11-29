@@ -908,6 +908,7 @@ func Serve() {
 					syncJobRouter.GET("/:id/preview", syncHandler.GetPreviewSnapshot)
 					syncJobRouter.GET("/:id/checkpoint", syncHandler.GetJobCheckpointSnapshot)
 					syncJobRouter.GET("/:id/logs", syncHandler.GetJobLogs)
+					syncJobRouter.GET("/:id/logs/download", syncHandler.DownloadJobLogs)
 					syncJobRouter.GET("/:id/realtime", syncHandler.GetJobRealtime)
 					syncJobRouter.GET("/:id/plan-dag", syncHandler.GetJobPlanDAG)
 					syncJobRouter.GET("/:id/timeseries", syncHandler.GetJobTimeseries)

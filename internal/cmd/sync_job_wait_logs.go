@@ -31,15 +31,19 @@ type syncJobLogsPayload struct {
 	Logs              string `json:"logs"`
 	MetricsLog        string `json:"metrics_log"`
 	NextOffset        string `json:"next_offset"`
+	CursorReset       bool   `json:"cursor_reset"`
 	EmptyReason       string `json:"empty_reason"`
 	ClusterJobLogMode string `json:"cluster_job_log_mode"`
 }
+
+const maxTrackedEmittedLogLines = 64
 
 type jobLogFollowState struct {
 	offset                 string
 	lastCursor             string
 	lastCursorLog          string
 	lastUnpagedLog         string
+	lastEmittedTail        []string
 	lastMetricsFingerprint string
 	lastPoll               time.Time
 	notices                map[string]struct{}
@@ -106,9 +110,10 @@ func pullAndEmitJobLogs(ctx context.Context, client *cliClient.Client, events *c
 
 	emitLogNotices(events, operationID, requestID, jobID, state, payload)
 
-	chunk := incrementalLogDelta(state, prevOffset, next, payload.Logs)
+	chunk := incrementalLogDelta(state, prevOffset, next, payload.Logs, payload.CursorReset)
 	if chunk != "" {
 		emitNormalizedLogChunk(events, operationID, requestID, jobID, state.offset, chunk)
+		state.recordEmittedTail(chunk)
 	}
 	if metrics := strings.TrimSpace(payload.MetricsLog); metrics != "" {
 		fp := jobMetricsFingerprint(metrics)
@@ -120,7 +125,7 @@ func pullAndEmitJobLogs(ctx context.Context, client *cliClient.Client, events *c
 	return nil
 }
 
-func incrementalLogDelta(state *jobLogFollowState, prevOffset, nextOffset, raw string) string {
+func incrementalLogDelta(state *jobLogFollowState, prevOffset, nextOffset, raw string, cursorReset bool) string {
 	normalized := normalizeCLILogNewlines(raw)
 	if strings.TrimSpace(normalized) == "" {
 		return ""
@@ -136,12 +141,63 @@ func incrementalLogDelta(state *jobLogFollowState, prevOffset, nextOffset, raw s
 		state.lastUnpagedLog = normalized
 		return delta
 	}
+	if cursorReset {
+		state.lastCursor = nextOffset
+		state.lastCursorLog = normalized
+		return trimOverlappingPrefixLines(state.lastEmittedTail, normalized)
+	}
 	if nextOffset == prevOffset && prevOffset != "" && normalized == state.lastCursorLog {
 		return ""
 	}
 	state.lastCursor = nextOffset
 	state.lastCursorLog = normalized
 	return normalized
+}
+
+func (s *jobLogFollowState) recordEmittedTail(chunk string) {
+	if s == nil {
+		return
+	}
+	lines := splitCLILogLines(normalizeCLILogNewlines(chunk))
+	if len(lines) == 0 {
+		return
+	}
+	combined := append(s.lastEmittedTail, lines...)
+	if len(combined) > maxTrackedEmittedLogLines {
+		combined = combined[len(combined)-maxTrackedEmittedLogLines:]
+	}
+	s.lastEmittedTail = append([]string(nil), combined...)
+}
+
+func trimOverlappingPrefixLines(previousTail []string, raw string) string {
+	incoming := splitCLILogLines(raw)
+	if len(incoming) == 0 {
+		return ""
+	}
+	if len(previousTail) == 0 {
+		return strings.Join(incoming, "\n")
+	}
+	maxOverlap := len(previousTail)
+	if len(incoming) < maxOverlap {
+		maxOverlap = len(incoming)
+	}
+	for k := maxOverlap; k > 0; k-- {
+		match := true
+		prevStart := len(previousTail) - k
+		for i := 0; i < k; i++ {
+			if previousTail[prevStart+i] != incoming[i] {
+				match = false
+				break
+			}
+		}
+		if match {
+			if k >= len(incoming) {
+				return ""
+			}
+			return strings.Join(incoming[k:], "\n")
+		}
+	}
+	return strings.Join(incoming, "\n")
 }
 
 func emitNormalizedLogChunk(events *clioutput.EventWriter, operationID, requestID string, jobID uint, nextOffset, raw string) {

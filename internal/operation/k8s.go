@@ -44,12 +44,12 @@ func k8sOperationSpecs() []OperationSpec {
 			"stx host k8s-namespaces 1",
 		),
 		k8sReadOperation(
-			"host.k8s-namespace-objects", []string{"host", "k8s-namespace-objects"}, "List existing namespace objects (secrets/serviceaccounts/pvcs/configmaps/sa_pull_secrets)",
+			"host.k8s-namespace-objects", []string{"host", "k8s-namespace-objects"}, "List existing namespace objects (secrets/all_secrets/serviceaccounts/pvcs/configmaps/sa_pull_secrets)",
 			"GET", "/api/v1/hosts/:id/k8s/namespaces/:namespace/objects",
 			[]InputSpec{
 				{Name: "id", Location: InputPath, Required: true, Description: "Host ID"},
 				{Name: "namespace", Location: InputPath, Required: true, Description: "Namespace"},
-				{Name: "kind", Location: InputQuery, Required: true, Description: "secrets|serviceaccounts|pvcs|configmaps|sa_pull_secrets"},
+				{Name: "kind", Location: InputQuery, Required: true, Description: "secrets|all_secrets|serviceaccounts|pvcs|configmaps|sa_pull_secrets"},
 				{Name: "sa", Location: InputQuery, Required: false, Description: "ServiceAccount name when kind=sa_pull_secrets"},
 			},
 			"stx host k8s-namespace-objects 1 seatunnel --kind secrets",

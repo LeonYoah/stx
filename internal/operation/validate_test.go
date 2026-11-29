@@ -98,7 +98,7 @@ func TestValidateRejectsRepeatedNonQueryInput(t *testing.T) {
 }
 
 func TestRegistryContainsGeneratedCLIReadBatches(t *testing.T) {
-	require.Len(t, Registry(), 317)
+	require.Len(t, Registry(), 318)
 
 	expected := map[string]struct{}{
 		"auth.user-info.get": {}, "auth.profile.update": {}, "admin.user.list": {}, "admin.user.get": {}, "admin.token.list": {},
@@ -575,6 +575,9 @@ func TestK8sAndSyncLogsCLIFlagsContract(t *testing.T) {
 	require.Contains(t, discover.Example, "--k8s-namespace")
 
 	nsObjects := byID["host.k8s-namespace-objects"]
+	kindInput, ok := findInput(nsObjects, "kind")
+	require.True(t, ok)
+	require.Contains(t, kindInput.Description, "all_secrets")
 	saInput, ok := findInput(nsObjects, "sa")
 	require.True(t, ok)
 	require.Equal(t, InputQuery, saInput.Location)
@@ -625,6 +628,18 @@ func TestK8sAndSyncLogsCLIFlagsContract(t *testing.T) {
 	require.Contains(t, jobLogs.Example, "--limit-bytes")
 	require.NotContains(t, jobLogs.Example, "--lines")
 	require.NotContains(t, jobLogs.Example, "--all")
+
+	logsDownload, hasLogsDownload := byID["sync.job.logs.download"]
+	require.True(t, hasLogsDownload)
+	require.False(t, logsDownload.GeneratedCLI)
+	require.Equal(t, "GET", logsDownload.Method)
+	require.Equal(t, "/api/v1/sync/jobs/:id/logs/download", logsDownload.Route)
+	require.Equal(t, ModeDownload, logsDownload.Mode)
+	require.Equal(t, []string{"sync", "job", "logs-download"}, logsDownload.CommandPath)
+	_, hasRole := findInput(logsDownload, "role")
+	_, hasPod := findInput(logsDownload, "pod")
+	require.True(t, hasRole)
+	require.True(t, hasPod)
 }
 
 func TestValidateRejectsReservedCLIFlagCollision(t *testing.T) {

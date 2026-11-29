@@ -23,6 +23,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strconv"
@@ -822,6 +823,35 @@ func (h *Handler) GetJobLogs(c *gin.Context) {
 	c.JSON(http.StatusOK, JobLogsResponse{Data: sanitizeJobLogsForResponse(result)})
 }
 
+func (h *Handler) DownloadJobLogs(c *gin.Context) {
+	id, ok := parseUintParam(c, "id")
+	if !ok {
+		c.JSON(http.StatusBadRequest, BasicResponse{ErrorMsg: "invalid job id"})
+		return
+	}
+	stream, err := h.service.OpenJobLogsDownloadForActor(
+		c.Request.Context(),
+		currentExecutionActor(c),
+		id,
+		c.Query("role"),
+		c.Query("pod"),
+	)
+	if err != nil {
+		c.JSON(h.getStatusCodeForError(err), BasicResponse{ErrorMsg: err.Error()})
+		return
+	}
+	defer stream.Reader.Close()
+
+	c.Header("Content-Type", "text/plain; charset=utf-8")
+	c.Header("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, stream.Filename))
+	c.Header("Cache-Control", "no-store")
+	if stream.Source != "" {
+		c.Header("X-STX-Log-Source", stream.Source)
+	}
+	c.Status(http.StatusOK)
+	_, _ = streamRedactedLogs(c.Writer, stream.Reader, maxJobLogDownloadBytes)
+}
+
 // @Summary 获取 Application 作业的 K8s 事件 / List Kubernetes events for an Application job
 // @Tags sync
 // @Produce json
@@ -1008,11 +1038,11 @@ func (h *Handler) CancelJobByRef(c *gin.Context) {
 
 func (h *Handler) getStatusCodeForError(err error) int {
 	switch {
-	case errors.Is(err, ErrTaskNotFound), errors.Is(err, ErrTaskVersionNotFound), errors.Is(err, ErrJobInstanceNotFound), errors.Is(err, ErrGlobalVariableNotFound), errors.Is(err, ErrCuratedTemplateNotFound), errors.Is(err, ErrSchedulerConnectionNotFound), errors.Is(err, ErrSchedulerBindingNotFound), errors.Is(err, ErrEventChannelNotFound):
+	case errors.Is(err, ErrTaskNotFound), errors.Is(err, ErrTaskVersionNotFound), errors.Is(err, ErrJobInstanceNotFound), errors.Is(err, ErrJobLogsUnavailable), errors.Is(err, ErrGlobalVariableNotFound), errors.Is(err, ErrCuratedTemplateNotFound), errors.Is(err, ErrSchedulerConnectionNotFound), errors.Is(err, ErrSchedulerBindingNotFound), errors.Is(err, ErrEventChannelNotFound):
 		return http.StatusNotFound
 	case errors.Is(err, ErrEventChannelUnauthorized):
 		return http.StatusUnauthorized
-	case errors.Is(err, syncalert.ErrInvalidConfig):
+	case errors.Is(err, syncalert.ErrInvalidConfig), errors.Is(err, errApplicationLogRoleMismatch):
 		return http.StatusBadRequest
 	case errors.Is(err, syncalert.ErrConflict):
 		return http.StatusConflict

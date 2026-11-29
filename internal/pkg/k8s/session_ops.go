@@ -533,16 +533,61 @@ func (s *SessionManager) WriteConfigMapFile(ctx context.Context, cfg *SessionCon
 	return nil
 }
 
+const (
+	DefaultPodLogTailLines int64 = 2000
+	MaxPodLogTailLines     int64 = 10000
+	DefaultPodLogMaxBytes  int64 = 2 * 1024 * 1024
+	MaxPodLogLimitBytes    int64 = 8 * 1024 * 1024
+	MaxPodLogDownloadBytes int64 = 50 * 1024 * 1024
+)
+
+func ClampPodLogTailLines(tailLines int64, defaultLines int64) int64 {
+	if tailLines <= 0 {
+		tailLines = defaultLines
+	}
+	if tailLines > MaxPodLogTailLines {
+		return MaxPodLogTailLines
+	}
+	return tailLines
+}
+
+func PodLogLimitBytesForTailLines(tailLines int64) int64 {
+	switch {
+	case tailLines > 5000:
+		return MaxPodLogLimitBytes
+	case tailLines > 2000:
+		return 4 * 1024 * 1024
+	default:
+		return DefaultPodLogMaxBytes
+	}
+}
+
+func ClampPodLogDownloadBytes(maxBytes int64) int64 {
+	if maxBytes <= 0 || maxBytes > MaxPodLogDownloadBytes {
+		return MaxPodLogDownloadBytes
+	}
+	return maxBytes
+}
+
+type limitedReadCloser struct {
+	io.Reader
+	closer io.Closer
+}
+
+func (l *limitedReadCloser) Close() error {
+	if l == nil || l.closer == nil {
+		return nil
+	}
+	return l.closer.Close()
+}
+
 func (s *SessionManager) PodLogs(ctx context.Context, cfg *SessionConfig, podName string, tailLines int64, sinceTime *time.Time) (string, error) {
 	clientset, err := s.manager.Clientset(ctx, cfg.HostID)
 	if err != nil {
 		return "", err
 	}
-	if tailLines <= 0 {
-		tailLines = 500
-	}
-	const maxLogBytes int64 = 2 * 1024 * 1024
-	limitBytes := maxLogBytes
+	tailLines = ClampPodLogTailLines(tailLines, 500)
+	limitBytes := PodLogLimitBytesForTailLines(tailLines)
 	opts := &corev1.PodLogOptions{TailLines: &tailLines, LimitBytes: &limitBytes}
 	if sinceTime != nil {
 		since := metav1.NewTime(*sinceTime)
@@ -553,11 +598,35 @@ func (s *SessionManager) PodLogs(ctx context.Context, cfg *SessionConfig, podNam
 		return "", fmt.Errorf("k8s: read pod %q logs failed: %w", podName, err)
 	}
 	defer stream.Close()
-	data, err := io.ReadAll(io.LimitReader(stream, maxLogBytes))
+	data, err := io.ReadAll(io.LimitReader(stream, limitBytes))
 	if err != nil {
 		return "", fmt.Errorf("k8s: read pod %q logs stream failed: %w", podName, err)
 	}
 	return string(data), nil
+}
+
+func (s *SessionManager) StreamPodLogs(ctx context.Context, cfg *SessionConfig, podName string, maxBytes int64) (io.ReadCloser, error) {
+	if cfg == nil {
+		return nil, fmt.Errorf("k8s: session config is required")
+	}
+	trimmedPod := strings.TrimSpace(podName)
+	if trimmedPod == "" {
+		return nil, fmt.Errorf("k8s: pod name is required")
+	}
+	clientset, err := s.manager.Clientset(ctx, cfg.HostID)
+	if err != nil {
+		return nil, err
+	}
+	limitBytes := ClampPodLogDownloadBytes(maxBytes)
+	opts := &corev1.PodLogOptions{LimitBytes: &limitBytes}
+	stream, err := clientset.CoreV1().Pods(cfg.Namespace).GetLogs(trimmedPod, opts).Stream(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("k8s: stream pod %q logs failed: %w", trimmedPod, err)
+	}
+	return &limitedReadCloser{
+		Reader: io.LimitReader(stream, limitBytes),
+		closer: stream,
+	}, nil
 }
 
 func (s *SessionManager) DeletePod(ctx context.Context, cfg *SessionConfig, podName string) error {

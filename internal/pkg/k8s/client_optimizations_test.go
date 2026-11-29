@@ -20,6 +20,7 @@ package k8s
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"slices"
 	"sort"
@@ -34,7 +35,12 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
+	"k8s.io/client-go/kubernetes/scheme"
+	corev1client "k8s.io/client-go/kubernetes/typed/core/v1"
+	"k8s.io/client-go/rest"
+	fakerest "k8s.io/client-go/rest/fake"
 	k8stesting "k8s.io/client-go/testing"
 )
 
@@ -425,5 +431,168 @@ func TestListNamespaceObjects_FiltersSystemAndSTXConfigMaps(t *testing.T) {
 	want := []string{"my-seatunnel-cfg", "team-hadoop-conf"}
 	if !slices.Equal(names, want) {
 		t.Fatalf("ListNamespaceObjects(configmaps) = %v, want %v", names, want)
+	}
+}
+
+func TestListNamespaceObjects_AllSecretsFiltersServiceAccountAndManagedSecrets(t *testing.T) {
+	ctx := context.Background()
+	cs := fake.NewSimpleClientset(
+		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "db-credentials", Namespace: "app-ns"}, Type: corev1.SecretTypeOpaque},
+		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "tls-cert", Namespace: "app-ns", Labels: map[string]string{"app.kubernetes.io/managed-by": "helm"}}, Type: corev1.SecretTypeTLS},
+		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "regcred", Namespace: "app-ns"}, Type: corev1.SecretTypeDockerConfigJson},
+		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "sa-token-xyz", Namespace: "app-ns"}, Type: corev1.SecretTypeServiceAccountToken},
+		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "stx-managed-secret", Namespace: "app-ns", Labels: map[string]string{LabelManagedByKey: LabelManagedByValue}}, Type: corev1.SecretTypeOpaque},
+		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "stx-ns-managed-secret", Namespace: "app-ns", Labels: map[string]string{"stx.seatunnel.apache.org/managed-by": "stx"}}, Type: corev1.SecretTypeOpaque},
+		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "app-job-temp-secret", Namespace: "app-ns", Labels: map[string]string{AppLabelApplicationID: "app-123"}}, Type: corev1.SecretTypeOpaque},
+		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "cluster-pull-secret", Namespace: "app-ns", Labels: map[string]string{LabelClusterCodeKey: "prod"}}, Type: corev1.SecretTypeDockerConfigJson},
+		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "template-secret", Namespace: "app-ns", Labels: map[string]string{AppLabelSTXTemplateID: "9"}}, Type: corev1.SecretTypeOpaque},
+	)
+	mgr := newTestManager(cs)
+
+	allSecrets, err := mgr.ListNamespaceObjects(ctx, 1, "app-ns", "all_secrets")
+	if err != nil {
+		t.Fatalf("ListNamespaceObjects(all_secrets) failed: %v", err)
+	}
+	sort.Strings(allSecrets)
+	wantAll := []string{"db-credentials", "regcred", "tls-cert"}
+	if !slices.Equal(allSecrets, wantAll) {
+		t.Fatalf("ListNamespaceObjects(all_secrets) = %v, want %v", allSecrets, wantAll)
+	}
+
+	pullSecrets, err := mgr.ListNamespaceObjects(ctx, 1, "app-ns", "secrets")
+	if err != nil {
+		t.Fatalf("ListNamespaceObjects(secrets) failed: %v", err)
+	}
+	sort.Strings(pullSecrets)
+	wantPull := []string{"cluster-pull-secret", "regcred"}
+	if !slices.Equal(pullSecrets, wantPull) {
+		t.Fatalf("ListNamespaceObjects(secrets) = %v, want %v", pullSecrets, wantPull)
+	}
+}
+
+type streamLogCaptureClientset struct {
+	kubernetes.Interface
+	logs     map[string]string
+	lastOpts *corev1.PodLogOptions
+}
+
+func (c *streamLogCaptureClientset) CoreV1() corev1client.CoreV1Interface {
+	return &streamLogCaptureCoreV1{CoreV1Interface: c.Interface.CoreV1(), parent: c}
+}
+
+type streamLogCaptureCoreV1 struct {
+	corev1client.CoreV1Interface
+	parent *streamLogCaptureClientset
+}
+
+func (c *streamLogCaptureCoreV1) Pods(namespace string) corev1client.PodInterface {
+	return &streamLogCapturePods{PodInterface: c.CoreV1Interface.Pods(namespace), namespace: namespace, parent: c.parent}
+}
+
+type streamLogCapturePods struct {
+	corev1client.PodInterface
+	namespace string
+	parent    *streamLogCaptureClientset
+}
+
+func (c *streamLogCapturePods) GetLogs(name string, opts *corev1.PodLogOptions) *rest.Request {
+	if opts != nil {
+		copied := *opts
+		c.parent.lastOpts = &copied
+	} else {
+		c.parent.lastOpts = nil
+	}
+	body := c.parent.logs[name]
+	fakeClient := &fakerest.RESTClient{
+		Client: fakerest.CreateHTTPClient(func(_ *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Body:       io.NopCloser(strings.NewReader(body)),
+			}, nil
+		}),
+		NegotiatedSerializer: scheme.Codecs.WithoutConversion(),
+		GroupVersion:         corev1.SchemeGroupVersion,
+		VersionedAPIPath:     "/api/v1/namespaces/" + c.namespace + "/pods/" + name + "/log",
+	}
+	return fakeClient.Request()
+}
+
+func TestPodLogWindowScalingAndStreaming(t *testing.T) {
+	if got := ClampPodLogTailLines(0, 2000); got != 2000 {
+		t.Fatalf("ClampPodLogTailLines(0, 2000) = %d, want 2000", got)
+	}
+	if got := ClampPodLogTailLines(5000, 2000); got != 5000 {
+		t.Fatalf("ClampPodLogTailLines(5000, 2000) = %d, want 5000", got)
+	}
+	if got := ClampPodLogTailLines(50000, 2000); got != MaxPodLogTailLines {
+		t.Fatalf("ClampPodLogTailLines(50000, 2000) = %d, want %d", got, MaxPodLogTailLines)
+	}
+	if got := PodLogLimitBytesForTailLines(2000); got != 2*1024*1024 {
+		t.Fatalf("PodLogLimitBytesForTailLines(2000) = %d, want 2MB", got)
+	}
+	if got := PodLogLimitBytesForTailLines(5000); got != 4*1024*1024 {
+		t.Fatalf("PodLogLimitBytesForTailLines(5000) = %d, want 4MB", got)
+	}
+	if got := PodLogLimitBytesForTailLines(10000); got != 8*1024*1024 {
+		t.Fatalf("PodLogLimitBytesForTailLines(10000) = %d, want 8MB", got)
+	}
+
+	rawCS := fake.NewSimpleClientset(&corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "app-1-master",
+			Namespace: "app-ns",
+			Labels:    map[string]string{AppLabelApplicationID: "app-1", AppLabelRole: AppRoleMaster},
+		},
+		Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: AppContainerName}}},
+	})
+	captureCS := &streamLogCaptureClientset{
+		Interface: rawCS,
+		logs:      map[string]string{"app-1-master": "line-1\nline-2\nline-3\n"},
+	}
+	mgr := NewClientManagerWithFactory(
+		func(context.Context, uint) (*Credentials, error) {
+			return &Credentials{AuthMode: AuthModeToken, APIURL: "https://127.0.0.1:6443", Token: "tok"}, nil
+		},
+		func(*rest.Config) (kubernetes.Interface, error) {
+			return captureCS, nil
+		},
+	)
+
+	ctx := context.Background()
+	appMgr := NewApplicationManager(mgr)
+	stream, err := appMgr.StreamApplicationPodLogs(ctx, 1, "app-ns", "app-1", "app-1-master", 12)
+	if err != nil {
+		t.Fatalf("StreamApplicationPodLogs failed: %v", err)
+	}
+	defer stream.Close()
+	data, err := io.ReadAll(stream)
+	if err != nil {
+		t.Fatalf("read stream: %v", err)
+	}
+	if string(data) != "line-1\nline-" {
+		t.Fatalf("streamed bytes = %q, want limited 12 bytes", string(data))
+	}
+	if captureCS.lastOpts == nil || captureCS.lastOpts.TailLines != nil || captureCS.lastOpts.LimitBytes == nil || *captureCS.lastOpts.LimitBytes != 12 {
+		t.Fatalf("unexpected PodLogOptions for StreamApplicationPodLogs: %+v", captureCS.lastOpts)
+	}
+	if _, err := appMgr.StreamApplicationPodLogs(ctx, 1, "app-ns", "app-1", "foreign-pod", 0); err == nil {
+		t.Fatalf("expected error streaming pod outside application")
+	}
+
+	sessionMgr := NewSessionManager(mgr)
+	sessionStream, err := sessionMgr.StreamPodLogs(ctx, &SessionConfig{HostID: 1, Namespace: "app-ns"}, "app-1-master", 0)
+	if err != nil {
+		t.Fatalf("StreamPodLogs failed: %v", err)
+	}
+	defer sessionStream.Close()
+	full, err := io.ReadAll(sessionStream)
+	if err != nil {
+		t.Fatalf("read session stream: %v", err)
+	}
+	if string(full) != "line-1\nline-2\nline-3\n" {
+		t.Fatalf("session stream = %q, want full pod logs", string(full))
+	}
+	if captureCS.lastOpts == nil || captureCS.lastOpts.TailLines != nil || captureCS.lastOpts.LimitBytes == nil || *captureCS.lastOpts.LimitBytes != MaxPodLogDownloadBytes {
+		t.Fatalf("unexpected PodLogOptions for StreamPodLogs: %+v", captureCS.lastOpts)
 	}
 }

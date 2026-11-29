@@ -17,12 +17,11 @@
 
 package io.github.leonyoah.stx.proxy.service.storage;
 
-import org.apache.seatunnel.shade.org.apache.commons.lang3.StringUtils;
-
 import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.fs.Path;
 
 import io.github.leonyoah.stx.proxy.service.support.ProxyException;
+import io.github.leonyoah.stx.proxy.service.support.StringUtils;
 
 import java.io.File;
 import java.util.Map;

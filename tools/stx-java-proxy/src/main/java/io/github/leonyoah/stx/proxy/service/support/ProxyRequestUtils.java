@@ -17,8 +17,6 @@
 
 package io.github.leonyoah.stx.proxy.service.support;
 
-import org.apache.seatunnel.shade.org.apache.commons.lang3.StringUtils;
-
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;

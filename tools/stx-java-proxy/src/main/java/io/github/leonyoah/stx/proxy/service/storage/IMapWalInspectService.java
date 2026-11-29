@@ -18,7 +18,6 @@
 package io.github.leonyoah.stx.proxy.service.storage;
 
 import org.apache.seatunnel.shade.com.fasterxml.jackson.core.type.TypeReference;
-import org.apache.seatunnel.shade.org.apache.commons.lang3.ClassUtils;
 
 import org.apache.seatunnel.engine.serializer.api.Serializer;
 import org.apache.seatunnel.engine.serializer.protobuf.ProtoStuffSerializer;
@@ -120,7 +119,7 @@ public class IMapWalInspectService {
             return fallbackValue(bytes);
         }
         try {
-            Class<?> clazz = ClassUtils.getClass(className.trim());
+            Class<?> clazz = Class.forName(className.trim());
             Object value = serializer.deserialize(bytes, clazz);
             return normalizeValue(value);
         } catch (Exception e) {

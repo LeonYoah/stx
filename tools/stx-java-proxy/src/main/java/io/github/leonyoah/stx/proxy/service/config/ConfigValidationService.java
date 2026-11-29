@@ -18,11 +18,11 @@
 package io.github.leonyoah.stx.proxy.service.config;
 
 import org.apache.seatunnel.shade.com.typesafe.config.Config;
-import org.apache.seatunnel.shade.org.apache.commons.lang3.StringUtils;
 
 import io.github.leonyoah.stx.proxy.model.JobConfigContext;
 import io.github.leonyoah.stx.proxy.service.plugin.PluginClassLoaderUtils;
 import io.github.leonyoah.stx.proxy.service.support.ProxyRequestUtils;
+import io.github.leonyoah.stx.proxy.service.support.StringUtils;
 
 import java.net.URLClassLoader;
 import java.util.ArrayList;

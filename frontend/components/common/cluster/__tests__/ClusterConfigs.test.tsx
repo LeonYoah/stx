@@ -517,4 +517,55 @@ describe('ClusterConfigs', () => {
       'seatunnel:',
     );
   });
+
+  it('safely unwraps nested {files} config-defaults shape without rendering a files entry', async () => {
+    getClusterConfigs.mockResolvedValue([
+      makeTemplateConfig(
+        'seatunnel.yaml',
+        'seatunnel:\n  engine:\n    checkpoint:\n      interval: 30000',
+      ),
+    ]);
+    getK8sConfigDefaults.mockResolvedValue({
+      files: {
+        'seatunnel.yaml':
+          'seatunnel:\n  engine:\n    checkpoint:\n      interval: 10000',
+        jvm_master_options: '-Xms2g\n-Xmx2g',
+        'log4j2_client.properties': 'rootLogger.level = info',
+      },
+    });
+
+    render(
+      <NextIntlClientProvider locale='zh' messages={zhMessages}>
+        <ClusterConfigs
+          clusterId={18}
+          deploymentMode='separated'
+          isKubernetes={true}
+          isK8sAppTemplate={true}
+          appConfigSourceMode='stx_managed'
+          k8sConfigMapName='stx-app-cfg-clie2eapph14'
+        />
+      </NextIntlClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(getK8sConfigDefaults).toHaveBeenCalledWith(18);
+    });
+
+    expect(screen.queryByTestId('cluster-configs-file-files')).toBeNull();
+    expect(
+      screen.getByTestId('cluster-configs-file-seatunnel.yaml'),
+    ).toHaveTextContent(zhMessages.cluster.k8s.appConfigCustomizedBadge);
+    expect(
+      screen.getByTestId('cluster-configs-file-jvm_master_options'),
+    ).toHaveTextContent(zhMessages.cluster.k8s.appConfigImageDefaultBadge);
+    expect(
+      screen.getByTestId('cluster-configs-file-log4j2_client.properties'),
+    ).toHaveTextContent(zhMessages.cluster.k8s.appConfigImageDefaultBadge);
+
+    const diffToggle = await screen.findByTestId('cluster-configs-app-diff-toggle');
+    fireEvent.click(diffToggle);
+    const diffView = await screen.findByTestId('cluster-configs-app-diff-view');
+    expect(diffView).toHaveTextContent('interval: 10000');
+    expect(diffView).toHaveTextContent('interval: 30000');
+  });
 });

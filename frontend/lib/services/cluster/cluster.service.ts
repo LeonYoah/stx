@@ -76,6 +76,26 @@ import {
   ResetK8sAppConfigMapFileResult,
 } from './types';
 
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value));
+}
+
+export function normalizeK8sConfigDefaultsPayload(
+  raw: unknown,
+): Record<string, string> {
+  if (!isPlainRecord(raw)) {
+    return {};
+  }
+  const source = isPlainRecord(raw['files']) ? raw['files'] : raw;
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(source)) {
+    if (typeof value === 'string') {
+      out[key] = value;
+    }
+  }
+  return out;
+}
+
 export class ClusterService extends BaseService {
   protected static readonly basePath = '/clusters';
 
@@ -1527,12 +1547,15 @@ export class ClusterService extends BaseService {
   ): Promise<Record<string, string>> {
     const response = await apiClient.get<{
       error_msg: string;
-      data: Record<string, string>;
+      data:
+        | {files?: Record<string, string> | null}
+        | Record<string, string>
+        | null;
     }>(`${this.basePath}/${clusterId}/k8s/config-defaults`);
     if (response.data.error_msg) {
       throw new Error(response.data.error_msg);
     }
-    return response.data.data || {};
+    return normalizeK8sConfigDefaultsPayload(response.data.data);
   }
 
   static async listK8sApplications(clusterId: number): Promise<K8sAppRunInfo[]> {

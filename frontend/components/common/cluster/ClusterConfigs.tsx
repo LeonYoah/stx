@@ -78,6 +78,7 @@ import {
 } from '@/lib/services/config';
 import type {ConfigInfo, ConfigVersionInfo} from '@/lib/services/config';
 import services from '@/lib/services';
+import {normalizeK8sConfigDefaultsPayload} from '@/lib/services/cluster/cluster.service';
 import type {NodeInfo} from '@/lib/services/cluster/types';
 import {formatDateTimeMinuteTz, formatDateTimeTz} from '@/lib/timezone';
 import {cn} from '@/lib/utils';
@@ -496,7 +497,10 @@ export function ClusterConfigs({
         !effectiveReadOnly &&
         typeof services.cluster.getK8sConfigDefaults === 'function'
           ? services.cluster.getK8sConfigDefaults(clusterId).then(
-              (data) => ({ok: true as const, data: data || {}}),
+              (data) => ({
+                ok: true as const,
+                data: normalizeK8sConfigDefaultsPayload(data),
+              }),
               () => ({ok: false as const, data: {} as Record<string, string>}),
             )
           : Promise.resolve({

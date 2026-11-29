@@ -20,22 +20,22 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import type {SyncJobLogsResult} from '@/lib/services/sync';
 import {useJobLogs} from '../use-job-logs';
 
-// 只 mock sync.getJobLogs，其余服务不进本测试。/ Only sync.getJobLogs is mocked; other services stay out.
 const getJobLogs = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/services', () => ({default: {sync: {getJobLogs}}}));
 
 const makeResult = (
   logs: string,
   nextOffset = '',
+  extra: Partial<SyncJobLogsResult> = {},
 ): SyncJobLogsResult => ({
   mode: 'per-job',
   source: 'file',
   logs,
   next_offset: nextOffset,
   updated_at: '2025-01-01T00:00:00Z',
+  ...extra,
 });
 
-/** 可控的异步结果（模拟慢请求）。/ Controllable async result (simulates a slow request). */
 function deferred<T>() {
   let resolve!: (value: T) => void;
   let reject!: (error: unknown) => void;
@@ -73,12 +73,115 @@ describe('useJobLogs', () => {
       expect(result.current.result?.logs).toBe('first chunk\nsecond chunk'),
     );
     expect(result.current.offset).toBe('o2');
-    // 第二次请求携带上一次返回的游标。/ The second request carries the cursor from the first response.
     expect(getJobLogs).toHaveBeenNthCalledWith(
       2,
       1,
-      expect.objectContaining({offset: 'o1'}),
+      expect.objectContaining({offset: 'o1', tail_lines: 2000}),
     );
+  });
+
+  it('游标重置：cursor_reset 为 true 时直接替换当前缓冲而不重复拼接', async () => {
+    getJobLogs
+      .mockResolvedValueOnce(makeResult('line-1\nline-2', '2000'))
+      .mockResolvedValueOnce(
+        makeResult('line-2\nline-3', '1500', {cursor_reset: true}),
+      )
+      .mockResolvedValueOnce(
+        makeResult('line-4', '', {cursor_reset: true}),
+      );
+    const {result} = renderHook(() => useJobLogs(baseProps));
+
+    await waitFor(() =>
+      expect(result.current.result?.logs).toBe('line-1\nline-2'),
+    );
+
+    await act(async () => {
+      result.current.reload();
+    });
+    await waitFor(() =>
+      expect(result.current.result?.logs).toBe('line-2\nline-3'),
+    );
+    expect(result.current.offset).toBe('1500');
+
+    await act(async () => {
+      result.current.reload();
+    });
+    await waitFor(() => expect(result.current.result?.logs).toBe('line-4'));
+    expect(result.current.offset).toBe('');
+  });
+
+  it('阶梯加载更早日志：tailLines 按 2000 -> 5000 -> 10000 递增并重置 offset', async () => {
+    const slow5k = deferred<SyncJobLogsResult>();
+    getJobLogs
+      .mockResolvedValueOnce(
+        makeResult('tail-2k', 'o2k', {has_more: true, tail_lines: 2000}),
+      )
+      .mockReturnValueOnce(slow5k.promise)
+      .mockResolvedValueOnce(
+        makeResult('tail-10k', 'o10k', {has_more: true, tail_lines: 10000}),
+      );
+    const {result} = renderHook(() => useJobLogs(baseProps));
+
+    await waitFor(() => expect(result.current.result?.logs).toBe('tail-2k'));
+    expect(result.current.tailLines).toBe(2000);
+    expect(result.current.hasMoreLogs).toBe(true);
+
+    act(() => {
+      result.current.loadEarlierLogs();
+    });
+    expect(result.current.tailLines).toBe(5000);
+    expect(result.current.loadingEarlier).toBe(true);
+    expect(getJobLogs).toHaveBeenNthCalledWith(
+      2,
+      1,
+      expect.objectContaining({
+        offset: undefined,
+        tail_lines: 5000,
+        limit_bytes: 1024 * 1024,
+      }),
+    );
+
+    await act(async () => {
+      slow5k.resolve(
+        makeResult('tail-5k', 'o5k', {has_more: true, tail_lines: 5000}),
+      );
+    });
+    await waitFor(() => expect(result.current.loadingEarlier).toBe(false));
+    expect(result.current.result?.logs).toBe('tail-5k');
+    expect(result.current.hasMoreLogs).toBe(true);
+
+    await act(async () => {
+      result.current.loadEarlierLogs();
+    });
+    await waitFor(() => expect(result.current.result?.logs).toBe('tail-10k'));
+    expect(result.current.tailLines).toBe(10000);
+    expect(result.current.hasMoreLogs).toBe(false);
+    expect(getJobLogs).toHaveBeenNthCalledWith(
+      3,
+      1,
+      expect.objectContaining({offset: undefined, tail_lines: 10000}),
+    );
+
+    await act(async () => {
+      result.current.loadEarlierLogs();
+    });
+    expect(getJobLogs).toHaveBeenCalledTimes(3);
+  });
+
+  it('加载更早日志失败时回滚 tailLines，便于重试当前阶梯', async () => {
+    getJobLogs
+      .mockResolvedValueOnce(makeResult('tail-2k', 'o2k', {has_more: true}))
+      .mockRejectedValueOnce(new Error('network fail'));
+    const {result} = renderHook(() => useJobLogs(baseProps));
+
+    await waitFor(() => expect(result.current.result?.logs).toBe('tail-2k'));
+
+    await act(async () => {
+      result.current.loadEarlierLogs();
+    });
+    await waitFor(() => expect(result.current.loadingEarlier).toBe(false));
+    expect(result.current.tailLines).toBe(2000);
+    expect(result.current.hasMoreLogs).toBe(true);
   });
 
   it('错误重置：保留已显示日志，offset 归零，下一次从头拉取', async () => {
@@ -91,7 +194,6 @@ describe('useJobLogs', () => {
       result.current.reload();
     });
     await waitFor(() => expect(result.current.loading).toBe(false));
-    // 已显示的日志保留（避免闪空），但游标归零。/ On-screen logs survive (no flash) while the cursor resets.
     expect(result.current.result?.logs).toBe('kept logs');
     expect(result.current.offset).toBe('');
 
@@ -108,9 +210,11 @@ describe('useJobLogs', () => {
     );
   });
 
-  it('jobId 切换时 reset：清空旧结果，新作业从空游标开始', async () => {
+  it('jobId 切换时 reset：清空旧结果，新作业从空游标与默认 2000 行开始', async () => {
     getJobLogs.mockImplementation((id: number) =>
-      Promise.resolve(makeResult(`logs-of-${id}`, `offset-${id}`)),
+      Promise.resolve(
+        makeResult(`logs-of-${id}`, `offset-${id}`, {has_more: true}),
+      ),
     );
     const {result, rerender} = renderHook(
       ({jobId}) => useJobLogs({...baseProps, jobId}),
@@ -120,16 +224,21 @@ describe('useJobLogs', () => {
       expect(result.current.result?.logs).toBe('logs-of-1'),
     );
 
+    await act(async () => {
+      result.current.loadEarlierLogs();
+    });
+    await waitFor(() => expect(result.current.tailLines).toBe(5000));
+
     rerender({jobId: 2});
-    // 复位立即生效：不再展示上一个作业的日志。/ Reset applies immediately: the previous job's logs are gone.
     expect(result.current.result).toBeNull();
+    expect(result.current.tailLines).toBe(2000);
 
     await waitFor(() =>
       expect(result.current.result?.logs).toBe('logs-of-2'),
     );
     expect(getJobLogs).toHaveBeenLastCalledWith(
       2,
-      expect.objectContaining({offset: undefined}),
+      expect.objectContaining({offset: undefined, tail_lines: 2000}),
     );
     expect(result.current.offset).toBe('offset-2');
   });
@@ -143,13 +252,11 @@ describe('useJobLogs', () => {
       ({jobId}) => useJobLogs({...baseProps, jobId}),
       {initialProps: {jobId: 1}},
     );
-    // 作业 1 的请求在途时切走。/ Switch away while job 1's request is still in flight.
     rerender({jobId: 2});
     await waitFor(() =>
       expect(result.current.result?.logs).toBe('job-2 logs'),
     );
 
-    // 作业 1 的迟到响应不能回写。/ The late response for job 1 must not be written back.
     await act(async () => {
       slow.resolve(makeResult('stale-job-1-logs'));
     });

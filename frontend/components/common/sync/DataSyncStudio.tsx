@@ -91,10 +91,6 @@ import SegmentedControl from '@/components/arc/segmented-control/segmented-contr
 import {useAuth} from '@/hooks/use-auth';
 import {useWorkbenchLeaveGuard} from '@/hooks/use-workbench-leave-guard';
 import {getClusterCapabilitiesFromCluster} from '@/lib/cluster-capabilities';
-import {
-  extractFinalLogsSnapshot,
-  filterArchivedLogLines,
-} from '@/lib/sync-snapshots';
 import services from '@/lib/services';
 import {cn} from '@/lib/utils';
 import type {ClusterInfo} from '@/lib/services/cluster';
@@ -201,8 +197,7 @@ import {
 } from './VersionSidebarPanel';
 import {
   ConsolePanel,
-  K8sPodLogsEmptyBanner,
-  MixedLogModeBanner,
+  ExpandedJobLogsDialog,
 } from './ConsolePanel';
 import {
   PreviewWorkspacePanel,
@@ -213,7 +208,6 @@ import {
   ValidationResultPanel,
   StudioActionErrorDialog,
   StudioErrorDiagnosticsView,
-  VirtualizedLogViewer,
 } from './StudioDialogs';
 import {
   TreeView,
@@ -311,7 +305,6 @@ import {
   resolveTaskAccessLevel,
   resolveVariableCompletionContext,
   resolveVariableSuggestions,
-  splitLogLines,
   toObject,
   toVariableRows,
   validateCustomVariableRows,
@@ -1041,7 +1034,14 @@ export function DataSyncStudio() {
     setLogRole('master');
     setLogPod('');
   }, [selectedJobId]);
-  const {result: jobLogs, loading: logsLoading} = useJobLogs({
+  const {
+    result: jobLogs,
+    loading: logsLoading,
+    tailLines: jobLogsTailLines,
+    hasMoreLogs: jobLogsHasMore,
+    loadingEarlier: jobLogsLoadingEarlier,
+    loadEarlierLogs: loadEarlierJobLogs,
+  } = useJobLogs({
     jobId: selectedJobId,
     enabled: logsVisible,
     keyword: logSearchTerm,
@@ -1049,7 +1049,14 @@ export function DataSyncStudio() {
     role: isSelectedK8sAppJob ? logRole : undefined,
     pod: isSelectedK8sAppJob && logPod ? logPod : undefined,
   });
-  const {result: expandedJobLogs, loading: expandedLogsLoading} = useJobLogs({
+  const {
+    result: expandedJobLogs,
+    loading: expandedLogsLoading,
+    tailLines: expandedLogsTailLines,
+    hasMoreLogs: expandedLogsHasMore,
+    loadingEarlier: expandedLogsLoadingEarlier,
+    loadEarlierLogs: loadEarlierExpandedLogs,
+  } = useJobLogs({
     jobId: selectedJobId,
     enabled: logsDialogOpen,
     keyword: logSearchTerm,
@@ -5591,6 +5598,10 @@ export function DataSyncStudio() {
                   onLogRoleChange={setLogRole}
                   logPod={logPod}
                   onLogPodChange={setLogPod}
+                  tailLines={jobLogsTailLines}
+                  hasMoreLogs={jobLogsHasMore}
+                  loadingEarlier={jobLogsLoadingEarlier}
+                  onLoadEarlier={loadEarlierJobLogs}
                   onExpand={() => {
                     setLogsDialogOpen(true);
                   }}
@@ -6113,6 +6124,10 @@ export function DataSyncStudio() {
             onLogRoleChange={setLogRole}
             logPod={logPod}
             onLogPodChange={setLogPod}
+            tailLines={jobLogsTailLines}
+            hasMoreLogs={jobLogsHasMore}
+            loadingEarlier={jobLogsLoadingEarlier}
+            onLoadEarlier={loadEarlierJobLogs}
             onOpenK8sEvents={() => setDetailTab('k8s-events')}
             onExpand={() => {
               setLogsDialogOpen(true);
@@ -6229,114 +6244,36 @@ export function DataSyncStudio() {
         </ArcDialogContent>
       </ArcDialog>
 
-      <ArcDialog open={logsDialogOpen} onOpenChange={setLogsDialogOpen}>
-        <ArcDialogContent
-          className='arc-compact h-[88vh]! w-[min(96vw,1400px)]!'
-          bodyClassName='flex min-h-0 flex-1 flex-col gap-3 overflow-hidden'
-          aria-describedby={undefined}
-          title={t('logViewer')}
-        >
-          {(() => {
-            const liveText = [
-              expandedJobLogs?.logs || jobLogs?.logs || '',
-              expandedJobLogs?.metrics_log || jobLogs?.metrics_log || '',
-            ]
-              .filter((part) => part.trim() !== '')
-              .join('\n');
-            const isApp =
-              (
-                selectedJob?.submit_spec as Record<string, unknown> | undefined
-              )?.['execution_backend'] === 'kubernetes_application';
-            const archived = extractFinalLogsSnapshot(
-              selectedJob?.result_preview,
-              isApp ? logRole : undefined,
-            );
-            const usingArchived =
-              liveText.trim() === '' &&
-              (expandedJobLogs !== null ||
-                jobLogs !== null ||
-                (!expandedLogsLoading && !logsLoading)) &&
-              Boolean(archived?.logs.trim());
-            const effectiveText = usingArchived
-              ? filterArchivedLogLines(archived!.logs, logFilterMode)
-              : liveText;
-            const lines = splitLogLines(effectiveText);
-            return (
-              <>
-                <div className='studio-sidebar-chrome flex flex-wrap items-center justify-between gap-2'>
-                  <div className='flex items-center gap-2'>
-                    <div className='studio-search-field w-[320px]'>
-                      <SearchField
-                        label={t('searchLogKeyword')}
-                        value={logSearchTerm}
-                        onValueChange={setLogSearchTerm}
-                        placeholder={t('searchLogKeyword')}
-                        clearLabel={t('clearSearch')}
-                      />
-                    </div>
-                    <SegmentedControl
-                      label={t('logs')}
-                      value={logFilterMode}
-                      onValueChange={(value) =>
-                        setLogFilterMode(value as LogFilterMode)
-                      }
-                      options={[
-                        {value: 'all', label: t('all')},
-                        {value: 'warn', label: 'WARN'},
-                        {value: 'error', label: 'ERROR'},
-                      ]}
-                    />
-                  </div>
-                  <div className='flex items-center gap-2 text-xs text-muted-foreground'>
-                    {usingArchived ? (
-                      <Badge
-                        variant='outline'
-                        className='border-border/60 bg-muted/40 text-[10px] text-muted-foreground'
-                      >
-                        {t('archivedSnapshotBadge')}
-                      </Badge>
-                    ) : null}
-                    <span>
-                      {expandedLogsLoading
-                        ? t('loadingAllLogs')
-                        : t('totalLines', {
-                            count: lines.length,
-                          })}
-                    </span>
-                  </div>
-                </div>
-                <div className='min-h-0 flex-1'>
-                  <VirtualizedLogViewer
-                    lines={lines}
-                    emptyText={t('noLogs')}
-                    emptyNode={
-                      !usingArchived &&
-                      (expandedJobLogs?.source === 'k8s-pod' ||
-                        jobLogs?.source === 'k8s-pod' ||
-                        isApp) &&
-                      (expandedJobLogs !== null || jobLogs !== null) ? (
-                        <K8sPodLogsEmptyBanner />
-                      ) : !usingArchived &&
-                        (expandedJobLogs?.empty_reason === 'mixed_log_mode' ||
-                          jobLogs?.empty_reason === 'mixed_log_mode' ||
-                          expandedJobLogs?.cluster_job_log_mode === 'mixed' ||
-                          jobLogs?.cluster_job_log_mode === 'mixed') ? (
-                        <MixedLogModeBanner
-                          clusterId={
-                            expandedJobLogs?.cluster_id ||
-                            jobLogs?.cluster_id ||
-                            getSyncJobClusterId(selectedJob)
-                          }
-                        />
-                      ) : undefined
-                    }
-          />
-                </div>
-              </>
-            );
-          })()}
-        </ArcDialogContent>
-      </ArcDialog>
+      <ExpandedJobLogsDialog
+        open={logsDialogOpen}
+        onOpenChange={setLogsDialogOpen}
+        job={selectedJob}
+        logsResult={expandedJobLogs ?? jobLogs}
+        loading={
+          expandedJobLogs
+            ? expandedLogsLoading
+            : expandedLogsLoading || logsLoading
+        }
+        filterMode={logFilterMode}
+        onFilterChange={setLogFilterMode}
+        keyword={logSearchTerm}
+        onKeywordChange={setLogSearchTerm}
+        logRole={logRole}
+        onLogRoleChange={setLogRole}
+        logPod={logPod}
+        onLogPodChange={setLogPod}
+        tailLines={expandedJobLogs ? expandedLogsTailLines : jobLogsTailLines}
+        hasMoreLogs={expandedJobLogs ? expandedLogsHasMore : jobLogsHasMore}
+        loadingEarlier={
+          expandedJobLogs ? expandedLogsLoadingEarlier : jobLogsLoadingEarlier
+        }
+        onLoadEarlier={
+          expandedJobLogs ? loadEarlierExpandedLogs : loadEarlierJobLogs
+        }
+        onOpenK8sEvents={
+          detailJob !== null ? () => setDetailTab('k8s-events') : undefined
+        }
+      />
 
       <CheckpointInspectDialog
         open={checkpointInspectDialogOpen}

@@ -210,6 +210,9 @@ export const LOG_CHUNK_BASE_BYTES = 64 * 1024;
 export const LOG_CHUNK_MAX_BYTES = 1024 * 1024;
 export const EXPANDED_LOG_CHUNK_BASE_BYTES = 256 * 1024;
 export const EXPANDED_LOG_CHUNK_MAX_BYTES = 2 * 1024 * 1024;
+export const JOB_LOG_TAIL_STEPS = [2000, 5000, 10000] as const;
+export const DEFAULT_JOB_LOG_TAIL_LINES = JOB_LOG_TAIL_STEPS[0];
+export const MAX_JOB_LOG_TAIL_LINES = JOB_LOG_TAIL_STEPS[JOB_LOG_TAIL_STEPS.length - 1];
 export const WORKSPACE_TABS_STORAGE_KEY = 'data-sync-studio:workspace-tabs';
 
 export const STUDIO_LAYOUT_STORAGE_KEY = 'stx_studio_layout_prefs';
@@ -1723,6 +1726,15 @@ export function extractCheckpointFileIdentity(
     return null;
   }
   return {pipelineId, checkpointId};
+}
+
+export function nextJobLogTailLines(current: number): number | null {
+  for (const step of JOB_LOG_TAIL_STEPS) {
+    if (current < step) {
+      return step;
+    }
+  }
+  return null;
 }
 
 export function nextLogChunkSize(

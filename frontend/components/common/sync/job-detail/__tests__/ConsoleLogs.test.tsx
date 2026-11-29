@@ -15,12 +15,21 @@
  * limitations under the License.
  */
 
-import {fireEvent, render, screen} from '@testing-library/react';
+import {fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {NextIntlClientProvider} from 'next-intl';
-import {beforeAll, describe, expect, it, vi} from 'vitest';
+import {beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
 import zh from '@/lib/i18n/locales/zh.json';
 import type {SyncJobInstance, SyncJobLogsResult} from '@/lib/services/sync';
-import {ConsolePanel} from '../../ConsolePanel';
+import {ConsolePanel, type ConsolePanelProps} from '../../ConsolePanel';
+
+const downloadJobLogs = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/services', () => ({
+  default: {
+    sync: {
+      downloadJobLogs,
+    },
+  },
+}));
 
 const job = {
   id: 32,
@@ -53,6 +62,7 @@ function renderLogs(
   loading: boolean,
   targetJob: SyncJobInstance = job,
   onOpenK8sEvents?: () => void,
+  extraProps: Partial<ConsolePanelProps> = {},
 ) {
   render(
     <NextIntlClientProvider locale='zh' messages={zh} timeZone='Asia/Shanghai'>
@@ -64,13 +74,23 @@ function renderLogs(
         onFilterChange={vi.fn()}
         onOpenK8sEvents={onOpenK8sEvents}
         onExpand={vi.fn()}
+        {...extraProps}
       />
     </NextIntlClientProvider>,
   );
 }
 
 beforeAll(() => {
-  window.matchMedia = vi.fn().mockReturnValue({matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn()}) as never;
+  window.matchMedia = vi.fn().mockReturnValue({
+    matches: true,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }) as never;
+});
+
+beforeEach(() => {
+  downloadJobLogs.mockReset();
+  downloadJobLogs.mockResolvedValue('stx-job-33-master.log');
 });
 
 describe('ConsolePanel logs', () => {
@@ -81,7 +101,15 @@ describe('ConsolePanel logs', () => {
   });
 
   it('shows the bare-metal empty-state guide only for non-k8s-pod empty results', () => {
-    renderLogs({mode: 'cluster', source: 'agent-file', logs: '', updated_at: '2026-10-28T04:00:00Z'}, false);
+    renderLogs(
+      {
+        mode: 'cluster',
+        source: 'agent-file',
+        logs: '',
+        updated_at: '2026-10-28T04:00:00Z',
+      },
+      false,
+    );
     expect(screen.getByText(zh.workbenchStudio.noLogsTitle)).toBeTruthy();
   });
 
@@ -105,9 +133,13 @@ describe('ConsolePanel logs', () => {
     expect(screen.queryByText(zh.workbenchStudio.noLogsTitle)).toBeNull();
     expect(screen.queryByText(zh.workbenchStudio.noLogsGuideHint)).toBeNull();
     expect(screen.queryByText(zh.workbenchStudio.mixedLogModeTitle)).toBeNull();
-    expect(screen.queryByText(zh.workbenchStudio.switchLogModeInCluster)).toBeNull();
+    expect(
+      screen.queryByText(zh.workbenchStudio.switchLogModeInCluster),
+    ).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', {name: zh.workbenchStudio.switchToK8sEvents}));
+    fireEvent.click(
+      screen.getByRole('button', {name: zh.workbenchStudio.switchToK8sEvents}),
+    );
     expect(onOpenK8sEvents).toHaveBeenCalledTimes(1);
   });
 
@@ -127,7 +159,15 @@ describe('ConsolePanel logs', () => {
   });
 
   it('keeps rendered lines while a refresh is in flight', () => {
-    renderLogs({mode: 'cluster', source: 'agent-file', logs: '2026-10-28 INFO started', updated_at: '2026-10-28T04:00:00Z'}, true);
+    renderLogs(
+      {
+        mode: 'cluster',
+        source: 'agent-file',
+        logs: '2026-10-28 INFO started',
+        updated_at: '2026-10-28T04:00:00Z',
+      },
+      true,
+    );
     expect(screen.getByText('2026-10-28 INFO started')).toBeTruthy();
     expect(screen.queryByTestId('sync-job-logs-skeleton')).toBeNull();
   });
@@ -139,7 +179,8 @@ describe('ConsolePanel logs', () => {
       result_preview: {
         final_logs_snapshot: {
           captured_at: '2026-11-28T12:00:00Z',
-          master: '2026-11-28 INFO archived master tail line 1\n2026-11-28 WARN archived warning',
+          master:
+            '2026-11-28 INFO archived master tail line 1\n2026-11-28 WARN archived warning',
         },
       },
     } as unknown as SyncJobInstance;
@@ -159,6 +200,93 @@ describe('ConsolePanel logs', () => {
     expect(screen.getByTestId('sync-job-logs-archived-badge')).toHaveTextContent(
       zh.workbenchStudio.archivedSnapshotBadge,
     );
-    expect(screen.getByText('2026-11-28 INFO archived master tail line 1')).toBeTruthy();
+    expect(
+      screen.getByText('2026-11-28 INFO archived master tail line 1'),
+    ).toBeTruthy();
+  });
+
+  it('renders logFocusHint only when onExpand is provided', () => {
+    renderLogs(
+      {
+        mode: 'application',
+        source: 'k8s-pod',
+        logs: '2026-11-28 INFO line 1',
+        updated_at: '2026-11-28T12:00:00Z',
+      },
+      false,
+      k8sAppJob,
+      undefined,
+      {onExpand: undefined},
+    );
+    expect(screen.queryByText(zh.workbenchStudio.logFocusHint)).toBeNull();
+    expect(screen.queryByTestId('console-logs-expand-btn')).toBeNull();
+
+    renderLogs(
+      {
+        mode: 'application',
+        source: 'k8s-pod',
+        logs: '2026-11-28 INFO line 2',
+        updated_at: '2026-11-28T12:00:00Z',
+      },
+      false,
+      k8sAppJob,
+    );
+    expect(screen.getByText(zh.workbenchStudio.logFocusHint)).toBeTruthy();
+    expect(screen.getByTestId('console-logs-expand-btn')).toBeTruthy();
+  });
+
+  it('renders tail window and load-earlier-logs button when hasMoreLogs is true', () => {
+    const onLoadEarlier = vi.fn();
+    renderLogs(
+      {
+        mode: 'application',
+        source: 'k8s-pod',
+        logs: '2026-11-28 INFO line 1',
+        has_more: true,
+        tail_lines: 2000,
+        updated_at: '2026-11-28T12:00:00Z',
+      },
+      false,
+      k8sAppJob,
+      undefined,
+      {
+        tailLines: 2000,
+        hasMoreLogs: true,
+        onLoadEarlier,
+      },
+    );
+
+    expect(screen.getByTestId('console-logs-tail-window')).toHaveTextContent(
+      '最近 2000 行',
+    );
+    const loadEarlierBtn = screen.getByTestId('console-logs-load-earlier-btn');
+    fireEvent.click(loadEarlierBtn);
+    expect(onLoadEarlier).toHaveBeenCalledTimes(1);
+  });
+
+  it('triggers downloadJobLogs with active role and pod when download button is clicked', async () => {
+    renderLogs(
+      {
+        mode: 'application',
+        source: 'k8s-pod',
+        logs: '2026-11-28 INFO worker line',
+        updated_at: '2026-11-28T12:00:00Z',
+      },
+      false,
+      k8sAppJob,
+      undefined,
+      {
+        logRole: 'worker',
+        logPod: 'app-worker-1',
+      },
+    );
+
+    fireEvent.click(screen.getByTestId('console-logs-download-btn'));
+    await waitFor(() =>
+      expect(downloadJobLogs).toHaveBeenCalledWith(33, {
+        role: 'worker',
+        pod: 'app-worker-1',
+      }),
+    );
   });
 });

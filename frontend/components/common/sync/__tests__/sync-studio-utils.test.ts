@@ -56,6 +56,7 @@ import {
   studioSaveSegment,
   formatSyncUserFacingError,
   findSyncJobsByIdInput,
+  nextJobLogTailLines,
   STUDIO_CENTER_MIN_WIDTH,
   STUDIO_CONSOLE_HEIGHT_MAX,
   STUDIO_EDITOR_MIN_HEIGHT,
@@ -1726,5 +1727,13 @@ describe('getExecutionChannelLabel', () => {
       getExecutionChannelLabel({submit_spec: {engine_api_mode: 'v2'}}),
     ).toBe('REST V2');
     expect(getExecutionChannelLabel(null)).toBe('REST V2');
+  });
+});
+
+describe('nextJobLogTailLines', () => {
+  it('steps from 2000 to 5000 to 10000 and stops at ceiling', () => {
+    expect(nextJobLogTailLines(2000)).toBe(5000);
+    expect(nextJobLogTailLines(5000)).toBe(10000);
+    expect(nextJobLogTailLines(10000)).toBeNull();
   });
 });

@@ -195,6 +195,10 @@ export interface SyncJobLogsResult {
   role?: string;
   pod?: string;
   pods?: SyncJobLogsPodOption[];
+  has_more?: boolean;
+  truncated?: boolean;
+  cursor_reset?: boolean;
+  tail_lines?: number;
 }
 
 export interface SyncJobK8sEvent {

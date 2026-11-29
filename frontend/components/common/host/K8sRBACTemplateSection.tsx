@@ -91,34 +91,6 @@ export function K8sRBACTemplateSection({
           className={collapsible ? 'mt-3 space-y-3' : 'space-y-3'}
           data-testid='k8s-rbac-template-panel'
         >
-          <div className='grid grid-cols-1 gap-2.5 rounded-[var(--radius-control)] bg-muted/40 px-3 py-2 text-xs sm:grid-cols-3 dark:bg-muted/25'>
-            <div className='min-w-0'>
-              <div className='text-[11px] text-muted-foreground'>
-                {t('host.k8sRbacSpecScope')}
-              </div>
-              <div className='truncate font-medium text-foreground'>
-                {t('host.k8sRbacSpecScopeValue')} (
-                <span className='font-mono'>{effectiveNs}</span>)
-              </div>
-            </div>
-            <div className='min-w-0'>
-              <div className='text-[11px] text-muted-foreground'>
-                {t('host.k8sRbacSpecIdentity')}
-              </div>
-              <div className='truncate font-medium text-foreground'>
-                {t('host.k8sRbacSpecIdentityValue')}
-              </div>
-            </div>
-            <div className='min-w-0'>
-              <div className='text-[11px] text-muted-foreground'>
-                {t('host.k8sRbacSpecPrereq')}
-              </div>
-              <div className='truncate font-medium text-foreground'>
-                {t('host.k8sRbacSpecPrereqValue')}
-              </div>
-            </div>
-          </div>
-
           <div className='grid grid-cols-1 gap-x-3 gap-y-2 sm:grid-cols-2 sm:grid-flow-col sm:grid-rows-[auto_auto] sm:items-center'>
             <label
               htmlFor={managerSaInputId}

@@ -742,7 +742,7 @@
     "brand": {
       "badge": "运维平台",
       "headline": "让 SeaTunnel 运维清晰可见",
-      "subtitle": "面向 Apache SeaTunnel 的一站式运维平台；并原生提供 AI Agent 智能运维入口（CLI + Skill）。",
+      "subtitle": "面向 Apache SeaTunnel 的一站式运维管理平台；并原生提供 AI Agent 智能运维入口（CLI + Skill）。",
       "chipsLabel": "产品能力",
       "chipAgent": "AI Agent · CLI + Skill",
       "chipCliSkill": "CLI + Skill",

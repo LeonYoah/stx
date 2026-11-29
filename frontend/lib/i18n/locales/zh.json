@@ -2379,6 +2379,7 @@
       "appConfigManagedMovedHint": "引擎配置文件（seatunnel.yaml、log4j2、JVM 参数及 S3/OSS/HDFS Checkpoint 存储）请在模板详情「配置管理」中拉取镜像默认并在线编辑。",
       "appConfigsEmptyTitle": "当前使用镜像内置默认配置",
       "appConfigsEmptyDesc": "可通过 STX Java Proxy 一键拉取当前镜像的真实默认配置文件，在工作台中在线编辑并自动保存为 STX 托管 ConfigMap，后续新提交的作业自动生效。",
+      "appConfigsPartialHint": "当前仅展示 ConfigMap 覆盖挂载的配置文件，其余未列出配置沿用镜像默认。",
       "appConfigsPullAction": "从镜像拉取默认配置",
       "appConfigsPullSuccess": "已拉取并初始化 {count} 个镜像默认配置文件",
       "appConfigsPullEmpty": "未从 STX Java Proxy 获取到镜像默认配置文件",

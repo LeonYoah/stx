@@ -28,6 +28,7 @@ import {
   FolderSync,
   GitCompareArrows,
   History,
+  Info,
   MoreHorizontal,
   RefreshCw,
   Upload,
@@ -83,6 +84,7 @@ interface ClusterConfigsProps {
   isKubernetes?: boolean;
   k8sConfigMapName?: string;
   isK8sAppTemplate?: boolean;
+  isK8sAppInstance?: boolean;
   readOnly?: boolean;
 }
 
@@ -272,6 +274,7 @@ export function ClusterConfigs({
   isKubernetes = false,
   k8sConfigMapName,
   isK8sAppTemplate = false,
+  isK8sAppInstance = false,
   readOnly = false,
 }: ClusterConfigsProps) {
   const t = useTranslations();
@@ -1065,6 +1068,16 @@ export function ClusterConfigs({
             </div>
 
             <div className='space-y-3.5 px-5 py-4'>
+              {(isK8sAppTemplate || isK8sAppInstance) && configs.length > 0 ? (
+                <p
+                  data-testid='cluster-configs-app-partial-hint'
+                  className='flex items-center gap-1.5 text-xs text-muted-foreground'
+                >
+                  <Info className='size-3.5 shrink-0' aria-hidden />
+                  <span>{t('cluster.k8s.appConfigsPartialHint')}</span>
+                </p>
+              ) : null}
+
               {templateConfig && !isKubernetes && !readOnly && mismatchedNodeCount > 0 ? (
                 <div data-testid='cluster-configs-pending-sync'>
                   <ArcAlert

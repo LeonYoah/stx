@@ -949,7 +949,7 @@ export function MetricsDialogContent({job}: {job: SyncJobInstance | null}) {
                     <TableBody>
                       {group.items.map((item) => (
                         <TableRow key={item.key} className='border-border/40 hover:bg-muted/30'>
-                          <TableCell className='py-1.5 px-2 font-mono text-xs text-muted-foreground break-all'>
+                          <TableCell className='py-1.5 px-2 font-mono text-xs text-muted-foreground whitespace-normal break-all'>
                             {item.key}
                           </TableCell>
                           <TableCell className='py-1.5 px-2 text-right font-mono text-xs font-medium tabular-nums text-foreground'>

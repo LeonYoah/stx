@@ -282,8 +282,6 @@ export function PluginDependencyConfigSection({
     setUploadVersion((prev) => prev || inferred.version);
   };
 
-  // compact 模式用于弹窗内单层平铺，不再套额外卡片边框，由留白和 0.5px 细线分隔各组。
-  // Compact mode renders flat inside the dialog without nested card borders, separating groups with whitespace and 0.5px hairlines.
   const containerClassName = compact ? 'space-y-0' : 'space-y-4';
 
   return (
@@ -572,10 +570,10 @@ export function PluginDependencyConfigSection({
                     <TableCell className='font-mono text-xs whitespace-nowrap'>
                       {dep.version}
                     </TableCell>
-                    <TableCell className='font-mono text-xs break-all'>
+                    <TableCell className='font-mono text-xs whitespace-normal break-all'>
                       {dep.target_dir}
                     </TableCell>
-                    <TableCell className='text-xs break-all'>
+                    <TableCell className='text-xs whitespace-normal break-all'>
                       {getDependencyFileName(dep)}
                     </TableCell>
                     <TableCell>

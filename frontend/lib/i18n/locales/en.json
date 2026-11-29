@@ -2379,6 +2379,7 @@
       "appConfigManagedMovedHint": "Manage engine config files (seatunnel.yaml, log4j2, JVM options, and S3/OSS/HDFS Checkpoint storage) in Template Detail → Configs after creation.",
       "appConfigsEmptyTitle": "Using built-in image default configs",
       "appConfigsEmptyDesc": "Load authentic default config files from the SeaTunnel image via STX Java Proxy, edit inline, and save automatically as an STX-managed ConfigMap for future jobs.",
+      "appConfigsPartialHint": "Only ConfigMap-overridden files are shown here; all other configuration files use the container image defaults.",
       "appConfigsPullAction": "Load defaults from image",
       "appConfigsPullSuccess": "Loaded and initialized {count} image default config files",
       "appConfigsPullEmpty": "No default config files returned from STX Java Proxy",

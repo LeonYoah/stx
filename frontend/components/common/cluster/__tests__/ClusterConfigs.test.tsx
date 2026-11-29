@@ -167,5 +167,63 @@ describe('ClusterConfigs', () => {
     expect(screen.queryByTestId('cluster-configs-log-mode-select')).toBeNull();
     expect(screen.queryByTestId('cluster-configs-node-sync-9')).toBeNull();
     expect(screen.queryByTestId('cluster-configs-node-promote-9')).toBeNull();
+    expect(screen.queryByTestId('cluster-configs-app-partial-hint')).toBeNull();
+  });
+
+  it('shows partial override hint for K8s application template and instance when configs exist', async () => {
+    const firstRender = render(
+      <NextIntlClientProvider locale='zh' messages={zhMessages}>
+        <ClusterConfigs
+          clusterId={31}
+          deploymentMode='separated'
+          isKubernetes={true}
+          isK8sAppTemplate={true}
+          k8sConfigMapName='stx-app-cm'
+        />
+      </NextIntlClientProvider>,
+    );
+
+    const tplHint = await screen.findByTestId('cluster-configs-app-partial-hint');
+    expect(tplHint.textContent).toContain(
+      zhMessages.cluster.k8s.appConfigsPartialHint,
+    );
+    firstRender.unmount();
+
+    const secondRender = render(
+      <NextIntlClientProvider locale='zh' messages={zhMessages}>
+        <ClusterConfigs
+          clusterId={32}
+          deploymentMode='separated'
+          isKubernetes={true}
+          isK8sAppInstance={true}
+          readOnly={true}
+          k8sConfigMapName='run-app-01-runtime'
+        />
+      </NextIntlClientProvider>,
+    );
+
+    const instHint = await screen.findByTestId(
+      'cluster-configs-app-partial-hint',
+    );
+    expect(instHint.textContent).toContain(
+      zhMessages.cluster.k8s.appConfigsPartialHint,
+    );
+    secondRender.unmount();
+
+    render(
+      <NextIntlClientProvider locale='zh' messages={zhMessages}>
+        <ClusterConfigs
+          clusterId={14}
+          deploymentMode='separated'
+          isKubernetes={true}
+          k8sConfigMapName='e2esess-config'
+        />
+      </NextIntlClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(getClusterConfigs).toHaveBeenCalledWith(14);
+    });
+    expect(screen.queryByTestId('cluster-configs-app-partial-hint')).toBeNull();
   });
 });

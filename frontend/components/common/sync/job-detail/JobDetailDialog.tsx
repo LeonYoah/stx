@@ -530,21 +530,21 @@ export function JobDetailDialog({
                   </div>
                 ) : (
                   <div className='min-h-0 flex-1 overflow-auto rounded-[var(--radius-control)] border-[0.5px] border-border/80'>
-                    <Table>
+                    <Table className='table-fixed'>
                       <TableHeader>
                         <TableRow>
-                          <TableHead>{t('k8sEventsType')}</TableHead>
-                          <TableHead>{t('k8sEventsReason')}</TableHead>
-                          <TableHead>{t('k8sEventsObject')}</TableHead>
+                          <TableHead className='w-[88px]'>{t('k8sEventsType')}</TableHead>
+                          <TableHead className='w-[170px]'>{t('k8sEventsReason')}</TableHead>
+                          <TableHead className='w-[220px]'>{t('k8sEventsObject')}</TableHead>
                           <TableHead>{t('k8sEventsMessage')}</TableHead>
-                          <TableHead className='text-right'>{t('k8sEventsCount')}</TableHead>
-                          <TableHead>{t('k8sEventsTime')}</TableHead>
+                          <TableHead className='w-[64px] text-right'>{t('k8sEventsCount')}</TableHead>
+                          <TableHead className='w-[156px]'>{t('k8sEventsTime')}</TableHead>
                         </TableRow>
                       </TableHeader>
                       <TableBody>
                         {displayedK8sEvents.map((ev, idx) => (
                           <TableRow key={`${ev.object_name}-${ev.reason}-${idx}`}>
-                            <TableCell>
+                            <TableCell className='align-top'>
                               <Badge
                                 size='sm'
                                 tone={ev.type === 'Warning' ? 'warning' : 'neutral'}
@@ -552,20 +552,20 @@ export function JobDetailDialog({
                                 {ev.type || 'Normal'}
                               </Badge>
                             </TableCell>
-                            <TableCell className='font-mono text-xs'>
+                            <TableCell className='align-top font-mono text-xs whitespace-normal break-words'>
                               {ev.reason || '-'}
                             </TableCell>
-                            <TableCell className='font-mono text-xs text-muted-foreground'>
+                            <TableCell className='align-top font-mono text-xs text-muted-foreground whitespace-normal break-all'>
                               {ev.object_kind ? `${ev.object_kind}/` : ''}
                               {ev.object_name || '-'}
                             </TableCell>
-                            <TableCell className='max-w-[420px] text-xs'>
+                            <TableCell className='align-top text-xs whitespace-normal break-words'>
                               {ev.message || '-'}
                             </TableCell>
-                            <TableCell className='text-right font-mono text-xs tabular-nums'>
+                            <TableCell className='align-top text-right font-mono text-xs whitespace-nowrap tabular-nums'>
                               {ev.count || 1}
                             </TableCell>
-                            <TableCell className='font-mono text-xs text-muted-foreground tabular-nums'>
+                            <TableCell className='align-top font-mono text-xs text-muted-foreground whitespace-nowrap tabular-nums'>
                               {ev.last_seen ? formatJobDateTime(ev.last_seen) : '-'}
                             </TableCell>
                           </TableRow>

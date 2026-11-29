@@ -273,3 +273,123 @@ func TestK8sRuntimeAccessorUnified(t *testing.T) {
 		t.Fatalf("expected 1 Warning event for app instance, got %+v err=%v", appEvents, err)
 	}
 }
+
+func TestK8sRuntimeAccessorReadsAppInstanceRuntimeConfigMap(t *testing.T) {
+	ctx := context.Background()
+	cs := fake.NewSimpleClientset(
+		&corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: "seatunnel-application", Namespace: "app-ns"}},
+		&corev1.ConfigMap{
+			ObjectMeta: metav1.ObjectMeta{Name: "tpl-managed-cm", Namespace: "app-ns"},
+			Data: map[string]string{
+				"seatunnel.yaml":        "seatunnel:\n  engine:\n    backup-count: 1\n",
+				"hazelcast-master.yaml": "hazelcast:\n  cluster-name: tpl\n",
+			},
+		},
+		&corev1.ConfigMap{
+			ObjectMeta: metav1.ObjectMeta{Name: "run-img-01-runtime", Namespace: "app-ns"},
+			Data: map[string]string{
+				"seatunnel.yaml": "seatunnel:\n  engine:\n    event-report-http:\n      url: http://stx/events\n",
+			},
+		},
+		&corev1.ConfigMap{
+			ObjectMeta: metav1.ObjectMeta{Name: "run-managed-02-runtime", Namespace: "app-ns"},
+			Data: map[string]string{
+				"seatunnel.yaml": "seatunnel:\n  engine:\n    backup-count: 1\n    event-report-http:\n      url: http://stx/events-2\n",
+			},
+		},
+	)
+	svc := setupK8sAppTestService(t, cs)
+	var accessor K8sRuntimeAccessor = svc
+
+	imgTpl, err := svc.CreateK8sApplicationTemplate(ctx, &K8sAppTemplateRequest{
+		Name:           "rt-img-tpl",
+		ClusterCode:    "rtimgtpl",
+		HostID:         1,
+		Namespace:      "app-ns",
+		Image:          "apache/seatunnel:3.1.1",
+		ServiceAccount: "seatunnel-application",
+		ConfigSource:   k8s.ApplicationConfigSource{Mode: k8s.ConfigSourceImageDefault},
+		JavaProxyMode:  string(k8s.JavaProxyModeDisabled),
+	})
+	if err != nil {
+		t.Fatalf("create image_default template: %v", err)
+	}
+	imgInst, err := svc.RegisterEphemeralAppCluster(ctx, &RegisterEphemeralAppClusterRequest{
+		TemplateClusterID: imgTpl.Cluster.ID,
+		SyncJobInstanceID: 61,
+		ApplicationID:     "run-img-01",
+		HostID:            1,
+		Namespace:         "app-ns",
+		AccessMode:        k8s.AccessModeInCluster,
+		Version:           "3.1.1",
+		Image:             "apache/seatunnel:3.1.1",
+	})
+	if err != nil {
+		t.Fatalf("register img ephemeral instance: %v", err)
+	}
+	imgSrc, imgFiles, err := accessor.ReadK8sEffectiveConfigFiles(ctx, imgInst)
+	if err != nil || imgSrc != K8sConfigSourceConfigMap || !strings.Contains(imgFiles["seatunnel.yaml"], "http://stx/events") {
+		t.Fatalf("expected runtime ConfigMap files for image_default instance, got src=%q files=%+v err=%v", imgSrc, imgFiles, err)
+	}
+
+	managedTpl, err := svc.CreateK8sApplicationTemplate(ctx, &K8sAppTemplateRequest{
+		Name:           "rt-managed-tpl",
+		ClusterCode:    "rtmgtpl",
+		HostID:         1,
+		Namespace:      "app-ns",
+		Image:          "apache/seatunnel:3.1.1",
+		ServiceAccount: "seatunnel-application",
+		ConfigSource: k8s.ApplicationConfigSource{
+			Mode: k8s.ConfigSourceSTXManaged,
+		},
+		JavaProxyMode: string(k8s.JavaProxyModeDisabled),
+	})
+	if err != nil {
+		t.Fatalf("create stx_managed template: %v", err)
+	}
+	if err := svc.WriteK8sConfigMapFile(ctx, managedTpl.Cluster, "hazelcast-master.yaml", "hazelcast:\n  cluster-name: tpl\n", false); err != nil {
+		t.Fatalf("write managed hazelcast-master.yaml: %v", err)
+	}
+	if err := svc.WriteK8sConfigMapFile(ctx, managedTpl.Cluster, "seatunnel.yaml", "seatunnel:\n  engine:\n    backup-count: 1\n", false); err != nil {
+		t.Fatalf("write managed seatunnel.yaml: %v", err)
+	}
+	managedInst, err := svc.RegisterEphemeralAppCluster(ctx, &RegisterEphemeralAppClusterRequest{
+		TemplateClusterID: managedTpl.Cluster.ID,
+		SyncJobInstanceID: 62,
+		ApplicationID:     "run-managed-02",
+		HostID:            1,
+		Namespace:         "app-ns",
+		AccessMode:        k8s.AccessModeInCluster,
+		Version:           "3.1.1",
+		Image:             "apache/seatunnel:3.1.1",
+	})
+	if err != nil {
+		t.Fatalf("register managed ephemeral instance: %v", err)
+	}
+	mSrc, mFiles, err := accessor.ReadK8sEffectiveConfigFiles(ctx, managedInst)
+	if err != nil || mSrc != K8sConfigSourceSTXManaged ||
+		!strings.Contains(mFiles["seatunnel.yaml"], "http://stx/events-2") ||
+		!strings.Contains(mFiles["hazelcast-master.yaml"], "cluster-name: tpl") {
+		t.Fatalf("expected merged parent + runtime files, got src=%q files=%+v err=%v", mSrc, mFiles, err)
+	}
+
+	reclaimedInst, err := svc.RegisterEphemeralAppCluster(ctx, &RegisterEphemeralAppClusterRequest{
+		TemplateClusterID: managedTpl.Cluster.ID,
+		SyncJobInstanceID: 63,
+		ApplicationID:     "run-reclaimed-03",
+		HostID:            1,
+		Namespace:         "app-ns",
+		AccessMode:        k8s.AccessModeInCluster,
+		Version:           "3.1.1",
+		Image:             "apache/seatunnel:3.1.1",
+	})
+	if err != nil {
+		t.Fatalf("register reclaimed ephemeral instance: %v", err)
+	}
+	rSrc, rFiles, err := accessor.ReadK8sEffectiveConfigFiles(ctx, reclaimedInst)
+	if err != nil || rSrc != K8sConfigSourceSTXManaged ||
+		strings.Contains(rFiles["seatunnel.yaml"], "event-report-http") ||
+		!strings.Contains(rFiles["hazelcast-master.yaml"], "cluster-name: tpl") {
+		t.Fatalf("expected fallback to parent template when runtime ConfigMap is absent, got src=%q files=%+v err=%v", rSrc, rFiles, err)
+	}
+}

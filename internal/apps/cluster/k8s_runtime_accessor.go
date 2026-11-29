@@ -206,6 +206,9 @@ func (s *Service) ReadK8sEffectiveConfigFiles(ctx context.Context, c *Cluster) (
 		}
 
 	case c.IsK8sAppInstance():
+		var parentFiles map[string]string
+		parentSource := K8sConfigSourceImageDefault
+		var parentErr error
 		var parentID uint
 		if c.ParentClusterID != nil && *c.ParentClusterID > 0 {
 			parentID = *c.ParentClusterID
@@ -214,10 +217,44 @@ func (s *Service) ReadK8sEffectiveConfigFiles(ctx context.Context, c *Cluster) (
 		}
 		if parentID > 0 && s.repo != nil {
 			if parent, err := s.repo.GetByID(ctx, parentID, false); err == nil && parent != nil && parent.IsK8sAppTemplate() {
-				return s.ReadK8sEffectiveConfigFiles(ctx, parent)
+				var src string
+				src, parentFiles, parentErr = s.ReadK8sEffectiveConfigFiles(ctx, parent)
+				if src != "" {
+					parentSource = src
+				}
 			}
 		}
-		return K8sConfigSourceImageDefault, map[string]string{}, nil
+		if meta := c.K8sApplicationInstanceInfo(); meta != nil && strings.TrimSpace(meta.ApplicationID) != "" {
+			if hostID, ns, ok := ResolveK8sHostAndNamespace(c); ok {
+				runtimeCMName := k8s.CompanionRuntimeConfigMapName(meta.ApplicationID)
+				runtimeFiles, runtimeErr := k8s.NewApplicationManager(s.k8sManager).ReadConfigMapByName(ctx, hostID, ns, runtimeCMName)
+				if runtimeErr == nil {
+					merged := make(map[string]string, len(parentFiles)+len(runtimeFiles))
+					if parentErr == nil {
+						for k, v := range parentFiles {
+							merged[k] = v
+						}
+					}
+					for k, v := range runtimeFiles {
+						merged[k] = v
+					}
+					if parentErr == nil && parentSource != "" && parentSource != K8sConfigSourceImageDefault {
+						return parentSource, merged, nil
+					}
+					return K8sConfigSourceConfigMap, merged, nil
+				}
+				if !apierrors.IsNotFound(runtimeErr) {
+					return K8sConfigSourceConfigMap, nil, runtimeErr
+				}
+			}
+		}
+		if parentErr != nil {
+			return parentSource, nil, parentErr
+		}
+		if parentFiles == nil {
+			parentFiles = map[string]string{}
+		}
+		return parentSource, parentFiles, nil
 
 	default:
 		return "", map[string]string{}, nil

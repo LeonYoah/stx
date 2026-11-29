@@ -466,7 +466,19 @@ describe('K8s Application Sync Studio fixes', () => {
     expect(
       await screen.findByTestId('job-detail-k8s-events-archived-badge'),
     ).toHaveTextContent(zh.workbenchStudio.jobDetail.archivedSnapshotBadge);
-    expect(screen.getByText('Job reached state Complete')).toBeInTheDocument();
+    const eventMessageCell = screen
+      .getByText('Job reached state Complete')
+      .closest('td');
+    const eventReasonCell = screen.getByText('Completed').closest('td');
+    const eventObjectCell = screen.getByText('Job/stx-app-60').closest('td');
+    const eventTable = eventMessageCell?.closest('table');
+    expect(eventTable?.className).toContain('table-fixed');
+    expect(eventReasonCell?.className).toContain('whitespace-normal');
+    expect(eventReasonCell?.className).toContain('break-words');
+    expect(eventObjectCell?.className).toContain('whitespace-normal');
+    expect(eventObjectCell?.className).toContain('break-all');
+    expect(eventMessageCell?.className).toContain('whitespace-normal');
+    expect(eventMessageCell?.className).toContain('break-words');
   });
 
   it('shows distinct Checkpoint empty guidance for 3.1.x App V1 vs finished jobs', () => {

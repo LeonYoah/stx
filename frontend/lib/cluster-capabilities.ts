@@ -276,21 +276,53 @@ export function getClusterAppConfigSource(
   return {mode, configMapName, files};
 }
 
+function sanitizeDNSLabelFragment(raw: string): string {
+  const cleaned = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return cleaned || 'cfg';
+}
+
+export function getAppInstanceRuntimeConfigMapName(
+  applicationId?: string | null,
+): string {
+  const raw = readNonEmptyString(applicationId);
+  if (!raw) {
+    return '';
+  }
+  const suffix = 'runtime';
+  const maxBase = 63 - suffix.length - 1;
+  let base = sanitizeDNSLabelFragment(raw);
+  if (base.length > maxBase) {
+    base = base.slice(0, maxBase).replace(/-+$/g, '') || 'app';
+  }
+  return `${base}-${suffix}`;
+}
+
 export function getClusterConfigMapName(
   cluster?: ClusterConfigCarrier | null,
 ): string {
   const {k8sCfg} = getClusterConfigBlocks(cluster);
   const appSrc = getClusterAppConfigSource(cluster);
-  if (isApplicationInfra(cluster?.infra_type)) {
-    return (
-      appSrc.configMapName ||
-      readNonEmptyString(k8sCfg['configmap_name'], k8sCfg['configmap'])
-    );
-  }
-  return (
-    readNonEmptyString(k8sCfg['configmap_name'], k8sCfg['configmap']) ||
-    appSrc.configMapName
+  const explicitAppCfgName = appSrc.configMapName;
+  const explicitK8sCfgName = readNonEmptyString(
+    k8sCfg['configmap_name'],
+    k8sCfg['configmap'],
   );
+  if (isK8sAppInstanceInfra(cluster?.infra_type)) {
+    const root = asRecord(cluster?.config);
+    const instCfg = asRecord(root['kubernetes_application_instance']);
+    const derivedRuntimeName = getAppInstanceRuntimeConfigMapName(
+      readNonEmptyString(instCfg['application_id']),
+    );
+    return explicitAppCfgName || explicitK8sCfgName || derivedRuntimeName;
+  }
+  if (isApplicationInfra(cluster?.infra_type)) {
+    return explicitAppCfgName || explicitK8sCfgName;
+  }
+  return explicitK8sCfgName || explicitAppCfgName;
 }
 
 export function supportsClusterWebUI(

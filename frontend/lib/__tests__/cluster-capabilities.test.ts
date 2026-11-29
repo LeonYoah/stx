@@ -189,4 +189,28 @@ describe('cluster config extraction helpers', () => {
     expect(getClusterConfigMapName(managedTpl)).toBe('stx-app-cm');
     expect(supportsClusterRuntimeStorageQuery(managedTpl)).toBe(true);
   });
+
+  it('derives <application_id>-runtime ConfigMap name for kubernetes_application_instance', () => {
+    expect(
+      getClusterConfigMapName({
+        infra_type: 'kubernetes_application_instance',
+        config: {
+          kubernetes_application_instance: {
+            application_id: 'st-app-1042',
+            namespace: 'seatunnel-app',
+          },
+        },
+      }),
+    ).toBe('st-app-1042-runtime');
+    expect(
+      getClusterConfigMapName({
+        infra_type: 'kubernetes_application_instance',
+        config: {
+          kubernetes_application_instance: {
+            namespace: 'seatunnel-app',
+          },
+        },
+      }),
+    ).toBe('');
+  });
 });

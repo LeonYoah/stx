@@ -2028,6 +2028,7 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
                 onConfigChanged={handleConfigChanged}
                 isKubernetes={clusterCaps.isKubernetes}
                 isK8sAppTemplate={clusterCaps.isK8sAppTemplate}
+                isK8sAppInstance={clusterCaps.isK8sAppInstance}
                 readOnly={!clusterCaps.canEditConfigs || isTerminalAppInstance}
                 k8sConfigMapName={k8sConfigMapName || undefined}
               />

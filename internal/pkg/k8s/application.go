@@ -1214,6 +1214,10 @@ func companionConfigMapName(appID, suffix string) string {
 	return base + "-" + suf
 }
 
+func CompanionRuntimeConfigMapName(appID string) string {
+	return companionConfigMapName(appID, "runtime")
+}
+
 func resolveApplicationPlan(req *ApplicationSubmitRequest, cfg *ApplicationTemplateConfig, appID string) (*resolvedApplicationPlan, error) {
 	if req == nil || cfg == nil {
 		return nil, fmt.Errorf("k8s: submit request and template config are required")
@@ -1438,7 +1442,7 @@ func resolveApplicationPlan(req *ApplicationSubmitRequest, cfg *ApplicationTempl
 	}
 
 	if len(companionData) > 0 {
-		companionName := companionConfigMapName(effectiveAppID, "runtime")
+		companionName := CompanionRuntimeConfigMapName(effectiveAppID)
 		labelsCopy := make(map[string]string, len(cmLabels))
 		for k, v := range cmLabels {
 			labelsCopy[k] = v

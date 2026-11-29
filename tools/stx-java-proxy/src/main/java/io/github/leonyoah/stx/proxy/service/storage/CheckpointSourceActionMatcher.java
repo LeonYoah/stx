@@ -24,10 +24,10 @@ import org.apache.seatunnel.shade.com.typesafe.config.ConfigParseOptions;
 import org.apache.seatunnel.shade.com.typesafe.config.ConfigResolveOptions;
 import org.apache.seatunnel.shade.com.typesafe.config.ConfigSyntax;
 import org.apache.seatunnel.shade.com.typesafe.config.impl.Parseable;
-import org.apache.seatunnel.shade.org.apache.commons.lang3.StringUtils;
 
 import io.github.leonyoah.stx.proxy.service.support.ProxyException;
 import io.github.leonyoah.stx.proxy.service.support.ProxyRequestUtils;
+import io.github.leonyoah.stx.proxy.service.support.StringUtils;
 
 import java.util.ArrayList;
 import java.util.Collections;

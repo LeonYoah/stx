@@ -18,7 +18,6 @@
 package io.github.leonyoah.stx.proxy.service.plugin;
 
 import org.apache.seatunnel.shade.com.fasterxml.jackson.core.type.TypeReference;
-import org.apache.seatunnel.shade.org.apache.commons.lang3.StringUtils;
 
 import org.apache.seatunnel.api.configuration.Option;
 import org.apache.seatunnel.api.configuration.SingleChoiceOption;
@@ -26,6 +25,7 @@ import org.apache.seatunnel.api.configuration.SingleChoiceOption;
 import io.github.leonyoah.stx.proxy.model.OptionOrigin;
 import io.github.leonyoah.stx.proxy.model.PluginOptionDescriptor;
 import io.github.leonyoah.stx.proxy.model.RequiredMode;
+import io.github.leonyoah.stx.proxy.service.support.StringUtils;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;

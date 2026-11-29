@@ -17,10 +17,10 @@
 
 package io.github.leonyoah.stx.proxy.service.plugin;
 
-import org.apache.seatunnel.shade.org.apache.commons.lang3.StringUtils;
-
 import org.apache.seatunnel.api.configuration.Option;
 import org.apache.seatunnel.api.configuration.util.OptionRule;
+
+import io.github.leonyoah.stx.proxy.service.support.StringUtils;
 
 import java.lang.reflect.Method;
 import java.util.ArrayList;

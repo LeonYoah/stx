@@ -200,7 +200,7 @@ func TestHostK8sLocalCommands(t *testing.T) {
 			if request.Header.Get("X-STX-Confirm") != "true" {
 				t.Fatalf("register must carry X-STX-Confirm header: %#v", request.Header)
 			}
-			_ = json.NewEncoder(writer).Encode(map[string]any{"data": map[string]any{"id": 42, "name": "本集群"}})
+			_ = json.NewEncoder(writer).Encode(map[string]any{"data": map[string]any{"id": 42, "name": "local"}})
 			return
 		}
 		t.Fatalf("unexpected request: %s %s", request.Method, request.URL.Path)

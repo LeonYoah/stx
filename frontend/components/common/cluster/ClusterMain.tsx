@@ -289,6 +289,7 @@ export function ClusterMain() {
   } | null>(null);
   const [localAdoptHint, setLocalAdoptHint] = useState<{
     hostId: number;
+    hostName: string;
     namespace: string;
     count: number;
   } | null>(null);
@@ -369,6 +370,7 @@ export function ClusterMain() {
       if (!cancelled && pendingCount > 0 && firstPendingNs) {
         setLocalAdoptHint({
           hostId: info.host_id,
+          hostName: info.host_name || 'local',
           namespace: firstPendingNs,
           count: pendingCount,
         });
@@ -1121,6 +1123,7 @@ export function ClusterMain() {
                 <span className='text-sky-800 dark:text-sky-200'>
                   {t('cluster.list.localClusterAdoptHint', {
                     count: localAdoptHint.count,
+                    name: localAdoptHint.hostName,
                   })}
                 </span>
                 <Button

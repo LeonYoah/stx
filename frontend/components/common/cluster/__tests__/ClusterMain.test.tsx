@@ -1110,7 +1110,7 @@ describe('ClusterMain', () => {
       api_url: 'https://kubernetes.default.svc',
       target_namespaces: ['seatunnel', 'stx-system'],
       host_id: 7,
-      host_name: '本集群',
+      host_name: 'local',
       dismissed: false,
     });
     discoverK8sClusters.mockImplementation(async (_hostId: number, ns: string) =>
@@ -1126,7 +1126,7 @@ describe('ClusterMain', () => {
 
     const banner = await screen.findByTestId('local-cluster-adopt-banner');
     expect(banner).toHaveTextContent(
-      zh.cluster.list.localClusterAdoptHint.replace('{count}', '1'),
+      zh.cluster.list.localClusterAdoptHint.replace('{count}', '1').replace('{name}', 'local'),
     );
     expect(discoverK8sClusters).toHaveBeenCalledWith(7, 'seatunnel');
     expect(discoverK8sClusters).toHaveBeenCalledWith(7, 'stx-system');
@@ -1141,7 +1141,7 @@ describe('ClusterMain', () => {
       service_account: 'stx',
       target_namespaces: ['seatunnel'],
       host_id: 7,
-      host_name: '本集群',
+      host_name: 'local',
       dismissed: false,
     });
     discoverK8sClusters.mockResolvedValue([

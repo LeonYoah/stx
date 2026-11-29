@@ -193,7 +193,7 @@ describe('Kubernetes Host Onboarding, Dual-SA Split, Rotation & Cleanup', () => 
     getLocalClusterSafe.mockResolvedValue(null);
     registerLocalClusterSafe.mockResolvedValue({
       success: true,
-      data: makeK8sHost({id: 9, name: '本集群', k8s_auth_mode: 'in_cluster'}),
+      data: makeK8sHost({id: 9, name: 'local', k8s_auth_mode: 'in_cluster'}),
     });
     Object.defineProperty(window, 'matchMedia', {
       writable: true,
@@ -571,7 +571,7 @@ describe('Kubernetes Host Onboarding, Dual-SA Split, Rotation & Cleanup', () => 
       service_account: 'stx',
       target_namespaces: ['stx-system'],
       host_id: 9,
-      host_name: '本集群',
+      host_name: 'local',
       dismissed: false,
     });
     render(

@@ -40,8 +40,8 @@
 
 - **安装形态**指 STX 自身怎么装（二进制 / Compose / Helm、前后端分离或合一、SQLite 或外部数据库）。它只出现在 Helm values 和文档里，产品界面里不出现。
 - **集群接入**只有两种叫法：
-  - **本集群（Local cluster）**：STX 运行所在的那个集群。数据特征是 `host_type=kubernetes` 且 `k8s_auth_mode=in_cluster`，前端统一用 `isLocalK8sHost` 判断。
-  - **Kubernetes 集群**：除本集群以外的所有集群。禁止在文案里使用「外部 K8s 集群」或「外部主机」，因为 STX 的部署位置与这些集群是否在 K8s 上无关。
-- **`in_cluster` 认证**只在 `k8s.DetectLocalRuntime().InPod` 为真时允许使用。本集群由 `EnsureLocalCluster` 幂等登记；用户删除本集群主机后，会写入 `data/k8s-local-cluster.dismissed` 标记，之后启动时不再自动重建。
+  - **STX 所在集群**：自动登记的主机名默认 `local`（参照 Rancher；名字冲突时加 `-2` 等后缀，用户可以改名），不额外加标签；说明性文案用「STX 所在集群」或引用实际主机名，不使用「本集群」作为专名。数据特征是 `host_type=kubernetes` 且 `k8s_auth_mode=in_cluster`，前端统一用 `isLocalK8sHost` 判断。
+  - **Kubernetes 集群**：除 STX 所在集群以外的所有集群。禁止在文案里使用「外部 K8s 集群」或「外部主机」，因为 STX 的部署位置与这些集群是否在 K8s 上无关。
+- **`in_cluster` 认证**只在 `k8s.DetectLocalRuntime().InPod` 为真时允许使用。STX 所在集群由 `EnsureLocalCluster` 幂等登记；用户删除这台主机后，会写入 `data/k8s-local-cluster.dismissed` 标记，之后启动时不再自动重建。
 - **访问方式**不作为主表单上的平级选项。默认值按认证方式推断：`in_cluster` 认证对应 `in_cluster`（直连集群网络），其他认证方式对应 `external`（集群外入口）。用户要改时，到折叠的高级选项里改。
 - **不提供 apiserver 代理访问模式**：控制面 RBAC（包括 Go 模板、前端模板和 Helm `rbac.yaml`）一律不包含 `pods/proxy` 和 `services/proxy`，这一点由 `rbac_templates_test.go` 和 `deploy/helm/stx/chart_test.go` 守护。

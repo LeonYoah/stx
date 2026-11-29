@@ -11,6 +11,6 @@ Initial admin credentials:
 {{- end }}
 
 {{- if .Values.localCluster.autoRegister }}
-The local cluster is registered automatically as host "本集群" (STX_K8S_LOCAL_AUTO_REGISTER=true).
+The local cluster is registered automatically as host "local" (STX_K8S_LOCAL_AUTO_REGISTER=true).
 Target namespaces: {{ include "stx.targetNamespaces" . }}
 {{- end }}

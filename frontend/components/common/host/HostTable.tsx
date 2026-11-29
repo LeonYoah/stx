@@ -232,11 +232,6 @@ export function HostTable({
                   className={layout.name}
                   detailName
                 />
-                {isLocalK8sHost(host) ? (
-                  <Badge variant='secondary' className='shrink-0 text-[11px]'>
-                    {t('host.localClusterBadge')}
-                  </Badge>
-                ) : null}
               </div>
               {host.description ? (
                 <TruncatedText text={host.description} className={layout.sub} />

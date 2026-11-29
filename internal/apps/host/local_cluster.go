@@ -29,7 +29,7 @@ import (
 	"github.com/LeonYoah/stx/internal/pkg/k8s"
 )
 
-const LocalClusterHostName = "本集群"
+const LocalClusterHostName = "local"
 
 var detectLocalRuntime = k8s.DetectLocalRuntime
 

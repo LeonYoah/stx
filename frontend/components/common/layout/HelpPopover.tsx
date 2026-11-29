@@ -17,7 +17,15 @@
 
 'use client';
 
-import type {MouseEvent, ReactNode} from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type MouseEvent,
+  type PointerEvent,
+  type ReactNode,
+} from 'react';
 import {HelpCircle} from 'lucide-react';
 import {useTranslations} from 'next-intl';
 import {
@@ -26,6 +34,10 @@ import {
   PopoverTrigger,
 } from '@/components/arc/popover/popover';
 import {cn} from '@/lib/utils';
+
+const HOVER_OPEN_DELAY_MS = 120;
+const HOVER_CLOSE_DELAY_MS = 160;
+const TOUCH_GUARD_WINDOW_MS = 800;
 
 export interface HelpPopoverProps {
   content: string | readonly string[] | ReactNode;
@@ -105,20 +117,171 @@ export function HelpPopover({
   const resolvedAriaLabel =
     ariaLabel || (label ? t('helpLabelFor', {label}) : t('helpLabel'));
 
+  const [open, setOpen] = useState(false);
+  const [pinned, setPinned] = useState(false);
+
+  const openRef = useRef(false);
+  const pinnedRef = useRef(false);
+  const openTimerRef = useRef<number | null>(null);
+  const closeTimerRef = useRef<number | null>(null);
+  const lastTouchAtRef = useRef(0);
+  const openedByHoverRef = useRef(false);
+  const closingByHoverRef = useRef(false);
+
+  const clearOpenTimer = useCallback(() => {
+    if (openTimerRef.current !== null) {
+      window.clearTimeout(openTimerRef.current);
+      openTimerRef.current = null;
+    }
+  }, []);
+
+  const clearCloseTimer = useCallback(() => {
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+  }, []);
+
+  const clearTimers = useCallback(() => {
+    clearOpenTimer();
+    clearCloseTimer();
+  }, [clearCloseTimer, clearOpenTimer]);
+
+  useEffect(() => clearTimers, [clearTimers]);
+
+  const scheduleOpen = useCallback(() => {
+    clearCloseTimer();
+    if (openRef.current || openTimerRef.current !== null) {
+      return;
+    }
+    openTimerRef.current = window.setTimeout(() => {
+      openTimerRef.current = null;
+      if (!openRef.current) {
+        openedByHoverRef.current = true;
+      }
+      openRef.current = true;
+      setOpen(true);
+    }, HOVER_OPEN_DELAY_MS);
+  }, [clearCloseTimer]);
+
+  const scheduleClose = useCallback(() => {
+    clearOpenTimer();
+    if (pinnedRef.current || !openRef.current) {
+      return;
+    }
+    clearCloseTimer();
+    closeTimerRef.current = window.setTimeout(() => {
+      closeTimerRef.current = null;
+      if (!pinnedRef.current) {
+        closingByHoverRef.current = true;
+        openRef.current = false;
+        setOpen(false);
+      }
+    }, HOVER_CLOSE_DELAY_MS);
+  }, [clearCloseTimer, clearOpenTimer]);
+
+  const handleOpenChange = useCallback(
+    (nextOpen: boolean) => {
+      if (!nextOpen) {
+        clearTimers();
+        pinnedRef.current = false;
+        openRef.current = false;
+        openedByHoverRef.current = false;
+        setPinned(false);
+        setOpen(false);
+        return;
+      }
+      openRef.current = true;
+      setOpen(true);
+    },
+    [clearTimers],
+  );
+
   const handleTriggerClick = (event: MouseEvent<HTMLButtonElement>) => {
     event.stopPropagation();
+    event.preventDefault();
+    clearTimers();
+    if (pinnedRef.current) {
+      pinnedRef.current = false;
+      openRef.current = false;
+      openedByHoverRef.current = false;
+      setPinned(false);
+      setOpen(false);
+    } else {
+      pinnedRef.current = true;
+      openRef.current = true;
+      openedByHoverRef.current = false;
+      setPinned(true);
+      setOpen(true);
+    }
+  };
+
+  const handlePointerEnter = (event: PointerEvent<HTMLElement>) => {
+    if (event.pointerType === 'touch') {
+      lastTouchAtRef.current = Date.now();
+      return;
+    }
+    scheduleOpen();
+  };
+
+  const handleMouseEnter = () => {
+    if (Date.now() - lastTouchAtRef.current < TOUCH_GUARD_WINDOW_MS) {
+      return;
+    }
+    scheduleOpen();
+  };
+
+  const handlePointerLeave = (event: PointerEvent<HTMLElement>) => {
+    if (event.pointerType === 'touch') {
+      return;
+    }
+    scheduleClose();
+  };
+
+  const handleMouseLeave = () => {
+    if (Date.now() - lastTouchAtRef.current < TOUCH_GUARD_WINDOW_MS) {
+      return;
+    }
+    scheduleClose();
+  };
+
+  const handleContentPointerEnter = (event: PointerEvent<HTMLDivElement>) => {
+    if (event.pointerType === 'touch') {
+      return;
+    }
+    clearCloseTimer();
+  };
+
+  const handleContentMouseEnter = () => {
+    if (Date.now() - lastTouchAtRef.current < TOUCH_GUARD_WINDOW_MS) {
+      return;
+    }
+    clearCloseTimer();
   };
 
   return (
-    <Popover>
+    <Popover open={open} onOpenChange={handleOpenChange}>
       <PopoverTrigger asChild>
         <button
           type='button'
           aria-label={resolvedAriaLabel}
           data-testid={testId}
+          data-pinned={pinned ? 'true' : 'false'}
           onClick={handleTriggerClick}
+          onPointerDown={(event) => {
+            if (event.pointerType === 'touch') {
+              lastTouchAtRef.current = Date.now();
+            }
+          }}
+          onPointerEnter={handlePointerEnter}
+          onMouseEnter={handleMouseEnter}
+          onPointerLeave={handlePointerLeave}
+          onMouseLeave={handleMouseLeave}
           className={cn(
-            'inline-flex size-4 shrink-0 items-center justify-center rounded-full text-muted-foreground/80 transition-colors hover:text-foreground',
+            'inline-flex size-4 shrink-0 items-center justify-center rounded-full transition-colors',
+            pinned
+              ? 'text-foreground'
+              : 'text-muted-foreground/80 hover:text-foreground',
             className,
           )}
         >
@@ -131,6 +294,21 @@ export function HelpPopover({
         sideOffset={6}
         collisionPadding={12}
         onClick={(event) => event.stopPropagation()}
+        onPointerEnter={handleContentPointerEnter}
+        onMouseEnter={handleContentMouseEnter}
+        onPointerLeave={handlePointerLeave}
+        onMouseLeave={handleMouseLeave}
+        onOpenAutoFocus={(event) => {
+          if (openedByHoverRef.current) {
+            event.preventDefault();
+          }
+        }}
+        onCloseAutoFocus={(event) => {
+          if (closingByHoverRef.current) {
+            closingByHoverRef.current = false;
+            event.preventDefault();
+          }
+        }}
         className={cn(
           'arc-compact w-80! max-w-[min(90vw,360px)]! rounded-[var(--radius-popover)]! border-[0.5px]! border-border/80! bg-[var(--surface)]! p-3.5! text-xs leading-relaxed text-[var(--foreground)]!',
           contentClassName,

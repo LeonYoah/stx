@@ -34,6 +34,7 @@ import SegmentedControl from '@/components/arc/segmented-control/segmented-contr
 import {Select} from '@/components/arc/select/select';
 import {Skeleton} from '@/components/arc/skeleton/skeleton';
 import {NeutralChip, SoftChip} from '@/components/common/layout';
+import {K8sResourceCombobox} from '@/components/common/k8s/K8sResourceCombobox';
 import {Textarea} from '@/components/ui/textarea';
 import services from '@/lib/services';
 import type {DiscoveredK8sCluster} from '@/lib/services/cluster/types';
@@ -144,6 +145,7 @@ export function K8sAdoptClusterSection({
   const [loadingHosts, setLoadingHosts] = useState(false);
   const [k8sHosts, setK8sHosts] = useState<HostInfo[]>([]);
   const [namespaces, setNamespaces] = useState<string[]>([]);
+  const [configMaps, setConfigMaps] = useState<string[]>([]);
   const [discovering, setDiscovering] = useState(false);
   const [hasScanned, setHasScanned] = useState(false);
   const [scanError, setScanError] = useState<string | null>(null);
@@ -207,6 +209,29 @@ export function K8sAdoptClusterSection({
       cancelled = true;
     };
   }, [active, onChange]);
+
+  useEffect(() => {
+    if (!active || !showAdvanced || !form.host_id || !form.namespace.trim()) {
+      setConfigMaps([]);
+      return;
+    }
+    let cancelled = false;
+    void services.host
+      .listK8sNamespaceObjects(form.host_id, form.namespace.trim(), 'configmaps')
+      .then((list) => {
+        if (!cancelled && Array.isArray(list)) {
+          setConfigMaps(list);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setConfigMaps([]);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [active, showAdvanced, form.host_id, form.namespace]);
 
   useEffect(() => {
     if (!active || !form.host_id) {
@@ -399,49 +424,27 @@ export function K8sAdoptClusterSection({
               }}
             />
 
-            {namespaces.length > 0 ? (
-              <Select
-                id='k8s-adopt-namespace'
-                label={`${t('host.namespace')} *`}
-                value={form.namespace}
-                options={
-                  namespaces.includes(form.namespace) || !form.namespace
-                    ? namespaces.map((n) => ({value: n, label: n}))
-                    : [
-                        {value: form.namespace, label: form.namespace},
-                        ...namespaces.map((n) => ({value: n, label: n})),
-                      ]
-                }
-                onValueChange={(v) => {
-                  onClearError('namespace');
-                  onChange((prev) => ({
-                    ...prev,
-                    namespace: v,
-                    master_service_type: '',
-                    master_node_port: 0,
-                  }));
-                }}
-              />
-            ) : (
-              <Input
-                id='k8s-adopt-namespace-input'
-                label={`${t('host.namespace')} *`}
-                required
-                aria-invalid={Boolean(errors.namespace) || undefined}
-                value={form.namespace}
-                onChange={(e) => {
-                  onClearError('namespace');
-                  onChange((prev) => ({
-                    ...prev,
-                    namespace: e.target.value,
-                    master_service_type: '',
-                    master_node_port: 0,
-                  }));
-                }}
-                placeholder='default'
-                className='font-mono text-xs'
-              />
-            )}
+            <K8sResourceCombobox
+              id='k8s-adopt-namespace'
+              mode='single'
+              label={`${t('host.namespace')} *`}
+              required
+              aria-invalid={Boolean(errors.namespace) || undefined}
+              value={form.namespace}
+              options={namespaces}
+              placeholder='default'
+              inputClassName='font-mono text-xs'
+              data-testid='k8s-adopt-namespace-input'
+              onChange={(v) => {
+                onClearError('namespace');
+                onChange((prev) => ({
+                  ...prev,
+                  namespace: v,
+                  master_service_type: '',
+                  master_node_port: 0,
+                }));
+              }}
+            />
 
             <Button
               type='button'
@@ -756,7 +759,7 @@ export function K8sAdoptClusterSection({
                 : 'grid-rows-[0fr] opacity-0',
             )}
           >
-            <div className='overflow-hidden'>
+            <div className={showAdvanced ? 'overflow-visible' : 'overflow-hidden'}>
               <div className='space-y-3 pt-3'>
                 <div className='flex flex-wrap items-center justify-between gap-2'>
                   <span className='text-xs font-medium text-foreground'>
@@ -858,17 +861,20 @@ export function K8sAdoptClusterSection({
                       />
                     </>
                   )}
-                  <Input
+                  <K8sResourceCombobox
                     id='k8s-adopt-configmap'
+                    mode='single'
                     label={t('cluster.k8s.configmapName')}
                     value={form.configmap_name}
-                    onChange={(e) =>
+                    options={configMaps}
+                    inputClassName='font-mono text-xs'
+                    data-testid='k8s-adopt-configmap'
+                    onChange={(v) =>
                       onChange((prev) => ({
                         ...prev,
-                        configmap_name: e.target.value,
+                        configmap_name: v,
                       }))
                     }
-                    className='font-mono text-xs'
                   />
                   <Input
                     id='k8s-adopt-label-selector'

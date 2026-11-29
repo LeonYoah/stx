@@ -15,14 +15,6 @@
  * limitations under the License.
  */
 
-/**
- * Host Service
- * 主机服务
- *
- * Handles host management operations including CRUD and install command retrieval.
- * 处理主机管理操作，包括 CRUD 和获取安装命令。
- */
-
 import {BaseService} from '../core/base.service';
 import apiClient from '../core/api-client';
 import {createWebExecutionHeaders} from '../core/execution-headers';
@@ -38,29 +30,15 @@ import {
   UpdateHostResponse,
   K8sDraftTestRequest,
   K8sKubeconfigInspectResult,
+  K8sNamespaceObjectKind,
   K8sTestConnectionResult,
   GetInstallCommandResponse,
   InstallCommandData,
 } from './types';
 
-/**
- * Host Service class
- * 主机服务类
- */
 export class HostService extends BaseService {
-  /**
-   * API base path
-   * API 基础路径
-   */
   protected static readonly basePath = '/hosts';
 
-  /**
-   * Get host list with filtering and pagination
-   * 获取主机列表（支持过滤和分页）
-   *
-   * @param params - Query parameters / 查询参数
-   * @returns Host list data / 主机列表数据
-   */
   static async getHosts(params: ListHostsRequest): Promise<HostListData> {
     const response = await apiClient.get<ListHostsResponse>(this.basePath, {
       params: {
@@ -82,14 +60,6 @@ export class HostService extends BaseService {
     return response.data.data;
   }
 
-
-  /**
-   * Get host by ID
-   * 根据 ID 获取主机详情
-   *
-   * @param hostId - Host ID / 主机 ID
-   * @returns Host information / 主机信息
-   */
   static async getHost(hostId: number): Promise<HostInfo> {
     const response = await apiClient.get<GetHostResponse>(
       `${this.basePath}/${hostId}`,
@@ -102,13 +72,6 @@ export class HostService extends BaseService {
     return response.data.data;
   }
 
-  /**
-   * Create a new host
-   * 创建新主机
-   *
-   * @param data - Host creation data / 主机创建数据
-   * @returns Created host information / 创建的主机信息
-   */
   static async createHost(data: CreateHostRequest): Promise<HostInfo> {
     const response = await apiClient.post<CreateHostResponse>(
       this.basePath,
@@ -122,14 +85,6 @@ export class HostService extends BaseService {
     return response.data.data;
   }
 
-  /**
-   * Update an existing host
-   * 更新现有主机
-   *
-   * @param hostId - Host ID / 主机 ID
-   * @param data - Host update data / 主机更新数据
-   * @returns Updated host information / 更新后的主机信息
-   */
   static async updateHost(
     hostId: number,
     data: UpdateHostRequest,
@@ -146,12 +101,6 @@ export class HostService extends BaseService {
     return response.data.data;
   }
 
-  /**
-   * Delete a host
-   * 删除主机
-   *
-   * @param hostId - Host ID / 主机 ID
-   */
   static async deleteHost(
     hostId: number,
     idempotencyKey?: string,
@@ -187,13 +136,6 @@ export class HostService extends BaseService {
     }
   }
 
-  /**
-   * Get Agent install command for a host
-   * 获取主机的 Agent 安装命令
-   *
-   * @param hostId - Host ID / 主机 ID
-   * @returns Install command data / 安装命令数据
-   */
   static async getInstallCommand(hostId: number): Promise<InstallCommandData> {
     const response = await apiClient.get<GetInstallCommandResponse>(
       `${this.basePath}/${hostId}/install-command`,
@@ -206,15 +148,6 @@ export class HostService extends BaseService {
     return response.data.data;
   }
 
-  // ==================== Safe Methods (with error handling) 安全方法（带错误处理） ====================
-
-  /**
-   * Get host list (with error handling)
-   * 获取主机列表（带错误处理）
-   *
-   * @param params - Query parameters / 查询参数
-   * @returns Result with success status, data, and error message / 包含成功状态、数据和错误信息的结果
-   */
   static async getHostsSafe(params: ListHostsRequest): Promise<{
     success: boolean;
     data?: HostListData;
@@ -234,12 +167,6 @@ export class HostService extends BaseService {
     }
   }
 
-  /**
-   * List ALL hosts of one type by looping pages / 循环分页拉取某类型的全部主机
-   *
-   * 后端单页 size 上限为 100（host handler 校验 max=100），调用方手写更大的 size 会直接 400。
-   * Backend caps page size at 100 (host handler validation); a larger hand-written size yields HTTP 400.
-   */
   static async getAllHostsByTypeSafe(hostType: string): Promise<{
     success: boolean;
     hosts: HostInfo[];
@@ -248,7 +175,11 @@ export class HostService extends BaseService {
     const pageSize = 100;
     const all: HostInfo[] = [];
     for (let page = 1; page <= 50; page++) {
-      const res = await this.getHostsSafe({current: page, size: pageSize, host_type: hostType} as ListHostsRequest);
+      const res = await this.getHostsSafe({
+        current: page,
+        size: pageSize,
+        host_type: hostType,
+      } as ListHostsRequest);
       if (!res.success) {
         return {success: false, hosts: all, error: res.error};
       }
@@ -261,13 +192,6 @@ export class HostService extends BaseService {
     return {success: true, hosts: all};
   }
 
-  /**
-   * Get host by ID (with error handling)
-   * 根据 ID 获取主机详情（带错误处理）
-   *
-   * @param hostId - Host ID / 主机 ID
-   * @returns Result with success status, data, and error message / 包含成功状态、数据和错误信息的结果
-   */
   static async getHostSafe(hostId: number): Promise<{
     success: boolean;
     data?: HostInfo;
@@ -283,13 +207,6 @@ export class HostService extends BaseService {
     }
   }
 
-  /**
-   * Create a new host (with error handling)
-   * 创建新主机（带错误处理）
-   *
-   * @param data - Host creation data / 主机创建数据
-   * @returns Result with success status, data, and error message / 包含成功状态、数据和错误信息的结果
-   */
   static async createHostSafe(data: CreateHostRequest): Promise<{
     success: boolean;
     data?: HostInfo;
@@ -305,14 +222,6 @@ export class HostService extends BaseService {
     }
   }
 
-  /**
-   * Update an existing host (with error handling)
-   * 更新现有主机（带错误处理）
-   *
-   * @param hostId - Host ID / 主机 ID
-   * @param data - Host update data / 主机更新数据
-   * @returns Result with success status, data, and error message / 包含成功状态、数据和错误信息的结果
-   */
   static async updateHostSafe(
     hostId: number,
     data: UpdateHostRequest,
@@ -331,13 +240,6 @@ export class HostService extends BaseService {
     }
   }
 
-  /**
-   * Delete a host (with error handling)
-   * 删除主机（带错误处理）
-   *
-   * @param hostId - Host ID / 主机 ID
-   * @returns Result with success status and error message / 包含成功状态和错误信息的结果
-   */
   static async deleteHostSafe(hostId: number): Promise<{
     success: boolean;
     error?: string;
@@ -352,13 +254,6 @@ export class HostService extends BaseService {
     }
   }
 
-  /**
-   * Get Agent install command (with error handling)
-   * 获取 Agent 安装命令（带错误处理）
-   *
-   * @param hostId - Host ID / 主机 ID
-   * @returns Result with success status, data, and error message / 包含成功状态、数据和错误信息的结果
-   */
   static async getInstallCommandSafe(hostId: number): Promise<{
     success: boolean;
     data?: InstallCommandData;
@@ -374,14 +269,14 @@ export class HostService extends BaseService {
     }
   }
 
-  /**
-   * Run read-only K8s connectivity probe (version + RBAC precheck) / 执行只读 K8s 连通性体检（版本+RBAC 预检）
-   */
   static async testK8sConnection(
     hostId: number,
     options?: {signal?: AbortSignal; timeoutMs?: number},
   ): Promise<K8sTestConnectionResult> {
-    const response = await apiClient.post<{error_msg: string; data: K8sTestConnectionResult}>(
+    const response = await apiClient.post<{
+      error_msg: string;
+      data: K8sTestConnectionResult;
+    }>(
       `${this.basePath}/${hostId}/test-connection`,
       {},
       {
@@ -395,52 +290,45 @@ export class HostService extends BaseService {
     return response.data.data;
   }
 
-  /**
-   * Probe draft/rotation K8s credentials without writing DB state / 预检未保存或轮换的 K8s 凭据（不写库）
-   */
   static async testK8sDraftConnection(
     payload: K8sDraftTestRequest,
     options?: {signal?: AbortSignal; timeoutMs?: number},
   ): Promise<K8sTestConnectionResult> {
-    const response = await apiClient.post<{error_msg: string; data: K8sTestConnectionResult}>(
-      `${this.basePath}/k8s/test-connection`,
-      payload,
-      {
-        signal: options?.signal,
-        timeout: options?.timeoutMs ?? 20000,
-      },
-    );
+    const response = await apiClient.post<{
+      error_msg: string;
+      data: K8sTestConnectionResult;
+    }>(`${this.basePath}/k8s/test-connection`, payload, {
+      signal: options?.signal,
+      timeout: options?.timeoutMs ?? 20000,
+    });
     if (response.data.error_msg) {
       throw new Error(response.data.error_msg);
     }
     return response.data.data;
   }
 
-  /**
-   * Parse kubeconfig contexts, endpoints, expirations, and warnings / 解析 kubeconfig 上下文与警告
-   */
   static async inspectK8sKubeconfig(
     kubeconfig: string,
     context?: string,
     signal?: AbortSignal,
   ): Promise<K8sKubeconfigInspectResult> {
-    const response = await apiClient.post<{error_msg: string; data: K8sKubeconfigInspectResult}>(
-      `${this.basePath}/k8s/inspect-kubeconfig`,
-      {kubeconfig, context},
-      {signal},
-    );
+    const response = await apiClient.post<{
+      error_msg: string;
+      data: K8sKubeconfigInspectResult;
+    }>(`${this.basePath}/k8s/inspect-kubeconfig`, {kubeconfig, context}, {signal});
     if (response.data.error_msg) {
       throw new Error(response.data.error_msg);
     }
     return response.data.data;
   }
 
-  /**
-   * List namespaces visible to this host / 列出该主机可见的 Namespace
-   */
-  static async listK8sNamespaces(hostId: number): Promise<string[]> {
+  static async listK8sNamespaces(
+    hostId: number,
+    options?: {signal?: AbortSignal},
+  ): Promise<string[]> {
     const response = await apiClient.get<{error_msg: string; data: string[]}>(
       `${this.basePath}/${hostId}/k8s/namespaces`,
+      options?.signal ? {signal: options.signal} : undefined,
     );
     if (response.data.error_msg) {
       throw new Error(response.data.error_msg);
@@ -448,18 +336,29 @@ export class HostService extends BaseService {
     return response.data.data || [];
   }
 
-  /**
-   * List existing namespace objects by kind / 按 kind 列出 namespace 内已有对象
-   */
+  static async listK8sNamespacesSafe(
+    hostId: number,
+    options?: {signal?: AbortSignal},
+  ): Promise<string[]> {
+    try {
+      const list = await this.listK8sNamespaces(hostId, options);
+      return Array.isArray(list) ? list : [];
+    } catch {
+      return [];
+    }
+  }
+
   static async listK8sNamespaceObjects(
     hostId: number,
     namespace: string,
-    kind: string,
+    kind: K8sNamespaceObjectKind | (string & {}),
     extraParams?: Record<string, string>,
+    options?: {signal?: AbortSignal},
   ): Promise<string[]> {
     const query = new URLSearchParams({kind, ...(extraParams || {})});
     const response = await apiClient.get<{error_msg: string; data: string[]}>(
       `${this.basePath}/${hostId}/k8s/namespaces/${encodeURIComponent(namespace)}/objects?${query.toString()}`,
+      options?.signal ? {signal: options.signal} : undefined,
     );
     if (response.data.error_msg) {
       throw new Error(response.data.error_msg);
@@ -467,10 +366,31 @@ export class HostService extends BaseService {
     return response.data.data || [];
   }
 
-  /**
-   * Discover SeaTunnel clusters in a namespace / 发现 Namespace 下的 SeaTunnel 集群
-   */
-  static async discoverK8sClusters(hostId: number, namespace: string): Promise<unknown[]> {
+  static async listK8sNamespaceObjectsSafe(
+    hostId: number,
+    namespace: string,
+    kind: K8sNamespaceObjectKind | (string & {}),
+    extraParams?: Record<string, string>,
+    options?: {signal?: AbortSignal},
+  ): Promise<string[]> {
+    try {
+      const list = await this.listK8sNamespaceObjects(
+        hostId,
+        namespace,
+        kind,
+        extraParams,
+        options,
+      );
+      return Array.isArray(list) ? list : [];
+    } catch {
+      return [];
+    }
+  }
+
+  static async discoverK8sClusters(
+    hostId: number,
+    namespace: string,
+  ): Promise<unknown[]> {
     const response = await apiClient.get<{error_msg: string; data: unknown[]}>(
       `${this.basePath}/${hostId}/k8s/discover?namespace=${encodeURIComponent(namespace)}`,
     );
@@ -479,5 +399,4 @@ export class HostService extends BaseService {
     }
     return response.data.data || [];
   }
-
 }

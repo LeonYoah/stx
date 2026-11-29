@@ -28,6 +28,7 @@ import SegmentedControl from '@/components/arc/segmented-control/segmented-contr
 import {RadioCards} from '@/components/arc/radio-cards/radio-cards';
 import {HelpPopover, SoftChip} from '@/components/common/layout';
 import {K8sImagePicker} from '@/components/common/k8s/K8sImagePicker';
+import {K8sResourceCombobox} from '@/components/common/k8s/K8sResourceCombobox';
 import {K8sImagePullSecretField} from '@/components/common/k8s/K8sImagePullSecretField';
 import {
   deriveLinkedProxyNodePort,
@@ -260,23 +261,16 @@ export function K8sBasicContent({form, patch}: StepProps) {
           ) : null}
         </div>
         <div className='space-y-1.5'>
-          {namespaces.length > 0 && namespaces.includes(form.namespace) ? (
-            <Select
-              label={t('cluster.k8s.namespace')}
-              value={form.namespace}
-              onValueChange={(value) => patch({namespace: value})}
-              options={namespaces.map((ns) => ({value: ns, label: ns}))}
-              data-testid='k8s-namespace-select'
-            />
-          ) : (
-            <Input
-              label={t('cluster.k8s.namespace')}
-              value={form.namespace}
-              onChange={(event) => patch({namespace: event.target.value})}
-              placeholder='default'
-              data-testid='k8s-namespace-input'
-            />
-          )}
+          <K8sResourceCombobox
+            mode='single'
+            label={t('cluster.k8s.namespace')}
+            value={form.namespace}
+            onChange={(value) => patch({namespace: value})}
+            options={namespaces}
+            placeholder='default'
+            inputClassName='font-mono text-xs'
+            data-testid='k8s-namespace-input'
+          />
           {namespaces.length > 0 && !namespaces.includes(form.namespace) && form.namespace ? (
             <p className='text-xs text-muted-foreground'>
               {t('cluster.k8s.namespaceCreateNew')}: {form.namespace}

@@ -26,6 +26,7 @@ import {Input} from '@/components/arc/input/input';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import {Select} from '@/components/arc/select/select';
 import {HelpPopover, NeutralChip} from '@/components/common/layout';
+import {K8sResourceCombobox} from '@/components/common/k8s/K8sResourceCombobox';
 import {Textarea} from '@/components/ui/textarea';
 import {supportsAppMasterHttpV2} from '@/lib/seatunnel-version';
 import type {
@@ -641,6 +642,10 @@ export interface K8sAppTemplateAdvancedSectionProps {
   onChangeExtraSecretDataText: (v: string) => void;
   mountOverrides: AppMountOverridesState;
   onChangeMountOverrides: (next: AppMountOverridesState) => void;
+  configMapOptions?: string[];
+  pullSecretOptions?: string[];
+  allSecretOptions?: string[];
+  pvcOptions?: string[];
 }
 
 export function K8sAppTemplateAdvancedSection(
@@ -682,11 +687,15 @@ export function K8sAppTemplateAdvancedSection(
                 data-testid='k8s-app-checkpoint-pvc-help'
               />
             </div>
-            <Input
+            <K8sResourceCombobox
               id={checkpointPvcId}
+              mode='single'
+              aria-label={t('cluster.k8s.checkpointPvc')}
               value={props.checkpointPvc}
-              onChange={(e) => props.onChangeCheckpointPvc(e.target.value)}
+              onChange={props.onChangeCheckpointPvc}
+              options={props.pvcOptions ?? []}
               placeholder='seatunnel-checkpoints-pvc'
+              inputClassName='font-mono text-xs'
               data-testid='k8s-app-checkpoint-pvc-input'
             />
             <p className='text-[11px] leading-relaxed text-muted-foreground'>
@@ -800,12 +809,17 @@ export function K8sAppTemplateAdvancedSection(
           >
             {t('cluster.k8s.appExtraPullSecretsLabel')}
           </label>
-          <Input
+          <K8sResourceCombobox
             id={extraPullSecretsId}
-            value={props.extraPullSecretsText}
-            onChange={(e) => props.onChangeExtraPullSecretsText(e.target.value)}
-            placeholder='registry-secret-a, registry-secret-b'
-            className='font-mono text-xs'
+            mode='multiple'
+            aria-label={t('cluster.k8s.appExtraPullSecretsLabel')}
+            value={parseTagList(props.extraPullSecretsText)}
+            onChange={(next) =>
+              props.onChangeExtraPullSecretsText(next.join(', '))
+            }
+            options={props.pullSecretOptions ?? []}
+            placeholder={t('cluster.k8s.appExtraPullSecretsPlaceholder')}
+            inputClassName='font-mono text-xs'
             data-testid='k8s-app-extra-pull-secrets'
           />
         </div>
@@ -1052,19 +1066,26 @@ export function K8sAppTemplateAdvancedSection(
               ) : (
                 <div className='space-y-1'>
                   <div className='grid grid-cols-1 gap-2 sm:grid-cols-2'>
-                    <Input
+                    <K8sResourceCombobox
+                      mode='single'
                       aria-label='env-ref-name'
                       value={row.refName}
+                      options={
+                        row.sourceType === 'secret'
+                          ? (props.allSecretOptions ?? [])
+                          : (props.configMapOptions ?? [])
+                      }
                       placeholder={
                         row.sourceType === 'secret'
                           ? t('cluster.k8s.appEnvRefSecretPlaceholder')
                           : t('cluster.k8s.appEnvRefConfigMapPlaceholder')
                       }
+                      inputClassName='font-mono text-xs'
                       data-testid={`k8s-app-env-ref-${idx}`}
-                      onChange={(e) =>
+                      onChange={(val) =>
                         props.onChangeEnvRows(
                           props.envRows.map((r) =>
-                            r.id === row.id ? {...r, refName: e.target.value} : r,
+                            r.id === row.id ? {...r, refName: val} : r,
                           ),
                         )
                       }
@@ -1095,20 +1116,24 @@ export function K8sAppTemplateAdvancedSection(
         </div>
 
         <div className='grid grid-cols-1 gap-3 border-t-[0.5px] border-border/80 pt-2.5 sm:grid-cols-2'>
-          <Input
+          <K8sResourceCombobox
+            mode='single'
             label={t('cluster.k8s.appEnvFromConfigMapLabel')}
             value={props.envFromConfigMap}
-            onChange={(e) => props.onChangeEnvFromConfigMap(e.target.value)}
+            onChange={props.onChangeEnvFromConfigMap}
+            options={props.configMapOptions ?? []}
             placeholder='shared-env-cm'
-            className='font-mono text-xs'
+            inputClassName='font-mono text-xs'
             data-testid='k8s-app-env-from-configmap'
           />
-          <Input
+          <K8sResourceCombobox
+            mode='single'
             label={t('cluster.k8s.appEnvFromSecretLabel')}
             value={props.envFromSecret}
-            onChange={(e) => props.onChangeEnvFromSecret(e.target.value)}
+            onChange={props.onChangeEnvFromSecret}
+            options={props.allSecretOptions ?? []}
             placeholder='shared-env-secret'
-            className='font-mono text-xs'
+            inputClassName='font-mono text-xs'
             data-testid='k8s-app-env-from-secret'
           />
         </div>
@@ -1117,33 +1142,45 @@ export function K8sAppTemplateAdvancedSection(
           className='space-y-2 border-t-[0.5px] border-border/80 pt-2.5'
           data-testid='k8s-app-extra-configmaps-editor'
         >
-          <div className='flex items-center justify-between gap-2'>
-            <span className='text-xs font-medium text-muted-foreground'>
-              {t('cluster.k8s.appExtraConfigMapsLabel')}
-            </span>
-            <Button
-              type='button'
-              size='sm'
-              variant='ghost'
-              data-testid='k8s-app-extra-cm-add'
-              onClick={() =>
-                props.onChangeExtraConfigMaps([
-                  ...props.extraConfigMaps,
-                  {
-                    id: nextDraftId('cm'),
-                    entry: '',
-                    mode: 'ref',
-                    ref: '',
-                    name: '',
-                    dataText: '',
-                    mountPathsText: '',
-                  },
-                ])
-              }
-            >
-              <Plus className='size-3.5' aria-hidden />
-              {t('cluster.k8s.appAddExtraConfigMap')}
-            </Button>
+          <div className='space-y-1'>
+            <div className='flex items-center justify-between gap-2'>
+              <div className='flex items-center gap-1.5'>
+                <span className='text-xs font-medium text-foreground'>
+                  {t('cluster.k8s.appExtraConfigMapsLabel')}
+                </span>
+                <HelpPopover
+                  label={t('cluster.k8s.appExtraConfigMapsLabel')}
+                  content={t('cluster.k8s.appExtraConfigMapsDetail')}
+                  data-testid='k8s-app-extra-configmaps-help'
+                />
+              </div>
+              <Button
+                type='button'
+                size='sm'
+                variant='ghost'
+                data-testid='k8s-app-extra-cm-add'
+                onClick={() =>
+                  props.onChangeExtraConfigMaps([
+                    ...props.extraConfigMaps,
+                    {
+                      id: nextDraftId('cm'),
+                      entry: '',
+                      mode: 'ref',
+                      ref: '',
+                      name: '',
+                      dataText: '',
+                      mountPathsText: '',
+                    },
+                  ])
+                }
+              >
+                <Plus className='size-3.5' aria-hidden />
+                {t('cluster.k8s.appAddExtraConfigMap')}
+              </Button>
+            </div>
+            <p className='text-[11px] leading-relaxed text-muted-foreground'>
+              {t('cluster.k8s.appExtraConfigMapsHint')}
+            </p>
           </div>
           {props.extraConfigMaps.map((cm, idx) => {
             const trimmedEntry = cm.entry.trim();
@@ -1228,17 +1265,18 @@ export function K8sAppTemplateAdvancedSection(
                   </p>
                 ) : null}
                 {cm.mode === 'ref' ? (
-                  <Input
+                  <K8sResourceCombobox
+                    mode='single'
                     label={t('cluster.k8s.appExtraCmRefName')}
                     value={cm.ref}
+                    options={props.configMapOptions ?? []}
                     placeholder='existing-configmap'
+                    inputClassName='font-mono text-xs'
                     data-testid={`k8s-app-extra-cm-ref-${idx}`}
-                    onChange={(e) =>
+                    onChange={(val) =>
                       props.onChangeExtraConfigMaps(
                         props.extraConfigMaps.map((item) =>
-                          item.id === cm.id
-                            ? {...item, ref: e.target.value}
-                            : item,
+                          item.id === cm.id ? {...item, ref: val} : item,
                         ),
                       )
                     }
@@ -1330,12 +1368,14 @@ export function K8sAppTemplateAdvancedSection(
             data-testid='k8s-app-secret-mode'
           />
           {props.secretMountMode === 'secret_ref' ? (
-            <Input
+            <K8sResourceCombobox
+              mode='single'
               label={t('cluster.k8s.appSecretRefLabel')}
               value={props.secretRef}
-              onChange={(e) => props.onChangeSecretRef(e.target.value)}
+              onChange={props.onChangeSecretRef}
+              options={props.allSecretOptions ?? []}
               placeholder='seatunnel-external-secret'
-              className='font-mono text-xs'
+              inputClassName='font-mono text-xs'
               data-testid='k8s-app-secret-ref-input'
             />
           ) : props.secretMountMode === 'extra_secret_data' ? (

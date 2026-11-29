@@ -17,7 +17,7 @@
 
 'use client';
 
-import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {useCallback, useEffect, useId, useMemo, useRef, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {
   AlertTriangle,
@@ -42,6 +42,7 @@ import {
   NeutralChip,
 } from '@/components/common/layout';
 import {K8sImagePicker} from '@/components/common/k8s/K8sImagePicker';
+import {K8sResourceCombobox} from '@/components/common/k8s/K8sResourceCombobox';
 import {
   K8sImagePullSecretField,
   type K8sImagePullStrategy,
@@ -103,7 +104,6 @@ import {
 } from './K8sAppTemplateAdvancedSection';
 
 const APPLY_APP_RBAC_CMD = 'kubectl apply -f seatunnel-app-rbac.yaml';
-const NONE_CONFIGMAP_VALUE = '__none__';
 
 function parseProxyHeap(jvmOpts: unknown): string {
   const raw = String(jvmOpts || '');
@@ -163,12 +163,16 @@ export function K8sAppTemplateDialog({
 }: K8sAppTemplateDialogProps) {
   const t = useTranslations();
   const isEdit = Boolean(template);
+  const saFieldId = useId();
 
   const [step, setStep] = useState<1 | 2>(1);
   const [k8sHosts, setK8sHosts] = useState<HostInfo[]>([]);
   const [namespaces, setNamespaces] = useState<string[]>([]);
   const [serviceAccounts, setServiceAccounts] = useState<string[]>([]);
   const [configMaps, setConfigMaps] = useState<string[]>([]);
+  const [pullSecrets, setPullSecrets] = useState<string[]>([]);
+  const [allSecrets, setAllSecrets] = useState<string[]>([]);
+  const [pvcs, setPvcs] = useState<string[]>([]);
 
   const [name, setName] = useState('');
   const [clusterCode, setClusterCode] = useState('');
@@ -866,6 +870,9 @@ export function K8sAppTemplateDialog({
     if (!open || !hostId || !namespace.trim()) {
       setServiceAccounts([]);
       setConfigMaps([]);
+      setPullSecrets([]);
+      setAllSecrets([]);
+      setPvcs([]);
       return;
     }
     let cancelled = false;
@@ -879,12 +886,24 @@ export function K8sAppTemplateDialog({
         services.host
           .listK8sNamespaceObjects(hostId, ns, 'configmaps')
           .catch(() => []),
-      ]).then(([sas, cms]) => {
+        services.host
+          .listK8sNamespaceObjects(hostId, ns, 'secrets')
+          .catch(() => []),
+        services.host
+          .listK8sNamespaceObjects(hostId, ns, 'all_secrets')
+          .catch(() => []),
+        services.host
+          .listK8sNamespaceObjects(hostId, ns, 'pvcs')
+          .catch(() => []),
+      ]).then(([sas, cms, secretsList, allSecretsList, pvcsList]) => {
         if (cancelled) {
           return;
         }
         setServiceAccounts(sas);
         setConfigMaps(cms);
+        setPullSecrets(secretsList);
+        setAllSecrets(allSecretsList);
+        setPvcs(pvcsList);
       });
     }, delay);
     return () => {
@@ -1353,24 +1372,17 @@ export function K8sAppTemplateDialog({
                           </p>
                         ) : null}
                       </div>
-                      {namespaces.length > 0 && namespaces.includes(namespace) ? (
-                        <Select
-                          label={t('cluster.k8s.namespace')}
-                          value={namespace}
-                          disabled={isEdit}
-                          onValueChange={setNamespace}
-                          options={namespaces.map((ns) => ({value: ns, label: ns}))}
-                        />
-                      ) : (
-                        <Input
-                          label={t('cluster.k8s.namespace')}
-                          value={namespace}
-                          disabled={isEdit}
-                          onChange={(e) => setNamespace(e.target.value)}
-                          placeholder='seatunnel'
-                          data-testid='k8s-app-namespace-input'
-                        />
-                      )}
+                      <K8sResourceCombobox
+                        mode='single'
+                        label={t('cluster.k8s.namespace')}
+                        value={namespace}
+                        disabled={isEdit}
+                        onChange={setNamespace}
+                        options={namespaces}
+                        placeholder='seatunnel'
+                        inputClassName='font-mono text-xs'
+                        data-testid='k8s-app-namespace-input'
+                      />
                     </div>
 
                     <K8sImagePicker
@@ -1457,25 +1469,30 @@ export function K8sAppTemplateDialog({
                   <section className='space-y-3'>
                     <div className='space-y-1.5'>
                       <div className='flex items-center gap-1.5'>
-                        <span className='text-xs font-medium text-foreground'>
+                        <label
+                          htmlFor={saFieldId}
+                          className='text-sm font-medium leading-[var(--leading-body)] text-foreground'
+                        >
                           {t('cluster.k8s.appServiceAccountLabel')}
-                        </span>
+                        </label>
                         <HelpBadge
                           label={t('cluster.k8s.appServiceAccountLabel')}
                           content={t('cluster.k8s.appServiceAccountHint')}
                         />
                       </div>
                       <div className='grid grid-cols-1 gap-3 sm:grid-cols-[1fr_auto] sm:items-center'>
-                        <Input
-                          label=''
+                        <K8sResourceCombobox
+                          id={saFieldId}
+                          mode='single'
                           aria-label={t('cluster.k8s.appServiceAccountLabel')}
                           value={serviceAccount}
-                          onChange={(e) => {
+                          onChange={(val) => {
                             setSaTouched(true);
-                            setServiceAccount(e.target.value);
+                            setServiceAccount(val);
                           }}
+                          options={suggestedAppSAs}
                           placeholder={DEFAULT_SEATUNNEL_APP_SA}
-                          className='font-mono text-xs'
+                          inputClassName='font-mono text-xs'
                           data-testid='k8s-app-sa-input'
                         />
                         <Button
@@ -1848,45 +1865,39 @@ export function K8sAppTemplateDialog({
 
                     {showAdvanced ? (
                       <div className='space-y-3 pt-1'>
-                        <div className='grid grid-cols-1 gap-3 sm:grid-cols-2'>
+                        <div className='grid grid-cols-1 gap-3 sm:grid-cols-2 sm:items-start'>
                           <Input
                             label={t('cluster.descriptionLabel')}
                             value={description}
                             onChange={(e) => setDescription(e.target.value)}
                             placeholder={t('cluster.descriptionPlaceholder')}
                           />
-                          {userConfigMaps.length > 0 ? (
-                            <Select
+                          <div className='space-y-1'>
+                            <K8sResourceCombobox
+                              mode='single'
                               label={t('cluster.k8s.appExternalCmOptionalLabel')}
-                              value={externalConfigMap || NONE_CONFIGMAP_VALUE}
-                              onValueChange={(v) =>
-                                setExternalConfigMap(
-                                  v === NONE_CONFIGMAP_VALUE ? '' : v,
-                                )
+                              labelExtra={
+                                <HelpPopover
+                                  label={t('cluster.k8s.appExternalCmOptionalLabel')}
+                                  content={t('cluster.k8s.appExternalCmDetail')}
+                                  data-testid='k8s-app-external-cm-help'
+                                />
                               }
-                              options={[
-                                {
-                                  value: NONE_CONFIGMAP_VALUE,
-                                  label: t('cluster.k8s.appExternalCmAutoFallback'),
-                                },
-                                ...userConfigMaps.map((cm) => ({
-                                  value: cm,
-                                  label: cm,
-                                })),
-                              ]}
-                              data-testid='k8s-app-external-cm-select'
-                            />
-                          ) : (
-                            <Input
-                              label={t('cluster.k8s.appExternalCmOptionalLabel')}
                               value={externalConfigMap}
-                              onChange={(e) => setExternalConfigMap(e.target.value)}
-                              placeholder={t(
-                                'cluster.k8s.appExternalCmAutoFallback',
-                              )}
+                              onChange={setExternalConfigMap}
+                              options={userConfigMaps}
+                              emptyOption={{
+                                value: '',
+                                label: t('cluster.k8s.appExternalCmAutoFallback'),
+                              }}
+                              placeholder={t('cluster.k8s.appExternalCmAutoFallback')}
+                              inputClassName='font-mono text-xs'
                               data-testid='k8s-app-external-cm-input'
                             />
-                          )}
+                            <p className='text-[11px] leading-relaxed text-muted-foreground'>
+                              {t('cluster.k8s.appExternalCmHint')}
+                            </p>
+                          </div>
                         </div>
 
                         <K8sAppTemplateAdvancedSection
@@ -1948,6 +1959,10 @@ export function K8sAppTemplateDialog({
                           onChangeExtraSecretDataText={setExtraSecretDataText}
                           mountOverrides={mountOverrides}
                           onChangeMountOverrides={setMountOverrides}
+                          configMapOptions={userConfigMaps}
+                          pullSecretOptions={pullSecrets}
+                          allSecretOptions={allSecrets}
+                          pvcOptions={pvcs}
                         />
                       </div>
                     ) : null}

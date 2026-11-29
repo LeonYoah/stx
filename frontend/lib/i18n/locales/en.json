@@ -104,7 +104,9 @@
     "searchClear": "Clear search",
     "dragToReorder": "Drag to reorder",
     "pleaseSelect": "Please select",
-    "noData": "No data"
+    "noData": "No data",
+    "useCustomValue": "Use custom value: {value}",
+    "removeItem": "Remove {item}"
   },
   "apiErrors": {
     "network": {
@@ -2375,7 +2377,9 @@
       "appWorkerCpu": "Worker CPU (cores)",
       "appWorkerMemory": "Worker Memory (MB)",
       "appWorkerSlots": "Slots per Worker",
-      "appExternalCmOptionalLabel": "Existing ConfigMap (optional)",
+      "appExternalCmOptionalLabel": "Engine Core Config (External ConfigMap, optional)",
+      "appExternalCmHint": "Leave blank to use image defaults with inline editing; selecting one switches to a read-only ref.",
+      "appExternalCmDetail": "Provides core SeaTunnel engine config files (such as seatunnel.yaml, hazelcast-master.yaml, hazelcast-worker.yaml, jvm_master_options, log4j2.properties) mounted at /opt/seatunnel/config/. Leave blank to use image defaults and override individual files in Configs after creation; specifying an existing ConfigMap makes the template read-only.",
       "appExternalCmAutoFallback": "None (image default; edit in Configs after creation)",
       "appConfigManagedMovedHint": "Manage engine config files (seatunnel.yaml, log4j2, JVM options, and S3/OSS/HDFS Checkpoint storage) in Template Detail → Configs after creation.",
       "appConfigsEmptyTitle": "Using built-in image default configs",
@@ -2630,7 +2634,8 @@
       "appExposeMasterNodePortEnabledTag": "Enabled (auto-deleted on completion)",
       "appExposeMasterNodePortDisabledTag": "Disabled",
       "appAdvGroupSchedulingLabels": "Scheduling & Labels",
-      "appExtraPullSecretsLabel": "Additional pull secrets (comma-separated)",
+      "appExtraPullSecretsLabel": "Additional pull secrets",
+      "appExtraPullSecretsPlaceholder": "Select or type a Secret, press Enter to add",
       "appSplitNodeSelectorLabel": "Configure separate Master and Worker node selectors",
       "appMasterNodeSelectorLabel": "Master nodeSelector (key=value per line)",
       "appWorkerNodeSelectorLabel": "Worker nodeSelector (key=value per line)",
@@ -2649,7 +2654,9 @@
       "appEnvRefConfigMapPlaceholder": "ConfigMap name",
       "appEnvFromConfigMapLabel": "EnvFrom ConfigMap (bulk import)",
       "appEnvFromSecretLabel": "EnvFrom Secret (bulk import)",
-      "appExtraConfigMapsLabel": "Extra ConfigMap mounts",
+      "appExtraConfigMapsLabel": "Extra File Mounts (Additional ConfigMaps)",
+      "appExtraConfigMapsHint": "Mounts non-engine files at custom container paths without affecting core engine configs.",
+      "appExtraConfigMapsDetail": "Mounts extra business or environment files into job Pods (such as core-site.xml, hdfs-site.xml, hive-site.xml, krb5.conf, SSL certificates, or dictionaries) at custom container paths (e.g. /etc/hadoop/conf/core-site.xml, /etc/krb5.conf). Works alongside Engine Core Config without overriding it.",
       "appAddExtraConfigMap": "Add ConfigMap entry",
       "appExtraCmModeLabel": "Entry mode",
       "appExtraCmModeRef": "Existing ref",

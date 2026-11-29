@@ -49,7 +49,7 @@
 - **浮层与确认分级**：
   - **小提示（Tooltip vs Popover）规范**：
     - Arc `<Tooltip>`（`@/components/arc/tooltip/tooltip`）：**仅限单行短提示（约 ≤35 字）**，用于图标按钮说明、截断全文、禁用原因、通道协议简注（如 `REST V1 · 5801`）；严禁在 `Tooltip` 内放可点击操作，严禁把多行解释塞进反色窄 `<Tooltip>`。
-    - `<HelpPopover>`（`@/components/common/layout/HelpPopover`，基于 `@uiarc/popover`）：多行解释、风险说明、参数细则、回收/隔离机制必须使用 `<HelpPopover>`（暗色卡片面 `var(--surface)`、`w-80 max-w-[min(90vw,360px)]`，支持点击/键盘打开与多段排版）；表单控件下方行内说明最多保留 **1 句短话**，避免挤占垂直空间。
+    - `<HelpPopover>`（`@/components/common/layout/HelpPopover`，基于 `@uiarc/popover`）：多行解释、风险说明、参数细则、回收/隔离机制必须使用 `<HelpPopover>`（暗色卡片面 `var(--surface)`、`w-80 max-w-[min(90vw,360px)]`，支持多段排版）；采用「Hover 即显 + 移入保持 + 点击固定」交互契约——桌面鼠标移入 `?` 经过 **120ms** 防抖自动展开（`e.pointerType !== 'touch'`），移入卡片内容区取消关闭定时器保持展开以方便阅读与复制，移出触发器与卡片后 **160ms** 自动关闭（固定态除外），点击 `?` 切换固定态（触屏与桌面点击均生效），`Esc` 或外部点击同时重置固定态与展开态，卸载清理全部定时器；表单控件下方行内说明最多保留 **1 句短话**，避免挤占垂直空间。
   - `AlertDialog`（`ui/alert-dialog`）：高危、不可逆、批量或跨节点/跨人影响的二次确认（如启停/重启/删除集群、批量节点操作）；必须写清受影响对象与不可逆后果，确认按钮使用**具名动作**（如「停止集群」「删除集群」），禁止泛化的「确定」；用普通 `Dialog` 承载的纯确认应改为 `AlertDialog`。
   - Arc `ConfirmMorph`：单条、不可撤回、只涉及自身且有按钮可锚定的轻量行内确认（每行最多锚定 1 个）；能撤回的操作可不确认。**全站禁止 `window.confirm`**。
   - Arc `Dialog`（`@/components/arc/dialog/dialog`）：短表单、独立配置或聚焦查看；内容节点必挂 `.arc-compact`，尺寸显式写 `w-[min(...)]!` / `max-h-[85vh]!`。

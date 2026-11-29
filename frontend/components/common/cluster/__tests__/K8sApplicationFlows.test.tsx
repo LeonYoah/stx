@@ -268,10 +268,39 @@ describe('Kubernetes Application UI flows', () => {
     ).toContain('31808');
 
     fireEvent.click(screen.getByTestId('k8s-app-advanced-toggle'));
-    expect(screen.queryByText('kube-root-ca.crt')).toBeNull();
-    expect(screen.queryByText('stx-app-cfg-app-tpl-1')).toBeNull();
-    expect(screen.queryByText('stx-app-runtime-app-tpl-1')).toBeNull();
-    expect(screen.queryByText('legacy-job-runtime')).toBeNull();
+    expect(
+      screen.getByText(zh.cluster.k8s.appExternalCmOptionalLabel),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(zh.cluster.k8s.appExternalCmHint),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('k8s-app-external-cm-help'));
+    expect(
+      await screen.findByText(/hazelcast-worker\.yaml/),
+    ).toBeInTheDocument();
+
+    const extCmInput = screen.getByTestId('k8s-app-external-cm-input');
+    expect(extCmInput).toHaveAttribute('role', 'combobox');
+    fireEvent.focus(extCmInput);
+    expect(
+      screen.getByRole('option', {
+        name: zh.cluster.k8s.appExternalCmAutoFallback,
+      }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('option', {name: 'team-seatunnel-cfg'}),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('option', {name: 'kube-root-ca.crt'})).toBeNull();
+    expect(
+      screen.queryByRole('option', {name: 'stx-app-cfg-app-tpl-1'}),
+    ).toBeNull();
+    expect(
+      screen.queryByRole('option', {name: 'stx-app-runtime-app-tpl-1'}),
+    ).toBeNull();
+    expect(
+      screen.queryByRole('option', {name: 'legacy-job-runtime'}),
+    ).toBeNull();
+    fireEvent.keyDown(extCmInput, {key: 'Escape'});
 
     const submitBtn = screen.getByTestId('k8s-app-submit-btn');
     fireEvent.click(submitBtn);
@@ -630,9 +659,23 @@ describe('Kubernetes Application UI flows', () => {
 
     fireEvent.click(screen.getByTestId('k8s-app-adv-scheduling-toggle'));
     fireEvent.click(screen.getByRole('button', {name: 'Always'}));
-    fireEvent.change(screen.getByTestId('k8s-app-extra-pull-secrets'), {
-      target: {value: 'reg-a, reg-b'},
+    const extraPullSecretsInput = screen.getByTestId(
+      'k8s-app-extra-pull-secrets',
+    );
+    fireEvent.change(extraPullSecretsInput, {
+      target: {value: 'reg-a'},
     });
+    fireEvent.keyDown(extraPullSecretsInput, {key: 'Enter'});
+    fireEvent.change(extraPullSecretsInput, {
+      target: {value: 'reg-b'},
+    });
+    fireEvent.keyDown(extraPullSecretsInput, {key: 'Enter'});
+    expect(
+      screen.getByTestId('k8s-app-extra-pull-secrets-chip-reg-a'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByTestId('k8s-app-extra-pull-secrets-chip-reg-b'),
+    ).toBeInTheDocument();
     fireEvent.click(screen.getByTestId('k8s-app-split-node-selector-toggle'));
     fireEvent.change(screen.getByTestId('k8s-app-master-node-selector'), {
       target: {value: 'role=master'},
@@ -652,6 +695,14 @@ describe('Kubernetes Application UI flows', () => {
     });
 
     fireEvent.click(screen.getByTestId('k8s-app-adv-mounts-toggle'));
+    expect(
+      screen.getByText(zh.cluster.k8s.appExtraConfigMapsLabel),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(zh.cluster.k8s.appExtraConfigMapsHint),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('k8s-app-extra-configmaps-help'));
+    expect(await screen.findByText(/core-site\.xml/)).toBeInTheDocument();
     fireEvent.click(screen.getByTestId('k8s-app-env-add'));
     fireEvent.change(screen.getByTestId('k8s-app-env-name-0'), {
       target: {value: 'DB_PASS'},
@@ -987,5 +1038,122 @@ describe('Kubernetes Application UI flows', () => {
 
     fireEvent.click(screen.getByTestId('k8s-app-next-step-btn'));
     expect(screen.getByTestId('k8s-app-expose-nodeport-toggle')).not.toBeChecked();
+  });
+
+  it('K8sAppTemplateDialog wires K8sResourceCombobox across all 6 resource fields and falls back on minimal RBAC rejection', async () => {
+    listK8sNamespaceObjects.mockImplementation(
+      async (_hostId: number, _ns: string, kind: string) => {
+        if (kind === 'serviceaccounts') {
+          return ['seatunnel-application', 'team-runner'];
+        }
+        if (kind === 'configmaps') {
+          return ['team-engine-cm', 'hadoop-conf-cm'];
+        }
+        if (kind === 'secrets') {
+          return ['harbor-pull-secret'];
+        }
+        if (kind === 'all_secrets') {
+          return ['db-password-secret', 'kafka-sasl-secret'];
+        }
+        if (kind === 'pvcs') {
+          return ['shared-ckpt-pvc'];
+        }
+        return [];
+      },
+    );
+
+    const {unmount} = wrap(
+      <K8sAppTemplateDialog
+        open
+        onOpenChange={() => undefined}
+        onSuccess={() => undefined}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('k8s-app-sa-suggestions')).toBeTruthy();
+    });
+
+    const nsCombo = screen.getByTestId('k8s-app-namespace-input');
+    expect(nsCombo).toHaveAttribute('role', 'combobox');
+    fireEvent.focus(nsCombo);
+    expect(screen.getByRole('option', {name: 'analytics'})).toBeInTheDocument();
+    fireEvent.change(nsCombo, {target: {value: 'seatunnel-custom'}});
+    expect(
+      screen.getByRole('option', {name: '使用自定义值: seatunnel-custom'}),
+    ).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole('option', {name: '使用自定义值: seatunnel-custom'}),
+    );
+    expect(nsCombo).toHaveValue('seatunnel-custom');
+    fireEvent.change(nsCombo, {target: {value: 'seatunnel'}});
+    fireEvent.click(screen.getByRole('option', {name: 'seatunnel'}));
+
+    const saCombo = screen.getByTestId('k8s-app-sa-input');
+    expect(saCombo).toHaveAttribute('role', 'combobox');
+    fireEvent.focus(saCombo);
+    expect(screen.getByRole('option', {name: 'team-runner'})).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('option', {name: 'team-runner'}));
+    expect(saCombo).toHaveValue('team-runner');
+
+    fireEvent.change(screen.getByTestId('k8s-app-name-input'), {
+      target: {value: 'combo-tpl'},
+    });
+    fireEvent.change(screen.getByTestId('mock-k8s-image-input'), {
+      target: {value: 'apache/seatunnel:3.1.0'},
+    });
+    fireEvent.click(screen.getByTestId('k8s-app-next-step-btn'));
+    fireEvent.click(screen.getByTestId('k8s-app-advanced-toggle'));
+
+    const pvcCombo = screen.getByTestId('k8s-app-checkpoint-pvc-input');
+    expect(pvcCombo).toHaveAttribute('role', 'combobox');
+    fireEvent.focus(pvcCombo);
+    fireEvent.click(screen.getByRole('option', {name: 'shared-ckpt-pvc'}));
+    expect(pvcCombo).toHaveValue('shared-ckpt-pvc');
+
+    fireEvent.click(screen.getByTestId('k8s-app-adv-scheduling-toggle'));
+    const pullInput = screen.getByTestId('k8s-app-extra-pull-secrets');
+    fireEvent.focus(pullInput);
+    fireEvent.click(screen.getByRole('option', {name: 'harbor-pull-secret'}));
+    expect(
+      screen.getByTestId('k8s-app-extra-pull-secrets-chip-harbor-pull-secret'),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('k8s-app-adv-mounts-toggle'));
+    fireEvent.click(screen.getByTestId('k8s-app-env-add'));
+    fireEvent.click(
+      screen.getByRole('button', {name: zh.cluster.k8s.appEnvTypeSecret}),
+    );
+    const envRefCombo = screen.getByTestId('k8s-app-env-ref-0');
+    expect(envRefCombo).toHaveAttribute('role', 'combobox');
+    fireEvent.focus(envRefCombo);
+    fireEvent.click(screen.getByRole('option', {name: 'db-password-secret'}));
+    expect(envRefCombo).toHaveValue('db-password-secret');
+
+    fireEvent.click(screen.getByTestId('k8s-app-extra-cm-add'));
+    const extraCmCombo = screen.getByTestId('k8s-app-extra-cm-ref-0');
+    expect(extraCmCombo).toHaveAttribute('role', 'combobox');
+    fireEvent.focus(extraCmCombo);
+    fireEvent.click(screen.getByRole('option', {name: 'hadoop-conf-cm'}));
+    expect(extraCmCombo).toHaveValue('hadoop-conf-cm');
+    unmount();
+
+    listK8sNamespaces.mockRejectedValueOnce(new Error('403 forbidden'));
+    listK8sNamespaceObjects.mockRejectedValue(new Error('403 forbidden'));
+    wrap(
+      <K8sAppTemplateDialog
+        open
+        onOpenChange={() => undefined}
+        onSuccess={() => undefined}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(getHostsSafe).toHaveBeenCalled();
+    });
+    const fallbackNs = screen.getByTestId('k8s-app-namespace-input');
+    expect(fallbackNs).not.toHaveAttribute('role', 'combobox');
+    fireEvent.change(fallbackNs, {target: {value: 'manual-ns'}});
+    expect(fallbackNs).toHaveValue('manual-ns');
   });
 });

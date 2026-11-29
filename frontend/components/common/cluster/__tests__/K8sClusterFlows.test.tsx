@@ -866,4 +866,72 @@ describe('Unified Kubernetes Cluster Flows', () => {
     });
     expect(screen.getByTestId('k8s-pull-secret-hint').textContent).toContain('未开启自动代建 Secret');
   });
+
+  it('K8sBasicContent and K8sAdoptClusterSection support searchable Namespace combobox and custom typing fallback', async () => {
+    listK8sNamespaces.mockResolvedValue(['seatunnel', 'analytics']);
+    listK8sNamespaceObjects.mockImplementation(
+      async (_hostId: number, _ns: string, kind: string) =>
+        kind === 'configmaps' ? ['adopt-cm-a', 'adopt-cm-b'] : [],
+    );
+
+    const {unmount} = render(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <ClusterDeployWizard
+          open
+          onOpenChange={vi.fn()}
+          onComplete={vi.fn()}
+        />
+      </NextIntlClientProvider>,
+    );
+
+    fireEvent.click(
+      screen.getByRole('button', {name: zh.host.types.kubernetes}),
+    );
+
+    const nsInput = await screen.findByTestId('k8s-namespace-input');
+    await waitFor(() => {
+      expect(nsInput).toHaveAttribute('role', 'combobox');
+    });
+    fireEvent.focus(nsInput);
+    expect(screen.getByRole('option', {name: 'analytics'})).toBeInTheDocument();
+
+    fireEvent.change(nsInput, {target: {value: 'brand-new-ns'}});
+    expect(
+      await screen.findByText(`${zh.cluster.k8s.namespaceCreateNew}: brand-new-ns`),
+    ).toBeInTheDocument();
+    unmount();
+
+    render(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <CreateClusterDialog
+          open
+          onOpenChange={vi.fn()}
+          onSuccess={vi.fn()}
+        />
+      </NextIntlClientProvider>,
+    );
+
+    fireEvent.click(
+      screen.getByRole('button', {name: zh.host.types.kubernetes}),
+    );
+
+    const adoptNsInput = await screen.findByTestId('k8s-adopt-namespace-input');
+    await waitFor(() => {
+      expect(adoptNsInput).toHaveAttribute('role', 'combobox');
+    });
+    fireEvent.focus(adoptNsInput);
+    expect(screen.getByRole('option', {name: 'analytics'})).toBeInTheDocument();
+    fireEvent.change(adoptNsInput, {target: {value: 'custom-adopt-ns'}});
+    expect(adoptNsInput).toHaveValue('custom-adopt-ns');
+
+    fireEvent.click(
+      screen.getByRole('button', {name: zh.cluster.k8s.advancedWorkload}),
+    );
+    const adoptCmInput = screen.getByTestId('k8s-adopt-configmap');
+    await waitFor(() => {
+      expect(adoptCmInput).toHaveAttribute('role', 'combobox');
+    });
+    fireEvent.focus(adoptCmInput);
+    expect(screen.getByRole('option', {name: 'adopt-cm-a'})).toBeInTheDocument();
+  });
 });

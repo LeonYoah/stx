@@ -104,7 +104,9 @@
     "searchClear": "清除搜索",
     "dragToReorder": "拖动排序",
     "pleaseSelect": "请选择",
-    "noData": "暂无数据"
+    "noData": "暂无数据",
+    "useCustomValue": "使用自定义值: {value}",
+    "removeItem": "移除 {item}"
   },
   "apiErrors": {
     "network": {
@@ -2375,7 +2377,9 @@
       "appWorkerCpu": "Worker CPU（核）",
       "appWorkerMemory": "Worker 内存（MB）",
       "appWorkerSlots": "单 Worker Slot 数",
-      "appExternalCmOptionalLabel": "引用已有 ConfigMap（可选）",
+      "appExternalCmOptionalLabel": "引擎核心配置（外部 ConfigMap，可选）",
+      "appExternalCmHint": "留空沿用镜像配置并支持在线编辑；选择后转为只读引用。",
+      "appExternalCmDetail": "用于提供 SeaTunnel 引擎自身核心配置文件（如 seatunnel.yaml、hazelcast-master.yaml、hazelcast-worker.yaml、jvm_master_options、log4j2.properties），挂载到 /opt/seatunnel/config/。留空默认使用镜像配置，创建后可在「配置管理」按需单文件覆盖；指定已有 ConfigMap 后模板转为外部只读引用。",
       "appExternalCmAutoFallback": "不引用（默认镜像配置，创建后可在配置管理编辑）",
       "appConfigManagedMovedHint": "引擎配置文件（seatunnel.yaml、log4j2、JVM 参数及 S3/OSS/HDFS Checkpoint 存储）请在模板详情「配置管理」中拉取镜像默认并在线编辑。",
       "appConfigsEmptyTitle": "当前使用镜像内置默认配置",
@@ -2630,7 +2634,8 @@
       "appExposeMasterNodePortEnabledTag": "已开启（作业结束后自动删除）",
       "appExposeMasterNodePortDisabledTag": "未开启",
       "appAdvGroupSchedulingLabels": "调度与标签",
-      "appExtraPullSecretsLabel": "附加拉取 Secret（逗号分隔）",
+      "appExtraPullSecretsLabel": "附加拉取 Secret",
+      "appExtraPullSecretsPlaceholder": "选择或输入 Secret，回车添加",
       "appSplitNodeSelectorLabel": "分别配置 Master 与 Worker 节点选择器",
       "appMasterNodeSelectorLabel": "Master 节点选择器（key=value 每行一条）",
       "appWorkerNodeSelectorLabel": "Worker 节点选择器（key=value 每行一条）",
@@ -2649,7 +2654,9 @@
       "appEnvRefConfigMapPlaceholder": "ConfigMap 名称",
       "appEnvFromConfigMapLabel": "EnvFrom ConfigMap（整批导入）",
       "appEnvFromSecretLabel": "EnvFrom Secret（整批导入）",
-      "appExtraConfigMapsLabel": "附加 ConfigMap 挂载条目",
+      "appExtraConfigMapsLabel": "额外文件挂载（附加 ConfigMap）",
+      "appExtraConfigMapsHint": "挂载非引擎配套文件到自定义容器路径，不影响引擎主配置。",
+      "appExtraConfigMapsDetail": "用于向作业容器额外挂载业务或环境配套配置文件（如 core-site.xml、hdfs-site.xml、hive-site.xml、krb5.conf、SSL 证书或业务字典），可自由指定容器路径（如 /etc/hadoop/conf/core-site.xml、/etc/krb5.conf），与上方引擎核心配置互不覆盖、可同时使用。",
       "appAddExtraConfigMap": "添加挂载条目",
       "appExtraCmModeLabel": "挂载模式",
       "appExtraCmModeRef": "引用已有",

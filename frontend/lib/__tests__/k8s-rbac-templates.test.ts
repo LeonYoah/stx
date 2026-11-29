@@ -166,13 +166,13 @@ describe('k8s-rbac-templates', () => {
 
   it('renders token and kubeconfig commands with custom manager SA', () => {
     expect(renderK8sTokenCommand('ns-a', 'ops-stx')).toBe(
-      'kubectl -n ns-a create token ops-stx --duration=8760h',
+      'kubectl -n ns-a create token ops-stx --duration=87600h',
     );
     expect(renderK8sExportKubeconfigCommand()).toBe(
       'kubectl config view --raw --flatten --minify',
     );
     const kcCmd = renderK8sGenerateKubeconfigCommand('ns-a', 'ops-stx');
-    expect(kcCmd).toContain('create token ops-stx --duration=8760h');
+    expect(kcCmd).toContain('create token ops-stx --duration=87600h');
     expect(kcCmd).toContain('certificate-authority-data');
     expect(kcCmd).toContain('namespace: ns-a');
   });

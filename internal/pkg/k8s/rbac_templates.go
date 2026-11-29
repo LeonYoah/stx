@@ -262,7 +262,7 @@ roleRef:
 func RenderTokenCommand(namespace string, managerSA ...string) string {
 	ns := normalizeTemplateNamespace(namespace)
 	manager := normalizeManagerSA(managerSA...)
-	return fmt.Sprintf("kubectl -n %s create token %s --duration=8760h", ns, manager)
+	return fmt.Sprintf("kubectl -n %s create token %s --duration=87600h", ns, manager)
 }
 
 func RenderKubeconfigCommand(namespace string, managerSA ...string) string {
@@ -270,7 +270,7 @@ func RenderKubeconfigCommand(namespace string, managerSA ...string) string {
 	manager := normalizeManagerSA(managerSA...)
 	return fmt.Sprintf(`SERVER=$(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}')
 CA=$(kubectl config view --raw --minify --flatten -o jsonpath='{.clusters[0].cluster.certificate-authority-data}')
-TOKEN=$(kubectl -n %s create token %s --duration=8760h)
+TOKEN=$(kubectl -n %s create token %s --duration=87600h)
 cat <<EOF
 apiVersion: v1
 kind: Config

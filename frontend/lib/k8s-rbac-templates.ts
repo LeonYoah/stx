@@ -266,7 +266,7 @@ export function renderK8sTokenCommand(
 ): string {
   const ns = normalizeNamespace(namespace);
   const manager = normalizeManagerSA(managerServiceAccount);
-  return `kubectl -n ${ns} create token ${manager} --duration=8760h`;
+  return `kubectl -n ${ns} create token ${manager} --duration=87600h`;
 }
 
 export function renderK8sExportKubeconfigCommand(): string {
@@ -281,7 +281,7 @@ export function renderK8sGenerateKubeconfigCommand(
   const manager = normalizeManagerSA(managerServiceAccount);
   return `SERVER=$(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}')
 CA=$(kubectl config view --raw --minify --flatten -o jsonpath='{.clusters[0].cluster.certificate-authority-data}')
-TOKEN=$(kubectl -n ${ns} create token ${manager} --duration=8760h)
+TOKEN=$(kubectl -n ${ns} create token ${manager} --duration=87600h)
 cat <<EOF
 apiVersion: v1
 kind: Config

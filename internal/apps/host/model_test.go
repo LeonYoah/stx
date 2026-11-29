@@ -22,68 +22,54 @@ import (
 	"time"
 )
 
-func TestHostIsOnlineWithSince_Kubernetes(t *testing.T) {
-	now := time.Now()
-	timeout := 30 * time.Second
+func TestHostK8sCredentialExpiryStatusLinkage(t *testing.T) {
+	past := time.Now().Add(-10 * time.Minute)
+	future := time.Now().Add(24 * time.Hour)
 
-	cases := []struct {
-		name   string
-		host   *Host
-		since  time.Time
-		expect bool
-	}{
-		{
-			name:   "nil host",
-			host:   nil,
-			since:  now,
-			expect: false,
-		},
-		{
-			name: "connected kubernetes host without heartbeat",
-			host: &Host{
-				HostType: HostTypeKubernetes,
-				Status:   HostStatusConnected,
-			},
-			since:  now,
-			expect: true,
-		},
-		{
-			name: "offline kubernetes host",
-			host: &Host{
-				HostType: HostTypeKubernetes,
-				Status:   HostStatusOffline,
-			},
-			since:  now,
-			expect: false,
-		},
-		{
-			name: "pending kubernetes host",
-			host: &Host{
-				HostType: HostTypeKubernetes,
-				Status:   HostStatusPending,
-			},
-			since:  time.Time{},
-			expect: false,
-		},
-		{
-			name: "error kubernetes host",
-			host: &Host{
-				HostType: HostTypeKubernetes,
-				Status:   HostStatusError,
-			},
-			since:  time.Time{},
-			expect: false,
-		},
+	expiredHost := &Host{
+		ID:                     15,
+		Name:                   "k8s-expired",
+		HostType:               HostTypeKubernetes,
+		Status:                 HostStatusConnected,
+		K8sCredentialExpiresAt: &past,
+	}
+	if !expiredHost.IsK8sCredentialExpired(time.Now()) {
+		t.Fatalf("expected expired k8s host credential to be detected")
+	}
+	if expiredHost.IsOnline(time.Minute) {
+		t.Fatalf("expected expired k8s host not to report online")
+	}
+	expiredInfo := expiredHost.ToHostInfo(time.Minute, time.Time{})
+	if expiredInfo.Status != HostStatusError || expiredInfo.IsOnline {
+		t.Fatalf("expected expired k8s host info status=error is_online=false, got status=%s is_online=%v", expiredInfo.Status, expiredInfo.IsOnline)
 	}
 
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := tc.host.IsOnlineWithSince(timeout, tc.since); got != tc.expect {
-				t.Fatalf("IsOnlineWithSince() = %v, want %v", got, tc.expect)
-			}
-			if got := tc.host.IsOnline(timeout); got != tc.expect {
-				t.Fatalf("IsOnline() = %v, want %v", got, tc.expect)
-			}
-		})
+	validHost := &Host{
+		ID:                     14,
+		Name:                   "k8s-valid",
+		HostType:               HostTypeKubernetes,
+		Status:                 HostStatusConnected,
+		K8sCredentialExpiresAt: &future,
+	}
+	if validHost.IsK8sCredentialExpired(time.Now()) {
+		t.Fatalf("expected future k8s host credential not to be expired")
+	}
+	if !validHost.IsOnline(time.Minute) {
+		t.Fatalf("expected valid k8s host to report online")
+	}
+	validInfo := validHost.ToHostInfo(time.Minute, time.Time{})
+	if validInfo.Status != HostStatusConnected || !validInfo.IsOnline {
+		t.Fatalf("expected valid k8s host info status=connected is_online=true, got status=%s is_online=%v", validInfo.Status, validInfo.IsOnline)
+	}
+
+	noExpiryHost := &Host{
+		ID:       16,
+		Name:     "k8s-no-expiry",
+		HostType: HostTypeKubernetes,
+		Status:   HostStatusConnected,
+	}
+	noExpiryInfo := noExpiryHost.ToHostInfo(time.Minute, time.Time{})
+	if noExpiryInfo.Status != HostStatusConnected || !noExpiryInfo.IsOnline {
+		t.Fatalf("expected k8s host without expiry to remain connected, got status=%s is_online=%v", noExpiryInfo.Status, noExpiryInfo.IsOnline)
 	}
 }

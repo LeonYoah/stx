@@ -65,7 +65,13 @@ import {formatDateTz} from '@/lib/timezone';
 import {cn} from '@/lib/utils';
 import {TruncatedText} from '@/components/common/layout';
 import layout from '@/components/common/layout/list-detail.module.css';
-import {getHostStatusLabel, getK8sPermissionModeLabel} from './host-status';
+import {
+  getHostStatusBadgeVariant,
+  getHostStatusLabel,
+  getK8sCredentialExpiryState,
+  getK8sPermissionModeLabel,
+  isK8sCredentialExpired,
+} from './host-status';
 
 interface HostTableProps {
   hosts: HostInfo[];
@@ -92,23 +98,6 @@ function getHostTypeIcon(hostType: HostType) {
       return <Cloud className='size-3.5' aria-hidden />;
     default:
       return <Server className='size-3.5' aria-hidden />;
-  }
-}
-
-function getStatusBadgeVariant(
-  status: HostStatus,
-): 'default' | 'secondary' | 'destructive' | 'outline' {
-  switch (status) {
-    case HostStatus.CONNECTED:
-      return 'default';
-    case HostStatus.PENDING:
-      return 'secondary';
-    case HostStatus.OFFLINE:
-      return 'outline';
-    case HostStatus.ERROR:
-      return 'destructive';
-    default:
-      return 'secondary';
   }
 }
 
@@ -265,6 +254,7 @@ export function HostTable({
               {(host.host_type === HostType.BARE_METAL ||
                 host.host_type === HostType.KUBERNETES) &&
               host.status === HostStatus.PENDING &&
+              !isK8sCredentialExpired(host) &&
               onInstallAgent ? (
                 <TooltipProvider>
                   <Tooltip>
@@ -289,7 +279,7 @@ export function HostTable({
                   </Tooltip>
                 </TooltipProvider>
               ) : (
-                <Badge variant={getStatusBadgeVariant(host.status)}>
+                <Badge variant={getHostStatusBadgeVariant(host)}>
                   {getHostStatusLabel(host, t)}
                 </Badge>
               )}
@@ -303,6 +293,12 @@ export function HostTable({
                   {host.k8s_permission_mode === 'insufficient' ? (
                     <span className='text-[11px] font-medium text-destructive'>
                       {getK8sPermissionModeLabel(host.k8s_permission_mode, t)}
+                    </span>
+                  ) : null}
+                  {getK8sCredentialExpiryState(host.k8s_credential_expires_at) ===
+                  'expiring_soon' ? (
+                    <span className='text-[11px] font-medium text-amber-600 dark:text-amber-400'>
+                      {t('host.k8sCredentialExpiringSoon')}
                     </span>
                   ) : null}
                 </div>

@@ -456,4 +456,42 @@ describe('Kubernetes Host Onboarding, Dual-SA Split, Rotation & Cleanup', () => 
     fireEvent.click(screen.getByTestId('k8s-delete-include-runner'));
     expect(cleanupPanel.textContent).toContain('kubectl -n seatunnel-full delete serviceaccount seatunnel-runner');
   });
+
+  it('HostTable links K8s credential expiry to status badge and expiring-soon hint', () => {
+    const expiringSoon = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+    const expiredHost = makeK8sHost({
+      id: 51,
+      name: 'k8s-expired',
+      k8s_credential_expires_at: '2020-01-01T00:00:00Z',
+    });
+    const expiringHost = makeK8sHost({
+      id: 52,
+      name: 'k8s-expiring',
+      k8s_credential_expires_at: expiringSoon,
+    });
+
+    render(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <HostTable
+          hosts={[expiredHost, expiringHost]}
+          selectedIds={new Set()}
+          pageAllSelected={false}
+          pageSomeSelected={false}
+          onToggleSelect={vi.fn()}
+          onToggleSelectPage={vi.fn()}
+          onViewDetail={vi.fn()}
+          onEdit={vi.fn()}
+          onDelete={vi.fn()}
+        />
+      </NextIntlClientProvider>,
+    );
+
+    const expiredRow = screen.getByTestId('host-row-51');
+    expect(expiredRow).toHaveTextContent(zh.host.statuses.credentialExpired);
+    expect(expiredRow).not.toHaveTextContent(zh.host.statuses.connected);
+
+    const expiringRow = screen.getByTestId('host-row-52');
+    expect(expiringRow).toHaveTextContent(zh.host.statuses.connected);
+    expect(expiringRow).toHaveTextContent(zh.host.k8sCredentialExpiringSoon);
+  });
 });

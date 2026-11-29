@@ -61,12 +61,14 @@ import {K8sKubeconfigField} from './K8sKubeconfigField';
 import {K8sRBACTemplateSection} from './K8sRBACTemplateSection';
 import {RotateK8sCredentialDialog} from './RotateK8sCredentialDialog';
 import {
+  getHostStatusBadgeVariant,
   getHostStatusLabel,
   getK8sAccessModeLabel,
   getK8sConnectErrorHint,
   getK8sCredentialExpiryState,
   getK8sPermissionModeLabel,
   getK8sRbacScopeLabel,
+  isK8sCredentialExpired,
   isK8sRbacRequired,
 } from './host-status';
 
@@ -107,23 +109,6 @@ function formatDateTime(dateStr: string | null | undefined): string {
     return '-';
   }
   return formatDateTimeTz(dateStr);
-}
-
-function getStatusBadgeVariant(
-  status: HostStatus,
-): 'default' | 'secondary' | 'destructive' | 'outline' {
-  switch (status) {
-    case HostStatus.CONNECTED:
-      return 'default';
-    case HostStatus.PENDING:
-      return 'secondary';
-    case HostStatus.OFFLINE:
-      return 'outline';
-    case HostStatus.ERROR:
-      return 'destructive';
-    default:
-      return 'secondary';
-  }
 }
 
 function getUninstallCommand(installCmd: string): string {
@@ -475,7 +460,7 @@ export function HostDetail({
             <div className='space-y-4' data-testid='host-detail-edit-form'>
               <section className={cn(layout.detailSection, layout.detailSectionFirst)}>
                 <div className='flex flex-wrap items-center gap-2'>
-                  <Badge variant={getStatusBadgeVariant(host.status)}>
+                  <Badge variant={getHostStatusBadgeVariant(host)}>
                     {getHostStatusLabel(host, t)}
                   </Badge>
                   <Badge
@@ -793,10 +778,11 @@ export function HostDetail({
               <section className={cn(layout.detailSection, layout.detailSectionFirst)}>
                 <div className='flex flex-wrap items-center gap-2'>
                   <Badge
-                    variant={getStatusBadgeVariant(host.status)}
+                    variant={getHostStatusBadgeVariant(host)}
                     className='gap-1.5'
                   >
-                    {host.status === HostStatus.CONNECTED ? (
+                    {host.status === HostStatus.CONNECTED &&
+                    !isK8sCredentialExpired(host) ? (
                       <span className='relative flex size-1.5'>
                         <span className='absolute inline-flex size-full animate-ping rounded-full bg-emerald-400 opacity-75' />
                         <span className='relative inline-flex size-1.5 rounded-full bg-emerald-500' />

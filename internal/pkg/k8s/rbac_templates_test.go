@@ -154,7 +154,7 @@ func TestRenderMinimalRBACYAML(t *testing.T) {
 	if docCoversRule(managerRole, "", "secrets", "get") || docCoversRule(managerRole, "", "services/proxy", "get") || docCoversRule(managerRole, "", "pods/proxy", "get") {
 		t.Fatalf("default control-plane role must not include secrets or proxy subresources")
 	}
-	if cmd := RenderTokenCommand("seatunnel-prod"); cmd != "kubectl -n seatunnel-prod create token stx-manager --duration=8760h" {
+	if cmd := RenderTokenCommand("seatunnel-prod"); cmd != "kubectl -n seatunnel-prod create token stx-manager --duration=87600h" {
 		t.Fatalf("unexpected token command: %q", cmd)
 	}
 
@@ -181,7 +181,7 @@ func TestRenderMinimalRBACYAML(t *testing.T) {
 	if docCoversRule(optRole, "", "services/proxy", "get") || docCoversRule(optRole, "", "pods/proxy", "get") {
 		t.Fatalf("control-plane YAML must never include services/proxy or pods/proxy")
 	}
-	if kcCmd := RenderKubeconfigCommand("seatunnel-prod", "ops-stx"); !strings.Contains(kcCmd, "create token ops-stx") || !strings.Contains(kcCmd, "certificate-authority-data") {
+	if kcCmd := RenderKubeconfigCommand("seatunnel-prod", "ops-stx"); !strings.Contains(kcCmd, "create token ops-stx --duration=87600h") || !strings.Contains(kcCmd, "certificate-authority-data") {
 		t.Fatalf("unexpected kubeconfig cmd: %q", kcCmd)
 	}
 }

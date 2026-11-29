@@ -1178,7 +1178,8 @@
       "pendingFilter": "Pending",
       "connected": "Online",
       "offline": "Offline",
-      "error": "Error"
+      "error": "Error",
+      "credentialExpired": "Credential Expired"
     },
     "agentStatuses": {
       "notInstalled": "Not Installed",

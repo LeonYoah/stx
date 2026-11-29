@@ -112,6 +112,13 @@ func (Host) TableName() string {
 	return "hosts"
 }
 
+func (h *Host) IsK8sCredentialExpired(now time.Time) bool {
+	if h == nil || h.HostType != HostTypeKubernetes || h.K8sCredentialExpiresAt == nil {
+		return false
+	}
+	return !h.K8sCredentialExpiresAt.After(now)
+}
+
 func (h *Host) IsOnline(timeout time.Duration) bool {
 	return h.IsOnlineWithSince(timeout, time.Time{})
 }
@@ -121,7 +128,7 @@ func (h *Host) IsOnlineWithSince(timeout time.Duration, since time.Time) bool {
 		return false
 	}
 	if h.HostType == HostTypeKubernetes {
-		return h.Status == HostStatusConnected
+		return h.Status == HostStatusConnected && !h.IsK8sCredentialExpired(time.Now())
 	}
 	if h.LastHeartbeat == nil {
 		return false
@@ -237,7 +244,11 @@ func (h *Host) ToHostInfo(heartbeatTimeout time.Duration, since time.Time) *Host
 		info.DockerTLSEnabled = h.DockerTLSEnabled
 		info.DockerVersion = h.DockerVersion
 	case HostTypeKubernetes:
-		info.IsOnline = h.Status == HostStatusConnected
+		expired := h.IsK8sCredentialExpired(time.Now())
+		if expired && h.Status == HostStatusConnected {
+			info.Status = HostStatusError
+		}
+		info.IsOnline = info.Status == HostStatusConnected && !expired
 		info.K8sAPIURL = h.K8sAPIURL
 		info.K8sNamespace = h.K8sNamespace
 		info.K8sVersion = h.K8sVersion

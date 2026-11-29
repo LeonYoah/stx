@@ -1178,7 +1178,8 @@
       "pendingFilter": "待接入",
       "connected": "在线",
       "offline": "离线",
-      "error": "异常"
+      "error": "异常",
+      "credentialExpired": "凭据已过期"
     },
     "agentStatuses": {
       "notInstalled": "未安装",

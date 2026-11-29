@@ -490,7 +490,7 @@ export function K8sNodesPanel({clusterId, cluster, readOnly = false, refreshTrig
           onDownload={async () => {
             await services.cluster.downloadK8sPodLogs(clusterId, logPod);
           }}
-          capabilities={{modes: true, allMode: false, filter: false, date: false}}
+          capabilities={{modes: true, filter: false, date: false}}
         />
       ) : null}
     </div>

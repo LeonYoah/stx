@@ -19,8 +19,10 @@ package cluster
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -229,5 +231,92 @@ func TestDownloadNodeLogs_DefaultsToAllAndRedactsSecrets(t *testing.T) {
 	}
 	if sender.lastParams["mode"] != "tail" || sender.lastParams["lines"] != "1000" || sender.lastParams["filter"] != "WARN" || sender.lastParams["date"] != "2026-11-29" {
 		t.Fatalf("unexpected filtered params: %+v", sender.lastParams)
+	}
+}
+
+type chunkedNodeLogSender struct {
+	fullContent string
+	calls       int
+}
+
+func (s *chunkedNodeLogSender) SendCommand(_ context.Context, _, _ string, params map[string]string) (bool, string, error) {
+	s.calls++
+	if params["mode"] != "chunk" {
+		return true, s.fullContent, nil
+	}
+	offset, _ := strconv.ParseInt(params["offset"], 10, 64)
+	limit, _ := strconv.ParseInt(params["limit_bytes"], 10, 64)
+	total := int64(len(s.fullContent))
+	if offset >= total {
+		b, _ := json.Marshal(nodeLogChunkPayload{Offset: offset, NextOffset: total, FileSize: total, EOF: true})
+		return true, string(b), nil
+	}
+	end := offset + limit
+	if end > total {
+		end = total
+	}
+	b, _ := json.Marshal(nodeLogChunkPayload{
+		Logs:       s.fullContent[offset:end],
+		Offset:     offset,
+		NextOffset: end,
+		FileSize:   total,
+		EOF:        end >= total,
+	})
+	return true, string(b), nil
+}
+
+func TestDownloadNodeLogs_ChunkedStreamExceeds500KBAndRedacts(t *testing.T) {
+	ctx := context.Background()
+	svc := setupK8sAppTestService(t, fake.NewSimpleClientset())
+	now := time.Now()
+	svc.hostProvider = &fakeLogDownloadHostProvider{
+		hosts: map[uint]*HostInfo{
+			10: {ID: 10, AgentID: "agent-10", LastHeartbeat: &now},
+		},
+	}
+
+	var large strings.Builder
+	for i := 0; i < 18000; i++ {
+		if i == 15000 {
+			large.WriteString("2026-11-29 INFO token=secret-past-500kb-boundary\n")
+		} else {
+			large.WriteString("2026-11-29 INFO cluster node line payload 0123456789abcdef0123456789abcdef\n")
+		}
+	}
+	sender := &chunkedNodeLogSender{fullContent: large.String()}
+	svc.agentSender = sender
+
+	c := &Cluster{
+		Name:           "bm-chunk",
+		DeploymentMode: DeploymentModeHybrid,
+		Version:        "3.1.0",
+		InstallDir:     "/opt/seatunnel",
+	}
+	if err := svc.repo.Create(ctx, c); err != nil {
+		t.Fatalf("create cluster: %v", err)
+	}
+	if err := svc.repo.AddNode(ctx, &ClusterNode{ClusterID: c.ID, HostID: 10, Role: NodeRoleMasterWorker}); err != nil {
+		t.Fatalf("add node: %v", err)
+	}
+
+	handler := NewHandler(svc, nil)
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.GET("/api/v1/clusters/:id/nodes/:nodeId/logs/download", handler.DownloadNodeLogs)
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/clusters/1/nodes/1/logs/download", nil)
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("chunked node download failed: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if sender.calls < 3 {
+		t.Fatalf("expected multi-chunk fetches (>1MB), got %d calls", sender.calls)
+	}
+	if rec.Body.Len() <= 1024*1024 {
+		t.Fatalf("expected downloaded body > 1MB (breaking 500KB limit), got %d bytes", rec.Body.Len())
+	}
+	if strings.Contains(rec.Body.String(), "secret-past-500kb-boundary") || !strings.Contains(rec.Body.String(), "token=******") {
+		t.Fatalf("expected secret past 500KB boundary to be redacted")
 	}
 }

@@ -67,7 +67,6 @@
     "logRangeSelect": "Log range",
     "logRangeTail": "Last {count} lines",
     "logRangeHead": "First {count} lines",
-    "logRangeAll": "All (up to 500KB)",
     "logServerFilter": "Server grep filter",
     "logServerFilterHint": "Filtered on the node agent before transfer for large files.",
     "fileUpload": {

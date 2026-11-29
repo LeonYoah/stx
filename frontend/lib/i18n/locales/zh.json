@@ -67,7 +67,6 @@
     "logRangeSelect": "日志范围",
     "logRangeTail": "末尾 {count} 行",
     "logRangeHead": "开头 {count} 行",
-    "logRangeAll": "全部（最多 500KB）",
     "logServerFilter": "服务端过滤（grep）",
     "logServerFilterHint": "由节点 Agent 在读取前过滤，适合超大日志文件。",
     "fileUpload": {

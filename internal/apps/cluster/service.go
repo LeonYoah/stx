@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"github.com/LeonYoah/stx/internal/pkg/infra"
 	"github.com/LeonYoah/stx/internal/pkg/k8s"
 	"github.com/LeonYoah/stx/internal/pkg/locale"
@@ -2608,36 +2609,36 @@ type GetNodeLogsRequest struct {
 	Date   string `json:"date" form:"date"`
 }
 
-func (s *Service) GetNodeLogs(ctx context.Context, clusterID uint, nodeID uint, req *GetNodeLogsRequest) (string, error) {
+func (s *Service) resolveNodeLogTarget(ctx context.Context, clusterID uint, nodeID uint) (string, string, error) {
 	node, err := s.repo.GetNodeByID(ctx, nodeID)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 
 	if node.ClusterID != clusterID {
-		return "", ErrNodeNotFound
+		return "", "", ErrNodeNotFound
 	}
 
 	cluster, err := s.repo.GetByID(ctx, clusterID, false)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 
 	if s.hostProvider == nil {
-		return "", fmt.Errorf("host provider not configured")
+		return "", "", fmt.Errorf("host provider not configured")
 	}
 
 	hostInfo, err := s.hostProvider.GetHostByID(ctx, node.HostID)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 
 	if !hostInfo.IsOnline(s.heartbeatTimeout) {
-		return "", fmt.Errorf("host is offline")
+		return "", "", fmt.Errorf("host is offline")
 	}
 
 	if s.agentSender == nil || hostInfo.AgentID == "" {
-		return "", fmt.Errorf("agent sender not configured")
+		return "", "", fmt.Errorf("agent sender not configured")
 	}
 
 	installDir := strings.TrimSpace(node.InstallDir)
@@ -2662,6 +2663,15 @@ func (s *Service) GetNodeLogs(ctx context.Context, clusterID uint, nodeID uint, 
 		}
 	}
 
+	return hostInfo.AgentID, logFile, nil
+}
+
+func (s *Service) GetNodeLogs(ctx context.Context, clusterID uint, nodeID uint, req *GetNodeLogsRequest) (string, error) {
+	agentID, logFile, err := s.resolveNodeLogTarget(ctx, clusterID, nodeID)
+	if err != nil {
+		return "", err
+	}
+
 	lines := req.Lines
 	if lines <= 0 {
 		lines = 100
@@ -2683,7 +2693,7 @@ func (s *Service) GetNodeLogs(ctx context.Context, clusterID uint, nodeID uint, 
 		params["date"] = req.Date
 	}
 
-	success, message, err := s.agentSender.SendCommand(ctx, hostInfo.AgentID, "get_logs", params)
+	success, message, err := s.agentSender.SendCommand(ctx, agentID, "get_logs", params)
 	if err != nil {
 		return "", fmt.Errorf("failed to get logs: %v", err)
 	}
@@ -2693,6 +2703,190 @@ func (s *Service) GetNodeLogs(ctx context.Context, clusterID uint, nodeID uint, 
 	}
 
 	return message, nil
+}
+
+type nodeLogChunkPayload struct {
+	Logs       string `json:"logs"`
+	Offset     int64  `json:"offset"`
+	NextOffset int64  `json:"next_offset"`
+	FileSize   int64  `json:"file_size"`
+	EOF        bool   `json:"eof"`
+}
+
+func parseNodeLogChunkPayload(raw string) (*nodeLogChunkPayload, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if !strings.HasPrefix(trimmed, "{") {
+		return nil, false
+	}
+	var payload nodeLogChunkPayload
+	if err := json.Unmarshal([]byte(trimmed), &payload); err != nil {
+		return nil, false
+	}
+	if !payload.EOF && payload.NextOffset <= 0 && payload.FileSize <= 0 && payload.Logs == "" {
+		return nil, false
+	}
+	return &payload, true
+}
+
+const nodeLogDownloadChunkSize = 512 * 1024
+
+type chunkedNodeLogsReader struct {
+	ctx        context.Context
+	sender     AgentCommandSender
+	agentID    string
+	logFile    string
+	filter     string
+	date       string
+	nextOffset int64
+	remaining  int64
+	eof        bool
+	buf        string
+	pos        int
+}
+
+func (r *chunkedNodeLogsReader) Read(p []byte) (int, error) {
+	for {
+		if r.pos < len(r.buf) {
+			n := copy(p, r.buf[r.pos:])
+			r.pos += n
+			return n, nil
+		}
+		if r.eof || r.remaining <= 0 {
+			return 0, io.EOF
+		}
+		limit := int64(nodeLogDownloadChunkSize)
+		if limit > r.remaining {
+			limit = r.remaining
+		}
+		params := map[string]string{
+			"log_file":    r.logFile,
+			"mode":        "chunk",
+			"offset":      strconv.FormatInt(r.nextOffset, 10),
+			"limit_bytes": strconv.FormatInt(limit, 10),
+		}
+		if r.filter != "" {
+			params["filter"] = r.filter
+		}
+		if r.date != "" {
+			params["date"] = r.date
+		}
+		success, message, err := r.sender.SendCommand(r.ctx, r.agentID, "get_logs", params)
+		if err != nil {
+			return 0, fmt.Errorf("failed to get logs: %w", err)
+		}
+		if !success {
+			return 0, fmt.Errorf("failed to get logs: %s", message)
+		}
+		payload, ok := parseNodeLogChunkPayload(message)
+		if !ok {
+			return 0, io.EOF
+		}
+		if payload.NextOffset <= r.nextOffset && !payload.EOF {
+			r.eof = true
+		} else {
+			r.nextOffset = payload.NextOffset
+			r.eof = payload.EOF || (payload.FileSize > 0 && payload.NextOffset >= payload.FileSize)
+		}
+		chunk := payload.Logs
+		if int64(len(chunk)) > r.remaining {
+			chunk = chunk[:r.remaining]
+			r.eof = true
+		}
+		r.remaining -= int64(len(chunk))
+		r.buf = chunk
+		r.pos = 0
+	}
+}
+
+func (r *chunkedNodeLogsReader) Close() error {
+	r.eof = true
+	r.buf = ""
+	return nil
+}
+
+func (s *Service) OpenNodeLogsDownload(ctx context.Context, clusterID uint, nodeID uint, req *GetNodeLogsRequest) (io.ReadCloser, error) {
+	if req == nil {
+		req = &GetNodeLogsRequest{}
+	}
+	trimmedMode := strings.ToLower(strings.TrimSpace(req.Mode))
+	if trimmedMode != "" && trimmedMode != "all" {
+		logs, err := s.GetNodeLogs(ctx, clusterID, nodeID, req)
+		if err != nil {
+			return nil, err
+		}
+		return io.NopCloser(strings.NewReader(logs)), nil
+	}
+	if req.Lines > 0 {
+		effective := *req
+		if trimmedMode == "" {
+			effective.Mode = "tail"
+		}
+		logs, err := s.GetNodeLogs(ctx, clusterID, nodeID, &effective)
+		if err != nil {
+			return nil, err
+		}
+		return io.NopCloser(strings.NewReader(logs)), nil
+	}
+
+	agentID, logFile, err := s.resolveNodeLogTarget(ctx, clusterID, nodeID)
+	if err != nil {
+		return nil, err
+	}
+
+	params := map[string]string{
+		"log_file":    logFile,
+		"mode":        "chunk",
+		"offset":      "0",
+		"limit_bytes": strconv.Itoa(nodeLogDownloadChunkSize),
+	}
+	if req.Filter != "" {
+		params["filter"] = req.Filter
+	}
+	if req.Date != "" {
+		params["date"] = req.Date
+	}
+
+	success, message, err := s.agentSender.SendCommand(ctx, agentID, "get_logs", params)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get logs: %w", err)
+	}
+	if !success {
+		return nil, fmt.Errorf("failed to get logs: %s", message)
+	}
+
+	firstChunk, ok := parseNodeLogChunkPayload(message)
+	if !ok {
+		fallbackReq := &GetNodeLogsRequest{
+			Mode:   "all",
+			Filter: req.Filter,
+			Date:   req.Date,
+		}
+		logs, fallbackErr := s.GetNodeLogs(ctx, clusterID, nodeID, fallbackReq)
+		if fallbackErr != nil {
+			return nil, fallbackErr
+		}
+		return io.NopCloser(strings.NewReader(logs)), nil
+	}
+
+	maxBytes := k8s.MaxPodLogDownloadBytes
+	initial := firstChunk.Logs
+	eof := firstChunk.EOF || (firstChunk.FileSize > 0 && firstChunk.NextOffset >= firstChunk.FileSize)
+	if int64(len(initial)) >= maxBytes {
+		initial = initial[:maxBytes]
+		eof = true
+	}
+	return &chunkedNodeLogsReader{
+		ctx:        ctx,
+		sender:     s.agentSender,
+		agentID:    agentID,
+		logFile:    logFile,
+		filter:     req.Filter,
+		date:       req.Date,
+		nextOffset: firstChunk.NextOffset,
+		remaining:  maxBytes - int64(len(initial)),
+		eof:        eof,
+		buf:        initial,
+	}, nil
 }
 
 func (s *Service) GetNodeByHostAndInstallDirAndRole(ctx context.Context, hostID uint, installDir, role string) (clusterID, nodeID uint, found bool, err error) {

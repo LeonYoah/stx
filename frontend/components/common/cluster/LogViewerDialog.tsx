@@ -56,7 +56,6 @@ export interface LogFetchResult {
 
 export interface LogViewerCapabilities {
   modes?: boolean;
-  allMode?: boolean;
   filter?: boolean;
   date?: boolean;
 }
@@ -73,7 +72,6 @@ interface LogViewerDialogProps {
 
 const ALL_CAPABILITIES: Required<LogViewerCapabilities> = {
   modes: true,
-  allMode: true,
   filter: true,
   date: true,
 };
@@ -82,9 +80,6 @@ const TAIL_RANGE_PRESETS = [200, 1000, 2000, 5000, 10000] as const;
 const HEAD_RANGE_PRESETS = [200, 1000, 5000] as const;
 
 function parseRangeKey(rangeKey: string): {mode: string; lines: number} {
-  if (rangeKey === 'all') {
-    return {mode: 'all', lines: 2000};
-  }
   const [modePart, linesPart] = rangeKey.split(':');
   const parsedLines = Number(linesPart);
   return {
@@ -139,14 +134,8 @@ export function LogViewerDialog({
         });
       }
     }
-    if (caps.modes && caps.allMode) {
-      options.push({
-        value: 'all',
-        label: t('common.logRangeAll'),
-      });
-    }
     return options;
-  }, [caps.allMode, caps.modes, t]);
+  }, [caps.modes, t]);
 
   const buildCurrentParams = useCallback(
     (): LogFetchParams => ({
@@ -262,7 +251,7 @@ export function LogViewerDialog({
           refreshTestId='cluster-log-refresh-btn'
           toolbarLeftExtra={
             <>
-              <div className='w-[132px]'>
+              <div className='w-[148px]'>
                 <Select
                   aria-label={t('common.logRangeSelect')}
                   data-testid='log-range-select'

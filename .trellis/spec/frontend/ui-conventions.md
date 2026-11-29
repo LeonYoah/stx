@@ -140,6 +140,7 @@
   | 状态标签 | 见 §9 |
 
 - **可访问名称（强制）**：`Select` / `Combobox` 的可见 `label` 可为可选，但**去掉可见标签后必须仍有可见标签或 `aria-label` 之一**，控件不得缺少可访问名称；纯图标按钮同理必须传 `aria-label`（含大盘头部范围选择）。
+- **Arc `Select` 弹层自适应宽度与触发器预留（防挤压换行）**：`components/arc/select/select.module.css` 的 `.content` 必须保持 `width: max-content; min-width: var(--radix-select-trigger-width); max-width: min(24rem, calc(100vw - 20px))`，`.item` 保持单行 `white-space: nowrap`（超长文本在 `max-width` 处省略），禁止将 `.content` 宽度锁死等于触发器宽度（受 `components/arc/select/__tests__/select-width.test.ts` 回归门禁保护）；工具栏中的窄 `Select` 触发器也应为最长选中态文案预留足够宽度，避免触发器自身高频出现 `...` 截断。
 - **表单控件同行与操作按钮对齐（外层标签 + 内层 `items-center` + `size='md'`）**：
   - `Input` / `Select` / `Combobox` 表单区默认且唯一控件高度为 `--control-height-md`（**34px**）；当它们与 `Button`、`CopyButton` 或 `SegmentedControl`（**38px**）同处一行时，同行操作按钮统一传 `size='md'`（**34px**）；`CopyButton` 默认 `size='sm'`（**30px**）仅用于密集工具栏与卡片头部，与表单控件同行配对时必须传 `size='md'`。
   - **禁止**把自带内部上 `label` + 下 `error/description` 的表单控件直接与裸按钮并排并用 `pt-5` / `sm:pt-5` 等固定顶距硬猜标签高度（实际标签与间距约 `27.6px`，底部 `error/description` 还会把 `items-end` 按钮拽偏），也**禁止**依赖空 `label=''` 占位。

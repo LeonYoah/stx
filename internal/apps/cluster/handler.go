@@ -1432,16 +1432,14 @@ func (h *Handler) DownloadNodeLogs(c *gin.Context) {
 	req.Mode = strings.TrimSpace(c.Query("mode"))
 	req.Filter = c.Query("filter")
 	req.Date = c.Query("date")
-	if req.Mode == "" && req.Lines <= 0 {
-		req.Mode = "all"
-	}
 
-	logs, err := h.service.GetNodeLogs(c.Request.Context(), uint(clusterID), uint(nodeID), req)
+	stream, err := h.service.OpenNodeLogsDownload(c.Request.Context(), uint(clusterID), uint(nodeID), req)
 	if err != nil {
 		statusCode := h.getStatusCodeForError(err)
 		c.JSON(statusCode, GetNodeLogsResponse{ErrorMsg: err.Error()})
 		return
 	}
+	defer stream.Close()
 
 	filename := fmt.Sprintf("stx-cluster-%d-node-%d.log", clusterID, nodeID)
 	c.Header("Content-Type", "text/plain; charset=utf-8")
@@ -1449,7 +1447,7 @@ func (h *Handler) DownloadNodeLogs(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
 	c.Header("X-STX-Log-Source", "agent-file")
 	c.Status(http.StatusOK)
-	_, _ = audit.StreamRedactedText(c.Writer, strings.NewReader(logs), k8s.MaxPodLogDownloadBytes)
+	_, _ = audit.StreamRedactedText(c.Writer, stream, k8s.MaxPodLogDownloadBytes)
 }
 
 type GetNodeJavaRuntimeResponse struct {

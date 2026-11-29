@@ -31,6 +31,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -1756,25 +1757,16 @@ func (a *Agent) handleCollectLogsCommand(ctx context.Context, cmd *pb.CommandReq
 		return executor.CreateErrorResponse(cmd.CommandId, "log_file parameter is required"), nil
 	}
 
-	// Parameters / 参数
 	lines := getParamInt(cmd.Parameters, "lines", 100)
 	if lines <= 0 {
 		lines = 100
 	}
-	if lines > 2000 {
-		lines = 2000 // Max 2000 lines / 最多 2000 行
+	if lines > 10000 {
+		lines = 10000
 	}
 
-	// mode: "tail" (default), "head", "all"
-	// mode: "tail"（默认）, "head", "all", "list"
 	mode := getParamString(cmd.Parameters, "mode", "tail")
-
-	// filter: grep pattern (optional)
-	// filter: grep 过滤模式（可选）
 	filter := getParamString(cmd.Parameters, "filter", "")
-
-	// date: specific date for rolling log files (e.g., "2025-12-18")
-	// date: 滚动日志文件的特定日期（如 "2025-12-18"）
 	date := getParamString(cmd.Parameters, "date", "")
 	startTimeRaw := getParamString(cmd.Parameters, "start_time", "")
 	endTimeRaw := getParamString(cmd.Parameters, "end_time", "")
@@ -1878,15 +1870,96 @@ func (a *Agent) handleCollectLogsCommand(ctx context.Context, cmd *pb.CommandReq
 	var err error
 
 	switch mode {
+	case "chunk":
+		offset, _ := strconv.ParseInt(strings.TrimSpace(getParamString(cmd.Parameters, "offset", "0")), 10, 64)
+		if offset < 0 {
+			offset = 0
+		}
+		limitBytes := getParamInt(cmd.Parameters, "limit_bytes", 512*1024)
+		if limitBytes < 1024 {
+			limitBytes = 1024
+		}
+		if limitBytes > 1024*1024 {
+			limitBytes = 1024 * 1024
+		}
+		fileSize := fileInfo.Size()
+		type logChunkPayload struct {
+			Logs       string `json:"logs"`
+			Offset     int64  `json:"offset"`
+			NextOffset int64  `json:"next_offset"`
+			FileSize   int64  `json:"file_size"`
+			EOF        bool   `json:"eof"`
+		}
+		if offset >= fileSize {
+			encoded, encErr := json.Marshal(logChunkPayload{
+				Logs:       "",
+				Offset:     offset,
+				NextOffset: fileSize,
+				FileSize:   fileSize,
+				EOF:        true,
+			})
+			if encErr != nil {
+				return executor.CreateErrorResponse(cmd.CommandId, fmt.Sprintf("Failed to encode log chunk: %v", encErr)), nil
+			}
+			reporter.Report(100, "Logs collected")
+			return executor.CreateSuccessResponse(cmd.CommandId, string(encoded)), nil
+		}
+		f, openErr := os.Open(actualLogFile)
+		if openErr != nil {
+			return executor.CreateErrorResponse(cmd.CommandId, fmt.Sprintf("Failed to open log file: %v", openErr)), nil
+		}
+		defer f.Close()
+		if _, seekErr := f.Seek(offset, io.SeekStart); seekErr != nil {
+			return executor.CreateErrorResponse(cmd.CommandId, fmt.Sprintf("Failed to seek log file: %v", seekErr)), nil
+		}
+		rawChunk, readErr := io.ReadAll(io.LimitReader(f, int64(limitBytes)))
+		if readErr != nil {
+			return executor.CreateErrorResponse(cmd.CommandId, fmt.Sprintf("Failed to read log chunk: %v", readErr)), nil
+		}
+		nextOffset := offset + int64(len(rawChunk))
+		eof := nextOffset >= fileSize || len(rawChunk) == 0
+		if !eof && filter != "" {
+			if lastNL := strings.LastIndexByte(string(rawChunk), '\n'); lastNL >= 0 {
+				rawChunk = rawChunk[:lastNL+1]
+				nextOffset = offset + int64(len(rawChunk))
+			}
+		}
+		chunkText := string(rawChunk)
+		if filter != "" && chunkText != "" {
+			hasTrailingNL := strings.HasSuffix(chunkText, "\n")
+			filteredLines := make([]string, 0)
+			for _, line := range strings.Split(strings.TrimSuffix(chunkText, "\n"), "\n") {
+				if strings.Contains(line, filter) {
+					filteredLines = append(filteredLines, line)
+				}
+			}
+			chunkText = strings.Join(filteredLines, "\n")
+			if chunkText != "" && hasTrailingNL {
+				chunkText += "\n"
+			}
+		}
+		encoded, encErr := json.Marshal(logChunkPayload{
+			Logs:       chunkText,
+			Offset:     offset,
+			NextOffset: nextOffset,
+			FileSize:   fileSize,
+			EOF:        eof,
+		})
+		if encErr != nil {
+			return executor.CreateErrorResponse(cmd.CommandId, fmt.Sprintf("Failed to encode log chunk: %v", encErr)), nil
+		}
+		reporter.Report(100, "Logs collected")
+		return executor.CreateSuccessResponse(cmd.CommandId, string(encoded)), nil
 	case "head":
-		// Read first N lines / 读取前 N 行
 		headCmd := exec.CommandContext(ctx, "head", "-n", strconv.Itoa(lines), actualLogFile)
 		output, err = headCmd.Output()
 		if err != nil {
 			output, err = readFirstNLines(actualLogFile, lines)
 		}
+		if err == nil && len(output) > 4*1024*1024 {
+			output = output[:4*1024*1024]
+		}
 	case "all":
-		// Read entire file (limited) / 读取整个文件（有限制）
 		output, err = os.ReadFile(actualLogFile)
 		if err == nil && (startTimeRaw != "" || endTimeRaw != "") {
 			startTime, parseStartErr := parseAgentLogWindowTime(startTimeRaw)
@@ -1897,16 +1970,17 @@ func (a *Agent) handleCollectLogsCommand(ctx context.Context, cmd *pb.CommandReq
 			filtered := filterAgentLogWindowContent(string(output), startTime, endTime)
 			output = []byte(filtered)
 		} else if err == nil && len(output) > 500*1024 {
-			// Limit to 500KB / 限制为 500KB
 			output = output[:500*1024]
-			output = append(output, []byte("\n... [truncated")...)
+			output = append(output, []byte("\n... [truncated]")...)
 		}
-	default: // tail
-		// Read last N lines / 读取最后 N 行
+	default:
 		tailCmd := exec.CommandContext(ctx, "tail", "-n", strconv.Itoa(lines), actualLogFile)
 		output, err = tailCmd.Output()
 		if err != nil {
 			output, err = readLastNLines(actualLogFile, lines)
+		}
+		if err == nil && len(output) > 4*1024*1024 {
+			output = output[len(output)-4*1024*1024:]
 		}
 	}
 

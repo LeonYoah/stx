@@ -528,7 +528,7 @@ export function ConsolePanel({
             <div className='flex shrink-0 flex-wrap items-center gap-2'>
               {showTailWindow ? (
                 onTailLinesChange ? (
-                  <div className='w-32' data-testid='console-logs-tail-window'>
+                  <div className='w-[144px]' data-testid='console-logs-tail-window'>
                     <Select
                       aria-label={t('logTailWindowSelect')}
                       value={String(effectiveTailLines)}
@@ -797,7 +797,7 @@ export function ExpandedJobLogsDialog({
               ) : null}
               {showTailWindow ? (
                 onTailLinesChange ? (
-                  <div className='w-32' data-testid='expanded-logs-tail-window'>
+                  <div className='w-[144px]' data-testid='expanded-logs-tail-window'>
                     <Select
                       aria-label={t('logTailWindowSelect')}
                       value={String(effectiveTailLines)}

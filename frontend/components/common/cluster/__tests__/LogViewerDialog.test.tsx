@@ -54,7 +54,7 @@ describe('LogViewerDialog', () => {
           title='Pod Logs'
           fetcher={fetcher}
           onDownload={onDownload}
-          capabilities={{modes: true, allMode: false, filter: false, date: false}}
+          capabilities={{modes: true, filter: false, date: false}}
         />
       </NextIntlClientProvider>,
     );

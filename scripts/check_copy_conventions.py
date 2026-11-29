@@ -23,12 +23,14 @@ FRONTEND = Path("frontend")
 LOCALES_DIR = FRONTEND / "lib" / "i18n" / "locales"
 CLIPBOARD_LIB = "components/arc/lib/use-copy-feedback.ts"
 IGNORE_MARK = "copy-lint:ignore"
+BRAND_IGNORE_MARK = "brand-lint:ignore"
 
 RAW_CLIPBOARD_RE = re.compile(r"navigator\.clipboard|execCommand\(\s*['\"]copy['\"]")
 JSX_LABEL_RE = re.compile(r"\b(?:copiedLabel|failedLabel)=\{")
 FORBIDDEN_LOCALE_COPY_RE = re.compile(r"\*/proxy|\bin_cluster\b|\bapiserver_proxy\b")
 FORBIDDEN_ZH_LOCALE_SLOT_RE = re.compile(r"槽位")
 UNRELEASED_LOCALE_VERSION_RE = re.compile(r"(?<![\d.])3\.2\.0(?![\d.])")
+FORBIDDEN_BRAND_NAME_RE = re.compile(r"\bseatunnel[-_ ]?x(?!x)\b", re.IGNORECASE | re.ASCII)
 
 EXCLUDE_DIRS = {"node_modules", ".next", "prototype", "e2e"}
 
@@ -73,6 +75,10 @@ def scan_locales(locales_dir: Path = LOCALES_DIR):
                 violations.append((rel, 0, "FORBIDDEN_ZH_SLOT_TERM", f"{key}: matched '槽位' (use 'Slot')"))
             if UNRELEASED_LOCALE_VERSION_RE.search(value):
                 violations.append((rel, 0, "UNRELEASED_VERSION_COPY", f"{key}: matched '3.2.0'"))
+            if BRAND_IGNORE_MARK not in value:
+                bm = FORBIDDEN_BRAND_NAME_RE.search(value)
+                if bm:
+                    violations.append((rel, 0, "FORBIDDEN_BRAND_NAME", f"{key}: matched {bm.group(0)!r} (use 'STX')"))
     return violations
 
 
@@ -95,6 +101,8 @@ def scan_file(path: Path, frontend_dir: Path = FRONTEND):
             violations.append((rel, lineno, "RAW_CLIPBOARD", line.strip()))
         if JSX_LABEL_RE.search(line):
             violations.append((rel, lineno, "JSX_FEEDBACK_LABEL", line.strip()))
+        if BRAND_IGNORE_MARK not in line and FORBIDDEN_BRAND_NAME_RE.search(line):
+            violations.append((rel, lineno, "FORBIDDEN_BRAND_NAME", line.strip()))
     return violations
 
 
@@ -109,7 +117,7 @@ def main():
     print(f"copy conventions: {len(all_violations)} violation(s):")
     for rel, lineno, rule, snippet in all_violations:
         print(f"  {rel}:{lineno} [{rule}] {snippet[:100]}")
-    print("修复方式：复制统一走 writeClipboard / Arc CopyButton；反馈文案由组件内部 i18n 控制；中文术语用 Slot（不用槽位）；locale 文案禁止出现 3.2.0、*/proxy 或 in_cluster/apiserver_proxy。")
+    print("修复方式：复制统一走 writeClipboard / Arc CopyButton；反馈文案由组件内部 i18n 控制；中文术语用 Slot（不用槽位）；品牌名统一使用 STX；locale 文案禁止出现 3.2.0、*/proxy 或 in_cluster/apiserver_proxy。")
     return 1
 
 

@@ -62,7 +62,40 @@ class TestCopyConventions(unittest.TestCase):
             self.assertIn(("en.json", "UNRELEASED_VERSION_COPY", "badImage: matched '3.2.0'"), rules)
             self.assertEqual(len(violations), 3)
 
-    def test_scan_file_blocks_raw_clipboard_and_jsx_feedback_labels(self):
+    def test_scan_locales_blocks_legacy_brand_name_and_allows_placeholder_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            locales_dir = Path(tmp)
+            (locales_dir / "zh.json").write_text(
+                json.dumps(
+                    {
+                        "badBrand": "欢迎使用 SeaTunnelX 平台",  # brand-lint:ignore
+                        "badBrandCompact": "新版SeatunnelX控制台",  # brand-lint:ignore
+                        "goodPlaceholder": "删除目录（如 /opt/seatunnel-xxx）",
+                        "ignoredBrand": "历史 SeaTunnelX brand-lint:ignore",  # brand-lint:ignore
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+            (locales_dir / "en.json").write_text(
+                json.dumps(
+                    {
+                        "badBrand": "Seatunnel X Workbench",  # brand-lint:ignore
+                        "goodBrand": "STX Workbench",
+                        "goodPlaceholder": "Remove /opt/seatunnel-xxx directory",
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            violations = copy_lint.scan_locales(locales_dir)
+            rules = {(rel, rule, msg) for rel, _, rule, msg in violations}
+            self.assertIn(("zh.json", "FORBIDDEN_BRAND_NAME", "badBrand: matched 'SeaTunnelX' (use 'STX')"), rules)  # brand-lint:ignore
+            self.assertIn(("zh.json", "FORBIDDEN_BRAND_NAME", "badBrandCompact: matched 'SeatunnelX' (use 'STX')"), rules)  # brand-lint:ignore
+            self.assertIn(("en.json", "FORBIDDEN_BRAND_NAME", "badBrand: matched 'Seatunnel X' (use 'STX')"), rules)  # brand-lint:ignore
+            self.assertEqual(len(violations), 3)
+
+    def test_scan_file_blocks_raw_clipboard_jsx_labels_and_legacy_brand(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             bad = root / "Sample.tsx"
@@ -72,6 +105,9 @@ class TestCopyConventions(unittest.TestCase):
                         "const x = () => navigator.clipboard.writeText('hi');",
                         "const y = <CopyButton copiedLabel={'ok'} />;",
                         "const z = navigator.clipboard.writeText('ok'); // copy-lint:ignore",
+                        "const title = 'SeaTunnelX Console';",  # brand-lint:ignore
+                        "const placeholder = '/opt/seatunnel-xxx';",
+                        "const ignored = 'SeatunnelX'; // brand-lint:ignore",  # brand-lint:ignore
                     ]
                 ),
                 encoding="utf-8",
@@ -83,6 +119,7 @@ class TestCopyConventions(unittest.TestCase):
                 [
                     ("Sample.tsx", 1, "RAW_CLIPBOARD"),
                     ("Sample.tsx", 2, "JSX_FEEDBACK_LABEL"),
+                    ("Sample.tsx", 4, "FORBIDDEN_BRAND_NAME"),
                 ],
             )
 

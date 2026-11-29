@@ -559,13 +559,13 @@ func TestClusterK8sAppTemplateUpdateMergesExistingAndFlagOverrides(t *testing.T)
 		t.Fatalf("expected GET + PUT calls, got %d", calls)
 	}
 	checks := map[string]any{
-		"name":                 "cli-e2e-app-h14",
-		"cluster_code":         "clie2eapph14",
-		"description":          "new desc",
-		"host_id":              float64(14),
-		"namespace":            "seatunnel-app",
-		"image":                "apache/seatunnel:3.1.0",
-		"service_account":      "seatunnel-application",
+		"name":                     "cli-e2e-app-h14",
+		"cluster_code":             "clie2eapph14",
+		"description":              "new desc",
+		"host_id":                  float64(14),
+		"namespace":                "seatunnel-app",
+		"image":                    "apache/seatunnel:3.1.0",
+		"service_account":          "seatunnel-application",
 		"access_mode":              "external",
 		"stx_callback_url":         "http://stx.updated:17800",
 		"enable_event_channel":     true,
@@ -577,13 +577,13 @@ func TestClusterK8sAppTemplateUpdateMergesExistingAndFlagOverrides(t *testing.T)
 		"secret_ref":               "updated-secret",
 		"startup_timeout_millis":   float64(240000),
 		"worker_count":             float64(3),
-		"master_cpu_cores":     float64(2),
-		"master_memory_mb":     float64(2048),
-		"worker_cpu_cores":     float64(4),
-		"worker_memory_mb":     float64(4096),
-		"java_proxy_mode":      "managed",
-		"java_proxy_port":      float64(18080),
-		"java_proxy_node_port": float64(31308),
+		"master_cpu_cores":         float64(2),
+		"master_memory_mb":         float64(2048),
+		"worker_cpu_cores":         float64(4),
+		"worker_memory_mb":         float64(4096),
+		"java_proxy_mode":          "managed",
+		"java_proxy_port":          float64(18080),
+		"java_proxy_node_port":     float64(31308),
 	}
 	for key, want := range checks {
 		if gotBody[key] != want {
@@ -884,6 +884,63 @@ func TestClusterListScopeFlagAndHelp(t *testing.T) {
 	_, errOut, errCode := runClusterCommand(t, store, "cluster", "list", "--scope", "bogus")
 	if errCode == int(clioutput.ExitSuccess) || !strings.Contains(errOut, "invalid scope") {
 		t.Fatalf("expected non-zero exit with invalid scope error, got code=%d stderr=%s", errCode, errOut)
+	}
+}
+
+func TestClusterK8sAppConfigResetCommand(t *testing.T) {
+	var seen []map[string]any
+	var seenPaths []string
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		if request.URL.Path == "/api/v1/capabilities" {
+			writeClusterCapabilities(t, writer, "cluster.k8s-app-config-reset", "R1")
+			return
+		}
+		if request.Method != http.MethodPost {
+			t.Fatalf("unexpected method: %s %s", request.Method, request.URL.Path)
+		}
+		var body map[string]any
+		if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
+			t.Fatalf("decode reset body: %v", err)
+		}
+		seenPaths = append(seenPaths, request.URL.Path)
+		seen = append(seen, body)
+		_ = json.NewEncoder(writer).Encode(map[string]any{"data": map[string]any{
+			"cluster_id":     18,
+			"file_name":      body["file_name"],
+			"mode":           "image_default",
+			"configmap_name": "",
+			"files":          []string{},
+		}})
+	}))
+	defer server.Close()
+
+	store := newExecutionTestStore(t, server.URL, "test-token")
+
+	if _, _, code := runClusterCommand(t, store, "cluster", "k8s-app-config-reset", "18", "--confirm"); code != int(clioutput.ExitUsage) {
+		t.Fatalf("expected usage exit when file_name missing, got %d", code)
+	}
+	if _, _, code := runClusterCommand(t, store, "cluster", "k8s-app-config-reset", "18", "a.yaml", "--file-name", "b.yaml", "--confirm"); code != int(clioutput.ExitUsage) {
+		t.Fatalf("expected usage exit on conflicting file arguments, got %d", code)
+	}
+	if _, _, code := runClusterCommand(t, store, "cluster", "k8s-app-config-reset", "18", "--file-name", "hazelcast-worker.yaml"); code == int(clioutput.ExitSuccess) {
+		t.Fatalf("expected non-zero exit when --confirm omitted")
+	}
+	if len(seen) != 0 {
+		t.Fatalf("expected 0 requests on local validation failures, got %d", len(seen))
+	}
+
+	_, stderr, code := runClusterCommand(t, store, "cluster", "k8s-app-config-reset", "18", "--file-name", "hazelcast-worker.yaml", "--confirm")
+	if code != int(clioutput.ExitSuccess) {
+		t.Fatalf("k8s-app-config-reset with --file-name failed: code=%d stderr=%s", code, stderr)
+	}
+	_, stderr, code = runClusterCommand(t, store, "cluster", "k8s-app-config-reset", "18", "seatunnel.yaml", "--confirm")
+	if code != int(clioutput.ExitSuccess) {
+		t.Fatalf("k8s-app-config-reset with positional arg failed: code=%d stderr=%s", code, stderr)
+	}
+
+	if len(seen) != 2 || seenPaths[0] != "/api/v1/clusters/18/k8s/configmap/reset" || seen[0]["file_name"] != "hazelcast-worker.yaml" || seen[1]["file_name"] != "seatunnel.yaml" {
+		t.Fatalf("unexpected reset calls: paths=%v bodies=%v", seenPaths, seen)
 	}
 }
 

@@ -98,7 +98,7 @@ func TestValidateRejectsRepeatedNonQueryInput(t *testing.T) {
 }
 
 func TestRegistryContainsGeneratedCLIReadBatches(t *testing.T) {
-	require.Len(t, Registry(), 316)
+	require.Len(t, Registry(), 317)
 
 	expected := map[string]struct{}{
 		"auth.user-info.get": {}, "auth.profile.update": {}, "admin.user.list": {}, "admin.user.get": {}, "admin.token.list": {},
@@ -522,6 +522,7 @@ func TestK8sOperationsRegistered(t *testing.T) {
 		"cluster.k8s-java-proxy-retry":    {"POST", "/api/v1/clusters/:id/k8s/java-proxy/retry", RiskR1},
 		"cluster.k8s-configmap":           {"GET", "/api/v1/clusters/:id/k8s/configmap", RiskR0},
 		"cluster.k8s-configmap-update":    {"PUT", "/api/v1/clusters/:id/k8s/configmap/:file", RiskR1},
+		"cluster.k8s-app-config-reset":    {"POST", "/api/v1/clusters/:id/k8s/configmap/reset", RiskR1},
 		"cluster.k8s-app-template-create": {"POST", "/api/v1/clusters/kubernetes/application-templates", RiskR1},
 		"cluster.k8s-app-template-update": {"PUT", "/api/v1/clusters/:id/k8s/application-template", RiskR1},
 		"cluster.k8s-app-precheck":        {"POST", "/api/v1/clusters/k8s/application-precheck", RiskR0},

@@ -346,6 +346,7 @@ func Serve() {
 				clusterRouter.POST("/:id/k8s/java-proxy/retry", clusterHandler.RetryK8sJavaProxy)
 				clusterRouter.GET("/:id/k8s/configmap", clusterHandler.GetK8sConfigMap)
 				clusterRouter.PUT("/:id/k8s/configmap/:file", clusterHandler.UpdateK8sConfigMapFile)
+				clusterRouter.POST("/:id/k8s/configmap/reset", clusterHandler.ResetK8sAppConfigMapFileHandler)
 				clusterRouter.GET("", clusterHandler.ListClusters)
 				clusterRouter.GET("/:id", clusterHandler.GetCluster)
 				clusterRouter.PUT("/:id", clusterHandler.UpdateCluster)

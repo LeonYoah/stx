@@ -297,4 +297,14 @@ func TestClusterK8sAppCobraTreeFlagsAndHelp(t *testing.T) {
 			t.Fatalf("k8s-ephemeral-cleanup help missing %q:\n%s", snippet, helpText)
 		}
 	}
+
+	resetCmd, remaining, err := root.Find([]string{"cluster", "k8s-app-config-reset"})
+	if err != nil || len(remaining) != 0 {
+		t.Fatalf("missing k8s-app-config-reset: err=%v remaining=%v", err, remaining)
+	}
+	for _, flag := range []string{"file-name", "request-file", "confirm", "idempotency-key", "confirmation-id"} {
+		if resetCmd.Flags().Lookup(flag) == nil {
+			t.Errorf("k8s-app-config-reset missing flag --%s", flag)
+		}
+	}
 }

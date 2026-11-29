@@ -21,6 +21,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -1086,5 +1087,216 @@ func TestK8sAppCanceledZeroDeleteStatusAndList(t *testing.T) {
 	}
 	if runs[0].Status != ClusterStatusStopped || runs[0].K8sState != k8s.AppStateCanceled || runs[0].FailureReason != "" {
 		t.Fatalf("expected stopped + CANCELED + empty FailureReason, got %+v", runs[0])
+	}
+}
+
+func TestK8sAppTemplateConfigMapValidationAndReset(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	ctx := context.Background()
+	cs := fake.NewSimpleClientset(
+		&corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: "seatunnel-application", Namespace: "app-ns"}},
+		&corev1.ConfigMap{
+			ObjectMeta: metav1.ObjectMeta{Name: "ext-cm", Namespace: "app-ns"},
+			Data:       map[string]string{"seatunnel.yaml": "seatunnel:\n  engine:\n    backup-count: 0\n"},
+		},
+	)
+	svc := setupK8sAppTestService(t, cs)
+	h := NewHandler(svc, nil)
+	r := gin.New()
+	r.PUT("/api/v1/clusters/:id/k8s/configmap/:file", h.UpdateK8sConfigMapFile)
+	r.POST("/api/v1/clusters/:id/k8s/configmap/reset", h.ResetK8sAppConfigMapFileHandler)
+
+	tplRes, err := svc.CreateK8sApplicationTemplate(ctx, &K8sAppTemplateRequest{
+		Name:           "cfg-guard-tpl",
+		ClusterCode:    "cfgguard",
+		HostID:         1,
+		Namespace:      "app-ns",
+		Image:          "apache/seatunnel:3.1.1",
+		ServiceAccount: "seatunnel-application",
+		ConfigSource:   k8s.ApplicationConfigSource{Mode: k8s.ConfigSourceImageDefault},
+		JavaProxyMode:  string(k8s.JavaProxyModeDisabled),
+	})
+	if err != nil {
+		t.Fatalf("create template: %v", err)
+	}
+	tpl := tplRes.Cluster
+
+	for _, badName := range []string{"", "   ", ".", "..", "../secret", "a/b.yaml", `a\b.yaml`, "foo..bar", "bad name.yaml", strings.Repeat("a", 254)} {
+		err := svc.WriteK8sConfigMapFile(ctx, tpl, badName, "k: v\n", false)
+		if !errors.Is(err, ErrInvalidK8sConfigMapFileName) {
+			t.Fatalf("expected ErrInvalidK8sConfigMapFileName for %q, got %v", badName, err)
+		}
+		if gotCode := h.getStatusCodeForError(err); gotCode != http.StatusBadRequest {
+			t.Fatalf("expected 400 for invalid file name %q, got %d", badName, gotCode)
+		}
+	}
+
+	invalidYAMLPayloads := []struct {
+		file    string
+		content string
+	}{
+		{file: "seatunnel.yaml", content: "seatunnel:\n  engine: [broken\n"},
+		{file: "hazelcast-worker.yaml", content: "cluster-name: no-root\n"},
+		{file: "custom.yml", content: "key: [unclosed\n"},
+		{file: "empty.yaml", content: "   \n"},
+	}
+	for _, tc := range invalidYAMLPayloads {
+		err := svc.WriteK8sConfigMapFile(ctx, tpl, tc.file, tc.content, false)
+		if !errors.Is(err, ErrInvalidK8sConfigMapContent) {
+			t.Fatalf("expected ErrInvalidK8sConfigMapContent for %s, got %v", tc.file, err)
+		}
+		if gotCode := h.getStatusCodeForError(err); gotCode != http.StatusBadRequest {
+			t.Fatalf("expected 400 for invalid YAML %s, got %d", tc.file, gotCode)
+		}
+	}
+	if _, getErr := cs.CoreV1().ConfigMaps("app-ns").Get(ctx, "stx-app-cfg-cfgguard", metav1.GetOptions{}); !apierrors.IsNotFound(getErr) {
+		t.Fatalf("invalid writes must not create ConfigMap, got err=%v", getErr)
+	}
+
+	putReq := httptest.NewRequest(http.MethodPut, "/api/v1/clusters/"+strconv.FormatUint(uint64(tpl.ID), 10)+"/k8s/configmap/hazelcast-worker.yaml", bytes.NewBufferString(`{"content":"hazelcast:\n  cluster-name: custom\n"}`))
+	putReq.Header.Set("Content-Type", "application/json")
+	putW := httptest.NewRecorder()
+	r.ServeHTTP(putW, putReq)
+	if putW.Code != http.StatusOK {
+		t.Fatalf("expected 200 for valid hazelcast-worker.yaml PUT, got %d: %s", putW.Code, putW.Body.String())
+	}
+
+	if err := svc.WriteK8sConfigMapFile(ctx, tpl, "krb5.conf", "[libdefaults]\n  default_realm = EXAMPLE.COM\n", false); err != nil {
+		t.Fatalf("expected custom non-yaml file write to succeed, got %v", err)
+	}
+	if err := svc.WriteK8sConfigMapFile(ctx, tpl, "extra.yml", "custom:\n  enabled: true\n", false); err != nil {
+		t.Fatalf("expected valid custom yml file write to succeed, got %v", err)
+	}
+
+	resetURL := "/api/v1/clusters/" + strconv.FormatUint(uint64(tpl.ID), 10) + "/k8s/configmap/reset"
+	doReset := func(body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, resetURL, bytes.NewBufferString(body))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		return w
+	}
+
+	if w := doReset(`{"file_name":"../etc/passwd"}`); w.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for traversal reset file_name, got %d: %s", w.Code, w.Body.String())
+	}
+	if w := doReset(`{}`); w.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for missing file_name, got %d: %s", w.Code, w.Body.String())
+	}
+
+	w1 := doReset(`{"file_name":"hazelcast-worker.yaml"}`)
+	if w1.Code != http.StatusOK {
+		t.Fatalf("expected 200 resetting hazelcast-worker.yaml, got %d: %s", w1.Code, w1.Body.String())
+	}
+	var resp1 struct {
+		ErrorMsg string                     `json:"error_msg"`
+		Data     K8sAppConfigMapResetResult `json:"data"`
+	}
+	if err := json.Unmarshal(w1.Body.Bytes(), &resp1); err != nil {
+		t.Fatalf("unmarshal reset resp1: %v", err)
+	}
+	if resp1.Data.ClusterID != tpl.ID || resp1.Data.FileName != "hazelcast-worker.yaml" || resp1.Data.Mode != string(k8s.ConfigSourceSTXManaged) || resp1.Data.ConfigMapName != "stx-app-cfg-cfgguard" {
+		t.Fatalf("unexpected reset resp1: %+v", resp1.Data)
+	}
+	if strings.Join(resp1.Data.Files, ",") != "extra.yml,krb5.conf" {
+		t.Fatalf("unexpected remaining files after first reset: %v", resp1.Data.Files)
+	}
+	cmAfter1, err := cs.CoreV1().ConfigMaps("app-ns").Get(ctx, "stx-app-cfg-cfgguard", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("expected ConfigMap to still exist with remaining files: %v", err)
+	}
+	if _, exists := cmAfter1.Data["hazelcast-worker.yaml"]; exists {
+		t.Fatalf("hazelcast-worker.yaml should have been removed from ConfigMap")
+	}
+
+	if w := doReset(`{"file_name":"extra.yml"}`); w.Code != http.StatusOK {
+		t.Fatalf("expected 200 resetting extra.yml, got %d: %s", w.Code, w.Body.String())
+	}
+	wLast := doReset(`{"file_name":"krb5.conf"}`)
+	if wLast.Code != http.StatusOK {
+		t.Fatalf("expected 200 resetting last file krb5.conf, got %d: %s", wLast.Code, wLast.Body.String())
+	}
+	if !strings.Contains(wLast.Body.String(), `"files":[]`) {
+		t.Fatalf("expected empty JSON array for files on fallback, got %s", wLast.Body.String())
+	}
+	var respLast struct {
+		ErrorMsg string                     `json:"error_msg"`
+		Data     K8sAppConfigMapResetResult `json:"data"`
+	}
+	if err := json.Unmarshal(wLast.Body.Bytes(), &respLast); err != nil {
+		t.Fatalf("unmarshal reset respLast: %v", err)
+	}
+	if respLast.Data.Mode != string(k8s.ConfigSourceImageDefault) || respLast.Data.ConfigMapName != "" || len(respLast.Data.Files) != 0 {
+		t.Fatalf("expected fallback to image_default, got %+v", respLast.Data)
+	}
+	if _, getErr := cs.CoreV1().ConfigMaps("app-ns").Get(ctx, "stx-app-cfg-cfgguard", metav1.GetOptions{}); !apierrors.IsNotFound(getErr) {
+		t.Fatalf("expected empty managed ConfigMap to be deleted on last file reset, err=%v", getErr)
+	}
+	reloaded, err := svc.repo.GetByID(ctx, tpl.ID, false)
+	if err != nil {
+		t.Fatalf("reload template after reset: %v", err)
+	}
+	reloadedCfg := reloaded.K8sApplicationConfig()
+	if reloadedCfg == nil || reloadedCfg.ConfigSource.Mode != k8s.ConfigSourceImageDefault || reloadedCfg.ConfigSource.ConfigMapName != "" || len(reloadedCfg.ConfigSource.Files) != 0 {
+		t.Fatalf("expected DB template config_source reverted to image_default, got %+v", reloadedCfg)
+	}
+
+	if wIdem := doReset(`{"file_name":"seatunnel.yaml"}`); wIdem.Code != http.StatusOK {
+		t.Fatalf("expected idempotent 200 when resetting already image_default template, got %d: %s", wIdem.Code, wIdem.Body.String())
+	}
+
+	extRes, err := svc.CreateK8sApplicationTemplate(ctx, &K8sAppTemplateRequest{
+		Name:           "ext-ref-tpl",
+		ClusterCode:    "extreftpl",
+		HostID:         1,
+		Namespace:      "app-ns",
+		Image:          "apache/seatunnel:3.1.1",
+		ServiceAccount: "seatunnel-application",
+		ConfigSource:   k8s.ApplicationConfigSource{Mode: k8s.ConfigSourceExternalRef, ConfigMapName: "ext-cm"},
+		JavaProxyMode:  string(k8s.JavaProxyModeDisabled),
+	})
+	if err != nil {
+		t.Fatalf("create external_ref template: %v", err)
+	}
+	extReq := httptest.NewRequest(http.MethodPost, "/api/v1/clusters/"+strconv.FormatUint(uint64(extRes.Cluster.ID), 10)+"/k8s/configmap/reset", bytes.NewBufferString(`{"file_name":"seatunnel.yaml"}`))
+	extReq.Header.Set("Content-Type", "application/json")
+	extW := httptest.NewRecorder()
+	r.ServeHTTP(extW, extReq)
+	if extW.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 read-only error for external_ref reset, got %d: %s", extW.Code, extW.Body.String())
+	}
+
+	sessionCluster := &Cluster{
+		Name:           "k8s-session-cluster",
+		ClusterCode:    "k8ssess",
+		DeploymentMode: DeploymentModeSeparated,
+		Status:         ClusterStatusRunning,
+		InfraType:      string(infra.TypeK8sSession),
+		Config:         ClusterConfig{},
+	}
+	if err := svc.repo.Create(ctx, sessionCluster); err != nil {
+		t.Fatalf("create session cluster: %v", err)
+	}
+	sessReq := httptest.NewRequest(http.MethodPost, "/api/v1/clusters/"+strconv.FormatUint(uint64(sessionCluster.ID), 10)+"/k8s/configmap/reset", bytes.NewBufferString(`{"file_name":"seatunnel.yaml"}`))
+	sessReq.Header.Set("Content-Type", "application/json")
+	sessW := httptest.NewRecorder()
+	r.ServeHTTP(sessW, sessReq)
+	if sessW.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for non-app-template cluster reset, got %d: %s", sessW.Code, sessW.Body.String())
+	}
+
+	if err := svc.WriteK8sConfigMapFile(ctx, reloaded, "jvm_options", "-Xmx2g\n", false); err != nil {
+		t.Fatalf("re-seed managed file for zero-delete RBAC test: %v", err)
+	}
+	cs.PrependReactor("delete", "configmaps", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewForbidden(schema.GroupResource{Group: "", Resource: "configmaps"}, "stx-app-cfg-cfgguard", errors.New("forbidden"))
+	})
+	wZeroDelete := doReset(`{"file_name":"jvm_options"}`)
+	if wZeroDelete.Code != http.StatusOK {
+		t.Fatalf("expected 200 fallback on zero-delete RBAC when clearing last file, got %d: %s", wZeroDelete.Code, wZeroDelete.Body.String())
+	}
+	cmCleared, err := cs.CoreV1().ConfigMaps("app-ns").Get(ctx, "stx-app-cfg-cfgguard", metav1.GetOptions{})
+	if err != nil || len(cmCleared.Data) != 0 {
+		t.Fatalf("expected zero-delete RBAC fallback to clear ConfigMap data, err=%v data=%v", err, cmCleared.Data)
 	}
 }

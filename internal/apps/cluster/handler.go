@@ -1205,7 +1205,11 @@ func (h *Handler) getStatusCodeForError(err error) int {
 		errors.Is(err, ErrPrecheckFailed),
 		errors.Is(err, javaruntime.ErrInvalidJavaHome),
 		errors.Is(err, ErrK8sAdoptExternalURLRequired),
-		errors.Is(err, ErrSeparatedClusterRequiresMasterAndWorker):
+		errors.Is(err, ErrSeparatedClusterRequiresMasterAndWorker),
+		errors.Is(err, ErrNotK8sAppTemplate),
+		errors.Is(err, ErrK8sConfigMapReadOnly),
+		errors.Is(err, ErrInvalidK8sConfigMapFileName),
+		errors.Is(err, ErrInvalidK8sConfigMapContent):
 		return http.StatusBadRequest
 	default:
 		return http.StatusInternalServerError

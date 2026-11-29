@@ -41,6 +41,10 @@ var (
 	ErrK8sClusterAlreadyAdopted                = errors.New("cluster: kubernetes workload is already registered")
 	ErrK8sAdoptExternalURLRequired             = errors.New("cluster: external_base_url is required when adopted master service is not NodePort")
 	ErrSeparatedClusterRequiresMasterAndWorker = errors.New("cluster: separated deployment mode requires at least one master and one worker node")
+	ErrNotK8sAppTemplate                       = errors.New("cluster: target cluster is not a kubernetes application template")
+	ErrK8sConfigMapReadOnly                    = errors.New("cluster: external_ref configmap is read-only; switch to stx_managed or edit in Kubernetes directly")
+	ErrInvalidK8sConfigMapFileName             = errors.New("cluster: invalid configmap file name")
+	ErrInvalidK8sConfigMapContent              = errors.New("cluster: invalid configmap file content")
 
 	ErrClusterScaleInProgress         = errors.New("cluster: another scaling operation is running on this cluster")
 	ErrScaleRollingRestartUnavailable = errors.New("cluster: rolling restart is not available for this plan")

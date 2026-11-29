@@ -25,6 +25,7 @@ import (
 	"log"
 	"net/http"
 	urlpkg "net/url"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -33,6 +34,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	appconfig "github.com/LeonYoah/stx/internal/apps/config"
 	"github.com/LeonYoah/stx/internal/pkg/infra"
 	"github.com/LeonYoah/stx/internal/pkg/k8s"
 	"github.com/LeonYoah/stx/internal/pkg/locale"
@@ -952,16 +954,39 @@ func (s *Service) resolveK8sJavaProxyHTTPClient(ctx context.Context, c *Cluster,
 	return baseURL, client, nil
 }
 
+var k8sAppConfigMapFileKeyPattern = regexp.MustCompile(`^[-._a-zA-Z0-9]+$`)
+
+func validateK8sAppConfigMapFileName(fileName string) (string, error) {
+	trimmed := strings.TrimSpace(fileName)
+	if trimmed == "" {
+		return "", fmt.Errorf("%w: file name is required", ErrInvalidK8sConfigMapFileName)
+	}
+	if strings.Contains(trimmed, "/") || strings.Contains(trimmed, "\\") || strings.Contains(trimmed, "..") || trimmed == "." {
+		return "", fmt.Errorf("%w: %q must not contain path separators or '..'", ErrInvalidK8sConfigMapFileName, trimmed)
+	}
+	if len(trimmed) > 253 || !k8sAppConfigMapFileKeyPattern.MatchString(trimmed) {
+		return "", fmt.Errorf("%w: %q must match [-._a-zA-Z0-9]+ and be at most 253 characters", ErrInvalidK8sConfigMapFileName, trimmed)
+	}
+	return trimmed, nil
+}
+
 func (s *Service) writeK8sAppTemplateConfigMapFile(ctx context.Context, c *Cluster, fileName, content string) error {
 	if s.k8sManager == nil {
 		return errors.New("cluster: k8s dependencies not configured")
 	}
 	cfg := c.K8sApplicationConfig()
 	if cfg == nil {
-		return errors.New("cluster: invalid kubernetes application template config")
+		return ErrNotK8sAppTemplate
 	}
 	if cfg.ConfigSource.Mode == k8s.ConfigSourceExternalRef {
-		return errors.New("cluster: external_ref configmap is read-only; switch to stx_managed or edit in Kubernetes directly")
+		return ErrK8sConfigMapReadOnly
+	}
+	trimmed, err := validateK8sAppConfigMapFileName(fileName)
+	if err != nil {
+		return err
+	}
+	if err := appconfig.ValidateConfigFileContent(trimmed, content); err != nil {
+		return fmt.Errorf("%w: %s", ErrInvalidK8sConfigMapContent, err.Error())
 	}
 	cfg.ConfigSource.Mode = k8s.ConfigSourceSTXManaged
 	cmName := strings.TrimSpace(cfg.ConfigSource.ConfigMapName)
@@ -976,10 +1001,6 @@ func (s *Service) writeK8sAppTemplateConfigMapFile(ctx context.Context, c *Clust
 			return err
 		}
 		files = map[string]string{}
-	}
-	trimmed := strings.TrimSpace(fileName)
-	if trimmed == "" {
-		return errors.New("cluster: configmap file name is required")
 	}
 	files[trimmed] = content
 	if err := appMgr.EnsureManagedAppConfigMap(ctx, cfg.HostID, cfg.Namespace, cmName, c.EffectiveClusterCode(), c.ID, files); err != nil {
@@ -996,6 +1017,106 @@ func (s *Service) writeK8sAppTemplateConfigMapFile(ctx context.Context, c *Clust
 	c.Config["kubernetes_application"] = appMap
 	delete(c.Config, "kubernetes")
 	return s.repo.Update(ctx, c)
+}
+
+type K8sAppConfigMapResetRequest struct {
+	FileName string `json:"file_name" binding:"required"`
+}
+
+type K8sAppConfigMapResetResult struct {
+	ClusterID     uint     `json:"cluster_id"`
+	FileName      string   `json:"file_name"`
+	Mode          string   `json:"mode"`
+	ConfigMapName string   `json:"configmap_name"`
+	Files         []string `json:"files"`
+}
+
+func (s *Service) ResetK8sAppTemplateConfigMapFile(ctx context.Context, c *Cluster, fileName string) (*K8sAppConfigMapResetResult, error) {
+	if s.k8sManager == nil {
+		return nil, errors.New("cluster: k8s dependencies not configured")
+	}
+	if c == nil || !c.IsK8sAppTemplate() {
+		return nil, ErrNotK8sAppTemplate
+	}
+	cfg := c.K8sApplicationConfig()
+	if cfg == nil {
+		return nil, ErrNotK8sAppTemplate
+	}
+	if cfg.ConfigSource.Mode == k8s.ConfigSourceExternalRef {
+		return nil, ErrK8sConfigMapReadOnly
+	}
+	trimmed, err := validateK8sAppConfigMapFileName(fileName)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.ConfigSource.Mode == "" || cfg.ConfigSource.Mode == k8s.ConfigSourceImageDefault {
+		return &K8sAppConfigMapResetResult{
+			ClusterID:     c.ID,
+			FileName:      trimmed,
+			Mode:          string(k8s.ConfigSourceImageDefault),
+			ConfigMapName: "",
+			Files:         []string{},
+		}, nil
+	}
+	cmName := strings.TrimSpace(cfg.ConfigSource.ConfigMapName)
+	if cmName == "" {
+		cmName = k8s.ManagedAppConfigMapName(c.EffectiveClusterCode())
+	}
+	appMgr := k8s.NewApplicationManager(s.k8sManager)
+	files, err := appMgr.ReadConfigMapByName(ctx, cfg.HostID, cfg.Namespace, cmName)
+	if err != nil {
+		if !apierrors.IsNotFound(err) {
+			return nil, err
+		}
+		files = map[string]string{}
+	}
+	delete(files, trimmed)
+	if cfg.ConfigSource.MountPaths != nil {
+		delete(cfg.ConfigSource.MountPaths, trimmed)
+	}
+	if len(files) == 0 {
+		if delErr := appMgr.DeleteManagedAppConfigMap(ctx, cfg.HostID, cfg.Namespace, cmName, c.EffectiveClusterCode()); delErr != nil {
+			if apierrors.IsForbidden(delErr) {
+				if clearErr := appMgr.EnsureManagedAppConfigMap(ctx, cfg.HostID, cfg.Namespace, cmName, c.EffectiveClusterCode(), c.ID, map[string]string{}); clearErr != nil {
+					return nil, clearErr
+				}
+			} else {
+				return nil, delErr
+			}
+		}
+		cfg.ConfigSource.Mode = k8s.ConfigSourceImageDefault
+		cfg.ConfigSource.ConfigMapName = ""
+		cfg.ConfigSource.Files = nil
+		cfg.ConfigSource.MountPaths = nil
+	} else {
+		if err := appMgr.EnsureManagedAppConfigMap(ctx, cfg.HostID, cfg.Namespace, cmName, c.EffectiveClusterCode(), c.ID, files); err != nil {
+			return nil, err
+		}
+		cfg.ConfigSource.Mode = k8s.ConfigSourceSTXManaged
+		cfg.ConfigSource.ConfigMapName = cmName
+		cfg.ConfigSource.Files = sortedMapKeys(files)
+	}
+	appMap, err := structToJSONMap(cfg)
+	if err != nil {
+		return nil, err
+	}
+	if c.Config == nil {
+		c.Config = ClusterConfig{}
+	}
+	c.Config["kubernetes_application"] = appMap
+	delete(c.Config, "kubernetes")
+	if err := s.repo.Update(ctx, c); err != nil {
+		return nil, err
+	}
+	remaining := make([]string, 0, len(cfg.ConfigSource.Files))
+	remaining = append(remaining, cfg.ConfigSource.Files...)
+	return &K8sAppConfigMapResetResult{
+		ClusterID:     c.ID,
+		FileName:      trimmed,
+		Mode:          string(cfg.ConfigSource.Mode),
+		ConfigMapName: cfg.ConfigSource.ConfigMapName,
+		Files:         remaining,
+	}, nil
 }
 
 func (s *Service) DeleteManagedAppTemplateConfigMap(ctx context.Context, c *Cluster) error {
@@ -1660,6 +1781,31 @@ func (h *Handler) CleanupEphemeralAppClustersHandler(c *gin.Context) {
 		}
 	}
 	res, err := h.service.CleanupEphemeralAppClusters(c.Request.Context(), &req)
+	if err != nil {
+		c.JSON(h.getStatusCodeForError(err), gin.H{"error_msg": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"error_msg": "", "data": res})
+}
+
+// @Summary 恢复模板单个 ConfigMap 文件为镜像默认 / Reset one K8s Application template ConfigMap file to image default
+// @Tags clusters
+// @Produce json
+// @Param id path int true "模板集群 ID / Template Cluster ID"
+// @Param body body K8sAppConfigMapResetRequest true "重置请求 / Reset request"
+// @Success 200 {object} map[string]interface{}
+// @Router /api/v1/clusters/{id}/k8s/configmap/reset [post]
+func (h *Handler) ResetK8sAppConfigMapFileHandler(c *gin.Context) {
+	cluster, ok := h.loadK8sCluster(c)
+	if !ok {
+		return
+	}
+	var req K8sAppConfigMapResetRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error_msg": err.Error()})
+		return
+	}
+	res, err := h.service.ResetK8sAppTemplateConfigMapFile(c.Request.Context(), cluster, req.FileName)
 	if err != nil {
 		c.JSON(h.getStatusCodeForError(err), gin.H{"error_msg": err.Error()})
 		return

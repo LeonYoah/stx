@@ -39,6 +39,7 @@ func addClusterWriteCommands(root *cobra.Command, storeProvider authStoreProvide
 	clusterCommand.AddCommand(
 		newClusterKubernetesCreateCommand(storeProvider),
 		newClusterK8sConfigmapUpdateCommand(storeProvider),
+		newClusterK8sAppConfigResetCommand(storeProvider),
 		newClusterK8sPrecheckCommand(storeProvider),
 		newClusterK8sAppTemplateCreateCommand(storeProvider),
 		newClusterK8sAppTemplateUpdateCommand(storeProvider),
@@ -509,6 +510,44 @@ func newClusterK8sConfigmapUpdateCommand(storeProvider authStoreProvider) *cobra
 	addSecureWriteFlags(command, &options)
 	command.Flags().StringVar(&contentFile, "content-file", "", "File whose content replaces the configmap entry")
 	command.Flags().BoolVar(&restart, "restart", false, "Roll restart master/worker after the update")
+	command.Flags().StringVar(&requestFile, "request-file", "", "JSON file containing the complete request body")
+	return command
+}
+
+func newClusterK8sAppConfigResetCommand(storeProvider authStoreProvider) *cobra.Command {
+	var options secureWriteOptions
+	var fileName, requestFile string
+	command := &cobra.Command{
+		Use:   "k8s-app-config-reset <cluster-id> [file]",
+		Short: "Reset one Kubernetes Application template configmap file back to image default",
+		Example: "stx cluster k8s-app-config-reset 1 --file-name hazelcast-worker.yaml --confirm\n" +
+			"stx cluster k8s-app-config-reset 1 hazelcast-worker.yaml --confirm",
+		Args: usageArgs(cobra.RangeArgs(1, 2)),
+		RunE: func(command *cobra.Command, args []string) error {
+			body, err := requestBodyFromFile(requestFile)
+			if err != nil {
+				return err
+			}
+			if body == nil {
+				resolvedFile := strings.TrimSpace(fileName)
+				if len(args) == 2 {
+					posFile := strings.TrimSpace(args[1])
+					if resolvedFile != "" && resolvedFile != posFile {
+						return clioutput.NewError(clioutput.CodeUsage, "positional file argument and --file-name must match when both are provided", clioutput.ExitUsage, false)
+					}
+					resolvedFile = posFile
+				}
+				if resolvedFile == "" {
+					return clioutput.NewError(clioutput.CodeUsage, "--file-name, positional file argument, or --request-file is required", clioutput.ExitUsage, false)
+				}
+				body = map[string]any{"file_name": resolvedFile}
+			}
+			route := "/api/v1/clusters/" + url.PathEscape(args[0]) + "/k8s/configmap/reset"
+			return executeClusterWrite(command, storeProvider, "cluster.k8s-app-config-reset", &options, http.MethodPost, route, body)
+		},
+	}
+	addSecureWriteFlags(command, &options)
+	command.Flags().StringVar(&fileName, "file-name", "", "ConfigMap file name to reset to image default")
 	command.Flags().StringVar(&requestFile, "request-file", "", "JSON file containing the complete request body")
 	return command
 }

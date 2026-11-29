@@ -160,6 +160,16 @@ func k8sOperationSpecs() []OperationSpec {
 			},
 			"stx cluster k8s-configmap-update 1 seatunnel.yaml --request-file cm.json --confirm",
 		),
+		clusterBodyOperation(
+			"cluster.k8s-app-config-reset", []string{"cluster", "k8s-app-config-reset"}, "Reset one Kubernetes Application template configmap file back to image default",
+			"POST", "/api/v1/clusters/:id/k8s/configmap/reset", RiskR1,
+			"从模板托管 ConfigMap 移除指定文件覆盖并恢复镜像默认；若无剩余文件则同步清理空 ConfigMap 并回退为 image_default。",
+			[]InputSpec{
+				{Name: "id", Location: InputPath, Required: true, Description: "Template cluster ID"},
+				{Name: "file_name", Flag: "file-name", Location: InputBody, Required: true, Description: "ConfigMap file name to reset"},
+			},
+			"stx cluster k8s-app-config-reset 1 --file-name hazelcast-worker.yaml --confirm",
+		),
 
 		clusterBodyOperation(
 			"cluster.k8s-app-template-create", []string{"cluster", "k8s-app-template-create"}, "Create a Kubernetes Application template",

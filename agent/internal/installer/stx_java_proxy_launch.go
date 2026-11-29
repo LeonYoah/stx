@@ -46,6 +46,7 @@ const (
 type stxJavaProxyLaunchSettings struct {
 	JvmOpts        string
 	ExtraClasspath string
+	Env            []string
 }
 
 func stxJavaProxyClasspath(installDir, jarPath, extraClasspath string) string {
@@ -89,42 +90,56 @@ func buildSTXJavaProxyJavaArgv(installDir, jarPath string, port int, settings st
 	return argv
 }
 
-func stxJavaProxyEnvFiles(installDir string) []string {
-	var files []string
-	if path := filepath.Join(installDir, "config", "seatunnel-env.sh"); fileExists(path) {
-		files = append(files, path)
-	}
-	proxyHome := resolveSTXJavaProxyHome(installDir)
-	var candidates []string
-	if confDir := strings.TrimSpace(os.Getenv(stxJavaProxyConfDirEnvVar)); confDir != "" {
-		candidates = append(candidates, filepath.Join(confDir, stxJavaProxyEnvFileName))
-	}
-	candidates = append(candidates,
+func stxJavaProxyHasEnvFiles(installDir, proxyHome string) bool {
+	candidates := []string{
+		filepath.Join(installDir, "config", "seatunnel-env.sh"),
 		filepath.Join(proxyHome, "conf", stxJavaProxyEnvFileName),
 		filepath.Join(proxyHome, "config", stxJavaProxyEnvFileName),
 		filepath.Join(installDir, "config", stxJavaProxyEnvFileName),
-	)
+	}
+	if confDir := strings.TrimSpace(os.Getenv(stxJavaProxyConfDirEnvVar)); confDir != "" {
+		candidates = append(candidates, filepath.Join(confDir, stxJavaProxyEnvFileName))
+	}
 	for _, candidate := range candidates {
 		if fileExists(candidate) {
-			return append(files, candidate)
+			return true
 		}
 	}
-	return files
+	return false
 }
+
+const stxJavaProxyEnvFileLoaderScript = `install_dir="$1"; proxy_home="$2"
+if [ -f "${install_dir}/config/seatunnel-env.sh" ]; then
+  . "${install_dir}/config/seatunnel-env.sh" >/dev/null 2>&1 || exit 1
+fi
+proxy_env=""
+if [ -n "${STX_JAVA_PROXY_CONF_DIR:-}" ] && [ -f "${STX_JAVA_PROXY_CONF_DIR}/stx-java-proxy-env.sh" ]; then
+  proxy_env="${STX_JAVA_PROXY_CONF_DIR}/stx-java-proxy-env.sh"
+elif [ -f "${proxy_home}/conf/stx-java-proxy-env.sh" ]; then
+  proxy_env="${proxy_home}/conf/stx-java-proxy-env.sh"
+elif [ -f "${proxy_home}/config/stx-java-proxy-env.sh" ]; then
+  proxy_env="${proxy_home}/config/stx-java-proxy-env.sh"
+elif [ -f "${install_dir}/config/stx-java-proxy-env.sh" ]; then
+  proxy_env="${install_dir}/config/stx-java-proxy-env.sh"
+fi
+if [ -n "${proxy_env}" ]; then
+  . "${proxy_env}" >/dev/null 2>&1 || exit 1
+fi
+printf '%s\0%s\0%s\0' "${STX_JAVA_PROXY_JVM_OPTS:-}" "${JAVA_OPTS:-}" "${EXTRA_PROXY_CLASSPATH:-}"
+env -0`
 
 func resolveSTXJavaProxyLaunchSettings(ctx context.Context, installDir string, pinnedEnv []string, jvmOpts string) (stxJavaProxyLaunchSettings, error) {
 	settings := stxJavaProxyLaunchSettings{
 		JvmOpts:        strings.TrimSpace(jvmOpts),
 		ExtraClasspath: strings.TrimSpace(os.Getenv(stxJavaProxyExtraClasspathEnvVar)),
 	}
-	files := stxJavaProxyEnvFiles(installDir)
-	if len(files) == 0 {
+	proxyHome := resolveSTXJavaProxyHome(installDir)
+	if !stxJavaProxyHasEnvFiles(installDir, proxyHome) {
 		return settings, nil
 	}
 	loadCtx, cancel := context.WithTimeout(ctx, stxJavaProxyEnvFileLoadTimeout)
 	defer cancel()
-	script := `for f in "$@"; do . "$f" >/dev/null 2>&1 || exit 1; done; printf '%s\0%s\0%s\0' "${STX_JAVA_PROXY_JVM_OPTS:-}" "${JAVA_OPTS:-}" "${EXTRA_PROXY_CLASSPATH:-}"`
-	cmd := exec.CommandContext(loadCtx, "bash", append([]string{"-c", script, "stx-java-proxy-env"}, files...)...)
+	cmd := exec.CommandContext(loadCtx, "bash", "-c", stxJavaProxyEnvFileLoaderScript, "stx-java-proxy-env", installDir, proxyHome)
 	env := make([]string, 0, len(os.Environ())+len(pinnedEnv))
 	for _, kv := range os.Environ() {
 		if !strings.HasPrefix(kv, "JAVA_OPTS=") && !strings.HasPrefix(kv, stxJavaProxyJvmOptsEnvVar+"=") {
@@ -134,14 +149,21 @@ func resolveSTXJavaProxyLaunchSettings(ctx context.Context, installDir string, p
 	cmd.Env = append(env, pinnedEnv...)
 	out, err := cmd.Output()
 	if err != nil {
-		return settings, fmt.Errorf("load stx-java-proxy env files %s: %w", strings.Join(files, ", "), err)
+		return settings, fmt.Errorf("load stx-java-proxy env files for %s: %w", installDir, err)
 	}
 	fields := strings.Split(string(out), "\x00")
-	if len(fields) < 3 {
-		return settings, fmt.Errorf("load stx-java-proxy env files %s: unexpected output", strings.Join(files, ", "))
+	if len(fields) < 4 {
+		return settings, fmt.Errorf("load stx-java-proxy env files for %s: unexpected output", installDir)
 	}
-	settings.JvmOpts = firstNonBlank(strings.TrimSpace(fields[0]), strings.TrimSpace(fields[1]))
+	if settings.JvmOpts == "" {
+		settings.JvmOpts = firstNonBlank(strings.TrimSpace(fields[0]), strings.TrimSpace(fields[1]))
+	}
 	settings.ExtraClasspath = strings.TrimSpace(fields[2])
+	for _, kv := range fields[3:] {
+		if strings.Contains(kv, "=") {
+			settings.Env = append(settings.Env, kv)
+		}
+	}
 	return settings, nil
 }
 
@@ -198,7 +220,11 @@ func startSTXJavaProxyServiceDirect(
 	cmd.Stderr = logFile
 	cmd.Stdin = devNull
 	processmanager.SetDetachedSession(cmd)
-	env := stxJavaProxyServiceEnv(installDir, jarPath, port, seatunnelVersion, settings.JvmOpts)
+	env := settings.Env
+	if env == nil {
+		env = os.Environ()
+	}
+	env = append(env, stxJavaProxyServicePinnedEnv(installDir, jarPath, port, seatunnelVersion, settings.JvmOpts)...)
 	env = append(env, fmt.Sprintf("%s=%s", javaenv.EnvJavaBin, javaBin))
 	if settings.ExtraClasspath != "" {
 		env = append(env, fmt.Sprintf("%s=%s", stxJavaProxyExtraClasspathEnvVar, settings.ExtraClasspath))
@@ -246,10 +272,6 @@ func stxJavaProxyServicePinnedEnv(installDir, jarPath string, port int, seatunne
 		env = append(env, fmt.Sprintf("%s=%s", stxJavaProxyJvmOptsEnvVar, jvmOpts))
 	}
 	return env
-}
-
-func stxJavaProxyServiceEnv(installDir, jarPath string, port int, seatunnelVersion, jvmOpts string) []string {
-	return append(os.Environ(), stxJavaProxyServicePinnedEnv(installDir, jarPath, port, seatunnelVersion, jvmOpts)...)
 }
 
 func stxJavaProxyShellExportPrefix(env []string) string {

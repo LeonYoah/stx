@@ -582,8 +582,60 @@ func TestResolveSTXJavaProxyLaunchSettingsLoadsEnvFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if settings.JvmOpts != "-Xmx256m -Dfrom.file=1" {
+	if settings.JvmOpts != "-Xmx256m" {
+		t.Fatalf("explicit opts must win over env file STX_JAVA_PROXY_JVM_OPTS, got %q", settings.JvmOpts)
+	}
+	settings, err = resolveSTXJavaProxyLaunchSettings(context.Background(), installDir, stxJavaProxyServicePinnedEnv(installDir, "/proxy.jar", 18080, "2.3.13", ""), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if settings.JvmOpts != "-Dfrom.file=1" {
 		t.Fatalf("env file STX_JAVA_PROXY_JVM_OPTS = %q", settings.JvmOpts)
+	}
+}
+
+func TestResolveSTXJavaProxyLaunchSettingsFollowsConfDirAndExports(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("env files need a POSIX shell")
+	}
+	home := t.TempDir()
+	installDir := t.TempDir()
+	confDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(installDir, "config"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(home, "conf"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(installDir, "config", "seatunnel-env.sh"), []byte("STX_JAVA_PROXY_CONF_DIR="+confDir+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "conf", stxJavaProxyEnvFileName), []byte("EXTRA_PROXY_CLASSPATH=/ignored.jar\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(confDir, stxJavaProxyEnvFileName), []byte("EXTRA_PROXY_CLASSPATH=/custom.jar\nexport STX_CONNECTOR_PATHS=/opt/connectors\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(stxJavaProxyHomeEnvVar, home)
+	t.Setenv(stxJavaProxyConfDirEnvVar, "")
+	t.Setenv(stxJavaProxyExtraClasspathEnvVar, "")
+	t.Setenv("STX_CONNECTOR_PATHS", "")
+
+	settings, err := resolveSTXJavaProxyLaunchSettings(context.Background(), installDir, stxJavaProxyServicePinnedEnv(installDir, "/proxy.jar", 18080, "2.3.13", ""), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if settings.ExtraClasspath != "/custom.jar" {
+		t.Fatalf("ExtraClasspath = %q, want the STX_JAVA_PROXY_CONF_DIR file set by seatunnel-env.sh", settings.ExtraClasspath)
+	}
+	found := false
+	for _, kv := range settings.Env {
+		if kv == "STX_CONNECTOR_PATHS=/opt/connectors" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("exported STX_CONNECTOR_PATHS must reach the proxy env, got %v", settings.Env)
 	}
 }
 

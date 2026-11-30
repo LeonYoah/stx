@@ -314,6 +314,7 @@ import {parseJobDeepLink, type JobDeepLink} from './task-alert-utils';
 import {
   buildOptionRuleDiagnostics,
   extractPluginBlockSnapshots,
+  rankEnvOptionKeyCompletions,
   rankOptionKeyCompletions,
   resolveOptionKeyCompletionContext,
   toOptionRuleAssistSchema,
@@ -2197,7 +2198,7 @@ export function DataSyncStudio() {
           snapshot.factoryIdentifier,
         );
         const diagnostics = buildOptionRuleDiagnostics(
-          toOptionRuleAssistSchema(schemaMap),
+          toOptionRuleAssistSchema(schemaMap, snapshot.pluginType),
           snapshot,
         );
         for (const item of diagnostics) {
@@ -2297,7 +2298,7 @@ export function DataSyncStudio() {
       enumCompletionCommandRegisteredRef.current = true;
     }
     const completionProvider = {
-      triggerCharacters: ['=', ' ', '"', '{', '}', '.', '_'],
+      triggerCharacters: ['=', ' ', '"', '{', '}', '.', '_', '-'],
       provideCompletionItems: async (
         model: Monaco.editor.ITextModel,
         position: {lineNumber: number; column: number},
@@ -2325,8 +2326,52 @@ export function DataSyncStudio() {
           position.lineNumber,
           position.column,
         );
+        const hasEqualsOnLine = lineContent.replace(/#.*$/, '').includes('=');
+        if (keyCtx.inKeyRegion && keyCtx.scope === 'env') {
+          const enumCatalog =
+            enumCatalogCacheRef.current[currentClusterIdRef.current] || {};
+          const ranks = rankEnvOptionKeyCompletions(
+            enumCatalog.env?.__env__,
+            keyCtx.envSnapshot?.values || {},
+          );
+          const prefix = (keyCtx.prefix || '').toLowerCase();
+          const normalizedPrefix = prefix.replace(/[-_.]/g, '');
+          const range = {
+            startLineNumber: position.lineNumber,
+            endLineNumber: position.lineNumber,
+            startColumn: Math.max(1, position.column - keyCtx.prefix.length),
+            endColumn: position.column,
+          };
+          const suggestions = ranks
+            .filter((item) => {
+              if (!prefix) {
+                return true;
+              }
+              const haystack = (item.filterText || item.key).toLowerCase();
+              const haystackNormalized = haystack.replace(/[-_.]/g, '');
+              return (
+                item.key.toLowerCase().startsWith(prefix) ||
+                haystack.includes(prefix) ||
+                (normalizedPrefix.length > 0 &&
+                  haystackNormalized.includes(normalizedPrefix))
+              );
+            })
+            .map((item, index) => ({
+              label: item.key,
+              kind: monaco.languages.CompletionItemKind.Property,
+              detail: item.description || 'env 公共参数',
+              insertText: hasEqualsOnLine ? item.key : `${item.key} = `,
+              filterText: item.filterText || item.key,
+              sortText: `${item.sortBucket}-${String(index).padStart(4, '0')}-${item.key}`,
+              range,
+            }));
+          if (suggestions.length > 0) {
+            return {suggestions};
+          }
+        }
         if (
           keyCtx.inKeyRegion &&
+          keyCtx.scope === 'plugin' &&
           keyCtx.snapshot &&
           currentClusterIdRef.current
         ) {
@@ -2335,19 +2380,21 @@ export function DataSyncStudio() {
               keyCtx.snapshot.pluginType,
               keyCtx.snapshot.factoryIdentifier,
             );
-            const assistSchema = toOptionRuleAssistSchema(schemaMap);
+            const assistSchema = toOptionRuleAssistSchema(
+              schemaMap,
+              keyCtx.snapshot.pluginType,
+            );
             const ranks = rankOptionKeyCompletions(
               assistSchema,
               keyCtx.snapshot.values,
             );
             const prefix = (keyCtx.prefix || '').toLowerCase();
             const normalizedPrefix = prefix.replace(/[-_.]/g, '');
-            const word = model.getWordUntilPosition(position);
             const range = {
               startLineNumber: position.lineNumber,
               endLineNumber: position.lineNumber,
-              startColumn: word?.startColumn || position.column,
-              endColumn: word?.endColumn || position.column,
+              startColumn: Math.max(1, position.column - keyCtx.prefix.length),
+              endColumn: position.column,
             };
             const suggestions = ranks
               .filter((item) => {
@@ -2370,7 +2417,7 @@ export function DataSyncStudio() {
                 detail: item.active
                   ? item.description || '当前模式相关'
                   : item.description || '其他可选字段',
-                insertText: `${item.key} = `,
+                insertText: hasEqualsOnLine ? item.key : `${item.key} = `,
                 filterText: item.key,
                 sortText: `${item.sortBucket}-${String(index).padStart(4, '0')}-${item.key}`,
                 range,
@@ -2394,45 +2441,39 @@ export function DataSyncStudio() {
           fullContent,
           position.lineNumber,
         );
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- 选项元数据为动态 schema / dynamic option metadata
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
         let metadata: any = null;
         const enumCatalog =
           enumCatalogCacheRef.current[currentClusterIdRef.current] || {};
-        if (context.pluginType && context.factoryIdentifier) {
+        if (context.inEnvBlock) {
+          if (enumCatalog.env?.__env__?.[optionKey]?.enum_values?.length) {
+            metadata = enumCatalog.env.__env__[optionKey];
+          } else if (ENV_OPTION_METADATA[optionKey]?.enumValues?.length) {
+            metadata = {
+              enum_values: ENV_OPTION_METADATA[optionKey].enumValues || [],
+              enum_display_values:
+                ENV_OPTION_METADATA[optionKey].enumValues || [],
+            };
+          }
+        } else if (context.pluginType && context.factoryIdentifier) {
           metadata =
             enumCatalog[context.pluginType]?.[context.factoryIdentifier]?.[
               optionKey
             ] || null;
-        } else if (
-          enumCatalog.env?.__env__?.[optionKey]?.enum_values?.length
-        ) {
-          metadata = enumCatalog.env.__env__[optionKey];
-        }
-        if (
-          !(metadata?.enum_values || []).length &&
-          context.pluginType &&
-          context.factoryIdentifier &&
-          currentClusterIdRef.current
-        ) {
-          try {
-            const schema = await ensurePluginSchemaRef.current(
-              context.pluginType,
-              context.factoryIdentifier,
-            );
-            metadata = schema[optionKey] || null;
-          } catch {
-            metadata = null;
+          if (
+            !(metadata?.enum_values || []).length &&
+            currentClusterIdRef.current
+          ) {
+            try {
+              const schema = await ensurePluginSchemaRef.current(
+                context.pluginType,
+                context.factoryIdentifier,
+              );
+              metadata = schema[optionKey] || null;
+            } catch {
+              metadata = null;
+            }
           }
-        }
-        if (
-          !(metadata?.enum_values || []).length &&
-          ENV_OPTION_METADATA[optionKey]?.enumValues
-        ) {
-          metadata = {
-            enum_values: ENV_OPTION_METADATA[optionKey].enumValues || [],
-            enum_display_values:
-              ENV_OPTION_METADATA[optionKey].enumValues || [],
-          };
         }
         const enumItems = resolveEnumSuggestionItems(metadata);
         const enumValues = enumItems.map((item) => item.value);
@@ -2515,9 +2556,9 @@ export function DataSyncStudio() {
             return null;
           }
           const optionKey = optionKeyInfo.key;
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any -- 选项元数据为动态 schema / dynamic option metadata
-          let metadata: any = ENV_OPTION_METADATA[optionKey] || null;
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any -- 插件 schema 动态 JSON / dynamic schema JSON
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          let metadata: any = null;
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
           let schemaMeta: any = null;
           const context = resolveEditorPluginContext(
             model.getValue(),
@@ -2525,30 +2566,28 @@ export function DataSyncStudio() {
           );
           const enumCatalog =
             enumCatalogCacheRef.current[currentClusterIdRef.current] || {};
-          if (!metadata && enumCatalog.env?.__env__?.[optionKey]) {
-            metadata = enumCatalog.env.__env__[optionKey];
-          }
-          if (!metadata && context.pluginType && context.factoryIdentifier) {
+          if (context.inEnvBlock) {
+            metadata =
+              enumCatalog.env?.__env__?.[optionKey] ||
+              ENV_OPTION_METADATA[optionKey] ||
+              null;
+          } else if (context.pluginType && context.factoryIdentifier) {
             metadata =
               enumCatalog[context.pluginType]?.[context.factoryIdentifier]?.[
                 optionKey
               ] || null;
-          }
-          if (
-            context.pluginType &&
-            context.factoryIdentifier &&
-            currentClusterIdRef.current
-          ) {
-            try {
-              const schema = await ensurePluginSchemaRef.current(
-                context.pluginType,
-                context.factoryIdentifier,
-              );
-              schemaMeta = schema.__schema_meta__ || null;
-              if (!metadata) {
-                metadata = schema[optionKey] || null;
+            if (currentClusterIdRef.current) {
+              try {
+                const schema = await ensurePluginSchemaRef.current(
+                  context.pluginType,
+                  context.factoryIdentifier,
+                );
+                schemaMeta = schema.__schema_meta__ || null;
+                if (!metadata) {
+                  metadata = schema[optionKey] || null;
+                }
+              } catch {
               }
-            } catch {
             }
           }
           if (!metadata) {
@@ -2558,14 +2597,16 @@ export function DataSyncStudio() {
           if (metadata.description) {
             lines.push('', String(metadata.description));
           }
-          if (metadata.default_value !== undefined) {
-            lines.push(
-              '',
-              `默认值：\`${formatMetadataValue(metadata.default_value)}\``,
-            );
+          const defaultVal =
+            metadata.default_value !== undefined
+              ? metadata.default_value
+              : metadata.defaultValue;
+          if (defaultVal !== undefined) {
+            lines.push('', `默认值：\`${formatMetadataValue(defaultVal)}\``);
           }
-          if (metadata.required_mode) {
-            lines.push('', `必填模式：\`${String(metadata.required_mode)}\``);
+          const requiredMode = metadata.required_mode || metadata.requiredMode;
+          if (requiredMode) {
+            lines.push('', `必填模式：\`${String(requiredMode)}\``);
           }
           if (metadata.condition_expression || metadata.conditionExpression) {
             lines.push(

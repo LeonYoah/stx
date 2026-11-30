@@ -544,55 +544,132 @@ export const EMPTY_EDITOR: EditorState = {
 
 export const WORKSPACE_NAME_PATTERN = /^[\p{L}\p{N}._-]+$/u;
 
-export const ENV_OPTION_METADATA: Record<
-  string,
-  {
-    description: string;
-    enumValues?: string[];
-    defaultValue?: string | number;
-    requiredMode?: string;
-  }
-> = {
+export type EnvOptionMetadataItem = {
+  description: string;
+  type?: string;
+  enumValues?: string[];
+  defaultValue?: string | number | boolean;
+  requiredMode?: string;
+  keywords?: string[];
+};
+
+export const ENV_OPTION_METADATA: Record<string, EnvOptionMetadataItem> = {
   'job.mode': {
-    description: 'SeaTunnel 作业模式',
+    description: 'SeaTunnel 作业运行模式（BATCH 批处理 / STREAMING 流处理）',
+    type: 'enum',
     enumValues: ['BATCH', 'STREAMING'],
     defaultValue: 'BATCH',
-    requiredMode: 'OPTIONAL',
+    requiredMode: 'REQUIRED',
   },
-  'savemode.execute.location': {
-    description: 'SaveMode 执行位置',
-    enumValues: ['CLUSTER', 'ENGINE'],
-    defaultValue: 'CLUSTER',
+  'job.name': {
+    description: '作业名称',
+    type: 'string',
+    defaultValue: 'SeaTunnel_Job',
     requiredMode: 'OPTIONAL',
   },
   parallelism: {
-    description: '作业并行度',
+    description: '全局默认并行度，连接器未单独指定时生效',
+    type: 'int',
     defaultValue: 1,
     requiredMode: 'OPTIONAL',
   },
-  'job.retry.times': {
-    description: '失败重试次数',
-    defaultValue: 0,
-    requiredMode: 'OPTIONAL',
-  },
-  'job.retry.interval.seconds': {
-    description: '重试间隔秒数',
-    defaultValue: 3,
-    requiredMode: 'OPTIONAL',
-  },
-  'min-pause': {
-    description: 'Checkpoint 最小间隔',
-    defaultValue: -1,
-    requiredMode: 'OPTIONAL',
-  },
   'checkpoint.interval': {
-    description: 'Checkpoint 间隔毫秒',
-    defaultValue: 10000,
+    description: 'Checkpoint 触发间隔（毫秒），流处理建议配置',
+    type: 'long',
     requiredMode: 'OPTIONAL',
   },
   'checkpoint.timeout': {
-    description: 'Checkpoint 超时毫秒',
-    defaultValue: 30000,
+    description: '单次 Checkpoint 超时时间（毫秒）',
+    type: 'long',
+    requiredMode: 'OPTIONAL',
+  },
+  'min-pause': {
+    description: '相邻两次 Checkpoint 之间的最小停顿间隔（毫秒）',
+    type: 'int',
+    defaultValue: -1,
+    requiredMode: 'OPTIONAL',
+    keywords: ['checkpoint.min-pause', 'checkpoint'],
+  },
+  'checkpoint.retain-after-job-cancelled': {
+    description: '作业取消后是否保留已完成的 Checkpoint 数据（覆盖集群默认配置）',
+    type: 'boolean',
+    enumValues: ['true', 'false'],
+    requiredMode: 'OPTIONAL',
+  },
+  'job.retry.times': {
+    description: '作业失败后的自动重试次数',
+    type: 'int',
+    defaultValue: 3,
+    requiredMode: 'OPTIONAL',
+  },
+  'job.retry.interval.seconds': {
+    description: '作业失败重试间隔（秒）',
+    type: 'int',
+    defaultValue: 3,
+    requiredMode: 'OPTIONAL',
+  },
+  'read_limit.rows_per_second': {
+    description: '每个并行度每秒从 Source 读取的最大行数',
+    type: 'int',
+    requiredMode: 'OPTIONAL',
+  },
+  'read_limit.bytes_per_second': {
+    description: '每个并行度每秒从 Source 读取的最大字节数',
+    type: 'int',
+    requiredMode: 'OPTIONAL',
+  },
+  'savemode.execute.location': {
+    description: 'SaveMode 建表/清表动作的执行位置',
+    type: 'enum',
+    enumValues: ['CLUSTER', 'CLIENT'],
+    defaultValue: 'CLUSTER',
+    requiredMode: 'OPTIONAL',
+  },
+  'multi_table.failure_policy': {
+    description: '多表同步任务单表失败时的容错策略',
+    type: 'enum',
+    enumValues: ['FAIL_FAST', 'CONTINUE_OTHER_TABLES'],
+    defaultValue: 'FAIL_FAST',
+    requiredMode: 'OPTIONAL',
+  },
+  'sink.flush.interval': {
+    description: '引擎向管道注入 FlushSignal 驱动 Sink 刷写的间隔（毫秒），0 表示关闭',
+    type: 'long',
+    defaultValue: 0,
+    requiredMode: 'OPTIONAL',
+  },
+  jars: {
+    description: '作业额外加载的第三方依赖 JAR 路径',
+    type: 'string',
+    requiredMode: 'OPTIONAL',
+  },
+  custom_parameters: {
+    description: '透传给运行引擎的自定义参数映射',
+    type: 'map',
+    requiredMode: 'OPTIONAL',
+  },
+  tag_filter: {
+    description: '按 Worker 节点标签筛选作业调度目标节点',
+    type: 'map',
+    requiredMode: 'OPTIONAL',
+  },
+  metalake_enabled: {
+    description: '是否启用元数据湖（MetaLake）',
+    type: 'boolean',
+    enumValues: ['true', 'false'],
+    defaultValue: false,
+    requiredMode: 'OPTIONAL',
+  },
+  metalake_type: {
+    description: '元数据湖类型',
+    type: 'enum',
+    enumValues: ['GRAVITINO'],
+    defaultValue: 'GRAVITINO',
+    requiredMode: 'OPTIONAL',
+  },
+  metalake_url: {
+    description: '元数据湖服务 HTTP 地址',
+    type: 'string',
     requiredMode: 'OPTIONAL',
   },
 };
@@ -4565,11 +4642,13 @@ export function resolveEditorPluginContext(
 ): {
   pluginType: SyncPluginType | null;
   factoryIdentifier: string | null;
+  inEnvBlock: boolean;
 } {
   const lines = content.split('\n').slice(0, Math.max(lineNumber, 1));
   const blockStack: string[] = [];
   let pluginType: SyncPluginType | null = null;
   let factoryIdentifier: string | null = null;
+  let inEnvBlock = false;
 
   for (const rawLine of lines) {
     const line = rawLine.replace(/#.*$/, '').trim();
@@ -4578,8 +4657,13 @@ export function resolveEditorPluginContext(
     }
     const opens = (line.match(/\{/g) || []).length;
     const closes = (line.match(/\}/g) || []).length;
+    if (blockStack.length === 0 && /^env\s*\{$/i.test(line)) {
+      inEnvBlock = true;
+      blockStack.push('env');
+      continue;
+    }
     const typeMatch = line.match(/^(source|transform|sink|catalog)\s*\{$/i);
-    if (typeMatch) {
+    if (typeMatch && blockStack.length === 0) {
       pluginType = typeMatch[1].toLowerCase() as SyncPluginType;
       blockStack.push(pluginType);
       continue;
@@ -4603,7 +4687,9 @@ export function resolveEditorPluginContext(
     }
     for (let index = 0; index < closes; index += 1) {
       const popped = blockStack.pop();
-      if (popped && factoryIdentifier && popped === factoryIdentifier) {
+      if (popped === 'env') {
+        inEnvBlock = false;
+      } else if (popped && factoryIdentifier && popped === factoryIdentifier) {
         factoryIdentifier = null;
       } else if (popped && pluginType && popped === pluginType) {
         pluginType = null;
@@ -4611,7 +4697,7 @@ export function resolveEditorPluginContext(
     }
   }
 
-  return {pluginType, factoryIdentifier};
+  return {pluginType, factoryIdentifier, inEnvBlock};
 }
 
 export function findTopLevelBlockInsertOffset(

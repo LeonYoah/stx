@@ -181,10 +181,6 @@ public class PluginRuntimeService {
         return Collections.unmodifiableList(result);
     }
 
-    /**
-     * 发现插件工厂时隔离坏 provider，避免一个缺依赖的 connector 打断整个列表请求。 Discovers plugin factories while isolating
-     * bad providers so one connector with missing dependencies cannot break the whole list request.
-     */
     private <T extends Factory> List<T> discoverFactories(
             PluginExecutionContext context, Class<T> factoryClass) {
         if (context.getPluginJars().isEmpty()) {
@@ -216,10 +212,6 @@ public class PluginRuntimeService {
         return factories;
     }
 
-    /**
-     * 从 jar 的 META-INF/services 文件收集 provider 类名。 Collects provider class names from jar
-     * META-INF/services files.
-     */
     private <T extends Factory> Set<String> collectProviderClasses(
             PluginExecutionContext context, Class<T> factoryClass) {
         Set<String> providerClasses = new LinkedHashSet<>();
@@ -279,10 +271,6 @@ public class PluginRuntimeService {
         return providerClasses;
     }
 
-    /**
-     * 读取 service 文件内容，避免依赖较新 JDK 的 InputStream.readAllBytes。 Reads service file content without
-     * relying on newer JDK InputStream.readAllBytes.
-     */
     private byte[] readAllBytes(InputStream inputStream) throws IOException {
         byte[] buffer = new byte[4096];
         int bytesRead;
@@ -295,10 +283,6 @@ public class PluginRuntimeService {
         }
     }
 
-    /**
-     * 去掉 ServiceLoader 配置行中的注释和空白。 Removes comments and whitespace from one ServiceLoader
-     * configuration line.
-     */
     private String stripServiceComment(String line) {
         String value = StringUtils.trimToEmpty(line);
         int commentIndex = value.indexOf('#');
@@ -308,7 +292,6 @@ public class PluginRuntimeService {
         return StringUtils.trimToEmpty(value);
     }
 
-    /** 压缩异常链，便于作为 API warning 返回。 Summarizes the throwable chain for API warnings. */
     private String summarizeThrowable(Throwable throwable) {
         if (throwable == null) {
             return "unknown";
@@ -359,7 +342,6 @@ public class PluginRuntimeService {
         }
     }
 
-    /** 插件运行时上下文（跨包校验 / schema 抽取共用）。 Shared plugin runtime context. */
     public static class PluginExecutionContext implements AutoCloseable {
         private final String pluginType;
         private final List<String> pluginJars;
@@ -400,6 +382,10 @@ public class PluginRuntimeService {
 
         public String getClasspathFingerprint() {
             return classpathFingerprint;
+        }
+
+        public String getOrigin() {
+            return origin;
         }
 
         public List<String> getWarnings() {

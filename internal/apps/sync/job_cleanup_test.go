@@ -178,3 +178,14 @@ func TestJobCleanupMaxInstancesKeepsNewest(t *testing.T) {
 		t.Fatalf("left = %v", left)
 	}
 }
+
+func TestGetJobCleanupSettingsRequiresAdmin(t *testing.T) {
+	service := newJobCleanupTestService(t)
+	ctx := context.Background()
+	if _, err := service.GetJobCleanupSettingsForActor(ctx, executionapp.Actor{UserID: 2}); !errors.Is(err, ErrJobCleanupPermissionDenied) {
+		t.Fatalf("expected permission denied, got %v", err)
+	}
+	if _, err := service.GetJobCleanupSettingsForActor(ctx, executionapp.Actor{UserID: 1, IsAdmin: true}); err != nil {
+		t.Fatalf("admin get: %v", err)
+	}
+}

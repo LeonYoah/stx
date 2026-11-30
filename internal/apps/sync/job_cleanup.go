@@ -47,7 +47,11 @@ const (
 	jobCleanupInitialDelay    = 5 * time.Minute
 	jobCleanupScheduledLimit  = 500
 	jobCleanupManualLimit     = 5000
-	jobCleanupDryRunLimit     = 100000
+
+	jobCleanupSetOperationID = "sync.job-cleanup.set"
+	jobCleanupRunOperationID = "sync.job-cleanup.run"
+	jobCleanupSetImpact      = "修改作业实例清理设置会改变后续自动清理作业历史的保留策略；开启后已结束的作业实例会按保留规则被永久删除。"
+	jobCleanupRunImpact      = "立即按当前清理规则永久删除已结束作业实例的数据库记录；运行中的作业会被跳过，不删除 Agent 本地日志。"
 	jobCleanupDeleteChunk     = 200
 	maxJobCleanupRetentionDay = 3650
 	maxJobCleanupInstances    = 100000
@@ -393,6 +397,13 @@ func (s *Service) GetJobCleanupSettings(ctx context.Context) (*JobCleanupSetting
 	return s.repo.GetJobCleanupSettings(ctx)
 }
 
+func (s *Service) GetJobCleanupSettingsForActor(ctx context.Context, actor executionapp.Actor) (*JobCleanupSettings, error) {
+	if !actor.IsAdmin {
+		return nil, ErrJobCleanupPermissionDenied
+	}
+	return s.repo.GetJobCleanupSettings(ctx)
+}
+
 func validateJobCleanupRequest(req *UpdateJobCleanupSettingsRequest) error {
 	if req == nil || req.Enabled == nil || req.SuccessRetentionDays == nil || req.CanceledRetentionDays == nil ||
 		req.FailedRetentionDays == nil || req.PreviewRetentionDays == nil || req.MaxInstancesPerTask == nil {
@@ -442,11 +453,7 @@ func (s *Service) RunJobCleanupForActor(ctx context.Context, actor executionapp.
 	if !actor.IsAdmin {
 		return nil, ErrJobCleanupPermissionDenied
 	}
-	limit := jobCleanupManualLimit
-	if dryRun {
-		limit = jobCleanupDryRunLimit
-	}
-	return s.runJobCleanup(ctx, dryRun, limit)
+	return s.runJobCleanup(ctx, dryRun, jobCleanupManualLimit)
 }
 
 func (s *Service) runJobCleanup(ctx context.Context, dryRun bool, limit int) (*JobCleanupRunResult, error) {
@@ -530,7 +537,7 @@ func (s *Service) StartJobCleanupRuntime(ctx context.Context) {
 // @Success 200 {object} JobCleanupSettingsResponse
 // @Router /api/v1/sync/job-cleanup-settings [get]
 func (h *Handler) GetJobCleanupSettings(c *gin.Context) {
-	data, err := h.service.GetJobCleanupSettings(c.Request.Context())
+	data, err := h.service.GetJobCleanupSettingsForActor(c.Request.Context(), currentExecutionActor(c))
 	if err != nil {
 		c.JSON(h.getStatusCodeForError(err), JobCleanupSettingsResponse{ErrorMsg: err.Error()})
 		return
@@ -554,14 +561,34 @@ func (h *Handler) PutJobCleanupSettings(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, JobCleanupSettingsResponse{ErrorMsg: err.Error()})
 		return
 	}
-	before, after, err := h.service.SaveJobCleanupSettingsForActor(c.Request.Context(), currentExecutionActor(c), &req)
+	actor := currentExecutionActor(c)
+	if !actor.IsAdmin {
+		c.JSON(http.StatusForbidden, JobCleanupSettingsResponse{ErrorMsg: ErrJobCleanupPermissionDenied.Error()})
+		return
+	}
+	item, reused, err := h.beginSyncSynchronousWrite(c, actor, jobCleanupSetOperationID, "", executionapp.RiskLevelR1, jobCleanupSetImpact, req)
+	if err != nil {
+		executionapp.WriteError(c, err)
+		return
+	}
+	if reused {
+		data, getErr := h.service.GetJobCleanupSettings(c.Request.Context())
+		if getErr != nil {
+			c.JSON(h.getStatusCodeForError(getErr), JobCleanupSettingsResponse{ErrorMsg: getErr.Error()})
+			return
+		}
+		c.JSON(http.StatusOK, JobCleanupSettingsResponse{Data: data})
+		return
+	}
+	before, after, err := h.service.SaveJobCleanupSettingsForActor(c.Request.Context(), actor, &req)
+	h.finishSyncSynchronousWrite(c, item, "", err)
 	if err != nil {
 		c.JSON(h.getStatusCodeForError(err), JobCleanupSettingsResponse{ErrorMsg: err.Error()})
 		return
 	}
 	_ = audit.RecordFromGin(c, h.auditRepo, auth.GetUserIDFromContext(c), auth.GetUsernameFromContext(c),
 		"update", "sync_job_cleanup_settings", "", "", audit.AuditDetails{
-			"operation_id": "sync.job-cleanup.set",
+			"operation_id": jobCleanupSetOperationID,
 			"before":       before,
 			"after":        after,
 		})
@@ -584,7 +611,27 @@ func (h *Handler) RunJobCleanup(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, JobCleanupRunResponse{ErrorMsg: err.Error()})
 		return
 	}
-	result, err := h.service.RunJobCleanupForActor(c.Request.Context(), currentExecutionActor(c), req.DryRun)
+	actor := currentExecutionActor(c)
+	if !actor.IsAdmin {
+		c.JSON(http.StatusForbidden, JobCleanupRunResponse{ErrorMsg: ErrJobCleanupPermissionDenied.Error()})
+		return
+	}
+	var item *executionapp.Execution
+	if !req.DryRun {
+		var reused bool
+		var err error
+		item, reused, err = h.beginSyncSynchronousWrite(c, actor, jobCleanupRunOperationID, "", executionapp.RiskLevelR1, jobCleanupRunImpact, req)
+		if err != nil {
+			executionapp.WriteError(c, err)
+			return
+		}
+		if reused {
+			c.JSON(http.StatusOK, JobCleanupRunResponse{Data: &JobCleanupRunResult{ByReason: map[string]int{}}})
+			return
+		}
+	}
+	result, err := h.service.RunJobCleanupForActor(c.Request.Context(), actor, req.DryRun)
+	h.finishSyncSynchronousWrite(c, item, "", err)
 	if err != nil {
 		c.JSON(h.getStatusCodeForError(err), JobCleanupRunResponse{ErrorMsg: err.Error()})
 		return
@@ -592,7 +639,7 @@ func (h *Handler) RunJobCleanup(c *gin.Context) {
 	if !req.DryRun {
 		_ = audit.RecordFromGin(c, h.auditRepo, auth.GetUserIDFromContext(c), auth.GetUsernameFromContext(c),
 			"delete", "sync_job", "", "", audit.AuditDetails{
-				"operation_id": "sync.job-cleanup.run",
+				"operation_id": jobCleanupRunOperationID,
 				"deleted":      result.Deleted,
 				"by_reason":    result.ByReason,
 			})

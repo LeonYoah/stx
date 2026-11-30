@@ -5134,7 +5134,7 @@
       "runOk": "Deleted {count} job instances",
       "confirmTitle": "Clean up job instances now",
       "confirmDesc": "This permanently deletes the database records of {count} finished job instances under the saved rules. This cannot be undone. {breakdown}",
-      "confirmTruncated": "Too many matches; only the first {count} were counted.",
+      "confirmTruncated": "Matches exceed the per-run limit; this run deletes only these {count}, the rest are handled in later runs.",
       "confirmAction": "Delete {count}",
       "reason": {
         "success": "succeeded {count}",

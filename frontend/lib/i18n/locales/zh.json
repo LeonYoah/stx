@@ -5134,7 +5134,7 @@
       "runOk": "已删除 {count} 条作业实例",
       "confirmTitle": "立即清理作业实例",
       "confirmDesc": "按已保存的规则将永久删除 {count} 条已结束作业实例的数据库记录，不可恢复。{breakdown}",
-      "confirmTruncated": "匹配数量过多，本次只统计到前 {count} 条。",
+      "confirmTruncated": "匹配数量超过单次上限，本次只清理这 {count} 条，其余的会在后续清理中处理。",
       "confirmAction": "清理 {count} 条",
       "reason": {
         "success": "成功 {count}",

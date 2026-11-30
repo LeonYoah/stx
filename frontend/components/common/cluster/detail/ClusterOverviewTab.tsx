@@ -17,12 +17,6 @@
 
 'use client';
 
-/**
- * 集群详情「概览」Tab：双卡平衡布局（规格与节点拓扑 + 运行时组件与运维态势），
- * 用真实健康与观测信号替代底部大块留白，保持 0.5px 细线分隔与高信噪比。
- * Cluster detail Overview tab: balanced two-card layout (profile & nodes + runtime components & ops posture),
- * replacing bottom dead space with real health and observability signals via 0.5px hairlines.
- */
 import {useState} from 'react';
 import {useLocale, useTranslations} from 'next-intl';
 import {Activity, ArrowRight} from 'lucide-react';
@@ -33,16 +27,28 @@ import {
   ConfirmDialog,
   NeutralChip,
   SoftChip,
+  TruncatedText,
   type ChipTone,
 } from '@/components/common/layout';
 import type {NodeJavaRuntimeView} from '@/components/common/java/NodeJavaHomeCell';
 import {isSeatunnelVersionAtLeast} from '@/lib/seatunnel-version';
+import {
+  getClusterAppConfigSource,
+  getClusterCapabilitiesFromCluster,
+  getClusterConfigBlocks,
+  getClusterConfigMapName,
+  getClusterK8sImage,
+  getClusterK8sNamespace,
+  getClusterMasterHttpPort,
+  supportsClusterWebUI,
+} from '@/lib/cluster-capabilities';
 import {
   HealthStatus,
   NodeRole,
   type ClusterHealthReason,
   type ClusterInfo,
   type ClusterStatusInfo,
+  type K8sPodInfo,
   type NodeInfo,
   type RuntimeStorageDetails,
   type StxJavaProxyStatus,
@@ -54,6 +60,10 @@ import type {
 } from '@/lib/services/sync/types';
 import {formatDateTimeMinuteTz} from '@/lib/timezone';
 import {NodeStatusChip} from '../ClusterStatusChip';
+import {
+  getK8sPodBadgeTone,
+  isK8sPodReadyHealthy,
+} from '@/lib/k8s-pod-status';
 import type {RuntimeSubView} from './cluster-detail-tabs';
 import {CopyButton} from '@/components/arc/copy-button/copy-button';
 
@@ -70,8 +80,12 @@ export interface ClusterOverviewTabProps {
   stxJavaProxy: StxJavaProxyStatus | null;
   eventChannel?: SyncEventChannelStatus | null;
   monitoringOverview?: ClusterMonitoringOverviewData | null;
+  k8sPods?: K8sPodInfo[];
+  k8sPodsError?: string | null;
+  onRetryK8sPods?: () => void;
   diagnosticsGroupTotal?: number;
   inspectionStarting?: boolean;
+  isReadOnly?: boolean;
   onSwitchJobLogMode: (mode: 'per_job' | 'mixed') => Promise<void> | void;
   onGoNodes: () => void;
   onGoConfigs?: () => void;
@@ -114,15 +128,15 @@ function healthChipTone(health?: string): ChipTone {
 
 const CJK_RE = /[\u3400-\u9fff\uf900-\ufaff]/;
 
-// 历史版本后端把同一原因拼成 "EN / 中文"；仅当 " / " 右侧包含中文字符时才判定为双语分隔，
-// 避免误切路径或 URL 里的 " / "。
-// Legacy backends join one reason as "EN / 中文"; treat " / " as the bilingual separator
-// only when the right side contains CJK, so paths/URLs are never split accidentally.
 function localizeLegacyHealthReason(reason: string, locale: string): string {
   const idx = reason.indexOf(' / ');
-  if (idx < 0) {return reason;}
+  if (idx < 0) {
+    return reason;
+  }
   const right = reason.slice(idx + 3);
-  if (!CJK_RE.test(right)) {return reason;}
+  if (!CJK_RE.test(right)) {
+    return reason;
+  }
   const left = reason.slice(0, idx);
   return locale.startsWith('zh') ? right.trim() : left.trim();
 }
@@ -140,8 +154,12 @@ export function ClusterOverviewTab({
   stxJavaProxy,
   eventChannel,
   monitoringOverview,
+  k8sPods,
+  k8sPodsError,
+  onRetryK8sPods,
   diagnosticsGroupTotal = 0,
   inspectionStarting = false,
+  isReadOnly = false,
   onSwitchJobLogMode,
   onGoNodes,
   onGoConfigs,
@@ -159,19 +177,40 @@ export function ClusterOverviewTab({
   const currentLogMode: 'per_job' | 'mixed' =
     jobLogMode === 'per_job' ? 'per_job' : 'mixed';
 
-
-  const hazelcastPort =
-    nodes.find((node) => node.hazelcast_port > 0)?.hazelcast_port || '-';
-  const httpPortLabel =
-    enableHTTP === false
+  const caps = getClusterCapabilitiesFromCluster(cluster);
+  const {primaryCfg} = getClusterConfigBlocks(cluster);
+  const k8sImage = caps.isKubernetes ? getClusterK8sImage(cluster) : '';
+  const k8sNamespace = caps.isKubernetes
+    ? getClusterK8sNamespace(cluster)
+    : '';
+  const k8sMasterHttpPort = caps.isKubernetes
+    ? getClusterMasterHttpPort(cluster)
+    : 0;
+  const appConfigSource = caps.isK8sAppTemplate
+    ? getClusterAppConfigSource(cluster)
+    : null;
+  const configMapName = caps.isKubernetes
+    ? getClusterConfigMapName(cluster)
+    : '';
+  const hasWebUI = supportsClusterWebUI(cluster, Boolean(webUINode));
+  const hazelcastPort = caps.isKubernetes
+    ? Number(primaryCfg['hazelcast_port']) || '-'
+    : nodes.find((node) => node.hazelcast_port > 0)?.hazelcast_port || '-';
+  const httpPortLabel = caps.isKubernetes
+    ? k8sMasterHttpPort || '-'
+    : enableHTTP === false
       ? t('cluster.httpDisabled')
       : webUINode?.api_port || '-';
-  const masterCount = nodes.filter(
-    (n) => n.role === NodeRole.MASTER || n.role === NodeRole.MASTER_WORKER,
-  ).length;
-  const workerCount = nodes.filter(
-    (n) => n.role === NodeRole.WORKER || n.role === NodeRole.MASTER_WORKER,
-  ).length;
+  const masterCount = caps.isKubernetes
+    ? (k8sPods || []).filter((pod) => pod.role === 'master').length
+    : nodes.filter(
+        (n) => n.role === NodeRole.MASTER || n.role === NodeRole.MASTER_WORKER,
+      ).length;
+  const workerCount = caps.isKubernetes
+    ? (k8sPods || []).filter((pod) => pod.role === 'worker').length
+    : nodes.filter(
+        (n) => n.role === NodeRole.WORKER || n.role === NodeRole.MASTER_WORKER,
+      ).length;
   const modeKey = `cluster.modes.${cluster.deployment_mode}`;
   const modeLabel = t.has(modeKey) ? t(modeKey) : cluster.deployment_mode;
 
@@ -182,9 +221,6 @@ export function ClusterOverviewTab({
   );
   const healthReasonDetails = clusterStatus?.health_reason_details ?? [];
 
-  // 结构化原因优先按 code 走 i18n 单语渲染；未知 code 回退同下标旧文案并按 locale 裁剪。
-  // Structured reasons render single-language via i18n by code; unknown codes fall back
-  // to the legacy string at the same index, cropped to the active locale.
   const formatHealthReasonDetail = (
     detail: ClusterHealthReason,
     legacyReason?: string,
@@ -257,7 +293,6 @@ export function ClusterOverviewTab({
 
   return (
     <div className='space-y-4' data-testid='cluster-overview-panel'>
-      {/* 集群不健康时在总览顶部显式列出根因（含引擎半初始化探测结果）/ Surface health reasons at the top when unhealthy */}
       {healthItems.length > 0 ? (
         <ArcAlert
           tone='danger'
@@ -274,9 +309,7 @@ export function ClusterOverviewTab({
         </ArcAlert>
       ) : null}
 
-      {/* 卡片 1：集群规格与节点概览 / Card 1: Cluster profile & node snapshot */}
       <div className='rounded-(--radius-panel) border border-(--border) bg-card px-6 py-5'>
-        {/* 分组 1：集群规格与运行参数（无嵌套小盒）/ Group 1: Cluster profile & runtime params */}
         <section className='space-y-4 pb-5'>
           <div className='space-y-1'>
             <h3 className='text-sm font-semibold text-foreground'>
@@ -289,22 +322,32 @@ export function ClusterOverviewTab({
             ) : null}
           </div>
 
-          {/* 单行安装目录与集群编码条，无描边仅轻底色 / Single-row install path bar, subtle fill without border */}
-          <div className='grid gap-3 md:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]'>
+          <div
+            className={
+              caps.isKubernetes
+                ? 'grid gap-3 md:grid-cols-3'
+                : 'grid gap-3 md:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]'
+            }
+          >
             <div className='min-w-0 space-y-1'>
               <div className='text-xs text-muted-foreground'>
-                {t('cluster.installDir')}
+                {caps.isKubernetes
+                  ? t('cluster.k8s.namespace')
+                  : t('cluster.installDir')}
               </div>
               <div className='flex items-center gap-2 rounded-md bg-muted/50 px-3 py-2 font-mono text-xs'>
-                <span
-                  className='min-w-0 flex-1 truncate text-foreground'
-                  title={cluster.install_dir || '-'}
-                >
-                  {cluster.install_dir || '-'}
-                </span>
-                {cluster.install_dir ? (
+                <TruncatedText
+                  text={caps.isKubernetes ? k8sNamespace : cluster.install_dir}
+                  fallback='-'
+                  mono
+                  alwaysTooltip
+                  className='min-w-0 flex-1 text-foreground'
+                />
+                {(caps.isKubernetes ? k8sNamespace : cluster.install_dir) ? (
                   <CopyButton
-                    value={cluster.install_dir}
+                    value={
+                      caps.isKubernetes ? k8sNamespace : cluster.install_dir
+                    }
                     label={t('common.copy')}
                     variant='plain'
                     iconOnly
@@ -314,17 +357,47 @@ export function ClusterOverviewTab({
               </div>
             </div>
 
+            {caps.isKubernetes ? (
+              <div className='min-w-0 space-y-1'>
+                <div className='text-xs text-muted-foreground'>
+                  {t('cluster.k8s.upgradeCurrentImage')}
+                </div>
+                <div
+                  className='flex items-center gap-2 rounded-md bg-muted/50 px-3 py-2 font-mono text-xs'
+                  data-testid='cluster-overview-k8s-image'
+                >
+                  <TruncatedText
+                    text={k8sImage}
+                    fallback='-'
+                    mono
+                    alwaysTooltip
+                    className='min-w-0 flex-1 text-foreground'
+                  />
+                  {k8sImage ? (
+                    <CopyButton
+                      value={k8sImage}
+                      label={t('common.copy')}
+                      variant='plain'
+                      iconOnly
+                      className='h-5 w-5 min-h-0 shrink-0'
+                    />
+                  ) : null}
+                </div>
+              </div>
+            ) : null}
+
             <div className='min-w-0 space-y-1'>
               <div className='text-xs text-muted-foreground'>
                 {t('cluster.clusterCode')}
               </div>
               <div className='flex items-center gap-2 rounded-md bg-muted/50 px-3 py-2 font-mono text-xs'>
-                <span
-                  className='min-w-0 flex-1 truncate text-foreground'
-                  title={cluster.cluster_code || '-'}
-                >
-                  {cluster.cluster_code || '-'}
-                </span>
+                <TruncatedText
+                  text={cluster.cluster_code}
+                  fallback='-'
+                  mono
+                  alwaysTooltip
+                  className='min-w-0 flex-1 text-foreground'
+                />
                 {cluster.cluster_code ? (
                   <CopyButton
                     value={cluster.cluster_code}
@@ -338,15 +411,45 @@ export function ClusterOverviewTab({
             </div>
           </div>
 
-          {/* 扁平 KV 网格 / Flat KV grid */}
           <dl className='grid grid-cols-2 gap-x-6 gap-y-4 pt-1 text-xs md:grid-cols-4'>
             <div className='min-w-0 space-y-1'>
               <dt className='text-muted-foreground'>{t('cluster.version')}</dt>
               <dd className='flex flex-wrap items-center gap-1.5 font-mono text-sm font-medium tabular-nums'>
                 <span>{cluster.version || '-'}</span>
-                <NeutralChip>{modeLabel}</NeutralChip>
+                <NeutralChip>{caps.deployModeLabel}</NeutralChip>
+                {caps.isK8sAppTemplate ? (
+                  <SoftChip tone='blue'>
+                    {t('cluster.k8s.appTemplateBadge')}
+                  </SoftChip>
+                ) : caps.isK8sAppInstance ? (
+                  <SoftChip tone='amber'>
+                    {t('cluster.k8s.appInstanceBadge')}
+                  </SoftChip>
+                ) : (
+                  <NeutralChip>{modeLabel}</NeutralChip>
+                )}
               </dd>
             </div>
+
+            {caps.isK8sAppTemplate ? (
+              <div className='min-w-0 space-y-1'>
+                <dt className='text-muted-foreground'>
+                  {t('cluster.k8s.configSourceLabel')}
+                </dt>
+                <dd className='flex flex-wrap items-center gap-1.5'>
+                  <NeutralChip>
+                    {appConfigSource?.mode
+                      ? t(`cluster.k8s.configSource_${appConfigSource.mode}`)
+                      : t('cluster.k8s.configSource_image_default')}
+                  </NeutralChip>
+                  {configMapName ? (
+                    <span className='truncate font-mono text-[11px] text-muted-foreground'>
+                      {configMapName}
+                    </span>
+                  ) : null}
+                </dd>
+              </div>
+            ) : null}
 
             <div className='min-w-0 space-y-1'>
               <dt className='text-muted-foreground'>
@@ -364,26 +467,30 @@ export function ClusterOverviewTab({
               </dd>
             </div>
 
-            <div className='min-w-0 space-y-1'>
-              <dt className='text-muted-foreground'>
-                {t('cluster.webUiStatus')}
-              </dt>
-              <dd className='text-sm font-medium'>
-                {webUINode
-                  ? t('common.enabled')
-                  : isSeatunnelVersionAtLeast(cluster.version, '2.3.9')
-                    ? t('cluster.httpDisabled')
-                    : t('cluster.versionUnsupported')}
-              </dd>
-            </div>
+            {caps.supportsWebUI ? (
+              <div className='min-w-0 space-y-1'>
+                <dt className='text-muted-foreground'>
+                  {t('cluster.webUiStatus')}
+                </dt>
+                <dd
+                  className='text-sm font-medium'
+                  data-testid='cluster-overview-webui-status'
+                >
+                  {hasWebUI
+                    ? t('common.enabled')
+                    : isSeatunnelVersionAtLeast(cluster.version, '2.3.9')
+                      ? t('cluster.httpDisabled')
+                      : t('cluster.versionUnsupported')}
+                </dd>
+              </div>
+            ) : null}
 
+            {!caps.isKubernetes && !isReadOnly ? (
             <div className='col-span-2 min-w-0 space-y-1.5'>
               <dt className='text-muted-foreground'>
                 {t('cluster.logOutputMode')}
               </dt>
               <dd className='max-w-[280px]'>
-                {/* 切换日志模式会改写全集群 log4j2.properties 并需重启生效，使用下拉框配合二次确认防误触。
-                    Switching log mode rewrites log4j2.properties cluster-wide and requires a restart; use Select + ConfirmDialog to prevent accidental clicks. */}
                 <Select
                   aria-label={t('cluster.logOutputMode')}
                   data-testid='cluster-overview-log-mode-select'
@@ -411,6 +518,7 @@ export function ClusterOverviewTab({
                 />
               </dd>
             </div>
+            ) : null}
 
             <div className='min-w-0 space-y-1'>
               <dt className='text-muted-foreground'>
@@ -432,17 +540,20 @@ export function ClusterOverviewTab({
           </dl>
         </section>
 
-        {/* 分组 2：节点概览（补齐端口与 JDK 信息，消除宽屏中间真空带）/ Group 2: Node topology preview with ports & JDK */}
         <section className='space-y-3 border-t-[0.5px] border-border/80 pt-5'>
           <div className='flex flex-wrap items-center justify-between gap-2'>
             <div className='flex flex-wrap items-baseline gap-2'>
               <h3 className='text-sm font-semibold text-foreground'>
-                {t('cluster.topologyPreview')}
+                {caps.isK8sAppTemplate
+                  ? t('cluster.k8s.appTemplateSummaryTitle')
+                  : t('cluster.topologyPreview')}
               </h3>
-              <span className='text-xs text-muted-foreground tabular-nums'>
-                {t('cluster.roles.master')}: {masterCount} ·{' '}
-                {t('cluster.roles.worker')}: {workerCount}
-              </span>
+              {caps.hasPersistentNodes ? (
+                <span className='text-xs text-muted-foreground tabular-nums'>
+                  {t('cluster.roles.master')}: {masterCount} ·{' '}
+                  {t('cluster.roles.worker')}: {workerCount}
+                </span>
+              ) : null}
             </div>
             <Button
               type='button'
@@ -450,12 +561,77 @@ export function ClusterOverviewTab({
               size='sm'
               onClick={onGoNodes}
             >
-              {t('cluster.viewAllNodes')}
+              {caps.isK8sAppTemplate
+                ? t('cluster.k8s.appRunsTitle')
+                : t('cluster.viewAllNodes')}
               <ArrowRight className='size-3.5' aria-hidden />
             </Button>
           </div>
 
-          {nodes.length === 0 ? (
+          {caps.isK8sAppTemplate ? (
+            <div
+              className='rounded-lg bg-muted/35 px-4 py-3 text-xs text-muted-foreground'
+              data-testid='cluster-overview-template-summary'
+            >
+              {t('cluster.k8s.appTemplateNoPersistentNodesHint')}
+            </div>
+          ) : caps.isKubernetes ? (
+            k8sPodsError ? (
+              <div className='flex items-center gap-2 py-4'>
+                <p className='text-xs text-destructive'>{k8sPodsError}</p>
+                {onRetryK8sPods ? (
+                  <button
+                    type='button'
+                    className='text-xs text-primary underline-offset-2 hover:underline'
+                    onClick={onRetryK8sPods}
+                    data-testid='k8s-pods-retry'
+                  >
+                    {t('common.retry')}
+                  </button>
+                ) : null}
+              </div>
+            ) : (k8sPods || []).length === 0 ? (
+              <p className='py-4 text-xs text-muted-foreground'>
+                {caps.isK8sAppInstance
+                  ? t('cluster.k8s.appInstanceNoRuntimePodsHint')
+                  : t('cluster.noNodes')}
+              </p>
+            ) : (
+              <div className='divide-y-[0.5px] divide-border/70'>
+                {(k8sPods || []).map((pod) => (
+                  <div
+                    key={pod.name}
+                    className='grid grid-cols-1 items-center gap-2 py-2.5 text-xs md:grid-cols-[minmax(0,1.2fr)_minmax(0,1.4fr)_auto]'
+                  >
+                    <div className='flex min-w-0 items-center gap-2.5'>
+                      <span className='truncate font-mono font-medium text-foreground'>
+                        {pod.name}
+                      </span>
+                      <span className='truncate font-mono text-muted-foreground tabular-nums'>
+                        {pod.pod_ip || '-'}
+                      </span>
+                    </div>
+                    <div className='flex min-w-0 items-center gap-2 font-mono text-[11px] text-muted-foreground'>
+                      {pod.role ? (
+                        <span className='whitespace-nowrap'>{pod.role}</span>
+                      ) : null}
+                    </div>
+                    <span className='justify-self-end'>
+                      {isK8sPodReadyHealthy(pod) ? (
+                        <SoftChip tone='emerald'>
+                          {t('cluster.k8s.filterReady')}
+                        </SoftChip>
+                      ) : (
+                        <SoftChip tone={getK8sPodBadgeTone(pod)}>
+                          {pod.phase || t('cluster.k8s.filterAbnormal')}
+                        </SoftChip>
+                      )}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )
+          ) : nodes.length === 0 ? (
             <p className='py-4 text-xs text-muted-foreground'>
               {t('cluster.noNodes')}
             </p>
@@ -525,9 +701,7 @@ export function ClusterOverviewTab({
         </section>
       </div>
 
-      {/* 卡片 2：运行时组件与运维态势速览 / Card 2: Runtime components & ops posture */}
       <div className='rounded-(--radius-panel) border border-(--border) bg-card px-6 py-5'>
-        {/* 分组 1：4 项运行时组件（2×2 均衡网格，含事件通道状态）/ Group 1: 4 runtime components (2x2 balanced grid) */}
         <section className='space-y-3 pb-5'>
           <div className='flex flex-wrap items-center justify-between gap-2'>
             <h3 className='text-sm font-semibold text-foreground'>
@@ -555,14 +729,25 @@ export function ClusterOverviewTab({
                   {t('installer.checkpointConfig')}
                 </span>
                 <NeutralChip className='font-mono uppercase'>
-                  {runtimeStorage?.checkpoint?.storage_type || 'Local'}
+                  {runtimeStorage?.checkpoint?.storage_type ||
+                    (caps.isK8sAppTemplate &&
+                    (!appConfigSource?.mode ||
+                      appConfigSource.mode === 'image_default')
+                      ? t('cluster.k8s.configSource_image_default')
+                      : 'Local')}
                 </NeutralChip>
               </div>
               <p
                 className='truncate font-mono text-xs text-muted-foreground'
-                title={runtimeStorage?.checkpoint?.namespace || '-'}
+                title={
+                  runtimeStorage?.checkpoint?.namespace ||
+                  configMapName ||
+                  '-'
+                }
               >
-                {runtimeStorage?.checkpoint?.namespace || '-'}
+                {runtimeStorage?.checkpoint?.namespace ||
+                  configMapName ||
+                  '-'}
               </p>
             </button>
 
@@ -576,77 +761,85 @@ export function ClusterOverviewTab({
                   {t('installer.runtimeStorage.imapTitle')}
                 </span>
                 <NeutralChip className='font-mono uppercase'>
-                  {runtimeStorage?.imap?.storage_type || 'Local'}
+                  {runtimeStorage?.imap?.storage_type ||
+                    (caps.isK8sAppTemplate &&
+                    (!appConfigSource?.mode ||
+                      appConfigSource.mode === 'image_default')
+                      ? t('cluster.k8s.configSource_image_default')
+                      : 'Local')}
                 </NeutralChip>
               </div>
               <p
                 className='truncate font-mono text-xs text-muted-foreground'
-                title={runtimeStorage?.imap?.namespace || '-'}
+                title={runtimeStorage?.imap?.namespace || configMapName || '-'}
               >
-                {runtimeStorage?.imap?.namespace || '-'}
+                {runtimeStorage?.imap?.namespace || configMapName || '-'}
               </p>
             </button>
 
-            <button
-              type='button'
-              onClick={() => onGoRuntime('proxy')}
-              data-testid='cluster-overview-proxy-summary'
-              className='min-w-0 space-y-1.5 rounded-lg bg-muted/35 px-4 py-3 text-left transition-colors hover:bg-muted/55'
-            >
-              <div className='flex items-center justify-between gap-2'>
-                <span className='text-xs font-medium text-foreground'>
-                  {t('cluster.stxJavaProxy.title')}
-                </span>
-                <SoftChip
-                  tone={
-                    stxJavaProxy?.healthy
-                      ? 'emerald'
+            {caps.supportsCompanionProxy ? (
+              <button
+                type='button'
+                onClick={() => onGoRuntime('proxy')}
+                data-testid='cluster-overview-proxy-summary'
+                className='min-w-0 space-y-1.5 rounded-lg bg-muted/35 px-4 py-3 text-left transition-colors hover:bg-muted/55'
+              >
+                <div className='flex items-center justify-between gap-2'>
+                  <span className='text-xs font-medium text-foreground'>
+                    {t('cluster.stxJavaProxy.title')}
+                  </span>
+                  <SoftChip
+                    tone={
+                      stxJavaProxy?.healthy
+                        ? 'emerald'
+                        : stxJavaProxy?.running
+                          ? 'amber'
+                          : 'muted'
+                    }
+                    className='font-medium'
+                  >
+                    {stxJavaProxy?.healthy
+                      ? t('cluster.stxJavaProxy.healthy')
                       : stxJavaProxy?.running
-                        ? 'amber'
-                        : 'muted'
-                  }
-                  className='font-medium'
+                        ? t('cluster.stxJavaProxy.unhealthy')
+                        : t('cluster.stxJavaProxy.stopped')}
+                  </SoftChip>
+                </div>
+                <p
+                  className='truncate font-mono text-xs text-muted-foreground tabular-nums'
+                  title={stxJavaProxy?.endpoint || '-'}
                 >
-                  {stxJavaProxy?.healthy
-                    ? t('cluster.stxJavaProxy.healthy')
-                    : stxJavaProxy?.running
-                      ? t('cluster.stxJavaProxy.unhealthy')
-                      : t('cluster.stxJavaProxy.stopped')}
-                </SoftChip>
-              </div>
-              <p
-                className='truncate font-mono text-xs text-muted-foreground tabular-nums'
-                title={stxJavaProxy?.endpoint || '-'}
-              >
-                {stxJavaProxy?.endpoint || '-'}
-              </p>
-            </button>
+                  {stxJavaProxy?.endpoint || '-'}
+                </p>
+              </button>
+            ) : null}
 
-            <button
-              type='button'
-              onClick={() => onGoConfigs?.()}
-              data-testid='cluster-overview-event-channel-summary'
-              className='min-w-0 space-y-1.5 rounded-lg bg-muted/35 px-4 py-3 text-left transition-colors hover:bg-muted/55'
-            >
-              <div className='flex items-center justify-between gap-2'>
-                <span className='text-xs font-medium text-foreground'>
-                  {t('cluster.eventChannel.title')}
-                </span>
-                <SoftChip tone={eventChannelTone(eventChannel?.state)}>
-                  {eventChannelStateLabel}
-                </SoftChip>
-              </div>
-              <p
-                className='truncate font-mono text-xs text-muted-foreground tabular-nums'
-                title={eventChannelSubtext}
+            {caps.supportsEventChannel ? (
+              <button
+                type='button'
+                onClick={() => onGoConfigs?.()}
+                data-testid='cluster-overview-event-channel-summary'
+                className='min-w-0 space-y-1.5 rounded-lg bg-muted/35 px-4 py-3 text-left transition-colors hover:bg-muted/55'
               >
-                {eventChannelSubtext}
-              </p>
-            </button>
+                <div className='flex items-center justify-between gap-2'>
+                  <span className='text-xs font-medium text-foreground'>
+                    {t('cluster.eventChannel.title')}
+                  </span>
+                  <SoftChip tone={eventChannelTone(eventChannel?.state)}>
+                    {eventChannelStateLabel}
+                  </SoftChip>
+                </div>
+                <p
+                  className='truncate font-mono text-xs text-muted-foreground tabular-nums'
+                  title={eventChannelSubtext}
+                >
+                  {eventChannelSubtext}
+                </p>
+              </button>
+            ) : null}
           </div>
         </section>
 
-        {/* 分组 2：运维与观测态势摘要（复用已有监控/诊断状态，无额外空装饰）/ Group 2: Ops & observability posture */}
         <section className='space-y-3 border-t-[0.5px] border-border/80 pt-5'>
           <div className='flex flex-wrap items-center justify-between gap-2'>
             <h3 className='text-sm font-semibold text-foreground'>
@@ -685,15 +878,39 @@ export function ClusterOverviewTab({
                 {t('cluster.overview.healthSummary')}
               </dt>
               <dd className='flex flex-wrap items-center gap-2'>
-                <SoftChip tone={healthChipTone(effectiveHealth)}>
-                  {healthLabel}
+                <SoftChip
+                  tone={
+                    caps.isK8sAppTemplate &&
+                    effectiveHealth !== HealthStatus.UNHEALTHY &&
+                    String(effectiveHealth) !== 'degraded'
+                      ? 'emerald'
+                      : healthChipTone(effectiveHealth)
+                  }
+                >
+                  {caps.isK8sAppTemplate &&
+                  effectiveHealth !== HealthStatus.UNHEALTHY &&
+                  String(effectiveHealth) !== 'degraded'
+                    ? t('cluster.k8s.appTemplateReadyStatus')
+                    : healthLabel}
                 </SoftChip>
-                <span className='font-mono text-[11px] text-muted-foreground tabular-nums'>
-                  {t('cluster.overview.nodesOnlineRatio', {
-                    online: onlineNodes,
-                    total: totalNodes,
-                  })}
-                </span>
+                {caps.hasPersistentNodes ? (
+                  <span className='font-mono text-[11px] text-muted-foreground tabular-nums'>
+                    {t('cluster.overview.nodesOnlineRatio', {
+                      online: onlineNodes,
+                      total: totalNodes,
+                    })}
+                  </span>
+                ) : caps.isK8sAppTemplate ? (
+                  <span className='text-[11px] text-muted-foreground'>
+                    {t('cluster.k8s.appTemplateNoNodesShort')}
+                  </span>
+                ) : (
+                  <span className='font-mono text-[11px] text-muted-foreground tabular-nums'>
+                    {(k8sPods || []).length > 0
+                      ? `${(k8sPods || []).filter((pod) => pod.ready).length} / ${(k8sPods || []).length} Pods`
+                      : t('cluster.k8s.ephemeralLabel')}
+                  </span>
+                )}
               </dd>
             </div>
 
@@ -728,13 +945,7 @@ export function ClusterOverviewTab({
                 {t('cluster.overview.errorGroups')}
               </dt>
               <dd className='flex items-baseline gap-2 tabular-nums'>
-                <span
-                  className={`font-mono text-sm font-semibold ${
-                    diagnosticsGroupTotal > 0
-                      ? 'text-amber-500 dark:text-amber-400'
-                      : 'text-foreground'
-                  }`}
-                >
+                <span className='font-mono text-sm font-semibold text-foreground'>
                   {diagnosticsGroupTotal}
                 </span>
                 {onOpenDiagnostics ? (
@@ -754,14 +965,14 @@ export function ClusterOverviewTab({
                 {t('cluster.overview.autoMonitor')}
               </dt>
               <dd className='space-y-0.5'>
-                <div className='text-xs font-medium text-foreground'>
-                  {autoMonitorEnabled === undefined
-                    ? '-'
-                    : autoMonitorEnabled
+                <div className='flex items-center gap-1.5'>
+                  <SoftChip tone={autoMonitorEnabled ? 'emerald' : 'muted'}>
+                    {autoMonitorEnabled
                       ? t('cluster.overview.autoMonitorEnabled')
                       : t('cluster.overview.autoMonitorDisabled')}
+                  </SoftChip>
                 </div>
-                <div className='truncate font-mono text-[11px] text-muted-foreground tabular-nums'>
+                <div className='font-mono text-[11px] text-muted-foreground tabular-nums'>
                   {t('cluster.overview.events24h', {
                     crashed: crashed24h,
                     failed: restartFailed24h,

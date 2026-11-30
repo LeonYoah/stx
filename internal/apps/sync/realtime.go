@@ -27,35 +27,30 @@ import (
 	gosync "sync"
 	"time"
 
+	clusterapp "github.com/LeonYoah/stx/internal/apps/cluster"
 	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
+	"github.com/LeonYoah/stx/internal/pkg/locale"
 	"github.com/LeonYoah/stx/internal/seatunnel"
 )
 
 const (
-	// 窗口默认 3 分钟，上限 10 分钟，与引擎 /metrics/realtime 一致。
-	// Default window 3 minutes, capped at 10 minutes, matching the engine /metrics/realtime API.
 	realtimeDefaultWindowMs int64 = 180000
 	realtimeMaxWindowMs     int64 = 600000
 
-	// realtimeMasterCacheTTL 是 active master 探测结果的缓存时间。
-	// realtimeMasterCacheTTL is how long an active-master probe result is cached.
 	realtimeMasterCacheTTL = 60 * time.Second
-	// realtimeResultCacheTTL 合并多人同时查看同一作业的请求；引擎每 5 秒才出一个桶。
-	// realtimeResultCacheTTL coalesces concurrent viewers of one job; the engine only produces a bucket every 5s.
+
 	realtimeResultCacheTTL = 2 * time.Second
-	// jobWatchWindow 内被读取过的作业视为"有人在看"，供自适应轮询使用。
-	// Jobs read within jobWatchWindow count as watched for adaptive polling.
+
 	jobWatchWindow = 30 * time.Second
 
-	// realtimeHintBuckets 是瓶颈提示需要连续满足的桶数。
-	// realtimeHintBuckets is the number of consecutive buckets a hint condition must hold for.
 	realtimeHintBuckets = 3
+
+	realtimeSingleEndpointNotMasterRetries = 6
 )
 
-// 实时数据不可用的稳定原因码，前端负责本地化。
-// Stable reason codes for unavailable realtime data; the frontend localizes them.
 const (
 	RealtimeReasonVersionUnsupported = "version_unsupported"
+	RealtimeReasonV1Unsupported      = "v1_unsupported"
 	RealtimeReasonNotClusterMode     = "not_cluster_mode"
 	RealtimeReasonNotRunning         = "not_running"
 	RealtimeReasonNotEnabled         = "not_enabled"
@@ -65,8 +60,6 @@ const (
 	RealtimeReasonClientUnsupported  = "client_unsupported"
 )
 
-// 瓶颈提示码与阈值，规则来自上游 busyness-and-backpressure 文档的判定表。
-// Bottleneck hint codes and thresholds derived from the upstream busyness-and-backpressure decision table.
 const (
 	RealtimeHintSinkSlow               = "sink_slow"
 	RealtimeHintTransformBusy          = "transform_busy"
@@ -83,12 +76,10 @@ const (
 	realtimeNoBackpressure       = 0.05
 )
 
-// JobRealtimeResult 是 GET /api/v1/sync/jobs/:id/realtime 的返回。引擎侧失败都用 available=false 加 reason 表达。
-// JobRealtimeResult is the payload of GET /api/v1/sync/jobs/:id/realtime. Engine-side failures are expressed as
-// available=false plus a reason.
 type JobRealtimeResult struct {
 	Available     bool             `json:"available"`
 	Reason        string           `json:"reason"`
+	Message       string           `json:"message,omitempty"`
 	JobID         uint             `json:"job_id"`
 	EngineJobID   string           `json:"engine_job_id"`
 	ClusterID     uint             `json:"cluster_id"`
@@ -104,8 +95,6 @@ type JobRealtimeResult struct {
 	Hints         []RealtimeHint   `json:"hints"`
 }
 
-// RealtimeVertex 是一个 DAG 节点的时间序列，type/name 来自作业 DAG。
-// RealtimeVertex is one DAG vertex time series; type/name come from the job DAG.
 type RealtimeVertex struct {
 	VertexID int64            `json:"vertex_id"`
 	Type     string           `json:"type"`
@@ -113,16 +102,12 @@ type RealtimeVertex struct {
 	Points   []map[string]any `json:"points"`
 }
 
-// RealtimeEdge 是一条带中间队列的边的时间序列。
-// RealtimeEdge is one queue-backed edge time series.
 type RealtimeEdge struct {
 	QueueID        int64            `json:"queue_id"`
 	TargetVertexID int64            `json:"target_vertex_id"`
 	Points         []map[string]any `json:"points"`
 }
 
-// RealtimeHint 是一条瓶颈提示；文案由前端按 code 本地化。
-// RealtimeHint is one bottleneck hint; the frontend localizes it by code.
 type RealtimeHint struct {
 	Code     string  `json:"code"`
 	Severity string  `json:"severity"`
@@ -132,14 +117,12 @@ type RealtimeHint struct {
 	Value    float64 `json:"value"`
 }
 
-// realtimeState 保存实时代理的进程内状态，零值可用。
-// realtimeState holds in-process state for the realtime proxy; its zero value is ready to use.
 type realtimeState struct {
 	mu       gosync.Mutex
 	masters  map[string]realtimeMasterEntry
 	results  map[string]realtimeResultEntry
 	inflight map[string]*realtimeCall
-	watched  gosync.Map // jobID(uint) -> time.Time
+	watched  gosync.Map
 	now      func() time.Time
 }
 
@@ -166,8 +149,6 @@ func (r *realtimeState) clock() time.Time {
 	return time.Now()
 }
 
-// markJobWatched 记录作业刚被读取过。
-// markJobWatched records that the job was just read.
 func (s *Service) markJobWatched(jobID uint) {
 	if s == nil || jobID == 0 {
 		return
@@ -175,8 +156,6 @@ func (s *Service) markJobWatched(jobID uint) {
 	s.realtime.watched.Store(jobID, s.realtime.clock())
 }
 
-// jobWatchedRecently 判断作业在 jobWatchWindow 内是否被读取过。
-// jobWatchedRecently reports whether the job was read within jobWatchWindow.
 func (s *Service) jobWatchedRecently(jobID uint) bool {
 	if s == nil || jobID == 0 {
 		return false
@@ -193,8 +172,6 @@ func (s *Service) jobWatchedRecently(jobID uint) bool {
 	return true
 }
 
-// normalizeRealtimeWindow 把窗口限制在 (0, 10 分钟]，0 或负数取默认值。
-// normalizeRealtimeWindow clamps the window to (0, 10 minutes]; zero or negative uses the default.
 func normalizeRealtimeWindow(windowMs int64) int64 {
 	if windowMs <= 0 {
 		return realtimeDefaultWindowMs
@@ -205,8 +182,6 @@ func normalizeRealtimeWindow(windowMs int64) int64 {
 	return windowMs
 }
 
-// GetJobRealtimeForActor 在权限检查后返回作业的实时指标与瓶颈提示。
-// GetJobRealtimeForActor returns realtime metrics and bottleneck hints for a job after enforcing permission.
 func (s *Service) GetJobRealtimeForActor(ctx context.Context, actor executionapp.Actor, id uint, windowMs int64) (*JobRealtimeResult, error) {
 	job, err := s.getJobInstanceForActor(ctx, actor, id)
 	if err != nil {
@@ -216,8 +191,6 @@ func (s *Service) GetJobRealtimeForActor(ctx context.Context, actor executionapp
 	return s.getJobRealtime(ctx, job, normalizeRealtimeWindow(windowMs))
 }
 
-// isRealtimeObservableStatus 判断作业是否处于引擎仍在运行的状态。
-// isRealtimeObservableStatus reports whether the job is in a state where the engine still runs it.
 func isRealtimeObservableStatus(status JobStatus) bool {
 	switch status {
 	case JobStatusRunning, JobStatusCancelRequested, JobStatusCancelling, JobStatusDoingSavepoint:
@@ -250,9 +223,7 @@ func (s *Service) getJobRealtime(ctx context.Context, job *JobInstance, windowMs
 	}
 	clusterID := clusterIDForJob(ctx, s, job, map[uint]uint{})
 	result.ClusterID = clusterID
-	if clusterID > 0 {
-		result.WebUIPath = fmt.Sprintf("/api/v1/clusters/%d/webui/#/jobs/%s", clusterID, result.EngineJobID)
-	}
+	result.WebUIPath = s.resolveJobWebUIPath(ctx, job, clusterID, result.EngineJobID)
 	version := strings.TrimSpace(stringValue(job.SubmitSpec, "engine_version"))
 	if s.clusterVersionProvider != nil && clusterID > 0 {
 		if resolved, err := s.clusterVersionProvider.GetClusterVersion(ctx, clusterID); err == nil && strings.TrimSpace(resolved) != "" {
@@ -275,8 +246,6 @@ func (s *Service) getJobRealtime(ctx context.Context, job *JobInstance, windowMs
 	return s.fetchRealtimeCoalesced(ctx, client, job, clusterID, result)
 }
 
-// fetchRealtimeCoalesced 用短时缓存加并发合并，保证同一作业同一窗口同一时刻只请求引擎一次。
-// fetchRealtimeCoalesced uses a short cache plus in-flight coalescing so one job/window hits the engine once at a time.
 func (s *Service) fetchRealtimeCoalesced(ctx context.Context, client EngineRealtimeClient, job *JobInstance, clusterID uint, base *JobRealtimeResult) (*JobRealtimeResult, error) {
 	key := strconv.FormatUint(uint64(job.ID), 10) + ":" + strconv.FormatInt(base.WindowMs, 10)
 	state := &s.realtime
@@ -322,36 +291,70 @@ func (s *Service) fetchRealtimeCoalesced(ctx context.Context, client EngineRealt
 	return call.result, call.err
 }
 
-// fetchRealtime 找到 active master 后并行拉取节点与边，非 master 时作废缓存重试一次。
-// fetchRealtime locates the active master and fetches vertices and edges in parallel, retrying once after a
-// stale master cache entry.
+func allEndpointsV1(candidates []*EngineEndpoint) bool {
+	if len(candidates) == 0 {
+		return false
+	}
+	for _, candidate := range candidates {
+		if !isEngineEndpointV1(candidate) {
+			return false
+		}
+	}
+	return true
+}
+
 func (s *Service) fetchRealtime(ctx context.Context, client EngineRealtimeClient, job *JobInstance, clusterID uint, base *JobRealtimeResult) (*JobRealtimeResult, error) {
 	result := *base
 	candidates := s.realtimeCandidates(ctx, job, clusterID)
-	cacheKey := realtimeMasterCacheKey(clusterID, candidates)
-	for attempt := 0; attempt < 2; attempt++ {
+	if allEndpointsV1(candidates) {
+		result.Available = false
+		result.Reason = RealtimeReasonV1Unsupported
+		result.Message = locale.Pick(
+			ctx,
+			"当前作业运行在 REST V1（5801）兼容模式，不含实时算子背压指标接口，需 SeaTunnel 3.1.0 后续版本开启 REST V2 端口。",
+			"This job is using REST V1 (5801) compatibility mode, which does not expose realtime operator backpressure endpoints; SeaTunnel versions after 3.1.0 support enabling the REST V2 port.",
+		)
+		result.WebUIPath = ""
+		return &result, nil
+	}
+	cacheKey := realtimeMasterCacheKey(job, clusterID, candidates)
+	singleEndpoint := len(candidates) == 1
+	maxAttempts := 2
+	if singleEndpoint {
+		maxAttempts = 1
+	}
+	for attempt := 0; attempt < maxAttempts; attempt++ {
 		master := s.locateRealtimeMaster(ctx, client, cacheKey, candidates)
 		if master == nil {
 			result.Reason = RealtimeReasonMasterUnreachable
+			if isApplicationJob(job) {
+				result.WebUIPath = ""
+			}
 			return &result, nil
 		}
-		vertices, edges, err := fetchRealtimeSeries(ctx, client, master, result.EngineJobID, result.WindowMs)
+		vertices, edges, err := fetchRealtimeSeriesWithRetry(ctx, client, master, result.EngineJobID, result.WindowMs, singleEndpoint)
 		if err != nil {
 			s.forgetRealtimeMaster(cacheKey)
-			if errors.Is(err, ErrEngineNotMaster) && attempt == 0 {
+			if !singleEndpoint && errors.Is(err, ErrEngineNotMaster) && attempt == 0 {
 				continue
 			}
 			result.Reason = RealtimeReasonMasterUnreachable
+			if isApplicationJob(job) {
+				result.WebUIPath = ""
+			}
 			return &result, nil
 		}
 		result.FetchedAtMs = s.realtime.clock().UnixMilli()
 		return interpretRealtimeSeries(&result, job, vertices, edges), nil
 	}
 	result.Reason = RealtimeReasonMasterUnreachable
+	if isApplicationJob(job) {
+		result.WebUIPath = ""
+	}
 	return &result, nil
 }
 
-func fetchRealtimeSeries(ctx context.Context, client EngineRealtimeClient, endpoint *EngineEndpoint, engineJobID string, windowMs int64) (*EngineRealtimeSeries, *EngineRealtimeSeries, error) {
+func fetchRealtimeSeriesWithRetry(ctx context.Context, client EngineRealtimeClient, endpoint *EngineEndpoint, engineJobID string, windowMs int64, retrySingleOnNotMaster bool) (*EngineRealtimeSeries, *EngineRealtimeSeries, error) {
 	var (
 		wg                 gosync.WaitGroup
 		vertices, edges    *EngineRealtimeSeries
@@ -360,11 +363,15 @@ func fetchRealtimeSeries(ctx context.Context, client EngineRealtimeClient, endpo
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		vertices, vertexErr = client.GetRealtimeVertices(ctx, endpoint, engineJobID, windowMs)
+		vertices, vertexErr = callRealtimeWithNotMasterRetry(ctx, retrySingleOnNotMaster, func() (*EngineRealtimeSeries, error) {
+			return client.GetRealtimeVertices(ctx, endpoint, engineJobID, windowMs)
+		})
 	}()
 	go func() {
 		defer wg.Done()
-		edges, edgeErr = client.GetRealtimeEdges(ctx, endpoint, engineJobID, windowMs)
+		edges, edgeErr = callRealtimeWithNotMasterRetry(ctx, retrySingleOnNotMaster, func() (*EngineRealtimeSeries, error) {
+			return client.GetRealtimeEdges(ctx, endpoint, engineJobID, windowMs)
+		})
 	}()
 	wg.Wait()
 	if vertexErr != nil {
@@ -376,12 +383,27 @@ func fetchRealtimeSeries(ctx context.Context, client EngineRealtimeClient, endpo
 	return vertices, edges, nil
 }
 
-// interpretRealtimeSeries 把引擎返回整理成 STX 结构，并判断 not_enabled / collecting。
-// interpretRealtimeSeries converts engine responses into the STX structure and decides not_enabled / collecting.
+func callRealtimeWithNotMasterRetry[T any](ctx context.Context, retryOnNotMaster bool, fn func() (T, error)) (T, error) {
+	maxAttempts := 1
+	if retryOnNotMaster {
+		maxAttempts = realtimeSingleEndpointNotMasterRetries
+	}
+	var zero T
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		if ctx.Err() != nil {
+			return zero, ctx.Err()
+		}
+		res, err := fn()
+		if err == nil || !errors.Is(err, ErrEngineNotMaster) {
+			return res, err
+		}
+	}
+	return zero, ErrEngineNotMaster
+}
+
 func interpretRealtimeSeries(result *JobRealtimeResult, job *JobInstance, vertices, edges *EngineRealtimeSeries) *JobRealtimeResult {
 	if !vertices.Known && !edges.Known {
-		// 引擎 master 还没把该作业纳入采集（刚提交或已结束）。
-		// The engine master has not picked the job up yet (just submitted) or already dropped it.
+
 		result.Reason = RealtimeReasonCollecting
 		return result
 	}
@@ -436,37 +458,50 @@ func hasRealtimePoints(result *JobRealtimeResult) bool {
 	return false
 }
 
-// realtimeCandidates 返回可探测的节点：优先集群全部在线节点（携带任务定义覆盖与快照协议形态），否则回落到提交快照地址。
-// realtimeCandidates returns probe candidates: all online cluster nodes (with task definition overrides and
-// snapshot protocol hints merged) when available, otherwise the endpoint recorded at submit time.
-func (s *Service) realtimeCandidates(ctx context.Context, job *JobInstance, clusterID uint) []*EngineEndpoint {
-	snapshot := endpointFromSubmitSpec(job.SubmitSpec)
-	taskDef := s.taskDefinitionForJob(ctx, job, nil)
-	if lister, ok := s.runtimeResolver.(ClusterEngineEndpointLister); ok && lister != nil && clusterID > 0 {
-		if endpoints, err := lister.ListEngineEndpoints(ctx, clusterID, taskDef); err == nil && len(endpoints) > 0 {
-			merged := make([]*EngineEndpoint, 0, len(endpoints))
-			for _, ep := range endpoints {
-				if mergedEP := mergeEndpointProtocolHints(ep, snapshot); mergedEP != nil {
-					merged = append(merged, mergedEP)
-				}
-			}
-			if len(merged) > 0 {
-				return merged
-			}
+func (s *Service) resolveJobWebUIPath(ctx context.Context, job *JobInstance, clusterID uint, engineJobID string) string {
+	if strings.TrimSpace(engineJobID) == "" || job == nil {
+		return ""
+	}
+	if isApplicationJob(job) {
+		if !isRealtimeObservableStatus(job.Status) {
+			return ""
 		}
-	}
-	if s.runtimeResolver != nil && clusterID > 0 {
-		if endpoint, err := s.runtimeResolver.ResolveEngineEndpoint(ctx, clusterID, taskDef); err == nil && endpoint != nil {
-			return []*EngineEndpoint{mergeEndpointProtocolHints(endpoint, snapshot)}
+		ephID := uintValue(job.SubmitSpec, submitSpecEphemeralClusterID)
+		if ephID == 0 {
+			return ""
 		}
+		ephCluster := s.getClusterByID(ctx, ephID)
+		if ephCluster == nil || !ephCluster.Capabilities().SupportsClusterWebUI || ephCluster.Status != clusterapp.ClusterStatusRunning {
+			return ""
+		}
+		ep := s.resolveJobRuntimeEndpoint(ctx, job)
+		if ep == nil || isEngineEndpointV1(ep) {
+			return ""
+		}
+		return fmt.Sprintf("/api/v1/clusters/%d/webui/#/jobs/%s", ephID, engineJobID)
 	}
-	if snapshot != nil {
-		return []*EngineEndpoint{snapshot}
+	if clusterID == 0 {
+		return ""
 	}
-	return nil
+	if clusterObj := s.getClusterByID(ctx, clusterID); clusterObj != nil && !clusterObj.Capabilities().SupportsClusterWebUI {
+		return ""
+	}
+	return fmt.Sprintf("/api/v1/clusters/%d/webui/#/jobs/%s", clusterID, engineJobID)
 }
 
-func realtimeMasterCacheKey(clusterID uint, candidates []*EngineEndpoint) string {
+func (s *Service) realtimeCandidates(ctx context.Context, job *JobInstance, _ uint) []*EngineEndpoint {
+	return s.resolveJobRuntimeEndpoints(ctx, job)
+}
+
+func realtimeMasterCacheKey(job *JobInstance, clusterID uint, candidates []*EngineEndpoint) string {
+	if isApplicationJob(job) {
+		if appID := strings.TrimSpace(stringValue(job.SubmitSpec, submitSpecAppIDKey)); appID != "" {
+			return "app:" + appID
+		}
+		if job.ID > 0 {
+			return "job:" + strconv.FormatUint(uint64(job.ID), 10)
+		}
+	}
 	if clusterID > 0 {
 		return "cluster:" + strconv.FormatUint(uint64(clusterID), 10)
 	}
@@ -476,9 +511,6 @@ func realtimeMasterCacheKey(clusterID uint, candidates []*EngineEndpoint) string
 	return ""
 }
 
-// locateRealtimeMaster 先用缓存，再依次探测候选节点的 /metrics/realtime/jobs，第一个 200 即 active master。
-// locateRealtimeMaster uses the cache first, then probes /metrics/realtime/jobs on each candidate; the first 200
-// is the active master.
 func (s *Service) locateRealtimeMaster(ctx context.Context, client EngineRealtimeClient, cacheKey string, candidates []*EngineEndpoint) *EngineEndpoint {
 	if cacheKey == "" || len(candidates) == 0 {
 		return nil
@@ -490,11 +522,14 @@ func (s *Service) locateRealtimeMaster(ctx context.Context, client EngineRealtim
 		return entry.endpoint
 	}
 	state.mu.Unlock()
+	singleCandidate := len(candidates) == 1
 	for _, candidate := range candidates {
 		if candidate == nil || strings.TrimSpace(candidate.BaseURL) == "" {
 			continue
 		}
-		if _, err := client.GetRealtimeJobs(ctx, candidate); err != nil {
+		if _, err := callRealtimeWithNotMasterRetry(ctx, singleCandidate, func() (*EngineRealtimeJobs, error) {
+			return client.GetRealtimeJobs(ctx, candidate)
+		}); err != nil {
 			continue
 		}
 		state.mu.Lock()
@@ -515,9 +550,6 @@ func (s *Service) forgetRealtimeMaster(cacheKey string) {
 	state.mu.Unlock()
 }
 
-// realtimeVertexMeta 从作业 DAG（job-info 的 jobDag.vertexInfoMap）读取节点类型与名称，兼容对象和数组两种形态。
-// realtimeVertexMeta reads vertex types and names from the job DAG (job-info jobDag.vertexInfoMap), accepting both
-// object and array shapes.
 func realtimeVertexMeta(job *JobInstance) (map[int64]string, map[int64]string) {
 	types := map[int64]string{}
 	names := map[int64]string{}
@@ -535,8 +567,7 @@ func realtimeVertexMeta(job *JobInstance) (map[int64]string, map[int64]string) {
 			return
 		}
 		types[id] = strings.ToLower(strings.TrimSpace(fmt.Sprintf("%v", entry["type"])))
-		// STX 配置预览 DAG 用 connectorType，引擎 job-info 用 vertexName（如 "pipeline-1 [Source[0]-FakeSource]"）。
-		// The STX config preview DAG uses connectorType; engine job-info uses vertexName (e.g. "pipeline-1 [Source[0]-FakeSource]").
+
 		for _, key := range []string{"connectorType", "vertexName"} {
 			if name, ok := entry[key].(string); ok && strings.TrimSpace(name) != "" {
 				names[id] = strings.TrimSpace(name)
@@ -557,8 +588,6 @@ func realtimeVertexMeta(job *JobInstance) (map[int64]string, map[int64]string) {
 	return types, names
 }
 
-// realtimeDownstream 从作业 DAG 的 pipelineEdges 建立 节点 → 下游节点 的映射。
-// realtimeDownstream builds a vertex → downstream vertices map from the job DAG pipelineEdges.
 func realtimeDownstream(job *JobInstance) map[int64][]int64 {
 	downstream := map[int64][]int64{}
 	dag := mapValue(job.ResultPreview, "job_dag")
@@ -589,8 +618,6 @@ func realtimeDownstream(job *JobInstance) map[int64][]int64 {
 	return downstream
 }
 
-// inferRealtimeVertexType 在作业 DAG 缺失时按非零字段推断节点类型。
-// inferRealtimeVertexType infers the vertex type from non-zero fields when the job DAG is unavailable.
 func inferRealtimeVertexType(points []map[string]any) string {
 	for _, point := range points {
 		switch {
@@ -660,8 +687,6 @@ func anyToInt64(value any) (int64, bool) {
 	}
 }
 
-// lastRealtimePoints 返回最后 n 个点；不足 n 个时返回 nil。
-// lastRealtimePoints returns the last n points, or nil when fewer than n exist.
 func lastRealtimePoints(points []map[string]any, n int) []map[string]any {
 	if len(points) < n {
 		return nil
@@ -702,8 +727,6 @@ func edgeBackpressured(minBP float64) func(map[string]any) bool {
 
 func int64Ptr(value int64) *int64 { return &value }
 
-// computeRealtimeHints 依据最近 3 个桶计算瓶颈提示，结果按严重程度与节点编号排序。
-// computeRealtimeHints derives bottleneck hints from the last 3 buckets, sorted by severity then vertex id.
 func computeRealtimeHints(vertices []RealtimeVertex, edges []RealtimeEdge, downstream map[int64][]int64) []RealtimeHint {
 	hints := []RealtimeHint{}
 	inputEdges := map[int64][]RealtimeEdge{}
@@ -794,8 +817,6 @@ func derefInt64(value *int64) int64 {
 	return *value
 }
 
-// firstObservableEdges 从 source 沿 DAG 向下找到第一层带队列指标的边。
-// firstObservableEdges walks the DAG from a source to the first layer of queue-backed edges.
 func firstObservableEdges(sourceID int64, downstream map[int64][]int64, inputEdges map[int64][]RealtimeEdge) []RealtimeEdge {
 	visited := map[int64]bool{sourceID: true}
 	frontier := []int64{sourceID}
@@ -823,8 +844,6 @@ func firstObservableEdges(sourceID int64, downstream map[int64][]int64, inputEdg
 	return nil
 }
 
-// edgesAll 要求每条边最近 3 个桶都满足条件；没有可观测的边时视为满足。
-// edgesAll requires the last 3 buckets of every edge to satisfy the predicate; no observable edge counts as satisfied.
 func edgesAll(edges []RealtimeEdge, predicate func(map[string]any) bool) bool {
 	for _, edge := range edges {
 		if !allPoints(lastRealtimePoints(edge.Points, realtimeHintBuckets), predicate) {

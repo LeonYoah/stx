@@ -18,6 +18,8 @@
 package config
 
 import (
+	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -130,6 +132,44 @@ func TestPatchEventReportHTTP(t *testing.T) {
 	})
 }
 
+func TestPatchSeatunnelYAMLEventReport(t *testing.T) {
+	t.Run("injects url, bearer token, and report-non-terminal-job-state", func(t *testing.T) {
+		patched, err := PatchSeatunnelYAMLEventReport(seatunnelYAMLSample, "http://stx:17800/api/v1/sync/engine-events/9", "raw-token", true)
+		if err != nil {
+			t.Fatalf("PatchSeatunnelYAMLEventReport: %v", err)
+		}
+		block := decodeEventReport(t, patched)
+		if block["url"] != "http://stx:17800/api/v1/sync/engine-events/9" || block["report-non-terminal-job-state"] != true {
+			t.Fatalf("unexpected block: %+v", block)
+		}
+		headers, _ := block["headers"].(map[string]any)
+		if headers["Authorization"] != "Bearer raw-token" {
+			t.Fatalf("expected Bearer raw-token, got %+v", headers)
+		}
+	})
+
+	t.Run("does not duplicate Bearer prefix", func(t *testing.T) {
+		patched, err := PatchSeatunnelYAMLEventReport(seatunnelYAMLSample, "http://stx:17800/api/v1/sync/engine-events/9", "Bearer pre-token", false)
+		if err != nil {
+			t.Fatalf("PatchSeatunnelYAMLEventReport: %v", err)
+		}
+		block := decodeEventReport(t, patched)
+		headers, _ := block["headers"].(map[string]any)
+		if headers["Authorization"] != "Bearer pre-token" {
+			t.Fatalf("expected Bearer pre-token, got %+v", headers)
+		}
+		if _, hasNonTerm := block["report-non-terminal-job-state"]; hasNonTerm {
+			t.Fatalf("expected report-non-terminal-job-state omitted when false")
+		}
+	})
+
+	t.Run("rejects empty callback url", func(t *testing.T) {
+		if _, err := PatchSeatunnelYAMLEventReport(seatunnelYAMLSample, "", "tok", true); err == nil {
+			t.Fatalf("expected error for empty callback url")
+		}
+	})
+}
+
 func TestApplyEventReportConfig_patchesTemplateAndNodesIndividually(t *testing.T) {
 	svc, db, agent := newNodeSyncTestService(t)
 	nodes := seedNodeSyncConfigs(t, db, 21, 22)
@@ -160,8 +200,6 @@ func TestApplyEventReportConfig_patchesTemplateAndNodesIndividually(t *testing.T
 			}
 		}
 	}
-	// 节点各自的内容（backup-count: 1）被保留，没有被模板（backup-count: 2）覆盖。
-	// Node-specific content (backup-count: 1) survives instead of being overwritten by the template (backup-count: 2).
 	online := reloadConfig(t, db, nodes[21].ID)
 	if !strings.Contains(online.Content.String(), "backup-count: 1") || decodeEventReport(t, online.Content.String())["url"] != settings.URL {
 		t.Fatalf("node content not patched in place:\n%s", online.Content)
@@ -170,8 +208,6 @@ func TestApplyEventReportConfig_patchesTemplateAndNodesIndividually(t *testing.T
 		t.Fatalf("expected one push to host 21, got %v", agent.pushed[21])
 	}
 
-	// 关闭时移除配置块；离线节点基于待推送内容继续打补丁。
-	// Disabling removes the block; the offline node is patched on top of its pending content.
 	if _, err := svc.ApplyEventReportConfig(ctx, 1, nil, 7); err != nil {
 		t.Fatalf("disable: %v", err)
 	}
@@ -190,4 +226,96 @@ func TestApplyEventReportConfig_missingConfigs(t *testing.T) {
 	if _, err := svc.ApplyEventReportConfig(t.Context(), 99, &EventReportSettings{URL: "http://x"}, 1); err != ErrSeatunnelConfigMissing {
 		t.Fatalf("expected ErrSeatunnelConfigMissing, got %v", err)
 	}
+}
+
+func TestApplyEventReportConfig_k8sConfigMapWriteBack(t *testing.T) {
+	svc, _, _ := newNodeSyncTestService(t)
+	source := &fakeK8sEventConfigSource{files: map[string]string{
+		"seatunnel.yaml": "seatunnel:\n  engine:\n    history-job-expire-minutes: 1440\n",
+	}}
+	svc.SetK8sConfigMapSource(source)
+
+	settings := &EventReportSettings{
+		URL:               "http://10.0.2.2:17800/api/v1/sync/engine-events/5",
+		Headers:           map[string]string{"Authorization": "Bearer token"},
+		ReportNonTerminal: true,
+	}
+	result, err := svc.ApplyEventReportConfig(context.Background(), 5, settings, 1)
+	if err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	if len(result.Configs) != 1 || !result.Configs[0].Changed || !result.Configs[0].Pushed {
+		t.Fatalf("unexpected result: %+v", result.Configs)
+	}
+	written := source.files["seatunnel.yaml"]
+	if !strings.Contains(written, "event-report-http") || !strings.Contains(written, settings.URL) {
+		t.Fatalf("configmap not patched:\n%s", written)
+	}
+	if !strings.Contains(written, "history-job-expire-minutes") {
+		t.Fatalf("unrelated content must be preserved:\n%s", written)
+	}
+
+	result, err = svc.ApplyEventReportConfig(context.Background(), 5, nil, 1)
+	if err != nil {
+		t.Fatalf("disable: %v", err)
+	}
+	written = source.files["seatunnel.yaml"]
+	if strings.Contains(written, "event-report-http") {
+		t.Fatalf("block must be removed:\n%s", written)
+	}
+
+	result, err = svc.ApplyEventReportConfig(context.Background(), 5, nil, 1)
+	if err != nil {
+		t.Fatalf("noop: %v", err)
+	}
+	if result.Configs[0].Changed {
+		t.Fatalf("no-op must report unchanged")
+	}
+
+	source.files = map[string]string{"log4j2.properties": "x"}
+	if _, err := svc.ApplyEventReportConfig(context.Background(), 5, settings, 1); !errors.Is(err, ErrSeatunnelConfigMissing) {
+		t.Fatalf("expected ErrSeatunnelConfigMissing, got %v", err)
+	}
+}
+
+func TestApplyEventReportConfig_k8sAppTemplateSucceedsWithoutStaticSeatunnelYAML(t *testing.T) {
+	svc, _, _ := newNodeSyncTestService(t)
+	source := &fakeK8sAppTemplateConfigSource{}
+	svc.SetK8sConfigMapSource(source)
+
+	settings := &EventReportSettings{
+		URL:               "http://stx.example:17800/api/v1/sync/engine-events/12",
+		Headers:           map[string]string{"Authorization": "Bearer token"},
+		ReportNonTerminal: true,
+	}
+	result, err := svc.ApplyEventReportConfig(context.Background(), 12, settings, 1)
+	if err != nil {
+		t.Fatalf("expected app template event channel apply to succeed, got %v", err)
+	}
+	if len(result.Configs) != 1 || !result.Configs[0].Pushed {
+		t.Fatalf("unexpected result: %+v", result.Configs)
+	}
+}
+
+type fakeK8sEventConfigSource struct {
+	files map[string]string
+}
+
+func (f *fakeK8sEventConfigSource) IsKubernetesCluster(_ context.Context, _ uint) bool { return true }
+
+func (f *fakeK8sEventConfigSource) ReadK8sConfigMapByID(_ context.Context, _ uint) (map[string]string, error) {
+	return f.files, nil
+}
+
+func (f *fakeK8sEventConfigSource) WriteK8sConfigMapFileByID(_ context.Context, _ uint, fileName, content string) error {
+	f.files[fileName] = content
+	return nil
+}
+
+type fakeK8sAppTemplateConfigSource struct {
+	fakeK8sEventConfigSource
+}
+
+func (f *fakeK8sAppTemplateConfigSource) IsKubernetesApplicationTemplate(_ context.Context, _ uint) bool {
+	return true
 }

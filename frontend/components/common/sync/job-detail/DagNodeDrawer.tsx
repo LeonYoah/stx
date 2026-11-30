@@ -29,6 +29,7 @@ import {Popover, PopoverContent, PopoverTrigger} from '@/components/ui/popover';
 import {Table, TableBody, TableCell, TableHead, TableHeader, TableRow} from '@/components/ui/table';
 import {Tabs, TabsContent, TabsList, TabsTrigger} from '@/components/arc/tabs/tabs';
 import {HelpHint} from '@/components/common/HelpHint';
+import {HelpPopover} from '@/components/common/layout';
 import {cn} from '@/lib/utils';
 import type {SyncSinkSaveModePreviewTable} from '@/lib/services/sync';
 import {
@@ -47,12 +48,8 @@ import type {DagMode} from './JobDagCanvas';
 import {OperatorIcon, operatorBadgeTone} from './operator-style';
 import {resolveSaveModePlan, summarizeTableSchema} from './table-schema';
 
-// 多表场景单次最多渲染的行数，超过时按需展开，避免几百张表一次性挂到 DOM。
-// Maximum rows rendered at once for multi-table vertices; more are revealed on demand so hundreds of tables never
-// mount at once.
 const TABLE_RENDER_LIMIT = 200;
 
-/** 计划 DAG 的加载状态，运行模式下由详情传入；plan 模式数据已在节点上。/ Plan DAG load state passed in runtime mode. */
 export interface PlanDagStatus {
   loading: boolean;
   available: boolean;
@@ -118,7 +115,6 @@ function TablePicker({tables, value, onChange}: {tables: string[]; value: string
         </Button>
       </PopoverTrigger>
       <PopoverContent className='w-[var(--radix-popover-trigger-width)] p-0' align='start'>
-        {/* 自己过滤并限量渲染，cmdk 自带过滤会把几百项都挂上。/ Filter and cap ourselves; cmdk filtering mounts every item. */}
         <Command shouldFilter={false}>
           <CommandInput value={query} onValueChange={setQuery} placeholder={t('searchTables')} />
           <CommandList>
@@ -148,17 +144,13 @@ function TablePicker({tables, value, onChange}: {tables: string[]; value: string
   );
 }
 
-/**
- * 节点抽屉（对照 Flink job-overview-drawer）：概览、表结构、建表计划（仅 Sink）、指标（运行模式），有关闭与铺满两个把手。
- * Node drawer (modeled on Flink's job-overview-drawer): overview, schema, save-mode plan (sinks only) and metrics
- * (runtime mode), with close and full-width handles.
- */
 export function DagNodeDrawer({
   vertex,
   mode,
   metricIndex,
   overlay,
   plan,
+  k8sAppTerminalSnapshot = false,
   full,
   onToggleFull,
   onClose,
@@ -168,6 +160,7 @@ export function DagNodeDrawer({
   metricIndex?: MetricIndex;
   overlay?: RealtimeOverlay;
   plan?: PlanDagStatus;
+  k8sAppTerminalSnapshot?: boolean;
   full: boolean;
   onToggleFull: () => void;
   onClose: () => void;
@@ -179,9 +172,6 @@ export function DagNodeDrawer({
   const [table, setTable] = useState(vertex.tablePaths[0] ?? '');
   const [metricSort, setMetricSort] = useState<'count' | 'qps'>('count');
 
-  // 只在换节点或表集合真正变化时重置；作业列表轮询会换掉 tablePaths 数组引用，按引用比较会把用户选的表和搜索词清掉。
-  // Reset only when the vertex or its table set actually changes; job list polling replaces the tablePaths array, so a
-  // reference comparison would wipe the user's selected table and search text.
   const tablesKey = vertex.tablePaths.join('\n');
   useEffect(() => {
     setTable(tablesKey.split('\n')[0] ?? '');
@@ -191,7 +181,6 @@ export function DagNodeDrawer({
 
   const isSink = vertex.type === 'sink';
   const runtime = mode === 'runtime';
-  // 运行态且计划 DAG 可用时，表结构来自数据库当前状态，需要提示；其余情况没有说明 / Only runtime with an available plan DAG needs the live-schema hint
   const schemaHint = runtime && plan?.available ? t('schemaLiveHint') : null;
   useEffect(() => {
     if ((tab === 'plan' && !isSink) || (tab === 'metrics' && !runtime)) {
@@ -225,8 +214,6 @@ export function DagNodeDrawer({
     );
   }, [vertex.metricPrefix, vertex.tablePaths, metricIndex, query, isSink, metricSort]);
 
-  // 运行模式下表结构来自计划 DAG：加载中、不可用、没对应上都要说清楚，不报错。
-  // In runtime mode schemas come from the plan DAG: loading, unavailable and unmatched states are explained, not errors.
   const planNotice = (() => {
     if (!runtime || !plan) {
       return null;
@@ -238,8 +225,6 @@ export function DagNodeDrawer({
       return t('planLoadFailed', {error: plan.error});
     }
     if (!plan.available) {
-      // 原因码来自后端，先确认有文案再翻译，未知原因显示原值。
-      // Reason codes come from the backend; translate only known ones and show unknown codes as-is.
       const key = `planReason.${plan.reason || 'inspect_failed'}`;
       const text = t.has(key) ? t(key) : plan.reason || '';
       return plan.message ? `${text}: ${plan.message}` : text;
@@ -351,8 +336,6 @@ export function DagNodeDrawer({
         </TabsContent>
 
         <TabsContent value='schema' className='mt-0! h-full min-h-0 flex-1 overflow-auto px-3 py-3'>
-          {/* 说明放在页签内容的选表行末尾，不包在 TabsTrigger 外（Tooltip 的 data-state 会覆盖 Tabs 的 active 样式）；没有说明时不渲染 */}
-          {/* The hint sits at the end of the table picker row instead of wrapping the TabsTrigger (Tooltip's data-state would override the tab's active styling); nothing is rendered without a hint */}
           {vertex.tablePaths.length > 0 || schemaHint ? (
             <div className={cn('flex items-center gap-2', vertex.tablePaths.length === 0 && 'justify-end')}>
               {vertex.tablePaths.length > 0 ? (
@@ -373,8 +356,6 @@ export function DagNodeDrawer({
               ) : null}
             </div>
           ) : null}
-          {/* Refresh is decoupled from planNotice: on success planNotice is null but refresh must stay visible. */}
-          {/* 刷新与 planNotice 解耦：加载成功后 planNotice 为 null，仍需保留刷新入口。 */}
           {planNotice ? (
             <div className='mt-3 flex items-start gap-2 rounded-md border border-border/60 bg-muted/20 px-2.5 py-2 text-xs text-muted-foreground'>
               <span className='flex-1'>{planNotice}</span>
@@ -492,14 +473,29 @@ export function DagNodeDrawer({
 
         {runtime ? (
           <TabsContent value='metrics' className='mt-0! h-full min-h-0 flex-1 overflow-auto px-3 py-3'>
-            <div className='flex items-center gap-2'>
-              <Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t('searchTables')} className='h-7 flex-1 text-xs' />
+            <div className='flex flex-wrap items-center gap-2'>
+              <Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t('searchTables')} className='h-7 min-w-[100px] flex-1 text-xs' />
               <Button variant={metricSort === 'count' ? 'secondary' : 'ghost'} size='sm' className='h-7 text-xs' onClick={() => setMetricSort('count')}>
                 {t('sortByCount')}
               </Button>
               <Button variant={metricSort === 'qps' ? 'secondary' : 'ghost'} size='sm' className='h-7 text-xs' onClick={() => setMetricSort('qps')}>
                 {t('sortByQps')}
               </Button>
+              {k8sAppTerminalSnapshot ? (
+                <span
+                  data-testid='dag-node-k8s-app-snapshot-hint'
+                  className='inline-flex shrink-0 items-center gap-1 rounded-md border border-border/70 bg-muted/50 px-2 py-0.5 text-[11px] font-medium text-muted-foreground'
+                >
+                  <span>{t('k8sAppPreExitSnapshotBadge')}</span>
+                  <HelpPopover
+                    side='bottom'
+                    align='end'
+                    content={t('k8sAppTerminalSnapshotHint')}
+                    label={t('k8sAppPreExitSnapshotBadge')}
+                    data-testid='dag-node-k8s-app-snapshot-help'
+                  />
+                </span>
+              ) : null}
             </div>
             {vertex.type === 'transform' ? (
               <p className='mt-3 text-xs text-muted-foreground'>{t('transformNoMetrics')}</p>
@@ -518,7 +514,7 @@ export function DagNodeDrawer({
                   <TableBody>
                     {tableMetrics.slice(0, limit).map((row) => (
                       <TableRow key={row.path}>
-                        <TableCell className='max-w-[260px] px-2 py-1.5 font-mono'>
+                        <TableCell className='max-w-[260px] overflow-hidden px-2 py-1.5 font-mono'>
                           <span className='block truncate' title={row.path}>{shortTablePath(row.path, 36)}</span>
                         </TableCell>
                         <TableCell className='px-2 py-1.5 font-mono'>{formatCount(row.count)}</TableCell>

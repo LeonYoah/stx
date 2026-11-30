@@ -378,7 +378,17 @@ func localizeWorkspaceBootstrapData(data *WorkspaceBootstrapData, lang Diagnosti
 		copyData.EntryContext = &contextCopy
 	}
 	if data.ClusterOptions != nil {
-		copyData.ClusterOptions = append([]*ClusterOption(nil), data.ClusterOptions...)
+		copyData.ClusterOptions = make([]*ClusterOption, 0, len(data.ClusterOptions))
+		for _, item := range data.ClusterOptions {
+			if item == nil {
+				continue
+			}
+			optionCopy := *item
+			if item.SupportedResources != nil {
+				optionCopy.SupportedResources = append([]DiagnosticResourceCode{}, item.SupportedResources...)
+			}
+			copyData.ClusterOptions = append(copyData.ClusterOptions, &optionCopy)
+		}
 	}
 	return &copyData
 }

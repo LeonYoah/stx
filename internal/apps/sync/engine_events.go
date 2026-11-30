@@ -27,37 +27,32 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	urlpkg "net/url"
 	"strconv"
 	"strings"
 	gosync "sync"
 	"time"
 
 	"github.com/LeonYoah/stx/internal/apps/audit"
+	clusterapp "github.com/LeonYoah/stx/internal/apps/cluster"
 	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
 	"github.com/LeonYoah/stx/internal/config"
 	"github.com/LeonYoah/stx/internal/logger"
+	"github.com/LeonYoah/stx/internal/pkg/locale"
 	"github.com/LeonYoah/stx/internal/seatunnel"
 )
 
 const (
-	// EngineEventIngestMaxBytes 限制单次上报请求体；引擎每批最多 1000 条事件。
-	// EngineEventIngestMaxBytes bounds one report body; the engine sends at most 1000 events per batch.
 	EngineEventIngestMaxBytes = 4 << 20
 
 	engineEventPayloadMaxBytes   = 16 << 10
 	engineEventRetention         = 7 * 24 * time.Hour
 	engineEventRefreshDebounce   = time.Second
 	engineEventRefreshConcurrent = 4
-	// engineEventExpectWindow = 引擎固定 10 秒批量间隔 + 余量。
-	// engineEventExpectWindow is the engine's fixed 10s batch interval plus slack.
-	engineEventExpectWindow = 45 * time.Second
-	// cdcDelayFreshWindow 内没有新的延迟事件，就认为延迟已低于 1 秒（引擎只在 ≥1 秒时上报）。
-	// Without a delay event within cdcDelayFreshWindow the delay is considered below 1s (the engine only reports ≥1s).
-	cdcDelayFreshWindow = 60 * time.Second
+	engineEventExpectWindow      = 45 * time.Second
+	cdcDelayFreshWindow          = 60 * time.Second
 )
 
-// 事件类型与通道状态常量。
-// Event type and channel state constants.
 const (
 	EngineEventTypeJobStatus      = "JOB_STATUS"
 	EngineEventTypeMessageDelayed = "READER_MESSAGE_DELAYED"
@@ -65,25 +60,17 @@ const (
 
 	EventChannelStateDisabled       = "disabled"
 	EventChannelStatePendingRestart = "pending_restart"
-	// EventChannelStateWaitingEvents 表示配置已随启动生效、只等首个事件上报（安装期写入，无需重启）。
-	// EventChannelStateWaitingEvents means the config is already live (written at install time) and
-	// the channel is only waiting for its first event batch.
-	EventChannelStateWaitingEvents = "waiting_events"
-	EventChannelStateHealthy       = "healthy"
-	EventChannelStateDegraded      = "degraded"
+	EventChannelStateWaitingEvents  = "waiting_events"
+	EventChannelStateHealthy        = "healthy"
+	EventChannelStateDegraded       = "degraded"
 )
 
-// EngineEventReportSettings 是要写入 seatunnel.yaml 的 event-report-http 内容（sync 侧定义，router 适配到 config 应用）。
-// EngineEventReportSettings is the event-report-http content for seatunnel.yaml (defined in sync and adapted to the
-// config app in the router).
 type EngineEventReportSettings struct {
 	URL               string
 	Headers           map[string]string
 	ReportNonTerminal bool
 }
 
-// EngineEventReportNodeResult 是一份 seatunnel.yaml 的写入结果。
-// EngineEventReportNodeResult is the write outcome for one seatunnel.yaml.
 type EngineEventReportNodeResult struct {
 	ConfigID uint   `json:"config_id"`
 	HostID   *uint  `json:"host_id,omitempty"`
@@ -94,27 +81,20 @@ type EngineEventReportNodeResult struct {
 	Error    string `json:"error,omitempty"`
 }
 
-// EventReportConfigApplier 写入或移除集群 seatunnel.yaml 中的 event-report-http（settings 为 nil 表示移除）。
-// EventReportConfigApplier writes or removes event-report-http in the cluster seatunnel.yaml (nil settings remove it).
 type EventReportConfigApplier interface {
 	ApplyEventReportConfig(ctx context.Context, clusterID uint, settings *EngineEventReportSettings, userID uint) ([]EngineEventReportNodeResult, error)
 }
 
-// SetEventReportConfigApplier 注入 seatunnel.yaml 写入器。
-// SetEventReportConfigApplier injects the seatunnel.yaml writer.
 func (s *Service) SetEventReportConfigApplier(applier EventReportConfigApplier) {
 	s.eventConfigApplier = applier
 }
 
-// UpdateEventChannelRequest 是 PUT /api/v1/sync/event-channels/:cluster_id 的请求体。
-// UpdateEventChannelRequest is the body of PUT /api/v1/sync/event-channels/:cluster_id.
 type UpdateEventChannelRequest struct {
-	Enabled     *bool `json:"enabled"`
-	RotateToken bool  `json:"rotate_token"`
+	Enabled        *bool   `json:"enabled"`
+	RotateToken    bool    `json:"rotate_token"`
+	STXCallbackURL *string `json:"stx_callback_url,omitempty"`
 }
 
-// EventChannelStatus 是事件通道的对外视图；token 只以 token_set 表示，永不返回原文。
-// EventChannelStatus is the public view of an event channel; the token is only exposed as token_set.
 type EventChannelStatus struct {
 	ClusterID         uint                          `json:"cluster_id"`
 	Enabled           bool                          `json:"enabled"`
@@ -123,6 +103,8 @@ type EventChannelStatus struct {
 	URL               string                        `json:"url"`
 	Version           string                        `json:"version"`
 	Supported         bool                          `json:"supported"`
+	UnsupportedReason string                        `json:"unsupported_reason,omitempty"`
+	Message           string                        `json:"message,omitempty"`
 	ReportNonTerminal bool                          `json:"report_non_terminal"`
 	RestartRequired   bool                          `json:"restart_required"`
 	ConfigAppliedAt   *time.Time                    `json:"config_applied_at,omitempty"`
@@ -136,11 +118,12 @@ type EventChannelStatus struct {
 	AuthFailCount     int64                         `json:"auth_fail_count"`
 	ExpectMissedAt    *time.Time                    `json:"expect_missed_at,omitempty"`
 	ExpectSatisfiedAt *time.Time                    `json:"expect_satisfied_at,omitempty"`
+	IsKubernetes      bool                          `json:"is_kubernetes"`
+	STXCallbackURL    string                        `json:"stx_callback_url"`
+	DefaultURL        string                        `json:"default_url"`
 	Configs           []EngineEventReportNodeResult `json:"configs,omitempty"`
 }
 
-// EngineEventIngestResult 是接收端对一批事件的处理摘要。
-// EngineEventIngestResult summarizes how one event batch was handled.
 type EngineEventIngestResult struct {
 	Accepted   int    `json:"accepted"`
 	Duplicates int    `json:"duplicates"`
@@ -148,8 +131,6 @@ type EngineEventIngestResult struct {
 	Ignored    string `json:"ignored,omitempty"`
 }
 
-// JobCDCDelay 是作业最近的 CDC 发射延迟摘要（内存聚合，不落库）。
-// JobCDCDelay summarizes a job's recent CDC emit delay (aggregated in memory, never persisted).
 type JobCDCDelay struct {
 	LatestMs int64     `json:"latest_ms"`
 	MaxMs    int64     `json:"max_1m_ms"`
@@ -157,15 +138,11 @@ type JobCDCDelay struct {
 	Fresh    bool      `json:"fresh"`
 }
 
-// engineEventState 保存事件运行时的内存状态，零值可用。
-// engineEventState holds in-memory event runtime state; its zero value is ready to use.
 type engineEventState struct {
-	mu           gosync.Mutex
-	pending      map[uint]time.Time          // jobID -> first event time awaiting refresh
-	expectations map[string]eventExpectation // engineJobID -> expectation
-	cdcDelays    map[uint]*cdcDelayState
-	// lastFullReconcile 记录每个集群上次完整对账的时间（事件模式用）。
-	// lastFullReconcile records each cluster's last full reconcile time (used by event mode).
+	mu                gosync.Mutex
+	pending           map[uint]time.Time
+	expectations      map[string]eventExpectation
+	cdcDelays         map[uint]*cdcDelayState
 	lastFullReconcile map[uint]time.Time
 	now               func() time.Time
 }
@@ -189,8 +166,6 @@ func (e *engineEventState) clock() time.Time {
 	return time.Now()
 }
 
-// buildEngineEventToken 用 SessionSecret 对 集群 ID + nonce 做 HMAC，token 不落库。
-// buildEngineEventToken HMACs cluster ID + nonce with SessionSecret; the token itself is never stored.
 func buildEngineEventToken(clusterID uint, nonce string) string {
 	secret := ""
 	if config.Config != nil {
@@ -204,8 +179,6 @@ func buildEngineEventToken(clusterID uint, nonce string) string {
 	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
 
-// validateEngineEventAuthorization 以常量时间比较 "Bearer <token>"。
-// validateEngineEventAuthorization compares "Bearer <token>" in constant time.
 func validateEngineEventAuthorization(clusterID uint, nonce, authorization string) bool {
 	expected := buildEngineEventToken(clusterID, nonce)
 	if expected == "" {
@@ -226,18 +199,95 @@ func newEventTokenNonce() (string, error) {
 	return hex.EncodeToString(buffer), nil
 }
 
-// engineEventsURL 返回写入 seatunnel.yaml 的接收地址。
-// engineEventsURL returns the receiver URL written into seatunnel.yaml.
 func engineEventsURL(clusterID uint) string {
 	base := strings.TrimRight(strings.TrimSpace(config.GetExternalURL()), "/")
 	if base == "" {
 		return ""
 	}
-	return base + "/api/v1/sync/engine-events/" + strconv.FormatUint(uint64(clusterID), 10)
+	return normalizeCallbackBase(base) + "/api/v1/sync/engine-events/" + strconv.FormatUint(uint64(clusterID), 10)
 }
 
-// eventChannelState 根据通道记录计算状态。
-// eventChannelState derives the channel state from its record.
+var _ clusterapp.K8sEventChannelPreparer = (*Service)(nil)
+
+func (s *Service) isKubernetesApplicationTemplate(ctx context.Context, clusterID uint) bool {
+	if s == nil || clusterID == 0 {
+		return false
+	}
+	if clusterObj := s.getClusterByID(ctx, clusterID); clusterObj != nil {
+		return clusterObj.IsK8sAppTemplate()
+	}
+	if detector, ok := s.clusterK8sCallbackProvider.(interface {
+		IsKubernetesApplicationTemplate(ctx context.Context, clusterID uint) bool
+	}); ok && detector != nil {
+		return detector.IsKubernetesApplicationTemplate(ctx, clusterID)
+	}
+	return false
+}
+
+func (s *Service) isKubernetesClusterForEvents(ctx context.Context, clusterID uint) bool {
+	if s == nil || clusterID == 0 {
+		return false
+	}
+	if s.isKubernetesApplicationTemplate(ctx, clusterID) {
+		return true
+	}
+	if s.clusterK8sCallbackProvider != nil && s.clusterK8sCallbackProvider.IsKubernetesCluster(ctx, clusterID) {
+		return true
+	}
+	if clusterObj := s.getClusterByID(ctx, clusterID); clusterObj != nil {
+		return clusterObj.IsKubernetes()
+	}
+	return false
+}
+
+func (s *Service) resolveK8sCallbackOverride(ctx context.Context, clusterID uint) string {
+	if s == nil || clusterID == 0 {
+		return ""
+	}
+	if s.clusterK8sCallbackProvider != nil && s.clusterK8sCallbackProvider.IsKubernetesCluster(ctx, clusterID) {
+		if override, err := s.clusterK8sCallbackProvider.GetK8sSTXCallbackURL(ctx, clusterID); err == nil {
+			if trimmed := strings.TrimSpace(override); trimmed != "" {
+				return trimmed
+			}
+		}
+	}
+	if clusterObj := s.getClusterByID(ctx, clusterID); clusterObj != nil {
+		if tplCfg := clusterObj.K8sApplicationConfig(); tplCfg != nil {
+			if trimmed := strings.TrimSpace(tplCfg.STXCallbackURL); trimmed != "" {
+				return trimmed
+			}
+		}
+		if sessCfg := clusterObj.K8sSessionConfig(); sessCfg != nil {
+			if trimmed := strings.TrimSpace(sessCfg.STXCallbackURL); trimmed != "" {
+				return trimmed
+			}
+		}
+	}
+	return ""
+}
+
+func (s *Service) resolveEngineEventsURL(ctx context.Context, clusterID uint) string {
+	base := ""
+	if s.isKubernetesClusterForEvents(ctx, clusterID) {
+		base = strings.TrimRight(s.resolveK8sCallbackOverride(ctx, clusterID), "/")
+	}
+	if base == "" {
+		return engineEventsURL(clusterID)
+	}
+	return normalizeCallbackBase(base) + "/api/v1/sync/engine-events/" + strconv.FormatUint(uint64(clusterID), 10)
+}
+
+func normalizeCallbackBase(base string) string {
+	if idx := strings.Index(base, "/api/v1/sync/engine-events"); idx >= 0 {
+		return strings.TrimRight(base[:idx], "/")
+	}
+	return strings.TrimRight(base, "/")
+}
+
+func isLoopbackCallbackHost(host string) bool {
+	return clusterapp.IsLoopbackCallbackHost(host)
+}
+
 func eventChannelState(channel *EngineEventChannel) string {
 	switch {
 	case channel == nil || !channel.Enabled:
@@ -255,49 +305,79 @@ func eventChannelState(channel *EngineEventChannel) string {
 }
 
 func (s *Service) clusterVersion(ctx context.Context, clusterID uint) string {
-	if s.clusterVersionProvider == nil || clusterID == 0 {
+	if s == nil || clusterID == 0 {
 		return ""
 	}
-	version, err := s.clusterVersionProvider.GetClusterVersion(ctx, clusterID)
-	if err != nil {
-		return ""
+	if s.clusterVersionProvider != nil {
+		if version, err := s.clusterVersionProvider.GetClusterVersion(ctx, clusterID); err == nil && strings.TrimSpace(version) != "" {
+			return strings.TrimSpace(version)
+		}
 	}
-	return strings.TrimSpace(version)
+	if clusterObj := s.getClusterByID(ctx, clusterID); clusterObj != nil {
+		return strings.TrimSpace(clusterObj.Version)
+	}
+	return ""
+}
+
+func (s *Service) clusterSupportsEventChannel(ctx context.Context, clusterID uint) bool {
+	if clusterObj := s.getClusterByID(ctx, clusterID); clusterObj != nil {
+		return clusterObj.Capabilities().SupportsEventChannel
+	}
+	return true
 }
 
 func (s *Service) toEventChannelStatus(ctx context.Context, clusterID uint, channel *EngineEventChannel) *EventChannelStatus {
 	version := s.clusterVersion(ctx, clusterID)
+	infraSupported := s.clusterSupportsEventChannel(ctx, clusterID)
+	versionSupported := seatunnel.SupportsJobStateEvents(version)
+	isAppTemplate := s.isKubernetesApplicationTemplate(ctx, clusterID)
 	status := &EventChannelStatus{
-		ClusterID: clusterID,
-		State:     EventChannelStateDisabled,
-		URL:       engineEventsURL(clusterID),
-		Version:   version,
-		Supported: seatunnel.SupportsJobStateEvents(version),
+		ClusterID:  clusterID,
+		State:      EventChannelStateDisabled,
+		URL:        s.resolveEngineEventsURL(ctx, clusterID),
+		DefaultURL: engineEventsURL(clusterID),
+		Version:    version,
+		Supported:  infraSupported && versionSupported,
+	}
+	if s.isKubernetesClusterForEvents(ctx, clusterID) {
+		status.IsKubernetes = true
+		status.STXCallbackURL = s.resolveK8sCallbackOverride(ctx, clusterID)
+	}
+	if !infraSupported {
+		status.UnsupportedReason = "unsupported_infra_type"
+		status.Message = locale.Pick(ctx, "当前集群部署模式不支持常驻引擎事件通道", "Engine event channel is not supported for this cluster deployment mode")
+		return status
+	}
+	if !versionSupported {
+		status.UnsupportedReason = "version_unsupported"
+		status.Message = locale.Pick(ctx, "引擎事件上报需要 SeaTunnel 2.3.12 或更高版本", "Engine event reporting requires SeaTunnel 2.3.12 or later")
 	}
 	if channel == nil {
 		return status
 	}
-	status.Enabled = channel.Enabled
-	status.State = eventChannelState(channel)
-	status.TokenSet = channel.Enabled && strings.TrimSpace(channel.TokenNonce) != ""
-	status.ReportNonTerminal = channel.ReportNonTerminal
-	status.RestartRequired = status.State == EventChannelStatePendingRestart
-	status.ConfigAppliedAt = channel.ConfigAppliedAt
-	status.ConfigApplyError = channel.ConfigApplyError
-	status.LastEventAt = channel.LastEventAt
-	status.LastBatchAt = channel.LastBatchAt
-	status.ReceivedCount = channel.ReceivedCount
-	status.DuplicateCount = channel.DuplicateCount
-	status.DroppedCount = channel.DroppedCount
-	status.ParseErrorCount = channel.ParseErrorCount
-	status.AuthFailCount = channel.AuthFailCount
-	status.ExpectMissedAt = channel.ExpectMissedAt
-	status.ExpectSatisfiedAt = channel.ExpectSatisfiedAt
+	effectiveChannel := *channel
+	if isAppTemplate {
+		effectiveChannel.RestartRequired = false
+	}
+	status.Enabled = effectiveChannel.Enabled
+	status.State = eventChannelState(&effectiveChannel)
+	status.TokenSet = effectiveChannel.Enabled && strings.TrimSpace(effectiveChannel.TokenNonce) != ""
+	status.ReportNonTerminal = effectiveChannel.ReportNonTerminal
+	status.RestartRequired = !isAppTemplate && status.State == EventChannelStatePendingRestart
+	status.ConfigAppliedAt = effectiveChannel.ConfigAppliedAt
+	status.ConfigApplyError = effectiveChannel.ConfigApplyError
+	status.LastEventAt = effectiveChannel.LastEventAt
+	status.LastBatchAt = effectiveChannel.LastBatchAt
+	status.ReceivedCount = effectiveChannel.ReceivedCount
+	status.DuplicateCount = effectiveChannel.DuplicateCount
+	status.DroppedCount = effectiveChannel.DroppedCount
+	status.ParseErrorCount = effectiveChannel.ParseErrorCount
+	status.AuthFailCount = effectiveChannel.AuthFailCount
+	status.ExpectMissedAt = effectiveChannel.ExpectMissedAt
+	status.ExpectSatisfiedAt = effectiveChannel.ExpectSatisfiedAt
 	return status
 }
 
-// GetEventChannel 返回集群事件通道状态；没有记录时返回 disabled。
-// GetEventChannel returns a cluster event channel status; without a record it reports disabled.
 func (s *Service) GetEventChannel(ctx context.Context, clusterID uint) (*EventChannelStatus, error) {
 	channel, err := s.repo.GetEngineEventChannel(ctx, clusterID)
 	if err != nil && err != ErrEventChannelNotFound {
@@ -306,10 +386,6 @@ func (s *Service) GetEventChannel(ctx context.Context, clusterID uint) (*EventCh
 	return s.toEventChannelStatus(ctx, clusterID, channel), nil
 }
 
-// EnableEventChannelForInstall 供一键安装在节点启动前开启事件通道。
-// version 用安装包版本，不看集群记录里可能还没刷新的版本；低于 3.0.0 直接返回。
-// EnableEventChannelForInstall turns the event channel on for one-click install before the node starts.
-// version is the package being installed, not the cluster record which may still be stale; below 3.0.0 it returns.
 func (s *Service) EnableEventChannelForInstall(ctx context.Context, clusterID uint, version string) error {
 	version = strings.TrimSpace(version)
 	if !seatunnel.SupportsNonTerminalJobStateEvents(version) {
@@ -320,24 +396,107 @@ func (s *Service) EnableEventChannelForInstall(ctx context.Context, clusterID ui
 	return err
 }
 
-// UpdateEventChannelForActor 开启、关闭或轮换事件通道，并把 event-report-http 写入 seatunnel.yaml；仅管理员可操作。
-// UpdateEventChannelForActor enables, disables or rotates the event channel and writes event-report-http into
-// seatunnel.yaml; admins only.
+func (s *Service) PrepareEventChannelForK8sDeploy(ctx context.Context, clusterID uint, version string, callbackURL string) (*clusterapp.K8sEventChannelSettings, error) {
+	if !s.clusterSupportsEventChannel(ctx, clusterID) {
+		return nil, ErrEventChannelUnsupportedInfra
+	}
+	effectiveVersion := strings.TrimSpace(version)
+	if effectiveVersion == "" {
+		effectiveVersion = s.clusterVersion(ctx, clusterID)
+	}
+	if !seatunnel.SupportsJobStateEvents(effectiveVersion) {
+		return nil, ErrEventChannelVersionUnsupported
+	}
+	override := strings.TrimSpace(callbackURL)
+	if override != "" && s.clusterK8sCallbackProvider != nil && s.clusterK8sCallbackProvider.IsKubernetesCluster(ctx, clusterID) {
+		if err := s.clusterK8sCallbackProvider.SetK8sSTXCallbackURL(ctx, clusterID, override); err != nil {
+			return nil, err
+		}
+	}
+	var url string
+	if override != "" {
+		url = normalizeCallbackBase(override) + "/api/v1/sync/engine-events/" + strconv.FormatUint(uint64(clusterID), 10)
+	} else {
+		url = s.resolveEngineEventsURL(ctx, clusterID)
+	}
+	if url == "" {
+		return nil, ErrEventChannelExternalURLMissing
+	}
+	if parsed, parseErr := urlpkg.Parse(url); parseErr == nil {
+		if isLoopbackCallbackHost(parsed.Hostname()) {
+			return nil, ErrEventChannelCallbackLoopback
+		}
+	}
+	if config.Config == nil || strings.TrimSpace(config.Config.App.SessionSecret) == "" {
+		return nil, ErrEventChannelSecretMissing
+	}
+
+	channel, err := s.repo.GetEngineEventChannel(ctx, clusterID)
+	if err != nil && err != ErrEventChannelNotFound {
+		return nil, err
+	}
+	if channel == nil {
+		channel = &EngineEventChannel{ClusterID: clusterID}
+	}
+	previousState := eventChannelState(channel)
+	now := s.events.clock()
+	rotated := false
+	if strings.TrimSpace(channel.TokenNonce) == "" || !channel.Enabled {
+		nonce, nonceErr := newEventTokenNonce()
+		if nonceErr != nil {
+			return nil, nonceErr
+		}
+		channel.TokenNonce = nonce
+		rotated = true
+	}
+	channel.Enabled = true
+	channel.ReportNonTerminal = seatunnel.SupportsNonTerminalJobStateEvents(effectiveVersion)
+	channel.RestartRequired = false
+	channel.ConfigAppliedAt = &now
+	channel.ConfigApplyError = ""
+	if rotated {
+		channel.LastEventAt = nil
+		channel.ExpectMissedAt = nil
+		channel.ExpectSatisfiedAt = nil
+	}
+	if err := s.repo.SaveEngineEventChannel(ctx, channel); err != nil {
+		return nil, err
+	}
+	s.reportEventChannelState(clusterID, previousState, eventChannelState(channel))
+	return &clusterapp.K8sEventChannelSettings{
+		CallbackURL:       url,
+		AuthToken:         buildEngineEventToken(clusterID, channel.TokenNonce),
+		ReportNonTerminal: channel.ReportNonTerminal,
+	}, nil
+}
+
+func (s *Service) EnableEventChannelForK8sDeploy(ctx context.Context, clusterID uint, version string, callbackURL string) error {
+	enabled := true
+	req := &UpdateEventChannelRequest{Enabled: &enabled}
+	if strings.TrimSpace(callbackURL) != "" {
+		url := strings.TrimSpace(callbackURL)
+		req.STXCallbackURL = &url
+	}
+	_, err := s.updateEventChannel(ctx, executionapp.Actor{IsAdmin: true}, clusterID, req, version)
+	return err
+}
+
 func (s *Service) UpdateEventChannelForActor(ctx context.Context, actor executionapp.Actor, clusterID uint, req *UpdateEventChannelRequest) (*EventChannelStatus, error) {
 	return s.updateEventChannel(ctx, actor, clusterID, req, "")
 }
 
-// updateEventChannel 开启、关闭或轮换事件通道。versionOverride 非空时用它做版本门槛，而不是集群记录上的版本。
-// updateEventChannel enables, disables or rotates the event channel. A non-empty versionOverride is the version gate
-// instead of the version stored on the cluster record.
 func (s *Service) updateEventChannel(ctx context.Context, actor executionapp.Actor, clusterID uint, req *UpdateEventChannelRequest, versionOverride string) (*EventChannelStatus, error) {
 	if !actor.IsAdmin {
 		return nil, ErrEventChannelPermissionDenied
 	}
+	if !s.clusterSupportsEventChannel(ctx, clusterID) {
+		return nil, ErrEventChannelUnsupportedInfra
+	}
 	if req == nil {
 		req = &UpdateEventChannelRequest{}
 	}
-	if s.eventConfigApplier == nil {
+	isAppTemplate := s.isKubernetesApplicationTemplate(ctx, clusterID)
+	if !isAppTemplate && s.eventConfigApplier == nil {
 		return nil, ErrEventChannelApplierMissing
 	}
 	channel, err := s.repo.GetEngineEventChannel(ctx, clusterID)
@@ -355,6 +514,25 @@ func (s *Service) updateEventChannel(ctx context.Context, actor executionapp.Act
 	userID := uint(actor.UserID)
 	now := s.events.clock()
 
+	isK8s := s.isKubernetesClusterForEvents(ctx, clusterID)
+	callbackOverride := ""
+	callbackOverrideSet := false
+	if req.STXCallbackURL != nil {
+		override := strings.TrimSpace(*req.STXCallbackURL)
+		callbackOverride = override
+		callbackOverrideSet = true
+		switch {
+		case isK8s:
+			if s.clusterK8sCallbackProvider != nil {
+				if err := s.clusterK8sCallbackProvider.SetK8sSTXCallbackURL(ctx, clusterID, override); err != nil {
+					return nil, err
+				}
+			}
+		case override != "":
+			return nil, ErrEventChannelCallbackNotApplicable
+		}
+	}
+
 	var settings *EngineEventReportSettings
 	if enable {
 		version := strings.TrimSpace(versionOverride)
@@ -364,9 +542,19 @@ func (s *Service) updateEventChannel(ctx context.Context, actor executionapp.Act
 		if !seatunnel.SupportsJobStateEvents(version) {
 			return nil, ErrEventChannelVersionUnsupported
 		}
-		url := engineEventsURL(clusterID)
+		url := s.resolveEngineEventsURL(ctx, clusterID)
+		if isK8s && callbackOverrideSet && callbackOverride != "" && s.clusterK8sCallbackProvider == nil {
+			url = normalizeCallbackBase(callbackOverride) + "/api/v1/sync/engine-events/" + strconv.FormatUint(uint64(clusterID), 10)
+		}
 		if url == "" {
 			return nil, ErrEventChannelExternalURLMissing
+		}
+		if isK8s {
+			if parsed, parseErr := urlpkg.Parse(url); parseErr == nil {
+				if isLoopbackCallbackHost(parsed.Hostname()) {
+					return nil, ErrEventChannelCallbackLoopback
+				}
+			}
 		}
 		if config.Config == nil || strings.TrimSpace(config.Config.App.SessionSecret) == "" {
 			return nil, ErrEventChannelSecretMissing
@@ -387,20 +575,20 @@ func (s *Service) updateEventChannel(ctx context.Context, actor executionapp.Act
 			ReportNonTerminal: channel.ReportNonTerminal,
 		}
 		if rotated || !channel.Enabled {
-			// 新配置要等集群重启后才生效，重新进入 pending_restart。
-			// New config only takes effect after a cluster restart, so re-enter pending_restart.
 			channel.LastEventAt = nil
 			channel.ExpectMissedAt = nil
 			channel.ExpectSatisfiedAt = nil
 		}
-		// 安装路径（versionOverride 非空）在节点启动前写入，配置随启动生效不需要重启；
-		// 运行中开启/轮换写入已运行的集群，必须滚动重启后引擎才会加载新配置。
-		// The install path (non-empty versionOverride) writes before nodes start, so the config is live
-		// at startup; enabling or rotating on a running cluster needs a rolling restart to take effect.
-		channel.RestartRequired = versionOverride == ""
+		channel.RestartRequired = !isAppTemplate && versionOverride == ""
 	}
 
-	results, applyErr := s.eventConfigApplier.ApplyEventReportConfig(ctx, clusterID, settings, userID)
+	var results []EngineEventReportNodeResult
+	var applyErr error
+	if isAppTemplate {
+		results = []EngineEventReportNodeResult{{Template: true, Changed: true, Pushed: true}}
+	} else {
+		results, applyErr = s.eventConfigApplier.ApplyEventReportConfig(ctx, clusterID, settings, userID)
+	}
 	channel.Enabled = enable
 	if applyErr != nil {
 		channel.ConfigApplyError = applyErr.Error()
@@ -415,8 +603,6 @@ func (s *Service) updateEventChannel(ctx context.Context, actor executionapp.Act
 	if err := s.repo.SaveEngineEventChannel(ctx, channel); err != nil {
 		return nil, err
 	}
-	// 关闭或重配通道会离开降级状态，结束 D2 告警。
-	// Disabling or reconfiguring the channel leaves the degraded state and ends the D2 alert.
 	s.reportEventChannelState(clusterID, previousState, eventChannelState(channel))
 	if applyErr != nil {
 		return nil, applyErr
@@ -441,11 +627,6 @@ func summarizeEventConfigErrors(results []EngineEventReportNodeResult) string {
 	return strings.Join(parts, "; ")
 }
 
-// IngestEngineEvents 接收 event-report-http 的一批事件。token 错误返回 ErrEventChannelUnauthorized；
-// 其他任何问题（通道未开启、内容非法、未知作业）都返回成功，避免引擎重试同一批而堵塞后续事件。
-// IngestEngineEvents receives one event-report-http batch. A bad token returns ErrEventChannelUnauthorized; every
-// other problem (channel disabled, invalid content, unknown job) succeeds so the engine never retries the same batch
-// and blocks later events.
 func (s *Service) IngestEngineEvents(ctx context.Context, clusterID uint, authorization string, body []byte) (*EngineEventIngestResult, error) {
 	result := &EngineEventIngestResult{}
 	channel, err := s.repo.GetEngineEventChannel(ctx, clusterID)
@@ -493,13 +674,10 @@ func (s *Service) IngestEngineEvents(ctx context.Context, clusterID uint, author
 			continue
 		}
 		if event.EventType == EngineEventTypeMessageDelayed && job != nil {
-			// 延迟摘要用每条样本（按原始时间单调更新），不受分钟去重影响。
-			// The delay summary uses every sample (monotonic by original time), unaffected by minute dedupe.
 			delaySamples = append(delaySamples, delaySample{jobID: job.ID, atMs: int64Field(item, "createdTime"), delay: int64Field(event.Payload, "delay_ms")})
 		}
 		if kept, ok := seen[event.DedupeKey]; ok {
 			if event.EventType == EngineEventTypeMessageDelayed && int64Field(event.Payload, "delay_ms") > int64Field(kept.Payload, "delay_ms") {
-				// 同一分钟桶保留本批最大延迟。 / Keep the batch maximum within one minute bucket.
 				kept.Payload["delay_ms"] = event.Payload["delay_ms"]
 			}
 			result.Duplicates++
@@ -510,9 +688,6 @@ func (s *Service) IngestEngineEvents(ctx context.Context, clusterID uint, author
 		if job != nil && event.EventType == EngineEventTypeJobStatus {
 			statusJobs[event.EngineJobID] = job
 		} else if job == nil && event.EventType == EngineEventTypeJobStatus && event.EngineJobID != "" {
-			// 未知作业的状态事件只用来唤醒该集群的外部发现，导入仍走列表对账。
-			// A status event for an unknown job only wakes the cluster's external discovery; import still goes
-			// through the list reconcile.
 			s.requestExternalDiscovery(clusterID)
 		}
 	}
@@ -529,8 +704,6 @@ func (s *Service) IngestEngineEvents(ctx context.Context, clusterID uint, author
 	var delayBumps []*EngineEvent
 	for _, event := range events {
 		if existing[event.DedupeKey] {
-			// 同一分钟桶跨批次：若新延迟更大则抬高已入库值，避免时间线低估。
-			// Across batches in the same minute bucket: raise the stored delay when the new one is larger so the timeline is not understated.
 			if event.EventType == EngineEventTypeMessageDelayed {
 				delayBumps = append(delayBumps, event)
 			}
@@ -547,8 +720,6 @@ func (s *Service) IngestEngineEvents(ctx context.Context, clusterID uint, author
 	}
 	result.Accepted = len(fresh)
 
-	// 重放的旧状态事件不再触发刷新；新事件按作业防抖刷新。
-	// Replayed status events do not trigger refreshes; new ones refresh their job with debouncing.
 	freshStatus := map[string]bool{}
 	for _, event := range fresh {
 		if event.EventType == EngineEventTypeJobStatus {
@@ -564,9 +735,6 @@ func (s *Service) IngestEngineEvents(ctx context.Context, clusterID uint, author
 			satisfied = true
 		}
 	}
-	// 先用每个作业在这一批里的最新引擎时间建立时间差基线（没有基线时），同一批里较早的重投样本才能被 B4 识别。
-	// Seed each job's offset baseline (when it has none) from its newest engine time in the batch first, so B4
-	// recognises older replayed samples in it.
 	newestByJob := map[uint]int64{}
 	for _, sample := range delaySamples {
 		if sample.atMs > newestByJob[sample.jobID] {
@@ -582,8 +750,6 @@ func (s *Service) IngestEngineEvents(ctx context.Context, clusterID uint, author
 
 	fields := map[string]any{"last_batch_at": now}
 	if len(raw) > 0 {
-		// 首批有效事件证明配置已生效，清掉待重启标记。
-		// The first valid batch proves the config is live, so clear the restart flag.
 		fields["last_event_at"] = now
 		fields["restart_required"] = false
 	}
@@ -598,9 +764,6 @@ func (s *Service) IngestEngineEvents(ctx context.Context, clusterID uint, author
 	return result, nil
 }
 
-// sanitizeEngineEvent 清洗单条事件：丢弃 STAIN_TRACE，删除 READER_MESSAGE_DELAYED 的 record（行数据），限制 payload 大小，计算去重键。
-// sanitizeEngineEvent cleans one event: drops STAIN_TRACE, removes READER_MESSAGE_DELAYED.record (row data), bounds
-// the payload size and computes the dedupe key.
 func (s *Service) sanitizeEngineEvent(ctx context.Context, clusterID uint, item map[string]any, jobCache map[string]*JobInstance, now time.Time) (*EngineEvent, *JobInstance, bool) {
 	eventType := strings.ToUpper(strings.TrimSpace(stringField(item, "eventType")))
 	if eventType == "" || eventType == EngineEventTypeStainTrace {
@@ -622,20 +785,13 @@ func (s *Service) sanitizeEngineEvent(ctx context.Context, clusterID uint, item 
 	jobStatus := strings.ToUpper(strings.TrimSpace(stringField(item, "jobStatus")))
 	dedupeTime := createdTime
 	if eventType == EngineEventTypeMessageDelayed {
-		// 只保留延迟数值；按分钟去重，作为时间线点。
-		// Keep only the delay value; dedupe per minute as one timeline point.
 		payload = JSONMap{"delay_ms": int64Field(item, "delayTime")}
 		dedupeTime = createdTime - createdTime%60000
 		createdTime = dedupeTime
 	}
 	if strings.HasPrefix(eventType, "SCHEMA_CHANGE_") {
-		// 时间线只需要表名、子事件与列信息；去掉每层都带的整表 schema（changeAfter），避免超出大小上限。
-		// The timeline only needs table, sub-events and columns; drop the full table schema (changeAfter) repeated at
-		// every level so the payload stays within the size limit.
 		payload = JSONMap(stripPayloadKeys(map[string]any(payload), "changeAfter"))
 	}
-	// 纵深防御：连接器的表 options 里可能带账号、密码或带密钥的 url，入库前统一脱敏。
-	// Defense in depth: connector table options may carry users, passwords or URLs with secrets, so redact before storing.
 	payload = JSONMap(audit.RedactDetails(audit.AuditDetails(payload)))
 	if encoded, err := json.Marshal(payload); err != nil || len(encoded) > engineEventPayloadMaxBytes {
 		payload = scalarOnlyPayload(payload)
@@ -668,9 +824,6 @@ func (s *Service) sanitizeEngineEvent(ctx context.Context, clusterID uint, item 
 	return event, job, true
 }
 
-// findClusterJob 找到属于该集群的最新作业实例；属于别的集群时视为未知作业，防止跨集群伪造。
-// findClusterJob finds the newest job instance of this cluster; jobs of other clusters count as unknown to block
-// cross-cluster spoofing.
 func (s *Service) findClusterJob(ctx context.Context, clusterID uint, engineJobID string) *JobInstance {
 	job, err := s.repo.FindLatestJobInstanceByEngineJobID(ctx, engineJobID)
 	if err != nil || job == nil {
@@ -694,8 +847,6 @@ func engineEventDedupeKey(clusterID uint, engineJobID, eventType, jobStatus stri
 	return hex.EncodeToString(sum[:])
 }
 
-// stripPayloadKeys 递归删除指定键（map 与数组都会深入）。
-// stripPayloadKeys recursively removes the given keys from maps and arrays.
 func stripPayloadKeys(value map[string]any, keys ...string) map[string]any {
 	drop := map[string]bool{}
 	for _, key := range keys {
@@ -764,8 +915,6 @@ func int64Field(item map[string]any, key string) int64 {
 	return value
 }
 
-// enqueueEventRefresh 登记一次防抖刷新；同一作业在防抖窗口内的多条事件只刷新一次。
-// enqueueEventRefresh records a debounced refresh; several events of one job within the window refresh once.
 func (s *Service) enqueueEventRefresh(jobID uint) {
 	state := &s.events
 	state.mu.Lock()
@@ -778,8 +927,6 @@ func (s *Service) enqueueEventRefresh(jobID uint) {
 	}
 }
 
-// takeDueEventRefreshes 取出已过防抖窗口的作业。
-// takeDueEventRefreshes pops jobs whose debounce window has passed.
 func (s *Service) takeDueEventRefreshes() []uint {
 	state := &s.events
 	state.mu.Lock()
@@ -795,9 +942,6 @@ func (s *Service) takeDueEventRefreshes() []uint {
 	return due
 }
 
-// registerEventExpectation 在提交成功后登记"应收到状态事件"的预期，只针对开启了非终态上报的健康通道。
-// registerEventExpectation records an expected status event after a successful submit, only for channels that
-// report non-terminal states.
 func (s *Service) registerEventExpectation(ctx context.Context, job *JobInstance, clusterID uint) {
 	if s == nil || s.repo == nil || job == nil || clusterID == 0 || strings.TrimSpace(job.EngineJobID) == "" {
 		return
@@ -826,8 +970,6 @@ func (s *Service) satisfyEventExpectation(engineJobID string) bool {
 	return true
 }
 
-// takeMissedEventExpectations 取出已超时的预期，返回受影响的集群。
-// takeMissedEventExpectations pops expired expectations and returns the affected clusters.
 func (s *Service) takeMissedEventExpectations() []uint {
 	state := &s.events
 	state.mu.Lock()
@@ -847,13 +989,6 @@ func (s *Service) takeMissedEventExpectations() []uint {
 	return out
 }
 
-// recordCDCDelay 用一条延迟样本更新作业的 CDC 延迟摘要（最近值与 1 分钟窗口最大值），并交给 B4 判定器。
-// 是否计入由 addCDCDelaySample 按时间差判断（重投的旧样本不计入），摘要和 B4 用同一个结论；摘要的窗口和"最近值"都按
-// STX 收到时间，不按引擎时间：多个 reader 交错上报、个别时间不准的样本都不会让后面的样本被忽略。
-// recordCDCDelay updates a job's CDC delay summary (latest value and 1-minute window max) and hands the sample to the
-// B4 evaluator. Whether it counts is decided by addCDCDelaySample from its offset (replayed old samples do not), and
-// the summary follows the same verdict; the summary window and "latest" value use the STX receive time rather than
-// engine time, so neither interleaved readers nor one bad timestamp make later samples be ignored.
 func (s *Service) recordCDCDelay(jobID uint, delayMs int64, sampleMs int64) {
 	state := &s.events
 	state.mu.Lock()
@@ -862,8 +997,6 @@ func (s *Service) recordCDCDelay(jobID uint, delayMs int64, sampleMs int64) {
 		state.cdcDelays = map[uint]*cdcDelayState{}
 	}
 	now := state.clock()
-	// B4 判定器也用这条样本（锁顺序固定为 events → cdcAlerts）。
-	// The B4 evaluator takes the same sample (lock order is always events → cdcAlerts).
 	if !s.addCDCDelaySample(jobID, delayMs, sampleMs, now) {
 		return
 	}
@@ -879,8 +1012,6 @@ func (s *Service) recordCDCDelay(jobID uint, delayMs int64, sampleMs int64) {
 	current.at = now
 }
 
-// jobCDCDelay 返回作业的 CDC 延迟摘要，没有记录时返回 nil。
-// jobCDCDelay returns a job's CDC delay summary, or nil when none is recorded.
 func (s *Service) jobCDCDelay(jobID uint) *JobCDCDelay {
 	if s == nil {
 		return nil
@@ -900,8 +1031,6 @@ func (s *Service) jobCDCDelay(jobID uint) *JobCDCDelay {
 	}
 }
 
-// decorateJobRuntime 为响应补充只在内存里的运行时字段（CDC 延迟）。
-// decorateJobRuntime fills in-memory runtime fields (CDC delay) for responses.
 func (s *Service) decorateJobRuntime(job *JobInstance) {
 	if job == nil {
 		return
@@ -909,9 +1038,6 @@ func (s *Service) decorateJobRuntime(job *JobInstance) {
 	job.CDCDelay = s.jobCDCDelay(job.ID)
 }
 
-// StartEngineEventRuntime 启动事件运行时：防抖刷新、预期检查、B4 延迟告警判定、过期清理。
-// StartEngineEventRuntime starts the event runtime: debounced refreshes, expectation checks, B4 delay alert rounds
-// and retention purge.
 func (s *Service) StartEngineEventRuntime(ctx context.Context) {
 	if s == nil || s.repo == nil {
 		return
@@ -920,8 +1046,6 @@ func (s *Service) StartEngineEventRuntime(ctx context.Context) {
 		refreshTicker := time.NewTicker(250 * time.Millisecond)
 		expectTicker := time.NewTicker(5 * time.Second)
 		purgeTicker := time.NewTicker(time.Hour)
-		// B4（CDC 延迟告警）每 30 秒一轮；没有注入告警模块时这一轮直接返回。
-		// B4 (CDC delay alert) runs every 30s; each round returns at once without the alert module.
 		cdcDelayTicker := time.NewTicker(cdcDelayEvalInterval)
 		defer cdcDelayTicker.Stop()
 		defer refreshTicker.Stop()
@@ -968,15 +1092,11 @@ func (s *Service) StartEngineEventRuntime(ctx context.Context) {
 	}()
 }
 
-// JobEventListResult 是作业事件时间线的分页结果。
-// JobEventListResult is a paged job event timeline.
 type JobEventListResult struct {
 	Total  int64          `json:"total"`
 	Events []*EngineEvent `json:"events"`
 }
 
-// ListJobEventsForActor 在权限检查后返回作业事件时间线。
-// ListJobEventsForActor returns a job's event timeline after enforcing permission.
 func (s *Service) ListJobEventsForActor(ctx context.Context, actor executionapp.Actor, jobID uint, eventTypes []string, page, size int) (*JobEventListResult, error) {
 	if _, err := s.getJobInstanceForActor(ctx, actor, jobID); err != nil {
 		return nil, err

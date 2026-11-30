@@ -33,32 +33,23 @@ import {DagNodeDrawer} from './DagNodeDrawer';
 import {OperatorList} from './OperatorList';
 import {useJobPlanDag, useJobRealtime} from './use-job-realtime';
 
-// 图区高度占比与上下限，参考 Flink overview 的 max(280, min(高度*0.4, 500))，这里图更重要所以占比更大。
-// Graph area ratio and bounds, after Flink overview's max(280, min(height*0.4, 500)); the graph matters more here.
 const GRAPH_RATIO = 0.62;
 const GRAPH_MIN = 200;
 const LIST_MIN = 120;
 
 export interface JobTopologyProps {
   mode: DagMode;
-  /** 运行模式为引擎 job_dag，plan 模式为 config tool 的 webui_job.jobDag。/ Engine job_dag in runtime mode, config tool jobDag in plan mode. */
   jobDag: unknown;
   metrics?: unknown;
-  /** 运行模式下用于实时指标与计划 DAG。/ Used for realtime metrics and the plan DAG in runtime mode. */
   jobId?: number;
-  /** 实时可观测（3.x 集群模式）且拓扑可见时才轮询。/ Poll only when realtime is supported (3.x cluster mode) and visible. */
   realtimeEnabled?: boolean;
   running?: boolean;
+  k8sAppTerminalSnapshot?: boolean;
   warnings?: string[];
   className?: string;
 }
 
-/**
- * 作业拓扑（对照 Flink job overview）：上方提示条，中间图与算子列表上下可拖动分栏，右侧节点抽屉。
- * Job topology (modeled on Flink's job overview): hint strip on top, a draggable split between graph and operator list,
- * and a node drawer on the right.
- */
-export default function JobTopology({mode, jobDag, metrics, jobId, realtimeEnabled = false, running = false, warnings, className}: JobTopologyProps) {
+export default function JobTopology({mode, jobDag, metrics, jobId, realtimeEnabled = false, running = false, k8sAppTerminalSnapshot = false, warnings, className}: JobTopologyProps) {
   const t = useTranslations('workbenchStudio.jobDetail');
   const runtime = mode === 'runtime';
   const [selectedVertexId, setSelectedVertexId] = useState<number | null>(null);
@@ -86,8 +77,6 @@ export default function JobTopology({mode, jobDag, metrics, jobId, realtimeEnabl
     }
   }, [graph.vertices, selectedVertexId]);
 
-  // 上下分栏：按容器高度给初值，拖动后保留用户的高度（同 Flink flink-resize）。
-  // Vertical split: initial height from the container, then the user's dragged height is kept (like Flink's flink-resize).
   const splitRef = useRef<HTMLDivElement | null>(null);
   const [graphHeight, setGraphHeight] = useState<number | null>(null);
   const draggedRef = useRef(false);
@@ -188,6 +177,7 @@ export default function JobTopology({mode, jobDag, metrics, jobId, realtimeEnabl
               mode={mode}
               metricIndex={metricIndex}
               overlay={overlay}
+              k8sAppTerminalSnapshot={k8sAppTerminalSnapshot}
               plan={
                 runtime
                   ? {

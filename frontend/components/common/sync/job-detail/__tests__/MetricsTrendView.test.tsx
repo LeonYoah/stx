@@ -64,8 +64,6 @@ vi.mock('@/components/arc/lib/use-today', () => ({
   useToday: () => new Date(2026, 10, 14),
 }));
 
-// 模拟选择器：暴露 withTime / 当前值，点击时交回一段精确到分钟的区间。
-// Mock picker: exposes withTime and the current value, and hands back a minute-precise range on click.
 const PICKED = {start: new Date(Date.UTC(2026, 10, 14, 4, 15)), end: new Date(Date.UTC(2026, 10, 14, 4, 30, 59, 999))};
 vi.mock('@/components/arc/date-range-picker/date-range-picker', () => ({
   DateRangePicker: ({
@@ -303,7 +301,6 @@ describe('MetricsTrendView', () => {
       series: [],
       annotations: [],
     } as SyncJobTimeseries);
-    // 单条链路：按表指标只有一对时整块不渲染。 / One link: the whole block stays hidden.
     const {unmount} = renderTrend(
       job({
         result_preview: {
@@ -317,8 +314,6 @@ describe('MetricsTrendView', () => {
     await screen.findByText(copy.emptyTitle);
     expect(screen.queryByTestId('beui-sankey-chart')).not.toBeInTheDocument();
     unmount();
-    // 两条链路：未开监控也能显示（走快照按表指标）。 / Two links: visible even with monitoring off
-    // since it reads snapshot per-table metrics.
     renderTrend(
       job({
         result_preview: {
@@ -365,6 +360,58 @@ describe('MetricsTrendView', () => {
       end: PICKED.end.getTime(),
     });
     expect(screen.getByRole('button', {name: copy.rangeLifetime})).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  it('shows compact pre-exit snapshot badge with HelpPopover only for terminal kubernetes_application jobs', async () => {
+    vi.mocked(SyncService.getJobTimeseries).mockResolvedValue(emptyPrometheus());
+    const {unmount} = renderTrend(
+      job({
+        status: 'success',
+        submit_spec: {cluster_id: 1, execution_backend: 'kubernetes_application'},
+      }),
+    );
+    const badge = await screen.findByTestId('metrics-trend-k8s-app-snapshot-hint');
+    expect(badge).toHaveTextContent(copy.k8sAppPreExitSnapshotBadge);
+    expect(badge).not.toHaveTextContent(copy.k8sAppTerminalSnapshotHint);
+    fireEvent.click(screen.getByTestId('metrics-trend-k8s-app-snapshot-help'));
+    expect(await screen.findByText(copy.k8sAppTerminalSnapshotHint)).toBeInTheDocument();
+    unmount();
+
+    vi.mocked(SyncService.getJobTimeseries).mockResolvedValue({
+      source: 'none',
+      reason: 'observability_disabled',
+      range: '1h',
+      start_ms: 0,
+      end_ms: 0,
+      step_seconds: 0,
+      engine_observability_enabled: false,
+      series: [],
+      annotations: [],
+    } as SyncJobTimeseries);
+    const {unmount: unmountOff} = renderTrend(
+      job({
+        id: 27,
+        status: 'failed',
+        submit_spec: {cluster_id: 1, execution_backend: 'kubernetes_application'},
+      }),
+    );
+    await screen.findByText(copy.emptyTitle);
+    const offBadge = await screen.findByTestId('metrics-trend-k8s-app-snapshot-hint');
+    expect(offBadge).toHaveTextContent(copy.k8sAppPreExitSnapshotBadge);
+    fireEvent.click(screen.getByTestId('metrics-trend-k8s-app-snapshot-help'));
+    expect(await screen.findByText(copy.k8sAppTerminalSnapshotHint)).toBeInTheDocument();
+    unmountOff();
+
+    vi.mocked(SyncService.getJobTimeseries).mockResolvedValue(emptyPrometheus());
+    renderTrend(
+      job({
+        id: 28,
+        status: 'running',
+        submit_spec: {cluster_id: 1, execution_backend: 'kubernetes_application'},
+      }),
+    );
+    await waitFor(() => expect(SyncService.getJobTimeseries).toHaveBeenCalled());
+    expect(screen.queryByTestId('metrics-trend-k8s-app-snapshot-hint')).toBeNull();
   });
 
   it('switches hero metrics, cumulative chart, and pipeline donut to bytes when unit is bytes', async () => {

@@ -5,7 +5,7 @@ description: "End-to-end procedural workflow for upgrading SeaTunnel versions ac
 
 # SeaTunnel Version Upgrade & Baseline Adaptation Workflow
 
-Use this skill when upgrading SeaTunnel version support in SeaTunnelX (e.g. adapting from 2.3.x to 3.0.x or minor releases like 3.0.0 GA / 3.1.0).
+Use this skill when upgrading SeaTunnel version support in STX (e.g. adapting from 2.3.x to 3.0.x or minor releases like 3.0.0 GA / 3.1.0).
 
 Upgrading SeaTunnel support is **not** a simple script execution; upstream releases frequently introduce structural changes, dependency reshuffles, and engine protocol updates. This skill defines a **flexible, human-in-the-loop, multi-layer procedural workflow**.
 
@@ -105,7 +105,7 @@ Do not use rigid static scripts. Perform dynamic comparison via shell / git comm
 
 ### Phase 3: Layer 2 — Java Proxy Sidecar (`stx-java-proxy`) Adaptation
 
-SeaTunnelX uses `tools/stx-java-proxy` as an out-of-process Java sidecar to validate configs, preview DAGs, and inspect checkpoint / IMap storage. When SeaTunnel upgrades, audit `stx-java-proxy`:
+STX uses `tools/stx-java-proxy` as an out-of-process Java sidecar to validate configs, preview DAGs, and inspect checkpoint / IMap storage. When SeaTunnel upgrades, audit `stx-java-proxy`:
 
 1. **Dependency Audit (`tools/stx-java-proxy/pom.xml`)**:
    - Check if SeaTunnel core dependencies have breaking API changes:

@@ -156,8 +156,6 @@ describe('HostsTab', () => {
       cluster_id: undefined,
       range: '1h',
     });
-    // 支持的主机出面板；不支持的主机收成一句提示。/ Supported hosts render panels; the
-    // unsupported one collapses to a note.
     expect(await screen.findByTestId('host-panel-1-cpu')).toBeTruthy();
     expect(screen.getByTestId('host-unsupported-2').textContent).toContain(
       '未绑定 Agent',
@@ -166,8 +164,6 @@ describe('HostsTab', () => {
     expect(within(net).getByTestId('line-chart').textContent).toBe(
       '网络吞吐:rx eth0,tx eth0',
     );
-    // fs_used/fs_inodes 合成一格 Progress 列表；tcp/fds 合成一格分行列表。/ fs_used +
-    // fs_inodes fold into one progress cell; tcp + fds into one flat row cell.
     const fs = screen.getByTestId('host-panel-1-fs');
     expect(fs.textContent).toContain('92%');
     expect(fs.textContent).toContain('45%');
@@ -175,11 +171,8 @@ describe('HostsTab', () => {
     const conn = screen.getByTestId('host-panel-1-conn');
     expect(conn.textContent).toContain('12');
     expect(conn.textContent).toContain('640');
-    // conn 格内是单层行，不再嵌 MetricCard（<article>）。
-    // The conn cell is flat rows — no nested MetricCard (<article>).
     expect(conn.querySelector('article')).toBeNull();
     expect(screen.queryByTestId('host-panel-1-fds')).toBeNull();
-    // 开机时间换算成「已运行 N 天」进卡头。/ Boot time becomes an "up N days" note in the header.
     expect(screen.getByText(/已运行/)).toBeTruthy();
   });
 
@@ -187,9 +180,6 @@ describe('HostsTab', () => {
     home.getHosts.mockResolvedValue(payload('none'));
     renderTab();
     expect(await screen.findByTestId('home-trend-empty')).toBeTruthy();
-    // 清单不因可观测关闭而消失：主机名照出；卡片不再重复原因文案（顶部横幅已说明），
-    // 指标区为空、无面板。/ The inventory survives an observability-off state: host names
-    // still render; cards don't repeat the reason (the banner covers it) — no note, no panels.
     expect(await screen.findByText('t1')).toBeTruthy();
     expect(screen.queryByTestId('host-metrics-off-1')).toBeNull();
     expect(screen.queryByTestId('host-panel-1-cpu')).toBeNull();
@@ -201,5 +191,31 @@ describe('HostsTab', () => {
     expect(
       await screen.findByText('当前范围没有主机'),
     ).toBeTruthy();
+  });
+
+  it('excludes kubernetes hosts from the dashboard Hosts tab under scheme A', async () => {
+    home.getHosts.mockResolvedValue({
+      ...payload('prometheus'),
+      hosts: [
+        {
+          id: 9,
+          name: 'k8s-dev',
+          ip: '127.0.0.1',
+          host_type: 'kubernetes',
+          agent_status: 'not_installed',
+          status: 'connected',
+          is_online: true,
+          k8s_api_url: 'https://127.0.0.1:26443',
+          cpu_cores: 0,
+          total_memory_bytes: 0,
+          metrics_supported: false,
+          panels: [],
+        },
+      ],
+    });
+
+    renderTab();
+    expect(await screen.findByText('当前范围没有主机')).toBeTruthy();
+    expect(screen.queryByText('k8s-dev')).toBeNull();
   });
 });

@@ -79,8 +79,6 @@ const username = process.env.E2E_USERNAME ?? 'admin';
 const password = process.env.E2E_PASSWORD ?? 'admin123';
 
 test.describe.serial('runtime storage real e2e (Local + S3 + HDFS HA)', () => {
-  // 限制单动作超时与重试次数，防止缺省动作超时沿用整段测试超时拖慢云端 CI。
-  // Bound per-action timeout and retries so a blocked locator fails fast instead of hanging CI.
   test.describe.configure({retries: 0, timeout: 10 * 60 * 1000});
   test.use({actionTimeout: 30_000});
 
@@ -137,7 +135,6 @@ test.describe.serial('runtime storage real e2e (Local + S3 + HDFS HA)', () => {
     await page.getByTestId('install-jvm-hybrid-heap').fill('1024');
     await page.getByTestId('install-runtime-http-port').fill(String(httpPort));
 
-    // 先验证错误 HDFS HA RPC 地址会被前置校验明确拦下 / Verify invalid HDFS HA RPC fails pre-validation first
     await chooseSelectOption(
       page,
       'install-checkpoint-storage-type',
@@ -163,7 +160,6 @@ test.describe.serial('runtime storage real e2e (Local + S3 + HDFS HA)', () => {
       '[runtime-storage-real] negative invalid HDFS HA pre-validation rejected as expected',
     );
 
-    // 填入真实 HDFS HA（自定义 nn-alpha,nn-beta）并一键同步到 IMAP / Fill real custom-alias HDFS HA and sync to IMAP
     await page.getByTestId('install-checkpoint-hdfs-rpc-1').fill(hdfsHa.rpc1);
     await page.getByTestId('install-checkpoint-hdfs-rpc-2').fill(hdfsHa.rpc2);
     await page.getByTestId('install-checkpoint-apply-to-imap').click();
@@ -238,7 +234,6 @@ test.describe.serial('runtime storage real e2e (Local + S3 + HDFS HA)', () => {
       `seatunnel.hadoop.dfs.namenode.rpc-address.${hdfsHa.nameServices}.nn-beta: ${hdfsHa.rpc2}`,
     ]);
 
-    // 从节点初始化集群配置模板，供后续 RuntimeStorageEditor 保存写回 / Initialize cluster config templates from node
     await initClusterConfigsFromNodeApi(
       page.context().request,
       clusterId,
@@ -246,7 +241,6 @@ test.describe.serial('runtime storage real e2e (Local + S3 + HDFS HA)', () => {
       installDir,
     );
 
-    // 验证集群部署向导（ClusterConfigStep）的 HDFS HA 字段与 CK→IMAP 同步 / Verify ClusterDeployWizard ClusterConfigStep UI sync
     await page.goto('/clusters');
     const deployBtn = page
       .getByRole('button', {
@@ -255,6 +249,11 @@ test.describe.serial('runtime storage real e2e (Local + S3 + HDFS HA)', () => {
       .first();
     await expect(deployBtn).toBeVisible({timeout: 60000});
     await deployBtn.click();
+    await page
+      .getByRole('menuitem', {
+        name: /部署 Session 集群|Deploy Session cluster/i,
+      })
+      .click();
 
     const dialog = page.getByRole('dialog').last();
     await expect(dialog).toBeVisible({timeout: 30000});
@@ -264,8 +263,6 @@ test.describe.serial('runtime storage real e2e (Local + S3 + HDFS HA)', () => {
       .getByRole('button', {name: /下一步|Next/i})
       .first()
       .click();
-    // 选中在线主机并在分离模式下补勾 Master 角色，避免「下一步」按钮保持禁用。
-    // Select the online host and check Master in separated mode so the Next button becomes enabled.
     const hostRow = dialog.getByText(host.name).first();
     await expect(hostRow).toBeVisible({timeout: 30000});
     await hostRow.click();
@@ -289,8 +286,6 @@ test.describe.serial('runtime storage real e2e (Local + S3 + HDFS HA)', () => {
     await expect(hostsNextBtn).toBeEnabled({timeout: 30000});
     await hostsNextBtn.click();
 
-    // ClusterConfigStep 使用 Arc SegmentedControl（button[data-value="HDFS"]）。
-    // ClusterConfigStep uses Arc SegmentedControl (button[data-value="HDFS"]).
     const ckHdfsSegment = dialog.locator('button[data-value="HDFS"]').first();
     await expect(ckHdfsSegment).toBeVisible({timeout: 30000});
     await ckHdfsSegment.click();
@@ -344,7 +339,6 @@ test.describe.serial('runtime storage real e2e (Local + S3 + HDFS HA)', () => {
       `[runtime-storage-real] HDFS HA streaming job completed checkpoint + savepoint: jobId=${job.jobId}, platformJobId=${job.platformJobId}`,
     );
 
-    // 验证集群详情 → 运行时存储 Checkpoint UI / Verify ClusterDetail Runtime Storage Checkpoint UI
     await openClusterRuntimeStorageView(page, clusterId, 'checkpoint');
     await expect(
       page.getByTestId('cluster-runtime-storage-checkpoint-mode'),
@@ -390,7 +384,6 @@ test.describe.serial('runtime storage real e2e (Local + S3 + HDFS HA)', () => {
     );
     expect(ckInspect.completed_checkpoint).toBeTruthy();
 
-    // 在 UI 文件浏览器中展开作业目录并点击反序列化弹窗 / Navigate into job dir in UI explorer and open inspect dialog
     const explorer = page.getByTestId('runtime-storage-explorer-checkpoint');
     await page.getByTestId('runtime-storage-explorer-checkpoint-refresh').click();
     const jobDirRow = explorer
@@ -409,7 +402,6 @@ test.describe.serial('runtime storage real e2e (Local + S3 + HDFS HA)', () => {
     await expect(page.getByRole('dialog').last()).toBeVisible({timeout: 60000});
     await page.keyboard.press('Escape');
 
-    // 验证集群详情 → 运行时存储 IMAP UI + WAL 反序列化 / Verify Runtime Storage IMAP UI + WAL inspect
     await openClusterRuntimeStorageView(page, clusterId, 'imap');
     await expect(
       page.getByTestId('cluster-runtime-storage-imap-mode'),
@@ -447,8 +439,6 @@ test.describe.serial('runtime storage real e2e (Local + S3 + HDFS HA)', () => {
   }) => {
     const request = page.context().request;
 
-    // 3A: 配置页直改 seatunnel.yaml 为纯 hdfs_site_path 承接 HA 拓扑（无内联 seatunnel.hadoop.*）
-    // 3A: Edit seatunnel.yaml to load HA topology purely from hdfs_site_path (no inline seatunnel.hadoop.* keys)
     console.log(
       '[runtime-storage-real] stage 3A: switching seatunnel.yaml to hdfs_site_path-only HA mode',
     );
@@ -458,10 +448,6 @@ test.describe.serial('runtime storage real e2e (Local + S3 + HDFS HA)', () => {
       ConfigType.SEATUNNEL,
       () => true,
     );
-    // SeaTunnel 2.3.13 HdfsStorage 缺省 storage.type 会落入 LocalConfiguration 且忽略 hdfs_site_path，
-    // HdfsConfiguration 启动需要 storage.type: hdfs 与 fs.defaultFS，HA 拓扑全部由 hdfs_site_path 提供。
-    // SeaTunnel 2.3.13 HdfsStorage defaults omitted storage.type to LocalConfiguration (which ignores hdfs_site_path);
-    // HdfsConfiguration requires storage.type: hdfs + fs.defaultFS while loading all HA topology from hdfs_site_path.
     const siteOnlyContent = replaceYamlPluginConfigBlock(
       seatunnelTemplate.content,
       [
@@ -524,7 +510,6 @@ test.describe.serial('runtime storage real e2e (Local + S3 + HDFS HA)', () => {
       '[runtime-storage-real] stage 3A passed: hdfs_site_path validate/list/inspect all succeeded',
     );
 
-    // 3B: 在 RuntimeStorageEditor UI 中切换到 S3 (MinIO) / 3B: UI hot-switch to S3 MinIO
     console.log('[runtime-storage-real] stage 3B: switching CK & IMAP to MinIO S3 via UI');
     await openClusterRuntimeStorageView(page, clusterId, 'checkpoint');
     await chooseSelectOption(page, 'runtime-storage-checkpoint-storage-type', /^S3$/i);
@@ -548,7 +533,6 @@ test.describe.serial('runtime storage real e2e (Local + S3 + HDFS HA)', () => {
       page.getByTestId('runtime-storage-checkpoint-notice'),
     ).toBeVisible({timeout: 120000});
 
-    // 验证敏感密钥不回显明文 / Verify secrets stay blank after save
     await expect(
       page.getByTestId('runtime-storage-checkpoint-s3-access-key'),
     ).toHaveValue('');
@@ -623,7 +607,6 @@ test.describe.serial('runtime storage real e2e (Local + S3 + HDFS HA)', () => {
     );
     expect(s3ImapInspect.entry_count ?? 0).toBeGreaterThan(0);
 
-    // 远端 S3 拒绝 IMAP 本地清理 / Remote S3 rejects local IMAP cleanup
     const s3CleanupResp = await request.post(
       `${backendBaseURL}/api/v1/clusters/${clusterId}/runtime-storage/imap/cleanup`,
     );
@@ -632,7 +615,6 @@ test.describe.serial('runtime storage real e2e (Local + S3 + HDFS HA)', () => {
       `[runtime-storage-real] stage 3B passed: MinIO S3 CK & IMAP WAL inspected (imap entries=${s3ImapInspect.entry_count})`,
     );
 
-    // 3C: 在 RuntimeStorageEditor UI 中切换到 Local 并验证本地 IMAP 清理 / 3C: UI switch to LOCAL_FILE + IMAP cleanup
     const localCkDir = path.join(tmpDirRoot, 'local-runtime-ck') + '/';
     const localImapDir = path.join(tmpDirRoot, 'local-runtime-imap') + '/';
     await fs.mkdir(localCkDir, {recursive: true});
@@ -741,8 +723,6 @@ test.describe.serial('runtime storage real e2e (Local + S3 + HDFS HA)', () => {
       {stdin: `${password}\n`},
     );
 
-    // 安装前校验：分别测 HDFS HA（自定义别名）与 S3 MinIO，严格按注册 CLI 的 --request-file 契约传参
-    // Pre-install CLI validate for HDFS HA & S3 using the registered --request-file contract
     const hdfsValidateFile = path.join(cliConfigHome, 'hdfs-ha-ck.json');
     await fs.writeFile(
       hdfsValidateFile,
@@ -911,7 +891,6 @@ test.describe.serial('runtime storage real e2e (Local + S3 + HDFS HA)', () => {
     expect(cliInspectImap.result?.data?.entry_count ?? 0).toBeGreaterThan(0);
     console.log('[runtime-storage-real] stage 4 CLI commands all passed');
 
-    // 通过 UI 按钮执行本地 IMAP 清理 / Trigger local IMAP cleanup via UI confirm dialog
     await openClusterRuntimeStorageView(page, clusterId, 'imap');
     const cleanupBtn = page.getByTestId('cluster-runtime-storage-imap-cleanup');
     await expect(cleanupBtn).toBeVisible({timeout: 30000});
@@ -939,7 +918,6 @@ test.describe.serial('runtime storage real e2e (Local + S3 + HDFS HA)', () => {
       () => true,
     );
 
-    // 错误 S3 凭证在 RuntimeStorageEditor 中必须保存失败且不产生新配置版本 / Invalid S3 credentials must fail without bumping template version
     await openClusterRuntimeStorageView(page, clusterId, 'checkpoint');
     await chooseSelectOption(
       page,
@@ -974,7 +952,6 @@ test.describe.serial('runtime storage real e2e (Local + S3 + HDFS HA)', () => {
     );
     expect(afterTemplate.version).toBe(beforeTemplate.version);
 
-    // 非法 HDFS HA 别名数量（3 个别名配 2 个 RPC）必须报错拒绝 / Mismatched HA namenode count must be rejected
     const invalidHaResp = await request.post(
       `${backendBaseURL}/api/v1/installer/runtime-storage/validate`,
       {

@@ -15,7 +15,7 @@
  * limitations under the License.
  */
 
-import {fireEvent, render, screen, within} from '@testing-library/react';
+import {fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import {NextIntlClientProvider} from 'next-intl';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import zh from '@/lib/i18n/locales/zh.json';
@@ -257,7 +257,6 @@ describe('ClusterTab', () => {
     expect(heap?.textContent).toBe(
       'JVM 堆内存使用率:10.0.0.1:5801,__reference',
     );
-    // 全为 0 的状态不画进构成图。/ All-zero states stay out of the composition.
     expect(screen.getByTestId('composition').textContent).toBe('running');
     const table = screen.getByTestId('home-node-table');
     expect(within(table).getByText('抓取失败')).toBeTruthy();
@@ -266,9 +265,6 @@ describe('ClusterTab', () => {
       within(screen.getByTestId('home-signals')).getAllByText('异常'),
     ).toHaveLength(1);
 
-    // 范围选择条：首格「全部集群」选中，集群格带健康徽标；点击切换范围。
-    // Scope strip: the "all clusters" cell is selected, cluster cells carry health
-    // badges; clicking a cell switches the scope.
     const scope = screen.getByTestId('home-cluster-scope');
     const cells = within(scope).getAllByRole('radio');
     expect(cells).toHaveLength(3);
@@ -301,13 +297,13 @@ describe('ClusterTab', () => {
       Promise.resolve(detail(group)),
     );
     renderTab();
-    // 默认请求 jvm 组；事件条展示重启与成员数变化。/ jvm loads by default; the events strip shows
-    // the restart and membership change.
     const section = await screen.findByTestId('home-cluster-detail');
-    expect(home.getClustersDetail).toHaveBeenCalledWith({
-      cluster_id: undefined,
-      group: 'jvm',
-      range: '1h',
+    await waitFor(() => {
+      expect(home.getClustersDetail).toHaveBeenCalledWith({
+        cluster_id: undefined,
+        group: 'jvm',
+        range: '1h',
+      });
     });
     expect(await within(section).findByText('堆内存池')).toBeTruthy();
     const events = within(section).getByTestId('detail-events');
@@ -316,8 +312,6 @@ describe('ClusterTab', () => {
     expect(events.textContent).toContain('成员数变化 1');
     expect(events.textContent).toContain('2 → 3');
 
-    // 点开明细弹层，按时间倒序展示全部事件（最新在最前）。
-    // Opening the details popover lists every event newest-first.
     fireEvent.click(within(events).getByTestId('detail-events-trigger'));
     const popover = await screen.findByTestId('detail-events-popover');
     expect(popover.textContent).toContain('共 2 条');
@@ -326,7 +320,6 @@ describe('ClusterTab', () => {
     expect(items[0]?.textContent).toContain('2 → 3');
     expect(items[1]?.textContent).toContain('10.0.0.1:5801');
 
-    // 切换到未上报的组 → 组级空态。/ Switching to an unreported group shows the group empty state.
     fireEvent.click(
       within(section).getByRole('button', {name: '状态存储'}),
     );
@@ -388,14 +381,11 @@ describe('ClusterTab', () => {
 
     const section = await screen.findByTestId('home-cluster-detail');
     const nonheapChart = await within(section).findByText(/^非堆内存:/);
-    // 默认聚焦首个节点且去掉冗长 IP 前缀：仅 5 条序列。
-    // Defaults to first node and drops redundant IP prefix: 5 series total.
     expect(nonheapChart.textContent).toBe(`非堆内存:${pools.join(',')}`);
 
     const selectBtn = within(section).getByTestId('detail-node-select');
     expect(selectBtn.textContent).toContain('192.168.0.105:15801');
 
-    // 切到第二节点，序列仍保持精简 5 条。/ Switch to node 2: stays at 5 clean labels.
     fireEvent.click(selectBtn);
     fireEvent.click(
       await screen.findByRole('option', {name: '192.168.0.105:35801'}),
@@ -403,7 +393,6 @@ describe('ClusterTab', () => {
     expect(selectBtn.textContent).toContain('192.168.0.105:35801');
     expect(nonheapChart.textContent).toBe(`非堆内存:${pools.join(',')}`);
 
-    // 切到全部节点对比，恢复带节点前缀的 10 条序列。/ Switch to all nodes: shows 10 prefixed series.
     fireEvent.click(selectBtn);
     fireEvent.click(await screen.findByRole('option', {name: '全部节点 (2)'}));
     const keys = (nonheapChart.textContent ?? '').replace('非堆内存:', '').split(',');
@@ -413,8 +402,6 @@ describe('ClusterTab', () => {
   });
 
   it('flattens deadlocked/reject into signal rows and keeps members visible under node filter', async () => {
-    // 30 点序列带一个历史尖刺：最新值 0 但窗口峰值 >0。
-    // A 30-point series with one historical spike: latest is 0 while the window peak >0.
     const spikePoints = (
       count: number,
       spikeIndex: number,
@@ -496,9 +483,6 @@ describe('ClusterTab', () => {
     renderTab();
     const section = await screen.findByTestId('home-cluster-detail');
 
-    // gc 组：死锁面板是单层行 + 峰值信号条，不再嵌 MetricCard（<article>）。
-    // gc group: the deadlocked panel is flat rows + a peak signal bar — no nested
-    // MetricCard (<article>).
     fireEvent.click(within(section).getByRole('button', {name: 'GC 与线程'}));
     const deadlocked = await within(section).findByTestId(
       'detail-panel-deadlocked',
@@ -507,25 +491,17 @@ describe('ClusterTab', () => {
     const deadBar = within(deadlocked).getByTestId('status-bar');
     const deadText = deadBar.textContent ?? '';
     const deadStatuses = deadText.slice(deadText.lastIndexOf(':') + 1).split(',');
-    // 30 个原始点降采样到 ≤24 桶，尖刺所在桶保留为 alert。
-    // 30 raw points downsample to ≤24 buckets and the spike bucket stays alert.
     expect(deadStatuses.length).toBeLessThanOrEqual(24);
     expect(deadStatuses).toContain('alert');
-    // 最新值 0、窗口峰值 5 → 峰值提示 + 检出异常徽标。
-    // Latest 0 with window peak 5 → peak hint + detected chip.
     expect(deadlocked.textContent).toContain('窗内峰值 5');
     expect(deadlocked.textContent).toContain('检出异常');
 
-    // sched 组：拒绝面板同构；members 的 instance 是集群名，按节点过滤不能筛没。
-    // sched group: reject follows the same shape; members carries cluster names
-    // as instance, so node filtering must not empty it.
     fireEvent.click(within(section).getByRole('button', {name: '调度与集群'}));
     const reject = await within(section).findByTestId('detail-panel-reject');
     expect(reject.querySelector('article')).toBeNull();
     expect(within(reject).getAllByTestId('status-bar')).toHaveLength(2);
     const selectBtn = within(section).getByTestId('detail-node-select');
     fireEvent.click(selectBtn);
-    // 集群名 'prod' 不进入节点选项。/ The cluster name 'prod' stays out of the node options.
     expect(screen.queryByRole('option', {name: 'prod'})).toBeNull();
     fireEvent.click(
       await screen.findByRole('option', {name: '10.0.0.2:5801'}),
@@ -534,5 +510,50 @@ describe('ClusterTab', () => {
     expect(
       within(members).getByTestId('line-chart').textContent,
     ).toContain('prod · members');
+  });
+
+  it('excludes K8s Application templates and ephemeral instances from ClusterTab scope cards', async () => {
+    const mixedDashboard: HomeClusterDashboard = {
+      ...dashboard('none'),
+      clusters: [
+        ...dashboard('none').clusters,
+        {
+          id: 21,
+          name: 'ui-e2e-app',
+          version: '2.3.13',
+          infra_type: 'kubernetes_application_template',
+          health_status: 'healthy',
+          nodes_online: 0,
+          nodes_total: 0,
+          running_jobs: 2,
+          active_alerts: 1,
+          critical_alerts: 0,
+        },
+        {
+          id: 22,
+          name: 'ephemeral-run-1',
+          version: '2.3.13',
+          infra_type: 'kubernetes_application_instance',
+          health_status: 'healthy',
+          nodes_online: 0,
+          nodes_total: 0,
+          running_jobs: 1,
+          active_alerts: 0,
+          critical_alerts: 0,
+        },
+      ],
+    };
+    home.getClusters.mockResolvedValue(mixedDashboard);
+
+    render(
+      <NextIntlClientProvider locale='zh' messages={zh} timeZone='UTC'>
+        <ClusterTab query={query} update={vi.fn()} />
+      </NextIntlClientProvider>,
+    );
+
+    const scope = await screen.findByTestId('home-cluster-scope');
+    expect(within(scope).getAllByRole('radio')).toHaveLength(3);
+    expect(within(scope).queryByText(/ui-e2e-app/)).toBeNull();
+    expect(within(scope).queryByText(/ephemeral-run-1/)).toBeNull();
   });
 });

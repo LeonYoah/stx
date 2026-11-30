@@ -72,6 +72,8 @@ func TestLoadCuratedSeedTemplates(t *testing.T) {
 		t.Fatalf("missing hive/transform/combo seeds hive=%v transform=%v combo=%v", foundHive, foundTransform, foundCombo)
 	}
 	requiredCombos := []string{
+		"combo-fake-to-console-batch",
+		"combo-fake-to-console-streaming",
 		"combo-mysql-cdc-to-kafka",
 		"combo-jdbc-to-jdbc",
 		"combo-multi-table-cdc",
@@ -81,8 +83,8 @@ func TestLoadCuratedSeedTemplates(t *testing.T) {
 			t.Fatalf("missing required combo seed %s", id)
 		}
 	}
-	if len(comboIDs) < 11 {
-		t.Fatalf("expected at least 11 official recipe combos, got %d", len(comboIDs))
+	if len(comboIDs) < 13 {
+		t.Fatalf("expected at least 13 official recipe combos, got %d", len(comboIDs))
 	}
 }
 

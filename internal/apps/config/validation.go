@@ -24,7 +24,6 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// ValidationError represents one user-correctable config validation failure.
 type ValidationError struct {
 	ConfigType ConfigType
 	Message    string
@@ -54,6 +53,38 @@ func validateConfigContent(configType ConfigType, content string) error {
 
 	_, _, err := parseAndValidateYAML(configType, content)
 	return err
+}
+
+func ValidateConfigFileContent(fileName, content string) error {
+	normalized := strings.TrimSpace(fileName)
+	configType := ConfigType(normalized)
+	if shouldValidateYAML(configType) {
+		return validateConfigContent(configType, content)
+	}
+	lower := strings.ToLower(normalized)
+	if !strings.HasSuffix(lower, ".yaml") && !strings.HasSuffix(lower, ".yml") {
+		return nil
+	}
+	if strings.TrimSpace(content) == "" {
+		return &ValidationError{
+			ConfigType: configType,
+			Message:    fmt.Sprintf("Invalid YAML in %s: content is empty", normalized),
+		}
+	}
+	var root yaml.Node
+	if err := yaml.Unmarshal([]byte(content), &root); err != nil {
+		return &ValidationError{
+			ConfigType: configType,
+			Message:    fmt.Sprintf("Invalid YAML in %s: %v", normalized, err),
+		}
+	}
+	if root.Kind == 0 || (root.Kind == yaml.DocumentNode && len(root.Content) == 0) {
+		return &ValidationError{
+			ConfigType: configType,
+			Message:    fmt.Sprintf("Invalid YAML in %s: document is empty", normalized),
+		}
+	}
+	return nil
 }
 
 func normalizeConfigContent(configType ConfigType, content string) (string, error) {
@@ -94,10 +125,6 @@ func normalizeConfigContent(configType ConfigType, content string) (string, erro
 	return string(normalized), nil
 }
 
-// tryRepairHazelcastMapBlockIndentation attempts one safe repair only:
-// move a malformed `map:` block to the same indentation level as other hazelcast child sections.
-// tryRepairHazelcastMapBlockIndentation 只尝试一种安全修复：
-// 把错误缩进的 `map:` 配置块调整到 hazelcast 根下其他子节点的同级缩进。
 func tryRepairHazelcastMapBlockIndentation(content string) (string, bool) {
 	lines := strings.Split(content, "\n")
 	hazelcastIndex := -1
@@ -177,10 +204,6 @@ func tryRepairHazelcastMapBlockIndentation(content string) (string, bool) {
 	return strings.Join(repaired, "\n"), true
 }
 
-// tryRepairSeatunnelCheckpointIndentation repairs common indentation mistakes in
-// seatunnel.yaml around engine/checkpoint/storage/plugin-config blocks.
-// tryRepairSeatunnelCheckpointIndentation 修复 seatunnel.yaml 中
-// engine/checkpoint/storage/plugin-config 配置块的常见缩进问题。
 func tryRepairSeatunnelCheckpointIndentation(content string) (string, bool) {
 	lines := strings.Split(content, "\n")
 	changed := false

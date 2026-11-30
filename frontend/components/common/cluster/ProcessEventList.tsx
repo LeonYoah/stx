@@ -17,10 +17,6 @@
 
 'use client';
 
-/**
- * 进程事件列表组件：接入 TableCard 零塌陷加载 + Arc Select + SoftChip + 0.5px 细线表格。
- * Process lifecycle event list using TableCard zero-collapse loading, Arc Select, SoftChip, and 0.5px table dividers.
- */
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {
@@ -63,12 +59,7 @@ import {
 interface ProcessEventListProps {
   clusterId: number;
   nodeId?: number;
-  /** 事件列表成功刷新后联动主状态（节点/头部），避免「事件已重启、主状态仍停」。 / After events reload, refresh main status so events and header/nodes stay aligned. */
   onMainStatusRefresh?: () => void;
-  /**
-   * 启停/重启后由详情页递增；>0 时有界静默轮询事件列表（卸载即停）。
-   * Bumped by detail after lifecycle ops; when >0, bounded silent event poll (stops on unmount).
-   */
   lifecyclePollEpoch?: number;
 }
 
@@ -181,7 +172,6 @@ export function ProcessEventList({
     ProcessEventType | 'all'
   >('all');
   const reqSeqRef = useRef(0);
-  /** 当前持有可见 loading 的请求序号；静默轮询不得写入。 / Seq that owns visible loading; silent polls must not claim it. */
   const loadingOwnerSeqRef = useRef<number | null>(null);
   const mountedRef = useRef(true);
   const pollSessionRef = useRef(0);
@@ -218,9 +208,7 @@ export function ProcessEventList({
   }, [stopLifecycleEventPoll]);
 
   type LoadEventsOptions = {
-    /** 静默刷新：不亮 loading，避免事件区闪烁与滚回顶部。 / Silent: no loading bar, no flicker or scroll jump. */
     silent?: boolean;
-    /** 生命周期轮询中跳过主状态联动（详情页已有状态轮询）。 / Skip main-status linkage during lifecycle poll (detail already polls status). */
     skipMainStatusRefresh?: boolean;
   };
 
@@ -234,16 +222,12 @@ export function ProcessEventList({
         loadingOwnerSeqRef.current = seq;
         setError(null);
       } else if (
-        // 静默抢占序号后立刻丢掉过期可见 loading，避免被挂起的非静默请求拖住转圈。
-        // Silent seq bump drops stale visible loading so a hung non-silent cannot keep spinning.
         loadingOwnerSeqRef.current !== null &&
         loadingOwnerSeqRef.current < seq
       ) {
         loadingOwnerSeqRef.current = null;
         setLoading(false);
       }
-      // 成功/失败/被序号丢弃/卸载时：若本请求持有可见 loading，必须释放，避免刷新图标一直转。
-      // On success/fail/stale-discard/unmount: release visible loading if this request owns it.
       const releaseLoadingIfOwned = () => {
         if (loadingOwnerSeqRef.current !== seq) {
           return;
@@ -276,8 +260,6 @@ export function ProcessEventList({
         }
         setEvents(response.events ?? []);
         setTotal(response.total ?? 0);
-        // 静默成功也要清掉错误卡，否则旧 error 会一直挡着新数据。
-        // Silent success must clear a prior error card so it does not cover fresh rows.
         setError(null);
         if (!skipMainStatusRefresh) {
           onMainStatusRefreshRef.current?.();
@@ -306,10 +288,6 @@ export function ProcessEventList({
   const loadEventsRef = useRef(loadEvents);
   loadEventsRef.current = loadEvents;
 
-  // 启停/重启后有界静默轮询事件：epoch>0 即开；cleanup 只用 cancelled，避免 Strict remount
-  // 把 prevEpoch 吃掉后永远不再轮询（实机停留 90s+ 事件不刷新的根因之一）。
-  // Bounded silent event poll when epoch>0; cleanup uses cancelled only so Strict remount
-  // cannot consume the epoch and permanently skip polling (a root cause of 90s+ stale events).
   useEffect(() => {
     if (!lifecyclePollEpoch || lifecyclePollEpoch < 1) {
       return;
@@ -393,7 +371,7 @@ export function ProcessEventList({
           <Button
             type='button'
             variant='secondary'
-            size='sm'
+            size='md'
             iconOnly
             aria-label={t('common.refresh')}
             title={t('common.refresh')}

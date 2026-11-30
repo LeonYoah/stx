@@ -17,11 +17,6 @@
 
 'use client';
 
-/**
- * 同一次控制层操作下发到 Agent 的命令链路。
- * Agent commands issued by one control-plane operation.
- */
-
 import {useEffect, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {Badge} from '@/components/ui/badge';
@@ -45,9 +40,6 @@ interface AuditTraceSheetProps {
   onOpenChange: (open: boolean) => void;
 }
 
-/** 只挑安装目录、角色等关键字段做一行摘要，不展开整份参数。
- * Keep a one-line hint from known fields instead of dumping the full parameter map.
- */
 function commandHint(parameters: CommandParameters | null): string {
   if (!parameters) {
     return '';
@@ -88,8 +80,6 @@ export function AuditTraceSheet({log, onOpenChange}: AuditTraceSheetProps) {
           setError(result.error || t('audit.traceFailed'));
           return;
         }
-        // 列表接口按时间倒序，链路展示改成执行顺序。
-        // The list API is newest-first; reverse it so the sheet reads in execution order.
         const items = result.data?.commands || [];
         setCommands([...items].reverse());
       })
@@ -119,7 +109,6 @@ export function AuditTraceSheet({log, onOpenChange}: AuditTraceSheetProps) {
           </SheetDescription>
         </SheetHeader>
         <div className='mt-4 min-h-0 flex-1 space-y-3 overflow-y-auto pr-1'>
-          {/* 底层集群接口调用 / Underlying Cluster REST API */}
           {Boolean(log?.details?.engine_url || log?.details?.engine_base_url) ? (
             <div className='rounded-md border border-primary/20 bg-primary/5 p-3 text-xs space-y-2'>
               <div className='flex items-center justify-between font-medium text-foreground'>
@@ -127,7 +116,8 @@ export function AuditTraceSheet({log, onOpenChange}: AuditTraceSheetProps) {
                   <span className='inline-block w-2 h-2 rounded-full bg-emerald-500 animate-pulse' />
                   {t('audit.engineApiTitle')}
                 </span>
-                {log?.details?.engine_api_mode ? (
+                {log?.details?.engine_api_mode &&
+                String(log.details.engine_api_mode).toLowerCase() !== 'none' ? (
                   <Badge variant='outline' className='text-[10px] font-mono'>
                     REST {String(log.details.engine_api_mode).toUpperCase()}
                   </Badge>

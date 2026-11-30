@@ -98,7 +98,7 @@ func TestValidateRejectsRepeatedNonQueryInput(t *testing.T) {
 }
 
 func TestRegistryContainsGeneratedCLIReadBatches(t *testing.T) {
-	require.Len(t, Registry(), 289)
+	require.Len(t, Registry(), 326)
 
 	expected := map[string]struct{}{
 		"auth.user-info.get": {}, "auth.profile.update": {}, "admin.user.list": {}, "admin.user.get": {}, "admin.token.list": {},
@@ -120,8 +120,8 @@ func TestRegistryContainsGeneratedCLIReadBatches(t *testing.T) {
 		"config.get": {}, "config.version.list": {},
 		"host.install.status.get": {}, "cluster.plugin.list": {}, "cluster.plugin.progress.get": {},
 		"package.list": {}, "package.get": {}, "package.version.refresh": {}, "package.download.list": {}, "package.download.get": {},
-		"package.offline-bundle.list": {},
-		"plugin.list":                 {}, "plugin.get": {}, "plugin.local.list": {}, "plugin.download.list": {},
+		"package.offline-bundle.list": {}, "package.registry.list": {}, "package.registry.tags": {},
+		"plugin.list": {}, "plugin.get": {}, "plugin.local.list": {}, "plugin.download.list": {},
 		"plugin.download.status.get": {}, "plugin.dependency.list": {}, "plugin.official-dependency.list": {},
 		"stupgrade.plan.get": {}, "stupgrade.task.list": {}, "stupgrade.task.get": {},
 		"stupgrade.task.steps": {}, "stupgrade.task.logs": {},
@@ -147,12 +147,17 @@ func TestRegistryContainsGeneratedCLIReadBatches(t *testing.T) {
 		"sync.task.version.list":   {},
 		"sync.task.dolphin.status": {}, "sync.task.dolphin.script": {},
 		"sync.job.list": {}, "sync.job.sparklines": {}, "sync.job.get": {}, "sync.job.logs": {},
-		"sync.job.checkpoint": {}, "sync.job.preview": {}, "sync.job.realtime": {}, "sync.job.plan-dag": {}, "sync.job.timeseries": {}, "sync.job.events": {},
+		"sync.job.checkpoint": {}, "sync.job.preview": {}, "sync.job.realtime": {}, "sync.job.plan-dag": {}, "sync.job.timeseries": {}, "sync.job.events": {}, "sync.job.k8s-events": {},
 		"sync.event-channel.get": {}, "sync.task.alert.get": {}, "sync.job-cleanup.get": {}, "sync.job-cleanup.set": {}, "sync.job-cleanup.run": {},
 		"sync.variable.list":             {},
 		"sync.scheduler.connection.list": {}, "sync.scheduler.connection.projects": {},
 		"sync.scheduler.connection.workflows": {}, "sync.scheduler.connection.workflow.get": {},
 		"audit.command.list": {}, "audit.command.get": {}, "audit.log.list": {}, "audit.log.get": {},
+		"host.test-connection": {}, "host.k8s-namespaces": {}, "host.k8s-namespace-objects": {}, "host.k8s-discover": {},
+		"host.k8s-local": {}, "host.k8s-local-register": {},
+		"cluster.k8s-scale": {}, "cluster.k8s-rollout-restart": {}, "cluster.k8s-upgrade-image": {},
+		"cluster.k8s-java-proxy-retry": {}, "cluster.k8s-pods": {}, "cluster.k8s-pod-logs": {}, "cluster.k8s-configmap": {},
+		"cluster.k8s-config-defaults": {}, "cluster.k8s-applications": {},
 	}
 	actual := make(map[string]struct{})
 	for _, spec := range Registry() {
@@ -464,8 +469,6 @@ func TestRegistryErrorGroupListExposesOccurrenceFilters(t *testing.T) {
 	spec := byID["diagnostics.error.group.list"]
 	require.Contains(t, spec.Input, InputSpec{Name: "min_occurrences", Location: InputQuery, Description: "Minimum occurrence count (inclusive)"})
 	require.Contains(t, spec.Input, InputSpec{Name: "max_occurrences", Location: InputQuery, Description: "Maximum occurrence count (inclusive)"})
-	// 频次过滤只挂在错误组列表，事件列表不暴露。
-	// Occurrence filters live on the group list only; the event list must not expose them.
 	for _, input := range byID["diagnostics.error.event.list"].Input {
 		require.NotContains(t, []string{"min_occurrences", "max_occurrences"}, input.Name)
 	}
@@ -497,4 +500,193 @@ func TestValidateRejectsNormalRouteException(t *testing.T) {
 
 	err := Validate(nil, exceptions)
 	require.ErrorContains(t, err, "invalid exception mode")
+}
+
+func TestK8sOperationsRegistered(t *testing.T) {
+	expect := map[string]struct {
+		method string
+		route  string
+		risk   RiskLevel
+	}{
+		"host.test-connection":            {"POST", "/api/v1/hosts/:id/test-connection", RiskR0},
+		"host.k8s-test-draft":             {"POST", "/api/v1/hosts/k8s/test-connection", RiskR0},
+		"host.k8s-inspect-kubeconfig":     {"POST", "/api/v1/hosts/k8s/inspect-kubeconfig", RiskR0},
+		"host.k8s-namespaces":             {"GET", "/api/v1/hosts/:id/k8s/namespaces", RiskR0},
+		"host.k8s-namespace-objects":      {"GET", "/api/v1/hosts/:id/k8s/namespaces/:namespace/objects", RiskR0},
+		"host.k8s-discover":               {"GET", "/api/v1/hosts/:id/k8s/discover", RiskR0},
+		"cluster.kubernetes-create":       {"POST", "/api/v1/clusters/kubernetes", RiskR1},
+		"cluster.k8s-scale":               {"POST", "/api/v1/clusters/:id/k8s/scale", RiskR1},
+		"cluster.k8s-rollout-restart":     {"POST", "/api/v1/clusters/:id/k8s/rollout-restart", RiskR1},
+		"cluster.k8s-upgrade-image":       {"POST", "/api/v1/clusters/:id/k8s/upgrade-image", RiskR1},
+		"cluster.k8s-pods":                {"GET", "/api/v1/clusters/:id/k8s/pods", RiskR0},
+		"cluster.k8s-pod-logs":            {"GET", "/api/v1/clusters/:id/k8s/pods/:pod/logs", RiskR0},
+		"cluster.k8s-pod-logs-download":   {"GET", "/api/v1/clusters/:id/k8s/pods/:pod/logs/download", RiskR0},
+		"cluster.k8s-java-proxy-retry":    {"POST", "/api/v1/clusters/:id/k8s/java-proxy/retry", RiskR1},
+		"cluster.k8s-configmap":           {"GET", "/api/v1/clusters/:id/k8s/configmap", RiskR0},
+		"cluster.k8s-configmap-update":    {"PUT", "/api/v1/clusters/:id/k8s/configmap/:file", RiskR1},
+		"cluster.k8s-app-config-reset":    {"POST", "/api/v1/clusters/:id/k8s/configmap/reset", RiskR1},
+		"cluster.k8s-app-template-create": {"POST", "/api/v1/clusters/kubernetes/application-templates", RiskR1},
+		"cluster.k8s-app-template-update": {"PUT", "/api/v1/clusters/:id/k8s/application-template", RiskR1},
+		"cluster.k8s-app-precheck":        {"POST", "/api/v1/clusters/k8s/application-precheck", RiskR0},
+		"cluster.k8s-config-defaults":     {"GET", "/api/v1/clusters/:id/k8s/config-defaults", RiskR0},
+		"cluster.k8s-applications":        {"GET", "/api/v1/clusters/:id/k8s/applications", RiskR0},
+		"cluster.k8s-ephemeral-cleanup":   {"POST", "/api/v1/clusters/k8s/ephemeral/cleanup", RiskR1},
+		"sync.job.k8s-events":             {"GET", "/api/v1/sync/jobs/:id/k8s-events", RiskR0},
+	}
+	byID := map[string]OperationSpec{}
+	for _, spec := range Registry() {
+		byID[spec.ID] = spec
+	}
+	for id, want := range expect {
+		spec, ok := byID[id]
+		if !ok {
+			t.Fatalf("operation %q not registered", id)
+		}
+		if spec.Method != want.method {
+			t.Fatalf("%s: method=%s want %s", id, spec.Method, want.method)
+		}
+		if spec.Route != want.route {
+			t.Fatalf("%s: route=%s want %s", id, spec.Route, want.route)
+		}
+		if spec.Risk != want.risk {
+			t.Fatalf("%s: risk=%v want %v", id, spec.Risk, want.risk)
+		}
+	}
+}
+
+func TestK8sAndSyncLogsCLIFlagsContract(t *testing.T) {
+	byID := map[string]OperationSpec{}
+	for _, spec := range Registry() {
+		byID[spec.ID] = spec
+	}
+
+	findInput := func(spec OperationSpec, name string) (InputSpec, bool) {
+		for _, in := range spec.Input {
+			if in.Name == name {
+				return in, true
+			}
+		}
+		return InputSpec{}, false
+	}
+
+	discover := byID["host.k8s-discover"]
+	nsInput, ok := findInput(discover, "namespace")
+	require.True(t, ok)
+	require.Equal(t, InputQuery, nsInput.Location)
+	require.Equal(t, "k8s-namespace", nsInput.Flag)
+	require.Contains(t, discover.Example, "--k8s-namespace")
+
+	nsObjects := byID["host.k8s-namespace-objects"]
+	kindInput, ok := findInput(nsObjects, "kind")
+	require.True(t, ok)
+	require.Contains(t, kindInput.Description, "all_secrets")
+	saInput, ok := findInput(nsObjects, "sa")
+	require.True(t, ok)
+	require.Equal(t, InputQuery, saInput.Location)
+
+	scale := byID["cluster.k8s-scale"]
+	compInput, ok := findInput(scale, "component")
+	require.True(t, ok)
+	require.Equal(t, InputBody, compInput.Location)
+	require.True(t, compInput.Required)
+	repInput, ok := findInput(scale, "replicas")
+	require.True(t, ok)
+	require.Equal(t, InputBody, repInput.Location)
+	require.Equal(t, "int", repInput.Type)
+	require.True(t, repInput.Required)
+
+	restart := byID["cluster.k8s-rollout-restart"]
+	restartComp, ok := findInput(restart, "component")
+	require.True(t, ok)
+	require.Equal(t, InputBody, restartComp.Location)
+
+	upgrade := byID["cluster.k8s-upgrade-image"]
+	imgInput, ok := findInput(upgrade, "image")
+	require.True(t, ok)
+	require.Equal(t, InputBody, imgInput.Location)
+	tvInput, ok := findInput(upgrade, "target_version")
+	require.True(t, ok)
+	require.Equal(t, InputBody, tvInput.Location)
+	require.Equal(t, "target-version", tvInput.Flag)
+
+	podLogs := byID["cluster.k8s-pod-logs"]
+	tailInput, ok := findInput(podLogs, "tail_lines")
+	require.True(t, ok)
+	require.Equal(t, "tail-lines", tailInput.Flag)
+	require.Contains(t, tailInput.Aliases, "tail_lines")
+
+	jobLogs := byID["sync.job.logs"]
+	_, hasLines := findInput(jobLogs, "lines")
+	_, hasAll := findInput(jobLogs, "all")
+	require.False(t, hasLines)
+	require.False(t, hasAll)
+	_, hasOffset := findInput(jobLogs, "offset")
+	limitInput, hasLimit := findInput(jobLogs, "limit_bytes")
+	require.True(t, hasOffset)
+	require.True(t, hasLimit)
+	require.Equal(t, "limit-bytes", limitInput.Flag)
+	require.Contains(t, limitInput.Aliases, "limit_bytes")
+	require.Contains(t, jobLogs.Example, "--offset")
+	require.Contains(t, jobLogs.Example, "--limit-bytes")
+	require.NotContains(t, jobLogs.Example, "--lines")
+	require.NotContains(t, jobLogs.Example, "--all")
+
+	logsDownload, hasLogsDownload := byID["sync.job.logs.download"]
+	require.True(t, hasLogsDownload)
+	require.False(t, logsDownload.GeneratedCLI)
+	require.Equal(t, "GET", logsDownload.Method)
+	require.Equal(t, "/api/v1/sync/jobs/:id/logs/download", logsDownload.Route)
+	require.Equal(t, ModeDownload, logsDownload.Mode)
+	require.Equal(t, []string{"sync", "job", "logs-download"}, logsDownload.CommandPath)
+	_, hasRole := findInput(logsDownload, "role")
+	_, hasPod := findInput(logsDownload, "pod")
+	require.True(t, hasRole)
+	require.True(t, hasPod)
+
+	podLogsDownload, hasPodLogsDownload := byID["cluster.k8s-pod-logs-download"]
+	require.True(t, hasPodLogsDownload)
+	require.False(t, podLogsDownload.GeneratedCLI)
+	require.Equal(t, ModeDownload, podLogsDownload.Mode)
+	require.Equal(t, []string{"cluster", "k8s-pod-logs-download"}, podLogsDownload.CommandPath)
+
+	nodeLogsDownload, hasNodeLogsDownload := byID["cluster.node.logs-download"]
+	require.True(t, hasNodeLogsDownload)
+	require.False(t, nodeLogsDownload.GeneratedCLI)
+	require.Equal(t, ModeDownload, nodeLogsDownload.Mode)
+	require.Equal(t, []string{"cluster", "node", "logs-download"}, nodeLogsDownload.CommandPath)
+}
+
+func TestValidateRejectsReservedCLIFlagCollision(t *testing.T) {
+	specs := Registry()
+	for i := range specs {
+		if specs[i].ID == "host.k8s-discover" {
+			for j := range specs[i].Input {
+				if specs[i].Input[j].Name == "namespace" {
+					specs[i].Input[j].Flag = ""
+				}
+			}
+			break
+		}
+	}
+	err := Validate(specs, RouteExceptions())
+	require.ErrorContains(t, err, "collides with reserved CLI flag")
+}
+
+func TestRegistryClusterListExposesAllScopes(t *testing.T) {
+	for _, spec := range Registry() {
+		if spec.ID != "cluster.list" {
+			continue
+		}
+		for _, input := range spec.Input {
+			if input.Name == "scope" {
+				require.Equal(t, InputQuery, input.Location)
+				for _, scope := range []string{"managed", "persistent", "session", "app_templates", "app_instances", "all"} {
+					require.Contains(t, input.Description, scope)
+				}
+				return
+			}
+		}
+		t.Fatal("cluster.list missing scope query input")
+	}
+	t.Fatal("cluster.list operation missing from registry")
 }

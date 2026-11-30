@@ -16,8 +16,14 @@
  */
 package io.github.leonyoah.stx.proxy.service.config;
 
+import org.apache.seatunnel.api.configuration.ReadonlyConfig;
+
 import org.junit.jupiter.api.Test;
 
+import java.util.Collections;
+
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class JobConfigSupportServiceTest {
@@ -35,5 +41,22 @@ class JobConfigSupportServiceTest {
 
         assertTrue(message.contains("Sink[0]-Http 连接器未安装"));
         assertTrue(message.contains("请先给当前集群安装 Http 连接器"));
+    }
+
+    @Test
+    void resolveSourceCatalogTablesUnwrapsInvocationTargetException() {
+        JobConfigSupportService service = new JobConfigSupportService();
+        ReadonlyConfig config =
+                ReadonlyConfig.fromMap(
+                        Collections.singletonMap("plugin_name", "MissingSourcePlugin"));
+        RuntimeException ex =
+                assertThrows(
+                        RuntimeException.class,
+                        () ->
+                                service.resolveSourceCatalogTables(
+                                        config, Thread.currentThread().getContextClassLoader()));
+        String summary = JobConfigSupportService.summarizeException(ex);
+        assertFalse(summary.contains("InvocationTargetException"));
+        assertTrue(summary.contains("MissingSourcePlugin"));
     }
 }

@@ -39,39 +39,34 @@ import { motionTokens } from "../lib/motion-tokens";
 import { useCopyFeedback } from "../lib/use-copy-feedback";
 import styles from "./copy-button.module.css";
 
+export type CopyButtonSize = "sm" | "md";
+
 export interface CopyButtonProps {
   value: string;
   label?: string;
   className?: string;
   iconOnly?: boolean;
+  size?: CopyButtonSize;
   variant?: "outline" | "plain";
   disabled?: boolean;
   onCopied?: () => void;
-  /** 复制成功后的文案，默认英文，不传则保持原组件。Shown after a successful copy. Defaults to English. */
   copiedLabel?: string;
-  /** 复制失败后的文案，默认英文。Shown when the clipboard write fails. Defaults to English. */
   failedLabel?: string;
 }
 
-/** Copy feedback is quick and quiet: the old icon and word fade out fast while the new ones fade in, with no blur and no
- *  per-letter motion. The button eases to the width of the current word on a spring with no overshoot, so a long label
- *  like "Copy model id" never leaves empty space next to "Copied", and nothing jumps. */
 const ease = [...motionTokens.ease.standard] as [number, number, number, number];
 const show = { duration: .16, ease } as const;
 const hide = { duration: .1, ease } as const;
 const instant = { duration: 0 } as const;
 const resize = { type: "spring", visualDuration: .22, bounce: 0 } as const;
 
-/** The success tick draws itself in one short stroke. */
 function DrawnCheck({ reduced }: { reduced: boolean }) {
   return <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round">
     <motion.path d="M4 12l5 5L20 6" initial={reduced ? false : { pathLength: 0 }} animate={{ pathLength: 1 }} transition={{ duration: .22, ease, delay: .04 }} />
   </svg>;
 }
 
-export function CopyButton({ value, label, className, iconOnly = false, variant = "outline", disabled, onCopied, copiedLabel, failedLabel }: CopyButtonProps) {
-  // 反馈与默认 idle 文案由组件统一走 i18n，业务只在特殊场景覆盖，保证全站一致。
-  // Feedback and the default idle label come from i18n inside the component so every usage stays consistent; business code only overrides for special cases.
+export function CopyButton({ value, label, className, iconOnly = false, size = "sm", variant = "outline", disabled, onCopied, copiedLabel, failedLabel }: CopyButtonProps) {
   const tCommon = useTranslations("common");
   const resolvedLabel = label ?? tCommon("copy");
   const resolvedCopiedLabel = copiedLabel ?? tCommon("copied");
@@ -79,7 +74,6 @@ export function CopyButton({ value, label, className, iconOnly = false, variant 
   const { state, copy } = useCopyFeedback();
   const reduced = useReducedMotion() ?? false;
   const text = state === "copied" ? resolvedCopiedLabel : state === "error" ? resolvedFailedLabel : resolvedLabel;
-  // Each word's natural width, measured off screen (and again when fonts load or the label changes).
   const measures = useRef<Record<string, HTMLSpanElement | null>>({});
   const [widths, setWidths] = useState<Record<string, number>>({});
   useLayoutEffect(() => {
@@ -92,7 +86,6 @@ export function CopyButton({ value, label, className, iconOnly = false, variant 
     return () => observer.disconnect();
   }, [resolvedLabel, resolvedCopiedLabel, resolvedFailedLabel, iconOnly]);
   const width = widths[state === "copied" ? "copied" : state === "error" ? "error" : "idle"];
-  // The first measured width applies at once; only later changes ease, so the very first copy animates too.
   const [shown, setShown] = useState<number | undefined>(undefined);
   const first = shown === undefined;
   if (width !== undefined && width !== shown) {setShown(width);}
@@ -103,7 +96,7 @@ export function CopyButton({ value, label, className, iconOnly = false, variant 
 
   return <><button
     type="button"
-    className={[styles.button, iconOnly && styles.iconOnly, variant === "plain" && styles.plain, className].filter(Boolean).join(" ")}
+    className={[styles.button, size === "md" && styles.md, iconOnly && styles.iconOnly, variant === "plain" && styles.plain, className].filter(Boolean).join(" ")}
     onClick={() => void handleCopy()}
     aria-label={resolvedLabel}
     data-copy-state={state}

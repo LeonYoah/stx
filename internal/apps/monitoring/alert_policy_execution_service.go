@@ -31,8 +31,6 @@ import (
 	"github.com/LeonYoah/stx/internal/pkg/timex"
 )
 
-// AlertPolicyExecutionStateUpdate describes aggregate execution changes for one policy.
-// AlertPolicyExecutionStateUpdate 描述单条策略的一次执行聚合更新。
 type AlertPolicyExecutionStateUpdate struct {
 	MatchCountDelta     int
 	DeliveryCountDelta  int
@@ -47,15 +45,9 @@ type alertPolicyChannelDispatchResult struct {
 	LastDeliveredAt    *time.Time
 	Successful         bool
 	LastError          string
-	// Failed 表示这个渠道本次没有送达但没有返回 error（首次告警留给退避重试、渠道本轮已失败被跳过），
-	// 汇总时按失败计，策略的最近执行状态不会显示为"命中"。
-	// Failed marks a channel that was not delivered without returning an error (a first alert left to the backoff
-	// retry, a channel skipped because it already failed in this sweep); it counts as a failure in the summary, so
-	// the policy's last execution status does not show "matched".
+
 	Failed bool
-	// Deferred 表示巡检时间预算用完，本渠道延后到下一轮，不计成功也不计失败。
-	// Deferred means the sweep's time budget ran out and the channel waits for the next sweep; neither success nor
-	// failure.
+
 	Deferred bool
 }
 
@@ -70,8 +62,6 @@ type alertPolicyDispatchSummary struct {
 	LastExecutionError  string
 }
 
-// DispatchAlertPolicyEvent evaluates one process event against unified alert policies.
-// DispatchAlertPolicyEvent 根据统一告警策略执行一次进程事件评估。
 func (s *Service) DispatchAlertPolicyEvent(ctx context.Context, event *monitor.ProcessEvent) error {
 	if s.repo == nil || event == nil {
 		return nil
@@ -88,9 +78,6 @@ func (s *Service) DispatchAlertPolicyEvent(ctx context.Context, event *monitor.P
 		return nil
 	}
 
-	// 事件类规则收敛到集群规则目录：未启用或不满足外投条件（warning / 无渠道）时直接丢弃。
-	// Event rules now resolve through the cluster rule catalog; disabled rules or rules that
-	// must not deliver externally (warning / no channel) are dropped.
 	rule, err := s.ResolveClusterRule(ctx, ruleKey, event.ClusterID)
 	if err != nil {
 		return err
@@ -203,9 +190,20 @@ func (s *Service) resolveLocalRecoveredAlertSourceEvent(ctx context.Context, rec
 		}
 	}
 
-	sourceEvent, err := s.monitorService.GetLatestSubjectEventByTypes(ctx, recoveryEvent.ClusterID, recoveryEvent.NodeID, recoveryEvent.HostID, []monitor.ProcessEventType{
-		firingType,
-	})
+	var (
+		sourceEvent *monitor.ProcessEvent
+		err         error
+	)
+	if recoveryEvent.NodeID == 0 && strings.TrimSpace(recoveryEvent.ProcessName) != "" {
+		sourceEvent, err = s.monitorService.GetLatestSubjectEventByTypesAndProcess(
+			ctx, recoveryEvent.ClusterID, recoveryEvent.NodeID, recoveryEvent.HostID, recoveryEvent.ProcessName,
+			[]monitor.ProcessEventType{firingType},
+		)
+	} else {
+		sourceEvent, err = s.monitorService.GetLatestSubjectEventByTypes(ctx, recoveryEvent.ClusterID, recoveryEvent.NodeID, recoveryEvent.HostID, []monitor.ProcessEventType{
+			firingType,
+		})
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -244,37 +242,21 @@ func (s *Service) dispatchLocalResolvedAlertPolicy(
 	return s.dispatchAlertPolicyChannels(ctx, message, policy, channelMap, NotificationDeliveryEventTypeResolved, buildLocalAlertSourceKey(sourceEvent.ID), true)
 }
 
-// alertMessage 是与来源无关的一条待投递通知：投递记录需要的字段，加上按渠道拼消息体的函数。
-// 本地进程事件和同步作业告警都先组装成它，再走同一条投递路径（去重、冷却重发、静默、关闭、恢复前置条件）。
-// alertMessage is one source-agnostic notification to deliver: the fields a delivery record needs plus a function
-// that builds the per-channel body. Local process events and sync job alerts both build one and then share the same
-// delivery path (dedupe, cooldown resend, silence, close, recovery precondition).
 type alertMessage struct {
 	SourceType AlertSourceType
-	// Kind 是消息的存储种类，用于退避重试这类只看存储表的分支判断，不能用类别代替
-	// （集群级作业规则归 platform_health 后按类别判断会丢掉 sync 的退避重试）。
-	// Kind is the storage kind of the message, for branches that care about the backing
-	// store such as backoff retries — the category cannot stand in (cluster-level job
-	// rules count as platform_health but still need the sync retry path).
+
 	Kind        alertStoreKind
 	ClusterID   string
 	ClusterName string
 	AlertName   string
-	// ExtraRecipients 是策略接收人之外还要发送的邮件地址（例如任务创建人），解析失败的已经排除。
-	// ExtraRecipients are email addresses to add on top of the policy receivers (such as the task creator); invalid
-	// ones are already dropped.
+
 	ExtraRecipients []string
-	// Build 按渠道类型和邮件收件人拼出消息体。
-	// Build assembles the body for the channel type and email recipients.
+
 	Build func(channel *NotificationChannel, recipients []string) (interface{}, error)
-	// RenderEmailHTML（可选）按给定提示重新渲染邮件 HTML 正文，提示块放在卡片内；为空表示该消息不支持附加提示。
-	// RenderEmailHTML (optional) re-renders the email HTML body with the given note placed inside the card; nil means
-	// the message does not support an extra note.
+
 	RenderEmailHTML func(note string) string
 }
 
-// localProcessEventAlertMessage 把本地进程事件包装成 alertMessage，消息内容与重构前一致。
-// localProcessEventAlertMessage wraps a local process event as an alertMessage with the same content as before.
 func localProcessEventAlertMessage(
 	sourceEvent *monitor.ProcessEvent,
 	recoveryEvent *monitor.ProcessEvent,
@@ -294,8 +276,6 @@ func localProcessEventAlertMessage(
 	}
 }
 
-// dispatchAlertPolicyChannels 把一条通知投递到策略绑定的全部启用渠道，并汇总执行结果。
-// dispatchAlertPolicyChannels delivers one notification to every enabled channel of the policy and summarizes the run.
 func (s *Service) dispatchAlertPolicyChannels(
 	ctx context.Context,
 	message *alertMessage,
@@ -354,8 +334,7 @@ func (s *Service) dispatchAlertPolicyChannels(
 
 	summary.LastExecutionStatus = summarizeAlertPolicyExecutionStatus(summary)
 	if summary.DeferredChannels > 0 && summary.AttemptedChannels == 0 {
-		// 全部渠道都延后到下一轮：不覆盖策略的最近执行状态。
-		// Every channel was deferred to the next sweep: keep the policy's last execution status.
+
 		summary.LastExecutionStatus = ""
 		summary.LastExecutionError = ""
 		return summary, errors.Join(dispatchErrs...)
@@ -393,32 +372,12 @@ func laterUTCTimePointer(current *time.Time, candidate *time.Time) *time.Time {
 	return current
 }
 
-// alertDeliveryOptions 控制 dispatchAlertDeliveryWithOptions 的行为。
-// alertDeliveryOptions controls dispatchAlertDeliveryWithOptions.
 type alertDeliveryOptions struct {
-	// RequireFiringSent 时，只有首次告警（firing）投递成功过才发恢复。
-	// RequireFiringSent sends recovery only after the first alert (firing) delivery succeeded.
 	RequireFiringSent bool
-	// Retry 表示由退避重试发起：允许重发一条已存在但未送达的记录。不带 Retry 时，首次告警发送失败的记录交给退避重试，
-	// 冷却提醒巡检不会去碰它。
-	// Retry marks a call from the backoff retry: an existing undelivered record may be resent. Without it, a first
-	// alert whose delivery failed is left to the backoff retry and the cooldown reminder sweep does not touch it.
+
 	Retry bool
 }
 
-// dispatchAlertDelivery 投递一条通知到一个渠道：
-//   - 人工关闭的不发；静默期间不发告警（恢复照发）；
-//   - requireFiringSent 时，只有对应的首次告警发送成功过才发恢复；
-//   - 首次告警已送达后，冷却时间到了才发提醒；提醒写独立的 reminder 投递记录，不改首次告警记录的状态；
-//   - 首次告警发送失败的记录只由退避重试重发（见 dispatchAlertDeliveryWithOptions 的 Retry）。
-//
-// dispatchAlertDelivery delivers one notification to one channel:
-//   - manually closed alerts are skipped; firing is skipped while silenced (recovery still goes out);
-//   - with requireFiringSent, recovery only goes out after the first alert was sent successfully;
-//   - once the first alert was delivered, a reminder goes out after the cooldown; reminders write their own reminder
-//     delivery record and never change the first alert record's status;
-//   - a first alert whose delivery failed is only resent by the backoff retry (Retry in
-//     dispatchAlertDeliveryWithOptions).
 func (s *Service) dispatchAlertDelivery(
 	ctx context.Context,
 	message *alertMessage,
@@ -432,8 +391,6 @@ func (s *Service) dispatchAlertDelivery(
 		alertDeliveryOptions{RequireFiringSent: requireFiringSent})
 }
 
-// dispatchAlertDeliveryWithOptions 是 dispatchAlertDelivery 的完整形式。
-// dispatchAlertDeliveryWithOptions is the full form of dispatchAlertDelivery.
 func (s *Service) dispatchAlertDeliveryWithOptions(
 	ctx context.Context,
 	message *alertMessage,
@@ -471,11 +428,7 @@ func (s *Service) dispatchAlertDeliveryWithOptions(
 			if message.Kind != alertStoreSyncEpisode {
 				return nil, nil
 			}
-			// 同步告警的首次告警尝试过但没送达（渠道当时不可用）就恢复了：仍然发恢复，并在正文里说明首次告警没送达，
-			// 让这一条同时告诉用户"出过告警、现在已恢复"，而不是什么都收不到。
-			// A sync alert recovered while its first alert was attempted but never delivered (the channel was down):
-			// still send the recovery, noting in the body that the alert itself was not delivered, so this one
-			// notification tells the user "there was an alert and it has recovered" instead of nothing at all.
+
 			message = withUndeliveredFirstAlertNote(message)
 		}
 	}
@@ -490,11 +443,7 @@ func (s *Service) dispatchAlertDeliveryWithOptions(
 			return s.dispatchAlertReminder(ctx, message, policy, channel, sourceKey, delivery)
 		}
 		if !opts.Retry && message.Kind == alertStoreSyncEpisode {
-			// 同步告警的首次告警还没送达：交给退避重试（sync_alert_delivery_retry.go，只扫同步告警），这里不重发，
-			// 但按失败汇总，策略状态不显示"命中"。本地 / 远程告警没有退避重试，照旧在下一次派发时重发。
-			// A sync alert's first alert is not delivered yet: the backoff retry (sync_alert_delivery_retry.go, which
-			// only scans sync alerts) owns it, so do not resend here, but report it as failed so the policy status does
-			// not show "matched". Local / remote alerts have no backoff retry and are still resent on the next dispatch.
+
 			return &alertPolicyChannelDispatchResult{LastError: strings.TrimSpace(delivery.LastError), Failed: true}, nil
 		}
 	}
@@ -521,12 +470,6 @@ func (s *Service) dispatchAlertDeliveryWithOptions(
 	return s.sendAndRecordAlertDelivery(ctx, delivery, channel, message, policy)
 }
 
-// dispatchAlertReminder 在首次告警已送达且冷却时间已过时发冷却提醒。提醒用 (source_key, 渠道, reminder) 这条独立记录，
-// 冷却从"首次告警送达时间"和"上次提醒尝试时间"中较晚的那个算起；提醒失败只记在提醒记录上，下个冷却周期再试。
-// dispatchAlertReminder sends a cooldown reminder once the first alert was delivered and the cooldown has elapsed. It
-// uses its own (source_key, channel, reminder) record; the cooldown counts from the later of the first alert's send
-// time and the last reminder attempt. A failed reminder is only recorded on the reminder record and is tried again
-// after the next cooldown.
 func (s *Service) dispatchAlertReminder(
 	ctx context.Context,
 	message *alertMessage,
@@ -618,8 +561,6 @@ func resetAlertNotificationDelivery(
 	}
 }
 
-// sendAndRecordAlertDelivery 发送消息并把结果写回投递记录。
-// sendAndRecordAlertDelivery sends the message and writes the outcome back to the delivery record.
 func (s *Service) sendAndRecordAlertDelivery(
 	ctx context.Context,
 	delivery *NotificationDelivery,
@@ -666,8 +607,6 @@ func (s *Service) sendAndRecordAlertDelivery(
 	}, nil
 }
 
-// alertSweepSkipResult 在巡检预算守卫要求跳过该渠道时返回对应结果，否则返回 nil。
-// alertSweepSkipResult returns the matching result when the sweep guard says to skip the channel, nil otherwise.
 func alertSweepSkipResult(ctx context.Context, channelID uint, retry bool) *alertPolicyChannelDispatchResult {
 	switch alertSweepGuardFrom(ctx).checkPhase(channelID, retry) {
 	case alertSweepSkipChannelFailed:
@@ -679,8 +618,6 @@ func alertSweepSkipResult(ctx context.Context, channelID uint, retry bool) *aler
 	}
 }
 
-// mergeAlertRecipients 合并策略接收人与额外收件人，按邮箱去重（忽略大小写）。
-// mergeAlertRecipients merges policy receivers and extra recipients, de-duplicating emails case-insensitively.
 func mergeAlertRecipients(base []string, extra []string) []string {
 	if len(extra) == 0 {
 		return base
@@ -688,9 +625,6 @@ func mergeAlertRecipients(base []string, extra []string) []string {
 	return normalizeEmailRecipients(append(append([]string{}, base...), extra...))
 }
 
-// sendAlertMessage 解析邮件收件人（策略接收人加上额外收件人），按渠道拼消息体并发送。
-// sendAlertMessage resolves email recipients (policy receivers plus extra recipients), builds the body for the
-// channel and sends it.
 func (s *Service) sendAlertMessage(
 	ctx context.Context,
 	channel *NotificationChannel,
@@ -873,11 +807,6 @@ func buildLocalAlertPolicyMessageHTML(
 	return renderAlertMessageHTML(title, severity, visual, fields, "")
 }
 
-// renderAlertMessageHTML 渲染告警邮件的 HTML 正文；本地进程事件和同步作业告警共用。note 非空时在卡片内（横幅下方、
-// 字段表之前）渲染一个黄色提示块（HTML 转义），比如"首次告警未送达"的说明。
-// renderAlertMessageHTML renders the HTML body of an alert email; shared by local process events and sync job alerts.
-// A non-empty note is rendered inside the card (below the banner, before the field table) as an HTML-escaped yellow
-// notice block, e.g. the "first alert was not delivered" note.
 func renderAlertMessageHTML(title string, severity string, visual localAlertMessageVisual, fields []localAlertMessageField, note string) string {
 	var builder strings.Builder
 	builder.WriteString("<!DOCTYPE html><html><body style=\"margin:0;padding:24px;background:#f8fafc;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;color:#0f172a;\">")
@@ -1017,6 +946,7 @@ func buildLocalAlertPolicyMessageFields(
 		}
 	case monitor.EventTypeNodeOffline:
 		appendField("原因", truncateAlertFieldText(localAlertPolicyDetailValue(details, "reason")))
+		appendField("Pod", localAlertPolicyDetailValue(details, "pod_name"))
 		appendField("主机", localAlertPolicyDetailValue(details, "host_name"))
 		appendField("主机 IP", localAlertPolicyDetailValue(details, "host_ip"))
 		appendField("节点状态", localAlertPolicyDetailValue(details, "node_status"))
@@ -1080,11 +1010,6 @@ func buildLocalAlertPolicyMessageFields(
 	return fields
 }
 
-// formatAlertNotificationTime 把时间格式化成一行：展示时区的本地时间加 UTC 偏移，如 "2026-10-29 10:30:00 (UTC+8)"。
-// 展示时区来自 app.display_timezone，而不是进程本地时区；结构化的 webhook 字段仍保留 RFC3339 UTC。
-// formatAlertNotificationTime renders the time on one line: local time in the display timezone plus its UTC offset,
-// e.g. "2026-10-29 10:30:00 (UTC+8)". The display timezone comes from app.display_timezone rather than the process
-// zone; structured webhook fields still carry RFC3339 UTC.
 func formatAlertNotificationTime(value time.Time) string {
 	if value.IsZero() {
 		return ""
@@ -1093,8 +1018,6 @@ func formatAlertNotificationTime(value time.Time) string {
 	return fmt.Sprintf("%s (%s)", localValue.Format("2006-01-02 15:04:05"), formatUTCOffsetLabel(localValue))
 }
 
-// formatUTCOffsetLabel 返回 "UTC"、"UTC+8"、"UTC-4"、"UTC+5:30" 这样的偏移标签。
-// formatUTCOffsetLabel returns an offset label such as "UTC", "UTC+8", "UTC-4" or "UTC+5:30".
 func formatUTCOffsetLabel(value time.Time) string {
 	_, offset := value.Zone()
 	if offset == 0 {
@@ -1159,9 +1082,6 @@ func localAlertPolicyDetailValue(payload map[string]interface{}, key string) str
 	return value
 }
 
-// localizeProcessEventType 把进程事件类型翻成中文，括号里保留原始值便于检索，如 "进程崩溃 (crashed)"。
-// localizeProcessEventType translates a process event type to Chinese and keeps the raw value in parentheses for
-// searching, e.g. "进程崩溃 (crashed)".
 func localizeProcessEventType(eventType monitor.ProcessEventType) string {
 	raw := strings.TrimSpace(string(eventType))
 	labels := map[monitor.ProcessEventType]string{
@@ -1233,11 +1153,6 @@ func prettyLocalAlertPolicyDetails(raw string) string {
 	return string(pretty)
 }
 
-// parseLocalRecoveredFiringEventID 从恢复事件 Details 解析触发事件 ID；新恢复事件写
-// firing_event_id，node_recovered 的旧键 offline_event_id 一并兼容。
-// parseLocalRecoveredFiringEventID reads the firing event id from a recovery event's Details;
-// newer recovery events write firing_event_id while node_recovered's legacy key
-// offline_event_id stays supported.
 func parseLocalRecoveredFiringEventID(raw string) uint {
 	details := parseLocalAlertPolicyDetails(raw)
 	payload, ok := details.(map[string]interface{})

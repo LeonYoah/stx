@@ -17,19 +17,6 @@
 
 'use client';
 
-/**
- * 巡检面板：「巡检记录 | 自动巡检」分段视图。记录视图 = 状态分段（服务端筛选，
- * 无分桶计数）+ 严重度下拉 + 集群 Combobox + TableCard 列表 + 常驻详情栏 /
- * 抽屉；自动视图复用 PoliciesPanel。report_id / policy_id / auto_policy_id /
- * view 均随 URL 深链；当前页存在 pending / running 报告时每 5s 静默刷新；
- * 策略表单脏时切视图走未保存确认。
- * Inspections panel: a "records | auto" segmented view. The records view keeps
- * status segments (server-side, no bucket counts) + severity select + cluster
- * Combobox + TableCard list + persistent rail / drawer; the auto view reuses
- * PoliciesPanel. report_id / policy_id / auto_policy_id / view stay deep-linked
- * via the URL; the list silently refreshes every 5s while pending / running
- * reports remain; switching views with a dirty policy form confirms first.
- */
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {Check, Play, RefreshCw, Settings2, Trash2, X} from 'lucide-react';
@@ -87,28 +74,19 @@ const AUTO_POLICIES_FETCH_SIZE = 100;
 export type InspectionsView = 'records' | 'auto';
 
 export interface InspectionsPanelProps {
-  /** 工作台所选集群：列表按集群预过滤，也是「发起巡检」的目标集群。Selected workspace cluster; pre-filters the list and is the target of "run inspection". */
   clusterId?: number;
   clusterOptions: DiagnosticsClusterOption[];
-  /** URL 深链的目标巡检报告。Deep-linked inspection report id from the URL. */
   reportId?: number;
   onSelectReport?: (reportId: number | null) => void;
-  /** 工具栏集群筛选变化时回填 cluster_id。Writes cluster_id back through the toolbar filter. */
   onClusterChange?: (clusterId: number | undefined) => void;
-  /** 当前分段视图（records | auto），由工作台按 URL view 解析。Current segment, resolved from the URL view param. */
   view?: InspectionsView;
   onViewChange?: (view: InspectionsView) => void;
-  /** URL 深链的目标自动巡检策略（auto 视图详情）。Deep-linked auto policy id for the auto view. */
   policyId?: number;
   onSelectPolicy?: (policyId: number | null) => void;
-  /** 记录视图的 auto_policy_id 过滤。Records view auto_policy_id filter. */
   autoPolicyId?: number;
   onAutoPolicyFilter?: (policyId: number | null) => void;
-  /** 「自动 · 规则名」徽章点击：跳到自动视图并打开策略。Auto chip click: jump to the auto view and open the policy. */
   onOpenPolicy?: (policyId: number) => void;
-  /** 策略详情「查看触发记录」：回记录视图并应用 auto_policy_id。Policy detail "view trigger records": back to records filtered by the policy. */
   onViewPolicyRecords?: (policyId: number) => void;
-  /** 向工作台上报策略表单脏态（顶层标签切换拦截用）。Reports policy-form dirty state for top-level tab interception. */
   onDirtyChange?: (dirty: boolean) => void;
 }
 
@@ -144,15 +122,9 @@ export function InspectionsPanel({
   const [error, setError] = useState<string | null>(null);
   const [reports, setReports] = useState<DiagnosticsInspectionReport[]>([]);
   const [reportTotal, setReportTotal] = useState(0);
-  // 自动策略 id → 名称映射：记录行的「自动 · 规则名」徽章与 auto_policy_id
-  // 过滤徽章共用，只在进入本面板时拉一次。
-  // Auto policy id -> name map shared by the "auto · <name>" row chip and the
-  // auto_policy_id filter badge; fetched once on panel mount.
   const [policyNames, setPolicyNames] = useState<Map<number, string>>(
     new Map(),
   );
-  // 策略表单脏态（auto 视图上报）+ 切视图拦截目标。Dirty policy form reported
-  // by the auto view plus the suspended target of a view switch.
   const [policiesDirty, setPoliciesDirty] = useState(false);
   const [pendingView, setPendingView] = useState<InspectionsView | null>(null);
 
@@ -166,9 +138,6 @@ export function InspectionsPanel({
   const [bundleTask, setBundleTask] = useState<DiagnosticsTask | null>(null);
   const [startDialogOpen, setStartDialogOpen] = useState(false);
   const [cleanupSettingsOpen, setCleanupSettingsOpen] = useState(false);
-  // 勾选集合 + 批量删除状态；跨页勾选保留在 Set 里直到执行或手动清空。
-  // Checkbox selection plus batch-delete state; selections live in the Set
-  // across pages until executed or cleared.
   const pageIds = useMemo(() => reports.map((r) => r.id), [reports]);
   const {
     ids: selectedIds,
@@ -198,9 +167,6 @@ export function InspectionsPanel({
     setBundleTask(null);
   }, []);
 
-  // silent 刷新不置 loading / 不清空列表：自动轮询不应打断正在看的行。
-  // A silent refresh skips the skeleton and keeps rows: background polling must
-  // not interrupt what the user is reading.
   const loadReports = useCallback(
     async (options?: {silent?: boolean}) => {
       const requestId = reportsRequestIdRef.current + 1;
@@ -222,8 +188,6 @@ export function InspectionsPanel({
           return;
         }
         if (!result.success || !result.data) {
-          // 静默轮询失败不弹提示（5 秒一次会刷屏），保留旧行等下一轮。
-          // Silent polling failures stay quiet (a 5s cadence would spam toasts); keep rows for the next tick.
           if (options?.silent) {
             return;
           }
@@ -279,9 +243,6 @@ export function InspectionsPanel({
     void loadReports();
   }, [loadReports]);
 
-  // 面板挂载时拉一次策略列表，只为徽章取名字（auto 视图自带独立拉取）。
-  // Fetch the policy list once on mount — only the chips need names here; the
-  // auto view loads its own copy.
   useEffect(() => {
     let active = true;
     void services.diagnostics
@@ -304,9 +265,6 @@ export function InspectionsPanel({
     };
   }, []);
 
-  // 策略表单脏态上抛给工作台（顶层标签拦截）；视图切换本身在 requestView 里拦截。
-  // Policy-form dirty state is forwarded to the workspace for tab interception;
-  // view switches are intercepted locally in requestView.
   useEffect(() => {
     onDirtyChange?.(policiesDirty);
   }, [policiesDirty, onDirtyChange]);
@@ -338,8 +296,6 @@ export function InspectionsPanel({
     }
   }, [pendingView, onViewChange]);
 
-  // URL 深链：外部传入 report_id 时打开对应详情。
-  // Deep link: an external report_id opens that report's detail.
   useEffect(() => {
     if (reportId) {
       setSelectedReportId(reportId);
@@ -347,9 +303,6 @@ export function InspectionsPanel({
     }
   }, [reportId, loadReportDetail]);
 
-  // 当前页存在 pending / running 报告时每 5s 静默刷新，完成态出现即停。
-  // While the current page holds pending / running reports, refresh silently
-  // every 5s; stops once none remain.
   const hasLiveReports = useMemo(
     () => reports.some((r) => isLiveInspectionStatus(r.status)),
     [reports],
@@ -364,8 +317,6 @@ export function InspectionsPanel({
     return () => clearInterval(timer);
   }, [hasLiveReports, loadReports]);
 
-  // 打开的报告仍处 pending / running 时同步静默刷新详情。
-  // An open report still pending / running refreshes its detail silently too.
   const detailIsLive = selectedReport
     ? isLiveInspectionStatus(selectedReport.status)
     : false;
@@ -413,9 +364,6 @@ export function InspectionsPanel({
     [loadReports, onSelectReport],
   );
 
-  // 删除走服务端逐条判定：在跑记录/绑定任务未终态的会被跳过并回传原因。
-  // Deletion is decided per record server-side: running reports or bound tasks
-  // that are not terminal come back skipped with a reason.
   const runBatchDelete = useCallback(async () => {
     const ids = Array.from(selectedIds);
     if (ids.length === 0 || batchBusy) {
@@ -435,8 +383,6 @@ export function InspectionsPanel({
           .filter((item) => item.result === 'deleted')
           .map((item) => item.id),
       );
-      // 打开中的详情行若被删掉，同步关闭详情栏。
-      // Close the detail rail when the open row was among the deleted ones.
       if (selectedReportId != null && deletedIds.has(selectedReportId)) {
         handleCloseDetail();
       }
@@ -507,7 +453,6 @@ export function InspectionsPanel({
     }
   };
 
-  // 「/」聚焦搜索，与错误面板一致。「/」 focuses the search field, same as the errors panel.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
@@ -542,16 +487,11 @@ export function InspectionsPanel({
     setPage(1);
   }, [onAutoPolicyFilter]);
 
-  // 策略名展示：优先映射表命中，退化 #id（策略可能已被删除）。
-  // Policy display name: map hit first, #id fallback for deleted policies.
   const policyLabel = useCallback(
     (id: number) => policyNames.get(id) ?? `#${id}`,
     [policyNames],
   );
 
-  // 分段切换同一 layoutGroup：记录 / 自动两处挂载点共享过渡（同通知面板）。
-  // Shared layoutGroup gives the records / auto mount points one morph
-  // transition, mirroring the notify panel.
   const viewSwitch = (
     <SegmentedControl
       label={t('viewLabel')}
@@ -631,9 +571,6 @@ export function InspectionsPanel({
             value={keywordInput}
             onValueChange={(v) => {
               setKeywordInput(v);
-              // 清空输入即移除已提交关键字；新关键字仍按 Enter 提交。
-              // Clearing the input also drops the committed keyword; new
-              // keywords still submit on Enter.
               if (v === '' && keyword !== '') {
                 setKeyword('');
                 setPage(1);
@@ -705,9 +642,6 @@ export function InspectionsPanel({
           </Button>
         ) : null}
         <div className={layout.toolbarRight}>
-          {/* 未选集群时保留禁用态但用 Tooltip 说明原因。
-              Without a selected cluster the action stays disabled and the
-              tooltip explains why. */}
           {clusterId ? (
             startButton
           ) : (
@@ -747,8 +681,6 @@ export function InspectionsPanel({
 
       <div className={layout.split}>
         <div className={layout.listCol} data-mcols='inspections'>
-          {/* 唯一主卡片：骨架/错误/空态由 TableCard 统一承载（§4.4）。
-              Single main card; skeleton/error/empty states are owned by TableCard. */}
           <TableCard
             loading={loading}
             hasData={reports.length > 0}
@@ -784,9 +716,6 @@ export function InspectionsPanel({
               />
             }
           >
-            {/* rowHead 内含全选 checkbox，不能再挂 aria-hidden（SR 会找不到它）。
-                rowHead now contains the select-all checkbox, so aria-hidden is
-                off — otherwise screen readers would miss the control. */}
             <div className={layout.rowHead}>
               <Checkbox
                 checked={
@@ -815,8 +744,6 @@ export function InspectionsPanel({
                   role='button'
                   tabIndex={0}
                   onClick={(e) => {
-                    // 勾选框/徽章点击不触发行详情。
-                    // Checkbox/chip clicks must not open the row detail.
                     if (
                       (e.target as HTMLElement).closest(
                         'button, a, input, select, [role="menu"], [role="checkbox"]',
@@ -844,9 +771,6 @@ export function InspectionsPanel({
                     #{report.id}
                   </span>
                   {report.trigger_source === 'auto' && report.auto_policy_id ? (
-                    /* 自动触发的报告挂「自动 · 规则名」徽章，点击直达该策略详情。
-                       Auto-triggered reports show an "auto · <policy>" chip that
-                       jumps straight to the policy detail. */
                     <button
                       type='button'
                       className={cn(layout.chipBtn, 'min-w-0 max-w-full')}
@@ -856,8 +780,6 @@ export function InspectionsPanel({
                       }}
                       data-testid={`inspection-auto-chip-${report.id}`}
                     >
-                      {/* 策略名长于触发列时在 SoftChip 内省略并通过溢出浮层展示完整名，避免压到状态列。
-                          Ellipsize long policy names inside SoftChip with a lazy overflow tooltip so the chip never bleeds over the status column. */}
                       <SoftChip tone='blue' truncate>
                         {t('trigger.autoChip', {
                           name: policyLabel(report.auto_policy_id),
@@ -994,6 +916,12 @@ export function InspectionsPanel({
 
       <StartInspectionDialog
         clusterId={clusterId}
+        clusterOption={
+          clusterId
+            ? clusterOptions.find((item) => item.cluster_id === clusterId) ??
+              null
+            : null
+        }
         open={startDialogOpen}
         onOpenChange={setStartDialogOpen}
         onStarted={handleInspectionStarted}

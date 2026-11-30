@@ -604,9 +604,6 @@ func TestExecuteCollectProcessEventsStep_fallsBackWhenFilteredQueryReturnsEmpty(
 }
 
 func TestQueryDiagnosticPrometheusSignal_marksWarningWhenThresholdBreached(t *testing.T) {
-	// 内嵌化后诊断查询走进程内 tsdb：先起库再写入 test_cpu_metric 的越阈样本。
-	// After the embedding, diagnostics queries hit the in-process tsdb: start it and seed
-	// test_cpu_metric samples that breach the threshold.
 	ctx := t.Context()
 	if err := embedts.Start(ctx, embedts.Options{Dir: t.TempDir()}); err != nil {
 		t.Fatalf("start embedded tsdb: %v", err)
@@ -1127,9 +1124,7 @@ func rebuildOfflineReportForTask(t *testing.T, taskID uint) {
 	task.ManifestPath = manifestPath
 	task.IndexPath = filepath.Join(bundleDir, "index.html")
 
-	// 尝试从本地 sqlite 读取真实的已完成步骤与节点执行记录
-	// Try loading authentic completed steps and node executions from local sqlite
-	dbPath := "../../../data/seatunnelx.db"
+	dbPath := "../../../data/stx.db"
 	if _, err := os.Stat(dbPath); err == nil {
 		db, err := gorm.Open(sqlite.Open(dbPath), &gorm.Config{})
 		if err == nil {
@@ -1177,8 +1172,6 @@ func TestRebuildTask9OfflineReport(t *testing.T) {
 }
 
 func TestStepExecutionStatusSyncAndConfigPairing(t *testing.T) {
-	// 1. 验证 buildDiagnosticBundleHTMLConfigPanel 聚合 ConfigFileEntries 并将摘要与预览配对
-	// 1. Verify buildDiagnosticBundleHTMLConfigPanel aggregates ConfigFileEntries and pairs highlights with previews
 	cfgSummary := &diagnosticConfigSnapshotSummary{
 		Files: []diagnosticConfigSnapshotFile{
 			{HostID: 1, HostName: "host-1", NodeID: 1, Role: "master", ConfigType: "seatunnel.yaml", RemotePath: "/etc/st/seatunnel.yaml"},
@@ -1203,8 +1196,6 @@ func TestStepExecutionStatusSyncAndConfigPairing(t *testing.T) {
 		t.Fatalf("expected entry 1 to have empty highlights and preview, got %+v", cfgPanel.ConfigFileEntries[1])
 	}
 
-	// 2. 验证 buildDiagnosticBundleHTMLThreadDumps 收集线程栈与行数、大小格式化
-	// 2. Verify buildDiagnosticBundleHTMLThreadDumps collects thread dumps with line count and size formatting
 	tmpDir := t.TempDir()
 	dumpDir := filepath.Join(tmpDir, "thread-dumps")
 	if err := os.MkdirAll(dumpDir, 0o755); err != nil {
@@ -1236,8 +1227,6 @@ func TestStepExecutionStatusSyncAndConfigPairing(t *testing.T) {
 	}
 }
 
-// TestBuildDiagnosticConfigPanelRedactsLegacyPreviews 验证旧快照在生成报告时也不会回显凭证。
-// TestBuildDiagnosticConfigPanelRedactsLegacyPreviews ensures historical snapshots are masked when rendered.
 func TestBuildDiagnosticConfigPanelRedactsLegacyPreviews(t *testing.T) {
 	summary := &diagnosticConfigSnapshotSummary{
 		Files: []diagnosticConfigSnapshotFile{
@@ -1263,8 +1252,6 @@ func TestBuildDiagnosticConfigPanelRedactsLegacyPreviews(t *testing.T) {
 	}
 }
 
-// TestCollectDiagnosticConfigArtifactPersistsOnlyRedactedContent 验证诊断包文件、预览与摘要均不保存凭证。
-// TestCollectDiagnosticConfigArtifactPersistsOnlyRedactedContent checks that artifact files, previews and highlights omit credentials.
 func TestCollectDiagnosticConfigArtifactPersistsOnlyRedactedContent(t *testing.T) {
 	repo := newDiagnosticTaskServiceRepository(t)
 	service := NewServiceWithRepository(repo, nil, nil, nil)
@@ -1305,8 +1292,6 @@ func TestCollectDiagnosticConfigArtifactPersistsOnlyRedactedContent(t *testing.T
 	}
 }
 
-// TestDiagnosticHTMLReportPresentsAllEvidence 验证真实 HTML 模板按证据优先展示所有发现项。
-// TestDiagnosticHTMLReportPresentsAllEvidence checks that the generated HTML presents every finding with evidence first.
 func TestDiagnosticHTMLReportPresentsAllEvidence(t *testing.T) {
 	findings := make([]*ClusterInspectionFindingInfo, 0, 6)
 	for index := 0; index < 6; index++ {
@@ -1344,8 +1329,6 @@ func TestDiagnosticHTMLReportPresentsAllEvidence(t *testing.T) {
 	if !strings.Contains(html, "heap.use=85%") || !strings.Contains(html, "worker-04") || !strings.Contains(html, "观测依据") {
 		t.Fatal("expected original evidence and node origin in the report")
 	}
-	// 正式报告必须包含原型的导航、发现项列表及独立详情，不再直接展开所有长卡片。
-	// The generated report needs prototype-style navigation, a finding index and hidden detail views.
 	for _, token := range []string{`class="report-masthead"`, `data-findings-index`, `class="report-finding-row"`, `data-finding-detail hidden`, `data-finding-back`, `class="report-page-title"`, `--bg:#f6f6f2`} {
 		if !strings.Contains(html, token) {
 			t.Fatalf("missing report prototype element %q", token)
@@ -1366,8 +1349,6 @@ func TestDiagnosticHTMLReportPresentsAllEvidence(t *testing.T) {
 	}
 }
 
-// TestDiagnosticHTMLReportZeroState 只描述当前诊断窗口内没有生成发现项。
-// TestDiagnosticHTMLReportZeroState describes the current run, without declaring the cluster healthy.
 func TestDiagnosticHTMLReportZeroState(t *testing.T) {
 	payload := &diagnosticBundleHTMLPayload{Task: diagnosticBundleHTMLTaskSummary{ID: 15}, Health: diagnosticBundleHTMLHealthSummary{ClusterLabel: "cluster-prod", WindowLabel: "30 min"}}
 	document, err := renderDiagnosticBundleHTMLDocument(payload, DiagnosticLanguageZH)

@@ -1,0 +1,213 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *    http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import {fireEvent, render, screen, waitFor} from '@testing-library/react';
+import {NextIntlClientProvider} from 'next-intl';
+import {beforeEach, describe, expect, it, vi} from 'vitest';
+import zhMessages from '@/lib/i18n/locales/zh.json';
+import {
+  ClusterStatus,
+  DeploymentMode,
+  type ClusterInfo,
+} from '@/lib/services/cluster/types';
+import {K8sNodesPanel} from '../K8sNodesPanel';
+
+const getK8sPods = vi.hoisted(() => vi.fn());
+
+vi.mock('@/lib/services', () => ({
+  default: {
+    cluster: {
+      getK8sPods,
+      scaleK8s: vi.fn(),
+      rolloutRestartK8s: vi.fn(),
+      deleteK8sPod: vi.fn(),
+      getK8sPodLogs: vi.fn(),
+    },
+  },
+}));
+
+vi.mock('@/lib/toast', () => ({
+  toast: {
+    success: vi.fn(),
+    error: vi.fn(),
+    warning: vi.fn(),
+    info: vi.fn(),
+  },
+}));
+
+describe('K8sNodesPanel', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    getK8sPods.mockResolvedValue([]);
+  });
+
+  it('displays the current K8s image strip for session clusters', async () => {
+    const cluster: ClusterInfo = {
+      id: 14,
+      name: 'e2e-session',
+      cluster_code: 'e2e-session',
+      description: '',
+      deployment_mode: DeploymentMode.SEPARATED,
+      infra_type: 'kubernetes_session',
+      version: '3.1.0',
+      status: ClusterStatus.RUNNING,
+      install_dir: '',
+      config: {
+        kubernetes: {
+          image: 'apache/seatunnel:3.1.0-e2e-upgrade',
+          deployment_mode: 'separated',
+          master_workload_name: 'e2esess-master',
+          worker_workload_name: 'e2esess-worker',
+          master_replicas: 1,
+          worker_replicas: 1,
+        },
+      },
+      node_count: 2,
+      online_nodes: 2,
+      health_status: 'healthy',
+      created_at: '2026-11-28T00:00:00Z',
+      updated_at: '2026-11-28T00:00:00Z',
+    };
+
+    render(
+      <NextIntlClientProvider locale='zh' messages={zhMessages}>
+        <K8sNodesPanel clusterId={14} cluster={cluster} />
+      </NextIntlClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(getK8sPods).toHaveBeenCalledWith(14);
+    });
+
+    const imageStrip = screen.getByTestId('k8s-nodes-current-image');
+    expect(imageStrip.textContent).toContain(
+      zhMessages.cluster.k8s.upgradeCurrentImage,
+    );
+    expect(imageStrip.textContent).toContain(
+      'apache/seatunnel:3.1.0-e2e-upgrade',
+    );
+  });
+
+  it('renders Succeeded pods with emerald tone and excludes them from abnormal filter while flagging non-ready and failed pods properly', async () => {
+    getK8sPods.mockResolvedValueOnce([
+      {
+        name: 'app-job-succeeded-master',
+        role: 'master',
+        ready: false,
+        phase: 'Succeeded',
+        pod_ip: '10.244.0.10',
+        node_name: 'k8s-node-1',
+        restarts: 0,
+        workload_kind: 'Job',
+        workload_name: 'app-job-succeeded',
+      },
+      {
+        name: 'sess-running-ready',
+        role: 'worker',
+        ready: true,
+        phase: 'Running',
+        pod_ip: '10.244.0.11',
+        node_name: 'k8s-node-1',
+        restarts: 0,
+        workload_kind: 'Deployment',
+        workload_name: 'sess-worker',
+      },
+      {
+        name: 'sess-running-not-ready',
+        role: 'worker',
+        ready: false,
+        phase: 'Running',
+        pod_ip: '10.244.0.12',
+        node_name: 'k8s-node-1',
+        restarts: 1,
+        workload_kind: 'Deployment',
+        workload_name: 'sess-worker',
+      },
+      {
+        name: 'app-job-pending',
+        role: 'worker',
+        ready: false,
+        phase: 'Pending',
+        pod_ip: '',
+        node_name: 'k8s-node-1',
+        restarts: 0,
+        workload_kind: 'Job',
+        workload_name: 'app-job-pending',
+      },
+      {
+        name: 'app-job-failed',
+        role: 'worker',
+        ready: false,
+        phase: 'Failed',
+        pod_ip: '10.244.0.14',
+        node_name: 'k8s-node-1',
+        restarts: 2,
+        workload_kind: 'Job',
+        workload_name: 'app-job-failed',
+      },
+    ]);
+
+    const cluster: ClusterInfo = {
+      id: 18,
+      name: 'k8s-app-tpl',
+      cluster_code: 'k8s-app-tpl',
+      description: '',
+      deployment_mode: DeploymentMode.SEPARATED,
+      infra_type: 'kubernetes_application_instance',
+      version: '3.1.0',
+      status: ClusterStatus.RUNNING,
+      install_dir: '',
+      config: {},
+      node_count: 0,
+      online_nodes: 0,
+      created_at: '2026-11-28T00:00:00Z',
+      updated_at: '2026-11-28T00:00:00Z',
+    };
+
+    render(
+      <NextIntlClientProvider locale='zh' messages={zhMessages}>
+        <K8sNodesPanel clusterId={cluster.id} cluster={cluster} />
+      </NextIntlClientProvider>,
+    );
+
+    const succeededBadge = await screen.findByText('Succeeded');
+    expect(succeededBadge).toHaveClass('bg-emerald-500/10');
+    expect(succeededBadge).not.toHaveClass('bg-rose-500/10');
+
+    expect(screen.getByText('sess-running-ready')).toBeInTheDocument();
+    expect(screen.getByText('Pending')).toHaveClass('bg-amber-500/10');
+    expect(screen.getByText('Failed')).toHaveClass('bg-rose-500/10');
+
+    const notReadyPodRow = screen
+      .getByText('sess-running-not-ready')
+      .closest('tr');
+    expect(notReadyPodRow?.textContent).toContain('Running');
+    expect(
+      notReadyPodRow?.querySelector('.bg-amber-500\\/10'),
+    ).not.toBeNull();
+
+    fireEvent.click(screen.getByText(zhMessages.cluster.k8s.filterAbnormal));
+
+    expect(
+      screen.queryByText('app-job-succeeded-master'),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText('sess-running-ready')).not.toBeInTheDocument();
+    expect(screen.getByText('sess-running-not-ready')).toBeInTheDocument();
+    expect(screen.getByText('app-job-pending')).toBeInTheDocument();
+    expect(screen.getByText('app-job-failed')).toBeInTheDocument();
+  });
+});

@@ -81,10 +81,6 @@ public class JobConfigSupportService {
         return parseJobContext(request, false);
     }
 
-    /**
-     * 解析任务配置上下文。支持按需跳过耗时的官方元数据推导（如连接测试场景）。 Parses job configuration context. Supports skipping
-     * expensive official metadata resolution on demand (e.g. for connection test probes).
-     */
     public JobConfigContext parseJobContext(
             Map<String, Object> request, boolean skipOfficialDisplayPaths) {
         try {
@@ -513,11 +509,6 @@ public class JobConfigSupportService {
         return tuple._2();
     }
 
-    /**
-     * 兼容 SeaTunnel 2.3.x（5 参数）与 3.0.x（6 参数，末尾带 MetadataConfig）的 Source 创建与准备。 Invokes
-     * FactoryUtil.createAndPrepareSource compatibly across SeaTunnel 2.3.x (5 params) and 3.0.x (6
-     * params with trailing MetadataConfig).
-     */
     @SuppressWarnings("unchecked")
     private static Tuple2<SeaTunnelSource<Object, SourceSplit, Serializable>, List<CatalogTable>>
             createAndPrepareSourceCompat(
@@ -544,6 +535,8 @@ public class JobConfigSupportService {
                                         factoryId,
                                         fallbackCreateSource,
                                         null);
+                    } catch (java.lang.reflect.InvocationTargetException e) {
+                        throw unwrapInvocationException("2.3.x", e);
                     } catch (Exception e) {
                         throw new ProxyException(
                                 500,
@@ -568,6 +561,8 @@ public class JobConfigSupportService {
                                         fallbackCreateSource,
                                         null,
                                         null);
+                    } catch (java.lang.reflect.InvocationTargetException e) {
+                        throw unwrapInvocationException("3.0.x", e);
                     } catch (Exception e) {
                         throw new ProxyException(
                                 500,
@@ -580,6 +575,25 @@ public class JobConfigSupportService {
         }
         throw new ProxyException(
                 500, "Compatible FactoryUtil.createAndPrepareSource method not found");
+    }
+
+    private static RuntimeException unwrapInvocationException(
+            String versionTag, java.lang.reflect.InvocationTargetException e) {
+        Throwable target = e.getCause();
+        if (target instanceof RuntimeException) {
+            return (RuntimeException) target;
+        }
+        if (target instanceof Error) {
+            throw (Error) target;
+        }
+        String message = target != null ? target.getMessage() : e.getMessage();
+        return new ProxyException(
+                500,
+                "Failed to invoke FactoryUtil.createAndPrepareSource ("
+                        + versionTag
+                        + "): "
+                        + message,
+                target != null ? target : e);
     }
 
     List<CatalogTable> resolveTransformCatalogTables(
@@ -817,10 +831,6 @@ public class JobConfigSupportService {
         return builder.toString();
     }
 
-    /**
-     * 将缺少连接器的底层 Factory 异常转换为预览场景下可执行的用户提示。 Converts missing-connector factory failures into
-     * actionable preview messages.
-     */
     static String buildOfficialResolutionError(
             String nodeKind, int index, String pluginName, Throwable throwable) {
         String normalizedPluginName = StringUtils.defaultIfBlank(pluginName, "Unknown");
@@ -834,10 +844,6 @@ public class JobConfigSupportService {
                 nodeKind, index, normalizedPluginName, summarizeException(throwable));
     }
 
-    /**
-     * 判断异常链是否表示 SeaTunnel connector provider 未安装。 Detects whether the throwable chain represents a
-     * missing SeaTunnel connector provider.
-     */
     private static boolean isPluginNotFound(Throwable throwable, String pluginName) {
         String expectedPlugin = StringUtils.trimToEmpty(pluginName).toLowerCase();
         Throwable current = throwable;

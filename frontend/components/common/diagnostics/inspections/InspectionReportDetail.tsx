@@ -17,16 +17,6 @@
 
 'use client';
 
-/**
- * 巡检报告详情体：元信息 + 摘要 + 按严重度排序的发现项 + 零发现 / 未完成说明 +
- * 诊断包区（生成 / 重新生成 / 执行日志 / 预览 / 下载，含 2s 轮询），
- * 常驻详情栏 / 抽屉形态共用（detailCol 结构由宿主给宽）。完整报告页仅作深链入口。
- * Inspection report detail body: meta + summary + severity-sorted findings +
- * zero / incomplete states + the bundle section (generate / regenerate /
- * execution logs / preview / download with 2s polling), shared by the
- * persistent rail and the drawer (the detailCol contract is width-adaptive).
- * The standalone report page remains only as a deep-link target.
- */
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {
@@ -44,6 +34,7 @@ import {Switch} from '@/components/arc/switch/switch';
 import {Button as UIButton} from '@/components/ui/button';
 import {Skeleton} from '@/components/ui/skeleton';
 import {HelpHint} from '@/components/common/HelpHint';
+import {resolveSupportedDiagnosticsResourceSet} from '../DiagnosticResourceSelector';
 import {
   InspectionFindingCard,
   InspectionZeroState,
@@ -74,12 +65,9 @@ const DEFAULT_BUNDLE_OPTIONS: DiagnosticsTaskOptions = {
   jvm_dump_min_free_mb: 2048,
 };
 
-// 诊断包任务只有 pending / ready / running 需要 2s 轮询。
-// Only pending / ready / running bundle tasks need the 2s poll.
 const LIVE_TASK_STATUSES = new Set(['pending', 'ready', 'running']);
 
 export interface InspectionReportDetailProps {
-  /** 保留的报告（useDrawerItem 输出），深链时可能为空。Retained report (useDrawerItem output); may be null on deep links before the fetch resolves. */
   report: DiagnosticsInspectionReport | null;
   findings: DiagnosticsInspectionFinding[];
   bundleTask: DiagnosticsTask | null;
@@ -129,15 +117,11 @@ export function InspectionReportDetail({
           }
         }
       } catch {
-        // 静默失败，等待下次轮询。
-        // Silently catch and retry on the next interval tick.
       }
     },
     [onBundleTaskChange, t],
   );
 
-  // 任务到达终态后 effect 清理即停轮询。
-  // Polling stops when the effect cleans up once the task reaches a terminal state.
   useEffect(() => {
     if (!taskIsLive || !bundleTask) {
       return;
@@ -196,9 +180,36 @@ export function InspectionReportDetail({
     t,
   ]);
 
+  const reportClusterOption = report
+    ? clusterOptions.find((c) => c.cluster_id === report.cluster_id)
+    : undefined;
+  const supportedBundleResources =
+    resolveSupportedDiagnosticsResourceSet(reportClusterOption);
+  const supportsThreadDump =
+    !supportedBundleResources || supportedBundleResources.has('thread_dump');
+  const supportsJvmDump =
+    !supportedBundleResources || supportedBundleResources.has('jvm_dump');
+
+  useEffect(() => {
+    setBundleOptions((prev) => {
+      const nextThread = supportsThreadDump ? prev.include_thread_dump : false;
+      const nextJvm = supportsJvmDump ? prev.include_jvm_dump : false;
+      if (
+        nextThread === prev.include_thread_dump &&
+        nextJvm === prev.include_jvm_dump
+      ) {
+        return prev;
+      }
+      return {
+        ...prev,
+        include_thread_dump: nextThread,
+        include_jvm_dump: nextJvm,
+      };
+    });
+  }, [supportsThreadDump, supportsJvmDump]);
+
   const clusterLabel = report
-    ? (clusterOptions.find((c) => c.cluster_id === report.cluster_id)
-        ?.cluster_name ??
+    ? (reportClusterOption?.cluster_name ??
       report.cluster_name ??
       `#${report.cluster_id}`)
     : '-';
@@ -215,11 +226,6 @@ export function InspectionReportDetail({
           </div>
         ) : report ? (
           <>
-            {/* 元信息：状态 / 完成时间 / 回溯窗口 / 错误阈值 / 发起人 / 归属集群
-                （按报告自身 cluster_id 反查，与当前筛选无关）。
-                Meta: status / finished / window / threshold / requested by /
-                owning cluster (resolved from the report's own cluster_id, not
-                the current filter). */}
             <div className='rounded-lg border p-3.5 space-y-2 bg-muted/15'>
               <div className='flex items-center justify-between gap-2'>
                 <span className='font-mono text-xs tabular-nums text-muted-foreground'>
@@ -265,9 +271,6 @@ export function InspectionReportDetail({
               </div>
             </div>
 
-            {/* 报告摘要与完整页同源，保证详情栏信息等价（深链页不再重复）。
-                The report summary mirrors the standalone page so the rail is
-                information-complete (the deep-linked page is not repeated). */}
             {report.summary ? (
               <p className='text-sm leading-relaxed text-muted-foreground'>
                 {localizeDiagnosticsText(report.summary)}
@@ -327,8 +330,6 @@ export function InspectionReportDetail({
               </p>
             )}
 
-            {/* 诊断包是后续操作，不抢占证据的首屏。
-                Bundle actions follow the evidence rather than leading the page. */}
             {report.status === 'completed' &&
             (hasFindings || bundleTask) ? (
               <section className='space-y-3 border-t border-border/70 pt-5'>
@@ -422,7 +423,6 @@ export function InspectionReportDetail({
         ) : null}
       </div>
 
-      {/* 生成现场诊断包确认弹窗 */}
       <Dialog open={confirmDialogOpen} onOpenChange={setConfirmDialogOpen}>
         <DialogContent
           title={t('detailPage.confirmBundleTitle')}
@@ -453,11 +453,14 @@ export function InspectionReportDetail({
                     {t('detailPage.includeThreadDump')}
                   </div>
                   <div className='text-[11px] text-muted-foreground'>
-                    {t('detailPage.includeThreadDumpHint')}
+                    {supportsThreadDump
+                      ? t('detailPage.includeThreadDumpHint')
+                      : t('detailPage.unsupportedBundleOptionHint')}
                   </div>
                 </div>
                 <Switch
-                  checked={bundleOptions.include_thread_dump}
+                  checked={supportsThreadDump && bundleOptions.include_thread_dump}
+                  disabled={!supportsThreadDump}
                   onCheckedChange={(checked) =>
                     setBundleOptions((c) => ({
                       ...c,
@@ -473,11 +476,14 @@ export function InspectionReportDetail({
                     {t('detailPage.includeJVMDump')}
                   </div>
                   <div className='text-[11px] text-muted-foreground'>
-                    {t('detailPage.includeJVMDumpHint')}
+                    {supportsJvmDump
+                      ? t('detailPage.includeJVMDumpHint')
+                      : t('detailPage.unsupportedBundleOptionHint')}
                   </div>
                 </div>
                 <Switch
-                  checked={bundleOptions.include_jvm_dump}
+                  checked={supportsJvmDump && bundleOptions.include_jvm_dump}
+                  disabled={!supportsJvmDump}
                   onCheckedChange={(checked) =>
                     setBundleOptions((c) => ({
                       ...c,
@@ -521,7 +527,6 @@ export function InspectionReportDetail({
         </DialogContent>
       </Dialog>
 
-      {/* 查看执行日志弹窗 */}
       <Dialog open={execLogDialogOpen} onOpenChange={setExecLogDialogOpen}>
         <DialogContent
           title={t('detailPage.executionLogsTitle')}

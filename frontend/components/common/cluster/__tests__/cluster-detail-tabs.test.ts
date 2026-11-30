@@ -20,13 +20,10 @@ import {
   CLUSTER_DETAIL_TABS,
   getLegacyClusterRouteRewrite,
   resolveClusterDetailRoute,
+  shouldAutoLoadRuntimeStorageList,
   type ResolvedClusterDetailRoute,
 } from '../detail/cluster-detail-tabs';
 
-/**
- * 模拟 ClusterDetail 冷开时序：先以未知可用性解析，再按 rewrite 助手写 URL，最后再以真实可用性解析。
- * Simulates ClusterDetail cold-load: resolve with unknown availability, optionally rewrite, then re-resolve.
- */
 function simulateColdLoadRoute(args: {
   initialTab: string | null;
   initialView: string | null;
@@ -243,5 +240,73 @@ describe('getLegacyClusterRouteRewrite / cold-load Web UI deep link', () => {
       view: 'diagnostics',
     });
     expect(diagnostics.opsAfterReady).toBe('diagnostics');
+  });
+});
+
+describe('shouldAutoLoadRuntimeStorageList', () => {
+  it('skips K8s non-external or non-S3 storage specs while keeping S3 and bare-metal enabled', () => {
+    expect(
+      shouldAutoLoadRuntimeStorageList(true, {
+        enabled: true,
+        storage_type: 'LOCAL_FILE',
+        external: false,
+      }),
+    ).toBe(false);
+
+    expect(
+      shouldAutoLoadRuntimeStorageList(true, {
+        enabled: true,
+        storage_type: 'DISABLED',
+        external: false,
+      }),
+    ).toBe(false);
+
+    expect(
+      shouldAutoLoadRuntimeStorageList(true, {
+        enabled: true,
+        storage_type: 'HDFS',
+        external: true,
+      }),
+    ).toBe(false);
+
+    expect(
+      shouldAutoLoadRuntimeStorageList(true, {
+        enabled: true,
+        storage_type: 'OSS',
+        external: true,
+      }),
+    ).toBe(false);
+
+    expect(
+      shouldAutoLoadRuntimeStorageList(true, {
+        enabled: true,
+        storage_type: 'S3',
+        external: false,
+      }),
+    ).toBe(false);
+
+    expect(
+      shouldAutoLoadRuntimeStorageList(true, {
+        enabled: true,
+        storage_type: 'S3',
+        external: true,
+      }),
+    ).toBe(true);
+
+    expect(
+      shouldAutoLoadRuntimeStorageList(false, {
+        enabled: false,
+        storage_type: 'LOCAL_FILE',
+        external: false,
+      }),
+    ).toBe(false);
+
+    expect(
+      shouldAutoLoadRuntimeStorageList(false, {
+        enabled: true,
+        storage_type: 'LOCAL_FILE',
+        external: false,
+      }),
+    ).toBe(true);
   });
 });

@@ -25,20 +25,23 @@ import (
 	"github.com/LeonYoah/stx/internal/apps/audit"
 	"github.com/LeonYoah/stx/internal/apps/cluster"
 	"github.com/LeonYoah/stx/internal/apps/host"
+	"github.com/LeonYoah/stx/internal/pkg/k8s"
 	"github.com/LeonYoah/stx/internal/pkg/timex"
 )
 
-// OverviewService provides dashboard overview statistics.
+type OverviewClusterStatusProvider interface {
+	GetStatus(ctx context.Context, clusterID uint) (*cluster.ClusterStatusInfo, error)
+}
+
 type OverviewService struct {
 	hostRepo         *host.Repository
 	clusterRepo      *cluster.Repository
 	auditRepo        *audit.Repository
+	clusterStatus    OverviewClusterStatusProvider
 	heartbeatTimeout time.Duration
-	processStartedAt time.Time // online requires heartbeat after this (e.g. API process start)
+	processStartedAt time.Time
 }
 
-// NewOverviewService creates a new dashboard overview service.
-// processStartedAt is used so hosts are not shown online until at least one heartbeat is received after platform start.
 func NewOverviewService(hostRepo *host.Repository, clusterRepo *cluster.Repository, auditRepo *audit.Repository, heartbeatTimeout time.Duration, processStartedAt time.Time) *OverviewService {
 	return &OverviewService{
 		hostRepo:         hostRepo,
@@ -49,7 +52,135 @@ func NewOverviewService(hostRepo *host.Repository, clusterRepo *cluster.Reposito
 	}
 }
 
-// GetOverviewStats returns dashboard overview statistics.
+func (s *OverviewService) SetClusterStatusProvider(provider OverviewClusterStatusProvider) {
+	s.clusterStatus = provider
+}
+
+type k8sClusterOverviewSnapshot struct {
+	status       cluster.ClusterStatus
+	healthStatus cluster.HealthStatus
+	totalNodes   int
+	onlineNodes  int
+	runningNodes int
+	stoppedNodes int
+	errorNodes   int
+	masterNodes  int
+	workerNodes  int
+}
+
+func isRuntimeDashboardCluster(c *cluster.Cluster) bool {
+	if c == nil {
+		return false
+	}
+	caps := c.Capabilities()
+	return caps.CountsAsRuntimeCluster && caps.HasPersistentNodes
+}
+
+func k8sClusterHostID(c *cluster.Cluster) uint {
+	hostID, _, _ := cluster.ResolveK8sHostAndNamespace(c)
+	return hostID
+}
+
+func k8sSessionExpectedCounts(cfg *k8s.SessionConfig) (total, master, worker int) {
+	if cfg == nil {
+		return 0, 0, 0
+	}
+	if cfg.IsHybrid() {
+		n := cfg.HybridReplicas
+		if n < 0 {
+			n = 0
+		}
+		return n, n, n
+	}
+	m := cfg.MasterReplicas
+	if m < 0 {
+		m = 0
+	}
+	w := cfg.WorkerReplicas
+	if w < 0 {
+		w = 0
+	}
+	return m + w, m, w
+}
+
+func (s *OverviewService) resolveK8sClusterOverview(ctx context.Context, c *cluster.Cluster) k8sClusterOverviewSnapshot {
+	snap := k8sClusterOverviewSnapshot{
+		status:       c.Status,
+		healthStatus: cluster.HealthStatusUnknown,
+	}
+	if !c.Capabilities().HasPersistentNodes {
+		return snap
+	}
+	cfg := c.K8sSessionConfig()
+	if s.clusterStatus != nil {
+		if status, err := s.clusterStatus.GetStatus(ctx, c.ID); err == nil && status != nil {
+			if status.Status != "" {
+				snap.status = status.Status
+			}
+			snap.healthStatus = status.HealthStatus
+			snap.totalNodes = status.TotalNodes
+			snap.onlineNodes = status.OnlineNodes
+			snap.runningNodes = status.RunningNodes
+			if len(status.Nodes) > 0 {
+				tmp := &ClusterSummary{}
+				for _, node := range status.Nodes {
+					if node == nil {
+						continue
+					}
+					countNodeRole(tmp, node.Role)
+					switch node.Status {
+					case cluster.NodeStatusStopped:
+						snap.stoppedNodes++
+					case cluster.NodeStatusError:
+						snap.errorNodes++
+					}
+				}
+				snap.masterNodes = tmp.MasterNodes
+				snap.workerNodes = tmp.WorkerNodes
+			} else {
+				_, snap.masterNodes, snap.workerNodes = k8sSessionExpectedCounts(cfg)
+				if status.OfflineNodes > 0 {
+					if snap.status == cluster.ClusterStatusStopped {
+						snap.stoppedNodes = status.OfflineNodes
+					} else if snap.healthStatus == cluster.HealthStatusUnhealthy {
+						snap.errorNodes = status.OfflineNodes
+					}
+				}
+			}
+			return snap
+		}
+	}
+
+	total, master, worker := k8sSessionExpectedCounts(cfg)
+	snap.totalNodes = total
+	snap.masterNodes = master
+	snap.workerNodes = worker
+
+	hostOnline := false
+	if hid := k8sClusterHostID(c); hid > 0 && s.hostRepo != nil {
+		if h, err := s.hostRepo.GetByID(ctx, hid); err == nil && h != nil {
+			hostOnline = h.IsOnlineWithSince(s.heartbeatTimeout, s.processStartedAt)
+		}
+	}
+
+	switch c.Status {
+	case cluster.ClusterStatusRunning:
+		if hostOnline {
+			snap.onlineNodes = total
+			snap.runningNodes = total
+			snap.healthStatus = cluster.HealthStatusHealthy
+		} else {
+			snap.healthStatus = cluster.HealthStatusUnhealthy
+		}
+	case cluster.ClusterStatusStopped:
+		snap.stoppedNodes = total
+	case cluster.ClusterStatusError:
+		snap.errorNodes = total
+		snap.healthStatus = cluster.HealthStatusUnhealthy
+	}
+	return snap
+}
+
 func (s *OverviewService) GetOverviewStats(ctx context.Context) (*OverviewStats, error) {
 	stats := &OverviewStats{}
 
@@ -74,10 +205,33 @@ func (s *OverviewService) GetOverviewStats(ctx context.Context) (*OverviewStats,
 	if err != nil {
 		return nil, err
 	}
-	stats.TotalClusters = len(clusters)
 
-	// Count running clusters/nodes only when host is online (consistent with host/agent offline)
 	for _, c := range clusters {
+		if !isRuntimeDashboardCluster(c) {
+			continue
+		}
+		stats.TotalClusters++
+		if c.Capabilities().IsKubernetes {
+			snap := s.resolveK8sClusterOverview(ctx, c)
+			stats.TotalNodes += snap.totalNodes
+			stats.RunningNodes += snap.runningNodes
+			stats.StoppedNodes += snap.stoppedNodes
+			stats.ErrorNodes += snap.errorNodes
+			switch snap.status {
+			case cluster.ClusterStatusRunning:
+				if snap.healthStatus == cluster.HealthStatusHealthy || (snap.healthStatus != cluster.HealthStatusUnhealthy && snap.onlineNodes > 0) {
+					stats.RunningClusters++
+				} else if snap.healthStatus == cluster.HealthStatusUnhealthy {
+					stats.ErrorClusters++
+				}
+			case cluster.ClusterStatusStopped:
+				stats.StoppedClusters++
+			case cluster.ClusterStatusError:
+				stats.ErrorClusters++
+			}
+			continue
+		}
+
 		clusterWithNodes, err := s.clusterRepo.GetByID(ctx, c.ID, true)
 		if err != nil {
 			continue
@@ -95,7 +249,6 @@ func (s *OverviewService) GetOverviewStats(ctx context.Context) (*OverviewStats,
 				if online {
 					stats.RunningNodes++
 				}
-				// stopped/error count unchanged (by DB status only)
 			case cluster.NodeStatusStopped:
 				stats.StoppedNodes++
 			case cluster.NodeStatusError:
@@ -117,19 +270,45 @@ func (s *OverviewService) GetOverviewStats(ctx context.Context) (*OverviewStats,
 	return stats, nil
 }
 
-// GetClusterSummaries returns cluster summaries for dashboard.
 func (s *OverviewService) GetClusterSummaries(ctx context.Context, limit int) ([]*ClusterSummary, error) {
 	if limit <= 0 {
 		limit = 5
 	}
 
-	clusters, _, err := s.clusterRepo.List(ctx, &cluster.ClusterFilter{PageSize: limit})
+	clusters, _, err := s.clusterRepo.List(ctx, &cluster.ClusterFilter{PageSize: 1000})
 	if err != nil {
 		return nil, err
 	}
 
-	summaries := make([]*ClusterSummary, 0, len(clusters))
+	summaries := make([]*ClusterSummary, 0, limit)
 	for _, c := range clusters {
+		if len(summaries) >= limit {
+			break
+		}
+		if !isRuntimeDashboardCluster(c) {
+			continue
+		}
+		if c.Capabilities().IsKubernetes {
+			snap := s.resolveK8sClusterOverview(ctx, c)
+			status := string(snap.status)
+			if snap.healthStatus == cluster.HealthStatusUnhealthy ||
+				(snap.status == cluster.ClusterStatusRunning && snap.totalNodes > 0 && snap.onlineNodes == 0) {
+				status = "unhealthy"
+			}
+			summaries = append(summaries, &ClusterSummary{
+				ID:             c.ID,
+				Name:           c.Name,
+				Status:         status,
+				DeploymentMode: string(c.DeploymentMode),
+				TotalNodes:     snap.totalNodes,
+				MasterNodes:    snap.masterNodes,
+				WorkerNodes:    snap.workerNodes,
+				RunningNodes:   snap.runningNodes,
+				OnlineNodes:    snap.onlineNodes,
+			})
+			continue
+		}
+
 		clusterWithNodes, err := s.clusterRepo.GetByID(ctx, c.ID, true)
 		if err != nil {
 			continue
@@ -154,7 +333,6 @@ func (s *OverviewService) GetClusterSummaries(ctx context.Context, limit int) ([
 				summary.RunningNodes++
 			}
 		}
-		// When DB status is running but 0 nodes online, show as unhealthy on dashboard
 		if c.Status == cluster.ClusterStatusRunning && summary.OnlineNodes == 0 {
 			summary.Status = "unhealthy"
 		}
@@ -165,7 +343,6 @@ func (s *OverviewService) GetClusterSummaries(ctx context.Context, limit int) ([
 	return summaries, nil
 }
 
-// GetHostSummaries returns host summaries for dashboard.
 func (s *OverviewService) GetHostSummaries(ctx context.Context, limit int) ([]*HostSummary, error) {
 	if limit <= 0 {
 		limit = 5
@@ -179,6 +356,16 @@ func (s *OverviewService) GetHostSummaries(ctx context.Context, limit int) ([]*H
 	clusters, _, _ := s.clusterRepo.List(ctx, &cluster.ClusterFilter{PageSize: 1000})
 	hostNodeCount := make(map[uint]int)
 	for _, c := range clusters {
+		if !isRuntimeDashboardCluster(c) {
+			continue
+		}
+		if c.Capabilities().IsKubernetes {
+			if hid := k8sClusterHostID(c); hid > 0 {
+				snap := s.resolveK8sClusterOverview(ctx, c)
+				hostNodeCount[hid] += snap.totalNodes
+			}
+			continue
+		}
 		clusterWithNodes, err := s.clusterRepo.GetByID(ctx, c.ID, true)
 		if err != nil {
 			continue
@@ -203,7 +390,6 @@ func (s *OverviewService) GetHostSummaries(ctx context.Context, limit int) ([]*H
 	return summaries, nil
 }
 
-// GetRecentActivities returns recent audit log activities.
 func (s *OverviewService) GetRecentActivities(ctx context.Context, limit int) ([]*RecentActivity, error) {
 	if limit <= 0 {
 		limit = 10
@@ -227,8 +413,6 @@ func (s *OverviewService) GetRecentActivities(ctx context.Context, limit int) ([
 			activityType = "warning"
 		}
 
-		// 展示操作人 + 来源 + 操作名，不拼资源名以免噪音
-		// Prefer operator + source + action; skip resource name to reduce noise
 		operator := strings.TrimSpace(log.Username)
 		if operator == "" {
 			operator = "system"
@@ -256,7 +440,6 @@ func (s *OverviewService) GetRecentActivities(ctx context.Context, limit int) ([
 	return activities, nil
 }
 
-// GetOverviewData returns complete dashboard overview data.
 func (s *OverviewService) GetOverviewData(ctx context.Context) (*OverviewData, error) {
 	stats, err := s.GetOverviewStats(ctx)
 	if err != nil {
@@ -286,10 +469,6 @@ func (s *OverviewService) GetOverviewData(ctx context.Context) (*OverviewData, e
 	}, nil
 }
 
-// countNodeRole 按角色计数；混合部署的 master/worker 节点同时计入 master 与 worker，
-// 因此 master_nodes + worker_nodes 可能大于 total_nodes。
-// countNodeRole counts a node by role; a hybrid master/worker node counts as both master and worker,
-// so master_nodes + worker_nodes can exceed total_nodes.
 func countNodeRole(summary *ClusterSummary, role cluster.NodeRole) {
 	switch role {
 	case cluster.NodeRoleMaster:

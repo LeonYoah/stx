@@ -31,13 +31,17 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	gosync "sync"
 	"time"
 
 	"github.com/LeonYoah/stx/internal/apps/audit"
+	clusterapp "github.com/LeonYoah/stx/internal/apps/cluster"
 	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
 	"github.com/LeonYoah/stx/internal/config"
 	"github.com/LeonYoah/stx/internal/db"
 	"github.com/LeonYoah/stx/internal/logger"
+	"github.com/LeonYoah/stx/internal/pkg/k8s"
+	"github.com/LeonYoah/stx/internal/pkg/locale"
 	"github.com/LeonYoah/stx/internal/pkg/schedulex"
 	"github.com/LeonYoah/stx/internal/pkg/syncalert"
 	"github.com/LeonYoah/stx/internal/pkg/timex"
@@ -46,62 +50,93 @@ import (
 
 var safeTaskNamePattern = regexp.MustCompile(`^[\p{L}\p{N}._-]+$`)
 
-// Service provides sync studio control-plane behavior.
 type Service struct {
-	repo                    *Repository
-	engineClient            EngineClient
-	runtimeResolver         ClusterRuntimeResolver
-	configToolClient        ConfigToolClient
-	configToolResolver      ConfigToolResolver
-	jobIDGenerator          *JobIDGenerator
-	agentSender             AgentCommandSender
-	executionTargetResolver ExecutionTargetResolver
-	clusterLogProvider      ClusterLogProvider
-	clusterVersionProvider  ClusterVersionProvider
-	// installedPluginProvider 提供集群已安装插件名（installed_plugins），
-	// 用于区分引擎裸 API-06 措辞是真缺连接器还是已安装但初始化失败。
-	// installedPluginProvider lists a cluster's installed plugin names (installed_plugins),
-	// distinguishing a bare engine API-06 wording as genuinely missing vs installed-but-init-failed.
+	repo                       *Repository
+	engineClient               EngineClient
+	runtimeResolver            ClusterRuntimeResolver
+	configToolClient           ConfigToolClient
+	configToolResolver         ConfigToolResolver
+	jobIDGenerator             *JobIDGenerator
+	agentSender                AgentCommandSender
+	executionTargetResolver    ExecutionTargetResolver
+	clusterLogProvider         ClusterLogProvider
+	clusterVersionProvider     ClusterVersionProvider
+	clusterK8sCallbackProvider ClusterK8sCallbackProvider
+
 	installedPluginProvider InstalledPluginProvider
-	// clusterDiscoveryProvider 提供开启外部作业发现的集群；external 保存发现的内存状态。
-	// clusterDiscoveryProvider lists clusters with external discovery on; external holds the discovery state.
+
 	clusterDiscoveryProvider ClusterDiscoveryProvider
 	external                 externalDiscoveryState
 	executionService         *executionapp.Service
 	dolphinHTTPClient        *http.Client
-	// realtime 保存实时指标代理的 master 缓存、请求合并与作业查看标记。
-	// realtime holds the realtime proxy master cache, request coalescing and job watch marks.
+
 	realtime realtimeState
-	// eventConfigApplier 把 event-report-http 写入集群 seatunnel.yaml。
-	// eventConfigApplier writes event-report-http into the cluster seatunnel.yaml.
+
 	eventConfigApplier EventReportConfigApplier
-	// events 保存事件运行时的防抖、预期与 CDC 延迟内存状态。
-	// events holds in-memory debounce, expectation and CDC delay state for the event runtime.
+
 	events engineEventState
-	// reconcile 负责各集群并行对账、跳过进行中的集群与按集群退避。
-	// reconcile runs per-cluster reconciles in parallel, skips clusters still in flight and backs off per cluster.
+
 	reconcile clusterReconcileScheduler
-	// errorBackfill 为刚失败、错误信息还没到的作业低频补拉 job-info。
-	// errorBackfill re-fetches job-info at a low rate for recently failed jobs whose error has not arrived yet.
+
 	errorBackfill failedErrorBackfill
-	// alertReporter 接收作业告警信号（由 monitoring 注入，非阻塞）；alertStore 读写任务告警配置。
-	// alertReporter receives job alert signals (injected by monitoring, non-blocking); alertStore reads and writes
-	// task alert configs.
+
 	alertReporter syncalert.Reporter
 	alertStore    syncalert.TaskPolicyStore
-	// cdcAlerts 是 B4（CDC 延迟告警）判定器的内存状态：本轮样本、每个作业的阶段与任务配置缓存。
-	// cdcAlerts is the in-memory state of the B4 (CDC delay alert) evaluator: round samples, per-job phase and the
-	// task config cache.
+
 	cdcAlerts cdcDelayAlertState
+
+	appClusterProvider  ApplicationClusterProvider
+	appBackends         []ApplicationBackend
+	k8sClientManager    *k8s.ClientManager
+	appEndpointProbe    appEndpointProber
+	appFastReconcile    appFastReconcileTracker
+	appJobFailureHookMu gosync.RWMutex
+	appJobFailureHook   AppJobFailureHook
 }
 
-// ClusterVersionProvider provides SeaTunnel cluster version lookup.
+type AppJobFailureHook func(ctx context.Context, templateClusterID uint, ephemeralClusterID uint, jobID uint, applicationID string)
+
+func (s *Service) SetAppJobFailureHook(hook AppJobFailureHook) {
+	if s == nil {
+		return
+	}
+	s.appJobFailureHookMu.Lock()
+	s.appJobFailureHook = hook
+	s.appJobFailureHookMu.Unlock()
+}
+
+func (s *Service) notifyAppJobFailure(ctx context.Context, instance *JobInstance) {
+	if s == nil || instance == nil {
+		return
+	}
+	s.appJobFailureHookMu.RLock()
+	hook := s.appJobFailureHook
+	s.appJobFailureHookMu.RUnlock()
+	if hook == nil {
+		return
+	}
+	templateClusterID := clusterIDForJob(ctx, s, instance, nil)
+	ephemeralClusterID := uintValue(instance.SubmitSpec, submitSpecEphemeralClusterID)
+	jobID := instance.ID
+	appID := strings.TrimSpace(stringValue(instance.SubmitSpec, submitSpecAppIDKey))
+	detached := context.WithoutCancel(ctx)
+	go func() {
+		hookCtx, cancel := context.WithTimeout(detached, 10*time.Second)
+		defer cancel()
+		hook(hookCtx, templateClusterID, ephemeralClusterID, jobID, appID)
+	}()
+}
+
 type ClusterVersionProvider interface {
 	GetClusterVersion(ctx context.Context, clusterID uint) (string, error)
 }
 
-// InstalledPluginProvider lists the platform's installed plugin names for a cluster.
-// InstalledPluginProvider 返回集群已安装插件的 plugin_name 列表。
+type ClusterK8sCallbackProvider interface {
+	IsKubernetesCluster(ctx context.Context, clusterID uint) bool
+	GetK8sSTXCallbackURL(ctx context.Context, clusterID uint) (string, error)
+	SetK8sSTXCallbackURL(ctx context.Context, clusterID uint, callbackURL string) error
+}
+
 type InstalledPluginProvider interface {
 	ListInstalledPluginNames(ctx context.Context, clusterID uint) ([]string, error)
 }
@@ -113,65 +148,61 @@ const (
 	defaultPreviewTTLMinutes     = 24 * 60
 )
 
-// NewService creates a new sync service.
 func NewService(repo *Repository) *Service {
 	return &Service{repo: repo, jobIDGenerator: NewJobIDGenerator()}
 }
 
-// SetDolphinHTTPClient 覆盖访问 Dolphin API 的 HTTP 客户端，测试可注入 httptest。
-// SetDolphinHTTPClient overrides the HTTP client used for Dolphin API calls so tests can inject httptest.
 func (s *Service) SetDolphinHTTPClient(client *http.Client) {
 	s.dolphinHTTPClient = client
 }
 
-// SetEngineClient sets the SeaTunnel engine client used by submit/get/cancel flows.
 func (s *Service) SetEngineClient(client EngineClient) { s.engineClient = client }
 
-// SetExecutionService 设置公共执行协议服务。
-// SetExecutionService configures the shared execution-contract service.
 func (s *Service) SetExecutionService(service *executionapp.Service) { s.executionService = service }
 
-// SetRuntimeResolver sets the runtime endpoint resolver for cluster-backed submissions.
 func (s *Service) SetRuntimeResolver(resolver ClusterRuntimeResolver) { s.runtimeResolver = resolver }
 
-// SetConfigToolClient sets the java-proxy config tool client.
 func (s *Service) SetConfigToolClient(client ConfigToolClient) { s.configToolClient = client }
 
-// SetConfigToolResolver sets the java-proxy endpoint resolver.
 func (s *Service) SetConfigToolResolver(resolver ConfigToolResolver) { s.configToolResolver = resolver }
 
-// SetInstalledPluginProvider sets the installed-plugin lister used by submit error classification.
 func (s *Service) SetInstalledPluginProvider(provider InstalledPluginProvider) {
 	s.installedPluginProvider = provider
 }
 
-// classifySubmitError 在引擎归类之上做一层平台交叉验证：installed_plugins 记录该连接器
-// 已安装时，API-06 只能是初始化失败（REST 会剥掉真实 cause），改写为 ConnectorInitFailedError。
-// classifySubmitError adds a platform cross-check over engine classification: when installed_plugins
-// says the connector is installed, API-06 can only be an init failure (REST strips the real cause),
-// so the error becomes ConnectorInitFailedError instead of "missing".
 func (s *Service) classifySubmitError(ctx context.Context, clusterID uint, err error) error {
 	classified := classifyEngineSubmitError(err)
 	var missing *ConnectorMissingError
-	if !errors.As(classified, &missing) || s.installedPluginProvider == nil {
+	if !errors.As(classified, &missing) {
+		return classified
+	}
+	explicitAbsent := hasExplicitPluginAbsentSignal(err.Error())
+	if !explicitAbsent && (isBuiltinConnectorIdentifier(missing.Identifier) || s.clusterIsKubernetes(ctx, clusterID)) {
+		return &ConnectorInitFailedError{
+			PluginType: missing.PluginType,
+			Identifier: missing.Identifier,
+			Cause:      missing.Cause,
+		}
+	}
+	if s.installedPluginProvider == nil {
 		return classified
 	}
 	installed, listErr := s.installedPluginProvider.ListInstalledPluginNames(ctx, clusterID)
-	if listErr != nil || !connectorIdentifierInstalled(missing.Identifier, installed) {
+	if listErr != nil {
 		return classified
 	}
-	return &ConnectorInitFailedError{
-		PluginType: missing.PluginType,
-		Identifier: missing.Identifier,
-		Cause:      missing.Cause,
+	if (len(installed) == 0 && !explicitAbsent) || connectorIdentifierInstalled(missing.Identifier, installed) {
+		return &ConnectorInitFailedError{
+			PluginType: missing.PluginType,
+			Identifier: missing.Identifier,
+			Cause:      missing.Cause,
+		}
 	}
+	return classified
 }
 
-// SetJobIDGenerator sets the platform job id generator.
 func (s *Service) SetJobIDGenerator(generator *JobIDGenerator) { s.jobIDGenerator = generator }
 
-// StartPreviewRuntime starts background maintenance for preview sessions.
-// StartPreviewRuntime 启动预览会话后台维护任务。
 func (s *Service) StartPreviewRuntime(ctx context.Context) {
 	if s == nil || s.repo == nil {
 		return
@@ -203,13 +234,10 @@ func (s *Service) previewDataTTL() time.Duration {
 	return time.Duration(minutes) * time.Minute
 }
 
-// ListGlobalVariables returns all workspace-wide variables.
 func (s *Service) ListGlobalVariables(ctx context.Context) ([]*GlobalVariable, error) {
 	return s.repo.ListGlobalVariables(ctx)
 }
 
-// ListGlobalVariablesPaginated returns paginated workspace-wide variables with sensitive values masked.
-// ListGlobalVariablesPaginated 返回分页全局变量，敏感凭据值将被脱敏为 ******。
 func (s *Service) ListGlobalVariablesPaginated(ctx context.Context, page, size int) ([]*GlobalVariable, int64, error) {
 	items, total, err := s.repo.ListGlobalVariablesPaginated(ctx, page, size)
 	if err != nil {
@@ -222,8 +250,6 @@ func (s *Service) ListGlobalVariablesPaginated(ctx context.Context, page, size i
 	return masked, total, nil
 }
 
-// CreateGlobalVariable creates one workspace-wide variable and returns a masked safe copy.
-// CreateGlobalVariable 创建一个工作台全局变量并返回脱敏后的安全副本。
 func (s *Service) CreateGlobalVariable(ctx context.Context, req *CreateGlobalVariableRequest, createdBy uint) (*GlobalVariable, error) {
 	key, err := normalizeGlobalVariableKey(req.Key)
 	if err != nil {
@@ -254,8 +280,6 @@ func (s *Service) CreateGlobalVariable(ctx context.Context, req *CreateGlobalVar
 	return item.MaskSecret(), nil
 }
 
-// UpdateGlobalVariable updates one workspace-wide variable and returns a masked safe copy.
-// UpdateGlobalVariable 更新工作台全局变量并返回脱敏后的安全副本。
 func (s *Service) UpdateGlobalVariable(ctx context.Context, id uint, req *UpdateGlobalVariableRequest) (*GlobalVariable, error) {
 	item, err := s.repo.GetGlobalVariableByID(ctx, id)
 	if err != nil {
@@ -279,8 +303,7 @@ func (s *Service) UpdateGlobalVariable(ctx context.Context, id uint, req *Update
 	}
 	if item.ValueType == GlobalVariableTypeSecret {
 		trimmed := strings.TrimSpace(req.Value)
-		// 敏感变量仅在输入了非空且非脱敏掩码值时才更新；留空或原掩码保持现有密文不变
-		// Only update password when a non-empty, non-mask string is provided; empty or mask retains existing secret
+
 		if trimmed != "" && trimmed != "******" {
 			item.Value = req.Value
 		}
@@ -299,13 +322,10 @@ func (s *Service) UpdateGlobalVariable(ctx context.Context, id uint, req *Update
 	return item.MaskSecret(), nil
 }
 
-// DeleteGlobalVariable deletes one workspace-wide variable.
 func (s *Service) DeleteGlobalVariable(ctx context.Context, id uint) error {
 	return s.repo.DeleteGlobalVariable(ctx, id)
 }
 
-// UpdateGlobalVariableForActor updates one workspace-wide variable after enforcing actor permissions.
-// Ordinary users can only edit variables they created; administrators can edit any variable.
 func (s *Service) UpdateGlobalVariableForActor(ctx context.Context, actor executionapp.Actor, id uint, req *UpdateGlobalVariableRequest) (*GlobalVariable, error) {
 	item, err := s.repo.GetGlobalVariableByID(ctx, id)
 	if err != nil {
@@ -317,8 +337,6 @@ func (s *Service) UpdateGlobalVariableForActor(ctx context.Context, actor execut
 	return s.UpdateGlobalVariable(ctx, id, req)
 }
 
-// DeleteGlobalVariableForActor deletes one workspace-wide variable after enforcing actor permissions.
-// Ordinary users can only delete variables they created; administrators can delete any variable.
 func (s *Service) DeleteGlobalVariableForActor(ctx context.Context, actor executionapp.Actor, id uint) error {
 	item, err := s.repo.GetGlobalVariableByID(ctx, id)
 	if err != nil {
@@ -330,7 +348,6 @@ func (s *Service) DeleteGlobalVariableForActor(ctx context.Context, actor execut
 	return s.repo.DeleteGlobalVariable(ctx, id)
 }
 
-// CreateTask creates one workspace node.
 func (s *Service) CreateTask(ctx context.Context, req *CreateTaskRequest, createdBy uint) (*Task, error) {
 	nodeType, err := normalizeNodeType(req.NodeType)
 	if err != nil {
@@ -365,6 +382,10 @@ func (s *Service) CreateTask(ctx context.Context, req *CreateTaskRequest, create
 	if err := validateTaskDefinition(definition); err != nil {
 		return nil, err
 	}
+
+	if err := s.validateTargetClusterAllowed(ctx, req.ClusterID); err != nil {
+		return nil, err
+	}
 	content := strings.TrimSpace(req.Content)
 	content, err = restoreMaskedTaskContent(format, "", content)
 	if err != nil {
@@ -375,8 +396,7 @@ func (s *Service) CreateTask(ctx context.Context, req *CreateTaskRequest, create
 		content = ""
 		jobName = ""
 	}
-	// 草稿文件允许空正文；发布/校验/提交仍要求非空。
-	// Draft files may have empty content; publish/validate/submit still require non-empty content.
+
 	task := &Task{
 		ParentID:       parentID,
 		NodeType:       nodeType,
@@ -400,13 +420,10 @@ func (s *Service) CreateTask(ctx context.Context, req *CreateTaskRequest, create
 	return task, nil
 }
 
-// ListTasks returns paginated workspace nodes.
 func (s *Service) ListTasks(ctx context.Context, filter *TaskFilter) ([]*Task, int64, error) {
 	return s.ListTasksForActor(ctx, executionapp.Actor{IsAdmin: true}, filter)
 }
 
-// ListTasksForActor 返回分页工作台节点，并按调用者填充权限标记。
-// ListTasksForActor returns paginated workspace nodes decorated with the caller's permission flags.
 func (s *Service) ListTasksForActor(ctx context.Context, actor executionapp.Actor, filter *TaskFilter) ([]*Task, int64, error) {
 	tasks, total, err := s.repo.ListTasks(ctx, filter)
 	if err != nil {
@@ -422,12 +439,10 @@ func (s *Service) ListTasksForActor(ctx context.Context, actor executionapp.Acto
 	return tasks, total, nil
 }
 
-// GetTask returns one workspace node.
 func (s *Service) GetTask(ctx context.Context, id uint) (*Task, error) {
 	return s.GetTaskForActor(ctx, executionapp.Actor{IsAdmin: true}, id)
 }
 
-// GetTaskForActor returns one workspace node decorated with actor permissions.
 func (s *Service) GetTaskForActor(ctx context.Context, actor executionapp.Actor, id uint) (*Task, error) {
 	if err := s.enforceSchedulerScope(ctx, id, 0); err != nil {
 		return nil, err
@@ -447,8 +462,6 @@ func (s *Service) GetTaskForActor(ctx context.Context, actor executionapp.Actor,
 	return task, nil
 }
 
-// GetTaskPermissionsForActor 只返回共享权限，不返回任务正文。
-// GetTaskPermissionsForActor returns sharing permissions without exposing task content.
 func (s *Service) GetTaskPermissionsForActor(ctx context.Context, actor executionapp.Actor, id uint) (*TaskPermissions, error) {
 	task, err := s.repo.GetTaskByID(ctx, id)
 	if err != nil {
@@ -460,8 +473,6 @@ func (s *Service) GetTaskPermissionsForActor(ctx context.Context, actor executio
 	return taskPermissionsForActor(task, actor), nil
 }
 
-// UpdateTaskPermissionsForActor 只修改共享字段，并返回修改前后的值供审计记录使用。
-// UpdateTaskPermissionsForActor changes only sharing fields and returns before/after values for audit.
 func (s *Service) UpdateTaskPermissionsForActor(ctx context.Context, actor executionapp.Actor, id uint, req *UpdateTaskPermissionsRequest) (*TaskPermissions, *TaskPermissions, error) {
 	task, err := s.repo.GetTaskByID(ctx, id)
 	if err != nil {
@@ -484,9 +495,7 @@ func (s *Service) UpdateTaskPermissionsForActor(ctx context.Context, actor execu
 		if err != nil {
 			return nil, nil, err
 		}
-		// access_level 与 is_public 同传时必须一致：is_public=true 覆盖 readonly/editable 两档，false 对应 private。
-		// access_level and is_public must agree when sent together: is_public=true covers both public levels,
-		// false corresponds to private.
+
 		if req.IsPublic != nil && *req.IsPublic != (level != TaskAccessLevelPrivate) {
 			return nil, nil, ErrInvalidTaskAccessLevel
 		}
@@ -497,8 +506,7 @@ func (s *Service) UpdateTaskPermissionsForActor(ctx context.Context, actor execu
 		if !*req.IsPublic {
 			level = TaskAccessLevelPrivate
 		} else if task.AccessLevel() == TaskAccessLevelPublicEditable {
-			// 旧客户端只回传 is_public=true 时不能误降级公开可协作的任务。
-			// Legacy clients echoing is_public=true must not silently downgrade a public-editable task.
+
 			level = TaskAccessLevelPublicEditable
 		}
 		definition["access_level"] = string(level)
@@ -517,8 +525,7 @@ func (s *Service) UpdateTaskPermissionsForActor(ctx context.Context, actor execu
 			seen[id] = struct{}{}
 			ids = append(ids, id)
 		}
-		// 在旧客户端仍读取 collaborators 期间，同时保留两个字段名。
-		// Keep both names while older clients still read `collaborators`.
+
 		definition["collaborators"] = ids
 		definition["collaborator_ids"] = ids
 	}
@@ -540,8 +547,6 @@ func canManageTaskPermissions(task *Task, actor executionapp.Actor) bool {
 	return task.CreatedBy == 0 || task.CreatedBy == uint(actor.UserID)
 }
 
-// preserveTaskPermissionFields 在正文更新时保留数据库中的共享字段。
-// preserveTaskPermissionFields keeps sharing fields from the stored task during content updates.
 func preserveTaskPermissionFields(original, updated JSONMap) JSONMap {
 	if updated == nil {
 		updated = JSONMap{}
@@ -573,12 +578,10 @@ func taskPermissionsForActor(task *Task, actor executionapp.Actor) *TaskPermissi
 	}
 }
 
-// GetTaskTree returns nested workspace nodes for the left tree.
 func (s *Service) GetTaskTree(ctx context.Context) ([]*TaskTreeNode, error) {
 	return s.GetTaskTreeForActor(ctx, executionapp.Actor{IsAdmin: true})
 }
 
-// GetTaskTreeForActor returns nested workspace nodes filtered and decorated with actor permissions.
 func (s *Service) GetTaskTreeForActor(ctx context.Context, actor executionapp.Actor) ([]*TaskTreeNode, error) {
 	if err := s.ensureRootFilesNested(ctx); err != nil {
 		return nil, err
@@ -639,12 +642,10 @@ func (s *Service) GetTaskTreeForActor(ctx context.Context, actor executionapp.Ac
 	return buildTaskTree(visibleTasks), nil
 }
 
-// UpdateTask updates one workspace node.
 func (s *Service) UpdateTask(ctx context.Context, id uint, req *UpdateTaskRequest) (*Task, error) {
 	return s.UpdateTaskForActor(ctx, executionapp.Actor{IsAdmin: true}, id, req)
 }
 
-// UpdateTaskForActor updates one workspace node after enforcing actor permissions.
 func (s *Service) UpdateTaskForActor(ctx context.Context, actor executionapp.Actor, id uint, req *UpdateTaskRequest) (*Task, error) {
 	task, err := s.repo.GetTaskByID(ctx, id)
 	if err != nil {
@@ -691,8 +692,7 @@ func (s *Service) UpdateTaskForActor(ctx context.Context, actor executionapp.Act
 	if err != nil {
 		return nil, err
 	}
-	// 任务正文更新不得修改共享字段；共享字段必须通过独立的权限接口修改。
-	// Task content updates must never change sharing fields; use the dedicated permissions API instead.
+
 	definition = preserveTaskPermissionFields(task.Definition, definition)
 	if err := s.rejectEnabledScheduleWhenBound(ctx, task.ID, definition); err != nil {
 		return nil, err
@@ -702,8 +702,7 @@ func (s *Service) UpdateTaskForActor(ctx context.Context, actor executionapp.Act
 		content = ""
 		jobName = ""
 	}
-	// 草稿文件允许空正文；发布/校验/提交仍要求非空。
-	// Draft files may have empty content; publish/validate/submit still require non-empty content.
+
 	task.ParentID = parentID
 	task.NodeType = nodeType
 	task.Name = name
@@ -719,6 +718,9 @@ func (s *Service) UpdateTaskForActor(ctx context.Context, actor executionapp.Act
 	if err := validateTaskDefinition(task.Definition); err != nil {
 		return nil, err
 	}
+	if err := s.validateTargetClusterAllowed(ctx, task.ClusterID); err != nil {
+		return nil, err
+	}
 	if err := s.repo.UpdateTask(ctx, task); err != nil {
 		return nil, err
 	}
@@ -726,12 +728,10 @@ func (s *Service) UpdateTaskForActor(ctx context.Context, actor executionapp.Act
 	return task, nil
 }
 
-// DeleteTask removes one workspace node and all nested descendants.
 func (s *Service) DeleteTask(ctx context.Context, id uint) error {
 	return s.DeleteTaskForActor(ctx, executionapp.Actor{IsAdmin: true}, id)
 }
 
-// DeleteTaskForActor removes one workspace node after verifying owner/admin rights.
 func (s *Service) DeleteTaskForActor(ctx context.Context, actor executionapp.Actor, id uint) error {
 	task, err := s.repo.GetTaskByID(ctx, id)
 	if err != nil {
@@ -780,8 +780,7 @@ func (s *Service) getTaskForExecution(ctx context.Context, id uint, draft *TaskD
 	if draft == nil {
 		return task, nil
 	}
-	// 兜底草稿缺失字段，优先保留已持久化任务的基础属性（名称、模式、格式、集群）。
-	// Fall back missing draft fields to preserved task metadata (name, mode, format, cluster).
+
 	draftName := draft.Name
 	if strings.TrimSpace(draftName) == "" {
 		draftName = task.Name
@@ -819,6 +818,11 @@ func (s *Service) getTaskForExecution(ctx context.Context, id uint, draft *TaskD
 	if err := validateTaskDefinition(definition); err != nil {
 		return nil, err
 	}
+	if draft != nil && draft.ClusterID > 0 {
+		if err := s.validateTargetClusterAllowed(ctx, draft.ClusterID); err != nil {
+			return nil, err
+		}
+	}
 	content, err := restoreMaskedTaskContent(format, task.Content.String(), draft.Content)
 	if err != nil {
 		return nil, err
@@ -841,12 +845,10 @@ func (s *Service) getTaskForExecution(ctx context.Context, id uint, draft *TaskD
 	return task, nil
 }
 
-// PublishTask snapshots current file definition and marks task as published.
 func (s *Service) PublishTask(ctx context.Context, id uint, comment string, createdBy uint) (*Task, *TaskVersion, error) {
 	return s.PublishTaskForActor(ctx, executionapp.Actor{UserID: uint64(createdBy), IsAdmin: true}, id, comment, createdBy)
 }
 
-// PublishTaskForActor snapshots current file definition after checking edit permission.
 func (s *Service) PublishTaskForActor(ctx context.Context, actor executionapp.Actor, id uint, comment string, createdBy uint) (*Task, *TaskVersion, error) {
 	var publishedTask *Task
 	var version *TaskVersion
@@ -898,7 +900,6 @@ func (s *Service) PublishTaskForActor(ctx context.Context, actor executionapp.Ac
 	return publishedTask, version, nil
 }
 
-// ListTaskVersions returns all immutable snapshots for one file task.
 func (s *Service) ListTaskVersions(ctx context.Context, id uint) ([]*TaskVersion, error) {
 	task, err := s.repo.GetTaskByID(ctx, id)
 	if err != nil {
@@ -911,12 +912,10 @@ func (s *Service) ListTaskVersions(ctx context.Context, id uint) ([]*TaskVersion
 	return s.repo.ListTaskVersionsByTaskID(ctx, id)
 }
 
-// ListTaskVersionsPaginated returns paginated immutable snapshots for one file task.
 func (s *Service) ListTaskVersionsPaginated(ctx context.Context, id uint, page, size int) ([]*TaskVersion, int64, error) {
 	return s.ListTaskVersionsPaginatedForActor(ctx, executionapp.Actor{IsAdmin: true}, id, page, size)
 }
 
-// ListTaskVersionsPaginatedForActor returns paginated snapshots after verifying view permission.
 func (s *Service) ListTaskVersionsPaginatedForActor(ctx context.Context, actor executionapp.Actor, id uint, page, size int) ([]*TaskVersion, int64, error) {
 	task, err := s.repo.GetTaskByID(ctx, id)
 	if err != nil {
@@ -932,12 +931,10 @@ func (s *Service) ListTaskVersionsPaginatedForActor(ctx context.Context, actor e
 	return s.repo.ListTaskVersionsByTaskIDPaginated(ctx, id, page, size)
 }
 
-// RollbackTaskVersion restores one immutable snapshot back to the editable task.
 func (s *Service) RollbackTaskVersion(ctx context.Context, id uint, versionID uint) (*Task, error) {
 	return s.RollbackTaskVersionForActor(ctx, executionapp.Actor{IsAdmin: true}, id, versionID)
 }
 
-// RollbackTaskVersionForActor restores snapshot after checking edit permission.
 func (s *Service) RollbackTaskVersionForActor(ctx context.Context, actor executionapp.Actor, id uint, versionID uint) (*Task, error) {
 	task, err := s.repo.GetTaskByID(ctx, id)
 	if err != nil {
@@ -971,12 +968,10 @@ func (s *Service) RollbackTaskVersionForActor(ctx context.Context, actor executi
 	return task, nil
 }
 
-// DeleteTaskVersion removes one immutable snapshot.
 func (s *Service) DeleteTaskVersion(ctx context.Context, id uint, versionID uint) error {
 	return s.DeleteTaskVersionForActor(ctx, executionapp.Actor{IsAdmin: true}, id, versionID)
 }
 
-// DeleteTaskVersionForActor removes one immutable snapshot after checking edit permission.
 func (s *Service) DeleteTaskVersionForActor(ctx context.Context, actor executionapp.Actor, id uint, versionID uint) error {
 	task, err := s.repo.GetTaskByID(ctx, id)
 	if err != nil {
@@ -992,7 +987,6 @@ func (s *Service) DeleteTaskVersionForActor(ctx context.Context, actor execution
 	return s.repo.DeleteTaskVersion(ctx, id, versionID)
 }
 
-// ValidateTaskForActor validates task after checking view permission.
 func (s *Service) ValidateTaskForActor(ctx context.Context, actor executionapp.Actor, id uint, draft *TaskDraftPayload) (*ValidateResult, error) {
 	task, err := s.repo.GetTaskByID(ctx, id)
 	if err != nil {
@@ -1004,7 +998,6 @@ func (s *Service) ValidateTaskForActor(ctx context.Context, actor executionapp.A
 	return s.ValidateTask(ctx, id, draft)
 }
 
-// TestTaskConnectionsForActor tests connections after checking run permission.
 func (s *Service) TestTaskConnectionsForActor(ctx context.Context, actor executionapp.Actor, id uint, draft *TaskDraftPayload) (*ValidateResult, error) {
 	task, err := s.repo.GetTaskByID(ctx, id)
 	if err != nil {
@@ -1016,7 +1009,6 @@ func (s *Service) TestTaskConnectionsForActor(ctx context.Context, actor executi
 	return s.TestTaskConnections(ctx, id, draft)
 }
 
-// BuildTaskDAGForActor builds DAG after checking view permission.
 func (s *Service) BuildTaskDAGForActor(ctx context.Context, actor executionapp.Actor, id uint, draft *TaskDraftPayload) (*DAGResult, error) {
 	task, err := s.repo.GetTaskByID(ctx, id)
 	if err != nil {
@@ -1028,7 +1020,6 @@ func (s *Service) BuildTaskDAGForActor(ctx context.Context, actor executionapp.A
 	return s.BuildTaskDAG(ctx, id, draft)
 }
 
-// ValidateTask validates current file content.
 func (s *Service) ValidateTask(ctx context.Context, id uint, draft *TaskDraftPayload) (*ValidateResult, error) {
 	task, err := s.getTaskForExecution(ctx, id, draft)
 	if err != nil {
@@ -1036,6 +1027,9 @@ func (s *Service) ValidateTask(ctx context.Context, id uint, draft *TaskDraftPay
 	}
 	if task.NodeType != TaskNodeTypeFile {
 		return nil, ErrTaskNotFile
+	}
+	if err := s.validateTargetClusterAllowed(ctx, task.ClusterID); err != nil {
+		return nil, err
 	}
 	errorsList := []string{}
 	warnings := []string{}
@@ -1048,6 +1042,9 @@ func (s *Service) ValidateTask(ctx context.Context, id uint, draft *TaskDraftPay
 	}
 	if task.ClusterID == 0 && taskExecutionMode(task) != "local" {
 		warnings = append(warnings, "cluster_id is empty, runtime submission will fail until a target cluster is selected")
+	}
+	if taskExecutionMode(task) == "local" && s.clusterIsKubernetes(ctx, task.ClusterID) {
+		errorsList = append(errorsList, "local execution mode is not supported for kubernetes clusters")
 	}
 	if s.configToolClient != nil && s.configToolResolver != nil && len(errorsList) == 0 {
 		endpoint, endpointErr := s.configToolResolver.ResolveConfigToolEndpoint(ctx, task.ClusterID, task.Definition)
@@ -1087,7 +1084,6 @@ func (s *Service) ValidateTask(ctx context.Context, id uint, draft *TaskDraftPay
 	}, nil
 }
 
-// TestTaskConnections validates connector connectivity for the task definition.
 func (s *Service) TestTaskConnections(ctx context.Context, id uint, draft *TaskDraftPayload) (*ValidateResult, error) {
 	task, err := s.getTaskForExecution(ctx, id, draft)
 	if err != nil {
@@ -1095,6 +1091,9 @@ func (s *Service) TestTaskConnections(ctx context.Context, id uint, draft *TaskD
 	}
 	if task.NodeType != TaskNodeTypeFile {
 		return nil, ErrTaskNotFile
+	}
+	if err := s.validateTargetClusterAllowed(ctx, task.ClusterID); err != nil {
+		return nil, err
 	}
 	req, err := s.buildConfigToolContentRequest(ctx, task, buildTaskVariableRuntime(task, ""))
 	if err != nil {
@@ -1139,7 +1138,6 @@ func (s *Service) TestTaskConnections(ctx context.Context, id uint, draft *TaskD
 	}, nil
 }
 
-// BuildTaskDAG returns DAG projection for the task definition.
 func (s *Service) BuildTaskDAG(ctx context.Context, id uint, draft *TaskDraftPayload) (*DAGResult, error) {
 	task, err := s.getTaskForExecution(ctx, id, draft)
 	if err != nil {
@@ -1147,6 +1145,9 @@ func (s *Service) BuildTaskDAG(ctx context.Context, id uint, draft *TaskDraftPay
 	}
 	if task.NodeType != TaskNodeTypeFile {
 		return nil, ErrTaskNotFile
+	}
+	if err := s.validateTargetClusterAllowed(ctx, task.ClusterID); err != nil {
+		return nil, err
 	}
 	if s.configToolClient != nil && s.configToolResolver != nil {
 		endpoint, err := s.configToolResolver.ResolveConfigToolEndpoint(ctx, task.ClusterID, task.Definition)
@@ -1181,8 +1182,6 @@ func (s *Service) BuildTaskDAG(ctx context.Context, id uint, draft *TaskDraftPay
 	return &DAGResult{Nodes: []JSONMap{{"id": fmt.Sprintf("task-%d", task.ID), "name": task.Name, "type": "pipeline"}}, Edges: []JSONMap{}}, nil
 }
 
-// toValidateChecks 将 proxy 校验条目转换为 sync 领域层契约。
-// toValidateChecks transforms proxy validation checks into sync domain checks.
 func toValidateChecks(items []ConfigToolValidationCheck) []ValidateCheck {
 	if len(items) == 0 {
 		return nil
@@ -1222,7 +1221,6 @@ func dedupeStrings(values []string) []string {
 	return result
 }
 
-// PreviewTask derives preview config then submits a debug run if possible.
 func (s *Service) PreviewTask(ctx context.Context, id uint, createdBy uint, opts *PreviewTaskRequest) (*JobInstance, error) {
 	var draft *TaskDraftPayload
 	if opts != nil {
@@ -1235,14 +1233,21 @@ func (s *Service) PreviewTask(ctx context.Context, id uint, createdBy uint, opts
 	if task.NodeType != TaskNodeTypeFile {
 		return nil, ErrTaskNotFile
 	}
-	now := time.Now()
+	if err := s.validateTargetClusterAllowed(ctx, task.ClusterID); err != nil {
+		return nil, err
+	}
+	if clusterObj := s.getClusterByID(ctx, task.ClusterID); clusterObj != nil && !clusterObj.Capabilities().SupportsPreview {
+		return nil, ErrPreviewUnsupportedForCluster
+	}
+	now := time.Now().UTC()
 	previewPlatformJobID := s.nextJobID()
 	instance := &JobInstance{
 		TaskID:        task.ID,
 		TaskVersion:   task.CurrentVersion,
+		ClusterID:     task.ClusterID,
 		RunType:       RunTypePreview,
 		Status:        JobStatusSuccess,
-		SubmitSpec:    JSONMap{"mode": task.Mode, "preview": true},
+		SubmitSpec:    JSONMap{"mode": task.Mode, "preview": true, "cluster_id": task.ClusterID},
 		ResultPreview: JSONMap{"rows": []map[string]interface{}{}},
 		StartedAt:     &now,
 		CreatedBy:     createdBy,
@@ -1360,8 +1365,6 @@ func (s *Service) ensurePreviewSession(ctx context.Context, task *Task, instance
 	return s.repo.CreatePreviewSession(ctx, session)
 }
 
-// GetPreviewSnapshot returns one incremental preview snapshot for a job instance.
-// GetPreviewSnapshot 返回一个作业实例的增量预览快照。
 func (s *Service) GetPreviewSnapshot(ctx context.Context, jobID uint, tablePath string) (*PreviewSnapshot, error) {
 	instance, err := s.GetJob(ctx, jobID)
 	if err != nil {
@@ -1388,8 +1391,7 @@ func (s *Service) GetPreviewSnapshot(ctx context.Context, jobID uint, tablePath 
 	if err != nil {
 		return nil, err
 	}
-	// 提取 Schema 声明的列顺序（来自 preview_content 或任务内容）
-	// Extract schema declared column order (from preview_content or task content)
+
 	schemaOrder := extractPreviewSchemaOrderFromJob(instance, "")
 	if len(schemaOrder) == 0 && instance != nil && instance.TaskID > 0 {
 		if task, taskErr := s.repo.GetTaskByID(ctx, instance.TaskID); taskErr == nil && task != nil {
@@ -1498,8 +1500,6 @@ func (s *Service) GetPreviewSnapshot(ctx context.Context, jobID uint, tablePath 
 	return snapshot, nil
 }
 
-// GetJobCheckpointSnapshot returns checkpoint overview/history for one job.
-// GetJobCheckpointSnapshot 返回单个作业的 checkpoint 概览与历史。
 func (s *Service) GetJobCheckpointSnapshot(
 	ctx context.Context,
 	jobID uint,
@@ -1516,29 +1516,93 @@ func (s *Service) GetJobCheckpointSnapshot(
 		PlatformJobID: strings.TrimSpace(instance.PlatformJobID),
 		EngineJobID:   strings.TrimSpace(instance.EngineJobID),
 		Status:        string(instance.Status),
+		Available:     false,
 		History:       []*EngineCheckpointRecord{},
 	}
 	if submitSpecExecutionMode(instance.SubmitSpec) == "local" {
 		snapshot.EmptyReason = "checkpoint_not_supported_local"
-		snapshot.Message = "Checkpoint overview is unavailable for local execution mode."
+		snapshot.Message = locale.Pick(
+			ctx,
+			"本地执行模式不支持 Checkpoint 概览。",
+			"Checkpoint overview is unavailable for local execution mode.",
+		)
 		return snapshot, nil
+	}
+	if isApplicationJob(instance) {
+		if isFinalNormalizedJobStatus(instance.Status) {
+			snapshot.EmptyReason = "checkpoint_job_finished"
+			snapshot.Message = locale.Pick(
+				ctx,
+				"K8s Application 作业已结束，临时 Master Pod 已退出，实时 Checkpoint 概览不可用。",
+				"K8s Application job has finished and its ephemeral Master Pod is no longer running; live checkpoint overview is unavailable.",
+			)
+			return snapshot, nil
+		}
+		if s.resolveApplicationJobAccessMode(ctx, instance) == k8s.AccessModeExternal && !s.hasApplicationRestNodePortService(ctx, instance) {
+			snapshot.EmptyReason = "checkpoint_endpoint_unreachable"
+			snapshot.Message = locale.Pick(
+				ctx,
+				"当前 K8s 接入模式为外部访问，控制面无法直连作业临时 Master Pod，实时 Checkpoint 概览不可用。",
+				"Live checkpoint overview is unavailable in external access mode because the control plane cannot directly reach ephemeral job Master Pods.",
+			)
+			return snapshot, nil
+		}
 	}
 	if s.engineClient == nil || strings.TrimSpace(instance.EngineJobID) == "" {
 		snapshot.EmptyReason = "checkpoint_not_ready"
-		snapshot.Message = "Checkpoint overview is not ready yet."
+		snapshot.Message = locale.Pick(
+			ctx,
+			"Checkpoint 概览尚未就绪。",
+			"Checkpoint overview is not ready yet.",
+		)
 		return snapshot, nil
 	}
 	endpoint := s.resolveJobEngineEndpoint(ctx, instance)
 	if endpoint == nil {
+		if isApplicationJob(instance) {
+			snapshot.EmptyReason = "checkpoint_endpoint_unreachable"
+			snapshot.Message = locale.Pick(
+				ctx,
+				"当前无法连接到 K8s Application 作业 Master HTTP 端点，实时 Checkpoint 概览不可用。",
+				"K8s Application Master HTTP endpoint is currently unavailable; live checkpoint overview cannot be queried.",
+			)
+			return snapshot, nil
+		}
 		snapshot.EmptyReason = "checkpoint_not_ready"
-		snapshot.Message = "Checkpoint endpoint is unavailable."
+		snapshot.Message = locale.Pick(
+			ctx,
+			"Checkpoint 端点暂不可用。",
+			"Checkpoint endpoint is unavailable.",
+		)
+		return snapshot, nil
+	}
+	if isEngineEndpointV1(endpoint) {
+		snapshot.EmptyReason = "checkpoint_v1_unsupported"
+		snapshot.Message = locale.Pick(
+			ctx,
+			"当前作业运行在 REST V1（5801）兼容模式，不含 Checkpoint 概览与历史接口，需 SeaTunnel 3.1.0 后续版本开启 REST V2 端口。",
+			"This job is using REST V1 (5801) compatibility mode, which does not expose checkpoint overview or history endpoints; SeaTunnel versions after 3.1.0 support enabling the REST V2 port.",
+		)
 		return snapshot, nil
 	}
 	overview, overviewErr := s.engineClient.GetJobCheckpointOverview(ctx, endpoint, instance.EngineJobID)
 	if overviewErr != nil {
 		if isCheckpointFeatureUnsupported(overviewErr) {
 			snapshot.EmptyReason = "checkpoint_unsupported"
-			snapshot.Message = "Checkpoint overview is only supported on SeaTunnel >= 2.3.13. Please upgrade the cluster version."
+			snapshot.Message = locale.Pick(
+				ctx,
+				"仅 SeaTunnel 2.3.13 及以上版本支持 Checkpoint 概览，请升级集群版本。",
+				"Checkpoint overview is only supported on SeaTunnel >= 2.3.13. Please upgrade the cluster version.",
+			)
+			return snapshot, nil
+		}
+		if isCheckpointEndpointUnavailable(overviewErr) || isApplicationJob(instance) {
+			snapshot.EmptyReason = "checkpoint_endpoint_unreachable"
+			snapshot.Message = locale.Pick(
+				ctx,
+				"引擎 Checkpoint HTTP 端点当前不可达（端口未开启或无访问权限），实时 Checkpoint 概览不可用。",
+				"Engine checkpoint HTTP endpoint is currently unreachable (port disabled or access denied); live checkpoint overview is unavailable.",
+			)
 			return snapshot, nil
 		}
 		return nil, overviewErr
@@ -1547,17 +1611,39 @@ func (s *Service) GetJobCheckpointSnapshot(
 	if historyErr != nil {
 		if isCheckpointFeatureUnsupported(historyErr) {
 			snapshot.EmptyReason = "checkpoint_unsupported"
-			snapshot.Message = "Checkpoint history is only supported on SeaTunnel >= 2.3.13. Please upgrade the cluster version."
+			snapshot.Message = locale.Pick(
+				ctx,
+				"仅 SeaTunnel 2.3.13 及以上版本支持 Checkpoint 历史，请升级集群版本。",
+				"Checkpoint history is only supported on SeaTunnel >= 2.3.13. Please upgrade the cluster version.",
+			)
 			snapshot.Overview = overview
 			return snapshot, nil
 		}
+		if isCheckpointEndpointUnavailable(historyErr) || isApplicationJob(instance) {
+			snapshot.EmptyReason = "checkpoint_endpoint_unreachable"
+			snapshot.Message = locale.Pick(
+				ctx,
+				"引擎 Checkpoint 历史端点当前不可达（端口未开启或无访问权限），Checkpoint 历史暂不可用。",
+				"Engine checkpoint history endpoint is currently unreachable (port disabled or access denied); checkpoint history is unavailable.",
+			)
+			return snapshot, nil
+		}
 		return nil, historyErr
+	}
+	if history == nil {
+		history = []*EngineCheckpointRecord{}
 	}
 	snapshot.Overview = overview
 	snapshot.History = history
 	if overview == nil || len(overview.Pipelines) == 0 {
 		snapshot.EmptyReason = "checkpoint_not_ready"
-		snapshot.Message = "No checkpoint records have been reported for this job yet."
+		snapshot.Message = locale.Pick(
+			ctx,
+			"当前作业尚未上报任何 Checkpoint 记录。",
+			"No checkpoint records have been reported for this job yet.",
+		)
+	} else {
+		snapshot.Available = true
 	}
 	return snapshot, nil
 }
@@ -1566,10 +1652,58 @@ func isCheckpointFeatureUnsupported(err error) bool {
 	if err == nil {
 		return false
 	}
+	var httpErr *engineHTTPStatusError
+	if errors.As(err, &httpErr) && httpErr.statusCode == http.StatusNotFound {
+		return true
+	}
 	message := strings.ToLower(strings.TrimSpace(err.Error()))
 	return strings.Contains(message, "status=404") ||
 		strings.Contains(message, "no context found") ||
 		strings.Contains(message, "not supported by legacy engine api")
+}
+
+func isCheckpointEndpointUnavailable(err error) bool {
+	if err == nil {
+		return false
+	}
+	if isEngineTransportError(err) {
+		return true
+	}
+	var httpErr *engineHTTPStatusError
+	if errors.As(err, &httpErr) {
+		switch httpErr.statusCode {
+		case http.StatusUnauthorized,
+			http.StatusForbidden,
+			http.StatusBadGateway,
+			http.StatusServiceUnavailable,
+			http.StatusGatewayTimeout:
+			return true
+		}
+	}
+	lower := strings.ToLower(strings.TrimSpace(err.Error()))
+	for _, token := range []string{
+		"engine base url is required",
+		"engine client is not configured",
+		"status=401",
+		"status=403",
+		"status=502",
+		"status=503",
+		"status=504",
+		"pods/proxy",
+		"services/proxy",
+		"is forbidden",
+		"connection refused",
+		"connection reset",
+		"i/o timeout",
+		"no such host",
+		"network is unreachable",
+		"context deadline exceeded",
+	} {
+		if strings.Contains(lower, token) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Service) cleanupExpiredPreviewSessions(ctx context.Context, ttl time.Duration) error {
@@ -1625,13 +1759,10 @@ func (s *Service) stopTimedOutPreviewSessions(ctx context.Context) error {
 	return nil
 }
 
-// SubmitTask creates one formal run instance with platform-managed job id.
 func (s *Service) SubmitTask(ctx context.Context, id uint, createdBy uint, draft *TaskDraftPayload) (*JobInstance, error) {
 	return s.SubmitTaskWithOptions(ctx, id, createdBy, &SubmitOptions{Draft: draft})
 }
 
-// SubmitTaskWithOptions 按本次覆盖项提交作业；同一 external_ref 运行中则接管。
-// SubmitTaskWithOptions submits a job with per-run overrides and attaches when the same external_ref is still running.
 func (s *Service) SubmitTaskWithOptions(ctx context.Context, id uint, createdBy uint, opts *SubmitOptions) (*JobInstance, error) {
 	if err := s.enforceSchedulerScope(ctx, id, 0); err != nil {
 		return nil, err
@@ -1655,6 +1786,9 @@ func (s *Service) submitNewTask(ctx context.Context, id uint, createdBy uint, op
 	if task.NodeType != TaskNodeTypeFile {
 		return nil, ErrTaskNotFile
 	}
+	if err := s.validateTargetClusterAllowed(ctx, task.ClusterID); err != nil {
+		return nil, err
+	}
 	binding, err := s.repo.GetSchedulerBindingByTaskID(ctx, task.ID)
 	if err != nil {
 		return nil, err
@@ -1669,8 +1803,7 @@ func (s *Service) submitNewTask(ctx context.Context, id uint, createdBy uint, op
 		runType = RunTypeSchedule
 		dolphinTriggered = true
 	}
-	// Dolphin / CLI 不带草稿时必须跑已发布快照；UI 带草稿的手动运行仍可用编辑器内容。
-	// Dolphin / CLI submits without a draft must run the published snapshot; UI draft runs may still use editor content.
+
 	if dolphinTriggered || opts.Draft == nil {
 		published, err := s.taskFromCurrentPublishedVersion(ctx, task)
 		if err != nil {
@@ -1680,6 +1813,10 @@ func (s *Service) submitNewTask(ctx context.Context, id uint, createdBy uint, op
 	}
 	runtime := buildTaskVariableRuntimeWithOptions(task, jobID, opts, binding)
 	if taskExecutionMode(task) == "local" {
+
+		if s.clusterIsKubernetes(ctx, task.ClusterID) {
+			return nil, fmt.Errorf("sync: local execution mode is not supported for kubernetes clusters")
+		}
 		body, format, jobName, buildErr := s.buildSubmitPayload(ctx, task, runtime)
 		if buildErr != nil {
 			return nil, buildErr
@@ -1689,7 +1826,6 @@ func (s *Service) submitNewTask(ctx context.Context, id uint, createdBy uint, op
 	return s.submitTaskInstance(ctx, task, createdBy, runType, jobID, false, nil, opts, runtime)
 }
 
-// RecoverJob recreates a run using the original platform job id as savepoint recovery source.
 func (s *Service) RecoverJob(ctx context.Context, sourceJobID uint, createdBy uint, draft *TaskDraftPayload) (*JobInstance, error) {
 	source, err := s.repo.GetJobInstanceByID(ctx, sourceJobID)
 	if err != nil {
@@ -1712,6 +1848,9 @@ func (s *Service) RecoverJob(ctx context.Context, sourceJobID uint, createdBy ui
 	if task.NodeType != TaskNodeTypeFile {
 		return nil, ErrTaskNotFile
 	}
+	if err := s.validateTargetClusterAllowed(ctx, task.ClusterID); err != nil {
+		return nil, err
+	}
 	if draft != nil && task.CurrentVersion == 0 {
 		return nil, ErrTaskNotPublished
 	}
@@ -1721,6 +1860,14 @@ func (s *Service) RecoverJob(ctx context.Context, sourceJobID uint, createdBy ui
 	if err := s.guardSubmitOutcomePending(ctx, task.ID); err != nil {
 		return nil, err
 	}
+
+	recoverPlatformJobID := strings.TrimSpace(source.PlatformJobID)
+	var recoverOpts *SubmitOptions
+	if backend, _ := s.applicationBackendForCluster(ctx, task.ClusterID); backend != nil {
+		recoverPlatformJobID = s.nextJobID()
+		restoreFrom := defaultString(strings.TrimSpace(source.EngineJobID), strings.TrimSpace(source.PlatformJobID))
+		recoverOpts = &SubmitOptions{RestoreJobID: restoreFrom}
+	}
 	if draft == nil {
 		submittedContent := strings.TrimSpace(stringValue(source.SubmitSpec, "submitted_content"))
 		if submittedContent != "" {
@@ -1729,17 +1876,17 @@ func (s *Service) RecoverJob(ctx context.Context, sourceJobID uint, createdBy ui
 				task,
 				createdBy,
 				RunTypeRecover,
-				strings.TrimSpace(source.PlatformJobID),
+				recoverPlatformJobID,
 				true,
 				&source.ID,
 				[]byte(submittedContent),
 				normalizeSubmitFormat(stringValue(source.SubmitSpec, "submitted_format", "format")),
 				strings.TrimSpace(stringValue(source.SubmitSpec, "job_name")),
-				nil,
+				recoverOpts,
 			)
 		}
 	}
-	return s.submitTaskInstance(ctx, task, createdBy, RunTypeRecover, strings.TrimSpace(source.PlatformJobID), true, &source.ID, nil, nil)
+	return s.submitTaskInstance(ctx, task, createdBy, RunTypeRecover, recoverPlatformJobID, true, &source.ID, recoverOpts, nil)
 }
 
 func (s *Service) submitTaskInstance(ctx context.Context, task *Task, createdBy uint, runType RunType, platformJobID string, startWithSavepoint bool, recoveredFrom *uint, opts *SubmitOptions, runtime *taskVariableRuntime) (*JobInstance, error) {
@@ -1766,11 +1913,27 @@ func (s *Service) submitTaskInstance(ctx context.Context, task *Task, createdBy 
 }
 
 func (s *Service) submitTaskInstanceWithPayload(ctx context.Context, task *Task, createdBy uint, runType RunType, platformJobID string, startWithSavepoint bool, recoveredFrom *uint, submitBody []byte, submitFormat string, jobName string, opts *SubmitOptions) (*JobInstance, error) {
-	// 调用方断开（关页面、CLI 超时）不能打断已发出的提交：引擎可能已收到作业，必须留下记录。
-	// A caller disconnect must not abort an in-flight submit: the engine may already have the job, so it must be recorded.
+
+	if backend, template := s.applicationBackendForCluster(ctx, task.ClusterID); backend != nil && template != nil {
+		return s.submitApplicationTaskInstance(
+			ctx,
+			backend,
+			template,
+			task,
+			createdBy,
+			runType,
+			platformJobID,
+			startWithSavepoint,
+			recoveredFrom,
+			submitBody,
+			submitFormat,
+			jobName,
+			opts,
+		)
+	}
+
 	ctx = context.WithoutCancel(ctx)
-	// 集群提交统一在这里注入实时可观测性（运行/恢复/定时都会经过），本地执行不走这条路径。
-	// Cluster submits inject realtime observability here (run/recover/schedule all pass through); local runs do not.
+
 	submitBody, observability := s.applyObservabilityInjection(ctx, task, submitBody, submitFormat)
 	now := time.Now()
 	instance := &JobInstance{
@@ -1792,8 +1955,7 @@ func (s *Service) submitTaskInstanceWithPayload(ctx context.Context, task *Task,
 			"platform_job_id":      platformJobID,
 			"start_with_savepoint": startWithSavepoint,
 			"observability":        observability.toMap(),
-			// 停止超时随运行时的任务版本固定下来，之后停止时直接读取。
-			// The stop timeout is pinned to the task version of this run and read back when stopping.
+
 			submitStopTimeoutSecsKey: int(effectiveStopTimeout(task) / time.Second),
 		},
 		StartedAt: &now,
@@ -1819,8 +1981,7 @@ func (s *Service) submitTaskInstanceWithPayload(ctx context.Context, task *Task,
 		resp, err := s.engineClient.Submit(ctx, &EngineSubmitRequest{Endpoint: endpoint, Format: submitFormat, JobID: platformJobID, JobName: jobName, StartWithSavepoint: startWithSavepoint, Body: submitBody})
 		err = s.classifySubmitError(ctx, task.ClusterID, err)
 		if err != nil {
-			// 结果未知：先登记 pending 作业交给对账确认，不当作失败，也不登记事件通道预期。
-			// Unknown outcome: record a pending job for reconcile to confirm; not a failure, and no event expectation.
+
 			var unknownErr *EngineCallUnknownError
 			if errors.As(err, &unknownErr) && strings.TrimSpace(platformJobID) != "" {
 				return s.recordUnknownSubmitOutcome(ctx, task, instance, endpoint, unknownErr)
@@ -1849,15 +2010,12 @@ func (s *Service) submitTaskInstanceWithPayload(ctx context.Context, task *Task,
 	if err := s.repo.CreateJobInstance(ctx, instance); err != nil {
 		return nil, err
 	}
-	// 事件通道健康时登记"应在 45 秒内收到状态事件"的预期，用来发现通道失效。
-	// With a healthy event channel, expect a status event within 45s so a broken channel is detected.
+
 	s.registerEventExpectation(ctx, instance, task.ClusterID)
 	s.reportSubmitSucceeded(ctx, task, instance)
 	return instance, nil
 }
 
-// ListJobs returns paginated job instances from the database without hitting the engine.
-// ListJobs 只读数据库返回分页作业，不再同步刷新 SeaTunnel。
 func (s *Service) ListJobs(ctx context.Context, filter *JobFilter) ([]*JobInstance, int64, error) {
 	jobs, total, err := s.repo.ListJobInstances(ctx, filter)
 	if err != nil {
@@ -1869,14 +2027,10 @@ func (s *Service) ListJobs(ctx context.Context, filter *JobFilter) ([]*JobInstan
 	return jobs, total, nil
 }
 
-// GetJob returns one job instance from the database without hitting the engine.
-// GetJob 只读数据库返回单个作业，不再同步刷新 SeaTunnel。
 func (s *Service) GetJob(ctx context.Context, id uint) (*JobInstance, error) {
 	return s.repo.GetJobInstanceByID(ctx, id)
 }
 
-// RefreshJobByID 主动从引擎刷新一条作业（?fresh=1 或对账器补详情时使用）。
-// RefreshJobByID actively refreshes one job from the engine (?fresh=1 or reconciler detail fetch).
 func (s *Service) RefreshJobByID(ctx context.Context, id uint) (*JobInstance, error) {
 	instance, err := s.repo.GetJobInstanceByID(ctx, id)
 	if err != nil {
@@ -1885,11 +2039,8 @@ func (s *Service) RefreshJobByID(ctx context.Context, id uint) (*JobInstance, er
 	return s.refreshJobInstance(ctx, instance)
 }
 
-// CancelJob 请求真实停止作业，并在确认停止前保留取消中间状态。
-// CancelJob requests a real stop and keeps intermediate cancellation states until the stop is confirmed.
 func (s *Service) CancelJob(ctx context.Context, id uint, stopWithSavepoint bool) (*JobInstance, error) {
-	// 停止请求发出后与调用方解绑，保证取消状态和截止时间一定落库。
-	// Detach from the caller once stopping so the cancellation state and deadline are always persisted.
+
 	ctx = context.WithoutCancel(ctx)
 	instance, err := s.repo.GetJobInstanceByID(ctx, id)
 	if err != nil {
@@ -1899,24 +2050,35 @@ func (s *Service) CancelJob(ctx context.Context, id uint, stopWithSavepoint bool
 		return nil, ErrJobAlreadyFinished
 	}
 	if instance.Status == JobStatusCancelRequested || instance.Status == JobStatusCancelling || instance.Status == JobStatusDoingSavepoint {
-		// 如果此前处于带 Savepoint 的停止中（如 DOING_SAVEPOINT），而当前请求普通停止（!stopWithSavepoint），
-		// 则用户意图放弃 Savepoint 强制停止，予以打破死锁并强制结束。
+
 		isDoingSavepoint := strings.EqualFold(strings.TrimSpace(stringValue(instance.ResultPreview, "job_status")), "DOING_SAVEPOINT")
 		if !stopWithSavepoint && isDoingSavepoint {
-			now := time.Now()
+			now := time.Now().UTC()
 			if submitSpecExecutionMode(instance.SubmitSpec) == "local" {
 				_ = s.stopLocalJob(ctx, instance)
+			} else if isApplicationJob(instance) {
+				if backend, template := s.applicationBackendForJob(ctx, instance); backend != nil && template != nil {
+					_, _ = backend.Cancel(ctx, template, instance, false)
+				}
+				if ephID := uintValue(instance.SubmitSpec, submitSpecEphemeralClusterID); ephID > 0 && s.appClusterProvider != nil {
+					_ = s.appClusterProvider.UpdateEphemeralAppClusterStatus(ctx, ephID, clusterapp.ClusterStatusStopped, "", "", &now)
+				}
 			} else if s.engineClient != nil && strings.TrimSpace(instance.EngineJobID) != "" {
 				if endpoint := s.resolveJobEngineEndpoint(ctx, instance); endpoint != nil {
 					_ = s.engineClient.StopJob(ctx, endpoint, instance.EngineJobID, false)
 				}
 			}
 			instance.Status = JobStatusCanceled
+			instance.ErrorMessage = ""
 			instance.FinishedAt = &now
 			if instance.ResultPreview == nil {
 				instance.ResultPreview = JSONMap{}
 			}
 			instance.ResultPreview["job_status"] = "CANCELED"
+			if isApplicationJob(instance) {
+				s.archiveApplicationTerminalSnapshots(ctx, instance, "")
+				s.untrackFastReconcileAppJob(instance.ID)
+			}
 			_ = s.repo.UpdateJobStatus(ctx, instance.ID, []JobStatus{JobStatusCancelRequested, JobStatusCancelling, JobStatusDoingSavepoint}, map[string]any{
 				"status":         instance.Status,
 				"finished_at":    instance.FinishedAt,
@@ -1929,7 +2091,7 @@ func (s *Service) CancelJob(ctx context.Context, id uint, stopWithSavepoint bool
 		return instance, nil
 	}
 	previousStatus := instance.Status
-	s.applyCancelDeadline(ctx, instance, time.Now())
+	s.applyCancelDeadline(ctx, instance, time.Now().UTC())
 	if err := s.repo.UpdateJobStatus(ctx, instance.ID, []JobStatus{JobStatusPending, JobStatusRunning}, map[string]any{
 		"status":         JobStatusCancelRequested,
 		"error_message":  "",
@@ -1941,6 +2103,7 @@ func (s *Service) CancelJob(ctx context.Context, id uint, stopWithSavepoint bool
 		return nil, err
 	}
 	instance.Status = JobStatusCancelRequested
+	instance.ErrorMessage = ""
 
 	targetStatus := JobStatusCancelling
 	var stopUnknownErr error
@@ -1950,6 +2113,28 @@ func (s *Service) CancelJob(ctx context.Context, id uint, stopWithSavepoint bool
 			return nil, err
 		}
 		targetStatus = JobStatusCanceled
+	} else if isApplicationJob(instance) {
+		backend, template := s.applicationBackendForJob(ctx, instance)
+		if backend == nil || template == nil {
+			s.restoreJobAfterCancelFailure(ctx, instance, previousStatus)
+			return nil, ErrExecutionTargetUnavailable
+		}
+		cancelOut, cancelErr := backend.Cancel(ctx, template, instance, stopWithSavepoint)
+		if cancelErr != nil {
+			s.restoreJobAfterCancelFailure(ctx, instance, previousStatus)
+			return nil, cancelErr
+		}
+		if cancelOut != nil && cancelOut.Completed {
+			targetStatus = JobStatusCanceled
+			s.archiveApplicationTerminalSnapshots(ctx, instance, "")
+			s.untrackFastReconcileAppJob(instance.ID)
+			if ephID := uintValue(instance.SubmitSpec, submitSpecEphemeralClusterID); ephID > 0 && s.appClusterProvider != nil {
+				doneAt := time.Now().UTC()
+				_ = s.appClusterProvider.UpdateEphemeralAppClusterStatus(ctx, ephID, clusterapp.ClusterStatusStopped, "", "", &doneAt)
+			}
+		} else if stopWithSavepoint {
+			targetStatus = JobStatusDoingSavepoint
+		}
 	} else {
 		if s.engineClient == nil || strings.TrimSpace(instance.EngineJobID) == "" {
 			s.restoreJobAfterCancelFailure(ctx, instance, previousStatus)
@@ -1961,8 +2146,7 @@ func (s *Service) CancelJob(ctx context.Context, id uint, stopWithSavepoint bool
 			return nil, ErrExecutionTargetUnavailable
 		}
 		if err := s.engineClient.StopJob(ctx, endpoint, instance.EngineJobID, stopWithSavepoint); err != nil {
-			// 停止结果未知：引擎可能已经在停，保持停止中交给对账确认，不恢复成运行中。
-			// Unknown stop outcome: the engine may already be stopping, so stay cancelling for reconcile to confirm.
+
 			if !errors.Is(err, ErrEngineCallOutcomeUnknown) {
 				s.restoreJobAfterCancelFailure(ctx, instance, previousStatus)
 				return nil, err
@@ -1973,9 +2157,10 @@ func (s *Service) CancelJob(ctx context.Context, id uint, stopWithSavepoint bool
 		}
 	}
 
-	now := time.Now()
+	now := time.Now().UTC()
 	instance.Status = targetStatus
-	if targetStatus == JobStatusCancelling {
+	instance.ErrorMessage = ""
+	if !isFinalNormalizedJobStatus(targetStatus) {
 		instance.FinishedAt = nil
 		instance.ResultPreview = mergeJobRuntimeInfo(instance.ResultPreview, &EngineJobInfo{
 			JobID:     instance.EngineJobID,
@@ -1988,7 +2173,7 @@ func (s *Service) CancelJob(ctx context.Context, id uint, stopWithSavepoint bool
 			JobID:        instance.EngineJobID,
 			JobName:      strings.TrimSpace(stringValue(instance.SubmitSpec, "job_name")),
 			JobStatus:    "CANCELED",
-			FinishedTime: now.Format(time.DateTime),
+			FinishedTime: now.Format(time.RFC3339),
 		})
 	}
 	if stopUnknownErr != nil {
@@ -2001,9 +2186,7 @@ func (s *Service) CancelJob(ctx context.Context, id uint, stopWithSavepoint bool
 		"result_preview": instance.ResultPreview,
 		"error_message":  "",
 	}); err != nil {
-		// 停止请求回复慢时，事件刷新或对账可能已经先把作业推进到终态；这说明停止已生效，返回最新状态而不是报冲突。
-		// When the stop reply is slow, an event refresh or reconcile may already have moved the job to a terminal
-		// state; the stop took effect, so return the latest row instead of a conflict.
+
 		if errors.Is(err, ErrJobStatusChanged) {
 			return s.repo.GetJobInstanceByID(ctx, id)
 		}
@@ -2518,12 +2701,83 @@ func (s *Service) derivePreviewPayload(ctx context.Context, task *Task, platform
 	return []byte(resp.Content), normalizeSubmitFormat(resp.ContentFormat), resp, nil
 }
 
+func (s *Service) resolveClusterCallbackBaseURL(ctx context.Context, clusterID uint) string {
+	base := ""
+	if s.clusterK8sCallbackProvider != nil && s.clusterK8sCallbackProvider.IsKubernetesCluster(ctx, clusterID) {
+		if override, err := s.clusterK8sCallbackProvider.GetK8sSTXCallbackURL(ctx, clusterID); err == nil {
+			base = strings.TrimRight(strings.TrimSpace(override), "/")
+		}
+	}
+	if base == "" && s.clusterIsKubernetes(ctx, clusterID) {
+		if c := s.getClusterByID(ctx, clusterID); c != nil {
+			if spec := c.K8sCompanionProxyConfig(); spec != nil && strings.TrimSpace(spec.STXCallbackURL) != "" {
+				base = strings.TrimRight(strings.TrimSpace(spec.STXCallbackURL), "/")
+			}
+		}
+	}
+	if base == "" && config.Config != nil {
+		base = strings.TrimRight(strings.TrimSpace(config.GetExternalURL()), "/")
+	}
+	if base == "" {
+		return ""
+	}
+	return normalizeCallbackBase(base)
+}
+
+func (s *Service) rewritePreviewHTTPSinkForCluster(ctx context.Context, clusterID uint, httpSink map[string]interface{}) map[string]interface{} {
+	if !s.clusterIsKubernetes(ctx, clusterID) {
+		return httpSink
+	}
+	cloned := cloneAnyMap(httpSink)
+	rawURL, _ := cloned["url"].(string)
+	rawURL = strings.TrimSpace(rawURL)
+	var parsedRaw *url.URL
+	needsRewrite := rawURL == ""
+	if !needsRewrite {
+		parsed, err := url.Parse(rawURL)
+		if err != nil {
+			return cloned
+		}
+		parsedRaw = parsed
+		needsRewrite = strings.TrimSpace(parsed.Host) == "" || isLoopbackCallbackHost(parsed.Hostname())
+	}
+	if !needsRewrite {
+		return cloned
+	}
+	callbackBase := s.resolveClusterCallbackBaseURL(ctx, clusterID)
+	if callbackBase == "" {
+		return cloned
+	}
+	parsedBase, err := url.Parse(callbackBase)
+	if err != nil || strings.TrimSpace(parsedBase.Host) == "" || isLoopbackCallbackHost(parsedBase.Hostname()) {
+		return cloned
+	}
+	path := "/api/v1/sync/preview/collect"
+	rawQuery := ""
+	if parsedRaw != nil {
+		if trimmedPath := strings.TrimSpace(parsedRaw.Path); trimmedPath != "" && trimmedPath != "/" {
+			if strings.HasPrefix(trimmedPath, "/") {
+				path = trimmedPath
+			} else {
+				path = "/" + trimmedPath
+			}
+		}
+		rawQuery = parsedRaw.RawQuery
+	}
+	parsedBase.Path = strings.TrimRight(parsedBase.Path, "/") + path
+	parsedBase.RawQuery = rawQuery
+	parsedBase.Fragment = ""
+	cloned["url"] = parsedBase.String()
+	return cloned
+}
+
 func (s *Service) buildConfigToolPreviewRequest(ctx context.Context, task *Task, platformJobID string, opts *PreviewTaskRequest) (*ConfigToolPreviewRequest, error) {
 	contentReq, err := s.buildConfigToolContentRequest(ctx, task, buildTaskVariableRuntime(task, platformJobID))
 	if err != nil {
 		return nil, err
 	}
 	httpSink := mapValue(task.Definition, "preview_http_sink", "http_sink")
+	httpSink = s.rewritePreviewHTTPSinkForCluster(ctx, task.ClusterID, httpSink)
 	if len(httpSink) == 0 {
 		return nil, ErrPreviewHTTPSinkEmpty
 	}
@@ -2612,8 +2866,6 @@ func injectPreviewCollectIdentifiers(httpSink map[string]interface{}, platformJo
 	return cloned
 }
 
-// normalizePreviewCollectRequest 解析并规范化预览收集请求及原始请求体中的列顺序。
-// normalizePreviewCollectRequest parses and normalizes preview collect request and raw body column ordering.
 func normalizePreviewCollectRequest(req *PreviewCollectRequest, rawBody []byte) {
 	if req == nil {
 		return
@@ -2670,8 +2922,6 @@ func normalizePreviewCollectRequest(req *PreviewCollectRequest, rawBody []byte) 
 	normalizePreviewRowsAndDataset(req, rawOrderedKeys)
 }
 
-// normalizePreviewRowsAndDataset 规范化预览上报请求的行数据、数据集名和列顺序。
-// normalizePreviewRowsAndDataset normalizes preview collect request rows, dataset name, and column order.
 func normalizePreviewRowsAndDataset(req *PreviewCollectRequest, rawOrderedKeys ...[]string) {
 	if req == nil || len(req.Rows) == 0 {
 		return
@@ -2813,8 +3063,7 @@ func parseEngineJobTime(ctx context.Context, value string, clusterID uint) *time
 	}
 	loc := timex.SeatunnelLocationForCluster(ctx, clusterID)
 	for _, layout := range layouts {
-		// 引擎返回的无偏移时间按该集群 SeaTunnel 节点时区解释，统一转为 UTC。
-		// Naive engine times use that cluster's SeaTunnel node zone and are stored as UTC.
+
 		if parsed, err := time.ParseInLocation(layout, trimmed, loc); err == nil {
 			resolved := parsed.UTC()
 			return &resolved
@@ -2837,14 +3086,22 @@ func (s *Service) refreshJobInstance(ctx context.Context, instance *JobInstance)
 		}
 		return refreshed, nil
 	}
+	if isApplicationJob(instance) {
+		refreshed, err := s.refreshApplicationJob(ctx, instance)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.syncPreviewSessionTerminalState(ctx, refreshed); err != nil {
+			return nil, err
+		}
+		return refreshed, nil
+	}
 	if s.engineClient == nil || strings.TrimSpace(instance.EngineJobID) == "" {
 		return instance, nil
 	}
 	if isFinalNormalizedJobStatus(instance.Status) {
 		jobStatus := strings.ToUpper(strings.TrimSpace(stringValue(instance.ResultPreview, "job_status")))
-		// Skip only after a true final metrics block exists. Mid-run snapshot/metrics alone must not freeze refresh.
-		// Failed jobs still waiting for the engine's late errorMsg are not skipped.
-		// 仅在已有终态指标块时跳过；只有中途 snapshot/metrics 时继续补拉 job-info；还在等引擎补错误信息的失败作业也不跳过。
+
 		if (jobStatus == "" || isFinalEngineJobStatus(jobStatus)) && hasFinalMetricsLog(instance.ResultPreview) &&
 			!awaitingEngineErrorMessage(instance, time.Now()) {
 			return instance, nil
@@ -2854,9 +3111,7 @@ func (s *Service) refreshJobInstance(ctx context.Context, instance *JobInstance)
 	if endpoint == nil {
 		return instance, nil
 	}
-	// 集群正在退避（查询连续超时或连不上）时不再请求引擎，直接返回库里的数据；同步失败已由对账记录。
-	// While the cluster backs off (queries keep timing out or failing to connect) skip the engine and return the
-	// stored row; reconcile has already recorded the sync failure.
+
 	if s.clusterReconcileBackingOff(ctx, instance) {
 		return instance, nil
 	}
@@ -2959,9 +3214,7 @@ func intValue(m map[string]interface{}, keys ...string) (int, bool) {
 		if !ok {
 			continue
 		}
-		// 刚构造的快照里是 Go 原生整数（如 task.ClusterID 为 uint），从库里读出后是 float64，两种都要认。
-		// A freshly built snapshot holds native Go integers (task.ClusterID is a uint); once loaded from the
-		// database they are float64, so both must be accepted.
+
 		switch v := value.(type) {
 		case int:
 			return v, true
@@ -3152,8 +3405,6 @@ func normalizeGlobalVariableKey(raw string) (string, error) {
 	return key, nil
 }
 
-// normalizeGlobalVariableType normalizes and validates global variable value type.
-// normalizeGlobalVariableType 归一化并校验全局变量类型。
 func normalizeGlobalVariableType(raw string) string {
 	t := strings.ToLower(strings.TrimSpace(raw))
 	if t == GlobalVariableTypeSecret || t == "password" {
@@ -3178,4 +3429,22 @@ func (s *Service) ensureSiblingTaskNameAvailable(ctx context.Context, parentID *
 		return ErrTaskNameDuplicate
 	}
 	return nil
+}
+
+func (s *Service) clusterIsKubernetes(ctx context.Context, clusterID uint) bool {
+	if s == nil || clusterID == 0 {
+		return false
+	}
+	if checker, ok := s.clusterVersionProvider.(interface {
+		IsKubernetesCluster(ctx context.Context, clusterID uint) bool
+	}); ok && checker != nil && checker.IsKubernetesCluster(ctx, clusterID) {
+		return true
+	}
+	if s.clusterK8sCallbackProvider != nil && s.clusterK8sCallbackProvider.IsKubernetesCluster(ctx, clusterID) {
+		return true
+	}
+	if clusterObj := s.getClusterByID(ctx, clusterID); clusterObj != nil {
+		return clusterObj.IsKubernetes()
+	}
+	return false
 }

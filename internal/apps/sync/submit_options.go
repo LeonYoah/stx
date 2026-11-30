@@ -22,6 +22,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/LeonYoah/stx/internal/pkg/k8s"
 )
 
 var unreplacedPlaceholderPattern = regexp.MustCompile(`^\$\{.+\}$`)
@@ -34,11 +36,13 @@ const (
 // SubmitOptions 描述一次正式提交的可选覆盖项，空值保持原有提交行为。
 // SubmitOptions holds optional per-submit overrides; empty values keep legacy submit behavior.
 type SubmitOptions struct {
-	Draft        *TaskDraftPayload
-	Variables    map[string]string
-	ExternalRef  string
-	ScheduleTime time.Time
-	CloseJob     *bool
+	Draft                *TaskDraftPayload
+	Variables            map[string]string
+	ExternalRef          string
+	ScheduleTime         time.Time
+	CloseJob             *bool
+	RestoreJobID         string
+	ApplicationOverrides *k8s.ApplicationJobOverrides
 }
 
 // CancelByRefRequest 按外部引用停止作业。
@@ -52,9 +56,10 @@ type CancelByRefRequest struct {
 // parseSubmitOptions converts an HTTP request into submit options and rejects leftover ${...} values.
 func parseSubmitOptions(req TaskActionRequest) (*SubmitOptions, error) {
 	opts := &SubmitOptions{
-		Draft:       req.Draft,
-		ExternalRef: strings.TrimSpace(req.ExternalRef),
-		CloseJob:    req.CloseJob,
+		Draft:                req.Draft,
+		ExternalRef:          strings.TrimSpace(req.ExternalRef),
+		CloseJob:             req.CloseJob,
+		ApplicationOverrides: req.ApplicationOverrides,
 	}
 	if len(req.Variables) > 0 {
 		opts.Variables = make(map[string]string, len(req.Variables))

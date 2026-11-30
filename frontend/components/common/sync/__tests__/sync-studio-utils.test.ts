@@ -32,6 +32,9 @@ import {
   isZeroMetricValue,
   detectVariables,
   dolphinPushBlockedReason,
+  getDisplayJobLifecycleStatus,
+  getExecutionChannelLabel,
+  getK8sAppProtocolLabel,
   EMPTY_EDITOR,
   filterTree,
   extractJobMetricSummary,
@@ -53,6 +56,7 @@ import {
   studioSaveSegment,
   formatSyncUserFacingError,
   findSyncJobsByIdInput,
+  nextJobLogTailLines,
   STUDIO_CENTER_MIN_WIDTH,
   STUDIO_CONSOLE_HEIGHT_MAX,
   STUDIO_EDITOR_MIN_HEIGHT,
@@ -205,8 +209,6 @@ describe('formatValueConstraintHints', () => {
 describe('sync-studio-utils Monaco completion & assignment tests', () => {
   it('correctly resolves unquoted boolean assignment context regardless of cursor position', () => {
     const line = '  auto_commit = true';
-    // equalsIndex is 14 ('=' is at index 14, col 15). Value 'true' occupies cols 17..21
-    // Before 'true' (col 17)
     const atStart = resolveOptionAssignmentContext(line, 17);
     expect(atStart.inValueRegion).toBe(true);
     expect(atStart.optionKey).toBe('auto_commit');
@@ -215,13 +217,11 @@ describe('sync-studio-utils Monaco completion & assignment tests', () => {
     expect(atStart.bounds?.startColumn).toBe(17);
     expect(atStart.bounds?.endColumn).toBe(21);
 
-    // Inside 'tr|ue' (col 19)
     const inMiddle = resolveOptionAssignmentContext(line, 19);
     expect(inMiddle.inValueRegion).toBe(true);
     expect(inMiddle.optionKey).toBe('auto_commit');
     expect(inMiddle.bounds?.value).toBe('true');
 
-    // After 'true|' (col 21)
     const atEnd = resolveOptionAssignmentContext(line, 21);
     expect(atEnd.inValueRegion).toBe(true);
     expect(atEnd.optionKey).toBe('auto_commit');
@@ -230,7 +230,6 @@ describe('sync-studio-utils Monaco completion & assignment tests', () => {
 
   it('correctly resolves unquoted enum values like CLUSTER', () => {
     const line = 'job_schedule_strategy = CLUSTER';
-    // 'job_schedule_strategy' is 21 chars. '=' is at index 22 (col 23). 'CLUSTER' is cols 25..32
     const ctx = resolveOptionAssignmentContext(line, 28);
     expect(ctx.inValueRegion).toBe(true);
     expect(ctx.optionKey).toBe('job_schedule_strategy');
@@ -259,7 +258,6 @@ describe('sync-studio-utils Monaco completion & assignment tests', () => {
         'STREAMING',
       ]),
     ).toBe(true);
-    // 光标仍在值中间时可切换枚举 / still switchable when cursor is inside the value
     const inside = resolveOptionAssignmentContext(line, ctx.bounds!.startColumn + 1);
     expect(
       isCursorAtFinishedEnumValue(inside.bounds, ctx.bounds!.startColumn + 1, [
@@ -295,7 +293,7 @@ describe('sync-studio-utils Monaco completion & assignment tests', () => {
 
   it('returns inValueRegion=false if cursor is in trailing comment', () => {
     const line = 'auto_commit = true # this is a comment';
-    const commentStartCol = line.indexOf('#') + 1; // 1-based
+    const commentStartCol = line.indexOf('#') + 1;
     const insideComment = resolveOptionAssignmentContext(line, commentStartCol + 3);
     expect(insideComment.inValueRegion).toBe(false);
   });
@@ -314,7 +312,6 @@ describe('sync-studio-utils Monaco completion & assignment tests', () => {
   describe('resolveVariableCompletionContext', () => {
     it('detects when cursor is right after {{', () => {
       const line = '    password = {{';
-      // 1-based column 18 is right after '{{'
       const ctx = resolveVariableCompletionContext(line, 18);
       expect(ctx.inVariable).toBe(true);
       expect(ctx.query).toBe('');
@@ -325,18 +322,16 @@ describe('sync-studio-utils Monaco completion & assignment tests', () => {
 
     it('detects when cursor is inside {{}} auto-closed by editor', () => {
       const line = '    password = {{}}';
-      // 1-based column 18 is between '{{' and '}}'
       const ctx = resolveVariableCompletionContext(line, 18);
       expect(ctx.inVariable).toBe(true);
       expect(ctx.query).toBe('');
       expect(ctx.startColumn).toBe(18);
-      expect(ctx.endColumn).toBe(20); // covers '}}'
+      expect(ctx.endColumn).toBe(20);
       expect(ctx.hasClosingBraces).toBe(true);
     });
 
     it('detects when user types m after {{ without closing braces', () => {
       const line = '    password = {{m';
-      // 1-based column 19 is right after 'm'
       const ctx = resolveVariableCompletionContext(line, 19);
       expect(ctx.inVariable).toBe(true);
       expect(ctx.query).toBe('m');
@@ -347,22 +342,20 @@ describe('sync-studio-utils Monaco completion & assignment tests', () => {
 
     it('detects when user types m inside existing {{}}', () => {
       const line = '    password = {{m}}';
-      // 1-based column 19 is right after 'm', before '}}'
       const ctx = resolveVariableCompletionContext(line, 19);
       expect(ctx.inVariable).toBe(true);
       expect(ctx.query).toBe('m');
       expect(ctx.startColumn).toBe(18);
-      expect(ctx.endColumn).toBe(21); // covers 'm}}'
+      expect(ctx.endColumn).toBe(21);
       expect(ctx.hasClosingBraces).toBe(true);
     });
 
     it('handles spaced {{ mysql }} style', () => {
       const line = '    password = {{ mysql }}';
-      // column 24 is 1-based index right after 'mysql'
       const ctx = resolveVariableCompletionContext(line, 24);
       expect(ctx.inVariable).toBe(true);
       expect(ctx.query).toBe('mysql');
-      expect(ctx.startColumn).toBe(19); // after space
+      expect(ctx.startColumn).toBe(19);
       expect(ctx.hasLeadingSpace).toBe(true);
       expect(ctx.hasClosingBraces).toBe(true);
     });
@@ -375,7 +368,6 @@ describe('sync-studio-utils Monaco completion & assignment tests', () => {
 
     it('handles second {{ when multiple placeholders exist on line', () => {
       const line = 'url = "jdbc:mysql://{{host}}:{{port}}"';
-      // Cursor is at 36 (after 'port')
       const ctx = resolveVariableCompletionContext(line, 36);
       expect(ctx.inVariable).toBe(true);
       expect(ctx.query).toBe('port');
@@ -424,22 +416,19 @@ describe('sync-studio-utils Monaco completion & assignment tests', () => {
 
       expect(items.length).toBeGreaterThanOrEqual(3);
 
-      // Custom variable 'mysqlpas' is first priority
       const mysqlpas = items.find((it) => it.label === 'mysqlpas');
       expect(mysqlpas).toBeDefined();
       expect(mysqlpas.sortText).toBe('0_mysqlpas');
       expect(mysqlpas.detail).toContain('[自定义变量]');
-      expect(mysqlpas.detail).toContain('******'); // Secret masked
+      expect(mysqlpas.detail).toContain('******');
       expect(mysqlpas.insertText).toBe('mysqlpas}}');
 
-      // Global variable 'mysql_host' is second priority
       const mysqlHost = items.find((it) => it.label === 'mysql_host');
       expect(mysqlHost).toBeDefined();
       expect(mysqlHost.sortText).toBe('1_mysql_host');
       expect(mysqlHost.detail).toContain('[全局变量]');
       expect(mysqlHost.insertText).toBe('mysql_host}}');
 
-      // System variable 'system.biz.date' is third priority
       const bizDate = items.find((it) => it.label === 'system.biz.date');
       expect(bizDate).toBeDefined();
       expect(bizDate.sortText).toBe('2_system.biz.date');
@@ -506,9 +495,9 @@ describe('sync-studio-utils Monaco completion & assignment tests', () => {
             id: 2,
             node_type: 'file' as const,
             name: 'public_shared_task.conf',
-            created_by: 1, // Created by admin
+            created_by: 1,
             is_owner: false,
-            is_public: true, // Public task
+            is_public: true,
             description: '',
             cluster_id: 1,
             engine_version: '2.3.13',
@@ -525,9 +514,9 @@ describe('sync-studio-utils Monaco completion & assignment tests', () => {
             id: 3,
             node_type: 'file' as const,
             name: 'other_user_private_task.conf',
-            created_by: 2, // Created by user 2
+            created_by: 2,
             is_owner: false,
-            is_public: false, // Private task of user 2
+            is_public: false,
             description: '',
             cluster_id: 1,
             engine_version: '2.3.13',
@@ -555,7 +544,6 @@ describe('sync-studio-utils Monaco completion & assignment tests', () => {
       expect(result).toHaveLength(1);
       const childNames = result[0].children?.map((c) => c.name);
       expect(childNames).toContain('my_private_task.conf');
-      // Other user's public task is not "mine" — visible only under "all"
       expect(childNames).not.toContain('public_shared_task.conf');
       expect(childNames).not.toContain('other_user_private_task.conf');
     });
@@ -586,9 +574,6 @@ describe('sync-studio-utils Monaco completion & assignment tests', () => {
     });
 
     it('admin is_owner does not leak others tasks into mine scopes', () => {
-      // 管理员视角下后端对全部节点回 is_owner=true（可管理语义），过滤必须看 created_by。
-      // Backend returns is_owner=true on every node for admins (manage semantics);
-      // filtering must trust created_by instead.
       const tree = [
         {
           ...sampleTree[0],
@@ -629,8 +614,6 @@ describe('sync-studio-utils Monaco completion & assignment tests', () => {
       expect(childNames).toEqual(['my_private_task.conf']);
     });
 
-    // 回归 #108：空目录在非 all 作用域必须走 is_owner / 作用域契约，不能一律隐藏。
-    // Regression #108: empty folders under non-all scopes must honor ownership/scope, not always hide.
     describe('empty folder visibility by ownership and scope (#108)', () => {
       const baseFolder = {
         description: '',
@@ -781,8 +764,6 @@ describe('sync-studio-utils Monaco completion & assignment tests', () => {
     });
   });
 
-  // 测试作业指标摘要提取与 SeaTunnel 3.0 多表聚合逻辑
-  // Test job metric summary extraction and SeaTunnel 3.0 table-level aggregation logic
   describe('extractJobMetricSummary tests', () => {
     it('correctly extracts single-table standard metrics', () => {
       const job: any = {
@@ -829,8 +810,6 @@ describe('sync-studio-utils Monaco completion & assignment tests', () => {
         id: 102,
         result_preview: {
           metrics: {
-            // 全局读写未直接提供数字，而是细化到具体表
-            // Global counts not provided directly, fine-grained to specific tables
             TableSourceReceivedCount: {
               'Source[0].db.users': 1500,
               'Source[0].db.orders': 3500,
@@ -854,9 +833,7 @@ describe('sync-studio-utils Monaco completion & assignment tests', () => {
       const summary = extractJobMetricSummary(job);
       expect(summary.readCount).toBe(5000);
       expect(summary.writeCount).toBe(4998);
-      expect(summary.averageSpeed).toBe(499); // (500 + 498) / 2
-      // users / orders 两张逻辑表，Source+Sink 端点不再计成 4
-      // Two logical tables (users/orders); Source+Sink endpoints no longer count as 4
+      expect(summary.averageSpeed).toBe(499);
       expect(summary.tableCount).toBe(2);
       expect(summary.isMultiTable).toBe(true);
     });
@@ -1035,10 +1012,7 @@ describe('dolphinPushBlockedReason', () => {
   });
 });
 
-
 describe('isZeroMetricValue', () => {
-  // 全 0 的扩展指标折叠显示；按算子 / 按表的 map 要每一项都是 0。
-  // All-zero extended metrics are collapsed; per-vertex / per-table maps must be zero in every entry.
   it('detects zero numbers, numeric strings and all-zero maps', () => {
     expect(isZeroMetricValue(0)).toBe(true);
     expect(isZeroMetricValue('0.0')).toBe(true);
@@ -1079,8 +1053,6 @@ describe('formatSyncUserFacingError', () => {
     expect(formatted.suggestion).toBeDefined();
   });
 
-  // 普通 HOCON 括号错误经后端 humanize 后仍会提到「{{变量}}」，不能误报为未定义变量。
-  // Ordinary HOCON brace errors whose humanized text still mentions "{{变量}}" must stay syntax errors.
   it('keeps ambiguous HOCON humanized brace errors as syntax errors, not undefined variables', () => {
     const raw =
       "sync: 配置解析失败，检测到未加双引号的 {{变量}} 或未闭合括号（若引用了变量请确认变量已定义，或使用双引号包裹 \"{{变量}}\"）：String: 46: expecting a close parentheses ')' here, not: '{'";
@@ -1142,9 +1114,6 @@ describe('formatSyncUserFacingError', () => {
     expect(formatted.description).toContain('JDBC URL');
   });
 
-  // 引擎堆栈按最深 caused-by 分类：API-09 中间层的 "Failed connecting" 不能盖过 Access denied
-  // Engine stacktraces classify by deepest caused-by: the intermediate API-09 "Failed connecting"
-  // must not mask the real "Access denied" auth failure.
   it('classifies engine save-mode failure by deepest caused-by and summarizes the stack', () => {
     const body = {
       status: 'fail',
@@ -1161,8 +1130,6 @@ describe('formatSyncUserFacingError', () => {
     expect(formatted.description).toContain('Handle save mode failed');
     expect(formatted.description).toContain('Access denied');
     expect(formatted.description).not.toContain('at org.apache');
-    // 堆栈区展示解码后的引擎堆栈：保留状态行 + 真实换行的完整链
-    // Stacktrace view shows the decoded engine stack: status line + real newlines
     expect(formatted.raw).toContain('status=500');
     expect(formatted.raw).toContain('Caused by: java.sql.SQLException');
     expect(formatted.raw).not.toContain('\\n\\tat');
@@ -1190,7 +1157,6 @@ describe('formatSyncUserFacingError', () => {
     expect(formatted.raw).toBe(raw);
   });
 });
-
 
 describe('findSyncJobsByIdInput', () => {
   const job = (id: number, platform?: string, engine?: string) =>
@@ -1259,8 +1225,6 @@ describe('resolveTaskAccessLevel', () => {
       resolveTaskAccessLevel({access_level: 'public_editable'}),
     ).toBe('public_editable');
     expect(resolveTaskAccessLevel({access_level: 'private'})).toBe('private');
-    // 顶层字段优先于 definition；脏值回退 is_public 推导。
-    // Top-level wins over definition; dirty values fall back to the is_public derivation.
     expect(
       resolveTaskAccessLevel({
         access_level: 'private',
@@ -1444,9 +1408,6 @@ describe('studio responsive layout engine', () => {
   });
 
   it('compresses dual sidebars proportionally when they exceed the center budget', () => {
-    // 预算 1280-420=860 < 420+560：两侧按下限之上的超出占比分摊 400px 余量。
-    // Budget 1280-420=860 < 420+560: the 400px slack over the floors is split by
-    // overshoot share.
     const layout = resolveEffectiveStudioLayout({
       ...baseInput,
       containerWidth: 1280,
@@ -1459,7 +1420,6 @@ describe('studio responsive layout engine', () => {
     expect(
       1280 - layout.effectiveLeftWidth - layout.effectiveRightWidth,
     ).toBeGreaterThanOrEqual(STUDIO_CENTER_MIN_WIDTH);
-    // 拖拽上限联动：左栏最多再吃到 budget-右栏宽。 / Drag ceilings interlock.
     expect(layout.maxLeftWidth).toBe(365);
     expect(layout.maxRightWidth).toBe(495);
     expect(layout.gridTemplateColumns).toBe('365px minmax(0,1fr) 495px');
@@ -1475,7 +1435,6 @@ describe('studio responsive layout engine', () => {
     expect(layout.viewportMode).toBe('medium');
     expect(layout.maxLeftWidth).toBe(420);
     expect(layout.effectiveLeftWidth).toBe(420);
-    // 中栏仍保 420px / Center still keeps 420px
     expect(960 - layout.effectiveLeftWidth).toBeGreaterThanOrEqual(
       STUDIO_CENTER_MIN_WIDTH,
     );
@@ -1500,8 +1459,6 @@ describe('studio responsive layout engine', () => {
     });
     expect(layout.dockedLeftCollapsed).toBe(true);
     expect(layout.dockedRightCollapsed).toBe(false);
-    // 预算 1100-420=680 > 右栏上限 560，保留用户偏好宽。
-    // Budget 1100-420=680 > right max 560, so the preferred width stands.
     expect(layout.effectiveRightWidth).toBe(360);
     expect(layout.maxRightWidth).toBe(560);
   });
@@ -1529,7 +1486,6 @@ describe('studio responsive layout engine', () => {
     expect(layout.maxConsoleHeight).toBe(420);
     expect(layout.effectiveConsoleHeight).toBe(420);
     expect(layout.gridTemplateRows).toBe('minmax(0,1fr) 420px');
-    // 偏好在限内时不被改写。 / A preference inside the limit is kept verbatim.
     const kept = resolveEffectiveStudioLayout({
       ...baseInput,
       containerHeight: 600,
@@ -1587,5 +1543,197 @@ describe('studio responsive layout engine', () => {
       consoleMaximized: true,
     });
     expect(layout.gridTemplateRows).toBe('0px minmax(0,1fr)');
+  });
+});
+
+describe('getDisplayJobLifecycleStatus', () => {
+  it('prefers terminal job.status over stale non-terminal result_preview.job_status', () => {
+    const terminalFailed = {
+      id: 101,
+      status: 'failed',
+      result_preview: {job_status: 'RUNNING'},
+    } as unknown as SyncJobInstance;
+    expect(getDisplayJobLifecycleStatus(terminalFailed)).toBe('FAILED');
+
+    const terminalSuccess = {
+      id: 102,
+      status: 'success',
+      result_preview: {job_status: 'INITIALIZING'},
+    } as unknown as SyncJobInstance;
+    expect(getDisplayJobLifecycleStatus(terminalSuccess)).toBe('SUCCESS');
+
+    const activeRunning = {
+      id: 103,
+      status: 'running',
+      result_preview: {job_status: 'FINISHED'},
+    } as unknown as SyncJobInstance;
+    expect(getDisplayJobLifecycleStatus(activeRunning)).toBe('FINISHED');
+  });
+});
+
+describe('getExecutionChannelLabel', () => {
+  it('returns K8s App in table variant and explicit protocol in detail/console variants without double v1 ambiguity', () => {
+    expect(
+      getExecutionChannelLabel({
+        submit_spec: {
+          execution_backend: 'kubernetes_application',
+          engine_version: '3.1.0',
+          engine_api_mode: 'none',
+        },
+      }),
+    ).toBe('K8s App');
+
+    expect(
+      getExecutionChannelLabel({
+        submit_spec: {
+          execution_backend: 'kubernetes_application',
+          engine_version: '3.1.0',
+          engine_api_mode: 'v1',
+        },
+      }),
+    ).toBe('K8s App');
+
+    expect(
+      getExecutionChannelLabel({
+        submit_spec: {
+          execution_backend: 'kubernetes_application',
+          engine_version: '3.1.1',
+          engine_api_mode: 'v2',
+        },
+      }),
+    ).toBe('K8s App');
+
+    expect(
+      getK8sAppProtocolLabel({
+        submit_spec: {
+          execution_backend: 'kubernetes_application',
+          engine_version: '3.1.0',
+          engine_api_mode: 'v1',
+        },
+      }),
+    ).toBe('REST V1 · 5801');
+
+    expect(
+      getK8sAppProtocolLabel({
+        submit_spec: {
+          execution_backend: 'kubernetes_application',
+          engine_version: '3.1.0',
+          enable_hazelcast_rest_v1: true,
+        },
+      }),
+    ).toBe('REST V1 · 5801');
+
+    expect(
+      getK8sAppProtocolLabel({
+        submit_spec: {
+          execution_backend: 'kubernetes_application',
+          engine_version: '3.1.1',
+        },
+      }),
+    ).toBe('REST V2 · 8080');
+
+    expect(
+      getK8sAppProtocolLabel({
+        submit_spec: {
+          execution_backend: 'kubernetes_application',
+          engine_version: '3.1.0',
+          engine_api_mode: 'none',
+        },
+      }),
+    ).toBeNull();
+
+    expect(
+      getK8sAppProtocolLabel({
+        submit_spec: {
+          execution_backend: 'kubernetes_application',
+          engine_version: '3.1.0',
+        },
+      }),
+    ).toBeNull();
+
+    expect(
+      getExecutionChannelLabel(
+        {
+          submit_spec: {
+            execution_backend: 'kubernetes_application',
+            engine_version: '3.1.0',
+            engine_api_mode: 'v1',
+          },
+        },
+        'console',
+      ),
+    ).toBe('K8s App · V1');
+
+    expect(
+      getExecutionChannelLabel(
+        {
+          submit_spec: {
+            execution_backend: 'kubernetes_application',
+            engine_version: '3.1.0',
+            engine_api_mode: 'v1',
+          },
+        },
+        'detail',
+      ),
+    ).toBe('K8s App (REST V1 · 5801)');
+
+    expect(
+      getExecutionChannelLabel(
+        {
+          submit_spec: {
+            execution_backend: 'kubernetes_application',
+            engine_version: '3.1.1',
+            engine_api_mode: 'v2',
+          },
+        },
+        'detail',
+      ),
+    ).toBe('K8s App (REST V2 · 8080)');
+
+    expect(
+      getExecutionChannelLabel(
+        {
+          submit_spec: {
+            execution_backend: 'kubernetes_application',
+            engine_version: '3.1.0',
+            engine_api_mode: 'none',
+          },
+        },
+        'detail',
+      ),
+    ).toBe('K8s App');
+  });
+
+  it('keeps Local, V1, and REST V2 labels for non-K8s-Application jobs', () => {
+    expect(
+      getExecutionChannelLabel({submit_spec: {execution_mode: 'local'}}),
+    ).toBe('Local');
+    expect(
+      getExecutionChannelLabel(
+        {submit_spec: {execution_mode: 'local'}},
+        'console',
+      ),
+    ).toBe('Local Agent');
+    expect(
+      getExecutionChannelLabel({submit_spec: {engine_api_mode: 'v1'}}),
+    ).toBe('V1');
+    expect(
+      getExecutionChannelLabel(
+        {submit_spec: {engine_api_mode: 'v1'}},
+        'console',
+      ),
+    ).toBe('Legacy REST V1');
+    expect(
+      getExecutionChannelLabel({submit_spec: {engine_api_mode: 'v2'}}),
+    ).toBe('REST V2');
+    expect(getExecutionChannelLabel(null)).toBe('REST V2');
+  });
+});
+
+describe('nextJobLogTailLines', () => {
+  it('steps from 2000 to 5000 to 10000 and stops at ceiling', () => {
+    expect(nextJobLogTailLines(2000)).toBe(5000);
+    expect(nextJobLogTailLines(5000)).toBe(10000);
+    expect(nextJobLogTailLines(10000)).toBeNull();
   });
 });

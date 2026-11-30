@@ -17,15 +17,6 @@
 
 'use client';
 
-/**
- * 集群管理列表主组件：对齐告警中心、诊断中心与主机管理的新一代控制台范式。
- * .arc-compact + 单行工具栏（状态/模式 SegmentedControl、SearchField、ViewToggle）+
- * TableCard（默认表格、卡片双视图与 useViewMorph 共享形变）+ DetailHost 常驻右侧速览栏
- * （#178 联动压暗、凹圆角、名称飞入、J/K 导航）+ URL 同步与请求序号竞态保护。
- * Cluster management main component aligned with monitoring/diagnostics/hosts:
- * .arc-compact + single-row toolbar + TableCard (list default / grid with useViewMorph) +
- * DetailHost persistent quick-detail rail (#178 linked motion) + URL sync & race guard.
- */
 import {
   useCallback,
   useEffect,
@@ -40,6 +31,7 @@ import {LayoutGroup, motion} from 'motion/react';
 import {
   Activity,
   ArrowUpRight,
+  ChevronDown,
   Layers,
   LayoutGrid,
   List,
@@ -54,25 +46,36 @@ import {
   Trash2,
 } from 'lucide-react';
 import {Button} from '@/components/arc/button/button';
+import {Checkbox} from '@/components/arc/checkbox/checkbox';
 import {
   DropdownMenu,
   type DropdownItem,
 } from '@/components/arc/dropdown-menu/dropdown-menu';
 import {EmptyState} from '@/components/arc/empty-state/empty-state';
 import {SearchField} from '@/components/arc/search-field/search-field';
+import {Select} from '@/components/arc/select/select';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import {
+  BatchBar,
   DetailHost,
+  ConfirmDialog,
   ModuleNavTabs,
   NeutralChip,
   SoftChip,
   TableCard,
   WorkspaceHeader,
   useDetailNarrow,
+  usePagedSelection,
   type DetailNav,
 } from '@/components/common/layout';
 import layout from '@/components/common/layout/list-detail.module.css';
 import {ViewToggle} from '@/components/common/ViewToggle';
+import {
+  getClusterCapabilitiesFromCluster,
+  getClusterK8sImage,
+  getClusterK8sNamespace,
+} from '@/lib/cluster-capabilities';
+import {isBareMetalInfra, isK8sInfra} from '@/lib/infra';
 import {useViewMorph} from '@/lib/animations/view-morph';
 import services from '@/lib/services';
 import {
@@ -80,6 +83,7 @@ import {
   DeploymentMode,
   OperationType,
   type ClusterInfo,
+  type DiscoveredK8sCluster,
   type ListClustersRequest,
 } from '@/lib/services/cluster/types';
 import {toast} from '@/lib/toast';
@@ -90,8 +94,16 @@ import {ClusterQuickDetail} from './ClusterQuickDetail';
 import {ClusterStatusChip} from './ClusterStatusChip';
 import {CreateClusterDialog} from './CreateClusterDialog';
 import {EditClusterDialog} from './EditClusterDialog';
+import {K8sAppTemplateDialog} from './K8sAppTemplateDialog';
+import {
+  K8sAppTemplateDrawer,
+  parseK8sTemplatePanel,
+  type K8sTemplatePanel,
+} from './K8sAppTemplateDrawer';
+import {K8sUpgradeImageDialog} from './K8sUpgradeImageDialog';
 import {
   getClusterActionFlags,
+  resolveClusterDeleteForce,
   useClusterLifecycle,
 } from './useClusterLifecycle';
 
@@ -99,7 +111,18 @@ const PAGE_SIZE = 12;
 
 type StatusFilter = 'all' | ClusterStatus;
 type ModeFilter = 'all' | DeploymentMode;
+type ScopeFilter = 'persistent' | 'app_instances' | 'app_templates';
 type ViewMode = 'list' | 'grid';
+
+function parseScopeFilter(raw: string | null): ScopeFilter {
+  if (raw === 'app_instances') {
+    return 'app_instances';
+  }
+  if (raw === 'app_templates') {
+    return 'app_templates';
+  }
+  return 'persistent';
+}
 
 function parseStatusFilter(raw: string | null): StatusFilter {
   if (
@@ -124,10 +147,6 @@ function parseViewMode(raw: string | null): ViewMode {
   return raw === 'grid' ? 'grid' : 'list';
 }
 
-/**
- * 首次空态微缩集群拓扑示意 SVG（遵循 Empty States Note：随主题变量自适应，无外部资源）。
- * Miniature cluster topology SVG for first-run empty state, theme-adaptive and self-contained.
- */
 function ClusterEmptyIllustration() {
   return (
     <svg
@@ -177,6 +196,56 @@ function ClusterEmptyIllustration() {
   );
 }
 
+function AppInstancesEmptyIllustration() {
+  return (
+    <svg
+      width='40'
+      height='32'
+      viewBox='0 0 40 32'
+      fill='none'
+      aria-hidden='true'
+    >
+      <rect
+        x='12'
+        y='3'
+        width='16'
+        height='8'
+        rx='3'
+        stroke='currentColor'
+        strokeWidth='1.4'
+      />
+      <rect
+        x='3'
+        y='19'
+        width='14'
+        height='9'
+        rx='3'
+        stroke='currentColor'
+        strokeWidth='1.4'
+        strokeDasharray='2.5 2'
+      />
+      <rect
+        x='23'
+        y='19'
+        width='14'
+        height='9'
+        rx='3'
+        stroke='currentColor'
+        strokeWidth='1.4'
+        strokeDasharray='2.5 2'
+        strokeOpacity='0.65'
+      />
+      <path
+        d='M20 11V15.5M10 15.5H30M10 15.5V19M30 15.5V19'
+        stroke='currentColor'
+        strokeWidth='1.3'
+        strokeLinecap='round'
+        strokeOpacity='0.6'
+      />
+    </svg>
+  );
+}
+
 export function ClusterMain() {
   const t = useTranslations();
   const router = useRouter();
@@ -184,7 +253,13 @@ export function ClusterMain() {
   const searchParams = useSearchParams();
   const narrow = useDetailNarrow();
 
-  // URL 驱动的筛选、视图与选中集群 ID / URL-driven filters, view mode, and selected cluster ID
+  const rawScopeParam = searchParams.get('scope');
+  const activeTemplateIdParam = Number(searchParams.get('template')) || null;
+  const activeTemplatePanel = parseK8sTemplatePanel(searchParams.get('panel'));
+  const filterScope: ScopeFilter =
+    activeTemplateIdParam !== null && !rawScopeParam
+      ? 'app_templates'
+      : parseScopeFilter(rawScopeParam);
   const filterStatus = parseStatusFilter(searchParams.get('status'));
   const filterMode = parseModeFilter(searchParams.get('mode'));
   const urlQuery = searchParams.get('q') ?? '';
@@ -197,7 +272,6 @@ export function ClusterMain() {
     setSearchInput(urlQuery);
   }, [urlQuery]);
 
-  // 列表数据与请求状态（刷新失败保留旧数据供卡片内重试）/ List data & status (retain stale rows on error)
   const [clusters, setClusters] = useState<ClusterInfo[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -206,19 +280,112 @@ export function ClusterMain() {
   const [refreshTick, setRefreshTick] = useState(0);
   const reqSeqRef = useRef(0);
   const searchRef = useRef<HTMLInputElement>(null);
-  // 名称飞入来源行：仅点击/回车打开时写入，J/K、头部 ↑↓ 与深链不写。
-  // Fly-in origin row: set only on click/Enter open — never on J/K, arrows, or deep links.
   const flyOriginRef = useRef<HTMLElement | null>(null);
 
-  // 弹窗状态 / Dialog states
   const [isCreateDialogOpen, setIsCreateDialogOpen] = useState(false);
+  const [adoptPreset, setAdoptPreset] = useState<{
+    hostId: number;
+    namespace: string;
+  } | null>(null);
+  const [localAdoptHint, setLocalAdoptHint] = useState<{
+    hostId: number;
+    hostName: string;
+    namespace: string;
+    count: number;
+  } | null>(null);
   const [isDeployWizardOpen, setIsDeployWizardOpen] = useState(false);
+  const [isAppTemplateDialogOpen, setIsAppTemplateDialogOpen] = useState(false);
+  const [editingAppTemplate, setEditingAppTemplate] =
+    useState<ClusterInfo | null>(null);
+  const [cleanupDialogOpen, setCleanupDialogOpen] = useState(false);
+  const [cleaningUp, setCleaningUp] = useState(false);
   const [editingCluster, setEditingCluster] = useState<ClusterInfo | null>(
     null,
   );
-  // 关闭详情栏时保留最后一份集群对象，直到退场动画播完卸载 / Keep last cluster for exit animation
+  const [upgradingK8sCluster, setUpgradingK8sCluster] =
+    useState<ClusterInfo | null>(null);
+  const [quickDetailRefreshTick, setQuickDetailRefreshTick] = useState(0);
+  const [templateDrawerRefreshTick, setTemplateDrawerRefreshTick] =
+    useState(0);
   const [lastDrawerCluster, setLastDrawerCluster] =
     useState<ClusterInfo | null>(null);
+  const [batchBusy, setBatchBusy] = useState(false);
+  const [batchDeleteOpen, setBatchDeleteOpen] = useState(false);
+  const [batchForceDelete, setBatchForceDelete] = useState(false);
+  const [batchResult, setBatchResult] = useState<{
+    ok: number;
+    skipped: number;
+    failed: number;
+  } | null>(null);
+  const selectedClustersMapRef = useRef<Map<number, ClusterInfo>>(new Map());
+
+  const pageIds = useMemo(() => clusters.map((c) => c.id), [clusters]);
+  const {
+    ids: selectedIds,
+    setIds: setSelectedIds,
+    toggle: toggleSelect,
+    togglePage: toggleSelectPage,
+    clear: clearSelection,
+    pageAllSelected,
+    pageSomeSelected,
+  } = usePagedSelection(pageIds);
+
+  useEffect(() => {
+    for (const c of clusters) {
+      selectedClustersMapRef.current.set(c.id, c);
+    }
+  }, [clusters]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadLocalAdoptHint = async () => {
+      const info = await services.host.getLocalClusterSafe?.();
+      if (cancelled || !info?.available || !info.host_id) {
+        return;
+      }
+      const namespaces = (info.target_namespaces || [])
+        .map((ns) => ns.trim())
+        .filter(Boolean);
+      let firstPendingNs = '';
+      let pendingCount = 0;
+      for (const ns of namespaces) {
+        try {
+          const list = (await services.host.discoverK8sClusters(
+            info.host_id,
+            ns,
+          )) as DiscoveredK8sCluster[];
+          if (cancelled) {
+            return;
+          }
+          const pending = (Array.isArray(list) ? list : []).filter(
+            (item) => !item.already_adopted,
+          );
+          if (pending.length > 0 && !firstPendingNs) {
+            firstPendingNs = ns;
+          }
+          pendingCount += pending.length;
+        } catch {
+        }
+      }
+      if (!cancelled && pendingCount > 0 && firstPendingNs) {
+        setLocalAdoptHint({
+          hostId: info.host_id,
+          hostName: info.host_name || 'local',
+          namespace: firstPendingNs,
+          count: pendingCount,
+        });
+      }
+    };
+    void loadLocalAdoptHint();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    clearSelection();
+    setBatchResult(null);
+  }, [filterScope, clearSelection]);
 
   const updateQuery = useCallback(
     (updates: Record<string, string | null>, resetPage = false) => {
@@ -239,7 +406,6 @@ export function ClusterMain() {
     [pathname, router, searchParams],
   );
 
-  // 「/」快捷键聚焦搜索框 / '/' shortcut focuses search field
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
@@ -255,7 +421,6 @@ export function ClusterMain() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  // 搜索防抖同步到 URL（300ms），避免每击键发一次请求 / Debounce search input to URL
   useEffect(() => {
     if (searchInput === urlQuery) {
       return undefined;
@@ -269,15 +434,17 @@ export function ClusterMain() {
   const loadClusters = useCallback(async () => {
     const seq = ++reqSeqRef.current;
     setLoading(true);
-    // 成功前保留旧 error，避免无数据重试窗口落到空态「还没有纳管集群」。
-    // Keep prior error until success so a no-data retry cannot fall through to the empty state.
     try {
       const params: ListClustersRequest = {
         current: currentPage,
         size: PAGE_SIZE,
         name: urlQuery || undefined,
         status: filterStatus !== 'all' ? filterStatus : undefined,
-        deployment_mode: filterMode !== 'all' ? filterMode : undefined,
+        deployment_mode:
+          filterScope === 'persistent' && filterMode !== 'all'
+            ? filterMode
+            : undefined,
+        scope: filterScope,
       };
       const result = await services.cluster.getClustersSafe(params);
       if (seq !== reqSeqRef.current) {
@@ -301,13 +468,60 @@ export function ClusterMain() {
         setLoading(false);
       }
     }
-  }, [currentPage, filterMode, filterStatus, t, urlQuery]);
+  }, [currentPage, filterMode, filterScope, filterStatus, t, urlQuery]);
+
+  const handleEditCluster = useCallback((cluster: ClusterInfo) => {
+    if (getClusterCapabilitiesFromCluster(cluster).isK8sAppTemplate) {
+      setEditingAppTemplate(cluster);
+      return;
+    }
+    setEditingCluster(cluster);
+  }, []);
+
+  const handleUpgradeCluster = useCallback(
+    (cluster: ClusterInfo) => {
+      if (getClusterCapabilitiesFromCluster(cluster).isKubernetes) {
+        setUpgradingK8sCluster(cluster);
+        return;
+      }
+      router.push(`/clusters/${cluster.id}/upgrade/prepare`);
+    },
+    [router],
+  );
+
+  const handleCleanupEphemeral = useCallback(async () => {
+    setCleaningUp(true);
+    try {
+      const res = await services.cluster.cleanupEphemeralAppClusters();
+      toast.success(
+        t('cluster.k8s.cleanupEphemeralSuccess', {
+          deleted: res.deleted,
+          skipped: res.skipped,
+        }),
+      );
+      setCleanupDialogOpen(false);
+      void loadClusters();
+    } catch (err) {
+      toast.error((err as Error).message);
+    } finally {
+      setCleaningUp(false);
+    }
+  }, [loadClusters, t]);
 
   useEffect(() => {
     void loadClusters();
   }, [loadClusters]);
 
-  const activeCluster = useMemo(
+  useEffect(() => {
+    if (
+      activeTemplateIdParam !== null &&
+      rawScopeParam !== 'app_templates'
+    ) {
+      updateQuery({scope: 'app_templates'});
+    }
+  }, [activeTemplateIdParam, rawScopeParam, updateQuery]);
+
+  const matchedClusterParam = useMemo(
     () =>
       activeClusterIdParam
         ? (clusters.find((c) => c.id === activeClusterIdParam) ?? null)
@@ -315,13 +529,46 @@ export function ClusterMain() {
     [activeClusterIdParam, clusters],
   );
 
+  const activeCluster = useMemo(
+    () =>
+      matchedClusterParam &&
+      !getClusterCapabilitiesFromCluster(matchedClusterParam).isK8sAppTemplate
+        ? matchedClusterParam
+        : null,
+    [matchedClusterParam],
+  );
+
   useEffect(() => {
-    if (activeCluster) {
+    if (
+      matchedClusterParam &&
+      getClusterCapabilitiesFromCluster(matchedClusterParam).isK8sAppTemplate
+    ) {
+      updateQuery({
+        cluster: null,
+        template: String(matchedClusterParam.id),
+        panel: 'overview',
+      });
+    }
+  }, [matchedClusterParam, updateQuery]);
+
+  useEffect(() => {
+    if (
+      activeCluster &&
+      !getClusterCapabilitiesFromCluster(activeCluster).isK8sAppTemplate
+    ) {
       setLastDrawerCluster(activeCluster);
     }
   }, [activeCluster]);
 
   const drawerCluster = activeCluster ?? lastDrawerCluster;
+
+  const activeTemplateInitialCluster = useMemo(
+    () =>
+      activeTemplateIdParam
+        ? (clusters.find((c) => c.id === activeTemplateIdParam) ?? null)
+        : null,
+    [activeTemplateIdParam, clusters],
+  );
 
   const {
     operatingClusterId,
@@ -331,47 +578,179 @@ export function ClusterMain() {
     dialogs: lifecycleDialogs,
   } = useClusterLifecycle({
     onComplete: (cluster, action) => {
-      if (action === 'delete' && activeClusterIdParam === cluster.id) {
-        updateQuery({cluster: null});
+      if (action === 'delete') {
+        toggleSelect(cluster.id, false);
+        if (activeClusterIdParam === cluster.id) {
+          updateQuery({cluster: null});
+        }
+        if (activeTemplateIdParam === cluster.id) {
+          updateQuery({template: null, panel: null});
+        }
       }
       void loadClusters();
     },
   });
 
-  const handleOpenCluster = useCallback(
-    (cluster: ClusterInfo | null) => {
-      updateQuery({cluster: cluster ? String(cluster.id) : null});
+  const selectedClusters = useMemo(
+    () =>
+      Array.from(selectedIds).map(
+        (id) =>
+          clusters.find((c) => c.id === id) ??
+          selectedClustersMapRef.current.get(id) ??
+          ({id, name: `#${id}`, status: ClusterStatus.STOPPED} as ClusterInfo),
+      ),
+    [clusters, selectedIds],
+  );
+  const batchDeletableClusters = useMemo(
+    () => selectedClusters.filter((c) => getClusterActionFlags(c).canDelete),
+    [selectedClusters],
+  );
+  const batchSkippedCount =
+    selectedClusters.length - batchDeletableClusters.length;
+  const batchHasBareMetal = useMemo(
+    () =>
+      batchDeletableClusters.some((c) => isBareMetalInfra(c.infra_type)),
+    [batchDeletableClusters],
+  );
+  const batchHasK8s = useMemo(
+    () => batchDeletableClusters.some((c) => isK8sInfra(c.infra_type)),
+    [batchDeletableClusters],
+  );
+
+  const runBatchDelete = useCallback(async () => {
+    const ids = Array.from(selectedIds);
+    if (ids.length === 0 || batchBusy) {
+      return;
+    }
+    setBatchBusy(true);
+    setBatchResult(null);
+    const outcome = {ok: 0, skipped: 0, failed: 0};
+    const failedIds: number[] = [];
+    for (const id of ids) {
+      const target =
+        clusters.find((c) => c.id === id) ??
+        selectedClustersMapRef.current.get(id);
+      if (target && !getClusterActionFlags(target).canDelete) {
+        outcome.skipped += 1;
+        continue;
+      }
+      const force = target
+        ? resolveClusterDeleteForce(target, batchForceDelete)
+        : batchForceDelete;
+      const result = await services.cluster.deleteClusterSafe(id, {
+        forceDelete: force,
+      });
+      if (result.success) {
+        outcome.ok += 1;
+        if (activeClusterIdParam === id) {
+          updateQuery({cluster: null});
+        }
+        if (activeTemplateIdParam === id) {
+          updateQuery({template: null, panel: null});
+        }
+      } else {
+        outcome.failed += 1;
+        failedIds.push(id);
+      }
+    }
+    setBatchResult(outcome);
+    setBatchBusy(false);
+    setBatchDeleteOpen(false);
+    setBatchForceDelete(false);
+    setSelectedIds(new Set(failedIds));
+    void loadClusters();
+    const summary = t('cluster.batchResult', {
+      ok: outcome.ok,
+      skipped: outcome.skipped,
+      failed: outcome.failed,
+    });
+    if (outcome.failed > 0 && outcome.ok === 0 && outcome.skipped === 0) {
+      toast.error(summary);
+    } else if (outcome.failed > 0 || outcome.skipped > 0) {
+      toast.warning(summary);
+    } else {
+      toast.success(summary);
+    }
+  }, [
+    activeClusterIdParam,
+    activeTemplateIdParam,
+    batchBusy,
+    batchForceDelete,
+    clusters,
+    loadClusters,
+    selectedIds,
+    setSelectedIds,
+    t,
+    updateQuery,
+  ]);
+
+  const handleOpenTemplate = useCallback(
+    (cluster: ClusterInfo, panel: K8sTemplatePanel = 'overview') => {
+      flyOriginRef.current = null;
+      updateQuery({
+        scope: 'app_templates',
+        cluster: null,
+        template: String(cluster.id),
+        panel,
+      });
     },
     [updateQuery],
   );
 
+  const handleOpenCluster = useCallback(
+    (cluster: ClusterInfo | null) => {
+      if (
+        cluster &&
+        getClusterCapabilitiesFromCluster(cluster).isK8sAppTemplate
+      ) {
+        handleOpenTemplate(cluster, 'overview');
+        return;
+      }
+      updateQuery({
+        cluster: cluster ? String(cluster.id) : null,
+        template: null,
+        panel: null,
+      });
+    },
+    [handleOpenTemplate, updateQuery],
+  );
+
+  const nonTemplateClusters = useMemo(
+    () =>
+      clusters.filter(
+        (c) => !getClusterCapabilitiesFromCluster(c).isK8sAppTemplate,
+      ),
+    [clusters],
+  );
+
   const activeIndex = activeCluster
-    ? clusters.findIndex((c) => c.id === activeCluster.id)
+    ? nonTemplateClusters.findIndex((c) => c.id === activeCluster.id)
     : -1;
 
   const detailNav: DetailNav | undefined =
     activeIndex >= 0
       ? {
           index: activeIndex,
-          total: clusters.length,
+          total: nonTemplateClusters.length,
           onPrev: () => {
             if (activeIndex > 0) {
-              // J/K 与头部 ↑↓ 切换不触发名称飞入 / Never fly on J/K or header arrow navigation
               flyOriginRef.current = null;
-              handleOpenCluster(clusters[activeIndex - 1]);
+              handleOpenCluster(nonTemplateClusters[activeIndex - 1]);
             }
           },
           onNext: () => {
-            if (activeIndex < clusters.length - 1) {
+            if (activeIndex < nonTemplateClusters.length - 1) {
               flyOriginRef.current = null;
-              handleOpenCluster(clusters[activeIndex + 1]);
+              handleOpenCluster(nonTemplateClusters[activeIndex + 1]);
             }
           },
         }
       : undefined;
 
   const hasActiveFilters =
-    Boolean(urlQuery) || filterStatus !== 'all' || filterMode !== 'all';
+    Boolean(urlQuery) ||
+    filterStatus !== 'all' ||
+    (filterScope === 'persistent' && filterMode !== 'all');
 
   const handleClearFilters = useCallback(() => {
     setSearchInput('');
@@ -385,6 +764,12 @@ export function ClusterMain() {
 
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const isSoleDefaultCluster = total === 1 && !hasActiveFilters;
+  const listMcols =
+    filterScope === 'app_templates'
+      ? 'clusters-app-templates'
+      : filterScope === 'app_instances'
+        ? 'clusters-app-instances'
+        : 'clusters';
 
   return (
     <div
@@ -426,36 +811,84 @@ export function ClusterMain() {
               <Plus className='size-3.5' aria-hidden />
               {t('cluster.registerCluster')}
             </Button>
-            <Button
-              type='button'
-              size='sm'
-              onClick={() => setIsDeployWizardOpen(true)}
-            >
-              <Plus className='size-3.5' aria-hidden />
-              {t('cluster.createCluster')}
-            </Button>
+            <DropdownMenu
+              items={[
+                {
+                  label: t('cluster.k8s.createDropdownSession'),
+                  icon: <Server className='size-3.5' aria-hidden />,
+                  onSelect: () => setIsDeployWizardOpen(true),
+                },
+                {
+                  label: t('cluster.k8s.createDropdownApp'),
+                  icon: <Layers className='size-3.5' aria-hidden />,
+                  onSelect: () => setIsAppTemplateDialogOpen(true),
+                },
+              ]}
+              trigger={
+                <Button
+                  type='button'
+                  size='sm'
+                  data-testid='cluster-create-menu-btn'
+                >
+                  <Plus className='size-3.5' aria-hidden />
+                  {t('cluster.createCluster')}
+                  <ChevronDown className='size-3.5 opacity-80' aria-hidden />
+                </Button>
+              }
+            />
           </div>
         }
       />
 
-      {/* 单行工具栏：状态分段 + 搜索框 + 部署模式分段 + 视图切换与刷新 */}
-      {/* Single-row toolbar: status segments + search + mode segments + view toggle & refresh */}
       <div className={layout.toolbar}>
         <SegmentedControl
-          label={t('cluster.list.statusFilterLabel')}
-          value={filterStatus}
-          onValueChange={(v) => updateQuery({status: v}, true)}
+          label={t('cluster.k8s.scopeFilterLabel')}
+          value={filterScope}
+          onValueChange={(v) => {
+            clearSelection();
+            setBatchResult(null);
+            updateQuery(
+              {
+                scope: v === 'persistent' ? null : v,
+                mode: v === 'persistent' ? filterMode : null,
+                cluster: null,
+                template: null,
+                panel: null,
+              },
+              true,
+            );
+          }}
           options={[
-            {value: 'all', label: t('cluster.allStatuses')},
-            {value: ClusterStatus.RUNNING, label: t('cluster.statuses.running')},
+            {value: 'persistent', label: t('cluster.k8s.scopePersistent')},
             {
-              value: ClusterStatus.DEPLOYING,
-              label: t('cluster.statuses.deploying'),
+              value: 'app_instances',
+              label: t('cluster.k8s.scopeAppInstances'),
             },
-            {value: ClusterStatus.STOPPED, label: t('cluster.statuses.stopped')},
-            {value: ClusterStatus.ERROR, label: t('cluster.statuses.error')},
+            {
+              value: 'app_templates',
+              label: t('cluster.k8s.scopeAppTemplates'),
+            },
           ]}
         />
+
+        <div className='w-[126px] shrink-0'>
+          <Select
+            aria-label={t('cluster.list.statusFilterLabel')}
+            value={filterStatus}
+            onValueChange={(v) => updateQuery({status: v}, true)}
+            data-testid='cluster-status-filter'
+            options={[
+              {value: 'all', label: t('cluster.allStatuses')},
+              {value: ClusterStatus.RUNNING, label: t('cluster.statuses.running')},
+              {
+                value: ClusterStatus.DEPLOYING,
+                label: t('cluster.statuses.deploying'),
+              },
+              {value: ClusterStatus.STOPPED, label: t('cluster.statuses.stopped')},
+              {value: ClusterStatus.ERROR, label: t('cluster.statuses.error')},
+            ]}
+          />
+        </div>
 
         <div className={layout.toolbarSearch}>
           <SearchField
@@ -476,21 +909,38 @@ export function ClusterMain() {
           />
         </div>
 
-        <SegmentedControl
-          label={t('cluster.list.modeFilterLabel')}
-          value={filterMode}
-          onValueChange={(v) => updateQuery({mode: v}, true)}
-          options={[
-            {value: 'all', label: t('cluster.allModes')},
-            {value: DeploymentMode.HYBRID, label: t('cluster.modes.hybrid')},
-            {
-              value: DeploymentMode.SEPARATED,
-              label: t('cluster.modes.separated'),
-            },
-          ]}
-        />
+        {filterScope === 'persistent' ? (
+          <div className='w-[124px] shrink-0'>
+            <Select
+              aria-label={t('cluster.list.modeFilterLabel')}
+              value={filterMode}
+              onValueChange={(v) => updateQuery({mode: v}, true)}
+              data-testid='cluster-mode-filter'
+              options={[
+                {value: 'all', label: t('cluster.allModes')},
+                {value: DeploymentMode.HYBRID, label: t('cluster.modes.hybrid')},
+                {
+                  value: DeploymentMode.SEPARATED,
+                  label: t('cluster.modes.separated'),
+                },
+              ]}
+            />
+          </div>
+        ) : null}
 
         <div className={layout.toolbarRight}>
+          {filterScope === 'app_instances' && clusters.length > 0 ? (
+            <Button
+              type='button'
+              variant='secondary'
+              size='sm'
+              onClick={() => setCleanupDialogOpen(true)}
+              data-testid='cluster-cleanup-ephemeral-btn'
+            >
+              <Trash2 className='size-3.5' aria-hidden />
+              {t('cluster.k8s.cleanupEphemeral')}
+            </Button>
+          ) : null}
           {hasActiveFilters ? (
             <Button
               type='button'
@@ -545,14 +995,12 @@ export function ClusterMain() {
         </div>
       </div>
 
-      {/* 主内容分栏：唯一主卡片 TableCard + DetailHost 右侧常驻速览栏 */}
-      {/* Main split: single TableCard + persistent DetailHost rail */}
       <div className={layout.split}>
-        <div className={layout.listCol} data-mcols='clusters'>
+        <div className={layout.listCol} data-mcols={listMcols}>
           <TableCard
             loading={loading}
             hasData={clusters.length > 0}
-            skeletonColumns={6}
+            skeletonColumns={filterScope === 'persistent' ? 7 : 6}
             skeletonRows={6}
             error={error}
             onRetry={() => void loadClusters()}
@@ -581,6 +1029,49 @@ export function ClusterMain() {
                       onClick={handleClearFilters}
                     >
                       {t('common.clearFilters')}
+                    </Button>
+                  }
+                />
+              ) : filterScope === 'app_instances' ? (
+                <EmptyState
+                  icon={<AppInstancesEmptyIllustration />}
+                  title={t('cluster.k8s.appEmptyInstancesTitle')}
+                  description={t('cluster.k8s.appEmptyInstancesDesc')}
+                  action={
+                    <div className='flex flex-wrap items-center justify-center gap-2'>
+                      <Button
+                        type='button'
+                        size='sm'
+                        onClick={() => router.push('/workbench')}
+                      >
+                        <ArrowUpRight className='size-3.5' aria-hidden />
+                        {t('cluster.k8s.appOpenWorkbench')}
+                      </Button>
+                      <Button
+                        type='button'
+                        size='sm'
+                        variant='secondary'
+                        onClick={() => setIsAppTemplateDialogOpen(true)}
+                      >
+                        <Plus className='size-3.5' aria-hidden />
+                        {t('cluster.k8s.createAppTemplate')}
+                      </Button>
+                    </div>
+                  }
+                />
+              ) : filterScope === 'app_templates' ? (
+                <EmptyState
+                  icon={<AppInstancesEmptyIllustration />}
+                  title={t('cluster.k8s.appEmptyTemplatesTitle')}
+                  description={t('cluster.k8s.appEmptyTemplatesDesc')}
+                  action={
+                    <Button
+                      type='button'
+                      size='sm'
+                      onClick={() => setIsAppTemplateDialogOpen(true)}
+                    >
+                      <Plus className='size-3.5' aria-hidden />
+                      {t('cluster.k8s.createAppTemplate')}
                     </Button>
                   }
                 />
@@ -623,6 +1114,35 @@ export function ClusterMain() {
                 {t('cluster.list.configWarnings', {count: warnings.length})}
               </div>
             ) : null}
+            {!error && localAdoptHint ? (
+              <div
+                className='flex flex-wrap items-center justify-between gap-2 border-b border-(--border) bg-sky-500/5 px-4 py-2 text-xs'
+                role='status'
+                data-testid='local-cluster-adopt-banner'
+              >
+                <span className='text-sky-800 dark:text-sky-200'>
+                  {t('cluster.list.localClusterAdoptHint', {
+                    count: localAdoptHint.count,
+                    name: localAdoptHint.hostName,
+                  })}
+                </span>
+                <Button
+                  type='button'
+                  size='sm'
+                  variant='secondary'
+                  onClick={() => {
+                    setAdoptPreset({
+                      hostId: localAdoptHint.hostId,
+                      namespace: localAdoptHint.namespace,
+                    });
+                    setIsCreateDialogOpen(true);
+                  }}
+                  data-testid='local-cluster-adopt-action'
+                >
+                  {t('cluster.list.localClusterAdoptAction')}
+                </Button>
+              </div>
+            ) : null}
             <LayoutGroup>
               {viewMode === 'grid' ? (
                 <div
@@ -633,12 +1153,22 @@ export function ClusterMain() {
                     <ClusterCard
                       key={cluster.id}
                       cluster={cluster}
-                      active={activeCluster?.id === cluster.id}
+                      active={
+                        getClusterCapabilitiesFromCluster(cluster)
+                          .isK8sAppTemplate
+                          ? activeTemplateIdParam === cluster.id
+                          : activeCluster?.id === cluster.id
+                      }
+                      selected={selectedIds.has(cluster.id)}
                       isDefault={isSoleDefaultCluster}
                       operating={operatingClusterId === cluster.id}
                       flyOrigin={flyOriginRef}
                       onSelect={handleOpenCluster}
-                      onEdit={setEditingCluster}
+                      onToggleSelect={(target, checked) =>
+                        toggleSelect(target.id, checked)
+                      }
+                      onEdit={handleEditCluster}
+                      onUpgrade={handleUpgradeCluster}
                       onLifecycle={requestLifecycle}
                       onDelete={requestDelete}
                     />
@@ -646,19 +1176,60 @@ export function ClusterMain() {
                 </div>
               ) : (
                 <ClusterListTable
+                  scope={filterScope}
                   clusters={clusters}
                   activeClusterId={activeCluster?.id ?? null}
+                  activeTemplateId={activeTemplateIdParam}
+                  selectedIds={selectedIds}
+                  pageAllSelected={pageAllSelected}
+                  pageSomeSelected={pageSomeSelected}
+                  onToggleSelect={toggleSelect}
+                  onToggleSelectPage={toggleSelectPage}
                   isSoleDefaultCluster={isSoleDefaultCluster}
                   operatingClusterId={operatingClusterId}
                   flyOrigin={flyOriginRef}
                   onOpen={handleOpenCluster}
-                  onEdit={setEditingCluster}
+                  onEdit={handleEditCluster}
+                  onUpgrade={handleUpgradeCluster}
                   onLifecycle={requestLifecycle}
                   onDelete={requestDelete}
                 />
               )}
             </LayoutGroup>
           </TableCard>
+
+          <BatchBar
+            selectedCount={selectedIds.size}
+            busy={batchBusy}
+            testId='cluster-batch-bar'
+            result={
+              batchResult
+                ? t('cluster.batchResult', {
+                    ok: batchResult.ok,
+                    skipped: batchResult.skipped,
+                    failed: batchResult.failed,
+                  })
+                : null
+            }
+            onClear={() => {
+              clearSelection();
+              setBatchResult(null);
+            }}
+          >
+            <Button
+              type='button'
+              size='sm'
+              variant='secondary'
+              disabled={batchBusy || selectedIds.size === 0}
+              onClick={() => {
+                setBatchForceDelete(false);
+                setBatchDeleteOpen(true);
+              }}
+            >
+              <Trash2 className='size-3.5' aria-hidden />
+              {t('cluster.batchDelete')}
+            </Button>
+          </BatchBar>
         </div>
 
         <DetailHost
@@ -689,28 +1260,164 @@ export function ClusterMain() {
               operatingAction={
                 operatingClusterId === drawerCluster.id ? operatingAction : null
               }
-              onEdit={setEditingCluster}
+              refreshTick={quickDetailRefreshTick}
+              onEdit={handleEditCluster}
+              onUpgrade={handleUpgradeCluster}
               onLifecycle={requestLifecycle}
               onDelete={requestDelete}
+              onManageTemplate={handleOpenTemplate}
             />
           ) : null}
         </DetailHost>
       </div>
 
-      {/* 生命周期与删除二次确认弹窗 / Shared lifecycle & delete confirmation dialogs */}
+      <K8sAppTemplateDrawer
+        open={activeTemplateIdParam !== null && editingAppTemplate === null}
+        templateId={activeTemplateIdParam}
+        initialCluster={activeTemplateInitialCluster}
+        panel={activeTemplatePanel}
+        onPanelChange={(nextPanel) =>
+          updateQuery({panel: nextPanel === 'overview' ? null : nextPanel})
+        }
+        onOpenChange={(open) => {
+          if (!open) {
+            updateQuery({template: null, panel: null});
+          }
+        }}
+        onEdit={(template) => setEditingAppTemplate(template)}
+        onDelete={requestDelete}
+        onRedirectNonTemplate={(nonTemplateCluster) =>
+          updateQuery({
+            template: null,
+            panel: null,
+            cluster: String(nonTemplateCluster.id),
+          })
+        }
+        refreshTick={templateDrawerRefreshTick}
+      />
+
       {lifecycleDialogs}
 
-      {/* 注册集群对话框 / Register Cluster Dialog */}
-      <CreateClusterDialog
-        open={isCreateDialogOpen}
-        onOpenChange={setIsCreateDialogOpen}
+      <ConfirmDialog
+        open={batchDeleteOpen}
+        onOpenChange={(open) => {
+          if (!open) {
+            setBatchDeleteOpen(false);
+            setBatchForceDelete(false);
+          }
+        }}
+        title={t('cluster.batchDeleteConfirmTitle')}
+        description={t('cluster.batchDeleteConfirmDesc', {
+          count: selectedIds.size,
+        })}
+        cancelLabel={t('common.cancel')}
+        confirmLabel={t('common.delete')}
+        confirmVariant='danger'
+        loading={batchBusy}
+        dialogTestId='cluster-batch-delete-dialog'
+        onConfirm={() => void runBatchDelete()}
+      >
+        <div className='space-y-2.5'>
+          {batchHasK8s ? (
+            <p className='text-xs leading-relaxed text-muted-foreground'>
+              {t('cluster.batchDeleteK8sHint')}
+            </p>
+          ) : null}
+          {batchSkippedCount > 0 ? (
+            <p
+              className='text-xs leading-relaxed text-amber-700 dark:text-amber-300'
+              data-testid='cluster-batch-delete-skipped-hint'
+            >
+              {t('cluster.batchDeleteSkippedHint', {
+                count: batchSkippedCount,
+              })}
+            </p>
+          ) : null}
+          {batchHasBareMetal ? (
+            <Checkbox
+              checked={batchForceDelete}
+              onCheckedChange={(v) => setBatchForceDelete(v === true)}
+              label={t('cluster.forceDeleteOption')}
+            />
+          ) : null}
+        </div>
+      </ConfirmDialog>
+
+      <ConfirmDialog
+        open={cleanupDialogOpen}
+        onOpenChange={setCleanupDialogOpen}
+        title={t('cluster.k8s.cleanupEphemeralTitle')}
+        description={t('cluster.k8s.cleanupEphemeralDesc')}
+        cancelLabel={t('common.cancel')}
+        confirmLabel={t('cluster.k8s.cleanupEphemeral')}
+        confirmVariant='danger'
+        loading={cleaningUp}
+        onConfirm={() => void handleCleanupEphemeral()}
+      />
+
+      <K8sAppTemplateDialog
+        open={isAppTemplateDialogOpen || editingAppTemplate !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setIsAppTemplateDialogOpen(false);
+            setEditingAppTemplate(null);
+          }
+        }}
+        template={editingAppTemplate}
         onSuccess={() => {
-          setIsCreateDialogOpen(false);
+          const wasEditing = editingAppTemplate !== null;
+          setIsAppTemplateDialogOpen(false);
+          setEditingAppTemplate(null);
+          if (wasEditing) {
+            setTemplateDrawerRefreshTick((v) => v + 1);
+            setQuickDetailRefreshTick((v) => v + 1);
+          }
+          if (
+            !wasEditing &&
+            (filterScope !== 'app_templates' ||
+              filterStatus !== 'all' ||
+              filterMode !== 'all' ||
+              urlQuery !== '' ||
+              currentPage !== 1)
+          ) {
+            updateQuery(
+              {
+                scope: 'app_templates',
+                status: null,
+                mode: null,
+                q: null,
+                page: null,
+                cluster: null,
+                template: null,
+                panel: null,
+              },
+              true,
+            );
+            return;
+          }
           void loadClusters();
         }}
       />
 
-      {/* 部署集群向导 / Deploy Cluster Wizard */}
+      <CreateClusterDialog
+        open={isCreateDialogOpen}
+        onOpenChange={(nextOpen) => {
+          setIsCreateDialogOpen(nextOpen);
+          if (!nextOpen) {
+            setAdoptPreset(null);
+          }
+        }}
+        initialInfraTarget={adoptPreset ? 'kubernetes' : undefined}
+        initialK8sHostId={adoptPreset?.hostId}
+        initialK8sNamespace={adoptPreset?.namespace}
+        onSuccess={() => {
+          setIsCreateDialogOpen(false);
+          setAdoptPreset(null);
+          setLocalAdoptHint(null);
+          void loadClusters();
+        }}
+      />
+
       <ClusterDeployWizard
         open={isDeployWizardOpen}
         onOpenChange={setIsDeployWizardOpen}
@@ -719,7 +1426,6 @@ export function ClusterMain() {
         }}
       />
 
-      {/* 编辑集群对话框 / Edit Cluster Dialog */}
       {editingCluster ? (
         <EditClusterDialog
           open={editingCluster !== null}
@@ -736,30 +1442,64 @@ export function ClusterMain() {
           }}
         />
       ) : null}
+
+      {upgradingK8sCluster ? (
+        <K8sUpgradeImageDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) {
+              setUpgradingK8sCluster(null);
+            }
+          }}
+          clusterId={upgradingK8sCluster.id}
+          currentImage={getClusterK8sImage(upgradingK8sCluster)}
+          onUpgraded={() => {
+            setUpgradingK8sCluster(null);
+            setQuickDetailRefreshTick((n) => n + 1);
+            void loadClusters();
+          }}
+        />
+      ) : null}
     </div>
   );
 }
 
 interface ClusterListTableProps {
+  scope: ScopeFilter;
   clusters: ClusterInfo[];
   activeClusterId: number | null;
+  activeTemplateId: number | null;
+  selectedIds: Set<number>;
+  pageAllSelected: boolean;
+  pageSomeSelected: boolean;
+  onToggleSelect: (id: number, on: boolean) => void;
+  onToggleSelectPage: (on: boolean) => void;
   isSoleDefaultCluster: boolean;
   operatingClusterId: number | null;
   flyOrigin: RefObject<HTMLElement | null>;
   onOpen: (cluster: ClusterInfo) => void;
   onEdit: (cluster: ClusterInfo) => void;
+  onUpgrade: (cluster: ClusterInfo) => void;
   onLifecycle: (cluster: ClusterInfo, operation: OperationType) => void;
   onDelete: (cluster: ClusterInfo) => void;
 }
 
 function ClusterListTable({
+  scope,
   clusters,
   activeClusterId,
+  activeTemplateId,
+  selectedIds,
+  pageAllSelected,
+  pageSomeSelected,
+  onToggleSelect,
+  onToggleSelectPage,
   isSoleDefaultCluster,
   operatingClusterId,
   flyOrigin,
   onOpen,
   onEdit,
+  onUpgrade,
   onLifecycle,
   onDelete,
 }: ClusterListTableProps) {
@@ -770,65 +1510,122 @@ function ClusterListTable({
   return (
     <>
       <div className={layout.rowHead} role='row'>
-        <span>{t('cluster.name')}</span>
-        <span>{t('cluster.status')}</span>
-        <span>{t('cluster.deploymentMode')}</span>
-        <span>{t('cluster.version')}</span>
-        <span>{t('cluster.list.onlineNodes')}</span>
-        <span className='text-right'>{t('cluster.actions')}</span>
+        <Checkbox
+          checked={
+            pageAllSelected ? true : pageSomeSelected ? 'indeterminate' : false
+          }
+          onCheckedChange={(v) => onToggleSelectPage(v === true)}
+          aria-label={t('cluster.selectAll')}
+        />
+        {scope === 'app_templates' ? (
+          <>
+            <span>{t('cluster.k8s.templateName')}</span>
+            <span>{t('cluster.status')}</span>
+            <span>{t('cluster.k8s.namespace')}</span>
+            <span>{t('cluster.k8s.imageOrVersion')}</span>
+            <span className='text-right'>{t('cluster.actions')}</span>
+          </>
+        ) : scope === 'app_instances' ? (
+          <>
+            <span>{t('cluster.k8s.instanceName')}</span>
+            <span>{t('cluster.status')}</span>
+            <span>{t('cluster.k8s.namespace')}</span>
+            <span>{t('cluster.version')}</span>
+            <span className='text-right'>{t('cluster.actions')}</span>
+          </>
+        ) : (
+          <>
+            <span>{t('cluster.name')}</span>
+            <span>{t('cluster.status')}</span>
+            <span>{t('cluster.deploymentMode')}</span>
+            <span>{t('cluster.version')}</span>
+            <span>{t('cluster.list.onlineNodes')}</span>
+            <span className='text-right'>{t('cluster.actions')}</span>
+          </>
+        )}
       </div>
-      {/* 行必须是 .tableScroll 的直接子元素，以满足 #178 联动 CSS :has() 选择器约束。
-          Rows must be direct children of .tableScroll for #178 linked-motion :has() rules. */}
       <div className={layout.tableScroll} data-testid='cluster-list-view'>
         {clusters.map((cluster) => {
-          const isActive = activeClusterId === cluster.id;
           const operating = operatingClusterId === cluster.id;
           const {canStart, canStop, canRestart, canDelete} =
             getClusterActionFlags(cluster);
+          const caps = getClusterCapabilitiesFromCluster(cluster);
+          const isActive = caps.isK8sAppTemplate
+            ? activeTemplateId === cluster.id
+            : activeClusterId === cluster.id;
           const modeKey = `cluster.modes.${cluster.deployment_mode}`;
           const modeLabel = t.has(modeKey)
             ? t(modeKey)
             : cluster.deployment_mode;
+          const k8sImage = caps.isKubernetes ? getClusterK8sImage(cluster) : '';
+          const k8sNamespace = caps.isKubernetes
+            ? getClusterK8sNamespace(cluster)
+            : '';
           const totalNodes = cluster.node_count ?? 0;
           const onlineNodes = cluster.online_nodes ?? 0;
-          const hasOffline = totalNodes > 0 && onlineNodes < totalNodes;
+          const hasOffline =
+            caps.hasPersistentNodes &&
+            totalNodes > 0 &&
+            onlineNodes < totalNodes;
+          const subText =
+            cluster.description ||
+            (caps.isK8sAppTemplate ? k8sImage : '') ||
+            cluster.cluster_code ||
+            `#${cluster.id}`;
+
+          const openPrimaryEntry = () => {
+            if (caps.isK8sAppTemplate) {
+              onOpen(cluster);
+              return;
+            }
+            router.push(`/clusters/${cluster.id}`);
+          };
 
           const menuItems: DropdownItem[] = [
             {
-              label: t('cluster.list.openConsole'),
+              label: caps.isK8sAppTemplate
+                ? t('cluster.k8s.manageTemplate')
+                : t('cluster.list.openConsole'),
               icon: <ArrowUpRight className='size-3.5' aria-hidden />,
-              onSelect: () => router.push(`/clusters/${cluster.id}`),
+              onSelect: openPrimaryEntry,
             },
-            {
-              label: t('common.edit'),
-              icon: <Pencil className='size-3.5' aria-hidden />,
-              onSelect: () => onEdit(cluster),
-            },
-            {
-              label: t('stUpgrade.entry'),
-              icon: <Activity className='size-3.5' aria-hidden />,
-              onSelect: () =>
-                router.push(`/clusters/${cluster.id}/upgrade/prepare`),
-            },
-            {
-              label: t('cluster.start'),
-              icon: <Play className='size-3.5' aria-hidden />,
-              disabled: !canStart || operating,
-              separatorBefore: true,
-              onSelect: () => onLifecycle(cluster, OperationType.START),
-            },
-            {
-              label: t('cluster.stop'),
-              icon: <Square className='size-3.5' aria-hidden />,
-              disabled: !canStop || operating,
-              onSelect: () => onLifecycle(cluster, OperationType.STOP),
-            },
-            {
-              label: t('cluster.restart'),
-              icon: <RotateCcw className='size-3.5' aria-hidden />,
-              disabled: !canRestart || operating,
-              onSelect: () => onLifecycle(cluster, OperationType.RESTART),
-            },
+            ...(caps.canEdit
+              ? [
+                  {
+                    label: t('common.edit'),
+                    icon: <Pencil className='size-3.5' aria-hidden />,
+                    onSelect: () => onEdit(cluster),
+                  },
+                ]
+              : []),
+            ...(caps.supportsLifecycleOps
+              ? [
+                  {
+                    label: t('stUpgrade.entry'),
+                    icon: <Activity className='size-3.5' aria-hidden />,
+                    onSelect: () => onUpgrade(cluster),
+                  },
+                  {
+                    label: t('cluster.start'),
+                    icon: <Play className='size-3.5' aria-hidden />,
+                    disabled: !canStart || operating,
+                    separatorBefore: true,
+                    onSelect: () => onLifecycle(cluster, OperationType.START),
+                  },
+                  {
+                    label: t('cluster.stop'),
+                    icon: <Square className='size-3.5' aria-hidden />,
+                    disabled: !canStop || operating,
+                    onSelect: () => onLifecycle(cluster, OperationType.STOP),
+                  },
+                  {
+                    label: t('cluster.restart'),
+                    icon: <RotateCcw className='size-3.5' aria-hidden />,
+                    disabled: !canRestart || operating,
+                    onSelect: () => onLifecycle(cluster, OperationType.RESTART),
+                  },
+                ]
+              : []),
             {
               label: t('common.delete'),
               icon: <Trash2 className='size-3.5' aria-hidden />,
@@ -847,32 +1644,83 @@ function ClusterListTable({
           return (
             <div
               key={cluster.id}
-              role='button'
-              tabIndex={0}
+              data-cluster-row
               aria-current={isActive ? 'true' : undefined}
               data-testid={`cluster-row-${cluster.id}`}
               className={cn(layout.row, isActive && layout.rowActive)}
-              onClick={(e) => triggerOpen(e.currentTarget)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  triggerOpen(e.currentTarget);
+              onClick={(e) => {
+                if (
+                  (e.target as HTMLElement).closest(
+                    '[data-row-actions], button, a, input, [role="menuitem"], [role="checkbox"]',
+                  )
+                ) {
+                  return;
                 }
+                triggerOpen(e.currentTarget);
               }}
             >
+              <Checkbox
+                checked={selectedIds.has(cluster.id)}
+                onCheckedChange={(v) => onToggleSelect(cluster.id, v === true)}
+                aria-label={t('cluster.selectRow', {name: cluster.name})}
+              />
               <div className={layout.rowName}>
-                <div className={layout.rowNameInline}>
-                  <motion.span
-                    layoutId={morph.id(String(cluster.id), 'title')}
-                    transition={morph.transition}
-                    data-detail-name
-                    className={layout.name}
-                    title={cluster.name}
+                <div className={cn(layout.rowNameInline, 'flex-wrap gap-y-1')}>
+                  <button
+                    type='button'
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      const rowEl =
+                        e.currentTarget.closest<HTMLElement>(
+                          '[data-cluster-row]',
+                        );
+                      triggerOpen(rowEl ?? e.currentTarget);
+                    }}
+                    className='min-w-[6rem] max-w-full cursor-pointer rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60'
                   >
-                    {cluster.name}
-                  </motion.span>
+                    <motion.span
+                      layoutId={morph.id(String(cluster.id), 'title')}
+                      transition={morph.transition}
+                      data-detail-name
+                      className={cn(layout.name, 'block')}
+                      title={cluster.name}
+                    >
+                      {cluster.name}
+                    </motion.span>
+                  </button>
                   {isSoleDefaultCluster ? (
                     <NeutralChip>{t('cluster.defaultBadge')}</NeutralChip>
+                  ) : null}
+                  <NeutralChip>{caps.deployModeLabel}</NeutralChip>
+                  {caps.isK8sAppTemplate ? (
+                    <SoftChip tone='blue'>
+                      {t('cluster.k8s.appTemplateBadge')}
+                    </SoftChip>
+                  ) : caps.isK8sAppInstance ? (
+                    <>
+                      <SoftChip tone='amber'>
+                        {t('cluster.k8s.appInstanceBadge')}
+                      </SoftChip>
+                      {cluster.source_job_instance_id ? (
+                        <button
+                          type='button'
+                          data-testid={`cluster-instance-job-${cluster.id}`}
+                          title={`${t('cluster.k8s.linkedJob')} #${cluster.source_job_instance_id}`}
+                          aria-label={`${t('cluster.k8s.linkedJob')} #${cluster.source_job_instance_id}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            router.push(
+                              `/workbench?job=${cluster.source_job_instance_id}`,
+                            );
+                          }}
+                          className='cursor-pointer rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60'
+                        >
+                          <NeutralChip className='font-mono tabular-nums transition-colors hover:bg-muted'>
+                            #{cluster.source_job_instance_id}
+                          </NeutralChip>
+                        </button>
+                      ) : null}
+                    </>
                   ) : null}
                   {cluster.config_error ? (
                     <span data-testid={`cluster-config-error-${cluster.id}`}>
@@ -882,11 +1730,8 @@ function ClusterListTable({
                     </span>
                   ) : null}
                 </div>
-                <span
-                  className={layout.sub}
-                  title={cluster.description || cluster.cluster_code || ''}
-                >
-                  {cluster.description || cluster.cluster_code || `#${cluster.id}`}
+                <span className={layout.sub} title={subText}>
+                  {subText}
                 </span>
               </div>
 
@@ -900,37 +1745,79 @@ function ClusterListTable({
                 </motion.span>
               </div>
 
-              <div className='flex min-w-0 items-center'>
-                <motion.span
-                  layoutId={morph.id(String(cluster.id), 'mode')}
-                  transition={morph.transition}
-                  className='inline-flex min-w-0 max-w-full'
-                >
-                  <NeutralChip title={modeLabel}>{modeLabel}</NeutralChip>
-                </motion.span>
-              </div>
+              {scope === 'app_templates' ? (
+                <>
+                  <span
+                    className='truncate font-mono text-xs text-muted-foreground'
+                    title={k8sNamespace || '-'}
+                  >
+                    {k8sNamespace || '-'}
+                  </span>
+                  <span
+                    className='truncate font-mono text-xs text-muted-foreground tabular-nums'
+                    title={k8sImage || (cluster.version ? `v${cluster.version}` : '-')}
+                  >
+                    {k8sImage || (cluster.version ? `v${cluster.version}` : '-')}
+                  </span>
+                </>
+              ) : scope === 'app_instances' ? (
+                <>
+                  <span
+                    className='truncate font-mono text-xs text-muted-foreground'
+                    title={k8sNamespace || '-'}
+                  >
+                    {k8sNamespace || '-'}
+                  </span>
+                  <span className='truncate font-mono text-xs text-muted-foreground tabular-nums'>
+                    {cluster.version ? `v${cluster.version}` : '-'}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <div className='flex min-w-0 items-center'>
+                    <motion.span
+                      layoutId={morph.id(String(cluster.id), 'mode')}
+                      transition={morph.transition}
+                      className='inline-flex min-w-0 max-w-full'
+                    >
+                      <NeutralChip title={modeLabel}>{modeLabel}</NeutralChip>
+                    </motion.span>
+                  </div>
 
-              <span className='truncate font-mono text-xs text-muted-foreground tabular-nums'>
-                {cluster.version ? `v${cluster.version}` : '-'}
-              </span>
+                  <span className='truncate font-mono text-xs text-muted-foreground tabular-nums'>
+                    {cluster.version ? `v${cluster.version}` : '-'}
+                  </span>
 
-              <span className='truncate text-xs tabular-nums'>
-                <span
-                  className={cn(
-                    'font-medium',
-                    hasOffline
-                      ? 'text-rose-600 dark:text-rose-400'
-                      : 'text-foreground',
+                  {caps.hasPersistentNodes ? (
+                    <span className='truncate text-xs tabular-nums'>
+                      <span
+                        className={cn(
+                          'font-medium',
+                          hasOffline
+                            ? 'text-rose-600 dark:text-rose-400'
+                            : 'text-foreground',
+                        )}
+                      >
+                        {onlineNodes}
+                      </span>
+                      <span className='text-muted-foreground'> / {totalNodes}</span>
+                    </span>
+                  ) : (
+                    <span
+                      className='truncate font-mono text-xs text-muted-foreground'
+                      title={k8sNamespace || '-'}
+                    >
+                      {k8sNamespace || '-'}
+                    </span>
                   )}
-                >
-                  {onlineNodes}
-                </span>
-                <span className='text-muted-foreground'> / {totalNodes}</span>
-              </span>
+                </>
+              )}
 
               <div
+                data-row-actions
                 className={layout.rowActions}
                 onClick={(e) => e.stopPropagation()}
+                onPointerDown={(e) => e.stopPropagation()}
                 onKeyDown={(e) => e.stopPropagation()}
               >
                 <Button
@@ -938,9 +1825,23 @@ function ClusterListTable({
                   variant='ghost'
                   size='sm'
                   iconOnly
-                  aria-label={t('cluster.list.openConsole')}
-                  title={t('cluster.list.openConsole')}
-                  onClick={() => router.push(`/clusters/${cluster.id}`)}
+                  aria-label={
+                    caps.isK8sAppTemplate
+                      ? t('cluster.k8s.manageTemplate')
+                      : t('cluster.list.openConsole')
+                  }
+                  title={
+                    caps.isK8sAppTemplate
+                      ? t('cluster.k8s.manageTemplate')
+                      : t('cluster.list.openConsole')
+                  }
+                  onClick={() => {
+                    if (caps.isK8sAppTemplate) {
+                      triggerOpen(null);
+                      return;
+                    }
+                    router.push(`/clusters/${cluster.id}`);
+                  }}
                 >
                   <ArrowUpRight className='size-3.5' aria-hidden />
                 </Button>

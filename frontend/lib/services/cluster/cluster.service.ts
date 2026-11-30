@@ -15,16 +15,9 @@
  * limitations under the License.
  */
 
-/**
- * Cluster Service
- * 集群服务
- *
- * Handles cluster management operations including CRUD, node management, and cluster operations.
- * 处理集群管理操作，包括 CRUD、节点管理和集群操作。
- */
-
 import {BaseService} from '../core/base.service';
 import apiClient from '../core/api-client';
+import {downloadBlobFromEndpoint} from '../core/download';
 import {createWebExecutionHeaders} from '../core/execution-headers';
 import {localizeBackendText} from '@/lib/i18n/localize-text';
 import {
@@ -73,28 +66,40 @@ import {
   StxJavaProxyStatus,
   ClusterWebUIEndpoints,
   UpdateStxJavaProxyConfigRequest,
+  K8sPodInfo,
+  K8sProxyStatus,
+  K8sAppTemplateRequest,
+  K8sAppTemplateResponse,
+  K8sAppPrecheckRequest,
+  K8sAppPrecheckResult,
+  K8sAppRunInfo,
+  K8sAppEphemeralCleanupResult,
+  ResetK8sAppConfigMapFileResult,
 } from './types';
 
-/**
- * Cluster Service class
- * 集群服务类
- */
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value));
+}
+
+export function normalizeK8sConfigDefaultsPayload(
+  raw: unknown,
+): Record<string, string> {
+  if (!isPlainRecord(raw)) {
+    return {};
+  }
+  const source = isPlainRecord(raw['files']) ? raw['files'] : raw;
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(source)) {
+    if (typeof value === 'string') {
+      out[key] = value;
+    }
+  }
+  return out;
+}
+
 export class ClusterService extends BaseService {
-  /**
-   * API base path
-   * API 基础路径
-   */
   protected static readonly basePath = '/clusters';
 
-  // ==================== Cluster CRUD Methods 集群 CRUD 方法 ====================
-
-  /**
-   * Get cluster list with filtering and pagination
-   * 获取集群列表（支持过滤和分页）
-   *
-   * @param params - Query parameters / 查询参数
-   * @returns Cluster list data / 集群列表数据
-   */
   static async getClusters(
     params: ListClustersRequest,
   ): Promise<ClusterListData> {
@@ -105,6 +110,7 @@ export class ClusterService extends BaseService {
         name: params.name,
         status: params.status,
         deployment_mode: params.deployment_mode,
+        scope: params.scope,
       },
     });
 
@@ -115,13 +121,6 @@ export class ClusterService extends BaseService {
     return response.data.data;
   }
 
-  /**
-   * Get cluster by ID
-   * 根据 ID 获取集群详情
-   *
-   * @param clusterId - Cluster ID / 集群 ID
-   * @returns Cluster information / 集群信息
-   */
   static async getCluster(clusterId: number): Promise<ClusterInfo> {
     const response = await apiClient.get<GetClusterResponse>(
       `${this.basePath}/${clusterId}`,
@@ -134,13 +133,6 @@ export class ClusterService extends BaseService {
     return response.data.data;
   }
 
-  /**
-   * Create a new cluster
-   * 创建新集群
-   *
-   * @param data - Cluster creation data / 集群创建数据
-   * @returns Created cluster information / 创建的集群信息
-   */
   static async createCluster(data: CreateClusterRequest): Promise<ClusterInfo> {
     const response = await apiClient.post<CreateClusterResponse>(
       this.basePath,
@@ -154,14 +146,6 @@ export class ClusterService extends BaseService {
     return response.data.data;
   }
 
-  /**
-   * Update an existing cluster
-   * 更新现有集群
-   *
-   * @param clusterId - Cluster ID / 集群 ID
-   * @param data - Cluster update data / 集群更新数据
-   * @returns Updated cluster information / 更新后的集群信息
-   */
   static async updateCluster(
     clusterId: number,
     data: UpdateClusterRequest,
@@ -178,13 +162,6 @@ export class ClusterService extends BaseService {
     return response.data.data;
   }
 
-  /**
-   * Delete a cluster
-   * 删除集群
-   *
-   * @param clusterId - Cluster ID / 集群 ID
-   * @param options - forceDelete: if true, notify agents to remove install dir on hosts
-   */
   static async deleteCluster(
     clusterId: number,
     options?: {forceDelete?: boolean},
@@ -225,15 +202,6 @@ export class ClusterService extends BaseService {
     }
   }
 
-  // ==================== Node Management Methods 节点管理方法 ====================
-
-  /**
-   * Get all nodes for a cluster
-   * 获取集群的所有节点
-   *
-   * @param clusterId - Cluster ID / 集群 ID
-   * @returns Node list / 节点列表
-   */
   static async getNodes(clusterId: number): Promise<NodeInfo[]> {
     const response = await apiClient.get<GetNodesResponse>(
       `${this.basePath}/${clusterId}/nodes`,
@@ -246,14 +214,6 @@ export class ClusterService extends BaseService {
     return response.data.data;
   }
 
-  /**
-   * Add a node to a cluster
-   * 向集群添加节点
-   *
-   * @param clusterId - Cluster ID / 集群 ID
-   * @param data - Add node request data / 添加节点请求数据
-   * @returns Added node information / 添加的节点信息
-   */
   static async addNode(
     clusterId: number,
     data: AddNodeRequest,
@@ -270,10 +230,6 @@ export class ClusterService extends BaseService {
     return response.data.data;
   }
 
-  /**
-   * Add multiple logical nodes for the same host atomically
-   * 为同一主机原子添加多个逻辑节点
-   */
   static async addNodes(
     clusterId: number,
     data: AddNodesRequest,
@@ -290,15 +246,6 @@ export class ClusterService extends BaseService {
     return response.data.data;
   }
 
-  /**
-   * Update a node in a cluster
-   * 更新集群中的节点
-   *
-   * @param clusterId - Cluster ID / 集群 ID
-   * @param nodeId - Node ID / 节点 ID
-   * @param data - Update node request data / 更新节点请求数据
-   * @returns Updated node information / 更新后的节点信息
-   */
   static async updateNode(
     clusterId: number,
     nodeId: number,
@@ -316,13 +263,6 @@ export class ClusterService extends BaseService {
     return response.data.data;
   }
 
-  /**
-   * Remove a node from a cluster
-   * 从集群移除节点
-   *
-   * @param clusterId - Cluster ID / 集群 ID
-   * @param nodeId - Node ID / 节点 ID
-   */
   static async removeNode(
     clusterId: number,
     nodeId: number,
@@ -360,14 +300,6 @@ export class ClusterService extends BaseService {
     }
   }
 
-  /**
-   * Precheck a node before adding to cluster
-   * 添加节点前的预检查
-   *
-   * @param clusterId - Cluster ID / 集群 ID
-   * @param data - Precheck request data / 预检查请求数据
-   * @returns Precheck result / 预检查结果
-   */
   static async precheckNode(
     clusterId: number,
     data: PrecheckRequest,
@@ -384,15 +316,6 @@ export class ClusterService extends BaseService {
     return response.data.data;
   }
 
-  // ==================== Cluster Operation Methods 集群操作方法 ====================
-
-  /**
-   * Start a cluster
-   * 启动集群
-   *
-   * @param clusterId - Cluster ID / 集群 ID
-   * @returns Operation result / 操作结果
-   */
   static async startCluster(clusterId: number): Promise<OperationResult> {
     const response = await apiClient.post<ClusterOperationResponse>(
       `${this.basePath}/${clusterId}/start`,
@@ -405,13 +328,6 @@ export class ClusterService extends BaseService {
     return response.data.data;
   }
 
-  /**
-   * Stop a cluster
-   * 停止集群
-   *
-   * @param clusterId - Cluster ID / 集群 ID
-   * @returns Operation result / 操作结果
-   */
   static async stopCluster(clusterId: number): Promise<OperationResult> {
     const response = await apiClient.post<ClusterOperationResponse>(
       `${this.basePath}/${clusterId}/stop`,
@@ -424,13 +340,6 @@ export class ClusterService extends BaseService {
     return response.data.data;
   }
 
-  /**
-   * Restart a cluster
-   * 重启集群
-   *
-   * @param clusterId - Cluster ID / 集群 ID
-   * @returns Operation result / 操作结果
-   */
   static async restartCluster(clusterId: number): Promise<OperationResult> {
     const response = await apiClient.post<ClusterOperationResponse>(
       `${this.basePath}/${clusterId}/restart`,
@@ -443,13 +352,6 @@ export class ClusterService extends BaseService {
     return response.data.data;
   }
 
-  /**
-   * Get cluster status
-   * 获取集群状态
-   *
-   * @param clusterId - Cluster ID / 集群 ID
-   * @returns Cluster status information / 集群状态信息
-   */
   static async getClusterStatus(clusterId: number): Promise<ClusterStatusInfo> {
     const response = await apiClient.get<GetClusterStatusResponse>(
       `${this.basePath}/${clusterId}/status`,
@@ -462,10 +364,6 @@ export class ClusterService extends BaseService {
     return response.data.data;
   }
 
-  /**
-   * Get runtime storage details
-   * 获取运行时存储详情
-   */
   static async getRuntimeStorage(
     clusterId: number,
   ): Promise<RuntimeStorageDetails> {
@@ -505,10 +403,6 @@ export class ClusterService extends BaseService {
     };
   }
 
-  /**
-   * Cleanup local IMAP storage
-   * 清理本地 IMAP 存储
-   */
   static async cleanupIMAPStorage(
     clusterId: number,
   ): Promise<RuntimeStorageCleanupResult> {
@@ -633,10 +527,6 @@ export class ClusterService extends BaseService {
     };
   }
 
-  /**
-   * 读取 SeaTunnel 集群观测的代理地址与原生地址（原生地址优先指向 active master）。
-   * Get the proxy and native addresses of the SeaTunnel cluster observation UI (native prefers the active master).
-   */
   static async getWebUIEndpoints(clusterId: number): Promise<ClusterWebUIEndpoints> {
     const response = await apiClient.get<{error_msg: string; data: ClusterWebUIEndpoints}>(
       `${this.basePath}/${clusterId}/webui-endpoints`,
@@ -741,12 +631,6 @@ export class ClusterService extends BaseService {
     return response.data.data;
   }
 
-  // ==================== Safe Methods (with error handling) 安全方法（带错误处理） ====================
-
-  /**
-   * Get cluster list (with error handling)
-   * 获取集群列表（带错误处理）
-   */
   static async getClustersSafe(params: ListClustersRequest): Promise<{
     success: boolean;
     data?: ClusterListData;
@@ -766,10 +650,6 @@ export class ClusterService extends BaseService {
     }
   }
 
-  /**
-   * Get cluster by ID (with error handling)
-   * 根据 ID 获取集群详情（带错误处理）
-   */
   static async getClusterSafe(clusterId: number): Promise<{
     success: boolean;
     data?: ClusterInfo;
@@ -785,10 +665,6 @@ export class ClusterService extends BaseService {
     }
   }
 
-  /**
-   * Create a new cluster (with error handling)
-   * 创建新集群（带错误处理）
-   */
   static async createClusterSafe(data: CreateClusterRequest): Promise<{
     success: boolean;
     data?: ClusterInfo;
@@ -804,10 +680,6 @@ export class ClusterService extends BaseService {
     }
   }
 
-  /**
-   * Update an existing cluster (with error handling)
-   * 更新现有集群（带错误处理）
-   */
   static async updateClusterSafe(
     clusterId: number,
     data: UpdateClusterRequest,
@@ -826,10 +698,6 @@ export class ClusterService extends BaseService {
     }
   }
 
-  /**
-   * Delete a cluster (with error handling)
-   * 删除集群（带错误处理）
-   */
   static async deleteClusterSafe(
     clusterId: number,
     options?: {forceDelete?: boolean},
@@ -847,10 +715,6 @@ export class ClusterService extends BaseService {
     }
   }
 
-  /**
-   * Get nodes (with error handling)
-   * 获取节点列表（带错误处理）
-   */
   static async getNodesSafe(clusterId: number): Promise<{
     success: boolean;
     data?: NodeInfo[];
@@ -866,10 +730,6 @@ export class ClusterService extends BaseService {
     }
   }
 
-  /**
-   * Add node (with error handling)
-   * 添加节点（带错误处理）
-   */
   static async addNodeSafe(
     clusterId: number,
     data: AddNodeRequest,
@@ -888,10 +748,6 @@ export class ClusterService extends BaseService {
     }
   }
 
-  /**
-   * Add multiple logical nodes (with error handling)
-   * 批量添加逻辑节点（带错误处理）
-   */
   static async addNodesSafe(
     clusterId: number,
     data: AddNodesRequest,
@@ -910,10 +766,6 @@ export class ClusterService extends BaseService {
     }
   }
 
-  /**
-   * Update node (with error handling)
-   * 更新节点（带错误处理）
-   */
   static async updateNodeSafe(
     clusterId: number,
     nodeId: number,
@@ -933,10 +785,6 @@ export class ClusterService extends BaseService {
     }
   }
 
-  /**
-   * Remove node (with error handling)
-   * 移除节点（带错误处理）
-   */
   static async removeNodeSafe(
     clusterId: number,
     nodeId: number,
@@ -954,10 +802,6 @@ export class ClusterService extends BaseService {
     }
   }
 
-  /**
-   * Precheck node (with error handling)
-   * 节点预检查（带错误处理）
-   */
   static async precheckNodeSafe(
     clusterId: number,
     data: PrecheckRequest,
@@ -976,10 +820,6 @@ export class ClusterService extends BaseService {
     }
   }
 
-  /**
-   * Start cluster (with error handling)
-   * 启动集群（带错误处理）
-   */
   static async startClusterSafe(clusterId: number): Promise<{
     success: boolean;
     data?: OperationResult;
@@ -987,7 +827,6 @@ export class ClusterService extends BaseService {
   }> {
     try {
       const data = await this.startCluster(clusterId);
-      // Check operation result success / 检查操作结果是否成功
       if (!data.success) {
         return {success: false, data, error: data.message || '启动集群失败'};
       }
@@ -999,10 +838,6 @@ export class ClusterService extends BaseService {
     }
   }
 
-  /**
-   * Stop cluster (with error handling)
-   * 停止集群（带错误处理）
-   */
   static async stopClusterSafe(clusterId: number): Promise<{
     success: boolean;
     data?: OperationResult;
@@ -1010,7 +845,6 @@ export class ClusterService extends BaseService {
   }> {
     try {
       const data = await this.stopCluster(clusterId);
-      // Check operation result success / 检查操作结果是否成功
       if (!data.success) {
         return {success: false, data, error: data.message || '停止集群失败'};
       }
@@ -1022,10 +856,6 @@ export class ClusterService extends BaseService {
     }
   }
 
-  /**
-   * Restart cluster (with error handling)
-   * 重启集群（带错误处理）
-   */
   static async restartClusterSafe(clusterId: number): Promise<{
     success: boolean;
     data?: OperationResult;
@@ -1033,7 +863,6 @@ export class ClusterService extends BaseService {
   }> {
     try {
       const data = await this.restartCluster(clusterId);
-      // Check operation result success / 检查操作结果是否成功
       if (!data.success) {
         return {success: false, data, error: data.message || '重启集群失败'};
       }
@@ -1045,10 +874,6 @@ export class ClusterService extends BaseService {
     }
   }
 
-  /**
-   * Get cluster status (with error handling)
-   * 获取集群状态（带错误处理）
-   */
   static async getClusterStatusSafe(clusterId: number): Promise<{
     success: boolean;
     data?: ClusterStatusInfo;
@@ -1193,8 +1018,6 @@ export class ClusterService extends BaseService {
     }
   }
 
-  // 保存可视化存储：后端先做真实读写测试，通过后生成配置版本
-  // Save visual storage: backend probes read/write first, then creates a config version
   static async applyRuntimeStorageSafe(
     clusterId: number,
     kind: 'checkpoint' | 'imap',
@@ -1236,10 +1059,6 @@ export class ClusterService extends BaseService {
     }
   }
 
-  /**
-   * 一键切换作业日志输出模式 (单 Job 独立日志模式 vs 共享混合日志模式)
-   * Switch cluster job log output mode (per_job vs mixed)
-   */
   static async switchJobLogMode(
     clusterId: number,
     mode: 'per_job' | 'mixed'
@@ -1389,12 +1208,6 @@ export class ClusterService extends BaseService {
     }
   }
 
-  // ==================== Node Operation Methods 节点操作方法 ====================
-
-  /**
-   * Start a node
-   * 启动节点
-   */
   static async startNode(
     clusterId: number,
     nodeId: number,
@@ -1408,10 +1221,6 @@ export class ClusterService extends BaseService {
     return response.data.data;
   }
 
-  /**
-   * Stop a node
-   * 停止节点
-   */
   static async stopNode(
     clusterId: number,
     nodeId: number,
@@ -1425,10 +1234,6 @@ export class ClusterService extends BaseService {
     return response.data.data;
   }
 
-  /**
-   * Restart a node
-   * 重启节点
-   */
   static async restartNode(
     clusterId: number,
     nodeId: number,
@@ -1442,23 +1247,6 @@ export class ClusterService extends BaseService {
     return response.data.data;
   }
 
-  /**
-   * Get node logs
-   * 获取节点日志
-   *
-   * @param clusterId - Cluster ID / 集群 ID
-   * @param nodeId - Node ID / 节点 ID
-   * @param params - Log query parameters / 日志查询参数
-   * @param params.lines - Number of lines (default: 100) / 行数
-   * @param params.mode - "tail" (default), "head", "all" / 模式
-   * @param params.filter - Filter pattern / 过滤模式
-   * @param params.date - Date for rolling logs / 滚动日志日期
-   */
-
-  /**
-   * Get the effective JDK of a cluster node (AC7).
-   * 获取集群节点生效的 JDK（AC7）。
-   */
   static async getNodeJavaRuntime(
     clusterId: number,
     nodeId: number,
@@ -1510,10 +1298,6 @@ export class ClusterService extends BaseService {
     return response.data.data;
   }
 
-  /**
-   * Start node (with error handling)
-   * 启动节点（带错误处理）
-   */
   static async startNodeSafe(
     clusterId: number,
     nodeId: number,
@@ -1524,7 +1308,6 @@ export class ClusterService extends BaseService {
   }> {
     try {
       const data = await this.startNode(clusterId, nodeId);
-      // Check operation result success / 检查操作结果是否成功
       if (!data.success) {
         return {success: false, data, error: data.message || '启动节点失败'};
       }
@@ -1536,10 +1319,6 @@ export class ClusterService extends BaseService {
     }
   }
 
-  /**
-   * Stop node (with error handling)
-   * 停止节点（带错误处理）
-   */
   static async stopNodeSafe(
     clusterId: number,
     nodeId: number,
@@ -1550,7 +1329,6 @@ export class ClusterService extends BaseService {
   }> {
     try {
       const data = await this.stopNode(clusterId, nodeId);
-      // Check operation result success / 检查操作结果是否成功
       if (!data.success) {
         return {success: false, data, error: data.message || '停止节点失败'};
       }
@@ -1562,10 +1340,6 @@ export class ClusterService extends BaseService {
     }
   }
 
-  /**
-   * Restart node (with error handling)
-   * 重启节点（带错误处理）
-   */
   static async restartNodeSafe(
     clusterId: number,
     nodeId: number,
@@ -1576,7 +1350,6 @@ export class ClusterService extends BaseService {
   }> {
     try {
       const data = await this.restartNode(clusterId, nodeId);
-      // Check operation result success / 检查操作结果是否成功
       if (!data.success) {
         return {success: false, data, error: data.message || '重启节点失败'};
       }
@@ -1588,10 +1361,6 @@ export class ClusterService extends BaseService {
     }
   }
 
-  /**
-   * Get node logs (with error handling)
-   * 获取节点日志（带错误处理）
-   */
   static async getNodeLogsSafe(
     clusterId: number,
     nodeId: number,
@@ -1610,4 +1379,262 @@ export class ClusterService extends BaseService {
       return {success: false, error: errorMessage};
     }
   }
+
+  static async createKubernetesCluster(data: Record<string, unknown>): Promise<unknown> {
+    const response = await apiClient.post<{error_msg: string; data: unknown}>(
+      `${this.basePath}/kubernetes`,
+      data,
+    );
+    if (response.data.error_msg) {
+      throw new Error(response.data.error_msg);
+    }
+    return response.data.data;
+  }
+
+  static async scaleK8s(clusterId: number, component: string, replicas: number): Promise<void> {
+    const response = await apiClient.post<{error_msg: string}>(
+      `${this.basePath}/${clusterId}/k8s/scale`,
+      {component, replicas},
+    );
+    if (response.data.error_msg) {
+      throw new Error(response.data.error_msg);
+    }
+  }
+
+  static async rolloutRestartK8s(clusterId: number, component: string): Promise<void> {
+    const response = await apiClient.post<{error_msg: string}>(
+      `${this.basePath}/${clusterId}/k8s/rollout-restart`,
+      {component},
+    );
+    if (response.data.error_msg) {
+      throw new Error(response.data.error_msg);
+    }
+  }
+
+  static async upgradeK8sImage(clusterId: number, image: string, targetVersion?: string): Promise<void> {
+    const response = await apiClient.post<{error_msg: string}>(
+      `${this.basePath}/${clusterId}/k8s/upgrade-image`,
+      {image, target_version: targetVersion || ''},
+    );
+    if (response.data.error_msg) {
+      throw new Error(response.data.error_msg);
+    }
+  }
+
+  static async getK8sPods(clusterId: number): Promise<K8sPodInfo[]> {
+    const response = await apiClient.get<{error_msg: string; data: K8sPodInfo[]}>(
+      `${this.basePath}/${clusterId}/k8s/pods`,
+    );
+    if (response.data.error_msg) {
+      throw new Error(response.data.error_msg);
+    }
+    return response.data.data || [];
+  }
+
+  static async deleteK8sPod(clusterId: number, podName: string): Promise<void> {
+    const response = await apiClient.delete<{error_msg: string}>(
+      `${this.basePath}/${clusterId}/k8s/pods/${encodeURIComponent(podName)}`,
+    );
+    if (response.data.error_msg) {
+      throw new Error(response.data.error_msg);
+    }
+  }
+
+  static async getK8sPodLogs(
+    clusterId: number,
+    podName: string,
+    tailLines = 500,
+    mode: 'tail' | 'head' = 'tail',
+  ): Promise<string> {
+    const response = await apiClient.get<{error_msg: string; data: {logs?: string}}>(
+      `${this.basePath}/${clusterId}/k8s/pods/${encodeURIComponent(podName)}/logs`,
+      {params: {tail_lines: tailLines, ...(mode === 'head' ? {mode: 'head'} : {})}},
+    );
+    if (response.data.error_msg) {
+      throw new Error(response.data.error_msg);
+    }
+    return response.data.data?.logs || '';
+  }
+
+  static async downloadK8sPodLogs(clusterId: number, podName: string): Promise<string> {
+    const safePod = podName.trim().replace(/[^a-zA-Z0-9._-]/g, '_') || 'pod';
+    return downloadBlobFromEndpoint(
+      `${this.basePath}/${clusterId}/k8s/pods/${encodeURIComponent(podName)}/logs/download`,
+      `stx-cluster-${clusterId}-${safePod}.log`,
+    );
+  }
+
+  static async downloadNodeLogs(
+    clusterId: number,
+    nodeId: number,
+    params?: {
+      lines?: number;
+      mode?: string;
+      filter?: string;
+      date?: string;
+    },
+  ): Promise<string> {
+    const query: Record<string, string | number> = {};
+    if (params?.lines && params.lines > 0) {
+      query.lines = params.lines;
+    }
+    if (params?.mode?.trim()) {
+      query.mode = params.mode.trim();
+    }
+    if (params?.filter?.trim()) {
+      query.filter = params.filter.trim();
+    }
+    if (params?.date?.trim()) {
+      query.date = params.date.trim();
+    }
+    return downloadBlobFromEndpoint(
+      `${this.basePath}/${clusterId}/nodes/${nodeId}/logs/download`,
+      `stx-cluster-${clusterId}-node-${nodeId}.log`,
+      query,
+    );
+  }
+
+  static async getK8sConfigMap(clusterId: number): Promise<Record<string, string>> {
+    const response = await apiClient.get<{error_msg: string; data: Record<string, string>}>(
+      `${this.basePath}/${clusterId}/k8s/configmap`,
+    );
+    if (response.data.error_msg) {
+      throw new Error(response.data.error_msg);
+    }
+    return response.data.data || {};
+  }
+
+  static async updateK8sConfigMapFile(clusterId: number, fileName: string, content: string, restart: boolean): Promise<void> {
+    const response = await apiClient.put<{error_msg: string}>(
+      `${this.basePath}/${clusterId}/k8s/configmap/${encodeURIComponent(fileName)}`,
+      {content, restart},
+    );
+    if (response.data.error_msg) {
+      throw new Error(response.data.error_msg);
+    }
+  }
+
+  static async resetK8sAppConfigMapFile(
+    clusterId: number,
+    fileName: string,
+  ): Promise<ResetK8sAppConfigMapFileResult> {
+    const response = await apiClient.post<{
+      error_msg: string;
+      data: ResetK8sAppConfigMapFileResult;
+    }>(`${this.basePath}/${clusterId}/k8s/configmap/reset`, {
+      file_name: fileName,
+    });
+    if (response.data.error_msg) {
+      throw new Error(response.data.error_msg);
+    }
+    const payload = response.data.data;
+    return {
+      cluster_id: payload?.cluster_id ?? clusterId,
+      file_name: payload?.file_name ?? fileName,
+      mode: payload?.mode ?? 'image_default',
+      configmap_name: payload?.configmap_name ?? '',
+      files: Array.isArray(payload?.files) ? payload.files : [],
+    };
+  }
+
+  static async retryK8sJavaProxy(clusterId: number): Promise<K8sProxyStatus> {
+    const response = await apiClient.post<{error_msg: string; data: K8sProxyStatus}>(
+      `${this.basePath}/${clusterId}/k8s/java-proxy/retry`,
+      {},
+    );
+    if (response.data.error_msg) {
+      throw new Error(response.data.error_msg);
+    }
+    return response.data.data;
+  }
+
+  static async createK8sApplicationTemplate(
+    data: K8sAppTemplateRequest,
+  ): Promise<K8sAppTemplateResponse> {
+    const response = await apiClient.post<{
+      error_msg: string;
+      data: K8sAppTemplateResponse;
+    }>(`${this.basePath}/kubernetes/application-templates`, data);
+    if (response.data.error_msg) {
+      throw new Error(response.data.error_msg);
+    }
+    return response.data.data;
+  }
+
+  static async updateK8sApplicationTemplate(
+    clusterId: number,
+    data: K8sAppTemplateRequest,
+  ): Promise<K8sAppTemplateResponse> {
+    const response = await apiClient.put<{
+      error_msg: string;
+      data: K8sAppTemplateResponse;
+    }>(`${this.basePath}/${clusterId}/k8s/application-template`, data);
+    if (response.data.error_msg) {
+      throw new Error(response.data.error_msg);
+    }
+    return response.data.data;
+  }
+
+  static async k8sApplicationPrecheck(
+    data: K8sAppPrecheckRequest,
+  ): Promise<K8sAppPrecheckResult> {
+    const response = await apiClient.post<{
+      error_msg: string;
+      data: K8sAppPrecheckResult;
+    }>(`${this.basePath}/k8s/application-precheck`, data);
+    if (response.data.error_msg) {
+      throw new Error(response.data.error_msg);
+    }
+    return response.data.data;
+  }
+
+  static async getK8sConfigDefaults(
+    clusterId: number,
+  ): Promise<Record<string, string>> {
+    const response = await apiClient.get<{
+      error_msg: string;
+      data:
+        | {files?: Record<string, string> | null}
+        | Record<string, string>
+        | null;
+    }>(`${this.basePath}/${clusterId}/k8s/config-defaults`);
+    if (response.data.error_msg) {
+      throw new Error(response.data.error_msg);
+    }
+    return normalizeK8sConfigDefaultsPayload(response.data.data);
+  }
+
+  static async listK8sApplications(clusterId: number): Promise<K8sAppRunInfo[]> {
+    const response = await apiClient.get<{
+      error_msg?: string;
+      data: K8sAppRunInfo[] | {items?: K8sAppRunInfo[] | null} | null;
+    }>(`${this.basePath}/${clusterId}/k8s/applications`);
+    if (response.data?.error_msg) {
+      throw new Error(response.data.error_msg);
+    }
+    const payload = response.data?.data;
+    const rawItems = Array.isArray(payload)
+      ? payload
+      : Array.isArray(payload?.items)
+        ? payload.items
+        : [];
+    return rawItems.filter(
+      (item): item is K8sAppRunInfo => Boolean(item && typeof item === 'object'),
+    );
+  }
+
+  static async cleanupEphemeralAppClusters(params?: {
+    cluster_id?: number;
+    older_than_hours?: number;
+  }): Promise<K8sAppEphemeralCleanupResult> {
+    const response = await apiClient.post<{
+      error_msg: string;
+      data: K8sAppEphemeralCleanupResult;
+    }>(`${this.basePath}/k8s/ephemeral/cleanup`, params || {});
+    if (response.data.error_msg) {
+      throw new Error(response.data.error_msg);
+    }
+    return response.data.data;
+  }
+
 }

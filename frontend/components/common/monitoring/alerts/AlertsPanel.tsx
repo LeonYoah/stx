@@ -17,14 +17,6 @@
 
 'use client';
 
-/**
- * Alerts panel: status segmented control with counts, one-row toolbar
- * (search + popover filters + time range), bordered table surface with
- * whole-row buttons, and a persistent detail rail (drawer below 1080px).
- * 告警面板：带计数的状态分段、单行工具栏（搜索 + Popover 筛选 + 时间）、
- * 边框表格表面（整行按钮 + 方向键）、≥1080px 常驻详情栏（design.md §9.7）。
- * 筛选与页码同步 URL，筛选变化重置 page=1。
- */
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {usePathname, useRouter, useSearchParams} from 'next/navigation';
 import {useLocale, useTranslations} from 'next-intl';
@@ -99,7 +91,6 @@ import layout from '@/components/common/layout/list-detail.module.css';
 const PAGE_SIZE = 10;
 const SILENCE_MINUTES = 30;
 
-/** 生命周期条节点样式：触发=危险、恢复=成功，其余中性；文案本身已写明结果。/ Lifecycle marker styling: triggered=danger, resolved=success, others neutral (the title already states the outcome). */
 const LIFECYCLE_TONE: Record<string, TimelineEvent['tone']> = {
   triggered: 'danger',
   resolved: 'success',
@@ -111,11 +102,8 @@ const LIFECYCLE_ICON: Record<string, React.ReactNode> = {
   resolved: <CircleCheck className='size-3.5' aria-hidden />,
   closed: <CircleX className='size-3.5' aria-hidden />,
 };
-/** Radix Select 不允许空字符串选项值，「全部」用哨兵值再映射回 ''。
-    Radix Select rejects empty-string option values; "all" uses a sentinel mapped back to ''. */
 const ALL_VALUE = '__all__';
 
-/** 列表筛选的 URL/请求参数键，写回 URL 时只动这组键避免踩到别的 tab 参数。 / Alert filter keys owned by this panel. */
 const FILTER_KEYS = [
   'scope',
   'status',
@@ -127,7 +115,6 @@ const FILTER_KEYS = [
   'end_time',
 ] as const;
 
-/** datetime-local 墙上时间转 RFC3339（与旧告警中心一致的时区处理）。 / Wall-time input value to RFC3339, same timezone handling as the old alerts center. */
 function toRFC3339(value: string): string | undefined {
   if (!value) {
     return undefined;
@@ -142,7 +129,6 @@ function StatusCell({
   status: AlertRowStatus;
   t: MonitoringTranslator;
 }) {
-  // 软色状态徽章沿用旧版设计（status-chips.tsx）。 / Soft status chip keeps the legacy badge design.
   return <AlertStatusChip status={status} label={t(`status.${status}`)} />;
 }
 
@@ -173,10 +159,6 @@ function readFilters(
   };
 }
 
-/**
- * 应用筛选补丁：筛选变化时重置 page=1，仅翻页则保留当前页码。
- * Applies a filter patch; a filter change resets to page 1 while paging itself keeps the page.
- */
 export function applyAlertFilterChange(
   filters: AlertFilters,
   patch: Partial<AlertFilters>,
@@ -226,12 +208,6 @@ export function buildAlertInstanceParams(
   return params;
 }
 
-// 旧 YAML 告警名映射到目录 rule_key 后，迁移前按原名保存的排障经验指纹不再命中；
-// 先用目录 key 匹配，落空再用 source_ref.original_alert_name 兜底一次。
-// 保存新经验仍写目录 key（见 SaveMemoryDialog initialData）。
-// After legacy YAML names were mapped onto catalog rule keys, memories saved under
-// the old fingerprint stop matching; fall back to source_ref.original_alert_name
-// once when the catalog key misses. New memories still save the catalog key.
 export function findAlertMemories(
   alert: AlertInstance,
   title?: string,
@@ -253,10 +229,8 @@ export function findAlertMemories(
 }
 
 interface AlertsPanelProps {
-  /** cluster_id 深链初值。Initial cluster filter from the cluster-detail deep link. */
   initialClusterId?: string | null;
   onOpenRule?: (ruleKey: string) => void;
-  /** 空态「查看规则」动作：切到规则 tab。Empty-state action that switches to the rules tab. */
   onGoRules?: () => void;
 }
 
@@ -296,11 +270,7 @@ export function AlertsPanel({
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  // 重试不打 URL 参数也能触发重拉（nonce 进查询依赖）。
-  // Retry bumps a nonce in the fetch deps instead of touching URL params.
   const [fetchNonce, setFetchNonce] = useState(0);
-  // 分段计数走一次无筛选的轻量请求（page_size=1），不为每个分段单独计数。
-  // Segment counts come from one unfiltered lightweight request, not one per segment.
   const [segStats, setSegStats] = useState<{
     total: number | null;
     stats: AlertInstanceStats | null;
@@ -313,13 +283,8 @@ export function AlertsPanel({
   >([]);
   const [active, setActive] = useState<AlertInstance | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
-  // 排障经验版本号：保存经验后 +1 触发行指示与详情命中重算。
-  // Memory version bumped after saving so row indicators and detail matches recompute.
   const [memoriesVersion, setMemoriesVersion] = useState(0);
   const searchRef = useRef<HTMLInputElement>(null);
-  // 名称飞入来源行：仅点击/回车打开时写入，J/K、头部 ↑↓ 与深链不写。
-  // Fly-in origin row: written only on click/Enter open — never by J/K,
-  // header arrows or deep links.
   const flyOriginRef = useRef<HTMLElement | null>(null);
 
   const writeFilters = useCallback(
@@ -358,7 +323,6 @@ export function AlertsPanel({
     [filters, pathname, router, searchParams],
   );
 
-  // 列表查询：参数全部由服务端应用，翻页/排序走接口。Server-driven list query.
   useEffect(() => {
     let alive = true;
     setLoading(true);
@@ -385,16 +349,12 @@ export function AlertsPanel({
     };
   }, [filters, fetchNonce]);
 
-  // 状态分段计数（一次无筛选请求）与集群筛选项。
-  // Status segment counts (one unfiltered request) and cluster filter options.
   useEffect(() => {
     let alive = true;
     Promise.all([
       services.monitoring
         .getAlertInstances({page: 1, page_size: 1})
         .catch(() => null),
-      // 后端 ListClustersRequest 限制 size<=100，超过会被 binding 拒绝。
-      // Backend caps ListClustersRequest size at 100; larger values fail binding.
       services.cluster.getClusters({current: 1, size: 100}).catch(() => null),
     ])
       .then(([unfiltered, clusters]) => {
@@ -417,9 +377,8 @@ export function AlertsPanel({
     return () => {
       alive = false;
     };
-  }, []);
+  }, [fetchNonce]);
 
-  // 「/」聚焦搜索。「/」 focuses the search field.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
@@ -469,7 +428,6 @@ export function AlertsPanel({
     [patchInstance],
   );
 
-  // 搜索是接口参数之外的客户端收窄，只作用于已返回的当前页。Search narrows the returned page client-side.
   const pageItems = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) {
@@ -503,11 +461,6 @@ export function AlertsPanel({
     failed: number;
   } | null>(null);
 
-  // 批量动作与行内菜单同一判定：确认/静默仅 firing，关闭排除已关闭；
-  // 串行逐条调用，与作业批量一致，避免同时压向集群。
-  // Same eligibility as the row menu — ack/silence only for firing, close for
-  // anything not closed; serial calls, matching job bulk actions, keep the
-  // cluster from being hit all at once.
   const runBatch = useCallback(
     async (kind: 'ack' | 'silence' | 'close') => {
       const targets = rows.filter((a) => selected.has(a.alert_id));
@@ -558,8 +511,6 @@ export function AlertsPanel({
   const hasActiveFilter = Boolean(
     status || severity || clusterId || scope !== 'all',
   );
-  // 任意筛选激活（含时间与搜索词）时给出「清除筛选」空态分支。
-  // Any active filter (including time and query) selects the filtered empty-state branch.
   const anyFilterActive = Boolean(
     status ||
     severity ||
@@ -586,8 +537,6 @@ export function AlertsPanel({
     [writeFilters],
   );
 
-  // 时间预设：预设窗口结束于 now，开始于 now-minutes（与旧告警中心一致）。
-  // Time presets end at now and start minutes ago, matching the old alerts center.
   const [activePreset, setActivePreset] = useState<number | null>(null);
   const applyTimePreset = useCallback(
     (minutes: number) => {
@@ -606,7 +555,6 @@ export function AlertsPanel({
     [writeFilters],
   );
 
-  // 当前页告警的排障经验命中标记。Memory-match flags for the current page rows.
   const alertMemoryMap = useMemo(() => {
     const map = new Map<string, boolean>();
     for (const a of rows) {
@@ -615,8 +563,6 @@ export function AlertsPanel({
       }
     }
     return map;
-    // findMatchingMemories 读 localStorage，版本号是唯一的重算信号。
-    // The lookup reads localStorage; the version bump is the only recompute signal.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rows, memoriesVersion]);
 
@@ -714,8 +660,6 @@ export function AlertsPanel({
 
   return (
     <div className={cn(layout.page, layout.pageViewport)}>
-      {/* 汇总指标合并为单框 + 内分割线，格点击复用状态筛选（§9.7 防框堆叠）。
-          Summary metrics merge into one frame with inner dividers; cells reuse the status filter. */}
       <div
         className={styles.statsBar}
         role='group'
@@ -736,9 +680,6 @@ export function AlertsPanel({
       </div>
 
       <div className={layout.toolbar}>
-        {/* 状态分段：计数来自一次无筛选请求；已确认/已静默无廉价计数，只显示文字。
-            Status segments: counts from one unfiltered request; acknowledged /
-            silenced have no cheap count and show text only. */}
         <SegmentedControl
           label={t('alertStatusLabel')}
           value={status || 'all'}
@@ -780,9 +721,6 @@ export function AlertsPanel({
             }}
           />
         </div>
-        {/* 范围 / 级别是小枚举用 Select；集群可超过 10 项用可搜索 Combobox（§18 选型）。
-            Scope/severity are small enums (Select); clusters can exceed 10 so they
-            get the searchable Combobox (§18 selection rules). */}
         <div className={cn(layout.filterCtrl, layout.filterWsm)}>
           <Select
             label={t('alertScopeLabel')}
@@ -829,8 +767,6 @@ export function AlertsPanel({
             ]}
           />
         </div>
-        {/* 时间范围：预设 + 自定义起止，改动重置 page=1 并落 URL（旧告警中心同款）。
-            Time range: presets and custom bounds, resets page=1 and lands in the URL. */}
         <CompactTimeFilter
           className='border-t-0 pt-0'
           startTime={startTime}
@@ -864,8 +800,6 @@ export function AlertsPanel({
 
       <div className={layout.split}>
         <div className={layout.listCol} data-mcols='alerts'>
-          {/* 唯一主卡片：加载条/骨架/错误/空态/底部分页都由 TableCard 统一承载（§4.4）。
-              The single main card: TableCard owns bar/skeleton/error/empty/pagination. */}
           <TableCard
             loading={loading}
             hasData={pageItems.length > 0}
@@ -874,8 +808,6 @@ export function AlertsPanel({
             error={error}
             onRetry={retry}
             empty={
-              // 无告警与「有筛选无结果」两种空态文案不同；后者给清除筛选动作。
-              // Two empty states: no alerts at all vs. filters yielding nothing.
               <EmptyState
                 title={
                   anyFilterActive
@@ -884,7 +816,11 @@ export function AlertsPanel({
                 }
                 description={
                   anyFilterActive
-                    ? t('emptyFilteredDesc')
+                    ? (segStats.stats?.firing ?? 0) > 0
+                      ? t('emptyFilteredWithFiring', {
+                          count: segStats.stats?.firing ?? 0,
+                        })
+                      : t('emptyFilteredDesc')
                     : t('emptyAlertsDesc')
                 }
                 action={
@@ -1227,21 +1163,14 @@ function AlertDetailBody({
   const [deliveries, setDeliveries] = useState<NotificationDelivery[]>([]);
   const [memoryDialogOpen, setMemoryDialogOpen] = useState(false);
 
-  // 命中排障经验：目录 key 优先，旧 YAML 指纹经 findAlertMemories 兜底。
-  // Memory match: catalog key first, legacy YAML fingerprint via findAlertMemories.
   const matchedMemories = useMemo(
     () => findAlertMemories(alert, alertDisplayName),
-    // findMatchingMemories 读 localStorage，版本号是唯一的重算信号。
-    // The lookup reads localStorage; the version bump is the only recompute signal.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [alert, memoriesVersion],
   );
   const primaryMemory: TroubleshootingMemoryEntry | null =
     matchedMemories[0] ?? null;
 
-  // 集群级告警拉一次规则视图拿生效阈值与例外归属；投递记录按集群拉一页再按 alert_id 收窄。
-  // Cluster alerts fetch the rule view for effective threshold/override info; deliveries are fetched
-  // per cluster then narrowed to this alert id (the delivery API has no alert_id filter).
   useEffect(() => {
     let alive = true;
     if (alertScopeOf(alert) === 'cluster' && alert.rule_key) {
@@ -1367,15 +1296,12 @@ function AlertDetailBody({
           </div>
         ) : null}
 
-        {/* 历史排障经验 / Troubleshooting memory */}
         <TroubleshootingMemoryCard
           matchedMemory={primaryMemory}
           totalMatches={matchedMemories.length}
           onAddOrEdit={() => setMemoryDialogOpen(true)}
         />
 
-        {/* 上下文：集群 / 主机 / 进程 / 事件 ID，作业告警附任务与自动关闭原因。
-            Context: cluster/host/process/event id plus sync-episode extras. */}
         <div className={layout.sectionStack} style={{gap: 8}}>
           <span className={layout.sectionTitle}>
             {tMc('alerts.contextAndTopology')}
@@ -1504,7 +1430,6 @@ function AlertDetailBody({
           </div>
         </div>
 
-        {/* 处理记录：确认时间 / 静默至 / 最新备注。Handling record. */}
         {alert.silenced_until || alert.acknowledged_at || alert.latest_note ? (
           <div className={layout.sectionStack} style={{gap: 8}}>
             <span className={layout.sectionTitle}>
@@ -1549,8 +1474,6 @@ function AlertDetailBody({
           </div>
         ) : null}
 
-        {/* 前往诊断：沿旧告警中心的 /diagnostics 参数拼法。
-            Diagnostics deep link, same query shape as the old alerts center. */}
         <div>
           <Button
             type='button'
@@ -1604,8 +1527,6 @@ function AlertDetailBody({
           )}
         </div>
 
-        {/* 沉淀/更新排障经验：字段沿用旧告警中心（fingerprint=rule_key||alert_name，target=alert）。
-            Save/update troubleshooting memory; same field mapping as the old alerts center. */}
         <SaveMemoryDialog
           open={memoryDialogOpen}
           onOpenChange={setMemoryDialogOpen}
@@ -1631,8 +1552,6 @@ function AlertDetailBody({
         />
       </div>
 
-      {/* 处理动作钉在底部操作栏（仅触发中可确认/静默）。
-          Handling actions pinned to the bottom bar for firing alerts. */}
       {rowStatus === 'firing' ? (
         <div className={layout.detailFoot}>
           <Button type='button' size='sm' onClick={onAck}>
@@ -1654,12 +1573,6 @@ function AlertDetailBody({
   );
 }
 
-// 可用性告警 Details 里与上下文区（host_name→受影响主机）或命中规则行
-// （grace_seconds=for 窗口）重复的键不再二次展示；evaluation_mode 是后端
-// 实现细节、reasons 与 reason 恒等，一并剔除。
-// Keys skipped in the fact list: they duplicate the context block (host_name)
-// or the hit-rule row (grace_seconds == for window); evaluation_mode is a
-// backend implementation detail and reasons always mirrors reason.
 const PAYLOAD_HIDDEN_KEYS = new Set([
   'evaluation_mode',
   'reasons',
@@ -1686,12 +1599,6 @@ const PAYLOAD_FIELD_ORDER = [
 ];
 const PAYLOAD_TIME_KEYS = new Set(['observed_since', 'recovered_at']);
 
-// summary/description 可能是纯文本、可用性评估器写入的 Details JSON，或被
-// 截断的 JSON 片段：对象负载提炼为轻量 KV 事实行 + 默认收起的原始数据；
-// 片段与纯文本保持原有排版。
-// The summary/description can be plain text, an availability-evaluator Details
-// JSON object, or a truncated JSON fragment: objects become light KV fact rows
-// plus a collapsed raw payload; fragments and plain text keep their old layout.
 function AlertPayload({text, textClass}: {text: string; textClass: string}) {
   const tMc = useTranslations('monitoringCenter');
   const tCluster = useTranslations('cluster');
@@ -1789,7 +1696,6 @@ function AlertPayload({text, textClass}: {text: string; textClass: string}) {
         <summary className={styles.rawSummary}>
           <ChevronRight className={styles.rawChevron} aria-hidden />
           <span>{tMc('alerts.rawPayload')}</span>
-          {/* 阻止复制按钮的点击冒泡触发 details 开合。Stop copy clicks toggling the disclosure. */}
           <span
             className={styles.rawCopy}
             onClick={(event) => event.preventDefault()}

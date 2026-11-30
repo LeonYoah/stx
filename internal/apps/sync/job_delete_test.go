@@ -19,6 +19,7 @@ package sync
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -110,5 +111,32 @@ func TestDeleteJobsForActorRejectsEmptyRequest(t *testing.T) {
 	service := newJobDeleteTestService(t)
 	if _, err := service.DeleteJobsForActor(context.Background(), executionapp.Actor{UserID: 1}, nil); err != ErrInvalidJobDeleteRequest {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestDeleteJobsCascadeDedupesSharedEngineJobTombstone(t *testing.T) {
+	service := newJobDeleteTestService(t)
+	ctx := context.Background()
+	first := &JobInstance{RunType: RunTypeRun, Status: JobStatusFailed, CreatedBy: 1, ClusterID: 1, EngineJobID: "7001"}
+	second := &JobInstance{RunType: RunTypeRecover, Status: JobStatusSuccess, CreatedBy: 1, ClusterID: 1, EngineJobID: "7001"}
+	for _, job := range []*JobInstance{first, second} {
+		if err := service.repo.db.Create(job).Error; err != nil {
+			t.Fatalf("create job: %v", err)
+		}
+	}
+	if err := service.repo.DeleteJobInstancesCascade(ctx, []*JobInstance{first, second}, time.Now()); err != nil {
+		t.Fatalf("cascade: %v", err)
+	}
+	var count int64
+	service.repo.db.Model(&JobTombstone{}).Count(&count)
+	if count != 1 {
+		t.Fatalf("tombstones = %d, want 1", count)
+	}
+	if err := service.repo.UpdateJobInstance(ctx, first); !errors.Is(err, ErrJobInstanceNotFound) {
+		t.Fatalf("update deleted job err = %v, want ErrJobInstanceNotFound", err)
+	}
+	service.repo.db.Model(&JobInstance{}).Count(&count)
+	if count != 0 {
+		t.Fatalf("update must not re-insert a deleted job, rows = %d", count)
 	}
 }

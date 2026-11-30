@@ -21,6 +21,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -47,6 +48,11 @@ type JobTombstone struct {
 	EngineJobID string    `json:"engine_job_id" gorm:"size:255;uniqueIndex:idx_sync_job_tombstone,priority:2"`
 	DeletedAt   time.Time `json:"deleted_at" gorm:"index"`
 }
+
+const (
+	jobDeleteOperationID = "sync.job.delete"
+	jobDeleteImpact      = "删除已结束作业实例的数据库记录（含引擎事件与预览数据），不可恢复；运行中的作业会被跳过，不删除 Agent 本地日志。"
+)
 
 func (JobTombstone) TableName() string {
 	return "sync_job_tombstones"
@@ -119,11 +125,17 @@ func (r *Repository) DeleteJobInstancesCascade(ctx context.Context, jobs []*JobI
 		if err := tx.db.WithContext(ctx).Where("job_instance_id IN ?", ids).Delete(&EngineEvent{}).Error; err != nil {
 			return err
 		}
+		tombstoned := map[string]struct{}{}
 		for _, job := range jobs {
 			engineJobID := strings.TrimSpace(job.EngineJobID)
 			if engineJobID == "" {
 				continue
 			}
+			key := strconv.FormatUint(uint64(job.ClusterID), 10) + "/" + engineJobID
+			if _, done := tombstoned[key]; done {
+				continue
+			}
+			tombstoned[key] = struct{}{}
 			result := tx.db.WithContext(ctx).Model(&JobTombstone{}).
 				Where("cluster_id = ? AND engine_job_id = ?", job.ClusterID, engineJobID).
 				UpdateColumn("deleted_at", at.UTC())
@@ -245,7 +257,18 @@ func (h *Handler) DeleteJobs(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, DeleteJobsResponse{ErrorMsg: err.Error()})
 		return
 	}
-	result, err := h.service.DeleteJobsForActor(c.Request.Context(), currentExecutionActor(c), req.IDs)
+	actor := currentExecutionActor(c)
+	item, reused, err := h.beginSyncSynchronousWrite(c, actor, jobDeleteOperationID, "", executionapp.RiskLevelR1, jobDeleteImpact, req)
+	if err != nil {
+		executionapp.WriteError(c, err)
+		return
+	}
+	if reused {
+		c.JSON(http.StatusOK, DeleteJobsResponse{Data: &DeleteJobsResult{Deleted: []uint{}, Skipped: []JobDeleteSkip{}, Failed: []JobDeleteFailure{}}})
+		return
+	}
+	result, err := h.service.DeleteJobsForActor(c.Request.Context(), actor, req.IDs)
+	h.finishSyncSynchronousWrite(c, item, "", err)
 	if err != nil {
 		c.JSON(h.getStatusCodeForError(err), DeleteJobsResponse{ErrorMsg: err.Error()})
 		return
@@ -253,7 +276,7 @@ func (h *Handler) DeleteJobs(c *gin.Context) {
 	if len(result.Deleted) > 0 {
 		_ = audit.RecordFromGin(c, h.auditRepo, auth.GetUserIDFromContext(c), auth.GetUsernameFromContext(c),
 			"delete", "sync_job", "", "", audit.AuditDetails{
-				"operation_id": "sync.job.delete",
+				"operation_id": jobDeleteOperationID,
 				"deleted":      result.Deleted,
 				"skipped":      len(result.Skipped),
 				"failed":       len(result.Failed),

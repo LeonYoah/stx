@@ -51,6 +51,7 @@ func (s *Service) ForceStopJob(ctx context.Context, id uint) (*JobInstance, erro
 		return nil, ErrJobAlreadyFinished
 	}
 	s.bestEffortEngineStop(ctx, instance)
+	previousStatus := instance.Status
 
 	now := time.Now().UTC()
 	instance.Status = JobStatusCanceled
@@ -84,6 +85,10 @@ func (s *Service) ForceStopJob(ctx context.Context, id uint) (*JobInstance, erro
 		}
 	}
 	s.forgetCDCDelayJob(instance.ID)
+	s.reportJobTransition(ctx, instance, previousStatus)
+	if err := s.syncPreviewSessionTerminalState(ctx, instance); err != nil {
+		logger.WarnF(ctx, "[Sync] force stop: sync preview session failed: job=%d err=%v", instance.ID, err)
+	}
 	logger.WarnF(ctx, "[Sync] job force stopped: job=%d task=%d engine_job_id=%s", instance.ID, instance.TaskID, instance.EngineJobID)
 	// 作业已落为终态，执行记录同步失败不能让请求报错，否则用户会以为没停掉。
 	// The job is already terminal; failing the request on an execution sync error would suggest it was not stopped.

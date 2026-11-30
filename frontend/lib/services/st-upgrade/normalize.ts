@@ -40,11 +40,11 @@ export function localizeUpgradeText(
 }
 
 function sanitizeConfigMergeFile(file: ConfigMergeFile): ConfigMergeFile {
-  const conflicts = Array.isArray(file.conflicts) ? file.conflicts : [];
-
   return {
     ...file,
-    conflicts,
+    host_ids: Array.isArray(file.host_ids) ? file.host_ids : undefined,
+    host_names: Array.isArray(file.host_names) ? file.host_names : undefined,
+    conflicts: Array.isArray(file.conflicts) ? file.conflicts : [],
   };
 }
 

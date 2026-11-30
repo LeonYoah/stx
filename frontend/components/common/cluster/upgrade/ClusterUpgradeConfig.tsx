@@ -21,15 +21,34 @@ import {type ReactNode, useEffect, useMemo, useState} from 'react';
 import {useRouter} from 'next/navigation';
 import {useTranslations} from 'next-intl';
 import {toast} from '@/lib/toast';
-import {AlertTriangle, ArrowLeft, CheckCircle2, FileDiff, Save} from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  CheckCircle2,
+  FileDiff,
+  Merge,
+  Save,
+} from 'lucide-react';
 import {Alert as ArcAlert} from '@/components/arc/alert/alert';
 import {Button} from '@/components/arc/button/button';
 import {Badge} from '@/components/arc/badge/badge';
 import {EmptyState} from '@/components/arc/empty-state/empty-state';
+import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
+import {Select} from '@/components/arc/select/select';
 import {WorkspaceHeader} from '@/components/common/layout';
 import {Textarea} from '@/components/ui/textarea';
 import {Skeleton} from '@/components/ui/skeleton';
 import {Tabs, TabsList, TabsTrigger} from '@/components/arc/tabs/tabs';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import services from '@/lib/services';
 import {
   loadStUpgradeSession,
@@ -48,8 +67,10 @@ import {DisabledReasonTooltip} from '@/components/common/DisabledReasonTooltip';
 import {
   buildMergeEditorRows,
   getIssueCategoryLabel,
+  getMergeFileKey,
   normalizeMergePlan,
   rebuildMergeFileFromRows,
+  unifyConfigVariants,
 } from './utils';
 
 interface ClusterUpgradeConfigProps {
@@ -59,7 +80,10 @@ interface ClusterUpgradeConfigProps {
 type ConflictSource = 'old' | 'new';
 type MergeFileState = 'manual_pending' | 'manual_resolved' | 'no_difference';
 
-type TranslateFn = (key: string) => string;
+type TranslateFn = (
+  key: string,
+  values?: Record<string, string | number>,
+) => string;
 
 interface MergeFileSummary {
   state: MergeFileState;
@@ -74,6 +98,8 @@ export function ClusterUpgradeConfig({clusterId}: ClusterUpgradeConfigProps) {
   const [request, setRequest] = useState<CreatePlanRequest | null>(null);
   const [mergePlan, setMergePlan] = useState<ConfigMergePlan | null>(null);
   const [selectedConfigType, setSelectedConfigType] = useState('');
+  const [selectedFileKey, setSelectedFileKey] = useState('');
+  const [unifyDialogOpen, setUnifyDialogOpen] = useState(false);
   const [creatingPlan, setCreatingPlan] = useState(false);
   const [highlightedRowId, setHighlightedRowId] = useState<string | null>(null);
   // session 同步水合完成前显示骨架 / Skeleton until session hydrate finishes
@@ -94,7 +120,13 @@ export function ClusterUpgradeConfig({clusterId}: ClusterUpgradeConfigProps) {
 
     setRequest(session.request);
     setMergePlan(normalizeMergePlan(initialPlan));
-    setSelectedConfigType(initialPlan.files[0]?.config_type || '');
+    const initialFile =
+      preferredFileForType(
+        initialPlan.files,
+        initialPlan.files[0]?.config_type || '',
+      ) || initialPlan.files[0];
+    setSelectedConfigType(initialFile?.config_type || '');
+    setSelectedFileKey(initialFile ? getMergeFileKey(initialFile) : '');
     // 恢复上次 createPlan 阻断时写入 session 的 issues / Restore issues from last blocked createPlan
     const sessionIssues = (session.precheck.issues || []).filter(
       (issue) => issue.blocking,
@@ -128,21 +160,40 @@ export function ClusterUpgradeConfig({clusterId}: ClusterUpgradeConfigProps) {
     }
 
     const hasSelectedFile = mergePlan.files.some(
-      (file) => file.config_type === selectedConfigType,
+      (file) => getMergeFileKey(file) === selectedFileKey,
     );
     if (!hasSelectedFile) {
-      setSelectedConfigType(mergePlan.files[0]?.config_type || '');
+      const fallback =
+        preferredFileForType(mergePlan.files, selectedConfigType) ||
+        mergePlan.files[0];
+      setSelectedConfigType(fallback.config_type);
+      setSelectedFileKey(getMergeFileKey(fallback));
     }
-  }, [mergePlan, selectedConfigType]);
+  }, [mergePlan, selectedConfigType, selectedFileKey]);
 
-  const selectedFile = useMemo(
+  const configTypeGroups = useMemo(
+    () => groupMergeFilesByType(mergePlan?.files || []),
+    [mergePlan],
+  );
+
+  const selectedFile = useMemo(() => {
+    const files = mergePlan?.files || [];
+    return (
+      files.find((file) => getMergeFileKey(file) === selectedFileKey) ||
+      files.find((file) => file.config_type === selectedConfigType) ||
+      files[0] ||
+      null
+    );
+  }, [mergePlan, selectedConfigType, selectedFileKey]);
+
+  const selectedTypeVariants = useMemo(
     () =>
-      mergePlan?.files.find(
-        (file) => file.config_type === selectedConfigType,
-      ) ||
-      mergePlan?.files[0] ||
-      null,
-    [mergePlan, selectedConfigType],
+      selectedFile
+        ? mergePlan?.files.filter(
+            (file) => file.config_type === selectedFile.config_type,
+          ) || []
+        : [],
+    [mergePlan, selectedFile],
   );
 
   const selectedFileSummary = useMemo(
@@ -159,8 +210,16 @@ export function ClusterUpgradeConfig({clusterId}: ClusterUpgradeConfigProps) {
   const createPlanBlockedReason =
     unresolvedCount > 0 ? t('createPlanBlockedHint') : null;
 
+  const handleSelectConfigType = (configType: string) => {
+    setSelectedConfigType(configType);
+    const preferred = mergePlan
+      ? preferredFileForType(mergePlan.files, configType)
+      : undefined;
+    setSelectedFileKey(preferred ? getMergeFileKey(preferred) : '');
+  };
+
   const updateMergeFile = (
-    configType: string,
+    fileKey: string,
     updater: (current: ConfigMergeFile) => ConfigMergeFile,
   ) => {
     setMergePlan((currentPlan) => {
@@ -171,7 +230,7 @@ export function ClusterUpgradeConfig({clusterId}: ClusterUpgradeConfigProps) {
       const nextPlan = {
         ...currentPlan,
         files: currentPlan.files.map((file) =>
-          file.config_type === configType ? updater(file) : file,
+          getMergeFileKey(file) === fileKey ? updater(file) : file,
         ),
       };
 
@@ -194,12 +253,12 @@ export function ClusterUpgradeConfig({clusterId}: ClusterUpgradeConfigProps) {
   }, [highlightedRowId]);
 
   const updateMergeRows = (
-    configType: string,
+    fileKey: string,
     updater: (
       rows: ReturnType<typeof buildMergeEditorRows>,
     ) => ReturnType<typeof buildMergeEditorRows>,
   ) => {
-    updateMergeFile(configType, (file) =>
+    updateMergeFile(fileKey, (file) =>
       rebuildMergeFileFromRows(file, updater(buildMergeEditorRows(file))),
     );
   };
@@ -209,7 +268,7 @@ export function ClusterUpgradeConfig({clusterId}: ClusterUpgradeConfigProps) {
       return;
     }
 
-    updateMergeRows(selectedFile.config_type, (rows) =>
+    updateMergeRows(getMergeFileKey(selectedFile), (rows) =>
       rows.map((row) => {
         if (row.id !== rowId) {
           return row;
@@ -237,7 +296,7 @@ export function ClusterUpgradeConfig({clusterId}: ClusterUpgradeConfigProps) {
       return;
     }
 
-    updateMergeRows(selectedFile.config_type, (rows) =>
+    updateMergeRows(getMergeFileKey(selectedFile), (rows) =>
       rows.map((row) =>
         row.changed
           ? {
@@ -263,7 +322,7 @@ export function ClusterUpgradeConfig({clusterId}: ClusterUpgradeConfigProps) {
       return;
     }
 
-    updateMergeRows(selectedFile.config_type, (rows) =>
+    updateMergeRows(getMergeFileKey(selectedFile), (rows) =>
       rows.map((row) =>
         row.id === rowId
           ? {
@@ -275,6 +334,26 @@ export function ClusterUpgradeConfig({clusterId}: ClusterUpgradeConfigProps) {
           : row,
       ),
     );
+  };
+
+  const handleConfirmUnifyVariants = () => {
+    if (!selectedFile) {
+      return;
+    }
+
+    const configType = selectedFile.config_type;
+    setMergePlan((currentPlan) =>
+      currentPlan
+        ? unifyConfigVariants(
+            currentPlan,
+            configType,
+            getMergeFileKey(selectedFile),
+          )
+        : currentPlan,
+    );
+    setSelectedFileKey(configType);
+    setUnifyDialogOpen(false);
+    toast.success(t('unifyVariantsSuccess', {configType}));
   };
 
   const handleCreatePlan = async () => {
@@ -571,6 +650,22 @@ export function ClusterUpgradeConfig({clusterId}: ClusterUpgradeConfigProps) {
             </h2>
             {selectedFile ? (
               <div className='flex items-center gap-2 text-xs text-muted-foreground'>
+                {selectedFile.variant_key ? (
+                  <Badge tone='neutral' outline size='sm'>
+                    {variantLabel(
+                      selectedFile,
+                      Math.max(
+                        0,
+                        selectedTypeVariants.findIndex(
+                          (file) =>
+                            getMergeFileKey(file) ===
+                            getMergeFileKey(selectedFile),
+                        ),
+                      ),
+                      t,
+                    )}
+                  </Badge>
+                ) : null}
                 <span
                   className='max-w-[360px] truncate font-mono'
                   title={selectedFile.target_path}
@@ -598,33 +693,104 @@ export function ClusterUpgradeConfig({clusterId}: ClusterUpgradeConfigProps) {
           ) : (
             <Tabs
               value={selectedConfigType}
-              onValueChange={setSelectedConfigType}
+              onValueChange={handleSelectConfigType}
             >
               <TabsList aria-label={t('mergePlanFiles')}>
-                {mergePlan.files.map((file) => (
-                  <TabsTrigger key={file.config_type} value={file.config_type}>
-                    <span>{file.config_type}</span>
-                    {/* 冲突文件用红色数字角标，无冲突用状态文案 / Conflict count badge vs status label */}
-                    {file.conflict_count > 0 ? (
-                      <Badge
-                        tone='danger'
-                        outline
-                        size='sm'
-                        title={`${file.conflict_count} ${t('pendingResolution')}`}
-                      >
-                        {file.conflict_count}
-                      </Badge>
-                    ) : (
-                      <Badge tone='success' outline size='sm'>
-                        {getFileBadgeLabel(file, t)}
-                      </Badge>
-                    )}
-                  </TabsTrigger>
-                ))}
+                {configTypeGroups.map((variants) => {
+                  const configType = variants[0].config_type;
+                  const totalConflicts = variants.reduce(
+                    (sum, file) => sum + file.conflict_count,
+                    0,
+                  );
+                  return (
+                    <TabsTrigger key={configType} value={configType}>
+                      <span>{configType}</span>
+                      {variants.length > 1 ? (
+                        <Badge
+                          tone={totalConflicts > 0 ? 'warning' : 'neutral'}
+                          outline
+                          size='sm'
+                        >
+                          {t('variantCountBadge', {count: variants.length})}
+                        </Badge>
+                      ) : null}
+                      {/* 冲突文件用红色数字角标，无冲突用状态文案 / Conflict count badge vs status label */}
+                      {totalConflicts > 0 ? (
+                        <Badge
+                          tone='danger'
+                          outline
+                          size='sm'
+                          title={`${totalConflicts} ${t('pendingResolution')}`}
+                        >
+                          {totalConflicts}
+                        </Badge>
+                      ) : (
+                        <Badge tone='success' outline size='sm'>
+                          {getTypeGroupBadgeLabel(variants, t)}
+                        </Badge>
+                      )}
+                    </TabsTrigger>
+                  );
+                })}
               </TabsList>
             </Tabs>
           )}
         </div>
+
+        {selectedFile && selectedTypeVariants.length > 1 ? (
+          <div
+            className='flex flex-wrap items-center justify-between gap-3 border-t-[0.5px] border-border/80 bg-muted/15 px-5 py-3'
+            data-testid='upgrade-config-variant-bar'
+          >
+            <div className='flex flex-wrap items-center gap-x-3 gap-y-2'>
+              {selectedTypeVariants.length <= 5 ? (
+                <SegmentedControl
+                  value={getMergeFileKey(selectedFile)}
+                  onValueChange={setSelectedFileKey}
+                  label={t('variantTargetNodes')}
+                  options={selectedTypeVariants.map((variant, index) => ({
+                    value: getMergeFileKey(variant),
+                    label: variantLabel(variant, index, t),
+                    accessory: (
+                      <VariantSegmentAccessory variant={variant} t={t} />
+                    ),
+                    testId: `upgrade-config-variant-${variant.variant_key || index}`,
+                  }))}
+                />
+              ) : (
+                <Select
+                  aria-label={t('variantTargetNodes')}
+                  value={getMergeFileKey(selectedFile)}
+                  onValueChange={setSelectedFileKey}
+                  options={selectedTypeVariants.map((variant, index) => ({
+                    value: getMergeFileKey(variant),
+                    label: `${variantLabel(variant, index, t)} · ${t('variantNodesCount', {count: variant.host_ids?.length || 0})}`,
+                  }))}
+                />
+              )}
+              <span className='inline-flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground'>
+                <span>{t('variantTargetNodes')}</span>
+                {variantTargetLabels(selectedFile).map((label) => (
+                  <span
+                    key={label}
+                    className='rounded-md bg-muted/50 px-2 py-0.5 font-mono text-[11px] whitespace-nowrap text-foreground'
+                  >
+                    {label}
+                  </span>
+                ))}
+              </span>
+            </div>
+            <Button
+              variant='secondary'
+              size='sm'
+              data-testid='upgrade-config-unify-variants'
+              onClick={() => setUnifyDialogOpen(true)}
+            >
+              <Merge className='size-3.5' aria-hidden />
+              {t('unifyVariantsAction')}
+            </Button>
+          </div>
+        ) : null}
 
         {selectedFile ? (
           <div className='border-t-[0.5px] border-border/80'>
@@ -698,6 +864,33 @@ export function ClusterUpgradeConfig({clusterId}: ClusterUpgradeConfigProps) {
           </div>
         ) : null}
       </section>
+
+      <AlertDialog open={unifyDialogOpen} onOpenChange={setUnifyDialogOpen}>
+        <AlertDialogContent className='sm:max-w-lg'>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {t('unifyVariantsConfirmTitle', {
+                configType: selectedFile?.config_type || '',
+              })}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {t('unifyVariantsConfirmDescription', {
+                configType: selectedFile?.config_type || '',
+                count: selectedTypeVariants.length,
+              })}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t('unifyVariantsCancel')}</AlertDialogCancel>
+            <AlertDialogAction
+              data-testid='upgrade-config-unify-confirm'
+              onClick={handleConfirmUnifyVariants}
+            >
+              {t('unifyVariantsConfirmAction')}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }
@@ -869,6 +1062,77 @@ function ResultLineCell({
       </div>
     </div>
   );
+}
+
+function preferredFileForType(
+  files: ConfigMergeFile[],
+  configType: string,
+): ConfigMergeFile | undefined {
+  const typeFiles = files.filter((file) => file.config_type === configType);
+  return typeFiles.find((file) => file.conflict_count > 0) || typeFiles[0];
+}
+
+function groupMergeFilesByType(files: ConfigMergeFile[]): ConfigMergeFile[][] {
+  const groups: ConfigMergeFile[][] = [];
+  const indexByType = new Map<string, number>();
+  files.forEach((file) => {
+    const existing = indexByType.get(file.config_type);
+    if (existing === undefined) {
+      indexByType.set(file.config_type, groups.length);
+      groups.push([file]);
+      return;
+    }
+    groups[existing].push(file);
+  });
+  return groups;
+}
+
+function variantLabel(
+  file: ConfigMergeFile,
+  index: number,
+  t: TranslateFn,
+): string {
+  return file.is_default || file.variant_key === 'default'
+    ? t('variantDefaultLabel')
+    : t('variantNumberLabel', {index: index + 1});
+}
+
+function variantTargetLabels(file: ConfigMergeFile): string[] {
+  if (file.host_names?.length) {
+    return file.host_names;
+  }
+  return (file.host_ids || []).map((id) => String(id));
+}
+
+function VariantSegmentAccessory({
+  variant,
+  t,
+}: {
+  variant: ConfigMergeFile;
+  t: TranslateFn;
+}) {
+  return (
+    <span className='inline-flex items-center gap-1.5 tabular-nums'>
+      <span className='text-muted-foreground'>
+        {t('variantNodesCount', {count: variant.host_ids?.length || 0})}
+      </span>
+      {variant.conflict_count > 0 ? (
+        <Badge tone='danger' outline size='sm'>
+          {variant.conflict_count}
+        </Badge>
+      ) : null}
+    </span>
+  );
+}
+
+function getTypeGroupBadgeLabel(
+  variants: ConfigMergeFile[],
+  t: TranslateFn,
+): string {
+  const allNoDifference = variants.every(
+    (file) => getMergeFileSummary(file).state === 'no_difference',
+  );
+  return allNoDifference ? t('noConflict') : t('resolved');
 }
 
 function getFileBadgeLabel(file: ConfigMergeFile, t: TranslateFn): string {

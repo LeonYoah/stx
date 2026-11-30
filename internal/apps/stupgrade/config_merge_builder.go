@@ -18,21 +18,44 @@
 package stupgrade
 
 import (
+	"context"
 	"fmt"
 	"sort"
 	"strings"
 
 	appconfig "github.com/LeonYoah/stx/internal/apps/config"
+	"github.com/LeonYoah/stx/internal/pkg/locale"
 )
 
 type configMergeInput struct {
 	ConfigType   string
 	TargetPath   string
+	VariantKey   string
+	HostIDs      []uint
+	HostNames    []string
+	IsDefault    bool
 	BaseContent  string
 	LocalContent string
 }
 
+type configVariantGroup struct {
+	normalizedContent     string
+	representativeContent string
+	matchesTemplate       bool
+	hostIDs               []uint
+	hostNames             []string
+}
+
 func buildConfigMergeInputs(configs []*appconfig.ConfigInfo) ([]configMergeInput, []BlockingIssue) {
+	return buildConfigMergeInputsForTargets(context.Background(), configs, nil)
+}
+
+// buildConfigMergeInputsForTargets 按节点有效内容把 DB 配置分组为集群级或按变体的合并输入。
+// 目标主机集合非空时，已移除节点的配置记录被丢弃，缺行主机按模板补齐。
+// buildConfigMergeInputsForTargets groups DB configs into cluster-wide or per-variant merge inputs
+// by effective node content. With a non-empty target host set, configs of removed hosts are dropped
+// and target hosts without a node row are filled with the template content.
+func buildConfigMergeInputsForTargets(ctx context.Context, configs []*appconfig.ConfigInfo, nodeTargets []NodeTarget) ([]configMergeInput, []BlockingIssue) {
 	templates := make(map[string]*appconfig.ConfigInfo)
 	nodeConfigs := make(map[string][]*appconfig.ConfigInfo)
 	configTypes := make(map[string]struct{})
@@ -48,6 +71,18 @@ func buildConfigMergeInputs(configs []*appconfig.ConfigInfo) ([]configMergeInput
 		nodeConfigs[configType] = append(nodeConfigs[configType], cfg)
 	}
 
+	targetHostNames := make(map[uint]string, len(nodeTargets))
+	for _, target := range nodeTargets {
+		if target.HostID == 0 {
+			continue
+		}
+		name := strings.TrimSpace(target.HostName)
+		if name == "" {
+			name = fmt.Sprintf("host-%d", target.HostID)
+		}
+		targetHostNames[target.HostID] = name
+	}
+
 	sortedTypes := make([]string, 0, len(configTypes))
 	for configType := range configTypes {
 		sortedTypes = append(sortedTypes, configType)
@@ -57,7 +92,7 @@ func buildConfigMergeInputs(configs []*appconfig.ConfigInfo) ([]configMergeInput
 	inputs := make([]configMergeInput, 0, len(sortedTypes))
 	for _, configType := range sortedTypes {
 		template := templates[configType]
-		nodes := nodeConfigs[configType]
+		nodes := filterNodeConfigsForTargets(nodeConfigs[configType], targetHostNames)
 
 		baseContent := ""
 		targetPath := ""
@@ -69,74 +104,290 @@ func buildConfigMergeInputs(configs []*appconfig.ConfigInfo) ([]configMergeInput
 			targetPath = normalizeConfigArchivePath(appconfig.GetConfigFilePath(appconfig.ConfigType(configType)))
 		}
 
-		localContent := baseContent
-		if len(nodes) > 0 {
-			localContent = nodes[0].Content
-			if targetPath == "" {
-				targetPath = normalizeConfigArchivePath(nodes[0].FilePath)
-			}
-			nodeContents := make([]*appconfig.ConfigInfo, 0, len(nodes))
-			if appconfig.IsMemberListConfigType(appconfig.ConfigType(configType)) {
-				for _, node := range nodes {
-					normalized := *node
-					normalized.Content = appconfig.NormalizeHazelcastEndpoint(node.Content)
-					nodeContents = append(nodeContents, &normalized)
-				}
-			} else {
-				nodeContents = nodes
-			}
-			uniqueNodeContents := uniqueConfigContents(nodeContents)
-			if len(uniqueNodeContents) > 1 {
-				hostIDs := make([]string, 0, len(nodes))
-				for _, node := range nodes {
-					if node.HostID == nil {
-						continue
-					}
-					hostIDs = append(hostIDs, fmt.Sprintf("%d", *node.HostID))
-				}
-				sort.Strings(hostIDs)
-				issues = append(issues, blockingIssue(
-					CheckCategoryConfig,
-					"config_node_variants",
-					fmt.Sprintf("config %s has multiple node-specific variants and requires manual review", configType),
-					map[string]string{
-						"config_type": configType,
-						"host_ids":    strings.Join(hostIDs, ","),
-					},
-				))
-			}
+		if len(targetHostNames) > 0 && template != nil && len(nodes) > 0 {
+			nodes = appendMissingTargetNodes(nodes, template, configType, targetHostNames)
+		}
+		if len(nodes) == 0 {
+			inputs = append(inputs, configMergeInput{
+				ConfigType:   configType,
+				TargetPath:   targetPath,
+				BaseContent:  baseContent,
+				LocalContent: baseContent,
+			})
+			continue
+		}
+		if targetPath == "" {
+			targetPath = normalizeConfigArchivePath(nodes[0].FilePath)
 		}
 
-		inputs = append(inputs, configMergeInput{
-			ConfigType:   configType,
-			TargetPath:   targetPath,
-			BaseContent:  baseContent,
-			LocalContent: localContent,
+		groups := groupNodeConfigsByContent(configType, nodes, template, targetHostNames)
+		if len(groups) <= 1 {
+			localContent := baseContent
+			if len(groups) == 1 {
+				localContent = groups[0].representativeContent
+			}
+			inputs = append(inputs, configMergeInput{
+				ConfigType:   configType,
+				TargetPath:   targetPath,
+				BaseContent:  baseContent,
+				LocalContent: localContent,
+			})
+			continue
+		}
+
+		sort.Slice(groups, func(i, j int) bool {
+			if groups[i].matchesTemplate != groups[j].matchesTemplate {
+				return groups[i].matchesTemplate
+			}
+			if len(groups[i].hostIDs) != len(groups[j].hostIDs) {
+				return len(groups[i].hostIDs) > len(groups[j].hostIDs)
+			}
+			return firstGroupHostID(groups[i]) < firstGroupHostID(groups[j])
 		})
+		assignUncoveredTargetHosts(groups[0], groups, targetHostNames)
+
+		variantSummaries := make([]string, 0, len(groups))
+		allHostIDs := make([]uint, 0)
+		hostNamesByID := make(map[uint]string)
+		for idx, group := range groups {
+			variantKey := "default"
+			if idx > 0 {
+				variantKey = fmt.Sprintf("variant-%d", idx+1)
+			}
+			variantSummaries = append(variantSummaries, fmt.Sprintf("%s: %s", variantKey, strings.Join(group.hostNames, ",")))
+			allHostIDs = append(allHostIDs, group.hostIDs...)
+			for index, hostID := range group.hostIDs {
+				hostNamesByID[hostID] = group.hostNames[index]
+			}
+			inputs = append(inputs, configMergeInput{
+				ConfigType:   configType,
+				TargetPath:   targetPath,
+				VariantKey:   variantKey,
+				HostIDs:      group.hostIDs,
+				HostNames:    group.hostNames,
+				IsDefault:    idx == 0,
+				BaseContent:  baseContent,
+				LocalContent: group.representativeContent,
+			})
+		}
+		sort.Slice(allHostIDs, func(i, j int) bool { return allHostIDs[i] < allHostIDs[j] })
+		hostIDStrings := make([]string, 0, len(allHostIDs))
+		hostNameStrings := make([]string, 0, len(allHostIDs))
+		for _, hostID := range allHostIDs {
+			hostIDStrings = append(hostIDStrings, fmt.Sprintf("%d", hostID))
+			hostNameStrings = append(hostNameStrings, hostNamesByID[hostID])
+		}
+		variantsSummary := strings.Join(variantSummaries, "; ")
+		issues = append(issues, warningIssue(
+			CheckCategoryConfig,
+			"config_node_variants",
+			locale.Pick(ctx, fmt.Sprintf("配置 %s 在不同节点存在 %d 个版本（%s），可在配置合并页按变体分别合并或一键统一", configType, len(groups), variantsSummary), fmt.Sprintf("config %s has %d node-specific variants (%s); merge each variant or unify them on the config merge page", configType, len(groups), variantsSummary)),
+			map[string]string{
+				"config_type":   configType,
+				"variant_count": fmt.Sprintf("%d", len(groups)),
+				"host_ids":      strings.Join(hostIDStrings, ","),
+				"host_names":    strings.Join(hostNameStrings, ","),
+				"variants":      variantsSummary,
+			},
+		))
 	}
 	return inputs, issues
 }
 
-func uniqueConfigContents(configs []*appconfig.ConfigInfo) []string {
-	seen := make(map[string]struct{}, len(configs))
-	result := make([]string, 0, len(configs))
-	for _, cfg := range configs {
-		if _, ok := seen[cfg.Content]; ok {
+// filterNodeConfigsForTargets 只保留仍属于升级目标主机的节点配置，并按 HostID 去重排序。
+// 无目标主机集合时保留全部节点配置（兼容旧调用路径）。
+// filterNodeConfigsForTargets keeps node configs that belong to upgrade target hosts, deduplicated
+// and sorted by HostID. Without a target host set every node config is kept (legacy call path).
+func filterNodeConfigsForTargets(nodes []*appconfig.ConfigInfo, targetHostNames map[uint]string) []*appconfig.ConfigInfo {
+	filtered := make([]*appconfig.ConfigInfo, 0, len(nodes))
+	seen := make(map[uint]struct{}, len(nodes))
+	for _, node := range nodes {
+		if node == nil {
 			continue
 		}
-		seen[cfg.Content] = struct{}{}
-		result = append(result, cfg.Content)
+		if len(targetHostNames) > 0 {
+			if node.HostID == nil {
+				continue
+			}
+			if _, ok := targetHostNames[*node.HostID]; !ok {
+				continue
+			}
+		}
+		if node.HostID != nil {
+			if _, ok := seen[*node.HostID]; ok {
+				continue
+			}
+			seen[*node.HostID] = struct{}{}
+		}
+		filtered = append(filtered, node)
 	}
-	sort.Strings(result)
-	return result
+	sort.SliceStable(filtered, func(i, j int) bool {
+		return nodeConfigHostSortKey(filtered[i]) < nodeConfigHostSortKey(filtered[j])
+	})
+	return filtered
+}
+
+func nodeConfigHostSortKey(node *appconfig.ConfigInfo) uint {
+	if node == nil || node.HostID == nil {
+		return ^uint(0)
+	}
+	return *node.HostID
+}
+
+// appendMissingTargetNodes 为没有节点配置行的目标主机合成模板内容条目，
+// 让变体分组能覆盖每一台目标主机。
+// appendMissingTargetNodes synthesizes template-content entries for target hosts that have no
+// node config row so every target host is accounted for in variant grouping.
+func appendMissingTargetNodes(nodes []*appconfig.ConfigInfo, template *appconfig.ConfigInfo, configType string, targetHostNames map[uint]string) []*appconfig.ConfigInfo {
+	present := make(map[uint]struct{}, len(nodes))
+	for _, node := range nodes {
+		if node.HostID != nil {
+			present[*node.HostID] = struct{}{}
+		}
+	}
+	missingIDs := make([]uint, 0)
+	for hostID := range targetHostNames {
+		if _, ok := present[hostID]; !ok {
+			missingIDs = append(missingIDs, hostID)
+		}
+	}
+	sort.Slice(missingIDs, func(i, j int) bool { return missingIDs[i] < missingIDs[j] })
+	for _, hostID := range missingIDs {
+		id := hostID
+		nodes = append(nodes, &appconfig.ConfigInfo{
+			HostID:     &id,
+			HostName:   targetHostNames[hostID],
+			ConfigType: appconfig.ConfigType(configType),
+			FilePath:   template.FilePath,
+			Content:    template.Content,
+		})
+	}
+	return nodes
+}
+
+// normalizeConfigForVariantCompare 归一化配置内容用于变体分组比较：
+// 统一换行与尾部空行，member-list 类配置再剥离 Hazelcast endpoint 差异。
+// normalizeConfigForVariantCompare normalizes config content for variant grouping: line endings
+// and trailing newlines are unified, and member-list configs additionally drop the
+// host-specific Hazelcast endpoint.
+func normalizeConfigForVariantCompare(configType string, content string) string {
+	normalize := func(value string) string {
+		return strings.TrimRight(strings.ReplaceAll(value, "\r\n", "\n"), "\n")
+	}
+	normalized := normalize(content)
+	if appconfig.IsMemberListConfigType(appconfig.ConfigType(configType)) {
+		normalized = normalize(appconfig.NormalizeHazelcastEndpoint(normalized))
+	}
+	return normalized
+}
+
+// groupNodeConfigsByContent 按归一化内容把节点配置分组成变体，每组带升序主机列表与代表内容。
+// 与模板归一化一致的组以模板内容为代表；否则取组内最小 HostID 的节点内容。
+// groupNodeConfigsByContent groups node configs into variants by normalized content, each carrying
+// ascending host lists and a representative content: the template content when the group matches the
+// template, otherwise the content of the node with the lowest HostID.
+func groupNodeConfigsByContent(configType string, nodes []*appconfig.ConfigInfo, template *appconfig.ConfigInfo, targetHostNames map[uint]string) []*configVariantGroup {
+	templateNormalized := ""
+	if template != nil {
+		templateNormalized = normalizeConfigForVariantCompare(configType, template.Content)
+	}
+	byContent := make(map[string][]*appconfig.ConfigInfo)
+	order := make([]string, 0)
+	for _, node := range nodes {
+		normalized := normalizeConfigForVariantCompare(configType, node.Content)
+		if _, ok := byContent[normalized]; !ok {
+			order = append(order, normalized)
+		}
+		byContent[normalized] = append(byContent[normalized], node)
+	}
+	groups := make([]*configVariantGroup, 0, len(byContent))
+	for _, normalized := range order {
+		members := byContent[normalized]
+		sort.SliceStable(members, func(i, j int) bool {
+			return nodeConfigHostSortKey(members[i]) < nodeConfigHostSortKey(members[j])
+		})
+		group := &configVariantGroup{
+			normalizedContent: normalized,
+			matchesTemplate:   template != nil && normalized == templateNormalized,
+		}
+		if group.matchesTemplate {
+			group.representativeContent = template.Content
+		} else {
+			group.representativeContent = members[0].Content
+		}
+		for _, node := range members {
+			if node.HostID == nil {
+				continue
+			}
+			group.hostIDs = append(group.hostIDs, *node.HostID)
+			hostName := targetHostNames[*node.HostID]
+			if hostName == "" {
+				hostName = strings.TrimSpace(node.HostName)
+			}
+			if hostName == "" {
+				hostName = fmt.Sprintf("host-%d", *node.HostID)
+			}
+			group.hostNames = append(group.hostNames, hostName)
+		}
+		groups = append(groups, group)
+	}
+	return groups
+}
+
+func firstGroupHostID(group *configVariantGroup) uint {
+	if group == nil || len(group.hostIDs) == 0 {
+		return ^uint(0)
+	}
+	return group.hostIDs[0]
+}
+
+// assignUncoveredTargetHosts 把没有被任何变体覆盖的目标主机并入首个变体（如模板缺失时
+// 无节点配置行的主机），保持 hostIDs 升序与 hostNames 顺序一致。
+// assignUncoveredTargetHosts folds target hosts not covered by any variant (e.g. a target
+// host without a node config row when no template exists) into the first group, keeping
+// hostIDs ascending and hostNames aligned.
+func assignUncoveredTargetHosts(first *configVariantGroup, groups []*configVariantGroup, targetHostNames map[uint]string) {
+	if first == nil || len(targetHostNames) == 0 {
+		return
+	}
+	covered := make(map[uint]struct{}, len(targetHostNames))
+	for _, group := range groups {
+		for _, hostID := range group.hostIDs {
+			covered[hostID] = struct{}{}
+		}
+	}
+	missing := make([]uint, 0)
+	for hostID := range targetHostNames {
+		if _, ok := covered[hostID]; !ok {
+			missing = append(missing, hostID)
+		}
+	}
+	sort.Slice(missing, func(i, j int) bool { return missing[i] < missing[j] })
+	for _, hostID := range missing {
+		insertGroupHost(first, hostID, targetHostNames[hostID])
+	}
+}
+
+func insertGroupHost(group *configVariantGroup, hostID uint, hostName string) {
+	idx := sort.Search(len(group.hostIDs), func(i int) bool { return group.hostIDs[i] >= hostID })
+	group.hostIDs = append(group.hostIDs, 0)
+	copy(group.hostIDs[idx+1:], group.hostIDs[idx:])
+	group.hostIDs[idx] = hostID
+	group.hostNames = append(group.hostNames, "")
+	copy(group.hostNames[idx+1:], group.hostNames[idx:])
+	group.hostNames[idx] = hostName
 }
 
 func buildConfigMergeFile(input configMergeInput, targetContent string) ConfigMergeFile {
-	mergedContent, conflicts := mergeConfigContents(input.ConfigType, input.BaseContent, input.LocalContent, targetContent)
+	mergedContent, conflicts := mergeConfigContents(input.ConfigType, input.VariantKey, input.BaseContent, input.LocalContent, targetContent)
 	conflictCount := len(conflicts)
 	return ConfigMergeFile{
 		ConfigType:    input.ConfigType,
 		TargetPath:    input.TargetPath,
+		VariantKey:    input.VariantKey,
+		HostIDs:       input.HostIDs,
+		HostNames:     input.HostNames,
+		IsDefault:     input.IsDefault,
 		BaseContent:   input.BaseContent,
 		LocalContent:  input.LocalContent,
 		TargetContent: targetContent,
@@ -147,7 +398,7 @@ func buildConfigMergeFile(input configMergeInput, targetContent string) ConfigMe
 	}
 }
 
-func mergeConfigContents(configType, baseContent, localContent, targetContent string) (string, []ConfigConflict) {
+func mergeConfigContents(configType, variantKey, baseContent, localContent, targetContent string) (string, []ConfigConflict) {
 	baseLines := splitConfigLines(baseContent)
 	localLines := splitConfigLines(localContent)
 	targetLines := splitConfigLines(targetContent)
@@ -164,7 +415,7 @@ func mergeConfigContents(configType, baseContent, localContent, targetContent st
 		if currentConflict.StartLine == 0 {
 			return
 		}
-		conflict := currentConflict.toConflict(configType)
+		conflict := currentConflict.toConflict(configType, variantKey)
 		conflicts = append(conflicts, conflict)
 		mergedLines = append(mergedLines, buildConflictMarker(conflict)...)
 		currentConflict = configConflictAccumulator{}
@@ -206,12 +457,15 @@ func (a *configConflictAccumulator) append(lineNumber int, baseLine, localLine, 
 	a.TargetLines = append(a.TargetLines, targetLine)
 }
 
-func (a configConflictAccumulator) toConflict(configType string) ConfigConflict {
+func (a configConflictAccumulator) toConflict(configType, variantKey string) ConfigConflict {
 	path := fmt.Sprintf("lines %d-%d", a.StartLine, a.EndLine)
 	if a.StartLine == a.EndLine {
 		path = fmt.Sprintf("line %d", a.StartLine)
 	}
 	id := fmt.Sprintf("%s:%d-%d", configType, a.StartLine, a.EndLine)
+	if variantKey != "" {
+		id = fmt.Sprintf("%s@%s:%d-%d", configType, variantKey, a.StartLine, a.EndLine)
+	}
 	return ConfigConflict{
 		ID:          id,
 		ConfigType:  configType,
@@ -233,6 +487,12 @@ func buildConflictMarker(conflict ConfigConflict) []string {
 		conflict.TargetValue,
 		fmt.Sprintf(">>>>>>> TARGET [%s]", conflict.ID),
 	}
+}
+
+// containsConflictMarkers 判断合并结果里是否仍残留三方冲突标记。
+// containsConflictMarkers reports whether merged content still carries three-way conflict markers.
+func containsConflictMarkers(content string) bool {
+	return strings.Contains(content, "<<<<<<< LOCAL") || strings.Contains(content, ">>>>>>> TARGET")
 }
 
 func splitConfigLines(content string) []string {

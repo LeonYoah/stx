@@ -134,6 +134,7 @@ class TestCopyConventions(unittest.TestCase):
                         "const longOnly = <HelpHint label={t('label')} content={t('longHint')} />;",
                         "const multi = <HelpHint content={t('multiHint')} />;",
                         "const conditional = <HelpHint content={ok ? t('shortHint') : t('longHint')} />;",
+                        "const trailingComma = <HelpHint content={t(\n  'longHint',\n)} />;",
                         "const short = <HelpHint content={t('shortHint')} />;",
                         "const ignored = <HelpHint content={t('longHint')} />; // copy-lint:ignore",
                     ]
@@ -153,6 +154,7 @@ class TestCopyConventions(unittest.TestCase):
                     ("Sample.tsx", 2, "LONG_HELP_HINT_COPY"),
                     ("Sample.tsx", 3, "MULTILINE_HELP_HINT_COPY"),
                     ("Sample.tsx", 4, "LONG_HELP_HINT_COPY"),
+                    ("Sample.tsx", 5, "LONG_HELP_HINT_COPY"),
                 ],
             )
 

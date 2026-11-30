@@ -35,7 +35,7 @@ FORBIDDEN_BRAND_NAME_RE = re.compile(r"\bseatunnel[-_ ]?x(?!x)\b", re.IGNORECASE
 EXCLUDE_DIRS = {"node_modules", ".next", "prototype", "e2e"}
 
 USE_TRANSLATIONS_RE = re.compile(r"(?:const|let)\s+(\w+)\s*=\s*useTranslations\(([^)]*)\)")
-TRANSLATION_CALL_RE = re.compile(r"(\w+)\(\s*['\"`]([^'\"`]+)['\"`]\s*\)")
+TRANSLATION_CALL_RE = re.compile(r"(\w+)\(\s*['\"`]([^'\"`]+)['\"`]\s*(?:,\s*(?:\{[^}]*\})?\s*)?\)")
 HELP_HINT_COPY_LIMIT = 35
 
 

@@ -24,16 +24,10 @@ import {useTranslations} from 'next-intl';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {cn} from '@/lib/utils';
 
-/** 悬停延迟，避免 delayDuration=0 时鼠标划过就弹出 / Hover delay for hint tooltips */
-export const HELP_HINT_DELAY_MS = 300;
+export const HELP_HINT_DELAY_MS = 500;
 
 interface HelpHintProps {
-  /** 提示正文，经 Tooltip 的 aria-describedby 朗读 / Hint body, announced via the tooltip's aria-describedby */
   content: string;
-  /**
-   * 所说明对象的短名（通常是字段或标题文字），按钮名称为「{label} 说明」；缺省为「说明」。
-   * Short name of the described field or heading; the button is named "{label} help", or "Help" when omitted.
-   */
   label?: string;
   className?: string;
   contentClassName?: string;
@@ -41,10 +35,6 @@ interface HelpHintProps {
   'data-testid'?: string;
 }
 
-/**
- * 字段 / 标题旁的问号提示：图标包在 button 里，保证键盘可聚焦并打开 Tooltip。
- * Help icon wrapped in a real button so the tooltip can be opened from the keyboard.
- */
 export function HelpHint({
   content,
   label,
@@ -54,8 +44,6 @@ export function HelpHint({
   'data-testid': testId,
 }: HelpHintProps) {
   const t = useTranslations('common');
-  // 名称只放短名，正文交给 Tooltip 的 describedby，避免读屏重复朗读或污染标题的可访问名称
-  // Keep the accessible name short; the body is exposed through the tooltip's describedby.
   const accessibleName = label ? t('helpLabelFor', {label}) : t('helpLabel');
 
   return (

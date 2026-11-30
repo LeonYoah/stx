@@ -14,7 +14,6 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-
 package migrator
 
 import (
@@ -75,7 +74,6 @@ func TestBackfillDiagnosticsReportAutoPolicyIDs(t *testing.T) {
 	require.NoError(t, database.First(&gotManual, manual.ID).Error)
 	assert.Equal(t, uint(0), gotManual.AutoPolicyID)
 
-	// 幂等：重跑不改动已回填行。/ Idempotent: a rerun leaves the backfilled rows untouched.
 	require.NoError(t, backfillDiagnosticsReportAutoPolicyIDs(database))
 	var gotAgain diagnostics.ClusterInspectionReport
 	require.NoError(t, database.First(&gotAgain, matched.ID).Error)
@@ -85,7 +83,6 @@ func TestBackfillDiagnosticsReportAutoPolicyIDs(t *testing.T) {
 func TestBackfillDiagnosticsReportAutoPolicyIDsBatches(t *testing.T) {
 	database := newBackfillTestDB(t)
 
-	// 超过一个批次（500）验证游标推进。/ Exceed one batch (500) to prove the id cursor advances.
 	const total = 505
 	for i := 0; i < total; i++ {
 		insertLegacyAutoReport(t, database, "policy:7|SCHEDULED cron=* * * * *")
@@ -95,6 +92,24 @@ func TestBackfillDiagnosticsReportAutoPolicyIDsBatches(t *testing.T) {
 	var count int64
 	require.NoError(t, database.Model(&diagnostics.ClusterInspectionReport{}).Where("auto_policy_id = 7").Count(&count).Error)
 	assert.Equal(t, int64(total), count)
+}
+
+func TestBackfillDiagnosticsReportAutoPolicyIDsRunsOnce(t *testing.T) {
+	capture := newMigrationSQLCaptureLogger()
+	database, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: capture})
+	require.NoError(t, err)
+	require.NoError(t, database.AutoMigrate(&diagnostics.ClusterInspectionReport{}))
+	insertLegacyAutoReport(t, database, "policy:42|JAVA_OOM")
+
+	require.NoError(t, backfillDiagnosticsReportAutoPolicyIDs(database))
+	assert.Positive(t, capture.countContaining("diagnostics_inspection_reports", "auto_trigger_reason"))
+
+	capture.reset()
+	require.NoError(t, backfillDiagnosticsReportAutoPolicyIDs(database))
+	assert.Zero(t, capture.countContaining("diagnostics_inspection_reports", "auto_trigger_reason"))
+
+	var flag SchemaFlag
+	require.NoError(t, database.Where("name = ?", diagnosticsReportAutoPolicyBackfillMigrationName).First(&flag).Error)
 }
 
 func TestParseAutoTriggerPolicyID(t *testing.T) {

@@ -53,7 +53,7 @@ vi.mock('next/navigation', () => ({
 }));
 
 vi.mock('@/hooks/use-installer', () => ({
-  usePackages: () => ({packages: null, loading: false}),
+  usePackages: () => ({packages: null, loading: false, refresh: vi.fn()}),
 }));
 
 vi.mock('@/lib/services', () => ({

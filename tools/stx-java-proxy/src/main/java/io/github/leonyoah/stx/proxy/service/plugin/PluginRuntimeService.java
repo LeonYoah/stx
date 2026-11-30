@@ -17,8 +17,6 @@
 
 package io.github.leonyoah.stx.proxy.service.plugin;
 
-import org.apache.seatunnel.shade.org.apache.commons.lang3.StringUtils;
-
 import org.apache.seatunnel.api.table.factory.CatalogFactory;
 import org.apache.seatunnel.api.table.factory.Factory;
 import org.apache.seatunnel.api.table.factory.FactoryUtil;
@@ -30,6 +28,7 @@ import io.github.leonyoah.stx.proxy.model.PluginFactoryInfo;
 import io.github.leonyoah.stx.proxy.model.PluginListResult;
 import io.github.leonyoah.stx.proxy.service.support.ProxyException;
 import io.github.leonyoah.stx.proxy.service.support.ProxyRequestUtils;
+import io.github.leonyoah.stx.proxy.service.support.StringUtils;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;

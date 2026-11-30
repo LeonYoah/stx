@@ -17,12 +17,11 @@
 
 package io.github.leonyoah.stx.proxy.service.plugin;
 
-import org.apache.seatunnel.shade.org.apache.commons.lang3.StringUtils;
-
 import io.github.leonyoah.stx.proxy.model.PluginEnumValuesResult;
 import io.github.leonyoah.stx.proxy.model.PluginOptionDescriptor;
 import io.github.leonyoah.stx.proxy.model.PluginOptionSchemaResult;
 import io.github.leonyoah.stx.proxy.service.support.ProxyRequestUtils;
+import io.github.leonyoah.stx.proxy.service.support.StringUtils;
 
 import java.util.ArrayList;
 import java.util.Map;

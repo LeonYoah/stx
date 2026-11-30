@@ -18,7 +18,6 @@
 package io.github.leonyoah.stx.proxy.service.config;
 
 import org.apache.seatunnel.shade.com.typesafe.config.Config;
-import org.apache.seatunnel.shade.org.apache.commons.lang3.StringUtils;
 
 import org.apache.seatunnel.api.configuration.ReadonlyConfig;
 import org.apache.seatunnel.api.table.catalog.Catalog;
@@ -26,6 +25,7 @@ import org.apache.seatunnel.api.table.factory.FactoryUtil;
 
 import io.github.leonyoah.stx.proxy.model.NodeKind;
 import io.github.leonyoah.stx.proxy.model.ProxyNode;
+import io.github.leonyoah.stx.proxy.service.support.StringUtils;
 
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;

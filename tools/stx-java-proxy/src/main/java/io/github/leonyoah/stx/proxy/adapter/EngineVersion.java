@@ -17,7 +17,7 @@
 
 package io.github.leonyoah.stx.proxy.adapter;
 
-import org.apache.seatunnel.shade.org.apache.commons.lang3.StringUtils;
+import io.github.leonyoah.stx.proxy.service.support.StringUtils;
 
 import java.io.Serializable;
 import java.util.Objects;

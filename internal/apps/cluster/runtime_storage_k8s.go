@@ -327,7 +327,7 @@ func (s *Service) applyK8sRuntimeStorage(ctx context.Context, clusterObj *Cluste
 		}
 	}
 
-	patched, err := patchRuntimeStorageYAML(content, kind, req)
+	patched, err := patchRuntimeStorageYAML(content, kind, req, clusterObj.Version)
 	if err != nil {
 		return nil, err
 	}

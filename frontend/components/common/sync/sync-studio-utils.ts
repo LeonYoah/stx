@@ -45,6 +45,7 @@ import type {TaskScheduleValue} from './TaskScheduleSidebarPanel';
 import {formatDateTimeTz} from '@/lib/timezone';
 import {supportsAppMasterHttpV2} from '@/lib/seatunnel-version';
 import {isReservedBuiltinVariableKey} from './builtin-time-variables';
+import type {MetricTableAlignment} from './metric-table-alignment';
 
 export interface EditorState {
   id?: number;
@@ -4081,13 +4082,102 @@ export function toStringMetricMap(value: unknown): Record<string, string> {
   );
 }
 
+export type MetricUnitMode = 'rows' | 'bytes';
+
+const BYTE_UNITS = ['B', 'KB', 'MB', 'GB', 'TB'] as const;
+
+export function formatByteParts(bytes: number): {value: string; unit: string} {
+  if (!Number.isFinite(bytes)) {
+    return {value: '-', unit: ''};
+  }
+  const sign = bytes < 0 ? '-' : '';
+  let size = Math.abs(bytes);
+  let idx = 0;
+  while (size >= 1024 && idx < BYTE_UNITS.length - 1) {
+    size /= 1024;
+    idx += 1;
+  }
+  const num = idx === 0 ? Math.round(size).toLocaleString() : size.toFixed(1);
+  return {value: `${sign}${num}`, unit: BYTE_UNITS[idx]};
+}
+
+export function formatByteRateParts(bps: number): {value: string; unit: string} {
+  const parts = formatByteParts(bps);
+  if (!parts.unit) {
+    return parts;
+  }
+  return {value: parts.value, unit: `${parts.unit}/s`};
+}
+
+export function formatBytesCompact(bytes: number): string {
+  const parts = formatByteParts(bytes);
+  return parts.unit ? `${parts.value} ${parts.unit}` : parts.value;
+}
+
+export function formatByteRateCompact(bps: number): string {
+  const parts = formatByteRateParts(bps);
+  return parts.unit ? `${parts.value} ${parts.unit}` : parts.value;
+}
+
+function sumNumericMetricMap(value: unknown): number | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return null;
+  }
+  let found = false;
+  let total = 0;
+  for (const item of Object.values(value as Record<string, unknown>)) {
+    const parsed = parseMetricNumber(item);
+    if (parsed !== null) {
+      found = true;
+      total += Math.max(0, parsed);
+    }
+  }
+  return found ? total : null;
+}
+
+export function resolveMetricByteTotals(metrics: Record<string, unknown>): {
+  readBytes: number | null;
+  writeBytes: number | null;
+  committedBytes: number | null;
+  readBps: number | null;
+  writeBps: number | null;
+} {
+  const readBytes =
+    parseMetricNumber(metrics.SourceReceivedBytes) ??
+    sumNumericMetricMap(metrics.TableSourceReceivedBytes);
+  const writeBytes =
+    parseMetricNumber(metrics.SinkWriteBytes) ??
+    sumNumericMetricMap(metrics.TableSinkWriteBytes);
+  const committedBytes =
+    parseMetricNumber(metrics.SinkCommittedBytes) ??
+    sumNumericMetricMap(metrics.TableSinkCommittedBytes);
+  const readBps =
+    parseMetricNumber(metrics.SourceReceivedBytesPerSeconds) ??
+    sumNumericMetricMap(metrics.TableSourceReceivedBytesPerSeconds);
+  const writeBps =
+    parseMetricNumber(metrics.SinkWriteBytesPerSeconds) ??
+    sumNumericMetricMap(metrics.TableSinkWriteBytesPerSeconds);
+  return {readBytes, writeBytes, committedBytes, readBps, writeBps};
+}
+
+export function hasMetricByteData(metrics: Record<string, unknown>): boolean {
+  const totals = resolveMetricByteTotals(metrics);
+  return (
+    totals.readBytes !== null ||
+    totals.writeBytes !== null ||
+    totals.committedBytes !== null
+  );
+}
+
 export function buildPerTableMetricRows(metrics: Record<string, unknown>) {
   const sourceCount = toStringMetricMap(metrics.TableSourceReceivedCount);
   const sourceBytes = toStringMetricMap(metrics.TableSourceReceivedBytes);
   const sourceQps = toStringMetricMap(metrics.TableSourceReceivedQPS);
+  const sourceBps = toStringMetricMap(metrics.TableSourceReceivedBytesPerSeconds);
   const sinkCount = toStringMetricMap(metrics.TableSinkWriteCount);
   const sinkBytes = toStringMetricMap(metrics.TableSinkWriteBytes);
   const sinkQps = toStringMetricMap(metrics.TableSinkWriteQPS);
+  const sinkBps = toStringMetricMap(metrics.TableSinkWriteBytesPerSeconds);
   const committedCount = toStringMetricMap(metrics.TableSinkCommittedCount);
   const committedBytes = toStringMetricMap(metrics.TableSinkCommittedBytes);
 
@@ -4096,9 +4186,11 @@ export function buildPerTableMetricRows(metrics: Record<string, unknown>) {
       ...Object.keys(sourceCount),
       ...Object.keys(sourceBytes),
       ...Object.keys(sourceQps),
+      ...Object.keys(sourceBps),
       ...Object.keys(sinkCount),
       ...Object.keys(sinkBytes),
       ...Object.keys(sinkQps),
+      ...Object.keys(sinkBps),
       ...Object.keys(committedCount),
       ...Object.keys(committedBytes),
     ]),
@@ -4125,16 +4217,103 @@ export function buildPerTableMetricRows(metrics: Record<string, unknown>) {
       sourceCount: sourceCount[table] || '-',
       sourceBytes: sourceBytes[table] || '-',
       sourceQps: sourceQps[table] || '-',
+      sourceBps: sourceBps[table] || '-',
       sinkCount: sinkCount[table] || '-',
       sinkBytes: sinkBytes[table] || '-',
       sinkQps: sinkQps[table] || '-',
+      sinkBps: sinkBps[table] || '-',
       committedCount: committedCount[table] || '-',
       committedBytes: committedBytes[table] || '-',
     };
   });
 }
 
-export function buildPairedMetricRows(metrics: Record<string, unknown>) {
+export function buildPairedMetricRows(
+  metrics: Record<string, unknown>,
+  alignment: MetricTableAlignment = {},
+) {
+  if (alignment.source && alignment.sink) {
+    const sourceKeys = new Set([
+      ...Object.keys(toObject(metrics.TableSourceReceivedCount)),
+      ...Object.keys(toObject(metrics.TableSourceReceivedBytes)),
+      ...Object.keys(toObject(metrics.TableSourceReceivedQPS)),
+      ...Object.keys(toObject(metrics.TableSourceReceivedBytesPerSeconds)),
+    ]);
+    const sinkKeys = new Set([
+      ...Object.keys(toObject(metrics.TableSinkWriteCount)),
+      ...Object.keys(toObject(metrics.TableSinkWriteBytes)),
+      ...Object.keys(toObject(metrics.TableSinkWriteQPS)),
+      ...Object.keys(toObject(metrics.TableSinkWriteBytesPerSeconds)),
+      ...Object.keys(toObject(metrics.TableSinkCommittedCount)),
+      ...Object.keys(toObject(metrics.TableSinkCommittedBytes)),
+    ]);
+    if (sourceKeys.size > 0 || sinkKeys.size > 0) {
+      const sumMap = (value: unknown, keys: Set<string>): number | null => {
+        const map = toNumericMetricMap(value);
+        let total = 0;
+        let found = false;
+        keys.forEach((key) => {
+          if (map[key] !== undefined) {
+            total += map[key];
+            found = true;
+          }
+        });
+        return found ? total : null;
+      };
+      const display = (value: number | null): string =>
+        value === null ? '-' : formatMetricDisplayValue(value);
+      const floor = (value: number | null, jobValue: unknown): number | null => {
+        const jobNum = parseMetricNumber(jobValue);
+        if (jobNum === null) {
+          return value;
+        }
+        return Math.max(value ?? 0, jobNum);
+      };
+      const sourceCountNum = floor(sumMap(metrics.TableSourceReceivedCount, sourceKeys), metrics.SourceReceivedCount);
+      const sinkCountNum = floor(sumMap(metrics.TableSinkWriteCount, sinkKeys), metrics.SinkWriteCount ?? metrics.SinkCommittedCount);
+      const committedCountNum = floor(sumMap(metrics.TableSinkCommittedCount, sinkKeys), metrics.SinkCommittedCount);
+      const sourceBytesNum = floor(sumMap(metrics.TableSourceReceivedBytes, sourceKeys), metrics.SourceReceivedBytes);
+      const sinkBytesNum = floor(sumMap(metrics.TableSinkWriteBytes, sinkKeys), metrics.SinkWriteBytes);
+      const committedBytesNum = floor(sumMap(metrics.TableSinkCommittedBytes, sinkKeys), metrics.SinkCommittedBytes);
+      const sourceQpsNum = floor(sumMap(metrics.TableSourceReceivedQPS, sourceKeys), metrics.SourceReceivedQPS);
+      const sinkQpsNum = floor(sumMap(metrics.TableSinkWriteQPS, sinkKeys), metrics.SinkWriteQPS);
+      const sourceBpsNum = floor(sumMap(metrics.TableSourceReceivedBytesPerSeconds, sourceKeys), metrics.SourceReceivedBytesPerSeconds);
+      const sinkBpsNum = floor(sumMap(metrics.TableSinkWriteBytesPerSeconds, sinkKeys), metrics.SinkWriteBytesPerSeconds);
+      return [{
+        key: 'link',
+        sourceNode: alignment.source.nodeLabel,
+        sourceTable: alignment.source.tablePath,
+        sourceRawTables: Array.from(sourceKeys).sort(),
+        sinkNode: alignment.sink.nodeLabel,
+        sinkTable: alignment.sink.tablePath,
+        sinkRawTables: Array.from(sinkKeys).sort(),
+        sourceCount: display(sourceCountNum),
+        sourceBytes: display(sourceBytesNum),
+        sourceQps: display(sourceQpsNum),
+        sourceBps: display(sourceBpsNum),
+        sinkCount: display(sinkCountNum),
+        sinkBytes: display(sinkBytesNum),
+        sinkQps: display(sinkQpsNum),
+        sinkBps: display(sinkBpsNum),
+        countDiff:
+          sourceCountNum !== null && sinkCountNum !== null
+            ? sinkCountNum - sourceCountNum
+            : null,
+        committedCount: display(committedCountNum),
+        committedBytes: display(committedBytesNum),
+        sourceCountNum: sourceCountNum ?? 0,
+        sinkCountNum: sinkCountNum ?? 0,
+        committedCountNum: committedCountNum ?? 0,
+        hasCommittedCount: committedCountNum !== null,
+        sourceBytesNum: sourceBytesNum ?? 0,
+        sinkBytesNum: sinkBytesNum ?? 0,
+        committedBytesNum: committedBytesNum ?? 0,
+        hasCommittedBytes: committedBytesNum !== null,
+        sourceBpsNum,
+        sinkBpsNum,
+      }];
+    }
+  }
   const perTableRows = buildPerTableMetricRows(metrics);
   const sourceBuckets = new Map<string, typeof perTableRows>();
   const sinkBuckets = new Map<string, typeof perTableRows>();
@@ -4170,6 +4349,12 @@ export function buildPairedMetricRows(metrics: Record<string, unknown>) {
         };
         const srcNum = parseMetricNum(source.sourceCount);
         const sinkNum = parseMetricNum(sink.sinkCount);
+        const committedCountNum = parseMetricNum(sink.committedCount);
+        const sourceBytesNum = parseMetricNum(source.sourceBytes);
+        const sinkBytesNum = parseMetricNum(sink.sinkBytes);
+        const committedBytesNum = parseMetricNum(sink.committedBytes);
+        const sourceBpsNum = parseMetricNum(source.sourceBps);
+        const sinkBpsNum = parseMetricNum(sink.sinkBps);
         const countDiff =
           srcNum !== null && sinkNum !== null ? sinkNum - srcNum : null;
 
@@ -4182,12 +4367,24 @@ export function buildPairedMetricRows(metrics: Record<string, unknown>) {
           sourceCount: source.sourceCount,
           sourceBytes: source.sourceBytes,
           sourceQps: source.sourceQps,
+          sourceBps: source.sourceBps,
           sinkCount: sink.sinkCount,
           sinkBytes: sink.sinkBytes,
           sinkQps: sink.sinkQps,
+          sinkBps: sink.sinkBps,
           countDiff,
           committedCount: sink.committedCount,
           committedBytes: sink.committedBytes,
+          sourceCountNum: srcNum ?? 0,
+          sinkCountNum: sinkNum ?? 0,
+          committedCountNum: committedCountNum ?? 0,
+          hasCommittedCount: committedCountNum !== null,
+          sourceBytesNum: sourceBytesNum ?? 0,
+          sinkBytesNum: sinkBytesNum ?? 0,
+          committedBytesNum: committedBytesNum ?? 0,
+          hasCommittedBytes: committedBytesNum !== null,
+          sourceBpsNum,
+          sinkBpsNum,
         };
       }
       return null;
@@ -4226,17 +4423,32 @@ export interface MetricFlowSummary {
 
 export function summarizeMetricFlow(
   metrics: Record<string, unknown>,
-  opts?: {failed?: boolean},
+  opts?: {failed?: boolean; unit?: MetricUnitMode},
 ): MetricFlowSummary {
+  const unit: MetricUnitMode = opts?.unit ?? 'rows';
+  const isBytes = unit === 'bytes';
+  const byteTotals = isBytes ? resolveMetricByteTotals(metrics) : null;
   const readCount = Math.max(
     0,
-    parseMetricNumber(metrics.SourceReceivedCount) ?? 0,
+    isBytes
+      ? (byteTotals?.readBytes ?? 0)
+      : (parseMetricNumber(metrics.SourceReceivedCount) ?? 0),
   );
-  const writeCount = Math.max(0, parseMetricNumber(metrics.SinkWriteCount) ?? 0);
-  const committedRaw = parseMetricNumber(metrics.SinkCommittedCount);
+  const writeCount = Math.max(
+    0,
+    isBytes
+      ? (byteTotals?.writeBytes ?? 0)
+      : (parseMetricNumber(metrics.SinkWriteCount) ?? 0),
+  );
+  const committedRaw = isBytes
+    ? (byteTotals?.committedBytes ?? null)
+    : parseMetricNumber(metrics.SinkCommittedCount);
   const hasCommitMetric = committedRaw !== null;
-  const committedCount = Math.max(0, Math.min(committedRaw ?? 0, writeCount));
-  const pendingCommitCount = Math.max(0, writeCount - committedCount);
+  const committedCount = hasCommitMetric
+    ? Math.max(0, Math.min(committedRaw, writeCount))
+    : 0;
+  const pendingCommitCount =
+    isBytes && !hasCommitMetric ? 0 : Math.max(0, writeCount - committedCount);
   const backlogCount = Math.max(0, readCount - writeCount);
   const overWriteCount = Math.max(0, writeCount - readCount);
 
@@ -4282,12 +4494,21 @@ export function summarizeMetricFlow(
       values: {percent: Math.round((writeCount / readCount) * 100)},
     });
   } else if (countState === 'ahead') {
-    segments.push({
-      key: 'pipelineExtraWrite',
-      values: {count: formatMetricCompactValue(overWriteCount)},
-    });
+    segments.push(
+      isBytes
+        ? {
+            key: 'metricFlowExtraWriteBytes',
+            values: {value: formatBytesCompact(overWriteCount)},
+          }
+        : {
+            key: 'pipelineExtraWrite',
+            values: {count: formatMetricCompactValue(overWriteCount)},
+          },
+    );
   } else {
-    segments.push({key: 'metricFlowBalanced'});
+    segments.push({
+      key: isBytes ? 'metricFlowVolumeBalanced' : 'metricFlowBalanced',
+    });
   }
   if (
     speedState === 'lag' &&
@@ -4303,10 +4524,17 @@ export function summarizeMetricFlow(
   }
   if (writeCount > 0) {
     if (pendingCommitCount > 0) {
-      segments.push({
-        key: 'metricFlowPendingCommitCount',
-        values: {count: formatMetricCompactValue(pendingCommitCount)},
-      });
+      segments.push(
+        isBytes
+          ? {
+              key: 'metricFlowPendingCommitBytes',
+              values: {value: formatBytesCompact(pendingCommitCount)},
+            }
+          : {
+              key: 'metricFlowPendingCommitCount',
+              values: {count: formatMetricCompactValue(pendingCommitCount)},
+            },
+      );
     } else if (hasCommitMetric && committedCount >= writeCount) {
       segments.push({key: 'metricFlowAllCommitted'});
     }
@@ -4339,6 +4567,7 @@ export function summarizeMetricFlow(
 
 export type MetricFlowBarSegmentKey =
   | 'committed'
+  | 'written'
   | 'pendingCommit'
   | 'backlog';
 
@@ -4358,15 +4587,26 @@ export function buildMetricFlowBar(
   readCount: number,
   writeCount: number,
   committedCount: number,
+  opts?: {hasCommitMetric?: boolean},
 ): MetricFlowBar {
   const read = Math.max(0, readCount);
   const write = Math.max(0, writeCount);
-  const committed = Math.max(0, Math.min(committedCount, write));
-  const pendingCommit = Math.max(0, write - committed);
   const backlog = Math.max(0, read - write);
   const overWrite = Math.max(0, write - read);
   const total = Math.max(read, write);
   const share = (value: number) => (total > 0 ? value / total : 0);
+  if (opts?.hasCommitMetric === false) {
+    return {
+      total,
+      segments: [
+        {key: 'written', value: write, share: share(write)},
+        {key: 'backlog', value: backlog, share: share(backlog)},
+      ],
+      overWriteCount: overWrite,
+    };
+  }
+  const committed = Math.max(0, Math.min(committedCount, write));
+  const pendingCommit = Math.max(0, write - committed);
   return {
     total,
     segments: [
@@ -4380,6 +4620,7 @@ export function buildMetricFlowBar(
 
 export interface MetricFlowSankeyLabels {
   committed: string;
+  written?: string;
   pendingCommit: string;
   backlog: string;
   otherSources: (count: number) => string;
@@ -4389,6 +4630,7 @@ export interface MetricFlowSankeyLabels {
 export interface MetricFlowSankeyColors {
   table: string | ((pair: {srcLabel: string; sinkLabel: string}) => string);
   outcome: string;
+  pending?: string;
   warning: string;
 }
 
@@ -4418,19 +4660,30 @@ export function buildMetricFlowSankey(
     labels: MetricFlowSankeyLabels;
     colors: MetricFlowSankeyColors;
     maxLinks?: number;
+    unit?: MetricUnitMode;
   },
 ): MetricFlowSankey {
   const {labels, colors} = opts;
+  const unit: MetricUnitMode = opts.unit ?? 'rows';
+  const isBytes = unit === 'bytes';
   const maxLinks = Math.max(1, Math.floor(opts.maxLinks ?? 8));
-  const numbered = buildPairedMetricRows(metrics)
+  const paired = buildPairedMetricRows(metrics);
+  const byteCommitAvailable =
+    !isBytes || paired.some((row) => row.hasCommittedBytes);
+  const numbered = paired
     .map((row) => {
-      const committedRaw = parseMetricNumber(row.committedCount) ?? 0;
-      const write = Math.max(0, parseMetricNumber(row.sinkCount) ?? 0);
+      const read = Math.max(0, isBytes ? row.sourceBytesNum : row.sourceCountNum);
+      const write = Math.max(0, isBytes ? row.sinkBytesNum : row.sinkCountNum);
+      const committedRaw = isBytes
+        ? byteCommitAvailable
+          ? row.committedBytesNum
+          : write
+        : row.committedCountNum;
       return {
         key: row.key,
         sourceTable: row.sourceTable || row.sourceNode,
         sinkTable: row.sinkTable || row.sinkNode,
-        read: Math.max(0, parseMetricNumber(row.sourceCount) ?? 0),
+        read,
         write,
         committed: Math.max(0, Math.min(committedRaw, Math.max(write, committedRaw))),
       };
@@ -4472,12 +4725,16 @@ export function buildMetricFlowSankey(
 
   const links: MetricFlowSankeyLink[] = [];
   const nodes: MetricFlowSankeyNode[] = [];
+  const outcomeId = byteCommitAvailable ? 'o:committed' : 'o:written';
+  const outcomeLabel = byteCommitAvailable
+    ? labels.committed
+    : (labels.written ?? labels.committed);
   let hasCommitted = false;
   let hasPending = false;
   let hasBacklog = false;
   for (const pair of pairs) {
     const committed = Math.min(pair.committed, pair.write);
-    const pending = Math.max(0, pair.write - committed);
+    const pending = byteCommitAvailable ? Math.max(0, pair.write - committed) : 0;
     const backlog = Math.max(0, pair.read - pair.write);
     const pairColor =
       typeof colors.table === 'function'
@@ -4488,7 +4745,7 @@ export function buildMetricFlowSankey(
       nodes.push({id: pair.sinkId, label: pair.sinkLabel, color: pairColor});
       links.push({source: pair.srcId, target: pair.sinkId, value: pair.write});
       if (committed > 0) {
-        links.push({source: pair.sinkId, target: 'o:committed', value: committed});
+        links.push({source: pair.sinkId, target: outcomeId, value: committed});
         hasCommitted = true;
       }
       if (pending > 0) {
@@ -4502,10 +4759,14 @@ export function buildMetricFlowSankey(
     }
   }
   if (hasCommitted) {
-    nodes.push({id: 'o:committed', label: labels.committed, color: colors.outcome});
+    nodes.push({id: outcomeId, label: outcomeLabel, color: colors.outcome});
   }
   if (hasPending) {
-    nodes.push({id: 'o:pending', label: labels.pendingCommit, color: colors.warning});
+    nodes.push({
+      id: 'o:pending',
+      label: labels.pendingCommit,
+      color: colors.pending ?? colors.warning,
+    });
   }
   if (hasBacklog) {
     nodes.push({id: 'o:backlog', label: labels.backlog, color: colors.warning});

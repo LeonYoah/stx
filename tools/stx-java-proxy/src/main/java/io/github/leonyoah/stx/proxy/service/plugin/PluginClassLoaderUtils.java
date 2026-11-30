@@ -17,9 +17,8 @@
 
 package io.github.leonyoah.stx.proxy.service.plugin;
 
-import org.apache.seatunnel.shade.org.apache.commons.lang3.StringUtils;
-
 import io.github.leonyoah.stx.proxy.service.support.ProxyException;
+import io.github.leonyoah.stx.proxy.service.support.StringUtils;
 
 import java.io.IOException;
 import java.net.MalformedURLException;

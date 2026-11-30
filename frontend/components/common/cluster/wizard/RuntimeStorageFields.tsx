@@ -27,6 +27,7 @@ import {Input} from '@/components/arc/input/input';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import {HelpHint} from '@/components/common/HelpHint';
 import {NeutralChip, SoftChip} from '@/components/common/layout';
+import {needsImapCheckpointMonitorWorkaround} from '@/lib/seatunnel-version';
 import type {
   CheckpointConfig,
   CheckpointStorageType,
@@ -127,9 +128,11 @@ export function toK8sSessionStoragePayload(
 function RemoteStorageFields({
   store,
   onPatch,
+  testIdPrefix,
 }: {
   store: StorageFieldsValue;
   onPatch: (updates: Partial<StorageFieldsValue>) => void;
+  testIdPrefix: string;
 }) {
   const t = useTranslations();
   const hasKerberosValues =
@@ -154,8 +157,9 @@ function RemoteStorageFields({
     const kerberosEnabled = kerberosOpen || hasKerberosValues;
 
     return (
-      <div className='space-y-2.5'>
+      <div className='space-y-2.5' data-testid={`${testIdPrefix}-hdfs-fields`}>
         <Checkbox
+          data-testid={`${testIdPrefix}-hdfs-ha`}
           checked={haEnabled}
           onCheckedChange={(checked) =>
             onPatch({hdfs_ha_enabled: checked === true})
@@ -166,6 +170,7 @@ function RemoteStorageFields({
         {!haEnabled ? (
           <div className='grid grid-cols-2 gap-2.5'>
             <Input
+              data-testid={`${testIdPrefix}-hdfs-host`}
               label={t('installer.hdfsNameNodeHost')}
               value={store.hdfs_namenode_host || ''}
               onChange={(e) => onPatch({hdfs_namenode_host: e.target.value})}
@@ -173,6 +178,7 @@ function RemoteStorageFields({
               className='font-mono text-xs'
             />
             <Input
+              data-testid={`${testIdPrefix}-hdfs-port`}
               label={t('installer.hdfsNameNodePort')}
               type='number'
               value={store.hdfs_namenode_port || ''}
@@ -187,6 +193,7 @@ function RemoteStorageFields({
           <div className='space-y-2.5'>
             <div className='grid grid-cols-2 gap-2.5'>
               <Input
+                data-testid={`${testIdPrefix}-hdfs-nameservices`}
                 label={t('installer.hdfsNameServices')}
                 value={store.hdfs_name_services || ''}
                 onChange={(e) => onPatch({hdfs_name_services: e.target.value})}
@@ -194,6 +201,7 @@ function RemoteStorageFields({
                 className='font-mono text-xs'
               />
               <Input
+                data-testid={`${testIdPrefix}-hdfs-ha-namenodes`}
                 label={t('installer.hdfsHANamenodes')}
                 value={store.hdfs_ha_namenodes || ''}
                 onChange={(e) => onPatch({hdfs_ha_namenodes: e.target.value})}
@@ -203,6 +211,7 @@ function RemoteStorageFields({
             </div>
             <div className='grid grid-cols-2 gap-2.5'>
               <Input
+                data-testid={`${testIdPrefix}-hdfs-rpc-1`}
                 label={t('installer.hdfsNamenodeRPCAddress1')}
                 value={store.hdfs_namenode_rpc_address_1 || ''}
                 onChange={(e) =>
@@ -212,6 +221,7 @@ function RemoteStorageFields({
                 className='font-mono text-xs'
               />
               <Input
+                data-testid={`${testIdPrefix}-hdfs-rpc-2`}
                 label={t('installer.hdfsNamenodeRPCAddress2')}
                 value={store.hdfs_namenode_rpc_address_2 || ''}
                 onChange={(e) =>
@@ -225,6 +235,7 @@ function RemoteStorageFields({
         )}
 
         <Input
+          data-testid={`${testIdPrefix}-hdfs-site-path`}
           label={t('installer.hdfsSitePath')}
           value={store.hdfs_site_path || ''}
           onChange={(e) => onPatch({hdfs_site_path: e.target.value})}
@@ -387,6 +398,7 @@ export interface RuntimeStorageSectionsProps {
   onChangeImap: (next: IMAPConfig) => void;
   onApplyCheckpointToImap: () => void;
   showLocalFileWarning: boolean;
+  clusterVersion?: string;
   localFileWarningText?: string;
   checkpointTestIdPrefix?: string;
   imapTestIdPrefix?: string;
@@ -399,6 +411,7 @@ export function RuntimeStorageSections({
   onChangeImap,
   onApplyCheckpointToImap,
   showLocalFileWarning,
+  clusterVersion,
   localFileWarningText,
   checkpointTestIdPrefix = 'cluster-wizard-checkpoint',
   imapTestIdPrefix = 'cluster-wizard-imap',
@@ -417,6 +430,13 @@ export function RuntimeStorageSections({
 
   const warningCopy =
     localFileWarningText || t('installer.runtimeStorage.checkpointLocalWarning');
+  const defaultImapIds = imapTestIdPrefix === 'cluster-wizard-imap';
+  const imapToggleId = defaultImapIds
+    ? 'imap-external-toggle'
+    : `${imapTestIdPrefix}-external-toggle`;
+  const applyCheckpointTestId = defaultImapIds
+    ? 'cluster-wizard-apply-checkpoint-to-imap'
+    : `${imapTestIdPrefix}-sync-from-checkpoint`;
 
   const handleImapExternalToggle = (enabled: boolean) => {
     if (!enabled) {
@@ -502,6 +522,7 @@ export function RuntimeStorageSections({
               onPatch={(updates) =>
                 onChangeCheckpoint({...checkpoint, ...updates} as CheckpointConfig)
               }
+              testIdPrefix={checkpointTestIdPrefix}
             />
           </div>
         ) : null}
@@ -537,7 +558,7 @@ export function RuntimeStorageSections({
               </NeutralChip>
             )}
             <Checkbox
-              id={`${imapTestIdPrefix}-external-toggle`}
+              id={imapToggleId}
               checked={imapExternalEnabled}
               onCheckedChange={(checked) =>
                 handleImapExternalToggle(checked === true)
@@ -571,7 +592,7 @@ export function RuntimeStorageSections({
                   variant='secondary'
                   size='sm'
                   onClick={onApplyCheckpointToImap}
-                  data-testid={`${imapTestIdPrefix}-sync-from-checkpoint`}
+                  data-testid={applyCheckpointTestId}
                 >
                   <Copy className='size-3' aria-hidden />
                   {t('installer.runtimeStorage.applyToImap')}
@@ -585,6 +606,15 @@ export function RuntimeStorageSections({
                 title={warningCopy}
                 data-testid={`${imapTestIdPrefix}-localfile-warning`}
               />
+            ) : null}
+
+            {needsImapCheckpointMonitorWorkaround(clusterVersion) ? (
+              <div data-testid={`${imapTestIdPrefix}-2313-workaround`}>
+                <Alert
+                  tone='warning'
+                  title={t('cluster.runtimeStorage.imapCheckpointMonitorWorkaroundNotice')}
+                />
+              </div>
             ) : null}
 
             <div className='space-y-2'>
@@ -636,6 +666,7 @@ export function RuntimeStorageSections({
                   onPatch={(updates) =>
                     onChangeImap({...imap, ...updates} as IMAPConfig)
                   }
+                  testIdPrefix={imapTestIdPrefix}
                 />
               </div>
             ) : null}

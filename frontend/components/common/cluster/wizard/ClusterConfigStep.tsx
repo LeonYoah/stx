@@ -15,13 +15,6 @@
  * limitations under the License.
  */
 
-/**
- * Cluster Configuration Step Component
- * 集群安装配置步骤组件
- *
- * High-density configuration form for package source, ports, JVM, and runtime storage.
- * 紧凑高密度的安装配置表单，涵盖安装包源、端口映射、JVM 堆内存与运行时存储。
- */
 
 'use client';
 
@@ -57,32 +50,21 @@ import {RuntimeStorageSections} from './RuntimeStorageFields';
 import {ClusterDeployConfig, HostWithRole} from './types';
 
 interface ClusterConfigStepProps {
-  /** Deploy config / 部署配置 */
   config: ClusterDeployConfig;
-  /** Update config callback / 更新配置回调 */
   updateConfig: (updates: Partial<ClusterDeployConfig>) => void;
-  /** Selected hosts / 已选主机 */
   selectedHosts: HostWithRole[];
-  /** Local packages list / 本地包列表 */
   localPackages: PackageInfo[];
-  /** Version capabilities / 版本能力 */
   versionCapabilities?: SeaTunnelVersionCapabilities | null;
-  /** HTTP service supported / 是否支持 HTTP 服务 */
   httpServiceSupported: boolean;
-  /** Event channel supported (SeaTunnel 3.0+) / 是否支持事件通道（SeaTunnel 3.0+） */
   eventChannelSupported: boolean;
-  /** Mark the event-channel checkbox as user-controlled / 标记事件通道勾选已被用户改过 */
   onEventChannelUserSet: () => void;
   onHttpServiceUserSet: () => void;
-  /** Apply checkpoint config to IMAP / 同步检查点配置到 IMAP */
   applyCheckpointToImap: () => void;
-  /** Update one host JDK (AC1) / 更新单个主机 JDK（AC1） */
   setHostJavaHome: (
     hostId: number,
     javaHome: string,
     isAutoPrefill?: boolean,
   ) => void;
-  /** Fill all selected hosts with one JDK (AC1a) / 一键填到全部已选主机（AC1a） */
   fillAllJavaHome: (javaHome: string) => void;
 }
 
@@ -102,7 +84,6 @@ export function ClusterConfigStep({
 }: ClusterConfigStepProps) {
   const t = useTranslations();
 
-  // Check if current version package is available locally / 检查当前版本的安装包是否在本地可用
   const currentPackage = localPackages.find(
     (pkg) => pkg.version === config.version,
   );
@@ -123,7 +104,6 @@ export function ClusterConfigStep({
     <div className='h-full flex flex-col overflow-hidden'>
       <div className='flex-1 min-h-0 overflow-y-auto pr-4'>
         <div className='max-w-4xl mx-auto py-1'>
-          {/* 1. Package Status & Mirror / 安装包就绪与镜像源 */}
           <section className='pb-4 flex flex-wrap items-center justify-between gap-3'>
             <div className='flex items-center gap-2.5 min-w-0'>
               <Download className='h-4 w-4 shrink-0 text-muted-foreground' />
@@ -185,7 +165,6 @@ export function ClusterConfigStep({
             </div>
           </section>
 
-          {/* JDK path per host (AC1 / AC1a / AC1b) / 每主机 JDK 路径 */}
           {selectedHosts.length > 0 && (
             <section
               className='border-t-[0.5px] border-border/80 py-4'
@@ -237,9 +216,7 @@ export function ClusterConfigStep({
             </section>
           )}
 
-          {/* 2. Ports & JVM / 端口与 JVM 资源 */}
           <section className='border-t-[0.5px] border-border/80 py-4 grid grid-cols-1 md:grid-cols-2 gap-6'>
-            {/* Ports Config / 端口配置 */}
             <div className='space-y-2.5'>
               <h3 className='text-xs font-semibold flex items-center gap-1.5 text-foreground'>
                 <Sliders className='h-3.5 w-3.5 text-muted-foreground' />
@@ -278,7 +255,6 @@ export function ClusterConfigStep({
                 )}
               </div>
 
-              {/* HTTP Port / HTTP 端口 */}
               <div className='space-y-1.5 pt-2 border-t-[0.5px] border-border/80'>
                 <Checkbox
                   checked={httpServiceSupported && config.runtime.enable_http}
@@ -330,7 +306,6 @@ export function ClusterConfigStep({
                 </div>
               )}
 
-              {/* stx-java-proxy Port / stx-java-proxy 端口 */}
               <div className='space-y-1.5 pt-2 border-t-[0.5px] border-border/80'>
                 <p
                   className='text-[11px] leading-4 text-muted-foreground'
@@ -355,7 +330,6 @@ export function ClusterConfigStep({
               </div>
             </div>
 
-            {/* JVM Heap / JVM 堆内存（单位 MB 写进 label） */}
             <div className='space-y-2.5'>
               <h3 className='text-xs font-semibold flex items-center gap-1.5 text-foreground'>
                 <HardDrive className='h-3.5 w-3.5 text-muted-foreground' />
@@ -423,7 +397,6 @@ export function ClusterConfigStep({
             </div>
           </section>
 
-          {/* 3. Runtime Engine Settings / 运行时高级引擎配置（向导内默认折叠） */}
           <RuntimeAdvancedConfigCard
             compact
             defaultCollapsed
@@ -444,6 +417,7 @@ export function ClusterConfigStep({
             onChangeImap={(next) => updateConfig({imap: next})}
             onApplyCheckpointToImap={applyCheckpointToImap}
             showLocalFileWarning={selectedHosts.length > 1}
+            clusterVersion={config.version}
           />
         </div>
       </div>

@@ -6,7 +6,7 @@
 5. **不写代码注释，编辑时移除旧注释**：以后写代码不写注释，实际逻辑必须通过清晰的命名、结构与代码本身表达，而非依赖注释；遇到正在编辑的文件里有普通注释，随手一并移除。仅保留机器解析必需的文件头与工具指令（Apache/MIT License 头、`//go:build` / `//go:embed` / `//go:generate`、`eslint-disable` / `@ts-*` / `i18n-lint:ignore` / `copy-lint:ignore`、Swagger `@Router` 等注解，以及生成文件）。
 
 ## 规范查阅与开发流程
-- **前端与 UI 改动**：开发前必读 `.trellis/spec/frontend/index.md` 及其索引文档（特别是 `ui-conventions.md` 中的设计第一优先级「收敛复杂度，按需披露」、高信噪比渐进式披露、原子信息防被迫换行、零塌陷加载等通用美学准则）。
+- **前端与 UI 改动**：开发前必读 `.trellis/spec/frontend/index.md` 及其索引文档（特别是 `ui-conventions.md` 中的设计第一优先级「收敛复杂度，按需披露」、高信噪比渐进式披露、原子信息防被迫换行、浮层分工与悬停时机、表格防溢出、零塌陷加载等通用美学准则）。每新增或大幅改版一个前端页面或复杂面板后，提交前必须用 `kubai-design-tips` skill 自审查一次并在多宽度下核查响应式布局。
 - **后端改动**：开发前必读 `.trellis/spec/backend/index.md` 及其索引文档（如目录结构、数据库规范、日志规范、错误处理与安全执行准则）。
 - **跨层流转与契约**：必读 `.trellis/spec/guides/cross-layer-thinking-guide.md`，明确数据流边界、格式转换与空值兜底契约。
 - **验证与提交**：开发完成后严格对照 spec 中的一致性检查项（Checklist）自检，验证通过后再进行 commit。

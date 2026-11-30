@@ -46,6 +46,7 @@ const (
 	stxJavaProxyHomeEnvVar        = "STX_JAVA_PROXY_HOME"
 	stxJavaProxyJarEnvVar         = "STX_JAVA_PROXY_JAR"
 	stxJavaProxyScriptEnvVar      = "STX_JAVA_PROXY_SCRIPT"
+	stxJavaProxyLaunchEnvVar      = "STX_JAVA_PROXY_LAUNCH"
 	stxJavaProxyEndpointEnvVar    = "STX_JAVA_PROXY_ENDPOINT"
 	stxJavaProxyPortEnvVar        = "STX_JAVA_PROXY_PORT"
 	stxJavaProxyVersionEnvVar     = "STX_JAVA_PROXY_VERSION"
@@ -226,8 +227,12 @@ func buildCheckpointPluginConfig(cfg *CheckpointConfig) (map[string]string, erro
 				failoverProvider = "org.apache.hadoop.hdfs.server.namenode.ha.ConfiguredFailoverProxyProvider"
 			}
 			pluginConfig[fmt.Sprintf("seatunnel.hadoop.dfs.client.failover.proxy.provider.%s", cfg.HDFSNameServices)] = failoverProvider
-		} else {
+		} else if strings.TrimSpace(cfg.HDFSNameNodeHost) != "" && cfg.HDFSNameNodePort > 0 {
 			pluginConfig["fs.defaultFS"] = fmt.Sprintf("hdfs://%s:%d", cfg.HDFSNameNodeHost, cfg.HDFSNameNodePort)
+		} else if endpoint := strings.TrimSpace(cfg.StorageEndpoint); strings.HasPrefix(endpoint, "hdfs://") {
+			// 通过 hdfs_site_path 提供 HA 拓扑时，保留原始 fs.defaultFS（如 hdfs://<nameservice>）。
+			// Preserve raw fs.defaultFS (e.g. hdfs://<nameservice>) when HA topology is supplied via hdfs_site_path.
+			pluginConfig["fs.defaultFS"] = endpoint
 		}
 		if cfg.KerberosPrincipal != "" {
 			pluginConfig["kerberosPrincipal"] = cfg.KerberosPrincipal
@@ -631,11 +636,8 @@ func ensureSTXJavaProxyService(
 		logger.WarnF(ctx, "[stx-java-proxy] ensure support assets before resolve failed: %v", err)
 	}
 
-	// 默认 Go 直启不依赖脚本；只有显式设置 STX_JAVA_PROXY_SCRIPT 时才强制走脚本路径（兼容旧测试与人工脚本）。
-	// The default direct-Java launch needs no script; only an explicit STX_JAVA_PROXY_SCRIPT forces
-	// the script path (keeps mock-script tests and manual launches working).
 	scriptPath := ""
-	if strings.TrimSpace(os.Getenv(stxJavaProxyScriptEnvVar)) != "" {
+	if stxJavaProxyScriptLaunchRequested() {
 		var err error
 		scriptPath, err = resolveSTXJavaProxyScriptPath(installDir)
 		if err != nil {
@@ -657,8 +659,8 @@ func ensureSTXJavaProxyService(
 	if len(optionalJvmOpts) > 0 && strings.TrimSpace(optionalJvmOpts[0]) != "" {
 		jvmOpts = strings.TrimSpace(optionalJvmOpts[0])
 		_ = os.WriteFile(filepath.Join(stateDir, "service.jvm_opts"), []byte(jvmOpts+"\n"), 0o644)
-	} else if bytes, err := os.ReadFile(filepath.Join(stateDir, "service.jvm_opts")); err == nil {
-		jvmOpts = strings.TrimSpace(string(bytes))
+	} else {
+		jvmOpts = readSTXJavaProxyPersistedJvmOpts(stateDir)
 	}
 
 	// 用户/集群指定端口优先写入，后续候选与启动都会认这个端口。
@@ -786,27 +788,20 @@ func startSTXJavaProxyService(
 		}
 	}
 
-	// 生效 JVM 参数解析：调用方 > 落盘 > 环境变量；直启与脚本路径共用。
-	// Effective JVM opts resolution: caller arg > persisted file > env var; shared by both launch paths.
 	effectiveJvmOpts := ""
 	if len(optionalJvmOpts) > 0 && strings.TrimSpace(optionalJvmOpts[0]) != "" {
 		effectiveJvmOpts = strings.TrimSpace(optionalJvmOpts[0])
-	} else if bytes, err := os.ReadFile(filepath.Join(stateDir, "service.jvm_opts")); err == nil {
-		effectiveJvmOpts = strings.TrimSpace(string(bytes))
-	} else if envVal := strings.TrimSpace(os.Getenv(stxJavaProxyJvmOptsEnvVar)); envVal != "" {
-		effectiveJvmOpts = envVal
+		_ = os.WriteFile(filepath.Join(stateDir, "service.jvm_opts"), []byte(effectiveJvmOpts+"\n"), 0o644)
+	} else if persisted := readSTXJavaProxyPersistedJvmOpts(stateDir); persisted != "" {
+		effectiveJvmOpts = persisted
+	} else {
+		effectiveJvmOpts = strings.TrimSpace(os.Getenv(stxJavaProxyJvmOptsEnvVar))
 	}
 
-	// scriptPath 为空说明未显式指定 STX_JAVA_PROXY_SCRIPT：Go 直接用 java 二进制拉起。
-	// An empty scriptPath means STX_JAVA_PROXY_SCRIPT was not set: launch java directly from Go.
 	if scriptPath == "" {
 		return startSTXJavaProxyServiceDirect(ctx, installDir, jarPath, stateDir, port, effectiveJvmOpts, seatunnelVersion)
 	}
 
-	// 当配置了节点 JDK 时，在 bash -lc 读取完 login profile 后再将 <java_home>/bin 置入 PATH 最前并导出 STX_JAVA_BIN，
-	// 确保即使旧版 stx-java-proxy.sh 直接 exec java，也会严格命中指定 JDK 而非 /usr/bin/java。
-	// When a node JDK is configured, prepend <java_home>/bin to PATH after bash -lc loads login profiles and export
-	// STX_JAVA_BIN so even legacy stx-java-proxy.sh scripts that run `exec java` still launch the specified JDK.
 	javaPrefix := ""
 	if resolved, resolveErr := javaenv.Resolve(javaenv.HomeFromContext(ctx)); resolveErr == nil && resolved != nil && resolved.Source == javaenv.SourceCustom && strings.TrimSpace(resolved.JavaBin) != "" {
 		javaBinDir := filepath.Dir(resolved.JavaBin)
@@ -817,9 +812,11 @@ func startSTXJavaProxyService(
 			javaBinDir,
 		)
 	}
+	pinnedEnv := stxJavaProxyServicePinnedEnv(installDir, jarPath, port, seatunnelVersion, effectiveJvmOpts)
 	command := fmt.Sprintf(
-		"%snohup bash %q -Dstx.java.proxy.port=%d >> %q 2>&1 < /dev/null & echo $!",
+		"%s%snohup bash %q -Dstx.java.proxy.port=%d >> %q 2>&1 < /dev/null & echo $!",
 		javaPrefix,
+		stxJavaProxyShellExportPrefix(pinnedEnv),
 		scriptPath,
 		port,
 		logPath,
@@ -828,7 +825,7 @@ func startSTXJavaProxyService(
 	defer cancel()
 
 	cmd := exec.CommandContext(startCtx, "bash", "-lc", command)
-	env := stxJavaProxyServiceEnv(installDir, jarPath, port, seatunnelVersion, effectiveJvmOpts)
+	env := append(os.Environ(), pinnedEnv...)
 	env = appendSTXJavaProxyJavaEnv(ctx, env)
 	cmd.Env = env
 	output, err := cmd.CombinedOutput()
@@ -1530,6 +1527,18 @@ func dedupeStrings(values []string) []string {
 		result = append(result, clean)
 	}
 	return result
+}
+
+func stxJavaProxyScriptLaunchRequested() bool {
+	return strings.EqualFold(strings.TrimSpace(os.Getenv(stxJavaProxyLaunchEnvVar)), "script")
+}
+
+func readSTXJavaProxyPersistedJvmOpts(stateDir string) string {
+	bytes, err := os.ReadFile(filepath.Join(stateDir, "service.jvm_opts"))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(bytes))
 }
 
 func firstNonBlank(values ...string) string {

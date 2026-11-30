@@ -127,7 +127,11 @@ export function ClusterDeployWizard({
 
   const [deploySteps, setDeploySteps] = useState<DeployStepItem[]>([]);
 
-  const {packages, loading: packagesLoading} = usePackages();
+  const {
+    packages,
+    loading: packagesLoading,
+    refresh: refreshPackages,
+  } = usePackages();
 
   const [precheckResults, setPrecheckResults] = useState<HostPrecheckResult[]>(
     [],
@@ -187,8 +191,9 @@ export function ClusterDeployWizard({
   useEffect(() => {
     if (open) {
       loadHosts();
+      void refreshPackages();
     }
-  }, [open, loadHosts]);
+  }, [open, loadHosts, refreshPackages]);
 
   const wizardSteps = infraTarget === 'kubernetes' ? K8S_WIZARD_STEPS : WIZARD_STEPS;
   const currentStep = wizardSteps[currentStepIndex];
@@ -215,7 +220,7 @@ export function ClusterDeployWizard({
     [packages?.local_packages],
   );
 
-  const resolvedRecommendedVersion = useMemo(
+  const resolvedDefaultVersion = useMemo(
     () => resolveSeatunnelVersion(packages),
     [packages],
   );
@@ -258,13 +263,17 @@ export function ClusterDeployWizard({
       return {...prev, event_report_enabled: nextEnabled};
     });
   }, [k8sForm.version]);
+  const versionUserTouchedRef = useRef(false);
 
   useEffect(() => {
-    if (!open || !resolvedRecommendedVersion || config.version) {
+    if (!open || !resolvedDefaultVersion || versionUserTouchedRef.current) {
       return;
     }
 
     setConfig((prev) => {
+      if (prev.version === resolvedDefaultVersion) {
+        return prev;
+      }
       const defaultTemplate = buildSeatunnelInstallDir();
       const shouldResetInstallDir =
         !prev.installDir ||
@@ -273,13 +282,13 @@ export function ClusterDeployWizard({
 
       return {
         ...prev,
-        version: resolvedRecommendedVersion,
+        version: resolvedDefaultVersion,
         installDir: shouldResetInstallDir
-          ? buildSeatunnelInstallDir(resolvedRecommendedVersion)
+          ? buildSeatunnelInstallDir(resolvedDefaultVersion)
           : prev.installDir,
       };
     });
-  }, [open, resolvedRecommendedVersion, config.version]);
+  }, [open, resolvedDefaultVersion]);
 
   useEffect(() => {
     if (!versionCapabilities) {
@@ -444,6 +453,9 @@ export function ClusterDeployWizard({
   }, [precheckResults, precheckRunning]);
 
   const updateConfig = useCallback((updates: Partial<ClusterDeployConfig>) => {
+    if (updates.version !== undefined) {
+      versionUserTouchedRef.current = true;
+    }
     setConfig((prev) => {
       if (
         updates.deploymentMode !== undefined &&
@@ -1032,6 +1044,7 @@ export function ClusterDeployWizard({
     k8sEventChannelUserSet.current = false;
     setK8sForm(INITIAL_K8S_WIZARD_FORM);
     setK8sDeploying(false);
+    versionUserTouchedRef.current = false;
     setCurrentStepIndex(0);
     setConfig(defaultClusterDeployConfig);
     setHostsWithRole([]);
@@ -1229,7 +1242,7 @@ export function ClusterDeployWizard({
             packages={packages}
             localPackages={localPackages}
             packagesLoading={packagesLoading}
-            resolvedRecommendedVersion={resolvedRecommendedVersion}
+            defaultVersion={resolvedDefaultVersion}
           />
         );
       case 'hosts':

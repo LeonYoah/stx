@@ -194,9 +194,12 @@ export function InstallPluginDialog({
   const openRef = useRef(open);
   openRef.current = open;
 
-  const requiresProfiles = pluginRequiresProfileSelection(plugin);
   const availableProfiles = officialDeps?.profiles || [];
   const hasMultiProfiles = availableProfiles.length > 1;
+  const loadedProfilesRequireSelection =
+    hasMultiProfiles && availableProfiles.every((profile) => !profile.is_default);
+  const requiresProfiles =
+    pluginRequiresProfileSelection(plugin) || loadedProfilesRequireSelection;
   const profilesMissingForInstall =
     requiresProfiles && hasMultiProfiles && confirmedProfileKeys.length === 0;
 
@@ -432,8 +435,9 @@ export function InstallPluginDialog({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional: prefill only when dialog opens
   }, [loadClusters, open]);
 
+  const shouldLoadOfficialDeps = plugin.requires_profile_selection !== false;
   useEffect(() => {
-    if (!open || !requiresProfiles) {
+    if (!open || !shouldLoadOfficialDeps) {
       return;
     }
     const session = openSessionRef.current;
@@ -461,7 +465,7 @@ export function InstallPluginDialog({
     return () => {
       cancelled = true;
     };
-  }, [open, plugin.name, requiresProfiles, version]);
+  }, [open, plugin.name, shouldLoadOfficialDeps, version]);
 
   useEffect(() => {
     if (!open) {

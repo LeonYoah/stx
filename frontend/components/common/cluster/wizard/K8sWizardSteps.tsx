@@ -561,6 +561,7 @@ export function K8sConfigContent({
         onChangeImap={(next) => patch({imap: next})}
         onApplyCheckpointToImap={applyCheckpointToImap}
         showLocalFileWarning
+        clusterVersion={form.version}
         localFileWarningText={t('cluster.k8s.localFileWarning')}
         checkpointTestIdPrefix='k8s-checkpoint'
         imapTestIdPrefix='k8s-imap'

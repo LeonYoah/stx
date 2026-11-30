@@ -17,10 +17,10 @@
 
 package io.github.leonyoah.stx.proxy.adapter;
 
-import org.apache.seatunnel.shade.org.apache.commons.lang3.StringUtils;
-
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+
+import io.github.leonyoah.stx.proxy.service.support.StringUtils;
 
 import java.util.Collections;
 import java.util.LinkedHashMap;

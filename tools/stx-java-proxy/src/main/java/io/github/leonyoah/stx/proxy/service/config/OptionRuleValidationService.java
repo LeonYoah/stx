@@ -18,7 +18,6 @@
 package io.github.leonyoah.stx.proxy.service.config;
 
 import org.apache.seatunnel.shade.com.typesafe.config.Config;
-import org.apache.seatunnel.shade.org.apache.commons.lang3.StringUtils;
 
 import org.apache.seatunnel.api.configuration.ReadonlyConfig;
 import org.apache.seatunnel.api.configuration.util.ConfigValidator;
@@ -34,6 +33,7 @@ import io.github.leonyoah.stx.proxy.model.NodeKind;
 import io.github.leonyoah.stx.proxy.service.plugin.PluginClassLoaderUtils;
 import io.github.leonyoah.stx.proxy.service.plugin.PluginRuntimeService;
 import io.github.leonyoah.stx.proxy.service.support.ProxyException;
+import io.github.leonyoah.stx.proxy.service.support.StringUtils;
 
 import java.net.URLClassLoader;
 import java.util.LinkedHashMap;

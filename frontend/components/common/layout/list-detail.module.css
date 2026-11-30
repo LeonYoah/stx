@@ -349,6 +349,26 @@
   align-items: center;
 }
 
+/* 视口变体：表格随页面滚动、高度可能超过一屏时，居中或底部锚定会落到视口外，
+   改为固定在视口底部并抬高避开底部 Dock（约 5rem）；窄屏无 Dock 时回落到底缘。
+   Viewport variant: when the table scrolls with the page and can be taller than
+   one screen, container anchors fall off-screen, so pin to the viewport bottom
+   and lift clear of the bottom Dock (~5rem); narrow screens have no Dock. */
+.batchBarWrapViewport {
+  position: fixed;
+  top: auto;
+  left: 0;
+  right: 0;
+  bottom: calc(var(--space-6) + 5rem);
+  z-index: 40;
+}
+
+@media (max-width: 30rem) {
+  .batchBarWrapViewport {
+    bottom: var(--space-4);
+  }
+}
+
 .batchBarWrap > * {
   pointer-events: auto;
 }

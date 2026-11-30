@@ -342,7 +342,7 @@ export function JobListTab({
         selection={{ids: selected, onChange: setSelected}}
         bulkBar={
           <BatchBar
-            placement='center'
+            placement='viewport'
             selectedCount={selected.size}
             selectedText={t('selected', {count: selected.size})}
             clearLabel={t('clearSelection')}

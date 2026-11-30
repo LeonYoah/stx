@@ -78,3 +78,4 @@ export type {
 } from './use-job-checkpoint';
 export {JobDetailHost} from './JobDetailHost';
 export type {JobDetailHostProps} from './JobDetailHost';
+export {JobCleanupSettingsDialog} from './JobCleanupSettingsDialog';

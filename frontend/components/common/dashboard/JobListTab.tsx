@@ -41,6 +41,7 @@ import type {
   SyncJobSummary,
 } from '@/lib/services/sync';
 import {
+  JobCleanupSettingsDialog,
   JobDeleteConfirmDialog,
   JobDetailHost,
   JobTable,
@@ -108,6 +109,7 @@ export function JobListTab({
     tab: JobDetailTab;
   } | null>(null);
   const [confirm, setConfirm] = useState<PendingJobConfirm | null>(null);
+  const [cleanupOpen, setCleanupOpen] = useState(false);
 
   // URL 查询 → 受控 JobListQuery（排序 / 状态非法值在这里归一）。
   // URL query → controlled JobListQuery (invalid sort / status values normalized here).
@@ -296,12 +298,33 @@ export function JobListTab({
 
   return (
     <div className='flex flex-col gap-3' data-testid='home-job-list'>
-      <JobTableToolbar
-        preset='global'
-        query={jobQuery}
-        onQueryChange={onQueryChange}
-        statusCounts={list.statusCounts}
-        testIdPrefix='home-job'
+      <div className='flex items-start gap-2'>
+        <div className='flex min-w-0 flex-1 flex-col gap-3'>
+          <JobTableToolbar
+            preset='global'
+            query={jobQuery}
+            onQueryChange={onQueryChange}
+            statusCounts={list.statusCounts}
+            testIdPrefix='home-job'
+          />
+        </div>
+        {currentUser?.is_admin ? (
+          <Button
+            type='button'
+            size='sm'
+            variant='secondary'
+            className='shrink-0'
+            onClick={() => setCleanupOpen(true)}
+            data-testid='home-job-cleanup-settings'
+          >
+            {t('cleanup.button')}
+          </Button>
+        ) : null}
+      </div>
+      <JobCleanupSettingsDialog
+        open={cleanupOpen}
+        onOpenChange={setCleanupOpen}
+        onCleaned={list.reload}
       />
 
       <JobTable

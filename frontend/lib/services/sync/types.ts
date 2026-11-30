@@ -340,6 +340,47 @@ export interface SyncDeleteJobsResult {
   failed: {id: number; message: string}[];
 }
 
+export interface SyncJobCleanupRules {
+  success_retention_days: number;
+  canceled_retention_days: number;
+  failed_retention_days: number;
+  max_instances_per_task: number;
+}
+
+export interface SyncJobCleanupSettings extends SyncJobCleanupRules {
+  enabled: boolean;
+  preview_retention_days: number;
+  last_run_at?: string;
+  last_run_deleted: number;
+  updated_at?: string;
+}
+
+export type UpdateSyncJobCleanupSettingsRequest = Omit<
+  SyncJobCleanupSettings,
+  'last_run_at' | 'last_run_deleted' | 'updated_at'
+>;
+
+export type SyncJobCleanupReason =
+  | 'success'
+  | 'canceled'
+  | 'failed'
+  | 'preview'
+  | 'max_instances';
+
+export interface SyncJobCleanupRunResult {
+  dry_run: boolean;
+  matched: number;
+  deleted: number;
+  truncated: boolean;
+  by_reason: Partial<Record<SyncJobCleanupReason, number>>;
+}
+
+export type SyncTaskJobCleanupMode = 'inherit' | 'custom' | 'never';
+
+export interface SyncTaskJobCleanup extends Partial<SyncJobCleanupRules> {
+  mode: SyncTaskJobCleanupMode;
+}
+
 /**
  * 作业列表行的当前值，来自 10 秒对账，不访问引擎；速率只在运行中出现。
  * Live values of a job list row, from the 10s reconcile without engine calls; rates appear only while running.

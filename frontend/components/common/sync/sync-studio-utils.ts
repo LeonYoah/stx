@@ -31,6 +31,7 @@ import type {
   SyncJobListParams,
   SyncJobStatus,
   SyncJSON,
+  SyncTaskJobCleanup,
   SyncPluginFactoryInfo,
   SyncPluginType,
   SyncPreviewDataset,
@@ -2833,6 +2834,37 @@ export const TASK_TIMEOUT_MAX_MINUTES = 120;
 
 /** 任务定义里的超时覆盖键 / Timeout override keys in the task definition. */
 export type TaskTimeoutKey = 'submit_timeout_minutes' | 'stop_timeout_minutes';
+
+export const DEFAULT_TASK_JOB_CLEANUP: Required<SyncTaskJobCleanup> = {
+  mode: 'custom',
+  success_retention_days: 7,
+  canceled_retention_days: 7,
+  failed_retention_days: 30,
+  max_instances_per_task: 200,
+};
+
+export function getTaskJobCleanup(definition: SyncJSON | undefined): SyncTaskJobCleanup {
+  const raw = definition?.job_cleanup;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return {mode: 'inherit'};
+  }
+  const value = raw as Record<string, unknown>;
+  if (value.mode === 'never') {
+    return {mode: 'never'};
+  }
+  if (value.mode !== 'custom') {
+    return {mode: 'inherit'};
+  }
+  const num = (key: keyof SyncTaskJobCleanup) =>
+    typeof value[key] === 'number' ? (value[key] as number) : 0;
+  return {
+    mode: 'custom',
+    success_retention_days: num('success_retention_days'),
+    canceled_retention_days: num('canceled_retention_days'),
+    failed_retention_days: num('failed_retention_days'),
+    max_instances_per_task: num('max_instances_per_task'),
+  };
+}
 
 /**
  * 读取任务定义里的超时覆盖值（分钟），未设置返回空串，供输入框回显。

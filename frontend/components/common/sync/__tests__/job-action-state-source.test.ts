@@ -17,7 +17,7 @@
 
 import {describe, expect, it} from 'vitest';
 
-import {getJobActionState} from '../sync-studio-utils';
+import {getJobActionState, getTaskJobCleanup} from '../sync-studio-utils';
 import type {SyncJobInstance} from '@/lib/services/sync/types';
 
 const baseJob = {
@@ -92,5 +92,22 @@ describe('getJobActionState with job source', () => {
       {...ctx, isOwner: true},
     );
     expect(externalFallback.canDelete).toBe(false);
+  });
+});
+
+describe('getTaskJobCleanup', () => {
+  it('defaults to inherit and parses never/custom overrides', () => {
+    expect(getTaskJobCleanup(undefined)).toEqual({mode: 'inherit'});
+    expect(getTaskJobCleanup({job_cleanup: 'x'})).toEqual({mode: 'inherit'});
+    expect(getTaskJobCleanup({job_cleanup: {mode: 'never', success_retention_days: 3}})).toEqual({mode: 'never'});
+    expect(
+      getTaskJobCleanup({job_cleanup: {mode: 'custom', success_retention_days: 3, failed_retention_days: '9'}}),
+    ).toEqual({
+      mode: 'custom',
+      success_retention_days: 3,
+      canceled_retention_days: 0,
+      failed_retention_days: 0,
+      max_instances_per_task: 0,
+    });
   });
 });

@@ -104,6 +104,7 @@ import type {
   SyncDagResult,
   SyncGlobalVariable,
   SyncJobSummary,
+  SyncTaskJobCleanup,
   SyncPluginFactoryInfo,
   SyncPluginType,
   SyncPreviewSnapshot,
@@ -289,6 +290,7 @@ import {
   isSubmitOutcomeUnknown,
   type ObservabilityMode,
   type TaskTimeoutKey,
+  getTaskJobCleanup,
   getNodeBreadcrumbSegments,
   getPendingActionLabel,
   getSyncJobClusterId,
@@ -4220,6 +4222,16 @@ export function DataSyncStudio() {
     updateEditor('definition', next);
   };
 
+  const handleJobCleanupChange = (value: SyncTaskJobCleanup | null) => {
+    const next = {...editor.definition};
+    if (value === null) {
+      delete next.job_cleanup;
+    } else {
+      next.job_cleanup = {...value};
+    }
+    updateEditor('definition', next);
+  };
+
   const handleScheduleDraftChange = (value: TaskScheduleValue) => {
     setScheduleDraft(value);
   };
@@ -5651,6 +5663,8 @@ export function DataSyncStudio() {
               stopTimeoutMinutes={getTaskTimeoutMinutes(editor.definition, 'stop_timeout_minutes')}
               timeoutDefaults={taskTimeoutDefaults}
               onTaskTimeoutChange={handleTaskTimeoutChange}
+              jobCleanup={getTaskJobCleanup(editor.definition)}
+              onJobCleanupChange={handleJobCleanupChange}
               alertTaskId={editor.id || null}
               alertTaskName={editor.name}
               alertCanEdit={editor.canEdit ?? true}

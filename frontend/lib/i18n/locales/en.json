@@ -5107,7 +5107,43 @@
       "s": "s"
     },
     "avgPrefix": "avg ",
-    "avgRateHint": "Job finished: average rate over its run (rows ÷ duration)"
+    "avgRateHint": "Job finished: average rate over its run (rows ÷ duration)",
+    "cleanup": {
+      "button": "Cleanup policy",
+      "title": "Job instance cleanup",
+      "description": "Global settings for finished job instances of every task; a task can override them in its workbench script settings. Only database records (including engine events and preview data) are deleted; Agent local logs are kept.",
+      "enabled": "Enable automatic cleanup",
+      "enabledHint": "Runs hourly and deletes at most 500 instances per run. While off, only tasks set to Custom are cleaned.",
+      "successDays": "Keep succeeded for",
+      "canceledDays": "Keep canceled for",
+      "failedDays": "Keep failed for",
+      "previewDays": "Keep previews for",
+      "maxInstances": "Max per task",
+      "maxInstancesHint": "Beyond this, the task's oldest finished instances (previews excluded) are deleted.",
+      "daysSuffix": "days",
+      "countSuffix": "jobs",
+      "zeroMeansDisabled": "0 disables that rule; running, pending and stopping jobs are never cleaned.",
+      "lastRun": "Last run: {time}, deleted {count}",
+      "loadError": "Failed to load cleanup settings",
+      "saveError": "Failed to save cleanup settings",
+      "saveSuccess": "Cleanup settings saved; the next automatic run uses them.",
+      "runNow": "Clean up now",
+      "dryRunError": "Dry run failed",
+      "runError": "Cleanup failed",
+      "nothingToClean": "Nothing matches the saved rules",
+      "runOk": "Deleted {count} job instances",
+      "confirmTitle": "Clean up job instances now",
+      "confirmDesc": "This permanently deletes the database records of {count} finished job instances under the saved rules. This cannot be undone. {breakdown}",
+      "confirmTruncated": "Too many matches; only the first {count} were counted.",
+      "confirmAction": "Delete {count}",
+      "reason": {
+        "success": "succeeded {count}",
+        "canceled": "canceled {count}",
+        "failed": "failed {count}",
+        "preview": "preview {count}",
+        "max_instances": "over limit {count}"
+      }
+    }
   },
   "workbenchStudio": {
     "loading": "Loading...",
@@ -6164,7 +6200,17 @@
     "metricFlowRawKeys": "Raw metric keys",
     "metricFlowSearchEmpty": "No links match \"{query}\"",
     "copyCheckpoint": "Copy checkpoint",
-    "copyError": "Copy error"
+    "copyError": "Copy error",
+    "jobCleanupSettings": "Instance cleanup",
+    "jobCleanupSettingsHint": "Controls automatic cleanup of this task's finished job instances. Inherit uses the cleanup policy from the job list; Custom applies even when global cleanup is off; Never skips this task. Only database records are deleted; takes effect after saving the task.",
+    "jobCleanupInherit": "Inherit",
+    "jobCleanupCustom": "Custom",
+    "jobCleanupNever": "Never",
+    "jobCleanupSuccessDays": "Succeeded (days)",
+    "jobCleanupCanceledDays": "Canceled (days)",
+    "jobCleanupFailedDays": "Failed (days)",
+    "jobCleanupMaxInstances": "Max kept",
+    "jobCleanupZeroHint": "0 disables that rule"
   },
   "troubleshooting": {
     "title": "Playbooks",

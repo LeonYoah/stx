@@ -5107,7 +5107,43 @@
       "s": " 秒"
     },
     "avgPrefix": "均 ",
-    "avgRateHint": "作业已结束：运行期间的平均速率（累计条数 ÷ 耗时）"
+    "avgRateHint": "作业已结束：运行期间的平均速率（累计条数 ÷ 耗时）",
+    "cleanup": {
+      "button": "清理策略",
+      "title": "作业实例清理",
+      "description": "全局设置，对所有任务的已结束作业实例生效；工作台脚本配置里可以单独覆盖。只删除数据库记录（含引擎事件和预览数据），不删除 Agent 本地日志。",
+      "enabled": "启用自动清理",
+      "enabledHint": "开启后每小时清理一次，每轮最多 500 条。关闭时只有设为「自定义」的任务会被清理。",
+      "successDays": "成功保留天数",
+      "canceledDays": "取消保留天数",
+      "failedDays": "失败保留天数",
+      "previewDays": "预览保留天数",
+      "maxInstances": "每任务最多保留",
+      "maxInstancesHint": "超出时删除该任务最旧的已结束实例（不含预览）。",
+      "daysSuffix": "天",
+      "countSuffix": "条",
+      "zeroMeansDisabled": "0 表示该项不清理；运行中、等待中、停止中的作业永远不会被清理。",
+      "lastRun": "上次清理：{time}，删除 {count} 条",
+      "loadError": "加载清理设置失败",
+      "saveError": "保存清理设置失败",
+      "saveSuccess": "清理设置已保存，下一轮自动清理按新值执行。",
+      "runNow": "立即清理",
+      "dryRunError": "试算失败",
+      "runError": "清理失败",
+      "nothingToClean": "按已保存的规则没有需要清理的作业实例",
+      "runOk": "已删除 {count} 条作业实例",
+      "confirmTitle": "立即清理作业实例",
+      "confirmDesc": "按已保存的规则将永久删除 {count} 条已结束作业实例的数据库记录，不可恢复。{breakdown}",
+      "confirmTruncated": "匹配数量过多，本次只统计到前 {count} 条。",
+      "confirmAction": "清理 {count} 条",
+      "reason": {
+        "success": "成功 {count}",
+        "canceled": "取消 {count}",
+        "failed": "失败 {count}",
+        "preview": "预览 {count}",
+        "max_instances": "超出数量 {count}"
+      }
+    }
   },
   "workbenchStudio": {
     "loading": "加载中...",
@@ -6164,7 +6200,17 @@
     "metricFlowRawKeys": "原始指标 key",
     "metricFlowSearchEmpty": "没有匹配 \"{query}\" 的链路",
     "copyCheckpoint": "复制位点",
-    "copyError": "复制错误"
+    "copyError": "复制错误",
+    "jobCleanupSettings": "实例清理",
+    "jobCleanupSettingsHint": "控制本任务已结束作业实例的自动清理。跟随全局使用作业列表里的清理策略；自定义不受全局开关影响；永不清理会跳过本任务。只删除数据库记录，保存任务后生效。",
+    "jobCleanupInherit": "跟随全局",
+    "jobCleanupCustom": "自定义",
+    "jobCleanupNever": "永不清理",
+    "jobCleanupSuccessDays": "成功（天）",
+    "jobCleanupCanceledDays": "取消（天）",
+    "jobCleanupFailedDays": "失败（天）",
+    "jobCleanupMaxInstances": "最多保留（条）",
+    "jobCleanupZeroHint": "0 表示该项不清理"
   },
   "troubleshooting": {
     "title": "经验库",

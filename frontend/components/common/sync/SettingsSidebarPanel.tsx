@@ -33,11 +33,19 @@ import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {HelpHint} from '@/components/common/HelpHint';
 import type {ClusterInfo} from '@/lib/services/cluster';
 import type {NotificationRecipientUser} from '@/lib/services/monitoring';
-import type {SyncTaskTimeoutDefaults} from '@/lib/services/sync';
+import type {
+  SyncTaskJobCleanup,
+  SyncTaskJobCleanupMode,
+  SyncTaskTimeoutDefaults,
+} from '@/lib/services/sync';
+import {NumberField} from '@/components/arc/number-field/number-field';
 import {CustomVariablesSection} from './CustomVariablesSection';
 import {TaskAlertSection} from './TaskAlertSection';
 import {resolveBuiltinPreviewExpression} from './builtin-time-variables';
-import {parseTaskTimeoutInput} from './sync-studio-utils';
+import {
+  DEFAULT_TASK_JOB_CLEANUP,
+  parseTaskTimeoutInput,
+} from './sync-studio-utils';
 import type {
   ExecutionMode,
   ObservabilityMode,
@@ -111,6 +119,78 @@ function TaskTimeoutInput({
 }
 
 const TIMEOUT_OPEN_STORAGE_KEY = 'stx_studio_sidebar_timeout_open';
+
+type JobCleanupRuleKey = Exclude<keyof SyncTaskJobCleanup, 'mode'>;
+
+function JobCleanupSection({
+  value,
+  onChange,
+}: {
+  value: SyncTaskJobCleanup;
+  onChange: (value: SyncTaskJobCleanup | null) => void;
+}) {
+  const t = useTranslations('workbenchStudio');
+  const handleMode = (mode: SyncTaskJobCleanupMode) => {
+    if (mode === 'inherit') {
+      onChange(null);
+    } else if (mode === 'never') {
+      onChange({mode: 'never'});
+    } else {
+      onChange({...DEFAULT_TASK_JOB_CLEANUP});
+    }
+  };
+  const rule = (key: JobCleanupRuleKey, label: string, max: number) => (
+    <NumberField
+      label={label}
+      value={value[key] ?? 0}
+      onValueChange={(next) => onChange({...value, [key]: next})}
+      min={0}
+      max={max}
+      data-testid={`sync-job-cleanup-${key}`}
+    />
+  );
+  return (
+    <div className='space-y-1.5'>
+      <div className='flex items-center gap-2'>
+        <Label className='text-[11px] text-muted-foreground'>
+          {t('jobCleanupSettings')}
+        </Label>
+        <HelpHint
+          side='top'
+          label={t('jobCleanupSettings')}
+          content={t('jobCleanupSettingsHint')}
+          data-testid='sync-job-cleanup-hint'
+        />
+      </div>
+      <div data-testid='sync-job-cleanup-mode'>
+        <SegmentedControl
+          className='w-full'
+          label={t('jobCleanupSettings')}
+          value={value.mode}
+          onValueChange={(next) => handleMode(next as SyncTaskJobCleanupMode)}
+          options={[
+            {value: 'inherit', label: t('jobCleanupInherit')},
+            {value: 'custom', label: t('jobCleanupCustom')},
+            {value: 'never', label: t('jobCleanupNever')},
+          ]}
+        />
+      </div>
+      {value.mode === 'custom' ? (
+        <div className='space-y-1.5 pt-1'>
+          <div className='grid grid-cols-2 gap-2'>
+            {rule('success_retention_days', t('jobCleanupSuccessDays'), 3650)}
+            {rule('canceled_retention_days', t('jobCleanupCanceledDays'), 3650)}
+            {rule('failed_retention_days', t('jobCleanupFailedDays'), 3650)}
+            {rule('max_instances_per_task', t('jobCleanupMaxInstances'), 100000)}
+          </div>
+          <p className='text-[10px] text-muted-foreground'>
+            {t('jobCleanupZeroHint')}
+          </p>
+        </div>
+      ) : null}
+    </div>
+  );
+}
 
 /** 默认分钟：默认秒缺失时用 5。 / Default minutes: 5 when default seconds are missing. */
 function defaultTimeoutMinutes(defaultSeconds?: number): number {
@@ -282,6 +362,8 @@ export function SettingsSidebarPanel({
   stopTimeoutMinutes = '',
   timeoutDefaults,
   onTaskTimeoutChange,
+  jobCleanup,
+  onJobCleanupChange,
   alertTaskId = null,
   alertTaskName,
   alertCanEdit = false,
@@ -306,6 +388,8 @@ export function SettingsSidebarPanel({
   stopTimeoutMinutes?: string;
   timeoutDefaults?: SyncTaskTimeoutDefaults | null;
   onTaskTimeoutChange?: (key: TaskTimeoutKey, minutes: number | null) => void;
+  jobCleanup?: SyncTaskJobCleanup;
+  onJobCleanupChange?: (value: SyncTaskJobCleanup | null) => void;
   /** 已保存任务的 ID；为空时（新建未保存）不显示告警分组。/ Saved task ID; the alerts group is hidden when empty. */
   alertTaskId?: number | null;
   alertTaskName?: string;
@@ -516,6 +600,12 @@ export function SettingsSidebarPanel({
               stopTimeoutMinutes={stopTimeoutMinutes}
               timeoutDefaults={timeoutDefaults}
               onTaskTimeoutChange={onTaskTimeoutChange}
+            />
+          ) : null}
+          {onJobCleanupChange ? (
+            <JobCleanupSection
+              value={jobCleanup ?? {mode: 'inherit'}}
+              onChange={onJobCleanupChange}
             />
           ) : null}
           {/* 作业告警：不跟随任务版本，保存即生效 / Job alerts: not versioned with the task, effective on save */}

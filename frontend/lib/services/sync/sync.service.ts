@@ -29,6 +29,9 @@ import type {
   SyncGlobalVariableListData,
   SyncJobInstance,
   SyncDeleteJobsResult,
+  SyncJobCleanupRunResult,
+  SyncJobCleanupSettings,
+  UpdateSyncJobCleanupSettingsRequest,
   SyncJobListData,
   SyncJobListParams,
   SyncJobSparklines,
@@ -478,6 +481,35 @@ export class SyncService extends BaseService {
       {headers: executionHeaders.headers},
     );
   }
+
+  static async getJobCleanupSettings(): Promise<SyncJobCleanupSettings> {
+    return this.get<SyncJobCleanupSettings>('/job-cleanup-settings');
+  }
+
+  static async updateJobCleanupSettings(
+    payload: UpdateSyncJobCleanupSettingsRequest,
+  ): Promise<SyncJobCleanupSettings> {
+    const executionHeaders = createWebExecutionHeaders('sync-job-cleanup', {
+      confirmed: true,
+    });
+    return this.putWithConfig<SyncJobCleanupSettings>(
+      '/job-cleanup-settings',
+      payload,
+      {headers: executionHeaders.headers},
+    );
+  }
+
+  static async runJobCleanup(dryRun: boolean): Promise<SyncJobCleanupRunResult> {
+    const executionHeaders = createWebExecutionHeaders('sync-job-cleanup-run', {
+      confirmed: true,
+    });
+    return this.postWithConfig<SyncJobCleanupRunResult>(
+      '/job-cleanup/run',
+      {dry_run: dryRun},
+      {headers: executionHeaders.headers},
+    );
+  }
+
   static async listPluginFactories(request: {
     cluster_id: number;
     plugin_type: SyncPluginType;

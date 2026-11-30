@@ -37,6 +37,8 @@ type Service struct {
 	clusterRepo      *cluster.Repository
 	heartbeatTimeout time.Duration
 	controlPlaneAddr string
+	grpcPort         int
+	grpcExternalAddr string
 	processStartedAt time.Time
 
 	onHostDeleted func(ctx context.Context, hostID uint)
@@ -46,14 +48,25 @@ func (s *Service) SetOnHostDeleted(fn func(ctx context.Context, hostID uint)) {
 	s.onHostDeleted = fn
 }
 
+func (s *Service) SetGRPCConfig(port int, externalAddr string) {
+	if port > 0 {
+		s.grpcPort = port
+	}
+	s.grpcExternalAddr = strings.TrimSpace(externalAddr)
+}
+
 type ServiceConfig struct {
 	HeartbeatTimeout time.Duration
 	ControlPlaneAddr string
+	GRPCPort         int
+	GRPCExternalAddr string
 }
 
 func NewService(repo *Repository, clusterRepo *cluster.Repository, cfg *ServiceConfig) *Service {
 	timeout := DefaultHeartbeatTimeout
 	controlPlaneAddr := "localhost:17800"
+	grpcPort := 17890
+	grpcExternalAddr := ""
 
 	if cfg != nil {
 		if cfg.HeartbeatTimeout > 0 {
@@ -62,6 +75,12 @@ func NewService(repo *Repository, clusterRepo *cluster.Repository, cfg *ServiceC
 		if cfg.ControlPlaneAddr != "" {
 			controlPlaneAddr = cfg.ControlPlaneAddr
 		}
+		if cfg.GRPCPort > 0 {
+			grpcPort = cfg.GRPCPort
+		}
+		if strings.TrimSpace(cfg.GRPCExternalAddr) != "" {
+			grpcExternalAddr = strings.TrimSpace(cfg.GRPCExternalAddr)
+		}
 	}
 
 	return &Service{
@@ -69,6 +88,8 @@ func NewService(repo *Repository, clusterRepo *cluster.Repository, cfg *ServiceC
 		clusterRepo:      clusterRepo,
 		heartbeatTimeout: timeout,
 		controlPlaneAddr: controlPlaneAddr,
+		grpcPort:         grpcPort,
+		grpcExternalAddr: grpcExternalAddr,
 		processStartedAt: time.Now(),
 	}
 }
@@ -759,26 +780,8 @@ func (s *Service) IsHostOnline(ctx context.Context, hostID uint) (bool, error) {
 }
 
 func (s *Service) GetInstallCommand(ctx context.Context, hostID uint) (string, error) {
-
-	_, err := s.repo.GetByID(ctx, hostID)
-	if err != nil {
-		return "", err
-	}
-
-	addr := strings.TrimRight(strings.TrimSpace(s.controlPlaneAddr), "/")
-	if addr == "" {
-		addr = "http://localhost:17800"
-	}
-	if !strings.HasPrefix(addr, "http://") && !strings.HasPrefix(addr, "https://") {
-		addr = "http://" + addr
-	}
-
-	return fmt.Sprintf(
-		"curl -sSL %s/api/v1/agent/install.sh | bash -s -- --install-dir=%s/ --host-id %d",
-		addr,
-		"$HOME/.stx/agent",
-		hostID,
-	), nil
+	cmd, _, err := s.GetInstallCommandWithEndpoint(ctx, hostID, "")
+	return cmd, err
 }
 
 type SystemInfo struct {

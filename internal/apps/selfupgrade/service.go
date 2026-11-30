@@ -92,6 +92,22 @@ func IsRunningInDocker() bool {
 	return false
 }
 
+func kubernetesHelmUpgradeCmd(targetVersion string) string {
+	release := strings.TrimSpace(os.Getenv("STX_HELM_RELEASE"))
+	if release == "" {
+		release = "stx"
+	}
+	ns := strings.TrimSpace(os.Getenv("STX_POD_NAMESPACE"))
+	if ns == "" {
+		ns = "stx"
+	}
+	ver := strings.TrimPrefix(strings.TrimSpace(targetVersion), "v")
+	if ver == "" {
+		ver = "<version>"
+	}
+	return fmt.Sprintf("helm upgrade %s oci://ghcr.io/leonyoah/charts/stx --version %s -n %s --reuse-values", release, ver, ns)
+}
+
 func currentDeploymentType() string {
 	if os.Getenv("KUBERNETES_SERVICE_HOST") != "" {
 		return "kubernetes"
@@ -204,7 +220,7 @@ func (s *Service) Status() StatusResponse {
 	upgradeCmd := ""
 	switch deploymentType {
 	case "kubernetes":
-		upgradeCmd = "helm upgrade <release> <chart> --reuse-values --set image.tag=<version>"
+		upgradeCmd = kubernetesHelmUpgradeCmd(s.latestVersion)
 	case "docker":
 		upgradeCmd = "docker compose pull && docker compose up -d"
 	}
@@ -471,9 +487,22 @@ func envOr(k, def string) string {
 
 func (s *Service) StartDownload(ctx context.Context, req StageDownloadRequest) (*TaskState, error) {
 	s.mu.Lock()
-	if IsRunningInDocker() && !s.mockMode {
-		s.mu.Unlock()
-		return nil, fmt.Errorf("%w: Docker 容器部署无需下载宿主机整合包，请通过 'docker compose pull && docker compose up -d' 升级服务端镜像 / docker deployment does not need package downloads; upgrade via 'docker compose pull && docker compose up -d'", ErrInvalid())
+	if !s.mockMode {
+		switch currentDeploymentType() {
+		case "kubernetes":
+			cmd := kubernetesHelmUpgradeCmd(s.latestVersion)
+			s.mu.Unlock()
+			return nil, fmt.Errorf("%w: %s", ErrInvalid(), locale.Pick(ctx,
+				"Kubernetes 部署的控制面由 Helm 镜像管理，请执行 "+cmd+" 升级控制面",
+				"Kubernetes control plane is managed via Helm; upgrade with "+cmd,
+			))
+		case "docker":
+			s.mu.Unlock()
+			return nil, fmt.Errorf("%w: %s", ErrInvalid(), locale.Pick(ctx,
+				"Docker 容器部署无需下载宿主机整合包，请通过 docker compose pull && docker compose up -d 升级服务端镜像",
+				"Docker deployment does not need host bundles; upgrade via docker compose pull && docker compose up -d",
+			))
+		}
 	}
 	if !s.checked || !s.updateAvailable {
 		s.mu.Unlock()
@@ -1336,9 +1365,22 @@ func (s *Service) Execute(ctx context.Context, req ExecuteRequest) (*TaskState, 
 		s.mu.Unlock()
 		return nil, fmt.Errorf("%w: %v", ErrInvalidRequest, err)
 	}
-	if IsRunningInDocker() && !s.mockMode {
-		s.mu.Unlock()
-		return nil, fmt.Errorf("%w: Docker 容器部署控制面由镜像管理，请通过 'docker compose pull && docker compose up -d' 升级服务端镜像 / docker deployment control plane is upgraded via container image; please run 'docker compose pull && docker compose up -d'", ErrInvalid())
+	if !s.mockMode {
+		switch currentDeploymentType() {
+		case "kubernetes":
+			cmd := kubernetesHelmUpgradeCmd(s.latestVersion)
+			s.mu.Unlock()
+			return nil, fmt.Errorf("%w: %s", ErrInvalid(), locale.Pick(ctx,
+				"Kubernetes 部署的控制面由 Helm 镜像管理，请执行 "+cmd+" 升级控制面；外部虚拟机 Agent 可使用独立同步升级功能",
+				"Kubernetes control plane is managed via Helm; upgrade with "+cmd+" and use standalone Agent rollout for external VMs",
+			))
+		case "docker":
+			s.mu.Unlock()
+			return nil, fmt.Errorf("%w: %s", ErrInvalid(), locale.Pick(ctx,
+				"Docker 容器部署的控制面由镜像管理，请通过 docker compose pull && docker compose up -d 升级服务端镜像；外部 Agent 可使用独立同步升级功能",
+				"Docker control plane is managed via container images; upgrade with docker compose pull && docker compose up -d and use standalone Agent rollout for external nodes",
+			))
+		}
 	}
 	if s.stage.Status != StatusStaged {
 		s.mu.Unlock()

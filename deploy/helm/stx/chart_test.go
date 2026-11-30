@@ -29,9 +29,10 @@ import (
 )
 
 type chartRule struct {
-	APIGroups []string `yaml:"apiGroups"`
-	Resources []string `yaml:"resources"`
-	Verbs     []string `yaml:"verbs"`
+	APIGroups     []string `yaml:"apiGroups"`
+	Resources     []string `yaml:"resources"`
+	ResourceNames []string `yaml:"resourceNames,omitempty"`
+	Verbs         []string `yaml:"verbs"`
 }
 
 type chartDoc struct {
@@ -116,13 +117,24 @@ func TestChartRBACMatchesGoMinimalRules(t *testing.T) {
 		t.Fatal("rendered chart must not contain proxy subresources")
 	}
 	docs := parseDocs(t, out)
-	roles := rolesOf(docs)
-	if len(roles) != 2 {
-		t.Fatalf("expected 2 Roles, got %d", len(roles))
+	var managerRoles []chartDoc
+	var selfReaderRole *chartDoc
+	for i := range docs {
+		if docs[i].Kind != "Role" {
+			continue
+		}
+		if strings.HasSuffix(docs[i].Metadata.Name, "-self-service-reader") {
+			selfReaderRole = &docs[i]
+			continue
+		}
+		managerRoles = append(managerRoles, docs[i])
+	}
+	if len(managerRoles) != 2 {
+		t.Fatalf("expected 2 manager Roles, got %d", len(managerRoles))
 	}
 	want := expectedRules(t, k8s.MinimalRBACOptions{})
 	nss := map[string]bool{}
-	for _, r := range roles {
+	for _, r := range managerRoles {
 		nss[r.Metadata.Namespace] = true
 		if !reflect.DeepEqual(r.Rules, want) {
 			t.Fatalf("role %s/%s rules mismatch with RenderMinimalRBACYAMLWithOptions defaults", r.Metadata.Namespace, r.Metadata.Name)
@@ -130,6 +142,14 @@ func TestChartRBACMatchesGoMinimalRules(t *testing.T) {
 	}
 	if !nss["seatunnel-e2e-session"] || !nss["stx-team"] {
 		t.Fatalf("expected roles in both target namespaces, got %v", nss)
+	}
+	if selfReaderRole == nil || selfReaderRole.Metadata.Namespace != "stx" {
+		t.Fatalf("expected self-service-reader role in release namespace stx, got %+v", selfReaderRole)
+	}
+	if len(selfReaderRole.Rules) != 1 ||
+		!reflect.DeepEqual(selfReaderRole.Rules[0].Resources, []string{"services"}) ||
+		!reflect.DeepEqual(selfReaderRole.Rules[0].Verbs, []string{"get"}) {
+		t.Fatalf("unexpected self-service-reader rules: %+v", selfReaderRole.Rules)
 	}
 	for _, b := range bindingsOf(docs) {
 		if len(b.Subjects) != 1 || b.Subjects[0].Kind != "ServiceAccount" || b.Subjects[0].Namespace != "stx" {
@@ -561,5 +581,72 @@ func TestChartSelectorIsolation(t *testing.T) {
 				t.Fatalf("%s Service selector %v != pod labels %v", tc.dbName, dbSvcSel, dbPodLabels)
 			}
 		})
+	}
+}
+
+func TestChartGRPCExposureAndIngressAPI(t *testing.T) {
+	defaultBody := renderChart(t)
+	if findDocMap(t, defaultBody, "Service", "stx-grpc") != nil {
+		t.Fatal("default ClusterIP mode must not render dedicated stx-grpc Service")
+	}
+	defaultBeEnv := envMapOf(t, containerOf(t, podSpecOf(t, findDocMap(t, defaultBody, "Deployment", "stx-backend")), "containers"))
+	if defaultBeEnv["STX_HELM_RELEASE"] != "stx" || defaultBeEnv["STX_GRPC_SERVICE_NAME"] != "stx-backend" {
+		t.Fatalf("unexpected default helm/grpc env: %v", defaultBeEnv)
+	}
+
+	nodePortBody := renderChart(t,
+		"--set", "grpc.service.type=NodePort",
+		"--set", "grpc.service.nodePort=30890",
+		"--set", "grpc.externalAddr=10.0.1.5:30890",
+		"--set", "ingress.enabled=true",
+		"--set", "ingress.host=stx.example.com",
+	)
+	grpcSvc := findDocMap(t, nodePortBody, "Service", "stx-grpc")
+	if grpcSvc == nil {
+		t.Fatal("expected dedicated stx-grpc Service for NodePort")
+	}
+	if dig(grpcSvc, "spec", "type") != "NodePort" {
+		t.Fatalf("stx-grpc type = %v, want NodePort", dig(grpcSvc, "spec", "type"))
+	}
+	grpcPorts := dig(grpcSvc, "spec", "ports").([]interface{})
+	if dig(grpcPorts[0], "nodePort") != 30890 || dig(grpcPorts[0], "port") != 17890 {
+		t.Fatalf("unexpected stx-grpc ports: %v", grpcPorts)
+	}
+	npBeEnv := envMapOf(t, containerOf(t, podSpecOf(t, findDocMap(t, nodePortBody, "Deployment", "stx-backend")), "containers"))
+	if npBeEnv["STX_GRPC_SERVICE_NAME"] != "stx-grpc" || npBeEnv["STX_GRPC_EXTERNAL_ADDR"] != "10.0.1.5:30890" {
+		t.Fatalf("unexpected NodePort backend env: %v", npBeEnv)
+	}
+
+	ing := findDocMap(t, nodePortBody, "Ingress", "stx")
+	if ing == nil {
+		t.Fatal("expected Ingress stx")
+	}
+	rules := dig(ing, "spec", "rules").([]interface{})
+	paths := dig(rules[0], "http", "paths").([]interface{})
+	if len(paths) != 2 {
+		t.Fatalf("expected 2 ingress paths (/api and /), got %d", len(paths))
+	}
+	if dig(paths[0], "path") != "/api" || dig(paths[0], "backend", "service", "name") != "stx-backend" || dig(paths[0], "backend", "service", "port", "number") != 17800 {
+		t.Fatalf("unexpected /api ingress path: %v", paths[0])
+	}
+	if dig(paths[1], "path") != "/" || dig(paths[1], "backend", "service", "name") != "stx-frontend" {
+		t.Fatalf("unexpected / ingress path: %v", paths[1])
+	}
+
+	lbBody := renderChart(t,
+		"--set", "allInOne.enabled=true",
+		"--set", "grpc.service.type=LoadBalancer",
+		"--set", "grpc.service.annotations.service\\.beta\\.kubernetes\\.io/aws-load-balancer-internal=true",
+	)
+	lbSvc := findDocMap(t, lbBody, "Service", "stx-grpc")
+	if lbSvc == nil || dig(lbSvc, "spec", "type") != "LoadBalancer" {
+		t.Fatalf("expected LoadBalancer stx-grpc Service in allInOne mode, got %v", lbSvc)
+	}
+	if dig(lbSvc, "spec", "selector", "app.kubernetes.io/component") != "all-in-one" {
+		t.Fatalf("expected all-in-one selector on stx-grpc, got %v", dig(lbSvc, "spec", "selector"))
+	}
+
+	if out, err := renderChartErr(t, "--set", "grpc.service.type=InvalidType"); err == nil || !strings.Contains(out, "grpc.service.type") {
+		t.Fatalf("expected invalid grpc.service.type to fail validation, err=%v out=%s", err, out)
 	}
 }

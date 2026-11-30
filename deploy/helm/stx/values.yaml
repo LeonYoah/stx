@@ -94,6 +94,14 @@ service:
   frontendPort: 17880
   nodePort: ""
 
+grpc:
+  externalAddr: ""
+  service:
+    type: ClusterIP
+    port: 17890
+    nodePort: ""
+    annotations: {}
+
 ingress:
   enabled: false
   className: ""

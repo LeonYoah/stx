@@ -18,9 +18,13 @@
 package k8s
 
 import (
+	"context"
 	"os"
 	"strings"
 
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 )
 
@@ -28,19 +32,37 @@ type LocalRuntime struct {
 	InPod            bool
 	Namespace        string
 	ServiceAccount   string
+	HelmRelease      string
+	GRPCServiceName  string
 	APIURL           string
 	TargetNamespaces []string
 	AutoRegister     bool
 }
 
+type LocalGRPCServiceStatus struct {
+	ServiceName         string
+	Namespace           string
+	ServiceType         string
+	Exposed             bool
+	Port                int32
+	NodePort            int32
+	LoadBalancerAddress string
+	Error               string
+}
+
 const serviceAccountNamespacePath = "/var/run/secrets/kubernetes.io/serviceaccount/namespace"
 
-var inClusterConfigFn = rest.InClusterConfig
+var (
+	inClusterConfigFn       = rest.InClusterConfig
+	probeLocalGRPCServiceFn = defaultProbeLocalGRPCService
+)
 
 func DetectLocalRuntime() LocalRuntime {
 	runtime := LocalRuntime{
-		Namespace:      strings.TrimSpace(os.Getenv("STX_POD_NAMESPACE")),
-		ServiceAccount: strings.TrimSpace(os.Getenv("STX_SERVICE_ACCOUNT")),
+		Namespace:       strings.TrimSpace(os.Getenv("STX_POD_NAMESPACE")),
+		ServiceAccount:  strings.TrimSpace(os.Getenv("STX_SERVICE_ACCOUNT")),
+		HelmRelease:     strings.TrimSpace(os.Getenv("STX_HELM_RELEASE")),
+		GRPCServiceName: strings.TrimSpace(os.Getenv("STX_GRPC_SERVICE_NAME")),
 	}
 	if os.Getenv("KUBERNETES_SERVICE_HOST") != "" {
 		if cfg, err := inClusterConfigFn(); err == nil && cfg != nil {
@@ -59,6 +81,113 @@ func DetectLocalRuntime() LocalRuntime {
 		runtime.AutoRegister = true
 	}
 	return runtime
+}
+
+func ProbeLocalGRPCService(ctx context.Context, runtime LocalRuntime) LocalGRPCServiceStatus {
+	return probeLocalGRPCServiceFn(ctx, runtime)
+}
+
+func defaultProbeLocalGRPCService(ctx context.Context, runtime LocalRuntime) LocalGRPCServiceStatus {
+	status := LocalGRPCServiceStatus{
+		ServiceName: runtime.GRPCServiceName,
+		Namespace:   runtime.Namespace,
+	}
+	if !runtime.InPod || runtime.Namespace == "" {
+		return status
+	}
+	cfg, err := inClusterConfigFn()
+	if err != nil || cfg == nil {
+		if err != nil {
+			status.Error = err.Error()
+		}
+		return status
+	}
+	client, err := kubernetes.NewForConfig(cfg)
+	if err != nil {
+		status.Error = err.Error()
+		return status
+	}
+	candidates := candidateGRPCServiceNames(runtime)
+	if len(candidates) == 0 {
+		return status
+	}
+	var lastErr error
+	for _, name := range candidates {
+		svc, getErr := client.CoreV1().Services(runtime.Namespace).Get(ctx, name, metav1.GetOptions{})
+		if getErr != nil {
+			lastErr = getErr
+			continue
+		}
+		return extractLocalGRPCServiceStatus(svc)
+	}
+	if lastErr != nil {
+		status.Error = lastErr.Error()
+	}
+	return status
+}
+
+func candidateGRPCServiceNames(runtime LocalRuntime) []string {
+	seen := map[string]struct{}{}
+	out := make([]string, 0, 4)
+	add := func(name string) {
+		trimmed := strings.TrimSpace(name)
+		if trimmed == "" {
+			return
+		}
+		if _, ok := seen[trimmed]; ok {
+			return
+		}
+		seen[trimmed] = struct{}{}
+		out = append(out, trimmed)
+	}
+	add(runtime.GRPCServiceName)
+	if release := strings.TrimSpace(runtime.HelmRelease); release != "" {
+		fullname := release
+		if !strings.Contains(release, "stx") {
+			fullname = release + "-stx"
+		}
+		add(fullname + "-grpc")
+		add(fullname + "-backend")
+		add(fullname)
+	}
+	return out
+}
+
+func extractLocalGRPCServiceStatus(svc *corev1.Service) LocalGRPCServiceStatus {
+	if svc == nil {
+		return LocalGRPCServiceStatus{}
+	}
+	status := LocalGRPCServiceStatus{
+		ServiceName: svc.Name,
+		Namespace:   svc.Namespace,
+		ServiceType: string(svc.Spec.Type),
+	}
+	for _, port := range svc.Spec.Ports {
+		if port.Name == "grpc" || port.Port == 17890 || port.TargetPort.IntVal == 17890 {
+			status.Port = port.Port
+			status.NodePort = port.NodePort
+			break
+		}
+	}
+	for _, ing := range svc.Status.LoadBalancer.Ingress {
+		if ip := strings.TrimSpace(ing.IP); ip != "" {
+			status.LoadBalancerAddress = ip
+			break
+		}
+		if host := strings.TrimSpace(ing.Hostname); host != "" {
+			status.LoadBalancerAddress = host
+			break
+		}
+	}
+	switch svc.Spec.Type {
+	case corev1.ServiceTypeNodePort:
+		status.Exposed = status.NodePort > 0
+	case corev1.ServiceTypeLoadBalancer:
+		status.Exposed = true
+	default:
+		status.Exposed = false
+	}
+	return status
 }
 
 func parseTargetNamespaces(raw string, fallback string) []string {

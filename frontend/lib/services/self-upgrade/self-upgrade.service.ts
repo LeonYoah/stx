@@ -17,9 +17,11 @@
 
 import {BaseService} from '../core/base.service';
 import apiClient from '../core/api-client';
+import {createWebExecutionHeaders} from '../core/execution-headers';
 import type {ApiResponse} from '../core/types';
 import type {
   CheckResult,
+  RolloutAgentsPayload,
   StageState,
   StatusResponse,
   TaskState,
@@ -139,8 +141,6 @@ export class SelfUpgradeService extends BaseService {
     await apiClient.post(this.getFullPath('/stage/cancel'));
   }
 
-  // execute 必须显式给出 mode：apply 真实应用（替换并重启 STX 进程），dry_run 只演练。
-  // execute requires an explicit mode: apply really upgrades (replacing and restarting STX processes), dry_run rehearses.
   static async execute(payload: ExecutePayload): Promise<TaskState> {
     const response = await apiClient.post<ApiResponse<TaskState>>(
       this.getFullPath('/execute'),
@@ -150,6 +150,30 @@ export class SelfUpgradeService extends BaseService {
     if (response.status >= 400) {
       throw new SelfUpgradeApiError(
         response.data.error_msg || 'execute failed',
+        (response.data as {error_code?: string}).error_code,
+        response.status,
+      );
+    }
+    return response.data.data;
+  }
+
+  static async rolloutAgents(
+    payload: RolloutAgentsPayload = {mode: 'apply'},
+  ): Promise<TaskState> {
+    const executionHeaders = createWebExecutionHeaders(
+      'self_upgrade.agents.rollout',
+    );
+    const response = await apiClient.post<ApiResponse<TaskState>>(
+      this.getFullPath('/agents/rollout'),
+      payload,
+      {
+        headers: executionHeaders.headers,
+        validateStatus: (s) => [200, 202, 400, 409].includes(s),
+      },
+    );
+    if (response.status >= 400) {
+      throw new SelfUpgradeApiError(
+        response.data.error_msg || 'rollout failed',
         (response.data as {error_code?: string}).error_code,
         response.status,
       );
@@ -168,7 +192,6 @@ export class SelfUpgradeService extends BaseService {
     await apiClient.post(this.getFullPath(`/tasks/${id}/cancel`));
   }
 
-  // 获取自升级历史记录 / Get self-upgrade execution history
   static async getHistory(): Promise<UpgradeHistoryRecord[]> {
     const response = await apiClient.get<ApiResponse<UpgradeHistoryRecord[]>>(
       this.getFullPath('/history'),

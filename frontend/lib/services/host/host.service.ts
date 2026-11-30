@@ -19,9 +19,13 @@ import {BaseService} from '../core/base.service';
 import apiClient from '../core/api-client';
 import {createWebExecutionHeaders} from '../core/execution-headers';
 import {
+  AgentEndpointStatus,
+  GetAgentEndpointResponse,
   HostInfo,
   HostListData,
   CreateHostRequest,
+  UpdateAgentEndpointRequest,
+  UpdateAgentEndpointResponse,
   UpdateHostRequest,
   ListHostsRequest,
   ListHostsResponse,
@@ -147,6 +151,50 @@ export class HostService extends BaseService {
     }
 
     return response.data.data;
+  }
+
+  static async getAgentEndpoint(): Promise<AgentEndpointStatus> {
+    const response = await apiClient.get<GetAgentEndpointResponse>(
+      `${this.basePath}/agent-endpoint`,
+    );
+    if (response.data.error_msg) {
+      throw new Error(response.data.error_msg);
+    }
+    return response.data.data;
+  }
+
+  static async updateAgentEndpoint(
+    data: UpdateAgentEndpointRequest,
+  ): Promise<AgentEndpointStatus> {
+    const executionHeaders = createWebExecutionHeaders(
+      'host.agent-endpoint.update',
+    );
+    const response = await apiClient.put<UpdateAgentEndpointResponse>(
+      `${this.basePath}/agent-endpoint`,
+      data,
+      {headers: executionHeaders.headers},
+    );
+    if (response.data.error_msg) {
+      throw new Error(response.data.error_msg);
+    }
+    return response.data.data;
+  }
+
+  static async updateAgentEndpointSafe(
+    data: UpdateAgentEndpointRequest,
+  ): Promise<{
+    success: boolean;
+    data?: AgentEndpointStatus;
+    error?: string;
+  }> {
+    try {
+      const result = await this.updateAgentEndpoint(data);
+      return {success: true, data: result};
+    } catch (error) {
+      const errorMessage =
+        error instanceof Error ? error.message : '更新 Agent 接入地址失败';
+      return {success: false, error: errorMessage};
+    }
   }
 
   static async getHostsSafe(params: ListHostsRequest): Promise<{

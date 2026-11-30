@@ -181,6 +181,43 @@ SeaTunnel/Hazelcast 进程与作业不受影响。--dry-run（mode=dry_run）只
 	executeCmd.Flags().BoolVar(&execDryRun, "dry-run", false, "Rehearse only (mode=dry_run): plan every step but apply nothing and restart nothing. Without it the upgrade is APPLIED (mode=apply)")
 	executeCmd.Flags().StringVar(&execSim, "simulate-failure", "", "Simulate failure code during execution (step_fail_control_plane, step_fail_agent, step_fail_proxy, verify_fail)")
 
+	var rolloutDryRun bool
+	var rolloutWait bool
+	var rolloutTimeout time.Duration
+	var rolloutWrite secureWriteOptions
+	rolloutAgentsCmd := &cobra.Command{
+		Use:   "rollout-agents",
+		Short: "Roll out bundled Agent and Java Proxy assets to outdated VM hosts",
+		Args:  usageArgs(cobra.NoArgs),
+		RunE: func(command *cobra.Command, _ []string) error {
+			if rolloutWait && rolloutTimeout <= 0 {
+				return clioutput.NewError(clioutput.CodeUsage, "--timeout must be greater than zero", clioutput.ExitUsage, false)
+			}
+			impact := selfUpgradeOperationImpact("self_upgrade.agents.rollout", "Syncs outdated VM Agents and Java Proxy jars to the current control plane version.")
+			client, headers, err := prepareSelfUpgradeWrite(command, storeProvider, server, namespace, &rolloutWrite, "self_upgrade.agents.rollout", impact)
+			if err != nil {
+				return err
+			}
+			body := map[string]any{
+				"mode":    selfUpgradeExecuteMode(rolloutDryRun),
+				"dry_run": rolloutDryRun,
+			}
+			var task selfupgrade.TaskState
+			requestID, err := client.RequestWithHeaders(command.Context(), http.MethodPost, "/api/v1/self-upgrade/agents/rollout", body, headers, &task)
+			if err != nil {
+				return handleSecureWriteError(command, "self_upgrade.agents.rollout", err)
+			}
+			if rolloutWait && task.ID != "" {
+				return waitSelfUpgradeTask(command, client, "/api/v1/self-upgrade/tasks/"+url.PathEscape(task.ID), task.ID, rolloutTimeout)
+			}
+			return renderCommandResultWithRequestID(command, "self_upgrade.agents.rollout", requestID, task)
+		},
+	}
+	rolloutAgentsCmd.Flags().BoolVar(&rolloutDryRun, "dry-run", false, "Rehearse agent rollout without modifying nodes")
+	rolloutAgentsCmd.Flags().BoolVar(&rolloutWait, "wait", false, "Wait until the rollout task completes")
+	rolloutAgentsCmd.Flags().DurationVar(&rolloutTimeout, "timeout", 6*time.Minute, "Maximum duration to wait when --wait is set")
+	addSelfUpgradeWriteFlags(rolloutAgentsCmd, &rolloutWrite)
+
 	historyCmd := &cobra.Command{
 		Use:   "history",
 		Short: "List STX self-upgrade execution history",
@@ -205,7 +242,7 @@ SeaTunnel/Hazelcast 进程与作业不受影响。--dry-run（mode=dry_run）只
 	cmd.PersistentFlags().StringVar(&server, "server", "", "Remote STX server URL")
 	cmd.PersistentFlags().StringVar(&namespace, "namespace", "", "Local namespace to use")
 
-	cmd.AddCommand(statusCmd, checkCmd, stageCmd, executeCmd, historyCmd, importCmd, taskCmd)
+	cmd.AddCommand(statusCmd, checkCmd, stageCmd, executeCmd, rolloutAgentsCmd, historyCmd, importCmd, taskCmd)
 	return cmd
 }
 

@@ -85,8 +85,14 @@ type DeleteHostResponse struct {
 type GetInstallCommandResponse struct {
 	ErrorMsg string `json:"error_msg"`
 	Data     *struct {
-		Command string `json:"command"`
+		Command  string               `json:"command"`
+		Endpoint *AgentEndpointStatus `json:"endpoint,omitempty"`
 	} `json:"data"`
+}
+
+type AgentEndpointResponse struct {
+	ErrorMsg string               `json:"error_msg"`
+	Data     *AgentEndpointStatus `json:"data"`
 }
 
 // @Tags hosts
@@ -288,7 +294,11 @@ func (h *Handler) GetInstallCommand(c *gin.Context) {
 		return
 	}
 
-	command, err := h.service.GetInstallCommand(c.Request.Context(), uint(hostID))
+	command, endpoint, err := h.service.GetInstallCommandWithEndpoint(
+		c.Request.Context(),
+		uint(hostID),
+		extractRequestOriginFromHTTP(c.Request),
+	)
 	if err != nil {
 		statusCode := h.getStatusCodeForError(err)
 		c.JSON(statusCode, GetInstallCommandResponse{ErrorMsg: err.Error()})
@@ -297,11 +307,53 @@ func (h *Handler) GetInstallCommand(c *gin.Context) {
 
 	c.JSON(http.StatusOK, GetInstallCommandResponse{
 		Data: &struct {
-			Command string `json:"command"`
+			Command  string               `json:"command"`
+			Endpoint *AgentEndpointStatus `json:"endpoint,omitempty"`
 		}{
-			Command: command,
+			Command:  command,
+			Endpoint: endpoint,
 		},
 	})
+}
+
+// @Tags hosts
+// @Produce json
+// @Success 200 {object} AgentEndpointResponse
+// @Router /api/v1/hosts/agent-endpoint [get]
+func (h *Handler) GetAgentEndpoint(c *gin.Context) {
+	status := h.service.ResolveAgentEndpoint(c.Request.Context(), extractRequestOriginFromHTTP(c.Request))
+	c.JSON(http.StatusOK, AgentEndpointResponse{Data: status})
+}
+
+// @Tags hosts
+// @Accept json
+// @Produce json
+// @Param request body UpdateAgentEndpointRequest true "Agent 接入地址覆盖配置"
+// @Success 200 {object} AgentEndpointResponse
+// @Router /api/v1/hosts/agent-endpoint [put]
+func (h *Handler) UpdateAgentEndpoint(c *gin.Context) {
+	var req UpdateAgentEndpointRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, AgentEndpointResponse{ErrorMsg: err.Error()})
+		return
+	}
+	userID := auth.GetUserIDFromContext(c)
+	status, err := h.service.UpdateAgentEndpoint(
+		c.Request.Context(),
+		&req,
+		uint(userID),
+		extractRequestOriginFromHTTP(c.Request),
+	)
+	if err != nil {
+		c.JSON(h.getStatusCodeForError(err), AgentEndpointResponse{ErrorMsg: err.Error()})
+		return
+	}
+	_ = audit.RecordFromGin(c, h.auditRepo, userID, auth.GetUsernameFromContext(c),
+		"update", "agent_endpoint", "default", "agent-endpoint", audit.AuditDetails{
+			"external_url": status.OverrideHTTPURL,
+			"grpc_addr":    status.OverrideGRPCAddr,
+		})
+	c.JSON(http.StatusOK, AgentEndpointResponse{Data: status})
 }
 
 func (h *Handler) getStatusCodeForError(err error) int {
@@ -320,7 +372,8 @@ func (h *Handler) getStatusCodeForError(err error) int {
 		errors.Is(err, ErrK8sCredentialsRequired),
 		errors.Is(err, ErrK8sAuthModeInvalid),
 		errors.Is(err, ErrK8sAccessModeInvalid),
-		errors.Is(err, ErrK8sKubeconfigInvalid):
+		errors.Is(err, ErrK8sKubeconfigInvalid),
+		errors.Is(err, ErrAgentEndpointInvalid):
 		return http.StatusBadRequest
 	case errors.Is(err, ErrHostHasCluster),
 		errors.Is(err, ErrHostHasRunningNode):

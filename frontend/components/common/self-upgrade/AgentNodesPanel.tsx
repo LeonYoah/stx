@@ -17,8 +17,21 @@
 
 'use client';
 
+import {useState} from 'react';
 import {useTranslations} from 'next-intl';
+import {ArrowUpCircle, ShieldCheck} from 'lucide-react';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import {Badge} from '@/components/ui/badge';
+import {Button} from '@/components/ui/button';
 import {
   agentNodeTone,
   summarizeAgentNodes,
@@ -56,8 +69,6 @@ function useNodeStatusLabel() {
   };
 }
 
-// AgentNodeList 展示每个节点的 Agent/Proxy 升级状态。
-// AgentNodeList shows the per-node Agent/Proxy upgrade status.
 export function AgentNodeList({nodes}: {nodes: AgentNodeUpgrade[]}) {
   const t = useTranslations('selfUpgrade');
   const label = useNodeStatusLabel();
@@ -155,43 +166,68 @@ export function AgentNodeList({nodes}: {nodes: AgentNodeUpgrade[]}) {
   );
 }
 
-// AgentVersionsPanel 列出各节点当前 Agent 版本并标出与控制面不一致的节点。
-// AgentVersionsPanel lists each node's current Agent version and flags those that differ from the control plane.
 export function AgentVersionsPanel({
   agents,
   outdated,
   controlPlaneVersion,
+  canRollout = false,
+  busy = false,
+  onRolloutAgents,
 }: {
   agents: AgentVersionInfo[];
   outdated: number;
   controlPlaneVersion: string;
+  canRollout?: boolean;
+  busy?: boolean;
+  onRolloutAgents?: () => void | Promise<void>;
 }) {
   const t = useTranslations('selfUpgrade');
+  const [confirmOpen, setConfirmOpen] = useState(false);
+
   if (agents.length === 0) {
     return null;
   }
+
+  const onlineOutdated = agents.filter((a) => !a.up_to_date && a.online).length;
+  const offlineOutdated = agents.filter((a) => !a.up_to_date && !a.online).length;
+
   return (
     <div className='space-y-2' data-testid='agent-versions-panel'>
-      <div className='flex items-center justify-between gap-2'>
+      <div className='flex flex-wrap items-center justify-between gap-2'>
         <div className='text-xs font-medium'>{t('agentVersionsTitle')}</div>
-        {outdated > 0 ? (
-          <Badge
-            variant='outline'
-            className={cn('text-[10px]', toneClass.warning)}
-          >
-            {t('agentsOutdated', {
-              count: outdated,
-              version: controlPlaneVersion,
-            })}
-          </Badge>
-        ) : (
-          <Badge
-            variant='outline'
-            className={cn('text-[10px]', toneClass.success)}
-          >
-            {t('agentsAllCurrent')}
-          </Badge>
-        )}
+        <div className='flex flex-wrap items-center gap-2'>
+          {outdated > 0 ? (
+            <Badge
+              variant='outline'
+              className={cn('text-[10px]', toneClass.warning)}
+            >
+              {t('agentsOutdated', {
+                count: outdated,
+                version: controlPlaneVersion,
+              })}
+            </Badge>
+          ) : (
+            <Badge
+              variant='outline'
+              className={cn('text-[10px]', toneClass.success)}
+            >
+              {t('agentsAllCurrent')}
+            </Badge>
+          )}
+          {outdated > 0 && onRolloutAgents ? (
+            <Button
+              size='sm'
+              variant='outline'
+              className='h-7 px-2.5 text-xs active:scale-[0.98]'
+              data-testid='self-upgrade-rollout-agents'
+              disabled={!canRollout || busy}
+              onClick={() => setConfirmOpen(true)}
+            >
+              <ArrowUpCircle className='h-3.5 w-3.5 mr-1' />
+              {t('rolloutAgentsButton')}
+            </Button>
+          ) : null}
+        </div>
       </div>
       <div className='grid gap-1.5 sm:grid-cols-2 lg:grid-cols-3 text-xs'>
         {agents.map((a) => (
@@ -216,6 +252,38 @@ export function AgentVersionsPanel({
           </div>
         ))}
       </div>
+
+      <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
+        <AlertDialogContent data-testid='self-upgrade-rollout-confirm'>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {t('rolloutConfirmTitle', {
+                count: outdated,
+                version: controlPlaneVersion || '—',
+              })}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {t('rolloutConfirmDesc', {
+                online: onlineOutdated,
+                offline: offlineOutdated,
+              })}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <div className='rounded-md border border-emerald-500/30 bg-emerald-500/5 px-3 py-2 text-xs flex gap-2'>
+            <ShieldCheck className='h-4 w-4 text-emerald-600 shrink-0' />
+            <span>{t('confirmSeaTunnelSafe')}</span>
+          </div>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t('confirmCancel')}</AlertDialogCancel>
+            <AlertDialogAction
+              data-testid='self-upgrade-rollout-confirm-apply'
+              onClick={() => void onRolloutAgents?.()}
+            >
+              {t('rolloutConfirmAction')}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

@@ -180,48 +180,18 @@ type DatabaseConfig struct {
 	LogLevel       string `mapstructure:"log_level"`
 }
 
-// GRPCConfig gRPC 服务器配置
-// GRPCConfig holds configuration for the gRPC server
 type GRPCConfig struct {
-	// Enabled indicates whether gRPC server is enabled
-	// Enabled 表示是否启用 gRPC 服务器
-	Enabled bool `mapstructure:"enabled"`
-
-	// Port is the port number for the gRPC server (default: 17890)
-	// Port 是 gRPC 服务器的端口号（默认：17890）
-	Port int `mapstructure:"port"`
-
-	// TLSEnabled indicates whether TLS is enabled
-	// TLSEnabled 表示是否启用 TLS
-	TLSEnabled bool `mapstructure:"tls_enabled"`
-
-	// CertFile is the path to the TLS certificate file
-	// CertFile 是 TLS 证书文件的路径
-	CertFile string `mapstructure:"cert_file"`
-
-	// KeyFile is the path to the TLS key file
-	// KeyFile 是 TLS 密钥文件的路径
-	KeyFile string `mapstructure:"key_file"`
-
-	// CAFile is the path to the CA certificate file for client verification
-	// CAFile 是用于客户端验证的 CA 证书文件路径
-	CAFile string `mapstructure:"ca_file"`
-
-	// MaxRecvMsgSize is the maximum receive message size in MB (default: 16)
-	// MaxRecvMsgSize 是最大接收消息大小（MB，默认：16）
-	MaxRecvMsgSize int `mapstructure:"max_recv_msg_size"`
-
-	// MaxSendMsgSize is the maximum send message size in MB (default: 16)
-	// MaxSendMsgSize 是最大发送消息大小（MB，默认：16）
-	MaxSendMsgSize int `mapstructure:"max_send_msg_size"`
-
-	// HeartbeatInterval is the heartbeat interval to send to Agents (seconds, default: 10)
-	// HeartbeatInterval 是发送给 Agent 的心跳间隔（秒，默认：10）
-	HeartbeatInterval int `mapstructure:"heartbeat_interval"`
-
-	// HeartbeatTimeout is the timeout for considering an Agent offline (seconds, default: 30)
-	// HeartbeatTimeout 是判断 Agent 离线的超时时间（秒，默认：30）
-	HeartbeatTimeout int `mapstructure:"heartbeat_timeout"`
+	Enabled           bool   `mapstructure:"enabled"`
+	Port              int    `mapstructure:"port"`
+	ExternalAddr      string `mapstructure:"external_addr"`
+	TLSEnabled        bool   `mapstructure:"tls_enabled"`
+	CertFile          string `mapstructure:"cert_file"`
+	KeyFile           string `mapstructure:"key_file"`
+	CAFile            string `mapstructure:"ca_file"`
+	MaxRecvMsgSize    int    `mapstructure:"max_recv_msg_size"`
+	MaxSendMsgSize    int    `mapstructure:"max_send_msg_size"`
+	HeartbeatInterval int    `mapstructure:"heartbeat_interval"`
+	HeartbeatTimeout  int    `mapstructure:"heartbeat_timeout"`
 }
 
 // StorageConfig 存储配置（本地文件存储目录）

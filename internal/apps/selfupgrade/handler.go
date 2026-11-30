@@ -109,11 +109,21 @@ func (h *Handler) CancelStage(c *gin.Context) {
 	c.JSON(http.StatusOK, Response{Data: gin.H{"ok": true}})
 }
 
-// Execute starts upgrade from local packages. / 从本地包开升。
 func (h *Handler) Execute(c *gin.Context) {
 	var req ExecuteRequest
 	_ = c.ShouldBindJSON(&req)
 	task, err := h.service.Execute(c.Request.Context(), req)
+	if err != nil {
+		c.JSON(statusFor(err), Response{ErrorMsg: err.Error(), ErrorCode: ErrorCode(err)})
+		return
+	}
+	c.JSON(http.StatusAccepted, Response{Data: task})
+}
+
+func (h *Handler) RolloutAgents(c *gin.Context) {
+	var req RolloutAgentsRequest
+	_ = c.ShouldBindJSON(&req)
+	task, err := h.service.RolloutOutdatedAgents(c.Request.Context(), req)
 	if err != nil {
 		c.JSON(statusFor(err), Response{ErrorMsg: err.Error(), ErrorCode: ErrorCode(err)})
 		return

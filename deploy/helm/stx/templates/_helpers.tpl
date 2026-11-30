@@ -101,6 +101,10 @@ app.kubernetes.io/component: {{ .component }}
 {{- if and (eq .Values.database.type "postgres") (not (and .Values.postgresql .Values.postgresql.enabled)) (not .Values.database.host) }}
 {{- fail "database.type=postgres 且未启用内置 PostgreSQL 时必须提供 database.host / database.host is required when database.type=postgres and the built-in PostgreSQL is not enabled" }}
 {{- end }}
+{{- $grpcType := include "stx.grpcServiceType" . }}
+{{- if and (ne $grpcType "ClusterIP") (ne $grpcType "NodePort") (ne $grpcType "LoadBalancer") }}
+{{- fail "grpc.service.type must be one of ClusterIP, NodePort, or LoadBalancer" }}
+{{- end }}
 {{- end }}
 
 {{- define "stx.imageTag" -}}
@@ -115,12 +119,38 @@ app.kubernetes.io/component: {{ .component }}
 {{- end }}
 {{- end }}
 
-{{- define "stx.defaultExternalURL" -}}
+{{- define "stx.backendServiceName" -}}
 {{- if .Values.allInOne.enabled }}
-{{- printf "http://%s.%s.svc.cluster.local:17800" (include "stx.fullname" .) .Release.Namespace }}
+{{- include "stx.fullname" . }}
 {{- else }}
-{{- printf "http://%s-backend.%s.svc.cluster.local:17800" (include "stx.fullname" .) .Release.Namespace }}
+{{- printf "%s-backend" (include "stx.fullname" .) }}
 {{- end }}
+{{- end }}
+
+{{- define "stx.grpcServiceType" -}}
+{{- if and .Values.grpc .Values.grpc.service .Values.grpc.service.type }}
+{{- .Values.grpc.service.type }}
+{{- else }}
+{{- "ClusterIP" }}
+{{- end }}
+{{- end }}
+
+{{- define "stx.grpcServiceEnabled" -}}
+{{- if ne (include "stx.grpcServiceType" .) "ClusterIP" }}
+{{- "true" }}
+{{- end }}
+{{- end }}
+
+{{- define "stx.grpcServiceName" -}}
+{{- if include "stx.grpcServiceEnabled" . }}
+{{- printf "%s-grpc" (include "stx.fullname" .) }}
+{{- else }}
+{{- include "stx.backendServiceName" . }}
+{{- end }}
+{{- end }}
+
+{{- define "stx.defaultExternalURL" -}}
+{{- printf "http://%s.%s.svc.cluster.local:17800" (include "stx.backendServiceName" .) .Release.Namespace }}
 {{- end }}
 
 {{- define "stx.frontendServiceName" -}}
@@ -140,6 +170,10 @@ app.kubernetes.io/component: {{ .component }}
       fieldPath: metadata.namespace
 - name: STX_SERVICE_ACCOUNT
   value: {{ include "stx.serviceAccountName" . | quote }}
+- name: STX_HELM_RELEASE
+  value: {{ .Release.Name | quote }}
+- name: STX_GRPC_SERVICE_NAME
+  value: {{ include "stx.grpcServiceName" . | quote }}
 - name: STX_K8S_TARGET_NAMESPACES
   value: {{ include "stx.targetNamespaces" . | quote }}
 - name: STX_K8S_LOCAL_AUTO_REGISTER
@@ -159,6 +193,10 @@ app.kubernetes.io/component: {{ .component }}
 {{- if .Values.app.consoleURL }}
 - name: STX_CONSOLE_URL
   value: {{ .Values.app.consoleURL | quote }}
+{{- end }}
+{{- if and .Values.grpc .Values.grpc.externalAddr }}
+- name: STX_GRPC_EXTERNAL_ADDR
+  value: {{ .Values.grpc.externalAddr | quote }}
 {{- end }}
 {{- if and .Values.mysql .Values.mysql.enabled }}
 - name: STX_DATABASE_TYPE

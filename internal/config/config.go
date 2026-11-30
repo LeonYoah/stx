@@ -163,6 +163,9 @@ func applyEnvironmentOverrides(c *configModel) {
 	if consoleURL := os.Getenv("STX_CONSOLE_URL"); consoleURL != "" {
 		c.App.ConsoleURL = consoleURL
 	}
+	if grpcExternalAddr := os.Getenv("STX_GRPC_EXTERNAL_ADDR"); grpcExternalAddr != "" {
+		c.GRPC.ExternalAddr = strings.TrimSpace(grpcExternalAddr)
+	}
 }
 
 func isTestEnvironment() bool {
@@ -508,4 +511,11 @@ func GetGRPCPort() int {
 		return Config.GRPC.Port
 	}
 	return 17890
+}
+
+func GetGRPCExternalAddr() string {
+	if Config == nil {
+		return ""
+	}
+	return strings.TrimSpace(Config.GRPC.ExternalAddr)
 }

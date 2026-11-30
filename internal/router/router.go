@@ -238,6 +238,8 @@ func Serve() {
 			hostService := host.NewService(hostRepo, clusterRepo, &host.ServiceConfig{
 				HeartbeatTimeout: time.Duration(config.Config.GRPC.HeartbeatTimeout) * time.Second,
 				ControlPlaneAddr: config.GetExternalURL(),
+				GRPCPort:         config.GetGRPCPort(),
+				GRPCExternalAddr: config.GetGRPCExternalAddr(),
 			})
 			hostHandler := host.NewHandler(hostService, auditRepo)
 			hostHandler.SetExecutionService(executionService)
@@ -293,6 +295,8 @@ func Serve() {
 				hostRouter.POST("/k8s/inspect-kubeconfig", hostHandler.InspectK8sKubeconfig)
 				hostRouter.GET("/k8s/local", hostHandler.GetLocalCluster)
 				hostRouter.POST("/k8s/local", hostHandler.RegisterLocalCluster)
+				hostRouter.GET("/agent-endpoint", hostHandler.GetAgentEndpoint)
+				hostRouter.PUT("/agent-endpoint", admin.LoginAdminRequired(), hostHandler.UpdateAgentEndpoint)
 				hostRouter.POST("/:id/test-connection", hostHandler.TestK8sConnection)
 				hostRouter.GET("/:id/k8s/namespaces", hostHandler.ListK8sNamespaces)
 				hostRouter.GET("/:id/k8s/namespaces/:namespace/objects", hostHandler.ListK8sNamespaceObjects)
@@ -676,9 +680,14 @@ func Serve() {
 				ControlPlaneAddr:  config.GetExternalURL(),
 				AgentBinaryDir:    "./lib/agent",
 				GRPCPort:          fmt.Sprintf("%d", config.GetGRPCPort()),
+				GRPCExternalAddr:  config.GetGRPCExternalAddr(),
 				HeartbeatInterval: config.Config.GRPC.HeartbeatInterval,
 				TLSEnabled:        config.Config.GRPC.TLSEnabled,
 				CAFile:            tlsbootstrap.AgentCAPath(),
+				EndpointResolver: func(ctx context.Context, requestOrigin string) (string, string) {
+					st := hostService.ResolveAgentEndpoint(ctx, requestOrigin)
+					return st.HTTPURL, st.GRPCAddr
+				},
 			})
 
 			agentRouter := apiV1Router.Group("/agent")
@@ -1132,6 +1141,7 @@ func Serve() {
 				selfUpgradeRouter.GET("/stage", selfUpgradeHandler.GetStage)
 				selfUpgradeRouter.POST("/stage/cancel", selfUpgradeHandler.CancelStage)
 				selfUpgradeRouter.POST("/execute", selfUpgradeHandler.Execute)
+				selfUpgradeRouter.POST("/agents/rollout", selfUpgradeHandler.RolloutAgents)
 				selfUpgradeRouter.GET("/tasks/:id", selfUpgradeHandler.GetTask)
 				selfUpgradeRouter.POST("/tasks/:id/cancel", selfUpgradeHandler.CancelTask)
 				selfUpgradeRouter.GET("/history", selfUpgradeHandler.GetHistory)

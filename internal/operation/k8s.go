@@ -76,6 +76,22 @@ func k8sOperationSpecs() []OperationSpec {
 			"stx host k8s local register --confirm",
 			[]InputSpec{},
 		),
+		k8sReadOperation(
+			"host.agent-endpoint.get", []string{"host", "agent-endpoint", "get"}, "Inspect external HTTP and gRPC endpoints used for VM Agent onboarding",
+			"GET", "/api/v1/hosts/agent-endpoint",
+			[]InputSpec{},
+			"stx host agent-endpoint get",
+		),
+		clusterGeneratedOperation(
+			"host.agent-endpoint.update", []string{"host", "agent-endpoint", "set"}, "Configure or clear runtime external HTTP and gRPC overrides for VM Agent onboarding",
+			"PUT", "/api/v1/hosts/agent-endpoint", RiskR1,
+			"更新 Agent 接入地址覆盖值会立即影响后续生成的安装脚本与安装命令。",
+			"stx host agent-endpoint set --external-url https://stx.example.com --grpc-addr 10.0.1.5:30890 --confirm",
+			[]InputSpec{
+				{Name: "external_url", Flag: "external-url", Location: InputBody, Required: false, Description: "External HTTP(S) base URL reachable by external VMs (empty clears override)"},
+				{Name: "grpc_addr", Flag: "grpc-addr", Location: InputBody, Required: false, Description: "External gRPC host:port reachable by external VMs (empty clears override)"},
+			},
+		),
 
 		clusterBodyOperation(
 			"cluster.kubernetes-create", []string{"cluster", "kubernetes-create"}, "Create a kubernetes cluster (adopt or deploy)",

@@ -21,17 +21,20 @@ import {useCallback, useState} from 'react';
 import services from '@/lib/services';
 import type {SyncJobStatus, SyncJobSummary} from '@/lib/services/sync';
 
-export type JobBulkAction = 'stop' | 'recover';
+export type JobBulkAction = 'stop' | 'recover' | 'delete';
 
 const STOPPABLE: SyncJobStatus[] = ['pending', 'running', 'doing_savepoint'];
 const RECOVERABLE: SyncJobStatus[] = ['failed', 'canceled'];
+const DELETABLE: SyncJobStatus[] = ['success', 'savepoint_done', 'failed', 'canceled'];
 
 /** 判断作业能否执行批量动作；不能的会被跳过。/ Whether a job is eligible for a bulk action; ineligible jobs are skipped. */
 export function canApplyJobBulkAction(
   action: JobBulkAction,
   job: SyncJobSummary,
 ): boolean {
-  return (action === 'stop' ? STOPPABLE : RECOVERABLE).includes(job.status);
+  const allowed =
+    action === 'stop' ? STOPPABLE : action === 'recover' ? RECOVERABLE : DELETABLE;
+  return allowed.includes(job.status);
 }
 
 export interface JobBulkResult {
@@ -39,6 +42,7 @@ export interface JobBulkResult {
   ok: number;
   skipped: number;
   failures: {id: number; message: string}[];
+  deletedIds?: number[];
 }
 
 /**
@@ -58,6 +62,24 @@ export function useJobBulkActions(onDone?: () => void) {
       setRunning(action);
       const outcome: JobBulkResult = {action, ok: 0, skipped: 0, failures: []};
       try {
+        if (action === 'delete') {
+          const eligible = jobs.filter((job) => canApplyJobBulkAction(action, job));
+          outcome.skipped = jobs.length - eligible.length;
+          outcome.deletedIds = [];
+          if (eligible.length > 0) {
+            try {
+              const res = await services.sync.deleteJobs(eligible.map((job) => job.id));
+              outcome.ok = res.deleted.length;
+              outcome.deletedIds = res.deleted;
+              outcome.skipped += res.skipped.length;
+              outcome.failures = res.failed;
+            } catch (err) {
+              const message = err instanceof Error ? err.message : String(err);
+              outcome.failures = eligible.map((job) => ({id: job.id, message}));
+            }
+          }
+          return outcome;
+        }
         for (const job of jobs) {
           if (!canApplyJobBulkAction(action, job)) {
             outcome.skipped += 1;

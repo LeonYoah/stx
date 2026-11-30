@@ -75,4 +75,22 @@ describe('getJobActionState with job source', () => {
       getJobActionState(job, {...ctx, isOwner: true, currentUserId: 7}).canStop,
     ).toBe(false);
   });
+
+  it('offers delete only on finished jobs and follows backend can_delete', () => {
+    const running = getJobActionState({...baseJob, can_delete: true}, ctx);
+    expect(running.showDelete).toBe(false);
+
+    const finished = getJobActionState(
+      {...baseJob, status: 'failed', can_delete: false},
+      {...ctx, isAdmin: true},
+    );
+    expect(finished.showDelete).toBe(true);
+    expect(finished.canDelete).toBe(false);
+
+    const externalFallback = getJobActionState(
+      {...baseJob, status: 'success'},
+      {...ctx, isOwner: true},
+    );
+    expect(externalFallback.canDelete).toBe(false);
+  });
 });

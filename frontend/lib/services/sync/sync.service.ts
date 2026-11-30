@@ -28,6 +28,7 @@ import type {
   SyncGlobalVariable,
   SyncGlobalVariableListData,
   SyncJobInstance,
+  SyncDeleteJobsResult,
   SyncJobListData,
   SyncJobListParams,
   SyncJobSparklines,
@@ -467,6 +468,15 @@ export class SyncService extends BaseService {
     request?: {stop_with_savepoint?: boolean},
   ): Promise<SyncJobInstance> {
     return this.post<SyncJobInstance>(`/jobs/${jobId}/cancel`, request || {});
+  }
+
+  static async deleteJobs(ids: number[]): Promise<SyncDeleteJobsResult> {
+    const executionHeaders = createWebExecutionHeaders('sync-job-delete');
+    return this.postWithConfig<SyncDeleteJobsResult>(
+      '/jobs/batch-delete',
+      {ids},
+      {headers: executionHeaders.headers},
+    );
   }
   static async listPluginFactories(request: {
     cluster_id: number;

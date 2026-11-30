@@ -443,6 +443,8 @@ describe('getJobActionState', () => {
       canRecover: false,
       showStop: true,
       canStop: true,
+      showDelete: false,
+      canDelete: true,
     });
   });
 

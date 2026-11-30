@@ -173,6 +173,7 @@ func syncOperationSpecs() []OperationSpec {
 		syncOp("sync.job.preview", []string{"sync", "job", "preview"}, "Get preview data snapshot for a SeaTunnel job", "GET", "/api/v1/sync/jobs/:id/preview", RiskR0, "", previewSnapshotInputs, "stx sync job preview 1", true, false),
 		syncOp("sync.job.cancel", []string{"sync", "job", "cancel"}, "Cancel a running SeaTunnel job", "POST", "/api/v1/sync/jobs/:id/cancel", RiskR2, "终止集群中正在运行的作业，可指定 --savepoint 保存当前状态。", syncWriteInputs(false, jobIDInput), "stx sync job cancel 1 --confirm", false, false),
 		syncOp("sync.job.cancel-by-ref", []string{"sync", "job", "cancel-by-ref"}, "Cancel a SeaTunnel job by external scheduler reference", "POST", "/api/v1/sync/jobs/cancel-by-ref", RiskR2, "按外部调度引用停止作业；接管序号不匹配时忽略。", syncWriteInputs(true, nil), "stx sync job cancel-by-ref --confirm", false, false),
+		syncOp("sync.job.delete", nil, "Delete finished job instances", "POST", "/api/v1/sync/jobs/batch-delete", RiskR1, "删除已结束作业实例的数据库记录（含引擎事件与预览数据），不可恢复；运行中的作业会被跳过，不删除 Agent 本地日志。", syncWriteInputs(true, nil), "", false, false),
 		syncOp("sync.job.recover", []string{"sync", "job", "recover"}, "Recover a stopped or failed job from checkpoint or savepoint", "POST", "/api/v1/sync/jobs/:id/recover", RiskR2, "从最后 Checkpoint 或 Savepoint 恢复作业，重新提交至集群运行。", syncWriteInputs(false, jobIDInput), "stx sync job recover 1 --confirm", false, true),
 	)
 

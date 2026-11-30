@@ -29,6 +29,7 @@ import type {
   SyncJobListSubmitSpec,
   SyncJobSummary,
   SyncJobListParams,
+  SyncJobStatus,
   SyncJSON,
   SyncPluginFactoryInfo,
   SyncPluginType,
@@ -3213,10 +3214,23 @@ export function canRecoverFromJob(job: SyncJobSummary | null): boolean {
  * terminal and permitted) and stop / savepoint stop (shown for active jobs, enabled for admins, task owners or the
  * initiator). Both places must agree, so the rules live only here.
  */
+const DELETABLE_JOB_STATUSES: SyncJobStatus[] = ['success', 'savepoint_done', 'failed', 'canceled'];
+
+export function isJobDeletable(job: SyncJobSummary): boolean {
+  return DELETABLE_JOB_STATUSES.includes(job.status);
+}
+
 export function getJobActionState(
   job: SyncJobSummary,
   ctx: {isAdmin: boolean; isOwner: boolean; canRun: boolean; currentUserId?: number; disableRecover: boolean},
-): {showRecover: boolean; canRecover: boolean; showStop: boolean; canStop: boolean} {
+): {
+  showRecover: boolean;
+  canRecover: boolean;
+  showStop: boolean;
+  canStop: boolean;
+  showDelete: boolean;
+  canDelete: boolean;
+} {
   const showStop = isJobLifecycleActive(getDisplayJobLifecycleStatus(job));
   const external = job.source === 'external';
   // 后端返回的 can_stop / can_recover 是权威权限；旧接口未返回时退回本地推断。
@@ -3225,11 +3239,20 @@ export function getJobActionState(
   const permittedStop =
     job.can_stop ??
     (ctx.isAdmin || ctx.isOwner || (ctx.currentUserId !== undefined && job.created_by === ctx.currentUserId));
+  const permittedDelete =
+    job.can_delete ??
+    (ctx.isAdmin ||
+      (!external &&
+        (ctx.isOwner ||
+          ctx.canRun ||
+          (ctx.currentUserId !== undefined && job.created_by === ctx.currentUserId))));
   return {
     showRecover: job.run_type !== 'preview' && !external,
     canRecover: !external && !ctx.disableRecover && canRecoverFromJob(job) && permittedRecover,
     showStop,
     canStop: permittedStop,
+    showDelete: isJobDeletable(job),
+    canDelete: permittedDelete,
   };
 }
 

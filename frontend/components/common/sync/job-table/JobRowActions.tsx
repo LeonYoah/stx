@@ -24,6 +24,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
@@ -151,6 +152,19 @@ export function JobRowActions({
           >
             {t('copyJobId')}
           </DropdownMenuItem>
+          {actions.showDelete ? (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                variant='destructive'
+                disabled={!actions.canDelete}
+                onSelect={() => onAction('delete', job)}
+                data-testid='job-row-delete'
+              >
+                {t('delete')}
+              </DropdownMenuItem>
+            </>
+          ) : null}
         </DropdownMenuContent>
       </DropdownMenu>
     </div>

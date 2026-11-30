@@ -537,6 +537,7 @@ type JobInstance struct {
 	// CanStop / CanRecover are the caller's action permissions, filled at response time and not persisted.
 	CanStop    bool `json:"can_stop" gorm:"-"`
 	CanRecover bool `json:"can_recover" gorm:"-"`
+	CanDelete  bool `json:"can_delete" gorm:"-"`
 }
 
 // TableName returns the sync job instance table name.

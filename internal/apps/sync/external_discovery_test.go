@@ -202,13 +202,13 @@ func TestEvaluateJobPermissionsMatrix(t *testing.T) {
 		actor executionapp.Actor
 		want  JobPermissions
 	}{
-		{"external admin", external, admin, JobPermissions{CanView: true, CanStop: true}},
+		{"external admin", external, admin, JobPermissions{CanView: true, CanStop: true, CanDelete: true}},
 		{"external user", external, stranger, JobPermissions{CanView: true}},
-		{"internal admin", internal, admin, JobPermissions{CanView: true, CanStop: true, CanRecover: true}},
-		{"internal owner", internal, owner, JobPermissions{CanView: true, CanStop: true, CanRecover: true}},
-		{"internal collaborator", internal, collaborator, JobPermissions{CanView: true, CanRecover: true}},
+		{"internal admin", internal, admin, JobPermissions{CanView: true, CanStop: true, CanRecover: true, CanDelete: true}},
+		{"internal owner", internal, owner, JobPermissions{CanView: true, CanStop: true, CanRecover: true, CanDelete: true}},
+		{"internal collaborator", internal, collaborator, JobPermissions{CanView: true, CanRecover: true, CanDelete: true}},
 		{"internal stranger", internal, stranger, JobPermissions{}},
-		{"deleted task owner", deleted, owner, JobPermissions{CanView: true, CanStop: true}},
+		{"deleted task owner", deleted, owner, JobPermissions{CanView: true, CanStop: true, CanDelete: true}},
 		{"deleted task viewer", deleted, viewer, JobPermissions{}},
 	}
 	for _, tc := range cases {

@@ -5056,6 +5056,7 @@
     "openInWorkbench": "Open in workbench",
     "copyJobId": "Copy job ID",
     "copiedJobId": "Job ID copied",
+    "delete": "Delete",
     "moreActions": "More actions",
     "selected": "{count} selected",
     "selectAll": "Select all on this page",
@@ -5083,6 +5084,9 @@
       "stopDesc": "Sends a stop request to the cluster for each job, without a savepoint. Finished jobs are skipped.",
       "savepointStopTitle": "Stop {count} jobs with a savepoint?",
       "savepointStopDesc": "Sends a savepoint stop request to the cluster for each job.",
+      "deleteTitle": "Delete {count} jobs?",
+      "deleteDesc": "Permanently deletes the job instance records with their engine events and preview data. This cannot be undone. Running or pending jobs are skipped; Agent local log files are kept.",
+      "deleteConfirm": "Delete jobs",
       "recoverTitle": "Recover {count} jobs?",
       "recoverDesc": "Recovers each job from its last checkpoint. Only failed or canceled jobs can be recovered; others are skipped.",
       "confirm": "Confirm",
@@ -5092,6 +5096,8 @@
       "stopOk": "Stop requested for job #{id}",
       "savepointOk": "Savepoint stop requested for job #{id}",
       "recoverOk": "Recovery submitted for job #{id}",
+      "deleteOk": "Job #{id} deleted",
+      "deleteSkipped": "Job #{id} was not deleted: only finished jobs you have permission for can be deleted",
       "failed": "Action failed"
     },
     "units": {

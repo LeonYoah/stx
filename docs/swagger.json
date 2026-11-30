@@ -5225,6 +5225,45 @@
                 }
             }
         },
+        "/api/v1/sync/jobs/batch-delete": {
+            "post": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Sync"
+                ],
+                "summary": "批量删除已结束的作业实例",
+                "parameters": [
+                    {
+                        "description": "作业实例 ID 列表",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/sync.DeleteJobsRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/sync.DeleteJobsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/sync.DeleteJobsResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/sync/jobs/sparklines": {
             "get": {
                 "produces": [
@@ -12335,6 +12374,51 @@
                 }
             }
         },
+        "sync.DeleteJobsRequest": {
+            "type": "object",
+            "properties": {
+                "ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
+                }
+            }
+        },
+        "sync.DeleteJobsResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/sync.DeleteJobsResult"
+                },
+                "error_msg": {
+                    "type": "string"
+                }
+            }
+        },
+        "sync.DeleteJobsResult": {
+            "type": "object",
+            "properties": {
+                "deleted": {
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
+                },
+                "failed": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/sync.JobDeleteFailure"
+                    }
+                },
+                "skipped": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/sync.JobDeleteSkip"
+                    }
+                }
+            }
+        },
         "sync.DolphinBuiltinSchedule": {
             "type": "object",
             "properties": {
@@ -13058,6 +13142,28 @@
                 },
                 "weeks": {
                     "type": "integer"
+                }
+            }
+        },
+        "sync.JobDeleteFailure": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "integer"
+                },
+                "message": {
+                    "type": "string"
+                }
+            }
+        },
+        "sync.JobDeleteSkip": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "integer"
+                },
+                "reason": {
+                    "type": "string"
                 }
             }
         },

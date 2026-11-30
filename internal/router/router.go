@@ -1017,6 +1017,7 @@ func Serve() {
 					syncJobRouter.GET("", syncHandler.ListJobs)
 					// 静态路径必须注册在 /:id 之前。 / Static paths must be registered before /:id.
 					syncJobRouter.GET("/sparklines", syncHandler.GetJobSparklines)
+					syncJobRouter.POST("/batch-delete", syncHandler.DeleteJobs)
 					syncJobRouter.GET("/:id", syncHandler.GetJob)
 					syncJobRouter.GET("/:id/preview", syncHandler.GetPreviewSnapshot)
 					syncJobRouter.GET("/:id/checkpoint", syncHandler.GetJobCheckpointSnapshot)

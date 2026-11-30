@@ -78,6 +78,13 @@ func (r *Repository) ExistingEngineJobIDs(ctx context.Context, clusterID uint, e
 		for _, id := range ids {
 			out[id] = struct{}{}
 		}
+		tombstoned, err := r.tombstonedEngineJobIDs(ctx, clusterID, engineJobIDs[start:end])
+		if err != nil {
+			return nil, err
+		}
+		for _, id := range tombstoned {
+			out[id] = struct{}{}
+		}
 	}
 	return out, nil
 }

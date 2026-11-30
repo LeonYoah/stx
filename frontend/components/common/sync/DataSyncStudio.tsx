@@ -143,6 +143,7 @@ import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {JobDetailDialog} from '@/components/common/sync/job-detail/JobDetailDialog';
 import type {JobDetailTab} from '@/components/common/sync/job-detail/types';
 import {
+  JobDeleteConfirmDialog,
   JobTable,
   JobTableToolbar,
   mergeKnownJobs,
@@ -151,11 +152,13 @@ import {
   useJobDetail,
   useJobList,
   useJobLogs,
+  useJobBulkActions,
   useJobSparklines,
   useJobTableQuery,
   type JobActorContext,
   type JobRowAction,
 } from './job-table';
+import {BatchBar, usePagedSelection} from '@/components/common/layout';
 import {
   TaskScheduleSidebarPanel,
   type TaskScheduleValue,
@@ -1127,6 +1130,20 @@ export function DataSyncStudio() {
     jobTableList.items,
     jobTableList.updatedAt,
   );
+  const tJob = useTranslations('jobTable');
+  const jobTablePageIds = useMemo(
+    () => jobTableList.items.map((job) => job.id),
+    [jobTableList.items],
+  );
+  const {ids: jobTableSelection, setIds: setJobTableSelection} =
+    usePagedSelection(jobTablePageIds);
+  const jobBulk = useJobBulkActions(jobTableList.reload);
+  const [pendingJobDelete, setPendingJobDelete] = useState<
+    SyncJobSummary[] | null
+  >(null);
+  useEffect(() => {
+    setJobTableSelection(new Set());
+  }, [selectedNodeId, setJobTableSelection]);
 
   // selectedJob / detailJob 从 knownJobs 解析：jobs（最新）→ 表格当前页 → retained 快照。
   // 否则翻到第 2 页选中作业时选中会错误回退到 jobs[0]（D5 附带风险）。
@@ -1286,7 +1303,46 @@ export function DataSyncStudio() {
    * Job table row actions: the three non-detail actions map onto the existing stop / savepoint-stop /
    * recover handlers.
    */
+  const confirmJobDelete = () => {
+    const targets = pendingJobDelete;
+    setPendingJobDelete(null);
+    if (!targets || targets.length === 0) {
+      return;
+    }
+    void jobBulk.run('delete', targets).then((outcome) => {
+      const deleted = new Set(outcome.deletedIds ?? []);
+      if (deleted.size > 0) {
+        setJobs((prev) => prev.filter((job) => !deleted.has(job.id)));
+        setRetainedJobs((prev) => {
+          const next = new Map(prev);
+          deleted.forEach((id) => next.delete(id));
+          return next;
+        });
+        setSelectedJobId((prev) => (prev !== null && deleted.has(prev) ? null : prev));
+        setDetailJobId((prev) => (prev !== null && deleted.has(prev) ? null : prev));
+      }
+      setJobTableSelection(new Set());
+      if (targets.length === 1) {
+        const id = targets[0].id;
+        if (deleted.has(id)) {
+          toast.success(tJob('action.deleteOk', {id}));
+        } else if (outcome.failures.length > 0) {
+          toast.error(outcome.failures[0].message);
+        } else {
+          toast.warning(tJob('action.deleteSkipped', {id}));
+        }
+        jobBulk.clearResult();
+      }
+    });
+  };
+  const jobTableSelectedJobs = [...jobTableSelection]
+    .map((id) => knownJobs.get(id))
+    .filter((job): job is SyncJobSummary => job != null);
   const handleJobTableAction = (action: JobRowAction, job: SyncJobSummary) => {
+    if (action === 'delete') {
+      setPendingJobDelete([job]);
+      return;
+    }
     retainJob(job);
     if (action === 'recover') {
       handleRecoverFromHistory(job.id);
@@ -5844,6 +5900,63 @@ export function DataSyncStudio() {
                       currentUser?.username || currentUser?.nickname
                     }
                     activeJobId={selectedJobId}
+                    selection={{
+                      ids: jobTableSelection,
+                      onChange: setJobTableSelection,
+                    }}
+                    bulkBar={
+                      <BatchBar
+                        placement='center'
+                        selectedCount={jobTableSelection.size}
+                        selectedText={tJob('selected', {
+                          count: jobTableSelection.size,
+                        })}
+                        clearLabel={tJob('clearSelection')}
+                        busy={Boolean(jobBulk.running)}
+                        testId='studio-job-bulk'
+                        result={
+                          jobBulk.result ? (
+                            <>
+                              {tJob('bulk.result', {
+                                ok: jobBulk.result.ok,
+                                failed: jobBulk.result.failures.length,
+                                skipped: jobBulk.result.skipped,
+                              })}
+                              {jobBulk.result.failures
+                                .slice(0, 3)
+                                .map((item) => (
+                                  <span
+                                    key={item.id}
+                                    className='ml-2 text-destructive'
+                                  >
+                                    {tJob('bulk.itemFailed', {
+                                      id: item.id,
+                                      message: item.message,
+                                    })}
+                                  </span>
+                                ))}
+                            </>
+                          ) : null
+                        }
+                        onClear={() => {
+                          setJobTableSelection(new Set());
+                          jobBulk.clearResult();
+                        }}
+                      >
+                        <Button
+                          type='button'
+                          size='sm'
+                          variant='destructive'
+                          disabled={Boolean(jobBulk.running)}
+                          data-testid='studio-job-bulk-delete'
+                          onClick={() =>
+                            setPendingJobDelete(jobTableSelectedJobs)
+                          }
+                        >
+                          {tJob('delete')}
+                        </Button>
+                      </BatchBar>
+                    }
                     onRowActivate={openJobDetail}
                     onOpenDetail={openJobDetail}
                     onAction={handleJobTableAction}
@@ -6775,6 +6888,13 @@ export function DataSyncStudio() {
             : null;
           handleInlineCreateFolder(folderNode);
         }}
+      />
+
+      <JobDeleteConfirmDialog
+        open={pendingJobDelete !== null}
+        count={pendingJobDelete?.length ?? 0}
+        onOpenChange={(open) => !open && setPendingJobDelete(null)}
+        onConfirm={confirmJobDelete}
       />
 
       {/* 未落盘草稿离开确认 / Leave confirm when drafts are still unsaved */}

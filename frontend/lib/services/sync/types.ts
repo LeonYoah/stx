@@ -329,6 +329,15 @@ export interface SyncJobInstance {
   /** 后端按当前用户裁决的操作权限 / Action permissions decided by the backend for the caller. */
   can_stop?: boolean;
   can_recover?: boolean;
+  can_delete?: boolean;
+}
+
+export type SyncJobDeleteSkipReason = 'not_terminal' | 'forbidden' | 'not_found';
+
+export interface SyncDeleteJobsResult {
+  deleted: number[];
+  skipped: {id: number; reason: SyncJobDeleteSkipReason}[];
+  failed: {id: number; message: string}[];
 }
 
 /**

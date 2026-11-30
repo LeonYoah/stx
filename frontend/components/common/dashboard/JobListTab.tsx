@@ -41,6 +41,7 @@ import type {
   SyncJobSummary,
 } from '@/lib/services/sync';
 import {
+  JobDeleteConfirmDialog,
   JobDetailHost,
   JobTable,
   JobTableToolbar,
@@ -214,7 +215,17 @@ export function JobListTab({
   const runRowAction = useCallback(
     async (action: JobRowAction, job: SyncJobSummary) => {
       try {
-        if (action === 'recover') {
+        if (action === 'delete') {
+          const res = await services.sync.deleteJobs([job.id]);
+          if (res.deleted.includes(job.id)) {
+            toast.success(t('action.deleteOk', {id: job.id}));
+            setDetail((prev) => (prev?.job.id === job.id ? null : prev));
+          } else if (res.failed.length > 0) {
+            toast.error(res.failed[0].message);
+          } else {
+            toast.warning(t('action.deleteSkipped', {id: job.id}));
+          }
+        } else if (action === 'recover') {
           await services.sync.recoverJob(job.id);
           toast.success(t('action.recoverOk', {id: job.id}));
         } else {
@@ -271,7 +282,13 @@ export function JobListTab({
       // Bulk: run through useJobBulkActions' serial aggregation; the result shows in the bulk bar.
       void bulk
         .run(pending.action as JobBulkAction, pending.jobs)
-        .then(() => setSelected(new Set()));
+        .then((outcome) => {
+          setSelected(new Set());
+          const deleted = new Set(outcome.deletedIds ?? []);
+          if (deleted.size > 0) {
+            setDetail((prev) => (prev && deleted.has(prev.job.id) ? null : prev));
+          }
+        });
     } else {
       void runRowAction(pending.action, pending.jobs[0]);
     }
@@ -354,6 +371,18 @@ export function JobListTab({
             >
               {t('recover')}
             </Button>
+            <Button
+              type='button'
+              size='sm'
+              variant='danger'
+              disabled={Boolean(bulk.running)}
+              data-testid='home-job-bulk-delete'
+              onClick={() =>
+                setConfirm({action: 'delete', jobs: selectedJobs, bulk: true})
+              }
+            >
+              {t('delete')}
+            </Button>
           </BatchBar>
         }
         onRowActivate={(job) => setDetail({job, tab: 'topology'})}
@@ -364,8 +393,15 @@ export function JobListTab({
         testIdPrefix='home-job'
       />
 
+      <JobDeleteConfirmDialog
+        open={confirm?.action === 'delete'}
+        count={confirm?.jobs.length ?? 0}
+        onOpenChange={(open) => !open && setConfirm(null)}
+        onConfirm={handleConfirm}
+      />
+
       <AlertDialog
-        open={confirm !== null}
+        open={confirm !== null && confirm.action !== 'delete'}
         onOpenChange={(open) => !open && setConfirm(null)}
       >
         <AlertDialogContent>

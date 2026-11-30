@@ -958,6 +958,11 @@ func (s *Service) StartEngineEventRuntime(ctx context.Context) {
 				} else if removed > 0 {
 					logger.InfoF(ctx, "[Sync] purged %d expired engine events", removed)
 				}
+				if removed, err := s.repo.PurgeJobTombstonesBefore(ctx, s.events.clock().Add(-jobTombstoneRetention)); err != nil {
+					logger.WarnF(ctx, "[Sync] purge job tombstones failed: %v", err)
+				} else if removed > 0 {
+					logger.InfoF(ctx, "[Sync] purged %d expired job tombstones", removed)
+				}
 			}
 		}
 	}()

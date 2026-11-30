@@ -246,3 +246,42 @@ func TestJobCleanupGeneralDaysStatusOverrideAndMinKeep(t *testing.T) {
 		}
 	}
 }
+
+func TestJobCleanupMinKeepWinsOverTaskCapAndSkipsExternalJobs(t *testing.T) {
+	service := newJobCleanupTestService(t)
+	ctx := context.Background()
+	admin := executionapp.Actor{UserID: 1, IsAdmin: true}
+	if _, _, err := service.SaveJobCleanupSettingsForActor(ctx, admin, &UpdateJobCleanupSettingsRequest{
+		Enabled: boolPtr(true), RetentionDays: intPtr(10), PreviewRetentionDays: intPtr(0),
+		MaxInstancesPerTask: intPtr(0), MinKeepPerTask: intPtr(10),
+	}); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+	custom := &Task{NodeType: TaskNodeTypeFile, Name: "custom", ClusterID: 1, CreatedBy: 1,
+		Definition: JSONMap{"job_cleanup": map[string]interface{}{"mode": "custom", "retention_days": float64(0),
+			"max_instances_per_task": float64(2), "min_keep_per_task": float64(3)}}}
+	if err := service.repo.db.Create(custom).Error; err != nil {
+		t.Fatalf("create task: %v", err)
+	}
+	day := 24 * time.Hour
+	for i := 0; i < 5; i++ {
+		createCleanupJob(t, service, custom.ID, RunTypeRun, JobStatusSuccess, time.Duration(5-i)*day)
+	}
+	externalA := createCleanupJob(t, service, 0, RunTypeRun, JobStatusSuccess, 20*day)
+	externalB := createCleanupJob(t, service, 0, RunTypeRun, JobStatusFailed, 15*day)
+
+	result, err := service.runJobCleanup(ctx, false, 100)
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if result.Deleted != 4 || result.ByReason[JobCleanupReasonMaxInstances] != 2 {
+		t.Fatalf("run = %+v", result)
+	}
+	left := remainingJobIDs(t, service)
+	if left[externalA.ID] || left[externalB.ID] {
+		t.Fatalf("expired external jobs should be deleted: %v", left)
+	}
+	if len(left) != 3 {
+		t.Fatalf("custom task should keep its minimum of 3, left = %v", left)
+	}
+}

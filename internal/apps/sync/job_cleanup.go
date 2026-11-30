@@ -222,11 +222,18 @@ func parseTaskJobCleanup(definition JSONMap) (string, jobCleanupPolicy) {
 		if value, ok := raw["min_keep_per_task"]; ok && value != nil {
 			minKeep = clampJobCleanupValue(jobCleanupInt(value), maxJobCleanupInstances)
 		}
+		maxInstances := clampJobCleanupValue(jobCleanupInt(raw["max_instances_per_task"]), maxJobCleanupInstances)
+		// 任务定义保存时不校验清理规则；最少保留大于数量上限时以最少保留为准，数量规则不会删到保底以下。
+		// Task definitions are saved without validating cleanup rules; when the minimum exceeds the cap the minimum
+		// wins, so the count rule never deletes below it.
+		if maxInstances > 0 && minKeep > maxInstances {
+			maxInstances = minKeep
+		}
 		return JobCleanupModeCustom, jobCleanupPolicy{
 			SuccessRetentionDays:  statusDays("success_retention_days"),
 			CanceledRetentionDays: statusDays("canceled_retention_days"),
 			FailedRetentionDays:   statusDays("failed_retention_days"),
-			MaxInstancesPerTask:   clampJobCleanupValue(jobCleanupInt(raw["max_instances_per_task"]), maxJobCleanupInstances),
+			MaxInstancesPerTask:   maxInstances,
 			MinKeepPerTask:        minKeep,
 		}
 	default:
@@ -334,7 +341,9 @@ func (c *jobCleanupCollector) collectExpired(ctx context.Context, scope func(*go
 		eligible := make([]*JobInstance, 0, len(jobs))
 		for _, job := range jobs {
 			lastID = job.ID
-			if minKeep > 0 {
+			// task_id 为 0 的外部作业不属于任何任务，不适用每任务保底。
+			// External jobs with task_id 0 belong to no task, so the per-task minimum does not apply.
+			if minKeep > 0 && job.TaskID > 0 {
 				keep, err := c.protectedIDs(ctx, job.TaskID, minKeep)
 				if err != nil {
 					return err

@@ -1,5 +1,15 @@
 STX deployed.
 
+{{- if and .Values.mysql .Values.mysql.enabled }}
+Database: built-in MySQL {{ printf "%s-mysql:3306" (include "stx.fullname" .) }} (trial / small deployments only — no HA or backup).
+{{- else if and .Values.postgresql .Values.postgresql.enabled }}
+Database: built-in PostgreSQL {{ printf "%s-postgresql:5432" (include "stx.fullname" .) }} (trial / small deployments only — no HA or backup).
+{{- else if ne .Values.database.type "sqlite" }}
+Database: external {{ .Values.database.type }} at {{ .Values.database.host }}:{{ include "stx.databasePort" . }}
+{{- else }}
+Database: SQLite on the data PVC.
+{{- end }}
+
 Access the console via port-forward:
   kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "stx.frontendServiceName" . }} 17880:{{ .Values.service.frontendPort }}
   then open http://127.0.0.1:17880

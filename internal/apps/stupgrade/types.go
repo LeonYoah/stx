@@ -230,6 +230,10 @@ type ConfigConflict struct {
 type ConfigMergeFile struct {
 	ConfigType    string           `json:"config_type"`
 	TargetPath    string           `json:"target_path"`
+	VariantKey    string           `json:"variant_key,omitempty"`
+	HostIDs       []uint           `json:"host_ids,omitempty"`
+	HostNames     []string         `json:"host_names,omitempty"`
+	IsDefault     bool             `json:"is_default,omitempty"`
 	BaseContent   string           `json:"base_content"`
 	LocalContent  string           `json:"local_content"`
 	TargetContent string           `json:"target_content"`

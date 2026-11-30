@@ -42,6 +42,7 @@ import {useBeforeUnload} from '@/components/common/layout';
 import services from '@/lib/services';
 import {toast} from '@/lib/toast';
 import {
+  AgentEndpointStatus,
   HostInfo,
   HostStatus,
   HostType,
@@ -122,6 +123,8 @@ function getUninstallCommand(installCmd: string): string {
     .replace(/\s+--host-id(?:=\S+|\s+\S+)/g, '')
     .replace(/\s+--auth-token(?:=\S+|\s+\S+)/g, '')
     .replace(/\s+--control-plane-addr(?:=\S+|\s+\S+)/g, '')
+    .replace(/\s+--control-plane(?:=\S+|\s+\S+)/g, '')
+    .replace(/\s+--grpc-addr(?:=\S+|\s+\S+)/g, '')
     .trim();
 }
 
@@ -168,6 +171,8 @@ export function HostDetail({
   const [k8sTestResult, setK8sTestResult] =
     useState<K8sTestConnectionResult | null>(null);
   const [installCommand, setInstallCommand] = useState<string>('');
+  const [endpointStatus, setEndpointStatus] =
+    useState<AgentEndpointStatus | null>(null);
   const [loadingCommand, setLoadingCommand] = useState(false);
 
   const [saving, setSaving] = useState(false);
@@ -236,6 +241,7 @@ export function HostDetail({
   useEffect(() => {
     if (!host || host.host_type !== HostType.BARE_METAL) {
       setInstallCommand('');
+      setEndpointStatus(null);
       return;
     }
     let cancelled = false;
@@ -248,13 +254,16 @@ export function HostDetail({
         }
         if (result.success && result.data) {
           setInstallCommand(result.data.command);
+          setEndpointStatus(result.data.endpoint ?? null);
         } else {
           setInstallCommand('');
+          setEndpointStatus(null);
         }
       })
       .catch(() => {
         if (!cancelled) {
           setInstallCommand('');
+          setEndpointStatus(null);
         }
       })
       .finally(() => {
@@ -1223,6 +1232,12 @@ export function HostDetail({
                     <p className='flex items-start gap-2 text-xs text-amber-700 dark:text-amber-300'>
                       <span className='mt-1.5 size-1.5 shrink-0 animate-pulse rounded-full bg-amber-500' />
                       <span>{t('host.installGuide.pendingAlert')}</span>
+                    </p>
+                  ) : null}
+                  {endpointStatus?.in_kubernetes && endpointStatus.needs_setup ? (
+                    <p className='flex items-start gap-2 text-xs text-amber-700 dark:text-amber-300'>
+                      <span className='mt-1.5 size-1.5 shrink-0 rounded-full bg-amber-500' />
+                      <span>{t('host.installGuide.k8sDetailWarning')}</span>
                     </p>
                   ) : null}
                   <div className='space-y-1.5'>

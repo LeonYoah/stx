@@ -17,22 +17,14 @@
 
 'use client';
 
-/**
- * Host Install Guide Content Component
- * 主机 Agent 部署引导内容组件
- *
- * Provides a guided, step-by-step interactive onboarding experience
- * for newly created or pending bare-metal hosts to deploy and connect their Agent.
- * 为新建或待连接的物理机主机提供清晰的步骤化部署交互与实时心跳感应。
- */
-
-import {useState, useEffect, useCallback, useRef} from 'react';
+import {useState, useEffect, useCallback, useRef, useId} from 'react';
 import {useTranslations} from 'next-intl';
 import {Button} from '@/components/ui/button';
 import {Badge} from '@/components/ui/badge';
 import {toast} from '@/lib/toast';
 import {
   Check,
+  ChevronDown,
   Terminal,
   RefreshCw,
   Server,
@@ -43,29 +35,25 @@ import {
   MemoryStick,
 } from 'lucide-react';
 import services from '@/lib/services';
-import {AgentStatus, HostInfo, HostStatus} from '@/lib/services/host/types';
+import {
+  AgentEndpointStatus,
+  AgentStatus,
+  HostInfo,
+  HostStatus,
+} from '@/lib/services/host/types';
 import {formatTimeTz} from '@/lib/timezone';
 import {CopyButton} from '@/components/arc/copy-button/copy-button';
+import {Input} from '@/components/arc/input/input';
+import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
+import {cn} from '@/lib/utils';
 
 interface HostInstallGuideContentProps {
-  // 目标主机信息
-  // Target host information
   host: HostInfo;
-  // 当 Agent 成功接入并握手时的回调
-  // Callback when Agent successfully connects and handshakes
   onConnected?: (updatedHost: HostInfo) => void;
-  // 查看主机详情回调
-  // Callback to navigate to host detail
   onViewDetail?: (host: HostInfo) => void;
-  // 关闭引导对话框回调
-  // Callback to close guide dialog
   onClose?: () => void;
 }
 
-/**
- * 判断主机是否已完成 Agent 首次接入（在线或已收到心跳）。
- * Decide whether the host has completed first Agent contact (online or heartbeat received).
- */
 function isHostAgentConnected(h: HostInfo): boolean {
   if (h.is_online) {
     return true;
@@ -73,17 +61,11 @@ function isHostAgentConnected(h: HostInfo): boolean {
   if (h.status === HostStatus.CONNECTED) {
     return true;
   }
-  // 注册成功后可能短暂尚未刷新 is_online，但 agent 已标记为已安装且有心跳时间
-  // After registration, is_online may lag briefly while agent_status/last_heartbeat already indicate contact
   return (
     h.agent_status === AgentStatus.INSTALLED && Boolean(h.last_heartbeat)
   );
 }
 
-/**
- * 格式化内存字节为人类易读单位
- * Format bytes to human readable string
- */
 function formatBytes(bytes?: number): string {
   if (!bytes) {return '-';}
   const units = ['B', 'KB', 'MB', 'GB', 'TB'];
@@ -96,6 +78,29 @@ function formatBytes(bytes?: number): string {
   return `${val.toFixed(1)} ${units[idx]}`;
 }
 
+function detectBrowserOrigin(): string {
+  if (typeof window === 'undefined' || !window.location) {
+    return '';
+  }
+  const {protocol, hostname, origin} = window.location;
+  if (protocol !== 'http:' && protocol !== 'https:') {
+    return '';
+  }
+  const lower = hostname.toLowerCase();
+  if (
+    !lower ||
+    lower === 'localhost' ||
+    lower === '127.0.0.1' ||
+    lower === '::1' ||
+    lower === '[::1]' ||
+    lower.endsWith('.svc') ||
+    lower.endsWith('.svc.cluster.local')
+  ) {
+    return '';
+  }
+  return origin;
+}
+
 export function HostInstallGuideContent({
   host,
   onConnected,
@@ -103,36 +108,52 @@ export function HostInstallGuideContent({
   onClose,
 }: HostInstallGuideContentProps) {
   const t = useTranslations();
+  const httpInputId = useId();
+  const grpcInputId = useId();
   const [installCommand, setInstallCommand] = useState<string>('');
+  const [endpointStatus, setEndpointStatus] =
+    useState<AgentEndpointStatus | null>(null);
   const [loadingCommand, setLoadingCommand] = useState<boolean>(true);
+  const [redetecting, setRedetecting] = useState<boolean>(false);
+  const [exposeMethod, setExposeMethod] = useState<'node_port' | 'load_balancer'>('node_port');
+  const [manualOpen, setManualOpen] = useState<boolean>(false);
+  const [manualHTTP, setManualHTTP] = useState<string>('');
+  const [manualGRPC, setManualGRPC] = useState<string>('');
+  const [savingEndpoint, setSavingEndpoint] = useState<boolean>(false);
   const [currentHost, setCurrentHost] = useState<HostInfo>(host);
   const [checkingHeartbeat, setCheckingHeartbeat] = useState<boolean>(false);
   const isMountedRef = useRef<boolean>(true);
   const pollingTimerRef = useRef<NodeJS.Timeout | null>(null);
-  // 用 ref 记录是否已提示成功，避免轮询闭包读到过期状态
-  // Track success toast with a ref to avoid stale closure during polling
   const wasConnectedRef = useRef<boolean>(isHostAgentConnected(host));
 
-  // 1. 加载主机的 Agent 一键安装命令
-  // 1. Fetch Agent install command for the host
-  const loadInstallCommand = useCallback(async () => {
-    setLoadingCommand(true);
+  const loadInstallCommand = useCallback(async (opts?: {silent?: boolean}) => {
+    if (!opts?.silent) {
+      setLoadingCommand(true);
+    }
     try {
       const result = await services.host.getInstallCommandSafe(host.id);
       if (result.success && result.data && isMountedRef.current) {
         setInstallCommand(result.data.command);
+        const ep = result.data.endpoint ?? null;
+        setEndpointStatus(ep);
+        if (ep) {
+          setManualHTTP(ep.override_http_url || '');
+          setManualGRPC(ep.override_grpc_addr || '');
+          if (ep.service_node_port && !ep.grpc_exposed && !ep.override_grpc_addr) {
+            setManualOpen(true);
+          }
+        }
       }
     } catch (err) {
       console.error('Failed to load install command:', err);
     } finally {
       if (isMountedRef.current) {
         setLoadingCommand(false);
+        setRedetecting(false);
       }
     }
   }, [host.id]);
 
-  // 2. 检查主机最新心跳状态
-  // 2. Check host heartbeat connection status
   const checkHeartbeat = useCallback(
     async (silent = false) => {
       if (!silent) {
@@ -161,11 +182,9 @@ export function HostInstallGuideContent({
     [host.id, onConnected, t],
   );
 
-  // 挂载时加载安装命令
-  // Load command on mount
   useEffect(() => {
     isMountedRef.current = true;
-    loadInstallCommand();
+    void loadInstallCommand();
     return () => {
       isMountedRef.current = false;
     };
@@ -173,8 +192,6 @@ export function HostInstallGuideContent({
 
   const isConnected = isHostAgentConnected(currentHost);
 
-  // 3. 实时轮询：未接入时立即检测一次，之后每 3 秒检测
-  // 3. Polling: check immediately, then every 3s while not connected
   useEffect(() => {
     if (isConnected) {
       if (pollingTimerRef.current) {
@@ -197,9 +214,119 @@ export function HostInstallGuideContent({
     };
   }, [checkHeartbeat, isConnected]);
 
+  const handleRedetectEndpoint = async () => {
+    setRedetecting(true);
+    await loadInstallCommand({silent: true});
+  };
+
+  const handleSaveEndpoint = async (externalURL: string, grpcAddr: string) => {
+    setSavingEndpoint(true);
+    try {
+      const result = await services.host.updateAgentEndpointSafe({
+        external_url: externalURL.trim(),
+        grpc_addr: grpcAddr.trim(),
+      });
+      if (!result.success) {
+        toast.error(result.error || t('host.installGuide.k8sEndpointSaveFailed'));
+        return;
+      }
+      toast.success(t('host.installGuide.k8sEndpointSaved'));
+      await loadInstallCommand({silent: true});
+    } finally {
+      if (isMountedRef.current) {
+        setSavingEndpoint(false);
+      }
+    }
+  };
+
+  const suggestedOrigin =
+    endpointStatus?.suggested_http_url || detectBrowserOrigin();
+  const exposeCmd =
+    exposeMethod === 'load_balancer'
+      ? endpointStatus?.expose_commands?.load_balancer || ''
+      : endpointStatus?.expose_commands?.node_port || '';
+  const hasManualOverride = Boolean(
+    endpointStatus?.override_http_url || endpointStatus?.override_grpc_addr,
+  );
+
+  const renderManualOverrideForm = () => (
+    <div
+      className='space-y-2.5 pt-2.5 border-t-[0.5px] border-border/70'
+      data-testid='k8s-endpoint-manual-form'
+    >
+      <div className='grid grid-cols-1 sm:grid-cols-2 gap-2.5'>
+        <div className='space-y-1'>
+          <label
+            htmlFor={httpInputId}
+            className='block text-[11px] font-medium text-foreground'
+          >
+            {t('host.installGuide.k8sHttpInputLabel')}
+          </label>
+          <Input
+            id={httpInputId}
+            value={manualHTTP}
+            onChange={(e) => setManualHTTP(e.target.value)}
+            placeholder={suggestedOrigin || 'https://stx.example.com'}
+            className='font-mono text-xs h-8'
+            data-testid='k8s-endpoint-http-input'
+          />
+        </div>
+        <div className='space-y-1'>
+          <label
+            htmlFor={grpcInputId}
+            className='block text-[11px] font-medium text-foreground'
+          >
+            {t('host.installGuide.k8sGrpcInputLabel')}
+          </label>
+          <Input
+            id={grpcInputId}
+            value={manualGRPC}
+            onChange={(e) => setManualGRPC(e.target.value)}
+            placeholder={
+              endpointStatus?.service_node_port
+                ? `<k8s-node-ip>:${endpointStatus.service_node_port}`
+                : '10.0.0.10:30890'
+            }
+            className='font-mono text-xs h-8'
+            data-testid='k8s-endpoint-grpc-input'
+          />
+        </div>
+      </div>
+      <div className='flex flex-wrap items-center justify-between gap-2'>
+        <span className='text-[11px] text-muted-foreground'>
+          {t('host.installGuide.k8sManualHint')}
+        </span>
+        <div className='flex items-center gap-2'>
+          {hasManualOverride ? (
+            <Button
+              type='button'
+              variant='ghost'
+              size='sm'
+              disabled={savingEndpoint}
+              onClick={() => void handleSaveEndpoint('', '')}
+              className='h-7 px-2 text-xs text-muted-foreground'
+              data-testid='k8s-endpoint-clear'
+            >
+              {t('host.installGuide.k8sEndpointReset')}
+            </Button>
+          ) : null}
+          <Button
+            type='button'
+            size='sm'
+            disabled={savingEndpoint}
+            onClick={() => void handleSaveEndpoint(manualHTTP, manualGRPC)}
+            className='h-7 px-3 text-xs'
+            data-testid='k8s-endpoint-save'
+          >
+            {t('common.save')}
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+
   return (
     <div className='space-y-4'>
-      {/* 头部主机基本就绪条目 / Host Meta Summary Banner */}
       <div className='flex items-center justify-between p-3 rounded-lg border bg-muted/20 text-xs'>
         <div className='flex items-center gap-2'>
           <Server className='h-4 w-4 text-primary shrink-0' />
@@ -232,7 +359,164 @@ export function HostInstallGuideContent({
         </div>
       </div>
 
-      {/* 引导说明与三步指引 / Guided Instructions & 3 Steps */}
+      {endpointStatus?.in_kubernetes && endpointStatus.needs_setup ? (
+        <div
+          className='rounded-[var(--radius-control)] border-y-[0.5px] border-amber-500/35 bg-amber-500/5 px-3.5 py-3 space-y-3 text-xs'
+          data-testid='k8s-agent-endpoint-setup'
+        >
+          <div className='flex flex-wrap items-center justify-between gap-2'>
+            <div className='flex items-center gap-2 font-medium text-amber-800 dark:text-amber-300'>
+              <span className='h-1.5 w-1.5 rounded-full bg-amber-500 shrink-0' />
+              <span>{t('host.installGuide.k8sSetupTitle')}</span>
+            </div>
+            <Button
+              type='button'
+              variant='ghost'
+              size='sm'
+              disabled={redetecting || loadingCommand}
+              onClick={() => void handleRedetectEndpoint()}
+              className='h-7 px-2 text-xs text-muted-foreground hover:text-foreground'
+              data-testid='k8s-endpoint-redetect'
+            >
+              <RefreshCw
+                className={cn(
+                  'h-3.5 w-3.5 mr-1',
+                  (redetecting || loadingCommand) && 'animate-spin',
+                )}
+              />
+              {t('host.installGuide.k8sRedetect')}
+            </Button>
+          </div>
+
+          {endpointStatus.http_cluster_internal ? (
+            <div className='space-y-1.5'>
+              <p className='text-[11px] text-muted-foreground leading-relaxed'>
+                {t('host.installGuide.k8sHttpHint')}
+              </p>
+              {suggestedOrigin ? (
+                <Button
+                  type='button'
+                  variant='outline'
+                  size='sm'
+                  disabled={savingEndpoint}
+                  onClick={() =>
+                    void handleSaveEndpoint(
+                      suggestedOrigin,
+                      endpointStatus.override_grpc_addr || '',
+                    )
+                  }
+                  className='h-7 px-2.5 text-xs'
+                  data-testid='k8s-endpoint-apply-origin'
+                >
+                  {t('host.installGuide.k8sUseCurrentOrigin', {
+                    origin: suggestedOrigin,
+                  })}
+                </Button>
+              ) : null}
+            </div>
+          ) : null}
+
+          {!endpointStatus.grpc_exposed ? (
+            <div className='space-y-2'>
+              <p className='text-[11px] text-muted-foreground leading-relaxed'>
+                {endpointStatus.service_node_port
+                  ? t('host.installGuide.k8sNodePortDetectedHint', {
+                      port: endpointStatus.service_node_port,
+                    })
+                  : t('host.installGuide.k8sGrpcHint')}
+              </p>
+              {!endpointStatus.service_node_port && exposeCmd ? (
+                <>
+                  <SegmentedControl
+                    value={exposeMethod}
+                    onValueChange={(v) =>
+                      setExposeMethod(v as 'node_port' | 'load_balancer')
+                    }
+                    label={t('host.installGuide.k8sExposeModeLabel')}
+                    options={[
+                      {
+                        value: 'node_port',
+                        label: 'NodePort',
+                        testId: 'k8s-expose-nodeport',
+                      },
+                      {
+                        value: 'load_balancer',
+                        label: 'LoadBalancer',
+                        testId: 'k8s-expose-lb',
+                      },
+                    ]}
+                  />
+                  <div className='flex items-center justify-between gap-2 rounded-[var(--radius-control)] bg-muted/60 px-3 py-2 font-mono text-[11px]'>
+                    <code
+                      className='overflow-x-auto whitespace-nowrap text-foreground select-all'
+                      data-testid='k8s-expose-command'
+                    >
+                      {exposeCmd}
+                    </code>
+                    <CopyButton
+                      value={exposeCmd}
+                      label={t('common.copy')}
+                      variant='plain'
+                      className='h-6 shrink-0 px-2 text-[11px]'
+                    />
+                  </div>
+                  {exposeMethod === 'node_port' ? (
+                    <p className='text-[11px] text-muted-foreground'>
+                      {t('host.installGuide.k8sNodePortFollowup')}
+                    </p>
+                  ) : null}
+                </>
+              ) : null}
+            </div>
+          ) : null}
+
+          <div>
+            <button
+              type='button'
+              onClick={() => setManualOpen((prev) => !prev)}
+              className='inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline'
+              data-testid='k8s-endpoint-manual-toggle'
+            >
+              <span>{t('host.installGuide.k8sManualToggle')}</span>
+              <ChevronDown
+                className={cn(
+                  'h-3 w-3 transition-transform',
+                  manualOpen && 'rotate-180',
+                )}
+              />
+            </button>
+            {manualOpen ? renderManualOverrideForm() : null}
+          </div>
+        </div>
+      ) : endpointStatus?.in_kubernetes ? (
+        <div
+          className='border-y-[0.5px] border-border/70 py-2 space-y-2 text-xs'
+          data-testid='k8s-agent-endpoint-ready'
+        >
+          <div className='flex flex-wrap items-center justify-between gap-2'>
+            <div className='flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground font-mono tabular-nums'>
+              <span>HTTP: {endpointStatus.http_url}</span>
+              <span>gRPC: {endpointStatus.grpc_addr}</span>
+            </div>
+            <button
+              type='button'
+              onClick={() => setManualOpen((prev) => !prev)}
+              className='inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline'
+              data-testid='k8s-endpoint-manual-toggle'
+            >
+              <span>{t('host.installGuide.k8sManualToggle')}</span>
+              <ChevronDown
+                className={cn(
+                  'h-3 w-3 transition-transform',
+                  manualOpen && 'rotate-180',
+                )}
+              />
+            </button>
+          </div>
+          {manualOpen ? renderManualOverrideForm() : null}
+        </div>
+      ) : null}
+
       <div className='rounded-lg border border-primary/20 bg-primary/5 p-3.5 space-y-2.5'>
         <div className='flex items-center gap-1.5 text-xs font-semibold text-primary'>
           <Sparkles className='h-3.5 w-3.5' />
@@ -258,7 +542,6 @@ export function HostInstallGuideContent({
         </div>
       </div>
 
-      {/* 终端安装脚本执行区 / Terminal Box with Quick Copy */}
       <div className='space-y-1.5'>
         <div className='flex items-center justify-between text-xs text-muted-foreground'>
           <span className='flex items-center gap-1 font-medium'>
@@ -271,7 +554,6 @@ export function HostInstallGuideContent({
         </div>
 
         <div className='rounded-lg border border-zinc-800 bg-zinc-950 overflow-hidden shadow-xs'>
-          {/* Terminal Titlebar */}
           <div className='flex items-center justify-between px-3 py-1.5 bg-zinc-900/90 border-b border-zinc-800'>
             <div className='flex items-center gap-1.5'>
               <span className='h-2.5 w-2.5 rounded-full bg-rose-500/80 inline-block' />
@@ -290,8 +572,10 @@ export function HostInstallGuideContent({
             />
           </div>
 
-          {/* Terminal Script Line */}
-          <div className='p-3 font-mono text-xs text-emerald-400 overflow-x-auto leading-relaxed select-all whitespace-pre-wrap break-all'>
+          <div
+            className='p-3 font-mono text-xs text-emerald-400 overflow-x-auto leading-relaxed select-all whitespace-nowrap'
+            data-testid='host-install-command-text'
+          >
             {loadingCommand ? (
               <span className='text-zinc-500'>{t('common.loading')}...</span>
             ) : (
@@ -301,17 +585,15 @@ export function HostInstallGuideContent({
         </div>
       </div>
 
-      {/* 实时心跳握手监听卡片 / Realtime Heartbeat Listener Card */}
       <div className='rounded-lg border p-3.5 transition-all bg-card/60 shadow-2xs'>
         {isConnected ? (
-          /* 已成功连接状态展示 / Connected Success State */
           <div className='space-y-2.5'>
             <div className='flex items-center justify-between'>
               <div className='flex items-center gap-2 text-xs font-semibold text-emerald-600 dark:text-emerald-400'>
                 <ShieldCheck className='h-4 w-4 shrink-0' />
                 <span>{t('host.installGuide.connectedSuccess')}</span>
               </div>
-              <Badge variant='outline' className='text-[10px] font-mono text-muted-foreground'>
+              <Badge variant='outline' className='text-[10px] font-mono text-muted-foreground tabular-nums'>
                 v{currentHost.agent_version || '1.0.0'}
               </Badge>
             </div>
@@ -330,7 +612,7 @@ export function HostInstallGuideContent({
                   <Cpu className='h-3 w-3 text-blue-500' />
                   CPU
                 </span>
-                <span className='font-medium font-mono block'>
+                <span className='font-medium font-mono tabular-nums block'>
                   {currentHost.cpu_cores ? `${currentHost.cpu_cores} ${t('host.cores')}` : '-'}
                 </span>
               </div>
@@ -339,7 +621,7 @@ export function HostInstallGuideContent({
                   <MemoryStick className='h-3 w-3 text-emerald-500' />
                   {t('host.memory')}
                 </span>
-                <span className='font-medium font-mono block'>
+                <span className='font-medium font-mono tabular-nums block'>
                   {formatBytes(currentHost.total_memory)}
                 </span>
               </div>
@@ -347,7 +629,7 @@ export function HostInstallGuideContent({
                 <span className='text-muted-foreground block text-[10px]'>
                   {t('host.lastHeartbeat')}
                 </span>
-                <span className='font-medium font-mono text-[11px] truncate block'>
+                <span className='font-medium font-mono tabular-nums text-[11px] truncate block'>
                   {currentHost.last_heartbeat
                     ? formatTimeTz(currentHost.last_heartbeat)
                     : '-'}
@@ -356,7 +638,6 @@ export function HostInstallGuideContent({
             </div>
           </div>
         ) : (
-          /* 等待接入状态 / Waiting Heartbeat State */
           <div className='flex flex-col sm:flex-row items-center justify-between gap-3'>
             <div className='flex items-center gap-3 w-full sm:w-auto'>
               <div className='relative flex h-3 w-3 shrink-0'>
@@ -390,7 +671,6 @@ export function HostInstallGuideContent({
         )}
       </div>
 
-      {/* 底部交互操作栏 / Bottom Actions */}
       <div className='flex items-center justify-between pt-2 border-t'>
         <Button
           type='button'

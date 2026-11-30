@@ -26,6 +26,7 @@ import (
 	"time"
 
 	clusterapp "github.com/LeonYoah/stx/internal/apps/cluster"
+	appconfig "github.com/LeonYoah/stx/internal/apps/config"
 	installerapp "github.com/LeonYoah/stx/internal/apps/installer"
 	pluginapp "github.com/LeonYoah/stx/internal/apps/plugin"
 	"gorm.io/gorm"
@@ -1196,6 +1197,24 @@ func TestService_SubscribeTaskEvents_receivesExecutionUpdates(t *testing.T) {
 	}
 }
 
+type stubConfigStoreSyncer struct {
+	calls     int
+	clusterID uint
+	items     []appconfig.UpgradeConfigSyncItem
+	comment   string
+	userID    uint
+	err       error
+}
+
+func (s *stubConfigStoreSyncer) SyncUpgradedClusterConfigs(ctx context.Context, clusterID uint, items []appconfig.UpgradeConfigSyncItem, comment string, userID uint) error {
+	s.calls++
+	s.clusterID = clusterID
+	s.items = items
+	s.comment = comment
+	s.userID = userID
+	return s.err
+}
+
 func newExecutionService(t *testing.T, repo *Repository, clusterOperator *stubClusterOperator, agentSender *stubAgentCommandSender) *Service {
 	t.Helper()
 	service := newPlanningService(t, repo)
@@ -1396,5 +1415,354 @@ func TestService_ExecutePlan_rollbackFailedNeverPersistedBeforeNodesSettle(t *te
 		if !strings.Contains(node.Error, "stop aborted") {
 			t.Fatalf("node %d should keep the specific stop error, got %q", node.ID, node.Error)
 		}
+	}
+}
+
+func TestService_ExecuteMergeConfigStep_routesVariantContentPerHost(t *testing.T) {
+	database := openTestDB(t)
+	repo := NewRepository(database)
+	agentSender := &stubAgentCommandSender{agents: map[uint]string{
+		101: "agent-node-a",
+		102: "agent-node-b",
+	}}
+	service := NewService(repo)
+	service.SetAgentCommandSender(agentSender)
+
+	plan := UpgradePlanSnapshot{
+		DeploymentMode: string(clusterapp.DeploymentModeHybrid),
+		NodeTargets: []NodeTarget{
+			{
+				ClusterNodeID:    11,
+				HostID:           101,
+				HostName:         "node-a",
+				HostIP:           "10.0.0.1",
+				Role:             string(clusterapp.NodeRoleMasterWorker),
+				TargetInstallDir: "/opt/seatunnel-2.3.12",
+			},
+			{
+				ClusterNodeID:    12,
+				HostID:           102,
+				HostName:         "node-b",
+				HostIP:           "10.0.0.2",
+				Role:             string(clusterapp.NodeRoleMasterWorker),
+				TargetInstallDir: "/opt/seatunnel-2.3.12",
+			},
+		},
+		ConfigMergePlan: ConfigMergePlan{
+			Ready: true,
+			Files: []ConfigMergeFile{
+				{
+					ConfigType:    string(appconfig.ConfigTypeJVMOptions),
+					TargetPath:    "config/jvm_options",
+					VariantKey:    "default",
+					HostIDs:       []uint{101},
+					HostNames:     []string{"node-a"},
+					IsDefault:     true,
+					MergedContent: "-Xmx16g",
+					Resolved:      true,
+					Conflicts:     []ConfigConflict{},
+				},
+				{
+					ConfigType:    string(appconfig.ConfigTypeJVMOptions),
+					TargetPath:    "config/jvm_options",
+					VariantKey:    "variant-2",
+					HostIDs:       []uint{102},
+					HostNames:     []string{"node-b"},
+					MergedContent: "-Xmx32g",
+					Resolved:      true,
+					Conflicts:     []ConfigConflict{},
+				},
+			},
+		},
+	}
+	step := &UpgradeTaskStep{Code: StepCodeMergeConfig}
+	if err := service.executeMergeConfigStep(context.Background(), &UpgradeTask{ID: 1}, step, plan, map[string]*UpgradeNodeExecution{}); err != nil {
+		t.Fatalf("executeMergeConfigStep returned error: %v", err)
+	}
+
+	applied := make(map[string]string)
+	for _, command := range agentSender.commands {
+		if command.params["sub_command"] != "apply_merged_config" {
+			continue
+		}
+		if command.params["config_type"] != string(appconfig.ConfigTypeJVMOptions) {
+			continue
+		}
+		applied[command.agentID] = command.params["content"]
+	}
+	if applied["agent-node-a"] != "-Xmx16g" {
+		t.Fatalf("expected host 101 to receive its variant content, got %q", applied["agent-node-a"])
+	}
+	if applied["agent-node-b"] != "-Xmx32g" {
+		t.Fatalf("expected host 102 to receive its variant content, got %q", applied["agent-node-b"])
+	}
+}
+
+func mustCreateExecutablePlanWithConfigFiles(t *testing.T, service *Service, files []ConfigMergeFile, nodeTargets []NodeTarget) uint {
+	t.Helper()
+	plan, err := service.CreatePlan(context.Background(), UpgradePlanSnapshot{
+		ClusterID:      1,
+		DeploymentMode: string(clusterapp.DeploymentModeHybrid),
+		SourceVersion:  "2.3.11",
+		TargetVersion:  "2.3.12",
+		GeneratedAt:    time.Now(),
+		PackageManifest: PackageManifest{
+			Version:   "2.3.12",
+			FileName:  "apache-seatunnel-2.3.12-bin.tar.gz",
+			LocalPath: "/tmp/apache-seatunnel-2.3.12-bin.tar.gz",
+			Checksum:  "abc123",
+			Source:    AssetSourceLocalPackage,
+		},
+		ConnectorManifest: ConnectorManifest{
+			Version:    "2.3.12",
+			Connectors: []ConnectorArtifact{},
+			Libraries:  []LibraryArtifact{},
+		},
+		ConfigMergePlan: ConfigMergePlan{
+			Ready:       true,
+			Files:       files,
+			GeneratedAt: time.Now(),
+		},
+		NodeTargets: nodeTargets,
+		Steps:       DefaultExecutionSteps(),
+	}, 7, PlanStatusReady, 0)
+	if err != nil {
+		t.Fatalf("CreatePlan returned error: %v", err)
+	}
+	return plan.ID
+}
+
+func singleNodeTargetFixture() []NodeTarget {
+	return []NodeTarget{{
+		ClusterNodeID:    11,
+		HostID:           101,
+		HostName:         "node-a",
+		HostIP:           "10.0.0.1",
+		Role:             string(clusterapp.NodeRoleMasterWorker),
+		Arch:             "amd64",
+		HazelcastPort:    5801,
+		WorkerPort:       5802,
+		SourceVersion:    "2.3.11",
+		TargetVersion:    "2.3.12",
+		SourceInstallDir: "/opt/seatunnel-2.3.11",
+		TargetInstallDir: "/opt/seatunnel-2.3.12",
+	}}
+}
+
+func findSyncItem(items []appconfig.UpgradeConfigSyncItem, configType appconfig.ConfigType) *appconfig.UpgradeConfigSyncItem {
+	for i := range items {
+		if items[i].ConfigType == configType {
+			return &items[i]
+		}
+	}
+	return nil
+}
+
+func TestService_ExecutePlan_syncsMergedConfigsToStore(t *testing.T) {
+	database := openTestDB(t)
+	repo := NewRepository(database)
+	clusterOperator := &stubClusterOperator{}
+	agentSender := &stubAgentCommandSender{agents: map[uint]string{101: "agent-node-a"}}
+	service := newExecutionService(t, repo, clusterOperator, agentSender)
+	syncer := &stubConfigStoreSyncer{}
+	service.SetConfigStoreSyncer(syncer)
+
+	hazelcastMerged := "hazelcast:\n  cluster-name: stx\n"
+	planID := mustCreateExecutablePlanWithConfigFiles(t, service, []ConfigMergeFile{
+		{
+			ConfigType:    string(appconfig.ConfigTypeSeatunnel),
+			TargetPath:    "config/seatunnel.yaml",
+			MergedContent: "seatunnel: upgraded",
+			Resolved:      true,
+			Conflicts:     []ConfigConflict{},
+		},
+		{
+			ConfigType:    string(appconfig.ConfigTypeHazelcast),
+			TargetPath:    "config/hazelcast.yaml",
+			MergedContent: hazelcastMerged,
+			Resolved:      true,
+			Conflicts:     []ConfigConflict{},
+		},
+		{
+			ConfigType:    string(appconfig.ConfigTypeJVMOptions),
+			TargetPath:    "config/jvm_options",
+			VariantKey:    "default",
+			HostIDs:       []uint{101},
+			HostNames:     []string{"node-a"},
+			IsDefault:     true,
+			MergedContent: "-Xmx16g",
+			Resolved:      true,
+			Conflicts:     []ConfigConflict{},
+		},
+	}, singleNodeTargetFixture())
+
+	task, err := service.ExecutePlan(context.Background(), planID, 7)
+	if err != nil {
+		t.Fatalf("ExecutePlan returned error: %v", err)
+	}
+	if task.Status != ExecutionStatusSucceeded {
+		t.Fatalf("expected task status succeeded, got %s", task.Status)
+	}
+	if syncer.calls != 1 {
+		t.Fatalf("expected SyncUpgradedClusterConfigs to be called once, got %d", syncer.calls)
+	}
+	if syncer.clusterID != 1 {
+		t.Fatalf("expected sync for cluster 1, got %d", syncer.clusterID)
+	}
+	if syncer.userID != 7 {
+		t.Fatalf("expected sync user id 7, got %d", syncer.userID)
+	}
+	if strings.TrimSpace(syncer.comment) == "" {
+		t.Fatal("expected a non-empty sync comment")
+	}
+	if len(syncer.items) != 3 {
+		t.Fatalf("expected 3 sync items, got %+v", syncer.items)
+	}
+
+	seatunnelItem := findSyncItem(syncer.items, appconfig.ConfigTypeSeatunnel)
+	if seatunnelItem == nil || !seatunnelItem.HasTemplate || seatunnelItem.TemplateContent != "seatunnel: upgraded" {
+		t.Fatalf("unexpected seatunnel sync item: %+v", seatunnelItem)
+	}
+	if seatunnelItem.NodeContents[101] != "seatunnel: upgraded" {
+		t.Fatalf("expected seatunnel node content for host 101, got %+v", seatunnelItem.NodeContents)
+	}
+
+	jvmItem := findSyncItem(syncer.items, appconfig.ConfigTypeJVMOptions)
+	if jvmItem == nil || jvmItem.TemplateContent != "-Xmx16g" {
+		t.Fatalf("expected default variant content to become the template, got %+v", jvmItem)
+	}
+	if jvmItem.NodeContents[101] != "-Xmx16g" {
+		t.Fatalf("expected variant content for host 101, got %+v", jvmItem.NodeContents)
+	}
+
+	hazelcastItem := findSyncItem(syncer.items, appconfig.ConfigTypeHazelcast)
+	if hazelcastItem == nil || hazelcastItem.TemplateContent != hazelcastMerged {
+		t.Fatalf("expected hazelcast template to keep merged content, got %+v", hazelcastItem)
+	}
+	nodeContent := hazelcastItem.NodeContents[101]
+	if !strings.Contains(nodeContent, "10.0.0.1:5801") {
+		t.Fatalf("expected hazelcast node content to carry derived endpoint, got %q", nodeContent)
+	}
+	if !strings.Contains(nodeContent, "port: 5801") {
+		t.Fatalf("expected hazelcast node content to carry derived port, got %q", nodeContent)
+	}
+
+	logs, _, err := service.ListStepLogs(context.Background(), &StepLogFilter{
+		TaskID:   task.ID,
+		StepCode: StepCodeComplete,
+		Page:     1,
+		PageSize: 50,
+	})
+	if err != nil {
+		t.Fatalf("ListStepLogs returned error: %v", err)
+	}
+	foundInfo := false
+	for _, logEntry := range logs {
+		if logEntry.Level == LogLevelInfo && strings.Contains(logEntry.Message, "回写") {
+			foundInfo = true
+			break
+		}
+	}
+	if !foundInfo {
+		t.Fatalf("expected config store sync info log at COMPLETE, got %+v", logs)
+	}
+}
+
+func TestService_ExecutePlan_rollbackDoesNotSyncConfigStore(t *testing.T) {
+	database := openTestDB(t)
+	repo := NewRepository(database)
+	clusterOperator := &stubClusterOperator{}
+	agentSender := &stubAgentCommandSender{
+		agents:               map[uint]string{101: "agent-node-a"},
+		failTargetHealthOnce: true,
+		failedInstallDir:     "/opt/seatunnel-2.3.12",
+	}
+	service := newExecutionService(t, repo, clusterOperator, agentSender)
+	syncer := &stubConfigStoreSyncer{}
+	service.SetConfigStoreSyncer(syncer)
+
+	planID := mustCreateExecutablePlanWithConfigFiles(t, service, []ConfigMergeFile{
+		{
+			ConfigType:    string(appconfig.ConfigTypeSeatunnel),
+			TargetPath:    "config/seatunnel.yaml",
+			MergedContent: "seatunnel: upgraded",
+			Resolved:      true,
+			Conflicts:     []ConfigConflict{},
+		},
+	}, singleNodeTargetFixture())
+
+	task, err := service.ExecutePlan(context.Background(), planID, 7)
+	if err != nil {
+		t.Fatalf("ExecutePlan returned error: %v", err)
+	}
+	if task.Status != ExecutionStatusFailed {
+		t.Fatalf("expected task status failed, got %s", task.Status)
+	}
+	if task.RollbackStatus != ExecutionStatusRollbackSucceeded {
+		t.Fatalf("expected rollback status rollback_succeeded, got %s", task.RollbackStatus)
+	}
+	if syncer.calls != 0 {
+		t.Fatalf("expected no config store sync on rollback, got %d calls", syncer.calls)
+	}
+}
+
+func TestService_ExecutePlan_configStoreSyncFailureWarnsButSucceeds(t *testing.T) {
+	database := openTestDB(t)
+	repo := NewRepository(database)
+	clusterOperator := &stubClusterOperator{}
+	agentSender := &stubAgentCommandSender{agents: map[uint]string{101: "agent-node-a"}}
+	service := newExecutionService(t, repo, clusterOperator, agentSender)
+	syncer := &stubConfigStoreSyncer{err: fmt.Errorf("config store is unavailable")}
+	service.SetConfigStoreSyncer(syncer)
+
+	planID := mustCreateExecutablePlanWithConfigFiles(t, service, []ConfigMergeFile{
+		{
+			ConfigType:    string(appconfig.ConfigTypeSeatunnel),
+			TargetPath:    "config/seatunnel.yaml",
+			MergedContent: "seatunnel: upgraded",
+			Resolved:      true,
+			Conflicts:     []ConfigConflict{},
+		},
+	}, singleNodeTargetFixture())
+
+	task, err := service.ExecutePlan(context.Background(), planID, 7)
+	if err != nil {
+		t.Fatalf("ExecutePlan returned error: %v", err)
+	}
+	if task.Status != ExecutionStatusSucceeded {
+		t.Fatalf("expected task status succeeded despite sync failure, got %s", task.Status)
+	}
+	if task.RollbackStatus != ExecutionStatusPending {
+		t.Fatalf("expected no rollback on sync failure, got %s", task.RollbackStatus)
+	}
+	if syncer.calls != 1 {
+		t.Fatalf("expected SyncUpgradedClusterConfigs to be attempted once, got %d", syncer.calls)
+	}
+	completeStep := findTaskStep(task.Steps, StepCodeComplete)
+	if completeStep == nil || completeStep.Status != ExecutionStatusSucceeded {
+		t.Fatalf("expected COMPLETE step succeeded, got %+v", completeStep)
+	}
+	if !strings.Contains(completeStep.Message, "回写") {
+		t.Fatalf("expected COMPLETE step message to mention writeback warning, got %q", completeStep.Message)
+	}
+
+	logs, _, err := service.ListStepLogs(context.Background(), &StepLogFilter{
+		TaskID:   task.ID,
+		StepCode: StepCodeComplete,
+		Page:     1,
+		PageSize: 50,
+	})
+	if err != nil {
+		t.Fatalf("ListStepLogs returned error: %v", err)
+	}
+	foundWarn := false
+	for _, logEntry := range logs {
+		if logEntry.Level == LogLevelWarn && strings.Contains(logEntry.Message, "config store is unavailable") {
+			foundWarn = true
+			break
+		}
+	}
+	if !foundWarn {
+		t.Fatalf("expected config store sync warning log at COMPLETE, got %+v", logs)
 	}
 }

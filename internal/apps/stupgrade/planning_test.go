@@ -809,6 +809,341 @@ func assertIssueCode(t *testing.T, issues []BlockingIssue, code string) {
 	t.Fatalf("expected blocking issue %q, got %+v", code, issues)
 }
 
+func assertNoIssueCode(t *testing.T, issues []BlockingIssue, code string) {
+	t.Helper()
+	for _, issue := range issues {
+		if issue.Code == code {
+			t.Fatalf("expected no issue %q, got %+v", code, issues)
+		}
+	}
+}
+
+func newTwoHostVariantPlanningService(t *testing.T, repo *Repository, configs []*appconfig.ConfigInfo) *Service {
+	t.Helper()
+	service := NewService(repo)
+	service.SetClusterProvider(&stubClusterProvider{
+		cluster: &clusterapp.Cluster{
+			ID:             1,
+			Version:        "2.3.11",
+			DeploymentMode: clusterapp.DeploymentModeHybrid,
+		},
+		nodes: []*clusterapp.NodeInfo{
+			{
+				ID:         11,
+				ClusterID:  1,
+				HostID:     101,
+				HostName:   "node-a",
+				HostIP:     "10.0.0.1",
+				Role:       clusterapp.NodeRoleMasterWorker,
+				InstallDir: "/opt/seatunnel-2.3.11",
+				Status:     clusterapp.NodeStatusRunning,
+				IsOnline:   true,
+			},
+			{
+				ID:         12,
+				ClusterID:  1,
+				HostID:     102,
+				HostName:   "node-b",
+				HostIP:     "10.0.0.2",
+				Role:       clusterapp.NodeRoleMasterWorker,
+				InstallDir: "/opt/seatunnel-2.3.11",
+				Status:     clusterapp.NodeStatusRunning,
+				IsOnline:   true,
+			},
+		},
+	})
+	service.SetHostProvider(&stubHostProvider{hosts: map[uint]*hostapp.Host{
+		101: {
+			ID:        101,
+			Name:      "node-a",
+			IPAddress: "10.0.0.1",
+			Arch:      "amd64",
+			DiskUsage: 10,
+			TotalDisk: 1024 * 1024 * 1024,
+		},
+		102: {
+			ID:        102,
+			Name:      "node-b",
+			IPAddress: "10.0.0.2",
+			Arch:      "amd64",
+			DiskUsage: 10,
+			TotalDisk: 1024 * 1024 * 1024,
+		},
+	}})
+	service.SetPluginProvider(&stubPluginProvider{})
+	service.SetConfigProvider(&stubConfigProvider{configs: configs})
+	return service
+}
+
+func variantJVMWorkerConfigs() []*appconfig.ConfigInfo {
+	hostIDA := uint(101)
+	hostIDB := uint(102)
+	return []*appconfig.ConfigInfo{
+		{
+			ID:         1,
+			ClusterID:  1,
+			ConfigType: appconfig.ConfigTypeSeatunnel,
+			FilePath:   appconfig.GetConfigFilePath(appconfig.ConfigTypeSeatunnel),
+			Content:    "seatunnel: default",
+			IsTemplate: true,
+		},
+		{
+			ID:         2,
+			ClusterID:  1,
+			ConfigType: appconfig.ConfigTypeJVMWorkerOptions,
+			FilePath:   appconfig.GetConfigFilePath(appconfig.ConfigTypeJVMWorkerOptions),
+			Content:    "-Xmx2g",
+			IsTemplate: true,
+		},
+		{
+			ID:         3,
+			ClusterID:  1,
+			HostID:     &hostIDA,
+			HostName:   "node-a",
+			ConfigType: appconfig.ConfigTypeJVMWorkerOptions,
+			FilePath:   appconfig.GetConfigFilePath(appconfig.ConfigTypeJVMWorkerOptions),
+			Content:    "-Xmx16g",
+		},
+		{
+			ID:         4,
+			ClusterID:  1,
+			HostID:     &hostIDB,
+			HostName:   "node-b",
+			ConfigType: appconfig.ConfigTypeJVMWorkerOptions,
+			FilePath:   appconfig.GetConfigFilePath(appconfig.ConfigTypeJVMWorkerOptions),
+			Content:    "-Xmx32g",
+		},
+	}
+}
+
+func setVariantTestPackageProvider(t *testing.T, service *Service) {
+	t.Helper()
+	packagePath := createTestPackage(t, map[string]string{
+		"config/seatunnel.yaml":     "seatunnel: default",
+		"config/jvm_worker_options": "-Xmx2g",
+	})
+	service.SetPackageProvider(&stubPackageProvider{info: &installerapp.PackageInfo{
+		Version:   "2.3.12",
+		FileName:  "apache-seatunnel-2.3.12-bin.tar.gz",
+		IsLocal:   true,
+		LocalPath: packagePath,
+		FileSize:  4096,
+		Checksum:  "abc123",
+	}})
+}
+
+func findMergePlanFiles(plan *ConfigMergePlan, configType string) []ConfigMergeFile {
+	files := make([]ConfigMergeFile, 0)
+	if plan == nil {
+		return files
+	}
+	for _, file := range plan.Files {
+		if file.ConfigType == configType {
+			files = append(files, file)
+		}
+	}
+	return files
+}
+
+func TestService_RunPrecheck_multiVariantJVMWorkerOptionsNonBlocking(t *testing.T) {
+	service := newTwoHostVariantPlanningService(t, nil, variantJVMWorkerConfigs())
+	setVariantTestPackageProvider(t, service)
+
+	result, err := service.RunPrecheck(context.Background(), &PrecheckRequest{
+		ClusterID:     1,
+		TargetVersion: "2.3.12",
+	})
+	if err != nil {
+		t.Fatalf("RunPrecheck returned error: %v", err)
+	}
+	if !result.Ready {
+		t.Fatalf("expected precheck to stay ready with only a variants warning, issues: %+v", result.Issues)
+	}
+	assertIssueCode(t, result.Issues, "config_node_variants")
+	for _, issue := range result.Issues {
+		if issue.Code == "config_node_variants" && issue.Blocking {
+			t.Fatalf("expected config_node_variants to be non-blocking, got %+v", issue)
+		}
+	}
+	if result.ConfigMergePlan == nil {
+		t.Fatal("expected config merge plan to be present")
+	}
+	workerFiles := findMergePlanFiles(result.ConfigMergePlan, string(appconfig.ConfigTypeJVMWorkerOptions))
+	if len(workerFiles) != 2 {
+		t.Fatalf("expected 2 jvm_worker_options variant files, got %+v", workerFiles)
+	}
+	if workerFiles[0].VariantKey != "default" || !workerFiles[0].IsDefault {
+		t.Fatalf("expected first variant file to be default, got %+v", workerFiles[0])
+	}
+	if workerFiles[1].VariantKey != "variant-2" {
+		t.Fatalf("expected second variant file to be variant-2, got %+v", workerFiles[1])
+	}
+	if len(workerFiles[0].HostIDs) != 1 || workerFiles[0].HostIDs[0] != 101 {
+		t.Fatalf("expected default variant to cover host 101, got %+v", workerFiles[0].HostIDs)
+	}
+	if len(workerFiles[1].HostIDs) != 1 || workerFiles[1].HostIDs[0] != 102 {
+		t.Fatalf("expected variant-2 to cover host 102, got %+v", workerFiles[1].HostIDs)
+	}
+}
+
+func mustResolvedVariantMergePlan(t *testing.T, service *Service) *ConfigMergePlan {
+	t.Helper()
+	precheck, err := service.RunPrecheck(context.Background(), &PrecheckRequest{
+		ClusterID:     1,
+		TargetVersion: "2.3.12",
+	})
+	if err != nil {
+		t.Fatalf("RunPrecheck returned error: %v", err)
+	}
+	if precheck.ConfigMergePlan == nil {
+		t.Fatal("expected config merge plan to be present")
+	}
+	mergePlan := precheck.ConfigMergePlan
+	if err := ApplyMergeStrategy(mergePlan, MergeStrategyKeepLocal); err != nil {
+		t.Fatalf("ApplyMergeStrategy returned error: %v", err)
+	}
+	return mergePlan
+}
+
+func TestService_CreatePlanFromRequest_multiVariantCoverageSucceeds(t *testing.T) {
+	database := openTestDB(t)
+	repo := NewRepository(database)
+	service := newTwoHostVariantPlanningService(t, repo, variantJVMWorkerConfigs())
+	setVariantTestPackageProvider(t, service)
+
+	result, err := service.CreatePlanFromRequest(context.Background(), &CreatePlanRequest{
+		PrecheckRequest: PrecheckRequest{
+			ClusterID:     1,
+			TargetVersion: "2.3.12",
+		},
+		ConfigMergePlan: mustResolvedVariantMergePlan(t, service),
+	}, 7)
+	if err != nil {
+		t.Fatalf("CreatePlanFromRequest returned error: %v", err)
+	}
+	if result == nil || result.Plan == nil {
+		if result != nil && result.Precheck != nil {
+			t.Fatalf("expected plan to be created, issues: %+v", result.Precheck.Issues)
+		}
+		t.Fatal("expected plan to be created")
+	}
+	workerFiles := findMergePlanFiles(&result.Plan.Snapshot.ConfigMergePlan, string(appconfig.ConfigTypeJVMWorkerOptions))
+	if len(workerFiles) != 2 {
+		t.Fatalf("expected persisted plan to keep 2 variants, got %+v", workerFiles)
+	}
+}
+
+func TestService_CreatePlanFromRequest_unifiedClusterWideVariantSucceeds(t *testing.T) {
+	database := openTestDB(t)
+	repo := NewRepository(database)
+	service := newTwoHostVariantPlanningService(t, repo, variantJVMWorkerConfigs())
+	setVariantTestPackageProvider(t, service)
+
+	mergePlan := *mustResolvedVariantMergePlan(t, service)
+	files := make([]ConfigMergeFile, 0, len(mergePlan.Files))
+	for _, file := range mergePlan.Files {
+		if file.ConfigType == string(appconfig.ConfigTypeJVMWorkerOptions) {
+			continue
+		}
+		files = append(files, file)
+	}
+	files = append(files, ConfigMergeFile{
+		ConfigType:    string(appconfig.ConfigTypeJVMWorkerOptions),
+		TargetPath:    "config/jvm_worker_options",
+		MergedContent: "-Xmx16g",
+		Resolved:      true,
+		Conflicts:     []ConfigConflict{},
+	})
+	mergePlan.Files = files
+
+	result, err := service.CreatePlanFromRequest(context.Background(), &CreatePlanRequest{
+		PrecheckRequest: PrecheckRequest{
+			ClusterID:     1,
+			TargetVersion: "2.3.12",
+		},
+		ConfigMergePlan: &mergePlan,
+	}, 7)
+	if err != nil {
+		t.Fatalf("CreatePlanFromRequest returned error: %v", err)
+	}
+	if result == nil || result.Plan == nil {
+		if result != nil && result.Precheck != nil {
+			t.Fatalf("expected plan to be created, issues: %+v", result.Precheck.Issues)
+		}
+		t.Fatal("expected plan to be created")
+	}
+}
+
+func TestService_CreatePlanFromRequest_variantMissingHostFailsClosed(t *testing.T) {
+	database := openTestDB(t)
+	repo := NewRepository(database)
+	service := newTwoHostVariantPlanningService(t, repo, variantJVMWorkerConfigs())
+	setVariantTestPackageProvider(t, service)
+
+	mergePlan := *mustResolvedVariantMergePlan(t, service)
+	files := make([]ConfigMergeFile, 0, len(mergePlan.Files))
+	for _, file := range mergePlan.Files {
+		if file.ConfigType == string(appconfig.ConfigTypeJVMWorkerOptions) && file.VariantKey == "variant-2" {
+			continue
+		}
+		files = append(files, file)
+	}
+	mergePlan.Files = files
+
+	result, err := service.CreatePlanFromRequest(context.Background(), &CreatePlanRequest{
+		PrecheckRequest: PrecheckRequest{
+			ClusterID:     1,
+			TargetVersion: "2.3.12",
+		},
+		ConfigMergePlan: &mergePlan,
+	}, 7)
+	if err != nil {
+		t.Fatalf("CreatePlanFromRequest returned error: %v", err)
+	}
+	if result == nil || result.Precheck == nil {
+		t.Fatal("expected precheck issues in result")
+	}
+	if result.Plan != nil {
+		t.Fatal("expected plan creation to be blocked")
+	}
+	assertIssueCode(t, result.Precheck.Issues, "config_merge_variant_missing_host")
+}
+
+func TestService_CreatePlanFromRequest_variantOverlapFailsClosed(t *testing.T) {
+	database := openTestDB(t)
+	repo := NewRepository(database)
+	service := newTwoHostVariantPlanningService(t, repo, variantJVMWorkerConfigs())
+	setVariantTestPackageProvider(t, service)
+
+	mergePlan := *mustResolvedVariantMergePlan(t, service)
+	files := make([]ConfigMergeFile, 0, len(mergePlan.Files))
+	for _, file := range mergePlan.Files {
+		if file.ConfigType == string(appconfig.ConfigTypeJVMWorkerOptions) && file.VariantKey == "variant-2" {
+			file.HostIDs = []uint{101}
+		}
+		files = append(files, file)
+	}
+	mergePlan.Files = files
+
+	result, err := service.CreatePlanFromRequest(context.Background(), &CreatePlanRequest{
+		PrecheckRequest: PrecheckRequest{
+			ClusterID:     1,
+			TargetVersion: "2.3.12",
+		},
+		ConfigMergePlan: &mergePlan,
+	}, 7)
+	if err != nil {
+		t.Fatalf("CreatePlanFromRequest returned error: %v", err)
+	}
+	if result == nil || result.Precheck == nil {
+		t.Fatal("expected precheck issues in result")
+	}
+	if result.Plan != nil {
+		t.Fatal("expected plan creation to be blocked")
+	}
+	assertIssueCode(t, result.Precheck.Issues, "config_merge_variant_overlap")
+}
+
 func createTestPackage(t *testing.T, files map[string]string) string {
 	t.Helper()
 	packagePath := filepath.Join(t.TempDir(), "apache-seatunnel-test-bin.tar.gz")

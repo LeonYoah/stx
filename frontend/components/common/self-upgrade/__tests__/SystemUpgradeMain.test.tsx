@@ -57,6 +57,7 @@ const {selfUpgrade} = vi.hoisted(() => ({
     getStatus: vi.fn(),
     getHistory: vi.fn(),
     execute: vi.fn(),
+    rolloutAgents: vi.fn(),
     check: vi.fn(),
     startDownload: vi.fn(),
     importOffline: vi.fn(),
@@ -131,6 +132,12 @@ beforeEach(() => {
   selfUpgrade.execute.mockResolvedValue({
     id: 't1',
     kind: 'execute',
+    status: 'upgrading',
+    cancellable: false,
+  });
+  selfUpgrade.rolloutAgents.mockResolvedValue({
+    id: 'r1',
+    kind: 'agent_rollout',
     status: 'upgrading',
     cancellable: false,
   });
@@ -317,6 +324,7 @@ describe('stage (download / import) blocked reasons', () => {
       'completed',
     ],
     ['docker', stagedStatus({deployment_type: 'docker'}), false, 'docker'],
+    ['kubernetes', stagedStatus({deployment_type: 'kubernetes'}), false, 'kubernetes'],
   ] as const)('%s', (_name, status, newer, expected) => {
     expect(stageBlockKind(status as StatusResponse, newer)).toBe(expected);
   });
@@ -366,6 +374,50 @@ describe('stage (download / import) blocked reasons', () => {
     expect(screen.getByTestId('self-upgrade-download')).toHaveAttribute(
       'aria-disabled',
       'true',
+    );
+  });
+});
+
+describe('SystemUpgradeMain Kubernetes mode and standalone Agent rollout', () => {
+  it('renders Helm upgrade guidance in Kubernetes mode and triggers outdated Agent rollout after confirm', async () => {
+    selfUpgrade.getStatus.mockResolvedValue(
+      stagedStatus({
+        deployment_type: 'kubernetes',
+        overall_status: 'available',
+        stage: {status: 'idle', progress: 0, assets: [], cancellable: false},
+        docker_compose_upgrade_cmd:
+          'helm upgrade stx oci://ghcr.io/leonyoah/charts/stx --version 1.0.1 -n ops --reuse-values',
+      }),
+    );
+
+    render(<SystemUpgradeMain />);
+    const guidance = await screen.findByTestId('container-upgrade-guidance');
+    expect(guidance.textContent).toContain('kubernetesMode');
+    expect(guidance.textContent).toContain(
+      'helm upgrade stx oci://ghcr.io/leonyoah/charts/stx --version 1.0.1 -n ops --reuse-values',
+    );
+    expect(screen.getByTestId('self-upgrade-deployment-mode').textContent).toBe(
+      'kubernetesMode',
+    );
+    expect(screen.getByTestId('self-upgrade-download')).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
+    expect(screen.getByTestId('self-upgrade-start')).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
+
+    const rolloutBtn = screen.getByTestId('self-upgrade-rollout-agents');
+    fireEvent.click(rolloutBtn);
+    expect(selfUpgrade.rolloutAgents).not.toHaveBeenCalled();
+
+    const dialog = screen.getByTestId('self-upgrade-rollout-confirm');
+    fireEvent.click(
+      within(dialog).getByTestId('self-upgrade-rollout-confirm-apply'),
+    );
+    await waitFor(() =>
+      expect(selfUpgrade.rolloutAgents).toHaveBeenCalledWith({mode: 'apply'}),
     );
   });
 });

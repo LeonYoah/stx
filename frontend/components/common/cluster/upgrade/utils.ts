@@ -31,6 +31,14 @@ import type {
 const VISUAL_CONFLICT_PREFIX = 'visual:';
 const VISUAL_DELETE_SENTINEL = '__ST_UPGRADE_DELETE_LINE__';
 
+export function getMergeFileKey(
+  file: Pick<ConfigMergeFile, 'config_type' | 'variant_key'>,
+): string {
+  return file.variant_key
+    ? `${file.config_type}::${file.variant_key}`
+    : file.config_type;
+}
+
 export interface MergeEditorRow {
   id: string;
   path: string;
@@ -171,8 +179,14 @@ function splitConfigLines(content: string): string[] {
   return normalized.split('\n');
 }
 
-function buildVisualConflictId(configType: string, rowIndex: number): string {
-  return `${VISUAL_CONFLICT_PREFIX}${configType}:${rowIndex}`;
+export function buildVisualConflictId(
+  configType: string,
+  rowIndex: number,
+  variantKey?: string,
+): string {
+  return variantKey
+    ? `${VISUAL_CONFLICT_PREFIX}${configType}@${variantKey}:${rowIndex}`
+    : `${VISUAL_CONFLICT_PREFIX}${configType}:${rowIndex}`;
 }
 
 function buildVisualConflictPath(
@@ -360,7 +374,7 @@ export function buildMergeEditorRows(file: ConfigMergeFile): MergeEditorRow[] {
   );
 
   return alignedRows.map((row, rowIndex) => {
-    const id = buildVisualConflictId(file.config_type, rowIndex);
+    const id = buildVisualConflictId(file.config_type, rowIndex, file.variant_key);
     const previous = visualConflictMap.get(id);
     const initial = getInitialResultLine(row, previous);
 
@@ -453,6 +467,48 @@ export function normalizeMergePlan(plan: ConfigMergePlan): ConfigMergePlan {
     conflict_count: conflictCount,
     files,
   };
+}
+
+export function unifyConfigVariants(
+  plan: ConfigMergePlan,
+  configType: string,
+  sourceFileKey: string,
+): ConfigMergePlan {
+  const sourceFile =
+    plan.files.find((file) => getMergeFileKey(file) === sourceFileKey) ||
+    plan.files.find((file) => file.config_type === configType);
+  if (!sourceFile) {
+    return normalizeMergePlan(plan);
+  }
+
+  const rows = buildMergeEditorRows(sourceFile).map((row, rowIndex) => ({
+    ...row,
+    id: buildVisualConflictId(configType, rowIndex),
+  }));
+  const unifiedFile = rebuildMergeFileFromRows(
+    {
+      ...sourceFile,
+      variant_key: undefined,
+      host_ids: undefined,
+      host_names: undefined,
+      is_default: undefined,
+    },
+    rows,
+  );
+
+  let replaced = false;
+  const nextFiles = plan.files.flatMap((file) => {
+    if (file.config_type !== configType) {
+      return [file];
+    }
+    if (replaced) {
+      return [];
+    }
+    replaced = true;
+    return [unifiedFile];
+  });
+
+  return normalizeMergePlan({...plan, files: nextFiles});
 }
 
 export function buildPlanStepMap(

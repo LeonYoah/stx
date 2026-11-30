@@ -299,6 +299,64 @@ func TestUpgradePlanCreateMergeStrategyResolvesPendingConflicts(t *testing.T) {
 	}
 }
 
+func TestUpgradePlanCreateMergeStrategyPreservesVariantMetadata(t *testing.T) {
+	requestFile := filepath.Join(t.TempDir(), "upgrade-plan.json")
+	requestBody := `{"target_version":"3.1.0","config_merge_plan":{"ready":false,"has_conflicts":true,"conflict_count":2,"files":[
+		{"config_type":"jvm_options","target_path":"config/jvm_options","variant_key":"default","host_ids":[101],"host_names":["node-a"],"is_default":true,"base_content":"-Xmx2g","local_content":"-Xmx16g","target_content":"-Xmx4g","merged_content":"<<<<<<< LOCAL [jvm_options@default:1-1]\n-Xmx16g\n||||||| BASE\n-Xmx2g\n=======\n-Xmx4g\n>>>>>>> TARGET [jvm_options@default:1-1]","conflict_count":1,"resolved":false,"conflicts":[{"id":"jvm_options@default:1-1","config_type":"jvm_options","path":"line 1","base_value":"-Xmx2g","local_value":"-Xmx16g","target_value":"-Xmx4g","status":"pending"}]},
+		{"config_type":"jvm_options","target_path":"config/jvm_options","variant_key":"variant-2","host_ids":[102],"host_names":["node-b"],"base_content":"-Xmx2g","local_content":"-Xmx32g","target_content":"-Xmx4g","merged_content":"<<<<<<< LOCAL [jvm_options@variant-2:1-1]\n-Xmx32g\n||||||| BASE\n-Xmx2g\n=======\n-Xmx4g\n>>>>>>> TARGET [jvm_options@variant-2:1-1]","conflict_count":1,"resolved":false,"conflicts":[{"id":"jvm_options@variant-2:1-1","config_type":"jvm_options","path":"line 1","base_value":"-Xmx2g","local_value":"-Xmx32g","target_value":"-Xmx4g","status":"pending"}]}
+	]}}`
+	if err := os.WriteFile(requestFile, []byte(requestBody), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path == "/api/v1/capabilities" {
+			writeUpgradeCapabilities(t, writer, "stupgrade.plan.create", "R0")
+			return
+		}
+		var body map[string]any
+		if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		plan, _ := body["config_merge_plan"].(map[string]any)
+		if plan["ready"] != true || plan["has_conflicts"] != false {
+			t.Fatalf("合并计划未被策略解决: %#v", plan)
+		}
+		files, _ := plan["files"].([]any)
+		if len(files) != 2 {
+			t.Fatalf("expected 2 variant files, got %#v", files)
+		}
+		first, _ := files[0].(map[string]any)
+		second, _ := files[1].(map[string]any)
+		if first["variant_key"] != "default" || first["is_default"] != true {
+			t.Fatalf("default variant metadata lost: %#v", first)
+		}
+		if ids, _ := first["host_ids"].([]any); len(ids) != 1 || ids[0] != float64(101) {
+			t.Fatalf("default variant host_ids lost: %#v", first["host_ids"])
+		}
+		if second["variant_key"] != "variant-2" {
+			t.Fatalf("variant-2 metadata lost: %#v", second)
+		}
+		if ids, _ := second["host_ids"].([]any); len(ids) != 1 || ids[0] != float64(102) {
+			t.Fatalf("variant-2 host_ids lost: %#v", second["host_ids"])
+		}
+		if merged, _ := first["merged_content"].(string); merged != "-Xmx16g" {
+			t.Fatalf("default variant should resolve to its local content: %q", merged)
+		}
+		if merged, _ := second["merged_content"].(string); merged != "-Xmx32g" {
+			t.Fatalf("variant-2 should resolve to its local content: %q", merged)
+		}
+		_ = json.NewEncoder(writer).Encode(map[string]any{"data": map[string]any{"plan": map[string]any{"id": 18}}})
+	}))
+	defer server.Close()
+
+	store := newExecutionTestStore(t, server.URL, "test-token")
+	stdout, stderr, exitCode := runUpgradeCommand(t, store,
+		"upgrade", "plan", "create", "8", "--request-file", requestFile, "--merge-strategy", "keep-local")
+	if exitCode != int(clioutput.ExitSuccess) {
+		t.Fatalf("多变体合并策略建计划失败: code=%d stdout=%s stderr=%s", exitCode, stdout, stderr)
+	}
+}
+
 func TestUpgradePlanCreateMergeStrategyRejectsInvalidValue(t *testing.T) {
 	requestFile := filepath.Join(t.TempDir(), "upgrade-plan.json")
 	requestBody := `{"target_version":"3.1.0","config_merge_plan":{"ready":false,"has_conflicts":true,"conflict_count":0,"files":[]}}`

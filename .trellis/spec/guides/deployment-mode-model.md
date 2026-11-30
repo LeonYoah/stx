@@ -45,3 +45,5 @@
 - **`in_cluster` 认证**只在 `k8s.DetectLocalRuntime().InPod` 为真时允许使用。STX 所在集群由 `EnsureLocalCluster` 幂等登记；用户删除这台主机后，会写入 `data/k8s-local-cluster.dismissed` 标记，之后启动时不再自动重建。
 - **访问方式**不作为主表单上的平级选项。默认值按认证方式推断：`in_cluster` 认证对应 `in_cluster`（直连集群网络），其他认证方式对应 `external`（集群外入口）。用户要改时，到折叠的高级选项里改。
 - **不提供 apiserver 代理访问模式**：控制面 RBAC（包括 Go 模板、前端模板和 Helm `rbac.yaml`）一律不包含 `pods/proxy` 和 `services/proxy`，这一点由 `rbac_templates_test.go` 和 `deploy/helm/stx/chart_test.go` 守护。
+- **Helm 持久化布局契约**：单个数据 PVC 按 subPath 挂载——根挂 `/opt/stx/data`，`lib/packages`→`/opt/stx/lib/packages`、`lib/plugins`→`/opt/stx/lib/plugins`、`logs`→`/opt/stx/logs`；镜像自带的 `/opt/stx/lib` 其余内容（agent、proxy jar）一律不持久化，保证升级后种子文件刷新。
+- **内置数据库仅试用定位**：Helm 内置 MySQL/PostgreSQL（`mysql.enabled` / `postgresql.enabled`，互斥）面向试用与小规模部署，无 HA/备份；生产一律用外部数据库（`database.type=mysql|postgres`）。

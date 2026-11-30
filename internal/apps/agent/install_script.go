@@ -574,6 +574,28 @@ parse_args() {
                 fi
                 AGENT_IP="$1"
                 ;;
+            --control-plane=*)
+                CONTROL_PLANE_ADDR="${1#*=}"
+                ;;
+            --control-plane)
+                shift
+                if [ $# -eq 0 ]; then
+                    log_error "--control-plane requires a value"
+                    exit 1
+                fi
+                CONTROL_PLANE_ADDR="$1"
+                ;;
+            --grpc-addr=*)
+                GRPC_ADDR="${1#*=}"
+                ;;
+            --grpc-addr)
+                shift
+                if [ $# -eq 0 ]; then
+                    log_error "--grpc-addr requires a value"
+                    exit 1
+                fi
+                GRPC_ADDR="$1"
+                ;;
             -h|--help)
                 print_usage
                 exit 0

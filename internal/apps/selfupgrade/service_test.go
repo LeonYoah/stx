@@ -179,16 +179,29 @@ func TestStatusDeploymentType(t *testing.T) {
 func TestKubernetesModeDetection(t *testing.T) {
 	t.Setenv("KUBERNETES_SERVICE_HOST", "10.96.0.1")
 	t.Setenv("STX_RUNTIME_MODE", "docker")
+	t.Setenv("STX_HELM_RELEASE", "my-stx")
+	t.Setenv("STX_POD_NAMESPACE", "stx-prod")
 	dir := t.TempDir()
 	s := NewService(filepath.Join(dir, "data"))
 	s.mockMode = false
+	s.checked = true
+	s.updateAvailable = true
+	s.latestVersion = "1.7.0"
 
 	status := s.Status()
 	if status.DeploymentType != "kubernetes" {
 		t.Fatalf("expected deployment_type=kubernetes, got %s", status.DeploymentType)
 	}
-	if !strings.Contains(status.DockerComposeUpgradeCmd, "helm upgrade") {
-		t.Fatalf("expected helm upgrade hint, got %s", status.DockerComposeUpgradeCmd)
+	wantCmd := "helm upgrade my-stx oci://ghcr.io/leonyoah/charts/stx --version 1.7.0 -n stx-prod --reuse-values"
+	if status.DockerComposeUpgradeCmd != wantCmd {
+		t.Fatalf("expected %q, got %q", wantCmd, status.DockerComposeUpgradeCmd)
+	}
+
+	if _, err := s.StartDownload(context.Background(), StageDownloadRequest{}); err == nil || !strings.Contains(err.Error(), "helm upgrade my-stx") {
+		t.Fatalf("expected kubernetes helm guidance on StartDownload, got %v", err)
+	}
+	if _, err := s.Execute(context.Background(), ExecuteRequest{Mode: ExecModeApply}); err == nil || !strings.Contains(err.Error(), "helm upgrade my-stx") {
+		t.Fatalf("expected kubernetes helm guidance on Execute, got %v", err)
 	}
 }
 

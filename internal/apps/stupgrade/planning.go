@@ -79,6 +79,12 @@ type ConfigProvider interface {
 	GetByCluster(ctx context.Context, clusterID uint) ([]*appconfig.ConfigInfo, error)
 }
 
+// ConfigStoreSyncer 定义升级完成后把合并结果回写到 STX configs 表的能力。
+// ConfigStoreSyncer writes the merged upgrade result back into the STX configs store.
+type ConfigStoreSyncer interface {
+	SyncUpgradedClusterConfigs(ctx context.Context, clusterID uint, items []appconfig.UpgradeConfigSyncItem, comment string, userID uint) error
+}
+
 // RunPrecheck 运行集群升级预检查。
 // RunPrecheck runs the cluster upgrade precheck.
 func (s *Service) RunPrecheck(ctx context.Context, req *PrecheckRequest) (*PrecheckResult, error) {
@@ -140,20 +146,13 @@ func (s *Service) RunPrecheck(ctx context.Context, req *PrecheckRequest) (*Prech
 	result.ConnectorManifest = &connectorManifest
 	result.Issues = append(result.Issues, connectorIssues...)
 
-	sourceInstallDirs := make([]string, 0, len(nodeTargets))
-	for _, target := range nodeTargets {
-		if strings.TrimSpace(target.SourceInstallDir) == "" {
-			continue
-		}
-		sourceInstallDirs = append(sourceInstallDirs, target.SourceInstallDir)
-	}
 	configMergePlan, configIssues, err := s.buildConfigMergePlan(
 		ctx,
 		req.ClusterID,
 		string(clusterInfo.DeploymentMode),
 		targetVersion,
 		packageManifest.LocalPath,
-		sourceInstallDirs,
+		nodeTargets,
 	)
 	if err != nil {
 		return nil, err
@@ -180,21 +179,7 @@ func (s *Service) CreatePlanFromRequest(ctx context.Context, req *CreatePlanRequ
 	if req.ConfigMergePlan != nil {
 		mergePlan = req.ConfigMergePlan
 	}
-	if mergePlan == nil {
-		precheck.Issues = append(precheck.Issues, blockingIssue(
-			CheckCategoryConfig,
-			"config_merge_plan_missing",
-			locale.Pick(ctx, "生成升级计划前必须提供配置合并计划", "config merge plan is required before plan creation"),
-			nil,
-		))
-	} else if !mergePlan.Ready || mergePlan.HasConflicts {
-		precheck.Issues = append(precheck.Issues, blockingIssue(
-			CheckCategoryConfig,
-			"config_merge_plan_unresolved",
-			locale.Pick(ctx, "配置合并计划仍包含未解决冲突", "config merge plan still contains unresolved conflicts"),
-			map[string]string{"conflict_count": fmt.Sprintf("%d", mergePlan.ConflictCount)},
-		))
-	}
+	precheck.Issues = append(precheck.Issues, validateConfigMergePlan(ctx, mergePlan, precheck.NodeTargets)...)
 	precheck.ConfigMergePlan = mergePlan
 	precheck.Ready = !hasBlockingIssues(precheck.Issues)
 	if !precheck.Ready {
@@ -226,6 +211,141 @@ func (s *Service) CreatePlanFromRequest(ctx context.Context, req *CreatePlanRequ
 		return nil, err
 	}
 	return &CreatePlanResult{Precheck: precheck, Plan: plan}, nil
+}
+
+// validateConfigMergePlan 对最终采用的合并计划做失败关闭校验：
+// 除了 ready/has_conflicts 与逐文件未决冲突检查，还校验变体覆盖完整性——
+// 同一配置类型不允许出现两个集群级文件、同一主机不能同时属于两个变体，
+// 且没有集群级文件时每个目标主机都必须被某个变体覆盖。
+// validateConfigMergePlan fail-closes the merge plan used for plan creation: beyond
+// ready/has_conflicts and per-file unresolved conflict checks it validates variant
+// coverage — a config type may not have two cluster-wide files, a host may not belong
+// to two variants, and without a cluster-wide file every target host must be covered.
+func validateConfigMergePlan(ctx context.Context, mergePlan *ConfigMergePlan, nodeTargets []NodeTarget) []BlockingIssue {
+	issues := make([]BlockingIssue, 0)
+	if mergePlan == nil {
+		return append(issues, blockingIssue(
+			CheckCategoryConfig,
+			"config_merge_plan_missing",
+			locale.Pick(ctx, "生成升级计划前必须提供配置合并计划", "config merge plan is required before plan creation"),
+			nil,
+		))
+	}
+
+	unresolvedEmitted := false
+	appendUnresolved := func(conflictCount int) {
+		if unresolvedEmitted {
+			return
+		}
+		unresolvedEmitted = true
+		issues = append(issues, blockingIssue(
+			CheckCategoryConfig,
+			"config_merge_plan_unresolved",
+			locale.Pick(ctx, "配置合并计划仍包含未解决冲突", "config merge plan still contains unresolved conflicts"),
+			map[string]string{"conflict_count": fmt.Sprintf("%d", conflictCount)},
+		))
+	}
+	if !mergePlan.Ready || mergePlan.HasConflicts {
+		appendUnresolved(mergePlan.ConflictCount)
+	}
+	for _, file := range mergePlan.Files {
+		if !file.Resolved || file.ConflictCount > 0 || containsConflictMarkers(file.MergedContent) {
+			appendUnresolved(file.ConflictCount)
+		}
+	}
+
+	filesByType := make(map[string][]ConfigMergeFile)
+	for _, file := range mergePlan.Files {
+		filesByType[file.ConfigType] = append(filesByType[file.ConfigType], file)
+	}
+	sortedTypes := make([]string, 0, len(filesByType))
+	for configType := range filesByType {
+		sortedTypes = append(sortedTypes, configType)
+	}
+	sort.Strings(sortedTypes)
+
+	targetHostIDs := make([]uint, 0, len(nodeTargets))
+	seenTargetHost := make(map[uint]struct{}, len(nodeTargets))
+	for _, target := range nodeTargets {
+		if target.HostID == 0 {
+			continue
+		}
+		if _, ok := seenTargetHost[target.HostID]; ok {
+			continue
+		}
+		seenTargetHost[target.HostID] = struct{}{}
+		targetHostIDs = append(targetHostIDs, target.HostID)
+	}
+	sort.Slice(targetHostIDs, func(i, j int) bool { return targetHostIDs[i] < targetHostIDs[j] })
+
+	for _, configType := range sortedTypes {
+		files := filesByType[configType]
+		clusterWideCount := 0
+		coverage := make(map[uint]int)
+		for _, file := range files {
+			if len(file.HostIDs) == 0 {
+				clusterWideCount++
+				continue
+			}
+			for _, hostID := range file.HostIDs {
+				coverage[hostID]++
+			}
+		}
+		if clusterWideCount > 1 {
+			issues = append(issues, blockingIssue(
+				CheckCategoryConfig,
+				"config_merge_variant_ambiguous",
+				locale.Pick(ctx, fmt.Sprintf("配置 %s 存在 %d 个集群级合并文件，无法确定唯一生效版本", configType, clusterWideCount), fmt.Sprintf("config %s has %d cluster-wide merge files; the effective version is ambiguous", configType, clusterWideCount)),
+				map[string]string{"config_type": configType},
+			))
+		}
+		overlapHostIDs := make([]uint, 0)
+		for hostID, count := range coverage {
+			if count > 1 {
+				overlapHostIDs = append(overlapHostIDs, hostID)
+			}
+		}
+		if len(overlapHostIDs) > 0 {
+			sort.Slice(overlapHostIDs, func(i, j int) bool { return overlapHostIDs[i] < overlapHostIDs[j] })
+			issues = append(issues, blockingIssue(
+				CheckCategoryConfig,
+				"config_merge_variant_overlap",
+				locale.Pick(ctx, fmt.Sprintf("配置 %s 的主机 %s 同时属于多个变体，无法确定生效版本", configType, joinHostIDs(overlapHostIDs)), fmt.Sprintf("config %s covers host(s) %s in multiple variants; the effective version is ambiguous", configType, joinHostIDs(overlapHostIDs))),
+				map[string]string{
+					"config_type": configType,
+					"host_ids":    joinHostIDs(overlapHostIDs),
+				},
+			))
+		}
+		if clusterWideCount == 0 && len(targetHostIDs) > 0 {
+			missingHostIDs := make([]uint, 0)
+			for _, hostID := range targetHostIDs {
+				if coverage[hostID] == 0 {
+					missingHostIDs = append(missingHostIDs, hostID)
+				}
+			}
+			if len(missingHostIDs) > 0 {
+				issues = append(issues, blockingIssue(
+					CheckCategoryConfig,
+					"config_merge_variant_missing_host",
+					locale.Pick(ctx, fmt.Sprintf("配置 %s 的变体未覆盖目标主机 %s，升级后这些主机将无法确定配置版本", configType, joinHostIDs(missingHostIDs)), fmt.Sprintf("config %s variants do not cover target host(s) %s; those hosts would have no effective version after upgrade", configType, joinHostIDs(missingHostIDs))),
+					map[string]string{
+						"config_type": configType,
+						"host_ids":    joinHostIDs(missingHostIDs),
+					},
+				))
+			}
+		}
+	}
+	return issues
+}
+
+func joinHostIDs(hostIDs []uint) string {
+	parts := make([]string, 0, len(hostIDs))
+	for _, hostID := range hostIDs {
+		parts = append(parts, fmt.Sprintf("%d", hostID))
+	}
+	return strings.Join(parts, ",")
 }
 
 func (s *Service) ensurePlanningDependencies() error {
@@ -557,7 +677,7 @@ func (s *Service) buildConfigMergePlan(
 	clusterID uint,
 	deploymentMode string,
 	targetVersion, packagePath string,
-	sourceInstallDirs []string,
+	nodeTargets []NodeTarget,
 ) (ConfigMergePlan, []BlockingIssue, error) {
 	plan := ConfigMergePlan{Files: make([]ConfigMergeFile, 0), GeneratedAt: time.Now()}
 	issues := make([]BlockingIssue, 0)
@@ -575,7 +695,14 @@ func (s *Service) buildConfigMergePlan(
 		return plan, issues, nil
 	}
 
-	dbInputs, inputIssues := buildConfigMergeInputs(configs)
+	sourceInstallDirs := make([]string, 0, len(nodeTargets))
+	for _, target := range nodeTargets {
+		if strings.TrimSpace(target.SourceInstallDir) == "" {
+			continue
+		}
+		sourceInstallDirs = append(sourceInstallDirs, target.SourceInstallDir)
+	}
+	dbInputs, inputIssues := buildConfigMergeInputsForTargets(ctx, configs, nodeTargets)
 	issues = append(issues, inputIssues...)
 
 	// 先探测目标包内容：包含 DB 已有路径 + 部署模式可能补齐的路径。
@@ -630,10 +757,16 @@ func (s *Service) buildConfigMergePlan(
 		plan.Files = append(plan.Files, buildConfigMergeFile(input, targetContent))
 	}
 	sort.Slice(plan.Files, func(i, j int) bool {
-		if plan.Files[i].ConfigType == plan.Files[j].ConfigType {
-			return plan.Files[i].TargetPath < plan.Files[j].TargetPath
+		if plan.Files[i].ConfigType != plan.Files[j].ConfigType {
+			return plan.Files[i].ConfigType < plan.Files[j].ConfigType
 		}
-		return plan.Files[i].ConfigType < plan.Files[j].ConfigType
+		if plan.Files[i].IsDefault != plan.Files[j].IsDefault {
+			return plan.Files[i].IsDefault
+		}
+		if plan.Files[i].VariantKey != plan.Files[j].VariantKey {
+			return plan.Files[i].VariantKey < plan.Files[j].VariantKey
+		}
+		return plan.Files[i].TargetPath < plan.Files[j].TargetPath
 	})
 	plan.ConflictCount = 0
 	for _, file := range plan.Files {

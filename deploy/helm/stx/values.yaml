@@ -37,7 +37,7 @@ frontend:
 
 persistence:
   enabled: true
-  size: 10Gi
+  size: 50Gi
   storageClass: ""
   existingClaim: ""
 
@@ -49,6 +49,36 @@ database:
   username: ""
   existingSecret: ""
   passwordKey: password
+
+mysql:
+  enabled: false
+  image:
+    repository: mysql
+    tag: "8.4"
+    pullPolicy: IfNotPresent
+  auth:
+    existingSecret: ""
+  persistence:
+    enabled: true
+    size: 20Gi
+    storageClass: ""
+    existingClaim: ""
+  resources: {}
+
+postgresql:
+  enabled: false
+  image:
+    repository: postgres
+    tag: "16-alpine"
+    pullPolicy: IfNotPresent
+  auth:
+    existingSecret: ""
+  persistence:
+    enabled: true
+    size: 20Gi
+    storageClass: ""
+    existingClaim: ""
+  resources: {}
 
 auth:
   existingSecret: ""
@@ -63,6 +93,14 @@ service:
   type: ClusterIP
   frontendPort: 17880
   nodePort: ""
+
+grpc:
+  externalAddr: ""
+  service:
+    type: ClusterIP
+    port: 17890
+    nodePort: ""
+    annotations: {}
 
 ingress:
   enabled: false

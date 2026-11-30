@@ -236,11 +236,48 @@ export type GetHostResponse = BackendResponse<HostInfo>;
 export type UpdateHostResponse = BackendResponse<HostInfo>;
 export type DeleteHostResponse = BackendResponse<null>;
 
+export interface AgentEndpointExposeCommands {
+  node_port: string;
+  load_balancer: string;
+}
+
+export interface AgentEndpointStatus {
+  http_url: string;
+  http_source: string;
+  http_cluster_internal: boolean;
+  grpc_addr: string;
+  grpc_source: string;
+  grpc_exposed: boolean;
+  in_kubernetes: boolean;
+  helm_release?: string;
+  namespace?: string;
+  service_name?: string;
+  service_type?: string;
+  service_port?: number;
+  service_node_port?: number;
+  service_load_balancer?: string;
+  service_probe_error?: string;
+  override_http_url: string;
+  override_grpc_addr: string;
+  suggested_http_url?: string;
+  needs_setup: boolean;
+  expose_commands?: AgentEndpointExposeCommands;
+  warnings?: string[];
+}
+
+export interface UpdateAgentEndpointRequest {
+  external_url: string;
+  grpc_addr: string;
+}
+
 export interface InstallCommandData {
   command: string;
+  endpoint?: AgentEndpointStatus;
 }
 
 export type GetInstallCommandResponse = BackendResponse<InstallCommandData>;
+export type GetAgentEndpointResponse = BackendResponse<AgentEndpointStatus>;
+export type UpdateAgentEndpointResponse = BackendResponse<AgentEndpointStatus>;
 
 export interface AssociatedCluster {
   id: number;

@@ -242,6 +242,23 @@ func (s *Service) cpAgentLibDir() string {
 	return filepath.Join(".", "lib", "agent")
 }
 
+func (s *Service) cpLibDir() string {
+	return filepath.Dir(s.cpAgentLibDir())
+}
+
+func (s *Service) proxyJarsFor(target string) []string {
+	if dir, err := s.versionStagingDir(target); err == nil {
+		if jars, _ := filepath.Glob(filepath.Join(dir, "lib", "stx-java-proxy-*.jar")); len(jars) > 0 {
+			return jars
+		}
+		if jars, _ := filepath.Glob(filepath.Join(dir, "stx-java-proxy-*.jar")); len(jars) > 0 {
+			return jars
+		}
+	}
+	jars, _ := filepath.Glob(filepath.Join(s.cpLibDir(), "stx-java-proxy-*.jar"))
+	return jars
+}
+
 func sha256File(path string) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -598,28 +615,16 @@ func summarizeProxyRestarts(list []proxyRestartEntry) (string, string) {
 	return worst, strings.Join(parts, "; ")
 }
 
-// rolloutProxyJars 把 stx-java-proxy jar 下发到已升级的节点（替换并备份），并重启该节点上运行中的 proxy；
-// 重启失败时 Agent 会恢复备份 jar 再拉起。只涉及 STX 自身的 proxy 进程，不触碰 SeaTunnel。
-// rolloutProxyJars pushes stx-java-proxy jars to upgraded nodes (replace with backup) and restarts the node's running
-// proxies; if a restart fails the Agent restores the backup jars and starts it again. Only STX's own proxy processes
-// are touched, never SeaTunnel.
 func (s *Service) rolloutProxyJars(ctx context.Context, taskID, target string, fleet AgentFleet, opts RolloutOptions) (string, bool) {
-	dir, err := s.versionStagingDir(target)
-	if err != nil {
-		return err.Error(), true
-	}
-	jars, _ := filepath.Glob(filepath.Join(dir, "lib", "stx-java-proxy-*.jar"))
-	if len(jars) == 0 {
-		jars, _ = filepath.Glob(filepath.Join(dir, "stx-java-proxy-*.jar"))
-	}
+	jars := s.proxyJarsFor(target)
 	nodes := s.taskAgentNodes(taskID)
 	if len(jars) == 0 {
 		for _, n := range nodes {
 			s.updateAgentNode(taskID, n.HostID, func(st *AgentNodeUpgrade) {
-				st.ProxyStatus, st.ProxyMessage = ProxySkipped, locale.Pick(ctx, "升级包中没有 proxy jar", "no proxy jar in upgrade package")
+				st.ProxyStatus, st.ProxyMessage = ProxySkipped, locale.Pick(ctx, "未找到可用的 proxy jar", "no proxy jar found")
 			})
 		}
-		return "no proxy jar in upgrade package", false
+		return "no proxy jar found", false
 	}
 	updated, failed, skipped, restarted, restartIssues := 0, 0, 0, 0, 0
 	for _, n := range nodes {
@@ -831,11 +836,7 @@ func (s *Service) HandleAgentReady(ctx context.Context, hostID uint) {
 		if s.upgradeAgentNode(runCtx, entry.TaskID, entry.TargetVersion, n, fleet, opts) != NodeUpgradeSucceeded {
 			return
 		}
-		dir, err := s.versionStagingDir(entry.TargetVersion)
-		if err != nil {
-			return
-		}
-		jars, _ := filepath.Glob(filepath.Join(dir, "lib", "stx-java-proxy-*.jar"))
+		jars := s.proxyJarsFor(entry.TargetVersion)
 		if len(jars) == 0 {
 			return
 		}
@@ -843,6 +844,197 @@ func (s *Service) HandleAgentReady(ctx context.Context, hostID uint) {
 		r := s.pushProxyJars(runCtx, st, entry.TargetVersion, jars, fleet, opts)
 		s.updateAgentNode(entry.TaskID, hostID, func(st *AgentNodeUpgrade) { r.apply(st) })
 	}()
+}
+
+func (s *Service) RolloutOutdatedAgents(ctx context.Context, req RolloutAgentsRequest) (*TaskState, error) {
+	fleet, _ := s.fleetAndOptions()
+	if fleet == nil {
+		return nil, fmt.Errorf("%w: agent fleet is not available", ErrInvalidRequest)
+	}
+	target := stxversion.Current().Version
+	dryRun := req.DryRun || strings.EqualFold(strings.TrimSpace(req.Mode), ExecModeDryRun)
+	execMode := ExecModeApply
+	if dryRun {
+		execMode = ExecModeDryRun
+	}
+	_, outdated := s.agentVersions(ctx, target)
+	if outdated == 0 && !dryRun {
+		return nil, ErrAlreadyLatest
+	}
+
+	s.mu.Lock()
+	if s.task != nil && s.task.Status == StatusUpgrading {
+		s.mu.Unlock()
+		return nil, ErrConcurrentUpgrade
+	}
+	now := time.Now().UTC()
+	taskID := "agent-rollout-" + now.Format("20060102150405.000")
+	steps := []StepState{
+		{Code: StepAgent, Label: "Agent", Status: StepPending},
+		{Code: StepProxy, Label: "Proxy (stx-java-proxy-*.jar)", Status: StepPending},
+		{Code: StepVerify, Label: locale.Pick(ctx, "版本校验", "Verify"), Status: StepPending},
+	}
+	task := &TaskState{
+		ID:            taskID,
+		Kind:          "agent_rollout",
+		ExecutionMode: execMode,
+		DryRun:        dryRun,
+		Status:        StatusUpgrading,
+		TargetVersion: target,
+		CurrentStep:   StepAgent,
+		Steps:         steps,
+		Cancellable:   true,
+		StartedAt:     &now,
+	}
+	s.task = task
+	runCtx, cancel := context.WithCancel(locale.WithLocale(context.Background(), locale.FromContext(ctx)))
+	s.cancelF = cancel
+	cp := *task
+	cp.Steps = append([]StepState(nil), task.Steps...)
+	s.mu.Unlock()
+
+	s.taskWg.Add(1)
+	go func() {
+		defer s.taskWg.Done()
+		s.runAgentRollout(runCtx, taskID, target, !dryRun)
+	}()
+	return &cp, nil
+}
+
+func (s *Service) runAgentRollout(ctx context.Context, taskID, target string, apply bool) {
+	fleet, opts := s.fleetAndOptions()
+	partial := false
+
+	s.markStepRunning(taskID, StepAgent)
+	if !apply {
+		msg := s.planAgentsDryRun(ctx, taskID, target)
+		s.markStepDone(taskID, StepAgent, StepSucceeded, msg)
+		s.markStepRunning(taskID, StepProxy)
+		s.markStepDone(taskID, StepProxy, StepSucceeded, locale.Pick(ctx, "演练模式：将同步控制面内置 proxy jar", "dry-run: would push bundled proxy jars"))
+		s.markStepRunning(taskID, StepVerify)
+		s.markStepDone(taskID, StepVerify, StepSucceeded, locale.Pick(ctx, "演练模式：未实际变更节点", "dry-run: no nodes changed"))
+		s.finishAgentRollout(ctx, taskID, target, false)
+		return
+	}
+
+	if ctx.Err() != nil {
+		s.failExecute(taskID, StepAgent, ErrCancelled, CodeCancelled, "agent rollout cancelled")
+		return
+	}
+	agentMsg, agentPartial, err := s.rolloutAgents(ctx, taskID, target, fleet, opts)
+	if err != nil {
+		s.failExecute(taskID, StepAgent, err, CodeStepFailAgent, err.Error())
+		return
+	}
+	if agentPartial {
+		partial = true
+		s.markStepDone(taskID, StepAgent, StepPartial, agentMsg)
+	} else {
+		s.markStepDone(taskID, StepAgent, StepSucceeded, agentMsg)
+	}
+
+	if ctx.Err() != nil {
+		s.failExecute(taskID, StepProxy, ErrCancelled, CodeCancelled, "agent rollout cancelled")
+		return
+	}
+	s.markStepRunning(taskID, StepProxy)
+	proxyMsg, proxyPartial := s.rolloutProxyJars(ctx, taskID, target, fleet, opts)
+	if proxyPartial {
+		partial = true
+		s.markStepDone(taskID, StepProxy, StepPartial, proxyMsg)
+	} else {
+		s.markStepDone(taskID, StepProxy, StepSucceeded, proxyMsg)
+	}
+
+	s.markStepRunning(taskID, StepVerify)
+	_, remainingOutdated := s.agentVersions(ctx, target)
+	if remainingOutdated > 0 {
+		partial = true
+		s.markStepDone(taskID, StepVerify, StepPartial, locale.Pick(ctx,
+			fmt.Sprintf("仍有 %d 个节点未到 %s（离线节点将在重连后自动补升）", remainingOutdated, target),
+			fmt.Sprintf("%d node(s) still not on %s (offline nodes will catch up on reconnect)", remainingOutdated, target),
+		))
+	} else {
+		s.markStepDone(taskID, StepVerify, StepSucceeded, locale.Pick(ctx,
+			fmt.Sprintf("所有节点已同步至 %s", target),
+			fmt.Sprintf("all nodes synced to %s", target),
+		))
+	}
+	s.finishAgentRollout(ctx, taskID, target, partial)
+}
+
+func (s *Service) markStepRunning(taskID, code string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.task == nil || s.task.ID != taskID {
+		return
+	}
+	now := time.Now().UTC()
+	s.task.CurrentStep = code
+	for i := range s.task.Steps {
+		if s.task.Steps[i].Code == code {
+			s.task.Steps[i].Status = StepRunning
+			s.task.Steps[i].StartedAt = &now
+		}
+	}
+}
+
+func (s *Service) markStepDone(taskID, code, status, msg string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.task == nil || s.task.ID != taskID {
+		return
+	}
+	now := time.Now().UTC()
+	for i := range s.task.Steps {
+		if s.task.Steps[i].Code == code {
+			s.task.Steps[i].Status = status
+			s.task.Steps[i].Message = msg
+			s.task.Steps[i].EndedAt = &now
+		}
+	}
+}
+
+func (s *Service) finishAgentRollout(ctx context.Context, taskID, target string, partial bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.task == nil || s.task.ID != taskID {
+		return
+	}
+	now := time.Now().UTC()
+	s.task.Status = StatusSucceeded
+	s.task.Cancellable = false
+	s.task.CompletedAt = &now
+	s.cancelF = nil
+
+	durationMs := int64(0)
+	started := now
+	if s.task.StartedAt != nil {
+		started = *s.task.StartedAt
+		durationMs = now.Sub(started).Milliseconds()
+	}
+	status := StatusSucceeded
+	failureReason := ""
+	if partial {
+		failureReason = locale.Pick(ctx, "部分节点未完成同步（离线节点将在重连后自动补升）", "some nodes did not reach the target version yet; offline nodes will catch up on reconnect")
+	}
+	rec := UpgradeHistoryRecord{
+		ID:             s.task.ID,
+		StartedAt:      started,
+		CompletedAt:    now,
+		DurationMs:     durationMs,
+		FromVersion:    stxversion.Current().Version,
+		TargetVersion:  target,
+		Mode:           "agent_rollout",
+		DeploymentType: currentDeploymentType(),
+		Status:         status,
+		FailureReason:  failureReason,
+		ExecutionMode:  s.task.ExecutionMode,
+		DryRun:         s.task.DryRun,
+		Steps:          append([]StepState(nil), s.task.Steps...),
+		AgentNodes:     append([]AgentNodeUpgrade(nil), s.task.AgentNodes...),
+	}
+	s.recordHistoryLocked(rec)
 }
 
 // planAgentsDryRun 在演练模式下列出各节点将会如何处理，不做任何变更。

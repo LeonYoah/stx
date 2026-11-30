@@ -212,6 +212,11 @@ type ExecuteRequest struct {
 	Apply bool `json:"apply,omitempty"`
 }
 
+type RolloutAgentsRequest struct {
+	Mode   string `json:"mode,omitempty"`
+	DryRun bool   `json:"dry_run,omitempty"`
+}
+
 func (r ExecuteRequest) ResolveMode() (string, error) {
 	switch r.Mode {
 	case ExecModeApply:

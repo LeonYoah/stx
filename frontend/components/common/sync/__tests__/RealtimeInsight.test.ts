@@ -15,9 +15,6 @@
  * limitations under the License.
  */
 
-// 实时诊断入口与配色工具的单元测试
-// Unit tests for realtime insight entry and tone helpers
-
 import {describe, expect, it} from 'vitest';
 import {backpressureTone, latestVertexBusy} from '../job-detail/dag-model';
 import {getObservabilityMode, getRealtimeEntry} from '../sync-studio-utils';
@@ -79,6 +76,21 @@ describe('getRealtimeEntry', () => {
   it('has no deep link without a cluster id', () => {
     expect(getRealtimeEntry(job({submit_spec: {}})).webuiPath).toBe('');
     expect(getRealtimeEntry(null).webuiPath).toBe('');
+  });
+
+  it('disables realtime entry and webuiPath for kubernetes_application jobs', () => {
+    const entry = getRealtimeEntry(
+      job({
+        submit_spec: {
+          cluster_id: 21,
+          execution_backend: 'kubernetes_application',
+          observability: {injected: true, supported: true},
+        },
+      }),
+    );
+    expect(entry.supported).toBe(false);
+    expect(entry.injected).toBe(false);
+    expect(entry.webuiPath).toBe('');
   });
 });
 
@@ -149,8 +161,6 @@ describe('job event timeline helpers', () => {
         ],
       }),
     ).toBe('seatunnel_test.public.cdc_orders · +remark, -old');
-    // MySQL CDC 实测形状：删列的 column 是字符串，增列 / 改列带 sourceType。
-    // Real MySQL CDC shapes: DROP carries the column as a string, ADD / MODIFY include sourceType.
     expect(
       schemaChangeSummary({
         tableIdentifier: {databaseName: 'stx_demo', tableName: 'customers'},

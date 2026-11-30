@@ -17,12 +17,6 @@
 
 'use client';
 
-/**
- * 集群详情「运维」Tab：以 Arc SegmentedControl 承载「守护与自愈 | 诊断异常 | 升级记录」三视图，
- * 单层扁平画布 + 0.5px 细线分隔。
- * Cluster detail Operations tab: Arc SegmentedControl switching Guard & Auto-Restart,
- * Diagnostics, and Upgrade Records in flat single-layer 0.5px hairline surfaces.
- */
 import {useRouter} from 'next/navigation';
 import {useTranslations} from 'next-intl';
 import {Activity, ArrowUpRight, Bug} from 'lucide-react';
@@ -53,13 +47,11 @@ export interface ClusterOpsTabProps {
   view: OpsSubView;
   onViewChange: (view: OpsSubView) => void;
   onGuardDirtyChange: (dirty: boolean) => void;
-  // 诊断摘要 / Diagnostics summary
   diagnosticsGroups: DiagnosticsErrorGroup[];
   diagnosticsGroupTotal: number;
   diagnosticsLoading: boolean;
   inspectionStarting: boolean;
   onStartInspection: () => void;
-  // 升级记录 / Upgrade records
   upgradeTasks: UpgradeTaskSummary[];
   upgradeTasksLoading: boolean;
   upgradeTasksPage: number;
@@ -67,6 +59,11 @@ export interface ClusterOpsTabProps {
   upgradeTasksTotal: number;
   onUpgradeTasksPageChange: (page: number) => void;
   onOpenUpgradeTask: (task: UpgradeTaskSummary) => void;
+  isKubernetes?: boolean;
+  supportsUpgradeImage?: boolean;
+  supportsAgentMonitorConfig?: boolean;
+  readOnly?: boolean;
+  onOpenK8sUpgrade?: () => void;
 }
 
 export function ClusterOpsTab({
@@ -87,13 +84,31 @@ export function ClusterOpsTab({
   upgradeTasksTotal,
   onUpgradeTasksPageChange,
   onOpenUpgradeTask,
+  isKubernetes = false,
+  supportsUpgradeImage,
+  supportsAgentMonitorConfig,
+  readOnly = false,
+  onOpenK8sUpgrade,
 }: ClusterOpsTabProps) {
   const t = useTranslations();
   const router = useRouter();
+  const showAgentGuard = (supportsAgentMonitorConfig ?? !isKubernetes) && !readOnly;
+  const showUpgradeEntry = (supportsUpgradeImage ?? true) && !readOnly;
   const upgradeTotalPages = Math.max(
     1,
     Math.ceil(upgradeTasksTotal / upgradeTasksPageSize),
   );
+  const upgradeButtonLabel = isKubernetes
+    ? t('cluster.k8s.upgradeImage')
+    : t('stUpgrade.entry');
+
+  const openUpgradeEntry = () => {
+    if (isKubernetes) {
+      onOpenK8sUpgrade?.();
+    } else {
+      router.push(`/clusters/${clusterId}/upgrade/prepare`);
+    }
+  };
 
   return (
     <div className='space-y-4' data-testid='cluster-ops-panel'>
@@ -103,30 +118,33 @@ export function ClusterOpsTab({
           value={view}
           onValueChange={(v) => onViewChange(v as OpsSubView)}
           options={[
-            {value: 'guard', label: t('cluster.list.opsViews.guard')},
+            ...(showAgentGuard
+              ? [{value: 'guard', label: t('cluster.list.opsViews.guard')}]
+              : []),
             {
               value: 'diagnostics',
               label: t('cluster.list.opsViews.diagnostics'),
             },
-            {value: 'upgrades', label: t('cluster.list.opsViews.upgrades')},
+            ...(showUpgradeEntry
+              ? [{value: 'upgrades', label: t('cluster.list.opsViews.upgrades')}]
+              : []),
           ]}
         />
 
-        {view === 'upgrades' ? (
+        {view === 'upgrades' && showUpgradeEntry ? (
           <Button
             type='button'
             size='sm'
-            onClick={() =>
-              router.push(`/clusters/${clusterId}/upgrade/prepare`)
-            }
+            onClick={openUpgradeEntry}
+            data-testid='cluster-ops-upgrade-entry'
           >
             <Activity className='size-3.5' aria-hidden />
-            {t('stUpgrade.entry')}
+            {upgradeButtonLabel}
           </Button>
         ) : null}
       </div>
 
-      {view === 'guard' ? (
+      {view === 'guard' && showAgentGuard ? (
         <MonitorConfigPanel
           clusterId={clusterId}
           clusterName={clusterName}
@@ -279,18 +297,24 @@ export function ClusterOpsTab({
           empty={
             <EmptyState
               icon={<Activity className='size-6' aria-hidden />}
-              title={t('stUpgrade.noUpgradeRecords')}
-              description={t('stUpgrade.prepareDescription')}
+              title={
+                isKubernetes
+                  ? t('cluster.k8s.noUpgradeRecords')
+                  : t('stUpgrade.noUpgradeRecords')
+              }
+              description={
+                isKubernetes
+                  ? t('cluster.k8s.upgradeRecordsEmptyDesc')
+                  : t('stUpgrade.prepareDescription')
+              }
               action={
                 <Button
                   type='button'
                   size='sm'
-                  onClick={() =>
-                    router.push(`/clusters/${clusterId}/upgrade/prepare`)
-                  }
+                  onClick={() => openUpgradeEntry()}
                 >
                   <Activity className='size-3.5' aria-hidden />
-                  {t('stUpgrade.entry')}
+                  {upgradeButtonLabel}
                 </Button>
               }
             />

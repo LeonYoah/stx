@@ -37,6 +37,7 @@ import java.util.Enumeration;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -47,6 +48,16 @@ import java.util.stream.Stream;
 class OptionFieldScanService {
 
     private static final String PACKAGE_PREFIX = "org/apache/seatunnel/";
+    private static final String SHADE_PREFIX = "org/apache/seatunnel/shade/";
+    private static final String ENGINE_PREFIX = "org/apache/seatunnel/engine/";
+    private static final String ENV_COMMON_OPTIONS =
+            "org/apache/seatunnel/api/options/EnvCommonOptions.class";
+    private static final String CONNECTOR_COMMON_OPTIONS =
+            "org/apache/seatunnel/api/options/ConnectorCommonOptions.class";
+    private static final String SOURCE_CONNECTOR_COMMON_OPTIONS =
+            "org/apache/seatunnel/api/options/SourceConnectorCommonOptions.class";
+    private static final String SINK_CONNECTOR_COMMON_OPTIONS =
+            "org/apache/seatunnel/api/options/SinkConnectorCommonOptions.class";
     private static final String[] CLASS_SUFFIXES = {
         "Options.class",
         "BaseOptions.class",
@@ -62,18 +73,18 @@ class OptionFieldScanService {
             Factory factory,
             PluginRuntimeService.PluginExecutionContext context,
             PluginRuntimeService runtimeService) {
-        List<String> locations = new ArrayList<>();
-        if (!context.getPluginJars().isEmpty()) {
-            locations.addAll(context.getPluginJars());
-        }
+        String pluginType = context.getPluginType();
+        String factoryClassName = factory.getClass().getName();
         String factoryLocation = runtimeService.resolveCodeSourceLocation(factory);
-        if (!locations.contains(factoryLocation)) {
-            locations.add(factoryLocation);
-        }
+        List<String> locations = resolveScanLocations(factoryLocation, context);
         String fingerprint =
-                context.getClasspathFingerprint()
+                pluginType
                         + "|"
-                        + runtimeService.resolveCodeSourceFingerprint(factory);
+                        + factoryClassName
+                        + "|"
+                        + runtimeService.resolveCodeSourceFingerprint(factory)
+                        + "|"
+                        + String.join(",", locations);
         ScanResult cached = FIELD_SCAN_CACHE.get(fingerprint);
         if (cached != null) {
             return cached;
@@ -82,7 +93,12 @@ class OptionFieldScanService {
         List<String> warnings = new ArrayList<>();
         for (String location : locations) {
             try {
-                scanLocation(location, context.getClassLoader(), descriptors);
+                scanLocation(
+                        location,
+                        pluginType,
+                        factoryClassName,
+                        context.getClassLoader(),
+                        descriptors);
             } catch (Exception e) {
                 warnings.add("Option field scan skipped for " + location + ": " + e.getMessage());
             }
@@ -92,8 +108,25 @@ class OptionFieldScanService {
         return result;
     }
 
+    List<String> resolveScanLocations(
+            String factoryLocation, PluginRuntimeService.PluginExecutionContext context) {
+        List<String> locations = new ArrayList<>();
+        Path factoryPath = resolvePath(factoryLocation);
+        if (factoryPath != null && Files.exists(factoryPath)) {
+            locations.add(factoryLocation);
+            return locations;
+        }
+        if ("request_plugin_jars".equals(context.getOrigin())
+                && !context.getPluginJars().isEmpty()) {
+            locations.addAll(context.getPluginJars());
+        }
+        return locations;
+    }
+
     private void scanLocation(
             String location,
+            String pluginType,
+            String factoryClassName,
             ClassLoader classLoader,
             Map<String, PluginOptionDescriptor> descriptors)
             throws Exception {
@@ -105,39 +138,57 @@ class OptionFieldScanService {
             return;
         }
         if (Files.isDirectory(path)) {
-            scanDirectory(path, classLoader, descriptors);
+            scanDirectory(path, pluginType, factoryClassName, classLoader, descriptors);
             return;
         }
         if (location.endsWith(".jar")) {
-            scanJar(path, classLoader, descriptors);
+            scanJar(path, pluginType, factoryClassName, classLoader, descriptors);
         }
     }
 
     private void scanDirectory(
-            Path root, ClassLoader classLoader, Map<String, PluginOptionDescriptor> descriptors)
+            Path root,
+            String pluginType,
+            String factoryClassName,
+            ClassLoader classLoader,
+            Map<String, PluginOptionDescriptor> descriptors)
             throws IOException {
         try (Stream<Path> stream = Files.walk(root)) {
             stream.filter(Files::isRegularFile)
-                    .filter(path -> matchesCandidate(path.toString().replace('\\', '/')))
+                    .filter(
+                            path ->
+                                    matchesCandidate(
+                                            root.relativize(path).toString().replace('\\', '/'),
+                                            pluginType,
+                                            factoryClassName))
                     .forEach(
                             path ->
                                     inspectClass(
-                                            toClassName(root, path), classLoader, descriptors));
+                                            toClassName(root, path),
+                                            pluginType,
+                                            classLoader,
+                                            descriptors));
         }
     }
 
     private void scanJar(
-            Path jarPath, ClassLoader classLoader, Map<String, PluginOptionDescriptor> descriptors)
+            Path jarPath,
+            String pluginType,
+            String factoryClassName,
+            ClassLoader classLoader,
+            Map<String, PluginOptionDescriptor> descriptors)
             throws IOException {
         try (JarFile jarFile = new JarFile(jarPath.toFile())) {
             Enumeration<JarEntry> entries = jarFile.entries();
             while (entries.hasMoreElements()) {
                 JarEntry entry = entries.nextElement();
-                if (entry.isDirectory() || !matchesCandidate(entry.getName())) {
+                if (entry.isDirectory()
+                        || !matchesCandidate(entry.getName(), pluginType, factoryClassName)) {
                     continue;
                 }
                 inspectClass(
                         entry.getName().replace('/', '.').replace(".class", ""),
+                        pluginType,
                         classLoader,
                         descriptors);
             }
@@ -146,6 +197,7 @@ class OptionFieldScanService {
 
     private void inspectClass(
             String className,
+            String pluginType,
             ClassLoader classLoader,
             Map<String, PluginOptionDescriptor> descriptors) {
         try {
@@ -157,6 +209,10 @@ class OptionFieldScanService {
                 hierarchy.add(current);
             }
             for (Class<?> current : hierarchy) {
+                String currentEntry = current.getName().replace('.', '/') + ".class";
+                if (!matchesPluginRole(currentEntry, pluginType)) {
+                    continue;
+                }
                 for (Field field : current.getDeclaredFields()) {
                     if (!Modifier.isStatic(field.getModifiers())
                             || !Option.class.isAssignableFrom(field.getType())) {
@@ -188,21 +244,131 @@ class OptionFieldScanService {
                 }
             }
         } catch (Throwable ignored) {
-            // Ignore classes that cannot be loaded or reflected safely.
-            // 忽略无法安全加载或反射的类。
         }
     }
 
-    private boolean matchesCandidate(String entryName) {
-        if (!entryName.startsWith(PACKAGE_PREFIX)) {
+    boolean matchesCandidate(String entryName, String pluginType, String factoryClassName) {
+        if (entryName == null || !entryName.startsWith(PACKAGE_PREFIX)) {
             return false;
         }
+        if (entryName.startsWith(SHADE_PREFIX)
+                || entryName.startsWith(ENGINE_PREFIX)
+                || ENV_COMMON_OPTIONS.equals(entryName)) {
+            return false;
+        }
+        boolean matchedSuffix = false;
         for (String suffix : CLASS_SUFFIXES) {
             if (entryName.endsWith(suffix)) {
+                matchedSuffix = true;
+                break;
+            }
+        }
+        if (!matchedSuffix) {
+            return false;
+        }
+        if (!matchesPluginRole(entryName, pluginType)) {
+            return false;
+        }
+        if (isSharedConnectorCommonOptions(entryName, pluginType)) {
+            return true;
+        }
+        List<String> allowedPrefixes = resolveAllowedPackagePrefixes(factoryClassName);
+        if (allowedPrefixes.isEmpty()) {
+            return true;
+        }
+        for (String prefix : allowedPrefixes) {
+            if (entryName.startsWith(prefix)) {
                 return true;
             }
         }
         return false;
+    }
+
+    private boolean isSharedConnectorCommonOptions(String entryName, String pluginType) {
+        if (CONNECTOR_COMMON_OPTIONS.equals(entryName)) {
+            return true;
+        }
+        String normalizedType = pluginType == null ? "" : pluginType.toLowerCase(Locale.ROOT);
+        if ("source".equals(normalizedType) && SOURCE_CONNECTOR_COMMON_OPTIONS.equals(entryName)) {
+            return true;
+        }
+        return "sink".equals(normalizedType) && SINK_CONNECTOR_COMMON_OPTIONS.equals(entryName);
+    }
+
+    private boolean matchesPluginRole(String entryName, String pluginType) {
+        if (entryName == null || ENV_COMMON_OPTIONS.equals(entryName)) {
+            return false;
+        }
+        String normalizedType = pluginType == null ? "" : pluginType.toLowerCase(Locale.ROOT);
+        String lowerEntry = entryName.toLowerCase(Locale.ROOT);
+        int lastSlash = lowerEntry.lastIndexOf('/');
+        String simpleName = lastSlash >= 0 ? lowerEntry.substring(lastSlash + 1) : lowerEntry;
+        if (simpleName.endsWith(".class")) {
+            simpleName = simpleName.substring(0, simpleName.length() - ".class".length());
+        }
+        switch (normalizedType) {
+            case "source":
+                return !simpleName.contains("sink")
+                        && !lowerEntry.contains("/sink/")
+                        && !simpleName.contains("savemode")
+                        && !simpleName.contains("transform")
+                        && !lowerEntry.contains("/transform/")
+                        && !lowerEntry.contains("/catalog/");
+            case "sink":
+                return !simpleName.contains("source")
+                        && !lowerEntry.contains("/source/")
+                        && !simpleName.contains("transform")
+                        && !lowerEntry.contains("/transform/")
+                        && !lowerEntry.contains("/catalog/");
+            case "transform":
+                return !simpleName.contains("source")
+                        && !lowerEntry.contains("/source/")
+                        && !simpleName.contains("sink")
+                        && !lowerEntry.contains("/sink/")
+                        && !simpleName.contains("savemode")
+                        && !lowerEntry.contains("/catalog/");
+            case "catalog":
+                return !simpleName.contains("source")
+                        && !lowerEntry.contains("/source/")
+                        && !simpleName.contains("sink")
+                        && !lowerEntry.contains("/sink/");
+            default:
+                return true;
+        }
+    }
+
+    static List<String> resolveAllowedPackagePrefixes(String factoryClassName) {
+        if (factoryClassName == null || factoryClassName.trim().isEmpty()) {
+            return Collections.emptyList();
+        }
+        String path = factoryClassName.trim().replace('.', '/');
+        String[] segments = path.split("/");
+        if (segments.length < 5
+                || !"org".equals(segments[0])
+                || !"apache".equals(segments[1])
+                || !"seatunnel".equals(segments[2])) {
+            return Collections.emptyList();
+        }
+        List<String> prefixes = new ArrayList<>();
+        if ("connectors".equals(segments[3])) {
+            if ("seatunnel".equals(segments[4]) && segments.length >= 6) {
+                prefixes.add("org/apache/seatunnel/connectors/seatunnel/" + segments[5] + "/");
+                return prefixes;
+            }
+            if ("cdc".equals(segments[4]) && segments.length >= 6) {
+                prefixes.add("org/apache/seatunnel/connectors/cdc/" + segments[5] + "/");
+                prefixes.add("org/apache/seatunnel/connectors/cdc/base/");
+                return prefixes;
+            }
+            prefixes.add("org/apache/seatunnel/connectors/" + segments[4] + "/");
+            return prefixes;
+        }
+        if ("transform".equals(segments[3]) && segments.length >= 5) {
+            prefixes.add("org/apache/seatunnel/transform/" + segments[4] + "/");
+            prefixes.add("org/apache/seatunnel/transform/common/");
+            return prefixes;
+        }
+        return Collections.emptyList();
     }
 
     private String toClassName(Path root, Path file) {
@@ -211,6 +377,9 @@ class OptionFieldScanService {
     }
 
     private Path resolvePath(String location) {
+        if (location == null || location.trim().isEmpty()) {
+            return null;
+        }
         try {
             if (location.startsWith("file:")) {
                 return Paths.get(new URL(location).toURI());

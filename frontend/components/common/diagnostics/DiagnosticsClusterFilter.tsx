@@ -17,19 +17,11 @@
 
 'use client';
 
-/**
- * 诊断工作台共用的集群筛选：可搜索 Combobox（集群可超 10 项，§18 选型），
- * 首项固定「全部集群」。只暴露 value/options/onChange，由宿主面板接入各自
- * 的 URL 过滤逻辑。
- * Shared diagnostics workspace cluster filter: searchable Combobox (cluster
- * lists can exceed 10, §18 selection rules) with "all clusters" pinned first.
- * Controlled via value/options/onChange so each host panel wires its own URL
- * filtering.
- */
 import {useMemo} from 'react';
 import {useTranslations} from 'next-intl';
 import {Combobox} from '@/components/arc/combobox/combobox';
 import {isSoleDefaultCluster} from '@/lib/cluster-preference';
+import {getClusterCapabilities} from '@/lib/cluster-capabilities';
 import type {DiagnosticsClusterOption} from '@/lib/services/diagnostics';
 import {cn} from '@/lib/utils';
 import layout from '@/components/common/layout/list-detail.module.css';
@@ -37,10 +29,8 @@ import layout from '@/components/common/layout/list-detail.module.css';
 const ALL_VALUE = '__all__';
 
 export interface DiagnosticsClusterFilterProps {
-  /** 当前集群 ID；undefined 表示全部集群。Selected cluster id; undefined means all clusters. */
   value?: number;
   clusterOptions: DiagnosticsClusterOption[];
-  /** 选中集群时回调其 ID，切到「全部集群」回调 undefined。Called with the cluster id, or undefined for "all clusters". */
   onChange?: (clusterId: number | undefined) => void;
 }
 
@@ -55,17 +45,30 @@ export function DiagnosticsClusterFilter({
   const options = useMemo(
     () => [
       {value: ALL_VALUE, label: t('allClusters')},
-      ...clusterOptions.map((cluster) => ({
-        value: String(cluster.cluster_id),
-        label: `${cluster.cluster_name}${
-          isSoleDefaultCluster(
-            clusterOptions.map((item) => ({id: item.cluster_id})),
-            cluster.cluster_id,
-          )
-            ? ` · ${tCluster('defaultBadge')}`
-            : ''
-        }`,
-      })),
+      ...clusterOptions.map((cluster) => {
+        const caps = cluster.infra_type
+          ? getClusterCapabilities(cluster.infra_type)
+          : null;
+        const modeTag = caps
+          ? caps.isK8sAppTemplate
+            ? tCluster('k8s.deployModeShortApp')
+            : caps.isK8sSession
+              ? tCluster('k8s.deployModeShortSession')
+              : caps.isBareMetal
+                ? tCluster('k8s.deployModeShortBareMetal')
+                : ''
+          : '';
+        const defaultTag = isSoleDefaultCluster(
+          clusterOptions.map((item) => ({id: item.cluster_id})),
+          cluster.cluster_id,
+        )
+          ? ` · ${tCluster('defaultBadge')}`
+          : '';
+        return {
+          value: String(cluster.cluster_id),
+          label: `${cluster.cluster_name}${modeTag ? ` · ${modeTag}` : ''}${defaultTag}`,
+        };
+      }),
     ],
     [clusterOptions, t, tCluster],
   );

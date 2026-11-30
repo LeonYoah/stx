@@ -17,13 +17,6 @@
 
 'use client';
 
-/**
- * 集群配置工作台：采用左侧配置文件清单 + 右侧单层扁平画布（配置预览 + 同页节点同步状态），
- * 去掉右上角文件下拉框、内部二级 Tab 嵌套与 StatPillsBar，减少跳转步骤。
- * Cluster configs workbench: left file rail + right flat single-layer surface (content preview +
- * inline node sync status) without nested tabs, hidden dropdowns, or StatPillsBar.
- */
-
 import {useState, useEffect, useCallback, useMemo, useRef} from 'react';
 import {useTranslations} from 'next-intl';
 import {
@@ -35,13 +28,18 @@ import {
   FolderSync,
   GitCompareArrows,
   History,
+  Info,
   MoreHorizontal,
+  Plus,
   RefreshCw,
+  RotateCcw,
+  Trash2,
   Upload,
   WandSparkles,
 } from 'lucide-react';
 import {Alert as ArcAlert} from '@/components/arc/alert/alert';
 import {Button} from '@/components/arc/button/button';
+import {Checkbox} from '@/components/arc/checkbox/checkbox';
 import {Dialog, DialogContent} from '@/components/arc/dialog/dialog';
 import {DropdownMenu as ArcDropdownMenu} from '@/components/arc/dropdown-menu/dropdown-menu';
 import {EmptyState} from '@/components/arc/empty-state/empty-state';
@@ -52,6 +50,7 @@ import SegmentedControl from '@/components/arc/segmented-control/segmented-contr
 import {
   ConfirmDialog,
   DirtyCloseDialog,
+  HelpPopover,
   NeutralChip,
   SoftChip,
   TableLoadingBar,
@@ -69,6 +68,7 @@ import {
 import {Textarea} from '@/components/ui/textarea';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {toast} from '@/lib/toast';
+import type {ClusterAppConfigSourceMode} from '@/lib/cluster-capabilities';
 import {
   ConfigService,
   ConfigType,
@@ -78,6 +78,7 @@ import {
 } from '@/lib/services/config';
 import type {ConfigInfo, ConfigVersionInfo} from '@/lib/services/config';
 import services from '@/lib/services';
+import {normalizeK8sConfigDefaultsPayload} from '@/lib/services/cluster/cluster.service';
 import type {NodeInfo} from '@/lib/services/cluster/types';
 import {formatDateTimeMinuteTz, formatDateTimeTz} from '@/lib/timezone';
 import {cn} from '@/lib/utils';
@@ -86,6 +87,82 @@ interface ClusterConfigsProps {
   clusterId: number;
   deploymentMode: string;
   onConfigChanged?: () => void;
+  isKubernetes?: boolean;
+  k8sConfigMapName?: string;
+  isK8sAppTemplate?: boolean;
+  isK8sAppInstance?: boolean;
+  appConfigSourceMode?: ClusterAppConfigSourceMode;
+  readOnly?: boolean;
+}
+
+const K8S_APP_STANDARD_FILE_ORDER: string[] = [
+  ConfigType.SEATUNNEL,
+  ConfigType.LOG4J2_CLIENT,
+  ConfigType.LOG4J2,
+  ConfigType.JVM_OPTIONS,
+  ConfigType.JVM_MASTER_OPTIONS,
+  ConfigType.JVM_WORKER_OPTIONS,
+  ConfigType.HAZELCAST_MASTER,
+  ConfigType.HAZELCAST_WORKER,
+  ConfigType.HAZELCAST,
+];
+
+const CONFIG_TYPE_I18N_KEY: Record<string, string> = {
+  [ConfigType.SEATUNNEL]: 'config.fileTypeNames.seatunnelYaml',
+  [ConfigType.HAZELCAST]: 'config.fileTypeNames.hazelcastYaml',
+  [ConfigType.HAZELCAST_CLIENT]: 'config.fileTypeNames.hazelcastClientYaml',
+  [ConfigType.JVM_OPTIONS]: 'config.fileTypeNames.jvmOptions',
+  [ConfigType.LOG4J2]: 'config.fileTypeNames.log4j2Properties',
+  [ConfigType.LOG4J2_CLIENT]: 'config.fileTypeNames.log4j2ClientProperties',
+  [ConfigType.SEATUNNEL_ENV]: 'config.fileTypeNames.seatunnelEnvSh',
+  [ConfigType.HAZELCAST_MASTER]: 'config.fileTypeNames.hazelcastMasterYaml',
+  [ConfigType.HAZELCAST_WORKER]: 'config.fileTypeNames.hazelcastWorkerYaml',
+  [ConfigType.JVM_MASTER_OPTIONS]: 'config.fileTypeNames.jvmMasterOptions',
+  [ConfigType.JVM_WORKER_OPTIONS]: 'config.fileTypeNames.jvmWorkerOptions',
+};
+
+const CONFIGMAP_KEY_RE = /^[A-Za-z0-9._-]+$/;
+
+function validateCustomConfigFileName(
+  raw: string,
+  existingFiles: string[],
+): 'empty' | 'invalid' | 'exists' | null {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return 'empty';
+  }
+  if (
+    trimmed === '.' ||
+    trimmed === '..' ||
+    trimmed.length > 253 ||
+    !CONFIGMAP_KEY_RE.test(trimmed)
+  ) {
+    return 'invalid';
+  }
+  if (existingFiles.includes(trimmed)) {
+    return 'exists';
+  }
+  return null;
+}
+
+function buildEmptyTemplateConfig(
+  clusterId: number,
+  fileName: string,
+  content: string,
+): ConfigInfo {
+  return {
+    id: 0,
+    cluster_id: clusterId,
+    host_id: null,
+    config_type: fileName as ConfigType,
+    file_path: fileName,
+    content,
+    version: 1,
+    is_template: true,
+    match_template: true,
+    updated_at: '',
+    updated_by: 0,
+  };
 }
 
 interface DiffRow {
@@ -202,8 +279,6 @@ function shouldWarnSeatunnelPortSync(
   return nextPort !== null && currentPort !== nextPort;
 }
 
-// extractHazelcastClusterName 从 Hazelcast 配置文件内容中提取 cluster-name。
-// extractHazelcastClusterName extracts cluster-name from Hazelcast configuration text.
 function extractHazelcastClusterName(content: string): string | null {
   const lines = content.split(/\r?\n/);
   let topSectionIndent: number | null = null;
@@ -273,9 +348,21 @@ export function ClusterConfigs({
   clusterId,
   deploymentMode,
   onConfigChanged,
+  isKubernetes = false,
+  k8sConfigMapName,
+  isK8sAppTemplate = false,
+  isK8sAppInstance = false,
+  appConfigSourceMode,
+  readOnly = false,
 }: ClusterConfigsProps) {
   const t = useTranslations();
+  const isExternalRefReadOnly =
+    isK8sAppTemplate && (readOnly || appConfigSourceMode === 'external_ref');
+  const effectiveReadOnly = readOnly || isExternalRefReadOnly;
+
   const [configs, setConfigs] = useState<ConfigInfo[]>([]);
+  const [imageDefaults, setImageDefaults] = useState<Record<string, string>>({});
+  const [imageDefaultsUnavailable, setImageDefaultsUnavailable] = useState(false);
   const [nodes, setNodes] = useState<NodeInfo[]>([]);
   const [loading, setLoading] = useState(true);
   const [pendingLogMode, setPendingLogMode] = useState<
@@ -283,20 +370,66 @@ export function ClusterConfigs({
   >(null);
   const [hasLoaded, setHasLoaded] = useState(false);
 
-  const availableConfigTypes = useMemo(
-    () => getConfigTypesForMode(deploymentMode),
-    [deploymentMode],
-  );
-  const [selectedConfigType, setSelectedConfigType] = useState<ConfigType>(
-    availableConfigTypes[0],
+  const getConfigDisplayName = useCallback(
+    (fileName?: string | null) => {
+      if (!fileName) {
+        return '';
+      }
+      const i18nKey = CONFIG_TYPE_I18N_KEY[fileName];
+      if (i18nKey && t.has(i18nKey)) {
+        return t(i18nKey);
+      }
+      return ConfigTypeNames[fileName as ConfigType] || fileName;
+    },
+    [t],
   );
 
-  // 编辑弹窗状态与脏态拦截 / Edit dialog state & dirty close guard
+  const availableConfigTypes = useMemo(() => {
+    if (!isKubernetes) {
+      return getConfigTypesForMode(deploymentMode);
+    }
+    if (isK8sAppTemplate) {
+      const managedNames = configs.map((c) => c.file_path || c.config_type);
+      const defaultNames = effectiveReadOnly ? [] : Object.keys(imageDefaults);
+      const allNames = new Set([...defaultNames, ...managedNames]);
+      const orderedStandards = K8S_APP_STANDARD_FILE_ORDER.filter((name) =>
+        allNames.has(name),
+      );
+      const standardSet = new Set(orderedStandards);
+      const extraDefaults = defaultNames
+        .filter((name) => !standardSet.has(name))
+        .sort();
+      const extraDefaultSet = new Set(extraDefaults);
+      const extraManaged = managedNames
+        .filter((name) => !standardSet.has(name) && !extraDefaultSet.has(name))
+        .sort();
+      return [...new Set([...orderedStandards, ...extraDefaults, ...extraManaged])];
+    }
+    const known = getConfigTypesForMode(deploymentMode).filter((type) =>
+      configs.some((c) => c.config_type === type),
+    );
+    const extras = configs
+      .map((c) => c.config_type)
+      .filter((type) => !known.includes(type));
+    return [...new Set([...known, ...extras])];
+  }, [
+    isKubernetes,
+    isK8sAppTemplate,
+    effectiveReadOnly,
+    deploymentMode,
+    configs,
+    imageDefaults,
+  ]);
+  const [selectedConfigType, setSelectedConfigType] = useState<string>(
+    availableConfigTypes[0] || ConfigType.SEATUNNEL,
+  );
+
   const [editDialogOpen, setEditDialogOpen] = useState(false);
   const [dirtyCloseOpen, setDirtyCloseOpen] = useState(false);
   const [editingConfig, setEditingConfig] = useState<ConfigInfo | null>(null);
   const [editContent, setEditContent] = useState('');
   const [editComment, setEditComment] = useState('');
+  const [k8sRestartAfterSave, setK8sRestartAfterSave] = useState(true);
   const [saving, setSaving] = useState(false);
   const [saveMode, setSaveMode] = useState<'save' | 'save-and-sync'>('save');
   const [portChangeConfirmOpen, setPortChangeConfirmOpen] = useState(false);
@@ -304,7 +437,13 @@ export function ClusterConfigs({
   const [pendingSaveSync, setPendingSaveSync] = useState(false);
   const [repairing, setRepairing] = useState(false);
 
-  // 版本历史弹窗状态 / Version history dialog state
+  const [appDiffMode, setAppDiffMode] = useState(false);
+  const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
+  const [resettingFile, setResettingFile] = useState(false);
+  const [addCustomOpen, setAddCustomOpen] = useState(false);
+  const [customFileName, setCustomFileName] = useState('');
+  const [customFileError, setCustomFileError] = useState<string | null>(null);
+
   const [versionDialogOpen, setVersionDialogOpen] = useState(false);
   const [versionConfig, setVersionConfig] = useState<ConfigInfo | null>(null);
   const [versions, setVersions] = useState<ConfigVersionInfo[]>([]);
@@ -316,14 +455,12 @@ export function ClusterConfigs({
     'preview',
   );
 
-  // 初始化弹窗状态 / Init from node dialog state
   const [initDialogOpen, setInitDialogOpen] = useState(false);
   const [selectedNodeId, setSelectedNodeId] = useState<string>('');
   const [initLoading, setInitLoading] = useState(false);
   const [syncAllLoading, setSyncAllLoading] = useState(false);
   const [logModeSwitching, setLogModeSwitching] = useState(false);
 
-  // 节点筛选状态 / Inline node filter state
   const [nodeFilter, setNodeFilter] = useState<'all' | 'matched' | 'mismatched'>(
     'all',
   );
@@ -355,14 +492,34 @@ export function ClusterConfigs({
     const seq = ++reqSeqRef.current;
     setLoading(true);
     try {
-      const [configsResult, nodesResult] = await Promise.all([
+      const defaultsPromise =
+        isK8sAppTemplate &&
+        !effectiveReadOnly &&
+        typeof services.cluster.getK8sConfigDefaults === 'function'
+          ? services.cluster.getK8sConfigDefaults(clusterId).then(
+              (data) => ({
+                ok: true as const,
+                data: normalizeK8sConfigDefaultsPayload(data),
+              }),
+              () => ({ok: false as const, data: {} as Record<string, string>}),
+            )
+          : Promise.resolve({
+              ok: true as const,
+              data: {} as Record<string, string>,
+            });
+      const [configsResult, nodesResult, defaultsResult] = await Promise.all([
         ConfigService.getClusterConfigs(clusterId),
         services.cluster.getNodesSafe(clusterId),
+        defaultsPromise,
       ]);
       if (seq !== reqSeqRef.current) {
         return;
       }
       setConfigs(configsResult || []);
+      setImageDefaults(defaultsResult.data);
+      setImageDefaultsUnavailable(
+        isK8sAppTemplate && !effectiveReadOnly && !defaultsResult.ok,
+      );
       if (nodesResult.success && nodesResult.data) {
         setNodes(nodesResult.data);
       }
@@ -376,16 +533,24 @@ export function ClusterConfigs({
         setLoading(false);
       }
     }
-  }, [clusterId, t]);
+  }, [clusterId, effectiveReadOnly, isK8sAppTemplate, t]);
 
   useEffect(() => {
     void loadData();
   }, [loadData]);
 
-  // 统计每个配置文件的待同步/异常节点数，在左侧文件清单直接透出
-  // Per-file mismatch/pending counts surfaced directly in the left file rail
+  useEffect(() => {
+    if (!isKubernetes || availableConfigTypes.length === 0) {
+      return;
+    }
+    if (!availableConfigTypes.includes(selectedConfigType)) {
+      setSelectedConfigType(availableConfigTypes[0]);
+      setAppDiffMode(false);
+    }
+  }, [isKubernetes, availableConfigTypes, selectedConfigType]);
+
   const fileAlertCountByType = useMemo(() => {
-    const map: Partial<Record<ConfigType, number>> = {};
+    const map: Partial<Record<string, number>> = {};
     for (const cfg of configs) {
       if (cfg.is_template) {
         continue;
@@ -400,16 +565,47 @@ export function ClusterConfigs({
   const templateConfig = useMemo(
     () =>
       configs.find(
-        (c) => c.config_type === selectedConfigType && c.is_template,
+        (c) =>
+          c.is_template &&
+          (c.config_type === selectedConfigType ||
+            c.file_path === selectedConfigType),
       ),
     [configs, selectedConfigType],
   );
   const nodeConfigs = useMemo(
     () =>
       configs.filter(
-        (c) => c.config_type === selectedConfigType && !c.is_template,
+        (c) =>
+          !c.is_template &&
+          (c.config_type === selectedConfigType ||
+            c.file_path === selectedConfigType),
       ),
     [configs, selectedConfigType],
+  );
+
+  const selectedImageDefault = useMemo(() => {
+    if (!isK8sAppTemplate || effectiveReadOnly) {
+      return undefined;
+    }
+    return Object.prototype.hasOwnProperty.call(
+      imageDefaults,
+      selectedConfigType,
+    )
+      ? imageDefaults[selectedConfigType]
+      : undefined;
+  }, [isK8sAppTemplate, effectiveReadOnly, imageDefaults, selectedConfigType]);
+  const hasSelectedImageDefault = typeof selectedImageDefault === 'string';
+  const isSelectedStandardAppFile =
+    hasSelectedImageDefault ||
+    K8S_APP_STANDARD_FILE_ORDER.includes(selectedConfigType);
+  const appDiffRows = useMemo(
+    () =>
+      buildDiffRows(selectedImageDefault ?? '', templateConfig?.content ?? ''),
+    [selectedImageDefault, templateConfig?.content],
+  );
+  const appDiffChangedCount = useMemo(
+    () => appDiffRows.filter((row) => row.changed).length,
+    [appDiffRows],
   );
 
   const isLog4j2 = selectedConfigType === ConfigType.LOG4J2;
@@ -448,8 +644,9 @@ export function ClusterConfigs({
       (editContent !== editingConfig.content || editComment.trim().length > 0),
   );
 
-  const handleSelectFile = (type: ConfigType) => {
+  const handleSelectFile = (type: string) => {
     setSelectedConfigType(type);
+    setAppDiffMode(false);
     setNodeFilter('all');
     setNodeSearch('');
   };
@@ -482,10 +679,77 @@ export function ClusterConfigs({
   };
 
   const handleEdit = (config: ConfigInfo) => {
+    if (effectiveReadOnly) {
+      return;
+    }
     setEditingConfig(config);
     setEditContent(config.content);
     setEditComment('');
     setEditDialogOpen(true);
+  };
+
+  const handleOpenAddCustomFile = () => {
+    if (effectiveReadOnly) {
+      return;
+    }
+    setCustomFileName('');
+    setCustomFileError(null);
+    setAddCustomOpen(true);
+  };
+
+  const handleConfirmAddCustomFile = () => {
+    const errCode = validateCustomConfigFileName(
+      customFileName,
+      availableConfigTypes,
+    );
+    if (errCode === 'empty') {
+      setCustomFileError(t('cluster.k8s.appConfigCustomFileRequired'));
+      return;
+    }
+    if (errCode === 'invalid') {
+      setCustomFileError(t('cluster.k8s.appConfigInvalidFileName'));
+      return;
+    }
+    if (errCode === 'exists') {
+      setCustomFileError(t('cluster.k8s.appConfigFileExists'));
+      return;
+    }
+    const trimmed = customFileName.trim();
+    setAddCustomOpen(false);
+    setEditingConfig(buildEmptyTemplateConfig(clusterId, trimmed, ''));
+    setEditContent('');
+    setEditComment('');
+    setEditDialogOpen(true);
+  };
+
+  const handleResetAppConfigFile = async () => {
+    if (effectiveReadOnly || !selectedConfigType) {
+      return;
+    }
+    setResettingFile(true);
+    try {
+      await services.cluster.resetK8sAppConfigMapFile(
+        clusterId,
+        selectedConfigType,
+      );
+      toast.success(
+        isSelectedStandardAppFile
+          ? t('cluster.k8s.appConfigResetSuccess', {file: selectedConfigType})
+          : t('cluster.k8s.appConfigRemoveSuccess', {file: selectedConfigType}),
+      );
+      setResetConfirmOpen(false);
+      setAppDiffMode(false);
+      await loadData();
+      notifyConfigChanged();
+    } catch (err) {
+      toast.error(
+        err instanceof Error
+          ? err.message
+          : t('cluster.k8s.appConfigResetFailed'),
+      );
+    } finally {
+      setResettingFile(false);
+    }
   };
 
   const requestCloseEditDialog = (nextOpen: boolean) => {
@@ -510,6 +774,24 @@ export function ClusterConfigs({
     setSaveMode(syncAfterSave ? 'save-and-sync' : 'save');
     setSaving(true);
     try {
+      if (isKubernetes) {
+        const fileName = editingConfig.file_path || editingConfig.config_type;
+        await services.cluster.updateK8sConfigMapFile(
+          clusterId,
+          fileName,
+          editContent,
+          isK8sAppTemplate ? false : k8sRestartAfterSave,
+        );
+        toast.success(t('config.saveSuccess'));
+        setEditDialogOpen(false);
+        if (isK8sAppTemplate) {
+          setSelectedConfigType(fileName);
+          setAppDiffMode(false);
+        }
+        await loadData();
+        notifyConfigChanged();
+        return;
+      }
       const result = await ConfigService.updateConfig(editingConfig.id, {
         content: editContent,
         comment: editComment || undefined,
@@ -552,6 +834,9 @@ export function ClusterConfigs({
   };
 
   const handleSave = async (syncAfterSave = false) => {
+    if (effectiveReadOnly) {
+      return;
+    }
     if (shouldWarnHazelcastClusterNameChange(editingConfig, editContent)) {
       setPendingSaveSync(syncAfterSave);
       setClusterNameConfirmOpen(true);
@@ -608,7 +893,7 @@ export function ClusterConfigs({
   };
 
   const handleRollback = async (version: number) => {
-    if (!versionConfig) {
+    if (effectiveReadOnly || !versionConfig) {
       return;
     }
     try {
@@ -634,6 +919,9 @@ export function ClusterConfigs({
   };
 
   const handlePromote = async (config: ConfigInfo) => {
+    if (effectiveReadOnly) {
+      return;
+    }
     try {
       const promoteResult = await ConfigService.promoteConfig(config.id, {
         comment: t('config.promoteComment'),
@@ -659,6 +947,9 @@ export function ClusterConfigs({
   };
 
   const handleSyncFromTemplate = async (config: ConfigInfo) => {
+    if (effectiveReadOnly) {
+      return;
+    }
     try {
       const result = await ConfigService.syncFromTemplate(config.id, {
         comment: t('config.syncComment'),
@@ -713,7 +1004,7 @@ export function ClusterConfigs({
   };
 
   const handleSyncToAllNodes = async () => {
-    if (!templateConfig) {
+    if (effectiveReadOnly || !templateConfig) {
       return;
     }
     setSyncAllLoading(true);
@@ -746,6 +1037,15 @@ export function ClusterConfigs({
     }
   };
 
+  const showEmptyState = isK8sAppTemplate
+    ? availableConfigTypes.length === 0
+    : configs.length === 0;
+  const previewContent = templateConfig
+    ? templateConfig.content
+    : hasSelectedImageDefault
+      ? selectedImageDefault
+      : null;
+
   return (
     <section
       data-testid='cluster-configs-root'
@@ -754,7 +1054,7 @@ export function ClusterConfigs({
       <TableLoadingBar loading={loading && hasLoaded} />
 
       {loading && !hasLoaded ? (
-        <div className='grid min-h-[480px] lg:grid-cols-[232px_minmax(0,1fr)]'>
+        <div className='grid min-h-[480px] lg:grid-cols-[256px_minmax(0,1fr)]'>
           <div className='space-y-2 border-b-[0.5px] border-border/80 p-4 lg:border-r-[0.5px] lg:border-b-0'>
             <Skeleton className='h-4 w-24' />
             <Skeleton className='h-8 w-full' />
@@ -768,36 +1068,73 @@ export function ClusterConfigs({
             <Skeleton className='h-24 w-full' />
           </div>
         </div>
-      ) : configs.length === 0 ? (
+      ) : showEmptyState ? (
         <div className='px-6 py-12'>
-          <EmptyState
-            icon={<FileText />}
-            title={t('config.noConfigs')}
-            description={t('config.initHint')}
-            action={
-              nodes.length > 0 ? (
-                <Button
-                  type='button'
-                  size='sm'
-                  onClick={handleOpenInitDialog}
-                  data-testid='cluster-configs-init-button'
-                >
-                  <FolderSync className='size-3.5' aria-hidden />
-                  {t('config.initFromNode')}
-                </Button>
-              ) : undefined
-            }
-          />
+          {isExternalRefReadOnly ? (
+            <EmptyState
+              icon={<FileText />}
+              title={t('cluster.k8s.appConfigsExternalReadOnlyTitle')}
+              description={t('cluster.k8s.appConfigsExternalReadOnlyHint')}
+            />
+          ) : isK8sAppTemplate ? (
+            <EmptyState
+              icon={<FileText />}
+              title={t('cluster.k8s.appConfigsEmptyTitle')}
+              description={t('cluster.k8s.appConfigsProxyUnavailableDesc')}
+              action={
+                <div className='flex flex-wrap items-center justify-center gap-2'>
+                  <Button
+                    type='button'
+                    variant='secondary'
+                    size='sm'
+                    onClick={() => void loadData()}
+                    data-testid='cluster-configs-retry-defaults'
+                  >
+                    <RefreshCw className='size-3.5' aria-hidden />
+                    {t('common.refresh')}
+                  </Button>
+                  <Button
+                    type='button'
+                    size='sm'
+                    onClick={handleOpenAddCustomFile}
+                    data-testid='cluster-configs-add-custom-file'
+                  >
+                    <Plus className='size-3.5' aria-hidden />
+                    {t('cluster.k8s.appConfigAddCustomFile')}
+                  </Button>
+                </div>
+              }
+            />
+          ) : (
+            <EmptyState
+              icon={<FileText />}
+              title={t('config.noConfigs')}
+              description={t('config.initHint')}
+              action={
+                nodes.length > 0 && !effectiveReadOnly ? (
+                  <Button
+                    type='button'
+                    size='sm'
+                    onClick={handleOpenInitDialog}
+                    data-testid='cluster-configs-init-button'
+                  >
+                    <FolderSync className='size-3.5' aria-hidden />
+                    {t('config.initFromNode')}
+                  </Button>
+                ) : undefined
+              }
+            />
+          )}
         </div>
       ) : (
-        <div className='grid min-h-[520px] lg:grid-cols-[232px_minmax(0,1fr)]'>
-          {/* 左侧配置文件清单：平铺全部文件并透出未对齐节点数 / Left file rail with per-file drift indicator */}
+        <div className='grid min-h-[520px] lg:grid-cols-[256px_minmax(0,1fr)]'>
           <aside className='flex flex-col border-b-[0.5px] border-border/80 lg:border-r-[0.5px] lg:border-b-0'>
             <div className='flex items-center justify-between gap-2 border-b-[0.5px] border-border/80 px-4 py-3'>
               <span className='text-xs font-semibold text-foreground'>
                 {t('config.title')}
               </span>
               <div className='flex items-center gap-1'>
+                {!isKubernetes && !effectiveReadOnly ? (
                 <Tooltip>
                   <TooltipTrigger asChild>
                     <Button
@@ -817,6 +1154,7 @@ export function ClusterConfigs({
                     {t('config.initFromNode')} — {t('config.tipInit')}
                   </TooltipContent>
                 </Tooltip>
+                ) : null}
                 <Button
                   type='button'
                   variant='ghost'
@@ -835,6 +1173,22 @@ export function ClusterConfigs({
               </div>
             </div>
 
+            {isK8sAppTemplate && !effectiveReadOnly ? (
+              <div className='border-b-[0.5px] border-border/80 p-2'>
+                <Button
+                  type='button'
+                  variant='secondary'
+                  size='sm'
+                  className='w-full justify-start'
+                  onClick={handleOpenAddCustomFile}
+                  data-testid='cluster-configs-add-custom-file'
+                >
+                  <Plus className='size-3.5' aria-hidden />
+                  {t('cluster.k8s.appConfigAddCustomFile')}
+                </Button>
+              </div>
+            ) : null}
+
             <nav
               className='flex gap-1 overflow-x-auto p-2 lg:flex-col lg:overflow-x-visible'
               aria-label={t('config.title')}
@@ -843,12 +1197,19 @@ export function ClusterConfigs({
               {availableConfigTypes.map((type) => {
                 const active = type === selectedConfigType;
                 const alertCount = fileAlertCountByType[type] ?? 0;
+                const displayName = getConfigDisplayName(type);
+                const isCustomizedFile =
+                  isK8sAppTemplate &&
+                  configs.some(
+                    (c) =>
+                      c.is_template &&
+                      (c.file_path === type || c.config_type === type),
+                  );
                 return (
                   <button
                     key={type}
                     type='button'
-                    // 固定按钮无障碍名称，避免待同步角标数字拼入 getByRole 匹配串 / Keep button accessible name stable when alert count badge renders
-                    aria-label={ConfigTypeNames[type]}
+                    aria-label={displayName}
                     onClick={() => handleSelectFile(type)}
                     data-testid={`cluster-configs-file-${type}`}
                     aria-current={active ? 'page' : undefined}
@@ -859,8 +1220,21 @@ export function ClusterConfigs({
                         : 'text-muted-foreground hover:bg-muted/50 hover:text-foreground',
                     )}
                   >
-                    <span className='truncate'>{ConfigTypeNames[type]}</span>
-                    {alertCount > 0 ? (
+                    <span className='min-w-0 truncate'>{displayName}</span>
+                    {isK8sAppTemplate && !effectiveReadOnly ? (
+                      isCustomizedFile ? (
+                        <SoftChip
+                          tone='blue'
+                          className='shrink-0 px-1.5 py-0 text-[10px]'
+                        >
+                          {t('cluster.k8s.appConfigCustomizedBadge')}
+                        </SoftChip>
+                      ) : (
+                        <NeutralChip className='shrink-0 px-1.5 py-0 text-[10px] text-muted-foreground'>
+                          {t('cluster.k8s.appConfigImageDefaultBadge')}
+                        </NeutralChip>
+                      )
+                    ) : alertCount > 0 ? (
                       <SoftChip
                         tone='amber'
                         className='shrink-0 px-1.5 text-[10px]'
@@ -874,16 +1248,34 @@ export function ClusterConfigs({
             </nav>
           </aside>
 
-          {/* 右侧单层工作区：上段配置内容，下段节点同步状态（0.5px 细线分隔，零二级 Tab） */}
-          {/* Right flat single-layer pane: config content above, node sync table below via 0.5px hairline */}
           <div className='min-w-0 divide-y-[0.5px] divide-border/80'>
-            {/* 顶栏：文件名、版本、更新时间与主次动作 / Top bar */}
             <div className='flex flex-wrap items-center justify-between gap-3 px-5 py-3.5'>
               <div className='flex min-w-0 flex-wrap items-center gap-2'>
                 <h3 className='truncate font-mono text-sm font-semibold text-foreground'>
-                  {ConfigTypeNames[selectedConfigType]}
+                  {getConfigDisplayName(selectedConfigType)}
                 </h3>
-                {templateConfig ? (
+                {getConfigDisplayName(selectedConfigType) !== selectedConfigType ? (
+                  <NeutralChip className='font-mono'>
+                    {selectedConfigType}
+                  </NeutralChip>
+                ) : null}
+                {isK8sAppTemplate && !effectiveReadOnly ? (
+                  templateConfig ? (
+                    <SoftChip tone='blue' className='px-1.5 py-0 text-[11px]'>
+                      {t('cluster.k8s.appConfigCustomizedBadge')}
+                    </SoftChip>
+                  ) : hasSelectedImageDefault ? (
+                    <NeutralChip>
+                      {t('cluster.k8s.appConfigImageDefaultBadge')}
+                    </NeutralChip>
+                  ) : null
+                ) : null}
+                {isKubernetes && k8sConfigMapName ? (
+                  <NeutralChip className='font-mono'>
+                    {`ConfigMap: ${k8sConfigMapName}`}
+                  </NeutralChip>
+                ) : null}
+                {templateConfig && !isKubernetes ? (
                   <>
                     <NeutralChip className='font-mono tabular-nums'>
                       v{templateConfig.version}
@@ -895,50 +1287,156 @@ export function ClusterConfigs({
                 ) : null}
               </div>
 
-              {templateConfig ? (
+              {!effectiveReadOnly ? (
                 <div className='flex flex-wrap items-center gap-1.5'>
-                  <Button
-                    type='button'
-                    variant='secondary'
-                    size='sm'
-                    title={t('config.tipVersions')}
-                    onClick={() => void handleViewVersions(templateConfig)}
-                    data-testid='cluster-configs-template-versions'
-                  >
-                    <History className='size-3.5' aria-hidden />
-                    {t('config.versions')}
-                  </Button>
-                  <Button
-                    type='button'
-                    variant={mismatchedNodeCount > 0 ? 'primary' : 'secondary'}
-                    size='sm'
-                    title={t('config.tipSyncAll')}
-                    onClick={() => void handleSyncToAllNodes()}
-                    loading={syncAllLoading}
-                    disabled={nodeConfigs.length === 0}
-                    data-testid='cluster-configs-template-sync-all'
-                  >
-                    <Download className='size-3.5' aria-hidden />
-                    {t('config.syncToAllNodes')}
-                  </Button>
-                  <Button
-                    type='button'
-                    variant={mismatchedNodeCount > 0 ? 'secondary' : 'primary'}
-                    size='sm'
-                    title={t('config.tipEdit')}
-                    onClick={() => handleEdit(templateConfig)}
-                    data-testid='cluster-configs-template-edit'
-                  >
-                    <Edit className='size-3.5' aria-hidden />
-                    {t('common.edit')}
-                  </Button>
+                  {templateConfig && !isKubernetes ? (
+                    <Button
+                      type='button'
+                      variant='secondary'
+                      size='sm'
+                      title={t('config.tipVersions')}
+                      onClick={() => void handleViewVersions(templateConfig)}
+                      data-testid='cluster-configs-template-versions'
+                    >
+                      <History className='size-3.5' aria-hidden />
+                      {t('config.versions')}
+                    </Button>
+                  ) : null}
+                  {templateConfig && !isKubernetes ? (
+                    <Button
+                      type='button'
+                      variant={mismatchedNodeCount > 0 ? 'primary' : 'secondary'}
+                      size='sm'
+                      title={t('config.tipSyncAll')}
+                      onClick={() => void handleSyncToAllNodes()}
+                      loading={syncAllLoading}
+                      disabled={nodeConfigs.length === 0}
+                      data-testid='cluster-configs-template-sync-all'
+                    >
+                      <Download className='size-3.5' aria-hidden />
+                      {t('config.syncToAllNodes')}
+                    </Button>
+                  ) : null}
+                  {isK8sAppTemplate && templateConfig && hasSelectedImageDefault ? (
+                    <Button
+                      type='button'
+                      variant={appDiffMode ? 'primary' : 'secondary'}
+                      size='sm'
+                      aria-pressed={appDiffMode}
+                      onClick={() => setAppDiffMode((prev) => !prev)}
+                      data-testid='cluster-configs-app-diff-toggle'
+                    >
+                      <GitCompareArrows className='size-3.5' aria-hidden />
+                      {t('cluster.k8s.appConfigCompareDefaultAction')}
+                    </Button>
+                  ) : null}
+                  {isK8sAppTemplate && templateConfig ? (
+                    <Button
+                      type='button'
+                      variant='secondary'
+                      size='sm'
+                      onClick={() => setResetConfirmOpen(true)}
+                      data-testid={
+                        isSelectedStandardAppFile
+                          ? 'cluster-configs-app-reset-file'
+                          : 'cluster-configs-app-remove-file'
+                      }
+                    >
+                      {isSelectedStandardAppFile ? (
+                        <RotateCcw className='size-3.5' aria-hidden />
+                      ) : (
+                        <Trash2 className='size-3.5' aria-hidden />
+                      )}
+                      {isSelectedStandardAppFile
+                        ? t('cluster.k8s.appConfigResetAction')
+                        : t('cluster.k8s.appConfigRemoveAction')}
+                    </Button>
+                  ) : null}
+                  {templateConfig ? (
+                    <Button
+                      type='button'
+                      variant={
+                        !isKubernetes && mismatchedNodeCount > 0
+                          ? 'secondary'
+                          : 'primary'
+                      }
+                      size='sm'
+                      title={t('config.tipEdit')}
+                      onClick={() => handleEdit(templateConfig)}
+                      data-testid='cluster-configs-template-edit'
+                    >
+                      <Edit className='size-3.5' aria-hidden />
+                      {t('common.edit')}
+                    </Button>
+                  ) : isK8sAppTemplate && hasSelectedImageDefault ? (
+                    <Button
+                      type='button'
+                      variant='primary'
+                      size='sm'
+                      onClick={() =>
+                        handleEdit(
+                          buildEmptyTemplateConfig(
+                            clusterId,
+                            selectedConfigType,
+                            selectedImageDefault,
+                          ),
+                        )
+                      }
+                      data-testid='cluster-configs-template-edit'
+                    >
+                      <Edit className='size-3.5' aria-hidden />
+                      {t('cluster.k8s.appConfigCustomizeAction')}
+                    </Button>
+                  ) : null}
                 </div>
               ) : null}
             </div>
 
-            {/* 配置内容区 / Config content section */}
             <div className='space-y-3.5 px-5 py-4'>
-              {templateConfig && mismatchedNodeCount > 0 ? (
+              {isExternalRefReadOnly ? (
+                <p
+                  data-testid='cluster-configs-external-readonly-hint'
+                  className='flex items-center gap-1.5 text-xs text-muted-foreground'
+                >
+                  <Info className='size-3.5 shrink-0' aria-hidden />
+                  <span>{t('cluster.k8s.appConfigsExternalReadOnlyHint')}</span>
+                </p>
+              ) : isK8sAppTemplate ? (
+                <div
+                  data-testid='cluster-configs-app-partial-hint'
+                  className='flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground'
+                >
+                  <Info className='size-3.5 shrink-0' aria-hidden />
+                  <span>
+                    {imageDefaultsUnavailable
+                      ? t('cluster.k8s.appConfigsDefaultsUnavailableHint')
+                      : t('cluster.k8s.appConfigsManagedShortHint')}
+                  </span>
+                  <HelpPopover
+                    side='bottom'
+                    align='start'
+                    content={t('cluster.k8s.appConfigsPartialHint')}
+                    label={t('config.title')}
+                    data-testid='cluster-configs-app-partial-help'
+                  />
+                </div>
+              ) : isK8sAppInstance && configs.length > 0 ? (
+                <div
+                  data-testid='cluster-configs-app-partial-hint'
+                  className='flex items-center gap-1.5 text-xs text-muted-foreground'
+                >
+                  <Info className='size-3.5 shrink-0' aria-hidden />
+                  <span>{t('cluster.k8s.appConfigsPartialHint')}</span>
+                  <HelpPopover
+                    side='bottom'
+                    align='start'
+                    content={t('cluster.k8s.appNoRestartNotice')}
+                    label={t('config.title')}
+                  />
+                </div>
+              ) : null}
+
+              {templateConfig && !isKubernetes && !effectiveReadOnly && mismatchedNodeCount > 0 ? (
                 <div data-testid='cluster-configs-pending-sync'>
                   <ArcAlert
                     tone='warning'
@@ -963,7 +1461,7 @@ export function ClusterConfigs({
                 </div>
               ) : null}
 
-              {templateConfig && isLog4j2 ? (
+              {templateConfig && isLog4j2 && !isKubernetes && !effectiveReadOnly ? (
                 <div className='flex flex-wrap items-center justify-between gap-3 border-b-[0.5px] border-border/80 pb-3.5 text-xs'>
                   <div className='space-y-0.5'>
                     <div className='flex items-center gap-2'>
@@ -1017,22 +1515,87 @@ export function ClusterConfigs({
                 </div>
               ) : null}
 
-              {templateConfig ? (
+              {isK8sAppTemplate &&
+              appDiffMode &&
+              templateConfig &&
+              hasSelectedImageDefault ? (
+                <div
+                  className='overflow-hidden rounded-md border-[0.5px] border-border/80'
+                  data-testid='cluster-configs-app-diff-view'
+                >
+                  <div className='grid grid-cols-2 border-b-[0.5px] border-border/80 bg-muted/25 text-xs text-muted-foreground'>
+                    <div className='border-r-[0.5px] border-border/70 px-3.5 py-2 font-medium'>
+                      {t('cluster.k8s.appConfigDiffDefaultLabel')}
+                    </div>
+                    <div className='flex items-center justify-between gap-2 px-3.5 py-2 font-medium'>
+                      <span>{t('cluster.k8s.appConfigDiffCurrentLabel')}</span>
+                      <span className='tabular-nums text-[11px]'>
+                        {appDiffChangedCount === 0
+                          ? t('cluster.k8s.appConfigDiffNoChanges')
+                          : t('cluster.k8s.appConfigDiffChangedLines', {
+                              count: appDiffChangedCount,
+                            })}
+                      </span>
+                    </div>
+                  </div>
+                  <div className='max-h-[460px] overflow-auto'>
+                    <div className='grid min-w-[680px] grid-cols-2 font-mono text-xs'>
+                      <div className='border-r-[0.5px] border-border/70'>
+                        {appDiffRows.map((row, index) => (
+                          <div
+                            key={`app-left-${index}`}
+                            className={cn(
+                              'grid grid-cols-[44px_minmax(0,1fr)] px-2 py-0.5',
+                              row.changed &&
+                                'bg-amber-500/10 dark:bg-amber-500/15',
+                            )}
+                          >
+                            <span className='pr-2.5 text-right text-muted-foreground tabular-nums'>
+                              {row.leftLineNumber ?? ''}
+                            </span>
+                            <span className='whitespace-pre-wrap break-words'>
+                              {row.leftText}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                      <div>
+                        {appDiffRows.map((row, index) => (
+                          <div
+                            key={`app-right-${index}`}
+                            className={cn(
+                              'grid grid-cols-[44px_minmax(0,1fr)] px-2 py-0.5',
+                              row.changed &&
+                                'bg-amber-500/10 dark:bg-amber-500/15',
+                            )}
+                          >
+                            <span className='pr-2.5 text-right text-muted-foreground tabular-nums'>
+                              {row.rightLineNumber ?? ''}
+                            </span>
+                            <span className='whitespace-pre-wrap break-words'>
+                              {row.rightText}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              ) : previewContent !== null ? (
                 <pre
                   className='max-h-[460px] min-h-[240px] overflow-auto rounded-md bg-muted/35 p-4 font-mono text-xs leading-5 whitespace-pre'
                   data-testid='cluster-configs-template-content'
                 >
-                  {templateConfig.content}
+                  {previewContent}
                 </pre>
               ) : (
                 <p className='py-6 text-center text-xs text-muted-foreground'>
-                  {t('config.noTemplate')}
+                  {isKubernetes ? t('cluster.k8s.noConfigFile') : t('config.noTemplate')}
                 </p>
               )}
             </div>
 
-            {/* 同页节点同步状态区：一眼查看全部节点一致性，无需切 Tab */}
-            {/* Inline node sync status table right below content, no secondary tab switch */}
+            {!isKubernetes ? (<>
             <div className='space-y-3 px-5 py-4'>
               <div className='flex flex-wrap items-center justify-between gap-2'>
                 <div className='flex items-center gap-2'>
@@ -1152,7 +1715,7 @@ export function ClusterConfigs({
                             </TableCell>
                             <TableCell className='text-right'>
                               <div className='flex items-center justify-end gap-1.5'>
-                                {!config.match_template ? (
+                                {!effectiveReadOnly && !config.match_template ? (
                                   <>
                                     <Button
                                       type='button'
@@ -1196,11 +1759,20 @@ export function ClusterConfigs({
                                     </Button>
                                   }
                                   items={[
-                                    {
-                                      label: t('common.edit'),
-                                      icon: <Edit className='size-3.5' aria-hidden />,
-                                      onSelect: () => handleEdit(config),
-                                    },
+                                    ...(!effectiveReadOnly
+                                      ? [
+                                          {
+                                            label: t('common.edit'),
+                                            icon: (
+                                              <Edit
+                                                className='size-3.5'
+                                                aria-hidden
+                                              />
+                                            ),
+                                            onSelect: () => handleEdit(config),
+                                          },
+                                        ]
+                                      : []),
                                     {
                                       label: t('config.versions'),
                                       icon: (
@@ -1221,11 +1793,11 @@ export function ClusterConfigs({
                 </div>
               )}
             </div>
+            </>) : null}
           </div>
         </div>
       )}
 
-      {/* 从节点初始化弹窗 / Init from node dialog */}
       <Dialog open={initDialogOpen} onOpenChange={setInitDialogOpen}>
         <DialogContent
           className='arc-compact w-[min(92vw,580px)]!'
@@ -1271,7 +1843,7 @@ export function ClusterConfigs({
                 <div className='mt-2 flex flex-wrap gap-1.5'>
                   {availableConfigTypes.map((type) => (
                     <NeutralChip key={type} className='font-mono'>
-                      {ConfigTypeNames[type]}
+                      {getConfigDisplayName(type)}
                     </NeutralChip>
                   ))}
                 </div>
@@ -1301,7 +1873,6 @@ export function ClusterConfigs({
         </DialogContent>
       </Dialog>
 
-      {/* 配置编辑弹窗（含脏态关闭拦截与智能修复）/ Config edit dialog with dirty guard & smart repair */}
       <Dialog open={editDialogOpen} onOpenChange={requestCloseEditDialog}>
         <DialogContent
           className='arc-compact w-[min(94vw,1040px)]!'
@@ -1312,7 +1883,16 @@ export function ClusterConfigs({
           }`}
           description={
             <span className='font-mono text-xs'>
-              {ConfigTypeNames[editingConfig?.config_type as ConfigType]}
+              {editingConfig
+                ? (() => {
+                    const targetFile =
+                      editingConfig.file_path || editingConfig.config_type;
+                    const display = getConfigDisplayName(targetFile);
+                    return display !== targetFile
+                      ? `${display} · ${targetFile}`
+                      : targetFile;
+                  })()
+                : ''}
             </span>
           }
           data-testid='cluster-configs-edit-dialog'
@@ -1366,13 +1946,29 @@ export function ClusterConfigs({
                 data-testid='cluster-configs-edit-content'
               />
             </div>
-            <Input
-              label={t('config.comment')}
-              value={editComment}
-              onChange={(e) => setEditComment(e.target.value)}
-              placeholder={t('config.commentPlaceholder')}
-            />
+            {!isKubernetes ? (
+              <Input
+                label={t('config.comment')}
+                value={editComment}
+                onChange={(e) => setEditComment(e.target.value)}
+                placeholder={t('config.commentPlaceholder')}
+              />
+            ) : null}
             <div className='flex items-center justify-end gap-2 border-t-[0.5px] border-border/80 pt-4'>
+              {isKubernetes && !isK8sAppTemplate ? (
+                <label className='mr-auto flex items-center gap-2 text-xs text-foreground'>
+                  <Checkbox
+                    checked={k8sRestartAfterSave}
+                    onCheckedChange={(checked) => setK8sRestartAfterSave(checked === true)}
+                    data-testid='cluster-configs-k8s-restart-checkbox'
+                  />
+                  {t('cluster.k8s.saveAndRollout')}
+                </label>
+              ) : isK8sAppTemplate ? (
+                <span className='mr-auto text-xs text-muted-foreground'>
+                  {t('cluster.k8s.appNoRestartNotice')}
+                </span>
+              ) : null}
               <Button
                 type='button'
                 variant='secondary'
@@ -1382,7 +1978,7 @@ export function ClusterConfigs({
               >
                 {t('common.cancel')}
               </Button>
-              {editingConfig?.is_template ? (
+              {!isKubernetes && editingConfig?.is_template ? (
                 <Button
                   type='button'
                   variant='secondary'
@@ -1399,7 +1995,7 @@ export function ClusterConfigs({
                 type='button'
                 size='sm'
                 onClick={() =>
-                  void handleSave(Boolean(editingConfig?.is_template))
+                  void handleSave(!isKubernetes && Boolean(editingConfig?.is_template))
                 }
                 loading={
                   saving &&
@@ -1408,7 +2004,7 @@ export function ClusterConfigs({
                 disabled={saving}
                 data-testid='cluster-configs-save-primary'
               >
-                {editingConfig?.is_template
+                {!isKubernetes && editingConfig?.is_template
                   ? t('config.saveAndSync')
                   : t('common.save')}
               </Button>
@@ -1426,7 +2022,6 @@ export function ClusterConfigs({
         onKeepEditing={() => setDirtyCloseOpen(false)}
       />
 
-      {/* 集群标识修改级联风险警示对话框 / Cluster Name Change Cascading Risk Warning Dialog */}
       <ConfirmDialog
         open={clusterNameConfirmOpen}
         onOpenChange={(open) => {
@@ -1488,8 +2083,6 @@ export function ClusterConfigs({
         </ul>
       </ConfirmDialog>
 
-      {/* 版本历史弹窗：压平为单层左右分栏，左侧精简列表点击即选，右侧 SegmentedControl 切预览/对比 */}
-      {/* Version history dialog: flat single-layer split, clickable version rail on left, SegmentedControl preview/compare on right */}
       <Dialog open={versionDialogOpen} onOpenChange={setVersionDialogOpen}>
         <DialogContent
           className='arc-compact w-[min(95vw,1180px)]!'
@@ -1525,7 +2118,6 @@ export function ClusterConfigs({
             </div>
           ) : (
             <div className='grid h-[64vh] min-h-0 overflow-hidden lg:grid-cols-[260px_minmax(0,1fr)]'>
-              {/* 左侧精简版本清单 / Compact version rail */}
               <div className='min-h-0 divide-y-[0.5px] divide-border/70 overflow-y-auto border-b-[0.5px] border-border/80 lg:border-r-[0.5px] lg:border-b-0'>
                 {versions.map((version) => {
                   const selected = version.id === selectedVersionId;
@@ -1587,7 +2179,6 @@ export function ClusterConfigs({
                 })}
               </div>
 
-              {/* 右侧预览与对比区 / Right preview & diff pane */}
               <div className='flex min-h-0 min-w-0 flex-col'>
                 {selectedVersion ? (
                   <>
@@ -1622,7 +2213,8 @@ export function ClusterConfigs({
                             },
                           ]}
                         />
-                        {selectedVersion.version !== versionConfig?.version ? (
+                        {!effectiveReadOnly &&
+                        selectedVersion.version !== versionConfig?.version ? (
                           <Button
                             type='button'
                             variant='secondary'
@@ -1736,7 +2328,7 @@ export function ClusterConfigs({
       </Dialog>
 
       <ConfirmDialog
-        open={pendingLogMode !== null}
+        open={!isKubernetes && pendingLogMode !== null}
         onOpenChange={(open) => {
           if (!open) {
             setPendingLogMode(null);
@@ -1763,6 +2355,95 @@ export function ClusterConfigs({
           await handleSwitchLogMode(pendingLogMode);
           setPendingLogMode(null);
         }}
+      />
+
+      <Dialog
+        open={addCustomOpen}
+        onOpenChange={(open) => {
+          setAddCustomOpen(open);
+          if (!open) {
+            setCustomFileError(null);
+          }
+        }}
+      >
+        <DialogContent
+          className='arc-compact w-[min(92vw,460px)]!'
+          title={t('cluster.k8s.appConfigAddCustomFileTitle')}
+          description={t('cluster.k8s.appConfigAddCustomFileDesc')}
+          data-testid='cluster-configs-custom-file-dialog'
+        >
+          <div className='space-y-4'>
+            <Input
+              label={t('cluster.k8s.appConfigCustomFileNameLabel')}
+              value={customFileName}
+              onChange={(event) => {
+                setCustomFileName(event.target.value);
+                if (customFileError) {
+                  setCustomFileError(null);
+                }
+              }}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') {
+                  event.preventDefault();
+                  handleConfirmAddCustomFile();
+                }
+              }}
+              placeholder={t('cluster.k8s.appConfigCustomFilePlaceholder')}
+              error={customFileError || undefined}
+              data-testid='cluster-configs-custom-file-input'
+            />
+            <div className='flex items-center justify-end gap-2 border-t-[0.5px] border-border/80 pt-4'>
+              <Button
+                type='button'
+                variant='secondary'
+                size='sm'
+                onClick={() => setAddCustomOpen(false)}
+              >
+                {t('common.cancel')}
+              </Button>
+              <Button
+                type='button'
+                size='sm'
+                onClick={handleConfirmAddCustomFile}
+                data-testid='cluster-configs-custom-file-confirm'
+              >
+                {t('cluster.k8s.appConfigCustomFileConfirm')}
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <ConfirmDialog
+        open={resetConfirmOpen}
+        onOpenChange={setResetConfirmOpen}
+        title={
+          isSelectedStandardAppFile
+            ? t('cluster.k8s.appConfigResetConfirmTitle', {
+                file: selectedConfigType,
+              })
+            : t('cluster.k8s.appConfigRemoveConfirmTitle', {
+                file: selectedConfigType,
+              })
+        }
+        description={
+          isSelectedStandardAppFile
+            ? t('cluster.k8s.appConfigResetConfirmDesc', {
+                file: selectedConfigType,
+              })
+            : t('cluster.k8s.appConfigRemoveConfirmDesc', {
+                file: selectedConfigType,
+              })
+        }
+        cancelLabel={t('common.cancel')}
+        confirmLabel={
+          isSelectedStandardAppFile
+            ? t('cluster.k8s.appConfigResetAction')
+            : t('cluster.k8s.appConfigRemoveAction')
+        }
+        confirmVariant='danger'
+        loading={resettingFile}
+        onConfirm={() => void handleResetAppConfigFile()}
       />
     </section>
   );

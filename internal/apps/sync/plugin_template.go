@@ -206,11 +206,18 @@ func (s *Service) GetPluginOptions(
 	if err != nil {
 		return nil, err
 	}
-	result, err := s.configToolClient.GetPluginOptions(ctx, endpoint, &ConfigToolPluginOptionsRequest{PluginType: normalizeSyncPluginType(req.PluginType), FactoryIdentifier: strings.TrimSpace(req.FactoryIdentifier), IncludeSupplement: boolValue(req.IncludeSupplement, true)})
+	normalizedPluginType := normalizeSyncPluginType(req.PluginType)
+	factoryIdentifier := strings.TrimSpace(req.FactoryIdentifier)
+	result, err := s.configToolClient.GetPluginOptions(ctx, endpoint, &ConfigToolPluginOptionsRequest{PluginType: normalizedPluginType, FactoryIdentifier: factoryIdentifier, IncludeSupplement: boolValue(req.IncludeSupplement, true)})
 	if err != nil {
 		return nil, err
 	}
-	return &SyncPluginOptionSchemaResult{PluginType: result.PluginType, FactoryIdentifier: result.FactoryIdentifier, Options: mapSyncPluginOptions(result.Options), ValueConstraints: result.ValueConstraints, ConditionRules: result.ConditionRules, Warnings: result.Warnings}, nil
+	scopedOptions := filterScopedPluginOptions(
+		normalizedPluginType,
+		factoryIdentifier,
+		mapSyncPluginOptions(result.Options),
+	)
+	return &SyncPluginOptionSchemaResult{PluginType: result.PluginType, FactoryIdentifier: result.FactoryIdentifier, Options: scopedOptions, ValueConstraints: result.ValueConstraints, ConditionRules: result.ConditionRules, Warnings: result.Warnings}, nil
 }
 
 func (s *Service) RenderPluginTemplate(
@@ -330,7 +337,11 @@ func (s *Service) ListPluginEnumCatalog(
 					return
 				}
 				filtered := make([]SyncPluginOptionDescriptor, 0)
-				for _, option := range mapSyncPluginOptions(optionsResult.Options) {
+				for _, option := range filterScopedPluginOptions(
+					pluginType,
+					factoryIdentifier,
+					mapSyncPluginOptions(optionsResult.Options),
+				) {
 					if len(option.EnumValues) == 0 {
 						continue
 					}
@@ -365,9 +376,9 @@ func (s *Service) ListPluginEnumCatalog(
 	return result, nil
 }
 
-func (s *Service) resolvePluginProxyEndpoint(ctx context.Context, clusterID uint) (string, error) {
+func (s *Service) resolvePluginProxyEndpoint(ctx context.Context, clusterID uint) (*ConfigToolEndpoint, error) {
 	if s == nil || s.configToolResolver == nil {
-		return "", fmt.Errorf("sync: config tool resolver is not configured")
+		return nil, fmt.Errorf("sync: config tool resolver is not configured")
 	}
 	return s.configToolResolver.ResolveConfigToolEndpoint(ctx, clusterID, nil)
 }
@@ -406,21 +417,407 @@ func builtinEnvEnumOptions() []SyncPluginOptionDescriptor {
 	return []SyncPluginOptionDescriptor{
 		{
 			Key:          "job.mode",
-			Type:         "string",
+			Type:         "enum",
 			DefaultValue: "BATCH",
-			Description:  "SeaTunnel 作业模式",
+			Description:  "SeaTunnel 作业运行模式（BATCH 批处理 / STREAMING 流处理）",
 			EnumValues:   []string{"BATCH", "STREAMING"},
+			RequiredMode: "REQUIRED",
+		},
+		{
+			Key:          "job.name",
+			Type:         "string",
+			DefaultValue: "SeaTunnel_Job",
+			Description:  "作业名称",
+			RequiredMode: "OPTIONAL",
+		},
+		{
+			Key:          "parallelism",
+			Type:         "int",
+			DefaultValue: 1,
+			Description:  "全局默认并行度，连接器未单独指定时生效",
+			RequiredMode: "OPTIONAL",
+		},
+		{
+			Key:          "checkpoint.interval",
+			Type:         "long",
+			Description:  "Checkpoint 触发间隔（毫秒），流处理建议配置",
+			RequiredMode: "OPTIONAL",
+		},
+		{
+			Key:          "checkpoint.timeout",
+			Type:         "long",
+			Description:  "单次 Checkpoint 超时时间（毫秒）",
+			RequiredMode: "OPTIONAL",
+		},
+		{
+			Key:          "min-pause",
+			Type:         "int",
+			DefaultValue: -1,
+			Description:  "相邻两次 Checkpoint 之间的最小停顿间隔（毫秒）",
+			RequiredMode: "OPTIONAL",
+		},
+		{
+			Key:          "checkpoint.retain-after-job-cancelled",
+			Type:         "boolean",
+			Description:  "作业取消后是否保留已完成的 Checkpoint 数据（覆盖集群默认配置）",
+			EnumValues:   []string{"true", "false"},
+			RequiredMode: "OPTIONAL",
+		},
+		{
+			Key:          "job.retry.times",
+			Type:         "int",
+			DefaultValue: 3,
+			Description:  "作业失败后的自动重试次数",
+			RequiredMode: "OPTIONAL",
+		},
+		{
+			Key:          "job.retry.interval.seconds",
+			Type:         "int",
+			DefaultValue: 3,
+			Description:  "作业失败重试间隔（秒）",
+			RequiredMode: "OPTIONAL",
+		},
+		{
+			Key:          "read_limit.rows_per_second",
+			Type:         "int",
+			Description:  "每个并行度每秒从 Source 读取的最大行数",
+			RequiredMode: "OPTIONAL",
+		},
+		{
+			Key:          "read_limit.bytes_per_second",
+			Type:         "int",
+			Description:  "每个并行度每秒从 Source 读取的最大字节数",
 			RequiredMode: "OPTIONAL",
 		},
 		{
 			Key:          "savemode.execute.location",
-			Type:         "string",
+			Type:         "enum",
 			DefaultValue: "CLUSTER",
-			Description:  "SaveMode 执行位置",
-			EnumValues:   []string{"CLUSTER", "ENGINE"},
+			Description:  "SaveMode 建表/清表动作的执行位置",
+			EnumValues:   []string{"CLUSTER", "CLIENT"},
+			RequiredMode: "OPTIONAL",
+		},
+		{
+			Key:          "multi_table.failure_policy",
+			Type:         "enum",
+			DefaultValue: "FAIL_FAST",
+			Description:  "多表同步任务单表失败时的容错策略",
+			EnumValues:   []string{"FAIL_FAST", "CONTINUE_OTHER_TABLES"},
+			RequiredMode: "OPTIONAL",
+		},
+		{
+			Key:          "sink.flush.interval",
+			Type:         "long",
+			DefaultValue: 0,
+			Description:  "引擎向管道注入 FlushSignal 驱动 Sink 刷写的间隔（毫秒），0 表示关闭",
+			RequiredMode: "OPTIONAL",
+		},
+		{
+			Key:          "jars",
+			Type:         "string",
+			Description:  "作业额外加载的第三方依赖 JAR 路径",
+			RequiredMode: "OPTIONAL",
+		},
+		{
+			Key:          "custom_parameters",
+			Type:         "map",
+			Description:  "透传给运行引擎的自定义参数映射",
+			RequiredMode: "OPTIONAL",
+		},
+		{
+			Key:          "tag_filter",
+			Type:         "map",
+			Description:  "按 Worker 节点标签筛选作业调度目标节点",
+			RequiredMode: "OPTIONAL",
+		},
+		{
+			Key:          "metalake_enabled",
+			Type:         "boolean",
+			DefaultValue: false,
+			Description:  "是否启用元数据湖（MetaLake）",
+			EnumValues:   []string{"true", "false"},
+			RequiredMode: "OPTIONAL",
+		},
+		{
+			Key:          "metalake_type",
+			Type:         "enum",
+			DefaultValue: "GRAVITINO",
+			Description:  "元数据湖类型",
+			EnumValues:   []string{"GRAVITINO"},
+			RequiredMode: "OPTIONAL",
+		},
+		{
+			Key:          "metalake_url",
+			Type:         "string",
+			Description:  "元数据湖服务 HTTP 地址",
 			RequiredMode: "OPTIONAL",
 		},
 	}
+}
+
+var envOnlyOptionKeys = map[string]struct{}{
+	"job.mode":                              {},
+	"job.name":                              {},
+	"job.retry.times":                       {},
+	"job.retry.interval.seconds":            {},
+	"checkpoint.interval":                   {},
+	"checkpoint.timeout":                    {},
+	"min-pause":                             {},
+	"checkpoint.retain-after-job-cancelled": {},
+	"read_limit.rows_per_second":            {},
+	"read_limit.bytes_per_second":           {},
+	"savemode.execute.location":             {},
+	"multi_table.failure_policy":            {},
+	"sink.flush.interval":                   {},
+	"jars":                                  {},
+	"custom_parameters":                     {},
+	"tag_filter":                            {},
+	"metalake_enabled":                      {},
+	"metalake_type":                         {},
+	"metalake_url":                          {},
+}
+
+var sinkOnlyOptionKeys = map[string]struct{}{
+	"data_save_mode":           {},
+	"schema_save_mode":         {},
+	"custom_sql":               {},
+	"multi_table_sink_replica": {},
+	"table_options":            {},
+	"plugin_input":             {},
+	"source_table_name":        {},
+}
+
+var sourceOnlyOptionKeys = map[string]struct{}{
+	"dag-parsing.mode":  {},
+	"plugin_output":     {},
+	"result_table_name": {},
+}
+
+func filterScopedPluginOptions(
+	pluginType string,
+	factoryIdentifier string,
+	options []SyncPluginOptionDescriptor,
+) []SyncPluginOptionDescriptor {
+	if len(options) == 0 {
+		return options
+	}
+	normalizedType := normalizeSyncPluginType(pluginType)
+	factoryPrefixes := collectFactoryPackagePrefixes(options)
+	filtered := make([]SyncPluginOptionDescriptor, 0, len(options))
+	for _, option := range options {
+		if hasOptionOrigin(option.Origins, "OPTION_RULE") {
+			filtered = append(filtered, option)
+			continue
+		}
+		if isSupplementalOptionDisallowedByKey(normalizedType, option.Key) {
+			continue
+		}
+		if len(option.DeclaredClasses) > 0 &&
+			!hasAllowedDeclaredClassForScope(normalizedType, factoryIdentifier, factoryPrefixes, option.DeclaredClasses) {
+			continue
+		}
+		filtered = append(filtered, option)
+	}
+	return filtered
+}
+
+func hasOptionOrigin(origins []string, target string) bool {
+	for _, origin := range origins {
+		if strings.EqualFold(strings.TrimSpace(origin), target) {
+			return true
+		}
+	}
+	return false
+}
+
+func collectFactoryPackagePrefixes(options []SyncPluginOptionDescriptor) []string {
+	seen := make(map[string]struct{})
+	prefixes := make([]string, 0)
+	for _, option := range options {
+		if !hasOptionOrigin(option.Origins, "OPTION_RULE") {
+			continue
+		}
+		for _, className := range option.DeclaredClasses {
+			for _, prefix := range resolveFactoryPackagePrefixes(className) {
+				if _, ok := seen[prefix]; !ok {
+					seen[prefix] = struct{}{}
+					prefixes = append(prefixes, prefix)
+				}
+			}
+		}
+	}
+	return prefixes
+}
+
+func resolveFactoryPackagePrefixes(factoryClassName string) []string {
+	trimmed := strings.TrimSpace(factoryClassName)
+	if trimmed == "" {
+		return nil
+	}
+	segments := strings.Split(trimmed, ".")
+	if len(segments) < 5 || segments[0] != "org" || segments[1] != "apache" || segments[2] != "seatunnel" {
+		return nil
+	}
+	if segments[3] == "connectors" {
+		if segments[4] == "seatunnel" && len(segments) >= 6 {
+			return []string{"org.apache.seatunnel.connectors.seatunnel." + segments[5] + "."}
+		}
+		if segments[4] == "cdc" && len(segments) >= 6 {
+			return []string{
+				"org.apache.seatunnel.connectors.cdc." + segments[5] + ".",
+				"org.apache.seatunnel.connectors.cdc.base.",
+			}
+		}
+		return []string{"org.apache.seatunnel.connectors." + segments[4] + "."}
+	}
+	if segments[3] == "transform" && len(segments) >= 5 {
+		return []string{
+			"org.apache.seatunnel.transform." + segments[4] + ".",
+			"org.apache.seatunnel.transform.common.",
+		}
+	}
+	return nil
+}
+
+func isSupplementalOptionDisallowedByKey(pluginType string, key string) bool {
+	normalizedKey := strings.ToLower(strings.TrimSpace(key))
+	if normalizedKey == "" {
+		return false
+	}
+	if _, isEnvOnly := envOnlyOptionKeys[normalizedKey]; isEnvOnly {
+		return true
+	}
+	switch pluginType {
+	case string(SyncPluginTypeSource):
+		_, disallowed := sinkOnlyOptionKeys[normalizedKey]
+		return disallowed
+	case string(SyncPluginTypeSink):
+		_, disallowed := sourceOnlyOptionKeys[normalizedKey]
+		return disallowed
+	case string(SyncPluginTypeTransform):
+		if normalizedKey == "plugin_input" || normalizedKey == "source_table_name" || normalizedKey == "plugin_output" || normalizedKey == "result_table_name" {
+			return false
+		}
+		if _, isSinkOnly := sinkOnlyOptionKeys[normalizedKey]; isSinkOnly {
+			return true
+		}
+		_, isSourceOnly := sourceOnlyOptionKeys[normalizedKey]
+		return isSourceOnly
+	default:
+		return false
+	}
+}
+
+func hasAllowedDeclaredClassForScope(
+	pluginType string,
+	factoryIdentifier string,
+	factoryPrefixes []string,
+	declaredClasses []string,
+) bool {
+	for _, rawClass := range declaredClasses {
+		if isDeclaredClassAllowedForScope(pluginType, factoryIdentifier, factoryPrefixes, rawClass) {
+			return true
+		}
+	}
+	return false
+}
+
+func isDeclaredClassAllowedForScope(
+	pluginType string,
+	factoryIdentifier string,
+	factoryPrefixes []string,
+	rawClass string,
+) bool {
+	className := strings.TrimSpace(rawClass)
+	if className == "" {
+		return false
+	}
+	if strings.HasPrefix(className, "org.apache.seatunnel.shade.") ||
+		strings.HasPrefix(className, "org.apache.seatunnel.engine.") ||
+		className == "org.apache.seatunnel.api.options.EnvCommonOptions" {
+		return false
+	}
+	if !matchesPluginRoleClassName(pluginType, className) {
+		return false
+	}
+	if isSharedCommonOptionsClass(pluginType, className) {
+		return true
+	}
+	if len(factoryPrefixes) > 0 {
+		for _, prefix := range factoryPrefixes {
+			if strings.HasPrefix(className, prefix) {
+				return true
+			}
+		}
+		return false
+	}
+	normalizedFactory := normalizeFactoryScopeToken(factoryIdentifier)
+	if normalizedFactory != "" && strings.HasPrefix(className, "org.apache.seatunnel.connectors.") {
+		return strings.Contains(normalizeFactoryScopeToken(className), normalizedFactory)
+	}
+	return true
+}
+
+func isSharedCommonOptionsClass(pluginType string, className string) bool {
+	if className == "org.apache.seatunnel.api.options.ConnectorCommonOptions" {
+		return true
+	}
+	if pluginType == string(SyncPluginTypeSource) &&
+		className == "org.apache.seatunnel.api.options.SourceConnectorCommonOptions" {
+		return true
+	}
+	return pluginType == string(SyncPluginTypeSink) &&
+		className == "org.apache.seatunnel.api.options.SinkConnectorCommonOptions"
+}
+
+func matchesPluginRoleClassName(pluginType string, className string) bool {
+	lower := strings.ToLower(className)
+	simpleName := lower
+	if idx := strings.LastIndex(lower, "."); idx >= 0 {
+		simpleName = lower[idx+1:]
+	}
+	switch pluginType {
+	case string(SyncPluginTypeSource):
+		return !strings.Contains(simpleName, "sink") &&
+			!strings.Contains(lower, ".sink.") &&
+			!strings.Contains(simpleName, "savemode") &&
+			!strings.Contains(simpleName, "transform") &&
+			!strings.Contains(lower, ".transform.") &&
+			!strings.Contains(lower, ".catalog.")
+	case string(SyncPluginTypeSink):
+		return !strings.Contains(simpleName, "source") &&
+			!strings.Contains(lower, ".source.") &&
+			!strings.Contains(simpleName, "transform") &&
+			!strings.Contains(lower, ".transform.") &&
+			!strings.Contains(lower, ".catalog.")
+	case string(SyncPluginTypeTransform):
+		return !strings.Contains(simpleName, "source") &&
+			!strings.Contains(lower, ".source.") &&
+			!strings.Contains(simpleName, "sink") &&
+			!strings.Contains(lower, ".sink.") &&
+			!strings.Contains(simpleName, "savemode") &&
+			!strings.Contains(lower, ".catalog.")
+	case string(SyncPluginTypeCatalog):
+		return !strings.Contains(simpleName, "source") &&
+			!strings.Contains(lower, ".source.") &&
+			!strings.Contains(simpleName, "sink") &&
+			!strings.Contains(lower, ".sink.")
+	default:
+		return true
+	}
+}
+
+func normalizeFactoryScopeToken(value string) string {
+	lower := strings.ToLower(strings.TrimSpace(value))
+	lower = strings.TrimSuffix(lower, "source")
+	lower = strings.TrimSuffix(lower, "sink")
+	var builder strings.Builder
+	for _, ch := range lower {
+		if (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') {
+			builder.WriteRune(ch)
+		}
+	}
+	return builder.String()
 }
 
 func (s *Service) PreviewSinkSaveMode(

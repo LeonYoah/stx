@@ -15,11 +15,6 @@
  * limitations under the License.
  */
 
-/**
- * SeaTunnel version metadata helpers
- * SeaTunnel 版本元数据辅助方法
- */
-
 import type {
   AvailableVersions,
   SeaTunnelVersionCapabilities,
@@ -175,20 +170,37 @@ export function isSeatunnelVersionAtLeast(version: string | undefined, baseline:
   return compareSeatunnelVersions(version, baseline) >= 0;
 }
 
-/**
- * 仅对 SeaTunnel 2.3.13 返回 true，用于展示官方 #10570 的 IMAP 临时规避提示。
- * Returns true only for SeaTunnel 2.3.13 to surface the temporary IMAP workaround notice for upstream #10570.
- */
+export function supportsAppMasterHttpV2(version?: string): boolean {
+  const trimmed = String(version || '')
+    .trim()
+    .replace(/^v/, '')
+    .split(/[-+]/)[0];
+  if (!trimmed || !/^\d+\.\d+(?:\.\d+)?$/.test(trimmed)) {
+    return false;
+  }
+  return compareSeatunnelVersions(trimmed, '3.1.0') > 0;
+}
+
+export function defaultAppEnableHazelcastRestV1(version?: string): boolean {
+  const trimmed = String(version || '')
+    .trim()
+    .replace(/^v/, '')
+    .split(/[-+]/)[0];
+  if (!trimmed) {
+    return true;
+  }
+  return !supportsAppMasterHttpV2(trimmed);
+}
+
+export function supportsSeatunnelEventChannel(version?: string): boolean {
+  const trimmed = String(version || '').trim();
+  return Boolean(trimmed) && isSeatunnelVersionAtLeast(trimmed, '2.3.12');
+}
+
 export function needsImapCheckpointMonitorWorkaround(version?: string | null): boolean {
   return String(version || '').trim().replace(/^v/i, '') === '2.3.13';
 }
 
-/**
- * 安装向导里事件通道勾选的下一个值。
- * 版本不支持时关掉；用户没动过开关时，支持的版本默认开启。
- * Next event-channel checkbox value in the install wizard.
- * Unsupported versions turn it off; a supported version defaults on until the user changes the switch.
- */
 export function nextEventChannelEnabled(
   supported: boolean,
   current: boolean,
@@ -213,13 +225,8 @@ export function resolveSeatunnelVersionCapabilities(
   return metadata.version_capabilities?.[version] ?? null;
 }
 
-/**
- * SeaTunnel 可启动的最高 JDK 主版本（JDK 24+ 因 JEP 486 移除 Subject.getSubject 必崩，与后端保持一致）。
- * Highest JDK major capable of booting SeaTunnel (JDK 24+ removed Subject.getSubject per JEP 486, aligned with backend).
- */
 export const SEATUNNEL_MAX_SUPPORTED_JAVA_VERSION = 23;
 
-/** SeaTunnel 版本的 JDK 兼容区间定义。/ JDK compatibility bounds for a SeaTunnel release. */
 export interface SeatunnelJavaRequirement {
   minSupported: number;
   recommended: number[];
@@ -232,10 +239,6 @@ export type SeatunnelJavaCapabilitiesHint = Pick<
   'min_java_version' | 'recommended_java_versions' | 'max_recommended_java_version'
 >;
 
-/**
- * 解析目标 SeaTunnel 版本的 JDK 要求；优先读取服务端下发的能力矩阵，缺失时按版本规则兜底（3.1.0+ 需 Java 11+）。
- * Resolve JDK requirements for a SeaTunnel release: prefer server-provided capabilities, falling back to version rules (3.1.0+ requires Java 11+).
- */
 export function resolveSeatunnelJavaRequirement(
   version?: string,
   capabilities?: SeatunnelJavaCapabilitiesHint | null,
@@ -268,10 +271,6 @@ export function resolveSeatunnelJavaRequirement(
   };
 }
 
-/**
- * 判断候选 JDK 主版本是否可能启动目标 SeaTunnel 版本（未知版本 <=0 按保守可用处理，不硬拦截）。
- * Return true when a candidate JDK major can boot the target SeaTunnel version (unknown <=0 is kept as a warning fallback).
- */
 export function isJavaVersionCompatible(
   version: number,
   requirement: SeatunnelJavaRequirement,
@@ -282,10 +281,6 @@ export function isJavaVersionCompatible(
   );
 }
 
-/**
- * 按目标版本的兼容优先级排序候选 JDK：推荐版本（高版本优先） > 可运行告警版本（贴近推荐上限） > 未知版本 > 已知不兼容版本。
- * Sort JDK candidates for the target version: recommended (newer major first) > supported warning (nearest maxRecommended) > unknown > hard-incompatible.
- */
 export function sortJavaCandidatesForVersion<
   T extends {java_home: string; version: number},
 >(candidates: readonly T[], requirement: SeatunnelJavaRequirement): T[] {
@@ -323,10 +318,6 @@ export function sortJavaCandidatesForVersion<
   });
 }
 
-/**
- * 按目标 SeaTunnel 版本选出默认预选的兼容 JDK；若探测到的 JDK 全部明确不兼容则返回 null，避免误选。
- * Pick the default compatible JDK for the target SeaTunnel version; return null if every detected JDK is incompatible.
- */
 export function pickDefaultJavaCandidate<
   T extends {java_home: string; version: number},
 >(candidates: readonly T[], requirement: SeatunnelJavaRequirement): T | null {

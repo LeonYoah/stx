@@ -25,6 +25,7 @@ import {useTranslations} from 'next-intl';
 import {Play, RotateCcw, Square} from 'lucide-react';
 import {Button} from '@/components/arc/button/button';
 import {OperationType, type ClusterInfo} from '@/lib/services/cluster/types';
+import {isApplicationInfra} from '@/lib/infra';
 import {
   getClusterActionFlags,
   useClusterLifecycle,
@@ -68,6 +69,12 @@ export function ClusterActions({
     });
 
   const busy = operatingClusterId === cluster.id;
+
+  // Application 模板与临时实例不支持 Session 风格的启停/重启操作。
+  // Application templates & ephemeral instances do not support Session start/stop/restart.
+  if (isApplicationInfra(cluster.infra_type)) {
+    return null;
+  }
 
   if (variant === 'compact') {
     return (

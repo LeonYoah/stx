@@ -23,13 +23,20 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
+	"io"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
+	"github.com/LeonYoah/stx/internal/apps/audit"
 	clusterapp "github.com/LeonYoah/stx/internal/apps/cluster"
+	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
 	hostapp "github.com/LeonYoah/stx/internal/apps/host"
+	"github.com/LeonYoah/stx/internal/pkg/k8s"
 )
 
 type AgentCommandSender interface {
@@ -195,15 +202,29 @@ type JobLogsResult struct {
 	Mode   string `json:"mode"`
 	Source string `json:"source"`
 	Logs   string `json:"logs"`
-	// MetricsLog 为基于 result_preview.metrics 的最新可读快照，不计入 offset。
-	// MetricsLog is the latest human-readable metrics snapshot from result_preview; not covered by offset.
-	MetricsLog        string `json:"metrics_log,omitempty"`
-	EmptyReason       string `json:"empty_reason,omitempty"`
-	ClusterJobLogMode string `json:"cluster_job_log_mode,omitempty"`
-	ClusterID         uint   `json:"cluster_id,omitempty"`
-	NextOffset        string `json:"next_offset,omitempty"`
-	FileSize          int64  `json:"file_size,omitempty"`
-	UpdatedAt         string `json:"updated_at"`
+
+	MetricsLog        string                      `json:"metrics_log,omitempty"`
+	EmptyReason       string                      `json:"empty_reason,omitempty"`
+	ClusterJobLogMode string                      `json:"cluster_job_log_mode,omitempty"`
+	ClusterID         uint                        `json:"cluster_id,omitempty"`
+	NextOffset        string                      `json:"next_offset,omitempty"`
+	FileSize          int64                       `json:"file_size,omitempty"`
+	HasMore           bool                        `json:"has_more"`
+	Truncated         bool                        `json:"truncated"`
+	CursorReset       bool                        `json:"cursor_reset,omitempty"`
+	TailLines         int                         `json:"tail_lines,omitempty"`
+	PodName           string                      `json:"pod_name,omitempty"`
+	Role              string                      `json:"role,omitempty"`
+	Pods              []k8s.ApplicationPodSummary `json:"pods,omitempty"`
+	UpdatedAt         string                      `json:"updated_at"`
+}
+
+type JobLogsDownloadStream struct {
+	Filename string
+	Source   string
+	PodName  string
+	Role     string
+	Reader   io.ReadCloser
 }
 
 type clusterJobLogPayload struct {
@@ -236,6 +257,56 @@ func (s *Service) SetClusterVersionProvider(provider ClusterVersionProvider) {
 	s.clusterVersionProvider = provider
 }
 
+func (s *Service) SetClusterK8sCallbackProvider(provider ClusterK8sCallbackProvider) {
+	s.clusterK8sCallbackProvider = provider
+}
+
+func (s *Service) SetK8sClientManager(mgr *k8s.ClientManager) {
+	s.k8sClientManager = mgr
+}
+
+func (s *Service) resolveK8sManager() *k8s.ClientManager {
+	if s == nil {
+		return nil
+	}
+	if s.k8sClientManager != nil {
+		return s.k8sClientManager
+	}
+	for _, b := range s.appBackends {
+		if kb, ok := b.(*K8sApplicationBackend); ok && kb != nil && kb.k8sManager != nil {
+			return kb.k8sManager
+		}
+	}
+	if dr, ok := s.runtimeResolver.(*DefaultClusterRuntimeResolver); ok && dr != nil && dr.k8sManager != nil {
+		return dr.k8sManager
+	}
+	return nil
+}
+
+func (s *Service) getClusterByID(ctx context.Context, clusterID uint) *clusterapp.Cluster {
+	if s == nil || clusterID == 0 {
+		return nil
+	}
+	if s.appClusterProvider != nil {
+		if c, err := s.appClusterProvider.Get(ctx, clusterID); err == nil && c != nil {
+			return c
+		}
+	}
+	if getter, ok := s.clusterLogProvider.(interface {
+		Get(ctx context.Context, id uint) (*clusterapp.Cluster, error)
+	}); ok && getter != nil {
+		if c, err := getter.Get(ctx, clusterID); err == nil && c != nil {
+			return c
+		}
+	}
+	if dr, ok := s.runtimeResolver.(*DefaultClusterRuntimeResolver); ok && dr != nil && dr.clusterRepo != nil {
+		if c, err := dr.clusterRepo.GetByID(ctx, clusterID, false); err == nil && c != nil {
+			return c
+		}
+	}
+	return nil
+}
+
 func taskExecutionMode(task *Task) string {
 	if task == nil {
 		return "cluster"
@@ -255,8 +326,6 @@ func submitSpecExecutionMode(spec JSONMap) string {
 	return "cluster"
 }
 
-// submitLocalTaskInstance 在 Agent 本地启动作业；启动失败上报 A1（数据预览除外）。
-// submitLocalTaskInstance starts the job locally through the Agent; a start failure reports A1 (except previews).
 func (s *Service) submitLocalTaskInstance(ctx context.Context, task *Task, createdBy uint, runType RunType, platformJobID string, body []byte, format, jobName string, opts *SubmitOptions) (result *JobInstance, submitErr error) {
 	defer func() {
 		if submitErr != nil {
@@ -437,9 +506,20 @@ func (s *Service) stopLocalJob(ctx context.Context, instance *JobInstance) error
 }
 
 func (s *Service) GetJobLogs(ctx context.Context, id uint, offset string, limitBytes int, keyword string, level string) (*JobLogsResult, error) {
+	return s.getJobLogsWithOptions(ctx, id, offset, limitBytes, keyword, level, "", "", 0)
+}
+
+func (s *Service) getJobLogsWithOptions(ctx context.Context, id uint, offset string, limitBytes int, keyword, level, role, podName string, tailLines int) (*JobLogsResult, error) {
 	instance, err := s.repo.GetJobInstanceByID(ctx, id)
 	if err != nil {
 		return nil, err
+	}
+	return s.getJobLogsForInstance(ctx, instance, offset, limitBytes, keyword, level, role, podName, tailLines)
+}
+
+func (s *Service) getJobLogsForInstance(ctx context.Context, instance *JobInstance, offset string, limitBytes int, keyword, level, role, podName string, tailLines int) (*JobLogsResult, error) {
+	if instance == nil {
+		return nil, ErrJobInstanceNotFound
 	}
 	if limitBytes < 0 {
 		limitBytes = 0
@@ -449,7 +529,7 @@ func (s *Service) GetJobLogs(ctx context.Context, id uint, offset string, limitB
 		NextOffset:  "",
 		FileSize:    0,
 		EmptyReason: "logs_not_ready",
-		UpdatedAt:   time.Now().Format(time.RFC3339),
+		UpdatedAt:   time.Now().UTC().Format(time.RFC3339),
 	}
 	if submitSpecExecutionMode(instance.SubmitSpec) == "local" {
 		result, err := s.getLocalJobLogs(ctx, instance, offset, limitBytes, keyword, level)
@@ -460,8 +540,33 @@ func (s *Service) GetJobLogs(ctx context.Context, id uint, offset string, limitB
 		}
 		return attachJobMetricsLog(result, instance), err
 	}
+	if isApplicationJob(instance) {
+		backend, template := s.applicationBackendForJob(ctx, instance)
+		if backend != nil && template != nil {
+			res, logErr := backend.GetLogs(ctx, template, instance, offset, limitBytes, role, podName, tailLines, keyword, level)
+			if logErr != nil {
+				return nil, logErr
+			}
+			return attachJobMetricsLog(res, instance), nil
+		}
+		reqRole := strings.ToLower(strings.TrimSpace(role))
+		if reqRole == "" || reqRole == k8s.AppRoleMaster {
+			if archivedLogs := rawStringValue(instance.ResultPreview, resultPreviewFinalLogsSnapshotKey); strings.TrimSpace(archivedLogs) != "" {
+				res := buildArchivedApplicationLogsResult(clusterIDForJob(ctx, s, instance, nil), instance, archivedLogs, []k8s.ApplicationPodSummary{}, offset, limitBytes, keyword, level, podName)
+				return attachJobMetricsLog(res, instance), nil
+			}
+		}
+	}
+	clusterID := clusterIDForJob(ctx, s, instance, nil)
+	clusterObj := s.getClusterByID(ctx, clusterID)
+	if (clusterObj != nil && clusterObj.IsKubernetes()) || s.clusterIsKubernetes(ctx, clusterID) {
+		result, logErr := s.getK8sSessionJobLogs(ctx, clusterObj, clusterID, instance, offset, limitBytes, keyword, level, role, podName, tailLines)
+		if logErr != nil {
+			return nil, logErr
+		}
+		return attachJobMetricsLog(result, instance), nil
+	}
 	result, err := s.getClusterJobLogs(ctx, instance, offset, limitBytes, keyword, level)
-	clusterID := uintValue(instance.SubmitSpec, "cluster_id")
 	if errors.Is(err, ErrJobLogsUnavailable) {
 		emptyResult.Mode = "cluster"
 		emptyResult.Source = "agent-file"
@@ -481,6 +586,915 @@ func (s *Service) GetJobLogs(ctx context.Context, id uint, offset string, limitB
 		result.ClusterJobLogMode = "per_job"
 	}
 	return attachJobMetricsLog(result, instance), err
+}
+
+const (
+	defaultK8sLogTailLines  int64 = k8s.DefaultPodLogTailLines
+	maxK8sLogTailLines      int   = int(k8s.MaxPodLogTailLines)
+	defaultK8sLogChunkBytes int   = 64 * 1024
+	maxK8sLogChunkBytes     int   = int(k8s.MaxPodLogLimitBytes)
+	maxJobLogDownloadBytes  int64 = k8s.MaxPodLogDownloadBytes
+	jobLogDownloadChunkSize int   = 1024 * 1024
+	k8sLogAnchorMaxBytes    int   = 256
+)
+
+var seatunnelLogLinePrefixPattern = regexp.MustCompile(`^\d{4}[-/]\d{2}[-/]\d{2}[T\s]\d{2}:\d{2}:\d{2}`)
+
+type k8sPodLogEntry struct {
+	pod     *k8s.PodInfo
+	content string
+}
+
+func (s *Service) getK8sSessionJobLogs(ctx context.Context, clusterObj *clusterapp.Cluster, clusterID uint, instance *JobInstance, offset string, limitBytes int, keyword, level, role, podName string, tailLines int) (*JobLogsResult, error) {
+	k8sMgr := s.resolveK8sManager()
+	if clusterObj == nil || k8sMgr == nil {
+		return emptyK8sSessionPodLogs(clusterID, nil, role, podName), nil
+	}
+	cfg := clusterObj.K8sSessionConfig()
+	if cfg == nil {
+		return emptyK8sSessionPodLogs(clusterID, nil, role, podName), nil
+	}
+	sm := k8s.NewSessionManager(k8sMgr)
+	pods, err := sm.SessionPods(ctx, cfg, clusterObj.EffectiveClusterCode())
+	if err != nil {
+		return nil, err
+	}
+	selected := selectK8sSessionLogPods(pods, role, podName)
+	podSummaries := summarizeK8sSessionPods(selected)
+	if len(selected) == 0 {
+		return emptyK8sSessionPodLogs(clusterID, podSummaries, role, podName), nil
+	}
+	fetchTail := k8s.ClampPodLogTailLines(int64(tailLines), defaultK8sLogTailLines)
+	podLimitBytes := k8s.PodLogLimitBytesForTailLines(fetchTail)
+	entries := make([]k8sPodLogEntry, 0, len(selected))
+	var lastErr error
+	hitPodWindowLimit := false
+	for _, pod := range selected {
+		raw, podErr := sm.PodLogs(ctx, cfg, pod.Name, fetchTail, nil)
+		if podErr != nil {
+			lastErr = podErr
+			continue
+		}
+		normalized := normalizeLogNewlines(raw)
+		if k8sPodLogsHitWindowLimit(raw, normalized, fetchTail, podLimitBytes) {
+			hitPodWindowLimit = true
+		}
+		entries = append(entries, k8sPodLogEntry{
+			pod:     pod,
+			content: normalized,
+		})
+	}
+	if len(entries) == 0 && lastErr != nil {
+		if allK8sPodsPendingOrWaiting(selected) {
+			return emptyK8sSessionPodLogs(clusterID, podSummaries, role, podName), nil
+		}
+		return nil, lastErr
+	}
+	fullText := assembleK8sSessionJobLogs(entries, strings.TrimSpace(instance.EngineJobID))
+	effectiveLimit := effectiveK8sLogChunkLimit(offset, limitBytes, fetchTail, podLimitBytes)
+	filtered, nextOffset, totalSize, emptyReason, cursorReset, clippedByChunk := paginateK8sPodLogText(fullText, offset, effectiveLimit, keyword, level)
+	hitWindow := hitPodWindowLimit || clippedByChunk
+	resolvedPodName := strings.TrimSpace(podName)
+	resolvedRole := strings.ToLower(strings.TrimSpace(role))
+	if resolvedPodName == "" && len(selected) == 1 {
+		resolvedPodName = selected[0].Name
+		if resolvedRole == "" {
+			resolvedRole = selected[0].Role
+		}
+	}
+	return &JobLogsResult{
+		Mode:        "cluster",
+		Source:      "k8s-pod",
+		Logs:        filtered,
+		EmptyReason: emptyReason,
+		ClusterID:   clusterID,
+		NextOffset:  nextOffset,
+		FileSize:    totalSize,
+		HasMore:     hitWindow && fetchTail < k8s.MaxPodLogTailLines,
+		Truncated:   hitWindow,
+		CursorReset: cursorReset,
+		TailLines:   int(fetchTail),
+		PodName:     resolvedPodName,
+		Role:        resolvedRole,
+		Pods:        podSummaries,
+		UpdatedAt:   time.Now().UTC().Format(time.RFC3339),
+	}, nil
+}
+
+func emptyK8sSessionPodLogs(clusterID uint, pods []k8s.ApplicationPodSummary, role, podName string) *JobLogsResult {
+	if pods == nil {
+		pods = []k8s.ApplicationPodSummary{}
+	}
+	normalizedRole := strings.ToLower(strings.TrimSpace(role))
+	emptyReason := "logs_not_ready"
+	if normalizedRole == k8s.AppRoleWorker {
+		emptyReason = "no_worker_pods"
+	}
+	return &JobLogsResult{
+		Mode:        "cluster",
+		Source:      "k8s-pod",
+		Logs:        "",
+		EmptyReason: emptyReason,
+		ClusterID:   clusterID,
+		PodName:     strings.TrimSpace(podName),
+		Role:        normalizedRole,
+		Pods:        pods,
+		UpdatedAt:   time.Now().UTC().Format(time.RFC3339),
+	}
+}
+
+func effectiveK8sSessionPodRole(pod *k8s.PodInfo) string {
+	if pod == nil {
+		return ""
+	}
+	if role := strings.ToLower(strings.TrimSpace(pod.Role)); role != "" {
+		return role
+	}
+	name := strings.ToLower(strings.TrimSpace(pod.Name))
+	workload := strings.ToLower(strings.TrimSpace(pod.WorkloadName))
+	for _, role := range []string{"hybrid", "master", "worker"} {
+		if strings.Contains(workload, "-"+role) || strings.Contains(name, "-"+role) {
+			return role
+		}
+	}
+	return ""
+}
+
+func selectK8sSessionLogPods(pods []*k8s.PodInfo, role, podName string) []*k8s.PodInfo {
+	targetPod := strings.TrimSpace(podName)
+	targetRole := strings.ToLower(strings.TrimSpace(role))
+	selected := make([]*k8s.PodInfo, 0, len(pods))
+	for _, pod := range pods {
+		if pod == nil {
+			continue
+		}
+		if targetPod != "" && pod.Name != targetPod {
+			continue
+		}
+		if targetRole != "" && effectiveK8sSessionPodRole(pod) != targetRole {
+			continue
+		}
+		selected = append(selected, pod)
+	}
+	sort.SliceStable(selected, func(i, j int) bool {
+		pi := k8sPodLogRolePriority(effectiveK8sSessionPodRole(selected[i]))
+		pj := k8sPodLogRolePriority(effectiveK8sSessionPodRole(selected[j]))
+		if pi != pj {
+			return pi < pj
+		}
+		return selected[i].Name < selected[j].Name
+	})
+	return selected
+}
+
+func k8sPodLogRolePriority(role string) int {
+	switch strings.ToLower(strings.TrimSpace(role)) {
+	case "hybrid":
+		return 0
+	case "master":
+		return 1
+	case "worker":
+		return 2
+	default:
+		return 3
+	}
+}
+
+func summarizeK8sSessionPods(pods []*k8s.PodInfo) []k8s.ApplicationPodSummary {
+	out := make([]k8s.ApplicationPodSummary, 0, len(pods))
+	for _, pod := range pods {
+		if pod == nil {
+			continue
+		}
+		summary := k8s.ApplicationPodSummary{
+			Name:          pod.Name,
+			Role:          effectiveK8sSessionPodRole(pod),
+			Phase:         pod.Phase,
+			Ready:         pod.Ready,
+			PodIP:         pod.PodIP,
+			NodeName:      pod.NodeName,
+			RestartCount:  pod.Restarts,
+			WaitingReason: pod.WaitingReason,
+		}
+		if !pod.StartedAt.IsZero() {
+			summary.CreatedAt = pod.StartedAt.UTC().Format(time.RFC3339)
+		}
+		out = append(out, summary)
+	}
+	return out
+}
+
+func allK8sPodsPendingOrWaiting(pods []*k8s.PodInfo) bool {
+	if len(pods) == 0 {
+		return true
+	}
+	for _, pod := range pods {
+		if pod == nil {
+			continue
+		}
+		if pod.Ready || (strings.EqualFold(pod.Phase, "Running") && strings.TrimSpace(pod.WaitingReason) == "") {
+			return false
+		}
+	}
+	return true
+}
+
+func assembleK8sSessionJobLogs(entries []k8sPodLogEntry, engineJobID string) string {
+	if engineJobID != "" {
+		matched := make([]k8sPodLogEntry, 0, len(entries))
+		for _, entry := range entries {
+			if filtered := filterLinesByEngineJobID(entry.content, engineJobID); strings.TrimSpace(filtered) != "" {
+				matched = append(matched, k8sPodLogEntry{pod: entry.pod, content: filtered})
+			}
+		}
+		if len(matched) > 0 {
+			return joinK8sPodLogEntries(matched)
+		}
+	}
+	nonEmpty := make([]k8sPodLogEntry, 0, len(entries))
+	for _, entry := range entries {
+		if strings.TrimSpace(entry.content) != "" {
+			nonEmpty = append(nonEmpty, entry)
+		}
+	}
+	return joinK8sPodLogEntries(nonEmpty)
+}
+
+func joinK8sPodLogEntries(entries []k8sPodLogEntry) string {
+	if len(entries) == 0 {
+		return ""
+	}
+	if len(entries) == 1 {
+		return strings.TrimRight(entries[0].content, "\r\n")
+	}
+	sections := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		body := strings.TrimRight(entry.content, "\r\n")
+		if strings.TrimSpace(body) == "" {
+			continue
+		}
+		role := strings.TrimSpace(entry.pod.Role)
+		if role != "" {
+			sections = append(sections, fmt.Sprintf("=== %s (%s) ===\n%s", entry.pod.Name, role, body))
+		} else {
+			sections = append(sections, fmt.Sprintf("=== %s ===\n%s", entry.pod.Name, body))
+		}
+	}
+	return strings.Join(sections, "\n")
+}
+
+func filterLinesByEngineJobID(raw string, engineJobID string) string {
+	jobID := strings.TrimSpace(engineJobID)
+	if jobID == "" || strings.TrimSpace(raw) == "" {
+		return ""
+	}
+	lines := strings.Split(normalizeLogNewlines(raw), "\n")
+	kept := make([]string, 0, len(lines))
+	inMatch := false
+	for _, rawLine := range lines {
+		line := strings.TrimRight(rawLine, "\r")
+		if strings.Contains(line, jobID) {
+			inMatch = true
+			kept = append(kept, line)
+			continue
+		}
+		if inMatch {
+			if strings.TrimSpace(line) == "" || seatunnelLogLinePrefixPattern.MatchString(line) {
+				inMatch = false
+				continue
+			}
+			kept = append(kept, line)
+		}
+	}
+	return strings.Join(kept, "\n")
+}
+
+type k8sLogCursor struct {
+	offset     int64
+	anchorLen  int
+	anchorHash uint64
+	hasAnchor  bool
+	clipped    bool
+}
+
+func countLogLines(text string) int {
+	if text == "" {
+		return 0
+	}
+	trimmed := strings.TrimSuffix(text, "\n")
+	if trimmed == "" {
+		return 0
+	}
+	return strings.Count(trimmed, "\n") + 1
+}
+
+func k8sPodLogsHitWindowLimit(raw, normalized string, fetchTail, podLimitBytes int64) bool {
+	if fetchTail > 0 && int64(countLogLines(normalized)) >= fetchTail {
+		return true
+	}
+	if podLimitBytes > 0 && int64(len(raw)) >= podLimitBytes {
+		return true
+	}
+	return false
+}
+
+func effectiveK8sLogChunkLimit(rawOffset string, limitBytes int, fetchTail, podLimitBytes int64) int {
+	if limitBytes <= 0 {
+		limitBytes = defaultK8sLogChunkBytes
+	}
+	if strings.TrimSpace(rawOffset) == "" && fetchTail > defaultK8sLogTailLines && podLimitBytes > int64(limitBytes) {
+		limitBytes = int(podLimitBytes)
+	}
+	if limitBytes > maxK8sLogChunkBytes {
+		limitBytes = maxK8sLogChunkBytes
+	}
+	return limitBytes
+}
+
+func k8sLogHeadAnchor(fullText string) (int, uint64) {
+	n := len(fullText)
+	if n == 0 {
+		return 0, 0
+	}
+	if n > k8sLogAnchorMaxBytes {
+		n = k8sLogAnchorMaxBytes
+	}
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(fullText[:n]))
+	return n, h.Sum64()
+}
+
+func parseK8sLogCursor(raw string) (k8sLogCursor, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return k8sLogCursor{}, false
+	}
+	parts := strings.Split(trimmed, ":")
+	offset, err := strconv.ParseInt(parts[0], 10, 64)
+	if err != nil || offset < 0 {
+		return k8sLogCursor{}, false
+	}
+	cursor := k8sLogCursor{offset: offset}
+	if len(parts) == 1 {
+		return cursor, true
+	}
+	if len(parts) < 3 || len(parts) > 4 {
+		return k8sLogCursor{}, false
+	}
+	anchorLen, err := strconv.Atoi(parts[1])
+	if err != nil || anchorLen < 0 || anchorLen > k8sLogAnchorMaxBytes {
+		return k8sLogCursor{}, false
+	}
+	anchorHash, err := strconv.ParseUint(parts[2], 16, 64)
+	if err != nil {
+		return k8sLogCursor{}, false
+	}
+	cursor.anchorLen = anchorLen
+	cursor.anchorHash = anchorHash
+	cursor.hasAnchor = anchorLen > 0
+	if len(parts) == 4 {
+		if parts[3] != "c" {
+			return k8sLogCursor{}, false
+		}
+		cursor.clipped = true
+	}
+	return cursor, true
+}
+
+func formatK8sLogCursor(offset int64, fullText string, clipped bool) string {
+	anchorLen, anchorHash := k8sLogHeadAnchor(fullText)
+	if anchorLen == 0 {
+		return strconv.FormatInt(offset, 10)
+	}
+	if clipped {
+		return fmt.Sprintf("%d:%d:%x:c", offset, anchorLen, anchorHash)
+	}
+	return fmt.Sprintf("%d:%d:%x", offset, anchorLen, anchorHash)
+}
+
+func k8sLogCursorAnchorMatches(fullText string, cursor k8sLogCursor) bool {
+	if !cursor.hasAnchor {
+		return true
+	}
+	if cursor.anchorLen > len(fullText) {
+		return false
+	}
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(fullText[:cursor.anchorLen]))
+	return h.Sum64() == cursor.anchorHash
+}
+
+func alignTailStart(fullText string, start int64) int64 {
+	totalSize := int64(len(fullText))
+	if start <= 0 || start >= totalSize {
+		return start
+	}
+	if fullText[start-1] == '\n' {
+		return start
+	}
+	if idx := strings.IndexByte(fullText[start:], '\n'); idx >= 0 {
+		candidate := start + int64(idx) + 1
+		if candidate < totalSize {
+			return candidate
+		}
+	}
+	for start < totalSize && !utf8.RuneStart(fullText[start]) {
+		start++
+	}
+	return start
+}
+
+func paginateK8sPodLogText(fullText, rawOffset string, limitBytes int, keyword, level string) (string, string, int64, string, bool, bool) {
+	chunk, nextOffset, totalSize, cursorReset, clippedByChunk := sliceLogChunkByOffset(fullText, rawOffset, limitBytes)
+	filtered := filterLogLines(chunk, keyword, level)
+	emptyReason := ""
+	if totalSize == 0 {
+		emptyReason = "logs_not_ready"
+	}
+	return filtered, nextOffset, totalSize, emptyReason, cursorReset, clippedByChunk
+}
+
+func sliceLogChunkByOffset(fullText string, rawOffset string, limitBytes int) (string, string, int64, bool, bool) {
+	totalSize := int64(len(fullText))
+	if limitBytes <= 0 {
+		limitBytes = defaultK8sLogChunkBytes
+	}
+	if limitBytes > maxK8sLogChunkBytes {
+		limitBytes = maxK8sLogChunkBytes
+	}
+	var start int64
+	cursorReset := false
+	clippedByChunk := false
+	trimmedOffset := strings.TrimSpace(rawOffset)
+	if trimmedOffset == "" {
+		start = totalSize - int64(limitBytes)
+		if start < 0 {
+			start = 0
+		}
+		if start > 0 {
+			start = alignTailStart(fullText, start)
+			clippedByChunk = true
+		}
+	} else {
+		cursor, valid := parseK8sLogCursor(trimmedOffset)
+		if !valid || cursor.offset > totalSize || !k8sLogCursorAnchorMatches(fullText, cursor) {
+			cursorReset = true
+			start = totalSize - int64(limitBytes)
+			if start < 0 {
+				start = 0
+			}
+			if start > 0 {
+				start = alignTailStart(fullText, start)
+				clippedByChunk = true
+			}
+		} else {
+			start = cursor.offset
+			clippedByChunk = cursor.clipped
+		}
+	}
+	end := start + int64(limitBytes)
+	if end > totalSize {
+		end = totalSize
+	}
+	buf := fullText[start:end]
+	if end < totalSize && len(buf) > 0 {
+		if idx := strings.LastIndexByte(buf, '\n'); idx >= 0 {
+			buf = buf[:idx+1]
+		} else {
+			for len(buf) > 0 && !utf8.RuneStart(fullText[start+int64(len(buf))]) {
+				buf = buf[:len(buf)-1]
+			}
+		}
+	}
+	nextOffset := start + int64(len(buf))
+	return buf, formatK8sLogCursor(nextOffset, fullText, clippedByChunk), totalSize, cursorReset, clippedByChunk
+}
+
+func (s *Service) OpenJobLogsDownloadForActor(ctx context.Context, actor executionapp.Actor, id uint, role, podName string) (*JobLogsDownloadStream, error) {
+	instance, err := s.getJobInstanceForActor(ctx, actor, id)
+	if err != nil {
+		return nil, err
+	}
+	return s.openJobLogsDownloadForInstance(ctx, instance, role, podName)
+}
+
+func (s *Service) openJobLogsDownloadForInstance(ctx context.Context, instance *JobInstance, role, podName string) (*JobLogsDownloadStream, error) {
+	if instance == nil {
+		return nil, ErrJobInstanceNotFound
+	}
+	if submitSpecExecutionMode(instance.SubmitSpec) == "local" {
+		return s.openLocalJobLogsDownload(ctx, instance, role)
+	}
+	if isApplicationJob(instance) {
+		return s.openApplicationJobLogsDownload(ctx, instance, role, podName)
+	}
+	clusterID := clusterIDForJob(ctx, s, instance, nil)
+	clusterObj := s.getClusterByID(ctx, clusterID)
+	if (clusterObj != nil && clusterObj.IsKubernetes()) || s.clusterIsKubernetes(ctx, clusterID) {
+		return s.openK8sSessionJobLogsDownload(ctx, clusterObj, instance, role, podName)
+	}
+	return s.openClusterJobLogsDownload(ctx, instance, role)
+}
+
+func (s *Service) openApplicationJobLogsDownload(ctx context.Context, instance *JobInstance, role, podName string) (*JobLogsDownloadStream, error) {
+	reqRole := strings.ToLower(strings.TrimSpace(role))
+	allowArchivedFallback := reqRole == "" || reqRole == k8s.AppRoleMaster
+	archivedLogs := rawStringValue(instance.ResultPreview, resultPreviewFinalLogsSnapshotKey)
+	hasArchivedLogs := allowArchivedFallback && strings.TrimSpace(archivedLogs) != ""
+
+	backend, template := s.applicationBackendForJob(ctx, instance)
+	if backend != nil && template != nil {
+		if streamer, ok := backend.(ApplicationLogStreamer); ok {
+			reader, resolvedPod, resolvedRole, streamErr := streamer.OpenLogStream(ctx, template, instance, role, podName, maxJobLogDownloadBytes)
+			if streamErr == nil && reader != nil {
+				finalRole := defaultString(strings.ToLower(strings.TrimSpace(resolvedRole)), k8s.AppRoleMaster)
+				return &JobLogsDownloadStream{
+					Filename: jobLogsDownloadFilename(instance.ID, finalRole),
+					Source:   "k8s-pod",
+					PodName:  resolvedPod,
+					Role:     finalRole,
+					Reader:   reader,
+				}, nil
+			}
+			if errors.Is(streamErr, errApplicationLogRoleMismatch) {
+				return nil, streamErr
+			}
+		} else if res, logErr := backend.GetLogs(ctx, template, instance, "0", maxK8sLogChunkBytes, role, podName, maxK8sLogTailLines, "", ""); logErr == nil && res != nil && strings.TrimSpace(res.Logs) != "" {
+			finalRole := defaultString(strings.ToLower(strings.TrimSpace(res.Role)), k8s.AppRoleMaster)
+			return &JobLogsDownloadStream{
+				Filename: jobLogsDownloadFilename(instance.ID, finalRole),
+				Source:   defaultString(res.Source, "k8s-pod"),
+				PodName:  res.PodName,
+				Role:     finalRole,
+				Reader:   io.NopCloser(strings.NewReader(normalizeLogNewlines(res.Logs))),
+			}, nil
+		}
+	}
+	if hasArchivedLogs {
+		resolvedPod := strings.TrimSpace(stringValue(instance.ResultPreview, "master_pod_name"))
+		if resolvedPod == "" {
+			resolvedPod = strings.TrimSpace(podName)
+		}
+		return &JobLogsDownloadStream{
+			Filename: jobLogsDownloadFilename(instance.ID, k8s.AppRoleMaster),
+			Source:   appArchivedSnapshotLogSource,
+			PodName:  resolvedPod,
+			Role:     k8s.AppRoleMaster,
+			Reader:   io.NopCloser(strings.NewReader(normalizeLogNewlines(archivedLogs))),
+		}, nil
+	}
+	return nil, ErrJobLogsUnavailable
+}
+
+func (s *Service) openK8sSessionJobLogsDownload(ctx context.Context, clusterObj *clusterapp.Cluster, instance *JobInstance, role, podName string) (*JobLogsDownloadStream, error) {
+	archivedLogs := rawStringValue(instance.ResultPreview, resultPreviewFinalLogsSnapshotKey)
+	archivedFallback := func() (*JobLogsDownloadStream, error) {
+		if strings.TrimSpace(archivedLogs) != "" {
+			finalRole := defaultString(strings.ToLower(strings.TrimSpace(role)), "session")
+			return &JobLogsDownloadStream{
+				Filename: jobLogsDownloadFilename(instance.ID, finalRole),
+				Source:   appArchivedSnapshotLogSource,
+				PodName:  strings.TrimSpace(podName),
+				Role:     finalRole,
+				Reader:   io.NopCloser(strings.NewReader(normalizeLogNewlines(archivedLogs))),
+			}, nil
+		}
+		return nil, ErrJobLogsUnavailable
+	}
+	k8sMgr := s.resolveK8sManager()
+	if clusterObj == nil || k8sMgr == nil {
+		return archivedFallback()
+	}
+	cfg := clusterObj.K8sSessionConfig()
+	if cfg == nil {
+		return archivedFallback()
+	}
+	sm := k8s.NewSessionManager(k8sMgr)
+	pods, err := sm.SessionPods(ctx, cfg, clusterObj.EffectiveClusterCode())
+	if err != nil {
+		return archivedFallback()
+	}
+	selected := selectK8sSessionLogPods(pods, role, podName)
+	if len(selected) == 0 {
+		return archivedFallback()
+	}
+	if len(selected) == 1 {
+		reader, streamErr := sm.StreamPodLogs(ctx, cfg, selected[0].Name, maxJobLogDownloadBytes)
+		if streamErr != nil {
+			return archivedFallback()
+		}
+		finalRole := defaultString(strings.ToLower(strings.TrimSpace(role)), effectiveK8sSessionPodRole(selected[0]))
+		return &JobLogsDownloadStream{
+			Filename: jobLogsDownloadFilename(instance.ID, finalRole),
+			Source:   "k8s-pod",
+			PodName:  selected[0].Name,
+			Role:     finalRole,
+			Reader:   reader,
+		}, nil
+	}
+	multiReader, streamErr := newMultiPodLogStream(ctx, sm, cfg, selected, maxJobLogDownloadBytes)
+	if streamErr != nil {
+		return archivedFallback()
+	}
+	finalRole := defaultString(strings.ToLower(strings.TrimSpace(role)), "all")
+	return &JobLogsDownloadStream{
+		Filename: jobLogsDownloadFilename(instance.ID, finalRole),
+		Source:   "k8s-pod",
+		Role:     finalRole,
+		Reader:   multiReader,
+	}, nil
+}
+
+func (s *Service) openLocalJobLogsDownload(ctx context.Context, instance *JobInstance, role string) (*JobLogsDownloadStream, error) {
+	reader, err := newChunkedJobLogsReader("0", maxJobLogDownloadBytes, func(offset string) (*JobLogsResult, bool, error) {
+		res, fetchErr := s.getLocalJobLogs(ctx, instance, offset, jobLogDownloadChunkSize, "", "")
+		if fetchErr != nil {
+			return nil, true, fetchErr
+		}
+		reachedEOF := res == nil || res.NextOffset == "" || res.NextOffset == offset || (res.FileSize > 0 && parseInt64OrZero(res.NextOffset) >= res.FileSize)
+		return res, reachedEOF, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	finalRole := defaultString(strings.ToLower(strings.TrimSpace(role)), "local")
+	return &JobLogsDownloadStream{
+		Filename: jobLogsDownloadFilename(instance.ID, finalRole),
+		Source:   "agent-file",
+		Role:     finalRole,
+		Reader:   reader,
+	}, nil
+}
+
+func (s *Service) openClusterJobLogsDownload(ctx context.Context, instance *JobInstance, role string) (*JobLogsDownloadStream, error) {
+	reader, err := newChunkedJobLogsReader("", maxJobLogDownloadBytes, func(offset string) (*JobLogsResult, bool, error) {
+		res, fetchErr := s.getClusterJobLogs(ctx, instance, offset, jobLogDownloadChunkSize, "", "")
+		if fetchErr != nil {
+			return nil, true, fetchErr
+		}
+		reachedEOF := res == nil || res.NextOffset == "" || res.NextOffset == offset
+		if !reachedEOF && res.FileSize > 0 {
+			var sum int64
+			for _, v := range decodeClusterLogOffset(res.NextOffset) {
+				sum += v
+			}
+			if sum >= res.FileSize {
+				reachedEOF = true
+			}
+		}
+		return res, reachedEOF, nil
+	})
+	if err != nil {
+		if archivedLogs := rawStringValue(instance.ResultPreview, resultPreviewFinalLogsSnapshotKey); strings.TrimSpace(archivedLogs) != "" {
+			finalRole := defaultString(strings.ToLower(strings.TrimSpace(role)), "cluster")
+			return &JobLogsDownloadStream{
+				Filename: jobLogsDownloadFilename(instance.ID, finalRole),
+				Source:   appArchivedSnapshotLogSource,
+				Role:     finalRole,
+				Reader:   io.NopCloser(strings.NewReader(normalizeLogNewlines(archivedLogs))),
+			}, nil
+		}
+		return nil, err
+	}
+	finalRole := defaultString(strings.ToLower(strings.TrimSpace(role)), "cluster")
+	return &JobLogsDownloadStream{
+		Filename: jobLogsDownloadFilename(instance.ID, finalRole),
+		Source:   "agent-file",
+		Role:     finalRole,
+		Reader:   reader,
+	}, nil
+}
+
+type multiPodLogStream struct {
+	ctx       context.Context
+	sm        *k8s.SessionManager
+	cfg       *k8s.SessionConfig
+	pods      []*k8s.PodInfo
+	nextIndex int
+	remaining int64
+	headerBuf string
+	current   io.ReadCloser
+	wroteAny  bool
+}
+
+func newMultiPodLogStream(ctx context.Context, sm *k8s.SessionManager, cfg *k8s.SessionConfig, pods []*k8s.PodInfo, maxBytes int64) (io.ReadCloser, error) {
+	stream := &multiPodLogStream{
+		ctx:       ctx,
+		sm:        sm,
+		cfg:       cfg,
+		pods:      pods,
+		remaining: k8s.ClampPodLogDownloadBytes(maxBytes),
+	}
+	if err := stream.openNext(); err != nil {
+		return nil, err
+	}
+	return stream, nil
+}
+
+func (m *multiPodLogStream) openNext() error {
+	if m.current != nil {
+		_ = m.current.Close()
+		m.current = nil
+	}
+	for m.nextIndex < len(m.pods) && m.remaining > 0 {
+		pod := m.pods[m.nextIndex]
+		m.nextIndex++
+		if pod == nil {
+			continue
+		}
+		reader, err := m.sm.StreamPodLogs(m.ctx, m.cfg, pod.Name, m.remaining)
+		if err != nil {
+			continue
+		}
+		role := effectiveK8sSessionPodRole(pod)
+		header := fmt.Sprintf("=== %s ===\n", pod.Name)
+		if role != "" {
+			header = fmt.Sprintf("=== %s (%s) ===\n", pod.Name, role)
+		}
+		if m.wroteAny {
+			header = "\n" + header
+		}
+		m.headerBuf = header
+		m.current = reader
+		return nil
+	}
+	if !m.wroteAny {
+		return ErrJobLogsUnavailable
+	}
+	return io.EOF
+}
+
+func (m *multiPodLogStream) Read(p []byte) (int, error) {
+	for {
+		if m.remaining <= 0 {
+			return 0, io.EOF
+		}
+		if len(m.headerBuf) > 0 {
+			limit := len(p)
+			if int64(limit) > m.remaining {
+				limit = int(m.remaining)
+			}
+			n := copy(p[:limit], m.headerBuf)
+			m.headerBuf = m.headerBuf[n:]
+			m.remaining -= int64(n)
+			m.wroteAny = true
+			return n, nil
+		}
+		if m.current == nil {
+			err := m.openNext()
+			if err != nil {
+				return 0, err
+			}
+			continue
+		}
+		target := p
+		if int64(len(target)) > m.remaining {
+			target = p[:m.remaining]
+		}
+		n, err := m.current.Read(target)
+		if n > 0 {
+			m.remaining -= int64(n)
+			m.wroteAny = true
+			return n, nil
+		}
+		if err != nil {
+			_ = m.current.Close()
+			m.current = nil
+			if errors.Is(err, io.EOF) {
+				if openErr := m.openNext(); openErr != nil {
+					return 0, openErr
+				}
+				continue
+			}
+			return 0, err
+		}
+	}
+}
+
+func (m *multiPodLogStream) Close() error {
+	if m.current != nil {
+		err := m.current.Close()
+		m.current = nil
+		return err
+	}
+	return nil
+}
+
+type chunkedJobLogsReader struct {
+	fetch       func(offset string) (*JobLogsResult, bool, error)
+	nextOffset  string
+	buf         string
+	remaining   int64
+	done        bool
+	chunksRead  int
+	maxChunks   int
+	needNewline bool
+}
+
+func newChunkedJobLogsReader(initialOffset string, maxBytes int64, fetch func(offset string) (*JobLogsResult, bool, error)) (io.ReadCloser, error) {
+	limit := k8s.ClampPodLogDownloadBytes(maxBytes)
+	maxChunks := int(limit/int64(jobLogDownloadChunkSize)) + 4
+	r := &chunkedJobLogsReader{
+		fetch:      fetch,
+		nextOffset: initialOffset,
+		remaining:  limit,
+		maxChunks:  maxChunks,
+	}
+	if err := r.fill(true); err != nil {
+		return nil, err
+	}
+	return r, nil
+}
+
+func (r *chunkedJobLogsReader) fill(initial bool) error {
+	for !r.done && len(r.buf) == 0 && r.remaining > 0 {
+		if r.chunksRead >= r.maxChunks {
+			r.done = true
+			return nil
+		}
+		r.chunksRead++
+		res, reachedEOF, err := r.fetch(r.nextOffset)
+		if err != nil {
+			if initial {
+				return err
+			}
+			r.done = true
+			return nil
+		}
+		if res == nil {
+			r.done = true
+			return nil
+		}
+		chunk := normalizeLogNewlines(res.Logs)
+		if chunk != "" {
+			if r.needNewline {
+				chunk = "\n" + chunk
+			}
+			r.needNewline = !strings.HasSuffix(chunk, "\n")
+			r.buf = chunk
+		}
+		r.nextOffset = res.NextOffset
+		if reachedEOF || chunk == "" {
+			r.done = true
+		}
+		if initial {
+			return nil
+		}
+	}
+	return nil
+}
+
+func (r *chunkedJobLogsReader) Read(p []byte) (int, error) {
+	if r.remaining <= 0 {
+		return 0, io.EOF
+	}
+	if len(r.buf) == 0 {
+		if r.done {
+			return 0, io.EOF
+		}
+		if err := r.fill(false); err != nil {
+			return 0, err
+		}
+		if len(r.buf) == 0 {
+			return 0, io.EOF
+		}
+	}
+	limit := len(p)
+	if int64(limit) > r.remaining {
+		limit = int(r.remaining)
+	}
+	n := copy(p[:limit], r.buf)
+	r.buf = r.buf[n:]
+	r.remaining -= int64(n)
+	return n, nil
+}
+
+func (r *chunkedJobLogsReader) Close() error {
+	r.done = true
+	r.buf = ""
+	return nil
+}
+
+func sanitizeDownloadFilenamePart(raw string) string {
+	var b strings.Builder
+	for _, ch := range raw {
+		if (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '-' || ch == '_' {
+			b.WriteRune(ch)
+		}
+	}
+	return b.String()
+}
+
+func jobLogsDownloadFilename(jobID uint, role string) string {
+	safeRole := sanitizeDownloadFilenamePart(strings.ToLower(strings.TrimSpace(role)))
+	if safeRole == "" {
+		safeRole = "all"
+	}
+	return fmt.Sprintf("stx-job-%d-%s.log", jobID, safeRole)
+}
+
+func streamRedactedLogs(w io.Writer, r io.Reader, maxBytes int64) (int64, error) {
+	return audit.StreamRedactedText(w, r, maxBytes)
 }
 
 func (s *Service) getLocalJobLogs(ctx context.Context, instance *JobInstance, offset string, limitBytes int, keyword string, level string) (*JobLogsResult, error) {
@@ -685,8 +1699,7 @@ func mergeLogChunks(chunks []string) string {
 	for _, chunk := range chunks {
 		chunk = normalizeLogNewlines(chunk)
 		for _, line := range strings.Split(chunk, "\n") {
-			// Keep indentation; only drop completely empty lines between nodes.
-			// 保留缩进；仅丢掉节点之间的空行。
+
 			if strings.TrimSpace(line) == "" {
 				continue
 			}
@@ -753,8 +1766,7 @@ func (s *Service) CollectPreview(ctx context.Context, req *PreviewCollectRequest
 	if datasetName == "" {
 		datasetName = "preview_dataset"
 	}
-	// 提取 Schema 声明顺序并对齐预览列
-	// Extract schema declaration order and align preview columns
+
 	schemaOrder := extractPreviewSchemaOrderFromJob(instance, "")
 	if len(schemaOrder) == 0 && instance.TaskID > 0 {
 		if task, taskErr := s.repo.GetTaskByID(ctx, instance.TaskID); taskErr == nil && task != nil {

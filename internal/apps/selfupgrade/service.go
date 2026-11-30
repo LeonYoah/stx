@@ -43,8 +43,6 @@ import (
 	"github.com/google/uuid"
 )
 
-// DefaultAssetCatalog returns the release assets this console upgrade expects.
-// DefaultAssetCatalog 返回控制台自升级期望的发版资产清单。
 func DefaultAssetCatalog() []AssetSpec {
 	return []AssetSpec{
 		{ID: "bundle", Name: fmt.Sprintf("stx-upgrade-linux-%s.tar.gz", runtimeGOARCH()), Description: "Unified self-upgrade bundle", Required: true},
@@ -69,8 +67,6 @@ func runtimeGOARCH() string {
 	return runtime.GOARCH
 }
 
-// defaultGHProxyNodes defines GitHub reverse proxy mirrors for environments with restricted direct GitHub access.
-// defaultGHProxyNodes 定义在中国内网等无法直连 GitHub 时使用的 gh-proxy 镜像节点池。
 var defaultGHProxyNodes = []string{
 	"https://v4.gh-proxy.org",
 	"https://gh-proxy.org",
@@ -80,8 +76,6 @@ var defaultGHProxyNodes = []string{
 	"https://gh-proxy.com",
 }
 
-// IsRunningInDocker detects if the current process is running inside a Docker/container environment.
-// IsRunningInDocker 检测当前进程是否运行在 Docker/容器环境中。
 func IsRunningInDocker() bool {
 	if _, err := os.Stat("/.dockerenv"); err == nil {
 		return true
@@ -98,7 +92,16 @@ func IsRunningInDocker() bool {
 	return false
 }
 
-// Service orchestrates STX console self-upgrade. / Service 编排 STX 控制台自升级。
+func currentDeploymentType() string {
+	if os.Getenv("KUBERNETES_SERVICE_HOST") != "" {
+		return "kubernetes"
+	}
+	if IsRunningInDocker() {
+		return "docker"
+	}
+	return "host"
+}
+
 type Service struct {
 	mu sync.Mutex
 
@@ -119,30 +122,19 @@ type Service struct {
 	task    *TaskState
 	cancelF context.CancelFunc
 
-	// taskWg 跟踪「任务已判终态但仍在写盘」的后台收尾 goroutine（回滚代理、catch-up、
-	// 任务主循环的尾部写），测试里 waitTaskDone 靠它确认写盘真正停了再放 t.TempDir 清目录。
-	// taskWg tracks background tail writers that keep touching the staging dir after the
-	// task reaches a terminal state (rollback agents, catch-up, task loop tail writes);
-	// tests' waitTaskDone uses it to confirm writes actually stopped before t.TempDir removes
-	// the directory.
 	taskWg sync.WaitGroup
 
-	// fleet 用于把 Agent/Proxy 下发到各节点；rollout 调整下发节奏。
-	// fleet pushes Agent/Proxy to nodes; rollout tunes the rollout.
 	fleet       AgentFleet
 	rollout     RolloutOptions
 	agentLibDir string
 	catchingUp  map[uint]bool
 }
 
-// NewService creates a self-upgrade service rooted at dataDir/self-upgrade.
-// NewService 在 dataDir/self-upgrade 下创建自升级服务。
 func NewService(dataDir string) *Service {
 	if dataDir == "" {
 		dataDir = "./data"
 	}
-	// 绝对路径：systemd-run 启动的 watchdog 默认 WorkingDirectory=/，相对 data 路径会读错 plan/result（DEF-UPG-1）。
-	// Absolute paths: systemd-run watchdogs default to WorkingDirectory=/; relative data paths miss plan/result (DEF-UPG-1).
+
 	dataDir = absPath(dataDir)
 	staging := filepath.Join(dataDir, "self-upgrade")
 	_ = os.MkdirAll(staging, 0o755)
@@ -184,7 +176,6 @@ func initialAssets() []AssetState {
 	return out
 }
 
-// Status returns the aggregate console status. / 返回聚合状态。
 func (s *Service) Status() StatusResponse {
 	info := stxversion.Current()
 	agents, outdated := s.agentVersions(context.Background(), info.Version)
@@ -194,7 +185,7 @@ func (s *Service) Status() StatusResponse {
 	overall := StatusIdle
 	if s.task != nil {
 		overall = s.task.Status
-		// 演练结束后包仍处于已预置状态，可以继续真实应用。/ after a dry-run the package stays staged and can be applied.
+
 		if s.task.DryRun && s.task.Status != StatusUpgrading && s.stage.Status == StatusStaged {
 			overall = StatusStaged
 		}
@@ -209,11 +200,13 @@ func (s *Service) Status() StatusResponse {
 			overall = StatusUpToDate
 		}
 	}
-	deploymentType := "host"
-	dockerCmd := ""
-	if IsRunningInDocker() {
-		deploymentType = "docker"
-		dockerCmd = "docker compose pull && docker compose up -d"
+	deploymentType := currentDeploymentType()
+	upgradeCmd := ""
+	switch deploymentType {
+	case "kubernetes":
+		upgradeCmd = "helm upgrade <release> <chart> --reuse-values --set image.tag=<version>"
+	case "docker":
+		upgradeCmd = "docker compose pull && docker compose up -d"
 	}
 	arch := fmt.Sprintf("%s/%s", runtimeGOOS(), runtimeGOARCH())
 	resp := StatusResponse{
@@ -228,7 +221,7 @@ func (s *Service) Status() StatusResponse {
 		LastCheck:               s.lastCheck,
 		MockMode:                s.mockMode,
 		DeploymentType:          deploymentType,
-		DockerComposeUpgradeCmd: dockerCmd,
+		DockerComposeUpgradeCmd: upgradeCmd,
 		Architecture:            arch,
 		Agents:                  agents,
 		AgentsOutdated:          outdated,
@@ -244,7 +237,6 @@ func (s *Service) Status() StatusResponse {
 	return resp
 }
 
-// Check probes for a newer release. / 检查是否有新版本。
 func (s *Service) Check(ctx context.Context, req CheckRequest) (*CheckResult, error) {
 	if err := s.beginExclusive("check"); err != nil {
 		return nil, err
@@ -294,7 +286,7 @@ func (s *Service) Check(ctx context.Context, req CheckRequest) (*CheckResult, er
 	cur := stxversion.Current().Version
 	latest, url, err := s.resolveLatest(ctx, req.ForceLatest)
 	if err == nil {
-		// 远端返回的 tag 同样用于构造本地路径，必须校验 / remote tags also build local paths and must be validated
+
 		err = validateTargetVersion(latest)
 	}
 	if err != nil {
@@ -312,11 +304,6 @@ func (s *Service) Check(ctx context.Context, req CheckRequest) (*CheckResult, er
 		return result, fmt.Errorf("%w: %v", ErrCheckFail, err)
 	}
 
-	// 在线升级只跟随正式版：releases/latest 本身不含预发版本，但若某个预发版本被误标为 Latest，
-	// 这里同样视为“无可用更新”（不报错）。显式 ForceLatest 不受影响。
-	// Online upgrades follow stable releases only: releases/latest already excludes pre-releases, and if a
-	// pre-release is ever mis-marked as Latest it is treated as "no update available" (no error).
-	// An explicit ForceLatest is not affected.
 	prereleaseIgnored := req.ForceLatest == "" && isPrereleaseVersion(latest)
 	if prereleaseIgnored {
 		latest, url = cur, ""
@@ -351,13 +338,6 @@ func (s *Service) Check(ctx context.Context, req CheckRequest) (*CheckResult, er
 	return result, nil
 }
 
-// reconcileStageAfterCheckLocked 在版本检查后决定是否保留预置状态，返回 true 表示保留。
-// 规则：进行中的预置/升级从不清理；仍可用的已预置包（联网或离线导入）始终保留，
-// 即使远端最新版本不同，也只在显式重新预置或取消时替换；仅当已预置包缺失或已不高于当前版本时才重置。
-// reconcileStageAfterCheckLocked decides whether to keep the stage after a version check and
-// returns true when it is preserved. In-flight staging/upgrades are never touched; a still-usable
-// staged package (online or offline) is always kept even if the remote latest differs, and is only
-// replaced by an explicit new stage. The stage is reset only when the staged package is missing or obsolete.
 func (s *Service) reconcileStageAfterCheckLocked(cur, latest string, available bool) bool {
 	if s.stage.Status == StatusStaging || (s.task != nil && (s.task.Status == StatusStaging || s.task.Status == StatusUpgrading)) {
 		return true
@@ -366,8 +346,7 @@ func (s *Service) reconcileStageAfterCheckLocked(cur, latest string, available b
 		if s.stagedPackageUsableLocked(cur) {
 			return true
 		}
-		// 已预置包缺失或过期：清掉对应的预置任务，避免总体状态仍显示 staged。
-		// The staged package is missing or obsolete: drop its stage task so overall status no longer reports staged.
+
 		if s.task != nil && s.task.Kind == "stage" && s.task.Status == StatusStaged {
 			s.task = nil
 		}
@@ -380,9 +359,6 @@ func (s *Service) reconcileStageAfterCheckLocked(cur, latest string, available b
 	return false
 }
 
-// stagedPackageUsableLocked 判断已预置包是否仍可直接用于执行：版本合法且高于当前版本、就绪资产文件仍存在且大小未变。
-// stagedPackageUsableLocked reports whether the staged package can still be executed: the version is valid
-// and newer than the current one, and every ready asset still exists on disk with an unchanged size.
 func (s *Service) stagedPackageUsableLocked(cur string) bool {
 	target := s.stage.TargetVersion
 	if validateTargetVersion(target) != nil || stxversion.Compare(cur, target) >= 0 {
@@ -417,7 +393,7 @@ func (s *Service) resolveLatest(ctx context.Context, force string) (string, stri
 		cur := stxversion.Current().Version
 		parts := strings.Split(cur, ".")
 		if len(parts) >= 3 {
-			// bump patch for demo: 1.0.0 -> 1.0.1
+
 			var patch int
 			fmt.Sscanf(parts[2], "%d", &patch)
 			latest := fmt.Sprintf("%s.%s.%d", parts[0], parts[1], patch+1)
@@ -429,8 +405,6 @@ func (s *Service) resolveLatest(ctx context.Context, force string) (string, stri
 	owner := envOr("STX_GITHUB_OWNER", "LeonYoah")
 	repo := envOr("STX_GITHUB_REPO", "stx")
 
-	// 1. 直连 GitHub API 的 releases/latest（GitHub 在此排除预发与草稿版本，超时限制 4s）
-	// 1. Direct GitHub API releases/latest (GitHub excludes pre-releases and drafts here; 4s timeout)
 	directCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
 
@@ -452,8 +426,6 @@ func (s *Service) resolveLatest(ctx context.Context, force string) (string, stri
 		}
 	}
 
-	// 2. 直连超时或失败时，依次探测 gh-proxy 镜像节点的 releases/latest 跳转（与直连同一语义：仅正式版）
-	// 2. Fallback: probe gh-proxy mirror nodes for the releases/latest redirect (same stable-only semantics)
 	for _, node := range defaultGHProxyNodes {
 		mirrorURL := fmt.Sprintf("%s/https://github.com/%s/%s/releases/latest", strings.TrimRight(node, "/"), owner, repo)
 		proxyCtx, pCancel := context.WithTimeout(ctx, 4*time.Second)
@@ -486,8 +458,6 @@ func (s *Service) resolveLatest(ctx context.Context, force string) (string, stri
 	return "", "", fmt.Errorf("%w: direct GitHub and gh-proxy mirrors are all unreachable", ErrNetworkUnreachable)
 }
 
-// isPrereleaseVersion 判断版本是否带预发后缀（如 1.2.0-beta.1、1.2.0-rc.1）。
-// isPrereleaseVersion reports whether a version carries a pre-release suffix (e.g. 1.2.0-beta.1, 1.2.0-rc.1).
 func isPrereleaseVersion(v string) bool {
 	return strings.Contains(stxversion.Normalize(v), "-")
 }
@@ -499,7 +469,6 @@ func envOr(k, def string) string {
 	return def
 }
 
-// StartDownload stages assets from the network (or mock). / 联网预置资产。
 func (s *Service) StartDownload(ctx context.Context, req StageDownloadRequest) (*TaskState, error) {
 	s.mu.Lock()
 	if IsRunningInDocker() && !s.mockMode {
@@ -560,7 +529,7 @@ func (s *Service) StartDownload(ctx context.Context, req StageDownloadRequest) (
 	}
 	runCtx, cancel := context.WithCancel(locale.WithLocale(context.Background(), locale.FromContext(ctx)))
 	s.cancelF = cancel
-	// 在释放锁前复制快照，避免与后台 goroutine 数据竞争 / snapshot before unlocking to avoid racing the worker
+
 	cp := *task
 	s.mu.Unlock()
 
@@ -576,8 +545,6 @@ func ErrInvalid() error {
 	return fmt.Errorf("%s", CodeInvalidRequest)
 }
 
-// runDownload 编排资产下载任务，根据 mockMode 路由至模拟下载或真实下载。
-// runDownload orchestrates asset downloading, routing to mock or real download based on mockMode.
 func (s *Service) runDownload(ctx context.Context, taskID, target, sim string) {
 	if s.mockMode {
 		s.runMockDownload(ctx, taskID, target, sim)
@@ -586,8 +553,6 @@ func (s *Service) runDownload(ctx context.Context, taskID, target, sim string) {
 	s.runRealDownload(ctx, taskID, target, sim)
 }
 
-// runMockDownload 执行用于单元测试与快速演练的模拟下载逻辑。
-// runMockDownload executes simulated asset staging for unit tests and local dry-runs.
 func (s *Service) runMockDownload(ctx context.Context, taskID, target, sim string) {
 	assets := DefaultAssetCatalog()
 	for i, spec := range assets {
@@ -657,8 +622,6 @@ func (s *Service) runMockDownload(ctx context.Context, taskID, target, sim strin
 	s.cancelF = nil
 }
 
-// runRealDownload 执行真实的流式 HTTP 下载、镜像回退、SHA256 校验与解包。
-// runRealDownload executes real HTTP streaming download, mirror fallback, SHA256 checksum, and unpacking.
 func (s *Service) runRealDownload(ctx context.Context, taskID, target, sim string) {
 	owner := envOr("STX_GITHUB_OWNER", "LeonYoah")
 	repo := envOr("STX_GITHUB_REPO", "stx")
@@ -683,7 +646,6 @@ func (s *Service) runRealDownload(ctx context.Context, taskID, target, sim strin
 	s.stage.Progress = 5
 	s.mu.Unlock()
 
-	// 1. 优先尝试下载自升级整合包 / 1. Try downloading unified upgrade bundle first
 	err := s.downloadWithFallback(ctx, owner, repo, tag, bundleName, destPath, func(done, total int64) {
 		if total > 0 {
 			pct := int(float64(done) / float64(total) * 85.0)
@@ -695,7 +657,7 @@ func (s *Service) runRealDownload(ctx context.Context, taskID, target, sim strin
 	})
 
 	if err != nil {
-		// 尝试下载无版本前缀的别名整合包 / Fallback to try unversioned bundle alias
+
 		err = s.downloadWithFallback(ctx, owner, repo, tag, bundleAlias, destPath, func(done, total int64) {
 			if total > 0 {
 				pct := int(float64(done) / float64(total) * 85.0)
@@ -708,7 +670,7 @@ func (s *Service) runRealDownload(ctx context.Context, taskID, target, sim strin
 	}
 
 	if err != nil {
-		// 若整合包不存在（如旧版本发布），降级为下载单个控制面二进制 / Fallback to single binary download for legacy releases
+
 		stxName := fmt.Sprintf("stx-linux-%s", arch)
 		stxDest := filepath.Join(dir, stxName)
 		err = s.downloadWithFallback(ctx, owner, repo, tag, stxName, stxDest, func(done, total int64) {
@@ -725,7 +687,7 @@ func (s *Service) runRealDownload(ctx context.Context, taskID, target, sim strin
 			return
 		}
 	} else {
-		// 整合包下载成功，解压至目标目录 / Bundle downloaded successfully; unpack into target directory
+
 		s.mu.Lock()
 		s.stage.Progress = 90
 		s.stage.Message = "unpacking upgrade bundle"
@@ -737,7 +699,6 @@ func (s *Service) runRealDownload(ctx context.Context, taskID, target, sim strin
 		}
 	}
 
-	// 根据解压后的实际文件刷新资产就绪状态 / Refresh staged asset ready states based on extracted files
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.task == nil || s.task.ID != taskID {
@@ -755,8 +716,6 @@ func (s *Service) runRealDownload(ctx context.Context, taskID, target, sim strin
 	s.cancelF = nil
 }
 
-// downloadWithFallback 通过直连 GitHub 并回退 gh-proxy 镜像节点下载指定资产并校验哈希。
-// downloadWithFallback downloads an asset via direct GitHub with gh-proxy fallback and verifies its hash.
 func (s *Service) downloadWithFallback(ctx context.Context, owner, repo, tag, assetName, destPath string, progressCb func(done, total int64)) error {
 	candidates := []string{
 		fmt.Sprintf("https://github.com/%s/%s/releases/download/%s/%s", owner, repo, tag, assetName),
@@ -865,7 +824,6 @@ func (s *Service) downloadWithFallback(ctx context.Context, owner, repo, tag, as
 			return err
 		}
 
-		// 尝试拉取配对的 .sha256 进行哈希比对 / Attempt to pull paired .sha256 for integrity verification
 		shaURL := candidateURL + ".sha256"
 		shaReq, _ := http.NewRequestWithContext(ctx, http.MethodGet, shaURL, nil)
 		if shaReq != nil {
@@ -894,8 +852,6 @@ func (s *Service) downloadWithFallback(ctx context.Context, owner, repo, tag, as
 	return ErrDownloadPartial
 }
 
-// refreshStagedAssets 扫描目标缓存目录，将已发现组件标记为就绪状态。
-// refreshStagedAssets scans staging directory and marks discovered component assets as ready.
 func (s *Service) refreshStagedAssets(dir string) {
 	for i := range s.stage.Assets {
 		switch s.stage.Assets[i].ID {
@@ -985,8 +941,6 @@ func resolveInDir(root, target string) (string, error) {
 	return filepath.Join(real, filepath.Base(target)), nil
 }
 
-// unpackTarGz 安全解压 tar.gz 压缩包至指定目录（防路径穿越）。
-// unpackTarGz securely unpacks a tar.gz archive to destDir with ZipSlip protection.
 func unpackTarGz(tarPath, destDir string) error {
 	f, err := os.Open(tarPath)
 	if err != nil {
@@ -1086,8 +1040,6 @@ func unpackTarGz(tarPath, destDir string) error {
 	return nil
 }
 
-// unpackZip 安全解压 zip 压缩包至指定目录（防路径穿越）。
-// unpackZip securely unpacks a zip archive to destDir with ZipSlip protection.
 func unpackZip(zipPath, destDir string) error {
 	zr, err := zip.OpenReader(zipPath)
 	if err != nil {
@@ -1129,8 +1081,6 @@ func unpackZip(zipPath, destDir string) error {
 	return nil
 }
 
-// copyFile 复制文件并保留目标执行权限。
-// copyFile copies a file preserving file mode permissions.
 func copyFile(src, dst string) error {
 	in, err := os.Open(src)
 	if err != nil {
@@ -1156,8 +1106,6 @@ func copyFile(src, dst string) error {
 	return out.Sync()
 }
 
-// copyDir 递归复制目录内容至目标路径。
-// copyDir recursively copies directory contents to destination path.
 func copyDir(src, dst string) error {
 	return filepath.Walk(src, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
@@ -1213,7 +1161,7 @@ func (s *Service) materializeAsset(target string, spec AssetSpec) (string, int64
 		}
 		return "", 0, err
 	}
-	// Also drop a second proxy jar so glob matching is meaningful in mock mode.
+
 	if spec.ID == "proxy" {
 		_ = os.WriteFile(filepath.Join(dir, "stx-java-proxy-v2.jar"), []byte(content), 0o644)
 	}
@@ -1232,8 +1180,6 @@ func isNoSpace(err error) bool {
 	return strings.Contains(msg, "no space") || strings.Contains(msg, "disk quota")
 }
 
-// ImportOffline 校验并预置上传的离线包。
-// ImportOffline validates and stages an uploaded archive or asset set.
 func (s *Service) ImportOffline(filename string, r io.Reader, simulateFailure string) (*StageState, error) {
 	s.mu.Lock()
 	if IsRunningInDocker() && !s.mockMode {
@@ -1280,7 +1226,7 @@ func (s *Service) ImportOffline(filename string, r io.Reader, simulateFailure st
 	_ = os.MkdirAll(dir, 0o755)
 
 	if s.mockMode {
-		// Mock staging for unit tests / 单元测试下的模拟预置
+
 		limited := io.LimitReader(r, 8<<20)
 		data, err := io.ReadAll(limited)
 		if err != nil || len(data) == 0 {
@@ -1321,7 +1267,6 @@ func (s *Service) ImportOffline(filename string, r io.Reader, simulateFailure st
 		return &cp, nil
 	}
 
-	// 真实离线上传包解包 / Real offline archive unpacking
 	destPath := filepath.Join(dir, filename)
 	out, err := os.OpenFile(destPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
 	if err != nil {
@@ -1374,7 +1319,6 @@ func (s *Service) ImportOffline(filename string, r io.Reader, simulateFailure st
 	return &cp, nil
 }
 
-// CancelStage cancels an in-flight staging operation. / 取消进行中的预置。
 func (s *Service) CancelStage() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1385,8 +1329,6 @@ func (s *Service) CancelStage() error {
 	return nil
 }
 
-// Execute starts the upgrade using local staged packages only.
-// Execute 仅使用本地预置包执行升级。
 func (s *Service) Execute(ctx context.Context, req ExecuteRequest) (*TaskState, error) {
 	s.mu.Lock()
 	mode, err := req.ResolveMode()
@@ -1444,7 +1386,7 @@ func (s *Service) Execute(ctx context.Context, req ExecuteRequest) (*TaskState, 
 	s.task = task
 	runCtx, cancel := context.WithCancel(locale.WithLocale(context.Background(), locale.FromContext(ctx)))
 	s.cancelF = cancel
-	// 在释放锁前复制快照，避免与后台 goroutine 数据竞争 / snapshot before unlocking to avoid racing the worker
+
 	cp := *task
 	cp.Steps = append([]StepState(nil), task.Steps...)
 	s.mu.Unlock()
@@ -1474,8 +1416,7 @@ func (s *Service) runExecute(ctx context.Context, taskID, target, sim string, ap
 
 	applying := apply && !s.mockMode
 	agentsTouched := false
-	// 控制面回滚前先让已升级的 Agent 回到备份版本，保持一致。
-	// Before the control plane rolls back, return upgraded Agents to their backups to stay in step.
+
 	fail := func(code string, err error, errCode, msg string) {
 		if applying && agentsTouched {
 			s.rollbackUpgradedAgents(context.Background(), taskID, target)
@@ -1505,7 +1446,7 @@ func (s *Service) runExecute(ctx context.Context, taskID, target, sim string, ap
 				s.task.Steps[i].Message = "applying " + code
 			}
 		}
-		// After control plane starts, cancel becomes unsafe in MVP.
+
 		if code == StepControlPlane {
 			s.task.Cancellable = false
 		}
@@ -1536,16 +1477,14 @@ func (s *Service) runExecute(ctx context.Context, taskID, target, sim string, ap
 		case code == StepRestart && s.mockMode:
 			stepMsg = locale.Pick(ctx, "模拟模式：未重启任何进程", "mock mode: no process restarted")
 		case code == StepRestart:
-			// 真实应用：交给 watchdog 重启控制面（及随包前端），由新进程完成校验与收尾。
-			// Real apply: hand over to the watchdog to restart the control plane (and bundled frontend);
-			// the new process finishes verification and bookkeeping.
+
 			if err := s.beginControlPlaneRestart(taskID, target); err != nil {
 				fail(code, fmt.Errorf("%w: %v", ErrVerifyFail, err), CodeVerifyFail, "control plane restart could not start: "+err.Error()+" / 无法开始重启控制面")
 				return
 			}
 			return
 		case code == StepVerify && applying:
-			// 不应到达：真实应用在 restart 步骤交棒。/ unreachable: a real apply hands over at the restart step.
+
 		case code == StepAgent && !s.mockMode:
 			fleet, opts := s.fleetAndOptions()
 			if fleet == nil {
@@ -1601,7 +1540,7 @@ func (s *Service) runExecute(ctx context.Context, taskID, target, sim string, ap
 	s.task.CompletedAt = &now
 	s.task.CurrentStep = ""
 	if apply {
-		// 演练不改变"可升级"状态，之后仍可真实应用。/ a dry-run keeps the update available so it can still be applied.
+
 		s.updateAvailable = false
 		s.latestVersion = target
 	}
@@ -1624,10 +1563,7 @@ func (s *Service) runExecute(ctx context.Context, taskID, target, sim string, ap
 		started = *s.task.StartedAt
 		durationMs = now.Sub(started).Milliseconds()
 	}
-	depType := "host"
-	if IsRunningInDocker() {
-		depType = "docker"
-	}
+	depType := currentDeploymentType()
 	mode := s.stage.Mode
 	if mode == "" {
 		mode = ModeOnline
@@ -1651,8 +1587,6 @@ func (s *Service) runExecute(ctx context.Context, taskID, target, sim string, ap
 	s.recordHistoryLocked(rec)
 }
 
-// applyStep 执行指定升级步骤，包括控制面二进制热备份与替换、Agent 更新、Proxy 对齐与验证重启。
-// applyStep executes a specific upgrade step, including control plane backup & replacement, agent sync, proxy align, and restart.
 func (s *Service) applyStep(target, code string, apply bool) error {
 	dir, err := s.versionStagingDir(target)
 	if err != nil {
@@ -1661,8 +1595,7 @@ func (s *Service) applyStep(target, code string, apply bool) error {
 	switch code {
 	case StepControlPlane:
 		if IsRunningInDocker() {
-			// In Docker container, control plane upgrade is handled via container image pull & restart.
-			// 在 Docker 容器环境中，控制面升级由拉取新镜像并重启容器负责，跳过容器内写二进制。
+
 			return nil
 		}
 		newBin := filepath.Join(dir, "stx")
@@ -1684,13 +1617,7 @@ func (s *Service) applyStep(target, code string, apply bool) error {
 				return fmt.Errorf("%w: failed to replace binary: %v", ErrStepFailControlPlane, err)
 			}
 			_ = os.Chmod(execPath, 0o755)
-			// 旧版本升级器从不替换 bin/；新升级器补上这一步：包内带 bin/ 时按
-			// 「备份 → 临时文件 → rename」逐个刷新安装目录控制脚本，与启动自修复共用同一逻辑。
-			// 包里没有 bin/（旧包或自定义包）跳过；失败要暴露成步骤错误，与 lib/agent 一致。
-			// The OLD upgrader never replaced bin/; the new one closes that gap: when the bundle
-			// ships bin/, refresh the install scripts one by one via "backup -> temp -> rename",
-			// sharing the startup layout heal's logic. Bundles without bin/ (older or custom
-			// packages) are skipped; failures surface as a step error, same as lib/agent.
+
 			if err := applyStagedBinScripts(dir, filepath.Dir(execPath)); err != nil {
 				return fmt.Errorf("%w: failed to refresh bin scripts: %v", ErrStepFailControlPlane, err)
 			}
@@ -1699,8 +1626,7 @@ func (s *Service) applyStep(target, code string, apply bool) error {
 		agentSrcDir := filepath.Join(dir, "lib", "agent")
 		agentDstDir := "./lib/agent"
 		if apply && !s.mockMode {
-			// 刷新控制面 lib/agent（供 install.sh/download 新装节点使用）；复制失败必须暴露，不能静默忽略。
-			// Refresh the control plane's lib/agent (used by install.sh/download for new nodes); copy failures must surface.
+
 			agentDstDir = s.cpAgentLibDir()
 			if err := os.MkdirAll(agentDstDir, 0o755); err != nil {
 				return fmt.Errorf("%w: create %s: %v", ErrStepFailAgent, agentDstDir, err)
@@ -1749,8 +1675,7 @@ func (s *Service) applyStep(target, code string, apply bool) error {
 			}
 		}
 	case StepVerify:
-		// 真实应用的校验由重启后的新进程完成（见 finishRestart）；这里只做演练/模拟校验。
-		// Verification of a real apply is done by the restarted process (see finishRestart); this covers dry-run/mock.
+
 		info := stxversion.Current()
 		if info.Version == "" {
 			return ErrVerifyFail
@@ -1759,12 +1684,6 @@ func (s *Service) applyStep(target, code string, apply bool) error {
 	return nil
 }
 
-// applyStagedBinScripts 把升级包 bin/ 下的脚本落到安装目录：逐文件按
-// 「内容相同跳过 → 旧文件备份成 .bak-<时间戳> → 写临时文件 → chmod 0755 → 原子 rename」处理。
-// staging 没有 bin/ 时返回 nil（兼容旧包）。
-// applyStagedBinScripts applies the bundle's bin/ scripts into the install dir: identical
-// content is skipped, otherwise "backup old file as .bak-<ts> -> write temp -> chmod 0755 ->
-// atomic rename" per file. Missing staging bin/ returns nil (backward compatible with old bundles).
 func applyStagedBinScripts(stagingDir, installDir string) error {
 	staged := filepath.Join(stagingDir, "bin")
 	entries, err := os.ReadDir(staged)
@@ -1793,7 +1712,6 @@ func applyStagedBinScripts(stagingDir, installDir string) error {
 	return nil
 }
 
-// CancelTask cancels the active task when cancellable. / 在可取消时取消活跃任务。
 func (s *Service) CancelTask(taskID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1807,7 +1725,6 @@ func (s *Service) CancelTask(taskID string) error {
 	return nil
 }
 
-// GetTask returns a task by id. / 按 id 返回任务。
 func (s *Service) GetTask(taskID string) (*TaskState, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1820,7 +1737,6 @@ func (s *Service) GetTask(taskID string) (*TaskState, error) {
 	return &cp, nil
 }
 
-// StageSnapshot returns current staging state. / 返回当前预置状态。
 func (s *Service) StageSnapshot() StageState {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1869,7 +1785,6 @@ func (s *Service) failExecute(taskID, step string, err error, code, msg string) 
 	}
 	s.cancelF = nil
 
-	// 自动执行回滚保护 / Automatically perform rollback protection
 	rolledBack := s.rollbackLocked(s.task.TargetVersion, step)
 	status := StatusFailed
 	if rolledBack {
@@ -1882,10 +1797,7 @@ func (s *Service) failExecute(taskID, step string, err error, code, msg string) 
 		started = *s.task.StartedAt
 		durationMs = now.Sub(started).Milliseconds()
 	}
-	depType := "host"
-	if IsRunningInDocker() {
-		depType = "docker"
-	}
+	depType := currentDeploymentType()
 	mode := s.stage.Mode
 	if mode == "" {
 		mode = ModeOnline
@@ -1913,8 +1825,6 @@ func (s *Service) failExecute(taskID, step string, err error, code, msg string) 
 	_ = err
 }
 
-// ListHistory 返回自升级执行历史记录列表（倒序排列，最新在最前）。
-// ListHistory returns self-upgrade execution history records (descending order, latest first).
 func (s *Service) ListHistory() []UpgradeHistoryRecord {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1941,7 +1851,7 @@ func (s *Service) recordHistoryLocked(rec UpgradeHistoryRecord) {
 		return
 	}
 	list := s.loadHistoryLocked()
-	// 最新记录置顶 / Prepend latest record
+
 	list = append([]UpgradeHistoryRecord{rec}, list...)
 	if len(list) > 50 {
 		list = list[:50]
@@ -1959,8 +1869,6 @@ func (s *Service) saveHistoryLocked(list []UpgradeHistoryRecord) {
 	}
 }
 
-// rollbackLocked 在升级步骤失败时执行回滚，恢复备份的二进制并清理状态。
-// rollbackLocked performs rollback on upgrade failure, restoring backed up binaries and cleaning state.
 func (s *Service) rollbackLocked(target, failedStep string) bool {
 	if s.mockMode {
 		return failedStep == StepControlPlane || failedStep == StepAgent || failedStep == StepProxy || failedStep == StepVerify
@@ -1995,8 +1903,6 @@ func cloneStage(in StageState) StageState {
 	return out
 }
 
-// validateTargetVersion 校验 target_version，防止通过版本号构造越界路径。
-// validateTargetVersion validates target_version so it cannot be used for path traversal.
 func validateTargetVersion(v string) error {
 	if err := stxversion.ValidateReleaseVersion(v); err != nil {
 		return fmt.Errorf("%w: invalid target_version: %v", ErrInvalidRequest, err)
@@ -2004,8 +1910,6 @@ func validateTargetVersion(v string) error {
 	return nil
 }
 
-// versionStagingDir 返回指定版本的暂存目录，并确保其位于 stagingDir 之内。
-// versionStagingDir returns the staging directory of a version and guarantees it stays under stagingDir.
 func (s *Service) versionStagingDir(target string) (string, error) {
 	if err := validateTargetVersion(target); err != nil {
 		return "", err

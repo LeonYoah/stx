@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"net"
 	"net/http"
 	"sort"
@@ -32,43 +33,49 @@ import (
 
 	"github.com/LeonYoah/stx/internal/apps/cluster"
 	"github.com/LeonYoah/stx/internal/apps/monitoring"
+	"github.com/LeonYoah/stx/internal/pkg/infra"
+	"github.com/LeonYoah/stx/internal/pkg/k8s"
 	"github.com/LeonYoah/stx/internal/pkg/promquery"
 )
 
-// availabilityCells 是节点可用性状态条的格数；可用性查询的 step 就是窗口 / 格数，前端一点对应一格。
-// availabilityCells is the number of cells in the node availability bar; the availability step is window / cells so
-// each returned point maps to one cell in the UI.
 const availabilityCells = 48
 
-// ErrInvalidClusterDashboardQuery 表示集群大盘的时间窗参数非法。
-// ErrInvalidClusterDashboardQuery reports an invalid cluster dashboard window parameter.
 var ErrInvalidClusterDashboardQuery = errors.New("dashboard: invalid cluster dashboard query")
 
-// ClusterHealthSource 提供集群健康与告警计数（monitoring 服务实现）。
-// ClusterHealthSource supplies cluster health and alert counts (implemented by the monitoring service).
 type ClusterHealthSource interface {
 	GetClustersHealthFor(ctx context.Context, clusterID uint) (*monitoring.ClusterHealthData, error)
 }
 
-// ClusterNodeSource 提供集群与节点（cluster 服务实现）。
-// ClusterNodeSource supplies clusters and nodes (implemented by the cluster service).
 type ClusterNodeSource interface {
 	List(ctx context.Context, filter *cluster.ClusterFilter) ([]*cluster.Cluster, int64, error)
 	GetNodes(ctx context.Context, clusterID uint) ([]*cluster.NodeInfo, error)
 }
 
-// RunningJobCounter 提供每个集群的运行中作业数（sync 服务实现）。
-// RunningJobCounter supplies running job counts per cluster (implemented by the sync service).
+type clusterGetter interface {
+	Get(ctx context.Context, id uint) (*cluster.Cluster, error)
+}
+
+type clusterStatusGetter interface {
+	GetStatus(ctx context.Context, clusterID uint) (*cluster.ClusterStatusInfo, error)
+}
+
+type clusterK8sRuntimePodsLister interface {
+	ListK8sRuntimePods(ctx context.Context, c *cluster.Cluster) ([]*k8s.PodInfo, error)
+}
+
+type clusterK8sPodsGetter interface {
+	GetK8sPods(ctx context.Context, c *cluster.Cluster) ([]*k8s.PodInfo, error)
+}
+
 type RunningJobCounter interface {
 	RunningJobCountsByCluster(ctx context.Context) (map[uint]int64, error)
 }
 
-// ClusterCard 是集群卡片：DB / 心跳字段始终有，指标字段仅在 Prometheus 可用时出现。
-// ClusterCard is one cluster card: DB / heartbeat fields are always present, metric fields only with Prometheus.
 type ClusterCard struct {
 	ID             uint     `json:"id"`
 	Name           string   `json:"name"`
 	Version        string   `json:"version"`
+	InfraType      string   `json:"infra_type"`
 	HealthStatus   string   `json:"health_status"`
 	NodesOnline    int      `json:"nodes_online"`
 	NodesTotal     int      `json:"nodes_total"`
@@ -79,8 +86,6 @@ type ClusterCard struct {
 	EndpointsDown  *int     `json:"endpoints_down,omitempty"`
 }
 
-// ClusterNodeRow 是节点表的一行；instance = 主机 IP + Hazelcast 端口，与 HTTP SD 目标一致。
-// ClusterNodeRow is one node table row; instance = host IP + Hazelcast port, matching the HTTP SD target.
 type ClusterNodeRow struct {
 	ClusterID     uint     `json:"cluster_id"`
 	ClusterName   string   `json:"cluster_name"`
@@ -99,8 +104,6 @@ type ClusterNodeRow struct {
 	UptimeSeconds *float64 `json:"uptime_seconds,omitempty"`
 }
 
-// ClusterSignals 是异常信号（原 Grafana P0 / P3 / P4 面板）。
-// ClusterSignals are the anomaly signals (the former Grafana P0 / P3 / P4 panels).
 type ClusterSignals struct {
 	ClustersSafe      int      `json:"clusters_safe"`
 	ClustersTotal     int      `json:"clusters_total"`
@@ -111,8 +114,6 @@ type ClusterSignals struct {
 	EndpointsDown     int      `json:"endpoints_down"`
 }
 
-// DashboardSeries 是一条趋势；Points 为 [毫秒时间戳, 值]。
-// DashboardSeries is one trend; Points are [epoch ms, value].
 type DashboardSeries struct {
 	Key       string       `json:"key"`
 	Label     string       `json:"label"`
@@ -120,8 +121,6 @@ type DashboardSeries struct {
 	Points    [][2]float64 `json:"points"`
 }
 
-// ClusterDashboard 是 GET /api/v1/dashboard/home/clusters 的返回。
-// ClusterDashboard is the payload of GET /api/v1/dashboard/home/clusters.
 type ClusterDashboard struct {
 	Source        string            `json:"source"`
 	Reason        string            `json:"reason,omitempty"`
@@ -137,20 +136,15 @@ type ClusterDashboard struct {
 	PartialErrors []string          `json:"partial_errors,omitempty"`
 }
 
-// ClusterDashboardService 组合 DB / 心跳与 Prometheus，生成首页集群大盘。
-// ClusterDashboardService combines DB / heartbeat data with Prometheus into the home cluster dashboard.
 type ClusterDashboardService struct {
-	health   ClusterHealthSource
-	clusters ClusterNodeSource
-	jobs     RunningJobCounter
-	now      func() time.Time
-	// query 可在测试中替换；默认走 promquery。/ query is swappable in tests; promquery by default.
+	health       ClusterHealthSource
+	clusters     ClusterNodeSource
+	jobs         RunningJobCounter
+	now          func() time.Time
 	rangeQuery   rangeQueryFunc
 	instantQuery instantQueryFunc
 }
 
-// NewClusterDashboardService 创建集群大盘服务。
-// NewClusterDashboardService creates the cluster dashboard service.
 func NewClusterDashboardService(health ClusterHealthSource, clusters ClusterNodeSource, jobs RunningJobCounter) *ClusterDashboardService {
 	return &ClusterDashboardService{
 		health: health, clusters: clusters, jobs: jobs, now: time.Now,
@@ -158,12 +152,8 @@ func NewClusterDashboardService(health ClusterHealthSource, clusters ClusterNode
 	}
 }
 
-// GetClusterDashboard 生成集群大盘。只有时间窗非法时返回错误；其余失败记入 PartialErrors。
-// GetClusterDashboard builds the cluster dashboard. Only an invalid window returns an error; other failures go to
-// PartialErrors.
 func (s *ClusterDashboardService) GetClusterDashboard(ctx context.Context, clusterID uint, rangeKey string, custom *promquery.Window) (*ClusterDashboard, error) {
 	now := s.now().UTC()
-	// 预设窗口的终点按缓存粒度取整，见 alignPresetNow。/ Preset window ends are aligned to the cache granularity; see alignPresetNow.
 	rangeName, start, end, err := promquery.ResolveWindow(rangeKey, custom, alignPresetNow(now, custom))
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalidClusterDashboardQuery, err)
@@ -180,32 +170,271 @@ func (s *ClusterDashboardService) GetClusterDashboard(ctx context.Context, clust
 		Range: rangeName, StartMs: start.UnixMilli(), EndMs: end.UnixMilli(), StepSeconds: step, CellSeconds: cell,
 		Clusters: []ClusterCard{}, Nodes: []ClusterNodeRow{}, Series: []DashboardSeries{},
 	}
-	s.fillInventory(ctx, out, clusterID)
+	meta := s.fillInventory(ctx, out, clusterID)
 
 	if reason := promquery.UnavailableReason(); reason != "" {
 		out.Source, out.Reason = promquery.SourceNone, reason
 		return out, nil
 	}
 	out.Source = promquery.SourcePrometheus
-	s.fillMetrics(ctx, out, clusterID, start, end, step, cell)
+	s.fillMetrics(ctx, out, clusterID, start, end, step, cell, meta)
 	return out, nil
 }
 
-// fillInventory 填 DB / 心跳部分：集群卡片始终包含全部集群（便于切换范围），节点表只含范围内的集群。
-// 健康 / 告警计数一律查全量（clusterID=0）：单集群大盘的切换下拉框也要展示其他集群的节点数和告警数。
-// 全量结果有 15 秒缓存，这里不会多扫一遍。首页 KPI 仍按当前集群统计，见 home.go。
-// fillInventory fills the DB / heartbeat part: cards always cover every cluster (so the scope can be switched), the
-// node table only the clusters in scope. Health / alert counts always load every cluster (clusterID=0): the
-// single-cluster dashboard's switcher still shows other clusters' node and alert numbers. The full result is cached
-// for 15s, so this does not rescan. Home KPIs still count only the current cluster; see home.go.
-func (s *ClusterDashboardService) fillInventory(ctx context.Context, out *ClusterDashboard, clusterID uint) {
-	if s.clusters == nil {
+type clusterInventoryMeta struct {
+	k8sExternalInstanceByCluster map[uint]string
+	podHazelcastAddrByRow        map[uint]map[string]string
+}
+
+func newClusterInventoryMeta() *clusterInventoryMeta {
+	return &clusterInventoryMeta{
+		k8sExternalInstanceByCluster: map[uint]string{},
+		podHazelcastAddrByRow:        map[uint]map[string]string{},
+	}
+}
+
+func syntheticK8sNodeID(clusterID uint, instance string, index int) uint {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(strconv.FormatUint(uint64(clusterID), 10)))
+	_, _ = h.Write([]byte("|"))
+	_, _ = h.Write([]byte(instance))
+	_, _ = h.Write([]byte("|"))
+	_, _ = h.Write([]byte(strconv.Itoa(index)))
+	v := uint(h.Sum32())
+	if v == 0 {
+		return clusterID*1000 + uint(index+1)
+	}
+	return v
+}
+
+func normalizeK8sDashboardRole(raw string, cfg *k8s.SessionConfig) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "hybrid", "master/worker", "master_and_worker":
+		return string(cluster.NodeRoleMasterWorker)
+	case "master":
+		return string(cluster.NodeRoleMaster)
+	case "worker":
+		return string(cluster.NodeRoleWorker)
+	}
+	if cfg != nil && cfg.IsHybrid() {
+		return string(cluster.NodeRoleMasterWorker)
+	}
+	return string(cluster.NodeRoleWorker)
+}
+
+func k8sPodDashboardStatus(pod *k8s.PodInfo) string {
+	if pod == nil {
+		return string(cluster.NodeStatusOffline)
+	}
+	if pod.Ready {
+		return string(cluster.NodeStatusRunning)
+	}
+	if strings.TrimSpace(pod.WaitingReason) != "" ||
+		strings.EqualFold(strings.TrimSpace(pod.Phase), "Failed") ||
+		strings.EqualFold(strings.TrimSpace(pod.Phase), "Unknown") {
+		return string(cluster.NodeStatusError)
+	}
+	if strings.EqualFold(strings.TrimSpace(pod.Phase), "Pending") {
+		return string(cluster.NodeStatusPending)
+	}
+	return string(cluster.NodeStatusStopped)
+}
+
+func isMasterCapableRole(role string) bool {
+	switch strings.ToLower(strings.TrimSpace(role)) {
+	case "master", "master/worker", "hybrid":
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *ClusterDashboardService) recordK8sPodAddr(meta *clusterInventoryMeta, clusterID uint, instance, podIP string, hazelcastPort int) {
+	if meta == nil || instance == "" || strings.TrimSpace(podIP) == "" {
 		return
+	}
+	if hazelcastPort <= 0 {
+		hazelcastPort = 5801
+	}
+	if meta.podHazelcastAddrByRow[clusterID] == nil {
+		meta.podHazelcastAddrByRow[clusterID] = map[string]string{}
+	}
+	meta.podHazelcastAddrByRow[clusterID][instance] = net.JoinHostPort(strings.TrimSpace(podIP), strconv.Itoa(hazelcastPort))
+}
+
+func (s *ClusterDashboardService) lookupCluster(ctx context.Context, clusterID uint) *cluster.Cluster {
+	if s.clusters == nil || clusterID == 0 {
+		return nil
+	}
+	if getter, ok := s.clusters.(clusterGetter); ok {
+		if c, err := getter.Get(ctx, clusterID); err == nil && c != nil {
+			return c
+		}
+	}
+	if items, _, err := s.clusters.List(ctx, &cluster.ClusterFilter{Page: 1, PageSize: 1000}); err == nil {
+		for _, item := range items {
+			if item != nil && item.ID == clusterID {
+				return item
+			}
+		}
+	}
+	return nil
+}
+
+func (s *ClusterDashboardService) listK8sRuntimePods(ctx context.Context, c *cluster.Cluster) ([]*k8s.PodInfo, bool, error) {
+	if accessor, ok := s.clusters.(cluster.K8sRuntimeAccessor); ok {
+		pods, err := accessor.ListK8sRuntimePods(ctx, c)
+		return pods, true, err
+	}
+	if lister, ok := s.clusters.(clusterK8sRuntimePodsLister); ok {
+		pods, err := lister.ListK8sRuntimePods(ctx, c)
+		return pods, true, err
+	}
+	if podsGetter, ok := s.clusters.(clusterK8sPodsGetter); ok {
+		pods, err := podsGetter.GetK8sPods(ctx, c)
+		return pods, true, err
+	}
+	return nil, false, nil
+}
+
+func (s *ClusterDashboardService) appendK8sStatusNodes(ctx context.Context, out *ClusterDashboard, c *cluster.Cluster, cfg *k8s.SessionConfig, hazelcastPort int, meta *clusterInventoryMeta) bool {
+	getter, ok := s.clusters.(clusterStatusGetter)
+	if !ok {
+		return false
+	}
+	statusInfo, err := getter.GetStatus(ctx, c.ID)
+	if err != nil || statusInfo == nil || len(statusInfo.Nodes) == 0 {
+		return false
+	}
+	for i, node := range statusInfo.Nodes {
+		if node == nil {
+			continue
+		}
+		instance := strings.TrimSpace(node.HostName)
+		if instance == "" {
+			instance = strings.TrimSpace(node.HostIP)
+		}
+		nodeID := node.NodeID
+		if nodeID == 0 {
+			nodeID = syntheticK8sNodeID(c.ID, instance, i)
+		}
+		role := normalizeK8sDashboardRole(string(node.Role), cfg)
+		status := strings.TrimSpace(string(node.Status))
+		if status == "" {
+			if node.IsOnline {
+				status = string(cluster.NodeStatusRunning)
+			} else {
+				status = string(cluster.NodeStatusOffline)
+			}
+		}
+		out.Nodes = append(out.Nodes, ClusterNodeRow{
+			ClusterID:   c.ID,
+			ClusterName: c.Name,
+			NodeID:      nodeID,
+			Instance:    instance,
+			Role:        role,
+			Status:      status,
+			AgentOnline: node.IsOnline,
+		})
+		s.recordK8sPodAddr(meta, c.ID, instance, node.HostIP, hazelcastPort)
+	}
+	return true
+}
+
+func (s *ClusterDashboardService) appendK8sPodNodes(ctx context.Context, out *ClusterDashboard, c *cluster.Cluster, cfg *k8s.SessionConfig, hazelcastPort int, meta *clusterInventoryMeta) bool {
+	pods, ok, err := s.listK8sRuntimePods(ctx, c)
+	if !ok {
+		return false
+	}
+	if err != nil {
+		out.PartialErrors = append(out.PartialErrors, "nodes")
+		return true
+	}
+	for i, pod := range pods {
+		if pod == nil {
+			continue
+		}
+		instance := strings.TrimSpace(pod.Name)
+		if instance == "" {
+			instance = strings.TrimSpace(pod.PodIP)
+		}
+		out.Nodes = append(out.Nodes, ClusterNodeRow{
+			ClusterID:   c.ID,
+			ClusterName: c.Name,
+			NodeID:      syntheticK8sNodeID(c.ID, instance, i),
+			Instance:    instance,
+			Role:        normalizeK8sDashboardRole(pod.Role, cfg),
+			Status:      k8sPodDashboardStatus(pod),
+			AgentOnline: pod.Ready,
+		})
+		s.recordK8sPodAddr(meta, c.ID, instance, pod.PodIP, hazelcastPort)
+	}
+	return true
+}
+
+func (s *ClusterDashboardService) fillK8sInventoryNodes(ctx context.Context, out *ClusterDashboard, c *cluster.Cluster, meta *clusterInventoryMeta) {
+	if c == nil {
+		return
+	}
+	caps := c.Capabilities()
+	if !caps.IsKubernetes || !caps.HasRuntimePods {
+		return
+	}
+	cfg := c.K8sSessionConfig()
+	hazelcastPort := 5801
+	if cfg != nil {
+		if cfg.HazelcastPort > 0 {
+			hazelcastPort = cfg.HazelcastPort
+		}
+		if cfg.AccessMode == k8s.AccessModeExternal {
+			meta.k8sExternalInstanceByCluster[c.ID] = c.EffectiveClusterCode()
+		}
+	}
+
+	if caps.IsApplication {
+		if s.appendK8sPodNodes(ctx, out, c, cfg, hazelcastPort, meta) {
+			return
+		}
+		s.appendK8sStatusNodes(ctx, out, c, cfg, hazelcastPort, meta)
+		return
+	}
+
+	if s.appendK8sStatusNodes(ctx, out, c, cfg, hazelcastPort, meta) {
+		return
+	}
+	s.appendK8sPodNodes(ctx, out, c, cfg, hazelcastPort, meta)
+}
+
+func (s *ClusterDashboardService) fillBareMetalInventoryNodes(ctx context.Context, out *ClusterDashboard, c *cluster.Cluster) {
+	nodes, err := s.clusters.GetNodes(ctx, c.ID)
+	if err != nil {
+		out.PartialErrors = append(out.PartialErrors, "nodes")
+		return
+	}
+	for _, node := range nodes {
+		if node == nil {
+			continue
+		}
+		row := ClusterNodeRow{
+			ClusterID: c.ID, ClusterName: c.Name, NodeID: node.ID, Role: string(node.Role),
+			Status: string(node.Status), AgentOnline: node.IsOnline,
+		}
+		if host := strings.TrimSpace(node.HostIP); host != "" && node.HazelcastPort > 0 {
+			row.Instance = net.JoinHostPort(host, strconv.Itoa(node.HazelcastPort))
+		}
+		out.Nodes = append(out.Nodes, row)
+	}
+}
+
+func (s *ClusterDashboardService) fillInventory(ctx context.Context, out *ClusterDashboard, clusterID uint) *clusterInventoryMeta {
+	meta := newClusterInventoryMeta()
+	if s.clusters == nil {
+		return meta
 	}
 	clusters, _, err := s.clusters.List(ctx, &cluster.ClusterFilter{Page: 1, PageSize: 1000})
 	if err != nil {
 		out.PartialErrors = append(out.PartialErrors, "clusters")
-		return
+		return meta
 	}
 	health := map[uint]*monitoring.ClusterHealthItem{}
 	if s.health != nil {
@@ -228,11 +457,19 @@ func (s *ClusterDashboardService) fillInventory(ctx context.Context, out *Cluste
 		}
 	}
 	sort.Slice(clusters, func(i, j int) bool { return clusters[i].ID < clusters[j].ID })
+	matchedCluster := false
 	for _, c := range clusters {
-		if c == nil {
+		if !isRuntimeDashboardCluster(c) {
 			continue
 		}
-		card := ClusterCard{ID: c.ID, Name: c.Name, Version: c.Version, HealthStatus: "unknown", RunningJobs: running[c.ID]}
+		card := ClusterCard{
+			ID:           c.ID,
+			Name:         c.Name,
+			Version:      c.Version,
+			InfraType:    infra.Effective(c.InfraType),
+			HealthStatus: "unknown",
+			RunningJobs:  running[c.ID],
+		}
 		if item := health[c.ID]; item != nil {
 			card.HealthStatus = item.HealthStatus
 			card.NodesOnline, card.NodesTotal = item.OnlineNodes, item.TotalNodes
@@ -242,29 +479,28 @@ func (s *ClusterDashboardService) fillInventory(ctx context.Context, out *Cluste
 		if clusterID > 0 && c.ID != clusterID {
 			continue
 		}
-		nodes, err := s.clusters.GetNodes(ctx, c.ID)
-		if err != nil {
-			out.PartialErrors = append(out.PartialErrors, "nodes")
+		if clusterID > 0 && c.ID == clusterID {
+			matchedCluster = true
+		}
+		if c.Capabilities().IsKubernetes {
+			s.fillK8sInventoryNodes(ctx, out, c, meta)
 			continue
 		}
-		for _, node := range nodes {
-			if node == nil {
-				continue
+		s.fillBareMetalInventoryNodes(ctx, out, c)
+	}
+	if clusterID > 0 && !matchedCluster {
+		if target := s.lookupCluster(ctx, clusterID); target != nil {
+			caps := target.Capabilities()
+			if caps.IsKubernetes && caps.HasRuntimePods {
+				s.fillK8sInventoryNodes(ctx, out, target, meta)
+			} else if !caps.IsKubernetes && caps.HasPersistentNodes {
+				s.fillBareMetalInventoryNodes(ctx, out, target)
 			}
-			row := ClusterNodeRow{
-				ClusterID: c.ID, ClusterName: c.Name, NodeID: node.ID, Role: string(node.Role),
-				Status: string(node.Status), AgentOnline: node.IsOnline,
-			}
-			if host := strings.TrimSpace(node.HostIP); host != "" && node.HazelcastPort > 0 {
-				row.Instance = net.JoinHostPort(host, strconv.Itoa(node.HazelcastPort))
-			}
-			out.Nodes = append(out.Nodes, row)
 		}
 	}
+	return meta
 }
 
-// promTask 是一条并发执行的 Prometheus 查询。
-// promTask is one Prometheus query run concurrently.
 type promTask struct {
 	key     string
 	query   string
@@ -275,20 +511,12 @@ type promTask struct {
 	err     error
 }
 
-// fillMetrics 并发执行全部查询后组装趋势、节点即时值、卡片指标与异常信号。
-// fillMetrics runs every query concurrently, then assembles trends, node instants, card metrics and signals.
-func (s *ClusterDashboardService) fillMetrics(ctx context.Context, out *ClusterDashboard, clusterID uint, start, end time.Time, step, cell int) {
-	// all 用于集群卡片（全部集群），sel 用于范围内的节点、趋势与信号。
-	// all feeds the cluster cards (every cluster); sel feeds the in-scope nodes, trends and signals.
+func (s *ClusterDashboardService) fillMetrics(ctx context.Context, out *ClusterDashboard, clusterID uint, start, end time.Time, step, cell int, meta *clusterInventoryMeta) {
 	all := `job="seatunnel_engine_http"`
 	sel := all
 	if clusterID > 0 {
 		sel += fmt.Sprintf(`,cluster_id=%s`, strconv.Quote(strconv.FormatUint(uint64(clusterID), 10)))
 	}
-	// 区间表达式按 step 取样：计数器速率窗口取 max(5m, step)，仪表面板在步长超过 5m 时
-	// 包 avg_over_time 覆盖整个取样间隔；即时查询保持原样（*_Now 表达式）。
-	// Range expressions sample by step: counter rates use max(5m, step) windows and gauge panels
-	// wrap avg_over_time once the step exceeds 5m; instant queries stay verbatim (*_Now exprs).
 	heapSel := fmt.Sprintf(`jvm_memory_bytes_used{%[1]s,area="heap"}`, sel)
 	heapMaxSel := fmt.Sprintf(`jvm_memory_bytes_max{%[1]s,area="heap"}`, sel)
 	heapExpr := fmt.Sprintf(`100 * max by (cluster_id, instance) (%s) / max by (cluster_id, instance) (clamp_min(%s, 1))`,
@@ -365,18 +593,12 @@ func (s *ClusterDashboardService) fillMetrics(ctx context.Context, out *ClusterD
 		return nil
 	}
 	flag := func(v bool) *bool { return &v }
-	// 卡片指标按样本的 cluster_id 标签汇总，覆盖范围外的集群。
-	// Card metrics aggregate by the sample's cluster_id label, so clusters outside the scope are covered too.
 	maxHeap := map[uint]float64{}
 	downByCluster := map[uint]int{}
 	sampleCluster := func(sample promquery.Sample) uint {
 		id, _ := strconv.ParseUint(sample.Metric["cluster_id"], 10, 64)
 		return uint(id)
 	}
-	// SeaTunnel 每个节点都上报 cluster_info，master 标签值相同（当前 master 的 IP:port）。
-	// 只按该标签匹配，不能把「上报过 cluster_info 的 instance」当成 master。
-	// Every SeaTunnel node reports cluster_info with the same master label (current master IP:port).
-	// Match that label; do not treat every reporting instance as master.
 	mastersByCluster := map[uint]map[string]bool{}
 	for _, sample := range byKey["cluster_info"].samples {
 		master := strings.TrimSpace(sample.Metric["master"])
@@ -394,15 +616,31 @@ func (s *ClusterDashboardService) fillMetrics(ctx context.Context, out *ClusterD
 			maxHeap[id] = sample.Value
 		}
 	}
+	signals := &ClusterSignals{}
 	for _, sample := range byKey["up_now"].samples {
 		if sample.Value < 1 {
-			downByCluster[sampleCluster(sample)]++
+			id := sampleCluster(sample)
+			downByCluster[id]++
+			if clusterID == 0 || id == clusterID {
+				signals.EndpointsDown++
+			}
 		}
 	}
-	signals := &ClusterSignals{}
+	for _, sample := range byKey["fd_now"].samples {
+		if signals.FDPercentMax == nil || sample.Value > *signals.FDPercentMax {
+			v := sample.Value
+			signals.FDPercentMax = &v
+		}
+	}
 	portCountByCluster := map[uint]map[string]int{}
 	for i := range out.Nodes {
-		_, port, err := net.SplitHostPort(out.Nodes[i].Instance)
+		addr := out.Nodes[i].Instance
+		if meta != nil {
+			if podAddr := meta.podHazelcastAddrByRow[out.Nodes[i].ClusterID][out.Nodes[i].Instance]; podAddr != "" {
+				addr = podAddr
+			}
+		}
+		_, port, err := net.SplitHostPort(addr)
 		if err == nil {
 			id := out.Nodes[i].ClusterID
 			if portCountByCluster[id] == nil {
@@ -411,28 +649,52 @@ func (s *ClusterDashboardService) fillMetrics(ctx context.Context, out *ClusterD
 			portCountByCluster[id][port]++
 		}
 	}
+	hasAnyMetric := func(key string) bool {
+		if _, ok := up[key]; ok {
+			return true
+		}
+		if _, ok := heap[key]; ok {
+			return true
+		}
+		if _, ok := cpu[key]; ok {
+			return true
+		}
+		if _, ok := threads[key]; ok {
+			return true
+		}
+		if _, ok := fd[key]; ok {
+			return true
+		}
+		_, ok := uptime[key]
+		return ok
+	}
 	for i := range out.Nodes {
 		row := &out.Nodes[i]
 		if row.Instance == "" {
 			continue
 		}
-		row.HeapPercent, row.CPUCores = ptr(heap, row.Instance), ptr(cpu, row.Instance)
-		row.Threads, row.FDPercent, row.UptimeSeconds = ptr(threads, row.Instance), ptr(fd, row.Instance), ptr(uptime, row.Instance)
-		if masters := mastersByCluster[row.ClusterID]; len(masters) > 0 {
-			row.Master = flag(instanceMatchesMaster(row.Instance, masters, portCountByCluster[row.ClusterID]))
-		}
-		if v, ok := up[row.Instance]; ok {
-			row.ScrapeUp = flag(v >= 1)
-			if v < 1 {
-				signals.EndpointsDown++
+		metricKey := row.Instance
+		if !hasAnyMetric(metricKey) && meta != nil && isMasterCapableRole(row.Role) {
+			if extInst := meta.k8sExternalInstanceByCluster[row.ClusterID]; extInst != "" && hasAnyMetric(extInst) {
+				metricKey = extInst
 			}
 		}
-		if v, ok := state[row.Instance]; ok {
-			row.NodeActive = flag(v == 1)
+		row.HeapPercent, row.CPUCores = ptr(heap, metricKey), ptr(cpu, metricKey)
+		row.Threads, row.FDPercent, row.UptimeSeconds = ptr(threads, metricKey), ptr(fd, metricKey), ptr(uptime, metricKey)
+		if masters := mastersByCluster[row.ClusterID]; len(masters) > 0 {
+			matchCandidate := row.Instance
+			if meta != nil {
+				if podAddr := meta.podHazelcastAddrByRow[row.ClusterID][row.Instance]; podAddr != "" {
+					matchCandidate = podAddr
+				}
+			}
+			row.Master = flag(instanceMatchesMaster(matchCandidate, masters, portCountByCluster[row.ClusterID]))
 		}
-		if row.FDPercent != nil && (signals.FDPercentMax == nil || *row.FDPercent > *signals.FDPercentMax) {
-			v := *row.FDPercent
-			signals.FDPercentMax = &v
+		if v, ok := up[metricKey]; ok {
+			row.ScrapeUp = flag(v >= 1)
+		}
+		if v, ok := state[metricKey]; ok {
+			row.NodeActive = flag(v == 1)
 		}
 	}
 	for i := range out.Clusters {
@@ -460,10 +722,6 @@ func (s *ClusterDashboardService) fillMetrics(ctx context.Context, out *ClusterD
 	out.Signals = signals
 }
 
-// instanceMatchesMaster 判断抓取 instance 是否对应 cluster_info 的 master 标签。
-// 匹配顺序：精确 IP:port → 同主机 IP 等价 → 回环 master 且该集群该端口只有一个节点。
-// instanceMatchesMaster reports whether a scrape instance is the cluster_info master label.
-// Match order: exact IP:port, same-host IP equality, then loopback master with a unique port in this cluster.
 func instanceMatchesMaster(instance string, masters map[string]bool, portCount map[string]int) bool {
 	if masters[instance] {
 		return true
@@ -494,8 +752,6 @@ func scrapeInstanceMatchesMaster(instance, master string, portCount map[string]i
 	if sameDashboardHost(instanceHost, masterHost) {
 		return true
 	}
-	// 回环 master 且该集群该端口唯一：覆盖 hazelcast 成员列表缺地址时回退到 127.0.0.1:<port> 的单节点安装。
-	// Loopback master with a unique port covers single-node installs that fall back to 127.0.0.1:<port>.
 	if isLoopbackHost(masterHost) {
 		return portCount[instancePort] <= 1
 	}
@@ -520,9 +776,6 @@ func isLoopbackHost(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// mergeAvailability 合成节点可用性：抓取正常（up≥1）且节点非下线（node_state 缺失或为 1）记 1，否则 0。
-// mergeAvailability derives node availability: 1 when the scrape is up (up≥1) and the node is not down (node_state
-// missing or 1), otherwise 0.
 func mergeAvailability(upSeries, stateSeries []promquery.Series) []DashboardSeries {
 	keyOf := func(item promquery.Series) string {
 		return item.Metric["cluster_id"] + "|" + item.Metric["instance"]
@@ -561,20 +814,14 @@ func mergeAvailability(upSeries, stateSeries []promquery.Series) []DashboardSeri
 	return out
 }
 
-// ClusterDashboardHandler 处理集群大盘接口。
-// ClusterDashboardHandler serves the cluster dashboard endpoint.
 type ClusterDashboardHandler struct {
 	service *ClusterDashboardService
 }
 
-// NewClusterDashboardHandler 创建集群大盘处理器。
-// NewClusterDashboardHandler creates the cluster dashboard handler.
 func NewClusterDashboardHandler(service *ClusterDashboardService) *ClusterDashboardHandler {
 	return &ClusterDashboardHandler{service: service}
 }
 
-// GetClusterDashboard 返回首页集群大盘。
-// GetClusterDashboard returns the home cluster dashboard.
 // @Summary 首页集群大盘（集群卡片 / 节点 / 趋势 / 异常信号）
 // @Tags Dashboard
 // @Produce json

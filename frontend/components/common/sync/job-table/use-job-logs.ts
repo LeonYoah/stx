@@ -21,62 +21,60 @@ import {useCallback, useEffect, useRef, useState} from 'react';
 import services from '@/lib/services';
 import type {SyncJobLogsResult} from '@/lib/services/sync';
 import {
+  DEFAULT_JOB_LOG_TAIL_LINES,
   EXPANDED_LOG_CHUNK_BASE_BYTES,
   EXPANDED_LOG_CHUNK_MAX_BYTES,
   LOG_CHUNK_BASE_BYTES,
   LOG_CHUNK_MAX_BYTES,
+  MAX_JOB_LOG_TAIL_LINES,
+  nextJobLogTailLines,
   nextLogChunkSize,
   type LogFilterMode,
 } from '../sync-studio-utils';
 
-// 轮询间隔与工作台底部面板一致（3s）。
-// Poll interval matching the workbench bottom console (3s).
 const JOB_LOGS_POLL_MS = 3000;
 
 export interface UseJobLogsOptions {
-  /** 作业实例 ID；为空时不发请求。/ Job instance id; no request while null. */
   jobId: number | null;
-  /** 可见性开关：false 时不加载、不轮询，进行中的请求被中止。/ Visibility gate: no load / poll while false; in-flight requests abort. */
   enabled: boolean;
-  /** 日志关键字（透传后端搜索）。/ Log keyword forwarded to the backend search. */
   keyword: string;
-  /** 级别筛选；'all' 不传 level 参数。/ Level filter; 'all' omits the level param. */
   level: LogFilterMode;
-  /** 展开（大日志弹窗）模式：使用更大的分块上下界。/ Expanded (full log viewer) mode: bigger chunk bounds. */
+  role?: 'master' | 'worker';
+  pod?: string;
   expanded?: boolean;
 }
 
 export interface UseJobLogsResult {
   result: SyncJobLogsResult | null;
   loading: boolean;
-  /** 已消费的分块游标（沿用旧实现的 jobLogsOffset 状态，便于调试与展示）。/ Consumed chunk cursor (kept for parity with the old jobLogsOffset state). */
   offset: string;
-  /** 手动重拉一次（enabled=false 时与旧实现一样直接返回）。/ Manual reload (no-ops while disabled, same as the old implementation). */
+  tailLines: number;
+  hasMoreLogs: boolean;
+  loadingEarlier: boolean;
+  loadEarlierLogs: () => void;
+  setTailLinesWindow: (tailLines: number) => void;
   reload: () => void;
-  /** 复位：中止进行中请求、版本号 +1、清空结果并回到初始分块。/ Reset: abort in-flight requests, bump the request version, clear results and restore the base chunk size. */
   reset: () => void;
 }
 
-/**
- * 作业执行日志加载 hook：增量 offset 拼接、nextLogChunkSize 自适应分块、AbortController 取消、
- * 请求版本号防串（切换作业 / 关键字 / 级别后迟到的旧响应被丢弃）、enabled 时 3s 轮询。
- * 普通视图与展开弹窗各持一个实例，不再共享 ref。
- * Job execution log hook: incremental offset appending, adaptive nextLogChunkSize, AbortController
- * cancellation, a request-version guard (stale responses arriving after job / keyword / level changes
- * are dropped) and a 3s poll while enabled. The normal view and the expanded dialog each hold their
- * own instance instead of sharing refs.
- */
 export function useJobLogs({
   jobId,
   enabled,
   keyword,
   level,
+  role,
+  pod,
   expanded = false,
 }: UseJobLogsOptions): UseJobLogsResult {
   const [result, setResult] = useState<SyncJobLogsResult | null>(null);
   const [loading, setLoading] = useState(false);
+  const [loadingEarlier, setLoadingEarlier] = useState(false);
   const [offset, setOffset] = useState('');
+  const [tailLines, setTailLines] = useState<number>(DEFAULT_JOB_LOG_TAIL_LINES);
   const offsetRef = useRef('');
+  const tailLinesRef = useRef<number>(DEFAULT_JOB_LOG_TAIL_LINES);
+  const pendingTailRollbackRef = useRef<number | null>(null);
+  const loadingEarlierRef = useRef(false);
   const baseChunkSize = expanded
     ? EXPANDED_LOG_CHUNK_BASE_BYTES
     : LOG_CHUNK_BASE_BYTES;
@@ -94,15 +92,18 @@ export function useJobLogs({
     setResult(null);
     setOffset('');
     offsetRef.current = '';
+    tailLinesRef.current = DEFAULT_JOB_LOG_TAIL_LINES;
+    setTailLines(DEFAULT_JOB_LOG_TAIL_LINES);
+    pendingTailRollbackRef.current = null;
     chunkSizeRef.current = baseChunkSize;
+    loadingEarlierRef.current = false;
+    setLoadingEarlier(false);
     setLoading(false);
   }, [baseChunkSize]);
 
-  // 作业 / 关键字 / 级别变化时整体复位（声明在加载副作用之前，保证下一次加载从空游标开始）。
-  // Reset on job / keyword / level changes (declared before the load effect so the next load starts from an empty cursor).
   useEffect(() => {
     reset();
-  }, [jobId, keyword, level, reset]);
+  }, [jobId, keyword, level, role, pod, reset]);
 
   const load = useCallback(async () => {
     if (!jobId || !enabled) {
@@ -120,6 +121,9 @@ export function useJobLogs({
         limit_bytes: chunkSizeRef.current,
         keyword: keyword.trim() || undefined,
         level: level === 'all' ? undefined : level,
+        tail_lines: tailLinesRef.current,
+        ...(role ? {role} : {}),
+        ...(pod ? {pod} : {}),
         signal: controller.signal,
       });
       if (
@@ -128,10 +132,10 @@ export function useJobLogs({
       ) {
         return;
       }
-      // 有游标说明是增量块：把新块拼到已显示日志后面。
-      // A cursor means this chunk is incremental: append it after the logs already on screen.
+      pendingTailRollbackRef.current = null;
+      const shouldAppend = Boolean(currentOffset) && data.cursor_reset !== true;
       const mergedLogs = (previousLogs?: string) =>
-        currentOffset
+        shouldAppend
           ? {
               ...data,
               logs: data.logs
@@ -139,7 +143,9 @@ export function useJobLogs({
                 : previousLogs || '',
             }
           : data;
-      const nextOffset = data.next_offset || currentOffset;
+      const nextOffset = data.cursor_reset
+        ? (data.next_offset ?? '')
+        : data.next_offset || currentOffset;
       offsetRef.current = nextOffset;
       chunkSizeRef.current = nextLogChunkSize(
         chunkSizeRef.current,
@@ -156,9 +162,14 @@ export function useJobLogs({
       ) {
         return;
       }
-      // 自动刷新偶发失败时保留已显示的日志（只在下次从头拉），避免页面闪空；从没拿到过结果时给一个空结果，结束骨架态。
-      // A failed auto-refresh keeps the logs on screen (the next poll restarts from the beginning) to avoid
-      // flashing empty; if nothing was ever loaded, store an empty result so the skeleton ends.
+      if (requestVersionRef.current !== requestVersion) {
+        return;
+      }
+      if (pendingTailRollbackRef.current !== null) {
+        tailLinesRef.current = pendingTailRollbackRef.current;
+        setTailLines(pendingTailRollbackRef.current);
+        pendingTailRollbackRef.current = null;
+      }
       setResult(
         (previous) => previous ?? {mode: '', source: '', logs: '', updated_at: ''},
       );
@@ -171,13 +182,13 @@ export function useJobLogs({
     } finally {
       if (abortRef.current === controller) {
         abortRef.current = null;
+        setLoading(false);
+        loadingEarlierRef.current = false;
+        setLoadingEarlier(false);
       }
-      setLoading(false);
     }
-  }, [jobId, enabled, keyword, level, baseChunkSize, maxChunkSize]);
+  }, [jobId, enabled, keyword, level, role, pod, baseChunkSize, maxChunkSize]);
 
-  // 可见时立即加载；关闭时丢弃进行中的请求（不返回数据，与旧实现一致）。
-  // Load immediately while visible; drop in-flight requests when hidden (matching the old behavior).
   useEffect(() => {
     if (!jobId || !enabled) {
       abortRef.current?.abort();
@@ -186,8 +197,6 @@ export function useJobLogs({
     void load();
   }, [jobId, enabled, load]);
 
-  // enabled 期间每 3s 增量拉一次。
-  // Poll for incremental chunks every 3s while enabled.
   useEffect(() => {
     if (!jobId || !enabled) {
       return;
@@ -198,7 +207,6 @@ export function useJobLogs({
     return () => window.clearInterval(timer);
   }, [jobId, enabled, load]);
 
-  // 卸载时丢弃进行中的请求。/ Abort in-flight requests on unmount.
   useEffect(
     () => () => {
       abortRef.current?.abort();
@@ -210,5 +218,56 @@ export function useJobLogs({
     void load();
   }, [load]);
 
-  return {result, loading, offset, reload, reset};
+  const setTailLinesWindow = useCallback(
+    (rawTailLines: number) => {
+      if (!jobId || !enabled) {
+        return;
+      }
+      const nextTail = Math.max(
+        1,
+        Math.min(MAX_JOB_LOG_TAIL_LINES, Math.floor(rawTailLines)),
+      );
+      if (!Number.isFinite(nextTail) || nextTail === tailLinesRef.current) {
+        return;
+      }
+      pendingTailRollbackRef.current = tailLinesRef.current;
+      tailLinesRef.current = nextTail;
+      setTailLines(nextTail);
+      offsetRef.current = '';
+      setOffset('');
+      chunkSizeRef.current =
+        nextTail > DEFAULT_JOB_LOG_TAIL_LINES ? maxChunkSize : baseChunkSize;
+      loadingEarlierRef.current = true;
+      setLoadingEarlier(true);
+      void load();
+    },
+    [baseChunkSize, enabled, jobId, load, maxChunkSize],
+  );
+
+  const loadEarlierLogs = useCallback(() => {
+    if (!jobId || !enabled || loadingEarlierRef.current) {
+      return;
+    }
+    const nextTail = nextJobLogTailLines(tailLinesRef.current);
+    if (nextTail === null) {
+      return;
+    }
+    setTailLinesWindow(nextTail);
+  }, [enabled, jobId, setTailLinesWindow]);
+
+  const hasMoreLogs =
+    Boolean(result?.has_more) && tailLines < MAX_JOB_LOG_TAIL_LINES;
+
+  return {
+    result,
+    loading,
+    offset,
+    tailLines,
+    hasMoreLogs,
+    loadingEarlier,
+    loadEarlierLogs,
+    setTailLinesWindow,
+    reload,
+    reset,
+  };
 }

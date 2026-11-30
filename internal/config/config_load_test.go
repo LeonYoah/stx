@@ -64,11 +64,6 @@ func TestLoadConfigPreservesExplicitObservabilityDisabled(t *testing.T) {
 	}
 }
 
-// TestLoadConfig_IgnoresLegacyObservabilitySections 锁住破坏性升级的兼容面：旧配置文件残留
-// prometheus / alertmanager / grafana / remote_ingest 段时仍能加载，且不影响内置监控配置。
-// TestLoadConfig_IgnoresLegacyObservabilitySections pins the breaking-upgrade compatibility: old
-// config files that still carry prometheus / alertmanager / grafana / remote_ingest sections keep
-// loading and do not disturb the built-in monitoring settings.
 func TestLoadConfig_IgnoresLegacyObservabilitySections(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.yaml")
@@ -93,9 +88,6 @@ observability:
 	}
 	t.Setenv("CONFIG_PATH", path)
 
-	// 加载只记录检测结果、不向 stderr 打 WARN（WARN 由服务启动时统一记一次，CLI 命令不带噪音）。
-	// Loading only records the detection result without writing a WARN to stderr (the WARN is
-	// logged once at server startup, so CLI commands stay quiet).
 	stderr := captureStderr(t, func() {
 		loaded, err := loadConfig()
 		if err != nil {
@@ -104,9 +96,7 @@ observability:
 		if !loaded.Observability.Enabled || loaded.Observability.Storage.Dir == "" {
 			t.Fatalf("内置监控配置应取默认值 / built-in monitoring should take defaults: %+v", loaded.Observability)
 		}
-		// 默认 retention 留空（不按时间删除），max_size 不填默认值、仅记录是否显式配置。
-		// The default retention stays empty (no time-based deletion) and max_size keeps no
-		// config-level default; only the explicit-set flag is recorded.
+
 		if loaded.Observability.Storage.Retention != "" || loaded.Observability.Storage.MaxSizeSet {
 			t.Fatalf("默认不应回填 retention/max_size / defaults must not backfill retention/max_size: %+v", loaded.Observability.Storage)
 		}
@@ -131,8 +121,6 @@ observability:
 	}
 }
 
-// TestDetectLegacyObservabilitySections_None 验证没有残留段时检测结果为空。
-// TestDetectLegacyObservabilitySections_None verifies detection is empty when no legacy section remains.
 func TestDetectLegacyObservabilitySections_None(t *testing.T) {
 	loader := viper.New()
 	loader.SetConfigType("yaml")
@@ -144,8 +132,36 @@ func TestDetectLegacyObservabilitySections_None(t *testing.T) {
 	}
 }
 
-// captureStderr 执行 fn 并返回其向 stderr 写入的内容。
-// captureStderr runs fn and returns everything it wrote to stderr.
+func TestLoadConfigAppliesEnvironmentOverrides(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), "config.yaml")
+	content := []byte("app:\n  external_url: \"http://file.example.com\"\n  console_url: \"http://console-file.example.com\"\n")
+	if err := os.WriteFile(configPath, content, 0o600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	t.Setenv("CONFIG_PATH", configPath)
+	t.Setenv("STX_SESSION_SECRET", "env-session-secret")
+	t.Setenv("STX_DEFAULT_ADMIN_PASSWORD", "env-admin-password")
+	t.Setenv("STX_EXTERNAL_URL", "https://stx.example.com")
+	t.Setenv("STX_CONSOLE_URL", "https://console.example.com")
+
+	loaded, err := loadConfig()
+	if err != nil {
+		t.Fatalf("loadConfig: %v", err)
+	}
+	if loaded.App.SessionSecret != "env-session-secret" {
+		t.Fatalf("expected session_secret from STX_SESSION_SECRET, got %q", loaded.App.SessionSecret)
+	}
+	if loaded.Auth.DefaultAdminPassword != "env-admin-password" {
+		t.Fatalf("expected default_admin_password from STX_DEFAULT_ADMIN_PASSWORD, got %q", loaded.Auth.DefaultAdminPassword)
+	}
+	if loaded.App.ExternalURL != "https://stx.example.com" {
+		t.Fatalf("expected external_url from STX_EXTERNAL_URL, got %q", loaded.App.ExternalURL)
+	}
+	if loaded.App.ConsoleURL != "https://console.example.com" {
+		t.Fatalf("expected console_url from STX_CONSOLE_URL, got %q", loaded.App.ConsoleURL)
+	}
+}
+
 func captureStderr(t *testing.T, fn func()) string {
 	t.Helper()
 	old := os.Stderr
@@ -168,8 +184,6 @@ func captureStderr(t *testing.T, fn func()) string {
 	return string(out)
 }
 
-// TestExampleConfigLegacyTimezoneUTC 示例配置写出 legacy_timezone=UTC，不通过环境变量注入。
-// TestExampleConfigLegacyTimezoneUTC asserts the example config sets legacy_timezone=UTC rather than an env overlay.
 func TestExampleConfigLegacyTimezoneUTC(t *testing.T) {
 	dir, err := os.Getwd()
 	if err != nil {

@@ -20,27 +20,23 @@ package sync
 import (
 	"context"
 	"errors"
-	"github.com/LeonYoah/stx/internal/pkg/locale"
 	"strings"
 	"time"
 
 	"github.com/LeonYoah/stx/internal/config"
 	"github.com/LeonYoah/stx/internal/logger"
+	"github.com/LeonYoah/stx/internal/pkg/locale"
 	"github.com/LeonYoah/stx/internal/seatunnel"
 )
 
 const (
-	// jobFinalMetricsGiveUpFails: after this many GetJobInfo failures on a finished list hit, settle status anyway.
-	// 终态列表命中但 GetJobInfo 连续失败达到该次数后，放弃等指标并落状态。
-	jobFinalMetricsGiveUpFails = 3
-	// jobFinalMetricsGiveUpAge: alternate give-up when the job row is older than this without final metrics.
-	jobFinalMetricsGiveUpAge = 2 * time.Minute
-	// jobTerminalMetricsBackfillWindow: how far back to re-check terminal jobs missing a final metrics block.
+	jobFinalMetricsGiveUpFails       = 3
+	jobFinalMetricsGiveUpAge         = 2 * time.Minute
 	jobTerminalMetricsBackfillWindow = 24 * time.Hour
+	appFastReconcileInterval         = 2500 * time.Millisecond
+	appFastReconcileWindow           = 60 * time.Second
 )
 
-// StartJobReconciler 启动按集群对账 SeaTunnel 作业状态的后台任务。
-// StartJobReconciler starts the per-cluster SeaTunnel job status reconciler.
 func (s *Service) StartJobReconciler(ctx context.Context) {
 	if s == nil || s.repo == nil || s.engineClient == nil {
 		return
@@ -58,24 +54,93 @@ func (s *Service) StartJobReconciler(ctx context.Context) {
 	go func() {
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
+		fastTicker := time.NewTicker(appFastReconcileInterval)
+		defer fastTicker.Stop()
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
 				_ = s.reconcileActiveJobs(ctx)
+			case <-fastTicker.C:
+				if s.hasDueFastReconcileAppJobs(s.appFastReconcile.clock()) {
+					_ = s.reconcileYoungApplicationJobs(ctx)
+				}
 			}
 		}
 	}()
 }
 
-// reconcileActiveJobs 跑一轮对账：停止超时标记和本地作业在当前协程完成；各集群的引擎查询交给调度器在后台并行执行，
-// 不等它们结束，所以一个慢集群不会拖住其他集群。
-// reconcileActiveJobs runs one reconcile pass: stop-overdue marks and local jobs are handled inline, while each
-// cluster's engine queries are dispatched to the scheduler and run in the background in parallel without being
-// awaited, so one slow cluster cannot hold up the others.
+func (s *Service) trackFastReconcileAppJob(job *JobInstance) {
+	if s == nil || job == nil || job.ID == 0 || !isApplicationJob(job) || isFinalNormalizedJobStatus(job.Status) {
+		return
+	}
+	started := job.CreatedAt
+	if job.StartedAt != nil && !job.StartedAt.IsZero() {
+		started = *job.StartedAt
+	}
+	now := s.appFastReconcile.clock()
+	if started.IsZero() {
+		started = now
+	}
+	deadline := started.Add(appFastReconcileWindow)
+	if !now.Before(deadline) {
+		return
+	}
+	s.appFastReconcile.track(job.ID, deadline)
+}
+
+func (s *Service) untrackFastReconcileAppJob(jobID uint) {
+	if s == nil || jobID == 0 {
+		return
+	}
+	s.appFastReconcile.untrack(jobID)
+}
+
+func (s *Service) hasDueFastReconcileAppJobs(now time.Time) bool {
+	if s == nil {
+		return false
+	}
+	return s.appFastReconcile.hasActive(now)
+}
+
+func (s *Service) reconcileYoungApplicationJobs(ctx context.Context) error {
+	if s == nil || s.repo == nil {
+		return nil
+	}
+	now := s.appFastReconcile.clock()
+	ids := s.appFastReconcile.activeJobIDs(now)
+	if len(ids) == 0 {
+		return nil
+	}
+	taskCluster := map[uint]uint{}
+	appGrouped := map[uint][]*JobInstance{}
+	for _, jobID := range ids {
+		job, err := s.repo.GetJobInstanceByID(ctx, jobID)
+		if err != nil || job == nil || !isApplicationJob(job) || isFinalNormalizedJobStatus(job.Status) {
+			s.appFastReconcile.untrack(jobID)
+			continue
+		}
+		clusterID := clusterIDForJob(ctx, s, job, taskCluster)
+		if clusterID == 0 {
+			s.appFastReconcile.untrack(jobID)
+			continue
+		}
+		appGrouped[clusterID] = append(appGrouped[clusterID], job)
+	}
+	for clusterID, items := range appGrouped {
+		cid := clusterID
+		batch := items
+		s.reconcile.tryDispatch(ctx, cid, func(ctx context.Context) error {
+			return s.reconcileApplicationClusterJobs(ctx, cid, batch)
+		}, func(err error) {
+			s.finishClusterReconcile(ctx, cid, err)
+		})
+	}
+	return nil
+}
+
 func (s *Service) reconcileActiveJobs(ctx context.Context) error {
-	// 没有活跃作业时也要补拉刚失败作业的错误信息。/ Backfill late error messages even when no job is active.
 	s.backfillFailedJobErrors(ctx, time.Now())
 	jobs, err := s.repo.ListNonTerminalJobInstances(ctx, 500)
 	if err != nil {
@@ -83,14 +148,13 @@ func (s *Service) reconcileActiveJobs(ctx context.Context) error {
 	}
 	taskCluster := map[uint]uint{}
 	grouped := map[uint][]*JobInstance{}
+	appGrouped := map[uint][]*JobInstance{}
 	var direct []*JobInstance
 	now := time.Now()
 	for _, job := range jobs {
 		if job == nil {
 			continue
 		}
-		// 停止超时只看本地记录的截止时间，引擎不可达时也要能标记。
-		// Stop overdue only checks the locally recorded deadline, so it is flagged even when the engine is unreachable.
 		s.markCancelOverdue(ctx, job, now)
 		if submitSpecExecutionMode(job.SubmitSpec) == "local" {
 			if _, refreshErr := s.refreshLocalJob(ctx, job); refreshErr != nil {
@@ -99,9 +163,12 @@ func (s *Service) reconcileActiveJobs(ctx context.Context) error {
 			continue
 		}
 		clusterID := clusterIDForJob(ctx, s, job, taskCluster)
+		if isApplicationJob(job) && clusterID > 0 {
+			s.trackFastReconcileAppJob(job)
+			appGrouped[clusterID] = append(appGrouped[clusterID], job)
+			continue
+		}
 		if clusterID == 0 {
-			// 无 cluster_id 但 submit_spec 带引擎地址时仍对账（直连/外部_ref 兜底）。
-			// Still reconcile when cluster_id is missing but submit_spec has an engine endpoint.
 			if endpointFromSubmitSpec(job.SubmitSpec) == nil {
 				continue
 			}
@@ -111,9 +178,6 @@ func (s *Service) reconcileActiveJobs(ctx context.Context) error {
 		grouped[clusterID] = append(grouped[clusterID], job)
 	}
 	if len(direct) > 0 {
-		// 直连作业可能分属不同地址，逐个对账、互不止损，整体作为一个调度单元，不占用 tick。
-		// Direct jobs may point at different addresses, so they reconcile one by one without stopping each other,
-		// as one scheduling unit that does not hold the tick.
 		s.reconcile.tryDispatch(ctx, directEndpointReconcileKey, func(ctx context.Context) error {
 			for _, job := range direct {
 				_ = s.reconcileClusterJobs(ctx, 0, []*JobInstance{job})
@@ -123,14 +187,20 @@ func (s *Service) reconcileActiveJobs(ctx context.Context) error {
 			s.reconcile.finish(directEndpointReconcileKey, err, reconcileInterval(), reconcileMaxBackoff())
 		})
 	}
+	for clusterID, items := range appGrouped {
+		cid := clusterID
+		batch := items
+		s.reconcile.tryDispatch(ctx, cid, func(ctx context.Context) error {
+			return s.reconcileApplicationClusterJobs(ctx, cid, batch)
+		}, func(err error) {
+			s.finishClusterReconcile(ctx, cid, err)
+		})
+	}
 	channels := s.eventChannelSnapshot(ctx)
 	discovery := s.externalDiscoveryClusters(ctx)
 	for clusterID, items := range grouped {
 		discover := discovery[clusterID]
 		s.reconcile.tryDispatch(ctx, clusterID, func(ctx context.Context) error {
-			// 事件通道健康时只做轻量拉取，完整对账（running/finished 列表）降到每 60 秒一次兜底。
-			// With a healthy event channel only light pulls run; full reconciles (running/finished lists) drop to a
-			// 60-second safety net.
 			if s.useEventModeReconcile(ctx, clusterID, channels) && !s.fullReconcileDue(clusterID) {
 				return s.reconcileClusterJobsLight(ctx, clusterID, items)
 			}
@@ -143,9 +213,6 @@ func (s *Service) reconcileActiveJobs(ctx context.Context) error {
 			s.finishClusterReconcile(ctx, clusterID, err)
 		})
 	}
-	// 没有非终态作业的集群只做外部发现，按发现间隔派发，与对账共用并发上限、进行中跳过与退避。
-	// Clusters without non-terminal jobs only run discovery, dispatched at the discovery interval and sharing the
-	// reconcile concurrency cap, in-flight skip and backoff.
 	for clusterID := range discovery {
 		if _, ok := grouped[clusterID]; ok || !s.externalDiscoveryDue(clusterID, now) {
 			continue
@@ -160,9 +227,6 @@ func (s *Service) reconcileActiveJobs(ctx context.Context) error {
 	return nil
 }
 
-// finishClusterReconcile 记录集群本轮的结果；只在进入退避和恢复时各打一条日志，不每轮都打。
-// finishClusterReconcile records the cluster's result for this pass; it logs once when backoff starts and once on
-// recovery, never on every pass.
 func (s *Service) finishClusterReconcile(ctx context.Context, clusterID uint, err error) {
 	outcome := s.reconcile.finish(clusterID, err, reconcileInterval(), reconcileMaxBackoff())
 	s.reportClusterStatus(clusterID, outcome, err)
@@ -176,15 +240,11 @@ func (s *Service) finishClusterReconcile(ctx context.Context, clusterID uint, er
 	}
 }
 
-// clusterReconcileBackingOff 判断作业所在集群是否处于退避期；处于退避时刷新路径不再请求引擎。
-// clusterReconcileBackingOff reports whether the job's cluster is backing off; refreshes skip the engine meanwhile.
 func (s *Service) clusterReconcileBackingOff(ctx context.Context, job *JobInstance) bool {
 	clusterID := clusterIDForJob(ctx, s, job, map[uint]uint{})
 	return clusterID != 0 && s.reconcile.inBackoff(clusterID)
 }
 
-// recordRemainingSyncFailures 在本轮止损时，给还没处理到的作业各记一次同步失败。
-// recordRemainingSyncFailures records one sync failure for every job not reached when the pass stops early.
 func (s *Service) recordRemainingSyncFailures(ctx context.Context, jobs []*JobInstance) {
 	for _, job := range jobs {
 		if job == nil || strings.TrimSpace(job.EngineJobID) == "" {
@@ -195,18 +255,9 @@ func (s *Service) recordRemainingSyncFailures(ctx context.Context, jobs []*JobIn
 }
 
 const (
-	// eventModeUnwatchedRefreshInterval 是事件模式下无人查看的运行中作业拉 job-info 的间隔（与 metrics_log 对齐）。
-	// eventModeUnwatchedRefreshInterval is how often unwatched running jobs pull job-info in event mode (aligned with metrics_log).
 	eventModeUnwatchedRefreshInterval = 30 * time.Second
 )
 
-// eventModeFullReconcileInterval 读取配置；返回 0 表示关闭自适应（默认）。
-// 自适应轮询默认关闭：事件平均晚到约 8 秒，不比 10 秒轮询快；放宽轮询只换来更少的引擎调用，
-// 代价是事件悄悄丢失时状态最长滞后一个完整对账间隔。只有需要减轻引擎压力的大集群才配置正数开启。
-// eventModeFullReconcileInterval reads the configuration; 0 means adaptive polling is disabled (the default).
-// Adaptive polling is off by default: events arrive about 8s late on average, no faster than the 10s poll, so
-// relaxing the poll only saves engine calls while a silently lost event can leave status stale for a whole full
-// reconcile interval. Only large clusters that need to shed engine load should enable it with a positive value.
 func eventModeFullReconcileInterval() time.Duration {
 	if config.Config == nil {
 		return 0
@@ -218,8 +269,6 @@ func eventModeFullReconcileInterval() time.Duration {
 	return time.Duration(seconds) * time.Second
 }
 
-// eventChannelSnapshot 读取全部事件通道，失败时返回空表（等同于没有事件通道，保持原有轮询）。
-// eventChannelSnapshot loads all event channels; on failure it returns an empty map (no channels, original polling).
 func (s *Service) eventChannelSnapshot(ctx context.Context) map[uint]*EngineEventChannel {
 	snapshot := map[uint]*EngineEventChannel{}
 	if s == nil || s.repo == nil || eventModeFullReconcileInterval() <= 0 {
@@ -237,9 +286,6 @@ func (s *Service) eventChannelSnapshot(ctx context.Context) map[uint]*EngineEven
 	return snapshot
 }
 
-// useEventModeReconcile 判断集群能否走事件模式：通道健康、已开启非终态上报且集群版本支持。
-// useEventModeReconcile reports whether a cluster can use event mode: healthy channel, non-terminal reporting on,
-// and a supporting cluster version.
 func (s *Service) useEventModeReconcile(ctx context.Context, clusterID uint, channels map[uint]*EngineEventChannel) bool {
 	channel := channels[clusterID]
 	if clusterID == 0 || channel == nil || !channel.ReportNonTerminal || eventChannelState(channel) != EventChannelStateHealthy {
@@ -248,8 +294,6 @@ func (s *Service) useEventModeReconcile(ctx context.Context, clusterID uint, cha
 	return seatunnel.SupportsNonTerminalJobStateEvents(s.clusterVersion(ctx, clusterID))
 }
 
-// fullReconcileDue 判断距离上次完整对账是否已超过事件模式间隔。
-// fullReconcileDue reports whether the event-mode interval has passed since the last full reconcile.
 func (s *Service) fullReconcileDue(clusterID uint) bool {
 	interval := eventModeFullReconcileInterval()
 	if interval <= 0 {
@@ -272,13 +316,6 @@ func (s *Service) markFullReconcile(clusterID uint) {
 	state.lastFullReconcile[clusterID] = state.clock()
 }
 
-// reconcileClusterJobsLight 是事件模式下的轻量对账：不拉列表，只给有人查看或超过 30 秒未同步的运行中作业拉 job-info。
-// 状态变化由事件触发刷新；其余情况由周期性的完整对账兜底。
-// reconcileClusterJobsLight is the event-mode light pass: no list calls, only job-info for running jobs that are
-// watched or unsynced for 30s. Status changes are refreshed by events; everything else is covered by the periodic
-// full reconcile.
-// 遇到传输层失败时结束本轮并返回该错误，剩下的作业各记一次同步失败。
-// A transport failure ends the pass and is returned; the remaining jobs each record one sync failure.
 func (s *Service) reconcileClusterJobsLight(ctx context.Context, clusterID uint, jobs []*JobInstance) error {
 	now := s.events.clock()
 	var due []*JobInstance
@@ -350,24 +387,12 @@ func clusterIDForJob(ctx context.Context, s *Service, job *JobInstance, cache ma
 	return task.ClusterID
 }
 
-// errReconcileNoEndpoint 表示集群当前找不到可用的引擎端点，本轮对账无法进行。
-// errReconcileNoEndpoint means the cluster has no usable engine endpoint, so this pass cannot run.
 var errReconcileNoEndpoint = errors.New("sync: no usable engine endpoint")
 
-// reconcileClusterJobs 对一个集群做完整对账：running 列表、finished 列表，再按需拉 job-info。
-// 返回非 nil 表示本轮提前结束（没有端点、running 列表失败、或任意一次请求遇到传输层失败），调度器据此退避；
-// 引擎返回非 2xx 的 finished 列表或 job-info 不算，保持原来的逐个处理。
-// reconcileClusterJobs fully reconciles one cluster: the running list, the finished lists, then job-info as needed.
-// A non-nil result means the pass stopped early (no endpoint, running list failed, or any call hit a transport
-// failure) and the scheduler backs off; a non-2xx finished list or job-info does not count and keeps the
-// previous one-by-one handling.
 func (s *Service) reconcileClusterJobs(ctx context.Context, clusterID uint, jobs []*JobInstance) error {
 	return s.reconcileClusterPass(ctx, clusterID, jobs, false)
 }
 
-// reconcileClusterPass 是 reconcileClusterJobs 的完整版本：discover 为 true 时，推进已有作业后再用同一份列表做外部发现。
-// reconcileClusterPass is the full form of reconcileClusterJobs: with discover set, the same lists feed external
-// discovery after the known jobs advance.
 func (s *Service) reconcileClusterPass(ctx context.Context, clusterID uint, jobs []*JobInstance, discover bool) error {
 	discover = discover && clusterID > 0
 	if len(jobs) == 0 && !discover {
@@ -453,16 +478,12 @@ func (s *Service) reconcileClusterPass(ctx context.Context, clusterID uint, jobs
 			continue
 		}
 		if item, ok := runningMap[engineJobID]; ok {
-			// running 列表已带指标时直接用列表项，省掉逐个 job-info。
-			// When the running list carries metrics, use the item and skip the per-job job-info call.
 			if item.Metrics != nil {
 				if _, err := s.applyEngineJobInfoUpdate(ctx, job, engineListItemToInfo(item)); err != nil {
 					s.recordJobSyncFailure(ctx, job)
 				}
 				continue
 			}
-			// Prefer job-info so running metrics (and 30s metrics_log) are captured, not only list status.
-			// 优先拉 job-info，才能写入运行中指标与 30s metrics_log，而不是只同步列表状态。
 			detail, detailErr := s.engineClient.GetJobInfo(ctx, jobDetailEndpoint(job), engineJobID)
 			if detailErr != nil {
 				if _, err := s.applyEngineJobInfoUpdate(ctx, job, engineListItemToInfo(item)); err != nil {
@@ -480,11 +501,7 @@ func (s *Service) reconcileClusterPass(ctx context.Context, clusterID uint, jobs
 			continue
 		}
 		if item, ok := finishedMap[engineJobID]; ok {
-			// Always fetch job-info for finished jobs: finished list omits metrics, which would skip end metrics_log.
-			// 终态必须拉 job-info：finished 列表无 metrics，否则会漏掉终态 metrics_log。
 			info := engineListItemToInfo(item)
-			// finished 列表项与终态 job-info 同源；带指标时直接落终态，不再逐个请求。
-			// A finished list item matches the final job-info; with metrics it settles the job without a detail call.
 			if item.Metrics != nil {
 				if _, err := s.applyEngineJobInfoUpdate(ctx, job, info); err != nil {
 					s.recordJobSyncFailure(ctx, job)
@@ -494,8 +511,6 @@ func (s *Service) reconcileClusterPass(ctx context.Context, clusterID uint, jobs
 			detail, detailErr := s.engineClient.GetJobInfo(ctx, jobDetailEndpoint(job), engineJobID)
 			if detailErr != nil {
 				s.recordJobSyncFailure(ctx, job)
-				// Do not permanently settle from list-only mid-run metrics; retry GetJobInfo on later ticks.
-				// 不要仅凭列表落终态并冻住中途指标；后续 tick 继续补拉 job-info。
 				giveUp := hasFinalMetricsLog(job.ResultPreview) ||
 					job.SyncFailCount >= jobFinalMetricsGiveUpFails ||
 					time.Since(job.UpdatedAt) >= jobFinalMetricsGiveUpAge
@@ -515,8 +530,6 @@ func (s *Service) reconcileClusterPass(ctx context.Context, clusterID uint, jobs
 			}
 			continue
 		}
-		// 列表里暂时看不到：可能是刚提交，或引擎侧已丢；低频打一次详情。
-		// Not visible in list yet: may be freshly submitted or missing on engine; fetch detail occasionally.
 		if time.Since(job.UpdatedAt) < 15*time.Second {
 			continue
 		}
@@ -530,8 +543,6 @@ func (s *Service) reconcileClusterPass(ctx context.Context, clusterID uint, jobs
 			continue
 		}
 		if engineJobInfoLooksOrphaned(detail) {
-			// 提交结果未知：截止前引擎可能还在规划作业，继续等；过了截止时间才判失败。
-			// Unknown submit outcome: the engine may still be planning before the deadline; fail it only afterwards.
 			if submitOutcomeIsUnknown(job) {
 				if submitOutcomePending(job, time.Now()) {
 					continue
@@ -539,18 +550,13 @@ func (s *Service) reconcileClusterPass(ctx context.Context, clusterID uint, jobs
 				s.expireUnknownSubmit(ctx, job, engineJobID)
 				continue
 			}
-			// Cluster is up but the job vanished (restart / history expiry): end the zombie running state.
-			// 集群可达但作业已消失（重启/历史过期）：结束僵死的 running。
 			if time.Since(job.CreatedAt) < 30*time.Second {
 				continue
 			}
 			orphaned := &EngineJobInfo{
-				JobID:     engineJobID,
-				JobStatus: "FAILED",
-				ErrorMsg:  locale.Pick(ctx, "引擎已无此作业（集群重启或历史过期）", "engine no longer has this job (cluster restart or history expired)"),
-				// 带时区偏移：无偏移字符串会被 parseEngineJobTime 按 SeaTunnel 时区解析，服务器时区不同就会偏移数小时。
-				// Include the offset: a naive string is parsed in the SeaTunnel zone by parseEngineJobTime and lands
-				// hours off whenever the server zone differs.
+				JobID:        engineJobID,
+				JobStatus:    "FAILED",
+				ErrorMsg:     locale.Pick(ctx, "引擎已无此作业（集群重启或历史过期）", "engine no longer has this job (cluster restart or history expired)"),
 				FinishedTime: time.Now().UTC().Format(time.RFC3339),
 			}
 			if _, err := s.applyEngineJobInfoUpdate(ctx, job, orphaned); err != nil {
@@ -565,10 +571,6 @@ func (s *Service) reconcileClusterPass(ctx context.Context, clusterID uint, jobs
 	return nil
 }
 
-// listFinishedJobsOnce 只调一次不带状态的 finished 列表；该接口不存在（非 2xx）时才退回按状态分别请求。
-// 返回错误仅表示传输层失败，调用方据此止损。
-// listFinishedJobsOnce calls the stateless finished list once and only falls back to per-state lists when that
-// endpoint is missing (non-2xx). An error means a transport failure, so callers stop the pass.
 func (s *Service) listFinishedJobsOnce(ctx context.Context, endpoint *EngineEndpoint) ([]*EngineJobListItem, error) {
 	items, err := s.engineClient.ListFinishedJobs(ctx, endpoint, "")
 	if err == nil {
@@ -591,9 +593,6 @@ func (s *Service) listFinishedJobsOnce(ctx context.Context, endpoint *EngineEndp
 	return out, nil
 }
 
-// expireUnknownSubmit 在引擎可达且确认没有该作业、并且已过提交截止时间时，把待确认作业判为失败。
-// expireUnknownSubmit fails a pending unknown-outcome job once the engine is reachable, confirms it has no such job,
-// and the submit deadline has passed.
 func (s *Service) expireUnknownSubmit(ctx context.Context, job *JobInstance, engineJobID string) {
 	now := time.Now()
 	markSubmitOutcome(job, submitOutcomeExpired, now)
@@ -602,11 +601,9 @@ func (s *Service) expireUnknownSubmit(ctx context.Context, job *JobInstance, eng
 		return
 	}
 	expired := &EngineJobInfo{
-		JobID:     engineJobID,
-		JobStatus: "FAILED",
-		ErrorMsg:  submitOutcomeExpiredMessage(job),
-		// 带时区偏移，避免按 SeaTunnel 时区解析后偏移数小时（同上方孤儿作业）。
-		// Include the offset so parsing in the SeaTunnel zone does not shift it by hours (same as orphaned jobs above).
+		JobID:        engineJobID,
+		JobStatus:    "FAILED",
+		ErrorMsg:     submitOutcomeExpiredMessage(job),
 		FinishedTime: now.UTC().Format(time.RFC3339),
 	}
 	updated, err := s.applyEngineJobInfoUpdate(ctx, job, expired)
@@ -621,8 +618,6 @@ func (s *Service) expireUnknownSubmit(ctx context.Context, job *JobInstance, eng
 	}
 }
 
-// markCancelOverdue 在取消中作业越过停止截止时间时记录一次 cancel_overdue_at；状态保持不变。
-// markCancelOverdue records cancel_overdue_at once when a cancelling job passes its stop deadline; status is unchanged.
 func (s *Service) markCancelOverdue(ctx context.Context, job *JobInstance, now time.Time) {
 	if !isCancelOverdue(job, now) || strings.TrimSpace(stringValue(job.ResultPreview, cancelOverdueAtKey)) != "" {
 		return
@@ -636,9 +631,6 @@ func (s *Service) markCancelOverdue(ctx context.Context, job *JobInstance, now t
 	s.reportStopOverdue(ctx, job)
 }
 
-// startTerminalMetricsBackfill 在后台补拉终态指标，上一次没结束时不再启动，不占用对账 tick。
-// startTerminalMetricsBackfill backfills terminal metrics in the background; it does not start while the previous
-// run is still going and never holds the reconcile tick.
 func (s *Service) startTerminalMetricsBackfill(ctx context.Context) {
 	if s == nil || s.repo == nil || s.engineClient == nil || !s.reconcile.tryStartBackfill() {
 		return
@@ -649,10 +641,6 @@ func (s *Service) startTerminalMetricsBackfill(ctx context.Context) {
 	}()
 }
 
-// backfillTerminalJobFinalMetrics 对近期已终态但缺少终态指标块的作业再拉一次 job-info。
-// 退避中的集群跳过；某个地址遇到传输层失败后，本次不再请求这个地址。
-// backfillTerminalJobFinalMetrics re-fetches job-info for recent terminal jobs that still lack a final metrics block.
-// Clusters in backoff are skipped, and an address that hits a transport failure is not called again this run.
 func (s *Service) backfillTerminalJobFinalMetrics(ctx context.Context) {
 	if s == nil || s.repo == nil || s.engineClient == nil {
 		return
@@ -664,7 +652,7 @@ func (s *Service) backfillTerminalJobFinalMetrics(ctx context.Context) {
 	unreachable := map[string]bool{}
 	endpointCache := newJobEndpointResolveCache()
 	for _, job := range jobs {
-		if job == nil || hasFinalMetricsLog(job.ResultPreview) {
+		if job == nil || isApplicationJob(job) || hasFinalMetricsLog(job.ResultPreview) {
 			continue
 		}
 		if strings.TrimSpace(job.EngineJobID) == "" {
@@ -691,8 +679,6 @@ func (s *Service) backfillTerminalJobFinalMetrics(ctx context.Context) {
 	}
 }
 
-// engineJobInfoLooksOrphaned 识别 SeaTunnel 在作业不存在时返回的仅含 jobId 的空壳响应。
-// engineJobInfoLooksOrphaned detects the empty {jobId} shell SeaTunnel returns for unknown jobs.
 func engineJobInfoLooksOrphaned(info *EngineJobInfo) bool {
 	if info == nil {
 		return true

@@ -259,6 +259,34 @@
       "enabled": true
     },
     {
+      "id": "combo-fake-to-console-batch",
+      "name": "FakeSource → Console (Batch)",
+      "description": "官方默认批处理样例：FakeSource 模拟数据输出到 Console，适合快速验证集群与作业链路",
+      "section": "combo",
+      "mode": "BATCH",
+      "pattern": "single",
+      "connectors": [
+        "FakeSource",
+        "Console"
+      ],
+      "file": "combo-fake-to-console-batch.conf",
+      "enabled": true
+    },
+    {
+      "id": "combo-fake-to-console-streaming",
+      "name": "FakeSource → Console (Streaming)",
+      "description": "官方默认流处理样例：FakeSource 定时持续生成数据输出到 Console，含 Checkpoint 配置",
+      "section": "combo",
+      "mode": "STREAMING",
+      "pattern": "single",
+      "connectors": [
+        "FakeSource",
+        "Console"
+      ],
+      "file": "combo-fake-to-console-streaming.conf",
+      "enabled": true
+    },
+    {
       "id": "combo-mysql-cdc-to-kafka",
       "name": "MySQL CDC → Kafka",
       "description": "官方场景：CDC 实时同步到 Kafka，附带元数据消息头与字段整形",

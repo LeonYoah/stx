@@ -39,8 +39,6 @@ const (
 	defaultInspectionRecentEventLimit = 200
 )
 
-// InspectionEvaluationResult contains the current inspection findings before persistence.
-// InspectionEvaluationResult 表示巡检发现项在落库前的评估结果。
 type InspectionEvaluationResult struct {
 	ClusterID     uint                        `json:"cluster_id"`
 	GeneratedAt   time.Time                   `json:"generated_at"`
@@ -52,9 +50,6 @@ type InspectionEvaluationResult struct {
 	Findings      []*ClusterInspectionFinding `json:"findings"`
 }
 
-// EvaluateInspectionFindings evaluates first-batch inspection checks using
-// managed runtime, process events, alerts, and recent error groups.
-// EvaluateInspectionFindings 基于受管运行时、进程事件、告警与近期错误组评估首批巡检发现项。
 func (s *Service) EvaluateInspectionFindings(ctx context.Context, clusterID uint, lookbackWindow time.Duration, errorThreshold int) (*InspectionEvaluationResult, error) {
 	if s == nil || s.clusterService == nil {
 		return nil, ErrDiagnosticsRepositoryUnavailable
@@ -72,7 +67,21 @@ func (s *Service) EvaluateInspectionFindings(ctx context.Context, clusterID uint
 	}
 
 	findings := make([]*ClusterInspectionFinding, 0, 8)
-	findings = append(findings, s.evaluateOfflineNodeFindings(statusInfo)...)
+	clusterInfo, getErr := s.clusterService.Get(ctx, clusterID)
+	if getErr == nil && clusterInfo != nil && clusterInfo.Capabilities().IsKubernetes {
+		caps := clusterInfo.Capabilities()
+		if !caps.HasRuntimePods {
+			findings = append(findings, s.evaluateK8sAppTemplateFindings(clusterInfo, statusInfo)...)
+		} else {
+			k8sFindings, podsChecked := s.evaluateK8sRuntimeFindings(ctx, clusterInfo, statusInfo, lookbackWindow)
+			findings = append(findings, k8sFindings...)
+			if !podsChecked && caps.HasPersistentNodes {
+				findings = append(findings, s.evaluateOfflineNodeFindings(statusInfo)...)
+			}
+		}
+	} else {
+		findings = append(findings, s.evaluateOfflineNodeFindings(statusInfo)...)
+	}
 
 	if s.monitorService != nil {
 		eventFindings, err := s.evaluateProcessEventFindings(ctx, clusterID, lookbackWindow)
@@ -251,13 +260,11 @@ func (s *Service) evaluateActiveAlertFindings(ctx context.Context, clusterID uin
 			severity = InspectionFindingSeverityCritical
 		}
 		finding := &ClusterInspectionFinding{
-			ClusterID: clusterID,
-			Severity:  severity,
-			Category:  "alert",
-			CheckCode: inspectionCheckActiveAlert,
-			CheckName: bilingualText("活动告警", "Active Alert"),
-			// Summary 只承载告警名；检查名与严重度由各自字段在展示层单独呈现，复述会读出重复。
-			// Summary carries only the alert name; check name and severity render from their own fields and would read duplicated.
+			ClusterID:       clusterID,
+			Severity:        severity,
+			Category:        "alert",
+			CheckCode:       inspectionCheckActiveAlert,
+			CheckName:       bilingualText("活动告警", "Active Alert"),
 			Summary:         strings.TrimSpace(alert.AlertName),
 			Recommendation:  bilingualText("在执行重启或扩缩容前，先查看告警详情与关联运行时证据。", "Review the alert detail and linked runtime evidence before performing restart or scale actions."),
 			EvidenceSummary: truncateString(firstNonEmptyString(alert.Summary, alert.Description), 1024),

@@ -303,6 +303,186 @@ func TestBuildExecutesGETWithPathQueryNamespaceAndPick(t *testing.T) {
 	}
 }
 
+func TestBuildExecutesNamedBodyFlagsAndRequestFileFallback(t *testing.T) {
+	spec := operation.OperationSpec{
+		ID:           "cluster.k8s-scale",
+		CommandPath:  []string{"cluster", "k8s-scale"},
+		Summary:      "Scale k8s components",
+		GeneratedCLI: true,
+		Method:       http.MethodPost,
+		Route:        "/api/v1/clusters/:id/k8s/scale",
+		Mode:         operation.ModeNormal,
+		AuthRequired: true,
+		Risk:         operation.RiskR1,
+		Revision:     1,
+		Impact:       &operation.ImpactSpec{Level: operation.RiskR1, Message: "Scales workload replicas."},
+		Input: []operation.InputSpec{
+			{Name: "id", Location: operation.InputPath, Required: true, Description: "Cluster ID"},
+			{Name: "component", Location: operation.InputBody, Required: true, Description: "master or worker"},
+			{Name: "replicas", Location: operation.InputBody, Type: "int", Required: true, Description: "Target replicas"},
+			{Name: "Idempotency-Key", Location: operation.InputHeader, Required: true, Description: "Retry key"},
+			{Name: "X-STX-Confirm", Location: operation.InputHeader, Required: true, Description: "Confirm"},
+		},
+		Example:       "stx cluster k8s-scale 1 --component worker --replicas 3 --confirm",
+		OutputExample: `{"api_version":"v1","operation_id":"cluster.k8s-scale","request_id":"req_example","data":{"success":true},"result_meta":{"complete":true}}`,
+	}
+
+	client := &fakeClient{
+		capabilities: cliClient.CapabilityData{Operations: []cliClient.CapabilityOperation{{
+			OperationID: spec.ID, Revision: spec.Revision, Allowed: true, Mode: string(spec.Mode),
+		}}},
+		requestID: "req_scale",
+		response:  map[string]any{"success": true},
+	}
+	buildRoot := func() *cobra.Command {
+		t.Helper()
+		commands, err := Build([]operation.OperationSpec{spec}, func(string) (Client, error) { return client, nil })
+		if err != nil {
+			t.Fatalf("build failed: %v", err)
+		}
+		root, _, _ := testRoot(commands)
+		return root
+	}
+
+	root := buildRoot()
+	root.SetArgs([]string{"cluster", "k8s-scale", "14", "--component", "worker", "--replicas", "2", "--confirm"})
+	if err := root.Execute(); err != nil {
+		t.Fatalf("execute scale with flags failed: %v", err)
+	}
+	body, ok := client.body.(map[string]any)
+	if !ok || body["component"] != "worker" || body["replicas"] != 2 {
+		t.Fatalf("unexpected body payload: %#v", client.body)
+	}
+
+	rootZero := buildRoot()
+	rootZero.SetArgs([]string{"cluster", "k8s-scale", "14", "--component", "worker", "--replicas", "0", "--confirm"})
+	if err := rootZero.Execute(); err != nil {
+		t.Fatalf("execute scale to 0 failed: %v", err)
+	}
+	bodyZero, ok := client.body.(map[string]any)
+	if !ok || bodyZero["component"] != "worker" || bodyZero["replicas"] != 0 {
+		t.Fatalf("expected replicas=0 in body, got %#v", client.body)
+	}
+
+	prevCalls := client.requestCalls
+	rootMissing := buildRoot()
+	rootMissing.SetArgs([]string{"cluster", "k8s-scale", "14", "--component", "worker", "--confirm"})
+	execErr := rootMissing.Execute()
+	if execErr == nil {
+		t.Fatal("expected error when --replicas is missing")
+	}
+	classified := clioutput.ClassifyError(execErr)
+	if classified.Code != clioutput.CodeUsage || client.requestCalls != prevCalls {
+		t.Fatalf("expected usage_error with 0 network calls when --replicas missing, got %#v calls=%d", classified, client.requestCalls)
+	}
+
+	reqFile := filepath.Join(t.TempDir(), "scale.json")
+	if err := os.WriteFile(reqFile, []byte(`{"component":"master","replicas":3}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rootFile := buildRoot()
+	rootFile.SetArgs([]string{"cluster", "k8s-scale", "14", "--request-file", reqFile, "--confirm"})
+	if err := rootFile.Execute(); err != nil {
+		t.Fatalf("execute scale with --request-file failed: %v", err)
+	}
+	raw, ok := client.body.(json.RawMessage)
+	if !ok || !strings.Contains(string(raw), `"replicas":3`) {
+		t.Fatalf("expected raw request-file body, got %#v", client.body)
+	}
+}
+
+func TestBuildSupportsCustomFlagNameAndAliases(t *testing.T) {
+	spec := operation.OperationSpec{
+		ID:           "sample.query-flags",
+		CommandPath:  []string{"sample", "query-flags"},
+		Summary:      "Query with custom flag and aliases",
+		GeneratedCLI: true,
+		Method:       http.MethodGet,
+		Route:        "/api/v1/samples/:id",
+		Mode:         operation.ModeNormal,
+		AuthRequired: true,
+		Risk:         operation.RiskR0,
+		Revision:     1,
+		SupportsPick: true,
+		Input: []operation.InputSpec{
+			{Name: "id", Location: operation.InputPath, Required: true, Description: "Sample ID"},
+			{Name: "namespace", Flag: "k8s-namespace", Location: operation.InputQuery, Required: false, Description: "K8s namespace"},
+			{Name: "tail_lines", Flag: "tail-lines", Aliases: []string{"tail_lines"}, Location: operation.InputQuery, Required: false, Description: "Tail lines"},
+		},
+		Example:       "stx sample query-flags 1 --k8s-namespace ns1 --tail-lines 20",
+		OutputExample: `{"api_version":"v1","operation_id":"sample.query-flags","request_id":"req_example","data":{},"result_meta":{"complete":true}}`,
+	}
+	client := &fakeClient{
+		capabilities: cliClient.CapabilityData{Operations: []cliClient.CapabilityOperation{{
+			OperationID: spec.ID, Revision: spec.Revision, Allowed: true, Mode: string(spec.Mode),
+		}}},
+		response: map[string]any{"ok": true},
+	}
+	var gotLocalNS string
+	buildRoot := func() *cobra.Command {
+		t.Helper()
+		commands, err := Build([]operation.OperationSpec{spec}, func(ns string) (Client, error) {
+			gotLocalNS = ns
+			return client, nil
+		})
+		if err != nil {
+			t.Fatalf("build failed: %v", err)
+		}
+		root, _, _ := testRoot(commands)
+		return root
+	}
+
+	root := buildRoot()
+	root.SetArgs([]string{"sample", "query-flags", "15", "--namespace", "prod", "--k8s-namespace", "seatunnel", "--tail-lines", "20"})
+	if err := root.Execute(); err != nil {
+		t.Fatalf("execute failed: %v", err)
+	}
+	if gotLocalNS != "prod" {
+		t.Fatalf("expected local namespace prod, got %q", gotLocalNS)
+	}
+	if client.path != "/api/v1/samples/15?namespace=seatunnel&tail_lines=20" {
+		t.Fatalf("unexpected query path: %s", client.path)
+	}
+
+	rootAlias := buildRoot()
+	rootAlias.SetArgs([]string{"sample", "query-flags", "15", "--tail_lines", "50"})
+	if err := rootAlias.Execute(); err != nil {
+		t.Fatalf("execute alias failed: %v", err)
+	}
+	if client.path != "/api/v1/samples/15?tail_lines=50" {
+		t.Fatalf("unexpected alias query path: %s", client.path)
+	}
+}
+
+func TestBuildRejectsReservedFlagCollisionAndMixedBody(t *testing.T) {
+	reservedQuery := testSpec()
+	reservedQuery.Input = append(reservedQuery.Input, operation.InputSpec{
+		Name: "namespace", Location: operation.InputQuery, Description: "Collides with local namespace",
+	})
+	if _, err := Build([]operation.OperationSpec{reservedQuery}, func(string) (Client, error) { return &fakeClient{}, nil }); err == nil {
+		t.Fatal("expected reserved flag collision error")
+	}
+
+	mixedBody := testSpec()
+	mixedBody.Method = http.MethodPost
+	mixedBody.Input = append(mixedBody.Input,
+		operation.InputSpec{Name: "request", Location: operation.InputBody, Required: true, Description: "Opaque"},
+		operation.InputSpec{Name: "component", Location: operation.InputBody, Required: true, Description: "Named"},
+	)
+	if _, err := Build([]operation.OperationSpec{mixedBody}, func(string) (Client, error) { return &fakeClient{}, nil }); err == nil {
+		t.Fatal("expected mixed opaque and named body error")
+	}
+
+	badType := testSpec()
+	badType.Method = http.MethodPost
+	badType.Input = append(badType.Input, operation.InputSpec{
+		Name: "replicas", Location: operation.InputBody, Type: "float", Description: "Unsupported type",
+	})
+	if _, err := Build([]operation.OperationSpec{badType}, func(string) (Client, error) { return &fakeClient{}, nil }); err == nil {
+		t.Fatal("expected unsupported input type error")
+	}
+}
+
 func TestBuildExecutesGETWithRepeatedQueryValues(t *testing.T) {
 	spec := testSpec()
 	spec.Input = append(spec.Input, operation.InputSpec{

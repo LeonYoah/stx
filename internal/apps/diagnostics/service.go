@@ -32,6 +32,8 @@ import (
 	"github.com/LeonYoah/stx/internal/apps/monitor"
 	monitoringapp "github.com/LeonYoah/stx/internal/apps/monitoring"
 	"github.com/LeonYoah/stx/internal/db"
+	"github.com/LeonYoah/stx/internal/pkg/infra"
+	"github.com/LeonYoah/stx/internal/pkg/k8s"
 	"github.com/LeonYoah/stx/internal/pkg/timex"
 )
 
@@ -62,30 +64,24 @@ type diagnosticAgentCommandSender interface {
 	SendCommand(ctx context.Context, agentID string, commandType string, params map[string]string) (bool, string, error)
 }
 
-// Service provides diagnostics workspace bootstrap data and owns the
-// boundary between diagnostics and other runtime domains.
-// Service 提供诊断中心初始化数据，并维护 diagnostics 与其他运行时领域之间的边界。
 type Service struct {
-	repo              *Repository
-	configRepo        *appconfig.Repository
-	clusterService    clusterReader
-	hostService       hostReader
-	monitorService    processEventReader
-	monitoringService alertInstanceReader
-	agentSender       diagnosticAgentCommandSender
-	executionService  *executionapp.Service
-	taskEvents        *diagnosticTaskEventHub
-	taskEventsOnce    sync.Once
-	autoPolicyRuntime sync.Once
-	policyChecker     *AutoPolicyChecker
-	troubleshooting   *TroubleshootingService
-	// inspectionCleanupLastSweep 只在评估循环 goroutine 里读写，不需要锁。
-	// inspectionCleanupLastSweep is only touched by the evaluation goroutine, no lock.
+	repo                       *Repository
+	configRepo                 *appconfig.Repository
+	clusterService             clusterReader
+	hostService                hostReader
+	monitorService             processEventReader
+	monitoringService          alertInstanceReader
+	agentSender                diagnosticAgentCommandSender
+	k8sAccessor                cluster.K8sRuntimeAccessor
+	executionService           *executionapp.Service
+	taskEvents                 *diagnosticTaskEventHub
+	taskEventsOnce             sync.Once
+	autoPolicyRuntime          sync.Once
+	policyChecker              *AutoPolicyChecker
+	troubleshooting            *TroubleshootingService
 	inspectionCleanupLastSweep time.Time
 }
 
-// SetExecutionService 设置诊断任务使用的公共执行服务。
-// SetExecutionService sets the shared execution service used by diagnostic tasks.
 func (s *Service) SetExecutionService(service *executionapp.Service) {
 	if s == nil {
 		return
@@ -93,8 +89,35 @@ func (s *Service) SetExecutionService(service *executionapp.Service) {
 	s.executionService = service
 }
 
-// ListLogCursorsByAgent returns all log cursors for the given agent.
-// ListLogCursorsByAgent 返回某个 Agent 的所有日志游标。
+func (s *Service) SetK8sClientManager(manager *k8s.ClientManager) {
+	if s == nil || manager == nil {
+		return
+	}
+	if s.k8sAccessor == nil {
+		s.k8sAccessor = newK8sManagerRuntimeAccessor(manager, s.clusterService)
+	}
+}
+
+func (s *Service) SetK8sRuntimeAccessor(accessor cluster.K8sRuntimeAccessor) {
+	if s == nil {
+		return
+	}
+	s.k8sAccessor = accessor
+}
+
+func (s *Service) k8sRuntimeAccessor() cluster.K8sRuntimeAccessor {
+	if s == nil {
+		return nil
+	}
+	if s.k8sAccessor != nil {
+		return s.k8sAccessor
+	}
+	if accessor, ok := s.clusterService.(cluster.K8sRuntimeAccessor); ok {
+		return accessor
+	}
+	return nil
+}
+
 func (s *Service) ListLogCursorsByAgent(ctx context.Context, agentID string) ([]*SeatunnelLogCursor, error) {
 	if s == nil || s.repo == nil {
 		return nil, ErrDiagnosticsRepositoryUnavailable
@@ -106,8 +129,6 @@ func (s *Service) ListLogCursorsByAgent(ctx context.Context, agentID string) ([]
 	return s.repo.ListLogCursorsByAgent(ctx, agentID)
 }
 
-// NewService creates a diagnostics service using the global database when available.
-// NewService 使用全局数据库（如果已初始化）创建诊断服务。
 func NewService(clusterService *cluster.Service, monitorService *monitor.Service, monitoringService *monitoringapp.Service) *Service {
 	var repo *Repository
 	var configRepo *appconfig.Repository
@@ -119,8 +140,6 @@ func NewService(clusterService *cluster.Service, monitorService *monitor.Service
 	return newDiagnosticsService(repo, configRepo, clusterService, monitorService, monitoringService)
 }
 
-// NewServiceWithRepository creates a diagnostics service with an explicit repository.
-// NewServiceWithRepository 使用显式仓储创建诊断服务。
 func NewServiceWithRepository(repo *Repository, clusterService clusterReader, monitorService processEventReader, monitoringService alertInstanceReader) *Service {
 	var configRepo *appconfig.Repository
 	if db.IsDatabaseInitialized() {
@@ -138,6 +157,9 @@ func newDiagnosticsService(repo *Repository, configRepo *appconfig.Repository, c
 		monitoringService: monitoringService,
 		taskEvents:        newDiagnosticTaskEventHub(),
 	}
+	if accessor, ok := clusterService.(cluster.K8sRuntimeAccessor); ok {
+		svc.k8sAccessor = accessor
+	}
 	if repo != nil {
 		svc.policyChecker = NewAutoPolicyChecker(repo, svc)
 		if repo.db != nil {
@@ -147,8 +169,6 @@ func newDiagnosticsService(repo *Repository, configRepo *appconfig.Repository, c
 	return svc
 }
 
-// SetHostReader sets the optional host reader used to enrich diagnostic node targets.
-// SetHostReader 设置可选的主机读取依赖，用于补全诊断节点目标的主机上下文。
 func (s *Service) SetHostReader(reader hostReader) {
 	if s == nil {
 		return
@@ -156,8 +176,6 @@ func (s *Service) SetHostReader(reader hostReader) {
 	s.hostService = reader
 }
 
-// SetAgentCommandSender sets the optional Agent command sender used by bundle execution.
-// SetAgentCommandSender 设置可选的 Agent 命令发送依赖，用于诊断包执行。
 func (s *Service) SetAgentCommandSender(sender diagnosticAgentCommandSender) {
 	if s == nil {
 		return
@@ -165,9 +183,6 @@ func (s *Service) SetAgentCommandSender(sender diagnosticAgentCommandSender) {
 	s.agentSender = sender
 }
 
-// GetWorkspaceBootstrap returns the diagnostics workspace skeleton and
-// contextual cluster filter options.
-// GetWorkspaceBootstrap 返回诊断中心工作台骨架及上下文集群筛选项。
 func (s *Service) GetWorkspaceBootstrap(ctx context.Context, req *WorkspaceBootstrapRequest) (*WorkspaceBootstrapData, error) {
 	result := &WorkspaceBootstrapData{
 		GeneratedAt: timex.Now(),
@@ -204,16 +219,18 @@ func (s *Service) GetWorkspaceBootstrap(ctx context.Context, req *WorkspaceBoots
 		},
 	}
 
+	seenClusterOptions := make(map[uint]struct{})
 	if s.clusterService != nil {
 		clusters, _, err := s.clusterService.List(ctx, &cluster.ClusterFilter{Page: 1, PageSize: 1000})
 		if err != nil {
 			return nil, err
 		}
 		for _, item := range clusters {
-			result.ClusterOptions = append(result.ClusterOptions, &ClusterOption{
-				ClusterID:   item.ID,
-				ClusterName: item.Name,
-			})
+			if item == nil {
+				continue
+			}
+			result.ClusterOptions = append(result.ClusterOptions, buildDiagnosticClusterOption(item))
+			seenClusterOptions[item.ID] = struct{}{}
 		}
 	}
 
@@ -229,6 +246,9 @@ func (s *Service) GetWorkspaceBootstrap(ctx context.Context, req *WorkspaceBoots
 				return nil, err
 			}
 			contextInfo.ClusterName = clusterInfo.Name
+			if _, exists := seenClusterOptions[clusterInfo.ID]; !exists {
+				result.ClusterOptions = append(result.ClusterOptions, buildDiagnosticClusterOption(clusterInfo))
+			}
 		}
 	}
 	if contextInfo.ClusterID != nil || contextInfo.Source != "" || contextInfo.AlertID != "" {
@@ -237,8 +257,47 @@ func (s *Service) GetWorkspaceBootstrap(ctx context.Context, req *WorkspaceBoots
 	return result, nil
 }
 
-// IngestSeatunnelError persists one structured Seatunnel ERROR event and updates grouping metadata.
-// IngestSeatunnelError 持久化一条结构化 Seatunnel ERROR 事件并更新分组元数据。
+func buildDiagnosticClusterOption(item *cluster.Cluster) *ClusterOption {
+	if item == nil {
+		return nil
+	}
+	return &ClusterOption{
+		ClusterID:          item.ID,
+		ClusterName:        item.Name,
+		InfraType:          infra.Effective(item.InfraType),
+		SupportedResources: supportedDiagnosticResourcesForCluster(item),
+	}
+}
+
+func supportedDiagnosticResourcesForCluster(item *cluster.Cluster) []DiagnosticResourceCode {
+	if item == nil {
+		return []DiagnosticResourceCode{}
+	}
+	caps := item.Capabilities()
+	resources := make([]DiagnosticResourceCode, 0, len(diagnosticResourceDefinitions))
+	for _, def := range diagnosticResourceDefinitions {
+		switch def.Code {
+		case DiagnosticResourceErrorContext,
+			DiagnosticResourceProcessEvents,
+			DiagnosticResourceAlertSnapshot:
+			resources = append(resources, def.Code)
+		case DiagnosticResourceConfig:
+			if caps.SupportsConfigMapSnapshot || caps.HasPersistentNodes {
+				resources = append(resources, def.Code)
+			}
+		case DiagnosticResourceLogSample:
+			if caps.HasRuntimePods || (!caps.IsKubernetes && caps.HasPersistentNodes) {
+				resources = append(resources, def.Code)
+			}
+		case DiagnosticResourceThreadDump, DiagnosticResourceJVMDump:
+			if caps.SupportsAgentMonitorConfig {
+				resources = append(resources, def.Code)
+			}
+		}
+	}
+	return resources
+}
+
 func (s *Service) IngestSeatunnelError(ctx context.Context, req *IngestSeatunnelErrorRequest) error {
 	if s == nil || s.repo == nil {
 		return ErrDiagnosticsRepositoryUnavailable
@@ -246,16 +305,34 @@ func (s *Service) IngestSeatunnelError(ctx context.Context, req *IngestSeatunnel
 	if req == nil {
 		return ErrInvalidSeatunnelErrorRequest
 	}
-	if strings.TrimSpace(req.AgentID) == "" || strings.TrimSpace(req.InstallDir) == "" || strings.TrimSpace(req.Role) == "" || strings.TrimSpace(req.SourceFile) == "" {
-		return fmt.Errorf("%w: missing agent/install_dir/role/source_file", ErrInvalidSeatunnelErrorRequest)
-	}
 
+	req.PodName = strings.TrimSpace(req.PodName)
 	req.AgentID = strings.TrimSpace(req.AgentID)
 	req.Role = strings.TrimSpace(req.Role)
 	req.InstallDir = strings.TrimSpace(req.InstallDir)
 	req.SourceFile = strings.TrimSpace(req.SourceFile)
 	req.SourceKind = strings.TrimSpace(req.SourceKind)
 	req.JobID = strings.TrimSpace(req.JobID)
+	if req.PodName != "" {
+		if req.AgentID == "" {
+			req.AgentID = k8sPodErrorAgentID(req.PodName)
+		}
+		if req.InstallDir == "" {
+			req.InstallDir = k8sErrorDefaultInstallDir
+		}
+		if req.Role == "" {
+			req.Role = "pod"
+		}
+		if req.SourceFile == "" {
+			req.SourceFile = k8sPodErrorSourceFile("", req.PodName)
+		}
+		if req.SourceKind == "" {
+			req.SourceKind = k8sErrorDefaultSourceKind
+		}
+	} else if req.AgentID == "" || req.InstallDir == "" || req.Role == "" || req.SourceFile == "" {
+		return fmt.Errorf("%w: missing agent/install_dir/role/source_file", ErrInvalidSeatunnelErrorRequest)
+	}
+
 	req.Message = truncateString(strings.TrimSpace(req.Message), maxErrorMessageLength)
 	req.Evidence = truncateString(strings.TrimSpace(req.Evidence), maxErrorEvidenceLength)
 	if req.OccurredAt.IsZero() {
@@ -392,8 +469,6 @@ func (s *Service) IngestSeatunnelError(ctx context.Context, req *IngestSeatunnel
 		return txErr
 	}
 
-	// 异步自动策略检查（不阻塞错误入库）
-	// Async auto-policy check (non-blocking, does not block error ingestion)
 	if s.policyChecker != nil && s.clusterService != nil && req.ClusterID > 0 {
 		clusterID := req.ClusterID
 		ec := exceptionClass
@@ -419,8 +494,6 @@ func truncateString(value string, limit int) string {
 	return value[:limit]
 }
 
-// ListSeatunnelErrorGroups returns paginated error groups.
-// ListSeatunnelErrorGroups 返回分页错误组列表。
 func (s *Service) ListSeatunnelErrorGroups(ctx context.Context, filter *SeatunnelErrorGroupFilter) (*SeatunnelErrorGroupsData, error) {
 	if s == nil || s.repo == nil {
 		return nil, ErrDiagnosticsRepositoryUnavailable
@@ -440,8 +513,6 @@ func (s *Service) ListSeatunnelErrorGroups(ctx context.Context, filter *Seatunne
 	return &SeatunnelErrorGroupsData{Items: items, Total: total, Page: page, PageSize: pageSize}, nil
 }
 
-// ListSeatunnelErrorEvents returns paginated error events.
-// ListSeatunnelErrorEvents 返回分页错误事件列表。
 func (s *Service) ListSeatunnelErrorEvents(ctx context.Context, filter *SeatunnelErrorEventFilter) (*SeatunnelErrorEventsData, error) {
 	if s == nil || s.repo == nil {
 		return nil, ErrDiagnosticsRepositoryUnavailable
@@ -461,8 +532,6 @@ func (s *Service) ListSeatunnelErrorEvents(ctx context.Context, filter *Seatunne
 	return &SeatunnelErrorEventsData{Items: items, Total: total, Page: page, PageSize: pageSize}, nil
 }
 
-// GetSeatunnelErrorGroupDetail returns one group and its recent events.
-// GetSeatunnelErrorGroupDetail 返回一个错误组及其近期事件。
 func (s *Service) GetSeatunnelErrorGroupDetail(ctx context.Context, filter *SeatunnelErrorEventFilter, eventLimit int) (*SeatunnelErrorGroupDetailData, error) {
 	if s == nil || s.repo == nil {
 		return nil, ErrDiagnosticsRepositoryUnavailable
@@ -525,8 +594,6 @@ func (s *Service) resolveDiagnosticHostDisplayContext(ctx context.Context, hostI
 	}
 }
 
-// Troubleshooting 返回排障经验记忆库服务实例
-// Troubleshooting returns the troubleshooting memory service instance
 func (s *Service) Troubleshooting() *TroubleshootingService {
 	if s == nil {
 		return nil
@@ -534,8 +601,6 @@ func (s *Service) Troubleshooting() *TroubleshootingService {
 	return s.troubleshooting
 }
 
-// ListTroubleshootingMemories 检索排障经验列表
-// ListTroubleshootingMemories queries troubleshooting memories
 func (s *Service) ListTroubleshootingMemories(ctx context.Context, query *TroubleshootingMemoryQuery) ([]*TroubleshootingMemoryItem, int64, error) {
 	if s == nil || s.troubleshooting == nil {
 		return nil, 0, ErrDiagnosticsRepositoryUnavailable
@@ -543,8 +608,6 @@ func (s *Service) ListTroubleshootingMemories(ctx context.Context, query *Troubl
 	return s.troubleshooting.ListMemories(ctx, query)
 }
 
-// GetTroubleshootingMemory 根据 ID 获取单条排障经验
-// GetTroubleshootingMemory retrieves single troubleshooting memory by ID
 func (s *Service) GetTroubleshootingMemory(ctx context.Context, id uint) (*TroubleshootingMemoryItem, error) {
 	if s == nil || s.troubleshooting == nil {
 		return nil, ErrDiagnosticsRepositoryUnavailable
@@ -552,8 +615,6 @@ func (s *Service) GetTroubleshootingMemory(ctx context.Context, id uint) (*Troub
 	return s.troubleshooting.GetMemory(ctx, id)
 }
 
-// CreateTroubleshootingMemory 创建排障经验
-// CreateTroubleshootingMemory creates a new troubleshooting memory
 func (s *Service) CreateTroubleshootingMemory(ctx context.Context, req *CreateTroubleshootingMemoryRequest) (*TroubleshootingMemoryItem, error) {
 	if s == nil || s.troubleshooting == nil {
 		return nil, ErrDiagnosticsRepositoryUnavailable
@@ -561,8 +622,6 @@ func (s *Service) CreateTroubleshootingMemory(ctx context.Context, req *CreateTr
 	return s.troubleshooting.CreateMemory(ctx, req)
 }
 
-// UpdateTroubleshootingMemory 更新排障经验
-// UpdateTroubleshootingMemory updates an existing troubleshooting memory
 func (s *Service) UpdateTroubleshootingMemory(ctx context.Context, id uint, req *UpdateTroubleshootingMemoryRequest) (*TroubleshootingMemoryItem, error) {
 	if s == nil || s.troubleshooting == nil {
 		return nil, ErrDiagnosticsRepositoryUnavailable
@@ -570,8 +629,6 @@ func (s *Service) UpdateTroubleshootingMemory(ctx context.Context, id uint, req 
 	return s.troubleshooting.UpdateMemory(ctx, id, req)
 }
 
-// DeleteTroubleshootingMemory 删除排障经验
-// DeleteTroubleshootingMemory deletes a troubleshooting memory by ID
 func (s *Service) DeleteTroubleshootingMemory(ctx context.Context, id uint) error {
 	if s == nil || s.troubleshooting == nil {
 		return ErrDiagnosticsRepositoryUnavailable

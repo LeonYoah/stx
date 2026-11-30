@@ -24,6 +24,18 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	clusterapp "github.com/LeonYoah/stx/internal/apps/cluster"
+	"github.com/LeonYoah/stx/internal/pkg/infra"
+	"github.com/LeonYoah/stx/internal/pkg/k8s"
+	"github.com/glebarez/sqlite"
+	"gorm.io/gorm"
+	gormlogger "gorm.io/gorm/logger"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/kubernetes/fake"
+	"k8s.io/client-go/rest"
 )
 
 func TestBuildEngineURLWithContextPath(t *testing.T) {
@@ -177,14 +189,11 @@ func TestSeaTunnelEngineClientFallsBackToLegacyV1(t *testing.T) {
 	}
 }
 
-// TestSeaTunnelEngineClient_SeaTunnel30_JobInfoWithMultiTableDagAndMetrics 验证 SeaTunnel 3.0 多表拓扑与表级指标解析
-// TestSeaTunnelEngineClient_SeaTunnel30_JobInfoWithMultiTableDagAndMetrics verifies SeaTunnel 3.0 multi-table DAG and table-level metrics parsing
 func TestSeaTunnelEngineClient_SeaTunnel30_JobInfoWithMultiTableDagAndMetrics(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/job-info/999", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		// 模拟 SeaTunnel 3.0 REST V2 返回的 JSON 结构 (vertexInfoMap 为数组，包含 tablePaths，指标细化到表)
-		// Simulate SeaTunnel 3.0 REST V2 JSON response (vertexInfoMap as array with tablePaths and per-table metrics)
+
 		raw30JobInfo := `{
 			"jobId": "999",
 			"jobName": "seatunnel-30-multi-table",
@@ -249,8 +258,6 @@ func TestSeaTunnelEngineClient_SeaTunnel30_JobInfoWithMultiTableDagAndMetrics(t 
 		t.Fatalf("unexpected job info: %+v", jobInfo)
 	}
 
-	// 验证 jobDag 中包含 vertexInfoMap 数组结构
-	// Verify jobDag contains vertexInfoMap array structure
 	vertices, ok := jobInfo.JobDag["vertexInfoMap"].([]interface{})
 	if !ok || len(vertices) != 2 {
 		t.Fatalf("expected 2 vertices in vertexInfoMap, got: %v", jobInfo.JobDag["vertexInfoMap"])
@@ -265,20 +272,178 @@ func TestSeaTunnelEngineClient_SeaTunnel30_JobInfoWithMultiTableDagAndMetrics(t 
 		t.Fatalf("expected 2 table paths, got: %v", v1["tablePaths"])
 	}
 
-	// 验证 metrics 中正确反序列化表级指标映射
-	// Verify metrics correctly deserializes per-table metric maps
 	srcTableCounts, ok := jobInfo.Metrics["TableSourceReceivedCount"].(map[string]interface{})
 	if !ok || len(srcTableCounts) != 2 {
 		t.Fatalf("expected 2 table counts in TableSourceReceivedCount, got: %v", jobInfo.Metrics["TableSourceReceivedCount"])
 	}
 
-	// 验证 mergeJobRuntimeInfo 正确将 3.0 多表拓扑与指标合并入 ResultPreview
-	// Verify mergeJobRuntimeInfo properly incorporates 3.0 multi-table DAG and metrics into ResultPreview
 	merged := mergeJobRuntimeInfo(nil, jobInfo)
 	if merged["job_status"] != "RUNNING" {
 		t.Fatalf("expected RUNNING in merged result, got %v", merged["job_status"])
 	}
 	if merged["job_dag"] == nil || merged["metrics"] == nil {
 		t.Fatalf("expected job_dag and metrics to be preserved in merged result")
+	}
+}
+
+func TestResolveK8sEndpointsMultiMasterInClusterAndExternal(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{
+		Logger: gormlogger.Default.LogMode(gormlogger.Silent),
+	})
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	if err := db.AutoMigrate(&clusterapp.Cluster{}, &clusterapp.ClusterNode{}); err != nil {
+		t.Fatalf("automigrate: %v", err)
+	}
+	clusterRepo := clusterapp.NewRepository(db)
+	ctx := context.Background()
+
+	inCluster := &clusterapp.Cluster{
+		Name:           "k8s-ha-incluster",
+		ClusterCode:    "hain",
+		DeploymentMode: clusterapp.DeploymentModeSeparated,
+		InfraType:      string(infra.TypeK8sSession),
+		Config: clusterapp.ClusterConfig{
+			"kubernetes": map[string]interface{}{
+				"host_id":              1,
+				"namespace":            "st-ha",
+				"access_mode":          "in_cluster",
+				"master_http_port":     8080,
+				"master_replicas":      2,
+				"master_workload_kind": "StatefulSet",
+				"master_workload_name": "hain-master",
+				"worker_workload_kind": "StatefulSet",
+				"worker_workload_name": "hain-worker",
+			},
+		},
+	}
+	if err := clusterRepo.Create(ctx, inCluster); err != nil {
+		t.Fatalf("create inCluster: %v", err)
+	}
+
+	extCluster := &clusterapp.Cluster{
+		Name:           "k8s-ha-ext",
+		ClusterCode:    "haext",
+		DeploymentMode: clusterapp.DeploymentModeSeparated,
+		InfraType:      string(infra.TypeK8sSession),
+		Config: clusterapp.ClusterConfig{
+			"kubernetes": map[string]interface{}{
+				"host_id":              1,
+				"namespace":            "st-ha",
+				"access_mode":          "external",
+				"external_base_url":    "http://127.0.0.1:31398",
+				"master_http_port":     8080,
+				"master_replicas":      2,
+				"master_workload_kind": "StatefulSet",
+				"master_workload_name": "haext-master",
+				"worker_workload_kind": "StatefulSet",
+				"worker_workload_name": "haext-worker",
+			},
+		},
+	}
+	if err := clusterRepo.Create(ctx, extCluster); err != nil {
+		t.Fatalf("create extCluster: %v", err)
+	}
+
+	cs := fake.NewSimpleClientset(
+		&corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "hain-master-0",
+				Namespace: "st-ha",
+				Labels:    map[string]string{k8s.LabelClusterCodeKey: "hain", k8s.LabelComponentKey: "master"},
+				OwnerReferences: []metav1.OwnerReference{
+					{Kind: "StatefulSet", Name: "hain-master"},
+				},
+			},
+			Status: corev1.PodStatus{
+				Phase: corev1.PodRunning,
+				PodIP: "10.244.0.10",
+			},
+		},
+		&corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "hain-master-1",
+				Namespace: "st-ha",
+				Labels:    map[string]string{k8s.LabelClusterCodeKey: "hain", k8s.LabelComponentKey: "master"},
+				OwnerReferences: []metav1.OwnerReference{
+					{Kind: "StatefulSet", Name: "hain-master"},
+				},
+			},
+			Status: corev1.PodStatus{
+				Phase: corev1.PodRunning,
+				PodIP: "10.244.0.11",
+				Conditions: []corev1.PodCondition{
+					{Type: corev1.PodReady, Status: corev1.ConditionTrue},
+				},
+			},
+		},
+		&corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "hain-worker-0",
+				Namespace: "st-ha",
+				Labels:    map[string]string{k8s.LabelClusterCodeKey: "hain", k8s.LabelComponentKey: "worker"},
+				OwnerReferences: []metav1.OwnerReference{
+					{Kind: "StatefulSet", Name: "hain-worker"},
+				},
+			},
+			Status: corev1.PodStatus{
+				Phase: corev1.PodRunning,
+				PodIP: "10.244.0.12",
+				Conditions: []corev1.PodCondition{
+					{Type: corev1.PodReady, Status: corev1.ConditionTrue},
+				},
+			},
+		},
+		&corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "haext-master-0",
+				Namespace: "st-ha",
+				Labels:    map[string]string{k8s.LabelClusterCodeKey: "haext", k8s.LabelComponentKey: "master"},
+				OwnerReferences: []metav1.OwnerReference{
+					{Kind: "StatefulSet", Name: "haext-master"},
+				},
+			},
+			Status: corev1.PodStatus{Phase: corev1.PodRunning, PodIP: "10.244.1.10"},
+		},
+		&corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "haext-master-1",
+				Namespace: "st-ha",
+				Labels:    map[string]string{k8s.LabelClusterCodeKey: "haext", k8s.LabelComponentKey: "master"},
+				OwnerReferences: []metav1.OwnerReference{
+					{Kind: "StatefulSet", Name: "haext-master"},
+				},
+			},
+			Status: corev1.PodStatus{Phase: corev1.PodRunning, PodIP: "10.244.1.11"},
+		},
+	)
+	k8sMgr := k8s.NewClientManagerWithFactory(
+		func(_ context.Context, _ uint) (*k8s.Credentials, error) {
+			return &k8s.Credentials{AuthMode: k8s.AuthModeToken, APIURL: "https://127.0.0.1:6443", Token: "tok"}, nil
+		},
+		func(_ *rest.Config) (kubernetes.Interface, error) { return cs, nil },
+	)
+
+	resolver := NewDefaultClusterRuntimeResolver(clusterRepo, nil)
+	resolver.SetK8sClientManager(k8sMgr)
+
+	inEndpoints, err := resolver.ListEngineEndpoints(ctx, inCluster.ID, nil)
+	if err != nil {
+		t.Fatalf("ListEngineEndpoints in_cluster failed: %v", err)
+	}
+	if len(inEndpoints) != 2 {
+		t.Fatalf("expected 2 master pod endpoints, got %d (%+v)", len(inEndpoints), inEndpoints)
+	}
+	if inEndpoints[0].BaseURL != "http://10.244.0.11:8080" || inEndpoints[1].BaseURL != "http://10.244.0.10:8080" {
+		t.Fatalf("expected Ready master pod first, got %s, %s", inEndpoints[0].BaseURL, inEndpoints[1].BaseURL)
+	}
+
+	extEndpoints, err := resolver.ListEngineEndpoints(ctx, extCluster.ID, nil)
+	if err != nil {
+		t.Fatalf("ListEngineEndpoints external failed: %v", err)
+	}
+	if len(extEndpoints) != 1 || extEndpoints[0].BaseURL != "http://127.0.0.1:31398" {
+		t.Fatalf("expected single external master endpoint, got %+v", extEndpoints)
 	}
 }

@@ -17,12 +17,9 @@
 
 'use client';
 
-/**
- * 集群与节点语义状态徽章：复用公共 SoftChip，消除硬编码色点。
- * Semantic status chips for clusters and nodes, reusing shared SoftChip instead of ad-hoc colors.
- */
 import {useTranslations} from 'next-intl';
 import {SoftChip, type ChipTone} from '@/components/common/layout';
+import {getClusterCapabilitiesFromCluster} from '@/lib/cluster-capabilities';
 import {
   ClusterStatus,
   NodeStatus,
@@ -38,24 +35,43 @@ const DOT_TONES: Record<ChipTone, string> = {
   muted: 'bg-muted-foreground/60',
 };
 
-/**
- * 运行中但 0 节点在线或后端标记 unhealthy 时，按异常态高亮显示。
- * Highlight running clusters with 0 online nodes or explicit unhealthy status as unhealthy.
- */
+type ClusterStatusTarget = Pick<
+  ClusterInfo,
+  'status' | 'online_nodes' | 'health_status' | 'infra_type' | 'auto_registered'
+>;
+
 export function isClusterRunningUnhealthy(
-  cluster: Pick<ClusterInfo, 'status' | 'online_nodes' | 'health_status'>,
+  cluster: ClusterStatusTarget,
 ): boolean {
+  const caps = getClusterCapabilitiesFromCluster(cluster);
+  if (cluster.health_status === 'unhealthy') {
+    return true;
+  }
   return (
+    caps.hasPersistentNodes &&
     cluster.status === ClusterStatus.RUNNING &&
-    (cluster.online_nodes === 0 || cluster.health_status === 'unhealthy')
+    cluster.online_nodes === 0
   );
 }
 
 function resolveClusterTone(
-  cluster: Pick<ClusterInfo, 'status' | 'online_nodes' | 'health_status'>,
+  cluster: ClusterStatusTarget,
 ): {tone: ChipTone; pulse?: boolean} {
   if (isClusterRunningUnhealthy(cluster)) {
     return {tone: 'rose'};
+  }
+  if (cluster.health_status === 'degraded') {
+    return {tone: 'amber'};
+  }
+  const caps = getClusterCapabilitiesFromCluster(cluster);
+  if (caps.isK8sAppTemplate) {
+    if (
+      cluster.health_status === 'healthy' ||
+      cluster.status === ClusterStatus.RUNNING
+    ) {
+      return {tone: 'emerald'};
+    }
+    return {tone: 'muted'};
   }
   switch (cluster.status) {
     case ClusterStatus.RUNNING:
@@ -75,15 +91,22 @@ export function ClusterStatusChip({
   cluster,
   className,
 }: {
-  cluster: Pick<ClusterInfo, 'status' | 'online_nodes' | 'health_status'>;
+  cluster: ClusterStatusTarget;
   className?: string;
 }) {
   const t = useTranslations();
+  const caps = getClusterCapabilitiesFromCluster(cluster);
   const unhealthy = isClusterRunningUnhealthy(cluster);
   const {tone, pulse} = resolveClusterTone(cluster);
   const key = unhealthy
     ? 'cluster.healthStatuses.unhealthy'
-    : `cluster.statuses.${cluster.status}`;
+    : cluster.health_status === 'degraded'
+      ? 'cluster.healthStatuses.degraded'
+      : caps.isK8sAppTemplate &&
+          (cluster.health_status === 'healthy' ||
+            cluster.status === ClusterStatus.RUNNING)
+        ? 'cluster.k8s.appTemplateReadyStatus'
+        : `cluster.statuses.${cluster.status}`;
   const label = t.has(key) ? t(key) : cluster.status;
 
   return (

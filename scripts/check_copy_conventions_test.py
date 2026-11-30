@@ -1,0 +1,131 @@
+#!/usr/bin/env python3
+# Licensed to the Apache Software Foundation (ASF) under one or more
+# contributor license agreements.  See the NOTICE file distributed with
+# this work for additional information regarding copyright ownership.
+# The ASF licenses this file to You under the Apache License, Version 2.0
+# (the "License"); you may not use this file except in compliance with
+# the License.  You may obtain a copy of the License at
+#
+#    http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import check_copy_conventions as copy_lint
+
+
+class TestCopyConventions(unittest.TestCase):
+    def test_scan_locales_blocks_zh_slot_and_unreleased_320(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            locales_dir = Path(tmp)
+            (locales_dir / "zh.json").write_text(
+                json.dumps(
+                    {
+                        "badSlot": "单 Worker 槽位数",
+                        "badVersion": "需要 3.2.0 版本",
+                        "goodSlot": "单 Worker Slot 数",
+                        "goodVersion": "需要 3.1.0 后续版本",
+                        "ignoredSlot": "旧槽位 copy-lint:ignore",
+                        "ignoredVersion": "旧 3.2.0 copy-lint:ignore",
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+            (locales_dir / "en.json").write_text(
+                json.dumps(
+                    {
+                        "badImage": "apache/seatunnel:3.2.0",
+                        "goodVersion": "versions after 3.1.0",
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            violations = copy_lint.scan_locales(locales_dir)
+            rules = {(rel, rule, msg) for rel, _, rule, msg in violations}
+            self.assertIn(("zh.json", "FORBIDDEN_ZH_SLOT_TERM", "badSlot: matched '槽位' (use 'Slot')"), rules)
+            self.assertIn(("zh.json", "UNRELEASED_VERSION_COPY", "badVersion: matched '3.2.0'"), rules)
+            self.assertIn(("en.json", "UNRELEASED_VERSION_COPY", "badImage: matched '3.2.0'"), rules)
+            self.assertEqual(len(violations), 3)
+
+    def test_scan_locales_blocks_legacy_brand_name_and_allows_placeholder_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            locales_dir = Path(tmp)
+            (locales_dir / "zh.json").write_text(
+                json.dumps(
+                    {
+                        "badBrand": "欢迎使用 SeaTunnelX 平台",  # brand-lint:ignore
+                        "badBrandCompact": "新版SeatunnelX控制台",  # brand-lint:ignore
+                        "goodPlaceholder": "删除目录（如 /opt/seatunnel-xxx）",
+                        "ignoredBrand": "历史 SeaTunnelX brand-lint:ignore",  # brand-lint:ignore
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+            (locales_dir / "en.json").write_text(
+                json.dumps(
+                    {
+                        "badBrand": "Seatunnel X Workbench",  # brand-lint:ignore
+                        "goodBrand": "STX Workbench",
+                        "goodPlaceholder": "Remove /opt/seatunnel-xxx directory",
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            violations = copy_lint.scan_locales(locales_dir)
+            rules = {(rel, rule, msg) for rel, _, rule, msg in violations}
+            self.assertIn(("zh.json", "FORBIDDEN_BRAND_NAME", "badBrand: matched 'SeaTunnelX' (use 'STX')"), rules)  # brand-lint:ignore
+            self.assertIn(("zh.json", "FORBIDDEN_BRAND_NAME", "badBrandCompact: matched 'SeatunnelX' (use 'STX')"), rules)  # brand-lint:ignore
+            self.assertIn(("en.json", "FORBIDDEN_BRAND_NAME", "badBrand: matched 'Seatunnel X' (use 'STX')"), rules)  # brand-lint:ignore
+            self.assertEqual(len(violations), 3)
+
+    def test_scan_file_blocks_raw_clipboard_jsx_labels_and_legacy_brand(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bad = root / "Sample.tsx"
+            bad.write_text(
+                "\n".join(
+                    [
+                        "const x = () => navigator.clipboard.writeText('hi');",
+                        "const y = <CopyButton copiedLabel={'ok'} />;",
+                        "const z = navigator.clipboard.writeText('ok'); // copy-lint:ignore",
+                        "const title = 'SeaTunnelX Console';",  # brand-lint:ignore
+                        "const placeholder = '/opt/seatunnel-xxx';",
+                        "const ignored = 'SeatunnelX'; // brand-lint:ignore",  # brand-lint:ignore
+                    ]
+                ),
+                encoding="utf-8",
+            )
+
+            violations = copy_lint.scan_file(bad, root)
+            self.assertEqual(
+                [(rel, line, rule) for rel, line, rule, _ in violations],
+                [
+                    ("Sample.tsx", 1, "RAW_CLIPBOARD"),
+                    ("Sample.tsx", 2, "JSX_FEEDBACK_LABEL"),
+                    ("Sample.tsx", 4, "FORBIDDEN_BRAND_NAME"),
+                ],
+            )
+
+    def test_repo_has_zero_copy_convention_violations(self):
+        self.assertEqual(copy_lint.main(), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

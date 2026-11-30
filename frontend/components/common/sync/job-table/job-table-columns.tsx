@@ -19,7 +19,12 @@
 
 import {Badge} from '@/components/ui/badge';
 import {Checkbox} from '@/components/arc/checkbox/checkbox';
-import {TruncatedText, mergeIdsIntoSelection} from '@/components/common/layout';
+import {Tooltip as ArcTooltip} from '@/components/arc/tooltip/tooltip';
+import {
+  HelpPopover,
+  TruncatedText,
+  mergeIdsIntoSelection,
+} from '@/components/common/layout';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {Sparkline} from '@/components/charts/sparkline';
 import type {SyncJobListSort, SyncJobSummary} from '@/lib/services/sync';
@@ -33,11 +38,12 @@ import {JobOutcomeHints} from '../JobOutcomeHints';
 import {
   formatJobDateTime,
   getDisplayJobLifecycleStatus,
-  getEngineAPIMode,
+  getExecutionChannelLabel,
   getJobStatusBadgeClass,
   getJobStatusLabel,
+  getK8sAppProtocolLabel,
   getRunModeLabel,
-  submitSpecExecutionMode,
+  isK8sApplicationJob,
 } from '../sync-studio-utils';
 import {JobRowActions} from './JobRowActions';
 import {
@@ -55,14 +61,12 @@ import type {JobColumnDef, JobTableContext} from './types';
 
 type CellProps = {job: SyncJobSummary; ctx: JobTableContext};
 
-/** 时间列承载的排序维度；工具栏「排序」菜单复用同一份清单。/ Sort dimensions hosted by the time column; the toolbar sort menu reuses this list. */
 export const TIME_SORT_KEYS = [
   'started_at',
   'finished_at',
   'duration',
 ] as const satisfies readonly SyncJobListSort[];
 
-/** 全选复选框（仅当前页）：merge 语义，不丢其他页的勾选。/ Select-all checkbox scoped to the current page; merge semantics keep picks made on other pages. */
 function SelectAllHeader({ctx}: {ctx: JobTableContext}) {
   const selection = ctx.selection;
   if (!selection) {
@@ -90,7 +94,6 @@ function SelectAllHeader({ctx}: {ctx: JobTableContext}) {
   );
 }
 
-/** 行复选框：点击不冒泡到行激活。/ Row checkbox; clicks do not bubble into row activation. */
 function RowCheckbox({job, ctx}: CellProps) {
   const selection = ctx.selection;
   if (!selection) {
@@ -114,12 +117,6 @@ function RowCheckbox({job, ctx}: CellProps) {
   );
 }
 
-/**
- * 作业标识列：global 显示作业名 + 「#id · engine_job_id」（hover title 带任务引用）；
- * task 显示「#id」+ 引擎 / 平台作业 ID。统一 truncate + title。
- * Job identity cell: the global preset shows the display name plus "#id · engine_job_id" (task ref on hover);
- * the task preset shows "#id" plus the engine / platform job ID. Both truncate with a title.
- */
 function JobNameCell({job, ctx}: CellProps) {
   if (ctx.preset === 'task') {
     const secondary = job.engine_job_id || job.platform_job_id || '';
@@ -143,8 +140,6 @@ function JobNameCell({job, ctx}: CellProps) {
   }
   const name = jobDisplayName(job);
   const engineRef = job.engine_job_id ? ` · ${job.engine_job_id}` : '';
-  // 外部作业 task_id 恒为 0，「任务 #0」没有引用价值，悬浮提示只留作业与引擎 ID。
-  // External jobs always have task_id 0, so "Task #0" is noise — keep only job and engine IDs in the tooltip.
   const taskRef =
     job.task_id > 0 ? ctx.t('taskRef', {id: job.task_id}) : `#${job.id}`;
   return (
@@ -161,13 +156,11 @@ function JobNameCell({job, ctx}: CellProps) {
   );
 }
 
-/**
- * 运行方式 + 模式 + 版本 + 通道（Local / V1 / REST V2），整组不换行。
- * Run mode + task mode + version + channel (Local / V1 / REST V2) as one non-breaking group.
- */
-function RunModeCell({job, ctx}: CellProps) {
+export function RunModeCell({job, ctx}: CellProps) {
   const t = ctx.t;
   const external = job.source === 'external';
+  const channelLabel = getExecutionChannelLabel(job);
+  const k8sAppProtocol = getK8sAppProtocolLabel(job);
   return (
     <div className='flex items-center gap-1 whitespace-nowrap'>
       <Badge
@@ -176,8 +169,6 @@ function RunModeCell({job, ctx}: CellProps) {
       >
         {t(external ? 'source.external' : 'source.stx')}
       </Badge>
-      {/* 外部作业的运行方式恒为「外部提交」，与来源徽标同义，不再重复渲染。
-          External jobs always run "submitted externally", which the source badge already says — skip the duplicate. */}
       {!external && (
         <Badge
           variant='outline'
@@ -195,8 +186,6 @@ function RunModeCell({job, ctx}: CellProps) {
           {t(`mode.${job.mode}`)}
         </Badge>
       ) : (
-        // 缺 jobDag 的外部作业拿不到 mode，按设计稿显示占位符而不是留白。
-        // External jobs without jobDag have no mode; show a placeholder per the design instead of blank.
         <span className='text-muted-foreground'>-</span>
       )}
       {job.task_version > 0 ? (
@@ -204,18 +193,21 @@ function RunModeCell({job, ctx}: CellProps) {
           v{job.task_version}
         </span>
       ) : null}
-      <span className='font-mono text-[10px] text-muted-foreground'>
-        {submitSpecExecutionMode(job.submit_spec) === 'local'
-          ? 'Local'
-          : getEngineAPIMode(job) === 'v1'
-            ? 'V1'
-            : 'REST V2'}
-      </span>
+      {k8sAppProtocol ? (
+        <ArcTooltip content={k8sAppProtocol}>
+          <span className='cursor-default font-mono text-[10px] text-muted-foreground'>
+            {channelLabel}
+          </span>
+        </ArcTooltip>
+      ) : (
+        <span className='font-mono text-[10px] text-muted-foreground'>
+          {channelLabel}
+        </span>
+      )}
     </div>
   );
 }
 
-/** 状态徽章 + 结果提示（提交确认中 / 超时等）。/ Status badge plus outcome hints (confirming submit, timeouts). */
 function StatusCell({job}: {job: SyncJobSummary}) {
   const displayStatus = getDisplayJobLifecycleStatus(job);
   return (
@@ -234,7 +226,6 @@ function StatusCell({job}: {job: SyncJobSummary}) {
   );
 }
 
-/** 发起人：本人加「你」徽章。/ Initiator with a "you" badge for the current user. */
 function InitiatorCell({job, ctx}: CellProps) {
   const name = resolveJobInitiatorName(
     job,
@@ -259,10 +250,6 @@ function InitiatorCell({job, ctx}: CellProps) {
   );
 }
 
-/**
- * 速率列：Prometheus 可用时带迷你曲线；已结束作业显示平均速率（浅色 + 「均」前缀 + title 提示）。
- * Rates cell: sparkline when Prometheus answers; finished jobs show the run average (muted, "avg" prefix, hint).
- */
 function RatesCell({job, ctx}: CellProps) {
   const points = ctx.sparklines?.items[String(job.id)];
   const running = isRunningStatus(job.status);
@@ -307,17 +294,36 @@ function RatesCell({job, ctx}: CellProps) {
   );
 }
 
-/**
- * 条数列：「读 / 写」compact 数字；live.table_count > 1 时加多表徽章，点击打开详情的指标页。
- * Totals cell: compact read / write pair; a multi-table badge (live.table_count > 1) opens the detail's
- * metrics tab.
- */
+function isTerminalJobStatus(status?: string): boolean {
+  const value = String(status || '').trim().toLowerCase();
+  return (
+    value === 'success' ||
+    value === 'finished' ||
+    value === 'failed' ||
+    value === 'canceled' ||
+    value === 'cancelled' ||
+    value === 'savepoint_done'
+  );
+}
+
 function TotalsCell({job, ctx}: CellProps) {
   const live = job.live;
   const tableCount = live?.table_count ?? 0;
+  const showK8sAppSnapshotHint =
+    isK8sApplicationJob(job.submit_spec) && isTerminalJobStatus(job.status);
   return (
     <div className='flex items-center justify-end gap-1.5 whitespace-nowrap tabular-nums'>
       <span>{formatTotalPair(live?.read_total, live?.write_total)}</span>
+      {showK8sAppSnapshotHint ? (
+        <HelpPopover
+          ariaLabel={ctx.t('k8sAppSnapshotHintLabel')}
+          content={ctx.t('k8sAppSnapshotHint')}
+          side='top'
+          align='end'
+          iconClassName='size-3'
+          data-testid={`${ctx.testIdPrefix}-k8s-app-snapshot-hint-${job.id}`}
+        />
+      ) : null}
       {tableCount > 1 ? (
         <Tooltip>
           <TooltipTrigger asChild>
@@ -342,11 +348,6 @@ function TotalsCell({job, ctx}: CellProps) {
   );
 }
 
-/**
- * CDC 延迟列：≥60s 红色、>0 琥珀色；job.cdc_delay 存在时 tooltip 显示 1 分钟内最大值与采样时间。
- * CDC delay cell: red at ≥60s, amber above 0; when job.cdc_delay exists the tooltip shows the 1-minute max
- * and sample instant.
- */
 function CdcCell({job, ctx}: CellProps) {
   const delay = job.live?.cdc_delay_seconds;
   if (delay === undefined) {
@@ -383,11 +384,6 @@ function CdcCell({job, ctx}: CellProps) {
   return body;
 }
 
-/**
- * 时间线列：主行开始时间，副行浅色时长（运行中「已运行」/ 已结束「耗时」）；tooltip 给开始、结束、时长全量。
- * Timeline cell: start instant on the primary line and a muted duration below ("running for" / "took"); the
- * tooltip carries full start / end / duration.
- */
 function TimelineCell({job, ctx}: CellProps) {
   const {startMs, endMs} = jobTimeBounds(job);
   const running = isRunningStatus(job.status);
@@ -431,17 +427,10 @@ function TimelineCell({job, ctx}: CellProps) {
   );
 }
 
-/**
- * 唯一的作业列注册表：大盘与工作台共用（父 design §4）；JobTable 按 presets + visibleWhen 过滤后渲染。
- * The single job column registry shared by dashboard and workbench (parent design §4); JobTable filters it by
- * presets + visibleWhen before rendering.
- */
 export const JOB_COLUMNS: JobColumnDef[] = [
   {
     id: 'select',
     presets: ['global', 'task'],
-    // 宿主不传 selection 时本列不出现（task 预设默认不开批量）。/ Only when the host supplies selection
-    // (the task preset keeps bulk off by default).
     visibleWhen: (_items, ctx) => Boolean(ctx.selection),
     width: 36,
     minWidth: 0,
@@ -509,8 +498,6 @@ export const JOB_COLUMNS: JobColumnDef[] = [
     align: 'end',
     sortKey: 'cdc_delay',
     sortableWhen: (query) => query.statusGroup === 'running',
-    // task 预设动态显示：本页任一行有延迟值时列才出现。/ Dynamic in the task preset: the column appears
-    // only when any row on the page reports a delay.
     visibleWhen: (items, ctx) =>
       ctx.preset === 'global' ||
       items.some(
@@ -524,9 +511,6 @@ export const JOB_COLUMNS: JobColumnDef[] = [
     id: 'timeline',
     presets: ['global', 'task'],
     sortKey: 'started_at',
-    // 维度切换走工具栏「排序」菜单；列头负责方向：命中任一维度即点亮，点按作用于当前维度。
-    // Dimension switching lives in the toolbar sort menu; the header owns direction — it
-    // lights on any matching dimension and clicking toggles the active one.
     sortKeys: [...TIME_SORT_KEYS],
     minWidth: 120,
     header: (ctx) => ctx.t('columns.timeline'),

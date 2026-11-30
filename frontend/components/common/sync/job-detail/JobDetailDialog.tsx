@@ -17,23 +17,34 @@
 
 'use client';
 
-import {useMemo, useState, type ReactNode} from 'react';
+import {useCallback, useEffect, useMemo, useState, type ReactNode} from 'react';
 import dynamic from 'next/dynamic';
-import {AlertTriangle} from 'lucide-react';
+import {useRouter} from 'next/navigation';
+import {AlertTriangle, ExternalLink, RefreshCw} from 'lucide-react';
 import {useTranslations} from 'next-intl';
 import {Badge, type BadgeTone} from '@/components/arc/badge/badge';
 import {Button} from '@/components/arc/button/button';
 import {CopyButton} from '@/components/arc/copy-button/copy-button';
+import {EmptyState} from '@/components/arc/empty-state/empty-state';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import {Tabs, TabsContent, TabsList, TabsTrigger} from '@/components/arc/tabs/tabs';
 import {HelpHint} from '@/components/common/HelpHint';
 import {Dialog, DialogContent} from '@/components/arc/dialog/dialog';
 import {Skeleton} from '@/components/ui/skeleton';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
-import {ExpandableTextPanel} from '@/components/common/layout';
+import {ExpandableTextPanel, TruncatedText} from '@/components/common/layout';
 import {SeaTunnelObserveMenu} from '@/components/common/cluster/SeaTunnelObserveMenu';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
 import {cn} from '@/lib/utils';
-import type {SyncJobInstance} from '@/lib/services/sync';
+import services from '@/lib/services';
+import type {SyncJobInstance, SyncJobK8sEvent} from '@/lib/services/sync';
 import {ConnectorMissingHint} from '../ConnectorMissingHint';
 import {JobEventTimelineContent} from '../JobEventTimelineDialog';
 import {JobOutcomeHints} from '../JobOutcomeHints';
@@ -43,7 +54,7 @@ import {
   formatJobDateTime,
   formatJobDuration,
   getDisplayJobLifecycleStatus,
-  getEngineAPIMode,
+  getExecutionChannelLabel,
   getJobActionState,
   getJobStatusLabel,
   getRealtimeEntry,
@@ -55,24 +66,24 @@ import {
   type MetricUnitMode,
 } from '../sync-studio-utils';
 import {normalizeJobDag} from './dag-model';
+import {useJobPlanDag} from './use-job-realtime';
+import {extractK8sEventsSnapshot} from '@/lib/sync-snapshots';
 import type {JobDetailTab} from './types';
 
-// React Flow 与 dagre 只在打开拓扑时加载，不进工作台主包。
-// React Flow and dagre load only when the topology opens, keeping them out of the workbench main bundle.
 const JobTopology = dynamic(() => import('./JobTopology'), {
   ssr: false,
   loading: () => <Skeleton className='h-full w-full rounded-lg' />,
 });
 
-// 「配置」页签展示的提交字段（不含提交正文，正文在「脚本」页签）。不展示 submit_spec.mode：它取自任务元数据，
-// 可能与提交内容里引擎实际使用的 env.job.mode 不一致，后者已在 env 配置中列出。
-// Submit fields shown on the Config tab (the submitted body itself lives on the Script tab). submit_spec.mode is left
-// out: it comes from task metadata and can disagree with env.job.mode, which the engine actually uses and which is
-// already listed under env options.
 const SUBMIT_SPEC_FIELDS = [
   'job_name',
   'format',
   'cluster_id',
+  'execution_backend',
+  'application_id',
+  'namespace',
+  'service_account',
+  'ephemeral_cluster_id',
   'engine_api_mode',
   'engine_base_url',
   'engine_version',
@@ -115,13 +126,6 @@ function stringifyValue(value: unknown): string {
   return typeof value === 'string' ? value : JSON.stringify(value);
 }
 
-/**
- * 作业详情（对照 Flink 作业页）：头部是状态、时间与操作，页签为拓扑、指标、Checkpoint、日志、事件、配置、脚本。
- * 只渲染当前页签；日志与 Checkpoint 由工作台以插槽传入，与底部面板共用同一份数据。
- * Job detail (modeled on Flink's job page): the header holds status, times and actions; tabs are topology, metrics,
- * checkpoint, logs, events, config and script. Only the active tab renders; logs and checkpoint are slots from the
- * workbench, sharing data with the bottom console.
- */
 export function JobDetailDialog({
   job,
   open,
@@ -150,14 +154,89 @@ export function JobDetailDialog({
   monacoTheme: string;
 }) {
   const t = useTranslations('workbenchStudio.jobDetail');
+  const tCommon = useTranslations('common');
   const tMetrics = useTranslations('workbenchStudio.jobDetail.metricsView');
   const tStudio = useTranslations('workbenchStudio');
+  const router = useRouter();
   const [errorExpanded, setErrorExpanded] = useState(false);
   const [metricsView, setMetricsView] = useState<'snapshot' | 'trend'>('snapshot');
+  const [k8sEvents, setK8sEvents] = useState<SyncJobK8sEvent[]>([]);
+  const [k8sEventsLoading, setK8sEventsLoading] = useState(false);
+  const [k8sEventsError, setK8sEventsError] = useState<string | null>(null);
   const [metricsUnit, setMetricsUnit] = useState<MetricUnitMode>('rows');
 
-  const jobDag = job?.result_preview?.job_dag;
-  const envOptions = useMemo(() => normalizeJobDag(jobDag).envOptions, [jobDag]);
+  const runtimeJobDag = job?.result_preview?.job_dag;
+  const hasRuntimeDag = useMemo(
+    () => normalizeJobDag(runtimeJobDag).vertices.length > 0,
+    [runtimeJobDag],
+  );
+  const planDag = useJobPlanDag(
+    job?.id ?? null,
+    open &&
+      Boolean(job?.id) &&
+      !hasRuntimeDag &&
+      (tab === 'topology' || tab === 'config'),
+  );
+  const planFallbackDag =
+    planDag.data?.available && planDag.data.webui_job?.jobDag
+      ? planDag.data.webui_job.jobDag
+      : null;
+  const hasPlanFallbackDag = useMemo(
+    () =>
+      Boolean(planFallbackDag) &&
+      normalizeJobDag(planFallbackDag).vertices.length > 0,
+    [planFallbackDag],
+  );
+  const envOptions = useMemo(
+    () =>
+      normalizeJobDag(
+        hasRuntimeDag
+          ? runtimeJobDag
+          : hasPlanFallbackDag
+            ? planFallbackDag
+            : null,
+      ).envOptions,
+    [hasRuntimeDag, hasPlanFallbackDag, runtimeJobDag, planFallbackDag],
+  );
+  const eventsSnapshot = useMemo(
+    () => extractK8sEventsSnapshot(job?.result_preview),
+    [job?.result_preview],
+  );
+  const submitSpecObj = (job?.submit_spec ?? {}) as Record<string, unknown>;
+  const isK8sAppJob =
+    submitSpecObj['execution_backend'] === 'kubernetes_application';
+  const statusLower = String(job?.status || '').trim().toLowerCase();
+  const isTerminalJobStatus =
+    statusLower === 'success' ||
+    statusLower === 'finished' ||
+    statusLower === 'failed' ||
+    statusLower === 'canceled' ||
+    statusLower === 'cancelled' ||
+    statusLower === 'savepoint_done';
+
+  const loadK8sEvents = useCallback(async () => {
+    if (!job || !isK8sAppJob) {
+      return;
+    }
+    setK8sEventsLoading(true);
+    setK8sEventsError(null);
+    try {
+      const items = await services.sync.getJobK8sEvents(job.id);
+      setK8sEvents(items);
+    } catch (err) {
+      setK8sEventsError(
+        err instanceof Error ? err.message : t('k8sEventsLoadError'),
+      );
+    } finally {
+      setK8sEventsLoading(false);
+    }
+  }, [isK8sAppJob, job, t]);
+
+  useEffect(() => {
+    if (open && tab === 'k8s-events' && isK8sAppJob && job) {
+      void loadK8sEvents();
+    }
+  }, [open, tab, isK8sAppJob, job, loadK8sEvents]);
   const rawMetrics = job?.result_preview?.metrics;
   const canSwitchMetricsUnit = useMemo(
     () => hasMetricByteData(toObject(rawMetrics)),
@@ -175,14 +254,25 @@ export function JobDetailDialog({
   const clusterId = getSyncJobClusterId(job);
   const engineJobId = String(job.engine_job_id || '').trim();
   const local = submitSpecExecutionMode(job.submit_spec) === 'local';
-  const submitSpec = (job.submit_spec ?? {}) as Record<string, unknown>;
+  const submitSpec = submitSpecObj;
+  const applicationId = String(submitSpec['application_id'] || '').trim();
+  const ephemeralClusterId = Number(submitSpec['ephemeral_cluster_id']) || 0;
   const errorMessage = String(job.error_message || '').trim();
+
+  const usingArchivedK8sEvents =
+    k8sEvents.length === 0 && (eventsSnapshot?.events.length ?? 0) > 0;
+  const displayedK8sEvents = usingArchivedK8sEvents
+    ? eventsSnapshot!.events
+    : k8sEvents;
 
   const meta: Array<{label: string; value: string; mono?: boolean; copy?: boolean}> = [
     {label: t('meta.platformJobId'), value: job.platform_job_id || '-', mono: true, copy: Boolean(job.platform_job_id)},
+    ...(applicationId
+      ? [{label: t('meta.applicationId'), value: applicationId, mono: true, copy: true}]
+      : []),
     {label: t('meta.engineJobId'), value: engineJobId || '-', mono: true, copy: Boolean(engineJobId)},
     {label: t('meta.mode'), value: `${getRunModeLabel(job, tStudio)}${job.task_version > 0 ? ` · v${job.task_version}` : ''}`},
-    {label: t('meta.channel'), value: local ? 'Local' : getEngineAPIMode(job) === 'v1' ? 'V1' : 'REST V2'},
+    {label: t('meta.channel'), value: getExecutionChannelLabel(job, 'detail')},
     {label: t('meta.startTime'), value: formatJobDateTime(job.started_at), mono: true},
     ...(job.finished_at ? [{label: t('meta.endTime'), value: formatJobDateTime(job.finished_at), mono: true}] : []),
     {label: t('meta.duration'), value: formatJobDuration(job.started_at, job.finished_at), mono: true},
@@ -203,7 +293,7 @@ export function JobDetailDialog({
             </Badge>
             <JobOutcomeHints job={job} />
             <span className='ml-auto flex flex-wrap items-center gap-1.5'>
-              {clusterId && engineJobId && !local ? (
+              {clusterId && engineJobId && !local && !isK8sAppJob ? (
                 <SeaTunnelObserveMenu clusterId={clusterId} engineJobId={engineJobId} variant='button' />
               ) : null}
               {actions.showRecover ? (
@@ -254,6 +344,27 @@ export function JobDetailDialog({
                 ) : null}
               </div>
             ))}
+            {ephemeralClusterId > 0 ? (
+              <div className='flex min-w-0 items-center gap-1.5'>
+                <dt className='whitespace-nowrap text-muted-foreground'>
+                  {t('meta.ephemeralCluster')}
+                </dt>
+                <dd>
+                  <button
+                    type='button'
+                    data-testid='job-detail-ephemeral-cluster-link'
+                    className='inline-flex items-center gap-1 font-mono text-xs text-primary hover:underline'
+                    onClick={() => {
+                      onOpenChange(false);
+                      router.push(`/clusters/${ephemeralClusterId}`);
+                    }}
+                  >
+                    #{ephemeralClusterId}
+                    <ExternalLink className='size-3' aria-hidden />
+                  </button>
+                </dd>
+              </div>
+            ) : null}
           </dl>
           {errorMessage ? (
             <div className='rounded-md border border-destructive/30 bg-destructive/5 px-2.5 py-1.5 text-xs'>
@@ -296,6 +407,14 @@ export function JobDetailDialog({
               </TooltipTrigger>
               {!realtimeEntry.supported ? <TooltipContent>{t('eventsUnsupported')}</TooltipContent> : null}
             </Tooltip>
+            {isK8sAppJob ? (
+              <TabsTrigger
+                value='k8s-events'
+                data-testid='job-detail-tab-k8s-events'
+              >
+                {t('tabs.k8sEvents')}
+              </TabsTrigger>
+            ) : null}
             <TabsTrigger value='config'>{t('tabs.config')}</TabsTrigger>
             <TabsTrigger value='script'>{t('tabs.script')}</TabsTrigger>
           </TabsList>
@@ -332,15 +451,37 @@ export function JobDetailDialog({
 
           <div className='min-h-0 flex-1 px-5 pb-4'>
             <TabsContent value='topology' className='mt-0! h-full min-h-0 overflow-hidden'>
-              {jobDag ? (
+              {hasRuntimeDag ? (
                 <JobTopology
                   mode='runtime'
-                  jobDag={jobDag}
+                  jobDag={runtimeJobDag}
                   metrics={job.result_preview?.metrics}
                   jobId={job.id}
                   realtimeEnabled={tab === 'topology' && realtimeEntry.supported && realtimeEntry.running}
                   running={realtimeEntry.running}
+                  k8sAppTerminalSnapshot={isK8sAppJob && isTerminalJobStatus}
                 />
+              ) : planDag.loading ? (
+                <Skeleton className='h-full w-full rounded-lg' data-testid='job-detail-plan-dag-loading' />
+              ) : hasPlanFallbackDag ? (
+                <div className='flex h-full min-h-0 flex-col gap-2'>
+                  <div
+                    className='flex shrink-0 flex-wrap items-center gap-2'
+                    data-testid='job-detail-plan-dag-badge'
+                  >
+                    <Badge size='sm' tone='info' outline>
+                      {t('planDagFallbackBadge')}
+                    </Badge>
+                  </div>
+                  <div className='min-h-0 flex-1'>
+                    <JobTopology
+                      mode='plan'
+                      jobDag={planFallbackDag}
+                      jobId={job.id}
+                      warnings={planDag.data?.warnings}
+                    />
+                  </div>
+                </div>
               ) : (
                 <div className='flex h-full items-center justify-center text-sm text-muted-foreground'>{t('noRuntimeDag')}</div>
               )}
@@ -366,6 +507,107 @@ export function JobDetailDialog({
             <TabsContent value='events' className='mt-0! h-full min-h-0'>
               <JobEventTimelineContent job={job} active={tab === 'events' && realtimeEntry.supported} />
             </TabsContent>
+            {isK8sAppJob ? (
+              <TabsContent
+                value='k8s-events'
+                className='mt-0! flex h-full min-h-0 flex-col overflow-hidden'
+                data-testid='job-detail-k8s-events-panel'
+              >
+                <div className='flex items-center justify-between gap-2 pb-2'>
+                  <div className='flex flex-wrap items-center gap-2'>
+                    <span className='text-xs text-muted-foreground'>
+                      {applicationId || job.platform_job_id}
+                    </span>
+                    {usingArchivedK8sEvents && !k8sEventsLoading ? (
+                      <Badge
+                        size='sm'
+                        tone='neutral'
+                        outline
+                        data-testid='job-detail-k8s-events-archived-badge'
+                      >
+                        {t('archivedSnapshotBadge')}
+                      </Badge>
+                    ) : null}
+                  </div>
+                  <Button
+                    type='button'
+                    size='sm'
+                    variant='secondary'
+                    iconOnly
+                    loading={k8sEventsLoading}
+                    aria-label={tCommon('refresh')}
+                    title={tCommon('refresh')}
+                    onClick={() => void loadK8sEvents()}
+                  >
+                    <RefreshCw className='size-3.5' aria-hidden />
+                  </Button>
+                </div>
+                {k8sEventsLoading && displayedK8sEvents.length === 0 ? (
+                  <div className='space-y-2'>
+                    <Skeleton className='h-8 w-full' />
+                    <Skeleton className='h-8 w-full' />
+                  </div>
+                ) : k8sEventsError && displayedK8sEvents.length === 0 ? (
+                  <div className='rounded-[var(--radius-control)] border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive'>
+                    {k8sEventsError}
+                  </div>
+                ) : displayedK8sEvents.length === 0 ? (
+                  <div className='flex h-full items-center justify-center'>
+                    <EmptyState
+                      title={t('tabs.k8sEvents')}
+                      description={t('k8sEventsEmpty')}
+                    />
+                  </div>
+                ) : (
+                  <div className='min-h-0 flex-1 overflow-auto rounded-[var(--radius-control)] border-[0.5px] border-border/80'>
+                    <Table className='table-fixed min-w-[760px]'>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead className='w-[76px]'>{t('k8sEventsType')}</TableHead>
+                          <TableHead className='w-[120px]'>{t('k8sEventsReason')}</TableHead>
+                          <TableHead className='w-[140px]'>{t('k8sEventsObject')}</TableHead>
+                          <TableHead>{t('k8sEventsMessage')}</TableHead>
+                          <TableHead className='w-[52px] text-right'>{t('k8sEventsCount')}</TableHead>
+                          <TableHead className='w-[142px]'>{t('k8sEventsTime')}</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {displayedK8sEvents.map((ev, idx) => {
+                          const objectText = `${ev.object_kind ? `${ev.object_kind}/` : ''}${ev.object_name || '-'}`;
+                          return (
+                            <TableRow key={`${ev.object_name}-${ev.reason}-${idx}`}>
+                              <TableCell>
+                                <Badge
+                                  size='sm'
+                                  tone={ev.type === 'Warning' ? 'warning' : 'neutral'}
+                                >
+                                  {ev.type || 'Normal'}
+                                </Badge>
+                              </TableCell>
+                              <TableCell className='overflow-hidden font-mono text-xs'>
+                                <TruncatedText text={ev.reason} mono />
+                              </TableCell>
+                              <TableCell className='overflow-hidden font-mono text-xs text-muted-foreground'>
+                                <TruncatedText text={objectText} mono />
+                              </TableCell>
+                              <TableCell className='overflow-hidden text-xs'>
+                                <TruncatedText text={ev.message} />
+                              </TableCell>
+                              <TableCell className='text-right font-mono text-xs whitespace-nowrap tabular-nums'>
+                                {ev.count || 1}
+                              </TableCell>
+                              <TableCell className='font-mono text-xs text-muted-foreground whitespace-nowrap tabular-nums'>
+                                {ev.last_seen ? formatJobDateTime(ev.last_seen) : '-'}
+                              </TableCell>
+                            </TableRow>
+                          );
+                        })}
+                      </TableBody>
+                    </Table>
+                  </div>
+                )}
+              </TabsContent>
+            ) : null}
             <TabsContent value='config' className='mt-0! h-full min-h-0 overflow-auto'>
               <div className='grid gap-4 lg:grid-cols-2'>
                 <section>

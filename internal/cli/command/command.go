@@ -15,8 +15,6 @@
  * limitations under the License.
  */
 
-// Package command 根据操作登记构建普通 STX CLI 命令。
-// Package command builds regular STX CLI commands from the operation registry.
 package command
 
 import (
@@ -39,42 +37,48 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// lifecycleCLITimeout 覆盖集群/节点启停重启：单节点 stop 可至 30s，多节点串行远超默认 30s。
-// lifecycleCLITimeout covers cluster/node start/stop/restart: one stop alone may take 30s, and
-// multi-node serial work far exceeds the default 30s client timeout.
 const lifecycleCLITimeout = 10 * time.Minute
 
 var routeParameterPattern = regexp.MustCompile(`:([A-Za-z][A-Za-z0-9_-]*)`)
 
-// Client 是登记命令执行时使用的最小远端客户端接口。
-// Client is the minimal remote client contract used by generated commands.
+var reservedFlags = map[string]struct{}{
+	"namespace":       {},
+	"request-file":    {},
+	"confirm":         {},
+	"idempotency-key": {},
+	"confirmation-id": {},
+	"output":          {},
+	"format":          {},
+	"pick":            {},
+	"help":            {},
+}
+
 type Client interface {
 	Capabilities(ctx context.Context) (string, cliClient.CapabilityData, error)
 	Request(ctx context.Context, method, path string, requestBody any, result any) (string, error)
 	RequestWithHeaders(ctx context.Context, method, path string, requestBody any, headers map[string]string, result any) (string, error)
 }
 
-// ClientFactory 根据本地命名空间创建远端客户端。
-// ClientFactory creates a remote client for one local namespace.
 type ClientFactory func(namespace string) (Client, error)
 
-// queryFlagValue 保存单值或重复查询参数对应的 Cobra flag 值。
-// queryFlagValue stores the Cobra flag value for a scalar or repeated query parameter.
 type queryFlagValue struct {
 	single   *string
 	repeated *[]string
 }
 
-// writeOptions 保存写操作使用的确认和幂等参数。
-// writeOptions stores confirmation and idempotency flags for writes.
+type bodyFlagValue struct {
+	spec    operation.InputSpec
+	strVal  *string
+	intVal  *int
+	boolVal *bool
+}
+
 type writeOptions struct {
 	confirmed      bool
 	idempotencyKey string
 	confirmationID string
 }
 
-// Build 构建登记项对应的 Cobra 顶级命令。
-// Build creates top-level Cobra commands for the supplied registry entries.
 func Build(specs []operation.OperationSpec, clientFactory ClientFactory) ([]*cobra.Command, error) {
 	if clientFactory == nil {
 		return nil, fmt.Errorf("client factory is required")
@@ -138,7 +142,9 @@ func configureLeaf(command *cobra.Command, spec operation.OperationSpec, clientF
 	pathInputs := inputsAt(spec, operation.InputPath)
 	queryInputs := inputsAt(spec, operation.InputQuery)
 	bodyInputs := inputsAt(spec, operation.InputBody)
+	namedBodyInputs := namedBodySpecs(bodyInputs)
 	queryValues := make(map[string]queryFlagValue, len(queryInputs))
+	bodyValues := make(map[string]bodyFlagValue, len(namedBodyInputs))
 	var namespace string
 	var requestFile string
 	var write writeOptions
@@ -162,15 +168,32 @@ func configureLeaf(command *cobra.Command, spec operation.OperationSpec, clientF
 		command.Flags().StringVar(&write.confirmationID, "confirmation-id", "", "One-time confirmation ID returned by STX")
 	}
 	for _, input := range queryInputs {
+		flagName := operation.EffectiveFlagName(input)
 		if input.Repeated {
 			value := new([]string)
 			queryValues[input.Name] = queryFlagValue{repeated: value}
-			command.Flags().StringArrayVar(value, input.Name, nil, input.Description)
+			registerStringArrayFlag(command, value, flagName, input.Aliases, input.Description)
 			continue
 		}
 		value := new(string)
 		queryValues[input.Name] = queryFlagValue{single: value}
-		command.Flags().StringVar(value, input.Name, "", input.Description)
+		registerStringFlag(command, value, flagName, input.Aliases, input.Description)
+	}
+	for _, input := range namedBodyInputs {
+		flagName := operation.EffectiveFlagName(input)
+		bv := bodyFlagValue{spec: input}
+		switch strings.TrimSpace(input.Type) {
+		case "int":
+			bv.intVal = new(int)
+			registerIntFlag(command, bv.intVal, flagName, input.Aliases, input.Description)
+		case "bool":
+			bv.boolVal = new(bool)
+			registerBoolFlag(command, bv.boolVal, flagName, input.Aliases, input.Description)
+		default:
+			bv.strVal = new(string)
+			registerStringFlag(command, bv.strVal, flagName, input.Aliases, input.Description)
+		}
+		bodyValues[input.Name] = bv
 	}
 	command.RunE = func(command *cobra.Command, args []string) error {
 		requestPath, err := buildRequestPath(command, spec, pathInputs, queryInputs, queryValues, args)
@@ -180,7 +203,7 @@ func configureLeaf(command *cobra.Command, spec operation.OperationSpec, clientF
 		if spec.Risk != operation.RiskR0 && !write.confirmed {
 			return clioutput.NewError(clioutput.CodeConflict, "write operation requires --confirm", clioutput.ExitConflict, false)
 		}
-		requestBody, err := buildRequestBody(command, bodyInputs, requestFile)
+		requestBody, err := buildRequestBody(command, bodyInputs, bodyValues, requestFile)
 		if err != nil {
 			return err
 		}
@@ -217,10 +240,82 @@ func configureLeaf(command *cobra.Command, spec operation.OperationSpec, clientF
 		if renderErr := renderer.Render(result, options); renderErr != nil {
 			return renderErr
 		}
-		// 启停重启业务失败（含部分失败）须非 0 退出，并在错误里带上失败节点摘要。
-		// Lifecycle business failures (including partial ones) must exit non-zero with a failed-node summary.
 		return lifecycleBusinessFailure(spec, data, requestID)
 	}
+}
+
+func registerStringFlag(command *cobra.Command, target *string, name string, aliases []string, description string) {
+	command.Flags().StringVar(target, name, "", description)
+	for _, alias := range aliases {
+		trimmed := strings.TrimSpace(alias)
+		if trimmed == "" {
+			continue
+		}
+		command.Flags().StringVar(target, trimmed, "", description)
+		_ = command.Flags().MarkHidden(trimmed)
+	}
+}
+
+func registerStringArrayFlag(command *cobra.Command, target *[]string, name string, aliases []string, description string) {
+	command.Flags().StringArrayVar(target, name, nil, description)
+	for _, alias := range aliases {
+		trimmed := strings.TrimSpace(alias)
+		if trimmed == "" {
+			continue
+		}
+		command.Flags().StringArrayVar(target, trimmed, nil, description)
+		_ = command.Flags().MarkHidden(trimmed)
+	}
+}
+
+func registerIntFlag(command *cobra.Command, target *int, name string, aliases []string, description string) {
+	command.Flags().IntVar(target, name, 0, description)
+	for _, alias := range aliases {
+		trimmed := strings.TrimSpace(alias)
+		if trimmed == "" {
+			continue
+		}
+		command.Flags().IntVar(target, trimmed, 0, description)
+		_ = command.Flags().MarkHidden(trimmed)
+	}
+}
+
+func registerBoolFlag(command *cobra.Command, target *bool, name string, aliases []string, description string) {
+	command.Flags().BoolVar(target, name, false, description)
+	for _, alias := range aliases {
+		trimmed := strings.TrimSpace(alias)
+		if trimmed == "" {
+			continue
+		}
+		command.Flags().BoolVar(target, trimmed, false, description)
+		_ = command.Flags().MarkHidden(trimmed)
+	}
+}
+
+func isOpaqueBodyInput(input operation.InputSpec) bool {
+	return input.Location == operation.InputBody && strings.TrimSpace(input.Name) == "request"
+}
+
+func namedBodySpecs(bodyInputs []operation.InputSpec) []operation.InputSpec {
+	named := make([]operation.InputSpec, 0, len(bodyInputs))
+	for _, input := range bodyInputs {
+		if !isOpaqueBodyInput(input) {
+			named = append(named, input)
+		}
+	}
+	return named
+}
+
+func inputFlagChanged(command *cobra.Command, input operation.InputSpec) bool {
+	if command.Flags().Changed(operation.EffectiveFlagName(input)) {
+		return true
+	}
+	for _, alias := range input.Aliases {
+		if command.Flags().Changed(strings.TrimSpace(alias)) {
+			return true
+		}
+	}
+	return false
 }
 
 func validateSpec(spec operation.OperationSpec) error {
@@ -252,6 +347,9 @@ func validateSpec(spec operation.OperationSpec) error {
 			return fmt.Errorf("route placeholder %q must have a matching required path input", placeholder[1])
 		}
 	}
+	seenFlags := make(map[string]struct{}, len(spec.Input))
+	hasOpaqueBody := false
+	hasNamedBody := false
 	for _, input := range spec.Input {
 		if input.Location == operation.InputHeader && isGeneratedSafetyHeader(input.Name) {
 			continue
@@ -262,39 +360,109 @@ func validateSpec(spec operation.OperationSpec) error {
 		if input.Repeated && input.Location != operation.InputQuery {
 			return fmt.Errorf("input %q can only be repeated at query location", input.Name)
 		}
+		switch strings.TrimSpace(input.Type) {
+		case "", "string", "int", "bool":
+		default:
+			return fmt.Errorf("input %q has unsupported type %q", input.Name, input.Type)
+		}
+		if input.Location == operation.InputBody {
+			if isOpaqueBodyInput(input) {
+				hasOpaqueBody = true
+			} else {
+				hasNamedBody = true
+			}
+		}
+		if input.Location == operation.InputQuery || (input.Location == operation.InputBody && !isOpaqueBodyInput(input)) {
+			primary := operation.EffectiveFlagName(input)
+			if _, reserved := reservedFlags[primary]; reserved {
+				return fmt.Errorf("input %q flag %q collides with reserved CLI flag", input.Name, primary)
+			}
+			if _, dup := seenFlags[primary]; dup {
+				return fmt.Errorf("duplicate CLI flag %q", primary)
+			}
+			seenFlags[primary] = struct{}{}
+			for _, alias := range input.Aliases {
+				trimmed := strings.TrimSpace(alias)
+				if trimmed == "" {
+					return fmt.Errorf("input %q has empty CLI alias", input.Name)
+				}
+				if _, reserved := reservedFlags[trimmed]; reserved {
+					return fmt.Errorf("input %q alias %q collides with reserved CLI flag", input.Name, trimmed)
+				}
+				if _, dup := seenFlags[trimmed]; dup {
+					return fmt.Errorf("duplicate CLI flag alias %q", trimmed)
+				}
+				seenFlags[trimmed] = struct{}{}
+			}
+		}
+	}
+	if hasOpaqueBody && hasNamedBody {
+		return fmt.Errorf("cannot combine opaque request body with named body fields")
 	}
 	return nil
 }
 
-// buildRequestBody 从完整 JSON 文件读取生成命令的请求正文。
-// buildRequestBody reads a generated command request body from a complete JSON file.
-func buildRequestBody(command *cobra.Command, bodyInputs []operation.InputSpec, requestFile string) (any, error) {
+func buildRequestBody(command *cobra.Command, bodyInputs []operation.InputSpec, bodyValues map[string]bodyFlagValue, requestFile string) (any, error) {
 	if len(bodyInputs) == 0 {
 		return nil, nil
 	}
-	required := false
-	for _, input := range bodyInputs {
-		if input.Required {
-			required = true
-			break
-		}
-	}
 	path := strings.TrimSpace(requestFile)
-	if path == "" {
-		if required {
-			return nil, clioutput.NewError(clioutput.CodeUsage, "required flag --request-file is missing", clioutput.ExitUsage, false)
+	if path != "" {
+		content, err := os.ReadFile(path)
+		if err != nil {
+			return nil, clioutput.NewError(clioutput.CodeUsage, fmt.Sprintf("read request file: %v", err), clioutput.ExitUsage, false)
+		}
+		content = []byte(strings.TrimSpace(string(content)))
+		if len(content) == 0 || !json.Valid(content) {
+			return nil, clioutput.NewError(clioutput.CodeUsage, "request file must contain valid JSON", clioutput.ExitUsage, false)
+		}
+		return json.RawMessage(content), nil
+	}
+
+	namedInputs := namedBodySpecs(bodyInputs)
+	if len(namedInputs) == 0 {
+		for _, input := range bodyInputs {
+			if input.Required {
+				return nil, clioutput.NewError(clioutput.CodeUsage, "required flag --request-file is missing", clioutput.ExitUsage, false)
+			}
 		}
 		return nil, nil
 	}
-	content, err := os.ReadFile(path)
-	if err != nil {
-		return nil, clioutput.NewError(clioutput.CodeUsage, fmt.Sprintf("read request file: %v", err), clioutput.ExitUsage, false)
+
+	payload := make(map[string]any, len(namedInputs))
+	for _, input := range namedInputs {
+		bv := bodyValues[input.Name]
+		flagName := operation.EffectiveFlagName(input)
+		changed := inputFlagChanged(command, input)
+		switch strings.TrimSpace(input.Type) {
+		case "int":
+			if input.Required && !changed {
+				return nil, clioutput.NewError(clioutput.CodeUsage, fmt.Sprintf("required flag --%s or --request-file is missing", flagName), clioutput.ExitUsage, false)
+			}
+			if changed {
+				payload[input.Name] = *bv.intVal
+			}
+		case "bool":
+			if input.Required && !changed {
+				return nil, clioutput.NewError(clioutput.CodeUsage, fmt.Sprintf("required flag --%s or --request-file is missing", flagName), clioutput.ExitUsage, false)
+			}
+			if changed {
+				payload[input.Name] = *bv.boolVal
+			}
+		default:
+			value := strings.TrimSpace(*bv.strVal)
+			if input.Required && (!changed || value == "") {
+				return nil, clioutput.NewError(clioutput.CodeUsage, fmt.Sprintf("required flag --%s or --request-file is missing", flagName), clioutput.ExitUsage, false)
+			}
+			if changed {
+				payload[input.Name] = value
+			}
+		}
 	}
-	content = []byte(strings.TrimSpace(string(content)))
-	if len(content) == 0 || !json.Valid(content) {
-		return nil, clioutput.NewError(clioutput.CodeUsage, "request file must contain valid JSON", clioutput.ExitUsage, false)
+	if len(payload) == 0 {
+		return nil, nil
 	}
-	return json.RawMessage(content), nil
+	return payload, nil
 }
 
 func methodSupportsJSONBody(method string) bool {
@@ -306,17 +474,10 @@ func methodSupportsJSONBody(method string) bool {
 	}
 }
 
-// prepareWriteHeaders 校验写操作，并构造统一安全请求头。
-// prepareWriteHeaders validates a write and builds its common safety headers.
 func prepareWriteHeaders(command *cobra.Command, spec operation.OperationSpec, options *writeOptions) (map[string]string, error) {
 	if spec.Risk == operation.RiskR0 {
 		return nil, nil
 	}
-	// 服务端把确认记录绑定到幂等键与请求哈希；带确认编号却不复用同一幂等键必然失败，
-	// 因此在本地提前报错，避免一次注定返回 ErrConfirmationInvalid 的请求。
-	// The server binds confirmations to the idempotency key and request hash; supplying
-	// a confirmation ID without reusing the same key always fails, so fail fast locally
-	// instead of sending a request that can only return ErrConfirmationInvalid.
 	if strings.TrimSpace(options.confirmationID) != "" && strings.TrimSpace(options.idempotencyKey) == "" {
 		return nil, clioutput.NewError(clioutput.CodeUsage, "--confirmation-id requires --idempotency-key (reuse the key emitted with confirmation_required) / 使用 --confirmation-id 时必须同时复用上次的 --idempotency-key", clioutput.ExitUsage, false)
 	}
@@ -338,8 +499,6 @@ func prepareWriteHeaders(command *cobra.Command, spec operation.OperationSpec, o
 	return headers, nil
 }
 
-// handleConfirmationError 在服务端要求二次确认时输出可重试信息。
-// handleConfirmationError emits retry details when the server requires one-time confirmation.
 func handleConfirmationError(command *cobra.Command, operationID string, err error, idempotencyKey string) error {
 	var apiErr *cliClient.APIError
 	if !errors.As(err, &apiErr) || apiErr.ErrorCode != "confirmation_required" || len(apiErr.Data) == 0 {
@@ -362,9 +521,6 @@ func handleConfirmationError(command *cobra.Command, operationID string, err err
 	return err
 }
 
-// confirmationRetryCommand 生成复用同一幂等键与确认编号的重试命令提示。
-// confirmationRetryCommand builds the retry command that reuses the same
-// idempotency key and the issued confirmation ID.
 func confirmationRetryCommand(command *cobra.Command, idempotencyKey, confirmationID string) string {
 	if strings.TrimSpace(idempotencyKey) == "" || strings.TrimSpace(confirmationID) == "" {
 		return ""
@@ -386,8 +542,6 @@ func isGeneratedSafetyHeader(name string) bool {
 	}
 }
 
-// longDescription 组合登记操作、影响说明和输出样例，帮助阶段不访问服务端。
-// longDescription combines the registered operation, impact notice, and output example without contacting the server.
 func longDescription(spec operation.OperationSpec) string {
 	sections := []string{fmt.Sprintf("Run registered operation %s.", spec.ID)}
 	if spec.Impact != nil {
@@ -409,12 +563,13 @@ func buildRequestPath(command *cobra.Command, spec operation.OperationSpec, path
 
 	query := make(url.Values)
 	for _, input := range queryInputs {
-		changed := command.Flags().Changed(input.Name)
+		changed := inputFlagChanged(command, input)
+		flagName := operation.EffectiveFlagName(input)
 		flagValue := queryValues[input.Name]
 		if input.Repeated {
 			values := nonEmptyValues(flagValue.repeated)
 			if input.Required && (!changed || len(values) == 0) {
-				return "", clioutput.NewError(clioutput.CodeUsage, "required flag --"+input.Name+" is missing", clioutput.ExitUsage, false)
+				return "", clioutput.NewError(clioutput.CodeUsage, "required flag --"+flagName+" is missing", clioutput.ExitUsage, false)
 			}
 			if changed {
 				for _, value := range values {
@@ -426,7 +581,7 @@ func buildRequestPath(command *cobra.Command, spec operation.OperationSpec, path
 
 		value := strings.TrimSpace(*flagValue.single)
 		if input.Required && (!changed || value == "") {
-			return "", clioutput.NewError(clioutput.CodeUsage, "required flag --"+input.Name+" is missing", clioutput.ExitUsage, false)
+			return "", clioutput.NewError(clioutput.CodeUsage, "required flag --"+flagName+" is missing", clioutput.ExitUsage, false)
 		}
 		if changed {
 			query.Set(input.Name, value)
@@ -438,8 +593,6 @@ func buildRequestPath(command *cobra.Command, spec operation.OperationSpec, path
 	return requestPath, nil
 }
 
-// nonEmptyValues 清理重复查询参数，并保留用户传入的先后顺序。
-// nonEmptyValues cleans repeated query values while preserving their input order.
 func nonEmptyValues(values *[]string) []string {
 	if values == nil {
 		return nil
@@ -453,8 +606,6 @@ func nonEmptyValues(values *[]string) []string {
 	return result
 }
 
-// isLifecycleOperation 判断是否为集群/节点启停重启（需加长超时并检查业务 success）。
-// isLifecycleOperation reports cluster/node start/stop/restart ops (longer timeout + business success check).
 func isLifecycleOperation(spec operation.OperationSpec) bool {
 	switch spec.ID {
 	case "cluster.start", "cluster.stop", "cluster.restart",
@@ -465,8 +616,6 @@ func isLifecycleOperation(spec operation.OperationSpec) bool {
 	}
 }
 
-// withLifecycleTimeout 为启停重启命令拉长 HTTP 超时；无法调整的客户端原样返回。
-// withLifecycleTimeout lengthens the HTTP timeout for lifecycle commands; unchanged clients are returned as-is.
 func withLifecycleTimeout(client Client, spec operation.OperationSpec) Client {
 	if !isLifecycleOperation(spec) || client == nil {
 		return client
@@ -477,8 +626,6 @@ func withLifecycleTimeout(client Client, spec operation.OperationSpec) Client {
 	return client
 }
 
-// lifecycleBusinessFailure 在 data.success=false 时返回执行失败，摘要列出失败节点。
-// lifecycleBusinessFailure returns an execution error when data.success is false, summarizing failed nodes.
 func lifecycleBusinessFailure(spec operation.OperationSpec, data any, requestID string) error {
 	if !isLifecycleOperation(spec) || data == nil {
 		return nil

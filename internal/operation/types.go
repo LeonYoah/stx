@@ -15,12 +15,8 @@
  * limitations under the License.
  */
 
-// Package operation 定义 STX API、CLI 与能力查询共用的操作登记结构。
-// Package operation defines the shared operation registry used by the STX API, CLI, and capability discovery.
 package operation
 
-// OperationMode 表示操作需要采用的客户端处理方式。
-// OperationMode identifies the client behavior required by an operation.
 type OperationMode string
 
 const (
@@ -31,8 +27,6 @@ const (
 	ModeProxy      OperationMode = "proxy"
 )
 
-// RiskLevel 表示服务端评估的操作风险等级。
-// RiskLevel identifies the server-assessed risk level of an operation.
 type RiskLevel string
 
 const (
@@ -42,8 +36,6 @@ const (
 	RiskR3 RiskLevel = "R3"
 )
 
-// InputLocation 表示输入参数在 HTTP 请求中的位置。
-// InputLocation identifies where an input is carried in an HTTP request.
 type InputLocation string
 
 const (
@@ -54,28 +46,23 @@ const (
 	InputFile   InputLocation = "file"
 )
 
-// ImpactSpec 描述执行操作前需要展示的影响信息。
-// ImpactSpec describes impact information that must be shown before execution.
 type ImpactSpec struct {
 	Level       RiskLevel `json:"level" yaml:"level"`
 	Message     string    `json:"message" yaml:"message"`
 	Performance string    `json:"performance,omitempty" yaml:"performance,omitempty"`
 }
 
-// InputSpec 描述一个可由 CLI 传入的操作参数。
-// InputSpec describes an operation input accepted by the CLI.
 type InputSpec struct {
-	Name     string        `json:"name" yaml:"name"`
-	Location InputLocation `json:"location" yaml:"location"`
-	Required bool          `json:"required" yaml:"required"`
-	// Repeated 表示查询参数可以在同一请求中出现多次。
-	// Repeated indicates that a query parameter may appear more than once in one request.
-	Repeated    bool   `json:"repeated,omitempty" yaml:"repeated,omitempty"`
-	Description string `json:"description" yaml:"description"`
+	Name        string        `json:"name" yaml:"name"`
+	Flag        string        `json:"flag,omitempty" yaml:"flag,omitempty"`
+	Aliases     []string      `json:"aliases,omitempty" yaml:"aliases,omitempty"`
+	Type        string        `json:"type,omitempty" yaml:"type,omitempty"`
+	Location    InputLocation `json:"location" yaml:"location"`
+	Required    bool          `json:"required" yaml:"required"`
+	Repeated    bool          `json:"repeated,omitempty" yaml:"repeated,omitempty"`
+	Description string        `json:"description" yaml:"description"`
 }
 
-// OperationSpec 是普通 API 路由、CLI 命令和能力查询共用的稳定登记项。
-// OperationSpec is the stable registry entry shared by API routes, CLI commands, and capability discovery.
 type OperationSpec struct {
 	ID               string        `json:"operation_id" yaml:"operation_id"`
 	CommandPath      []string      `json:"command_path" yaml:"command_path"`
@@ -98,8 +85,6 @@ type OperationSpec struct {
 	OutputExample    string        `json:"output_example" yaml:"output_example"`
 }
 
-// RouteException 记录不生成普通 CLI 命令的特殊路由。
-// RouteException records a special route that does not generate a normal CLI command.
 type RouteException struct {
 	Method string        `json:"method" yaml:"method"`
 	Route  string        `json:"route" yaml:"route"`

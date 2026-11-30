@@ -15,9 +15,6 @@
  * limitations under the License.
  */
 
-// 节点抽屉：作业列表轮询会换掉 tablePaths 数组引用，用户选的表和搜索词不能因此被重置。
-// Node drawer: job list polling replaces the tablePaths array, which must not reset the user's table or search text.
-
 import {act, fireEvent, render, screen} from '@testing-library/react';
 import {NextIntlClientProvider} from 'next-intl';
 import type {ReactNode} from 'react';
@@ -28,7 +25,6 @@ import {DagNodeDrawer} from '../DagNodeDrawer';
 
 vi.mock('@/lib/toast', () => ({toast: {success: vi.fn()}}));
 
-// Radix Popper 依赖 ResizeObserver，jsdom 未提供 / Radix Popper needs ResizeObserver, which jsdom lacks
 globalThis.ResizeObserver ??= class {
   observe() {}
   unobserve() {}
@@ -65,7 +61,6 @@ describe('DagNodeDrawer', () => {
     fireEvent.click(screen.getByText('db.public.mt_orders'));
     expect(screen.getByText('channel')).toBeTruthy();
 
-    // 同样的表集合、新的对象引用（模拟一次轮询）。/ Same table set, new object references (one polling tick).
     rerender(wrap(<DagNodeDrawer vertex={sourceVertex()} {...props} />));
     expect(screen.getByText('channel')).toBeTruthy();
     expect(screen.queryByText('name')).toBeNull();
@@ -87,12 +82,8 @@ describe('DagNodeDrawer', () => {
       ),
     );
 
-    // Open schema via a table click (same path as production) so TabsContent mounts.
-    // 通过点击表名进入表结构页签（与线上一致），确保 TabsContent 挂载。
     fireEvent.click(screen.getByText('db.public.mt_customers'));
-    // 选中态由 Tabs 控制，不能被 Tooltip 的 data-state 覆盖 / The selected tab keeps Tabs' data-state
     expect(screen.getByTestId('dag-node-tab-schema')).toHaveAttribute('data-state', 'active');
-    // 说明不再常驻，收进选表行末尾的 HelpHint / The hint moved from the panel into a HelpHint on the picker row
     expect(screen.queryByText(labels.schemaLiveHint)).toBeNull();
     const hint = screen.getByTestId('dag-node-schema-hint');
     await act(async () => {
@@ -116,11 +107,9 @@ describe('DagNodeDrawer', () => {
 
     const schemaTab = screen.getByTestId('dag-node-tab-schema');
     const planTab = screen.getByTestId('dag-node-tab-plan');
-    // Radix Tabs 在 mousedown 时切换 / Radix Tabs switches on mousedown
     fireEvent.mouseDown(schemaTab, {button: 0});
     expect(schemaTab).toHaveAttribute('data-state', 'active');
     expect(planTab).toHaveAttribute('data-state', 'inactive');
-    // 计划态没有表结构说明：不渲染问号，页签也不带 describedby / No schema hint in plan mode: no icon, no describedby
     expect(screen.queryByTestId('dag-node-schema-hint')).toBeNull();
     expect(schemaTab).not.toHaveAttribute('aria-describedby');
 
@@ -133,5 +122,41 @@ describe('DagNodeDrawer', () => {
       fireEvent.focus(planHint);
     });
     expect(await screen.findByRole('tooltip')).toHaveTextContent(labels.planPreviewHint);
+  });
+
+  it('shows compact pre-exit snapshot badge with HelpPopover in metrics tab only when k8sAppTerminalSnapshot is true', async () => {
+    const labels = zh.workbenchStudio.jobDetail;
+    const {rerender} = render(
+      wrap(
+        <DagNodeDrawer
+          vertex={sourceVertex()}
+          mode='runtime'
+          full={false}
+          onToggleFull={vi.fn()}
+          onClose={vi.fn()}
+          k8sAppTerminalSnapshot
+        />,
+      ),
+    );
+    fireEvent.mouseDown(screen.getByRole('tab', {name: labels.tab.metrics}), {button: 0});
+    const badge = screen.getByTestId('dag-node-k8s-app-snapshot-hint');
+    expect(badge).toHaveTextContent(labels.k8sAppPreExitSnapshotBadge);
+    expect(badge).not.toHaveTextContent(labels.k8sAppTerminalSnapshotHint);
+    fireEvent.click(screen.getByTestId('dag-node-k8s-app-snapshot-help'));
+    expect(await screen.findByText(labels.k8sAppTerminalSnapshotHint)).toBeInTheDocument();
+
+    rerender(
+      wrap(
+        <DagNodeDrawer
+          vertex={sourceVertex()}
+          mode='runtime'
+          full={false}
+          onToggleFull={vi.fn()}
+          onClose={vi.fn()}
+          k8sAppTerminalSnapshot={false}
+        />,
+      ),
+    );
+    expect(screen.queryByTestId('dag-node-k8s-app-snapshot-hint')).toBeNull();
   });
 });

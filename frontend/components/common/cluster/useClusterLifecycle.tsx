@@ -17,17 +17,17 @@
 
 'use client';
 
-/**
- * 集群生命周期与删除操作共享 Hook：收敛原 ClusterCard / ClusterActions 重复的
- * 启停重启请求、自动重启托管检测与具名二次确认弹窗。
- * Shared cluster lifecycle and delete hook: consolidates duplicated start/stop/restart,
- * auto-restart detection, and named AlertDialog confirmations across views.
- */
 import {useCallback, useState, type ReactNode} from 'react';
 import {useTranslations} from 'next-intl';
 import {Checkbox} from '@/components/arc/checkbox/checkbox';
 import {ConfirmDialog} from '@/components/common/layout';
 import {toast} from '@/lib/toast';
+import {
+  isApplicationInfra,
+  isK8sAppInstanceInfra,
+  isK8sAppTemplateInfra,
+  isK8sInfra,
+} from '@/lib/infra';
 import services from '@/lib/services';
 import {
   ClusterStatus,
@@ -42,18 +42,68 @@ export interface ClusterActionFlags {
   canDelete: boolean;
 }
 
+export type ClusterDeleteK8sKind =
+  | 'app_template'
+  | 'app_instance'
+  | 'stx_deployed'
+  | 'adopted'
+  | null;
+
+export function getClusterDeleteK8sKind(
+  cluster: Pick<ClusterInfo, 'infra_type' | 'config'>,
+): ClusterDeleteK8sKind {
+  if (!isK8sInfra(cluster.infra_type)) {
+    return null;
+  }
+  if (isK8sAppTemplateInfra(cluster.infra_type)) {
+    return 'app_template';
+  }
+  if (isK8sAppInstanceInfra(cluster.infra_type)) {
+    return 'app_instance';
+  }
+  const cfg = (cluster.config as Record<string, unknown> | undefined)?.[
+    'kubernetes'
+  ] as Record<string, unknown> | undefined;
+  const source = cfg?.['management_source'];
+  return source === 'stx_deployed' ? 'stx_deployed' : 'adopted';
+}
+
+export function resolveClusterDeleteForce(
+  cluster: Pick<ClusterInfo, 'infra_type' | 'config'>,
+  forceRemoveBareMetalInstallDir: boolean,
+): boolean {
+  const k8sKind = getClusterDeleteK8sKind(cluster);
+  if (k8sKind === 'stx_deployed' || k8sKind === 'app_instance') {
+    return true;
+  }
+  if (k8sKind === null) {
+    return forceRemoveBareMetalInstallDir;
+  }
+  return false;
+}
+
 export function getClusterActionFlags(
-  cluster: Pick<ClusterInfo, 'status'>,
+  cluster: Pick<ClusterInfo, 'status' | 'infra_type'>,
 ): ClusterActionFlags {
+  if (isApplicationInfra(cluster.infra_type)) {
+    return {
+      canStart: false,
+      canStop: false,
+      canRestart: false,
+      canDelete: cluster.status !== ClusterStatus.DEPLOYING,
+    };
+  }
+  const isK8s = isK8sInfra(cluster.infra_type);
   return {
     canStart:
       cluster.status === ClusterStatus.CREATED ||
       cluster.status === ClusterStatus.STOPPED,
     canStop: cluster.status === ClusterStatus.RUNNING,
     canRestart: cluster.status === ClusterStatus.RUNNING,
-    canDelete:
-      cluster.status !== ClusterStatus.RUNNING &&
-      cluster.status !== ClusterStatus.DEPLOYING,
+    canDelete: isK8s
+      ? cluster.status !== ClusterStatus.DEPLOYING
+      : cluster.status !== ClusterStatus.RUNNING &&
+        cluster.status !== ClusterStatus.DEPLOYING,
   };
 }
 
@@ -64,11 +114,6 @@ interface PendingLifecycle {
 
 export interface UseClusterLifecycleOptions {
   onComplete?: (cluster: ClusterInfo, action: OperationType | 'delete') => void;
-  /**
-   * 重启确认后、POST 返回前触发：详情页用它立刻开轮询，勿与 onComplete 混用以免重采 baseline。
-   * Fires after restart confirm, before POST returns: detail pages start poll here;
-   * do not also refresh baseline from onComplete.
-   */
   onRestartConfirmed?: (cluster: ClusterInfo) => void;
 }
 
@@ -103,10 +148,6 @@ export function useClusterLifecycle(
       setOperatingAction(operation);
       setPendingLifecycle(null);
 
-      // 重启：POST 可能阻塞数十秒后 500/超时，但事件与新 PID 已异步到达。
-      // 确认后立刻 onRestartConfirmed 开轮询；结束后仍调 onComplete（含失败）刷新列表。
-      // Restart: POST may block then 500/timeout while events/new PID land async.
-      // Fire onRestartConfirmed immediately for poll; always call onComplete after finish (incl. failure).
       if (operation === OperationType.RESTART) {
         onRestartConfirmed?.(cluster);
         toast.info(t('cluster.restartAccepted'));
@@ -145,8 +186,6 @@ export function useClusterLifecycle(
             }[operation];
             toast.success(successMessage);
           } else if (isAutoRestart) {
-            // 受理已 toast；自动重启托管仅补充说明，成功仍等轮询 onSatisfied。
-            // Accepted already toasted; auto-restart only adds a note — success waits for poll onSatisfied.
             toast.info(t('cluster.restartSuccessAutoRestart'));
           }
           onComplete?.(cluster, operation);
@@ -157,8 +196,6 @@ export function useClusterLifecycle(
             [OperationType.RESTART]: t('cluster.restartError'),
           }[operation];
           toast.error(result.error || fallbackError);
-          // 失败也通知调用方：列表页需刷新；详情页勿在 onComplete 里对 RESTART 重采 baseline。
-          // Notify on failure too: list refreshes; detail must not recapture RESTART baseline in onComplete.
           onComplete?.(cluster, operation);
         }
       } finally {
@@ -239,6 +276,10 @@ export function useClusterLifecycle(
   const isDestructiveLifecycle =
     pendingLifecycle?.operation === OperationType.STOP;
 
+  const deleteDialogK8sKind = pendingDelete
+    ? getClusterDeleteK8sKind(pendingDelete)
+    : null;
+
   const dialogs = (
     <>
       <ConfirmDialog
@@ -282,20 +323,34 @@ export function useClusterLifecycle(
         confirmVariant='danger'
         onConfirm={() => {
           if (pendingDelete) {
-            void executeDelete(pendingDelete, forceDelete);
+            const force = resolveClusterDeleteForce(
+              pendingDelete,
+              forceDelete,
+            );
+            void executeDelete(pendingDelete, force);
           }
         }}
       >
         <p className='text-sm text-muted-foreground'>
-          {t('cluster.deleteConfirmWarning')}
+          {deleteDialogK8sKind === 'app_template'
+            ? t('cluster.k8s.deleteAppTemplateDesc')
+            : deleteDialogK8sKind === 'app_instance'
+              ? t('cluster.k8s.deleteEphemeralDesc')
+              : deleteDialogK8sKind === 'adopted'
+                ? t('cluster.k8s.deleteAdoptedDesc')
+                : deleteDialogK8sKind === 'stx_deployed'
+                  ? t('cluster.k8s.deleteDeployedDesc')
+                  : t('cluster.deleteConfirmWarning')}
         </p>
-        <div className='pt-1'>
-          <Checkbox
-            checked={forceDelete}
-            onCheckedChange={(v) => setForceDelete(v === true)}
-            label={t('cluster.forceDeleteOption')}
-          />
-        </div>
+        {deleteDialogK8sKind === null ? (
+          <div className='pt-1'>
+            <Checkbox
+              checked={forceDelete}
+              onCheckedChange={(v) => setForceDelete(v === true)}
+              label={t('cluster.forceDeleteOption')}
+            />
+          </div>
+        ) : null}
       </ConfirmDialog>
     </>
   );

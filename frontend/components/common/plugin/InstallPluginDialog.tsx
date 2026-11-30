@@ -19,6 +19,7 @@
 
 import {useState, useEffect, useCallback, useMemo, useRef} from 'react';
 import {useTranslations} from 'next-intl';
+import {isBareMetalInfra} from '@/lib/infra';
 import {
   Dialog,
   DialogContent,
@@ -74,10 +75,6 @@ import {
   pluginRequiresProfileSelection,
 } from './plugin-profile-selection';
 
-/**
- * 仅当本会话曾处于下载中时才通知父级完成，避免「已落盘打开管理」反复触发父级刷新自激循环。
- * Notify parent only if this dialog session saw an in-flight download; skip reopen-of-ready loops.
- */
 export function shouldNotifyParentDownloadComplete(
   observedDownloadingInSession: boolean,
 ): boolean {
@@ -92,12 +89,7 @@ interface InstallPluginDialogProps {
   selectedProfileKeys?: string[];
   attachedConnectors?: string[];
   dependencies?: PluginDependency[];
-  /** 下载完成回调 / Callback invoked when plugin download is completed */
   onDownloadComplete?: () => void;
-  /**
-   * 本会话发生安装/卸载/下载等变更时通知父级（供 AC11 关闭时按需同步）。
-   * Notify parent when this session mutates (install/uninstall/download) for AC11 close sync.
-   */
   onSessionMutated?: () => void;
 }
 
@@ -181,8 +173,6 @@ export function InstallPluginDialog({
   const [restartingClusterId, setRestartingClusterId] = useState<number | null>(
     null,
   );
-  // 安装前可再次确认/修改的画像；打开弹窗时用下载时选择预填。
-  // Profiles the user reconfirms/edits before install; prefilled from download-time selection on open.
   const [confirmedProfileKeys, setConfirmedProfileKeys] = useState<string[]>(
     () => normalizeProfileKeys(selectedProfileKeys),
   );
@@ -190,8 +180,6 @@ export function InstallPluginDialog({
     useState<OfficialDependenciesResponse | null>(null);
   const [officialDepsLoading, setOfficialDepsLoading] = useState(false);
 
-  // 用 ref 承接易变回调/标志，避免 checkDownloadStatus 身份抖动触发 effect 自激。
-  // Keep volatile callback/flags in refs so checkDownloadStatus identity stays stable.
   const onDownloadCompleteRef = useRef(onDownloadComplete);
   onDownloadCompleteRef.current = onDownloadComplete;
   const onSessionMutatedRef = useRef(onSessionMutated);
@@ -200,22 +188,14 @@ export function InstallPluginDialog({
   downloadingRef.current = downloading;
   const selectedProfileKeysRef = useRef(confirmedProfileKeys);
   selectedProfileKeysRef.current = confirmedProfileKeys;
-  // 画像键内容签名：用弹窗内确认态，避免父级每次传入新 [] 引用导致回调重建（AC11）。
-  // Profile-key content signature from in-dialog confirmation state; avoids parent [] identity churn (AC11).
   const selectedProfileKeysKey = confirmedProfileKeys.join('\u0001');
-  // 本会话是否曾观察到下载中；仅此时才向父级派发完成回调。
-  // Whether this dialog session observed an in-flight download; gate parent notify.
   const observedDownloadingInSessionRef = useRef(false);
-  // 会话代数：关闭或重开时递增，丢弃过期异步结果，避免关窗后继续 setState/连锁请求。
-  // Session generation: bump on close/reopen so stale async work cannot chain more requests.
   const openSessionRef = useRef(0);
   const openRef = useRef(open);
   openRef.current = open;
 
   const availableProfiles = officialDeps?.profiles || [];
   const hasMultiProfiles = availableProfiles.length > 1;
-  // 纵深兜底：即使上游传入的 Plugin 缺失标记，只要已加载的官方画像为多选且无默认项，也强制选画像。
-  // Defense-in-depth: even if the caller omitted requires_profile_selection, enforce profile selection when loaded official profiles have multiple options without a default.
   const loadedProfilesRequireSelection =
     hasMultiProfiles && availableProfiles.every((profile) => !profile.is_default);
   const requiresProfiles =
@@ -272,8 +252,6 @@ export function InstallPluginDialog({
       return;
     }
     observedDownloadingInSessionRef.current = false;
-    // 下载完成即记为会话变更，供关闭时按需同步（AC11）。
-    // Mark session mutated on download complete for optional close sync (AC11).
     onSessionMutatedRef.current?.();
     onDownloadCompleteRef.current?.();
   }, []);
@@ -296,16 +274,12 @@ export function InstallPluginDialog({
       if (status.status === 'completed') {
         setIsDownloaded(true);
         setDownloading(false);
-        // 仅会话内经历过下载时通知父级，避免已就绪打开管理时反复 loadLocalPlugins。
-        // Notify parent only after an in-session download; skip ready-on-open refresh loops.
         const shouldNotify =
           shouldNotifyParentDownloadComplete(
             observedDownloadingInSessionRef.current,
           );
         notifyParentDownloadCompleteIfNeeded();
         if (shouldNotify) {
-          // Inventory is ready only after download completes — refresh onboarding (AC5/AC6).
-          // 仅下载完成后库存才就绪——刷新上手清单（AC5/AC6）。
           const {notifyOnboardingResourcesChanged} = await import(
             '@/lib/onboarding/events'
           );
@@ -319,8 +293,6 @@ export function InstallPluginDialog({
         setDownloading(false);
         setError(status.error || t('plugin.downloadFailed'));
       } else {
-        // 兜底校验本地插件：若下载完成并落盘，后端可能已清理活跃下载并返回 not_started。
-        // Fallback check local plugins: when download completes, active task is removed and status may show not_started.
         const localPlugins = await PluginService.listLocalPlugins().catch(
           () => [],
         );
@@ -344,16 +316,12 @@ export function InstallPluginDialog({
             );
           notifyParentDownloadCompleteIfNeeded();
           if (shouldNotify) {
-            // Inventory is ready only after download completes — refresh onboarding (AC5/AC6).
-            // 仅下载完成后库存才就绪——刷新上手清单（AC5/AC6）。
             const {notifyOnboardingResourcesChanged} = await import(
               '@/lib/onboarding/events'
             );
             notifyOnboardingResourcesChanged();
           }
         } else if (downloadingRef.current) {
-          // 若既非 downloading 也非 completed 且本地尚未存在，退出下载中标记避免停留在 0%。
-          // If neither downloading nor completed and not local, clear downloading flag to avoid sticking at 0%.
           observedDownloadingInSessionRef.current = false;
           setDownloading(false);
         }
@@ -364,8 +332,6 @@ export function InstallPluginDialog({
       }
       setIsDownloaded(false);
     }
-    // selectedProfileKeysKey：以内容签名稳定依赖，避免父级每次传入新 [] 引用重建回调。
-    // selectedProfileKeysKey stabilizes deps when parents pass a fresh [] reference each render.
     // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional content-signature dependency
   }, [
     notifyParentDownloadCompleteIfNeeded,
@@ -389,8 +355,9 @@ export function InstallPluginDialog({
       }
       const availableClusters = (result.clusters ?? []).filter(
         (c: ClusterInfo) =>
-          c.status === ClusterStatus.RUNNING ||
-          c.status === ClusterStatus.STOPPED,
+          (c.status === ClusterStatus.RUNNING ||
+          c.status === ClusterStatus.STOPPED) &&
+          isBareMetalInfra(c.infra_type),
       );
 
       const statuses: ClusterPluginStatus[] = availableClusters.map(
@@ -453,8 +420,6 @@ export function InstallPluginDialog({
     }
   }, [plugin.name, t, version]);
 
-  // 打开时加载集群一次；关闭时抬升会话代数并停下载轮询。
-  // Load clusters once on open; bump session on close and stop download polling.
   useEffect(() => {
     if (!open) {
       observedDownloadingInSessionRef.current = false;
@@ -465,15 +430,11 @@ export function InstallPluginDialog({
       return;
     }
     openSessionRef.current += 1;
-    // 仅在打开瞬间用父级传入的下载时选择预填，之后由弹窗内确认态驱动（可修改）。
-    // Prefill only on open from parent download-time selection; in-dialog state is editable after that.
     setConfirmedProfileKeys(normalizeProfileKeys(selectedProfileKeys));
     void loadClusters();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional: prefill only when dialog opens
   }, [loadClusters, open]);
 
-  // 拉取官方依赖画像：当插件显式标记需要画像或未显式声明 false 时加载，避免上游漏传标记时绕过画像确认。
-  // Load official dependency profiles when required or omitted (not explicitly false) so callers omitting the flag cannot bypass confirmation.
   const shouldLoadOfficialDeps = plugin.requires_profile_selection !== false;
   useEffect(() => {
     if (!open || !shouldLoadOfficialDeps) {
@@ -701,7 +662,6 @@ export function InstallPluginDialog({
         ),
       );
     } catch {
-      // ignore
     }
   };
 
@@ -755,11 +715,8 @@ export function InstallPluginDialog({
             </DialogTitle>
           </DialogHeader>
 
-          {/* 单层扁平内容画布：去掉多层嵌套 Card 边框与阴影，用留白与 0.5px 细线分隔各组。
-              Single-layer flat surface without nested Cards; groups are separated by whitespace and 0.5px hairlines. */}
           <div className='min-h-0 flex-1 overflow-y-auto'>
             <div className='px-6 py-5'>
-              {/* 插件概要 / Plugin summary */}
               <div className='flex items-center justify-between gap-4 pb-5'>
                 <div className='min-w-0'>
                   <div className='text-sm font-semibold'>
@@ -774,7 +731,6 @@ export function InstallPluginDialog({
                 </Badge>
               </div>
 
-              {/* 场景画像确认 / Profile confirmation */}
               {requiresProfiles && (
                 <div
                   className='space-y-3 border-t-[0.5px] border-border/80 py-5'
@@ -968,7 +924,6 @@ export function InstallPluginDialog({
                 </div>
               )}
 
-              {/* 自动安装内容 / Automatic install contents */}
               <div className='space-y-4 border-t-[0.5px] border-border/80 py-5'>
                 <div className='flex items-center gap-2 text-sm font-semibold'>
                   <Layers3 className='h-4 w-4 text-primary' />
@@ -1065,7 +1020,7 @@ export function InstallPluginDialog({
                                   {dep.target_dir}
                                 </Badge>
                               </TableCell>
-                              <TableCell className='text-xs break-all'>
+                              <TableCell className='text-xs whitespace-normal break-all'>
                                 {getDependencyFileName(dep)}
                               </TableCell>
                             </TableRow>
@@ -1077,7 +1032,6 @@ export function InstallPluginDialog({
                 </div>
               </div>
 
-              {/* 集群列表 / Cluster list */}
               <div className='space-y-3 border-t-[0.5px] border-border/80 py-5'>
                 <div className='text-sm font-semibold'>
                   {t('plugin.clusterList')}
@@ -1249,7 +1203,6 @@ export function InstallPluginDialog({
                 )}
               </div>
 
-              {/* 安装路径说明 / Installation path note */}
               <div className='flex items-start gap-2 border-t-[0.5px] border-border/80 pt-4 text-xs text-muted-foreground'>
                 <Info className='mt-0.5 h-4 w-4 shrink-0 text-primary/80' />
                 <p className='leading-relaxed'>

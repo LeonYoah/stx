@@ -21,9 +21,9 @@ import {useCallback, useEffect, useRef, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {toast} from '@/lib/toast';
 import {HelpCircle, Radio, RefreshCw} from 'lucide-react';
-import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
+import {Tooltip} from '@/components/arc/tooltip/tooltip';
 import {Button} from '@/components/arc/button/button';
-import {Skeleton} from '@/components/ui/skeleton';
+import {Skeleton} from '@/components/arc/skeleton/skeleton';
 import {
   ConfirmDialog,
   SoftChip,
@@ -31,15 +31,12 @@ import {
   type ChipTone,
 } from '@/components/common/layout';
 import {formatDateTimeTz} from '@/lib/timezone';
+import {isLoopbackCallbackUrl} from '@/lib/backend-base-url';
 import services from '@/lib/services';
 import type {SyncEventChannelState, SyncEventChannelStatus} from '@/lib/services/sync';
 
 type PendingAction = 'enable' | 'disable' | 'rotate' | null;
 
-/**
- * 事件通道状态配色（兼容旧导出，实际渲染走 SoftChip 语义 tone）。
- * Event channel state tone class (kept for existing callers; component uses SoftChip tone).
- */
 export function eventChannelStateClass(state: SyncEventChannelState): string {
   switch (state) {
     case 'healthy':
@@ -70,11 +67,6 @@ function eventChannelTone(state: SyncEventChannelState): ChipTone {
   }
 }
 
-/**
- * 集群的 SeaTunnel 事件上报通道卡片：查看状态，开启、关闭、轮换 token（会改写 seatunnel.yaml，需滚动重启生效）。
- * SeaTunnel event report channel card for a cluster: view status and enable, disable or rotate the token (rewrites
- * seatunnel.yaml and needs a rolling restart to take effect).
- */
 export function EngineEventChannelCard({
   clusterId,
   onConfigChanged,
@@ -88,6 +80,11 @@ export function EngineEventChannelCard({
   const [refreshing, setRefreshing] = useState(false);
   const [pendingAction, setPendingAction] = useState<PendingAction>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [callbackInput, setCallbackInput] = useState('');
+  const [callbackSaving, setCallbackSaving] = useState(false);
+  const [enableBlockError, setEnableBlockError] = useState<string | null>(null);
+  const callbackInputRef = useRef<HTMLInputElement>(null);
+  const callbackDirtyRef = useRef(false);
   const loadedRef = useRef(false);
 
   const load = useCallback(async () => {
@@ -95,7 +92,11 @@ export function EngineEventChannelCard({
       setRefreshing(true);
     }
     try {
-      setStatus(await services.sync.getEventChannel(clusterId));
+      const next = await services.sync.getEventChannel(clusterId);
+      setStatus(next);
+      if (!callbackDirtyRef.current) {
+        setCallbackInput(next.stx_callback_url || '');
+      }
     } catch (error) {
       toast.error(error instanceof Error ? error.message : String(error));
     } finally {
@@ -111,8 +112,36 @@ export function EngineEventChannelCard({
     void load();
   }, [load]);
 
+  const getEffectiveCallback = () =>
+    callbackInput.trim() ||
+    status?.stx_callback_url?.trim() ||
+    status?.default_url?.trim() ||
+    status?.url?.trim() ||
+    '';
+
+  const handleRequestEnable = () => {
+    if (status?.is_kubernetes && isLoopbackCallbackUrl(getEffectiveCallback())) {
+      setEnableBlockError(t('callbackLoopbackEnableBlocked'));
+      callbackInputRef.current?.focus();
+      return;
+    }
+    setEnableBlockError(null);
+    setPendingAction('enable');
+  };
+
   const confirmAction = async () => {
     if (!pendingAction) {
+      return;
+    }
+    const trimmedCallback = callbackInput.trim();
+    if (
+      pendingAction === 'enable' &&
+      status?.is_kubernetes &&
+      isLoopbackCallbackUrl(getEffectiveCallback())
+    ) {
+      setEnableBlockError(t('callbackLoopbackEnableBlocked'));
+      setPendingAction(null);
+      callbackInputRef.current?.focus();
       return;
     }
     setSubmitting(true);
@@ -120,9 +149,17 @@ export function EngineEventChannelCard({
       const request =
         pendingAction === 'rotate'
           ? {rotate_token: true}
-          : {enabled: pendingAction === 'enable'};
+          : pendingAction === 'enable'
+            ? {
+                enabled: true,
+                ...(trimmedCallback ? {stx_callback_url: trimmedCallback} : {}),
+              }
+            : {enabled: false};
       const next = await services.sync.updateEventChannel(clusterId, request);
       setStatus(next);
+      callbackDirtyRef.current = false;
+      setCallbackInput(next.stx_callback_url || '');
+      setEnableBlockError(null);
       if (next.config_apply_error) {
         toast.warning(t('appliedWithErrors', {errors: next.config_apply_error}));
       } else {
@@ -137,6 +174,23 @@ export function EngineEventChannelCard({
     }
   };
 
+  const saveCallbackOverride = async () => {
+    setCallbackSaving(true);
+    try {
+      const next = await services.sync.updateEventChannel(clusterId, {
+        stx_callback_url: callbackInput.trim(),
+      });
+      setStatus(next);
+      callbackDirtyRef.current = false;
+      setCallbackInput(next.stx_callback_url || '');
+      toast.success(t('callbackSaved'));
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : String(error));
+    } finally {
+      setCallbackSaving(false);
+    }
+  };
+
   const formatTime = (value?: string) => (value ? formatDateTimeTz(value) : t('never'));
 
   return (
@@ -148,20 +202,15 @@ export function EngineEventChannelCard({
       <div className='flex flex-wrap items-center gap-2 border-b-[0.5px] border-border/80 px-5 py-3.5'>
         <Radio className='size-4 text-primary' aria-hidden />
         <h3 className='text-sm font-semibold text-foreground'>{t('title')}</h3>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <button
-              type='button'
-              className='text-muted-foreground/70 hover:text-foreground'
-              aria-label={t('description')}
-              data-testid='cluster-event-channel-help'
-            >
-              <HelpCircle className='size-3.5' />
-            </button>
-          </TooltipTrigger>
-          <TooltipContent side='top' className='max-w-xs text-xs leading-relaxed'>
-            {t('description')}
-          </TooltipContent>
+        <Tooltip content={t('description')} side='top'>
+          <button
+            type='button'
+            className='text-muted-foreground/70 hover:text-foreground'
+            aria-label={t('description')}
+            data-testid='cluster-event-channel-help'
+          >
+            <HelpCircle className='size-3.5' />
+          </button>
         </Tooltip>
         {status ? (
           <SoftChip tone={eventChannelTone(status.state)}>
@@ -205,7 +254,7 @@ export function EngineEventChannelCard({
               type='button'
               size='sm'
               disabled={submitting || !status?.supported}
-              onClick={() => setPendingAction('enable')}
+              onClick={handleRequestEnable}
               data-testid='cluster-event-channel-enable'
             >
               {t('enable')}
@@ -222,8 +271,14 @@ export function EngineEventChannelCard({
         ) : !status ? null : (
           <>
             {!status.supported ? (
-              <p className='text-amber-700 dark:text-amber-300'>
-                {t('unsupported', {version: status.version || '-'})}
+              <p
+                className='text-amber-700 dark:text-amber-300'
+                data-testid='cluster-event-channel-unsupported'
+              >
+                {status.unsupported_reason === 'version_unsupported' ||
+                status.unsupported_reason === 'version_too_low'
+                  ? t('unsupported', {version: status.version || '-'})
+                  : status.message || t('unsupportedInfra')}
               </p>
             ) : null}
             {status.supported && !status.enabled ? (
@@ -254,6 +309,52 @@ export function EngineEventChannelCard({
             {status.url ? (
               <div className='overflow-x-auto whitespace-nowrap font-mono text-[11px] text-muted-foreground'>
                 {t('url', {url: status.url})}
+              </div>
+            ) : null}
+            {status.is_kubernetes ? (
+              <div className='space-y-1.5 rounded-(--radius-panel) border border-border/60 bg-muted/20 px-3 py-2.5' data-testid='k8s-callback-override'>
+                <div className='flex flex-wrap items-center gap-2'>
+                  <input
+                    ref={callbackInputRef}
+                    type='text'
+                    value={callbackInput}
+                    onChange={(e) => {
+                      callbackDirtyRef.current = true;
+                      setEnableBlockError(null);
+                      setCallbackInput(e.target.value);
+                    }}
+                    placeholder='http://stx.stx-system.svc.cluster.local:17800'
+                    aria-label={t('callbackOverrideLabel')}
+                    className={`h-7 min-w-0 flex-1 rounded-md border bg-transparent px-2 font-mono text-[11px] outline-none focus:border-primary ${
+                      enableBlockError ? 'border-destructive' : 'border-border'
+                    }`}
+                  />
+                  <Button
+                    type='button'
+                    size='sm'
+                    variant='secondary'
+                    disabled={callbackSaving || callbackInput.trim() === (status.stx_callback_url || '')}
+                    onClick={() => void saveCallbackOverride()}
+                    data-testid='k8s-callback-save'
+                  >
+                    {t('callbackSave')}
+                  </Button>
+                </div>
+                {enableBlockError ? (
+                  <p className='text-[11px] text-destructive' data-testid='k8s-callback-loopback-block-error'>
+                    {enableBlockError}
+                  </p>
+                ) : null}
+                <p className='text-[11px] leading-relaxed text-muted-foreground'>
+                  {callbackInput.trim() === ''
+                    ? t('callbackInheritHint', {url: status.default_url || '-'})
+                    : t('callbackOverrideHint')}
+                </p>
+                {isLoopbackCallbackUrl(callbackInput.trim() || status.url || '') ? (
+                  <p className='text-[11px] text-amber-700 dark:text-amber-300' data-testid='k8s-callback-loopback-warning'>
+                    {t('callbackLoopbackHint')}
+                  </p>
+                ) : null}
               </div>
             ) : null}
             {status.state === 'pending_restart' ? (

@@ -187,3 +187,66 @@ func TestNormalizeConfigContentRepairsSeatunnelCheckpointIndentation(t *testing.
 		t.Fatalf("expected plugin-config block under storage, got: %s", normalized)
 	}
 }
+
+func TestValidateConfigFileContent(t *testing.T) {
+	cases := []struct {
+		name      string
+		fileName  string
+		content   string
+		wantError bool
+	}{
+		{
+			name:      "valid seatunnel yaml",
+			fileName:  "seatunnel.yaml",
+			content:   "seatunnel:\n  engine:\n    backup-count: 1\n",
+			wantError: false,
+		},
+		{
+			name:      "invalid seatunnel yaml syntax",
+			fileName:  "seatunnel.yaml",
+			content:   "seatunnel:\n  engine: [broken\n",
+			wantError: true,
+		},
+		{
+			name:      "hazelcast worker missing root key",
+			fileName:  "hazelcast-worker.yaml",
+			content:   "cluster-name: demo\n",
+			wantError: true,
+		},
+		{
+			name:      "valid custom yml",
+			fileName:  "extra-settings.yml",
+			content:   "foo: bar\nitems:\n  - one\n",
+			wantError: false,
+		},
+		{
+			name:      "invalid custom yml",
+			fileName:  "extra-settings.yml",
+			content:   "foo: [unterminated\n",
+			wantError: true,
+		},
+		{
+			name:      "empty custom yaml",
+			fileName:  "custom.yaml",
+			content:   "   \n# comment only\n",
+			wantError: true,
+		},
+		{
+			name:      "non-yaml file bypasses yaml parser",
+			fileName:  "log4j2_client.properties",
+			content:   "rootLogger.level = INFO\n",
+			wantError: false,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := ValidateConfigFileContent(tc.fileName, tc.content)
+			if tc.wantError && err == nil {
+				t.Fatalf("expected error for %s, got nil", tc.fileName)
+			}
+			if !tc.wantError && err != nil {
+				t.Fatalf("expected no error for %s, got %v", tc.fileName, err)
+			}
+		})
+	}
+}

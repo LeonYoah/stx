@@ -21,6 +21,7 @@ import {useMemo} from 'react';
 import {useTranslations} from 'next-intl';
 import {LineChart} from '@/components/arc/line-chart/line-chart';
 import {Sparkline} from '@/components/charts/sparkline';
+import {SoftChip, TruncatedText, type ChipTone} from '@/components/common/layout';
 import {Progress} from '@/components/ui/progress';
 import {
   latestValue,
@@ -39,6 +40,7 @@ import {
   type HomeHostEntry,
   type HomeHostDashboard,
 } from '@/lib/services/dashboard';
+import {HostType} from '@/lib/services/host/types';
 import {formatDateTimeMinuteTz} from '@/lib/timezone';
 import {DashboardPanel} from './DashboardPanel';
 import type {DashboardQuery} from './use-dashboard-query';
@@ -47,13 +49,11 @@ import {TrendEmptyState} from './TrendEmptyState';
 
 const HOSTS_POLL_MS = 30_000;
 
-/** 提示里用完整时间，坐标轴只留 HH:mm。/ Full time in tooltips, HH:mm on axes. */
+type K8sHostStatusKey = 'connected' | 'pending' | 'offline' | 'error';
+
 const formatLabel = (ts: number) => formatDateTimeMinuteTz(ts);
 const formatAxis = (ts: number) => formatDateTimeMinuteTz(ts).slice(-5);
 
-/** 面板单位的数值后缀；字节类（含速率）走 formatBytes 自带量纲，不再拼后缀。
- * Value suffix per panel unit; byte-flavored units (incl. rates) format through
- * formatBytes, which carries the suffix itself. */
 const unitSuffix = (unit: string) =>
   unit === 'percent'
     ? '%'
@@ -63,14 +63,9 @@ const unitSuffix = (unit: string) =>
         ? 's'
         : '';
 
-/** 是否走 formatBytes 的字节类单位（bytes 与 bytes_per_second 都是 IEC 量纲）。
- * Whether the unit formats through formatBytes (bytes and bytes_per_second are IEC). */
 const isByteUnit = (unit: string) =>
   unit === 'bytes' || unit === 'bytes_per_second';
 
-/** 字节面板用 IEC 量纲（速率面板追加 /s）、其余用紧凑数（unit 由 LineChart 自拼）。
- * Byte panels take IEC units (rate panels append /s); the rest use compact numbers
- * (LineChart appends the unit itself). */
 const formatPanelValue = (unit: string) => (value: number) =>
   unit === 'bytes'
     ? formatBytes(value)
@@ -78,8 +73,6 @@ const formatPanelValue = (unit: string) => (value: number) =>
       ? `${formatBytes(value)}/s`
       : formatCompactNumber(value);
 
-/** 文件系统使用率的分档色：≥95% danger、≥85% warning、其余主色。
- * Usage-tier color for filesystem bars: ≥95% danger, ≥85% warning, primary otherwise. */
 const usageTone = (percent: number) =>
   percent >= 95
     ? 'bg-[var(--danger)]'
@@ -87,17 +80,38 @@ const usageTone = (percent: number) =>
       ? 'bg-[var(--warning)]'
       : undefined;
 
-/**
- * 主机页签：每台 agent 主机一张卡，卡里是该主机的 stx_host_* 面板组；
- * 无 agent 的主机（docker/k8s）收成一条紧凑提示，不出空图。
- * 一个指标一种图：折线看趋势；文件系统改 Progress 列表回答「哪个快满了」；
- * TCP / fd 是单值指标，收成 0.5px 分行列表 + 行内 Sparkline。
- * The hosts tab: one card per agent host carrying its stx_host_* panel set;
- * agent-less hosts (docker/k8s) collapse into a compact note instead of empty charts.
- * One chart shape per metric: lines answer "how did it trend"; the filesystem view is a
- * sorted progress list answering "what fills up first"; TCP/fd are single values and get
- * flat 0.5px-divided rows with an inline sparkline.
- */
+function resolveK8sHostStatus(host: HomeHostEntry): K8sHostStatusKey {
+  const normalized = (host.status || '').trim().toLowerCase();
+  if (
+    normalized === 'connected' ||
+    normalized === 'pending' ||
+    normalized === 'offline' ||
+    normalized === 'error'
+  ) {
+    return normalized;
+  }
+  if (host.is_online === true) {
+    return 'connected';
+  }
+  if (host.is_online === false) {
+    return 'offline';
+  }
+  return 'pending';
+}
+
+function k8sStatusTone(status: K8sHostStatusKey): ChipTone {
+  switch (status) {
+    case 'connected':
+      return 'emerald';
+    case 'offline':
+    case 'error':
+      return 'rose';
+    case 'pending':
+    default:
+      return 'amber';
+  }
+}
+
 export function HostsTab({query}: {query: DashboardQuery}) {
   const t = useTranslations('dashboard.home.hostsTab');
 
@@ -119,18 +133,22 @@ export function HostsTab({query}: {query: DashboardQuery}) {
     query.start ? 0 : HOSTS_POLL_MS,
   );
   const data = resource.data;
+  const hosts = useMemo(
+    () =>
+      (data?.hosts ?? []).filter(
+        (item) => item.host_type !== HostType.KUBERNETES,
+      ),
+    [data?.hosts],
+  );
 
   const panelTitle = (item: HomeDetailPanel) =>
     t.has(`panels.${item.key}`) ? t(`panels.${item.key}`) : item.key;
 
-  // 可观测未接入：清单照列（主机名 / IP / 规格 / 心跳仍在），上面叠一条原因横幅，
-  // 卡片内不画图。/ Observability off: the inventory still renders (name/IP/spec/heartbeat
-  // survive) under a reason banner; cards simply draw no charts.
-  const metricsOff = data?.source === 'none';
+  const metricsOff = data?.source === 'none' && hosts.length > 0;
 
   return (
     <section className='flex flex-col gap-3' data-testid='home-hosts'>
-      {metricsOff ? (
+      {metricsOff && data ? (
         <DashboardPanel>
           <TrendEmptyState reason={data.reason} />
         </DashboardPanel>
@@ -150,17 +168,14 @@ export function HostsTab({query}: {query: DashboardQuery}) {
             />
           ))}
         </div>
-      ) : !data || data.hosts.length === 0 ? (
-        // 无主机（或集群过滤后为空）：一句话空态，不伪装成「指标缺失」。
-        // No hosts (or the cluster filter emptied the list): a plain note, not a fake
-        // "metrics missing" state.
+      ) : !data || hosts.length === 0 ? (
         <DashboardPanel>
           <p className='py-10 text-center text-xs text-muted-foreground'>
             {t('emptyDescription')}
           </p>
         </DashboardPanel>
       ) : (
-        data.hosts.map((item) => (
+        hosts.map((item) => (
           <HostCard
             key={item.id}
             host={item}
@@ -177,14 +192,12 @@ export function HostsTab({query}: {query: DashboardQuery}) {
   );
 }
 
-/** 文件系统行：挂载点 + 容量 / inode 两条使用率。/ One filesystem row: mount + capacity/inode usage. */
 interface FsRow {
   mount: string;
   capacity: number;
   inodes: number;
 }
 
-/** 单台主机卡：头部一行身份 + 状态，身体是面板网格。/ One host card: identity header + panel grid. */
 function HostCard({
   host,
   endMs,
@@ -207,10 +220,6 @@ function HostCard({
     return map;
   }, [host.panels]);
 
-  // 折线面板：维度语义色（rx/tx、读/写、CPU 模式各归其色），负载加核数参考虚线、
-  // 磁盘使用率加 100% 阈值线。/ Line panels: semantic colors per dimension (rx/tx,
-  // read/write, CPU modes); the load panel adds a dashed core-count reference and
-  // disk_util a dashed 100% ceiling.
   const charts = useMemo(() => {
     const map = new Map<string, ReturnType<typeof toLineChartData>>();
     for (const item of host.panels) {
@@ -249,9 +258,6 @@ function HostCard({
     return map;
   }, [host.panels, host.cpu_cores, t]);
 
-  // 文件系统两个面板合并成一张按容量排序的 Progress 列表：回答「哪个挂载点先满」。
-  // The two filesystem panels merge into one usage-sorted progress list answering
-  // "which mount fills up first".
   const fsRows = useMemo<FsRow[]>(() => {
     const used = panelsByKey.get('fs_used')?.series ?? [];
     const inodes = new Map(
@@ -269,9 +275,6 @@ function HostCard({
       .sort((a, b) => b.capacity - a.capacity);
   }, [panelsByKey]);
 
-  // TCP 连接与 fd 是单值指标：最新值 + 迷你趋势，不占整图。
-  // TCP connections and fds are single values: latest number + a mini trend, not a
-  // full chart.
   const connCards = useMemo(
     () =>
       (['tcp', 'fds'] as const)
@@ -289,43 +292,71 @@ function HostCard({
   const memory = host.total_memory_bytes
     ? formatBytes(host.total_memory_bytes)
     : '—';
-  // 「已运行 N 天」来自开机时间（stx_host_boot_time_seconds → boot_time_ms）。
-  // "Up N days" comes from boot time (stx_host_boot_time_seconds → boot_time_ms).
   const uptime =
     host.boot_time_ms && endMs > host.boot_time_ms
       ? formatDurationSeconds((endMs - host.boot_time_ms) / 1000, durationUnits)
       : null;
 
-  // 渲染顺序跟面板定义一致：fs_used/fs_inodes 在 fs_used 处合并，tcp/fds 在 tcp 处合并。
-  // Render order follows the panel list: fs_used/fs_inodes fold into the fs cell at
-  // fs_used's slot, tcp/fds into the conn cell at tcp's slot.
   const hasTcp = panelsByKey.has('tcp');
   const cellOrder = host.panels
     .filter(
-      // fs_inodes 永远并入 fs 槽；fds 有 tcp 在时并入 conn 槽，缺 tcp 时自己顶 conn 槽。
-      // fs_inodes always folds into the fs slot; fds folds into the conn slot when
-      // tcp exists, otherwise it takes the conn slot itself.
       (item) =>
         item.key !== 'fs_inodes' && !(item.key === 'fds' && hasTcp),
     )
     .map((item) => item.key);
 
+  const isK8sHost = host.host_type === HostType.KUBERNETES;
+  const k8sStatusKey = isK8sHost ? resolveK8sHostStatus(host) : null;
+  const k8sStatusLabels: Record<K8sHostStatusKey, string> = {
+    connected: t('k8sStatus.connected'),
+    pending: t('k8sStatus.pending'),
+    offline: t('k8sStatus.offline'),
+    error: t('k8sStatus.error'),
+  };
+  const k8sAddress = (host.k8s_api_url || host.ip || '').trim();
+
   return (
     <DashboardPanel>
       <div className='mb-3 flex flex-wrap items-center gap-x-3 gap-y-1'>
         <h3 className='text-sm font-medium'>{host.name}</h3>
-        <span className='font-mono text-xs text-muted-foreground'>{host.ip}</span>
-        <span
-          className='rounded-md border border-border/60 bg-muted/30 px-1.5 py-0.5 text-[11px] text-muted-foreground'
-          data-testid={`host-agent-${host.id}`}
-        >
-          {t.has(`agentStatus.${host.agent_status}`)
-            ? t(`agentStatus.${host.agent_status}`)
-            : host.agent_status || t('agentStatus.none')}
-        </span>
-        <span className='text-xs text-muted-foreground'>
-          {t('spec', {cores: host.cpu_cores || 0, memory})}
-        </span>
+        {isK8sHost ? (
+          <>
+            {k8sAddress ? (
+              <TruncatedText
+                text={k8sAddress}
+                mono
+                alwaysTooltip
+                copyable
+                className='max-w-[280px] text-xs text-muted-foreground'
+                data-testid={`host-k8s-api-${host.id}`}
+              />
+            ) : null}
+            {k8sStatusKey ? (
+              <span data-testid={`host-k8s-status-${host.id}`}>
+                <SoftChip tone={k8sStatusTone(k8sStatusKey)}>
+                  {k8sStatusLabels[k8sStatusKey]}
+                </SoftChip>
+              </span>
+            ) : null}
+          </>
+        ) : (
+          <>
+            <span className='font-mono text-xs text-muted-foreground'>{host.ip}</span>
+            <span
+              className='rounded-md border border-border/60 bg-muted/30 px-1.5 py-0.5 text-[11px] text-muted-foreground'
+              data-testid={`host-agent-${host.id}`}
+            >
+              {t.has(`agentStatus.${host.agent_status}`)
+                ? t(`agentStatus.${host.agent_status}`)
+                : host.agent_status || t('agentStatus.none')}
+            </span>
+          </>
+        )}
+        {!isK8sHost || host.cpu_cores > 0 || host.total_memory_bytes > 0 ? (
+          <span className='text-xs text-muted-foreground'>
+            {t('spec', {cores: host.cpu_cores || 0, memory})}
+          </span>
+        ) : null}
         {uptime ? (
           <span className='text-xs text-muted-foreground'>
             {t('uptime', {d: uptime})}
@@ -339,16 +370,13 @@ function HostCard({
       </div>
 
       {!host.metrics_supported ? (
-        // 无 agent 主机：一句话说明，不出一排空图。/ Agent-less host: one note, no empty charts.
         <p
           className='py-6 text-center text-xs text-muted-foreground'
           data-testid={`host-unsupported-${host.id}`}
         >
-          {t('unsupported')}
+          {isK8sHost ? t('k8sUnsupported') : t('unsupported')}
         </p>
       ) : metricsOff ? null : host.panels.every((item) => item.series.length === 0) ? (
-        // 支持指标但尚无样本：agent 刚装上 / 上报断了。/ Supported but no samples yet: fresh
-        // agent or a broken report path.
         <p className='py-6 text-center text-xs text-muted-foreground'>
           {t('noSamples')}
         </p>
@@ -356,8 +384,6 @@ function HostCard({
         <div className='grid gap-3 md:grid-cols-2 xl:grid-cols-3'>
           {cellOrder.map((key) => {
             if (key === 'fs_used') {
-              // 文件系统：按容量使用率排序的 Progress 列表（容量 / inode 两条）。
-              // Filesystem: a usage-sorted progress list (capacity / inodes per mount).
               return (
                 <div
                   key='fs'
@@ -413,9 +439,6 @@ function HostCard({
               );
             }
             if (key === 'tcp' || key === 'fds') {
-              // TCP + fd：两个单值指标压平成 0.5px 分行列表，行内挂迷你趋势。
-              // TCP + fds: the two single values flatten into 0.5px-divided rows
-              // with an inline mini trend.
               return (
                 <div
                   key='conn'
@@ -479,9 +502,6 @@ function HostCard({
                 </div>
                 <LineChart
                   label={panelTitle(item)}
-                  // 字节类面板的单位走 formatBytes（IEC），不再让 unit 追加裸 "B"。
-                  // Byte-flavored panels carry their unit in formatBytes (IEC) — no bare
-                  // "B" suffix.
                   unit={isByteUnit(item.unit) ? '' : suffix}
                   data={chart?.data ?? []}
                   series={chart?.series ?? []}

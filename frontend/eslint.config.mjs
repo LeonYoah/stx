@@ -27,58 +27,160 @@ const compat = new FlatCompat({
   baseDirectory: __dirname,
 });
 
+const baseRestrictedSyntaxRules = [
+  {
+    selector:
+      "MemberExpression[object.name='navigator'][property.name='clipboard']",
+    message:
+      '禁止裸调 navigator.clipboard：统一走 writeClipboard / Arc CopyButton（use-copy-feedback 除外），否则 HTTP+IP 非安全上下文下复制静默失败。',
+  },
+  {
+    selector: "JSXAttribute[name.name='copiedLabel']",
+    message:
+      '禁止业务侧传 copiedLabel：反馈文案由 CopyButton 内部 i18n 统一（common.copied）。确需覆盖须 eslint-disable 并注明理由。',
+  },
+  {
+    selector: "JSXAttribute[name.name='failedLabel']",
+    message:
+      '禁止业务侧传 failedLabel：反馈文案由 CopyButton 内部 i18n 统一（common.copyFailed）。确需覆盖须 eslint-disable 并注明理由。',
+  },
+  {
+    selector:
+      "CallExpression[callee.name='t'] TemplateLiteral[quasis.0.value.raw='host.statuses.']",
+    message:
+      '禁止直接拼接 host.statuses.${status}：请统一走 getHostStatusLabel(host, t) 按主机类型映射状态文案（避免 K8s/Docker pending 误显示「未安装」）。',
+  },
+  {
+    selector:
+      "CallExpression[callee.name='t'] BinaryExpression[operator='+'][left.value='host.statuses.']",
+    message:
+      '禁止直接拼接 "host.statuses." + status：请统一走 getHostStatusLabel(host, t) 按主机类型映射状态文案（避免 K8s/Docker pending 误显示「未安装」）。',
+  },
+  {
+    selector:
+      "CallExpression[callee.name='t'][arguments.0.type='TSAsExpression'][arguments.0.typeAnnotation.type='TSNeverKeyword']",
+    message:
+      '禁止对 t() 的第一个 key 参数使用 as never：请使用静态键映射或 t.has() 校验。',
+  },
+  {
+    selector:
+      "Program:has(ImportSpecifier[imported.name='DetailHost']) ImportDeclaration[source.value=/sortable-data-table/]",
+    message:
+      '禁止在使用 DetailHost 的页面中引入 SortableDataTable：请统一使用 TableCard + list-detail.module.css（.rowHead / .tableScroll > .row / .rowActive）以保证 #178 零间距联动与名称飞入。',
+  },
+  {
+    selector:
+      "BinaryExpression[operator=/^(===|!==|==|!=)$/][left.property.name='infra_type'][right.value=/^(bare_metal|kubernetes|kubernetes_session|kubernetes_application_template|kubernetes_application_instance|yarn|yarn_session|yarn_application_template|yarn_application_instance)$/]",
+    message:
+      '禁止直接用 infra_type 与基础设施字面量比较：请统一调用 @/lib/infra（isK8sInfra / isBareMetalInfra / isK8sAppTemplateInfra / isK8sAppInstanceInfra / isApplicationInfra 等）。',
+  },
+  {
+    selector:
+      "BinaryExpression[operator=/^(===|!==|==|!=)$/][right.property.name='infra_type'][left.value=/^(bare_metal|kubernetes|kubernetes_session|kubernetes_application_template|kubernetes_application_instance|yarn|yarn_session|yarn_application_template|yarn_application_instance)$/]",
+    message:
+      '禁止直接用 infra_type 与基础设施字面量比较：请统一调用 @/lib/infra（isK8sInfra / isBareMetalInfra / isK8sAppTemplateInfra / isK8sAppInstanceInfra / isApplicationInfra 等）。',
+  },
+  {
+    selector:
+      "BinaryExpression[operator=/^(===|!==|==|!=)$/][right.value=/^(kubernetes_session|kubernetes_application_template|kubernetes_application_instance|yarn_session|yarn_application_template|yarn_application_instance)$/]",
+    message:
+      '禁止业务代码手写 kubernetes_*/yarn_* 部署形态字面量比较：请统一走 @/lib/infra 判定函数。',
+  },
+  {
+    selector:
+      "BinaryExpression[operator=/^(===|!==|==|!=)$/][left.value=/^(kubernetes_session|kubernetes_application_template|kubernetes_application_instance|yarn_session|yarn_application_template|yarn_application_instance)$/]",
+    message:
+      '禁止业务代码手写 kubernetes_*/yarn_* 部署形态字面量比较：请统一走 @/lib/infra 判定函数。',
+  },
+];
+
+const k8sPodStatusRestrictedSyntaxRules = [
+  {
+    selector:
+      "LogicalExpression[operator='&&']:has(MemberExpression[property.name='ready']):has(BinaryExpression[left.property.name='phase'][right.value='Running'])",
+    message:
+      "禁止手写 pod.ready && pod.phase === 'Running' 漏判 Succeeded 等终态：请统一复用 @/lib/k8s-pod-status（isK8sPodReadyHealthy / isK8sPodAbnormal / getK8sPodBadgeTone / resolveK8sPhaseTone）。",
+  },
+  {
+    selector:
+      "LogicalExpression[operator='&&']:has(MemberExpression[object.name=/^(pod|p)$/i][property.name='ready']):has(MemberExpression[property.name='phase'])",
+    message:
+      '禁止组件内手写 pod.ready && pod.phase 判断：请统一复用 @/lib/k8s-pod-status。',
+  },
+  {
+    selector:
+      "ConditionalExpression[test.type='MemberExpression'][test.object.name=/^(pod|p)$/i][test.property.name='ready']",
+    message:
+      '禁止用 pod.ready ? ... : ... 直接二分标红（会漏判 Succeeded）：请统一复用 @/lib/k8s-pod-status。',
+  },
+];
+
+const tableCellRestrictedSyntaxRules = [
+  {
+    selector:
+      "JSXOpeningElement[name.name='TableCell']:has(JSXAttribute[name.name='className'] :matches(Literal[value=/\\bbreak-(?:all|words)\\b/], TemplateElement[value.raw=/\\bbreak-(?:all|words)\\b/])):not(:has(JSXAttribute[name.name='className'] :matches(Literal[value=/\\bwhitespace-(?:normal|pre-wrap)\\b/], TemplateElement[value.raw=/\\bwhitespace-(?:normal|pre-wrap)\\b/])))",
+    message:
+      'TableCell 默认自带 whitespace-nowrap：使用 break-all / break-words 必须显式加 whitespace-normal 或 whitespace-pre-wrap，否则长文本不会换行而越界。',
+  },
+  {
+    selector:
+      "JSXOpeningElement[name.name='TableCell']:has(JSXAttribute[name.name='className'] :matches(Literal[value=/\\bmax-w-/], TemplateElement[value.raw=/\\bmax-w-/])):not(:has(JSXAttribute[name.name='className'] :matches(Literal[value=/\\b(?:whitespace-normal|whitespace-pre-wrap|truncate|overflow-hidden)\\b/], TemplateElement[value.raw=/\\b(?:whitespace-normal|whitespace-pre-wrap|truncate|overflow-hidden)\\b/])))",
+    message:
+      'TableCell 设置 max-w-* 时不可直接裸放文本：请补上 overflow-hidden（推荐搭配 <TruncatedText>）或显式加 whitespace-normal，避免横跨挤压邻列。',
+  },
+];
+
 const eslintConfig = [
-  // 构建产物与生成物不参与 lint。
-  // Build outputs and generated artifacts are not linted.
   {
     ignores: [
       '.next/**',
       'out/**',
       'dist/**',
+      'dist-standalone/**',
       'node_modules/**',
       'coverage/**',
       '**/pack-standalone/**',
       'next-env.d.ts',
     ],
   },
-  // 基础配置
   ...compat.extends('next/core-web-vitals', 'next/typescript', 'google'),
-  // prettier 配置必须放在最后，用于关闭所有与 prettier 冲突的规则
   ...compat.extends('prettier'),
   {
     plugins: {'unused-imports': unusedImports},
     rules: {
-      // 死 import 自动清除；未用变量保留人工判断（unused-imports 规则覆盖 base/ts 重复报告）
       'unused-imports/no-unused-imports': 'error',
       'no-unused-vars': 'off',
       '@typescript-eslint/no-unused-vars': ['error', {argsIgnorePattern: '^_', varsIgnorePattern: '^_', ignoreRestSiblings: true}],
-      // 关闭 JSDoc 相关规则
       'valid-jsdoc': 'off',
       'require-jsdoc': 'off',
-      // curly 规则：要求 if/else 等必须使用大括号（保持代码清晰）
-      'linebreak-style': 'off', // 如果您是windows系统，可在开发时禁用行尾换行符检查
+      'linebreak-style': 'off',
       curly: ['error', 'all'],
-      // 复制规范硬约束：裸 clipboard 与复制反馈文案一律收口到底层组件，例外用 eslint-disable 注明理由
-      // Copy conventions as hard rules: raw clipboard access and copy feedback labels stay inside the base components; exceptions need an eslint-disable with a reason
       'no-restricted-syntax': [
         'error',
-        {
-          selector: "MemberExpression[object.name='navigator'][property.name='clipboard']",
-          message: '禁止裸调 navigator.clipboard：统一走 writeClipboard / Arc CopyButton（use-copy-feedback 除外），否则 HTTP+IP 非安全上下文下复制静默失败。',
-        },
-        {
-          selector: "JSXAttribute[name.name='copiedLabel']",
-          message: '禁止业务侧传 copiedLabel：反馈文案由 CopyButton 内部 i18n 统一（common.copied）。确需覆盖须 eslint-disable 并注明理由。',
-        },
-        {
-          selector: "JSXAttribute[name.name='failedLabel']",
-          message: '禁止业务侧传 failedLabel：反馈文案由 CopyButton 内部 i18n 统一（common.copyFailed）。确需覆盖须 eslint-disable 并注明理由。',
-        },
+        ...baseRestrictedSyntaxRules,
+        ...k8sPodStatusRestrictedSyntaxRules,
+        ...tableCellRestrictedSyntaxRules,
       ],
     },
   },
-  // 测试与 e2e：partial mock 需要宽松 any（源码保持严格）
-  // Tests and e2e use partial mocks that legitimately need loose any typing.
+  {
+    files: [
+      'lib/k8s-pod-status.ts',
+      '**/__tests__/**',
+      '**/*.test.ts',
+      '**/*.test.tsx',
+      'e2e/**',
+    ],
+    rules: {
+      'no-restricted-syntax': ['error', ...baseRestrictedSyntaxRules],
+    },
+  },
+  {
+    files: ['lib/infra.ts'],
+    rules: {
+      'no-restricted-syntax': 'off',
+    },
+  },
   {
     files: ['**/__tests__/**', '**/*.test.ts', '**/*.test.tsx', 'e2e/**'],
     rules: {

@@ -15,8 +15,6 @@
  * limitations under the License.
  */
 
-// Package monitoring provides cluster monitoring overview APIs for STX.
-// monitoring 包为 STX 提供集群监控总览 API。
 package monitoring
 
 import (
@@ -29,15 +27,11 @@ import (
 	"github.com/LeonYoah/stx/internal/pkg/syncalert"
 )
 
-// Response is the standard API response for monitoring endpoints.
-// Response 是监控接口的标准响应结构。
 type Response struct {
 	ErrorMsg string      `json:"error_msg"`
 	Data     interface{} `json:"data"`
 }
 
-// EventStats summarizes process events.
-// EventStats 汇总进程事件统计。
 type EventStats struct {
 	Started             int64 `json:"started"`
 	Stopped             int64 `json:"stopped"`
@@ -49,8 +43,6 @@ type EventStats struct {
 	NodeRecovered       int64 `json:"node_recovered"`
 }
 
-// CriticalCount returns the number of critical events.
-// CriticalCount 返回关键告警事件数量。
 func (e *EventStats) CriticalCount() int64 {
 	if e == nil {
 		return 0
@@ -58,11 +50,10 @@ func (e *EventStats) CriticalCount() int64 {
 	return e.Crashed + e.RestartFailed + e.RestartLimitReached + e.NodeOffline
 }
 
-// OverviewStats represents global monitoring statistics.
-// OverviewStats 表示全局监控统计。
 type OverviewStats struct {
 	TotalClusters     int   `json:"total_clusters"`
 	HealthyClusters   int   `json:"healthy_clusters"`
+	DegradedClusters  int   `json:"degraded_clusters"`
 	UnhealthyClusters int   `json:"unhealthy_clusters"`
 	UnknownClusters   int   `json:"unknown_clusters"`
 	TotalNodes        int   `json:"total_nodes"`
@@ -73,8 +64,6 @@ type OverviewStats struct {
 	ActiveAlerts1h    int64 `json:"active_alerts_1h"`
 }
 
-// ClusterMonitoringSummary represents one cluster in monitoring overview.
-// ClusterMonitoringSummary 表示监控总览中的单个集群摘要。
 type ClusterMonitoringSummary struct {
 	ClusterID              uint       `json:"cluster_id"`
 	ClusterName            string     `json:"cluster_name"`
@@ -89,8 +78,6 @@ type ClusterMonitoringSummary struct {
 	LastEventAt            *time.Time `json:"last_event_at"`
 }
 
-// OverviewData represents the monitoring overview payload.
-// OverviewData 表示监控总览数据。
 type OverviewData struct {
 	GeneratedAt   time.Time                   `json:"generated_at"`
 	Stats         *OverviewStats              `json:"stats"`
@@ -98,8 +85,6 @@ type OverviewData struct {
 	Clusters      []*ClusterMonitoringSummary `json:"clusters"`
 }
 
-// ClusterBaseInfo represents basic cluster status in detail API.
-// ClusterBaseInfo 表示集群详情中的基础状态。
 type ClusterBaseInfo struct {
 	ClusterID    uint   `json:"cluster_id"`
 	ClusterName  string `json:"cluster_name"`
@@ -107,8 +92,6 @@ type ClusterBaseInfo struct {
 	HealthStatus string `json:"health_status"`
 }
 
-// ClusterDetailStats represents monitoring stats for one cluster.
-// ClusterDetailStats 表示单集群监控统计。
 type ClusterDetailStats struct {
 	TotalNodes             int   `json:"total_nodes"`
 	OnlineNodes            int   `json:"online_nodes"`
@@ -118,8 +101,6 @@ type ClusterDetailStats struct {
 	ActiveAlerts1h         int64 `json:"active_alerts_1h"`
 }
 
-// NodeSnapshot represents node runtime snapshot in monitoring detail.
-// NodeSnapshot 表示监控详情中的节点运行快照。
 type NodeSnapshot struct {
 	NodeID     uint   `json:"node_id"`
 	HostID     uint   `json:"host_id"`
@@ -131,8 +112,6 @@ type NodeSnapshot struct {
 	ProcessPID int    `json:"process_pid"`
 }
 
-// ClusterOverviewData represents one cluster monitoring detail payload.
-// ClusterOverviewData 表示单集群监控详情数据。
 type ClusterOverviewData struct {
 	GeneratedAt   time.Time                       `json:"generated_at"`
 	Cluster       *ClusterBaseInfo                `json:"cluster"`
@@ -144,153 +123,91 @@ type ClusterOverviewData struct {
 	RecentEvents  []*monitor.ProcessEventWithHost `json:"recent_events"`
 }
 
-// AlertSeverity represents alert severity level.
-// AlertSeverity 表示告警严重级别。
 type AlertSeverity string
 
 const (
-	// AlertSeverityWarning indicates warning-level alerts.
-	// AlertSeverityWarning 表示告警级别为 warning。
 	AlertSeverityWarning AlertSeverity = "warning"
-	// AlertSeverityCritical indicates critical-level alerts.
-	// AlertSeverityCritical 表示告警级别为 critical。
+
 	AlertSeverityCritical AlertSeverity = "critical"
 )
 
-// AlertStatus represents alert lifecycle state.
-// AlertStatus 表示告警生命周期状态。
 type AlertStatus string
 
 const (
-	// AlertStatusFiring indicates the alert is currently active.
-	// AlertStatusFiring 表示告警正在触发。
 	AlertStatusFiring AlertStatus = "firing"
-	// AlertStatusAcknowledged indicates the alert has been acknowledged.
-	// AlertStatusAcknowledged 表示告警已确认。
+
 	AlertStatusAcknowledged AlertStatus = "acknowledged"
-	// AlertStatusSilenced indicates the alert is temporarily silenced.
-	// AlertStatusSilenced 表示告警处于静默状态。
+
 	AlertStatusSilenced AlertStatus = "silenced"
 )
 
-// AlertSourceType is the public alert category, decided by which rule fired rather than
-// which table stores the alert. The internal storage kind (alert ID prefix local: / remote:
-// / sync:) is a separate concern used only for dispatching ack/silence/close and retries.
-// AlertSourceType 是告警类别（对外语义），按规则归属判定，与存储表无关；内部的存储种类
-// （告警 ID 前缀 local: / remote: / sync:）只用于确认 / 静默 / 关闭与重试的分发。
 type AlertSourceType string
 
 const (
-	// AlertSourceTypePlatformHealth 表示平台健康告警：节点 / 进程 / 集群事件，以及集群级作业规则
-	// （如作业状态获取失败、事件通道降级）。
-	// AlertSourceTypePlatformHealth marks platform health alerts: node / process / cluster events
-	// plus cluster-level job rules (e.g. job status unavailable, event channel degraded).
 	AlertSourceTypePlatformHealth AlertSourceType = "platform_health"
-	// AlertSourceTypeMetric 表示指标告警：内嵌指标评估器按指标模板产生。
-	// AlertSourceTypeMetric marks metric alerts produced by the embedded metric evaluator.
+
 	AlertSourceTypeMetric AlertSourceType = "metric"
-	// AlertSourceTypeJob 表示作业告警：同步任务级规则，在任务设置里配置。
-	// AlertSourceTypeJob marks job alerts from task-level sync rules configured per task.
+
 	AlertSourceTypeJob AlertSourceType = "job"
 )
 
-// AlertLifecycleStatus represents the source alert lifecycle.
-// AlertLifecycleStatus 表示源告警生命周期状态。
 type AlertLifecycleStatus string
 
 const (
-	// AlertLifecycleStatusFiring indicates alert is currently firing.
-	// AlertLifecycleStatusFiring 表示告警正在触发。
 	AlertLifecycleStatusFiring AlertLifecycleStatus = "firing"
-	// AlertLifecycleStatusResolved indicates alert is resolved.
-	// AlertLifecycleStatusResolved 表示告警已恢复。
+
 	AlertLifecycleStatusResolved AlertLifecycleStatus = "resolved"
 )
 
-// AlertDisplayStatus represents the user-facing alert state in alert center.
-// AlertDisplayStatus 表示告警中心面向用户展示的主状态。
 type AlertDisplayStatus string
 
 const (
-	// AlertDisplayStatusFiring indicates the problem still exists.
-	// AlertDisplayStatusFiring 表示问题仍然存在。
 	AlertDisplayStatusFiring AlertDisplayStatus = "firing"
-	// AlertDisplayStatusResolved indicates the problem has recovered.
-	// AlertDisplayStatusResolved 表示问题已经恢复。
+
 	AlertDisplayStatusResolved AlertDisplayStatus = "resolved"
-	// AlertDisplayStatusClosed indicates the alert incident is manually closed.
-	// AlertDisplayStatusClosed 表示该次告警事件已被人工关闭。
+
 	AlertDisplayStatusClosed AlertDisplayStatus = "closed"
 )
 
-// AlertHandlingStatus represents manual handling state over a unified alert.
-// AlertHandlingStatus 表示统一告警上的人工处理状态。
 type AlertHandlingStatus string
 
 const (
-	// AlertHandlingStatusPending indicates no manual handling is applied.
-	// AlertHandlingStatusPending 表示尚未进行人工处理。
 	AlertHandlingStatusPending AlertHandlingStatus = "pending"
-	// AlertHandlingStatusAcknowledged indicates alert has been acknowledged.
-	// AlertHandlingStatusAcknowledged 表示告警已确认。
+
 	AlertHandlingStatusAcknowledged AlertHandlingStatus = "acknowledged"
-	// AlertHandlingStatusSilenced indicates alert is temporarily silenced.
-	// AlertHandlingStatusSilenced 表示告警已静默。
+
 	AlertHandlingStatusSilenced AlertHandlingStatus = "silenced"
-	// AlertHandlingStatusClosed indicates the alert incident is manually closed.
-	// AlertHandlingStatusClosed 表示告警事件已被人工关闭。
+
 	AlertHandlingStatusClosed AlertHandlingStatus = "closed"
 )
 
 const (
-	// AlertRuleKeyProcessCrashed is the rule key for process crashed events.
-	// AlertRuleKeyProcessCrashed 是进程崩溃规则键。
 	AlertRuleKeyProcessCrashed = "process_crashed"
-	// AlertRuleKeyProcessRestartFailed is the rule key for process restart failed events.
-	// AlertRuleKeyProcessRestartFailed 是进程重启失败规则键。
+
 	AlertRuleKeyProcessRestartFailed = "process_restart_failed"
-	// AlertRuleKeyProcessRestartLimitReached is the rule key for process restart limit reached events.
-	// AlertRuleKeyProcessRestartLimitReached 是达到重启上限规则键。
+
 	AlertRuleKeyProcessRestartLimitReached = "process_restart_limit_reached"
-	// AlertRuleKeyClusterRestartRequested is the rule key for manual restart events.
-	// AlertRuleKeyClusterRestartRequested 表示手动重启事件（集群或节点）的规则键。
+
 	AlertRuleKeyClusterRestartRequested = "cluster_restart_requested"
-	// AlertRuleKeyNodeStopRequested is the rule key for manual node stop events.
-	// AlertRuleKeyNodeStopRequested 表示手动节点停止事件的规则键。
+
 	AlertRuleKeyNodeStopRequested = "node_stop_requested"
-	// AlertRuleKeyNodeOffline is the rule key for sustained node-unavailable episodes.
-	// AlertRuleKeyNodeOffline 表示节点持续不可用阶段的规则键。
+
 	AlertRuleKeyNodeOffline = "node_offline"
 
-	// AlertRuleKeyPlatformServerMemoryHigh 是平台自监控规则键：STX server 内存持续超限。
-	// AlertRuleKeyPlatformServerMemoryHigh is the platform self-monitoring rule key for
-	// sustained STX server memory pressure.
 	AlertRuleKeyPlatformServerMemoryHigh = "stx_server_memory_high"
-	// AlertRuleKeyPlatformServerHTTP5xxRatioHigh 是平台自监控规则键：HTTP 5xx 比例超限。
-	// AlertRuleKeyPlatformServerHTTP5xxRatioHigh is the platform rule key for an
-	// elevated HTTP 5xx ratio on the control plane.
+
 	AlertRuleKeyPlatformServerHTTP5xxRatioHigh = "stx_server_http_5xx_ratio_high"
-	// AlertRuleKeyPlatformTSDBCompactionFailed 是平台自监控规则键：内嵌 tsdb compaction 失败。
-	// AlertRuleKeyPlatformTSDBCompactionFailed is the platform rule key for embedded
-	// tsdb compaction failures.
+
 	AlertRuleKeyPlatformTSDBCompactionFailed = "stx_tsdb_compaction_failed"
-	// AlertRuleKeyPlatformAgentMemoryHigh 是平台自监控规则键：Agent 进程内存持续超限。
-	// AlertRuleKeyPlatformAgentMemoryHigh is the platform rule key for sustained agent
-	// process memory pressure.
+
 	AlertRuleKeyPlatformAgentMemoryHigh = "stx_agent_memory_high"
-	// AlertRuleKeyPlatformAgentVersionMismatch 是平台自监控规则键：Agent 版本与 server 不一致。
-	// AlertRuleKeyPlatformAgentVersionMismatch is the platform rule key for agents
-	// running a version different from the server.
+
 	AlertRuleKeyPlatformAgentVersionMismatch = "stx_agent_version_mismatch"
 )
 
-// AlertInstanceFilter represents filters for unified alert instances.
-// AlertInstanceFilter 表示统一告警实例查询过滤条件。
 type AlertInstanceFilter struct {
 	SourceType AlertSourceType `json:"source_type"`
-	// Scope 是聚合范围：job 只含作业级告警，cluster 含其余全部；与 source_type 并存。
-	// Scope is the aggregate scope: job keeps job-level alerts only, cluster keeps everything
-	// else; it coexists with source_type.
+
 	Scope           string               `json:"scope"`
 	ClusterID       string               `json:"cluster_id"`
 	Severity        AlertSeverity        `json:"severity"`
@@ -301,26 +218,20 @@ type AlertInstanceFilter struct {
 	EndTime         *time.Time           `json:"end_time"`
 	Page            int                  `json:"page"`
 	PageSize        int                  `json:"page_size"`
-	// Unbounded 为 true 时列出全部匹配记录（集群健康 KPI），不受告警中心默认 500 条上限限制。
-	// Unbounded lists every match (cluster-health KPIs) and ignores the alert-center default 500-row cap.
+
 	Unbounded bool `json:"-"`
 }
 
-// AlertInstanceStats summarizes unified alert counts.
-// AlertInstanceStats 汇总统一告警数量统计。
 type AlertInstanceStats struct {
 	Firing   int64 `json:"firing"`
 	Resolved int64 `json:"resolved"`
 	Closed   int64 `json:"closed"`
 }
 
-// AlertInstance represents one normalized alert item for frontend.
-// AlertInstance 表示返回给前端的统一告警项。
 type AlertInstance struct {
 	AlertID    string          `json:"alert_id"`
 	SourceType AlertSourceType `json:"source_type"`
-	// Scope 由 source_type 派生：job → job，其余 → cluster。
-	// Scope derives from source_type: job → job, everything else → cluster.
+
 	Scope           string                  `json:"scope"`
 	ClusterID       string                  `json:"cluster_id"`
 	ClusterName     string                  `json:"cluster_name"`
@@ -347,8 +258,6 @@ type AlertInstance struct {
 	SourceRef       *AlertInstanceSourceRef `json:"source_ref,omitempty"`
 }
 
-// AlertInstanceSourceRef contains original-source reference info for one alert.
-// AlertInstanceSourceRef 表示统一告警关联的原始来源信息。
 type AlertInstanceSourceRef struct {
 	EventID     uint   `json:"event_id,omitempty"`
 	Fingerprint string `json:"fingerprint,omitempty"`
@@ -357,12 +266,9 @@ type AlertInstanceSourceRef struct {
 	Hostname    string `json:"hostname,omitempty"`
 	Receiver    string `json:"receiver,omitempty"`
 	Env         string `json:"env,omitempty"`
-	// OriginalAlertName 保留映射前的存储告警名（旧 YAML 规则名），详情页展示用。
-	// OriginalAlertName keeps the stored alert name before catalog mapping (legacy
-	// YAML rule name), shown on the detail drawer.
+
 	OriginalAlertName string `json:"original_alert_name,omitempty"`
-	// 以下字段只用于 sync 来源：任务、作业、累计次数与跳转链接。
-	// The fields below are only set for the sync source: task, job, occurrence count and deep link.
+
 	TaskID          uint   `json:"task_id,omitempty"`
 	TaskName        string `json:"task_name,omitempty"`
 	JobID           uint   `json:"job_id,omitempty"`
@@ -370,18 +276,12 @@ type AlertInstanceSourceRef struct {
 	TriggerSource   string `json:"trigger_source,omitempty"`
 	OccurrenceCount int    `json:"occurrence_count,omitempty"`
 	Link            string `json:"link,omitempty"`
-	// ResolveReason 是 sync 阶段结束的原因（recovered、job_ended、channel_unavailable、rule_removed、rule_changed、
-	// policy_deleted、closed），前端按它显示中英文的关闭原因。
-	// ResolveReason is why a sync episode ended (recovered, job_ended, channel_unavailable, rule_removed,
-	// rule_changed, policy_deleted, closed); the frontend renders the localized close reason from it.
+
 	ResolveReason string `json:"resolve_reason,omitempty"`
-	// RemindersPaused 表示 B4 "无法确认"超过 24 小时，已停止提醒（阶段保留）。
-	// RemindersPaused means B4 has been "unconfirmable" for over 24 hours and reminders stopped (episode kept).
+
 	RemindersPaused bool `json:"reminders_paused,omitempty"`
 }
 
-// AlertInstanceListData represents unified alert list response payload.
-// AlertInstanceListData 表示统一告警列表响应数据。
 type AlertInstanceListData struct {
 	GeneratedAt time.Time           `json:"generated_at"`
 	Page        int                 `json:"page"`
@@ -391,21 +291,15 @@ type AlertInstanceListData struct {
 	Alerts      []*AlertInstance    `json:"alerts"`
 }
 
-// AcknowledgeAlertRequest represents acknowledge action payload.
-// AcknowledgeAlertRequest 表示确认告警请求。
 type AcknowledgeAlertRequest struct {
 	Note string `json:"note"`
 }
 
-// SilenceAlertRequest represents silence action payload.
-// SilenceAlertRequest 表示静默告警请求。
 type SilenceAlertRequest struct {
 	DurationMinutes int    `json:"duration_minutes"`
 	Note            string `json:"note"`
 }
 
-// Validate validates silence request.
-// Validate 验证静默请求参数。
 func (r *SilenceAlertRequest) Validate() error {
 	if r == nil {
 		return fmt.Errorf("empty request")
@@ -416,8 +310,6 @@ func (r *SilenceAlertRequest) Validate() error {
 	return nil
 }
 
-// AlertInstanceActionResult represents action result on one unified alert instance.
-// AlertInstanceActionResult 表示统一告警实例上的动作结果。
 type AlertInstanceActionResult struct {
 	AlertID        string              `json:"alert_id"`
 	Status         AlertDisplayStatus  `json:"status,omitempty"`
@@ -431,99 +323,78 @@ type AlertInstanceActionResult struct {
 	LatestNote     string              `json:"latest_note,omitempty"`
 }
 
-// IntegrationComponentStatus represents one monitoring stack component status.
-// IntegrationComponentStatus 表示监控栈组件状态。
-type IntegrationComponentStatus struct {
-	Name       string `json:"name"`
-	URL        string `json:"url"`
-	Healthy    bool   `json:"healthy"`
-	StatusCode int    `json:"status_code"`
-	Error      string `json:"error,omitempty"`
-	// Meta 携带组件的结构化附加信息（如 tsdb 目录/保留期、抓取目标 up/down 计数、webhook 路径）；
-	// 附加字段、可选，前端忽略未知键。
-	// Meta carries structured per-component details (e.g. tsdb dir/retention, scrape target
-	// up/down counts, webhook path); additive and optional, the frontend ignores unknown keys.
-	Meta map[string]string `json:"meta,omitempty"`
+type IntegrationTargetStatus struct {
+	ClusterID    uint       `json:"cluster_id"`
+	ClusterName  string     `json:"cluster_name"`
+	Target       string     `json:"target"`
+	URL          string     `json:"url"`
+	Scope        string     `json:"scope,omitempty"`
+	State        string     `json:"state"`
+	Healthy      bool       `json:"healthy"`
+	StatusCode   int        `json:"status_code"`
+	LastError    string     `json:"last_error,omitempty"`
+	LastScrapeAt *time.Time `json:"last_scrape_at,omitempty"`
 }
 
-// IntegrationStatusData represents full integration status payload.
-// IntegrationStatusData 表示集成状态响应数据。
+type IntegrationComponentStatus struct {
+	Name       string                     `json:"name"`
+	URL        string                     `json:"url"`
+	Healthy    bool                       `json:"healthy"`
+	StatusCode int                        `json:"status_code"`
+	Error      string                     `json:"error,omitempty"`
+	Meta       map[string]string          `json:"meta,omitempty"`
+	Targets    []*IntegrationTargetStatus `json:"targets,omitempty"`
+}
+
 type IntegrationStatusData struct {
 	GeneratedAt time.Time                     `json:"generated_at"`
 	Components  []*IntegrationComponentStatus `json:"components"`
 }
 
-// AlertPolicyCapabilityStatus represents one capability state in policy center.
-// AlertPolicyCapabilityStatus 表示策略中心中的一项能力状态。
 type AlertPolicyCapabilityStatus string
 
 const (
-	// AlertPolicyCapabilityStatusAvailable indicates capability is ready to use.
-	// AlertPolicyCapabilityStatusAvailable 表示能力已可用。
 	AlertPolicyCapabilityStatusAvailable AlertPolicyCapabilityStatus = "available"
-	// AlertPolicyCapabilityStatusUnavailable indicates capability is currently unavailable.
-	// AlertPolicyCapabilityStatusUnavailable 表示能力当前不可用。
+
 	AlertPolicyCapabilityStatusUnavailable AlertPolicyCapabilityStatus = "unavailable"
-	// AlertPolicyCapabilityStatusPlanned indicates capability is planned but not implemented yet.
-	// AlertPolicyCapabilityStatusPlanned 表示能力已规划但尚未实现。
+
 	AlertPolicyCapabilityStatusPlanned AlertPolicyCapabilityStatus = "planned"
 )
 
 const (
-	// AlertPolicyCapabilityKeyPlatformHealth indicates platform-health based alert policies.
-	// AlertPolicyCapabilityKeyPlatformHealth 表示平台健康类告警策略能力。
 	AlertPolicyCapabilityKeyPlatformHealth = "platform_health"
-	// AlertPolicyCapabilityKeyMetricsTemplates indicates metrics-template based policies.
-	// AlertPolicyCapabilityKeyMetricsTemplates 表示指标模板类告警策略能力。
+
 	AlertPolicyCapabilityKeyMetricsTemplates = "metrics_templates"
-	// AlertPolicyCapabilityKeyWebhookNotification indicates webhook/IM notification delivery capability.
-	// AlertPolicyCapabilityKeyWebhookNotification 表示 Webhook/IM 通知投递能力。
+
 	AlertPolicyCapabilityKeyWebhookNotification = "webhook_notification"
-	// AlertPolicyCapabilityKeyInAppNotification indicates in-app notification center capability.
-	// AlertPolicyCapabilityKeyInAppNotification 表示站内通知中心能力。
+
 	AlertPolicyCapabilityKeyInAppNotification = "in_app_notification"
 )
 
-// AlertPolicyBuilderKind represents one policy-builder experience in UI.
-// AlertPolicyBuilderKind 表示前端策略构建器类型。
 type AlertPolicyBuilderKind string
 
 const (
-	// AlertPolicyBuilderKindPlatformHealth represents platform-health policy builder.
-	// AlertPolicyBuilderKindPlatformHealth 表示平台健康策略构建器。
 	AlertPolicyBuilderKindPlatformHealth AlertPolicyBuilderKind = "platform_health"
-	// AlertPolicyBuilderKindMetricsTemplate represents metrics-template policy builder.
-	// AlertPolicyBuilderKindMetricsTemplate 表示指标模板策略构建器。
+
 	AlertPolicyBuilderKindMetricsTemplate AlertPolicyBuilderKind = "metrics_template"
-	// AlertPolicyBuilderKindSyncJob 表示以同步任务为范围的作业告警策略，在任务设置里配置。
-	// AlertPolicyBuilderKindSyncJob represents a task-scoped sync job alert policy configured in task settings.
+
 	AlertPolicyBuilderKindSyncJob AlertPolicyBuilderKind = "sync_job"
 )
 
-// AlertPolicyExecutionStatus represents the latest execution result of one unified alert policy.
-// AlertPolicyExecutionStatus 表示统一告警策略最近一次执行结果。
 type AlertPolicyExecutionStatus string
 
 const (
-	// AlertPolicyExecutionStatusIdle indicates the policy has not matched any event yet.
-	// AlertPolicyExecutionStatusIdle 表示策略尚未匹配到任何事件。
 	AlertPolicyExecutionStatusIdle AlertPolicyExecutionStatus = "idle"
-	// AlertPolicyExecutionStatusMatched indicates the policy matched but no delivery was executed.
-	// AlertPolicyExecutionStatusMatched 表示策略已匹配但尚未执行通知投递。
+
 	AlertPolicyExecutionStatusMatched AlertPolicyExecutionStatus = "matched"
-	// AlertPolicyExecutionStatusSent indicates every attempted delivery succeeded or was already deduplicated as sent.
-	// AlertPolicyExecutionStatusSent 表示本次执行的通知已成功发送或已被去重识别为已发送。
+
 	AlertPolicyExecutionStatusSent AlertPolicyExecutionStatus = "sent"
-	// AlertPolicyExecutionStatusFailed indicates every attempted delivery failed.
-	// AlertPolicyExecutionStatusFailed 表示本次执行的通知全部失败。
+
 	AlertPolicyExecutionStatusFailed AlertPolicyExecutionStatus = "failed"
-	// AlertPolicyExecutionStatusPartial indicates some deliveries succeeded while others failed.
-	// AlertPolicyExecutionStatusPartial 表示本次执行的通知部分成功、部分失败。
+
 	AlertPolicyExecutionStatusPartial AlertPolicyExecutionStatus = "partial"
 )
 
-// AlertPolicyTemplateSummaryDTO represents one recommended policy template summary.
-// AlertPolicyTemplateSummaryDTO 表示一条推荐策略模板摘要。
 type AlertPolicyTemplateSummaryDTO struct {
 	Key               string   `json:"key"`
 	Name              string   `json:"name"`
@@ -541,8 +412,6 @@ type AlertPolicyTemplateSummaryDTO struct {
 	Recommended       bool     `json:"recommended"`
 }
 
-// NotificationRecipientUserDTO represents one selectable notification recipient user.
-// NotificationRecipientUserDTO 表示一条可选通知接收用户记录。
 type NotificationRecipientUserDTO struct {
 	ID       uint64 `json:"id"`
 	Username string `json:"username"`
@@ -551,24 +420,16 @@ type NotificationRecipientUserDTO struct {
 	IsAdmin  bool   `json:"is_admin"`
 }
 
-// NotificationEmailSecurity represents SMTP transport security mode.
-// NotificationEmailSecurity 表示 SMTP 传输安全模式。
 type NotificationEmailSecurity string
 
 const (
-	// NotificationEmailSecurityNone indicates plain SMTP without TLS upgrade.
-	// NotificationEmailSecurityNone 表示不使用 TLS 升级的明文 SMTP。
 	NotificationEmailSecurityNone NotificationEmailSecurity = "none"
-	// NotificationEmailSecurityStartTLS indicates STARTTLS upgrade after connect.
-	// NotificationEmailSecurityStartTLS 表示连接后使用 STARTTLS 升级。
+
 	NotificationEmailSecurityStartTLS NotificationEmailSecurity = "starttls"
-	// NotificationEmailSecuritySSL indicates implicit TLS / SMTPS.
-	// NotificationEmailSecuritySSL 表示隐式 TLS / SMTPS。
+
 	NotificationEmailSecuritySSL NotificationEmailSecurity = "ssl"
 )
 
-// NotificationChannelEmailConfig represents one SMTP-backed email channel config.
-// NotificationChannelEmailConfig 表示一份基于 SMTP 的邮件渠道配置。
 type NotificationChannelEmailConfig struct {
 	Protocol   string                    `json:"protocol"`
 	Security   NotificationEmailSecurity `json:"security"`
@@ -581,8 +442,6 @@ type NotificationChannelEmailConfig struct {
 	Recipients []string                  `json:"recipients"`
 }
 
-// Validate validates email channel config values.
-// Validate 校验邮件渠道配置参数。
 func (c *NotificationChannelEmailConfig) Validate() error {
 	if c == nil {
 		return fmt.Errorf("email config is required")
@@ -625,8 +484,6 @@ func (c *NotificationChannelEmailConfig) Validate() error {
 	return nil
 }
 
-// Normalize applies default values to email config.
-// Normalize 为邮件配置补齐默认值。
 func (c *NotificationChannelEmailConfig) Normalize() *NotificationChannelEmailConfig {
 	if c == nil {
 		return nil
@@ -649,8 +506,6 @@ func (c *NotificationChannelEmailConfig) Normalize() *NotificationChannelEmailCo
 	return &normalized
 }
 
-// NotificationChannelConfig represents channel-type-specific structured config.
-// NotificationChannelConfig 表示按渠道类型区分的结构化配置。
 type NotificationChannelConfig struct {
 	Email *NotificationChannelEmailConfig `json:"email,omitempty"`
 }
@@ -676,8 +531,6 @@ func normalizeEmailRecipients(values []string) []string {
 	return result
 }
 
-// AlertPolicyDTO represents one unified alert policy resource for frontend.
-// AlertPolicyDTO 表示前端使用的统一告警策略资源。
 type AlertPolicyDTO struct {
 	ID                     uint                       `json:"id"`
 	Name                   string                     `json:"name"`
@@ -701,30 +554,23 @@ type AlertPolicyDTO struct {
 	LastExecutionError     string                     `json:"last_execution_error,omitempty"`
 	CreatedAt              time.Time                  `json:"created_at"`
 	UpdatedAt              time.Time                  `json:"updated_at"`
-	// 以下字段只用于 sync_job 策略。
-	// The fields below are only used by sync_job policies.
+
 	TaskID          uint   `json:"task_id,omitempty"`
 	TaskName        string `json:"task_name,omitempty"`
 	NotifyTaskOwner bool   `json:"notify_task_owner"`
 }
 
-// AlertPolicyListFilter 是策略列表的筛选条件，全部可选。
-// AlertPolicyListFilter filters the policy list; every field is optional.
 type AlertPolicyListFilter struct {
 	PolicyType AlertPolicyBuilderKind
 	TaskID     uint
 }
 
-// AlertPolicyListData represents alert policy list payload.
-// AlertPolicyListData 表示告警策略列表响应数据。
 type AlertPolicyListData struct {
 	GeneratedAt time.Time         `json:"generated_at"`
 	Total       int               `json:"total"`
 	Policies    []*AlertPolicyDTO `json:"policies"`
 }
 
-// UpsertAlertPolicyRequest represents create/update payload for one alert policy resource.
-// UpsertAlertPolicyRequest 表示新增/更新统一告警策略的请求体。
 type UpsertAlertPolicyRequest struct {
 	Name                   string                     `json:"name"`
 	Description            string                     `json:"description"`
@@ -739,16 +585,12 @@ type UpsertAlertPolicyRequest struct {
 	Conditions             []*AlertPolicyConditionDTO `json:"conditions"`
 	NotificationChannelIDs []uint                     `json:"notification_channel_ids"`
 	ReceiverUserIDs        []uint64                   `json:"receiver_user_ids"`
-	// TaskID 只用于 sync_job：所属同步任务，创建后不可修改。
-	// TaskID is only used by sync_job: the owning sync task, immutable after creation.
+
 	TaskID uint `json:"task_id"`
-	// NotifyTaskOwner 只用于 sync_job：邮件渠道是否同时发给任务创建人。
-	// NotifyTaskOwner is only used by sync_job: whether email channels also reach the task creator.
+
 	NotifyTaskOwner *bool `json:"notify_task_owner"`
 }
 
-// Validate validates alert policy request values.
-// Validate 校验统一告警策略请求参数。
 func (r *UpsertAlertPolicyRequest) Validate() error {
 	if r == nil {
 		return fmt.Errorf("empty request")
@@ -756,9 +598,7 @@ func (r *UpsertAlertPolicyRequest) Validate() error {
 	if strings.TrimSpace(r.Name) == "" {
 		return fmt.Errorf("name is required")
 	}
-	// platform_health / metrics_template 策略已被集群级规则目录取代，写接口只接受 sync_job。
-	// platform_health / metrics_template policies were replaced by the cluster rule catalog;
-	// the write API only accepts sync_job.
+
 	if r.PolicyType != AlertPolicyBuilderKindSyncJob {
 		return ErrAlertPolicyUseClusterRules
 	}
@@ -771,8 +611,7 @@ func (r *UpsertAlertPolicyRequest) Validate() error {
 		return fmt.Errorf("cooldown_minutes must be between 0 and 10080")
 	}
 	{
-		// 作业告警策略：条件的 metric_key 就是勾选的作业级规则，至少一条，至少一个渠道。
-		// Job alert policies: each condition's metric_key is a selected job rule; at least one rule and one channel.
+
 		if r.TaskID == 0 {
 			return ErrAlertPolicySyncJobTaskRequired
 		}
@@ -786,8 +625,7 @@ func (r *UpsertAlertPolicyRequest) Validate() error {
 			key := strings.TrimSpace(condition.MetricKey)
 			switch {
 			case key == syncJobCDCDelayParamsKey:
-				// 没勾选 B4 时保留参数的条件，不算规则，最多一条。
-				// The params-only condition kept while B4 is not selected; it is not a rule and appears at most once.
+
 				paramsCount++
 			case syncalert.IsTaskRule(key):
 				ruleCount++
@@ -795,18 +633,14 @@ func (r *UpsertAlertPolicyRequest) Validate() error {
 			default:
 				return ErrAlertPolicySyncJobInvalidRule
 			}
-			// B4 的阈值、持续时间放在条件里；直接调策略接口也要校验范围（0 或空表示默认值）。
-			// B4 keeps its threshold and duration in the condition; direct policy API calls are range-checked too
-			// (0 or empty means the default).
+
 			if key == syncalert.RuleCDCDelayHigh || key == syncJobCDCDelayParamsKey {
 				if _, _, err := cdcDelayConditionParams(condition); err != nil {
 					return err
 				}
 			}
 		}
-		// 勾选了 B4 时参数只放在 B4 条件里，不能再带只保存参数的条件，否则两处的值可能不一致。
-		// With B4 selected the params live only in the B4 condition; a params-only condition alongside it could
-		// disagree, so the two cannot coexist.
+
 		if ruleCount == 0 || paramsCount > 1 || (hasCDCDelay && paramsCount > 0) {
 			return ErrAlertPolicySyncJobInvalidRule
 		}
@@ -838,16 +672,12 @@ func (r *UpsertAlertPolicyRequest) Validate() error {
 	return nil
 }
 
-// NotifiableUserListData represents selectable notification recipient users.
-// NotifiableUserListData 表示可选通知接收用户列表数据。
 type NotifiableUserListData struct {
 	GeneratedAt            time.Time                       `json:"generated_at"`
 	Users                  []*NotificationRecipientUserDTO `json:"users"`
 	DefaultReceiverUserIDs []uint64                        `json:"default_receiver_user_ids"`
 }
 
-// NotificationChannelDTO is frontend DTO for notification channels.
-// NotificationChannelDTO 是前端使用的通知渠道 DTO。
 type NotificationChannelDTO struct {
 	ID          uint                       `json:"id"`
 	Name        string                     `json:"name"`
@@ -861,16 +691,12 @@ type NotificationChannelDTO struct {
 	UpdatedAt   time.Time                  `json:"updated_at"`
 }
 
-// NotificationChannelListData represents channel list payload.
-// NotificationChannelListData 表示通知渠道列表响应。
 type NotificationChannelListData struct {
 	GeneratedAt time.Time                 `json:"generated_at"`
 	Total       int                       `json:"total"`
 	Channels    []*NotificationChannelDTO `json:"channels"`
 }
 
-// NotificationChannelTestResult represents one test-send result for a channel.
-// NotificationChannelTestResult 表示通知渠道一次测试发送结果。
 type NotificationChannelTestResult struct {
 	ChannelID    uint       `json:"channel_id"`
 	DeliveryID   uint       `json:"delivery_id"`
@@ -882,40 +708,28 @@ type NotificationChannelTestResult struct {
 	ResponseBody string     `json:"response_body,omitempty"`
 }
 
-// NotificationChannelConnectionTestResult represents one SMTP connection test result.
-// NotificationChannelConnectionTestResult 表示一次 SMTP 连接测试结果。
 type NotificationChannelConnectionTestResult struct {
 	Status    string     `json:"status"`
 	CheckedAt *time.Time `json:"checked_at,omitempty"`
 	LastError string     `json:"last_error,omitempty"`
 }
 
-// NotificationChannelTestRequest represents manual test-send options for one notification channel.
-// NotificationChannelTestRequest 表示通知渠道手动测试发送的请求参数。
 type NotificationChannelTestRequest struct {
 	ReceiverUserID uint64 `json:"receiver_user_id"`
 }
 
-// NotificationChannelDraftTestRequest represents manual test-send options for one unsaved notification channel draft.
-// NotificationChannelDraftTestRequest 表示未保存通知渠道草稿的手动测试发送请求参数。
 type NotificationChannelDraftTestRequest struct {
 	Channel        *UpsertNotificationChannelRequest `json:"channel"`
 	ReceiverUserID uint64                            `json:"receiver_user_id"`
-	// ChannelID 是正在编辑的已保存渠道；草稿里的脱敏密钥 / 地址会用它的真实值补齐。
-	// ChannelID is the saved channel being edited; masked secrets / addresses in the draft are filled from it.
+
 	ChannelID uint `json:"channel_id,omitempty"`
 }
 
-// NotificationChannelConnectionTestRequest is the body of the connection test: a channel draft plus the optional saved
-// channel whose masked secrets should be reused.
-// NotificationChannelConnectionTestRequest 是连接测试请求体：渠道草稿，加上可选的已保存渠道 ID（用于补齐脱敏的密钥）。
 type NotificationChannelConnectionTestRequest struct {
 	UpsertNotificationChannelRequest
 	ChannelID uint `json:"channel_id,omitempty"`
 }
 
-// Validate checks whether the draft test request contains a valid channel payload.
-// Validate 校验草稿测试发送请求是否包含合法的渠道配置。
 func (r *NotificationChannelDraftTestRequest) Validate() error {
 	if r == nil || r.Channel == nil {
 		return fmt.Errorf("channel is required")
@@ -923,59 +737,36 @@ func (r *NotificationChannelDraftTestRequest) Validate() error {
 	return r.Channel.Validate()
 }
 
-// NotificationDeliveryEventType represents delivery lifecycle event type.
-// NotificationDeliveryEventType 表示通知投递事件类型。
 type NotificationDeliveryEventType string
 
 const (
-	// NotificationDeliveryEventTypeFiring indicates a firing alert notification.
-	// NotificationDeliveryEventTypeFiring 表示触发通知。
 	NotificationDeliveryEventTypeFiring NotificationDeliveryEventType = "firing"
-	// NotificationDeliveryEventTypeResolved indicates a resolved alert notification.
-	// NotificationDeliveryEventTypeResolved 表示恢复通知。
+
 	NotificationDeliveryEventTypeResolved NotificationDeliveryEventType = "resolved"
-	// NotificationDeliveryEventTypeTest indicates a manual test notification.
-	// NotificationDeliveryEventTypeTest 表示手动测试通知。
+
 	NotificationDeliveryEventTypeTest NotificationDeliveryEventType = "test"
-	// NotificationDeliveryEventTypeReminder 表示冷却提醒（告警仍在持续时按冷却时间重发）；提醒有自己的投递记录，
-	// 不会覆盖首次告警（firing）的投递状态。
-	// NotificationDeliveryEventTypeReminder indicates a cooldown reminder (resent while the alert keeps firing); it has
-	// its own delivery record and never overwrites the first alert (firing) delivery status.
+
 	NotificationDeliveryEventTypeReminder NotificationDeliveryEventType = "reminder"
 )
 
-// NotificationDeliveryStatus represents current delivery execution state.
-// NotificationDeliveryStatus 表示当前通知投递状态。
 type NotificationDeliveryStatus string
 
 const (
-	// NotificationDeliveryStatusPending indicates delivery is pending.
-	// NotificationDeliveryStatusPending 表示投递待执行。
 	NotificationDeliveryStatusPending NotificationDeliveryStatus = "pending"
-	// NotificationDeliveryStatusSending indicates delivery is being sent.
-	// NotificationDeliveryStatusSending 表示投递发送中。
+
 	NotificationDeliveryStatusSending NotificationDeliveryStatus = "sending"
-	// NotificationDeliveryStatusSent indicates delivery succeeded.
-	// NotificationDeliveryStatusSent 表示投递成功。
+
 	NotificationDeliveryStatusSent NotificationDeliveryStatus = "sent"
-	// NotificationDeliveryStatusFailed indicates delivery failed.
-	// NotificationDeliveryStatusFailed 表示投递失败。
+
 	NotificationDeliveryStatusFailed NotificationDeliveryStatus = "failed"
-	// NotificationDeliveryStatusRetrying indicates delivery is retrying.
-	// NotificationDeliveryStatusRetrying 表示投递重试中。
+
 	NotificationDeliveryStatusRetrying NotificationDeliveryStatus = "retrying"
-	// NotificationDeliveryStatusCanceled indicates delivery is canceled.
-	// NotificationDeliveryStatusCanceled 表示投递已取消。
+
 	NotificationDeliveryStatusCanceled NotificationDeliveryStatus = "canceled"
-	// NotificationDeliveryStatusExhausted indicates the backoff retries are used up (a sync first alert keeps being
-	// retried every syncDeliveryRetryMaxDelay while the alert is firing).
-	// NotificationDeliveryStatusExhausted 表示退避重试次数已用完（同步告警的首次告警在告警持续期间仍每
-	// syncDeliveryRetryMaxDelay 重试一次）。
+
 	NotificationDeliveryStatusExhausted NotificationDeliveryStatus = "exhausted"
 )
 
-// AlertPolicyConditionDTO represents one condition item in a persisted alert policy.
-// AlertPolicyConditionDTO 表示持久化告警策略中的一条条件项。
 type AlertPolicyConditionDTO struct {
 	MetricKey     string `json:"metric_key"`
 	Operator      string `json:"operator"`
@@ -983,8 +774,6 @@ type AlertPolicyConditionDTO struct {
 	WindowMinutes int    `json:"window_minutes"`
 }
 
-// NotificationDeliveryFilter represents notification history query filters.
-// NotificationDeliveryFilter 表示通知历史查询过滤条件。
 type NotificationDeliveryFilter struct {
 	ChannelID uint                          `json:"channel_id"`
 	PolicyID  uint                          `json:"policy_id"`
@@ -997,8 +786,6 @@ type NotificationDeliveryFilter struct {
 	PageSize  int                           `json:"page_size"`
 }
 
-// NotificationDeliveryDTO is frontend DTO for notification history entries.
-// NotificationDeliveryDTO 是前端使用的通知历史 DTO。
 type NotificationDeliveryDTO struct {
 	ID                 uint       `json:"id"`
 	AlertID            string     `json:"alert_id"`
@@ -1020,8 +807,6 @@ type NotificationDeliveryDTO struct {
 	UpdatedAt          time.Time  `json:"updated_at"`
 }
 
-// NotificationDeliveryListData represents notification history list payload.
-// NotificationDeliveryListData 表示通知历史列表响应数据。
 type NotificationDeliveryListData struct {
 	GeneratedAt time.Time                  `json:"generated_at"`
 	Page        int                        `json:"page"`
@@ -1030,24 +815,18 @@ type NotificationDeliveryListData struct {
 	Deliveries  []*NotificationDeliveryDTO `json:"deliveries"`
 }
 
-// UpsertNotificationChannelRequest represents create/update channel payload.
-// UpsertNotificationChannelRequest 表示新增/更新通知渠道请求。
 type UpsertNotificationChannelRequest struct {
 	Name     string                  `json:"name"`
 	Type     NotificationChannelType `json:"type"`
 	Enabled  *bool                   `json:"enabled"`
 	Endpoint string                  `json:"endpoint"`
 	Secret   string                  `json:"secret"`
-	// ClearSecret 为 true 时清空已保存的签名密钥（Secret 为空或占位符时生效；同时传了新密钥则以新密钥为准）。
-	// ClearSecret clears the stored signing secret (applies when Secret is empty or the placeholder; a new secret in
-	// the same request wins).
+
 	ClearSecret bool                       `json:"clear_secret,omitempty"`
 	Config      *NotificationChannelConfig `json:"config,omitempty"`
 	Description string                     `json:"description"`
 }
 
-// Validate validates request values.
-// Validate 校验通知渠道请求参数。
 func (r *UpsertNotificationChannelRequest) Validate() error {
 	if r == nil {
 		return fmt.Errorf("empty request")
@@ -1075,8 +854,6 @@ func (r *UpsertNotificationChannelRequest) Validate() error {
 	return nil
 }
 
-// RemoteAlertFilter represents query filters for remote alert records.
-// RemoteAlertFilter 表示远程告警记录查询过滤条件。
 type RemoteAlertFilter struct {
 	ClusterID string     `json:"cluster_id"`
 	Status    string     `json:"status"`
@@ -1086,8 +863,6 @@ type RemoteAlertFilter struct {
 	PageSize  int        `json:"page_size"`
 }
 
-// RemoteAlertItem represents one remote alert record returned to frontend.
-// RemoteAlertItem 表示返回给前端的单条远程告警记录。
 type RemoteAlertItem struct {
 	ID             uint       `json:"id"`
 	Fingerprint    string     `json:"fingerprint"`
@@ -1108,8 +883,6 @@ type RemoteAlertItem struct {
 	UpdatedAt      time.Time  `json:"updated_at"`
 }
 
-// RemoteAlertListData represents remote alert list response payload.
-// RemoteAlertListData 表示远程告警列表响应数据。
 type RemoteAlertListData struct {
 	GeneratedAt time.Time          `json:"generated_at"`
 	Page        int                `json:"page"`
@@ -1118,8 +891,6 @@ type RemoteAlertListData struct {
 	Alerts      []*RemoteAlertItem `json:"alerts"`
 }
 
-// ClusterHealthItem represents one cluster health summary for monitoring center.
-// ClusterHealthItem 表示监控中心中的单集群健康摘要。
 type ClusterHealthItem struct {
 	ClusterID      uint   `json:"cluster_id"`
 	ClusterName    string `json:"cluster_name"`
@@ -1132,16 +903,12 @@ type ClusterHealthItem struct {
 	CriticalAlerts int64  `json:"critical_alerts"`
 }
 
-// ClusterHealthData represents all clusters health payload.
-// ClusterHealthData 表示全部集群健康响应数据。
 type ClusterHealthData struct {
 	GeneratedAt time.Time            `json:"generated_at"`
 	Total       int                  `json:"total"`
 	Clusters    []*ClusterHealthItem `json:"clusters"`
 }
 
-// PlatformHealthData represents platform-level health summary.
-// PlatformHealthData 表示平台级健康汇总。
 type PlatformHealthData struct {
 	GeneratedAt       time.Time `json:"generated_at"`
 	HealthStatus      string    `json:"health_status"`

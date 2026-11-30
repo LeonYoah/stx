@@ -19,10 +19,18 @@ package cmd
 
 import (
 	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	cliClient "github.com/LeonYoah/stx/internal/cli/client"
+	cliConfig "github.com/LeonYoah/stx/internal/cli/config"
 	clioutput "github.com/LeonYoah/stx/internal/cli/output"
 )
 
@@ -140,8 +148,6 @@ func TestMaybeEmitJobMetricsLogIgnoresChangingTimeLine(t *testing.T) {
 }
 
 func TestPreviewCollectURL(t *testing.T) {
-	// 采集地址只吃调用方传入的已解析 server，不再读 STX_SERVER，也不编造 loopback。
-	// The collector URL uses only the resolved server argument; it does not re-read STX_SERVER or invent loopback.
 	t.Setenv("STX_SERVER", "https://from-env.example/")
 	got := previewCollectURL("https://stx.example:8443/")
 	if got != "https://stx.example:8443/api/v1/sync/preview/collect" {
@@ -171,5 +177,127 @@ func TestApplyPreviewCollectURLUsesClientServerAndKeepsCustom(t *testing.T) {
 	customSink := custom["preview_http_sink"].(map[string]any)
 	if customSink["url"] != "https://custom.example/collect" {
 		t.Fatalf("custom url overwritten: %v", customSink["url"])
+	}
+}
+
+func TestWaitSyncJobAdvancesLogOffsetAndAvoidsDuplicates(t *testing.T) {
+	var mu sync.Mutex
+	var requestedOffsets []string
+	var jobPolls int
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		switch request.URL.Path {
+		case "/api/v1/capabilities":
+			writeSyncCapabilities(t, writer, "sync.task.submit", "R2")
+		case "/api/v1/sync/tasks/42":
+			_ = json.NewEncoder(writer).Encode(map[string]any{"data": map[string]any{"id": 42, "mode": "batch"}})
+		case "/api/v1/sync/tasks/42/submit":
+			_ = json.NewEncoder(writer).Encode(map[string]any{
+				"data": map[string]any{"id": 99, "task_id": 42, "status": "running", "sync_state": "ok"},
+			})
+		case "/api/v1/sync/jobs/99":
+			mu.Lock()
+			jobPolls++
+			n := jobPolls
+			mu.Unlock()
+			status := "running"
+			if n >= 3 {
+				status = "success"
+			}
+			_ = json.NewEncoder(writer).Encode(map[string]any{
+				"data": map[string]any{"id": 99, "status": status, "sync_state": "ok"},
+			})
+		case "/api/v1/sync/jobs/99/logs":
+			offset := request.URL.Query().Get("offset")
+			mu.Lock()
+			requestedOffsets = append(requestedOffsets, offset)
+			mu.Unlock()
+			metrics := "========== STX metrics snapshot ==========\ntime: 2026-11-28T00:00:00Z\nread_count: 10\n==============================================\n"
+			switch offset {
+			case "":
+				_ = json.NewEncoder(writer).Encode(map[string]any{
+					"data": map[string]any{"logs": "line-1\n", "next_offset": "7", "metrics_log": metrics},
+				})
+			case "7":
+				_ = json.NewEncoder(writer).Encode(map[string]any{
+					"data": map[string]any{"logs": "line-2\n", "next_offset": "14", "metrics_log": metrics},
+				})
+			default:
+				_ = json.NewEncoder(writer).Encode(map[string]any{
+					"data": map[string]any{"logs": "", "next_offset": "14", "metrics_log": metrics},
+				})
+			}
+		default:
+			t.Fatalf("unexpected path: %s", request.URL.Path)
+		}
+	}))
+	defer server.Close()
+
+	shortenWaitIntervals(t)
+	store := newExecutionTestStore(t, server.URL, "test-token")
+	_, stderr, code := runSyncCommand(t, store, "sync", "task", "submit", "42", "--confirm", "--wait", "--close-job=false")
+	if code != int(clioutput.ExitSuccess) {
+		t.Fatalf("wait failed: code=%d stderr=%s", code, stderr)
+	}
+	wantOffsets := []string{"", "7", "14"}
+	if !reflect.DeepEqual(requestedOffsets[:3], wantOffsets) {
+		t.Fatalf("log offsets=%v, want prefix %v", requestedOffsets, wantOffsets)
+	}
+	if strings.Count(stderr, "line-1") != 1 || strings.Count(stderr, "line-2") != 1 {
+		t.Fatalf("expected each log line once, stderr=%s", stderr)
+	}
+	if strings.Count(stderr, "STX metrics snapshot") != 1 {
+		t.Fatalf("expected identical metrics snapshot deduplicated, stderr=%s", stderr)
+	}
+}
+
+func TestPullAndEmitJobLogsDeduplicatesUnpaginatedAndStaticCursor(t *testing.T) {
+	var callCount int
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		callCount++
+		switch callCount {
+		case 1:
+			_ = json.NewEncoder(writer).Encode(map[string]any{
+				"data": map[string]any{"logs": "alpha\nbeta\n", "next_offset": ""},
+			})
+		case 2:
+			_ = json.NewEncoder(writer).Encode(map[string]any{
+				"data": map[string]any{"logs": "alpha\nbeta\n", "next_offset": ""},
+			})
+		case 3:
+			_ = json.NewEncoder(writer).Encode(map[string]any{
+				"data": map[string]any{"logs": "alpha\nbeta\ngamma\n", "next_offset": ""},
+			})
+		case 4:
+			_ = json.NewEncoder(writer).Encode(map[string]any{
+				"data": map[string]any{"logs": "delta\n", "next_offset": "20"},
+			})
+		default:
+			_ = json.NewEncoder(writer).Encode(map[string]any{
+				"data": map[string]any{"logs": "delta\n", "next_offset": "20"},
+			})
+		}
+	}))
+	defer server.Close()
+
+	client, err := cliClient.New(cliConfig.Resolved{Server: server.URL, Token: "tok", Timeout: 5 * time.Second}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	events := clioutput.NewTextEventWriter(&buf)
+	state := newJobLogFollowState()
+	ctx := context.Background()
+	for i := 0; i < 5; i++ {
+		if err := pullAndEmitJobLogs(ctx, client, events, "sync.job.logs", 9, state); err != nil {
+			t.Fatalf("poll %d failed: %v", i+1, err)
+		}
+	}
+	out := buf.String()
+	for _, token := range []string{"alpha", "beta", "gamma", "delta"} {
+		if strings.Count(out, token) != 1 {
+			t.Fatalf("expected %q once, got output:\n%s", token, out)
+		}
 	}
 }

@@ -15,8 +15,11 @@
  * limitations under the License.
  */
 
-import type {SyncPluginType} from '@/lib/services/sync/types';
-import {formatMetadataValue} from './sync-studio-utils';
+import type {
+  SyncPluginOptionDescriptor,
+  SyncPluginType,
+} from '@/lib/services/sync/types';
+import {ENV_OPTION_METADATA, formatMetadataValue} from './sync-studio-utils';
 
 export type OptionRuleAssistOption = {
   key: string;
@@ -24,6 +27,8 @@ export type OptionRuleAssistOption = {
   condition_expression?: string;
   description?: string;
   advanced?: boolean;
+  origins?: string[];
+  declared_classes?: string[];
 };
 
 export type OptionRuleAssistSchema = {
@@ -35,7 +40,6 @@ export type OptionRuleAssistSchema = {
 export type PluginBlockAssignment = {
   key: string;
   rawValue: string;
-  /** 去掉引号后的字面量；含 {{ }} 时为 null（跳过值校验）。 Literal without quotes; null when templated. */
   literal: string | null;
   lineNumber: number;
   startColumn: number;
@@ -45,6 +49,13 @@ export type PluginBlockAssignment = {
 export type PluginBlockSnapshot = {
   pluginType: SyncPluginType;
   factoryIdentifier: string;
+  startLine: number;
+  endLine: number;
+  assignments: PluginBlockAssignment[];
+  values: Record<string, string | null>;
+};
+
+export type EnvBlockSnapshot = {
   startLine: number;
   endLine: number;
   assignments: PluginBlockAssignment[];
@@ -63,18 +74,147 @@ export type OptionRuleDiagnostic = {
 export type OptionKeyCompletionRank = {
   key: string;
   description?: string;
-  /** 越小越靠前。Lower sorts first. */
   sortBucket: number;
   active: boolean;
+  filterText?: string;
+  defaultValue?: string | number | boolean;
+  enumValues?: string[];
 };
 
 const TEMPLATE_VALUE_RE = /\{\{[^}]+\}\}/;
 const ASSIGNMENT_RE = /^(\s*)([A-Za-z0-9_.-]+)\s*=\s*(.*?)\s*$/;
 
-/**
- * 扫描全文，抽出每个 source/transform/sink 工厂块及其简单赋值。
- * Scan content for plugin factory blocks and simple key=value assignments.
- */
+const ENV_ONLY_OPTION_KEYS = new Set<string>([
+  'job.mode',
+  'job.name',
+  'job.retry.times',
+  'job.retry.interval.seconds',
+  'checkpoint.interval',
+  'checkpoint.timeout',
+  'min-pause',
+  'checkpoint.retain-after-job-cancelled',
+  'read_limit.rows_per_second',
+  'read_limit.bytes_per_second',
+  'savemode.execute.location',
+  'multi_table.failure_policy',
+  'sink.flush.interval',
+  'jars',
+  'custom_parameters',
+  'tag_filter',
+  'metalake_enabled',
+  'metalake_type',
+  'metalake_url',
+]);
+
+const SINK_ONLY_OPTION_KEYS = new Set<string>([
+  'data_save_mode',
+  'schema_save_mode',
+  'custom_sql',
+  'multi_table_sink_replica',
+  'table_options',
+  'plugin_input',
+  'source_table_name',
+]);
+
+const SOURCE_ONLY_OPTION_KEYS = new Set<string>([
+  'dag-parsing.mode',
+  'plugin_output',
+  'result_table_name',
+]);
+
+const STREAMING_PRIORITY_ENV_KEYS = new Set<string>([
+  'checkpoint.interval',
+  'checkpoint.timeout',
+  'min-pause',
+  'checkpoint.retain-after-job-cancelled',
+]);
+
+const CORE_ENV_KEYS = new Set<string>([
+  'job.mode',
+  'job.name',
+  'parallelism',
+  'checkpoint.interval',
+  'checkpoint.timeout',
+  'min-pause',
+  'checkpoint.retain-after-job-cancelled',
+  'job.retry.times',
+  'job.retry.interval.seconds',
+  'read_limit.rows_per_second',
+  'read_limit.bytes_per_second',
+  'savemode.execute.location',
+  'multi_table.failure_policy',
+  'sink.flush.interval',
+]);
+
+export function extractEnvBlockSnapshot(
+  content: string,
+): EnvBlockSnapshot | null {
+  const lines = content.split('\n');
+  let startLine = 0;
+  let depth = 0;
+  let inEnv = false;
+  const assignments: PluginBlockAssignment[] = [];
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const lineNumber = i + 1;
+    const rawLine = lines[i];
+    const line = rawLine.replace(/#.*$/, '').trim();
+    if (!line) {
+      continue;
+    }
+    const opens = (line.match(/\{/g) || []).length;
+    const closes = (line.match(/\}/g) || []).length;
+
+    if (!inEnv && depth === 0 && /^env\s*\{$/i.test(line)) {
+      inEnv = true;
+      startLine = lineNumber;
+      depth = 1;
+      assignments.length = 0;
+      continue;
+    }
+
+    if (inEnv && depth === 1) {
+      const assignment = parseAssignmentLine(rawLine, lineNumber);
+      if (assignment) {
+        assignments.push(assignment);
+      }
+    }
+
+    if (depth > 0 || opens > 0 || closes > 0) {
+      depth += opens - closes;
+      if (depth < 0) {
+        depth = 0;
+      }
+      if (inEnv && depth === 0) {
+        const values: Record<string, string | null> = {};
+        for (const item of assignments) {
+          values[item.key] = item.literal;
+        }
+        return {
+          startLine,
+          endLine: lineNumber,
+          assignments: [...assignments],
+          values,
+        };
+      }
+    }
+  }
+
+  if (inEnv) {
+    const values: Record<string, string | null> = {};
+    for (const item of assignments) {
+      values[item.key] = item.literal;
+    }
+    return {
+      startLine,
+      endLine: lines.length,
+      assignments: [...assignments],
+      values,
+    };
+  }
+  return null;
+}
+
 export function extractPluginBlockSnapshots(
   content: string,
 ): PluginBlockSnapshot[] {
@@ -176,11 +316,7 @@ export function parseAssignmentLine(
   if (!match) {
     return null;
   }
-  // 跳过嵌套对象/数组赋值（本行以 { [ 开头）。
-  // Skip nested object/array assignments starting with { or [.
   const rawValue = (match[3] || '').trim();
-  // 跳过嵌套对象/数组；保留 {{var}} 模板字面量。
-  // Skip nested object/array; keep {{var}} template literals.
   if (
     !rawValue ||
     ((rawValue.startsWith('{') || rawValue.startsWith('[')) &&
@@ -192,7 +328,10 @@ export function parseAssignmentLine(
   const keyIndex = rawLine.indexOf(key);
   const equalsIndex = rawLine.indexOf('=', keyIndex);
   const startColumn = equalsIndex + 2;
-  const endColumn = Math.max(startColumn + 1, withoutComment.replace(/\s+$/, '').length + 1);
+  const endColumn = Math.max(
+    startColumn + 1,
+    withoutComment.replace(/\s+$/, '').length + 1,
+  );
   return {
     key,
     rawValue,
@@ -217,10 +356,6 @@ function normalizeLiteral(rawValue: string): string | null {
   return trimmed;
 }
 
-/**
- * 评估单条 Condition / Expression 节点（与 proxy 序列化形状对齐）。
- * Evaluate one Condition / Expression node (matches proxy JSON shape).
- */
 export function evaluateConditionNode(
   node: unknown,
   values: Record<string, string | null>,
@@ -230,7 +365,6 @@ export function evaluateConditionNode(
     return false;
   }
   const item = node as Record<string, unknown>;
-  // Expression wrapper: { condition, and, next }
   if (item.condition && typeof item.condition === 'object') {
     const head = evaluateConditionNode(item.condition, values, depth + 1);
     if (!item.next) {
@@ -248,8 +382,6 @@ export function evaluateConditionNode(
     return false;
   }
   const actual = values[optionKey];
-  // 缺字段或模板变量：条件视为未命中（保守，避免误收敛）。
-  // Missing/templated values: treat as unmatched (conservative).
   if (actual == null) {
     return false;
   }
@@ -290,21 +422,53 @@ function matchOperator(
     case 'NOT_EQUAL':
       return actual !== expect;
     case 'GREATER_THAN':
-      return !Number.isNaN(actualNum) && !Number.isNaN(expectNum) && actualNum > expectNum;
+      return (
+        !Number.isNaN(actualNum) &&
+        !Number.isNaN(expectNum) &&
+        actualNum > expectNum
+      );
     case 'GREATER_OR_EQUAL':
-      return !Number.isNaN(actualNum) && !Number.isNaN(expectNum) && actualNum >= expectNum;
+      return (
+        !Number.isNaN(actualNum) &&
+        !Number.isNaN(expectNum) &&
+        actualNum >= expectNum
+      );
     case 'LESS_THAN':
-      return !Number.isNaN(actualNum) && !Number.isNaN(expectNum) && actualNum < expectNum;
+      return (
+        !Number.isNaN(actualNum) &&
+        !Number.isNaN(expectNum) &&
+        actualNum < expectNum
+      );
     case 'LESS_OR_EQUAL':
-      return !Number.isNaN(actualNum) && !Number.isNaN(expectNum) && actualNum <= expectNum;
+      return (
+        !Number.isNaN(actualNum) &&
+        !Number.isNaN(expectNum) &&
+        actualNum <= expectNum
+      );
     case 'FIELD_GREATER_THAN':
-      return !Number.isNaN(actualNum) && !Number.isNaN(compareNum) && actualNum > compareNum;
+      return (
+        !Number.isNaN(actualNum) &&
+        !Number.isNaN(compareNum) &&
+        actualNum > compareNum
+      );
     case 'FIELD_GREATER_OR_EQUAL':
-      return !Number.isNaN(actualNum) && !Number.isNaN(compareNum) && actualNum >= compareNum;
+      return (
+        !Number.isNaN(actualNum) &&
+        !Number.isNaN(compareNum) &&
+        actualNum >= compareNum
+      );
     case 'FIELD_LESS_THAN':
-      return !Number.isNaN(actualNum) && !Number.isNaN(compareNum) && actualNum < compareNum;
+      return (
+        !Number.isNaN(actualNum) &&
+        !Number.isNaN(compareNum) &&
+        actualNum < compareNum
+      );
     case 'FIELD_LESS_OR_EQUAL':
-      return !Number.isNaN(actualNum) && !Number.isNaN(compareNum) && actualNum <= compareNum;
+      return (
+        !Number.isNaN(actualNum) &&
+        !Number.isNaN(compareNum) &&
+        actualNum <= compareNum
+      );
     case 'NOT_BLANK':
       return actual.trim().length > 0;
     case 'NOT_EMPTY':
@@ -321,7 +485,6 @@ function matchOperator(
         return false;
       }
     case 'EXTENSION':
-      // 自定义扩展无法在前端执行。Cannot execute server-only extensions locally.
       return true;
     default:
       return false;
@@ -340,10 +503,6 @@ function conditionRuleMatched(
   return evaluateConditionExpressionString(expression, values);
 }
 
-/**
- * 解析引擎 toString 风格条件：`'mode' == TIMESTAMP` / `"x" == "y"`。
- * Parse engine toString-style conditions like `'mode' == TIMESTAMP`.
- */
 export function evaluateConditionExpressionString(
   expression: string,
   values: Record<string, string | null>,
@@ -383,10 +542,309 @@ function collectConditionRuleOptionKeys(rule: Record<string, unknown>): string[]
   return [];
 }
 
-/**
- * 根据当前赋值与 conditionRules，给出补全排序：命中子规则的 key 优先，仅存在于未命中子规则的 key 降权。
- * Rank option keys: prefer keys from matched conditionRules; demote keys only in unmatched rules.
- */
+function resolveFactoryPackagePrefixes(className: string): string[] {
+  const trimmed = className.trim();
+  if (!trimmed) {
+    return [];
+  }
+  const segments = trimmed.split('.');
+  if (
+    segments.length < 5 ||
+    segments[0] !== 'org' ||
+    segments[1] !== 'apache' ||
+    segments[2] !== 'seatunnel'
+  ) {
+    return [];
+  }
+  if (segments[3] === 'connectors') {
+    if (segments[4] === 'seatunnel' && segments.length >= 6) {
+      return [`org.apache.seatunnel.connectors.seatunnel.${segments[5]}.`];
+    }
+    if (segments[4] === 'cdc' && segments.length >= 6) {
+      return [
+        `org.apache.seatunnel.connectors.cdc.${segments[5]}.`,
+        'org.apache.seatunnel.connectors.cdc.base.',
+      ];
+    }
+    return [`org.apache.seatunnel.connectors.${segments[4]}.`];
+  }
+  if (segments[3] === 'transform' && segments.length >= 5) {
+    return [
+      `org.apache.seatunnel.transform.${segments[4]}.`,
+      'org.apache.seatunnel.transform.common.',
+    ];
+  }
+  return [];
+}
+
+function hasOptionRuleOrigin(origins?: string[]): boolean {
+  return (origins || []).some(
+    (origin) => origin.trim().toUpperCase() === 'OPTION_RULE',
+  );
+}
+
+function matchesPluginRoleClassName(
+  pluginType: SyncPluginType,
+  className: string,
+): boolean {
+  const lower = className.toLowerCase();
+  const lastDot = lower.lastIndexOf('.');
+  const simpleName = lastDot >= 0 ? lower.slice(lastDot + 1) : lower;
+  switch (pluginType) {
+    case 'source':
+      return (
+        !simpleName.includes('sink') &&
+        !lower.includes('.sink.') &&
+        !simpleName.includes('savemode') &&
+        !simpleName.includes('transform') &&
+        !lower.includes('.transform.') &&
+        !lower.includes('.catalog.')
+      );
+    case 'sink':
+      return (
+        !simpleName.includes('source') &&
+        !lower.includes('.source.') &&
+        !simpleName.includes('transform') &&
+        !lower.includes('.transform.') &&
+        !lower.includes('.catalog.')
+      );
+    case 'transform':
+      return (
+        !simpleName.includes('source') &&
+        !lower.includes('.source.') &&
+        !simpleName.includes('sink') &&
+        !lower.includes('.sink.') &&
+        !simpleName.includes('savemode') &&
+        !lower.includes('.catalog.')
+      );
+    case 'catalog':
+      return (
+        !simpleName.includes('source') &&
+        !lower.includes('.source.') &&
+        !simpleName.includes('sink') &&
+        !lower.includes('.sink.')
+      );
+    default:
+      return true;
+  }
+}
+
+function isSharedCommonClassForPluginType(
+  pluginType: SyncPluginType,
+  className: string,
+): boolean {
+  if (className === 'org.apache.seatunnel.api.options.ConnectorCommonOptions') {
+    return true;
+  }
+  if (
+    pluginType === 'source' &&
+    className === 'org.apache.seatunnel.api.options.SourceConnectorCommonOptions'
+  ) {
+    return true;
+  }
+  return (
+    pluginType === 'sink' &&
+    className === 'org.apache.seatunnel.api.options.SinkConnectorCommonOptions'
+  );
+}
+
+function isSupplementalKeyDisallowedForPluginType(
+  pluginType: SyncPluginType,
+  key: string,
+): boolean {
+  const normalizedKey = key.trim().toLowerCase();
+  if (!normalizedKey) {
+    return false;
+  }
+  if (ENV_ONLY_OPTION_KEYS.has(normalizedKey)) {
+    return true;
+  }
+  if (pluginType === 'source') {
+    return SINK_ONLY_OPTION_KEYS.has(normalizedKey);
+  }
+  if (pluginType === 'sink') {
+    return SOURCE_ONLY_OPTION_KEYS.has(normalizedKey);
+  }
+  if (pluginType === 'transform') {
+    if (
+      normalizedKey === 'plugin_input' ||
+      normalizedKey === 'source_table_name' ||
+      normalizedKey === 'plugin_output' ||
+      normalizedKey === 'result_table_name'
+    ) {
+      return false;
+    }
+    return (
+      SINK_ONLY_OPTION_KEYS.has(normalizedKey) ||
+      SOURCE_ONLY_OPTION_KEYS.has(normalizedKey)
+    );
+  }
+  return false;
+}
+
+export function filterScopedAssistOptions(
+  options: OptionRuleAssistOption[],
+  pluginType?: SyncPluginType | null,
+): OptionRuleAssistOption[] {
+  if (!pluginType || options.length === 0) {
+    return options;
+  }
+  const prefixSet = new Set<string>();
+  for (const option of options) {
+    if (!hasOptionRuleOrigin(option.origins)) {
+      continue;
+    }
+    for (const className of option.declared_classes || []) {
+      for (const prefix of resolveFactoryPackagePrefixes(className)) {
+        prefixSet.add(prefix);
+      }
+    }
+  }
+  const factoryPrefixes = Array.from(prefixSet);
+
+  return options.filter((option) => {
+    if (hasOptionRuleOrigin(option.origins)) {
+      return true;
+    }
+    const isSupplemental =
+      Boolean(option.advanced) ||
+      (option.origins || []).some(
+        (origin) => origin.trim().toUpperCase() === 'FIELD_SCAN',
+      );
+    if (!isSupplemental) {
+      return true;
+    }
+    if (isSupplementalKeyDisallowedForPluginType(pluginType, option.key)) {
+      return false;
+    }
+    const classes = option.declared_classes || [];
+    if (classes.length === 0) {
+      return true;
+    }
+    return classes.some((rawClass) => {
+      const className = rawClass.trim();
+      if (!className) {
+        return false;
+      }
+      if (
+        className.startsWith('org.apache.seatunnel.shade.') ||
+        className.startsWith('org.apache.seatunnel.engine.') ||
+        className === 'org.apache.seatunnel.api.options.EnvCommonOptions'
+      ) {
+        return false;
+      }
+      if (!matchesPluginRoleClassName(pluginType, className)) {
+        return false;
+      }
+      if (isSharedCommonClassForPluginType(pluginType, className)) {
+        return true;
+      }
+      if (factoryPrefixes.length > 0) {
+        return factoryPrefixes.some((prefix) => className.startsWith(prefix));
+      }
+      return true;
+    });
+  });
+}
+
+export function rankEnvOptionKeyCompletions(
+  catalogEnvOptions:
+    | Record<string, SyncPluginOptionDescriptor>
+    | undefined
+    | null,
+  envValues: Record<string, string | null>,
+): OptionKeyCompletionRank[] {
+  const merged = new Map<
+    string,
+    {
+      description?: string;
+      requiredMode?: string;
+      defaultValue?: string | number | boolean;
+      enumValues?: string[];
+      keywords?: string[];
+    }
+  >();
+
+  for (const [key, meta] of Object.entries(ENV_OPTION_METADATA)) {
+    merged.set(key, {
+      description: meta.description,
+      requiredMode: meta.requiredMode,
+      defaultValue: meta.defaultValue,
+      enumValues: meta.enumValues,
+      keywords: meta.keywords,
+    });
+  }
+
+  if (catalogEnvOptions) {
+    for (const [key, item] of Object.entries(catalogEnvOptions)) {
+      const optionKey = String(item?.key || key).trim();
+      if (!optionKey) {
+        continue;
+      }
+      const existing = merged.get(optionKey);
+      merged.set(optionKey, {
+        description: existing?.description || item?.description || undefined,
+        requiredMode: existing?.requiredMode || item?.required_mode || undefined,
+        defaultValue:
+          existing?.defaultValue !== undefined
+            ? existing.defaultValue
+            : (item?.default_value as string | number | boolean | undefined),
+        enumValues:
+          item?.enum_values && item.enum_values.length > 0
+            ? item.enum_values
+            : existing?.enumValues,
+        keywords: existing?.keywords,
+      });
+    }
+  }
+
+  const isStreaming =
+    String(envValues['job.mode'] || '').toUpperCase() === 'STREAMING';
+  const ranks: OptionKeyCompletionRank[] = [];
+
+  for (const [key, meta] of merged.entries()) {
+    const alreadyConfigured = envValues[key] !== undefined;
+    let sortBucket = 3;
+    let active = true;
+    if (isStreaming && STREAMING_PRIORITY_ENV_KEYS.has(key) && !alreadyConfigured) {
+      sortBucket = 0;
+      active = true;
+    } else if (
+      String(meta.requiredMode || '').toUpperCase() === 'REQUIRED' &&
+      !alreadyConfigured
+    ) {
+      sortBucket = 1;
+      active = true;
+    } else if (alreadyConfigured) {
+      sortBucket = 4;
+      active = false;
+    } else if (CORE_ENV_KEYS.has(key)) {
+      sortBucket = 2;
+      active = true;
+    } else {
+      sortBucket = 3;
+      active = false;
+    }
+    const filterTokens = [key, ...(meta.keywords || [])].filter(Boolean);
+    ranks.push({
+      key,
+      description: meta.description,
+      sortBucket,
+      active,
+      filterText: filterTokens.join(' '),
+      defaultValue: meta.defaultValue,
+      enumValues: meta.enumValues,
+    });
+  }
+
+  return ranks.sort((left, right) => {
+    if (left.sortBucket !== right.sortBucket) {
+      return left.sortBucket - right.sortBucket;
+    }
+    return left.key.localeCompare(right.key);
+  });
+}
+
 export function rankOptionKeyCompletions(
   schema: OptionRuleAssistSchema,
   values: Record<string, string | null>,
@@ -426,14 +884,10 @@ export function rankOptionKeyCompletions(
     }
   }
 
-  // 命中规则的 key 从「仅未命中」集合移除。
-  // Remove matched keys from unmatched-only set.
   for (const key of matchedKeys) {
     unmatchedOnlyKeys.delete(key);
   }
 
-  // CONDITIONAL 扁平字段：条件命中则 boost。
-  // Boost flat CONDITIONAL options when their expression matches.
   const conditionalBoost = new Set<string>();
   for (const option of schema.options || []) {
     if (
@@ -463,21 +917,15 @@ export function rankOptionKeyCompletions(
       sortBucket = 0;
       active = true;
     } else if (isRequired) {
-      // 绝对必填字段提升至 bucket 1，排在条件命中之后、普通与高级字段之前。
-      // Absolutely required options are boosted to bucket 1, ahead of regular/advanced options.
       sortBucket = 1;
       active = true;
     } else if (isAdvanced) {
-      // 引擎与基类扫描产生的高级内部字段降权排后，避免淹没核心连接器配置。
-      // Demote engine/base scanned advanced options so they do not drown core connector options.
       sortBucket = 4;
       active = false;
     } else if (anyMatched && unmatchedOnlyKeys.has(key)) {
       sortBucket = 5;
       active = false;
     } else if (!anyMatched && unmatchedOnlyKeys.has(key)) {
-      // 尚无模式命中时，子规则专有字段仍展示但靠后。
-      // Before a mode matches, keep nested-only keys but sort later.
       sortBucket = 4;
       active = false;
     }
@@ -497,10 +945,6 @@ export function rankOptionKeyCompletions(
   });
 }
 
-/**
- * 基于 valueConstraints + 条件必填，生成行内诊断。
- * Build inline diagnostics from valueConstraints and conditional required options.
- */
 export function buildOptionRuleDiagnostics(
   schema: OptionRuleAssistSchema,
   snapshot: PluginBlockSnapshot,
@@ -520,8 +964,6 @@ export function buildOptionRuleDiagnostics(
     );
   }
 
-  // 嵌套 conditionRules 内的值约束（仅条件命中时）。
-  // Nested value constraints under matched conditionRules only.
   for (const rule of schema.condition_rules || []) {
     if (!rule || typeof rule !== 'object') {
       continue;
@@ -533,8 +975,8 @@ export function buildOptionRuleDiagnostics(
     const optionRule = (record.optionRule ||
       record.option_rule ||
       {}) as Record<string, unknown>;
-    const nestedConstraints = optionRule.valueConstraints ||
-      optionRule.value_constraints;
+    const nestedConstraints =
+      optionRule.valueConstraints || optionRule.value_constraints;
     if (Array.isArray(nestedConstraints)) {
       for (const root of nestedConstraints) {
         collectValueConstraintDiagnostics(
@@ -544,11 +986,6 @@ export function buildOptionRuleDiagnostics(
           diagnostics,
         );
       }
-    }
-    for (const key of collectConditionRuleOptionKeys(record)) {
-      // 子规则 optionKeys 在此仅作补全；必填由 ConfigValidator 权威校验。
-      // Nested required presence is authoritative in ConfigValidator; skip hard missing here.
-      void key;
     }
   }
 
@@ -588,8 +1025,6 @@ function collectValueConstraintDiagnostics(
   if (!node || typeof node !== 'object' || depth > 32) {
     return;
   }
-  // 逐节检查 and 链上每个条件，避免整链失败时误报首个运算符。
-  // Check each node on an AND chain so failures point at the real operator.
   let current: unknown = node;
   let currentDepth = depth;
   while (current && typeof current === 'object' && currentDepth <= 32) {
@@ -630,8 +1065,6 @@ function collectValueConstraintDiagnostics(
         }
       }
     }
-    // OR 链：任一分枝失败都不应单独标红整条；仅展开 and!==false 的续链。
-    // For OR chains, do not mark each branch; only walk AND continuations.
     if (item.and === false) {
       break;
     }
@@ -695,51 +1128,140 @@ function describeFailedConstraint(item: Record<string, unknown>): string {
   }
 }
 
-/**
- * 判断光标是否在插件工厂块内、且处于「写 option key」区域（非赋值右侧）。
- * Whether cursor is inside a factory block writing an option key (not value side).
- */
+function resolveBraceDepthBeforeLine(
+  lines: string[],
+  startLine: number,
+  targetLineNumber: number,
+  initialDepth: number,
+): number {
+  let depth = initialDepth;
+  for (let lineNo = startLine + 1; lineNo < targetLineNumber; lineNo += 1) {
+    const cleaned = (lines[lineNo - 1] || '').replace(/#.*$/, '');
+    const opens = (cleaned.match(/\{/g) || []).length;
+    const closes = (cleaned.match(/\}/g) || []).length;
+    depth += opens - closes;
+  }
+  return depth;
+}
+
 export function resolveOptionKeyCompletionContext(
   content: string,
   lineNumber: number,
   column: number,
 ): {
   inKeyRegion: boolean;
+  scope: 'env' | 'plugin' | null;
   prefix: string;
   snapshot: PluginBlockSnapshot | null;
+  envSnapshot: EnvBlockSnapshot | null;
 } {
+  const lines = content.split('\n');
+  const rawLine = lines[lineNumber - 1] || '';
+  const line = rawLine.replace(/#.*$/, '');
+  const trimmedLine = line.trim();
+  const equalsIndex = line.indexOf('=');
+  const before = line.slice(0, Math.max(0, column - 1));
+  const prefixMatch = before.match(/(?:^|\s)([A-Za-z0-9_.-]*)$/);
+  const prefix = prefixMatch?.[1] || '';
+
+  const envSnapshot = extractEnvBlockSnapshot(content);
+  if (
+    envSnapshot &&
+    lineNumber >= envSnapshot.startLine &&
+    lineNumber <= envSnapshot.endLine
+  ) {
+    if (
+      lineNumber === envSnapshot.startLine ||
+      trimmedLine === '}' ||
+      (equalsIndex >= 0 && column > equalsIndex + 1)
+    ) {
+      return {
+        inKeyRegion: false,
+        scope: 'env',
+        prefix,
+        snapshot: null,
+        envSnapshot,
+      };
+    }
+    const depthBeforeLine = resolveBraceDepthBeforeLine(
+      lines,
+      envSnapshot.startLine,
+      lineNumber,
+      1,
+    );
+    if (depthBeforeLine !== 1) {
+      return {
+        inKeyRegion: false,
+        scope: 'env',
+        prefix,
+        snapshot: null,
+        envSnapshot,
+      };
+    }
+    return {
+      inKeyRegion: true,
+      scope: 'env',
+      prefix,
+      snapshot: null,
+      envSnapshot,
+    };
+  }
+
   const snapshots = extractPluginBlockSnapshots(content);
   const snapshot =
     snapshots.find(
       (item) => lineNumber >= item.startLine && lineNumber <= item.endLine,
     ) || null;
   if (!snapshot) {
-    return {inKeyRegion: false, prefix: '', snapshot: null};
+    return {
+      inKeyRegion: false,
+      scope: null,
+      prefix: '',
+      snapshot: null,
+      envSnapshot: null,
+    };
   }
-  const line =
-    content.split('\n')[lineNumber - 1]?.replace(/#.*$/, '') || '';
-  const equalsIndex = line.indexOf('=');
-  if (equalsIndex >= 0 && column > equalsIndex + 1) {
-    return {inKeyRegion: false, prefix: '', snapshot};
+  if (
+    lineNumber === snapshot.startLine ||
+    trimmedLine === '}' ||
+    (equalsIndex >= 0 && column > equalsIndex + 1)
+  ) {
+    return {
+      inKeyRegion: false,
+      scope: 'plugin',
+      prefix,
+      snapshot,
+      envSnapshot: null,
+    };
   }
-  const before = line.slice(0, Math.max(0, column - 1));
-  const prefixMatch = before.match(/(?:^|\s)([A-Za-z0-9_.-]*)$/);
-  const prefix = prefixMatch?.[1] || '';
-  // 工厂块首行 `FakeSource {` 不提供 key 补全。
-  // Skip key completion on the factory opening line.
-  if (lineNumber === snapshot.startLine) {
-    return {inKeyRegion: false, prefix, snapshot};
+  const depthBeforeLine = resolveBraceDepthBeforeLine(
+    lines,
+    snapshot.startLine,
+    lineNumber,
+    2,
+  );
+  if (depthBeforeLine !== 2) {
+    return {
+      inKeyRegion: false,
+      scope: 'plugin',
+      prefix,
+      snapshot,
+      envSnapshot: null,
+    };
   }
-  return {inKeyRegion: true, prefix, snapshot};
+  return {
+    inKeyRegion: true,
+    scope: 'plugin',
+    prefix,
+    snapshot,
+    envSnapshot: null,
+  };
 }
 
-/**
- * 从 Studio schema 缓存（含 __schema_meta__）还原辅助结构。
- * Rebuild assist schema from Studio cache including __schema_meta__.
- */
 export function toOptionRuleAssistSchema(
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Studio schema 缓存为动态 JSON / dynamic schema cache
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   cached: Record<string, any> | null | undefined,
+  pluginType?: SyncPluginType | null,
 ): OptionRuleAssistSchema {
   if (!cached) {
     return {options: []};
@@ -751,6 +1273,8 @@ export function toOptionRuleAssistSchema(
       continue;
     }
     const item = value as Record<string, unknown>;
+    const rawOrigins = item.origins;
+    const rawDeclaredClasses = item.declared_classes || item.declaredClasses;
     options.push({
       key: String(item.key || key),
       required_mode: item.required_mode
@@ -765,10 +1289,16 @@ export function toOptionRuleAssistSchema(
           : undefined,
       description: item.description ? String(item.description) : undefined,
       advanced: Boolean(item.advanced),
+      origins: Array.isArray(rawOrigins)
+        ? rawOrigins.map((entry) => String(entry))
+        : undefined,
+      declared_classes: Array.isArray(rawDeclaredClasses)
+        ? rawDeclaredClasses.map((entry) => String(entry))
+        : undefined,
     });
   }
   return {
-    options,
+    options: filterScopedAssistOptions(options, pluginType),
     value_constraints: Array.isArray(meta.value_constraints)
       ? meta.value_constraints
       : [],

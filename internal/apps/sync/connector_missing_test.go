@@ -25,8 +25,6 @@ import (
 	"testing"
 )
 
-// engineHTTPSinkMissing 是集群缺 HTTP 连接器时引擎 REST v2 的真实响应。
-// engineHTTPSinkMissing is the real engine REST v2 response when the cluster lacks the HTTP connector.
 const engineHTTPSinkMissing = `sync: submit job failed: status=500 body={"status":"fail","message":"FactoryException: ErrorCode:[API-06], ErrorDescription:[Factory initialize failed] - Unable to create a sink for identifier 'Http'."}`
 
 func TestClassifyEngineSubmitError(t *testing.T) {
@@ -42,9 +40,7 @@ func TestClassifyEngineSubmitError(t *testing.T) {
 		{name: "transform mixed case", err: errors.New("unable to create a Transform for identifier 'Sql'"), wantType: "transform", wantIdent: "Sql", wantMissed: true},
 		{name: "caused by plugin not found", err: errors.New("Unable to create a sink for identifier 'Http'. | caused by: RuntimeException: Plugin PluginIdentifier{engineType='seatunnel', pluginType='sink', pluginName='Http'} not found."), wantType: "sink", wantIdent: "Http", wantMissed: true},
 		{name: "caused by factory discovery miss", err: errors.New("Unable to create a source for identifier 'MySQL-CDC'. Caused by: FactoryException: Could not find any factory for identifier 'MySQL-CDC' that implements 'TableSourceFactory' in the classpath."), wantType: "source", wantIdent: "MySQL-CDC", wantMissed: true},
-		// API-06 外层措辞包着深层失败（如 JDBC 连不通）不是缺连接器，必须原样透传。
-		// A deeper failure wrapped in the API-06 wording (e.g. JDBC unreachable) is not a missing
-		// connector and must pass through unchanged.
+
 		{name: "caused by jdbc unreachable", err: errors.New("Source[0]-MySQL-CDC official tablePath resolution failed: FactoryException: ErrorCode:[API-06], ErrorDescription:[Factory initialize failed] - Unable to create a source for identifier 'MySQL-CDC'. | caused by: CatalogException: ErrorCode:[API-03], ErrorDescription:[Catalog initialize failed] - Failed connecting to the configured JDBC URL via JDBC.")},
 		{name: "caused by catalog table miss", err: errors.New("Unable to create a source for identifier 'MySQL-CDC'. | caused by: SeaTunnelException: Can not find catalog table with factoryId [MySQL]")},
 		{name: "other failure", err: errors.New("sync: submit job failed: status=500 body=plugin not found")},
@@ -76,8 +72,7 @@ func TestClassifyEngineSubmitError(t *testing.T) {
 }
 
 func TestClassifyEngineSubmitErrorKeepsUnknownOutcome(t *testing.T) {
-	// 结果未知必须原样返回：调用方要登记待确认作业，不能当成确定失败。
-	// Unknown outcomes must pass through: callers record a pending job instead of a definite failure.
+
 	unknown := newEngineCallUnknownError(errors.New(engineHTTPSinkMissing), "v2", "http://engine:8080", "http://engine:8080/submit-job")
 	if got := classifyEngineSubmitError(unknown); got != unknown {
 		t.Fatalf("unknown outcome must be returned unchanged, got %v", got)
@@ -111,9 +106,7 @@ func (s stubInstalledPlugins) ListInstalledPluginNames(context.Context, uint) ([
 func TestSubmitInstalledConnectorMapsToInitFailed(t *testing.T) {
 	service, engine, task := newOutcomeTestService(t, nil)
 	service.SetInstalledPluginProvider(stubInstalledPlugins{names: []string{"cdc-mysql", "jdbc"}})
-	// 裸 API-06 措辞但插件记录已安装：REST 剥掉了真实 cause，只能判定为初始化失败。
-	// Bare API-06 wording with the plugin recorded as installed: REST stripped the real cause,
-	// so this can only be an init failure.
+
 	engine.submitErr = errors.New("body=Unable to create a source for identifier 'MySQL-CDC'.")
 	_, err := service.SubmitTaskWithOptions(context.Background(), task.ID, 1, &SubmitOptions{})
 	if !errors.Is(err, ErrConnectorInitFailed) {
@@ -146,11 +139,11 @@ func TestConnectorIdentifierInstalled(t *testing.T) {
 		identifier string
 		want       bool
 	}{
-		{"MySQL-CDC", true}, // 词序不同也同名 / token order does not matter
+		{"MySQL-CDC", true},
 		{"Jdbc", true},
 		{"Http", false},
-		{"feishu", false},     // 子集不同名 / subset is not a match
-		{"Http-Feishu", true}, // 大小写无关 / case-insensitive
+		{"feishu", false},
+		{"Http-Feishu", true},
 		{"MySQL-CDC-Extra", false},
 	}
 	for _, tc := range cases {
@@ -158,4 +151,88 @@ func TestConnectorIdentifierInstalled(t *testing.T) {
 			t.Fatalf("identifier %q installed = %v, want %v", tc.identifier, got, tc.want)
 		}
 	}
+}
+
+type stubK8sVersionProvider struct {
+	isK8s bool
+}
+
+func (p stubK8sVersionProvider) GetClusterVersion(context.Context, uint) (string, error) {
+	return "3.1.0", nil
+}
+
+func (p stubK8sVersionProvider) IsKubernetesCluster(context.Context, uint) bool {
+	return p.isK8s
+}
+
+func TestSubmitBuiltinAndK8sConnectorErrorsDoNotMisclassifyAsMissing(t *testing.T) {
+	t.Run("builtin connector bare API-06 maps to init failed even without plugin list", func(t *testing.T) {
+		for _, spec := range []struct {
+			ident string
+			kind  string
+		}{
+			{ident: "FakeSource", kind: "source"},
+			{ident: "Console", kind: "sink"},
+			{ident: "Assert", kind: "sink"},
+		} {
+			service, engine, task := newOutcomeTestService(t, nil)
+			engine.submitErr = errors.New("sync: submit job failed: status=500 body={\"status\":\"fail\",\"message\":\"FactoryException: ErrorCode:[API-06], ErrorDescription:[Factory initialize failed] - Unable to create a " + spec.kind + " for identifier '" + spec.ident + "'.\"}")
+			_, err := service.SubmitTaskWithOptions(context.Background(), task.ID, 1, &SubmitOptions{})
+			if !errors.Is(err, ErrConnectorInitFailed) {
+				t.Fatalf("%s: want ErrConnectorInitFailed, got %v", spec.ident, err)
+			}
+			if errors.Is(err, ErrConnectorMissing) {
+				t.Fatalf("%s: must not report ErrConnectorMissing", spec.ident)
+			}
+		}
+	})
+
+	t.Run("k8s cluster with empty installed plugins maps bare API-06 to init failed", func(t *testing.T) {
+		service, engine, task := newOutcomeTestService(t, nil)
+		service.SetClusterVersionProvider(stubK8sVersionProvider{isK8s: true})
+		service.SetInstalledPluginProvider(stubInstalledPlugins{names: nil})
+		engine.submitErr = errors.New("sync: submit job failed: status=500 body={\"status\":\"fail\",\"message\":\"FactoryException: ErrorCode:[API-06], ErrorDescription:[Factory initialize failed] - Unable to create a source for identifier 'Jdbc'.\"}")
+		_, err := service.SubmitTaskWithOptions(context.Background(), task.ID, 1, &SubmitOptions{})
+		if !errors.Is(err, ErrConnectorInitFailed) {
+			t.Fatalf("k8s bare API-06 must map to ErrConnectorInitFailed, got %v", err)
+		}
+		if errors.Is(err, ErrConnectorMissing) {
+			t.Fatal("k8s bare API-06 must not report ErrConnectorMissing")
+		}
+	})
+
+	t.Run("empty installed plugin list on bare API-06 maps to init failed", func(t *testing.T) {
+		service, engine, task := newOutcomeTestService(t, nil)
+		service.SetInstalledPluginProvider(stubInstalledPlugins{names: []string{}})
+		engine.submitErr = errors.New(engineHTTPSinkMissing)
+		_, err := service.SubmitTaskWithOptions(context.Background(), task.ID, 1, &SubmitOptions{})
+		if !errors.Is(err, ErrConnectorInitFailed) {
+			t.Fatalf("empty installed plugins bare API-06 must map to ErrConnectorInitFailed, got %v", err)
+		}
+	})
+
+	t.Run("option rule validation error passes through without missing classification", func(t *testing.T) {
+		service, engine, task := newOutcomeTestService(t, nil)
+		service.SetClusterVersionProvider(stubK8sVersionProvider{isK8s: true})
+		raw := errors.New("FactoryException: ErrorCode:[API-06] - Unable to create a source for identifier 'FakeSource'. OptionValidationException: int.min must <= int.max")
+		engine.submitErr = raw
+		_, err := service.SubmitTaskWithOptions(context.Background(), task.ID, 1, &SubmitOptions{})
+		if err != raw {
+			t.Fatalf("option validation error must pass through unchanged, got %v", err)
+		}
+		if errors.Is(err, ErrConnectorMissing) {
+			t.Fatal("option validation error must not report ErrConnectorMissing")
+		}
+	})
+
+	t.Run("explicit caused by plugin not found stays missing", func(t *testing.T) {
+		service, engine, task := newOutcomeTestService(t, nil)
+		service.SetClusterVersionProvider(stubK8sVersionProvider{isK8s: true})
+		service.SetInstalledPluginProvider(stubInstalledPlugins{names: []string{}})
+		engine.submitErr = errors.New("Unable to create a source for identifier 'Iceberg'. | caused by: RuntimeException: Plugin PluginIdentifier{engineType='seatunnel', pluginType='source', pluginName='Iceberg'} not found.")
+		_, err := service.SubmitTaskWithOptions(context.Background(), task.ID, 1, &SubmitOptions{})
+		if !errors.Is(err, ErrConnectorMissing) {
+			t.Fatalf("explicit plugin not found must stay ErrConnectorMissing, got %v", err)
+		}
+	})
 }

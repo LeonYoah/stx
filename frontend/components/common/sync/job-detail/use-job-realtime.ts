@@ -21,8 +21,6 @@ import {useEffect, useRef, useState} from 'react';
 import services from '@/lib/services';
 import type {SyncJobPlanDag, SyncJobRealtime} from '@/lib/services/sync';
 
-// 轮询间隔与引擎采集桶（5 秒）对齐。
-// Poll interval aligned with the engine collection bucket (5s).
 export const REALTIME_POLL_MS = 5000;
 
 export interface JobRealtimeState {
@@ -32,11 +30,6 @@ export interface JobRealtimeState {
   error: string | null;
 }
 
-/**
- * 拉取作业实时指标：enabled 为假（如不在拓扑页签）时不请求；运行中每 5 秒轮询，页面不可见时暂停，回到可见立即刷新。
- * Fetch job realtime metrics: nothing is requested while disabled (e.g. off the topology tab); running jobs poll
- * every 5s, pausing while the page is hidden and refreshing as soon as it becomes visible again.
- */
 export function useJobRealtime(jobId: number | null, enabled: boolean, running: boolean): JobRealtimeState {
   const [state, setState] = useState<JobRealtimeState>({data: null, loading: true, refreshing: false, error: null});
   const loadedRef = useRef(false);
@@ -105,8 +98,6 @@ export function useJobRealtime(jobId: number | null, enabled: boolean, running: 
   return state;
 }
 
-// 计划 DAG 会话缓存：同一作业在一次页面会话内只解析一次，抽屉提供手动刷新。
-// Plan DAG session cache: each job is resolved once per page session; the drawer offers a manual refresh.
 const planDagCache = new Map<number, SyncJobPlanDag>();
 
 export interface JobPlanDagState {
@@ -116,10 +107,6 @@ export interface JobPlanDagState {
   refresh: () => void;
 }
 
-/**
- * 打开详情时后台读取计划 DAG，不阻塞拓扑首屏；结果按作业缓存。
- * Load the plan DAG in the background when the detail opens without blocking the topology; results are cached per job.
- */
 export function useJobPlanDag(jobId: number | null, enabled: boolean): JobPlanDagState {
   const [data, setData] = useState<SyncJobPlanDag | null>(() => (jobId ? planDagCache.get(jobId) ?? null : null));
   const [loading, setLoading] = useState(false);
@@ -134,6 +121,9 @@ export function useJobPlanDag(jobId: number | null, enabled: boolean): JobPlanDa
     if (cached && nonce === 0) {
       setData(cached);
       setError(null);
+      return;
+    }
+    if (typeof services.sync?.getJobPlanDag !== 'function') {
       return;
     }
     const controller = new AbortController();

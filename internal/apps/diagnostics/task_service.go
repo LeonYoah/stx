@@ -111,7 +111,7 @@ func (s *Service) CreateDiagnosticTask(ctx context.Context, req *CreateDiagnosti
 		return nil, err
 	}
 
-	nodeTargets, err := s.buildDiagnosticTaskNodeTargets(ctx, clusterID, requestedNodeIDs)
+	nodeTargets, err := s.buildDiagnosticTaskNodeTargets(ctx, clusterID, requestedNodeIDs, options)
 	if err != nil {
 		return nil, err
 	}
@@ -121,7 +121,6 @@ func (s *Service) CreateDiagnosticTask(ctx context.Context, req *CreateDiagnosti
 	initialStepCode := resolveInitialDiagnosticTaskStep(planSteps, options)
 	lookbackMinutes := req.LookbackMinutes
 	if lookbackMinutes < minInspectionLookbackMinutes || lookbackMinutes > maxInspectionLookbackMinutes {
-		// 0 或非法值时回退到默认巡检窗口，后续可根据来源巡检窗口进一步细化。
 		lookbackMinutes = 0
 	}
 	task := &DiagnosticTask{
@@ -161,6 +160,7 @@ func (s *Service) CreateDiagnosticTask(ctx context.Context, req *CreateDiagnosti
 	}
 
 	nodes := make([]*DiagnosticNodeExecution, 0, len(nodeTargets))
+	seenNodeRoles := make(map[string]int, len(nodeTargets))
 	for _, target := range nodeTargets {
 		nodes = append(nodes, &DiagnosticNodeExecution{
 			ClusterNodeID: target.ClusterNodeID,
@@ -168,7 +168,7 @@ func (s *Service) CreateDiagnosticTask(ctx context.Context, req *CreateDiagnosti
 			HostID:        target.HostID,
 			HostName:      target.HostName,
 			HostIP:        target.HostIP,
-			Role:          target.Role,
+			Role:          uniqueDiagnosticNodeExecutionRole(seenNodeRoles, target.HostID, target.Role),
 			AgentID:       target.AgentID,
 			InstallDir:    target.InstallDir,
 			Status:        DiagnosticTaskStatusPending,
@@ -213,8 +213,6 @@ func (s *Service) CreateDiagnosticTask(ctx context.Context, req *CreateDiagnosti
 	return result, nil
 }
 
-// GetDiagnosticTaskDetail returns one diagnostics task with related steps and node executions.
-// GetDiagnosticTaskDetail 返回单个诊断任务及其关联步骤和节点执行。
 func (s *Service) GetDiagnosticTaskDetail(ctx context.Context, taskID uint) (*DiagnosticTask, error) {
 	if s == nil || s.repo == nil {
 		return nil, ErrDiagnosticsRepositoryUnavailable
@@ -222,8 +220,6 @@ func (s *Service) GetDiagnosticTaskDetail(ctx context.Context, taskID uint) (*Di
 	return s.repo.GetDiagnosticTaskByID(ctx, taskID)
 }
 
-// ListDiagnosticTasks returns paginated diagnostics task summaries.
-// ListDiagnosticTasks 返回分页诊断任务摘要列表。
 func (s *Service) ListDiagnosticTasks(ctx context.Context, filter *DiagnosticTaskListFilter) ([]*DiagnosticTaskSummary, int64, error) {
 	if s == nil || s.repo == nil {
 		return nil, 0, ErrDiagnosticsRepositoryUnavailable
@@ -231,8 +227,6 @@ func (s *Service) ListDiagnosticTasks(ctx context.Context, filter *DiagnosticTas
 	return s.repo.ListDiagnosticTasks(ctx, filter)
 }
 
-// ListDiagnosticTaskSteps returns all steps of one diagnostics task.
-// ListDiagnosticTaskSteps 返回单个诊断任务的全部步骤。
 func (s *Service) ListDiagnosticTaskSteps(ctx context.Context, taskID uint) ([]*DiagnosticTaskStep, error) {
 	if s == nil || s.repo == nil {
 		return nil, ErrDiagnosticsRepositoryUnavailable
@@ -240,8 +234,6 @@ func (s *Service) ListDiagnosticTaskSteps(ctx context.Context, taskID uint) ([]*
 	return s.repo.ListDiagnosticTaskSteps(ctx, taskID)
 }
 
-// ListDiagnosticNodeExecutions returns node executions of one diagnostics task.
-// ListDiagnosticNodeExecutions 返回单个诊断任务的节点执行列表。
 func (s *Service) ListDiagnosticNodeExecutions(ctx context.Context, taskID uint) ([]*DiagnosticNodeExecution, error) {
 	if s == nil || s.repo == nil {
 		return nil, ErrDiagnosticsRepositoryUnavailable
@@ -249,8 +241,6 @@ func (s *Service) ListDiagnosticNodeExecutions(ctx context.Context, taskID uint)
 	return s.repo.ListDiagnosticNodeExecutions(ctx, taskID)
 }
 
-// AppendDiagnosticStepLog appends one diagnostics task log and publishes a streaming event.
-// AppendDiagnosticStepLog 追加一条诊断任务日志并发布事件流更新。
 func (s *Service) AppendDiagnosticStepLog(ctx context.Context, log *DiagnosticStepLog) error {
 	if s == nil || s.repo == nil {
 		return ErrDiagnosticsRepositoryUnavailable
@@ -262,8 +252,6 @@ func (s *Service) AppendDiagnosticStepLog(ctx context.Context, log *DiagnosticSt
 	return nil
 }
 
-// ListDiagnosticStepLogs lists diagnostics task logs with filters and pagination.
-// ListDiagnosticStepLogs 按过滤条件分页查询诊断任务日志。
 func (s *Service) ListDiagnosticStepLogs(ctx context.Context, filter *DiagnosticTaskLogFilter) ([]*DiagnosticStepLog, int64, error) {
 	if s == nil || s.repo == nil {
 		return nil, 0, ErrDiagnosticsRepositoryUnavailable
@@ -271,8 +259,6 @@ func (s *Service) ListDiagnosticStepLogs(ctx context.Context, filter *Diagnostic
 	return s.repo.ListDiagnosticStepLogs(ctx, filter)
 }
 
-// UpdateDiagnosticTask updates one diagnostics task and publishes a streaming event.
-// UpdateDiagnosticTask 更新诊断任务并发布事件流更新。
 func (s *Service) UpdateDiagnosticTask(ctx context.Context, task *DiagnosticTask) error {
 	if s == nil || s.repo == nil {
 		return ErrDiagnosticsRepositoryUnavailable
@@ -285,8 +271,6 @@ func (s *Service) UpdateDiagnosticTask(ctx context.Context, task *DiagnosticTask
 	return nil
 }
 
-// UpdateDiagnosticTaskStep updates one diagnostics task step and publishes a streaming event.
-// UpdateDiagnosticTaskStep 更新诊断任务步骤并发布事件流更新。
 func (s *Service) UpdateDiagnosticTaskStep(ctx context.Context, step *DiagnosticTaskStep) error {
 	if s == nil || s.repo == nil {
 		return ErrDiagnosticsRepositoryUnavailable
@@ -299,8 +283,6 @@ func (s *Service) UpdateDiagnosticTaskStep(ctx context.Context, step *Diagnostic
 	return nil
 }
 
-// UpdateDiagnosticNodeExecution updates one diagnostics node execution and publishes a streaming event.
-// UpdateDiagnosticNodeExecution 更新诊断节点执行并发布事件流更新。
 func (s *Service) UpdateDiagnosticNodeExecution(ctx context.Context, node *DiagnosticNodeExecution) error {
 	if s == nil || s.repo == nil {
 		return ErrDiagnosticsRepositoryUnavailable
@@ -313,7 +295,7 @@ func (s *Service) UpdateDiagnosticNodeExecution(ctx context.Context, node *Diagn
 	return nil
 }
 
-func (s *Service) buildDiagnosticTaskNodeTargets(ctx context.Context, clusterID uint, selectedNodeIDs []uint) (DiagnosticTaskNodeTargets, error) {
+func (s *Service) buildDiagnosticTaskNodeTargets(ctx context.Context, clusterID uint, selectedNodeIDs []uint, options DiagnosticTaskOptions) (DiagnosticTaskNodeTargets, error) {
 	if s.clusterService == nil {
 		return nil, fmt.Errorf("%w: cluster service is unavailable", ErrInvalidDiagnosticTaskRequest)
 	}
@@ -321,7 +303,13 @@ func (s *Service) buildDiagnosticTaskNodeTargets(ctx context.Context, clusterID 
 	if err != nil {
 		return nil, err
 	}
+	if clusterInfo.Capabilities().IsKubernetes {
+		return s.buildK8sDiagnosticTaskTargets(ctx, clusterInfo, options)
+	}
 	if len(clusterInfo.Nodes) == 0 {
+		if !diagnosticTaskRequiresNodeTargets(options) && len(selectedNodeIDs) == 0 {
+			return DiagnosticTaskNodeTargets{}, nil
+		}
 		return nil, fmt.Errorf("%w: cluster has no managed nodes", ErrInvalidDiagnosticTaskRequest)
 	}
 

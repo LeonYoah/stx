@@ -33,31 +33,15 @@ import (
 	"github.com/LeonYoah/stx/internal/pkg/promquery"
 )
 
-// detailQueryKind 标记面板表达式的取样语义，决定长步长时怎么调整窗口。
-// detailQueryKind marks a panel expression's sampling semantics, driving how the window
-// adapts to coarse steps.
 type detailQueryKind int
 
 const (
-	// detailGaugeAvg 是均值语义的仪表面板：步长超过 5m 时包 avg_over_time（默认零值）。
-	// detailGaugeAvg is a mean-semantics gauge panel: wrapped in avg_over_time once the step
-	// exceeds 5m (the zero value so most queries stay unannotated).
 	detailGaugeAvg detailQueryKind = iota
-	// detailGaugeMax 是峰值语义的仪表面板（CDC 延迟、队列积压）：步长超过 5m 时包 max_over_time。
-	// detailGaugeMax is a peak-semantics gauge panel (CDC delay, queue backlog): wrapped in
-	// max_over_time once the step exceeds 5m.
 	detailGaugeMax
-	// detailRate 是计数器速率：窗口取 max(5m, step)，长步长覆盖整个取样间隔。
-	// detailRate is a counter rate: the window becomes max(5m, step) so coarse steps cover
-	// the whole sampling interval.
 	detailRate
-	// detailRaw 原样执行，不做步长适配（如已自带窗口的表达式）。
-	// detailRaw runs verbatim with no step adaptation (e.g. expressions with their own windows).
 	detailRaw
 )
 
-// adaptDetailExpr 按取样语义把表达式适配到给定步长。
-// adaptDetailExpr adapts an expression to the given step per its sampling semantics.
 func adaptDetailExpr(kind detailQueryKind, expr string, step int) string {
 	switch kind {
 	case detailRate:
@@ -71,28 +55,19 @@ func adaptDetailExpr(kind detailQueryKind, expr string, step int) string {
 	}
 }
 
-// detailQuery 是面板里的一条查询：dimLabel 非空时序列名取样本该标签（如 pool / gc / type），
-// 否则用固定维度名 dim（如 current / rx）。
-// detailQuery is one query inside a panel: when dimLabel is set the series name comes from that
-// sample label (pool / gc / type…); otherwise the fixed dimension name dim is used (current / rx…).
 type detailQuery struct {
 	dim      string
 	dimLabel string
 	kind     detailQueryKind
-	expr     string // %[1]s 为公共 selector / %[1]s is the shared selector
+	expr     string
 }
 
-// detailPanel 是细节分组里的一张图：若干 detailQuery 合并成一个单位一致的面板。
-// detailPanel is one chart inside a detail group: several detailQueries merged into one unit-consistent panel.
 type detailPanel struct {
 	key     string
-	unit    string // bytes|percent|count|per_second|ms
+	unit    string
 	queries []detailQuery
 }
 
-// clusterDetailGroups 定义五个细节分组的面板与查询；全部原始表达式，不新增录制规则。
-// clusterDetailGroups defines the panels and queries of the five detail groups; all raw expressions,
-// no new recording rules.
 var clusterDetailGroups = map[string][]detailPanel{
 	"jvm": {
 		{key: "heap_pools", unit: "bytes", queries: []detailQuery{
@@ -133,14 +108,12 @@ var clusterDetailGroups = map[string][]detailPanel{
 		{key: "pool", unit: "count", queries: []detailQuery{
 			{dim: "size", expr: `max by (instance) (job_thread_pool_poolSize{%[1]s})`},
 			{dim: "active", expr: `max by (instance) (job_thread_pool_activeCount{%[1]s})`},
-			// 队列积压按峰值取样。/ Queued backlog samples peak semantics.
 			{dim: "queued", kind: detailGaugeMax, expr: `max by (instance) (job_thread_pool_queueTaskCount{%[1]s})`},
 		}},
 		{key: "reject", unit: "per_second", queries: []detailQuery{
 			{dim: "reject", kind: detailRate, expr: `sum by (instance) (rate(job_thread_pool_rejection_total{%[1]s}[5m]))`},
 		}},
 		{key: "op_latency", unit: "ms", queries: []detailQuery{
-			// 延迟是峰值语义：长窗口保住尖刺。/ Latency is peak semantics: long windows keep spikes.
 			{dim: "request_slot", kind: detailGaugeMax, expr: `max by (instance) (request_slot_operation_last_invocation_latency_ms{%[1]s})`},
 			{dim: "report_metrics", kind: detailGaugeMax, expr: `max by (instance) (report_metrics_operation_last_invocation_latency_ms{%[1]s})`},
 		}},
@@ -151,13 +124,6 @@ var clusterDetailGroups = map[string][]detailPanel{
 			{dim: "total", expr: `max by (instance) (hazelcast_partition_partitionCount{%[1]s})`},
 			{dim: "active", expr: `max by (instance) (hazelcast_partition_activePartition{%[1]s})`},
 		}},
-		// members 面板在 fillDetail 里补参考线：node_count 对照 DB 节点数；序列按 cluster_id
-		// 聚合（无 instance 标签），装配时把集群名填进 Instance，否则「全部集群」下全是
-		// 「 · members」无法分辨。
-		// The members panel gets its reference line in fillDetail: node_count vs the DB node
-		// count. Series aggregate by cluster_id (no instance label) — the assembly step fills
-		// Instance with the cluster name, otherwise "all clusters" renders rows of
-		// " · members" with nothing telling them apart.
 		{key: "members", unit: "count", queries: []detailQuery{
 			{dim: "members", expr: `max by (cluster_id) (node_count{%[1]s})`},
 		}},
@@ -170,22 +136,12 @@ var clusterDetailGroups = map[string][]detailPanel{
 			{dimLabel: "store", expr: `sum by (instance, store) (engine_state_store_local_backup_entries{%[1]s})`},
 		}},
 		{key: "store_heap", unit: "bytes", queries: []detailQuery{
-			// 只画按节点汇总的总量：13 个 store × 节点数的明细噪音太大，关注的是
-			// 状态堆占用是否持续增长。/ Only the per-node total is charted: 13 stores ×
-			// nodes of detail is noise — what matters is whether the state heap keeps growing.
 			{dim: "total", expr: `sum by (instance) (engine_state_store_local_heap_cost_bytes{%[1]s})`},
 		}},
 	},
 	"proc": {
 		{key: "offheap", unit: "bytes", queries: []detailQuery{
 			{dim: "rss", expr: `max by (instance) (process_resident_memory_bytes{%[1]s})`},
-			// 堆外 = 非堆已用 + direct/mapped buffer（JVM 口径的堆外总量，天然非负）。
-			// 不取 RSS − 已提交堆：-Xms 大且未开 AlwaysPreTouch 时，已提交的堆页
-			// 未必真正驻留，RSS 会小于 committed 而算出负数。
-			// Off-heap = non-heap used + direct/mapped buffers (the JVM-defined
-			// off-heap total, inherently non-negative). RSS − committed heap is not
-			// used: with a large -Xms and no AlwaysPreTouch, committed heap pages are
-			// not yet resident and RSS < committed yields a negative series.
 			{dim: "offheap", expr: `sum by (instance) (jvm_memory_bytes_used{%[1]s, area="nonheap"}) + on (instance) sum by (instance) (jvm_buffer_pool_used_bytes{%[1]s})`},
 		}},
 		{key: "fds", unit: "count", queries: []detailQuery{
@@ -202,17 +158,12 @@ var clusterDetailGroups = map[string][]detailPanel{
 	},
 }
 
-// DetailSeries 是细节面板的一条序列：Instance 决定颜色，Label 是维度名（图例）。
-// DetailSeries is one series inside a detail panel: Instance picks the color, Label is the legend name.
 type DetailSeries struct {
 	Instance string       `json:"instance"`
 	Label    string       `json:"label"`
 	Points   [][2]float64 `json:"points"`
 }
 
-// DetailPanel 是细节分组的一张图：单位 + 按节点（可带维度）的序列 + 可选参考线。
-// DetailPanel is one chart in a detail group: a unit, per-node (optionally per-dimension) series and
-// an optional reference line.
 type DetailPanel struct {
 	Key       string         `json:"key"`
 	Unit      string         `json:"unit"`
@@ -220,17 +171,12 @@ type DetailPanel struct {
 	Series    []DetailSeries `json:"series"`
 }
 
-// DetailEvent 是趋势上的事件标注：节点重启（启动时刻前移）或集群成员数变化。
-// DetailEvent is a marker on the trends: a node restart (start time moving forward) or a cluster
-// membership change.
 type DetailEvent struct {
 	TsMs  int64  `json:"ts_ms"`
-	Kind  string `json:"kind"` // node_restart|members_change
+	Kind  string `json:"kind"`
 	Label string `json:"label"`
 }
 
-// ClusterDetail 是 GET /api/v1/dashboard/home/clusters/detail 的返回。
-// ClusterDetail is the payload of GET /api/v1/dashboard/home/clusters/detail.
 type ClusterDetail struct {
 	Source        string        `json:"source"`
 	Reason        string        `json:"reason,omitempty"`
@@ -244,8 +190,6 @@ type ClusterDetail struct {
 	PartialErrors []string      `json:"partial_errors,omitempty"`
 }
 
-// detailTask 是一条并发执行的面板查询。
-// detailTask is one panel query run concurrently.
 type detailTask struct {
 	panel int
 	dim   string
@@ -255,8 +199,34 @@ type detailTask struct {
 	err   error
 }
 
-// GetClusterDetail 生成一个细节分组的面板数据；只加载请求的那一组（懒加载）。
-// GetClusterDetail builds the panels of one detail group; only the requested group is loaded (lazy).
+func (s *ClusterDashboardService) resolveSchedMembersReference(ctx context.Context, clusterID uint) (float64, bool) {
+	if s.clusters == nil || clusterID == 0 {
+		return 0, false
+	}
+	c := s.lookupCluster(ctx, clusterID)
+	if c != nil {
+		caps := c.Capabilities()
+		if !caps.HasPersistentNodes && !caps.HasRuntimePods {
+			return 0, false
+		}
+	}
+	if getter, ok := s.clusters.(clusterStatusGetter); ok {
+		if status, err := getter.GetStatus(ctx, clusterID); err == nil && status != nil {
+			return float64(status.TotalNodes), true
+		}
+	}
+	if c != nil && c.Capabilities().IsKubernetes {
+		if pods, ok, err := s.listK8sRuntimePods(ctx, c); ok && err == nil {
+			return float64(len(pods)), true
+		}
+		return 0, false
+	}
+	if nodes, err := s.clusters.GetNodes(ctx, clusterID); err == nil {
+		return float64(len(nodes)), true
+	}
+	return 0, false
+}
+
 func (s *ClusterDashboardService) GetClusterDetail(ctx context.Context, clusterID uint, rangeKey string, custom *promquery.Window, group string) (*ClusterDetail, error) {
 	now := s.now().UTC()
 	rangeName, start, end, err := promquery.ResolveWindow(rangeKey, custom, alignPresetNow(now, custom))
@@ -288,9 +258,6 @@ func (s *ClusterDashboardService) GetClusterDetail(ctx context.Context, clusterI
 			tasks = append(tasks, &detailTask{panel: p, dim: q.dim, dimL: q.dimLabel, query: fmt.Sprintf(adaptDetailExpr(q.kind, q.expr, step), sel)})
 		}
 	}
-	// 事件检测与面板同批并发：启动时刻 / 成员数两条 range 序列，Go 侧差分。
-	// Event detection shares the same concurrent batch: the start-time and member-count range
-	// series are diffed in Go.
 	restartTask := &detailTask{panel: -1, query: fmt.Sprintf(`max by (instance) (process_start_time_seconds{%s})`, sel)}
 	memberTask := &detailTask{panel: -2, query: fmt.Sprintf(`max by (cluster_id) (node_count{%s})`, sel)}
 	tasks = append(tasks, restartTask, memberTask)
@@ -305,11 +272,6 @@ func (s *ClusterDashboardService) GetClusterDetail(ctx context.Context, clusterI
 	}
 	wg.Wait()
 
-	// cluster_id → 集群名：members 面板的图例与 members_change 事件都要带上集群身份，
-	// 否则「全部集群」视图里多条 members 序列同名、事件也说不清是哪个集群。
-	// cluster_id → cluster name: both the members-panel legend and members_change events
-	// carry cluster identity — otherwise the "all clusters" view shows identically named
-	// members series and events that say nothing about which cluster changed.
 	clusterNames := map[string]string{}
 	if s.clusters != nil {
 		if items, _, err := s.clusters.List(ctx, &cluster.ClusterFilter{Page: 1, PageSize: 1000}); err == nil {
@@ -319,14 +281,19 @@ func (s *ClusterDashboardService) GetClusterDetail(ctx context.Context, clusterI
 				}
 			}
 		}
+		if clusterID > 0 {
+			key := strconv.FormatUint(uint64(clusterID), 10)
+			if _, ok := clusterNames[key]; !ok {
+				if c := s.lookupCluster(ctx, clusterID); c != nil {
+					clusterNames[key] = c.Name
+				}
+			}
+		}
 	}
 	clusterName := func(cid string) string {
 		if name := strings.TrimSpace(clusterNames[cid]); name != "" {
 			return name
 		}
-		// 找不到名字时回退 #<id>，与读写量图例的 `#3` 风格一致，避免中文界面混入英文。
-		// Fall back to #<id> when the name is unknown — same style as the volume legend
-		// (`#3`) so a Chinese UI doesn't leak an English "cluster" prefix.
 		return "#" + cid
 	}
 
@@ -349,9 +316,6 @@ func (s *ClusterDashboardService) GetClusterDetail(ctx context.Context, clusterI
 					}
 				}
 				instance := strings.TrimSpace(serie.Metric["instance"])
-				// members 序列无 instance（按 cluster_id 聚合）→ 用集群名顶替。
-				// members series carry no instance (aggregated by cluster_id) → fill in the
-				// cluster name.
 				if instance == "" {
 					if cid := strings.TrimSpace(serie.Metric["cluster_id"]); cid != "" {
 						instance = clusterName(cid)
@@ -379,15 +343,12 @@ func (s *ClusterDashboardService) GetClusterDetail(ctx context.Context, clusterI
 		out.PartialErrors = append(out.PartialErrors, "event_members")
 	}
 	out.Events = detailEvents(restartTask.out, memberTask.out, clusterName)
-	// members 面板的参考线 = 该集群 DB 登记的节点数，用于对照 Hazelcast 成员数。
-	// The members panel's reference line is the cluster's node count from the DB, to compare
-	// against the Hazelcast member count.
-	if group == "sched" && s.clusters != nil && clusterID > 0 {
-		if nodes, err := s.clusters.GetNodes(ctx, clusterID); err == nil {
-			total := float64(len(nodes))
+	if group == "sched" && clusterID > 0 {
+		if total, ok := s.resolveSchedMembersReference(ctx, clusterID); ok {
 			for i := range out.Panels {
 				if out.Panels[i].Key == "members" {
-					out.Panels[i].Reference = &total
+					v := total
+					out.Panels[i].Reference = &v
 				}
 			}
 		}
@@ -395,11 +356,6 @@ func (s *ClusterDashboardService) GetClusterDetail(ctx context.Context, clusterI
 	return out, nil
 }
 
-// detailEvents 对两条 range 序列做差分：启动时刻上升记节点重启，成员数变化记成员变更；
-// 成员事件带上集群名前缀（clusterName 为 nil 时退回 "cluster <id>"）。
-// detailEvents diffs two range series: a rising start time marks a node restart, a member-count
-// change marks a membership change; member events carry the cluster name prefix (a nil
-// clusterName falls back to "cluster <id>").
 func detailEvents(startSeries, memberSeries []promquery.Series, clusterName func(string) string) []DetailEvent {
 	if clusterName == nil {
 		clusterName = func(cid string) string { return "cluster " + cid }
@@ -430,20 +386,14 @@ func detailEvents(startSeries, memberSeries []promquery.Series, clusterName func
 	return events
 }
 
-// ClusterDetailHandler 处理集群细节分组接口。
-// ClusterDetailHandler serves the cluster detail endpoint.
 type ClusterDetailHandler struct {
 	service *ClusterDashboardService
 }
 
-// NewClusterDetailHandler 创建集群细节处理器。
-// NewClusterDetailHandler creates the cluster detail handler.
 func NewClusterDetailHandler(service *ClusterDashboardService) *ClusterDetailHandler {
 	return &ClusterDetailHandler{service: service}
 }
 
-// GetClusterDetail 返回一个细节分组（懒加载：只查该组的指标）。
-// GetClusterDetail returns one detail group (lazy: only that group's metrics are queried).
 // @Summary 首页集群细节分组（JVM / GC 线程 / 调度 Hazelcast / 状态存储 / 进程网络）
 // @Tags Dashboard
 // @Produce json

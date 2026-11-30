@@ -31,8 +31,6 @@ var (
 	commandPartPattern = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 )
 
-// Validate 检查操作登记表和特殊路由例外是否满足公共契约。
-// Validate checks whether the operation registry and special-route exceptions satisfy the shared contract.
 func Validate(specs []OperationSpec, exceptions []RouteException) error {
 	var validationErrors []error
 	ids := make(map[string]struct{}, len(specs))
@@ -102,7 +100,7 @@ func Validate(specs []OperationSpec, exceptions []RouteException) error {
 				validationErrors = append(validationErrors, fmt.Errorf("%s impact message is empty", prefix))
 			}
 		}
-		if err := validateInputs(spec.Input); err != nil {
+		if err := validateInputs(spec); err != nil {
 			validationErrors = append(validationErrors, fmt.Errorf("%s: %w", prefix, err))
 		}
 		if err := validateExample(spec); err != nil {
@@ -160,9 +158,34 @@ func validateRoute(method string, route string) (string, error) {
 	return normalizedMethod + " " + normalizedRoute, nil
 }
 
-func validateInputs(inputs []InputSpec) error {
-	seen := make(map[string]struct{}, len(inputs))
-	for _, input := range inputs {
+var reservedCLIFlags = map[string]struct{}{
+	"namespace":       {},
+	"request-file":    {},
+	"confirm":         {},
+	"idempotency-key": {},
+	"confirmation-id": {},
+	"output":          {},
+	"format":          {},
+	"pick":            {},
+	"help":            {},
+}
+
+func EffectiveFlagName(input InputSpec) string {
+	if flag := strings.TrimSpace(input.Flag); flag != "" {
+		return flag
+	}
+	if input.Location == InputBody {
+		return strings.ReplaceAll(strings.TrimSpace(input.Name), "_", "-")
+	}
+	return strings.TrimSpace(input.Name)
+}
+
+func validateInputs(spec OperationSpec) error {
+	seen := make(map[string]struct{}, len(spec.Input))
+	seenFlags := make(map[string]struct{}, len(spec.Input))
+	hasOpaqueBody := false
+	hasNamedBody := false
+	for _, input := range spec.Input {
 		name := strings.TrimSpace(input.Name)
 		if name == "" {
 			return errors.New("input name is empty")
@@ -178,9 +201,52 @@ func validateInputs(inputs []InputSpec) error {
 		if input.Repeated && input.Location != InputQuery {
 			return fmt.Errorf("input %q can only be repeated at query location", name)
 		}
+		switch strings.TrimSpace(input.Type) {
+		case "", "string", "int", "bool":
+		default:
+			return fmt.Errorf("input %q has invalid type %q", name, input.Type)
+		}
+		isOpaqueBody := input.Location == InputBody && name == "request"
+		if input.Location == InputBody {
+			if isOpaqueBody {
+				hasOpaqueBody = true
+			} else {
+				hasNamedBody = true
+			}
+		}
+		if (strings.TrimSpace(input.Flag) != "" || len(input.Aliases) > 0) &&
+			input.Location != InputQuery && !(input.Location == InputBody && !isOpaqueBody) {
+			return fmt.Errorf("input %q cannot declare CLI flag or aliases at location %q", name, input.Location)
+		}
+		if spec.GeneratedCLI && (input.Location == InputQuery || (input.Location == InputBody && !isOpaqueBody)) {
+			primary := EffectiveFlagName(input)
+			if _, reserved := reservedCLIFlags[primary]; reserved {
+				return fmt.Errorf("input %q flag %q collides with reserved CLI flag", name, primary)
+			}
+			if _, duplicate := seenFlags[primary]; duplicate {
+				return fmt.Errorf("duplicate CLI flag %q", primary)
+			}
+			seenFlags[primary] = struct{}{}
+			for _, alias := range input.Aliases {
+				trimmed := strings.TrimSpace(alias)
+				if trimmed == "" {
+					return fmt.Errorf("input %q has empty CLI alias", name)
+				}
+				if _, reserved := reservedCLIFlags[trimmed]; reserved {
+					return fmt.Errorf("input %q alias %q collides with reserved CLI flag", name, trimmed)
+				}
+				if _, duplicate := seenFlags[trimmed]; duplicate {
+					return fmt.Errorf("duplicate CLI flag alias %q", trimmed)
+				}
+				seenFlags[trimmed] = struct{}{}
+			}
+		}
 		if strings.TrimSpace(input.Description) == "" {
 			return fmt.Errorf("input %q has no description", name)
 		}
+	}
+	if spec.GeneratedCLI && hasOpaqueBody && hasNamedBody {
+		return errors.New("cannot combine opaque request body with named body fields")
 	}
 	return nil
 }

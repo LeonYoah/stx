@@ -113,7 +113,7 @@ roleRef:
 }
 
 func writeManagerRoleRules(b *strings.Builder, opts MinimalRBACOptions) {
-	b.WriteString(`  # --- 核心运行时与部署必选权限 / Core runtime & deploy permissions ---
+	b.WriteString(`  # --- Core runtime and deployment permissions ---
   - apiGroups: [""]
     resources: ["pods"]
     verbs: ["get", "list"]

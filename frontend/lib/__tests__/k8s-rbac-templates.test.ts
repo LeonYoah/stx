@@ -173,7 +173,7 @@ metadata:
   name: stx-role
   namespace: seatunnel-prod
 rules:
-  # --- 核心运行时与部署必选权限 / Core runtime & deploy permissions ---
+  # --- Core runtime and deployment permissions ---
   - apiGroups: [""]
     resources: ["pods"]
     verbs: ["get", "list"]

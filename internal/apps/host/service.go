@@ -557,7 +557,7 @@ func (s *Service) Delete(ctx context.Context, id uint) error {
 	}
 	if host.HostType == HostTypeKubernetes && strings.TrimSpace(host.K8sAuthMode) == string(k8s.AuthModeInCluster) {
 		if err := writeLocalClusterDismissedMarker(); err != nil {
-			logger.WarnF(ctx, "[Host] 写入本集群忽略标记失败: %v / write local-cluster dismissed marker failed: %v", err, err)
+			logger.WarnF(ctx, "[Host] write local-cluster dismissed marker failed: %v", err)
 		}
 	}
 	if s.onHostDeleted != nil {

@@ -252,11 +252,11 @@ func Serve() {
 					defer cancel()
 					registeredHost, err := hostService.EnsureLocalCluster(registerCtx, false)
 					if err != nil {
-						logger.WarnF(registerCtx, "[API] 本集群自动登记失败: %v / auto-register local cluster failed: %v", err, err)
+						logger.WarnF(registerCtx, "[API] auto-register local cluster failed: %v", err)
 						return
 					}
 					if registeredHost != nil {
-						logger.InfoF(registerCtx, "[API] 本集群自动登记完成: %s (id=%d) / auto-registered local cluster host", registeredHost.Name, registeredHost.ID)
+						logger.InfoF(registerCtx, "[API] auto-registered local cluster host: %s (id=%d)", registeredHost.Name, registeredHost.ID)
 					}
 				}()
 			}

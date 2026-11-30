@@ -75,7 +75,7 @@ function managerRoleRules(options?: ControlPlaneK8sRbacOptions): string {
   } = options || {};
 
   const blocks: string[] = [
-    `  # --- 核心运行时与部署必选权限 / Core runtime & deploy permissions ---
+    `  # --- Core runtime and deployment permissions ---
   - apiGroups: [""]
     resources: ["pods"]
     verbs: ["get", "list"]

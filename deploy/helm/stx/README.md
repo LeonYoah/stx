@@ -4,8 +4,10 @@ STX 是 SeaTunnel 的运维管理平台。本 Chart 将 STX 部署到 Kubernetes
 
 ## 1. 前置条件
 
-- Kubernetes ≥ 1.23（用到 `lookup` 函数与 EndpointSlice，更低版本未经测试）
-- Helm ≥ 3.8（OCI registry 支持，`< 3.8` 需 `HELM_EXPERIMENTAL_OCI=1`）
+- Kubernetes 最低版本（1.23 及以下未经完整回归测试）：
+  - 仅部署 STX 及管理 Session 集群：≥ 1.18（不开 Chart Ingress）；启用 Chart Ingress（`networking.k8s.io/v1`）需 ≥ 1.19
+  - 使用 K8s Application 模式（依赖 `Job.spec.suspend` 与 `ttlSecondsAfterFinished`）：需 ≥ 1.22（1.24+ 全量 GA）
+- Helm ≥ 3.8（用到 `lookup` 函数与 OCI registry 支持，`< 3.8` 需 `HELM_EXPERIMENTAL_OCI=1`）
 - 集群有默认 StorageClass（持久化默认开启）；若无，用 `--set persistence.enabled=false`（数据不持久）
 - 镜像默认从 `ghcr.io` 拉取；国内环境见第 4 节
 

@@ -129,6 +129,7 @@ export function JobCleanupRuleFields({
         data-testid={`${testIdPrefix}-basic-summary`}
       >
         {basicSummary}
+        {customized ? ` ${t('basicSummaryAdjusted')}` : null}
       </p>
       <CollapsiblePrimitive.Root
         open={advancedOpen}

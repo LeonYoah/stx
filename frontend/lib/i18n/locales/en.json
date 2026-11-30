@@ -5845,7 +5845,8 @@
       "basicSummaryNoMinKeep": "Finished jobs older than {days} days are removed. Running jobs are never touched.",
       "basicSummaryOff": "Jobs are not removed by age.",
       "advanced": "Advanced: per status, count, preview",
-      "advancedCustomized": "Adjusted"
+      "advancedCustomized": "Adjusted",
+      "basicSummaryAdjusted": "Some statuses or counts have their own rules under Advanced."
     }
   },
   "workbenchStudio": {

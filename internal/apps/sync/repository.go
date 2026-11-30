@@ -757,7 +757,7 @@ func (r *Repository) GetPreviewJobInstanceByPlatformOrEngineJobID(ctx context.Co
 
 // UpdateJobInstance updates one job instance.
 func (r *Repository) UpdateJobInstance(ctx context.Context, instance *JobInstance) error {
-	result := r.db.WithContext(ctx).Save(instance)
+	result := r.db.WithContext(ctx).Model(instance).Select("*").Updates(instance)
 	if result.Error != nil {
 		return result.Error
 	}

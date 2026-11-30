@@ -92,7 +92,8 @@ export function HomeDashboard() {
         }
         const hostList = result.data?.hosts ?? [];
         setHasBareMetalHosts(
-          hostList.some((item) => item.host_type !== HostType.KUBERNETES),
+          hostList.length === 0 ||
+            hostList.some((item) => item.host_type !== HostType.KUBERNETES),
         );
       });
     } else {

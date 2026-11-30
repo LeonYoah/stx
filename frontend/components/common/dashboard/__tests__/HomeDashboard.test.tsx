@@ -196,6 +196,23 @@ describe('HomeDashboard Hosts tab visibility', () => {
     });
   });
 
+  it('shows the Hosts tab before the first host is onboarded', async () => {
+    getHostsSafe.mockResolvedValue({
+      success: true,
+      data: {total: 0, hosts: []},
+    });
+
+    render(
+      <NextIntlClientProvider locale='zh' messages={zh} timeZone='UTC'>
+        <HomeDashboard />
+      </NextIntlClientProvider>,
+    );
+
+    expect(
+      await screen.findByRole('tab', {name: zh.dashboard.home.tabs.hosts}),
+    ).toBeInTheDocument();
+  });
+
   it('shows the Hosts tab when bare-metal hosts exist', async () => {
     getHostsSafe.mockResolvedValue({
       success: true,

@@ -246,6 +246,7 @@ test.describe('kubernetes host onboarding & dual-SA split', () => {
     await expect(page.getByTestId('k8s-step-1')).toBeVisible();
     await expect(page.locator('#k8s_default_service_account')).toHaveCount(0);
 
+    await page.getByTestId('k8s-step1-optional-toggle').click();
     await page.getByTestId('k8s-access-mode-external').click();
     await expect(
       page.getByText(/API Server（状态与日志）|API Server \(status & logs\)/i),

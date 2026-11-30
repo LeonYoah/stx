@@ -1013,6 +1013,9 @@ export function DataSyncStudio() {
     setJobTableSeenJobs(new Map());
   }, [selectedNodeId, setJobTableSelection]);
   useEffect(() => {
+    if (jobTableList.items.length === 0) {
+      return;
+    }
     setJobTableSeenJobs((prev) => {
       const next = new Map(prev);
       jobTableList.items.forEach((job) => next.set(job.id, job));

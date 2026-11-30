@@ -14,7 +14,6 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-
 package migrator
 
 import (
@@ -25,18 +24,26 @@ import (
 	"gorm.io/gorm"
 )
 
-// backfillDiagnosticsReportAutoPolicyIDs 回填存量巡检报告的 auto_policy_id：
-// 历史自动触发报告只在 auto_trigger_reason 里写 "policy:<id>|<细节>" 前缀，
-// 这里按 id 游标分批解析前缀写回；解析失败的行跳过，重跑幂等。
-// backfillDiagnosticsReportAutoPolicyIDs backfills auto_policy_id on stored
-// inspection reports: legacy auto-triggered rows only carry a
-// "policy:<id>|<detail>" prefix in auto_trigger_reason, so this parses that
-// prefix in id-cursor batches. Unparseable rows are skipped and reruns are idempotent.
+const diagnosticsReportAutoPolicyBackfillMigrationName = "diagnostics_report_auto_policy_backfill_v1"
+
 func backfillDiagnosticsReportAutoPolicyIDs(database *gorm.DB) error {
 	if database == nil || !database.Migrator().HasTable(&diagnostics.ClusterInspectionReport{}) {
 		return nil
 	}
+	if err := database.AutoMigrate(&SchemaFlag{}); err != nil {
+		return err
+	}
+	applied, err := schemaMigrationApplied(database, diagnosticsReportAutoPolicyBackfillMigrationName)
+	if err != nil || applied {
+		return err
+	}
+	if err := backfillPendingDiagnosticsReportAutoPolicyIDs(database); err != nil {
+		return err
+	}
+	return markSchemaMigrationApplied(database, diagnosticsReportAutoPolicyBackfillMigrationName, "backfill auto_policy_id from auto_trigger_reason")
+}
 
+func backfillPendingDiagnosticsReportAutoPolicyIDs(database *gorm.DB) error {
 	const batchSize = 500
 	var lastID uint
 	for {
@@ -67,8 +74,6 @@ func backfillDiagnosticsReportAutoPolicyIDs(database *gorm.DB) error {
 	}
 }
 
-// parseAutoTriggerPolicyID 提取 "policy:<id>|..." 前缀里的策略 ID。
-// parseAutoTriggerPolicyID extracts the policy id from a "policy:<id>|..." prefix.
 func parseAutoTriggerPolicyID(reason string) (uint, bool) {
 	trimmed := strings.TrimSpace(reason)
 	if !strings.HasPrefix(trimmed, "policy:") {

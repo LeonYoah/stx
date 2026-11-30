@@ -309,3 +309,26 @@ func (r *Repository) ExistsByName(ctx context.Context, name string) (bool, error
 	}
 	return count > 0, nil
 }
+
+func (r *Repository) GetAgentEndpointSetting(ctx context.Context) (*AgentEndpointSetting, error) {
+	if r == nil || r.db == nil {
+		return &AgentEndpointSetting{ID: agentEndpointSingletonID}, nil
+	}
+	var setting AgentEndpointSetting
+	err := r.db.WithContext(ctx).Where("id = ?", agentEndpointSingletonID).First(&setting).Error
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return &AgentEndpointSetting{ID: agentEndpointSingletonID}, nil
+		}
+		return &AgentEndpointSetting{ID: agentEndpointSingletonID}, err
+	}
+	return &setting, nil
+}
+
+func (r *Repository) SaveAgentEndpointSetting(ctx context.Context, setting *AgentEndpointSetting) error {
+	if setting == nil {
+		return nil
+	}
+	setting.ID = agentEndpointSingletonID
+	return r.db.WithContext(ctx).Save(setting).Error
+}

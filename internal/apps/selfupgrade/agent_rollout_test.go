@@ -350,6 +350,64 @@ func TestHandleAgentReadyCatchesUpOfflineNode(t *testing.T) {
 	}
 }
 
+func TestRolloutOutdatedAgentsFromBundledLibInKubernetes(t *testing.T) {
+	t.Setenv("KUBERNETES_SERVICE_HOST", "10.96.0.1")
+	dir := t.TempDir()
+	libDir := filepath.Join(dir, "lib")
+	agentLibDir := filepath.Join(libDir, "agent")
+	if err := os.MkdirAll(agentLibDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(agentLibDir, "stx-agent-linux-amd64"), []byte("new-agent-bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(libDir, "stx-java-proxy-v3.jar"), []byte("new-proxy-jar"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	s := NewService(filepath.Join(dir, "data"))
+	s.mockMode = false
+	s.agentLibDir = agentLibDir
+	s.SetRolloutOptions(RolloutOptions{
+		Concurrency:      2,
+		CommandTimeout:   2 * time.Second,
+		ReconnectTimeout: 2 * time.Second,
+		PollInterval:     10 * time.Millisecond,
+	})
+
+	fleet := newFakeFleet(
+		FleetNode{HostID: 10, HostName: "vm-1", IPAddress: "10.0.1.10", AgentID: "agent-10", Version: "0.0.1", OS: "linux", Arch: "amd64", Online: true},
+		FleetNode{HostID: 11, HostName: "vm-2", IPAddress: "10.0.1.11", AgentID: "agent-11", Version: "0.0.1", OS: "linux", Arch: "amd64", Online: false},
+	)
+	s.SetAgentFleet(fleet)
+
+	task, err := s.RolloutOutdatedAgents(context.Background(), RolloutAgentsRequest{Mode: ExecModeApply})
+	if err != nil {
+		t.Fatalf("RolloutOutdatedAgents failed: %v", err)
+	}
+	if task.Kind != "agent_rollout" {
+		t.Fatalf("expected kind=agent_rollout, got %s", task.Kind)
+	}
+	waitTask(t, s, task.ID, StatusSucceeded, 5*time.Second)
+
+	finished, err := s.GetTask(task.ID)
+	if err != nil {
+		t.Fatalf("GetTask: %v", err)
+	}
+	node10 := nodeByHost(finished.AgentNodes, 10)
+	if node10.Status != NodeUpgradeSucceeded || node10.ProxyStatus != ProxyUpdated {
+		t.Fatalf("expected vm-1 agent+proxy updated from bundled lib, got %+v", node10)
+	}
+	node11 := nodeByHost(finished.AgentNodes, 11)
+	if node11.Status != NodeUpgradeOffline {
+		t.Fatalf("expected offline vm-2 queued for catch-up, got %+v", node11)
+	}
+	hist := s.ListHistory()
+	if len(hist) == 0 || hist[0].Mode != "agent_rollout" || hist[0].DeploymentType != "kubernetes" {
+		t.Fatalf("unexpected rollout history: %+v", hist)
+	}
+}
+
 func TestDryRunListsAgentPlanWithoutChanges(t *testing.T) {
 	fleet := newFakeFleet(
 		FleetNode{HostID: 1, AgentID: "a1", Version: "1.0.0", Online: true},

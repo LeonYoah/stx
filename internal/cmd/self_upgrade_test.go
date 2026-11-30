@@ -535,3 +535,55 @@ func TestSelfUpgradeImportConfirmationRequired(t *testing.T) {
 		t.Fatalf("uploads=%d confirmID=%s", uploads, gotConfirmID)
 	}
 }
+
+func TestSelfUpgradeRolloutAgents(t *testing.T) {
+	old := selfUpgradeTaskPollInterval
+	selfUpgradeTaskPollInterval = 5 * time.Millisecond
+	defer func() { selfUpgradeTaskPollInterval = old }()
+
+	var rolloutCalled bool
+	var gotConfirm string
+	var gotDryRun bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/capabilities":
+			writeSelfUpgradeCapabilities(t, w, "self_upgrade.agents.rollout", "R1")
+		case "/api/v1/self-upgrade/agents/rollout":
+			rolloutCalled = true
+			gotConfirm = r.Header.Get("X-STX-Confirm")
+			var body struct {
+				DryRun bool `json:"dry_run"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			gotDryRun = body.DryRun
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"id": "rollout-1", "status": "upgrading"}})
+		case "/api/v1/self-upgrade/tasks/rollout-1":
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"id": "rollout-1", "status": "succeeded"}})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	stdout, stderr := &bytes.Buffer{}, &bytes.Buffer{}
+	if code := executeCommand(NewRootCommand(), []string{
+		"self-upgrade", "rollout-agents", "--server", server.URL,
+	}, stdout, stderr); code == 0 {
+		t.Fatalf("rollout-agents without --confirm exit = 0")
+	}
+	if rolloutCalled {
+		t.Fatalf("rollout-agents must not call API without --confirm")
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	exitCode := executeCommand(NewRootCommand(), []string{
+		"self-upgrade", "rollout-agents", "--confirm", "--dry-run", "--wait", "--timeout", "2s", "--server", server.URL,
+	}, stdout, stderr)
+	if exitCode != 0 {
+		t.Fatalf("rollout-agents exit = %d stderr=%s", exitCode, stderr.String())
+	}
+	if !rolloutCalled || gotConfirm != "true" || !gotDryRun {
+		t.Fatalf("unexpected rollout call: called=%v confirm=%q dryRun=%v", rolloutCalled, gotConfirm, gotDryRun)
+	}
+}

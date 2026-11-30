@@ -50,6 +50,13 @@ func selfUpgradeOperationSpecs() []OperationSpec {
 				{Name: "apply", Location: InputBody, Description: "Deprecated: legacy flag, equivalent to mode=apply when mode is omitted"},
 			},
 			"stx self-upgrade execute", true),
+		selfUpgradeOp("self_upgrade.agents.rollout", []string{"self-upgrade", "rollout-agents"}, "Sync outdated VM Agents and Java Proxy jars to match the running control plane version",
+			"POST", "/api/v1/self-upgrade/agents/rollout", RiskR2, "Pushes the control plane's bundled stx-agent binary and stx-java-proxy jars to outdated Agent hosts and restarts only STX Agent/Proxy processes without touching SeaTunnel jobs.",
+			[]InputSpec{
+				{Name: "mode", Location: InputBody, Description: "Execution mode: apply (default) or dry_run"},
+				{Name: "dry_run", Location: InputBody, Description: "Rehearse without modifying any Agent host"},
+			},
+			"stx self-upgrade rollout-agents --confirm", true),
 		selfUpgradeOp("self_upgrade.task.get", []string{"self-upgrade", "task", "get"}, "Get an STX self-upgrade task",
 			"GET", "/api/v1/self-upgrade/tasks/:id", RiskR0, "", taskIDInput,
 			"stx self-upgrade task get task-123 --wait --timeout 6m", false),

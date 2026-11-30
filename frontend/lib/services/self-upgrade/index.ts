@@ -24,6 +24,7 @@ export type {
   ExecutionMode,
   ProcessRestart,
   RestartPlanInfo,
+  RolloutAgentsPayload,
   StageState,
   StatusResponse,
   StepState,

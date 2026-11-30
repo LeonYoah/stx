@@ -41,6 +41,10 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       terminationGracePeriodSeconds: 30
+      {{- if or (and .Values.mysql .Values.mysql.enabled) (and .Values.postgresql .Values.postgresql.enabled) }}
+      initContainers:
+        {{- include "stx.dbWaitInitContainer" (dict "root" . "image" (printf "%s/%s:%s" .Values.image.registry .Values.image.backend (include "stx.imageTag" .))) | nindent 8 }}
+      {{- end }}
       containers:
         - name: backend
           image: "{{ .Values.image.registry }}/{{ .Values.image.backend }}:{{ include "stx.imageTag" . }}"
@@ -73,8 +77,15 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /opt/stx/data
-            - name: lib
-              mountPath: /opt/stx/lib
+            - name: data
+              mountPath: /opt/stx/lib/packages
+              subPath: lib/packages
+            - name: data
+              mountPath: /opt/stx/lib/plugins
+              subPath: lib/plugins
+            - name: data
+              mountPath: /opt/stx/logs
+              subPath: logs
       volumes:
         - name: data
           {{- if .Values.persistence.enabled }}
@@ -83,8 +94,6 @@ spec:
           {{- else }}
           emptyDir: {}
           {{- end }}
-        - name: lib
-          emptyDir: {}
       {{- with .Values.backend.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

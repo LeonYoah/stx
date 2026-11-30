@@ -20,9 +20,12 @@
 package agent
 
 import (
+	"context"
 	"fmt"
 	"github.com/LeonYoah/stx/internal/pkg/locale"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -37,87 +40,39 @@ import (
 
 var stxJavaProxyVersionPattern = regexp.MustCompile(`^[0-9A-Za-z._-]+$`)
 
-// Handler provides HTTP handlers for Agent distribution operations.
-// Handler 提供 Agent 分发操作的 HTTP 处理器。
+type EndpointResolver func(ctx context.Context, requestOrigin string) (httpURL string, grpcAddr string)
+
 type Handler struct {
-	// controlPlaneAddr is the address of the Control Plane for Agent to connect.
-	// controlPlaneAddr 是 Agent 连接的 Control Plane 地址。
-	controlPlaneAddr string
-
-	// agentBinaryDir is the directory containing Agent binary files.
-	// agentBinaryDir 是包含 Agent 二进制文件的目录。
-	agentBinaryDir string
-
-	// stxJavaProxyJarPath is the path to the packaged stx-java-proxy thin jar.
-	// stxJavaProxyJarPath 是 stx-java-proxy 薄 jar 的打包路径。
-	stxJavaProxyJarPath string
-
-	// stxJavaProxyScriptPath is the path to the packaged stx-java-proxy launcher script.
-	// stxJavaProxyScriptPath 是 stx-java-proxy 启动脚本的打包路径。
+	controlPlaneAddr       string
+	agentBinaryDir         string
+	stxJavaProxyJarPath    string
 	stxJavaProxyScriptPath string
-
-	// grpcPort is the gRPC port for Agent to connect.
-	// grpcPort 是 Agent 连接的 gRPC 端口。
-	grpcPort string
-
-	// heartbeatInterval is the heartbeat interval in seconds from Control Plane config.
-	// heartbeatInterval 是来自 Control Plane 配置的心跳间隔（秒）。
-	heartbeatInterval int
-
-	// tlsEnabled indicates whether Control Plane gRPC TLS is enabled.
-	// tlsEnabled 表示 Control Plane gRPC TLS 是否已启用。
-	tlsEnabled bool
-
-	// caFile is the local CA certificate path for Agent trust (empty when TLS is off).
-	// caFile 是供 Agent 信任的本地 CA 证书路径（TLS 关闭时为空）。
-	caFile string
+	grpcPort               string
+	grpcExternalAddr       string
+	heartbeatInterval      int
+	tlsEnabled             bool
+	caFile                 string
+	endpointResolver       EndpointResolver
 }
 
-// HandlerConfig holds configuration for the Agent Handler.
-// HandlerConfig 保存 Agent Handler 的配置。
 type HandlerConfig struct {
-	// ControlPlaneAddr is the address of the Control Plane.
-	// ControlPlaneAddr 是 Control Plane 的地址。
-	ControlPlaneAddr string
-
-	// AgentBinaryDir is the directory containing Agent binary files.
-	// AgentBinaryDir 是包含 Agent 二进制文件的目录。
-	AgentBinaryDir string
-
-	// STXJavaProxyJarPath is the path to the packaged stx-java-proxy thin jar.
-	// STXJavaProxyJarPath 是 stx-java-proxy 薄 jar 的打包路径。
-	STXJavaProxyJarPath string
-
-	// STXJavaProxyScriptPath is the path to the packaged stx-java-proxy launcher script.
-	// STXJavaProxyScriptPath 是 stx-java-proxy 启动脚本的打包路径。
+	ControlPlaneAddr       string
+	AgentBinaryDir         string
+	STXJavaProxyJarPath    string
 	STXJavaProxyScriptPath string
-
-	// GRPCPort is the gRPC port for Agent connections.
-	// GRPCPort 是 Agent 连接的 gRPC 端口。
-	GRPCPort string
-
-	// HeartbeatInterval is the heartbeat interval in seconds.
-	// HeartbeatInterval 是心跳间隔（秒）。
-	HeartbeatInterval int
-
-	// TLSEnabled indicates whether Control Plane gRPC TLS is enabled.
-	// TLSEnabled 表示 Control Plane gRPC TLS 是否已启用。
-	TLSEnabled bool
-
-	// CAFile is the local path to the CA certificate Agents should trust.
-	// CAFile 是 Agent 应信任的 CA 证书本地路径。
-	CAFile string
+	GRPCPort               string
+	GRPCExternalAddr       string
+	HeartbeatInterval      int
+	TLSEnabled             bool
+	CAFile                 string
+	EndpointResolver       EndpointResolver
 }
 
-// NewHandler creates a new Handler instance.
-// NewHandler 创建一个新的 Handler 实例。
 func NewHandler(cfg *HandlerConfig) *Handler {
 	if cfg == nil {
 		cfg = &HandlerConfig{}
 	}
 
-	// Set defaults
-	// 设置默认值
 	if cfg.ControlPlaneAddr == "" {
 		cfg.ControlPlaneAddr = config.Config.App.Addr
 	}
@@ -134,7 +89,7 @@ func NewHandler(cfg *HandlerConfig) *Handler {
 		cfg.GRPCPort = "50051"
 	}
 	if cfg.HeartbeatInterval <= 0 {
-		cfg.HeartbeatInterval = 10 // Default 10 seconds
+		cfg.HeartbeatInterval = 10
 	}
 
 	return &Handler{
@@ -143,9 +98,11 @@ func NewHandler(cfg *HandlerConfig) *Handler {
 		stxJavaProxyJarPath:    cfg.STXJavaProxyJarPath,
 		stxJavaProxyScriptPath: cfg.STXJavaProxyScriptPath,
 		grpcPort:               cfg.GRPCPort,
+		grpcExternalAddr:       strings.TrimSpace(cfg.GRPCExternalAddr),
 		heartbeatInterval:      cfg.HeartbeatInterval,
 		tlsEnabled:             cfg.TLSEnabled,
 		caFile:                 cfg.CAFile,
+		endpointResolver:       cfg.EndpointResolver,
 	}
 }
 
@@ -176,11 +133,10 @@ func (h *Handler) GetInstallScript(c *gin.Context) {
 		}
 	}
 
-	// Use InstallScriptGenerator to generate the install script
-	// 使用 InstallScriptGenerator 生成安装脚本
+	controlPlaneURL, grpcAddr := h.resolveScriptEndpoints(c)
 	generator, err := NewInstallScriptGenerator(&InstallScriptConfig{
-		ControlPlaneAddr:  h.getControlPlaneURL(),
-		GRPCAddr:          h.getGRPCAddr(),
+		ControlPlaneAddr:  controlPlaneURL,
+		GRPCAddr:          grpcAddr,
 		HeartbeatInterval: h.heartbeatInterval,
 		TLSEnabled:        h.tlsEnabled,
 		HostID:            hostID,
@@ -541,42 +497,84 @@ func (h *Handler) serveStaticAssetDownload(
 	logger.InfoF(c.Request.Context(), "[Agent] %s downloaded: %s", logLabel, assetPath)
 }
 
-// ==================== Helper Methods 辅助方法 ====================
+func (h *Handler) resolveScriptEndpoints(c *gin.Context) (string, string) {
+	controlPlaneURL := h.getControlPlaneURL()
+	grpcAddr := h.getGRPCAddr()
+	if h.endpointResolver != nil && c != nil {
+		resolvedHTTP, resolvedGRPC := h.endpointResolver(c.Request.Context(), extractRequestOrigin(c.Request))
+		if strings.TrimSpace(resolvedHTTP) != "" {
+			controlPlaneURL = strings.TrimRight(strings.TrimSpace(resolvedHTTP), "/")
+		}
+		if strings.TrimSpace(resolvedGRPC) != "" {
+			grpcAddr = strings.TrimSpace(resolvedGRPC)
+		}
+	}
+	return controlPlaneURL, grpcAddr
+}
 
-// getControlPlaneURL returns the full URL of the Control Plane.
-// getControlPlaneURL 返回 Control Plane 的完整 URL。
+func extractRequestOrigin(req *http.Request) string {
+	if req == nil {
+		return ""
+	}
+	host := strings.TrimSpace(req.Header.Get("X-Forwarded-Host"))
+	if idx := strings.Index(host, ","); idx >= 0 {
+		host = strings.TrimSpace(host[:idx])
+	}
+	if host == "" {
+		host = strings.TrimSpace(req.Header.Get("X-Original-Host"))
+	}
+	if host == "" {
+		host = strings.TrimSpace(req.Host)
+	}
+	if host == "" {
+		return ""
+	}
+	proto := strings.TrimSpace(req.Header.Get("X-Forwarded-Proto"))
+	if idx := strings.Index(proto, ","); idx >= 0 {
+		proto = strings.TrimSpace(proto[:idx])
+	}
+	if proto != "http" && proto != "https" {
+		if req.TLS != nil {
+			proto = "https"
+		} else {
+			proto = "http"
+		}
+	}
+	return proto + "://" + host
+}
+
 func (h *Handler) getControlPlaneURL() string {
-	addr := h.controlPlaneAddr
+	addr := strings.TrimRight(strings.TrimSpace(h.controlPlaneAddr), "/")
 	if addr == "" {
 		addr = "localhost:8080"
 	}
-
-	// Add http:// prefix if not present
-	// 如果没有 http:// 前缀则添加
 	if !strings.HasPrefix(addr, "http://") && !strings.HasPrefix(addr, "https://") {
 		addr = "http://" + addr
 	}
-
 	return addr
 }
 
-// getGRPCAddr returns the gRPC address for Agent connection.
-// getGRPCAddr 返回 Agent 连接的 gRPC 地址。
 func (h *Handler) getGRPCAddr() string {
-	// Extract host from control plane address
-	// 从 Control Plane 地址提取主机
-	addr := h.controlPlaneAddr
-	addr = strings.TrimPrefix(addr, "http://")
-	addr = strings.TrimPrefix(addr, "https://")
-
-	// Remove port if present
-	// 如果存在端口则移除
+	if h.grpcExternalAddr != "" {
+		return h.grpcExternalAddr
+	}
+	raw := strings.TrimSpace(h.controlPlaneAddr)
+	if raw == "" {
+		return fmt.Sprintf(":%s", h.grpcPort)
+	}
+	if !strings.HasPrefix(raw, "http://") && !strings.HasPrefix(raw, "https://") {
+		raw = "http://" + raw
+	}
+	if parsed, err := url.Parse(raw); err == nil && parsed.Hostname() != "" {
+		return net.JoinHostPort(parsed.Hostname(), h.grpcPort)
+	}
+	addr := strings.TrimPrefix(strings.TrimPrefix(h.controlPlaneAddr, "http://"), "https://")
+	if idx := strings.Index(addr, "/"); idx != -1 {
+		addr = addr[:idx]
+	}
 	if idx := strings.Index(addr, ":"); idx != -1 {
 		addr = addr[:idx]
 	}
-
-	// Add gRPC port
-	// 添加 gRPC 端口
 	return fmt.Sprintf("%s:%s", addr, h.grpcPort)
 }
 

@@ -22,6 +22,8 @@ import (
 	"reflect"
 	"testing"
 
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/rest"
 )
 
@@ -52,13 +54,15 @@ func TestDetectLocalRuntime(t *testing.T) {
 		t.Setenv("KUBERNETES_SERVICE_HOST", "10.96.0.1")
 		t.Setenv("STX_POD_NAMESPACE", "stx-system")
 		t.Setenv("STX_SERVICE_ACCOUNT", "stx")
+		t.Setenv("STX_HELM_RELEASE", "my-stx")
+		t.Setenv("STX_GRPC_SERVICE_NAME", "my-stx-grpc")
 		t.Setenv("STX_K8S_TARGET_NAMESPACES", " seatunnel , logs,,seatunnel, ,")
 		t.Setenv("STX_K8S_LOCAL_AUTO_REGISTER", "true")
 		runtime := DetectLocalRuntime()
 		if !runtime.InPod || runtime.APIURL != "https://kubernetes.default.svc" {
 			t.Fatalf("unexpected runtime: %+v", runtime)
 		}
-		if runtime.Namespace != "stx-system" || runtime.ServiceAccount != "stx" {
+		if runtime.Namespace != "stx-system" || runtime.ServiceAccount != "stx" || runtime.HelmRelease != "my-stx" || runtime.GRPCServiceName != "my-stx-grpc" {
 			t.Fatalf("unexpected identity: %+v", runtime)
 		}
 		if !reflect.DeepEqual(runtime.TargetNamespaces, []string{"seatunnel", "logs"}) {
@@ -83,4 +87,44 @@ func TestDetectLocalRuntime(t *testing.T) {
 			t.Fatalf("auto register must stay disabled")
 		}
 	})
+}
+
+func TestExtractLocalGRPCServiceStatus(t *testing.T) {
+	clusterIP := extractLocalGRPCServiceStatus(&corev1.Service{
+		ObjectMeta: metav1.ObjectMeta{Name: "stx-backend", Namespace: "stx"},
+		Spec: corev1.ServiceSpec{
+			Type:  corev1.ServiceTypeClusterIP,
+			Ports: []corev1.ServicePort{{Name: "grpc", Port: 17890}},
+		},
+	})
+	if clusterIP.Exposed || clusterIP.ServiceType != "ClusterIP" || clusterIP.Port != 17890 {
+		t.Fatalf("unexpected ClusterIP status: %+v", clusterIP)
+	}
+
+	nodePort := extractLocalGRPCServiceStatus(&corev1.Service{
+		ObjectMeta: metav1.ObjectMeta{Name: "stx-grpc", Namespace: "stx"},
+		Spec: corev1.ServiceSpec{
+			Type:  corev1.ServiceTypeNodePort,
+			Ports: []corev1.ServicePort{{Name: "grpc", Port: 17890, NodePort: 30890}},
+		},
+	})
+	if !nodePort.Exposed || nodePort.NodePort != 30890 {
+		t.Fatalf("unexpected NodePort status: %+v", nodePort)
+	}
+
+	lb := extractLocalGRPCServiceStatus(&corev1.Service{
+		ObjectMeta: metav1.ObjectMeta{Name: "stx-grpc", Namespace: "stx"},
+		Spec: corev1.ServiceSpec{
+			Type:  corev1.ServiceTypeLoadBalancer,
+			Ports: []corev1.ServicePort{{Name: "grpc", Port: 17890}},
+		},
+		Status: corev1.ServiceStatus{
+			LoadBalancer: corev1.LoadBalancerStatus{
+				Ingress: []corev1.LoadBalancerIngress{{IP: "10.0.1.99"}},
+			},
+		},
+	})
+	if !lb.Exposed || lb.LoadBalancerAddress != "10.0.1.99" {
+		t.Fatalf("unexpected LoadBalancer status: %+v", lb)
+	}
 }

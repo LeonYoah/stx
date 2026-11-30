@@ -38,6 +38,13 @@ spec:
       {{- end }}
       http:
         paths:
+          - path: /api
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "stx.backendServiceName" . }}
+                port:
+                  number: 17800
           - path: /
             pathType: Prefix
             backend:

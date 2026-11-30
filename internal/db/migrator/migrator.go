@@ -318,6 +318,7 @@ func managedModels() []interface{} {
 		&auth.User{},
 		&auth.CLIToken{},
 		&host.Host{},
+		&host.AgentEndpointSetting{},
 		&installer.ContainerRegistry{},
 		&cluster.Cluster{},
 		&cluster.ClusterNode{},

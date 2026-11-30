@@ -57,8 +57,6 @@ import {DisabledReasonTooltip} from '@/components/common/DisabledReasonTooltip';
 import {toast} from '@/lib/toast';
 import {CopyButton} from '@/components/arc/copy-button/copy-button';
 
-// 去掉可选的 v 前缀，便于比较与展示版本号
-// Strip an optional leading v so versions compare and render consistently
 function normalizeVersion(version: string): string {
   const trimmed = version.trim();
   return /^[vV]\d/.test(trimmed) ? trimmed.slice(1) : trimmed;
@@ -85,6 +83,7 @@ function statusPillClass(status: string): string {
 
 export type StageBlockKind =
   | 'docker'
+  | 'kubernetes'
   | 'upgrading'
   | 'staging'
   | 'completed'
@@ -93,22 +92,22 @@ export type StageBlockKind =
 
 const STAGE_BLOCK_REASON_KEY: Record<Exclude<StageBlockKind, 'staging'>, string> = {
   docker: 'dockerStageDisabled',
+  kubernetes: 'kubernetesStageDisabled',
   upgrading: 'blockedUpgrading',
   completed: 'blockedCompleted',
   checkFirst: 'blockedCheckFirst',
   alreadyStaged: 'blockedAlreadyStaged',
 };
 
-// stageBlockKind 返回预置（下载 / 导入）不可用的原因，null 表示可以预置。
-// 已预置包会在重新检查后保留；只有存在不同的新版本时才允许显式重新预置替换。
-// stageBlockKind returns why staging (download / import) is unavailable, or null when it is allowed.
-// A staged package survives re-checks; re-staging is allowed only to replace it with a different version.
 export function stageBlockKind(
   status: StatusResponse | null | undefined,
   newerThanStaged: boolean,
 ): StageBlockKind | null {
   if (status?.deployment_type === 'docker') {
     return 'docker';
+  }
+  if (status?.deployment_type === 'kubernetes') {
+    return 'kubernetes';
   }
   if (status?.overall_status === 'upgrading') {
     return 'upgrading';
@@ -128,7 +127,6 @@ export function stageBlockKind(
   return null;
 }
 
-// ExecutionModeBadge 标出一次执行是真实应用还是演练。/ ExecutionModeBadge marks a run as a real apply or a dry run.
 function ExecutionModeBadge({
   mode,
   dryRun,
@@ -158,7 +156,6 @@ function ExecutionModeBadge({
   );
 }
 
-// ProcessRestartList 展示控制面/前端的重启结果。/ ProcessRestartList shows control plane / frontend restart results.
 function ProcessRestartList({
   restarts,
   t,
@@ -258,7 +255,7 @@ export function SystemUpgradeMain() {
       const list = await services.selfUpgrade.getHistory();
       setHistory(list ?? []);
     } catch {
-      // ignore
+      return;
     }
   }, []);
 
@@ -276,8 +273,6 @@ export function SystemUpgradeMain() {
       }
     } catch (err) {
       if (status?.overall_status === 'upgrading' || busy) {
-        // 升级重启期间网络中断属正常现象，展示优雅重连等待，不误刷红色全局错误
-        // Disconnection during restart is expected; display graceful reconnecting overlay
         setReconnecting(true);
       } else {
         const msg = err instanceof Error ? err.message : t('loadFailed');
@@ -294,7 +289,6 @@ export function SystemUpgradeMain() {
     void loadHistory();
   }, [loadStatus, loadHistory]);
 
-  // Poll while staging / upgrading
   useEffect(() => {
     const active =
       status?.overall_status === 'staging' ||
@@ -336,45 +330,46 @@ export function SystemUpgradeMain() {
   }, [status, t]);
 
   const isDocker = status?.deployment_type === 'docker';
+  const isKubernetes = status?.deployment_type === 'kubernetes';
+  const isContainerManaged = isDocker || isKubernetes;
 
-  // 已预置版本与最新可用版本不一致（例如已离线导入 X，远端已有 Y）
-  // The staged version differs from the latest available one (e.g. staged X, available Y)
   const stagedVersion = status?.stage?.status === 'staged' ? status.stage.target_version : undefined;
   const newerThanStaged =
     !!stagedVersion &&
     !!status?.latest_version &&
     normalizeVersion(stagedVersion) !== normalizeVersion(status.latest_version);
 
-  // 预置（下载 / 导入）被挡住的具体原因；null 表示可以预置
-  // Why staging (download / import) is blocked; null means staging is allowed
   const stageBlock = stageBlockKind(status, newerThanStaged);
   const canStage = stageBlock === null;
-  // 预置中只保持原生禁用，不给原因；其余状态给出与状态对应的短原因
-  // While staging, keep a plain native disabled; every other state gets a short, state-specific reason
   const stageBlockedReason =
     stageBlock === null || stageBlock === 'staging'
       ? null
       : t(STAGE_BLOCK_REASON_KEY[stageBlock]);
 
   const canUpgrade =
-    !isDocker &&
+    !isContainerManaged &&
     status?.stage.status === 'staged' &&
     status.overall_status !== 'upgrading' &&
     status.overall_status !== 'succeeded';
 
-  // 开始升级 / 演练不可用的原因，按状态区分；预置中保持原生禁用
-  // Why start / dry run is unavailable, per state; staging stays a native disabled
   const executeBlockedReason = canUpgrade
     ? null
     : isDocker
       ? t('dockerExecuteDisabled')
-      : status?.overall_status === 'upgrading'
-        ? t('blockedUpgrading')
-        : status?.overall_status === 'succeeded'
-          ? t('blockedCompleted')
-          : status?.stage.status === 'staging'
-            ? null
-            : t('executeHintBlocked');
+      : isKubernetes
+        ? t('kubernetesExecuteDisabled')
+        : status?.overall_status === 'upgrading'
+          ? t('blockedUpgrading')
+          : status?.overall_status === 'succeeded'
+            ? t('blockedCompleted')
+            : status?.stage.status === 'staging'
+              ? null
+              : t('executeHintBlocked');
+
+  const canRolloutAgents =
+    (status?.agents_outdated ?? 0) > 0 &&
+    status?.overall_status !== 'upgrading' &&
+    status?.active_task?.status !== 'upgrading';
 
   const handleCheck = async (simulate?: string) => {
     setBusy(true);
@@ -470,8 +465,6 @@ export function SystemUpgradeMain() {
     }
   };
 
-  // handleExecute 发送显式 mode：apply 真实应用，dry_run 只演练。
-  // handleExecute sends an explicit mode: apply really upgrades, dry_run only rehearses.
   const handleExecute = async (mode: ExecutionMode, simulate?: string) => {
     setBusy(true);
     setErrorBanner(null);
@@ -485,6 +478,25 @@ export function SystemUpgradeMain() {
       else if (apiErr.errorCode === 'concurrent_upgrade')
         {setErrorBanner(t('errConcurrent'));}
       else {setErrorBanner(apiErr.message || t('errExecute'));}
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRolloutAgents = async () => {
+    setBusy(true);
+    setErrorBanner(null);
+    try {
+      await services.selfUpgrade.rolloutAgents({mode: 'apply'});
+      toast.message(t('rolloutStarted'));
+      await loadStatus({background: true});
+    } catch (err) {
+      const apiErr = err as SelfUpgradeApiError;
+      if (apiErr.errorCode === 'concurrent_upgrade') {
+        setErrorBanner(t('errConcurrent'));
+      } else {
+        setErrorBanner(apiErr.message || t('errRollout'));
+      }
     } finally {
       setBusy(false);
     }
@@ -513,6 +525,11 @@ export function SystemUpgradeMain() {
   const steps = status?.active_task?.steps || [];
   const failureCode =
     status?.active_task?.error_code || status?.stage?.error_code || null;
+  const containerUpgradeCmd =
+    status?.docker_compose_upgrade_cmd ||
+    (isKubernetes
+      ? 'helm upgrade stx oci://ghcr.io/leonyoah/charts/stx --reuse-values'
+      : 'docker compose pull && docker compose up -d');
 
   return (
     <div className='space-y-4 relative'>
@@ -524,8 +541,6 @@ export function SystemUpgradeMain() {
         subtitle={t('subtitle')}
         actions={
           <div className='flex flex-wrap items-center gap-2'>
-            {/* 检查更新是整页第一步，用主色实心按钮突出，避免被误认为普通刷新而漏点 */}
-            {/* Checking for updates is the first step of the page; a solid primary button keeps it from being mistaken for a plain refresh */}
             <Button
               size='sm'
               className='active:scale-[0.98]'
@@ -545,7 +560,6 @@ export function SystemUpgradeMain() {
         }
       />
 
-      {/* 阶段向导指示条 / Step Wizard Indicator */}
       <div className='grid grid-cols-2 md:grid-cols-4 gap-2'>
         {[
           {
@@ -601,7 +615,6 @@ export function SystemUpgradeMain() {
         ))}
       </div>
 
-      {/* 服务平滑重启等待遮罩 / Graceful Reconnection Banner */}
       {reconnecting ? (
         <div className='rounded-md border border-amber-500/30 bg-amber-500/10 px-4 py-3 flex items-center gap-3 animate-pulse'>
           <Loader2 className='h-5 w-5 animate-spin text-amber-600 shrink-0' />
@@ -635,25 +648,29 @@ export function SystemUpgradeMain() {
         </div>
       ) : null}
 
-      {/* Docker 容器环境引导卡片 / Docker Container Mode Guidance */}
-      {status?.deployment_type === 'docker' ? (
-        <Card className='border border-blue-500/30 bg-blue-500/5 shadow-sm'>
+      {isContainerManaged ? (
+        <Card
+          className='border border-blue-500/30 bg-blue-500/5 shadow-sm'
+          data-testid='container-upgrade-guidance'
+        >
           <CardContent className='p-4 space-y-2.5'>
             <div className='flex items-center gap-2'>
               <Badge variant='outline' className='bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/30 font-medium'>
-                {t('dockerMode')}
+                {isKubernetes ? t('kubernetesMode') : t('dockerMode')}
               </Badge>
-              <span className='font-semibold text-sm text-foreground'>{t('dockerNoticeTitle')}</span>
+              <span className='font-semibold text-sm text-foreground'>
+                {isKubernetes ? t('kubernetesNoticeTitle') : t('dockerNoticeTitle')}
+              </span>
             </div>
             <p className='text-xs text-muted-foreground leading-relaxed'>
-              {t('dockerNoticeDesc')}
+              {isKubernetes ? t('kubernetesNoticeDesc') : t('dockerNoticeDesc')}
             </p>
             <div className='flex items-center justify-between gap-2 rounded-md bg-muted/80 px-3 py-2 font-mono text-xs border border-border/50'>
-              <code className='truncate text-foreground select-all'>
-                {status.docker_compose_upgrade_cmd || 'docker compose pull && docker compose up -d'}
+              <code className='overflow-x-auto whitespace-nowrap text-foreground select-all'>
+                {containerUpgradeCmd}
               </code>
               <CopyButton
-                value={status.docker_compose_upgrade_cmd || 'docker compose pull && docker compose up -d'}
+                value={containerUpgradeCmd}
                 label={t('dockerNoticeCopy')}
                 variant='plain'
                 className='h-7 shrink-0 px-2 text-xs hover:bg-background'
@@ -663,7 +680,6 @@ export function SystemUpgradeMain() {
         </Card>
       ) : null}
 
-      {/* Version status */}
       <Card className='border shadow-sm'>
         <CardHeader className='py-3 px-4 border-b'>
           <CardTitle className='text-sm font-semibold'>{t('versionCard')}</CardTitle>
@@ -678,8 +694,6 @@ export function SystemUpgradeMain() {
             </div>
             <div>
               <div className='text-xs text-muted-foreground'>{t('latestVersion')}</div>
-              {/* 最新版本只在检查后才有值（服务重启即清空）；未检查时就地给出检查入口，而不是只显示一个“—” */}
-              {/* The latest version only exists after a check (cleared on restart); when unchecked, offer the check in place instead of a bare "—" */}
               {status && !status.checked && !status.latest_version ? (
                 <Button
                   variant='link'
@@ -706,8 +720,16 @@ export function SystemUpgradeMain() {
               </div>
             ) : null}
             <div className='ml-auto flex items-center gap-2'>
-              <Badge variant='outline' className='text-xs font-normal'>
-                {status?.deployment_type === 'docker' ? t('dockerMode') : t('hostMode')}
+              <Badge
+                variant='outline'
+                className='text-xs font-normal'
+                data-testid='self-upgrade-deployment-mode'
+              >
+                {isKubernetes
+                  ? t('kubernetesMode')
+                  : isDocker
+                    ? t('dockerMode')
+                    : t('hostMode')}
               </Badge>
               <Badge
                 variant='outline'
@@ -720,7 +742,6 @@ export function SystemUpgradeMain() {
         </CardContent>
       </Card>
 
-      {/* Stage assets */}
       <Card className='border shadow-sm'>
         <CardHeader className='py-3 px-4 border-b'>
           <CardTitle className='text-sm font-semibold'>{t('stageCard')}</CardTitle>
@@ -859,7 +880,6 @@ export function SystemUpgradeMain() {
         </CardContent>
       </Card>
 
-      {/* Execute */}
       <Card className='border shadow-sm'>
         <CardHeader className='py-3 px-4 border-b flex-row items-center justify-between space-y-0'>
           <CardTitle className='text-sm font-semibold'>{t('executeCard')}</CardTitle>
@@ -874,7 +894,7 @@ export function SystemUpgradeMain() {
           />
         </CardHeader>
         <CardContent className='p-4 space-y-3'>
-          {status?.active_task?.kind === 'execute' ? (
+          {status?.active_task?.kind === 'execute' || status?.active_task?.kind === 'agent_rollout' ? (
             <div className='flex flex-wrap items-center gap-2 text-xs text-muted-foreground'>
               <span>{t('lastRunMode')}</span>
               <ExecutionModeBadge
@@ -895,7 +915,7 @@ export function SystemUpgradeMain() {
               <div className='text-xs text-muted-foreground'>{t('dryRunDoneDesc')}</div>
             </div>
           ) : null}
-          {!isDocker && canUpgrade ? (
+          {!isContainerManaged && canUpgrade ? (
             <Badge
               variant='outline'
               className='border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
@@ -904,7 +924,7 @@ export function SystemUpgradeMain() {
               {t('executeReadyBadge')}
             </Badge>
           ) : null}
-          {!isDocker && newerThanStaged && stagedVersion && status?.latest_version ? (
+          {!isContainerManaged && newerThanStaged && stagedVersion && status?.latest_version ? (
             <p className='text-xs text-amber-700 dark:text-amber-300'>
               {t('stagedOlderThanLatest', {
                 staged: normalizeVersion(stagedVersion),
@@ -964,9 +984,11 @@ export function SystemUpgradeMain() {
             agents={status?.agents ?? []}
             outdated={status?.agents_outdated ?? 0}
             controlPlaneVersion={status?.current_version ?? ''}
+            canRollout={canRolloutAgents}
+            busy={busy}
+            onRolloutAgents={handleRolloutAgents}
           />
 
-          {/* Dev failure injectors for local smoke — only in mock mode */}
           {status?.mock_mode ? (
             <details className='pt-2 border-t space-y-2 group'>
               <summary className='cursor-pointer text-xs font-medium text-muted-foreground hover:text-foreground flex items-center justify-between select-none py-1'>
@@ -1026,7 +1048,6 @@ export function SystemUpgradeMain() {
         </CardContent>
       </Card>
 
-      {/* 升级历史记录 / Upgrade History */}
       <Card className='border shadow-sm'>
         <CardHeader className='py-3 px-4 border-b flex-row items-center justify-between space-y-0'>
           <div className='flex items-center gap-2'>
@@ -1111,7 +1132,6 @@ export function SystemUpgradeMain() {
                       </div>
                     </div>
 
-                    {/* 失败与回滚信息提示 / Failure & Rollback hint */}
                     {(record.failure_step || record.failure_reason) ? (
                       <div className='rounded bg-destructive/10 border border-destructive/20 px-2.5 py-1.5 text-xs text-destructive flex items-start gap-1.5'>
                         <XCircle className='h-3.5 w-3.5 shrink-0 mt-0.5' />
@@ -1131,7 +1151,6 @@ export function SystemUpgradeMain() {
                       </div>
                     ) : null}
 
-                    {/* 展开的步骤明细 / Expanded Steps Breakdown */}
                     {isExpanded && record.steps && record.steps.length > 0 ? (
                       <div className='pt-2 mt-2 border-t border-border/50 grid gap-1.5 sm:grid-cols-2 text-xs'>
                         {record.steps.map((st) => (

@@ -20,6 +20,7 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -866,5 +867,52 @@ func TestDownloadAgentCaseInsensitive(t *testing.T) {
 				t.Errorf("Expected status 200 for %s-%s, got %d", tc.os, tc.arch, w.Code)
 			}
 		})
+	}
+}
+
+func TestGetGRPCAddrUsesExplicitExternalAddr(t *testing.T) {
+	handler := NewHandler(&HandlerConfig{
+		ControlPlaneAddr: "https://stx.example.com",
+		GRPCPort:         "17890",
+		GRPCExternalAddr: "10.0.0.10:30890",
+	})
+	if got := handler.getGRPCAddr(); got != "10.0.0.10:30890" {
+		t.Fatalf("getGRPCAddr() = %q, want 10.0.0.10:30890", got)
+	}
+}
+
+func TestGetInstallScriptUsesEndpointResolverAndForwardedOrigin(t *testing.T) {
+	var seenOrigin string
+	handler := NewHandler(&HandlerConfig{
+		ControlPlaneAddr: "http://127.0.0.1:17800",
+		GRPCPort:         "17890",
+		EndpointResolver: func(_ context.Context, requestOrigin string) (string, string) {
+			seenOrigin = requestOrigin
+			return "https://stx.example.com", "10.0.0.8:30890"
+		},
+	})
+	router := setupTestRouter(handler)
+
+	req, _ := http.NewRequest("GET", "/api/v1/agent/install.sh?host_id=7", nil)
+	req.Header.Set("X-Forwarded-Proto", "https")
+	req.Header.Set("X-Forwarded-Host", "stx.example.com")
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", w.Code)
+	}
+	if seenOrigin != "https://stx.example.com" {
+		t.Fatalf("seenOrigin = %q, want https://stx.example.com", seenOrigin)
+	}
+	body := w.Body.String()
+	if !strings.Contains(body, `CONTROL_PLANE_ADDR="https://stx.example.com"`) {
+		t.Fatalf("install.sh missing resolved CONTROL_PLANE_ADDR: %s", body)
+	}
+	if !strings.Contains(body, `GRPC_ADDR="10.0.0.8:30890"`) {
+		t.Fatalf("install.sh missing resolved GRPC_ADDR")
+	}
+	if !strings.Contains(body, "--control-plane") || !strings.Contains(body, "--grpc-addr") {
+		t.Fatalf("install.sh missing --control-plane / --grpc-addr CLI override flags")
 	}
 }

@@ -78,3 +78,33 @@ spec:
     {{- include "stx.selectorLabels" . | nindent 4 }}
     app.kubernetes.io/component: frontend
 {{- end }}
+{{- if include "stx.grpcServiceEnabled" . }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "stx.fullname" . }}-grpc
+  labels:
+    {{- include "stx.labels" . | nindent 4 }}
+    app.kubernetes.io/component: grpc
+  {{- with .Values.grpc.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ include "stx.grpcServiceType" . }}
+  ports:
+    - name: grpc
+      port: {{ .Values.grpc.service.port | default 17890 }}
+      targetPort: 17890
+      {{- if and (eq (include "stx.grpcServiceType" .) "NodePort") .Values.grpc.service.nodePort }}
+      nodePort: {{ .Values.grpc.service.nodePort }}
+      {{- end }}
+  selector:
+    {{- include "stx.selectorLabels" . | nindent 4 }}
+    {{- if .Values.allInOne.enabled }}
+    app.kubernetes.io/component: all-in-one
+    {{- else }}
+    app.kubernetes.io/component: backend
+    {{- end }}
+{{- end }}

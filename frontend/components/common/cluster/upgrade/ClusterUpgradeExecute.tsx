@@ -41,7 +41,7 @@ import {ButtonGroup} from '@/components/arc/button-group/button-group';
 import {EmptyState} from '@/components/arc/empty-state/empty-state';
 import {Select} from '@/components/arc/select/select';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
-import {TableLoadingBar, WorkspaceHeader} from '@/components/common/layout';
+import {HelpPopover, TableLoadingBar, WorkspaceHeader} from '@/components/common/layout';
 import {Pagination} from '@/components/ui/pagination';
 import {HELP_HINT_DELAY_MS, HelpHint} from '@/components/common/HelpHint';
 import {Progress} from '@/components/ui/progress';
@@ -757,7 +757,7 @@ export function ClusterUpgradeExecute({clusterId}: ClusterUpgradeExecuteProps) {
               <RefreshCw className='size-3.5' aria-hidden />
               {t('restartCurrentPlan')}
             </Button>
-            <HelpHint
+            <HelpPopover
               label={t('restartCurrentPlan')}
               content={t('restartExecutionDescription')}
               data-testid='upgrade-execute-restart-hint'

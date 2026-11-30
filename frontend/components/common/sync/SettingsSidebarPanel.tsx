@@ -29,7 +29,6 @@ import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import {Label} from '@/components/ui/label';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
-import {HelpHint} from '@/components/common/HelpHint';
 import {getK8sAppTemplateDefaults} from '@/lib/cluster-capabilities';
 import {
   buildSyncTargetClusterOptions,
@@ -55,6 +54,7 @@ import type {
   TaskTimeoutKey,
   VariableRow,
 } from './sync-studio-utils';
+import {HelpPopover} from '@/components/common/layout/HelpPopover';
 
 function TaskTimeoutInput({
   label,
@@ -228,7 +228,7 @@ function TimeoutSettingsSection({
             </Badge>
           ) : null}
         </CollapsiblePrimitive.Trigger>
-        <HelpHint
+        <HelpPopover
           side='top'
           label={t('timeoutSettings')}
           content={t('timeoutSettingsHint')}
@@ -726,7 +726,7 @@ export function SettingsSidebarPanel({
                       {t('appOverridesReset')}
                     </button>
                   ) : null}
-                  <HelpHint
+                  <HelpPopover
                     side='top'
                     label={t('appOverridesTitle')}
                     content={t('appOverridesHint')}
@@ -765,7 +765,7 @@ export function SettingsSidebarPanel({
                 <span className='text-xs font-medium text-foreground'>
                   {t('taskVariables')}
                 </span>
-                <HelpHint
+                <HelpPopover
                   side='top'
                   label={t('taskVariables')}
                   content={t('taskVariablesHint')}
@@ -861,7 +861,7 @@ export function SettingsSidebarPanel({
                 <Label className='text-[11px] text-muted-foreground'>
                   {t('observabilitySetting')}
                 </Label>
-                <HelpHint
+                <HelpPopover
                   side='top'
                   label={t('observabilitySetting')}
                   content={t('observabilityHint')}

@@ -83,6 +83,7 @@ import {
   HELP_HINT_DELAY_MS,
   HelpHint,
 } from '@/components/common/HelpHint';
+import {HelpPopover} from '@/components/common/layout/HelpPopover';
 import {
   Tooltip,
   TooltipContent,
@@ -804,7 +805,7 @@ export function ConfigStep({
                     {t('installer.eventChannel.enableLabel')}
                   </span>
                 </label>
-                <HelpHint
+                <HelpPopover
                   label={t('installer.eventChannel.enableLabel')}
                   content={t('installer.eventChannel.enableHint')}
                   data-testid='install-event-channel-enable-hint'
@@ -857,7 +858,7 @@ export function ConfigStep({
                     {t('installer.httpService.enableLabel')}
                   </span>
                 </label>
-                <HelpHint
+                <HelpPopover
                   label={t('installer.httpService.enableLabel')}
                   content={t('installer.httpService.enableHint')}
                   data-testid='install-runtime-http-enable-hint'
@@ -866,7 +867,7 @@ export function ConfigStep({
               <div className='space-y-2'>
                 <div className='flex items-center gap-2'>
                   <Label>{t('installer.httpService.port')}</Label>
-                  <HelpHint
+                  <HelpPopover
                     label={t('installer.httpService.port')}
                     content={t('installer.httpService.portHint')}
                     data-testid='install-runtime-http-port-hint'
@@ -974,7 +975,7 @@ export function ConfigStep({
               <div className='flex items-center gap-2'>
                 <Label>{t('installer.storageType')}</Label>
                 {config.checkpoint.storage_type === 'OSS' ? (
-                  <HelpHint
+                  <HelpPopover
                     label={'Aliyun OSS'}
                     content={t('installer.runtimeStorage.ossLibHint')}
                     data-testid='install-checkpoint-oss-lib-hint'
@@ -1409,7 +1410,7 @@ export function ConfigStep({
                 <CardTitle className='text-base flex items-center gap-2'>
                   <Database className='h-4 w-4' />
                   {t('installer.runtimeStorage.imapTitle')}
-                  <HelpHint
+                  <HelpPopover
                     label={t('installer.runtimeStorage.imapTitle')}
                     content={t('installer.runtimeStorage.imapGuidanceMeta')}
                     data-testid='install-imap-hint'
@@ -1458,7 +1459,7 @@ export function ConfigStep({
               <div className='flex items-center gap-2'>
                 <Label>{t('installer.storageType')}</Label>
                 {config.imap.storage_type === 'OSS' ? (
-                  <HelpHint
+                  <HelpPopover
                     label={'Aliyun OSS'}
                     content={t('installer.runtimeStorage.ossLibHint')}
                     data-testid='install-imap-oss-lib-hint'
@@ -1494,7 +1495,7 @@ export function ConfigStep({
                   <div className='flex items-center gap-2'>
                     <Label>{t('installer.namespace')}</Label>
                     {imapLocalRecommended ? (
-                      <HelpHint
+                      <HelpPopover
                         label={t('installer.namespace')}
                         content={t('installer.runtimeStorage.imapLocalHint')}
                         data-testid='install-imap-namespace-hint'

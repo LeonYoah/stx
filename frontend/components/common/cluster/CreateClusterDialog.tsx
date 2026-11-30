@@ -29,9 +29,9 @@ import SegmentedControl from '@/components/arc/segmented-control/segmented-contr
 import {Skeleton} from '@/components/arc/skeleton/skeleton';
 import {Alert} from '@/components/arc/alert/alert';
 import {JavaHomePicker} from '@/components/common/java/JavaHomePicker';
-import {HelpHint} from '@/components/common/HelpHint';
 import {Textarea} from '@/components/ui/textarea';
 import {
+  HelpPopover,
   DirtyCloseDialog,
   NeutralChip,
   SoftChip,
@@ -1109,7 +1109,7 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess, initialInfra
                           <span className='text-xs font-semibold text-foreground'>
                             {t('cluster.stxJavaProxy.title')}
                           </span>
-                          <HelpHint
+                          <HelpPopover
                             label={t('cluster.stxJavaProxy.title')}
                             content={t('cluster.stxJavaProxyDesc')}
                             data-testid='register-cluster-java-proxy-hint'
@@ -1127,7 +1127,7 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess, initialInfra
                             }
                             label={t('cluster.autoStartProxy')}
                           />
-                          <HelpHint
+                          <HelpPopover
                             label={t('cluster.autoStartProxy')}
                             content={t('cluster.autoStartProxyHelp')}
                             data-testid='register-cluster-auto-start-proxy-hint'

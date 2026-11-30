@@ -36,7 +36,6 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import {Label} from '@/components/ui/label';
-import {HelpHint} from '@/components/common/HelpHint';
 import {
   Select,
   SelectContent,
@@ -45,6 +44,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import type {MirrorSource} from '@/lib/services/installer/types';
+import {HelpPopover} from '@/components/common/layout/HelpPopover';
 
 interface DownloadPackageDialogProps {
   open: boolean;
@@ -155,7 +155,7 @@ export function DownloadPackageDialog({
                   <FileCode2 className="h-4 w-4" />
                   {t('installer.includeSource')}
                 </Label>
-                <HelpHint
+                <HelpPopover
                   label={t('installer.includeSource')}
                   content={t('installer.includeSourceHint')}
                   data-testid="download-package-include-source-hint"

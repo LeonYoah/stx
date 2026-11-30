@@ -87,10 +87,9 @@ describe('DagNodeDrawer', () => {
     expect(screen.queryByText(labels.schemaLiveHint)).toBeNull();
     const hint = screen.getByTestId('dag-node-schema-hint');
     await act(async () => {
-      hint.focus();
-      fireEvent.focus(hint);
+      fireEvent.click(hint);
     });
-    expect(await screen.findByRole('tooltip')).toHaveTextContent(labels.schemaLiveHint);
+    expect(await screen.findByText(labels.schemaLiveHint)).toBeTruthy();
     const refresh = screen.getByTestId('plan-dag-refresh');
     expect(refresh).toBeTruthy();
     fireEvent.click(refresh);
@@ -118,10 +117,9 @@ describe('DagNodeDrawer', () => {
     expect(schemaTab).toHaveAttribute('data-state', 'inactive');
     const planHint = screen.getByTestId('dag-node-plan-hint');
     await act(async () => {
-      planHint.focus();
-      fireEvent.focus(planHint);
+      fireEvent.click(planHint);
     });
-    expect(await screen.findByRole('tooltip')).toHaveTextContent(labels.planPreviewHint);
+    expect(await screen.findByText(labels.planPreviewHint)).toBeTruthy();
   });
 
   it('shows compact pre-exit snapshot badge with HelpPopover in metrics tab only when k8sAppTerminalSnapshot is true', async () => {

@@ -69,7 +69,7 @@
 | **影响填写的规则 / 实时生效摘要** | 必须常驻可见 | 最多 1 句短话（或动态结果预览） | 表单控件下方行内说明（`description`） |
 | **输入格式示例** | 空值时弱提示 | 极短格式示例，填完即消失 | `placeholder`（严禁放规则或必填说明） |
 | **按钮不可用原因** | 悬停/聚焦可见 | 1 句原因（≤35 字） | `DisabledReasonTooltip`（`components/common/DisabledReasonTooltip.tsx`） |
-| **单句低频概念释义 / 图标名** | 按需披露（500ms 延迟） | 单行纯文本（≤35 字） | `HelpHint`（`components/common/HelpHint.tsx`）或 Arc `Tooltip` |
+| **单句低频概念释义 / 图标名** | 按需披露（500ms 延迟） | 单行纯文本（≤35 字；`t()` 文案长度由 `scripts/check_copy_conventions.py` 按中文 locale 静态拦截） | `HelpHint`（`components/common/HelpHint.tsx`）或 Arc `Tooltip` |
 | **多段说明 / 参数细则 / 需复制或含链接** | 按需披露（120ms Hover 预览 + 点击固定） | ≥2 行、分段、带标题或可复制 | `HelpPopover`（`components/common/layout/HelpPopover.tsx`） |
 | **列表/详情单行超长数据** | 溢出时自动披露 | 单行省略（路径支持 `mode='path'` 中间省略）+ 可选复制 | `TruncatedText`（`components/common/layout/TruncatedText.tsx`） |
 | **只读大段长文本 / 日志 / JSON** | 固定高度滚动 + 弹窗放大 | 多行等宽文本 + 一键复制 | `ExpandableTextPanel`（`components/common/layout/ExpandableTextPanel.tsx`） |

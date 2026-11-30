@@ -799,6 +799,12 @@ func (r *Repository) UpdatePreviewSession(ctx context.Context, session *PreviewS
 	return nil
 }
 
+// UpdatePreviewSessionColumns 只更新给定列，避免整行保存覆盖并发写入的预览计数。
+// UpdatePreviewSessionColumns updates only the given columns so a full-row save cannot overwrite concurrently written preview counts.
+func (r *Repository) UpdatePreviewSessionColumns(ctx context.Context, sessionID uint, updates map[string]any) error {
+	return r.db.WithContext(ctx).Model(&PreviewSession{}).Where("id = ?", sessionID).Updates(updates).Error
+}
+
 // GetPreviewTableByPath returns one preview table by session and table path.
 // GetPreviewTableByPath 按会话和表路径返回一条预览表记录。
 func (r *Repository) GetPreviewTableByPath(ctx context.Context, sessionID uint, tablePath string) (*PreviewTable, error) {

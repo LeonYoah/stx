@@ -18,17 +18,7 @@
 'use client';
 
 import {useTranslations} from 'next-intl';
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
-import {buttonVariants} from '@/components/ui/button';
+import {ConfirmDialog} from '@/components/common/layout/ConfirmDialog';
 
 export function JobDeleteConfirmDialog({
   open,
@@ -43,22 +33,17 @@ export function JobDeleteConfirmDialog({
 }) {
   const t = useTranslations('jobTable');
   return (
-    <AlertDialog open={open} onOpenChange={onOpenChange}>
-      <AlertDialogContent data-testid='job-delete-confirm'>
-        <AlertDialogHeader>
-          <AlertDialogTitle>{t('confirm.deleteTitle', {count})}</AlertDialogTitle>
-          <AlertDialogDescription>{t('confirm.deleteDesc')}</AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel>{t('confirm.cancel')}</AlertDialogCancel>
-          <AlertDialogAction
-            className={buttonVariants({variant: 'destructive'})}
-            onClick={onConfirm}
-          >
-            {t('confirm.deleteConfirm')}
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
+    <ConfirmDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title={t('confirm.deleteTitle', {count})}
+      description={t('confirm.deleteDesc')}
+      cancelLabel={t('confirm.cancel')}
+      confirmLabel={t('confirm.deleteConfirm')}
+      confirmVariant='danger'
+      onConfirm={onConfirm}
+      dialogTestId='job-delete-confirm'
+      confirmTestId='job-delete-confirm-action'
+    />
   );
 }

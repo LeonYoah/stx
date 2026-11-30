@@ -5761,13 +5761,16 @@
     "confirm": {
       "stopTitle": "Stop {count} jobs?",
       "stopDesc": "Sends a stop request to the cluster for each job, without a savepoint. Finished jobs are skipped.",
+      "stopConfirm": "Stop jobs",
       "savepointStopTitle": "Stop {count} jobs with a savepoint?",
       "savepointStopDesc": "Sends a savepoint stop request to the cluster for each job.",
+      "savepointStopConfirm": "Stop with savepoint",
       "deleteTitle": "Delete {count} jobs?",
       "deleteDesc": "Permanently deletes the job instance records with their engine events and preview data. This cannot be undone. Running or pending jobs are skipped; Agent local log files are kept.",
       "deleteConfirm": "Delete jobs",
       "recoverTitle": "Recover {count} jobs?",
       "recoverDesc": "Recovers each job from its last checkpoint. Only failed or canceled jobs can be recovered; others are skipped.",
+      "recoverConfirm": "Recover jobs",
       "confirm": "Confirm",
       "cancel": "Cancel"
     },

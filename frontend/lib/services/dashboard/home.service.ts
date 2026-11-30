@@ -17,10 +17,6 @@
 
 import {BaseService} from '../core/base.service';
 
-/**
- * 首页「需要处理」条目；viewable=false 表示当前用户无权查看该作业，只展示不可点开。
- * A home "needs attention" item; viewable=false means the user cannot view the job, so it is display-only.
- */
 export interface HomeAttentionItem {
   kind: 'job_failed' | 'cdc_delay' | 'backpressure' | 'alert';
   severity: 'critical' | 'warning';
@@ -34,7 +30,6 @@ export interface HomeAttentionItem {
   viewable: boolean;
 }
 
-/** 首页作业汇总（全局口径）/ Home job summary (global scope). */
 export interface HomeJobSummary {
   running: number;
   running_streaming: number;
@@ -72,11 +67,11 @@ export interface HomeSummary {
   partial_errors?: string[];
 }
 
-/** 集群卡片 / Cluster card. */
 export interface HomeClusterCard {
   id: number;
   name: string;
   version: string;
+  infra_type?: string;
   health_status: 'healthy' | 'degraded' | 'unhealthy' | 'unknown' | string;
   nodes_online: number;
   nodes_total: number;
@@ -87,7 +82,6 @@ export interface HomeClusterCard {
   endpoints_down?: number;
 }
 
-/** 节点表一行；指标字段只在 Prometheus 可用时出现 / Node row; metric fields only with Prometheus. */
 export interface HomeClusterNode {
   cluster_id: number;
   cluster_name: string;
@@ -123,7 +117,6 @@ export interface HomeDashboardSeries {
   points: [number, number][];
 }
 
-/** GET /dashboard/home/clusters 返回 / Response of GET /dashboard/home/clusters. */
 export interface HomeClusterDashboard {
   source: 'prometheus' | 'none';
   reason?: string;
@@ -139,7 +132,6 @@ export interface HomeClusterDashboard {
   partial_errors?: string[];
 }
 
-/** 作业大盘里的一项 / One job dashboard entry. */
 export interface HomeJobRank {
   job_id: number;
   task_id?: number;
@@ -153,7 +145,6 @@ export interface HomeJobRank {
   vertex?: string;
 }
 
-/** GET /dashboard/home/jobs 返回 / Response of GET /dashboard/home/jobs. */
 export interface HomeJobDashboard {
   source: 'prometheus' | 'none';
   reason?: string;
@@ -188,7 +179,6 @@ export interface HomeJobDashboard {
   partial_errors?: string[];
 }
 
-/** 一个时间窗内四个方向的读写量 / Totals for the four directions within one window. */
 export interface HomeVolumeCounts {
   read_rows: number;
   write_rows: number;
@@ -196,7 +186,6 @@ export interface HomeVolumeCounts {
   write_bytes: number;
 }
 
-/** 指标卡用总量：当前窗口 / 今日 / 本月；起止毫秒按显示时区。/ KPI totals: window / today / month. */
 export interface HomeVolumeTotals {
   window: HomeVolumeCounts;
   today: HomeVolumeCounts;
@@ -205,9 +194,6 @@ export interface HomeVolumeTotals {
   month_start_ms: number;
 }
 
-/** 日 / 周 / 月桶；partial 表示被时间窗或最早样本裁掉一头，no_data 表示整桶早于最早样本。
- * Day/week/month bucket; partial means clipped by the window or the oldest sample, no_data means
- * the whole bucket predates the oldest sample. */
 export interface HomeVolumeBucket {
   start_ms: number;
   end_ms: number;
@@ -216,16 +202,13 @@ export interface HomeVolumeBucket {
   no_data?: boolean;
 }
 
-/** 「指标 × 分组」的桶值序列，totals 与 buckets 下标对齐。/ Metric × group series aligned to buckets. */
 export interface HomeVolumeSeries {
   metric: 'read_rows' | 'write_rows' | 'read_bytes' | 'write_bytes' | string;
   group_id: string;
   totals: number[];
 }
 
-/** GET /dashboard/home/volume 返回 / Response of GET /dashboard/home/volume. */
 export interface HomeVolume {
-  /** tsdb 最早样本毫秒；0 表示未知 / Oldest tsdb sample in ms; 0 when unknown. */
   oldest_sample_ms: number;
   source: 'prometheus' | 'none';
   reason?: string;
@@ -241,14 +224,12 @@ export interface HomeVolume {
   partial_errors?: string[];
 }
 
-/** 集群细节面板内一条序列：instance 定色，label 是维度名。/ One series in a detail panel: instance picks the color, label is the dimension name. */
 export interface HomeDetailSeries {
   instance: string;
   label: string;
   points: [number, number][];
 }
 
-/** 集群细节面板：单位 + 按节点（可带维度）的序列 + 可选参考线。/ Detail panel: unit + per-node series + optional reference line. */
 export interface HomeDetailPanel {
   key: string;
   unit: 'bytes' | 'percent' | 'count' | 'per_second' | 'ms' | string;
@@ -256,14 +237,12 @@ export interface HomeDetailPanel {
   series: HomeDetailSeries[];
 }
 
-/** 趋势上的事件标注。/ Event marker on the trends. */
 export interface HomeDetailEvent {
   ts_ms: number;
   kind: 'node_restart' | 'members_change' | string;
   label: string;
 }
 
-/** GET /dashboard/home/clusters/detail 返回 / Response of GET /dashboard/home/clusters/detail. */
 export interface HomeClusterDetail {
   source: 'prometheus' | 'none';
   reason?: string;
@@ -277,23 +256,23 @@ export interface HomeClusterDetail {
   partial_errors?: string[];
 }
 
-/** 单台主机条目与面板组（E3）。/ One host entry plus its panel set (E3). */
 export interface HomeHostEntry {
   id: number;
   name: string;
   ip: string;
   host_type: string;
+  status?: string;
+  is_online?: boolean;
+  k8s_api_url?: string;
   agent_status: string;
   cpu_cores: number;
   total_memory_bytes: number;
   last_heartbeat_ms?: number;
-  /** 开机时间（stx_host_boot_time_seconds），用于卡片头「已运行 N 天」。/ Boot time (stx_host_boot_time_seconds) feeding the header's "up N days". */
   boot_time_ms?: number;
   metrics_supported: boolean;
   panels: HomeDetailPanel[];
 }
 
-/** 主机视图负载。/ Host view payload. */
 export interface HomeHostDashboard {
   source: string;
   reason?: string;
@@ -306,17 +285,9 @@ export interface HomeHostDashboard {
   partial_errors?: string[];
 }
 
-/**
- * 首页汇总服务：指标卡与「需要处理」条共用一次请求。
- * Home summary service: the KPI cards and the "needs attention" strip share one request.
- */
 export class HomeService extends BaseService {
   protected static readonly basePath = '/dashboard/home';
 
-  /**
-   * 集群大盘：卡片、节点、趋势与异常信号；数组字段做兜底。
-   * Cluster dashboard: cards, nodes, trends and signals, with array fallbacks.
-   */
   static async getClusters(params?: {
     cluster_id?: number;
     range?: string;
@@ -336,10 +307,6 @@ export class HomeService extends BaseService {
     };
   }
 
-  /**
-   * 作业大盘；数组字段做兜底。
-   * Job dashboard, with array fallbacks.
-   */
   static async getJobs(params?: {
     cluster_id?: number;
     range?: string;
@@ -363,12 +330,6 @@ export class HomeService extends BaseService {
     };
   }
 
-  /**
-   * 读写量：不传 granularity 时只回 totals（指标卡）；granularity=auto 时由后端按窗口
-   * 跨度自动选桶粒度，数组字段做兜底。
-   * Data volume: totals only without granularity; granularity=auto lets the backend pick the
-   * bucket size from the window span, with array fallbacks.
-   */
   static async getVolume(params?: {
     cluster_id?: number;
     range?: string;
@@ -391,10 +352,6 @@ export class HomeService extends BaseService {
     };
   }
 
-  /**
-   * 集群细节分组：group 必传，只回该组面板；数组字段做兜底。
-   * Cluster detail groups: group is required and only that group's panels return, with array fallbacks.
-   */
   static async getClustersDetail(params: {
     cluster_id?: number;
     range?: string;
@@ -417,10 +374,6 @@ export class HomeService extends BaseService {
     };
   }
 
-  /**
-   * 主机视图：清单 + 每台主机一组 stx_host_* 面板；数组字段做兜底。
-   * Host view: inventory plus one stx_host_* panel set per host, with array fallbacks.
-   */
   static async getHosts(params?: {
     cluster_id?: number;
     range?: string;
@@ -448,7 +401,6 @@ export class HomeService extends BaseService {
     cluster_id?: number;
   }): Promise<HomeSummary> {
     const data = await this.get<HomeSummary>('/summary', params);
-    // 数组兜底 / Array fallbacks.
     return {
       ...data,
       attention: data?.attention ?? [],

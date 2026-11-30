@@ -64,6 +64,7 @@ export interface DialogContentProps extends Omit<ComponentPropsWithoutRef<typeof
   title: ReactNode;
   description?: ReactNode;
   showCloseButton?: boolean;
+  blurOverlay?: boolean;
   headerClassName?: string;
   bodyClassName?: string;
   children: ReactNode;
@@ -81,7 +82,7 @@ function SwapText({ text }: { text: ReactNode }) {
   </AnimatePresence>;
 }
 
-export function DialogContent({ title, description, showCloseButton = true, headerClassName, bodyClassName, children, className, onPointerDownOutside, ...props }: DialogContentProps) {
+export function DialogContent({ title, description, showCloseButton = true, blurOverlay = true, headerClassName, bodyClassName, children, className, onPointerDownOutside, ...props }: DialogContentProps) {
   const open = useContext(OpenContext);
   const reduced = useReducedMotion();
   // When the open state last changed. Radix waits for the click before treating a press as outside, and a press on the trigger
@@ -92,6 +93,7 @@ export function DialogContent({ title, description, showCloseButton = true, head
     onPointerDownOutside?.(event);
     if (open !== null && (!change.current.open || event.detail.originalEvent.timeStamp < change.current.at)) {event.preventDefault();}
   };
+  const overlayClasses = blurOverlay ? styles.overlay : `${styles.overlay} ${styles.overlayNoBlur}`;
   const classes = [styles.content, className].filter(Boolean).join(" ");
   const headerClasses = [styles.header, headerClassName].filter(Boolean).join(" ");
   const bodyClasses = [styles.body, bodyClassName].filter(Boolean).join(" ");
@@ -101,13 +103,13 @@ export function DialogContent({ title, description, showCloseButton = true, head
   </>;
   // Under a bare Radix root the open state is unknown here, so CSS keyframes keyed off data-state animate the layers instead.
   if (open === null) {return <DialogPrimitive.Portal>
-    <DialogPrimitive.Overlay className={`${styles.overlay} ${styles.keyframes}`}/>
+    <DialogPrimitive.Overlay className={`${overlayClasses} ${styles.keyframes}`}/>
     <DialogPrimitive.Content {...props} onPointerDownOutside={pressOutside} className={`${classes} ${styles.keyframes}`}>{inner}</DialogPrimitive.Content>
   </DialogPrimitive.Portal>;}
   // The overlay fades while the dialog rises 8px and scales up on a spring. Closing is shorter and quieter, and starts from wherever the entrance is.
   return <AnimatePresence>
     {open && <DialogPrimitive.Portal key="dialog" forceMount>
-      <DialogPrimitive.Overlay asChild forceMount><motion.div className={styles.overlay} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, transition: reduced ? fade : leave }} transition={reduced ? fade : { duration: motionTokens.duration.standard, ease: [...motionTokens.ease.enter] }}/></DialogPrimitive.Overlay>
+      <DialogPrimitive.Overlay asChild forceMount><motion.div className={overlayClasses} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, transition: reduced ? fade : leave }} transition={reduced ? fade : { duration: motionTokens.duration.standard, ease: [...motionTokens.ease.enter] }}/></DialogPrimitive.Overlay>
       <DialogPrimitive.Content {...props} onPointerDownOutside={pressOutside} asChild forceMount>
         <motion.div className={classes} initial={reduced ? { opacity: 0 } : { opacity: 0, y: 8, scale: .96 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={reduced ? { opacity: 0, transition: fade } : { opacity: 0, y: 4, scale: .98, transition: leave }} transition={reduced ? fade : { default: motionTokens.spring.smooth, opacity: { duration: motionTokens.duration.fast, ease: [...motionTokens.ease.enter] } }}>{inner}</motion.div>
       </DialogPrimitive.Content>

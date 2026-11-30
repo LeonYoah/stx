@@ -17,12 +17,6 @@
 
 'use client';
 
-/**
- * 集群卡片视图项：单层扁平画布 + 0.5px 细线底栏 + useViewMorph 共享元素形变锚点，
- * 配合 ClusterMain 卡片视图与 DetailHost 速览栏联动。
- * Cluster grid card item: flat single-layer surface with 0.5px hairline footer and
- * useViewMorph shared layout anchors for ClusterMain grid view and DetailHost integration.
- */
 import type {RefObject} from 'react';
 import {useRouter} from 'next/navigation';
 import {useTranslations} from 'next-intl';
@@ -39,12 +33,18 @@ import {
   Trash2,
 } from 'lucide-react';
 import {Button} from '@/components/arc/button/button';
+import {Checkbox} from '@/components/arc/checkbox/checkbox';
 import {
   DropdownMenu,
   type DropdownItem,
 } from '@/components/arc/dropdown-menu/dropdown-menu';
 import {NeutralChip, SoftChip} from '@/components/common/layout';
 import {useViewMorph} from '@/lib/animations/view-morph';
+import {
+  getClusterCapabilitiesFromCluster,
+  getClusterK8sImage,
+  getClusterK8sNamespace,
+} from '@/lib/cluster-capabilities';
 import {
   OperationType,
   type ClusterInfo,
@@ -56,11 +56,14 @@ import {getClusterActionFlags} from './useClusterLifecycle';
 export interface ClusterCardProps {
   cluster: ClusterInfo;
   active?: boolean;
+  selected?: boolean;
   isDefault?: boolean;
   operating?: boolean;
   flyOrigin?: RefObject<HTMLElement | null>;
   onSelect: (cluster: ClusterInfo) => void;
+  onToggleSelect?: (cluster: ClusterInfo, selected: boolean) => void;
   onEdit: (cluster: ClusterInfo) => void;
+  onUpgrade?: (cluster: ClusterInfo) => void;
   onLifecycle: (cluster: ClusterInfo, operation: OperationType) => void;
   onDelete: (cluster: ClusterInfo) => void;
 }
@@ -68,11 +71,14 @@ export interface ClusterCardProps {
 export function ClusterCard({
   cluster,
   active = false,
+  selected = false,
   isDefault = false,
   operating = false,
   flyOrigin,
   onSelect,
+  onToggleSelect,
   onEdit,
+  onUpgrade,
   onLifecycle,
   onDelete,
 }: ClusterCardProps) {
@@ -82,47 +88,79 @@ export function ClusterCard({
 
   const {canStart, canStop, canRestart, canDelete} =
     getClusterActionFlags(cluster);
+  const caps = getClusterCapabilitiesFromCluster(cluster);
   const modeKey = `cluster.modes.${cluster.deployment_mode}`;
   const modeLabel = t.has(modeKey) ? t(modeKey) : cluster.deployment_mode;
+  const k8sImage = caps.isKubernetes ? getClusterK8sImage(cluster) : '';
+  const k8sNamespace = caps.isKubernetes ? getClusterK8sNamespace(cluster) : '';
   const totalNodes = cluster.node_count ?? 0;
   const onlineNodes = cluster.online_nodes ?? 0;
-  const hasOfflineNodes = totalNodes > 0 && onlineNodes < totalNodes;
+  const hasOfflineNodes =
+    caps.hasPersistentNodes && totalNodes > 0 && onlineNodes < totalNodes;
+
+  const openPrimaryEntry = () => {
+    if (caps.isK8sAppTemplate) {
+      onSelect(cluster);
+      return;
+    }
+    router.push(`/clusters/${cluster.id}`);
+  };
 
   const menuItems: DropdownItem[] = [
     {
-      label: t('cluster.list.openConsole'),
+      label: caps.isK8sAppTemplate
+        ? t('cluster.k8s.manageTemplate')
+        : t('cluster.list.openConsole'),
       icon: <ArrowUpRight className='size-3.5' aria-hidden />,
-      onSelect: () => router.push(`/clusters/${cluster.id}`),
+      onSelect: openPrimaryEntry,
     },
-    {
-      label: t('common.edit'),
-      icon: <Pencil className='size-3.5' aria-hidden />,
-      onSelect: () => onEdit(cluster),
-    },
-    {
-      label: t('stUpgrade.entry'),
-      icon: <Activity className='size-3.5' aria-hidden />,
-      onSelect: () => router.push(`/clusters/${cluster.id}/upgrade/prepare`),
-    },
-    {
-      label: t('cluster.start'),
-      icon: <Play className='size-3.5' aria-hidden />,
-      disabled: !canStart || operating,
-      separatorBefore: true,
-      onSelect: () => onLifecycle(cluster, OperationType.START),
-    },
-    {
-      label: t('cluster.stop'),
-      icon: <Square className='size-3.5' aria-hidden />,
-      disabled: !canStop || operating,
-      onSelect: () => onLifecycle(cluster, OperationType.STOP),
-    },
-    {
-      label: t('cluster.restart'),
-      icon: <RotateCcw className='size-3.5' aria-hidden />,
-      disabled: !canRestart || operating,
-      onSelect: () => onLifecycle(cluster, OperationType.RESTART),
-    },
+    ...(caps.canEdit
+      ? [
+          {
+            label: t('common.edit'),
+            icon: <Pencil className='size-3.5' aria-hidden />,
+            onSelect: () => onEdit(cluster),
+          },
+        ]
+      : []),
+    ...(caps.supportsLifecycleOps
+      ? [
+          {
+            label: t('stUpgrade.entry'),
+            icon: <Activity className='size-3.5' aria-hidden />,
+            onSelect: () => {
+              if (onUpgrade) {
+                onUpgrade(cluster);
+                return;
+              }
+              if (caps.isKubernetes) {
+                router.push(`/clusters/${cluster.id}?tab=ops&view=upgrades`);
+                return;
+              }
+              router.push(`/clusters/${cluster.id}/upgrade/prepare`);
+            },
+          },
+          {
+            label: t('cluster.start'),
+            icon: <Play className='size-3.5' aria-hidden />,
+            disabled: !canStart || operating,
+            separatorBefore: true,
+            onSelect: () => onLifecycle(cluster, OperationType.START),
+          },
+          {
+            label: t('cluster.stop'),
+            icon: <Square className='size-3.5' aria-hidden />,
+            disabled: !canStop || operating,
+            onSelect: () => onLifecycle(cluster, OperationType.STOP),
+          },
+          {
+            label: t('cluster.restart'),
+            icon: <RotateCcw className='size-3.5' aria-hidden />,
+            disabled: !canRestart || operating,
+            onSelect: () => onLifecycle(cluster, OperationType.RESTART),
+          },
+        ]
+      : []),
     {
       label: t('common.delete'),
       icon: <Trash2 className='size-3.5' aria-hidden />,
@@ -146,8 +184,24 @@ export function ClusterCard({
       tabIndex={0}
       aria-pressed={active}
       data-testid={`cluster-card-${cluster.id}`}
-      onClick={(e) => handleOpen(e.currentTarget)}
+      onClick={(e) => {
+        if (
+          (e.target as HTMLElement).closest(
+            'button, a, input, select, [role="menu"], [role="menuitem"], [role="checkbox"], [data-card-select]',
+          )
+        ) {
+          return;
+        }
+        handleOpen(e.currentTarget);
+      }}
       onKeyDown={(e) => {
+        if (
+          (e.target as HTMLElement).closest(
+            '[role="checkbox"], [data-card-select]',
+          )
+        ) {
+          return;
+        }
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
           handleOpen(e.currentTarget);
@@ -160,9 +214,22 @@ export function ClusterCard({
           : 'border-(--border) hover:bg-muted/30',
       )}
     >
-      {/* 卡片主体 / Card body */}
       <div className='flex flex-1 flex-col gap-3 px-4 pt-4 pb-3.5'>
         <div className='flex items-start justify-between gap-2'>
+          {onToggleSelect ? (
+            <div
+              data-card-select
+              className='shrink-0 pt-0.5'
+              onClick={(e) => e.stopPropagation()}
+              onKeyDown={(e) => e.stopPropagation()}
+            >
+              <Checkbox
+                checked={selected}
+                onCheckedChange={(v) => onToggleSelect(cluster, v === true)}
+                aria-label={t('cluster.selectRow', {name: cluster.name})}
+              />
+            </div>
+          ) : null}
           <div className='min-w-0 flex-1 space-y-1'>
             <div className='flex min-w-0 items-center gap-1.5'>
               <motion.span
@@ -187,9 +254,17 @@ export function ClusterCard({
             </div>
             <p
               className='truncate text-xs text-muted-foreground'
-              title={cluster.description || cluster.cluster_code || ''}
+              title={
+                cluster.description ||
+                (caps.isK8sAppTemplate ? k8sImage : '') ||
+                cluster.cluster_code ||
+                ''
+              }
             >
-              {cluster.description || cluster.cluster_code || `#${cluster.id}`}
+              {cluster.description ||
+                (caps.isK8sAppTemplate ? k8sImage : '') ||
+                cluster.cluster_code ||
+                `#${cluster.id}`}
             </p>
           </div>
           <div
@@ -214,7 +289,6 @@ export function ClusterCard({
           </div>
         </div>
 
-        {/* 核心元信息紧凑横条 / Compact metadata row */}
         <div className='flex flex-wrap items-center gap-2 pt-0.5'>
           <motion.span
             layoutId={morph.id(String(cluster.id), 'status')}
@@ -223,13 +297,39 @@ export function ClusterCard({
           >
             <ClusterStatusChip cluster={cluster} />
           </motion.span>
-          <motion.span
-            layoutId={morph.id(String(cluster.id), 'mode')}
-            transition={morph.transition}
-            className='inline-flex'
-          >
-            <NeutralChip>{modeLabel}</NeutralChip>
-          </motion.span>
+          <NeutralChip>{caps.deployModeLabel}</NeutralChip>
+          {caps.isK8sAppTemplate ? (
+            <SoftChip tone='blue'>{t('cluster.k8s.appTemplateBadge')}</SoftChip>
+          ) : caps.isK8sAppInstance ? (
+            <>
+              <SoftChip tone='amber'>{t('cluster.k8s.appInstanceBadge')}</SoftChip>
+              {cluster.source_job_instance_id ? (
+                <button
+                  type='button'
+                  data-testid={`cluster-card-instance-job-${cluster.id}`}
+                  title={`${t('cluster.k8s.linkedJob')} #${cluster.source_job_instance_id}`}
+                  aria-label={`${t('cluster.k8s.linkedJob')} #${cluster.source_job_instance_id}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    router.push(`/workbench?job=${cluster.source_job_instance_id}`);
+                  }}
+                  className='cursor-pointer rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60'
+                >
+                  <NeutralChip className='font-mono tabular-nums transition-colors hover:bg-muted'>
+                    #{cluster.source_job_instance_id}
+                  </NeutralChip>
+                </button>
+              ) : null}
+            </>
+          ) : (
+            <motion.span
+              layoutId={morph.id(String(cluster.id), 'mode')}
+              transition={morph.transition}
+              className='inline-flex'
+            >
+              <NeutralChip>{modeLabel}</NeutralChip>
+            </motion.span>
+          )}
           {cluster.version ? (
             <span className='font-mono text-xs text-muted-foreground tabular-nums'>
               v{cluster.version}
@@ -238,36 +338,56 @@ export function ClusterCard({
         </div>
       </div>
 
-      {/* 0.5px 细线底栏 / 0.5px hairline footer */}
       <div
         className='flex items-center justify-between gap-2 border-t-[0.5px] border-border/80 px-4 py-2.5'
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => e.stopPropagation()}
       >
-        <div className='flex items-center gap-1.5 text-xs tabular-nums'>
-          <Server className='size-3.5 text-muted-foreground' aria-hidden />
-          <span
-            className={cn(
-              'font-medium',
-              hasOfflineNodes
-                ? 'text-rose-600 dark:text-rose-400'
-                : 'text-foreground',
-            )}
-          >
-            {onlineNodes}
-          </span>
-          <span className='text-muted-foreground'>
-            / {totalNodes} {t('cluster.nodes')}
-          </span>
+        <div className='flex min-w-0 items-center gap-1.5 text-xs tabular-nums'>
+          <Server className='size-3.5 shrink-0 text-muted-foreground' aria-hidden />
+          {caps.hasPersistentNodes ? (
+            <>
+              <span
+                className={cn(
+                  'font-medium',
+                  hasOfflineNodes
+                    ? 'text-rose-600 dark:text-rose-400'
+                    : 'text-foreground',
+                )}
+              >
+                {onlineNodes}
+              </span>
+              <span className='text-muted-foreground'>
+                / {totalNodes} {t('cluster.nodes')}
+              </span>
+            </>
+          ) : (
+            <span
+              className='truncate font-mono text-muted-foreground'
+              title={
+                k8sNamespace ||
+                (caps.isK8sAppTemplate
+                  ? t('cluster.k8s.appTemplateNoNodesShort')
+                  : '-')
+              }
+            >
+              {k8sNamespace ||
+                (caps.isK8sAppTemplate
+                  ? t('cluster.k8s.appTemplateNoNodesShort')
+                  : '-')}
+            </span>
+          )}
         </div>
 
         <Button
           type='button'
           variant='ghost'
           size='sm'
-          onClick={() => router.push(`/clusters/${cluster.id}`)}
+          onClick={openPrimaryEntry}
         >
-          {t('cluster.list.openConsole')}
+          {caps.isK8sAppTemplate
+            ? t('cluster.k8s.manageTemplate')
+            : t('cluster.list.openConsole')}
           <ArrowUpRight className='size-3.5' aria-hidden />
         </Button>
       </div>

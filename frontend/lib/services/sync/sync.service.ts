@@ -17,7 +17,9 @@
 
 import {BaseService} from '../core/base.service';
 import apiClient from '../core/api-client';
+import {downloadBlobFromEndpoint} from '../core/download';
 import {createWebExecutionHeaders} from '../core/execution-headers';
+import {normalizeSyncJobK8sEvent} from '@/lib/sync-snapshots';
 import type {ApiResponse} from '../core/types';
 import type {
   CreateSyncGlobalVariableRequest,
@@ -74,10 +76,6 @@ import type {
   DolphinTaskStatus,
 } from './types';
 
-/**
- * 把任务告警配置的数组字段兜底为空数组。
- * Default the array fields of a task alert config to empty arrays.
- */
 function normalizeTaskAlertConfig(data: SyncTaskAlertConfig | null | undefined): SyncTaskAlertConfig {
   return {
     configured: Boolean(data?.configured),
@@ -114,19 +112,11 @@ export class SyncService extends BaseService {
     return this.get<SyncTask>(`/tasks/${taskId}`);
   }
 
-  /**
-   * 读取任务的作业告警配置；未配置时 configured=false。
-   * Read a task's job alert config; configured=false when none exists.
-   */
   static async getTaskAlert(taskId: number): Promise<SyncTaskAlertConfig> {
     const data = await this.get<SyncTaskAlertConfig>(`/tasks/${taskId}/alert`);
     return normalizeTaskAlertConfig(data);
   }
 
-  /**
-   * 保存任务的作业告警配置，立即生效（不需要重新发布）。
-   * Save a task's job alert config; it takes effect immediately (no republish needed).
-   */
   static async updateTaskAlert(
     taskId: number,
     request: SyncTaskAlertRequest,
@@ -135,10 +125,6 @@ export class SyncService extends BaseService {
     return normalizeTaskAlertConfig(data);
   }
 
-  /**
-   * 删除任务的作业告警配置，正在告警中的阶段会被关闭。
-   * Delete a task's job alert config; firing episodes are closed.
-   */
   static async deleteTaskAlert(taskId: number): Promise<SyncTaskAlertConfig> {
     const data = await this.delete<SyncTaskAlertConfig>(`/tasks/${taskId}/alert`);
     return normalizeTaskAlertConfig(data);
@@ -155,14 +141,14 @@ export class SyncService extends BaseService {
     return this.put<SyncTask>(`/tasks/${taskId}`, request);
   }
 
-  // 只读取共享权限，不加载任务正文。
-  // Get only sharing permissions, without loading task content.
+
+
   static async getTaskPermissions(taskId: number): Promise<SyncTaskPermissions> {
     return this.get<SyncTaskPermissions>(`/tasks/${taskId}/permissions`);
   }
 
-  // 只更新共享权限，不创建新的任务正文版本。
-  // Update only sharing permissions, without creating a new task-content version.
+
+
   static async updateTaskPermissions(
     taskId: number,
     request: UpdateSyncTaskPermissionsRequest,
@@ -291,14 +277,10 @@ export class SyncService extends BaseService {
 
   static async listJobs(params?: SyncJobListParams): Promise<SyncJobListData> {
     const data = await this.get<SyncJobListData>('/jobs', params);
-    // 数组兜底：后端空结果可能是 null / Array fallback: an empty backend result may be null.
+
     return {...data, items: data?.items ?? []};
   }
 
-  /**
-   * 一次请求取多个作业的速率迷你曲线（Prometheus）；越权 ID 由后端丢弃。
-   * Fetch rate sparklines for many jobs in one request (Prometheus); the backend drops IDs the caller cannot view.
-   */
   static async getJobSparklines(params: {
     ids: number[];
     range?: string;
@@ -340,6 +322,9 @@ export class SyncService extends BaseService {
       limit_bytes?: number;
       keyword?: string;
       level?: 'warn' | 'error' | 'all';
+      role?: 'master' | 'worker';
+      pod?: string;
+      tail_lines?: number;
       signal?: AbortSignal;
     },
   ): Promise<SyncJobLogsResult> {
@@ -351,10 +336,59 @@ export class SyncService extends BaseService {
     return response.data.data;
   }
 
-  /**
-   * 读取作业实时指标与瓶颈提示；数组字段在这里兜底为 []。
-   * Fetch realtime metrics and bottleneck hints for a job; array fields are normalized to [] here.
-   */
+  static getJobLogsDownloadUrl(
+    jobId: number,
+    params?: {
+      role?: 'master' | 'worker';
+      pod?: string;
+    },
+  ): string {
+    const query = new URLSearchParams();
+    if (params?.role) {
+      query.set('role', params.role);
+    }
+    if (params?.pod?.trim()) {
+      query.set('pod', params.pod.trim());
+    }
+    const suffix = query.toString();
+    return `/api/v1${this.basePath}/jobs/${jobId}/logs/download${suffix ? `?${suffix}` : ''}`;
+  }
+
+  static async downloadJobLogs(
+    jobId: number,
+    params?: {
+      role?: 'master' | 'worker';
+      pod?: string;
+    },
+  ): Promise<string> {
+    const query: Record<string, string> = {};
+    if (params?.role) {
+      query.role = params.role;
+    }
+    if (params?.pod?.trim()) {
+      query.pod = params.pod.trim();
+    }
+    return downloadBlobFromEndpoint(
+      `${this.basePath}/jobs/${jobId}/logs/download`,
+      `stx-job-${jobId}${params?.role ? `-${params.role}` : ''}.log`,
+      query,
+    );
+  }
+
+  static async getJobK8sEvents(
+    jobId: number,
+    signal?: AbortSignal,
+  ): Promise<import('./types').SyncJobK8sEvent[]> {
+    const response = await apiClient.get<
+      ApiResponse<unknown[] | {events?: unknown[]}>
+    >(`${this.basePath}/jobs/${jobId}/k8s-events`, {signal});
+    const data = response.data.data;
+    const rawItems = Array.isArray(data) ? data : data?.events ?? [];
+    return rawItems
+      .map((item) => normalizeSyncJobK8sEvent(item))
+      .filter((item): item is import('./types').SyncJobK8sEvent => item !== null);
+  }
+
   static async getJobRealtime(
     jobId: number,
     params?: {window_ms?: number; signal?: AbortSignal},
@@ -374,18 +408,11 @@ export class SyncService extends BaseService {
     };
   }
 
-  /**
-   * 读取作业提交配置推导的计划 DAG（表结构、列、建表计划），用于补齐运行时 DAG；warnings 兜底为 []。
-   * Fetch the plan DAG derived from a job's submitted config (schemas, columns, save-mode plans) to enrich the
-   * runtime DAG; warnings default to [].
-   */
     static async getJobTimeseries(
     jobId: number,
     params?: {
       range?: string;
-      /** 自定义时间窗起点（毫秒），给出时优先于 range。 / Custom window start (ms); wins over range when set. */
       start?: number;
-      /** 自定义时间窗终点（毫秒），缺省为当前时间。 / Custom window end (ms); defaults to now. */
       end?: number;
       step?: number;
       metrics?: string;
@@ -425,10 +452,6 @@ export class SyncService extends BaseService {
     };
   }
 
-  /**
-   * 读取作业事件时间线（状态、schema change、CDC 延迟），events 兜底为 []。
-   * Fetch a job's event timeline (status, schema change, CDC delay); events default to [].
-   */
   static async listJobEvents(
     jobId: number,
     params?: {types?: string; page?: number; page_size?: number},
@@ -437,21 +460,13 @@ export class SyncService extends BaseService {
     return {total: data?.total ?? 0, events: data?.events ?? []};
   }
 
-  /**
-   * 读取集群的 SeaTunnel 事件上报通道状态。
-   * Fetch the cluster's SeaTunnel event report channel status.
-   */
   static async getEventChannel(clusterId: number): Promise<SyncEventChannelStatus> {
     return this.get<SyncEventChannelStatus>(`/event-channels/${clusterId}`);
   }
 
-  /**
-   * 开启、关闭或轮换事件通道（会改写 seatunnel.yaml，需滚动重启生效）。
-   * Enable, disable or rotate the event channel (rewrites seatunnel.yaml; needs a rolling restart).
-   */
   static async updateEventChannel(
     clusterId: number,
-    request: {enabled?: boolean; rotate_token?: boolean},
+    request: {enabled?: boolean; rotate_token?: boolean; stx_callback_url?: string},
   ): Promise<SyncEventChannelStatus> {
     return this.put<SyncEventChannelStatus>(`/event-channels/${clusterId}`, request);
   }
@@ -604,8 +619,8 @@ export class SyncService extends BaseService {
     return this.post<{content: string}>('/curated-templates/render', request);
   }
 
-  // 列出脱敏后的调度器连接。
-  // List scheduler connections with tokens masked.
+
+
   static async listSchedulerConnections(): Promise<{
     items: SchedulerConnection[];
   }> {
@@ -618,8 +633,8 @@ export class SyncService extends BaseService {
     return {items: data?.items ?? []};
   }
 
-  // 保存一条 Dolphin 连接；token 只在创建时提交。
-  // Create a Dolphin connection; the token is submitted only at create time.
+
+
   static async createSchedulerConnection(
     request: SchedulerConnectionRequest,
   ): Promise<SchedulerConnection> {
@@ -633,8 +648,8 @@ export class SyncService extends BaseService {
     );
   }
 
-  // 列出连接上的 Dolphin 项目，空结果归一成 []。
-  // List Dolphin projects on a connection and normalize a missing list to [].
+
+
   static async listDolphinProjects(
     connectionId: number,
   ): Promise<DolphinProject[]> {
@@ -644,8 +659,8 @@ export class SyncService extends BaseService {
     return data ?? [];
   }
 
-  // 列出项目下的工作流定义，空结果归一成 []。
-  // List workflow definitions in a project and normalize a missing list to [].
+
+
   static async listDolphinWorkflows(
     connectionId: number,
     projectCode: number,
@@ -656,8 +671,8 @@ export class SyncService extends BaseService {
     return data ?? [];
   }
 
-  // 读取工作流定义，并把 tasks/relations 的 null 归一成 []。
-  // Load a workflow definition and normalize null tasks/relations to [].
+
+
   static async getDolphinWorkflow(
     connectionId: number,
     projectCode: number,
@@ -674,8 +689,8 @@ export class SyncService extends BaseService {
     };
   }
 
-  // 读取任务的 Dolphin 绑定状态；recent_jobs 兜底为空数组。
-  // Load Dolphin binding status for a task; recent_jobs falls back to [].
+
+
   static async getDolphinTaskStatus(
     taskId: number,
   ): Promise<DolphinTaskStatus> {
@@ -686,14 +701,14 @@ export class SyncService extends BaseService {
     };
   }
 
-  // 生成可粘贴到 Dolphin SHELL 节点的脚本和环境说明。
-  // Generate the SHELL script and worker env notes for a Dolphin node.
+
+
   static async getDolphinScript(taskId: number): Promise<DolphinScriptResult> {
     return this.get<DolphinScriptResult>(`/tasks/${taskId}/dolphin/script`);
   }
 
-  // 把任务推送到 Dolphin；写操作走公共执行确认头。
-  // Push a task into Dolphin; writes use the shared execution confirmation headers.
+
+
   static async pushDolphin(
     taskId: number,
     request: DolphinPushRequest,
@@ -711,8 +726,8 @@ export class SyncService extends BaseService {
     };
   }
 
-  // 只删除 STX 侧绑定，不改 Dolphin 节点，也不吊销管理员签发的登录令牌。
-  // Remove the STX binding without changing Dolphin nodes or revoking admin-issued login tokens.
+
+
   static async unbindDolphin(taskId: number): Promise<{unbound: boolean}> {
     const executionHeaders = createWebExecutionHeaders(
       'sync-task-dolphin-unbind',

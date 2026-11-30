@@ -35,6 +35,7 @@ interface RuntimeStorageEditorProps {
   clusterVersion?: string;
   kind: 'checkpoint' | 'imap';
   spec?: RuntimeStorageSpec;
+  readOnly?: boolean;
   onApplied?: () => void;
 }
 
@@ -47,15 +48,12 @@ const STORAGE_TYPE_OPTIONS = [
 const S3_SIMPLE = 'org.apache.hadoop.fs.s3a.SimpleAWSCredentialsProvider';
 const S3_INSTANCE = 'org.apache.hadoop.fs.s3a.InstanceProfileCredentialsProvider';
 
-/**
- * 按 SeaTunnel plugin-config 区分 HDFS / OSS / S3 字段，全量采用 Arc 表单控件。
- * Visual editor with type-specific SeaTunnel plugin-config fields using Arc UI form primitives.
- */
 export function RuntimeStorageEditor({
   clusterId,
   clusterVersion,
   kind,
   spec,
+  readOnly = false,
   onApplied,
 }: RuntimeStorageEditorProps) {
   const t = useTranslations();
@@ -85,11 +83,21 @@ export function RuntimeStorageEditor({
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
-  // 保存后 onApplied 会刷新 spec；保留当次保存成功提示不被 spec 刷新误清。
-  // onApplied refreshes spec after save; preserve the save notice instead of wiping it immediately.
   const preserveNoticeRef = useRef(false);
+  const prevKindRef = useRef(kind);
+  const prevSpecKerberosRef = useRef(
+    Boolean(spec?.kerberos_principal || spec?.kerberos_keytab_file_path),
+  );
 
   useEffect(() => {
+    const kindChanged = prevKindRef.current !== kind;
+    prevKindRef.current = kind;
+    const nextSpecKerberos = Boolean(
+      spec?.kerberos_principal || spec?.kerberos_keytab_file_path,
+    );
+    const specKerberosChanged = prevSpecKerberosRef.current !== nextSpecKerberos;
+    prevSpecKerberosRef.current = nextSpecKerberos;
+
     const type = (
       spec?.storage_type ||
       (kind === 'imap' && spec && !spec.enabled ? 'DISABLED' : 'LOCAL_FILE')
@@ -113,9 +121,15 @@ export function RuntimeStorageEditor({
     setRpc1(spec?.hdfs_namenode_rpc_address_1 || '');
     setRpc2(spec?.hdfs_namenode_rpc_address_2 || '');
     setFailoverProxyProvider(spec?.hdfs_failover_proxy_provider || '');
-    setKerberos(
-      Boolean(spec?.kerberos_principal || spec?.kerberos_keytab_file_path),
-    );
+    setKerberos((prev) => {
+      if (nextSpecKerberos) {
+        return true;
+      }
+      if (kindChanged || specKerberosChanged) {
+        return false;
+      }
+      return prev;
+    });
     setPrincipal(spec?.kerberos_principal || '');
     setKeytab(spec?.kerberos_keytab_file_path || '');
     setHdfsSitePath(spec?.hdfs_site_path || '');
@@ -129,7 +143,6 @@ export function RuntimeStorageEditor({
     setError('');
   }, [kind, spec]);
 
-  // 切换存储种类（checkpoint ↔ imap）时清空提示 / Clear feedback when switching kind
   useEffect(() => {
     preserveNoticeRef.current = false;
     setNotice('');
@@ -137,6 +150,9 @@ export function RuntimeStorageEditor({
   }, [kind]);
 
   const handleSave = async () => {
+    if (readOnly) {
+      return;
+    }
     setSaving(true);
     setError('');
     setNotice('');
@@ -216,7 +232,7 @@ export function RuntimeStorageEditor({
   };
 
   return (
-    <div className='space-y-4' data-testid={`runtime-storage-${kind}-editor`}>
+    <fieldset disabled={readOnly} className='space-y-4' data-testid={`runtime-storage-${kind}-editor`}>
       <div className='flex flex-wrap items-center justify-between gap-2'>
         <div>
           <div className='text-sm font-semibold text-foreground'>
@@ -337,7 +353,14 @@ export function RuntimeStorageEditor({
                 data-testid={`runtime-storage-${kind}-hdfs-kerberos`}
                 label={t('installer.hdfsKerberos')}
                 checked={kerberos}
-                onCheckedChange={(checked) => setKerberos(checked === true)}
+                onCheckedChange={(checked) => {
+                  const next = checked === true;
+                  setKerberos(next);
+                  if (!next) {
+                    setPrincipal('');
+                    setKeytab('');
+                  }
+                }}
               />
               {kerberos ? (
                 <div className='grid gap-4 md:grid-cols-2'>
@@ -477,18 +500,20 @@ export function RuntimeStorageEditor({
           <ArcAlert tone='success' title={notice} />
         </div>
       ) : null}
-      <div className='flex justify-end'>
-        <Button
-          type='button'
-          size='sm'
-          data-testid={`runtime-storage-${kind}-save`}
-          onClick={() => void handleSave()}
-          loading={saving}
-        >
-          {t('cluster.runtimeStorage.saveAndTest')}
-        </Button>
-      </div>
-    </div>
+      {!readOnly ? (
+        <div className='flex justify-end'>
+          <Button
+            type='button'
+            size='sm'
+            data-testid={`runtime-storage-${kind}-save`}
+            onClick={() => void handleSave()}
+            loading={saving}
+          >
+            {t('cluster.runtimeStorage.saveAndTest')}
+          </Button>
+        </div>
+      ) : null}
+    </fieldset>
   );
 }
 

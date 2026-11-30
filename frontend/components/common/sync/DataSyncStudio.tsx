@@ -90,6 +90,7 @@ import {SearchField} from '@/components/arc/search-field/search-field';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import {useAuth} from '@/hooks/use-auth';
 import {useWorkbenchLeaveGuard} from '@/hooks/use-workbench-leave-guard';
+import {getClusterCapabilitiesFromCluster} from '@/lib/cluster-capabilities';
 import services from '@/lib/services';
 import {cn} from '@/lib/utils';
 import type {ClusterInfo} from '@/lib/services/cluster';
@@ -118,7 +119,6 @@ import {Badge} from '@/components/ui/badge';
 import {Button} from '@/components/ui/button';
 import {Card, CardContent, CardHeader, CardTitle} from '@/components/ui/card';
 
-
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -138,8 +138,8 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 
-
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
+import {isEphemeralAppCluster} from '@/lib/infra';
 import {JobDetailDialog} from '@/components/common/sync/job-detail/JobDetailDialog';
 import type {JobDetailTab} from '@/components/common/sync/job-detail/types';
 import {
@@ -166,7 +166,6 @@ import {
 import {GlobalVariableDialog} from './GlobalVariableDialog';
 import {GlobalVariablesSidebarPanel} from './GlobalVariablesSidebarPanel';
 
-
 import {
   CustomVariableDialog,
 } from './CustomVariableDialog';
@@ -183,11 +182,9 @@ const MonacoDiffEditor = dynamic(
   },
 );
 
-// 拓扑（React Flow + dagre）只在打开 DAG 时加载。/ The topology (React Flow + dagre) loads only when a DAG opens.
 const JobTopology = dynamic(() => import('@/components/common/sync/job-detail/JobTopology'), {
   ssr: false,
 });
-
 
 import {
   SidebarIconTab,
@@ -203,7 +200,7 @@ import {
 } from './VersionSidebarPanel';
 import {
   ConsolePanel,
-  MixedLogModeBanner,
+  ExpandedJobLogsDialog,
 } from './ConsolePanel';
 import {
   PreviewWorkspacePanel,
@@ -214,7 +211,6 @@ import {
   ValidationResultPanel,
   StudioActionErrorDialog,
   StudioErrorDiagnosticsView,
-  VirtualizedLogViewer,
 } from './StudioDialogs';
 import {
   TreeView,
@@ -312,7 +308,6 @@ import {
   resolveTaskAccessLevel,
   resolveVariableCompletionContext,
   resolveVariableSuggestions,
-  splitLogLines,
   toObject,
   toVariableRows,
   validateCustomVariableRows,
@@ -322,6 +317,7 @@ import {parseJobDeepLink, type JobDeepLink} from './task-alert-utils';
 import {
   buildOptionRuleDiagnostics,
   extractPluginBlockSnapshots,
+  rankEnvOptionKeyCompletions,
   rankOptionKeyCompletions,
   resolveOptionKeyCompletionContext,
   toOptionRuleAssistSchema,
@@ -330,8 +326,6 @@ import {writeClipboard} from '@/components/arc/lib/use-copy-feedback';
 
 const OPTION_RULE_MARKER_OWNER = 'stx-option-rule';
 
-// Gravity UI 的 curly-brackets，16px 实心花括号。HeroUI 文档用这套图标，这里只内联这一枚，不引入整包。
-// Gravity UI curly-brackets, a 16px filled brace pair. HeroUI docs use that set; only this glyph is inlined.
 function CurlyBracketsIcon({className}: {className?: string}) {
   return (
     <svg
@@ -349,11 +343,8 @@ function CurlyBracketsIcon({className}: {className?: string}) {
   );
 }
 
-/** 工作台底部作业表每页条数（父 design §5：task=20）/ Workbench job table page size (parent design §5). */
 const STUDIO_JOB_PAGE_SIZE = 20;
-/** 作业表无活动作业时的轮询间隔 / Job table poll interval while no active job is on the page. */
 const STUDIO_JOB_POLL_MS = 30_000;
-/** 作业表当前页有活动作业时的轮询间隔 / Faster poll interval while the page holds active jobs. */
 const STUDIO_JOB_ACTIVE_POLL_MS = 5_000;
 
 export function DataSyncStudio() {
@@ -361,22 +352,14 @@ export function DataSyncStudio() {
   const {resolvedTheme} = useTheme();
   const {user: currentUser} = useAuth();
   const tAlert = useTranslations('syncAlert');
-  // 作业深链 ?task=&job=（来自告警通知）：只在首次加载工作区时使用一次。
-  // Job deep link ?task=&job= (from alert notifications): used once on the first workspace load.
   const searchParams = useSearchParams();
   const deepLinkRef = useRef<JobDeepLink | null>(parseJobDeepLink(searchParams));
-  // 已处理过的深链按 taskId:jobId 记 key；初始值标记挂载时由 loadWorkspace 消费的那条，防止重放。
-  // Applied deep links are keyed by taskId:jobId; the initial value marks the one consumed by
-  // loadWorkspace at mount so it is not replayed.
   const appliedDeepLinkKeyRef = useRef<string>(
     (() => {
       const initial = parseJobDeepLink(searchParams);
       return initial ? `${initial.taskId}:${initial.jobId ?? 0}` : '';
     })(),
   );
-  // handleSelectNode 在渲染期重新赋值，保证深链重放总调用最新闭包。
-  // handleSelectNode is re-assigned into this ref every render so deep-link replay always calls
-  // the latest closure.
   const selectNodeRef = useRef<((node: SyncTaskTreeNode) => void) | undefined>(undefined);
   const [workspaceUsers, setWorkspaceUsers] = useState<
     NotificationRecipientUser[]
@@ -432,20 +415,13 @@ export function DataSyncStudio() {
     ) => Promise<Record<string, any>>
   >(async () => ({}));
   const [clusters, setClusters] = useState<ClusterInfo[]>([]);
-  // 任务详情带回的全局超时默认值，只用于任务设置的占位提示
-  // Global timeout defaults from the task detail, used only for the task settings placeholders
   const [taskTimeoutDefaults, setTaskTimeoutDefaults] = useState<SyncTaskTimeoutDefaults | null>(null);
   const [tree, setTree] = useState<SyncTaskTreeNode[]>([]);
   const [keyword, setKeyword] = useState('');
-  // localStorage 只能在挂载后读：初始化器里读会让客户端首渲染与 SSR 不一致，触发 hydration mismatch。
-  // Read localStorage only after mount: reading it in the initializer makes the first client render
-  // diverge from SSR HTML and triggers a hydration mismatch.
   const [treeFilterScope, setTreeFilterScope] =
     useState<TreeFilterScope>('mine_and_public');
   useEffect(() => {
     const saved = localStorage.getItem('stx_studio_tree_filter_scope');
-    // 「可见」三档里的 only_mine 已从界面拿掉；旧值并入「我的」（自己创建 + 协作）。
-    // The old three-way "Visible" filter is gone; only_mine migrates into Mine (created + collaborated).
     if (saved === 'all') {
       setTreeFilterScope('all');
     } else if (saved === 'only_mine') {
@@ -463,24 +439,14 @@ export function DataSyncStudio() {
       localStorage.setItem('stx_studio_tree_filter_scope', scope);
     } catch {}
   }, []);
-  // VSCode Quick Open 快捷检索浮层状态 (Cmd+P)
-  // VSCode Quick Open command palette state (Cmd+P)
   const [quickOpenOpen, setQuickOpenOpen] = useState(false);
-  // 顶栏搜索槽位固定 280px：字段从左往右在槽内展开，绝对定位的壳不会盖住保存/运行。
-  // Top-bar search keeps a 280px slot so the absolutely positioned shell never covers Save/Run.
   const [selectedNodeId, setSelectedNodeId] = useState<number | null>(null);
   const [selectedFolderId, setSelectedFolderId] = useState<number | null>(null);
-  // 树节点行内重命名、新建与拖拽状态（VSCode 风格交互）
-  // Tree node inline rename, creation, and drag-drop states (VSCode-style interaction)
   const [renamingNodeId, setRenamingNodeId] = useState<number | null>(null);
   const [creatingNode, setCreatingNode] = useState<{
     parentId: number | null;
     nodeType: 'file' | 'folder';
   } | null>(null);
-  // 资源操作菜单里点了「新建」时为 true：菜单关闭后不把焦点还给触发按钮，
-  // 否则行内输入框刚聚焦就被抢走焦点，空值 blur 会直接取消新建。
-  // True when "new folder/file" was picked from the explorer menu: skip the menu's
-  // focus restore on close, or the inline input loses focus and its empty blur cancels creation.
   const skipExplorerMenuFocusRestoreRef = useRef(false);
   const [draggingNodeId, setDraggingNodeId] = useState<number | null>(null);
   const [dragOverFolderId, setDragOverFolderId] = useState<number | null>(null);
@@ -488,13 +454,7 @@ export function DataSyncStudio() {
   const [dagResult, setDagResult] = useState<SyncDagResult | null>(null);
   const [dagError, setDagError] = useState<UserFacingErrorState | null>(null);
   const [dagOpen, setDagOpen] = useState(false);
-  // 运行 / 预览 / 恢复失败走限高诊断弹窗，不把整段堆栈塞进 toast。
-  // Run / preview / recover failures use the height-capped dialog instead of a toast.
   const [actionError, setActionError] = useState<UserFacingErrorState | null>(null);
-  // 查看运行中/已结束作业的实时执行拓扑
-  // View execution DAG of running or finished jobs
-  // 作业详情：只记作业 ID，作业对象从 jobs 取，随轮询刷新状态。
-  // Job detail: only the job id is kept; the job itself comes from jobs so its status refreshes with polling.
   const [detailJobId, setDetailJobId] = useState<number | null>(null);
   const [detailTab, setDetailTab] = useState<JobDetailTab>('topology');
   const [validationOpen, setValidationOpen] = useState(false);
@@ -517,8 +477,6 @@ export function DataSyncStudio() {
   const [globalVariablePage, setGlobalVariablePage] = useState(1);
   const [rightSidebarTab, setRightSidebarTab] =
     useState<RightSidebarTab>('settings');
-  // 全局变量侧边栏默认激活 Tab（'all' 全部 | 'time' 内置时间 | 'string' 文本 | 'secret' 保密）
-  // Global variables sidebar default active Tab ('all' All | 'time' Built-in Time | 'string' Text | 'secret' Secret)
   const [globalVariablesDefaultTab, setGlobalVariablesDefaultTab] =
     useState<'all' | 'string' | 'time' | 'secret'>('all');
   const [scheduleDialogOpen, setScheduleDialogOpen] = useState(false);
@@ -539,24 +497,13 @@ export function DataSyncStudio() {
   const [jobs, setJobs] = useState<SyncJobSummary[]>([]);
   const [selectedJobId, setSelectedJobId] = useState<number | null>(null);
   const activeJobsPollInFlightRef = useRef(false);
-  // retainedJobs：表格中选中 / 打开详情时留下的作业快照（D5 附带风险兜底）。翻页离开选中不丢，
-  // 且不进 jobs —— jobs 只承载「任务运行状态」业务判定。
-  // retainedJobs: snapshots of jobs selected or detail-opened in the table (the D5 safeguard). Selection
-  // survives paging, and the snapshots never join `jobs` — `jobs` stays the run-state source of truth.
   const [retainedJobs, setRetainedJobs] = useState<
     Map<number, SyncJobSummary>
   >(() => new Map());
-  // 深链置顶作业 ID：表格第一页无筛选时置顶显示。/ Deep-linked job pinned on the table's first page.
   const [pinnedJobId, setPinnedJobId] = useState<number | null>(null);
-  // loadJobs 每次完成后递增，驱动作业表立即重拉（D5 refreshKey）。
-  // Bumped on every loadJobs completion; the table reloads immediately (D5 refreshKey).
   const [jobTableRefreshKey, setJobTableRefreshKey] = useState(0);
   const [saving, setSaving] = useState(false);
-  // 保存中单独占一段；成功后的「已保存」由草稿是否变脏决定，不再用定时器收回。
-  // Pending is its own segment. Saved after success follows draft dirtiness and is not cleared by a timer.
   const [saveAck, setSaveAck] = useState<'idle' | 'pending'>('idle');
-  // 顶栏草稿保存状态：只跟手动保存 / 离开前落盘走。
-  // Top-bar draft save status follows manual save and leave flush only.
   const [draftSaveStatus, setDraftSaveStatus] =
     useState<DraftSaveStatus>('idle');
   const [leaveActionBusy, setLeaveActionBusy] = useState(false);
@@ -605,17 +552,8 @@ export function DataSyncStudio() {
   const editorDraftsRef = useRef(editorDrafts);
   const [expandedFolderIds, setExpandedFolderIds] = useState<number[]>([]);
 
-  // 底部控制台全屏与还原状态
-  // Full-screen and restore state for the bottom console
   const [isConsoleMaximized, setIsConsoleMaximized] = useState(false);
 
-  // 左右侧栏独立开合：无记录时左展开、右收起；之后记住上次（#110；无专注模式）。
-  // 首帧固定用默认值。useState 里读 localStorage 会让「客户端已记住右侧展开」和
-  // 服务端默认「右侧收起」对不上，水合改掉开关的 aria-label 和图标，Next 弹出红色报错层，按钮也点不了。
-  // Independent left/right collapse: no record → left open / right collapsed; then remember (#110; no Focus Mode).
-  // First paint stays on the defaults. Reading localStorage in useState mismatches SSR when the
-  // client remembers an open right sidebar, hydrates a different toggle label and icon, and Next
-  // covers the page with its red error overlay so the button cannot be clicked.
   const [isLeftSidebarCollapsed, setIsLeftSidebarCollapsed] = useState(
     DEFAULT_STUDIO_LAYOUT_PREFS.leftCollapsed,
   );
@@ -636,20 +574,12 @@ export function DataSyncStudio() {
   const isConsoleExpanded =
     consoleHeight >= STUDIO_CONSOLE_HEIGHT_EXPANDED;
 
-  // 用户显式开合偏好（写 localStorage）与渲染开合态分离：窗口缩放导致的自动收起只改
-  // 渲染态，绝不回写存储，避免缩一次窗口就弄丢桌面端布局偏好。
-  // Explicit user collapse prefs (persisted to localStorage) stay separate from rendered
-  // collapse: viewport-shrink auto-collapse only changes rendered state and never writes
-  // storage, so shrinking the window once cannot lose the desktop layout prefs.
   const persistedCollapsedRef = useRef({
     left: DEFAULT_STUDIO_LAYOUT_PREFS.leftCollapsed,
     right: DEFAULT_STUDIO_LAYOUT_PREFS.rightCollapsed,
   });
   const studioRootRef = useRef<HTMLDivElement>(null);
   const studioWorkspaceRef = useRef<HTMLDivElement>(null);
-  // 首帧与 SSR 一致：0 表示尚未测量，布局引擎按 'wide' 回落，杜绝水合差异。
-  // First frame matches SSR: 0 means unmeasured; the engine falls back to 'wide',
-  // keeping hydration identical.
   const [studioRootWidth, setStudioRootWidth] = useState(0);
   const [studioWorkspaceSize, setStudioWorkspaceSize] = useState({
     width: 0,
@@ -657,8 +587,6 @@ export function DataSyncStudio() {
   });
 
   useEffect(() => {
-    // 挂载后再套用上次开合与尺寸，并跳过这次写入，避免把默认值盖掉已记住的偏好。
-    // Apply the remembered layout after mount, and skip that write so defaults do not clobber it.
     if (!studioLayoutHydratedRef.current) {
       studioLayoutHydratedRef.current = true;
       const prefs = readStudioLayoutPrefs();
@@ -676,9 +604,6 @@ export function DataSyncStudio() {
     if (isStudioLayoutResizing) {
       return;
     }
-    // 只写显式偏好：渲染态被视口暂收时，这里仍写用户上次显式选择的值。
-    // Only explicit prefs are written: while a rail is viewport-tucked this still
-    // persists the user's last explicit choice.
     writeStudioLayoutPrefs({
       leftCollapsed: persistedCollapsedRef.current.left,
       rightCollapsed: persistedCollapsedRef.current.right,
@@ -695,9 +620,6 @@ export function DataSyncStudio() {
     rightSidebarWidth,
   ]);
 
-  // 实测根宽与主工作区宽高：根宽驱动顶栏档位，工作区宽高驱动侧栏夹紧与控制台高。
-  // Measure root width and workspace size: root width drives the topbar tier, while
-  // workspace width/height drive sidebar clamps and the console ceiling.
   useEffect(() => {
     const root = studioRootRef.current;
     const workspace = studioWorkspaceRef.current;
@@ -726,9 +648,6 @@ export function DataSyncStudio() {
     return () => observer.disconnect();
   }, []);
 
-  // 本次渲染的安全布局：宽屏保护中栏、中屏单侧停靠、窄屏浮层抽屉、矮容器夹紧控制台。
-  // Safe render layout: the wide tier guards the center, medium docks one sidebar,
-  // compact overlays drawers, and short containers clamp the console.
   const effectiveLayout = useMemo(
     () =>
       resolveEffectiveStudioLayout({
@@ -755,9 +674,6 @@ export function DataSyncStudio() {
   const overlaySidebars = effectiveLayout.overlaySidebars;
   const studioTopbarTier = resolveStudioTopbarTier(studioRootWidth);
 
-  // 断点跨越的自动收放只改渲染态；持久化偏好交给显式开关单独维护。
-  // Breakpoint transitions auto-tuck rendered state only; persisted prefs belong to
-  // explicit toggles.
   const prevViewportModeRef = useRef<StudioViewportMode>(studioViewportMode);
   useEffect(() => {
     const prev = prevViewportModeRef.current;
@@ -766,15 +682,10 @@ export function DataSyncStudio() {
       return;
     }
     if (studioViewportMode === 'compact') {
-      // 进入窄屏：抽屉先收拢，避免一缩窗就盖住编辑区。
-      // Entering compact: drawers start tucked so a shrink never covers the editor.
       setIsLeftSidebarCollapsed(true);
       setIsRightSidebarCollapsed(true);
       return;
     }
-    // 回到中/宽屏：恢复显式偏好；中屏若恢复为双开，则按互斥暂收右栏，保留左资源树。
-    // Back to medium/wide: restore explicit prefs; a both-open restore in medium tucks
-    // the right to keep single-dock, preserving the explorer.
     const persisted = persistedCollapsedRef.current;
     setIsLeftSidebarCollapsed(persisted.left);
     setIsRightSidebarCollapsed(
@@ -784,10 +695,6 @@ export function DataSyncStudio() {
     );
   }, [studioViewportMode]);
 
-  // 窄屏抽屉的 Esc 关闭：已被搜索、菜单或对话框消费的 Esc 不重复处理；无任何对话框
-  // 时才关抽屉，避免把 Radix 高层浮层的 Esc 抢过来。
-  // Esc closes overlay drawers: an Escape already consumed by search, menus or dialogs
-  // is left alone, and any open dialog keeps its own Esc.
   useEffect(() => {
     if (!overlaySidebars) {
       return;
@@ -810,19 +717,12 @@ export function DataSyncStudio() {
     return () => document.removeEventListener('keydown', onKeyDown);
   }, [overlaySidebars]);
 
-  // 顶栏两端开关始终挂载：点击收起后焦点自然留在该按钮上（#110 AC11 / Codex P2）
-  // Topbar-end toggles stay mounted so focus remains on the control after collapse (#110 AC11 / Codex P2)
   const handleToggleLeftSidebar = useCallback(() => {
     const next = !isLeftSidebarCollapsed;
-    // 窄屏临时抽屉开合仅作用于渲染态，不改写桌面端已保存偏好。
-    // Compact overlay drawer toggles affect render state only and do not clobber saved desktop prefs.
     if (studioViewportMode !== 'compact') {
       persistedCollapsedRef.current.left = next;
     }
     setIsLeftSidebarCollapsed(next);
-    // 中/窄屏互斥：打开左栏即暂收右栏（右栏的显式偏好保留，回宽屏自动恢复）。
-    // Medium/compact are exclusive: opening the left tucks the right (its explicit
-    // pref survives and returns in wide).
     if (!next && studioViewportMode !== 'wide') {
       setIsRightSidebarCollapsed(true);
     }
@@ -855,33 +755,18 @@ export function DataSyncStudio() {
     setIsStudioLayoutResizing(false);
   }, []);
 
-  // 当前激活任务的面包屑路径列表
-  // Breadcrumb segments for the currently active task
   const activeTaskBreadcrumbs = useMemo(
     () => (editor.id ? getNodeBreadcrumbSegments(tree, editor.id) : []),
     [editor.id, tree],
   );
 
-  // 当前任务绑定的集群信息（用于环境指示胶囊）
-  // Cluster information associated with current task (used in environment indicator capsule)
-  const currentCluster = useMemo(
-    () => clusters.find((c) => c.id === Number(editor.clusterId)) || null,
-    [clusters, editor.clusterId],
-  );
-
-  // 当前编辑器文件是否存在未保存改动
-  // Whether current active editor has unsaved changes
   const isCurrentDirty = Boolean(editor.id && editorDrafts[editor.id]?.dirty);
-  // 干净的已有文件显示已保存；右侧栏或正文一改，立刻回到保存。
-  // A clean existing file shows Saved. Any edit in the body or the right sidebar returns to Save.
   const saveSegment = studioSaveSegment({
     pending: saveAck === 'pending' || draftSaveStatus === 'saving',
     hasFile: Boolean(editor.id),
     dirty: isCurrentDirty,
   });
 
-  // 已保存版本中的定时配置，用于判断定时是否有未保存改动
-  // Schedule from the saved baseline, used to tell whether the schedule has unsaved changes
   const savedScheduleValue = useMemo(() => {
     const draft = editor.id ? editorDrafts[editor.id] : undefined;
     const baseline = draft?.dirty
@@ -895,8 +780,6 @@ export function DataSyncStudio() {
       value.cron_expr !== savedScheduleValue.cron_expr ||
       value.timezone !== savedScheduleValue.timezone);
 
-  // 存在未保存草稿的任务 ID 集合
-  // Set of task IDs that have unsaved drafts
   const dirtyNodeIds = useMemo(
     () =>
       Object.entries(editorDrafts)
@@ -905,23 +788,16 @@ export function DataSyncStudio() {
     [editorDrafts],
   );
 
-  // 收集所有文件夹 ID，用于一键折叠或展开全部目录
-  // Collect all folder IDs for collapse-all / expand-all toggles
   const allFolderIds = useMemo(() => {
     return flattenTree(tree)
       .filter((n) => n.node_type === 'folder')
       .map((n) => n.id);
   }, [tree]);
 
-  // 一键折叠或展开全部目录
-  // Toggle collapse or expand all folders in the explorer
   const handleToggleCollapseAll = useCallback(() => {
     setExpandedFolderIds((prev) => (prev.length > 0 ? [] : allFolderIds));
   }, [allFolderIds]);
 
-  // 顶栏快速打开的远程命中：数字输入防抖查后端，覆盖未加载作业（全局而非当前任务）。
-  // Remote hits for the top-bar quick open: numeric input queries the backend
-  // debounced so jobs outside the loaded set are found globally, not per task.
   const [quickOpenQuery, setQuickOpenQuery] = useState('');
   const [remoteJobs, setRemoteJobs] = useState<SyncJobSummary[]>([]);
   useEffect(() => {
@@ -970,8 +846,6 @@ export function DataSyncStudio() {
       keywords: [String(job.id), `#${job.id}`, job.platform_job_id || ''].filter(Boolean),
     });
     const jobItems = jobs.slice(0, 50).map(toJobItem);
-    // 远端命中与已加载作业按内部 id 去重，避免同一行出现两次。
-    // Remote hits are deduped against loaded jobs by internal id so the same row never appears twice.
     const remoteItems = remoteJobs
       .filter((job) => !jobs.some((loaded) => loaded.id === job.id))
       .map(toJobItem);
@@ -981,14 +855,14 @@ export function DataSyncStudio() {
   const [customVariableRows, setCustomVariableRows] = useState<VariableRow[]>(
     [],
   );
-  // 自定义变量弹窗开闭与正在编辑项状态
-  // Custom variable dialog open state and current editing item
   const [customVariableDialogOpen, setCustomVariableDialogOpen] =
     useState(false);
   const [editingCustomVariable, setEditingCustomVariable] =
     useState<VariableRow | null>(null);
   const [logsDialogOpen, setLogsDialogOpen] = useState(false);
   const [logFilterMode, setLogFilterMode] = useState<LogFilterMode>('all');
+  const [logRole, setLogRole] = useState<'master' | 'worker'>('master');
+  const [logPod, setLogPod] = useState('');
   const [logSearchTerm, setLogSearchTerm] = useState('');
   const [pluginPanelLoading, setPluginPanelLoading] = useState(false);
   const [pluginTemplateLoadingText, setPluginTemplateLoadingText] = useState<
@@ -1021,8 +895,6 @@ export function DataSyncStudio() {
     useState(false);
   const [editingGlobalVariable, setEditingGlobalVariable] =
     useState<SyncGlobalVariable | null>(null);
-  // 另存精选模板弹窗状态
-  // Save-as curated template dialog state
   const [curatedSaveDialogOpen, setCuratedSaveDialogOpen] = useState(false);
   const [curatedSaveName, setCuratedSaveName] = useState('');
   const [curatedSaveDescription, setCuratedSaveDescription] = useState('');
@@ -1031,8 +903,6 @@ export function DataSyncStudio() {
   const [curatedSaveContent, setCuratedSaveContent] = useState('');
   const [curatedSaving, setCuratedSaving] = useState(false);
   const [curatedRefreshToken, setCuratedRefreshToken] = useState(0);
-  // combo 整文替换确认弹窗
-  // Confirm dialog before combo replace-all insert
   const [curatedReplaceDialogOpen, setCuratedReplaceDialogOpen] =
     useState(false);
   const [pendingCuratedInsert, setPendingCuratedInsert] =
@@ -1104,9 +974,6 @@ export function DataSyncStudio() {
     }
     return recoverableRunJobs[0]?.id ?? null;
   }, [recoverSourceId, recoverableRunJobs]);
-  // —— 底部「作业」页签：JobTable task 预设（服务端分页 / 筛选 / 排序），与 jobs 业务数组双轨（D5）。——
-  // —— Bottom "Jobs" tab: the JobTable task preset (server paging / filtering / sorting), kept on a separate
-  // track from the `jobs` business array (D5). ——
   const {
     query: jobTableQuery,
     patchQuery: patchJobTableQuery,
@@ -1120,10 +987,7 @@ export function DataSyncStudio() {
     activePollMs: STUDIO_JOB_ACTIVE_POLL_MS,
     refreshKey: jobTableRefreshKey,
     pinnedJobId: pinnedJobId ?? undefined,
-    // jobs 里更新的副本（3s getJob 轮询）按 id 覆盖表格行，行状态与底部面板一致。
-    // Fresher copies in `jobs` (from the 3s getJob poll) overlay table rows so row state matches the console.
     overlay: jobs,
-    // 未打开任务时不发列表请求。/ No list request while no task is open.
     enabled: selectedNodeId !== null,
   });
   const jobTableSparklines = useJobSparklines(
@@ -1156,18 +1020,10 @@ export function DataSyncStudio() {
     });
   }, [jobTableList.items]);
 
-  // selectedJob / detailJob 从 knownJobs 解析：jobs（最新）→ 表格当前页 → retained 快照。
-  // 否则翻到第 2 页选中作业时选中会错误回退到 jobs[0]（D5 附带风险）。
-  // selectedJob / detailJob resolve through knownJobs: `jobs` (freshest) → current table page → retained
-  // snapshots. Otherwise selecting a job on page 2 would wrongly fall back to jobs[0] (the D5 risk).
   const knownJobs = useMemo(
     () => mergeKnownJobs(jobs, jobTableList.items, retainedJobs),
     [jobs, jobTableList.items, retainedJobs],
   );
-  /**
-   * 选中或打开详情时把该行快照放进 retained 集合，翻页 / 刷新后仍可解析。
-   * Retain a row snapshot on select / detail-open so it still resolves after paging or refreshes.
-   */
   const retainJob = useCallback((job: SyncJobSummary | null) => {
     if (!job) {
       return;
@@ -1190,33 +1046,54 @@ export function DataSyncStudio() {
       detailJobId === null ? null : (knownJobs.get(detailJobId) ?? null),
     [knownJobs, detailJobId],
   );
-  // 详情自持完整记录：摘要行只合并展示 / 状态字段，重字段由 getJob 补齐；active 刷新走 jobs 3s 轮询，
-  // 这里不再开第二个定时器。
-  // The detail owns its full record: summary rows merge display / status fields only while heavy fields
-  // come from getJob; active refresh rides on the 3s jobs poll, so no second timer starts here.
-  const detailJob = useJobDetail({job: detailJobRow, enabled: detailJobId !== null});
-  // 日志与 Checkpoint 在底部面板或作业详情对应页签可见时都要加载，两处共用同一份数据。
-  // Logs and checkpoint load when visible in either the bottom console or the job detail tab; both share one copy.
+  const detailJob = useJobDetail({
+    job: detailJobRow,
+    enabled: detailJobId !== null,
+    activePollMs: 3000,
+  });
   const logsVisible = bottomConsoleTab === 'logs' || (detailJob !== null && detailTab === 'logs');
   const checkpointVisible =
     bottomConsoleTab === 'checkpoint' || (detailJob !== null && detailTab === 'checkpoint');
 
-  // 日志 / Checkpoint 数据由共享 hook 提供（抽自原内联实现，大盘 JobDetailHost 复用同一套）：
-  // 普通视图与展开弹窗各持一个 useJobLogs 实例，仍共用 selectedJobId 这一份作业指针。
-  // Log / checkpoint data comes from the shared hooks (extracted from the former inline implementation,
-  // reused by the dashboard JobDetailHost): the normal view and the expanded dialog each hold their own
-  // useJobLogs instance, still sharing the same selectedJobId pointer.
-  const {result: jobLogs, loading: logsLoading} = useJobLogs({
+  const isSelectedK8sAppJob =
+    ((selectedJob?.submit_spec ?? {}) as Record<string, unknown>)[
+      'execution_backend'
+    ] === 'kubernetes_application';
+  useEffect(() => {
+    setLogRole('master');
+    setLogPod('');
+  }, [selectedJobId]);
+  const {
+    result: jobLogs,
+    loading: logsLoading,
+    tailLines: jobLogsTailLines,
+    hasMoreLogs: jobLogsHasMore,
+    loadingEarlier: jobLogsLoadingEarlier,
+    loadEarlierLogs: loadEarlierJobLogs,
+    setTailLinesWindow: setJobLogsTailLines,
+  } = useJobLogs({
     jobId: selectedJobId,
     enabled: logsVisible,
     keyword: logSearchTerm,
     level: logFilterMode,
+    role: isSelectedK8sAppJob ? logRole : undefined,
+    pod: isSelectedK8sAppJob && logPod ? logPod : undefined,
   });
-  const {result: expandedJobLogs, loading: expandedLogsLoading} = useJobLogs({
+  const {
+    result: expandedJobLogs,
+    loading: expandedLogsLoading,
+    tailLines: expandedLogsTailLines,
+    hasMoreLogs: expandedLogsHasMore,
+    loadingEarlier: expandedLogsLoadingEarlier,
+    loadEarlierLogs: loadEarlierExpandedLogs,
+    setTailLinesWindow: setExpandedJobLogsTailLines,
+  } = useJobLogs({
     jobId: selectedJobId,
     enabled: logsDialogOpen,
     keyword: logSearchTerm,
     level: logFilterMode,
+    role: isSelectedK8sAppJob ? logRole : undefined,
+    pod: isSelectedK8sAppJob && logPod ? logPod : undefined,
     expanded: true,
   });
   const {
@@ -1227,19 +1104,11 @@ export function DataSyncStudio() {
     reload: reloadCheckpoint,
   } = useJobCheckpoint({job: selectedJob, enabled: checkpointVisible});
 
-  /**
-   * 打开作业详情：同时选中该作业并留一份 retained 快照，让日志 / Checkpoint 跟随它（翻页离开仍可解析）。
-   * Open the job detail: select the job and keep a retained snapshot so logs / checkpoint follow it
-   * (still resolvable after paging away).
-   */
   const openJobDetail = useCallback((job: SyncJobSummary, tab: JobDetailTab = 'topology') => {
     retainJob(job);
     setSelectedJobId(job.id);
     setDetailJobId(job.id);
     setDetailTab(tab);
-    // 完整记录由 useJobDetail 按 jobId 拉取并合并摘要更新（见上方 detailJob），这里不再回填 retainedJobs。
-    // The full record is fetched and merged by useJobDetail per jobId (see detailJob above); no
-    // retainedJobs backfill happens here anymore.
   }, [retainJob]);
   const previewDatasets = useMemo(
     () =>
@@ -1284,14 +1153,10 @@ export function DataSyncStudio() {
       job.run_type === 'recover' ||
       job.run_type === 'schedule',
   );
-  // 选中 / 详情作业不在 jobs 中（如第 2 页选中的旧作业）但仍活动：补进 3s 轮询，只写 retained 快照。
-  // Selected / detail jobs outside `jobs` (e.g. an older run picked on page 2) but still active join the 3s
-  // poll; results only update the retained snapshot.
   const retainedPollJobIds = useMemo(
     () => retainedActiveJobIds(knownJobs, jobs, [selectedJobId, detailJobId]),
     [knownJobs, jobs, selectedJobId, detailJobId],
   );
-  // 作业表行操作的任务级权限上下文（父 design §6 工作台行）。/ Task-level actor context for row actions.
   const jobTableActor = useMemo<JobActorContext>(
     () => ({
       isAdmin: currentUser?.is_admin ?? false,
@@ -1309,11 +1174,6 @@ export function DataSyncStudio() {
       hasActivePreview,
     ],
   );
-  /**
-   * 作业表行操作：详情之外的三个动作接回既有的停止 / savepoint 停止 / 恢复实现。
-   * Job table row actions: the three non-detail actions map onto the existing stop / savepoint-stop /
-   * recover handlers.
-   */
   const confirmJobDelete = () => {
     const targets = pendingJobDelete;
     setPendingJobDelete(null);
@@ -1380,6 +1240,18 @@ export function DataSyncStudio() {
     () => getExecutionMode(editor.definition),
     [editor.definition],
   );
+  const currentCluster = useMemo(
+    () => clusters.find((c) => c.id === Number(editor.clusterId)) || null,
+    [clusters, editor.clusterId],
+  );
+  const currentClusterCaps = useMemo(
+    () => getClusterCapabilitiesFromCluster(currentCluster),
+    [currentCluster],
+  );
+  const previewUnsupportedByCluster =
+    executionMode === 'cluster' &&
+    Boolean(currentCluster) &&
+    !currentClusterCaps.supportsPreview;
   const fileCount = useMemo(
     () => flattenTree(tree).filter((node) => node.node_type === 'file').length,
     [tree],
@@ -1401,8 +1273,6 @@ export function DataSyncStudio() {
     currentClusterIdRef.current = editor.clusterId;
   }, [editor.clusterId]);
 
-  // 「已保存」提示短暂展示后回到 idle，避免顶栏常驻噪音。
-  // Fade the Saved badge back to idle so the top bar stays quiet.
   useEffect(() => {
     if (draftSaveStatus !== 'saved') {
       return;
@@ -1413,8 +1283,6 @@ export function DataSyncStudio() {
     return () => window.clearTimeout(timer);
   }, [draftSaveStatus]);
 
-  // 唯一集群或已记住偏好时，自动填入编辑器空的集群选择，避免各处重复手选。
-  // Auto-fill empty editor cluster from sole/default or remembered preference.
   useEffect(() => {
     if (clusters.length === 0) {
       return;
@@ -1501,7 +1369,9 @@ export function DataSyncStudio() {
           services.sync.getTree(),
         ]);
         const items = treeData.items || [];
-        const loadedClusters = clusterData.clusters || [];
+        const loadedClusters = (clusterData.clusters || []).filter(
+          (c) => !isEphemeralAppCluster(c),
+        );
         setClusters(loadedClusters);
         setTree(items);
 
@@ -1524,8 +1394,6 @@ export function DataSyncStudio() {
                 allFiles.find((node) => node.id === restoredActiveId)?.id
               ? restoredActiveId
               : null;
-        // 深链指向的任务不存在或没有权限：提示一次，按原来的方式打开工作区。
-        // The deep-linked task is missing or not visible: warn once and open the workspace as usual.
         const pendingLink = deepLinkRef.current;
         if (pendingLink && pendingLink.taskId === preferredFileId && nextSelected !== preferredFileId) {
           deepLinkRef.current = null;
@@ -1693,8 +1561,6 @@ export function DataSyncStudio() {
       const mapped: Record<string, any> = Object.fromEntries(
         (result.options || []).map((item) => [item.key, item]),
       );
-      // 挂载 3.0 约束元数据，供 hover / 后续诊断使用（不污染真实 option key）。
-      // Attach 3.0 constraint metadata for hover / future diagnostics (reserved keys).
       mapped.__schema_meta__ = {
         value_constraints: result.value_constraints || [],
         condition_rules: result.condition_rules || [],
@@ -1747,8 +1613,6 @@ export function DataSyncStudio() {
   const loadJobs = useCallback(async (taskId: number | null) => {
     if (!taskId) {
       setJobs([]);
-      // 日志 / Checkpoint 随 selectedJobId 置空由 hook 内部复位，无需手动清空。
-      // Logs / checkpoint reset inside the hooks as selectedJobId goes null; no manual clearing needed.
       setSelectedJobId(null);
       setPinnedJobId(null);
       setJobTableRefreshKey((key) => key + 1);
@@ -1761,8 +1625,6 @@ export function DataSyncStudio() {
         task_id: taskId,
       });
       let items = data.items || [];
-      // 深链要选中的作业不在最近 50 条里时，单独读取并放到列表最前面。
-      // When the deep-linked job is not among the latest 50, fetch it and put it first.
       const link = deepLinkRef.current;
       let deepLinkedJobId: number | null = null;
       if (link && link.taskId === taskId) {
@@ -1779,23 +1641,15 @@ export function DataSyncStudio() {
           }
           if (linkedJob) {
             deepLinkedJobId = link.jobId;
-            // 深链作业也进 retained：下一次 loadJobs 只剩最新 50 条时详情 / 选中仍可解析。
-            // Retain the deep-linked job too: once the next loadJobs trims `jobs` to the latest 50,
-            // the detail / selection keeps resolving.
             retainJob(linkedJob);
           } else {
             toast.warning(tAlert('deepLinkJobNotFound', {id: link.jobId}));
           }
         }
-        // 深链作业置顶（仅表格第一页无筛选时生效）。/ Pin the deep-linked job (page 1, unfiltered only).
         setPinnedJobId(deepLinkedJobId);
       }
       setJobs(items);
-      // 通知作业表立即重拉，与运行 / 停止 / 恢复 / 切换任务后的 jobs 保持同步（D5 refreshKey）。
-      // Nudge the job table to reload so it stays in sync with `jobs` after run / stop / recover /
-      // task switch (D5 refreshKey).
       setJobTableRefreshKey((key) => key + 1);
-      // 告警深链带作业时直接打开作业详情。/ A deep link carrying a job opens its detail directly.
       if (deepLinkedJobId) {
         setDetailJobId(deepLinkedJobId);
         setDetailTab('topology');
@@ -1852,11 +1706,6 @@ export function DataSyncStudio() {
       }
       setCheckpointInspectDialogLoading(path);
       try {
-        // 检查用的是「提交脚本」，列表摘要行的 submit_spec 已不含 submitted_content，必须按 id 取
-        // 全量；取不到就报错，不拿编辑器当前脚本冒充提交脚本。
-        // Inspection runs on the submitted script, but a list summary row's submit_spec no longer
-        // carries submitted_content — fetch the full record by id; on failure we surface the error
-        // instead of passing the editor script off as the submitted one.
         const fullJob = await services.sync.getJob(selectedJob.id);
         const jobConfig = buildCheckpointInspectJobConfig(
           fullJob,
@@ -1933,13 +1782,6 @@ export function DataSyncStudio() {
     }
   }, [globalVariablePage, t]);
 
-  // 工作区只启动加载一次：StrictMode 挂载期 effect 双调用或依赖抖动导致的第二次 loadWorkspace
-  // 会在首次选任务→loadJobs 回填后再执行 setJobs([])，而 selectedNodeId 不变不再触发重载，
-  // 运行记录被永久清空（表现为点了作业失败深链却「找不到运行记录」）。
-  // The workspace must boot only once: a second loadWorkspace (StrictMode double-effect or dep
-  // churn) runs setJobs([]) after the first run already refilled jobs via loadJobs, and with
-  // selectedNodeId unchanged no reload fires — leaving the runs list permanently empty (the
-  // "deep link opens but no run record" bug).
   const workspaceBootedRef = useRef(false);
   useEffect(() => {
     if (workspaceBootedRef.current) {
@@ -2001,11 +1843,6 @@ export function DataSyncStudio() {
     setVersionPage(1);
   }, [selectedNodeId]);
 
-  // 切换任务：重置作业表查询（page=1 清空筛选）、深链置顶与 retained 快照，并关闭详情弹窗
-  // （旧行为是 jobs 清空后 detailJob 解析不到、弹窗自然关闭；有了 retained 快照后需要显式清掉）。
-  // Task switch: reset the table query (page 1 + filters), the deep-link pin and the retained snapshots,
-  // and close the detail dialog (it used to close once `jobs` emptied and detailJob stopped resolving;
-  // with retained snapshots it must be cleared explicitly).
   useEffect(() => {
     resetJobTableQuery();
     setPinnedJobId(null);
@@ -2033,8 +1870,6 @@ export function DataSyncStudio() {
     void loadPreviewSnapshot(previewJob.id, previewDatasetName || undefined);
   }, [previewJob?.id, previewDatasetName, loadPreviewSnapshot]);
 
-  // 同步编辑器定义中的自定义变量与类型到状态
-  // Sync custom variables and types from editor definition into state
   useEffect(() => {
     const rows = toVariableRows(
       editor.definition?.custom_variables,
@@ -2043,19 +1878,10 @@ export function DataSyncStudio() {
     setCustomVariableRows(rows);
   }, [selectedNodeId, editor.currentVersion]);
 
-  // 日志与 Checkpoint 的清空已收敛进 useJobLogs / useJobCheckpoint（jobId、关键字、级别变化时各自复位），
-  // 这里只保留预览快照的复位。
-  // Log / checkpoint resets now live inside useJobLogs / useJobCheckpoint (each resets when jobId, keyword
-  // or level changes); only the preview snapshot reset remains here.
   useEffect(() => {
     setPreviewSnapshot(null);
   }, [selectedJobId, logFilterMode, logSearchTerm]);
 
-  // 活动作业 3s 刷新：jobs 中的活动作业照旧；不在 jobs 的 retained 活动作业（选中 / 详情、翻页离开）
-  // 只回写 retained 快照，绝不进 jobs —— activeJobs / hasActiveRun 等判定只看 jobs（D5）。
-  // Active jobs refresh every 3s: active jobs inside `jobs` as before; retained active jobs outside `jobs`
-  // (selected / detail after paging away) only write back their snapshots — never `jobs` — so activeJobs /
-  // hasActiveRun keep depending solely on `jobs` (D5).
   useEffect(() => {
     if (activeJobs.length === 0 && retainedPollJobIds.length === 0) {
       return;
@@ -2078,21 +1904,24 @@ export function DataSyncStudio() {
           setJobs((current) =>
             current.map((job) => freshById.get(job.id) || job),
           );
-          const retainedUpdates = refreshed.filter((job) =>
-            retainedPollJobIds.includes(job.id),
+          const hasNewlyTerminal = refreshed.some(
+            (job) => !isJobLifecycleActive(getDisplayJobLifecycleStatus(job)),
           );
-          if (retainedUpdates.length > 0) {
-            setRetainedJobs((prev) => {
-              const next = new Map(prev);
-              for (const job of retainedUpdates) {
+          setRetainedJobs((prev) => {
+            let changed = false;
+            const next = new Map(prev);
+            for (const job of refreshed) {
+              if (prev.has(job.id) || retainedPollJobIds.includes(job.id)) {
                 next.set(job.id, job);
+                changed = true;
               }
-              return next;
-            });
+            }
+            return changed ? next : prev;
+          });
+          if (hasNewlyTerminal) {
+            setJobTableRefreshKey((key) => key + 1);
           }
         } catch {
-          // 忽略瞬时轮询抖动，保持 Studio 可继续操作。
-          // Ignore transient polling errors to keep the studio usable.
         } finally {
           activeJobsPollInFlightRef.current = false;
         }
@@ -2217,8 +2046,6 @@ export function DataSyncStudio() {
     [editor.clusterId, ensurePluginSchema, markEditorDraft, t],
   );
 
-  // 执行精选插入（已确认 combo 替换或无需确认）
-  // Perform curated insert (combo replace already confirmed or not needed)
   const performInsertCuratedTemplate = useCallback(
     async (item: SyncCuratedTemplateView) => {
       const section = (item.section || 'combo') as SyncCuratedSection;
@@ -2272,8 +2099,6 @@ export function DataSyncStudio() {
     [editor.clusterId, markEditorDraft, t],
   );
 
-  // 插入精选模板：combo 且编辑器非空时先弹确认框
-  // Insert curated template: confirm first when combo would replace non-empty editor
   const insertCuratedTemplate = useCallback(
     async (item: SyncCuratedTemplateView) => {
       const section = (item.section || 'combo') as SyncCuratedSection;
@@ -2296,8 +2121,6 @@ export function DataSyncStudio() {
     }
   }, [pendingCuratedInsert, performInsertCuratedTemplate]);
 
-  // 打开另存精选弹窗（由选区正文驱动）
-  // Open save-as curated dialog from selected content
   const openSaveAsCuratedFromContent = useCallback(
     async (rawInput: string, nameHint?: string) => {
       const raw = rawInput || '';
@@ -2352,8 +2175,6 @@ export function DataSyncStudio() {
     [t],
   );
 
-  // 编辑器选区右键「另存为精选」：必须先选中文本
-  // Editor selection context-menu save-as curated: selection required
   const handleOpenSaveAsCuratedFromSelection = useCallback(async () => {
     const monacoEditor = editorInstanceRef.current;
     const model = monacoEditor?.getModel?.();
@@ -2370,8 +2191,6 @@ export function DataSyncStudio() {
     void handleOpenSaveAsCuratedFromSelection();
   };
 
-  // 确认另存为新的精选模板
-  // Confirm save-as a new curated template
   const handleConfirmSaveAsCuratedTemplate = useCallback(async () => {
     const name = curatedSaveName.trim();
     const content = curatedSaveContent.trim();
@@ -2447,7 +2266,7 @@ export function DataSyncStudio() {
           snapshot.factoryIdentifier,
         );
         const diagnostics = buildOptionRuleDiagnostics(
-          toOptionRuleAssistSchema(schemaMap),
+          toOptionRuleAssistSchema(schemaMap, snapshot.pluginType),
           snapshot,
         );
         for (const item of diagnostics) {
@@ -2465,7 +2284,6 @@ export function DataSyncStudio() {
           });
         }
       } catch {
-        // 单个插件 schema 失败不阻断其余诊断
       }
     }
     monaco.editor.setModelMarkers(model, OPTION_RULE_MARKER_OWNER, markers);
@@ -2548,7 +2366,7 @@ export function DataSyncStudio() {
       enumCompletionCommandRegisteredRef.current = true;
     }
     const completionProvider = {
-      triggerCharacters: ['=', ' ', '"', '{', '}', '.', '_'],
+      triggerCharacters: ['=', ' ', '"', '{', '}', '.', '_', '-'],
       provideCompletionItems: async (
         model: Monaco.editor.ITextModel,
         position: {lineNumber: number; column: number},
@@ -2556,8 +2374,6 @@ export function DataSyncStudio() {
         const lineContent = model.getLineContent(position.lineNumber);
         const fullContent = model.getValue();
 
-        // 1. 严格仅在 {{ 变量占位符内部才触发变量建议
-        // Only suggest variables inside {{ }} placeholders.
         const varCtx = resolveVariableCompletionContext(
           lineContent,
           position.column,
@@ -2573,15 +2389,57 @@ export function DataSyncStudio() {
           return {suggestions};
         }
 
-        // 2. 插件块内写 option key：按 conditionRules 收敛排序
-        // Rank option-key completions via conditionRules inside plugin blocks.
         const keyCtx = resolveOptionKeyCompletionContext(
           fullContent,
           position.lineNumber,
           position.column,
         );
+        const hasEqualsOnLine = lineContent.replace(/#.*$/, '').includes('=');
+        if (keyCtx.inKeyRegion && keyCtx.scope === 'env') {
+          const enumCatalog =
+            enumCatalogCacheRef.current[currentClusterIdRef.current] || {};
+          const ranks = rankEnvOptionKeyCompletions(
+            enumCatalog.env?.__env__,
+            keyCtx.envSnapshot?.values || {},
+          );
+          const prefix = (keyCtx.prefix || '').toLowerCase();
+          const normalizedPrefix = prefix.replace(/[-_.]/g, '');
+          const range = {
+            startLineNumber: position.lineNumber,
+            endLineNumber: position.lineNumber,
+            startColumn: Math.max(1, position.column - keyCtx.prefix.length),
+            endColumn: position.column,
+          };
+          const suggestions = ranks
+            .filter((item) => {
+              if (!prefix) {
+                return true;
+              }
+              const haystack = (item.filterText || item.key).toLowerCase();
+              const haystackNormalized = haystack.replace(/[-_.]/g, '');
+              return (
+                item.key.toLowerCase().startsWith(prefix) ||
+                haystack.includes(prefix) ||
+                (normalizedPrefix.length > 0 &&
+                  haystackNormalized.includes(normalizedPrefix))
+              );
+            })
+            .map((item, index) => ({
+              label: item.key,
+              kind: monaco.languages.CompletionItemKind.Property,
+              detail: item.description || 'env 公共参数',
+              insertText: hasEqualsOnLine ? item.key : `${item.key} = `,
+              filterText: item.filterText || item.key,
+              sortText: `${item.sortBucket}-${String(index).padStart(4, '0')}-${item.key}`,
+              range,
+            }));
+          if (suggestions.length > 0) {
+            return {suggestions};
+          }
+        }
         if (
           keyCtx.inKeyRegion &&
+          keyCtx.scope === 'plugin' &&
           keyCtx.snapshot &&
           currentClusterIdRef.current
         ) {
@@ -2590,19 +2448,21 @@ export function DataSyncStudio() {
               keyCtx.snapshot.pluginType,
               keyCtx.snapshot.factoryIdentifier,
             );
-            const assistSchema = toOptionRuleAssistSchema(schemaMap);
+            const assistSchema = toOptionRuleAssistSchema(
+              schemaMap,
+              keyCtx.snapshot.pluginType,
+            );
             const ranks = rankOptionKeyCompletions(
               assistSchema,
               keyCtx.snapshot.values,
             );
             const prefix = (keyCtx.prefix || '').toLowerCase();
             const normalizedPrefix = prefix.replace(/[-_.]/g, '');
-            const word = model.getWordUntilPosition(position);
             const range = {
               startLineNumber: position.lineNumber,
               endLineNumber: position.lineNumber,
-              startColumn: word?.startColumn || position.column,
-              endColumn: word?.endColumn || position.column,
+              startColumn: Math.max(1, position.column - keyCtx.prefix.length),
+              endColumn: position.column,
             };
             const suggestions = ranks
               .filter((item) => {
@@ -2625,7 +2485,7 @@ export function DataSyncStudio() {
                 detail: item.active
                   ? item.description || '当前模式相关'
                   : item.description || '其他可选字段',
-                insertText: `${item.key} = `,
+                insertText: hasEqualsOnLine ? item.key : `${item.key} = `,
                 filterText: item.key,
                 sortText: `${item.sortBucket}-${String(index).padStart(4, '0')}-${item.key}`,
                 range,
@@ -2634,12 +2494,9 @@ export function DataSyncStudio() {
               return {suggestions};
             }
           } catch {
-            // fall through to enum path
           }
         }
 
-        // 3. 属性赋值右侧：枚举值提示
-        // Value-side enum suggestions.
         const assignmentCtx = resolveOptionAssignmentContext(
           lineContent,
           position.column,
@@ -2652,53 +2509,45 @@ export function DataSyncStudio() {
           fullContent,
           position.lineNumber,
         );
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- 选项元数据为动态 schema / dynamic option metadata
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
         let metadata: any = null;
         const enumCatalog =
           enumCatalogCacheRef.current[currentClusterIdRef.current] || {};
-        if (context.pluginType && context.factoryIdentifier) {
+        if (context.inEnvBlock) {
+          if (enumCatalog.env?.__env__?.[optionKey]?.enum_values?.length) {
+            metadata = enumCatalog.env.__env__[optionKey];
+          } else if (ENV_OPTION_METADATA[optionKey]?.enumValues?.length) {
+            metadata = {
+              enum_values: ENV_OPTION_METADATA[optionKey].enumValues || [],
+              enum_display_values:
+                ENV_OPTION_METADATA[optionKey].enumValues || [],
+            };
+          }
+        } else if (context.pluginType && context.factoryIdentifier) {
           metadata =
             enumCatalog[context.pluginType]?.[context.factoryIdentifier]?.[
               optionKey
             ] || null;
-        } else if (
-          enumCatalog.env?.__env__?.[optionKey]?.enum_values?.length
-        ) {
-          metadata = enumCatalog.env.__env__[optionKey];
-        }
-        if (
-          !(metadata?.enum_values || []).length &&
-          context.pluginType &&
-          context.factoryIdentifier &&
-          currentClusterIdRef.current
-        ) {
-          try {
-            const schema = await ensurePluginSchemaRef.current(
-              context.pluginType,
-              context.factoryIdentifier,
-            );
-            metadata = schema[optionKey] || null;
-          } catch {
-            metadata = null;
+          if (
+            !(metadata?.enum_values || []).length &&
+            currentClusterIdRef.current
+          ) {
+            try {
+              const schema = await ensurePluginSchemaRef.current(
+                context.pluginType,
+                context.factoryIdentifier,
+              );
+              metadata = schema[optionKey] || null;
+            } catch {
+              metadata = null;
+            }
           }
-        }
-        if (
-          !(metadata?.enum_values || []).length &&
-          ENV_OPTION_METADATA[optionKey]?.enumValues
-        ) {
-          metadata = {
-            enum_values: ENV_OPTION_METADATA[optionKey].enumValues || [],
-            enum_display_values:
-              ENV_OPTION_METADATA[optionKey].enumValues || [],
-          };
         }
         const enumItems = resolveEnumSuggestionItems(metadata);
         const enumValues = enumItems.map((item) => item.value);
         if (!enumValues?.length) {
           return {suggestions: []};
         }
-        // 已写完枚举且光标在值末尾时不再弹出补全，避免 Enter 再次填充当前值。
-        // Skip suggestions when sitting on a finished enum so Enter inserts a newline.
         if (
           isCursorAtFinishedEnumValue(
             assignmentCtx.bounds,
@@ -2775,9 +2624,9 @@ export function DataSyncStudio() {
             return null;
           }
           const optionKey = optionKeyInfo.key;
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any -- 选项元数据为动态 schema / dynamic option metadata
-          let metadata: any = ENV_OPTION_METADATA[optionKey] || null;
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any -- 插件 schema 动态 JSON / dynamic schema JSON
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          let metadata: any = null;
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
           let schemaMeta: any = null;
           const context = resolveEditorPluginContext(
             model.getValue(),
@@ -2785,31 +2634,28 @@ export function DataSyncStudio() {
           );
           const enumCatalog =
             enumCatalogCacheRef.current[currentClusterIdRef.current] || {};
-          if (!metadata && enumCatalog.env?.__env__?.[optionKey]) {
-            metadata = enumCatalog.env.__env__[optionKey];
-          }
-          if (!metadata && context.pluginType && context.factoryIdentifier) {
+          if (context.inEnvBlock) {
+            metadata =
+              enumCatalog.env?.__env__?.[optionKey] ||
+              ENV_OPTION_METADATA[optionKey] ||
+              null;
+          } else if (context.pluginType && context.factoryIdentifier) {
             metadata =
               enumCatalog[context.pluginType]?.[context.factoryIdentifier]?.[
                 optionKey
               ] || null;
-          }
-          if (
-            context.pluginType &&
-            context.factoryIdentifier &&
-            currentClusterIdRef.current
-          ) {
-            try {
-              const schema = await ensurePluginSchemaRef.current(
-                context.pluginType,
-                context.factoryIdentifier,
-              );
-              schemaMeta = schema.__schema_meta__ || null;
-              if (!metadata) {
-                metadata = schema[optionKey] || null;
+            if (currentClusterIdRef.current) {
+              try {
+                const schema = await ensurePluginSchemaRef.current(
+                  context.pluginType,
+                  context.factoryIdentifier,
+                );
+                schemaMeta = schema.__schema_meta__ || null;
+                if (!metadata) {
+                  metadata = schema[optionKey] || null;
+                }
+              } catch {
               }
-            } catch {
-              // ignore schema fetch failures for hover
             }
           }
           if (!metadata) {
@@ -2819,14 +2665,16 @@ export function DataSyncStudio() {
           if (metadata.description) {
             lines.push('', String(metadata.description));
           }
-          if (metadata.default_value !== undefined) {
-            lines.push(
-              '',
-              `默认值：\`${formatMetadataValue(metadata.default_value)}\``,
-            );
+          const defaultVal =
+            metadata.default_value !== undefined
+              ? metadata.default_value
+              : metadata.defaultValue;
+          if (defaultVal !== undefined) {
+            lines.push('', `默认值：\`${formatMetadataValue(defaultVal)}\``);
           }
-          if (metadata.required_mode) {
-            lines.push('', `必填模式：\`${String(metadata.required_mode)}\``);
+          const requiredMode = metadata.required_mode || metadata.requiredMode;
+          if (requiredMode) {
+            lines.push('', `必填模式：\`${String(requiredMode)}\``);
           }
           if (metadata.condition_expression || metadata.conditionExpression) {
             lines.push(
@@ -2887,8 +2735,6 @@ export function DataSyncStudio() {
     (instance: Monaco.editor.IStandaloneCodeEditor, monaco: typeof Monaco) => {
       editorInstanceRef.current = instance;
       registerEditorAssistProviders(monaco);
-      // 选区右键：另存为精选模板
-      // Selection context menu: save as curated template
       try {
         instance.addAction?.({
           id: 'stx.sync.saveAsCurated',
@@ -2901,8 +2747,6 @@ export function DataSyncStudio() {
           },
         });
       } catch {
-        // Monaco action may already exist after remount; ignore.
-        // 编辑器重挂载时动作可能已存在，忽略。
       }
       contentChangeDisposableRef.current?.dispose?.();
       modelContentDisposableRef.current?.dispose?.();
@@ -3037,8 +2881,6 @@ export function DataSyncStudio() {
         toast.error(t('fileNameRequired'));
         return null;
       }
-      // 仅发布时强制要求正文；草稿允许空内容保存。
-      // Require content only when publishing; drafts may persist empty content.
       if (publishAfterSave && !editor.content.trim()) {
         toast.error(t('fileContentRequired'));
         return null;
@@ -3097,18 +2939,12 @@ export function DataSyncStudio() {
     [buildTaskPayload, editor, loadWorkspace, markEditorDraft, syncOpenTabs, t],
   );
 
-  /**
-   * 将内存中所有可编辑 dirty 草稿落盘（离开前「保存并离开」）。
-   * Persist every editable dirty in-memory draft (Save & Leave).
-   */
   const persistAllDirtyDrafts = useCallback(async (): Promise<boolean> => {
     const drafts = editorDraftsRef.current;
     const dirtyEntries = Object.entries(drafts).filter(
       ([, draft]) =>
         Boolean(draft?.dirty) && draft.editor.canEdit !== false,
     );
-    // 先保存当前编辑器（含未写入 drafts 竞态时的最新内容）。
-    // Persist the active editor first (latest content, including races not yet in drafts).
     if (editor.id && editor.canEdit !== false && isCurrentDirty) {
       const current = await persistCurrentFile(false);
       if (!current) {
@@ -3183,8 +3019,6 @@ export function DataSyncStudio() {
     [draftSaveStatus, editorDrafts],
   );
 
-  // 只读当前文件且无其它可编辑脏草稿时不拦截（AC6）。
-  // Skip leave guard when the active file is read-only and no other editable dirty drafts (AC6).
   const leaveGuardEnabled = useMemo(() => {
     if (editor.canEdit === false) {
       return Object.values(editorDrafts).some(
@@ -3432,11 +3266,6 @@ export function DataSyncStudio() {
     }
   };
 
-  // ==========================================
-  // 树节点 VSCode 风格操作处理函数
-  // Tree Node VSCode-Style Action Handlers
-  // ==========================================
-
   const handleRenameStart = useCallback((node: SyncTaskTreeNode) => {
     setRenamingNodeId(node.id);
   }, []);
@@ -3643,16 +3472,11 @@ export function DataSyncStudio() {
 
   const handleSelectNode = async (node: SyncTaskTreeNode) => {
     if (node.node_type === 'folder') {
-      // 文件夹只记录选中；展开/折叠交给 beUI FileTree 的 expandedIds。
-      // Folders only record selection; expand/collapse is owned by beUI FileTree.
       setSelectedFolderId(node.id);
       return;
     }
     setSelectedNodeId(node.id);
     setSelectedFolderId(node.parent_id || null);
-    // 窄屏浮层抽屉下选中文件立即收左抽屉，让代码立即可见（仅渲染态，不写存储）。
-    // With overlay drawers, selecting a file tucks the left drawer so the code is
-    // visible at once (render-only, no storage write).
     if (overlaySidebars) {
       setIsLeftSidebarCollapsed(true);
     }
@@ -3665,8 +3489,6 @@ export function DataSyncStudio() {
     setDagResult(null);
     setJobs([]);
     setSelectedJobId(null);
-    // 打开文件后底部控制台默认停在任务列表，而不是日志。
-    // Opening a file keeps the bottom console on the jobs list, not logs.
     setBottomConsoleTab('jobs');
     try {
       const task = await services.sync.getTask(node.id);
@@ -3723,19 +3545,10 @@ export function DataSyncStudio() {
     }
   };
 
-  // 每次渲染同步最新 handleSelectNode 到 ref，供深链重放 effect 调用。
-  // Sync the latest handleSelectNode into the ref every render for the deep-link replay effect.
   useEffect(() => {
     selectNodeRef.current = handleSelectNode;
   });
 
-  // 深链在已挂载的 /workbench 上再次导航也要生效：loadWorkspace 只在挂载时消费一次
-  // deepLinkRef，停留在工作台时再点 ?task&job 链接只会改 searchParams 而不会重挂载，旧链接
-  // 会被静默丢弃（表现为「点了告警却找不到运行记录」）。这里监听参数变化重放深链。
-  // Deep links must also apply on in-place navigation to an already-mounted /workbench:
-  // loadWorkspace consumes deepLinkRef only at mount, so clicking another ?task&job link while
-  // staying on the page only changes searchParams without remounting, silently dropping the link
-  // (users click an alert and never see the run record). Replay such links on params change.
   useEffect(() => {
     const link = parseJobDeepLink(searchParams);
     if (!link) {
@@ -3747,8 +3560,6 @@ export function DataSyncStudio() {
     }
     const node = findTreeNode(tree, link.taskId);
     if (!node || node.node_type !== 'file') {
-      // 工作区仍在加载时不判失败：effect 依赖 tree/loading，树就绪后会重跑。
-      // Do not warn while the workspace is still loading: this effect re-runs once tree/loading settle.
       if (!loading) {
         appliedDeepLinkKeyRef.current = key;
         toast.warning(tAlert('deepLinkTaskNotFound', {id: link.taskId}));
@@ -3758,6 +3569,66 @@ export function DataSyncStudio() {
     appliedDeepLinkKeyRef.current = key;
     deepLinkRef.current = link;
     void selectNodeRef.current?.(node);
+  }, [searchParams, tree, loading, tAlert]);
+
+  useEffect(() => {
+    if (parseJobDeepLink(searchParams) || loading) {
+      return;
+    }
+    const rawJob = searchParams.get('job')?.trim() ?? '';
+    if (!/^\d+$/.test(rawJob)) {
+      return;
+    }
+    const jobId = Number(rawJob);
+    if (!Number.isSafeInteger(jobId) || jobId <= 0) {
+      return;
+    }
+    const key = `job:${jobId}`;
+    if (appliedDeepLinkKeyRef.current === key) {
+      return;
+    }
+    appliedDeepLinkKeyRef.current = key;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const job = await services.sync.getJob(jobId);
+        if (cancelled || !job?.task_id) {
+          if (!cancelled) {
+            toast.warning(tAlert('deepLinkJobNotFound', {id: jobId}));
+          }
+          return;
+        }
+        const node = findTreeNode(tree, job.task_id);
+        if (!node || node.node_type !== 'file') {
+          if (!cancelled) {
+            toast.warning(tAlert('deepLinkTaskNotFound', {id: job.task_id}));
+          }
+          return;
+        }
+        const ancestorFolderIds: number[] = [];
+        let cursor = node.parent_id ? findTreeNode(tree, node.parent_id) : null;
+        while (cursor) {
+          if (cursor.node_type === 'folder') {
+            ancestorFolderIds.unshift(cursor.id);
+          }
+          cursor = cursor.parent_id
+            ? findTreeNode(tree, cursor.parent_id)
+            : null;
+        }
+        setExpandedFolderIds((current) =>
+          Array.from(new Set([...current, ...ancestorFolderIds])),
+        );
+        deepLinkRef.current = {taskId: job.task_id, jobId: job.id};
+        await selectNodeRef.current?.(node);
+      } catch {
+        if (!cancelled) {
+          toast.warning(tAlert('deepLinkJobNotFound', {id: jobId}));
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, [searchParams, tree, loading, tAlert]);
 
   const handleCloseTab = async (taskId: number) => {
@@ -3778,8 +3649,6 @@ export function DataSyncStudio() {
     }
   };
 
-  // 关闭其他打开的标签页
-  // Close other open tabs except the target task ID
   const handleCloseOtherTabs = (keepTaskId: number) => {
     setOpenTabs((current) => current.filter((tab) => tab.id === keepTaskId));
     if (selectedNodeId !== keepTaskId) {
@@ -3787,8 +3656,6 @@ export function DataSyncStudio() {
     }
   };
 
-  // 关闭全部标签页并重置编辑器状态
-  // Close all open tabs and reset editor workspace state
   const handleCloseAllTabs = () => {
     setOpenTabs([]);
     setSelectedNodeId(null);
@@ -3801,17 +3668,11 @@ export function DataSyncStudio() {
   const handleSave = async () => {
     if (editor.id && !editor.canEdit) {
       toast.error(t('readOnlySaveTooltip'));
-      // 拒绝后保存段回到空闲，不会误显示已保存。
-      // Reject so the save segment returns to idle instead of showing saved.
       throw new Error(t('readOnlySaveTooltip'));
     }
-    // 成功靠顶栏「已保存」，不再额外 toast。
-    // Success is the top-bar Saved state; do not add a second toast.
     await persistCurrentFile(false);
   };
 
-  // Button Group 不会自己画 pending。保存中走 pending；结束后文案跟草稿脏状态走。
-  // Button Group does not draw pending itself. Pending covers the request; afterwards the label follows draft dirtiness.
   const handleToolbarSave = async () => {
     if (saveAck === 'pending' || draftSaveStatus === 'saving') {
       return;
@@ -3820,8 +3681,6 @@ export function DataSyncStudio() {
     try {
       await handleSave();
     } catch {
-      // 失败时草稿仍脏，回到空闲后文案是「保存」。
-      // On failure the draft stays dirty, so idle renders as Save.
     } finally {
       setSaveAck('idle');
     }
@@ -3846,8 +3705,6 @@ export function DataSyncStudio() {
     }
     setPublishing(true);
     try {
-      // 先保存最新内容再发布版本
-      // Save current file draft first, then create version snapshot
       const task = await persistCurrentFile(false);
       if (!task) {
         return;
@@ -3937,8 +3794,6 @@ export function DataSyncStudio() {
         formatSyncUserFacingError(error, t('dagParseFailedTitle'), t),
       );
       setDagOpen(true);
-      // 详情已在限高弹窗里，不再把整段异常塞进 toast。
-      // Details stay in the height-capped dialog; do not dump the full exception into a toast.
     } finally {
       setActionPending((current) => (current === 'dag' ? null : current));
     }
@@ -3961,8 +3816,6 @@ export function DataSyncStudio() {
       setValidationTitle(t('testConnections'));
       setValidationResult(result);
       setValidationOpen(true);
-      // 测试通过时轻提示成功，未通过时详情已在 ValidationDialog 内展示，避免双重弹窗。
-      // Toast success when passed; failure details are shown in ValidationDialog to avoid duplicate popups.
       if (result.valid) {
         toast.success(t('connectionsPassed'));
       }
@@ -3980,8 +3833,6 @@ export function DataSyncStudio() {
         summary: uiError.title,
       });
       setValidationOpen(true);
-      // 错误已在 ValidationDialog 居中模态展示，不再重复弹出 toast 气泡，避免双重弹窗。
-      // Error is displayed in the modal ValidationDialog, omit duplicate toast to prevent double popups.
     } finally {
       setActionPending((current) =>
         current === 'test_connections' ? null : current,
@@ -3990,6 +3841,10 @@ export function DataSyncStudio() {
   };
 
   const handlePreview = async () => {
+    if (previewUnsupportedByCluster) {
+      toast.warning(t('previewUnsupportedAppTemplate'));
+      return;
+    }
     if (editor.id && !editor.canRun) {
       toast.error(t('readOnlyPreviewTooltip'));
       return;
@@ -4056,8 +3911,6 @@ export function DataSyncStudio() {
       setBottomConsoleTab('preview');
       toast.success(t('previewSubmitted'));
     } catch (error) {
-      // 长错误进限高诊断弹窗，避免 toast 被堆栈撑满视口。
-      // Long failures go to the height-capped dialog so a stack trace cannot stretch the toast.
       setActionError(
         formatSyncUserFacingError(error, t('previewFailed'), t, {preview: true}),
       );
@@ -4104,17 +3957,12 @@ export function DataSyncStudio() {
               draft: actionContext.draft,
             });
       await loadJobs(actionContext.taskId);
-      // 新提交的作业留个快照：即便下一次 loadJobs 把它挤出最新 50 条，选中仍可解析。
-      // Snapshot the submitted job: even if the next loadJobs pushes it out of the latest 50, the
-      // selection keeps resolving.
       retainJob(job);
       setSelectedJobId(job.id);
       if (mode === 'recover') {
         setRecoverSourceId('');
       }
       setBottomConsoleTab('jobs');
-      // 结果未知时提示"确认中，勿重复提交"，不当作成功
-      // An unknown outcome warns "confirming, do not resubmit" instead of reporting success
       if (isSubmitOutcomeUnknown(job)) {
         toast.warning(
           mode === 'recover'
@@ -4127,8 +3975,6 @@ export function DataSyncStudio() {
         );
       }
     } catch (error) {
-      // 长错误进限高诊断弹窗，避免 toast 被堆栈撑满视口。
-      // Long failures go to the height-capped dialog so a stack trace cannot stretch the toast.
       setActionError(formatSyncUserFacingError(error, t('runFailed'), t));
     } finally {
       setActionPending((current) => (current === 'recover' ? null : current));
@@ -4181,8 +4027,6 @@ export function DataSyncStudio() {
         setBottomConsoleTab('jobs');
         toast.success(t('recoverSubmitted'));
       } catch (error) {
-        // 长错误进限高诊断弹窗，避免 toast 被堆栈撑满视口。
-        // Long failures go to the height-capped dialog so a stack trace cannot stretch the toast.
         setActionError(
           formatSyncUserFacingError(error, t('recoverActionLabel'), t),
         );
@@ -4192,32 +4036,59 @@ export function DataSyncStudio() {
     })();
   };
 
+  const updateEditorDefinition = (
+    updater: (prevDefinition: Record<string, unknown>) => Record<string, unknown>,
+  ) => {
+    setEditor((prev) => {
+      const next = {
+        ...prev,
+        definition: updater(prev.definition || {}),
+      };
+      if (next.id) {
+        markEditorDraft(next.id, next, customVariableRowsRef.current, true);
+      }
+      return next;
+    });
+  };
+
   const handleExecutionModeChange = (value: ExecutionMode) => {
-    updateEditor('definition', {
-      ...editor.definition,
+    updateEditorDefinition((def) => ({
+      ...def,
       execution_mode: value,
-    });
+    }));
   };
 
-  // 实时可观测性设置写入任务定义，下次提交生效
-  // The realtime observability setting is stored in the task definition and applies on the next submit
   const handleObservabilityModeChange = (value: ObservabilityMode) => {
-    updateEditor('definition', {
-      ...editor.definition,
+    updateEditorDefinition((def) => ({
+      ...def,
       observability: value,
+    }));
+  };
+
+  const handleTaskTimeoutChange = (key: TaskTimeoutKey, minutes: number | null) => {
+    updateEditorDefinition((def) => {
+      const next = {...def};
+      if (minutes === null) {
+        delete next[key];
+      } else {
+        next[key] = minutes;
+      }
+      return next;
     });
   };
 
-  // 提交/停止超时写入任务定义；清空时删除键，回到全局默认
-  // Submit/stop timeouts are stored in the task definition; clearing removes the key to fall back to the global default
-  const handleTaskTimeoutChange = (key: TaskTimeoutKey, minutes: number | null) => {
-    const next = {...editor.definition};
-    if (minutes === null) {
-      delete next[key];
-    } else {
-      next[key] = minutes;
-    }
-    updateEditor('definition', next);
+  const handleAppOverridesChange = (
+    overrides: Record<string, unknown> | null,
+  ) => {
+    updateEditorDefinition((def) => {
+      const next = {...def};
+      if (!overrides || Object.keys(overrides).length === 0) {
+        delete next['k8s_application'];
+      } else {
+        next['k8s_application'] = overrides;
+      }
+      return next;
+    });
   };
 
   const handleScheduleDraftChange = (value: TaskScheduleValue) => {
@@ -4240,8 +4111,6 @@ export function DataSyncStudio() {
     });
   };
 
-  // 同步自定义变量到编辑器定义与草稿中
-  // Sync custom variables to editor definition and draft
   const syncCustomVariablesToEditor = useCallback(
     (rows: VariableRow[]) => {
       setCustomVariableRows(rows);
@@ -4260,22 +4129,16 @@ export function DataSyncStudio() {
     [editor, markEditorDraft],
   );
 
-  // 打开新建自定义变量弹窗
-  // Open create custom variable dialog
   const handleOpenCreateCustomVariable = useCallback(() => {
     setEditingCustomVariable(null);
     setCustomVariableDialogOpen(true);
   }, []);
 
-  // 打开编辑自定义变量弹窗
-  // Open edit custom variable dialog
   const handleOpenEditCustomVariable = useCallback((item: VariableRow) => {
     setEditingCustomVariable(item);
     setCustomVariableDialogOpen(true);
   }, []);
 
-  // 保存自定义变量（新建或更新）
-  // Save custom variable (create or update)
   const handleSaveCustomVariable = useCallback(
     async (payload: {
       key: string;
@@ -4311,8 +4174,6 @@ export function DataSyncStudio() {
       setCustomVariableDialogOpen(false);
       setEditingCustomVariable(null);
 
-      // 若当前已打开已保存的任务文件，立即自动将自定义变量持久化存储到数据库
-      // If current task is already persisted in DB, immediately sync and persist custom variables to database
       if (editor.id) {
         try {
           const taskPayload = {
@@ -4359,8 +4220,6 @@ export function DataSyncStudio() {
     ],
   );
 
-  // 删除自定义变量
-  // Delete custom variable
   const handleDeleteCustomVariable = useCallback(
     async (rowId: string) => {
       const nextRows = customVariableRows.filter((row) => row.id !== rowId);
@@ -4536,16 +4395,12 @@ export function DataSyncStudio() {
     }
   };
 
-  // 根据 Job ID 快速定位文件并选中作业实例
-  // Quickly locate task file and select job instance by Job ID
   const handleLocateJobId = async (customId?: string) => {
     const trimmed = (customId ?? '').trim();
     if (!trimmed) {
       return false;
     }
     try {
-      // 入力は #N・内部 id・platform/engine job id のいずれでも受け付ける。
-      // Accept #N, internal id, and platform/engine job id alike.
       const raw = trimmed.replace(/^#+/, '');
       let job = null;
       if (/^\d+$/.test(raw)) {
@@ -4558,8 +4413,6 @@ export function DataSyncStudio() {
             )
           )[0] ?? null;
       }
-      // 非数字入力（タスク名等）の最終手段：キーワード照合。数字は id 系で尽きているので混ぜない。
-      // Last resort for non-numeric input (task names): keyword match; digits already exhausted id forms.
       if (!job && !/^\d+$/.test(raw)) {
         const byKeyword = await services.sync.listJobs({
           current: 1,
@@ -4591,8 +4444,6 @@ export function DataSyncStudio() {
         Array.from(new Set([...current, ...ancestorFolderIds])),
       );
       await handleSelectNode(targetNode);
-      // 定位到的作业可能不在最新 50 条：快照防止选中解析错误回退到 jobs[0]。
-      // The located job may sit outside the latest 50: a snapshot keeps the selection from falling back to jobs[0].
       retainJob(job);
       setSelectedJobId(job.id);
       setBottomConsoleTab('jobs');
@@ -4604,8 +4455,6 @@ export function DataSyncStudio() {
     }
   };
 
-  // 快速打开工作区文件（展开其所有父级目录并选中加载）
-  // Quickly open a workspace file (expand ancestor folders and select node)
   const handleQuickOpenFile = useCallback(
     async (node: SyncTaskTreeNode) => {
       const ancestorFolderIds: number[] = [];
@@ -4624,10 +4473,6 @@ export function DataSyncStudio() {
     [tree, handleSelectNode],
   );
 
-  // 更新任务共享与共建者设置（纯内存更新，不污染文件未保存草稿状态）
-  // access_level 为准，isPublic 由它推导，与后端双写约定一致。
-  // Update task sharing and collaborator permissions (in-memory only, does not dirty file draft).
-  // access_level is canonical and isPublic is derived from it, matching the backend dual-write contract.
   const handleUpdateSharing = useCallback(
     (accessLevel: SyncTaskAccessLevel, collaboratorIds: number[]) => {
       const nextDef = {
@@ -4647,8 +4492,6 @@ export function DataSyncStudio() {
     [editor.definition],
   );
 
-  // 独立保存任务共享与权限设置（仅更新权限字段，不触发文件保存、不校验文件内容、不发布新代码版本）
-  // Independently save task sharing & permissions (only updates permission metadata, without triggering file save, code validation, or publishing new versions)
   const handleSavePermissions = useCallback(async () => {
     if (!editor.id) {
       return;
@@ -4705,8 +4548,6 @@ export function DataSyncStudio() {
     }
   }, [editor.id, editor.definition, editor.accessLevel, editor.isPublic, t]);
 
-  // 顶栏 Savepoint 恢复是否不可用（本地模式 / 有进行中作业 / 无恢复源）
-  // Whether top-bar Savepoint Recover is unavailable (local mode / active job / no recover source)
   const isSavepointRecoverDisabled =
     executionMode === 'local' ||
     hasActiveRun ||
@@ -4721,8 +4562,6 @@ export function DataSyncStudio() {
     >
       <Card className='relative z-20 shrink-0 gap-0 border-border/60 bg-background/85 py-0 shadow-xs'>
         <CardContent className='studio-topbar relative flex min-h-12 min-w-0 items-center justify-between gap-2 overflow-visible px-2.5 sm:px-3'>
-          {/* 左侧：顶栏最左端左栏开关（#110 AC11）+ 当前文件名 / 状态 */}
-          {/* Left: leftmost left-sidebar toggle (#110 AC11) + file name / status */}
           <div className='flex min-w-0 flex-1 items-center gap-1.5 text-xs sm:gap-2'>
             <Tooltip delayDuration={HELP_HINT_DELAY_MS}>
               <TooltipTrigger asChild>
@@ -4738,8 +4577,6 @@ export function DataSyncStudio() {
                   data-testid='studio-toggle-left-sidebar'
                   className={cn(
                     'size-9 shrink-0 rounded-[var(--radius-control)] px-0 text-muted-foreground hover:bg-muted hover:text-foreground',
-                    // 对齐 Cursor：侧栏开关无描边，展开时只换底色。
-                    // Match Cursor: panel toggles have no border; open state is a quiet fill.
                     !isLeftSidebarCollapsed && 'bg-muted text-foreground',
                   )}
                   onClick={handleToggleLeftSidebar}
@@ -4759,9 +4596,6 @@ export function DataSyncStudio() {
             </Tooltip>
             {activeTaskBreadcrumbs.length > 0 ? (
               <div className='flex min-w-0 items-center gap-1.5'>
-                {/* 顶栏只留当前文件名：完整路径进 title，父目录面包屑编辑器标签栏下方已有。 */}
-                {/* Only the file name stays on the topbar: the full path moves to title,
-                    and the editor tab strip already shows the folder breadcrumb. */}
                 <span
                   className='min-w-0 truncate font-semibold text-foreground'
                   title={activeTaskBreadcrumbs.join(' / ')}
@@ -4777,9 +4611,6 @@ export function DataSyncStudio() {
 
                 {editor.id ? (
                   <div className='flex items-center gap-1.5 shrink-0'>
-                    {/* 版本 + 发布状态合并微胶囊；窄屏让位给文件名（编辑区横幅仍保留完整信息）。 */}
-                    {/* Merged version + publish micro-pill; tucked away on compact since
-                        the editor banner keeps the full state. */}
                     {studioTopbarTier !== 'compact' ? (
                       <span
                         className={cn(
@@ -4805,9 +4636,6 @@ export function DataSyncStudio() {
                       </span>
                     ) : null}
 
-                    {/* 只读是可查看的正常状态，中性 Eye 徽章区别于私有任务的琥珀 Lock；仅宽屏展示。 */}
-                    {/* Read-only is a viewable state: a neutral Eye badge, distinct from the
-                        amber Lock of private tasks; wide tier only. */}
                     {!editor.canEdit && studioTopbarTier === 'wide' ? (
                       <Tooltip>
                         <TooltipTrigger asChild>
@@ -4820,7 +4648,6 @@ export function DataSyncStudio() {
                       </Tooltip>
                     ) : null}
 
-                    {/* 顶层任务共享与权限协作 / Top-level task sharing & permissions popover */}
                     <StudioSharePopover
                       isOwner={editor.isOwner ?? true}
                       isCollaborator={editor.isCollaborator ?? false}
@@ -4851,12 +4678,7 @@ export function DataSyncStudio() {
             )}
           </div>
 
-          {/* 右侧按大厂工具栏分组：状态无描边，探查一组，提交/运行一组，搜索与侧栏开关收尾。 */}
-          {/* Right cluster like Figma/Cursor: status has no chrome, inspect is one group, persist/run is one group, search and sidebar toggle anchor at the end. */}
           <div className='flex shrink-0 items-center gap-1.5 sm:gap-2'>
-            {/* 集群是状态，不是按钮，不再套胶囊边框；中/窄屏藏起，右侧设置面板仍可见可切。 */}
-            {/* Cluster is status, not a control, so it gets no pill border; medium/compact
-                hides it — the settings rail still shows and switches the cluster. */}
             {studioTopbarTier === 'wide' ? (
               <div
                 className='flex h-9 min-w-0 max-w-[10rem] items-center gap-1.5 px-1 text-xs text-muted-foreground'
@@ -4882,54 +4704,66 @@ export function DataSyncStudio() {
               </div>
             ) : null}
 
-            {/* 探查动作：Arc 展开按钮组。打开结果的动作不写 doneLabel，避免误显示已完成。
-                窄屏（<900px）并入主操作组末尾菜单，顶栏不再渲染该组。 */}
-            {/* Inspect actions: Arc expanding group. Actions that open a result omit doneLabel
-                so they do not flash as finished. Under 900px they fold into the main
-                group's trailing menu instead. */}
             {studioTopbarTier !== 'compact' ? (
-              <ExpandingButtonGroup
-                size='sm'
-                label={t('inspectActions')}
-                defaultExpanded='test'
-                items={[
-                {
-                  id: 'test',
-                  label: t('inspectTest'),
-                  icon: <PlugZap />,
-                  disabled:
-                    saving ||
-                    !editor.name.trim() ||
-                    actionPending !== null ||
-                    !editor.canEdit,
-                  onSelect: () => handleTestConnections(),
-                },
-                {
-                  id: 'dag',
-                  label: 'DAG',
-                  icon: <GitBranch />,
-                  disabled:
-                    saving || !editor.name.trim() || actionPending !== null,
-                  onSelect: () => handleBuildDag(),
-                },
-                {
-                  id: 'preview',
-                  label: t('preview'),
-                  icon: <Eye />,
-                  disabled:
-                    saving ||
-                    hasActiveRun ||
-                    hasActivePreview ||
-                    actionPending !== null ||
-                    !editor.canRun,
-                  onSelect: () => handlePreview(),
-                },
-              ]}
-              />
+              <div className='flex items-center gap-1.5'>
+                <ExpandingButtonGroup
+                  size='sm'
+                  label={t('inspectActions')}
+                  defaultExpanded='test'
+                  items={[
+                    {
+                      id: 'test',
+                      label: t('inspectTest'),
+                      icon: <PlugZap />,
+                      disabled:
+                        saving ||
+                        !editor.name.trim() ||
+                        actionPending !== null ||
+                        !editor.canEdit,
+                      onSelect: () => handleTestConnections(),
+                    },
+                    {
+                      id: 'dag',
+                      label: 'DAG',
+                      icon: <GitBranch />,
+                      disabled:
+                        saving || !editor.name.trim() || actionPending !== null,
+                      onSelect: () => handleBuildDag(),
+                    },
+                    {
+                      id: 'preview',
+                      label: t('preview'),
+                      icon: <Eye />,
+                      disabled:
+                        saving ||
+                        hasActiveRun ||
+                        hasActivePreview ||
+                        actionPending !== null ||
+                        previewUnsupportedByCluster ||
+                        !editor.canRun,
+                      onSelect: () => handlePreview(),
+                    },
+                  ]}
+                />
+                {previewUnsupportedByCluster ? (
+                  <Tooltip delayDuration={HELP_HINT_DELAY_MS}>
+                    <TooltipTrigger asChild>
+                      <span
+                        tabIndex={0}
+                        data-testid='sync-preview-unsupported-hint'
+                        className='inline-flex items-center rounded-md border-[0.5px] border-border bg-muted/40 px-1.5 py-0.5 text-[11px] text-muted-foreground'
+                      >
+                        {t('previewUnsupportedBadge')}
+                      </span>
+                    </TooltipTrigger>
+                    <TooltipContent>
+                      {t('previewUnsupportedAppTemplate')}
+                    </TooltipContent>
+                  </Tooltip>
+                ) : null}
+              </div>
             ) : null}
 
-            {/* 仅在失败时展示可重试徽章；保存中/已保存由 Arc 保存段承担，避免双指示。 */}
-            {/* Show a retryable badge only on failure; Arc save segment covers saving/saved. */}
             {draftSaveStatus === 'error' ? (
               <DraftSaveStatusBadge
                 status={draftSaveStatus}
@@ -4942,8 +4776,6 @@ export function DataSyncStudio() {
               />
             ) : null}
 
-            {/* 保存/发布/运行/停止同一条 Button Group，Savepoint 变体进末尾菜单，避免四颗独立描边按钮。 */}
-            {/* Save, publish, run, and stop share one Button Group. Savepoint variants live in the trailing menu so the bar is not four outlined pills. */}
             <Tooltip delayDuration={HELP_HINT_DELAY_MS}>
               <TooltipTrigger asChild>
                 <span>
@@ -4961,9 +4793,6 @@ export function DataSyncStudio() {
                               : t('save'),
                         reserve: [t('save'), t('savePending'), t('saveDone')],
                         icon: saveSegment === 'saved' ? <Check /> : <Save />,
-                        // 非宽屏只留图标（aria-label 保底）；E2E 1280 仍是宽屏全文案。
-                        // Icon-only below the wide tier (aria-label intact); the 1280px
-                        // E2E still sees full labels.
                         iconOnly: studioTopbarTier !== 'wide',
                         disabled:
                           saving ||
@@ -5017,11 +4846,6 @@ export function DataSyncStudio() {
                     menu={{
                       label: t('moreActions'),
                       items: [
-                        // 窄屏把探查动作并入末尾菜单：与宽屏 ExpandingButtonGroup 同一
-                        // 来源的禁用判定，行为只搬位置不改语义。
-                        // Compact folds the inspect actions into this trailing menu with
-                        // the same disabled rules as the wide-tier ExpandingButtonGroup —
-                        // a positional move, not a semantic change.
                         ...(studioTopbarTier === 'compact'
                           ? ([
                               {
@@ -5054,6 +4878,7 @@ export function DataSyncStudio() {
                                   hasActiveRun ||
                                   hasActivePreview ||
                                   actionPending !== null ||
+                                  previewUnsupportedByCluster ||
                                   !editor.canRun,
                                 onSelect: () => handlePreview(),
                               },
@@ -5089,9 +4914,6 @@ export function DataSyncStudio() {
               ) : null}
             </Tooltip>
 
-            {/* 搜索常态只占 36px 锚点并紧邻右栏开关，向左展开（anchor='end'）在极窄屏也不出左边界。 */}
-            {/* Search rests as a 36px anchor next to the right toggle, so expanding leftward
-                (anchor='end') never clips past the left viewport edge even on narrow screens. */}
             <div className='relative z-30 h-9 w-9 shrink-0'>
               <div className='pointer-events-none absolute right-0 top-0 w-[min(280px,calc(100vw-4.5rem))]'>
                 <ExpandingSearch
@@ -5117,8 +4939,6 @@ export function DataSyncStudio() {
                     }
                   }}
                   onSubmit={(query) => {
-                    // 未命中候选项的输入（如未加载的 Job ID）也按回车直接定位。
-                    // Route input with no matching suggestion (e.g. an unloaded Job ID) to locate on Enter.
                     void handleLocateJobId(query);
                   }}
                   onQueryChange={setQuickOpenQuery}
@@ -5126,8 +4946,6 @@ export function DataSyncStudio() {
               </div>
             </div>
 
-            {/* 顶栏最右端：右侧高级配置开合（始终可见，#110 AC11） */}
-            {/* Rightmost topbar: right advanced sidebar toggle (always visible, #110 AC11) */}
             <Tooltip delayDuration={HELP_HINT_DELAY_MS}>
               <TooltipTrigger asChild>
                 <Button
@@ -5176,9 +4994,6 @@ export function DataSyncStudio() {
       <div
         ref={studioWorkspaceRef}
         className={cn(
-          // 三列两行；分隔条叠在卡片接缝上，不另占 6px 轨道。窄屏退化为单列 + 浮层抽屉。
-          // Three columns, two rows; dividers overlay card seams instead of a 6px track.
-          // Compact collapses to one column plus overlay drawers.
           'relative grid min-h-0 min-w-0 flex-1',
           !isStudioLayoutResizing &&
             'transition-[grid-template-columns,grid-template-rows] duration-200',
@@ -5190,9 +5005,6 @@ export function DataSyncStudio() {
           rowGap: 0,
         }}
       >
-        {/* 窄屏抽屉遮罩：点击收拢两个浮层，层级低于抽屉高于工作区。 */}
-        {/* Compact drawer backdrop: a click tucks both overlays; it sits below the
-            drawers and above the workspace. */}
         {overlaySidebars &&
         !(isLeftSidebarCollapsed && isRightSidebarCollapsed) ? (
           <div
@@ -5210,8 +5022,7 @@ export function DataSyncStudio() {
           className={cn(
             'min-w-0 gap-0 overflow-hidden border-border/60 py-0',
             overlaySidebars
-              ? // 窄屏：浮层抽屉贴左边且不参与网格轨道，底色不透明防代码透底。
-                // Compact: overlay drawer pinned left out of grid flow, opaque so code does not bleed through.
+              ?
                 'absolute inset-y-0 left-0 z-30 w-[min(320px,85vw)] bg-background/95 shadow-xl backdrop-blur-md transition-transform duration-200'
               : 'col-start-1 row-start-1 row-span-2 bg-background/85 shadow-xs',
             isLeftSidebarCollapsed
@@ -5221,13 +5032,9 @@ export function DataSyncStudio() {
               : null,
           )}
           aria-hidden={isLeftSidebarCollapsed || undefined}
-          // inert：收起后移出 Tab 序（入口在顶栏，#110 AC11 / Codex P2）
-          // inert: drop collapsed subtree from tab order (toggle stays on topbar, #110 AC11 / Codex P2)
           inert={isLeftSidebarCollapsed ? true : undefined}
         >
           <CardContent className='flex h-full min-h-0 min-w-0 flex-col p-0'>
-            {/* 目录栏只放标题；新建/展开/刷新进菜单，避免四枚图标挤掉「资源」。 */}
-            {/* Keep the explorer title row uncrowded; create/expand/refresh live in one menu. */}
             <div className='flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border/60 bg-muted/15 px-2.5'>
               <div className='flex min-w-0 items-center gap-1.5 text-[11px] font-medium text-foreground/80'>
                 <FolderTree className='size-3.5 shrink-0 text-primary/80' />
@@ -5251,8 +5058,6 @@ export function DataSyncStudio() {
                   side='bottom'
                   className='min-w-48'
                   onCloseAutoFocus={(event) => {
-                    // 新建时焦点留给行内输入框；其余菜单项照常把焦点还给触发按钮。
-                    // Leave focus on the inline create input; other items restore focus to the trigger as usual.
                     if (skipExplorerMenuFocusRestoreRef.current) {
                       skipExplorerMenuFocusRestoreRef.current = false;
                       event.preventDefault();
@@ -5307,8 +5112,6 @@ export function DataSyncStudio() {
                 </DropdownMenuContent>
               </DropdownMenu>
             </div>
-            {/* 快捷过滤输入框与范围筛选 */}
-            {/* Quick search/filter input and scope selector */}
             <div className='studio-explorer-filter space-y-1.5 border-b border-border/60 bg-muted/10 px-2 py-1.5'>
               <div className='studio-search-field'>
                 <SearchField
@@ -5319,8 +5122,6 @@ export function DataSyncStudio() {
                   clearLabel={t('clearSearch')}
                 />
               </div>
-              {/* 任务过滤：我的=自己创建 + 协作的；全部=不过滤（含他人任务）。去掉含糊的「可见」。 */}
-              {/* Mine = created + collaborated. All = unfiltered incl. others'. The old "Visible" label is gone. */}
               <SegmentedControl
                 label={t('treeFilterMineAndPublicTooltip')}
                 value={treeFilterScope}
@@ -5337,8 +5138,6 @@ export function DataSyncStudio() {
               />
             </div>
 
-            {/* 文件树滚动区域 */}
-            {/* File tree scrollable viewport */}
             <ScrollArea
               className='min-h-0 min-w-0 flex-1 overflow-x-hidden'
               onContextMenu={(event) =>
@@ -5396,8 +5195,6 @@ export function DataSyncStudio() {
           </CardContent>
         </Card>
 
-        {/* 停靠态才有拖拽把手；以 dockedLeftCollapsed 为唯一真相，避免中屏瞬态悬浮。 */}
-        {/* A drag handle only exists while docked; keyed off dockedLeftCollapsed to avoid transient drift. */}
         {!effectiveLayout.dockedLeftCollapsed ? (
           <StudioSplitHandle
             orientation='vertical'
@@ -5419,8 +5216,6 @@ export function DataSyncStudio() {
           )}
         >
           <CardContent className='flex h-full min-h-0 min-w-0 flex-col p-0'>
-            {/* 编辑器打开文件标签栏（Radix Tabs + Motion 指示条 + 右键菜单） */}
-            {/* Workbench file tabs (Radix Tabs + Motion indicator + context menu) */}
             <StudioFileTabs
               tabs={openTabs.map((tab) => ({
                 id: tab.id,
@@ -5433,8 +5228,6 @@ export function DataSyncStudio() {
               onCloseOtherTabs={handleCloseOtherTabs}
               onCloseAllTabs={handleCloseAllTabs}
             />
-            {/* VS Code 风格文件路径面包屑条 */}
-            {/* VS Code style file path breadcrumb bar */}
             {openTabs.length > 0 && activeTaskBreadcrumbs.length > 0 ? (
               <div className='flex h-6 shrink-0 items-center gap-1.5 border-b border-border/30 bg-background/50 px-3 text-[11px] text-muted-foreground overflow-x-auto scrollbar-none'>
                 {activeTaskBreadcrumbs.slice(0, -1).map((segment, index) => (
@@ -5460,9 +5253,6 @@ export function DataSyncStudio() {
               </div>
             ) : null}
 
-            {/* 任务只读横幅：中性提示而非琥珀警示，与共享弹窗「公开只读」同一语义。 */}
-            {/* Read-only banner: a neutral notice instead of an amber warning, sharing the same
-                semantics as the popover's public-read-only level. */}
             {editor.id && !editor.canEdit ? (
               <div className='flex min-w-0 shrink-0 flex-wrap items-center justify-between gap-x-2 border-b border-border/60 bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground'>
                 <div className='flex min-w-0 items-center gap-2'>
@@ -5478,8 +5268,6 @@ export function DataSyncStudio() {
               </div>
             ) : null}
 
-            {/* Monaco 编辑器或空工作区引导画布 */}
-            {/* Monaco Editor or Empty Workspace Guide Canvas */}
             <div className='min-h-0 flex-1 bg-background'>
               {openTabs.length === 0 ? (
                 <div className='flex h-full min-h-0 select-none flex-col items-center justify-center gap-3 overflow-auto p-8 text-center'>
@@ -5584,8 +5372,7 @@ export function DataSyncStudio() {
           className={cn(
             'min-w-0',
             overlaySidebars
-              ? // 窄屏：浮层抽屉贴右边且不参与网格轨道，底色不透明并跨全高。
-                // Compact: overlay drawer pinned right out of grid flow, opaque across the full height.
+              ?
                 'absolute inset-y-0 right-0 z-30 w-[min(380px,90vw)] bg-background/95 shadow-xl backdrop-blur-md transition-transform duration-200'
               : 'col-start-3 row-start-1 row-span-2',
             isRightSidebarCollapsed
@@ -5651,6 +5438,12 @@ export function DataSyncStudio() {
               stopTimeoutMinutes={getTaskTimeoutMinutes(editor.definition, 'stop_timeout_minutes')}
               timeoutDefaults={taskTimeoutDefaults}
               onTaskTimeoutChange={handleTaskTimeoutChange}
+              appOverrides={
+                (editor.definition?.['k8s_application'] as
+                  | Record<string, unknown>
+                  | undefined) ?? null
+              }
+              onAppOverridesChange={handleAppOverridesChange}
               alertTaskId={editor.id || null}
               alertTaskName={editor.name}
               alertCanEdit={editor.canEdit ?? true}
@@ -5661,10 +5454,13 @@ export function DataSyncStudio() {
               customVariableRows={customVariableRows}
               onExecutionModeChange={handleExecutionModeChange}
               onClusterChange={(value) => {
-                const next =
-                  value === '__empty__' ? '' : value;
+                const next = value === '__empty__' ? '' : value;
                 if (next) {
                   rememberPreferredClusterId(next);
+                }
+                const target = clusters.find((c) => String(c.id) === next);
+                if (!getClusterCapabilitiesFromCluster(target).isK8sAppTemplate) {
+                  handleAppOverridesChange(null);
                 }
                 updateEditor('clusterId', next);
               }}
@@ -5763,9 +5559,6 @@ export function DataSyncStudio() {
             orientation='horizontal'
             invert
             label={t('resizeConsole')}
-            // 把手只显示/拖动夹紧后的安全值；矮容器里用户存的偏好不被覆写。
-            // The handle shows and drags the clamped safe value; the stored pref
-            // is never overwritten by short containers.
             value={effectiveLayout.effectiveConsoleHeight}
             min={Math.min(
               STUDIO_CONSOLE_HEIGHT_MIN,
@@ -5796,13 +5589,7 @@ export function DataSyncStudio() {
           )}
         >
           <CardContent className='flex h-full min-h-0 min-w-0 flex-col p-0'>
-            {/* 控制台顶部横向选项卡与操作区 */}
-            {/* Console top horizontal tab switcher and action area */}
             <div className='studio-sidebar-chrome flex min-h-9 min-w-0 shrink-0 items-center justify-between gap-2 border-b border-border/60 bg-muted/20 px-2 py-1'>
-              {/* 底部四个视图用同一套分段控件，不再手写一套胶囊 Tab；中栏过窄时允许横向滚动而不是挤压溢出。 */}
-              {/* The four console views share the same SegmentedControl instead of a
-                  handmade pill row; a too-narrow center scrolls horizontally instead of
-                  squishing the tabs out. */}
               <div className='min-w-0 flex-1 overflow-x-auto scrollbar-none'>
                 <SegmentedControl
                   className='w-max min-w-0'
@@ -5827,8 +5614,6 @@ export function DataSyncStudio() {
                 />
               </div>
 
-              {/* 右侧：全屏与还原切换 */}
-              {/* Right: Full-screen and restore toggle */}
               <div className='flex shrink-0 items-center gap-1.5'>
                 {!isConsoleMaximized ? (
                   <Tooltip>
@@ -5876,8 +5661,6 @@ export function DataSyncStudio() {
               </div>
             </div>
 
-            {/* 控制台内容面板 */}
-            {/* Console content panel */}
             <div
               className={cn(
                 'min-h-0 flex-1',
@@ -5887,9 +5670,6 @@ export function DataSyncStudio() {
               )}
             >
               {bottomConsoleTab === 'jobs' ? (
-                // 作业表（task 预设）：单行工具栏在上，表格占据剩余空间（内部横向滚动）。
-                // Job table (task preset): the single-row toolbar on top, the table fills the rest
-                // (horizontal scroll is handled inside).
                 <div className='flex h-full min-h-0 flex-col'>
                   <JobTableToolbar
                     preset='task'
@@ -5982,6 +5762,15 @@ export function DataSyncStudio() {
                   loading={logsLoading}
                   filterMode={logFilterMode}
                   onFilterChange={setLogFilterMode}
+                  logRole={logRole}
+                  onLogRoleChange={setLogRole}
+                  logPod={logPod}
+                  onLogPodChange={setLogPod}
+                  tailLines={jobLogsTailLines}
+                  onTailLinesChange={setJobLogsTailLines}
+                  hasMoreLogs={jobLogsHasMore}
+                  loadingEarlier={jobLogsLoadingEarlier}
+                  onLoadEarlier={loadEarlierJobLogs}
                   onExpand={() => {
                     setLogsDialogOpen(true);
                   }}
@@ -6098,8 +5887,6 @@ export function DataSyncStudio() {
         </ArcDialogContent>
       </ArcDialog>
 
-      {/* combo 精选整文替换确认 */}
-      {/* Confirm before combo curated replace-all */}
       <ArcDialog
         open={curatedReplaceDialogOpen}
         onOpenChange={(open) => {
@@ -6141,8 +5928,6 @@ export function DataSyncStudio() {
         </ArcDialogContent>
       </ArcDialog>
 
-      {/* 另存精选模板弹窗 */}
-      {/* Save-as curated template dialog */}
       <ArcDialog
         open={curatedSaveDialogOpen}
         onOpenChange={(open) => {
@@ -6238,8 +6023,6 @@ export function DataSyncStudio() {
         </ArcDialogContent>
       </ArcDialog>
 
-      {/* 发布新版本弹窗 */}
-      {/* Publish new version dialog */}
       <ArcDialog
         open={publishDialogOpen}
         onOpenChange={(open) => {
@@ -6251,15 +6034,11 @@ export function DataSyncStudio() {
         <ArcDialogContent
           className='arc-compact w-[min(calc(100vw-2rem),440px)]!'
           aria-describedby={undefined}
-          // 打开时焦点直接进备注输入框，避免自动聚焦到标题旁的说明按钮而弹出 Tooltip
-          // Focus the comment input on open so auto-focus doesn't land on the help button and pop its Tooltip
           onOpenAutoFocus={(event) => {
             event.preventDefault();
             document.getElementById('publish-version-comment')?.focus();
           }}
           title={
-            // HelpCircle 放在标题文案外侧避免进入弹窗默认可访问名称，保持 Arc Dialog 标题视觉。
-            // Keep HelpCircle aligned beside the title inside Arc Dialog's header slot.
             <span className='flex items-center gap-1.5'>
               <span>{t('publishNewVersion')}</span>
               <Tooltip>
@@ -6283,8 +6062,6 @@ export function DataSyncStudio() {
           }
         >
           <div className='space-y-4'>
-            {/* 弹窗里的字段和确认也走 Arc，不再混 shadcn 主按钮。 */}
-            {/* The dialog field and confirm actions stay Arc instead of mixing a shadcn primary. */}
             <ArcField
               id='publish-version-comment'
               label={t('publishComment')}
@@ -6465,8 +6242,6 @@ export function DataSyncStudio() {
             </div>
           ) : dagWebUIJob ? (
             <div className='min-h-0 flex-1 px-5 pb-4 pt-3'>
-              {/* 编辑器 DAG 与作业详情共用拓扑组件（plan 模式：无指标，列信息与建表计划在节点抽屉里）。 */}
-              {/* The editor DAG shares the topology with the job detail (plan mode: no metrics; columns and save-mode plans live in the node drawer). */}
               <JobTopology mode='plan' jobDag={dagWebUIJob.jobDag} warnings={dagWarnings} />
             </div>
           ) : (
@@ -6514,6 +6289,16 @@ export function DataSyncStudio() {
             loading={logsLoading}
             filterMode={logFilterMode}
             onFilterChange={setLogFilterMode}
+            logRole={logRole}
+            onLogRoleChange={setLogRole}
+            logPod={logPod}
+            onLogPodChange={setLogPod}
+            tailLines={jobLogsTailLines}
+            onTailLinesChange={setJobLogsTailLines}
+            hasMoreLogs={jobLogsHasMore}
+            loadingEarlier={jobLogsLoadingEarlier}
+            onLoadEarlier={loadEarlierJobLogs}
+            onOpenK8sEvents={() => setDetailTab('k8s-events')}
             onExpand={() => {
               setLogsDialogOpen(true);
             }}
@@ -6629,72 +6414,39 @@ export function DataSyncStudio() {
         </ArcDialogContent>
       </ArcDialog>
 
-      <ArcDialog open={logsDialogOpen} onOpenChange={setLogsDialogOpen}>
-        <ArcDialogContent
-          className='arc-compact h-[88vh]! w-[min(96vw,1400px)]!'
-          bodyClassName='flex min-h-0 flex-1 flex-col gap-3 overflow-hidden'
-          aria-describedby={undefined}
-          title={t('logViewer')}
-        >
-          <div className='studio-sidebar-chrome flex flex-wrap items-center justify-between gap-2'>
-            <div className='flex items-center gap-2'>
-              <div className='studio-search-field w-[320px]'>
-                <SearchField
-                  label={t('searchLogKeyword')}
-                  value={logSearchTerm}
-                  onValueChange={setLogSearchTerm}
-                  placeholder={t('searchLogKeyword')}
-                  clearLabel={t('clearSearch')}
-                />
-              </div>
-              <SegmentedControl
-                label={t('logs')}
-                value={logFilterMode}
-                onValueChange={(value) =>
-                  setLogFilterMode(value as LogFilterMode)
-                }
-                options={[
-                  {value: 'all', label: t('all')},
-                  {value: 'warn', label: 'WARN'},
-                  {value: 'error', label: 'ERROR'},
-                ]}
-              />
-            </div>
-            <div className='flex items-center gap-2 text-xs text-muted-foreground'>
-              <span>
-                {expandedLogsLoading
-                  ? t('loadingAllLogs')
-                  : t('totalLines', {
-                      count: splitLogLines(
-                        expandedJobLogs?.logs || jobLogs?.logs || '',
-                      ).length,
-                    })}
-              </span>
-            </div>
-          </div>
-          {/* 日志区占满弹窗剩余高度，不再固定 620px 在大屏上留白。/ Fill the dialog's remaining height instead of a fixed 620px. */}
-          <div className='min-h-0 flex-1'>
-          <VirtualizedLogViewer
-            lines={splitLogLines(expandedJobLogs?.logs || jobLogs?.logs || '')}
-            emptyText={t('noLogs')}
-            emptyNode={
-              expandedJobLogs?.empty_reason === 'mixed_log_mode' ||
-              jobLogs?.empty_reason === 'mixed_log_mode' ||
-              expandedJobLogs?.cluster_job_log_mode === 'mixed' ||
-              jobLogs?.cluster_job_log_mode === 'mixed' ? (
-                <MixedLogModeBanner
-                  clusterId={
-                    expandedJobLogs?.cluster_id ||
-                    jobLogs?.cluster_id ||
-                    getSyncJobClusterId(selectedJob)
-                  }
-                />
-              ) : undefined
-            }
-          />
-          </div>
-        </ArcDialogContent>
-      </ArcDialog>
+      <ExpandedJobLogsDialog
+        open={logsDialogOpen}
+        onOpenChange={setLogsDialogOpen}
+        job={selectedJob}
+        logsResult={expandedJobLogs ?? jobLogs}
+        loading={
+          expandedJobLogs
+            ? expandedLogsLoading
+            : expandedLogsLoading || logsLoading
+        }
+        filterMode={logFilterMode}
+        onFilterChange={setLogFilterMode}
+        keyword={logSearchTerm}
+        onKeywordChange={setLogSearchTerm}
+        logRole={logRole}
+        onLogRoleChange={setLogRole}
+        logPod={logPod}
+        onLogPodChange={setLogPod}
+        tailLines={expandedJobLogs ? expandedLogsTailLines : jobLogsTailLines}
+        onTailLinesChange={
+          expandedJobLogs ? setExpandedJobLogsTailLines : setJobLogsTailLines
+        }
+        hasMoreLogs={expandedJobLogs ? expandedLogsHasMore : jobLogsHasMore}
+        loadingEarlier={
+          expandedJobLogs ? expandedLogsLoadingEarlier : jobLogsLoadingEarlier
+        }
+        onLoadEarlier={
+          expandedJobLogs ? loadEarlierExpandedLogs : loadEarlierJobLogs
+        }
+        onOpenK8sEvents={
+          detailJob !== null ? () => setDetailTab('k8s-events') : undefined
+        }
+      />
 
       <CheckpointInspectDialog
         open={checkpointInspectDialogOpen}
@@ -6835,8 +6587,6 @@ export function DataSyncStudio() {
         </ArcDialogContent>
       </ArcDialog>
 
-      {/* 资源树精致 VSCode 风格右键菜单 */}
-      {/* Studio Tree refined VSCode-style context menu */}
       <StudioTreeContextMenu
         menuState={treeMenu}
         onClose={() => setTreeMenu((prev) => ({ ...prev, open: false }))}
@@ -6867,8 +6617,6 @@ export function DataSyncStudio() {
         foldersExpanded={expandedFolderIds.length > 0}
       />
 
-      {/* VSCode 风格 Quick Open 多结果浮层 (Cmd+P) */}
-      {/* VSCode-style Quick Open multi-result palette (Cmd+P) */}
       <StudioQuickOpenDialog
         open={quickOpenOpen}
         onOpenChange={setQuickOpenOpen}
@@ -6909,7 +6657,6 @@ export function DataSyncStudio() {
         onConfirm={confirmJobDelete}
       />
 
-      {/* 未落盘草稿离开确认 / Leave confirm when drafts are still unsaved */}
       <WorkbenchLeaveDialog
         open={leaveGuard.leaveDialogOpen}
         busy={leaveActionBusy || draftSaveStatus === 'saving'}

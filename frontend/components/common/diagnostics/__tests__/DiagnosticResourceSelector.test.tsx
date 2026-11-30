@@ -1,0 +1,260 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *    http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import {fireEvent, render, screen, waitFor} from '@testing-library/react';
+import {NextIntlClientProvider} from 'next-intl';
+import {beforeEach, describe, expect, it, vi} from 'vitest';
+import zh from '@/lib/i18n/locales/zh.json';
+import type {
+  DiagnosticsClusterOption,
+  DiagnosticsInspectionReport,
+  DiagnosticsResourceDefinition,
+} from '@/lib/services/diagnostics';
+import {
+  DiagnosticResourceSelector,
+  resolveSupportedDiagnosticsResourceSet,
+} from '../DiagnosticResourceSelector';
+import {InspectionReportDetail} from '../inspections/InspectionReportDetail';
+
+const listResourcesSafe = vi.hoisted(() => vi.fn());
+const createTaskSafe = vi.hoisted(() => vi.fn());
+const getTaskSafe = vi.hoisted(() => vi.fn());
+
+vi.mock('@/lib/services', () => ({
+  default: {
+    diagnostics: {
+      listResourcesSafe,
+      createTaskSafe,
+      getTaskSafe,
+    },
+  },
+}));
+
+vi.mock('@/hooks/use-auth', () => ({
+  useAuth: () => ({user: {is_admin: true}}),
+}));
+
+vi.mock('@/lib/timezone', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/timezone')>();
+  return {
+    ...actual,
+    formatDateTimeMinuteTz: (value: string) => value,
+  };
+});
+
+const appClusterOption: DiagnosticsClusterOption = {
+  cluster_id: 21,
+  cluster_name: 'ui-e2e-app',
+  infra_type: 'kubernetes_application_template',
+};
+
+const bareMetalOption: DiagnosticsClusterOption = {
+  cluster_id: 1,
+  cluster_name: 'prod-bm',
+  infra_type: 'bare_metal',
+};
+
+const sampleResources: DiagnosticsResourceDefinition[] = [
+  {
+    code: 'config_snapshot',
+    title: '配置快照',
+    description: '集群运行配置',
+    step_code: 'COLLECT_CONFIG_SNAPSHOT',
+    risk: 'R0',
+    impact: 'low',
+    timeout_seconds: 30,
+    execution_location: 'control_plane',
+    result_type: 'file',
+    bundle_allowed: true,
+    admin_only: false,
+    default_selected: false,
+  },
+  {
+    code: 'log_sample',
+    title: '日志采样',
+    description: '采集近期错误日志',
+    step_code: 'COLLECT_LOG_SAMPLE',
+    risk: 'R1',
+    impact: 'low',
+    timeout_seconds: 30,
+    execution_location: 'agent',
+    result_type: 'file',
+    bundle_allowed: true,
+    admin_only: false,
+    default_selected: false,
+  },
+  {
+    code: 'thread_dump',
+    title: '线程转储',
+    description: '采集线程栈',
+    step_code: 'COLLECT_THREAD_DUMP',
+    risk: 'R2',
+    impact: 'medium',
+    timeout_seconds: 60,
+    execution_location: 'agent',
+    result_type: 'file',
+    bundle_allowed: true,
+    admin_only: true,
+    default_selected: false,
+  },
+  {
+    code: 'jvm_dump',
+    title: 'JVM 转储',
+    description: '采集堆转储',
+    step_code: 'COLLECT_JVM_DUMP',
+    risk: 'R3',
+    impact: 'high',
+    timeout_seconds: 120,
+    execution_location: 'agent',
+    result_type: 'file',
+    bundle_allowed: true,
+    admin_only: true,
+    default_selected: false,
+  },
+];
+
+describe('Diagnostics capability gating', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    listResourcesSafe.mockResolvedValue({
+      success: true,
+      data: sampleResources,
+    });
+  });
+
+  it('resolves supported resource sets from supported_resources or infra_type', () => {
+    const appSet = resolveSupportedDiagnosticsResourceSet(appClusterOption);
+    expect(appSet?.has('config_snapshot')).toBe(true);
+    expect(appSet?.has('log_sample')).toBe(false);
+    expect(appSet?.has('thread_dump')).toBe(false);
+    expect(appSet?.has('jvm_dump')).toBe(false);
+
+    const customSet = resolveSupportedDiagnosticsResourceSet({
+      cluster_id: 22,
+      cluster_name: 'custom',
+      supported_resources: ['config_snapshot', 'alert_snapshot'],
+    });
+    expect(customSet?.has('config_snapshot')).toBe(true);
+    expect(customSet?.has('process_events')).toBe(false);
+
+    expect(resolveSupportedDiagnosticsResourceSet(bareMetalOption)).toBeNull();
+  });
+
+  it('disables unsupported resources and strips them when cluster is a K8s App Template', async () => {
+    const onChange = vi.fn();
+    render(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <DiagnosticResourceSelector
+          selectedResources={['config_snapshot', 'log_sample', 'thread_dump']}
+          onChange={onChange}
+          clusterOption={appClusterOption}
+        />
+      </NextIntlClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(onChange).toHaveBeenCalledWith(['config_snapshot']);
+    });
+
+    const threadCheckbox = await screen.findByRole('checkbox', {
+      name: /线程转储/,
+    });
+    const configCheckbox = screen.getByRole('checkbox', {name: /配置快照/});
+    expect(threadCheckbox).toBeDisabled();
+    expect(configCheckbox).not.toBeDisabled();
+    expect(
+      screen.getAllByText(
+        zh.diagnosticsCenter.resourceSelector.unsupportedForCluster,
+      ).length,
+    ).toBeGreaterThanOrEqual(3);
+  });
+
+  it('disables thread and JVM dump bundle switches for K8s App Template inspection reports', async () => {
+    const report: DiagnosticsInspectionReport = {
+      id: 77,
+      cluster_id: 21,
+      cluster_name: 'ui-e2e-app',
+      status: 'completed',
+      trigger_source: 'manual',
+      lookback_minutes: 30,
+      error_threshold: 1,
+      requested_by_user_id: 1,
+      requested_by: 'admin',
+      summary: '发现 1 个异常',
+      error_message: '',
+      finding_total: 1,
+      critical_count: 1,
+      warning_count: 0,
+      info_count: 0,
+      finished_at: '2026-11-28T10:00:00Z',
+      created_at: '2026-11-28T09:30:00Z',
+      updated_at: '2026-11-28T10:00:00Z',
+    };
+
+    render(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <InspectionReportDetail
+          report={report}
+          findings={[
+            {
+              id: 1,
+              report_id: 77,
+              cluster_id: 21,
+              severity: 'critical',
+              category: 'alert',
+              check_code: 'ALERT_FIRING',
+              check_name: '告警触发',
+              summary: '节点告警',
+              evidence_summary: '',
+              recommendation: '',
+              related_node_id: 0,
+              related_host_id: 0,
+              related_error_group_id: 0,
+              related_alert_id: '',
+              created_at: '2026-11-28T10:00:00Z',
+              updated_at: '2026-11-28T10:00:00Z',
+            },
+          ]}
+          bundleTask={null}
+          loading={false}
+          clusterOptions={[appClusterOption]}
+          onBundleTaskChange={vi.fn()}
+        />
+      </NextIntlClientProvider>,
+    );
+
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: zh.diagnosticsCenter.inspections.followUp.generateBundle,
+      }),
+    );
+
+    const threadSwitch = await screen.findByRole('switch', {
+      name: zh.diagnosticsCenter.inspections.detailPage.includeThreadDump,
+    });
+    const jvmSwitch = screen.getByRole('switch', {
+      name: zh.diagnosticsCenter.inspections.detailPage.includeJVMDump,
+    });
+    expect(threadSwitch).toBeDisabled();
+    expect(jvmSwitch).toBeDisabled();
+    expect(
+      screen.getAllByText(
+        zh.diagnosticsCenter.inspections.detailPage.unsupportedBundleOptionHint,
+      ),
+    ).toHaveLength(2);
+  });
+});

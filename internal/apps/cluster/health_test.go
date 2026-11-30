@@ -20,9 +20,21 @@ package cluster
 import (
 	"context"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
+
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/kubernetes/fake"
+	"k8s.io/client-go/rest"
+
+	"github.com/LeonYoah/stx/internal/pkg/infra"
+	"github.com/LeonYoah/stx/internal/pkg/k8s"
 )
 
 type healthHostProvider struct{}
@@ -31,8 +43,6 @@ func (healthHostProvider) GetHostByID(_ context.Context, id uint) (*HostInfo, er
 	return &HostInfo{ID: id, AgentID: fmt.Sprintf("agent-%d", id)}, nil
 }
 
-// healthMemberSender 按 Agent 返回其看到的成员数；0 表示不支持（旧 Agent）。
-// healthMemberSender returns the member count each Agent sees; 0 means unsupported (old Agent).
 type healthMemberSender struct {
 	counts map[string]int
 	calls  int
@@ -120,7 +130,6 @@ func TestEvaluateClusterHealth_UnknownMemberCountDoesNotAlarm(t *testing.T) {
 	if info.HealthStatus != HealthStatusHealthy {
 		t.Fatalf("unknown member counts must not mark unhealthy, got %s %v", info.HealthStatus, info.HealthReasons)
 	}
-	// 缓存：TTL 内不重复探测。Cache: no re-probe within the TTL.
 	calls := sender.calls
 	_, info = healthTestCluster(ClusterStatusRunning, 1, 2)
 	svc.evaluateClusterHealth(context.Background(), cluster, info)
@@ -146,9 +155,6 @@ func TestEvaluateClusterHealth_StoppedClusterDoesNotRequireProcesses(t *testing.
 	}
 }
 
-// healthEngineSender 按 Agent 返回 check_engine_health 的原始 JSON；空串模拟旧 Agent 不支持。
-// healthEngineSender returns a check_engine_health JSON payload per agent; an empty string
-// simulates an old Agent that does not support the command.
 type healthEngineSender struct {
 	payloads    map[string]string
 	engineCalls int
@@ -166,10 +172,6 @@ func (s *healthEngineSender) SendCommand(_ context.Context, agentID, commandType
 	return true, payload, nil
 }
 
-// TestEvaluateClusterHealth_EngineNotReadyIsUnhealthy 半初始化引擎（known+unhealthy）在
-// 单节点集群也要被判为不健康，原因透传。
-// TestEvaluateClusterHealth_EngineNotReadyIsUnhealthy: a half-initialized engine (known+unhealthy)
-// makes even a single-node cluster unhealthy and propagates the reason.
 func TestEvaluateClusterHealth_EngineNotReadyIsUnhealthy(t *testing.T) {
 	sender := &healthEngineSender{payloads: map[string]string{
 		"agent-1": `{"success":false,"details":{"known":"true","healthy":"false","reason":"coordinatorService is null"}}`,
@@ -190,8 +192,6 @@ func TestEvaluateClusterHealth_EngineNotReadyIsUnhealthy(t *testing.T) {
 	}
 }
 
-// TestEvaluateClusterHealth_EngineHealthyStaysHealthy 引擎就绪（known+healthy）不产生原因。
-// TestEvaluateClusterHealth_EngineHealthyStaysHealthy: a ready engine adds no reasons.
 func TestEvaluateClusterHealth_EngineHealthyStaysHealthy(t *testing.T) {
 	sender := &healthEngineSender{payloads: map[string]string{
 		"agent-1": `{"success":true,"details":{"known":"true","healthy":"true"}}`,
@@ -204,10 +204,6 @@ func TestEvaluateClusterHealth_EngineHealthyStaysHealthy(t *testing.T) {
 	}
 }
 
-// TestEvaluateClusterHealth_UnknownEngineStateDoesNotAlarm 未知状态（旧 Agent、REST 不可达）
-// 绝不误报；纯 worker 角色不探测。
-// TestEvaluateClusterHealth_UnknownEngineStateDoesNotAlarm: unknown states (old Agent,
-// unreachable REST) never alarm; worker-only roles are not probed.
 func TestEvaluateClusterHealth_UnknownEngineStateDoesNotAlarm(t *testing.T) {
 	sender := &healthEngineSender{payloads: map[string]string{
 		"agent-1": `{"success":false,"details":{"known":"false","healthy":"false","reason":"connection refused"}}`,
@@ -223,7 +219,6 @@ func TestEvaluateClusterHealth_UnknownEngineStateDoesNotAlarm(t *testing.T) {
 	if sender.engineCalls != 1 {
 		t.Fatalf("worker-only node must not be probed, got %d calls", sender.engineCalls)
 	}
-	// 缓存：TTL 内不重复探测。Cache: no re-probe within the TTL.
 	_, info = healthTestCluster(ClusterStatusRunning, 1, 2)
 	svc.evaluateClusterHealth(context.Background(), cluster, info)
 	if sender.engineCalls != 1 {
@@ -231,17 +226,9 @@ func TestEvaluateClusterHealth_UnknownEngineStateDoesNotAlarm(t *testing.T) {
 	}
 }
 
-// TestEvaluateClusterHealth_HealthReasonDetailsAligned 结构化明细与文案一一对应，
-// 覆盖全部 4 类 code，供前端按 code 单语渲染。
-// TestEvaluateClusterHealth_HealthReasonDetailsAligned: structured details align 1:1
-// with the flat reasons and cover all four codes for locale-aware frontend rendering.
 func TestEvaluateClusterHealth_HealthReasonDetailsAligned(t *testing.T) {
 	sender := &healthMemberSender{counts: map[string]int{"agent-2": 1}}
 	cluster, info := healthTestCluster(ClusterStatusRunning, 1, 2, 3, 4)
-	// 节点 1 离线（node_offline）、节点 4 进程停止（process_not_running）、
-	// 节点 2/3 运行且节点 2 只看到 1/2 成员（member_split_brain）。
-	// Node 1 offline (node_offline), node 4 process stopped (process_not_running),
-	// nodes 2/3 running while node 2 sees only 1/2 members (member_split_brain).
 	info.Nodes[0].IsOnline = false
 	info.Nodes[3].Status = NodeStatusStopped
 	newHealthTestService(sender).evaluateClusterHealth(context.Background(), cluster, info)
@@ -280,10 +267,6 @@ func TestParseMemberCount(t *testing.T) {
 	}
 }
 
-// 启动/重启受理后的宽限期内不做成员一致性告警（Hazelcast 合并需数十秒），
-// 宽限期结束后再看到成员缺失才报脑裂。
-// Within the grace window after an accepted start/restart, member-agreement alarms are
-// skipped (Hazelcast merge takes tens of seconds); missing members alarm only after it ends.
 func TestEvaluateClusterHealth_MemberGraceSuppressesSplitBrain(t *testing.T) {
 	sender := &healthMemberSender{counts: map[string]int{"agent-1": 1, "agent-2": 1, "agent-3": 1}}
 	svc := newHealthTestService(sender)
@@ -295,12 +278,456 @@ func TestEvaluateClusterHealth_MemberGraceSuppressesSplitBrain(t *testing.T) {
 		t.Fatalf("grace window must suppress split-brain alarms, got %s %v", info.HealthStatus, info.HealthReasons)
 	}
 
-	// 宽限期过期：同样的成员缺失必须告警。/ Expired grace: the same missing members must alarm.
 	svc.memberGraceUntil.Store(uint(1), time.Now().Add(-time.Second))
-	svc.memberProbes = memberProbeCache{} // 清缓存，强制重新探测 / clear the cache to force a re-probe
+	svc.memberProbes = memberProbeCache{}
 	_, info = healthTestCluster(ClusterStatusRunning, 1, 2, 3)
 	svc.evaluateClusterHealth(context.Background(), cluster, info)
 	if info.HealthStatus != HealthStatusUnhealthy || len(info.HealthReasons) != 3 {
 		t.Fatalf("expired grace must report split brain again, got %s %v", info.HealthStatus, info.HealthReasons)
+	}
+}
+
+func TestEvaluateK8sClusterHealth_NonRunningZeroPodsAndServiceFallback(t *testing.T) {
+	var overviewPaths []string
+	apiServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		overviewPaths = append(overviewPaths, r.URL.Path)
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"projectVersion":"3.1.0"}`))
+	}))
+	defer apiServer.Close()
+
+	newK8sSvc := func(pods ...*corev1.Pod) *Service {
+		objs := make([]*corev1.Pod, 0, len(pods))
+		objs = append(objs, pods...)
+		client := fake.NewSimpleClientset()
+		for _, p := range objs {
+			_, _ = client.CoreV1().Pods(p.Namespace).Create(context.Background(), p, metav1.CreateOptions{})
+		}
+		mgr := k8s.NewClientManagerWithFactory(
+			func(_ context.Context, _ uint) (*k8s.Credentials, error) {
+				return &k8s.Credentials{
+					AuthMode: k8s.AuthModeToken,
+					APIURL:   apiServer.URL,
+					Token:    "test-token",
+				}, nil
+			},
+			func(_ *rest.Config) (kubernetes.Interface, error) {
+				return client, nil
+			},
+		)
+		return &Service{k8sManager: mgr}
+	}
+
+	makeCluster := func(status ClusterStatus, masterReplicas, workerReplicas int) *Cluster {
+		return &Cluster{
+			ID:          7,
+			ClusterCode: "demo",
+			Status:      status,
+			InfraType:   string(infra.TypeK8sSession),
+			Config: ClusterConfig{
+				"kubernetes": map[string]interface{}{
+					"host_id":              1,
+					"namespace":            "seatunnel",
+					"access_mode":          "external",
+					"external_base_url":    apiServer.URL,
+					"cluster_service_name": "adopted-svc",
+					"master_http_port":     8080,
+					"master_replicas":      masterReplicas,
+					"worker_replicas":      workerReplicas,
+					"label_selector":       "app=seatunnel",
+				},
+			},
+		}
+	}
+
+	infoCreated := &ClusterStatusInfo{ClusterID: 7}
+	newK8sSvc().evaluateClusterHealth(context.Background(), makeCluster(ClusterStatusCreated, 1, 2), infoCreated)
+	if infoCreated.HealthStatus != HealthStatusUnknown {
+		t.Fatalf("created k8s cluster with 0 pods must be unknown, got %s %v", infoCreated.HealthStatus, infoCreated.HealthReasons)
+	}
+
+	infoZero := &ClusterStatusInfo{ClusterID: 7}
+	newK8sSvc().evaluateClusterHealth(context.Background(), makeCluster(ClusterStatusRunning, 1, 2), infoZero)
+	if infoZero.HealthStatus != HealthStatusUnhealthy || len(infoZero.HealthReasonDetails) != 1 ||
+		infoZero.HealthReasonDetails[0].Code != ClusterHealthReasonProcessNotRunning || infoZero.HealthReasonDetails[0].Status != "0/3" {
+		t.Fatalf("running k8s cluster with 0 pods must be unhealthy (0/3), got %s %+v", infoZero.HealthStatus, infoZero.HealthReasonDetails)
+	}
+
+	readyPod := func(name string) *corev1.Pod {
+		return &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      name,
+				Namespace: "seatunnel",
+				Labels:    map[string]string{"app": "seatunnel"},
+			},
+			Status: corev1.PodStatus{
+				Phase: corev1.PodRunning,
+				Conditions: []corev1.PodCondition{
+					{Type: corev1.PodReady, Status: corev1.ConditionTrue},
+				},
+			},
+		}
+	}
+	infoHealthy := &ClusterStatusInfo{ClusterID: 7}
+	newK8sSvc(readyPod("seatunnel-master-0"), readyPod("seatunnel-worker-0")).
+		evaluateClusterHealth(context.Background(), makeCluster(ClusterStatusRunning, 1, 1), infoHealthy)
+	if infoHealthy.HealthStatus != HealthStatusHealthy || infoHealthy.RunningNodes != 2 {
+		t.Fatalf("expected healthy with 2 ready pods, got %s running=%d reasons=%v", infoHealthy.HealthStatus, infoHealthy.RunningNodes, infoHealthy.HealthReasons)
+	}
+	wantPath := "/overview"
+	if len(overviewPaths) != 1 || overviewPaths[0] != wantPath {
+		t.Fatalf("expected /overview probe via external base url %q, got %v", wantPath, overviewPaths)
+	}
+}
+
+func TestEvaluateK8sClusterHealth_UsesLiveWorkloadReplicas(t *testing.T) {
+	apiServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"projectVersion":"3.1.0"}`))
+	}))
+	defer apiServer.Close()
+
+	ctx := context.Background()
+	client := fake.NewSimpleClientset()
+	one := int32(1)
+	for _, name := range []string{"demo-master", "demo-worker"} {
+		sts := &appsv1.StatefulSet{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "seatunnel"},
+			Spec:       appsv1.StatefulSetSpec{Replicas: &one},
+		}
+		if _, err := client.AppsV1().StatefulSets("seatunnel").Create(ctx, sts, metav1.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	readyPod := func(name string) *corev1.Pod {
+		return &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      name,
+				Namespace: "seatunnel",
+				Labels:    map[string]string{"app": "seatunnel"},
+			},
+			Status: corev1.PodStatus{
+				Phase:      corev1.PodRunning,
+				Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}},
+			},
+		}
+	}
+	for _, name := range []string{"demo-master-0", "demo-worker-0"} {
+		if _, err := client.CoreV1().Pods("seatunnel").Create(ctx, readyPod(name), metav1.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mgr := k8s.NewClientManagerWithFactory(
+		func(_ context.Context, _ uint) (*k8s.Credentials, error) {
+			return &k8s.Credentials{AuthMode: k8s.AuthModeToken, APIURL: apiServer.URL, Token: "test-token"}, nil
+		},
+		func(_ *rest.Config) (kubernetes.Interface, error) {
+			return client, nil
+		},
+	)
+	svc := &Service{k8sManager: mgr}
+
+	cluster := &Cluster{
+		ID:          9,
+		ClusterCode: "demo",
+		Status:      ClusterStatusRunning,
+		InfraType:   string(infra.TypeK8sSession),
+		Config: ClusterConfig{
+			"kubernetes": map[string]interface{}{
+				"host_id":              1,
+				"namespace":            "seatunnel",
+				"access_mode":          "external",
+				"external_base_url":    apiServer.URL,
+				"cluster_service_name": "demo",
+				"master_http_port":     8080,
+				"master_replicas":      1,
+				"worker_replicas":      2,
+				"label_selector":       "app=seatunnel",
+				"master_workload_name": "demo-master",
+				"worker_workload_name": "demo-worker",
+			},
+		},
+	}
+	info := &ClusterStatusInfo{ClusterID: 9}
+	svc.evaluateClusterHealth(ctx, cluster, info)
+	if info.HealthStatus != HealthStatusHealthy {
+		t.Fatalf("scaled-down cluster with all live pods ready must be healthy, got %s %v", info.HealthStatus, info.HealthReasons)
+	}
+}
+
+func TestScaleK8sComponentPersistsReplicas(t *testing.T) {
+	ctx := context.Background()
+	client := fake.NewSimpleClientset()
+	three := int32(3)
+	sts := &appsv1.StatefulSet{
+		ObjectMeta: metav1.ObjectMeta{Name: "demo-worker", Namespace: "seatunnel"},
+		Spec:       appsv1.StatefulSetSpec{Replicas: &three},
+	}
+	if _, err := client.AppsV1().StatefulSets("seatunnel").Create(ctx, sts, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	mgr := k8s.NewClientManagerWithFactory(
+		func(_ context.Context, _ uint) (*k8s.Credentials, error) {
+			return &k8s.Credentials{AuthMode: k8s.AuthModeToken, APIURL: "https://unused", Token: "test-token"}, nil
+		},
+		func(_ *rest.Config) (kubernetes.Interface, error) {
+			return client, nil
+		},
+	)
+
+	db, cleanup := setupServiceTestDB(t)
+	defer cleanup()
+	repo := NewRepository(db)
+	svc := &Service{k8sManager: mgr, repo: repo}
+
+	cluster := &Cluster{
+		Name:        "scale-persist",
+		ClusterCode: "demo",
+		Status:      ClusterStatusRunning,
+		InfraType:   string(infra.TypeK8sSession),
+		Config: ClusterConfig{
+			"kubernetes": map[string]interface{}{
+				"host_id":              1,
+				"namespace":            "seatunnel",
+				"access_mode":          "in_cluster",
+				"management_source":    "stx_deployed",
+				"image":                "apache/seatunnel:3.1.0",
+				"master_replicas":      1,
+				"worker_replicas":      3,
+				"master_workload_name": "demo-master",
+				"worker_workload_name": "demo-worker",
+			},
+		},
+	}
+	if err := repo.Create(ctx, cluster); err != nil {
+		t.Fatalf("create cluster: %v", err)
+	}
+
+	if err := svc.ScaleK8sComponent(ctx, cluster, "worker", 1); err != nil {
+		t.Fatalf("scale: %v", err)
+	}
+	reloaded, err := repo.GetByID(ctx, cluster.ID, false)
+	if err != nil {
+		t.Fatalf("reload: %v", err)
+	}
+	cfg := reloaded.K8sSessionConfig()
+	if cfg == nil {
+		t.Fatal("missing k8s session config after scale")
+	}
+	if cfg.WorkerReplicas != 1 {
+		t.Fatalf("persisted worker replicas must be 1 after downscale, got %d", cfg.WorkerReplicas)
+	}
+	if cfg.MasterReplicas != 1 {
+		t.Fatalf("master replicas must stay 1, got %d", cfg.MasterReplicas)
+	}
+}
+
+func TestEvaluateK8sClusterHealth_NodeCounts(t *testing.T) {
+	client := fake.NewSimpleClientset()
+	mgr := k8s.NewClientManagerWithFactory(
+		func(_ context.Context, _ uint) (*k8s.Credentials, error) {
+			return &k8s.Credentials{AuthMode: k8s.AuthModeToken, APIURL: "https://unused", Token: "t"}, nil
+		},
+		func(_ *rest.Config) (kubernetes.Interface, error) {
+			return client, nil
+		},
+	)
+	svc := &Service{k8sManager: mgr}
+	cluster := &Cluster{
+		ID:          9,
+		ClusterCode: "demo",
+		Status:      ClusterStatusRunning,
+		InfraType:   string(infra.TypeK8sSession),
+		Config: ClusterConfig{
+			"kubernetes": map[string]interface{}{
+				"host_id":           1,
+				"namespace":         "seatunnel",
+				"access_mode":       "in_cluster",
+				"management_source": "stx_deployed",
+				"master_replicas":   1,
+				"worker_replicas":   2,
+			},
+		},
+	}
+	info := &ClusterStatusInfo{}
+	svc.evaluateK8sClusterHealth(context.Background(), cluster, info)
+	if info.TotalNodes != 3 {
+		t.Fatalf("TotalNodes = %d, want 3", info.TotalNodes)
+	}
+	if info.OnlineNodes != info.RunningNodes {
+		t.Fatalf("OnlineNodes = %d must equal RunningNodes = %d", info.OnlineNodes, info.RunningNodes)
+	}
+	if info.OfflineNodes != info.TotalNodes-info.OnlineNodes {
+		t.Fatalf("OfflineNodes = %d inconsistent with total %d online %d", info.OfflineNodes, info.TotalNodes, info.OnlineNodes)
+	}
+	cluster.Status = ClusterStatusStopped
+	info2 := &ClusterStatusInfo{}
+	svc.evaluateK8sClusterHealth(context.Background(), cluster, info2)
+	if info2.TotalNodes != 3 {
+		t.Fatalf("stopped TotalNodes = %d, want 3", info2.TotalNodes)
+	}
+}
+
+func TestEvaluateK8sClusterHealth_PopulatesStatusNodes(t *testing.T) {
+	ctx := context.Background()
+	pods := []corev1.Pod{
+		{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "demo-master-0",
+				Namespace: "seatunnel",
+				Labels:    map[string]string{"app": "seatunnel"},
+				OwnerReferences: []metav1.OwnerReference{
+					{Kind: "StatefulSet", Name: "demo-master"},
+				},
+			},
+			Status: corev1.PodStatus{
+				Phase:      corev1.PodRunning,
+				PodIP:      "10.244.0.10",
+				Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}},
+			},
+		},
+		{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "demo-worker-0",
+				Namespace: "seatunnel",
+				Labels:    map[string]string{"app": "seatunnel"},
+				OwnerReferences: []metav1.OwnerReference{
+					{Kind: "StatefulSet", Name: "demo-worker"},
+				},
+			},
+			Status: corev1.PodStatus{
+				Phase: corev1.PodRunning,
+				PodIP: "10.244.0.11",
+				ContainerStatuses: []corev1.ContainerStatus{
+					{
+						Name:  "seatunnel",
+						State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "CrashLoopBackOff"}},
+					},
+				},
+			},
+		},
+		{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "demo-worker-1",
+				Namespace: "seatunnel",
+				Labels:    map[string]string{"app": "seatunnel"},
+				OwnerReferences: []metav1.OwnerReference{
+					{Kind: "StatefulSet", Name: "demo-worker"},
+				},
+			},
+			Status: corev1.PodStatus{
+				Phase: corev1.PodPending,
+				ContainerStatuses: []corev1.ContainerStatus{
+					{
+						Name:  "seatunnel",
+						State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "ContainerCreating"}},
+					},
+				},
+			},
+		},
+	}
+
+	client := fake.NewSimpleClientset(&pods[0], &pods[1], &pods[2])
+	mgr := k8s.NewClientManagerWithFactory(
+		func(_ context.Context, _ uint) (*k8s.Credentials, error) {
+			return &k8s.Credentials{AuthMode: k8s.AuthModeToken, APIURL: "https://unused", Token: "t"}, nil
+		},
+		func(_ *rest.Config) (kubernetes.Interface, error) {
+			return client, nil
+		},
+	)
+	svc := &Service{k8sManager: mgr}
+	clusterObj := &Cluster{
+		ID:          14,
+		ClusterCode: "demo",
+		Status:      ClusterStatusRunning,
+		InfraType:   string(infra.TypeK8sSession),
+		Config: ClusterConfig{
+			"kubernetes": map[string]interface{}{
+				"host_id":              15,
+				"namespace":            "seatunnel",
+				"access_mode":          "in_cluster",
+				"management_source":    "stx_deployed",
+				"master_replicas":      1,
+				"worker_replicas":      2,
+				"master_workload_name": "demo-master",
+				"worker_workload_name": "demo-worker",
+				"label_selector":       "app=seatunnel",
+			},
+		},
+	}
+
+	info := &ClusterStatusInfo{ClusterID: 14}
+	svc.evaluateK8sClusterHealth(ctx, clusterObj, info)
+	if len(info.Nodes) != 3 {
+		t.Fatalf("expected 3 nodes in statusInfo.Nodes, got %d", len(info.Nodes))
+	}
+
+	byName := make(map[string]*NodeStatusInfo, len(info.Nodes))
+	for _, n := range info.Nodes {
+		byName[n.HostName] = n
+	}
+
+	master := byName["demo-master-0"]
+	if master == nil || master.HostID != 15 || master.HostIP != "10.244.0.10" || master.Role != NodeRoleMaster || !master.IsOnline || master.Status != NodeStatusRunning || master.WaitingReason != "" {
+		t.Fatalf("unexpected master node projection: %#v", master)
+	}
+	worker0 := byName["demo-worker-0"]
+	if worker0 == nil || worker0.HostID != 15 || worker0.HostIP != "10.244.0.11" || worker0.Role != NodeRoleWorker || worker0.IsOnline || worker0.Status != NodeStatusError || worker0.WaitingReason != "CrashLoopBackOff" {
+		t.Fatalf("unexpected worker-0 node projection: %#v", worker0)
+	}
+	worker1 := byName["demo-worker-1"]
+	if worker1 == nil || worker1.Role != NodeRoleWorker || worker1.IsOnline || worker1.Status != NodeStatusPending || worker1.WaitingReason != "ContainerCreating" {
+		t.Fatalf("unexpected worker-1 node projection: %#v", worker1)
+	}
+
+	hybridPod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "hyb-hybrid-0",
+			Namespace: "seatunnel",
+			Labels:    map[string]string{"app": "seatunnel-hybrid", k8s.LabelComponentKey: "hybrid"},
+			OwnerReferences: []metav1.OwnerReference{
+				{Kind: "StatefulSet", Name: "hyb-hybrid"},
+			},
+		},
+		Status: corev1.PodStatus{
+			Phase:      corev1.PodRunning,
+			PodIP:      "10.244.0.20",
+			Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}},
+		},
+	}
+	hybridClient := fake.NewSimpleClientset(hybridPod)
+	hybridMgr := k8s.NewClientManagerWithFactory(
+		func(_ context.Context, _ uint) (*k8s.Credentials, error) {
+			return &k8s.Credentials{AuthMode: k8s.AuthModeToken, APIURL: "https://unused", Token: "t"}, nil
+		},
+		func(_ *rest.Config) (kubernetes.Interface, error) {
+			return hybridClient, nil
+		},
+	)
+	hybridSvc := &Service{k8sManager: hybridMgr}
+	hybridCluster := &Cluster{
+		ID:             15,
+		ClusterCode:    "hyb",
+		DeploymentMode: DeploymentModeHybrid,
+		Status:         ClusterStatusRunning,
+		InfraType:      string(infra.TypeK8sSession),
+		Config: ClusterConfig{
+			"kubernetes": map[string]interface{}{
+				"host_id":              15,
+				"namespace":            "seatunnel",
+				"deployment_mode":      "hybrid",
+				"access_mode":          "in_cluster",
+				"management_source":    "stx_deployed",
+				"hybrid_replicas":      1,
+				"hybrid_workload_name": "hyb-hybrid",
+				"label_selector":       "app=seatunnel-hybrid",
+			},
+		},
+	}
+	hybridInfo := &ClusterStatusInfo{ClusterID: 15}
+	hybridSvc.evaluateK8sClusterHealth(ctx, hybridCluster, hybridInfo)
+	if len(hybridInfo.Nodes) != 1 || hybridInfo.Nodes[0].Role != NodeRoleMasterWorker || !hybridInfo.Nodes[0].IsOnline || hybridInfo.Nodes[0].Status != NodeStatusRunning {
+		t.Fatalf("unexpected hybrid node projection: %#v", hybridInfo.Nodes)
 	}
 }

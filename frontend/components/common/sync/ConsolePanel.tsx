@@ -17,40 +17,54 @@
 
 'use client';
 
+import {useCallback, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {
   AlertTriangle,
+  Download,
   ExternalLink,
   FileText,
+  History,
   Maximize2,
 } from 'lucide-react';
+import {Button as ArcButton} from '@/components/arc/button/button';
+import {
+  Dialog as ArcDialog,
+  DialogContent as ArcDialogContent,
+} from '@/components/arc/dialog/dialog';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
+import {Select} from '@/components/arc/select/select';
+import {Tooltip} from '@/components/arc/tooltip/tooltip';
 import {Badge} from '@/components/ui/badge';
-import {Skeleton} from '@/components/ui/skeleton';
 import {Button} from '@/components/ui/button';
+import {Skeleton} from '@/components/ui/skeleton';
+import {TableLoadingBar, VirtualizedLogViewer} from '@/components/common/layout';
+import {splitLogLines} from '@/lib/log-utils';
+import services from '@/lib/services';
 import type {SyncJobLogsResult, SyncJobSummary} from '@/lib/services/sync';
+import {
+  extractFinalLogsSnapshot,
+  filterArchivedLogLines,
+} from '@/lib/sync-snapshots';
+import {formatTimeTz} from '@/lib/timezone';
+import {toast} from '@/lib/toast';
 import {cn} from '@/lib/utils';
-import {TableLoadingBar} from '@/components/common/layout';
 import {JobOutcomeHints} from './JobOutcomeHints';
 import {
+  DEFAULT_JOB_LOG_TAIL_LINES,
+  JOB_LOG_TAIL_PRESETS,
   buildDisplayLogLines,
-  getDisplayJobLifecycleStatus,
-  getEngineAPIMode,
-  getEngineEndpointLabel,
   formatJobSyncLagHint,
+  getDisplayJobLifecycleStatus,
+  getEngineEndpointLabel,
+  getExecutionChannelLabel,
   getJobStatusBadgeClass,
   getJobStatusLabel,
   getLogLineClass,
   getSyncJobClusterId,
-  submitSpecExecutionMode,
   type LogFilterMode,
 } from './sync-studio-utils';
-import {formatTimeTz} from '@/lib/timezone';
 
-/**
- * 混合日志模式提示卡片
- * Mixed log mode notification banner
- */
 export function MixedLogModeBanner({
   clusterId,
 }: {
@@ -60,8 +74,6 @@ export function MixedLogModeBanner({
   const t = useTranslations('workbenchStudio');
 
   return (
-    // 不写死最小高：控制台被夹紧时卡片可压缩，内部滚动兜住文案。
-    // No hard min-height: the card compresses with a clamped console and scrolls inside.
     <div className='flex h-full min-h-0 flex-col items-center justify-center overflow-auto p-4 text-center'>
       <div className='max-w-lg space-y-3 rounded-xl border border-amber-500/30 bg-amber-500/5 p-5 text-left shadow-sm'>
         <div className='flex items-center justify-between gap-2'>
@@ -98,10 +110,51 @@ export function MixedLogModeBanner({
   );
 }
 
-/**
- * 暂无日志输出时的诊断引导卡片
- * Empty logs diagnostic banner
- */
+export function K8sPodLogsEmptyBanner({
+  onOpenK8sEvents,
+}: {
+  onOpenK8sEvents?: () => void;
+}) {
+  const t = useTranslations('workbenchStudio');
+
+  return (
+    <div
+      className='flex h-full min-h-0 flex-col items-center justify-center overflow-auto p-4 text-center'
+      data-testid='k8s-pod-logs-empty-banner'
+    >
+      <div className='max-w-lg space-y-3 rounded-xl border border-border/60 bg-muted/20 p-5 text-left shadow-sm'>
+        <div className='flex items-center justify-between gap-2'>
+          <div className='flex items-center gap-2 font-medium text-foreground text-sm'>
+            <FileText className='size-4 shrink-0 text-muted-foreground' />
+            <span>{t('k8sPodLogsEmptyTitle')}</span>
+          </div>
+          <Badge
+            variant='outline'
+            className='border-border/60 bg-background/50 text-[11px] text-muted-foreground'
+          >
+            {t('k8sPodLogsEmptyBadge')}
+          </Badge>
+        </div>
+        <p className='text-xs text-muted-foreground leading-relaxed'>
+          {t('k8sPodLogsEmptyHint')}
+        </p>
+        {onOpenK8sEvents ? (
+          <div className='pt-1 flex items-center gap-2'>
+            <ArcButton
+              type='button'
+              size='sm'
+              variant='secondary'
+              onClick={onOpenK8sEvents}
+            >
+              {t('switchToK8sEvents')}
+            </ArcButton>
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
 export function JobLogsEmptyBanner({
   clusterId,
 }: {
@@ -110,8 +163,6 @@ export function JobLogsEmptyBanner({
   const t = useTranslations('workbenchStudio');
 
   return (
-    // 不写死最小高：控制台被夹紧时卡片可压缩，内部滚动兜住文案。
-    // No hard min-height: the card compresses with a clamped console and scrolls inside.
     <div className='flex h-full min-h-0 flex-col items-center justify-center overflow-auto p-4 text-center'>
       <div className='max-w-lg space-y-3 rounded-xl border border-border/60 bg-muted/20 p-5 text-left shadow-sm'>
         <div className='flex items-center justify-between gap-2'>
@@ -146,40 +197,192 @@ export function JobLogsEmptyBanner({
   );
 }
 
+function resolveJobLogsViewState({
+  job,
+  logsResult,
+  loading,
+  filterMode,
+  logRole,
+}: {
+  job: SyncJobSummary | null;
+  logsResult: SyncJobLogsResult | null;
+  loading: boolean;
+  filterMode: LogFilterMode;
+  logRole: 'master' | 'worker';
+}) {
+  const submitSpec = (job?.submit_spec ?? {}) as Record<string, unknown>;
+  const isK8sAppJob =
+    submitSpec['execution_backend'] === 'kubernetes_application';
+  const podOptions = (logsResult?.pods || []).filter(
+    (p) => !logRole || p.role === logRole,
+  );
+  const combinedLogs = [logsResult?.logs || '', logsResult?.metrics_log || '']
+    .filter((part) => part.trim() !== '')
+    .join('\n');
+  const archivedSnapshot = extractFinalLogsSnapshot(
+    job?.result_preview,
+    isK8sAppJob ? logRole : undefined,
+  );
+  const usingArchivedLogs =
+    combinedLogs.trim() === '' &&
+    (logsResult !== null || !loading) &&
+    Boolean(archivedSnapshot?.logs.trim());
+  const effectiveLogs = usingArchivedLogs
+    ? filterArchivedLogLines(archivedSnapshot!.logs, filterMode)
+    : combinedLogs;
+  const effectiveUpdatedAt =
+    logsResult?.updated_at ||
+    (usingArchivedLogs ? archivedSnapshot?.updatedAt : '') ||
+    '';
+  const isK8sPodLogs = logsResult?.source === 'k8s-pod' || isK8sAppJob;
+  const isMixedLogMode =
+    !isK8sPodLogs &&
+    (logsResult?.empty_reason === 'mixed_log_mode' ||
+      logsResult?.cluster_job_log_mode === 'mixed');
+  const clusterId = logsResult?.cluster_id || getSyncJobClusterId(job);
+
+  return {
+    isK8sAppJob,
+    podOptions,
+    usingArchivedLogs,
+    effectiveLogs,
+    effectiveUpdatedAt,
+    isK8sPodLogs,
+    isMixedLogMode,
+    clusterId,
+  };
+}
+
+function useJobLogDownload({
+  jobId,
+  role,
+  pod,
+  onDownloadLogs,
+  downloading,
+}: {
+  jobId: number | null | undefined;
+  role?: 'master' | 'worker';
+  pod?: string;
+  onDownloadLogs?: () => Promise<void> | void;
+  downloading?: boolean;
+}) {
+  const t = useTranslations('workbenchStudio');
+  const [internalDownloading, setInternalDownloading] = useState(false);
+  const isDownloading = downloading ?? internalDownloading;
+
+  const handleDownload = useCallback(async () => {
+    if (!jobId || isDownloading) {
+      return;
+    }
+    if (onDownloadLogs) {
+      await onDownloadLogs();
+      return;
+    }
+    setInternalDownloading(true);
+    try {
+      await services.sync.downloadJobLogs(jobId, {
+        ...(role ? {role} : {}),
+        ...(pod ? {pod} : {}),
+      });
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : t('downloadLogsFailed'));
+    } finally {
+      setInternalDownloading(false);
+    }
+  }, [isDownloading, jobId, onDownloadLogs, pod, role, t]);
+
+  return {isDownloading, handleDownload};
+}
+
+export interface ConsolePanelProps {
+  job: SyncJobSummary | null;
+  logsResult: SyncJobLogsResult | null;
+  loading: boolean;
+  filterMode: LogFilterMode;
+  onFilterChange: (mode: LogFilterMode) => void;
+  logRole?: 'master' | 'worker';
+  onLogRoleChange?: (role: 'master' | 'worker') => void;
+  logPod?: string;
+  onLogPodChange?: (pod: string) => void;
+  tailLines?: number;
+  onTailLinesChange?: (tailLines: number) => void;
+  hasMoreLogs?: boolean;
+  loadingEarlier?: boolean;
+  onLoadEarlier?: () => void;
+  onDownloadLogs?: () => Promise<void> | void;
+  downloading?: boolean;
+  onOpenK8sEvents?: () => void;
+  onExpand?: () => void;
+}
+
 export function ConsolePanel({
   job,
   logsResult,
   loading,
   filterMode,
   onFilterChange,
+  logRole = 'master',
+  onLogRoleChange,
+  logPod = '',
+  onLogPodChange,
+  tailLines,
+  onTailLinesChange,
+  hasMoreLogs = false,
+  loadingEarlier = false,
+  onLoadEarlier,
+  onDownloadLogs,
+  downloading,
+  onOpenK8sEvents,
   onExpand,
-}: {
-  job: SyncJobSummary | null;
-  logsResult: SyncJobLogsResult | null;
-  loading: boolean;
-  filterMode: LogFilterMode;
-  onFilterChange: (mode: LogFilterMode) => void;
-  /** 大日志弹窗入口；不传时隐藏「展开」按钮（如大盘 JobDetailHost，见该文件头说明）。/ Full log viewer entry; the expand button is hidden when omitted (e.g. the dashboard JobDetailHost, see that file's header note). */
-  onExpand?: () => void;
-}) {
+}: ConsolePanelProps) {
   const t = useTranslations('workbenchStudio');
+  const {
+    isK8sAppJob,
+    podOptions,
+    usingArchivedLogs,
+    effectiveLogs,
+    effectiveUpdatedAt,
+    isK8sPodLogs,
+    isMixedLogMode,
+    clusterId,
+  } = resolveJobLogsViewState({
+    job,
+    logsResult,
+    loading,
+    filterMode,
+    logRole,
+  });
+  const {isDownloading, handleDownload} = useJobLogDownload({
+    jobId: job?.id,
+    role: isK8sAppJob ? logRole : undefined,
+    pod: isK8sAppJob && logPod ? logPod : undefined,
+    onDownloadLogs,
+    downloading,
+  });
+
   if (!job) {
     return <div className='text-sm text-muted-foreground'>{t('noLogs')}</div>;
   }
+
   const displayStatus = getDisplayJobLifecycleStatus(job);
-  const combinedLogs = [logsResult?.logs || '', logsResult?.metrics_log || '']
-    .filter((part) => part.trim() !== '')
-    .join("\n");
-  const renderedLines = buildDisplayLogLines(combinedLogs, 800);
-  const isMixedLogMode =
-    logsResult?.empty_reason === 'mixed_log_mode' ||
-    logsResult?.cluster_job_log_mode === 'mixed';
-  const clusterId = logsResult?.cluster_id || getSyncJobClusterId(job);
+  const displayLineLimit =
+    tailLines && tailLines !== DEFAULT_JOB_LOG_TAIL_LINES ? tailLines : 800;
+  const renderedLines = buildDisplayLogLines(effectiveLogs, displayLineLimit);
+  const effectiveTailLines =
+    tailLines ?? logsResult?.tail_lines ?? DEFAULT_JOB_LOG_TAIL_LINES;
+  const showTailWindow =
+    !usingArchivedLogs &&
+    (hasMoreLogs ||
+      (isK8sPodLogs && logsResult !== null && effectiveTailLines > 0));
+  const showTruncatedHint =
+    !hasMoreLogs && Boolean(logsResult?.truncated) && !usingArchivedLogs;
 
   return (
     <div className='studio-sidebar-chrome flex h-full min-h-0 min-w-0 flex-col gap-2'>
       <div className='flex flex-wrap items-center gap-2 rounded-lg border border-border/60 bg-background/70 px-3 py-2 text-xs'>
-        <Badge variant='outline'>#{job.id}</Badge>
+        <Badge variant='outline' className='tabular-nums'>
+          #{job.id}
+        </Badge>
         <Badge variant='outline'>{job.run_type}</Badge>
         <Badge
           variant='outline'
@@ -192,25 +395,22 @@ export function ConsolePanel({
         </Badge>
         <JobOutcomeHints job={job} />
         {formatJobSyncLagHint(job) ? (
-          <Badge variant='outline' className='text-amber-600 dark:text-amber-400'>
+          <Badge
+            variant='outline'
+            className='text-amber-600 dark:text-amber-400'
+          >
             {formatJobSyncLagHint(job)}
           </Badge>
         ) : null}
         <Badge variant='outline'>
-          {getEngineAPIMode(job) === 'v1'
-            ? 'Legacy REST V1'
-            : submitSpecExecutionMode(job.submit_spec) === 'local'
-              ? 'Local Agent'
-              : 'REST V2'}
+          {getExecutionChannelLabel(job, 'console')}
         </Badge>
         <span className='min-w-0 flex-1 truncate text-muted-foreground'>
           {getEngineEndpointLabel(job)}
         </span>
-        {/* 有结果后固定显示更新时间，自动刷新时不再在“加载中”和时间之间来回跳。 */}
-        {/* Once a result exists keep showing its update time instead of flipping to "loading" on every refresh. */}
-        <span className='text-muted-foreground'>
-          {logsResult?.updated_at
-            ? formatTimeTz(logsResult.updated_at)
+        <span className='text-muted-foreground tabular-nums'>
+          {effectiveUpdatedAt
+            ? formatTimeTz(effectiveUpdatedAt)
             : loading
               ? t('loading')
               : '-'}
@@ -219,12 +419,18 @@ export function ConsolePanel({
       <div className='relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-border/60 bg-background/70'>
         <TableLoadingBar loading={loading && logsResult !== null} />
         <div className='sticky top-0 z-10 shrink-0 border-b border-border/60 bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/85'>
-          {/* 窄宽下头两行允许换行（左右两块各保最小宽），不再被 grid 的单行轨道裁切。 */}
-          {/* Both header rows may wrap under narrow widths (each side keeps min-width)
-              instead of being clipped by a single-line grid track. */}
           <div className='flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-3 py-2 text-xs text-muted-foreground'>
             <div className='flex min-w-0 items-center gap-2 overflow-hidden'>
               <span className='shrink-0'>{t('liveLogs')}</span>
+              {usingArchivedLogs ? (
+                <Badge
+                  className='rounded-sm border-border/60 bg-muted/40 text-[10px] text-muted-foreground'
+                  variant='outline'
+                  data-testid='sync-job-logs-archived-badge'
+                >
+                  {t('archivedSnapshotBadge')}
+                </Badge>
+              ) : null}
               {job.error_message ? (
                 <Badge
                   className='rounded-sm border-red-500/30 bg-red-500/10 text-[10px] text-red-600 dark:text-red-400'
@@ -234,7 +440,34 @@ export function ConsolePanel({
                 </Badge>
               ) : null}
             </div>
-            <div className='flex shrink-0 items-center gap-2 whitespace-nowrap'>
+            <div className='flex shrink-0 flex-wrap items-center gap-2 whitespace-nowrap'>
+              {isK8sAppJob && onLogRoleChange ? (
+                <SegmentedControl
+                  label={t('appLogRoleLabel')}
+                  value={logRole}
+                  onValueChange={(value) => {
+                    onLogRoleChange(value as 'master' | 'worker');
+                    onLogPodChange?.('');
+                  }}
+                  options={[
+                    {value: 'master', label: t('appLogRoleMaster')},
+                    {value: 'worker', label: t('appLogRoleWorker')},
+                  ]}
+                />
+              ) : null}
+              {isK8sAppJob && onLogPodChange && podOptions.length > 1 ? (
+                <div className='w-44'>
+                  <Select
+                    aria-label={t('appLogPodSelect')}
+                    value={logPod || podOptions[0]?.name || ''}
+                    onValueChange={onLogPodChange}
+                    options={podOptions.map((p) => ({
+                      value: p.name,
+                      label: p.name,
+                    }))}
+                  />
+                </div>
+              ) : null}
               <SegmentedControl
                 label={t('logs')}
                 value={filterMode}
@@ -247,35 +480,112 @@ export function ConsolePanel({
                   {value: 'error', label: 'ERROR'},
                 ]}
               />
-              {onExpand ? (
-                <Button
-                  size='sm'
-                  variant='ghost'
-                  className='h-9 rounded-[var(--radius-control)] px-2 text-xs'
-                  onClick={onExpand}
+              <Tooltip content={t('downloadFullLogs')}>
+                <ArcButton
+                  type='button'
+                  size='md'
+                  variant='secondary'
+                  iconOnly
+                  loading={isDownloading}
+                  disabled={isDownloading}
+                  aria-label={t('downloadFullLogs')}
+                  onClick={() => void handleDownload()}
+                  data-testid='console-logs-download-btn'
                 >
-                  <Maximize2 className='mr-1 size-3.5' />
-                  {t('expand')}
-                </Button>
+                  <Download className='size-3.5' aria-hidden />
+                </ArcButton>
+              </Tooltip>
+              {onExpand ? (
+                <Tooltip content={t('expand')}>
+                  <ArcButton
+                    type='button'
+                    size='md'
+                    variant='secondary'
+                    iconOnly
+                    aria-label={t('expand')}
+                    onClick={onExpand}
+                    data-testid='console-logs-expand-btn'
+                  >
+                    <Maximize2 className='size-3.5' aria-hidden />
+                  </ArcButton>
+                </Tooltip>
               ) : null}
             </div>
           </div>
-          <div className='flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-border/60 px-3 py-2 text-[11px] text-muted-foreground'>
+          <div className='flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-border/60 px-3 py-1.5 text-[11px] text-muted-foreground'>
             <div className='flex min-w-0 items-center gap-3 overflow-hidden'>
-              <span className='truncate'>
+              <span className='truncate tabular-nums'>
                 {t('jobId')}: {job.platform_job_id || job.engine_job_id || '-'}
               </span>
               {job.engine_job_id &&
               job.platform_job_id &&
               job.engine_job_id !== job.platform_job_id ? (
-                <span className='truncate'>
+                <span className='truncate tabular-nums'>
                   {t('engineJobId')}: {job.engine_job_id}
                 </span>
               ) : null}
             </div>
-            <span className='shrink-0 whitespace-nowrap'>
-              {t('logFocusHint')}
-            </span>
+            <div className='flex shrink-0 flex-wrap items-center gap-2'>
+              {showTailWindow ? (
+                onTailLinesChange ? (
+                  <div className='w-[144px]' data-testid='console-logs-tail-window'>
+                    <Select
+                      aria-label={t('logTailWindowSelect')}
+                      value={String(effectiveTailLines)}
+                      onValueChange={(value) => {
+                        const parsed = Number(value);
+                        if (Number.isFinite(parsed) && parsed > 0) {
+                          onTailLinesChange(parsed);
+                        }
+                      }}
+                      options={JOB_LOG_TAIL_PRESETS.map((count) => ({
+                        value: String(count),
+                        label: t('logTailWindow', {count}),
+                      }))}
+                    />
+                  </div>
+                ) : (
+                  <span
+                    className='whitespace-nowrap tabular-nums'
+                    data-testid='console-logs-tail-window'
+                  >
+                    {t('logTailWindow', {count: effectiveTailLines})}
+                  </span>
+                )
+              ) : null}
+              {hasMoreLogs && onLoadEarlier ? (
+                <ArcButton
+                  type='button'
+                  size='md'
+                  variant='secondary'
+                  loading={loadingEarlier}
+                  disabled={loadingEarlier}
+                  onClick={onLoadEarlier}
+                  data-testid='console-logs-load-earlier-btn'
+                >
+                  <History className='size-3.5' aria-hidden />
+                  {loadingEarlier
+                    ? t('loadingEarlierLogs')
+                    : t('loadEarlierLogs')}
+                </ArcButton>
+              ) : null}
+              {showTruncatedHint ? (
+                <span
+                  className='whitespace-nowrap text-amber-600 dark:text-amber-400'
+                  data-testid='console-logs-truncated-hint'
+                >
+                  {t('logTruncatedHint')}
+                </span>
+              ) : null}
+              {onExpand ? (
+                <span
+                  className='shrink-0 whitespace-nowrap'
+                  data-testid='console-logs-focus-hint'
+                >
+                  {t('logFocusHint')}
+                </span>
+              ) : null}
+            </div>
           </div>
         </div>
         <div className='min-h-0 min-w-0 flex-1 overflow-auto p-3 font-mono text-xs'>
@@ -291,14 +601,30 @@ export function ConsolePanel({
                 {line}
               </div>
             ))
-          ) : logsResult === null ? (
-            // 还没拿到第一份结果：显示骨架，不能先给出“暂无日志 / 切换日志模式”的结论。
-            // No result yet: show a skeleton rather than concluding "no logs / switch log mode" prematurely.
+          ) : logsResult === null && loading ? (
             <div className='space-y-2' data-testid='sync-job-logs-skeleton'>
               {Array.from({length: 8}).map((_, index) => (
-                <Skeleton key={index} className='h-3.5' style={{width: `${92 - ((index * 17) % 40)}%`}} />
+                <Skeleton
+                  key={index}
+                  className='h-3.5'
+                  style={{width: `${92 - ((index * 17) % 40)}%`}}
+                />
               ))}
             </div>
+          ) : logsResult === null && !usingArchivedLogs ? (
+            <div className='space-y-2' data-testid='sync-job-logs-skeleton'>
+              {Array.from({length: 8}).map((_, index) => (
+                <Skeleton
+                  key={index}
+                  className='h-3.5'
+                  style={{width: `${92 - ((index * 17) % 40)}%`}}
+                />
+              ))}
+            </div>
+          ) : isK8sPodLogs ? (
+            <K8sPodLogsEmptyBanner
+              onOpenK8sEvents={isK8sAppJob ? onOpenK8sEvents : undefined}
+            />
           ) : isMixedLogMode ? (
             <MixedLogModeBanner clusterId={clusterId} />
           ) : (
@@ -307,5 +633,251 @@ export function ConsolePanel({
         </div>
       </div>
     </div>
+  );
+}
+
+export interface ExpandedJobLogsDialogProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  job: SyncJobSummary | null;
+  logsResult: SyncJobLogsResult | null;
+  loading: boolean;
+  filterMode: LogFilterMode;
+  onFilterChange: (mode: LogFilterMode) => void;
+  keyword: string;
+  onKeywordChange: (keyword: string) => void;
+  logRole?: 'master' | 'worker';
+  onLogRoleChange?: (role: 'master' | 'worker') => void;
+  logPod?: string;
+  onLogPodChange?: (pod: string) => void;
+  tailLines?: number;
+  onTailLinesChange?: (tailLines: number) => void;
+  hasMoreLogs?: boolean;
+  loadingEarlier?: boolean;
+  onLoadEarlier?: () => void;
+  onDownloadLogs?: () => Promise<void> | void;
+  downloading?: boolean;
+  onOpenK8sEvents?: () => void;
+}
+
+export function ExpandedJobLogsDialog({
+  open,
+  onOpenChange,
+  job,
+  logsResult,
+  loading,
+  filterMode,
+  onFilterChange,
+  keyword,
+  onKeywordChange,
+  logRole = 'master',
+  onLogRoleChange,
+  logPod = '',
+  onLogPodChange,
+  tailLines,
+  onTailLinesChange,
+  hasMoreLogs = false,
+  loadingEarlier = false,
+  onLoadEarlier,
+  onDownloadLogs,
+  downloading,
+  onOpenK8sEvents,
+}: ExpandedJobLogsDialogProps) {
+  const t = useTranslations('workbenchStudio');
+  const {
+    isK8sAppJob,
+    podOptions,
+    usingArchivedLogs,
+    effectiveLogs,
+    isK8sPodLogs,
+    isMixedLogMode,
+    clusterId,
+  } = resolveJobLogsViewState({
+    job,
+    logsResult,
+    loading,
+    filterMode,
+    logRole,
+  });
+  const {isDownloading, handleDownload} = useJobLogDownload({
+    jobId: job?.id,
+    role: isK8sAppJob ? logRole : undefined,
+    pod: isK8sAppJob && logPod ? logPod : undefined,
+    onDownloadLogs,
+    downloading,
+  });
+  const lines = splitLogLines(effectiveLogs);
+  const effectiveTailLines =
+    tailLines ?? logsResult?.tail_lines ?? DEFAULT_JOB_LOG_TAIL_LINES;
+  const showTailWindow =
+    !usingArchivedLogs &&
+    (hasMoreLogs ||
+      (isK8sPodLogs && logsResult !== null && effectiveTailLines > 0));
+  const showTruncatedHint =
+    !hasMoreLogs && Boolean(logsResult?.truncated) && !usingArchivedLogs;
+
+  return (
+    <ArcDialog open={open} onOpenChange={onOpenChange}>
+      <ArcDialogContent
+        blurOverlay={false}
+        className='arc-compact h-[88vh]! w-[min(96vw,1400px)]!'
+        bodyClassName='flex min-h-0 flex-1 flex-col gap-0 overflow-hidden p-4!'
+        aria-describedby={undefined}
+        title={t('logViewer')}
+        data-testid='sync-job-logs-expanded-dialog'
+      >
+        <VirtualizedLogViewer
+          lines={lines}
+          loading={loading}
+          emptyText={t('noLogs')}
+          emptyNode={
+            !usingArchivedLogs &&
+            isK8sPodLogs &&
+            logsResult !== null ? (
+              <K8sPodLogsEmptyBanner
+                onOpenK8sEvents={
+                  isK8sAppJob && onOpenK8sEvents
+                    ? () => {
+                        onOpenChange(false);
+                        onOpenK8sEvents();
+                      }
+                    : undefined
+                }
+              />
+            ) : !usingArchivedLogs && isMixedLogMode ? (
+              <MixedLogModeBanner clusterId={clusterId} />
+            ) : undefined
+          }
+          searchable
+          searchQuery={keyword}
+          onSearchChange={onKeywordChange}
+          clientFilterKeyword={false}
+          searchPlaceholder={t('searchLogKeyword')}
+          searchTestId='expanded-logs-keyword-search'
+          clearSearchLabel={t('clearSearch')}
+          levelFilterable
+          level={filterMode}
+          onLevelChange={(value) => onFilterChange(value as LogFilterMode)}
+          clientFilterLevel={false}
+          wrapToggle
+          copyable
+          copyText={effectiveLogs}
+          onDownload={job?.id ? () => handleDownload() : undefined}
+          downloading={isDownloading}
+          downloadLabel={t('downloadFullLogs')}
+          downloadTestId='expanded-logs-download-btn'
+          toolbarLeftExtra={
+            <>
+              {isK8sAppJob && onLogRoleChange ? (
+                <SegmentedControl
+                  label={t('appLogRoleLabel')}
+                  value={logRole}
+                  onValueChange={(value) => {
+                    onLogRoleChange(value as 'master' | 'worker');
+                    onLogPodChange?.('');
+                  }}
+                  options={[
+                    {value: 'master', label: t('appLogRoleMaster')},
+                    {value: 'worker', label: t('appLogRoleWorker')},
+                  ]}
+                />
+              ) : null}
+              {isK8sAppJob && onLogPodChange && podOptions.length > 1 ? (
+                <div className='w-44'>
+                  <Select
+                    aria-label={t('appLogPodSelect')}
+                    value={logPod || podOptions[0]?.name || ''}
+                    onValueChange={onLogPodChange}
+                    options={podOptions.map((p) => ({
+                      value: p.name,
+                      label: p.name,
+                    }))}
+                  />
+                </div>
+              ) : null}
+              {showTailWindow ? (
+                onTailLinesChange ? (
+                  <div className='w-[144px]' data-testid='expanded-logs-tail-window'>
+                    <Select
+                      aria-label={t('logTailWindowSelect')}
+                      value={String(effectiveTailLines)}
+                      onValueChange={(value) => {
+                        const parsed = Number(value);
+                        if (Number.isFinite(parsed) && parsed > 0) {
+                          onTailLinesChange(parsed);
+                        }
+                      }}
+                      options={JOB_LOG_TAIL_PRESETS.map((count) => ({
+                        value: String(count),
+                        label: t('logTailWindow', {count}),
+                      }))}
+                    />
+                  </div>
+                ) : (
+                  <span
+                    className='whitespace-nowrap text-xs text-muted-foreground tabular-nums'
+                    data-testid='expanded-logs-tail-window'
+                  >
+                    {t('logTailWindow', {count: effectiveTailLines})}
+                  </span>
+                )
+              ) : null}
+            </>
+          }
+          footerLeft={
+            <>
+              {usingArchivedLogs ? (
+                <Badge
+                  variant='outline'
+                  className='border-border/60 bg-muted/40 text-[10px] text-muted-foreground'
+                >
+                  {t('archivedSnapshotBadge')}
+                </Badge>
+              ) : null}
+              <span
+                className='whitespace-nowrap tabular-nums'
+                data-testid='expanded-logs-total-lines'
+              >
+                {loading && lines.length === 0
+                  ? t('loadingAllLogs')
+                  : t('totalLines', {
+                      count: lines.length,
+                    })}
+              </span>
+            </>
+          }
+          footerRight={
+            <>
+              {showTruncatedHint ? (
+                <span
+                  className='whitespace-nowrap text-amber-600 dark:text-amber-400'
+                  data-testid='expanded-logs-truncated-hint'
+                >
+                  {t('logTruncatedHint')}
+                </span>
+              ) : null}
+              {hasMoreLogs && onLoadEarlier ? (
+                <ArcButton
+                  type='button'
+                  size='sm'
+                  variant='secondary'
+                  loading={loadingEarlier}
+                  disabled={loadingEarlier}
+                  onClick={onLoadEarlier}
+                  data-testid='expanded-logs-load-earlier-btn'
+                >
+                  <History className='size-3.5' aria-hidden />
+                  {loadingEarlier
+                    ? t('loadingEarlierLogs')
+                    : t('loadEarlierLogs')}
+                </ArcButton>
+              ) : null}
+            </>
+          }
+          className='min-h-0 flex-1'
+          data-testid='expanded-virtualized-log-viewer'
+        />
+      </ArcDialogContent>
+    </ArcDialog>
   );
 }

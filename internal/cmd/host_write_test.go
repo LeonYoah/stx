@@ -61,6 +61,83 @@ func TestHostCreateSendsBodyAndSafetyHeaders(t *testing.T) {
 	}
 }
 
+func TestHostCreateForwardsK8sDefaultServiceAccountFlag(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path == "/api/v1/capabilities" {
+			writeHostCapabilities(t, writer, "host.create")
+			return
+		}
+		var body map[string]any
+		if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		if body["k8s_default_service_account"] != "seatunnel-runner" {
+			t.Fatalf("expected k8s_default_service_account=seatunnel-runner, got %#v", body)
+		}
+		_ = json.NewEncoder(writer).Encode(map[string]any{"data": map[string]any{"id": 12, "name": "k8s-cli"}})
+	}))
+	defer server.Close()
+
+	store := newExecutionTestStore(t, server.URL, "test-token")
+	_, stderr, exitCode := runHostWriteCommand(
+		t, store,
+		"host", "create",
+		"--name", "k8s-cli",
+		"--host-type", "kubernetes",
+		"--k8s-auth-mode", "token",
+		"--k8s-access-mode", "external",
+		"--k8s-context", "prod-ctx",
+		"--k8s-api-url", "https://127.0.0.1:6443",
+		"--k8s-token", "tok",
+		"--k8s-namespace", "seatunnel",
+		"--k8s-default-service-account", "seatunnel-runner",
+		"--confirm",
+	)
+	if exitCode != int(clioutput.ExitSuccess) {
+		t.Fatalf("k8s create failed: code=%d stderr=%s", exitCode, stderr)
+	}
+}
+
+func TestHostTestK8sAndInspectKubeconfigCommands(t *testing.T) {
+	kcFile := filepath.Join(t.TempDir(), "kubeconfig.yaml")
+	if err := os.WriteFile(kcFile, []byte("apiVersion: v1\nkind: Config\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var sawTest, sawInspect bool
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(request.Body).Decode(&body)
+		switch request.URL.Path {
+		case "/api/v1/hosts/k8s/test-connection":
+			sawTest = true
+			if body["k8s_auth_mode"] != "kubeconfig" || body["k8s_context"] != "prod" {
+				t.Fatalf("unexpected test-k8s body: %#v", body)
+			}
+			_ = json.NewEncoder(writer).Encode(map[string]any{"data": map[string]any{"connected": true}})
+		case "/api/v1/hosts/k8s/inspect-kubeconfig":
+			sawInspect = true
+			if body["context"] != "prod" {
+				t.Fatalf("unexpected inspect-kubeconfig body: %#v", body)
+			}
+			_ = json.NewEncoder(writer).Encode(map[string]any{"data": map[string]any{"valid": true}})
+		default:
+			t.Fatalf("unexpected path: %s", request.URL.Path)
+		}
+	}))
+	defer server.Close()
+
+	store := newExecutionTestStore(t, server.URL, "test-token")
+	if _, stderr, code := runHostWriteCommand(t, store, "host", "test-k8s", "--k8s-auth-mode", "kubeconfig", "--k8s-kubeconfig", "@"+kcFile, "--k8s-context", "prod"); code != int(clioutput.ExitSuccess) {
+		t.Fatalf("test-k8s failed: code=%d stderr=%s", code, stderr)
+	}
+	if _, stderr, code := runHostWriteCommand(t, store, "host", "inspect-kubeconfig", "--kubeconfig", "@"+kcFile, "--context", "prod"); code != int(clioutput.ExitSuccess) {
+		t.Fatalf("inspect-kubeconfig failed: code=%d stderr=%s", code, stderr)
+	}
+	if !sawTest || !sawInspect {
+		t.Fatalf("expected both handlers called, sawTest=%v sawInspect=%v", sawTest, sawInspect)
+	}
+}
+
 func TestHostUpdateAcceptsCompleteRequestFile(t *testing.T) {
 	requestFile := filepath.Join(t.TempDir(), "host-update.json")
 	if err := os.WriteFile(requestFile, []byte(`{"description":"from-file","ssh_port":2200}`), 0o600); err != nil {
@@ -97,6 +174,52 @@ func TestHostWriteRequiresConfirmationBeforeNetwork(t *testing.T) {
 	_, stderr, exitCode := runHostWriteCommand(t, store, "host", "create", "--name", "cli-host", "--ip-address", "192.0.2.20")
 	if exitCode != int(clioutput.ExitConflict) || calls != 0 {
 		t.Fatalf("缺少确认时仍发起请求: code=%d calls=%d stderr=%s", exitCode, calls, stderr)
+	}
+}
+
+func TestHostK8sLocalCommands(t *testing.T) {
+	var sawGet, sawPost bool
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		if request.URL.Path == "/api/v1/capabilities" {
+			_ = json.NewEncoder(writer).Encode(map[string]any{"data": map[string]any{
+				"operations": []map[string]any{
+					{"operation_id": "host.k8s-local", "revision": 1, "allowed": true, "mode": "normal", "risk": "R0"},
+					{"operation_id": "host.k8s-local-register", "revision": 1, "allowed": true, "mode": "normal", "risk": "R1"},
+				},
+			}})
+			return
+		}
+		if request.Method == http.MethodGet && request.URL.Path == "/api/v1/hosts/k8s/local" {
+			sawGet = true
+			_ = json.NewEncoder(writer).Encode(map[string]any{"data": map[string]any{"available": true, "target_namespaces": []string{"stx-system"}}})
+			return
+		}
+		if request.Method == http.MethodPost && request.URL.Path == "/api/v1/hosts/k8s/local" {
+			sawPost = true
+			if request.Header.Get("X-STX-Confirm") != "true" {
+				t.Fatalf("register must carry X-STX-Confirm header: %#v", request.Header)
+			}
+			_ = json.NewEncoder(writer).Encode(map[string]any{"data": map[string]any{"id": 42, "name": "local"}})
+			return
+		}
+		t.Fatalf("unexpected request: %s %s", request.Method, request.URL.Path)
+	}))
+	defer server.Close()
+
+	store := newExecutionTestStore(t, server.URL, "test-token")
+	if _, stderr, code := runHostWriteCommand(t, store, "host", "k8s", "local"); code != int(clioutput.ExitSuccess) {
+		t.Fatalf("host k8s local failed: code=%d stderr=%s", code, stderr)
+	}
+	_, stderr, code := runHostWriteCommand(t, store, "host", "k8s", "local", "register")
+	if code != int(clioutput.ExitConflict) {
+		t.Fatalf("register without --confirm must require confirmation: code=%d stderr=%s", code, stderr)
+	}
+	if _, stderr, code = runHostWriteCommand(t, store, "host", "k8s", "local", "register", "--confirm"); code != int(clioutput.ExitSuccess) {
+		t.Fatalf("host k8s local register failed: code=%d stderr=%s", code, stderr)
+	}
+	if !sawGet || !sawPost {
+		t.Fatalf("expected GET and POST requests, sawGet=%v sawPost=%v", sawGet, sawPost)
 	}
 }
 

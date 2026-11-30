@@ -126,13 +126,10 @@ describe('MetricsDialogContent', () => {
     expect(screen.getByText(copy.metricFlowKpiRead)).toBeInTheDocument();
     expect(screen.getByText(copy.metricFlowKpiWrite)).toBeInTheDocument();
     expect(screen.getByText(copy.pipelineWriteRate)).toBeInTheDocument();
-    // 状态条已删除：不再出现 Engine 芯片、状态徽章与「吞吐达成」。
-    // The status strip is gone: no Engine chip, no status badge, no sync-ratio label.
     expect(screen.queryByText(/^Engine:/)).not.toBeInTheDocument();
     expect(screen.queryByText('吞吐达成:')).not.toBeInTheDocument();
     expect(screen.getByText(`${copy.metricFlowBalanced} · ${copy.metricFlowAllCommitted}`)).toBeInTheDocument();
     expect(screen.getByRole('img')).toBeInTheDocument();
-    // 终态作业不请求 timeseries。 / Terminal jobs never fetch timeseries.
     expect(SyncService.getJobTimeseries).not.toHaveBeenCalled();
   });
 
@@ -165,7 +162,6 @@ describe('MetricsDialogContent', () => {
     expect(screen.getByText(copy.metricFlowLink)).toBeInTheDocument();
     fireEvent.click(fold);
     expect(screen.queryByText(copy.metricFlowLink)).not.toBeInTheDocument();
-    // 链路数 ≤ 5 时搜索框不渲染。 / Search stays hidden at 5 links or fewer.
     expect(screen.queryByPlaceholderText(copy.pipelineSearchTable)).not.toBeInTheDocument();
   });
 
@@ -269,6 +265,83 @@ describe('MetricsDialogContent', () => {
     expect(screen.getByText(copy.noMetricsOutput)).toBeInTheDocument();
   });
 
+  it('shows compact terminal snapshot badge with HelpPopover instead of large alert for kubernetes_application jobs', async () => {
+    const emptyAppJob = job({
+      status: 'success',
+      submit_spec: {
+        execution_backend: 'kubernetes_application',
+      },
+      result_preview: {},
+    });
+    const {rerender} = renderSnapshot(emptyAppJob);
+    expect(screen.getByTestId('metrics-k8s-app-hint')).toHaveTextContent(
+      copy.noMetricsK8sAppCompact,
+    );
+    fireEvent.click(screen.getByTestId('metrics-k8s-app-hint-help'));
+    expect(await screen.findByText(copy.noMetricsK8sAppHint)).toBeInTheDocument();
+
+    const incompleteAppJob = job({
+      status: 'success',
+      submit_spec: {
+        execution_backend: 'kubernetes_application',
+      },
+      result_preview: {
+        metrics: {
+          SourceReceivedCount: 500,
+        },
+      },
+    });
+    rerender(
+      <NextIntlClientProvider locale='zh' messages={zh} timeZone='Asia/Shanghai'>
+        <MetricsDialogContent job={incompleteAppJob} />
+      </NextIntlClientProvider>,
+    );
+    expect(screen.queryByTestId('metrics-k8s-app-incomplete-hint')).toBeNull();
+    expect(screen.getByTestId('metrics-k8s-app-snapshot-badge')).toHaveTextContent(
+      copy.k8sAppPreExitSnapshotBadge,
+    );
+    fireEvent.click(screen.getByTestId('metrics-k8s-app-snapshot-help'));
+    expect(await screen.findByText(copy.noMetricsK8sAppIncompleteTitle)).toBeInTheDocument();
+    expect(screen.getByText(copy.k8sAppTerminalMetricsSnapshotHint)).toBeInTheDocument();
+
+    const completeAppJob = job({
+      status: 'success',
+      submit_spec: {
+        execution_backend: 'kubernetes_application',
+      },
+      result_preview: {
+        metrics: healthyMetrics,
+      },
+    });
+    rerender(
+      <NextIntlClientProvider locale='zh' messages={zh} timeZone='Asia/Shanghai'>
+        <MetricsDialogContent job={completeAppJob} />
+      </NextIntlClientProvider>,
+    );
+    expect(screen.queryByTestId('metrics-k8s-app-incomplete-hint')).toBeNull();
+    expect(screen.getByTestId('metrics-k8s-app-snapshot-badge')).toHaveTextContent(
+      copy.k8sAppPreExitSnapshotBadge,
+    );
+    expect(await screen.findByText(copy.k8sAppTerminalMetricsSnapshotTitle)).toBeInTheDocument();
+
+    const runningAppJob = job({
+      status: 'running',
+      submit_spec: {
+        execution_backend: 'kubernetes_application',
+      },
+      result_preview: {
+        metrics: healthyMetrics,
+      },
+    });
+    rerender(
+      <NextIntlClientProvider locale='zh' messages={zh} timeZone='Asia/Shanghai'>
+        <MetricsDialogContent job={runningAppJob} />
+      </NextIntlClientProvider>,
+    );
+    expect(screen.queryByTestId('metrics-k8s-app-incomplete-hint')).toBeNull();
+    expect(screen.queryByTestId('metrics-k8s-app-snapshot-badge')).toBeNull();
+  });
+
   it('switches KPI, delivery bar, and per-table columns when unit is bytes', async () => {
     const onOpenTrend = vi.fn();
     renderSnapshot(
@@ -307,7 +380,6 @@ describe('MetricsDialogContent', () => {
     fireEvent.click(screen.getByRole('button', {name: /查看趋势/}));
     expect(onOpenTrend).toHaveBeenCalledTimes(1);
 
-    // 多链路时可在逐表明细中就地切换至流向图。 / Multi-link jobs can switch per-table details to Sankey flow in place.
     fireEvent.click(screen.getByRole('button', {name: copy.metricFlowDetailFlow}));
     expect(screen.getByTestId('snapshot-sankey-chart')).toBeInTheDocument();
   });
@@ -354,8 +426,6 @@ describe('MetricsDialogContent', () => {
     expect(table?.className).toContain('min-w-');
     const rowCells = container.querySelectorAll('tbody tr:first-child td');
     expect(rowCells.length).toBe(5);
-    // 首列只承载链路标识并裁剪溢出，状态胶囊归属到第二列占比条下方避免窄屏越界遮挡。
-    // Column 1 holds only the link identity with overflow clipping; status badges live in column 2 under the bar.
     expect(rowCells[0].className).toContain('overflow-hidden');
     expect(rowCells[0].textContent).not.toContain('未写入');
     expect(rowCells[0].textContent).not.toContain('未提交');

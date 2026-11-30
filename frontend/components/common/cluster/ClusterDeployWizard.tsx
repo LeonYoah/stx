@@ -15,22 +15,13 @@
  * limitations under the License.
  */
 
-/**
- * Cluster Deploy Wizard Component
- * 集群部署向导组件
- *
- * Multi-step wizard for deploying a new SeaTunnel cluster.
- * Refactored to follow STX console aesthetic guidelines, dialog hierarchy, and anti-noise design.
- * 多步骤向导，用于部署新的 SeaTunnel 集群。
- * 遵循 STX 控制台设计美学规范、弹窗分级标准与反冗余说明哲学。
- */
-
 'use client';
 
 import React, {useState, useCallback, useEffect, useMemo, useRef} from 'react';
 import {useTranslations} from 'next-intl';
 import {Dialog, DialogContent} from '@/components/arc/dialog/dialog';
 import {Button} from '@/components/arc/button/button';
+import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import {
   ConfirmDialog,
   DirtyCloseDialog,
@@ -45,10 +36,13 @@ import services from '@/lib/services';
 import {usePackages} from '@/hooks/use-installer';
 import {
   buildSeatunnelInstallDir,
+  isSeatunnelVersionAtLeast,
   nextEventChannelEnabled,
   resolveSeatunnelVersion,
   resolveSeatunnelVersionCapabilities,
+  supportsSeatunnelEventChannel,
 } from '@/lib/seatunnel-version';
+import {isLoopbackCallbackUrl} from '@/lib/backend-base-url';
 import {mapCheckpointNamespaceToImap} from '@/lib/runtime-storage-namespace';
 import {isValidClusterCode} from '@/lib/cluster-code';
 import {HostType, HostStatus} from '@/lib/services/host/types';
@@ -74,13 +68,24 @@ import {ClusterPrecheckStep} from './wizard/ClusterPrecheckStep';
 import {ClusterPluginsStep} from './wizard/ClusterPluginsStep';
 import {ClusterDeployStep} from './wizard/ClusterDeployStep';
 import {ClusterCompleteStep} from './wizard/ClusterCompleteStep';
+import {
+  INITIAL_K8S_WIZARD_FORM,
+  K8S_WIZARD_STEPS,
+  type K8sWizardFormState,
+} from './wizard/types';
+import {
+  K8sBasicContent,
+  K8sConfigContent,
+  K8sPrecheckContent,
+  buildK8sCreatePayload,
+} from './wizard/K8sWizardSteps';
+import {K8sResourcesStep} from './wizard/K8sResourcesStep';
+
+type DeployInfraTarget = 'bare_metal' | 'kubernetes';
 
 export interface ClusterDeployWizardProps {
-  /** Whether the dialog is open / 对话框是否打开 */
   open: boolean;
-  /** Callback when dialog open state changes / 对话框打开状态变化时的回调 */
   onOpenChange: (open: boolean) => void;
-  /** Callback when deployment completes / 部署完成时的回调 */
   onComplete?: (clusterId: number) => void;
 }
 
@@ -91,8 +96,13 @@ export function ClusterDeployWizard({
 }: ClusterDeployWizardProps) {
   const t = useTranslations();
   const reducedMotion = useReducedMotion() ?? false;
+  const [infraTarget, setInfraTarget] =
+    useState<DeployInfraTarget>('bare_metal');
+  const [k8sForm, setK8sForm] = useState<K8sWizardFormState>(
+    INITIAL_K8S_WIZARD_FORM,
+  );
+  const [k8sDeploying, setK8sDeploying] = useState(false);
   const [currentStepIndex, setCurrentStepIndex] = useState(0);
-  // 记录上一步索引以决定过渡方向 / Track the previous index for the slide direction
   const prevStepRef = useRef(0);
   const stepDirection = currentStepIndex < prevStepRef.current ? 'back' : 'forward';
   useEffect(() => {
@@ -112,33 +122,49 @@ export function ClusterDeployWizard({
   const [deployWarnings, setDeployWarnings] = useState<string[]>([]);
   const [createdClusterId, setCreatedClusterId] = useState<number | null>(null);
 
-  // Controlled close-confirmation state / 受控关闭确认状态
   const [deployCancelOpen, setDeployCancelOpen] = useState(false);
   const [dirtyCloseOpen, setDirtyCloseOpen] = useState(false);
 
-  // Detailed deploy steps state / 详细部署步骤状态
   const [deploySteps, setDeploySteps] = useState<DeployStepItem[]>([]);
 
-  // Packages hook / 安装包 hook
   const {
     packages,
     loading: packagesLoading,
     refresh: refreshPackages,
   } = usePackages();
 
-  // Precheck state / 预检查状态
   const [precheckResults, setPrecheckResults] = useState<HostPrecheckResult[]>(
     [],
   );
   const [precheckRunning, setPrecheckRunning] = useState(false);
+  const [k8sPrecheckPassed, setK8sPrecheckPassed] = useState<boolean | null>(null);
+  useEffect(() => {
+    setK8sPrecheckPassed(null);
+  }, [
+    k8sForm.host_id,
+    k8sForm.namespace,
+    k8sForm.cluster_code,
+    k8sForm.name,
+    k8sForm.deployment_mode,
+    k8sForm.master_memory,
+    k8sForm.worker_memory,
+    k8sForm.hybrid_memory,
+    k8sForm.master_heap_mb,
+    k8sForm.worker_heap_mb,
+    k8sForm.hybrid_heap_mb,
+    k8sForm.image,
+    k8sForm.image_pull_strategy,
+    k8sForm.image_pull_secrets,
+    k8sForm.service_account,
+    k8sForm.event_report_enabled,
+    k8sForm.stx_callback_url,
+  ]);
 
-  // Load available hosts / 加载可用主机
   const loadHosts = useCallback(async () => {
     setLoadingHosts(true);
     try {
       const result = await services.host.getHostsSafe({current: 1, size: 100});
       if (result.success && result.data) {
-        // Filter hosts with Agent installed / 过滤已安装 Agent 的主机
         const availableHosts = (result.data.hosts || []).filter(
           (h) =>
             h.host_type === HostType.BARE_METAL &&
@@ -148,7 +174,6 @@ export function ClusterDeployWizard({
           availableHosts.map((host) => ({
             host,
             selected: false,
-            // Hybrid: single MASTER_WORKER; separated: default Worker / 混合：单一 MASTER_WORKER；分离：默认 Worker
             roles:
               config.deploymentMode === DeploymentMode.HYBRID
                 ? [NodeRole.MASTER_WORKER]
@@ -163,8 +188,6 @@ export function ClusterDeployWizard({
     }
   }, [config.deploymentMode]);
 
-  // Load hosts and refresh packages when dialog opens so newly uploaded local packages appear immediately.
-  // 对话框打开时同步加载主机并刷新安装包列表，确保刚上传的本地安装包立即可选。
   useEffect(() => {
     if (open) {
       loadHosts();
@@ -172,16 +195,14 @@ export function ClusterDeployWizard({
     }
   }, [open, loadHosts, refreshPackages]);
 
-  // Current step / 当前步骤
-  const currentStep = WIZARD_STEPS[currentStepIndex];
+  const wizardSteps = infraTarget === 'kubernetes' ? K8S_WIZARD_STEPS : WIZARD_STEPS;
+  const currentStep = wizardSteps[currentStepIndex];
 
-  // Selected hosts / 已选择的主机
   const selectedHosts = useMemo(
     () => hostsWithRole.filter((h) => h.selected),
     [hostsWithRole],
   );
 
-  // Deploy nodes: one entry per (host, role) / 部署节点列表：每个 (host, role) 一条
   const deployNodes = useMemo(() => {
     if (config.deploymentMode === DeploymentMode.HYBRID) {
       return selectedHosts.map((h) => ({
@@ -194,7 +215,6 @@ export function ClusterDeployWizard({
     );
   }, [config.deploymentMode, selectedHosts]);
 
-  // Local packages for offline mode / 离线模式的本地安装包
   const localPackages = useMemo(
     () => packages?.local_packages || [],
     [packages?.local_packages],
@@ -214,11 +234,35 @@ export function ClusterDeployWizard({
   const eventChannelSupported = Boolean(
     versionCapabilities?.supports_event_channel,
   );
-  // 用户手动改过事件通道之后，切换仍支持的版本不再把默认值盖回去。
-  // After the user toggles the event channel, later supported versions keep that choice.
   const eventChannelUserSet = useRef(false);
-  // 用户手动选过版本后，重新刷新安装包列表时不再覆盖其选择。
-  // Once the user picks a version manually, package refreshes must not overwrite it.
+  const k8sEventChannelUserSet = useRef(false);
+  const httpServiceUserSet = useRef(false);
+
+  useEffect(() => {
+    const trimmed = k8sForm.version.trim();
+    if (!trimmed) {
+      return;
+    }
+    const supported = supportsSeatunnelEventChannel(trimmed);
+    const defaultOn = isSeatunnelVersionAtLeast(trimmed, '3.0.0');
+    setK8sForm((prev) => {
+      const nextEnabled = supported
+        ? defaultOn
+          ? nextEventChannelEnabled(
+              true,
+              prev.event_report_enabled,
+              k8sEventChannelUserSet.current,
+            )
+          : k8sEventChannelUserSet.current
+            ? prev.event_report_enabled
+            : false
+        : false;
+      if (nextEnabled === prev.event_report_enabled) {
+        return prev;
+      }
+      return {...prev, event_report_enabled: nextEnabled};
+    });
+  }, [k8sForm.version]);
   const versionUserTouchedRef = useRef(false);
 
   useEffect(() => {
@@ -226,8 +270,6 @@ export function ClusterDeployWizard({
       return;
     }
 
-    // 仅在仍是默认安装路径时随默认版本写入；用户已改成 /tmp/... 等自定义路径时不得覆盖。
-    // Only seed installDir when it still looks like the default; never overwrite a user-edited path such as /tmp/...
     setConfig((prev) => {
       if (prev.version === resolvedDefaultVersion) {
         return prev;
@@ -256,18 +298,16 @@ export function ClusterDeployWizard({
       ...prev,
       runtime: {
         ...prev.runtime,
-        enable_http: versionCapabilities.supports_http_service
-          ? prev.runtime.enable_http
-          : false,
+        enable_http: nextEventChannelEnabled(
+          versionCapabilities.supports_http_service,
+          prev.runtime.enable_http,
+          httpServiceUserSet.current,
+        ),
         enable_event_channel: nextEventChannelEnabled(
           versionCapabilities.supports_event_channel,
           prev.runtime.enable_event_channel,
           eventChannelUserSet.current,
         ),
-        // New installs default to per_job via defaultClusterDeployConfig + backend
-        // default_job_log_mode; unsupported versions stay mixed.
-        // 新安装通过 defaultClusterDeployConfig 与后端 default_job_log_mode 默认为 per_job；
-        // 不支持的版本保持 mixed。
         job_log_mode: versionCapabilities.supports_job_log_mode
           ? prev.runtime.job_log_mode ||
             versionCapabilities.default_job_log_mode ||
@@ -278,7 +318,6 @@ export function ClusterDeployWizard({
   }, [versionCapabilities]);
 
 
-  /** Update one host's JDK path (AC1) / 更新单个主机的 JDK 路径（AC1） */
   const setHostJavaHome = useCallback(
     (hostId: number, javaHome: string, isAutoPrefill?: boolean) => {
       setHostsWithRole((prev) =>
@@ -292,7 +331,6 @@ export function ClusterDeployWizard({
     [],
   );
 
-  /** Apply one JDK path to all selected hosts (AC1a) / 一键把同一路径填到全部已选主机（AC1a） */
   const fillAllJavaHome = useCallback((javaHome: string) => {
     setHostsWithRole((prev) =>
       prev.map((h) =>
@@ -301,8 +339,6 @@ export function ClusterDeployWizard({
     );
   }, []);
 
-  // 目标版本变更后清除自动预填的 JDK（如 3.0.0→3.1.0 清除误留的 JDK 8），切回配置步骤时按新版本重选；手动选择不受影响。
-  // When target version switches, reset auto-prefilled JDKs so Step 3 re-selects for the new version while manual picks stay intact.
   const prevVersionRef = useRef<string>('');
   useEffect(() => {
     const currentVersion = config.version.trim();
@@ -321,7 +357,6 @@ export function ClusterDeployWizard({
     prevVersionRef.current = currentVersion;
   }, [config.version]);
 
-  // Run precheck for selected hosts / 运行选定主机的环境预检查
   const runPrecheck = useCallback(async () => {
     if (selectedHosts.length === 0) {
       return;
@@ -401,7 +436,6 @@ export function ClusterDeployWizard({
     httpServiceSupported,
   ]);
 
-  // Check if all prechecks passed / 检查是否所有预检查都通过
   const allPrechecksPassed = useMemo(() => {
     if (precheckResults.length === 0 || precheckRunning) {
       return false;
@@ -418,7 +452,6 @@ export function ClusterDeployWizard({
     return precheckResults.length > 0 && !precheckRunning;
   }, [precheckResults, precheckRunning]);
 
-  // Update config / 更新配置
   const updateConfig = useCallback((updates: Partial<ClusterDeployConfig>) => {
     if (updates.version !== undefined) {
       versionUserTouchedRef.current = true;
@@ -434,8 +467,6 @@ export function ClusterDeployWizard({
 
       const next: ClusterDeployConfig = {...prev, ...updates};
 
-      // 版本变更时：仅当安装目录仍是「上一版本默认路径」才自动跟着改；用户自定义路径保留。
-      // On version change: only rewrite installDir when it still matches the previous default path.
       if (
         updates.version !== undefined &&
         updates.version !== prev.version &&
@@ -449,8 +480,6 @@ export function ClusterDeployWizard({
         if (isDefaultInstallDir) {
           next.installDir = buildSeatunnelInstallDir(updates.version);
         } else if (prev.version && prev.installDir.includes(prev.version)) {
-          // 路径里带了旧版本号时，只替换版本段，例如 /tmp/seatunnel-2.3.12 → /tmp/seatunnel-2.3.13
-          // When the custom path embeds the old version, swap only that segment.
           next.installDir = prev.installDir.replace(prev.version, updates.version);
         }
       }
@@ -459,7 +488,6 @@ export function ClusterDeployWizard({
     });
   }, []);
 
-  // Synchronize checkpoint settings to IMAP / 将 Checkpoint 存储参数同步到 IMAP（末级目录 checkpoint→imap）
   const applyCheckpointToImap = useCallback(() => {
     updateConfig({
       imap: {
@@ -490,7 +518,6 @@ export function ClusterDeployWizard({
     toast.success(t('installer.runtimeStorage.applyCheckpointToImapSuccess'));
   }, [config.checkpoint, t, updateConfig]);
 
-  // Toggle host selection / 切换主机选中状态
   const toggleHostSelection = useCallback((hostId: number) => {
     setHostsWithRole((prev) =>
       prev.map((h) => (h.host.id === hostId ? {...h, selected: !h.selected} : h)),
@@ -499,7 +526,6 @@ export function ClusterDeployWizard({
     setPrecheckRunning(false);
   }, []);
 
-  // Toggle host role in separated mode / 分离模式下切换主机角色
   const toggleHostRole = useCallback((hostId: number, role: NodeRole) => {
     setHostsWithRole((prev) =>
       prev.map((h) => {
@@ -508,7 +534,7 @@ export function ClusterDeployWizard({
         }
         const hasRole = h.roles.includes(role);
         if (hasRole && h.roles.length <= 1) {
-          return h; // Keep at least one role / 至少保留一个角色
+          return h;
         }
         if (hasRole) {
           return {...h, roles: h.roles.filter((r) => r !== role)};
@@ -518,13 +544,53 @@ export function ClusterDeployWizard({
     );
   }, []);
 
-  /**
-   * Reason the Next/Deploy button is blocked, or null when the step can proceed.
-   * The same predicate drives DisabledReasonTooltip so the button never just sits dead.
-   * 「下一步/开始部署」被禁用的原因；为 null 表示可继续。
-   * 与 DisabledReasonTooltip 共用同一谓词，让按钮始终说明不可推进的原因。
-   */
   const proceedBlockReason = useCallback((): string | null => {
+    if (infraTarget === 'kubernetes') {
+      switch (currentStep.id) {
+        case 'basic':
+          if (
+            k8sForm.cluster_code.length > 0 &&
+            !isValidClusterCode(k8sForm.cluster_code)
+          ) {
+            return t('cluster.clusterCodeInvalid');
+          }
+          if (
+            k8sForm.image_pull_strategy === 'manual' &&
+            k8sForm.image_pull_secrets.trim().length === 0
+          ) {
+            return t('cluster.k8s.pullSecretManualRequired');
+          }
+          return k8sForm.name.trim().length > 0 &&
+            k8sForm.host_id > 0 &&
+            k8sForm.namespace.trim().length > 0 &&
+            k8sForm.image.trim().length > 0
+            ? null
+            : t('cluster.k8s.nextDisabledK8s');
+        case 'hosts':
+          return k8sForm.host_id > 0 && k8sForm.namespace.trim().length > 0
+            ? null
+            : t('cluster.k8s.nextDisabledK8s');
+        case 'config':
+          if (
+            k8sForm.event_report_enabled &&
+            isLoopbackCallbackUrl(k8sForm.stx_callback_url)
+          ) {
+            return t('cluster.k8s.stxCallbackUrlLoopbackError');
+          }
+          return null;
+        case 'precheck':
+          if (k8sPrecheckPassed === null) {
+            return t('cluster.k8s.precheckRunning');
+          }
+          return k8sPrecheckPassed ? null : t('cluster.k8s.precheckBlocked');
+        case 'deploy':
+          return deployStatus === 'success' ? null : '';
+        case 'complete':
+          return null;
+        default:
+          return null;
+      }
+    }
     const hasPluginProfileSelectionIssue = config.selectedPlugins.some(
       (pluginName) =>
         pluginName === 'jdbc' &&
@@ -606,12 +672,14 @@ export function ClusterDeployWizard({
     selectedHosts,
     deployStatus,
     allPrechecksPassed,
+    infraTarget,
+    k8sForm,
     t,
+    k8sPrecheckPassed,
   ]);
 
   const canProceed = useCallback(() => proceedBlockReason() === null, [proceedBlockReason]);
 
-  // Handle deploy execution / 处理部署执行
   const handleDeploy = useCallback(async () => {
     setDeploying(true);
     setDeployStatus('running');
@@ -661,7 +729,6 @@ export function ClusterDeployWizard({
     try {
       let clusterId = createdClusterId;
 
-      // Step 1: Create cluster (skip if already created) / 步骤1：创建集群
       if (!clusterId) {
         updateStep(
           'create_cluster',
@@ -709,7 +776,6 @@ export function ClusterDeployWizard({
       }
       setDeployProgress(20);
 
-      // Step 2: Add nodes to cluster / 步骤2：添加节点
       updateStep('add_nodes', 'running', t('cluster.wizard.steps.addingNodes'));
       for (let i = 0; i < deployNodes.length; i++) {
         const {host, role} = deployNodes[i];
@@ -750,7 +816,6 @@ export function ClusterDeployWizard({
       }
       updateStep('add_nodes', 'success', t('cluster.wizard.steps.nodesAdded'));
 
-      // Collect master/worker addresses / 收集 master/worker 地址
       const masterAddresses =
         config.deploymentMode === DeploymentMode.HYBRID
           ? deployNodes
@@ -776,7 +841,6 @@ export function ClusterDeployWizard({
             ]
           : [];
 
-      // Step 3: Install SeaTunnel / 步骤3：在各节点上安装 SeaTunnel
       for (let i = 0; i < deployNodes.length; i++) {
         const {host, role} = deployNodes[i];
         const label =
@@ -906,13 +970,12 @@ export function ClusterDeployWizard({
         setDeployProgress(50 + ((i + 1) / deployNodes.length) * 40);
       }
 
-      // Step 4: Complete / 步骤4：完成
       setDeployProgress(100);
       setDeployStatus('success');
       toast.success(t('cluster.wizard.deploySuccess'));
 
       await new Promise((resolve) => setTimeout(resolve, 800));
-      setCurrentStepIndex(6); // complete step
+      setCurrentStepIndex(wizardSteps.length - 1);
     } catch (err) {
       setDeployStatus('failed');
       setDeployError(err instanceof Error ? err.message : 'Deployment failed');
@@ -920,19 +983,19 @@ export function ClusterDeployWizard({
     } finally {
       setDeploying(false);
     }
-  }, [config, selectedHosts, deployNodes, t, createdClusterId, eventChannelSupported]);
+  }, [config, selectedHosts, deployNodes, t, createdClusterId, eventChannelSupported, wizardSteps.length]);
 
-  // Handle next step / 处理进入下一步
   const handleNext = useCallback(() => {
     if (currentStep.id === 'plugins') {
       setCurrentStepIndex(currentStepIndex + 1);
       handleDeploy();
-    } else if (currentStepIndex < WIZARD_STEPS.length - 1) {
+    } else if (currentStep.id === 'precheck' && infraTarget === 'kubernetes') {
+      setCurrentStepIndex(currentStepIndex + 1);
+    } else if (currentStepIndex < wizardSteps.length - 1) {
       setCurrentStepIndex(currentStepIndex + 1);
     }
-  }, [currentStep.id, currentStepIndex, handleDeploy]);
+  }, [currentStep.id, currentStepIndex, handleDeploy, infraTarget, wizardSteps.length]);
 
-  // Handle previous step / 处理返回上一步
   const handlePrevious = useCallback(() => {
     if (
       currentStepIndex > 0 &&
@@ -943,33 +1006,44 @@ export function ClusterDeployWizard({
     }
   }, [currentStepIndex, currentStep.id]);
 
-  /**
-   * Whether the user has entered anything worth protecting.
-   * 用户是否已有需要保护的输入（用于脏态关闭确认）。
-   */
-  const hasUserInput = useMemo(
-    () =>
+  const hasUserInput = useMemo(() => {
+    if (infraTarget === 'kubernetes') {
+      return (
+        k8sForm.name.trim().length > 0 ||
+        k8sForm.description.trim().length > 0
+      );
+    }
+    return (
       config.name.trim().length > 0 ||
       config.description.trim().length > 0 ||
       selectedHosts.length > 0 ||
-      config.selectedPlugins.length > 0,
-    [
-      config.name,
-      config.description,
-      selectedHosts.length,
-      config.selectedPlugins.length,
-    ],
-  );
+      config.selectedPlugins.length > 0
+    );
+  }, [
+    infraTarget,
+    k8sForm.name,
+    k8sForm.description,
+    config.name,
+    config.description,
+    selectedHosts.length,
+    config.selectedPlugins.length,
+  ]);
   const dirtyGuardActive =
     open &&
     hasUserInput &&
-    currentStep.id !== 'deploy' &&
-    currentStep.id !== 'complete' &&
-    !deploying;
+    deployStatus !== 'success' &&
+    (infraTarget === 'kubernetes'
+      ? !k8sDeploying && currentStep.id !== 'complete'
+      : currentStep.id !== 'deploy' &&
+        currentStep.id !== 'complete' &&
+        !deploying);
   useBeforeUnload(dirtyGuardActive);
 
-  /** Reset everything and actually close / 复位全部状态并真正关闭弹窗 */
   const closeNow = useCallback(() => {
+    setInfraTarget('bare_metal');
+    k8sEventChannelUserSet.current = false;
+    setK8sForm(INITIAL_K8S_WIZARD_FORM);
+    setK8sDeploying(false);
     versionUserTouchedRef.current = false;
     setCurrentStepIndex(0);
     setConfig(defaultClusterDeployConfig);
@@ -984,13 +1058,100 @@ export function ClusterDeployWizard({
     setDeployCancelOpen(false);
     setDirtyCloseOpen(false);
     onOpenChange(false);
-  }, [onOpenChange]);
+    if (createdClusterId) {
+      onComplete?.(createdClusterId);
+    }
+  }, [onOpenChange, createdClusterId, onComplete]);
 
-  /**
-   * Close requests route through the right confirmation instead of a native confirm().
-   * 关闭请求先走对应确认弹窗，替代浏览器原生 confirm()。
-   */
+
+
+  const handleK8sDeploy = useCallback(async () => {
+    if (k8sDeploying) {
+      return;
+    }
+    setK8sDeploying(true);
+    setDeployStatus('running');
+    setDeployError(null);
+    setDeployProgress(15);
+    setDeploySteps([
+      {step: 'submit', message: t('cluster.k8s.deployStepSubmit'), status: 'running'},
+      {step: 'workloads', message: t('cluster.k8s.deployStepWorkloads'), status: 'pending'},
+      {step: 'proxy', message: t('cluster.k8s.deployStepProxy'), status: 'pending'},
+    ]);
+    try {
+      const payload = buildK8sCreatePayload(k8sForm);
+      setDeployProgress(45);
+      const created = (await services.cluster.createKubernetesCluster(
+        payload,
+      )) as
+        | {
+            cluster?: {id?: number};
+            proxy_status?: {
+              healthy?: boolean;
+              message?: string;
+              pod_events?: string[];
+            };
+          }
+        | undefined;
+      setDeploySteps((prev) =>
+        prev.map((step) =>
+          step.step === 'submit' ? {...step, status: 'success'} : step.step === 'workloads' ? {...step, status: 'success'} : step,
+        ),
+      );
+      setDeployProgress(80);
+      const proxyStatus = created?.proxy_status;
+      setDeploySteps((prev) =>
+        prev.map((step) =>
+          step.step === 'proxy'
+            ? {...step, status: proxyStatus && !proxyStatus.healthy ? 'failed' : 'success'}
+            : step,
+        ),
+      );
+      if (proxyStatus && !proxyStatus.healthy) {
+        const events = (proxyStatus.pod_events || []).slice(0, 3).join(' · ');
+        setDeployWarnings([
+          `${t('cluster.k8s.proxyUnhealthy')}: ${proxyStatus.message || ''}${events ? ` · ${events}` : ''}`,
+        ]);
+      }
+      setDeployProgress(100);
+      setDeployStatus('success');
+      if (created?.cluster?.id) {
+        setCreatedClusterId(created.cluster.id);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 800));
+      setCurrentStepIndex(wizardSteps.length - 1);
+    } catch (err) {
+      setDeployStatus('failed');
+      setDeployError(
+        err instanceof Error ? err.message : t('cluster.wizard.deployFailed'),
+      );
+      setDeploySteps((prev) =>
+        prev.map((step) =>
+          step.status === 'running' || step.status === 'pending'
+            ? {...step, status: 'failed'}
+            : step,
+        ),
+      );
+    } finally {
+      setK8sDeploying(false);
+    }
+  }, [k8sDeploying, k8sForm, t, wizardSteps.length]);
+
+  useEffect(() => {
+    if (
+      infraTarget === 'kubernetes' &&
+      currentStep.id === 'deploy' &&
+      deployStatus === 'idle' &&
+      !k8sDeploying
+    ) {
+      void handleK8sDeploy();
+    }
+  }, [infraTarget, currentStep.id, deployStatus, k8sDeploying, handleK8sDeploy]);
+
   const handleClose = useCallback(() => {
+    if (k8sDeploying) {
+      return;
+    }
     if (deploying) {
       setDeployCancelOpen(true);
       return;
@@ -1000,18 +1161,78 @@ export function ClusterDeployWizard({
       return;
     }
     closeNow();
-  }, [deploying, dirtyGuardActive, closeNow]);
+  }, [k8sDeploying, deploying, dirtyGuardActive, closeNow]);
 
-  // Handle complete callback / 处理完成并查看集群
   const handleComplete = useCallback(() => {
-    if (createdClusterId) {
-      onComplete?.(createdClusterId);
-    }
     handleClose();
-  }, [createdClusterId, onComplete, handleClose]);
+  }, [handleClose]);
 
-  // Render current step component / 渲染当前步骤组件
   const renderStepContent = () => {
+    if (infraTarget === 'kubernetes') {
+      const patchK8s = (partial: Partial<K8sWizardFormState>) =>
+        setK8sForm((prev) => ({...prev, ...partial}));
+      switch (currentStep.id) {
+        case 'basic':
+          return <K8sBasicContent form={k8sForm} patch={patchK8s} />;
+        case 'hosts':
+          return (
+            <K8sResourcesStep
+              form={k8sForm}
+              onChange={(updater) => setK8sForm(updater)}
+            />
+          );
+        case 'config':
+          return (
+            <K8sConfigContent
+              form={k8sForm}
+              patch={patchK8s}
+              onEventChannelUserSet={() => {
+                k8sEventChannelUserSet.current = true;
+              }}
+            />
+          );
+        case 'precheck':
+          return (
+            <K8sPrecheckContent
+              form={k8sForm}
+              onResult={(result) => setK8sPrecheckPassed(result === null ? null : result.passed)}
+            />
+          );
+        case 'deploy':
+          return (
+            <ClusterDeployStep
+              deployStatus={deployStatus}
+              deployProgress={deployProgress}
+              deployError={deployError}
+              deployWarnings={deployWarnings}
+              deploySteps={deploySteps}
+              deploying={k8sDeploying}
+              onRetry={handleK8sDeploy}
+              onBackToPlugins={() => {
+                setDeployStatus('idle');
+                setDeployProgress(0);
+                setDeployError(null);
+                setDeployWarnings([]);
+                setDeploySteps([]);
+                setCurrentStepIndex(3);
+              }}
+            />
+          );
+        case 'complete':
+          return (
+            <ClusterCompleteStep
+              config={config}
+              selectedHosts={selectedHosts}
+              deployWarnings={deployWarnings}
+              k8sForm={k8sForm}
+              onClose={handleClose}
+              onComplete={handleComplete}
+            />
+          );
+        default:
+          return null;
+      }
+    }
     switch (currentStep.id) {
       case 'basic':
         return (
@@ -1047,6 +1268,9 @@ export function ClusterDeployWizard({
             eventChannelSupported={eventChannelSupported}
             onEventChannelUserSet={() => {
               eventChannelUserSet.current = true;
+            }}
+            onHttpServiceUserSet={() => {
+              httpServiceUserSet.current = true;
             }}
             applyCheckpointToImap={applyCheckpointToImap}
             setHostJavaHome={setHostJavaHome}
@@ -1091,7 +1315,7 @@ export function ClusterDeployWizard({
         );
       case 'complete':
         return (
-          <ClusterCompleteStep
+                      <ClusterCompleteStep
             config={config}
             selectedHosts={selectedHosts}
             deployWarnings={deployWarnings}
@@ -1122,117 +1346,137 @@ export function ClusterDeployWizard({
             <Layers className='size-4 shrink-0 text-primary' aria-hidden />
             <span>{t('cluster.wizard.title')}</span>
             <NeutralChip className='font-mono tabular-nums'>
-              {currentStepIndex + 1} / {WIZARD_STEPS.length}
+              {currentStepIndex + 1} / {wizardSteps.length}
             </NeutralChip>
           </span>
         }
         description={t(currentStep.descKey)}
       >
-        {/* Stepper bar / 现代化步骤条 */}
-        <ClusterWizardStepper
-          steps={WIZARD_STEPS}
-          currentStepIndex={currentStepIndex}
-          onStepClick={(index) => setCurrentStepIndex(index)}
-          deploying={deploying}
-          stepErrors={{
-            ...(precheckHasRun && !allPrechecksPassed
-              ? {precheck: t('cluster.wizard.precheckFailed')}
-              : {}),
-            ...(deployStatus === 'failed'
-              ? {deploy: t('cluster.wizard.deployFailed')}
-              : {}),
-          }}
-          allComplete={currentStep.id === 'complete'}
-          readOnly={
-            deploying ||
-            currentStep.id === 'deploy' ||
-            currentStep.id === 'complete'
-          }
-        />
+        {!deploying &&
+          !k8sDeploying &&
+          (infraTarget === 'kubernetes' ||
+            (currentStep.id !== 'deploy' && currentStep.id !== 'complete')) && (
+            <div className='flex shrink-0 flex-wrap items-center justify-between gap-2 border-b-[0.5px] border-border/80 px-6 py-2.5'>
+              <span className='text-xs font-medium text-foreground'>
+                {t('cluster.k8s.targetEnvironment')}
+              </span>
+              <SegmentedControl
+                label={t('cluster.k8s.targetEnvironment')}
+                value={infraTarget}
+                onValueChange={(value) =>
+                  setInfraTarget(value as DeployInfraTarget)
+                }
+                options={[
+                  {value: 'bare_metal', label: t('host.types.bareMetal')},
+                  {value: 'kubernetes', label: t('host.types.kubernetes')},
+                ]}
+              />
+            </div>
+          )}
 
-        {/* Step Content / 步骤主体内容区（轻量方向性过渡） */}
-        <div className='min-h-0 flex-1 overflow-hidden px-6 py-4'>
-          <motion.div
-            key={currentStepIndex}
-            className='h-full min-h-0'
-            initial={
-              reducedMotion
-                ? {opacity: 0}
-                : {opacity: 0, x: stepDirection === 'back' ? -12 : 12}
-            }
-            animate={{opacity: 1, x: 0}}
-            transition={{
-              duration: reducedMotion ? 0 : 0.15,
-              ease: [0.22, 1, 0.36, 1],
-            }}
-          >
-            {renderStepContent()}
-          </motion.div>
-        </div>
+          <>
+            <ClusterWizardStepper
+              steps={wizardSteps}
+              currentStepIndex={currentStepIndex}
+              onStepClick={(index) => setCurrentStepIndex(index)}
+              deploying={deploying}
+              stepErrors={{
+                ...(precheckHasRun && !allPrechecksPassed
+                  ? {precheck: t('cluster.wizard.precheckFailed')}
+                  : {}),
+                ...(deployStatus === 'failed'
+                  ? {deploy: t('cluster.wizard.deployFailed')}
+                  : {}),
+              }}
+              allComplete={currentStep.id === 'complete'}
+              readOnly={
+                deploying ||
+                currentStep.id === 'deploy' ||
+                currentStep.id === 'complete'
+              }
+            />
 
-        {/* Footer / 底部操作栏 */}
-        {currentStep.id !== 'complete' && (
-          <div className='flex shrink-0 items-center justify-between border-t-[0.5px] border-border/80 px-6 py-3'>
-            <Button
-              type='button'
-              variant='secondary'
-              size='sm'
-              onClick={handlePrevious}
-              disabled={currentStepIndex === 0 || currentStep.id === 'deploy'}
-            >
-              <ChevronLeft className='size-3.5' aria-hidden />
-              {t('common.previous')}
-            </Button>
-
-            <div className='flex items-center gap-2'>
-              <Button
-                type='button'
-                variant='ghost'
-                size='sm'
-                onClick={handleClose}
+            <div className='min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-6 py-4'>
+              <motion.div
+                key={currentStepIndex}
+                className='min-h-0'
+                initial={
+                  reducedMotion
+                    ? {opacity: 0}
+                    : {opacity: 0, x: stepDirection === 'back' ? -12 : 12}
+                }
+                animate={{opacity: 1, x: 0}}
+                transition={{
+                  duration: reducedMotion ? 0 : 0.15,
+                  ease: [0.22, 1, 0.36, 1],
+                }}
               >
-                <X className='size-3.5' aria-hidden />
-                {t('common.cancel')}
-              </Button>
+                {renderStepContent()}
+              </motion.div>
+            </div>
 
-              {currentStep.id !== 'deploy' && (
-                <DisabledReasonTooltip reason={proceedBlockReason()}>
+            {currentStep.id !== 'complete' && (
+              <div className='flex shrink-0 items-center justify-between border-t-[0.5px] border-border/80 px-6 py-3'>
+                <Button
+                  type='button'
+                  variant='secondary'
+                  size='sm'
+                  onClick={handlePrevious}
+                  disabled={currentStepIndex === 0 || currentStep.id === 'deploy'}
+                >
+                  <ChevronLeft className='size-3.5' aria-hidden />
+                  {t('common.previous')}
+                </Button>
+
+                <div className='flex items-center gap-2'>
                   <Button
                     type='button'
+                    variant='ghost'
                     size='sm'
-                    onClick={() => {
-                      if (!canProceed() || deploying) {
-                        return;
-                      }
-                      handleNext();
-                    }}
-                    aria-disabled={!canProceed() || deploying ? 'true' : undefined}
-                    className={
-                      !canProceed() || deploying ? 'opacity-60' : undefined
-                    }
+                    onClick={handleClose}
                   >
-                    {currentStep.id === 'plugins' ? (
-                      <>
-                        {t('cluster.wizard.startDeploy')}
-                        <PlayCircle className='size-3.5' aria-hidden />
-                      </>
-                    ) : (
-                      <>
-                        {t('common.next')}
-                        <ChevronRight className='size-3.5' aria-hidden />
-                      </>
-                    )}
+                    <X className='size-3.5' aria-hidden />
+                    {t('common.cancel')}
                   </Button>
-                </DisabledReasonTooltip>
-              )}
-            </div>
-          </div>
-        )}
+
+                  {currentStep.id !== 'deploy' && (
+                    <DisabledReasonTooltip reason={proceedBlockReason()}>
+                      <Button
+                        type='button'
+                        size='sm'
+                        onClick={() => {
+                          if (!canProceed() || deploying) {
+                            return;
+                          }
+                          handleNext();
+                        }}
+                        aria-disabled={!canProceed() || deploying ? 'true' : undefined}
+                        className={
+                          !canProceed() || deploying ? 'opacity-60' : undefined
+                        }
+                      >
+                        {currentStep.id === 'plugins' ? (
+                          <>
+                            {t('cluster.wizard.startDeploy')}
+                            <PlayCircle className='size-3.5' aria-hidden />
+                          </>
+                        ) : (
+                          <>
+                            {t('common.next')}
+                            <ChevronRight className='size-3.5' aria-hidden />
+                          </>
+                        )}
+                      </Button>
+                    </DisabledReasonTooltip>
+                  )}
+                </div>
+              </div>
+            )}
+          </>
 
       </DialogContent>
     </Dialog>
 
-    {/* 部署中关闭确认（替代原生 confirm）/ Deploy-cancel confirm replacing native confirm() */}
     <ConfirmDialog
       open={deployCancelOpen}
       onOpenChange={setDeployCancelOpen}
@@ -1244,7 +1488,6 @@ export function ClusterDeployWizard({
       onConfirm={closeNow}
     />
 
-    {/* 脏态关闭保护 / Dirty-close guard for entered-but-undeployed config */}
     <DirtyCloseDialog
       open={dirtyCloseOpen}
       onDiscard={closeNow}

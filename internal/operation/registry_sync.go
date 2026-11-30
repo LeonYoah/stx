@@ -22,8 +22,6 @@ import (
 	"strings"
 )
 
-// syncOperationSpecs 登记数据同步工作台（Workbench/DataSyncStudio）的全部 API 操作。
-// syncOperationSpecs registers all API operations for the Data Sync Workbench / DataSyncStudio.
 func syncOperationSpecs() []OperationSpec {
 	var specs []OperationSpec
 
@@ -72,12 +70,19 @@ func syncOperationSpecs() []OperationSpec {
 
 	jobLogsInputs := []InputSpec{
 		{Name: "id", Location: InputPath, Required: true, Description: "Job instance ID"},
-		{Name: "lines", Location: InputQuery, Required: false, Description: "Number of log lines to retrieve"},
-		{Name: "all", Location: InputQuery, Required: false, Description: "Retrieve all log content"},
+		{Name: "tail_lines", Flag: "tail-lines", Aliases: []string{"tail_lines"}, Location: InputQuery, Required: false, Description: "Tail line count for Kubernetes pods (default 2000, max 10000)"},
+		{Name: "role", Location: InputQuery, Required: false, Description: "Pod role filter for Kubernetes jobs: master or worker"},
+		{Name: "pod", Location: InputQuery, Required: false, Description: "Specific pod name for Kubernetes jobs"},
 		{Name: "level", Location: InputQuery, Required: false, Description: "Filter logs by level (DEBUG/INFO/WARN/ERROR)"},
 		{Name: "keyword", Location: InputQuery, Required: false, Description: "Filter logs by keyword"},
 		{Name: "offset", Location: InputQuery, Required: false, Description: "Offset token for incremental reading"},
-		{Name: "limit_bytes", Location: InputQuery, Required: false, Description: "Maximum bytes to return"},
+		{Name: "limit_bytes", Flag: "limit-bytes", Aliases: []string{"limit_bytes"}, Location: InputQuery, Required: false, Description: "Maximum bytes to return"},
+	}
+
+	jobLogsDownloadInputs := []InputSpec{
+		{Name: "id", Location: InputPath, Required: true, Description: "Job instance ID"},
+		{Name: "role", Location: InputQuery, Required: false, Description: "Optional pod role filter: master or worker"},
+		{Name: "pod", Location: InputQuery, Required: false, Description: "Optional specific pod name"},
 	}
 
 	realtimeInputs := []InputSpec{
@@ -119,7 +124,6 @@ func syncOperationSpecs() []OperationSpec {
 		{Name: "keyword", Location: InputQuery, Required: false, Description: "Search keyword for variable key or remark"},
 	}
 
-	// 1. Task Tree & Tasks
 	specs = append(specs,
 		syncOp("sync.tree", []string{"sync", "tree"}, "Get sync workspace task tree", "GET", "/api/v1/sync/tree", RiskR0, "", nil, "stx sync tree", true, false),
 		syncOp("sync.task.list", []string{"sync", "task", "list"}, "List sync tasks", "GET", "/api/v1/sync/tasks", RiskR0, "", taskPaginationInputs, "stx sync task list --cluster_id 1", true, false),
@@ -128,9 +132,6 @@ func syncOperationSpecs() []OperationSpec {
 		syncOp("sync.task.update", []string{"sync", "task", "update"}, "Update a sync task", "PUT", "/api/v1/sync/tasks/:id", RiskR1, "更新同步任务的基础信息或配置内容。", syncWriteInputs(false, taskIDInput), "stx sync task update 1 --confirm", false, false),
 		syncOp("sync.task.permissions.get", []string{"sync", "task", "permissions", "get"}, "Get sync task sharing permissions", "GET", "/api/v1/sync/tasks/:id/permissions", RiskR0, "", taskIDInput, "stx sync task permissions get 1", false, false),
 		syncOp("sync.task.permissions.update", []string{"sync", "task", "permissions", "update"}, "Update sync task sharing permissions", "PUT", "/api/v1/sync/tasks/:id/permissions", RiskR1, "修改任务共享级别（private/public_readonly/public_editable）和协作者列表，不会修改任务正文，也不会发布新版本。", syncWriteInputs(true, taskIDInput), "stx sync task permissions update 1 --access-level public_editable --confirm", false, false),
-		// 作业告警配置：get 由登记表生成；set 是手写命令（参数式），停用用 set --disable；删除只在网页和 API 提供。
-		// Job alert config: get is generated from the registry; set is a hand-written flag command and disables with
-		// set --disable; delete is only offered in the web UI and API.
 		syncOp("sync.task.alert.get", []string{"sync", "task", "alert", "get"}, "Get the job alert configuration of a sync task", "GET", "/api/v1/sync/tasks/:id/alert", RiskR0, "", taskIDInput, "stx sync task alert get 1", true, false),
 		syncOp("sync.task.alert.set", []string{"sync", "task", "alert", "set"}, "Create or update the job alert configuration of a sync task", "PUT", "/api/v1/sync/tasks/:id/alert", RiskR1, "修改该任务的作业告警配置，保存后立即生效（不需要重新发布）。", syncWriteInputs(true, taskIDInput), "stx sync task alert set 1 --rules sync_job_failed --channel 2 --confirm", false, false),
 		syncOp("sync.task.alert.delete", nil, "Delete the job alert configuration of a sync task", "DELETE", "/api/v1/sync/tasks/:id/alert", RiskR1, "删除该任务的作业告警配置，之后不再产生新告警，正在告警中的阶段会被关闭。", syncWriteInputs(false, taskIDInput), "", false, false),
@@ -138,14 +139,12 @@ func syncOperationSpecs() []OperationSpec {
 		syncOp("sync.task.publish", []string{"sync", "task", "publish"}, "Publish a sync task version", "POST", "/api/v1/sync/tasks/:id/publish", RiskR1, "将当前任务配置冻结发布为一个新的历史版本。", syncWriteInputs(false, taskIDInput), "stx sync task publish 1 --confirm", false, false),
 	)
 
-	// 2. Task Versions
 	specs = append(specs,
 		syncOp("sync.task.version.list", []string{"sync", "task", "version", "list"}, "List historical versions of a sync task", "GET", "/api/v1/sync/tasks/:id/versions", RiskR0, "", taskIDInput, "stx sync task version list 1", true, false),
 		syncOp("sync.task.version.rollback", []string{"sync", "task", "version", "rollback"}, "Rollback a sync task to a historical version", "POST", "/api/v1/sync/tasks/:id/versions/:versionId/rollback", RiskR1, "将任务当前草稿内容回滚至指定历史版本。", syncWriteInputs(false, versionIDInputs), "stx sync task version rollback 1 2 --confirm", false, false),
 		syncOp("sync.task.version.delete", nil, "Delete a historical version of a sync task", "DELETE", "/api/v1/sync/tasks/:id/versions/:versionId", RiskR2, "删除指定的任务历史版本，不可撤回。", syncWriteInputs(false, versionIDInputs), "", false, false),
 	)
 
-	// 3. Task DAG, Validation, Preview & Submit
 	specs = append(specs,
 		syncOp("sync.task.validate", []string{"sync", "task", "validate"}, "Validate a sync task configuration", "POST", "/api/v1/sync/tasks/:id/validate", RiskR0, "", taskIDInput, "stx sync task validate 1", false, false),
 		syncOp("sync.task.test-connections", []string{"sync", "task", "test-connections"}, "Test data source connections in a sync task", "POST", "/api/v1/sync/tasks/:id/test-connections", RiskR0, "", taskIDInput, "stx sync task test-connections 1", false, false),
@@ -159,13 +158,14 @@ func syncOperationSpecs() []OperationSpec {
 		syncOp("sync.task.dolphin.unbind", nil, "Unbind a sync task from DolphinScheduler", "POST", "/api/v1/sync/tasks/:id/dolphin/unbind", RiskR1, "仅删除 STX 侧绑定，不会修改 Dolphin 节点，也不会吊销管理员签发的登录令牌。", syncWriteInputs(false, taskIDInput), "", false, false),
 	)
 
-	// 4. Job Management & Checkpoint / Savepoint
 	specs = append(specs,
 		syncOp("sync.job.list", []string{"sync", "job", "list"}, "List SeaTunnel job instances", "GET", "/api/v1/sync/jobs", RiskR0, "", jobPaginationInputs, "stx sync job list --status_group failed --cluster_id 1 --with_live 1", true, false),
 		syncOp("sync.job.sparklines", []string{"sync", "job", "sparklines"}, "Get recent read/write rate sparklines for many SeaTunnel jobs in one call", "GET", "/api/v1/sync/jobs/sparklines", RiskR0, "", jobSparklineInputs, "stx sync job sparklines --ids 1,2,3 --range 1h", true, false),
 		syncOp("sync.job.get", []string{"sync", "job", "get"}, "Get one SeaTunnel job instance", "GET", "/api/v1/sync/jobs/:id", RiskR0, "", jobIDInput, "stx sync job get 1", true, false),
-		syncOp("sync.job.logs", []string{"sync", "job", "logs"}, "Get SeaTunnel job execution logs", "GET", "/api/v1/sync/jobs/:id/logs", RiskR0, "", jobLogsInputs, "stx sync job logs 1 --lines 200", true, false),
+		syncOp("sync.job.logs", []string{"sync", "job", "logs"}, "Get SeaTunnel job execution logs", "GET", "/api/v1/sync/jobs/:id/logs", RiskR0, "", jobLogsInputs, "stx sync job logs 1 --offset 0 --limit-bytes 65536", true, false),
+		syncDownloadOp("sync.job.logs.download", []string{"sync", "job", "logs-download"}, "Download full SeaTunnel job or pod logs", "/api/v1/sync/jobs/:id/logs/download", jobLogsDownloadInputs, "stx sync job logs-download 1 --role master --file ./stx-job-1-master.log"),
 		syncOp("sync.job.events", []string{"sync", "job", "events"}, "List engine events (status, schema change, CDC delay) of a SeaTunnel job", "GET", "/api/v1/sync/jobs/:id/events", RiskR0, "", jobEventInputs, "stx sync job events 1 --types JOB_STATUS", true, false),
+		syncOp("sync.job.k8s-events", []string{"sync", "job", "k8s-events"}, "List Kubernetes Job/Pod scheduling events for an Application job", "GET", "/api/v1/sync/jobs/:id/k8s-events", RiskR0, "", jobIDInput, "stx sync job k8s-events 1", true, false),
 		syncOp("sync.job.realtime", []string{"sync", "job", "realtime"}, "Get realtime busyness, backpressure and bottleneck hints for a running SeaTunnel 3.x job", "GET", "/api/v1/sync/jobs/:id/realtime", RiskR0, "", realtimeInputs, "stx sync job realtime 1 --window_ms 180000", true, false),
 		syncOp("sync.job.plan-dag", []string{"sync", "job", "plan-dag"}, "Get table schemas and save-mode plans derived from a job's submitted config", "GET", "/api/v1/sync/jobs/:id/plan-dag", RiskR0, "", jobIDInput, "stx sync job plan-dag 1", true, false),
 		syncOp("sync.job.timeseries", []string{"sync", "job", "timeseries"}, "Query metric timeseries for a SeaTunnel job (throughput, rows, CDC delay, checkpoint, busy, backpressure, per-table)", "GET", "/api/v1/sync/jobs/:id/timeseries", RiskR0, "", timeseriesInputs, "stx sync job timeseries 1 --start 2026-11-14T12:00:00Z --end 2026-11-14T13:00:00Z", true, false),
@@ -177,13 +177,11 @@ func syncOperationSpecs() []OperationSpec {
 		syncOp("sync.job.recover", []string{"sync", "job", "recover"}, "Recover a stopped or failed job from checkpoint or savepoint", "POST", "/api/v1/sync/jobs/:id/recover", RiskR2, "从最后 Checkpoint 或 Savepoint 恢复作业，重新提交至集群运行。", syncWriteInputs(false, jobIDInput), "stx sync job recover 1 --confirm", false, true),
 	)
 
-	// 4.1 SeaTunnel event report channel
 	specs = append(specs,
 		syncOp("sync.event-channel.get", []string{"sync", "event-channel", "get"}, "Get the SeaTunnel event report channel status of a cluster", "GET", "/api/v1/sync/event-channels/:cluster_id", RiskR0, "", eventChannelInputs, "stx sync event-channel get 1", true, false),
 		syncOp("sync.event-channel.update", []string{"sync", "event-channel", "update"}, "Enable, disable or rotate the SeaTunnel event report channel of a cluster", "PUT", "/api/v1/sync/event-channels/:cluster_id", RiskR2, "会修改该集群全部节点的 seatunnel.yaml（event-report-http），需滚动重启集群后生效。", syncWriteInputs(true, eventChannelInputs), "stx sync event-channel update 1 --enabled=true --confirm", false, false),
 	)
 
-	// 5. Global Variables
 	specs = append(specs,
 		syncOp("sync.variable.list", []string{"sync", "variable", "list"}, "List global sync variables", "GET", "/api/v1/sync/global-variables", RiskR0, "", variablePaginationInputs, "stx sync variable list", true, false),
 		syncOp("sync.variable.create", []string{"sync", "variable", "create"}, "Create a global sync variable", "POST", "/api/v1/sync/global-variables", RiskR1, "创建全局变量，供所有同步任务引用。", syncWriteInputs(false, nil), "stx sync variable create --confirm", false, false),
@@ -211,7 +209,6 @@ func syncOperationSpecs() []OperationSpec {
 		syncOp("sync.scheduler.connection.workflow.get", []string{"sync", "scheduler", "connection", "workflow"}, "Get a DolphinScheduler workflow definition", "GET", "/api/v1/sync/scheduler-connections/:id/projects/:projectCode/workflows/:workflowCode", RiskR0, "", connectionWorkflowInputs, "stx sync scheduler connection workflow 1 100 200", true, false),
 	)
 
-	// 6. Plugins & Template Metadata
 	specs = append(specs,
 		syncOp("sync.plugin.list", []string{"sync", "plugin", "list"}, "List supported sync plugin factories", "POST", "/api/v1/sync/plugins/list", RiskR0, "", nil, "stx sync plugin list", false, false),
 		syncOp("sync.plugin.options", []string{"sync", "plugin", "options"}, "Get plugin option configuration schema", "POST", "/api/v1/sync/plugins/options", RiskR0, "", nil, "stx sync plugin options", false, false),
@@ -220,7 +217,6 @@ func syncOperationSpecs() []OperationSpec {
 		syncOp("sync.plugin.enum-catalog", []string{"sync", "plugin", "enum-catalog"}, "Get dynamic enum catalog for plugin options", "POST", "/api/v1/sync/plugins/enum-catalog", RiskR0, "", nil, "stx sync plugin enum-catalog", false, false),
 	)
 
-	// 7. Curated templates（精选模板）
 	specs = append(specs,
 		syncOp("sync.curated.list", []string{"sync", "curated", "list"}, "List curated sync templates", "POST", "/api/v1/sync/curated-templates/list", RiskR0, "", nil, "stx sync curated list", false, false),
 		syncOp("sync.curated.create", []string{"sync", "curated", "create"}, "Create a curated sync template", "POST", "/api/v1/sync/curated-templates", RiskR1, "创建精选模板，供工作台复用。", syncWriteInputs(false, nil), "stx sync curated create --confirm", false, false),
@@ -272,6 +268,30 @@ func syncOp(id string, commandPath []string, summary, method, route string, risk
   "operation_id": %q,
   "request_id": "req_example",
   "data": {},
+  "result_meta": {"complete": true}
+}`, id),
+	}
+}
+
+func syncDownloadOp(id string, commandPath []string, summary, route string, inputs []InputSpec, example string) OperationSpec {
+	return OperationSpec{
+		ID:           id,
+		CommandPath:  commandPath,
+		Summary:      summary,
+		GeneratedCLI: false,
+		Method:       "GET",
+		Route:        route,
+		Mode:         ModeDownload,
+		AuthRequired: true,
+		Risk:         RiskR0,
+		Revision:     1,
+		Input:        inputs,
+		Example:      example,
+		OutputExample: fmt.Sprintf(`{
+  "api_version": "v1",
+  "operation_id": %q,
+  "request_id": "req_example",
+  "data": {"job_id": 1, "file": "/tmp/stx-job-1-master.log", "size": 1024, "sha256": "..."},
   "result_meta": {"complete": true}
 }`, id),
 	}

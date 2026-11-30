@@ -18,8 +18,20 @@
 package cluster
 
 import (
+	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/LeonYoah/stx/internal/pkg/infra"
+	"github.com/LeonYoah/stx/internal/pkg/k8s"
+	"github.com/gin-gonic/gin"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/kubernetes/fake"
+	"k8s.io/client-go/rest"
 )
 
 func TestRewriteSeaTunnelWebUIContent_rewritesV3RootAPIs(t *testing.T) {
@@ -70,8 +82,6 @@ func TestRewriteSeaTunnelWebUIContent_rewritesVitePreloadAndVueHistory(t *testin
 	t.Parallel()
 
 	prefix := "/api/v1/clusters/11/webui"
-	// 对齐 SeaTunnel 3.0 压缩产物：Vite aE 预加载 + Vue Router createWebHistory("/")。
-	// Mirrors SeaTunnel 3.0 minified output: Vite aE preload + Vue Router createWebHistory("/").
 	js := `aE=function(e){return"/"+e},Mu={};const Jh=oE({history:Aw("/"),routes:lE});const eu={timeout:6e3,baseURL:""};`
 	got := rewriteSeaTunnelWebUIContent(js, "application/javascript", prefix)
 
@@ -96,8 +106,6 @@ func TestRewriteSeaTunnelWebUIContent_rewritesViteImportedAssetLiteral(t *testin
 	t.Parallel()
 
 	prefix := "/api/v1/clusters/11/webui"
-	// SeaTunnel 3.0.0 产物：import logo → Go="/assets/logo-DnrCYlPZ.png"（见 seatunnel-engine-server ui jar）。
-	// SeaTunnel 3.0.0 build: import logo → Go="/assets/logo-DnrCYlPZ.png" (from seatunnel-engine-server ui jar).
 	js := `const Go="/assets/logo-DnrCYlPZ.png";z("img",{src:Go,class:"h-12"});const other='/assets/chunk.js';`
 	got := rewriteSeaTunnelWebUIContent(js, "application/javascript", prefix)
 
@@ -121,8 +129,6 @@ func TestRewriteSeaTunnelWebUIContent_doesNotBroadenNonAssetRoots(t *testing.T) 
 	t.Parallel()
 
 	prefix := "/api/v1/clusters/11/webui"
-	// 反例（AC3）：只改写 /assets（与 favicon），不要把任意站点根路径并进 /webui 前缀。
-	// Counterexample (AC3): rewrite only /assets (and favicon); do not fold arbitrary roots into /webui.
 	js := strings.Join([]string{
 		`const logo="/assets/logo-DnrCYlPZ.png";`,
 		`const login="/api/v1/auth/login";`,
@@ -150,5 +156,107 @@ func TestRewriteSeaTunnelWebUIContent_doesNotBroadenNonAssetRoots(t *testing.T) 
 	}
 	if strings.Contains(got, `"`+prefix+`/clusters/11`) {
 		t.Fatalf("must not prefix STX page routes with webui prefix, got: %s", got)
+	}
+}
+
+func TestProxyK8sWebUI_RewritesAssetsAndPrefix(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte(`<head></head><body><script type="module" src="/assets/index-CHQzneZq.js"></script></body>`))
+		case "/assets/index-CHQzneZq.js":
+			w.Header().Set("Content-Type", "application/javascript")
+			_, _ = w.Write([]byte(`const Go="/assets/logo.png";const eu={timeout:6000,baseURL:""};`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer upstream.Close()
+
+	db, cleanup := setupServiceTestDB(t)
+	defer cleanup()
+	repo := NewRepository(db)
+	svc := NewService(repo, nil, nil)
+	svc.k8sManager = k8s.NewClientManagerWithFactory(
+		func(_ context.Context, _ uint) (*k8s.Credentials, error) {
+			return &k8s.Credentials{AuthMode: k8s.AuthModeToken, APIURL: upstream.URL, Token: "tok"}, nil
+		},
+		func(_ *rest.Config) (kubernetes.Interface, error) {
+			return fake.NewSimpleClientset(), nil
+		},
+	)
+
+	clusterObj := &Cluster{
+		Name:           "k8s-webui",
+		ClusterCode:    "k8swebui",
+		DeploymentMode: DeploymentModeSeparated,
+		Version:        "3.1.0",
+		Status:         ClusterStatusRunning,
+		InfraType:      string(infra.TypeK8sSession),
+		Config: ClusterConfig{
+			"kubernetes": map[string]interface{}{
+				"host_id":           1,
+				"namespace":         "seatunnel",
+				"access_mode":       "external",
+				"external_base_url": upstream.URL,
+				"master_http_port":  8080,
+			},
+		},
+	}
+	if err := repo.Create(context.Background(), clusterObj); err != nil {
+		t.Fatalf("create cluster: %v", err)
+	}
+
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	handler := NewHandler(svc, nil)
+	router.Any("/api/v1/clusters/:id/webui", handler.ProxyWebUI)
+	router.Any("/api/v1/clusters/:id/webui/*proxyPath", handler.ProxyWebUI)
+
+	prefix := "/api/v1/clusters/" + strconv.FormatUint(uint64(clusterObj.ID), 10) + "/webui"
+	proxyServer := httptest.NewServer(router)
+	defer proxyServer.Close()
+
+	htmlReq, err := http.NewRequest(http.MethodGet, proxyServer.URL+prefix+"/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	htmlReq.Header.Set("Accept-Encoding", "gzip")
+	htmlResp, err := http.DefaultClient.Do(htmlReq)
+	if err != nil {
+		t.Fatalf("request k8s webui index: %v", err)
+	}
+	defer htmlResp.Body.Close()
+	htmlBytes, err := io.ReadAll(htmlResp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	htmlBody := string(htmlBytes)
+	if htmlResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 for k8s webui index, got %d: %s", htmlResp.StatusCode, htmlBody)
+	}
+	if !strings.Contains(htmlBody, `src="`+prefix+`/assets/index-CHQzneZq.js"`) {
+		t.Fatalf("expected asset script src rewritten to prefix, got: %s", htmlBody)
+	}
+	if !strings.Contains(htmlBody, `<base href="`+prefix+`/">`) || !strings.Contains(htmlBody, `data-stx-webui-prefix-patch="1"`) {
+		t.Fatalf("expected base href and prefix patch injected, got: %s", htmlBody)
+	}
+
+	jsResp, err := http.Get(proxyServer.URL + prefix + "/assets/index-CHQzneZq.js")
+	if err != nil {
+		t.Fatalf("request k8s webui js asset: %v", err)
+	}
+	defer jsResp.Body.Close()
+	jsBytes, err := io.ReadAll(jsResp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jsBody := string(jsBytes)
+	if jsResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 for k8s webui js asset, got %d: %s", jsResp.StatusCode, jsBody)
+	}
+	if !strings.Contains(jsBody, `"`+prefix+`/assets/logo.png"`) || !strings.Contains(jsBody, `baseURL:"`+prefix+`"`) {
+		t.Fatalf("expected js asset literal and baseURL rewritten, got: %s", jsBody)
 	}
 }

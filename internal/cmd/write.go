@@ -31,14 +31,8 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// idempotencyContextKey 在命令上下文中传递本次写操作实际使用的幂等键，
-// 供确认事件构造可复用的重试提示。
-// idempotencyContextKey carries the idempotency key actually used by this write
-// through the command context so confirmation events can build a reusable retry hint.
 type idempotencyContextKey struct{}
 
-// secureWriteOptions 保存写命令共用的命名空间、确认和幂等参数。
-// secureWriteOptions stores namespace, confirmation, and idempotency options shared by write commands.
 type secureWriteOptions struct {
 	namespace      string
 	confirmed      bool
@@ -46,8 +40,6 @@ type secureWriteOptions struct {
 	confirmationID string
 }
 
-// handleSecureWriteError 在最终错误前补充一次性确认信息。
-// handleSecureWriteError emits one-time confirmation details before the final error event.
 func handleSecureWriteError(command *cobra.Command, operationID string, err error) error {
 	var apiErr *cliClient.APIError
 	if !errors.As(err, &apiErr) || len(apiErr.Data) == 0 {
@@ -81,9 +73,6 @@ func handleSecureWriteError(command *cobra.Command, operationID string, err erro
 	return err
 }
 
-// confirmationRetryCommand 生成复用同一幂等键与确认编号的重试命令提示。
-// confirmationRetryCommand builds the retry command that reuses the same
-// idempotency key and the issued confirmation ID.
 func confirmationRetryCommand(command *cobra.Command, idempotencyKey, confirmationID string) string {
 	if strings.TrimSpace(idempotencyKey) == "" || strings.TrimSpace(confirmationID) == "" {
 		return ""
@@ -96,11 +85,6 @@ func confirmationRetryCommand(command *cobra.Command, idempotencyKey, confirmati
 	return strings.Join(parts, " ")
 }
 
-// renderAPIErrorData 把错误响应中的 data 载荷按正常结果格式写到 stdout，
-// 方便脚本和人类看到服务端返回的结构化失败详情（如预检查 issues）。
-// renderAPIErrorData renders the error response's data payload to stdout in the
-// normal result envelope so structured failure details (e.g. precheck issues)
-// stay visible to scripts and humans.
 func renderAPIErrorData(command *cobra.Command, operationID string, err error) {
 	var apiErr *cliClient.APIError
 	if !errors.As(err, &apiErr) || len(apiErr.Data) == 0 || string(apiErr.Data) == "null" {
@@ -113,8 +97,6 @@ func renderAPIErrorData(command *cobra.Command, operationID string, err error) {
 	_ = renderWriteResult(command, operationID, apiErr.RequestID, data, "")
 }
 
-// addSecureWriteFlags 为写命令增加统一的安全参数。
-// addSecureWriteFlags adds the common safety flags to a write command.
 func addSecureWriteFlags(command *cobra.Command, options *secureWriteOptions) {
 	command.Flags().StringVar(&options.namespace, "namespace", "", "Local namespace to use")
 	command.Flags().BoolVar(&options.confirmed, "confirm", false, "Confirm the operation impact")
@@ -122,8 +104,6 @@ func addSecureWriteFlags(command *cobra.Command, options *secureWriteOptions) {
 	command.Flags().StringVar(&options.confirmationID, "confirmation-id", "", "One-time confirmation ID returned by STX")
 }
 
-// stderrEventWriter returns a text writer for --wait (human/DS logs) unless --events-json is set.
-// stderrEventWriter 在 --wait 时写纯文本（人类/DS 日志），除非显式 --events-json。
 func stderrEventWriter(command *cobra.Command) *clioutput.EventWriter {
 	eventsJSON := false
 	if command != nil && command.Flags().Lookup("events-json") != nil {
@@ -139,8 +119,6 @@ func stderrEventWriter(command *cobra.Command) *clioutput.EventWriter {
 	return clioutput.NewEventWriter(command.ErrOrStderr())
 }
 
-// prepareSecureWrite 完成写命令的本地确认、能力检查和请求头构造。
-// prepareSecureWrite performs local confirmation, capability checks, and request-header construction for a write command.
 func prepareSecureWrite(command *cobra.Command, storeProvider authStoreProvider, operationID string, options *secureWriteOptions, impact string) (*cliClient.Client, map[string]string, error) {
 	if !options.confirmed {
 		return nil, nil, clioutput.NewError(clioutput.CodeConflict, "write operation requires --confirm", clioutput.ExitConflict, false)
@@ -152,11 +130,6 @@ func prepareSecureWrite(command *cobra.Command, storeProvider authStoreProvider,
 	if err := checkSpecialOperation(command, client, operationID); err != nil {
 		return nil, nil, err
 	}
-	// 服务端把确认记录绑定到幂等键与请求哈希；带确认编号却不复用同一幂等键必然失败，
-	// 因此在本地提前报错，避免一次注定返回 ErrConfirmationInvalid 的请求。
-	// The server binds confirmations to the idempotency key and request hash; supplying
-	// a confirmation ID without reusing the same key always fails, so fail fast locally
-	// instead of sending a request that can only return ErrConfirmationInvalid.
 	if strings.TrimSpace(options.confirmationID) != "" && strings.TrimSpace(options.idempotencyKey) == "" {
 		return nil, nil, clioutput.NewError(clioutput.CodeUsage, "--confirmation-id requires --idempotency-key (reuse the key emitted with confirmation_required) / 使用 --confirmation-id 时必须同时复用上次的 --idempotency-key", clioutput.ExitUsage, false)
 	}
@@ -180,8 +153,6 @@ func prepareSecureWrite(command *cobra.Command, storeProvider authStoreProvider,
 	return client, headers, nil
 }
 
-// checkSpecialOperation 在调用专用写接口前核对服务端能力和登记版本。
-// checkSpecialOperation verifies remote capability and registry compatibility before calling a dedicated write endpoint.
 func checkSpecialOperation(command *cobra.Command, client *cliClient.Client, operationID string) error {
 	var local *operation.OperationSpec
 	for _, item := range operation.Registry() {
@@ -214,8 +185,6 @@ func checkSpecialOperation(command *cobra.Command, client *cliClient.Client, ope
 	return &clioutput.CLIError{Code: clioutput.CodeNotFound, Message: "operation is not supported by the remote STX server: " + operationID, ExitCode: clioutput.ExitNotFound, RequestID: requestID}
 }
 
-// renderWriteResult 使用公共结果格式输出写命令结果。
-// renderWriteResult renders a write-command result through the common result envelope.
 func renderWriteResult(command *cobra.Command, operationID, requestID string, data any, nextCommand string) error {
 	options, err := clioutput.OptionsFromCommand(command)
 	if err != nil {

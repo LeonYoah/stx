@@ -30,14 +30,23 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// addClusterWriteCommands 将复杂 JSON 正文的集群写命令挂到生成命令树。
-// addClusterWriteCommands attaches cluster writes with complex JSON bodies to the generated command tree.
 func addClusterWriteCommands(root *cobra.Command, storeProvider authStoreProvider) {
 	clusterCommand := childCommand(root, "cluster")
 	if clusterCommand == nil {
 		panic("generated cluster command is missing")
 	}
 	clusterCommand.AddCommand(newClusterCreateCommand(storeProvider), newClusterUpdateCommand(storeProvider))
+	clusterCommand.AddCommand(
+		newClusterKubernetesCreateCommand(storeProvider),
+		newClusterK8sPodLogsDownloadCommand(storeProvider),
+		newClusterK8sConfigmapUpdateCommand(storeProvider),
+		newClusterK8sAppConfigResetCommand(storeProvider),
+		newClusterK8sPrecheckCommand(storeProvider),
+		newClusterK8sAppTemplateCreateCommand(storeProvider),
+		newClusterK8sAppTemplateUpdateCommand(storeProvider),
+		newClusterK8sAppPrecheckCommand(storeProvider),
+		newClusterK8sEphemeralCleanupCommand(storeProvider),
+	)
 
 	logModeCommand := &cobra.Command{
 		Use:   "log-mode",
@@ -55,11 +64,10 @@ func addClusterWriteCommands(root *cobra.Command, storeProvider authStoreProvide
 		newClusterNodeAddBatchCommand(storeProvider),
 		newClusterNodeUpdateCommand(storeProvider),
 		newClusterNodePrecheckCommand(storeProvider),
+		newClusterNodeLogsDownloadCommand(storeProvider),
 	)
 }
 
-// newClusterLogModeUpdateCommand 切换生成的 log4j2 作业日志配置。
-// newClusterLogModeUpdateCommand switches the generated log4j2 job-log configuration.
 func newClusterLogModeUpdateCommand(storeProvider authStoreProvider) *cobra.Command {
 	var options secureWriteOptions
 	var mode string
@@ -337,8 +345,6 @@ func newClusterNodePrecheckCommand(storeProvider authStoreProvider) *cobra.Comma
 	return command
 }
 
-// executeClusterWrite 通过统一确认和结果格式执行集群写请求。
-// executeClusterWrite runs a cluster write through common confirmation and result rendering.
 func executeClusterWrite(command *cobra.Command, storeProvider authStoreProvider, operationID string, options *secureWriteOptions, method, path string, body map[string]any) error {
 	client, headers, err := prepareSecureWrite(command, storeProvider, operationID, options, clusterOperationImpact(operationID))
 	if err != nil {
@@ -407,14 +413,588 @@ func readJSONFile(path string, target any) error {
 	return nil
 }
 
-func setChangedString(command *cobra.Command, body map[string]any, flagName, value string) {
-	if command.Flags().Changed(flagName) {
-		body[strings.ReplaceAll(flagName, "-", "_")] = strings.TrimSpace(value)
+func newClusterKubernetesCreateCommand(storeProvider authStoreProvider) *cobra.Command {
+	var options secureWriteOptions
+	var name, k8sNamespace, managementSource, accessMode, image, version, deploymentMode string
+	var hybridWorkloadName, masterWorkloadName, workerWorkloadName, masterWorkloadKind, workerWorkloadKind string
+	var masterServiceName, clusterServiceName, labelSelector, externalBaseURL, javaProxyMode, requestFile string
+	var hostID int64
+	var hybridReplicas, masterNodePort, javaProxyNodePort int
+	bindings := &bodyFlagSet{}
+	command := &cobra.Command{
+		Use:     "kubernetes-create",
+		Short:   "Create a kubernetes cluster (adopt or deploy)",
+		Long:    "Create a kubernetes cluster by adopting an existing SeaTunnel workload or deploying a new one.",
+		Example: "stx cluster kubernetes-create --request-file cluster.json --confirm",
+		Args:    usageArgs(cobra.NoArgs),
+		RunE: func(command *cobra.Command, _ []string) error {
+			body, err := requestBodyFromFile(requestFile)
+			if err != nil {
+				return err
+			}
+			if body == nil {
+				if strings.TrimSpace(name) == "" || strings.TrimSpace(k8sNamespace) == "" || strings.TrimSpace(managementSource) == "" || hostID <= 0 {
+					return clioutput.NewError(clioutput.CodeUsage, "--name, --k8s-namespace, --management-source, and --host-id are required", clioutput.ExitUsage, false)
+				}
+				body = map[string]any{
+					"name":              strings.TrimSpace(name),
+					"namespace":         strings.TrimSpace(k8sNamespace),
+					"management_source": strings.TrimSpace(managementSource),
+					"host_id":           hostID,
+				}
+				if err := bindings.applyChanged(command, body); err != nil {
+					return err
+				}
+				if masterNodePort > 0 {
+					body["master_node_port"] = masterNodePort
+				}
+				if javaProxyNodePort > 0 {
+					body["java_proxy_node_port"] = javaProxyNodePort
+				}
+			}
+			return executeClusterWrite(command, storeProvider, "cluster.kubernetes-create", &options, http.MethodPost, "/api/v1/clusters/kubernetes", body)
+		},
+	}
+	addSecureWriteFlags(command, &options)
+	command.Flags().StringVar(&name, "name", "", "Cluster name")
+	command.Flags().StringVar(&k8sNamespace, "k8s-namespace", "", "Target Kubernetes namespace")
+	command.Flags().StringVar(&managementSource, "management-source", "", "adopted or stx_deployed")
+	bindings.bindString(command, &accessMode, "access-mode", "", "Kubernetes access mode (in_cluster or external)")
+	command.Flags().Int64Var(&hostID, "host-id", 0, "Kubernetes host ID")
+	bindings.bindString(command, &image, "image", "", "SeaTunnel image")
+	bindings.bindString(command, &version, "version", "", "SeaTunnel version")
+	bindings.bindString(command, &deploymentMode, "deployment-mode", "", "Deployment mode (separated or hybrid)")
+	bindings.bindString(command, &hybridWorkloadName, "hybrid-workload-name", "", "Hybrid StatefulSet or Deployment workload name (required for hybrid adoption)")
+	bindings.bindInt(command, &hybridReplicas, "hybrid-replicas", 0, "Hybrid workload replicas")
+	bindings.bindString(command, &masterWorkloadName, "master-workload-name", "", "Master workload name")
+	bindings.bindString(command, &workerWorkloadName, "worker-workload-name", "", "Worker workload name")
+	bindings.bindString(command, &masterWorkloadKind, "master-workload-kind", "", "Master or hybrid workload kind (StatefulSet or Deployment)")
+	bindings.bindString(command, &workerWorkloadKind, "worker-workload-kind", "", "Worker workload kind (StatefulSet or Deployment)")
+	bindings.bindString(command, &masterServiceName, "master-service-name", "", "Master Service name")
+	bindings.bindString(command, &clusterServiceName, "cluster-service-name", "", "Cluster Service name")
+	bindings.bindString(command, &labelSelector, "label-selector", "", "Pod label selector for engine workload")
+	bindings.bindString(command, &externalBaseURL, "external-base-url", "", "External base URL for Master HTTP access in external mode")
+	bindings.bindString(command, &javaProxyMode, "java-proxy-mode", "", "Companion Java Proxy mode (managed, reuse_cluster, external, disabled)")
+	command.Flags().IntVar(&masterNodePort, "master-node-port", 0, "Optional Master HTTP NodePort (30000-32767) in external mode")
+	command.Flags().IntVar(&javaProxyNodePort, "java-proxy-node-port", 0, "Optional STX Java Proxy NodePort (30000-32767) in external mode")
+	command.Flags().StringVar(&requestFile, "request-file", "", "JSON file containing the complete request body")
+	return command
+}
+
+func newClusterK8sConfigmapUpdateCommand(storeProvider authStoreProvider) *cobra.Command {
+	var options secureWriteOptions
+	var contentFile, requestFile string
+	var restart bool
+	command := &cobra.Command{
+		Use:     "k8s-configmap-update <cluster-id> <file>",
+		Short:   "Update one configmap file with optional rolling restart",
+		Example: "stx cluster k8s-configmap-update 1 seatunnel.yaml --content-file seatunnel.yaml --restart --confirm",
+		Args:    usageArgs(cobra.ExactArgs(2)),
+		RunE: func(command *cobra.Command, args []string) error {
+			body, err := requestBodyFromFile(requestFile)
+			if err != nil {
+				return err
+			}
+			if body == nil {
+				if strings.TrimSpace(contentFile) == "" {
+					return clioutput.NewError(clioutput.CodeUsage, "--content-file or --request-file is required", clioutput.ExitUsage, false)
+				}
+				raw, err := os.ReadFile(contentFile)
+				if err != nil {
+					return err
+				}
+				body = map[string]any{"content": string(raw), "restart": restart}
+			}
+			route := "/api/v1/clusters/" + url.PathEscape(args[0]) + "/k8s/configmap/" + url.PathEscape(args[1])
+			return executeClusterWrite(command, storeProvider, "cluster.k8s-configmap-update", &options, http.MethodPut, route, body)
+		},
+	}
+	addSecureWriteFlags(command, &options)
+	command.Flags().StringVar(&contentFile, "content-file", "", "File whose content replaces the configmap entry")
+	command.Flags().BoolVar(&restart, "restart", false, "Roll restart master/worker after the update")
+	command.Flags().StringVar(&requestFile, "request-file", "", "JSON file containing the complete request body")
+	return command
+}
+
+func newClusterK8sAppConfigResetCommand(storeProvider authStoreProvider) *cobra.Command {
+	var options secureWriteOptions
+	var fileName, requestFile string
+	command := &cobra.Command{
+		Use:   "k8s-app-config-reset <cluster-id> [file]",
+		Short: "Reset one Kubernetes Application template configmap file back to image default",
+		Example: "stx cluster k8s-app-config-reset 1 --file-name hazelcast-worker.yaml --confirm\n" +
+			"stx cluster k8s-app-config-reset 1 hazelcast-worker.yaml --confirm",
+		Args: usageArgs(cobra.RangeArgs(1, 2)),
+		RunE: func(command *cobra.Command, args []string) error {
+			body, err := requestBodyFromFile(requestFile)
+			if err != nil {
+				return err
+			}
+			if body == nil {
+				resolvedFile := strings.TrimSpace(fileName)
+				if len(args) == 2 {
+					posFile := strings.TrimSpace(args[1])
+					if resolvedFile != "" && resolvedFile != posFile {
+						return clioutput.NewError(clioutput.CodeUsage, "positional file argument and --file-name must match when both are provided", clioutput.ExitUsage, false)
+					}
+					resolvedFile = posFile
+				}
+				if resolvedFile == "" {
+					return clioutput.NewError(clioutput.CodeUsage, "--file-name, positional file argument, or --request-file is required", clioutput.ExitUsage, false)
+				}
+				body = map[string]any{"file_name": resolvedFile}
+			}
+			route := "/api/v1/clusters/" + url.PathEscape(args[0]) + "/k8s/configmap/reset"
+			return executeClusterWrite(command, storeProvider, "cluster.k8s-app-config-reset", &options, http.MethodPost, route, body)
+		},
+	}
+	addSecureWriteFlags(command, &options)
+	command.Flags().StringVar(&fileName, "file-name", "", "ConfigMap file name to reset to image default")
+	command.Flags().StringVar(&requestFile, "request-file", "", "JSON file containing the complete request body")
+	return command
+}
+
+func newClusterK8sPrecheckCommand(storeProvider authStoreProvider) *cobra.Command {
+	var hostID int64
+	var namespace, clusterName, deploymentMode, image, pullStrategy, pullSecrets, serviceAccount, checkpointPVC, requestFile string
+	command := &cobra.Command{
+		Use:     "k8s-precheck",
+		Short:   "Pre-deploy validation for a Kubernetes cluster",
+		Example: "stx cluster k8s-precheck --host-id 1 --namespace default",
+		Args:    usageArgs(cobra.NoArgs),
+		RunE: func(command *cobra.Command, args []string) error {
+			body, err := requestBodyFromFile(requestFile)
+			if err != nil {
+				return err
+			}
+			if body == nil {
+				if hostID <= 0 {
+					return clioutput.NewError(clioutput.CodeUsage, "--host-id is required", clioutput.ExitUsage, false)
+				}
+				body = map[string]any{
+					"host_id":             hostID,
+					"namespace":           namespace,
+					"cluster_name":        clusterName,
+					"deployment_mode":     deploymentMode,
+					"image":               strings.TrimSpace(image),
+					"image_pull_strategy": strings.TrimSpace(pullStrategy),
+					"image_pull_secrets":  pullSecrets,
+					"service_account":     serviceAccount,
+					"checkpoint_pvc":      checkpointPVC,
+				}
+			}
+			client, err := clientForNamespace(storeProvider, "")
+			if err != nil {
+				return err
+			}
+			var data any
+			requestID, err := client.RequestWithHeaders(command.Context(), http.MethodPost, "/api/v1/clusters/k8s/precheck", body, nil, &data)
+			if err != nil {
+				return err
+			}
+			return renderWriteResult(command, "cluster.k8s-precheck", requestID, data, "")
+		},
+	}
+	command.Flags().Int64Var(&hostID, "host-id", 0, "Kubernetes host ID")
+	command.Flags().StringVar(&namespace, "namespace", "", "Target namespace")
+	command.Flags().StringVar(&clusterName, "cluster-name", "", "Planned cluster name for conflict checks")
+	command.Flags().StringVar(&deploymentMode, "deployment-mode", "", "separated or hybrid")
+	command.Flags().StringVar(&image, "image", "", "SeaTunnel container image")
+	command.Flags().StringVar(&pullStrategy, "image-pull-strategy", "", "Image pull credential strategy (auto, cluster_global, manual)")
+	command.Flags().StringVar(&pullSecrets, "image-pull-secrets", "", "Comma separated pull secret names")
+	command.Flags().StringVar(&serviceAccount, "service-account", "", "Service account name")
+	command.Flags().StringVar(&checkpointPVC, "checkpoint-pvc", "", "Checkpoint PVC name")
+	command.Flags().StringVar(&requestFile, "request-file", "", "JSON file containing the complete request body")
+	return command
+}
+
+type k8sAppTemplateOptions struct {
+	name                    string
+	description             string
+	clusterCode             string
+	hostID                  int64
+	k8sNamespace            string
+	image                   string
+	version                 string
+	serviceAccount          string
+	accessMode              string
+	externalBaseURL         string
+	stxCallbackURL          string
+	enableEventChannel      bool
+	enableHazelcastRestV1   bool
+	exposeMasterNodePort    bool
+	imagePullPolicy         string
+	pullStrategy            string
+	pullSecrets             string
+	checkpointPVC           string
+	secretRef               string
+	startupTimeoutMillis    int64
+	masterCPUCores          int
+	masterMemoryMB          int
+	masterPort              int
+	masterHTTPPort          int
+	workerCount             int
+	workerCPUCores          int
+	workerMemoryMB          int
+	workerSlots             int
+	ephemeralRetentionHours int
+	javaProxyMode           string
+	javaProxyPort           int
+	javaProxyNodePort       int
+	requestFile             string
+}
+
+func addK8sAppTemplateFlags(command *cobra.Command, opts *k8sAppTemplateOptions, omitEmptyPullSecrets bool) *bodyFlagSet {
+	bindings := &bodyFlagSet{}
+	bindings.bindString(command, &opts.name, "name", "", "Template cluster name")
+	bindings.bindString(command, &opts.description, "description", "", "Template description")
+	bindings.bindString(command, &opts.clusterCode, "cluster-code", "", "Optional Kubernetes cluster code")
+	bindings.bindInt64(command, &opts.hostID, "host-id", 0, "Kubernetes host ID")
+	bindings.bindString(command, &opts.k8sNamespace, "k8s-namespace", "", "Target Kubernetes namespace", "namespace")
+	bindings.bindString(command, &opts.image, "image", "", "SeaTunnel container image")
+	bindings.bindString(command, &opts.version, "version", "", "SeaTunnel engine version")
+	bindings.bindString(command, &opts.serviceAccount, "service-account", "", "Required Application Engine ServiceAccount")
+	bindings.bindString(command, &opts.accessMode, "access-mode", "", "Kubernetes access mode (in_cluster or external)")
+	bindings.bindString(command, &opts.externalBaseURL, "external-base-url", "", "External base URL for NodePort/Ingress access")
+	bindings.bindString(command, &opts.stxCallbackURL, "stx-callback-url", "", "STX callback URL reachable from engine Pods")
+	bindings.bindBool(command, &opts.enableEventChannel, "enable-event-channel", false, "Enable template-level engine event reporting channel")
+	bindings.bindBool(command, &opts.enableHazelcastRestV1, "enable-hazelcast-rest-v1", false, "Enable Hazelcast REST V1 on Master port (5801, default on for 3.1.0, in-cluster Headless Service only without Basic Auth)")
+	bindings.bindBool(command, &opts.exposeMasterNodePort, "expose-master-node-port", false, "Expose a temporary NodePort Service (<appID>-rest) in external mode for metrics and REST access (default on in external mode; auto-deleted on job completion)")
+	bindings.bindString(command, &opts.imagePullPolicy, "image-pull-policy", "", "Image pull policy (Always, IfNotPresent, Never)")
+	bindings.bindString(command, &opts.pullStrategy, "image-pull-strategy", "", "Image pull credential strategy (auto, cluster_global, manual)")
+	bindings.bindCSV(command, &opts.pullSecrets, "image-pull-secrets", "", "Comma separated pull secret names", omitEmptyPullSecrets)
+	bindings.bindString(command, &opts.checkpointPVC, "checkpoint-pvc", "", "Optional Checkpoint PVC name")
+	bindings.bindString(command, &opts.secretRef, "secret-ref", "", "Optional existing Kubernetes Secret reference")
+	bindings.bindInt64(command, &opts.startupTimeoutMillis, "startup-timeout-millis", 0, "Application startup timeout in milliseconds")
+	bindings.bindIntAliases(command, &opts.masterCPUCores, "master-cpu", []string{"master-cpu-cores"}, 0, "Master CPU cores", "master_cpu_cores")
+	bindings.bindIntAliases(command, &opts.masterMemoryMB, "master-memory", []string{"master-memory-mb"}, 0, "Master memory in MB", "master_memory_mb")
+	bindings.bindInt(command, &opts.masterPort, "master-port", 0, "Master Hazelcast port")
+	bindings.bindInt(command, &opts.masterHTTPPort, "master-http-port", 0, "Master REST HTTP port")
+	bindings.bindInt(command, &opts.workerCount, "worker-count", 0, "Worker Pod count per job")
+	bindings.bindIntAliases(command, &opts.workerCPUCores, "worker-cpu", []string{"worker-cpu-cores"}, 0, "Worker CPU cores", "worker_cpu_cores")
+	bindings.bindIntAliases(command, &opts.workerMemoryMB, "worker-memory", []string{"worker-memory-mb"}, 0, "Worker memory in MB", "worker_memory_mb")
+	bindings.bindInt(command, &opts.workerSlots, "worker-slots", 0, "Worker execution slots")
+	bindings.bindInt(command, &opts.ephemeralRetentionHours, "ephemeral-retention-hours", 0, "Hours to retain finished ephemeral instances")
+	bindings.bindString(command, &opts.javaProxyMode, "java-proxy-mode", "", "Companion Java Proxy mode (managed, reuse_cluster, external, disabled)")
+	bindings.bindInt(command, &opts.javaProxyPort, "java-proxy-port", 0, "STX Java Proxy port (30000-32767 auto-aligns NodePort in external mode)")
+	bindings.bindInt(command, &opts.javaProxyNodePort, "java-proxy-node-port", 0, "Optional NodePort (30000-32767) override for STX Java Proxy in external mode")
+	command.Flags().StringVar(&opts.requestFile, "request-file", "", "JSON file containing the complete request body")
+	return bindings
+}
+
+func newClusterK8sAppTemplateCreateCommand(storeProvider authStoreProvider) *cobra.Command {
+	var options secureWriteOptions
+	var opts k8sAppTemplateOptions
+	var bindings *bodyFlagSet
+	command := &cobra.Command{
+		Use:   "k8s-app-template-create",
+		Short: "Create a Kubernetes Application template",
+		Long:  "Create a Kubernetes Application template cluster backed by a registered Kubernetes host. A dedicated Application Engine ServiceAccount is required.",
+		Example: "stx cluster k8s-app-template-create --name demo-app --host-id 1 --k8s-namespace seatunnel --image apache/seatunnel:3.1.0 --service-account seatunnel-application --access-mode external --confirm\n" +
+			"stx cluster k8s-app-template-create --request-file app-template.json --confirm",
+		Args: usageArgs(cobra.NoArgs),
+		RunE: func(command *cobra.Command, _ []string) error {
+			body, err := requestBodyFromFile(opts.requestFile)
+			if err != nil {
+				return err
+			}
+			if body == nil {
+				if strings.TrimSpace(opts.name) == "" || strings.TrimSpace(opts.k8sNamespace) == "" || strings.TrimSpace(opts.image) == "" || strings.TrimSpace(opts.serviceAccount) == "" || opts.hostID <= 0 {
+					return clioutput.NewError(clioutput.CodeUsage, "--name, --host-id, --k8s-namespace, --image, and --service-account are required", clioutput.ExitUsage, false)
+				}
+				body = map[string]any{}
+				if err := bindings.applyChanged(command, body); err != nil {
+					return err
+				}
+			}
+			return executeClusterWrite(command, storeProvider, "cluster.k8s-app-template-create", &options, http.MethodPost, "/api/v1/clusters/kubernetes/application-templates", body)
+		},
+	}
+	addSecureWriteFlags(command, &options)
+	bindings = addK8sAppTemplateFlags(command, &opts, true)
+	return command
+}
+
+func newClusterK8sAppTemplateUpdateCommand(storeProvider authStoreProvider) *cobra.Command {
+	var options secureWriteOptions
+	var opts k8sAppTemplateOptions
+	var bindings *bodyFlagSet
+	command := &cobra.Command{
+		Use:   "k8s-app-template-update <id>",
+		Short: "Update a Kubernetes Application template",
+		Long:  "Update a Kubernetes Application template via --request-file or field flags. When using field flags, existing template settings are fetched and merged before sending the update.",
+		Example: "stx cluster k8s-app-template-update 1 --access-mode external --worker-count 2 --confirm\n" +
+			"stx cluster k8s-app-template-update 1 --request-file app-template.json --confirm",
+		Args: usageArgs(cobra.ExactArgs(1)),
+		RunE: func(command *cobra.Command, args []string) error {
+			body, err := requestBodyFromFile(opts.requestFile)
+			if err != nil {
+				return err
+			}
+			clusterID := url.PathEscape(args[0])
+			updatePath := fmt.Sprintf("/api/v1/clusters/%s/k8s/application-template", clusterID)
+			if body != nil {
+				return executeClusterWrite(command, storeProvider, "cluster.k8s-app-template-update", &options, http.MethodPut, updatePath, body)
+			}
+			if !bindings.anyChanged(command) {
+				return clioutput.NewError(clioutput.CodeUsage, "at least one update flag or --request-file is required", clioutput.ExitUsage, false)
+			}
+			if command.Flags().Changed("host-id") && opts.hostID <= 0 {
+				return clioutput.NewError(clioutput.CodeUsage, "--host-id must be positive", clioutput.ExitUsage, false)
+			}
+
+			operationID := "cluster.k8s-app-template-update"
+			client, headers, err := prepareSecureWrite(command, storeProvider, operationID, &options, clusterOperationImpact(operationID))
+			if err != nil {
+				return err
+			}
+
+			body = map[string]any{}
+			var existing clusterTemplateSnapshot
+			_, getErr := client.Request(command.Context(), http.MethodGet, "/api/v1/clusters/"+clusterID, nil, &existing)
+			if getErr == nil {
+				populateAppTemplateRequestFromCluster(body, existing)
+			}
+			if err := bindings.applyChanged(command, body); err != nil {
+				return err
+			}
+			if getErr != nil && !hasRequiredK8sAppTemplateFields(body) {
+				return getErr
+			}
+
+			var data any
+			requestID, err := client.RequestWithHeaders(command.Context(), http.MethodPut, updatePath, body, headers, &data)
+			if err != nil {
+				return handleSecureWriteError(command, operationID, err)
+			}
+			return renderWriteResult(command, operationID, requestID, data, "")
+		},
+	}
+	addSecureWriteFlags(command, &options)
+	bindings = addK8sAppTemplateFlags(command, &opts, false)
+	return command
+}
+
+type clusterTemplateSnapshot struct {
+	Name        string         `json:"name"`
+	ClusterCode string         `json:"cluster_code"`
+	Description string         `json:"description"`
+	Version     string         `json:"version"`
+	K8sHostID   uint           `json:"k8s_host_id"`
+	Config      map[string]any `json:"config"`
+}
+
+func populateAppTemplateRequestFromCluster(body map[string]any, clusterData clusterTemplateSnapshot) {
+	if strings.TrimSpace(clusterData.Name) != "" {
+		body["name"] = strings.TrimSpace(clusterData.Name)
+	}
+	if strings.TrimSpace(clusterData.ClusterCode) != "" {
+		body["cluster_code"] = strings.TrimSpace(clusterData.ClusterCode)
+	}
+	if strings.TrimSpace(clusterData.Description) != "" {
+		body["description"] = strings.TrimSpace(clusterData.Description)
+	}
+	if strings.TrimSpace(clusterData.Version) != "" {
+		body["version"] = strings.TrimSpace(clusterData.Version)
+	}
+	if clusterData.K8sHostID > 0 {
+		body["host_id"] = clusterData.K8sHostID
+	}
+	rawApp, ok := clusterData.Config["kubernetes_application"].(map[string]any)
+	if !ok {
+		return
+	}
+	for key, value := range rawApp {
+		if key == "java_proxy" {
+			if proxy, ok := value.(map[string]any); ok {
+				copyNonNilMapField(body, "java_proxy_mode", proxy["mode"])
+				copyNonNilMapField(body, "java_proxy_reuse_cluster_id", proxy["reuse_cluster_id"])
+				copyNonNilMapField(body, "java_proxy_jvm_opts", proxy["jvm_opts"])
+				copyNonNilMapField(body, "java_proxy_external_url", proxy["external_url"])
+				copyNonNilMapField(body, "java_proxy_port", proxy["port"])
+				copyNonNilMapField(body, "java_proxy_node_port", proxy["node_port"])
+			}
+			continue
+		}
+		body[key] = value
 	}
 }
 
-func setChangedInt(command *cobra.Command, body map[string]any, flagName string, value int) {
-	if command.Flags().Changed(flagName) {
-		body[strings.ReplaceAll(flagName, "-", "_")] = value
+func copyNonNilMapField(dst map[string]any, key string, value any) {
+	if value != nil {
+		dst[key] = value
 	}
+}
+
+func hasRequiredK8sAppTemplateFields(body map[string]any) bool {
+	for _, key := range []string{"name", "namespace", "image", "service_account"} {
+		text, _ := body[key].(string)
+		if strings.TrimSpace(text) == "" {
+			return false
+		}
+	}
+	switch v := body["host_id"].(type) {
+	case int64:
+		return v > 0
+	case uint:
+		return v > 0
+	case int:
+		return v > 0
+	case float64:
+		return v > 0
+	default:
+		return false
+	}
+}
+
+func newClusterK8sAppPrecheckCommand(storeProvider authStoreProvider) *cobra.Command {
+	var hostID int64
+	var templateClusterID uint
+	var exposeMasterNodePort bool
+	var k8sNamespace, image, serviceAccount, checkpointPVC, pullStrategy, pullSecrets, requestFile string
+	command := &cobra.Command{
+		Use:     "k8s-app-precheck",
+		Short:   "Precheck Kubernetes Application submission readiness",
+		Example: "stx cluster k8s-app-precheck --host-id 1 --k8s-namespace default --service-account seatunnel-application",
+		Args:    usageArgs(cobra.NoArgs),
+		RunE: func(command *cobra.Command, _ []string) error {
+			body, err := requestBodyFromFile(requestFile)
+			if err != nil {
+				return err
+			}
+			if body == nil {
+				if hostID <= 0 {
+					return clioutput.NewError(clioutput.CodeUsage, "--host-id is required", clioutput.ExitUsage, false)
+				}
+				body = map[string]any{
+					"host_id":             hostID,
+					"namespace":           strings.TrimSpace(k8sNamespace),
+					"image":               strings.TrimSpace(image),
+					"service_account":     strings.TrimSpace(serviceAccount),
+					"checkpoint_pvc":      strings.TrimSpace(checkpointPVC),
+					"image_pull_strategy": strings.TrimSpace(pullStrategy),
+				}
+				if secrets := splitCSVFlags(pullSecrets); len(secrets) > 0 {
+					body["image_pull_secrets"] = secrets
+				}
+				if command.Flags().Changed("expose-master-node-port") {
+					body["expose_master_node_port"] = exposeMasterNodePort
+				}
+				if command.Flags().Changed("template-cluster-id") && templateClusterID > 0 {
+					body["template_cluster_id"] = templateClusterID
+				}
+			}
+			client, err := clientForNamespace(storeProvider, "")
+			if err != nil {
+				return err
+			}
+			var data any
+			requestID, err := client.RequestWithHeaders(command.Context(), http.MethodPost, "/api/v1/clusters/k8s/application-precheck", body, nil, &data)
+			if err != nil {
+				return err
+			}
+			return renderWriteResult(command, "cluster.k8s-app-precheck", requestID, data, "")
+		},
+	}
+	command.Flags().Int64Var(&hostID, "host-id", 0, "Kubernetes host ID")
+	command.Flags().StringVar(&k8sNamespace, "k8s-namespace", "", "Target Kubernetes namespace")
+	command.Flags().StringVar(&image, "image", "", "SeaTunnel container image")
+	command.Flags().StringVar(&serviceAccount, "service-account", "", "Required Application Engine ServiceAccount")
+	command.Flags().StringVar(&checkpointPVC, "checkpoint-pvc", "", "Optional Checkpoint PVC name")
+	command.Flags().StringVar(&pullStrategy, "image-pull-strategy", "", "Image pull credential strategy (auto, cluster_global, manual)")
+	command.Flags().StringVar(&pullSecrets, "image-pull-secrets", "", "Comma separated pull secret names")
+	command.Flags().BoolVar(&exposeMasterNodePort, "expose-master-node-port", false, "Check services delete RBAC required to reclaim temporary <appID>-rest NodePort Services")
+	command.Flags().UintVar(&templateClusterID, "template-cluster-id", 0, "Optional existing Application template cluster ID to inherit expose_master_node_port setting")
+	command.Flags().StringVar(&requestFile, "request-file", "", "JSON file containing the complete request body")
+	return command
+}
+
+func splitCSVFlags(raw string) []string {
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
+}
+
+func newClusterK8sEphemeralCleanupCommand(storeProvider authStoreProvider) *cobra.Command {
+	var options secureWriteOptions
+	var parentClusterID, clusterID uint
+	var olderThanHours int
+	var onlyExpired, all, deleteK8sJobs bool
+	var requestFile string
+	command := &cobra.Command{
+		Use:   "k8s-ephemeral-cleanup",
+		Short: "Clean up finished ephemeral Kubernetes Application instances",
+		Long: "Clean up terminal auto-registered Kubernetes Application instances. " +
+			"By default, only expired instances (only_expired=true) are removed. " +
+			"Specify --older-than-hours to filter by finished age, or pass --all to clean every terminal instance.",
+		Example: "stx cluster k8s-ephemeral-cleanup --confirm\n" +
+			"stx cluster k8s-ephemeral-cleanup --parent-cluster-id 18 --older-than-hours 24 --confirm\n" +
+			"stx cluster k8s-ephemeral-cleanup --all --confirm",
+		Args: usageArgs(cobra.NoArgs),
+		RunE: func(command *cobra.Command, _ []string) error {
+			body, err := requestBodyFromFile(requestFile)
+			if err != nil {
+				return err
+			}
+			if body == nil {
+				body = map[string]any{}
+				parentChanged := command.Flags().Changed("parent-cluster-id")
+				clusterChanged := command.Flags().Changed("cluster-id")
+				if parentChanged && parentClusterID == 0 {
+					return clioutput.NewError(clioutput.CodeUsage, "--parent-cluster-id must be positive", clioutput.ExitUsage, false)
+				}
+				if clusterChanged && clusterID == 0 {
+					return clioutput.NewError(clioutput.CodeUsage, "--cluster-id must be positive", clioutput.ExitUsage, false)
+				}
+				if parentChanged && clusterChanged && parentClusterID != clusterID {
+					return clioutput.NewError(clioutput.CodeUsage, "--parent-cluster-id and --cluster-id must match when both are provided", clioutput.ExitUsage, false)
+				}
+				resolvedParentID := parentClusterID
+				if !parentChanged && clusterChanged {
+					resolvedParentID = clusterID
+				}
+				if resolvedParentID > 0 {
+					body["parent_cluster_id"] = resolvedParentID
+				}
+
+				olderChanged := command.Flags().Changed("older-than-hours")
+				if olderChanged && olderThanHours <= 0 {
+					return clioutput.NewError(clioutput.CodeUsage, "--older-than-hours must be positive", clioutput.ExitUsage, false)
+				}
+				onlyExpiredChanged := command.Flags().Changed("only-expired")
+				if all && (olderChanged || (onlyExpiredChanged && onlyExpired)) {
+					return clioutput.NewError(clioutput.CodeUsage, "--all cannot be combined with --older-than-hours or --only-expired=true", clioutput.ExitUsage, false)
+				}
+				if olderChanged {
+					body["older_than_hours"] = olderThanHours
+				}
+				switch {
+				case onlyExpiredChanged:
+					body["only_expired"] = onlyExpired
+				case all:
+					body["only_expired"] = false
+				case !olderChanged:
+					body["only_expired"] = true
+				}
+				if command.Flags().Changed("delete-k8s-jobs") {
+					body["delete_k8s_jobs"] = deleteK8sJobs
+				}
+			}
+			return executeClusterWrite(command, storeProvider, "cluster.k8s-ephemeral-cleanup", &options, http.MethodPost, "/api/v1/clusters/k8s/ephemeral/cleanup", body)
+		},
+	}
+	addSecureWriteFlags(command, &options)
+	command.Flags().UintVar(&parentClusterID, "parent-cluster-id", 0, "Optional parent template cluster ID to scope cleanup")
+	command.Flags().UintVar(&clusterID, "cluster-id", 0, "Alias of --parent-cluster-id to scope cleanup to one template cluster")
+	command.Flags().IntVar(&olderThanHours, "older-than-hours", 0, "Optional minimum finished age in hours before cleanup")
+	command.Flags().BoolVar(&onlyExpired, "only-expired", false, "Restrict cleanup to instances past retention hours (defaults to true unless --older-than-hours or --all is passed)")
+	command.Flags().BoolVar(&all, "all", false, "Clean up all finished ephemeral instances regardless of retention hours")
+	command.Flags().BoolVar(&deleteK8sJobs, "delete-k8s-jobs", false, "Also delete Kubernetes Job resources for cleaned instances")
+	command.Flags().StringVar(&requestFile, "request-file", "", "JSON file containing the complete request body")
+	return command
 }

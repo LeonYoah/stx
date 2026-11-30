@@ -23,12 +23,15 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/LeonYoah/stx/internal/apps/audit"
 	"github.com/LeonYoah/stx/internal/apps/auth"
 	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
+	"github.com/LeonYoah/stx/internal/pkg/infra"
+	"github.com/LeonYoah/stx/internal/pkg/k8s"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
@@ -154,8 +157,6 @@ func TestDeleteClusterRequiresR2ConfirmationForWeb(t *testing.T) {
 		t.Fatalf("cluster must remain after confirmation challenge: %v", err)
 	}
 
-	// 取消：拿到 confirmation_id 后不发第二次请求，资源仍在。
-	// Cancel: after receiving confirmation_id, skipping the second request leaves the resource.
 	if _, err := env.svc.Get(t.Context(), env.cluster.ID); err != nil {
 		t.Fatalf("cancel must not delete: %v", err)
 	}
@@ -232,8 +233,6 @@ func TestRemoveNodeRequiresR2Confirmation(t *testing.T) {
 
 func TestDeleteClusterPropagatesRunningConflictAfterConfirm(t *testing.T) {
 	env := newDeleteConfirmEnv(t)
-	// 去掉节点，避免拓扑钩子按节点状态把集群写回 stopped。
-	// Drop nodes so topology hooks cannot rewrite the cluster back to stopped from node status.
 	if err := env.svc.repo.RemoveNode(t.Context(), env.node.ID); err != nil {
 		t.Fatalf("remove fixture node: %v", err)
 	}
@@ -250,5 +249,113 @@ func TestDeleteClusterPropagatesRunningConflictAfterConfirm(t *testing.T) {
 	}
 	if _, err := env.svc.Get(t.Context(), env.cluster.ID); err != nil {
 		t.Fatalf("running cluster must remain: %v", err)
+	}
+}
+
+func parseConfirmationImpact(t *testing.T, body []byte) string {
+	t.Helper()
+	var payload struct {
+		Data struct {
+			Impact string `json:"impact"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil || payload.Data.Impact == "" {
+		t.Fatalf("confirmation impact payload: err=%v body=%s", err, string(body))
+	}
+	return payload.Data.Impact
+}
+
+func TestDeleteClusterConfirmationImpactDistinguishesK8sAndBareMetal(t *testing.T) {
+	env := newDeleteConfirmEnv(t)
+
+	bareResp := performClusterDeleteRequest(env.router, http.MethodDelete, fmt.Sprintf("/clusters/%d?force_delete=true", env.cluster.ID), "impact-bare-1", "", true, "web")
+	if bareResp.Code != http.StatusPreconditionRequired {
+		t.Fatalf("expected 428 for bare metal delete, got %d: %s", bareResp.Code, bareResp.Body.String())
+	}
+	bareImpact := parseConfirmationImpact(t, bareResp.Body.Bytes())
+	if !strings.Contains(bareImpact, "Agent") || !strings.Contains(bareImpact, "安装目录") {
+		t.Fatalf("expected bare-metal delete impact to mention Agent install dir, got %q", bareImpact)
+	}
+
+	hostID := uint(1)
+	k8sDeployed := &Cluster{
+		Name:           "k8s-deployed-impact",
+		DeploymentMode: DeploymentModeSeparated,
+		Status:         ClusterStatusRunning,
+		InfraType:      string(infra.TypeK8sSession),
+		K8sHostID:      &hostID,
+		Config: ClusterConfig{
+			"kubernetes": map[string]any{
+				"host_id":           1,
+				"namespace":         "seatunnel",
+				"management_source": string(k8s.ManagementSourceSTXDeployed),
+			},
+		},
+	}
+	if err := env.svc.repo.Create(t.Context(), k8sDeployed); err != nil {
+		t.Fatalf("create k8s deployed cluster: %v", err)
+	}
+	k8sDeployedResp := performClusterDeleteRequest(env.router, http.MethodDelete, fmt.Sprintf("/clusters/%d?force_delete=true", k8sDeployed.ID), "impact-k8s-dep-1", "", true, "web")
+	if k8sDeployedResp.Code != http.StatusPreconditionRequired {
+		t.Fatalf("expected 428 for k8s deployed delete, got %d: %s", k8sDeployedResp.Code, k8sDeployedResp.Body.String())
+	}
+	k8sDeployedImpact := parseConfirmationImpact(t, k8sDeployedResp.Body.Bytes())
+	if strings.Contains(k8sDeployedImpact, "Agent") || strings.Contains(k8sDeployedImpact, "安装目录") {
+		t.Fatalf("k8s deployed delete impact must not mention bare-metal Agent install dir, got %q", k8sDeployedImpact)
+	}
+	if !strings.Contains(k8sDeployedImpact, "Kubernetes") || !strings.Contains(k8sDeployedImpact, "StatefulSet") {
+		t.Fatalf("expected k8s deployed delete impact to describe Kubernetes resources, got %q", k8sDeployedImpact)
+	}
+
+	k8sAdopted := &Cluster{
+		Name:           "k8s-adopted-impact",
+		DeploymentMode: DeploymentModeHybrid,
+		Status:         ClusterStatusRunning,
+		InfraType:      string(infra.TypeK8sSession),
+		K8sHostID:      &hostID,
+		Config: ClusterConfig{
+			"kubernetes": map[string]any{
+				"host_id":           1,
+				"namespace":         "seatunnel",
+				"management_source": string(k8s.ManagementSourceAdopted),
+			},
+		},
+	}
+	if err := env.svc.repo.Create(t.Context(), k8sAdopted); err != nil {
+		t.Fatalf("create k8s adopted cluster: %v", err)
+	}
+	k8sAdoptedResp := performClusterDeleteRequest(env.router, http.MethodDelete, fmt.Sprintf("/clusters/%d", k8sAdopted.ID), "impact-k8s-adopt-1", "", true, "web")
+	if k8sAdoptedResp.Code != http.StatusPreconditionRequired {
+		t.Fatalf("expected 428 for k8s adopted delete, got %d: %s", k8sAdoptedResp.Code, k8sAdoptedResp.Body.String())
+	}
+	k8sAdoptedImpact := parseConfirmationImpact(t, k8sAdoptedResp.Body.Bytes())
+	if strings.Contains(k8sAdoptedImpact, "Agent") || strings.Contains(k8sAdoptedImpact, "安装目录") {
+		t.Fatalf("k8s adopted delete impact must not mention bare-metal Agent install dir, got %q", k8sAdoptedImpact)
+	}
+	if !strings.Contains(k8sAdoptedImpact, "解绑") || !strings.Contains(k8sAdoptedImpact, "STX Java Proxy") {
+		t.Fatalf("expected k8s adopted delete impact to describe unbinding and proxy cleanup, got %q", k8sAdoptedImpact)
+	}
+
+	k8sAppTpl := &Cluster{
+		Name:           "k8s-app-tpl-impact",
+		DeploymentMode: DeploymentModeSeparated,
+		Status:         ClusterStatusRunning,
+		InfraType:      string(infra.TypeK8sAppTemplate),
+		K8sHostID:      &hostID,
+		Config:         ClusterConfig{},
+	}
+	if err := env.svc.repo.Create(t.Context(), k8sAppTpl); err != nil {
+		t.Fatalf("create k8s app template: %v", err)
+	}
+	k8sAppTplResp := performClusterDeleteRequest(env.router, http.MethodDelete, fmt.Sprintf("/clusters/%d", k8sAppTpl.ID), "impact-k8s-app-1", "", true, "web")
+	if k8sAppTplResp.Code != http.StatusPreconditionRequired {
+		t.Fatalf("expected 428 for k8s app template delete, got %d: %s", k8sAppTplResp.Code, k8sAppTplResp.Body.String())
+	}
+	k8sAppTplImpact := parseConfirmationImpact(t, k8sAppTplResp.Body.Bytes())
+	if strings.Contains(k8sAppTplImpact, "Agent") || strings.Contains(k8sAppTplImpact, "安装目录") {
+		t.Fatalf("k8s app template delete impact must not mention bare-metal Agent install dir, got %q", k8sAppTplImpact)
+	}
+	if !strings.Contains(k8sAppTplImpact, "Application") {
+		t.Fatalf("expected k8s app template delete impact to mention Application template, got %q", k8sAppTplImpact)
 	}
 }

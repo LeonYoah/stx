@@ -23,6 +23,8 @@ import (
 	"time"
 
 	"github.com/LeonYoah/stx/internal/apps/cluster"
+	"github.com/LeonYoah/stx/internal/pkg/infra"
+	"github.com/LeonYoah/stx/internal/pkg/k8s"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -282,4 +284,72 @@ func TestGetSeatunnelErrorGroupDetailScopesEventsAndEnrichesHostDisplay(t *testi
 	assert.Equal(t, uint(1), detail.Events[0].ClusterID)
 	assert.Equal(t, "worker-a", detail.Events[0].HostName)
 	assert.Equal(t, "10.0.0.21", detail.Events[0].HostIP)
+}
+
+func TestGetWorkspaceBootstrap_ReturnsInfraTypeAndSupportedResources(t *testing.T) {
+	now := time.Now().UTC()
+	bmCluster := &cluster.Cluster{ID: 11, Name: "bm-1", InfraType: ""}
+	sessCluster := newK8sSessionClusterFixture(14, 15, "sess-1", "sess1", "seatunnel-sess")
+	appTpl := newK8sAppTemplateClusterFixture(16, 15, "app-tpl-1", "apptpl1", "seatunnel-app", k8s.ConfigSourceImageDefault, "")
+	appInst := newK8sAppInstanceClusterFixture(17, 16, 15, 20, "seatunnel-app", "st-app-17", cluster.ClusterStatusError, now, "")
+
+	clusters := &fakeMultiClusterReader{
+		clusters: []*cluster.Cluster{bmCluster, sessCluster, appTpl, appInst},
+	}
+	svc := NewServiceWithRepository(nil, clusters, nil, nil)
+
+	appInstID := uint(17)
+	data, err := svc.GetWorkspaceBootstrap(t.Context(), &WorkspaceBootstrapRequest{
+		ClusterID: &appInstID,
+		Source:    "cluster_detail",
+	})
+	require.NoError(t, err)
+	localized := localizeWorkspaceBootstrapData(data, DiagnosticLanguageEN)
+	require.NotNil(t, localized)
+
+	byID := make(map[uint]*ClusterOption, len(localized.ClusterOptions))
+	for _, opt := range localized.ClusterOptions {
+		byID[opt.ClusterID] = opt
+	}
+
+	require.Contains(t, byID, uint(11))
+	assert.Equal(t, string(infra.TypeBareMetal), byID[11].InfraType)
+	assert.Equal(t, []DiagnosticResourceCode{
+		DiagnosticResourceErrorContext,
+		DiagnosticResourceProcessEvents,
+		DiagnosticResourceAlertSnapshot,
+		DiagnosticResourceConfig,
+		DiagnosticResourceLogSample,
+		DiagnosticResourceThreadDump,
+		DiagnosticResourceJVMDump,
+	}, byID[11].SupportedResources)
+
+	require.Contains(t, byID, uint(14))
+	assert.Equal(t, string(infra.TypeK8sSession), byID[14].InfraType)
+	assert.Equal(t, []DiagnosticResourceCode{
+		DiagnosticResourceErrorContext,
+		DiagnosticResourceProcessEvents,
+		DiagnosticResourceAlertSnapshot,
+		DiagnosticResourceConfig,
+		DiagnosticResourceLogSample,
+	}, byID[14].SupportedResources)
+
+	require.Contains(t, byID, uint(16))
+	assert.Equal(t, string(infra.TypeK8sAppTemplate), byID[16].InfraType)
+	assert.Equal(t, []DiagnosticResourceCode{
+		DiagnosticResourceErrorContext,
+		DiagnosticResourceProcessEvents,
+		DiagnosticResourceAlertSnapshot,
+		DiagnosticResourceConfig,
+	}, byID[16].SupportedResources)
+
+	require.Contains(t, byID, uint(17))
+	assert.Equal(t, string(infra.TypeK8sAppInstance), byID[17].InfraType)
+	assert.Equal(t, []DiagnosticResourceCode{
+		DiagnosticResourceErrorContext,
+		DiagnosticResourceProcessEvents,
+		DiagnosticResourceAlertSnapshot,
+		DiagnosticResourceConfig,
+		DiagnosticResourceLogSample,
+	}, byID[17].SupportedResources)
 }

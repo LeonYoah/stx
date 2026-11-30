@@ -90,8 +90,6 @@ const baseStatus = {
   nodes: [],
 };
 
-// CJK 检测：断言英文环境下不出现中文字符（无中英混排）。
-// CJK detector: asserts the English locale shows no Chinese characters (no mixed-language output).
 const CJK_RE = /[\u3400-\u9fff\uf900-\ufaff]/;
 
 describe('ClusterOverviewTab', () => {
@@ -286,8 +284,6 @@ describe('ClusterOverviewTab', () => {
       '节点 ada 的 SeaTunnel 引擎未就绪：coordinatorService is null',
     );
     expect(alert).toHaveTextContent('节点 worker-b 离线');
-    // 中文环境不得出现英文半句（无中英混排）。
-    // The zh locale must not surface the English half (no mixed-language output).
     expect(alert.textContent).not.toContain('engine on node');
     expect(alert.textContent).not.toContain('is offline');
   });
@@ -360,5 +356,282 @@ describe('ClusterOverviewTab', () => {
       'SeaTunnel process on node ada is not running (status: stopped)',
     );
     expect(alert.textContent ?? '').not.toMatch(CJK_RE);
+  });
+
+  it('K8s Session 集群展示当前镜像并按 master_http_port 判断 Web UI 状态', () => {
+    const k8sCluster: ClusterInfo = {
+      ...baseCluster,
+      id: 14,
+      name: 'e2e-session',
+      cluster_code: 'e2e-session',
+      infra_type: 'kubernetes_session',
+      deployment_mode: DeploymentMode.SEPARATED,
+      config: {
+        kubernetes: {
+          image: 'apache/seatunnel:3.1.0-e2e-upgrade',
+          namespace: 'seatunnel-e2e-session',
+          master_service_name: 'e2esess-master',
+          master_http_port: 8080,
+          hazelcast_port: 5801,
+        },
+      },
+    };
+
+    const {unmount} = render(
+      <NextIntlClientProvider locale='zh' messages={zhMessages}>
+        <ClusterOverviewTab
+          cluster={k8sCluster}
+          clusterStatus={{...baseStatus, cluster_id: 14}}
+          {...baseTabProps}
+          nodes={[]}
+          webUINode={null}
+          k8sPods={[]}
+        />
+      </NextIntlClientProvider>,
+    );
+
+    expect(
+      screen.getByTestId('cluster-overview-k8s-image').textContent,
+    ).toContain('apache/seatunnel:3.1.0-e2e-upgrade');
+    expect(
+      screen.getByTestId('cluster-overview-webui-status').textContent,
+    ).toBe(zhMessages.common.enabled);
+    unmount();
+
+    const k8sHttpDisabledCluster: ClusterInfo = {
+      ...k8sCluster,
+      config: {
+        kubernetes: {
+          image: 'apache/seatunnel:3.1.0',
+          namespace: 'seatunnel-e2e-session',
+          master_http_port: 0,
+          hazelcast_port: 5801,
+        },
+      },
+    };
+
+    render(
+      <NextIntlClientProvider locale='zh' messages={zhMessages}>
+        <ClusterOverviewTab
+          cluster={k8sHttpDisabledCluster}
+          clusterStatus={{...baseStatus, cluster_id: 14}}
+          {...baseTabProps}
+          nodes={[]}
+          webUINode={null}
+          k8sPods={[]}
+        />
+      </NextIntlClientProvider>,
+    );
+
+    expect(
+      screen.getByTestId('cluster-overview-webui-status').textContent,
+    ).toBe(zhMessages.cluster.httpDisabled);
+  });
+
+  it('K8s App Template 隐藏 Web UI 行、展示就绪与镜像默认配置且不显示 0/0 节点', () => {
+    const appTemplate: ClusterInfo = {
+      ...baseCluster,
+      id: 21,
+      name: 'ui-e2e-app',
+      cluster_code: 'ui-e2e-app',
+      infra_type: 'kubernetes_application_template',
+      deployment_mode: DeploymentMode.SEPARATED,
+      node_count: 0,
+      online_nodes: 0,
+      health_status: 'healthy',
+      config: {
+        kubernetes_application: {
+          image: 'apache/seatunnel:2.3.13',
+          namespace: 'seatunnel-app-ns',
+          config_source: {mode: 'image_default'},
+        },
+      },
+    };
+
+    render(
+      <NextIntlClientProvider locale='zh' messages={zhMessages}>
+        <ClusterOverviewTab
+          cluster={appTemplate}
+          clusterStatus={{
+            cluster_id: 21,
+            cluster_name: 'ui-e2e-app',
+            status: ClusterStatus.STOPPED,
+            health_status: HealthStatus.HEALTHY,
+            total_nodes: 0,
+            online_nodes: 0,
+            offline_nodes: 0,
+            running_nodes: 0,
+            health_reasons: [],
+            nodes: [],
+          }}
+          {...baseTabProps}
+          nodes={[]}
+          webUINode={null}
+          k8sPods={[]}
+          stxJavaProxy={{
+            cluster_id: 21,
+            managed: true,
+            running: true,
+            healthy: true,
+            message: '',
+          }}
+        />
+      </NextIntlClientProvider>,
+    );
+
+    expect(
+      screen.queryByTestId('cluster-overview-webui-status'),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByText(zhMessages.cluster.k8s.appTemplateReadyStatus),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(zhMessages.cluster.k8s.appTemplateNoNodesShort),
+    ).toBeInTheDocument();
+    expect(
+      screen.getAllByText(zhMessages.cluster.k8s.configSource_image_default)
+        .length,
+    ).toBeGreaterThanOrEqual(1);
+    expect(screen.queryByText(zhMessages.cluster.noNodes)).not.toBeInTheDocument();
+  });
+
+  it('shows ephemeral App runtime pods hint instead of template hint and uses real health status on terminal app instance', () => {
+    render(
+      <NextIntlClientProvider locale='zh' messages={zhMessages}>
+        <ClusterOverviewTab
+          cluster={{
+            ...baseCluster,
+            id: 23,
+            name: 'app-run-finished',
+            cluster_code: 'app-run-finished',
+            infra_type: 'kubernetes_application_instance',
+            status: ClusterStatus.ERROR,
+            health_status: HealthStatus.UNHEALTHY,
+            config: {
+              kubernetes_application: {
+                image: 'apache/seatunnel:3.1.0',
+                namespace: 'seatunnel-app-ns',
+              },
+            },
+          }}
+          clusterStatus={{
+            cluster_id: 23,
+            cluster_name: 'app-run-finished',
+            status: ClusterStatus.ERROR,
+            health_status: HealthStatus.UNHEALTHY,
+            total_nodes: 0,
+            online_nodes: 0,
+            offline_nodes: 0,
+            nodes: [],
+          }}
+          {...baseTabProps}
+          nodes={[]}
+          webUINode={null}
+          k8sPods={[]}
+          isReadOnly={true}
+        />
+      </NextIntlClientProvider>,
+    );
+
+    expect(
+      screen.getByText(zhMessages.cluster.k8s.appInstanceNoRuntimePodsHint),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(zhMessages.cluster.k8s.appTemplateNoPersistentNodesHint),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(zhMessages.cluster.k8s.appTemplateReadyStatus),
+    ).not.toBeInTheDocument();
+  });
+
+  it('renders Succeeded K8s pods as emerald and Running not-ready pods as amber in overview list', () => {
+    render(
+      <NextIntlClientProvider locale='zh' messages={zhMessages}>
+        <ClusterOverviewTab
+          cluster={{
+            ...baseCluster,
+            id: 24,
+            name: 'app-run-pods',
+            cluster_code: 'app-run-pods',
+            infra_type: 'kubernetes_application_instance',
+            status: ClusterStatus.RUNNING,
+            health_status: HealthStatus.HEALTHY,
+            config: {
+              kubernetes_application: {
+                image: 'apache/seatunnel:3.1.0',
+                namespace: 'seatunnel-app-ns',
+              },
+            },
+          }}
+          clusterStatus={{
+            cluster_id: 24,
+            cluster_name: 'app-run-pods',
+            status: ClusterStatus.RUNNING,
+            health_status: HealthStatus.HEALTHY,
+            total_nodes: 0,
+            online_nodes: 0,
+            offline_nodes: 0,
+            nodes: [],
+          }}
+          {...baseTabProps}
+          nodes={[]}
+          webUINode={null}
+          k8sPods={[
+            {
+              name: 'pod-succeeded',
+              role: 'master',
+              ready: false,
+              phase: 'Succeeded',
+              pod_ip: '10.244.0.10',
+              node_name: 'k8s-node-1',
+              restarts: 0,
+              workload_kind: 'Job',
+              workload_name: 'pod-succeeded',
+            },
+            {
+              name: 'pod-running-ready',
+              role: 'worker',
+              ready: true,
+              phase: 'Running',
+              pod_ip: '10.244.0.11',
+              node_name: 'k8s-node-1',
+              restarts: 0,
+              workload_kind: 'Job',
+              workload_name: 'pod-running-ready',
+            },
+            {
+              name: 'pod-running-not-ready',
+              role: 'worker',
+              ready: false,
+              phase: 'Running',
+              pod_ip: '10.244.0.12',
+              node_name: 'k8s-node-1',
+              restarts: 0,
+              workload_kind: 'Job',
+              workload_name: 'pod-running-not-ready',
+            },
+            {
+              name: 'pod-failed',
+              role: 'worker',
+              ready: false,
+              phase: 'Failed',
+              pod_ip: '10.244.0.13',
+              node_name: 'k8s-node-1',
+              restarts: 1,
+              workload_kind: 'Job',
+              workload_name: 'pod-failed',
+            },
+          ]}
+        />
+      </NextIntlClientProvider>,
+    );
+
+    expect(screen.getByText('Succeeded')).toHaveClass('bg-emerald-500/10');
+    expect(screen.getByText('Succeeded')).not.toHaveClass('bg-rose-500/10');
+    expect(screen.getByText(zhMessages.cluster.k8s.filterReady)).toHaveClass(
+      'bg-emerald-500/10',
+    );
+    expect(screen.getByText('Running')).toHaveClass('bg-amber-500/10');
+    expect(screen.getByText('Failed')).toHaveClass('bg-rose-500/10');
   });
 });

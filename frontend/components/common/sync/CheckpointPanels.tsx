@@ -106,6 +106,8 @@ import {
 } from './sync-studio-utils';
 import {formatDateTimeTz} from '@/lib/timezone';
 import {CopyButton} from '@/components/arc/copy-button/copy-button';
+import {supportsAppMasterHttpV2} from '@/lib/seatunnel-version';
+import {isCheckpointTerminalStatus} from '@/lib/sync-snapshots';
 
 const MonacoEditor = dynamic(() => import('@monaco-editor/react'), {
   ssr: false,
@@ -219,8 +221,6 @@ export function PreviewWorkspacePanel({
 }) {
   const t = useTranslations('workbenchStudio');
   const [previewScriptOpen, setPreviewScriptOpen] = useState(false);
-  // 记住数据集栏的占比，刷新预览时不要把人拖过的宽度复位。
-  // Remember the dataset pane share so a preview refresh does not reset a dragged width.
   const [datasetShare] = useState(readPreviewDatasetShare);
 
   if (!job) {
@@ -236,9 +236,6 @@ export function PreviewWorkspacePanel({
     null;
   const columns = activeDataset?.columns || [];
   const rows = (activeDataset?.rows || []) as Array<Record<string, unknown>>;
-  // 预览脚本只认 previewSnapshot：列表摘要行的 result_preview 已不含 preview_content / content_format。
-  // The preview script comes from previewSnapshot only: a list summary row's result_preview no longer
-  // carries preview_content / content_format.
   const previewContent =
     typeof previewSnapshot?.injected_script === 'string' &&
     previewSnapshot.injected_script
@@ -257,8 +254,6 @@ export function PreviewWorkspacePanel({
 
   return (
     <div className='studio-preview-split'>
-      {/* 左右栏用 Arc ResizablePanels：拖动分隔条改宽度，拖过最小宽度或按 Enter 收起。 */}
-      {/* Arc ResizablePanels: drag the divider to resize, and drag past the minimum or press Enter to collapse. */}
       <ResizablePanels
         label={t('preview')}
         onLayoutChange={rememberPreviewDatasetShare}
@@ -406,7 +401,6 @@ export function CheckpointWorkspacePanel({
   loading?: boolean;
   checkpointFiles: RuntimeStorageListItem[];
   checkpointFilesLoading?: boolean;
-  /** Checkpoint 文件「检查」依赖工作台编辑器与自定义变量；不传（工作台外）时操作列回退为「在工作台中检查」链接。/ Checkpoint file inspection needs the workbench editor and custom variables; when omitted (outside the workbench) the action column falls back to an "inspect in workbench" link. */
   onInspectCheckpointFile?: (path: string) => void;
   inspectLoadingPath?: string | null;
   onRefresh: () => void;
@@ -441,8 +435,6 @@ export function CheckpointWorkspacePanel({
     [checkpointSnapshot?.history],
   );
 
-  // 检查点历史状态过滤（全部 / 仅完成 / 仅失败）
-  // Checkpoint history status filter (All / Completed only / Failed only)
   const [statusFilter, setStatusFilter] = useState<
     'ALL' | 'COMPLETED' | 'FAILED'
   >('ALL');
@@ -464,8 +456,6 @@ export function CheckpointWorkspacePanel({
     [history],
   );
 
-  // 提取最近 24 次历史快照用于 Sparkline 脉冲波形
-  // Extract recent 24 history snapshots for sparkline pulse bar
   const recentHistory = useMemo(() => {
     const sorted = [...history].reverse().slice(-24);
     const maxDur = Math.max(
@@ -501,6 +491,45 @@ export function CheckpointWorkspacePanel({
         pipelines[0]
       : pipelines[0];
 
+  const submitSpecObj = (job.submit_spec ?? {}) as Record<string, unknown>;
+  const isK8sApp =
+    submitSpecObj['execution_backend'] === 'kubernetes_application';
+  const engineApiMode = String(submitSpecObj['engine_api_mode'] || '')
+    .trim()
+    .toLowerCase();
+  const engineVersion = String(submitSpecObj['engine_version'] || '').trim();
+  const emptyReason = String(checkpointSnapshot?.empty_reason || '')
+    .trim()
+    .toLowerCase();
+  const effectiveStatus = String(
+    checkpointSnapshot?.status || job.status || '',
+  ).trim();
+  const isAppV1Or31 =
+    isK8sApp &&
+    (engineApiMode === 'v1' ||
+      emptyReason === 'checkpoint_v1_unsupported' ||
+      emptyReason === 'checkpoint_endpoint_unreachable' ||
+      (Boolean(engineVersion) && !supportsAppMasterHttpV2(engineVersion)));
+  const isFinishedUnavailable =
+    emptyReason === 'checkpoint_job_finished' ||
+    (checkpointSnapshot?.available === false &&
+      isCheckpointTerminalStatus(effectiveStatus) &&
+      !isAppV1Or31);
+  const emptyTitleText =
+    checkpointSnapshot?.message ||
+    (isAppV1Or31
+      ? t('checkpointK8sAppV1Title')
+      : isFinishedUnavailable
+        ? t('checkpointFinishedTitle')
+        : checkpointSnapshot?.available === false
+          ? t('checkpointUnavailableTitle')
+          : t('checkpointEmpty'));
+  const emptyGuideText = isAppV1Or31
+    ? t('checkpointK8sAppV1Guide')
+    : isFinishedUnavailable
+      ? t('checkpointFinishedGuide')
+      : t('checkpointEmptyGuide');
+
   return (
     <div className='flex h-full min-h-0 flex-col gap-2.5 overflow-hidden'>
       {loading ? (
@@ -509,13 +538,17 @@ export function CheckpointWorkspacePanel({
           {t('loadingCheckpoint')}
         </div>
       ) : checkpointSnapshot?.empty_reason ||
+        checkpointSnapshot?.available === false ||
         (pipelines.length === 0 && history.length === 0) ? (
-        <div className='flex min-h-0 flex-1 flex-col items-center justify-center p-6 text-center'>
+        <div
+          className='flex min-h-0 flex-1 flex-col items-center justify-center p-6 text-center'
+          data-testid='checkpoint-empty-state'
+        >
           <div className='max-w-md space-y-3 rounded-xl border border-dashed border-border/60 bg-muted/20 p-5 text-left'>
             <div className='flex items-center justify-between gap-2'>
               <span className='font-medium text-foreground text-sm flex items-center gap-1.5'>
                 <Clock className='size-4 text-muted-foreground' />
-                {checkpointSnapshot?.message || t('checkpointEmpty')}
+                {emptyTitleText}
               </span>
               <Button
                 size='icon'
@@ -533,13 +566,12 @@ export function CheckpointWorkspacePanel({
               </Button>
             </div>
             <p className='text-xs text-muted-foreground leading-relaxed'>
-              {t('checkpointEmptyGuide')}
+              {emptyGuideText}
             </p>
           </div>
         </div>
       ) : (
         <div className='flex min-h-0 flex-1 flex-col gap-2 overflow-hidden'>
-          {/* 顶部紧凑 Pipeline 指标胶囊横幅 */}
           <div className='flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/50 bg-background/80 px-3 py-1.5 shrink-0 shadow-xs'>
             <div className='flex flex-wrap items-center gap-2'>
               {pipelines.length > 1 ? (
@@ -566,7 +598,6 @@ export function CheckpointWorkspacePanel({
                 </div>
               )}
 
-              {/* 统计指标 Pills */}
               <div className='flex items-center gap-2 text-xs font-mono'>
                 <span className='text-muted-foreground'>
                   {t('triggered')}:{' '}
@@ -643,8 +674,6 @@ export function CheckpointWorkspacePanel({
             </Button>
           </div>
 
-          {/* Sparkline 脉冲波形条 (当有历史记录时展示，支持单击穿透至对应快照) */}
-          {/* Sparkline pulse bar (shown when history exists, supports click-to-inspect) */}
           {recentHistory.list.length > 0 ? (
             <div className='flex items-center justify-between gap-3 rounded-lg border border-border/40 bg-muted/15 px-3 py-1.5 shrink-0'>
               <div className='flex items-center gap-2'>
@@ -727,8 +756,6 @@ export function CheckpointWorkspacePanel({
             </div>
           ) : null}
 
-          {/* 全宽 Checkpoint 历史列表（带状态快速筛选胶囊） */}
-          {/* Full-width Checkpoint history table (with status quick filter pills) */}
           <div className='flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-border/50 bg-background/70 shadow-xs'>
             <div className='border-b border-border/50 px-3 py-1.5 text-xs font-semibold text-foreground/80 flex flex-wrap items-center justify-between gap-2'>
               <div className='flex items-center gap-2'>
@@ -814,8 +841,6 @@ export function CheckpointWorkspacePanel({
                         item.checkpoint?.durationMillis !== undefined
                           ? `${item.checkpoint.durationMillis}ms`
                           : '-';
-                      // 优先展示落盘文件的真实物理体积，兜底使用内存指标中的 stateSize
-                      // Prefer actual on-disk file size; fallback to stateSize in memory metrics
                       const sizeStr =
                         typeof matchedFile?.size_bytes === 'number' &&
                         matchedFile.size_bytes > 0
@@ -877,9 +902,6 @@ export function CheckpointWorkspacePanel({
                           </TableCell>
                           <TableCell className='py-1 px-2.5 text-right'>
                             {!onInspectCheckpointFile ? (
-                              // 无检查入口（工作台外）：改为「在工作台中检查」链接跳到工作台。
-                              // No inspect entry (outside the workbench): fall back to an
-                              // "inspect in workbench" link that jumps to the workbench.
                               job ? (
                                 <Button
                                   size='sm'
@@ -957,10 +979,6 @@ export function CheckpointDetailsSummary({
   );
 }
 
-/**
- * 预设常用流式与 CDC 连接器选项
- * Preset commonly used streaming and CDC connectors
- */
 export const PRESET_STREAMING_CONNECTORS = [
   { value: 'MySQL-CDC', label: 'MySQL-CDC (MySQL CDC 实时捕获)' },
   { value: 'PostgreSQL-CDC', label: 'PostgreSQL-CDC (PostgreSQL CDC 逻辑复制)' },
@@ -1228,7 +1246,6 @@ export function CheckpointInspectSourceHighlightsSection({
           </div>
         ) : null}
 
-        {/* 1. Source 业务位点卡片体系 */}
         {sourceStates.length > 0 ? (
           <div className='space-y-4'>
             <div className='flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground'>
@@ -1292,7 +1309,6 @@ export function CheckpointInspectSourceHighlightsSection({
                       categoryStyle.bg,
                     )}
                   >
-                    {/* 卡片头部 */}
                     <div className='flex flex-wrap items-center justify-between gap-2 border-b border-border/50 pb-3'>
                       <div className='flex items-center gap-2.5'>
                         <div className='flex size-8 items-center justify-center rounded-md bg-primary/10 text-primary'>
@@ -1319,7 +1335,6 @@ export function CheckpointInspectSourceHighlightsSection({
                         </div>
                       </div>
 
-                      {/* 阶段徽章 */}
                       {norm.phaseBadge === 'INCREMENTAL' ? (
                         <Badge
                           variant='outline'
@@ -1343,10 +1358,7 @@ export function CheckpointInspectSourceHighlightsSection({
                       )}
                     </div>
 
-                    {/* 核心位点与指标高亮区 */}
-                    {/* Core offset and metric highlight area */}
                     <div className='grid grid-cols-1 gap-3 sm:grid-cols-3'>
-                      {/* Hero: Primary Value */}
                       <div className='rounded-lg border border-border/60 bg-background/90 p-3 shadow-xs'>
                         <div className='flex items-center justify-between text-xs text-muted-foreground'>
                           <span className='font-medium'>
@@ -1362,7 +1374,6 @@ export function CheckpointInspectSourceHighlightsSection({
                         </div>
                       </div>
 
-                      {/* Secondary Metric */}
                       <div className='rounded-lg border border-border/60 bg-background/80 p-3 shadow-xs'>
                         <div className='text-xs text-muted-foreground'>
                           {norm.secondaryLabel || '运行阶段'}
@@ -1372,8 +1383,6 @@ export function CheckpointInspectSourceHighlightsSection({
                         </div>
                       </div>
 
-                      {/* Lag / Event Timestamp (多层级延迟阶梯状态色) */}
-                      {/* Lag / Event Timestamp (multi-tier gradient status indicators) */}
                       <div className='rounded-lg border border-border/60 bg-background/80 p-3 shadow-xs'>
                         <div className='flex items-center justify-between text-xs text-muted-foreground'>
                           <span>业务延迟 / 事件时间</span>
@@ -1431,7 +1440,6 @@ export function CheckpointInspectSourceHighlightsSection({
                       </div>
                     </div>
 
-                    {/* 目标表 / 主题列表 */}
                     {Array.isArray(norm.targetTables) &&
                       norm.targetTables.length > 0 && (
                         <div className='flex flex-wrap items-center gap-1.5 text-xs pt-0.5'>
@@ -1450,8 +1458,6 @@ export function CheckpointInspectSourceHighlightsSection({
                         </div>
                       )}
 
-                    {/* Subtask 进度明细列表（支持 splitId 去重与行内快捷复制） */}
-                    {/* Subtask progress detail list (splitId deduplication & inline copy) */}
                     {Array.isArray(norm.subtaskProgress) &&
                       norm.subtaskProgress.length > 0 &&
                       (() => {
@@ -1549,7 +1555,6 @@ export function CheckpointInspectSourceHighlightsSection({
                 );
               }
 
-              // 非归一化 Source 兜底表格行
               const summary = summarizeCheckpointSourceState(item);
               return (
                 <div
@@ -1610,7 +1615,6 @@ export function CheckpointInspectSourceHighlightsSection({
           </div>
         ) : null}
 
-        {/* 2. Sink 下游写入与 2PC 事务看板 */}
         {sinks.length > 0 ? (
           <div className='space-y-4 pt-2'>
             <div className='flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground'>
@@ -1746,7 +1750,6 @@ export function CheckpointInspectSourceHighlightsSection({
           </div>
         ) : null}
 
-        {/* 3. 不支持或缺失的 Source 诊断提示 */}
         {unsupportedSources.length > 0 ? (
           <details className='group rounded-lg border border-border/60 bg-background/60'>
             <CheckpointDetailsSummary className='py-3 text-sm font-medium'>
@@ -1772,10 +1775,6 @@ export function CheckpointInspectSourceHighlightsSection({
   );
 }
 
-/**
- * 紧凑型快照元数据摘要栏（消除与 Header 重复的 4 个巨型指标方框，提升业务位点首屏能见度）
- * Compact checkpoint metadata strip (eliminates redundant metric boxes to prioritize source offsets in first screen)
- */
 export function CheckpointInspectOverviewSection({
   result,
   t,
@@ -1820,8 +1819,6 @@ export function CheckpointInspectOverviewSection({
           </div>
         </div>
 
-        {/* 渐进式披露：完整底层字段折叠展示 */}
-        {/* Progressive disclosure: expandable full raw metadata table */}
         <details className='group text-xs'>
           <summary className='flex cursor-pointer list-none items-center gap-1 text-muted-foreground transition-colors hover:text-foreground'>
             <span>{t('rawDetails') || '更多元数据'}</span>
@@ -2163,16 +2160,12 @@ export function CheckpointInspectDialog({
 }) {
   const [activeTab, setActiveTab] = useState('overview');
 
-  // 本地快照解析结果状态（支持手动指定连接器后就地局部刷新）
-  // Local inspect result state (supports in-place re-decoding when connector is manually specified)
   const [activeResult, setActiveResult] =
     useState<RuntimeStorageCheckpointInspectResult | null>(result);
   useEffect(() => {
     setActiveResult(result);
   }, [result]);
 
-  // 手动指定源端所属连接器状态
-  // Manual source connector selection state
   const [selectedConnector, setSelectedConnector] =
     useState<string>('MySQL-CDC');
   const [customConnector, setCustomConnector] = useState<string>('');
@@ -2195,14 +2188,10 @@ export function CheckpointInspectDialog({
         ? pipeline.status
         : 'COMPLETED';
 
-  // 检查是否已有成功解码的数据源位点
-  // Check if any source states have been decoded
   const hasSourceStates =
     Array.isArray(activeResult?.source_state_inspect?.sources) &&
     activeResult.source_state_inspect.sources.length > 0;
 
-  // 手动指定连接器并重新发起位点解析
-  // Manually decode checkpoint source offsets with the chosen connector
   const handleManualDecode = useCallback(async () => {
     const clusterId = activeResult?.cluster_id;
     const path = activeResult?.path;
@@ -2261,8 +2250,6 @@ export function CheckpointInspectDialog({
     t,
   ]);
 
-  // 计算耗时：优先 durationMillis，次选 completedTimestamp - triggerTimestamp
-  // Calculate duration: durationMillis first, fallback to completedTimestamp - triggerTimestamp
   const triggerTs =
     typeof completed?.triggerTimestamp === 'number'
       ? completed.triggerTimestamp
@@ -2286,8 +2273,6 @@ export function CheckpointInspectDialog({
         : undefined;
   const duration = durationMs !== undefined ? `${durationMs} ms` : '-';
 
-  // 计算快照大小：优先 completed.stateSize，次选 pipeline.stateBytes
-  // Calculate state size: completed.stateSize first, fallback to pipeline.stateBytes
   const stateSizeBytes =
     typeof completed?.stateSize === 'number'
       ? completed.stateSize
@@ -2337,8 +2322,6 @@ export function CheckpointInspectDialog({
           </span>
         }
       >
-        {/* 路径条与一键复制 */}
-        {/* File path strip with quick copy */}
         <div className='border-b border-border/60 bg-muted/15 px-5 py-2.5 shrink-0'>
           <div className='flex items-center justify-between gap-2 rounded-md border border-border/50 bg-background/60 px-3 py-1.5 text-xs'>
             <div className='flex min-w-0 items-center gap-2'>
@@ -2369,8 +2352,6 @@ export function CheckpointInspectDialog({
           </div>
         </div>
 
-        {/* 主体选项卡布局 */}
-        {/* Main tabs layout */}
         <Tabs
           value={activeTab}
           onValueChange={setActiveTab}
@@ -2395,19 +2376,13 @@ export function CheckpointInspectDialog({
             </TabsList>
           </div>
 
-          {/* 采用原生丝滑可滚动容器，彻底替代失效的嵌套 ScrollArea */}
-          {/* Native smooth scroll container replacing problematic nested ScrollArea */}
           <div className='min-h-0 flex-1 overflow-y-auto bg-muted/10 p-6'>
-            {/* Tab 1: 概览与业务位点 */}
-            {/* Tab 1: Overview and business offsets */}
             <TabsContent
               value='overview'
               className='mt-0 space-y-4 outline-hidden'
             >
               <CheckpointInspectOverviewSection result={activeResult} t={t} />
 
-              {/* 手动指定源端所属连接器卡片（若快照未匹配到作业配置，或用户点击主动展开） */}
-              {/* Manual source connector specification card (shown if no sources decoded, or user opened it) */}
               {(!hasSourceStates || showManualConnector) && (
                 <div className='rounded-xl border border-primary/20 bg-primary/5 p-4 shadow-2xs space-y-3 dark:border-primary/25 dark:bg-primary/10'>
                   <div className='flex items-start gap-2.5'>
@@ -2516,8 +2491,6 @@ export function CheckpointInspectDialog({
               />
             </TabsContent>
 
-            {/* Tab 2: 算子与分片拓扑 */}
-            {/* Tab 2: Operators and splits topology */}
             <TabsContent
               value='actions'
               className='mt-0 space-y-4 outline-hidden'

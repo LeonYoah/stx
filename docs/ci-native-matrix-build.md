@@ -1,8 +1,8 @@
 # 原生并发多架构构建方案设计（Native Matrix + Merge）
 # Native Matrix + Merge Multi-Arch Build Design for CI/CD
 
-本文档详细说明 SeaTunnelX (STX) 针对发布流水线的**原生并发多架构构建方案**（Native Matrix + Merge）的设计原理、工作流拓扑与落地方案。
-This document details the architecture, workflow topology, and implementation of the **Native Matrix + Merge Multi-Architecture Build** solution for SeaTunnelX (STX) release pipelines.
+本文档详细说明 STX 针对发布流水线的**原生并发多架构构建方案**（Native Matrix + Merge）的设计原理、工作流拓扑与落地方案。
+This document details the architecture, workflow topology, and implementation of the **Native Matrix + Merge Multi-Architecture Build** solution for STX release pipelines.
 
 ---
 

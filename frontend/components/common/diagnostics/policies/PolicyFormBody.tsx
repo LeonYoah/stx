@@ -17,17 +17,6 @@
 
 'use client';
 
-/**
- * 自动巡检策略表单体：detailCol 两段式（滚动表单 + 底部操作栏），常驻详情栏、
- * 窄屏抽屉与新建弹窗共用。保存校验沿用旧 AutoPolicyConfigPanel：名称必填、
- * 开启自动诊断包时至少选一项资源；规则选择器保持集群级 / 作业级分组与失效键可移除。
- * Auto-inspection policy form body: a two-part detail column (scrolling form +
- * pinned action bar) shared by the persistent rail, the narrow drawer, and the
- * centered create dialog. Save validation is migrated as-is from the old
- * AutoPolicyConfigPanel (name required, at least one resource when the auto
- * bundle is enabled); the rule picker keeps the cluster/job grouping and the
- * removable dead-key badge.
- */
 import {useCallback, useEffect, useMemo, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {Trash2, X} from 'lucide-react';
@@ -84,7 +73,6 @@ const CRON_PRESETS: CronPresetOption[] = [
   {key: 'cronPresetEveryThirtyMinutes', expr: '*/30 * * * *'},
 ];
 
-/** 可序列化的表单快照，JSON 比对即脏态。Serializable form snapshot; JSON diff is the dirty signal. */
 interface PolicyFormState {
   name: string;
   clusterId: number;
@@ -111,10 +99,6 @@ function formFromPolicy(
       taskOptions: {...DEFAULT_TASK_OPTIONS},
     };
   }
-  // 加载时丢掉模板列表里不存在的旧条件码（如已删除的 PROM_* / NODE_UNHEALTHY），
-  // 下次保存即为干净数据。
-  // Drop condition codes no longer in the template list (e.g. deleted PROM_* /
-  // NODE_UNHEALTHY) when loading; the next save persists clean data.
   const supported = new Set(templates.map((tpl) => tpl.code));
   return {
     name: policy.name,
@@ -134,11 +118,9 @@ export interface PolicyFormBodyProps {
   templates: InspectionConditionTemplate[];
   ruleCatalog: AlertRuleCatalogItem[];
   clusterOptions: DiagnosticsClusterOption[];
-  /** 新建策略的默认作用范围（当前所选集群）。Default scope for new policies (the selected cluster). */
   defaultClusterId: number;
   onSaved: () => void;
   onCancel: () => void;
-  /** 已有策略的删除入口（详情页内承载破坏性操作）。Delete entry for an existing policy. */
   onDelete?: () => Promise<void>;
   onDirtyChange?: (dirty: boolean) => void;
 }
@@ -267,10 +249,6 @@ export function PolicyFormBody({
     [],
   );
 
-  /**
-   * 切换 ALERT_FIRING 条件的某个规则键选中态。
-   * Toggle one rule key on an ALERT_FIRING condition.
-   */
   const handleConditionRuleKeyToggle = useCallback(
     (templateCode: string, ruleKey: string, checked: boolean) => {
       setForm((f) => ({
@@ -292,9 +270,6 @@ export function PolicyFormBody({
     [],
   );
 
-  // 规则目录按搜索词过滤（名称或键，大小写不敏感），空词回退全量。
-  // Rule catalog filtered by the search term (name or key, case-insensitive);
-  // an empty term falls back to the full catalog.
   const filteredRuleCatalog = useMemo(() => {
     const query = ruleSearch.trim().toLowerCase();
     if (!query) {
@@ -307,9 +282,6 @@ export function PolicyFormBody({
     );
   }, [ruleCatalog, ruleSearch]);
 
-  // 已选规则键 → 目录项的索引：命中显示目录名，未命中说明是目录外失效键。
-  // Index of selected rule keys to catalog entries: hits render the catalog name, misses
-  // mark a dead out-of-catalog key.
   const ruleCatalogByKey = useMemo(() => {
     const map = new Map<string, AlertRuleCatalogItem>();
     for (const item of ruleCatalog) {
@@ -318,9 +290,6 @@ export function PolicyFormBody({
     return map;
   }, [ruleCatalog]);
 
-  // 触发方式只有两类：规则触发（错误 / 告警条件）与定时触发（schedule）。
-  // Trigger modes come in two kinds: rule triggers (error / alert conditions)
-  // and scheduled triggers (schedule category).
   const triggerGroupLabel = useCallback(
     (group: 'rule' | 'schedule') => t(`triggerGroups.${group}`),
     [t],
@@ -361,10 +330,6 @@ export function PolicyFormBody({
       toast.error(t('nameRequired'));
       return;
     }
-    // 空 selected_resources 由后端落到默认采集集（见 resource_selector 的
-    // default_selected），无需前端强校验。
-    // Empty selected_resources falls back to the backend default set (see
-    // default_selected in the resource selector); no client-side gate needed.
     setSaving(true);
     try {
       if (policy) {
@@ -458,9 +423,6 @@ export function PolicyFormBody({
           )}
         </div>
 
-        {/* 冷却与启用同行：表单语义走 Checkbox（保存才生效，不用 Switch）。
-            Cooldown and enable share a row; enable uses a Checkbox because it
-            only applies on save (no Switch in a saved form). */}
         <div className='grid grid-cols-[minmax(0,1fr)_auto] items-end gap-4'>
           <div className={layout.field}>
             <NumberField
@@ -481,7 +443,6 @@ export function PolicyFormBody({
           </div>
         </div>
 
-        {/* 巡检触发条件（单列，适配 520px 详情栏） / Inspection conditions (single column for the 520px rail) */}
         <div className={layout.sectionStack} style={{gap: 10}}>
           <div className={layout.fieldHeadRow}>
             <span className={layout.sectionTitle}>{t('conditionsLabel')}</span>
@@ -528,9 +489,6 @@ export function PolicyFormBody({
                               : 'bg-muted/20 border-border/60',
                           )}
                           onClick={(e) => {
-                            // 卡面空白处点击切换选中；命中内部控件（输入/按钮）时放行。
-                            // Clicking card whitespace toggles; clicks that land on
-                            // inner controls pass through untouched.
                             if (
                               (e.target as HTMLElement).closest(
                                 'input, button, a, textarea, select, [role="combobox"]',
@@ -697,8 +655,6 @@ export function PolicyFormBody({
 
                               {tpl.category === 'alert_firing' ? (
                                 <div className='space-y-1.5'>
-                                  {/* 规则数可变且会很长：先按名称/键搜索再勾选（§ 长列表可搜索）。
-                                      Rule list is dynamic and can be long: search by name/key before picking. */}
                                   <SearchField
                                     label={t('ruleKeysLabel')}
                                     value={ruleSearch}
@@ -712,9 +668,6 @@ export function PolicyFormBody({
                                         (ruleKey) => {
                                           const catalogItem =
                                             ruleCatalogByKey.get(ruleKey);
-                                          // 目录外规则键（迁移后失效）：警示样式展示原始键并允许移除；目录未加载时不误判。
-                                          // Out-of-catalog rule key (dead after migration): warn with the
-                                          // raw key and offer removal; skipped while the catalog is empty.
                                           if (
                                             !catalogItem &&
                                             ruleCatalog.length > 0
@@ -836,9 +789,6 @@ export function PolicyFormBody({
           )}
         </div>
 
-        {/* 自动诊断任务收集编排：始终生成，配置项只有采集内容与自动执行。
-            Auto task bundle: always generated; only the collected resources
-            and auto-start are configurable. */}
         <div className='rounded-lg border bg-card/60 p-3 space-y-2.5 shadow-2xs'>
           <div className='flex items-center gap-2'>
             <span className='text-xs font-medium'>{t('autoBundleTitle')}</span>
@@ -852,6 +802,12 @@ export function PolicyFormBody({
           <div className='space-y-3 border-t pt-3'>
             <DiagnosticResourceSelector
               selectedResources={form.taskOptions.selected_resources || []}
+              clusterOption={
+                clusterOptions.find(
+                  (item) =>
+                    item.cluster_id === (policy ? policy.cluster_id : form.clusterId),
+                ) ?? null
+              }
               onChange={(resources: DiagnosticsResourceCode[]) =>
                 setForm((f) => ({
                   ...f,

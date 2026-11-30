@@ -200,8 +200,6 @@ func TestRootCommandRegistersAuthAdminAndDashboardReadCommands(t *testing.T) {
 	}
 }
 
-// TestRootCommandRegistersDebugPprof 确认 stx debug pprof 已挂到根命令，而不是只登记操作表。
-// TestRootCommandRegistersDebugPprof checks stx debug pprof is on the root command, not only in the operation registry.
 func TestRootCommandRegistersDebugPprof(t *testing.T) {
 	command := newRootCommand(func() error { return nil })
 	found, remaining, err := command.Find([]string{"debug", "pprof"})
@@ -406,5 +404,33 @@ func TestExecuteCommandNamespaceSupportsGlobalOutputFlags(t *testing.T) {
 	}
 	if !strings.Contains(stdout.String(), "operation_id: namespace.list") || !strings.Contains(stdout.String(), "complete: true") {
 		t.Fatalf("namespace yaml 输出错误 / namespace yaml output is incorrect: %s", stdout.String())
+	}
+}
+
+func TestRootCommandGeneratedExamplesMatchRegisteredFlags(t *testing.T) {
+	root := newRootCommand(func() error { return nil })
+	for _, spec := range operation.Registry() {
+		if !spec.GeneratedCLI || strings.TrimSpace(spec.Example) == "" {
+			continue
+		}
+		found, remaining, err := root.Find(spec.CommandPath)
+		if err != nil || len(remaining) != 0 {
+			t.Fatalf("command missing for %s: err=%v remaining=%v", spec.ID, err, remaining)
+		}
+		for _, field := range strings.Fields(spec.Example) {
+			if !strings.HasPrefix(field, "--") {
+				continue
+			}
+			flagName := strings.TrimPrefix(field, "--")
+			if eq := strings.IndexByte(flagName, '='); eq >= 0 {
+				flagName = flagName[:eq]
+			}
+			if flagName == "" {
+				continue
+			}
+			if found.Flags().Lookup(flagName) == nil && found.InheritedFlags().Lookup(flagName) == nil {
+				t.Errorf("operation %s example flag --%s is not registered on command %q", spec.ID, flagName, found.CommandPath())
+			}
+		}
 	}
 }

@@ -25,9 +25,6 @@ import (
 	"time"
 )
 
-// fakeRealtimeEngine 在 stubEngineClient 基础上实现 EngineRealtimeClient；masterURL 之外的节点一律返回非 master。
-// fakeRealtimeEngine implements EngineRealtimeClient on top of stubEngineClient; nodes other than masterURL answer
-// "not a master".
 type fakeRealtimeEngine struct {
 	stubEngineClient
 	masterURL   string
@@ -64,8 +61,6 @@ func (f *fakeRealtimeEngine) GetRealtimeEdges(_ context.Context, endpoint *Engin
 	return f.edges, nil
 }
 
-// fakeEndpointLister 返回固定的候选节点列表。
-// fakeEndpointLister returns a fixed candidate list.
 type fakeEndpointLister struct {
 	endpoints []*EngineEndpoint
 }
@@ -151,8 +146,6 @@ func TestGetJobRealtime_findsMasterAndComputesHints(t *testing.T) {
 		t.Fatalf("expected one critical sink_slow hint, got %+v", result.Hints)
 	}
 
-	// 第二次请求在 2 秒内命中结果缓存，不再请求引擎。
-	// A second request within 2s hits the result cache and does not call the engine.
 	probes := engine.probeCalls.Load()
 	if _, err := service.getJobRealtime(context.Background(), newRealtimeJob(), realtimeDefaultWindowMs); err != nil {
 		t.Fatalf("second getJobRealtime: %v", err)
@@ -271,8 +264,7 @@ func TestGetJobRealtime_staleMasterCacheIsRetried(t *testing.T) {
 		edges:     &EngineRealtimeSeries{Known: true},
 	}
 	service := newRealtimeService(engine, "3.0.0")
-	// 预置一个过期的 master（实际已切主到 worker 之外的节点）。
-	// Seed a stale master that is no longer the active master.
+
 	service.realtime.masters = map[string]realtimeMasterEntry{"cluster:3": {endpoint: &EngineEndpoint{BaseURL: "http://worker"}, expiresAt: time.Now().Add(time.Minute)}}
 	result, err := service.getJobRealtime(context.Background(), newRealtimeJob(), realtimeDefaultWindowMs)
 	if err != nil {
@@ -427,8 +419,6 @@ func TestRealtimeCandidates_MergesProtocolHintsAndHonorsTaskPin(t *testing.T) {
 		},
 	}
 
-	// 1. 多节点候选全部继承快照里的 APIMode / ContextPath，并保留最新集群节点地址。
-	// 1. Every listed candidate keeps the live node address while inheriting APIMode / ContextPath from snapshot.
 	job := &JobInstance{
 		ClusterID: 11,
 		SubmitSpec: JSONMap{
@@ -448,8 +438,6 @@ func TestRealtimeCandidates_MergesProtocolHintsAndHonorsTaskPin(t *testing.T) {
 		}
 	}
 
-	// 2. 任务定义显式指定 engine_base_url 时实时路径同样生效。
-	// 2. A task-definition pinned engine_base_url is honored on the realtime path too.
 	pinnedTask := &Task{
 		Name: "pinned-rt", NodeType: TaskNodeTypeFile, ClusterID: 11, CreatedBy: 1,
 		Definition: JSONMap{"engine_base_url": "http://pinned-proxy:28080"},
@@ -464,5 +452,94 @@ func TestRealtimeCandidates_MergesProtocolHintsAndHonorsTaskPin(t *testing.T) {
 	pinnedCandidates := service.realtimeCandidates(ctx, pinnedJob, 11)
 	if len(pinnedCandidates) != 1 || pinnedCandidates[0].BaseURL != "http://pinned-proxy:28080" || pinnedCandidates[0].ContextPath != "/st" {
 		t.Fatalf("expected pinned task endpoint with context path, got %+v", pinnedCandidates)
+	}
+}
+
+type flakySingleServiceRealtimeEngine struct {
+	stubEngineClient
+	jobsFailCount     int
+	verticesFailCount int
+	edgesFailCount    int
+	jobsCalls         atomic.Int32
+	verticesCalls     atomic.Int32
+	edgesCalls        atomic.Int32
+	alwaysNotMaster   bool
+	vertices          *EngineRealtimeSeries
+	edges             *EngineRealtimeSeries
+}
+
+func (f *flakySingleServiceRealtimeEngine) GetRealtimeJobs(context.Context, *EngineEndpoint) (*EngineRealtimeJobs, error) {
+	n := int(f.jobsCalls.Add(1))
+	if f.alwaysNotMaster || n <= f.jobsFailCount {
+		return nil, ErrEngineNotMaster
+	}
+	return &EngineRealtimeJobs{Jobs: []EngineRealtimeJobMeta{}}, nil
+}
+
+func (f *flakySingleServiceRealtimeEngine) GetRealtimeVertices(context.Context, *EngineEndpoint, string, int64) (*EngineRealtimeSeries, error) {
+	n := int(f.verticesCalls.Add(1))
+	if f.alwaysNotMaster || n <= f.verticesFailCount {
+		return nil, ErrEngineNotMaster
+	}
+	return f.vertices, nil
+}
+
+func (f *flakySingleServiceRealtimeEngine) GetRealtimeEdges(context.Context, *EngineEndpoint, string, int64) (*EngineRealtimeSeries, error) {
+	n := int(f.edgesCalls.Add(1))
+	if f.alwaysNotMaster || n <= f.edgesFailCount {
+		return nil, ErrEngineNotMaster
+	}
+	return f.edges, nil
+}
+
+func TestGetJobRealtime_SingleServiceRetriesOnStandbyNotMaster(t *testing.T) {
+	engine := &flakySingleServiceRealtimeEngine{
+		jobsFailCount:     2,
+		verticesFailCount: 2,
+		edgesFailCount:    1,
+		vertices: &EngineRealtimeSeries{
+			Known:    true,
+			BucketMs: 5000,
+			Vertices: []EngineRealtimeVertex{{VertexID: 1, Points: repeatPoint(1, map[string]any{"sourceReadRatio": 0.4})}},
+		},
+		edges: &EngineRealtimeSeries{Known: true, BucketMs: 5000},
+	}
+	service := &Service{
+		engineClient:    engine,
+		runtimeResolver: &fakeEndpointLister{endpoints: []*EngineEndpoint{{BaseURL: "http://k8s-master-svc:31398"}}},
+	}
+	service.SetClusterVersionProvider(fixedClusterVersionProvider{version: "3.1.0"})
+
+	res, err := service.getJobRealtime(context.Background(), newRealtimeJob(), realtimeDefaultWindowMs)
+	if err != nil {
+		t.Fatalf("getJobRealtime returned error: %v", err)
+	}
+	if !res.Available || res.Reason != "" {
+		t.Fatalf("expected single-service retry to self-heal, got %+v", res)
+	}
+	if engine.jobsCalls.Load() != 3 || engine.verticesCalls.Load() != 3 || engine.edgesCalls.Load() != 2 {
+		t.Fatalf("unexpected retry counts jobs=%d vertices=%d edges=%d", engine.jobsCalls.Load(), engine.verticesCalls.Load(), engine.edgesCalls.Load())
+	}
+}
+
+func TestGetJobRealtime_SingleServiceNotMasterRetryIsBounded(t *testing.T) {
+	engine := &flakySingleServiceRealtimeEngine{
+		alwaysNotMaster: true,
+	}
+	service := &Service{
+		engineClient:    engine,
+		runtimeResolver: &fakeEndpointLister{endpoints: []*EngineEndpoint{{BaseURL: "http://k8s-master-svc:31398"}}},
+	}
+	service.SetClusterVersionProvider(fixedClusterVersionProvider{version: "3.1.0"})
+
+	res, err := service.getJobRealtime(context.Background(), newRealtimeJob(), realtimeDefaultWindowMs)
+	if err != nil {
+		t.Fatalf("getJobRealtime returned error: %v", err)
+	}
+	if res.Available || res.Reason != RealtimeReasonMasterUnreachable {
+		t.Fatalf("expected master_unreachable when all retries return not-master, got %+v", res)
+	}
+	if got := engine.jobsCalls.Load(); got != realtimeSingleEndpointNotMasterRetries {
+		t.Fatalf("expected bounded %d probe retries, got %d", realtimeSingleEndpointNotMasterRetries, got)
 	}
 }

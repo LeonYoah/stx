@@ -15,11 +15,6 @@
  * limitations under the License.
  */
 
-/**
- * 集群详情页 6 个一级 Tab 与子视角路由解析（含全部历史 ?tab= 深链兼容映射）。
- * Cluster detail 6-tab & sub-view route resolver with full legacy ?tab= compatibility.
- */
-
 export type ClusterDetailTab =
   | 'overview'
   | 'nodes'
@@ -44,8 +39,25 @@ export interface ResolvedClusterDetailRoute {
   tab: ClusterDetailTab;
   runtimeView: RuntimeSubView;
   opsView: OpsSubView;
-  /** 是否命中了旧 URL 参数并需要无感归一化。Whether a legacy param matched and should normalize. */
   isLegacy: boolean;
+}
+
+export function shouldAutoLoadRuntimeStorageList(
+  isKubernetes: boolean,
+  spec?: {
+    enabled?: boolean;
+    external?: boolean;
+    storage_type?: string | null;
+  } | null,
+): boolean {
+  if (!spec?.enabled) {
+    return false;
+  }
+  if (!isKubernetes) {
+    return true;
+  }
+  const storageType = (spec.storage_type || '').trim().toUpperCase();
+  return Boolean(spec.external) && storageType === 'S3';
 }
 
 function resolveRuntimeView(
@@ -68,12 +80,6 @@ function resolveOpsView(view: string | null): OpsSubView {
   return 'guard';
 }
 
-/**
- * 将 URL 查询参数解析为 6 个规范一级 Tab + 子视角；旧链接无损映射：
- * storage → runtime/checkpoint, proxy → runtime/proxy, webui → runtime/webui,
- * monitoring → ops/guard, diagnostics → ops/diagnostics, upgrades → ops/upgrades。
- * Resolve URL params to the 6 canonical tabs + sub-views with legacy deep-link mapping.
- */
 export function resolveClusterDetailRoute(
   tabParam: string | null,
   viewParam: string | null,
@@ -104,7 +110,6 @@ export function resolveClusterDetailRoute(
         opsView: resolveOpsView(viewParam),
         isLegacy: false,
       };
-    // 历史深链兼容 / Legacy deep-link mapping
     case 'storage':
       return {
         tab: 'runtime',
@@ -162,16 +167,6 @@ export interface LegacyClusterRouteRewrite {
   view: string;
 }
 
-/**
- * 决定是否将旧深链写回规范 URL。
- * Decide whether to rewrite a legacy deep link into the canonical URL.
- *
- * 旧 ?tab=webui 依赖集群版本/节点是否已加载；数据未就绪时不得把未知态写成 checkpoint，
- * 否则冷开会永久丢失 Web UI 意图。其它旧 tab 不依赖节点，可立即归一化。
- * Legacy ?tab=webui needs loaded cluster/nodes; never rewrite unknown availability to
- * checkpoint or a cold open permanently loses Web UI intent. Other legacy tabs do not
- * depend on nodes and may normalize immediately.
- */
 export function getLegacyClusterRouteRewrite(
   rawTab: string | null,
   resolved: ResolvedClusterDetailRoute,

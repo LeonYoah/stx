@@ -30,8 +30,6 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// addSyncWriteCommands 将数据同步工作台写命令与动作挂载到生成命令树。
-// addSyncWriteCommands attaches sync workbench write and action commands to the generated command tree.
 func addSyncWriteCommands(root *cobra.Command, storeProvider authStoreProvider) {
 	syncCommand := childCommand(root, "sync")
 	if syncCommand == nil {
@@ -62,8 +60,6 @@ func addSyncWriteCommands(root *cobra.Command, storeProvider authStoreProvider) 
 	}
 	dolphinCommand.AddCommand(newSyncTaskDolphinPushCommand(storeProvider))
 
-	// 作业告警：get 由登记表生成，这里挂上手写的 set；不提供 delete。
-	// Job alerts: get is generated from the registry and the hand-written set is attached here; no delete.
 	alertCommand := childCommand(taskCommand, "alert")
 	if alertCommand == nil {
 		alertCommand = &cobra.Command{Use: "alert", Short: "Job alert configuration of a sync task"}
@@ -108,6 +104,7 @@ func addSyncWriteCommands(root *cobra.Command, storeProvider authStoreProvider) 
 		panic("generated sync job command is missing")
 	}
 	jobCommand.AddCommand(
+		newSyncJobLogsDownloadCommand(storeProvider),
 		newSyncJobCancelCommand(storeProvider),
 		newSyncJobCancelByRefCommand(storeProvider),
 		newSyncJobRecoverCommand(storeProvider),
@@ -150,16 +147,12 @@ func addSyncWriteCommands(root *cobra.Command, storeProvider authStoreProvider) 
 		newSyncCuratedListCommand(storeProvider),
 		newSyncCuratedCreateCommand(storeProvider),
 		newSyncCuratedUpdateCommand(storeProvider),
-		// 不注册 delete：CLI 统一禁止暴露删除类命令 / Do not register delete: CLI forbids delete/remove commands
 		newSyncCuratedForkCommand(storeProvider),
 		newSyncCuratedRenderCommand(storeProvider),
 		newSyncCuratedParseComboCommand(storeProvider),
 	)
 }
 
-// newSyncTaskPermissionsCommand 提供独立的工作台权限命令，避免调用方手写完整任务更新正文。
-// newSyncTaskPermissionsCommand exposes the workbench sharing permissions without
-// forcing callers to construct the full task update payload.
 func newSyncTaskPermissionsCommand(storeProvider authStoreProvider) *cobra.Command {
 	command := &cobra.Command{
 		Use:   "permissions",
@@ -173,8 +166,6 @@ func newSyncTaskPermissionsCommand(storeProvider authStoreProvider) *cobra.Comma
 	return command
 }
 
-// newSyncTaskPermissionsGetCommand 读取任务的权限字段。
-// newSyncTaskPermissionsGetCommand reads the permission fields from a task.
 func newSyncTaskPermissionsGetCommand(storeProvider authStoreProvider) *cobra.Command {
 	var namespace string
 
@@ -209,9 +200,6 @@ func newSyncTaskPermissionsGetCommand(storeProvider authStoreProvider) *cobra.Co
 	return command
 }
 
-// newSyncTaskPermissionsUpdateCommand 通过独立权限接口修改共享字段，不回传任务正文。
-// newSyncTaskPermissionsUpdateCommand updates only the sharing fields through
-// the dedicated permissions endpoint, so task content is never sent back.
 func newSyncTaskPermissionsUpdateCommand(storeProvider authStoreProvider) *cobra.Command {
 	var options secureWriteOptions
 	var public, private, clearCollaborators bool
@@ -286,10 +274,6 @@ func newSyncTaskPermissionsUpdateCommand(storeProvider authStoreProvider) *cobra
 	command.Flags().BoolVar(&clearCollaborators, "clear-collaborators", false, "Remove all collaborators")
 	return command
 }
-
-// ----------------------------------------------------------------------
-// Task Write Commands
-// ----------------------------------------------------------------------
 
 func newSyncTaskCreateCommand(storeProvider authStoreProvider) *cobra.Command {
 	var options secureWriteOptions
@@ -378,12 +362,6 @@ func newSyncTaskCreateCommand(storeProvider authStoreProvider) *cobra.Command {
 	return command
 }
 
-// applyPreviewCollectURL 在 definition 没写采集地址时，用当前 CLI 客户端的 server 补上。
-// 必须用 prepareSecureWrite 已经解析好的 client.Server()，不能再读一遍 STX_SERVER 或写死 127.0.0.1：
-// create 没有 --server，STX_SERVER 未设时地址来自 namespace；二次回落会让远端 SeaTunnel 把预览打到自己的 localhost。
-// applyPreviewCollectURL fills the preview collector URL from the active CLI client server when definition omitted it.
-// Use the same client.Server() already resolved by prepareSecureWrite; do not re-read STX_SERVER or invent loopback.
-// create has no --server flag, so an unset STX_SERVER still uses the saved namespace; a second fallback would make a remote engine post to its own localhost.
 func applyPreviewCollectURL(definition map[string]any, server string) {
 	if definition == nil {
 		return
@@ -403,8 +381,6 @@ func applyPreviewCollectURL(definition map[string]any, server string) {
 	sink["url"] = collectURL
 }
 
-// previewCollectURL 把已解析的 STX 服务地址拼成预览采集 URL；空地址不编造 loopback。
-// previewCollectURL builds the preview collect URL from a resolved STX server; empty input does not invent loopback.
 func previewCollectURL(server string) string {
 	base := strings.TrimSpace(server)
 	if base == "" {
@@ -810,7 +786,7 @@ func newSyncTaskPreviewSaveModeCommand(storeProvider authStoreProvider) *cobra.C
 func newSyncTaskSubmitCommand(storeProvider authStoreProvider) *cobra.Command {
 	var options secureWriteOptions
 	var wait, closeJobFlag, noFollowLogs, eventsJSON bool
-	var timeoutRaw, externalRef, scheduleTime string
+	var timeoutRaw, externalRef, scheduleTime, appOverridesFile string
 	var observationTimeout time.Duration
 	var varFlags []string
 
@@ -864,6 +840,11 @@ func newSyncTaskSubmitCommand(storeProvider authStoreProvider) *cobra.Command {
 			}
 			if closeJob {
 				body["close_job"] = true
+			}
+			if strings.TrimSpace(appOverridesFile) != "" {
+				if err := setJSONFileValue(body, "application_overrides", appOverridesFile); err != nil {
+					return err
+				}
 			}
 
 			var pipe *os.File
@@ -926,12 +907,9 @@ func newSyncTaskSubmitCommand(storeProvider authStoreProvider) *cobra.Command {
 	command.Flags().StringVar(&externalRef, "external-ref", "", "External scheduler reference such as ds:{workflowInstance}:{taskCode}")
 	command.Flags().StringVar(&scheduleTime, "schedule-time", "", "Reference time as RFC3339 or yyyyMMddHHmmss")
 	command.Flags().StringArrayVar(&varFlags, "var", nil, "Per-run variable override as key=value")
+	command.Flags().StringVar(&appOverridesFile, "application-overrides-file", "", "JSON file containing per-run Kubernetes Application overrides")
 	return command
 }
-
-// ----------------------------------------------------------------------
-// Task Version Commands
-// ----------------------------------------------------------------------
 
 func newSyncTaskVersionRollbackCommand(storeProvider authStoreProvider) *cobra.Command {
 	var options secureWriteOptions
@@ -969,10 +947,6 @@ func newSyncTaskVersionRollbackCommand(storeProvider authStoreProvider) *cobra.C
 	addSecureWriteFlags(command, &options)
 	return command
 }
-
-// ----------------------------------------------------------------------
-// Job Commands
-// ----------------------------------------------------------------------
 
 func newSyncJobCancelCommand(storeProvider authStoreProvider) *cobra.Command {
 	var options secureWriteOptions
@@ -1087,10 +1061,6 @@ func newSyncJobRecoverCommand(storeProvider authStoreProvider) *cobra.Command {
 	return command
 }
 
-// ----------------------------------------------------------------------
-// Variable Commands
-// ----------------------------------------------------------------------
-
 func newSyncVariableCreateCommand(storeProvider authStoreProvider) *cobra.Command {
 	var options secureWriteOptions
 	var key, value, valueType, description string
@@ -1185,10 +1155,6 @@ func newSyncVariableUpdateCommand(storeProvider authStoreProvider) *cobra.Comman
 	command.Flags().StringVar(&description, "description", "", "Variable description")
 	return command
 }
-
-// ----------------------------------------------------------------------
-// Plugin Commands
-// ----------------------------------------------------------------------
 
 func newSyncPluginListCommand(storeProvider authStoreProvider) *cobra.Command {
 	var namespace, pluginType string
@@ -1429,10 +1395,6 @@ func newSyncPluginEnumCatalogCommand(storeProvider authStoreProvider) *cobra.Com
 	command.Flags().BoolVar(&includeSupplement, "include-supplement", true, "Include supplemental catalog entries")
 	return command
 }
-
-// ----------------------------------------------------------------------
-// Curated Template Commands
-// ----------------------------------------------------------------------
 
 func newSyncCuratedListCommand(storeProvider authStoreProvider) *cobra.Command {
 	var namespace, section, query, origin string

@@ -17,16 +17,6 @@
 
 'use client';
 
-/**
- * 发起巡检居中 Arc 弹窗：回溯窗口（含档位分段）+ 错误阈值 + 诊断资源选择，
- * 字段与校验规则从旧 DiagnosticsInspectionCenter 迁移；成功后把报告 / 发现项 /
- * 诊断包任务回交给面板刷新并打开详情。
- * Centered Arc dialog for starting an inspection: lookback window (with preset
- * segments) + error threshold + resource selection; fields and validation were
- * migrated from the old DiagnosticsInspectionCenter. On success the report /
- * findings / bundle task are handed back so the panel can refresh and open the
- * detail.
- */
 import {useCallback, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {Loader2, Play} from 'lucide-react';
@@ -38,6 +28,7 @@ import {NumberField} from '@/components/arc/number-field/number-field';
 import {HelpHint} from '@/components/common/HelpHint';
 import services from '@/lib/services';
 import type {
+  DiagnosticsClusterOption,
   DiagnosticsInspectionFinding,
   DiagnosticsInspectionReport,
   DiagnosticsResourceCode,
@@ -53,8 +44,8 @@ export interface InspectionStartedResult {
 }
 
 export interface StartInspectionDialogProps {
-  /** 目标集群；未选时整个弹窗不会打开（入口按钮已禁用）。Target cluster; the dialog never opens without it (the entry button is disabled). */
   clusterId?: number;
+  clusterOption?: DiagnosticsClusterOption | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onStarted: (result: InspectionStartedResult) => void;
@@ -62,6 +53,7 @@ export interface StartInspectionDialogProps {
 
 export function StartInspectionDialog({
   clusterId,
+  clusterOption,
   open,
   onOpenChange,
   onStarted,
@@ -208,6 +200,7 @@ export function StartInspectionDialog({
             <DiagnosticResourceSelector
               selectedResources={resources}
               onChange={setResources}
+              clusterOption={clusterOption}
               disabled={submitting}
             />
           </div>

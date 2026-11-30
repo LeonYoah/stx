@@ -19,10 +19,14 @@ import {describe, expect, it} from 'vitest';
 import {
   buildOptionRuleDiagnostics,
   evaluateConditionExpressionString,
+  extractEnvBlockSnapshot,
   extractPluginBlockSnapshots,
+  rankEnvOptionKeyCompletions,
   rankOptionKeyCompletions,
   resolveOptionKeyCompletionContext,
+  toOptionRuleAssistSchema,
 } from '../sync-option-rule-assist';
+import {resolveEditorPluginContext} from '../sync-studio-utils';
 
 const SAMPLE = `
 env {
@@ -137,8 +141,6 @@ describe('sync-option-rule-assist', () => {
   it('detects option key completion region inside factory block', () => {
     const lines = SAMPLE.split('\n');
     const modeLine = lines.findIndex((line) => /^\s*mode\s*=/.test(line));
-    // Monaco column 为 1-based；停在 "mo" 之后 → indexOf('mode') + 3。
-    // Monaco columns are 1-based; cursor after "mo" → indexOf('mode') + 3.
     const column = lines[modeLine].indexOf('mode') + 3;
     const ctx = resolveOptionKeyCompletionContext(
       SAMPLE,
@@ -146,7 +148,135 @@ describe('sync-option-rule-assist', () => {
       column,
     );
     expect(ctx.inKeyRegion).toBe(true);
+    expect(ctx.scope).toBe('plugin');
     expect(ctx.snapshot?.factoryIdentifier).toBe('FakeSource');
     expect(ctx.prefix).toBe('mo');
+  });
+
+  it('detects env option key completion region and ranks checkpoint options for streaming', () => {
+    const envDoc = [
+      'env {',
+      '  job.mode = "STREAMING"',
+      '  checkpoint',
+      '  tag_filter {',
+      '    group = "a"',
+      '  }',
+      '}',
+    ].join('\n');
+
+    const envSnapshot = extractEnvBlockSnapshot(envDoc);
+    expect(envSnapshot?.values['job.mode']).toBe('STREAMING');
+
+    const ctx = resolveOptionKeyCompletionContext(envDoc, 3, 13);
+    expect(ctx.inKeyRegion).toBe(true);
+    expect(ctx.scope).toBe('env');
+    expect(ctx.prefix).toBe('checkpoint');
+
+    const nestedCtx = resolveOptionKeyCompletionContext(envDoc, 5, 8);
+    expect(nestedCtx.inKeyRegion).toBe(false);
+
+    const ranks = rankEnvOptionKeyCompletions(undefined, {
+      'job.mode': 'STREAMING',
+    });
+    const matched = ranks.filter((item) =>
+      (item.filterText || item.key).toLowerCase().includes('checkpoint'),
+    );
+    const matchedKeys = matched.map((item) => item.key);
+    expect(matchedKeys).toContain('checkpoint.interval');
+    expect(matchedKeys).toContain('checkpoint.timeout');
+    expect(matchedKeys).toContain('checkpoint.retain-after-job-cancelled');
+    expect(matchedKeys).toContain('min-pause');
+    expect(matched.every((item) => item.sortBucket === 0)).toBe(true);
+  });
+
+  it('skips plugin key completion inside nested schema fields block', () => {
+    const nestedDoc = [
+      'source {',
+      '  FakeSource {',
+      '    row.num = 16',
+      '    schema = {',
+      '      fields {',
+      '        data',
+      '      }',
+      '    }',
+      '  }',
+      '}',
+    ].join('\n');
+
+    expect(resolveOptionKeyCompletionContext(nestedDoc, 3, 8).inKeyRegion).toBe(
+      true,
+    );
+    expect(
+      resolveOptionKeyCompletionContext(nestedDoc, 6, 13).inKeyRegion,
+    ).toBe(false);
+  });
+
+  it('filters out sink, env, and unrelated connector options from FakeSource schema', () => {
+    const schema = toOptionRuleAssistSchema(
+      {
+        'row.num': {
+          key: 'row.num',
+          origins: ['OPTION_RULE'],
+          declared_classes: [
+            'org.apache.seatunnel.connectors.seatunnel.fake.source.FakeSourceFactory',
+          ],
+        },
+        'split.read-interval': {
+          key: 'split.read-interval',
+          origins: ['FIELD_SCAN'],
+          declared_classes: [
+            'org.apache.seatunnel.connectors.seatunnel.fake.config.FakeSourceOptions',
+          ],
+          advanced: true,
+        },
+        data_save_mode: {
+          key: 'data_save_mode',
+          origins: ['FIELD_SCAN'],
+          declared_classes: [
+            'org.apache.seatunnel.connectors.seatunnel.jdbc.config.JdbcSinkOptions',
+          ],
+          advanced: true,
+        },
+        multi_table_sink_replica: {
+          key: 'multi_table_sink_replica',
+          origins: ['FIELD_SCAN'],
+          declared_classes: [
+            'org.apache.seatunnel.api.options.SinkConnectorCommonOptions',
+          ],
+          advanced: true,
+        },
+        'checkpoint.interval': {
+          key: 'checkpoint.interval',
+          origins: ['FIELD_SCAN'],
+          declared_classes: ['org.apache.seatunnel.api.options.EnvCommonOptions'],
+          advanced: true,
+        },
+        'json.fail_on_missing_field': {
+          key: 'json.fail_on_missing_field',
+          origins: ['FIELD_SCAN'],
+          declared_classes: [
+            'org.apache.seatunnel.format.json.JsonFormatOptions',
+          ],
+          advanced: true,
+        },
+      },
+      'source',
+    );
+
+    const keys = schema.options.map((item) => item.key);
+    expect(keys).toEqual(['row.num', 'split.read-interval']);
+  });
+
+  it('distinguishes env block from connector blocks in resolveEditorPluginContext', () => {
+    expect(resolveEditorPluginContext(SAMPLE, 3)).toEqual({
+      pluginType: null,
+      factoryIdentifier: null,
+      inEnvBlock: true,
+    });
+    expect(resolveEditorPluginContext(SAMPLE, 7)).toEqual({
+      pluginType: 'source',
+      factoryIdentifier: 'FakeSource',
+      inEnvBlock: false,
+    });
   });
 });

@@ -17,10 +17,12 @@
 
 import {describe, expect, it} from 'vitest';
 import {
+  defaultAppEnableHazelcastRestV1,
   nextEventChannelEnabled,
   resolveSeatunnelVersion,
   resolveSelectableSeatunnelVersions,
   resolveUpgradeTargetVersion,
+  supportsAppMasterHttpV2,
 } from '@/lib/seatunnel-version';
 import type {PackageInfo} from '@/lib/services/installer/types';
 
@@ -183,5 +185,48 @@ describe('nextEventChannelEnabled', () => {
   it('turns the switch off when the version cannot use the channel', () => {
     expect(nextEventChannelEnabled(false, true, false)).toBe(false);
     expect(nextEventChannelEnabled(false, true, true)).toBe(false);
+  });
+});
+
+describe('nextEventChannelEnabled 复用于 enable_http 版本切换', () => {
+  it('切到不支持版本强制 false，切回支持版本且用户未手动改过时恢复默认 true', () => {
+    const offIn238 = nextEventChannelEnabled(false, true, false);
+    expect(offIn238).toBe(false);
+    expect(nextEventChannelEnabled(true, offIn238, false)).toBe(true);
+    expect(nextEventChannelEnabled(true, false, true)).toBe(false);
+  });
+});
+
+describe('supportsAppMasterHttpV2', () => {
+  it('returns true strictly for SeaTunnel versions greater than 3.1.0', () => {
+    expect(supportsAppMasterHttpV2(undefined)).toBe(false);
+    expect(supportsAppMasterHttpV2('')).toBe(false);
+    expect(supportsAppMasterHttpV2('latest')).toBe(false);
+    expect(supportsAppMasterHttpV2('2.3.13')).toBe(false);
+    expect(supportsAppMasterHttpV2('3.0.0')).toBe(false);
+    expect(supportsAppMasterHttpV2('3.1')).toBe(false);
+    expect(supportsAppMasterHttpV2('3.1.0')).toBe(false);
+    expect(supportsAppMasterHttpV2('v3.1.0')).toBe(false);
+    expect(supportsAppMasterHttpV2('3.1.0-SNAPSHOT')).toBe(false);
+
+    expect(supportsAppMasterHttpV2('3.1.1')).toBe(true);
+    expect(supportsAppMasterHttpV2('v3.1.1')).toBe(true);
+    expect(supportsAppMasterHttpV2('3.1.1-SNAPSHOT')).toBe(true);
+    expect(supportsAppMasterHttpV2('3.1.9')).toBe(true);
+    expect(supportsAppMasterHttpV2('3.2.0')).toBe(true);
+    expect(supportsAppMasterHttpV2('4.0.0')).toBe(true);
+  });
+});
+
+describe('defaultAppEnableHazelcastRestV1', () => {
+  it('defaults true for 3.1.0 and older or empty versions and false above 3.1.0', () => {
+    expect(defaultAppEnableHazelcastRestV1(undefined)).toBe(true);
+    expect(defaultAppEnableHazelcastRestV1('')).toBe(true);
+    expect(defaultAppEnableHazelcastRestV1('2.3.13')).toBe(true);
+    expect(defaultAppEnableHazelcastRestV1('3.1.0')).toBe(true);
+    expect(defaultAppEnableHazelcastRestV1('v3.1.0')).toBe(true);
+    expect(defaultAppEnableHazelcastRestV1('3.1.1')).toBe(false);
+    expect(defaultAppEnableHazelcastRestV1('3.2.0')).toBe(false);
+    expect(defaultAppEnableHazelcastRestV1('4.0.0')).toBe(false);
   });
 });

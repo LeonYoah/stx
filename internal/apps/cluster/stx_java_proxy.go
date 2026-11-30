@@ -27,10 +27,11 @@ import (
 	"strings"
 
 	"github.com/LeonYoah/stx/internal/logger"
+	"github.com/LeonYoah/stx/internal/pkg/infra"
+	"github.com/LeonYoah/stx/internal/pkg/k8s"
 	"github.com/LeonYoah/stx/internal/seatunnel"
 )
 
-// STXJavaProxyStatus represents the managed stx-java-proxy state for a cluster.
 type STXJavaProxyStatus struct {
 	ClusterID   uint                   `json:"cluster_id"`
 	ClusterName string                 `json:"cluster_name,omitempty"`
@@ -54,16 +55,12 @@ type STXJavaProxyStatus struct {
 	JvmMemory   map[string]interface{} `json:"jvm_memory,omitempty"`
 }
 
-// UpdateSTXJavaProxyConfigRequest represents a request to update proxy parameters.
-// UpdateSTXJavaProxyConfigRequest 表示更新 proxy 参数请求。
 type UpdateSTXJavaProxyConfigRequest struct {
 	JvmOpts *string `json:"jvm_opts"`
 	Port    *int    `json:"port,omitempty"`
 	Restart *bool   `json:"restart,omitempty"`
 }
 
-// STXJavaProxyLogPreviewResult represents a service.log preview result.
-// STXJavaProxyLogPreviewResult 表示 service.log 预览结果。
 type STXJavaProxyLogPreviewResult struct {
 	ClusterID uint   `json:"cluster_id"`
 	LogPath   string `json:"log_path,omitempty"`
@@ -99,6 +96,23 @@ func (s *Service) GetSTXJavaProxyServiceLog(
 	if err != nil {
 		return nil, err
 	}
+	if clusterInfo.IsKubernetes() {
+		targetSpec, targetCode, targetErr := s.ResolveK8sCompanionProxyTarget(ctx, clusterInfo)
+		if targetErr != nil {
+			return nil, targetErr
+		}
+		mode := targetSpec.JavaProxy.Mode
+		if mode == k8s.JavaProxyModeDisabled || mode == k8s.JavaProxyModeExternal {
+			return nil, fmt.Errorf("cluster: proxy logs are unavailable in %s mode", mode)
+		}
+		proxyMgr := k8s.NewJavaProxyManager(s.k8sManager, s.k8sJarLoader)
+		podName, logs, err := proxyMgr.GetProxyLogsWithSpec(ctx, targetSpec, targetCode, int64(lines))
+		result := &STXJavaProxyLogPreviewResult{ClusterID: clusterID, LogPath: podName, Lines: lines, Logs: logs}
+		if err != nil {
+			return result, err
+		}
+		return result, nil
+	}
 	node, hostInfo, err := s.pickSTXJavaProxyNode(ctx, clusterID)
 	if err != nil {
 		return nil, err
@@ -109,8 +123,6 @@ func (s *Service) GetSTXJavaProxyServiceLog(
 	}
 	logPath := strings.TrimSpace(status.LogPath)
 	if logPath == "" {
-		// 新 Agent 会回报 Agent home 下的 log_path；此处仅兜底旧路径约定。
-		// Newer agents report log_path under Agent home; this is a legacy path fallback only.
 		installDir := strings.TrimSpace(node.InstallDir)
 		if installDir == "" {
 			installDir = strings.TrimSpace(clusterInfo.InstallDir)
@@ -141,6 +153,13 @@ func (s *Service) GetSTXJavaProxyServiceLog(
 }
 
 func (s *Service) executeSTXJavaProxyCommand(ctx context.Context, clusterID uint, commandType string) (*STXJavaProxyStatus, error) {
+	clusterInfo, err := s.repo.GetByID(ctx, clusterID, false)
+	if err != nil {
+		return nil, err
+	}
+	if clusterInfo.IsKubernetes() {
+		return s.executeK8sSTXJavaProxyCommand(ctx, clusterInfo, commandType)
+	}
 	if s.agentSender == nil {
 		return nil, fmt.Errorf("agent sender is not configured")
 	}
@@ -148,10 +167,6 @@ func (s *Service) executeSTXJavaProxyCommand(ctx context.Context, clusterID uint
 		return nil, fmt.Errorf("host provider is not configured")
 	}
 
-	clusterInfo, err := s.repo.GetByID(ctx, clusterID, false)
-	if err != nil {
-		return nil, err
-	}
 	node, hostInfo, err := s.pickSTXJavaProxyNode(ctx, clusterID)
 	if err != nil {
 		return nil, err
@@ -164,18 +179,12 @@ func (s *Service) executeSTXJavaProxyCommand(ctx context.Context, clusterID uint
 		"install_dir": node.InstallDir,
 		"version":     clusterInfo.Version,
 	}
-	// 透传承载节点配置的 JDK，保证 stx-java-proxy 与同节点 SeaTunnel 使用同一个 Java 运行时。
-	// Forward the hosting node's configured JDK so stx-java-proxy runs on the same Java runtime as SeaTunnel.
 	if javaHome := strings.TrimSpace(node.JavaHome); javaHome != "" {
 		params["java_home"] = javaHome
 	}
-	// 启动/重启时带上资产基址，Agent 本地缺脚本/jar 时可从控制面拉取（DEF-R2-1）。
-	// On start/restart, pass asset base so Agents can pull missing script/jar from Control Plane (DEF-R2-1).
 	if (commandType == "start" || commandType == "restart") && strings.TrimSpace(s.assetBaseURL) != "" {
 		params["asset_base_url"] = strings.TrimRight(strings.TrimSpace(s.assetBaseURL), "/")
 	}
-	// 启动/重启/状态查询时把集群配置的 java-proxy 端口与 JVM 参数下发给 Agent。
-	// Pass cluster-configured java-proxy port and JVM options to Agent.
 	if proxyCfg := clusterInfo.Config.GetSTXJavaProxyConfig(); proxyCfg != nil {
 		if proxyCfg.Port > 0 {
 			params["port"] = fmt.Sprintf("%d", proxyCfg.Port)
@@ -237,6 +246,35 @@ func (s *Service) UpdateSTXJavaProxyConfig(
 		clusterInfo.Config["ports"] = ports
 	}
 
+	if infra.IsK8sSession(clusterInfo.InfraType) {
+		if k8sRaw, ok := clusterInfo.Config["kubernetes"].(map[string]interface{}); ok {
+			proxyRaw, _ := k8sRaw["java_proxy"].(map[string]interface{})
+			if proxyRaw == nil {
+				proxyRaw = map[string]interface{}{}
+			}
+			proxyRaw["jvm_opts"] = proxyCfg.JvmOpts
+			if proxyCfg.Port > 0 {
+				proxyRaw["port"] = proxyCfg.Port
+			}
+			k8sRaw["java_proxy"] = proxyRaw
+			clusterInfo.Config["kubernetes"] = k8sRaw
+		}
+	} else if clusterInfo.IsK8sAppTemplate() {
+		if appRaw, ok := clusterInfo.Config["kubernetes_application"].(map[string]interface{}); ok {
+			proxyRaw, _ := appRaw["java_proxy"].(map[string]interface{})
+			if proxyRaw == nil {
+				proxyRaw = map[string]interface{}{}
+			}
+			proxyRaw["jvm_opts"] = proxyCfg.JvmOpts
+			if proxyCfg.Port > 0 {
+				proxyRaw["port"] = proxyCfg.Port
+			}
+			appRaw["java_proxy"] = proxyRaw
+			clusterInfo.Config["kubernetes_application"] = appRaw
+			delete(clusterInfo.Config, "kubernetes")
+		}
+	}
+
 	if err := s.repo.Update(ctx, clusterInfo); err != nil {
 		return nil, fmt.Errorf("failed to save cluster proxy configuration: %w", err)
 	}
@@ -252,9 +290,6 @@ func (s *Service) UpdateSTXJavaProxyConfig(
 	return s.GetSTXJavaProxyStatus(ctx, clusterID)
 }
 
-// stxJavaProxyAutoStartEnabled 判断集群是否允许自动拉起 stx-java-proxy；只有显式配置 stx_java_proxy.auto_start=false 才关闭。
-// stxJavaProxyAutoStartEnabled reports whether the cluster allows auto-starting stx-java-proxy; only an explicit
-// stx_java_proxy.auto_start=false turns it off.
 func stxJavaProxyAutoStartEnabled(config ClusterConfig) bool {
 	rawProxy, ok := config["stx_java_proxy"].(map[string]interface{})
 	if !ok {
@@ -264,12 +299,6 @@ func stxJavaProxyAutoStartEnabled(config ClusterConfig) bool {
 	return !exists || autoStart
 }
 
-// EnsureSTXJavaProxyOnHost 在 Agent（重新）就绪后，对 stx-java-proxy 选点落在该主机上的集群补一次启动。
-// 以前只在注册集群时自动拉起一次，主机重启或进程退出后编辑器校验、DAG、表结构等依赖它的功能会一直不可用。
-// Agent 侧启动是幂等的，已在运行时只做健康检查。
-// EnsureSTXJavaProxyOnHost starts stx-java-proxy for clusters whose proxy node is on this host once its Agent is
-// (re)ready. It used to be auto-started only at cluster registration, so after a host reboot or a process exit the
-// features depending on it (editor validation, DAG, schemas) stayed unavailable. Starting is idempotent on the Agent.
 func (s *Service) EnsureSTXJavaProxyOnHost(ctx context.Context, hostID uint) {
 	if s == nil || s.repo == nil || s.agentSender == nil || s.hostProvider == nil || hostID == 0 {
 		return
@@ -288,10 +317,10 @@ func (s *Service) EnsureSTXJavaProxyOnHost(ctx context.Context, hostID uint) {
 			continue
 		}
 		if _, err := s.StartSTXJavaProxy(ctx, clusterInfo.ID); err != nil {
-			logger.WarnF(ctx, "[Cluster] ensure stx-java-proxy for cluster %d on agent ready failed: %v / Agent 就绪后拉起集群 %d 的 stx-java-proxy 失败: %v", clusterInfo.ID, err, clusterInfo.ID, err)
+			logger.WarnF(ctx, "[Cluster] ensure stx-java-proxy for cluster %d on agent ready failed: %v", clusterInfo.ID, err)
 			continue
 		}
-		logger.InfoF(ctx, "[Cluster] ensured stx-java-proxy for cluster %d after agent ready / Agent 就绪后已确保集群 %d 的 stx-java-proxy 运行", clusterInfo.ID, clusterInfo.ID)
+		logger.InfoF(ctx, "[Cluster] ensured stx-java-proxy for cluster %d after agent ready", clusterInfo.ID)
 	}
 }
 
@@ -361,14 +390,10 @@ func decodeSTXJavaProxyStatus(clusterInfo *Cluster, node *NodeInfo, hostInfo *Ho
 			status.JvmOpts = proxyCfg.JvmOpts
 		}
 	}
-	// Agent 本机探活上报 127.0.0.1；控制面直连需改写为部署节点可达 IP（#115）。
-	// Agent reports loopback for local health checks; rewrite for Control Plane direct dial (#115).
 	status.Endpoint = advertiseSTXJavaProxyEndpoint(status.Endpoint, status.HostIP, status.Port)
 	return status
 }
 
-// advertiseSTXJavaProxyEndpoint 把环回 endpoint 改写成节点可达地址，供控制面直连 java-proxy。
-// advertiseSTXJavaProxyEndpoint rewrites a loopback endpoint to the node advertise IP for Control Plane dials.
 func advertiseSTXJavaProxyEndpoint(endpoint, hostIP string, port int) string {
 	raw := strings.TrimSpace(endpoint)
 	advertiseIP := strings.TrimSpace(hostIP)
@@ -381,7 +406,6 @@ func advertiseSTXJavaProxyEndpoint(endpoint, hostIP string, port int) string {
 
 	parsed, err := url.Parse(raw)
 	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
-		// 兼容无 scheme 的 host:port / bare host:port without a scheme.
 		host, portPart, splitErr := net.SplitHostPort(raw)
 		if splitErr != nil {
 			host = raw
@@ -415,8 +439,6 @@ func advertiseSTXJavaProxyEndpoint(endpoint, hostIP string, port int) string {
 	return parsed.String()
 }
 
-// isLoopbackHost 判断是否为环回地址（含 localhost / ::1）。
-// isLoopbackHost reports whether host is a loopback name or address.
 func isLoopbackHost(host string) bool {
 	h := strings.TrimSpace(strings.ToLower(host))
 	h = strings.Trim(h, "[]")

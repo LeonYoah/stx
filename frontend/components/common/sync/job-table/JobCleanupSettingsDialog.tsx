@@ -206,7 +206,7 @@ export function JobCleanupSettingsDialog({
 
   return (
     <>
-      <Dialog open={open} onOpenChange={onOpenChange}>
+      <Dialog open={open && preview === null} onOpenChange={onOpenChange}>
         <DialogContent
           title={t('title')}
           className='w-[min(calc(100vw-2rem),560px)]!'

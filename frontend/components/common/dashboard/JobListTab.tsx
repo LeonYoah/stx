@@ -21,19 +21,13 @@ import {useCallback, useMemo, useRef, useState} from 'react';
 import {useTheme} from 'next-themes';
 import {useTranslations} from 'next-intl';
 import {toast} from '@/lib/toast';
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
 import {useAuth} from '@/hooks/use-auth';
 import {Button} from '@/components/arc/button/button';
-import {BatchBar, usePagedSelection} from '@/components/common/layout';
+import {
+  BatchBar,
+  ConfirmDialog,
+  usePagedSelection,
+} from '@/components/common/layout';
 import services from '@/lib/services';
 import type {
   SyncJobListSort,
@@ -192,7 +186,10 @@ export function JobListTab({
   // 跨页勾选在执行/手动清空前都保留；已消失的作业交给批量动作逐条回报。
   // Selections survive paging until executed or cleared; jobs that vanish are
   // reported per-item by the bulk action.
-  const pageJobIds = useMemo(() => list.items.map((job) => job.id), [list.items]);
+  const pageJobIds = useMemo(
+    () => list.items.map((job) => job.id),
+    [list.items],
+  );
   const {ids: selected, setIds: setSelected} = usePagedSelection(pageJobIds);
   const knownJobsRef = useRef<ReadonlyMap<number, SyncJobSummary>>(new Map());
 
@@ -258,11 +255,7 @@ export function JobListTab({
   // Jobs picked on other pages are absent from the current items: resolve them
   // through an accumulating snapshot of every job seen so far.
   const knownJobs = useMemo(() => {
-    knownJobsRef.current = mergeKnownJobs(
-      [],
-      list.items,
-      knownJobsRef.current,
-    );
+    knownJobsRef.current = mergeKnownJobs([], list.items, knownJobsRef.current);
     return knownJobsRef.current;
   }, [list.items]);
   const selectedJobs = useMemo(
@@ -288,7 +281,9 @@ export function JobListTab({
           setSelected(new Set());
           const deleted = new Set(outcome.deletedIds ?? []);
           if (deleted.size > 0) {
-            setDetail((prev) => (prev && deleted.has(prev.job.id) ? null : prev));
+            setDetail((prev) =>
+              prev && deleted.has(prev.job.id) ? null : prev,
+            );
           }
         });
     } else {
@@ -423,31 +418,25 @@ export function JobListTab({
         onConfirm={handleConfirm}
       />
 
-      <AlertDialog
+      <ConfirmDialog
         open={confirm !== null && confirm.action !== 'delete'}
         onOpenChange={(open) => !open && setConfirm(null)}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              {confirm
-                ? t(`confirm.${confirm.action}Title`, {
-                    count: confirm.jobs.length,
-                  })
-                : ''}
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              {confirm ? t(`confirm.${confirm.action}Desc`) : ''}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{t('confirm.cancel')}</AlertDialogCancel>
-            <AlertDialogAction onClick={handleConfirm}>
-              {t('confirm.confirm')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title={
+          confirm
+            ? t(`confirm.${confirm.action}Title`, {count: confirm.jobs.length})
+            : ''
+        }
+        description={confirm ? t(`confirm.${confirm.action}Desc`) : ''}
+        cancelLabel={t('confirm.cancel')}
+        confirmLabel={
+          confirm && confirm.action !== 'delete'
+            ? t(`confirm.${confirm.action}Confirm`)
+            : ''
+        }
+        confirmVariant={confirm?.action === 'recover' ? 'primary' : 'danger'}
+        onConfirm={handleConfirm}
+        dialogTestId='home-job-action-confirm'
+      />
 
       <JobDetailHost
         job={detail?.job ?? null}

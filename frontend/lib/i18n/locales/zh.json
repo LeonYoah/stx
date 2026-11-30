@@ -5761,13 +5761,16 @@
     "confirm": {
       "stopTitle": "停止 {count} 个作业？",
       "stopDesc": "将逐个向集群发送停止请求（不做 Savepoint）。已结束的作业会被跳过。",
+      "stopConfirm": "停止作业",
       "savepointStopTitle": "Savepoint 停止 {count} 个作业？",
       "savepointStopDesc": "将逐个向集群发送 Savepoint 停止请求。",
+      "savepointStopConfirm": "Savepoint 停止",
       "deleteTitle": "删除 {count} 个作业？",
       "deleteDesc": "将永久删除作业实例记录及其引擎事件、预览数据，不可恢复。运行中或等待中的作业会被跳过，Agent 本地日志文件不会删除。",
       "deleteConfirm": "删除作业",
       "recoverTitle": "恢复 {count} 个作业？",
       "recoverDesc": "将逐个从最后一次 Checkpoint 恢复。只有已失败或已取消的作业可以恢复，其余会被跳过。",
+      "recoverConfirm": "恢复作业",
       "confirm": "确认",
       "cancel": "取消"
     },

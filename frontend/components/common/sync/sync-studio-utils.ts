@@ -39,7 +39,7 @@ import type {
   SyncTaskAccessLevel,
   SyncTaskTreeNode,
 } from '@/lib/services/sync';
-export type { SyncTaskTreeNode, SyncTask };
+export type {SyncTaskTreeNode, SyncTask};
 
 export type DraftSaveStatus = 'idle' | 'saving' | 'saved' | 'error';
 import type {CustomVariableItem} from './CustomVariableDialog';
@@ -160,8 +160,8 @@ export function parseConnectorMissingError(
     const segments = message.split(CAUSED_BY_SPLIT);
     if (
       segments.length > 1 &&
-      !segments.some(segment =>
-        PLUGIN_ABSENT_PATTERNS.some(pattern => pattern.test(segment)),
+      !segments.some((segment) =>
+        PLUGIN_ABSENT_PATTERNS.some((pattern) => pattern.test(segment)),
       )
     ) {
       return null;
@@ -186,7 +186,11 @@ export type RightSidebarTab =
 export type BottomConsoleTab = 'jobs' | 'logs' | 'preview' | 'checkpoint';
 export type ExecutionMode = 'cluster' | 'local';
 export type LogFilterMode = 'all' | 'warn' | 'error';
-export type PendingActionKind = 'dag' | 'preview' | 'test_connections' | 'recover';
+export type PendingActionKind =
+  | 'dag'
+  | 'preview'
+  | 'test_connections'
+  | 'recover';
 
 export interface TemplatePluginItem {
   value: string;
@@ -216,7 +220,8 @@ export const EXPANDED_LOG_CHUNK_MAX_BYTES = 2 * 1024 * 1024;
 export const JOB_LOG_TAIL_PRESETS = [500, 1000, 2000, 5000, 10000] as const;
 export const JOB_LOG_TAIL_STEPS = [2000, 5000, 10000] as const;
 export const DEFAULT_JOB_LOG_TAIL_LINES = JOB_LOG_TAIL_STEPS[0];
-export const MAX_JOB_LOG_TAIL_LINES = JOB_LOG_TAIL_STEPS[JOB_LOG_TAIL_STEPS.length - 1];
+export const MAX_JOB_LOG_TAIL_LINES =
+  JOB_LOG_TAIL_STEPS[JOB_LOG_TAIL_STEPS.length - 1];
 export const WORKSPACE_TABS_STORAGE_KEY = 'data-sync-studio:workspace-tabs';
 
 export const STUDIO_LAYOUT_STORAGE_KEY = 'stx_studio_layout_prefs';
@@ -246,11 +251,17 @@ export const DEFAULT_STUDIO_LAYOUT_PREFS: StudioLayoutPrefs = {
 };
 
 export function clampStudioLeftWidth(value: number): number {
-  return Math.min(STUDIO_LEFT_WIDTH_MAX, Math.max(STUDIO_LEFT_WIDTH_MIN, Math.round(value)));
+  return Math.min(
+    STUDIO_LEFT_WIDTH_MAX,
+    Math.max(STUDIO_LEFT_WIDTH_MIN, Math.round(value)),
+  );
 }
 
 export function clampStudioRightWidth(value: number): number {
-  return Math.min(STUDIO_RIGHT_WIDTH_MAX, Math.max(STUDIO_RIGHT_WIDTH_MIN, Math.round(value)));
+  return Math.min(
+    STUDIO_RIGHT_WIDTH_MAX,
+    Math.max(STUDIO_RIGHT_WIDTH_MIN, Math.round(value)),
+  );
 }
 
 export function clampStudioConsoleHeight(value: number): number {
@@ -265,15 +276,16 @@ function readStoredSize(
   fallback: number,
   clamp: (next: number) => number,
 ): number {
-  return typeof value === 'number' && Number.isFinite(value) ? clamp(value) : fallback;
+  return typeof value === 'number' && Number.isFinite(value)
+    ? clamp(value)
+    : fallback;
 }
 
 export function readStudioLayoutPrefs(
   storage?: Pick<Storage, 'getItem'> | null,
 ): StudioLayoutPrefs {
   const store =
-    storage ??
-    (typeof window !== 'undefined' ? window.localStorage : null);
+    storage ?? (typeof window !== 'undefined' ? window.localStorage : null);
   if (!store) {
     return {...DEFAULT_STUDIO_LAYOUT_PREFS};
   }
@@ -318,8 +330,7 @@ export function writeStudioLayoutPrefs(
   storage?: Pick<Storage, 'setItem'> | null,
 ): void {
   const store =
-    storage ??
-    (typeof window !== 'undefined' ? window.localStorage : null);
+    storage ?? (typeof window !== 'undefined' ? window.localStorage : null);
   if (!store) {
     return;
   }
@@ -334,8 +345,7 @@ export function writeStudioLayoutPrefs(
         consoleHeight: clampStudioConsoleHeight(prefs.consoleHeight),
       } satisfies StudioLayoutPrefs),
     );
-  } catch {
-  }
+  } catch {}
 }
 
 export function buildStudioGridTemplateColumns(
@@ -495,7 +505,10 @@ export function resolveEffectiveStudioLayout(
   let maxConsoleHeight = STUDIO_CONSOLE_HEIGHT_MAX;
   let effectiveConsoleHeight = clampStudioConsoleHeight(consoleHeight);
   if (containerHeight > 0) {
-    if (containerHeight - STUDIO_EDITOR_MIN_HEIGHT >= STUDIO_CONSOLE_HEIGHT_MIN) {
+    if (
+      containerHeight - STUDIO_EDITOR_MIN_HEIGHT >=
+      STUDIO_CONSOLE_HEIGHT_MIN
+    ) {
       maxConsoleHeight = Math.min(
         STUDIO_CONSOLE_HEIGHT_MAX,
         containerHeight - STUDIO_EDITOR_MIN_HEIGHT,
@@ -594,7 +607,8 @@ export const ENV_OPTION_METADATA: Record<string, EnvOptionMetadataItem> = {
     keywords: ['checkpoint.min-pause', 'checkpoint'],
   },
   'checkpoint.retain-after-job-cancelled': {
-    description: '作业取消后是否保留已完成的 Checkpoint 数据（覆盖集群默认配置）',
+    description:
+      '作业取消后是否保留已完成的 Checkpoint 数据（覆盖集群默认配置）',
     type: 'boolean',
     enumValues: ['true', 'false'],
     requiredMode: 'OPTIONAL',
@@ -636,7 +650,8 @@ export const ENV_OPTION_METADATA: Record<string, EnvOptionMetadataItem> = {
     requiredMode: 'OPTIONAL',
   },
   'sink.flush.interval': {
-    description: '引擎向管道注入 FlushSignal 驱动 Sink 刷写的间隔（毫秒），0 表示关闭',
+    description:
+      '引擎向管道注入 FlushSignal 驱动 Sink 刷写的间隔（毫秒），0 表示关闭',
     type: 'long',
     defaultValue: 0,
     requiredMode: 'OPTIONAL',
@@ -681,137 +696,144 @@ export interface BuiltinVariableSuggestion {
   key: string;
   name: string;
   description: string;
-  category: 'system' | 'business' | 'datetime' | 'format' | 'offset' | 'calendar';
+  category:
+    | 'system'
+    | 'business'
+    | 'datetime'
+    | 'format'
+    | 'offset'
+    | 'calendar';
 }
 
-export const BUILTIN_VARIABLE_SUGGESTIONS: readonly BuiltinVariableSuggestion[] = [
-  {
-    key: 'system.biz.date',
-    name: '业务日期',
-    description: '格式 yyyyMMdd，默认取系统前一天（昨天），离线批处理常用',
-    category: 'business',
-  },
-  {
-    key: 'system.biz.curdate',
-    name: '业务当前日期',
-    description: '格式 yyyyMMdd，取系统当前自然日',
-    category: 'business',
-  },
-  {
-    key: 'system.datetime',
-    name: '系统当前时间戳',
-    description: '格式 yyyyMMddHHmmss，精确到秒的当前系统时间',
-    category: 'datetime',
-  },
-  {
-    key: 'system.task.definition.name',
-    name: '任务定义名称',
-    description: '当前运行任务的定义名称',
-    category: 'system',
-  },
-  {
-    key: 'system.task.definition.code',
-    name: '任务定义标识',
-    description: '当前任务的定义 ID / 编号',
-    category: 'system',
-  },
-  {
-    key: 'system.task.instance.id',
-    name: '任务实例编号',
-    description: '当前任务执行生成的作业实例 ID',
-    category: 'system',
-  },
-  {
-    key: 'system.task.execute.path',
-    name: '任务执行路径',
-    description: '任务在节点上的运行路径或配置文件路径',
-    category: 'system',
-  },
-  {
-    key: 'system.project.name',
-    name: '项目名称',
-    description: '任务归属的项目名称',
-    category: 'system',
-  },
-  {
-    key: 'system.project.code',
-    name: '项目编码',
-    description: '任务归属的项目编码',
-    category: 'system',
-  },
-  {
-    key: 'system.workflow.definition.name',
-    name: '工作流名称',
-    description: '关联的工作流定义名称',
-    category: 'system',
-  },
-  {
-    key: 'yyyyMMdd',
-    name: '年-月-日 (紧凑无分隔符)',
-    description: '例如 20260921',
-    category: 'format',
-  },
-  {
-    key: 'yyyy-MM-dd',
-    name: '年-月-日 (标准连字符)',
-    description: '例如 2026-09-21',
-    category: 'format',
-  },
-  {
-    key: 'yyyyMMdd+1',
-    name: '次日日期',
-    description: '例如 20260922 (当天+1天)',
-    category: 'offset',
-  },
-  {
-    key: 'yyyyMMdd-1',
-    name: '前日日期',
-    description: '例如 20260920 (当天-1天)',
-    category: 'offset',
-  },
-  {
-    key: 'yyyy-MM-dd+1',
-    name: '次日日期 (标准格式)',
-    description: '例如 2026-09-22',
-    category: 'offset',
-  },
-  {
-    key: 'yyyy-MM-dd-1',
-    name: '前日日期 (标准格式)',
-    description: '例如 2026-09-20',
-    category: 'offset',
-  },
-  {
-    key: 'add_months(yyyyMMdd,-1)',
-    name: '上月对应日',
-    description: '增减月份计算函数',
-    category: 'offset',
-  },
-  {
-    key: 'month_first_day(yyyy-MM-dd,0)',
-    name: '当月首日',
-    description: '获取当月第 1 天',
-    category: 'calendar',
-  },
-  {
-    key: 'month_last_day(yyyy-MM-dd,0)',
-    name: '当月末日',
-    description: '获取当月最后一天',
-    category: 'calendar',
-  },
-  {
-    key: 'week_first_day(yyyy-MM-dd,0)',
-    name: '本周周一',
-    description: '获取本周星期一日期',
-    category: 'calendar',
-  },
-  {
-    key: 'week_last_day(yyyy-MM-dd,0)',
-    name: '本周周日',
-    description: '获取本周星期日日期',
-    category: 'calendar',
-  },
-];
+export const BUILTIN_VARIABLE_SUGGESTIONS: readonly BuiltinVariableSuggestion[] =
+  [
+    {
+      key: 'system.biz.date',
+      name: '业务日期',
+      description: '格式 yyyyMMdd，默认取系统前一天（昨天），离线批处理常用',
+      category: 'business',
+    },
+    {
+      key: 'system.biz.curdate',
+      name: '业务当前日期',
+      description: '格式 yyyyMMdd，取系统当前自然日',
+      category: 'business',
+    },
+    {
+      key: 'system.datetime',
+      name: '系统当前时间戳',
+      description: '格式 yyyyMMddHHmmss，精确到秒的当前系统时间',
+      category: 'datetime',
+    },
+    {
+      key: 'system.task.definition.name',
+      name: '任务定义名称',
+      description: '当前运行任务的定义名称',
+      category: 'system',
+    },
+    {
+      key: 'system.task.definition.code',
+      name: '任务定义标识',
+      description: '当前任务的定义 ID / 编号',
+      category: 'system',
+    },
+    {
+      key: 'system.task.instance.id',
+      name: '任务实例编号',
+      description: '当前任务执行生成的作业实例 ID',
+      category: 'system',
+    },
+    {
+      key: 'system.task.execute.path',
+      name: '任务执行路径',
+      description: '任务在节点上的运行路径或配置文件路径',
+      category: 'system',
+    },
+    {
+      key: 'system.project.name',
+      name: '项目名称',
+      description: '任务归属的项目名称',
+      category: 'system',
+    },
+    {
+      key: 'system.project.code',
+      name: '项目编码',
+      description: '任务归属的项目编码',
+      category: 'system',
+    },
+    {
+      key: 'system.workflow.definition.name',
+      name: '工作流名称',
+      description: '关联的工作流定义名称',
+      category: 'system',
+    },
+    {
+      key: 'yyyyMMdd',
+      name: '年-月-日 (紧凑无分隔符)',
+      description: '例如 20260921',
+      category: 'format',
+    },
+    {
+      key: 'yyyy-MM-dd',
+      name: '年-月-日 (标准连字符)',
+      description: '例如 2026-09-21',
+      category: 'format',
+    },
+    {
+      key: 'yyyyMMdd+1',
+      name: '次日日期',
+      description: '例如 20260922 (当天+1天)',
+      category: 'offset',
+    },
+    {
+      key: 'yyyyMMdd-1',
+      name: '前日日期',
+      description: '例如 20260920 (当天-1天)',
+      category: 'offset',
+    },
+    {
+      key: 'yyyy-MM-dd+1',
+      name: '次日日期 (标准格式)',
+      description: '例如 2026-09-22',
+      category: 'offset',
+    },
+    {
+      key: 'yyyy-MM-dd-1',
+      name: '前日日期 (标准格式)',
+      description: '例如 2026-09-20',
+      category: 'offset',
+    },
+    {
+      key: 'add_months(yyyyMMdd,-1)',
+      name: '上月对应日',
+      description: '增减月份计算函数',
+      category: 'offset',
+    },
+    {
+      key: 'month_first_day(yyyy-MM-dd,0)',
+      name: '当月首日',
+      description: '获取当月第 1 天',
+      category: 'calendar',
+    },
+    {
+      key: 'month_last_day(yyyy-MM-dd,0)',
+      name: '当月末日',
+      description: '获取当月最后一天',
+      category: 'calendar',
+    },
+    {
+      key: 'week_first_day(yyyy-MM-dd,0)',
+      name: '本周周一',
+      description: '获取本周星期一日期',
+      category: 'calendar',
+    },
+    {
+      key: 'week_last_day(yyyy-MM-dd,0)',
+      name: '本周周日',
+      description: '获取本周星期日日期',
+      category: 'calendar',
+    },
+  ];
 
 export interface VariableCompletionContext {
   inVariable: boolean;
@@ -913,7 +935,9 @@ export function resolveVariableSuggestions(
 
   for (const row of customVariables || []) {
     const key = row.key?.trim();
-    if (!key || seenKeys.has(key)) {continue;}
+    if (!key || seenKeys.has(key)) {
+      continue;
+    }
     seenKeys.add(key);
 
     const valType = row.type || 'string';
@@ -935,7 +959,9 @@ export function resolveVariableSuggestions(
 
   for (const gv of globalVariables || []) {
     const key = gv.key?.trim();
-    if (!key || seenKeys.has(key)) {continue;}
+    if (!key || seenKeys.has(key)) {
+      continue;
+    }
     seenKeys.add(key);
 
     const isSecret = gv.value_type === 'secret' || gv.value === '******';
@@ -956,7 +982,9 @@ export function resolveVariableSuggestions(
 
   for (const sys of BUILTIN_VARIABLE_SUGGESTIONS) {
     const key = sys.key;
-    if (seenKeys.has(key)) {continue;}
+    if (seenKeys.has(key)) {
+      continue;
+    }
     seenKeys.add(key);
 
     suggestions.push({
@@ -994,7 +1022,9 @@ export function resolveValueRegionVariableSuggestions(
 
   for (const row of customVariables || []) {
     const key = row.key?.trim();
-    if (!key || seenKeys.has(key)) {continue;}
+    if (!key || seenKeys.has(key)) {
+      continue;
+    }
     seenKeys.add(key);
 
     const valType = row.type || 'string';
@@ -1016,7 +1046,9 @@ export function resolveValueRegionVariableSuggestions(
 
   for (const gv of globalVariables || []) {
     const key = gv.key?.trim();
-    if (!key || seenKeys.has(key)) {continue;}
+    if (!key || seenKeys.has(key)) {
+      continue;
+    }
     seenKeys.add(key);
 
     const isSecret = gv.value_type === 'secret' || gv.value === '******';
@@ -1037,7 +1069,9 @@ export function resolveValueRegionVariableSuggestions(
 
   for (const sys of BUILTIN_VARIABLE_SUGGESTIONS) {
     const key = sys.key;
-    if (seenKeys.has(key)) {continue;}
+    if (seenKeys.has(key)) {
+      continue;
+    }
     seenKeys.add(key);
 
     suggestions.push({
@@ -1197,9 +1231,7 @@ export function resolveEnumSuggestionItems(metadata: any): Array<{
   label: string;
   value: string;
 }> {
-  let values = Array.isArray(metadata?.enum_values)
-    ? metadata.enum_values
-    : [];
+  let values = Array.isArray(metadata?.enum_values) ? metadata.enum_values : [];
   let displays = Array.isArray(metadata?.enum_display_values)
     ? metadata.enum_display_values
     : [];
@@ -1290,7 +1322,10 @@ export function resolveOptionAssignmentContext(
   };
 }
 
-export function resolveEnumValueBounds(lineContent: string, _lineNumber: number) {
+export function resolveEnumValueBounds(
+  lineContent: string,
+  _lineNumber: number,
+) {
   const assignmentMatch = lineContent.match(
     /^(\s*(?:#+\s*)?[A-Za-z0-9_.-]+\s*=\s*)(.*)$/,
   );
@@ -1496,7 +1531,9 @@ export function formatSizeBytes(bytes?: number | null): string {
   return `${value >= 10 || index === 0 ? value.toFixed(0) : value.toFixed(1)} ${units[index]}`;
 }
 
-export function normalizeVariableRowsForCompare(rows: VariableRow[]): Record<string, unknown>[] {
+export function normalizeVariableRowsForCompare(
+  rows: VariableRow[],
+): Record<string, unknown>[] {
   return rows.map((row) => ({
     key: row.key.trim(),
     value: row.value,
@@ -2030,8 +2067,7 @@ export function isNodeMatchingScope(
     return true;
   }
 
-  const isMine =
-    Boolean(currentUserId) && node.created_by === currentUserId;
+  const isMine = Boolean(currentUserId) && node.created_by === currentUserId;
   const isCollaborator = Boolean(node.is_collaborator);
 
   if (scope === 'only_mine') {
@@ -2063,19 +2099,29 @@ export function filterTree(
       );
 
       if (node.node_type === 'folder') {
-        const matchesKeyword = !trimmed || node.name.toLowerCase().includes(trimmed);
+        const matchesKeyword =
+          !trimmed || node.name.toLowerCase().includes(trimmed);
         if (children.length > 0) {
           return {...node, children};
         }
-        const matchesScope = isNodeMatchingScope(node, filterScope, currentUserId);
+        const matchesScope = isNodeMatchingScope(
+          node,
+          filterScope,
+          currentUserId,
+        );
         if (matchesKeyword && matchesScope) {
           return {...node, children};
         }
         return null;
       }
 
-      const matchesKeyword = !trimmed || node.name.toLowerCase().includes(trimmed);
-      const matchesScope = isNodeMatchingScope(node, filterScope, currentUserId);
+      const matchesKeyword =
+        !trimmed || node.name.toLowerCase().includes(trimmed);
+      const matchesScope = isNodeMatchingScope(
+        node,
+        filterScope,
+        currentUserId,
+      );
 
       if (matchesKeyword && matchesScope) {
         return {...node, children};
@@ -2118,7 +2164,9 @@ export function validateCustomVariableRows(
   return null;
 }
 
-export function extractTaskScheduleValue(definition: SyncJSON): TaskScheduleValue {
+export function extractTaskScheduleValue(
+  definition: SyncJSON,
+): TaskScheduleValue {
   const schedule = toObject(toObject(definition).schedule);
   return {
     enabled: Boolean(schedule.enabled),
@@ -2187,8 +2235,7 @@ function extractEngineBodyMessage(raw: string): string | null {
     ) {
       return (parsed as {message: string}).message;
     }
-  } catch {
-  }
+  } catch {}
   return null;
 }
 
@@ -2243,7 +2290,8 @@ export function formatSyncUserFacingError(
   t: ReturnType<typeof useTranslations<'workbenchStudio'>>,
   options?: {preview?: boolean},
 ): UserFacingErrorState {
-  const rawMessage = error instanceof Error ? error.message : String(error || t('unknownError'));
+  const rawMessage =
+    error instanceof Error ? error.message : String(error || t('unknownError'));
   const errorCode =
     error && typeof error === 'object' && 'errorCode' in error
       ? String((error as {errorCode?: unknown}).errorCode ?? '')
@@ -2257,7 +2305,9 @@ export function formatSyncUserFacingError(
 
   if (
     errorCode === 'connector_init_failed' ||
-    /is installed on the cluster but the engine failed to initialize/i.test(rawMessage)
+    /is installed on the cluster but the engine failed to initialize/i.test(
+      rawMessage,
+    )
   ) {
     return {
       title: t('connectorInitFailedTitle'),
@@ -2308,7 +2358,9 @@ export function formatSyncUserFacingError(
       title: t('submitOutcomePendingTitle'),
       description: t('submitOutcomePendingDescription', {
         jobId: pendingSubmit.jobId || '-',
-        deadline: pendingSubmit.deadline ? formatDateTimeTz(pendingSubmit.deadline) : '-',
+        deadline: pendingSubmit.deadline
+          ? formatDateTimeTz(pendingSubmit.deadline)
+          : '-',
       }),
       category: 'general',
     };
@@ -2322,8 +2374,10 @@ export function formatSyncUserFacingError(
       title: t('undefinedVariableTitle') || '未定义的模板变量',
       description: cleanMessage,
       category: 'syntax',
-      suggestion: '检测到任务配置中引用了未定义的 {{变量}}。请在右侧栏“自定义变量”或“全局变量”中配置该变量，或者在配置中为占位符加上双引号包裹。',
-      raw: rawMessage.length > cleanMessage.length + 30 ? rawMessage : undefined,
+      suggestion:
+        '检测到任务配置中引用了未定义的 {{变量}}。请在右侧栏“自定义变量”或“全局变量”中配置该变量，或者在配置中为占位符加上双引号包裹。',
+      raw:
+        rawMessage.length > cleanMessage.length + 30 ? rawMessage : undefined,
     };
   }
 
@@ -2352,7 +2406,8 @@ export function formatSyncUserFacingError(
         title: fallbackTitle,
         description,
         category: 'schema',
-        suggestion: '请核对任务配置中的 Source/Sink 库表名（database-names / table-names）是否拼写正确，并确认目标库中该表确实已创建。',
+        suggestion:
+          '请核对任务配置中的 Source/Sink 库表名（database-names / table-names）是否拼写正确，并确认目标库中该表确实已创建。',
         raw,
       };
     }
@@ -2366,7 +2421,8 @@ export function formatSyncUserFacingError(
         title: fallbackTitle,
         description,
         category: 'network',
-        suggestion: '请检查目标数据源的主机地址（Host）和端口（Port）是否可正常连接，确认 SeaTunnel 节点与数据源之间未被安全组或防火墙拦截。',
+        suggestion:
+          '请检查目标数据源的主机地址（Host）和端口（Port）是否可正常连接，确认 SeaTunnel 节点与数据源之间未被安全组或防火墙拦截。',
         raw,
       };
     }
@@ -2382,7 +2438,8 @@ export function formatSyncUserFacingError(
         title: fallbackTitle,
         description,
         category: 'auth',
-        suggestion: '请检查数据源连接配置中的用户名与密码，确认该账号已被授予目标数据库的访问及数据读写权限。',
+        suggestion:
+          '请检查数据源连接配置中的用户名与密码，确认该账号已被授予目标数据库的访问及数据读写权限。',
         raw,
       };
     }
@@ -2398,7 +2455,8 @@ export function formatSyncUserFacingError(
         title: t('configParseFailedTitle'),
         description,
         category: 'syntax',
-        suggestion: '请检查任务配置的语法结构，特别注意大括号、中括号成对匹配以及字符串引号闭合情况。',
+        suggestion:
+          '请检查任务配置的语法结构，特别注意大括号、中括号成对匹配以及字符串引号闭合情况。',
         raw,
       };
     }
@@ -2462,7 +2520,9 @@ export function fromVariableTypes(
   return result;
 }
 
-export function getExecutionMode(definition: SyncJSON | undefined): ExecutionMode {
+export function getExecutionMode(
+  definition: SyncJSON | undefined,
+): ExecutionMode {
   const value = definition?.execution_mode;
   if (value === 'local') {
     return 'local';
@@ -2472,7 +2532,9 @@ export function getExecutionMode(definition: SyncJSON | undefined): ExecutionMod
 
 export type ObservabilityMode = 'auto' | 'on' | 'off';
 
-export function getObservabilityMode(definition: SyncJSON | undefined): ObservabilityMode {
+export function getObservabilityMode(
+  definition: SyncJSON | undefined,
+): ObservabilityMode {
   const value = String(definition?.observability ?? '').toLowerCase();
   if (value === 'on' || value === 'off') {
     return value;
@@ -2645,9 +2707,7 @@ export function getK8sAppProtocolLabel(
     return null;
   }
   const engineVersion =
-    typeof spec?.engine_version === 'string'
-      ? spec.engine_version.trim()
-      : '';
+    typeof spec?.engine_version === 'string' ? spec.engine_version.trim() : '';
   if (engineVersion && supportsAppMasterHttpV2(engineVersion)) {
     return 'REST V2 · 8080';
   }
@@ -2715,15 +2775,21 @@ export const TASK_TIMEOUT_MAX_MINUTES = 120;
 
 export type TaskTimeoutKey = 'submit_timeout_minutes' | 'stop_timeout_minutes';
 
+export const DEFAULT_JOB_CLEANUP_MIN_KEEP = 10;
+
 export const DEFAULT_TASK_JOB_CLEANUP: Required<SyncTaskJobCleanup> = {
   mode: 'custom',
+  retention_days: 30,
   success_retention_days: 7,
   canceled_retention_days: 7,
-  failed_retention_days: 30,
+  failed_retention_days: null,
   max_instances_per_task: 200,
+  min_keep_per_task: DEFAULT_JOB_CLEANUP_MIN_KEEP,
 };
 
-export function getTaskJobCleanup(definition: SyncJSON | undefined): SyncTaskJobCleanup {
+export function getTaskJobCleanup(
+  definition: SyncJSON | undefined,
+): SyncTaskJobCleanup {
   const raw = definition?.job_cleanup;
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     return {mode: 'inherit'};
@@ -2736,17 +2802,23 @@ export function getTaskJobCleanup(definition: SyncJSON | undefined): SyncTaskJob
     return {mode: 'inherit'};
   }
   const num = (key: keyof SyncTaskJobCleanup) =>
-    typeof value[key] === 'number' ? (value[key] as number) : 0;
+    typeof value[key] === 'number' ? (value[key] as number) : null;
   return {
     mode: 'custom',
+    retention_days: num('retention_days') ?? 0,
     success_retention_days: num('success_retention_days'),
     canceled_retention_days: num('canceled_retention_days'),
     failed_retention_days: num('failed_retention_days'),
-    max_instances_per_task: num('max_instances_per_task'),
+    max_instances_per_task: num('max_instances_per_task') ?? 0,
+    // 与后端一致：缺省时按默认值保底。/ Matches the backend: a missing value falls back to the default.
+    min_keep_per_task: num('min_keep_per_task') ?? DEFAULT_JOB_CLEANUP_MIN_KEEP,
   };
 }
 
-export function getTaskTimeoutMinutes(definition: SyncJSON | undefined, key: TaskTimeoutKey): string {
+export function getTaskTimeoutMinutes(
+  definition: SyncJSON | undefined,
+  key: TaskTimeoutKey,
+): string {
   const value = definition?.[key];
   if (value === undefined || value === null || String(value).trim() === '') {
     return '';
@@ -2763,7 +2835,10 @@ export function parseTaskTimeoutInput(raw: string): number | null | undefined {
     return undefined;
   }
   const minutes = Number(trimmed);
-  if (minutes < TASK_TIMEOUT_MIN_MINUTES || minutes > TASK_TIMEOUT_MAX_MINUTES) {
+  if (
+    minutes < TASK_TIMEOUT_MIN_MINUTES ||
+    minutes > TASK_TIMEOUT_MAX_MINUTES
+  ) {
     return undefined;
   }
   return minutes;
@@ -2780,7 +2855,9 @@ export function isSubmitOutcomeExpired(job?: SyncJobSummary | null): boolean {
   return String(job?.submit_spec?.submit_outcome || '') === 'expired';
 }
 
-export function getSubmitOutcomeDeadline(job?: SyncJobSummary | null): string | undefined {
+export function getSubmitOutcomeDeadline(
+  job?: SyncJobSummary | null,
+): string | undefined {
   const value = String(job?.submit_spec?.submit_deadline || '').trim();
   return value || undefined;
 }
@@ -2810,18 +2887,24 @@ export function getCancelTimeoutMinutes(job?: SyncJobSummary | null): number {
   return seconds > 0 ? Math.max(1, Math.round(seconds / 60)) : 5;
 }
 
-export function parseSubmitOutcomePendingError(message: string): { jobId: string; deadline: string } | null {
+export function parseSubmitOutcomePendingError(
+  message: string,
+): {jobId: string; deadline: string} | null {
   if (!message.includes('previous submit outcome is still being confirmed')) {
     return null;
   }
-  const matched = message.match(/job #(\d+) is still being confirmed until (\S+?);/);
-  return { jobId: matched?.[1] || '', deadline: matched?.[2] || '' };
+  const matched = message.match(
+    /job #(\d+) is still being confirmed until (\S+?);/,
+  );
+  return {jobId: matched?.[1] || '', deadline: matched?.[2] || ''};
 }
 
-export function formatJobSyncLagHint(job: {
-  sync_lag_ms?: number;
-  sync_state?: string;
-} | null): string | null {
+export function formatJobSyncLagHint(
+  job: {
+    sync_lag_ms?: number;
+    sync_state?: string;
+  } | null,
+): string | null {
   if (!job) {
     return null;
   }
@@ -2919,7 +3002,9 @@ export function getJobStatusLabel(status: string): string {
   }
 }
 
-export function getDisplayJobLifecycleStatus(job: SyncJobSummary | null): string {
+export function getDisplayJobLifecycleStatus(
+  job: SyncJobSummary | null,
+): string {
   if (!job) {
     return '-';
   }
@@ -3041,7 +3126,9 @@ export function normalizeJobLifecycleStatus(
     .toUpperCase();
 }
 
-export function isJobLifecycleActive(status: string | null | undefined): boolean {
+export function isJobLifecycleActive(
+  status: string | null | undefined,
+): boolean {
   switch (normalizeJobLifecycleStatus(status)) {
     case 'PENDING':
     case 'CREATED':
@@ -3058,7 +3145,9 @@ export function isJobLifecycleActive(status: string | null | undefined): boolean
   }
 }
 
-export function isJobLifecycleTerminal(status: string | null | undefined): boolean {
+export function isJobLifecycleTerminal(
+  status: string | null | undefined,
+): boolean {
   switch (normalizeJobLifecycleStatus(status)) {
     case 'SUCCESS':
     case 'FINISHED':
@@ -3086,7 +3175,12 @@ export function canRecoverFromJob(job: SyncJobSummary | null): boolean {
   return isJobLifecycleTerminal(getDisplayJobLifecycleStatus(job));
 }
 
-const DELETABLE_JOB_STATUSES: SyncJobStatus[] = ['success', 'savepoint_done', 'failed', 'canceled'];
+const DELETABLE_JOB_STATUSES: SyncJobStatus[] = [
+  'success',
+  'savepoint_done',
+  'failed',
+  'canceled',
+];
 
 export function isJobDeletable(job: SyncJobSummary): boolean {
   return DELETABLE_JOB_STATUSES.includes(job.status);
@@ -3094,7 +3188,13 @@ export function isJobDeletable(job: SyncJobSummary): boolean {
 
 export function getJobActionState(
   job: SyncJobSummary,
-  ctx: {isAdmin: boolean; isOwner: boolean; canRun: boolean; currentUserId?: number; disableRecover: boolean},
+  ctx: {
+    isAdmin: boolean;
+    isOwner: boolean;
+    canRun: boolean;
+    currentUserId?: number;
+    disableRecover: boolean;
+  },
 ): {
   showRecover: boolean;
   canRecover: boolean;
@@ -3108,17 +3208,25 @@ export function getJobActionState(
   const permittedRecover = job.can_recover ?? ctx.canRun;
   const permittedStop =
     job.can_stop ??
-    (ctx.isAdmin || ctx.isOwner || (ctx.currentUserId !== undefined && job.created_by === ctx.currentUserId));
+    (ctx.isAdmin ||
+      ctx.isOwner ||
+      (ctx.currentUserId !== undefined &&
+        job.created_by === ctx.currentUserId));
   const permittedDelete =
     job.can_delete ??
     (ctx.isAdmin ||
       (!external &&
         (ctx.isOwner ||
           ctx.canRun ||
-          (ctx.currentUserId !== undefined && job.created_by === ctx.currentUserId))));
+          (ctx.currentUserId !== undefined &&
+            job.created_by === ctx.currentUserId))));
   return {
     showRecover: job.run_type !== 'preview' && !external,
-    canRecover: !external && !ctx.disableRecover && canRecoverFromJob(job) && permittedRecover,
+    canRecover:
+      !external &&
+      !ctx.disableRecover &&
+      canRecoverFromJob(job) &&
+      permittedRecover,
     showStop,
     canStop: permittedStop,
     showDelete: isJobDeletable(job),
@@ -3132,7 +3240,9 @@ const JOB_RESULT_PREVIEW_LIST_KEYS = new Set([
   'cancel_timeout_seconds',
 ]);
 
-export function isFullJobRecord(job: SyncJobSummary | null | undefined): boolean {
+export function isFullJobRecord(
+  job: SyncJobSummary | null | undefined,
+): boolean {
   if (!job) {
     return false;
   }
@@ -3463,7 +3573,10 @@ export function summarizeCheckpointSourceState(
   if (normalized.primaryValue) {
     offset = String(normalized.primaryValue);
   }
-  if (Array.isArray(normalized.targetTables) && normalized.targetTables.length > 0) {
+  if (
+    Array.isArray(normalized.targetTables) &&
+    normalized.targetTables.length > 0
+  ) {
     target = (normalized.targetTables as unknown[]).map(String).join(', ');
   }
   if (normalized.secondaryValue) {
@@ -3544,7 +3657,9 @@ export function buildCheckpointSubtaskRows(
   );
 }
 
-export function summarizeCheckpointSubtaskMetrics(rows: CheckpointSubtaskViewRow[]) {
+export function summarizeCheckpointSubtaskMetrics(
+  rows: CheckpointSubtaskViewRow[],
+) {
   const metrics: Array<{
     key: keyof Pick<
       CheckpointSubtaskViewRow,
@@ -3682,9 +3797,13 @@ export function extractJobMetricSummary(job: SyncJobInstance): {
     parseMetricNumber(metrics.SinkWriteQPS) ??
     parseMetricNumber(metrics.SinkCommittedQPS);
 
-  const tableSourceCountMap = toNumericMetricMap(metrics.TableSourceReceivedCount);
+  const tableSourceCountMap = toNumericMetricMap(
+    metrics.TableSourceReceivedCount,
+  );
   const tableSinkCountMap = toNumericMetricMap(metrics.TableSinkWriteCount);
-  const tableSinkCommittedMap = toNumericMetricMap(metrics.TableSinkCommittedCount);
+  const tableSinkCommittedMap = toNumericMetricMap(
+    metrics.TableSinkCommittedCount,
+  );
   const tableSourceQpsMap = toNumericMetricMap(metrics.TableSourceReceivedQPS);
   const tableSinkQpsMap = toNumericMetricMap(metrics.TableSinkWriteQPS);
 
@@ -3708,10 +3827,7 @@ export function extractJobMetricSummary(job: SyncJobInstance): {
         ? tableSinkCountMap
         : tableSinkCommittedMap;
     if (Object.keys(sinkMap).length > 0) {
-      writeCount = Object.values(sinkMap).reduce(
-        (acc, val) => acc + val,
-        0,
-      );
+      writeCount = Object.values(sinkMap).reduce((acc, val) => acc + val, 0);
     }
   }
 
@@ -3815,11 +3931,14 @@ export function formatMetricDisplayValue(value: unknown): string {
   return String(value);
 }
 
-export function formatRateDisplay(value: string | number | null | undefined): string {
+export function formatRateDisplay(
+  value: string | number | null | undefined,
+): string {
   if (value === null || value === undefined || value === '') {
     return '-';
   }
-  const numeric = typeof value === 'number' ? value : Number(String(value).trim());
+  const numeric =
+    typeof value === 'number' ? value : Number(String(value).trim());
   if (!Number.isFinite(numeric)) {
     return String(value);
   }
@@ -3887,8 +4006,7 @@ export function resolveTaskAccessLevel(
     const rawPublic = task.is_public ?? task.definition?.is_public;
     if (
       rawPublic === false ||
-      (typeof rawPublic === 'string' &&
-        rawPublic.toLowerCase() === 'false')
+      (typeof rawPublic === 'string' && rawPublic.toLowerCase() === 'false')
     ) {
       return 'private';
     }
@@ -4156,7 +4274,10 @@ export function formatByteParts(bytes: number): {value: string; unit: string} {
   return {value: `${sign}${num}`, unit: BYTE_UNITS[idx]};
 }
 
-export function formatByteRateParts(bps: number): {value: string; unit: string} {
+export function formatByteRateParts(bps: number): {
+  value: string;
+  unit: string;
+} {
   const parts = formatByteParts(bps);
   if (!parts.unit) {
     return parts;
@@ -4228,7 +4349,9 @@ export function buildPerTableMetricRows(metrics: Record<string, unknown>) {
   const sourceCount = toStringMetricMap(metrics.TableSourceReceivedCount);
   const sourceBytes = toStringMetricMap(metrics.TableSourceReceivedBytes);
   const sourceQps = toStringMetricMap(metrics.TableSourceReceivedQPS);
-  const sourceBps = toStringMetricMap(metrics.TableSourceReceivedBytesPerSeconds);
+  const sourceBps = toStringMetricMap(
+    metrics.TableSourceReceivedBytesPerSeconds,
+  );
   const sinkCount = toStringMetricMap(metrics.TableSinkWriteCount);
   const sinkBytes = toStringMetricMap(metrics.TableSinkWriteBytes);
   const sinkQps = toStringMetricMap(metrics.TableSinkWriteQPS);
@@ -4317,56 +4440,91 @@ export function buildPairedMetricRows(
       };
       const display = (value: number | null): string =>
         value === null ? '-' : formatMetricDisplayValue(value);
-      const floor = (value: number | null, jobValue: unknown): number | null => {
+      const floor = (
+        value: number | null,
+        jobValue: unknown,
+      ): number | null => {
         const jobNum = parseMetricNumber(jobValue);
         if (jobNum === null) {
           return value;
         }
         return Math.max(value ?? 0, jobNum);
       };
-      const sourceCountNum = floor(sumMap(metrics.TableSourceReceivedCount, sourceKeys), metrics.SourceReceivedCount);
-      const sinkCountNum = floor(sumMap(metrics.TableSinkWriteCount, sinkKeys), metrics.SinkWriteCount ?? metrics.SinkCommittedCount);
-      const committedCountNum = floor(sumMap(metrics.TableSinkCommittedCount, sinkKeys), metrics.SinkCommittedCount);
-      const sourceBytesNum = floor(sumMap(metrics.TableSourceReceivedBytes, sourceKeys), metrics.SourceReceivedBytes);
-      const sinkBytesNum = floor(sumMap(metrics.TableSinkWriteBytes, sinkKeys), metrics.SinkWriteBytes);
-      const committedBytesNum = floor(sumMap(metrics.TableSinkCommittedBytes, sinkKeys), metrics.SinkCommittedBytes);
-      const sourceQpsNum = floor(sumMap(metrics.TableSourceReceivedQPS, sourceKeys), metrics.SourceReceivedQPS);
-      const sinkQpsNum = floor(sumMap(metrics.TableSinkWriteQPS, sinkKeys), metrics.SinkWriteQPS);
-      const sourceBpsNum = floor(sumMap(metrics.TableSourceReceivedBytesPerSeconds, sourceKeys), metrics.SourceReceivedBytesPerSeconds);
-      const sinkBpsNum = floor(sumMap(metrics.TableSinkWriteBytesPerSeconds, sinkKeys), metrics.SinkWriteBytesPerSeconds);
-      return [{
-        key: 'link',
-        sourceNode: alignment.source.nodeLabel,
-        sourceTable: alignment.source.tablePath,
-        sourceRawTables: Array.from(sourceKeys).sort(),
-        sinkNode: alignment.sink.nodeLabel,
-        sinkTable: alignment.sink.tablePath,
-        sinkRawTables: Array.from(sinkKeys).sort(),
-        sourceCount: display(sourceCountNum),
-        sourceBytes: display(sourceBytesNum),
-        sourceQps: display(sourceQpsNum),
-        sourceBps: display(sourceBpsNum),
-        sinkCount: display(sinkCountNum),
-        sinkBytes: display(sinkBytesNum),
-        sinkQps: display(sinkQpsNum),
-        sinkBps: display(sinkBpsNum),
-        countDiff:
-          sourceCountNum !== null && sinkCountNum !== null
-            ? sinkCountNum - sourceCountNum
-            : null,
-        committedCount: display(committedCountNum),
-        committedBytes: display(committedBytesNum),
-        sourceCountNum: sourceCountNum ?? 0,
-        sinkCountNum: sinkCountNum ?? 0,
-        committedCountNum: committedCountNum ?? 0,
-        hasCommittedCount: committedCountNum !== null,
-        sourceBytesNum: sourceBytesNum ?? 0,
-        sinkBytesNum: sinkBytesNum ?? 0,
-        committedBytesNum: committedBytesNum ?? 0,
-        hasCommittedBytes: committedBytesNum !== null,
-        sourceBpsNum,
-        sinkBpsNum,
-      }];
+      const sourceCountNum = floor(
+        sumMap(metrics.TableSourceReceivedCount, sourceKeys),
+        metrics.SourceReceivedCount,
+      );
+      const sinkCountNum = floor(
+        sumMap(metrics.TableSinkWriteCount, sinkKeys),
+        metrics.SinkWriteCount ?? metrics.SinkCommittedCount,
+      );
+      const committedCountNum = floor(
+        sumMap(metrics.TableSinkCommittedCount, sinkKeys),
+        metrics.SinkCommittedCount,
+      );
+      const sourceBytesNum = floor(
+        sumMap(metrics.TableSourceReceivedBytes, sourceKeys),
+        metrics.SourceReceivedBytes,
+      );
+      const sinkBytesNum = floor(
+        sumMap(metrics.TableSinkWriteBytes, sinkKeys),
+        metrics.SinkWriteBytes,
+      );
+      const committedBytesNum = floor(
+        sumMap(metrics.TableSinkCommittedBytes, sinkKeys),
+        metrics.SinkCommittedBytes,
+      );
+      const sourceQpsNum = floor(
+        sumMap(metrics.TableSourceReceivedQPS, sourceKeys),
+        metrics.SourceReceivedQPS,
+      );
+      const sinkQpsNum = floor(
+        sumMap(metrics.TableSinkWriteQPS, sinkKeys),
+        metrics.SinkWriteQPS,
+      );
+      const sourceBpsNum = floor(
+        sumMap(metrics.TableSourceReceivedBytesPerSeconds, sourceKeys),
+        metrics.SourceReceivedBytesPerSeconds,
+      );
+      const sinkBpsNum = floor(
+        sumMap(metrics.TableSinkWriteBytesPerSeconds, sinkKeys),
+        metrics.SinkWriteBytesPerSeconds,
+      );
+      return [
+        {
+          key: 'link',
+          sourceNode: alignment.source.nodeLabel,
+          sourceTable: alignment.source.tablePath,
+          sourceRawTables: Array.from(sourceKeys).sort(),
+          sinkNode: alignment.sink.nodeLabel,
+          sinkTable: alignment.sink.tablePath,
+          sinkRawTables: Array.from(sinkKeys).sort(),
+          sourceCount: display(sourceCountNum),
+          sourceBytes: display(sourceBytesNum),
+          sourceQps: display(sourceQpsNum),
+          sourceBps: display(sourceBpsNum),
+          sinkCount: display(sinkCountNum),
+          sinkBytes: display(sinkBytesNum),
+          sinkQps: display(sinkQpsNum),
+          sinkBps: display(sinkBpsNum),
+          countDiff:
+            sourceCountNum !== null && sinkCountNum !== null
+              ? sinkCountNum - sourceCountNum
+              : null,
+          committedCount: display(committedCountNum),
+          committedBytes: display(committedBytesNum),
+          sourceCountNum: sourceCountNum ?? 0,
+          sinkCountNum: sinkCountNum ?? 0,
+          committedCountNum: committedCountNum ?? 0,
+          hasCommittedCount: committedCountNum !== null,
+          sourceBytesNum: sourceBytesNum ?? 0,
+          sinkBytesNum: sinkBytesNum ?? 0,
+          committedBytesNum: committedBytesNum ?? 0,
+          hasCommittedBytes: committedBytesNum !== null,
+          sourceBpsNum,
+          sinkBpsNum,
+        },
+      ];
     }
   }
   const perTableRows = buildPerTableMetricRows(metrics);
@@ -4398,7 +4556,9 @@ export function buildPairedMetricRows(
         const source = sourceRows[0];
         const sink = sinkRows[0];
         const parseMetricNum = (v: string): number | null => {
-          if (!v || v === '-') {return null;}
+          if (!v || v === '-') {
+            return null;
+          }
           const num = Number(v.replace(/,/g, ''));
           return isNaN(num) ? null : num;
         };
@@ -4727,7 +4887,10 @@ export function buildMetricFlowSankey(
     !isBytes || paired.some((row) => row.hasCommittedBytes);
   const numbered = paired
     .map((row) => {
-      const read = Math.max(0, isBytes ? row.sourceBytesNum : row.sourceCountNum);
+      const read = Math.max(
+        0,
+        isBytes ? row.sourceBytesNum : row.sourceCountNum,
+      );
       const write = Math.max(0, isBytes ? row.sinkBytesNum : row.sinkCountNum);
       const committedRaw = isBytes
         ? byteCommitAvailable
@@ -4740,7 +4903,10 @@ export function buildMetricFlowSankey(
         sinkTable: row.sinkTable || row.sinkNode,
         read,
         write,
-        committed: Math.max(0, Math.min(committedRaw, Math.max(write, committedRaw))),
+        committed: Math.max(
+          0,
+          Math.min(committedRaw, Math.max(write, committedRaw)),
+        ),
       };
     })
     .filter((link) => link.read > 0 || link.write > 0);
@@ -4789,7 +4955,9 @@ export function buildMetricFlowSankey(
   let hasBacklog = false;
   for (const pair of pairs) {
     const committed = Math.min(pair.committed, pair.write);
-    const pending = byteCommitAvailable ? Math.max(0, pair.write - committed) : 0;
+    const pending = byteCommitAvailable
+      ? Math.max(0, pair.write - committed)
+      : 0;
     const backlog = Math.max(0, pair.read - pair.write);
     const pairColor =
       typeof colors.table === 'function'
@@ -5171,11 +5339,7 @@ export function buildInsertedCuratedContent(
       endOffset: envBlock.length,
     };
   }
-  return buildInsertedTemplateContent(
-    content,
-    section,
-    block,
-  );
+  return buildInsertedTemplateContent(content, section, block);
 }
 
 function findMatchingBraceOffset(content: string, openIdx: number): number {

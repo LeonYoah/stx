@@ -14244,7 +14244,13 @@ const docTemplate = `{
                 "max_instances_per_task": {
                     "type": "integer"
                 },
+                "min_keep_per_task": {
+                    "type": "integer"
+                },
                 "preview_retention_days": {
+                    "type": "integer"
+                },
+                "retention_days": {
                     "type": "integer"
                 },
                 "success_retention_days": {
@@ -14289,7 +14295,13 @@ const docTemplate = `{
                 "max_instances_per_task": {
                     "type": "integer"
                 },
+                "min_keep_per_task": {
+                    "type": "integer"
+                },
                 "preview_retention_days": {
+                    "type": "integer"
+                },
+                "retention_days": {
                     "type": "integer"
                 },
                 "success_retention_days": {

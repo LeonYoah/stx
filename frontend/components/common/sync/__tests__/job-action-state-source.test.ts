@@ -104,10 +104,12 @@ describe('getTaskJobCleanup', () => {
       getTaskJobCleanup({job_cleanup: {mode: 'custom', success_retention_days: 3, failed_retention_days: '9'}}),
     ).toEqual({
       mode: 'custom',
+      retention_days: 0,
       success_retention_days: 3,
-      canceled_retention_days: 0,
-      failed_retention_days: 0,
+      canceled_retention_days: null,
+      failed_retention_days: null,
       max_instances_per_task: 0,
+      min_keep_per_task: 10,
     });
   });
 });

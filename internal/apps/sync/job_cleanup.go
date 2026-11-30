@@ -54,6 +54,8 @@ const (
 	jobCleanupSetImpact       = "修改作业实例清理设置会改变后续自动清理作业历史的保留策略；开启后已结束的作业实例会按保留规则被永久删除。"
 	jobCleanupRunImpact       = "立即按当前清理规则永久删除已结束作业实例的数据库记录；运行中的作业会被跳过，不删除 Agent 本地日志。"
 	jobCleanupDeleteChunk     = 200
+	jobCleanupScanPage        = 500
+	defaultJobCleanupMinKeep  = 10
 	maxJobCleanupRetentionDay = 3650
 	maxJobCleanupInstances    = 100000
 
@@ -72,14 +74,21 @@ var (
 
 var jobCleanupRunning atomic.Bool
 
+// JobCleanupSettings 三个维度：时间（RetentionDays 通用天数，状态天数为 nil 时跟随它）、状态（按状态覆盖天数）、
+// 数量（MaxInstancesPerTask 上限）；MinKeepPerTask 保证时间规则不会清空任务的最近 K 条历史。
+// JobCleanupSettings has three dimensions: time (RetentionDays, used by any status whose own days are nil),
+// status (per-status day overrides) and count (MaxInstancesPerTask); MinKeepPerTask stops the time rule from
+// emptying a task's newest K instances.
 type JobCleanupSettings struct {
 	ID                    uint       `json:"-" gorm:"primaryKey;autoIncrement"`
 	Enabled               bool       `json:"enabled" gorm:"not null;default:false"`
-	SuccessRetentionDays  int        `json:"success_retention_days" gorm:"not null;default:0"`
-	CanceledRetentionDays int        `json:"canceled_retention_days" gorm:"not null;default:0"`
-	FailedRetentionDays   int        `json:"failed_retention_days" gorm:"not null;default:0"`
+	RetentionDays         int        `json:"retention_days" gorm:"not null;default:0"`
+	SuccessRetentionDays  *int       `json:"success_retention_days"`
+	CanceledRetentionDays *int       `json:"canceled_retention_days"`
+	FailedRetentionDays   *int       `json:"failed_retention_days"`
 	PreviewRetentionDays  int        `json:"preview_retention_days" gorm:"not null;default:0"`
 	MaxInstancesPerTask   int        `json:"max_instances_per_task" gorm:"not null;default:0"`
+	MinKeepPerTask        int        `json:"min_keep_per_task" gorm:"not null;default:0"`
 	LastRunAt             *time.Time `json:"last_run_at,omitempty"`
 	LastRunDeleted        int        `json:"last_run_deleted" gorm:"not null;default:0"`
 	UpdatedAt             time.Time  `json:"updated_at" gorm:"autoUpdateTime"`
@@ -90,22 +99,28 @@ func (JobCleanupSettings) TableName() string {
 }
 
 func defaultJobCleanupSettings() *JobCleanupSettings {
+	success, canceled := 7, 7
 	return &JobCleanupSettings{
-		SuccessRetentionDays:  7,
-		CanceledRetentionDays: 7,
-		FailedRetentionDays:   30,
+		RetentionDays:         30,
+		SuccessRetentionDays:  &success,
+		CanceledRetentionDays: &canceled,
 		PreviewRetentionDays:  1,
 		MaxInstancesPerTask:   200,
+		MinKeepPerTask:        defaultJobCleanupMinKeep,
 	}
 }
 
+// UpdateJobCleanupSettingsRequest 整体替换设置；状态天数传 null 表示跟随 retention_days。
+// UpdateJobCleanupSettingsRequest replaces the settings as a whole; a null status day field follows retention_days.
 type UpdateJobCleanupSettingsRequest struct {
 	Enabled               *bool `json:"enabled"`
+	RetentionDays         *int  `json:"retention_days"`
 	SuccessRetentionDays  *int  `json:"success_retention_days"`
 	CanceledRetentionDays *int  `json:"canceled_retention_days"`
 	FailedRetentionDays   *int  `json:"failed_retention_days"`
 	PreviewRetentionDays  *int  `json:"preview_retention_days"`
 	MaxInstancesPerTask   *int  `json:"max_instances_per_task"`
+	MinKeepPerTask        *int  `json:"min_keep_per_task"`
 }
 
 type RunJobCleanupRequest struct {
@@ -130,23 +145,34 @@ type JobCleanupRunResponse struct {
 	Data     *JobCleanupRunResult `json:"data,omitempty"`
 }
 
+// jobCleanupPolicy 保存已解析的生效天数：状态覆盖优先，缺省时取通用天数。
+// jobCleanupPolicy holds resolved effective days: a status override wins, otherwise the general days apply.
 type jobCleanupPolicy struct {
 	SuccessRetentionDays  int
 	CanceledRetentionDays int
 	FailedRetentionDays   int
 	MaxInstancesPerTask   int
+	MinKeepPerTask        int
 }
 
 func (p jobCleanupPolicy) key() string {
-	return fmt.Sprintf("%d/%d/%d", p.SuccessRetentionDays, p.CanceledRetentionDays, p.FailedRetentionDays)
+	return fmt.Sprintf("%d/%d/%d/%d", p.SuccessRetentionDays, p.CanceledRetentionDays, p.FailedRetentionDays, p.MinKeepPerTask)
+}
+
+func effectiveJobCleanupDays(override *int, general int) int {
+	if override != nil {
+		return *override
+	}
+	return general
 }
 
 func globalJobCleanupPolicy(settings *JobCleanupSettings) jobCleanupPolicy {
 	return jobCleanupPolicy{
-		SuccessRetentionDays:  settings.SuccessRetentionDays,
-		CanceledRetentionDays: settings.CanceledRetentionDays,
-		FailedRetentionDays:   settings.FailedRetentionDays,
+		SuccessRetentionDays:  effectiveJobCleanupDays(settings.SuccessRetentionDays, settings.RetentionDays),
+		CanceledRetentionDays: effectiveJobCleanupDays(settings.CanceledRetentionDays, settings.RetentionDays),
+		FailedRetentionDays:   effectiveJobCleanupDays(settings.FailedRetentionDays, settings.RetentionDays),
 		MaxInstancesPerTask:   settings.MaxInstancesPerTask,
+		MinKeepPerTask:        settings.MinKeepPerTask,
 	}
 }
 
@@ -186,11 +212,26 @@ func parseTaskJobCleanup(definition JSONMap) (string, jobCleanupPolicy) {
 	case JobCleanupModeNever:
 		return JobCleanupModeNever, jobCleanupPolicy{}
 	case JobCleanupModeCustom:
+		general := clampJobCleanupValue(jobCleanupInt(raw["retention_days"]), maxJobCleanupRetentionDay)
+		statusDays := func(key string) int {
+			value, ok := raw[key]
+			if !ok || value == nil {
+				return general
+			}
+			return clampJobCleanupValue(jobCleanupInt(value), maxJobCleanupRetentionDay)
+		}
+		// 缺少 min_keep_per_task 时按默认值保底，避免旧配置被时间规则清空历史。
+		// A missing min_keep_per_task falls back to the default so older configs never lose all history to the time rule.
+		minKeep := defaultJobCleanupMinKeep
+		if value, ok := raw["min_keep_per_task"]; ok && value != nil {
+			minKeep = clampJobCleanupValue(jobCleanupInt(value), maxJobCleanupInstances)
+		}
 		return JobCleanupModeCustom, jobCleanupPolicy{
-			SuccessRetentionDays:  clampJobCleanupValue(jobCleanupInt(raw["success_retention_days"]), maxJobCleanupRetentionDay),
-			CanceledRetentionDays: clampJobCleanupValue(jobCleanupInt(raw["canceled_retention_days"]), maxJobCleanupRetentionDay),
-			FailedRetentionDays:   clampJobCleanupValue(jobCleanupInt(raw["failed_retention_days"]), maxJobCleanupRetentionDay),
+			SuccessRetentionDays:  statusDays("success_retention_days"),
+			CanceledRetentionDays: statusDays("canceled_retention_days"),
+			FailedRetentionDays:   statusDays("failed_retention_days"),
 			MaxInstancesPerTask:   clampJobCleanupValue(jobCleanupInt(raw["max_instances_per_task"]), maxJobCleanupInstances),
+			MinKeepPerTask:        minKeep,
 		}
 	default:
 		return JobCleanupModeInherit, jobCleanupPolicy{}
@@ -219,12 +260,13 @@ type jobCleanupCandidate struct {
 }
 
 type jobCleanupCollector struct {
-	repo   *Repository
-	now    time.Time
-	limit  int
-	seen   map[uint]struct{}
-	items  []jobCleanupCandidate
-	capped bool
+	repo      *Repository
+	now       time.Time
+	limit     int
+	seen      map[uint]struct{}
+	items     []jobCleanupCandidate
+	capped    bool
+	protected map[uint]map[uint]struct{}
 }
 
 func (c *jobCleanupCollector) remaining() int {
@@ -251,35 +293,78 @@ func (c *jobCleanupCollector) baseQuery(ctx context.Context) *gorm.DB {
 		Where("status IN ?", []JobStatus{JobStatusSuccess, JobStatusSavepointDone, JobStatusFailed, JobStatusCanceled})
 }
 
-func (c *jobCleanupCollector) collectExpired(ctx context.Context, scope func(*gorm.DB) *gorm.DB, statuses []JobStatus, days int, reason string) error {
-	if days <= 0 || c.remaining() <= 0 {
-		if c.remaining() <= 0 {
-			c.capped = true
-		}
+// protectedIDs 返回任务最近 keep 条已结束非预览实例，时间规则不删除它们。
+// protectedIDs returns a task's newest keep finished non-preview instances, which the time rule never deletes.
+func (c *jobCleanupCollector) protectedIDs(ctx context.Context, taskID uint, keep int) (map[uint]struct{}, error) {
+	if ids, ok := c.protected[taskID]; ok {
+		return ids, nil
+	}
+	var newest []uint
+	if err := c.baseQuery(ctx).Where("task_id = ? AND run_type <> ?", taskID, RunTypePreview).
+		Order("id DESC").Limit(keep).Pluck("id", &newest).Error; err != nil {
+		return nil, err
+	}
+	ids := make(map[uint]struct{}, len(newest))
+	for _, id := range newest {
+		ids[id] = struct{}{}
+	}
+	if c.protected == nil {
+		c.protected = map[uint]map[uint]struct{}{}
+	}
+	c.protected[taskID] = ids
+	return ids, nil
+}
+
+func (c *jobCleanupCollector) collectExpired(ctx context.Context, scope func(*gorm.DB) *gorm.DB, statuses []JobStatus, days, minKeep int, reason string) error {
+	if days <= 0 {
 		return nil
 	}
 	cutoff := c.now.Add(-time.Duration(days) * 24 * time.Hour)
-	var jobs []*JobInstance
-	err := scope(c.baseQuery(ctx)).
-		Where("status IN ?", statuses).
-		Where("COALESCE(finished_at, updated_at) < ?", cutoff).
-		Order("id ASC").Limit(c.remaining() + 1).Find(&jobs).Error
-	if err != nil {
-		return err
+	var lastID uint
+	for {
+		if c.remaining() <= 0 {
+			c.capped = true
+			return nil
+		}
+		var jobs []*JobInstance
+		err := scope(c.baseQuery(ctx)).
+			Where("status IN ?", statuses).
+			Where("COALESCE(finished_at, updated_at) < ?", cutoff).
+			Where("id > ?", lastID).
+			Order("id ASC").Limit(jobCleanupScanPage).Find(&jobs).Error
+		if err != nil {
+			return err
+		}
+		eligible := make([]*JobInstance, 0, len(jobs))
+		for _, job := range jobs {
+			lastID = job.ID
+			if minKeep > 0 {
+				keep, err := c.protectedIDs(ctx, job.TaskID, minKeep)
+				if err != nil {
+					return err
+				}
+				if _, ok := keep[job.ID]; ok {
+					continue
+				}
+			}
+			eligible = append(eligible, job)
+		}
+		c.add(eligible, reason)
+		if c.capped || len(jobs) < jobCleanupScanPage {
+			return nil
+		}
 	}
-	c.add(jobs, reason)
-	return nil
 }
 
 func (c *jobCleanupCollector) collectPolicy(ctx context.Context, scope func(*gorm.DB) *gorm.DB, policy jobCleanupPolicy) error {
 	nonPreview := func(db *gorm.DB) *gorm.DB { return scope(db).Where("run_type <> ?", RunTypePreview) }
-	if err := c.collectExpired(ctx, nonPreview, []JobStatus{JobStatusSuccess, JobStatusSavepointDone}, policy.SuccessRetentionDays, JobCleanupReasonSuccess); err != nil {
+	if err := c.collectExpired(ctx, nonPreview, []JobStatus{JobStatusSuccess, JobStatusSavepointDone}, policy.SuccessRetentionDays, policy.MinKeepPerTask, JobCleanupReasonSuccess); err != nil {
 		return err
 	}
-	if err := c.collectExpired(ctx, nonPreview, []JobStatus{JobStatusCanceled}, policy.CanceledRetentionDays, JobCleanupReasonCanceled); err != nil {
+	if err := c.collectExpired(ctx, nonPreview, []JobStatus{JobStatusCanceled}, policy.CanceledRetentionDays, policy.MinKeepPerTask, JobCleanupReasonCanceled); err != nil {
 		return err
 	}
-	return c.collectExpired(ctx, nonPreview, []JobStatus{JobStatusFailed}, policy.FailedRetentionDays, JobCleanupReasonFailed)
+	return c.collectExpired(ctx, nonPreview, []JobStatus{JobStatusFailed}, policy.FailedRetentionDays, policy.MinKeepPerTask, JobCleanupReasonFailed)
 }
 
 func (s *Service) collectJobCleanupCandidates(ctx context.Context, settings *JobCleanupSettings, limit int, now time.Time) (*jobCleanupCollector, error) {
@@ -346,7 +431,7 @@ func (s *Service) collectJobCleanupCandidates(ctx context.Context, settings *Job
 			}
 			return db.Where("task_id NOT IN ?", neverIDs)
 		}
-		if err := collector.collectExpired(ctx, preview, []JobStatus{JobStatusSuccess, JobStatusSavepointDone, JobStatusFailed, JobStatusCanceled}, settings.PreviewRetentionDays, JobCleanupReasonPreview); err != nil {
+		if err := collector.collectExpired(ctx, preview, []JobStatus{JobStatusSuccess, JobStatusSavepointDone, JobStatusFailed, JobStatusCanceled}, settings.PreviewRetentionDays, 0, JobCleanupReasonPreview); err != nil {
 			return nil, err
 		}
 	}
@@ -411,22 +496,29 @@ func (s *Service) GetJobCleanupSettingsForActor(ctx context.Context, actor execu
 }
 
 func validateJobCleanupRequest(req *UpdateJobCleanupSettingsRequest) error {
-	if req == nil || req.Enabled == nil || req.SuccessRetentionDays == nil || req.CanceledRetentionDays == nil ||
-		req.FailedRetentionDays == nil || req.PreviewRetentionDays == nil || req.MaxInstancesPerTask == nil {
-		return fmt.Errorf("%w: all fields are required", ErrInvalidJobCleanupRequest)
+	if req == nil || req.Enabled == nil || req.RetentionDays == nil || req.PreviewRetentionDays == nil ||
+		req.MaxInstancesPerTask == nil || req.MinKeepPerTask == nil {
+		return fmt.Errorf("%w: enabled, retention_days, preview_retention_days, max_instances_per_task and min_keep_per_task are required", ErrInvalidJobCleanupRequest)
 	}
-	for name, value := range map[string]int{
-		"success_retention_days":  *req.SuccessRetentionDays,
-		"canceled_retention_days": *req.CanceledRetentionDays,
-		"failed_retention_days":   *req.FailedRetentionDays,
-		"preview_retention_days":  *req.PreviewRetentionDays,
-	} {
-		if value < 0 || value > maxJobCleanupRetentionDay {
+	days := map[string]*int{
+		"retention_days":          req.RetentionDays,
+		"success_retention_days":  req.SuccessRetentionDays,
+		"canceled_retention_days": req.CanceledRetentionDays,
+		"failed_retention_days":   req.FailedRetentionDays,
+		"preview_retention_days":  req.PreviewRetentionDays,
+	}
+	for name, value := range days {
+		if value != nil && (*value < 0 || *value > maxJobCleanupRetentionDay) {
 			return fmt.Errorf("%w: %s must be between 0 and %d", ErrInvalidJobCleanupRequest, name, maxJobCleanupRetentionDay)
 		}
 	}
-	if *req.MaxInstancesPerTask < 0 || *req.MaxInstancesPerTask > maxJobCleanupInstances {
-		return fmt.Errorf("%w: max_instances_per_task must be between 0 and %d", ErrInvalidJobCleanupRequest, maxJobCleanupInstances)
+	for name, value := range map[string]int{"max_instances_per_task": *req.MaxInstancesPerTask, "min_keep_per_task": *req.MinKeepPerTask} {
+		if value < 0 || value > maxJobCleanupInstances {
+			return fmt.Errorf("%w: %s must be between 0 and %d", ErrInvalidJobCleanupRequest, name, maxJobCleanupInstances)
+		}
+	}
+	if *req.MaxInstancesPerTask > 0 && *req.MinKeepPerTask > *req.MaxInstancesPerTask {
+		return fmt.Errorf("%w: min_keep_per_task must not exceed max_instances_per_task", ErrInvalidJobCleanupRequest)
 	}
 	return nil
 }
@@ -444,11 +536,13 @@ func (s *Service) SaveJobCleanupSettingsForActor(ctx context.Context, actor exec
 	}
 	before := *row
 	row.Enabled = *req.Enabled
-	row.SuccessRetentionDays = *req.SuccessRetentionDays
-	row.CanceledRetentionDays = *req.CanceledRetentionDays
-	row.FailedRetentionDays = *req.FailedRetentionDays
+	row.RetentionDays = *req.RetentionDays
+	row.SuccessRetentionDays = req.SuccessRetentionDays
+	row.CanceledRetentionDays = req.CanceledRetentionDays
+	row.FailedRetentionDays = req.FailedRetentionDays
 	row.PreviewRetentionDays = *req.PreviewRetentionDays
 	row.MaxInstancesPerTask = *req.MaxInstancesPerTask
+	row.MinKeepPerTask = *req.MinKeepPerTask
 	if err := s.repo.SaveJobCleanupSettings(ctx, row); err != nil {
 		return nil, nil, err
 	}

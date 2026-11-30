@@ -44,14 +44,15 @@ import {
 import type {ClusterInfo} from '@/lib/services/cluster';
 import type {NotificationRecipientUser} from '@/lib/services/monitoring';
 import type {
+  SyncJobCleanupRules,
   SyncTaskJobCleanup,
   SyncTaskJobCleanupMode,
   SyncTaskTimeoutDefaults,
 } from '@/lib/services/sync';
-import {NumberField} from '@/components/arc/number-field/number-field';
 import {cn} from '@/lib/utils';
 import {CustomVariablesSection} from './CustomVariablesSection';
 import {TaskAlertSection} from './TaskAlertSection';
+import {JobCleanupRuleFields} from './job-table/JobCleanupRuleFields';
 import {resolveBuiltinPreviewExpression} from './builtin-time-variables';
 import {
   DEFAULT_TASK_JOB_CLEANUP,
@@ -127,8 +128,6 @@ function TaskTimeoutInput({
 
 const TIMEOUT_OPEN_STORAGE_KEY = 'stx_studio_sidebar_timeout_open';
 
-type JobCleanupRuleKey = Exclude<keyof SyncTaskJobCleanup, 'mode'>;
-
 function JobCleanupSection({
   value,
   onChange,
@@ -146,16 +145,15 @@ function JobCleanupSection({
       onChange({...DEFAULT_TASK_JOB_CLEANUP});
     }
   };
-  const rule = (key: JobCleanupRuleKey, label: string, max: number) => (
-    <NumberField
-      label={label}
-      value={value[key] ?? 0}
-      onValueChange={(next) => onChange({...value, [key]: next})}
-      min={0}
-      max={max}
-      data-testid={`sync-job-cleanup-${key}`}
-    />
-  );
+  const rules: SyncJobCleanupRules = {
+    retention_days: value.retention_days ?? 0,
+    success_retention_days: value.success_retention_days ?? null,
+    canceled_retention_days: value.canceled_retention_days ?? null,
+    failed_retention_days: value.failed_retention_days ?? null,
+    max_instances_per_task: value.max_instances_per_task ?? 0,
+    min_keep_per_task:
+      value.min_keep_per_task ?? DEFAULT_TASK_JOB_CLEANUP.min_keep_per_task,
+  };
   return (
     <div className='space-y-1.5'>
       <div className='flex items-center gap-2'>
@@ -183,17 +181,13 @@ function JobCleanupSection({
         />
       </div>
       {value.mode === 'custom' ? (
-        <div className='space-y-1.5 pt-1'>
-          <div className='grid grid-cols-2 gap-2'>
-            {rule('success_retention_days', t('jobCleanupSuccessDays'), 3650)}
-            {rule('canceled_retention_days', t('jobCleanupCanceledDays'), 3650)}
-            {rule('failed_retention_days', t('jobCleanupFailedDays'), 3650)}
-            {rule('max_instances_per_task', t('jobCleanupMaxInstances'), 100000)}
-          </div>
-          <p className='text-[10px] text-muted-foreground'>
-            {t('jobCleanupZeroHint')}
-          </p>
-        </div>
+        <JobCleanupRuleFields
+          value={rules}
+          onChange={(patch) => onChange({...value, ...patch})}
+          testIdPrefix='sync-job-cleanup'
+          stacked
+          className='pt-1'
+        />
       ) : null}
     </div>
   );
@@ -433,7 +427,9 @@ function AppOverrideNumberInput({
   onCommit: (next: number | null) => void;
 }) {
   const numericOverride =
-    overrideValue !== undefined && overrideValue !== null && overrideValue !== ''
+    overrideValue !== undefined &&
+    overrideValue !== null &&
+    overrideValue !== ''
       ? Number(overrideValue)
       : Number.NaN;
   const isOverridden =
@@ -718,14 +714,21 @@ export function SettingsSidebarPanel({
       return;
     }
     const next: Record<string, unknown> = {...(appOverrides || {})};
-    if (value === null || (templateDefaults[key] > 0 && value === templateDefaults[key])) {
+    if (
+      value === null ||
+      (templateDefaults[key] > 0 && value === templateDefaults[key])
+    ) {
       delete next[key];
     } else {
       next[key] = value;
     }
     for (const field of APP_OVERRIDE_FIELDS) {
       const raw = next[field.key];
-      if (raw !== undefined && Number(raw) === templateDefaults[field.key] && templateDefaults[field.key] > 0) {
+      if (
+        raw !== undefined &&
+        Number(raw) === templateDefaults[field.key] &&
+        templateDefaults[field.key] > 0
+      ) {
         delete next[field.key];
       }
     }

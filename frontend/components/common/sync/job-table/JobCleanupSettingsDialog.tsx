@@ -23,34 +23,30 @@ import {Eraser, Loader2, Save} from 'lucide-react';
 import {toast} from '@/lib/toast';
 import {Button} from '@/components/arc/button/button';
 import {Dialog, DialogContent} from '@/components/arc/dialog/dialog';
-import {NumberField} from '@/components/arc/number-field/number-field';
 import {Switch} from '@/components/arc/switch/switch';
 import {HelpHint} from '@/components/common/HelpHint';
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
-import {buttonVariants} from '@/components/ui/button';
+import {NumberField} from '@/components/arc/number-field/number-field';
+import {ConfirmDialog} from '@/components/common/layout/ConfirmDialog';
 import services from '@/lib/services';
 import type {
   SyncJobCleanupReason,
   SyncJobCleanupRunResult,
   UpdateSyncJobCleanupSettingsRequest,
 } from '@/lib/services/sync';
+import {
+  isJobCleanupMinKeepValid,
+  JobCleanupRuleFields,
+} from './JobCleanupRuleFields';
 
 const EMPTY_FORM: UpdateSyncJobCleanupSettingsRequest = {
   enabled: false,
-  success_retention_days: 0,
-  canceled_retention_days: 0,
-  failed_retention_days: 0,
+  retention_days: 0,
+  success_retention_days: null,
+  canceled_retention_days: null,
+  failed_retention_days: null,
   preview_retention_days: 0,
   max_instances_per_task: 0,
+  min_keep_per_task: 0,
 };
 
 const REASONS: SyncJobCleanupReason[] = [
@@ -103,11 +99,13 @@ export function JobCleanupSettingsDialog({
         }
         setForm({
           enabled: data.enabled,
-          success_retention_days: data.success_retention_days,
-          canceled_retention_days: data.canceled_retention_days,
-          failed_retention_days: data.failed_retention_days,
+          retention_days: data.retention_days,
+          success_retention_days: data.success_retention_days ?? null,
+          canceled_retention_days: data.canceled_retention_days ?? null,
+          failed_retention_days: data.failed_retention_days ?? null,
           preview_retention_days: data.preview_retention_days,
           max_instances_per_task: data.max_instances_per_task,
+          min_keep_per_task: data.min_keep_per_task,
         });
         setLastRun(
           data.last_run_at
@@ -186,23 +184,7 @@ export function JobCleanupSettingsDialog({
         .join(' · ')
     : '';
 
-  const numberField = (
-    key: Exclude<keyof UpdateSyncJobCleanupSettingsRequest, 'enabled'>,
-    label: string,
-    max: number,
-    suffix: string,
-  ) => (
-    <NumberField
-      label={label}
-      value={form[key]}
-      onValueChange={(value) => patch({[key]: value})}
-      min={0}
-      max={max}
-      suffix={suffix}
-      disabled={busy}
-      data-testid={`job-cleanup-${key}`}
-    />
-  );
+  const formValid = isJobCleanupMinKeepValid(form);
 
   return (
     <>
@@ -239,53 +221,24 @@ export function JobCleanupSettingsDialog({
                 />
                 <HelpHint label={t('enabled')} content={t('enabledHint')} />
               </div>
-              <div className='grid grid-cols-1 gap-3 sm:grid-cols-2'>
-                {numberField(
-                  'success_retention_days',
-                  t('successDays'),
-                  3650,
-                  t('daysSuffix'),
-                )}
-                {numberField(
-                  'canceled_retention_days',
-                  t('canceledDays'),
-                  3650,
-                  t('daysSuffix'),
-                )}
-                {numberField(
-                  'failed_retention_days',
-                  t('failedDays'),
-                  3650,
-                  t('daysSuffix'),
-                )}
-                {numberField(
-                  'preview_retention_days',
-                  t('previewDays'),
-                  3650,
-                  t('daysSuffix'),
-                )}
-                <NumberField
-                  label={t('maxInstances')}
-                  labelAddon={
-                    <HelpHint
-                      label={t('maxInstances')}
-                      content={t('maxInstancesHint')}
-                    />
-                  }
-                  value={form.max_instances_per_task}
-                  onValueChange={(value) =>
-                    patch({max_instances_per_task: value})
-                  }
-                  min={0}
-                  max={100000}
-                  suffix={t('countSuffix')}
-                  disabled={busy}
-                  data-testid='job-cleanup-max_instances_per_task'
-                />
-              </div>
-              <p className='text-xs leading-relaxed text-muted-foreground'>
-                {t('zeroMeansDisabled')}
-              </p>
+              <JobCleanupRuleFields
+                value={form}
+                onChange={patch}
+                disabled={busy}
+                testIdPrefix='job-cleanup'
+              />
+              <NumberField
+                label={t('previewDays')}
+                value={form.preview_retention_days}
+                onValueChange={(value) =>
+                  patch({preview_retention_days: value})
+                }
+                min={0}
+                max={3650}
+                suffix={t('daysSuffix')}
+                disabled={busy}
+                data-testid='job-cleanup-preview_retention_days'
+              />
               {lastRun ? (
                 <p className='text-xs text-muted-foreground tabular-nums'>
                   {t('lastRun', {
@@ -325,7 +278,7 @@ export function JobCleanupSettingsDialog({
                 type='button'
                 size='sm'
                 onClick={() => void handleSave()}
-                disabled={loading || loadError != null || busy}
+                disabled={loading || loadError != null || busy || !formValid}
                 data-testid='job-cleanup-save'
               >
                 {saving ? (
@@ -339,36 +292,25 @@ export function JobCleanupSettingsDialog({
           </div>
         </DialogContent>
       </Dialog>
-      <AlertDialog
+      <ConfirmDialog
         open={preview !== null}
         onOpenChange={(next) => {
           if (!next) {
             setPreview(null);
           }
         }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('confirmTitle')}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {t('confirmDesc', {count: preview?.matched ?? 0, breakdown})}
-              {preview?.truncated
-                ? ` ${t('confirmTruncated', {count: preview.matched})}`
-                : ''}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{commonT('cancel')}</AlertDialogCancel>
-            <AlertDialogAction
-              className={buttonVariants({variant: 'destructive'})}
-              onClick={() => void handleRun()}
-              data-testid='job-cleanup-confirm'
-            >
-              {t('confirmAction', {count: preview?.matched ?? 0})}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title={t('confirmTitle')}
+        description={`${t('confirmDesc', {count: preview?.matched ?? 0, breakdown})}${
+          preview?.truncated
+            ? ` ${t('confirmTruncated', {count: preview.matched})}`
+            : ''
+        }`}
+        cancelLabel={commonT('cancel')}
+        confirmLabel={t('confirmAction', {count: preview?.matched ?? 0})}
+        confirmVariant='danger'
+        onConfirm={() => void handleRun()}
+        confirmTestId='job-cleanup-confirm'
+      />
     </>
   );
 }

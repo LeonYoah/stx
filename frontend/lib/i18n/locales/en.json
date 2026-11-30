@@ -5796,15 +5796,26 @@
       "description": "Global settings for finished job instances of every task; a task can override them in its workbench script settings. Only database records (including engine events and preview data) are deleted; Agent local logs are kept.",
       "enabled": "Enable automatic cleanup",
       "enabledHint": "Runs hourly and deletes at most 500 instances per run. While off, only tasks set to Custom are cleaned.",
-      "successDays": "Keep succeeded for",
-      "canceledDays": "Keep canceled for",
-      "failedDays": "Keep failed for",
+      "retentionDays": "Keep finished jobs for",
+      "retentionDaysHint": "Finished job instances older than this are cleaned up. Statuses without their own value use it. 0 turns off time-based cleanup.",
+      "statusSection": "Per-status days (check to override, otherwise the general value applies)",
+      "statusDays": "{status}",
+      "statusOverride": "Override days for {status}",
+      "followGeneral": "Follows the general value",
       "previewDays": "Keep previews for",
       "maxInstances": "Max per task",
       "maxInstancesHint": "Beyond this, the task's oldest finished instances (previews excluded) are deleted.",
+      "minKeep": "Always keep per task",
+      "minKeepHint": "Each task's newest finished instances up to this count are never removed by the age rule, so a task always keeps some history.",
+      "minKeepExceedsMax": "\"Always keep per task\" cannot exceed \"Max per task\"",
+      "summaryTitle": "Effective rules",
+      "summaryDays": "{status}: removed {days} days after finishing",
+      "summaryNoTime": "{status}: not removed by age",
+      "summaryMinKeep": "Each task's newest {count} are never removed by age",
+      "summaryMax": "Oldest are removed once a task has more than {count}",
+      "summaryActive": "Running, pending and stopping jobs are never removed",
       "daysSuffix": "days",
       "countSuffix": "jobs",
-      "zeroMeansDisabled": "0 disables that rule; running, pending and stopping jobs are never cleaned.",
       "lastRun": "Last run: {time}, deleted {count}",
       "loadError": "Failed to load cleanup settings",
       "saveError": "Failed to save cleanup settings",
@@ -5824,6 +5835,11 @@
         "failed": "failed {count}",
         "preview": "preview {count}",
         "max_instances": "over limit {count}"
+      },
+      "status": {
+        "success": "Succeeded",
+        "canceled": "Canceled",
+        "failed": "Failed"
       }
     }
   },
@@ -6952,12 +6968,7 @@
     "jobCleanupSettingsHint": "Controls automatic cleanup of this task's finished job instances. Inherit uses the cleanup policy from the job list; Custom applies even when global cleanup is off; Never skips this task. Only database records are deleted; takes effect after saving the task.",
     "jobCleanupInherit": "Inherit",
     "jobCleanupCustom": "Custom",
-    "jobCleanupNever": "Never",
-    "jobCleanupSuccessDays": "Succeeded (days)",
-    "jobCleanupCanceledDays": "Canceled (days)",
-    "jobCleanupFailedDays": "Failed (days)",
-    "jobCleanupMaxInstances": "Max kept",
-    "jobCleanupZeroHint": "0 disables that rule"
+    "jobCleanupNever": "Never"
   },
   "troubleshooting": {
     "title": "Playbooks",

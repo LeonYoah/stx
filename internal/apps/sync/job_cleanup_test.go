@@ -67,7 +67,8 @@ func TestJobCleanupDefaultsDisabled(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get: %v", err)
 	}
-	if settings.Enabled || settings.SuccessRetentionDays != 7 || settings.FailedRetentionDays != 30 {
+	if settings.Enabled || settings.RetentionDays != 30 || settings.SuccessRetentionDays == nil || *settings.SuccessRetentionDays != 7 ||
+		settings.FailedRetentionDays != nil || settings.MinKeepPerTask != 10 {
 		t.Fatalf("unexpected defaults: %+v", settings)
 	}
 	task := &Task{NodeType: TaskNodeTypeFile, Name: "a", ClusterID: 1, CreatedBy: 1}
@@ -95,8 +96,8 @@ func TestJobCleanupAppliesGlobalAndTaskOverrides(t *testing.T) {
 		t.Fatalf("partial save err = %v", err)
 	}
 	_, saved, err := service.SaveJobCleanupSettingsForActor(ctx, admin, &UpdateJobCleanupSettingsRequest{
-		Enabled: boolPtr(true), SuccessRetentionDays: intPtr(7), CanceledRetentionDays: intPtr(7),
-		FailedRetentionDays: intPtr(30), PreviewRetentionDays: intPtr(1), MaxInstancesPerTask: intPtr(2),
+		Enabled: boolPtr(true), RetentionDays: intPtr(30), SuccessRetentionDays: intPtr(7), CanceledRetentionDays: intPtr(7),
+		PreviewRetentionDays: intPtr(1), MaxInstancesPerTask: intPtr(2), MinKeepPerTask: intPtr(0),
 	})
 	if err != nil || !saved.Enabled {
 		t.Fatalf("save: %+v %v", saved, err)
@@ -107,7 +108,7 @@ func TestJobCleanupAppliesGlobalAndTaskOverrides(t *testing.T) {
 	never := &Task{NodeType: TaskNodeTypeFile, Name: "never", ClusterID: 1, CreatedBy: 1,
 		Definition: JSONMap{"job_cleanup": map[string]interface{}{"mode": "never"}}}
 	custom := &Task{NodeType: TaskNodeTypeFile, Name: "custom", ClusterID: 1, CreatedBy: 1,
-		Definition: JSONMap{"job_cleanup": map[string]interface{}{"mode": "custom", "success_retention_days": float64(1)}}}
+		Definition: JSONMap{"job_cleanup": map[string]interface{}{"mode": "custom", "success_retention_days": float64(1), "min_keep_per_task": float64(0)}}}
 	for _, task := range []*Task{inherit, never, custom} {
 		if err := db.Create(task).Error; err != nil {
 			t.Fatalf("create task: %v", err)
@@ -187,5 +188,61 @@ func TestGetJobCleanupSettingsRequiresAdmin(t *testing.T) {
 	}
 	if _, err := service.GetJobCleanupSettingsForActor(ctx, executionapp.Actor{UserID: 1, IsAdmin: true}); err != nil {
 		t.Fatalf("admin get: %v", err)
+	}
+}
+
+func TestJobCleanupGeneralDaysStatusOverrideAndMinKeep(t *testing.T) {
+	service := newJobCleanupTestService(t)
+	ctx := context.Background()
+	admin := executionapp.Actor{UserID: 1, IsAdmin: true}
+	if _, _, err := service.SaveJobCleanupSettingsForActor(ctx, admin, &UpdateJobCleanupSettingsRequest{
+		Enabled: boolPtr(true), RetentionDays: intPtr(10), PreviewRetentionDays: intPtr(0),
+		MaxInstancesPerTask: intPtr(2), MinKeepPerTask: intPtr(3),
+	}); !errors.Is(err, ErrInvalidJobCleanupRequest) {
+		t.Fatalf("min keep above max err = %v", err)
+	}
+	if _, _, err := service.SaveJobCleanupSettingsForActor(ctx, admin, &UpdateJobCleanupSettingsRequest{
+		Enabled: boolPtr(true), RetentionDays: intPtr(10), FailedRetentionDays: intPtr(30), CanceledRetentionDays: intPtr(0),
+		PreviewRetentionDays: intPtr(0), MaxInstancesPerTask: intPtr(0), MinKeepPerTask: intPtr(2),
+	}); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+	db := service.repo.db
+	inherit := &Task{NodeType: TaskNodeTypeFile, Name: "inherit", ClusterID: 1, CreatedBy: 1}
+	custom := &Task{NodeType: TaskNodeTypeFile, Name: "custom", ClusterID: 1, CreatedBy: 1,
+		Definition: JSONMap{"job_cleanup": map[string]interface{}{"mode": "custom", "retention_days": float64(5), "min_keep_per_task": float64(0)}}}
+	for _, task := range []*Task{inherit, custom} {
+		if err := db.Create(task).Error; err != nil {
+			t.Fatalf("create task: %v", err)
+		}
+	}
+	day := 24 * time.Hour
+	oldSuccess := createCleanupJob(t, service, inherit.ID, RunTypeRun, JobStatusSuccess, 20*day)
+	failedWithinOverride := createCleanupJob(t, service, inherit.ID, RunTypeRun, JobStatusFailed, 20*day)
+	canceledNeverByTime := createCleanupJob(t, service, inherit.ID, RunTypeRun, JobStatusCanceled, 50*day)
+	olderSuccess := createCleanupJob(t, service, inherit.ID, RunTypeRun, JobStatusSuccess, 15*day)
+	protectedA := createCleanupJob(t, service, inherit.ID, RunTypeRun, JobStatusSuccess, 12*day)
+	protectedB := createCleanupJob(t, service, inherit.ID, RunTypeRun, JobStatusSuccess, 11*day)
+	customSuccess := createCleanupJob(t, service, custom.ID, RunTypeRun, JobStatusSuccess, 6*day)
+	customFailed := createCleanupJob(t, service, custom.ID, RunTypeRun, JobStatusFailed, 6*day)
+	customFresh := createCleanupJob(t, service, custom.ID, RunTypeRun, JobStatusFailed, 2*day)
+
+	result, err := service.runJobCleanup(ctx, false, 100)
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if result.Deleted != 4 || result.ByReason[JobCleanupReasonSuccess] != 3 || result.ByReason[JobCleanupReasonFailed] != 1 {
+		t.Fatalf("run = %+v", result)
+	}
+	left := remainingJobIDs(t, service)
+	for _, job := range []*JobInstance{oldSuccess, olderSuccess, customSuccess, customFailed} {
+		if left[job.ID] {
+			t.Fatalf("job %d should be deleted", job.ID)
+		}
+	}
+	for _, job := range []*JobInstance{failedWithinOverride, canceledNeverByTime, protectedA, protectedB, customFresh} {
+		if !left[job.ID] {
+			t.Fatalf("job %d should be kept", job.ID)
+		}
 	}
 }

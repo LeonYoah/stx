@@ -1,0 +1,601 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *    http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package sync
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
+
+	"github.com/LeonYoah/stx/internal/apps/audit"
+	"github.com/LeonYoah/stx/internal/apps/auth"
+	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
+	"github.com/LeonYoah/stx/internal/logger"
+)
+
+const (
+	JobCleanupModeInherit = "inherit"
+	JobCleanupModeCustom  = "custom"
+	JobCleanupModeNever   = "never"
+
+	jobCleanupDefinitionKey   = "job_cleanup"
+	jobCleanupInterval        = time.Hour
+	jobCleanupInitialDelay    = 5 * time.Minute
+	jobCleanupScheduledLimit  = 500
+	jobCleanupManualLimit     = 5000
+	jobCleanupDryRunLimit     = 100000
+	jobCleanupDeleteChunk     = 200
+	maxJobCleanupRetentionDay = 3650
+	maxJobCleanupInstances    = 100000
+
+	JobCleanupReasonSuccess      = "success"
+	JobCleanupReasonCanceled     = "canceled"
+	JobCleanupReasonFailed       = "failed"
+	JobCleanupReasonPreview      = "preview"
+	JobCleanupReasonMaxInstances = "max_instances"
+)
+
+var (
+	ErrInvalidJobCleanupRequest   = errors.New("sync: invalid job cleanup request")
+	ErrJobCleanupPermissionDenied = errors.New("sync: job cleanup requires administrator")
+	ErrJobCleanupRunning          = errors.New("sync: job cleanup is already running")
+)
+
+var jobCleanupRunning atomic.Bool
+
+type JobCleanupSettings struct {
+	ID                    uint       `json:"-" gorm:"primaryKey;autoIncrement"`
+	Enabled               bool       `json:"enabled" gorm:"not null;default:false"`
+	SuccessRetentionDays  int        `json:"success_retention_days" gorm:"not null;default:0"`
+	CanceledRetentionDays int        `json:"canceled_retention_days" gorm:"not null;default:0"`
+	FailedRetentionDays   int        `json:"failed_retention_days" gorm:"not null;default:0"`
+	PreviewRetentionDays  int        `json:"preview_retention_days" gorm:"not null;default:0"`
+	MaxInstancesPerTask   int        `json:"max_instances_per_task" gorm:"not null;default:0"`
+	LastRunAt             *time.Time `json:"last_run_at,omitempty"`
+	LastRunDeleted        int        `json:"last_run_deleted" gorm:"not null;default:0"`
+	UpdatedAt             time.Time  `json:"updated_at" gorm:"autoUpdateTime"`
+}
+
+func (JobCleanupSettings) TableName() string {
+	return "sync_job_cleanup_settings"
+}
+
+func defaultJobCleanupSettings() *JobCleanupSettings {
+	return &JobCleanupSettings{
+		SuccessRetentionDays:  7,
+		CanceledRetentionDays: 7,
+		FailedRetentionDays:   30,
+		PreviewRetentionDays:  1,
+		MaxInstancesPerTask:   200,
+	}
+}
+
+type UpdateJobCleanupSettingsRequest struct {
+	Enabled               *bool `json:"enabled"`
+	SuccessRetentionDays  *int  `json:"success_retention_days"`
+	CanceledRetentionDays *int  `json:"canceled_retention_days"`
+	FailedRetentionDays   *int  `json:"failed_retention_days"`
+	PreviewRetentionDays  *int  `json:"preview_retention_days"`
+	MaxInstancesPerTask   *int  `json:"max_instances_per_task"`
+}
+
+type RunJobCleanupRequest struct {
+	DryRun bool `json:"dry_run"`
+}
+
+type JobCleanupRunResult struct {
+	DryRun    bool           `json:"dry_run"`
+	Matched   int            `json:"matched"`
+	Deleted   int            `json:"deleted"`
+	Truncated bool           `json:"truncated"`
+	ByReason  map[string]int `json:"by_reason"`
+}
+
+type JobCleanupSettingsResponse struct {
+	ErrorMsg string              `json:"error_msg,omitempty"`
+	Data     *JobCleanupSettings `json:"data,omitempty"`
+}
+
+type JobCleanupRunResponse struct {
+	ErrorMsg string               `json:"error_msg,omitempty"`
+	Data     *JobCleanupRunResult `json:"data,omitempty"`
+}
+
+type jobCleanupPolicy struct {
+	SuccessRetentionDays  int
+	CanceledRetentionDays int
+	FailedRetentionDays   int
+	MaxInstancesPerTask   int
+}
+
+func (p jobCleanupPolicy) key() string {
+	return fmt.Sprintf("%d/%d/%d", p.SuccessRetentionDays, p.CanceledRetentionDays, p.FailedRetentionDays)
+}
+
+func globalJobCleanupPolicy(settings *JobCleanupSettings) jobCleanupPolicy {
+	return jobCleanupPolicy{
+		SuccessRetentionDays:  settings.SuccessRetentionDays,
+		CanceledRetentionDays: settings.CanceledRetentionDays,
+		FailedRetentionDays:   settings.FailedRetentionDays,
+		MaxInstancesPerTask:   settings.MaxInstancesPerTask,
+	}
+}
+
+func jobCleanupInt(raw interface{}) int {
+	switch value := raw.(type) {
+	case int:
+		return value
+	case int64:
+		return int(value)
+	case float64:
+		return int(value)
+	case json.Number:
+		parsed, _ := value.Int64()
+		return int(parsed)
+	default:
+		return 0
+	}
+}
+
+func clampJobCleanupValue(value, max int) int {
+	if value < 0 {
+		return 0
+	}
+	if value > max {
+		return max
+	}
+	return value
+}
+
+func parseTaskJobCleanup(definition JSONMap) (string, jobCleanupPolicy) {
+	raw, ok := definition[jobCleanupDefinitionKey].(map[string]interface{})
+	if !ok {
+		return JobCleanupModeInherit, jobCleanupPolicy{}
+	}
+	mode, _ := raw["mode"].(string)
+	switch strings.TrimSpace(mode) {
+	case JobCleanupModeNever:
+		return JobCleanupModeNever, jobCleanupPolicy{}
+	case JobCleanupModeCustom:
+		return JobCleanupModeCustom, jobCleanupPolicy{
+			SuccessRetentionDays:  clampJobCleanupValue(jobCleanupInt(raw["success_retention_days"]), maxJobCleanupRetentionDay),
+			CanceledRetentionDays: clampJobCleanupValue(jobCleanupInt(raw["canceled_retention_days"]), maxJobCleanupRetentionDay),
+			FailedRetentionDays:   clampJobCleanupValue(jobCleanupInt(raw["failed_retention_days"]), maxJobCleanupRetentionDay),
+			MaxInstancesPerTask:   clampJobCleanupValue(jobCleanupInt(raw["max_instances_per_task"]), maxJobCleanupInstances),
+		}
+	default:
+		return JobCleanupModeInherit, jobCleanupPolicy{}
+	}
+}
+
+func (r *Repository) GetJobCleanupSettings(ctx context.Context) (*JobCleanupSettings, error) {
+	var row JobCleanupSettings
+	err := r.db.WithContext(ctx).Order("id ASC").First(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return defaultJobCleanupSettings(), nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &row, nil
+}
+
+func (r *Repository) SaveJobCleanupSettings(ctx context.Context, row *JobCleanupSettings) error {
+	return r.db.WithContext(ctx).Save(row).Error
+}
+
+type jobCleanupCandidate struct {
+	job    *JobInstance
+	reason string
+}
+
+type jobCleanupCollector struct {
+	repo   *Repository
+	now    time.Time
+	limit  int
+	seen   map[uint]struct{}
+	items  []jobCleanupCandidate
+	capped bool
+}
+
+func (c *jobCleanupCollector) remaining() int {
+	return c.limit - len(c.items)
+}
+
+func (c *jobCleanupCollector) add(jobs []*JobInstance, reason string) {
+	for _, job := range jobs {
+		if _, ok := c.seen[job.ID]; ok {
+			continue
+		}
+		if c.remaining() <= 0 {
+			c.capped = true
+			return
+		}
+		c.seen[job.ID] = struct{}{}
+		c.items = append(c.items, jobCleanupCandidate{job: job, reason: reason})
+	}
+}
+
+func (c *jobCleanupCollector) baseQuery(ctx context.Context) *gorm.DB {
+	return c.repo.db.WithContext(ctx).Model(&JobInstance{}).
+		Select("id", "task_id", "cluster_id", "engine_job_id", "status", "run_type").
+		Where("status IN ?", []JobStatus{JobStatusSuccess, JobStatusSavepointDone, JobStatusFailed, JobStatusCanceled})
+}
+
+func (c *jobCleanupCollector) collectExpired(ctx context.Context, scope func(*gorm.DB) *gorm.DB, statuses []JobStatus, days int, reason string) error {
+	if days <= 0 || c.remaining() <= 0 {
+		if c.remaining() <= 0 {
+			c.capped = true
+		}
+		return nil
+	}
+	cutoff := c.now.Add(-time.Duration(days) * 24 * time.Hour)
+	var jobs []*JobInstance
+	err := scope(c.baseQuery(ctx)).
+		Where("status IN ?", statuses).
+		Where("COALESCE(finished_at, updated_at) < ?", cutoff).
+		Order("id ASC").Limit(c.remaining() + 1).Find(&jobs).Error
+	if err != nil {
+		return err
+	}
+	c.add(jobs, reason)
+	return nil
+}
+
+func (c *jobCleanupCollector) collectPolicy(ctx context.Context, scope func(*gorm.DB) *gorm.DB, policy jobCleanupPolicy) error {
+	nonPreview := func(db *gorm.DB) *gorm.DB { return scope(db).Where("run_type <> ?", RunTypePreview) }
+	if err := c.collectExpired(ctx, nonPreview, []JobStatus{JobStatusSuccess, JobStatusSavepointDone}, policy.SuccessRetentionDays, JobCleanupReasonSuccess); err != nil {
+		return err
+	}
+	if err := c.collectExpired(ctx, nonPreview, []JobStatus{JobStatusCanceled}, policy.CanceledRetentionDays, JobCleanupReasonCanceled); err != nil {
+		return err
+	}
+	return c.collectExpired(ctx, nonPreview, []JobStatus{JobStatusFailed}, policy.FailedRetentionDays, JobCleanupReasonFailed)
+}
+
+func (s *Service) collectJobCleanupCandidates(ctx context.Context, settings *JobCleanupSettings, limit int, now time.Time) (*jobCleanupCollector, error) {
+	collector := &jobCleanupCollector{repo: s.repo, now: now, limit: limit, seen: map[uint]struct{}{}}
+	tasks, err := s.repo.ListAllTasks(ctx)
+	if err != nil {
+		return nil, err
+	}
+	global := globalJobCleanupPolicy(settings)
+	excluded := []uint{}
+	neverIDs := []uint{}
+	customGroups := map[string][]uint{}
+	customPolicies := map[string]jobCleanupPolicy{}
+	maxByTask := map[uint]int{}
+	for _, task := range tasks {
+		if task == nil || task.NodeType != TaskNodeTypeFile {
+			continue
+		}
+		mode, policy := parseTaskJobCleanup(task.Definition)
+		switch mode {
+		case JobCleanupModeNever:
+			excluded = append(excluded, task.ID)
+			neverIDs = append(neverIDs, task.ID)
+		case JobCleanupModeCustom:
+			excluded = append(excluded, task.ID)
+			customGroups[policy.key()] = append(customGroups[policy.key()], task.ID)
+			customPolicies[policy.key()] = policy
+			if policy.MaxInstancesPerTask > 0 {
+				maxByTask[task.ID] = policy.MaxInstancesPerTask
+			}
+		default:
+			if settings.Enabled && global.MaxInstancesPerTask > 0 {
+				maxByTask[task.ID] = global.MaxInstancesPerTask
+			}
+		}
+	}
+
+	for key, ids := range customGroups {
+		ids := ids
+		scope := func(db *gorm.DB) *gorm.DB { return db.Where("task_id IN ?", ids) }
+		if err := collector.collectPolicy(ctx, scope, customPolicies[key]); err != nil {
+			return nil, err
+		}
+	}
+	if settings.Enabled {
+		inherit := func(db *gorm.DB) *gorm.DB {
+			if len(excluded) == 0 {
+				return db
+			}
+			return db.Where("task_id NOT IN ?", excluded)
+		}
+		if err := collector.collectPolicy(ctx, inherit, global); err != nil {
+			return nil, err
+		}
+		preview := func(db *gorm.DB) *gorm.DB {
+			db = db.Where("run_type = ?", RunTypePreview)
+			if len(neverIDs) == 0 {
+				return db
+			}
+			return db.Where("task_id NOT IN ?", neverIDs)
+		}
+		if err := collector.collectExpired(ctx, preview, []JobStatus{JobStatusSuccess, JobStatusSavepointDone, JobStatusFailed, JobStatusCanceled}, settings.PreviewRetentionDays, JobCleanupReasonPreview); err != nil {
+			return nil, err
+		}
+	}
+	if len(maxByTask) > 0 && collector.remaining() > 0 {
+		if err := s.collectOverflowInstances(ctx, collector, maxByTask); err != nil {
+			return nil, err
+		}
+	}
+	return collector, nil
+}
+
+func (s *Service) collectOverflowInstances(ctx context.Context, collector *jobCleanupCollector, maxByTask map[uint]int) error {
+	type taskCount struct {
+		TaskID uint
+		Total  int
+	}
+	var counts []taskCount
+	err := s.repo.db.WithContext(ctx).Model(&JobInstance{}).
+		Select("task_id, COUNT(*) AS total").
+		Where("run_type <> ?", RunTypePreview).
+		Group("task_id").Scan(&counts).Error
+	if err != nil {
+		return err
+	}
+	for _, count := range counts {
+		keep, ok := maxByTask[count.TaskID]
+		if !ok || count.Total <= keep {
+			continue
+		}
+		if collector.remaining() <= 0 {
+			collector.capped = true
+			return nil
+		}
+		var newest []uint
+		if err := s.repo.db.WithContext(ctx).Model(&JobInstance{}).
+			Where("task_id = ? AND run_type <> ?", count.TaskID, RunTypePreview).
+			Order("id DESC").Limit(keep).Pluck("id", &newest).Error; err != nil {
+			return err
+		}
+		query := collector.baseQuery(ctx).Where("task_id = ? AND run_type <> ?", count.TaskID, RunTypePreview)
+		if len(newest) > 0 {
+			query = query.Where("id NOT IN ?", newest)
+		}
+		var jobs []*JobInstance
+		if err := query.Order("id ASC").Limit(collector.remaining() + 1).Find(&jobs).Error; err != nil {
+			return err
+		}
+		collector.add(jobs, JobCleanupReasonMaxInstances)
+	}
+	return nil
+}
+
+func (s *Service) GetJobCleanupSettings(ctx context.Context) (*JobCleanupSettings, error) {
+	return s.repo.GetJobCleanupSettings(ctx)
+}
+
+func validateJobCleanupRequest(req *UpdateJobCleanupSettingsRequest) error {
+	if req == nil || req.Enabled == nil || req.SuccessRetentionDays == nil || req.CanceledRetentionDays == nil ||
+		req.FailedRetentionDays == nil || req.PreviewRetentionDays == nil || req.MaxInstancesPerTask == nil {
+		return fmt.Errorf("%w: all fields are required", ErrInvalidJobCleanupRequest)
+	}
+	for name, value := range map[string]int{
+		"success_retention_days":  *req.SuccessRetentionDays,
+		"canceled_retention_days": *req.CanceledRetentionDays,
+		"failed_retention_days":   *req.FailedRetentionDays,
+		"preview_retention_days":  *req.PreviewRetentionDays,
+	} {
+		if value < 0 || value > maxJobCleanupRetentionDay {
+			return fmt.Errorf("%w: %s must be between 0 and %d", ErrInvalidJobCleanupRequest, name, maxJobCleanupRetentionDay)
+		}
+	}
+	if *req.MaxInstancesPerTask < 0 || *req.MaxInstancesPerTask > maxJobCleanupInstances {
+		return fmt.Errorf("%w: max_instances_per_task must be between 0 and %d", ErrInvalidJobCleanupRequest, maxJobCleanupInstances)
+	}
+	return nil
+}
+
+func (s *Service) SaveJobCleanupSettingsForActor(ctx context.Context, actor executionapp.Actor, req *UpdateJobCleanupSettingsRequest) (*JobCleanupSettings, *JobCleanupSettings, error) {
+	if !actor.IsAdmin {
+		return nil, nil, ErrJobCleanupPermissionDenied
+	}
+	if err := validateJobCleanupRequest(req); err != nil {
+		return nil, nil, err
+	}
+	row, err := s.repo.GetJobCleanupSettings(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	before := *row
+	row.Enabled = *req.Enabled
+	row.SuccessRetentionDays = *req.SuccessRetentionDays
+	row.CanceledRetentionDays = *req.CanceledRetentionDays
+	row.FailedRetentionDays = *req.FailedRetentionDays
+	row.PreviewRetentionDays = *req.PreviewRetentionDays
+	row.MaxInstancesPerTask = *req.MaxInstancesPerTask
+	if err := s.repo.SaveJobCleanupSettings(ctx, row); err != nil {
+		return nil, nil, err
+	}
+	return &before, row, nil
+}
+
+func (s *Service) RunJobCleanupForActor(ctx context.Context, actor executionapp.Actor, dryRun bool) (*JobCleanupRunResult, error) {
+	if !actor.IsAdmin {
+		return nil, ErrJobCleanupPermissionDenied
+	}
+	limit := jobCleanupManualLimit
+	if dryRun {
+		limit = jobCleanupDryRunLimit
+	}
+	return s.runJobCleanup(ctx, dryRun, limit)
+}
+
+func (s *Service) runJobCleanup(ctx context.Context, dryRun bool, limit int) (*JobCleanupRunResult, error) {
+	if !dryRun {
+		if !jobCleanupRunning.CompareAndSwap(false, true) {
+			return nil, ErrJobCleanupRunning
+		}
+		defer jobCleanupRunning.Store(false)
+	}
+	settings, err := s.repo.GetJobCleanupSettings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	collector, err := s.collectJobCleanupCandidates(ctx, settings, limit, time.Now())
+	if err != nil {
+		return nil, err
+	}
+	result := &JobCleanupRunResult{DryRun: dryRun, Matched: len(collector.items), Truncated: collector.capped, ByReason: map[string]int{}}
+	for _, item := range collector.items {
+		result.ByReason[item.reason]++
+	}
+	if dryRun || len(collector.items) == 0 {
+		return result, nil
+	}
+	jobs := make([]*JobInstance, 0, len(collector.items))
+	for _, item := range collector.items {
+		jobs = append(jobs, item.job)
+	}
+	for start := 0; start < len(jobs); start += jobCleanupDeleteChunk {
+		end := start + jobCleanupDeleteChunk
+		if end > len(jobs) {
+			end = len(jobs)
+		}
+		if err := s.repo.DeleteJobInstancesCascade(ctx, jobs[start:end], time.Now()); err != nil {
+			logger.WarnF(ctx, "[Sync] job cleanup delete failed: %v", err)
+			break
+		}
+		for _, job := range jobs[start:end] {
+			s.forgetCDCDelayJob(job.ID)
+		}
+		result.Deleted += end - start
+	}
+	now := time.Now().UTC()
+	settings.LastRunAt = &now
+	settings.LastRunDeleted = result.Deleted
+	if settings.ID != 0 {
+		if err := s.repo.db.WithContext(ctx).Model(&JobCleanupSettings{}).Where("id = ?", settings.ID).
+			Updates(map[string]interface{}{"last_run_at": now, "last_run_deleted": result.Deleted}).Error; err != nil {
+			logger.WarnF(ctx, "[Sync] record job cleanup run failed: %v", err)
+		}
+	}
+	return result, nil
+}
+
+func (s *Service) StartJobCleanupRuntime(ctx context.Context) {
+	go func() {
+		timer := time.NewTimer(jobCleanupInitialDelay)
+		defer timer.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-timer.C:
+				result, err := s.runJobCleanup(ctx, false, jobCleanupScheduledLimit)
+				if err != nil && !errors.Is(err, ErrJobCleanupRunning) {
+					logger.WarnF(ctx, "[Sync] scheduled job cleanup failed: %v", err)
+				} else if result != nil && result.Deleted > 0 {
+					logger.InfoF(ctx, "[Sync] scheduled job cleanup deleted %d job instances", result.Deleted)
+				}
+				timer.Reset(jobCleanupInterval)
+			}
+		}
+	}()
+}
+
+// GetJobCleanupSettings 处理 GET /api/v1/sync/job-cleanup-settings。
+// GetJobCleanupSettings handles GET /api/v1/sync/job-cleanup-settings.
+// @Summary 获取作业实例自动清理设置
+// @Tags Sync
+// @Produce json
+// @Success 200 {object} JobCleanupSettingsResponse
+// @Router /api/v1/sync/job-cleanup-settings [get]
+func (h *Handler) GetJobCleanupSettings(c *gin.Context) {
+	data, err := h.service.GetJobCleanupSettings(c.Request.Context())
+	if err != nil {
+		c.JSON(h.getStatusCodeForError(err), JobCleanupSettingsResponse{ErrorMsg: err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, JobCleanupSettingsResponse{Data: data})
+}
+
+// PutJobCleanupSettings 处理 PUT /api/v1/sync/job-cleanup-settings。
+// PutJobCleanupSettings handles PUT /api/v1/sync/job-cleanup-settings.
+// @Summary 更新作业实例自动清理设置
+// @Tags Sync
+// @Accept json
+// @Produce json
+// @Param request body UpdateJobCleanupSettingsRequest true "清理设置"
+// @Success 200 {object} JobCleanupSettingsResponse
+// @Failure 400 {object} JobCleanupSettingsResponse
+// @Router /api/v1/sync/job-cleanup-settings [put]
+func (h *Handler) PutJobCleanupSettings(c *gin.Context) {
+	var req UpdateJobCleanupSettingsRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, JobCleanupSettingsResponse{ErrorMsg: err.Error()})
+		return
+	}
+	before, after, err := h.service.SaveJobCleanupSettingsForActor(c.Request.Context(), currentExecutionActor(c), &req)
+	if err != nil {
+		c.JSON(h.getStatusCodeForError(err), JobCleanupSettingsResponse{ErrorMsg: err.Error()})
+		return
+	}
+	_ = audit.RecordFromGin(c, h.auditRepo, auth.GetUserIDFromContext(c), auth.GetUsernameFromContext(c),
+		"update", "sync_job_cleanup_settings", "", "", audit.AuditDetails{
+			"operation_id": "sync.job-cleanup.set",
+			"before":       before,
+			"after":        after,
+		})
+	c.JSON(http.StatusOK, JobCleanupSettingsResponse{Data: after})
+}
+
+// RunJobCleanup 处理 POST /api/v1/sync/job-cleanup/run。
+// RunJobCleanup handles POST /api/v1/sync/job-cleanup/run.
+// @Summary 立即执行或试算作业实例清理
+// @Tags Sync
+// @Accept json
+// @Produce json
+// @Param request body RunJobCleanupRequest true "dry_run=true 时只试算"
+// @Success 200 {object} JobCleanupRunResponse
+// @Failure 400 {object} JobCleanupRunResponse
+// @Router /api/v1/sync/job-cleanup/run [post]
+func (h *Handler) RunJobCleanup(c *gin.Context) {
+	var req RunJobCleanupRequest
+	if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
+		c.JSON(http.StatusBadRequest, JobCleanupRunResponse{ErrorMsg: err.Error()})
+		return
+	}
+	result, err := h.service.RunJobCleanupForActor(c.Request.Context(), currentExecutionActor(c), req.DryRun)
+	if err != nil {
+		c.JSON(h.getStatusCodeForError(err), JobCleanupRunResponse{ErrorMsg: err.Error()})
+		return
+	}
+	if !req.DryRun {
+		_ = audit.RecordFromGin(c, h.auditRepo, auth.GetUserIDFromContext(c), auth.GetUsernameFromContext(c),
+			"delete", "sync_job", "", "", audit.AuditDetails{
+				"operation_id": "sync.job-cleanup.run",
+				"deleted":      result.Deleted,
+				"by_reason":    result.ByReason,
+			})
+	}
+	c.JSON(http.StatusOK, JobCleanupRunResponse{Data: result})
+}

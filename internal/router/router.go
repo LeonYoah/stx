@@ -890,6 +890,7 @@ func Serve() {
 			syncService.StartJobReconciler(ctx)
 			syncService.StartJobObservabilityCollector(ctx)
 			syncService.StartEngineEventRuntime(ctx)
+			syncService.StartJobCleanupRuntime(ctx)
 			// stx_job_* 进程内 gather→tsdb 直写协程（替代已删除的 jobs/metrics 公开抓取端点；
 			// observability.enabled=false 或 tsdb 未就绪时函数内部直接返回）。
 			// In-process stx_job_* gather→tsdb direct-write loop (replaces the removed public
@@ -1011,6 +1012,9 @@ func Serve() {
 					syncEventChannelRouter.PUT("/:cluster_id", syncHandler.UpdateEventChannel)
 				}
 
+				syncRouter.GET("/job-cleanup-settings", syncHandler.GetJobCleanupSettings)
+				syncRouter.PUT("/job-cleanup-settings", syncHandler.PutJobCleanupSettings)
+				syncRouter.POST("/job-cleanup/run", syncHandler.RunJobCleanup)
 				syncJobRouter := syncRouter.Group("/jobs")
 				{
 					syncJobRouter.POST("/cancel-by-ref", syncHandler.CancelJobByRef)

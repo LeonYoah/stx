@@ -63,6 +63,9 @@ func (s *Service) ForceStopJob(ctx context.Context, id uint) (*JobInstance, erro
 		FinishedTime: now.Format(time.RFC3339),
 	})
 	instance.ResultPreview[forceStoppedAtKey] = now.Format(time.RFC3339)
+	// 快照要在写库前采集，才能随 result_preview 一起落库。
+	// Snapshots must be captured before the write so they persist with result_preview.
+	s.archiveApplicationTerminalSnapshots(ctx, instance, "")
 	if err := s.repo.UpdateJobStatus(ctx, instance.ID, forceStopActiveStatuses, map[string]any{
 		"status":         instance.Status,
 		"finished_at":    instance.FinishedAt,
@@ -75,7 +78,6 @@ func (s *Service) ForceStopJob(ctx context.Context, id uint) (*JobInstance, erro
 		return nil, err
 	}
 	if isApplicationJob(instance) {
-		s.archiveApplicationTerminalSnapshots(ctx, instance, "")
 		s.untrackFastReconcileAppJob(instance.ID)
 		if ephID := uintValue(instance.SubmitSpec, submitSpecEphemeralClusterID); ephID > 0 && s.appClusterProvider != nil {
 			_ = s.appClusterProvider.UpdateEphemeralAppClusterStatus(ctx, ephID, clusterapp.ClusterStatusStopped, "", "", &now)

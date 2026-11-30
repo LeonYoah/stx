@@ -149,6 +149,10 @@ export interface ConfigConflict {
 export interface ConfigMergeFile {
   config_type: string;
   target_path: string;
+  variant_key?: string;
+  host_ids?: number[];
+  host_names?: string[];
+  is_default?: boolean;
   base_content: string;
   local_content: string;
   target_content: string;

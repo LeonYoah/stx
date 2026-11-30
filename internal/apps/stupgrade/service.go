@@ -35,6 +35,7 @@ type Service struct {
 	packageProvider    PackageProvider
 	pluginProvider     PluginProvider
 	configProvider     ConfigProvider
+	configStoreSyncer  ConfigStoreSyncer
 	clusterOperator    ClusterOperator
 	packageTransferer  PackageTransferer
 	agentCommandSender AgentCommandSender
@@ -109,6 +110,10 @@ func (s *Service) SetPluginProvider(provider PluginProvider) {
 // SetConfigProvider sets the config query dependency.
 func (s *Service) SetConfigProvider(provider ConfigProvider) {
 	s.configProvider = provider
+}
+
+func (s *Service) SetConfigStoreSyncer(syncer ConfigStoreSyncer) {
+	s.configStoreSyncer = syncer
 }
 
 // SetClusterOperator 设置集群启停与元数据更新依赖。

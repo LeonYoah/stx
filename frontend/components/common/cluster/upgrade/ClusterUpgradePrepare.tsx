@@ -353,6 +353,27 @@ export function ClusterUpgradePrepare({clusterId}: ClusterUpgradePrepareProps) {
     [precheck],
   );
 
+  const warningIssues = useMemo(
+    () => (precheck?.issues || []).filter((issue) => !issue.blocking),
+    [precheck],
+  );
+
+  const hasConfigVariantsIssue = useMemo(
+    () =>
+      (precheck?.issues || []).some(
+        (issue) => issue.code === 'config_node_variants',
+      ),
+    [precheck],
+  );
+
+  const hasOtherConfigIssues = useMemo(
+    () =>
+      (issuesByCategory.config || []).some(
+        (issue) => issue.code !== 'config_missing',
+      ),
+    [issuesByCategory.config],
+  );
+
   const hasJdkNodeIssues = useMemo(
     () =>
       (issuesByCategory.node || []).some((issue) =>
@@ -380,8 +401,7 @@ export function ClusterUpgradePrepare({clusterId}: ClusterUpgradePrepareProps) {
   const canContinueThroughConfig = useCallback(
     (issue: BlockingIssue) =>
       issue.category === 'config' &&
-      issue.code !== 'config_missing' &&
-      issue.code !== 'config_merge_plan_missing',
+      CONFIG_PAGE_RESOLVABLE_ISSUE_CODES.has(issue.code),
     [],
   );
 
@@ -693,8 +713,13 @@ export function ClusterUpgradePrepare({clusterId}: ClusterUpgradePrepareProps) {
                     {precheck.ready ? t('readyToPlan') : t('blocked')}
                   </Badge>
                   <span>
-                    {t('issueCount')}: {precheck.issues.length}
+                    {t('issueCount')}: {blockingIssues.length}
                   </span>
+                  {warningIssues.length > 0 ? (
+                    <span>
+                      {t('warningCount')}: {warningIssues.length}
+                    </span>
+                  ) : null}
                   <span>
                     {t('nodeTargetCount')}: {precheck.node_targets.length}
                   </span>
@@ -778,7 +803,11 @@ export function ClusterUpgradePrepare({clusterId}: ClusterUpgradePrepareProps) {
               data-testid='upgrade-prepare-issues'
             >
               <h2 className='pb-3 text-sm font-semibold text-foreground'>
-                {t('issuesTitle')}
+                {blockingIssues.length > 0 && warningIssues.length > 0
+                  ? t('issuesAndWarningsTitle')
+                  : warningIssues.length > 0 && blockingIssues.length === 0
+                    ? t('warningsTitle')
+                    : t('issuesTitle')}
               </h2>
 
               {precheck.issues.length === 0 ? (
@@ -797,7 +826,15 @@ export function ClusterUpgradePrepare({clusterId}: ClusterUpgradePrepareProps) {
                               category as BlockingIssue['category'],
                             )}
                           </span>
-                          <Badge tone='danger' outline size='sm'>
+                          <Badge
+                            tone={
+                              issues.some((issue) => issue.blocking)
+                                ? 'danger'
+                                : 'warning'
+                            }
+                            outline
+                            size='sm'
+                          >
                             {issues.length}
                           </Badge>
                         </div>
@@ -807,12 +844,26 @@ export function ClusterUpgradePrepare({clusterId}: ClusterUpgradePrepareProps) {
                               key={`${issue.category}-${issue.code}-${idx}`}
                               className='py-2 first:pt-0 last:pb-0'
                             >
-                              <div className='font-mono font-medium text-foreground'>
-                                {issue.code}
+                              <div className='flex flex-wrap items-center gap-2'>
+                                <Badge
+                                  tone={issue.blocking ? 'danger' : 'warning'}
+                                  outline
+                                  size='sm'
+                                >
+                                  {issue.blocking
+                                    ? t('issueLevelBlocking')
+                                    : t('issueLevelWarning')}
+                                </Badge>
+                                <span className='font-mono font-medium text-foreground'>
+                                  {issue.code}
+                                </span>
                               </div>
                               <div className='mt-0.5 leading-relaxed'>
                                 {issue.message}
                               </div>
+                              {issue.code === 'config_node_variants' ? (
+                                <VariantGroupChips issue={issue} />
+                              ) : null}
                             </li>
                           ))}
                         </ul>
@@ -831,8 +882,21 @@ export function ClusterUpgradePrepare({clusterId}: ClusterUpgradePrepareProps) {
                 </p>
               ) : null}
 
-              {!precheck.ready ? (
+              {!precheck.ready || hasConfigVariantsIssue ? (
                 <div className='mt-4 flex flex-wrap gap-2'>
+                  {hasConfigVariantsIssue || hasOtherConfigIssues ? (
+                    <Button
+                      variant='secondary'
+                      size='sm'
+                      onClick={() =>
+                        router.push(`/clusters/${clusterId}?tab=configs`)
+                      }
+                      data-testid='upgrade-prepare-go-configs'
+                    >
+                      <FileSearch className='size-3.5' aria-hidden />
+                      {t('goClusterConfigs')}
+                    </Button>
+                  ) : null}
                   {issuesByCategory.package ? (
                     <Button
                       variant='secondary'
@@ -1038,6 +1102,31 @@ function SummarySection({
   );
 }
 
+function VariantGroupChips({issue}: {issue: BlockingIssue}) {
+  const variantsSummary = issue.metadata?.variants?.trim();
+  const raw = variantsSummary
+    ? variantsSummary.split('; ')
+    : (issue.metadata?.host_names || issue.metadata?.host_ids || '')
+        .split(',');
+  const groups = raw.map((group) => group.trim()).filter(Boolean);
+  if (groups.length === 0) {
+    return null;
+  }
+
+  return (
+    <div className='mt-1.5 inline-flex flex-wrap items-center gap-1.5'>
+      {groups.map((group) => (
+        <span
+          key={group}
+          className='rounded-md bg-muted/50 px-2 py-0.5 font-mono text-[11px] whitespace-nowrap text-foreground'
+        >
+          {group}
+        </span>
+      ))}
+    </div>
+  );
+}
+
 function buildSuggestedTargetInstallDir(
   currentInstallDir?: string,
   sourceVersion?: string,
@@ -1080,6 +1169,10 @@ function normalizeUpgradeRequest(request: CreatePlanRequest) {
     node_java_homes: compactNodeJavaHomes(request.node_java_homes || {}),
   };
 }
+
+const CONFIG_PAGE_RESOLVABLE_ISSUE_CODES = new Set([
+  'config_merge_plan_unresolved',
+]);
 
 const JDK_NODE_ISSUE_CODES = new Set([
   'jdk_below_required',

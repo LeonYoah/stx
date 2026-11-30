@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"github.com/LeonYoah/stx/internal/pkg/locale"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -234,7 +235,8 @@ func (s *Service) executePlanSteps(ctx context.Context, task *UpgradeTask, plan 
 			successMessage = locale.Pick(ctx, fmt.Sprintf("已在 %d 个节点目标上同步 %d 个隔离依赖", len(plan.NodeTargets), len(pluginKeepFiles)), fmt.Sprintf("synchronized %d isolated dependencies on %d node targets", len(pluginKeepFiles), len(plan.NodeTargets)))
 		case StepCodeMergeConfig:
 			stepErr = s.executeMergeConfigStep(ctx, task, step, plan, nodesByKey)
-			successMessage = locale.Pick(ctx, fmt.Sprintf("已应用 %d 个合并后的配置文件", len(plan.ConfigMergePlan.Files)), fmt.Sprintf("applied %d merged config files", len(plan.ConfigMergePlan.Files)))
+			appliedConfigTypes := countUniqueMergeConfigTypes(plan.ConfigMergePlan.Files)
+			successMessage = locale.Pick(ctx, fmt.Sprintf("已应用 %d 个合并后的配置文件", appliedConfigTypes), fmt.Sprintf("applied %d merged config files", appliedConfigTypes))
 		case StepCodeStopCluster:
 			// 先停 proxy 再停 SeaTunnel，避免旧 classpath 悬挂。
 			// Stop proxy before SeaTunnel so the old classpath is not left hanging.
@@ -257,7 +259,12 @@ func (s *Service) executePlanSteps(ctx context.Context, task *UpgradeTask, plan 
 		case StepCodeSmokeTest:
 			successMessage, stepErr = s.executeSmokeTestStep(ctx, task, step, plan.NodeTargets, nodesByKey)
 		case StepCodeComplete:
+			var syncWarning string
+			syncWarning, stepErr = s.syncUpgradedConfigsToStore(ctx, task, step, plan)
 			successMessage = locale.Pick(ctx, "升级工作流执行完成", "upgrade workflow completed")
+			if stepErr == nil && syncWarning != "" {
+				successMessage = locale.Pick(ctx, fmt.Sprintf("%s（%s）", successMessage, syncWarning), fmt.Sprintf("%s (%s)", successMessage, syncWarning))
+			}
 		default:
 			stepErr = fmt.Errorf("unsupported upgrade step: %s", step.Code)
 		}
@@ -628,15 +635,11 @@ func (s *Service) executeSyncPluginsStep(ctx context.Context, task *UpgradeTask,
 func (s *Service) executeMergeConfigStep(ctx context.Context, task *UpgradeTask, step *UpgradeTaskStep, plan UpgradePlanSnapshot, nodesByKey map[string]*UpgradeNodeExecution) error {
 	for _, target := range plan.NodeTargets {
 		node := nodesByKey[nodeExecutionKey(target.HostID, target.Role)]
-		for _, file := range plan.ConfigMergePlan.Files {
+		for _, file := range resolveMergedConfigFilesForHost(plan.ConfigMergePlan.Files, target.HostID) {
 			content := file.MergedContent
 			configType := appconfig.ConfigType(file.ConfigType)
 			if appconfig.IsMemberListConfigType(configType) {
-				derived, err := appconfig.ApplyHazelcastEndpoint(content, configType, plan.DeploymentMode, target.HostIP, []appconfig.NodePortInfo{{
-					Role:          target.Role,
-					HazelcastPort: target.HazelcastPort,
-					WorkerPort:    target.WorkerPort,
-				}})
+				derived, err := appconfig.ApplyHazelcastEndpoint(content, configType, plan.DeploymentMode, target.HostIP, nodePortInfosForHost(plan.NodeTargets, target))
 				if err != nil {
 					_ = s.failNodeStep(ctx, step, node, ExecutionStatusFailed, err, "upgrade derive node endpoint")
 					return err
@@ -663,6 +666,214 @@ func (s *Service) executeMergeConfigStep(ctx context.Context, task *UpgradeTask,
 		}
 	}
 	return nil
+}
+
+// resolveMergedConfigFilesForHost 为指定主机挑选每种配置类型实际生效的合并文件：
+// 优先取 HostIDs 包含该主机的变体文件，否则回退到集群级文件（HostIDs 为空）。
+// resolveMergedConfigFilesForHost picks the effective merged file per config type for a host:
+// the variant whose HostIDs contains the host wins, otherwise the cluster-wide file applies.
+func resolveMergedConfigFilesForHost(files []ConfigMergeFile, hostID uint) []ConfigMergeFile {
+	filesByType := make(map[string][]ConfigMergeFile)
+	configTypes := make([]string, 0)
+	for _, file := range files {
+		if _, ok := filesByType[file.ConfigType]; !ok {
+			configTypes = append(configTypes, file.ConfigType)
+		}
+		filesByType[file.ConfigType] = append(filesByType[file.ConfigType], file)
+	}
+	sort.Strings(configTypes)
+
+	resolved := make([]ConfigMergeFile, 0, len(configTypes))
+	for _, configType := range configTypes {
+		var clusterWide *ConfigMergeFile
+		var hostVariant *ConfigMergeFile
+		for i := range filesByType[configType] {
+			file := &filesByType[configType][i]
+			if len(file.HostIDs) == 0 {
+				if clusterWide == nil {
+					clusterWide = file
+				}
+				continue
+			}
+			if hostVariant != nil {
+				continue
+			}
+			for _, fileHostID := range file.HostIDs {
+				if fileHostID == hostID {
+					hostVariant = file
+					break
+				}
+			}
+		}
+		switch {
+		case hostVariant != nil:
+			resolved = append(resolved, *hostVariant)
+		case clusterWide != nil:
+			resolved = append(resolved, *clusterWide)
+		}
+	}
+	return resolved
+}
+
+// nodePortInfosForHost 收集同一主机上全部节点目标（如 master+worker 共享主机）的端口信息。
+// nodePortInfosForHost collects port infos of every node target on the same host
+// (e.g. master+worker sharing one host), always including the current target.
+func nodePortInfosForHost(nodeTargets []NodeTarget, target NodeTarget) []appconfig.NodePortInfo {
+	infos := make([]appconfig.NodePortInfo, 0, len(nodeTargets))
+	for _, candidate := range nodeTargets {
+		if candidate.HostID != target.HostID {
+			continue
+		}
+		infos = append(infos, appconfig.NodePortInfo{
+			Role:          candidate.Role,
+			HazelcastPort: candidate.HazelcastPort,
+			WorkerPort:    candidate.WorkerPort,
+		})
+	}
+	if len(infos) == 0 {
+		infos = append(infos, appconfig.NodePortInfo{
+			Role:          target.Role,
+			HazelcastPort: target.HazelcastPort,
+			WorkerPort:    target.WorkerPort,
+		})
+	}
+	return infos
+}
+
+func countUniqueMergeConfigTypes(files []ConfigMergeFile) int {
+	types := make(map[string]struct{}, len(files))
+	for _, file := range files {
+		types[file.ConfigType] = struct{}{}
+	}
+	return len(types)
+}
+
+// syncUpgradedConfigsToStore 在升级完成后把合并结果回写 STX configs 表。
+// 此时集群已通过健康检查与冒烟测试，回写失败只记告警、绝不回滚已健康的集群。
+// syncUpgradedConfigsToStore writes merged configs back into the STX configs store after
+// the upgrade finished. By then health check and smoke test have passed, so writeback
+// failures are warnings only and never roll back the healthy cluster.
+func (s *Service) syncUpgradedConfigsToStore(ctx context.Context, task *UpgradeTask, step *UpgradeTaskStep, plan UpgradePlanSnapshot) (string, error) {
+	syncer := s.configStoreSyncer
+	if syncer == nil {
+		if providerSyncer, ok := s.configProvider.(ConfigStoreSyncer); ok {
+			syncer = providerSyncer
+		}
+	}
+	if syncer == nil {
+		return "", nil
+	}
+	items, err := buildUpgradeConfigSyncItems(plan)
+	if err != nil {
+		return s.warnConfigStoreSync(ctx, task, step, err)
+	}
+	if len(items) == 0 {
+		return "", nil
+	}
+	comment := locale.Pick(ctx, fmt.Sprintf("升级至 %s 自动回写配置（任务 #%d）", plan.TargetVersion, task.ID), fmt.Sprintf("Synced from upgrade to %s (task #%d)", plan.TargetVersion, task.ID))
+	if err := syncer.SyncUpgradedClusterConfigs(ctx, task.ClusterID, items, comment, task.CreatedBy); err != nil {
+		return s.warnConfigStoreSync(ctx, task, step, err)
+	}
+	message := locale.Pick(ctx, fmt.Sprintf("已将 %d 类升级配置回写到 STX 配置存储", len(items)), fmt.Sprintf("synced %d upgraded config types back to the STX config store", len(items)))
+	if err := s.appendTaskLog(ctx, task.ID, uintPtr(step.ID), nil, step.Code, LogLevelInfo, LogEventTypeNote, message, ""); err != nil {
+		return "", err
+	}
+	return "", nil
+}
+
+func (s *Service) warnConfigStoreSync(ctx context.Context, task *UpgradeTask, step *UpgradeTaskStep, cause error) (string, error) {
+	warning := locale.Pick(ctx, fmt.Sprintf("升级后回写 STX 配置存储失败：%s", cause.Error()), fmt.Sprintf("failed to sync upgraded configs into the STX config store: %s", cause.Error()))
+	if err := s.appendTaskLog(ctx, task.ID, uintPtr(step.ID), nil, step.Code, LogLevelWarn, LogEventTypeNote, warning, ""); err != nil {
+		return "", err
+	}
+	return warning, nil
+}
+
+// buildUpgradeConfigSyncItems 把合并计划组装成 configs 表回写条目：
+// 模板取集群级文件，否则取 default 变体，否则取第一个变体；
+// 每台目标主机按其生效变体写入节点配置，member-list 类型按主机派生 endpoint。
+// buildUpgradeConfigSyncItems assembles configs-table writeback items from the merge plan:
+// the template comes from the cluster-wide file, else the default variant, else the first
+// variant; each target host gets its effective variant as node config, with member-list
+// types deriving the host-specific endpoint.
+func buildUpgradeConfigSyncItems(plan UpgradePlanSnapshot) ([]appconfig.UpgradeConfigSyncItem, error) {
+	filesByType := make(map[string][]ConfigMergeFile)
+	configTypes := make([]string, 0)
+	for _, file := range plan.ConfigMergePlan.Files {
+		if _, ok := filesByType[file.ConfigType]; !ok {
+			configTypes = append(configTypes, file.ConfigType)
+		}
+		filesByType[file.ConfigType] = append(filesByType[file.ConfigType], file)
+	}
+	sort.Strings(configTypes)
+
+	hostIDs := make([]uint, 0, len(plan.NodeTargets))
+	hostIPByID := make(map[uint]string, len(plan.NodeTargets))
+	seenHost := make(map[uint]struct{}, len(plan.NodeTargets))
+	for _, target := range plan.NodeTargets {
+		if target.HostID == 0 {
+			continue
+		}
+		if _, ok := hostIPByID[target.HostID]; !ok {
+			hostIPByID[target.HostID] = target.HostIP
+		}
+		if _, ok := seenHost[target.HostID]; ok {
+			continue
+		}
+		seenHost[target.HostID] = struct{}{}
+		hostIDs = append(hostIDs, target.HostID)
+	}
+	sort.Slice(hostIDs, func(i, j int) bool { return hostIDs[i] < hostIDs[j] })
+
+	items := make([]appconfig.UpgradeConfigSyncItem, 0, len(configTypes))
+	for _, configTypeName := range configTypes {
+		files := filesByType[configTypeName]
+		configType := appconfig.ConfigType(configTypeName)
+		item := appconfig.UpgradeConfigSyncItem{
+			ConfigType:   configType,
+			HasTemplate:  true,
+			NodeContents: make(map[uint]string, len(hostIDs)),
+		}
+		item.TemplateContent = selectVariantTemplateContent(files)
+		for _, hostID := range hostIDs {
+			resolved := resolveMergedConfigFilesForHost(files, hostID)
+			if len(resolved) == 0 {
+				continue
+			}
+			content := resolved[0].MergedContent
+			if appconfig.IsMemberListConfigType(configType) {
+				derived, err := appconfig.ApplyHazelcastEndpoint(content, configType, plan.DeploymentMode, hostIPByID[hostID], nodePortInfosForHost(plan.NodeTargets, NodeTarget{HostID: hostID}))
+				if err != nil {
+					return nil, fmt.Errorf("derive hazelcast endpoint for host %d config %s: %w", hostID, configTypeName, err)
+				}
+				content = derived
+			}
+			item.NodeContents[hostID] = content
+		}
+		items = append(items, item)
+	}
+	return items, nil
+}
+
+// selectVariantTemplateContent 选取某配置类型的模板回写内容：
+// 集群级文件优先，其次 default 变体，最后回退第一个文件。
+// selectVariantTemplateContent picks the template writeback content for a config type:
+// cluster-wide file first, then the default variant, then the first file.
+func selectVariantTemplateContent(files []ConfigMergeFile) string {
+	for _, file := range files {
+		if len(file.HostIDs) == 0 {
+			return file.MergedContent
+		}
+	}
+	for _, file := range files {
+		if file.IsDefault {
+			return file.MergedContent
+		}
+	}
+	if len(files) > 0 {
+		return files[0].MergedContent
+	}
+	return ""
 }
 
 func (s *Service) executeSwitchVersionStep(ctx context.Context, task *UpgradeTask, step *UpgradeTaskStep, plan UpgradePlanSnapshot, nodesByKey map[string]*UpgradeNodeExecution) error {

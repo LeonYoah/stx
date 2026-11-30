@@ -1141,9 +1141,20 @@ export function DataSyncStudio() {
   const [pendingJobDelete, setPendingJobDelete] = useState<
     SyncJobSummary[] | null
   >(null);
+  const [jobTableSeenJobs, setJobTableSeenJobs] = useState<
+    Map<number, SyncJobSummary>
+  >(() => new Map());
   useEffect(() => {
     setJobTableSelection(new Set());
+    setJobTableSeenJobs(new Map());
   }, [selectedNodeId, setJobTableSelection]);
+  useEffect(() => {
+    setJobTableSeenJobs((prev) => {
+      const next = new Map(prev);
+      jobTableList.items.forEach((job) => next.set(job.id, job));
+      return next;
+    });
+  }, [jobTableList.items]);
 
   // selectedJob / detailJob 从 knownJobs 解析：jobs（最新）→ 表格当前页 → retained 快照。
   // 否则翻到第 2 页选中作业时选中会错误回退到 jobs[0]（D5 附带风险）。
@@ -1319,6 +1330,7 @@ export function DataSyncStudio() {
           return next;
         });
         setSelectedJobId((prev) => (prev !== null && deleted.has(prev) ? null : prev));
+        setPinnedJobId((prev) => (prev !== null && deleted.has(prev) ? null : prev));
         setDetailJobId((prev) => (prev !== null && deleted.has(prev) ? null : prev));
       }
       setJobTableSelection(new Set());
@@ -1336,7 +1348,7 @@ export function DataSyncStudio() {
     });
   };
   const jobTableSelectedJobs = [...jobTableSelection]
-    .map((id) => knownJobs.get(id))
+    .map((id) => knownJobs.get(id) ?? jobTableSeenJobs.get(id))
     .filter((job): job is SyncJobSummary => job != null);
   const handleJobTableAction = (action: JobRowAction, job: SyncJobSummary) => {
     if (action === 'delete') {

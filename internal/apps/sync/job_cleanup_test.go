@@ -67,8 +67,8 @@ func TestJobCleanupDefaultsDisabled(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get: %v", err)
 	}
-	if settings.Enabled || settings.RetentionDays != 30 || settings.SuccessRetentionDays == nil || *settings.SuccessRetentionDays != 7 ||
-		settings.FailedRetentionDays != nil || settings.MinKeepPerTask != 10 {
+	if settings.Enabled || settings.RetentionDays != 30 || settings.SuccessRetentionDays != nil ||
+		settings.FailedRetentionDays != nil || settings.MaxInstancesPerTask != 0 || settings.MinKeepPerTask != 10 {
 		t.Fatalf("unexpected defaults: %+v", settings)
 	}
 	task := &Task{NodeType: TaskNodeTypeFile, Name: "a", ClusterID: 1, CreatedBy: 1}

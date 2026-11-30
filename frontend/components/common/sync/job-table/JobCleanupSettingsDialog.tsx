@@ -226,18 +226,20 @@ export function JobCleanupSettingsDialog({
                 onChange={patch}
                 disabled={busy}
                 testIdPrefix='job-cleanup'
-              />
-              <NumberField
-                label={t('previewDays')}
-                value={form.preview_retention_days}
-                onValueChange={(value) =>
-                  patch({preview_retention_days: value})
+                advancedExtra={
+                  <NumberField
+                    label={t('previewDays')}
+                    value={form.preview_retention_days}
+                    onValueChange={(value) =>
+                      patch({preview_retention_days: value})
+                    }
+                    min={0}
+                    max={3650}
+                    suffix={t('daysSuffix')}
+                    disabled={busy}
+                    data-testid='job-cleanup-preview_retention_days'
+                  />
                 }
-                min={0}
-                max={3650}
-                suffix={t('daysSuffix')}
-                disabled={busy}
-                data-testid='job-cleanup-preview_retention_days'
               />
               {lastRun ? (
                 <p className='text-xs text-muted-foreground tabular-nums'>

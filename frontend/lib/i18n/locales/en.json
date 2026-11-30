@@ -5796,7 +5796,7 @@
       "description": "Global settings for finished job instances of every task; a task can override them in its workbench script settings. Only database records (including engine events and preview data) are deleted; Agent local logs are kept.",
       "enabled": "Enable automatic cleanup",
       "enabledHint": "Runs hourly and deletes at most 500 instances per run. While off, only tasks set to Custom are cleaned.",
-      "retentionDays": "Keep finished jobs for",
+      "retentionDays": "Keep for",
       "retentionDaysHint": "Finished job instances older than this are cleaned up. Statuses without their own value use it. 0 turns off time-based cleanup.",
       "statusSection": "Per-status days (check to override, otherwise the general value applies)",
       "statusDays": "{status}",
@@ -5840,7 +5840,12 @@
         "success": "Succeeded",
         "canceled": "Canceled",
         "failed": "Failed"
-      }
+      },
+      "basicSummary": "Finished jobs older than {days} days are removed. Each task keeps at least its newest {count}. Running jobs are never touched.",
+      "basicSummaryNoMinKeep": "Finished jobs older than {days} days are removed. Running jobs are never touched.",
+      "basicSummaryOff": "Jobs are not removed by age.",
+      "advanced": "Advanced: per status, count, preview",
+      "advancedCustomized": "Adjusted"
     }
   },
   "workbenchStudio": {

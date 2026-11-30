@@ -5796,7 +5796,7 @@
       "description": "全局设置，对所有任务的已结束作业实例生效；工作台脚本配置里可以单独覆盖。只删除数据库记录（含引擎事件和预览数据），不删除 Agent 本地日志。",
       "enabled": "启用自动清理",
       "enabledHint": "开启后每小时清理一次，每轮最多 500 条。关闭时只有设为「自定义」的任务会被清理。",
-      "retentionDays": "通用保留天数",
+      "retentionDays": "保留天数",
       "retentionDaysHint": "结束超过这个天数的已结束作业实例会被清理，没有单独设置的状态都按它算。0 表示不按时间清理。",
       "statusSection": "按状态单独设置（勾选后生效，否则跟随通用天数）",
       "statusDays": "{status}",
@@ -5840,7 +5840,12 @@
         "success": "成功",
         "canceled": "取消",
         "failed": "失败"
-      }
+      },
+      "basicSummary": "已结束超过 {days} 天的作业会被清理，每个任务至少保留最近 {count} 条；运行中的作业不受影响。",
+      "basicSummaryNoMinKeep": "已结束超过 {days} 天的作业会被清理；运行中的作业不受影响。",
+      "basicSummaryOff": "不按时间清理。",
+      "advanced": "高级设置：按状态、数量、预览",
+      "advancedCustomized": "已调整"
     }
   },
   "workbenchStudio": {

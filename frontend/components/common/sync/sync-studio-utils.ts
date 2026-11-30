@@ -2780,10 +2780,10 @@ export const DEFAULT_JOB_CLEANUP_MIN_KEEP = 10;
 export const DEFAULT_TASK_JOB_CLEANUP: Required<SyncTaskJobCleanup> = {
   mode: 'custom',
   retention_days: 30,
-  success_retention_days: 7,
-  canceled_retention_days: 7,
+  success_retention_days: null,
+  canceled_retention_days: null,
   failed_retention_days: null,
-  max_instances_per_task: 200,
+  max_instances_per_task: 0,
   min_keep_per_task: DEFAULT_JOB_CLEANUP_MIN_KEEP,
 };
 

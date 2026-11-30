@@ -99,14 +99,10 @@ func (JobCleanupSettings) TableName() string {
 }
 
 func defaultJobCleanupSettings() *JobCleanupSettings {
-	success, canceled := 7, 7
 	return &JobCleanupSettings{
-		RetentionDays:         30,
-		SuccessRetentionDays:  &success,
-		CanceledRetentionDays: &canceled,
-		PreviewRetentionDays:  1,
-		MaxInstancesPerTask:   200,
-		MinKeepPerTask:        defaultJobCleanupMinKeep,
+		RetentionDays:        30,
+		PreviewRetentionDays: 1,
+		MinKeepPerTask:       defaultJobCleanupMinKeep,
 	}
 }
 

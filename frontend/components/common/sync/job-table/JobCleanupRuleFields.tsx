@@ -62,6 +62,7 @@ export function JobCleanupRuleFields({
   testIdPrefix,
   stacked = false,
   advancedExtra,
+  previewDays,
   className,
 }: {
   value: SyncJobCleanupRules;
@@ -72,6 +73,8 @@ export function JobCleanupRuleFields({
   stacked?: boolean;
   /** 追加到高级设置末尾的字段。/ Extra fields appended to the advanced section. */
   advancedExtra?: ReactNode;
+  /** 全局预览保留天数；预览不受通用天数约束，需在摘要中单独说明。/ Global preview retention; previews ignore the general days, so the summary states it separately. */
+  previewDays?: number;
   className?: string;
 }) {
   const t = useTranslations('jobTable.cleanup');
@@ -129,6 +132,9 @@ export function JobCleanupRuleFields({
         data-testid={`${testIdPrefix}-basic-summary`}
       >
         {basicSummary}
+        {previewDays && previewDays > 0
+          ? ` ${t('basicSummaryPreview', {days: previewDays})}`
+          : null}
         {customized ? ` ${t('basicSummaryAdjusted')}` : null}
       </p>
       <CollapsiblePrimitive.Root

@@ -226,6 +226,7 @@ export function JobCleanupSettingsDialog({
                 onChange={patch}
                 disabled={busy}
                 testIdPrefix='job-cleanup'
+                previewDays={form.preview_retention_days}
                 advancedExtra={
                   <NumberField
                     label={t('previewDays')}

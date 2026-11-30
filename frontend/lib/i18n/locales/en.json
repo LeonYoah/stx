@@ -5846,7 +5846,8 @@
       "basicSummaryOff": "Jobs are not removed by age.",
       "advanced": "Advanced: per status, count, preview",
       "advancedCustomized": "Adjusted",
-      "basicSummaryAdjusted": "Some statuses or counts have their own rules under Advanced."
+      "basicSummaryAdjusted": "Some statuses or counts have their own rules under Advanced.",
+      "basicSummaryPreview": "Preview jobs are kept for {days} days on their own."
     }
   },
   "workbenchStudio": {

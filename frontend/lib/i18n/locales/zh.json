@@ -5846,7 +5846,8 @@
       "basicSummaryOff": "不按时间清理。",
       "advanced": "高级设置：按状态、数量、预览",
       "advancedCustomized": "已调整",
-      "basicSummaryAdjusted": "部分状态或数量另有规则，见高级设置。"
+      "basicSummaryAdjusted": "部分状态或数量另有规则，见高级设置。",
+      "basicSummaryPreview": "预览作业单独保留 {days} 天。"
     }
   },
   "workbenchStudio": {

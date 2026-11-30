@@ -5730,6 +5730,7 @@
     "stop": "Stop",
     "recover": "Recover",
     "savepointStop": "Savepoint Stop",
+    "forceStop": "Force stop",
     "openInWorkbench": "Open in workbench",
     "copyJobId": "Copy job ID",
     "copiedJobId": "Job ID copied",
@@ -5772,7 +5773,10 @@
       "recoverDesc": "Recovers each job from its last checkpoint. Only failed or canceled jobs can be recovered; others are skipped.",
       "recoverConfirm": "Recover jobs",
       "confirm": "Confirm",
-      "cancel": "Cancel"
+      "cancel": "Cancel",
+      "forceStopTitle": "Force stop {count} jobs?",
+      "forceStopDesc": "Sends one best-effort stop to the cluster, then marks the jobs canceled without waiting. The jobs may still be running on the cluster, so check there. Finished jobs are skipped.",
+      "forceStopConfirm": "Force stop"
     },
     "action": {
       "stopOk": "Stop requested for job #{id}",
@@ -5780,7 +5784,8 @@
       "recoverOk": "Recovery submitted for job #{id}",
       "deleteOk": "Job #{id} deleted",
       "deleteSkipped": "Job #{id} was not deleted: only finished jobs you have permission for can be deleted",
-      "failed": "Action failed"
+      "failed": "Action failed",
+      "forceStopOk": "Job #{id} was marked canceled. Check the cluster in case it is still running."
     },
     "units": {
       "d": "d",
@@ -5797,7 +5802,6 @@
       "enabled": "Enable automatic cleanup",
       "enabledHint": "Runs hourly and deletes at most 500 instances per run. While off, only tasks set to Custom are cleaned.",
       "retentionDays": "Keep for",
-      "retentionDaysHint": "Finished job instances older than this are cleaned up. Statuses without their own value use it. 0 turns off time-based cleanup.",
       "statusSection": "Per-status days (check to override, otherwise the general value applies)",
       "statusDays": "{status}",
       "statusOverride": "Override days for {status}",

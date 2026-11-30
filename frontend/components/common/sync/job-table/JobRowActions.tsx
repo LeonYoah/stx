@@ -152,6 +152,19 @@ export function JobRowActions({
           >
             {t('copyJobId')}
           </DropdownMenuItem>
+          {actions.showForceStop ? (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                variant='destructive'
+                disabled={!actions.canForceStop}
+                onSelect={() => onAction('forceStop', job)}
+                data-testid='job-row-force-stop'
+              >
+                {t('forceStop')}
+              </DropdownMenuItem>
+            </>
+          ) : null}
           {actions.showDelete ? (
             <>
               <DropdownMenuSeparator />

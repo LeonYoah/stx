@@ -21,9 +21,17 @@ import {useCallback, useState} from 'react';
 import services from '@/lib/services';
 import type {SyncJobStatus, SyncJobSummary} from '@/lib/services/sync';
 
-export type JobBulkAction = 'stop' | 'recover' | 'delete';
+export type JobBulkAction = 'stop' | 'forceStop' | 'recover' | 'delete';
 
 const STOPPABLE: SyncJobStatus[] = ['pending', 'running', 'doing_savepoint'];
+const FORCE_STOPPABLE: SyncJobStatus[] = [
+  'pending',
+  'running',
+  'cancel_requested',
+  'cancelling',
+  'doing_savepoint',
+  'failing',
+];
 const RECOVERABLE: SyncJobStatus[] = ['failed', 'canceled'];
 const DELETABLE: SyncJobStatus[] = ['success', 'savepoint_done', 'failed', 'canceled'];
 
@@ -33,7 +41,13 @@ export function canApplyJobBulkAction(
   job: SyncJobSummary,
 ): boolean {
   const allowed =
-    action === 'stop' ? STOPPABLE : action === 'recover' ? RECOVERABLE : DELETABLE;
+    action === 'stop'
+      ? STOPPABLE
+      : action === 'forceStop'
+        ? FORCE_STOPPABLE
+        : action === 'recover'
+          ? RECOVERABLE
+          : DELETABLE;
   return allowed.includes(job.status);
 }
 
@@ -90,6 +104,8 @@ export function useJobBulkActions(onDone?: () => void) {
               await services.sync.cancelJob(job.id, {
                 stop_with_savepoint: false,
               });
+            } else if (action === 'forceStop') {
+              await services.sync.forceStopJob(job.id);
             } else {
               await services.sync.recoverJob(job.id);
             }

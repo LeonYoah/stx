@@ -75,6 +75,7 @@ func effectiveSubmitTimeout(task *Task) time.Duration / effectiveStopTimeout(tas
 - **停止**：进入 `cancel_requested` 时在 `result_preview` 写 `cancel_requested_at`、`cancel_timeout_seconds`、`cancel_deadline`。`stop-job` 结果未知时**不恢复成运行中**，按成功路径进入 `cancelling`，写 `cancel_outcome=unknown`、`cancel_error`；到终态时改为 `confirmed`。确定失败保持原有恢复和"cancel request failed"。
 - **停止超时**：`reconcileActiveJobs` 只看本地截止时间，越过时写一次 `cancel_overdue_at`，状态不变；作业响应带派生字段 `cancel_overdue`。
 - **停止未生效回退**：对账 / 刷新发现取消中作业已越过 `cancel_deadline` 且引擎仍报 `RUNNING` / `PENDING` 时，说明停止请求没有送达或没有生效，作业恢复为引擎真实状态并写 `cancel_outcome=reverted`，允许用户重新发起停止；截止前引擎报运行仍保持 `cancelling`。
+- **强制停止**：`POST /api/v1/sync/jobs/:id/force-stop`（`ForceStopJob`）对任意未结束状态生效：限时 10 秒尽力发一次普通停止并忽略结果，再按未结束状态条件直接写 `canceled`、`finished_at` 和 `result_preview.force_stopped_at`。权限 `CanForceStop` 与删除相同（管理员、发起人、可运行任务者；外部作业仅管理员）。引擎侧作业可能仍在运行，界面与 CLI 必须提示到集群确认。
 
 ### 4. 校验与错误对应表
 

@@ -5730,6 +5730,7 @@
     "stop": "停止",
     "recover": "恢复",
     "savepointStop": "Savepoint 停止",
+    "forceStop": "强制停止",
     "openInWorkbench": "在工作台打开",
     "copyJobId": "复制作业 ID",
     "copiedJobId": "已复制作业 ID",
@@ -5772,7 +5773,10 @@
       "recoverDesc": "将逐个从最后一次 Checkpoint 恢复。只有已失败或已取消的作业可以恢复，其余会被跳过。",
       "recoverConfirm": "恢复作业",
       "confirm": "确认",
-      "cancel": "取消"
+      "cancel": "取消",
+      "forceStopTitle": "强制停止 {count} 个作业？",
+      "forceStopDesc": "会先尽力向集群发送一次停止，不等结果，直接把作业标记为已取消。集群上的作业可能仍在运行，请到集群确认。已结束的作业会被跳过。",
+      "forceStopConfirm": "强制停止"
     },
     "action": {
       "stopOk": "已向作业 #{id} 发送停止请求",
@@ -5780,7 +5784,8 @@
       "recoverOk": "已提交作业 #{id} 的恢复请求",
       "deleteOk": "已删除作业 #{id}",
       "deleteSkipped": "作业 #{id} 未删除：只能删除已结束且有权限的作业",
-      "failed": "操作失败"
+      "failed": "操作失败",
+      "forceStopOk": "作业 #{id} 已强制标记为已取消，请到集群确认是否仍在运行"
     },
     "units": {
       "d": " 天",
@@ -5797,7 +5802,6 @@
       "enabled": "启用自动清理",
       "enabledHint": "开启后每小时清理一次，每轮最多 500 条。关闭时只有设为「自定义」的任务会被清理。",
       "retentionDays": "保留天数",
-      "retentionDaysHint": "结束超过这个天数的已结束作业实例会被清理，没有单独设置的状态都按它算。0 表示不按时间清理。",
       "statusSection": "按状态单独设置（勾选后生效，否则跟随通用天数）",
       "statusDays": "{status}",
       "statusOverride": "单独设置{status}保留天数",

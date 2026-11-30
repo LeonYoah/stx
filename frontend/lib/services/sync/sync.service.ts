@@ -488,6 +488,10 @@ export class SyncService extends BaseService {
     return this.post<SyncJobInstance>(`/jobs/${jobId}/cancel`, request || {});
   }
 
+  static async forceStopJob(jobId: number): Promise<SyncJobInstance> {
+    return this.post<SyncJobInstance>(`/jobs/${jobId}/force-stop`, {});
+  }
+
   static async deleteJobs(ids: number[]): Promise<SyncDeleteJobsResult> {
     const executionHeaders = createWebExecutionHeaders('sync-job-delete');
     return this.postWithConfig<SyncDeleteJobsResult>(

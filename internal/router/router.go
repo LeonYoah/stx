@@ -954,6 +954,7 @@ func Serve() {
 					syncJobRouter.GET("/:id/k8s-events", syncHandler.GetJobK8sEvents)
 					syncJobRouter.POST("/:id/recover", syncHandler.RecoverJob)
 					syncJobRouter.POST("/:id/cancel", syncHandler.CancelJob)
+					syncJobRouter.POST("/:id/force-stop", syncHandler.ForceStopJob)
 				}
 			}
 

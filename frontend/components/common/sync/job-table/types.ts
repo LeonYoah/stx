@@ -81,7 +81,12 @@ export interface JobListQuery {
 }
 
 /** 行内操作：详情之外的作业动作，宿主负责确认弹窗与接口调用 / Row actions beyond opening the detail. */
-export type JobRowAction = 'stop' | 'savepointStop' | 'recover' | 'delete';
+export type JobRowAction =
+  | 'stop'
+  | 'savepointStop'
+  | 'forceStop'
+  | 'recover'
+  | 'delete';
 
 /**
  * 操作判定的权限上下文：工作台固定一份，大盘按行构造（isOwner 逐行看 created_by）。

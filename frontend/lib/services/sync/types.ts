@@ -331,6 +331,7 @@ export interface SyncJobInstance {
   can_stop?: boolean;
   can_recover?: boolean;
   can_delete?: boolean;
+  can_force_stop?: boolean;
 }
 
 export type SyncJobDeleteSkipReason = 'not_terminal' | 'forbidden' | 'not_found';

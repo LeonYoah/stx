@@ -535,9 +535,10 @@ type JobInstance struct {
 	Live     *JobLiveMetrics `json:"live,omitempty" gorm:"-"`
 	// CanStop / CanRecover 是按当前用户裁决的操作权限，响应时填充，不落库。
 	// CanStop / CanRecover are the caller's action permissions, filled at response time and not persisted.
-	CanStop    bool `json:"can_stop" gorm:"-"`
-	CanRecover bool `json:"can_recover" gorm:"-"`
-	CanDelete  bool `json:"can_delete" gorm:"-"`
+	CanStop      bool `json:"can_stop" gorm:"-"`
+	CanRecover   bool `json:"can_recover" gorm:"-"`
+	CanDelete    bool `json:"can_delete" gorm:"-"`
+	CanForceStop bool `json:"can_force_stop" gorm:"-"`
 }
 
 // TableName returns the sync job instance table name.

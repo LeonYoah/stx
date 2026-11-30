@@ -113,12 +113,6 @@ export function JobCleanupRuleFields({
     <div className={cn('space-y-3', className)}>
       <NumberField
         label={t('retentionDays')}
-        labelAddon={
-          <HelpHint
-            label={t('retentionDays')}
-            content={t('retentionDaysHint')}
-          />
-        }
         value={general}
         onValueChange={(next) => onChange({retention_days: next})}
         min={0}

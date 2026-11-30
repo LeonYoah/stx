@@ -224,6 +224,9 @@ export function JobListTab({
           } else {
             toast.warning(t('action.deleteSkipped', {id: job.id}));
           }
+        } else if (action === 'forceStop') {
+          await services.sync.forceStopJob(job.id);
+          toast.success(t('action.forceStopOk', {id: job.id}));
         } else if (action === 'recover') {
           await services.sync.recoverJob(job.id);
           toast.success(t('action.recoverOk', {id: job.id}));
@@ -388,6 +391,22 @@ export function JobListTab({
               }
             >
               {t('recover')}
+            </Button>
+            <Button
+              type='button'
+              size='sm'
+              variant='danger'
+              disabled={Boolean(bulk.running)}
+              data-testid='home-job-bulk-force-stop'
+              onClick={() =>
+                setConfirm({
+                  action: 'forceStop',
+                  jobs: selectedJobs,
+                  bulk: true,
+                })
+              }
+            >
+              {t('forceStop')}
             </Button>
             <Button
               type='button'

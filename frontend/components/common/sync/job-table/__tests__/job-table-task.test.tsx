@@ -445,7 +445,18 @@ describe('getJobActionState', () => {
       canStop: true,
       showDelete: false,
       canDelete: true,
+      showForceStop: true,
+      canForceStop: true,
     });
+  });
+
+  it('follows can_force_stop from the backend', () => {
+    expect(
+      getJobActionState(job({can_force_stop: false}), ctx).canForceStop,
+    ).toBe(false);
+    expect(getJobActionState(job({status: 'failed'}), ctx).showForceStop).toBe(
+      false,
+    );
   });
 
   it('blocks stopping for other users and recovering previews', () => {

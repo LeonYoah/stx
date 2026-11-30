@@ -32,6 +32,9 @@ type JobPermissions struct {
 	CanStop    bool
 	CanRecover bool
 	CanDelete  bool
+	// CanForceStop 允许不等引擎确认、直接把未结束的作业记为已取消。
+	// CanForceStop allows marking an unfinished job canceled without waiting for the engine.
+	CanForceStop bool
 }
 
 // EvaluateJobPermissions 统一裁决作业权限。外部作业：登录用户只读可见，仅管理员可停止，任何人不可恢复。
@@ -46,7 +49,7 @@ func EvaluateJobPermissions(job *JobInstance, task *Task, actor executionapp.Act
 		return JobPermissions{}
 	}
 	if job.Source == JobSourceExternal {
-		return JobPermissions{CanView: true, CanStop: actor.IsAdmin, CanDelete: actor.IsAdmin}
+		return JobPermissions{CanView: true, CanStop: actor.IsAdmin, CanDelete: actor.IsAdmin, CanForceStop: actor.IsAdmin}
 	}
 	userID := uint(actor.UserID)
 	if job.TaskDeletedAt != nil || job.TaskID == 0 {
@@ -60,6 +63,7 @@ func EvaluateJobPermissions(job *JobInstance, task *Task, actor executionapp.Act
 	perms.CanRecover = task != nil && job.RunType != RunTypePreview && job.PlatformJobID != "" &&
 		task.CanUserRun(userID, actor.IsAdmin)
 	perms.CanDelete = actor.IsAdmin || isSubmitter || (task != nil && task.CanUserRun(userID, actor.IsAdmin))
+	perms.CanForceStop = perms.CanDelete
 	return perms
 }
 
@@ -67,6 +71,7 @@ func applyJobPermissions(job *JobInstance, perms JobPermissions) {
 	job.CanStop = perms.CanStop
 	job.CanRecover = perms.CanRecover
 	job.CanDelete = perms.CanDelete
+	job.CanForceStop = perms.CanForceStop
 }
 
 // loadJobPermissions 读取作业所属任务后裁决权限；任务读取失败按任务不存在处理。

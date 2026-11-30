@@ -3202,6 +3202,8 @@ export function getJobActionState(
   canStop: boolean;
   showDelete: boolean;
   canDelete: boolean;
+  showForceStop: boolean;
+  canForceStop: boolean;
 } {
   const showStop = isJobLifecycleActive(getDisplayJobLifecycleStatus(job));
   const external = job.source === 'external';
@@ -3231,6 +3233,8 @@ export function getJobActionState(
     canStop: permittedStop,
     showDelete: isJobDeletable(job),
     canDelete: permittedDelete,
+    showForceStop: showStop,
+    canForceStop: job.can_force_stop ?? permittedDelete,
   };
 }
 

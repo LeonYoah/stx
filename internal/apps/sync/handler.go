@@ -1013,6 +1013,22 @@ func (h *Handler) CancelJob(c *gin.Context) {
 	c.JSON(http.StatusOK, JobResponse{Data: sanitizeJobForResponse(job)})
 }
 
+// ForceStopJob 处理 POST /api/v1/sync/jobs/:id/force-stop：不等引擎确认直接把未结束作业记为已取消。
+// ForceStopJob handles POST /api/v1/sync/jobs/:id/force-stop: marks an unfinished job canceled without waiting for the engine.
+func (h *Handler) ForceStopJob(c *gin.Context) {
+	id, ok := parseUintParam(c, "id")
+	if !ok {
+		c.JSON(http.StatusBadRequest, JobResponse{ErrorMsg: "invalid job id"})
+		return
+	}
+	job, err := h.service.ForceStopJobForActor(c.Request.Context(), currentExecutionActor(c), id)
+	if err != nil {
+		c.JSON(h.getStatusCodeForError(err), JobResponse{ErrorMsg: err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, JobResponse{Data: sanitizeJobForResponse(job)})
+}
+
 // @Summary 按外部调度引用停止作业
 // @Tags Sync
 // @Accept json

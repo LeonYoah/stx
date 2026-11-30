@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sort"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -42,16 +43,16 @@ const (
 	JobCleanupModeCustom  = "custom"
 	JobCleanupModeNever   = "never"
 
-	jobCleanupDefinitionKey   = "job_cleanup"
-	jobCleanupInterval        = time.Hour
-	jobCleanupInitialDelay    = 5 * time.Minute
-	jobCleanupScheduledLimit  = 500
-	jobCleanupManualLimit     = 5000
+	jobCleanupDefinitionKey  = "job_cleanup"
+	jobCleanupInterval       = time.Hour
+	jobCleanupInitialDelay   = 5 * time.Minute
+	jobCleanupScheduledLimit = 500
+	jobCleanupManualLimit    = 5000
 
-	jobCleanupSetOperationID = "sync.job-cleanup.set"
-	jobCleanupRunOperationID = "sync.job-cleanup.run"
-	jobCleanupSetImpact      = "修改作业实例清理设置会改变后续自动清理作业历史的保留策略；开启后已结束的作业实例会按保留规则被永久删除。"
-	jobCleanupRunImpact      = "立即按当前清理规则永久删除已结束作业实例的数据库记录；运行中的作业会被跳过，不删除 Agent 本地日志。"
+	jobCleanupSetOperationID  = "sync.job-cleanup.set"
+	jobCleanupRunOperationID  = "sync.job-cleanup.run"
+	jobCleanupSetImpact       = "修改作业实例清理设置会改变后续自动清理作业历史的保留策略；开启后已结束的作业实例会按保留规则被永久删除。"
+	jobCleanupRunImpact       = "立即按当前清理规则永久删除已结束作业实例的数据库记录；运行中的作业会被跳过，不删除 Agent 本地日志。"
 	jobCleanupDeleteChunk     = 200
 	maxJobCleanupRetentionDay = 3650
 	maxJobCleanupInstances    = 100000
@@ -316,8 +317,13 @@ func (s *Service) collectJobCleanupCandidates(ctx context.Context, settings *Job
 		}
 	}
 
-	for key, ids := range customGroups {
-		ids := ids
+	customKeys := make([]string, 0, len(customGroups))
+	for key := range customGroups {
+		customKeys = append(customKeys, key)
+	}
+	sort.Strings(customKeys)
+	for _, key := range customKeys {
+		ids := customGroups[key]
 		scope := func(db *gorm.DB) *gorm.DB { return db.Where("task_id IN ?", ids) }
 		if err := collector.collectPolicy(ctx, scope, customPolicies[key]); err != nil {
 			return nil, err

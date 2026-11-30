@@ -36,6 +36,73 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- .Values.auth.existingSecret | default (printf "%s-auth" (include "stx.fullname" .)) }}
 {{- end }}
 
+{{- define "stx.dbSelectorLabels" -}}
+app.kubernetes.io/name: {{ include "stx.name" .root }}-{{ .component }}
+app.kubernetes.io/instance: {{ .root.Release.Name }}
+app.kubernetes.io/component: {{ .component }}
+{{- end }}
+
+{{- define "stx.mysqlSecretName" -}}
+{{- .Values.mysql.auth.existingSecret | default (printf "%s-mysql" (include "stx.fullname" .)) }}
+{{- end }}
+
+{{- define "stx.postgresqlSecretName" -}}
+{{- .Values.postgresql.auth.existingSecret | default (printf "%s-postgresql" (include "stx.fullname" .)) }}
+{{- end }}
+
+{{- define "stx.databasePort" -}}
+{{- if .Values.database.port }}
+{{- .Values.database.port }}
+{{- else if eq .Values.database.type "mysql" }}
+{{- 3306 }}
+{{- else if eq .Values.database.type "postgres" }}
+{{- 5432 }}
+{{- end }}
+{{- end }}
+
+{{- define "stx.dbWaitInitContainer" -}}
+{{- $root := .root -}}
+{{- if and $root.Values.mysql $root.Values.mysql.enabled }}
+- name: wait-for-mysql
+  image: {{ .image | quote }}
+  imagePullPolicy: {{ $root.Values.image.pullPolicy }}
+  command: ["bash", "-c", "until (echo > /dev/tcp/{{ include "stx.fullname" $root }}-mysql/3306) 2>/dev/null; do sleep 2; done"]
+{{- else if and $root.Values.postgresql $root.Values.postgresql.enabled }}
+- name: wait-for-postgresql
+  image: {{ .image | quote }}
+  imagePullPolicy: {{ $root.Values.image.pullPolicy }}
+  command: ["bash", "-c", "until (echo > /dev/tcp/{{ include "stx.fullname" $root }}-postgresql/5432) 2>/dev/null; do sleep 2; done"]
+{{- end }}
+{{- end }}
+
+{{- define "stx.validate" -}}
+{{- if and (and .Values.mysql .Values.mysql.enabled) (and .Values.postgresql .Values.postgresql.enabled) }}
+{{- fail "mysql.enabled 与 postgresql.enabled 不能同时为 true，内置数据库只能启用一个 / mysql.enabled and postgresql.enabled cannot both be true; enable at most one built-in database" }}
+{{- end }}
+{{- if and .Values.mysql .Values.mysql.enabled }}
+{{- if .Values.database.host }}
+{{- fail "启用内置 MySQL（mysql.enabled=true）时 database.host 必须为空 / database.host must be empty when the built-in MySQL is enabled" }}
+{{- end }}
+{{- if and (ne .Values.database.type "sqlite") (ne .Values.database.type "mysql") }}
+{{- fail "启用内置 MySQL 时 database.type 只能是 sqlite 或 mysql / database.type must be sqlite or mysql when the built-in MySQL is enabled" }}
+{{- end }}
+{{- end }}
+{{- if and .Values.postgresql .Values.postgresql.enabled }}
+{{- if .Values.database.host }}
+{{- fail "启用内置 PostgreSQL（postgresql.enabled=true）时 database.host 必须为空 / database.host must be empty when the built-in PostgreSQL is enabled" }}
+{{- end }}
+{{- if and (ne .Values.database.type "sqlite") (ne .Values.database.type "postgres") }}
+{{- fail "启用内置 PostgreSQL 时 database.type 只能是 sqlite 或 postgres / database.type must be sqlite or postgres when the built-in PostgreSQL is enabled" }}
+{{- end }}
+{{- end }}
+{{- if and (eq .Values.database.type "mysql") (not (and .Values.mysql .Values.mysql.enabled)) (not .Values.database.host) }}
+{{- fail "database.type=mysql 且未启用内置 MySQL 时必须提供 database.host / database.host is required when database.type=mysql and the built-in MySQL is not enabled" }}
+{{- end }}
+{{- if and (eq .Values.database.type "postgres") (not (and .Values.postgresql .Values.postgresql.enabled)) (not .Values.database.host) }}
+{{- fail "database.type=postgres 且未启用内置 PostgreSQL 时必须提供 database.host / database.host is required when database.type=postgres and the built-in PostgreSQL is not enabled" }}
+{{- end }}
+{{- end }}
+
 {{- define "stx.imageTag" -}}
 {{- .Values.image.tag | default .Chart.AppVersion }}
 {{- end }}
@@ -93,13 +160,45 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 - name: STX_CONSOLE_URL
   value: {{ .Values.app.consoleURL | quote }}
 {{- end }}
-{{- if ne .Values.database.type "sqlite" }}
+{{- if and .Values.mysql .Values.mysql.enabled }}
+- name: STX_DATABASE_TYPE
+  value: "mysql"
+- name: STX_DATABASE_HOST
+  value: {{ printf "%s-mysql" (include "stx.fullname" .) | quote }}
+- name: STX_DATABASE_PORT
+  value: "3306"
+- name: STX_DATABASE_USERNAME
+  value: {{ .Values.database.username | default "stx" | quote }}
+- name: STX_DATABASE_DATABASE
+  value: {{ .Values.database.name | quote }}
+- name: STX_DATABASE_PASSWORD
+  valueFrom:
+    secretKeyRef:
+      name: {{ include "stx.mysqlSecretName" . }}
+      key: password
+{{- else if and .Values.postgresql .Values.postgresql.enabled }}
+- name: STX_DATABASE_TYPE
+  value: "postgres"
+- name: STX_DATABASE_HOST
+  value: {{ printf "%s-postgresql" (include "stx.fullname" .) | quote }}
+- name: STX_DATABASE_PORT
+  value: "5432"
+- name: STX_DATABASE_USERNAME
+  value: {{ .Values.database.username | default "stx" | quote }}
+- name: STX_DATABASE_DATABASE
+  value: {{ .Values.database.name | quote }}
+- name: STX_DATABASE_PASSWORD
+  valueFrom:
+    secretKeyRef:
+      name: {{ include "stx.postgresqlSecretName" . }}
+      key: password
+{{- else if ne .Values.database.type "sqlite" }}
 - name: STX_DATABASE_TYPE
   value: {{ .Values.database.type | quote }}
 - name: STX_DATABASE_HOST
   value: {{ .Values.database.host | quote }}
 - name: STX_DATABASE_PORT
-  value: {{ .Values.database.port | quote }}
+  value: {{ include "stx.databasePort" . | quote }}
 - name: STX_DATABASE_USERNAME
   value: {{ .Values.database.username | quote }}
 - name: STX_DATABASE_DATABASE

@@ -1,0 +1,273 @@
+# STX Helm Chart
+
+STX 是 SeaTunnel 的运维管理平台。本 Chart 将 STX 部署到 Kubernetes，支持前后端分离与 all-in-one 两种形态、SQLite / 内置数据库 / 外部数据库三种存储方式，并可自动纳管 STX 所在的集群。
+
+## 1. 前置条件
+
+- Kubernetes ≥ 1.23（用到 `lookup` 函数与 EndpointSlice，更低版本未经测试）
+- Helm ≥ 3.8（OCI registry 支持，`< 3.8` 需 `HELM_EXPERIMENTAL_OCI=1`）
+- 集群有默认 StorageClass（持久化默认开启）；若无，用 `--set persistence.enabled=false`（数据不持久）
+- 镜像默认从 `ghcr.io` 拉取；国内环境见第 4 节
+
+## 2. 获取 Chart
+
+```bash
+# 方式一：GHCR OCI（推荐）
+helm install stx oci://ghcr.io/leonyoah/charts/stx --version <version> -n stx --create-namespace
+
+# 方式二：GitHub Release 页面下载的离线包 stx-<version>.tgz
+helm install stx stx-<version>.tgz -n stx --create-namespace
+
+# 方式三：仓库源码
+helm install stx deploy/helm/stx -n stx --create-namespace
+```
+
+镜像 tag 默认取 Chart 的 appVersion（与发版镜像 tag 一致，如 `1.6.0-beta.1`）。
+
+## 3. 部署形态与命令
+
+下面所有命令中的 `<version>` 替换为发布版本号（不带 `v` 前缀），`{ns1,ns2}` 替换为希望 STX 管理的命名空间；不写 `rbac.targetNamespaces` 时默认只授权 release 所在命名空间。
+
+### ① 前后端分离 + SQLite（默认）
+
+```bash
+helm install stx oci://ghcr.io/leonyoah/charts/stx --version <version> \
+  -n stx --create-namespace \
+  --set "rbac.targetNamespaces={seatunnel-prod}"
+```
+
+### ② All-in-one + SQLite
+
+```bash
+helm install stx oci://ghcr.io/leonyoah/charts/stx --version <version> \
+  -n stx --create-namespace \
+  --set allInOne.enabled=true \
+  --set "rbac.targetNamespaces={seatunnel-prod}"
+```
+
+### ③ 分离 + 内置 MySQL
+
+```bash
+helm install stx oci://ghcr.io/leonyoah/charts/stx --version <version> \
+  -n stx --create-namespace \
+  --set mysql.enabled=true \
+  --set "rbac.targetNamespaces={seatunnel-prod}"
+```
+
+### ④ 分离 + 内置 PostgreSQL
+
+```bash
+helm install stx oci://ghcr.io/leonyoah/charts/stx --version <version> \
+  -n stx --create-namespace \
+  --set postgresql.enabled=true \
+  --set "rbac.targetNamespaces={seatunnel-prod}"
+```
+
+内置数据库（`mysql.enabled` / `postgresql.enabled`）面向**试用和小规模部署**，单副本、无 HA、无备份；两者只能启用一个，生产请用外部数据库。
+
+### ⑤ 分离 + 外部 MySQL
+
+数据库与账号需预先创建好（Chart 不执行建库），密码放进 Secret：
+
+```bash
+kubectl -n stx create secret generic stx-db-secret --from-literal=password='<db密码>'
+
+helm install stx oci://ghcr.io/leonyoah/charts/stx --version <version> \
+  -n stx --create-namespace \
+  --set database.type=mysql \
+  --set database.host=<mysql地址> \
+  --set database.name=stx \
+  --set database.username=stx \
+  --set database.existingSecret=stx-db-secret \
+  --set "rbac.targetNamespaces={seatunnel-prod}"
+```
+
+`database.port` 缺省自动取 3306。`database.passwordKey` 可改 Secret 里的键名（默认 `password`）。
+
+### ⑥ 外部 PostgreSQL
+
+```bash
+kubectl -n stx create secret generic stx-db-secret --from-literal=password='<db密码>'
+
+helm install stx oci://ghcr.io/leonyoah/charts/stx --version <version> \
+  -n stx --create-namespace \
+  --set database.type=postgres \
+  --set database.host=<postgres地址> \
+  --set database.name=stx \
+  --set database.username=stx \
+  --set database.existingSecret=stx-db-secret \
+  --set "rbac.targetNamespaces={seatunnel-prod}"
+```
+
+注意 `database.type` 必须是 `postgres`（不是 `postgresql`，后端只识别 `sqlite|mysql|postgres`），端口缺省 5432。
+
+### ⑦ all-in-one 与数据库的组合
+
+`allInOne.enabled=true` 可与上面任意数据库方式叠加（SQLite / 内置 / 外部），互斥校验规则相同。
+
+### 使用 values 文件
+
+```yaml
+# my-values.yaml
+database:
+  type: mysql
+  host: mysql.infra.svc.cluster.local
+  name: stx
+  username: stx
+  existingSecret: stx-db-secret
+rbac:
+  targetNamespaces: ["seatunnel-prod", "seatunnel-dev"]
+```
+
+```bash
+helm install stx oci://ghcr.io/leonyoah/charts/stx --version <version> \
+  -n stx --create-namespace -f my-values.yaml
+```
+
+## 4. 国内环境（镜像加速）
+
+```bash
+helm install stx oci://ghcr.io/leonyoah/charts/stx --version <version> \
+  -n stx --create-namespace \
+  --set image.registry=swr.cn-east-3.myhuaweicloud.com/stx \
+  --set mysql.image.repository=docker.m.daocloud.io/library/mysql \
+  --set postgresql.image.repository=docker.m.daocloud.io/library/postgres
+```
+
+`docker.m.daocloud.io` 可换成任意可用的 Docker Hub 镜像站或私有 registry；STX 镜像也可用发版推到 SWR 的 `swr.cn-east-3.myhuaweicloud.com/stx/stx-*`。
+
+## 5. 访问暴露
+
+默认 `ClusterIP`，用 port-forward 访问：
+
+```bash
+kubectl -n stx port-forward svc/stx-frontend 17880:17880   # allInOne 时 svc/stx
+```
+
+- **NodePort**：`--set service.type=NodePort --set service.nodePort=30880`（留空则随机分配）
+- **Ingress**：`--set ingress.enabled=true --set ingress.host=stx.example.com`，可选 `ingress.className`、`ingress.tls`（数组）、`ingress.annotations`（map）。路径 `/` 指向前端 Service。
+
+## 6. 授权命名空间（rbac.targetNamespaces）
+
+STX 在目标命名空间创建 `<release>-manager` Role + RoleBinding，绑定到 release 命名空间的 STX ServiceAccount。核心权限只读 Pod/Pod 日志 + 管理 services/configmaps/statefulsets/deployments/replicasets，**不含 `pods/proxy` / `services/proxy`**。可选开关（默认全关）：
+
+- `rbac.allowDelete`：删除部署态集群所需的 statefulsets/deployments/services/configmaps/pods 删除权
+- `rbac.allowSecrets`：读写 secrets（保存 kubeconfig 等敏感凭据）
+- `rbac.allowApplication`：Kubernetes Application 模式提交作业所需的 batch/jobs 管理、pods 删除回收、events 读取、secrets 读写
+
+追加命名空间：先 `helm get values stx -n stx -o yaml > stx-values.yaml`（把新命名空间追加到 `rbac.targetNamespaces`），再 `helm upgrade stx <chart> -n stx -f stx-values.yaml`；Helm ≥ 3.14 也可直接用 `helm upgrade stx <chart> -n stx --reset-then-reuse-values --set "rbac.targetNamespaces={旧ns,新ns}"`。或在主机详情页复制界面给出的授权命令由管理员手工执行。
+
+## 7. 持久化布局
+
+单个 PVC（`<release>-data`）按子路径挂载，重启/升级不丢数据：
+
+| 挂载路径（PVC 内 subPath） | 内容 |
+| --- | --- |
+| `/opt/stx/data`（PVC 根） | `stx.db` SQLite、`storage/`（上传文件与临时产物）、`tsdb/`（内置监控数据）、`k8s-local-cluster.dismissed`（删除 STX 所在集群主机后的防重建标记） |
+| `/opt/stx/lib/packages`（`lib/packages`） | SeaTunnel 安装包，单版本可达数 GB |
+| `/opt/stx/lib/plugins`（`lib/plugins`） | 连接器插件 jar |
+| `/opt/stx/logs`（`logs`） | `stx.log` 等日志 |
+
+**不持久化的内容**：`/opt/stx/lib` 其余部分（`lib/agent/*`、`lib/stx-java-proxy-v2/v3.jar`）随镜像发布，刻意不做持久挂载——否则升级后 `cp -rn` 种子机制会保留旧 jar。
+
+- 默认 `persistence.size=50Gi`；计划保存多个 SeaTunnel 版本安装包/插件时建议 ≥100Gi
+- 内置数据库各自独立 PVC（`<release>-mysql-data` / `<release>-postgresql-data`，默认 20Gi）
+- `persistence.storageClass` / `persistence.existingClaim`（数据库为 `mysql.persistence.*` / `postgresql.persistence.*`）可复用已有存储
+- **`helm uninstall` 会删除 Chart 创建的 PVC 及其数据**——卸载前先备份；只删应用不删数据可用 `persistence.existingClaim` 指向手工创建的 PVC
+
+## 8. 管理员密码与 Session Secret
+
+首次安装随机生成，存于 `<release>-auth` Secret（`helm upgrade` 通过 `lookup` 保留不变）：
+
+```bash
+kubectl -n stx get secret stx-auth -o jsonpath='{.data.admin-password}' | base64 -d
+```
+
+自带凭据：`auth.existingSecret=<secret名>`，需含键 `session-secret`、`admin-password`（可用 `auth.sessionSecretKey` / `auth.adminPasswordKey` 改键名），此时 Chart 不再创建 auth Secret。
+
+## 9. 升级、回滚、卸载
+
+```bash
+# 推荐：把当前生效的自定义值落盘，再带 -f 升级
+helm get values stx -n stx -o yaml > stx-values.yaml
+helm upgrade stx oci://ghcr.io/leonyoah/charts/stx --version <新版本> \
+  -n stx -f stx-values.yaml
+
+# 或单步（需要 Helm ≥ 3.14）：新 Chart 默认值 + 旧自定义值 + 命令行覆盖
+helm upgrade stx oci://ghcr.io/leonyoah/charts/stx --version <新版本> \
+  -n stx --reset-then-reuse-values
+
+# 回滚
+helm rollback stx -n stx
+
+# 卸载（注意会删除 Chart 创建的 PVC，数据一并丢失）
+helm uninstall stx -n stx
+```
+
+- `image.tag` 默认跟随新版 Chart 的 appVersion，**不要**常规地 `--set image.tag=<版本>`——除非确实要锁死镜像版本，否则它会把 tag 钉死在旧值上。
+- 不要用 `--reuse-values`：它只复用旧 release 的已存值、不会并入新 Chart 新增的 values 默认值（新键缺失会直接渲染报错）。
+
+auth / 内置数据库 Secret 在升级中保持不变，登录态与数据不受影响。注意：K8s 部署形态下**应用内自升级被禁用**，版本变更只能走 `helm upgrade`。
+
+## 10. 完整参数表
+
+| 参数 | 默认值 | 说明 |
+| --- | --- | --- |
+| `image.registry` | `ghcr.io/leonyoah` | STX 镜像 registry |
+| `image.backend` | `stx-backend` | 后端镜像名 |
+| `image.frontend` | `stx-frontend` | 前端镜像名 |
+| `image.allInOne` | `stx-all-in-one` | 合一镜像名 |
+| `image.tag` | `""`（取 Chart appVersion） | 镜像 tag |
+| `image.pullPolicy` | `IfNotPresent` | 拉取策略 |
+| `imagePullSecrets` | `[]` | 私有 registry 拉取凭据（适用于 STX 与内置数据库 pod） |
+| `allInOne.enabled` | `false` | 合一形态：单 Deployment+单 Service 暴露 17880/17800/17890 |
+| `backend.resources` | `{}` | 后端/合一容器 resources |
+| `backend.nodeSelector` / `tolerations` / `affinity` | `{}` / `[]` / `{}` | 后端/合一 pod 调度约束 |
+| `frontend.replicas` | `1` | 前端副本数（分离形态） |
+| `frontend.resources` | `{}` | 前端容器 resources |
+| `persistence.enabled` | `true` | 数据 PVC；为 false 时改挂 emptyDir（数据随 pod 重建丢失） |
+| `persistence.size` | `50Gi` | 数据 PVC 容量 |
+| `persistence.storageClass` | `""`（默认 SC） | 存储类 |
+| `persistence.existingClaim` | `""` | 复用已有 PVC |
+| `database.type` | `sqlite` | `sqlite` / `mysql` / `postgres`（后端只认这三个值） |
+| `database.host` | `""` | 外部库地址；启用内置库时必须为空 |
+| `database.port` | `0` | 缺省按类型取 3306/5432 |
+| `database.name` | `stx` | 库名（内置库也用它建库） |
+| `database.username` | `""` | 外部库用户名；内置库默认 `stx` |
+| `database.existingSecret` | `""` | 外部库密码 Secret |
+| `database.passwordKey` | `password` | 上述 Secret 中的键名 |
+| `mysql.enabled` | `false` | 内置 MySQL（试用/小规模，无 HA/备份） |
+| `mysql.image.repository` / `tag` / `pullPolicy` | `mysql` / `8.4` / `IfNotPresent` | 内置 MySQL 镜像 |
+| `mysql.auth.existingSecret` | `""` | 自带凭据 Secret，需含 `root-password`、`password` 键 |
+| `mysql.persistence.enabled` / `size` / `storageClass` / `existingClaim` | `true` / `20Gi` / `""` / `""` | 内置 MySQL 存储 |
+| `mysql.resources` | `{}` | MySQL 容器 resources |
+| `postgresql.enabled` | `false` | 内置 PostgreSQL（同上约束） |
+| `postgresql.image.repository` / `tag` / `pullPolicy` | `postgres` / `16-alpine` / `IfNotPresent` | 内置 PostgreSQL 镜像 |
+| `postgresql.auth.existingSecret` | `""` | 自带凭据 Secret，需含 `password` 键 |
+| `postgresql.persistence.enabled` / `size` / `storageClass` / `existingClaim` | `true` / `20Gi` / `""` / `""` | 内置 PostgreSQL 存储 |
+| `postgresql.resources` | `{}` | PostgreSQL 容器 resources |
+| `auth.existingSecret` | `""` | 自带 session/admin 凭据 Secret |
+| `auth.sessionSecretKey` / `adminPasswordKey` | `session-secret` / `admin-password` | 上述 Secret 键名 |
+| `app.externalURL` | `""`（默认集群内 DNS 指向后端） | 后端可达地址，写入 `STX_EXTERNAL_URL` |
+| `app.consoleURL` | `""` | 控制台地址，写入 `STX_CONSOLE_URL` |
+| `service.type` | `ClusterIP` | 前端/合一 Service 类型 |
+| `service.frontendPort` | `17880` | Service 暴露端口 |
+| `service.nodePort` | `""` | NodePort 模式下指定端口 |
+| `ingress.enabled` | `false` | 生成 Ingress |
+| `ingress.className` / `host` / `tls` / `annotations` | `""` / `""` / `[]` / `{}` | Ingress 配置，路径 `/` → 前端 |
+| `rbac.create` | `true` | 创建 Role/RoleBinding |
+| `rbac.targetNamespaces` | `[]`（=release 命名空间） | STX 可管理的命名空间列表 |
+| `rbac.allowDelete` / `allowSecrets` / `allowApplication` | `false` | 见第 6 节 |
+| `serviceAccount.create` | `true` | 创建 STX ServiceAccount |
+| `serviceAccount.name` | `""` | 自定义 SA 名；`create=true` 时默认为 `<release>`，`create=false` 且留空时用 `default` |
+| `localCluster.autoRegister` | `true` | 自动接入 STX 所在集群（主机名 `local`） |
+| `timezone` | `Asia/Shanghai` | 容器时区（`TZ`） |
+
+## 11. STX 所在集群自动接入
+
+容器内检测到 in-pod 环境后，STX 自动把所在集群登记为主机 **`local`**（重名时 `local-2` 递增；`localCluster.autoRegister=false` 可关闭）。删除这台主机后写入 `data/k8s-local-cluster.dismissed` 标记，重启不再重建；需要恢复时执行：
+
+```bash
+curl -X POST http://<stx>/api/v1/hosts/k8s/local   # 需登录态与写操作确认头
+stx host k8s local register                        # 或 CLI
+```

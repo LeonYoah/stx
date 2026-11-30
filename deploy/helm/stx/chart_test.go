@@ -18,6 +18,7 @@
 package stx
 
 import (
+	"fmt"
 	"os/exec"
 	"reflect"
 	"strings"
@@ -157,5 +158,408 @@ func TestChartRBACOptionalBlocks(t *testing.T) {
 	})
 	if !reflect.DeepEqual(roles[0].Rules, want) {
 		t.Fatal("role rules mismatch with RenderMinimalRBACYAMLWithOptions full options")
+	}
+}
+
+func findDocMap(t *testing.T, body, kind, name string) map[string]interface{} {
+	t.Helper()
+	for _, part := range strings.Split(body, "\n---") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		var m map[string]interface{}
+		if err := yaml.Unmarshal([]byte(part), &m); err != nil {
+			t.Fatalf("unmarshal doc: %v\n%s", err, part)
+		}
+		if m["kind"] != kind {
+			continue
+		}
+		meta, _ := m["metadata"].(map[string]interface{})
+		if meta != nil && meta["name"] == name {
+			return m
+		}
+	}
+	return nil
+}
+
+func dig(v interface{}, keys ...string) interface{} {
+	for _, k := range keys {
+		m, ok := v.(map[string]interface{})
+		if !ok {
+			return nil
+		}
+		v = m[k]
+	}
+	return v
+}
+
+func podSpecOf(t *testing.T, doc map[string]interface{}) map[string]interface{} {
+	t.Helper()
+	s, ok := dig(doc, "spec", "template", "spec").(map[string]interface{})
+	if !ok {
+		t.Fatalf("doc %v has no spec.template.spec", doc["metadata"])
+	}
+	return s
+}
+
+func containerOf(t *testing.T, podSpec map[string]interface{}, field string) map[string]interface{} {
+	t.Helper()
+	list, _ := podSpec[field].([]interface{})
+	if len(list) == 0 {
+		t.Fatalf("pod spec has no %s", field)
+	}
+	c, _ := list[0].(map[string]interface{})
+	if c == nil {
+		t.Fatalf("%s[0] is not a map", field)
+	}
+	return c
+}
+
+func envMapOf(t *testing.T, container map[string]interface{}) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	for _, e := range container["env"].([]interface{}) {
+		em, _ := e.(map[string]interface{})
+		if em == nil {
+			continue
+		}
+		name, _ := em["name"].(string)
+		if v, ok := em["value"].(string); ok {
+			out[name] = v
+		} else if ref := dig(em, "valueFrom", "secretKeyRef"); ref != nil {
+			rm, _ := ref.(map[string]interface{})
+			out[name] = fmt.Sprintf("secret:%s/%s", rm["name"], rm["key"])
+		}
+	}
+	return out
+}
+
+func mountsOf(t *testing.T, container map[string]interface{}) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	for _, m := range container["volumeMounts"].([]interface{}) {
+		mm, _ := m.(map[string]interface{})
+		if mm == nil {
+			continue
+		}
+		path, _ := mm["mountPath"].(string)
+		sub, _ := mm["subPath"].(string)
+		out[path] = sub
+	}
+	return out
+}
+
+func pvcStorageOf(t *testing.T, doc map[string]interface{}) string {
+	t.Helper()
+	storage, _ := dig(doc, "spec", "resources", "requests", "storage").(string)
+	return storage
+}
+
+func renderChartErr(t *testing.T, args ...string) (string, error) {
+	t.Helper()
+	if _, err := exec.LookPath("helm"); err != nil {
+		t.Skip("helm binary not available")
+	}
+	base := []string{"template", "stx", ".", "-n", "stx"}
+	out, err := exec.Command("helm", append(base, args...)...).CombinedOutput()
+	return string(out), err
+}
+
+func assertDataMounts(t *testing.T, mounts map[string]string) {
+	t.Helper()
+	want := map[string]string{
+		"/opt/stx/data":         "",
+		"/opt/stx/lib/packages": "lib/packages",
+		"/opt/stx/lib/plugins":  "lib/plugins",
+		"/opt/stx/logs":         "logs",
+	}
+	for path, sub := range want {
+		got, ok := mounts[path]
+		if !ok {
+			t.Fatalf("missing mount %s, got %v", path, mounts)
+		}
+		if got != sub {
+			t.Fatalf("mount %s subPath = %q, want %q", path, got, sub)
+		}
+	}
+	if _, ok := mounts["/opt/stx/lib"]; ok {
+		t.Fatalf("bare /opt/stx/lib mount must not exist (image-bundled assets), got %v", mounts)
+	}
+}
+
+func TestChartPersistenceMounts(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		args     []string
+		workload string
+	}{
+		{"split", nil, "stx-backend"},
+		{"all-in-one", []string{"--set", "allInOne.enabled=true"}, "stx"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := renderChart(t, tc.args...)
+			dep := findDocMap(t, body, "Deployment", tc.workload)
+			if dep == nil {
+				t.Fatalf("Deployment %s not found", tc.workload)
+			}
+			podSpec := podSpecOf(t, dep)
+			assertDataMounts(t, mountsOf(t, containerOf(t, podSpec, "containers")))
+			for _, v := range podSpec["volumes"].([]interface{}) {
+				vm, _ := v.(map[string]interface{})
+				if vm["name"] == "lib" {
+					t.Fatal("lib emptyDir volume must not exist")
+				}
+			}
+			pvc := findDocMap(t, body, "PersistentVolumeClaim", "stx-data")
+			if pvc == nil {
+				t.Fatal("PVC stx-data not found")
+			}
+			if got := pvcStorageOf(t, pvc); got != "50Gi" {
+				t.Fatalf("PVC size = %q, want 50Gi", got)
+			}
+		})
+	}
+}
+
+func TestChartBuiltinMySQL(t *testing.T) {
+	body := renderChart(t, "--set", "mysql.enabled=true")
+	for kind, name := range map[string]string{
+		"StatefulSet":           "stx-mysql",
+		"Service":               "stx-mysql",
+		"Secret":                "stx-mysql",
+		"PersistentVolumeClaim": "stx-mysql-data",
+	} {
+		if findDocMap(t, body, kind, name) == nil {
+			t.Fatalf("%s %s not rendered", kind, name)
+		}
+	}
+	svc := findDocMap(t, body, "Service", "stx-mysql")
+	ports := dig(svc, "spec", "ports").([]interface{})
+	if dig(ports[0], "port") != 3306 {
+		t.Fatalf("mysql service port = %v, want 3306", ports[0])
+	}
+	sec := findDocMap(t, body, "Secret", "stx-mysql")
+	data, _ := sec["data"].(map[string]interface{})
+	if _, ok := data["root-password"]; !ok {
+		t.Fatal("mysql secret missing root-password")
+	}
+	if _, ok := data["password"]; !ok {
+		t.Fatal("mysql secret missing password")
+	}
+	podSpec := podSpecOf(t, findDocMap(t, body, "StatefulSet", "stx-mysql"))
+	env := envMapOf(t, containerOf(t, podSpec, "containers"))
+	if env["MYSQL_ROOT_PASSWORD"] != "secret:stx-mysql/root-password" || env["MYSQL_PASSWORD"] != "secret:stx-mysql/password" {
+		t.Fatalf("mysql env secret refs wrong: %v", env)
+	}
+	if env["MYSQL_DATABASE"] != "stx" || env["MYSQL_USER"] != "stx" {
+		t.Fatalf("mysql env db/user wrong: %v", env)
+	}
+	bePod := podSpecOf(t, findDocMap(t, body, "Deployment", "stx-backend"))
+	beEnv := envMapOf(t, containerOf(t, bePod, "containers"))
+	want := map[string]string{
+		"STX_DATABASE_TYPE":     "mysql",
+		"STX_DATABASE_HOST":     "stx-mysql",
+		"STX_DATABASE_PORT":     "3306",
+		"STX_DATABASE_DATABASE": "stx",
+		"STX_DATABASE_USERNAME": "stx",
+		"STX_DATABASE_PASSWORD": "secret:stx-mysql/password",
+	}
+	for k, v := range want {
+		if beEnv[k] != v {
+			t.Fatalf("backend env %s = %q, want %q", k, beEnv[k], v)
+		}
+	}
+	inits, _ := bePod["initContainers"].([]interface{})
+	if len(inits) != 1 {
+		t.Fatalf("expected 1 initContainer for built-in mysql, got %d", len(inits))
+	}
+	if dig(inits[0], "name") != "wait-for-mysql" {
+		t.Fatalf("initContainer name = %v, want wait-for-mysql", dig(inits[0], "name"))
+	}
+}
+
+func TestChartBuiltinPostgreSQL(t *testing.T) {
+	body := renderChart(t, "--set", "postgresql.enabled=true", "--set", "allInOne.enabled=true")
+	for kind, name := range map[string]string{
+		"StatefulSet":           "stx-postgresql",
+		"Service":               "stx-postgresql",
+		"Secret":                "stx-postgresql",
+		"PersistentVolumeClaim": "stx-postgresql-data",
+	} {
+		if findDocMap(t, body, kind, name) == nil {
+			t.Fatalf("%s %s not rendered", kind, name)
+		}
+	}
+	svc := findDocMap(t, body, "Service", "stx-postgresql")
+	ports := dig(svc, "spec", "ports").([]interface{})
+	if dig(ports[0], "port") != 5432 {
+		t.Fatalf("postgresql service port = %v, want 5432", ports[0])
+	}
+	sec := findDocMap(t, body, "Secret", "stx-postgresql")
+	data, _ := sec["data"].(map[string]interface{})
+	if _, ok := data["password"]; !ok {
+		t.Fatal("postgresql secret missing password")
+	}
+	podSpec := podSpecOf(t, findDocMap(t, body, "StatefulSet", "stx-postgresql"))
+	env := envMapOf(t, containerOf(t, podSpec, "containers"))
+	if env["POSTGRES_PASSWORD"] != "secret:stx-postgresql/password" || env["PGDATA"] != "/var/lib/postgresql/data/pgdata" {
+		t.Fatalf("postgresql env wrong: %v", env)
+	}
+	aioPod := podSpecOf(t, findDocMap(t, body, "Deployment", "stx"))
+	aioEnv := envMapOf(t, containerOf(t, aioPod, "containers"))
+	want := map[string]string{
+		"STX_DATABASE_TYPE":     "postgres",
+		"STX_DATABASE_HOST":     "stx-postgresql",
+		"STX_DATABASE_PORT":     "5432",
+		"STX_DATABASE_PASSWORD": "secret:stx-postgresql/password",
+	}
+	for k, v := range want {
+		if aioEnv[k] != v {
+			t.Fatalf("aio env %s = %q, want %q", k, aioEnv[k], v)
+		}
+	}
+	inits, _ := aioPod["initContainers"].([]interface{})
+	if len(inits) != 1 {
+		t.Fatalf("expected 1 initContainer for built-in postgresql, got %d", len(inits))
+	}
+	if dig(inits[0], "name") != "wait-for-postgresql" {
+		t.Fatalf("initContainer name = %v, want wait-for-postgresql", dig(inits[0], "name"))
+	}
+}
+
+func TestChartExternalDBPortDefaults(t *testing.T) {
+	for _, tc := range []struct{ dbType, port string }{
+		{"mysql", "3306"},
+		{"postgres", "5432"},
+	} {
+		body := renderChart(t,
+			"--set", "database.type="+tc.dbType,
+			"--set", "database.host=db.example.com",
+		)
+		bePod := podSpecOf(t, findDocMap(t, body, "Deployment", "stx-backend"))
+		env := envMapOf(t, containerOf(t, bePod, "containers"))
+		if env["STX_DATABASE_PORT"] != tc.port {
+			t.Fatalf("type=%s default port = %q, want %q", tc.dbType, env["STX_DATABASE_PORT"], tc.port)
+		}
+	}
+}
+
+func TestChartValidationFailures(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"both builtin", []string{"--set", "mysql.enabled=true", "--set", "postgresql.enabled=true"}, "cannot both be true"},
+		{"builtin with external host", []string{"--set", "mysql.enabled=true", "--set", "database.host=db.example.com"}, "must be empty"},
+		{"builtin with mismatched type", []string{"--set", "mysql.enabled=true", "--set", "database.type=postgres"}, "sqlite or mysql"},
+		{"external without host", []string{"--set", "database.type=postgres"}, "database.host is required"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err := renderChartErr(t, tc.args...)
+			if err == nil {
+				t.Fatalf("expected helm template to fail, output:\n%s", out)
+			}
+			if !strings.Contains(out, tc.want) {
+				t.Fatalf("error output %q does not contain %q", out, tc.want)
+			}
+		})
+	}
+}
+
+func matchLabelsOf(t *testing.T, doc map[string]interface{}) map[string]string {
+	t.Helper()
+	ml := dig(doc, "spec", "selector", "matchLabels")
+	out := map[string]string{}
+	m, _ := ml.(map[string]interface{})
+	for k, v := range m {
+		s, _ := v.(string)
+		out[k] = s
+	}
+	return out
+}
+
+func isSubset(sub, super map[string]string) bool {
+	for k, v := range sub {
+		if super[k] != v {
+			return false
+		}
+	}
+	return true
+}
+
+func TestChartSelectorIsolation(t *testing.T) {
+	t.Run("aio selector immutability vs 1.6.0-beta.1", func(t *testing.T) {
+		body := renderChart(t, "--set", "allInOne.enabled=true")
+		aio := findDocMap(t, body, "Deployment", "stx")
+		want := map[string]string{
+			"app.kubernetes.io/name":     "stx",
+			"app.kubernetes.io/instance": "stx",
+		}
+		if !reflect.DeepEqual(matchLabelsOf(t, aio), want) {
+			t.Fatalf("aio Deployment matchLabels changed (breaks upgrades from 1.6.0-beta.1): %v", matchLabelsOf(t, aio))
+		}
+		split := renderChart(t)
+		be := findDocMap(t, split, "Deployment", "stx-backend")
+		beWant := map[string]string{
+			"app.kubernetes.io/name":      "stx",
+			"app.kubernetes.io/instance":  "stx",
+			"app.kubernetes.io/component": "backend",
+		}
+		if !reflect.DeepEqual(matchLabelsOf(t, be), beWant) {
+			t.Fatalf("backend Deployment matchLabels changed: %v", matchLabelsOf(t, be))
+		}
+	})
+
+	for _, tc := range []struct {
+		name   string
+		args   []string
+		dbName string
+	}{
+		{"aio+postgresql", []string{"--set", "allInOne.enabled=true", "--set", "postgresql.enabled=true"}, "stx-postgresql"},
+		{"aio+mysql", []string{"--set", "allInOne.enabled=true", "--set", "mysql.enabled=true"}, "stx-mysql"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := renderChart(t, tc.args...)
+			aioDep := findDocMap(t, body, "Deployment", "stx")
+			aioSvc := findDocMap(t, body, "Service", "stx")
+			dbSts := findDocMap(t, body, "StatefulSet", tc.dbName)
+			dbSvc := findDocMap(t, body, "Service", tc.dbName)
+			if aioDep == nil || aioSvc == nil || dbSts == nil || dbSvc == nil {
+				t.Fatal("missing aio or db docs")
+			}
+			dbPodLabels := map[string]string{}
+			tl := dig(dbSts, "spec", "template", "metadata", "labels")
+			tlm, _ := tl.(map[string]interface{})
+			for k, v := range tlm {
+				s, _ := v.(string)
+				dbPodLabels[k] = s
+			}
+			aioMatch := matchLabelsOf(t, aioDep)
+			if isSubset(aioMatch, dbPodLabels) {
+				t.Fatalf("aio Deployment matchLabels %v is a subset of %s pod labels %v", aioMatch, tc.dbName, dbPodLabels)
+			}
+			svcSel := map[string]string{}
+			sel := dig(aioSvc, "spec", "selector")
+			selm, _ := sel.(map[string]interface{})
+			for k, v := range selm {
+				s, _ := v.(string)
+				svcSel[k] = s
+			}
+			if isSubset(svcSel, dbPodLabels) {
+				t.Fatalf("aio Service selector %v is a subset of %s pod labels %v", svcSel, tc.dbName, dbPodLabels)
+			}
+			dbSvcSel := map[string]string{}
+			dsel := dig(dbSvc, "spec", "selector")
+			dselm, _ := dsel.(map[string]interface{})
+			for k, v := range dselm {
+				s, _ := v.(string)
+				dbSvcSel[k] = s
+			}
+			if !reflect.DeepEqual(dbSvcSel, dbPodLabels) {
+				t.Fatalf("%s Service selector %v != pod labels %v", tc.dbName, dbSvcSel, dbPodLabels)
+			}
+		})
 	}
 }

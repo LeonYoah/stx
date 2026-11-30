@@ -51,3 +51,25 @@ func TestForceStopJobMarksCanceledWhateverEngineSays(t *testing.T) {
 		t.Fatalf("finished job must be rejected, got %v", err)
 	}
 }
+
+func TestForceStopJobClosesCollectingPreviewSession(t *testing.T) {
+	service, _, task := newOutcomeTestService(t, nil)
+	ctx := context.Background()
+	job := createRunningJob(t, service, task.ID, nil)
+	if err := service.repo.UpdateJobSyncMetadata(ctx, job.ID, map[string]any{"run_type": RunTypePreview}); err != nil {
+		t.Fatalf("mark preview: %v", err)
+	}
+	if err := service.repo.CreatePreviewSession(ctx, &PreviewSession{JobInstanceID: job.ID, TaskID: task.ID, RowLimit: 1, Status: "collecting"}); err != nil {
+		t.Fatalf("create preview session: %v", err)
+	}
+	if _, err := service.ForceStopJob(ctx, job.ID); err != nil {
+		t.Fatalf("force stop: %v", err)
+	}
+	session, err := service.repo.GetPreviewSessionByJobInstanceID(ctx, job.ID)
+	if err != nil {
+		t.Fatalf("get preview session: %v", err)
+	}
+	if session.Status != string(JobStatusCanceled) || session.FinishedAt == nil {
+		t.Fatalf("preview session must end with the job, got %s %v", session.Status, session.FinishedAt)
+	}
+}

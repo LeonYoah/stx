@@ -5775,7 +5775,7 @@
       "confirm": "Confirm",
       "cancel": "Cancel",
       "forceStopTitle": "Force stop {count} jobs?",
-      "forceStopDesc": "Use this when the engine never confirms the stop or the platform can no longer reach it: stop waiting and mark the jobs canceled. If a job is still running on the cluster, handle it there. Finished jobs are skipped.",
+      "forceStopDesc": "Sends one more stop request to the cluster (waits up to 10 seconds), then marks the jobs canceled whether or not the cluster responds. If the cluster is only temporarily unreachable, a job may still be running once it recovers; check the cluster. Finished jobs are skipped.",
       "forceStopConfirm": "Force stop"
     },
     "action": {
@@ -5785,7 +5785,7 @@
       "deleteOk": "Job #{id} deleted",
       "deleteSkipped": "Job #{id} was not deleted: only finished jobs you have permission for can be deleted",
       "failed": "Action failed",
-      "forceStopOk": "Job #{id} marked canceled. If it is still running on the cluster, handle it there."
+      "forceStopOk": "Job #{id} marked canceled"
     },
     "units": {
       "d": "d",

@@ -17,13 +17,6 @@
 
 'use client';
 
-/**
- * 「巡检记录清理」全局设置弹窗：保留天数 + 最多保留份数，0 表示该维度不清理；
- * 打开时载入当前值，保存后提示下一轮清理按新值执行。
- * Global "inspection record cleanup" settings dialog: retention days + max
- * retained reports, 0 disables each dimension; loads current values on open and
- * confirms the next sweep picks them up after save.
- */
 import {useCallback, useEffect, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {Loader2, Save} from 'lucide-react';
@@ -31,7 +24,6 @@ import {toast} from '@/lib/toast';
 import {Button} from '@/components/arc/button/button';
 import {Dialog, DialogContent} from '@/components/arc/dialog/dialog';
 import {NumberField} from '@/components/arc/number-field/number-field';
-import {HelpHint} from '@/components/common/HelpHint';
 import services from '@/lib/services';
 
 export interface InspectionCleanupSettingsDialogProps {
@@ -51,9 +43,6 @@ export function InspectionCleanupSettingsDialog({
   const [saving, setSaving] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  // 每次打开重新拉取：设置可能被另一处修改，展示必须反映服务端当前值。
-  // Refetch on every open: settings may change elsewhere, so the form must show
-  // the server's current values.
   useEffect(() => {
     if (!open) {
       return;
@@ -132,12 +121,10 @@ export function InspectionCleanupSettingsDialog({
             </p>
             <NumberField
               label={t('retentionDays')}
-              labelAddon={
-                <HelpHint
-                  label={t('retentionDays')}
-                  content={t('retentionDaysHint')}
-                  data-testid='cleanup-retention-hint'
-                />
+              description={
+                retentionDays > 0
+                  ? t('retentionDaysActive', {count: retentionDays})
+                  : t('retentionDaysDisabled')
               }
               value={retentionDays}
               onValueChange={setRetentionDays}
@@ -148,12 +135,10 @@ export function InspectionCleanupSettingsDialog({
             />
             <NumberField
               label={t('maxReports')}
-              labelAddon={
-                <HelpHint
-                  label={t('maxReports')}
-                  content={t('maxReportsHint')}
-                  data-testid='cleanup-max-reports-hint'
-                />
+              description={
+                maxReports > 0
+                  ? t('maxReportsActive', {count: maxReports})
+                  : t('maxReportsDisabled')
               }
               value={maxReports}
               onValueChange={setMaxReports}
@@ -162,7 +147,7 @@ export function InspectionCleanupSettingsDialog({
               disabled={saving}
             />
             <p className='text-xs leading-relaxed text-muted-foreground'>
-              {t('zeroMeansDisabled')}
+              {t('runningNeverCleaned')}
             </p>
           </div>
         )}

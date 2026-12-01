@@ -32,7 +32,6 @@ import {Input} from '@/components/arc/input/input';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import {Select} from '@/components/arc/select/select';
 import {Switch} from '@/components/arc/switch/switch';
-import {Label} from '@/components/ui/label';
 import {ScrollArea} from '@/components/ui/scroll-area';
 import {DisabledReasonTooltip} from '@/components/common/DisabledReasonTooltip';
 import {SyncService} from '@/lib/services/sync/sync.service';
@@ -653,26 +652,15 @@ function ConnectionCreateFields({
             aria-required='true'
           />
         </div>
-        <div className='space-y-1.5 min-w-0 sm:col-span-2'>
-          <div className='flex items-center gap-2'>
-            <Label htmlFor='dolphin-connection-version' className='text-sm font-medium'>
-              {t('dolphinVersion')}
-            </Label>
-            <HelpPopover
-              label={t('dolphinVersion')}
-              content={t('dolphinVersionHint')}
-              data-testid='dolphin-connection-version-hint'
-            />
-          </div>
-          <div className='[&_label]:sr-only'>
-            <Input
-              id='dolphin-connection-version'
-              label={t('dolphinVersion')}
-              value={connVersion}
-              onChange={(event) => onVersionChange(event.target.value)}
-              placeholder={t('dolphinVersionPlaceholder')}
-            />
-          </div>
+        <div className='min-w-0 sm:col-span-2'>
+          <Input
+            id='dolphin-connection-version'
+            label={t('dolphinVersion')}
+            description={t('dolphinVersionHint')}
+            value={connVersion}
+            onChange={(event) => onVersionChange(event.target.value)}
+            placeholder={t('dolphinVersionPlaceholder')}
+          />
         </div>
       </div>
       {/* 保存连接使用次级按钮，避免与底部「确认推送」主操作争抢视觉焦点。 */}

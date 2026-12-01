@@ -1118,7 +1118,7 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess, initialInfra
                             {t('cluster.wizard.modeBadgeProduction')}
                           </NeutralChip>
                         </div>
-                        <div className='flex items-center gap-2 pt-1'>
+                        <div className='pt-1'>
                           <Checkbox
                             id='auto-start-proxy'
                             checked={autoStartProxy}
@@ -1126,11 +1126,7 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess, initialInfra
                               setAutoStartProxy(checked === true)
                             }
                             label={t('cluster.autoStartProxy')}
-                          />
-                          <HelpPopover
-                            label={t('cluster.autoStartProxy')}
-                            content={t('cluster.autoStartProxyHelp')}
-                            data-testid='register-cluster-auto-start-proxy-hint'
+                            description={t('cluster.autoStartProxyHelp')}
                           />
                         </div>
                       </div>

@@ -30,6 +30,10 @@ import type {
   SyncGlobalVariable,
   SyncGlobalVariableListData,
   SyncJobInstance,
+  SyncDeleteJobsResult,
+  SyncJobCleanupRunResult,
+  SyncJobCleanupSettings,
+  UpdateSyncJobCleanupSettingsRequest,
   SyncJobListData,
   SyncJobListParams,
   SyncJobSparklines,
@@ -483,6 +487,48 @@ export class SyncService extends BaseService {
   ): Promise<SyncJobInstance> {
     return this.post<SyncJobInstance>(`/jobs/${jobId}/cancel`, request || {});
   }
+
+  static async forceStopJob(jobId: number): Promise<SyncJobInstance> {
+    return this.post<SyncJobInstance>(`/jobs/${jobId}/force-stop`, {});
+  }
+
+  static async deleteJobs(ids: number[]): Promise<SyncDeleteJobsResult> {
+    const executionHeaders = createWebExecutionHeaders('sync-job-delete');
+    return this.postWithConfig<SyncDeleteJobsResult>(
+      '/jobs/batch-delete',
+      {ids},
+      {headers: executionHeaders.headers},
+    );
+  }
+
+  static async getJobCleanupSettings(): Promise<SyncJobCleanupSettings> {
+    return this.get<SyncJobCleanupSettings>('/job-cleanup-settings');
+  }
+
+  static async updateJobCleanupSettings(
+    payload: UpdateSyncJobCleanupSettingsRequest,
+  ): Promise<SyncJobCleanupSettings> {
+    const executionHeaders = createWebExecutionHeaders('sync-job-cleanup', {
+      confirmed: true,
+    });
+    return this.putWithConfig<SyncJobCleanupSettings>(
+      '/job-cleanup-settings',
+      payload,
+      {headers: executionHeaders.headers},
+    );
+  }
+
+  static async runJobCleanup(dryRun: boolean): Promise<SyncJobCleanupRunResult> {
+    const executionHeaders = createWebExecutionHeaders('sync-job-cleanup-run', {
+      confirmed: true,
+    });
+    return this.postWithConfig<SyncJobCleanupRunResult>(
+      '/job-cleanup/run',
+      {dry_run: dryRun},
+      {headers: executionHeaders.headers},
+    );
+  }
+
   static async listPluginFactories(request: {
     cluster_id: number;
     plugin_type: SyncPluginType;

@@ -43,12 +43,21 @@ import {
 } from '@/lib/sync-execution-modes';
 import type {ClusterInfo} from '@/lib/services/cluster';
 import type {NotificationRecipientUser} from '@/lib/services/monitoring';
-import type {SyncTaskTimeoutDefaults} from '@/lib/services/sync';
+import type {
+  SyncJobCleanupRules,
+  SyncTaskJobCleanup,
+  SyncTaskJobCleanupMode,
+  SyncTaskTimeoutDefaults,
+} from '@/lib/services/sync';
 import {cn} from '@/lib/utils';
 import {CustomVariablesSection} from './CustomVariablesSection';
 import {TaskAlertSection} from './TaskAlertSection';
+import {JobCleanupRuleFields} from './job-table/JobCleanupRuleFields';
 import {resolveBuiltinPreviewExpression} from './builtin-time-variables';
-import {parseTaskTimeoutInput} from './sync-studio-utils';
+import {
+  DEFAULT_TASK_JOB_CLEANUP,
+  parseTaskTimeoutInput,
+} from './sync-studio-utils';
 import type {
   ExecutionMode,
   ObservabilityMode,
@@ -118,6 +127,71 @@ function TaskTimeoutInput({
 }
 
 const TIMEOUT_OPEN_STORAGE_KEY = 'stx_studio_sidebar_timeout_open';
+
+function JobCleanupSection({
+  value,
+  onChange,
+}: {
+  value: SyncTaskJobCleanup;
+  onChange: (value: SyncTaskJobCleanup | null) => void;
+}) {
+  const t = useTranslations('workbenchStudio');
+  const handleMode = (mode: SyncTaskJobCleanupMode) => {
+    if (mode === 'inherit') {
+      onChange(null);
+    } else if (mode === 'never') {
+      onChange({mode: 'never'});
+    } else {
+      onChange({...DEFAULT_TASK_JOB_CLEANUP});
+    }
+  };
+  const rules: SyncJobCleanupRules = {
+    retention_days: value.retention_days ?? 0,
+    success_retention_days: value.success_retention_days ?? null,
+    canceled_retention_days: value.canceled_retention_days ?? null,
+    failed_retention_days: value.failed_retention_days ?? null,
+    max_instances_per_task: value.max_instances_per_task ?? 0,
+    min_keep_per_task:
+      value.min_keep_per_task ?? DEFAULT_TASK_JOB_CLEANUP.min_keep_per_task,
+  };
+  return (
+    <div className='space-y-1.5'>
+      <div className='flex items-center gap-2'>
+        <Label className='text-[11px] text-muted-foreground'>
+          {t('jobCleanupSettings')}
+        </Label>
+        <HelpHint
+          side='top'
+          label={t('jobCleanupSettings')}
+          content={t('jobCleanupSettingsHint')}
+          data-testid='sync-job-cleanup-hint'
+        />
+      </div>
+      <div data-testid='sync-job-cleanup-mode'>
+        <SegmentedControl
+          className='w-full'
+          label={t('jobCleanupSettings')}
+          value={value.mode}
+          onValueChange={(next) => handleMode(next as SyncTaskJobCleanupMode)}
+          options={[
+            {value: 'inherit', label: t('jobCleanupInherit')},
+            {value: 'custom', label: t('jobCleanupCustom')},
+            {value: 'never', label: t('jobCleanupNever')},
+          ]}
+        />
+      </div>
+      {value.mode === 'custom' ? (
+        <JobCleanupRuleFields
+          value={rules}
+          onChange={(patch) => onChange({...value, ...patch})}
+          testIdPrefix='sync-job-cleanup'
+          stacked
+          className='pt-1'
+        />
+      ) : null}
+    </div>
+  );
+}
 
 function defaultTimeoutMinutes(defaultSeconds?: number): number {
   return defaultSeconds && defaultSeconds > 0
@@ -353,7 +427,9 @@ function AppOverrideNumberInput({
   onCommit: (next: number | null) => void;
 }) {
   const numericOverride =
-    overrideValue !== undefined && overrideValue !== null && overrideValue !== ''
+    overrideValue !== undefined &&
+    overrideValue !== null &&
+    overrideValue !== ''
       ? Number(overrideValue)
       : Number.NaN;
   const isOverridden =
@@ -438,6 +514,8 @@ export function SettingsSidebarPanel({
   stopTimeoutMinutes = '',
   timeoutDefaults,
   onTaskTimeoutChange,
+  jobCleanup,
+  onJobCleanupChange,
   appOverrides = null,
   onAppOverridesChange,
   alertTaskId = null,
@@ -464,6 +542,8 @@ export function SettingsSidebarPanel({
   stopTimeoutMinutes?: string;
   timeoutDefaults?: SyncTaskTimeoutDefaults | null;
   onTaskTimeoutChange?: (key: TaskTimeoutKey, minutes: number | null) => void;
+  jobCleanup?: SyncTaskJobCleanup;
+  onJobCleanupChange?: (value: SyncTaskJobCleanup | null) => void;
   appOverrides?: Record<string, unknown> | null;
   onAppOverridesChange?: (next: Record<string, unknown> | null) => void;
   alertTaskId?: number | null;
@@ -634,14 +714,21 @@ export function SettingsSidebarPanel({
       return;
     }
     const next: Record<string, unknown> = {...(appOverrides || {})};
-    if (value === null || (templateDefaults[key] > 0 && value === templateDefaults[key])) {
+    if (
+      value === null ||
+      (templateDefaults[key] > 0 && value === templateDefaults[key])
+    ) {
       delete next[key];
     } else {
       next[key] = value;
     }
     for (const field of APP_OVERRIDE_FIELDS) {
       const raw = next[field.key];
-      if (raw !== undefined && Number(raw) === templateDefaults[field.key] && templateDefaults[field.key] > 0) {
+      if (
+        raw !== undefined &&
+        Number(raw) === templateDefaults[field.key] &&
+        templateDefaults[field.key] > 0
+      ) {
         delete next[field.key];
       }
     }
@@ -892,6 +979,12 @@ export function SettingsSidebarPanel({
               stopTimeoutMinutes={stopTimeoutMinutes}
               timeoutDefaults={timeoutDefaults}
               onTaskTimeoutChange={onTaskTimeoutChange}
+            />
+          ) : null}
+          {onJobCleanupChange ? (
+            <JobCleanupSection
+              value={jobCleanup ?? {mode: 'inherit'}}
+              onChange={onJobCleanupChange}
             />
           ) : null}
           {alertTaskId ? (

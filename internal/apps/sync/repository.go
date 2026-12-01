@@ -78,6 +78,13 @@ func (r *Repository) ExistingEngineJobIDs(ctx context.Context, clusterID uint, e
 		for _, id := range ids {
 			out[id] = struct{}{}
 		}
+		tombstoned, err := r.tombstonedEngineJobIDs(ctx, clusterID, engineJobIDs[start:end])
+		if err != nil {
+			return nil, err
+		}
+		for _, id := range tombstoned {
+			out[id] = struct{}{}
+		}
 	}
 	return out, nil
 }
@@ -750,7 +757,7 @@ func (r *Repository) GetPreviewJobInstanceByPlatformOrEngineJobID(ctx context.Co
 
 // UpdateJobInstance updates one job instance.
 func (r *Repository) UpdateJobInstance(ctx context.Context, instance *JobInstance) error {
-	result := r.db.WithContext(ctx).Save(instance)
+	result := r.db.WithContext(ctx).Model(instance).Select("*").Updates(instance)
 	if result.Error != nil {
 		return result.Error
 	}
@@ -790,6 +797,12 @@ func (r *Repository) UpdatePreviewSession(ctx context.Context, session *PreviewS
 		return ErrJobInstanceNotFound
 	}
 	return nil
+}
+
+// UpdatePreviewSessionColumns 只更新给定列，避免整行保存覆盖并发写入的预览计数。
+// UpdatePreviewSessionColumns updates only the given columns so a full-row save cannot overwrite concurrently written preview counts.
+func (r *Repository) UpdatePreviewSessionColumns(ctx context.Context, sessionID uint, updates map[string]any) error {
+	return r.db.WithContext(ctx).Model(&PreviewSession{}).Where("id = ?", sessionID).Updates(updates).Error
 }
 
 // GetPreviewTableByPath returns one preview table by session and table path.

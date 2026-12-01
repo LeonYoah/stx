@@ -26,6 +26,7 @@ export type {JobTableProps} from './JobTable';
 export {JobTableToolbar} from './JobTableToolbar';
 export type {JobTableToolbarProps} from './JobTableToolbar';
 export {JobRowActions} from './JobRowActions';
+export {JobDeleteConfirmDialog} from './JobDeleteConfirmDialog';
 export {JOB_COLUMNS} from './job-table-columns';
 export {
   formatRatePair,
@@ -77,3 +78,4 @@ export type {
 } from './use-job-checkpoint';
 export {JobDetailHost} from './JobDetailHost';
 export type {JobDetailHostProps} from './JobDetailHost';
+export {JobCleanupSettingsDialog} from './JobCleanupSettingsDialog';

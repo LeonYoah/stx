@@ -105,6 +105,7 @@ import type {
   SyncDagResult,
   SyncGlobalVariable,
   SyncJobSummary,
+  SyncTaskJobCleanup,
   SyncPluginFactoryInfo,
   SyncPluginType,
   SyncPreviewSnapshot,
@@ -143,6 +144,7 @@ import {isEphemeralAppCluster} from '@/lib/infra';
 import {JobDetailDialog} from '@/components/common/sync/job-detail/JobDetailDialog';
 import type {JobDetailTab} from '@/components/common/sync/job-detail/types';
 import {
+  JobDeleteConfirmDialog,
   JobTable,
   JobTableToolbar,
   mergeKnownJobs,
@@ -151,11 +153,17 @@ import {
   useJobDetail,
   useJobList,
   useJobLogs,
+  useJobBulkActions,
   useJobSparklines,
   useJobTableQuery,
   type JobActorContext,
   type JobRowAction,
 } from './job-table';
+import {
+  BatchBar,
+  ConfirmDialog,
+  usePagedSelection,
+} from '@/components/common/layout';
 import {
   TaskScheduleSidebarPanel,
   type TaskScheduleValue,
@@ -282,6 +290,7 @@ import {
   isSubmitOutcomeUnknown,
   type ObservabilityMode,
   type TaskTimeoutKey,
+  getTaskJobCleanup,
   getNodeBreadcrumbSegments,
   getPendingActionLabel,
   getSyncJobClusterId,
@@ -991,6 +1000,37 @@ export function DataSyncStudio() {
     jobTableList.items,
     jobTableList.updatedAt,
   );
+  const tJob = useTranslations('jobTable');
+  const jobTablePageIds = useMemo(
+    () => jobTableList.items.map((job) => job.id),
+    [jobTableList.items],
+  );
+  const {ids: jobTableSelection, setIds: setJobTableSelection} =
+    usePagedSelection(jobTablePageIds);
+  const jobBulk = useJobBulkActions(jobTableList.reload);
+  const [pendingJobDelete, setPendingJobDelete] = useState<
+    SyncJobSummary[] | null
+  >(null);
+  const [pendingJobForceStop, setPendingJobForceStop] = useState<
+    SyncJobSummary[] | null
+  >(null);
+  const [jobTableSeenJobs, setJobTableSeenJobs] = useState<
+    Map<number, SyncJobSummary>
+  >(() => new Map());
+  useEffect(() => {
+    setJobTableSelection(new Set());
+    setJobTableSeenJobs(new Map());
+  }, [selectedNodeId, setJobTableSelection]);
+  useEffect(() => {
+    if (jobTableList.items.length === 0) {
+      return;
+    }
+    setJobTableSeenJobs((prev) => {
+      const next = new Map(prev);
+      jobTableList.items.forEach((job) => next.set(job.id, job));
+      return next;
+    });
+  }, [jobTableList.items]);
 
   const knownJobs = useMemo(
     () => mergeKnownJobs(jobs, jobTableList.items, retainedJobs),
@@ -1146,7 +1186,71 @@ export function DataSyncStudio() {
       hasActivePreview,
     ],
   );
+  const confirmJobDelete = () => {
+    const targets = pendingJobDelete;
+    setPendingJobDelete(null);
+    if (!targets || targets.length === 0) {
+      return;
+    }
+    void jobBulk.run('delete', targets).then((outcome) => {
+      const deleted = new Set(outcome.deletedIds ?? []);
+      if (deleted.size > 0) {
+        setJobs((prev) => prev.filter((job) => !deleted.has(job.id)));
+        setRetainedJobs((prev) => {
+          const next = new Map(prev);
+          deleted.forEach((id) => next.delete(id));
+          return next;
+        });
+        setSelectedJobId((prev) => (prev !== null && deleted.has(prev) ? null : prev));
+        setPinnedJobId((prev) => (prev !== null && deleted.has(prev) ? null : prev));
+        setDetailJobId((prev) => (prev !== null && deleted.has(prev) ? null : prev));
+      }
+      setJobTableSelection(new Set());
+      if (targets.length === 1) {
+        const id = targets[0].id;
+        if (deleted.has(id)) {
+          toast.success(tJob('action.deleteOk', {id}));
+        } else if (outcome.failures.length > 0) {
+          toast.error(outcome.failures[0].message);
+        } else {
+          toast.warning(tJob('action.deleteSkipped', {id}));
+        }
+        jobBulk.clearResult();
+      }
+    });
+  };
+  const confirmJobForceStop = () => {
+    const targets = pendingJobForceStop;
+    setPendingJobForceStop(null);
+    if (!targets || targets.length === 0) {
+      return;
+    }
+    targets.forEach(retainJob);
+    void jobBulk.run('forceStop', targets).then((outcome) => {
+      void loadJobs(editor.id || null);
+      setJobTableSelection(new Set());
+      if (targets.length === 1) {
+        if (outcome.ok > 0) {
+          toast.success(tJob('action.forceStopOk', {id: targets[0].id}));
+        } else if (outcome.failures.length > 0) {
+          toast.error(outcome.failures[0].message);
+        }
+        jobBulk.clearResult();
+      }
+    });
+  };
+  const jobTableSelectedJobs = [...jobTableSelection]
+    .map((id) => knownJobs.get(id) ?? jobTableSeenJobs.get(id))
+    .filter((job): job is SyncJobSummary => job != null);
   const handleJobTableAction = (action: JobRowAction, job: SyncJobSummary) => {
+    if (action === 'delete') {
+      setPendingJobDelete([job]);
+      return;
+    }
+    if (action === 'forceStop') {
+      setPendingJobForceStop([job]);
+      return;
+    }
     retainJob(job);
     if (action === 'recover') {
       handleRecoverFromHistory(job.id);
@@ -4023,6 +4127,16 @@ export function DataSyncStudio() {
     });
   };
 
+  const handleJobCleanupChange = (value: SyncTaskJobCleanup | null) => {
+    const next = {...editor.definition};
+    if (value === null) {
+      delete next.job_cleanup;
+    } else {
+      next.job_cleanup = {...value};
+    }
+    updateEditor('definition', next);
+  };
+
   const handleScheduleDraftChange = (value: TaskScheduleValue) => {
     setScheduleDraft(value);
   };
@@ -5370,6 +5484,8 @@ export function DataSyncStudio() {
               stopTimeoutMinutes={getTaskTimeoutMinutes(editor.definition, 'stop_timeout_minutes')}
               timeoutDefaults={taskTimeoutDefaults}
               onTaskTimeoutChange={handleTaskTimeoutChange}
+              jobCleanup={getTaskJobCleanup(editor.definition)}
+              onJobCleanupChange={handleJobCleanupChange}
               appOverrides={
                 (editor.definition?.['k8s_application'] as
                   | Record<string, unknown>
@@ -5624,6 +5740,75 @@ export function DataSyncStudio() {
                       currentUser?.username || currentUser?.nickname
                     }
                     activeJobId={selectedJobId}
+                    selection={{
+                      ids: jobTableSelection,
+                      onChange: setJobTableSelection,
+                    }}
+                    bulkBar={
+                      <BatchBar
+                        placement='center'
+                        selectedCount={jobTableSelection.size}
+                        selectedText={tJob('selected', {
+                          count: jobTableSelection.size,
+                        })}
+                        clearLabel={tJob('clearSelection')}
+                        busy={Boolean(jobBulk.running)}
+                        testId='studio-job-bulk'
+                        result={
+                          jobBulk.result ? (
+                            <>
+                              {tJob('bulk.result', {
+                                ok: jobBulk.result.ok,
+                                failed: jobBulk.result.failures.length,
+                                skipped: jobBulk.result.skipped,
+                              })}
+                              {jobBulk.result.failures
+                                .slice(0, 3)
+                                .map((item) => (
+                                  <span
+                                    key={item.id}
+                                    className='ml-2 text-destructive'
+                                  >
+                                    {tJob('bulk.itemFailed', {
+                                      id: item.id,
+                                      message: item.message,
+                                    })}
+                                  </span>
+                                ))}
+                            </>
+                          ) : null
+                        }
+                        onClear={() => {
+                          setJobTableSelection(new Set());
+                          jobBulk.clearResult();
+                        }}
+                      >
+                        <Button
+                          type='button'
+                          size='sm'
+                          variant='destructive'
+                          disabled={Boolean(jobBulk.running)}
+                          data-testid='studio-job-bulk-force-stop'
+                          onClick={() =>
+                            setPendingJobForceStop(jobTableSelectedJobs)
+                          }
+                        >
+                          {tJob('forceStop')}
+                        </Button>
+                        <Button
+                          type='button'
+                          size='sm'
+                          variant='destructive'
+                          disabled={Boolean(jobBulk.running)}
+                          data-testid='studio-job-bulk-delete'
+                          onClick={() =>
+                            setPendingJobDelete(jobTableSelectedJobs)
+                          }
+                        >
+                          {tJob('delete')}
+                        </Button>
+                      </BatchBar>
+                    }
                     onRowActivate={openJobDetail}
                     onOpenDetail={openJobDetail}
                     onAction={handleJobTableAction}
@@ -6523,6 +6708,27 @@ export function DataSyncStudio() {
             : null;
           handleInlineCreateFolder(folderNode);
         }}
+      />
+
+      <JobDeleteConfirmDialog
+        open={pendingJobDelete !== null}
+        count={pendingJobDelete?.length ?? 0}
+        onOpenChange={(open) => !open && setPendingJobDelete(null)}
+        onConfirm={confirmJobDelete}
+      />
+
+      <ConfirmDialog
+        open={pendingJobForceStop !== null}
+        onOpenChange={(open) => !open && setPendingJobForceStop(null)}
+        title={tJob('confirm.forceStopTitle', {
+          count: pendingJobForceStop?.length ?? 0,
+        })}
+        description={tJob('confirm.forceStopDesc')}
+        cancelLabel={tJob('confirm.cancel')}
+        confirmLabel={tJob('confirm.forceStopConfirm')}
+        confirmVariant='danger'
+        onConfirm={confirmJobForceStop}
+        dialogTestId='studio-job-force-stop-confirm'
       />
 
       <WorkbenchLeaveDialog

@@ -106,6 +106,7 @@ func addSyncWriteCommands(root *cobra.Command, storeProvider authStoreProvider) 
 	jobCommand.AddCommand(
 		newSyncJobLogsDownloadCommand(storeProvider),
 		newSyncJobCancelCommand(storeProvider),
+		newSyncJobForceStopCommand(storeProvider),
 		newSyncJobCancelByRefCommand(storeProvider),
 		newSyncJobRecoverCommand(storeProvider),
 	)
@@ -985,6 +986,39 @@ func newSyncJobCancelCommand(storeProvider authStoreProvider) *cobra.Command {
 	}
 	addSecureWriteFlags(command, &options)
 	command.Flags().BoolVar(&savepoint, "savepoint", false, "Trigger SeaTunnel Savepoint before stopping the job")
+	return command
+}
+
+func newSyncJobForceStopCommand(storeProvider authStoreProvider) *cobra.Command {
+	var options secureWriteOptions
+
+	command := &cobra.Command{
+		Use:     "force-stop <id>",
+		Short:   "Force a job into canceled",
+		Long:    "Send a best-effort stop to the engine, then mark the job canceled without waiting for confirmation. The engine-side job may keep running; check the cluster afterwards.",
+		Example: "stx sync job force-stop 1 --confirm",
+		Args:    usageArgs(cobra.ExactArgs(1)),
+		RunE: func(command *cobra.Command, args []string) error {
+			jobID, err := parseTaskID(args[0])
+			if err != nil {
+				return err
+			}
+
+			operationID := "sync.job.force-stop"
+			client, headers, err := prepareSecureWrite(command, storeProvider, operationID, &options, "尽力向引擎发送停止后，不等确认直接把作业标记为已取消；引擎上的作业可能仍在运行，需要到集群确认。")
+			if err != nil {
+				return err
+			}
+
+			var data any
+			requestID, err := client.RequestWithHeaders(command.Context(), http.MethodPost, fmt.Sprintf("/api/v1/sync/jobs/%d/force-stop", jobID), map[string]any{}, headers, &data)
+			if err != nil {
+				return handleSecureWriteError(command, operationID, err)
+			}
+			return renderCommandResultWithRequestID(command, operationID, requestID, data)
+		},
+	}
+	addSecureWriteFlags(command, &options)
 	return command
 }
 

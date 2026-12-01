@@ -17,7 +17,7 @@
 
 'use client';
 
-import {useMemo} from 'react';
+import {useEffect, useMemo} from 'react';
 import {useFormatter, useTranslations} from 'next-intl';
 import {EmptyState} from '@/components/arc/empty-state/empty-state';
 import {TableLoadingBar} from '@/components/common/layout';
@@ -183,6 +183,13 @@ export function JobTable({
   );
   const colSpan = Math.max(1, columns.length);
   const totalPages = Math.max(1, Math.ceil(data.total / pageSize));
+  const pageOverflow =
+    !data.loading && data.items.length === 0 && query.page > totalPages;
+  useEffect(() => {
+    if (pageOverflow) {
+      onQueryChange({page: totalPages});
+    }
+  }, [pageOverflow, totalPages, onQueryChange]);
 
   return (
     <div

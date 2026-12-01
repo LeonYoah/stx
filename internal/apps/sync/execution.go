@@ -491,3 +491,19 @@ func syncExecutionFailureFields(err error) (code, message string) {
 		return "sync_operation_failed", message
 	}
 }
+
+// ForceStopJobForActor 在权限检查后强制结束作业，权限见 EvaluateJobPermissions 的 CanForceStop。
+// ForceStopJobForActor force-ends a job after the CanForceStop check in EvaluateJobPermissions.
+func (s *Service) ForceStopJobForActor(ctx context.Context, actor executionapp.Actor, id uint) (*JobInstance, error) {
+	if err := s.enforceSchedulerScope(ctx, 0, id); err != nil {
+		return nil, err
+	}
+	instance, err := s.getJobInstanceForActor(ctx, actor, id)
+	if err != nil {
+		return nil, err
+	}
+	if !instance.CanForceStop {
+		return nil, ErrTaskPermissionDenied
+	}
+	return s.ForceStopJob(ctx, id)
+}

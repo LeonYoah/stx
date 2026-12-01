@@ -974,3 +974,66 @@ func TestEvaluateK8sClusterAvailability_skipsDeployingClusters(t *testing.T) {
 		t.Fatalf("deploying cluster must not fire node_offline alerts, got %d", got)
 	}
 }
+
+func TestCollectK8sMetricsTargets_supportsPerRole5801And5802ForAdoptedCluster(t *testing.T) {
+	service, _, ctx := setupIntegrationStatusService(t, nil)
+	clientset := fake.NewSimpleClientset(
+		makeK8sPod("st-ns", "legacy", "legacy-master-0", "master", "10.244.3.10", true, corev1.PodRunning, ""),
+		makeK8sPod("st-ns", "legacy", "legacy-worker-0", "worker", "10.244.3.11", true, corev1.PodRunning, ""),
+		makeK8sPod("st-ns", "legacy", "legacy-worker-1", "worker", "10.244.3.12", true, corev1.PodRunning, ""),
+	)
+	service.SetK8sClientManager(newFakeK8sManagerForMonitoring(clientset))
+
+	hostID := uint(23)
+	item := &clusterapp.Cluster{
+		Name:           "legacy-adopted",
+		ClusterCode:    "legacy",
+		DeploymentMode: clusterapp.DeploymentModeSeparated,
+		Version:        "2.3.13",
+		Status:         clusterapp.ClusterStatusRunning,
+		InfraType:      string(infra.TypeK8sSession),
+		K8sHostID:      &hostID,
+		Config: clusterapp.ClusterConfig{
+			"kubernetes": map[string]interface{}{
+				"host_id":              hostID,
+				"namespace":            "st-ns",
+				"management_source":    string(k8s.ManagementSourceAdopted),
+				"access_mode":          string(k8s.AccessModeInCluster),
+				"master_workload_kind": "StatefulSet",
+				"master_workload_name": "legacy-master",
+				"master_replicas":      1,
+				"worker_workload_kind": "StatefulSet",
+				"worker_workload_name": "legacy-worker",
+				"worker_replicas":      2,
+				"master_service_name":  "legacy-master",
+				"master_http_port":     8080,
+				"hazelcast_port":       5801,
+				"metrics_port":         5801,
+				"worker_metrics_port":  5802,
+				"metrics_path":         "/hazelcast/rest/instance/metrics",
+			},
+		},
+		CreatedBy: 1,
+	}
+	if err := service.repo.db.WithContext(ctx).Create(item).Error; err != nil {
+		t.Fatalf("create adopted cluster: %v", err)
+	}
+
+	targets, err := service.collectManagedMetricsTargets(ctx)
+	if err != nil {
+		t.Fatalf("collectManagedMetricsTargets: %v", err)
+	}
+	if len(targets) != 3 {
+		t.Fatalf("expected 3 pod targets, got %d: %+v", len(targets), targets)
+	}
+	want := map[string]string{
+		"legacy-master-0": "http://10.244.3.10:5801/hazelcast/rest/instance/metrics",
+		"legacy-worker-0": "http://10.244.3.11:5802/hazelcast/rest/instance/metrics",
+		"legacy-worker-1": "http://10.244.3.12:5802/hazelcast/rest/instance/metrics",
+	}
+	for _, target := range targets {
+		if want[target.Target] != target.ProbeURL {
+			t.Fatalf("target %s probe URL = %q, want %q", target.Target, target.ProbeURL, want[target.Target])
+		}
+	}
+}

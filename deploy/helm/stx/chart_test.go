@@ -19,7 +19,10 @@ package stx
 
 import (
 	"fmt"
+	"io/fs"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -767,23 +770,62 @@ func TestChartWorkloadsInjectTimezone(t *testing.T) {
 	}
 }
 
+func copyChartDir(t *testing.T, src, dst string) {
+	t.Helper()
+	err := filepath.WalkDir(src, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		rel, err := filepath.Rel(src, path)
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return os.MkdirAll(filepath.Join(dst, rel), 0o755)
+		}
+		if strings.HasSuffix(d.Name(), "_test.go") {
+			return nil
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(filepath.Join(dst, rel), data, 0o644)
+	})
+	if err != nil {
+		t.Fatalf("copy chart dir: %v", err)
+	}
+}
+
 func renderChartNotes(t *testing.T, args ...string) string {
 	t.Helper()
 	if _, err := exec.LookPath("helm"); err != nil {
 		t.Skip("helm binary not available")
 	}
-	base := []string{"install", "stx", ".", "--dry-run=client", "-n", "stx"}
-	cmd := exec.Command("helm", append(base, args...)...)
-	cmd.Env = append(cmd.Environ(), "KUBECONFIG=/dev/null")
-	out, err := cmd.CombinedOutput()
+	tmpChart := filepath.Join(t.TempDir(), "stx")
+	copyChartDir(t, ".", tmpChart)
+	notesSrc, err := os.ReadFile(filepath.Join(tmpChart, "templates", "NOTES.txt"))
 	if err != nil {
-		t.Fatalf("helm install --dry-run=client: %v\n%s", err, out)
+		t.Fatalf("read NOTES.txt: %v", err)
 	}
-	text := string(out)
-	_, notes, ok := strings.Cut(text, "\nNOTES:\n")
-	if !ok {
-		t.Fatalf("NOTES section not found in helm dry-run output:\n%s", text)
+	helperTpl := fmt.Sprintf("{{- define \"stx._testNotes\" -}}\n%s\n{{- end -}}\n", string(notesSrc))
+	if err := os.WriteFile(filepath.Join(tmpChart, "templates", "_notes_test.tpl"), []byte(helperTpl), 0o644); err != nil {
+		t.Fatalf("write _notes_test.tpl: %v", err)
 	}
+	wrapper := "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: notes-render\ndata:\n  notes: |-\n{{- include \"stx._testNotes\" . | nindent 4 }}\n"
+	if err := os.WriteFile(filepath.Join(tmpChart, "templates", "notes-render.yaml"), []byte(wrapper), 0o644); err != nil {
+		t.Fatalf("write notes-render.yaml: %v", err)
+	}
+	base := []string{"template", "stx", tmpChart, "-n", "stx", "--show-only", "templates/notes-render.yaml"}
+	out, err := exec.Command("helm", append(base, args...)...).CombinedOutput()
+	if err != nil {
+		t.Fatalf("helm template notes-render.yaml: %v\n%s", err, out)
+	}
+	doc := findDocMap(t, string(out), "ConfigMap", "notes-render")
+	if doc == nil {
+		t.Fatalf("notes-render ConfigMap not found in output:\n%s", string(out))
+	}
+	notes, _ := dig(doc, "data", "notes").(string)
 	return notes
 }
 

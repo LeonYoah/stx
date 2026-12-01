@@ -454,6 +454,15 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess, initialInfra
           master_http_port: k8sForm.master_http_port,
           hazelcast_port: k8sForm.hazelcast_port,
         };
+        if (k8sForm.metrics_port > 0) {
+          payload.metrics_port = k8sForm.metrics_port;
+        }
+        if (k8sForm.worker_metrics_port > 0) {
+          payload.worker_metrics_port = k8sForm.worker_metrics_port;
+        }
+        if (k8sForm.metrics_path.trim()) {
+          payload.metrics_path = k8sForm.metrics_path.trim();
+        }
         if (isHybridAdopt) {
           payload.hybrid_workload_name = k8sForm.hybrid_workload_name.trim();
           if (k8sForm.hybrid_replicas > 0) {

@@ -79,6 +79,7 @@ type K8sClusterCreateRequest struct {
 	MasterNodePort     int    `json:"master_node_port"`
 	HazelcastPort      int    `json:"hazelcast_port"`
 	MetricsPort        int    `json:"metrics_port"`
+	WorkerMetricsPort  int    `json:"worker_metrics_port"`
 	MetricsPath        string `json:"metrics_path"`
 	ConfigMapName      string `json:"configmap_name"`
 	LabelSelector      string `json:"label_selector"`
@@ -136,6 +137,7 @@ func sessionConfigFromRequest(req *K8sClusterCreateRequest) (*k8s.SessionConfig,
 		MasterNodePort:     req.MasterNodePort,
 		HazelcastPort:      req.HazelcastPort,
 		MetricsPort:        req.MetricsPort,
+		WorkerMetricsPort:  req.WorkerMetricsPort,
 		MetricsPath:        req.MetricsPath,
 		ConfigMapName:      req.ConfigMapName,
 		LabelSelector:      req.LabelSelector,

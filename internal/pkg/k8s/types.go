@@ -167,6 +167,7 @@ type SessionConfig struct {
 	MasterNodePort     int    `json:"master_node_port,omitempty"`
 	HazelcastPort      int    `json:"hazelcast_port"`
 	MetricsPort        int    `json:"metrics_port"`
+	WorkerMetricsPort  int    `json:"worker_metrics_port,omitempty"`
 	MetricsPath        string `json:"metrics_path"`
 	ConfigMapName      string `json:"configmap_name"`
 	LabelSelector      string `json:"label_selector"`
@@ -295,6 +296,13 @@ func (c *SessionConfig) EffectiveMetricsPort() int {
 	return c.MetricsPort
 }
 
+func (c *SessionConfig) EffectiveMetricsPortForRole(role string) int {
+	if c != nil && strings.EqualFold(strings.TrimSpace(role), "worker") && c.WorkerMetricsPort > 0 {
+		return c.WorkerMetricsPort
+	}
+	return c.EffectiveMetricsPort()
+}
+
 func (c *SessionConfig) Validate() error {
 	for _, port := range []struct {
 		name  string
@@ -306,6 +314,9 @@ func (c *SessionConfig) Validate() error {
 		if port.value < 1 || port.value > 65535 {
 			return fmt.Errorf("k8s: %s must be in range 1-65535, got %d", port.name, port.value)
 		}
+	}
+	if c.WorkerMetricsPort < 0 || c.WorkerMetricsPort > 65535 {
+		return fmt.Errorf("k8s: worker_metrics_port must be in range 1-65535, got %d", c.WorkerMetricsPort)
 	}
 	if c.HazelcastPort == c.MasterHTTPPort {
 		return fmt.Errorf("k8s: hazelcast_port and master_http_port must differ, both are %d", c.HazelcastPort)

@@ -406,3 +406,182 @@ func TestDiscover_detectsNonStandardHybridWorkloadAndFiltersDummyAndProxy(t *tes
 		t.Fatalf("expected port+marker hybrid workload custom-engine-node, got %+v", markerCluster)
 	}
 }
+
+func TestDiscover_InfersMetricsPortsAndPathForHazelcast5801_5802AndHTTP18080(t *testing.T) {
+	hzCM := &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Name: "legacy23-config", Namespace: "seatunnel"},
+		Data: map[string]string{
+			"seatunnel.yaml": `seatunnel:
+  engine:
+    http:
+      enable-http: false
+`,
+			"hazelcast-master.yaml": `hazelcast:
+  network:
+    rest-api:
+      enabled: true
+    port:
+      port: 5801
+`,
+			"hazelcast-worker.yaml": `hazelcast:
+  network:
+    rest-api:
+      enabled: true
+    port:
+      port: 5802
+`,
+		},
+	}
+	legacyMaster := &appsv1.StatefulSet{
+		ObjectMeta: metav1.ObjectMeta{Name: "legacy23-master", Namespace: "seatunnel"},
+		Spec: appsv1.StatefulSetSpec{
+			Replicas: int32ptr(1),
+			Template: corev1.PodTemplateSpec{
+				Spec: corev1.PodSpec{
+					Containers: []corev1.Container{{
+						Name:  "seatunnel",
+						Image: "apache/seatunnel:2.3.13",
+						Ports: []corev1.ContainerPort{{Name: "hazelcast", ContainerPort: 5801}},
+					}},
+					Volumes: []corev1.Volume{{
+						Name:         "config",
+						VolumeSource: corev1.VolumeSource{ConfigMap: &corev1.ConfigMapVolumeSource{LocalObjectReference: corev1.LocalObjectReference{Name: "legacy23-config"}}},
+					}},
+				},
+			},
+		},
+	}
+	legacyWorker := &appsv1.StatefulSet{
+		ObjectMeta: metav1.ObjectMeta{Name: "legacy23-worker", Namespace: "seatunnel"},
+		Spec: appsv1.StatefulSetSpec{
+			Replicas: int32ptr(2),
+			Template: corev1.PodTemplateSpec{
+				Spec: corev1.PodSpec{
+					Containers: []corev1.Container{{
+						Name:  "seatunnel",
+						Image: "apache/seatunnel:2.3.13",
+						Ports: []corev1.ContainerPort{{Name: "hazelcast", ContainerPort: 5802}},
+					}},
+					Volumes: []corev1.Volume{{
+						Name:         "config",
+						VolumeSource: corev1.VolumeSource{ConfigMap: &corev1.ConfigMapVolumeSource{LocalObjectReference: corev1.LocalObjectReference{Name: "legacy23-config"}}},
+					}},
+				},
+			},
+		},
+	}
+
+	httpCM := &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Name: "st31-config", Namespace: "seatunnel"},
+		Data: map[string]string{
+			"seatunnel.yaml": `seatunnel:
+  engine:
+    http:
+      enable-http: true
+      port: 18080
+`,
+			"hazelcast-master.yaml": `hazelcast:
+  network:
+    rest-api:
+      enabled: false
+    port:
+      port: 15801
+`,
+		},
+	}
+	st31Master := &appsv1.StatefulSet{
+		ObjectMeta: metav1.ObjectMeta{Name: "st31-master", Namespace: "seatunnel"},
+		Spec: appsv1.StatefulSetSpec{
+			Replicas: int32ptr(1),
+			Template: corev1.PodTemplateSpec{
+				Spec: corev1.PodSpec{
+					Containers: []corev1.Container{{
+						Name:  "seatunnel",
+						Image: "apache/seatunnel:3.1.0",
+						Ports: []corev1.ContainerPort{
+							{Name: "hazelcast", ContainerPort: 15801},
+							{Name: "http", ContainerPort: 18080},
+						},
+					}},
+					Volumes: []corev1.Volume{{
+						Name:         "config",
+						VolumeSource: corev1.VolumeSource{ConfigMap: &corev1.ConfigMapVolumeSource{LocalObjectReference: corev1.LocalObjectReference{Name: "st31-config"}}},
+					}},
+				},
+			},
+		},
+	}
+	st31Worker := &appsv1.StatefulSet{
+		ObjectMeta: metav1.ObjectMeta{Name: "st31-worker", Namespace: "seatunnel"},
+		Spec: appsv1.StatefulSetSpec{
+			Replicas: int32ptr(2),
+			Template: corev1.PodTemplateSpec{
+				Spec: corev1.PodSpec{
+					Containers: []corev1.Container{{
+						Name:  "seatunnel",
+						Image: "apache/seatunnel:3.1.0",
+						Ports: []corev1.ContainerPort{{Name: "hazelcast", ContainerPort: 15801}},
+					}},
+					Volumes: []corev1.Volume{{
+						Name:         "config",
+						VolumeSource: corev1.VolumeSource{ConfigMap: &corev1.ConfigMapVolumeSource{LocalObjectReference: corev1.LocalObjectReference{Name: "st31-config"}}},
+					}},
+				},
+			},
+		},
+	}
+
+	noCMMaster := &appsv1.StatefulSet{
+		ObjectMeta: metav1.ObjectMeta{Name: "nocm-master", Namespace: "seatunnel"},
+		Spec: appsv1.StatefulSetSpec{
+			Replicas: int32ptr(1),
+			Template: corev1.PodTemplateSpec{
+				Spec: corev1.PodSpec{
+					Containers: []corev1.Container{{
+						Name:  "seatunnel",
+						Image: "apache/seatunnel:2.3.12",
+						Ports: []corev1.ContainerPort{{Name: "hazelcast", ContainerPort: 5801}},
+					}},
+				},
+			},
+		},
+	}
+	noCMWorker := &appsv1.StatefulSet{
+		ObjectMeta: metav1.ObjectMeta{Name: "nocm-worker", Namespace: "seatunnel"},
+		Spec: appsv1.StatefulSetSpec{
+			Replicas: int32ptr(1),
+			Template: corev1.PodTemplateSpec{
+				Spec: corev1.PodSpec{
+					Containers: []corev1.Container{{
+						Name:  "seatunnel",
+						Image: "apache/seatunnel:2.3.12",
+						Ports: []corev1.ContainerPort{{Name: "hazelcast", ContainerPort: 5802}},
+					}},
+				},
+			},
+		},
+	}
+
+	client := fake.NewSimpleClientset(hzCM, legacyMaster, legacyWorker, httpCM, st31Master, st31Worker, noCMMaster, noCMWorker)
+	found, err := NewDiscoverer(newTestManager(client)).Discover(context.Background(), 1, "seatunnel")
+	if err != nil {
+		t.Fatalf("Discover failed: %v", err)
+	}
+	byName := map[string]*DiscoveredCluster{}
+	for _, g := range found {
+		byName[g.BaseName] = g
+	}
+
+	l23 := byName["legacy23"]
+	if l23 == nil || l23.MetricsPath != "/hazelcast/rest/instance/metrics" || l23.MetricsPort != 5801 || l23.WorkerMetricsPort != 5802 {
+		t.Fatalf("legacy23 metrics inference wrong: %+v", l23)
+	}
+	s31 := byName["st31"]
+	if s31 == nil || s31.MetricsPath != "/metrics" || s31.MetricsPort != 18080 || s31.WorkerMetricsPort != 18080 || s31.MasterHTTPPort != 18080 {
+		t.Fatalf("st31 metrics inference wrong: %+v", s31)
+	}
+	ncm := byName["nocm"]
+	if ncm == nil || ncm.MetricsPath != "/hazelcast/rest/instance/metrics" || ncm.MetricsPort != 5801 || ncm.WorkerMetricsPort != 5802 {
+		t.Fatalf("nocm container-port fallback inference wrong: %+v", ncm)
+	}
+}

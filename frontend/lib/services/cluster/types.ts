@@ -845,6 +845,9 @@ export interface DiscoveredK8sCluster {
   label_selector?: string;
   master_http_port?: number;
   hazelcast_port?: number;
+  metrics_port?: number;
+  worker_metrics_port?: number;
+  metrics_path?: string;
   already_adopted?: boolean;
   adopted_cluster_id?: number;
   adopted_cluster_name?: string;

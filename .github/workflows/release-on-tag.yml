@@ -500,10 +500,94 @@ jobs:
           PRIMARY_TAG="ghcr.io/${{ steps.owner.outputs.value }}/${{ matrix.image_name }}:${{ github.ref_name }}"
           docker buildx imagetools inspect "${PRIMARY_TAG}"
 
+  helm-upgrade-gate:
+    name: Helm upgrade gate (kind)
+    runs-on: ubuntu-latest
+    needs: [package-release, merge-container-images]
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      packages: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Run upgrade-verify-common offline self-tests
+        run: bash scripts/test-upgrade-verify-common.sh
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Setup Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: v3.17.3
+
+      - name: Ensure kind and kubectl
+        run: |
+          if ! command -v kind >/dev/null 2>&1; then
+            curl -fsSL "https://kind.sigs.k8s.io/dl/v0.27.0/kind-linux-amd64" -o /tmp/kind
+            sudo install -m 0755 /tmp/kind /usr/local/bin/kind
+            rm -f /tmp/kind
+          fi
+          kind version
+          kubectl version --client
+
+      - name: Download package artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: stx-packages-${{ github.ref_name }}
+          path: dist/releases
+
+      - name: Login to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Pull published release images (linux/amd64)
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          OWNER="$(printf '%s' "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
+          for image in stx-backend stx-frontend stx-all-in-one; do
+            docker pull --platform linux/amd64 "ghcr.io/${OWNER}/${image}:${TAG}"
+          done
+
+      - name: Run Helm kind upgrade gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          OWNER="$(printf '%s' "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
+          echo "${GH_TOKEN}" | helm registry login ghcr.io -u "${ACTOR}" --password-stdin || true
+          bash scripts/ci-helm-kind-smoke.sh \
+            --target-version "${TAG}" \
+            --from-oci "oci://ghcr.io/${OWNER}/charts/stx" \
+            --image-registry "ghcr.io/${OWNER}" \
+            --image-tag "${TAG}" \
+            --releases-dir "dist/releases" \
+            --collect-dir "dist/helm-kind-artifacts"
+
+      - name: Upload Helm gate diagnostic artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: helm-upgrade-gate-artifacts-${{ github.ref_name }}
+          path: dist/helm-kind-artifacts/**
+          if-no-files-found: ignore
+          retention-days: 14
+
   publish-helm-chart:
     name: Publish Helm chart
     runs-on: ubuntu-latest
-    needs: [merge-container-images, publish-github-release]
+    needs: [merge-container-images, publish-github-release, helm-upgrade-gate]
     permissions:
       contents: write
       packages: write

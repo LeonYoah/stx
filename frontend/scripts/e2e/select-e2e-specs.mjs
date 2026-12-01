@@ -15,7 +15,7 @@
  * limitations under the License.
  */
 
-import {appendFileSync} from 'node:fs';
+import {appendFileSync, readdirSync, realpathSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import path from 'node:path';
 import process from 'node:process';
@@ -23,8 +23,9 @@ import {fileURLToPath} from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '../../..');
+const defaultE2eDir = path.join(repoRoot, 'frontend', 'e2e');
 
-const allSpecs = [
+export const allSpecs = [
   'e2e/login-ui.spec.ts',
   'e2e/dashboard.spec.ts',
   'e2e/plugin-dependency-template.spec.ts',
@@ -33,9 +34,14 @@ const allSpecs = [
   'e2e/offline-assets.spec.ts',
   'e2e/upgrade-prepare-template.spec.ts',
   'e2e/upgrade-prepare-negative.spec.ts',
+  'e2e/k8s-host-onboarding-template.spec.ts',
+  'e2e/k8s-cluster-app-isolation-template.spec.ts',
+  'e2e/diagnostics-errors-template.spec.ts',
+  'e2e/diagnostics-inspections-template.spec.ts',
+  'e2e/diagnostics-policies-template.spec.ts',
 ];
 
-const smokeExcludedSpecs = new Set([
+export const smokeExcludedSpecs = new Set([
   'e2e/install-wizard-real.spec.ts',
   'e2e/stx-cli-installer-real.spec.ts',
   'e2e/workbench-real.spec.ts',
@@ -46,9 +52,10 @@ const smokeExcludedSpecs = new Set([
   'e2e/scheduler-real.spec.ts',
   'e2e/observability-real.spec.ts',
   'e2e/runtime-storage-real.spec.ts',
+  'e2e/k8s-engine-real.spec.ts',
 ]);
 
-const globalPatterns = [
+export const globalPatterns = [
   /^frontend\/playwright\.config\.ts$/,
   /^frontend\/package\.json$/,
   /^frontend\/pnpm-lock\.yaml$/,
@@ -63,7 +70,7 @@ const globalPatterns = [
   /^\.github\/workflows\/ci-main\.yml$/,
 ];
 
-const groups = [
+export const groups = [
   {
     name: 'plugin',
     patterns: [
@@ -108,6 +115,38 @@ const groups = [
     specs: [
       'e2e/upgrade-prepare-template.spec.ts',
       'e2e/upgrade-prepare-negative.spec.ts',
+    ],
+  },
+  {
+    name: 'k8s',
+    patterns: [
+      /^frontend\/components\/common\/k8s\//,
+      /^frontend\/components\/common\/host\//,
+      /^frontend\/components\/common\/cluster\/K8s/,
+      /^frontend\/lib\/k8s-[^/]+\.ts$/,
+      /^frontend\/e2e\/k8s-host-onboarding-template\.spec\.ts$/,
+      /^frontend\/e2e\/k8s-cluster-app-isolation-template\.spec\.ts$/,
+    ],
+    specs: [
+      'e2e/k8s-host-onboarding-template.spec.ts',
+      'e2e/k8s-cluster-app-isolation-template.spec.ts',
+    ],
+  },
+  {
+    name: 'diagnostics',
+    patterns: [
+      /^frontend\/components\/common\/diagnostics\//,
+      /^frontend\/lib\/services\/diagnostics\//,
+      /^frontend\/app\/\(main\)\/diagnostics\//,
+      /^frontend\/e2e\/diagnostics-errors-template\.spec\.ts$/,
+      /^frontend\/e2e\/diagnostics-inspections-template\.spec\.ts$/,
+      /^frontend\/e2e\/diagnostics-policies-template\.spec\.ts$/,
+      /^frontend\/e2e\/helpers\/diagnostics-.*-template\.ts$/,
+    ],
+    specs: [
+      'e2e/diagnostics-errors-template.spec.ts',
+      'e2e/diagnostics-inspections-template.spec.ts',
+      'e2e/diagnostics-policies-template.spec.ts',
     ],
   },
   {
@@ -205,7 +244,26 @@ function unique(items) {
   return [...new Set(items)];
 }
 
-function selectSpecs(changedFiles) {
+export function findOrphanSpecs(e2eDir = defaultE2eDir) {
+  const registered = new Set([...allSpecs, ...smokeExcludedSpecs]);
+  const entries = readdirSync(e2eDir, {withFileTypes: true});
+  return entries
+    .filter((entry) => entry.isFile() && entry.name.endsWith('.spec.ts'))
+    .map((entry) => `e2e/${entry.name}`)
+    .filter((specPath) => !registered.has(specPath))
+    .sort();
+}
+
+export function assertNoOrphanSpecs(e2eDir = defaultE2eDir) {
+  const orphans = findOrphanSpecs(e2eDir);
+  if (orphans.length > 0) {
+    throw new Error(
+      `Unregistered E2E spec(s) found on disk: ${orphans.join(', ')}. Register each .spec.ts in allSpecs or smokeExcludedSpecs.`,
+    );
+  }
+}
+
+export function selectSpecs(changedFiles) {
   const explicitSpecs = normalizeExplicitSpecs(changedFiles);
 
   if (changedFiles.some((file) => matchesAnyPattern(file, globalPatterns))) {
@@ -247,7 +305,8 @@ function writeGithubOutputs(outputPath, selection) {
   appendFileSync(outputPath, `${lines.join('\n')}\n`, 'utf8');
 }
 
-function main() {
+export function main() {
+  assertNoOrphanSpecs();
   const args = parseArgs(process.argv.slice(2));
   if (!args.all && args.changedFiles.length === 0 && !args.base) {
     throw new Error(
@@ -279,4 +338,20 @@ function main() {
   process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`);
 }
 
-main();
+function isDirectExecution() {
+  if (!process.argv[1]) {
+    return false;
+  }
+  try {
+    return (
+      realpathSync(process.argv[1]) ===
+      realpathSync(fileURLToPath(import.meta.url))
+    );
+  } catch {
+    return path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+  }
+}
+
+if (isDirectExecution()) {
+  main();
+}

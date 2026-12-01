@@ -105,6 +105,7 @@ jobs:
       - name: Syntax and shellcheck
         run: |
           scripts=(install/*.sh install/bin/*.sh scripts/check-release-asset-globs.sh
+            scripts/check-k8s-manifests-schema.sh
             scripts/test-release-download-lib.sh scripts/test-yaml-set-differential.sh scripts/release-deps-publish.sh
             scripts/test-release-deps.sh scripts/ci-install-smoke.sh scripts/test-offline-bundle.sh
             scripts/smoke-offline-bundle.sh scripts/e2e/run-seatunnel-metrics-real.sh
@@ -117,8 +118,7 @@ jobs:
       - name: actionlint (workflows)
         run: |
           bash <(curl -fsSL https://raw.githubusercontent.com/rhysd/actionlint/v1.7.7/scripts/download-actionlint.bash) 1.7.7
-          ./actionlint -color .github/workflows/release-deps.yml .github/workflows/release-on-tag.yml \
-            .github/workflows/ci-main.yml .github/workflows/docker-build-check.yml
+          ./actionlint -color .github/workflows/*.yml
 
       - name: Install path must not depend on python3
         run: |
@@ -205,6 +205,8 @@ jobs:
               - '.github/workflows/ci-main.yml'
             helm:
               - 'deploy/helm/**'
+              - 'internal/pkg/k8s/rbac_templates*.go'
+              - 'scripts/check-k8s-manifests-schema.sh'
               - '.github/workflows/ci-main.yml'
 
   backend-core-test:
@@ -442,6 +444,9 @@ jobs:
             echo "::error::chart tests skipped: helm binary not available"
             exit 1
           fi
+
+      - name: Validate rendered K8s manifests schema
+        run: bash scripts/check-k8s-manifests-schema.sh
 
   ci-gate:
     name: CI Gate

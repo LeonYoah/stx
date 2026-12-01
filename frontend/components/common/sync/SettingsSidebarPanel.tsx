@@ -160,7 +160,7 @@ function JobCleanupSection({
         <Label className='text-[11px] text-muted-foreground'>
           {t('jobCleanupSettings')}
         </Label>
-        <HelpHint
+        <HelpPopover
           side='top'
           label={t('jobCleanupSettings')}
           content={t('jobCleanupSettingsHint')}

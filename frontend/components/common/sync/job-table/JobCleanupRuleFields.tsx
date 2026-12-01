@@ -24,6 +24,7 @@ import {ChevronRight} from 'lucide-react';
 import {Checkbox} from '@/components/arc/checkbox/checkbox';
 import {NumberField} from '@/components/arc/number-field/number-field';
 import {HelpHint} from '@/components/common/HelpHint';
+import {HelpPopover} from '@/components/common/layout/HelpPopover';
 import type {SyncJobCleanupRules} from '@/lib/services/sync';
 import {cn} from '@/lib/utils';
 
@@ -221,7 +222,7 @@ export function JobCleanupRuleFields({
             <NumberField
               label={t('minKeep')}
               labelAddon={
-                <HelpHint label={t('minKeep')} content={t('minKeepHint')} />
+                <HelpPopover label={t('minKeep')} content={t('minKeepHint')} />
               }
               value={value.min_keep_per_task}
               onValueChange={(next) => onChange({min_keep_per_task: next})}

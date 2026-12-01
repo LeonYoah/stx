@@ -17,10 +17,27 @@
 
 import '@testing-library/jest-dom';
 
-// jsdom 没有 IntersectionObserver / ResizeObserver，framer-motion 的 useInView
-// （MetricCard 等）与 beUI 图表的尺寸监听需要它们；给个空桩即可。/ jsdom lacks
-// IntersectionObserver / ResizeObserver, needed by framer-motion's useInView
-// (MetricCard & friends) and beUI chart size watchers — no-op stubs suffice.
+const nativeDispatchEvent = window.EventTarget.prototype.dispatchEvent;
+
+window.EventTarget.prototype.dispatchEvent = function dispatchEvent(
+  this: EventTarget,
+  event: Event,
+) {
+  const ownerDocument = (this as Partial<Node>).ownerDocument;
+  const targetWindow = ownerDocument?.defaultView ?? window;
+  const sourceEvent = event;
+  const eventForTarget =
+    event instanceof targetWindow.Event
+      ? event
+      : new targetWindow.CustomEvent(sourceEvent.type, {
+          bubbles: sourceEvent.bubbles,
+          cancelable: sourceEvent.cancelable,
+          composed: sourceEvent.composed,
+          detail: (sourceEvent as CustomEvent).detail,
+        });
+  return nativeDispatchEvent.call(this, eventForTarget);
+};
+
 class ObserverStub {
   observe() {}
   unobserve() {}
@@ -38,9 +55,6 @@ if (typeof globalThis.ResizeObserver === 'undefined') {
     ObserverStub as unknown as typeof ResizeObserver;
 }
 
-// jsdom 缺 Pointer Capture / scrollIntoView，Radix Select 开下拉时必调；给空桩。
-// jsdom lacks Pointer Capture / scrollIntoView, which Radix Select calls when
-// opening; empty stubs suffice.
 if (typeof Element !== 'undefined' && !Element.prototype.hasPointerCapture) {
   Element.prototype.hasPointerCapture = () => false;
   Element.prototype.setPointerCapture = () => {};

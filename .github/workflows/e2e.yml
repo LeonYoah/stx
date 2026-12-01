@@ -423,19 +423,21 @@ jobs:
             esac
           fi
 
-          echo "frontend=${frontend}" >> "$GITHUB_OUTPUT"
-          echo "backend=${backend}" >> "$GITHUB_OUTPUT"
-          echo "run_smoke=${run_smoke}" >> "$GITHUB_OUTPUT"
-          echo "run_installer_real=${run_installer_real}" >> "$GITHUB_OUTPUT"
-          echo "run_workbench_real=${run_workbench_real}" >> "$GITHUB_OUTPUT"
-          echo "run_config_real=${run_config_real}" >> "$GITHUB_OUTPUT"
-          echo "run_upgrade_real=${run_upgrade_real}" >> "$GITHUB_OUTPUT"
-          echo "run_plugin_real=${run_plugin_real}" >> "$GITHUB_OUTPUT"
-          echo "run_scheduler_contract=${run_scheduler_contract}" >> "$GITHUB_OUTPUT"
-          echo "run_scheduler_real=${run_scheduler_real}" >> "$GITHUB_OUTPUT"
-          echo "run_metrics_real=${run_metrics_real}" >> "$GITHUB_OUTPUT"
-          echo "run_runtime_storage_real=${run_runtime_storage_real}" >> "$GITHUB_OUTPUT"
-          echo "run_k8s_engine_real=${run_k8s_engine_real}" >> "$GITHUB_OUTPUT"
+          {
+            echo "frontend=${frontend}"
+            echo "backend=${backend}"
+            echo "run_smoke=${run_smoke}"
+            echo "run_installer_real=${run_installer_real}"
+            echo "run_workbench_real=${run_workbench_real}"
+            echo "run_config_real=${run_config_real}"
+            echo "run_upgrade_real=${run_upgrade_real}"
+            echo "run_plugin_real=${run_plugin_real}"
+            echo "run_scheduler_contract=${run_scheduler_contract}"
+            echo "run_scheduler_real=${run_scheduler_real}"
+            echo "run_metrics_real=${run_metrics_real}"
+            echo "run_runtime_storage_real=${run_runtime_storage_real}"
+            echo "run_k8s_engine_real=${run_k8s_engine_real}"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Print E2E scope
         run: |

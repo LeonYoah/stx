@@ -1020,13 +1020,7 @@ func (s *Service) collectK8sMetricsTargets(ctx context.Context, c *cluster.Clust
 	if err != nil {
 		return out
 	}
-	port := cfg.MetricsPort
-	if port <= 0 {
-		port = cfg.MasterHTTPPort
-	}
-	if port <= 0 {
-		port = 8080
-	}
+	port := cfg.EffectiveMetricsPort()
 	path := strings.TrimSpace(cfg.MetricsPath)
 	if path == "" {
 		path = metricsPath

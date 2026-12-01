@@ -13,7 +13,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-{{- if and .Values.mysql .Values.mysql.enabled }}
+{{- if include "stx.mysqlEnabled" . }}
 {{- if not .Values.mysql.auth.existingSecret }}
 {{- $existing := lookup "v1" "Secret" .Release.Namespace (printf "%s-mysql" (include "stx.fullname" .)) }}
 apiVersion: v1
@@ -87,7 +87,7 @@ spec:
       {{- end }}
       containers:
         - name: mysql
-          image: "{{ .Values.mysql.image.repository }}:{{ .Values.mysql.image.tag }}"
+          image: "{{ include "stx.mysqlImageRepository" . }}:{{ .Values.mysql.image.tag }}"
           imagePullPolicy: {{ .Values.mysql.image.pullPolicy }}
           ports:
             - name: mysql
@@ -127,6 +127,7 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /var/lib/mysql
+              subPath: mysql
       volumes:
         - name: data
           {{- if .Values.mysql.persistence.enabled }}

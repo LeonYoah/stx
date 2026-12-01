@@ -552,7 +552,9 @@ func (s *Service) evaluateK8sClusterAvailability(
 	if !caps.SupportsAvailabilityAlerts || !caps.IsKubernetes {
 		return nil
 	}
-	if item.Status == cluster.ClusterStatusCreated || item.Status == cluster.ClusterStatusStopped {
+	if item.Status == cluster.ClusterStatusCreated ||
+		item.Status == cluster.ClusterStatusStopped ||
+		item.Status == cluster.ClusterStatusDeploying {
 		evaluated[item.ID] = struct{}{}
 		return nil
 	}

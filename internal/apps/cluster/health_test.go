@@ -349,8 +349,58 @@ func TestEvaluateK8sClusterHealth_NonRunningZeroPodsAndServiceFallback(t *testin
 	infoZero := &ClusterStatusInfo{ClusterID: 7}
 	newK8sSvc().evaluateClusterHealth(context.Background(), makeCluster(ClusterStatusRunning, 1, 2), infoZero)
 	if infoZero.HealthStatus != HealthStatusUnhealthy || len(infoZero.HealthReasonDetails) != 1 ||
-		infoZero.HealthReasonDetails[0].Code != ClusterHealthReasonProcessNotRunning || infoZero.HealthReasonDetails[0].Status != "0/3" {
-		t.Fatalf("running k8s cluster with 0 pods must be unhealthy (0/3), got %s %+v", infoZero.HealthStatus, infoZero.HealthReasonDetails)
+		infoZero.HealthReasonDetails[0].Code != ClusterHealthReasonK8sPodsNotReady || infoZero.HealthReasonDetails[0].Status != "0/3" {
+		t.Fatalf("running k8s cluster with 0 pods must be unhealthy (k8s_pods_not_ready 0/3), got %s %+v", infoZero.HealthStatus, infoZero.HealthReasonDetails)
+	}
+
+	startingPod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "seatunnel-master-0",
+			Namespace: "seatunnel",
+			Labels:    map[string]string{"app": "seatunnel"},
+		},
+		Status: corev1.PodStatus{
+			Phase: corev1.PodPending,
+			ContainerStatuses: []corev1.ContainerStatus{
+				{
+					Name: "master",
+					State: corev1.ContainerState{
+						Waiting: &corev1.ContainerStateWaiting{Reason: "ContainerCreating"},
+					},
+				},
+			},
+		},
+	}
+	infoStarting := &ClusterStatusInfo{ClusterID: 7}
+	newK8sSvc(startingPod).evaluateClusterHealth(context.Background(), makeCluster(ClusterStatusDeploying, 1, 2), infoStarting)
+	if infoStarting.HealthStatus != HealthStatusUnknown || len(infoStarting.HealthReasonDetails) != 1 ||
+		infoStarting.HealthReasonDetails[0].Code != ClusterHealthReasonK8sPodsStarting || infoStarting.HealthReasonDetails[0].Status != "0/3" {
+		t.Fatalf("deploying k8s cluster with ContainerCreating must be unknown/k8s_pods_starting, got %s %+v", infoStarting.HealthStatus, infoStarting.HealthReasonDetails)
+	}
+
+	brokenPod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "seatunnel-master-0",
+			Namespace: "seatunnel",
+			Labels:    map[string]string{"app": "seatunnel"},
+		},
+		Status: corev1.PodStatus{
+			Phase: corev1.PodPending,
+			ContainerStatuses: []corev1.ContainerStatus{
+				{
+					Name: "master",
+					State: corev1.ContainerState{
+						Waiting: &corev1.ContainerStateWaiting{Reason: "ImagePullBackOff"},
+					},
+				},
+			},
+		},
+	}
+	infoBroken := &ClusterStatusInfo{ClusterID: 7}
+	newK8sSvc(brokenPod).evaluateClusterHealth(context.Background(), makeCluster(ClusterStatusDeploying, 1, 2), infoBroken)
+	if infoBroken.HealthStatus != HealthStatusUnhealthy || len(infoBroken.HealthReasonDetails) != 1 ||
+		infoBroken.HealthReasonDetails[0].Code != ClusterHealthReasonK8sBootFailed {
+		t.Fatalf("deploying k8s cluster with ImagePullBackOff must be unhealthy/k8s_boot_failed, got %s %+v", infoBroken.HealthStatus, infoBroken.HealthReasonDetails)
 	}
 
 	readyPod := func(name string) *corev1.Pod {

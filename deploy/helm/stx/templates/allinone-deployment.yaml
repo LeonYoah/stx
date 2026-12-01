@@ -38,13 +38,13 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       terminationGracePeriodSeconds: 30
-      {{- if or (and .Values.mysql .Values.mysql.enabled) (and .Values.postgresql .Values.postgresql.enabled) }}
+      {{- if or (include "stx.mysqlEnabled" .) (include "stx.postgresqlEnabled" .) }}
       initContainers:
-        {{- include "stx.dbWaitInitContainer" (dict "root" . "image" (printf "%s/%s:%s" .Values.image.registry .Values.image.allInOne (include "stx.imageTag" .))) | nindent 8 }}
+        {{- include "stx.dbWaitInitContainer" (dict "root" . "image" (printf "%s/%s:%s" (include "stx.imageRegistry" .) .Values.image.allInOne (include "stx.imageTag" .))) | nindent 8 }}
       {{- end }}
       containers:
         - name: stx
-          image: "{{ .Values.image.registry }}/{{ .Values.image.allInOne }}:{{ include "stx.imageTag" . }}"
+          image: "{{ include "stx.imageRegistry" . }}/{{ .Values.image.allInOne }}:{{ include "stx.imageTag" . }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           ports:
             - name: web

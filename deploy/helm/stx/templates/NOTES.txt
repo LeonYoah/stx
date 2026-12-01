@@ -1,26 +1,123 @@
+{{- $loc := include "stx.locale" . -}}
+{{- $isZh := eq $loc "zh" -}}
+{{- $fullname := include "stx.fullname" . -}}
+{{- $frontendSvc := include "stx.frontendServiceName" . -}}
+{{- $mysqlOn := include "stx.mysqlEnabled" . -}}
+{{- $pgOn := include "stx.postgresqlEnabled" . -}}
+{{- $dbType := include "stx.effectiveDatabaseType" . -}}
+{{- $grpcOn := include "stx.grpcServiceEnabled" . -}}
+{{- if $isZh -}}
+STX 已部署完成。
+
+部署形态：{{ if .Values.allInOne.enabled }}All-in-One（单容器）{{ else }}前后端分离（backend + frontend）{{ end }}
+{{- if $mysqlOn }}
+数据库：内置 MySQL {{ $fullname }}-mysql:3306（{{ if .Values.mysql.persistence.enabled }}PVC {{ .Values.mysql.persistence.size }}{{ else }}emptyDir，Pod 重建后数据将丢失{{ end }}；适用于试用和小规模部署，无 HA/自动备份）
+{{- else if $pgOn }}
+数据库：内置 PostgreSQL {{ $fullname }}-postgresql:5432（{{ if .Values.postgresql.persistence.enabled }}PVC {{ .Values.postgresql.persistence.size }}{{ else }}emptyDir，Pod 重建后数据将丢失{{ end }}；适用于试用和小规模部署，无 HA/自动备份）
+{{- else if ne $dbType "sqlite" }}
+数据库：外部 {{ $dbType }}（{{ .Values.database.host }}:{{ include "stx.databasePort" . }}）
+{{- else }}
+数据库：SQLite（{{ if .Values.persistence.enabled }}数据 PVC {{ .Values.persistence.size }}{{ else }}emptyDir，Pod 重建后数据将丢失{{ end }}）
+{{- end }}
+
+访问控制台：
+{{- if .Values.ingress.enabled }}
+  {{- $scheme := ternary "https" "http" (gt (len .Values.ingress.tls) 0) }}
+  {{- if .Values.ingress.host }}
+  Ingress 地址：{{ $scheme }}://{{ .Values.ingress.host }}
+  {{- else }}
+  Ingress 已启用，请通过 Ingress Controller 入口访问服务 {{ $frontendSvc }}。
+  {{- end }}
+{{- else if eq .Values.service.type "NodePort" }}
+  {{- if .Values.service.nodePort }}
+  NodePort 地址：http://<节点IP>:{{ .Values.service.nodePort }}
+  {{- else }}
+  查询分配的 NodePort：
+    kubectl -n {{ .Release.Namespace }} get svc {{ $frontendSvc }} -o jsonpath='{.spec.ports[0].nodePort}'; echo
+  然后访问：http://<节点IP>:<NodePort>
+  {{- end }}
+{{- else if eq .Values.service.type "LoadBalancer" }}
+  查询 LoadBalancer 外部地址：
+    kubectl -n {{ .Release.Namespace }} get svc {{ $frontendSvc }}
+  待 EXTERNAL-IP 分配后访问：http://<EXTERNAL-IP>:{{ .Values.service.frontendPort }}
+{{- else }}
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ $frontendSvc }} 17880:{{ .Values.service.frontendPort }}
+  然后在浏览器打开 http://127.0.0.1:17880
+{{- end }}
+{{- if not .Values.auth.existingSecret }}
+
+初始管理员凭据：
+  用户名：admin
+  密码：kubectl -n {{ .Release.Namespace }} get secret {{ include "stx.authSecretName" . }} -o jsonpath='{.data.{{ .Values.auth.adminPasswordKey }}}' | base64 -d; echo
+{{- end }}
+{{- if .Values.localCluster.autoRegister }}
+
+本地集群自动注册：已启用（主机名 "local"，STX_K8S_LOCAL_AUTO_REGISTER=true）
+授权目标命名空间：{{ include "stx.targetNamespaces" . }}
+{{- end }}
+{{- if or $grpcOn (and .Values.grpc .Values.grpc.externalAddr) }}
+
+外部 Agent gRPC 接入：
+  Service：{{ include "stx.grpcServiceName" . }}（{{ include "stx.grpcServiceType" . }}:{{ .Values.grpc.service.port }}）
+{{- if and .Values.grpc .Values.grpc.externalAddr }}
+  对外地址：{{ .Values.grpc.externalAddr }}
+{{- end }}
+{{- end }}
+{{- else -}}
 STX deployed.
 
-{{- if and .Values.mysql .Values.mysql.enabled }}
-Database: built-in MySQL {{ printf "%s-mysql:3306" (include "stx.fullname" .) }} (trial / small deployments only — no HA or backup).
-{{- else if and .Values.postgresql .Values.postgresql.enabled }}
-Database: built-in PostgreSQL {{ printf "%s-postgresql:5432" (include "stx.fullname" .) }} (trial / small deployments only — no HA or backup).
-{{- else if ne .Values.database.type "sqlite" }}
-Database: external {{ .Values.database.type }} at {{ .Values.database.host }}:{{ include "stx.databasePort" . }}
+Deployment mode: {{ if .Values.allInOne.enabled }}All-in-One{{ else }}Split (backend + frontend){{ end }}
+{{- if $mysqlOn }}
+Database: built-in MySQL {{ $fullname }}-mysql:3306 ({{ if .Values.mysql.persistence.enabled }}PVC {{ .Values.mysql.persistence.size }}{{ else }}emptyDir, data lost on pod restart{{ end }}; trial / small deployments only — no HA or backup)
+{{- else if $pgOn }}
+Database: built-in PostgreSQL {{ $fullname }}-postgresql:5432 ({{ if .Values.postgresql.persistence.enabled }}PVC {{ .Values.postgresql.persistence.size }}{{ else }}emptyDir, data lost on pod restart{{ end }}; trial / small deployments only — no HA or backup)
+{{- else if ne $dbType "sqlite" }}
+Database: external {{ $dbType }} at {{ .Values.database.host }}:{{ include "stx.databasePort" . }}
 {{- else }}
-Database: SQLite on the data PVC.
+Database: SQLite ({{ if .Values.persistence.enabled }}data PVC {{ .Values.persistence.size }}{{ else }}emptyDir, data lost on pod restart{{ end }})
 {{- end }}
 
-Access the console via port-forward:
-  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "stx.frontendServiceName" . }} 17880:{{ .Values.service.frontendPort }}
+Access the console:
+{{- if .Values.ingress.enabled }}
+  {{- $scheme := ternary "https" "http" (gt (len .Values.ingress.tls) 0) }}
+  {{- if .Values.ingress.host }}
+  Ingress URL: {{ $scheme }}://{{ .Values.ingress.host }}
+  {{- else }}
+  Ingress enabled for service {{ $frontendSvc }}.
+  {{- end }}
+{{- else if eq .Values.service.type "NodePort" }}
+  {{- if .Values.service.nodePort }}
+  NodePort URL: http://<NodeIP>:{{ .Values.service.nodePort }}
+  {{- else }}
+  Get assigned NodePort:
+    kubectl -n {{ .Release.Namespace }} get svc {{ $frontendSvc }} -o jsonpath='{.spec.ports[0].nodePort}'; echo
+  Then open http://<NodeIP>:<NodePort>
+  {{- end }}
+{{- else if eq .Values.service.type "LoadBalancer" }}
+  Get LoadBalancer external address:
+    kubectl -n {{ .Release.Namespace }} get svc {{ $frontendSvc }}
+  Then open http://<EXTERNAL-IP>:{{ .Values.service.frontendPort }}
+{{- else }}
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ $frontendSvc }} 17880:{{ .Values.service.frontendPort }}
   then open http://127.0.0.1:17880
-
+{{- end }}
 {{- if not .Values.auth.existingSecret }}
+
 Initial admin credentials:
   username: admin
-  password: kubectl -n {{ .Release.Namespace }} get secret {{ include "stx.authSecretName" . }} -o jsonpath='{.data.{{ .Values.auth.adminPasswordKey }}}' | base64 -d
+  password: kubectl -n {{ .Release.Namespace }} get secret {{ include "stx.authSecretName" . }} -o jsonpath='{.data.{{ .Values.auth.adminPasswordKey }}}' | base64 -d; echo
 {{- end }}
-
 {{- if .Values.localCluster.autoRegister }}
+
 The local cluster is registered automatically as host "local" (STX_K8S_LOCAL_AUTO_REGISTER=true).
 Target namespaces: {{ include "stx.targetNamespaces" . }}
+{{- end }}
+{{- if or $grpcOn (and .Values.grpc .Values.grpc.externalAddr) }}
+
+External Agent gRPC exposure:
+  Service: {{ include "stx.grpcServiceName" . }} ({{ include "stx.grpcServiceType" . }}:{{ .Values.grpc.service.port }})
+{{- if and .Values.grpc .Values.grpc.externalAddr }}
+  External address: {{ .Values.grpc.externalAddr }}
+{{- end }}
+{{- end }}
 {{- end }}

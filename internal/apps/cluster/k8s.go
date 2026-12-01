@@ -586,11 +586,15 @@ func (s *Service) UninstallK8sSession(ctx context.Context, cluster *Cluster) err
 	if cfg == nil || s.k8sManager == nil {
 		return nil
 	}
-	if cfg.ManagementSource != k8s.ManagementSourceSTXDeployed {
-		return errors.New("cluster: uninstall only applies to stx_deployed clusters")
-	}
 	deployer := k8s.NewSessionManager(s.k8sManager)
-	return deployer.Uninstall(ctx, cfg, cluster.EffectiveClusterCode())
+	switch cfg.ManagementSource {
+	case k8s.ManagementSourceSTXDeployed:
+		return deployer.Uninstall(ctx, cfg, cluster.EffectiveClusterCode())
+	case k8s.ManagementSourceAdopted:
+		return deployer.UninstallAdoptedWorkloads(ctx, cfg)
+	default:
+		return errors.New("cluster: unsupported kubernetes management source for uninstall")
+	}
 }
 
 func (s *Service) ScaleK8sComponent(ctx context.Context, cluster *Cluster, component string, replicas int) error {

@@ -893,3 +893,84 @@ func TestOverviewPlatformHealthAndScrape_excludeK8sAppTemplatesAndInstances(t *t
 		}
 	}
 }
+
+func TestCollectK8sMetricsTargets_followsCustomMasterHTTPPort(t *testing.T) {
+	service, _, ctx := setupIntegrationStatusService(t, nil)
+	clientset := fake.NewSimpleClientset(
+		makeK8sPod("st-ns", "stprod", "stprod-master-0", "master", "10.244.2.10", true, corev1.PodRunning, ""),
+		makeK8sPod("st-ns", "stprod", "stprod-worker-0", "worker", "10.244.2.11", true, corev1.PodRunning, ""),
+	)
+	service.SetK8sClientManager(newFakeK8sManagerForMonitoring(clientset))
+
+	hostID := uint(22)
+	item := &clusterapp.Cluster{
+		Name:           "st-prod",
+		ClusterCode:    "stprod",
+		DeploymentMode: clusterapp.DeploymentModeSeparated,
+		Version:        "3.1.0",
+		Status:         clusterapp.ClusterStatusRunning,
+		InfraType:      string(infra.TypeK8sSession),
+		K8sHostID:      &hostID,
+		Config: clusterapp.ClusterConfig{
+			"kubernetes": map[string]interface{}{
+				"host_id":              hostID,
+				"namespace":            "st-ns",
+				"management_source":    string(k8s.ManagementSourceSTXDeployed),
+				"access_mode":          string(k8s.AccessModeInCluster),
+				"master_workload_kind": "StatefulSet",
+				"master_workload_name": "stprod-master",
+				"master_replicas":      1,
+				"worker_workload_kind": "StatefulSet",
+				"worker_workload_name": "stprod-worker",
+				"worker_replicas":      1,
+				"master_service_name":  "stprod-master",
+				"master_http_port":     18080,
+				"hazelcast_port":       15801,
+				"metrics_port":         8080,
+				"metrics_path":         "/metrics",
+			},
+		},
+		CreatedBy: 1,
+	}
+	if err := service.repo.db.WithContext(ctx).Create(item).Error; err != nil {
+		t.Fatalf("create k8s cluster: %v", err)
+	}
+
+	targets, err := service.collectManagedMetricsTargets(ctx)
+	if err != nil {
+		t.Fatalf("collectManagedMetricsTargets: %v", err)
+	}
+	if len(targets) != 2 {
+		t.Fatalf("expected 2 pod targets, got %d: %+v", len(targets), targets)
+	}
+	want := map[string]string{
+		"stprod-master-0": "http://10.244.2.10:18080/metrics",
+		"stprod-worker-0": "http://10.244.2.11:18080/metrics",
+	}
+	for _, target := range targets {
+		if want[target.Target] != target.ProbeURL {
+			t.Fatalf("target %s probe URL = %q, want %q", target.Target, target.ProbeURL, want[target.Target])
+		}
+	}
+}
+
+func TestEvaluateK8sClusterAvailability_skipsDeployingClusters(t *testing.T) {
+	service, database, ctx := setupIntegrationStatusService(t, nil)
+	clientset := fake.NewSimpleClientset(
+		makeK8sPod("st-ns", "e2esess", "e2esess-master-0", "master", "", false, corev1.PodPending, "ContainerCreating"),
+		makeK8sPod("st-ns", "e2esess", "e2esess-worker-0", "worker", "", false, corev1.PodPending, "ContainerCreating"),
+	)
+	service.SetK8sClientManager(newFakeK8sManagerForMonitoring(clientset))
+
+	item := seedK8sSessionCluster(t, service, ctx, k8s.AccessModeInCluster, "", false)
+	if err := database.WithContext(ctx).Model(item).Update("status", clusterapp.ClusterStatusDeploying).Error; err != nil {
+		t.Fatalf("set deploying status: %v", err)
+	}
+
+	if err := service.EvaluateAvailabilityAlerts(ctx); err != nil {
+		t.Fatalf("EvaluateAvailabilityAlerts: %v", err)
+	}
+	if got := countAvailabilityEvents(t, database, item.ID, monitor.EventTypeNodeOffline); got != 0 {
+		t.Fatalf("deploying cluster must not fire node_offline alerts, got %d", got)
+	}
+}

@@ -103,6 +103,7 @@ import {
 import {K8sUpgradeImageDialog} from './K8sUpgradeImageDialog';
 import {
   getClusterActionFlags,
+  getClusterDeleteK8sKind,
   resolveClusterDeleteForce,
   useClusterLifecycle,
 } from './useClusterLifecycle';
@@ -614,6 +615,14 @@ export function ClusterMain() {
   );
   const batchHasK8s = useMemo(
     () => batchDeletableClusters.some((c) => isK8sInfra(c.infra_type)),
+    [batchDeletableClusters],
+  );
+  const batchHasK8sSession = useMemo(
+    () =>
+      batchDeletableClusters.some((c) => {
+        const kind = getClusterDeleteK8sKind(c);
+        return kind === 'stx_deployed' || kind === 'adopted';
+      }),
     [batchDeletableClusters],
   );
 
@@ -1333,11 +1342,17 @@ export function ClusterMain() {
               })}
             </p>
           ) : null}
-          {batchHasBareMetal ? (
+          {batchHasBareMetal || batchHasK8sSession ? (
             <Checkbox
               checked={batchForceDelete}
               onCheckedChange={(v) => setBatchForceDelete(v === true)}
-              label={t('cluster.forceDeleteOption')}
+              label={
+                batchHasBareMetal && batchHasK8sSession
+                  ? t('cluster.batchForceDeleteMixedOption')
+                  : batchHasK8sSession
+                    ? t('cluster.batchForceDeleteK8sOption')
+                    : t('cluster.forceDeleteOption')
+              }
             />
           ) : null}
         </div>

@@ -262,7 +262,7 @@ func (c *SessionConfig) ApplyDefaults() {
 		c.HazelcastPort = 5801
 	}
 	if c.MetricsPort <= 0 {
-		c.MetricsPort = 8080
+		c.MetricsPort = c.MasterHTTPPort
 	}
 	if c.MetricsPath == "" {
 		c.MetricsPath = "/metrics"
@@ -276,6 +276,23 @@ func (c *SessionConfig) ApplyDefaults() {
 	if c.JavaProxy.JVMOpts == "" {
 		c.JavaProxy.JVMOpts = "-Xms64m -Xmx512m"
 	}
+}
+
+func (c *SessionConfig) EffectiveMetricsPort() int {
+	if c == nil {
+		return 8080
+	}
+	httpPort := c.MasterHTTPPort
+	if httpPort <= 0 {
+		httpPort = 8080
+	}
+	if c.MetricsPort <= 0 {
+		return httpPort
+	}
+	if c.ManagementSource == ManagementSourceSTXDeployed && httpPort != 8080 && c.MetricsPort == 8080 {
+		return httpPort
+	}
+	return c.MetricsPort
 }
 
 func (c *SessionConfig) Validate() error {

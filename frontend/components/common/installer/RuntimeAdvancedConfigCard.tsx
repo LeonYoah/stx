@@ -21,6 +21,7 @@ import {useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {Input} from '@/components/arc/input/input';
 import {Checkbox} from '@/components/arc/checkbox/checkbox';
+import {Select} from '@/components/arc/select/select';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import {NeutralChip} from '@/components/common/layout';
 import {HelpHint} from '@/components/common/HelpHint';
@@ -45,13 +46,7 @@ interface RuntimeAdvancedConfigCardProps {
   capabilities?: SeaTunnelVersionCapabilities | null;
   runtime: RuntimeEngineConfig;
   onChange: (updates: Partial<RuntimeEngineConfig>) => void;
-  /**
-   * 紧凑密度（向导内使用）/ Compact density for wizard surfaces
-   */
   compact?: boolean;
-  /**
-   * 默认折叠，渐进式披露高级项 / Start collapsed for progressive disclosure
-   */
   defaultCollapsed?: boolean;
 }
 
@@ -98,7 +93,6 @@ export function RuntimeAdvancedConfigCard({
     </p>
   ) : (
     <div className='grid grid-cols-1 md:grid-cols-2 gap-4'>
-      {/* 左列：Slot 调度体系 / Left Column: Slot Scheduling System */}
       <div className='space-y-3'>
         <div className='flex items-center gap-1.5 pb-1.5 border-b-[0.5px] border-border/80 text-xs font-semibold text-foreground/90'>
           <Cpu className='h-3.5 w-3.5 text-primary' />
@@ -107,7 +101,6 @@ export function RuntimeAdvancedConfigCard({
 
         {showSlotSettings ? (
           <div className='space-y-3'>
-            {/* Slot 模式选择 / Slot mode segmented control */}
             <div className='space-y-1.5'>
               <div className='flex items-center gap-1.5'>
                 <span className='text-xs font-medium'>
@@ -137,7 +130,6 @@ export function RuntimeAdvancedConfigCard({
               />
             </div>
 
-            {/* Slot 分配策略 / Slot allocation strategy */}
             {capabilities?.supports_slot_allocation_strategy ? (
               <div className='space-y-1.5'>
                 <div className='flex items-center gap-1.5'>
@@ -163,8 +155,11 @@ export function RuntimeAdvancedConfigCard({
                     }
                   />
                 </div>
-                <SegmentedControl
-                  label={t('installer.runtimeAdvanced.slotAllocationStrategy')}
+                <Select
+                  aria-label={t(
+                    'installer.runtimeAdvanced.slotAllocationStrategy',
+                  )}
+                  data-testid='slot-allocation-strategy-select'
                   value={runtime.slot_allocation_strategy}
                   onValueChange={(value) =>
                     onChange({
@@ -195,7 +190,6 @@ export function RuntimeAdvancedConfigCard({
               </div>
             ) : null}
 
-            {/* 静态 Slot 额外参数：纵向排布避免 SegmentedControl 在半列窄宽内被裁切 / Stack vertically so SegmentedControl never clips in a narrow half-column */}
             {!runtime.dynamic_slot && (
               <div className='space-y-3 pt-0.5'>
                 {capabilities?.supports_slot_num && (
@@ -273,14 +267,12 @@ export function RuntimeAdvancedConfigCard({
         ) : null}
       </div>
 
-      {/* 右列：作业生命周期与日志 / Right Column: Job Lifecycle & Log Mode */}
       <div className='space-y-3 pt-3 md:pt-0'>
         <div className='flex items-center gap-1.5 pb-1.5 border-b-[0.5px] border-border/80 text-xs font-semibold text-foreground/90'>
           <Clock className='h-3.5 w-3.5 text-primary' />
           <span>{t('installer.runtimeAdvanced.historySectionTitle')}</span>
         </div>
 
-        {/* 历史作业保留时间 / History job expire minutes */}
         {showHistorySettings &&
         capabilities?.supports_history_job_expire_minutes ? (
           <div className='relative'>
@@ -309,7 +301,6 @@ export function RuntimeAdvancedConfigCard({
           </div>
         ) : null}
 
-        {/* 日志输出模式 / Log output mode */}
         {showJobLogSettings ? (
           <div className='space-y-1.5' data-testid='install-runtime-log-mode'>
             <div className='flex items-center gap-1.5'>
@@ -345,7 +336,6 @@ export function RuntimeAdvancedConfigCard({
           </div>
         ) : null}
 
-        {/* 自动删除过期作业日志 / Scheduled log deletion */}
         {capabilities?.supports_scheduled_deletion_enable ? (
           <div className='flex items-center gap-1.5 pt-1'>
             <Checkbox
@@ -401,7 +391,6 @@ export function RuntimeAdvancedConfigCard({
     </button>
   );
 
-  // 平滑折叠：grid-rows 过渡 / Smooth collapse via grid-rows transition
   const collapsible = (
     <div
       className={cn(
@@ -415,8 +404,6 @@ export function RuntimeAdvancedConfigCard({
     </div>
   );
 
-  // compact 模式压平为单层分区；普通模式保留圆角容器外观
-  // compact flattens to a single-layer section; normal mode keeps the card shell
   if (compact) {
     return (
       <section className='border-t-[0.5px] border-border/80 py-4'>

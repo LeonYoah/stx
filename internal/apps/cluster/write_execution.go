@@ -70,6 +70,17 @@ func (h *Handler) clusterDeleteImpactMessage(ctx context.Context, clusterID uint
 					"删除由 STX 部署的 Kubernetes 集群将移除控制面登记与伴生 STX Java Proxy；如需同时卸载命名空间内的引擎工作负载，请启用 force_delete。",
 					"Deleting this STX-deployed Kubernetes cluster removes its control-plane record and companion STX Java Proxy; pass force_delete to also uninstall engine workloads in the namespace.")
 			}
+			if forceDelete {
+				targets := strings.Join(k8s.AdoptedCleanupTargets(cfg), ", ")
+				if targets != "" {
+					return locale.Pick(ctx,
+						fmt.Sprintf("删除已纳管的 Kubernetes 集群将移除控制面登记与伴生 STX Java Proxy，并删除已登记的 Kubernetes 资源（%s），不会删除外部 ConfigMap 与 PVC。", targets),
+						fmt.Sprintf("Deleting this adopted Kubernetes cluster removes its control-plane record and companion STX Java Proxy, and deletes the registered Kubernetes resources (%s) while preserving external ConfigMaps and PVCs.", targets))
+				}
+				return locale.Pick(ctx,
+					"删除已纳管的 Kubernetes 集群将移除控制面登记与伴生 STX Java Proxy，并删除已登记的 Master/Worker 工作负载与 Master Service（不删除外部 ConfigMap 与 PVC）。",
+					"Deleting this adopted Kubernetes cluster removes its control-plane record and companion STX Java Proxy, and deletes the registered Master/Worker workloads and Master Service (external ConfigMaps and PVCs are preserved).")
+			}
 			return locale.Pick(ctx,
 				"解绑已纳管的 Kubernetes 集群将移除控制面登记并清理伴生 STX Java Proxy，不会删除或修改用户原有的 SeaTunnel Kubernetes 工作负载与服务。",
 				"Unbinding this adopted Kubernetes cluster removes its control-plane record and companion STX Java Proxy without deleting or modifying your existing SeaTunnel Kubernetes workloads or Services.")

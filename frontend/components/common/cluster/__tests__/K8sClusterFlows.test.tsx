@@ -982,4 +982,62 @@ describe('Unified Kubernetes Cluster Flows', () => {
     fireEvent.click(freeCard);
     expect(document.getElementById('k8s-adopt-name')).toHaveValue('st-free');
   });
+
+  it('K8s precheck distinguishes passed, warning, and error items with colors and localized labels', async () => {
+    getAllHostsByTypeSafe.mockResolvedValue({success: true, hosts: [K8S_HOST]});
+    apiClientPost.mockImplementation((url: string) => {
+      if (url === '/clusters/k8s/precheck') {
+        return Promise.resolve({
+          data: {
+            passed: false,
+            items: [
+              {name: 'api_connectivity', passed: true, level: 'info', message: 'API reachable'},
+              {name: 'sizing', passed: true, level: 'warning', message: 'heap below 512MB warning'},
+              {name: 'rbac', passed: false, level: 'error', message: 'missing delete permission'},
+            ],
+          },
+        });
+      }
+      return Promise.resolve({data: {}});
+    });
+
+    render(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <ClusterDeployWizard
+          open
+          onOpenChange={vi.fn()}
+          onComplete={vi.fn()}
+        />
+      </NextIntlClientProvider>,
+    );
+
+    fireEvent.click(screen.getByRole('button', {name: zh.host.types.kubernetes}));
+    fireEvent.change(await screen.findByTestId('k8s-name-input'), {
+      target: {value: 'k8s-colors'},
+    });
+    fireEvent.change(screen.getByTestId('k8s-image-picker-tag-input'), {
+      target: {value: '3.1.0'},
+    });
+    fireEvent.click(screen.getByRole('button', {name: zh.common.next}));
+    expect(await screen.findByTestId('k8s-resources-step')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', {name: zh.common.next}));
+    expect(await screen.findByTestId('k8s-config-step')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', {name: zh.common.next}));
+
+    const apiItem = await screen.findByTestId('k8s-precheck-item-api_connectivity');
+    const sizingItem = screen.getByTestId('k8s-precheck-item-sizing');
+    const rbacItem = screen.getByTestId('k8s-precheck-item-rbac');
+
+    expect(apiItem).toHaveAttribute('data-status', 'passed');
+    expect(apiItem).toHaveClass('bg-emerald-500/10');
+    expect(apiItem).toHaveTextContent(zh.cluster.k8s.precheckItems.api_connectivity);
+
+    expect(sizingItem).toHaveAttribute('data-status', 'warning');
+    expect(sizingItem).toHaveClass('bg-amber-500/10');
+    expect(sizingItem).toHaveTextContent(zh.cluster.k8s.precheckStatusWarning);
+
+    expect(rbacItem).toHaveAttribute('data-status', 'error');
+    expect(rbacItem).toHaveClass('bg-destructive/10');
+    expect(rbacItem).toHaveTextContent(zh.cluster.k8s.precheckStatusFailed);
+  });
 });

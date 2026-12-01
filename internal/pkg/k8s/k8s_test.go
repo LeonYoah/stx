@@ -19,6 +19,7 @@ package k8s
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -885,5 +886,117 @@ func TestSessionPods_tracesDeploymentThroughReplicaSet(t *testing.T) {
 	}
 	if roles["e2e-worker"] != "worker" {
 		t.Fatalf("worker role mismatch: %v", roles)
+	}
+}
+
+func TestUninstallAdoptedWorkloads_deletesOnlyRegisteredWorkloadsAndMasterService(t *testing.T) {
+	client := fake.NewSimpleClientset()
+	mgr := newTestManager(client)
+	sm := NewSessionManager(mgr)
+	ctx := context.Background()
+
+	replicas := int32(2)
+	if _, err := client.AppsV1().StatefulSets("e2e-ns").Create(ctx, &appsv1.StatefulSet{
+		ObjectMeta: metav1.ObjectMeta{Name: "adopted-master", Namespace: "e2e-ns"},
+		Spec:       appsv1.StatefulSetSpec{Replicas: &replicas},
+	}, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.AppsV1().Deployments("e2e-ns").Create(ctx, &appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{Name: "adopted-worker", Namespace: "e2e-ns"},
+		Spec:       appsv1.DeploymentSpec{Replicas: &replicas},
+	}, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.AppsV1().StatefulSets("e2e-ns").Create(ctx, &appsv1.StatefulSet{
+		ObjectMeta: metav1.ObjectMeta{Name: "unrelated-sts", Namespace: "e2e-ns"},
+		Spec:       appsv1.StatefulSetSpec{Replicas: &replicas},
+	}, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.CoreV1().Services("e2e-ns").Create(ctx, &corev1.Service{
+		ObjectMeta: metav1.ObjectMeta{Name: "adopted-master-svc", Namespace: "e2e-ns"},
+	}, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.CoreV1().ConfigMaps("e2e-ns").Create(ctx, &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Name: "adopted-config", Namespace: "e2e-ns"},
+	}, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.CoreV1().PersistentVolumeClaims("e2e-ns").Create(ctx, &corev1.PersistentVolumeClaim{
+		ObjectMeta: metav1.ObjectMeta{Name: "adopted-pvc", Namespace: "e2e-ns"},
+	}, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := &SessionConfig{
+		HostID:             1,
+		Namespace:          "e2e-ns",
+		ManagementSource:   ManagementSourceAdopted,
+		MasterWorkloadKind: "StatefulSet",
+		MasterWorkloadName: "adopted-master",
+		WorkerWorkloadKind: "Deployment",
+		WorkerWorkloadName: "adopted-worker",
+		MasterServiceName:  "adopted-master-svc",
+		ConfigMapName:      "adopted-config",
+	}
+
+	if err := sm.UninstallAdoptedWorkloads(ctx, cfg); err != nil {
+		t.Fatalf("UninstallAdoptedWorkloads: %v", err)
+	}
+	if _, err := client.AppsV1().StatefulSets("e2e-ns").Get(ctx, "adopted-master", metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("adopted-master should be deleted, err=%v", err)
+	}
+	if _, err := client.AppsV1().Deployments("e2e-ns").Get(ctx, "adopted-worker", metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("adopted-worker should be deleted, err=%v", err)
+	}
+	if _, err := client.CoreV1().Services("e2e-ns").Get(ctx, "adopted-master-svc", metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("adopted-master-svc should be deleted, err=%v", err)
+	}
+	if _, err := client.AppsV1().StatefulSets("e2e-ns").Get(ctx, "unrelated-sts", metav1.GetOptions{}); err != nil {
+		t.Fatalf("unrelated statefulset must survive: %v", err)
+	}
+	if _, err := client.CoreV1().ConfigMaps("e2e-ns").Get(ctx, "adopted-config", metav1.GetOptions{}); err != nil {
+		t.Fatalf("external configmap must survive: %v", err)
+	}
+	if _, err := client.CoreV1().PersistentVolumeClaims("e2e-ns").Get(ctx, "adopted-pvc", metav1.GetOptions{}); err != nil {
+		t.Fatalf("external pvc must survive: %v", err)
+	}
+}
+
+func TestUninstallAdoptedWorkloads_forbiddenScalesToZeroAndReturnsError(t *testing.T) {
+	client := fake.NewSimpleClientset()
+	ctx := context.Background()
+	replicas := int32(2)
+	if _, err := client.AppsV1().StatefulSets("e2e-ns").Create(ctx, &appsv1.StatefulSet{
+		ObjectMeta: metav1.ObjectMeta{Name: "adopted-master", Namespace: "e2e-ns"},
+		Spec:       appsv1.StatefulSetSpec{Replicas: &replicas},
+	}, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	client.PrependReactor("delete", "statefulsets", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewForbidden(appsv1.Resource("statefulsets"), "adopted-master", errors.New("rbac denied"))
+	})
+	mgr := newTestManager(client)
+	sm := NewSessionManager(mgr)
+	cfg := &SessionConfig{
+		HostID:             1,
+		Namespace:          "e2e-ns",
+		ManagementSource:   ManagementSourceAdopted,
+		MasterWorkloadKind: "StatefulSet",
+		MasterWorkloadName: "adopted-master",
+	}
+
+	err := sm.UninstallAdoptedWorkloads(ctx, cfg)
+	if !errors.Is(err, ErrWorkloadDeleteForbidden) {
+		t.Fatalf("expected ErrWorkloadDeleteForbidden, got %v", err)
+	}
+	sts, getErr := client.AppsV1().StatefulSets("e2e-ns").Get(ctx, "adopted-master", metav1.GetOptions{})
+	if getErr != nil {
+		t.Fatalf("get statefulset: %v", getErr)
+	}
+	if sts.Spec.Replicas == nil || *sts.Spec.Replicas != 0 {
+		t.Fatalf("forbidden statefulset should be scaled to 0, got %v", sts.Spec.Replicas)
 	}
 }

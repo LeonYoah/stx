@@ -21,6 +21,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"strconv"
@@ -623,13 +624,7 @@ func ensureSessionStatefulSet(ctx context.Context, clientset kubernetes.Interfac
 	ports := []corev1.ContainerPort{
 		{Name: "hazelcast-port", ContainerPort: int32(cfg.HazelcastPort)},
 	}
-	metricsPort := cfg.MetricsPort
-	if metricsPort <= 0 {
-		metricsPort = cfg.MasterHTTPPort
-	}
-	if metricsPort <= 0 {
-		metricsPort = 8080
-	}
+	metricsPort := cfg.EffectiveMetricsPort()
 	if role == "master" || role == "hybrid" {
 		ports = append(ports, corev1.ContainerPort{Name: "http", ContainerPort: int32(cfg.MasterHTTPPort)})
 		if metricsPort != cfg.MasterHTTPPort && metricsPort != cfg.HazelcastPort {
@@ -957,15 +952,138 @@ func (s *SessionManager) Uninstall(ctx context.Context, cfg *SessionConfig, clus
 		return clientset.CoreV1().ConfigMaps(ns).Delete(ctx, proxyJarCM, metav1.DeleteOptions{})
 	}, nil)
 	if len(forbidden) > 0 {
-		msg := fmt.Sprintf("k8s: workload delete forbidden (%s); scaled workloads to 0 where permitted — run manually: %s",
-			strings.Join(forbidden, ", "), ManualCleanupCommand(ns, clusterCode))
+		msg := fmt.Errorf("%w (%s); scaled workloads to 0 where permitted — run manually: %s",
+			ErrWorkloadDeleteForbidden, strings.Join(forbidden, ", "), ManualCleanupCommand(ns, clusterCode))
 		if len(errs) > 0 {
-			return fmt.Errorf("%s; additional errors: %s", msg, strings.Join(errs, "; "))
+			return fmt.Errorf("%w; additional errors: %s", msg, strings.Join(errs, "; "))
 		}
-		return fmt.Errorf("%s", msg)
+		return msg
 	}
 	if len(errs) > 0 {
 		return fmt.Errorf("k8s: uninstall partially failed: %s", strings.Join(errs, "; "))
+	}
+	return nil
+}
+
+var ErrWorkloadDeleteForbidden = errors.New("k8s: workload delete forbidden")
+
+type adoptedWorkloadTarget struct {
+	kind string
+	name string
+}
+
+func adoptedWorkloadTargets(cfg *SessionConfig) []adoptedWorkloadTarget {
+	if cfg == nil {
+		return nil
+	}
+	seen := make(map[string]struct{})
+	out := make([]adoptedWorkloadTarget, 0, 2)
+	add := func(kind, name string) {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			return
+		}
+		k := strings.ToLower(strings.TrimSpace(kind))
+		if k != "deployment" {
+			k = "statefulset"
+		}
+		key := k + "/" + name
+		if _, dup := seen[key]; dup {
+			return
+		}
+		seen[key] = struct{}{}
+		out = append(out, adoptedWorkloadTarget{kind: k, name: name})
+	}
+	if cfg.IsHybrid() {
+		add(cfg.MasterWorkloadKind, cfg.HybridWorkloadName)
+		if len(out) == 0 {
+			add(cfg.MasterWorkloadKind, cfg.MasterWorkloadName)
+		}
+	} else {
+		add(cfg.MasterWorkloadKind, cfg.MasterWorkloadName)
+		add(cfg.WorkerWorkloadKind, cfg.WorkerWorkloadName)
+	}
+	return out
+}
+
+func AdoptedCleanupTargets(cfg *SessionConfig) []string {
+	if cfg == nil {
+		return nil
+	}
+	workloads := adoptedWorkloadTargets(cfg)
+	out := make([]string, 0, len(workloads)+1)
+	for _, w := range workloads {
+		out = append(out, w.kind+"/"+w.name)
+	}
+	if svc := strings.TrimSpace(cfg.MasterServiceName); svc != "" {
+		out = append(out, "service/"+svc)
+	}
+	return out
+}
+
+func (s *SessionManager) UninstallAdoptedWorkloads(ctx context.Context, cfg *SessionConfig) error {
+	if cfg == nil {
+		return nil
+	}
+	clientset, err := s.manager.Clientset(ctx, cfg.HostID)
+	if err != nil {
+		return err
+	}
+	ns := cfg.Namespace
+	var errs []string
+	var forbidden []string
+	scaleZeroPayload := []byte(`{"spec":{"replicas":0}}`)
+	policy := metav1.DeletePropagationBackground
+
+	deleteOne := func(ref string, del func() error, onForbidden func()) {
+		err := del()
+		if err == nil || apierrors.IsNotFound(err) {
+			return
+		}
+		if apierrors.IsForbidden(err) {
+			if onForbidden != nil {
+				onForbidden()
+			}
+			forbidden = append(forbidden, ref)
+			return
+		}
+		errs = append(errs, fmt.Sprintf("%s: %v", ref, err))
+	}
+
+	for _, target := range adoptedWorkloadTargets(cfg) {
+		target := target
+		ref := target.kind + "/" + target.name
+		if target.kind == "deployment" {
+			deleteOne(ref, func() error {
+				return clientset.AppsV1().Deployments(ns).Delete(ctx, target.name, metav1.DeleteOptions{PropagationPolicy: &policy})
+			}, func() {
+				_, _ = clientset.AppsV1().Deployments(ns).Patch(ctx, target.name, types.MergePatchType, scaleZeroPayload, metav1.PatchOptions{})
+			})
+		} else {
+			deleteOne(ref, func() error {
+				return clientset.AppsV1().StatefulSets(ns).Delete(ctx, target.name, metav1.DeleteOptions{PropagationPolicy: &policy})
+			}, func() {
+				_, _ = clientset.AppsV1().StatefulSets(ns).Patch(ctx, target.name, types.MergePatchType, scaleZeroPayload, metav1.PatchOptions{})
+			})
+		}
+	}
+
+	if masterSvc := strings.TrimSpace(cfg.MasterServiceName); masterSvc != "" {
+		deleteOne("service/"+masterSvc, func() error {
+			return clientset.CoreV1().Services(ns).Delete(ctx, masterSvc, metav1.DeleteOptions{})
+		}, nil)
+	}
+
+	if len(forbidden) > 0 {
+		msg := fmt.Errorf("%w (%s); scaled workloads to 0 where permitted — ensure RBAC delete permissions (rbac.allowDelete=true) are enabled for namespace %q",
+			ErrWorkloadDeleteForbidden, strings.Join(forbidden, ", "), ns)
+		if len(errs) > 0 {
+			return fmt.Errorf("%w; additional errors: %s", msg, strings.Join(errs, "; "))
+		}
+		return msg
+	}
+	if len(errs) > 0 {
+		return fmt.Errorf("k8s: adopted workload cleanup partially failed: %s", strings.Join(errs, "; "))
 	}
 	return nil
 }

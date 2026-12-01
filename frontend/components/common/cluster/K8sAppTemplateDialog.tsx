@@ -1632,12 +1632,12 @@ export function K8sAppTemplateDialog({
                             key={item.name}
                             className='flex items-start gap-2 leading-relaxed'
                           >
-                            {item.passed ? (
-                              <CheckCircle2 className='mt-0.5 size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400' />
+                            {!item.passed || item.level === 'error' ? (
+                              <XCircle className='mt-0.5 size-3.5 shrink-0 text-destructive' />
                             ) : item.level === 'warning' ? (
                               <AlertTriangle className='mt-0.5 size-3.5 shrink-0 text-amber-500 dark:text-amber-400' />
                             ) : (
-                              <XCircle className='mt-0.5 size-3.5 shrink-0 text-destructive' />
+                              <CheckCircle2 className='mt-0.5 size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400' />
                             )}
                             <span className='min-w-0 flex-1 text-foreground'>
                               {item.message}

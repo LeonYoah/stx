@@ -1157,4 +1157,104 @@ describe('ClusterMain', () => {
       screen.queryByTestId('local-cluster-adopt-banner'),
     ).not.toBeInTheDocument();
   });
+
+  it('defaults K8s session delete to forceDelete=false and requires explicit opt-in checkbox for stx_deployed and adopted', async () => {
+    getClustersSafe.mockResolvedValue({
+      success: true,
+      data: {
+        total: 2,
+        clusters: [
+          makeCluster({
+            id: 41,
+            name: 'k8s-deployed-demo',
+            infra_type: 'kubernetes_session',
+            deployment_mode: DeploymentMode.SEPARATED,
+            status: ClusterStatus.RUNNING,
+            health_status: 'healthy',
+            config: {
+              kubernetes: {
+                namespace: 'seatunnel',
+                management_source: 'stx_deployed',
+              },
+            },
+          }),
+          makeCluster({
+            id: 42,
+            name: 'k8s-adopted-demo',
+            infra_type: 'kubernetes_session',
+            deployment_mode: DeploymentMode.SEPARATED,
+            status: ClusterStatus.RUNNING,
+            health_status: 'healthy',
+            config: {
+              kubernetes: {
+                namespace: 'seatunnel',
+                management_source: 'adopted',
+                master_workload_kind: 'StatefulSet',
+                master_workload_name: 'ext-master',
+                worker_workload_kind: 'StatefulSet',
+                worker_workload_name: 'ext-worker',
+                master_service_name: 'ext-master-svc',
+              },
+            },
+          }),
+        ],
+      },
+    });
+    deleteClusterSafe.mockResolvedValue({success: true});
+
+    renderMain();
+
+    const row41 = await screen.findByTestId('cluster-row-41');
+    const moreBtn41 = within(row41).getByRole('button', {
+      name: zh.common.moreActions,
+    });
+    fireEvent.pointerDown(moreBtn41, {button: 0, ctrlKey: false});
+    fireEvent.click(moreBtn41);
+    fireEvent.click(
+      await screen.findByRole('menuitem', {name: zh.common.delete}),
+    );
+    const dialog41 = await screen.findByRole('alertdialog');
+    const checkbox41 = within(dialog41).getByRole('checkbox');
+    expect(checkbox41).not.toBeChecked();
+    fireEvent.click(
+      within(dialog41).getByRole('button', {
+        name: zh.cluster.list.confirmDeleteAction,
+      }),
+    );
+    await waitFor(() => {
+      expect(deleteClusterSafe).toHaveBeenCalledWith(41, {forceDelete: false});
+      expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    });
+
+    const row42 = await screen.findByTestId('cluster-row-42');
+    const moreBtn42 = within(row42).getByRole('button', {
+      name: zh.common.moreActions,
+    });
+    fireEvent.pointerDown(moreBtn42, {button: 0, ctrlKey: false});
+    fireEvent.click(moreBtn42);
+    fireEvent.click(
+      await screen.findByRole('menuitem', {name: zh.common.delete}),
+    );
+    const dialog42 = await screen.findByRole('alertdialog');
+    const checkbox42 = within(dialog42).getByRole('checkbox');
+    expect(checkbox42).not.toBeChecked();
+    expect(
+      within(dialog42).queryByTestId('cluster-delete-adopted-targets'),
+    ).not.toBeInTheDocument();
+    fireEvent.click(checkbox42);
+    expect(checkbox42).toBeChecked();
+    const targetsBox = await within(dialog42).findByTestId(
+      'cluster-delete-adopted-targets',
+    );
+    expect(targetsBox).toHaveTextContent('statefulset/ext-master');
+    expect(targetsBox).toHaveTextContent('service/ext-master-svc');
+    fireEvent.click(
+      within(dialog42).getByRole('button', {
+        name: zh.cluster.list.confirmDeleteAction,
+      }),
+    );
+    await waitFor(() => {
+      expect(deleteClusterSafe).toHaveBeenCalledWith(42, {forceDelete: true});
+    });
+  });
 });

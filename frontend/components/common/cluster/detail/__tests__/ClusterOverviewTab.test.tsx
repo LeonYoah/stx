@@ -634,4 +634,56 @@ describe('ClusterOverviewTab', () => {
     expect(screen.getByText('Running')).toHaveClass('bg-amber-500/10');
     expect(screen.getByText('Failed')).toHaveClass('bg-rose-500/10');
   });
+
+  it('K8s 启动阶段渲染中性提示而非健康异常，且不出现空节点名', () => {
+    const {rerender} = render(
+      <NextIntlClientProvider locale='zh' messages={zhMessages}>
+        <ClusterOverviewTab
+          {...baseTabProps}
+          cluster={{
+            ...baseCluster,
+            infra_type: 'kubernetes_session',
+            status: ClusterStatus.DEPLOYING,
+            health_status: HealthStatus.UNKNOWN,
+          }}
+          clusterStatus={{
+            ...baseStatus,
+            status: ClusterStatus.DEPLOYING,
+            health_status: HealthStatus.UNKNOWN,
+            health_reason_details: [{code: 'k8s_pods_starting', status: '0/3'}],
+          }}
+        />
+      </NextIntlClientProvider>,
+    );
+
+    const startingAlert = screen.getByTestId('cluster-overview-health-alert');
+    expect(startingAlert).toHaveTextContent(zhMessages.cluster.overview.healthStartingTitle);
+    expect(startingAlert).toHaveTextContent('0/3');
+    expect(startingAlert).not.toHaveTextContent('节点  的');
+
+    rerender(
+      <NextIntlClientProvider locale='zh' messages={zhMessages}>
+        <ClusterOverviewTab
+          {...baseTabProps}
+          cluster={{
+            ...baseCluster,
+            infra_type: 'kubernetes_session',
+            status: ClusterStatus.RUNNING,
+            health_status: HealthStatus.UNHEALTHY,
+          }}
+          clusterStatus={{
+            ...baseStatus,
+            status: ClusterStatus.RUNNING,
+            health_status: HealthStatus.UNHEALTHY,
+            health_reason_details: [{code: 'k8s_pods_not_ready', status: '1/3'}],
+          }}
+        />
+      </NextIntlClientProvider>,
+    );
+
+    const unhealthyAlert = screen.getByTestId('cluster-overview-health-alert');
+    expect(unhealthyAlert).toHaveTextContent(zhMessages.cluster.overview.healthAlertTitle);
+    expect(unhealthyAlert).toHaveTextContent('1/3');
+    expect(unhealthyAlert).not.toHaveTextContent('节点  的');
+  });
 });

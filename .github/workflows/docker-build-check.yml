@@ -373,6 +373,7 @@ jobs:
               --tag "local.stx.ci/stx/stx-${image}:ci-amd64" \
               .
           done
+          docker buildx use default
 
       - name: Login to GHCR for baseline chart lookup
         env:

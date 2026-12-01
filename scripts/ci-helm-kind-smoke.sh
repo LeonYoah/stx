@@ -402,7 +402,11 @@ EOF
   FROM_BACKEND_IMAGE="${FROM_IMAGE_REGISTRY}/stx-backend:${FROM_IMAGE_TAG}"
   FROM_FRONTEND_IMAGE="${FROM_IMAGE_REGISTRY}/stx-frontend:${FROM_IMAGE_TAG}"
 
-  docker build --platform linux/amd64 -t "$FROM_BACKEND_IMAGE" "$ctx"
+  if docker buildx inspect default >/dev/null 2>&1; then
+    docker buildx build --builder default --load --pull=false --platform linux/amd64 -t "$FROM_BACKEND_IMAGE" "$ctx"
+  else
+    DOCKER_BUILDKIT=0 docker build --pull=false -t "$FROM_BACKEND_IMAGE" "$ctx"
+  fi
   docker tag "${TARGET_IMAGE_REGISTRY}/stx-frontend:${TARGET_IMAGE_TAG}" "$FROM_FRONTEND_IMAGE"
 
   helm package "$CHART_DIR" --version "$base_ver" --app-version "$base_ver" -d "$WORK_DIR/from-chart" >/dev/null

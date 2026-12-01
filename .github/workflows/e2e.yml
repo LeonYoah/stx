@@ -39,6 +39,7 @@ on:
           - scheduler-real
           - metrics-real
           - runtime-storage-real
+          - k8s-engine-real
       database:
         description: Target database for E2E (sqlite, postgres, mysql)
         required: false
@@ -55,14 +56,9 @@ permissions:
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
   E2E_INSTALLER_REAL_PACKAGE_CACHE_DIR: ${{ github.workspace }}/tmp/e2e-package-cache
-  # SeaTunnel versions used by real E2E. Package caches are keyed by version only
-  # (seatunnel-bin-<os>-<version>-v1) and are saved on main by
-  # .github/workflows/seatunnel-package-cache.yml so every PR can restore them.
   E2E_INSTALLER_REAL_VERSION: '2.3.13'
   E2E_UPGRADE_REAL_SOURCE_VERSION: '2.3.13'
   E2E_UPGRADE_REAL_TARGET_VERSION: '3.0.0'
-  # Extra SeaTunnel versions warmed by seatunnel-package-cache.yml (space separated).
-  # That workflow reads the *_VERSION values above from this file, so keep them here.
   E2E_SEATUNNEL_EXTRA_CACHE_VERSIONS: '3.0.0'
   SEATUNNEL_PACKAGE_CACHE_EPOCH: v1
 
@@ -87,6 +83,7 @@ jobs:
       run_scheduler_real: ${{ steps.scope.outputs.run_scheduler_real }}
       run_metrics_real: ${{ steps.scope.outputs.run_metrics_real }}
       run_runtime_storage_real: ${{ steps.scope.outputs.run_runtime_storage_real }}
+      run_k8s_engine_real: ${{ steps.scope.outputs.run_k8s_engine_real }}
 
     steps:
       - name: Checkout
@@ -125,6 +122,7 @@ jobs:
               - 'frontend/app/(main)/e2e-lab/install-wizard/**'
               - 'internal/apps/installer/**'
               - 'internal/apps/cluster/**'
+              - '!internal/apps/cluster/*k8s*'
               - 'internal/cmd/**'
               - 'internal/cli/**'
               - 'internal/operation/**'
@@ -147,8 +145,10 @@ jobs:
               - 'frontend/lib/services/sync/**'
               - 'internal/apps/sync/**'
               - 'internal/apps/cluster/**'
+              - '!internal/apps/cluster/*k8s*'
               - 'internal/apps/config/**'
               - 'internal/apps/diagnostics/**'
+              - '!internal/apps/diagnostics/*k8s*'
               - 'internal/pkg/schedulex/**'
               - 'tools/stx-java-proxy/**'
               - 'scripts/stx-java-proxy.sh'
@@ -169,6 +169,7 @@ jobs:
               - 'frontend/lib/services/config/**'
               - 'internal/apps/config/**'
               - 'internal/apps/cluster/**'
+              - '!internal/apps/cluster/*k8s*'
               - 'internal/apps/installer/**'
               - 'agent/internal/installer/**'
               - 'internal/router/router.go'
@@ -249,6 +250,7 @@ jobs:
               - 'frontend/lib/services/cluster/**'
               - 'frontend/lib/services/installer/**'
               - 'internal/apps/cluster/runtime_storage*.go'
+              - '!internal/apps/cluster/*k8s*'
               - 'internal/apps/installer/**'
               - 'internal/cmd/runtime_storage.go'
               - 'internal/seatunnel/**'
@@ -275,6 +277,31 @@ jobs:
               - 'config.e2e.agent-real.yaml'
               - '.github/workflows/e2e.yml'
 
+            k8s_engine_real:
+              - 'internal/pkg/k8s/**'
+              - 'internal/pkg/infra/**'
+              - 'internal/apps/*/*k8s*'
+              - 'internal/apps/sync/**'
+              - 'internal/apps/config/**'
+              - 'internal/apps/diagnostics/**'
+              - 'internal/apps/monitoring/**'
+              - 'internal/apps/cluster/service*'
+              - 'internal/apps/cluster/handler*'
+              - 'internal/apps/cluster/health*'
+              - 'internal/apps/cluster/webui*'
+              - 'internal/apps/cluster/runtime_storage*'
+              - 'internal/apps/cluster/stx_java_proxy*'
+              - 'tools/stx-java-proxy/**'
+              - 'frontend/lib/infra.ts'
+              - 'frontend/components/common/k8s/**'
+              - 'frontend/components/common/cluster/K8s*'
+              - 'frontend/components/common/sync/**'
+              - 'frontend/components/common/diagnostics/**'
+              - 'frontend/e2e/helpers/cluster-provider.ts'
+              - 'frontend/e2e/k8s-engine-real.spec.ts'
+              - 'scripts/e2e/run-real-k8s-engine.sh'
+              - '.github/workflows/e2e.yml'
+
       - name: Resolve E2E scope
         id: scope
         env:
@@ -291,6 +318,7 @@ jobs:
           FILTER_SCHEDULER_REAL: ${{ steps.filter.outputs.scheduler_real }}
           FILTER_METRICS_REAL: ${{ steps.filter.outputs.metrics_real }}
           FILTER_RUNTIME_STORAGE_REAL: ${{ steps.filter.outputs.runtime_storage_real }}
+          FILTER_K8S_ENGINE_REAL: ${{ steps.filter.outputs.k8s_engine_real }}
         run: |
           frontend=false
           backend=false
@@ -304,6 +332,7 @@ jobs:
           run_scheduler_real=false
           run_metrics_real=false
           run_runtime_storage_real=false
+          run_k8s_engine_real=false
 
           if [ "${EVENT_NAME}" = "pull_request" ]; then
             frontend="${FILTER_FRONTEND}"
@@ -337,6 +366,9 @@ jobs:
             fi
             if [ "${FILTER_RUNTIME_STORAGE_REAL}" = "true" ]; then
               run_runtime_storage_real=true
+            fi
+            if [ "${FILTER_K8S_ENGINE_REAL}" = "true" ]; then
+              run_k8s_engine_real=true
             fi
           else
             frontend=true
@@ -372,6 +404,9 @@ jobs:
               runtime-storage-real)
                 run_runtime_storage_real=true
                 ;;
+              k8s-engine-real)
+                run_k8s_engine_real=true
+                ;;
               *)
                 run_smoke=true
                 run_installer_real=true
@@ -383,6 +418,7 @@ jobs:
                 run_scheduler_real=true
                 run_metrics_real=true
                 run_runtime_storage_real=true
+                run_k8s_engine_real=true
                 ;;
             esac
           fi
@@ -399,6 +435,7 @@ jobs:
           echo "run_scheduler_real=${run_scheduler_real}" >> "$GITHUB_OUTPUT"
           echo "run_metrics_real=${run_metrics_real}" >> "$GITHUB_OUTPUT"
           echo "run_runtime_storage_real=${run_runtime_storage_real}" >> "$GITHUB_OUTPUT"
+          echo "run_k8s_engine_real=${run_k8s_engine_real}" >> "$GITHUB_OUTPUT"
 
       - name: Print E2E scope
         run: |
@@ -414,6 +451,7 @@ jobs:
           echo "run_scheduler_real=${{ steps.scope.outputs.run_scheduler_real }}"
           echo "run_metrics_real=${{ steps.scope.outputs.run_metrics_real }}"
           echo "run_runtime_storage_real=${{ steps.scope.outputs.run_runtime_storage_real }}"
+          echo "run_k8s_engine_real=${{ steps.scope.outputs.run_k8s_engine_real }}"
 
   prepare-package:
     name: Prepare SeaTunnel Package
@@ -457,7 +495,6 @@ jobs:
 
 
       - name: Preload SeaTunnel package into cache dir
-        # Downloads only versions missing from the cache dir (script skips existing files).
         env:
           E2E_INSTALLER_REAL_PRELOAD_MIRROR: aliyun
           E2E_SEATUNNEL_CI_RELEASE_TAG: ci-seatunnel-packages
@@ -1105,7 +1142,6 @@ jobs:
     runs-on: ubuntu-24.04
     needs: [changes, prepare-package]
     if: needs.changes.outputs.run_scheduler_real == 'true'
-    # Target ≤10m wall once warm (DS image + SeaTunnel cache). 20m hard cap fails loud.
     timeout-minutes: 20
 
     steps:
@@ -1136,7 +1172,6 @@ jobs:
           cache: pnpm
           cache-dependency-path: frontend/pnpm-lock.yaml
 
-      # Restore DS image tarball in parallel with pnpm install (see next steps).
       - name: Restore DolphinScheduler image cache
         id: cache-ds-image
         uses: actions/cache/restore@v4
@@ -1181,7 +1216,6 @@ jobs:
 
       - name: Run real scheduler E2E
         env:
-          # Image already local; run script skip-pulls when present.
           E2E_DS_SKIP_PULL: '1'
         run: bash frontend/scripts/e2e/run-real-scheduler.sh
 
@@ -1261,8 +1295,6 @@ jobs:
             docker load -i /tmp/hdfs-ha-images-3.3.6.tar
             echo "loaded Hadoop + ZK images from cache"
           else
-            # 缓存失效时对 Docker Hub 拉取做退避重试，避免瞬时 429/TLS 抖动导致 CI 失败。
-            # Retry Docker Hub pulls with backoff on cache miss to avoid transient 429/TLS flakes.
             for image in "${E2E_HDFS_ZK_IMAGE}" "${E2E_HDFS_HADOOP_IMAGE}"; do
               pulled=0
               for attempt in 1 2 3; do
@@ -1305,10 +1337,134 @@ jobs:
             frontend/test-results
           if-no-files-found: ignore
 
+  k8s-engine-real:
+    name: E2E Real K8s Engine
+    runs-on: ubuntu-24.04
+    needs: changes
+    if: needs.changes.outputs.run_k8s_engine_real == 'true'
+    timeout-minutes: 35
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '11'
+          cache: maven
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.10.0
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: Restore SeaTunnel K8s image cache
+        id: cache-k8s-seatunnel-image
+        uses: actions/cache/restore@v4
+        with:
+          path: /tmp/seatunnel-3.1.0-k8s-e2e.tar
+          key: k8s-e2e-seatunnel-image-3.1.0-v1
+
+      - name: Install kind and kubectl
+        env:
+          KIND_VERSION: v0.27.0
+          KUBECTL_VERSION: v1.32.2
+        run: |
+          set -euo pipefail
+          arch="$(uname -m)"
+          case "${arch}" in
+            x86_64|amd64) bin_arch="amd64" ;;
+            aarch64|arm64) bin_arch="arm64" ;;
+            *) echo "unsupported arch: ${arch}" >&2; exit 1 ;;
+          esac
+          if ! command -v kind >/dev/null 2>&1; then
+            curl -fsSL --retry 3 --retry-delay 3 -o /tmp/kind "https://kind.sigs.k8s.io/dl/${KIND_VERSION}/kind-linux-${bin_arch}"
+            sudo install -m 0755 /tmp/kind /usr/local/bin/kind
+          fi
+          if ! command -v kubectl >/dev/null 2>&1; then
+            curl -fsSL --retry 3 --retry-delay 3 -o /tmp/kubectl "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/${bin_arch}/kubectl"
+            sudo install -m 0755 /tmp/kubectl /usr/local/bin/kubectl
+          fi
+          kind version
+          kubectl version --client
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Playwright browser
+        working-directory: frontend
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Load or pull SeaTunnel 3.1.0 image
+        env:
+          E2E_K8S_SEATUNNEL_IMAGE: apache/seatunnel:3.1.0
+        run: |
+          set -euo pipefail
+          if [[ -f /tmp/seatunnel-3.1.0-k8s-e2e.tar ]]; then
+            docker load -i /tmp/seatunnel-3.1.0-k8s-e2e.tar
+            echo "loaded SeaTunnel 3.1.0 image from cache"
+          else
+            pulled=0
+            for attempt in 1 2 3; do
+              if docker pull "${E2E_K8S_SEATUNNEL_IMAGE}"; then
+                pulled=1
+                break
+              fi
+              sleep $((attempt * 5))
+            done
+            if [[ "${pulled}" -ne 1 ]]; then
+              echo "failed to pull ${E2E_K8S_SEATUNNEL_IMAGE} after 3 attempts" >&2
+              exit 1
+            fi
+            docker save -o /tmp/seatunnel-3.1.0-k8s-e2e.tar "${E2E_K8S_SEATUNNEL_IMAGE}"
+            echo "pulled+saved SeaTunnel 3.1.0 image for cache"
+          fi
+
+      - name: Save SeaTunnel K8s image cache
+        if: steps.cache-k8s-seatunnel-image.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: /tmp/seatunnel-3.1.0-k8s-e2e.tar
+          key: k8s-e2e-seatunnel-image-3.1.0-v1
+
+      - name: Run real K8s engine E2E
+        env:
+          E2E_K8S_SKIP_PULL: '1'
+          E2E_K8S_IMAGE_CACHE_TAR: /tmp/seatunnel-3.1.0-k8s-e2e.tar
+        run: |
+          cd frontend
+          pnpm run test:e2e:k8s-engine-real
+
+      - name: Upload Playwright report and K8s diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report-k8s-engine-real
+          path: |
+            frontend/playwright-report
+            frontend/test-results
+          if-no-files-found: ignore
+
   gate:
     name: E2E Gate
     runs-on: ubuntu-latest
-    needs: [changes, smoke-select, smoke, metrics-real, runtime-storage-real, installer-real, workbench-real, config-real, upgrade-real, upgrade-real-profiles-missing, plugin-real, scheduler-contract, scheduler-real]
+    needs: [changes, smoke-select, smoke, metrics-real, runtime-storage-real, k8s-engine-real, installer-real, workbench-real, config-real, upgrade-real, upgrade-real-profiles-missing, plugin-real, scheduler-contract, scheduler-real]
     if: always()
 
     steps:
@@ -1321,6 +1477,8 @@ jobs:
           echo "metrics_real_result=${{ needs.metrics-real.result }}"
           echo "run_runtime_storage_real=${{ needs.changes.outputs.run_runtime_storage_real }}"
           echo "runtime_storage_real_result=${{ needs.runtime-storage-real.result }}"
+          echo "run_k8s_engine_real=${{ needs.changes.outputs.run_k8s_engine_real }}"
+          echo "k8s_engine_real_result=${{ needs.k8s-engine-real.result }}"
           echo "run_installer_real=${{ needs.changes.outputs.run_installer_real }}"
           echo "installer_real_result=${{ needs.installer-real.result }}"
           echo "run_workbench_real=${{ needs.changes.outputs.run_workbench_real }}"
@@ -1401,6 +1559,12 @@ jobs:
           if [ "${{ needs.changes.outputs.run_runtime_storage_real }}" = "true" ] &&
              [ "${{ needs.runtime-storage-real.result }}" != "success" ]; then
             echo "::error::Real runtime storage E2E did not succeed."
+            exit 1
+          fi
+
+          if [ "${{ needs.changes.outputs.run_k8s_engine_real }}" = "true" ] &&
+             [ "${{ needs.k8s-engine-real.result }}" != "success" ]; then
+            echo "::error::Real K8s engine E2E did not succeed."
             exit 1
           fi
 

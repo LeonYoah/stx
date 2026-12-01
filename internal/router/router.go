@@ -833,6 +833,7 @@ func Serve() {
 			syncService.StartJobReconciler(ctx)
 			syncService.StartJobObservabilityCollector(ctx)
 			syncService.StartEngineEventRuntime(ctx)
+			syncService.StartJobCleanupRuntime(ctx)
 
 			syncapp.StartJobMetricsExporter(ctx)
 			syncHandler := syncapp.NewHandler(syncService)
@@ -940,12 +941,16 @@ func Serve() {
 					syncEventChannelRouter.PUT("/:cluster_id", syncHandler.UpdateEventChannel)
 				}
 
+				syncRouter.GET("/job-cleanup-settings", syncHandler.GetJobCleanupSettings)
+				syncRouter.PUT("/job-cleanup-settings", syncHandler.PutJobCleanupSettings)
+				syncRouter.POST("/job-cleanup/run", syncHandler.RunJobCleanup)
 				syncJobRouter := syncRouter.Group("/jobs")
 				{
 					syncJobRouter.POST("/cancel-by-ref", syncHandler.CancelJobByRef)
 					syncJobRouter.GET("", syncHandler.ListJobs)
 
 					syncJobRouter.GET("/sparklines", syncHandler.GetJobSparklines)
+					syncJobRouter.POST("/batch-delete", syncHandler.DeleteJobs)
 					syncJobRouter.GET("/:id", syncHandler.GetJob)
 					syncJobRouter.GET("/:id/preview", syncHandler.GetPreviewSnapshot)
 					syncJobRouter.GET("/:id/checkpoint", syncHandler.GetJobCheckpointSnapshot)
@@ -958,6 +963,7 @@ func Serve() {
 					syncJobRouter.GET("/:id/k8s-events", syncHandler.GetJobK8sEvents)
 					syncJobRouter.POST("/:id/recover", syncHandler.RecoverJob)
 					syncJobRouter.POST("/:id/cancel", syncHandler.CancelJob)
+					syncJobRouter.POST("/:id/force-stop", syncHandler.ForceStopJob)
 				}
 			}
 

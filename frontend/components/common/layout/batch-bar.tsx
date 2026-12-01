@@ -113,10 +113,13 @@ export interface BatchBarProps {
   clearLabel?: string;
   /** 批量条 data-testid。/ Optional data-testid on the bar. */
   testId?: string;
-  /** 悬浮位置：footer = 分页脚上方（默认）；center = 表格可视区垂直居中。
+  /** 悬浮位置：footer = 分页脚上方（默认）；center = 表格可视区垂直居中；
+      viewport = 固定在浏览器视口底部（Dock 上方），用于随页面整体滚动、高度可能超出一屏的表格。
       / Overlay placement: 'footer' floats above the pagination footer
-      (default); 'center' floats at the vertical middle of the table. */
-  placement?: 'footer' | 'center';
+      (default); 'center' floats at the vertical middle of the table;
+      'viewport' pins to the bottom of the browser viewport (above the Dock) for
+      tables that scroll with the page and may be taller than one screen. */
+  placement?: 'footer' | 'center' | 'viewport';
 }
 
 // BatchBar 是三个面板共用的悬浮批量条：表格底部 .batchBarWrap 锚定，
@@ -143,6 +146,7 @@ export function BatchBar({
       className={cn(
         layout.batchBarWrap,
         placement === 'center' && layout.batchBarWrapCenter,
+        placement === 'viewport' && layout.batchBarWrapViewport,
       )}
     >
       <div className={layout.batchBar} role='status' data-testid={testId}>

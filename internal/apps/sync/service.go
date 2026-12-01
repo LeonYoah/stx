@@ -3137,20 +3137,17 @@ func (s *Service) syncPreviewSessionTerminalState(ctx context.Context, instance 
 	if session == nil {
 		return nil
 	}
-	changed := false
+	updates := map[string]any{}
 	if strings.TrimSpace(session.Status) == "" || strings.EqualFold(strings.TrimSpace(session.Status), "collecting") {
-		session.Status = string(instance.Status)
-		changed = true
+		updates["status"] = string(instance.Status)
 	}
 	if session.FinishedAt == nil && instance.FinishedAt != nil {
-		finished := *instance.FinishedAt
-		session.FinishedAt = &finished
-		changed = true
+		updates["finished_at"] = *instance.FinishedAt
 	}
-	if !changed {
+	if len(updates) == 0 {
 		return nil
 	}
-	return s.repo.UpdatePreviewSession(ctx, session)
+	return s.repo.UpdatePreviewSessionColumns(ctx, session.ID, updates)
 }
 
 func isFinalNormalizedJobStatus(status JobStatus) bool {

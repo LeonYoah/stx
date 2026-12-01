@@ -21,19 +21,13 @@ import {useCallback, useMemo, useRef, useState} from 'react';
 import {useTheme} from 'next-themes';
 import {useTranslations} from 'next-intl';
 import {toast} from '@/lib/toast';
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
 import {useAuth} from '@/hooks/use-auth';
 import {Button} from '@/components/arc/button/button';
-import {BatchBar, usePagedSelection} from '@/components/common/layout';
+import {
+  BatchBar,
+  ConfirmDialog,
+  usePagedSelection,
+} from '@/components/common/layout';
 import services from '@/lib/services';
 import type {
   SyncJobListSort,
@@ -41,6 +35,8 @@ import type {
   SyncJobSummary,
 } from '@/lib/services/sync';
 import {
+  JobCleanupSettingsDialog,
+  JobDeleteConfirmDialog,
   JobDetailHost,
   JobTable,
   JobTableToolbar,
@@ -107,6 +103,7 @@ export function JobListTab({
     tab: JobDetailTab;
   } | null>(null);
   const [confirm, setConfirm] = useState<PendingJobConfirm | null>(null);
+  const [cleanupOpen, setCleanupOpen] = useState(false);
 
   // URL 查询 → 受控 JobListQuery（排序 / 状态非法值在这里归一）。
   // URL query → controlled JobListQuery (invalid sort / status values normalized here).
@@ -189,7 +186,10 @@ export function JobListTab({
   // 跨页勾选在执行/手动清空前都保留；已消失的作业交给批量动作逐条回报。
   // Selections survive paging until executed or cleared; jobs that vanish are
   // reported per-item by the bulk action.
-  const pageJobIds = useMemo(() => list.items.map((job) => job.id), [list.items]);
+  const pageJobIds = useMemo(
+    () => list.items.map((job) => job.id),
+    [list.items],
+  );
   const {ids: selected, setIds: setSelected} = usePagedSelection(pageJobIds);
   const knownJobsRef = useRef<ReadonlyMap<number, SyncJobSummary>>(new Map());
 
@@ -214,7 +214,20 @@ export function JobListTab({
   const runRowAction = useCallback(
     async (action: JobRowAction, job: SyncJobSummary) => {
       try {
-        if (action === 'recover') {
+        if (action === 'delete') {
+          const res = await services.sync.deleteJobs([job.id]);
+          if (res.deleted.includes(job.id)) {
+            toast.success(t('action.deleteOk', {id: job.id}));
+            setDetail((prev) => (prev?.job.id === job.id ? null : prev));
+          } else if (res.failed.length > 0) {
+            toast.error(res.failed[0].message);
+          } else {
+            toast.warning(t('action.deleteSkipped', {id: job.id}));
+          }
+        } else if (action === 'forceStop') {
+          await services.sync.forceStopJob(job.id);
+          toast.success(t('action.forceStopOk', {id: job.id}));
+        } else if (action === 'recover') {
           await services.sync.recoverJob(job.id);
           toast.success(t('action.recoverOk', {id: job.id}));
         } else {
@@ -245,11 +258,7 @@ export function JobListTab({
   // Jobs picked on other pages are absent from the current items: resolve them
   // through an accumulating snapshot of every job seen so far.
   const knownJobs = useMemo(() => {
-    knownJobsRef.current = mergeKnownJobs(
-      [],
-      list.items,
-      knownJobsRef.current,
-    );
+    knownJobsRef.current = mergeKnownJobs([], list.items, knownJobsRef.current);
     return knownJobsRef.current;
   }, [list.items]);
   const selectedJobs = useMemo(
@@ -271,7 +280,15 @@ export function JobListTab({
       // Bulk: run through useJobBulkActions' serial aggregation; the result shows in the bulk bar.
       void bulk
         .run(pending.action as JobBulkAction, pending.jobs)
-        .then(() => setSelected(new Set()));
+        .then((outcome) => {
+          setSelected(new Set());
+          const deleted = new Set(outcome.deletedIds ?? []);
+          if (deleted.size > 0) {
+            setDetail((prev) =>
+              prev && deleted.has(prev.job.id) ? null : prev,
+            );
+          }
+        });
     } else {
       void runRowAction(pending.action, pending.jobs[0]);
     }
@@ -279,12 +296,33 @@ export function JobListTab({
 
   return (
     <div className='flex flex-col gap-3' data-testid='home-job-list'>
-      <JobTableToolbar
-        preset='global'
-        query={jobQuery}
-        onQueryChange={onQueryChange}
-        statusCounts={list.statusCounts}
-        testIdPrefix='home-job'
+      <div className='flex items-start gap-2'>
+        <div className='flex min-w-0 flex-1 flex-col gap-3'>
+          <JobTableToolbar
+            preset='global'
+            query={jobQuery}
+            onQueryChange={onQueryChange}
+            statusCounts={list.statusCounts}
+            testIdPrefix='home-job'
+          />
+        </div>
+        {currentUser?.is_admin ? (
+          <Button
+            type='button'
+            size='sm'
+            variant='secondary'
+            className='shrink-0'
+            onClick={() => setCleanupOpen(true)}
+            data-testid='home-job-cleanup-settings'
+          >
+            {t('cleanup.button')}
+          </Button>
+        ) : null}
+      </div>
+      <JobCleanupSettingsDialog
+        open={cleanupOpen}
+        onOpenChange={setCleanupOpen}
+        onCleaned={list.reload}
       />
 
       <JobTable
@@ -302,7 +340,7 @@ export function JobListTab({
         selection={{ids: selected, onChange: setSelected}}
         bulkBar={
           <BatchBar
-            placement='center'
+            placement='viewport'
             selectedCount={selected.size}
             selectedText={t('selected', {count: selected.size})}
             clearLabel={t('clearSelection')}
@@ -354,6 +392,34 @@ export function JobListTab({
             >
               {t('recover')}
             </Button>
+            <Button
+              type='button'
+              size='sm'
+              variant='danger'
+              disabled={Boolean(bulk.running)}
+              data-testid='home-job-bulk-force-stop'
+              onClick={() =>
+                setConfirm({
+                  action: 'forceStop',
+                  jobs: selectedJobs,
+                  bulk: true,
+                })
+              }
+            >
+              {t('forceStop')}
+            </Button>
+            <Button
+              type='button'
+              size='sm'
+              variant='danger'
+              disabled={Boolean(bulk.running)}
+              data-testid='home-job-bulk-delete'
+              onClick={() =>
+                setConfirm({action: 'delete', jobs: selectedJobs, bulk: true})
+              }
+            >
+              {t('delete')}
+            </Button>
           </BatchBar>
         }
         onRowActivate={(job) => setDetail({job, tab: 'topology'})}
@@ -364,31 +430,32 @@ export function JobListTab({
         testIdPrefix='home-job'
       />
 
-      <AlertDialog
-        open={confirm !== null}
+      <JobDeleteConfirmDialog
+        open={confirm?.action === 'delete'}
+        count={confirm?.jobs.length ?? 0}
         onOpenChange={(open) => !open && setConfirm(null)}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              {confirm
-                ? t(`confirm.${confirm.action}Title`, {
-                    count: confirm.jobs.length,
-                  })
-                : ''}
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              {confirm ? t(`confirm.${confirm.action}Desc`) : ''}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{t('confirm.cancel')}</AlertDialogCancel>
-            <AlertDialogAction onClick={handleConfirm}>
-              {t('confirm.confirm')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        onConfirm={handleConfirm}
+      />
+
+      <ConfirmDialog
+        open={confirm !== null && confirm.action !== 'delete'}
+        onOpenChange={(open) => !open && setConfirm(null)}
+        title={
+          confirm
+            ? t(`confirm.${confirm.action}Title`, {count: confirm.jobs.length})
+            : ''
+        }
+        description={confirm ? t(`confirm.${confirm.action}Desc`) : ''}
+        cancelLabel={t('confirm.cancel')}
+        confirmLabel={
+          confirm && confirm.action !== 'delete'
+            ? t(`confirm.${confirm.action}Confirm`)
+            : ''
+        }
+        confirmVariant={confirm?.action === 'recover' ? 'primary' : 'danger'}
+        onConfirm={handleConfirm}
+        dialogTestId='home-job-action-confirm'
+      />
 
       <JobDetailHost
         job={detail?.job ?? null}

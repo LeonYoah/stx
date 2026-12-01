@@ -147,24 +147,37 @@ helm_files=("${TMP_DIR}/helm"/*.yaml)
 engine_files=("${TMP_DIR}/engine"/*.yaml)
 shopt -u nullglob
 
-for f in "${engine_files[@]}"; do
-  if [[ ! -s "$f" ]]; then
-    echo "[ERROR] Engine manifest dump is empty: ${f}" >&2
-    exit 1
-  fi
-  if ! grep -qE '^kind:[[:space:]]+' "$f"; then
-    echo "[ERROR] Engine manifest dump contains no Kubernetes resource kind: ${f}" >&2
-    exit 1
-  fi
-done
+if [[ "${#engine_files[@]}" -gt 0 ]]; then
+  for f in "${engine_files[@]}"; do
+    if [[ ! -s "$f" ]]; then
+      echo "[ERROR] Engine manifest dump is empty: ${f}" >&2
+      exit 1
+    fi
+    if ! grep -qE '^kind:[[:space:]]+' "$f"; then
+      echo "[ERROR] Engine manifest dump contains no Kubernetes resource kind: ${f}" >&2
+      exit 1
+    fi
+  done
+fi
 
 if [[ "$RENDER_ONLY" -eq 1 ]]; then
   echo "[OK] Rendered ${#helm_files[@]} Helm manifest bundle(s) and ${#engine_files[@]} engine manifest bundle(s) (--render-only)."
   exit 0
 fi
 
+all_manifests=()
+if [[ "${#helm_files[@]}" -gt 0 ]]; then
+  all_manifests+=("${helm_files[@]}")
+fi
+if [[ "${#engine_files[@]}" -gt 0 ]]; then
+  all_manifests+=("${engine_files[@]}")
+fi
+if [[ "${#all_manifests[@]}" -eq 0 ]]; then
+  echo "[ERROR] No rendered Kubernetes manifest bundles found to validate" >&2
+  exit 1
+fi
+
 install_kubeconform
-all_manifests=("${helm_files[@]}" "${engine_files[@]}")
 
 for k8s_version in 1.22.0 1.32.0; do
   echo "[INFO] Running kubeconform v${KUBECONFORM_VERSION} for Kubernetes ${k8s_version} on ${#all_manifests[@]} bundle(s)..."

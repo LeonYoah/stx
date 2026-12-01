@@ -38,6 +38,7 @@ import {toast} from '@/lib/toast';
 import {FileCode, Package, Plus, RefreshCw, Trash2, Upload} from 'lucide-react';
 import {PluginService} from '@/lib/services/plugin';
 import type {PluginDependencyConfig} from '@/lib/services/plugin';
+import {HelpPopover} from '@/components/common/layout/HelpPopover';
 
 interface PluginDependencyConfigSectionProps {
   pluginName: string;
@@ -292,7 +293,7 @@ export function PluginDependencyConfigSection({
       <div className='flex flex-col gap-3 pb-4 sm:flex-row sm:items-center sm:justify-between'>
         <div className='min-w-0 flex-1 mr-2 flex items-center gap-2'>
           <h4 className='text-sm font-semibold'>{t('plugin.configDependency')}</h4>
-          <HelpHint
+          <HelpPopover
             label={t('plugin.configDependency')}
             content={t('plugin.configuredDependenciesTip')}
             data-testid='plugin-custom-dependencies-hint'
@@ -441,7 +442,7 @@ export function PluginDependencyConfigSection({
         >
           <div className='flex items-center gap-2'>
             <h5 className='text-sm font-medium'>{t('plugin.uploadJarDesc')}</h5>
-            <HelpHint
+            <HelpPopover
               label={t('plugin.uploadJarDesc')}
               content={t('plugin.uploadJarTip')}
               data-testid='plugin-upload-jar-hint'

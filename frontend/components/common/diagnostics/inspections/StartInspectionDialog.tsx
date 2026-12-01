@@ -26,6 +26,7 @@ import {Button} from '@/components/arc/button/button';
 import {Dialog, DialogContent} from '@/components/arc/dialog/dialog';
 import {NumberField} from '@/components/arc/number-field/number-field';
 import {HelpHint} from '@/components/common/HelpHint';
+import {HelpPopover} from '@/components/common/layout/HelpPopover';
 import services from '@/lib/services';
 import type {
   DiagnosticsClusterOption,
@@ -146,7 +147,7 @@ export function StartInspectionDialog({
           <NumberField
             label={t('lookbackField')}
             labelAddon={
-              <HelpHint
+              <HelpPopover
                 label={t('lookbackField')}
                 content={t('lookbackHint')}
                 data-testid='inspection-lookback-hint'

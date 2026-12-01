@@ -69,9 +69,8 @@ import {
 } from '@/components/ui/table';
 import {Tabs, TabsContent, TabsList, TabsTrigger} from '@/components/ui/tabs';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
-import {HelpHint} from '@/components/common/HelpHint';
 import {PreviewDataTable} from './PreviewDataTable';
-import {TableLoadingBar} from '@/components/common/layout';
+import {HelpPopover, TableLoadingBar} from '@/components/common/layout';
 import {
   ResizablePanel,
   ResizablePanels,
@@ -2395,7 +2394,7 @@ export function CheckpointInspectDialog({
                           <span className='text-xs font-semibold text-foreground'>
                             {t('manualSpecifyConnector')}
                           </span>
-                          <HelpHint
+                          <HelpPopover
                             label={t('manualSpecifyConnector')}
                             content={t('manualSpecifyConnectorDesc')}
                             data-testid='checkpoint-manual-connector-hint'

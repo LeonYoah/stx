@@ -24,7 +24,7 @@ import {toast} from '@/lib/toast';
 import {Button} from '@/components/arc/button/button';
 import {Dialog, DialogContent} from '@/components/arc/dialog/dialog';
 import {Switch} from '@/components/arc/switch/switch';
-import {HelpHint} from '@/components/common/HelpHint';
+import {HelpPopover} from '@/components/common/layout/HelpPopover';
 import {NumberField} from '@/components/arc/number-field/number-field';
 import {ConfirmDialog} from '@/components/common/layout/ConfirmDialog';
 import services from '@/lib/services';
@@ -219,7 +219,7 @@ export function JobCleanupSettingsDialog({
                   disabled={busy}
                   data-testid='job-cleanup-enabled'
                 />
-                <HelpHint label={t('enabled')} content={t('enabledHint')} />
+                <HelpPopover label={t('enabled')} content={t('enabledHint')} />
               </div>
               <JobCleanupRuleFields
                 value={form}

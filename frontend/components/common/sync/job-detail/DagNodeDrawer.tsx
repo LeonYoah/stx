@@ -28,7 +28,6 @@ import {Input} from '@/components/ui/input';
 import {Popover, PopoverContent, PopoverTrigger} from '@/components/ui/popover';
 import {Table, TableBody, TableCell, TableHead, TableHeader, TableRow} from '@/components/ui/table';
 import {Tabs, TabsContent, TabsList, TabsTrigger} from '@/components/arc/tabs/tabs';
-import {HelpHint} from '@/components/common/HelpHint';
 import {HelpPopover} from '@/components/common/layout';
 import {cn} from '@/lib/utils';
 import type {SyncSinkSaveModePreviewTable} from '@/lib/services/sync';
@@ -352,7 +351,7 @@ export function DagNodeDrawer({
                 />
               ) : null}
               {schemaHint ? (
-                <HelpHint side='left' label={t('tab.schema')} content={schemaHint} data-testid='dag-node-schema-hint' />
+                <HelpPopover side='left' label={t('tab.schema')} content={schemaHint} data-testid='dag-node-schema-hint' />
               ) : null}
             </div>
           ) : null}
@@ -457,7 +456,7 @@ export function DagNodeDrawer({
                   <TablePicker tables={vertex.tablePaths} value={table} onChange={setTable} />
                 </div>
               ) : null}
-              <HelpHint
+              <HelpPopover
                 side='left'
                 label={t('tab.plan')}
                 content={runtime ? t('planReadonlyHint') : t('planPreviewHint')}

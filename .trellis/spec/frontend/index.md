@@ -51,7 +51,7 @@ STX 控制台为 **Next.js 15**（App Router）应用，使用 **React 19**、**
    - 2–5 个短选项用 Arc `SegmentedControl`（不塞进 `Select`）；≥6 项或动态增长项用 Arc `Select` / `Combobox`；动作集合用 `DropdownMenu`。
    - 高危/不可逆确认用居中 `AlertDialog`（写清影响对象与具名动作按钮）；编辑表单离开统一走 `DirtyCloseDialog` / `UnsavedChangesDialog` 脏态拦截。
 5. **反噪音与高信噪比展示（Anti-Noise Display，原则 1 在展示侧的延伸）**
-   - 严禁在列表或卡片顶部堆砌无交互价值的静态长说明；帮助文案收进 `Tooltip`、`HelpHint` 或场景化 `EmptyState`。
+   - 严禁在列表或卡片顶部堆砌无交互价值的静态长说明；各类描述、提示与长文案严格遵循 [UI 约定](./ui-conventions.md) §3「描述与提示全局标准」（能自解释不写提示、底部说明与 `?` 不重复、影响填写的规则不藏进 `?`、≤35 字走 `HelpHint`/`Tooltip`，多段走 `HelpPopover`，单行截断走 `TruncatedText`，只读长文走 `ExpandableTextPanel`）。
    - 禁止在单屏内无脑平铺过多平级 Tab 或重型子表；一级 Tab 控制在合理数量，关联子域用内部 `SegmentedControl` 分段隔离。
    - 禁止仅按当前页数据拼凑与总数矛盾的状态计数。
 6. **原子信息完整与数值稳态（Atomic Integrity & Tabular Numerics）**

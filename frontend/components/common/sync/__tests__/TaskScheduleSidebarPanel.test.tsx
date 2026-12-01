@@ -143,23 +143,19 @@ describe('TaskScheduleSidebarPanel', () => {
       expect(screen.getByRole('button', {name: /更新节点/})).toBeTruthy();
     });
     const ws = zh.workbenchStudio as unknown as Record<string, string>;
-    // 生产建议收进 HelpHint；「轻量」Badge 仍保留；保存规则仍按状态显示
-    // Production advice lives in HelpHint; Lightweight badge remains; save rule stays conditional
     expect(screen.getByTestId('schedule-production-notice')).toBeTruthy();
     expect(screen.queryByText(ws.scheduleProductionNoticeDesc)).toBeNull();
     expect(screen.queryByText(ws.scheduleUnsavedHint)).toBeNull();
     expect(screen.queryByText(ws.dolphinBuiltinLocked)).toBeNull();
     expect(screen.getByText(ws.scheduleLightweightBadge)).toBeTruthy();
-    // 绑定 Dolphin 时开关禁用 / Switch is disabled while bound to Dolphin
     expect(screen.getByRole('switch').hasAttribute('disabled')).toBe(true);
 
     rerender(renderPanel(true));
     const unsavedHint = screen.getByText(ws.scheduleUnsavedHint);
-    // 未保存提示允许换行，不截断 / The unsaved hint wraps instead of truncating
     expect(unsavedHint.className).not.toContain('truncate');
   });
 
-  it('opens the lightweight badge and locked switch tooltips via keyboard focus', async () => {
+  it('opens the schedule help popover and locked switch tooltip', async () => {
     render(
       <NextIntlClientProvider locale='zh' messages={zh}>
         <TaskScheduleSidebarPanel
@@ -175,17 +171,11 @@ describe('TaskScheduleSidebarPanel', () => {
     });
     const ws = zh.workbenchStudio as unknown as Record<string, string>;
 
-    // 「轻量」Badge 包在 button 里，可访问名称就是可见文字；聚焦后弹出生产调度建议
-    // The "Lightweight" badge sits in a button named by its visible text; focus opens the production advice
-    const badgeButton = screen.getByRole('button', {name: ws.scheduleLightweightBadge});
-    expect(badgeButton.getAttribute('type')).toBe('button');
-    fireEvent.focus(badgeButton);
+    fireEvent.click(screen.getByTestId('schedule-production-notice'));
     await waitFor(() => {
       expect(screen.getAllByText(ws.scheduleLightweightBadgeHint).length).toBeGreaterThan(0);
     });
 
-    // 已绑定 Dolphin 时禁用开关外层 span 可聚焦，聚焦后弹出锁定原因
-    // While bound to Dolphin the disabled switch's wrapper is focusable and opens the lock reason
     const switchWrapper = screen.getByRole('switch').parentElement as HTMLElement;
     expect(switchWrapper.getAttribute('tabindex')).toBe('0');
     fireEvent.focus(switchWrapper);

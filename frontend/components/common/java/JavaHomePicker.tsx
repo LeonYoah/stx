@@ -21,10 +21,9 @@ import {useEffect, useMemo, useRef, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {Loader2} from 'lucide-react';
 
-import {HelpHint} from '@/components/common/HelpHint';
 import {Input} from '@/components/arc/input/input';
 import {Select} from '@/components/arc/select/select';
-import {SoftChip} from '@/components/common/layout';
+import {HelpPopover, SoftChip} from '@/components/common/layout';
 import services from '@/lib/services';
 import type {JavaRuntimeCandidate} from '@/lib/services/installer/types';
 import {
@@ -304,7 +303,7 @@ export function JavaHomePicker({
           >
             {t('javaHome.label')}
           </label>
-          <HelpHint label={t('javaHome.label')} content={t('javaHome.help')} />
+          <HelpPopover label={t('javaHome.label')} content={t('javaHome.help')} />
           {renderBadge()}
           {loading && (
             <Loader2 className='h-3 w-3 animate-spin text-muted-foreground' />

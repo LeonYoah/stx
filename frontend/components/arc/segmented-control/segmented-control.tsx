@@ -45,6 +45,7 @@ export interface SegmentedControlProps {
   value: string;
   onValueChange: (value: string) => void;
   label?: string;
+  disabled?: boolean;
   /** Called when the pointer or focus reaches an option, before it is chosen. Use it to start loading what that option shows. */
   onOptionIntent?: (value: string) => void;
   className?: string;
@@ -61,7 +62,7 @@ export interface SegmentedControlProps {
   layoutGroup?: string;
 }
 
-export default function SegmentedControl({ options, value, onValueChange, label, onOptionIntent, className, layoutGroup }: SegmentedControlProps) {
+export default function SegmentedControl({ options, value, onValueChange, label, disabled = false, onOptionIntent, className, layoutGroup }: SegmentedControlProps) {
   const id = useId();
   const reduced = useReducedMotion();
   const track = useRef<HTMLDivElement>(null);
@@ -107,9 +108,9 @@ export default function SegmentedControl({ options, value, onValueChange, label,
     track.current?.querySelector<HTMLElement>(`[data-value="${CSS.escape(options[target].value)}"]`)?.focus({ preventScroll: true });
   };
 
-  return <div className={`${styles.root} ${className ?? ""}`} role="group" aria-label={label}>
+  return <div className={`${styles.root} ${className ?? ""}`} role="group" aria-label={label} aria-disabled={disabled || undefined} data-disabled={disabled || undefined}>
     <LayoutGroup id={layoutGroup ?? id}><motion.div ref={track} layoutScroll className={styles.track}>
-      {options.map((option, index) => <button key={option.value} id={`${id}-${option.value}`} className={styles.button} type="button" data-value={option.value} data-testid={option.testId} aria-pressed={value === option.value} aria-label={option.ariaLabel} tabIndex={index === selectedIndex ? 0 : -1} onClick={() => onValueChange(option.value)} onKeyDown={onKeyDown} onPointerEnter={onOptionIntent ? () => onOptionIntent(option.value) : undefined} onFocus={onOptionIntent ? () => onOptionIntent(option.value) : undefined}>
+      {options.map((option, index) => <button key={option.value} id={`${id}-${option.value}`} className={styles.button} type="button" disabled={disabled} data-value={option.value} data-testid={option.testId} aria-pressed={value === option.value} aria-label={option.ariaLabel} tabIndex={index === selectedIndex ? 0 : -1} onClick={() => onValueChange(option.value)} onKeyDown={onKeyDown} onPointerEnter={onOptionIntent ? () => onOptionIntent(option.value) : undefined} onFocus={onOptionIntent ? () => onOptionIntent(option.value) : undefined}>
         {value === option.value && <motion.span className={styles.selection} layoutId="selection" layoutDependency={value} transition={reduced ? { duration: 0 } : motionTokens.spring.morph} aria-hidden="true" />}
         <span className={styles.label}>{option.label}{option.accessory}</span>
       </button>)}

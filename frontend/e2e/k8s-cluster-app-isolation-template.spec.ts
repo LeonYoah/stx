@@ -632,7 +632,10 @@ test.describe('k8s cluster discovery & application isolation boundaries', () => 
         .getByTestId('k8s-app-external-cm-input-listbox')
         .getByRole('option', {name: 'team-custom-cm'}),
     ).toBeVisible();
-    await extCmInput.press('Escape');
+    await page.getByTestId('k8s-app-external-cm-input-toggle').click();
+    await expect(
+      page.getByTestId('k8s-app-external-cm-input-listbox'),
+    ).toHaveCount(0);
 
     await page.getByTestId('k8s-app-submit-btn').click();
     await expect(page.getByTestId('k8s-app-template-dialog')).toHaveCount(0);
@@ -661,6 +664,7 @@ test.describe('k8s cluster discovery & application isolation boundaries', () => 
       .getByTestId('cluster-configs-edit-content')
       .fill('seatunnel:\n  engine:\n    checkpoint:\n      interval: 30000\n');
     await page.getByTestId('cluster-configs-save-primary').click();
+    await expect(page.getByTestId('cluster-configs-edit-content')).toHaveCount(0);
 
     await drawer.getByRole('button', {name: /^(概要|Overview)$/i}).click();
     await expect(

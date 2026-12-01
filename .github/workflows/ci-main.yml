@@ -106,6 +106,9 @@ jobs:
         run: |
           scripts=(install/*.sh install/bin/*.sh scripts/check-release-asset-globs.sh
             scripts/check-k8s-manifests-schema.sh
+            scripts/lib/upgrade-verify-common.sh scripts/test-upgrade-verify-common.sh
+            scripts/ci-helm-kind-smoke.sh scripts/e2e/run-real-k8s-engine.sh
+            scripts/test-e2e-scope-routing.sh
             scripts/test-release-download-lib.sh scripts/test-yaml-set-differential.sh scripts/release-deps-publish.sh
             scripts/test-release-deps.sh scripts/ci-install-smoke.sh scripts/test-offline-bundle.sh
             scripts/smoke-offline-bundle.sh scripts/e2e/run-seatunnel-metrics-real.sh
@@ -139,6 +142,12 @@ jobs:
 
       - name: release-deps publisher tests
         run: bash scripts/test-release-deps.sh
+
+      - name: upgrade-verify-common tests
+        run: bash scripts/test-upgrade-verify-common.sh
+
+      - name: e2e scope routing tests
+        run: bash scripts/test-e2e-scope-routing.sh
 
   install-smoke:
     name: Install Smoke no-python3 (${{ matrix.mode }})

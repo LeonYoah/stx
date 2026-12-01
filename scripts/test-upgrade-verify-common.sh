@@ -40,7 +40,7 @@ import sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 port_file = sys.argv[1]
-state = {"channels": [], "folders": []}
+state = {"channels": [], "folders": [], "flaky_frontend_hits": 0}
 
 class Handler(BaseHTTPRequestHandler):
     def _send(self, code, payload, extra_headers=None):
@@ -68,6 +68,13 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self.path == "/login":
             self._send(200, {"page": "login"})
+            return
+        if self.path in ("/flaky-frontend", "/flaky-frontend/"):
+            state["flaky_frontend_hits"] += 1
+            if state["flaky_frontend_hits"] <= 2:
+                self._send(503, {"error_msg": "starting"})
+            else:
+                self._send(200, {"page": "ready"})
             return
         if self.path == "/api/v1/version":
             self._send(200, {"error_msg": "", "data": {"version": "1.9.0-ci.42"}})
@@ -278,6 +285,15 @@ API_BASE="$saved_api_base"
 wait_for_version "1.9.0-ci.42" 10
 wait_for_version "v1.9.0-ci.42" 10
 echo "[PASS] wait_for_version accepts normalized and v-prefixed versions"
+
+wait_for_frontend "http://127.0.0.1:${SERVER_PORT}/flaky-frontend" 10
+echo "[PASS] wait_for_frontend retries until HTTP 200"
+
+if wait_for_frontend "http://127.0.0.1:${CLOSED_PORT}" 1; then
+  echo "[FAIL] wait_for_frontend should return non-zero when port is closed" >&2
+  exit 1
+fi
+echo "[PASS] wait_for_frontend returns non-zero on timeout"
 
 start_webhook_sink "$SINK_PORT" "$SINK_LOG"
 curl -fsS -X POST -d '{"probe":true}' "http://127.0.0.1:${SINK_PORT}/notify" >/dev/null

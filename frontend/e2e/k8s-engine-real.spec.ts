@@ -182,7 +182,14 @@ interface DiagnosticStepData {
 interface DiagnosticArtifactData {
   name?: string;
   path?: string;
+  size?: number;
   size_bytes?: number;
+  media_type?: string;
+}
+
+interface DiagnosticArtifactListData {
+  items?: DiagnosticArtifactData[];
+  total?: number;
 }
 
 interface K8sAppRunSummary {
@@ -1166,10 +1173,11 @@ test.describe.serial('Kubernetes Real SeaTunnel Engine E2E', () => {
     const artifactsResp = await request.get(
       `${baseURL}/api/v1/diagnostics/tasks/${diagTask.id}/artifacts`,
     );
-    const artifacts = await readEnvelope<DiagnosticArtifactData[]>(
+    const artifactsData = await readEnvelope<DiagnosticArtifactListData>(
       artifactsResp,
       'list diagnostic task artifacts',
     );
+    const artifacts = artifactsData.items ?? [];
     const artifactPaths = artifacts.map((art) => art.path ?? '');
     expect(artifactPaths).toContain('config-snapshot.json');
     expect(artifactPaths).toContain('error-context.json');

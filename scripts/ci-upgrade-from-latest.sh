@@ -416,8 +416,9 @@ systemd_active() {
 assert_generic() {
   log "assertions: generic"
 
-  assert_common_post_upgrade "$TARGET" "$FRONTEND_URL"
   assert_true "systemd active" systemd_active
+  wait_for_frontend "$FRONTEND_URL" 60 || true
+  assert_common_post_upgrade "$TARGET" "$FRONTEND_URL"
 
   local post_build
   post_build="$(sudo -n cat "$INSTALL_DIR/frontend/.next/BUILD_ID" 2>/dev/null || true)"

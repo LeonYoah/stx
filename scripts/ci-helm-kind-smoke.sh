@@ -337,6 +337,44 @@ docker_pull_with_retry() {
   return 1
 }
 
+kind_load_images_containerd() {
+  local platform="${KIND_IMAGE_PLATFORM:-linux/amd64}"
+  local nodes=()
+  local node
+  while IFS= read -r node; do
+    [[ -n "$node" ]] && nodes+=("$node")
+  done < <(kind get nodes --name "$KIND_CLUSTER_NAME")
+  ((${#nodes[@]} > 0)) || die "no kind nodes found for cluster $KIND_CLUSTER_NAME"
+
+  local img archive
+  for img in "$@"; do
+    archive="$WORK_DIR/kind-image.tar"
+    rm -f "$archive"
+    if ! docker save --platform "$platform" -o "$archive" "$img" 2>/dev/null; then
+      docker save -o "$archive" "$img"
+    fi
+    if ! kind load image-archive "$archive" --name "$KIND_CLUSTER_NAME"; then
+      log "kind load image-archive failed for $img; importing via ctr --platform $platform"
+      for node in "${nodes[@]}"; do
+        docker exec --privileged -i "$node" \
+          ctr --namespace=k8s.io images import --platform "$platform" --digests --snapshotter=overlayfs - <"$archive"
+      done
+    fi
+    rm -f "$archive"
+  done
+}
+
+kind_load_images() {
+  if docker info --format '{{.DriverStatus}}' 2>/dev/null | grep -q 'io.containerd.snapshotter'; then
+    kind_load_images_containerd "$@"
+    return 0
+  fi
+  if ! kind load docker-image --name "$KIND_CLUSTER_NAME" "$@"; then
+    log "kind load docker-image failed; retrying with single-platform image archive import"
+    kind_load_images_containerd "$@"
+  fi
+}
+
 extract_file_from_image() {
   local image="$1"
   local src_path="$2"
@@ -623,7 +661,7 @@ wait_for_ext_agent_version() {
 run_leg_a() {
   log "=== Leg A: split + SQLite PVC + local cluster + external VM agent + helm upgrade ($FROM_VER -> $TARGET_VER) ==="
 
-  kind load docker-image --name "$KIND_CLUSTER_NAME" \
+  kind_load_images \
     "$FROM_BACKEND_IMAGE" \
     "$FROM_FRONTEND_IMAGE" \
     "${TARGET_IMAGE_REGISTRY}/stx-backend:${TARGET_IMAGE_TAG}" \
@@ -870,7 +908,7 @@ run_leg_b() {
 
   local pg_image="postgres:16-alpine"
   docker_pull_with_retry "$pg_image" || die "failed to pull $pg_image"
-  kind load docker-image --name "$KIND_CLUSTER_NAME" \
+  kind_load_images \
     "$pg_image" \
     "${TARGET_IMAGE_REGISTRY}/stx-all-in-one:${TARGET_IMAGE_TAG}"
 
@@ -902,6 +940,7 @@ run_leg_b() {
     bash -c "kubectl -n '$LEG_B_NS' get pod '$aio_pod' -o json | jq -e '.status.initContainerStatuses[]? | select(.name==\"wait-for-postgresql\" and .state.terminated.exitCode==0)' >/dev/null"
 
   wait_for_version "$TARGET_VER" 180
+  wait_for_frontend "$FRONTEND_URL" 60 || true
 
   local health_code fe_code
   health_code="$(curl -sS -o /dev/null -w '%{http_code}' "${API_BASE}/health" 2>/dev/null || true)"

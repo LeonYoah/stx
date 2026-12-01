@@ -198,6 +198,27 @@ wait_for_version() {
   done
 }
 
+wait_for_frontend() {
+  local url="${1:-$FRONTEND_URL}"
+  local timeout="${2:-60}"
+  local start now code
+  start="$(date +%s)"
+  while true; do
+    code="$(curl -sS --connect-timeout 3 -o /dev/null -w '%{http_code}' -L "${url%/}/" 2>/dev/null || true)"
+    code="${code:-000}"
+    if [[ "$code" == "200" ]]; then
+      log "frontend ready at ${url%/}/ (HTTP 200)"
+      return 0
+    fi
+    now="$(date +%s)"
+    if ((now - start >= timeout)); then
+      log "frontend not ready at ${url%/}/ within ${timeout}s (last HTTP ${code})"
+      return 1
+    fi
+    sleep "$WAIT_POLL_INTERVAL"
+  done
+}
+
 cli_login() {
   local password="${1:-$ADMIN_PASSWORD}"
   local user="${2:-$ADMIN_USER}"

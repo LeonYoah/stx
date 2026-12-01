@@ -225,7 +225,29 @@
 }
 
 .listCol[data-mcols='alerts'] :is(.row, .rowHead) {
-  --cols: 24px 110px minmax(0, 1.6fr) 84px 88px minmax(0, 1fr) 96px 148px;
+  --cols: 24px 96px minmax(0, 1.8fr) 76px 76px minmax(0, 1fr) 84px 40px;
+}
+
+.split:has(> .rail[data-state='open'])
+  .listCol[data-mcols='alerts']
+  :is(.row, .rowHead) {
+  --cols: 24px 92px minmax(0, 1.8fr) 74px minmax(0, 1fr) 80px 36px;
+}
+
+.split:has(> .rail[data-state='open'])
+  .listCol[data-mcols='alerts']
+  :is(.row, .rowHead)
+  > :nth-child(5) {
+  display: none;
+}
+
+@media (max-width: 960px) {
+  .listCol[data-mcols='alerts'] :is(.row, .rowHead) {
+    --cols: 24px 92px minmax(0, 1.8fr) 74px minmax(0, 1fr) 80px 36px;
+  }
+  .listCol[data-mcols='alerts'] :is(.row, .rowHead) > :nth-child(5) {
+    display: none;
+  }
 }
 
 /* 投递记录：告警 / 渠道 / 事件 / 状态 / 尝试 / 响应 / 时间 / 错误。

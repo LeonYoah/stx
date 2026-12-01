@@ -13,8 +13,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+locale: zh
+
 image:
-  registry: ghcr.io/leonyoah
+  mirror: ""
+  registry: ""
   backend: stx-backend
   frontend: stx-frontend
   allInOne: stx-all-in-one
@@ -42,7 +45,7 @@ persistence:
   existingClaim: ""
 
 database:
-  type: sqlite
+  type: ""
   host: ""
   port: 0
   name: stx
@@ -51,9 +54,9 @@ database:
   passwordKey: password
 
 mysql:
-  enabled: false
+  enabled: null
   image:
-    repository: mysql
+    repository: ""
     tag: "8.4"
     pullPolicy: IfNotPresent
   auth:
@@ -68,7 +71,7 @@ mysql:
 postgresql:
   enabled: false
   image:
-    repository: postgres
+    repository: ""
     tag: "16-alpine"
     pullPolicy: IfNotPresent
   auth:
@@ -112,7 +115,7 @@ ingress:
 rbac:
   create: true
   targetNamespaces: []
-  allowDelete: false
+  allowDelete: true
   allowSecrets: false
   allowApplication: false
 

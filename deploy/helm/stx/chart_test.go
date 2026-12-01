@@ -19,7 +19,10 @@ package stx
 
 import (
 	"fmt"
+	"io/fs"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -132,12 +135,12 @@ func TestChartRBACMatchesGoMinimalRules(t *testing.T) {
 	if len(managerRoles) != 2 {
 		t.Fatalf("expected 2 manager Roles, got %d", len(managerRoles))
 	}
-	want := expectedRules(t, k8s.MinimalRBACOptions{})
+	want := expectedRules(t, k8s.MinimalRBACOptions{IncludeDeleteRules: true})
 	nss := map[string]bool{}
 	for _, r := range managerRoles {
 		nss[r.Metadata.Namespace] = true
 		if !reflect.DeepEqual(r.Rules, want) {
-			t.Fatalf("role %s/%s rules mismatch with RenderMinimalRBACYAMLWithOptions defaults", r.Metadata.Namespace, r.Metadata.Name)
+			t.Fatalf("role %s/%s rules mismatch with RenderMinimalRBACYAMLWithOptions default allowDelete=true", r.Metadata.Namespace, r.Metadata.Name)
 		}
 	}
 	if !nss["seatunnel-e2e-session"] || !nss["stx-team"] {
@@ -155,6 +158,16 @@ func TestChartRBACMatchesGoMinimalRules(t *testing.T) {
 		if len(b.Subjects) != 1 || b.Subjects[0].Kind != "ServiceAccount" || b.Subjects[0].Namespace != "stx" {
 			t.Fatalf("RoleBinding subject must be the release-namespace ServiceAccount: %+v", b.Subjects)
 		}
+	}
+
+	noDeleteOut := renderChart(t, "--set", "rbac.allowDelete=false")
+	noDeleteRoles := rolesOf(parseDocs(t, noDeleteOut))
+	if len(noDeleteRoles) != 1 {
+		t.Fatalf("expected 1 Role when allowDelete=false, got %d", len(noDeleteRoles))
+	}
+	wantMinimal := expectedRules(t, k8s.MinimalRBACOptions{})
+	if !reflect.DeepEqual(noDeleteRoles[0].Rules, wantMinimal) {
+		t.Fatal("role rules mismatch with RenderMinimalRBACYAMLWithOptions when rbac.allowDelete=false")
 	}
 }
 
@@ -343,7 +356,7 @@ func TestChartPersistenceMounts(t *testing.T) {
 }
 
 func TestChartBuiltinMySQL(t *testing.T) {
-	body := renderChart(t, "--set", "mysql.enabled=true")
+	body := renderChart(t)
 	for kind, name := range map[string]string{
 		"StatefulSet":           "stx-mysql",
 		"Service":               "stx-mysql",
@@ -351,7 +364,7 @@ func TestChartBuiltinMySQL(t *testing.T) {
 		"PersistentVolumeClaim": "stx-mysql-data",
 	} {
 		if findDocMap(t, body, kind, name) == nil {
-			t.Fatalf("%s %s not rendered", kind, name)
+			t.Fatalf("%s %s not rendered by default", kind, name)
 		}
 	}
 	svc := findDocMap(t, body, "Service", "stx-mysql")
@@ -368,7 +381,15 @@ func TestChartBuiltinMySQL(t *testing.T) {
 		t.Fatal("mysql secret missing password")
 	}
 	podSpec := podSpecOf(t, findDocMap(t, body, "StatefulSet", "stx-mysql"))
-	env := envMapOf(t, containerOf(t, podSpec, "containers"))
+	mysqlContainer := containerOf(t, podSpec, "containers")
+	if got := mysqlContainer["image"]; got != "mysql:8.4" {
+		t.Fatalf("default mysql image = %v, want mysql:8.4", got)
+	}
+	mysqlMounts := mountsOf(t, mysqlContainer)
+	if mysqlMounts["/var/lib/mysql"] != "mysql" {
+		t.Fatalf("mysql /var/lib/mysql subPath = %q, want mysql", mysqlMounts["/var/lib/mysql"])
+	}
+	env := envMapOf(t, mysqlContainer)
 	if env["MYSQL_ROOT_PASSWORD"] != "secret:stx-mysql/root-password" || env["MYSQL_PASSWORD"] != "secret:stx-mysql/password" {
 		t.Fatalf("mysql env secret refs wrong: %v", env)
 	}
@@ -396,6 +417,34 @@ func TestChartBuiltinMySQL(t *testing.T) {
 	}
 	if dig(inits[0], "name") != "wait-for-mysql" {
 		t.Fatalf("initContainer name = %v, want wait-for-mysql", dig(inits[0], "name"))
+	}
+}
+
+func TestChartSQLiteOptOut(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{"database.type=sqlite", []string{"--set", "database.type=sqlite"}},
+		{"mysql.enabled=false", []string{"--set", "mysql.enabled=false"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := renderChart(t, tc.args...)
+			if findDocMap(t, body, "StatefulSet", "stx-mysql") != nil {
+				t.Fatal("sqlite mode must not render stx-mysql StatefulSet")
+			}
+			if findDocMap(t, body, "StatefulSet", "stx-postgresql") != nil {
+				t.Fatal("sqlite mode must not render stx-postgresql StatefulSet")
+			}
+			bePod := podSpecOf(t, findDocMap(t, body, "Deployment", "stx-backend"))
+			beEnv := envMapOf(t, containerOf(t, bePod, "containers"))
+			if _, ok := beEnv["STX_DATABASE_TYPE"]; ok {
+				t.Fatalf("sqlite mode must not emit STX_DATABASE_TYPE, got %v", beEnv)
+			}
+			if inits, _ := bePod["initContainers"].([]interface{}); len(inits) != 0 {
+				t.Fatalf("sqlite mode must not emit db wait initContainers, got %d", len(inits))
+			}
+		})
 	}
 }
 
@@ -474,7 +523,11 @@ func TestChartValidationFailures(t *testing.T) {
 		{"both builtin", []string{"--set", "mysql.enabled=true", "--set", "postgresql.enabled=true"}, "cannot both be true"},
 		{"builtin with external host", []string{"--set", "mysql.enabled=true", "--set", "database.host=db.example.com"}, "must be empty"},
 		{"builtin with mismatched type", []string{"--set", "mysql.enabled=true", "--set", "database.type=postgres"}, "sqlite or mysql"},
-		{"external without host", []string{"--set", "database.type=postgres"}, "database.host is required"},
+		{"external postgres without host", []string{"--set", "database.type=postgres"}, "database.host is required"},
+		{"external mysql without host when builtin disabled", []string{"--set", "database.type=mysql", "--set", "mysql.enabled=false"}, "database.host is required"},
+		{"host without db type", []string{"--set", "database.host=db.example.com"}, "database.type must be mysql or postgres"},
+		{"invalid mirror", []string{"--set", "image.mirror=mars"}, "image.mirror"},
+		{"invalid locale", []string{"--set", "locale=fr"}, "locale"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			out, err := renderChartErr(t, tc.args...)
@@ -648,5 +701,179 @@ func TestChartGRPCExposureAndIngressAPI(t *testing.T) {
 
 	if out, err := renderChartErr(t, "--set", "grpc.service.type=InvalidType"); err == nil || !strings.Contains(out, "grpc.service.type") {
 		t.Fatalf("expected invalid grpc.service.type to fail validation, err=%v out=%s", err, out)
+	}
+}
+
+func TestChartImageMirrorAndOverrides(t *testing.T) {
+	cnMySQL := renderChart(t, "--set", "image.mirror=cn", "--set", "image.tag=1.6.0-beta.1")
+	beImg := containerOf(t, podSpecOf(t, findDocMap(t, cnMySQL, "Deployment", "stx-backend")), "containers")["image"]
+	feImg := containerOf(t, podSpecOf(t, findDocMap(t, cnMySQL, "Deployment", "stx-frontend")), "containers")["image"]
+	dbImg := containerOf(t, podSpecOf(t, findDocMap(t, cnMySQL, "StatefulSet", "stx-mysql")), "containers")["image"]
+	if beImg != "swr.cn-east-3.myhuaweicloud.com/stx/stx-backend:1.6.0-beta.1" {
+		t.Fatalf("cn backend image = %v", beImg)
+	}
+	if feImg != "swr.cn-east-3.myhuaweicloud.com/stx/stx-frontend:1.6.0-beta.1" {
+		t.Fatalf("cn frontend image = %v", feImg)
+	}
+	if dbImg != "swr.cn-east-3.myhuaweicloud.com/stx/mysql:8.4" {
+		t.Fatalf("cn mysql image = %v", dbImg)
+	}
+
+	cnPG := renderChart(t, "--set", "image.mirror=cn", "--set", "postgresql.enabled=true")
+	if findDocMap(t, cnPG, "StatefulSet", "stx-mysql") != nil {
+		t.Fatal("enabling postgresql must automatically disable default built-in mysql")
+	}
+	pgImg := containerOf(t, podSpecOf(t, findDocMap(t, cnPG, "StatefulSet", "stx-postgresql")), "containers")["image"]
+	if pgImg != "swr.cn-east-3.myhuaweicloud.com/stx/postgres:16-alpine" {
+		t.Fatalf("cn postgresql image = %v", pgImg)
+	}
+
+	overrideBody := renderChart(t,
+		"--set", "image.mirror=cn",
+		"--set", "image.registry=registry.corp.local/stx",
+		"--set", "mysql.image.repository=registry.corp.local/db/mysql",
+		"--set", "image.tag=custom",
+	)
+	if got := containerOf(t, podSpecOf(t, findDocMap(t, overrideBody, "Deployment", "stx-backend")), "containers")["image"]; got != "registry.corp.local/stx/stx-backend:custom" {
+		t.Fatalf("explicit registry override failed: %v", got)
+	}
+	if got := containerOf(t, podSpecOf(t, findDocMap(t, overrideBody, "StatefulSet", "stx-mysql")), "containers")["image"]; got != "registry.corp.local/db/mysql:8.4" {
+		t.Fatalf("explicit mysql repository override failed: %v", got)
+	}
+}
+
+func TestChartWorkloadsInjectTimezone(t *testing.T) {
+	splitBody := renderChart(t, "--set", "timezone=UTC")
+	for kind, name := range map[string]string{
+		"Deployment":  "stx-backend",
+		"StatefulSet": "stx-mysql",
+	} {
+		env := envMapOf(t, containerOf(t, podSpecOf(t, findDocMap(t, splitBody, kind, name)), "containers"))
+		if env["TZ"] != "UTC" {
+			t.Fatalf("%s %s TZ = %q, want UTC", kind, name, env["TZ"])
+		}
+	}
+	feEnv := envMapOf(t, containerOf(t, podSpecOf(t, findDocMap(t, splitBody, "Deployment", "stx-frontend")), "containers"))
+	if feEnv["TZ"] != "UTC" {
+		t.Fatalf("Deployment stx-frontend TZ = %q, want UTC", feEnv["TZ"])
+	}
+
+	pgAioBody := renderChart(t, "--set", "allInOne.enabled=true", "--set", "postgresql.enabled=true", "--set", "timezone=Asia/Tokyo")
+	for kind, name := range map[string]string{
+		"Deployment":  "stx",
+		"StatefulSet": "stx-postgresql",
+	} {
+		env := envMapOf(t, containerOf(t, podSpecOf(t, findDocMap(t, pgAioBody, kind, name)), "containers"))
+		if env["TZ"] != "Asia/Tokyo" {
+			t.Fatalf("%s %s TZ = %q, want Asia/Tokyo", kind, name, env["TZ"])
+		}
+	}
+}
+
+func copyChartDir(t *testing.T, src, dst string) {
+	t.Helper()
+	err := filepath.WalkDir(src, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		rel, err := filepath.Rel(src, path)
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return os.MkdirAll(filepath.Join(dst, rel), 0o755)
+		}
+		if strings.HasSuffix(d.Name(), "_test.go") {
+			return nil
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(filepath.Join(dst, rel), data, 0o644)
+	})
+	if err != nil {
+		t.Fatalf("copy chart dir: %v", err)
+	}
+}
+
+func renderChartNotes(t *testing.T, args ...string) string {
+	t.Helper()
+	if _, err := exec.LookPath("helm"); err != nil {
+		t.Skip("helm binary not available")
+	}
+	tmpChart := filepath.Join(t.TempDir(), "stx")
+	copyChartDir(t, ".", tmpChart)
+	notesSrc, err := os.ReadFile(filepath.Join(tmpChart, "templates", "NOTES.txt"))
+	if err != nil {
+		t.Fatalf("read NOTES.txt: %v", err)
+	}
+	helperTpl := fmt.Sprintf("{{- define \"stx._testNotes\" -}}\n%s\n{{- end -}}\n", string(notesSrc))
+	if err := os.WriteFile(filepath.Join(tmpChart, "templates", "_notes_test.tpl"), []byte(helperTpl), 0o644); err != nil {
+		t.Fatalf("write _notes_test.tpl: %v", err)
+	}
+	wrapper := "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: notes-render\ndata:\n  notes: |-\n{{- include \"stx._testNotes\" . | nindent 4 }}\n"
+	if err := os.WriteFile(filepath.Join(tmpChart, "templates", "notes-render.yaml"), []byte(wrapper), 0o644); err != nil {
+		t.Fatalf("write notes-render.yaml: %v", err)
+	}
+	base := []string{"template", "stx", tmpChart, "-n", "stx", "--show-only", "templates/notes-render.yaml"}
+	out, err := exec.Command("helm", append(base, args...)...).CombinedOutput()
+	if err != nil {
+		t.Fatalf("helm template notes-render.yaml: %v\n%s", err, out)
+	}
+	doc := findDocMap(t, string(out), "ConfigMap", "notes-render")
+	if doc == nil {
+		t.Fatalf("notes-render ConfigMap not found in output:\n%s", string(out))
+	}
+	notes, _ := dig(doc, "data", "notes").(string)
+	return notes
+}
+
+func TestChartNotesLocaleAndAccessModes(t *testing.T) {
+	zhDefault := renderChartNotes(t)
+	for _, want := range []string{"STX 已部署完成", "内置 MySQL", "port-forward", "base64 -d; echo", "前后端分离"} {
+		if !strings.Contains(zhDefault, want) {
+			t.Fatalf("default zh NOTES missing %q:\n%s", want, zhDefault)
+		}
+	}
+
+	enNodePort := renderChartNotes(t,
+		"--set", "locale=en",
+		"--set", "service.type=NodePort",
+		"--set", "service.nodePort=30881",
+		"--set", "postgresql.enabled=true",
+	)
+	for _, want := range []string{"STX deployed.", "built-in PostgreSQL", "http://<NodeIP>:30881", "base64 -d; echo"} {
+		if !strings.Contains(enNodePort, want) {
+			t.Fatalf("en NodePort NOTES missing %q:\n%s", want, enNodePort)
+		}
+	}
+	if strings.Contains(enNodePort, "port-forward") {
+		t.Fatalf("NodePort NOTES should not instruct port-forward:\n%s", enNodePort)
+	}
+
+	zhIngress := renderChartNotes(t,
+		"--set", "ingress.enabled=true",
+		"--set", "ingress.host=stx.example.com",
+		"--set", "ingress.tls[0].secretName=stx-tls",
+		"--set", "database.type=sqlite",
+		"--set", "persistence.enabled=false",
+	)
+	for _, want := range []string{"https://stx.example.com", "SQLite", "emptyDir"} {
+		if !strings.Contains(zhIngress, want) {
+			t.Fatalf("zh Ingress+emptyDir NOTES missing %q:\n%s", want, zhIngress)
+		}
+	}
+
+	enLB := renderChartNotes(t,
+		"--set", "locale=en",
+		"--set", "service.type=LoadBalancer",
+		"--set", "grpc.service.type=NodePort",
+		"--set", "grpc.externalAddr=10.0.1.5:30890",
+	)
+	for _, want := range []string{"LoadBalancer", "EXTERNAL-IP", "stx-grpc", "10.0.1.5:30890"} {
+		if !strings.Contains(enLB, want) {
+			t.Fatalf("en LoadBalancer+gRPC NOTES missing %q:\n%s", want, enLB)
+		}
 	}
 }

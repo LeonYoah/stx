@@ -1020,13 +1020,6 @@ func (s *Service) collectK8sMetricsTargets(ctx context.Context, c *cluster.Clust
 	if err != nil {
 		return out
 	}
-	port := cfg.MetricsPort
-	if port <= 0 {
-		port = cfg.MasterHTTPPort
-	}
-	if port <= 0 {
-		port = 8080
-	}
 	path := strings.TrimSpace(cfg.MetricsPath)
 	if path == "" {
 		path = metricsPath
@@ -1064,7 +1057,9 @@ func (s *Service) collectK8sMetricsTargets(ctx context.Context, c *cluster.Clust
 		if _, dup := seenPod[podName]; dup {
 			continue
 		}
-		base, err := transport.PodBaseURL(ctx, podName, podIP, port)
+		podRole := normalizeK8sPodRole(pod, cfg)
+		podPort := cfg.EffectiveMetricsPortForRole(podRole)
+		base, err := transport.PodBaseURL(ctx, podName, podIP, podPort)
 		if err != nil {
 			continue
 		}

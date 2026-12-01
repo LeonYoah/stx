@@ -19,6 +19,7 @@ package cluster
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -36,6 +37,14 @@ import (
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
+	appsv1 "k8s.io/api/apps/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/kubernetes/fake"
+	"k8s.io/client-go/rest"
+	k8stesting "k8s.io/client-go/testing"
 )
 
 type deleteConfirmEnv struct {
@@ -195,7 +204,7 @@ func TestDeleteClusterRejectsExpiredOrReusedConfirmation(t *testing.T) {
 	if err := env.db.Where("owner_user_id = ?", env.user.ID).Order("id desc").First(&row).Error; err != nil {
 		t.Fatalf("load confirmation: %v", err)
 	}
-	expired := time.Now().Add(-time.Minute)
+	expired := time.Now().UTC().Add(-time.Minute)
 	if err := env.db.Model(&row).Update("expires_at", expired).Error; err != nil {
 		t.Fatalf("expire confirmation: %v", err)
 	}
@@ -315,9 +324,12 @@ func TestDeleteClusterConfirmationImpactDistinguishesK8sAndBareMetal(t *testing.
 		K8sHostID:      &hostID,
 		Config: ClusterConfig{
 			"kubernetes": map[string]any{
-				"host_id":           1,
-				"namespace":         "seatunnel",
-				"management_source": string(k8s.ManagementSourceAdopted),
+				"host_id":              1,
+				"namespace":            "seatunnel",
+				"management_source":    string(k8s.ManagementSourceAdopted),
+				"master_workload_name": "st-master",
+				"worker_workload_name": "st-worker",
+				"master_service_name":  "st-master-svc",
 			},
 		},
 	}
@@ -334,6 +346,15 @@ func TestDeleteClusterConfirmationImpactDistinguishesK8sAndBareMetal(t *testing.
 	}
 	if !strings.Contains(k8sAdoptedImpact, "解绑") || !strings.Contains(k8sAdoptedImpact, "STX Java Proxy") {
 		t.Fatalf("expected k8s adopted delete impact to describe unbinding and proxy cleanup, got %q", k8sAdoptedImpact)
+	}
+
+	k8sAdoptedForceResp := performClusterDeleteRequest(env.router, http.MethodDelete, fmt.Sprintf("/clusters/%d?force_delete=true", k8sAdopted.ID), "impact-k8s-adopt-force-1", "", true, "web")
+	if k8sAdoptedForceResp.Code != http.StatusPreconditionRequired {
+		t.Fatalf("expected 428 for k8s adopted force delete, got %d: %s", k8sAdoptedForceResp.Code, k8sAdoptedForceResp.Body.String())
+	}
+	k8sAdoptedForceImpact := parseConfirmationImpact(t, k8sAdoptedForceResp.Body.Bytes())
+	if !strings.Contains(k8sAdoptedForceImpact, "statefulset/st-master") || !strings.Contains(k8sAdoptedForceImpact, "service/st-master-svc") {
+		t.Fatalf("expected k8s adopted force delete impact to list exact target resources, got %q", k8sAdoptedForceImpact)
 	}
 
 	k8sAppTpl := &Cluster{
@@ -357,5 +378,81 @@ func TestDeleteClusterConfirmationImpactDistinguishesK8sAndBareMetal(t *testing.
 	}
 	if !strings.Contains(k8sAppTplImpact, "Application") {
 		t.Fatalf("expected k8s app template delete impact to mention Application template, got %q", k8sAppTplImpact)
+	}
+}
+
+func TestDeleteClusterK8sForceDeletePropagatesForbiddenAndPreservesRecord(t *testing.T) {
+	env := newDeleteConfirmEnv(t)
+	client := fake.NewSimpleClientset()
+	replicas := int32(1)
+	if _, err := client.AppsV1().StatefulSets("seatunnel").Create(t.Context(), &appsv1.StatefulSet{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "demo-master",
+			Namespace: "seatunnel",
+			Labels: map[string]string{
+				k8s.LabelManagedByKey:   k8s.LabelManagedByValue,
+				k8s.LabelClusterCodeKey: "demo",
+			},
+		},
+		Spec: appsv1.StatefulSetSpec{Replicas: &replicas},
+	}, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	client.PrependReactor("delete", "statefulsets", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewForbidden(appsv1.Resource("statefulsets"), "demo-master", fmt.Errorf("rbac denied"))
+	})
+	mgr := k8s.NewClientManagerWithFactory(
+		func(_ context.Context, _ uint) (*k8s.Credentials, error) {
+			return &k8s.Credentials{AuthMode: k8s.AuthModeToken, APIURL: "https://k8s.local", Token: "tok"}, nil
+		},
+		func(_ *rest.Config) (kubernetes.Interface, error) {
+			return client, nil
+		},
+	)
+	env.svc.k8sManager = mgr
+
+	hostID := uint(1)
+	k8sCluster := &Cluster{
+		Name:           "k8s-forbidden-del",
+		ClusterCode:    "demo",
+		DeploymentMode: DeploymentModeSeparated,
+		Status:         ClusterStatusRunning,
+		InfraType:      string(infra.TypeK8sSession),
+		K8sHostID:      &hostID,
+		Config: ClusterConfig{
+			"kubernetes": map[string]any{
+				"host_id":           1,
+				"namespace":         "seatunnel",
+				"management_source": string(k8s.ManagementSourceSTXDeployed),
+			},
+		},
+	}
+	if err := env.svc.repo.Create(t.Context(), k8sCluster); err != nil {
+		t.Fatalf("create k8s cluster: %v", err)
+	}
+
+	path := fmt.Sprintf("/clusters/%d?force_delete=true", k8sCluster.ID)
+	first := performClusterDeleteRequest(env.router, http.MethodDelete, path, "k8s-forbid-1", "", true, "web")
+	if first.Code != http.StatusPreconditionRequired {
+		t.Fatalf("expected 428, got %d: %s", first.Code, first.Body.String())
+	}
+	confirmID := parseConfirmationID(t, first.Body.Bytes())
+	second := performClusterDeleteRequest(env.router, http.MethodDelete, path, "k8s-forbid-1", confirmID, true, "web")
+	if second.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 Forbidden when K8s uninstall is denied, got %d: %s", second.Code, second.Body.String())
+	}
+	if _, err := env.svc.Get(t.Context(), k8sCluster.ID); err != nil {
+		t.Fatalf("cluster record must remain intact when K8s force delete fails: %v", err)
+	}
+
+	unbindPath := fmt.Sprintf("/clusters/%d", k8sCluster.ID)
+	unbindFirst := performClusterDeleteRequest(env.router, http.MethodDelete, unbindPath, "k8s-unbind-1", "", true, "web")
+	unbindConfirmID := parseConfirmationID(t, unbindFirst.Body.Bytes())
+	unbindSecond := performClusterDeleteRequest(env.router, http.MethodDelete, unbindPath, "k8s-unbind-1", unbindConfirmID, true, "web")
+	if unbindSecond.Code != http.StatusOK {
+		t.Fatalf("expected unbind without force_delete to succeed even without delete RBAC, got %d: %s", unbindSecond.Code, unbindSecond.Body.String())
+	}
+	if _, err := env.svc.Get(t.Context(), k8sCluster.ID); err == nil {
+		t.Fatal("cluster record should be deleted after unbind")
 	}
 }

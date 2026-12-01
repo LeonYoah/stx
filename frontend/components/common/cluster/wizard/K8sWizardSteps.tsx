@@ -19,7 +19,7 @@
 
 import {useCallback, useEffect, useState} from 'react';
 import {useTranslations} from 'next-intl';
-import {Layers, Server} from 'lucide-react';
+import {AlertTriangle, CheckCircle2, Layers, Server, XCircle} from 'lucide-react';
 import {Input} from '@/components/arc/input/input';
 import {Checkbox} from '@/components/arc/checkbox/checkbox';
 import {Button} from '@/components/arc/button/button';
@@ -644,9 +644,14 @@ export function K8sPrecheckContent({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const items = result?.items || [];
+  const failedCount = items.filter((item) => !item.passed || item.level === 'error').length;
+  const warningCount = items.filter((item) => item.passed && item.level === 'warning').length;
+  const passedCount = items.length - failedCount - warningCount;
+
   return (
     <div className='space-y-3' data-testid='k8s-precheck-step'>
-      <div className='flex items-center justify-between'>
+      <div className='flex flex-wrap items-center justify-between gap-2'>
         <p className='text-sm text-muted-foreground'>{t('cluster.k8s.precheckDesc')}</p>
         <Button
           size='sm'
@@ -658,20 +663,85 @@ export function K8sPrecheckContent({
           {running ? t('common.loading') : t('cluster.k8s.precheckRerun')}
         </Button>
       </div>
+      {result && items.length > 0 ? (
+        <div
+          className='flex flex-wrap items-center gap-2 text-xs'
+          data-testid='k8s-precheck-summary'
+        >
+          <SoftChip tone='emerald' className='tabular-nums'>
+            {t('cluster.k8s.precheckSummaryPassed', {count: passedCount})}
+          </SoftChip>
+          {warningCount > 0 ? (
+            <SoftChip tone='amber' className='tabular-nums'>
+              {t('cluster.k8s.precheckSummaryWarning', {count: warningCount})}
+            </SoftChip>
+          ) : null}
+          {failedCount > 0 ? (
+            <SoftChip tone='rose' className='tabular-nums'>
+              {t('cluster.k8s.precheckSummaryFailed', {count: failedCount})}
+            </SoftChip>
+          ) : null}
+        </div>
+      ) : null}
       {error ? <p className='text-xs text-destructive'>{error}</p> : null}
       <ul className='space-y-1.5'>
-        {(result?.items || []).map((item) => (
-          <li
-            key={item.name}
-            className={`rounded-md border px-3 py-2 text-xs ${
-              item.passed ? 'border-success/30 bg-success/5' : 'border-destructive/30 bg-destructive/5'
-            }`}
-            data-testid={`k8s-precheck-item-${item.name}`}
-          >
-            <span className='font-medium'>{item.name}</span>
-            <span className='ml-2 text-muted-foreground'>{item.message}</span>
-          </li>
-        ))}
+        {items.map((item) => {
+          const state =
+            !item.passed || item.level === 'error'
+              ? 'error'
+              : item.level === 'warning'
+                ? 'warning'
+                : 'passed';
+          const itemLabelKey = `cluster.k8s.precheckItems.${item.name}`;
+          const itemLabel = t.has(itemLabelKey) ? t(itemLabelKey) : item.name;
+          const rowToneClass =
+            state === 'error'
+              ? 'border-destructive/40 bg-destructive/10'
+              : state === 'warning'
+                ? 'border-amber-500/40 bg-amber-500/10'
+                : 'border-emerald-500/35 bg-emerald-500/10';
+          const statusChipTone =
+            state === 'error'
+              ? 'rose'
+              : state === 'warning'
+                ? 'amber'
+                : 'emerald';
+          const statusLabel =
+            state === 'error'
+              ? t('cluster.k8s.precheckStatusFailed')
+              : state === 'warning'
+                ? t('cluster.k8s.precheckStatusWarning')
+                : t('cluster.k8s.precheckStatusPassed');
+          return (
+            <li
+              key={item.name}
+              className={`flex items-start gap-2.5 rounded-md border px-3 py-2 text-xs ${rowToneClass}`}
+              data-testid={`k8s-precheck-item-${item.name}`}
+              data-status={state}
+            >
+              {state === 'error' ? (
+                <XCircle className='mt-0.5 size-4 shrink-0 text-destructive' aria-hidden />
+              ) : state === 'warning' ? (
+                <AlertTriangle
+                  className='mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400'
+                  aria-hidden
+                />
+              ) : (
+                <CheckCircle2
+                  className='mt-0.5 size-4 shrink-0 text-emerald-600 dark:text-emerald-400'
+                  aria-hidden
+                />
+              )}
+              <div className='min-w-0 flex-1 space-y-0.5'>
+                <div className='flex flex-wrap items-center gap-1.5'>
+                  <span className='font-medium text-foreground'>{itemLabel}</span>
+                  <SoftChip tone={statusChipTone}>{statusLabel}</SoftChip>
+                </div>
+                <p className='text-muted-foreground leading-relaxed'>{item.message}</p>
+              </div>
+            </li>
+          );
+        })}
       </ul>
       {result && !result.passed ? (
         <p className='text-xs font-medium text-destructive' data-testid='k8s-precheck-blocked'>

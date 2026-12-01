@@ -13,7 +13,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-{{- if and .Values.postgresql .Values.postgresql.enabled }}
+{{- if include "stx.postgresqlEnabled" . }}
 {{- if not .Values.postgresql.auth.existingSecret }}
 {{- $existing := lookup "v1" "Secret" .Release.Namespace (printf "%s-postgresql" (include "stx.fullname" .)) }}
 apiVersion: v1
@@ -86,7 +86,7 @@ spec:
       {{- end }}
       containers:
         - name: postgresql
-          image: "{{ .Values.postgresql.image.repository }}:{{ .Values.postgresql.image.tag }}"
+          image: "{{ include "stx.postgresqlImageRepository" . }}:{{ .Values.postgresql.image.tag }}"
           imagePullPolicy: {{ .Values.postgresql.image.pullPolicy }}
           ports:
             - name: postgresql

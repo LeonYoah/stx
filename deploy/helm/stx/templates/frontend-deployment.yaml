@@ -39,12 +39,14 @@ spec:
       {{- end }}
       containers:
         - name: frontend
-          image: "{{ .Values.image.registry }}/{{ .Values.image.frontend }}:{{ include "stx.imageTag" . }}"
+          image: "{{ include "stx.imageRegistry" . }}/{{ .Values.image.frontend }}:{{ include "stx.imageTag" . }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           ports:
             - name: web
               containerPort: 17880
           env:
+            - name: TZ
+              value: {{ .Values.timezone | default "Asia/Shanghai" | quote }}
             - name: HOSTNAME
               value: "0.0.0.0"
             - name: BACKEND_BASE_URL

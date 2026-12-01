@@ -87,6 +87,9 @@ const (
 	ClusterHealthReasonMemberSplitBrain  ClusterHealthReasonCode = "member_split_brain"
 	ClusterHealthReasonEngineNotReady    ClusterHealthReasonCode = "engine_not_ready"
 	ClusterHealthReasonProxyUnhealthy    ClusterHealthReasonCode = "proxy_unhealthy"
+	ClusterHealthReasonK8sPodsStarting   ClusterHealthReasonCode = "k8s_pods_starting"
+	ClusterHealthReasonK8sPodsNotReady   ClusterHealthReasonCode = "k8s_pods_not_ready"
+	ClusterHealthReasonK8sBootFailed     ClusterHealthReasonCode = "k8s_boot_failed"
 )
 
 type ClusterHealthReason struct {
@@ -618,6 +621,12 @@ func (s *Service) Delete(ctx context.Context, id uint, forceRemoveInstallDir boo
 		}
 	}
 
+	if cluster.IsKubernetes() && !cluster.IsK8sAppInstance() && !cluster.IsK8sAppTemplate() && forceRemoveInstallDir {
+		if err := s.UninstallK8sSession(ctx, cluster); err != nil {
+			return err
+		}
+	}
+
 	if s.onBeforeClusterDelete != nil {
 		s.onBeforeClusterDelete(ctx, id)
 	}
@@ -639,12 +648,6 @@ func (s *Service) Delete(ctx context.Context, id uint, forceRemoveInstallDir boo
 		} else {
 			if err := s.DeleteK8sJavaProxy(ctx, cluster); err != nil {
 				log.Printf("[cluster] delete k8s java proxy for cluster %d failed: %v\n", id, err)
-			}
-			cfg := cluster.K8sSessionConfig()
-			if cfg != nil && cfg.ManagementSource == k8s.ManagementSourceSTXDeployed && forceRemoveInstallDir {
-				if err := s.UninstallK8sSession(ctx, cluster); err != nil {
-					log.Printf("[cluster] uninstall k8s session for cluster %d failed: %v\n", id, err)
-				}
 			}
 		}
 	}

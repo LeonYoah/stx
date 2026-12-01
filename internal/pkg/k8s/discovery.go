@@ -23,9 +23,11 @@ import (
 	"sort"
 	"strings"
 
+	"gopkg.in/yaml.v3"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes"
 )
 
 type WorkloadSummary struct {
@@ -56,6 +58,9 @@ type DiscoveredCluster struct {
 	LabelSelector      string           `json:"label_selector,omitempty"`
 	MasterHTTPPort     int              `json:"master_http_port"`
 	HazelcastPort      int              `json:"hazelcast_port"`
+	MetricsPort        int              `json:"metrics_port,omitempty"`
+	WorkerMetricsPort  int              `json:"worker_metrics_port,omitempty"`
+	MetricsPath        string           `json:"metrics_path,omitempty"`
 
 	AlreadyAdopted     bool   `json:"already_adopted"`
 	AdoptedClusterID   uint   `json:"adopted_cluster_id,omitempty"`
@@ -462,7 +467,8 @@ func (d *Discoverer) Discover(ctx context.Context, hostID uint, namespace string
 	groups := map[string]*DiscoveredCluster{}
 	groupCodes := map[string]string{}
 	groupPodLabels := map[string][]map[string]string{}
-	addWorkload := func(summary *WorkloadSummary, labels, matchLabels, podLabels map[string]string, configMapName string) {
+	groupPorts := map[string]*discoveredContainerPorts{}
+	addWorkload := func(summary *WorkloadSummary, labels, matchLabels, podLabels map[string]string, configMapName string, ports []corev1.ContainerPort) {
 		role := workloadRole(summary.Name, labels, matchLabels, podLabels)
 		if role == "" {
 			return
@@ -482,9 +488,11 @@ func (d *Discoverer) Discover(ctx context.Context, hostID uint, namespace string
 					groups[oldKey] = existing
 					groupCodes[oldKey] = groupCodes[base]
 					groupPodLabels[oldKey] = groupPodLabels[base]
+					groupPorts[oldKey] = groupPorts[base]
 					delete(groups, base)
 					delete(groupCodes, base)
 					delete(groupPodLabels, base)
+					delete(groupPorts, base)
 				}
 			}
 		}
@@ -498,14 +506,21 @@ func (d *Discoverer) Discover(ctx context.Context, hostID uint, namespace string
 			}
 			groups[base] = group
 		}
+		portBucket := groupPorts[base]
+		if portBucket == nil {
+			portBucket = &discoveredContainerPorts{}
+			groupPorts[base] = portBucket
+		}
 		switch role {
 		case "master":
 			if group.Master == nil {
 				group.Master = summary
+				portBucket.master = ports
 			}
 		case "worker":
 			if group.Worker == nil {
 				group.Worker = summary
+				portBucket.worker = ports
 			}
 		case "hybrid":
 			if group.Hybrid == nil {
@@ -513,6 +528,7 @@ func (d *Discoverer) Discover(ctx context.Context, hostID uint, namespace string
 				group.HybridWorkloadName = summary.Name
 				group.HybridWorkloadKind = summary.Kind
 				group.HybridReplicas = summary.Replicas
+				portBucket.hybrid = ports
 			}
 		}
 		if merged := mergeLabelMaps(matchLabels, podLabels); len(merged) > 0 {
@@ -562,7 +578,7 @@ func (d *Discoverer) Discover(ctx context.Context, hostID uint, namespace string
 			Replicas:      replicas,
 			ReadyReplicas: sts.Status.ReadyReplicas,
 			Image:         image,
-		}, sts.Labels, matchLabels, sts.Spec.Template.Labels, configMapNameFromPodSpec(&sts.Spec.Template.Spec))
+		}, sts.Labels, matchLabels, sts.Spec.Template.Labels, configMapNameFromPodSpec(&sts.Spec.Template.Spec), seaTunnelContainerPorts(&sts.Spec.Template.Spec))
 	}
 	for i := range deployList.Items {
 		dep := &deployList.Items[i]
@@ -584,7 +600,7 @@ func (d *Discoverer) Discover(ctx context.Context, hostID uint, namespace string
 			Replicas:      replicas,
 			ReadyReplicas: dep.Status.ReadyReplicas,
 			Image:         image,
-		}, dep.Labels, matchLabels, dep.Spec.Template.Labels, configMapNameFromPodSpec(&dep.Spec.Template.Spec))
+		}, dep.Labels, matchLabels, dep.Spec.Template.Labels, configMapNameFromPodSpec(&dep.Spec.Template.Spec), seaTunnelContainerPorts(&dep.Spec.Template.Spec))
 	}
 
 	matchedServices := make(map[string][]*corev1.Service, len(groups))
@@ -630,11 +646,13 @@ func (d *Discoverer) Discover(ctx context.Context, hostID uint, namespace string
 				masterSvc = svcs[0]
 			}
 		}
+		hasServiceHTTPPort := false
 		if masterSvc != nil {
 			group.MasterServiceName = masterSvc.Name
 			httpPort, nodePort := extractMasterServicePorts(masterSvc)
 			if httpPort > 0 {
 				group.MasterHTTPPort = httpPort
+				hasServiceHTTPPort = true
 			}
 			if nodePort > 0 {
 				group.MasterNodePort = nodePort
@@ -649,6 +667,7 @@ func (d *Discoverer) Discover(ctx context.Context, hostID uint, namespace string
 			}
 			group.MasterServiceType = svcType
 		}
+		inferDiscoveredMetricsConfig(ctx, clientset, namespace, group, groupPorts[base], hasServiceHTTPPort)
 		sort.Strings(group.Services)
 		if group.Services == nil {
 			group.Services = []string{}
@@ -683,6 +702,214 @@ func appendUniqueString(list []string, value string) []string {
 		}
 	}
 	return append(list, value)
+}
+
+type discoveredContainerPorts struct {
+	master []corev1.ContainerPort
+	worker []corev1.ContainerPort
+	hybrid []corev1.ContainerPort
+}
+
+func seaTunnelContainerPorts(spec *corev1.PodSpec) []corev1.ContainerPort {
+	if spec == nil || len(spec.Containers) == 0 {
+		return nil
+	}
+	for _, c := range spec.Containers {
+		if isSeaTunnelImage(c.Image) {
+			return c.Ports
+		}
+	}
+	return spec.Containers[0].Ports
+}
+
+func extractContainerHTTPPort(ports []corev1.ContainerPort) int {
+	for _, p := range ports {
+		lowerName := strings.ToLower(strings.TrimSpace(p.Name))
+		if strings.Contains(lowerName, "http") || lowerName == "rest" || lowerName == "api" || lowerName == "metrics" {
+			if p.ContainerPort > 0 {
+				return int(p.ContainerPort)
+			}
+		}
+	}
+	for _, p := range ports {
+		if p.ContainerPort == 8080 {
+			return 8080
+		}
+	}
+	return 0
+}
+
+func extractContainerHazelcastPort(ports []corev1.ContainerPort, fallback int) int {
+	for _, p := range ports {
+		lowerName := strings.ToLower(strings.TrimSpace(p.Name))
+		if strings.Contains(lowerName, "hazelcast") || p.ContainerPort == 5801 || p.ContainerPort == 5802 {
+			if p.ContainerPort > 0 {
+				return int(p.ContainerPort)
+			}
+		}
+	}
+	return fallback
+}
+
+func parseSeatunnelHTTPConfig(raw string) (enabledSet bool, enabled bool, port int) {
+	if strings.TrimSpace(raw) == "" {
+		return false, false, 0
+	}
+	var doc struct {
+		Seatunnel struct {
+			Engine struct {
+				HTTP struct {
+					EnableHTTP *bool `yaml:"enable-http"`
+					Port       int   `yaml:"port"`
+				} `yaml:"http"`
+			} `yaml:"engine"`
+		} `yaml:"seatunnel"`
+	}
+	if err := yaml.Unmarshal([]byte(raw), &doc); err != nil {
+		return false, false, 0
+	}
+	if doc.Seatunnel.Engine.HTTP.EnableHTTP != nil {
+		enabledSet = true
+		enabled = *doc.Seatunnel.Engine.HTTP.EnableHTTP
+	}
+	if doc.Seatunnel.Engine.HTTP.Port > 0 {
+		port = doc.Seatunnel.Engine.HTTP.Port
+	}
+	return enabledSet, enabled, port
+}
+
+func parseHazelcastMetricsConfig(raw string) (restEnabled bool, port int) {
+	if strings.TrimSpace(raw) == "" {
+		return false, 0
+	}
+	var doc struct {
+		Hazelcast struct {
+			Network struct {
+				RestAPI struct {
+					Enabled *bool `yaml:"enabled"`
+				} `yaml:"rest-api"`
+				Port struct {
+					Port int `yaml:"port"`
+				} `yaml:"port"`
+			} `yaml:"network"`
+		} `yaml:"hazelcast"`
+	}
+	if err := yaml.Unmarshal([]byte(raw), &doc); err != nil {
+		return false, 0
+	}
+	if doc.Hazelcast.Network.RestAPI.Enabled != nil {
+		restEnabled = *doc.Hazelcast.Network.RestAPI.Enabled
+	}
+	if doc.Hazelcast.Network.Port.Port > 0 {
+		port = doc.Hazelcast.Network.Port.Port
+	}
+	return restEnabled, port
+}
+
+func inferDiscoveredMetricsConfig(
+	ctx context.Context,
+	clientset kubernetes.Interface,
+	namespace string,
+	group *DiscoveredCluster,
+	ports *discoveredContainerPorts,
+	hasServiceHTTPPort bool,
+) {
+	if group == nil {
+		return
+	}
+	var masterOrHybridPorts, workerPorts []corev1.ContainerPort
+	if ports != nil {
+		if group.DeploymentMode == "hybrid" && len(ports.hybrid) > 0 {
+			masterOrHybridPorts = ports.hybrid
+		} else {
+			masterOrHybridPorts = ports.master
+		}
+		workerPorts = ports.worker
+	}
+
+	var cmData map[string]string
+	if clientset != nil && strings.TrimSpace(group.ConfigMapName) != "" {
+		if cm, err := clientset.CoreV1().ConfigMaps(namespace).Get(ctx, group.ConfigMapName, metav1.GetOptions{}); err == nil && cm != nil {
+			cmData = cm.Data
+		}
+	}
+
+	if len(cmData) > 0 {
+		httpSet, httpEnabled, stHTTPPort := parseSeatunnelHTTPConfig(cmData["seatunnel.yaml"])
+		masterRaw := cmData["hazelcast-master.yaml"]
+		if strings.TrimSpace(masterRaw) == "" {
+			masterRaw = cmData["hazelcast.yaml"]
+		}
+		masterRestEnabled, masterHzPort := parseHazelcastMetricsConfig(masterRaw)
+		workerRaw := cmData["hazelcast-worker.yaml"]
+		workerRestEnabled, workerHzPort := parseHazelcastMetricsConfig(workerRaw)
+
+		if httpSet && httpEnabled {
+			httpPort := stHTTPPort
+			if httpPort <= 0 {
+				httpPort = group.MasterHTTPPort
+			}
+			if httpPort <= 0 {
+				httpPort = 8080
+			}
+			if stHTTPPort > 0 && (!hasServiceHTTPPort || group.MasterHTTPPort == 8080) {
+				group.MasterHTTPPort = stHTTPPort
+			}
+			group.MetricsPath = "/metrics"
+			group.MetricsPort = httpPort
+			group.WorkerMetricsPort = httpPort
+			return
+		}
+		if masterRestEnabled || workerRestEnabled {
+			if masterHzPort <= 0 {
+				masterHzPort = extractContainerHazelcastPort(masterOrHybridPorts, group.HazelcastPort)
+			}
+			if masterHzPort <= 0 {
+				masterHzPort = 5801
+			}
+			group.HazelcastPort = masterHzPort
+			group.MetricsPath = "/hazelcast/rest/instance/metrics"
+			group.MetricsPort = masterHzPort
+			if group.DeploymentMode == "separated" {
+				if workerHzPort <= 0 {
+					workerHzPort = extractContainerHazelcastPort(workerPorts, 0)
+				}
+				if workerHzPort <= 0 {
+					if strings.TrimSpace(workerRaw) != "" {
+						workerHzPort = 5802
+					} else {
+						workerHzPort = masterHzPort
+					}
+				}
+				group.WorkerMetricsPort = workerHzPort
+			} else {
+				group.WorkerMetricsPort = masterHzPort
+			}
+			return
+		}
+	}
+
+	masterHTTP := extractContainerHTTPPort(masterOrHybridPorts)
+	masterHz := extractContainerHazelcastPort(masterOrHybridPorts, 0)
+	workerHz := extractContainerHazelcastPort(workerPorts, 0)
+	if !hasServiceHTTPPort && masterHTTP == 0 && masterHz > 0 && workerHz > 0 && workerHz != masterHz {
+		group.HazelcastPort = masterHz
+		group.MetricsPath = "/hazelcast/rest/instance/metrics"
+		group.MetricsPort = masterHz
+		group.WorkerMetricsPort = workerHz
+		return
+	}
+
+	port := group.MasterHTTPPort
+	if port <= 0 {
+		port = masterHTTP
+	}
+	if port <= 0 {
+		port = 8080
+	}
+	group.MetricsPath = "/metrics"
+	group.MetricsPort = port
+	group.WorkerMetricsPort = port
 }
 
 var _ = appsv1.SchemeGroupVersion

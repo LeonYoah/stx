@@ -69,6 +69,9 @@ export interface K8sAdoptFormState {
   image: string;
   master_http_port: number;
   hazelcast_port: number;
+  metrics_port: number;
+  worker_metrics_port: number;
+  metrics_path: string;
 }
 
 export const INITIAL_K8S_ADOPT_FORM: K8sAdoptFormState = {
@@ -97,6 +100,9 @@ export const INITIAL_K8S_ADOPT_FORM: K8sAdoptFormState = {
   image: '',
   master_http_port: 8080,
   hazelcast_port: 5801,
+  metrics_port: 0,
+  worker_metrics_port: 0,
+  metrics_path: '',
 };
 
 export interface K8sAdoptFormErrors {
@@ -367,6 +373,9 @@ export function K8sAdoptClusterSection({
         label_selector: d.label_selector || '',
         master_http_port: d.master_http_port || prev.master_http_port || 8080,
         hazelcast_port: d.hazelcast_port || prev.hazelcast_port || 5801,
+        metrics_port: d.metrics_port || 0,
+        worker_metrics_port: d.worker_metrics_port || 0,
+        metrics_path: d.metrics_path || '',
         image:
           d.image ||
           d.hybrid?.image ||
@@ -944,6 +953,59 @@ export function K8sAdoptClusterSection({
                     }
                     placeholder='3.1.0'
                     className='font-mono text-xs tabular-nums'
+                  />
+                  <Input
+                    id='k8s-adopt-metrics-port'
+                    type='number'
+                    label={t('cluster.k8s.metricsPort')}
+                    value={form.metrics_port > 0 ? String(form.metrics_port) : ''}
+                    onChange={(e) =>
+                      onChange((prev) => ({
+                        ...prev,
+                        metrics_port: Number(e.target.value) || 0,
+                      }))
+                    }
+                    min={1}
+                    max={65535}
+                    placeholder={String(form.master_http_port || 8080)}
+                    className='font-mono text-xs tabular-nums'
+                  />
+                  {form.deployment_mode !== 'hybrid' ? (
+                    <Input
+                      id='k8s-adopt-worker-metrics-port'
+                      type='number'
+                      label={t('cluster.k8s.workerMetricsPort')}
+                      value={
+                        form.worker_metrics_port > 0
+                          ? String(form.worker_metrics_port)
+                          : ''
+                      }
+                      onChange={(e) =>
+                        onChange((prev) => ({
+                          ...prev,
+                          worker_metrics_port: Number(e.target.value) || 0,
+                        }))
+                      }
+                      min={1}
+                      max={65535}
+                      placeholder={String(
+                        form.metrics_port || form.master_http_port || 8080,
+                      )}
+                      className='font-mono text-xs tabular-nums'
+                    />
+                  ) : null}
+                  <Input
+                    id='k8s-adopt-metrics-path'
+                    label={t('cluster.k8s.metricsPath')}
+                    value={form.metrics_path}
+                    onChange={(e) =>
+                      onChange((prev) => ({
+                        ...prev,
+                        metrics_path: e.target.value,
+                      }))
+                    }
+                    placeholder='/metrics'
+                    className='font-mono text-xs'
                   />
                 </div>
                 {isExternalMode && hasDetectedNodePort ? (

@@ -22,7 +22,10 @@ import {usePathname, useRouter, useSearchParams} from 'next/navigation';
 import {useTranslations} from 'next-intl';
 import {Button as ArcButton} from '@/components/arc/button/button';
 import {Alert as ArcAlert} from '@/components/arc/alert/alert';
-import {Checkbox as ArcCheckbox} from '@/components/arc/checkbox/checkbox';
+import {
+  ClusterDeleteConfirmBody,
+  resolveClusterDeleteForce,
+} from './useClusterLifecycle';
 import {
   Dialog as ArcDialog,
   DialogContent as ArcDialogContent,
@@ -1137,8 +1140,11 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
   );
 
   const handleDelete = async () => {
+    const effectiveForce = cluster
+      ? resolveClusterDeleteForce(cluster, forceDelete)
+      : forceDelete;
     const result = await services.cluster.deleteClusterSafe(clusterId, {
-      forceDelete,
+      forceDelete: effectiveForce,
     });
     if (result.success) {
       toast.success(t('cluster.deleteSuccess'));
@@ -2375,17 +2381,14 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
         title={t('cluster.deleteCluster')}
         description={t('cluster.deleteConfirm', {name: cluster.name})}
         cancelLabel={t('common.cancel')}
-        confirmLabel={t('common.delete')}
+        confirmLabel={t('cluster.list.confirmDeleteAction')}
         confirmVariant='danger'
         onConfirm={handleDelete}
       >
-        <p className='text-sm text-muted-foreground'>
-          {t('cluster.deleteConfirmWarning')}
-        </p>
-        <ArcCheckbox
-          checked={forceDelete}
-          onCheckedChange={(v) => setForceDelete(v === true)}
-          label={t('cluster.forceDeleteOption')}
+        <ClusterDeleteConfirmBody
+          cluster={cluster}
+          forceDelete={forceDelete}
+          onForceDeleteChange={setForceDelete}
         />
       </ConfirmDialog>
 

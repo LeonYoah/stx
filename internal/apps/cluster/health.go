@@ -437,8 +437,10 @@ func (s *Service) evaluateK8sClusterHealth(ctx context.Context, cluster *Cluster
 		if pod.Ready {
 			ready++
 		}
-		if pod.WaitingReason != "" {
-			bootFailures = append(bootFailures, fmt.Sprintf("%s: %s", pod.Name, pod.WaitingReason))
+		if reason := strings.TrimSpace(pod.WaitingReason); reason != "" && !isK8sStartupWaitingReason(reason) {
+			bootFailures = append(bootFailures, fmt.Sprintf("%s: %s", pod.Name, reason))
+		} else if strings.EqualFold(strings.TrimSpace(pod.Phase), "Failed") {
+			bootFailures = append(bootFailures, fmt.Sprintf("%s: %s", pod.Name, pod.Phase))
 		}
 		nodes = append(nodes, &NodeStatusInfo{
 			HostID:        cfg.HostID,
@@ -508,15 +510,37 @@ func (s *Service) evaluateK8sClusterHealth(ctx context.Context, cluster *Cluster
 		statusInfo.HealthStatus = HealthStatusUnknown
 		return
 	}
-	if want == 0 {
-		reasons = append(reasons, locale.Pick(ctx, "未发现运行中的引擎 Pod", "no engine pods found"))
-		details = append(details, ClusterHealthReason{Code: ClusterHealthReasonProcessNotRunning, Status: "0/0"})
-	} else if ready < want {
-		reasons = append(reasons, locale.Pick(ctx, fmt.Sprintf("Pod 就绪 %d/%d", ready, want), fmt.Sprintf("pods ready %d/%d", ready, want)))
-		details = append(details, ClusterHealthReason{Code: ClusterHealthReasonProcessNotRunning, Status: fmt.Sprintf("%d/%d", ready, want)})
-	}
-	if len(bootFailures) > 0 {
-		reasons = append(reasons, locale.Pick(ctx, "引擎启动失败: "+strings.Join(bootFailures, "；"), "engine boot failure: "+strings.Join(bootFailures, "; ")))
+
+	if cluster.Status == ClusterStatusDeploying {
+		if len(bootFailures) > 0 {
+			joined := strings.Join(bootFailures, "；")
+			reasons = append(reasons, locale.Pick(ctx, "引擎启动失败: "+joined, "engine boot failure: "+strings.Join(bootFailures, "; ")))
+			details = append(details, ClusterHealthReason{Code: ClusterHealthReasonK8sBootFailed, Detail: strings.Join(bootFailures, "; ")})
+			statusInfo.HealthReasons = append(statusInfo.HealthReasons, reasons...)
+			statusInfo.HealthReasonDetails = append(statusInfo.HealthReasonDetails, details...)
+			statusInfo.HealthStatus = HealthStatusUnhealthy
+			return
+		}
+		if want == 0 || ready < want {
+			ratio := fmt.Sprintf("%d/%d", ready, want)
+			statusInfo.HealthReasons = append(statusInfo.HealthReasons, locale.Pick(ctx, fmt.Sprintf("集群正在启动（Pod 就绪 %s）", ratio), fmt.Sprintf("cluster is starting (pods ready %s)", ratio)))
+			statusInfo.HealthReasonDetails = append(statusInfo.HealthReasonDetails, ClusterHealthReason{Code: ClusterHealthReasonK8sPodsStarting, Status: ratio})
+			statusInfo.HealthStatus = HealthStatusUnknown
+			return
+		}
+	} else {
+		if want == 0 {
+			reasons = append(reasons, locale.Pick(ctx, "未发现运行中的引擎 Pod", "no engine pods found"))
+			details = append(details, ClusterHealthReason{Code: ClusterHealthReasonK8sPodsNotReady, Status: "0/0"})
+		} else if ready < want {
+			ratio := fmt.Sprintf("%d/%d", ready, want)
+			reasons = append(reasons, locale.Pick(ctx, fmt.Sprintf("Pod 就绪 %s", ratio), fmt.Sprintf("pods ready %s", ratio)))
+			details = append(details, ClusterHealthReason{Code: ClusterHealthReasonK8sPodsNotReady, Status: ratio})
+		}
+		if len(bootFailures) > 0 {
+			reasons = append(reasons, locale.Pick(ctx, "引擎启动失败: "+strings.Join(bootFailures, "；"), "engine boot failure: "+strings.Join(bootFailures, "; ")))
+			details = append(details, ClusterHealthReason{Code: ClusterHealthReasonK8sBootFailed, Detail: strings.Join(bootFailures, "; ")})
+		}
 	}
 
 	if ready > 0 {
@@ -525,11 +549,25 @@ func (s *Service) evaluateK8sClusterHealth(ctx context.Context, cluster *Cluster
 			if client, err := transport.HTTPClient(ctx, 8*time.Second); err == nil {
 				resp, err := client.Get(strings.TrimRight(base, "/") + "/overview")
 				if err != nil {
+					if cluster.Status == ClusterStatusDeploying {
+						ratio := fmt.Sprintf("%d/%d", ready, want)
+						statusInfo.HealthReasons = append(statusInfo.HealthReasons, locale.Pick(ctx, fmt.Sprintf("集群正在启动，等待引擎就绪（Pod 就绪 %s）", ratio), fmt.Sprintf("cluster is starting, waiting for engine readiness (pods ready %s)", ratio)))
+						statusInfo.HealthReasonDetails = append(statusInfo.HealthReasonDetails, ClusterHealthReason{Code: ClusterHealthReasonK8sPodsStarting, Status: ratio})
+						statusInfo.HealthStatus = HealthStatusUnknown
+						return
+					}
 					reasons = append(reasons, locale.Pick(ctx, "引擎 /overview 探活失败", "engine /overview probe failed"))
 					details = append(details, ClusterHealthReason{Code: ClusterHealthReasonEngineNotReady})
 				} else {
 					resp.Body.Close()
 					if resp.StatusCode != http.StatusOK {
+						if cluster.Status == ClusterStatusDeploying {
+							ratio := fmt.Sprintf("%d/%d", ready, want)
+							statusInfo.HealthReasons = append(statusInfo.HealthReasons, locale.Pick(ctx, fmt.Sprintf("集群正在启动，等待引擎就绪（Pod 就绪 %s）", ratio), fmt.Sprintf("cluster is starting, waiting for engine readiness (pods ready %s)", ratio)))
+							statusInfo.HealthReasonDetails = append(statusInfo.HealthReasonDetails, ClusterHealthReason{Code: ClusterHealthReasonK8sPodsStarting, Status: ratio})
+							statusInfo.HealthStatus = HealthStatusUnknown
+							return
+						}
 						reasons = append(reasons, locale.Pick(ctx, fmt.Sprintf("引擎 /overview 返回 %d", resp.StatusCode), fmt.Sprintf("engine /overview returned %d", resp.StatusCode)))
 						details = append(details, ClusterHealthReason{Code: ClusterHealthReasonEngineNotReady, Status: fmt.Sprintf("%d", resp.StatusCode)})
 					}
@@ -546,9 +584,21 @@ func (s *Service) evaluateK8sClusterHealth(ctx context.Context, cluster *Cluster
 	}
 	if cluster.Status == ClusterStatusDeploying {
 		cluster.Status = ClusterStatusRunning
-		if err := s.repo.Update(ctx, cluster); err != nil {
-			statusInfo.HealthReasons = append(statusInfo.HealthReasons, locale.Pick(ctx, "状态收敛写入失败: "+err.Error(), "status convergence write failed: "+err.Error()))
+		statusInfo.Status = ClusterStatusRunning
+		if s.repo != nil {
+			if err := s.repo.Update(ctx, cluster); err != nil {
+				statusInfo.HealthReasons = append(statusInfo.HealthReasons, locale.Pick(ctx, "状态收敛写入失败: "+err.Error(), "status convergence write failed: "+err.Error()))
+			}
 		}
 	}
 	statusInfo.HealthStatus = HealthStatusHealthy
+}
+
+func isK8sStartupWaitingReason(reason string) bool {
+	switch strings.TrimSpace(reason) {
+	case "ContainerCreating", "PodInitializing":
+		return true
+	default:
+		return false
+	}
 }

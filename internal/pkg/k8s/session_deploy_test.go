@@ -39,17 +39,32 @@ func hasContainerPort(ports []corev1.ContainerPort, name string, port int32) boo
 func TestDeploy_workerContainerDeclaresMetricsPort(t *testing.T) {
 	cases := []struct {
 		name            string
+		masterHTTPPort  int
 		metricsPort     int
 		wantWorkerPort  int32
 		wantMasterExtra bool
 	}{
 		{
-			name:           "default metrics port 8080",
+			name:           "default metrics port follows 8080 http port",
+			masterHTTPPort: 8080,
 			metricsPort:    0,
 			wantWorkerPort: 8080,
 		},
 		{
+			name:           "custom http port 18080 inherits metrics port",
+			masterHTTPPort: 18080,
+			metricsPort:    0,
+			wantWorkerPort: 18080,
+		},
+		{
+			name:           "legacy stx_deployed config with 18080 http and 8080 metrics port resolves to 18080",
+			masterHTTPPort: 18080,
+			metricsPort:    8080,
+			wantWorkerPort: 18080,
+		},
+		{
 			name:            "custom metrics port",
+			masterHTTPPort:  8080,
 			metricsPort:     9090,
 			wantWorkerPort:  9090,
 			wantMasterExtra: true,
@@ -62,6 +77,7 @@ func TestDeploy_workerContainerDeclaresMetricsPort(t *testing.T) {
 			mgr := newTestManager(client)
 			sm := NewSessionManager(mgr)
 			cfg := testSessionConfig()
+			cfg.MasterHTTPPort = tc.masterHTTPPort
 			cfg.MetricsPort = tc.metricsPort
 
 			if _, err := sm.Deploy(context.Background(), &DeployOptions{
@@ -89,8 +105,8 @@ func TestDeploy_workerContainerDeclaresMetricsPort(t *testing.T) {
 				t.Fatalf("get master statefulset: %v", err)
 			}
 			masterPorts := masterSTS.Spec.Template.Spec.Containers[0].Ports
-			if !hasContainerPort(masterPorts, "http", 8080) {
-				t.Fatalf("master missing http port: %+v", masterPorts)
+			if !hasContainerPort(masterPorts, "http", int32(tc.masterHTTPPort)) {
+				t.Fatalf("master missing http port %d: %+v", tc.masterHTTPPort, masterPorts)
 			}
 			gotMasterMetrics := hasContainerPort(masterPorts, "metrics", tc.wantWorkerPort)
 			if gotMasterMetrics != tc.wantMasterExtra {

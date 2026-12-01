@@ -225,15 +225,19 @@ export function ClusterOverviewTab({
     detail: ClusterHealthReason,
     legacyReason?: string,
   ): string => {
-    const node = detail.node ?? '';
+    const node = detail.node?.trim() ?? '';
     switch (detail.code) {
       case 'node_offline':
         return t('cluster.overview.healthReasons.nodeOffline', {node});
       case 'process_not_running':
-        return t('cluster.overview.healthReasons.processNotRunning', {
-          node,
-          status: detail.status ?? '',
-        });
+        return node
+          ? t('cluster.overview.healthReasons.processNotRunning', {
+              node,
+              status: detail.status ?? '',
+            })
+          : t('cluster.overview.healthReasons.processNotRunningGeneric', {
+              status: detail.status ?? '',
+            });
       case 'member_split_brain':
         return t('cluster.overview.healthReasons.memberSplitBrain', {
           node,
@@ -241,8 +245,28 @@ export function ClusterOverviewTab({
           expected: detail.expected_members ?? 0,
         });
       case 'engine_not_ready':
-        return t('cluster.overview.healthReasons.engineNotReady', {
-          node,
+        return node
+          ? t('cluster.overview.healthReasons.engineNotReady', {
+              node,
+              detail: detail.detail ?? '',
+            })
+          : t('cluster.overview.healthReasons.engineNotReadyGeneric', {
+              detail: detail.detail ?? detail.status ?? '',
+            });
+      case 'k8s_pods_starting':
+        return t('cluster.overview.healthReasons.k8sPodsStarting', {
+          status: detail.status ?? '',
+        });
+      case 'k8s_pods_not_ready':
+        return t('cluster.overview.healthReasons.k8sPodsNotReady', {
+          status: detail.status ?? '',
+        });
+      case 'k8s_boot_failed':
+        return t('cluster.overview.healthReasons.k8sBootFailed', {
+          detail: detail.detail ?? '',
+        });
+      case 'proxy_unhealthy':
+        return t('cluster.overview.healthReasons.proxyUnhealthy', {
           detail: detail.detail ?? '',
         });
       default:
@@ -261,6 +285,10 @@ export function ClusterOverviewTab({
       : healthReasons.map((reason) =>
           localizeLegacyHealthReason(reason, locale),
         );
+  const isHealthStarting =
+    effectiveHealth === HealthStatus.UNKNOWN &&
+    healthReasonDetails.length > 0 &&
+    healthReasonDetails.every((detail) => detail.code === 'k8s_pods_starting');
   const onlineNodes = clusterStatus?.online_nodes ?? cluster.online_nodes ?? 0;
   const totalNodes = clusterStatus?.total_nodes ?? nodes.length;
   const activeAlerts1h = monitoringOverview?.stats.active_alerts_1h ?? 0;
@@ -295,8 +323,12 @@ export function ClusterOverviewTab({
     <div className='space-y-4' data-testid='cluster-overview-panel'>
       {healthItems.length > 0 ? (
         <ArcAlert
-          tone='danger'
-          title={t('cluster.overview.healthAlertTitle')}
+          tone={isHealthStarting ? 'info' : 'danger'}
+          title={
+            isHealthStarting
+              ? t('cluster.overview.healthStartingTitle')
+              : t('cluster.overview.healthAlertTitle')
+          }
           data-testid='cluster-overview-health-alert'
         >
           <ul className='mt-1.5 list-disc space-y-1 pl-4 text-xs'>

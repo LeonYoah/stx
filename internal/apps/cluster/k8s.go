@@ -79,6 +79,7 @@ type K8sClusterCreateRequest struct {
 	MasterNodePort     int    `json:"master_node_port"`
 	HazelcastPort      int    `json:"hazelcast_port"`
 	MetricsPort        int    `json:"metrics_port"`
+	WorkerMetricsPort  int    `json:"worker_metrics_port"`
 	MetricsPath        string `json:"metrics_path"`
 	ConfigMapName      string `json:"configmap_name"`
 	LabelSelector      string `json:"label_selector"`
@@ -136,6 +137,7 @@ func sessionConfigFromRequest(req *K8sClusterCreateRequest) (*k8s.SessionConfig,
 		MasterNodePort:     req.MasterNodePort,
 		HazelcastPort:      req.HazelcastPort,
 		MetricsPort:        req.MetricsPort,
+		WorkerMetricsPort:  req.WorkerMetricsPort,
 		MetricsPath:        req.MetricsPath,
 		ConfigMapName:      req.ConfigMapName,
 		LabelSelector:      req.LabelSelector,
@@ -586,11 +588,15 @@ func (s *Service) UninstallK8sSession(ctx context.Context, cluster *Cluster) err
 	if cfg == nil || s.k8sManager == nil {
 		return nil
 	}
-	if cfg.ManagementSource != k8s.ManagementSourceSTXDeployed {
-		return errors.New("cluster: uninstall only applies to stx_deployed clusters")
-	}
 	deployer := k8s.NewSessionManager(s.k8sManager)
-	return deployer.Uninstall(ctx, cfg, cluster.EffectiveClusterCode())
+	switch cfg.ManagementSource {
+	case k8s.ManagementSourceSTXDeployed:
+		return deployer.Uninstall(ctx, cfg, cluster.EffectiveClusterCode())
+	case k8s.ManagementSourceAdopted:
+		return deployer.UninstallAdoptedWorkloads(ctx, cfg)
+	default:
+		return errors.New("cluster: unsupported kubernetes management source for uninstall")
+	}
 }
 
 func (s *Service) ScaleK8sComponent(ctx context.Context, cluster *Cluster, component string, replicas int) error {

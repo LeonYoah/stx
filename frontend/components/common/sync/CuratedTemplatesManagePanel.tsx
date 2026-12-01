@@ -68,6 +68,7 @@ import type {
   ExecutionMode,
   TemplatePluginItem,
 } from './sync-studio-utils';
+import {HelpPopover} from '@/components/common/layout/HelpPopover';
 
 const MonacoEditor = dynamic(() => import('@monaco-editor/react'), {
   ssr: false,
@@ -416,7 +417,7 @@ export function CuratedTemplatesManagePanel({
           ]}
         />
         {library === 'plugins' ? (
-          <HelpHint
+          <HelpPopover
             side='left'
             label={t('templateLibraryPlugins')}
             content={t('rawDefaultParamHint')}

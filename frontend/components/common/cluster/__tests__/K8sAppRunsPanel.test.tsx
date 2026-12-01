@@ -174,13 +174,13 @@ describe('ClusterService.listK8sApplications & K8sAppRunsPanel', () => {
     });
     expect(appLink).toHaveAttribute('href', '/clusters/24');
 
-    const jobLink = screen.getByRole('link', {
+    const jobLink = await screen.findByRole('link', {
       name: `${zh.cluster.k8s.appOpenSourceJob} #26`,
     });
     expect(jobLink).toHaveAttribute('href', '/workbench?job=26');
     expect(jobLink).toHaveTextContent('#26');
 
-    const canceledJobLink = screen.getByRole('link', {
+    const canceledJobLink = await screen.findByRole('link', {
       name: `${zh.cluster.k8s.appOpenSourceJob} #28`,
     });
     expect(canceledJobLink).toHaveAttribute('href', '/workbench?job=28');

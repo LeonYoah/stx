@@ -19,10 +19,8 @@ import {describe, expect, it} from 'vitest';
 
 import {HELP_HINT_DELAY_MS} from '../HelpHint';
 
-// HelpHint 本体与测试和 #89 保持一致；延迟约束单独放在这里，避免两条分支改同一文件
-// Kept separate from HelpHint.test.tsx so that file stays identical to the P2 branch.
 describe('HelpHint delay', () => {
-  it('does not use a zero hover delay', () => {
-    expect(HELP_HINT_DELAY_MS).toBeGreaterThan(0);
+  it('uses the standard 500ms hover delay aligned with Tooltip', () => {
+    expect(HELP_HINT_DELAY_MS).toBe(500);
   });
 });

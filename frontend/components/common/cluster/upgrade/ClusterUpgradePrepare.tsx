@@ -41,7 +41,7 @@ import {ButtonGroup} from '@/components/arc/button-group/button-group';
 import {EmptyState} from '@/components/arc/empty-state/empty-state';
 import {Input} from '@/components/arc/input/input';
 import {Select} from '@/components/arc/select/select';
-import {TableLoadingBar, WorkspaceHeader} from '@/components/common/layout';
+import {HelpPopover, TableLoadingBar, WorkspaceHeader} from '@/components/common/layout';
 import {Skeleton} from '@/components/ui/skeleton';
 import {
   Table,
@@ -767,7 +767,7 @@ export function ClusterUpgradePrepare({clusterId}: ClusterUpgradePrepareProps) {
                   <div className='flex flex-wrap items-center gap-x-5 gap-y-1.5'>
                     <div className='inline-flex items-center gap-1.5 font-medium text-foreground'>
                       {t('pluginUpgradeBehaviorTitle')}
-                      <HelpHint
+                      <HelpPopover
                         label={t('pluginUpgradeBehaviorTitle')}
                         content={t('pluginUpgradeBehaviorTip')}
                         data-testid='upgrade-prepare-plugin-behavior-hint'
@@ -775,7 +775,7 @@ export function ClusterUpgradePrepare({clusterId}: ClusterUpgradePrepareProps) {
                     </div>
                     <div className='inline-flex items-center gap-1.5 font-medium text-foreground'>
                       {t('upgradeSmokeCheckTitle')}
-                      <HelpHint
+                      <HelpPopover
                         label={t('upgradeSmokeCheckTitle')}
                         content={t('upgradeSmokeCheckDescription')}
                         data-testid='upgrade-prepare-smoke-check-hint'
@@ -960,7 +960,7 @@ export function ClusterUpgradePrepare({clusterId}: ClusterUpgradePrepareProps) {
             >
               <h2 className='flex items-center gap-1.5 pb-3 text-sm font-semibold text-foreground'>
                 {t('nodeTargets')}
-                <HelpHint
+                <HelpPopover
                   label={t('nodeTargets')}
                   content={
                     isPrecheckStale
@@ -981,7 +981,7 @@ export function ClusterUpgradePrepare({clusterId}: ClusterUpgradePrepareProps) {
                       <TableHead>
                         <span className='inline-flex items-center gap-1'>
                           {t('targetJdk')}
-                          <HelpHint
+                          <HelpPopover
                             label={t('targetJdk')}
                             content={t('targetJdkHint')}
                           />

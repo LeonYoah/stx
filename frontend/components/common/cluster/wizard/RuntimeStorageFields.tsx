@@ -25,8 +25,7 @@ import {Button} from '@/components/arc/button/button';
 import {Checkbox} from '@/components/arc/checkbox/checkbox';
 import {Input} from '@/components/arc/input/input';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
-import {HelpHint} from '@/components/common/HelpHint';
-import {NeutralChip, SoftChip} from '@/components/common/layout';
+import {HelpPopover, NeutralChip, SoftChip} from '@/components/common/layout';
 import {needsImapCheckpointMonitorWorkaround} from '@/lib/seatunnel-version';
 import type {
   CheckpointConfig,
@@ -478,7 +477,7 @@ export function RuntimeStorageSections({
               {t('installer.storageType')}
             </span>
             {checkpoint.storage_type !== 'LOCAL_FILE' ? (
-              <HelpHint
+              <HelpPopover
                 label={t('installer.storageType')}
                 content={t('installer.runtimeStorage.remoteStorageInstallHint')}
                 data-testid={`${checkpointTestIdPrefix}-remote-hint`}
@@ -538,7 +537,7 @@ export function RuntimeStorageSections({
               <Database className='h-3.5 w-3.5 text-muted-foreground' />
               {t('installer.runtimeStorage.imapTitle')}
             </h3>
-            <HelpHint
+            <HelpPopover
               label={t('installer.runtimeStorage.imapTitle')}
               content={t('installer.runtimeStorage.imapGuidanceMeta')}
               data-testid={`${imapTestIdPrefix}-hint`}
@@ -623,7 +622,7 @@ export function RuntimeStorageSections({
                   {t('installer.storageType')}
                 </span>
                 {imap.storage_type !== 'LOCAL_FILE' ? (
-                  <HelpHint
+                  <HelpPopover
                     label={t('installer.storageType')}
                     content={t('installer.runtimeStorage.remoteStorageInstallHint')}
                     data-testid={`${imapTestIdPrefix}-remote-hint`}

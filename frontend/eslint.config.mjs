@@ -130,6 +130,27 @@ const tableCellRestrictedSyntaxRules = [
   },
 ];
 
+const hintCopyRestrictedSyntaxRules = [
+  {
+    selector:
+      "JSXOpeningElement[name.name='Tooltip'] > JSXAttribute[name.name='delayDuration'] > JSXExpressionContainer > Literal[value=0]",
+    message:
+      '禁止单点覆写 Tooltip delayDuration={0}：请复用共享 500ms 悬停延迟或使用 HELP_HINT_DELAY_MS。',
+  },
+  {
+    selector:
+      "JSXOpeningElement[name.name='HelpHint'] > JSXAttribute[name.name='content'] > :matches(Literal[value=/\\n/], JSXExpressionContainer > Literal[value=/\\n/], JSXExpressionContainer > TemplateLiteral > TemplateElement[value.raw=/\\n/])",
+    message:
+      'HelpHint 仅承接单行短提示（≤35 字）：多行或分段说明请改用 @/components/common/layout/HelpPopover。',
+  },
+  {
+    selector:
+      "JSXOpeningElement[name.name='HelpHint'] > JSXAttribute[name.name='content'] > :matches(Literal[value=/^.{36,}$/], JSXExpressionContainer > Literal[value=/^.{36,}$/])",
+    message:
+      'HelpHint 仅承接单行短提示（≤35 字）：超长说明请改用 @/components/common/layout/HelpPopover。',
+  },
+];
+
 const eslintConfig = [
   {
     ignores: [
@@ -160,6 +181,7 @@ const eslintConfig = [
         ...baseRestrictedSyntaxRules,
         ...k8sPodStatusRestrictedSyntaxRules,
         ...tableCellRestrictedSyntaxRules,
+        ...hintCopyRestrictedSyntaxRules,
       ],
     },
   },

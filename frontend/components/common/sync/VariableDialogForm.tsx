@@ -38,9 +38,9 @@ import {
 import {Button} from '@/components/arc/button/button';
 import {Input} from '@/components/arc/input/input';
 import {RadioCards} from '@/components/arc/radio-cards/radio-cards';
-import {HelpHint} from '@/components/common/HelpHint';
 import {Label} from '@/components/ui/label';
 import {Textarea} from '@/components/ui/textarea';
+import {HelpPopover} from '@/components/common/layout/HelpPopover';
 
 export interface VariableDialogFormProps {
   idPrefix: string;
@@ -162,7 +162,7 @@ export function VariableDialogForm({
             ) : null}
           </Label>
           {valueType === 'secret' && !isEditing ? (
-            <HelpHint
+            <HelpPopover
               label={t('variableValue')}
               content={t('secretProtectionNotice')}
               data-testid={secretHintTestId}

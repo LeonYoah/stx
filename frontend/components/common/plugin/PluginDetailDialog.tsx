@@ -66,7 +66,6 @@ import {openSeaTunnelAskAi, isKapaAskAiAllowed} from '@/lib/services/kapa-ai';
 import {PluginDependencyConfigSection} from './DependencyConfigDialog';
 import {
   HELP_HINT_DELAY_MS,
-  HelpHint,
 } from '@/components/common/HelpHint';
 import {
   Tooltip,
@@ -79,6 +78,7 @@ import {
   getConnectorSemanticIcon,
 } from './connector-quick-helper';
 import {CopyButton} from '@/components/arc/copy-button/copy-button';
+import {HelpPopover} from '@/components/common/layout/HelpPopover';
 
 interface PluginDetailDialogProps {
   open: boolean;
@@ -696,7 +696,7 @@ export function PluginDetailDialog({
                       {t('plugin.installPath')}
                     </h5>
                     {useIsolatedDeps ? (
-                      <HelpHint
+                      <HelpPopover
                         label={t('plugin.installPath')}
                         content={t('plugin.installPathIsolatedDesc')}
                         data-testid='plugin-install-path-hint'

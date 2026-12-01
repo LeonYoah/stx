@@ -842,7 +842,7 @@ test.describe.serial('Kubernetes Real SeaTunnel Engine E2E', () => {
 
     const k8sConfigMapName =
       ((cluster?.config?.kubernetes as Record<string, unknown> | undefined)
-        ?.configmap_name as string | undefined) ?? `${clusterCode}-config`;
+        ?.configmap_name as string | undefined) ?? `${clusterCode}-configs`;
     const liveConfigYaml = await runKubectl([
       'get',
       'configmap',
@@ -1441,9 +1441,23 @@ test.describe.serial('Kubernetes Real SeaTunnel Engine E2E', () => {
     );
     expect(forbiddenTargetResp.status()).toBe(400);
 
+    const persistentPageResp = page.waitForResponse(
+      (resp) =>
+        resp.url().includes('/api/v1/clusters') &&
+        resp.url().includes('scope=persistent') &&
+        resp.request().method() === 'GET' &&
+        resp.ok(),
+    );
     await page.goto('/clusters');
+    await persistentPageResp;
     await dismissOnboardingPathChooserIfPresent(page);
     await expect(page.getByTestId('cluster-main-page')).toBeVisible();
+    await expect(page.getByTestId(`cluster-row-${templateId}`)).toHaveCount(0);
+    await expect(
+      page.getByTestId(`cluster-row-${ephemeralClusterId}`),
+    ).toHaveCount(0);
+
+    await page.goto('/clusters?scope=app_templates');
     await expect(page.getByTestId(`cluster-row-${templateId}`)).toBeVisible({
       timeout: 20000,
     });
@@ -1456,8 +1470,34 @@ test.describe.serial('Kubernetes Real SeaTunnel Engine E2E', () => {
       page.getByTestId(`cluster-row-${ephemeralClusterId}`),
     ).toBeVisible({timeout: 20000});
 
+    const workbenchClustersRespPromise = page.waitForResponse(
+      (resp) =>
+        resp.url().includes('/api/v1/clusters') &&
+        resp.request().method() === 'GET' &&
+        resp.ok(),
+    );
+    const workbenchTreeRespPromise = page.waitForResponse(
+      (resp) =>
+        resp.url().includes('/api/v1/sync/tree') &&
+        resp.request().method() === 'GET' &&
+        resp.ok(),
+    );
     await page.goto('/workbench');
+    const [workbenchClustersResp] = await Promise.all([
+      workbenchClustersRespPromise,
+      workbenchTreeRespPromise,
+    ]);
     await dismissOnboardingPathChooserIfPresent(page);
+    await expect(page.getByTestId('studio-toggle-left-sidebar')).toBeVisible({
+      timeout: 20000,
+    });
+    const workbenchClustersPayload =
+      (await workbenchClustersResp.json()) as APIEnvelope<ClusterListData>;
+    const workbenchClusters = workbenchClustersPayload.data?.clusters ?? [];
+    expect(workbenchClusters.some((c) => c.id === templateId)).toBe(true);
+    expect(workbenchClusters.some((c) => c.id === ephemeralClusterId)).toBe(
+      false,
+    );
     if (ephemeralRecord?.name) {
       await expect(page.getByText(ephemeralRecord.name)).toHaveCount(0);
     }

@@ -6367,6 +6367,140 @@
                 }
             }
         },
+        "/api/v1/sync/job-cleanup-settings": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Sync"
+                ],
+                "summary": "获取作业实例自动清理设置",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/sync.JobCleanupSettingsResponse"
+                        }
+                    }
+                }
+            },
+            "put": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Sync"
+                ],
+                "summary": "更新作业实例自动清理设置",
+                "parameters": [
+                    {
+                        "description": "清理设置",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/sync.UpdateJobCleanupSettingsRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/sync.JobCleanupSettingsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/sync.JobCleanupSettingsResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/sync/job-cleanup/run": {
+            "post": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Sync"
+                ],
+                "summary": "立即执行或试算作业实例清理",
+                "parameters": [
+                    {
+                        "description": "dry_run=true 时只试算",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/sync.RunJobCleanupRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/sync.JobCleanupRunResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/sync.JobCleanupRunResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/sync/jobs/batch-delete": {
+            "post": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Sync"
+                ],
+                "summary": "批量删除已结束的作业实例",
+                "parameters": [
+                    {
+                        "description": "作业实例 ID 列表",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/sync.DeleteJobsRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/sync.DeleteJobsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/sync.DeleteJobsResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/sync/jobs/sparklines": {
             "get": {
                 "produces": [
@@ -14046,6 +14180,171 @@
                 }
             }
         },
+        "sync.JobCleanupRunResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/sync.JobCleanupRunResult"
+                },
+                "error_msg": {
+                    "type": "string"
+                }
+            }
+        },
+        "sync.JobCleanupRunResult": {
+            "type": "object",
+            "properties": {
+                "by_reason": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "integer"
+                    }
+                },
+                "deleted": {
+                    "type": "integer"
+                },
+                "dry_run": {
+                    "type": "boolean"
+                },
+                "matched": {
+                    "type": "integer"
+                },
+                "truncated": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "sync.JobCleanupSettings": {
+            "type": "object",
+            "properties": {
+                "canceled_retention_days": {
+                    "type": "integer"
+                },
+                "enabled": {
+                    "type": "boolean"
+                },
+                "failed_retention_days": {
+                    "type": "integer"
+                },
+                "last_run_at": {
+                    "type": "string"
+                },
+                "last_run_deleted": {
+                    "type": "integer"
+                },
+                "max_instances_per_task": {
+                    "type": "integer"
+                },
+                "min_keep_per_task": {
+                    "type": "integer"
+                },
+                "preview_retention_days": {
+                    "type": "integer"
+                },
+                "retention_days": {
+                    "type": "integer"
+                },
+                "success_retention_days": {
+                    "type": "integer"
+                },
+                "updated_at": {
+                    "type": "string"
+                }
+            }
+        },
+        "sync.JobCleanupSettingsResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/sync.JobCleanupSettings"
+                },
+                "error_msg": {
+                    "type": "string"
+                }
+            }
+        },
+        "sync.RunJobCleanupRequest": {
+            "type": "object",
+            "properties": {
+                "dry_run": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "sync.UpdateJobCleanupSettingsRequest": {
+            "type": "object",
+            "properties": {
+                "canceled_retention_days": {
+                    "type": "integer"
+                },
+                "enabled": {
+                    "type": "boolean"
+                },
+                "failed_retention_days": {
+                    "type": "integer"
+                },
+                "max_instances_per_task": {
+                    "type": "integer"
+                },
+                "min_keep_per_task": {
+                    "type": "integer"
+                },
+                "preview_retention_days": {
+                    "type": "integer"
+                },
+                "retention_days": {
+                    "type": "integer"
+                },
+                "success_retention_days": {
+                    "type": "integer"
+                }
+            }
+        },
+        "sync.DeleteJobsRequest": {
+            "type": "object",
+            "properties": {
+                "ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
+                }
+            }
+        },
+        "sync.DeleteJobsResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/sync.DeleteJobsResult"
+                },
+                "error_msg": {
+                    "type": "string"
+                }
+            }
+        },
+        "sync.DeleteJobsResult": {
+            "type": "object",
+            "properties": {
+                "deleted": {
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
+                },
+                "failed": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/sync.JobDeleteFailure"
+                    }
+                },
+                "skipped": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/sync.JobDeleteSkip"
+                    }
+                }
+            }
+        },
         "sync.DolphinBuiltinSchedule": {
             "type": "object",
             "properties": {
@@ -14784,6 +15083,28 @@
                 },
                 "weeks": {
                     "type": "integer"
+                }
+            }
+        },
+        "sync.JobDeleteFailure": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "integer"
+                },
+                "message": {
+                    "type": "string"
+                }
+            }
+        },
+        "sync.JobDeleteSkip": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "integer"
+                },
+                "reason": {
+                    "type": "string"
                 }
             }
         },

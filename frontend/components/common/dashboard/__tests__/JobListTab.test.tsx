@@ -256,7 +256,7 @@ describe('JobListTab', () => {
         name: '停止',
       }),
     );
-    fireEvent.click(await screen.findByRole('button', {name: '确认'}));
+    fireEvent.click(await screen.findByRole('button', {name: '停止作业'}));
     await waitFor(() => expect(sync.cancelJob).toHaveBeenCalledTimes(1));
     expect(sync.cancelJob).toHaveBeenCalledWith(1, {
       stop_with_savepoint: false,

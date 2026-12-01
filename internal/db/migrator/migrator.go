@@ -369,6 +369,8 @@ func managedModels() []interface{} {
 		&syncapp.Task{},
 		&syncapp.TaskVersion{},
 		&syncapp.JobInstance{},
+		&syncapp.JobTombstone{},
+		&syncapp.JobCleanupSettings{},
 		&syncapp.EngineEventChannel{},
 		&syncapp.EngineEvent{},
 		&syncapp.GlobalVariable{},

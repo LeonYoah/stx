@@ -330,6 +330,60 @@ export interface SyncJobInstance {
   task_deleted_at?: string;
   can_stop?: boolean;
   can_recover?: boolean;
+  can_delete?: boolean;
+  can_force_stop?: boolean;
+}
+
+export type SyncJobDeleteSkipReason = 'not_terminal' | 'forbidden' | 'not_found';
+
+export interface SyncDeleteJobsResult {
+  deleted: number[];
+  skipped: {id: number; reason: SyncJobDeleteSkipReason}[];
+  failed: {id: number; message: string}[];
+}
+
+/** 状态天数为 null 时跟随 retention_days。/ A null status day field follows retention_days. */
+export interface SyncJobCleanupRules {
+  retention_days: number;
+  success_retention_days: number | null;
+  canceled_retention_days: number | null;
+  failed_retention_days: number | null;
+  max_instances_per_task: number;
+  min_keep_per_task: number;
+}
+
+export interface SyncJobCleanupSettings extends SyncJobCleanupRules {
+  enabled: boolean;
+  preview_retention_days: number;
+  last_run_at?: string;
+  last_run_deleted: number;
+  updated_at?: string;
+}
+
+export type UpdateSyncJobCleanupSettingsRequest = Omit<
+  SyncJobCleanupSettings,
+  'last_run_at' | 'last_run_deleted' | 'updated_at'
+>;
+
+export type SyncJobCleanupReason =
+  | 'success'
+  | 'canceled'
+  | 'failed'
+  | 'preview'
+  | 'max_instances';
+
+export interface SyncJobCleanupRunResult {
+  dry_run: boolean;
+  matched: number;
+  deleted: number;
+  truncated: boolean;
+  by_reason: Partial<Record<SyncJobCleanupReason, number>>;
+}
+
+export type SyncTaskJobCleanupMode = 'inherit' | 'custom' | 'never';
+
+export interface SyncTaskJobCleanup extends Partial<SyncJobCleanupRules> {
+  mode: SyncTaskJobCleanupMode;
 }
 
 export interface SyncJobLiveMetrics {

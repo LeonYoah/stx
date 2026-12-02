@@ -510,6 +510,10 @@ export function AlertsPanel({
     [rows, selected, patchInstance],
   );
 
+  useEffect(() => {
+    setSelected(new Set());
+  }, [scope, clusterId, setSelected]);
+
   const [deleteOpen, setDeleteOpen] = useState(false);
   const runDelete = useCallback(async () => {
     const targetIds = Array.from(selected);

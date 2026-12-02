@@ -120,6 +120,9 @@ func TestEnsureProxy_clonesWorkloadWithSafetyFilters(t *testing.T) {
 	if *dep.Spec.Replicas != 1 {
 		t.Fatal("expected 1 replica")
 	}
+	if dep.Spec.Template.ObjectMeta.Annotations[proxySHAAnnotation] != sha {
+		t.Fatalf("expected pod template sha256 annotation %q, got %q", sha, dep.Spec.Template.ObjectMeta.Annotations[proxySHAAnnotation])
+	}
 	container := dep.Spec.Template.Spec.Containers[0]
 	if container.Image != "apache/seatunnel:3.1.0" {
 		t.Fatalf("expected cloned image, got %q", container.Image)
@@ -253,10 +256,6 @@ func TestSplitJVMOpts(t *testing.T) {
 	}
 }
 
-// TestCloneProxyVolumesDropsDanglingMounts 覆盖 RWO PVC 跳过与 volumeClaimTemplate 场景：
-// 对应 mount 必须被反向过滤，不得悬空。
-// TestCloneProxyVolumesDropsDanglingMounts covers RWO PVC skipping and volumeClaimTemplate
-// cases: their mounts must be back-filtered instead of dangling.
 func TestCloneProxyVolumesDropsDanglingMounts(t *testing.T) {
 	clientset := fake.NewSimpleClientset(&corev1.PersistentVolumeClaim{
 		ObjectMeta: metav1.ObjectMeta{Name: "data-rwo", Namespace: "ns"},
@@ -276,8 +275,6 @@ func TestCloneProxyVolumesDropsDanglingMounts(t *testing.T) {
 		Volumes: []corev1.Volume{
 			{Name: "plugins", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
 			{Name: "data", VolumeSource: corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: "data-rwo"}}},
-			// checkpoint 对应 volumeClaimTemplate，Volumes 中无此卷（StatefulSet 场景）。
-			// checkpoint belongs to a volumeClaimTemplate and never appears in Volumes.
 		},
 	}
 	volumes, mounts, _ := cloneProxyVolumes(context.Background(), clientset, "ns", template)
@@ -301,9 +298,6 @@ func TestCloneProxyVolumesDropsDanglingMounts(t *testing.T) {
 	}
 }
 
-// TestDeriveProxyContainerResources 验证规格示例：Xmx 推导 limits/requests 换算与对齐。
-// TestDeriveProxyContainerResources verifies the spec examples of the Xmx-derived
-// limits/requests conversion and alignment.
 func TestDeriveProxyContainerResources(t *testing.T) {
 	cases := []struct {
 		jvmOpts   string
@@ -316,10 +310,10 @@ func TestDeriveProxyContainerResources(t *testing.T) {
 		{"-Xmx2048m -Xms256m", "2560Mi", "448Mi"},
 		{"-Xmx4096m", "5Gi", "256Mi"},
 		{"-Xmx6g", "7680Mi", "256Mi"},
-		{"", "1Gi", "256Mi"},                      // 未指定堆：512Mi 基准 / unspecified heap: 512Mi baseline
-		{"-Xmx1G", "1536Mi", "256Mi"},             // 大写单位 / uppercase unit
-		{"-Xmx512m -Xmx1024m", "1536Mi", "256Mi"}, // 后者覆盖 / last wins
-		{"-Xmxabc", "1Gi", "256Mi"},               // 非法值回退基准 / invalid falls back to baseline
+		{"", "1Gi", "256Mi"},
+		{"-Xmx1G", "1536Mi", "256Mi"},
+		{"-Xmx512m -Xmx1024m", "1536Mi", "256Mi"},
+		{"-Xmxabc", "1Gi", "256Mi"},
 	}
 	for _, tc := range cases {
 		res := deriveProxyContainerResources(tc.jvmOpts)
@@ -334,11 +328,6 @@ func TestDeriveProxyContainerResources(t *testing.T) {
 	}
 }
 
-// TestEnsureProxyExternalNodePortAndResolveURL 验证外部访问模式下 STX Java Proxy：
-// 1) 自动发布为 NodePort Service（支持自动分配与指定端口，重入更新保留已分配 NodePort）；
-// 2) ResolveJavaProxyBaseURL 依次按自定义 external_url 覆写 > ExternalBaseURL 主机 + NodePort > K8s API Host + NodePort 解析。
-// TestEnsureProxyExternalNodePortAndResolveURL verifies external access mode NodePort exposure,
-// idempotent allocated NodePort preservation, and base URL resolution precedence.
 func TestEnsureProxyExternalNodePortAndResolveURL(t *testing.T) {
 	ctx := context.Background()
 	cs := fake.NewSimpleClientset()
@@ -372,8 +361,6 @@ func TestEnsureProxyExternalNodePortAndResolveURL(t *testing.T) {
 		t.Fatalf("expected explicit nodePort 31808, got %+v", svc.Spec.Ports)
 	}
 
-	// 自动分配模式下（desired NodePort=0）再次 EnsureProxy 应保留既有已分配 NodePort
-	// Re-ensuring with NodePort=0 (auto) must preserve the already allocated NodePort.
 	cfgAuto := *cfg
 	cfgAuto.JavaProxy.NodePort = 0
 	if _, err := proxyMgr.EnsureProxy(ctx, &cfgAuto, "tpl1", 9, "3.x"); err != nil {
@@ -384,13 +371,11 @@ func TestEnsureProxyExternalNodePortAndResolveURL(t *testing.T) {
 		t.Fatalf("expected preserved nodePort 31808, got %d", svcAfter.Spec.Ports[0].NodePort)
 	}
 
-	// 1) 无 ExternalBaseURL 时回退 K8s API Host + NodePort
 	base, err := ResolveJavaProxyBaseURL(ctx, mgr, &cfgAuto, "tpl1")
 	if err != nil || base != "http://127.0.0.1:31808" {
 		t.Fatalf("ResolveJavaProxyBaseURL apiHost fallback: got %q err=%v, want http://127.0.0.1:31808", base, err)
 	}
 
-	// 2) 有 ExternalBaseURL 时优先使用其 Host + NodePort
 	cfgWithExt := cfgAuto
 	cfgWithExt.ExternalBaseURL = "http://10.20.30.40:30080"
 	base, err = ResolveJavaProxyBaseURL(ctx, mgr, &cfgWithExt, "tpl1")
@@ -398,7 +383,6 @@ func TestEnsureProxyExternalNodePortAndResolveURL(t *testing.T) {
 		t.Fatalf("ResolveJavaProxyBaseURL ExternalBaseURL host: got %q err=%v, want http://10.20.30.40:31808", base, err)
 	}
 
-	// 3) 有自定义 java_proxy.external_url 覆写时直接返回覆写地址
 	cfgOverride := cfgWithExt
 	cfgOverride.JavaProxy.ExternalURL = "https://proxy.example.com/"
 	base, err = ResolveJavaProxyBaseURL(ctx, mgr, &cfgOverride, "tpl1")
@@ -406,7 +390,6 @@ func TestEnsureProxyExternalNodePortAndResolveURL(t *testing.T) {
 		t.Fatalf("ResolveJavaProxyBaseURL override: got %q err=%v, want https://proxy.example.com", base, err)
 	}
 
-	// 4) in_cluster 模式保持 ClusterIP 与集群内 DNS
 	cfgInCluster := cfgAuto
 	cfgInCluster.AccessMode = AccessModeInCluster
 	base, err = ResolveJavaProxyBaseURL(ctx, mgr, &cfgInCluster, "tpl1")
@@ -453,7 +436,6 @@ func TestDeployExternalMasterNodePortAndResolveURL(t *testing.T) {
 		t.Fatalf("expected master nodePort 30880, got %+v", masterSvc.Spec.Ports)
 	}
 
-	// Re-deploy with MasterNodePort=0 preserves existing allocated NodePort.
 	cfgAuto := *cfg
 	cfgAuto.MasterNodePort = 0
 	if _, err := sm.Deploy(ctx, &DeployOptions{
@@ -489,8 +471,6 @@ func TestProxyServiceLinkedNodePortAndSAPullSecrets(t *testing.T) {
 	pm := NewJavaProxyManager(nil, nil)
 	labels := map[string]string{LabelClusterCodeKey: "demo", LabelComponentKey: "stx-java-proxy"}
 
-	// 1B 联动：external 模式下代理端口落在 30000-32767 且 NodePort 未单设时自动保持内外一致。
-	// 1B linkage: in external mode, a proxy port inside 30000-32767 with NodePort=0 aligns NodePort automatically.
 	cfgLinked := &SessionConfig{
 		HostID:     1,
 		Namespace:  "ext-ns",
@@ -508,8 +488,6 @@ func TestProxyServiceLinkedNodePortAndSAPullSecrets(t *testing.T) {
 		t.Fatalf("expected linked NodePort=Port=31808, got type=%s ports=%+v", svcLinked.Spec.Type, svcLinked.Spec.Ports)
 	}
 
-	// 端口不在 30000-32767 区间时交由 K8s 自动分配（NodePort=0）。
-	// Ports outside 30000-32767 stay NodePort=0 for K8s auto-allocation.
 	cfgAuto := &SessionConfig{
 		HostID:     1,
 		Namespace:  "ext-ns",
@@ -527,8 +505,6 @@ func TestProxyServiceLinkedNodePortAndSAPullSecrets(t *testing.T) {
 		t.Fatalf("expected auto NodePort=0, got type=%s ports=%+v", svcAuto.Spec.Type, svcAuto.Spec.Ports)
 	}
 
-	// SA imagePullSecrets 探测与去重。
-	// ServiceAccount imagePullSecrets inspection and deduplication.
 	saSecrets, err := ServiceAccountPullSecrets(ctx, cs, "ext-ns", "seatunnel-application")
 	if err != nil {
 		t.Fatalf("ServiceAccountPullSecrets failed: %v", err)
@@ -536,4 +512,204 @@ func TestProxyServiceLinkedNodePortAndSAPullSecrets(t *testing.T) {
 	if len(saSecrets) != 2 || saSecrets[0] != "corp-harbor" || saSecrets[1] != "backup-reg" {
 		t.Fatalf("unexpected SA pull secrets: %+v", saSecrets)
 	}
+}
+
+func TestReconcileProxyJarWithSpec_lifecycleAndPreservesStoppedReplicas(t *testing.T) {
+	ctx := context.Background()
+	jarBytes := []byte(strings.Repeat("a", 1024))
+	loader := func(epoch string) ([]byte, error) {
+		return jarBytes, nil
+	}
+
+	client := fake.NewSimpleClientset(buildTargetWorkloadSTS())
+	mgr := newTestManager(client)
+	pm := NewJavaProxyManager(mgr, loader)
+	spec := testSessionConfig().CompanionProxySpec()
+
+	t.Run("creates proxy with pod template jar sha annotation", func(t *testing.T) {
+		updated, err := pm.ReconcileProxyJarWithSpec(ctx, spec, "e2e", 42, "v3")
+		if err != nil {
+			t.Fatalf("initial reconcile failed: %v", err)
+		}
+		if !updated {
+			t.Fatal("expected initial reconcile to update")
+		}
+		cm, err := client.CoreV1().ConfigMaps("e2e-ns").Get(ctx, "stx-java-proxy-jar-e2e", metav1.GetOptions{})
+		if err != nil {
+			t.Fatalf("get configmap: %v", err)
+		}
+		dep, err := client.AppsV1().Deployments("e2e-ns").Get(ctx, "stx-java-proxy-e2e", metav1.GetOptions{})
+		if err != nil {
+			t.Fatalf("get deployment: %v", err)
+		}
+		sha := cm.Annotations[proxySHAAnnotation]
+		if sha == "" {
+			t.Fatal("expected non-empty configmap sha annotation")
+		}
+		if dep.Spec.Template.ObjectMeta.Annotations[proxySHAAnnotation] != sha {
+			t.Fatalf("deployment template sha=%q, want %q", dep.Spec.Template.ObjectMeta.Annotations[proxySHAAnnotation], sha)
+		}
+		if dep.Spec.Replicas == nil || *dep.Spec.Replicas != 1 {
+			t.Fatalf("expected replicas=1, got %v", dep.Spec.Replicas)
+		}
+	})
+
+	t.Run("idempotent no-op with zero writes on same jar", func(t *testing.T) {
+		client.ClearActions()
+		updated, err := pm.ReconcileProxyJarWithSpec(ctx, spec, "e2e", 42, "v3")
+		if err != nil {
+			t.Fatalf("idempotent reconcile failed: %v", err)
+		}
+		if updated {
+			t.Fatal("expected updated=false for matching jar")
+		}
+		for _, act := range client.Actions() {
+			if act.GetVerb() != "get" {
+				t.Fatalf("expected zero write actions, saw %s on %s", act.GetVerb(), act.GetResource().Resource)
+			}
+		}
+	})
+
+	t.Run("updates configmap and pod template sha while preserving existing annotations", func(t *testing.T) {
+		dep, err := client.AppsV1().Deployments("e2e-ns").Get(ctx, "stx-java-proxy-e2e", metav1.GetOptions{})
+		if err != nil {
+			t.Fatalf("get deployment: %v", err)
+		}
+		oldSHA := dep.Spec.Template.ObjectMeta.Annotations[proxySHAAnnotation]
+		dep.Spec.Template.ObjectMeta.Annotations["kubectl.kubernetes.io/restartedAt"] = "2026-01-01T00:00:00Z"
+		dep.Spec.Template.ObjectMeta.Annotations["custom.example.com/keep"] = "yes"
+		if _, err := client.AppsV1().Deployments("e2e-ns").Update(ctx, dep, metav1.UpdateOptions{}); err != nil {
+			t.Fatalf("seed annotations: %v", err)
+		}
+
+		jarBytes = []byte(strings.Repeat("b", 1024))
+		updated, err := pm.ReconcileProxyJarWithSpec(ctx, spec, "e2e", 42, "v3")
+		if err != nil {
+			t.Fatalf("upgrade reconcile failed: %v", err)
+		}
+		if !updated {
+			t.Fatal("expected updated=true after jar changed")
+		}
+		cm, err := client.CoreV1().ConfigMaps("e2e-ns").Get(ctx, "stx-java-proxy-jar-e2e", metav1.GetOptions{})
+		if err != nil {
+			t.Fatalf("get configmap: %v", err)
+		}
+		depAfter, err := client.AppsV1().Deployments("e2e-ns").Get(ctx, "stx-java-proxy-e2e", metav1.GetOptions{})
+		if err != nil {
+			t.Fatalf("get deployment: %v", err)
+		}
+		newSHA := cm.Annotations[proxySHAAnnotation]
+		if newSHA == "" || newSHA == oldSHA {
+			t.Fatalf("expected configmap sha to change from %q, got %q", oldSHA, newSHA)
+		}
+		if string(cm.BinaryData[proxyJarFileKey]) != string(jarBytes) {
+			t.Fatal("expected configmap binaryData to contain new jar bytes")
+		}
+		ann := depAfter.Spec.Template.ObjectMeta.Annotations
+		if ann[proxySHAAnnotation] != newSHA {
+			t.Fatalf("deployment template sha=%q, want %q", ann[proxySHAAnnotation], newSHA)
+		}
+		if ann["kubectl.kubernetes.io/restartedAt"] != "2026-01-01T00:00:00Z" {
+			t.Fatalf("expected restartedAt annotation preserved, got %+v", ann)
+		}
+		if ann["custom.example.com/keep"] != "yes" {
+			t.Fatalf("expected custom annotation preserved, got %+v", ann)
+		}
+		if depAfter.Spec.Replicas == nil || *depAfter.Spec.Replicas != 1 {
+			t.Fatalf("expected running proxy replicas=1, got %v", depAfter.Spec.Replicas)
+		}
+	})
+
+	t.Run("stopped proxy preserves replicas zero on jar upgrade", func(t *testing.T) {
+		dep, err := client.AppsV1().Deployments("e2e-ns").Get(ctx, "stx-java-proxy-e2e", metav1.GetOptions{})
+		if err != nil {
+			t.Fatalf("get deployment: %v", err)
+		}
+		zero := int32(0)
+		dep.Spec.Replicas = &zero
+		if _, err := client.AppsV1().Deployments("e2e-ns").Update(ctx, dep, metav1.UpdateOptions{}); err != nil {
+			t.Fatalf("scale to 0: %v", err)
+		}
+
+		jarBytes = []byte(strings.Repeat("c", 1024))
+		updated, err := pm.ReconcileProxyJarWithSpec(ctx, spec, "e2e", 42, "v3")
+		if err != nil {
+			t.Fatalf("reconcile stopped proxy failed: %v", err)
+		}
+		if !updated {
+			t.Fatal("expected updated=true for stopped proxy with new jar")
+		}
+		cm, err := client.CoreV1().ConfigMaps("e2e-ns").Get(ctx, "stx-java-proxy-jar-e2e", metav1.GetOptions{})
+		if err != nil {
+			t.Fatalf("get configmap: %v", err)
+		}
+		depAfter, err := client.AppsV1().Deployments("e2e-ns").Get(ctx, "stx-java-proxy-e2e", metav1.GetOptions{})
+		if err != nil {
+			t.Fatalf("get deployment: %v", err)
+		}
+		if depAfter.Spec.Replicas == nil || *depAfter.Spec.Replicas != 0 {
+			t.Fatalf("expected stopped proxy replicas to remain 0, got %v", depAfter.Spec.Replicas)
+		}
+		if depAfter.Spec.Template.ObjectMeta.Annotations[proxySHAAnnotation] != cm.Annotations[proxySHAAnnotation] {
+			t.Fatalf("expected stopped proxy template sha=%q, got %q", cm.Annotations[proxySHAAnnotation], depAfter.Spec.Template.ObjectMeta.Annotations[proxySHAAnnotation])
+		}
+		if depAfter.Spec.Template.ObjectMeta.Annotations["kubectl.kubernetes.io/restartedAt"] != "2026-01-01T00:00:00Z" {
+			t.Fatalf("expected restartedAt annotation preserved on stopped proxy")
+		}
+
+		if _, err := pm.EnsureProxyWithSpec(ctx, spec, "e2e", 42, "v3"); err != nil {
+			t.Fatalf("explicit EnsureProxyWithSpec failed: %v", err)
+		}
+		depStarted, err := client.AppsV1().Deployments("e2e-ns").Get(ctx, "stx-java-proxy-e2e", metav1.GetOptions{})
+		if err != nil {
+			t.Fatalf("get deployment after start: %v", err)
+		}
+		if depStarted.Spec.Replicas == nil || *depStarted.Spec.Replicas != 1 {
+			t.Fatalf("expected explicit EnsureProxyWithSpec to restore replicas=1, got %v", depStarted.Spec.Replicas)
+		}
+	})
+
+	t.Run("stamps missing pod template annotation on legacy deployment", func(t *testing.T) {
+		dep, err := client.AppsV1().Deployments("e2e-ns").Get(ctx, "stx-java-proxy-e2e", metav1.GetOptions{})
+		if err != nil {
+			t.Fatalf("get deployment: %v", err)
+		}
+		delete(dep.Spec.Template.ObjectMeta.Annotations, proxySHAAnnotation)
+		if _, err := client.AppsV1().Deployments("e2e-ns").Update(ctx, dep, metav1.UpdateOptions{}); err != nil {
+			t.Fatalf("clear template sha annotation: %v", err)
+		}
+
+		updated, err := pm.ReconcileProxyJarWithSpec(ctx, spec, "e2e", 42, "v3")
+		if err != nil {
+			t.Fatalf("legacy reconcile failed: %v", err)
+		}
+		if !updated {
+			t.Fatal("expected updated=true when legacy deployment lacks pod template sha annotation")
+		}
+		cm, err := client.CoreV1().ConfigMaps("e2e-ns").Get(ctx, "stx-java-proxy-jar-e2e", metav1.GetOptions{})
+		if err != nil {
+			t.Fatalf("get configmap: %v", err)
+		}
+		depAfter, err := client.AppsV1().Deployments("e2e-ns").Get(ctx, "stx-java-proxy-e2e", metav1.GetOptions{})
+		if err != nil {
+			t.Fatalf("get deployment after legacy reconcile: %v", err)
+		}
+		if depAfter.Spec.Template.ObjectMeta.Annotations[proxySHAAnnotation] != cm.Annotations[proxySHAAnnotation] {
+			t.Fatalf("expected template sha=%q, got %q", cm.Annotations[proxySHAAnnotation], depAfter.Spec.Template.ObjectMeta.Annotations[proxySHAAnnotation])
+		}
+
+		client.ClearActions()
+		updatedAgain, err := pm.ReconcileProxyJarWithSpec(ctx, spec, "e2e", 42, "v3")
+		if err != nil {
+			t.Fatalf("second reconcile failed: %v", err)
+		}
+		if updatedAgain {
+			t.Fatal("expected updated=false once annotation is stamped")
+		}
+		for _, act := range client.Actions() {
+			if act.GetVerb() != "get" {
+				t.Fatalf("expected zero write actions after stamp, saw %s on %s", act.GetVerb(), act.GetResource().Resource)
+			}
+		}
+	})
 }

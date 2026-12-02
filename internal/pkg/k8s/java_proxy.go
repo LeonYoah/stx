@@ -75,63 +75,127 @@ func (p *JavaProxyManager) EnsureProxy(ctx context.Context, cfg *SessionConfig, 
 	return p.EnsureProxyWithSpec(ctx, cfg.CompanionProxySpec(), clusterCode, clusterID, epoch)
 }
 
+func (p *JavaProxyManager) loadAndHashProxyJar(epoch string) ([]byte, string, error) {
+	if p.jarLoader == nil {
+		return nil, "", fmt.Errorf("k8s: proxy jar loader is not configured")
+	}
+	jarBytes, err := p.jarLoader(epoch)
+	if err != nil {
+		return nil, "", fmt.Errorf("k8s: load proxy jar failed: %w", err)
+	}
+	if len(jarBytes) == 0 || len(jarBytes) > 900*1024 {
+		return nil, "", fmt.Errorf("k8s: proxy jar size %d bytes exceeds the ConfigMap binaryData budget", len(jarBytes))
+	}
+	sum := sha256.Sum256(jarBytes)
+	return jarBytes, hex.EncodeToString(sum[:]), nil
+}
+
+func proxyNamesForSpec(spec *CompanionProxySpec, clusterCode string) (deploymentName, serviceName, jarCMName string) {
+	deploymentName, serviceName, jarCMName = ProxyResourceNames(clusterCode)
+	if spec != nil {
+		if spec.JavaProxy.DeploymentName != "" {
+			deploymentName = spec.JavaProxy.DeploymentName
+		}
+		if spec.JavaProxy.ServiceName != "" {
+			serviceName = spec.JavaProxy.ServiceName
+		}
+	}
+	return deploymentName, serviceName, jarCMName
+}
+
 func (p *JavaProxyManager) EnsureProxyWithSpec(ctx context.Context, spec *CompanionProxySpec, clusterCode string, clusterID uint, epoch string) (sha256Hex string, err error) {
 	if spec == nil {
 		return "", fmt.Errorf("k8s: companion proxy spec is nil")
 	}
+	if p.manager == nil {
+		return "", fmt.Errorf("k8s: client manager is not configured")
+	}
 	spec = spec.Clone()
 	spec.ApplyDefaults()
-	if p.jarLoader == nil {
-		return "", fmt.Errorf("k8s: proxy jar loader is not configured")
-	}
-	jarBytes, err := p.jarLoader(epoch)
+	jarBytes, sha256Hex, err := p.loadAndHashProxyJar(epoch)
 	if err != nil {
-		return "", fmt.Errorf("k8s: load proxy jar failed: %w", err)
+		return "", err
 	}
-	if len(jarBytes) == 0 || len(jarBytes) > 900*1024 {
-		return "", fmt.Errorf("k8s: proxy jar size %d bytes exceeds the ConfigMap binaryData budget", len(jarBytes))
-	}
-	sum := sha256.Sum256(jarBytes)
-	sha256Hex = hex.EncodeToString(sum[:])
-
 	clientset, err := p.manager.Clientset(ctx, spec.HostID)
 	if err != nil {
 		return "", err
 	}
+	if err := p.ensureProxyResourcesForSpec(ctx, clientset, spec, clusterCode, clusterID, jarBytes, sha256Hex, false); err != nil {
+		return "", err
+	}
+	return sha256Hex, nil
+}
+
+func (p *JavaProxyManager) ReconcileProxyJarWithSpec(ctx context.Context, spec *CompanionProxySpec, clusterCode string, clusterID uint, epoch string) (bool, error) {
+	if spec == nil {
+		return false, fmt.Errorf("k8s: companion proxy spec is nil")
+	}
+	if p.manager == nil {
+		return false, fmt.Errorf("k8s: client manager is not configured")
+	}
+	spec = spec.Clone()
+	spec.ApplyDefaults()
+	jarBytes, sha256Hex, err := p.loadAndHashProxyJar(epoch)
+	if err != nil {
+		return false, err
+	}
+	clientset, err := p.manager.Clientset(ctx, spec.HostID)
+	if err != nil {
+		return false, err
+	}
 	ns := spec.Namespace
-	deploymentName, serviceName, jarCMName := ProxyResourceNames(clusterCode)
-	if spec.JavaProxy.DeploymentName != "" {
-		deploymentName = spec.JavaProxy.DeploymentName
+	deploymentName, _, jarCMName := proxyNamesForSpec(spec, clusterCode)
+
+	dep, depErr := clientset.AppsV1().Deployments(ns).Get(ctx, deploymentName, metav1.GetOptions{})
+	if depErr != nil && !apierrors.IsNotFound(depErr) {
+		return false, fmt.Errorf("k8s: get proxy deployment failed: %w", depErr)
 	}
-	if spec.JavaProxy.ServiceName != "" {
-		serviceName = spec.JavaProxy.ServiceName
+	cm, cmErr := clientset.CoreV1().ConfigMaps(ns).Get(ctx, jarCMName, metav1.GetOptions{})
+	if cmErr != nil && !apierrors.IsNotFound(cmErr) {
+		return false, fmt.Errorf("k8s: get proxy jar configmap failed: %w", cmErr)
 	}
+	if depErr == nil && cmErr == nil &&
+		cm.Annotations[proxySHAAnnotation] == sha256Hex &&
+		dep.Spec.Template.ObjectMeta.Annotations[proxySHAAnnotation] == sha256Hex {
+		return false, nil
+	}
+
+	if err := p.ensureProxyResourcesForSpec(ctx, clientset, spec, clusterCode, clusterID, jarBytes, sha256Hex, true); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func (p *JavaProxyManager) ensureProxyResourcesForSpec(ctx context.Context, clientset kubernetes.Interface, spec *CompanionProxySpec, clusterCode string, clusterID uint, jarBytes []byte, sha256Hex string, preserveZeroReplicas bool) error {
+	ns := spec.Namespace
+	deploymentName, serviceName, jarCMName := proxyNamesForSpec(spec, clusterCode)
 	labels := sessionLabels(clusterCode, clusterID, "stx-java-proxy")
 
 	if err := p.ensureJarConfigMap(ctx, clientset, ns, jarCMName, jarBytes, sha256Hex, labels); err != nil {
-		return "", err
+		return err
 	}
 
 	standaloneProxy := spec.Standalone || len(spec.CloneWorkloads) == 0
 	var template *corev1.PodSpec
+	var err error
 	if standaloneProxy {
 		if strings.TrimSpace(spec.Image) == "" {
-			return "", fmt.Errorf("k8s: image is required for standalone companion proxy")
+			return fmt.Errorf("k8s: image is required for standalone companion proxy")
 		}
 		template = buildStandaloneProxyPodTemplateForSpec(spec)
 	} else {
 		template, err = p.resolveTargetPodTemplateForSpec(ctx, clientset, spec)
 		if err != nil {
-			return "", err
+			return err
 		}
 	}
-	if err := p.ensureProxyDeploymentForSpec(ctx, clientset, spec, deploymentName, jarCMName, template, labels, standaloneProxy); err != nil {
-		return "", err
+	if err := p.ensureProxyDeploymentForSpec(ctx, clientset, spec, deploymentName, jarCMName, template, labels, standaloneProxy, sha256Hex, preserveZeroReplicas); err != nil {
+		return err
 	}
 	if err := p.ensureProxyServiceForSpec(ctx, clientset, spec, serviceName, labels); err != nil {
-		return "", err
+		return err
 	}
-	return sha256Hex, nil
+	return nil
 }
 
 func (p *JavaProxyManager) ensureJarConfigMap(ctx context.Context, clientset kubernetes.Interface, ns, name string, jarBytes []byte, sha256Hex string, labels map[string]string) error {
@@ -427,7 +491,7 @@ func deriveProxyContainerResources(jvmOpts string) corev1.ResourceRequirements {
 	}
 }
 
-func (p *JavaProxyManager) ensureProxyDeploymentForSpec(ctx context.Context, clientset kubernetes.Interface, spec *CompanionProxySpec, deploymentName, jarCMName string, template *corev1.PodSpec, labels map[string]string, standalone bool) error {
+func (p *JavaProxyManager) ensureProxyDeploymentForSpec(ctx context.Context, clientset kubernetes.Interface, spec *CompanionProxySpec, deploymentName, jarCMName string, template *corev1.PodSpec, labels map[string]string, standalone bool, sha256Hex string, preserveZeroReplicas bool) error {
 	volumes, mounts, initContainers := cloneProxyVolumes(ctx, clientset, spec.Namespace, template)
 
 	volumes = append(volumes, corev1.Volume{
@@ -518,6 +582,10 @@ func (p *JavaProxyManager) ensureProxyDeploymentForSpec(ctx context.Context, cli
 		LabelComponentKey:   "stx-java-proxy",
 	}
 	replicas := int32(1)
+	templateAnnotations := map[string]string{}
+	if sha256Hex != "" {
+		templateAnnotations[proxySHAAnnotation] = sha256Hex
+	}
 	deployment := &appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      deploymentName,
@@ -528,7 +596,10 @@ func (p *JavaProxyManager) ensureProxyDeploymentForSpec(ctx context.Context, cli
 			Replicas: &replicas,
 			Selector: &metav1.LabelSelector{MatchLabels: selectorLabels},
 			Template: corev1.PodTemplateSpec{
-				ObjectMeta: metav1.ObjectMeta{Labels: labels},
+				ObjectMeta: metav1.ObjectMeta{
+					Labels:      labels,
+					Annotations: templateAnnotations,
+				},
 				Spec: corev1.PodSpec{
 					ServiceAccountName:           serviceAccount,
 					AutomountServiceAccountToken: automountSA,
@@ -555,8 +626,23 @@ func (p *JavaProxyManager) ensureProxyDeploymentForSpec(ctx context.Context, cli
 		if !isOwnedByCluster(existing.Labels, labels[LabelClusterCodeKey]) {
 			return errResourceConflict("deployment", deploymentName)
 		}
-		existing.Spec.Template = deployment.Spec.Template
-		existing.Spec.Replicas = deployment.Spec.Replicas
+		templateCopy := deployment.Spec.Template.DeepCopy()
+		mergedAnnotations := make(map[string]string, len(existing.Spec.Template.ObjectMeta.Annotations)+1)
+		for k, v := range existing.Spec.Template.ObjectMeta.Annotations {
+			mergedAnnotations[k] = v
+		}
+		if sha256Hex != "" {
+			mergedAnnotations[proxySHAAnnotation] = sha256Hex
+		}
+		templateCopy.ObjectMeta.Annotations = mergedAnnotations
+		existing.Spec.Template = *templateCopy
+		if preserveZeroReplicas && existing.Spec.Replicas != nil && *existing.Spec.Replicas == 0 {
+			zero := int32(0)
+			existing.Spec.Replicas = &zero
+		} else {
+			desired := *deployment.Spec.Replicas
+			existing.Spec.Replicas = &desired
+		}
 		if existing.Labels == nil {
 			existing.Labels = map[string]string{}
 		}

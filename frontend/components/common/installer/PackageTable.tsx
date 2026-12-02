@@ -15,16 +15,10 @@
  * limitations under the License.
  */
 
-/**
- * Package catalog (online / local) with table ↔ card morph.
- * Online rows never download via whole-row click — only explicit buttons.
- * 安装包目录（在线 / 本地），支持表卡形变。
- * 在线版本整行不触发下载，只通过显式按钮发起。
- */
-
 'use client';
 
 import {useMemo, type ReactNode} from 'react';
+import {motion} from 'motion/react';
 import {
   Download,
   FileCode2,
@@ -42,6 +36,7 @@ import {
   type MarketplaceSelectionState,
   type MarketplaceViewMode,
 } from '@/components/common/marketplace';
+import {useViewMorph} from '@/lib/animations/view-morph';
 import {PackageCardCarousel} from './PackageCardCarousel';
 import {formatDateTimeTz} from '@/lib/timezone';
 import type {DownloadTask, PackageInfo} from '@/lib/services/installer/types';
@@ -436,32 +431,36 @@ export function PackageTable({
 
   const catalogTestId =
     type === 'online' ? 'package-online-catalog' : 'package-local-catalog';
-
-  // 卡片视图改用 Apple 轮播，避免平铺网格；默认仍是表格。
-  // Card view uses the Apple carousel instead of a flat grid; table remains the default.
-  if (viewMode === 'card') {
-    return (
-      <PackageCardCarousel
-        items={items}
-        loading={Boolean(loading)}
-        error={error}
-        empty={empty}
-        data-testid={catalogTestId}
-      />
-    );
-  }
+  const morph = useViewMorph(catalogTestId, viewMode);
 
   return (
-    <MarketplaceMorphCatalog
-      items={items}
-      viewMode='table'
-      loading={Boolean(loading)}
-      error={error}
-      empty={empty}
-      selection={selection}
-      bulkActions={bulkActions}
-      bulkHint={bulkHint}
-      data-testid={catalogTestId}
-    />
+    <motion.div
+      key={viewMode}
+      initial={morph.fadeInitial}
+      animate={morph.fadeAnimate}
+      transition={morph.fadeTransition}
+    >
+      {viewMode === 'card' ? (
+        <PackageCardCarousel
+          items={items}
+          loading={Boolean(loading)}
+          error={error}
+          empty={empty}
+          data-testid={catalogTestId}
+        />
+      ) : (
+        <MarketplaceMorphCatalog
+          items={items}
+          viewMode='table'
+          loading={Boolean(loading)}
+          error={error}
+          empty={empty}
+          selection={selection}
+          bulkActions={bulkActions}
+          bulkHint={bulkHint}
+          data-testid={catalogTestId}
+        />
+      )}
+    </motion.div>
   );
 }

@@ -25,7 +25,6 @@ import {
   AlertTriangle,
   ArrowLeft,
   CheckCircle2,
-  ChevronDown,
   ChevronRight,
   FileSearch,
   Package,
@@ -41,7 +40,11 @@ import {ButtonGroup} from '@/components/arc/button-group/button-group';
 import {EmptyState} from '@/components/arc/empty-state/empty-state';
 import {Input} from '@/components/arc/input/input';
 import {Select} from '@/components/arc/select/select';
-import {TableLoadingBar, WorkspaceHeader} from '@/components/common/layout';
+import {
+  CollapsiblePanel,
+  TableLoadingBar,
+  WorkspaceHeader,
+} from '@/components/common/layout';
 import {Skeleton} from '@/components/ui/skeleton';
 import {
   Table,
@@ -52,6 +55,7 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import services from '@/lib/services';
+import {cn} from '@/lib/utils';
 import {
   resolveSelectableSeatunnelVersions,
   resolveUpgradeTargetVersion,
@@ -618,7 +622,6 @@ export function ClusterUpgradePrepare({clusterId}: ClusterUpgradePrepareProps) {
               placeholder={t('targetInstallDirPlaceholder')}
             />
 
-            {/* 高级选项折叠：用 0.5px 细线自然分隔，不套子框 / Advanced options collapsible separated by 0.5px hairline */}
             <div className='border-t-[0.5px] border-border/80 pt-3'>
               <button
                 type='button'
@@ -628,38 +631,41 @@ export function ClusterUpgradePrepare({clusterId}: ClusterUpgradePrepareProps) {
                 data-testid='upgrade-prepare-advanced-toggle'
               >
                 <span className='inline-flex items-center gap-1.5'>
-                  {advancedExpanded ? (
-                    <ChevronDown className='size-3.5' aria-hidden />
-                  ) : (
-                    <ChevronRight className='size-3.5' aria-hidden />
-                  )}
+                  <ChevronRight
+                    className={cn(
+                      'size-3.5 transition-transform duration-150',
+                      advancedExpanded && 'rotate-90',
+                    )}
+                    aria-hidden
+                  />
                   {t('advancedOptions')}
                 </span>
               </button>
-              {advancedExpanded ? (
-                <div className='mt-3 space-y-3'>
-                  <Input
-                    id='package-checksum'
-                    label={t('packageChecksum')}
-                    className='font-mono text-xs'
-                    value={packageChecksum}
-                    onChange={(event) =>
-                      setPackageChecksum(event.target.value)
-                    }
-                    placeholder={t('packageChecksumPlaceholder')}
-                  />
-                  <Input
-                    id='connector-names'
-                    label={t('connectorNames')}
-                    className='font-mono text-xs'
-                    value={connectorNamesText}
-                    onChange={(event) =>
-                      setConnectorNamesText(event.target.value)
-                    }
-                    placeholder={t('connectorNamesPlaceholder')}
-                  />
-                </div>
-              ) : null}
+              <CollapsiblePanel
+                open={advancedExpanded}
+                className='mt-3 space-y-3'
+              >
+                <Input
+                  id='package-checksum'
+                  label={t('packageChecksum')}
+                  className='font-mono text-xs'
+                  value={packageChecksum}
+                  onChange={(event) =>
+                    setPackageChecksum(event.target.value)
+                  }
+                  placeholder={t('packageChecksumPlaceholder')}
+                />
+                <Input
+                  id='connector-names'
+                  label={t('connectorNames')}
+                  className='font-mono text-xs'
+                  value={connectorNamesText}
+                  onChange={(event) =>
+                    setConnectorNamesText(event.target.value)
+                  }
+                  placeholder={t('connectorNamesPlaceholder')}
+                />
+              </CollapsiblePanel>
             </div>
 
             <div className='flex flex-wrap items-center gap-2 border-t-[0.5px] border-border/80 pt-4'>

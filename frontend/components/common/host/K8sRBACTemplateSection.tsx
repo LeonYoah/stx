@@ -18,11 +18,13 @@
 'use client';
 
 import {useEffect, useId, useState} from 'react';
+import {ChevronRight} from 'lucide-react';
 import {useTranslations} from 'next-intl';
 import {Checkbox} from '@/components/arc/checkbox/checkbox';
 import {Input} from '@/components/arc/input/input';
 import {CopyButton} from '@/components/arc/copy-button/copy-button';
-import {HelpPopover} from '@/components/common/layout';
+import {CollapsiblePanel, HelpPopover} from '@/components/common/layout';
+import {cn} from '@/lib/utils';
 import {type K8sAuthMode} from '@/lib/services/host/types';
 import {
   DEFAULT_STX_MANAGER_SA,
@@ -77,18 +79,28 @@ export function K8sRBACTemplateSection({
       {collapsible ? (
         <button
           type='button'
-          className='text-xs font-medium text-muted-foreground hover:text-foreground'
+          className='inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground'
           onClick={() => setOpen((prev) => !prev)}
           aria-expanded={open}
           data-testid='k8s-rbac-template-toggle'
         >
-          {open ? '▾' : '▸'} {t('host.k8sRbacTemplateTitle')}
+          <ChevronRight
+            className={cn(
+              'size-3.5 transition-transform duration-150',
+              open && 'rotate-90',
+            )}
+            aria-hidden
+          />
+          {t('host.k8sRbacTemplateTitle')}
         </button>
       ) : null}
 
-      {isExpanded ? (
+      <CollapsiblePanel
+        open={isExpanded}
+        className={collapsible ? 'mt-3 space-y-3' : 'space-y-3'}
+      >
         <div
-          className={collapsible ? 'mt-3 space-y-3' : 'space-y-3'}
+          className='space-y-3'
           data-testid='k8s-rbac-template-panel'
         >
           <div className='grid grid-cols-1 gap-x-3 gap-y-2 sm:grid-cols-2 sm:grid-flow-col sm:grid-rows-[auto_auto] sm:items-center'>
@@ -242,7 +254,7 @@ export function K8sRBACTemplateSection({
             </div>
           )}
         </div>
-      ) : null}
+      </CollapsiblePanel>
     </div>
   );
 }

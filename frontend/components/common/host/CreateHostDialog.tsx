@@ -18,8 +18,9 @@
 'use client';
 
 import {Fragment, useEffect, useState} from 'react';
+import {motion, useReducedMotion} from 'motion/react';
 import {useTranslations} from 'next-intl';
-import {Check} from 'lucide-react';
+import {Check, ChevronRight} from 'lucide-react';
 import {Badge} from '@/components/ui/badge';
 import {Button} from '@/components/arc/button/button';
 import {Checkbox} from '@/components/arc/checkbox/checkbox';
@@ -27,6 +28,7 @@ import {Drawer, DrawerContent} from '@/components/arc/drawer/drawer';
 import {Input} from '@/components/arc/input/input';
 import {RadioCards} from '@/components/arc/radio-cards/radio-cards';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
+import {CollapsiblePanel} from '@/components/common/layout';
 import {Label} from '@/components/ui/label';
 import {Textarea} from '@/components/ui/textarea';
 import {toast} from '@/lib/toast';
@@ -95,9 +97,21 @@ export function CreateHostDialog({
   onDeployCluster,
 }: CreateHostDialogProps) {
   const t = useTranslations();
+  const reduceMotion = useReducedMotion() ?? false;
   const [loading, setLoading] = useState(false);
   const [savingHost, setSavingHost] = useState(false);
   const [step, setStep] = useState<1 | 2 | 3>(1);
+  const [prevStep, setPrevStep] = useState<1 | 2 | 3>(1);
+  const [stepDirection, setStepDirection] = useState<'forward' | 'back'>('forward');
+  const [stepChanged, setStepChanged] = useState(false);
+
+  if (step !== prevStep) {
+    setPrevStep(step);
+    setStepDirection(step < prevStep ? 'back' : 'forward');
+    if (!stepChanged) {
+      setStepChanged(true);
+    }
+  }
   const [createdHost, setCreatedHost] = useState<HostInfo | null>(null);
   const [optionalOpen, setOptionalOpen] = useState(false);
   const [k8sPrepMode, setK8sPrepMode] = useState<K8sPrepMode>('generate');
@@ -176,6 +190,8 @@ export function CreateHostDialog({
     setNamespaceTouched(false);
     setSavingHost(false);
     setStep(1);
+    setPrevStep(1);
+    setStepChanged(false);
     setCreatedHost(null);
   };
 
@@ -510,7 +526,22 @@ export function CreateHostDialog({
 
         {isK8sWizard ? (
           <div className='flex min-h-0 flex-1 flex-col'>
-            <div className='min-h-0 flex-1 overflow-y-auto p-5 lg:p-6'>
+            <div className='min-h-0 flex-1 overflow-x-hidden overflow-y-auto p-5 lg:p-6'>
+              <motion.div
+                key={step}
+                initial={
+                  stepChanged
+                    ? reduceMotion
+                      ? {opacity: 0}
+                      : {opacity: 0, x: stepDirection === 'back' ? -12 : 12}
+                    : false
+                }
+                animate={{opacity: 1, x: 0}}
+                transition={{
+                  duration: reduceMotion ? 0 : 0.15,
+                  ease: [0.22, 1, 0.36, 1],
+                }}
+              >
               {step === 1 ? (
                 <div className='space-y-5' data-testid='k8s-step-1'>
                   {localCluster?.available && !localCluster.host_id ? (
@@ -603,26 +634,35 @@ export function CreateHostDialog({
                   <div className='border-t-[0.5px] border-border/80 pt-3'>
                     <button
                       type='button'
-                      className='text-xs font-medium text-muted-foreground hover:text-foreground'
+                      className='inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground'
                       onClick={() => setOptionalOpen((prev) => !prev)}
                       aria-expanded={optionalOpen}
                       data-testid='k8s-step1-optional-toggle'
                     >
-                      {optionalOpen ? '▾' : '▸'} {t('host.optionalSettings')}
+                      <ChevronRight
+                        className={cn(
+                          'size-3.5 transition-transform duration-150',
+                          optionalOpen && 'rotate-90',
+                        )}
+                        aria-hidden
+                      />
+                      {t('host.optionalSettings')}
                     </button>
-                    {optionalOpen ? (
-                      <div className='mt-3 space-y-4'>
-                        <div className='space-y-2.5'>
-                          <Label>{t('host.k8sAccessMode')}</Label>
-                          <RadioCards
-                            layout='grid'
-                            minColumnWidth={210}
-                            value={k8sAccessMode}
-                            onValueChange={(value) =>
-                              setFormData({
-                                ...formData,
-                                k8s_access_mode: value as K8sAccessMode,
-                              })
+                    <CollapsiblePanel
+                      open={optionalOpen}
+                      className='mt-3 space-y-4'
+                    >
+                      <div className='space-y-2.5'>
+                        <Label>{t('host.k8sAccessMode')}</Label>
+                        <RadioCards
+                          layout='grid'
+                          minColumnWidth={210}
+                          value={k8sAccessMode}
+                          onValueChange={(value) =>
+                            setFormData({
+                              ...formData,
+                              k8s_access_mode: value as K8sAccessMode,
+                            })
                             }
                             options={[
                               {
@@ -660,8 +700,7 @@ export function CreateHostDialog({
                           }
                           placeholder={t('host.descriptionPlaceholder')}
                         />
-                      </div>
-                    ) : null}
+                    </CollapsiblePanel>
                   </div>
                 </div>
               ) : step === 2 ? (
@@ -855,6 +894,7 @@ export function CreateHostDialog({
                   onClose={handleClose}
                 />
               )}
+              </motion.div>
             </div>
 
             {step < 3 ? (

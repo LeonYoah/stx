@@ -29,6 +29,7 @@ import {
 } from 'lucide-react';
 import {Badge} from '@/components/ui/badge';
 import {Button} from '@/components/arc/button/button';
+import {CollapsiblePanel} from '@/components/common/layout';
 import services from '@/lib/services';
 import {
   HostInfo,
@@ -666,7 +667,7 @@ export function K8sConnectGuideContent({
                   </div>
                 </dl>
 
-                {detailsOpen && rbacItems.length > 0 ? (
+                <CollapsiblePanel open={detailsOpen && rbacItems.length > 0}>
                   <div className='max-h-52 overflow-auto border-t-[0.5px] border-border/70 pt-2 text-xs'>
                     <table className='w-full [&_tr]:border-b-[0.5px] [&_tr]:border-border/70'>
                       <thead>
@@ -713,7 +714,7 @@ export function K8sConnectGuideContent({
                       </tbody>
                     </table>
                   </div>
-                ) : null}
+                </CollapsiblePanel>
               </div>
             ) : null}
           </div>

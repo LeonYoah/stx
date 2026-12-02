@@ -17,21 +17,8 @@
 
 'use client';
 
-/**
- * 列表页唯一主卡片（design §4.4 / §9.7）：1px var(--border) 边框、
- * var(--radius-panel) 圆角；刷新时旧数据保持原样只显示顶部加载条；首屏
- * TableSkeletonRows（300ms 后才出现、出现后至少保留 500ms）；错误留在卡片里
- * 加重试按钮（有旧数据时降为顶部提示条）；空态插槽；底部分页栏
- * border-t bg-muted/10，右侧统一用 @/components/ui/pagination。
- * The single main card of a list page (design §4.4 / §9.7): 1px var(--border)
- * frame, var(--radius-panel) corners. On refresh old data stays readable with
- * only the top hairline bar; the first paint shows TableSkeletonRows (appears
- * only after 300ms of loading, then stays at least 500ms). Errors stay inside
- * the card with a retry button (an inline strip when old data remains). Empty
- * state is a slot. The pagination footer is border-t bg-muted/10 with
- * @/components/ui/pagination on the right.
- */
 import {useEffect, useRef, useState, type ReactNode} from 'react';
+import {motion, useReducedMotion} from 'motion/react';
 import {useTranslations} from 'next-intl';
 import {Button} from '@/components/arc/button/button';
 import {Pagination} from '@/components/ui/pagination';
@@ -40,16 +27,15 @@ import {TableLoadingBar} from './TableLoadingBar';
 import {TableSkeletonRows} from './TableSkeletonRows';
 import {TruncatedText} from './TruncatedText';
 
-/** 骨架屏延迟规则：加载超过 300ms 才显示骨架，出现后至少保留 500ms。Skeleton delay rule. */
 const SKELETON_DELAY_MS = 300;
 const SKELETON_MIN_STAY_MS = 500;
+const TABLE_SLOT_FADE_TRANSITION = {
+  type: 'tween' as const,
+  duration: 0.16,
+  ease: [0.22, 1, 0.36, 1] as const,
+};
+const TABLE_SLOT_INSTANT_TRANSITION = {duration: 0.01};
 
-/**
- * 首屏骨架可见性：loading 持续超过 300ms 才亮骨架，亮起后至少保留 500ms，
- * 避免一闪而过（design §4.4 的公共延迟规则）。
- * First-screen skeleton visibility: shows only when loading lasts over 300ms,
- * then stays for at least 500ms so it never flashes (shared rule of §4.4).
- */
 function useSkeletonVisible(loading: boolean, hasData: boolean): boolean {
   const wantSkeleton = loading && !hasData;
   const [visible, setVisible] = useState(false);
@@ -83,22 +69,15 @@ export interface TableCardPagination {
 }
 
 export interface TableCardProps {
-  /** 加载中；有旧数据时只出顶部加载条，无数据时走骨架。Loading; bar with old data, skeleton without. */
   loading?: boolean;
-  /** 是否已有（哪怕是旧的）数据。Whether any (even stale) rows exist. */
   hasData: boolean;
-  /** 骨架列数 / 行数。Skeleton column and row counts. */
   skeletonColumns?: number;
   skeletonRows?: number;
-  /** 错误信息；留在卡片内并提供重试。Error message kept inside the card with retry. */
   error?: string | null;
   onRetry?: () => void;
-  /** 无数据时的空态内容。Empty-state slot when there is no data. */
   empty?: ReactNode;
-  /** 分页；不传则不渲染底部分页栏。Pagination; the footer bar renders only when provided. */
   pagination?: TableCardPagination;
   className?: string;
-  /** 包内容层的附加类（例如接管滚动）。Extra class for the content wrapper (e.g. scrolling). */
   bodyClassName?: string;
   children?: ReactNode;
 }
@@ -117,7 +96,31 @@ export function TableCard({
   children,
 }: TableCardProps) {
   const t = useTranslations('monitoring');
+  const reduceMotion = useReducedMotion() ?? false;
   const skeletonVisible = useSkeletonVisible(loading, hasData);
+  const slotKey = skeletonVisible
+    ? 'skeleton'
+    : hasData
+      ? 'data'
+      : error
+        ? 'error'
+        : 'empty';
+  const [prevSlotKey, setPrevSlotKey] = useState(slotKey);
+  const [hasSlotChanged, setHasSlotChanged] = useState(false);
+
+  if (slotKey !== prevSlotKey) {
+    setPrevSlotKey(slotKey);
+    if (!hasSlotChanged) {
+      setHasSlotChanged(true);
+    }
+  }
+
+  const slotInitial =
+    hasSlotChanged && !reduceMotion ? {opacity: 0} : false;
+  const slotTransition = reduceMotion
+    ? TABLE_SLOT_INSTANT_TRANSITION
+    : TABLE_SLOT_FADE_TRANSITION;
+
   return (
     <div
       className={cn(
@@ -128,11 +131,15 @@ export function TableCard({
       aria-busy={loading || undefined}
       data-slot='table-card'
     >
-      {/* 刷新时旧数据保持可读可点，只亮顶部加载条（§4.4 一次等待只有一种提示）。
-          On refresh old data stays interactive; only the hairline bar shows. */}
       <TableLoadingBar loading={loading && hasData} />
       {skeletonVisible ? (
-        <div className='min-h-0 flex-1 overflow-hidden px-3 py-2'>
+        <motion.div
+          key='skeleton'
+          initial={slotInitial}
+          animate={{opacity: 1}}
+          transition={slotTransition}
+          className='min-h-0 flex-1 overflow-hidden px-3 py-2'
+        >
           <table className='w-full table-fixed'>
             <tbody>
               <TableSkeletonRows
@@ -141,10 +148,15 @@ export function TableCard({
               />
             </tbody>
           </table>
-        </div>
+        </motion.div>
       ) : hasData ? (
-        <div className={cn('flex min-h-0 flex-1 flex-col', bodyClassName)}>
-          {/* 有旧数据时错误降为顶部提示条，数据保持原样。With old data the error degrades to a strip. */}
+        <motion.div
+          key='data'
+          initial={slotInitial}
+          animate={{opacity: 1}}
+          transition={slotTransition}
+          className={cn('flex min-h-0 flex-1 flex-col', bodyClassName)}
+        >
           {error ? (
             <div
               className='flex items-center gap-2 border-b border-(--border) px-4 py-2 text-xs text-destructive'
@@ -164,10 +176,13 @@ export function TableCard({
             </div>
           ) : null}
           {children}
-        </div>
+        </motion.div>
       ) : error ? (
-        // 无数据：错误态占满卡片，附重试。No data: the error owns the card, with retry.
-        <div
+        <motion.div
+          key='error'
+          initial={slotInitial}
+          animate={{opacity: 1}}
+          transition={slotTransition}
           className='flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-6'
           role='alert'
         >
@@ -184,11 +199,17 @@ export function TableCard({
               {t('retry')}
             </Button>
           ) : null}
-        </div>
+        </motion.div>
       ) : (
-        <div className='flex min-h-0 flex-1 items-center justify-center'>
+        <motion.div
+          key='empty'
+          initial={slotInitial}
+          animate={{opacity: 1}}
+          transition={slotTransition}
+          className='flex min-h-0 flex-1 items-center justify-center'
+        >
           {empty}
-        </div>
+        </motion.div>
       )}
       {pagination ? (
         <div

@@ -39,7 +39,7 @@ import {
   type DropdownItem,
 } from '@/components/arc/dropdown-menu/dropdown-menu';
 import {NeutralChip, SoftChip} from '@/components/common/layout';
-import {useViewMorph} from '@/lib/animations/view-morph';
+import {useViewMorph, type ViewMorph} from '@/lib/animations/view-morph';
 import {
   getClusterCapabilitiesFromCluster,
   getClusterK8sImage,
@@ -59,6 +59,7 @@ export interface ClusterCardProps {
   selected?: boolean;
   isDefault?: boolean;
   operating?: boolean;
+  morph?: ViewMorph;
   flyOrigin?: RefObject<HTMLElement | null>;
   onSelect: (cluster: ClusterInfo) => void;
   onToggleSelect?: (cluster: ClusterInfo, selected: boolean) => void;
@@ -74,6 +75,7 @@ export function ClusterCard({
   selected = false,
   isDefault = false,
   operating = false,
+  morph: morphProp,
   flyOrigin,
   onSelect,
   onToggleSelect,
@@ -84,7 +86,8 @@ export function ClusterCard({
 }: ClusterCardProps) {
   const t = useTranslations();
   const router = useRouter();
-  const morph = useViewMorph('clusters');
+  const fallbackMorph = useViewMorph('clusters');
+  const morph = morphProp ?? fallbackMorph;
 
   const {canStart, canStop, canRestart, canDelete} =
     getClusterActionFlags(cluster);
@@ -179,7 +182,11 @@ export function ClusterCard({
   };
 
   return (
-    <div
+    <motion.div
+      layout={morph.layout}
+      layoutId={morph.id(String(cluster.id))}
+      layoutDependency={morph.layoutDependency}
+      transition={morph.transition}
       role='button'
       tabIndex={0}
       aria-pressed={active}
@@ -233,7 +240,9 @@ export function ClusterCard({
           <div className='min-w-0 flex-1 space-y-1'>
             <div className='flex min-w-0 items-center gap-1.5'>
               <motion.span
+                layout={morph.positionLayout}
                 layoutId={morph.id(String(cluster.id), 'title')}
+                layoutDependency={morph.layoutDependency}
                 transition={morph.transition}
                 data-detail-name
                 className='truncate text-sm font-semibold text-foreground'
@@ -291,7 +300,9 @@ export function ClusterCard({
 
         <div className='flex flex-wrap items-center gap-2 pt-0.5'>
           <motion.span
+            layout={morph.positionLayout}
             layoutId={morph.id(String(cluster.id), 'status')}
+            layoutDependency={morph.layoutDependency}
             transition={morph.transition}
             className='inline-flex'
           >
@@ -323,7 +334,9 @@ export function ClusterCard({
             </>
           ) : (
             <motion.span
+              layout={morph.positionLayout}
               layoutId={morph.id(String(cluster.id), 'mode')}
+              layoutDependency={morph.layoutDependency}
               transition={morph.transition}
               className='inline-flex'
             >
@@ -338,7 +351,10 @@ export function ClusterCard({
         </div>
       </div>
 
-      <div
+      <motion.div
+        initial={morph.morphing ? {opacity: 0} : false}
+        animate={{opacity: 1}}
+        transition={morph.fadeTransition}
         className='flex items-center justify-between gap-2 border-t-[0.5px] border-border/80 px-4 py-2.5'
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => e.stopPropagation()}
@@ -390,7 +406,7 @@ export function ClusterCard({
             : t('cluster.list.openConsole')}
           <ArrowUpRight className='size-3.5' aria-hidden />
         </Button>
-      </div>
-    </div>
+      </motion.div>
+    </motion.div>
   );
 }

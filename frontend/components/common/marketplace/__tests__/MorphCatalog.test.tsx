@@ -61,6 +61,7 @@ vi.mock('motion/react', async () => {
     delete next.transition;
     delete next.layout;
     delete next.layoutId;
+    delete next.layoutDependency;
     delete next.exit;
     return next;
   }

@@ -46,11 +46,8 @@ import {
 } from '@/components/ui/tooltip';
 import {HELP_HINT_DELAY_MS} from '@/components/common/HelpHint';
 import {FlipCard} from '@/components/inspira/ui/flip-card';
-import {
-  buildMarketplaceCardHover,
-  buildMarketplaceGridVariants,
-} from '@/lib/animations/marketplace-motion';
-import {useViewMorph} from '@/lib/animations/view-morph';
+import {buildMarketplaceCardHover} from '@/lib/animations/marketplace-motion';
+import {useViewMorph, type ViewMorph} from '@/lib/animations/view-morph';
 import {cn} from '@/lib/utils';
 import {
   CATALOG_TABLE_COLUMNS,
@@ -161,7 +158,7 @@ export function MarketplaceMorphCatalog({
 }) {
   const t = useTranslations('marketplaceUi');
   const reduceMotion = useReducedMotion() ?? false;
-  const {container, item: itemVariants} = buildMarketplaceGridVariants(reduceMotion);
+  const catalogMorph = useViewMorph(dataTestId, viewMode);
   const cardHover = buildMarketplaceCardHover(reduceMotion);
   const selectable = Boolean(selection);
   const tableColumnsClass = selectable
@@ -257,10 +254,7 @@ export function MarketplaceMorphCatalog({
       ) : null}
 
       <LayoutGroup id={dataTestId}>
-        {/* key=viewMode：表↔卡切换时整树重挂，避免卡片停在 variants hidden（opacity:0）。
-            Remount on viewMode so cards cannot stick in the hidden entrance state. */}
-        <motion.div
-          key={`${dataTestId}-${viewMode}`}
+        <div
           data-testid={dataTestId}
           data-view-mode={viewMode}
           data-reduce-motion={reduceMotion ? 'true' : 'false'}
@@ -270,25 +264,24 @@ export function MarketplaceMorphCatalog({
             loading && 'pointer-events-none opacity-60',
             viewMode === 'card'
               ? MARKETPLACE_PLUGIN_CARD_GRID_CLASS
-              : // 外层不裁切；横向滚动放到内容层，避免贴边按钮边框/焦点环被切。
-                // No clip on the shell; horizontal scroll lives on the content layer.
-                'rounded-xl border border-border/60 bg-card/40 shadow-xs',
+              : 'rounded-xl border border-border/60 bg-card/40 shadow-xs',
           )}
-          variants={container}
-          initial='hidden'
-          animate='visible'
         >
           {viewMode === 'table' ? (
             <div
               className={cn(
-                'grid gap-x-3 overflow-x-auto px-3.5 py-0.5',
+                'grid gap-x-3 px-3.5 py-0.5',
+                !catalogMorph.morphing && 'overflow-x-auto',
                 tableColumnsClass,
                 tableMinWidth,
               )}
               data-testid={`${dataTestId}-table`}
             >
-              <div
+              <motion.div
                 data-testid={`${dataTestId}-header`}
+                initial={catalogMorph.morphing ? {opacity: 0} : false}
+                animate={{opacity: 1}}
+                transition={catalogMorph.fadeTransition}
                 className={cn(
                   tableGridClass,
                   'border-b border-border/60 bg-muted/30 py-2 text-[11px] font-medium uppercase tracking-wide text-muted-foreground',
@@ -315,7 +308,6 @@ export function MarketplaceMorphCatalog({
                     />
                   </div>
                 ) : null}
-                {/* 每列外层 w-full，保证与行格子左缘对齐（勿测内容盒）。 / Full-width cell shells so left edges match rows. */}
                 <span data-col='name' className='block w-full min-w-0'>
                   {t('colName')}
                 </span>
@@ -337,14 +329,14 @@ export function MarketplaceMorphCatalog({
                 >
                   {t('colActions')}
                 </span>
-              </div>
+              </motion.div>
               {items.map((entry) => (
                 <MorphItem
                   key={`${entry.id}-table`}
                   item={entry}
                   mode={viewMode}
+                  morph={catalogMorph}
                   reduceMotion={reduceMotion}
-                  itemVariants={itemVariants}
                   cardHover={cardHover}
                   tableGridClass={tableGridClass}
                   selection={selection}
@@ -357,15 +349,15 @@ export function MarketplaceMorphCatalog({
                 key={`${entry.id}-card`}
                 item={entry}
                 mode={viewMode}
+                morph={catalogMorph}
                 reduceMotion={reduceMotion}
-                itemVariants={itemVariants}
                 cardHover={cardHover}
                 tableGridClass={tableGridClass}
                 selection={selection}
               />
             ))
           )}
-        </motion.div>
+        </div>
       </LayoutGroup>
     </div>
   );
@@ -374,16 +366,16 @@ export function MarketplaceMorphCatalog({
 function MorphItem({
   item,
   mode,
+  morph,
   reduceMotion,
-  itemVariants,
   cardHover,
   tableGridClass,
   selection,
 }: {
   item: MarketplaceCatalogItem;
   mode: MarketplaceViewMode;
+  morph: ViewMorph;
   reduceMotion: boolean;
-  itemVariants: import('motion/react').Variants;
   cardHover: ReturnType<typeof buildMarketplaceCardHover>;
   tableGridClass: string;
   selection?: MarketplaceSelectionState;
@@ -394,10 +386,6 @@ function MorphItem({
   useEffect(() => {
     setFlipped(false);
   }, [mode, item.id]);
-
-  // layoutId only on the outer morph shell — never on the flip rotateY layer.
-  // layoutId 只挂在表卡形变外壳，绝不与翻面 rotateY 内层共用。
-  const morph = useViewMorph('marketplace');
 
   const openTestId =
     item.testIds?.open || `marketplace-open-${item.id}`;
@@ -424,7 +412,9 @@ function MorphItem({
       {!selection ? item.leading : null}
       {item.icon ? (
         <motion.div
+          layout={morph.positionLayout}
           layoutId={morph.id(item.id, 'icon')}
+          layoutDependency={morph.layoutDependency}
           transition={morph.transition}
           data-testid={`marketplace-icon-${item.id}`}
           className='flex size-9 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground ring-1 ring-border/60'
@@ -434,7 +424,9 @@ function MorphItem({
       ) : null}
       <div className='min-w-0'>
         <motion.div
+          layout={morph.positionLayout}
           layoutId={morph.id(item.id, 'title')}
+          layoutDependency={morph.layoutDependency}
           transition={morph.transition}
           className='min-w-0 max-w-full'
         >
@@ -568,10 +560,12 @@ function MorphItem({
   );
 
   if (mode === 'table') {
-    // 表格行：不用 layoutId / scale 变体，避免 transform 把 subgrid 列缘视觉错位。
-    // Table rows: no layoutId / scale variants — transforms would skew subgrid edges.
     return (
-      <div
+      <motion.div
+        layout={morph.layout}
+        layoutId={morph.id(item.id)}
+        layoutDependency={morph.layoutDependency}
+        transition={morph.transition}
         data-testid={item.testIds?.row || `marketplace-row-${item.id}`}
         data-selected={isSelected ? 'true' : 'false'}
         className={cn(
@@ -592,13 +586,11 @@ function MorphItem({
         </div>
         <div data-col='status' className='min-w-0 w-full space-y-1.5'>
           {status}
-          {/* aside 另起一块，避免与状态文案在同一文本节点里粘连重复朗读。
-              Keep aside in its own block so it never concatenates with the status label. */}
           {item.aside ? <div className='min-w-0'>{item.aside}</div> : null}
         </div>
         {metaCell}
         {tableActions}
-      </div>
+      </motion.div>
     );
   }
 
@@ -627,8 +619,6 @@ function MorphItem({
       </Tooltip>
     ) : null;
 
-  // 正面：紧凑身份区 + 右上角眼睛详情 + 主操作/「…」；空白点击翻面。
-  // Front: compact identity + top-right eye detail + primary/«…»; blank click flips.
   const frontFace = (
     <div
       data-testid={`marketplace-card-front-${item.id}`}
@@ -638,7 +628,9 @@ function MorphItem({
       <div className={cn('flex min-w-0 items-start gap-3', item.onOpen && 'pr-9')}>
         {item.icon ? (
           <motion.div
+            layout={morph.positionLayout}
             layoutId={morph.id(item.id, 'icon')}
+            layoutDependency={morph.layoutDependency}
             transition={morph.transition}
             data-testid={`marketplace-icon-${item.id}`}
             className='flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-muted/80 text-muted-foreground ring-1 ring-border/50 md:size-11'
@@ -648,7 +640,9 @@ function MorphItem({
         ) : null}
         <div className='min-w-0 flex-1 space-y-0.5'>
           <motion.div
+            layout={morph.positionLayout}
             layoutId={morph.id(item.id, 'title')}
+            layoutDependency={morph.layoutDependency}
             transition={morph.transition}
             className='min-w-0 max-w-full text-base font-semibold tracking-tight'
           >
@@ -665,44 +659,47 @@ function MorphItem({
         </div>
       </div>
 
-      <div className='flex flex-wrap items-center gap-1.5'>
-        {badges}
-        {status}
-      </div>
-
-      {progressBlock ? <div className='mt-0.5'>{progressBlock}</div> : null}
-
-      {/* 正面次要摘要填满加高后的中段，避免空洞。
-          Front secondary blurb fills the taller mid band so the tile is not hollow. */}
-      {!progressBlock && (item.description || fields[0]) ? (
-        <div className='mt-1 min-h-0 flex-1 rounded-xl bg-muted/35 px-3 py-2.5'>
-          {item.description ? (
-            <p className='line-clamp-2 text-sm leading-relaxed text-muted-foreground'>
-              {item.description}
-            </p>
-          ) : (
-            <div className='flex min-w-0 items-baseline justify-between gap-2 text-sm'>
-              <span className='shrink-0 text-muted-foreground'>
-                {fields[0].label}
-              </span>
-              <span className='truncate font-medium text-foreground'>
-                {fields[0].value}
-              </span>
-            </div>
-          )}
+      <motion.div
+        initial={morph.morphing ? {opacity: 0} : false}
+        animate={{opacity: 1}}
+        transition={morph.fadeTransition}
+        className='flex min-h-0 flex-1 flex-col gap-3'
+      >
+        <div className='flex flex-wrap items-center gap-1.5'>
+          {badges}
+          {status}
         </div>
-      ) : (
-        <div className='flex-1' />
-      )}
 
-      <div className='mt-auto flex min-h-9 shrink-0 items-center justify-end gap-1.5 border-t border-border/40 pt-3'>
-        {/* py-0.5：焦点环/描边不贴 overflow 裁切边。
-            py-0.5 keeps focus rings/borders clear of overflow clipping edges. */}
-        <div className='flex min-h-9 items-center justify-end gap-1.5 py-0.5'>
-          {item.primaryActions}
-          {moreMenu}
+        {progressBlock ? <div className='mt-0.5'>{progressBlock}</div> : null}
+
+        {!progressBlock && (item.description || fields[0]) ? (
+          <div className='mt-1 min-h-0 flex-1 rounded-xl bg-muted/35 px-3 py-2.5'>
+            {item.description ? (
+              <p className='line-clamp-2 text-sm leading-relaxed text-muted-foreground'>
+                {item.description}
+              </p>
+            ) : (
+              <div className='flex min-w-0 items-baseline justify-between gap-2 text-sm'>
+                <span className='shrink-0 text-muted-foreground'>
+                  {fields[0].label}
+                </span>
+                <span className='truncate font-medium text-foreground'>
+                  {fields[0].value}
+                </span>
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className='flex-1' />
+        )}
+
+        <div className='mt-auto flex min-h-9 shrink-0 items-center justify-end gap-1.5 border-t border-border/40 pt-3'>
+          <div className='flex min-h-9 items-center justify-end gap-1.5 py-0.5'>
+            {item.primaryActions}
+            {moreMenu}
+          </div>
         </div>
-      </div>
+      </motion.div>
     </div>
   );
 
@@ -788,17 +785,11 @@ function MorphItem({
     <motion.div
       layout={morph.layout}
       layoutId={morph.id(item.id)}
+      layoutDependency={morph.layoutDependency}
       transition={morph.transition}
-      variants={itemVariants}
-      // 显式 initial/animate，避免父级已 visible 时子项卡在 hidden。
-      // Explicit initial/animate so children cannot stick hidden when the parent is already visible.
-      initial='hidden'
-      animate='visible'
       whileHover={cardHover}
       data-testid={item.testIds?.card || `marketplace-card-${item.id}`}
       data-flipped={canFlip && flipped ? 'true' : 'false'}
-      // layoutId 只在此外壳；FlipCard 内层负责 rotateY，二者不叠加。
-      // layoutId stays on this shell; FlipCard owns rotateY — never the same node.
       className='group'
     >
       {body}

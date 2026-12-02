@@ -450,6 +450,13 @@
     transform 520ms var(--detail-ease);
 }
 
+.row[data-morphing='true'] {
+  transition:
+    background-color 300ms var(--detail-ease),
+    border-color 300ms var(--detail-ease),
+    border-radius 320ms var(--detail-ease);
+}
+
 .row:last-child {
   border-bottom: 0;
 }

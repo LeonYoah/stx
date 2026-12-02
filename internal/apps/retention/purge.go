@@ -31,7 +31,10 @@ import (
 	"github.com/LeonYoah/stx/internal/pkg/timex"
 )
 
-const purgeChunkSize = 500
+const (
+	purgeChunkSize            = 500
+	remoteAlertStaleThreshold = time.Hour
+)
 
 type purgeFunc func(ctx context.Context, db *gorm.DB, cutoff time.Time, limit int) (int64, error)
 
@@ -45,6 +48,10 @@ var purgers = map[string]purgeFunc{
 }
 
 func deleteInChunks(ctx context.Context, db *gorm.DB, model any, limit int, scope func(*gorm.DB) *gorm.DB, beforeDelete func(tx *gorm.DB, ids []uint64) error) (int64, error) {
+	return deleteInChunksWithRecheck(ctx, db, model, limit, scope, beforeDelete, false)
+}
+
+func deleteInChunksWithRecheck(ctx context.Context, db *gorm.DB, model any, limit int, scope func(*gorm.DB) *gorm.DB, beforeDelete func(tx *gorm.DB, ids []uint64) error, recheck bool) (int64, error) {
 	var total int64
 	for limit <= 0 || total < int64(limit) {
 		size := purgeChunkSize
@@ -64,7 +71,11 @@ func deleteInChunks(ctx context.Context, db *gorm.DB, model any, limit int, scop
 					return err
 				}
 			}
-			result := tx.Where("id IN ?", ids).Delete(model)
+			deleteQuery := tx.Where("id IN ?", ids)
+			if recheck {
+				deleteQuery = scope(deleteQuery)
+			}
+			result := deleteQuery.Delete(model)
 			if result.Error != nil {
 				return result.Error
 			}
@@ -113,8 +124,12 @@ func purgeCommandLogs(ctx context.Context, db *gorm.DB, cutoff time.Time, limit 
 
 func purgeAlertHistory(ctx context.Context, db *gorm.DB, cutoff time.Time, limit int) (int64, error) {
 	bound := timex.Bound(cutoff)
+	staleBound := timex.Bound(cutoff.Add(-remoteAlertStaleThreshold))
 	remote, err := deleteInChunks(ctx, db, &monitoringapp.RemoteAlertRecord{}, limit, func(q *gorm.DB) *gorm.DB {
-		return q.Where("status = ?", "resolved").Where("resolved_at IS NOT NULL AND resolved_at < ?", bound)
+		return q.Where(
+			"(status = ? AND resolved_at IS NOT NULL AND resolved_at < ?) OR (status <> ? AND ends_at > 0 AND ends_at < ?) OR (status <> ? AND ends_at = 0 AND last_received_at < ?)",
+			"resolved", bound, "resolved", cutoff.Unix(), "resolved", staleBound,
+		)
 	}, func(tx *gorm.DB, ids []uint64) error {
 		var rows []monitoringapp.RemoteAlertRecord
 		if err := tx.Select("fingerprint", "starts_at").Where("id IN ?", ids).Find(&rows).Error; err != nil {
@@ -158,8 +173,26 @@ func purgeNotificationDeliveries(ctx context.Context, db *gorm.DB, cutoff time.T
 		monitoringapp.NotificationDeliveryStatusCanceled,
 		monitoringapp.NotificationDeliveryStatusExhausted,
 	}
+	deliveryTable := (monitoringapp.NotificationDelivery{}).TableName()
+	stateTable := (monitoringapp.AlertState{}).TableName()
+	var resolvedSources []string
+	if err := db.WithContext(ctx).Model(&monitoringapp.NotificationDelivery{}).
+		Where("event_type = ?", monitoringapp.NotificationDeliveryEventTypeResolved).
+		Distinct().Pluck("source_key", &resolvedSources).Error; err != nil {
+		return 0, err
+	}
 	return deleteInChunks(ctx, db, &monitoringapp.NotificationDelivery{}, limit, func(q *gorm.DB) *gorm.DB {
-		return q.Where("created_at < ?", timex.Bound(cutoff)).Where("status IN ?", finished)
+		receiptStillNeeded := fmt.Sprintf(
+			"event_type = ? AND NOT EXISTS (SELECT 1 FROM %s s WHERE s.source_key = %s.source_key AND s.handling_status = ?)",
+			stateTable, deliveryTable,
+		)
+		query := q.Where("created_at < ?", timex.Bound(cutoff)).Where("status IN ?", finished)
+		if len(resolvedSources) > 0 {
+			return query.Where("NOT ("+receiptStillNeeded+" AND source_key NOT IN ?)",
+				monitoringapp.NotificationDeliveryEventTypeFiring, monitoringapp.AlertHandlingStatusClosed, resolvedSources)
+		}
+		return query.Where("NOT ("+receiptStillNeeded+")",
+			monitoringapp.NotificationDeliveryEventTypeFiring, monitoringapp.AlertHandlingStatusClosed)
 	}, nil)
 }
 
@@ -172,10 +205,10 @@ func purgeErrorDiagnostics(ctx context.Context, db *gorm.DB, cutoff time.Time, l
 		return events, fmt.Errorf("purge error events: %w", err)
 	}
 	eventTable := (&diagnostics.SeatunnelErrorEvent{}).TableName()
-	groups, err := deleteInChunks(ctx, db, &diagnostics.SeatunnelErrorGroup{}, limit, func(q *gorm.DB) *gorm.DB {
+	groups, err := deleteInChunksWithRecheck(ctx, db, &diagnostics.SeatunnelErrorGroup{}, limit, func(q *gorm.DB) *gorm.DB {
 		return q.Where("last_seen_at < ?", bound).
 			Where(fmt.Sprintf("NOT EXISTS (SELECT 1 FROM %s e WHERE e.error_group_id = %s.id)", eventTable, (&diagnostics.SeatunnelErrorGroup{}).TableName()))
-	}, nil)
+	}, nil, true)
 	if err != nil {
 		return events + groups, fmt.Errorf("purge error groups: %w", err)
 	}

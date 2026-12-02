@@ -121,3 +121,47 @@ func TestSweepPurgesExpiredRowsOnly(t *testing.T) {
 		}
 	}
 }
+
+func TestPurgeNotificationDeliveriesKeepsActiveFiringReceipts(t *testing.T) {
+	_, db := newTestService(t)
+	require.NoError(t, db.AutoMigrate(&monitoringapp.NotificationDelivery{}, &monitoringapp.RemoteAlertRecord{}))
+	ctx := context.Background()
+	old := time.Now().UTC().Add(-10 * 24 * time.Hour)
+	sent := string(monitoringapp.NotificationDeliveryStatusSent)
+	rows := []monitoringapp.NotificationDelivery{
+		{SourceKey: "active", ChannelID: 1, EventType: string(monitoringapp.NotificationDeliveryEventTypeFiring), Status: sent, CreatedAt: old},
+		{SourceKey: "active", ChannelID: 1, EventType: string(monitoringapp.NotificationDeliveryEventTypeReminder), Status: sent, CreatedAt: old},
+		{SourceKey: "done", ChannelID: 1, EventType: string(monitoringapp.NotificationDeliveryEventTypeFiring), Status: sent, CreatedAt: old},
+		{SourceKey: "done", ChannelID: 1, EventType: string(monitoringapp.NotificationDeliveryEventTypeResolved), Status: sent, CreatedAt: old},
+	}
+	for i := range rows {
+		require.NoError(t, db.Create(&rows[i]).Error)
+	}
+	deleted, err := purgeNotificationDeliveries(ctx, db, time.Now().UTC().Add(-3*24*time.Hour), 0)
+	require.NoError(t, err)
+	require.Equal(t, int64(3), deleted)
+	var left []monitoringapp.NotificationDelivery
+	require.NoError(t, db.Find(&left).Error)
+	require.Len(t, left, 1)
+	require.Equal(t, "active", left[0].SourceKey)
+	require.Equal(t, string(monitoringapp.NotificationDeliveryEventTypeFiring), left[0].EventType)
+}
+
+func TestPurgeAlertHistoryIncludesInferredResolutions(t *testing.T) {
+	_, db := newTestService(t)
+	require.NoError(t, db.AutoMigrate(&monitoringapp.RemoteAlertRecord{}, &monitoringapp.SyncAlertEpisode{}))
+	ctx := context.Background()
+	now := time.Now().UTC()
+	old := now.Add(-10 * 24 * time.Hour)
+	rows := []monitoringapp.RemoteAlertRecord{
+		{Fingerprint: "ended", StartsAt: 1, Status: "firing", EndsAt: old.Unix(), LastReceivedAt: old},
+		{Fingerprint: "stale", StartsAt: 2, Status: "firing", LastReceivedAt: old},
+		{Fingerprint: "live", StartsAt: 3, Status: "firing", LastReceivedAt: now},
+	}
+	for i := range rows {
+		require.NoError(t, db.Create(&rows[i]).Error)
+	}
+	deleted, err := purgeAlertHistory(ctx, db, now.Add(-3*24*time.Hour), 0)
+	require.NoError(t, err)
+	require.Equal(t, int64(2), deleted)
+}

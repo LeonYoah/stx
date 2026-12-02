@@ -76,6 +76,10 @@ func (h *Handler) PutSettings(c *gin.Context) {
 		return
 	}
 	if reused {
+		if item == nil || item.Status != executionapp.StatusSucceeded {
+			executionapp.WriteError(c, executionapp.ErrConcurrentUpdate)
+			return
+		}
 		h.GetSettings(c)
 		return
 	}

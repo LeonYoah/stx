@@ -86,6 +86,7 @@ import {
 } from '../monitoring-utils';
 import {DetailHost, useDetailNarrow} from '@/components/common/layout';
 import {BatchBar, usePagedSelection} from '@/components/common/layout';
+import {ConfirmDialog} from '@/components/common/layout/ConfirmDialog';
 import styles from '../monitoring.module.css';
 import layout from '@/components/common/layout/list-detail.module.css';
 
@@ -508,6 +509,33 @@ export function AlertsPanel({
     },
     [rows, selected, patchInstance],
   );
+
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const runDelete = useCallback(async () => {
+    const targetIds = rows
+      .filter((a) => selected.has(a.alert_id))
+      .map((a) => a.alert_id);
+    if (targetIds.length === 0) {
+      return;
+    }
+    setBatchBusy(true);
+    setBatchResult(null);
+    try {
+      const data =
+        await services.monitoring.batchDeleteAlertInstances(targetIds);
+      const deletedIds = new Set(
+        data.results.filter((r) => r.result === 'deleted').map((r) => r.id),
+      );
+      setRows((prev) => prev.filter((a) => !deletedIds.has(a.alert_id)));
+      setSelected(new Set());
+      setActive((prev) => (prev && deletedIds.has(prev.alert_id) ? null : prev));
+      setBatchResult({ok: data.deleted, skipped: data.skipped, failed: 0});
+    } catch {
+      setBatchResult({ok: 0, skipped: 0, failed: targetIds.length});
+    } finally {
+      setBatchBusy(false);
+    }
+  }, [rows, selected, setSelected]);
 
   const hasActiveFilter = Boolean(
     status || severity || clusterId || scope !== 'all',
@@ -1046,7 +1074,32 @@ export function AlertsPanel({
             >
               {t('actionClose')}
             </Button>
+            <Button
+              type='button'
+              size='sm'
+              variant='danger'
+              disabled={batchBusy}
+              onClick={() => setDeleteOpen(true)}
+              data-testid='alert-batch-delete'
+            >
+              {t('actionDelete')}
+            </Button>
           </BatchBar>
+          <ConfirmDialog
+            open={deleteOpen}
+            onOpenChange={setDeleteOpen}
+            title={t('deleteConfirmTitle', {count: selected.size})}
+            description={t('deleteConfirmDesc')}
+            cancelLabel={t('deleteConfirmCancel')}
+            confirmLabel={t('deleteConfirmAction')}
+            confirmVariant='danger'
+            onConfirm={() => {
+              setDeleteOpen(false);
+              void runDelete();
+            }}
+            dialogTestId='alert-delete-confirm'
+            confirmTestId='alert-delete-confirm-action'
+          />
         </div>
 
         <DetailHost

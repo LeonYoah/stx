@@ -5182,7 +5182,15 @@
       "defaultException": "异常",
       "emptyAll": "暂无错误组",
       "emptyAllDesc": "错误事件摄入后将按指纹聚合在这里。",
-      "emptyDesc": "换个关键字或频次区间试试。"
+      "emptyDesc": "换个关键字或频次区间试试。",
+      "selectAll": "选择本页错误分组",
+      "selectGroup": "选择错误分组 {name}",
+      "actionDelete": "删除",
+      "deleteConfirmTitle": "删除 {count} 个错误分组？",
+      "deleteConfirmDesc": "分组下的全部错误事件会一起删除，删除后不能恢复。同一错误再次出现时会重新建立分组。",
+      "deleteConfirmAction": "删除分组",
+      "batchDeleteResult": "已删除 {deleted} 个，跳过 {skipped} 个",
+      "deleteError": "删除错误分组失败"
     },
     "inspections": {
       "title": "巡检",
@@ -7819,7 +7827,12 @@
     "diffNotifyCustom": "自定义通知",
     "switchToGlobalView": "切回全局默认",
     "globalChannelsSummary": "沿用全局渠道：{targets}",
-    "selectSearchPlaceholder": "搜索选项"
+    "selectSearchPlaceholder": "搜索选项",
+    "actionDelete": "删除",
+    "deleteConfirmTitle": "删除 {count} 条告警？",
+    "deleteConfirmDesc": "只会删除已恢复或已关闭的告警，仍在触发的会跳过。告警的处理记录会一起删除，本地告警还会删除对应的进程事件，删除后不能恢复。",
+    "deleteConfirmCancel": "取消",
+    "deleteConfirmAction": "删除告警"
   },
   "theme": {
     "toDark": "切换深色模式",

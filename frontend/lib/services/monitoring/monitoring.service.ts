@@ -22,6 +22,7 @@
 
 import apiClient from '../core/api-client';
 import {BaseService} from '../core/base.service';
+import {createWebExecutionHeaders} from '../core/execution-headers';
 import type {
   AcknowledgeAlertRequest,
   AlertActionResult,
@@ -30,6 +31,7 @@ import type {
   AlertPolicyListFilter,
   AlertFilterParams,
   AlertInstanceActionResult,
+  BatchDeleteAlertInstancesData,
   AlertInstanceFilterParams,
   AlertInstanceListData,
   AlertListData,
@@ -253,6 +255,20 @@ export class MonitoringService extends BaseService {
     return this.post<AlertInstanceActionResult>(
       `/alert-instances/${encodeURIComponent(alertId)}/close`,
       payload || {},
+    );
+  }
+
+  static async batchDeleteAlertInstances(
+    ids: string[],
+  ): Promise<BatchDeleteAlertInstancesData> {
+    const executionHeaders = createWebExecutionHeaders(
+      'monitoring-alert-instance-delete',
+      {confirmed: true},
+    );
+    return this.postWithConfig<BatchDeleteAlertInstancesData>(
+      '/alert-instances/batch-delete',
+      {ids},
+      {headers: executionHeaders.headers},
     );
   }
 

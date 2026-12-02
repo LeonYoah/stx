@@ -608,3 +608,9 @@ export interface UpdateInspectionAutoPolicyRequest {
   auto_start_task?: boolean;
   task_options?: DiagnosticsTaskOptions;
 }
+
+export interface BatchDeleteErrorGroupsData {
+  results: {id: number; result: 'deleted' | 'not_found'}[];
+  deleted: number;
+  skipped: number;
+}

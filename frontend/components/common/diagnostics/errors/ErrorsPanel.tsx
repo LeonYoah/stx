@@ -24,6 +24,8 @@ import {Lightbulb, RefreshCw} from 'lucide-react';
 import {toast} from '@/lib/toast';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import {Button} from '@/components/arc/button/button';
+import {Checkbox} from '@/components/arc/checkbox/checkbox';
+import {ConfirmDialog} from '@/components/common/layout/ConfirmDialog';
 import {useDrawerItem} from '@/components/arc/drawer/drawer';
 import {EmptyState} from '@/components/arc/empty-state/empty-state';
 import {SearchField} from '@/components/arc/search-field/search-field';
@@ -44,7 +46,12 @@ import {
   occurrenceHeatTone,
   type ErrorHeatFilter,
 } from './error-utils';
-import {DetailHost, useDetailNarrow} from '@/components/common/layout';
+import {
+  BatchBar,
+  DetailHost,
+  useDetailNarrow,
+  usePagedSelection,
+} from '@/components/common/layout';
 import {SoftChip, NeutralChip, TruncatedText} from '@/components/common/layout';
 import layout from '@/components/common/layout/list-detail.module.css';
 
@@ -189,6 +196,43 @@ export function ErrorsPanel({
     clearSelectedGroupDetail();
     onSelectGroup?.(null);
   }, [clearSelectedGroupDetail, onSelectGroup]);
+
+  const pageGroupIds = useMemo(() => groups.map((g) => g.id), [groups]);
+  const {
+    ids: checkedIds,
+    setIds: setCheckedIds,
+    toggle: toggleChecked,
+    togglePage: toggleCheckedPage,
+    pageAllSelected,
+    pageSomeSelected,
+  } = usePagedSelection(pageGroupIds);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [deleteResult, setDeleteResult] = useState<string | null>(null);
+
+  const runDelete = useCallback(async () => {
+    const targetIds = Array.from(checkedIds);
+    if (targetIds.length === 0) {
+      return;
+    }
+    setDeleteBusy(true);
+    setDeleteResult(null);
+    try {
+      const data = await services.diagnostics.batchDeleteErrorGroups(targetIds);
+      setCheckedIds(new Set());
+      if (selectedGroupId != null && targetIds.includes(selectedGroupId)) {
+        handleCloseDetail();
+      }
+      setDeleteResult(
+        t('batchDeleteResult', {deleted: data.deleted, skipped: data.skipped}),
+      );
+      await loadGroups();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : t('deleteError'));
+    } finally {
+      setDeleteBusy(false);
+    }
+  }, [checkedIds, handleCloseDetail, loadGroups, selectedGroupId, setCheckedIds, t]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -348,7 +392,7 @@ export function ErrorsPanel({
           <TableCard
             loading={loading}
             hasData={groups.length > 0}
-            skeletonColumns={5}
+            skeletonColumns={6}
             skeletonRows={6}
             error={error}
             onRetry={() => void loadGroups()}
@@ -383,7 +427,18 @@ export function ErrorsPanel({
               />
             }
           >
-            <div className={layout.rowHead} aria-hidden>
+            <div className={layout.rowHead}>
+              <Checkbox
+                checked={
+                  pageAllSelected
+                    ? true
+                    : pageSomeSelected
+                      ? 'indeterminate'
+                      : false
+                }
+                onCheckedChange={(v) => toggleCheckedPage(v === true)}
+                aria-label={t('selectAll')}
+              />
               <span>{t('columns.group')}</span>
               <span>{t('columns.exception')}</span>
               <span>{t('columns.node')}</span>
@@ -399,6 +454,9 @@ export function ErrorsPanel({
                   role='button'
                   tabIndex={0}
                   onClick={(e) => {
+                    if ((e.target as HTMLElement).closest('[role="checkbox"]')) {
+                      return;
+                    }
                     if (selectedGroupId !== group.id) {
                       flyOriginRef.current = e.currentTarget;
                     }
@@ -410,6 +468,11 @@ export function ErrorsPanel({
                     selectedGroupId === group.id && layout.rowActive,
                   )}
                 >
+                  <Checkbox
+                    checked={checkedIds.has(group.id)}
+                    onCheckedChange={(v) => toggleChecked(group.id, v === true)}
+                    aria-label={t('selectGroup', {name: group.title})}
+                  />
                   <div className={layout.rowName}>
                     <div className={layout.rowNameInline}>
                       <TruncatedText
@@ -449,6 +512,41 @@ export function ErrorsPanel({
               ))}
             </div>
           </TableCard>
+
+          <BatchBar
+            selectedCount={checkedIds.size}
+            result={deleteResult}
+            onClear={() => {
+              setCheckedIds(new Set());
+              setDeleteResult(null);
+            }}
+          >
+            <Button
+              type='button'
+              size='sm'
+              variant='danger'
+              disabled={deleteBusy}
+              onClick={() => setDeleteOpen(true)}
+              data-testid='error-group-batch-delete'
+            >
+              {t('actionDelete')}
+            </Button>
+          </BatchBar>
+          <ConfirmDialog
+            open={deleteOpen}
+            onOpenChange={setDeleteOpen}
+            title={t('deleteConfirmTitle', {count: checkedIds.size})}
+            description={t('deleteConfirmDesc')}
+            cancelLabel={commonT('cancel')}
+            confirmLabel={t('deleteConfirmAction')}
+            confirmVariant='danger'
+            onConfirm={() => {
+              setDeleteOpen(false);
+              void runDelete();
+            }}
+            dialogTestId='error-group-delete-confirm'
+            confirmTestId='error-group-delete-confirm-action'
+          />
         </div>
 
         <DetailHost

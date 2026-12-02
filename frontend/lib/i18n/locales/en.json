@@ -5182,7 +5182,15 @@
       "defaultException": "Exception",
       "emptyAll": "No error groups",
       "emptyAllDesc": "Ingested error events are grouped here by fingerprint.",
-      "emptyDesc": "Try a different keyword or frequency range."
+      "emptyDesc": "Try a different keyword or frequency range.",
+      "selectAll": "Select error groups on this page",
+      "selectGroup": "Select error group {name}",
+      "actionDelete": "Delete",
+      "deleteConfirmTitle": "Delete {count} error groups?",
+      "deleteConfirmDesc": "All error events in these groups are deleted too. This cannot be undone. The same error creates a new group if it occurs again.",
+      "deleteConfirmAction": "Delete groups",
+      "batchDeleteResult": "Deleted {deleted}, skipped {skipped}",
+      "deleteError": "Failed to delete error groups"
     },
     "inspections": {
       "title": "Inspections",
@@ -7819,7 +7827,12 @@
     "diffNotifyCustom": "Custom notify",
     "switchToGlobalView": "Global default",
     "globalChannelsSummary": "Inheriting global channels: {targets}",
-    "selectSearchPlaceholder": "Search options"
+    "selectSearchPlaceholder": "Search options",
+    "actionDelete": "Delete",
+    "deleteConfirmTitle": "Delete {count} alerts?",
+    "deleteConfirmDesc": "Only resolved or closed alerts are deleted; firing alerts are skipped. Their handling records are removed too, and local alerts also remove their process events. This cannot be undone.",
+    "deleteConfirmCancel": "Cancel",
+    "deleteConfirmAction": "Delete alerts"
   },
   "theme": {
     "toDark": "Switch to dark mode",

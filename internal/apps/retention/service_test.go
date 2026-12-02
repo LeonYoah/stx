@@ -133,6 +133,7 @@ func TestPurgeNotificationDeliveriesKeepsActiveFiringReceipts(t *testing.T) {
 		{SourceKey: "active", ChannelID: 1, EventType: string(monitoringapp.NotificationDeliveryEventTypeReminder), Status: sent, CreatedAt: old},
 		{SourceKey: "done", ChannelID: 1, EventType: string(monitoringapp.NotificationDeliveryEventTypeFiring), Status: sent, CreatedAt: old},
 		{SourceKey: "done", ChannelID: 1, EventType: string(monitoringapp.NotificationDeliveryEventTypeResolved), Status: sent, CreatedAt: old},
+		{SourceKey: "done", ChannelID: 2, EventType: string(monitoringapp.NotificationDeliveryEventTypeFiring), Status: sent, CreatedAt: old},
 	}
 	for i := range rows {
 		require.NoError(t, db.Create(&rows[i]).Error)
@@ -142,9 +143,11 @@ func TestPurgeNotificationDeliveriesKeepsActiveFiringReceipts(t *testing.T) {
 	require.Equal(t, int64(3), deleted)
 	var left []monitoringapp.NotificationDelivery
 	require.NoError(t, db.Find(&left).Error)
-	require.Len(t, left, 1)
-	require.Equal(t, "active", left[0].SourceKey)
-	require.Equal(t, string(monitoringapp.NotificationDeliveryEventTypeFiring), left[0].EventType)
+	require.Len(t, left, 2)
+	for _, row := range left {
+		require.Equal(t, string(monitoringapp.NotificationDeliveryEventTypeFiring), row.EventType)
+		require.True(t, row.SourceKey == "active" || row.ChannelID == 2)
+	}
 }
 
 func TestPurgeAlertHistoryIncludesInferredResolutions(t *testing.T) {

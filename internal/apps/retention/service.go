@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/LeonYoah/stx/internal/apps/monitor"
 	"time"
 
 	"gorm.io/gorm"
@@ -37,8 +38,13 @@ const (
 )
 
 type Service struct {
-	db  *gorm.DB
-	now func() time.Time
+	db                    *gorm.DB
+	now                   func() time.Time
+	unresolvedLocalAlerts func(context.Context, []monitor.ProcessEvent) (map[uint]struct{}, error)
+}
+
+func (s *Service) SetLocalAlertGuard(guard func(context.Context, []monitor.ProcessEvent) (map[uint]struct{}, error)) {
+	s.unresolvedLocalAlerts = guard
 }
 
 func NewService(db *gorm.DB) *Service {
@@ -198,6 +204,9 @@ func (s *Service) Sweep(ctx context.Context) {
 			continue
 		}
 		purge := purgers[item.Key]
+		if item.Key == DomainProcessEvents {
+			purge = s.purgeProcessEvents
+		}
 		if purge == nil {
 			continue
 		}

@@ -19,6 +19,8 @@ package monitoring
 
 import (
 	"testing"
+
+	"github.com/LeonYoah/stx/internal/apps/monitor"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -60,4 +62,16 @@ func TestDeleteAlertInstancesOnlyRemovesEndedAlerts(t *testing.T) {
 
 	_, err = service.DeleteAlertInstances(ctx, nil)
 	require.ErrorIs(t, err, ErrAlertInstanceBatchInvalid)
+}
+
+func TestUnresolvedLocalAlertEventIDsSkipsNonAlertableEvents(t *testing.T) {
+	service, _, _, ctx := setupMonitoringAlertPolicyService(t)
+	now := time.Now().UTC()
+	unresolved, err := service.UnresolvedLocalAlertEventIDs(ctx, []monitor.ProcessEvent{
+		{ID: 1, EventType: monitor.EventTypeCrashed, CreatedAt: now},
+		{ID: 2, EventType: monitor.EventTypeNodeRecovered, CreatedAt: now},
+	})
+	require.NoError(t, err)
+	require.Contains(t, unresolved, uint(1))
+	require.NotContains(t, unresolved, uint(2))
 }

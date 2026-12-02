@@ -186,3 +186,35 @@ func (r *Repository) deleteAlertSource(ctx context.Context, sourceKey string, mo
 		return tx.Delete(model, id).Error
 	})
 }
+
+func (s *Service) UnresolvedLocalAlertEventIDs(ctx context.Context, events []monitor.ProcessEvent) (map[uint]struct{}, error) {
+	unresolved := map[uint]struct{}{}
+	rows := make([]*AlertEventSource, 0, len(events))
+	for _, event := range events {
+		if !isAlertableEventType(event.EventType) {
+			continue
+		}
+		rows = append(rows, &AlertEventSource{
+			ID: event.ID, ClusterID: event.ClusterID, NodeID: event.NodeID, HostID: event.HostID,
+			EventType: event.EventType, PID: event.PID, ProcessName: event.ProcessName,
+			InstallDir: event.InstallDir, Role: event.Role, Details: event.Details, CreatedAt: event.CreatedAt,
+		})
+	}
+	if len(rows) == 0 {
+		return unresolved, nil
+	}
+	recoveryIndex, err := s.loadLocalRecoveryIndex(ctx, rows)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		lifecycle, _, err := s.resolveLocalAlertLifecycle(ctx, row, recoveryIndex)
+		if err != nil {
+			return nil, err
+		}
+		if lifecycle != AlertLifecycleStatusResolved {
+			unresolved[row.ID] = struct{}{}
+		}
+	}
+	return unresolved, nil
+}

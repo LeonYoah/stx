@@ -44,7 +44,6 @@ var purgers = map[string]purgeFunc{
 	DomainAlertHistory:           purgeAlertHistory,
 	DomainNotificationDeliveries: purgeNotificationDeliveries,
 	DomainErrorDiagnostics:       purgeErrorDiagnostics,
-	DomainProcessEvents:          purgeProcessEvents,
 }
 
 func deleteInChunks(ctx context.Context, db *gorm.DB, model any, limit int, scope func(*gorm.DB) *gorm.DB, beforeDelete func(tx *gorm.DB, ids []uint64) error) (int64, error) {
@@ -209,19 +208,65 @@ func purgeErrorDiagnostics(ctx context.Context, db *gorm.DB, cutoff time.Time, l
 	return events + groups, nil
 }
 
-func purgeProcessEvents(ctx context.Context, db *gorm.DB, cutoff time.Time, limit int) (int64, error) {
-	return deleteInChunks(ctx, db, &monitor.ProcessEvent{}, limit, func(q *gorm.DB) *gorm.DB {
-		return q.Where("created_at < ?", timex.Bound(cutoff))
-	}, func(tx *gorm.DB, ids []uint64) error {
-		if err := tx.Where("event_id IN ?", ids).Delete(&monitoringapp.AlertEventState{}).Error; err != nil {
-			return err
+func (s *Service) purgeProcessEvents(ctx context.Context, db *gorm.DB, cutoff time.Time, limit int) (int64, error) {
+	var total int64
+	var lastID uint
+	for limit <= 0 || total < int64(limit) {
+		var events []monitor.ProcessEvent
+		if err := db.WithContext(ctx).Where("created_at < ? AND id > ?", timex.Bound(cutoff), lastID).
+			Order("id ASC").Limit(purgeChunkSize).Find(&events).Error; err != nil {
+			return total, err
 		}
-		keys := make([]string, 0, len(ids))
-		for _, id := range ids {
-			keys = append(keys, fmt.Sprintf("local:event:%d", id))
+		if len(events) == 0 {
+			break
 		}
-		return deleteAlertStates(tx, keys)
-	})
+		lastID = events[len(events)-1].ID
+		protected := map[uint]struct{}{}
+		if s.unresolvedLocalAlerts != nil {
+			unresolved, err := s.unresolvedLocalAlerts(ctx, events)
+			if err != nil {
+				return total, err
+			}
+			protected = unresolved
+		}
+		ids := make([]uint64, 0, len(events))
+		for _, event := range events {
+			if _, keep := protected[event.ID]; keep {
+				continue
+			}
+			if limit > 0 && total+int64(len(ids)) >= int64(limit) {
+				break
+			}
+			ids = append(ids, uint64(event.ID))
+		}
+		if len(ids) > 0 {
+			err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+				if err := tx.Where("event_id IN ?", ids).Delete(&monitoringapp.AlertEventState{}).Error; err != nil {
+					return err
+				}
+				keys := make([]string, 0, len(ids))
+				for _, id := range ids {
+					keys = append(keys, fmt.Sprintf("local:event:%d", id))
+				}
+				if err := deleteAlertStates(tx, keys); err != nil {
+					return err
+				}
+				result := tx.Where("id IN ?", ids).Delete(&monitor.ProcessEvent{})
+				if result.Error != nil {
+					return result.Error
+				}
+				total += result.RowsAffected
+				return nil
+			})
+			if err != nil {
+				return total, err
+			}
+		}
+		if len(events) < purgeChunkSize {
+			break
+		}
+	}
+	return total, nil
 }
 
 func purgeExpiredConfirmations(ctx context.Context, db *gorm.DB, cutoff time.Time) (int64, error) {

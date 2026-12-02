@@ -169,3 +169,32 @@ func TestPurgeAlertHistoryIncludesInferredResolutions(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, int64(2), deleted)
 }
+
+func TestPurgeProcessEventsKeepsUnresolvedLocalAlerts(t *testing.T) {
+	svc, db := newTestService(t)
+	ctx := context.Background()
+	old := time.Now().Add(-10 * 24 * time.Hour)
+	var events []*monitor.ProcessEvent
+	for i := 0; i < purgeChunkSize+3; i++ {
+		event := &monitor.ProcessEvent{EventType: "crashed", CreatedAt: old}
+		require.NoError(t, db.Create(event).Error)
+		events = append(events, event)
+	}
+	firing := events[0].ID
+	svc.SetLocalAlertGuard(func(_ context.Context, batch []monitor.ProcessEvent) (map[uint]struct{}, error) {
+		kept := map[uint]struct{}{}
+		for _, event := range batch {
+			if event.ID == firing {
+				kept[event.ID] = struct{}{}
+			}
+		}
+		return kept, nil
+	})
+	deleted, err := svc.purgeProcessEvents(ctx, db, time.Now().Add(-24*time.Hour), 0)
+	require.NoError(t, err)
+	require.Equal(t, int64(len(events)-1), deleted)
+	var left []monitor.ProcessEvent
+	require.NoError(t, db.Find(&left).Error)
+	require.Len(t, left, 1)
+	require.Equal(t, firing, left[0].ID)
+}

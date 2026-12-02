@@ -134,13 +134,14 @@ func TestPurgeNotificationDeliveriesKeepsActiveFiringReceipts(t *testing.T) {
 		{SourceKey: "done", ChannelID: 1, EventType: string(monitoringapp.NotificationDeliveryEventTypeFiring), Status: sent, CreatedAt: old},
 		{SourceKey: "done", ChannelID: 1, EventType: string(monitoringapp.NotificationDeliveryEventTypeResolved), Status: sent, CreatedAt: old},
 		{SourceKey: "done", ChannelID: 2, EventType: string(monitoringapp.NotificationDeliveryEventTypeFiring), Status: sent, CreatedAt: old},
+		{SourceKey: "done", ChannelID: 3, EventType: string(monitoringapp.NotificationDeliveryEventTypeFiring), Status: string(monitoringapp.NotificationDeliveryStatusFailed), CreatedAt: old},
 	}
 	for i := range rows {
 		require.NoError(t, db.Create(&rows[i]).Error)
 	}
 	deleted, err := purgeNotificationDeliveries(ctx, db, time.Now().UTC().Add(-3*24*time.Hour), 0)
 	require.NoError(t, err)
-	require.Equal(t, int64(3), deleted)
+	require.Equal(t, int64(4), deleted)
 	var left []monitoringapp.NotificationDelivery
 	require.NoError(t, db.Find(&left).Error)
 	require.Len(t, left, 2)

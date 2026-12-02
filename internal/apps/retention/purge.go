@@ -176,7 +176,7 @@ func purgeNotificationDeliveries(ctx context.Context, db *gorm.DB, cutoff time.T
 	deliveryTable := (monitoringapp.NotificationDelivery{}).TableName()
 	stateTable := (monitoringapp.AlertState{}).TableName()
 	receiptStillNeeded := fmt.Sprintf(
-		"event_type = ? AND NOT EXISTS (SELECT 1 FROM %[1]s s WHERE s.source_key = %[2]s.source_key AND s.handling_status = ?) AND NOT EXISTS (SELECT 1 FROM %[2]s r WHERE r.source_key = %[2]s.source_key AND r.channel_id = %[2]s.channel_id AND r.event_type = ?)",
+		"event_type = ? AND NOT EXISTS (SELECT 1 FROM %[1]s s WHERE s.source_key = %[2]s.source_key AND s.handling_status = ?) AND NOT EXISTS (SELECT 1 FROM %[2]s r WHERE r.source_key = %[2]s.source_key AND r.channel_id = %[2]s.channel_id AND r.event_type = ?) AND (status = ? OR NOT EXISTS (SELECT 1 FROM %[2]s a WHERE a.source_key = %[2]s.source_key AND a.event_type = ?))",
 		stateTable, deliveryTable,
 	)
 	return deleteInChunks(ctx, db, &monitoringapp.NotificationDelivery{}, limit, func(q *gorm.DB) *gorm.DB {
@@ -184,6 +184,8 @@ func purgeNotificationDeliveries(ctx context.Context, db *gorm.DB, cutoff time.T
 			Where("NOT ("+receiptStillNeeded+")",
 				monitoringapp.NotificationDeliveryEventTypeFiring,
 				monitoringapp.AlertHandlingStatusClosed,
+				monitoringapp.NotificationDeliveryEventTypeResolved,
+				monitoringapp.NotificationDeliveryStatusSent,
 				monitoringapp.NotificationDeliveryEventTypeResolved)
 	}, nil)
 }

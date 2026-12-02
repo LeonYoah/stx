@@ -19,6 +19,8 @@ package monitoring
 
 import (
 	"errors"
+	audit "github.com/LeonYoah/stx/internal/apps/audit"
+	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
 	"net/http"
 	"strconv"
 	"strings"
@@ -32,7 +34,14 @@ import (
 // Handler handles monitoring overview HTTP requests.
 // Handler 处理监控总览 HTTP 请求。
 type Handler struct {
-	service *Service
+	service          *Service
+	executionService *executionapp.Service
+	auditRepo        *audit.Repository
+}
+
+func (h *Handler) SetWriteDependencies(executionService *executionapp.Service, auditRepo *audit.Repository) {
+	h.executionService = executionService
+	h.auditRepo = auditRepo
 }
 
 // NewHandler creates a new monitoring handler.

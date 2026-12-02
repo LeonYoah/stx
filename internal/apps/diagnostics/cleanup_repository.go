@@ -358,3 +358,26 @@ func (r *Repository) ReconcileInterruptedDiagnosticTasks(ctx context.Context, pr
 	}
 	return reconciled, nil
 }
+
+func (r *Repository) DeleteErrorGroupsCascade(ctx context.Context, groupIDs []uint) ([]uint, error) {
+	if r == nil || r.db == nil {
+		return nil, ErrDiagnosticsRepositoryUnavailable
+	}
+	var existing []uint
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&SeatunnelErrorGroup{}).Where("id IN ?", groupIDs).Pluck("id", &existing).Error; err != nil {
+			return err
+		}
+		if len(existing) == 0 {
+			return nil
+		}
+		if err := tx.Where("error_group_id IN ?", existing).Delete(&SeatunnelErrorEvent{}).Error; err != nil {
+			return err
+		}
+		return tx.Where("id IN ?", existing).Delete(&SeatunnelErrorGroup{}).Error
+	})
+	if err != nil {
+		return nil, err
+	}
+	return existing, nil
+}

@@ -353,3 +353,34 @@ func dedupeUintIDs(ids []uint) []uint {
 	// Order stays stable (deduped in request order, not sorted).
 	return out
 }
+
+func (s *Service) DeleteErrorGroups(ctx context.Context, ids []uint) (*BatchDeleteErrorGroupsData, error) {
+	if s == nil || s.repo == nil {
+		return nil, ErrDiagnosticsRepositoryUnavailable
+	}
+	unique := dedupeUintIDs(ids)
+	if len(unique) == 0 || len(unique) > errorGroupBatchDeleteLimit {
+		return nil, fmt.Errorf("%w: ids must contain 1-%d error group ids", ErrInvalidSeatunnelErrorRequest, errorGroupBatchDeleteLimit)
+	}
+	deleted, err := s.repo.DeleteErrorGroupsCascade(ctx, unique)
+	if err != nil {
+		return nil, err
+	}
+	deletedSet := make(map[uint]struct{}, len(deleted))
+	for _, id := range deleted {
+		deletedSet[id] = struct{}{}
+	}
+	data := &BatchDeleteErrorGroupsData{Results: make([]*ErrorGroupDeleteResult, 0, len(unique))}
+	for _, id := range unique {
+		if _, ok := deletedSet[id]; ok {
+			data.Results = append(data.Results, &ErrorGroupDeleteResult{ID: id, Result: InspectionDeleteResultDeleted})
+			data.Deleted++
+			continue
+		}
+		data.Results = append(data.Results, &ErrorGroupDeleteResult{ID: id, Result: InspectionDeleteResultNotFound})
+		data.Skipped++
+	}
+	return data, nil
+}
+
+const errorGroupBatchDeleteLimit = 500

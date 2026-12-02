@@ -120,3 +120,18 @@ type BatchDeleteInspectionReportsData struct {
 	Deleted int                       `json:"deleted"`
 	Skipped int                       `json:"skipped"`
 }
+
+type BatchDeleteErrorGroupsRequest struct {
+	IDs []uint `json:"ids" binding:"required"`
+}
+
+type ErrorGroupDeleteResult struct {
+	ID     uint                       `json:"id"`
+	Result InspectionDeleteResultCode `json:"result"`
+}
+
+type BatchDeleteErrorGroupsData struct {
+	Results []*ErrorGroupDeleteResult `json:"results"`
+	Deleted int                       `json:"deleted"`
+	Skipped int                       `json:"skipped"`
+}

@@ -19,6 +19,7 @@ package diagnostics
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -526,5 +527,40 @@ func TestSweepExpiredInspectionReports(t *testing.T) {
 	}
 	if count := countRows(t, repo, "diagnostics_tasks", "id = ?", boundTask.ID); count != 0 {
 		t.Fatal("bound task should be swept with the report")
+	}
+}
+
+func TestDeleteErrorGroupsCascade(t *testing.T) {
+	repo := newCleanupTestRepository(t)
+	if err := repo.db.AutoMigrate(&SeatunnelErrorGroup{}, &SeatunnelErrorEvent{}); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	svc := &Service{repo: repo}
+	ctx := context.Background()
+	keep := &SeatunnelErrorGroup{Fingerprint: "keep", Title: "keep"}
+	drop := &SeatunnelErrorGroup{Fingerprint: "drop", Title: "drop"}
+	for _, g := range []*SeatunnelErrorGroup{keep, drop} {
+		if err := repo.db.Create(g).Error; err != nil {
+			t.Fatalf("create group: %v", err)
+		}
+		if err := repo.db.Create(&SeatunnelErrorEvent{ErrorGroupID: g.ID, AgentID: "a"}).Error; err != nil {
+			t.Fatalf("create event: %v", err)
+		}
+	}
+	data, err := svc.DeleteErrorGroups(ctx, []uint{drop.ID, drop.ID, 9999})
+	if err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	if data.Deleted != 1 || data.Skipped != 1 {
+		t.Fatalf("unexpected result: %+v", data)
+	}
+	var groups, events int64
+	repo.db.Model(&SeatunnelErrorGroup{}).Count(&groups)
+	repo.db.Model(&SeatunnelErrorEvent{}).Count(&events)
+	if groups != 1 || events != 1 {
+		t.Fatalf("want 1 group and 1 event left, got %d/%d", groups, events)
+	}
+	if _, err := svc.DeleteErrorGroups(ctx, nil); !errors.Is(err, ErrInvalidSeatunnelErrorRequest) {
+		t.Fatalf("want invalid request, got %v", err)
 	}
 }

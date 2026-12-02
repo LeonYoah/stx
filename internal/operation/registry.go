@@ -2133,6 +2133,62 @@ func diagnosticsReadOperationSpecs() []OperationSpec {
 }`,
 		},
 		{
+			ID:           "diagnostics.error-group.batch-delete",
+			Summary:      "Batch delete error groups with their error events",
+			GeneratedCLI: false,
+			Method:       "POST",
+			Route:        "/api/v1/diagnostics/errors/groups/batch-delete",
+			Mode:         ModeNormal,
+			AuthRequired: true,
+			Risk:         RiskR1,
+			Revision:     1,
+			SupportsPick: false,
+			Impact: &ImpactSpec{
+				Level:   RiskR1,
+				Message: "删除错误分组会同时删除该分组下的全部错误事件，不可恢复；同一错误再次出现时会重新建立分组。",
+			},
+			Input: []InputSpec{
+				{Name: "request", Location: InputBody, Required: true, Description: "Batch delete request: ids (1-500)"},
+				{Name: "Idempotency-Key", Location: InputHeader, Required: true, Description: "Stable key for retrying the same request"},
+				{Name: "X-STX-Confirm", Location: InputHeader, Required: true, Description: "Explicit confirmation of the operation impact"},
+			},
+			OutputExample: `{
+  "api_version": "v1",
+  "operation_id": "diagnostics.error-group.batch-delete",
+  "request_id": "req_example",
+  "data": {"results":[{"id":1,"result":"deleted"}],"deleted":1,"skipped":0},
+  "result_meta": {"complete": true}
+}`,
+		},
+		{
+			ID:           "monitoring.alert-instance.batch-delete",
+			Summary:      "Batch delete resolved or closed alert instances",
+			GeneratedCLI: false,
+			Method:       "POST",
+			Route:        "/api/v1/monitoring/alert-instances/batch-delete",
+			Mode:         ModeNormal,
+			AuthRequired: true,
+			Risk:         RiskR1,
+			Revision:     1,
+			SupportsPick: false,
+			Impact: &ImpactSpec{
+				Level:   RiskR1,
+				Message: "删除已恢复或已关闭的告警会同时删除它的处理记录；本地告警会一并删除对应的进程事件，不可恢复。",
+			},
+			Input: []InputSpec{
+				{Name: "request", Location: InputBody, Required: true, Description: "Batch delete request: ids (1-500 alert ids)"},
+				{Name: "Idempotency-Key", Location: InputHeader, Required: true, Description: "Stable key for retrying the same request"},
+				{Name: "X-STX-Confirm", Location: InputHeader, Required: true, Description: "Explicit confirmation of the operation impact"},
+			},
+			OutputExample: `{
+  "api_version": "v1",
+  "operation_id": "monitoring.alert-instance.batch-delete",
+  "request_id": "req_example",
+  "data": {"results":[{"id":"remote:abc:1700000000","result":"deleted"}],"deleted":1,"skipped":0},
+  "result_meta": {"complete": true}
+}`,
+		},
+		{
 			ID:           "diagnostics.inspection.batch-delete",
 			Summary:      "Batch delete inspection reports with bound diagnostic data",
 			GeneratedCLI: false,

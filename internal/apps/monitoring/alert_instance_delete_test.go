@@ -37,6 +37,8 @@ func TestDeleteAlertInstancesOnlyRemovesEndedAlerts(t *testing.T) {
 	require.NoError(t, repo.db.Create(remoteEnded).Error)
 	require.NoError(t, repo.db.Create(remoteLive).Error)
 
+	require.NoError(t, repo.db.Create(&NotificationDelivery{SourceKey: "remote:fp1:100", ChannelID: 1, EventType: string(NotificationDeliveryEventTypeFiring), Status: string(NotificationDeliveryStatusSent)}).Error)
+	require.NoError(t, repo.db.Create(&AlertState{SourceType: AlertSourceTypeMetric, SourceKey: "remote:fp2:200", HandlingStatus: AlertHandlingStatusClosed}).Error)
 	endedKey := buildSyncAlertSourceKey(ended.ID)
 	firingKey := buildSyncAlertSourceKey(firing.ID)
 	data, err := service.DeleteAlertInstances(ctx, []string{endedKey, firingKey, "remote:fp1:100", "remote:fp2:200", "bogus", "remote:none:1"})
@@ -52,6 +54,9 @@ func TestDeleteAlertInstancesOnlyRemovesEndedAlerts(t *testing.T) {
 	require.Equal(t, AlertInstanceDeleteResultInvalidID, got["bogus"])
 	require.Equal(t, AlertInstanceDeleteResultNotFound, got["remote:none:1"])
 	require.Equal(t, 2, data.Deleted)
+	var deliveries int64
+	require.NoError(t, repo.db.Model(&NotificationDelivery{}).Where("source_key = ?", "remote:fp1:100").Count(&deliveries).Error)
+	require.Zero(t, deliveries)
 
 	_, err = service.DeleteAlertInstances(ctx, nil)
 	require.ErrorIs(t, err, ErrAlertInstanceBatchInvalid)

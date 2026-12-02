@@ -98,12 +98,6 @@ func (s *Service) deleteAlertInstance(ctx context.Context, alertID string, now t
 	if err != nil {
 		return AlertInstanceDeleteResultInvalidID, nil
 	}
-	state, err := s.repo.GetAlertStateBySourceKey(ctx, parsed.SourceKey)
-	if err != nil {
-		return "", err
-	}
-	closed := isAlertStateClosed(state, now)
-
 	switch parsed.Kind {
 	case alertStoreLocalEvent:
 		if s.monitorService == nil {
@@ -119,17 +113,21 @@ func (s *Service) deleteAlertInstance(ctx context.Context, alertID string, now t
 		if !isAlertableEventType(event.EventType) {
 			return AlertInstanceDeleteResultNotFound, nil
 		}
-		if !closed {
-			lifecycle, _, err := s.resolveLocalAlertLifecycle(ctx, &AlertEventSource{
-				ID: event.ID, ClusterID: event.ClusterID, NodeID: event.NodeID, HostID: event.HostID,
-				EventType: event.EventType, CreatedAt: event.CreatedAt,
-			}, nil)
-			if err != nil {
-				return "", err
-			}
-			if lifecycle != AlertLifecycleStatusResolved {
-				return AlertInstanceDeleteResultActive, nil
-			}
+		row := &AlertEventSource{
+			ID: event.ID, ClusterID: event.ClusterID, NodeID: event.NodeID, HostID: event.HostID,
+			EventType: event.EventType, PID: event.PID, ProcessName: event.ProcessName,
+			InstallDir: event.InstallDir, Role: event.Role, Details: event.Details, CreatedAt: event.CreatedAt,
+		}
+		recoveryIndex, err := s.loadLocalRecoveryIndex(ctx, []*AlertEventSource{row})
+		if err != nil {
+			return "", err
+		}
+		lifecycle, _, err := s.resolveLocalAlertLifecycle(ctx, row, recoveryIndex)
+		if err != nil {
+			return "", err
+		}
+		if lifecycle != AlertLifecycleStatusResolved {
+			return AlertInstanceDeleteResultActive, nil
 		}
 		return AlertInstanceDeleteResultDeleted, s.repo.deleteLocalAlertSource(ctx, parsed.SourceKey, event.ID)
 	case alertStoreMetricRecord:
@@ -140,11 +138,9 @@ func (s *Service) deleteAlertInstance(ctx context.Context, alertID string, now t
 		if record == nil {
 			return AlertInstanceDeleteResultNotFound, nil
 		}
-		if !closed {
-			lifecycle, _ := resolveRemoteLifecycleStatus(record.Status, record.EndsAt, record.LastReceivedAt, now)
-			if lifecycle != AlertLifecycleStatusResolved {
-				return AlertInstanceDeleteResultActive, nil
-			}
+		lifecycle, _ := resolveRemoteLifecycleStatus(record.Status, record.EndsAt, record.LastReceivedAt, now)
+		if lifecycle != AlertLifecycleStatusResolved {
+			return AlertInstanceDeleteResultActive, nil
 		}
 		return AlertInstanceDeleteResultDeleted, s.repo.deleteAlertSource(ctx, parsed.SourceKey, &RemoteAlertRecord{}, record.ID)
 	case alertStoreSyncEpisode:
@@ -155,7 +151,7 @@ func (s *Service) deleteAlertInstance(ctx context.Context, alertID string, now t
 		if episode == nil {
 			return AlertInstanceDeleteResultNotFound, nil
 		}
-		if episode.Status == SyncAlertEpisodeFiring {
+		if episode.Status != SyncAlertEpisodeResolved {
 			return AlertInstanceDeleteResultActive, nil
 		}
 		return AlertInstanceDeleteResultDeleted, s.repo.deleteAlertSource(ctx, parsed.SourceKey, &SyncAlertEpisode{}, episode.ID)
@@ -172,6 +168,9 @@ func (r *Repository) deleteLocalAlertSource(ctx context.Context, sourceKey strin
 		if err := tx.Where("source_key = ?", sourceKey).Delete(&AlertState{}).Error; err != nil {
 			return err
 		}
+		if err := tx.Where("source_key = ?", sourceKey).Delete(&NotificationDelivery{}).Error; err != nil {
+			return err
+		}
 		return tx.Delete(&monitor.ProcessEvent{}, eventID).Error
 	})
 }
@@ -179,6 +178,9 @@ func (r *Repository) deleteLocalAlertSource(ctx context.Context, sourceKey strin
 func (r *Repository) deleteAlertSource(ctx context.Context, sourceKey string, model any, id uint) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("source_key = ?", sourceKey).Delete(&AlertState{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("source_key = ?", sourceKey).Delete(&NotificationDelivery{}).Error; err != nil {
 			return err
 		}
 		return tx.Delete(model, id).Error

@@ -28,17 +28,12 @@ KEEP_ARTIFACTS="${E2E_INSTALLER_REAL_KEEP_ARTIFACTS:-0}"
 SKIP_LOCAL_CLEANUP="${E2E_INSTALLER_REAL_SKIP_LOCAL_CLEANUP:-}"
 BACKEND_TEMPLATE="${ROOT_DIR}/config.e2e.installer-real.yaml"
 AGENT_TEMPLATE="${ROOT_DIR}/config.e2e.agent-real.yaml"
-# MinIO 服务：官方 / quay 已难匿名拉取，改用 pgsty 维护镜像
-# MinIO server: official/quay anonymous pulls are blocked; use pgsty image
 MINIO_IMAGE="${E2E_INSTALLER_REAL_MINIO_IMAGE:-pgsty/minio:RELEASE.2026-08-04T00-00-00Z}"
-# mc 客户端：silo 镜像内置 mcli/mc 兼容别名 / Client: silo image ships mcli with mc alias
 MINIO_MC_IMAGE="${E2E_INSTALLER_REAL_MINIO_MC_IMAGE:-pgsty/silo:RELEASE.2026-09-16T00-00-00Z}"
 PLAYWRIGHT_PROJECT="${PLAYWRIGHT_PROJECT:-}"
 PLAYWRIGHT_GREP="${PLAYWRIGHT_GREP:-}"
 declare -a PLAYWRIGHT_SPECS=()
 if [[ -n "${E2E_REAL_PLAYWRIGHT_SPEC:-}" ]]; then
-  # Space-separated list allowed (upgrade-real runs Case A + Case B).
-  # 允许空格分隔多 spec（upgrade-real 同时跑 Case A + Case B）。
   read -r -a _e2e_real_specs <<< "${E2E_REAL_PLAYWRIGHT_SPEC}"
   PLAYWRIGHT_SPECS+=("${_e2e_real_specs[@]}")
 else
@@ -72,9 +67,8 @@ import sys
 start = int(sys.argv[1])
 for port in range(start, start + 200):
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
-            sock.bind(("127.0.0.1", port))
+            sock.bind(("0.0.0.0", port))
         except OSError:
             continue
         print(port)
@@ -90,7 +84,6 @@ resolve_preload_mirror() {
     echo "${mirror}"
     return 0
   fi
-  # GitHub-hosted runners pull archive.apache.org too slowly (~120MB/30min), so prefer CDN mirrors.
   echo "aliyun"
 }
 
@@ -147,7 +140,6 @@ download_package_if_missing() {
   done
 
   local timeout_seconds="${PACKAGE_DOWNLOAD_TIMEOUT_SECONDS}"
-  # Cap a single mirror attempt so a stalled CDN fails over (CI default 1800s is too long for one host).
   if [[ "${timeout_seconds}" -gt 480 ]]; then
     timeout_seconds=480
   fi
@@ -239,11 +231,6 @@ docker rm -f "${MINIO_NAME}" >/dev/null 2>&1 || true
 JAVA_PROXY_SCRIPT_PATH="${ROOT_DIR}/scripts/stx-java-proxy.sh"
 JAVA_PROXY_LIB_PATH="${ROOT_DIR}/lib/stx-java-proxy-${JAVA_PROXY_EPOCH}.jar"
 if [[ ! -f "${JAVA_PROXY_LIB_PATH}" ]]; then
-  # repo.maven.apache.org（Cloudflare）边缘节点曾持续对 runner 回 404 且被负缓存放大；
-  # 改走 Google 的 Central 全量镜像，与重试叠加避免 E2E 被 parent POM 卡住。
-  # repo.maven.apache.org (Cloudflare) edges have served persistent 404s to runners,
-  # amplified by Maven's negative cache; route Central through Google's full mirror
-  # on top of the retries so a parent POM fetch cannot kill the whole E2E job.
   MAVEN_SETTINGS="${TMP_DIR}/e2e-maven-settings.xml"
   cat >"${MAVEN_SETTINGS}" <<'EOF'
 <settings xmlns="http://maven.apache.org/SETTINGS/1.0.0">
@@ -259,10 +246,6 @@ if [[ ! -f "${JAVA_PROXY_LIB_PATH}" ]]; then
 EOF
   mvn_ok=false
   for attempt in 1 2 3 4 5 6 7 8; do
-    # -U 强制重解析：中央仓库瞬时失败会被 Maven 负缓存进 ~/.m2，
-    # 不加 -U 时重试只会反复命中缓存，循环形同虚设。
-    # -U forces re-resolution: a transient Central failure is negatively cached
-    # in ~/.m2, so without it retries just hit the cache again.
     mvn_cmd=(mvn -s "${MAVEN_SETTINGS}" -q -U -DskipTests package -f "${ROOT_DIR}/tools/stx-java-proxy/pom.xml")
     if [[ "${JAVA_PROXY_EPOCH}" == "v3" ]]; then
       mvn_cmd+=(-P'epoch-v3,!epoch-v2')
@@ -309,6 +292,8 @@ CLI_WORKER_PORT="$(pick_port "${E2E_INSTALLER_REAL_CLI_WORKER_PORT:-39481}")"
 CLI_HTTP_PORT="$(pick_port "${E2E_INSTALLER_REAL_CLI_HTTP_PORT:-39780}")"
 CLI_JAVA_PROXY_PORT="$(pick_port "${E2E_INSTALLER_REAL_CLI_JAVA_PROXY_PORT:-40080}")"
 
+echo "[e2e-real] selected ports: backend=${BACKEND_HTTP_PORT}, grpc=${BACKEND_GRPC_PORT}, frontend=${FRONTEND_PORT}, supervisor=${SUPERVISOR_PORT}, cluster=${CLUSTER_PORT_PRIMARY}/${CLUSTER_PORT_SECONDARY}, http=${HTTP_PORT_PRIMARY}/${HTTP_PORT_SECONDARY}, cli=${CLI_CLUSTER_PORT}/${CLI_WORKER_PORT}/${CLI_HTTP_PORT}/${CLI_JAVA_PROXY_PORT}"
+
 BACKEND_CONFIG_PATH="${TMP_DIR}/config.e2e.installer-real.yaml"
 AGENT_CONFIG_PATH="${TMP_DIR}/config.e2e.agent-real.yaml"
 TMP_DIR_ESCAPED="$(printf '%s\n' "${TMP_DIR}" | sed 's/[\/&]/\\&/g')"
@@ -343,8 +328,6 @@ if [[ "${PREPARE_PACKAGE_ONLY}" == "--prepare-package-only" ]]; then
 fi
 
 mkdir -p "${ROOT_DIR}/dist"
-# 编译后端二进制，为应对 Go proxy 偶发网络抖动增加自动重试
-# Compile backend binary with automatic retries to handle transient Go proxy network glitches
 build_ok=false
 for attempt in 1 2 3; do
   if (cd "${ROOT_DIR}" && CGO_ENABLED=0 go build -o dist/stx .); then
@@ -361,8 +344,6 @@ if [[ "${build_ok}" != "true" ]]; then
   exit 1
 fi
 
-# 预先拉取 Agent 模块依赖，防止 Supervisor 启动 Agent 时因网络抖动中断
-# Pre-download Agent module dependencies to avoid supervisor termination caused by network glitches
 for attempt in 1 2 3; do
   if (cd "${ROOT_DIR}/agent" && go mod download); then
     break
@@ -388,7 +369,6 @@ sed \
   -e "s|tmp/e2e/installer-real/install/default|${TMP_DIR_ESCAPED}/install/default|g" \
   "${AGENT_TEMPLATE}" > "${AGENT_CONFIG_PATH}"
 
-# Scheduler FakeSource/Console uses LOCAL_FILE checkpoint — skip MinIO (~30–60s).
 if [[ "${E2E_SCHEDULER_REAL:-}" == "1" ]]; then
   MINIO_API_PORT="0"
   MINIO_CONSOLE_PORT="0"
@@ -462,8 +442,6 @@ docker run --rm --network host --entrypoint /bin/sh "${MINIO_MC_IMAGE}" -c "\
 fi
 
 
-# Real scheduler E2E: start DolphinScheduler AFTER stx is built (fresh bind-mount inode).
-# 真实调度 E2E：在 stx 编译完成后启动 DS，避免 bind-mount 指向旧 inode。
 if [[ "${E2E_SCHEDULER_REAL:-}" == "1" ]]; then
   export E2E_STX_CLI_BIN="${E2E_STX_CLI_BIN:-${ROOT_DIR}/dist/stx}"
   bash "${ROOT_DIR}/scripts/e2e/ds-standalone.sh" start
@@ -480,15 +458,10 @@ if [[ -n "${PLAYWRIGHT_GREP}" ]]; then
   playwright_extra_args+=(--grep "${PLAYWRIGHT_GREP}")
 fi
 
-# Optional sequential isolation: one Playwright process per spec (fresh
-# webServer/backend/agent). Prefer separate runner scripts / CI jobs when specs
-# also need isolated TMP_DIR/plugin storage (upgrade Case A vs Case B).
 if [[ "${E2E_REAL_PLAYWRIGHT_SEQUENTIAL:-}" == "1" && "${#PLAYWRIGHT_SPECS[@]}" -gt 1 ]]; then
   status=0
   for spec in "${PLAYWRIGHT_SPECS[@]}"; do
     echo "[e2e-real] sequential isolated playwright run: ${spec}"
-    # Free SeaTunnel/java-proxy orphans left when the previous Playwright
-    # webServer (agent supervisor) exited without a clean cluster stop.
     pkill -f 'org.apache.seatunnel' >/dev/null 2>&1 || true
     pkill -f 'seatunnel-starter' >/dev/null 2>&1 || true
     pkill -f 'stx-java-proxy' >/dev/null 2>&1 || true
@@ -496,7 +469,6 @@ if [[ "${E2E_REAL_PLAYWRIGHT_SEQUENTIAL:-}" == "1" && "${#PLAYWRIGHT_SPECS[@]}" 
     if ! pnpm exec playwright test "${spec}" "${playwright_extra_args[@]}"; then
       status=$?
       echo "[e2e-real] sequential run failed for ${spec} (exit ${status})"
-      # Continue remaining specs so Case A still reports when Case B failed.
     fi
   done
   exit "${status}"

@@ -1087,7 +1087,8 @@
     "packagesAndPlugins": "Packages & Plugins",
     "quickCreate": "Quick Create",
     "profile": "Profile",
-    "userManagement": "User Management"
+    "userManagement": "User Management",
+    "systemManagement": "System"
   },
   "host": {
     "title": "Host Management",
@@ -1442,7 +1443,7 @@
     "nameRequired": "Cluster name is required",
     "clusterCode": "Cluster Code",
     "clusterCodePlaceholder": "e.g. stxcluster01",
-    "clusterCodeHint": "Physical identifier for node communication (hazelcast.cluster-name) and storage isolation. Only lowercase letters and numbers (2-32 chars). Immutable after creation.",
+    "clusterCodeHint": "Used for both physical-node communication (hazelcast.cluster-name) and storage isolation.",
     "clusterCodeShortHint": "Lowercase letters and digits, 2-32 chars; cannot be changed later.",
     "clusterCodeInvalid": "Invalid format: only 2-32 lowercase letters and numbers allowed",
     "clusterNameChangeWarningTitle": "High-Risk Operation: Confirm Cluster Name Change",
@@ -1744,7 +1745,7 @@
     "advancedSettings": "Advanced Settings",
     "stxJavaProxyDesc": "An STX-managed helper process on the Master that bridges the SeaTunnel core runtime for checkpoint deserialization, connector metadata reflection, DAG preview, and storage probing. After registration, start it automatically; otherwise workbench features that depend on it stay unavailable or need a manual deploy.",
     "autoStartProxy": "Start this service on Master immediately after registration (Recommended)",
-    "autoStartProxyHelp": "Without it, workbench features that rely on Java Proxy—checkpoint viewing, DAG preview, connector metadata, and storage probing—stay unavailable or need a manual deploy.",
+    "autoStartProxyHelp": "While it is not running, Checkpoint, DAG preview, connector metadata, and storage probing are unavailable; you can start it later.",
     "proxyPort": "Proxy Port",
     "proxyPortPlaceholder": "18080",
     "proxyPortHelp": "If the port is occupied, Agent automatically probes and uses the next free port.",
@@ -2889,7 +2890,17 @@
       "agent_error": "Report error",
       "agent_warning": "Report warning",
       "crashed": "Crashed",
-      "restart_failed": "Restart Failed"
+      "restart_failed": "Restart Failed",
+      "diagnostics_inspection_batch-delete": "Batch delete",
+      "diagnostics_error-group_batch-delete": "Batch delete",
+      "monitoring_alert-instance_batch-delete": "Batch delete",
+      "ack": "Acknowledge",
+      "close": "Close",
+      "publish": "Publish",
+      "silence": "Silence",
+      "submit": "Submit",
+      "test": "Test",
+      "test_connection": "Test Connection"
     },
     "clientTypes": {
       "cli": "CLI",
@@ -2933,7 +2944,26 @@
       "installer": "Installer",
       "auth": "Account",
       "admin_user": "User Admin",
-      "cli_token": "CLI Token"
+      "cli_token": "CLI Token",
+      "inspection_report": "Inspection Record",
+      "error_group": "Error Group",
+      "alert_instance": "Alert",
+      "data_retention_settings": "Data Retention",
+      "sync_job": "Job Instance",
+      "sync_job_cleanup_settings": "Job Cleanup Settings",
+      "agent_endpoint": "Agent Endpoint",
+      "monitoring_alert_instance": "Alert",
+      "monitoring_alert_notification_defaults": "Alert Notification Defaults",
+      "monitoring_alert_policy": "Alert Policy",
+      "monitoring_cluster_rule": "Cluster Alert Rule",
+      "monitoring_cluster_rule_override": "Cluster Rule Override",
+      "monitoring_notification_channel": "Notification Channel",
+      "monitoring_notification_channel_draft": "Notification Channel Draft",
+      "sync_event_channel": "Engine Event Channel",
+      "sync_task": "Sync Task",
+      "sync_task_alert": "Task Alert",
+      "sync_task_permissions": "Task Permissions",
+      "troubleshooting_memory": "Troubleshooting Memory"
     },
     "clusterNodeResourceName": "Node {nodeId} in cluster {clusterId}",
     "clusterNodeWithName": "{clusterName} (Node {nodeId})",
@@ -3733,7 +3763,7 @@
       "jobScheduleStrategy": "Scheduling strategy when resources are insufficient",
       "jobScheduleReject": "REJECT (fail immediately)",
       "jobScheduleWait": "WAIT (queue until resources are free)",
-      "jobScheduleHint": "WAIT/REJECT is only for Static Slot; Dynamic Slot is treated as REJECT.",
+      "jobScheduleHint": "Dynamic Slot is fixed to REJECT.",
       "jobScheduleUnsupported": "This version does not support job-schedule-strategy yet.",
       "historySectionTitle": "History and log cleanup",
       "historySectionDescription": "Control history retention and expired log cleanup.",
@@ -3908,6 +3938,65 @@
       "batchRevokeConfirmTitle": "Revoke selected tokens?",
       "batchRevokeConfirmDesc": "This revokes {count} tokens. Already-revoked tokens are skipped. This cannot be undone.",
       "batchResult": "{ok} succeeded, {skipped} skipped, {failed} failed"
+    },
+    "retention": {
+      "title": "Data retention",
+      "subtitle": "Set how long history is kept; expired records are cleaned up hourly",
+      "defaultDays": "Default retention",
+      "defaultDaysOff": "0 means never clean up. Data set to \"Follow default\" uses this value.",
+      "defaultDaysOn": "Data set to \"Follow default\" is kept for {count} days.",
+      "modeInherit": "Follow default",
+      "modeCustom": "Custom",
+      "modeNever": "Never",
+      "days": "Retention days",
+      "daysSuffix": "days",
+      "effectiveOff": "Not cleaned up",
+      "effectiveDays": "Kept {count} days",
+      "inheritSummary": "Current default: {value}",
+      "lastRun": "Last cleanup {time}, {count} deleted",
+      "neverRun": "Not cleaned up yet",
+      "columnData": "Data",
+      "columnRule": "Rule",
+      "columnStatus": "Last cleanup",
+      "customDaysInvalid": "Enter 1 to 3650 days",
+      "jobInstances": "Job instances",
+      "jobInstancesHint": "Status and count rules are under Advanced",
+      "inspections": "Inspection records",
+      "inspectionsHint": "The count limit is under Advanced",
+      "saveSuccess": "Data retention settings saved",
+      "saveError": "Failed to save data retention settings",
+      "loadError": "Failed to load data retention settings",
+      "toolbarTitle": "{name} retention",
+      "viewAll": "View all settings",
+      "domains": {
+        "audit_logs": {
+          "label": "Audit logs",
+          "hint": "Also removes finished execution records"
+        },
+        "command_logs": {
+          "label": "Command records",
+          "hint": "Running commands are kept"
+        },
+        "alert_history": {
+          "label": "Alert history",
+          "hint": "Only resolved alerts are removed"
+        },
+        "notification_deliveries": {
+          "label": "Notification deliveries",
+          "hint": "Pending and retrying deliveries are kept"
+        },
+        "error_diagnostics": {
+          "label": "Error diagnostics",
+          "hint": "Cleaned up by when the error occurred"
+        },
+        "process_events": {
+          "label": "Process events",
+          "hint": "Also removes related local alert handling records"
+        }
+      },
+      "advanced": "Advanced",
+      "effectiveNoTime": "No time-based cleanup",
+      "effectivePreviewOnly": "Only preview jobs, kept {count} days"
     }
   },
   "monitor": {
@@ -5149,7 +5238,15 @@
       "defaultException": "Exception",
       "emptyAll": "No error groups",
       "emptyAllDesc": "Ingested error events are grouped here by fingerprint.",
-      "emptyDesc": "Try a different keyword or frequency range."
+      "emptyDesc": "Try a different keyword or frequency range.",
+      "selectAll": "Select error groups on this page",
+      "selectGroup": "Select error group {name}",
+      "actionDelete": "Delete",
+      "deleteConfirmTitle": "Delete {count} error groups?",
+      "deleteConfirmDesc": "All error events in these groups are deleted too. This cannot be undone. The same error creates a new group if it occurs again.",
+      "deleteConfirmAction": "Delete groups",
+      "batchDeleteResult": "Deleted {deleted}, skipped {skipped}",
+      "deleteError": "Failed to delete error groups"
     },
     "inspections": {
       "title": "Inspections",
@@ -5218,14 +5315,18 @@
         "title": "Inspection record cleanup",
         "description": "Global settings applied to manually and automatically triggered inspection records alike. Cleanup also removes findings, bound diagnostic tasks and on-disk diagnostic bundles.",
         "retentionDays": "Retention days",
-        "retentionDaysHint": "Inspection records older than this many days are cleaned up automatically. 0 disables age-based cleanup.",
+        "retentionDaysActive": "Inspection records older than {count} days are cleaned up automatically.",
+        "retentionDaysDisabled": "Age-based cleanup is disabled.",
         "maxReports": "Max reports to keep",
-        "maxReportsHint": "When total reports exceed this value, the oldest ones are cleaned up automatically. 0 disables count-based cleanup.",
+        "maxReportsActive": "When inspection records exceed {count}, the oldest records are cleaned up automatically.",
+        "maxReportsDisabled": "Count-based cleanup is disabled.",
         "daysSuffix": "days",
-        "zeroMeansDisabled": "With both at 0 nothing is cleaned automatically; reports still running are never cleaned.",
+        "runningNeverCleaned": "Reports still running are never cleaned.",
         "loadError": "Failed to load cleanup settings",
         "saveError": "Failed to save cleanup settings",
-        "saveSuccess": "Cleanup settings saved; the next cleanup sweep uses the new values."
+        "saveSuccess": "Cleanup settings saved; the next cleanup sweep uses the new values.",
+        "followsDefault": "Retention days follow the default in System Admin ({count} days); changing them switches to a custom value.",
+        "advancedTitle": "Advanced inspection record cleanup"
       },
       "evidence": {
         "observed": "Observed evidence",
@@ -5885,7 +5986,6 @@
     "avgPrefix": "avg ",
     "avgRateHint": "Job finished: average rate over its run (rows ÷ duration)",
     "cleanup": {
-      "button": "Cleanup policy",
       "title": "Job instance cleanup",
       "description": "Global settings for finished job instances of every task; a task can override them in its workbench script settings. Only database records (including engine events and preview data) are deleted; Agent local logs are kept.",
       "enabled": "Enable automatic cleanup",
@@ -5940,7 +6040,9 @@
       "advanced": "Advanced: per status, count, preview",
       "advancedCustomized": "Adjusted",
       "basicSummaryAdjusted": "Some statuses or counts have their own rules under Advanced.",
-      "basicSummaryPreview": "Preview jobs are kept for {days} days on their own."
+      "basicSummaryPreview": "Preview jobs are kept for {days} days on their own.",
+      "followsDefault": "Retention days follow the default in System Admin ({count} days); changing them switches to a custom value.",
+      "advancedTitle": "Advanced job instance cleanup"
     }
   },
   "workbenchStudio": {
@@ -6650,8 +6752,8 @@
     "dolphinConnectionTokenSet": "Open API token saved (masked)",
     "dolphinConnectionTokenMissing": "This connection has no Open API token",
     "dolphinVersion": "Dolphin version",
-    "dolphinVersionPlaceholder": "3.2.2 or 3.3.1; empty probes automatically",
-    "dolphinVersionHint": "Only DolphinScheduler 3.x is supported. 3.1/3.2 use process-definition; 3.3+ use workflow-definition.",
+    "dolphinVersionPlaceholder": "e.g. 3.3.1",
+    "dolphinVersionHint": "Only DolphinScheduler 3.x is supported; leave empty to probe automatically.",
     "dolphinSaveConnection": "Save connection",
     "dolphinConnectionSaved": "Connection saved",
     "dolphinConnectionRequired": "A connection is required",
@@ -7784,7 +7886,12 @@
     "diffNotifyCustom": "Custom notify",
     "switchToGlobalView": "Global default",
     "globalChannelsSummary": "Inheriting global channels: {targets}",
-    "selectSearchPlaceholder": "Search options"
+    "selectSearchPlaceholder": "Search options",
+    "actionDelete": "Delete",
+    "deleteConfirmTitle": "Delete {count} alerts?",
+    "deleteConfirmDesc": "Only recovered alerts are deleted; alerts that have not recovered are skipped. Their handling records and notification delivery records are removed too, and local alerts also remove their process events. This cannot be undone.",
+    "deleteConfirmCancel": "Cancel",
+    "deleteConfirmAction": "Delete alerts"
   },
   "theme": {
     "toDark": "Switch to dark mode",

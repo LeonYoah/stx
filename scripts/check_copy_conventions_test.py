@@ -131,6 +131,41 @@ class TestCopyConventions(unittest.TestCase):
                 ],
             )
 
+    def test_scan_help_hint_copy_blocks_long_or_multiline_locale_content(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sample = root / "Sample.tsx"
+            sample.write_text(
+                "\n".join(
+                    [
+                        "const t = useTranslations('studio');",
+                        "const longOnly = <HelpHint label={t('label')} content={t('longHint')} />;",
+                        "const multi = <HelpHint content={t('multiHint')} />;",
+                        "const conditional = <HelpHint content={ok ? t('shortHint') : t('longHint')} />;",
+                        "const trailingComma = <HelpHint content={t(\n  'longHint',\n)} />;",
+                        "const short = <HelpHint content={t('shortHint')} />;",
+                        "const ignored = <HelpHint content={t('longHint')} />; // copy-lint:ignore",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            zh_strings = {
+                "studio.longHint": "很" * 36,
+                "studio.multiHint": "第一行\n第二行",
+                "studio.shortHint": "短提示",
+            }
+
+            violations = copy_lint.scan_help_hint_copy(sample, root, zh_strings)
+            self.assertEqual(
+                [(rel, line, rule) for rel, line, rule, _ in violations],
+                [
+                    ("Sample.tsx", 2, "LONG_HELP_HINT_COPY"),
+                    ("Sample.tsx", 3, "MULTILINE_HELP_HINT_COPY"),
+                    ("Sample.tsx", 4, "LONG_HELP_HINT_COPY"),
+                    ("Sample.tsx", 5, "LONG_HELP_HINT_COPY"),
+                ],
+            )
+
     def test_repo_has_zero_copy_convention_violations(self):
         self.assertEqual(copy_lint.main(), 0)
 

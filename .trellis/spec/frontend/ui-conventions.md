@@ -29,7 +29,7 @@
   - **表格长文本列规范（ESLint 硬门禁）**：固定宽表使用 `<Table className='table-fixed'>` + 明确列宽（`<TableHead className='w-[...]'>`），长文本列单元格加 `overflow-hidden` 并统一使用 `@/components/common/layout` 的 `<TruncatedText>`（单行 `...` 省略 + 悬停 `OverflowTooltipPortal` 展开全部，不换行撑高行高）；确需多行换行时，必须在 `<TableCell>` 上显式同时写 `whitespace-normal break-words`（覆盖底层 `ui/table.tsx` 默认 `whitespace-nowrap`），禁止裸写 `<TableCell className='max-w-*'>` 或仅写 `break-all`/`break-words` 漏写 `whitespace-normal`（已由 `frontend/eslint.config.mjs` 的 `no-restricted-syntax` 守卫静态拦截）。
   - **Radix `ScrollArea` 内截断坑**：`ScrollArea` 内部默认 `display: table; min-width: 100%`，弹性子项只写 `min-w-0 flex-1` + `truncate` 仍会被撑宽；截断子项须用 `w-0 min-w-0 flex-1`（或固定 `max-w-*`），树视口需覆写为 `display: block; min-width: 0`。
 - **反噪音与渐进式披露**：
-  - 严禁在列表或卡片顶部堆砌静态长说明；解释性文案收进 `Tooltip`、`HelpHint`、Placeholder、`EmptyState` 或极紧凑单行提示条。
+  - 严禁在列表或卡片顶部堆砌静态长说明；各类描述、提示与长文案严格按 §3「描述与提示全局标准」分级选型，同一字段禁止在底部行内说明与 `?` 问号里重复表达。
   - 同一告警只能选择一种呈现方式：toast 或页面内告警二选一，禁止同时弹出并展示；瞬时操作结果用 toast，需要持续上下文或阻断决策的告警用页面内告警。
   - 严禁在单屏内平铺过多同级 Tab（一般 ≤6 个）或把基础属性、重型明细表与表单全量堆叠；关联子视角通过内部 Arc `SegmentedControl`、Drawer 或 Dialog 折叠分流。
 
@@ -48,8 +48,8 @@
   - **值选择 vs 动作菜单**：选值用 `Select` / `Combobox`（选中后回显当前值）；执行动作（编辑、重启、升级、删除）用 Arc `DropdownMenu`（触发按钮保持原名，不放进表单字段区）。
   - **`StatPillsBar` 已弃用**：新代码严禁使用（仅历史未迁页面暂留，最后一处迁走后删除）。状态筛选统一走 Arc `SegmentedControl`（单选，2–5 项或后端仅接单值）或 Arc `chip-group`（多选，如作业 7 态），严禁将 `StatPillsBar` 用作跨 Tab 跳转或往搜索框写字符串的混杂控件。
 - **浮层与确认分级**：
-  - `Tooltip`：仅承载单行短提示（约 ≤35 字）与纯文本补充（图标按钮说明、截断全文、禁用原因、单句释义），严禁放可点击操作或可交互内容；共享底座遵循 500ms 悬停延迟 / 400ms 组内切换与 `pointer-events-none`，禁止单点 `delayDuration={0}` 覆盖。
-  - `<HelpPopover>`（`@/components/common/layout/HelpPopover`，基于 `@uiarc/popover`）：多行解释、风险说明、参数细则、回收/隔离机制采用「Hover 预览 + 点击固定/操作」——桌面鼠标移入 `?` 经过 120ms 防抖自动展开预览，移入内容区保持展开便于阅读与复制，点击 `?` 固定后可稳定操作；触屏与键盘以点击触发为准，`Esc` 或外部点击关闭，严禁用悬停 Tooltip 模拟多段解释。表单控件下方行内说明最多保留 1 句短话。
+  - `Tooltip`：仅承载单行短提示（约 ≤35 字）与纯文本补充（图标按钮说明、截断全文、禁用原因、单句释义），严禁放可点击操作或可交互内容；共享底座（含 `HelpHint` / `DisabledReasonTooltip`）统一遵循 500ms 悬停延迟 / 400ms 组内切换与 `pointer-events-none`，禁止单点 `delayDuration={0}` 覆盖（已由 `frontend/eslint.config.mjs` 的 `no-restricted-syntax` 拦截）。
+  - `<HelpPopover>`（`@/components/common/layout/HelpPopover`，基于 `@uiarc/popover`）：多行解释、风险说明、参数细则、回收/隔离机制采用「Hover 预览 + 点击固定/操作」——桌面鼠标移入 `?` 经过 120ms 防抖自动展开预览，移入内容区保持展开便于阅读与复制，点击 `?` 固定后可稳定操作；触屏与键盘以点击触发为准，`Esc` 或外部点击关闭，严禁用悬停 Tooltip 或 `HelpHint` 模拟多段解释。表单控件下方行内说明最多保留 1 句短话。
   - `AlertDialog`（`ui/alert-dialog`）：高危、不可逆、批量或跨节点/跨人影响的二次确认（如启停/重启/删除集群、批量节点操作）；必须写清受影响对象与不可逆后果，确认按钮使用**具名动作**（如「停止集群」「删除集群」），禁止泛化的「确定」；用普通 `Dialog` 承载的纯确认应改为 `AlertDialog`。
   - Arc `ConfirmMorph`：单条、不可撤回、只涉及自身且有按钮可锚定的轻量行内确认（每行最多锚定 1 个）；能撤回的操作可不确认。**全站禁止 `window.confirm`**。
   - Arc `Dialog`（`@/components/arc/dialog/dialog`）：短表单、独立配置或聚焦查看；内容节点必挂 `.arc-compact`，尺寸显式写 `w-[min(...)]!` / `max-h-[85vh]!`。
@@ -59,11 +59,34 @@
 - **shadcn 弹窗兜底要求**：存量未迁至 Arc 的 `ui/dialog` / `ui/alert-dialog` 底座自带 `sm:max-w-lg`，宽弹窗宽度一律写 `sm:max-w-*`（受 `components/ui/__tests__/dialog-width-classes.test.ts` 门禁保护）；重内容弹窗显式放宽至 `sm:max-w-4xl` 以上并采用 `flex flex-col overflow-hidden` + 内部 `overflow-auto min-h-0 flex-1`。
 - **只读长文本与日志**：错误堆栈、节点/升级日志、JSON 样本使用 `components/common/layout/ExpandableTextPanel`（原生双向 `overflow-auto`，放大走 `WorkbenchDialogContent`）或原生双向 `overflow-auto` 容器，**严禁**对长 mono 日志再包 Radix `ScrollArea`。
 
+### 描述与提示全局标准
+
+所有描述、提示与长文案按 **「是否影响当前操作决策 × 信息长度/是否需交互」** 分级选型，不按视觉偏好混用：
+
+| 场景 / 信息类型 | 可见性要求 | 长度与形态 | 标准组件 / 写法 |
+| --- | --- | --- | --- |
+| **高风险 / 阻断性后果** | 强常驻、不可忽略 | 1–2 句，可带操作 | Arc `Alert`（`components/arc/alert/alert.tsx`） |
+| **影响填写的规则 / 实时生效摘要** | 必须常驻可见 | 最多 1 句短话（或动态结果预览） | 表单控件下方行内说明（`description`） |
+| **输入格式示例** | 空值时弱提示 | 极短格式示例，填完即消失 | `placeholder`（严禁放规则或必填说明） |
+| **按钮不可用原因** | 悬停/聚焦可见 | 1 句原因（≤35 字） | `DisabledReasonTooltip`（`components/common/DisabledReasonTooltip.tsx`） |
+| **单句低频概念释义 / 图标名** | 按需披露（500ms 延迟） | 单行纯文本（≤35 字；`t()` 文案长度由 `scripts/check_copy_conventions.py` 按中文 locale 静态拦截） | `HelpHint`（`components/common/HelpHint.tsx`）或 Arc `Tooltip` |
+| **多段说明 / 参数细则 / 需复制或含链接** | 按需披露（120ms Hover 预览 + 点击固定） | ≥2 行、分段、带标题或可复制 | `HelpPopover`（`components/common/layout/HelpPopover.tsx`） |
+| **列表/详情单行超长数据** | 溢出时自动披露 | 单行省略（路径支持 `mode='path'` 中间省略）+ 可选复制 | `TruncatedText`（`components/common/layout/TruncatedText.tsx`） |
+| **只读大段长文本 / 日志 / JSON** | 固定高度滚动 + 弹窗放大 | 多行等宽文本 + 一键复制 | `ExpandableTextPanel`（`components/common/layout/ExpandableTextPanel.tsx`） |
+
+**五条强制约束**：
+1. **能自解释就不写提示**：标签本身已说清的字段（如“集群名称”“备注”）不加问号或底部说明。
+2. **同一字段二选一，禁止重复表达**：底部行内说明与 `?` 问号不讲同一件事；只要底部已有实时生效摘要或规则说明，即去掉 `?`；仅当「底部 1 句结果摘要 + `?` 里深层机制/边界细节」明确互补时才允许共存。
+3. **影响填写的规则不藏进 `?`**：魔法值（如 `0` 表示不限制）、取值范围、生效条件，优先通过控件形态消灭（开关 / 预设下拉枚举），其次写进常驻底部 1 句说明，不得只藏在悬停提示里。
+4. **`placeholder` 只放格式示例，不放规则**：用户输入后 placeholder 会消失，校验规则与含义不得只依赖 placeholder。
+5. **长短提示硬切边界**：单行纯文本 ≤35 字走 `HelpHint` / `Tooltip`；多句、含换行、带标题或需复制一律走 `HelpPopover`（`frontend/eslint.config.mjs` 静态拦截 `Tooltip delayDuration={0}` 及 `HelpHint` 多行/超长字面量）。
+
 ---
 
 ## 4. 列表、筛选、加载、空态与详情分栏
 
 - **单行工具栏（`layout.toolbar`）**：
+  - **数据保留 / 清理设置入口**：列表工具栏里的清理或保留设置入口统一为 `layout.toolbarRight` 内的 Arc `Button`（`variant='secondary'` + `size='sm'` + `iconOnly`）+ lucide `CalendarClock` 图标 + `Tooltip` 与 `aria-label`，禁止文字按钮或其他图标（如 `Settings2` / `Eraser`）；通用保留领域直接复用 `components/common/admin/retention/RetentionToolbarButton`，作业实例、巡检记录等专用弹窗也保持同一按钮形态。
   - 保持左对齐，状态/短枚举筛选用 Arc `SegmentedControl`（或 Arc `chip-group`），搜索用 Arc `SearchField`（支持 `/` 快捷键聚焦、`Esc` 清空、Enter 或防抖触发查询且不误触发清空/关闭等次要动作，**不再配冗余的独立「搜索」按钮**），排序与视图切换放右侧 `layout.toolbarRight`。
   - 筛选与页码支持 URL 查询参数双向同步；任意筛选变化重置 `page = 1`；异步拉取必须带请求序号竞态保护（忽略过期响应）。
   - **筛选计数约束**：只有后端（或客户端已持有的**全集**）能给出与列表总数一致的分桶统计时，才在 `SegmentedControl` / `chip-group` 上显示计数（等宽数字、固定最小宽度；危险类 >0 用 `tone='danger'`）；**禁止**仅按当前页条目拼凑与总数矛盾的假状态数字（无全集分桶时展示纯文字分段，如主机分段；令牌用全量计数）。
@@ -192,9 +215,10 @@
 - [ ] 设计第一优先级落地：表单与流程中系统能推断的字段未重复询问；有安全默认的字段已预置默认值（高危/付费/暴露类无预勾选）；封闭值域用枚举选择控件而非自由输入；低频高级项收进折叠或后续步骤，首屏决策点最少。
 - [ ] 业务页根容器挂 `.arc-compact`，未使用冲突的外层 `max-w-*` 容器；头部用 `WorkspaceHeader` 且图标与 Dock 对齐；新/改图标已列出候选并经确认。
 - [ ] 详情页、右侧详情栏与管理类弹窗均压平为单层画布 + `0.5px` 细线分隔，无嵌套 `<Card>`、无冗余阴影与虚线占位盒；原子字段有防被迫换行保护（`ScrollArea` 内截断用 `w-0 min-w-0 flex-1`）。
-- [ ] 控件与浮层语义准确：`Switch` 即时生效、表单布尔用 `Checkbox`、2–5 短选项用 `SegmentedControl`、`Select`/`Combobox`/纯图标按钮具备可见标签或 `aria-label`、同一区域控件统一（`ui/badge` 豁免）、表单同行操作按钮使用 `size='md'`（`34px`）配外层标签 + 内层 `items-center`（禁止 `pt-5` 猜高度）、弹层走 `--radius-popover`；同一告警只选 toast 或页面内告警一种呈现；`Tooltip` 仅承接纯文本并遵循 500ms 悬停延迟 / 400ms 组内切换与 `pointer-events-none`（无单点 `delayDuration={0}` 覆盖），多段解释或含操作项采用「Hover 预览 + 点击固定/操作」的 `HelpPopover` 或点击触发 `Popover`；高危确认用具名动作 `AlertDialog`（无 `window.confirm`）；编辑态离开走 `UnsavedChangesDialog` / `DirtyCloseDialog`。
+- [ ] 控件与浮层语义准确：`Switch` 即时生效、表单布尔用 `Checkbox`、2–5 短选项用 `SegmentedControl`、`Select`/`Combobox`/纯图标按钮具备可见标签或 `aria-label`、同一区域控件统一（`ui/badge` 豁免）、表单同行操作按钮使用 `size='md'`（`34px`）配外层标签 + 内层 `items-center`（禁止 `pt-5` 猜高度）、弹层走 `--radius-popover`；同一告警只选 toast 或页面内告警一种呈现；`Tooltip` / `HelpHint` 仅承接 ≤35 字纯文本并遵循 500ms 悬停延迟 / 400ms 组内切换与 `pointer-events-none`（无单点 `delayDuration={0}` 覆盖），多段解释或含操作项走 `HelpPopover`；同一字段底部说明与 `?` 不重复表达，影响填写的规则与魔法值不藏进 `?`，`placeholder` 只放格式示例；高危确认用具名动作 `AlertDialog`（无 `window.confirm`）；编辑态离开走 `UnsavedChangesDialog` / `DirtyCloseDialog`。
 - [ ] 响应式与防溢出：`table-fixed` 表格声明了 `min-w-*` 且截断列挂 `overflow-hidden`（无 `shrink-0` 胶囊越界压到相邻列），多 Tab / 右侧分段栏允许 `flex-wrap`，在宽/中/窄屏下均无列重叠或控件裁切。
 - [ ] **页面与复杂面板 `kubai-design-tips` 自审查（长期约束）**：每新增或大幅改版一个前端页面、弹窗或复杂面板，提交前必须执行一次 `kubai-design-tips` skill 自审查（核查浮层分工 009、悬停时机 025、选择控件 020、加载/空态 017/022、缓动连续性 011/015 及多宽度响应式表现），确认无列溢出、控件裁切或交互噪音后再提交。
+- [ ] 列表工具栏的清理 / 数据保留入口均为 `CalendarClock` 图标按钮（`iconOnly` + `Tooltip` + `aria-label`），与其他列表一致。
 - [ ] 列表页采用单行左对齐工具栏（Arc `SearchField` 支持 Enter、无冗余「搜索」按钮）+ `TableCard`（300/500ms 骨架、刷新保留旧数据可交互只亮 `TableLoadingBar`、卡片内错条重试、区分场景的 Arc `EmptyState`、底部分页）；不新引入 `StatPillsBar`，无按当前页拼凑的假状态计数；筛选/页码同步 URL 并具竞态保护。
 - [ ] 列表 + 详情分栏复用 `DetailHost` 与 #178 联动约束；表/卡切换用 `ViewToggle` + `useViewMorph`；多选批量条用底部浮动 `BatchBar` + `usePagedSelection`（`24px` 首列 & 卡片 Checkbox 均拦截 `[role="checkbox"]` 防误触、切 Scope 清空选择、高危 `forceDelete` 默认不预勾、仅保留失败项重试）；互斥挂载的 `SegmentedControl` 传共享 `layoutGroup`。
 - [ ] 状态标签保留原本 `@/components/ui/badge`（或既有 Arc `Badge`），兼顾浅/深色对比度；K8s Pod 状态徽章与过滤统一走 `frontend/lib/k8s-pod-status.ts`（禁止手写 `pod.ready` 漏判 `Succeeded`）。

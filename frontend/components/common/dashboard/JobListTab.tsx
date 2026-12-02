@@ -22,7 +22,9 @@ import {useTheme} from 'next-themes';
 import {useTranslations} from 'next-intl';
 import {toast} from '@/lib/toast';
 import {useAuth} from '@/hooks/use-auth';
+import {CalendarClock} from 'lucide-react';
 import {Button} from '@/components/arc/button/button';
+import {Tooltip} from '@/components/arc/tooltip/tooltip';
 import {
   BatchBar,
   ConfirmDialog,
@@ -307,16 +309,20 @@ export function JobListTab({
           />
         </div>
         {currentUser?.is_admin ? (
-          <Button
-            type='button'
-            size='sm'
-            variant='secondary'
-            className='shrink-0'
-            onClick={() => setCleanupOpen(true)}
-            data-testid='home-job-cleanup-settings'
-          >
-            {t('cleanup.button')}
-          </Button>
+          <Tooltip content={t('cleanup.title')}>
+            <Button
+              type='button'
+              size='sm'
+              variant='secondary'
+              iconOnly
+              className='shrink-0'
+              aria-label={t('cleanup.title')}
+              onClick={() => setCleanupOpen(true)}
+              data-testid='home-job-cleanup-settings'
+            >
+              <CalendarClock className='size-3.5' aria-hidden />
+            </Button>
+          </Tooltip>
         ) : null}
       </div>
       <JobCleanupSettingsDialog

@@ -702,7 +702,7 @@ export function ContainerRegistryPanel() {
                           )}
                           {row.is_system ? (
                             <Badge variant='secondary' className='shrink-0'>
-                              {t('officialBadge')}
+                              <TruncatedText text={t('officialBadge')} />
                             </Badge>
                           ) : null}
                         </div>

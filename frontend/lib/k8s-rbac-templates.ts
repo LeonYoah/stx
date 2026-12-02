@@ -25,6 +25,12 @@ export interface ControlPlaneK8sRbacOptions {
   includeAppSubmitRules?: boolean;
 }
 
+export const DEFAULT_K8S_RBAC_TEMPLATE_OPTIONS: Required<ControlPlaneK8sRbacOptions> = {
+  includeDeleteRules: true,
+  includeSecretRules: false,
+  includeAppSubmitRules: false,
+};
+
 export interface K8sCleanupCommandOptions {
   includeClusterRole?: boolean;
   runnerServiceAccount?: string;

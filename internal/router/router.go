@@ -54,6 +54,7 @@ import (
 	monitoringapp "github.com/LeonYoah/stx/internal/apps/monitoring"
 	"github.com/LeonYoah/stx/internal/apps/oauth"
 	"github.com/LeonYoah/stx/internal/apps/plugin"
+	"github.com/LeonYoah/stx/internal/apps/retention"
 	"github.com/LeonYoah/stx/internal/apps/selfupgrade"
 	"github.com/LeonYoah/stx/internal/apps/stupgrade"
 	syncapp "github.com/LeonYoah/stx/internal/apps/sync"
@@ -203,6 +204,8 @@ func Serve() {
 			apiV1Router.GET("/oauth/login", oauth.GetLoginURL)
 			apiV1Router.POST("/oauth/callback", oauth.Callback)
 
+			retentionService := retention.NewService(db.DB(context.Background()))
+			retentionService.StartRuntime(ctx)
 			adminRouter := apiV1Router.Group("/admin")
 			adminRouter.Use(auth.LoginRequired(), admin.LoginAdminRequired())
 			{
@@ -215,6 +218,9 @@ func Serve() {
 					userAdminRouter.PUT("/:id", userWriteHandler.UpdateUser)
 					userAdminRouter.DELETE("/:id", userWriteHandler.DeleteUser)
 				}
+				retentionHandler := retention.NewHandler(retentionService, executionService, auditRepo)
+				adminRouter.GET("/retention-settings", retentionHandler.GetSettings)
+				adminRouter.PUT("/retention-settings", retentionHandler.PutSettings)
 				tokenAdminRouter := adminRouter.Group("/cli-tokens")
 				{
 					tokenAdminRouter.GET("", admin.ListCLITokensHandler)
@@ -470,6 +476,7 @@ func Serve() {
 
 			monitoringRepo := monitoringapp.NewRepository(db.DB(context.Background()))
 			monitoringService := monitoringapp.NewService(clusterService, monitorService, monitoringRepo)
+			retentionService.SetLocalAlertGuard(monitoringService.UnresolvedLocalAlertEventIDs)
 			monitorService.SetOnEventRecorded(monitoringService.DispatchAlertPolicyEvent)
 
 			monitoringService.SetPlatformHostLister(hostService)
@@ -550,7 +557,9 @@ func Serve() {
 				})
 			})
 			monitoringHandler := monitoringapp.NewHandler(monitoringService)
+			monitoringHandler.SetWriteDependencies(executionService, auditRepo)
 			diagnosticsService := diagnostics.NewService(clusterService, monitorService, monitoringService)
+			diagnosticsService.SetDefaultRetentionDaysProvider(retentionService.DefaultDays)
 			diagnosticsService.SetHostReader(hostService)
 			diagnosticsService.SetAgentCommandSender(&agentCommandSenderAdapter{manager: agentManager, auditRepo: auditRepo})
 			diagnosticsService.SetExecutionService(executionService)
@@ -595,6 +604,7 @@ func Serve() {
 				monitoringRouter.POST("/alert-instances/:id/ack", monitoringHandler.AcknowledgeAlertInstance)
 				monitoringRouter.POST("/alert-instances/:id/silence", monitoringHandler.SilenceAlertInstance)
 				monitoringRouter.POST("/alert-instances/:id/close", monitoringHandler.CloseAlertInstance)
+				monitoringRouter.POST("/alert-instances/batch-delete", monitoringHandler.BatchDeleteAlertInstances)
 				monitoringRouter.GET("/cluster-rules", monitoringHandler.ListClusterRuleViews)
 				monitoringRouter.GET("/cluster-rules/:key", monitoringHandler.GetClusterRuleView)
 				monitoringRouter.PUT("/cluster-rules/:key", monitoringHandler.PutClusterRule)
@@ -645,6 +655,7 @@ func Serve() {
 				diagnosticsRouter.GET("/errors/groups", diagnosticsHandler.ListSeatunnelErrorGroups)
 				diagnosticsRouter.GET("/errors/events", diagnosticsHandler.ListSeatunnelErrorEvents)
 				diagnosticsRouter.GET("/errors/groups/:id", diagnosticsHandler.GetSeatunnelErrorGroupDetail)
+				diagnosticsRouter.POST("/errors/groups/batch-delete", diagnosticsHandler.BatchDeleteErrorGroups)
 				diagnosticsRouter.GET("/auto-policies/templates", diagnosticsHandler.ListBuiltinConditionTemplates)
 				diagnosticsRouter.GET("/auto-policies", diagnosticsHandler.ListAutoPolicies)
 				diagnosticsRouter.POST("/auto-policies", diagnosticsHandler.CreateAutoPolicy)
@@ -798,6 +809,7 @@ func Serve() {
 
 			syncRepo := syncapp.NewRepository(db.DB(context.Background()))
 			syncService := syncapp.NewService(syncRepo)
+			syncService.SetDefaultRetentionDaysProvider(retentionService.DefaultDays)
 			syncService.SetExecutionService(executionService)
 			executionProviders.Register("sync", syncService)
 			syncEngineClient := syncapp.NewSeaTunnelEngineClient()
@@ -1280,6 +1292,7 @@ func initGRPCServer(ctx context.Context, self *selfmetrics.Metrics) (*grpcServer
 
 	grpcServer.SetMonitorService(monitorService)
 	diagnosticsService := diagnostics.NewService(clusterService, monitorService, monitoringService)
+	diagnosticsService.SetDefaultRetentionDaysProvider(retention.NewService(db.DB(context.Background())).DefaultDays)
 	diagnosticsService.SetHostReader(hostService)
 	diagnosticsService.SetAgentCommandSender(&agentCommandSenderAdapter{manager: agentManager, auditRepo: auditRepo})
 	grpcServer.SetDiagnosticsService(diagnosticsService)

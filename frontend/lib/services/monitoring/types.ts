@@ -811,3 +811,15 @@ export interface PlatformSnapshotData {
   agents: PlatformAgentSnapshot[];
   trends?: PlatformTrends;
 }
+
+export type AlertInstanceDeleteResultCode =
+  | 'deleted'
+  | 'not_found'
+  | 'invalid_id'
+  | 'skipped_active';
+
+export interface BatchDeleteAlertInstancesData {
+  results: {id: string; result: AlertInstanceDeleteResultCode}[];
+  deleted: number;
+  skipped: number;
+}

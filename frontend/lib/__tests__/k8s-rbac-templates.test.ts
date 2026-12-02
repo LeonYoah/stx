@@ -19,6 +19,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {describe, expect, it} from 'vitest';
 import {
+  DEFAULT_K8S_RBAC_TEMPLATE_OPTIONS,
   DEFAULT_SEATUNNEL_APP_SA,
   looksTruncatedK8sToken,
   renderControlPlaneK8sRbacYaml,
@@ -144,6 +145,34 @@ describe('k8s-rbac-templates', () => {
     expect(extractRules(renderSeaTunnelAppRunnerK8sRbacYaml('ns-x', 'app-x'))).toEqual(
       extractRules(goFuncBody('RenderSeaTunnelAppRunnerRBACYAML')),
     );
+  });
+
+  it('keeps DEFAULT_K8S_RBAC_TEMPLATE_OPTIONS aligned with deploy/helm/stx/values.yaml', () => {
+    const valuesFile = path.resolve(
+      process.cwd(),
+      '../deploy/helm/stx/values.yaml',
+    );
+    const valuesSource = fs.readFileSync(valuesFile, 'utf8');
+    const rbacBlockMatch = valuesSource.match(/^rbac:\n((?:  .*\n?)*)/m);
+    expect(rbacBlockMatch).not.toBeNull();
+    const rbacBlock = rbacBlockMatch![1];
+
+    const readBool = (key: string) => {
+      const m = rbacBlock.match(new RegExp(`^  ${key}:\\s*(true|false)\\s*$`, 'm'));
+      expect(m, `missing rbac.${key} in values.yaml`).not.toBeNull();
+      return m![1] === 'true';
+    };
+
+    expect(DEFAULT_K8S_RBAC_TEMPLATE_OPTIONS).toEqual({
+      includeDeleteRules: true,
+      includeSecretRules: false,
+      includeAppSubmitRules: false,
+    });
+    expect(DEFAULT_K8S_RBAC_TEMPLATE_OPTIONS).toEqual({
+      includeDeleteRules: readBool('allowDelete'),
+      includeSecretRules: readBool('allowSecrets'),
+      includeAppSubmitRules: readBool('allowApplication'),
+    });
   });
 
   it('renderNamespaceGrantYAML emits Role+RoleBinding only, no ServiceAccount doc, no proxy subresources, subject namespaced to the release namespace', () => {

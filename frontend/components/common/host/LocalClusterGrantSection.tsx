@@ -26,6 +26,7 @@ import SegmentedControl from '@/components/arc/segmented-control/segmented-contr
 import {HelpPopover} from '@/components/common/layout';
 import services from '@/lib/services';
 import {
+  DEFAULT_K8S_RBAC_TEMPLATE_OPTIONS,
   renderHelmControlPlaneGrantCommand,
   renderKubectlApplyHeredocCommand,
   renderNamespaceGrantYAML,
@@ -47,8 +48,8 @@ type GrantMode = 'helm' | 'kubectl';
 
 export function LocalClusterGrantSection({
   defaultTargetNamespace = '',
-  defaultIncludeDelete = true,
-  defaultIncludeAppSubmit = false,
+  defaultIncludeDelete = DEFAULT_K8S_RBAC_TEMPLATE_OPTIONS.includeDeleteRules,
+  defaultIncludeAppSubmit = DEFAULT_K8S_RBAC_TEMPLATE_OPTIONS.includeAppSubmitRules,
   fallbackSubjectNamespace = '',
   fallbackSubjectServiceAccount = '',
   compact = false,
@@ -60,9 +61,13 @@ export function LocalClusterGrantSection({
   const [mode, setMode] = useState<GrantMode>('helm');
   const [targetNs, setTargetNs] = useState(defaultTargetNamespace);
   const [targetNsTouched, setTargetNsTouched] = useState(false);
-  const [includeDeleteRules, setIncludeDeleteRules] = useState(defaultIncludeDelete);
-  const [includeSecretRules, setIncludeSecretRules] = useState(false);
-  const [includeAppSubmitRules, setIncludeAppSubmitRules] = useState(
+  const [includeDeleteRules, setIncludeDeleteRules] = useState<boolean>(
+    defaultIncludeDelete,
+  );
+  const [includeSecretRules, setIncludeSecretRules] = useState<boolean>(
+    DEFAULT_K8S_RBAC_TEMPLATE_OPTIONS.includeSecretRules,
+  );
+  const [includeAppSubmitRules, setIncludeAppSubmitRules] = useState<boolean>(
     defaultIncludeAppSubmit,
   );
 

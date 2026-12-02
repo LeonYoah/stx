@@ -30,9 +30,8 @@ import {useTranslations} from 'next-intl';
 import {Input} from '@/components/arc/input/input';
 import {Select} from '@/components/arc/select/select';
 import {RadioCards} from '@/components/arc/radio-cards/radio-cards';
-import {NeutralChip, SoftChip} from '@/components/common/layout';
+import {HelpPopover, NeutralChip, SoftChip} from '@/components/common/layout';
 import {Download, Server, Layers} from 'lucide-react';
-import {HelpHint} from '@/components/common/HelpHint';
 import {DeploymentMode} from '@/lib/services/cluster/types';
 import {ClusterDeployConfig} from './types';
 import {
@@ -132,7 +131,7 @@ export function ClusterBasicStep({
                 }
               />
               <div className='absolute right-0 top-0'>
-                <HelpHint
+                <HelpPopover
                   label={t('cluster.clusterCode')}
                   content={t('cluster.clusterCodeHint')}
                   data-testid='cluster-wizard-cluster-code-hint'

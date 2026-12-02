@@ -239,10 +239,12 @@ export function HostTable({
                 <span className={layout.sub}>#{host.id}</span>
               )}
             </div>
-            <Badge variant='outline'>
-              {t(
-                `host.types.${host.host_type === HostType.BARE_METAL ? 'bareMetal' : host.host_type}`,
-              )}
+            <Badge variant='outline' className='max-w-full min-w-0'>
+              <TruncatedText
+                text={t(
+                  `host.types.${host.host_type === HostType.BARE_METAL ? 'bareMetal' : host.host_type}`,
+                )}
+              />
             </Badge>
             <TruncatedText
               text={connectionLabel(host)}
@@ -280,8 +282,11 @@ export function HostTable({
                   </Tooltip>
                 </TooltipProvider>
               ) : (
-                <Badge variant={getHostStatusBadgeVariant(host)}>
-                  {getHostStatusLabel(host, t)}
+                <Badge
+                  variant={getHostStatusBadgeVariant(host)}
+                  className='max-w-full min-w-0'
+                >
+                  <TruncatedText text={getHostStatusLabel(host, t)} />
                 </Badge>
               )}
             </div>

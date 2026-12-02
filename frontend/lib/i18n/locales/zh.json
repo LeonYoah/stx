@@ -1087,7 +1087,8 @@
     "packagesAndPlugins": "安装包与插件",
     "quickCreate": "快速创建",
     "profile": "个人信息",
-    "userManagement": "用户管理"
+    "userManagement": "用户管理",
+    "systemManagement": "系统管理"
   },
   "host": {
     "title": "主机管理",
@@ -1442,7 +1443,7 @@
     "nameRequired": "请输入集群名称",
     "clusterCode": "集群标识",
     "clusterCodePlaceholder": "例如：stxcluster01",
-    "clusterCodeHint": "作为物理节点通信 (hazelcast.cluster-name) 与存储隔离标识，仅支持小写字母和数字 (2-32 位)。创建后不可更改。",
+    "clusterCodeHint": "同时作为物理节点通信（hazelcast.cluster-name）与存储隔离标识。",
     "clusterCodeShortHint": "小写字母和数字，2-32 位，创建后不可改",
     "clusterCodeInvalid": "格式不合规：仅支持 2-32 位小写字母和数字",
     "clusterNameChangeWarningTitle": "高危操作：集群标识变更风险确认",
@@ -1744,7 +1745,7 @@
     "advancedSettings": "高级配置",
     "stxJavaProxyDesc": "STX 侧托管的辅助进程，跑在 Master 上，桥接 SeaTunnel 核心运行时，用于 Checkpoint 反序列化、插件元数据反射、DAG 预览和存储探活。注册后建议自动启动，否则工作台相关能力不可用或需手工部署。",
     "autoStartProxy": "注册后立即在 Master 节点启动该服务（推荐）",
-    "autoStartProxyHelp": "未启动时，工作台依赖 Java Proxy 的 Checkpoint 查看、DAG 预览、插件元数据与存储探活等能力将不可用，或需要手工部署该服务。",
+    "autoStartProxyHelp": "未运行期间 Checkpoint、DAG 预览、插件元数据与存储探活不可用；可稍后手动启动。",
     "proxyPort": "Proxy 监听端口",
     "proxyPortPlaceholder": "18080",
     "proxyPortHelp": "若端口冲突，Agent 会自动顺延探测空闲端口启动。",
@@ -2889,7 +2890,17 @@
       "agent_error": "上报错误",
       "agent_warning": "上报告警",
       "crashed": "崩溃",
-      "restart_failed": "重启失败"
+      "restart_failed": "重启失败",
+      "diagnostics_inspection_batch-delete": "批量删除",
+      "diagnostics_error-group_batch-delete": "批量删除",
+      "monitoring_alert-instance_batch-delete": "批量删除",
+      "ack": "确认",
+      "close": "关闭",
+      "publish": "发布",
+      "silence": "静默",
+      "submit": "提交",
+      "test": "测试",
+      "test_connection": "测试连接"
     },
     "clientTypes": {
       "cli": "CLI",
@@ -2933,7 +2944,26 @@
       "installer": "安装",
       "auth": "账号",
       "admin_user": "用户管理",
-      "cli_token": "CLI 令牌"
+      "cli_token": "CLI 令牌",
+      "inspection_report": "巡检记录",
+      "error_group": "错误分组",
+      "alert_instance": "告警",
+      "data_retention_settings": "数据保留设置",
+      "sync_job": "作业实例",
+      "sync_job_cleanup_settings": "作业清理设置",
+      "agent_endpoint": "Agent 回连地址",
+      "monitoring_alert_instance": "告警",
+      "monitoring_alert_notification_defaults": "告警通知默认设置",
+      "monitoring_alert_policy": "告警策略",
+      "monitoring_cluster_rule": "集群告警规则",
+      "monitoring_cluster_rule_override": "集群告警规则覆盖",
+      "monitoring_notification_channel": "通知渠道",
+      "monitoring_notification_channel_draft": "通知渠道草稿",
+      "sync_event_channel": "引擎事件通道",
+      "sync_task": "同步任务",
+      "sync_task_alert": "任务告警",
+      "sync_task_permissions": "任务权限",
+      "troubleshooting_memory": "排障经验"
     },
     "clusterNodeResourceName": "集群编号 {clusterId} 下的节点 {nodeId}",
     "clusterNodeWithName": "{clusterName}（节点 {nodeId}）",
@@ -3733,7 +3763,7 @@
       "jobScheduleStrategy": "资源不足时的调度策略",
       "jobScheduleReject": "REJECT（直接失败）",
       "jobScheduleWait": "WAIT（进入等待队列）",
-      "jobScheduleHint": "仅静态 Slot 支持 WAIT/REJECT；动态 Slot 固定为 REJECT。",
+      "jobScheduleHint": "动态 Slot 固定使用 REJECT。",
       "jobScheduleUnsupported": "当前版本暂不支持 job-schedule-strategy。",
       "historySectionTitle": "历史作业与日志清理",
       "historySectionDescription": "控制历史作业保留时间及过期日志清理。",
@@ -3908,6 +3938,65 @@
       "batchRevokeConfirmTitle": "吊销所选令牌？",
       "batchRevokeConfirmDesc": "将吊销 {count} 个令牌。已吊销的会被跳过。此操作不可恢复。",
       "batchResult": "成功 {ok} 个，跳过 {skipped} 个，失败 {failed} 个"
+    },
+    "retention": {
+      "title": "数据保留",
+      "subtitle": "设置历史数据保留多久，超期后系统每小时自动清理",
+      "defaultDays": "默认保留天数",
+      "defaultDaysOff": "0 表示不清理。选择「跟随默认」的数据都使用这个天数。",
+      "defaultDaysOn": "选择「跟随默认」的数据保留 {count} 天。",
+      "modeInherit": "跟随默认",
+      "modeCustom": "自定义",
+      "modeNever": "不清理",
+      "days": "保留天数",
+      "daysSuffix": "天",
+      "effectiveOff": "不清理",
+      "effectiveDays": "保留 {count} 天",
+      "inheritSummary": "当前默认：{value}",
+      "lastRun": "上次清理 {time}，删除 {count} 条",
+      "neverRun": "尚未清理",
+      "columnData": "数据",
+      "columnRule": "保留规则",
+      "columnStatus": "清理情况",
+      "customDaysInvalid": "请输入 1 到 3650 天",
+      "jobInstances": "作业实例",
+      "jobInstancesHint": "状态、数量等规则在高级设置中",
+      "inspections": "巡检记录",
+      "inspectionsHint": "条数上限在高级设置中",
+      "saveSuccess": "数据保留设置已保存",
+      "saveError": "保存数据保留设置失败",
+      "loadError": "加载数据保留设置失败",
+      "toolbarTitle": "{name}保留设置",
+      "viewAll": "查看全部设置",
+      "domains": {
+        "audit_logs": {
+          "label": "审计日志",
+          "hint": "同时清理已结束的执行记录"
+        },
+        "command_logs": {
+          "label": "命令记录",
+          "hint": "执行中的命令不受影响"
+        },
+        "alert_history": {
+          "label": "告警历史",
+          "hint": "只清理已恢复的告警"
+        },
+        "notification_deliveries": {
+          "label": "通知投递",
+          "hint": "待发送和重试中的投递不受影响"
+        },
+        "error_diagnostics": {
+          "label": "错误诊断",
+          "hint": "按错误发生时间清理"
+        },
+        "process_events": {
+          "label": "进程事件",
+          "hint": "同时清理对应的本地告警处理记录"
+        }
+      },
+      "advanced": "高级设置",
+      "effectiveNoTime": "不按时间清理",
+      "effectivePreviewOnly": "仅预览作业保留 {count} 天"
     }
   },
   "monitor": {
@@ -5149,7 +5238,15 @@
       "defaultException": "异常",
       "emptyAll": "暂无错误组",
       "emptyAllDesc": "错误事件摄入后将按指纹聚合在这里。",
-      "emptyDesc": "换个关键字或频次区间试试。"
+      "emptyDesc": "换个关键字或频次区间试试。",
+      "selectAll": "选择本页错误分组",
+      "selectGroup": "选择错误分组 {name}",
+      "actionDelete": "删除",
+      "deleteConfirmTitle": "删除 {count} 个错误分组？",
+      "deleteConfirmDesc": "分组下的全部错误事件会一起删除，删除后不能恢复。同一错误再次出现时会重新建立分组。",
+      "deleteConfirmAction": "删除分组",
+      "batchDeleteResult": "已删除 {deleted} 个，跳过 {skipped} 个",
+      "deleteError": "删除错误分组失败"
     },
     "inspections": {
       "title": "巡检",
@@ -5218,14 +5315,18 @@
         "title": "巡检记录清理",
         "description": "全局设置，对手动和自动触发的巡检记录统一生效。清理会一并删除巡检发现项、绑定的诊断任务和磁盘诊断包。",
         "retentionDays": "保留天数",
-        "retentionDaysHint": "创建时间超过该天数的巡检记录会被自动清理。0 表示不按天数清理。",
+        "retentionDaysActive": "创建时间超过 {count} 天的巡检记录会被自动清理。",
+        "retentionDaysDisabled": "不按天数自动清理。",
         "maxReports": "最多保留份数",
-        "maxReportsHint": "巡检记录总数超过该值时，最旧的记录会被自动清理。0 表示不按数量清理。",
+        "maxReportsActive": "巡检记录超过 {count} 份时，自动清理最旧记录。",
+        "maxReportsDisabled": "不按数量自动清理。",
         "daysSuffix": "天",
-        "zeroMeansDisabled": "两项都为 0 时不做任何自动清理；正在执行中的记录永远不会被清理。",
+        "runningNeverCleaned": "正在执行中的记录永远不会被清理。",
         "loadError": "加载清理设置失败",
         "saveError": "保存清理设置失败",
-        "saveSuccess": "清理设置已保存，下一轮自动清理按新值执行。"
+        "saveSuccess": "清理设置已保存，下一轮自动清理按新值执行。",
+        "followsDefault": "保留天数跟随系统管理中的默认值（{count} 天），修改后改为单独设置。",
+        "advancedTitle": "巡检记录高级清理规则"
       },
       "evidence": {
         "observed": "观测依据",
@@ -5885,7 +5986,6 @@
     "avgPrefix": "均 ",
     "avgRateHint": "作业已结束：运行期间的平均速率（累计条数 ÷ 耗时）",
     "cleanup": {
-      "button": "清理策略",
       "title": "作业实例清理",
       "description": "全局设置，对所有任务的已结束作业实例生效；工作台脚本配置里可以单独覆盖。只删除数据库记录（含引擎事件和预览数据），不删除 Agent 本地日志。",
       "enabled": "启用自动清理",
@@ -5940,7 +6040,9 @@
       "advanced": "高级设置：按状态、数量、预览",
       "advancedCustomized": "已调整",
       "basicSummaryAdjusted": "部分状态或数量另有规则，见高级设置。",
-      "basicSummaryPreview": "预览作业单独保留 {days} 天。"
+      "basicSummaryPreview": "预览作业单独保留 {days} 天。",
+      "followsDefault": "保留天数跟随系统管理中的默认值（{count} 天），修改后改为单独设置。",
+      "advancedTitle": "作业实例高级清理规则"
     }
   },
   "workbenchStudio": {
@@ -6650,8 +6752,8 @@
     "dolphinConnectionTokenSet": "Open API Token 已保存（脱敏）",
     "dolphinConnectionTokenMissing": "该连接未配置 Open API Token",
     "dolphinVersion": "Dolphin 版本",
-    "dolphinVersionPlaceholder": "3.2.2 或 3.3.1，可空则自动探测",
-    "dolphinVersionHint": "仅支持 DolphinScheduler 3.x。3.1/3.2 走 process-definition，3.3+ 走 workflow-definition。",
+    "dolphinVersionPlaceholder": "例如：3.3.1",
+    "dolphinVersionHint": "仅支持 DolphinScheduler 3.x；留空自动探测。",
     "dolphinSaveConnection": "保存连接",
     "dolphinConnectionSaved": "连接已保存",
     "dolphinConnectionRequired": "请先填写连接",
@@ -7784,7 +7886,12 @@
     "diffNotifyCustom": "自定义通知",
     "switchToGlobalView": "切回全局默认",
     "globalChannelsSummary": "沿用全局渠道：{targets}",
-    "selectSearchPlaceholder": "搜索选项"
+    "selectSearchPlaceholder": "搜索选项",
+    "actionDelete": "删除",
+    "deleteConfirmTitle": "删除 {count} 条告警？",
+    "deleteConfirmDesc": "只会删除已恢复的告警，未恢复的会跳过。告警的处理记录和通知发送记录会一起删除，本地告警还会删除对应的进程事件，删除后不能恢复。",
+    "deleteConfirmCancel": "取消",
+    "deleteConfirmAction": "删除告警"
   },
   "theme": {
     "toDark": "切换深色模式",

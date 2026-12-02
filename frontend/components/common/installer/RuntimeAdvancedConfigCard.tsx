@@ -23,7 +23,7 @@ import {Input} from '@/components/arc/input/input';
 import {Checkbox} from '@/components/arc/checkbox/checkbox';
 import {Select} from '@/components/arc/select/select';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
-import {NeutralChip} from '@/components/common/layout';
+import {HelpPopover, NeutralChip} from '@/components/common/layout';
 import {HelpHint} from '@/components/common/HelpHint';
 import {
   Settings2,
@@ -106,7 +106,7 @@ export function RuntimeAdvancedConfigCard({
                 <span className='text-xs font-medium'>
                   {t('installer.runtimeAdvanced.slotMode')}
                 </span>
-                <HelpHint
+                <HelpPopover
                   label={t('installer.runtimeAdvanced.slotMode')}
                   content={t('installer.runtimeAdvanced.dynamicSlotHint')}
                 />
@@ -218,51 +218,47 @@ export function RuntimeAdvancedConfigCard({
                     </div>
                   </div>
                 )}
-
-                {capabilities?.supports_job_schedule_strategy ? (
-                  <div className='space-y-1.5'>
-                    <div className='flex items-center gap-1.5'>
-                      <span className='text-xs font-medium'>
-                        {t('installer.runtimeAdvanced.jobScheduleStrategy')}
-                      </span>
-                      <HelpHint
-                        label={t(
-                          'installer.runtimeAdvanced.jobScheduleStrategy',
-                        )}
-                        content={t(
-                          'installer.runtimeAdvanced.jobScheduleHint',
-                        )}
-                      />
-                    </div>
-                    <SegmentedControl
-                      label={t(
-                        'installer.runtimeAdvanced.jobScheduleStrategy',
-                      )}
-                      value={runtime.job_schedule_strategy}
-                      onValueChange={(value) =>
-                        onChange({
-                          job_schedule_strategy: value as JobScheduleStrategy,
-                        })
-                      }
-                      options={[
-                        {
-                          value: 'REJECT',
-                          label: t(
-                            'installer.runtimeAdvanced.jobScheduleReject',
-                          ),
-                        },
-                        {
-                          value: 'WAIT',
-                          label: t(
-                            'installer.runtimeAdvanced.jobScheduleWait',
-                          ),
-                        },
-                      ]}
-                    />
-                  </div>
-                ) : null}
               </div>
             )}
+
+            {capabilities?.supports_job_schedule_strategy ? (
+              <div className='space-y-1.5'>
+                <div className='flex items-center gap-1.5'>
+                  <span className='text-xs font-medium'>
+                    {t('installer.runtimeAdvanced.jobScheduleStrategy')}
+                  </span>
+                </div>
+                <SegmentedControl
+                  label={t('installer.runtimeAdvanced.jobScheduleStrategy')}
+                  disabled={runtime.dynamic_slot}
+                  value={
+                    runtime.dynamic_slot
+                      ? 'REJECT'
+                      : runtime.job_schedule_strategy
+                  }
+                  onValueChange={(value) =>
+                    onChange({
+                      job_schedule_strategy: value as JobScheduleStrategy,
+                    })
+                  }
+                  options={[
+                    {
+                      value: 'REJECT',
+                      label: t('installer.runtimeAdvanced.jobScheduleReject'),
+                    },
+                    {
+                      value: 'WAIT',
+                      label: t('installer.runtimeAdvanced.jobScheduleWait'),
+                    },
+                  ]}
+                />
+                {runtime.dynamic_slot ? (
+                  <p className='text-xs text-muted-foreground'>
+                    {t('installer.runtimeAdvanced.jobScheduleHint')}
+                  </p>
+                ) : null}
+              </div>
+            ) : null}
           </div>
         ) : null}
       </div>
@@ -293,7 +289,7 @@ export function RuntimeAdvancedConfigCard({
               className='font-mono text-xs tabular-nums'
             />
             <div className='absolute right-0 top-0'>
-              <HelpHint
+              <HelpPopover
                 label={t('installer.runtimeAdvanced.historyJobExpireMinutes')}
                 content={t('installer.runtimeAdvanced.historyJobExpireHint')}
               />
@@ -307,7 +303,7 @@ export function RuntimeAdvancedConfigCard({
               <span className='text-xs font-medium'>
                 {t('installer.jobLogMode.mode')}
               </span>
-              <HelpHint
+              <HelpPopover
                 label={t('installer.jobLogMode.mode')}
                 content={
                   runtime.job_log_mode === 'per_job'

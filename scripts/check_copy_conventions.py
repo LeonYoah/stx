@@ -35,6 +35,133 @@ FORBIDDEN_BRAND_NAME_RE = re.compile(r"\bseatunnel[-_ ]?x(?!x)\b", re.IGNORECASE
 
 EXCLUDE_DIRS = {"node_modules", ".next", "prototype", "e2e"}
 
+USE_TRANSLATIONS_RE = re.compile(r"(?:const|let)\s+(\w+)\s*=\s*useTranslations\(([^)]*)\)")
+TRANSLATION_CALL_RE = re.compile(r"(\w+)\(\s*['\"`]([^'\"`]+)['\"`]\s*(?:,\s*(?:\{[^}]*\})?\s*)?\)")
+HELP_HINT_COPY_LIMIT = 35
+
+
+def load_locale_strings(path: Path):
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return dict(iter_locale_strings(data))
+
+
+def iter_jsx_opening_tags(source: str, name: str):
+    start = 0
+    needle = f"<{name}"
+    while True:
+        tag_start = source.find(needle, start)
+        if tag_start < 0:
+            return
+        i = tag_start + len(needle)
+        depth = 0
+        quote = None
+        while i < len(source):
+            ch = source[i]
+            if quote:
+                if ch == "\\":
+                    i += 2
+                    continue
+                if ch == quote:
+                    quote = None
+            elif ch in ("'", '"', "`"):
+                quote = ch
+            elif ch == "{":
+                depth += 1
+            elif ch == "}" and depth > 0:
+                depth -= 1
+            elif ch == "/" and depth == 0 and i + 1 < len(source) and source[i + 1] == ">":
+                yield tag_start, source[tag_start : i + 2]
+                start = i + 2
+                break
+            i += 1
+        else:
+            return
+
+
+def extract_jsx_expression(tag: str, prop: str):
+    match = re.search(rf"\b{re.escape(prop)}\s*=\s*", tag)
+    if not match:
+        return None
+    i = match.end()
+    if i >= len(tag) or tag[i] != "{":
+        return None
+    start = i + 1
+    depth = 1
+    quote = None
+    i += 1
+    while i < len(tag):
+        ch = tag[i]
+        if quote:
+            if ch == "\\":
+                i += 2
+                continue
+            if ch == quote:
+                quote = None
+        elif ch in ("'", '"', "`"):
+            quote = ch
+        elif ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return tag[start:i]
+        i += 1
+    return None
+
+
+def translation_namespaces(source: str):
+    namespaces = {}
+    for name, raw_arg in USE_TRANSLATIONS_RE.findall(source):
+        arg = raw_arg.strip()
+        if len(arg) >= 2 and arg[0] in ("'", '"', "`") and arg[-1] == arg[0]:
+            namespaces[name] = arg[1:-1]
+        elif not arg:
+            namespaces[name] = ""
+    return namespaces
+
+
+def scan_help_hint_copy(path: Path, frontend_dir: Path = FRONTEND, zh_strings=None):
+    if zh_strings is None:
+        zh_strings = load_locale_strings(LOCALES_DIR / "zh.json")
+    rel = (
+        path.relative_to(frontend_dir).as_posix()
+        if path.is_relative_to(frontend_dir)
+        else path.name
+    )
+    violations = []
+    try:
+        source = path.read_text(encoding="utf-8")
+    except (UnicodeDecodeError, OSError):
+        return violations
+    namespaces = translation_namespaces(source)
+    for tag_start, tag in iter_jsx_opening_tags(source, "HelpHint"):
+        line_end = source.find("\n", tag_start)
+        if line_end < 0:
+            line_end = len(source)
+        line_start = source.rfind("\n", 0, tag_start) + 1
+        if IGNORE_MARK in tag or IGNORE_MARK in source[line_start:line_end]:
+            continue
+        expression = extract_jsx_expression(tag, "content")
+        if not expression:
+            continue
+        lineno = source.count("\n", 0, tag_start) + 1
+        for var, key in TRANSLATION_CALL_RE.findall(expression):
+            if var not in namespaces:
+                continue
+            namespace = namespaces[var]
+            full_key = f"{namespace}.{key}" if namespace else key
+            value = zh_strings.get(full_key)
+            if not value:
+                continue
+            if "\n" in value:
+                violations.append((rel, lineno, "MULTILINE_HELP_HINT_COPY", full_key))
+            if len(value) > HELP_HINT_COPY_LIMIT:
+                violations.append((rel, lineno, "LONG_HELP_HINT_COPY", f"{full_key}: {len(value)} chars"))
+    return violations
+
 
 def iter_frontend_files(frontend_dir: Path = FRONTEND):
     for suffix in ("*.ts", "*.tsx"):
@@ -111,8 +238,10 @@ def scan_file(path: Path, frontend_dir: Path = FRONTEND):
 
 def main():
     all_violations = []
+    zh_strings = load_locale_strings(LOCALES_DIR / "zh.json")
     for path in iter_frontend_files():
         all_violations.extend(scan_file(path))
+        all_violations.extend(scan_help_hint_copy(path, zh_strings=zh_strings))
     all_violations.extend(scan_locales())
     if not all_violations:
         print("copy conventions: OK, 0 violations")
@@ -120,7 +249,7 @@ def main():
     print(f"copy conventions: {len(all_violations)} violation(s):")
     for rel, lineno, rule, snippet in all_violations:
         print(f"  {rel}:{lineno} [{rule}] {snippet[:100]}")
-    print("修复方式：复制统一走 writeClipboard / Arc CopyButton；反馈文案由组件内部 i18n 控制；中文术语用 Slot（不用槽位）、用 STX Java Proxy 或附带连接器（不用伴生）；品牌名统一使用 STX；locale 文案禁止出现 3.2.0、*/proxy 或 in_cluster/apiserver_proxy。")
+    print("修复方式：复制统一走 writeClipboard / Arc CopyButton；反馈文案由组件内部 i18n 控制；HelpHint 只承接 ≤35 字单行行内短提示，长文案改用 HelpPopover；中文术语用 Slot（不用槽位）、用 STX Java Proxy 或附带连接器（不用伴生）；品牌名统一使用 STX；locale 文案禁止出现 3.2.0、*/proxy 或 in_cluster/apiserver_proxy。")
     return 1
 
 

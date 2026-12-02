@@ -81,37 +81,22 @@ const IconOptions = {
   className: 'h-4 w-4',
 } as const;
 
-/**
- * Dock 静态图标：按入口语义选型，避免通用图标误导。
- * Dock static icons: pick by entry semantics to avoid misleading generic glyphs.
- */
 const StaticIcons = {
   user: <User {...IconOptions} />,
   users: <Users {...IconOptions} />,
-  // 主机：单机节点 / Hosts: machine nodes
   server: <Server {...IconOptions} />,
-  // 集群：分层编排的计算集群 / Clusters: layered compute fleet
   layers: <Layers {...IconOptions} />,
   terminal: <Terminal {...IconOptions} />,
-  // 审计：滚动式操作记录 / Audit: scroll-like operation trail
   scrollText: <ScrollText {...IconOptions} />,
-  // 安装包 / Packages
   package: <Package {...IconOptions} />,
-  // 插件市场 / Plugin marketplace
   puzzle: <Puzzle {...IconOptions} />,
-  // 工作台：调试作业运行台 / Workbench: debug-and-run studio
   workbench: <BugPlay {...IconOptions} />,
-  // 控制台：品牌青鸾标 / Dashboard: brand Qingluan mark
   dashboard: <STXMark className='size-5 object-contain' />,
-  // 监控：告警脉搏 / Monitoring: alert pulse
   monitoring: <BellRing {...IconOptions} />,
-  // 诊断：问题扫描排查 / Diagnostics: scan and triage
   diagnostics: <ScanSearch {...IconOptions} />,
   divider: <div />,
 };
 
-// 个人信息按钮 - 独立组件
-// Profile only opens this Dialog; navigation to /system-upgrade is exclusively via 「检查更新」.
 export const ProfileButton = memo(() => {
   const themeUtils = useThemeUtils();
   const router = useRouter();
@@ -119,9 +104,6 @@ export const ProfileButton = memo(() => {
   const onboarding = useOnboardingOptional();
   const {locale, syncLocale} = useLocale();
   const [open, setOpen] = useState(false);
-  // Arm upgrade CTA after open so the same click that opened the dialog
-  // cannot click-through onto 「检查更新」 when the tall card overlaps the dock.
-  // 打开后短暂延迟再允许点击「检查更新」，避免 Dialog 展开时同一指针事件点穿到底部主按钮。
   const [upgradeArmed, setUpgradeArmed] = useState(false);
   const [mounted, setMounted] = useState(false);
   const [emailDraft, setEmailDraft] = useState('');
@@ -155,8 +137,6 @@ export const ProfileButton = memo(() => {
     return () => window.clearTimeout(timer);
   }, [open]);
 
-  // 拉取服务端真实产品版本，供个人资料 / 关于展示
-  // Fetch real product version for profile / About
   useEffect(() => {
     if (!mounted) {
       return;
@@ -317,7 +297,6 @@ export const ProfileButton = memo(() => {
       await services.auth.updateProfile({timezone: timezoneDraft});
       setUserTimezonePreference(timezoneDraft);
       setTimezoneSaved(true);
-      // 重新加载以便所有时间按新时区渲染 / Reload so every time renders in the new timezone
       window.location.reload();
     } catch (error) {
       setTimezoneError(
@@ -338,7 +317,6 @@ export const ProfileButton = memo(() => {
           aria-label={t('title')}
           className='w-full h-full flex items-center justify-center cursor-pointer rounded transition-colors bg-transparent border-0 p-0'
           onClick={(event) => {
-            // Keep Dock icon chrome from treating this as a nav item click-through.
             event.stopPropagation();
           }}
         >
@@ -349,8 +327,6 @@ export const ProfileButton = memo(() => {
         className='sm:max-w-md max-h-[min(85vh,720px)] overflow-y-auto'
         data-testid='profile-dialog'
         onOpenAutoFocus={(event) => {
-          // Do not autofocus Logout / 检查更新; Enter/Space that opened the dialog
-          // must not activate an action button.
           event.preventDefault();
         }}
       >
@@ -364,7 +340,6 @@ export const ProfileButton = memo(() => {
         <div className='space-y-4'>
           {!isLoading && user && (
             <>
-              {/* 用户信息卡片 */}
               <div className='bg-muted/20 rounded-lg p-4 space-y-4'>
                 <div className='flex items-center justify-between gap-3'>
                   <div className='flex items-center gap-3 flex-1 min-w-0'>
@@ -406,7 +381,6 @@ export const ProfileButton = memo(() => {
                 </div>
               </div>
 
-              {/* 用户分数 */}
               {user.score !== undefined && (
                 <div>
                   <h4 className='text-sm font-semibold mb-3 text-muted-foreground'>
@@ -469,7 +443,6 @@ export const ProfileButton = memo(() => {
             </>
           )}
 
-          {/* 主题设置 */}
           {mounted && (
             <div>
               <h4 className='text-sm font-semibold mb-3 text-muted-foreground'>
@@ -488,7 +461,6 @@ export const ProfileButton = memo(() => {
             </div>
           )}
 
-          {/* 语言设置 */}
           {mounted && (
             <div>
               <h4 className='text-sm font-semibold mb-3 text-muted-foreground'>
@@ -544,7 +516,6 @@ export const ProfileButton = memo(() => {
             </div>
           )}
 
-          {/* 时区设置 / Timezone settings */}
           {mounted && (
             <div>
               <h4 className='text-sm font-semibold mb-3 text-muted-foreground'>
@@ -602,7 +573,6 @@ export const ProfileButton = memo(() => {
             </div>
           )}
 
-          {/* 上手指南恢复：现有 Profile 对话框内，不另造顶栏帮助 / Resume onboarding from Profile dialog */}
           {onboarding?.ready ? (
             <div>
               <h4 className='text-sm font-semibold mb-3 text-muted-foreground'>
@@ -624,7 +594,6 @@ export const ProfileButton = memo(() => {
             </div>
           ) : null}
 
-          {/* 快速链接区域 */}
           <div>
             <h4 className='text-sm font-semibold mb-3 text-muted-foreground'>
               {t('quickLinks')}
@@ -682,8 +651,6 @@ export const ProfileButton = memo(() => {
               </div>
             </div>
 
-            {/* 系统升级入口：次要 outline，置于关于卡片下方，仅显式点击才跳转 */}
-            {/* System upgrade: secondary outline under About; navigate only on explicit click */}
             {!isLoading && user ? (
               <div className='mt-3 pt-3 border-t border-border/50'>
                 <TooltipProvider>
@@ -729,7 +696,6 @@ export const ProfileButton = memo(() => {
 });
 ProfileButton.displayName = 'ProfileButton';
 
-// Dock 项目类型 / Dock item type
 interface DockItem {
   title: string;
   icon: React.ReactNode;
@@ -743,11 +709,7 @@ export function ManagementBar() {
   const tDock = useTranslations('dock');
   const pathname = usePathname();
 
-  // 使用 useMemo 缓存 dockItems，只在关键依赖或路由变化时重新计算
-  // Cache dockItems using useMemo, recalculating only on key dependencies or route changes
   const dockItems = useMemo((): DockItem[] => {
-    // 根据当前路径判断菜单项是否处于激活状态
-    // Determine if menu item is active based on current pathname
     const isRouteActive = (href?: string) => {
       if (!href || !pathname) {
         return false;
@@ -760,7 +722,6 @@ export function ManagementBar() {
 
     const items: DockItem[] = [];
 
-    // 控制台入口 / Dashboard entry
     items.push({
       title: tDock('dashboard'),
       icon: StaticIcons.dashboard,
@@ -775,8 +736,6 @@ export function ManagementBar() {
       isActive: isRouteActive('/workbench'),
     });
 
-    // 主机与集群入口（合并菜单入口，进入页面后通过顶层 Tab 自由切换）
-    // Hosts & Clusters entry (merged dock entry, navigated via top tabs inside pages)
     items.push({
       title: tDock('hostsAndClusters'),
       icon: StaticIcons.layers,
@@ -784,8 +743,6 @@ export function ManagementBar() {
       isActive: isRouteActive('/clusters') || isRouteActive('/hosts'),
     });
 
-    // 安装包与插件入口（合并菜单入口，进入页面后通过顶层 Tab 自由切换）
-    // Packages & Plugins entry (merged dock entry, navigated via top tabs inside pages)
     items.push({
       title: tDock('packagesAndPlugins'),
       icon: StaticIcons.package,
@@ -793,8 +750,6 @@ export function ManagementBar() {
       isActive: isRouteActive('/packages') || isRouteActive('/plugins'),
     });
 
-    // 告警与诊断入口（合并菜单入口，进入页面后通过顶层 Tab 自由切换）
-    // Alerts & Diagnostics entry (merged dock entry, navigated via top tabs inside pages)
     items.push({
       title: tDock('alertsAndDiagnostics'),
       icon: StaticIcons.monitoring,
@@ -802,7 +757,6 @@ export function ManagementBar() {
       isActive: isRouteActive('/monitoring') || isRouteActive('/diagnostics'),
     });
 
-    // 审计日志入口 / Audit logs entry
     items.push({
       title: tDock('auditLogs'),
       icon: StaticIcons.scrollText,
@@ -810,23 +764,20 @@ export function ManagementBar() {
       isActive: isRouteActive('/audit-logs'),
     });
 
-    // 管理员入口 / Admin entry
     if (user?.is_admin) {
       items.push({
-        title: tDock('userManagement'),
+        title: tDock('systemManagement'),
         icon: StaticIcons.users,
         href: '/admin/users',
         isActive: isRouteActive('/admin/users'),
       });
     }
 
-    // 分隔符 / Divider
     items.push({
       title: 'divider',
       icon: StaticIcons.divider,
     });
 
-    // 个人信息 / Profile
     items.push({
       title: tDock('profile'),
       icon: StaticIcons.user,

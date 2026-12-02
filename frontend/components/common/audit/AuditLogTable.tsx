@@ -284,11 +284,11 @@ export function AuditLogTable({logs, onOpenTrace}: AuditLogTableProps) {
               />
             </div>
             <span className={layout.sub}>{getSourceLabel(log, t)}</span>
-            <Badge variant={getActionBadgeVariant(log.action)}>
-              {getActionLabel(log.action, t)}
+            <Badge variant={getActionBadgeVariant(log.action)} className='max-w-full min-w-0'>
+              <TruncatedText text={getActionLabel(log.action, t)} />
             </Badge>
-            <Badge variant='outline'>
-              {getResourceTypeLabel(log.resource_type, t)}
+            <Badge variant='outline' className='max-w-full min-w-0'>
+              <TruncatedText text={getResourceTypeLabel(log.resource_type, t)} />
             </Badge>
             <TruncatedText
               text={formatResourceDisplay(

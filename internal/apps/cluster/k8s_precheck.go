@@ -19,6 +19,7 @@ package cluster
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	urlpkg "net/url"
@@ -26,6 +27,7 @@ import (
 
 	installerapp "github.com/LeonYoah/stx/internal/apps/installer"
 	"github.com/LeonYoah/stx/internal/config"
+	"github.com/LeonYoah/stx/internal/logger"
 	"github.com/LeonYoah/stx/internal/pkg/k8s"
 	"github.com/LeonYoah/stx/internal/pkg/locale"
 	"github.com/gin-gonic/gin"
@@ -67,8 +69,17 @@ type K8sPrecheckItem struct {
 }
 
 type K8sPrecheckResult struct {
-	Passed bool               `json:"passed"`
-	Items  []*K8sPrecheckItem `json:"items"`
+	Passed         bool               `json:"passed"`
+	Items          []*K8sPrecheckItem `json:"items"`
+	ControlPlaneNS string             `json:"control_plane_ns,omitempty"`
+	ControlPlaneSA string             `json:"control_plane_sa,omitempty"`
+}
+
+func isK8sHostNotFoundError(err error) bool {
+	if err == nil {
+		return false
+	}
+	return errors.Is(err, k8s.ErrHostNotFound) || strings.Contains(strings.ToLower(err.Error()), "host not found")
 }
 
 func (s *Service) K8sPrecheck(ctx context.Context, req *K8sPrecheckRequest) (*K8sPrecheckResult, error) {
@@ -84,14 +95,24 @@ func (s *Service) K8sPrecheck(ctx context.Context, req *K8sPrecheckRequest) (*K8
 		result.Items = append(result.Items, &K8sPrecheckItem{Name: name, Level: level, Passed: passed, Message: message})
 		if !passed && level == "error" {
 			result.Passed = false
+			logger.WarnF(ctx, "k8s session precheck failed: host_id=%d namespace=%s check=%s message=%s", req.HostID, namespace, name, message)
 		}
 	}
 
 	clientset, err := s.k8sManager.Clientset(ctx, req.HostID)
 	if err != nil {
+		if isK8sHostNotFoundError(err) {
+			logger.WarnF(ctx, "k8s session precheck host missing: host_id=%d namespace=%s check=host_not_found err=%v", req.HostID, namespace, err)
+			add("host_not_found", "error", false, locale.Pick(ctx, "目标 K8s 主机不存在或已被删除，请刷新后重新选择", "Target Kubernetes host does not exist or was deleted; refresh and re-select a host"))
+			return result, nil
+		}
+		logger.WarnF(ctx, "k8s session precheck connectivity failed: host_id=%d namespace=%s check=api_connectivity err=%v", req.HostID, namespace, err)
 		add("api_connectivity", "error", false, fmt.Sprintf(locale.Pick(ctx, "Kubernetes API 不可达: %v", "Kubernetes API unreachable: %v"), err))
 		return result, nil
 	}
+	cpNS, cpSA := s.k8sManager.WhoAmIServiceAccountRef(ctx, req.HostID)
+	result.ControlPlaneNS = cpNS
+	result.ControlPlaneSA = cpSA
 
 	if _, err := clientset.CoreV1().Namespaces().Get(ctx, namespace, metav1.GetOptions{}); err != nil {
 		if apierrors.IsForbidden(err) {

@@ -312,7 +312,7 @@ func RenderKubeconfigCommand(namespace string, managerSA ...string) string {
 	return fmt.Sprintf(`SERVER=$(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}')
 CA=$(kubectl config view --raw --minify --flatten -o jsonpath='{.clusters[0].cluster.certificate-authority-data}')
 TOKEN=$(kubectl -n %s create token %s --duration=87600h)
-cat <<EOF
+cat <<EOF > stx-kubeconfig.yaml
 apiVersion: v1
 kind: Config
 clusters:

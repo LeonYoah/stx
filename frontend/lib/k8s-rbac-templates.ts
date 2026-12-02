@@ -322,7 +322,7 @@ export function renderK8sGenerateKubeconfigCommand(
   return `SERVER=$(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}')
 CA=$(kubectl config view --raw --minify --flatten -o jsonpath='{.clusters[0].cluster.certificate-authority-data}')
 TOKEN=$(kubectl -n ${ns} create token ${manager} --duration=87600h)
-cat <<EOF
+cat <<EOF > stx-kubeconfig.yaml
 apiVersion: v1
 kind: Config
 clusters:
@@ -371,4 +371,116 @@ export function renderK8sCleanupCommand(
     );
   }
   return lines.join('\n');
+}
+
+const KUBECONFIG_WRAPPED_FIELD_RE =
+  /^(\s*)(token|certificate-authority-data|client-certificate-data|client-key-data):(.*)$/;
+const KUBECONFIG_WRAPPED_CONTINUATION_RE = /^[A-Za-z0-9+/=._-]+['"]?$/;
+
+function isYAMLBlockScalarIndicator(val: string): boolean {
+  return val.startsWith('|') || val.startsWith('>');
+}
+
+function isWrappedContinuationLine(trimmed: string): boolean {
+  if (!trimmed || trimmed === '-' || trimmed === '---' || trimmed === '...') {
+    return false;
+  }
+  return KUBECONFIG_WRAPPED_CONTINUATION_RE.test(trimmed);
+}
+
+export function sanitizeK8sKubeconfig(raw?: string): string {
+  if (!raw) {
+    return raw || '';
+  }
+  const normalized = raw.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  const lines = normalized.split('\n');
+  const out: string[] = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    const match = KUBECONFIG_WRAPPED_FIELD_RE.exec(line);
+    if (!match) {
+      out.push(line);
+      continue;
+    }
+    const indent = match[1];
+    const key = match[2];
+    const rest = match[3].trim();
+    if (isYAMLBlockScalarIndicator(rest)) {
+      out.push(line);
+      continue;
+    }
+    const quotedClosed =
+      rest.length >= 2 &&
+      ((rest.startsWith('"') && rest.endsWith('"')) ||
+        (rest.startsWith("'") && rest.endsWith("'")));
+    if (quotedClosed) {
+      out.push(line);
+      continue;
+    }
+    let joined = rest;
+    while (i + 1 < lines.length) {
+      const nextTrimmed = lines[i + 1].trim();
+      if (!isWrappedContinuationLine(nextTrimmed)) {
+        break;
+      }
+      joined += nextTrimmed;
+      i += 1;
+      if (
+        joined.length >= 2 &&
+        ((joined.startsWith('"') && joined.endsWith('"')) ||
+          (joined.startsWith("'") && joined.endsWith("'")))
+      ) {
+        break;
+      }
+    }
+    if (joined === rest) {
+      out.push(line);
+    } else {
+      out.push(`${indent}${key}: ${joined}`);
+    }
+  }
+  return out.join('\n');
+}
+
+export function renderKubectlApplyHeredocCommand(yaml: string): string {
+  const normalized = yaml.endsWith('\n') ? yaml : `${yaml}\n`;
+  return `kubectl apply -f - <<'EOF'\n${normalized}EOF`;
+}
+
+export interface HelmControlPlaneGrantOptions extends ControlPlaneK8sRbacOptions {
+  releaseName?: string;
+  releaseNamespace?: string;
+  targetNamespaces?: string[];
+}
+
+export function renderHelmControlPlaneGrantCommand(
+  options?: HelmControlPlaneGrantOptions,
+): string {
+  const releaseName = (options?.releaseName || '').trim() || 'stx';
+  const releaseNs = (options?.releaseNamespace || '').trim() || 'stx';
+  const uniqueNs: string[] = [];
+  for (const rawNs of options?.targetNamespaces || []) {
+    const trimmed = rawNs.trim();
+    if (trimmed && !uniqueNs.includes(trimmed)) {
+      uniqueNs.push(trimmed);
+    }
+  }
+  const parts = [
+    `helm upgrade ${releaseName} oci://ghcr.io/leonyoah/charts/stx -n ${releaseNs} --reuse-values`,
+  ];
+  if (uniqueNs.length > 0) {
+    parts.push(`--set "rbac.targetNamespaces={${uniqueNs.join(',')}}"`);
+  }
+  if (options?.includeDeleteRules !== undefined) {
+    parts.push(
+      `--set rbac.allowDelete=${options.includeDeleteRules ? 'true' : 'false'}`,
+    );
+  }
+  if (options?.includeSecretRules) {
+    parts.push('--set rbac.allowSecrets=true');
+  }
+  if (options?.includeAppSubmitRules) {
+    parts.push('--set rbac.allowApplication=true');
+  }
+  return parts.join(' \\\n  ');
 }

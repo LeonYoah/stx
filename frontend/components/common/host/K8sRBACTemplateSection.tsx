@@ -29,6 +29,7 @@ import {
   renderControlPlaneK8sRbacYaml,
   renderK8sGenerateKubeconfigCommand,
   renderK8sTokenCommand,
+  renderKubectlApplyHeredocCommand,
 } from '@/lib/k8s-rbac-templates';
 
 interface K8sRBACTemplateSectionProps {
@@ -70,6 +71,7 @@ export function K8sRBACTemplateSection({
     effectiveNs,
     effectiveManagerSA,
   );
+  const applyHeredocCommand = renderKubectlApplyHeredocCommand(yaml);
   const isExpanded = !collapsible || open;
 
   return (
@@ -91,6 +93,12 @@ export function K8sRBACTemplateSection({
           className={collapsible ? 'mt-3 space-y-3' : 'space-y-3'}
           data-testid='k8s-rbac-template-panel'
         >
+          <p
+            className='text-xs text-muted-foreground'
+            data-testid='k8s-rbac-template-scope-note'
+          >
+            {t('host.k8sRbacTemplateMinimalDesc')}
+          </p>
           <div className='grid grid-cols-1 gap-x-3 gap-y-2 sm:grid-cols-2 sm:grid-flow-col sm:grid-rows-[auto_auto] sm:items-center'>
             <label
               htmlFor={managerSaInputId}
@@ -169,18 +177,23 @@ export function K8sRBACTemplateSection({
 
           <div className='space-y-1.5'>
             <div className='flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground'>
-              <span className='flex flex-wrap items-center gap-1.5'>
-                <span>{t('host.k8sRbacTemplateYamlLabel')}</span>
-                <code className='rounded bg-muted/70 px-1.5 py-0.5 font-mono text-[11px] text-foreground dark:bg-muted/40'>
-                  kubectl apply -f stx-rbac.yaml
-                </code>
-              </span>
-              <CopyButton
-                value={yaml}
-                label={t('common.copy')}
-                variant='plain'
-                className='h-7 px-2 text-xs'
-              />
+              <span>{t('host.k8sRbacTemplateYamlLabel')}</span>
+              <div className='flex items-center gap-1'>
+                <CopyButton
+                  value={applyHeredocCommand}
+                  label={t('host.k8sRbacTemplateCopyApplyCmd')}
+                  variant='plain'
+                  className='h-7 px-2 text-xs'
+                  data-testid='k8s-rbac-template-copy-apply'
+                />
+                <CopyButton
+                  value={yaml}
+                  label={t('host.k8sRbacTemplateCopyYaml')}
+                  variant='plain'
+                  className='h-7 px-2 text-xs'
+                  data-testid='k8s-rbac-template-copy-yaml'
+                />
+              </div>
             </div>
             <pre
               data-testid='k8s-rbac-template-yaml'

@@ -35,6 +35,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	appconfig "github.com/LeonYoah/stx/internal/apps/config"
+	"github.com/LeonYoah/stx/internal/logger"
 	"github.com/LeonYoah/stx/internal/pkg/infra"
 	"github.com/LeonYoah/stx/internal/pkg/k8s"
 	"github.com/LeonYoah/stx/internal/pkg/locale"
@@ -688,6 +689,9 @@ func (s *Service) K8sApplicationPrecheck(ctx context.Context, req *K8sAppPrechec
 		if !passed && level == "error" {
 			result.Passed = false
 		}
+		if !passed {
+			logger.WarnF(ctx, "k8s application precheck issue: host_id=%d namespace=%s check=%s level=%s message=%s", req.HostID, ns, name, level, msg)
+		}
 	}
 
 	if strings.TrimSpace(req.Name) != "" {
@@ -700,10 +704,20 @@ func (s *Service) K8sApplicationPrecheck(ctx context.Context, req *K8sAppPrechec
 
 	clientset, err := s.k8sManager.Clientset(ctx, req.HostID)
 	if err != nil {
+		if isK8sHostNotFoundError(err) {
+			logger.WarnF(ctx, "k8s application precheck host missing: host_id=%d namespace=%s check=host_not_found err=%v", req.HostID, ns, err)
+			add("host_not_found", "error", false, locale.Pick(ctx, "目标 K8s 主机不存在或已被删除，请刷新后重新选择", "Target Kubernetes host does not exist or was deleted; refresh and re-select a host"))
+			return result, nil
+		}
+		logger.WarnF(ctx, "k8s application precheck connectivity failed: host_id=%d namespace=%s check=api_connectivity err=%v", req.HostID, ns, err)
 		add("api_connectivity", "error", false, fmt.Sprintf(locale.Pick(ctx, "Kubernetes API 不可达: %v", "Kubernetes API unreachable: %v"), err))
 		return result, nil
 	}
+	cpNS, cpSA := s.k8sManager.WhoAmIServiceAccountRef(ctx, req.HostID)
+	result.ControlPlaneNS = cpNS
+	result.ControlPlaneSA = cpSA
 	if _, err := clientset.CoreV1().ConfigMaps(ns).List(ctx, metav1.ListOptions{Limit: 1}); err != nil {
+		logger.WarnF(ctx, "k8s application precheck namespace inaccessible: host_id=%d namespace=%s check=api_connectivity err=%v", req.HostID, ns, err)
 		add("api_connectivity", "error", false, fmt.Sprintf(locale.Pick(ctx, "无法访问命名空间 %q: %v", "cannot access namespace %q: %v"), ns, err))
 		return result, nil
 	}
@@ -736,18 +750,18 @@ func (s *Service) K8sApplicationPrecheck(ctx context.Context, req *K8sAppPrechec
 			missingText := strings.Join(missing, "、")
 			missingTextEN := strings.Join(missing, ", ")
 			add("rbac_app_submit", "warning", false, locale.Pick(ctx,
-				fmt.Sprintf("主机控制面凭据（非下方引擎 SA）缺少 Application 提交权限：%s。请在「主机管理」中更新目标主机的控制面 RBAC 模板并重新应用", missingText),
-				fmt.Sprintf("Host control-plane credential (not the engine SA below) lacks Application submit permissions: %s. Update and re-apply the host's control-plane RBAC template in Host Management", missingTextEN)))
+				fmt.Sprintf("STX 控制面凭据（非下方引擎 SA）缺少 Application 提交权限：%s。请按下方控制面修复指引更新权限后重新预检", missingText),
+				fmt.Sprintf("STX control-plane credential (not the engine SA below) lacks Application submit permissions: %s. Update permissions using the control-plane remediation below and re-run precheck", missingTextEN)))
 		}
 		if exposeMasterNodePort {
 			if k8s.CanDeleteServices(rbacItems) {
 				add("rbac_rest_nodeport_cleanup", "info", true, locale.Pick(ctx,
-					fmt.Sprintf("主机控制面凭据在命名空间 %s 具备 services (delete) 权限，可在作业进入终态时自动回收伴随 <appID>-rest NodePort Service", ns),
-					fmt.Sprintf("Host control-plane credential has services (delete) permission in namespace %s to reclaim temporary <appID>-rest NodePort Services when jobs finish", ns)))
+					fmt.Sprintf("STX 控制面凭据在命名空间 %s 具备 services (delete) 权限，可在作业进入终态时自动回收伴随 <appID>-rest NodePort Service", ns),
+					fmt.Sprintf("STX control-plane credential has services (delete) permission in namespace %s to reclaim temporary <appID>-rest NodePort Services when jobs finish", ns)))
 			} else {
 				add("rbac_rest_nodeport_cleanup", "error", false, locale.Pick(ctx,
-					fmt.Sprintf("已开启「临时暴露 Master NodePort」，但主机控制面凭据在命名空间 %s 缺少 services (delete) 权限，作业结束后伴随 <appID>-rest NodePort Service 将无法自动回收并持续泄漏端口；请在「主机管理」中更新最小 RBAC Role（勾选 Application 提交权限）并重新应用", ns),
-					fmt.Sprintf("Temporary Master NodePort exposure is enabled, but the host control-plane credential lacks services (delete) permission in namespace %s, which will leak <appID>-rest NodePort Services after jobs finish; update and re-apply the minimal RBAC Role (with Application submit rules) in Host Management", ns)))
+					fmt.Sprintf("已开启「临时暴露 Master NodePort」，但 STX 控制面凭据在命名空间 %s 缺少 services (delete) 权限，作业结束后伴随 <appID>-rest NodePort Service 将无法自动回收并持续泄漏端口；请按下方控制面修复指引更新权限后重新预检", ns),
+					fmt.Sprintf("Temporary Master NodePort exposure is enabled, but the STX control-plane credential lacks services (delete) permission in namespace %s, which will leak <appID>-rest NodePort Services after jobs finish; update permissions using the control-plane remediation below and re-run precheck", ns)))
 			}
 		}
 	} else if exposeMasterNodePort {

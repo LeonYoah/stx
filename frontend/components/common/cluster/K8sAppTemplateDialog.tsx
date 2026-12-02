@@ -58,8 +58,13 @@ import {
 } from '@/components/common/k8s/K8sMemorySizing';
 import {
   DEFAULT_SEATUNNEL_APP_SA,
+  DEFAULT_STX_MANAGER_SA,
+  renderKubectlApplyHeredocCommand,
+  renderNamespaceGrantYAML,
   renderSeaTunnelAppRunnerK8sRbacYaml,
 } from '@/lib/k8s-rbac-templates';
+import {LocalClusterGrantSection} from '@/components/common/host/LocalClusterGrantSection';
+import {isLocalK8sHost} from '@/components/common/host/host-status';
 import {isLoopbackCallbackUrl} from '@/lib/backend-base-url';
 import {recommendClusterCode} from '@/lib/cluster-code';
 import {
@@ -77,7 +82,11 @@ import type {
   K8sAppPrecheckResult,
   K8sAppTemplateRequest,
 } from '@/lib/services/cluster/types';
-import {HostType, type HostInfo} from '@/lib/services/host/types';
+import {
+  HostType,
+  type HostInfo,
+  type LocalClusterInfo,
+} from '@/lib/services/host/types';
 import {toast} from '@/lib/toast';
 import {cn} from '@/lib/utils';
 import {
@@ -103,8 +112,6 @@ import {
   type AppTolerationDraft,
 } from './K8sAppTemplateAdvancedSection';
 
-const APPLY_APP_RBAC_CMD = 'kubectl apply -f seatunnel-app-rbac.yaml';
-
 function parseProxyHeap(jvmOpts: unknown): string {
   const raw = String(jvmOpts || '');
   const match = raw.match(/-Xmx(\d+[mg])/i);
@@ -121,11 +128,23 @@ function isControlPlaneOrDefaultSA(name: string): boolean {
   const lower = name.trim().toLowerCase();
   return (
     lower === 'default' ||
+    lower === 'stx' ||
     lower.startsWith('stx-') ||
     lower.startsWith('stx_') ||
     lower.includes('stx-manager')
   );
 }
+
+const CONTROL_PLANE_PRECHECK_NAMES = new Set([
+  'rbac_app_submit',
+  'rbac_rest_nodeport_cleanup',
+  'control_plane_rbac',
+]);
+
+const ENGINE_PRECHECK_NAMES = new Set([
+  'service_account',
+  'service_account_rbac',
+]);
 
 function isSystemConfigMap(name: string): boolean {
   const lower = name.trim().toLowerCase();
@@ -251,6 +270,11 @@ export function K8sAppTemplateDialog({
   const [precheckResult, setPrecheckResult] =
     useState<K8sAppPrecheckResult | null>(null);
   const [precheckError, setPrecheckError] = useState<string | null>(null);
+  const [precheckStale, setPrecheckStale] = useState(false);
+  const [hostStaleNotice, setHostStaleNotice] = useState(false);
+  const [showControlPlaneFix, setShowControlPlaneFix] = useState(false);
+  const [localClusterInfo, setLocalClusterInfo] =
+    useState<LocalClusterInfo | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [dirtyCloseOpen, setDirtyCloseOpen] = useState(false);
@@ -390,6 +414,9 @@ export function K8sAppTemplateDialog({
     setStep(1);
     setPrecheckResult(null);
     setPrecheckError(null);
+    setPrecheckStale(false);
+    setHostStaleNotice(false);
+    setShowControlPlaneFix(false);
     setSubmitError(null);
     setShowRbacYaml(false);
     setShowAdvanced(false);
@@ -650,6 +677,7 @@ export function K8sAppTemplateDialog({
     setClusterCode('');
     setCodeTouched(false);
     setDescription('');
+    setHostId(0);
     setNamespace('seatunnel');
     setImage('');
     setVersion('');
@@ -773,6 +801,45 @@ export function K8sAppTemplateDialog({
     onOpenChange(false);
   }, [isDirty, onOpenChange, submitting]);
 
+  const refreshK8sHosts = useCallback(
+    async (forceReselect = false) => {
+      const res = await services.host.getHostsSafe({current: 1, size: 100});
+      if (!res.success || !res.data) {
+        return;
+      }
+      const list = (res.data.hosts || []).filter(
+        (h) => h.host_type === HostType.KUBERNETES,
+      );
+      setK8sHosts(list);
+      if (!template) {
+        if (list.length === 0) {
+          setHostId(0);
+          return;
+        }
+        let nextHost = list[0];
+        setHostId((prev) => {
+          const existing =
+            !forceReselect && prev > 0
+              ? list.find((h) => h.id === prev)
+              : undefined;
+          if (existing) {
+            nextHost = existing;
+            return prev;
+          }
+          return list[0].id;
+        });
+        if (nextHost.k8s_namespace) {
+          setNamespace((prev) =>
+            forceReselect || !prev
+              ? nextHost.k8s_namespace || 'seatunnel'
+              : prev,
+          );
+        }
+      }
+    },
+    [template],
+  );
+
   useEffect(() => {
     if (!open) {
       return;
@@ -786,8 +853,14 @@ export function K8sAppTemplateDialog({
         (h) => h.host_type === HostType.KUBERNETES,
       );
       setK8sHosts(list);
-      if (!template && list.length > 0) {
-        setHostId((prev) => (prev > 0 ? prev : list[0].id));
+      if (!template) {
+        if (list.length === 0) {
+          setHostId(0);
+          return;
+        }
+        setHostId((prev) =>
+          prev > 0 && list.some((h) => h.id === prev) ? prev : list[0].id,
+        );
         if (list[0].k8s_namespace) {
           setNamespace((prev) => prev || list[0].k8s_namespace || 'seatunnel');
         }
@@ -811,6 +884,33 @@ export function K8sAppTemplateDialog({
       cancelled = true;
     };
   }, [open, template]);
+
+  const isSelectedLocalHost = Boolean(
+    selectedHost && isLocalK8sHost(selectedHost),
+  );
+
+  useEffect(() => {
+    if (!open || !isSelectedLocalHost) {
+      return;
+    }
+    if (typeof services.host?.getLocalClusterSafe !== 'function') {
+      return;
+    }
+    let cancelled = false;
+    void services.host
+      .getLocalClusterSafe()
+      .then((res) => {
+        if (!cancelled) {
+          setLocalClusterInfo(res);
+        }
+      })
+      .catch(() => {
+        return;
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, isSelectedLocalHost]);
 
   const k8sHostsRef = useRef<HostInfo[]>([]);
   useEffect(() => {
@@ -930,6 +1030,60 @@ export function K8sAppTemplateDialog({
     [namespace, serviceAccount],
   );
 
+  const appRbacHeredocCmd = useMemo(
+    () => renderKubectlApplyHeredocCommand(appRbacYaml),
+    [appRbacYaml],
+  );
+
+  const controlPlaneIdentity = useMemo(() => {
+    if (isSelectedLocalHost) {
+      return {
+        ns:
+          precheckResult?.control_plane_ns?.trim() ||
+          localClusterInfo?.namespace?.trim() ||
+          'stx',
+        sa:
+          precheckResult?.control_plane_sa?.trim() ||
+          localClusterInfo?.service_account?.trim() ||
+          'stx',
+      };
+    }
+    return {
+      ns:
+        precheckResult?.control_plane_ns?.trim() ||
+        selectedHost?.k8s_namespace?.trim() ||
+        namespace.trim() ||
+        'seatunnel',
+      sa:
+        precheckResult?.control_plane_sa?.trim() || DEFAULT_STX_MANAGER_SA,
+    };
+  }, [
+    isSelectedLocalHost,
+    localClusterInfo,
+    namespace,
+    precheckResult,
+    selectedHost,
+  ]);
+
+  const externalControlPlaneGrantYaml = useMemo(
+    () =>
+      renderNamespaceGrantYAML(
+        namespace || 'seatunnel',
+        controlPlaneIdentity.ns,
+        controlPlaneIdentity.sa,
+        {
+          includeDeleteRules: true,
+          includeAppSubmitRules: true,
+        },
+      ),
+    [controlPlaneIdentity.ns, controlPlaneIdentity.sa, namespace],
+  );
+
+  const externalControlPlaneGrantCmd = useMemo(
+    () => renderKubectlApplyHeredocCommand(externalControlPlaneGrantYaml),
+    [externalControlPlaneGrantYaml],
+  );
+
   const missingFields = useMemo(() => {
     const missing: string[] = [];
     if (!name.trim()) {
@@ -990,6 +1144,9 @@ export function K8sAppTemplateDialog({
   const handleRunPrecheck = useCallback(async () => {
     setSaTouched(true);
     setPrecheckError(null);
+    setSubmitError(null);
+    setHostStaleNotice(false);
+    setPrecheckStale(false);
     if (!hostId || !serviceAccount.trim()) {
       return;
     }
@@ -1017,6 +1174,20 @@ export function K8sAppTemplateDialog({
           effectiveAccessMode === 'external' ? exposeMasterNodePort : false,
       });
       setPrecheckResult(res);
+      if (res.items.some((item) => item.name === 'host_not_found')) {
+        setHostStaleNotice(true);
+        void refreshK8sHosts(true);
+      }
+      const cpFailed = res.items.some(
+        (item) => CONTROL_PLANE_PRECHECK_NAMES.has(item.name) && !item.passed,
+      );
+      setShowControlPlaneFix(cpFailed);
+      const engineFailed = res.items.some(
+        (item) => ENGINE_PRECHECK_NAMES.has(item.name) && !item.passed,
+      );
+      if (engineFailed) {
+        setShowRbacYaml(true);
+      }
     } catch (err) {
       setPrecheckError((err as Error).message);
     } finally {
@@ -1034,6 +1205,7 @@ export function K8sAppTemplateDialog({
     imagePullStrategy,
     name,
     namespace,
+    refreshK8sHosts,
     serviceAccount,
   ]);
 
@@ -1247,13 +1419,33 @@ export function K8sAppTemplateDialog({
     }
   };
 
-  const hasControlPlaneRbacWarning = Boolean(
-    precheckResult?.items.some(
+  const precheckBuckets = useMemo(() => {
+    const items = precheckResult?.items || [];
+    const controlPlane = items.filter((item) =>
+      CONTROL_PLANE_PRECHECK_NAMES.has(item.name),
+    );
+    const engine = items.filter((item) => ENGINE_PRECHECK_NAMES.has(item.name));
+    const general = items.filter(
       (item) =>
-        (item.name === 'rbac_app_submit' ||
-          item.name === 'rbac_rest_nodeport_cleanup') &&
+        !CONTROL_PLANE_PRECHECK_NAMES.has(item.name) &&
+        !ENGINE_PRECHECK_NAMES.has(item.name),
+    );
+    const hasFatalConnectivity = general.some(
+      (item) =>
+        (item.name === 'host_not_found' || item.name === 'api_connectivity') &&
         !item.passed,
-    ),
+    );
+    return {controlPlane, engine, general, hasFatalConnectivity};
+  }, [precheckResult]);
+
+  const hasControlPlaneRbacWarning = useMemo(
+    () => precheckBuckets.controlPlane.some((item) => !item.passed),
+    [precheckBuckets.controlPlane],
+  );
+
+  const hasEngineRbacFailure = useMemo(
+    () => precheckBuckets.engine.some((item) => !item.passed),
+    [precheckBuckets.engine],
   );
 
   return (
@@ -1359,7 +1551,14 @@ export function K8sAppTemplateDialog({
                           label={t('cluster.k8s.targetHost')}
                           value={hostId ? String(hostId) : ''}
                           disabled={isEdit || k8sHosts.length === 0}
-                          onValueChange={(v) => setHostId(Number(v) || 0)}
+                          onValueChange={(v) => {
+                            setHostId(Number(v) || 0);
+                            setSubmitError(null);
+                            setHostStaleNotice(false);
+                            if (precheckResult) {
+                              setPrecheckStale(true);
+                            }
+                          }}
                           placeholder={t('cluster.k8s.selectHost')}
                           options={k8sHosts.map((h) => ({
                             value: String(h.id),
@@ -1377,7 +1576,13 @@ export function K8sAppTemplateDialog({
                         label={t('cluster.k8s.namespace')}
                         value={namespace}
                         disabled={isEdit}
-                        onChange={setNamespace}
+                        onChange={(nextNs) => {
+                          setNamespace(nextNs);
+                          setSubmitError(null);
+                          if (precheckResult) {
+                            setPrecheckStale(true);
+                          }
+                        }}
                         options={namespaces}
                         placeholder='seatunnel'
                         inputClassName='font-mono text-xs'
@@ -1489,6 +1694,10 @@ export function K8sAppTemplateDialog({
                           onChange={(val) => {
                             setSaTouched(true);
                             setServiceAccount(val);
+                            setSubmitError(null);
+                            if (precheckResult) {
+                              setPrecheckStale(true);
+                            }
                           }}
                           options={suggestedAppSAs}
                           placeholder={DEFAULT_SEATUNNEL_APP_SA}
@@ -1505,7 +1714,9 @@ export function K8sAppTemplateDialog({
                           data-testid='k8s-app-precheck-btn'
                         >
                           <ShieldCheck className='size-3.5' aria-hidden />
-                          {t('cluster.k8s.appPrecheckAction')}
+                          {precheckResult
+                            ? t('cluster.k8s.appPrecheckReRun')
+                            : t('cluster.k8s.appPrecheckAction')}
                         </Button>
                       </div>
                     </div>
@@ -1534,11 +1745,312 @@ export function K8sAppTemplateDialog({
                             onClick={() => {
                               setSaTouched(true);
                               setServiceAccount(sa);
+                              setSubmitError(null);
+                              if (precheckResult) {
+                                setPrecheckStale(true);
+                              }
                             }}
                           >
                             {sa}
                           </button>
                         ))}
+                      </div>
+                    ) : null}
+
+                    {hostStaleNotice ? (
+                      <Alert
+                        tone='warning'
+                        title={t('cluster.k8s.appPrecheckHostStaleNotice')}
+                      />
+                    ) : null}
+
+                    {precheckError ? (
+                      <Alert tone='danger' title={precheckError} />
+                    ) : null}
+
+                    {precheckResult ? (
+                      <div
+                        className='space-y-3 border-t-[0.5px] border-border/80 pt-3 text-xs'
+                        data-testid='k8s-app-precheck-result'
+                      >
+                        <div className='flex flex-wrap items-center justify-between gap-2'>
+                          <p
+                            className={cn(
+                              'font-medium',
+                              precheckResult.passed &&
+                                !precheckResult.items.some((item) => !item.passed)
+                                ? 'text-emerald-600 dark:text-emerald-400'
+                                : 'text-amber-600 dark:text-amber-400',
+                            )}
+                          >
+                            {!precheckResult.passed
+                              ? t('cluster.k8s.appPrecheckFailed')
+                              : precheckResult.items.some((item) => !item.passed)
+                                ? t('cluster.k8s.appPrecheckWarning')
+                                : t('cluster.k8s.appPrecheckPassed')}
+                          </p>
+                          {precheckStale ? (
+                            <span
+                              className='text-[11px] text-amber-600 dark:text-amber-400'
+                              data-testid='k8s-app-precheck-stale'
+                            >
+                              {t('cluster.k8s.appPrecheckStaleHint')}
+                            </span>
+                          ) : null}
+                        </div>
+
+                        {precheckBuckets.general.length > 0 ? (
+                          <div className='space-y-1.5 rounded-[var(--radius-control)] bg-muted/35 px-3 py-2 dark:bg-muted/25'>
+                            {precheckBuckets.general.map((item) => (
+                              <div
+                                key={item.name}
+                                className='flex items-start gap-2 leading-relaxed'
+                              >
+                                {!item.passed || item.level === 'error' ? (
+                                  <XCircle className='mt-0.5 size-3.5 shrink-0 text-destructive' />
+                                ) : item.level === 'warning' ? (
+                                  <AlertTriangle className='mt-0.5 size-3.5 shrink-0 text-amber-500 dark:text-amber-400' />
+                                ) : (
+                                  <CheckCircle2 className='mt-0.5 size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400' />
+                                )}
+                                <span className='min-w-0 flex-1 text-foreground'>
+                                  {item.message}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        ) : null}
+
+                        {!precheckBuckets.hasFatalConnectivity ? (
+                          <div className='grid grid-cols-1 gap-3 sm:grid-cols-2'>
+                            <div
+                              className='space-y-2 rounded-[var(--radius-control)] border-[0.5px] border-border/80 bg-muted/25 p-3'
+                              data-testid='k8s-app-precheck-control-plane'
+                            >
+                              <div className='flex flex-wrap items-start justify-between gap-1.5'>
+                                <div className='min-w-0'>
+                                  <p className='font-medium text-foreground'>
+                                    {t('cluster.k8s.appPrecheckControlPlaneTitle')}
+                                  </p>
+                                  <p className='text-[11px] text-muted-foreground'>
+                                    {t('cluster.k8s.appPrecheckControlPlaneSub')}
+                                  </p>
+                                </div>
+                                <span
+                                  className='inline-flex max-w-full'
+                                  data-testid='k8s-app-control-plane-identity'
+                                >
+                                  <NeutralChip className='max-w-full font-mono text-[11px]'>
+                                    {isSelectedLocalHost
+                                      ? t('cluster.k8s.appPrecheckIdentityLocal', {
+                                          ns: controlPlaneIdentity.ns,
+                                          sa: controlPlaneIdentity.sa,
+                                        })
+                                      : `${controlPlaneIdentity.ns} / ${controlPlaneIdentity.sa}`}
+                                  </NeutralChip>
+                                </span>
+                              </div>
+
+                              <div className='space-y-1.5 border-t-[0.5px] border-border/70 pt-2'>
+                                {precheckBuckets.controlPlane.length > 0 ? (
+                                  precheckBuckets.controlPlane.map((item) => (
+                                    <div
+                                      key={item.name}
+                                      className='flex items-start gap-2 leading-relaxed'
+                                    >
+                                      {!item.passed || item.level === 'error' ? (
+                                        <XCircle className='mt-0.5 size-3.5 shrink-0 text-destructive' />
+                                      ) : item.level === 'warning' ? (
+                                        <AlertTriangle className='mt-0.5 size-3.5 shrink-0 text-amber-500 dark:text-amber-400' />
+                                      ) : (
+                                        <CheckCircle2 className='mt-0.5 size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400' />
+                                      )}
+                                      <span className='min-w-0 flex-1 text-foreground'>
+                                        {item.message}
+                                      </span>
+                                    </div>
+                                  ))
+                                ) : (
+                                  <div className='flex items-start gap-2 leading-relaxed'>
+                                    <CheckCircle2 className='mt-0.5 size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400' />
+                                    <span className='min-w-0 flex-1 text-foreground'>
+                                      {t('cluster.k8s.appPrecheckControlPlaneReady')}
+                                    </span>
+                                  </div>
+                                )}
+                              </div>
+
+                              {hasControlPlaneRbacWarning ? (
+                                <div className='border-t-[0.5px] border-border/70 pt-2'>
+                                  <button
+                                    type='button'
+                                    className='inline-flex items-center gap-1 text-xs font-medium text-foreground hover:underline'
+                                    onClick={() =>
+                                      setShowControlPlaneFix((prev) => !prev)
+                                    }
+                                    aria-expanded={showControlPlaneFix}
+                                    data-testid='k8s-app-control-plane-fix-toggle'
+                                  >
+                                    {showControlPlaneFix ? (
+                                      <ChevronDown
+                                        className='size-3.5'
+                                        aria-hidden
+                                      />
+                                    ) : (
+                                      <ChevronRight
+                                        className='size-3.5'
+                                        aria-hidden
+                                      />
+                                    )}
+                                    {t('cluster.k8s.appPrecheckControlPlaneFixToggle')}
+                                  </button>
+                                </div>
+                              ) : null}
+                            </div>
+
+                            <div
+                              className='space-y-2 rounded-[var(--radius-control)] border-[0.5px] border-border/80 bg-muted/25 p-3'
+                              data-testid='k8s-app-precheck-engine'
+                            >
+                              <div className='flex flex-wrap items-start justify-between gap-1.5'>
+                                <div className='min-w-0'>
+                                  <p className='font-medium text-foreground'>
+                                    {t('cluster.k8s.appPrecheckEngineTitle')}
+                                  </p>
+                                  <p className='text-[11px] text-muted-foreground'>
+                                    {t('cluster.k8s.appPrecheckEngineSub')}
+                                  </p>
+                                </div>
+                                <span
+                                  className='inline-flex max-w-full'
+                                  data-testid='k8s-app-engine-identity'
+                                >
+                                  <NeutralChip className='max-w-full font-mono text-[11px]'>
+                                    {`${namespace || 'seatunnel'} / ${serviceAccount || DEFAULT_SEATUNNEL_APP_SA}`}
+                                  </NeutralChip>
+                                </span>
+                              </div>
+
+                              <div className='space-y-1.5 border-t-[0.5px] border-border/70 pt-2'>
+                                {precheckBuckets.engine.length > 0 ? (
+                                  precheckBuckets.engine.map((item) => (
+                                    <div
+                                      key={item.name}
+                                      className='flex items-start gap-2 leading-relaxed'
+                                    >
+                                      {!item.passed || item.level === 'error' ? (
+                                        <XCircle className='mt-0.5 size-3.5 shrink-0 text-destructive' />
+                                      ) : item.level === 'warning' ? (
+                                        <AlertTriangle className='mt-0.5 size-3.5 shrink-0 text-amber-500 dark:text-amber-400' />
+                                      ) : (
+                                        <CheckCircle2 className='mt-0.5 size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400' />
+                                      )}
+                                      <span className='min-w-0 flex-1 text-foreground'>
+                                        {item.message}
+                                      </span>
+                                    </div>
+                                  ))
+                                ) : (
+                                  <div className='flex items-start gap-2 leading-relaxed'>
+                                    <CheckCircle2 className='mt-0.5 size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400' />
+                                    <span className='min-w-0 flex-1 text-foreground'>
+                                      {t('cluster.k8s.appPrecheckEngineReady')}
+                                    </span>
+                                  </div>
+                                )}
+                              </div>
+
+                              {hasEngineRbacFailure ? (
+                                <div
+                                  className='flex flex-wrap items-center justify-between gap-2 border-t-[0.5px] border-border/70 pt-2'
+                                  data-testid='k8s-app-engine-fix-copy-apply'
+                                >
+                                  <CopyButton
+                                    value={appRbacHeredocCmd}
+                                    label={t('cluster.k8s.appCopyApplyHeredoc')}
+                                    variant='plain'
+                                    className='h-7 px-2 text-xs'
+                                  />
+                                </div>
+                              ) : null}
+                            </div>
+                          </div>
+                        ) : null}
+
+                        {hasControlPlaneRbacWarning && showControlPlaneFix ? (
+                          <div
+                            className='space-y-2.5 rounded-[var(--radius-control)] border-[0.5px] border-border/80 bg-muted/25 p-3'
+                            data-testid='k8s-app-control-plane-remediation'
+                          >
+                            {isSelectedLocalHost ? (
+                              <LocalClusterGrantSection
+                                defaultTargetNamespace={namespace || 'seatunnel'}
+                                defaultIncludeDelete
+                                defaultIncludeAppSubmit
+                                fallbackSubjectNamespace={controlPlaneIdentity.ns}
+                                fallbackSubjectServiceAccount={
+                                  controlPlaneIdentity.sa
+                                }
+                                compact
+                                showTitle={false}
+                              />
+                            ) : (
+                              <div className='space-y-2'>
+                                <div className='flex flex-wrap items-center justify-between gap-2'>
+                                  <span className='font-medium text-foreground'>
+                                    {t(
+                                      'cluster.k8s.appPrecheckControlPlaneFixCmdLabel',
+                                      {
+                                        ns: controlPlaneIdentity.ns,
+                                        sa: controlPlaneIdentity.sa,
+                                      },
+                                    )}
+                                  </span>
+                                  <div className='flex flex-wrap items-center gap-1'>
+                                    <CopyButton
+                                      value={externalControlPlaneGrantCmd}
+                                      label={t('cluster.k8s.appCopyApplyHeredoc')}
+                                      variant='plain'
+                                      className='h-7 px-2 text-xs'
+                                      data-testid='k8s-app-cp-fix-copy-apply'
+                                    />
+                                    <CopyButton
+                                      value={externalControlPlaneGrantYaml}
+                                      label={t('cluster.k8s.appCopyRbacYaml')}
+                                      variant='plain'
+                                      className='h-7 px-2 text-xs'
+                                      data-testid='k8s-app-cp-fix-copy-yaml'
+                                    />
+                                    {hostId > 0 ? (
+                                      <Button
+                                        type='button'
+                                        variant='ghost'
+                                        size='sm'
+                                        className='h-7 px-2 text-xs'
+                                        onClick={() =>
+                                          window.open(`/hosts/${hostId}`, '_blank')
+                                        }
+                                        data-testid='k8s-app-host-detail-link'
+                                      >
+                                        {t('cluster.k8s.appPrecheckHostDetailLink')}
+                                        <ExternalLink
+                                          className='size-3'
+                                          aria-hidden
+                                        />
+                                      </Button>
+                                    ) : null}
+                                  </div>
+                                </div>
+                                <pre
+                                  data-testid='k8s-app-cp-fix-yaml'
+                                  className='m-0 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-[var(--radius-control)] bg-muted/50 px-3 py-2.5 font-mono text-[11px] leading-relaxed text-foreground'
+                                >
+                                  {externalControlPlaneGrantYaml}
+                                </pre>
+                              </div>
+                            )}
+                          </div>
+                        ) : null}
                       </div>
                     ) : null}
 
@@ -1560,24 +2072,25 @@ export function K8sAppTemplateDialog({
                       {showRbacYaml ? (
                         <div className='mt-2 space-y-2'>
                           <div className='flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground'>
-                            <span className='inline-flex items-center gap-1.5'>
-                              <code className='rounded-[var(--radius-control)] bg-muted/60 px-2 py-0.5 font-mono text-[11px] text-foreground'>
-                                {APPLY_APP_RBAC_CMD}
-                              </code>
+                            <code className='rounded-[var(--radius-control)] bg-muted/60 px-2 py-0.5 font-mono text-[11px] text-foreground'>
+                              {`kubectl apply -f - <<'EOF' ... EOF`}
+                            </code>
+                            <div className='flex items-center gap-1.5'>
                               <CopyButton
-                                value={APPLY_APP_RBAC_CMD}
-                                label={t('cluster.k8s.appCopyApplyCmd')}
-                                variant='plain'
-                                iconOnly
-                                className='h-6 w-6 min-h-0'
+                                value={appRbacHeredocCmd}
+                                label={t('cluster.k8s.appCopyApplyHeredoc')}
+                                variant='outline'
+                                className='h-7 px-2.5 text-xs'
+                                data-testid='k8s-app-copy-apply-heredoc'
                               />
-                            </span>
-                            <CopyButton
-                              value={appRbacYaml}
-                              label={t('cluster.k8s.appCopyRbacYaml')}
-                              variant='outline'
-                              className='h-7 px-2.5 text-xs'
-                            />
+                              <CopyButton
+                                value={appRbacYaml}
+                                label={t('cluster.k8s.appCopyRbacYaml')}
+                                variant='plain'
+                                className='h-7 px-2 text-xs'
+                                data-testid='k8s-app-copy-rbac-yaml'
+                              />
+                            </div>
                           </div>
                           <pre
                             data-testid='k8s-app-rbac-yaml'
@@ -1588,64 +2101,6 @@ export function K8sAppTemplateDialog({
                         </div>
                       ) : null}
                     </div>
-
-                    {precheckError ? (
-                      <Alert tone='danger' title={precheckError} />
-                    ) : null}
-
-                    {precheckResult ? (
-                      <div
-                        className='space-y-1.5 rounded-[var(--radius-control)] border-[0.5px] border-border/80 bg-muted/40 p-3 text-xs'
-                        data-testid='k8s-app-precheck-result'
-                      >
-                        <div className='flex flex-wrap items-center justify-between gap-2'>
-                          <p
-                            className={cn(
-                              'font-medium',
-                              precheckResult.passed &&
-                                !precheckResult.items.some((item) => !item.passed)
-                                ? 'text-emerald-600 dark:text-emerald-400'
-                                : 'text-amber-600 dark:text-amber-400',
-                            )}
-                          >
-                            {!precheckResult.passed
-                              ? t('cluster.k8s.appPrecheckFailed')
-                              : precheckResult.items.some((item) => !item.passed)
-                                ? t('cluster.k8s.appPrecheckWarning')
-                                : t('cluster.k8s.appPrecheckPassed')}
-                          </p>
-                          {hasControlPlaneRbacWarning ? (
-                            <Button
-                              type='button'
-                              variant='ghost'
-                              size='sm'
-                              className='h-6 px-2 text-[11px]'
-                              onClick={() => window.open('/hosts', '_blank')}
-                            >
-                              {t('cluster.k8s.appOpenHostRbacLink')}
-                              <ExternalLink className='size-3' aria-hidden />
-                            </Button>
-                          ) : null}
-                        </div>
-                        {precheckResult.items.map((item) => (
-                          <div
-                            key={item.name}
-                            className='flex items-start gap-2 leading-relaxed'
-                          >
-                            {!item.passed || item.level === 'error' ? (
-                              <XCircle className='mt-0.5 size-3.5 shrink-0 text-destructive' />
-                            ) : item.level === 'warning' ? (
-                              <AlertTriangle className='mt-0.5 size-3.5 shrink-0 text-amber-500 dark:text-amber-400' />
-                            ) : (
-                              <CheckCircle2 className='mt-0.5 size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400' />
-                            )}
-                            <span className='min-w-0 flex-1 text-foreground'>
-                              {item.message}
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-                    ) : null}
                   </section>
                 </div>
               ) : (

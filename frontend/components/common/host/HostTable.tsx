@@ -412,7 +412,8 @@ export function HostTable({
               {t('host.deleteConfirm', {name: deleteTarget?.name || ''})}
             </AlertDialogDescription>
           </AlertDialogHeader>
-          {deleteTarget?.host_type === HostType.KUBERNETES ? (
+          {deleteTarget?.host_type === HostType.KUBERNETES &&
+          !isLocalK8sHost(deleteTarget) ? (
             <div
               className='space-y-2 rounded-[var(--radius-control)] border-[0.5px] border-border/80 bg-muted/20 p-3 text-xs'
               data-testid='k8s-delete-cleanup-panel'

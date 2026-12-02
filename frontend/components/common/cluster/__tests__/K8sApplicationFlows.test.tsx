@@ -39,6 +39,7 @@ vi.mock('next/navigation', () => ({
 }));
 
 const getHostsSafe = vi.hoisted(() => vi.fn());
+const getLocalClusterSafe = vi.hoisted(() => vi.fn());
 const listK8sNamespaces = vi.hoisted(() => vi.fn());
 const listK8sNamespaceObjects = vi.hoisted(() => vi.fn());
 const createK8sApplicationTemplate = vi.hoisted(() => vi.fn());
@@ -58,6 +59,7 @@ vi.mock('@/lib/services', () => ({
   default: {
     host: {
       getHostsSafe,
+      getLocalClusterSafe,
       listK8sNamespaces,
       listK8sNamespaceObjects,
     },
@@ -133,6 +135,7 @@ describe('Kubernetes Application UI flows', () => {
         ],
       },
     });
+    getLocalClusterSafe.mockResolvedValue(null);
     listK8sNamespaces.mockResolvedValue(['seatunnel', 'analytics']);
     listContainerRegistries.mockResolvedValue([
       {id: 1, host: 'docker.io', is_system: true, has_auth: false},
@@ -1155,5 +1158,193 @@ describe('Kubernetes Application UI flows', () => {
     expect(fallbackNs).not.toHaveAttribute('role', 'combobox');
     fireEvent.change(fallbackNs, {target: {value: 'manual-ns'}});
     expect(fallbackNs).toHaveValue('manual-ns');
+  });
+
+  it('K8sAppTemplateDialog splits precheck into control-plane & engine columns with in-place remediation, clears stale submitError, and recovers from host_not_found', async () => {
+    getHostsSafe.mockResolvedValue({
+      success: true,
+      data: {
+        total: 1,
+        hosts: [
+          {
+            id: 9,
+            name: 'local',
+            host_type: HostType.KUBERNETES,
+            status: HostStatus.CONNECTED,
+            k8s_auth_mode: 'in_cluster',
+            k8s_access_mode: 'in_cluster',
+            k8s_namespace: 'seatunnel-dev',
+          },
+        ],
+      },
+    });
+    getLocalClusterSafe.mockResolvedValue({
+      available: true,
+      namespace: 'stx',
+      service_account: 'stx',
+      target_namespaces: ['seatunnel-dev'],
+      host_id: 9,
+      host_name: 'local',
+      dismissed: false,
+    });
+    listK8sNamespaces.mockResolvedValue(['seatunnel-dev']);
+    listK8sNamespaceObjects.mockImplementation(
+      async (_hostId: number, _ns: string, kind: string) => {
+        if (kind === 'serviceaccounts') {
+          return ['default', 'stx', 'stx-manager', 'seatunnel-application'];
+        }
+        return [];
+      },
+    );
+    k8sApplicationPrecheck.mockResolvedValueOnce({
+      passed: false,
+      control_plane_ns: 'stx',
+      control_plane_sa: 'stx',
+      items: [
+        {name: 'api_connectivity', level: 'info', passed: true, message: 'API reachable'},
+        {
+          name: 'rbac_app_submit',
+          level: 'warning',
+          passed: false,
+          message: 'STX control-plane lacks batch/jobs',
+        },
+        {
+          name: 'service_account',
+          level: 'error',
+          passed: false,
+          message: 'ServiceAccount seatunnel-application not found',
+        },
+      ],
+    });
+    createK8sApplicationTemplate.mockRejectedValueOnce(new Error('old submit failure'));
+
+    const {unmount} = wrap(
+      <K8sAppTemplateDialog
+        open
+        onOpenChange={() => undefined}
+        onSuccess={() => undefined}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('k8s-app-sa-suggestions')).toBeInTheDocument();
+    });
+    expect(screen.getByTestId('k8s-app-sa-suggestions').textContent).not.toContain('stx');
+
+    fireEvent.change(screen.getByTestId('k8s-app-name-input'), {
+      target: {value: 'app-local'},
+    });
+    fireEvent.change(screen.getByTestId('mock-k8s-image-input'), {
+      target: {value: 'apache/seatunnel:3.1.0'},
+    });
+    fireEvent.click(screen.getByTestId('k8s-app-next-step-btn'));
+    fireEvent.click(screen.getByTestId('k8s-app-submit-btn'));
+    expect(await screen.findByText('old submit failure')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('k8s-app-prev-step-btn'));
+    fireEvent.click(screen.getByTestId('k8s-app-precheck-btn'));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('k8s-app-precheck-control-plane')).toBeInTheDocument();
+    });
+    expect(screen.queryByText('old submit failure')).not.toBeInTheDocument();
+    expect(screen.getByTestId('k8s-app-control-plane-identity')).toHaveTextContent('stx / stx');
+    expect(screen.getByTestId('k8s-app-engine-identity')).toHaveTextContent(
+      'seatunnel-dev / seatunnel-application',
+    );
+    const cpFix = screen.getByTestId('k8s-app-control-plane-remediation');
+    const helmCmd = screen.getByTestId('local-cluster-grant-helm-cmd');
+    expect(helmCmd).toHaveTextContent('helm upgrade stx');
+    expect(helmCmd).toHaveTextContent('--set rbac.allowApplication=true');
+    expect(helmCmd.textContent).not.toContain('stx-manager');
+    expect(cpFix).toContainElement(helmCmd);
+    expect(screen.queryByTestId('k8s-app-cp-fix-yaml')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('k8s-app-host-detail-link')).not.toBeInTheDocument();
+    expect(screen.getByTestId('k8s-app-rbac-yaml')).toBeInTheDocument();
+    expect(screen.getByTestId('k8s-app-engine-fix-copy-apply')).toBeInTheDocument();
+
+    k8sApplicationPrecheck.mockResolvedValueOnce({
+      passed: false,
+      items: [
+        {
+          name: 'host_not_found',
+          level: 'error',
+          passed: false,
+          message: '目标 K8s 主机不存在或已被删除，请刷新后重新选择',
+        },
+      ],
+    });
+    getHostsSafe.mockResolvedValueOnce({
+      success: true,
+      data: {
+        total: 1,
+        hosts: [
+          {
+            id: 12,
+            name: 'k8s-new',
+            host_type: HostType.KUBERNETES,
+            status: HostStatus.CONNECTED,
+            k8s_auth_mode: 'kubeconfig',
+            k8s_access_mode: 'external',
+            k8s_namespace: 'seatunnel-new',
+          },
+        ],
+      },
+    });
+    fireEvent.click(screen.getByTestId('k8s-app-precheck-btn'));
+    expect(
+      await screen.findByText(zh.cluster.k8s.appPrecheckHostStaleNotice),
+    ).toBeInTheDocument();
+    unmount();
+
+    getHostsSafe.mockResolvedValueOnce({
+      success: true,
+      data: {
+        total: 1,
+        hosts: [
+          {
+            id: 12,
+            name: 'k8s-ext',
+            host_type: HostType.KUBERNETES,
+            status: HostStatus.CONNECTED,
+            k8s_auth_mode: 'kubeconfig',
+            k8s_access_mode: 'external',
+            k8s_namespace: 'seatunnel-ext',
+          },
+        ],
+      },
+    });
+    k8sApplicationPrecheck.mockResolvedValueOnce({
+      passed: false,
+      control_plane_ns: 'seatunnel-ext',
+      control_plane_sa: 'ops-stx-mgr',
+      items: [
+        {name: 'api_connectivity', level: 'info', passed: true, message: 'API reachable'},
+        {
+          name: 'rbac_app_submit',
+          level: 'warning',
+          passed: false,
+          message: 'lacks batch/jobs',
+        },
+        {name: 'service_account', level: 'info', passed: true, message: 'SA exists'},
+      ],
+    });
+    wrap(
+      <K8sAppTemplateDialog
+        open
+        onOpenChange={() => undefined}
+        onSuccess={() => undefined}
+      />,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId('k8s-app-precheck-btn')).not.toBeDisabled();
+    });
+    fireEvent.click(screen.getByTestId('k8s-app-precheck-btn'));
+    const extFix = await screen.findByTestId('k8s-app-control-plane-remediation');
+    expect(screen.getByTestId('k8s-app-control-plane-identity')).toHaveTextContent(
+      'seatunnel-ext / ops-stx-mgr',
+    );
+    expect(extFix).toHaveTextContent('name: ops-stx-mgr-role');
+    expect(screen.getByTestId('k8s-app-host-detail-link')).toBeInTheDocument();
   });
 });

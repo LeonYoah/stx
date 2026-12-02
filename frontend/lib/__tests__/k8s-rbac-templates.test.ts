@@ -22,13 +22,16 @@ import {
   DEFAULT_SEATUNNEL_APP_SA,
   looksTruncatedK8sToken,
   renderControlPlaneK8sRbacYaml,
+  renderHelmControlPlaneGrantCommand,
   renderK8sCleanupCommand,
   renderK8sExportKubeconfigCommand,
   renderK8sGenerateKubeconfigCommand,
   renderK8sTokenCommand,
+  renderKubectlApplyHeredocCommand,
   renderNamespaceGrantYAML,
   renderSeaTunnelAppRunnerK8sRbacYaml,
   renderSeaTunnelRunnerK8sRbacYaml,
+  sanitizeK8sKubeconfig,
   sanitizeK8sToken,
 } from '../k8s-rbac-templates';
 
@@ -248,6 +251,35 @@ roleRef:
     expect(kcCmd).toContain('create token ops-stx --duration=87600h');
     expect(kcCmd).toContain('certificate-authority-data');
     expect(kcCmd).toContain('namespace: ns-a');
+    expect(kcCmd).toContain('cat <<EOF > stx-kubeconfig.yaml');
+  });
+
+  it('sanitizes terminal-wrapped kubeconfig token and certificate-authority-data without altering clean YAML', () => {
+    const validJwt = `${'a'.repeat(40)}.${'b'.repeat(80)}.${'c'.repeat(60)}`;
+    const caData = 'LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSURDekNDQWZPZ0F3SUJBZ0lCQURBTkJna3Foa2lHOXcwQkFRc0ZBREFWTVJNd0VRWURWUVFERXdwcmRXSmw=';
+    const wrapped = `apiVersion: v1\r\nkind: Config\r\nclusters:\r\n- name: stx\r\n  cluster:\r\n    server: https://10.0.0.1:6443\r\n    certificate-authority-data: ${caData.slice(0, 32)}\r\n${caData.slice(32, 70)}\r\n  ${caData.slice(70)}\r\nusers:\r\n- name: stx-manager\r\n  user:\r\n    token: ${validJwt.slice(0, 45)}\n${validJwt.slice(45, 110)}\n${validJwt.slice(110)}\n---\n`;
+    const cleaned = sanitizeK8sKubeconfig(wrapped);
+    expect(cleaned).toContain(`certificate-authority-data: ${caData}`);
+    expect(cleaned).toContain(`token: ${validJwt}`);
+    expect(cleaned).toContain('\n---\n');
+  });
+
+  it('renders heredoc kubectl apply and deduplicated Helm control-plane grant commands', () => {
+    const applyCmd = renderKubectlApplyHeredocCommand('kind: Role\nmetadata:\n  name: demo');
+    expect(applyCmd).toBe("kubectl apply -f - <<'EOF'\nkind: Role\nmetadata:\n  name: demo\nEOF");
+
+    const helmCmd = renderHelmControlPlaneGrantCommand({
+      releaseNamespace: 'stx-system',
+      targetNamespaces: ['seatunnel-a', 'seatunnel-b', 'seatunnel-a'],
+      includeDeleteRules: true,
+      includeSecretRules: false,
+      includeAppSubmitRules: true,
+    });
+    expect(helmCmd).toContain('helm upgrade stx oci://ghcr.io/leonyoah/charts/stx -n stx-system --reuse-values');
+    expect(helmCmd).toContain('--set "rbac.targetNamespaces={seatunnel-a,seatunnel-b}"');
+    expect(helmCmd).toContain('--set rbac.allowDelete=true');
+    expect(helmCmd).not.toContain('allowSecrets=true');
+    expect(helmCmd).toContain('--set rbac.allowApplication=true');
   });
 
   it('sanitizes wrapped tokens and flags truncated tokens', () => {

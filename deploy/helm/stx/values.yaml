@@ -115,6 +115,7 @@ ingress:
 rbac:
   create: true
   targetNamespaces: []
+  createTargetNamespaces: false
   allowDelete: true
   allowSecrets: false
   allowApplication: false

@@ -877,3 +877,55 @@ func TestChartNotesLocaleAndAccessModes(t *testing.T) {
 		}
 	}
 }
+
+func TestChartCreateTargetNamespaces(t *testing.T) {
+	defaultOut := renderChart(t, "--set", "rbac.targetNamespaces={seatunnel-a,seatunnel-b}")
+	for _, doc := range parseDocs(t, defaultOut) {
+		if doc.Kind == "Namespace" {
+			t.Fatalf("default createTargetNamespaces=false must not render Namespace %q", doc.Metadata.Name)
+		}
+	}
+
+	releaseOnlyOut := renderChart(t, "--set", "rbac.createTargetNamespaces=true")
+	for _, doc := range parseDocs(t, releaseOnlyOut) {
+		if doc.Kind == "Namespace" {
+			t.Fatalf("createTargetNamespaces=true must not render release namespace %q", doc.Metadata.Name)
+		}
+	}
+
+	enabledOut := renderChart(t,
+		"--set", "rbac.createTargetNamespaces=true",
+		"--set", "rbac.targetNamespaces={stx,seatunnel-a,seatunnel-b,seatunnel-a}",
+	)
+	var rendered []string
+	for _, doc := range parseDocs(t, enabledOut) {
+		if doc.Kind != "Namespace" {
+			continue
+		}
+		rendered = append(rendered, doc.Metadata.Name)
+		raw := findDocMap(t, enabledOut, "Namespace", doc.Metadata.Name)
+		if raw == nil {
+			t.Fatalf("failed to load raw Namespace doc %q", doc.Metadata.Name)
+		}
+		meta, _ := raw["metadata"].(map[string]interface{})
+		ann, _ := meta["annotations"].(map[string]interface{})
+		if ann["helm.sh/resource-policy"] != "keep" {
+			t.Fatalf("Namespace %q must carry helm.sh/resource-policy=keep, got %+v", doc.Metadata.Name, ann)
+		}
+	}
+	want := []string{"seatunnel-a", "seatunnel-b"}
+	if !reflect.DeepEqual(rendered, want) {
+		t.Fatalf("rendered target namespaces = %v, want %v", rendered, want)
+	}
+
+	disabledRBACOut := renderChart(t,
+		"--set", "rbac.create=false",
+		"--set", "rbac.createTargetNamespaces=true",
+		"--set", "rbac.targetNamespaces={seatunnel-a}",
+	)
+	for _, doc := range parseDocs(t, disabledRBACOut) {
+		if doc.Kind == "Namespace" {
+			t.Fatalf("rbac.create=false must not render Namespace %q", doc.Metadata.Name)
+		}
+	}
+}

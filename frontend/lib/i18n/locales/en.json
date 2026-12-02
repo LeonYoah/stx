@@ -2868,7 +2868,14 @@
       "restart_failed": "Restart Failed",
       "diagnostics_inspection_batch-delete": "Batch delete",
       "diagnostics_error-group_batch-delete": "Batch delete",
-      "monitoring_alert-instance_batch-delete": "Batch delete"
+      "monitoring_alert-instance_batch-delete": "Batch delete",
+      "ack": "Acknowledge",
+      "close": "Close",
+      "publish": "Publish",
+      "silence": "Silence",
+      "submit": "Submit",
+      "test": "Test",
+      "test_connection": "Test Connection"
     },
     "clientTypes": {
       "cli": "CLI",
@@ -2918,7 +2925,20 @@
       "alert_instance": "Alert",
       "data_retention_settings": "Data Retention",
       "sync_job": "Job Instance",
-      "sync_job_cleanup_settings": "Job Cleanup Settings"
+      "sync_job_cleanup_settings": "Job Cleanup Settings",
+      "agent_endpoint": "Agent Endpoint",
+      "monitoring_alert_instance": "Alert",
+      "monitoring_alert_notification_defaults": "Alert Notification Defaults",
+      "monitoring_alert_policy": "Alert Policy",
+      "monitoring_cluster_rule": "Cluster Alert Rule",
+      "monitoring_cluster_rule_override": "Cluster Rule Override",
+      "monitoring_notification_channel": "Notification Channel",
+      "monitoring_notification_channel_draft": "Notification Channel Draft",
+      "sync_event_channel": "Engine Event Channel",
+      "sync_task": "Sync Task",
+      "sync_task_alert": "Task Alert",
+      "sync_task_permissions": "Task Permissions",
+      "troubleshooting_memory": "Troubleshooting Memory"
     },
     "clusterNodeResourceName": "Node {nodeId} in cluster {clusterId}",
     "clusterNodeWithName": "{clusterName} (Node {nodeId})",

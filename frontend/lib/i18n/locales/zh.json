@@ -2868,7 +2868,14 @@
       "restart_failed": "重启失败",
       "diagnostics_inspection_batch-delete": "批量删除",
       "diagnostics_error-group_batch-delete": "批量删除",
-      "monitoring_alert-instance_batch-delete": "批量删除"
+      "monitoring_alert-instance_batch-delete": "批量删除",
+      "ack": "确认",
+      "close": "关闭",
+      "publish": "发布",
+      "silence": "静默",
+      "submit": "提交",
+      "test": "测试",
+      "test_connection": "测试连接"
     },
     "clientTypes": {
       "cli": "CLI",
@@ -2918,7 +2925,20 @@
       "alert_instance": "告警",
       "data_retention_settings": "数据保留设置",
       "sync_job": "作业实例",
-      "sync_job_cleanup_settings": "作业清理设置"
+      "sync_job_cleanup_settings": "作业清理设置",
+      "agent_endpoint": "Agent 回连地址",
+      "monitoring_alert_instance": "告警",
+      "monitoring_alert_notification_defaults": "告警通知默认设置",
+      "monitoring_alert_policy": "告警策略",
+      "monitoring_cluster_rule": "集群告警规则",
+      "monitoring_cluster_rule_override": "集群告警规则覆盖",
+      "monitoring_notification_channel": "通知渠道",
+      "monitoring_notification_channel_draft": "通知渠道草稿",
+      "sync_event_channel": "引擎事件通道",
+      "sync_task": "同步任务",
+      "sync_task_alert": "任务告警",
+      "sync_task_permissions": "任务权限",
+      "troubleshooting_memory": "排障经验"
     },
     "clusterNodeResourceName": "集群编号 {clusterId} 下的节点 {nodeId}",
     "clusterNodeWithName": "{clusterName}（节点 {nodeId}）",

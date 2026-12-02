@@ -25,13 +25,20 @@ KEEP_CLUSTER=false
 SKIP_LEG_B=false
 CLUSTER_CREATED=false
 EXT_AGENT_PID=""
+VM_PROXY_PID=""
+VM_PROXY_STATE_DIR=""
 TERM_LOG_PID=""
 
 KIND_CLUSTER_NAME="${KIND_CLUSTER_NAME:-stx-helm-ci}"
 HTTP_NODE_PORT="${HTTP_NODE_PORT:-30880}"
 GRPC_NODE_PORT="${GRPC_NODE_PORT:-30890}"
 LEG_A_NS="${LEG_A_NS:-stx}"
+PROXY_SMOKE_NS="${PROXY_SMOKE_NS:-stx-proxy-smoke}"
 LEG_B_NS="${LEG_B_NS:-stx-aio-pg}"
+VM_PROXY_PORT="${VM_PROXY_PORT:-18180}"
+FAKE_PROXY_IMAGE="${FAKE_PROXY_IMAGE:-local.stx.ci/stx/fake-seatunnel-proxy:ci}"
+K8S_PROXY_APP_CODE="ci-k8s-proxy-smoke"
+K8S_PROXY_SHA_ANNOTATION="stx.seatunnel.apache.org/jar-sha256"
 
 TARGET_VERSION="${TARGET_VERSION:-0.0.0-ci.${GITHUB_RUN_NUMBER:-0}}"
 FROM_OCI="${FROM_OCI:-}"
@@ -139,6 +146,13 @@ PRE_AGENT_SHA=""
 LOCAL_HOST_ID=""
 TOKEN_HOST_ID=""
 EXT_HOST_ID=""
+FAKE_JAVA_HOST_BIN=""
+PRE_VM_PROXY_V2_SHA=""
+PRE_VM_PROXY_V3_SHA=""
+PRE_VM_PROXY_PID=""
+PRE_K8S_PROXY_JAR_SHA=""
+PRE_K8S_PROXY_TEMPLATE_SHA=""
+PRE_K8S_PROXY_POD_UID=""
 
 sha256_file() {
   if command -v sha256sum >/dev/null 2>&1; then
@@ -168,6 +182,20 @@ stop_ext_agent() {
     wait "$EXT_AGENT_PID" 2>/dev/null || true
     EXT_AGENT_PID=""
   fi
+}
+
+stop_vm_proxy() {
+  local pid=""
+  if [[ -n "${VM_PROXY_STATE_DIR:-}" && -f "${VM_PROXY_STATE_DIR}/service.pid" ]]; then
+    pid="$(tr -d ' \r\n' <"${VM_PROXY_STATE_DIR}/service.pid" 2>/dev/null || true)"
+    if [[ "$pid" =~ ^[0-9]+$ && "$pid" -gt 0 ]]; then
+      kill "$pid" 2>/dev/null || true
+    fi
+  fi
+  if [[ -n "${VM_PROXY_PID:-}" && "${VM_PROXY_PID}" != "$pid" ]]; then
+    kill "$VM_PROXY_PID" 2>/dev/null || true
+  fi
+  VM_PROXY_PID=""
 }
 
 stop_term_log_stream() {
@@ -200,7 +228,7 @@ collect_k8s_diagnostics() {
     kubectl get secrets -A -o json 2>/dev/null \
       | jq 'del(.items[].data, .items[].stringData)' >"$COLLECT_DIR/k8s-secrets-redacted.json" 2>&1 || true
     local ns
-    for ns in "$LEG_A_NS" "$LEG_B_NS"; do
+    for ns in "$LEG_A_NS" "$PROXY_SMOKE_NS" "$LEG_B_NS"; do
       if kubectl get namespace "$ns" >/dev/null 2>&1; then
         snapshot_namespace_diagnostics "$ns" "$COLLECT_DIR/ns-${ns}"
       fi
@@ -224,6 +252,7 @@ collect_k8s_diagnostics() {
 on_exit() {
   local rc=$?
   stop_term_log_stream || true
+  stop_vm_proxy || true
   stop_ext_agent || true
   stop_webhook_sink || true
   if [[ "$DRY_RUN" != "true" ]]; then
@@ -259,6 +288,7 @@ run_dry_run() {
   [[ -d "$CHART_DIR" ]] || die "chart directory not found: $CHART_DIR"
   [[ "$HTTP_NODE_PORT" =~ ^[0-9]+$ ]] || die "invalid --http-node-port: $HTTP_NODE_PORT"
   [[ "$GRPC_NODE_PORT" =~ ^[0-9]+$ ]] || die "invalid --grpc-node-port: $GRPC_NODE_PORT"
+  [[ "$VM_PROXY_PORT" =~ ^[0-9]+$ ]] || die "invalid VM_PROXY_PORT: $VM_PROXY_PORT"
 
   local kind_cfg="$WORK_DIR/kind-config.yaml"
   write_kind_config "$kind_cfg"
@@ -286,6 +316,7 @@ run_dry_run() {
     --set "grpc.externalAddr=127.0.0.1:${GRPC_NODE_PORT}" \
     --set "localCluster.autoRegister=true" \
     --set "rbac.create=true" \
+    --set "rbac.targetNamespaces={${LEG_A_NS},${PROXY_SMOKE_NS}}" \
     --set "rbac.allowDelete=true" \
     >"$leg_a_yaml"
 
@@ -295,6 +326,8 @@ run_dry_run() {
   grep -q "nodePort: ${HTTP_NODE_PORT}" "$leg_a_yaml" || die "Leg A render missing HTTP nodePort ${HTTP_NODE_PORT}"
   grep -q "nodePort: ${GRPC_NODE_PORT}" "$leg_a_yaml" || die "Leg A render missing gRPC nodePort ${GRPC_NODE_PORT}"
   grep -q "STX_GRPC_EXTERNAL_ADDR" "$leg_a_yaml" || die "Leg A render missing STX_GRPC_EXTERNAL_ADDR"
+  grep -q "namespace: ${LEG_A_NS}" "$leg_a_yaml" || die "Leg A render missing RBAC for namespace ${LEG_A_NS}"
+  grep -q "namespace: ${PROXY_SMOKE_NS}" "$leg_a_yaml" || die "Leg A render missing RBAC for namespace ${PROXY_SMOKE_NS}"
   grep -q "subPath: lib/packages" "$leg_a_yaml" || die "Leg A render missing subPath lib/packages"
   grep -q "subPath: lib/plugins" "$leg_a_yaml" || die "Leg A render missing subPath lib/plugins"
   grep -q "subPath: logs" "$leg_a_yaml" || die "Leg A render missing subPath logs"
@@ -320,6 +353,13 @@ run_dry_run() {
   grep -q "name: stx-postgresql" "$leg_b_yaml" || die "Leg B render missing stx-postgresql"
   grep -q "name: wait-for-postgresql" "$leg_b_yaml" || die "Leg B render missing wait-for-postgresql initContainer"
   grep -q 'value: "postgres"' "$leg_b_yaml" || die "Leg B render missing STX_DATABASE_TYPE=postgres"
+
+  if command -v go >/dev/null 2>&1; then
+    local dry_fake_dir="$WORK_DIR/dry-run-fake-java"
+    write_fake_java_source "$dry_fake_dir"
+    (cd "$dry_fake_dir" && CGO_ENABLED=0 go build -o "$dry_fake_dir/fake-java" .) \
+      || die "dry-run failed to compile embedded fake-java stub"
+  fi
 
   log "dry-run validation passed (target=${TARGET_VER}, registry=${TARGET_IMAGE_REGISTRY}, tag=${TARGET_IMAGE_TAG})"
 }
@@ -658,16 +698,254 @@ wait_for_ext_agent_version() {
   done
 }
 
+write_fake_java_source() {
+  local dir="$1"
+  mkdir -p "$dir"
+  cat >"$dir/go.mod" <<'EOF'
+module fakejava
+
+go 1.21
+EOF
+  cat >"$dir/main.go" <<'EOF'
+package main
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+)
+
+func main() {
+	host := ""
+	port := "18080"
+	jarPath := ""
+	args := os.Args[1:]
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		switch {
+		case strings.HasPrefix(arg, "-Dstx.java.proxy.port="):
+			if v := strings.TrimSpace(strings.TrimPrefix(arg, "-Dstx.java.proxy.port=")); v != "" {
+				port = v
+			}
+		case strings.HasPrefix(arg, "-Dstx.java.proxy.host="):
+			host = strings.TrimSpace(strings.TrimPrefix(arg, "-Dstx.java.proxy.host="))
+		case (arg == "-cp" || arg == "-classpath") && i+1 < len(args):
+			i++
+			for _, elem := range strings.Split(args[i], string(os.PathListSeparator)) {
+				base := filepath.Base(elem)
+				if strings.HasPrefix(base, "stx-java-proxy") && strings.HasSuffix(base, ".jar") {
+					jarPath = elem
+					break
+				}
+			}
+		}
+	}
+	jarSHA := ""
+	if jarPath != "" {
+		raw, err := os.ReadFile(jarPath)
+		if err != nil || len(raw) == 0 {
+			fmt.Fprintf(os.Stderr, "fake-java: failed to read proxy jar %q: %v (len=%d)\n", jarPath, err, len(raw))
+			os.Exit(1)
+		}
+		sum := sha256.Sum256(raw)
+		jarSHA = hex.EncodeToString(sum[:])
+	}
+	payload, _ := json.Marshal(map[string]any{
+		"status":     "ok",
+		"pid":        os.Getpid(),
+		"jar_path":   jarPath,
+		"jar_sha256": jarSHA,
+	})
+	mux := http.NewServeMux()
+	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(payload)
+	})
+	ln, err := net.Listen("tcp", net.JoinHostPort(host, port))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "fake-java: listen failed: %v\n", err)
+		os.Exit(1)
+	}
+	srv := &http.Server{Handler: mux}
+	sigCh := make(chan os.Signal, 2)
+	signal.Notify(sigCh, syscall.SIGTERM, syscall.SIGINT)
+	go func() {
+		<-sigCh
+		_ = srv.Close()
+		os.Exit(0)
+	}()
+	if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {
+		fmt.Fprintf(os.Stderr, "fake-java: serve failed: %v\n", err)
+		os.Exit(1)
+	}
+}
+EOF
+}
+
+build_fake_proxy_artifacts() {
+  require_cmds go docker
+  local ctx="$WORK_DIR/fake-proxy"
+  mkdir -p "$WORK_DIR/bin"
+  write_fake_java_source "$ctx"
+
+  log "building fake-java binary and local proxy stub image ($FAKE_PROXY_IMAGE) ..."
+  (cd "$ctx" && GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o "$ctx/fake-java" .)
+  if [[ "$(go env GOOS)/$(go env GOARCH)" == "linux/amd64" ]]; then
+    cp "$ctx/fake-java" "$WORK_DIR/bin/fake-java"
+  else
+    (cd "$ctx" && CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o "$WORK_DIR/bin/fake-java" .)
+  fi
+  chmod +x "$ctx/fake-java" "$WORK_DIR/bin/fake-java"
+  FAKE_JAVA_HOST_BIN="$WORK_DIR/bin/fake-java"
+
+  cat >"$ctx/Dockerfile" <<EOF
+FROM ${TARGET_IMAGE_REGISTRY}/stx-backend:${TARGET_IMAGE_TAG}
+COPY fake-java /usr/local/bin/java
+RUN chmod +x /usr/local/bin/java
+ENTRYPOINT []
+CMD ["java"]
+EOF
+
+  if docker buildx inspect default >/dev/null 2>&1; then
+    docker buildx build --builder default --load --pull=false --platform linux/amd64 -t "$FAKE_PROXY_IMAGE" "$ctx"
+  else
+    DOCKER_BUILDKIT=0 docker build --pull=false -t "$FAKE_PROXY_IMAGE" "$ctx"
+  fi
+}
+
+wait_for_vm_proxy_health() {
+  local port="$1"
+  local timeout="${2:-30}"
+  local start now
+  start="$(date +%s)"
+  while true; do
+    if curl -fsS --connect-timeout 2 "http://127.0.0.1:${port}/healthz" >/dev/null 2>&1; then
+      return 0
+    fi
+    now="$(date +%s)"
+    ((now - start < timeout)) || return 1
+    sleep 1
+  done
+}
+
+vm_proxy_pid_rotated() {
+  local new_pid="$1"
+  local old_pid="$2"
+  [[ "$new_pid" =~ ^[0-9]+$ && "$new_pid" -gt 0 && "$new_pid" != "$old_pid" ]] && kill -0 "$new_pid" 2>/dev/null
+}
+
+wait_for_k8s_proxy_ready() {
+  local ns="$1"
+  local deploy="$2"
+  local timeout="${3:-90}"
+  local start now dep_json
+  start="$(date +%s)"
+  while true; do
+    dep_json="$(kubectl -n "$ns" get deploy "$deploy" -o json 2>/dev/null || true)"
+    if [[ -n "$dep_json" ]] && jq -e '
+      (.metadata.generation // 0) > 0
+      and (.status.observedGeneration // 0) == .metadata.generation
+      and (.status.updatedReplicas // 0) == 1
+      and (.status.readyReplicas // 0) == 1
+      and (.status.availableReplicas // 0) == 1
+    ' <<<"$dep_json" >/dev/null 2>&1; then
+      return 0
+    fi
+    now="$(date +%s)"
+    ((now - start < timeout)) || return 1
+    sleep 2
+  done
+}
+
+wait_for_k8s_proxy_reconciled() {
+  local ns="$1"
+  local cm="$2"
+  local deploy="$3"
+  local expected_sha="$4"
+  local timeout="${5:-90}"
+  local start now cm_sha tpl_sha
+  start="$(date +%s)"
+  while true; do
+    cm_sha="$(kubectl -n "$ns" get cm "$cm" -o json 2>/dev/null \
+      | jq -r --arg key "$K8S_PROXY_SHA_ANNOTATION" '.metadata.annotations[$key] // empty' 2>/dev/null || true)"
+    tpl_sha="$(kubectl -n "$ns" get deploy "$deploy" -o json 2>/dev/null \
+      | jq -r --arg key "$K8S_PROXY_SHA_ANNOTATION" '.spec.template.metadata.annotations[$key] // empty' 2>/dev/null || true)"
+    if [[ "$cm_sha" == "$expected_sha" && "$tpl_sha" == "$expected_sha" ]]; then
+      return 0
+    fi
+    now="$(date +%s)"
+    if ((now - start >= timeout)); then
+      log "k8s proxy reconcile timeout: cm_sha=${cm_sha:-empty} tpl_sha=${tpl_sha:-empty} want=${expected_sha}"
+      return 1
+    fi
+    sleep 2
+  done
+}
+
+get_k8s_proxy_ready_pod() {
+  local ns="$1"
+  local code="$2"
+  local required_sha="${3:-}"
+  local selector="stx.seatunnel.apache.org/cluster-code=${code},app.kubernetes.io/component=stx-java-proxy"
+  kubectl -n "$ns" get pods -l "$selector" -o json 2>/dev/null | jq -r \
+    --arg key "$K8S_PROXY_SHA_ANNOTATION" \
+    --arg sha "$required_sha" '
+    [
+      .items[]
+      | select(
+          .metadata.deletionTimestamp == null
+          and .status.phase == "Running"
+          and ($sha == "" or ((.metadata.annotations[$key] // "") == $sha))
+          and ([.status.conditions[]? | select(.type == "Ready" and .status == "True")] | length > 0)
+        )
+    ][0]
+    | if . == null then empty else "\(.metadata.name)\t\(.metadata.uid)" end
+  ' 2>/dev/null || true
+}
+
+wait_for_k8s_proxy_ready_pod() {
+  local ns="$1"
+  local code="$2"
+  local required_sha="${3:-}"
+  local timeout="${4:-90}"
+  local start now info
+  start="$(date +%s)"
+  while true; do
+    info="$(get_k8s_proxy_ready_pod "$ns" "$code" "$required_sha")"
+    if [[ -n "$info" ]]; then
+      printf '%s\n' "$info"
+      return 0
+    fi
+    now="$(date +%s)"
+    ((now - start < timeout)) || return 1
+    sleep 2
+  done
+}
+
 run_leg_a() {
-  log "=== Leg A: split + SQLite PVC + local cluster + external VM agent + helm upgrade ($FROM_VER -> $TARGET_VER) ==="
+  log "=== Leg A: split + SQLite PVC + local cluster + external VM agent + proxy auto-upgrade + helm upgrade ($FROM_VER -> $TARGET_VER) ==="
+
+  build_fake_proxy_artifacts
 
   kind_load_images \
     "$FROM_BACKEND_IMAGE" \
     "$FROM_FRONTEND_IMAGE" \
     "${TARGET_IMAGE_REGISTRY}/stx-backend:${TARGET_IMAGE_TAG}" \
-    "${TARGET_IMAGE_REGISTRY}/stx-frontend:${TARGET_IMAGE_TAG}"
+    "${TARGET_IMAGE_REGISTRY}/stx-frontend:${TARGET_IMAGE_TAG}" \
+    "$FAKE_PROXY_IMAGE"
 
   kubectl create namespace "$LEG_A_NS"
+  kubectl create namespace "$PROXY_SMOKE_NS"
+  kubectl -n "$PROXY_SMOKE_NS" create serviceaccount seatunnel-application
 
   helm install stx "$FROM_CHART" -n "$LEG_A_NS" \
     --set "image.registry=${FROM_IMAGE_REGISTRY}" \
@@ -685,6 +963,7 @@ run_leg_a() {
     --set "grpc.externalAddr=127.0.0.1:${GRPC_NODE_PORT}" \
     --set "localCluster.autoRegister=true" \
     --set "rbac.create=true" \
+    --set "rbac.targetNamespaces={${LEG_A_NS},${PROXY_SMOKE_NS}}" \
     --set "rbac.allowDelete=true" \
     --wait --timeout 5m
 
@@ -776,7 +1055,71 @@ run_leg_a() {
   assert_true "common notification channel seeded" [ "$SEEDED_CHANNEL" = "true" ]
   assert_true "common workbench folder seeded" [ "$SEEDED_FOLDER" = "true" ]
 
-  log "Leg A.3: validating agent-endpoint and attaching external VM stx-agent via NodePort ${GRPC_NODE_PORT} ..."
+  log "Leg A.2b: registering K8s Application template in ${PROXY_SMOKE_NS} to stage pre-upgrade companion stx-java-proxy ..."
+  assert_true "RBAC Role created in ${PROXY_SMOKE_NS}" kubectl -n "$PROXY_SMOKE_NS" get role stx-manager
+  assert_true "RBAC RoleBinding created in ${PROXY_SMOKE_NS}" kubectl -n "$PROXY_SMOKE_NS" get rolebinding stx-manager
+
+  jq -nc \
+    --arg name "$K8S_PROXY_APP_CODE" \
+    --arg code "$K8S_PROXY_APP_CODE" \
+    --argjson host_id "$LOCAL_HOST_ID" \
+    --arg ns "$PROXY_SMOKE_NS" \
+    --arg img "$FAKE_PROXY_IMAGE" \
+    '{
+      name: $name,
+      cluster_code: $code,
+      description: "k8s companion proxy upgrade probe",
+      version: "3.1.0",
+      host_id: $host_id,
+      namespace: $ns,
+      access_mode: "in_cluster",
+      image: $img,
+      image_pull_policy: "IfNotPresent",
+      service_account: "seatunnel-application",
+      java_proxy_mode: "managed",
+      java_proxy_jvm_opts: "-Xms32m -Xmx128m"
+    }' >"$WORK_DIR/k8s-app-tpl.json"
+
+  out=""
+  if cli_has cluster k8s-app-template-create && cli_call out cluster k8s-app-template-create --request-file "$WORK_DIR/k8s-app-tpl.json" --confirm >/dev/null 2>&1; then
+    log "created K8s application template via CLI"
+  else
+    out="$(api_call POST "/clusters/kubernetes/application-templates" -H "X-STX-Confirm: true" -d @"$WORK_DIR/k8s-app-tpl.json")"
+    log "created K8s application template via API fallback"
+  fi
+  rm -f "$WORK_DIR/k8s-app-tpl.json"
+
+  local tpl_code
+  tpl_code="$(jq -r '.data.cluster.cluster_code // empty' <<<"$out" 2>/dev/null || true)"
+  [[ -n "$tpl_code" ]] || die "failed to create K8s application template for proxy smoke: $out"
+  K8S_PROXY_APP_CODE="$tpl_code"
+
+  local k8s_proxy_deploy="stx-java-proxy-${K8S_PROXY_APP_CODE}"
+  local k8s_proxy_cm="stx-java-proxy-jar-${K8S_PROXY_APP_CODE}"
+  assert_true "pre-upgrade K8s companion proxy Deployment ready" \
+    wait_for_k8s_proxy_ready "$PROXY_SMOKE_NS" "$k8s_proxy_deploy" 90
+
+  PRE_K8S_PROXY_JAR_SHA="$(kubectl -n "$PROXY_SMOKE_NS" get cm "$k8s_proxy_cm" -o json 2>/dev/null \
+    | jq -r --arg key "$K8S_PROXY_SHA_ANNOTATION" '.metadata.annotations[$key] // empty' 2>/dev/null || true)"
+  PRE_K8S_PROXY_TEMPLATE_SHA="$(kubectl -n "$PROXY_SMOKE_NS" get deploy "$k8s_proxy_deploy" -o json 2>/dev/null \
+    | jq -r --arg key "$K8S_PROXY_SHA_ANNOTATION" '.spec.template.metadata.annotations[$key] // empty' 2>/dev/null || true)"
+
+  local pre_k8s_pod_info pre_k8s_pod_name pre_k8s_pod_jar_sha
+  pre_k8s_pod_info="$(wait_for_k8s_proxy_ready_pod "$PROXY_SMOKE_NS" "$K8S_PROXY_APP_CODE" "" 60)" \
+    || die "pre-upgrade K8s companion proxy ready pod not found"
+  IFS=$'\t' read -r pre_k8s_pod_name PRE_K8S_PROXY_POD_UID <<<"$pre_k8s_pod_info"
+  assert_true "pre-upgrade K8s companion proxy jar ConfigMap annotation present" [ -n "$PRE_K8S_PROXY_JAR_SHA" ]
+  assert_true "pre-upgrade K8s companion proxy pod UID recorded" [ -n "$PRE_K8S_PROXY_POD_UID" ]
+  if [[ "$FROM_MODE" == "local-base" ]]; then
+    assert_true "pre-upgrade K8s companion proxy jar differs from target (local-base)" \
+      [ "$PRE_K8S_PROXY_JAR_SHA" != "$EXPECTED_PROXY_V3_SHA" ]
+  fi
+  pre_k8s_pod_jar_sha="$(kubectl -n "$PROXY_SMOKE_NS" exec "$pre_k8s_pod_name" -- sha256sum /opt/stx-proxy/stx-java-proxy.jar 2>/dev/null | awk '{print $1}')" || pre_k8s_pod_jar_sha=""
+  assert_true "pre-upgrade K8s companion proxy mounted jar matches ConfigMap sha256" \
+    [ "$pre_k8s_pod_jar_sha" = "$PRE_K8S_PROXY_JAR_SHA" ]
+  log "pre-upgrade K8s companion proxy ready: pod=${pre_k8s_pod_name} uid=${PRE_K8S_PROXY_POD_UID} jar_sha=${PRE_K8S_PROXY_JAR_SHA:0:12}"
+
+  log "Leg A.3: validating agent-endpoint and attaching external VM stx-agent + stx-java-proxy via NodePort ${GRPC_NODE_PORT} ..."
   local ep_resp=""
   if cli_has host agent-endpoint get && cli_call ep_resp host agent-endpoint get >/dev/null 2>&1; then
     log "queried agent-endpoint via CLI"
@@ -799,10 +1142,47 @@ run_leg_a() {
   [[ -n "$EXT_HOST_ID" ]] || die "failed to create bare_metal host for external agent"
 
   local agent_dir="$WORK_DIR/ext-agent"
-  mkdir -p "$agent_dir/bin" "$agent_dir/conf" "$agent_dir/logs" "$agent_dir/packages" "$agent_dir/seatunnel"
+  mkdir -p "$agent_dir/bin" "$agent_dir/conf" "$agent_dir/lib" "$agent_dir/logs" "$agent_dir/packages" "$agent_dir/seatunnel"
   extract_file_from_image "$FROM_BACKEND_IMAGE" "/opt/stx/lib/agent/stx-agent-linux-amd64" "$agent_dir/bin/stx-agent" \
     || die "failed to extract FROM stx-agent binary from $FROM_BACKEND_IMAGE"
   chmod +x "$agent_dir/bin/stx-agent"
+
+  printf 'stx-helm-smoke-vm-pre-proxy-v2-%s\n' "$FROM_VER" >"$agent_dir/lib/stx-java-proxy-v2.jar"
+  printf 'stx-helm-smoke-vm-pre-proxy-v3-%s\n' "$FROM_VER" >"$agent_dir/lib/stx-java-proxy-v3.jar"
+  PRE_VM_PROXY_V2_SHA="$(sha256_file "$agent_dir/lib/stx-java-proxy-v2.jar")"
+  PRE_VM_PROXY_V3_SHA="$(sha256_file "$agent_dir/lib/stx-java-proxy-v3.jar")"
+  assert_true "pre-upgrade VM proxy-v2.jar differs from target" [ "$PRE_VM_PROXY_V2_SHA" != "$EXPECTED_PROXY_V2_SHA" ]
+  assert_true "pre-upgrade VM proxy-v3.jar differs from target" [ "$PRE_VM_PROXY_V3_SHA" != "$EXPECTED_PROXY_V3_SHA" ]
+
+  local vm_proxy_inst_id
+  vm_proxy_inst_id="$(printf '%s' "${agent_dir}/seatunnel" | sha256_stdin | cut -c1-12)"
+  VM_PROXY_STATE_DIR="${agent_dir}/logs/stx-java-proxy/instances/${vm_proxy_inst_id}"
+  mkdir -p "$VM_PROXY_STATE_DIR"
+
+  VM_PROXY_PID="$(
+    cd "$agent_dir" || exit 1
+    sh -c 'log="$1"; shift; "$@" >>"$log" 2>&1 </dev/null & echo $!' sh \
+      "${VM_PROXY_STATE_DIR}/service.log" \
+      "$FAKE_JAVA_HOST_BIN" \
+      "-Dstx.java.proxy.host=127.0.0.1" \
+      "-Dstx.java.proxy.port=${VM_PROXY_PORT}" \
+      "-DSEATUNNEL_HOME=${agent_dir}/seatunnel" \
+      "-Dstx.java.proxy.seatunnel.home=${agent_dir}/seatunnel" \
+      -cp "${agent_dir}/lib/stx-java-proxy-v3.jar" \
+      io.github.leonyoah.stx.proxy.StxJavaProxyApplication
+  )"
+  [[ "$VM_PROXY_PID" =~ ^[0-9]+$ && "$VM_PROXY_PID" -gt 0 ]] || die "failed to start VM stx-java-proxy stub"
+  PRE_VM_PROXY_PID="$VM_PROXY_PID"
+  printf '%s\n' "$PRE_VM_PROXY_PID" >"${VM_PROXY_STATE_DIR}/service.pid"
+  printf '%s\n' "$VM_PROXY_PORT" >"${VM_PROXY_STATE_DIR}/service.port"
+
+  assert_true "pre-upgrade VM stx-java-proxy stub healthy on port ${VM_PROXY_PORT}" \
+    wait_for_vm_proxy_health "$VM_PROXY_PORT" 30
+  local pre_vm_proxy_health
+  pre_vm_proxy_health="$(curl -fsS "http://127.0.0.1:${VM_PROXY_PORT}/healthz" 2>/dev/null || echo '{}')"
+  assert_true "pre-upgrade VM stx-java-proxy loaded pre-upgrade v3 jar" \
+    jq_check "$pre_vm_proxy_health" --arg sha "$PRE_VM_PROXY_V3_SHA" --argjson pid "$PRE_VM_PROXY_PID" \
+      '.status == "ok" and .jar_sha256 == $sha and .pid == $pid'
 
   cat >"$agent_dir/conf/config.yaml" <<EOF
 agent:
@@ -828,7 +1208,11 @@ seatunnel:
   package_dir: "${agent_dir}/packages"
 EOF
 
-  "$agent_dir/bin/stx-agent" --config "$agent_dir/conf/config.yaml" >"$agent_dir/logs/stdout.log" 2>&1 &
+  (
+    cd "$agent_dir" || exit 1
+    export STX_JAVA_PROXY_HOME="$agent_dir"
+    exec "$agent_dir/bin/stx-agent" --config "$agent_dir/conf/config.yaml"
+  ) >"$agent_dir/logs/stdout.log" 2>&1 &
   EXT_AGENT_PID=$!
   assert_true "external VM stx-agent connects and reports online" wait_for_ext_agent_online "$EXT_HOST_ID" 90
 
@@ -843,6 +1227,7 @@ EOF
     --set "image.registry=${TARGET_IMAGE_REGISTRY}" \
     --set "image.tag=${TARGET_IMAGE_TAG}" \
     --set "image.pullPolicy=IfNotPresent" \
+    --set "rbac.targetNamespaces={${LEG_A_NS},${PROXY_SMOKE_NS}}" \
     --wait --timeout 5m
 
   kubectl -n "$LEG_A_NS" rollout status deploy/stx-backend --timeout=240s
@@ -870,6 +1255,41 @@ EOF
   assert_true "container stx-agent-linux-amd64 sha256 matches dist/releases" [ "$got_agent" = "$EXPECTED_AGENT_SHA" ]
   assert_true "container stx-agent-linux-amd64 refreshed across upgrade" [ "$got_agent" != "$PRE_AGENT_SHA" ]
 
+  log "Leg A.4b: verifying K8s companion stx-java-proxy auto-reconciled across helm upgrade ..."
+  assert_true "RBAC Role preserved in ${PROXY_SMOKE_NS} after helm upgrade" \
+    kubectl -n "$PROXY_SMOKE_NS" get role stx-manager
+  assert_true "RBAC RoleBinding preserved in ${PROXY_SMOKE_NS} after helm upgrade" \
+    kubectl -n "$PROXY_SMOKE_NS" get rolebinding stx-manager
+
+  assert_true "K8s companion proxy ConfigMap and PodTemplate jar-sha256 auto-reconciled to target" \
+    wait_for_k8s_proxy_reconciled "$PROXY_SMOKE_NS" "$k8s_proxy_cm" "$k8s_proxy_deploy" "$EXPECTED_PROXY_V3_SHA" 90
+  assert_true "K8s companion proxy Deployment rollout completed" \
+    kubectl -n "$PROXY_SMOKE_NS" rollout status "deploy/${k8s_proxy_deploy}" --timeout=90s
+
+  local post_k8s_cm_sha post_k8s_tpl_sha post_k8s_pod_info post_k8s_pod_name post_k8s_pod_uid post_k8s_pod_jar_sha
+  post_k8s_cm_sha="$(kubectl -n "$PROXY_SMOKE_NS" get cm "$k8s_proxy_cm" -o json 2>/dev/null \
+    | jq -r --arg key "$K8S_PROXY_SHA_ANNOTATION" '.metadata.annotations[$key] // empty' 2>/dev/null || true)"
+  post_k8s_tpl_sha="$(kubectl -n "$PROXY_SMOKE_NS" get deploy "$k8s_proxy_deploy" -o json 2>/dev/null \
+    | jq -r --arg key "$K8S_PROXY_SHA_ANNOTATION" '.spec.template.metadata.annotations[$key] // empty' 2>/dev/null || true)"
+  assert_true "K8s companion proxy ConfigMap jar-sha256 equals target v3 jar" \
+    [ "$post_k8s_cm_sha" = "$EXPECTED_PROXY_V3_SHA" ]
+  assert_true "K8s companion proxy Deployment PodTemplate jar-sha256 equals target v3 jar" \
+    [ "$post_k8s_tpl_sha" = "$EXPECTED_PROXY_V3_SHA" ]
+
+  post_k8s_pod_info="$(wait_for_k8s_proxy_ready_pod "$PROXY_SMOKE_NS" "$K8S_PROXY_APP_CODE" "$EXPECTED_PROXY_V3_SHA" 90)" || post_k8s_pod_info=""
+  assert_true "K8s companion proxy ready pod with target jar-sha256 found" [ -n "$post_k8s_pod_info" ]
+  if [[ -n "$post_k8s_pod_info" ]]; then
+    IFS=$'\t' read -r post_k8s_pod_name post_k8s_pod_uid <<<"$post_k8s_pod_info"
+    if [[ "$PRE_K8S_PROXY_JAR_SHA" != "$EXPECTED_PROXY_V3_SHA" || "$PRE_K8S_PROXY_TEMPLATE_SHA" != "$EXPECTED_PROXY_V3_SHA" ]]; then
+      assert_true "K8s companion proxy Pod recreated across helm upgrade" \
+        [ "$post_k8s_pod_uid" != "$PRE_K8S_PROXY_POD_UID" ]
+    fi
+    post_k8s_pod_jar_sha="$(kubectl -n "$PROXY_SMOKE_NS" exec "$post_k8s_pod_name" -- sha256sum /opt/stx-proxy/stx-java-proxy.jar 2>/dev/null | awk '{print $1}')" || post_k8s_pod_jar_sha=""
+    assert_true "K8s companion proxy Pod /opt/stx-proxy/stx-java-proxy.jar sha256 matches target v3 jar" \
+      [ "$post_k8s_pod_jar_sha" = "$EXPECTED_PROXY_V3_SHA" ]
+    log "post-upgrade K8s companion proxy verified: pod=${post_k8s_pod_name} uid=${post_k8s_pod_uid} jar_sha=${post_k8s_pod_jar_sha:0:12}"
+  fi
+
   assert_true "external VM agent reconnected after backend upgrade" wait_for_fleet_agent_online "$EXT_HOST_ID" 90
 
   local su_status=""
@@ -883,7 +1303,16 @@ EOF
   local rollout_out=""
   assert_true "self-upgrade rollout-agents completes" \
     cli_call rollout_out self-upgrade rollout-agents --confirm --wait --timeout 4m
+  printf '%s\n' "$rollout_out" >"$COLLECT_DIR/leg-a-rollout-agents.json"
   assert_true "agent rollout task succeeded" jq_check "$rollout_out" '.data.status == "succeeded"'
+  assert_true "agent rollout StepProxy succeeded" \
+    jq_check "$rollout_out" '[.data.steps[]? | select(.code=="proxy")][0].status == "succeeded"'
+  assert_true "external VM node proxy_status==updated" \
+    jq_check "$rollout_out" --argjson id "$EXT_HOST_ID" \
+      '[.data.agent_nodes[]? | select(.host_id==$id)][0].proxy_status == "updated"'
+  assert_true "external VM node proxy_restart==restarted" \
+    jq_check "$rollout_out" --argjson id "$EXT_HOST_ID" \
+      '[.data.agent_nodes[]? | select(.host_id==$id)][0].proxy_restart == "restarted"'
   assert_true "external VM agent reports target version $TARGET_VER" \
     wait_for_ext_agent_version "$EXT_HOST_ID" "$TARGET_VER" 60
 
@@ -896,7 +1325,38 @@ EOF
   upgraded_agent_sha="$(sha256_file "$agent_dir/bin/stx-agent")"
   assert_true "host stx-agent binary sha256 matches dist/releases after rollout" [ "$upgraded_agent_sha" = "$EXPECTED_AGENT_SHA" ]
 
+  local bak_vm_v2_sha bak_vm_v3_sha post_vm_v2_sha post_vm_v3_sha
+  assert_true "host stx-java-proxy-v2.jar.bak created" [ -f "$agent_dir/lib/stx-java-proxy-v2.jar.bak" ]
+  assert_true "host stx-java-proxy-v3.jar.bak created" [ -f "$agent_dir/lib/stx-java-proxy-v3.jar.bak" ]
+  bak_vm_v2_sha="$(sha256_file "$agent_dir/lib/stx-java-proxy-v2.jar.bak" 2>/dev/null || true)"
+  bak_vm_v3_sha="$(sha256_file "$agent_dir/lib/stx-java-proxy-v3.jar.bak" 2>/dev/null || true)"
+  assert_true "host stx-java-proxy-v2.jar.bak preserves pre-upgrade content" [ "$bak_vm_v2_sha" = "$PRE_VM_PROXY_V2_SHA" ]
+  assert_true "host stx-java-proxy-v3.jar.bak preserves pre-upgrade content" [ "$bak_vm_v3_sha" = "$PRE_VM_PROXY_V3_SHA" ]
+
+  post_vm_v2_sha="$(sha256_file "$agent_dir/lib/stx-java-proxy-v2.jar" 2>/dev/null || true)"
+  post_vm_v3_sha="$(sha256_file "$agent_dir/lib/stx-java-proxy-v3.jar" 2>/dev/null || true)"
+  assert_true "host stx-java-proxy-v2.jar sha256 matches dist/releases after rollout" [ "$post_vm_v2_sha" = "$EXPECTED_PROXY_V2_SHA" ]
+  assert_true "host stx-java-proxy-v3.jar sha256 matches dist/releases after rollout" [ "$post_vm_v3_sha" = "$EXPECTED_PROXY_V3_SHA" ]
+
+  local post_vm_proxy_pid new_pid_json post_vm_proxy_health
+  post_vm_proxy_pid="$(tr -d ' \r\n' <"${VM_PROXY_STATE_DIR}/service.pid" 2>/dev/null || true)"
+  assert_true "host VM stx-java-proxy restarted with a new PID" \
+    vm_proxy_pid_rotated "$post_vm_proxy_pid" "$PRE_VM_PROXY_PID"
+  assert_true "host VM stx-java-proxy healthy on port ${VM_PROXY_PORT} after hot restart" \
+    wait_for_vm_proxy_health "$VM_PROXY_PORT" 30
+  new_pid_json="0"
+  [[ "$post_vm_proxy_pid" =~ ^[0-9]+$ ]] && new_pid_json="$post_vm_proxy_pid"
+  post_vm_proxy_health="$(curl -fsS "http://127.0.0.1:${VM_PROXY_PORT}/healthz" 2>/dev/null || echo '{}')"
+  assert_true "host VM stx-java-proxy serves new v3 jar and new PID after hot restart" \
+    jq_check "$post_vm_proxy_health" \
+      --arg sha "$EXPECTED_PROXY_V3_SHA" \
+      --argjson old_pid "$PRE_VM_PROXY_PID" \
+      --argjson new_pid "$new_pid_json" \
+      '.status == "ok" and .jar_sha256 == $sha and .pid == $new_pid and .pid != $old_pid'
+
   snapshot_namespace_diagnostics "$LEG_A_NS" "$COLLECT_DIR/leg-a-post-upgrade"
+  snapshot_namespace_diagnostics "$PROXY_SMOKE_NS" "$COLLECT_DIR/leg-a-proxy-smoke"
+  stop_vm_proxy
   stop_ext_agent
 }
 
@@ -904,6 +1364,7 @@ run_leg_b() {
   log "=== Leg B: allInOne + built-in PostgreSQL + SIGTERM graceful exit ==="
 
   helm uninstall stx -n "$LEG_A_NS" --wait || true
+  kubectl delete namespace "$PROXY_SMOKE_NS" --wait=true --timeout=120s || true
   kubectl delete namespace "$LEG_A_NS" --wait=true --timeout=120s || true
 
   local pg_image="postgres:16-alpine"
@@ -1004,7 +1465,7 @@ main() {
     exit 0
   fi
 
-  require_cmds curl jq python3 docker kind kubectl helm base64
+  require_cmds curl jq python3 go docker kind kubectl helm base64
   mkdir -p "$COLLECT_DIR"
 
   prepare_cli_and_release_hashes

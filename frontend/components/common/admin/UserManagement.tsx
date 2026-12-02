@@ -69,6 +69,7 @@ import {
   DetailHost,
   DirtyCloseDialog,
   TableCard,
+  TruncatedText,
   WorkspaceHeader,
   useBeforeUnload,
   useDetailNarrow,
@@ -723,7 +724,7 @@ export function UserManagement() {
                   </span>
                   {user.is_admin ? (
                     <Badge variant='default'>
-                      {t('admin.userManagement.isAdmin')}
+                      <TruncatedText text={t('admin.userManagement.isAdmin')} />
                     </Badge>
                   ) : (
                     <Badge variant='secondary'>User</Badge>
@@ -869,16 +870,24 @@ export function UserManagement() {
                     <Badge
                       variant={drawerUser.is_active ? 'default' : 'secondary'}
                     >
-                      {drawerUser.is_active
-                        ? t('common.enabled')
-                        : t('common.disabled')}
+                      <TruncatedText
+                        text={
+                          drawerUser.is_active
+                            ? t('common.enabled')
+                            : t('common.disabled')
+                        }
+                      />
                     </Badge>
                     <Badge
                       variant={drawerUser.is_admin ? 'default' : 'outline'}
                     >
-                      {drawerUser.is_admin
-                        ? t('admin.userManagement.isAdmin')
-                        : 'User'}
+                      <TruncatedText
+                        text={
+                          drawerUser.is_admin
+                            ? t('admin.userManagement.isAdmin')
+                            : 'User'
+                        }
+                      />
                     </Badge>
                   </div>
                   <dl className={layout.detailKvGrid}>

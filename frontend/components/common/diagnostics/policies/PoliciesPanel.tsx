@@ -556,7 +556,7 @@ export function PoliciesPanel({
                           Invalid badge + reason line: the backend returns a code + value; the message is rendered via i18n here. */}
                       {p.invalid_reason ? (
                         <Badge tone='danger' size='sm'>
-                          {t('invalidBadge')}
+                          <TruncatedText text={t('invalidBadge')} />
                         </Badge>
                       ) : null}
                     </div>

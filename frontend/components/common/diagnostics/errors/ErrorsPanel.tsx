@@ -206,6 +206,9 @@ export function ErrorsPanel({
     pageAllSelected,
     pageSomeSelected,
   } = usePagedSelection(pageGroupIds);
+  useEffect(() => {
+    setCheckedIds(new Set());
+  }, [clusterId, setCheckedIds]);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [deleteResult, setDeleteResult] = useState<string | null>(null);
@@ -226,13 +229,30 @@ export function ErrorsPanel({
       setDeleteResult(
         t('batchDeleteResult', {deleted: data.deleted, skipped: data.skipped}),
       );
-      await loadGroups();
+      const lastPage = Math.max(
+        1,
+        Math.ceil((groupTotal - data.deleted) / PAGE_SIZE),
+      );
+      if (page > lastPage) {
+        setPage(lastPage);
+      } else {
+        await loadGroups();
+      }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : t('deleteError'));
     } finally {
       setDeleteBusy(false);
     }
-  }, [checkedIds, handleCloseDetail, loadGroups, selectedGroupId, setCheckedIds, t]);
+  }, [
+    checkedIds,
+    groupTotal,
+    handleCloseDetail,
+    loadGroups,
+    page,
+    selectedGroupId,
+    setCheckedIds,
+    t,
+  ]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

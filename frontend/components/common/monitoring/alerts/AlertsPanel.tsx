@@ -512,9 +512,7 @@ export function AlertsPanel({
 
   const [deleteOpen, setDeleteOpen] = useState(false);
   const runDelete = useCallback(async () => {
-    const targetIds = rows
-      .filter((a) => selected.has(a.alert_id))
-      .map((a) => a.alert_id);
+    const targetIds = Array.from(selected);
     if (targetIds.length === 0) {
       return;
     }
@@ -535,7 +533,7 @@ export function AlertsPanel({
     } finally {
       setBatchBusy(false);
     }
-  }, [rows, selected, setSelected]);
+  }, [selected, setSelected]);
 
   const hasActiveFilter = Boolean(
     status || severity || clusterId || scope !== 'all',

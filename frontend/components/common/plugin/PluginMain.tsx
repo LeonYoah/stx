@@ -15,11 +15,6 @@
  * limitations under the License.
  */
 
-/**
- * Plugin Marketplace Main Component
- * 插件市场主组件
- */
-
 'use client';
 
 import {useState, useEffect, useCallback, useMemo, useRef} from 'react';
@@ -63,10 +58,12 @@ import {
   DownloadCloud,
   AlertTriangle,
 } from 'lucide-react';
-import {motion, useReducedMotion} from 'motion/react';
+import {AnimatePresence, motion, useReducedMotion} from 'motion/react';
+import {motionTokens} from '@/components/arc/lib/motion-tokens';
 import {
   WorkspaceHeader,
   StatPillsBar,
+  SegmentedPanelTransition,
   ModuleNavTabs,
   type StatPillItem,
 } from '@/components/common/layout';
@@ -131,7 +128,6 @@ import {
   type MarketplaceSelectionState,
 } from '@/components/common/marketplace';
 
-
 interface InstallDialogContext {
   plugin: Plugin;
   version: string;
@@ -162,10 +158,8 @@ function pluginClusterInstallKey(name: string, version: string): string {
   return `${name}:${version}`;
 }
 
-/**
- * Plugin Marketplace Main Component
- * 插件市场主组件
- */
+const PLUGIN_TAB_ORDER = ['available', 'local', 'custom'] as const;
+
 export function PluginMain() {
   const t = useTranslations();
   const reduceMotion = useReducedMotion() ?? false;
@@ -182,22 +176,16 @@ export function PluginMain() {
     'table',
   );
 
-  // Data state / 数据状态
   const [plugins, setPlugins] = useState<Plugin[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [refreshingConnectors, setRefreshingConnectors] = useState(false);
   const [catalogRefreshedAt, setCatalogRefreshedAt] = useState<string>('');
-  // 目录来源：seed 表示官方 Maven 不可用、回退内置清单，下载可能失败。
-  // Catalog source: seed means Maven unavailable / bundled fallback; downloads may fail.
   const [catalogSource, setCatalogSource] = useState<PluginListSource | null>(
     null,
   );
   const [error, setError] = useState<string | null>(null);
 
-  // Filter state / 过滤状态
-  // ?q= 预填搜索词：工作台「集群缺少连接器」弹窗跳过来时直接定位到对应插件。
-  // ?q= pre-fills the search so the workbench "connector missing" dialog lands on the matching plugin.
   const searchParams = useSearchParams();
   const [searchKeyword, setSearchKeyword] = useState(
     () => searchParams?.get('q')?.trim() ?? '',
@@ -208,23 +196,18 @@ export function PluginMain() {
   const [activeTab, setActiveTab] = useState<'available' | 'local' | 'custom'>(
     'available',
   );
-  // 用户手动改过版本后，不再被默认集群 / packages 推荐覆盖。
-  // After a manual version pick, do not overwrite with cluster / packages defaults.
   const userOverrideVersionRef = useRef(false);
   const {packages, loading: packagesLoading} = usePackages();
   const defaultPackageVersion = useMemo(
     () => resolveSeatunnelVersion(packages),
     [packages],
   );
-  // 用于解析默认版本的集群列表（含偏好 / 唯一默认集群）。
-  // Cluster list used to resolve default version (preferred / sole default).
   const [preferenceClusters, setPreferenceClusters] = useState<ClusterInfo[]>(
     [],
   );
   const [preferenceClustersLoaded, setPreferenceClustersLoaded] =
     useState(false);
 
-  // Local plugins state / 本地插件状态
   const [localPlugins, setLocalPlugins] = useState<LocalPlugin[]>([]);
   const [localPluginsLoading, setLocalPluginsLoading] = useState(false);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
@@ -236,17 +219,13 @@ export function PluginMain() {
   >(new Set());
   const [isDeletingLocalPlugin, setIsDeletingLocalPlugin] = useState(false);
 
-  // Local plugins pagination state / 本地插件分页状态
   const [localPluginsPage, setLocalPluginsPage] = useState(1);
   const [localPluginsPageSize, setLocalPluginsPageSize] = useState(10);
 
-  // Dialog state / 对话框状态
   const [selectedPlugin, setSelectedPlugin] = useState<Plugin | null>(null);
   const [isDetailOpen, setIsDetailOpen] = useState(false);
   const [isInstallOpen, setIsInstallOpen] = useState(false);
   const [installContext, setInstallContext] = useState<InstallDialogContext | null>(null);
-  // AC11：本安装弹窗会话是否发生过下载/安装/卸载。
-  // AC11: whether this install-dialog session mutated (download/install/uninstall).
   const installDialogMutatedRef = useRef(false);
   const [selectedProfileKeysByPlugin, setSelectedProfileKeysByPlugin] = useState<Record<string, string[]>>({});
   const [isBatchProfileDialogOpen, setIsBatchProfileDialogOpen] = useState(false);
@@ -256,21 +235,15 @@ export function PluginMain() {
   >({});
   const [batchProfileLoading, setBatchProfileLoading] = useState(false);
   const [activeBatchProfileTab, setActiveBatchProfileTab] = useState('');
-  // AC16：'selected' 时一次选 profile 并应用到所有待下载项；'all' 为一键下载全部。
-  // AC16: 'selected' applies one profile pick to all pending downloads; 'all' is download-all.
   const [batchProfilePurpose, setBatchProfilePurpose] = useState<'all' | 'selected'>(
     'all',
   );
   const [pendingSelectedDownloads, setPendingSelectedDownloads] = useState<
     Plugin[] | null
   >(null);
-  // AC10：记录失败批次动作，便于「重试失败项」真正重跑。
-  // AC10: remember failed batch action so retry re-executes those items.
   const [batchFailedKind, setBatchFailedKind] = useState<
     'download-available' | 'delete-local' | 'uninstall-local' | null
   >(null);
-  // 可用插件多选与失败项集合提前声明，供上方批量回调闭包使用。
-  // Declare available multi-select + failed ids early for batch callbacks above.
   const [selectedAvailablePlugins, setSelectedAvailablePlugins] = useState<
     Set<string>
   >(new Set());
@@ -281,7 +254,6 @@ export function PluginMain() {
     names: string[];
   }>(null);
 
-  // Download state / 下载状态
   const [downloadingPlugins, setDownloadingPlugins] = useState<Set<string>>(
     new Set(),
   );
@@ -290,32 +262,24 @@ export function PluginMain() {
   );
   const [isDownloadingAll, setIsDownloadingAll] = useState(false);
 
-  // Active downloads state / 活动下载状态
   const [activeDownloads, setActiveDownloads] = useState<
     PluginDownloadProgress[]
   >([]);
 
-  // Batch selection state / 批量选择状态
   const [selectedLocalPlugins, setSelectedLocalPlugins] = useState<Set<string>>(
     new Set(),
   );
   const [isBatchInstallOpen, setIsBatchInstallOpen] = useState(false);
 
   const lastLoadedAvailableQueryRef = useRef<string | null>(null);
-  // 已提示过的失败下载，避免轮询重复 toast。
-  // Already-notified failed downloads to avoid toast spam while polling.
   const notifiedFailedDownloadsRef = useRef<Set<string>>(new Set());
   const notifiedDependencyFailuresRef = useRef<Set<string>>(new Set());
 
-  // Plugin installation status per cluster / 每个集群的插件安装状态
-  // Map: pluginName:version -> { clusterId -> InstalledPlugin }
   const [pluginClusterStatus, setPluginClusterStatus] = useState<
     Map<string, Map<number, InstalledPlugin>>
   >(new Map());
   const [clusters, setClusters] = useState<ClusterInfo[]>([]);
 
-  // 默认集群版本：唯一集群或本地偏好；无明确默认则不用集群版本。
-  // Preferred cluster version: sole cluster or stored preference; skip when ambiguous.
   const preferredClusterVersion = useMemo(() => {
     const preferredId = resolvePreferredClusterId(preferenceClusters);
     if (preferredId == null) {
@@ -325,13 +289,9 @@ export function PluginMain() {
     return String(cluster?.version || '').trim();
   }, [preferenceClusters]);
 
-  // 版本优先级：默认集群版本 > 最新本地安装包 > 最新可用版本。
-  // Version priority: preferred cluster version > newest local package > newest catalog version.
   const resolvedDefaultVersion =
     preferredClusterVersion || defaultPackageVersion || '';
 
-  // 下拉选项合并本地安装包、目录版本与当前选中/集群版本。
-  // Merge local packages, catalog versions, and active cluster/selection versions into dropdown options.
   const versionOptions = useMemo(
     () =>
       resolveSelectableSeatunnelVersions(packages, [
@@ -341,10 +301,6 @@ export function PluginMain() {
     [packages, selectedVersion, preferredClusterVersion],
   );
 
-  /**
-   * Load available plugins
-   * 加载可用插件列表
-   */
   const buildAvailableQueryKey = useCallback(
     (version: string) => `${version || 'default'}`,
     [],
@@ -377,8 +333,6 @@ export function PluginMain() {
     return filtered;
   }, [filterCategory, plugins, searchKeyword]);
 
-  // 下载进度映射：key -> progress 百分比数值 (0-100)
-  // Download progress mapping: key -> progress percentage (0-100)
   const downloadProgressMap = useMemo(() => {
     const map = new Map<string, number>();
     for (const d of activeDownloads) {
@@ -391,8 +345,6 @@ export function PluginMain() {
 
   const loadPlugins = useCallback(
     async (options?: {force?: boolean}) => {
-      // 必须带明确版本请求，禁止空 version 触发后端 DefaultVersion(2.3.12) 锁死 UI。
-      // Always request with an explicit version; never let empty version lock UI to backend DefaultVersion.
       const requestVersion =
         selectedVersion || resolvedDefaultVersion || '';
       if (!requestVersion) {
@@ -422,8 +374,6 @@ export function PluginMain() {
         lastLoadedAvailableQueryRef.current = buildAvailableQueryKey(
           result.version || requestVersion,
         );
-        // 不再用响应 version 覆盖选中项，避免后端兜底抢跑覆盖推荐 / 集群版本。
-        // Do not overwrite selection from response.version (avoids backend fallback racing defaults).
 
         if (
           shouldShowSeedCatalogNotice(result.source) &&
@@ -465,10 +415,6 @@ export function PluginMain() {
     ],
   );
 
-  /**
-   * 合并下载中集合：内容不变时复用旧 Set，避免无意义重渲染。
-   * Merge downloading set; reuse previous Set when membership is unchanged.
-   */
   const mergeDownloadingPlugins = useCallback(
     (
       prev: Set<string>,
@@ -548,10 +494,6 @@ export function PluginMain() {
     [t],
   );
 
-  /**
-   * 轻量轮询：只拉活动下载与本地落盘，不打集群安装态、不闪 loading。
-   * Lightweight poll: active downloads + local disk only; skip cluster status and loading flash.
-   */
   const pollActiveDownloads = useCallback(async () => {
     try {
       const [localResult, downloadsResult] = await Promise.all([
@@ -638,14 +580,9 @@ export function PluginMain() {
     }
   }, [mergeDownloadingPlugins, notifyDependencyFailures, t]);
 
-  /**
-   * Load local downloaded plugins and their cluster installation status
-   * 加载本地已下载插件列表及其集群安装状态
-   */
   const loadLocalPlugins = useCallback(async () => {
     setLocalPluginsLoading(true);
     try {
-      // Load local plugins, active downloads, and clusters in parallel / 并行加载本地插件、活动下载和集群
       const [localResult, downloadsResult, clustersResult] = await Promise.all([
         PluginService.listLocalPlugins(),
         PluginService.listActiveDownloads(),
@@ -654,8 +591,6 @@ export function PluginMain() {
 
       setLocalPlugins(localResult || []);
       notifyDependencyFailures(localResult || []);
-      // 用已下载产物上的画像覆盖会话映射，保证安装预填与下载时选择一致。
-      // Overlay in-memory profiles with artifact metadata so install prefills match download-time picks.
       setSelectedProfileKeysByPlugin((prev) =>
         mergeArtifactProfilesIntoMemory(prev, localResult || []),
       );
@@ -664,19 +599,14 @@ export function PluginMain() {
       );
       setDownloadedPlugins(downloadedKeys);
       setActiveDownloads(downloadsResult || []);
-      // 同步偏好集群列表，保持默认版本解析与本地 Tab 数据一致。
-      // Keep preference clusters in sync with local-tab fetch for default version resolution.
       setPreferenceClusters(clustersResult?.clusters ?? []);
       setPreferenceClustersLoaded(true);
 
-      // Filter available clusters / 过滤可用集群
       const availableClusters = (clustersResult?.clusters || []).filter(
         (c: ClusterInfo) => c.status === 'running' || c.status === 'stopped',
       );
       setClusters(availableClusters);
 
-      // 下载失败时主动 toast（请求本身只表示入队成功，真正失败在异步任务里）。
-      // Surface async download failures; the download API only means the job was queued.
       for (const item of downloadsResult || []) {
         if (item.status !== 'failed') {
           continue;
@@ -703,7 +633,6 @@ export function PluginMain() {
         mergeDownloadingPlugins(prev, downloadsResult, downloadedKeys),
       );
 
-      // Load installed plugins for each cluster / 加载每个集群的已安装插件
       const statusMap = new Map<string, Map<number, InstalledPlugin>>();
       await Promise.all(
         availableClusters.map(async (cluster: ClusterInfo) => {
@@ -722,7 +651,6 @@ export function PluginMain() {
               statusMap.get(statusKey)!.set(cluster.id, plugin);
             }
           } catch {
-            // Ignore errors / 忽略错误
           }
         }),
       );
@@ -780,8 +708,6 @@ export function PluginMain() {
         return false;
       }
 
-      // AC16：批量选中下载只弹一次共享画像；一键全部仍按插件 Tab 分别确认。
-      // AC16: selected batch picks shared profiles once; download-all keeps per-plugin tabs.
       const uiPlugins =
         purpose === 'selected' ? [requiredPlugins[0]] : requiredPlugins;
 
@@ -881,7 +807,6 @@ export function PluginMain() {
     ],
   );
 
-  /** Run selected-plugin downloads with optional shared profile map (AC10/AC16). */
   const runBatchDownloadAvailable = useCallback(
     async (
       toProcess: Plugin[],
@@ -955,8 +880,6 @@ export function PluginMain() {
 
   const handleConfirmBatchProfileDownload = useCallback(async () => {
     if (batchProfilePurpose === 'selected' && pendingSelectedDownloads) {
-      // AC16：一次勾选的 profile 应用到所有需要画像的待下载项。
-      // AC16: apply the one profile pick to every pending item that needs profiles.
       const sourceName = batchProfilePlugins[0]?.name;
       const sharedKeys = normalizeProfileKeys(
         sourceName ? selectedProfileKeysByPlugin[sourceName] : [],
@@ -1027,8 +950,6 @@ export function PluginMain() {
     [],
   );
 
-  // 稳定下载完成回调身份，避免 InstallPluginDialog effect 因 inline 函数自激重入。
-  // Stable download-complete callback so InstallPluginDialog effects do not self-reenter on identity churn.
   const handleInstallDownloadComplete = useCallback(() => {
     installDialogMutatedRef.current = true;
     void loadLocalPlugins();
@@ -1038,8 +959,6 @@ export function PluginMain() {
     installDialogMutatedRef.current = true;
   }, []);
 
-  // 预加载集群列表，用于解析默认版本（不依赖「本地插件」Tab）。
-  // Prefetch clusters to resolve default version (independent of local-plugins tab).
   useEffect(() => {
     void ClusterService.getClusters({current: 1, size: 100})
       .then((result) => {
@@ -1053,8 +972,6 @@ export function PluginMain() {
       });
   }, []);
 
-  // 自动填充默认版本：优先默认集群，否则 packages 推荐；用户手选后不再覆盖。
-  // Auto-fill default version: preferred cluster first, else packages recommended; stop after user pick.
   useEffect(() => {
     if (userOverrideVersionRef.current) {
       return;
@@ -1083,8 +1000,6 @@ export function PluginMain() {
     if (activeTab !== 'available') {
       return;
     }
-    // 等默认版本解析完成后再拉列表，避免空 version 抢跑。
-    // Wait until default version is resolved before loading available plugins.
     if (!preferenceClustersLoaded) {
       return;
     }
@@ -1106,8 +1021,6 @@ export function PluginMain() {
     selectedVersion,
   ]);
 
-  // 预加载本地下载、失败进度与集群安装量，供「在线可用」卡片与「本地插件」表共用。
-  // Preload local downloads, failures, and cluster install counts for both available cards and the local table.
   useEffect(() => {
     if (!selectedVersion) {
       return;
@@ -1115,15 +1028,12 @@ export function PluginMain() {
     void loadLocalPlugins();
   }, [selectedVersion, loadLocalPlugins]);
 
-  // Load local plugins when switching to local tab / 切换到本地插件标签时加载
   useEffect(() => {
     if (activeTab === 'local') {
       loadLocalPlugins();
     }
   }, [activeTab, loadLocalPlugins]);
 
-  // 有下载中任务时轻量轮询进度（不限本地 Tab）；避免全量 loadLocalPlugins 拖动详情/列表闪烁。
-  // Lightweight progress poll while downloads run; avoid full loadLocalPlugins flashing detail/list UI.
   useEffect(() => {
     const hasDownloading =
       activeDownloads.some((d) => d.status === 'downloading') ||
@@ -1139,20 +1049,12 @@ export function PluginMain() {
     return () => clearInterval(interval);
   }, [activeDownloads, downloadingPlugins, pollActiveDownloads]);
 
-  /**
-   * Handle search
-   * 处理搜索
-   */
   const handleSearch = () => {
     if (activeTab === 'local') {
       setLocalPluginsPage(1);
     }
   };
 
-  /**
-   * Handle refresh
-   * 处理刷新
-   */
   const handleRefresh = () => {
     if (activeTab === 'local') {
       loadLocalPlugins();
@@ -1197,10 +1099,6 @@ export function PluginMain() {
     }
   };
 
-  /**
-   * 获取本地插件已安装到的集群列表
-   * Get clusters where a local plugin is installed
-   */
   const getInstalledClustersForLocalPlugin = useCallback(
     (plugin: LocalPlugin) => {
       const clusterStatusMap = pluginClusterStatus.get(
@@ -1222,22 +1120,12 @@ export function PluginMain() {
     [getInstalledClustersForLocalPlugin, pluginToDelete],
   );
 
-  /**
-   * 打开本地插件删除确认对话框
-   * Open local plugin deletion dialog
-   */
   const openDeleteLocalPluginDialog = useCallback((plugin: LocalPlugin) => {
     setPluginToDelete(plugin);
-    // 删除本地文件默认不卸载集群插件，避免误删运行环境资产。
-    // Local deletion does not uninstall cluster plugins by default to avoid accidental runtime asset removal.
     setDeleteUninstallClusterIds(new Set());
     setDeleteDialogOpen(true);
   }, []);
 
-  /**
-   * 处理删除对话框开关状态变化
-   * Handle delete dialog open state changes
-   */
   const handleDeleteDialogOpenChange = useCallback(
     (open: boolean) => {
       if (isDeletingLocalPlugin && !open) {
@@ -1252,10 +1140,6 @@ export function PluginMain() {
     [isDeletingLocalPlugin],
   );
 
-  /**
-   * 切换删除前是否从某个集群卸载插件
-   * Toggle whether to uninstall the plugin from one cluster before deletion
-   */
   const handleToggleDeleteUninstallCluster = useCallback(
     (clusterId: number, checked: boolean) => {
       setDeleteUninstallClusterIds((prev) => {
@@ -1271,10 +1155,6 @@ export function PluginMain() {
     [],
   );
 
-  /**
-   * 切换删除对话框中的全部已安装集群
-   * Toggle all installed clusters in the deletion dialog
-   */
   const handleToggleAllDeleteUninstallClusters = useCallback(
     (checked: boolean) => {
       if (!checked) {
@@ -1289,10 +1169,6 @@ export function PluginMain() {
     [deleteDialogInstalledClusters],
   );
 
-  /**
-   * 处理删除本地插件以及可选的集群卸载
-   * Handle delete local plugin and optional cluster uninstalls
-   */
   const handleDeleteLocalPlugin = async () => {
     if (!pluginToDelete) {
       return;
@@ -1302,8 +1178,6 @@ export function PluginMain() {
     try {
       const selectedClusterIds = Array.from(deleteUninstallClusterIds);
       if (selectedClusterIds.length > 0) {
-        // 先卸载集群插件，成功后再删除本地文件，避免本地文件已删但集群卸载失败。
-        // Uninstall from clusters first, then delete local files to avoid losing local files when cluster uninstall fails.
         await Promise.all(
           selectedClusterIds.map((clusterId) =>
             PluginService.uninstallPlugin(clusterId, pluginToDelete.name),
@@ -1323,7 +1197,6 @@ export function PluginMain() {
           : t('plugin.deleteSuccess'),
       );
       await loadLocalPlugins();
-      // Also remove from downloadedPlugins set / 同时从已下载集合中移除
       setDownloadedPlugins((prev) => {
         const next = new Set(prev);
         next.delete(pluginDownloadKey(pluginToDelete.name, pluginToDelete.version));
@@ -1341,10 +1214,6 @@ export function PluginMain() {
     }
   };
 
-  /**
-   * Format file size
-   * 格式化文件大小
-   */
   const formatFileSize = (bytes: number): string => {
     if (bytes === 0) {
       return '0 B';
@@ -1355,10 +1224,6 @@ export function PluginMain() {
     return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
   };
 
-  /**
-   * Get filtered local plugins
-   * 获取过滤后的本地插件
-   */
   const getFilteredLocalPlugins = useCallback(() => {
     return localPlugins.filter((plugin) => {
       if (searchKeyword) {
@@ -1384,10 +1249,6 @@ export function PluginMain() {
     });
   }, [localPlugins, searchKeyword, filterCategory, selectedVersion]);
 
-  /**
-   * Get paginated local plugins
-   * 获取分页后的本地插件
-   */
   const getPaginatedLocalPlugins = useCallback(() => {
     const filtered = getFilteredLocalPlugins();
     const startIndex = (localPluginsPage - 1) * localPluginsPageSize;
@@ -1395,24 +1256,15 @@ export function PluginMain() {
     return filtered.slice(startIndex, endIndex);
   }, [getFilteredLocalPlugins, localPluginsPage, localPluginsPageSize]);
 
-  /**
-   * Get total pages for local plugins
-   * 获取本地插件总页数
-   */
   const getLocalPluginsTotalPages = useCallback(() => {
     const filtered = getFilteredLocalPlugins();
     return Math.ceil(filtered.length / localPluginsPageSize);
   }, [getFilteredLocalPlugins, localPluginsPageSize]);
 
-  // Reset page when filters change / 过滤条件变化时重置页码
   useEffect(() => {
     setLocalPluginsPage(1);
   }, [searchKeyword, filterCategory, selectedVersion]);
 
-  /**
-   * Handle select all local plugins
-   * 处理全选本地插件
-   */
   const handleSelectAllLocalPlugins = (checked: boolean) => {
     if (checked) {
       const filteredPlugins = getFilteredLocalPlugins();
@@ -1492,8 +1344,6 @@ export function PluginMain() {
       },
       isItemSelectable: (item) => !item.id.startsWith('download-'),
     }),
-    // handleSelectAllLocalPlugins is a stable function declaration in this component body.
-    // handleSelectAllLocalPlugins 为本组件内函数声明，依赖可省略。
     // eslint-disable-next-line react-hooks/exhaustive-deps -- select-all closes over latest filtered locals
     [selectedLocalPlugins],
   );
@@ -1520,7 +1370,6 @@ export function PluginMain() {
     [t],
   );
 
-  /** Batch download selected available plugins (skip ready/busy). / 批量下载可用插件（跳过已就绪/下载中）。 */
   const handleBatchDownloadAvailable = useCallback(
     async (idsOverride?: ReadonlySet<string>) => {
       const selectedIds = idsOverride ?? selectedAvailablePlugins;
@@ -1545,8 +1394,6 @@ export function PluginMain() {
         );
       }
 
-      // AC16：选中项含 JDBC 等时先弹一次 profile，再应用到所有待下载项。
-      // AC16: when selection includes JDBC etc., pick profiles once then apply to all pending.
       const needingProfile = toProcess.filter(requiresProfileSelection);
       if (needingProfile.length > 0) {
         setPendingSelectedDownloads(toProcess);
@@ -1571,7 +1418,6 @@ export function PluginMain() {
     ],
   );
 
-  /** AC10: re-execute only previously failed available downloads. */
   const handleRetryFailedAvailableDownloads = useCallback(async () => {
     if (batchFailedKind !== 'download-available' || batchFailedIds.size === 0) {
       return;
@@ -1596,8 +1442,6 @@ export function PluginMain() {
       toast.info(t('marketplaceUi.batchAllSkipped'));
       return;
     }
-    // Reuse BatchInstallDialog via local selection bridge.
-    // 借本地批量安装对话框：把已下载的可用项映射进选中集合。
     const keys = new Set(ready.map((p) => `${p.name}:${p.version}`));
     setSelectedLocalPlugins(keys);
     setIsBatchInstallOpen(true);
@@ -1689,7 +1533,6 @@ export function PluginMain() {
     void loadLocalPlugins();
   }, [batchConfirm, loadLocalPlugins, pluginClusterStatus, t]);
 
-  /** AC10: re-run only failed local delete/uninstall via confirm dialog. */
   const handleRetryFailedLocalBatch = useCallback(() => {
     if (
       (batchFailedKind !== 'delete-local' &&
@@ -1708,10 +1551,6 @@ export function PluginMain() {
     });
   }, [batchFailedIds, batchFailedKind]);
 
-  /**
-   * Get selected plugins for batch install
-   * 获取批量安装的选中插件
-   */
   const getSelectedPluginsForBatchInstall = (): Plugin[] => {
     return localPlugins
       .filter((p) => selectedLocalPlugins.has(`${p.name}:${p.version}`))
@@ -1733,35 +1572,21 @@ export function PluginMain() {
       });
   };
 
-  /**
-   * Handle view plugin detail
-   * 处理查看插件详情
-   */
   const handleViewDetail = useCallback((plugin: Plugin) => {
     setSelectedPlugin(plugin);
     setIsDetailOpen(true);
   }, []);
 
-  /**
-   * Clear all filters
-   * 清除所有过滤条件
-   */
   const handleClearFilters = () => {
     setSearchKeyword('');
     setFilterCategory('all');
   };
 
-  /**
-   * Handle install plugin
-   * 处理安装插件
-   */
   const handleInstallPlugin = (plugin: Plugin) => {
     const pluginVersion = selectedVersion || plugin.version;
     const localArtifact = localPlugins.find(
       (item) => item.name === plugin.name && item.version === pluginVersion,
     );
-    // 优先用下载产物上记录的画像，否则用会话勾选；都没有则引导先在下载时选。
-    // Prefer artifact-recorded profiles, else session picks; if neither, guide download-time selection.
     const selectedProfileKeys = resolveInstallProfileKeys({
       artifactKeys: localArtifact?.selected_profile_keys,
       memoryKeys: getSelectedProfileKeysForPlugin(plugin.name),
@@ -1773,8 +1598,6 @@ export function PluginMain() {
         toast.info(t('plugin.selectScenarioFirst'));
         return;
       }
-      // 产物在但缺画像：仍打开安装弹窗，让用户在确认步骤补选。
-      // Artifact exists without profiles: still open install so the user can fill the confirm step.
       toast.info(t('plugin.confirmProfilesBeforeInstall'));
     }
 
@@ -1790,10 +1613,6 @@ export function PluginMain() {
     );
   };
 
-  /**
-   * Handle download plugin
-   * 处理下载插件到 Control Plane
-   */
   const handleDownloadPlugin = async (plugin: Plugin, profileKeys?: string[]) => {
     const pluginVersion = selectedVersion || plugin.version;
     const downloadKey = pluginDownloadKey(plugin.name, pluginVersion);
@@ -1810,8 +1629,6 @@ export function PluginMain() {
 
     setSelectedProfileKeysForPlugin(plugin.name, selectedProfileKeys);
 
-    // seed 目录只是内置清单，Maven 可能尚无构件；先警告再继续入队。
-    // Seed catalog is a bundled list only — Maven may lack artifacts; warn then queue.
     if (shouldShowSeedCatalogNotice(catalogSource)) {
       toast.warning(t('plugin.downloadOnSeedWarning'), {
         description: t('plugin.downloadOnSeedWarningDesc'),
@@ -1821,8 +1638,6 @@ export function PluginMain() {
 
     try {
       setDownloadingPlugins((prev) => new Set(prev).add(downloadKey));
-      // 允许同一插件再次失败时重新提示。
-      // Allow re-notifying if the same plugin fails again.
       notifiedFailedDownloadsRef.current.delete(downloadKey);
 
       await PluginService.downloadPlugin(
@@ -1847,10 +1662,6 @@ export function PluginMain() {
     }
   };
 
-  /**
-   * Handle download all plugins
-   * 处理一键下载所有插件
-   */
   const handleDownloadAllPlugins = async () => {
     const requiredPlugins = plugins.filter(requiresProfileSelection);
     if (requiredPlugins.length > 0) {
@@ -1860,11 +1671,6 @@ export function PluginMain() {
     await executeDownloadAllPlugins();
   };
 
-  // Count plugins by category is no longer needed since all are connectors
-  // 不再需要按分类统计，因为所有插件都是连接器
-
-  // 失败下载映射：在线卡片与本地表共享同一套失败语义；无 error/message 时写入兜底文案，避免 Boolean('') 误判为未失败。
-  // Failed-download map shared by cards and the local table; store a fallback when error/message are empty so Boolean('') cannot hide failure.
   const failedDownloadMap = useMemo(() => {
     const map = new Map<string, string>();
     for (const item of activeDownloads) {
@@ -1883,8 +1689,6 @@ export function PluginMain() {
     return map;
   }, [activeDownloads, t]);
 
-  // 已安装集群数量：供在线卡片展示安装量，语义与本地表一致。
-  // Installed cluster counts for available cards; same meaning as the local table.
   const installedClusterCountMap = useMemo(() => {
     const map = new Map<string, number>();
     for (const [key, clusterMap] of pluginClusterStatus.entries()) {
@@ -1904,7 +1708,6 @@ export function PluginMain() {
     return formatDateTimeTz(date);
   }, []);
 
-  // 胶囊状态栏数据项 / Stat pills items data model
   const statItems: StatPillItem[] = useMemo(() => {
     const downloadingCount = activeDownloads.filter(
       (d) => d.status === 'downloading',
@@ -1941,7 +1744,6 @@ export function PluginMain() {
     ];
   }, [activeDownloads, getFilteredLocalPlugins, t, total]);
 
-  /** Local + active-download catalog items for MorphCatalog. / 本地与活动下载的 MorphCatalog 条目。 */
   const localCatalogItems: MarketplaceCatalogItem[] = useMemo(() => {
     const downloadRows: MarketplaceCatalogItem[] = activeDownloads
       .filter((d) => d.status === 'downloading' || d.status === 'failed')
@@ -2017,8 +1819,6 @@ export function PluginMain() {
           plugin.category,
         );
         const IconComponent = semanticIcon.icon;
-        // AC12：本地卡片可点标题/眼睛打开详情（与可用列表一致）。
-        // AC12: local cards open detail via title/Eye like the available list.
         const catalogPlugin = plugins.find((item) => item.name === plugin.name);
         const pluginForDetail: Plugin = {
           name: plugin.name,
@@ -2038,8 +1838,6 @@ export function PluginMain() {
           title: plugin.name,
           subtitle: `v${plugin.version}`,
           onOpen: () => handleViewDetail(pluginForDetail),
-          // e2e：本地行/卡稳定 testid（plugin-local-row-*）。
-          // e2e: stable local row/card test ids (plugin-local-row-*).
           testIds: {
             row: `plugin-local-row-${plugin.name}-${plugin.version}`,
             card: `plugin-local-row-${plugin.name}-${plugin.version}`,
@@ -2075,8 +1873,6 @@ export function PluginMain() {
                 : t('plugin.notInstalled'),
             tone: installedClusters.length > 0 ? 'ok' : 'muted',
           },
-          // 仅有已装集群时才渲染堆叠；空堆叠也会输出「未安装」，会与 status 列重复。
-          // Only render the stack when clusters exist — empty stack also prints「未安装」and duplicates status.
           aside:
             installedClusters.length > 0 ? (
               <InstalledClusterStack
@@ -2098,8 +1894,6 @@ export function PluginMain() {
                   ? String(installedClusters.length)
                   : t('plugin.notInstalled'),
             },
-            // 展示下载时绑定的场景，便于安装前核对产物画像。
-            // Show download-time profiles bound to the artifact for pre-install review.
             ...((plugin.selected_profile_keys || []).length > 0
               ? [
                   {
@@ -2117,8 +1911,6 @@ export function PluginMain() {
               className='h-8 rounded-md text-xs'
               onClick={(e) => {
                 e.stopPropagation();
-                // 本地安装入口始终带上产物画像，供弹窗预填后再确认。
-                // Local manage entry always passes artifact profiles for dialog prefill + confirm.
                 openInstallDialog(
                   pluginForDetail,
                   plugin.version,
@@ -2169,7 +1961,6 @@ export function PluginMain() {
       animate='visible'
       variants={containerVariants}
     >
-      {/* Header / 页面头部 */}
       <motion.div variants={itemVariants}>
         <WorkspaceHeader
           icon={<Puzzle className='h-5 w-5 text-primary' />}
@@ -2228,7 +2019,6 @@ export function PluginMain() {
         />
       </motion.div>
 
-      {/* Error display / 错误显示 */}
       {error && (
         <Card className='border-destructive bg-destructive/5'>
           <CardContent className='p-3 text-sm text-destructive'>
@@ -2247,17 +2037,28 @@ export function PluginMain() {
             }
           />
 
-          <div className='flex flex-wrap items-center gap-2'>
-            {activeTab === 'available' && catalogRefreshedAt && (
-              <span className='hidden text-xs text-muted-foreground sm:inline-block'>
-                {t('plugin.catalogRefreshedAt')}:{' '}
-                {formatCatalogRefreshedAt(catalogRefreshedAt)}
-              </span>
-            )}
+          <div className='relative flex flex-wrap items-center gap-2'>
+            <AnimatePresence initial={false} mode='popLayout'>
+              {activeTab === 'available' && catalogRefreshedAt ? (
+                <motion.span
+                  key='catalog-refreshed-at'
+                  initial={{opacity: 0, x: reduceMotion ? 0 : 4}}
+                  animate={{opacity: 1, x: 0}}
+                  exit={{opacity: 0, x: reduceMotion ? 0 : 4}}
+                  transition={{
+                    duration: 0.12,
+                    ease: [...motionTokens.ease.standard],
+                  }}
+                  className='hidden text-xs text-muted-foreground sm:inline-block'
+                >
+                  {t('plugin.catalogRefreshedAt')}:{' '}
+                  {formatCatalogRefreshedAt(catalogRefreshedAt)}
+                </motion.span>
+              ) : null}
+            </AnimatePresence>
           </div>
         </div>
 
-        {/* 工具栏第二行：高密度过滤栏 / Toolbar Row 2: Compact Filter Bar */}
         <div className='p-3 sm:p-3.5 border-b bg-muted/5 flex flex-wrap items-center gap-2.5'>
           <div className='flex-1 min-w-[180px] max-w-sm'>
             <Input
@@ -2270,7 +2071,6 @@ export function PluginMain() {
             />
           </div>
 
-          {/* Version selector / 版本选择器 */}
           <Select
             value={selectedVersion}
             onValueChange={(value) => {
@@ -2290,7 +2090,6 @@ export function PluginMain() {
             </SelectContent>
           </Select>
 
-          {/* Category selector / 分类选择器 */}
           <Select value={filterCategory} onValueChange={setFilterCategory}>
             <SelectTrigger className='w-[140px] h-8 text-xs' data-testid='plugin-category-select'>
               <SelectValue placeholder={t('plugin.category.all')} />
@@ -2308,7 +2107,6 @@ export function PluginMain() {
             </SelectContent>
           </Select>
 
-          {/* Mirror selector (only in available tab) / 镜像源选择器（仅在线可用标签页展示） */}
           {activeTab === 'available' && (
             <Select
               value={selectedMirror}
@@ -2342,20 +2140,29 @@ export function PluginMain() {
             </Button>
           )}
 
-          {/* 列表计数与表格/卡片切换收进过滤栏右端，不再单列一行工具栏。
-              List count and the table/card toggle live at the end of the
-              filter row instead of a standalone toolbar row. */}
-          <div className='ml-auto flex items-center gap-2.5'>
-            {activeTab !== 'custom' ? (
-              <span className='text-xs text-muted-foreground'>
-                {t('marketplaceUi.itemCount', {
-                  count:
-                    activeTab === 'available'
-                      ? filteredAvailablePlugins.length
-                      : getFilteredLocalPlugins().length,
-                })}
-              </span>
-            ) : null}
+          <div className='relative ml-auto flex items-center gap-2.5'>
+            <AnimatePresence initial={false} mode='popLayout'>
+              {activeTab !== 'custom' ? (
+                <motion.span
+                  key='plugin-item-count'
+                  initial={{opacity: 0, x: reduceMotion ? 0 : 4}}
+                  animate={{opacity: 1, x: 0}}
+                  exit={{opacity: 0, x: reduceMotion ? 0 : 4}}
+                  transition={{
+                    duration: 0.12,
+                    ease: [...motionTokens.ease.standard],
+                  }}
+                  className='text-xs text-muted-foreground'
+                >
+                  {t('marketplaceUi.itemCount', {
+                    count:
+                      activeTab === 'available'
+                        ? filteredAvailablePlugins.length
+                        : getFilteredLocalPlugins().length,
+                  })}
+                </motion.span>
+              ) : null}
+            </AnimatePresence>
             <MarketplaceViewToggle
               viewMode={
                 activeTab === 'local' ? localViewMode : availableViewMode
@@ -2367,11 +2174,15 @@ export function PluginMain() {
           </div>
         </div>
 
-        {/* 内容展示区 / Content display area */}
-        <CardContent className='space-y-4 p-4'>
-          {activeTab === 'available' && (
-            <>
+        <CardContent className='p-4'>
+          <SegmentedPanelTransition
+            activeKey={activeTab}
+            order={PLUGIN_TAB_ORDER}
+            panelClassName='space-y-4'
+          >
+            {activeTab === 'available' ? (
               <PluginGrid
+                key='available'
                 plugins={filteredAvailablePlugins}
                 loading={loading}
                 error={error}
@@ -2435,125 +2246,121 @@ export function PluginMain() {
                   </>
                 }
               />
-            </>
-          )}
-
-          {activeTab === 'local' && (
-            <>
-              <MarketplaceMorphCatalog
-                items={localCatalogItems}
-                viewMode={localViewMode}
-                loading={
-                  localPluginsLoading &&
-                  localPlugins.length === 0 &&
-                  activeDownloads.length === 0
-                }
-                selection={localSelection}
-                bulkActions={
-                  <>
-                    <Button
-                      type='button'
-                      size='sm'
-                      className='h-8 rounded-md text-xs'
-                      data-testid='plugin-local-batch-install'
-                      onClick={() => setIsBatchInstallOpen(true)}
-                    >
-                      <CheckSquare className='mr-1.5 size-3.5' />
-                      {t('marketplaceUi.batchInstall')}
-                    </Button>
-                    <Button
-                      type='button'
-                      size='sm'
-                      variant='outline'
-                      className='h-8 rounded-md text-xs'
-                      data-testid='plugin-local-batch-uninstall'
-                      onClick={() => {
-                        const ids = Array.from(selectedLocalPlugins);
-                        const names = ids.map((id) => id.split(':')[0]);
-                        setBatchConfirm({
-                          kind: 'uninstall-local',
-                          ids,
-                          names,
-                        });
-                      }}
-                    >
-                      {t('marketplaceUi.batchUninstall')}
-                    </Button>
-                    <Button
-                      type='button'
-                      size='sm'
-                      variant='destructive'
-                      className='h-8 rounded-md text-xs'
-                      data-testid='plugin-local-batch-delete'
-                      onClick={() => {
-                        const ids = Array.from(selectedLocalPlugins);
-                        const names = ids.map((id) => id.split(':')[0]);
-                        setBatchConfirm({
-                          kind: 'delete-local',
-                          ids,
-                          names,
-                        });
-                      }}
-                    >
-                      <Trash2 className='mr-1.5 size-3.5' />
-                      {t('marketplaceUi.batchDelete')}
-                    </Button>
-                    {batchFailedIds.size > 0 &&
-                    (batchFailedKind === 'delete-local' ||
-                      batchFailedKind === 'uninstall-local') ? (
+            ) : activeTab === 'local' ? (
+              <>
+                <MarketplaceMorphCatalog
+                  key='local'
+                  items={localCatalogItems}
+                  viewMode={localViewMode}
+                  loading={
+                    localPluginsLoading &&
+                    localPlugins.length === 0 &&
+                    activeDownloads.length === 0
+                  }
+                  selection={localSelection}
+                  bulkActions={
+                    <>
                       <Button
                         type='button'
                         size='sm'
-                        variant='secondary'
                         className='h-8 rounded-md text-xs'
-                        data-testid='plugin-local-batch-retry'
-                        onClick={handleRetryFailedLocalBatch}
+                        data-testid='plugin-local-batch-install'
+                        onClick={() => setIsBatchInstallOpen(true)}
                       >
-                        {t('marketplaceUi.batchRetryFailed')}
+                        <CheckSquare className='mr-1.5 size-3.5' />
+                        {t('marketplaceUi.batchInstall')}
                       </Button>
-                    ) : null}
-                  </>
-                }
-                empty={
-                  <div className='space-y-1 text-center'>
-                    <HardDrive className='mx-auto mb-2 size-10 opacity-50' />
-                    <p>{t('plugin.noDownloadedPlugins')}</p>
-                    <p className='text-xs'>{t('plugin.downloadFromAvailable')}</p>
-                  </div>
-                }
-                data-testid='plugin-local-catalog'
-              />
-              {getFilteredLocalPlugins().length > 0 && (
-                <Pagination
-                  currentPage={localPluginsPage}
-                  totalPages={getLocalPluginsTotalPages()}
-                  pageSize={localPluginsPageSize}
-                  totalItems={getFilteredLocalPlugins().length}
-                  onPageChange={setLocalPluginsPage}
-                  onPageSizeChange={(size) => {
-                    setLocalPluginsPageSize(size);
-                    setLocalPluginsPage(1);
-                  }}
-                  pageSizeOptions={[10, 20, 50, 100]}
+                      <Button
+                        type='button'
+                        size='sm'
+                        variant='outline'
+                        className='h-8 rounded-md text-xs'
+                        data-testid='plugin-local-batch-uninstall'
+                        onClick={() => {
+                          const ids = Array.from(selectedLocalPlugins);
+                          const names = ids.map((id) => id.split(':')[0]);
+                          setBatchConfirm({
+                            kind: 'uninstall-local',
+                            ids,
+                            names,
+                          });
+                        }}
+                      >
+                        {t('marketplaceUi.batchUninstall')}
+                      </Button>
+                      <Button
+                        type='button'
+                        size='sm'
+                        variant='destructive'
+                        className='h-8 rounded-md text-xs'
+                        data-testid='plugin-local-batch-delete'
+                        onClick={() => {
+                          const ids = Array.from(selectedLocalPlugins);
+                          const names = ids.map((id) => id.split(':')[0]);
+                          setBatchConfirm({
+                            kind: 'delete-local',
+                            ids,
+                            names,
+                          });
+                        }}
+                      >
+                        <Trash2 className='mr-1.5 size-3.5' />
+                        {t('marketplaceUi.batchDelete')}
+                      </Button>
+                      {batchFailedIds.size > 0 &&
+                      (batchFailedKind === 'delete-local' ||
+                        batchFailedKind === 'uninstall-local') ? (
+                        <Button
+                          type='button'
+                          size='sm'
+                          variant='secondary'
+                          className='h-8 rounded-md text-xs'
+                          data-testid='plugin-local-batch-retry'
+                          onClick={handleRetryFailedLocalBatch}
+                        >
+                          {t('marketplaceUi.batchRetryFailed')}
+                        </Button>
+                      ) : null}
+                    </>
+                  }
+                  empty={
+                    <div className='space-y-1 text-center'>
+                      <HardDrive className='mx-auto mb-2 size-10 opacity-50' />
+                      <p>{t('plugin.noDownloadedPlugins')}</p>
+                      <p className='text-xs'>{t('plugin.downloadFromAvailable')}</p>
+                    </div>
+                  }
+                  data-testid='plugin-local-catalog'
                 />
-              )}
-            </>
-          )}
-
-          {activeTab === 'custom' && (
-            <div className='space-y-4'>
-              <div className='rounded-xl border border-dashed border-border/60 py-12 text-center'>
-                <Upload className='mx-auto mb-4 size-12 text-muted-foreground opacity-60' />
-                <p className='text-sm text-muted-foreground'>
-                  {t('marketplaceUi.customComingSoon')}
-                </p>
+                {getFilteredLocalPlugins().length > 0 && (
+                  <Pagination
+                    currentPage={localPluginsPage}
+                    totalPages={getLocalPluginsTotalPages()}
+                    pageSize={localPluginsPageSize}
+                    totalItems={getFilteredLocalPlugins().length}
+                    onPageChange={setLocalPluginsPage}
+                    onPageSizeChange={(size) => {
+                      setLocalPluginsPageSize(size);
+                      setLocalPluginsPage(1);
+                    }}
+                    pageSizeOptions={[10, 20, 50, 100]}
+                  />
+                )}
+              </>
+            ) : (
+              <div className='space-y-4'>
+                <div className='rounded-xl border border-dashed border-border/60 py-12 text-center'>
+                  <Upload className='mx-auto mb-4 size-12 text-muted-foreground opacity-60' />
+                  <p className='text-sm text-muted-foreground'>
+                    {t('marketplaceUi.customComingSoon')}
+                  </p>
+                </div>
               </div>
-            </div>
-          )}
+            )}
+          </SegmentedPanelTransition>
         </CardContent>
       </Card>
 
-      {/* Plugin Detail Dialog / 插件详情对话框 */}
       {selectedPlugin && (
         <PluginDetailDialog
           open={isDetailOpen}
@@ -2568,7 +2375,6 @@ export function PluginMain() {
         />
       )}
 
-      {/* Install Plugin Dialog / 安装插件对话框 */}
       {installContext && (
         <InstallPluginDialog
           open={isInstallOpen}
@@ -2576,8 +2382,6 @@ export function PluginMain() {
             setIsInstallOpen(next);
             if (!next) {
               setInstallContext(null);
-              // AC11：仅当本会话发生下载/安装/卸载时才静默同步本地列表。
-              // AC11: refresh local list only when this session mutated.
               if (
                 shouldRefreshAfterInstallDialogClose(
                   installDialogMutatedRef.current,
@@ -2636,8 +2440,6 @@ export function PluginMain() {
                 {t('plugin.downloadAllProfileEmpty')}
               </div>
             ) : batchProfilePurpose === 'selected' ? (
-              // AC16：选中批量下载只展示一次共享场景选择。
-              // AC16: selected batch download shows one shared profile picker.
               (() => {
                 const plugin = batchProfilePlugins[0];
                 const officialDeps = batchProfileOfficialDeps[plugin.name];
@@ -2876,7 +2678,6 @@ export function PluginMain() {
         </DialogContent>
       </Dialog>
 
-      {/* Delete Confirmation Dialog / 删除确认对话框 */}
       <AlertDialog
         open={deleteDialogOpen}
         onOpenChange={handleDeleteDialogOpenChange}
@@ -2969,7 +2770,6 @@ export function PluginMain() {
         </AlertDialogContent>
       </AlertDialog>
 
-      {/* Batch Install Dialog / 批量安装对话框 */}
       <AlertDialog
         open={batchConfirm != null}
         onOpenChange={(open) => {

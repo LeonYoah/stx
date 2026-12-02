@@ -190,23 +190,29 @@ export function DataRetentionManagement() {
   );
 
   const saveCleanupRules = useCallback(async () => {
-    if (jobDirty && jobSettings && jobRule) {
+    if (jobDirty && jobRule) {
+      const latest = await services.sync.getJobCleanupSettings();
       const {
         last_run_at: _lastRunAt,
         last_run_deleted: _lastRunDeleted,
         updated_at: _updatedAt,
         default_days: _defaultDays,
         ...base
-      } = jobSettings;
+      } = latest;
       await services.sync.updateJobCleanupSettings({
         ...base,
         enabled: jobRule.mode !== 'never',
         follow_default_days: jobRule.mode === 'inherit',
         retention_days:
-          jobRule.mode === 'custom' ? jobRule.days : jobSettings.retention_days,
+          jobRule.mode === 'custom' ? jobRule.days : latest.retention_days,
       });
     }
-    if (inspectionDirty && inspectionSettings && inspectionRule) {
+    if (inspectionDirty && inspectionRule) {
+      const latest =
+        await services.diagnostics.getInspectionCleanupSettingsSafe();
+      if (!latest.success || !latest.data) {
+        throw new Error(latest.error || t('saveError'));
+      }
       const never = inspectionRule.mode === 'never';
       const result =
         await services.diagnostics.updateInspectionCleanupSettingsSafe({
@@ -214,23 +220,15 @@ export function DataRetentionManagement() {
             ? 0
             : inspectionRule.mode === 'custom'
               ? inspectionRule.days
-              : inspectionSettings.retention_days,
-          max_reports: never ? 0 : inspectionSettings.max_reports,
+              : latest.data.retention_days,
+          max_reports: never ? 0 : latest.data.max_reports,
           follow_default_days: inspectionRule.mode === 'inherit',
         });
       if (!result.success) {
         throw new Error(result.error || t('saveError'));
       }
     }
-  }, [
-    inspectionDirty,
-    inspectionRule,
-    inspectionSettings,
-    jobDirty,
-    jobRule,
-    jobSettings,
-    t,
-  ]);
+  }, [inspectionDirty, inspectionRule, jobDirty, jobRule, t]);
 
   const handleSave = useCallback(async () => {
     if (!rules || !settings) {
@@ -251,6 +249,7 @@ export function DataRetentionManagement() {
       }));
     setSaving(true);
     try {
+      await saveCleanupRules();
       if (settings.default_days !== defaultDays || changedDomains.length > 0) {
         const result = await services.adminRetention.updateSettingsSafe({
           ...(settings.default_days !== defaultDays
@@ -264,7 +263,6 @@ export function DataRetentionManagement() {
         }
         applySettings(result.data);
       }
-      await saveCleanupRules();
       await loadCleanupSettings();
       toast.success(t('saveSuccess'));
     } catch (error) {

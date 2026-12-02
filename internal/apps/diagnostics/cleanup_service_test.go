@@ -115,7 +115,7 @@ func TestInspectionCleanupSettingsRoundTrip(t *testing.T) {
 		t.Fatalf("expected default 0/0, got %+v", settings)
 	}
 
-	saved, err := repo.SaveInspectionCleanupSettings(ctx, 30, 200)
+	saved, err := repo.SaveInspectionCleanupSettings(ctx, 30, 200, false)
 	if err != nil {
 		t.Fatalf("save settings: %v", err)
 	}
@@ -124,7 +124,7 @@ func TestInspectionCleanupSettingsRoundTrip(t *testing.T) {
 	}
 	// 再存一次必须还是同一行（单行 upsert）。
 	// A second save must still be the same single row (upsert).
-	if _, err := repo.SaveInspectionCleanupSettings(ctx, 0, 0); err != nil {
+	if _, err := repo.SaveInspectionCleanupSettings(ctx, 0, 0, false); err != nil {
 		t.Fatalf("re-save settings: %v", err)
 	}
 	if count := countRows(t, repo, "diagnostics_cleanup_settings", "1=1"); count != 1 {
@@ -562,5 +562,27 @@ func TestDeleteErrorGroupsCascade(t *testing.T) {
 	}
 	if _, err := svc.DeleteErrorGroups(ctx, nil); !errors.Is(err, ErrInvalidSeatunnelErrorRequest) {
 		t.Fatalf("want invalid request, got %v", err)
+	}
+}
+
+func TestInspectionCleanupFollowsDefaultDays(t *testing.T) {
+	repo := newCleanupTestRepository(t)
+	svc := &Service{repo: repo}
+	svc.SetDefaultRetentionDaysProvider(func(context.Context) (int, error) { return 7, nil })
+	ctx := context.Background()
+	days, keep, follow := 30, 0, true
+	info, err := svc.SaveInspectionCleanupSettings(ctx, &UpdateInspectionCleanupSettingsRequest{RetentionDays: &days, MaxReports: &keep, FollowDefaultDays: &follow})
+	if err != nil {
+		t.Fatalf("save: %v", err)
+	}
+	if !info.FollowDefaultDays || info.RetentionDays != 7 || info.DefaultDays != 7 {
+		t.Fatalf("unexpected info: %+v", info)
+	}
+	info, err = svc.SaveInspectionCleanupSettings(ctx, &UpdateInspectionCleanupSettingsRequest{RetentionDays: &days, MaxReports: &keep})
+	if err != nil {
+		t.Fatalf("save without follow field: %v", err)
+	}
+	if !info.FollowDefaultDays {
+		t.Fatal("omitted follow_default_days must keep the stored value")
 	}
 }

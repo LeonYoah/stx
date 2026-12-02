@@ -63,11 +63,42 @@ func (s *Service) GetInspectionCleanupSettings(ctx context.Context) (*Inspection
 	if s == nil || s.repo == nil {
 		return nil, ErrDiagnosticsRepositoryUnavailable
 	}
+	row, err := s.loadInspectionCleanupSettings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	info := row.ToInfo()
+	info.DefaultDays = row.defaultDays
+	return info, nil
+}
+
+func (s *Service) SetDefaultRetentionDaysProvider(provider func(context.Context) (int, error)) {
+	s.defaultRetentionDays = provider
+}
+
+type resolvedInspectionCleanupSettings struct {
+	*InspectionCleanupSettings
+	defaultDays int
+}
+
+func (s *Service) loadInspectionCleanupSettings(ctx context.Context) (*resolvedInspectionCleanupSettings, error) {
 	row, err := s.repo.GetInspectionCleanupSettings(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return row.ToInfo(), nil
+	resolved := &resolvedInspectionCleanupSettings{InspectionCleanupSettings: row}
+	if s.defaultRetentionDays == nil {
+		return resolved, nil
+	}
+	days, err := s.defaultRetentionDays(ctx)
+	if err != nil {
+		return nil, err
+	}
+	resolved.defaultDays = days
+	if row.FollowDefaultDays {
+		row.RetentionDays = days
+	}
+	return resolved, nil
 }
 
 // SaveInspectionCleanupSettings 校验并保存全局清理设置；两个字段都必须显式提供
@@ -87,11 +118,18 @@ func (s *Service) SaveInspectionCleanupSettings(ctx context.Context, req *Update
 	if *req.MaxReports < 0 || *req.MaxReports > maxInspectionReportKeep {
 		return nil, fmt.Errorf("%w: max_reports must be between 0 and %d", ErrInvalidInspectionCleanupRequest, maxInspectionReportKeep)
 	}
-	row, err := s.repo.SaveInspectionCleanupSettings(ctx, *req.RetentionDays, *req.MaxReports)
+	current, err := s.repo.GetInspectionCleanupSettings(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return row.ToInfo(), nil
+	follow := current.FollowDefaultDays
+	if req.FollowDefaultDays != nil {
+		follow = *req.FollowDefaultDays
+	}
+	if _, err := s.repo.SaveInspectionCleanupSettings(ctx, *req.RetentionDays, *req.MaxReports, follow); err != nil {
+		return nil, err
+	}
+	return s.GetInspectionCleanupSettings(ctx)
 }
 
 // DeleteInspectionReports 批量删除巡检记录并级联清理绑定物：
@@ -252,7 +290,7 @@ func (s *Service) sweepExpiredInspectionReports(ctx context.Context, now time.Ti
 	if s == nil || s.repo == nil {
 		return
 	}
-	settings, err := s.repo.GetInspectionCleanupSettings(ctx)
+	settings, err := s.loadInspectionCleanupSettings(ctx)
 	if err != nil {
 		logger.WarnF(ctx, "[DiagnosticsCleanup] 读取清理设置失败: %v", err)
 		return

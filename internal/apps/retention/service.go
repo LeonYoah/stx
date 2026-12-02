@@ -256,3 +256,14 @@ func (s *Service) StartRuntime(ctx context.Context) {
 		}
 	}()
 }
+
+func (s *Service) DefaultDays(ctx context.Context) (int, error) {
+	byDomain, err := s.loadSettings(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if row := byDomain[DomainDefault]; row != nil {
+		return row.Days, nil
+	}
+	return 0, nil
+}

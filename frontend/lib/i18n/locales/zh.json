@@ -3906,10 +3906,9 @@
       "columnStatus": "清理情况",
       "customDaysInvalid": "请输入 1 到 3650 天",
       "jobInstances": "作业实例",
-      "jobInstancesHint": "按状态、数量等规则单独设置",
+      "jobInstancesHint": "状态、数量等规则在高级设置中",
       "inspections": "巡检记录",
-      "inspectionsHint": "按天数和条数单独设置",
-      "edit": "编辑",
+      "inspectionsHint": "条数上限在高级设置中",
       "saveSuccess": "数据保留设置已保存",
       "saveError": "保存数据保留设置失败",
       "loadError": "加载数据保留设置失败",
@@ -3940,7 +3939,9 @@
           "label": "进程事件",
           "hint": "同时清理对应的本地告警处理记录"
         }
-      }
+      },
+      "advanced": "高级设置",
+      "effectiveNoTime": "不按时间清理"
     }
   },
   "monitor": {
@@ -5268,7 +5269,9 @@
         "runningNeverCleaned": "正在执行中的记录永远不会被清理。",
         "loadError": "加载清理设置失败",
         "saveError": "保存清理设置失败",
-        "saveSuccess": "清理设置已保存，下一轮自动清理按新值执行。"
+        "saveSuccess": "清理设置已保存，下一轮自动清理按新值执行。",
+        "followsDefault": "保留天数跟随系统管理中的默认值（{count} 天），修改后改为单独设置。",
+        "advancedTitle": "巡检记录高级清理规则"
       },
       "evidence": {
         "observed": "观测依据",
@@ -5983,7 +5986,9 @@
       "advanced": "高级设置：按状态、数量、预览",
       "advancedCustomized": "已调整",
       "basicSummaryAdjusted": "部分状态或数量另有规则，见高级设置。",
-      "basicSummaryPreview": "预览作业单独保留 {days} 天。"
+      "basicSummaryPreview": "预览作业单独保留 {days} 天。",
+      "followsDefault": "保留天数跟随系统管理中的默认值（{count} 天），修改后改为单独设置。",
+      "advancedTitle": "作业实例高级清理规则"
     }
   },
   "workbenchStudio": {

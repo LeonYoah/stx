@@ -89,6 +89,8 @@ type JobCleanupSettings struct {
 	PreviewRetentionDays  int        `json:"preview_retention_days" gorm:"not null;default:0"`
 	MaxInstancesPerTask   int        `json:"max_instances_per_task" gorm:"not null;default:0"`
 	MinKeepPerTask        int        `json:"min_keep_per_task" gorm:"not null;default:0"`
+	FollowDefaultDays     bool       `json:"follow_default_days" gorm:"not null;default:false"`
+	DefaultDays           int        `json:"default_days" gorm:"-"`
 	LastRunAt             *time.Time `json:"last_run_at,omitempty"`
 	LastRunDeleted        int        `json:"last_run_deleted" gorm:"not null;default:0"`
 	UpdatedAt             time.Time  `json:"updated_at" gorm:"autoUpdateTime"`
@@ -117,6 +119,7 @@ type UpdateJobCleanupSettingsRequest struct {
 	PreviewRetentionDays  *int  `json:"preview_retention_days"`
 	MaxInstancesPerTask   *int  `json:"max_instances_per_task"`
 	MinKeepPerTask        *int  `json:"min_keep_per_task"`
+	FollowDefaultDays     *bool `json:"follow_default_days"`
 }
 
 type RunJobCleanupRequest struct {
@@ -489,15 +492,35 @@ func (s *Service) collectOverflowInstances(ctx context.Context, collector *jobCl
 	return nil
 }
 
+func (s *Service) SetDefaultRetentionDaysProvider(provider func(context.Context) (int, error)) {
+	s.defaultRetentionDays = provider
+}
+
+func (s *Service) loadJobCleanupSettings(ctx context.Context) (*JobCleanupSettings, error) {
+	settings, err := s.repo.GetJobCleanupSettings(ctx)
+	if err != nil || s.defaultRetentionDays == nil {
+		return settings, err
+	}
+	days, err := s.defaultRetentionDays(ctx)
+	if err != nil {
+		return nil, err
+	}
+	settings.DefaultDays = days
+	if settings.FollowDefaultDays {
+		settings.RetentionDays = days
+	}
+	return settings, nil
+}
+
 func (s *Service) GetJobCleanupSettings(ctx context.Context) (*JobCleanupSettings, error) {
-	return s.repo.GetJobCleanupSettings(ctx)
+	return s.loadJobCleanupSettings(ctx)
 }
 
 func (s *Service) GetJobCleanupSettingsForActor(ctx context.Context, actor executionapp.Actor) (*JobCleanupSettings, error) {
 	if !actor.IsAdmin {
 		return nil, ErrJobCleanupPermissionDenied
 	}
-	return s.repo.GetJobCleanupSettings(ctx)
+	return s.loadJobCleanupSettings(ctx)
 }
 
 func validateJobCleanupRequest(req *UpdateJobCleanupSettingsRequest) error {
@@ -548,6 +571,9 @@ func (s *Service) SaveJobCleanupSettingsForActor(ctx context.Context, actor exec
 	row.PreviewRetentionDays = *req.PreviewRetentionDays
 	row.MaxInstancesPerTask = *req.MaxInstancesPerTask
 	row.MinKeepPerTask = *req.MinKeepPerTask
+	if req.FollowDefaultDays != nil {
+		row.FollowDefaultDays = *req.FollowDefaultDays
+	}
 	if err := s.repo.SaveJobCleanupSettings(ctx, row); err != nil {
 		return nil, nil, err
 	}
@@ -568,7 +594,7 @@ func (s *Service) runJobCleanup(ctx context.Context, dryRun bool, limit int) (*J
 		}
 		defer jobCleanupRunning.Store(false)
 	}
-	settings, err := s.repo.GetJobCleanupSettings(ctx)
+	settings, err := s.loadJobCleanupSettings(ctx)
 	if err != nil {
 		return nil, err
 	}

@@ -204,6 +204,8 @@ func Serve() {
 			apiV1Router.GET("/oauth/login", oauth.GetLoginURL)
 			apiV1Router.POST("/oauth/callback", oauth.Callback)
 
+			retentionService := retention.NewService(db.DB(context.Background()))
+			retentionService.StartRuntime(ctx)
 			adminRouter := apiV1Router.Group("/admin")
 			adminRouter.Use(auth.LoginRequired(), admin.LoginAdminRequired())
 			{
@@ -216,8 +218,6 @@ func Serve() {
 					userAdminRouter.PUT("/:id", userWriteHandler.UpdateUser)
 					userAdminRouter.DELETE("/:id", userWriteHandler.DeleteUser)
 				}
-				retentionService := retention.NewService(db.DB(context.Background()))
-				retentionService.StartRuntime(ctx)
 				retentionHandler := retention.NewHandler(retentionService, executionService, auditRepo)
 				adminRouter.GET("/retention-settings", retentionHandler.GetSettings)
 				adminRouter.PUT("/retention-settings", retentionHandler.PutSettings)
@@ -558,6 +558,7 @@ func Serve() {
 			monitoringHandler := monitoringapp.NewHandler(monitoringService)
 			monitoringHandler.SetWriteDependencies(executionService, auditRepo)
 			diagnosticsService := diagnostics.NewService(clusterService, monitorService, monitoringService)
+			diagnosticsService.SetDefaultRetentionDaysProvider(retentionService.DefaultDays)
 			diagnosticsService.SetHostReader(hostService)
 			diagnosticsService.SetAgentCommandSender(&agentCommandSenderAdapter{manager: agentManager, auditRepo: auditRepo})
 			diagnosticsService.SetExecutionService(executionService)
@@ -807,6 +808,7 @@ func Serve() {
 
 			syncRepo := syncapp.NewRepository(db.DB(context.Background()))
 			syncService := syncapp.NewService(syncRepo)
+			syncService.SetDefaultRetentionDaysProvider(retentionService.DefaultDays)
 			syncService.SetExecutionService(executionService)
 			executionProviders.Register("sync", syncService)
 			syncEngineClient := syncapp.NewSeaTunnelEngineClient()
@@ -1289,6 +1291,7 @@ func initGRPCServer(ctx context.Context, self *selfmetrics.Metrics) (*grpcServer
 
 	grpcServer.SetMonitorService(monitorService)
 	diagnosticsService := diagnostics.NewService(clusterService, monitorService, monitoringService)
+	diagnosticsService.SetDefaultRetentionDaysProvider(retention.NewService(db.DB(context.Background())).DefaultDays)
 	diagnosticsService.SetHostReader(hostService)
 	diagnosticsService.SetAgentCommandSender(&agentCommandSenderAdapter{manager: agentManager, auditRepo: auditRepo})
 	grpcServer.SetDiagnosticsService(diagnosticsService)

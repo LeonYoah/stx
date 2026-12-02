@@ -243,12 +243,15 @@ export interface StartDiagnosticsInspectionRequest {
 export interface DiagnosticsInspectionCleanupSettings {
   retention_days: number;
   max_reports: number;
+  follow_default_days?: boolean;
+  default_days?: number;
   updated_at?: string;
 }
 
 export interface UpdateDiagnosticsInspectionCleanupSettingsRequest {
   retention_days: number;
   max_reports: number;
+  follow_default_days?: boolean;
 }
 
 export type DiagnosticsInspectionDeleteResultCode =

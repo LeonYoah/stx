@@ -39,10 +39,11 @@ const (
 // (diagnostics_cleanup_settings): retention days and max report count, 0 disables each
 // dimension, applied to every trigger source alike.
 type InspectionCleanupSettings struct {
-	ID            uint      `json:"id" gorm:"primaryKey;autoIncrement"`
-	RetentionDays int       `json:"retention_days"`
-	MaxReports    int       `json:"max_reports"`
-	UpdatedAt     time.Time `json:"updated_at" gorm:"autoUpdateTime"`
+	ID                uint      `json:"id" gorm:"primaryKey;autoIncrement"`
+	RetentionDays     int       `json:"retention_days"`
+	MaxReports        int       `json:"max_reports"`
+	FollowDefaultDays bool      `json:"follow_default_days" gorm:"not null;default:false"`
+	UpdatedAt         time.Time `json:"updated_at" gorm:"autoUpdateTime"`
 }
 
 // TableName specifies the inspection cleanup settings table name.
@@ -54,9 +55,11 @@ func (InspectionCleanupSettings) TableName() string {
 // InspectionCleanupSettingsInfo 是清理设置的 API 视图模型。
 // InspectionCleanupSettingsInfo is the API view model for cleanup settings.
 type InspectionCleanupSettingsInfo struct {
-	RetentionDays int       `json:"retention_days"`
-	MaxReports    int       `json:"max_reports"`
-	UpdatedAt     time.Time `json:"updated_at,omitempty"`
+	RetentionDays     int       `json:"retention_days"`
+	MaxReports        int       `json:"max_reports"`
+	FollowDefaultDays bool      `json:"follow_default_days"`
+	DefaultDays       int       `json:"default_days"`
+	UpdatedAt         time.Time `json:"updated_at,omitempty"`
 }
 
 // ToInfo 将存储行转为 API 视图。
@@ -66,17 +69,19 @@ func (s *InspectionCleanupSettings) ToInfo() *InspectionCleanupSettingsInfo {
 		return &InspectionCleanupSettingsInfo{}
 	}
 	return &InspectionCleanupSettingsInfo{
-		RetentionDays: s.RetentionDays,
-		MaxReports:    s.MaxReports,
-		UpdatedAt:     s.UpdatedAt,
+		RetentionDays:     s.RetentionDays,
+		MaxReports:        s.MaxReports,
+		FollowDefaultDays: s.FollowDefaultDays,
+		UpdatedAt:         s.UpdatedAt,
 	}
 }
 
 // UpdateInspectionCleanupSettingsRequest 描述一次清理设置更新。
 // UpdateInspectionCleanupSettingsRequest describes one cleanup settings update.
 type UpdateInspectionCleanupSettingsRequest struct {
-	RetentionDays *int `json:"retention_days"`
-	MaxReports    *int `json:"max_reports"`
+	RetentionDays     *int  `json:"retention_days"`
+	MaxReports        *int  `json:"max_reports"`
+	FollowDefaultDays *bool `json:"follow_default_days"`
 }
 
 // InspectionDeleteResultCode 标识一条巡检记录删除尝试的结果。

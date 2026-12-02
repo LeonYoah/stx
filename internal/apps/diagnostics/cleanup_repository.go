@@ -54,14 +54,15 @@ func (r *Repository) GetInspectionCleanupSettings(ctx context.Context) (*Inspect
 
 // SaveInspectionCleanupSettings upserts the single cleanup settings row.
 // SaveInspectionCleanupSettings 更新或写入唯一一行清理设置。
-func (r *Repository) SaveInspectionCleanupSettings(ctx context.Context, retentionDays, maxReports int) (*InspectionCleanupSettings, error) {
+func (r *Repository) SaveInspectionCleanupSettings(ctx context.Context, retentionDays, maxReports int, followDefaultDays bool) (*InspectionCleanupSettings, error) {
 	if r == nil || r.db == nil {
 		return nil, ErrDiagnosticsRepositoryUnavailable
 	}
 	row := &InspectionCleanupSettings{
-		ID:            inspectionCleanupSettingsRowID,
-		RetentionDays: retentionDays,
-		MaxReports:    maxReports,
+		ID:                inspectionCleanupSettingsRowID,
+		RetentionDays:     retentionDays,
+		MaxReports:        maxReports,
+		FollowDefaultDays: followDefaultDays,
 	}
 	if err := r.db.WithContext(ctx).Save(row).Error; err != nil {
 		return nil, fmt.Errorf("save inspection cleanup settings: %w", err)

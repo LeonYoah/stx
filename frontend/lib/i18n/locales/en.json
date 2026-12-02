@@ -3906,10 +3906,9 @@
       "columnStatus": "Last cleanup",
       "customDaysInvalid": "Enter 1 to 3650 days",
       "jobInstances": "Job instances",
-      "jobInstancesHint": "Uses its own rules by status and count",
+      "jobInstancesHint": "Status and count rules are under Advanced",
       "inspections": "Inspection records",
-      "inspectionsHint": "Uses its own days and count limits",
-      "edit": "Edit",
+      "inspectionsHint": "The count limit is under Advanced",
       "saveSuccess": "Data retention settings saved",
       "saveError": "Failed to save data retention settings",
       "loadError": "Failed to load data retention settings",
@@ -3940,7 +3939,9 @@
           "label": "Process events",
           "hint": "Also removes related local alert handling records"
         }
-      }
+      },
+      "advanced": "Advanced",
+      "effectiveNoTime": "No time-based cleanup"
     }
   },
   "monitor": {
@@ -5268,7 +5269,9 @@
         "runningNeverCleaned": "Reports still running are never cleaned.",
         "loadError": "Failed to load cleanup settings",
         "saveError": "Failed to save cleanup settings",
-        "saveSuccess": "Cleanup settings saved; the next cleanup sweep uses the new values."
+        "saveSuccess": "Cleanup settings saved; the next cleanup sweep uses the new values.",
+        "followsDefault": "Retention days follow the default in System Admin ({count} days); changing them switches to a custom value.",
+        "advancedTitle": "Advanced inspection record cleanup"
       },
       "evidence": {
         "observed": "Observed evidence",
@@ -5983,7 +5986,9 @@
       "advanced": "Advanced: per status, count, preview",
       "advancedCustomized": "Adjusted",
       "basicSummaryAdjusted": "Some statuses or counts have their own rules under Advanced.",
-      "basicSummaryPreview": "Preview jobs are kept for {days} days on their own."
+      "basicSummaryPreview": "Preview jobs are kept for {days} days on their own.",
+      "followsDefault": "Retention days follow the default in System Admin ({count} days); changing them switches to a custom value.",
+      "advancedTitle": "Advanced job instance cleanup"
     }
   },
   "workbenchStudio": {

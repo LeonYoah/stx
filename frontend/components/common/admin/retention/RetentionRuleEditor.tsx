@@ -29,10 +29,13 @@ export interface RetentionRule {
   days: number;
 }
 
-export function isRetentionRuleValid(rule: RetentionRule): boolean {
+export function isRetentionRuleValid(
+  rule: RetentionRule,
+  minDays = 1,
+): boolean {
   return (
     rule.mode !== 'custom' ||
-    (rule.days >= 1 && rule.days <= RETENTION_MAX_DAYS)
+    (rule.days >= minDays && rule.days <= RETENTION_MAX_DAYS)
   );
 }
 
@@ -54,11 +57,13 @@ export function RetentionRuleEditor({
   onChange,
   label,
   disabled,
+  minDays = 1,
 }: {
   rule: RetentionRule;
   onChange: (rule: RetentionRule) => void;
   label: string;
   disabled?: boolean;
+  minDays?: number;
 }) {
   const t = useTranslations('admin.retention');
   return (
@@ -70,7 +75,7 @@ export function RetentionRuleEditor({
         onValueChange={(value) =>
           onChange({
             mode: value as RetentionMode,
-            days: value === 'custom' && rule.days < 1 ? 30 : rule.days,
+            days: value === 'custom' && rule.days < minDays ? 30 : rule.days,
           })
         }
         options={[
@@ -85,7 +90,7 @@ export function RetentionRuleEditor({
             label={t('days')}
             value={rule.days}
             onValueChange={(days) => onChange({mode: 'custom', days})}
-            min={1}
+            min={minDays}
             max={RETENTION_MAX_DAYS}
             suffix={t('daysSuffix')}
             disabled={disabled}

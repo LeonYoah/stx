@@ -28,12 +28,10 @@ import (
 	"time"
 )
 
-// fakeFleet 模拟 Agent 行为：按节点配置成功/拒绝/试运行回滚/失联。
-// fakeFleet simulates Agent behaviour per node: succeed / reject / trial rollback / silent.
 type fakeFleet struct {
 	mu        sync.Mutex
 	nodes     map[uint]*FleetNode
-	behavior  map[uint]string // ok | reject | rollback | silent | transfer_fail
+	behavior  map[uint]string
 	transfers []string
 	commands  []map[string]string
 	proxyOut  map[uint]string
@@ -207,20 +205,17 @@ func TestRolloutAgentsPerNodeStatus(t *testing.T) {
 	if !strings.Contains(summary, "2/8 agents on target version") {
 		t.Errorf("summary = %s", summary)
 	}
-	// 已是目标版本的节点不应被传输 / up-to-date node must not receive a transfer
 	for _, tr := range fleet.transfers {
 		if strings.HasPrefix(tr, "a6:") || strings.HasPrefix(tr, "a4:") {
 			t.Errorf("unexpected transfer %s", tr)
 		}
 	}
-	// 离线节点进入待补升级 / offline node queued for catch-up
 	s.mu.Lock()
 	pending := s.loadPendingLocked()
 	s.mu.Unlock()
 	if len(pending) != 1 || pending[0].HostID != 4 || pending[0].TaskID != "t1" {
 		t.Fatalf("pending = %+v", pending)
 	}
-	// 自升级命令带校验和与目标版本 / self-update command carries checksum and target version
 	for _, c := range fleet.commands {
 		if c["sub_command"] == subCommandAgentSelfUpdate && (len(c["checksum"]) != 64 || c["target_version"] != "1.0.1" || c["package_path"] == "") {
 			t.Errorf("bad self-update params %+v", c)
@@ -282,7 +277,6 @@ func TestRollbackUpgradedAgentsKeepsStepWithControlPlane(t *testing.T) {
 	if got := nodeByHost(nodes, 1); got.Status != NodeUpgradeRolledBack || got.CurrentVersion != "1.0.0" {
 		t.Errorf("host1 = %+v", got)
 	}
-	// 本来就是目标版本的节点不回滚 / node that was already on target is left alone
 	if got := nodeByHost(nodes, 2); got.Status != NodeUpgradeSucceeded {
 		t.Errorf("host2 = %+v", got)
 	}
@@ -295,7 +289,6 @@ func TestRollbackUpgradedAgentsKeepsStepWithControlPlane(t *testing.T) {
 	if rollbacks != 1 {
 		t.Errorf("rollback commands = %d", rollbacks)
 	}
-	// 控制面回滚后不再补升级离线节点 / offline catch-up is cancelled with the rollback
 	s.mu.Lock()
 	pending := s.loadPendingLocked()
 	s.mu.Unlock()
@@ -312,13 +305,11 @@ func TestHandleAgentReadyCatchesUpOfflineNode(t *testing.T) {
 	if _, _, err := s.rolloutAgents(context.Background(), "t1", "1.0.1", fleet, opts); err != nil {
 		t.Fatal(err)
 	}
-	// 任务结束并写入历史 / finish the task into history
 	s.mu.Lock()
 	s.recordHistoryLocked(UpgradeHistoryRecord{ID: "t1", TargetVersion: "1.0.1", Status: StatusSucceeded, AgentNodes: s.task.AgentNodes})
 	s.task = nil
 	s.mu.Unlock()
 
-	// 非待补节点不处理 / non-pending host is ignored
 	s.HandleAgentReady(context.Background(), 99)
 
 	fleet.mu.Lock()
@@ -481,4 +472,140 @@ func TestSummarizeAgentNodes(t *testing.T) {
 	if !partial || msg != "1/2 agents on target version, 1 offline" {
 		t.Fatalf("got %q %v", msg, partial)
 	}
+}
+
+func TestRolloutProxyJarsWithK8sProxyReconciler(t *testing.T) {
+	old := time.Now().Add(-time.Hour)
+
+	t.Run("nil reconciler keeps existing behavior", func(t *testing.T) {
+		fleet := newFakeFleet(FleetNode{HostID: 1, AgentID: "a1", Version: "1.0.0", Arch: "amd64", Online: true, ConnectedAt: old})
+		s, _ := newRolloutService(t, fleet)
+		startTask(s, "t1")
+		_, opts := s.fleetAndOptions()
+		if _, _, err := s.rolloutAgents(context.Background(), "t1", "1.0.1", fleet, opts); err != nil {
+			t.Fatal(err)
+		}
+		summary, partial := s.rolloutProxyJars(context.Background(), "t1", "1.0.1", fleet, opts)
+		if partial {
+			t.Fatalf("expected partial=false, got summary=%q", summary)
+		}
+		if strings.Contains(summary, "k8s companion proxies") {
+			t.Fatalf("did not expect k8s summary when reconciler is nil, got %q", summary)
+		}
+	})
+
+	t.Run("reconciler success appends summary and survives SetRolloutOptions", func(t *testing.T) {
+		fleet := newFakeFleet(FleetNode{HostID: 1, AgentID: "a1", Version: "1.0.0", Arch: "amd64", Online: true, ConnectedAt: old})
+		s, _ := newRolloutService(t, fleet)
+		called := 0
+		s.SetK8sProxyReconciler(func(ctx context.Context) (int, int, int, error) {
+			called++
+			return 2, 1, 0, nil
+		})
+		s.SetRolloutOptions(RolloutOptions{Concurrency: 2, CommandTimeout: time.Second, ReconnectTimeout: 300 * time.Millisecond, PollInterval: 5 * time.Millisecond})
+		startTask(s, "t2")
+		_, opts := s.fleetAndOptions()
+		if _, _, err := s.rolloutAgents(context.Background(), "t2", "1.0.1", fleet, opts); err != nil {
+			t.Fatal(err)
+		}
+		summary, partial := s.rolloutProxyJars(context.Background(), "t2", "1.0.1", fleet, opts)
+		if called != 1 {
+			t.Fatalf("expected reconciler called once, got %d", called)
+		}
+		if partial {
+			t.Fatalf("expected partial=false, got summary=%q", summary)
+		}
+		if !strings.Contains(summary, "k8s companion proxies: 2 updated, 1 skipped, 0 failed") {
+			t.Fatalf("unexpected summary: %q", summary)
+		}
+	})
+
+	t.Run("reconciler partial failure sets proxyPartial true", func(t *testing.T) {
+		fleet := newFakeFleet(FleetNode{HostID: 1, AgentID: "a1", Version: "1.0.0", Arch: "amd64", Online: true, ConnectedAt: old})
+		s, _ := newRolloutService(t, fleet)
+		s.SetK8sProxyReconciler(func(ctx context.Context) (int, int, int, error) {
+			return 1, 0, 2, nil
+		})
+		startTask(s, "t3")
+		_, opts := s.fleetAndOptions()
+		if _, _, err := s.rolloutAgents(context.Background(), "t3", "1.0.1", fleet, opts); err != nil {
+			t.Fatal(err)
+		}
+		summary, partial := s.rolloutProxyJars(context.Background(), "t3", "1.0.1", fleet, opts)
+		if !partial {
+			t.Fatalf("expected partial=true when k8s failed > 0, got summary=%q", summary)
+		}
+		if !strings.Contains(summary, "k8s companion proxies: 1 updated, 0 skipped, 2 failed") {
+			t.Fatalf("unexpected summary: %q", summary)
+		}
+	})
+
+	t.Run("reconciler error sets proxyPartial true", func(t *testing.T) {
+		fleet := newFakeFleet(FleetNode{HostID: 1, AgentID: "a1", Version: "1.0.0", Arch: "amd64", Online: true, ConnectedAt: old})
+		s, _ := newRolloutService(t, fleet)
+		s.SetK8sProxyReconciler(func(ctx context.Context) (int, int, int, error) {
+			return 0, 0, 0, errors.New("list clusters failed")
+		})
+		startTask(s, "t4")
+		_, opts := s.fleetAndOptions()
+		if _, _, err := s.rolloutAgents(context.Background(), "t4", "1.0.1", fleet, opts); err != nil {
+			t.Fatal(err)
+		}
+		summary, partial := s.rolloutProxyJars(context.Background(), "t4", "1.0.1", fleet, opts)
+		if !partial {
+			t.Fatalf("expected partial=true on reconciler error, got summary=%q", summary)
+		}
+		if !strings.Contains(summary, "k8s companion proxies: 0 updated, 0 skipped, 0 failed (list clusters failed)") {
+			t.Fatalf("unexpected summary: %q", summary)
+		}
+	})
+
+	t.Run("RolloutOutdatedAgents runs injected k8s reconciler", func(t *testing.T) {
+		t.Setenv("KUBERNETES_SERVICE_HOST", "10.96.0.1")
+		dir := t.TempDir()
+		libDir := filepath.Join(dir, "lib")
+		agentLibDir := filepath.Join(libDir, "agent")
+		if err := os.MkdirAll(agentLibDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(agentLibDir, "stx-agent-linux-amd64"), []byte("new-agent-bin"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(libDir, "stx-java-proxy-v3.jar"), []byte("new-proxy-jar"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		s := NewService(filepath.Join(dir, "data"))
+		s.mockMode = false
+		s.agentLibDir = agentLibDir
+		s.SetRolloutOptions(RolloutOptions{
+			Concurrency:      2,
+			CommandTimeout:   2 * time.Second,
+			ReconnectTimeout: 2 * time.Second,
+			PollInterval:     10 * time.Millisecond,
+		})
+		s.SetAgentFleet(newFakeFleet(
+			FleetNode{HostID: 10, HostName: "vm-1", IPAddress: "10.0.1.10", AgentID: "agent-10", Version: "0.0.1", OS: "linux", Arch: "amd64", Online: true},
+		))
+		s.SetK8sProxyReconciler(func(ctx context.Context) (int, int, int, error) {
+			return 3, 1, 0, nil
+		})
+		task, err := s.RolloutOutdatedAgents(context.Background(), RolloutAgentsRequest{Mode: ExecModeApply})
+		if err != nil {
+			t.Fatalf("RolloutOutdatedAgents failed: %v", err)
+		}
+		waitTask(t, s, task.ID, StatusSucceeded, 5*time.Second)
+		finished, err := s.GetTask(task.ID)
+		if err != nil {
+			t.Fatalf("GetTask: %v", err)
+		}
+		var proxyStep StepState
+		for _, st := range finished.Steps {
+			if st.Code == StepProxy {
+				proxyStep = st
+			}
+		}
+		if proxyStep.Status != StepSucceeded || !strings.Contains(proxyStep.Message, "k8s companion proxies: 3 updated, 1 skipped, 0 failed") {
+			t.Fatalf("unexpected proxy step: %+v", proxyStep)
+		}
+	})
 }

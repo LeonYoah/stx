@@ -35,7 +35,6 @@ import (
 	stxversion "github.com/LeonYoah/stx/internal/version"
 )
 
-// 节点升级状态 / per-node upgrade status
 const (
 	NodeUpgradePending    = "pending"
 	NodeUpgradeRunning    = "upgrading"
@@ -45,10 +44,9 @@ const (
 	NodeUpgradeOffline    = "offline"
 	NodeUpgradeSkipped    = "skipped"
 
-	ProxyUpdated = "updated"
-	ProxySkipped = "skipped"
-	ProxyFailed  = "failed"
-	// ProxyRolledBack 表示 jar 已随控制面回滚恢复为备份。/ ProxyRolledBack means jars were restored with the control plane rollback.
+	ProxyUpdated    = "updated"
+	ProxySkipped    = "skipped"
+	ProxyFailed     = "failed"
 	ProxyRolledBack = "rolled_back"
 
 	ProxyRestartRestarted  = "restarted"
@@ -57,17 +55,14 @@ const (
 	ProxyRestartFailed     = "failed"
 	ProxyRestartSkipped    = "skipped"
 
-	subCommandAgentSelfUpdate      = "agent_self_update"
-	subCommandAgentSelfRollback    = "agent_self_rollback"
-	subCommandAgentUpdateProxyJars = "agent_update_proxy_jars"
-	// subCommandAgentRollbackProxyJars 用 .bak 恢复 proxy jar 并重启运行中的 proxy（仅 STX 自身进程）。
-	// subCommandAgentRollbackProxyJars restores proxy jars from .bak and restarts running proxies (STX processes only).
+	subCommandAgentSelfUpdate        = "agent_self_update"
+	subCommandAgentSelfRollback      = "agent_self_rollback"
+	subCommandAgentUpdateProxyJars   = "agent_update_proxy_jars"
 	subCommandAgentRollbackProxyJars = "agent_rollback_proxy_jars"
 
 	agentPendingFile = "agent-pending.json"
 )
 
-// FleetNode 是一个已安装 Agent 的节点。/ FleetNode is a host with an installed Agent.
 type FleetNode struct {
 	HostID      uint
 	HostName    string
@@ -78,46 +73,33 @@ type FleetNode struct {
 	Arch        string
 	Online      bool
 	ConnectedAt time.Time
-	// InstallDirs 是该节点上 SeaTunnel 集群节点的安装目录，用于定位运行中的 stx-java-proxy 状态目录。
-	// InstallDirs are the SeaTunnel install dirs of cluster nodes on this host, used to find running stx-java-proxy state.
 	InstallDirs []string
 }
 
-// AgentFleet 抽象 CP 对已连接 Agent 的访问（由 router 适配 agent.Manager 与 host.Service）。
-// AgentFleet abstracts the control plane's access to Agents (adapted from agent.Manager and host.Service by the router).
 type AgentFleet interface {
-	// ListNodes 返回所有已安装 Agent 的节点（含离线）。/ ListNodes returns every host with an installed Agent, including offline ones.
 	ListNodes(ctx context.Context) ([]FleetNode, error)
-	// Node 返回单个节点的最新连接信息。/ Node returns the latest connection info of one host.
 	Node(ctx context.Context, hostID uint) (FleetNode, bool)
-	// TransferFile 让 Agent 通过现有 DownloadPackage 流拉取文件，返回 Agent 上的路径。
-	// TransferFile has the Agent pull a file over the existing DownloadPackage stream and returns its path on the Agent.
 	TransferFile(ctx context.Context, agentID, key, localPath, checksum string) (string, error)
-	// SendUpgradeCommand 发送 UPGRADE 子命令并返回成功输出。/ SendUpgradeCommand sends an UPGRADE sub-command and returns its output.
 	SendUpgradeCommand(ctx context.Context, agentID string, params map[string]string, timeout time.Duration) (string, error)
 }
 
-// AgentNodeUpgrade 是单节点 Agent/Proxy 升级状态。/ AgentNodeUpgrade is the Agent/Proxy upgrade status of one node.
 type AgentNodeUpgrade struct {
-	HostID         uint   `json:"host_id"`
-	HostName       string `json:"host_name"`
-	IPAddress      string `json:"ip_address,omitempty"`
-	AgentID        string `json:"agent_id,omitempty"`
-	FromVersion    string `json:"from_version,omitempty"`
-	TargetVersion  string `json:"target_version"`
-	CurrentVersion string `json:"current_version,omitempty"`
-	Status         string `json:"status"`
-	Message        string `json:"message,omitempty"`
-	ProxyStatus    string `json:"proxy_status,omitempty"`
-	ProxyMessage   string `json:"proxy_message,omitempty"`
-	// ProxyRestart 是该节点运行中 stx-java-proxy 的重启结果：restarted | not_running | rolled_back | failed | skipped。
-	// ProxyRestart is the restart result of the node's running stx-java-proxy.
+	HostID              uint       `json:"host_id"`
+	HostName            string     `json:"host_name"`
+	IPAddress           string     `json:"ip_address,omitempty"`
+	AgentID             string     `json:"agent_id,omitempty"`
+	FromVersion         string     `json:"from_version,omitempty"`
+	TargetVersion       string     `json:"target_version"`
+	CurrentVersion      string     `json:"current_version,omitempty"`
+	Status              string     `json:"status"`
+	Message             string     `json:"message,omitempty"`
+	ProxyStatus         string     `json:"proxy_status,omitempty"`
+	ProxyMessage        string     `json:"proxy_message,omitempty"`
 	ProxyRestart        string     `json:"proxy_restart,omitempty"`
 	ProxyRestartMessage string     `json:"proxy_restart_message,omitempty"`
 	UpdatedAt           *time.Time `json:"updated_at,omitempty"`
 }
 
-// AgentVersionInfo 是状态页展示的节点 Agent 版本。/ AgentVersionInfo is a node's Agent version shown on the status page.
 type AgentVersionInfo struct {
 	HostID    uint   `json:"host_id"`
 	HostName  string `json:"host_name"`
@@ -127,12 +109,12 @@ type AgentVersionInfo struct {
 	UpToDate  bool   `json:"up_to_date"`
 }
 
-// RolloutOptions 控制 Agent 下发节奏。/ RolloutOptions tunes the Agent rollout.
 type RolloutOptions struct {
-	Concurrency      int
-	CommandTimeout   time.Duration
-	ReconnectTimeout time.Duration
-	PollInterval     time.Duration
+	Concurrency        int
+	CommandTimeout     time.Duration
+	ReconnectTimeout   time.Duration
+	PollInterval       time.Duration
+	k8sProxyReconciler func(ctx context.Context) (updated, skipped, failed int, err error)
 }
 
 func defaultRolloutOptions() RolloutOptions {
@@ -150,18 +132,28 @@ type agentPendingEntry struct {
 	TaskID        string `json:"task_id"`
 }
 
-// SetAgentFleet 注入 Agent 访问能力；未注入时 Agent 步骤只能更新控制面本地 lib 并如实报告。
-// SetAgentFleet injects Agent access; without it the Agent step can only refresh the control plane's local lib and says so.
 func (s *Service) SetAgentFleet(f AgentFleet) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.fleet = f
 }
 
-// SetRolloutOptions 覆盖下发参数（测试用）。/ SetRolloutOptions overrides rollout tuning (tests).
+func (s *Service) SetK8sProxyReconciler(fn func(ctx context.Context) (updated, skipped, failed int, err error)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.rollout.k8sProxyReconciler = fn
+}
+
+func (s *Service) k8sProxyReconciler() func(ctx context.Context) (updated, skipped, failed int, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.rollout.k8sProxyReconciler
+}
+
 func (s *Service) SetRolloutOptions(o RolloutOptions) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	o.k8sProxyReconciler = s.rollout.k8sProxyReconciler
 	s.rollout = o
 }
 
@@ -185,7 +177,6 @@ func (s *Service) fleetAndOptions() (AgentFleet, RolloutOptions) {
 	return s.fleet, o
 }
 
-// agentVersions 汇总各节点 Agent 版本（不持锁调用）。/ agentVersions summarises node Agent versions (call without the lock).
 func (s *Service) agentVersions(ctx context.Context, cpVersion string) ([]AgentVersionInfo, int) {
 	fleet, _ := s.fleetAndOptions()
 	if fleet == nil {
@@ -212,8 +203,6 @@ func sameVersion(a, b string) bool {
 	return a != "" && a == b
 }
 
-// agentBinaryFor 选择与节点 OS/架构匹配的 Agent 二进制：优先预置目录，其次控制面 lib/agent。
-// agentBinaryFor picks the Agent binary matching the node OS/arch: the staged package first, then the control plane's lib/agent.
 func (s *Service) agentBinaryFor(target, goos, goarch string) (string, error) {
 	if goos == "" {
 		goos = "linux"
@@ -272,7 +261,6 @@ func sha256File(path string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// updateAgentNode 更新活动任务或历史记录中的节点状态。/ updateAgentNode updates a node in the active task or in history.
 func (s *Service) updateAgentNode(taskID string, hostID uint, fn func(n *AgentNodeUpgrade)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -285,7 +273,6 @@ func (s *Service) updateAgentNode(taskID string, hostID uint, fn func(n *AgentNo
 			}
 		}
 	}
-	// 已结束任务：回写历史 / finished task: write back into history
 	list := s.loadHistoryLocked()
 	changed := false
 	for i := range list {
@@ -314,11 +301,6 @@ func (s *Service) taskAgentNodes(taskID string) []AgentNodeUpgrade {
 	return append([]AgentNodeUpgrade(nil), s.task.AgentNodes...)
 }
 
-// rolloutAgents 把新 Agent 下发到所有在线节点：传输 → 节点校验/备份/替换/重启 → 等待以新版本重连。
-// 离线节点记入待补升级列表，重连时自动补升级。返回步骤摘要以及是否存在未成功节点。
-// rolloutAgents pushes the new Agent to every online node: transfer → node verifies/backs up/replaces/restarts →
-// wait for it to reconnect on the new version. Offline nodes are queued and upgraded when they reconnect.
-// Returns the step summary and whether any node did not succeed.
 func (s *Service) rolloutAgents(ctx context.Context, taskID, target string, fleet AgentFleet, opts RolloutOptions) (string, bool, error) {
 	nodes, err := fleet.ListNodes(ctx)
 	if err != nil {
@@ -388,7 +370,6 @@ func summarizeAgentNodes(nodes []AgentNodeUpgrade) (string, bool) {
 	return msg, partial
 }
 
-// upgradeAgentNode 升级单个节点，结果写入任务/历史。/ upgradeAgentNode upgrades one node and records the result.
 func (s *Service) upgradeAgentNode(ctx context.Context, taskID, target string, n FleetNode, fleet AgentFleet, opts RolloutOptions) string {
 	set := func(status, msg string) {
 		s.updateAgentNode(taskID, n.HostID, func(st *AgentNodeUpgrade) {
@@ -439,9 +420,6 @@ func (s *Service) upgradeAgentNode(ctx context.Context, taskID, target string, n
 	return status
 }
 
-// waitAgentReconnect 等待节点重启后重连：新版本 → succeeded；重连但仍是旧版本 → rolled_back（试运行自动回滚）；超时 → failed。
-// waitAgentReconnect waits for the node to reconnect after restarting: target version → succeeded; reconnected on the
-// old version → rolled_back (trial self-rollback); timeout → failed.
 func waitAgentReconnect(ctx context.Context, fleet AgentFleet, hostID uint, target string, sentAt time.Time, opts RolloutOptions) (string, string, string) {
 	deadline := time.Now().Add(opts.ReconnectTimeout)
 	ticker := time.NewTicker(opts.PollInterval)
@@ -451,8 +429,6 @@ func waitAgentReconnect(ctx context.Context, fleet AgentFleet, hostID uint, targ
 			if sameVersion(n.Version, target) {
 				return NodeUpgradeSucceeded, n.Version, locale.Pick(ctx, "Agent 已以新版本重连", "agent restarted on the new version")
 			}
-			// 新进程在注册前回滚会以旧版本重连；给新版本一点时间避免误判中间态。
-			// A trial rollback reconnects on the old version; only conclude after a grace period to avoid racing.
 			if time.Since(n.ConnectedAt) > 3*opts.PollInterval {
 				return NodeUpgradeRolledBack, n.Version, locale.Pick(ctx, fmt.Sprintf("新 Agent 试运行失败，已自动恢复 %s", n.Version), fmt.Sprintf("new agent failed its trial run and restored version %s", n.Version))
 			}
@@ -472,8 +448,6 @@ func waitAgentReconnect(ctx context.Context, fleet AgentFleet, hostID uint, targ
 	}
 }
 
-// rollbackUpgradedAgents 在控制面回滚时把已升级的 Agent 一并恢复到备份版本，保持与控制面一致。
-// rollbackUpgradedAgents restores upgraded Agents to their backups when the control plane rolls back, keeping them in step.
 func (s *Service) rollbackUpgradedAgents(ctx context.Context, taskID, target string) {
 	fleet, opts := s.fleetAndOptions()
 	if fleet == nil {
@@ -487,12 +461,9 @@ func (s *Service) rollbackUpgradedAgents(ctx context.Context, taskID, target str
 		wg.Add(1)
 		go func(st AgentNodeUpgrade) {
 			defer wg.Done()
-			// 控制面可能刚重启，先等 Agent 重新连上。/ the control plane may have just restarted; wait for the Agent first.
 			if fn, ok := waitNodeOnline(ctx, fleet, st.HostID, opts); ok {
 				st.AgentID = fn.AgentID
 			}
-			// 先由新 Agent 恢复 proxy jar 并重启运行中的 proxy（旧 Agent 不认识该子命令）。
-			// Restore proxy jars first while the new Agent still runs (the old Agent does not know this sub-command).
 			if st.ProxyStatus == ProxyUpdated {
 				s.rollbackProxyJarsOnNode(ctx, taskID, st, fleet, opts)
 			}
@@ -523,7 +494,6 @@ func (s *Service) rollbackUpgradedAgents(ctx context.Context, taskID, target str
 	s.removePendingAgentsForTask(taskID)
 }
 
-// waitNodeOnline 等待节点在线（最多 ReconnectTimeout）。/ waitNodeOnline waits until the node is online (up to ReconnectTimeout).
 func waitNodeOnline(ctx context.Context, fleet AgentFleet, hostID uint, opts RolloutOptions) (FleetNode, bool) {
 	deadline := time.Now().Add(opts.ReconnectTimeout)
 	for {
@@ -537,8 +507,6 @@ func waitNodeOnline(ctx context.Context, fleet AgentFleet, hostID uint, opts Rol
 	}
 }
 
-// rollbackProxyJarsOnNode 恢复节点上的 proxy jar 备份并重启运行中的 proxy，结果写入节点状态。
-// rollbackProxyJarsOnNode restores the node's proxy jar backups, restarts running proxies and records the result.
 func (s *Service) rollbackProxyJarsOnNode(ctx context.Context, taskID string, st AgentNodeUpgrade, fleet AgentFleet, opts RolloutOptions) {
 	params := map[string]string{"sub_command": subCommandAgentRollbackProxyJars}
 	if fn, ok := fleet.Node(ctx, st.HostID); ok && len(fn.InstallDirs) > 0 {
@@ -557,9 +525,6 @@ func (s *Service) rollbackProxyJarsOnNode(ctx context.Context, taskID string, st
 	})
 }
 
-// summarizeProxyRollbackRestarts 汇总回滚时的 proxy 重启结果；Agent 的说明针对“新 jar”，这里改写为“恢复的 jar”。
-// summarizeProxyRollbackRestarts summarizes proxy restarts during a rollback; the Agent's wording refers to the new
-// jars, so successful restarts are described as running on the restored jars instead.
 func summarizeProxyRollbackRestarts(list []proxyRestartEntry) (string, string) {
 	for i := range list {
 		if list[i].Status == ProxyRestartRestarted {
@@ -569,7 +534,6 @@ func summarizeProxyRollbackRestarts(list []proxyRestartEntry) (string, string) {
 	return summarizeProxyRestarts(list)
 }
 
-// proxyRestartEntry 对应 Agent 返回的单个 proxy 重启结果。/ proxyRestartEntry mirrors one proxy restart result from the Agent.
 type proxyRestartEntry struct {
 	StateDir string `json:"state_dir"`
 	Status   string `json:"status"`
@@ -587,8 +551,6 @@ func parseProxyRestarts(out string) []proxyRestartEntry {
 	return res.Restarts
 }
 
-// summarizeProxyRestarts 把节点上多个 proxy 的重启结果汇总为一个状态（最差优先）。
-// summarizeProxyRestarts folds several proxy restart results of a node into one status (worst wins).
 func summarizeProxyRestarts(list []proxyRestartEntry) (string, string) {
 	if len(list) == 0 {
 		return ProxyRestartNotRunning, "no running stx-java-proxy on this node"
@@ -618,42 +580,59 @@ func summarizeProxyRestarts(list []proxyRestartEntry) (string, string) {
 func (s *Service) rolloutProxyJars(ctx context.Context, taskID, target string, fleet AgentFleet, opts RolloutOptions) (string, bool) {
 	jars := s.proxyJarsFor(target)
 	nodes := s.taskAgentNodes(taskID)
+	msg := ""
+	partial := false
 	if len(jars) == 0 {
 		for _, n := range nodes {
 			s.updateAgentNode(taskID, n.HostID, func(st *AgentNodeUpgrade) {
 				st.ProxyStatus, st.ProxyMessage = ProxySkipped, locale.Pick(ctx, "未找到可用的 proxy jar", "no proxy jar found")
 			})
 		}
-		return "no proxy jar found", false
+		msg = "no proxy jar found"
+	} else {
+		updated, failed, skipped, restarted, restartIssues := 0, 0, 0, 0, 0
+		for _, n := range nodes {
+			if n.Status != NodeUpgradeSucceeded {
+				skipped++
+				s.updateAgentNode(taskID, n.HostID, func(st *AgentNodeUpgrade) {
+					st.ProxyStatus, st.ProxyMessage = ProxySkipped, locale.Pick(ctx, "Agent 未升级", "agent not upgraded")
+				})
+				continue
+			}
+			r := s.pushProxyJars(ctx, n, target, jars, fleet, opts)
+			switch r.status {
+			case ProxyUpdated:
+				updated++
+			case ProxyFailed:
+				failed++
+			default:
+				skipped++
+			}
+			switch r.restart {
+			case ProxyRestartRestarted:
+				restarted++
+			case ProxyRestartFailed, ProxyRestartRolledBack:
+				restartIssues++
+			}
+			s.updateAgentNode(taskID, n.HostID, func(st *AgentNodeUpgrade) { r.apply(st) })
+		}
+		msg = fmt.Sprintf("proxy jars: %d node(s) updated, %d skipped, %d failed; running proxies: %d node(s) restarted, %d with restart issues",
+			updated, skipped, failed, restarted, restartIssues)
+		partial = failed > 0 || restartIssues > 0
 	}
-	updated, failed, skipped, restarted, restartIssues := 0, 0, 0, 0, 0
-	for _, n := range nodes {
-		if n.Status != NodeUpgradeSucceeded {
-			skipped++
-			s.updateAgentNode(taskID, n.HostID, func(st *AgentNodeUpgrade) {
-				st.ProxyStatus, st.ProxyMessage = ProxySkipped, locale.Pick(ctx, "Agent 未升级", "agent not upgraded")
-			})
-			continue
+	if reconciler := s.k8sProxyReconciler(); reconciler != nil {
+		kUpdated, kSkipped, kFailed, kErr := reconciler(ctx)
+		if kErr != nil {
+			partial = true
+			msg += fmt.Sprintf("; k8s companion proxies: %d updated, %d skipped, %d failed (%v)", kUpdated, kSkipped, kFailed, kErr)
+		} else {
+			if kFailed > 0 {
+				partial = true
+			}
+			msg += fmt.Sprintf("; k8s companion proxies: %d updated, %d skipped, %d failed", kUpdated, kSkipped, kFailed)
 		}
-		r := s.pushProxyJars(ctx, n, target, jars, fleet, opts)
-		switch r.status {
-		case ProxyUpdated:
-			updated++
-		case ProxyFailed:
-			failed++
-		default:
-			skipped++
-		}
-		switch r.restart {
-		case ProxyRestartRestarted:
-			restarted++
-		case ProxyRestartFailed, ProxyRestartRolledBack:
-			restartIssues++
-		}
-		s.updateAgentNode(taskID, n.HostID, func(st *AgentNodeUpgrade) { r.apply(st) })
 	}
-	return fmt.Sprintf("proxy jars: %d node(s) updated, %d skipped, %d failed; running proxies: %d node(s) restarted, %d with restart issues",
-		updated, skipped, failed, restarted, restartIssues), failed > 0 || restartIssues > 0
+	return msg, partial
 }
 
 type proxyPushResult struct {
@@ -679,14 +658,11 @@ func (s *Service) pushProxyJars(ctx context.Context, n AgentNodeUpgrade, target 
 		if err != nil {
 			return fail("transfer failed: " + err.Error())
 		}
-		// Agent 按文件名识别 jar；拉取结果沿用源文件名。/ the Agent identifies jars by file name, which the pull keeps.
 		remotes = append(remotes, remote)
 	}
 	params := map[string]string{
-		"sub_command": subCommandAgentUpdateProxyJars,
-		"jar_paths":   strings.Join(remotes, ","),
-		// 让 Agent 重启该节点上运行中的 stx-java-proxy（失败时恢复备份 jar）。
-		// Ask the Agent to restart running stx-java-proxy processes on the node (restoring backup jars on failure).
+		"sub_command":     subCommandAgentUpdateProxyJars,
+		"jar_paths":       strings.Join(remotes, ","),
 		"restart_running": "true",
 	}
 	if fn, ok := fleet.Node(ctx, n.HostID); ok && len(fn.InstallDirs) > 0 {
@@ -710,8 +686,6 @@ func (s *Service) pushProxyJars(ctx context.Context, n AgentNodeUpgrade, target 
 	msg := locale.Pick(ctx, fmt.Sprintf("已更新 %d 个 jar（备份为 .bak）", len(res.Updated)), fmt.Sprintf("%d jar(s) updated in %s (backups kept as .bak)", len(res.Updated), res.TargetDir))
 	return proxyPushResult{status: ProxyUpdated, msg: msg, restart: restart, restartMsg: restartMsg}
 }
-
-// ---- 离线节点补升级 / catch-up for offline nodes ----
 
 func (s *Service) pendingPath() string { return filepath.Join(s.stagingDir, agentPendingFile) }
 
@@ -739,7 +713,6 @@ func (s *Service) addPendingAgents(taskID, target string, hostIDs []uint) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	list := s.loadPendingLocked()
-	// 新任务取代旧的待补升级 / a new task supersedes older pending entries
 	kept := list[:0]
 	for _, e := range list {
 		if e.TaskID == taskID {
@@ -778,8 +751,6 @@ func (s *Service) removePendingAgentsForTask(taskID string) {
 	s.savePendingLocked(kept)
 }
 
-// HandleAgentReady 在 Agent 重连就绪后调用：若该节点在待补升级列表中，则在后台补升级（含 proxy jar）。
-// HandleAgentReady runs after an Agent reconnects: if the node is queued for catch-up, upgrade it in the background (including proxy jars).
 func (s *Service) HandleAgentReady(ctx context.Context, hostID uint) {
 	fleet, opts := s.fleetAndOptions()
 	if fleet == nil {
@@ -802,11 +773,6 @@ func (s *Service) HandleAgentReady(ctx context.Context, hostID uint) {
 		s.catchingUp = map[uint]bool{}
 	}
 	s.catchingUp[hostID] = true
-	// 该 goroutine 会 updateAgentNode 写任务/历史文件；纳入 taskWg，避免
-	// waitTaskDone 返回后它还在写、撞上 t.TempDir 删目录。
-	// This goroutine writes task/history files via updateAgentNode; track it in
-	// taskWg so waitTaskDone cannot return while it still writes (which would
-	// race t.TempDir's RemoveAll).
 	s.taskWg.Add(1)
 	s.mu.Unlock()
 
@@ -1037,8 +1003,6 @@ func (s *Service) finishAgentRollout(ctx context.Context, taskID, target string,
 	s.recordHistoryLocked(rec)
 }
 
-// planAgentsDryRun 在演练模式下列出各节点将会如何处理，不做任何变更。
-// planAgentsDryRun lists what would happen to each node in dry-run mode without changing anything.
 func (s *Service) planAgentsDryRun(ctx context.Context, taskID, target string) string {
 	fleet, _ := s.fleetAndOptions()
 	if fleet == nil {

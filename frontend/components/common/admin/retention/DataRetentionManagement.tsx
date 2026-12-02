@@ -405,6 +405,7 @@ export function DataRetentionManagement() {
                   setRule: setJobRule,
                   lastRunAt: jobSettings?.last_run_at,
                   lastDeleted: jobSettings?.last_run_deleted ?? 0,
+                  previewDays: jobSettings?.preview_retention_days ?? 0,
                   onAdvanced: () => setJobCleanupOpen(true),
                 },
                 {
@@ -415,6 +416,7 @@ export function DataRetentionManagement() {
                   setRule: setInspectionRule,
                   lastRunAt: undefined,
                   lastDeleted: 0,
+                  previewDays: 0,
                   onAdvanced: () => setInspectionCleanupOpen(true),
                 },
               ].map((row) => {
@@ -455,7 +457,11 @@ export function DataRetentionManagement() {
                           ? t('effectiveOff')
                           : effective > 0
                             ? t('effectiveDays', {count: effective})
-                            : t('effectiveNoTime')}
+                            : row.previewDays > 0
+                              ? t('effectivePreviewOnly', {
+                                  count: row.previewDays,
+                                })
+                              : t('effectiveNoTime')}
                       </div>
                       {row.key === 'jobs' ? (
                         <div className='truncate'>

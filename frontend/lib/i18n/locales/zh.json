@@ -3941,7 +3941,8 @@
         }
       },
       "advanced": "高级设置",
-      "effectiveNoTime": "不按时间清理"
+      "effectiveNoTime": "不按时间清理",
+      "effectivePreviewOnly": "仅预览作业保留 {count} 天"
     }
   },
   "monitor": {

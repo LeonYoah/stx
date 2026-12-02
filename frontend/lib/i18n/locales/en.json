@@ -3941,7 +3941,8 @@
         }
       },
       "advanced": "Advanced",
-      "effectiveNoTime": "No time-based cleanup"
+      "effectiveNoTime": "No time-based cleanup",
+      "effectivePreviewOnly": "Only preview jobs, kept {count} days"
     }
   },
   "monitor": {

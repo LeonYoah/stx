@@ -259,8 +259,13 @@ test.describe('kubernetes host onboarding & dual-SA split', () => {
     await page.getByTestId('k8s-step1-next').click();
 
     await expect(page.getByTestId('k8s-step-2')).toBeVisible();
+    await expect(page.getByTestId('k8s-rbac-opt-delete')).toHaveAttribute('aria-checked', 'true');
+    await expect(page.getByTestId('k8s-rbac-opt-secret')).toHaveAttribute('aria-checked', 'false');
+    await expect(page.getByTestId('k8s-rbac-opt-app-submit')).toHaveAttribute('aria-checked', 'false');
     const yamlPre = page.getByTestId('k8s-rbac-template-yaml');
     await expect(yamlPre).toContainText('name: stx-manager');
+    await expect(yamlPre).toContainText('verbs: ["delete"]');
+    await expect(yamlPre).not.toContainText('resources: ["secrets"]');
     await expect(yamlPre).not.toContainText('ClusterRole');
     await expect(yamlPre).not.toContainText('seatunnel-runner');
     await expect(yamlPre).not.toContainText('services/proxy');

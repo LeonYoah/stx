@@ -28,6 +28,8 @@ import {
 import {CreateHostDialog} from '../CreateHostDialog';
 import {HostDetail} from '../HostDetail';
 import {HostTable} from '../HostTable';
+import {K8sRBACTemplateSection} from '../K8sRBACTemplateSection';
+import {LocalClusterGrantSection} from '../LocalClusterGrantSection';
 
 const createHostSafe = vi.hoisted(() => vi.fn());
 const updateHostSafe = vi.hoisted(() => vi.fn());
@@ -584,5 +586,58 @@ describe('Kubernetes Host Onboarding, Dual-SA Split, Rotation & Cleanup', () => 
       expect(getLocalClusterSafe).toHaveBeenCalledTimes(2);
     });
     expect(screen.queryByTestId('local-cluster-card')).not.toBeInTheDocument();
+  });
+
+  it('K8sRBACTemplateSection and LocalClusterGrantSection share unified defaults (delete=true, secrets=false, appSubmit=false)', async () => {
+    getLocalClusterSafe.mockResolvedValue({
+      available: true,
+      namespace: 'stx',
+      service_account: 'stx',
+      target_namespaces: ['stx'],
+      host_id: 1,
+      host_name: 'local',
+      dismissed: false,
+    });
+
+    render(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <K8sRBACTemplateSection namespace='seatunnel-a' defaultOpen />
+        <LocalClusterGrantSection />
+      </NextIntlClientProvider>,
+    );
+
+    const extDelete = screen.getByTestId('k8s-rbac-opt-delete');
+    const extSecret = screen.getByTestId('k8s-rbac-opt-secret');
+    const extApp = screen.getByTestId('k8s-rbac-opt-app-submit');
+    expect(extDelete).toHaveAttribute('aria-checked', 'true');
+    expect(extSecret).toHaveAttribute('aria-checked', 'false');
+    expect(extApp).toHaveAttribute('aria-checked', 'false');
+
+    const extYaml = screen.getByTestId('k8s-rbac-template-yaml');
+    expect(extYaml.textContent).toContain('resources: ["statefulsets", "deployments"]\n    verbs: ["delete"]');
+    expect(extYaml.textContent).toContain('resources: ["services", "configmaps"]\n    verbs: ["delete"]');
+    expect(extYaml.textContent).not.toContain('resources: ["secrets"]');
+    expect(extYaml.textContent).not.toContain('resources: ["events"]');
+
+    fireEvent.click(extDelete);
+    expect(extDelete).toHaveAttribute('aria-checked', 'false');
+    expect(extYaml.textContent).not.toContain('"delete"');
+
+    const localDelete = await screen.findByTestId('local-cluster-grant-opt-delete');
+    const localSecret = screen.getByTestId('local-cluster-grant-opt-secret');
+    const localApp = screen.getByTestId('local-cluster-grant-opt-app-submit');
+    expect(localDelete).toHaveAttribute('aria-checked', 'true');
+    expect(localSecret).toHaveAttribute('aria-checked', 'false');
+    expect(localApp).toHaveAttribute('aria-checked', 'false');
+
+    const localYaml = screen.getByTestId('local-cluster-grant-yaml');
+    expect(localYaml.textContent).toContain('resources: ["statefulsets", "deployments"]\n    verbs: ["delete"]');
+    expect(localYaml.textContent).toContain('resources: ["services", "configmaps"]\n    verbs: ["delete"]');
+    expect(localYaml.textContent).not.toContain('resources: ["secrets"]');
+    expect(localYaml.textContent).not.toContain('resources: ["events"]');
+
+    fireEvent.click(localDelete);
+    expect(localDelete).toHaveAttribute('aria-checked', 'false');
+    expect(localYaml.textContent).not.toContain('"delete"');
   });
 });

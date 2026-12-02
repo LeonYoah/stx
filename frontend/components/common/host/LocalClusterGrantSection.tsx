@@ -24,7 +24,10 @@ import {CopyButton} from '@/components/arc/copy-button/copy-button';
 import {Input} from '@/components/arc/input/input';
 import {HelpPopover} from '@/components/common/layout';
 import services from '@/lib/services';
-import {renderNamespaceGrantYAML} from '@/lib/k8s-rbac-templates';
+import {
+  DEFAULT_K8S_RBAC_TEMPLATE_OPTIONS,
+  renderNamespaceGrantYAML,
+} from '@/lib/k8s-rbac-templates';
 import type {LocalClusterInfo} from '@/lib/services/host/types';
 import layout from '@/components/common/layout/list-detail.module.css';
 
@@ -33,9 +36,15 @@ export function LocalClusterGrantSection() {
   const targetNsInputId = useId();
   const [info, setInfo] = useState<LocalClusterInfo | null>(null);
   const [targetNs, setTargetNs] = useState('');
-  const [includeDeleteRules, setIncludeDeleteRules] = useState(false);
-  const [includeSecretRules, setIncludeSecretRules] = useState(false);
-  const [includeAppSubmitRules, setIncludeAppSubmitRules] = useState(false);
+  const [includeDeleteRules, setIncludeDeleteRules] = useState<boolean>(
+    DEFAULT_K8S_RBAC_TEMPLATE_OPTIONS.includeDeleteRules,
+  );
+  const [includeSecretRules, setIncludeSecretRules] = useState<boolean>(
+    DEFAULT_K8S_RBAC_TEMPLATE_OPTIONS.includeSecretRules,
+  );
+  const [includeAppSubmitRules, setIncludeAppSubmitRules] = useState<boolean>(
+    DEFAULT_K8S_RBAC_TEMPLATE_OPTIONS.includeAppSubmitRules,
+  );
 
   useEffect(() => {
     let cancelled = false;

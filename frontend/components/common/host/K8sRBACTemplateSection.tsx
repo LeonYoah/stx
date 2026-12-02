@@ -25,6 +25,7 @@ import {CopyButton} from '@/components/arc/copy-button/copy-button';
 import {HelpPopover} from '@/components/common/layout';
 import {type K8sAuthMode} from '@/lib/services/host/types';
 import {
+  DEFAULT_K8S_RBAC_TEMPLATE_OPTIONS,
   DEFAULT_STX_MANAGER_SA,
   renderControlPlaneK8sRbacYaml,
   renderK8sGenerateKubeconfigCommand,
@@ -50,9 +51,15 @@ export function K8sRBACTemplateSection({
   const managerSaInputId = useId();
   const [open, setOpen] = useState(defaultOpen);
   const [managerSA, setManagerSA] = useState(DEFAULT_STX_MANAGER_SA);
-  const [includeDeleteRules, setIncludeDeleteRules] = useState(false);
-  const [includeSecretRules, setIncludeSecretRules] = useState(false);
-  const [includeAppSubmitRules, setIncludeAppSubmitRules] = useState(true);
+  const [includeDeleteRules, setIncludeDeleteRules] = useState<boolean>(
+    DEFAULT_K8S_RBAC_TEMPLATE_OPTIONS.includeDeleteRules,
+  );
+  const [includeSecretRules, setIncludeSecretRules] = useState<boolean>(
+    DEFAULT_K8S_RBAC_TEMPLATE_OPTIONS.includeSecretRules,
+  );
+  const [includeAppSubmitRules, setIncludeAppSubmitRules] = useState<boolean>(
+    DEFAULT_K8S_RBAC_TEMPLATE_OPTIONS.includeAppSubmitRules,
+  );
 
   useEffect(() => {
     setOpen(defaultOpen);

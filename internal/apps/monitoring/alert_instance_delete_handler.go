@@ -66,7 +66,7 @@ func (h *Handler) BatchDeleteAlertInstances(c *gin.Context) {
 	}
 	if data.Deleted > 0 && h.auditRepo != nil {
 		if recordErr := audit.RecordFromGin(c, h.auditRepo, auth.GetUserIDFromContext(c), auth.GetUsernameFromContext(c),
-			AlertInstanceBatchDeleteOperationID, "alert_instance", "", "alert history cleanup", audit.AuditDetails{
+			AlertInstanceBatchDeleteOperationID, "alert_instance", "", "", audit.AuditDetails{
 				"ids":           req.IDs,
 				"deleted":       data.Deleted,
 				"skipped":       data.Skipped,

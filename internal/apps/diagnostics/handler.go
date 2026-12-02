@@ -431,7 +431,7 @@ func (h *Handler) BatchDeleteErrorGroups(c *gin.Context) {
 	}
 	if data.Deleted > 0 {
 		if recordErr := audit.RecordFromGin(c, h.auditRepo, auth.GetUserIDFromContext(c), auth.GetUsernameFromContext(c),
-			"diagnostics.error-group.batch-delete", "error_group", "", "error diagnostics cleanup", audit.AuditDetails{
+			"diagnostics.error-group.batch-delete", "error_group", "", "", audit.AuditDetails{
 				"ids":           req.IDs,
 				"deleted":       data.Deleted,
 				"skipped":       data.Skipped,

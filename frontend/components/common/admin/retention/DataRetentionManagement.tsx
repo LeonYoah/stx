@@ -116,18 +116,29 @@ export function DataRetentionManagement() {
   );
 
   const handleSave = useCallback(async () => {
-    if (!rules) {
+    if (!rules || !settings) {
       return;
     }
+    const changedDomains = settings.domains
+      .filter((item) => {
+        const rule = rules[item.key];
+        return (
+          rule.mode !== item.mode ||
+          (rule.mode === 'custom' && rule.days !== item.days)
+        );
+      })
+      .map((item) => ({
+        key: item.key,
+        mode: rules[item.key].mode,
+        days: rules[item.key].days,
+      }));
     setSaving(true);
     try {
       const result = await services.adminRetention.updateSettingsSafe({
-        default_days: defaultDays,
-        domains: (Object.keys(rules) as RetentionDomainKey[]).map((key) => ({
-          key,
-          mode: rules[key].mode,
-          days: rules[key].days,
-        })),
+        ...(settings.default_days !== defaultDays
+          ? {default_days: defaultDays}
+          : {}),
+        ...(changedDomains.length > 0 ? {domains: changedDomains} : {}),
       });
       if (!result.success) {
         toast.error(result.error || t('saveError'));
@@ -138,7 +149,7 @@ export function DataRetentionManagement() {
     } finally {
       setSaving(false);
     }
-  }, [applySettings, defaultDays, rules, t]);
+  }, [applySettings, defaultDays, rules, settings, t]);
 
   return (
     <div className={cn(layout.page, layout.pageViewport)}>

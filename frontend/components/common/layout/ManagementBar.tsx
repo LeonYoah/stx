@@ -308,21 +308,30 @@ export const ProfileButton = memo(() => {
     }
   };
 
+  const triggerButton = (
+    <button
+      type='button'
+      data-testid='profile-dock-trigger'
+      aria-label={t('title')}
+      className='w-full h-full flex items-center justify-center cursor-pointer rounded transition-colors bg-transparent border-0 p-0'
+      onClick={(event) => {
+        event.stopPropagation();
+        if (!mounted) {
+          setOpen(true);
+        }
+      }}
+    >
+      <User className='h-4 w-4' />
+    </button>
+  );
+
+  if (!mounted) {
+    return triggerButton;
+  }
+
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>
-        <button
-          type='button'
-          data-testid='profile-dock-trigger'
-          aria-label={t('title')}
-          className='w-full h-full flex items-center justify-center cursor-pointer rounded transition-colors bg-transparent border-0 p-0'
-          onClick={(event) => {
-            event.stopPropagation();
-          }}
-        >
-          <User className='h-4 w-4' />
-        </button>
-      </DialogTrigger>
+      <DialogTrigger asChild>{triggerButton}</DialogTrigger>
       <DialogContent
         className='sm:max-w-md max-h-[min(85vh,720px)] overflow-y-auto'
         data-testid='profile-dialog'

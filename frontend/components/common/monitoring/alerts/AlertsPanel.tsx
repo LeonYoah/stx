@@ -526,7 +526,7 @@ export function AlertsPanel({
       const deletedIds = new Set(
         data.results.filter((r) => r.result === 'deleted').map((r) => r.id),
       );
-      setRows((prev) => prev.filter((a) => !deletedIds.has(a.alert_id)));
+      setFetchNonce((n) => n + 1);
       setSelected(new Set());
       setActive((prev) => (prev && deletedIds.has(prev.alert_id) ? null : prev));
       setBatchResult({ok: data.deleted, skipped: data.skipped, failed: 0});

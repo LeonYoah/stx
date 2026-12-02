@@ -162,6 +162,7 @@ import {
 import {
   BatchBar,
   ConfirmDialog,
+  TruncatedText,
   usePagedSelection,
 } from '@/components/common/layout';
 import {
@@ -4642,12 +4643,12 @@ export function DataSyncStudio() {
             </Tooltip>
             {activeTaskBreadcrumbs.length > 0 ? (
               <div className='flex min-w-0 items-center gap-1.5'>
-                <span
-                  className='min-w-0 truncate font-semibold text-foreground'
-                  title={activeTaskBreadcrumbs.join(' / ')}
-                >
-                  {activeTaskBreadcrumbs[activeTaskBreadcrumbs.length - 1]}
-                </span>
+                <TruncatedText
+                  text={activeTaskBreadcrumbs[activeTaskBreadcrumbs.length - 1]}
+                  tooltip={activeTaskBreadcrumbs.join(' / ')}
+                  alwaysTooltip={activeTaskBreadcrumbs.length > 1}
+                  className='min-w-0 font-semibold text-foreground'
+                />
                 {isCurrentDirty ? (
                   <span
                     className='size-2 shrink-0 rounded-full bg-amber-500'

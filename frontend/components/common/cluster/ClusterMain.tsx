@@ -63,6 +63,7 @@ import {
   NeutralChip,
   SoftChip,
   TableCard,
+  TruncatedText,
   WorkspaceHeader,
   useDetailNarrow,
   usePagedSelection,
@@ -1584,7 +1585,9 @@ function ClusterListTable({
             onlineNodes < totalNodes;
           const subText =
             cluster.description ||
-            (caps.isK8sAppTemplate ? k8sImage : '') ||
+            (caps.isK8sAppTemplate && scope !== 'app_templates'
+              ? k8sImage
+              : '') ||
             cluster.cluster_code ||
             `#${cluster.id}`;
 
@@ -1696,11 +1699,13 @@ function ClusterListTable({
                     <motion.span
                       layoutId={morph.id(String(cluster.id), 'title')}
                       transition={morph.transition}
-                      data-detail-name
-                      className={cn(layout.name, 'block')}
-                      title={cluster.name}
+                      className='block min-w-0 max-w-full'
                     >
-                      {cluster.name}
+                      <TruncatedText
+                        text={cluster.name}
+                        className={layout.name}
+                        detailName
+                      />
                     </motion.span>
                   </button>
                   {isSoleDefaultCluster ? (
@@ -1745,9 +1750,7 @@ function ClusterListTable({
                     </span>
                   ) : null}
                 </div>
-                <span className={layout.sub} title={subText}>
-                  {subText}
-                </span>
+                <TruncatedText text={subText} className={layout.sub} />
               </div>
 
               <div className='flex min-w-0 items-center'>
@@ -1762,27 +1765,27 @@ function ClusterListTable({
 
               {scope === 'app_templates' ? (
                 <>
-                  <span
-                    className='truncate font-mono text-xs text-muted-foreground'
-                    title={k8sNamespace || '-'}
-                  >
-                    {k8sNamespace || '-'}
-                  </span>
-                  <span
-                    className='truncate font-mono text-xs text-muted-foreground tabular-nums'
-                    title={k8sImage || (cluster.version ? `v${cluster.version}` : '-')}
-                  >
-                    {k8sImage || (cluster.version ? `v${cluster.version}` : '-')}
-                  </span>
+                  <TruncatedText
+                    text={k8sNamespace}
+                    mono
+                    className='text-xs text-muted-foreground'
+                  />
+                  <TruncatedText
+                    text={
+                      k8sImage || (cluster.version ? `v${cluster.version}` : '')
+                    }
+                    mode={k8sImage ? 'image' : 'end'}
+                    mono
+                    className='text-xs text-muted-foreground tabular-nums'
+                  />
                 </>
               ) : scope === 'app_instances' ? (
                 <>
-                  <span
-                    className='truncate font-mono text-xs text-muted-foreground'
-                    title={k8sNamespace || '-'}
-                  >
-                    {k8sNamespace || '-'}
-                  </span>
+                  <TruncatedText
+                    text={k8sNamespace}
+                    mono
+                    className='text-xs text-muted-foreground'
+                  />
                   <span className='truncate font-mono text-xs text-muted-foreground tabular-nums'>
                     {cluster.version ? `v${cluster.version}` : '-'}
                   </span>
@@ -1818,12 +1821,11 @@ function ClusterListTable({
                       <span className='text-muted-foreground'> / {totalNodes}</span>
                     </span>
                   ) : (
-                    <span
-                      className='truncate font-mono text-xs text-muted-foreground'
-                      title={k8sNamespace || '-'}
-                    >
-                      {k8sNamespace || '-'}
-                    </span>
+                    <TruncatedText
+                      text={k8sNamespace}
+                      mono
+                      className='text-xs text-muted-foreground'
+                    />
                   )}
                 </>
               )}

@@ -1501,7 +1501,7 @@ export function K8sAppTemplateDialog({
                   step === 2
                     ? 'bg-primary/12 text-foreground'
                     : 'text-muted-foreground hover:text-foreground',
-                  !isEdit && !canAdvanceStep1 && 'cursor-not-allowed opacity-45',
+                  !isEdit && !canAdvanceStep1 && 'opacity-45',
                 )}
                 data-testid='k8s-app-step-tab-2'
               >

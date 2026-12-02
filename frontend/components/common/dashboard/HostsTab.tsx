@@ -407,12 +407,12 @@ function HostCard({
                           key={row.mount}
                           className='grid grid-cols-[minmax(0,7rem)_1fr_2.6rem_1fr_2.6rem] items-center gap-2'
                         >
-                          <span
-                            className='truncate font-mono text-[11px] text-muted-foreground'
-                            title={row.mount}
-                          >
-                            {row.mount}
-                          </span>
+                          <TruncatedText
+                            text={row.mount}
+                            mode='path'
+                            mono
+                            className='text-[11px] text-muted-foreground'
+                          />
                           <Progress
                             value={row.capacity}
                             className='h-1.5'

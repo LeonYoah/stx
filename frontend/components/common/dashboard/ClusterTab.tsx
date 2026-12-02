@@ -20,6 +20,7 @@
 import {useCallback, useEffect, useMemo, useRef} from 'react';
 import {useFormatter, useTranslations} from 'next-intl';
 import {LineChart} from '@/components/arc/line-chart/line-chart';
+import {TruncatedText} from '@/components/common/layout';
 import {
   CompositionChart,
   type CompositionChartSeries,
@@ -413,12 +414,11 @@ export function ClusterTab({
                           key={item.key}
                           className='grid grid-cols-[minmax(0,1fr)_3.5rem] items-center gap-x-3 gap-y-1 sm:grid-cols-[minmax(0,10rem)_minmax(0,1fr)_3.5rem]'
                         >
-                          <span
-                            className='truncate font-mono text-xs text-muted-foreground'
-                            title={item.name}
-                          >
-                            {item.name}
-                          </span>
+                          <TruncatedText
+                            text={item.name}
+                            mono
+                            className='text-xs text-muted-foreground'
+                          />
                           <StatusBar
                             className='order-last col-span-2 sm:order-none sm:col-span-1'
                             label={item.name}
@@ -697,12 +697,10 @@ export function ClusterTab({
                     key={item.key}
                     className='flex items-center gap-2 py-2 text-xs'
                   >
-                    <span
-                      className='min-w-0 flex-1 truncate text-muted-foreground'
-                      title={t(`signals.${item.key}`)}
-                    >
-                      {t(`signals.${item.key}`)}
-                    </span>
+                    <TruncatedText
+                      text={t(`signals.${item.key}`)}
+                      className='min-w-0 flex-1 text-muted-foreground'
+                    />
                     <span className='shrink-0 text-sm font-medium tabular-nums'>
                       {item.value}
                     </span>

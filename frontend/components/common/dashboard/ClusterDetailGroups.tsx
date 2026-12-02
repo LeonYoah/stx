@@ -725,12 +725,11 @@ export function ClusterDetailGroups({
                             className='py-2 first:pt-0.5 last:pb-0'
                           >
                             <div className='flex items-center justify-between gap-2'>
-                              <span
-                                className='min-w-0 truncate font-mono text-xs text-muted-foreground'
-                                title={row.instance}
-                              >
-                                {row.instance}
-                              </span>
+                              <TruncatedText
+                                text={row.instance}
+                                mono
+                                className='min-w-0 text-xs text-muted-foreground'
+                              />
                               <span className='flex shrink-0 items-center gap-2'>
                                 {row.peak > 0 && row.value === 0 ? (
                                   <span className='text-[11px] tabular-nums text-[var(--danger)]'>
@@ -887,12 +886,10 @@ export function ClusterDetailGroups({
                           key={row.instance}
                           className='grid grid-cols-[minmax(0,8rem)_1fr_auto] items-center gap-2'
                         >
-                          <span
-                            className='truncate text-[11px] text-muted-foreground'
-                            title={row.instance}
-                          >
-                            {row.instance}
-                          </span>
+                          <TruncatedText
+                            text={row.instance}
+                            className='text-[11px] text-muted-foreground'
+                          />
                           <Progress
                             value={row.percent}
                             className='h-1.5'

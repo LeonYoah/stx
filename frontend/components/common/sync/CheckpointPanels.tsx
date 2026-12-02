@@ -70,7 +70,11 @@ import {
 import {Tabs, TabsContent, TabsList, TabsTrigger} from '@/components/ui/tabs';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {PreviewDataTable} from './PreviewDataTable';
-import {HelpPopover, TableLoadingBar} from '@/components/common/layout';
+import {
+  HelpPopover,
+  TableLoadingBar,
+  TruncatedText,
+} from '@/components/common/layout';
 import {
   ResizablePanel,
   ResizablePanels,
@@ -918,7 +922,7 @@ export function CheckpointWorkspacePanel({
                             ) : !matchedFile?.path ? (
                               <Tooltip>
                                 <TooltipTrigger asChild>
-                                  <span className='inline-block cursor-not-allowed'>
+                                  <span className='inline-block'>
                                     {actionButton}
                                   </span>
                                 </TooltipTrigger>
@@ -1429,12 +1433,11 @@ export function CheckpointInspectSourceHighlightsSection({
                             : '-'}
                         </div>
                         {norm.eventTime !== undefined && norm.eventTime > 0 && (
-                          <div
-                            className='mt-1 text-[11px] font-mono text-muted-foreground truncate'
-                            title={formatDateTimeTz(norm.eventTime)}
-                          >
-                            {formatDateTimeTz(norm.eventTime)}
-                          </div>
+                          <TruncatedText
+                            text={formatDateTimeTz(norm.eventTime)}
+                            mono
+                            className='mt-1 text-[11px] text-muted-foreground'
+                          />
                         )}
                       </div>
                     </div>
@@ -2325,12 +2328,12 @@ export function CheckpointInspectDialog({
           <div className='flex items-center justify-between gap-2 rounded-md border border-border/50 bg-background/60 px-3 py-1.5 text-xs'>
             <div className='flex min-w-0 items-center gap-2'>
               <FileCode className='size-3.5 shrink-0 text-muted-foreground' />
-              <span
-                className='truncate font-mono text-[11px] text-muted-foreground'
-                title={activeResult?.path}
-              >
-                {activeResult?.path || '-'}
-              </span>
+              <TruncatedText
+                text={activeResult?.path}
+                mode='path'
+                mono
+                className='min-w-0 text-[11px] text-muted-foreground'
+              />
             </div>
             <div className='flex shrink-0 items-center gap-1'>
               <CopyButton

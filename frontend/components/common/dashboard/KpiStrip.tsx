@@ -21,6 +21,7 @@ import Link from 'next/link';
 import type {CSSProperties} from 'react';
 import {ArrowDownRight, ArrowUpRight} from 'lucide-react';
 import {AnimatedCounter} from '@/components/arc/animated-counter/animated-counter';
+import {TruncatedText} from '@/components/common/layout';
 import {Skeleton} from '@/components/ui/skeleton';
 import {cn} from '@/lib/utils';
 
@@ -149,9 +150,7 @@ export function KpiStrip({
                       {`${item.change.percent >= 0 ? '+' : '−'}${Math.abs(item.change.percent)}%`}
                     </span>
                   ) : null}
-                  <span className='truncate' title={item.context}>
-                    {item.context}
-                  </span>
+                  <TruncatedText text={item.context} fallback='' />
                 </span>
               </Link>
             </li>

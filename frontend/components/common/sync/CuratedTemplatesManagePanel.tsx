@@ -68,7 +68,7 @@ import type {
   ExecutionMode,
   TemplatePluginItem,
 } from './sync-studio-utils';
-import {HelpPopover} from '@/components/common/layout/HelpPopover';
+import {HelpPopover, TruncatedText} from '@/components/common/layout';
 
 const MonacoEditor = dynamic(() => import('@monaco-editor/react'), {
   ssr: false,
@@ -577,12 +577,11 @@ export function CuratedTemplatesManagePanel({
                 )}
               >
                 <div className='flex items-center gap-1.5 min-w-0'>
-                  <span className='text-xs font-medium truncate' title={item.name}>
-                    {item.name}
-                  </span>
+                  <TruncatedText
+                    text={item.name}
+                    className='min-w-0 text-xs font-medium'
+                  />
                   {item.origin === 'builtin' ? (
-                    // 系统模板不渲染禁用的编辑/删除，「只读、创建副本后可编辑」挂在来源 Badge 上；包成 button 以便键盘聚焦触发 Tooltip
-                    // Builtin rows render no disabled edit/delete; the read-only hint lives on the origin Badge, wrapped in a button so keyboard focus opens the Tooltip
                     <Tooltip>
                       <TooltipTrigger asChild>
                         <button

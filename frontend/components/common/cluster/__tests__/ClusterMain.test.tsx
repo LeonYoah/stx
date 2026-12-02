@@ -747,9 +747,7 @@ describe('ClusterMain', () => {
     expect(
       within(templateRow).getByText(zh.cluster.k8s.appTemplateReadyStatus),
     ).toBeInTheDocument();
-    expect(
-      within(templateRow).getByText('apache/seatunnel:2.3.13'),
-    ).toBeInTheDocument();
+    expect(templateRow).toHaveTextContent('apache/seatunnel:2.3.13');
     expect(within(templateRow).queryByText('0 / 0')).not.toBeInTheDocument();
 
     expect(templateRow.getAttribute('role')).toBeNull();

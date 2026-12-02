@@ -122,12 +122,10 @@ function JobNameCell({job, ctx}: CellProps) {
     const secondary = job.engine_job_id || job.platform_job_id || '';
     return (
       <div className='flex min-w-0 max-w-[220px] flex-col'>
-        <span
-          className='truncate font-medium text-foreground'
-          title={`#${job.id}`}
-        >
-          #{job.id}
-        </span>
+        <TruncatedText
+          text={`#${job.id}`}
+          className='font-medium text-foreground'
+        />
         {secondary ? (
           <TruncatedText
             text={secondary}

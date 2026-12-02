@@ -706,22 +706,21 @@ export function UserManagement() {
                     })}
                   />
                   <div className={layout.rowName}>
-                    <span
+                    <TruncatedText
+                      text={user.username}
                       className={layout.name}
-                      title={user.username}
-                      data-detail-name
-                    >
-                      {user.username}
-                    </span>
+                      detailName
+                    />
                     <span className={layout.sub}>#{user.id}</span>
                   </div>
-                  <span className={layout.sub}>{user.nickname || '-'}</span>
-                  <span
-                    className={cn(layout.sub, 'truncate')}
-                    title={user.email || ''}
-                  >
-                    {user.email || '-'}
-                  </span>
+                  <TruncatedText
+                    text={user.nickname}
+                    className={layout.sub}
+                  />
+                  <TruncatedText
+                    text={user.email}
+                    className={layout.sub}
+                  />
                   {user.is_admin ? (
                     <Badge variant='default'>
                       <TruncatedText text={t('admin.userManagement.isAdmin')} />

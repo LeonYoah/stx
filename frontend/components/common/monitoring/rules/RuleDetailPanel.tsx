@@ -30,7 +30,7 @@ import {useCallback, useEffect, useMemo, useState} from 'react';
 import {useLocale, useTranslations} from 'next-intl';
 import {ArrowLeft, Plus} from 'lucide-react';
 import {SeverityChip} from '../status-chips';
-import {NeutralChip} from '@/components/common/layout';
+import {NeutralChip, TruncatedText} from '@/components/common/layout';
 import {Combobox} from '@/components/arc/combobox/combobox';
 import ConfirmMorph from '@/components/arc/confirm-morph/confirm-morph';
 import {MultiSelect} from '@/components/arc/multi-select/multi-select';
@@ -747,12 +747,10 @@ export function RuleDetailPanel({
           <span className={cn(layout.xsText, layout.muted)}>{t('saved')}</span>
         ) : null}
         {error ? (
-          <span
-            className={cn(layout.xsText, layout.dangerText, 'min-w-0 truncate')}
-            title={error}
-          >
-            {error}
-          </span>
+          <TruncatedText
+            text={error}
+            className={cn(layout.xsText, layout.dangerText, 'min-w-0')}
+          />
         ) : null}
         <span className={layout.detailFootGrow} />
         <ConfirmMorph
@@ -1191,12 +1189,10 @@ function OverrideSubview({
           </span>
         ) : null}
         {err ? (
-          <span
-            className={cn(layout.xsText, layout.dangerText, 'min-w-0 truncate')}
-            title={err}
-          >
-            {err}
-          </span>
+          <TruncatedText
+            text={err}
+            className={cn(layout.xsText, layout.dangerText, 'min-w-0')}
+          />
         ) : null}
         <span className={layout.detailFootGrow} />
         {onDelete ? (

@@ -17,12 +17,6 @@
 
 'use client';
 
-/**
- * 工作台文件标签栏：基于 Radix Tabs 提供 WAI-ARIA 键盘导航，
- * 配合 Motion layoutId 指示条、未保存圆点、中键关闭与右键上下文菜单。
- * Workbench open-file tab strip built on Radix Tabs for keyboard navigation,
- * Motion layoutId active accent bar, dirty dot, middle-click close, and context menu.
- */
 import {useEffect, useId, useRef, useState} from 'react';
 import * as TabsPrimitive from '@radix-ui/react-tabs';
 import {LayoutGroup, motion, useReducedMotion} from 'motion/react';
@@ -31,6 +25,7 @@ import {useTranslations} from 'next-intl';
 import {motionTokens} from '@/components/arc/lib/motion-tokens';
 import {Button} from '@/components/arc/button/button';
 import {DropdownMenu} from '@/components/arc/dropdown-menu/dropdown-menu';
+import {TruncatedText} from '@/components/common/layout';
 import {cn} from '@/lib/utils';
 
 export interface StudioFileTabItem {
@@ -206,9 +201,10 @@ export function StudioFileTabs({
                             : 'text-muted-foreground/60',
                         )}
                       />
-                      <span className='max-w-[150px] truncate' title={tab.name}>
-                        {tab.name}
-                      </span>
+                      <TruncatedText
+                        text={tab.name}
+                        className='max-w-[150px]'
+                      />
                     </TabsPrimitive.Trigger>
 
                     <div className='relative z-10 flex items-center pr-1.5'>

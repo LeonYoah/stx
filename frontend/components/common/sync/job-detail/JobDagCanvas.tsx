@@ -41,6 +41,7 @@ import {
 import {Copy, Table2} from 'lucide-react';
 import {useTheme} from 'next-themes';
 import {useTranslations} from 'next-intl';
+import {TruncatedText} from '@/components/common/layout';
 import {cn} from '@/lib/utils';
 import {
   backpressureStroke,
@@ -148,16 +149,31 @@ const OperatorNode = memo(function OperatorNode({data}: NodeProps<OperatorNodeTy
           <span>#{vertex.vertexId}</span>
           {vertex.pipeline ? <span className='ml-auto'>P{vertex.pipeline}</span> : null}
         </div>
-        <div className='truncate text-[13px] font-semibold leading-5' title={vertex.rawName}>
-          {vertex.connector}
-        </div>
+        <TruncatedText
+          text={vertex.connector}
+          tooltip={vertex.rawName}
+          alwaysTooltip={vertex.rawName !== vertex.connector}
+          className='text-[13px] font-semibold leading-5'
+        />
         <div className='flex h-4 min-w-0 items-center gap-1 text-[11px] text-muted-foreground'>
           <Table2 className='size-3 shrink-0' />
           {firstTable ? (
             <>
-              <span className='min-w-0 truncate font-mono' title={firstTable}>
-                {shortTablePath(firstTable, moreTables > 0 ? TABLE_LABEL_CHARS - 6 : TABLE_LABEL_CHARS)}
-              </span>
+              <TruncatedText
+                text={shortTablePath(
+                  firstTable,
+                  moreTables > 0 ? TABLE_LABEL_CHARS - 6 : TABLE_LABEL_CHARS,
+                )}
+                tooltip={firstTable}
+                alwaysTooltip={
+                  shortTablePath(
+                    firstTable,
+                    moreTables > 0 ? TABLE_LABEL_CHARS - 6 : TABLE_LABEL_CHARS,
+                  ) !== firstTable
+                }
+                mono
+                className='min-w-0'
+              />
               {moreTables > 0 ? <span className='shrink-0 rounded bg-muted px-1 font-mono text-[10px]'>+{moreTables}</span> : null}
               <button
                 type='button'

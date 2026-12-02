@@ -1012,7 +1012,7 @@
           "target_dir": "connectors",
           "required": true,
           "source_url": "https://seatunnel.apache.org/zh-CN/docs/2.3.12/connector-v2",
-          "note": "伴生 connector / companion connector"
+          "note": "附带连接器 / bundled connector"
         },
         {
           "group_id": "mysql",
@@ -1050,7 +1050,7 @@
           "target_dir": "connectors",
           "required": true,
           "source_url": "https://seatunnel.apache.org/zh-CN/docs/2.3.12/connector-v2",
-          "note": "伴生 connector / companion connector"
+          "note": "附带连接器 / bundled connector"
         },
         {
           "group_id": "org.apache.seatunnel",
@@ -1059,7 +1059,7 @@
           "target_dir": "connectors",
           "required": true,
           "source_url": "https://seatunnel.apache.org/zh-CN/docs/2.3.12/connector-v2",
-          "note": "伴生 connector / companion connector"
+          "note": "附带连接器 / bundled connector"
         },
         {
           "group_id": "org.opengauss",
@@ -1097,7 +1097,7 @@
           "target_dir": "connectors",
           "required": true,
           "source_url": "https://seatunnel.apache.org/zh-CN/docs/2.3.12/connector-v2",
-          "note": "伴生 connector / companion connector"
+          "note": "附带连接器 / bundled connector"
         },
         {
           "group_id": "com.oracle.database.jdbc",
@@ -1144,7 +1144,7 @@
           "target_dir": "connectors",
           "required": true,
           "source_url": "https://seatunnel.apache.org/zh-CN/docs/2.3.12/connector-v2",
-          "note": "伴生 connector / companion connector"
+          "note": "附带连接器 / bundled connector"
         },
         {
           "group_id": "org.postgresql",
@@ -1182,7 +1182,7 @@
           "target_dir": "connectors",
           "required": true,
           "source_url": "https://seatunnel.apache.org/zh-CN/docs/2.3.12/connector-v2",
-          "note": "伴生 connector / companion connector"
+          "note": "附带连接器 / bundled connector"
         },
         {
           "group_id": "com.microsoft.sqlserver",
@@ -1220,7 +1220,7 @@
           "target_dir": "connectors",
           "required": true,
           "source_url": "https://seatunnel.apache.org/zh-CN/docs/2.3.12/connector-v2",
-          "note": "伴生 connector / companion connector"
+          "note": "附带连接器 / bundled connector"
         },
         {
           "group_id": "mysql",
@@ -1328,7 +1328,7 @@
           "target_dir": "connectors",
           "required": true,
           "source_url": "",
-          "note": "伴生 connector / companion connector"
+          "note": "附带连接器 / bundled connector"
         },
         {
           "group_id": "com.qcloud.cos",
@@ -1442,7 +1442,7 @@
           "target_dir": "connectors",
           "required": true,
           "source_url": "",
-          "note": "伴生 connector / companion connector"
+          "note": "附带连接器 / bundled connector"
         },
         {
           "group_id": "com.aliyun.jindodata",
@@ -1735,7 +1735,7 @@
           "target_dir": "connectors",
           "required": true,
           "source_url": "",
-          "note": "伴生 connector / companion connector"
+          "note": "附带连接器 / bundled connector"
         }
       ]
     },
@@ -2083,7 +2083,7 @@
           "target_dir": "connectors",
           "required": true,
           "source_url": "",
-          "note": "伴生 connector / companion connector"
+          "note": "附带连接器 / bundled connector"
         }
       ]
     },
@@ -3299,7 +3299,7 @@
           "target_dir": "connectors",
           "required": true,
           "source_url": "",
-          "note": "伴生 connector / companion connector"
+          "note": "附带连接器 / bundled connector"
         },
         {
           "group_id": "com.baidubce",
@@ -3337,7 +3337,7 @@
           "target_dir": "connectors",
           "required": true,
           "source_url": "",
-          "note": "伴生 connector / companion connector"
+          "note": "附带连接器 / bundled connector"
         }
       ]
     },
@@ -3366,7 +3366,7 @@
           "target_dir": "connectors",
           "required": true,
           "source_url": "",
-          "note": "伴生 connector / companion connector"
+          "note": "附带连接器 / bundled connector"
         }
       ]
     },
@@ -3395,7 +3395,7 @@
           "target_dir": "connectors",
           "required": true,
           "source_url": "",
-          "note": "伴生 connector / companion connector"
+          "note": "附带连接器 / bundled connector"
         }
       ]
     },
@@ -3424,7 +3424,7 @@
           "target_dir": "connectors",
           "required": true,
           "source_url": "",
-          "note": "伴生 connector / companion connector"
+          "note": "附带连接器 / bundled connector"
         }
       ]
     },
@@ -3453,7 +3453,7 @@
           "target_dir": "connectors",
           "required": true,
           "source_url": "",
-          "note": "伴生 connector / companion connector"
+          "note": "附带连接器 / bundled connector"
         }
       ]
     },
@@ -3482,7 +3482,7 @@
           "target_dir": "connectors",
           "required": true,
           "source_url": "",
-          "note": "伴生 connector / companion connector"
+          "note": "附带连接器 / bundled connector"
         }
       ]
     },
@@ -3508,7 +3508,7 @@
           "target_dir": "connectors",
           "required": true,
           "source_url": "https://seatunnel.apache.org/zh-CN/docs/3.0.0/connector-v2",
-          "note": "伴生 connector / companion connector"
+          "note": "附带连接器 / bundled connector"
         },
         {
           "group_id": "com.ibm.db2.jcc",
@@ -3664,7 +3664,7 @@
           "target_dir": "connectors",
           "required": true,
           "source_url": "https://seatunnel.apache.org/zh-CN/docs/3.1.0/connector-v2",
-          "note": "伴生 connector / companion connector"
+          "note": "附带连接器 / bundled connector"
         },
         {
           "group_id": "org.apache.seatunnel",
@@ -3673,7 +3673,7 @@
           "target_dir": "connectors",
           "required": true,
           "source_url": "https://seatunnel.apache.org/zh-CN/docs/3.1.0/connector-v2",
-          "note": "伴生 connector / companion connector"
+          "note": "附带连接器 / bundled connector"
         },
         {
           "group_id": "mysql",

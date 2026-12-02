@@ -756,11 +756,11 @@ func (s *Service) K8sApplicationPrecheck(ctx context.Context, req *K8sAppPrechec
 		if exposeMasterNodePort {
 			if k8s.CanDeleteServices(rbacItems) {
 				add("rbac_rest_nodeport_cleanup", "info", true, locale.Pick(ctx,
-					fmt.Sprintf("STX 控制面凭据在命名空间 %s 具备 services (delete) 权限，可在作业进入终态时自动回收伴随 <appID>-rest NodePort Service", ns),
+					fmt.Sprintf("STX 控制面凭据在命名空间 %s 具备 services (delete) 权限，可在作业进入终态时自动回收临时 <appID>-rest NodePort Service", ns),
 					fmt.Sprintf("STX control-plane credential has services (delete) permission in namespace %s to reclaim temporary <appID>-rest NodePort Services when jobs finish", ns)))
 			} else {
 				add("rbac_rest_nodeport_cleanup", "error", false, locale.Pick(ctx,
-					fmt.Sprintf("已开启「临时暴露 Master NodePort」，但 STX 控制面凭据在命名空间 %s 缺少 services (delete) 权限，作业结束后伴随 <appID>-rest NodePort Service 将无法自动回收并持续泄漏端口；请按下方控制面修复指引更新权限后重新预检", ns),
+					fmt.Sprintf("已开启「临时暴露 Master NodePort」，但 STX 控制面凭据在命名空间 %s 缺少 services (delete) 权限，作业结束后临时 <appID>-rest NodePort Service 将无法自动回收并持续泄漏端口；请按下方控制面修复指引更新权限后重新预检", ns),
 					fmt.Sprintf("Temporary Master NodePort exposure is enabled, but the STX control-plane credential lacks services (delete) permission in namespace %s, which will leak <appID>-rest NodePort Services after jobs finish; update permissions using the control-plane remediation below and re-run precheck", ns)))
 			}
 		}
@@ -1531,7 +1531,7 @@ func (s *Service) checkK8sCompanionProxyHealth(ctx context.Context, c *Cluster) 
 	if mode == k8s.JavaProxyModeReuseCluster {
 		resolved, code, err := s.ResolveK8sCompanionProxyTarget(ctx, c)
 		if err != nil {
-			return locale.Pick(ctx, "复用的伴生 stx-java-proxy 不可用: "+err.Error(), "reused companion stx-java-proxy unavailable: "+err.Error())
+			return locale.Pick(ctx, "复用的 STX Java Proxy 不可用: "+err.Error(), "reused STX Java Proxy unavailable: "+err.Error())
 		}
 		targetSpec = resolved
 		targetCode = code
@@ -1540,43 +1540,43 @@ func (s *Service) checkK8sCompanionProxyHealth(ctx context.Context, c *Cluster) 
 			mode = k8s.JavaProxyModeManaged
 		}
 		if mode == k8s.JavaProxyModeDisabled {
-			return locale.Pick(ctx, "复用的伴生 stx-java-proxy 已禁用", "reused companion stx-java-proxy is disabled")
+			return locale.Pick(ctx, "复用的 STX Java Proxy 已禁用", "reused STX Java Proxy is disabled")
 		}
 	}
 	if mode == k8s.JavaProxyModeExternal {
 		ext := strings.TrimRight(strings.TrimSpace(targetSpec.JavaProxy.ExternalURL), "/")
 		if ext == "" {
-			return locale.Pick(ctx, "伴生 stx-java-proxy 外部地址未配置", "companion stx-java-proxy external URL is not configured")
+			return locale.Pick(ctx, "STX Java Proxy 外部地址未配置", "STX Java Proxy external URL is not configured")
 		}
 		if !probeK8sProxyHealthzDirect(ext) {
-			return locale.Pick(ctx, "伴生 stx-java-proxy 外部探活失败", "companion stx-java-proxy external health check failed")
+			return locale.Pick(ctx, "STX Java Proxy 外部探活失败", "STX Java Proxy external health check failed")
 		}
 		return ""
 	}
 	proxyMgr := k8s.NewJavaProxyManager(s.k8sManager, s.k8sJarLoader)
 	ps, err := proxyMgr.GetProxyStatusWithSpec(ctx, targetSpec, targetCode)
 	if err != nil {
-		return locale.Pick(ctx, "伴生 stx-java-proxy 状态查询失败: "+err.Error(), "companion stx-java-proxy status check failed: "+err.Error())
+		return locale.Pick(ctx, "STX Java Proxy 状态查询失败: "+err.Error(), "STX Java Proxy status check failed: "+err.Error())
 	}
 	if ps == nil || !ps.Exists {
-		return locale.Pick(ctx, "伴生 stx-java-proxy 未部署", "companion stx-java-proxy deployment is missing")
+		return locale.Pick(ctx, "STX Java Proxy 未部署", "STX Java Proxy deployment is missing")
 	}
 	if clientset, cerr := s.k8sManager.Clientset(ctx, targetSpec.HostID); cerr == nil {
 		if dep, derr := clientset.AppsV1().Deployments(targetSpec.Namespace).Get(ctx, ps.DeploymentName, metav1.GetOptions{}); derr == nil && dep != nil && dep.Spec.Replicas != nil && *dep.Spec.Replicas == 0 {
-			return locale.Pick(ctx, "伴生 stx-java-proxy 已停止", "companion stx-java-proxy is stopped")
+			return locale.Pick(ctx, "STX Java Proxy 已停止", "STX Java Proxy is stopped")
 		}
 	}
 	if !ps.Ready {
 		if len(ps.PodEvents) > 0 {
 			return locale.Pick(ctx,
-				"伴生 stx-java-proxy 未就绪: "+strings.Join(ps.PodEvents, "；"),
-				"companion stx-java-proxy is not ready: "+strings.Join(ps.PodEvents, "; "))
+				"STX Java Proxy 未就绪: "+strings.Join(ps.PodEvents, "；"),
+				"STX Java Proxy is not ready: "+strings.Join(ps.PodEvents, "; "))
 		}
-		return locale.Pick(ctx, "伴生 stx-java-proxy 未就绪", "companion stx-java-proxy is not ready")
+		return locale.Pick(ctx, "STX Java Proxy 未就绪", "STX Java Proxy is not ready")
 	}
 	if targetSpec.AccessMode == k8s.AccessModeExternal {
 		if _, err := k8s.ResolveCompanionProxyBaseURL(ctx, s.k8sManager, targetSpec, targetCode); err != nil {
-			return locale.Pick(ctx, "伴生 stx-java-proxy 外部入口不可达: "+err.Error(), "companion stx-java-proxy external endpoint unavailable: "+err.Error())
+			return locale.Pick(ctx, "STX Java Proxy 外部入口不可达: "+err.Error(), "STX Java Proxy external endpoint unavailable: "+err.Error())
 		}
 	}
 	return ""
@@ -1739,7 +1739,7 @@ func (h *Handler) K8sApplicationPrecheckHandler(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"error_msg": "", "data": res})
 }
 
-// @Summary 拉取镜像默认配置文件 / Fetch image default configuration files via companion proxy
+// @Summary 拉取镜像默认配置文件 / Fetch image default configuration files via STX Java Proxy
 // @Tags clusters
 // @Produce json
 // @Param id path int true "集群/模板 ID / Cluster or Template ID"

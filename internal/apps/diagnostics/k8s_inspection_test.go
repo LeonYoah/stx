@@ -229,9 +229,9 @@ func TestEvaluateInspectionFindings_K8sAppTemplateChecksHostProxyAndErrorsWithou
 				ClusterName:   "st-app-proxy",
 				Status:        cluster.ClusterStatusRunning,
 				HealthStatus:  cluster.HealthStatusUnhealthy,
-				HealthReasons: []string{"companion stx-java-proxy is not ready"},
+				HealthReasons: []string{"STX Java Proxy is not ready"},
 				HealthReasonDetails: []cluster.ClusterHealthReason{
-					{Code: cluster.ClusterHealthReasonProxyUnhealthy, Detail: "companion stx-java-proxy is not ready"},
+					{Code: cluster.ClusterHealthReasonProxyUnhealthy, Detail: "STX Java Proxy is not ready"},
 				},
 			},
 			18: {

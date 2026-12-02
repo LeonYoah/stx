@@ -1087,7 +1087,8 @@
     "packagesAndPlugins": "安装包与插件",
     "quickCreate": "快速创建",
     "profile": "个人信息",
-    "userManagement": "用户管理"
+    "userManagement": "用户管理",
+    "systemManagement": "系统管理"
   },
   "host": {
     "title": "主机管理",
@@ -3883,6 +3884,63 @@
       "batchRevokeConfirmTitle": "吊销所选令牌？",
       "batchRevokeConfirmDesc": "将吊销 {count} 个令牌。已吊销的会被跳过。此操作不可恢复。",
       "batchResult": "成功 {ok} 个，跳过 {skipped} 个，失败 {failed} 个"
+    },
+    "retention": {
+      "title": "数据保留",
+      "subtitle": "设置历史数据保留多久，超期后系统每小时自动清理",
+      "defaultDays": "默认保留天数",
+      "defaultDaysOff": "0 表示不清理。选择「跟随默认」的数据都使用这个天数。",
+      "defaultDaysOn": "选择「跟随默认」的数据保留 {count} 天。",
+      "modeInherit": "跟随默认",
+      "modeCustom": "自定义",
+      "modeNever": "不清理",
+      "days": "保留天数",
+      "daysSuffix": "天",
+      "effectiveOff": "不清理",
+      "effectiveDays": "保留 {count} 天",
+      "inheritSummary": "当前默认：{value}",
+      "lastRun": "上次清理 {time}，删除 {count} 条",
+      "neverRun": "尚未清理",
+      "columnData": "数据",
+      "columnRule": "保留规则",
+      "columnStatus": "清理情况",
+      "customDaysInvalid": "请输入 1 到 3650 天",
+      "jobInstances": "作业实例",
+      "jobInstancesHint": "按状态、数量等规则单独设置",
+      "inspections": "巡检记录",
+      "inspectionsHint": "按天数和条数单独设置",
+      "edit": "编辑",
+      "saveSuccess": "数据保留设置已保存",
+      "saveError": "保存数据保留设置失败",
+      "loadError": "加载数据保留设置失败",
+      "toolbarTitle": "{name}保留设置",
+      "viewAll": "查看全部设置",
+      "domains": {
+        "audit_logs": {
+          "label": "审计日志",
+          "hint": "同时清理已结束的执行记录"
+        },
+        "command_logs": {
+          "label": "命令记录",
+          "hint": "执行中的命令不受影响"
+        },
+        "alert_history": {
+          "label": "告警历史",
+          "hint": "只清理已恢复的告警"
+        },
+        "notification_deliveries": {
+          "label": "通知投递",
+          "hint": "待发送和重试中的投递不受影响"
+        },
+        "error_diagnostics": {
+          "label": "错误诊断",
+          "hint": "按错误发生时间清理"
+        },
+        "process_events": {
+          "label": "进程事件",
+          "hint": "同时清理对应的本地告警处理记录"
+        }
+      }
     }
   },
   "monitor": {

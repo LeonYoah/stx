@@ -2024,6 +2024,7 @@ func additionalOperationSpecs() []OperationSpec {
 	specs = append(specs, selfUpgradeOperationSpecs()...)
 	specs = append(specs, additionalReadOperationSpecs()...)
 	specs = append(specs, auditOperationSpecs()...)
+	specs = append(specs, retentionOperationSpecs()...)
 	specs = append(specs, configWriteOperationSpecs()...)
 	specs = append(specs, monitorOperationSpecs()...)
 	specs = append(specs, monitoringReadOperationSpecs()...)

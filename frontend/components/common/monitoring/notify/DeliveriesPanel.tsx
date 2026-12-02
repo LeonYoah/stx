@@ -17,14 +17,7 @@
 
 'use client';
 
-/**
- * Deliveries view: the global notification-delivery log (channel / status /
- * event filters + server-side pagination), rendered as the second view inside
- * the notify tab. Read-only table — per-alert and per-channel slices still
- * live in the alert rail and the channel drawer.
- * 投递记录视图：通知页二级视图下的全局投递日志（渠道/状态/事件筛选 +
- * 服务端分页）。只读表格——按告警与按渠道的切片仍在告警详情栏与渠道抽屉里。
- */
+import {RetentionToolbarButton} from '@/components/common/admin/retention/RetentionToolbarButton';
 import {useCallback, useEffect, useMemo, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
@@ -54,7 +47,6 @@ import styles from '../monitoring.module.css';
 import layout from '@/components/common/layout/list-detail.module.css';
 
 const PAGE_SIZE = 10;
-/** Radix Select 不允许空字符串选项值，「全部」用哨兵值再映射回 ''。 / Sentinel for "all" (Radix rejects ''). */
 const ALL_VALUE = '__all__';
 const DELIVERY_EVENTS = ['firing', 'resolved', 'test', 'reminder'];
 const DELIVERY_STATUSES = [
@@ -66,7 +58,6 @@ const DELIVERY_STATUSES = [
   'canceled',
   'exhausted',
 ];
-// 行内文案兜底范围比筛选项多一个历史别名 success。Row labels also cover the legacy 'success' alias.
 const DELIVERY_STATUS_LABELS = [...DELIVERY_STATUSES, 'success'];
 
 export type NotifyView = 'channels' | 'deliveries';
@@ -108,8 +99,6 @@ export function DeliveriesPanel({
     const data = await services.monitoring.listNotificationDeliveries(params);
     const list = data.deliveries ?? [];
     const count = data.total ?? 0;
-    // 页码越过新总数（筛选后条数变少或记录被清理）时回第一页重新拉取。
-    // Drop back to page 1 when the cursor outran a shrunken result set.
     if (page > 1 && list.length === 0 && count > 0) {
       setPage(1);
       return;
@@ -201,6 +190,9 @@ export function DeliveriesPanel({
             displayValue={!eventType ? t('deliveryEventLabel') : undefined}
             options={eventOptions}
           />
+        </div>
+        <div className={layout.toolbarRight}>
+          <RetentionToolbarButton domain='notification_deliveries' />
         </div>
       </div>
 

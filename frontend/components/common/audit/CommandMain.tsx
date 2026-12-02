@@ -17,15 +17,8 @@
 
 'use client';
 
-/**
- * Command Log Main Component
- * 命令记录主组件
- *
- * This component provides the main interface for command log management,
- * including listing, searching, and filtering operations.
- * 本组件提供命令记录管理的主界面，包括列表、搜索和过滤操作。
- */
 
+import {RetentionToolbarButton} from '@/components/common/admin/retention/RetentionToolbarButton';
 import {useState, useEffect, useCallback} from 'react';
 import {useTranslations} from 'next-intl';
 import {Button} from '@/components/ui/button';
@@ -54,36 +47,25 @@ import {CommandDetail} from './CommandDetail';
 
 const DEFAULT_PAGE_SIZE = 10;
 
-/**
- * Command Log Main Component
- * 命令记录主组件
- */
 export function CommandMain() {
   const t = useTranslations();
 
-  // Data state / 数据状态
   const [commands, setCommands] = useState<CommandLogInfo[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
 
-  // Filter state / 过滤状态
   const [searchCommandId, setSearchCommandId] = useState('');
   const [filterStatus, setFilterStatus] = useState<string>('all');
   const [filterCommandType, setFilterCommandType] = useState<string>('all');
 
 
-  // Dialog state / 对话框状态
   const [isDetailOpen, setIsDetailOpen] = useState(false);
   const [selectedCommand, setSelectedCommand] = useState<CommandLogInfo | null>(
     null,
   );
 
-  /**
-   * Load command logs list
-   * 加载命令记录列表
-   */
   const loadCommands = useCallback(async () => {
     setLoading(true);
     try {
@@ -129,44 +111,24 @@ export function CommandMain() {
     loadCommands();
   }, [loadCommands]);
 
-  /**
-   * Handle search
-   * 处理搜索
-   */
   const handleSearch = () => {
     setCurrentPage(1);
     loadCommands();
   };
 
-  /**
-   * Handle refresh
-   * 处理刷新
-   */
   const handleRefresh = () => {
     loadCommands();
   };
 
-  /**
-   * Handle page change
-   * 处理页面变化
-   */
   const handlePageChange = (page: number) => {
     setCurrentPage(page);
   };
 
-  /**
-   * Handle view command detail
-   * 处理查看命令详情
-   */
   const handleViewDetail = (command: CommandLogInfo) => {
     setSelectedCommand(command);
     setIsDetailOpen(true);
   };
 
-  /**
-   * Clear all filters
-   * 清除所有过滤条件
-   */
   const handleClearFilters = () => {
     setSearchCommandId('');
     setFilterStatus('all');
@@ -204,24 +166,25 @@ export function CommandMain() {
       animate='visible'
       variants={containerVariants}
     >
-      {/* Header / 标题 */}
       <motion.div variants={itemVariants}>
         <WorkspaceHeader
           icon={<Terminal />}
           title={t('audit.commandsTitle')}
           subtitle={t('audit.commandsDescription')}
           actions={
-            <Button variant='outline' onClick={handleRefresh}>
-              <RefreshCw className='h-4 w-4 mr-2' />
-              {t('common.refresh')}
-            </Button>
+            <div className='flex gap-2'>
+              <RetentionToolbarButton domain='command_logs' />
+              <Button variant='outline' onClick={handleRefresh}>
+                <RefreshCw className='h-4 w-4 mr-2' />
+                {t('common.refresh')}
+              </Button>
+            </div>
           }
         />
       </motion.div>
 
       <Separator />
 
-      {/* Filters / 过滤器 */}
       <motion.div
         className='flex flex-wrap gap-4 items-end'
         variants={itemVariants}
@@ -286,7 +249,6 @@ export function CommandMain() {
         </Button>
       </motion.div>
 
-      {/* Command Table / 命令表格 */}
       <motion.div variants={itemVariants}>
         <CommandTable
           commands={commands}
@@ -304,7 +266,6 @@ export function CommandMain() {
         />
       </motion.div>
 
-      {/* Command Detail / 命令详情 */}
       {selectedCommand && (
         <CommandDetail
           open={isDetailOpen}

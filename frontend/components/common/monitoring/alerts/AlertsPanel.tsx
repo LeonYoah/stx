@@ -17,6 +17,7 @@
 
 'use client';
 
+import {RetentionToolbarButton} from '@/components/common/admin/retention/RetentionToolbarButton';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {usePathname, useRouter, useSearchParams} from 'next/navigation';
 import {useLocale, useTranslations} from 'next-intl';
@@ -796,6 +797,9 @@ export function AlertsPanel({
             {t('clearFilters')}
           </Button>
         ) : null}
+        <div className={layout.toolbarRight}>
+          <RetentionToolbarButton domain='alert_history' />
+        </div>
       </div>
 
       <div className={layout.split}>

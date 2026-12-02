@@ -1087,7 +1087,8 @@
     "packagesAndPlugins": "Packages & Plugins",
     "quickCreate": "Quick Create",
     "profile": "Profile",
-    "userManagement": "User Management"
+    "userManagement": "User Management",
+    "systemManagement": "System"
   },
   "host": {
     "title": "Host Management",
@@ -3883,6 +3884,63 @@
       "batchRevokeConfirmTitle": "Revoke selected tokens?",
       "batchRevokeConfirmDesc": "This revokes {count} tokens. Already-revoked tokens are skipped. This cannot be undone.",
       "batchResult": "{ok} succeeded, {skipped} skipped, {failed} failed"
+    },
+    "retention": {
+      "title": "Data retention",
+      "subtitle": "Set how long history is kept; expired records are cleaned up hourly",
+      "defaultDays": "Default retention",
+      "defaultDaysOff": "0 means never clean up. Data set to \"Follow default\" uses this value.",
+      "defaultDaysOn": "Data set to \"Follow default\" is kept for {count} days.",
+      "modeInherit": "Follow default",
+      "modeCustom": "Custom",
+      "modeNever": "Never",
+      "days": "Retention days",
+      "daysSuffix": "days",
+      "effectiveOff": "Not cleaned up",
+      "effectiveDays": "Kept {count} days",
+      "inheritSummary": "Current default: {value}",
+      "lastRun": "Last cleanup {time}, {count} deleted",
+      "neverRun": "Not cleaned up yet",
+      "columnData": "Data",
+      "columnRule": "Rule",
+      "columnStatus": "Last cleanup",
+      "customDaysInvalid": "Enter 1 to 3650 days",
+      "jobInstances": "Job instances",
+      "jobInstancesHint": "Uses its own rules by status and count",
+      "inspections": "Inspection records",
+      "inspectionsHint": "Uses its own days and count limits",
+      "edit": "Edit",
+      "saveSuccess": "Data retention settings saved",
+      "saveError": "Failed to save data retention settings",
+      "loadError": "Failed to load data retention settings",
+      "toolbarTitle": "{name} retention",
+      "viewAll": "View all settings",
+      "domains": {
+        "audit_logs": {
+          "label": "Audit logs",
+          "hint": "Also removes finished execution records"
+        },
+        "command_logs": {
+          "label": "Command records",
+          "hint": "Running commands are kept"
+        },
+        "alert_history": {
+          "label": "Alert history",
+          "hint": "Only resolved alerts are removed"
+        },
+        "notification_deliveries": {
+          "label": "Notification deliveries",
+          "hint": "Pending and retrying deliveries are kept"
+        },
+        "error_diagnostics": {
+          "label": "Error diagnostics",
+          "hint": "Cleaned up by when the error occurred"
+        },
+        "process_events": {
+          "label": "Process events",
+          "hint": "Also removes related local alert handling records"
+        }
+      }
     }
   },
   "monitor": {

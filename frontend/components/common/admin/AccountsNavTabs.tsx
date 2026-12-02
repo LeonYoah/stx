@@ -18,17 +18,13 @@
 'use client';
 
 import {useTranslations} from 'next-intl';
-import {KeyRound, Users} from 'lucide-react';
+import {CalendarClock, KeyRound, Users} from 'lucide-react';
 import {ModuleNavTabs} from '@/components/common/layout';
 
-/**
- * 用户管理与令牌管理共用的双 Tab。
- * Shared dual tabs for user management and token management.
- */
 export function AccountsNavTabs({
   activeKey,
 }: {
-  activeKey: 'users' | 'tokens';
+  activeKey: 'users' | 'tokens' | 'retention';
 }) {
   const t = useTranslations();
   return (
@@ -46,6 +42,12 @@ export function AccountsNavTabs({
           label: t('admin.tokenManagement.title'),
           href: '/admin/users?tab=tokens',
           icon: <KeyRound className='size-3.5' />,
+        },
+        {
+          key: 'retention',
+          label: t('admin.retention.title'),
+          href: '/admin/users?tab=retention',
+          icon: <CalendarClock className='size-3.5' />,
         },
       ]}
       activeKey={activeKey}

@@ -54,6 +54,7 @@ import (
 	monitoringapp "github.com/LeonYoah/stx/internal/apps/monitoring"
 	"github.com/LeonYoah/stx/internal/apps/oauth"
 	"github.com/LeonYoah/stx/internal/apps/plugin"
+	"github.com/LeonYoah/stx/internal/apps/retention"
 	"github.com/LeonYoah/stx/internal/apps/selfupgrade"
 	"github.com/LeonYoah/stx/internal/apps/stupgrade"
 	syncapp "github.com/LeonYoah/stx/internal/apps/sync"
@@ -215,6 +216,11 @@ func Serve() {
 					userAdminRouter.PUT("/:id", userWriteHandler.UpdateUser)
 					userAdminRouter.DELETE("/:id", userWriteHandler.DeleteUser)
 				}
+				retentionService := retention.NewService(db.DB(context.Background()))
+				retentionService.StartRuntime(ctx)
+				retentionHandler := retention.NewHandler(retentionService, executionService, auditRepo)
+				adminRouter.GET("/retention-settings", retentionHandler.GetSettings)
+				adminRouter.PUT("/retention-settings", retentionHandler.PutSettings)
 				tokenAdminRouter := adminRouter.Group("/cli-tokens")
 				{
 					tokenAdminRouter.GET("", admin.ListCLITokensHandler)

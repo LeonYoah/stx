@@ -17,11 +17,7 @@
 
 'use client';
 
-/**
- * 审计日志主页：TableCard + useServerListQuery；追踪仍走 AuditTraceSheet。
- * Audit log page: TableCard + useServerListQuery; traces stay on AuditTraceSheet.
- */
-
+import {RetentionToolbarButton} from '@/components/common/admin/retention/RetentionToolbarButton';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {RefreshCw, ScrollText} from 'lucide-react';
@@ -45,9 +41,6 @@ import {cn} from '@/lib/utils';
 import {AuditLogTable} from './AuditLogTable';
 import {AuditTraceSheet} from './AuditTraceSheet';
 
-/** 审计筛选只暴露用户能理解的操作类别，不把每一种内部 action 铺进下拉框。
- * Audit filters expose user-facing action categories, not every internal action.
- */
 const AUDIT_ACTION_GROUPS = [
   'create',
   'update',
@@ -58,9 +51,6 @@ const AUDIT_ACTION_GROUPS = [
   'task',
 ] as const;
 
-/** 对象只保留控制层资源。命令、任务模块不做成筛选项。
- * Object filters keep control-plane resources. Commands and task modules are not filters.
- */
 const AUDIT_RESOURCE_TYPES = [
   'host',
   'cluster',
@@ -208,19 +198,22 @@ export function AuditLogMain() {
         title={t('audit.auditLogsTitle')}
         subtitle={t('audit.auditLogsDescription')}
         actions={
-          <Button
-            type='button'
-            variant='secondary'
-            size='sm'
-            onClick={() => void loadLogs()}
-            disabled={loading}
-          >
-            <RefreshCw
-              className={cn('size-3.5', loading && 'animate-spin')}
-              aria-hidden
-            />
-            {t('common.refresh')}
-          </Button>
+          <div className='flex gap-2'>
+            <RetentionToolbarButton domain='audit_logs' />
+            <Button
+              type='button'
+              variant='secondary'
+              size='sm'
+              onClick={() => void loadLogs()}
+              disabled={loading}
+            >
+              <RefreshCw
+                className={cn('size-3.5', loading && 'animate-spin')}
+                aria-hidden
+              />
+              {t('common.refresh')}
+            </Button>
+          </div>
         }
       />
 

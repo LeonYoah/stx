@@ -175,24 +175,16 @@ func purgeNotificationDeliveries(ctx context.Context, db *gorm.DB, cutoff time.T
 	}
 	deliveryTable := (monitoringapp.NotificationDelivery{}).TableName()
 	stateTable := (monitoringapp.AlertState{}).TableName()
-	var resolvedSources []string
-	if err := db.WithContext(ctx).Model(&monitoringapp.NotificationDelivery{}).
-		Where("event_type = ?", monitoringapp.NotificationDeliveryEventTypeResolved).
-		Distinct().Pluck("source_key", &resolvedSources).Error; err != nil {
-		return 0, err
-	}
+	receiptStillNeeded := fmt.Sprintf(
+		"event_type = ? AND NOT EXISTS (SELECT 1 FROM %[1]s s WHERE s.source_key = %[2]s.source_key AND s.handling_status = ?) AND NOT EXISTS (SELECT 1 FROM %[2]s r WHERE r.source_key = %[2]s.source_key AND r.event_type = ?)",
+		stateTable, deliveryTable,
+	)
 	return deleteInChunks(ctx, db, &monitoringapp.NotificationDelivery{}, limit, func(q *gorm.DB) *gorm.DB {
-		receiptStillNeeded := fmt.Sprintf(
-			"event_type = ? AND NOT EXISTS (SELECT 1 FROM %s s WHERE s.source_key = %s.source_key AND s.handling_status = ?)",
-			stateTable, deliveryTable,
-		)
-		query := q.Where("created_at < ?", timex.Bound(cutoff)).Where("status IN ?", finished)
-		if len(resolvedSources) > 0 {
-			return query.Where("NOT ("+receiptStillNeeded+" AND source_key NOT IN ?)",
-				monitoringapp.NotificationDeliveryEventTypeFiring, monitoringapp.AlertHandlingStatusClosed, resolvedSources)
-		}
-		return query.Where("NOT ("+receiptStillNeeded+")",
-			monitoringapp.NotificationDeliveryEventTypeFiring, monitoringapp.AlertHandlingStatusClosed)
+		return q.Where("created_at < ?", timex.Bound(cutoff)).Where("status IN ?", finished).
+			Where("NOT ("+receiptStillNeeded+")",
+				monitoringapp.NotificationDeliveryEventTypeFiring,
+				monitoringapp.AlertHandlingStatusClosed,
+				monitoringapp.NotificationDeliveryEventTypeResolved)
 	}, nil)
 }
 

@@ -447,7 +447,7 @@ export function PackageMain() {
       )}
 
       <motion.div variants={itemVariants} className='flex flex-1 flex-col'>
-        <Card className='flex min-h-[480px] flex-col overflow-hidden rounded-xl border-border/60 shadow-xs sm:min-h-[calc(100vh-270px)]'>
+        <Card className='flex min-h-[480px] flex-col gap-0 overflow-hidden rounded-xl border-border/60 py-0 shadow-xs sm:min-h-[calc(100vh-270px)]'>
           <div className='flex flex-wrap items-center justify-between gap-2.5 border-b bg-muted/20 p-3 sm:p-3.5'>
             <StatPillsBar
               items={pillItems}

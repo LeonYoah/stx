@@ -2237,9 +2237,7 @@ export function PluginMain() {
         </Card>
       )}
 
-      {/* 一体化紧凑卡片容器 / Unified Compact Table & Grid Container */}
-      <Card className='overflow-hidden rounded-xl border-border/60 shadow-xs'>
-        {/* 工具栏第一行：胶囊导航与快捷操作 / Toolbar Row 1: Stat pills bar & Quick actions */}
+      <Card className='gap-0 overflow-hidden rounded-xl border-border/60 py-0 shadow-xs'>
         <div className='flex flex-wrap items-center justify-between gap-2.5 border-b bg-muted/20 p-3 sm:p-3.5'>
           <StatPillsBar
             items={statItems}

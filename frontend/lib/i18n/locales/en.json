@@ -2425,6 +2425,7 @@
       "appSubmitDisabledReason": "Complete required fields: {fields}",
       "appSaControlPlaneFiltered": "Control-plane accounts hidden to avoid mixing with engine Pod identity",
       "appRbacYamlToggle": "View & copy Application engine RBAC YAML",
+      "appRbacYamlLabel": "Application Engine RBAC YAML",
       "appCopyRbacYaml": "Copy YAML",
       "appCopyApplyCmd": "Copy command",
       "appOpenWorkbench": "Open Workbench",

@@ -2072,23 +2072,19 @@ export function K8sAppTemplateDialog({
                       {showRbacYaml ? (
                         <div className='mt-2 space-y-2'>
                           <div className='flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground'>
-                            <code className='rounded-[var(--radius-control)] bg-muted/60 px-2 py-0.5 font-mono text-[11px] text-foreground'>
-                              {`kubectl apply -f - <<'EOF' ... EOF`}
-                            </code>
-                            <div className='flex items-center gap-1.5'>
+                            <span>{t('cluster.k8s.appRbacYamlLabel')}</span>
+                            <div className='flex items-center gap-1'>
                               <CopyButton
                                 value={appRbacHeredocCmd}
                                 label={t('cluster.k8s.appCopyApplyHeredoc')}
-                                variant='outline'
-                                className='h-7 px-2.5 text-xs'
-                                data-testid='k8s-app-copy-apply-heredoc'
+                                variant='plain'
+                                className='h-7 px-2 text-xs'
                               />
                               <CopyButton
                                 value={appRbacYaml}
                                 label={t('cluster.k8s.appCopyRbacYaml')}
                                 variant='plain'
                                 className='h-7 px-2 text-xs'
-                                data-testid='k8s-app-copy-rbac-yaml'
                               />
                             </div>
                           </div>

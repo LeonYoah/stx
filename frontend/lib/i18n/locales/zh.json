@@ -2425,6 +2425,7 @@
       "appSubmitDisabledReason": "请先完善：{fields}",
       "appSaControlPlaneFiltered": "已自动过滤控制面账号，避免与引擎 Pod 身份混用",
       "appRbacYamlToggle": "查看并复制 Application 引擎 RBAC YAML",
+      "appRbacYamlLabel": "Application 引擎授权 YAML",
       "appCopyRbacYaml": "复制 YAML",
       "appCopyApplyCmd": "复制应用命令",
       "appOpenWorkbench": "前往数据同步工作台",

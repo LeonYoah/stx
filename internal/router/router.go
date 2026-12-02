@@ -340,6 +340,27 @@ func Serve() {
 				return refs, nil
 			})
 			clusterService.StartEphemeralClusterCleaner(ctx)
+			go func() {
+				timer := time.NewTimer(2 * time.Second)
+				defer timer.Stop()
+				select {
+				case <-ctx.Done():
+					return
+				case <-timer.C:
+				}
+				reconcileCtx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+				defer cancel()
+				updated, skipped, failed, err := clusterService.ReconcileManagedK8sJavaProxies(reconcileCtx)
+				if err != nil {
+					logger.WarnF(reconcileCtx, "[API] startup k8s java proxy reconcile failed: updated=%d skipped=%d failed=%d err=%v", updated, skipped, failed, err)
+					return
+				}
+				if failed > 0 {
+					logger.WarnF(reconcileCtx, "[API] startup k8s java proxy reconcile finished with failures: updated=%d skipped=%d failed=%d", updated, skipped, failed)
+					return
+				}
+				logger.InfoF(reconcileCtx, "[API] startup k8s java proxy reconcile finished: updated=%d skipped=%d failed=%d", updated, skipped, failed)
+			}()
 			bindEngineLocationLookup(clusterService)
 			overviewService.SetClusterStatusProvider(clusterService)
 
@@ -1143,6 +1164,7 @@ func Serve() {
 			}
 
 			selfUpgradeService := selfupgrade.NewService("./data")
+			selfUpgradeService.SetK8sProxyReconciler(clusterService.ReconcileManagedK8sJavaProxies)
 			if agentManager != nil {
 
 				selfUpgradeService.SetAgentFleet(&selfUpgradeFleetAdapter{manager: agentManager, hostService: hostService, installDirs: clusterInstallDirsLookup(clusterService)})

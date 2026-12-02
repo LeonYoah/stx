@@ -1,0 +1,6 @@
+{"file": ".trellis/spec/guides/deployment-mode-model.md", "reason": "STX 升级与双端 stx-java-proxy 跟升契约及 K8s 部署/持久化边界"}
+{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "跨 router、selfupgrade、cluster 与 pkg/k8s 多层协作的数据边界检查"}
+{"file": ".trellis/spec/backend/index.md", "reason": "后端开发规范总索引与各模块测试要求"}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Go 零普通代码注释、Apache License 头与双语错误处理约定"}
+{"file": ".trellis/spec/backend/logging-guidelines.md", "reason": "后台对账 goroutine 与单集群告警结构化日志规范"}
+{"file": ".trellis/spec/infra/packaging-and-install.md", "reason": "stx-java-proxy-v2/v3.jar 与脚本分发目录契约"}

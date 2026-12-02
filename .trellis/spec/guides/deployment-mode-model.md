@@ -47,3 +47,18 @@
 - **不提供 apiserver 代理访问模式**：控制面 RBAC（包括 Go 模板、前端模板和 Helm `rbac.yaml`）一律不包含 `pods/proxy` 和 `services/proxy`，这一点由 `rbac_templates_test.go` 和 `deploy/helm/stx/chart_test.go` 守护。
 - **Helm 持久化布局契约**：单个数据 PVC 按 subPath 挂载——根挂 `/opt/stx/data`，`lib/packages`→`/opt/stx/lib/packages`、`lib/plugins`→`/opt/stx/lib/plugins`、`logs`→`/opt/stx/logs`；镜像自带的 `/opt/stx/lib` 其余内容（agent、proxy jar）一律不持久化，保证升级后种子文件刷新。
 - **内置数据库仅试用定位**：Helm 内置 MySQL/PostgreSQL（`mysql.enabled` / `postgresql.enabled`，互斥）面向试用与小规模部署，无 HA/备份；生产一律用外部数据库（`database.type=mysql|postgres`）。
+
+---
+
+## 5. STX 升级与双端 stx-java-proxy 跟升契约
+
+STX 控制面升级后（二进制原地升级、Docker 镜像替换或 `helm upgrade`），两类受管 `stx-java-proxy` 必须按各自底座契约完成版本对齐，且不得中断或重启运行中的 SeaTunnel/Hazelcast 引擎进程：
+
+- **物理机/VM 节点 `stx-java-proxy`**：
+  - 随主机形态 `self-upgrade execute`（及离线节点重连补升级 `HandleAgentReady`）或 K8s 控制面 `self-upgrade rollout-agents` 的 `StepProxy` 步骤，由控制面经 gRPC 向在线节点推送新版 `stx-java-proxy-v2.jar` 和 `stx-java-proxy-v3.jar`。
+  - Agent 原地替换默认目录及运行中进程实际加载路径下的同名 jar（保留 `.bak` 备份），并以原启动参数热重启运行中的 `stx-java-proxy` 进程；健康检查失败时自动恢复 `.bak` 并回启。
+- **K8s 伴生 `stx-java-proxy`（`managed` 模式）**：
+  - **Pod 模板哈希注解**：`Deployment.Spec.Template.ObjectMeta.Annotations` 必须携带 `stx.seatunnel.apache.org/jar-sha256`（与 jar `ConfigMap` 同键同值），解决 `SubPath` 挂载 `ConfigMap` 更新后 kubelet 不自动同步文件、且 Pod 模板未变更不触发重建的问题；更新已有 `Deployment` 时保留模板上原有的非托管注解。
+  - **控制面启动异步幂等对账**：控制面每次启动在 DB 初始化和 K8s 依赖注入完成后，后台异步幂等对账所有非临时（`auto_registered=false`）且 `java_proxy.mode=managed`（含历史空值）的 K8s Session 集群和 Application 模板（跳过 `auto_registered=true` 临时实例及 `disabled`/`external`/`reuse_cluster` 模式）。当 `ConfigMap` 或 `Deployment` 模板注解的 `stx.seatunnel.apache.org/jar-sha256` 与控制面当前对应代际（`v2`/`v3`）jar 不一致时，自动更新 `ConfigMap` 并触发 `Deployment` 零中断 `RollingUpdate`；单集群出错只记录告警日志，不中断其余集群对账。
+  - **停用状态保护（`replicas=0`）**：若用户已显式停止伴生 Proxy（`Deployment.Spec.Replicas == 0`），对账仅更新 `ConfigMap` 和 Pod 模板注解，保持 `replicas=0` 不意外拉起，待用户后续手动启动时再以新 jar 运行。
+  - **手动兜底入口**：`self-upgrade rollout-agents`（`POST /api/v1/self-upgrade/agents/rollout` 和 CLI `stx self-upgrade rollout-agents`）同步挂载上述 K8s 伴生 Proxy 对账作为手动兜底入口。

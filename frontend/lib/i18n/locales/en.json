@@ -7830,7 +7830,7 @@
     "selectSearchPlaceholder": "Search options",
     "actionDelete": "Delete",
     "deleteConfirmTitle": "Delete {count} alerts?",
-    "deleteConfirmDesc": "Only resolved or closed alerts are deleted; firing alerts are skipped. Their handling records are removed too, and local alerts also remove their process events. This cannot be undone.",
+    "deleteConfirmDesc": "Only recovered alerts are deleted; alerts that have not recovered are skipped. Their handling records and notification delivery records are removed too, and local alerts also remove their process events. This cannot be undone.",
     "deleteConfirmCancel": "Cancel",
     "deleteConfirmAction": "Delete alerts"
   },

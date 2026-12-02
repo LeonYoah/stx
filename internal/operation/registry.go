@@ -2162,7 +2162,7 @@ func diagnosticsReadOperationSpecs() []OperationSpec {
 		},
 		{
 			ID:           "monitoring.alert-instance.batch-delete",
-			Summary:      "Batch delete resolved or closed alert instances",
+			Summary:      "Batch delete recovered alert instances",
 			GeneratedCLI: false,
 			Method:       "POST",
 			Route:        "/api/v1/monitoring/alert-instances/batch-delete",
@@ -2173,7 +2173,7 @@ func diagnosticsReadOperationSpecs() []OperationSpec {
 			SupportsPick: false,
 			Impact: &ImpactSpec{
 				Level:   RiskR1,
-				Message: "删除已恢复或已关闭的告警会同时删除它的处理记录；本地告警会一并删除对应的进程事件，不可恢复。",
+				Message: "只删除已恢复的告警，并同时删除它的处理记录和通知发送记录；本地告警会一并删除对应的进程事件，不可恢复。",
 			},
 			Input: []InputSpec{
 				{Name: "request", Location: InputBody, Required: true, Description: "Batch delete request: ids (1-500 alert ids)"},

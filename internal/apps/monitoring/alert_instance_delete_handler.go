@@ -32,7 +32,7 @@ import (
 const (
 	AlertInstanceBatchDeleteOperationID = "monitoring.alert-instance.batch-delete"
 	alertInstanceDeleteExecutionModule  = "monitoring_alert_instance"
-	alertInstanceBatchDeleteImpact      = "删除已恢复或已关闭的告警会同时删除它的处理记录；本地告警会一并删除对应的进程事件，不可恢复。"
+	alertInstanceBatchDeleteImpact      = "只删除已恢复的告警，并同时删除它的处理记录和通知发送记录；本地告警会一并删除对应的进程事件，不可恢复。"
 )
 
 func (h *Handler) BatchDeleteAlertInstances(c *gin.Context) {

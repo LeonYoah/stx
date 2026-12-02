@@ -7830,7 +7830,7 @@
     "selectSearchPlaceholder": "搜索选项",
     "actionDelete": "删除",
     "deleteConfirmTitle": "删除 {count} 条告警？",
-    "deleteConfirmDesc": "只会删除已恢复或已关闭的告警，仍在触发的会跳过。告警的处理记录会一起删除，本地告警还会删除对应的进程事件，删除后不能恢复。",
+    "deleteConfirmDesc": "只会删除已恢复的告警，未恢复的会跳过。告警的处理记录和通知发送记录会一起删除，本地告警还会删除对应的进程事件，删除后不能恢复。",
     "deleteConfirmCancel": "取消",
     "deleteConfirmAction": "删除告警"
   },

@@ -19,7 +19,7 @@
 
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {useTranslations} from 'next-intl';
-import {Check, Play, RefreshCw, Settings2, Trash2, X} from 'lucide-react';
+import {CalendarClock, Check, Play, RefreshCw, Trash2, X} from 'lucide-react';
 import {toast} from '@/lib/toast';
 import {SearchField} from '@/components/arc/search-field/search-field';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
@@ -659,7 +659,7 @@ export function InspectionsPanel({
               onClick={() => setCleanupSettingsOpen(true)}
               data-testid='inspection-cleanup-settings'
             >
-              <Settings2 className='size-3.5' aria-hidden />
+              <CalendarClock className='size-3.5' aria-hidden />
             </Button>
           </Tooltip>
           <Button

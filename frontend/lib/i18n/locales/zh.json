@@ -2865,7 +2865,10 @@
       "agent_error": "上报错误",
       "agent_warning": "上报告警",
       "crashed": "崩溃",
-      "restart_failed": "重启失败"
+      "restart_failed": "重启失败",
+      "diagnostics_inspection_batch-delete": "批量删除",
+      "diagnostics_error-group_batch-delete": "批量删除",
+      "monitoring_alert-instance_batch-delete": "批量删除"
     },
     "clientTypes": {
       "cli": "CLI",
@@ -2909,7 +2912,13 @@
       "installer": "安装",
       "auth": "账号",
       "admin_user": "用户管理",
-      "cli_token": "CLI 令牌"
+      "cli_token": "CLI 令牌",
+      "inspection_report": "巡检记录",
+      "error_group": "错误分组",
+      "alert_instance": "告警",
+      "data_retention_settings": "数据保留设置",
+      "sync_job": "作业实例",
+      "sync_job_cleanup_settings": "作业清理设置"
     },
     "clusterNodeResourceName": "集群编号 {clusterId} 下的节点 {nodeId}",
     "clusterNodeWithName": "{clusterName}（节点 {nodeId}）",
@@ -5932,7 +5941,6 @@
     "avgPrefix": "均 ",
     "avgRateHint": "作业已结束：运行期间的平均速率（累计条数 ÷ 耗时）",
     "cleanup": {
-      "button": "清理策略",
       "title": "作业实例清理",
       "description": "全局设置，对所有任务的已结束作业实例生效；工作台脚本配置里可以单独覆盖。只删除数据库记录（含引擎事件和预览数据），不删除 Agent 本地日志。",
       "enabled": "启用自动清理",

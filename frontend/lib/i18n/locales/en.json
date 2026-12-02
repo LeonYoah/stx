@@ -2865,7 +2865,10 @@
       "agent_error": "Report error",
       "agent_warning": "Report warning",
       "crashed": "Crashed",
-      "restart_failed": "Restart Failed"
+      "restart_failed": "Restart Failed",
+      "diagnostics_inspection_batch-delete": "Batch delete",
+      "diagnostics_error-group_batch-delete": "Batch delete",
+      "monitoring_alert-instance_batch-delete": "Batch delete"
     },
     "clientTypes": {
       "cli": "CLI",
@@ -2909,7 +2912,13 @@
       "installer": "Installer",
       "auth": "Account",
       "admin_user": "User Admin",
-      "cli_token": "CLI Token"
+      "cli_token": "CLI Token",
+      "inspection_report": "Inspection Record",
+      "error_group": "Error Group",
+      "alert_instance": "Alert",
+      "data_retention_settings": "Data Retention",
+      "sync_job": "Job Instance",
+      "sync_job_cleanup_settings": "Job Cleanup Settings"
     },
     "clusterNodeResourceName": "Node {nodeId} in cluster {clusterId}",
     "clusterNodeWithName": "{clusterName} (Node {nodeId})",
@@ -5932,7 +5941,6 @@
     "avgPrefix": "avg ",
     "avgRateHint": "Job finished: average rate over its run (rows ÷ duration)",
     "cleanup": {
-      "button": "Cleanup policy",
       "title": "Job instance cleanup",
       "description": "Global settings for finished job instances of every task; a task can override them in its workbench script settings. Only database records (including engine events and preview data) are deleted; Agent local logs are kept.",
       "enabled": "Enable automatic cleanup",

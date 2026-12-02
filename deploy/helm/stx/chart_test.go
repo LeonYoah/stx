@@ -929,3 +929,151 @@ func TestChartCreateTargetNamespaces(t *testing.T) {
 		}
 	}
 }
+
+func TestChartExtendedWorkloadAndServiceValues(t *testing.T) {
+	splitMySQL := renderChart(t,
+		"--set", "service.type=LoadBalancer",
+		"--set", "service.annotations.service\\.beta\\.kubernetes\\.io/alibaba-cloud-loadbalancer-address-type=intranet",
+		"--set", "podAnnotations.prometheus\\.io/scrape=true",
+		"--set", "podLabels.team=data-platform",
+		"--set", "backend.extraEnv[0].name=HTTP_PROXY",
+		"--set", "backend.extraEnv[0].value=http://proxy.internal:3128",
+		"--set", "frontend.extraEnv[0].name=CUSTOM_UI_FLAG",
+		"--set", "frontend.extraEnv[0].value=enabled",
+		"--set", "backend.podSecurityContext.fsGroup=1000",
+		"--set", "backend.securityContext.allowPrivilegeEscalation=false",
+		"--set", "frontend.podSecurityContext.runAsNonRoot=true",
+		"--set", "frontend.securityContext.readOnlyRootFilesystem=false",
+		"--set", "frontend.nodeSelector.role=web",
+		"--set", "frontend.tolerations[0].key=web-only",
+		"--set", "frontend.tolerations[0].operator=Exists",
+		"--set", "persistence.accessModes={ReadWriteMany}",
+		"--set", "mysql.persistence.accessModes={ReadWriteOncePod}",
+		"--set", "mysql.nodeSelector.role=db",
+		"--set", "mysql.podSecurityContext.fsGroup=999",
+		"--set", "mysql.securityContext.runAsUser=999",
+		"--set", "mysql.auth.existingSecret=corp-mysql",
+		"--set", "mysql.auth.passwordKey=app-pass",
+		"--set", "mysql.auth.rootPasswordKey=admin-pass",
+	)
+
+	feSvc := findDocMap(t, splitMySQL, "Service", "stx-frontend")
+	if feSvc == nil {
+		t.Fatal("missing stx-frontend Service")
+	}
+	feSvcAnn := feSvc["metadata"].(map[string]interface{})["annotations"].(map[string]interface{})
+	if feSvcAnn["service.beta.kubernetes.io/alibaba-cloud-loadbalancer-address-type"] != "intranet" {
+		t.Fatalf("unexpected service.annotations: %+v", feSvcAnn)
+	}
+
+	dataPVC := findDocMap(t, splitMySQL, "PersistentVolumeClaim", "stx-data")
+	if got := dataPVC["spec"].(map[string]interface{})["accessModes"]; !reflect.DeepEqual(got, []interface{}{"ReadWriteMany"}) {
+		t.Fatalf("stx-data accessModes = %#v, want [ReadWriteMany]", got)
+	}
+	mysqlPVC := findDocMap(t, splitMySQL, "PersistentVolumeClaim", "stx-mysql-data")
+	if got := mysqlPVC["spec"].(map[string]interface{})["accessModes"]; !reflect.DeepEqual(got, []interface{}{"ReadWriteOncePod"}) {
+		t.Fatalf("stx-mysql-data accessModes = %#v, want [ReadWriteOncePod]", got)
+	}
+
+	for _, tc := range []struct {
+		kind string
+		name string
+	}{
+		{"Deployment", "stx-backend"},
+		{"Deployment", "stx-frontend"},
+		{"StatefulSet", "stx-mysql"},
+	} {
+		doc := findDocMap(t, splitMySQL, tc.kind, tc.name)
+		if doc == nil {
+			t.Fatalf("missing %s/%s", tc.kind, tc.name)
+		}
+		spec := doc["spec"].(map[string]interface{})
+		matchLabels := spec["selector"].(map[string]interface{})["matchLabels"].(map[string]interface{})
+		if _, leaked := matchLabels["team"]; leaked {
+			t.Fatalf("%s/%s selector.matchLabels must not contain podLabels: %+v", tc.kind, tc.name, matchLabels)
+		}
+		tmplMeta := spec["template"].(map[string]interface{})["metadata"].(map[string]interface{})
+		if tmplMeta["labels"].(map[string]interface{})["team"] != "data-platform" {
+			t.Fatalf("%s/%s missing podLabels.team: %+v", tc.kind, tc.name, tmplMeta["labels"])
+		}
+		if tmplMeta["annotations"].(map[string]interface{})["prometheus.io/scrape"] != "true" {
+			t.Fatalf("%s/%s missing podAnnotations: %+v", tc.kind, tc.name, tmplMeta["annotations"])
+		}
+	}
+
+	beSpec := findDocMap(t, splitMySQL, "Deployment", "stx-backend")["spec"].(map[string]interface{})["template"].(map[string]interface{})["spec"].(map[string]interface{})
+	if beSpec["securityContext"].(map[string]interface{})["fsGroup"] != 1000 {
+		t.Fatalf("backend podSecurityContext mismatch: %+v", beSpec["securityContext"])
+	}
+	beInit := beSpec["initContainers"].([]interface{})[0].(map[string]interface{})
+	if beInit["securityContext"].(map[string]interface{})["allowPrivilegeEscalation"] != false {
+		t.Fatalf("backend initContainer securityContext mismatch: %+v", beInit["securityContext"])
+	}
+	beCtr := beSpec["containers"].([]interface{})[0].(map[string]interface{})
+	if beCtr["securityContext"].(map[string]interface{})["allowPrivilegeEscalation"] != false {
+		t.Fatalf("backend container securityContext mismatch: %+v", beCtr["securityContext"])
+	}
+	beEnv := envMapOf(t, beCtr)
+	if beEnv["HTTP_PROXY"] != "http://proxy.internal:3128" {
+		t.Fatalf("backend extraEnv missing HTTP_PROXY: %+v", beEnv)
+	}
+	if !strings.Contains(splitMySQL, "key: app-pass") || !strings.Contains(splitMySQL, "key: admin-pass") {
+		t.Fatalf("expected custom mysql.auth passwordKey/rootPasswordKey in rendered output")
+	}
+
+	feSpec := findDocMap(t, splitMySQL, "Deployment", "stx-frontend")["spec"].(map[string]interface{})["template"].(map[string]interface{})["spec"].(map[string]interface{})
+	if feSpec["nodeSelector"].(map[string]interface{})["role"] != "web" {
+		t.Fatalf("frontend nodeSelector mismatch: %+v", feSpec["nodeSelector"])
+	}
+	if len(feSpec["tolerations"].([]interface{})) != 1 {
+		t.Fatalf("frontend tolerations mismatch: %+v", feSpec["tolerations"])
+	}
+	feCtr := feSpec["containers"].([]interface{})[0].(map[string]interface{})
+	if envMapOf(t, feCtr)["CUSTOM_UI_FLAG"] != "enabled" {
+		t.Fatalf("frontend extraEnv missing CUSTOM_UI_FLAG")
+	}
+
+	mysqlSpec := findDocMap(t, splitMySQL, "StatefulSet", "stx-mysql")["spec"].(map[string]interface{})["template"].(map[string]interface{})["spec"].(map[string]interface{})
+	if mysqlSpec["nodeSelector"].(map[string]interface{})["role"] != "db" {
+		t.Fatalf("mysql nodeSelector mismatch: %+v", mysqlSpec["nodeSelector"])
+	}
+	if mysqlSpec["securityContext"].(map[string]interface{})["fsGroup"] != 999 {
+		t.Fatalf("mysql podSecurityContext mismatch: %+v", mysqlSpec["securityContext"])
+	}
+
+	aioPG := renderChart(t,
+		"--set", "allInOne.enabled=true",
+		"--set", "service.annotations.custom/lb=true",
+		"--set", "backend.extraEnv[0].name=STX_EXTRA",
+		"--set", "backend.extraEnv[0].value=yes",
+		"--set", "postgresql.enabled=true",
+		"--set", "postgresql.persistence.accessModes={ReadWriteMany}",
+		"--set", "postgresql.nodeSelector.role=pg",
+		"--set", "postgresql.podSecurityContext.fsGroup=70",
+		"--set", "postgresql.securityContext.runAsUser=70",
+		"--set", "postgresql.auth.existingSecret=corp-pg",
+		"--set", "postgresql.auth.passwordKey=pg-pass",
+	)
+	aioSvc := findDocMap(t, aioPG, "Service", "stx")
+	if aioSvc["metadata"].(map[string]interface{})["annotations"].(map[string]interface{})["custom/lb"] != "true" {
+		t.Fatalf("allInOne service.annotations missing: %+v", aioSvc["metadata"])
+	}
+	pgPVC := findDocMap(t, aioPG, "PersistentVolumeClaim", "stx-postgresql-data")
+	if got := pgPVC["spec"].(map[string]interface{})["accessModes"]; !reflect.DeepEqual(got, []interface{}{"ReadWriteMany"}) {
+		t.Fatalf("stx-postgresql-data accessModes = %#v, want [ReadWriteMany]", got)
+	}
+	pgSpec := findDocMap(t, aioPG, "StatefulSet", "stx-postgresql")["spec"].(map[string]interface{})["template"].(map[string]interface{})["spec"].(map[string]interface{})
+	if pgSpec["nodeSelector"].(map[string]interface{})["role"] != "pg" {
+		t.Fatalf("postgresql nodeSelector mismatch: %+v", pgSpec["nodeSelector"])
+	}
+	if pgSpec["securityContext"].(map[string]interface{})["fsGroup"] != 70 {
+		t.Fatalf("postgresql podSecurityContext mismatch: %+v", pgSpec["securityContext"])
+	}
+	if !strings.Contains(aioPG, "key: pg-pass") {
+		t.Fatal("expected custom postgresql.auth.passwordKey in rendered output")
+	}
+	aioCtr := findDocMap(t, aioPG, "Deployment", "stx")["spec"].(map[string]interface{})["template"].(map[string]interface{})["spec"].(map[string]interface{})["containers"].([]interface{})[0].(map[string]interface{})
+	if envMapOf(t, aioCtr)["STX_EXTRA"] != "yes" {
+		t.Fatal("allInOne missing backend.extraEnv STX_EXTRA")
+	}
+}

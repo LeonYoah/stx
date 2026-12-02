@@ -237,14 +237,19 @@ auth / 内置数据库 Secret 在升级中保持不变，登录态与数据不�
 | `image.allInOne` | `stx-all-in-one` | 合一镜像名 |
 | `image.tag` | `""`（取 Chart appVersion） | 镜像 tag |
 | `image.pullPolicy` | `IfNotPresent` | 拉取策略 |
-| `imagePullSecrets` | `[]` | 私有 registry 拉取凭据（适用于 STX 与内置数据库 pod） |
+| `imagePullSecrets` | `[]` | 私有 registry 拉取凭据（适用于 STX 和内置数据库 pod） |
+| `podAnnotations` / `podLabels` | `{}` / `{}` | 附加到全部工作负载 Pod 的注解和标签（不影响 `selector.matchLabels`） |
 | `allInOne.enabled` | `false` | 合一形态：单 Deployment+单 Service 暴露 17880/17800/17890 |
-| `backend.resources` | `{}` | 后端/合一容器 resources |
+| `backend.resources` / `extraEnv` | `{}` / `[]` | 后端/合一容器 resources 和自定义额外环境变量 |
+| `backend.podSecurityContext` / `securityContext` | `{}` / `{}` | 后端/合一（含等待数据库 initContainer）安全上下文 |
 | `backend.nodeSelector` / `tolerations` / `affinity` | `{}` / `[]` / `{}` | 后端/合一 pod 调度约束 |
 | `frontend.replicas` | `1` | 前端副本数（分离形态） |
-| `frontend.resources` | `{}` | 前端容器 resources |
+| `frontend.resources` / `extraEnv` | `{}` / `[]` | 前端容器 resources 和自定义额外环境变量 |
+| `frontend.podSecurityContext` / `securityContext` | `{}` / `{}` | 前端安全上下文 |
+| `frontend.nodeSelector` / `tolerations` / `affinity` | `{}` / `[]` / `{}` | 前端 pod 调度约束 |
 | `persistence.enabled` | `true` | 数据 PVC；为 false 时改挂 emptyDir（数据随 pod 重建丢失） |
 | `persistence.size` | `50Gi` | 数据 PVC 容量 |
+| `persistence.accessModes` | `["ReadWriteOnce"]` | 数据 PVC 访问模式 |
 | `persistence.storageClass` | `""`（默认 SC） | 存储类 |
 | `persistence.existingClaim` | `""` | 复用已有 PVC |
 | `database.type` | `""`（自动） | `""`（默认内置 MySQL）/ `sqlite` / `mysql` / `postgres` |
@@ -256,14 +261,16 @@ auth / 内置数据库 Secret 在升级中保持不变，登录态与数据不�
 | `database.passwordKey` | `password` | 上述 Secret 中的键名 |
 | `mysql.enabled` | `null`（自动启用） | 内置 MySQL（试用/小规模，无 HA/备份）；设为 `false` 可切回 SQLite |
 | `mysql.image.repository` / `tag` / `pullPolicy` | `""`（按 `image.mirror` 解析）/ `8.4` / `IfNotPresent` | 内置 MySQL 镜像 |
-| `mysql.auth.existingSecret` | `""` | 自带凭据 Secret，需含 `root-password`、`password` 键 |
-| `mysql.persistence.enabled` / `size` / `storageClass` / `existingClaim` | `true` / `20Gi` / `""` / `""` | 内置 MySQL 存储（挂载 `subPath: mysql`） |
-| `mysql.resources` | `{}` | MySQL 容器 resources |
+| `mysql.auth.existingSecret` / `passwordKey` / `rootPasswordKey` | `""` / `password` / `root-password` | 自带凭据 Secret 及其键名 |
+| `mysql.persistence.enabled` / `size` / `accessModes` / `storageClass` / `existingClaim` | `true` / `20Gi` / `["ReadWriteOnce"]` / `""` / `""` | 内置 MySQL 存储（挂载 `subPath: mysql`） |
+| `mysql.resources` / `podSecurityContext` / `securityContext` | `{}` / `{}` / `{}` | MySQL 资源和安全上下文 |
+| `mysql.nodeSelector` / `tolerations` / `affinity` | `{}` / `[]` / `{}` | MySQL pod 调度约束 |
 | `postgresql.enabled` | `false` | 内置 PostgreSQL（设为 `true` 自动关闭默认内置 MySQL） |
 | `postgresql.image.repository` / `tag` / `pullPolicy` | `""`（按 `image.mirror` 解析）/ `16-alpine` / `IfNotPresent` | 内置 PostgreSQL 镜像 |
-| `postgresql.auth.existingSecret` | `""` | 自带凭据 Secret，需含 `password` 键 |
-| `postgresql.persistence.enabled` / `size` / `storageClass` / `existingClaim` | `true` / `20Gi` / `""` / `""` | 内置 PostgreSQL 存储 |
-| `postgresql.resources` | `{}` | PostgreSQL 容器 resources |
+| `postgresql.auth.existingSecret` / `passwordKey` | `""` / `password` | 自带凭据 Secret 及其密码键名 |
+| `postgresql.persistence.enabled` / `size` / `accessModes` / `storageClass` / `existingClaim` | `true` / `20Gi` / `["ReadWriteOnce"]` / `""` / `""` | 内置 PostgreSQL 存储 |
+| `postgresql.resources` / `podSecurityContext` / `securityContext` | `{}` / `{}` / `{}` | PostgreSQL 资源和安全上下文 |
+| `postgresql.nodeSelector` / `tolerations` / `affinity` | `{}` / `[]` / `{}` | PostgreSQL pod 调度约束 |
 | `auth.existingSecret` | `""` | 自带 session/admin 凭据 Secret |
 | `auth.sessionSecretKey` / `adminPasswordKey` | `session-secret` / `admin-password` | 上述 Secret 键名 |
 | `app.externalURL` | `""`（默认集群内 DNS 指向后端） | 后端可达地址，写入 `STX_EXTERNAL_URL` |
@@ -271,6 +278,7 @@ auth / 内置数据库 Secret 在升级中保持不变，登录态与数据不�
 | `service.type` | `ClusterIP` | 前端/合一 Service 类型 |
 | `service.frontendPort` | `17880` | Service 暴露端口 |
 | `service.nodePort` | `""` | NodePort 模式下指定端口 |
+| `service.annotations` | `{}` | 前端/合一 Service 注解（如云厂商 LoadBalancer 注解） |
 | `ingress.enabled` | `false` | 生成 Ingress |
 | `ingress.className` / `host` / `tls` / `annotations` | `""` / `""` / `[]` / `{}` | Ingress 配置，路径 `/api` → 后端、`/` → 前端 |
 | `rbac.create` | `true` | 创建 Role/RoleBinding |

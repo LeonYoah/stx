@@ -34,10 +34,21 @@ spec:
       labels:
         {{- include "stx.selectorLabels" . | nindent 8 }}
         app.kubernetes.io/component: backend
+        {{- with .Values.podLabels }}
+        {{- include "stx.stringMap" . | nindent 8 }}
+        {{- end }}
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- include "stx.stringMap" . | nindent 8 }}
+      {{- end }}
     spec:
       serviceAccountName: {{ include "stx.serviceAccountName" . }}
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.backend.podSecurityContext }}
+      securityContext:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       terminationGracePeriodSeconds: 30
@@ -49,6 +60,10 @@ spec:
         - name: backend
           image: "{{ include "stx.imageRegistry" . }}/{{ .Values.image.backend }}:{{ include "stx.imageTag" . }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- with .Values.backend.securityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           ports:
             - name: http
               containerPort: 17800

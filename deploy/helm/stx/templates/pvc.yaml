@@ -22,7 +22,8 @@ metadata:
   labels:
     {{- include "stx.labels" . | nindent 4 }}
 spec:
-  accessModes: ["ReadWriteOnce"]
+  accessModes:
+    {{- toYaml (.Values.persistence.accessModes | default (list "ReadWriteOnce")) | nindent 4 }}
   resources:
     requests:
       storage: {{ .Values.persistence.size }}

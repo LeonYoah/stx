@@ -132,11 +132,19 @@ app.kubernetes.io/component: {{ .component }}
 - name: wait-for-mysql
   image: {{ .image | quote }}
   imagePullPolicy: {{ $root.Values.image.pullPolicy }}
+  {{- with $root.Values.backend.securityContext }}
+  securityContext:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
   command: ["bash", "-c", "until (echo > /dev/tcp/{{ include "stx.fullname" $root }}-mysql/3306) 2>/dev/null; do sleep 2; done"]
 {{- else if include "stx.postgresqlEnabled" $root }}
 - name: wait-for-postgresql
   image: {{ .image | quote }}
   imagePullPolicy: {{ $root.Values.image.pullPolicy }}
+  {{- with $root.Values.backend.securityContext }}
+  securityContext:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
   command: ["bash", "-c", "until (echo > /dev/tcp/{{ include "stx.fullname" $root }}-postgresql/5432) 2>/dev/null; do sleep 2; done"]
 {{- end }}
 {{- end }}
@@ -193,6 +201,12 @@ app.kubernetes.io/component: {{ .component }}
 
 {{- define "stx.imageTag" -}}
 {{- .Values.image.tag | default .Chart.AppVersion }}
+{{- end }}
+
+{{- define "stx.stringMap" -}}
+{{- range $k, $v := . }}
+{{ $k }}: {{ $v | toString | quote }}
+{{- end }}
 {{- end }}
 
 {{- define "stx.targetNamespaces" -}}
@@ -298,7 +312,7 @@ app.kubernetes.io/component: {{ .component }}
   valueFrom:
     secretKeyRef:
       name: {{ include "stx.mysqlSecretName" . }}
-      key: password
+      key: {{ .Values.mysql.auth.passwordKey | default "password" }}
 {{- else if include "stx.postgresqlEnabled" . }}
 - name: STX_DATABASE_TYPE
   value: "postgres"
@@ -314,7 +328,7 @@ app.kubernetes.io/component: {{ .component }}
   valueFrom:
     secretKeyRef:
       name: {{ include "stx.postgresqlSecretName" . }}
-      key: password
+      key: {{ .Values.postgresql.auth.passwordKey | default "password" }}
 {{- else if and $dbType (ne $dbType "sqlite") }}
 - name: STX_DATABASE_TYPE
   value: {{ $dbType | quote }}
@@ -333,5 +347,8 @@ app.kubernetes.io/component: {{ .component }}
       name: {{ .Values.database.existingSecret }}
       key: {{ .Values.database.passwordKey }}
 {{- end }}
+{{- end }}
+{{- with .Values.backend.extraEnv }}
+{{ toYaml . }}
 {{- end }}
 {{- end }}

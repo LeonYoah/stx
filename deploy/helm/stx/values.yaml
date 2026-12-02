@@ -24,12 +24,17 @@ image:
   tag: ""
   pullPolicy: IfNotPresent
 imagePullSecrets: []
+podAnnotations: {}
+podLabels: {}
 
 allInOne:
   enabled: false
 
 backend:
   resources: {}
+  extraEnv: []
+  podSecurityContext: {}
+  securityContext: {}
   nodeSelector: {}
   tolerations: []
   affinity: {}
@@ -37,10 +42,18 @@ backend:
 frontend:
   replicas: 1
   resources: {}
+  extraEnv: []
+  podSecurityContext: {}
+  securityContext: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
 
 persistence:
   enabled: true
   size: 50Gi
+  accessModes:
+    - ReadWriteOnce
   storageClass: ""
   existingClaim: ""
 
@@ -61,12 +74,21 @@ mysql:
     pullPolicy: IfNotPresent
   auth:
     existingSecret: ""
+    passwordKey: password
+    rootPasswordKey: root-password
   persistence:
     enabled: true
     size: 20Gi
+    accessModes:
+      - ReadWriteOnce
     storageClass: ""
     existingClaim: ""
   resources: {}
+  podSecurityContext: {}
+  securityContext: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
 
 postgresql:
   enabled: false
@@ -76,12 +98,20 @@ postgresql:
     pullPolicy: IfNotPresent
   auth:
     existingSecret: ""
+    passwordKey: password
   persistence:
     enabled: true
     size: 20Gi
+    accessModes:
+      - ReadWriteOnce
     storageClass: ""
     existingClaim: ""
   resources: {}
+  podSecurityContext: {}
+  securityContext: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
 
 auth:
   existingSecret: ""
@@ -96,6 +126,7 @@ service:
   type: ClusterIP
   frontendPort: 17880
   nodePort: ""
+  annotations: {}
 
 grpc:
   externalAddr: ""

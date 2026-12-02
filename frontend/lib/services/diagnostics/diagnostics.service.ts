@@ -31,6 +31,7 @@ import type {
   DiagnosticsInspectionReportListData,
   DiagnosticsInspectionReportListParams,
   BatchDeleteInspectionReportsData,
+  BatchDeleteErrorGroupsData,
   UpdateDiagnosticsInspectionCleanupSettingsRequest,
   DiagnosticsResourceDefinition,
   DiagnosticsTask,
@@ -432,6 +433,23 @@ export class DiagnosticsService extends BaseService {
         error: error instanceof Error ? error.message : '保存清理设置失败',
       };
     }
+  }
+
+  static async batchDeleteErrorGroups(
+    ids: number[],
+  ): Promise<BatchDeleteErrorGroupsData> {
+    const executionHeaders = createWebExecutionHeaders(
+      'diagnostics-error-group-batch-delete',
+      {confirmed: true},
+    );
+    return this.postWithConfig<BatchDeleteErrorGroupsData>(
+      '/errors/groups/batch-delete',
+      {ids},
+      {
+        params: withDiagnosticsLanguage(),
+        headers: executionHeaders.headers,
+      },
+    );
   }
 
   /**

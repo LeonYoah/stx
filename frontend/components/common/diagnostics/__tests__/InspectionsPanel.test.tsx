@@ -626,6 +626,7 @@ describe('InspectionsPanel', () => {
       expect(updateInspectionCleanupSettingsSafe).toHaveBeenCalledWith({
         retention_days: 30,
         max_reports: 200,
+        follow_default_days: false,
       }),
     );
   });

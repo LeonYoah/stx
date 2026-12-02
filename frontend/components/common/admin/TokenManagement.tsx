@@ -517,7 +517,7 @@ export function TokenManagement() {
                           : 'destructive'
                     }
                   >
-                    {statusLabel(token.status)}
+                    <TruncatedText text={statusLabel(token.status)} />
                   </Badge>
                   <div>
                     {token.status === 'revoked' ? (

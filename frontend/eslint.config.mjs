@@ -115,6 +115,15 @@ const k8sPodStatusRestrictedSyntaxRules = [
   },
 ];
 
+const listRowBadgeRestrictedSyntaxRules = [
+  {
+    selector:
+      "JSXElement:has(JSXAttribute[name.name='className'] MemberExpression[object.name='layout'][property.name='row']) JSXElement[openingElement.name.name='Badge'] > JSXExpressionContainer[expression.type!='JSXEmptyExpression']",
+    message:
+      '列表行（layout.row）里的 Badge 不可裸放动态文本：请用 <TruncatedText> 包裹（Badge 加 max-w-full min-w-0），或改用 SoftChip truncate / NeutralChip，避免长文本挤压邻列。',
+  },
+];
+
 const tableCellRestrictedSyntaxRules = [
   {
     selector:
@@ -181,6 +190,7 @@ const eslintConfig = [
         ...baseRestrictedSyntaxRules,
         ...k8sPodStatusRestrictedSyntaxRules,
         ...tableCellRestrictedSyntaxRules,
+        ...listRowBadgeRestrictedSyntaxRules,
         ...hintCopyRestrictedSyntaxRules,
       ],
     },

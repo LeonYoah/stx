@@ -86,6 +86,7 @@
 ## 4. 列表、筛选、加载、空态与详情分栏
 
 - **单行工具栏（`layout.toolbar`）**：
+  - **数据保留 / 清理设置入口**：列表工具栏里的清理或保留设置入口统一为 `layout.toolbarRight` 内的 Arc `Button`（`variant='secondary'` + `size='sm'` + `iconOnly`）+ lucide `CalendarClock` 图标 + `Tooltip` 与 `aria-label`，禁止文字按钮或其他图标（如 `Settings2` / `Eraser`）；通用保留领域直接复用 `components/common/admin/retention/RetentionToolbarButton`，作业实例、巡检记录等专用弹窗也保持同一按钮形态。
   - 保持左对齐，状态/短枚举筛选用 Arc `SegmentedControl`（或 Arc `chip-group`），搜索用 Arc `SearchField`（支持 `/` 快捷键聚焦、`Esc` 清空、Enter 或防抖触发查询且不误触发清空/关闭等次要动作，**不再配冗余的独立「搜索」按钮**），排序与视图切换放右侧 `layout.toolbarRight`。
   - 筛选与页码支持 URL 查询参数双向同步；任意筛选变化重置 `page = 1`；异步拉取必须带请求序号竞态保护（忽略过期响应）。
   - **筛选计数约束**：只有后端（或客户端已持有的**全集**）能给出与列表总数一致的分桶统计时，才在 `SegmentedControl` / `chip-group` 上显示计数（等宽数字、固定最小宽度；危险类 >0 用 `tone='danger'`）；**禁止**仅按当前页条目拼凑与总数矛盾的假状态数字（无全集分桶时展示纯文字分段，如主机分段；令牌用全量计数）。
@@ -217,6 +218,7 @@
 - [ ] 控件与浮层语义准确：`Switch` 即时生效、表单布尔用 `Checkbox`、2–5 短选项用 `SegmentedControl`、`Select`/`Combobox`/纯图标按钮具备可见标签或 `aria-label`、同一区域控件统一（`ui/badge` 豁免）、表单同行操作按钮使用 `size='md'`（`34px`）配外层标签 + 内层 `items-center`（禁止 `pt-5` 猜高度）、弹层走 `--radius-popover`；同一告警只选 toast 或页面内告警一种呈现；`Tooltip` / `HelpHint` 仅承接 ≤35 字纯文本并遵循 500ms 悬停延迟 / 400ms 组内切换与 `pointer-events-none`（无单点 `delayDuration={0}` 覆盖），多段解释或含操作项走 `HelpPopover`；同一字段底部说明与 `?` 不重复表达，影响填写的规则与魔法值不藏进 `?`，`placeholder` 只放格式示例；高危确认用具名动作 `AlertDialog`（无 `window.confirm`）；编辑态离开走 `UnsavedChangesDialog` / `DirtyCloseDialog`。
 - [ ] 响应式与防溢出：`table-fixed` 表格声明了 `min-w-*` 且截断列挂 `overflow-hidden`（无 `shrink-0` 胶囊越界压到相邻列），多 Tab / 右侧分段栏允许 `flex-wrap`，在宽/中/窄屏下均无列重叠或控件裁切。
 - [ ] **页面与复杂面板 `kubai-design-tips` 自审查（长期约束）**：每新增或大幅改版一个前端页面、弹窗或复杂面板，提交前必须执行一次 `kubai-design-tips` skill 自审查（核查浮层分工 009、悬停时机 025、选择控件 020、加载/空态 017/022、缓动连续性 011/015 及多宽度响应式表现），确认无列溢出、控件裁切或交互噪音后再提交。
+- [ ] 列表工具栏的清理 / 数据保留入口均为 `CalendarClock` 图标按钮（`iconOnly` + `Tooltip` + `aria-label`），与其他列表一致。
 - [ ] 列表页采用单行左对齐工具栏（Arc `SearchField` 支持 Enter、无冗余「搜索」按钮）+ `TableCard`（300/500ms 骨架、刷新保留旧数据可交互只亮 `TableLoadingBar`、卡片内错条重试、区分场景的 Arc `EmptyState`、底部分页）；不新引入 `StatPillsBar`，无按当前页拼凑的假状态计数；筛选/页码同步 URL 并具竞态保护。
 - [ ] 列表 + 详情分栏复用 `DetailHost` 与 #178 联动约束；表/卡切换用 `ViewToggle` + `useViewMorph`；多选批量条用底部浮动 `BatchBar` + `usePagedSelection`（`24px` 首列 & 卡片 Checkbox 均拦截 `[role="checkbox"]` 防误触、切 Scope 清空选择、高危 `forceDelete` 默认不预勾、仅保留失败项重试）；互斥挂载的 `SegmentedControl` 传共享 `layoutGroup`。
 - [ ] 状态标签保留原本 `@/components/ui/badge`（或既有 Arc `Badge`），兼顾浅/深色对比度；K8s Pod 状态徽章与过滤统一走 `frontend/lib/k8s-pod-status.ts`（禁止手写 `pod.ready` 漏判 `Succeeded`）。

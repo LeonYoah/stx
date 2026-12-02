@@ -1087,7 +1087,8 @@
     "packagesAndPlugins": "Packages & Plugins",
     "quickCreate": "Quick Create",
     "profile": "Profile",
-    "userManagement": "User Management"
+    "userManagement": "User Management",
+    "systemManagement": "System"
   },
   "host": {
     "title": "Host Management",
@@ -2864,7 +2865,17 @@
       "agent_error": "Report error",
       "agent_warning": "Report warning",
       "crashed": "Crashed",
-      "restart_failed": "Restart Failed"
+      "restart_failed": "Restart Failed",
+      "diagnostics_inspection_batch-delete": "Batch delete",
+      "diagnostics_error-group_batch-delete": "Batch delete",
+      "monitoring_alert-instance_batch-delete": "Batch delete",
+      "ack": "Acknowledge",
+      "close": "Close",
+      "publish": "Publish",
+      "silence": "Silence",
+      "submit": "Submit",
+      "test": "Test",
+      "test_connection": "Test Connection"
     },
     "clientTypes": {
       "cli": "CLI",
@@ -2908,7 +2919,26 @@
       "installer": "Installer",
       "auth": "Account",
       "admin_user": "User Admin",
-      "cli_token": "CLI Token"
+      "cli_token": "CLI Token",
+      "inspection_report": "Inspection Record",
+      "error_group": "Error Group",
+      "alert_instance": "Alert",
+      "data_retention_settings": "Data Retention",
+      "sync_job": "Job Instance",
+      "sync_job_cleanup_settings": "Job Cleanup Settings",
+      "agent_endpoint": "Agent Endpoint",
+      "monitoring_alert_instance": "Alert",
+      "monitoring_alert_notification_defaults": "Alert Notification Defaults",
+      "monitoring_alert_policy": "Alert Policy",
+      "monitoring_cluster_rule": "Cluster Alert Rule",
+      "monitoring_cluster_rule_override": "Cluster Rule Override",
+      "monitoring_notification_channel": "Notification Channel",
+      "monitoring_notification_channel_draft": "Notification Channel Draft",
+      "sync_event_channel": "Engine Event Channel",
+      "sync_task": "Sync Task",
+      "sync_task_alert": "Task Alert",
+      "sync_task_permissions": "Task Permissions",
+      "troubleshooting_memory": "Troubleshooting Memory"
     },
     "clusterNodeResourceName": "Node {nodeId} in cluster {clusterId}",
     "clusterNodeWithName": "{clusterName} (Node {nodeId})",
@@ -3883,6 +3913,65 @@
       "batchRevokeConfirmTitle": "Revoke selected tokens?",
       "batchRevokeConfirmDesc": "This revokes {count} tokens. Already-revoked tokens are skipped. This cannot be undone.",
       "batchResult": "{ok} succeeded, {skipped} skipped, {failed} failed"
+    },
+    "retention": {
+      "title": "Data retention",
+      "subtitle": "Set how long history is kept; expired records are cleaned up hourly",
+      "defaultDays": "Default retention",
+      "defaultDaysOff": "0 means never clean up. Data set to \"Follow default\" uses this value.",
+      "defaultDaysOn": "Data set to \"Follow default\" is kept for {count} days.",
+      "modeInherit": "Follow default",
+      "modeCustom": "Custom",
+      "modeNever": "Never",
+      "days": "Retention days",
+      "daysSuffix": "days",
+      "effectiveOff": "Not cleaned up",
+      "effectiveDays": "Kept {count} days",
+      "inheritSummary": "Current default: {value}",
+      "lastRun": "Last cleanup {time}, {count} deleted",
+      "neverRun": "Not cleaned up yet",
+      "columnData": "Data",
+      "columnRule": "Rule",
+      "columnStatus": "Last cleanup",
+      "customDaysInvalid": "Enter 1 to 3650 days",
+      "jobInstances": "Job instances",
+      "jobInstancesHint": "Status and count rules are under Advanced",
+      "inspections": "Inspection records",
+      "inspectionsHint": "The count limit is under Advanced",
+      "saveSuccess": "Data retention settings saved",
+      "saveError": "Failed to save data retention settings",
+      "loadError": "Failed to load data retention settings",
+      "toolbarTitle": "{name} retention",
+      "viewAll": "View all settings",
+      "domains": {
+        "audit_logs": {
+          "label": "Audit logs",
+          "hint": "Also removes finished execution records"
+        },
+        "command_logs": {
+          "label": "Command records",
+          "hint": "Running commands are kept"
+        },
+        "alert_history": {
+          "label": "Alert history",
+          "hint": "Only resolved alerts are removed"
+        },
+        "notification_deliveries": {
+          "label": "Notification deliveries",
+          "hint": "Pending and retrying deliveries are kept"
+        },
+        "error_diagnostics": {
+          "label": "Error diagnostics",
+          "hint": "Cleaned up by when the error occurred"
+        },
+        "process_events": {
+          "label": "Process events",
+          "hint": "Also removes related local alert handling records"
+        }
+      },
+      "advanced": "Advanced",
+      "effectiveNoTime": "No time-based cleanup",
+      "effectivePreviewOnly": "Only preview jobs, kept {count} days"
     }
   },
   "monitor": {
@@ -5124,7 +5213,15 @@
       "defaultException": "Exception",
       "emptyAll": "No error groups",
       "emptyAllDesc": "Ingested error events are grouped here by fingerprint.",
-      "emptyDesc": "Try a different keyword or frequency range."
+      "emptyDesc": "Try a different keyword or frequency range.",
+      "selectAll": "Select error groups on this page",
+      "selectGroup": "Select error group {name}",
+      "actionDelete": "Delete",
+      "deleteConfirmTitle": "Delete {count} error groups?",
+      "deleteConfirmDesc": "All error events in these groups are deleted too. This cannot be undone. The same error creates a new group if it occurs again.",
+      "deleteConfirmAction": "Delete groups",
+      "batchDeleteResult": "Deleted {deleted}, skipped {skipped}",
+      "deleteError": "Failed to delete error groups"
     },
     "inspections": {
       "title": "Inspections",
@@ -5202,7 +5299,9 @@
         "runningNeverCleaned": "Reports still running are never cleaned.",
         "loadError": "Failed to load cleanup settings",
         "saveError": "Failed to save cleanup settings",
-        "saveSuccess": "Cleanup settings saved; the next cleanup sweep uses the new values."
+        "saveSuccess": "Cleanup settings saved; the next cleanup sweep uses the new values.",
+        "followsDefault": "Retention days follow the default in System Admin ({count} days); changing them switches to a custom value.",
+        "advancedTitle": "Advanced inspection record cleanup"
       },
       "evidence": {
         "observed": "Observed evidence",
@@ -5862,7 +5961,6 @@
     "avgPrefix": "avg ",
     "avgRateHint": "Job finished: average rate over its run (rows ÷ duration)",
     "cleanup": {
-      "button": "Cleanup policy",
       "title": "Job instance cleanup",
       "description": "Global settings for finished job instances of every task; a task can override them in its workbench script settings. Only database records (including engine events and preview data) are deleted; Agent local logs are kept.",
       "enabled": "Enable automatic cleanup",
@@ -5917,7 +6015,9 @@
       "advanced": "Advanced: per status, count, preview",
       "advancedCustomized": "Adjusted",
       "basicSummaryAdjusted": "Some statuses or counts have their own rules under Advanced.",
-      "basicSummaryPreview": "Preview jobs are kept for {days} days on their own."
+      "basicSummaryPreview": "Preview jobs are kept for {days} days on their own.",
+      "followsDefault": "Retention days follow the default in System Admin ({count} days); changing them switches to a custom value.",
+      "advancedTitle": "Advanced job instance cleanup"
     }
   },
   "workbenchStudio": {
@@ -7761,7 +7861,12 @@
     "diffNotifyCustom": "Custom notify",
     "switchToGlobalView": "Global default",
     "globalChannelsSummary": "Inheriting global channels: {targets}",
-    "selectSearchPlaceholder": "Search options"
+    "selectSearchPlaceholder": "Search options",
+    "actionDelete": "Delete",
+    "deleteConfirmTitle": "Delete {count} alerts?",
+    "deleteConfirmDesc": "Only recovered alerts are deleted; alerts that have not recovered are skipped. Their handling records and notification delivery records are removed too, and local alerts also remove their process events. This cannot be undone.",
+    "deleteConfirmCancel": "Cancel",
+    "deleteConfirmAction": "Delete alerts"
   },
   "theme": {
     "toDark": "Switch to dark mode",

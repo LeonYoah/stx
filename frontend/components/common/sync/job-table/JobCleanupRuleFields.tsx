@@ -51,11 +51,6 @@ export function isJobCleanupMinKeepValid(rules: SyncJobCleanupRules): boolean {
   );
 }
 
-/**
- * 全局清理策略弹窗和工作台任务级自定义共用的规则表单：默认只露出通用保留天数，状态、数量等收进「高级设置」。
- * Shared rule form for the global cleanup dialog and the task-level override: only the general retention days
- * show by default, while per-status and count rules live under "Advanced".
- */
 export function JobCleanupRuleFields({
   value,
   onChange,
@@ -65,18 +60,17 @@ export function JobCleanupRuleFields({
   advancedExtra,
   previewDays,
   className,
+  advancedOnly = false,
 }: {
   value: SyncJobCleanupRules;
   onChange: (patch: Partial<SyncJobCleanupRules>) => void;
   disabled?: boolean;
   testIdPrefix: string;
-  /** 窄侧栏中单列排布。/ Single-column layout for narrow sidebars. */
   stacked?: boolean;
-  /** 追加到高级设置末尾的字段。/ Extra fields appended to the advanced section. */
   advancedExtra?: ReactNode;
-  /** 全局预览保留天数；预览不受通用天数约束，需在摘要中单独说明。/ Global preview retention; previews ignore the general days, so the summary states it separately. */
   previewDays?: number;
   className?: string;
+  advancedOnly?: boolean;
 }) {
   const t = useTranslations('jobTable.cleanup');
   const general = value.retention_days;
@@ -109,6 +103,106 @@ export function JobCleanupRuleFields({
       : null,
     t('summaryActive'),
   ].filter((line): line is string => line !== null);
+
+  const advancedBody = (
+    <>
+      <p className='text-xs text-muted-foreground'>{t('statusSection')}</p>
+      <div
+        className={cn(
+          '-mt-1 grid grid-cols-1 gap-3',
+          !stacked && 'sm:grid-cols-3',
+        )}
+      >
+        {STATUS_KEYS.map((status) => {
+          const key = `${status}_retention_days` as StatusDaysKey;
+          const override = value[key];
+          const statusLabel = t(`status.${status}`);
+          const label = t('statusDays', {status: statusLabel});
+          return (
+            <NumberField
+              key={status}
+              label={label}
+              labelAddon={
+                <Checkbox
+                  aria-label={t('statusOverride', {status: statusLabel})}
+                  checked={override !== null}
+                  disabled={disabled}
+                  onCheckedChange={(checked) =>
+                    onChange({[key]: checked === true ? general : null})
+                  }
+                  data-testid={`${testIdPrefix}-${key}-override`}
+                />
+              }
+              value={override ?? general}
+              onValueChange={(next) => onChange({[key]: next})}
+              min={0}
+              max={MAX_DAYS}
+              suffix={t('daysSuffix')}
+              description={override === null ? t('followGeneral') : undefined}
+              disabled={disabled || override === null}
+              data-testid={`${testIdPrefix}-${key}`}
+            />
+          );
+        })}
+      </div>
+      <div
+        className={cn('grid grid-cols-1 gap-3', !stacked && 'sm:grid-cols-2')}
+      >
+        <NumberField
+          label={t('maxInstances')}
+          labelAddon={
+            <HelpHint
+              label={t('maxInstances')}
+              content={t('maxInstancesHint')}
+            />
+          }
+          value={value.max_instances_per_task}
+          onValueChange={(next) => onChange({max_instances_per_task: next})}
+          min={0}
+          max={MAX_INSTANCES}
+          suffix={t('countSuffix')}
+          disabled={disabled}
+          data-testid={`${testIdPrefix}-max_instances_per_task`}
+        />
+        <NumberField
+          label={t('minKeep')}
+          labelAddon={
+            <HelpPopover label={t('minKeep')} content={t('minKeepHint')} />
+          }
+          value={value.min_keep_per_task}
+          onValueChange={(next) => onChange({min_keep_per_task: next})}
+          min={0}
+          max={MAX_INSTANCES}
+          suffix={t('countSuffix')}
+          disabled={disabled}
+          data-testid={`${testIdPrefix}-min_keep_per_task`}
+        />
+      </div>
+      {minKeepValid ? null : (
+        <p className='text-xs text-destructive' role='alert'>
+          {t('minKeepExceedsMax')}
+        </p>
+      )}
+      <div
+        className='rounded-[var(--radius-control)] bg-muted/50 px-3 py-2'
+        data-testid={`${testIdPrefix}-summary`}
+      >
+        <p className='text-xs font-medium text-foreground'>
+          {t('summaryTitle')}
+        </p>
+        <ul className='mt-1 space-y-0.5 text-xs text-muted-foreground tabular-nums'>
+          {summary.map((line) => (
+            <li key={line}>{line}</li>
+          ))}
+        </ul>
+      </div>
+      {advancedExtra}
+    </>
+  );
+
+  if (advancedOnly) {
+    return <div className={cn('space-y-3', className)}>{advancedBody}</div>;
+  }
 
   return (
     <div className={cn('space-y-3', className)}>
@@ -156,102 +250,7 @@ export function JobCleanupRuleFields({
           ) : null}
         </CollapsiblePrimitive.Trigger>
         <CollapsiblePrimitive.Content className='space-y-3 pt-3'>
-          <p className='text-xs text-muted-foreground'>{t('statusSection')}</p>
-          <div
-            className={cn(
-              '-mt-1 grid grid-cols-1 gap-3',
-              !stacked && 'sm:grid-cols-3',
-            )}
-          >
-            {STATUS_KEYS.map((status) => {
-              const key = `${status}_retention_days` as StatusDaysKey;
-              const override = value[key];
-              const statusLabel = t(`status.${status}`);
-              const label = t('statusDays', {status: statusLabel});
-              return (
-                <NumberField
-                  key={status}
-                  label={label}
-                  labelAddon={
-                    <Checkbox
-                      aria-label={t('statusOverride', {status: statusLabel})}
-                      checked={override !== null}
-                      disabled={disabled}
-                      onCheckedChange={(checked) =>
-                        onChange({[key]: checked === true ? general : null})
-                      }
-                      data-testid={`${testIdPrefix}-${key}-override`}
-                    />
-                  }
-                  value={override ?? general}
-                  onValueChange={(next) => onChange({[key]: next})}
-                  min={0}
-                  max={MAX_DAYS}
-                  suffix={t('daysSuffix')}
-                  description={
-                    override === null ? t('followGeneral') : undefined
-                  }
-                  disabled={disabled || override === null}
-                  data-testid={`${testIdPrefix}-${key}`}
-                />
-              );
-            })}
-          </div>
-          <div
-            className={cn(
-              'grid grid-cols-1 gap-3',
-              !stacked && 'sm:grid-cols-2',
-            )}
-          >
-            <NumberField
-              label={t('maxInstances')}
-              labelAddon={
-                <HelpHint
-                  label={t('maxInstances')}
-                  content={t('maxInstancesHint')}
-                />
-              }
-              value={value.max_instances_per_task}
-              onValueChange={(next) => onChange({max_instances_per_task: next})}
-              min={0}
-              max={MAX_INSTANCES}
-              suffix={t('countSuffix')}
-              disabled={disabled}
-              data-testid={`${testIdPrefix}-max_instances_per_task`}
-            />
-            <NumberField
-              label={t('minKeep')}
-              labelAddon={
-                <HelpPopover label={t('minKeep')} content={t('minKeepHint')} />
-              }
-              value={value.min_keep_per_task}
-              onValueChange={(next) => onChange({min_keep_per_task: next})}
-              min={0}
-              max={MAX_INSTANCES}
-              suffix={t('countSuffix')}
-              disabled={disabled}
-              data-testid={`${testIdPrefix}-min_keep_per_task`}
-            />
-          </div>
-          {minKeepValid ? null : (
-            <p className='text-xs text-destructive' role='alert'>
-              {t('minKeepExceedsMax')}
-            </p>
-          )}
-          <div
-            className='rounded-[var(--radius-control)] bg-muted/50 px-3 py-2'
-            data-testid={`${testIdPrefix}-summary`}
-          >
-            <p className='text-xs font-medium text-foreground'>
-              {t('summaryTitle')}
-            </p>
-            <ul className='mt-1 space-y-0.5 text-xs text-muted-foreground tabular-nums'>
-              {summary.map((line) => (
-                <li key={line}>{line}</li>
-              ))}
-            </ul>
-          </div>
-          {advancedExtra}
+          {advancedBody}
         </CollapsiblePrimitive.Content>
       </CollapsiblePrimitive.Root>
     </div>

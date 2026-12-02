@@ -404,6 +404,46 @@ func (h *Handler) BatchDeleteInspectionReports(c *gin.Context) {
 	c.JSON(http.StatusOK, Response{Data: data})
 }
 
+func (h *Handler) BatchDeleteErrorGroups(c *gin.Context) {
+	var req BatchDeleteErrorGroupsRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, Response{ErrorMsg: err.Error()})
+		return
+	}
+	executionItem, existing, err := h.beginDiagnosticsSynchronousWrite(c, "diagnostics.error-group.batch-delete", diagnosticsErrorGroupExecutionModule, "", executionapp.RiskLevelR1, diagnosticsErrorGroupBatchDeleteImpact, req)
+	if err != nil {
+		h.writeDiagnosticsError(c, err)
+		return
+	}
+	if existing {
+		if executionItem == nil || executionItem.Status != executionapp.StatusSucceeded {
+			h.writeDiagnosticsError(c, executionapp.ErrConcurrentUpdate)
+			return
+		}
+		c.JSON(http.StatusOK, Response{Data: &BatchDeleteErrorGroupsData{Results: []*ErrorGroupDeleteResult{}}})
+		return
+	}
+	data, err := h.service.DeleteErrorGroups(c.Request.Context(), req.IDs)
+	h.finishDiagnosticsSynchronousWrite(c, executionItem, "", err)
+	if err != nil {
+		c.JSON(getDiagnosticsStatusCode(err), Response{ErrorMsg: err.Error()})
+		return
+	}
+	if data.Deleted > 0 {
+		if recordErr := audit.RecordFromGin(c, h.auditRepo, auth.GetUserIDFromContext(c), auth.GetUsernameFromContext(c),
+			"diagnostics.error-group.batch-delete", "error_group", "", "", audit.AuditDetails{
+				"ids":           req.IDs,
+				"deleted":       data.Deleted,
+				"skipped":       data.Skipped,
+				"result_status": "succeeded",
+				"trigger":       "manual",
+			}); recordErr != nil {
+			logger.WarnF(c.Request.Context(), "[Diagnostics] 记录错误分组删除审计失败: %v", recordErr)
+		}
+	}
+	c.JSON(http.StatusOK, Response{Data: data})
+}
+
 // CreateDiagnosticTask handles POST /api/v1/diagnostics/tasks.
 // CreateDiagnosticTask 处理 POST /api/v1/diagnostics/tasks。
 func (h *Handler) CreateDiagnosticTask(c *gin.Context) {

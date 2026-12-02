@@ -54,14 +54,15 @@ func (r *Repository) GetInspectionCleanupSettings(ctx context.Context) (*Inspect
 
 // SaveInspectionCleanupSettings upserts the single cleanup settings row.
 // SaveInspectionCleanupSettings 更新或写入唯一一行清理设置。
-func (r *Repository) SaveInspectionCleanupSettings(ctx context.Context, retentionDays, maxReports int) (*InspectionCleanupSettings, error) {
+func (r *Repository) SaveInspectionCleanupSettings(ctx context.Context, retentionDays, maxReports int, followDefaultDays bool) (*InspectionCleanupSettings, error) {
 	if r == nil || r.db == nil {
 		return nil, ErrDiagnosticsRepositoryUnavailable
 	}
 	row := &InspectionCleanupSettings{
-		ID:            inspectionCleanupSettingsRowID,
-		RetentionDays: retentionDays,
-		MaxReports:    maxReports,
+		ID:                inspectionCleanupSettingsRowID,
+		RetentionDays:     retentionDays,
+		MaxReports:        maxReports,
+		FollowDefaultDays: followDefaultDays,
 	}
 	if err := r.db.WithContext(ctx).Save(row).Error; err != nil {
 		return nil, fmt.Errorf("save inspection cleanup settings: %w", err)
@@ -357,4 +358,27 @@ func (r *Repository) ReconcileInterruptedDiagnosticTasks(ctx context.Context, pr
 		return reconciled, fmt.Errorf("close failed task children: %w", err)
 	}
 	return reconciled, nil
+}
+
+func (r *Repository) DeleteErrorGroupsCascade(ctx context.Context, groupIDs []uint) ([]uint, error) {
+	if r == nil || r.db == nil {
+		return nil, ErrDiagnosticsRepositoryUnavailable
+	}
+	var existing []uint
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&SeatunnelErrorGroup{}).Where("id IN ?", groupIDs).Pluck("id", &existing).Error; err != nil {
+			return err
+		}
+		if len(existing) == 0 {
+			return nil
+		}
+		if err := tx.Where("error_group_id IN ?", existing).Delete(&SeatunnelErrorEvent{}).Error; err != nil {
+			return err
+		}
+		return tx.Where("id IN ?", existing).Delete(&SeatunnelErrorGroup{}).Error
+	})
+	if err != nil {
+		return nil, err
+	}
+	return existing, nil
 }

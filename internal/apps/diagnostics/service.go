@@ -66,6 +66,7 @@ type diagnosticAgentCommandSender interface {
 
 type Service struct {
 	repo                       *Repository
+	defaultRetentionDays       func(context.Context) (int, error)
 	configRepo                 *appconfig.Repository
 	clusterService             clusterReader
 	hostService                hostReader

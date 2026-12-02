@@ -52,6 +52,7 @@ var safeTaskNamePattern = regexp.MustCompile(`^[\p{L}\p{N}._-]+$`)
 
 type Service struct {
 	repo                       *Repository
+	defaultRetentionDays       func(context.Context) (int, error)
 	engineClient               EngineClient
 	runtimeResolver            ClusterRuntimeResolver
 	configToolClient           ConfigToolClient

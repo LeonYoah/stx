@@ -47,6 +47,7 @@ const EMPTY_FORM: UpdateSyncJobCleanupSettingsRequest = {
   preview_retention_days: 0,
   max_instances_per_task: 0,
   min_keep_per_task: 0,
+  follow_default_days: false,
 };
 
 const REASONS: SyncJobCleanupReason[] = [
@@ -65,16 +66,19 @@ export interface JobCleanupSettingsDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onCleaned?: () => void;
+  advancedOnly?: boolean;
 }
 
 export function JobCleanupSettingsDialog({
   open,
   onOpenChange,
   onCleaned,
+  advancedOnly = false,
 }: JobCleanupSettingsDialogProps) {
   const t = useTranslations('jobTable.cleanup');
   const commonT = useTranslations('common');
   const [form, setForm] = useState(EMPTY_FORM);
+  const [defaultDays, setDefaultDays] = useState(0);
   const [lastRun, setLastRun] = useState<{at: string; count: number} | null>(
     null,
   );
@@ -106,7 +110,9 @@ export function JobCleanupSettingsDialog({
           preview_retention_days: data.preview_retention_days,
           max_instances_per_task: data.max_instances_per_task,
           min_keep_per_task: data.min_keep_per_task,
+          follow_default_days: data.follow_default_days ?? false,
         });
+        setDefaultDays(data.default_days ?? 0);
         setLastRun(
           data.last_run_at
             ? {at: data.last_run_at, count: data.last_run_deleted}
@@ -129,7 +135,11 @@ export function JobCleanupSettingsDialog({
   }, [open, t]);
 
   const patch = (next: Partial<UpdateSyncJobCleanupSettingsRequest>) =>
-    setForm((prev) => ({...prev, ...next}));
+    setForm((prev) => ({
+      ...prev,
+      ...next,
+      ...('retention_days' in next ? {follow_default_days: false} : {}),
+    }));
 
   const handleSave = useCallback(async () => {
     setSaving(true);
@@ -190,7 +200,7 @@ export function JobCleanupSettingsDialog({
     <>
       <Dialog open={open && preview === null} onOpenChange={onOpenChange}>
         <DialogContent
-          title={t('title')}
+          title={advancedOnly ? t('advancedTitle') : t('title')}
           className='w-[min(calc(100vw-2rem),560px)]!'
           bodyClassName='max-h-[min(70dvh,560px)] overflow-y-auto'
         >
@@ -211,7 +221,14 @@ export function JobCleanupSettingsDialog({
               <p className='text-xs leading-relaxed text-muted-foreground'>
                 {t('description')}
               </p>
-              <div className='flex items-center gap-2'>
+              {form.follow_default_days && !advancedOnly ? (
+                <p className='text-xs leading-relaxed text-muted-foreground'>
+                  {t('followsDefault', {count: defaultDays})}
+                </p>
+              ) : null}
+              <div
+                className={advancedOnly ? 'hidden' : 'flex items-center gap-2'}
+              >
                 <Switch
                   label={t('enabled')}
                   checked={form.enabled}
@@ -226,6 +243,7 @@ export function JobCleanupSettingsDialog({
                 onChange={patch}
                 disabled={busy}
                 testIdPrefix='job-cleanup'
+                advancedOnly={advancedOnly}
                 previewDays={form.preview_retention_days}
                 advancedExtra={
                   <NumberField

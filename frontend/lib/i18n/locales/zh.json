@@ -1087,7 +1087,8 @@
     "packagesAndPlugins": "安装包与插件",
     "quickCreate": "快速创建",
     "profile": "个人信息",
-    "userManagement": "用户管理"
+    "userManagement": "用户管理",
+    "systemManagement": "系统管理"
   },
   "host": {
     "title": "主机管理",
@@ -2864,7 +2865,17 @@
       "agent_error": "上报错误",
       "agent_warning": "上报告警",
       "crashed": "崩溃",
-      "restart_failed": "重启失败"
+      "restart_failed": "重启失败",
+      "diagnostics_inspection_batch-delete": "批量删除",
+      "diagnostics_error-group_batch-delete": "批量删除",
+      "monitoring_alert-instance_batch-delete": "批量删除",
+      "ack": "确认",
+      "close": "关闭",
+      "publish": "发布",
+      "silence": "静默",
+      "submit": "提交",
+      "test": "测试",
+      "test_connection": "测试连接"
     },
     "clientTypes": {
       "cli": "CLI",
@@ -2908,7 +2919,26 @@
       "installer": "安装",
       "auth": "账号",
       "admin_user": "用户管理",
-      "cli_token": "CLI 令牌"
+      "cli_token": "CLI 令牌",
+      "inspection_report": "巡检记录",
+      "error_group": "错误分组",
+      "alert_instance": "告警",
+      "data_retention_settings": "数据保留设置",
+      "sync_job": "作业实例",
+      "sync_job_cleanup_settings": "作业清理设置",
+      "agent_endpoint": "Agent 回连地址",
+      "monitoring_alert_instance": "告警",
+      "monitoring_alert_notification_defaults": "告警通知默认设置",
+      "monitoring_alert_policy": "告警策略",
+      "monitoring_cluster_rule": "集群告警规则",
+      "monitoring_cluster_rule_override": "集群告警规则覆盖",
+      "monitoring_notification_channel": "通知渠道",
+      "monitoring_notification_channel_draft": "通知渠道草稿",
+      "sync_event_channel": "引擎事件通道",
+      "sync_task": "同步任务",
+      "sync_task_alert": "任务告警",
+      "sync_task_permissions": "任务权限",
+      "troubleshooting_memory": "排障经验"
     },
     "clusterNodeResourceName": "集群编号 {clusterId} 下的节点 {nodeId}",
     "clusterNodeWithName": "{clusterName}（节点 {nodeId}）",
@@ -3883,6 +3913,65 @@
       "batchRevokeConfirmTitle": "吊销所选令牌？",
       "batchRevokeConfirmDesc": "将吊销 {count} 个令牌。已吊销的会被跳过。此操作不可恢复。",
       "batchResult": "成功 {ok} 个，跳过 {skipped} 个，失败 {failed} 个"
+    },
+    "retention": {
+      "title": "数据保留",
+      "subtitle": "设置历史数据保留多久，超期后系统每小时自动清理",
+      "defaultDays": "默认保留天数",
+      "defaultDaysOff": "0 表示不清理。选择「跟随默认」的数据都使用这个天数。",
+      "defaultDaysOn": "选择「跟随默认」的数据保留 {count} 天。",
+      "modeInherit": "跟随默认",
+      "modeCustom": "自定义",
+      "modeNever": "不清理",
+      "days": "保留天数",
+      "daysSuffix": "天",
+      "effectiveOff": "不清理",
+      "effectiveDays": "保留 {count} 天",
+      "inheritSummary": "当前默认：{value}",
+      "lastRun": "上次清理 {time}，删除 {count} 条",
+      "neverRun": "尚未清理",
+      "columnData": "数据",
+      "columnRule": "保留规则",
+      "columnStatus": "清理情况",
+      "customDaysInvalid": "请输入 1 到 3650 天",
+      "jobInstances": "作业实例",
+      "jobInstancesHint": "状态、数量等规则在高级设置中",
+      "inspections": "巡检记录",
+      "inspectionsHint": "条数上限在高级设置中",
+      "saveSuccess": "数据保留设置已保存",
+      "saveError": "保存数据保留设置失败",
+      "loadError": "加载数据保留设置失败",
+      "toolbarTitle": "{name}保留设置",
+      "viewAll": "查看全部设置",
+      "domains": {
+        "audit_logs": {
+          "label": "审计日志",
+          "hint": "同时清理已结束的执行记录"
+        },
+        "command_logs": {
+          "label": "命令记录",
+          "hint": "执行中的命令不受影响"
+        },
+        "alert_history": {
+          "label": "告警历史",
+          "hint": "只清理已恢复的告警"
+        },
+        "notification_deliveries": {
+          "label": "通知投递",
+          "hint": "待发送和重试中的投递不受影响"
+        },
+        "error_diagnostics": {
+          "label": "错误诊断",
+          "hint": "按错误发生时间清理"
+        },
+        "process_events": {
+          "label": "进程事件",
+          "hint": "同时清理对应的本地告警处理记录"
+        }
+      },
+      "advanced": "高级设置",
+      "effectiveNoTime": "不按时间清理",
+      "effectivePreviewOnly": "仅预览作业保留 {count} 天"
     }
   },
   "monitor": {
@@ -5124,7 +5213,15 @@
       "defaultException": "异常",
       "emptyAll": "暂无错误组",
       "emptyAllDesc": "错误事件摄入后将按指纹聚合在这里。",
-      "emptyDesc": "换个关键字或频次区间试试。"
+      "emptyDesc": "换个关键字或频次区间试试。",
+      "selectAll": "选择本页错误分组",
+      "selectGroup": "选择错误分组 {name}",
+      "actionDelete": "删除",
+      "deleteConfirmTitle": "删除 {count} 个错误分组？",
+      "deleteConfirmDesc": "分组下的全部错误事件会一起删除，删除后不能恢复。同一错误再次出现时会重新建立分组。",
+      "deleteConfirmAction": "删除分组",
+      "batchDeleteResult": "已删除 {deleted} 个，跳过 {skipped} 个",
+      "deleteError": "删除错误分组失败"
     },
     "inspections": {
       "title": "巡检",
@@ -5202,7 +5299,9 @@
         "runningNeverCleaned": "正在执行中的记录永远不会被清理。",
         "loadError": "加载清理设置失败",
         "saveError": "保存清理设置失败",
-        "saveSuccess": "清理设置已保存，下一轮自动清理按新值执行。"
+        "saveSuccess": "清理设置已保存，下一轮自动清理按新值执行。",
+        "followsDefault": "保留天数跟随系统管理中的默认值（{count} 天），修改后改为单独设置。",
+        "advancedTitle": "巡检记录高级清理规则"
       },
       "evidence": {
         "observed": "观测依据",
@@ -5862,7 +5961,6 @@
     "avgPrefix": "均 ",
     "avgRateHint": "作业已结束：运行期间的平均速率（累计条数 ÷ 耗时）",
     "cleanup": {
-      "button": "清理策略",
       "title": "作业实例清理",
       "description": "全局设置，对所有任务的已结束作业实例生效；工作台脚本配置里可以单独覆盖。只删除数据库记录（含引擎事件和预览数据），不删除 Agent 本地日志。",
       "enabled": "启用自动清理",
@@ -5917,7 +6015,9 @@
       "advanced": "高级设置：按状态、数量、预览",
       "advancedCustomized": "已调整",
       "basicSummaryAdjusted": "部分状态或数量另有规则，见高级设置。",
-      "basicSummaryPreview": "预览作业单独保留 {days} 天。"
+      "basicSummaryPreview": "预览作业单独保留 {days} 天。",
+      "followsDefault": "保留天数跟随系统管理中的默认值（{count} 天），修改后改为单独设置。",
+      "advancedTitle": "作业实例高级清理规则"
     }
   },
   "workbenchStudio": {
@@ -7761,7 +7861,12 @@
     "diffNotifyCustom": "自定义通知",
     "switchToGlobalView": "切回全局默认",
     "globalChannelsSummary": "沿用全局渠道：{targets}",
-    "selectSearchPlaceholder": "搜索选项"
+    "selectSearchPlaceholder": "搜索选项",
+    "actionDelete": "删除",
+    "deleteConfirmTitle": "删除 {count} 条告警？",
+    "deleteConfirmDesc": "只会删除已恢复的告警，未恢复的会跳过。告警的处理记录和通知发送记录会一起删除，本地告警还会删除对应的进程事件，删除后不能恢复。",
+    "deleteConfirmCancel": "取消",
+    "deleteConfirmAction": "删除告警"
   },
   "theme": {
     "toDark": "切换深色模式",

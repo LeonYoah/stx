@@ -24,6 +24,7 @@ import {expect, type APIRequestContext, type Page} from '@playwright/test';
 
 import {
   ensureClusterRunning,
+  waitForEngineRestReady,
   waitForRuntimeStorageReady,
   waitForStxJavaProxyHealthy,
 } from './install-wizard-real';
@@ -416,6 +417,12 @@ export async function prepareWorkbenchRealCluster(
     httpPort,
   });
   await ensureClusterRunning(page, cluster.clusterId);
+  await waitForEngineRestReady(
+    page.context().request,
+    cluster.hostIP,
+    cluster.httpPort,
+    cluster.installDir,
+  );
   await waitForRuntimeStorageReady(page, cluster.clusterId);
   await waitForStxJavaProxyHealthy(page, cluster.clusterId);
   await downloadPluginApi(page.context().request, 'jdbc', seatunnelVersion, [

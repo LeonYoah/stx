@@ -20,7 +20,7 @@ import path from 'node:path';
 import os from 'node:os';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
-import {expect, type Page} from '@playwright/test';
+import {expect, type APIRequestContext, type Page} from '@playwright/test';
 
 const backendBaseURL =
   process.env.E2E_BACKEND_BASE_URL ?? 'http://127.0.0.1:18000';
@@ -521,6 +521,58 @@ export async function ensureClusterRunning(
 
   throw new Error(
     `Timed out waiting for cluster ${clusterId} to become running`,
+  );
+}
+
+export async function waitForEngineRestReady(
+  request: APIRequestContext,
+  hostIP: string,
+  httpPort: number,
+  installDir: string,
+  timeoutMs = 150000,
+): Promise<void> {
+  const urls = Array.from(
+    new Set([
+      `http://${hostIP}:${httpPort}/overview`,
+      `http://127.0.0.1:${httpPort}/overview`,
+    ]),
+  );
+  let lastError = 'no probe executed';
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    for (const url of urls) {
+      try {
+        const resp = await request.get(url, {timeout: 5000});
+        if (resp.ok()) {
+          return;
+        }
+        lastError = `${url} -> HTTP ${resp.status()} ${(await resp.text()).slice(0, 200)}`;
+      } catch (error) {
+        lastError = `${url} -> ${String(error)}`;
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+  }
+
+  const readTail = async (filePath: string, maxChars = 2500): Promise<string> => {
+    try {
+      const content = await fs.readFile(filePath, 'utf8');
+      return content.length > maxChars
+        ? `...(truncated)\n${content.slice(-maxChars)}`
+        : content;
+    } catch (error) {
+      return `<unreadable: ${String(error)}>`;
+    }
+  };
+  const serverLog = await readTail(
+    path.join(installDir, 'logs', 'seatunnel-engine-server.log'),
+  );
+  const seatunnelYaml = await readTail(
+    path.join(installDir, 'config', 'seatunnel.yaml'),
+    2000,
+  );
+  throw new Error(
+    `Timed out waiting for SeaTunnel REST v2 (${urls.join(', ')}): lastError=${lastError}\n--- seatunnel.yaml ---\n${seatunnelYaml}\n--- seatunnel-engine-server.log ---\n${serverLog}`,
   );
 }
 

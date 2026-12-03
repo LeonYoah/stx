@@ -483,6 +483,17 @@ func (c *DefaultConfigToolClient) ValidateConfigStream(ctx context.Context, endp
 		respBody, _ := io.ReadAll(resp.Body)
 		return nil, parseConfigToolError(resp.StatusCode, path, respBody)
 	}
+	if !strings.Contains(resp.Header.Get("Content-Type"), "ndjson") {
+		respBody, err := io.ReadAll(resp.Body)
+		if err != nil {
+			return nil, err
+		}
+		var legacy ConfigToolValidateResponse
+		if err := json.Unmarshal(respBody, &legacy); err != nil {
+			return nil, err
+		}
+		return &legacy, nil
+	}
 	scanner := bufio.NewScanner(resp.Body)
 	scanner.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
 	for scanner.Scan() {
@@ -500,6 +511,7 @@ func (c *DefaultConfigToolClient) ValidateConfigStream(ctx context.Context, endp
 				return nil, fmt.Errorf("sync: config tool stream returned an empty result")
 			}
 			return event.Result, nil
+		case "heartbeat":
 		case "error":
 			return nil, &ConfigToolError{StatusCode: http.StatusInternalServerError, Path: path, Message: humanizeConfigToolMessageWithStatus(http.StatusInternalServerError, path, event.Message), RawBody: string(line)}
 		default:

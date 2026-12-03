@@ -350,3 +350,20 @@ func TestDefaultConfigToolClientPreviewErrorIncludesNumericStatus(t *testing.T) 
 		t.Fatalf("unexpected error message: %v", err)
 	}
 }
+
+func TestValidateConfigStreamAcceptsLegacyJSONResponse(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "application/json; charset=utf-8")
+		_, _ = writer.Write([]byte(`{"ok":true,"valid":true,"summary":"legacy"}`))
+	}))
+	defer server.Close()
+
+	client := NewDefaultConfigToolClient()
+	resp, err := client.ValidateConfigStream(context.Background(), &ConfigToolEndpoint{BaseURL: server.URL}, &ConfigToolValidateRequest{}, nil)
+	if err != nil {
+		t.Fatalf("legacy proxy response should be accepted: %v", err)
+	}
+	if !resp.Valid || resp.Summary != "legacy" {
+		t.Fatalf("unexpected legacy response: %#v", resp)
+	}
+}

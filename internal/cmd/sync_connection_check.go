@@ -117,7 +117,7 @@ func runSyncAnalysis(command *cobra.Command, client *cliClient.Client, events *c
 			return err
 		}
 		var data any
-		requestID, legacyErr := client.Request(command.Context(), http.MethodPost, spec.legacyPath, body, &data)
+		requestID, legacyErr := client.Request(ctx, http.MethodPost, spec.legacyPath, body, &data)
 		if legacyErr != nil {
 			return legacyErr
 		}

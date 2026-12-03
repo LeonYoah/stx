@@ -75,12 +75,12 @@ function vertices(count: number): DagVertex[] {
   }));
 }
 
-function renderList(count: number) {
+function renderList(count: number, mode: 'plan' | 'runtime' = 'plan') {
   return render(
     <NextIntlClientProvider locale='zh' messages={zh}>
       <OperatorList
         vertices={vertices(count)}
-        mode='plan'
+        mode={mode}
         selectedVertexId={null}
         onSelectVertex={() => {}}
       />
@@ -102,5 +102,12 @@ describe('OperatorList', () => {
     const {container} = renderList(10);
     expect(screen.getByText('Source[9]-Jdbc')).toBeInTheDocument();
     expect(container.querySelectorAll('tbody tr').length).toBe(10);
+  });
+
+  it('spans runtime padding across the visible columns', () => {
+    mockLayoutMetrics();
+    const {container} = renderList(500, 'runtime');
+    const paddingCell = container.querySelector('tbody tr[aria-hidden="true"] td');
+    expect(paddingCell).toHaveAttribute('colspan', '10');
   });
 });

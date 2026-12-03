@@ -125,7 +125,7 @@ export function OperatorList({
     </TableHead>
   );
 
-  const columnCount = runtime ? 11 : 3;
+  const columnCount = runtime ? 10 : 3;
 
   return (
     <div ref={scrollRef} className='h-full overflow-auto'>

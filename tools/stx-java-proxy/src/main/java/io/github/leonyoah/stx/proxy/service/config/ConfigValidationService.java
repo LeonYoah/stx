@@ -40,12 +40,6 @@ public class ConfigValidationService {
         this(new JobConfigSupportService(), new OptionRuleValidationService());
     }
 
-    /**
-     * 测试用：仅注入 JobConfigSupport；不跑 OptionRule（避免 Fake 上下文误伤连接测试用例）。
-     *
-     * <p>Test helper: inject JobConfigSupport only; skip OptionRule to avoid breaking
-     * connection-test fakes.
-     */
     ConfigValidationService(JobConfigSupportService jobConfigSupportService) {
         this(jobConfigSupportService, null);
     }
@@ -58,20 +52,16 @@ public class ConfigValidationService {
     }
 
     public Map<String, Object> validate(Map<String, Object> request) {
+        return validate(request, ConnectionTestListener.NOOP);
+    }
+
+    public Map<String, Object> validate(
+            Map<String, Object> request, ConnectionTestListener listener) {
         boolean testConnection = ProxyRequestUtils.getBoolean(request, "testConnection", false);
-        // 默认开启 OptionRule 校验；纯连接测试或草稿探测可显式关闭。
-        // OptionRule validation is on by default; pure connection tests or draft probes may disable
-        // it.
         boolean validateOptionRules =
                 ProxyRequestUtils.getBoolean(request, "validateOptionRules", !testConnection);
         int timeoutMillis = (int) ProxyRequestUtils.getLong(request, "timeoutMillis", 3500);
 
-        // 纯连接测试时跳过官方元数据推导 (skipOfficialDisplayPaths=true)，避免重复拉取；
-        // 完整校验时执行解析，未安装连接器将快速拦截，外部数据库不可达时将自动带超时保护降级为静态拓扑。
-        // When testing connections, skip official metadata resolution
-        // (skipOfficialDisplayPaths=true);
-        // During full validation, uninstalled connectors are blocked fast, while unreachable DBs
-        // degrade gracefully with timeout protection.
         JobConfigContext context = jobConfigSupportService.parseJobContext(request, testConnection);
         List<String> warnings = filterUserVisibleWarnings(context.getWarnings());
         List<String> infos = new ArrayList<>();
@@ -84,7 +74,7 @@ public class ConfigValidationService {
 
         boolean allChecksSucceeded = true;
         if (testConnection) {
-            checks = testConnections(context, timeoutMillis);
+            checks = testConnections(context, timeoutMillis, listener);
             for (Map<String, Object> check : checks) {
                 String status = String.valueOf(check.get("status"));
                 if ("failed".equals(status)) {
@@ -95,6 +85,14 @@ public class ConfigValidationService {
                                             (String) check.get("connectorType"), "未知连接器"),
                                     check.get("message")));
                     allChecksSucceeded = false;
+                } else if (ConnectionTestRunner.STATUS_CANCELLED.equals(status)) {
+                    errors.add("连接测试已取消。");
+                    allChecksSucceeded = false;
+                } else if (ConnectionTestRunner.STATUS_INCOMPLETE.equals(status)) {
+                    warnings.add(
+                            String.format(
+                                    "%s 未完成全部表校验: %s",
+                                    check.get("connectorType"), check.get("message")));
                 } else if (!"success".equals(status)) {
                     String severity = String.valueOf(check.get("severity"));
                     if ("info".equals(severity)) {
@@ -130,71 +128,49 @@ public class ConfigValidationService {
         return result;
     }
 
-    private List<Map<String, Object>> testConnections(JobConfigContext context, int timeoutMillis) {
+    private List<Map<String, Object>> testConnections(
+            JobConfigContext context, int timeoutMillis, ConnectionTestListener listener) {
         ClassLoader originalClassLoader = Thread.currentThread().getContextClassLoader();
         URLClassLoader seatunnelHomeClassLoader = null;
         ClassLoader classLoader = originalClassLoader;
-        List<ConnectionProbeSupport.ProbeHandle> handles = new ArrayList<>();
+        ConnectionTestRunner runner = null;
         try {
             seatunnelHomeClassLoader =
                     jobConfigSupportService.createSeatunnelHomeClassLoader(originalClassLoader);
             if (seatunnelHomeClassLoader != null) {
                 classLoader = seatunnelHomeClassLoader;
             }
-
-            // 每个节点的探测在独立工作线程中并行执行，并受 timeoutMillis 总时限约束（超时即中断）。
-            // Each node is probed on its own worker thread in parallel, bounded by timeoutMillis
-            // (interrupted on timeout).
+            List<ConnectionTestRunner.NodeTarget> targets = new ArrayList<>();
             for (int i = 0; i < context.getSources().size(); i++) {
-                handles.add(
-                        ConnectionProbeSupport.startProbe(
-                                context.getGraph().getNodes().get(i),
-                                context.getSources().get(i),
-                                classLoader,
-                                timeoutMillis));
+                targets.add(
+                        new ConnectionTestRunner.NodeTarget(
+                                context.getGraph().getNodes().get(i), context.getSources().get(i)));
             }
             int sinkOffset = context.getSources().size() + context.getTransforms().size();
             for (int i = 0; i < context.getSinks().size(); i++) {
-                handles.add(
-                        ConnectionProbeSupport.startProbe(
+                targets.add(
+                        new ConnectionTestRunner.NodeTarget(
                                 context.getGraph().getNodes().get(sinkOffset + i),
-                                context.getSinks().get(i),
-                                classLoader,
-                                timeoutMillis));
+                                context.getSinks().get(i)));
             }
-
-            List<Map<String, Object>> checks = new ArrayList<>();
-            for (ConnectionProbeSupport.ProbeHandle handle : handles) {
-                checks.add(handle.await());
-            }
-            return checks;
+            runner = new ConnectionTestRunner(classLoader, timeoutMillis, listener);
+            return runner.run(targets);
         } finally {
-            releaseWhenProbesFinish(handles, seatunnelHomeClassLoader);
+            releaseWhenProbesFinish(
+                    runner != null ? runner.workerCompletions() : new ArrayList<>(),
+                    seatunnelHomeClassLoader);
         }
     }
 
-    /**
-     * 所有探测工作线程真正结束后再释放 SeaTunnel home 类加载器，避免超时后仍在使用的类加载器被提前关闭。 Releases the SeaTunnel home
-     * classloader only after every probe worker has really finished, so a timed-out probe never
-     * keeps using a closed classloader.
-     */
     private static void releaseWhenProbesFinish(
-            List<ConnectionProbeSupport.ProbeHandle> handles, URLClassLoader classLoader) {
+            List<CompletableFuture<Void>> completions, URLClassLoader classLoader) {
         if (classLoader == null) {
             return;
         }
-        CompletableFuture<?>[] completions = new CompletableFuture<?>[handles.size()];
-        for (int i = 0; i < handles.size(); i++) {
-            completions[i] = handles.get(i).completion();
-        }
-        CompletableFuture.allOf(completions)
+        CompletableFuture.allOf(completions.toArray(new CompletableFuture<?>[0]))
                 .whenComplete((ignored, error) -> PluginClassLoaderUtils.closeQuietly(classLoader));
     }
 
-    /**
-     * 过滤仅用于内部调试的兼容提示，避免在连接测试结果里误导用户。 Filters internal compatibility hints so connection test
-     * results do not confuse users.
-     */
     private List<String> filterUserVisibleWarnings(List<String> warnings) {
         List<String> result = new ArrayList<>();
         for (String warning : warnings) {

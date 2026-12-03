@@ -32,6 +32,7 @@ import io.github.leonyoah.stx.proxy.service.catalog.CatalogProbeService;
 import io.github.leonyoah.stx.proxy.service.config.ConfigDefaultsService;
 import io.github.leonyoah.stx.proxy.service.config.ConfigResourceService;
 import io.github.leonyoah.stx.proxy.service.config.ConfigValidationService;
+import io.github.leonyoah.stx.proxy.service.config.ConnectionTestListener;
 import io.github.leonyoah.stx.proxy.service.config.PreviewConfigService;
 import io.github.leonyoah.stx.proxy.service.config.SinkSaveModePreviewService;
 import io.github.leonyoah.stx.proxy.service.plugin.PluginEnumValueService;
@@ -55,6 +56,7 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -200,6 +202,7 @@ public class StxJavaProxyServer {
                         writeJson(exchange, 500, errorBody(e.getMessage()));
                     }
                 });
+        httpServer.createContext("/api/v1/config/validate/stream", this::handleValidateStream);
         httpServer.createContext(
                 "/api/v1/config/validate",
                 new JsonPostHandler() {
@@ -377,6 +380,80 @@ public class StxJavaProxyServer {
                         return iMapWalInspectService.inspect(request);
                     }
                 });
+    }
+
+    private void handleValidateStream(HttpExchange exchange) throws IOException {
+        if (!"POST".equalsIgnoreCase(exchange.getRequestMethod())) {
+            writeJson(exchange, 405, errorBody("Method not allowed"));
+            return;
+        }
+        Map<String, Object> request;
+        try {
+            request = parseRequest(exchange.getRequestBody());
+        } catch (Exception e) {
+            writeJson(exchange, 400, errorBody(e.getMessage()));
+            return;
+        }
+        exchange.getResponseHeaders().set("Content-Type", "application/x-ndjson; charset=utf-8");
+        exchange.sendResponseHeaders(200, 0);
+        NdjsonConnectionTestListener listener =
+                new NdjsonConnectionTestListener(exchange.getResponseBody());
+        try {
+            listener.emit("result", "result", configValidationService.validate(request, listener));
+        } catch (ProxyException e) {
+            LOG.warn("Streaming validation failed: {}", e.getMessage());
+            listener.emit("error", "message", e.getMessage());
+        } catch (Exception e) {
+            LOG.error("Unexpected streaming validation failure", e);
+            listener.emit("error", "message", e.getMessage());
+        } finally {
+            exchange.close();
+        }
+    }
+
+    static final class NdjsonConnectionTestListener implements ConnectionTestListener {
+        private final OutputStream output;
+        private volatile boolean cancelled;
+
+        NdjsonConnectionTestListener(OutputStream output) {
+            this.output = output;
+        }
+
+        @Override
+        public void onPlan(List<Map<String, Object>> nodes) {
+            emit("plan", "nodes", nodes);
+        }
+
+        @Override
+        public void onProgress(Map<String, Object> progress) {
+            emit("progress", "node", progress);
+        }
+
+        @Override
+        public void onNodeFinished(Map<String, Object> check) {
+            emit("node", "node", check);
+        }
+
+        @Override
+        public boolean isCancelled() {
+            return cancelled;
+        }
+
+        synchronized void emit(String type, String key, Object value) {
+            if (cancelled) {
+                return;
+            }
+            Map<String, Object> event = new LinkedHashMap<>();
+            event.put("type", type);
+            event.put(key, value);
+            try {
+                output.write(
+                        (JsonUtils.toJsonString(event) + "\n").getBytes(StandardCharsets.UTF_8));
+                output.flush();
+            } catch (IOException e) {
+                cancelled = true;
+            }
+        }
     }
 
     private abstract class JsonPostHandler implements HttpHandler {

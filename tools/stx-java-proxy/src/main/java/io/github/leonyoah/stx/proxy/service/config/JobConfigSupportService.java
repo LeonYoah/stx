@@ -518,7 +518,7 @@ public class JobConfigSupportService {
                     result.put(
                             nodeId,
                             resolveSinkDisplayInfo(
-                                    readonlyConfig, inputCatalogTables, classLoader));
+                                    readonlyConfig, inputCatalogTables, classLoader, listener));
                     emitNodeFinished(
                             listener, NodeKind.SINK, i, sinkConfig, inputCatalogTables, started);
                 } catch (Exception e) {
@@ -732,7 +732,8 @@ public class JobConfigSupportService {
     private OfficialNodeDisplayInfo resolveSinkDisplayInfo(
             ReadonlyConfig readonlyConfig,
             List<CatalogTable> inputCatalogTables,
-            ClassLoader classLoader) {
+            ClassLoader classLoader,
+            ProgressListener listener) {
         if (inputCatalogTables.isEmpty()) {
             return OfficialNodeDisplayInfo.empty();
         }
@@ -742,6 +743,7 @@ public class JobConfigSupportService {
                         new SeaTunnelSinkPluginDiscovery().createPluginInstance(pluginIdentifier);
         List<CatalogTable> sinkTables = new ArrayList<>();
         for (CatalogTable catalogTable : inputCatalogTables) {
+            CatalogTableBatchResolver.throwIfCancelled(listener);
             SeaTunnelSink<?, ?, ?, ?> sink =
                     FactoryUtil.createAndPrepareSink(
                             catalogTable,

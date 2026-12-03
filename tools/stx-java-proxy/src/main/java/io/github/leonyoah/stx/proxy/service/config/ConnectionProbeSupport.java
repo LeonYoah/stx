@@ -269,6 +269,10 @@ class ConnectionProbeSupport {
             future.cancel(true);
         }
 
+        boolean isSettled() {
+            return future.isDone() || System.nanoTime() >= deadlineNanos;
+        }
+
         /** 带节点元信息的基础结果副本。 Copy of the base result with node metadata. */
         Map<String, Object> baseResult() {
             return new LinkedHashMap<>(base);

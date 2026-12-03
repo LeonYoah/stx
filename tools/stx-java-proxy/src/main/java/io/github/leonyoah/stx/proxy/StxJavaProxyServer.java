@@ -60,6 +60,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
 public class StxJavaProxyServer {
 
@@ -398,6 +400,18 @@ public class StxJavaProxyServer {
         exchange.sendResponseHeaders(200, 0);
         NdjsonConnectionTestListener listener =
                 new NdjsonConnectionTestListener(exchange.getResponseBody());
+        ScheduledExecutorService heartbeat =
+                Executors.newSingleThreadScheduledExecutor(
+                        runnable -> {
+                            Thread thread = new Thread(runnable, "stx-validate-stream-heartbeat");
+                            thread.setDaemon(true);
+                            return thread;
+                        });
+        heartbeat.scheduleAtFixedRate(
+                () -> listener.emit("heartbeat", "at", System.currentTimeMillis()),
+                1,
+                1,
+                TimeUnit.SECONDS);
         try {
             listener.emit("result", "result", configValidationService.validate(request, listener));
         } catch (ProxyException e) {
@@ -407,6 +421,7 @@ public class StxJavaProxyServer {
             LOG.error("Unexpected streaming validation failure", e);
             listener.emit("error", "message", e.getMessage());
         } finally {
+            heartbeat.shutdownNow();
             exchange.close();
         }
     }

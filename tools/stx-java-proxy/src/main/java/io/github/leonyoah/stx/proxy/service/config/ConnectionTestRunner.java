@@ -45,6 +45,8 @@ final class ConnectionTestRunner {
     static final int BATCH_PARALLELISM = 4;
     static final String STATUS_INCOMPLETE = "incomplete";
     static final String STATUS_CANCELLED = "cancelled";
+    static final String TABLE_VERIFYING_PROBE = "dry-run-spi";
+    static final long CANCEL_POLL_MILLIS = 100;
 
     private static final AtomicInteger COORDINATOR_SEQ = new AtomicInteger();
     private static final ExecutorService COORDINATORS =
@@ -159,6 +161,12 @@ final class ConnectionTestRunner {
                 activeHandles.add(handle);
                 handles.add(handle);
             }
+            if (!awaitWindow(handles, listener)) {
+                handles.forEach(ConnectionProbeSupport.ProbeHandle::cancel);
+                activeHandles.removeAll(handles);
+                cancelled = true;
+                break;
+            }
             for (int i = 0; i < handles.size(); i++) {
                 ConnectionProbeSupport.ProbeHandle handle = handles.get(i);
                 outcomes.add(handle.await());
@@ -185,6 +193,24 @@ final class ConnectionTestRunner {
         return check;
     }
 
+    private static boolean awaitWindow(
+            List<ConnectionProbeSupport.ProbeHandle> handles, ConnectionTestListener listener) {
+        while (true) {
+            if (listener.isCancelled()) {
+                return false;
+            }
+            if (handles.stream().allMatch(ConnectionProbeSupport.ProbeHandle::isSettled)) {
+                return true;
+            }
+            try {
+                Thread.sleep(CANCEL_POLL_MILLIS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+        }
+    }
+
     private Map<String, Object> aggregate(
             NodeTarget target,
             List<Batch> batches,
@@ -204,7 +230,9 @@ final class ConnectionTestRunner {
             List<String> tables = batches.get(i).tables;
             String status = String.valueOf(outcome.get("status"));
             if ("success".equals(status)) {
-                verified += tables.size();
+                if (TABLE_VERIFYING_PROBE.equals(outcome.get("probeMethod"))) {
+                    verified += tables.size();
+                }
                 if (firstSuccess == null) {
                     firstSuccess = outcome;
                 }

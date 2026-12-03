@@ -83,17 +83,16 @@ final class ConnectionTestRunner {
 
     private final ClassLoader classLoader;
     private final int timeoutMillis;
-    private final ConnectionTestListener listener;
+    private final ProgressListener listener;
     private final List<CompletableFuture<Void>> workerCompletions =
             Collections.synchronizedList(new ArrayList<>());
     private final List<ConnectionProbeSupport.ProbeHandle> activeHandles =
             Collections.synchronizedList(new ArrayList<>());
 
-    ConnectionTestRunner(
-            ClassLoader classLoader, int timeoutMillis, ConnectionTestListener listener) {
+    ConnectionTestRunner(ClassLoader classLoader, int timeoutMillis, ProgressListener listener) {
         this.classLoader = classLoader;
         this.timeoutMillis = Math.max(1, timeoutMillis);
-        this.listener = listener != null ? listener : ConnectionTestListener.NOOP;
+        this.listener = listener != null ? listener : ProgressListener.NOOP;
     }
 
     List<CompletableFuture<Void>> workerCompletions() {
@@ -194,7 +193,7 @@ final class ConnectionTestRunner {
     }
 
     private static boolean awaitWindow(
-            List<ConnectionProbeSupport.ProbeHandle> handles, ConnectionTestListener listener) {
+            List<ConnectionProbeSupport.ProbeHandle> handles, ProgressListener listener) {
         while (true) {
             if (listener.isCancelled()) {
                 return false;

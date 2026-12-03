@@ -26,9 +26,9 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-type ConnectionTestResponse struct {
-	ErrorMsg string                  `json:"error_msg"`
-	Data     *ConnectionTestSnapshot `json:"data"`
+type AnalysisResponse struct {
+	ErrorMsg string            `json:"error_msg"`
+	Data     *AnalysisSnapshot `json:"data"`
 }
 
 // StartTaskConnectionTest godoc
@@ -38,85 +38,149 @@ type ConnectionTestResponse struct {
 // @Produce json
 // @Param id path int true "任务 ID"
 // @Param request body TaskActionRequest false "草稿内容"
-// @Success 200 {object} ConnectionTestResponse
-// @Failure 400 {object} ConnectionTestResponse
-// @Failure 403 {object} ConnectionTestResponse
-// @Failure 404 {object} ConnectionTestResponse
+// @Success 200 {object} AnalysisResponse
+// @Failure 400 {object} AnalysisResponse
+// @Failure 403 {object} AnalysisResponse
+// @Failure 404 {object} AnalysisResponse
 // @Router /api/v1/sync/tasks/{id}/connection-tests [post]
 func (h *Handler) StartTaskConnectionTest(c *gin.Context) {
 	id, ok := parseUintParam(c, "id")
 	if !ok {
-		c.JSON(http.StatusBadRequest, ConnectionTestResponse{ErrorMsg: "invalid task id"})
+		c.JSON(http.StatusBadRequest, AnalysisResponse{ErrorMsg: "invalid task id"})
 		return
 	}
 	var req TaskActionRequest
 	if c.Request.ContentLength > 0 {
 		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, ConnectionTestResponse{ErrorMsg: err.Error()})
+			c.JSON(http.StatusBadRequest, AnalysisResponse{ErrorMsg: err.Error()})
 			return
 		}
 	}
 	snapshot, err := h.service.StartTaskConnectionTestForActor(c.Request.Context(), currentExecutionActor(c), id, req.Draft, syncExecutionRequest(c, req))
 	if err != nil {
-		c.JSON(h.getStatusCodeForError(err), ConnectionTestResponse{ErrorMsg: err.Error()})
+		c.JSON(h.getStatusCodeForError(err), AnalysisResponse{ErrorMsg: err.Error()})
 		return
 	}
-	c.JSON(http.StatusOK, ConnectionTestResponse{Data: snapshot})
+	c.JSON(http.StatusOK, AnalysisResponse{Data: snapshot})
 }
 
-// GetConnectionTest godoc
-// @Summary 获取后台连接测试状态
+// StartTaskDAGAnalysis godoc
+// @Summary 启动同步任务后台 DAG 解析
+// @Tags Sync
+// @Accept json
+// @Produce json
+// @Param id path int true "任务 ID"
+// @Param request body TaskActionRequest false "草稿内容"
+// @Success 200 {object} AnalysisResponse
+// @Failure 400 {object} AnalysisResponse
+// @Failure 403 {object} AnalysisResponse
+// @Failure 404 {object} AnalysisResponse
+// @Router /api/v1/sync/tasks/{id}/dag-analyses [post]
+func (h *Handler) StartTaskDAGAnalysis(c *gin.Context) {
+	id, ok := parseUintParam(c, "id")
+	if !ok {
+		c.JSON(http.StatusBadRequest, AnalysisResponse{ErrorMsg: "invalid task id"})
+		return
+	}
+	var req TaskActionRequest
+	if c.Request.ContentLength > 0 {
+		if err := c.ShouldBindJSON(&req); err != nil {
+			c.JSON(http.StatusBadRequest, AnalysisResponse{ErrorMsg: err.Error()})
+			return
+		}
+	}
+	snapshot, err := h.service.StartTaskDAGAnalysisForActor(c.Request.Context(), currentExecutionActor(c), id, req.Draft, syncExecutionRequest(c, req))
+	if err != nil {
+		c.JSON(h.getStatusCodeForError(err), AnalysisResponse{ErrorMsg: err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, AnalysisResponse{Data: snapshot})
+}
+
+// StartTaskSinkSaveModeAnalysis godoc
+// @Summary 启动同步任务后台 Sink SaveMode 预览
+// @Tags Sync
+// @Accept json
+// @Produce json
+// @Param id path int true "任务 ID"
+// @Param request body PreviewSyncSinkSaveModeRequest true "SaveMode 预览参数"
+// @Success 200 {object} AnalysisResponse
+// @Failure 400 {object} AnalysisResponse
+// @Failure 403 {object} AnalysisResponse
+// @Failure 404 {object} AnalysisResponse
+// @Router /api/v1/sync/tasks/{id}/sink-savemode-analyses [post]
+func (h *Handler) StartTaskSinkSaveModeAnalysis(c *gin.Context) {
+	id, ok := parseUintParam(c, "id")
+	if !ok {
+		c.JSON(http.StatusBadRequest, AnalysisResponse{ErrorMsg: "invalid task id"})
+		return
+	}
+	var req PreviewSyncSinkSaveModeRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, AnalysisResponse{ErrorMsg: err.Error()})
+		return
+	}
+	snapshot, err := h.service.StartTaskSinkSaveModeAnalysisForActor(c.Request.Context(), currentExecutionActor(c), id, &req, syncExecutionRequest(c, req))
+	if err != nil {
+		c.JSON(h.getStatusCodeForError(err), AnalysisResponse{ErrorMsg: err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, AnalysisResponse{Data: snapshot})
+}
+
+// GetAnalysis godoc
+// @Summary 获取后台解析任务状态
 // @Tags Sync
 // @Produce json
-// @Param testId path string true "连接测试 ID"
-// @Success 200 {object} ConnectionTestResponse
-// @Failure 404 {object} ConnectionTestResponse
-// @Router /api/v1/sync/connection-tests/{testId} [get]
-func (h *Handler) GetConnectionTest(c *gin.Context) {
-	snapshot, err := h.service.GetConnectionTestForActor(currentExecutionActor(c), c.Param("testId"))
+// @Param analysisId path string true "后台解析任务 ID"
+// @Success 200 {object} AnalysisResponse
+// @Failure 404 {object} AnalysisResponse
+// @Router /api/v1/sync/analyses/{analysisId} [get]
+func (h *Handler) GetAnalysis(c *gin.Context) {
+	snapshot, err := h.service.GetAnalysisForActor(currentExecutionActor(c), c.Param("analysisId"))
 	if err != nil {
-		c.JSON(h.getStatusCodeForError(err), ConnectionTestResponse{ErrorMsg: err.Error()})
+		c.JSON(h.getStatusCodeForError(err), AnalysisResponse{ErrorMsg: err.Error()})
 		return
 	}
-	c.JSON(http.StatusOK, ConnectionTestResponse{Data: snapshot})
+	c.JSON(http.StatusOK, AnalysisResponse{Data: snapshot})
 }
 
-// CancelConnectionTest godoc
-// @Summary 取消后台连接测试
+// CancelAnalysis godoc
+// @Summary 取消后台解析任务
 // @Tags Sync
 // @Produce json
-// @Param testId path string true "连接测试 ID"
-// @Success 200 {object} ConnectionTestResponse
-// @Failure 404 {object} ConnectionTestResponse
-// @Router /api/v1/sync/connection-tests/{testId}/cancel [post]
-func (h *Handler) CancelConnectionTest(c *gin.Context) {
-	snapshot, err := h.service.CancelConnectionTestForActor(c.Request.Context(), currentExecutionActor(c), c.Param("testId"))
+// @Param analysisId path string true "后台解析任务 ID"
+// @Success 200 {object} AnalysisResponse
+// @Failure 404 {object} AnalysisResponse
+// @Router /api/v1/sync/analyses/{analysisId}/cancel [post]
+func (h *Handler) CancelAnalysis(c *gin.Context) {
+	snapshot, err := h.service.CancelAnalysisForActor(c.Request.Context(), currentExecutionActor(c), c.Param("analysisId"))
 	if err != nil {
-		c.JSON(h.getStatusCodeForError(err), ConnectionTestResponse{ErrorMsg: err.Error()})
+		c.JSON(h.getStatusCodeForError(err), AnalysisResponse{ErrorMsg: err.Error()})
 		return
 	}
-	c.JSON(http.StatusOK, ConnectionTestResponse{Data: snapshot})
+	c.JSON(http.StatusOK, AnalysisResponse{Data: snapshot})
 }
 
-// StreamConnectionTestEvents godoc
-// @Summary 订阅后台连接测试进度
+// StreamAnalysisEvents godoc
+// @Summary 订阅后台解析任务进度
 // @Tags Sync
 // @Produce text/event-stream
-// @Param testId path string true "连接测试 ID"
+// @Param analysisId path string true "后台解析任务 ID"
 // @Success 200 {string} string "SSE 事件流"
-// @Failure 404 {object} ConnectionTestResponse
-// @Router /api/v1/sync/connection-tests/{testId}/events/stream [get]
-func (h *Handler) StreamConnectionTestEvents(c *gin.Context) {
+// @Failure 404 {object} AnalysisResponse
+// @Router /api/v1/sync/analyses/{analysisId}/events/stream [get]
+func (h *Handler) StreamAnalysisEvents(c *gin.Context) {
 	flusher, ok := c.Writer.(http.Flusher)
 	if !ok {
-		c.JSON(http.StatusInternalServerError, ConnectionTestResponse{ErrorMsg: "streaming is not supported"})
+		c.JSON(http.StatusInternalServerError, AnalysisResponse{ErrorMsg: "streaming is not supported"})
 		return
 	}
 	actor := currentExecutionActor(c)
-	testID := c.Param("testId")
-	snapshot, events, unsubscribe, err := h.service.SubscribeConnectionTestForActor(actor, testID)
+	analysisID := c.Param("analysisId")
+	snapshot, events, unsubscribe, err := h.service.SubscribeAnalysisForActor(actor, analysisID)
 	if err != nil {
-		c.JSON(h.getStatusCodeForError(err), ConnectionTestResponse{ErrorMsg: err.Error()})
+		c.JSON(h.getStatusCodeForError(err), AnalysisResponse{ErrorMsg: err.Error()})
 		return
 	}
 	defer unsubscribe()
@@ -127,7 +191,7 @@ func (h *Handler) StreamConnectionTestEvents(c *gin.Context) {
 	c.Writer.Header().Set("X-Accel-Buffering", "no")
 	c.Status(http.StatusOK)
 
-	writeSnapshot := func(current ConnectionTestSnapshot) {
+	writeSnapshot := func(current AnalysisSnapshot) {
 		payload, marshalErr := json.Marshal(current)
 		if marshalErr != nil {
 			_, _ = fmt.Fprintf(c.Writer, "event: error\ndata: %q\n\n", marshalErr.Error())
@@ -147,7 +211,7 @@ func (h *Handler) StreamConnectionTestEvents(c *gin.Context) {
 			return
 		case current, ok := <-events:
 			if !ok {
-				if final, getErr := h.service.GetConnectionTestForActor(actor, testID); getErr == nil {
+				if final, getErr := h.service.GetAnalysisForActor(actor, analysisID); getErr == nil {
 					writeSnapshot(*final)
 				}
 				return

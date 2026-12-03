@@ -19,8 +19,11 @@ package io.github.leonyoah.stx.proxy.model;
 
 import org.apache.seatunnel.shade.com.typesafe.config.Config;
 
+import org.apache.seatunnel.api.table.catalog.CatalogTable;
+
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 
 public class JobConfigContext {
 
@@ -31,6 +34,7 @@ public class JobConfigContext {
     private final boolean simpleGraph;
     private final List<String> warnings;
     private final DatasetDag graph;
+    private final Map<String, List<CatalogTable>> datasetCatalogTables;
 
     public JobConfigContext(
             Config jobConfig,
@@ -40,6 +44,22 @@ public class JobConfigContext {
             boolean simpleGraph,
             List<String> warnings,
             DatasetDag graph) {
+        this(jobConfig, sources, transforms, sinks, simpleGraph, warnings, graph, null);
+    }
+
+    public JobConfigContext(
+            Config jobConfig,
+            List<Config> sources,
+            List<Config> transforms,
+            List<Config> sinks,
+            boolean simpleGraph,
+            List<String> warnings,
+            DatasetDag graph,
+            Map<String, List<CatalogTable>> datasetCatalogTables) {
+        this.datasetCatalogTables =
+                datasetCatalogTables == null
+                        ? Collections.emptyMap()
+                        : Collections.unmodifiableMap(datasetCatalogTables);
         this.jobConfig = jobConfig;
         this.sources = Collections.unmodifiableList(sources);
         this.transforms = Collections.unmodifiableList(transforms);
@@ -75,5 +95,9 @@ public class JobConfigContext {
 
     public DatasetDag getGraph() {
         return graph;
+    }
+
+    public Map<String, List<CatalogTable>> getDatasetCatalogTables() {
+        return datasetCatalogTables;
     }
 }

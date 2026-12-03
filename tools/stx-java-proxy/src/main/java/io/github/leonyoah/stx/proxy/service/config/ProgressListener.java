@@ -20,9 +20,9 @@ package io.github.leonyoah.stx.proxy.service.config;
 import java.util.List;
 import java.util.Map;
 
-public interface ConnectionTestListener {
+public interface ProgressListener {
 
-    ConnectionTestListener NOOP = new ConnectionTestListener() {};
+    ProgressListener NOOP = new ProgressListener() {};
 
     default void onPlan(List<Map<String, Object>> nodes) {}
 

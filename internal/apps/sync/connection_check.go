@@ -31,70 +31,94 @@ import (
 	"github.com/LeonYoah/stx/internal/logger"
 )
 
-type ConnectionTestStatus string
+type AnalysisStatus string
 
 const (
-	ConnectionTestStatusRunning         ConnectionTestStatus = "running"
-	ConnectionTestStatusCancelRequested ConnectionTestStatus = "cancel_requested"
-	ConnectionTestStatusSucceeded       ConnectionTestStatus = "succeeded"
-	ConnectionTestStatusFailed          ConnectionTestStatus = "failed"
-	ConnectionTestStatusCancelled       ConnectionTestStatus = "cancelled"
+	AnalysisStatusRunning         AnalysisStatus = "running"
+	AnalysisStatusCancelRequested AnalysisStatus = "cancel_requested"
+	AnalysisStatusSucceeded       AnalysisStatus = "succeeded"
+	AnalysisStatusFailed          AnalysisStatus = "failed"
+	AnalysisStatusCancelled       AnalysisStatus = "cancelled"
+)
+
+type AnalysisKind string
+
+const (
+	AnalysisKindConnectionTest AnalysisKind = "connection_test"
+	AnalysisKindDAG            AnalysisKind = "dag"
+	AnalysisKindSinkSaveMode   AnalysisKind = "sink_savemode"
 )
 
 const (
-	syncConnectionTestExecutionModule = "sync_connection_test"
+	syncAnalysisExecutionModule       = "sync_analysis"
 	syncConnectionTestOperationID     = "sync.task.connection-test.start"
+	syncDAGAnalysisOperationID        = "sync.task.dag-analysis.start"
+	syncSinkSaveModeAnalysisOperation = "sync.task.sink-savemode-analysis.start"
 )
+
+func analysisOperationID(kind AnalysisKind) string {
+	switch kind {
+	case AnalysisKindDAG:
+		return syncDAGAnalysisOperationID
+	case AnalysisKindSinkSaveMode:
+		return syncSinkSaveModeAnalysisOperation
+	default:
+		return syncConnectionTestOperationID
+	}
+}
 
 const (
-	connectionTestMaxDuration = 10 * time.Minute
-	connectionTestRetention   = 10 * time.Minute
+	analysisMaxDuration = 10 * time.Minute
+	analysisRetention   = 10 * time.Minute
 )
 
-func (s ConnectionTestStatus) Terminal() bool {
-	return s == ConnectionTestStatusSucceeded || s == ConnectionTestStatusFailed || s == ConnectionTestStatusCancelled
+func (s AnalysisStatus) Terminal() bool {
+	return s == AnalysisStatusSucceeded || s == AnalysisStatusFailed || s == AnalysisStatusCancelled
 }
 
-type ConnectionTestSnapshot struct {
-	TestID      string               `json:"test_id"`
-	TaskID      uint                 `json:"task_id"`
-	ExecutionID string               `json:"execution_id,omitempty"`
-	Status      ConnectionTestStatus `json:"status"`
-	StartedAt   time.Time            `json:"started_at"`
-	FinishedAt  *time.Time           `json:"finished_at,omitempty"`
-	Nodes       []ValidateCheck      `json:"nodes"`
-	Result      *ValidateResult      `json:"result,omitempty"`
-	Error       string               `json:"error,omitempty"`
+type AnalysisSnapshot struct {
+	AnalysisID      string                         `json:"analysis_id"`
+	Kind            AnalysisKind                   `json:"kind"`
+	TaskID          uint                           `json:"task_id"`
+	ExecutionID     string                         `json:"execution_id,omitempty"`
+	Status          AnalysisStatus                 `json:"status"`
+	StartedAt       time.Time                      `json:"started_at"`
+	FinishedAt      *time.Time                     `json:"finished_at,omitempty"`
+	Nodes           []ValidateCheck                `json:"nodes"`
+	Result          *ValidateResult                `json:"result,omitempty"`
+	DAG             *DAGResult                     `json:"dag,omitempty"`
+	SaveModePreview *SyncSinkSaveModePreviewResult `json:"save_mode_preview,omitempty"`
+	Error           string                         `json:"error,omitempty"`
 }
 
-type connectionTestRun struct {
-	snapshot    ConnectionTestSnapshot
+type analysisRun struct {
+	snapshot    AnalysisSnapshot
 	ownerID     uint64
 	cancel      context.CancelFunc
-	subscribers map[int]chan ConnectionTestSnapshot
+	subscribers map[int]chan AnalysisSnapshot
 	nextSubID   int
 }
 
-type connectionTestRegistry struct {
+type analysisRegistry struct {
 	mu   gosync.Mutex
-	runs map[string]*connectionTestRun
+	runs map[string]*analysisRun
 	now  func() time.Time
 }
 
-func newConnectionTestRegistry() *connectionTestRegistry {
-	return &connectionTestRegistry{runs: map[string]*connectionTestRun{}, now: time.Now}
+func newAnalysisRegistry() *analysisRegistry {
+	return &analysisRegistry{runs: map[string]*analysisRun{}, now: time.Now}
 }
 
-func (s *Service) connectionTestRegistry() *connectionTestRegistry {
-	s.connectionTestsOnce.Do(func() {
-		if s.connectionTests == nil {
-			s.connectionTests = newConnectionTestRegistry()
+func (s *Service) analysisRegistry() *analysisRegistry {
+	s.analysesOnce.Do(func() {
+		if s.analyses == nil {
+			s.analyses = newAnalysisRegistry()
 		}
 	})
-	return s.connectionTests
+	return s.analyses
 }
 
-func newConnectionTestID() string {
+func newAnalysisID() string {
 	buf := make([]byte, 12)
 	if _, err := rand.Read(buf); err != nil {
 		return hex.EncodeToString([]byte(time.Now().Format(time.RFC3339Nano)))
@@ -102,7 +126,7 @@ func newConnectionTestID() string {
 	return hex.EncodeToString(buf)
 }
 
-func cloneConnectionTestSnapshot(snapshot ConnectionTestSnapshot) ConnectionTestSnapshot {
+func cloneAnalysisSnapshot(snapshot AnalysisSnapshot) AnalysisSnapshot {
 	cloned := snapshot
 	cloned.Nodes = append([]ValidateCheck{}, snapshot.Nodes...)
 	if snapshot.FinishedAt != nil {
@@ -112,28 +136,29 @@ func cloneConnectionTestSnapshot(snapshot ConnectionTestSnapshot) ConnectionTest
 	return cloned
 }
 
-func (r *connectionTestRegistry) create(taskID uint, ownerID uint64, cancel context.CancelFunc) ConnectionTestSnapshot {
+func (r *analysisRegistry) create(taskID uint, ownerID uint64, kind AnalysisKind, cancel context.CancelFunc) AnalysisSnapshot {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.pruneLocked()
-	run := &connectionTestRun{
-		snapshot: ConnectionTestSnapshot{
-			TestID:    newConnectionTestID(),
-			TaskID:    taskID,
-			Status:    ConnectionTestStatusRunning,
-			StartedAt: r.now(),
-			Nodes:     []ValidateCheck{},
+	run := &analysisRun{
+		snapshot: AnalysisSnapshot{
+			AnalysisID: newAnalysisID(),
+			TaskID:     taskID,
+			Kind:       kind,
+			Status:     AnalysisStatusRunning,
+			StartedAt:  r.now(),
+			Nodes:      []ValidateCheck{},
 		},
 		ownerID:     ownerID,
 		cancel:      cancel,
-		subscribers: map[int]chan ConnectionTestSnapshot{},
+		subscribers: map[int]chan AnalysisSnapshot{},
 	}
-	r.runs[run.snapshot.TestID] = run
-	return cloneConnectionTestSnapshot(run.snapshot)
+	r.runs[run.snapshot.AnalysisID] = run
+	return cloneAnalysisSnapshot(run.snapshot)
 }
 
-func (r *connectionTestRegistry) pruneLocked() {
-	cutoff := r.now().Add(-connectionTestRetention)
+func (r *analysisRegistry) pruneLocked() {
+	cutoff := r.now().Add(-analysisRetention)
 	for id, run := range r.runs {
 		if run.snapshot.FinishedAt != nil && run.snapshot.FinishedAt.Before(cutoff) {
 			delete(r.runs, id)
@@ -141,43 +166,43 @@ func (r *connectionTestRegistry) pruneLocked() {
 	}
 }
 
-func (r *connectionTestRegistry) lookupLocked(testID string, actor executionapp.Actor) (*connectionTestRun, error) {
-	run, ok := r.runs[testID]
+func (r *analysisRegistry) lookupLocked(analysisID string, actor executionapp.Actor) (*analysisRun, error) {
+	run, ok := r.runs[analysisID]
 	if !ok || (!actor.IsAdmin && run.ownerID != actor.UserID) {
-		return nil, ErrConnectionTestNotFound
+		return nil, ErrAnalysisNotFound
 	}
 	return run, nil
 }
 
-func (r *connectionTestRegistry) get(testID string, actor executionapp.Actor) (ConnectionTestSnapshot, error) {
+func (r *analysisRegistry) get(analysisID string, actor executionapp.Actor) (AnalysisSnapshot, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	run, err := r.lookupLocked(testID, actor)
+	run, err := r.lookupLocked(analysisID, actor)
 	if err != nil {
-		return ConnectionTestSnapshot{}, err
+		return AnalysisSnapshot{}, err
 	}
-	return cloneConnectionTestSnapshot(run.snapshot), nil
+	return cloneAnalysisSnapshot(run.snapshot), nil
 }
 
-func (r *connectionTestRegistry) snapshot(testID string) (ConnectionTestSnapshot, bool) {
+func (r *analysisRegistry) snapshot(analysisID string) (AnalysisSnapshot, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	run, ok := r.runs[testID]
+	run, ok := r.runs[analysisID]
 	if !ok {
-		return ConnectionTestSnapshot{}, false
+		return AnalysisSnapshot{}, false
 	}
-	return cloneConnectionTestSnapshot(run.snapshot), true
+	return cloneAnalysisSnapshot(run.snapshot), true
 }
 
-func (r *connectionTestRegistry) update(testID string, mutate func(*ConnectionTestSnapshot)) {
+func (r *analysisRegistry) update(analysisID string, mutate func(*AnalysisSnapshot)) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	run, ok := r.runs[testID]
+	run, ok := r.runs[analysisID]
 	if !ok || run.snapshot.Status.Terminal() {
 		return
 	}
 	mutate(&run.snapshot)
-	snapshot := cloneConnectionTestSnapshot(run.snapshot)
+	snapshot := cloneAnalysisSnapshot(run.snapshot)
 	terminal := snapshot.Status.Terminal()
 	for id, ch := range run.subscribers {
 		select {
@@ -191,15 +216,15 @@ func (r *connectionTestRegistry) update(testID string, mutate func(*ConnectionTe
 	}
 }
 
-func (r *connectionTestRegistry) subscribe(testID string, actor executionapp.Actor) (ConnectionTestSnapshot, <-chan ConnectionTestSnapshot, func(), error) {
+func (r *analysisRegistry) subscribe(analysisID string, actor executionapp.Actor) (AnalysisSnapshot, <-chan AnalysisSnapshot, func(), error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	run, err := r.lookupLocked(testID, actor)
+	run, err := r.lookupLocked(analysisID, actor)
 	if err != nil {
-		return ConnectionTestSnapshot{}, nil, nil, err
+		return AnalysisSnapshot{}, nil, nil, err
 	}
-	snapshot := cloneConnectionTestSnapshot(run.snapshot)
-	ch := make(chan ConnectionTestSnapshot, 32)
+	snapshot := cloneAnalysisSnapshot(run.snapshot)
+	ch := make(chan AnalysisSnapshot, 32)
 	if snapshot.Status.Terminal() {
 		close(ch)
 		return snapshot, ch, func() {}, nil
@@ -218,25 +243,25 @@ func (r *connectionTestRegistry) subscribe(testID string, actor executionapp.Act
 	return snapshot, ch, unsubscribe, nil
 }
 
-func (r *connectionTestRegistry) requestCancel(testID string, actor executionapp.Actor) (ConnectionTestSnapshot, error) {
+func (r *analysisRegistry) requestCancel(analysisID string, actor executionapp.Actor) (AnalysisSnapshot, error) {
 	r.mu.Lock()
-	run, err := r.lookupLocked(testID, actor)
+	run, err := r.lookupLocked(analysisID, actor)
 	if err != nil {
 		r.mu.Unlock()
-		return ConnectionTestSnapshot{}, err
+		return AnalysisSnapshot{}, err
 	}
 	cancel := run.cancel
 	needsCancel := !run.snapshot.Status.Terminal()
 	r.mu.Unlock()
 	if needsCancel {
-		r.update(testID, func(snapshot *ConnectionTestSnapshot) {
-			snapshot.Status = ConnectionTestStatusCancelRequested
+		r.update(analysisID, func(snapshot *AnalysisSnapshot) {
+			snapshot.Status = AnalysisStatusCancelRequested
 		})
 		if cancel != nil {
 			cancel()
 		}
 	}
-	return r.get(testID, actor)
+	return r.get(analysisID, actor)
 }
 
 func redactedValidateChecks(items []ConfigToolValidationCheck) []ValidateCheck {
@@ -248,7 +273,7 @@ func redactedValidateChecks(items []ConfigToolValidationCheck) []ValidateCheck {
 	return checks
 }
 
-func applyConnectionTestEvent(snapshot *ConnectionTestSnapshot, event ConfigToolValidateStreamEvent) {
+func applyAnalysisEvent(snapshot *AnalysisSnapshot, event ConfigToolStreamEvent) {
 	switch event.Type {
 	case "plan":
 		snapshot.Nodes = redactedValidateChecks(event.Nodes)
@@ -270,7 +295,9 @@ func applyConnectionTestEvent(snapshot *ConnectionTestSnapshot, event ConfigTool
 	}
 }
 
-func (s *Service) StartTaskConnectionTestForActor(ctx context.Context, actor executionapp.Actor, id uint, draft *TaskDraftPayload, request ExecutionRequest) (*ConnectionTestSnapshot, error) {
+type analysisRunner func(ctx context.Context, onEvent func(ConfigToolStreamEvent)) (func(*AnalysisSnapshot), error)
+
+func (s *Service) StartTaskConnectionTestForActor(ctx context.Context, actor executionapp.Actor, id uint, draft *TaskDraftPayload, request ExecutionRequest) (*AnalysisSnapshot, error) {
 	task, err := s.repo.GetTaskByID(ctx, id)
 	if err != nil {
 		return nil, err
@@ -282,59 +309,112 @@ func (s *Service) StartTaskConnectionTestForActor(ctx context.Context, actor exe
 	if err != nil {
 		return nil, err
 	}
-	registry := s.connectionTestRegistry()
+	return s.startAnalysis(ctx, actor, id, AnalysisKindConnectionTest, request, func(runCtx context.Context, onEvent func(ConfigToolStreamEvent)) (func(*AnalysisSnapshot), error) {
+		if prepared.earlyResult != nil {
+			return applyConnectionTestResult(prepared.earlyResult), nil
+		}
+		validateResp, err := s.configToolClient.ValidateConfigStream(runCtx, prepared.endpoint, prepared.request, onEvent)
+		if err != nil || validateResp == nil {
+			return nil, err
+		}
+		return applyConnectionTestResult(prepared.result(validateResp)), nil
+	})
+}
+
+func (s *Service) StartTaskDAGAnalysisForActor(ctx context.Context, actor executionapp.Actor, id uint, draft *TaskDraftPayload, request ExecutionRequest) (*AnalysisSnapshot, error) {
+	task, err := s.repo.GetTaskByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if !task.CanUserView(uint(actor.UserID), actor.IsAdmin) {
+		return nil, ErrTaskPermissionDenied
+	}
+	return s.startAnalysis(ctx, actor, id, AnalysisKindDAG, request, func(runCtx context.Context, onEvent func(ConfigToolStreamEvent)) (func(*AnalysisSnapshot), error) {
+		dag, err := s.buildTaskDAG(runCtx, id, draft, onEvent)
+		if err != nil {
+			return nil, err
+		}
+		return func(snapshot *AnalysisSnapshot) {
+			snapshot.DAG = sanitizeDAGResultForResponse(dag)
+		}, nil
+	})
+}
+
+func (s *Service) StartTaskSinkSaveModeAnalysisForActor(ctx context.Context, actor executionapp.Actor, id uint, req *PreviewSyncSinkSaveModeRequest, request ExecutionRequest) (*AnalysisSnapshot, error) {
+	task, err := s.repo.GetTaskByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if !task.CanUserView(uint(actor.UserID), actor.IsAdmin) {
+		return nil, ErrTaskPermissionDenied
+	}
+	return s.startAnalysis(ctx, actor, id, AnalysisKindSinkSaveMode, request, func(runCtx context.Context, onEvent func(ConfigToolStreamEvent)) (func(*AnalysisSnapshot), error) {
+		preview, err := s.previewSinkSaveMode(runCtx, id, req, onEvent)
+		if err != nil {
+			return nil, err
+		}
+		return func(snapshot *AnalysisSnapshot) {
+			snapshot.SaveModePreview = preview
+		}, nil
+	})
+}
+
+func applyConnectionTestResult(result *ValidateResult) func(*AnalysisSnapshot) {
+	return func(snapshot *AnalysisSnapshot) {
+		if result == nil {
+			return
+		}
+		sanitized := sanitizeValidateResultForResponse(result)
+		snapshot.Result = sanitized
+		if len(sanitized.Checks) > 0 {
+			snapshot.Nodes = append([]ValidateCheck{}, sanitized.Checks...)
+		}
+	}
+}
+
+func (s *Service) startAnalysis(ctx context.Context, actor executionapp.Actor, taskID uint, kind AnalysisKind, request ExecutionRequest, run analysisRunner) (*AnalysisSnapshot, error) {
+	registry := s.analysisRegistry()
 	backgroundCtx := context.WithoutCancel(ctx)
-	runCtx, cancel := context.WithTimeout(backgroundCtx, connectionTestMaxDuration)
-	snapshot := registry.create(id, actor.UserID, cancel)
-	testID := snapshot.TestID
-	executionID, err := s.startConnectionTestExecution(ctx, actor, testID, request)
+	runCtx, cancel := context.WithTimeout(backgroundCtx, analysisMaxDuration)
+	snapshot := registry.create(taskID, actor.UserID, kind, cancel)
+	analysisID := snapshot.AnalysisID
+	executionID, err := s.startAnalysisExecution(ctx, actor, kind, analysisID, request)
 	if err != nil {
 		cancel()
-		registry.finish(testID, nil, err, false)
+		registry.finish(analysisID, nil, err, false)
 		return nil, err
 	}
 	if executionID != "" {
-		registry.update(testID, func(item *ConnectionTestSnapshot) {
+		registry.update(analysisID, func(item *AnalysisSnapshot) {
 			item.ExecutionID = executionID
 		})
 		snapshot.ExecutionID = executionID
 	}
-	if prepared.earlyResult != nil {
-		cancel()
-		registry.finish(testID, prepared.earlyResult, nil, false)
-		final, err := registry.get(testID, actor)
-		s.finishConnectionTestExecution(backgroundCtx, final, false)
-		return &final, err
-	}
 	go func() {
 		defer cancel()
-		validateResp, runErr := s.configToolClient.ValidateConfigStream(runCtx, prepared.endpoint, prepared.request, func(event ConfigToolValidateStreamEvent) {
-			registry.update(testID, func(snapshot *ConnectionTestSnapshot) {
-				applyConnectionTestEvent(snapshot, event)
+		apply, runErr := run(runCtx, func(event ConfigToolStreamEvent) {
+			registry.update(analysisID, func(item *AnalysisSnapshot) {
+				applyAnalysisEvent(item, event)
 			})
 		})
-		var result *ValidateResult
-		if runErr == nil && validateResp != nil {
-			result = prepared.result(validateResp)
-		}
-		registry.finish(testID, result, runErr, errors.Is(runCtx.Err(), context.Canceled))
-		if final, ok := registry.snapshot(testID); ok {
-			s.finishConnectionTestExecution(backgroundCtx, final, errors.Is(runCtx.Err(), context.DeadlineExceeded))
+		registry.finish(analysisID, apply, runErr, errors.Is(runCtx.Err(), context.Canceled))
+		if final, ok := registry.snapshot(analysisID); ok {
+			s.finishAnalysisExecution(backgroundCtx, final, errors.Is(runCtx.Err(), context.DeadlineExceeded))
 		}
 	}()
 	return &snapshot, nil
 }
 
-func (s *Service) startConnectionTestExecution(ctx context.Context, actor executionapp.Actor, testID string, request ExecutionRequest) (string, error) {
+func (s *Service) startAnalysisExecution(ctx context.Context, actor executionapp.Actor, kind AnalysisKind, analysisID string, request ExecutionRequest) (string, error) {
 	if s.executionService == nil {
 		return "", nil
 	}
 	item, _, err := s.executionService.Create(ctx, executionapp.CreateInput{
-		OperationID: syncConnectionTestOperationID,
+		OperationID: analysisOperationID(kind),
 		OwnerUserID: actor.UserID,
 		ActorType:   executionActorType(uint(actor.UserID)),
-		Module:      syncConnectionTestExecutionModule,
-		ModuleRef:   testID,
+		Module:      syncAnalysisExecutionModule,
+		ModuleRef:   analysisID,
 		RequestID:   strings.TrimSpace(request.RequestID),
 		RequestHash: strings.TrimSpace(request.RequestHash),
 		RiskLevel:   executionapp.RiskLevelR0,
@@ -351,11 +431,11 @@ func (s *Service) startConnectionTestExecution(ctx context.Context, actor execut
 	return item.ExecutionID, nil
 }
 
-func (s *Service) finishConnectionTestExecution(ctx context.Context, snapshot ConnectionTestSnapshot, timedOut bool) {
+func (s *Service) finishAnalysisExecution(ctx context.Context, snapshot AnalysisSnapshot, timedOut bool) {
 	if s.executionService == nil || snapshot.ExecutionID == "" {
 		return
 	}
-	target, updates := connectionTestExecutionOutcome(snapshot, timedOut)
+	target, updates := analysisExecutionOutcome(snapshot, timedOut)
 	for attempt := 0; attempt < 3; attempt++ {
 		item, err := s.executionService.Get(ctx, executionapp.Actor{IsAdmin: true}, snapshot.ExecutionID)
 		if err != nil || executionapp.IsTerminal(item.Status) {
@@ -378,20 +458,20 @@ func (s *Service) finishConnectionTestExecution(ctx context.Context, snapshot Co
 	}
 }
 
-func connectionTestExecutionOutcome(snapshot ConnectionTestSnapshot, timedOut bool) (executionapp.Status, map[string]any) {
+func analysisExecutionOutcome(snapshot AnalysisSnapshot, timedOut bool) (executionapp.Status, map[string]any) {
 	updates := map[string]any{"cancellable": false}
 	switch {
-	case snapshot.Status == ConnectionTestStatusCancelled:
+	case snapshot.Status == AnalysisStatusCancelled:
 		return executionapp.StatusCancelled, updates
-	case snapshot.Status == ConnectionTestStatusFailed:
-		updates["error_code"] = "connection_test_failed"
+	case snapshot.Status == AnalysisStatusFailed:
+		updates["error_code"] = string(snapshot.Kind) + "_failed"
 		updates["error_message"] = audit.RedactText(snapshot.Error)
 		if timedOut {
 			return executionapp.StatusTimedOut, updates
 		}
 		return executionapp.StatusFailed, updates
 	case snapshot.Result != nil && !snapshot.Result.Valid:
-		updates["error_code"] = "connection_test_failed"
+		updates["error_code"] = string(snapshot.Kind) + "_failed"
 		updates["error_message"] = audit.RedactText(snapshot.Result.Summary)
 		return executionapp.StatusFailed, updates
 	default:
@@ -399,13 +479,13 @@ func connectionTestExecutionOutcome(snapshot ConnectionTestSnapshot, timedOut bo
 	}
 }
 
-func (s *Service) ReconcileInterruptedConnectionTests(ctx context.Context, processStartedAt time.Time) {
+func (s *Service) ReconcileInterruptedAnalyses(ctx context.Context, processStartedAt time.Time) {
 	if s == nil || s.executionService == nil || s.repo == nil || s.repo.db == nil {
 		return
 	}
 	var executionIDs []string
 	if err := s.repo.db.WithContext(ctx).Model(&executionapp.Execution{}).
-		Where("module = ? AND status IN ? AND created_at < ?", syncConnectionTestExecutionModule, []executionapp.Status{
+		Where("module = ? AND status IN ? AND created_at < ?", syncAnalysisExecutionModule, []executionapp.Status{
 			executionapp.StatusPending,
 			executionapp.StatusRunning,
 			executionapp.StatusCancelRequested,
@@ -422,26 +502,26 @@ func (s *Service) ReconcileInterruptedConnectionTests(ctx context.Context, proce
 		}
 		_ = s.executionService.Transition(ctx, executionID, item.Status, executionapp.StatusFailed, map[string]any{
 			"cancellable":   false,
-			"error_code":    "connection_test_interrupted",
-			"error_message": "connection test interrupted by server restart",
+			"error_code":    "analysis_interrupted",
+			"error_message": "background analysis interrupted by server restart",
 		})
 	}
 }
 
-type connectionTestCancellationProvider struct {
+type analysisCancellationProvider struct {
 	service *Service
 }
 
-func (s *Service) ConnectionTestCancellationProvider() executionapp.CancellationProvider {
-	return connectionTestCancellationProvider{service: s}
+func (s *Service) AnalysisCancellationProvider() executionapp.CancellationProvider {
+	return analysisCancellationProvider{service: s}
 }
 
-func (p connectionTestCancellationProvider) RequestCancel(_ context.Context, item *executionapp.Execution, _ executionapp.Actor) (executionapp.CancelResult, error) {
+func (p analysisCancellationProvider) RequestCancel(_ context.Context, item *executionapp.Execution, _ executionapp.Actor) (executionapp.CancelResult, error) {
 	if item == nil {
-		return executionapp.CancelResult{}, ErrConnectionTestNotFound
+		return executionapp.CancelResult{}, ErrAnalysisNotFound
 	}
-	snapshot, err := p.service.connectionTestRegistry().requestCancel(item.ModuleRef, executionapp.Actor{IsAdmin: true})
-	if errors.Is(err, ErrConnectionTestNotFound) {
+	snapshot, err := p.service.analysisRegistry().requestCancel(item.ModuleRef, executionapp.Actor{IsAdmin: true})
+	if errors.Is(err, ErrAnalysisNotFound) {
 		return executionapp.CancelResult{Status: executionapp.StatusCancelled, Cancellable: false}, nil
 	}
 	if err != nil {
@@ -453,40 +533,36 @@ func (p connectionTestCancellationProvider) RequestCancel(_ context.Context, ite
 	return executionapp.CancelResult{Status: executionapp.StatusCancelRequested, Cancellable: true}, nil
 }
 
-func (r *connectionTestRegistry) finish(testID string, result *ValidateResult, runErr error, cancelled bool) {
-	r.update(testID, func(snapshot *ConnectionTestSnapshot) {
+func (r *analysisRegistry) finish(analysisID string, apply func(*AnalysisSnapshot), runErr error, cancelled bool) {
+	r.update(analysisID, func(snapshot *AnalysisSnapshot) {
 		finishedAt := r.now()
 		snapshot.FinishedAt = &finishedAt
 		switch {
 		case cancelled:
-			snapshot.Status = ConnectionTestStatusCancelled
+			snapshot.Status = AnalysisStatusCancelled
 		case runErr != nil:
-			snapshot.Status = ConnectionTestStatusFailed
+			snapshot.Status = AnalysisStatusFailed
 			snapshot.Error = runErr.Error()
 		default:
-			snapshot.Status = ConnectionTestStatusSucceeded
-			if result != nil {
-				sanitized := sanitizeValidateResultForResponse(result)
-				snapshot.Result = sanitized
-				if len(sanitized.Checks) > 0 {
-					snapshot.Nodes = append([]ValidateCheck{}, sanitized.Checks...)
-				}
+			snapshot.Status = AnalysisStatusSucceeded
+			if apply != nil {
+				apply(snapshot)
 			}
 		}
 	})
 }
 
-func (s *Service) GetConnectionTestForActor(actor executionapp.Actor, testID string) (*ConnectionTestSnapshot, error) {
-	snapshot, err := s.connectionTestRegistry().get(testID, actor)
+func (s *Service) GetAnalysisForActor(actor executionapp.Actor, analysisID string) (*AnalysisSnapshot, error) {
+	snapshot, err := s.analysisRegistry().get(analysisID, actor)
 	if err != nil {
 		return nil, err
 	}
 	return &snapshot, nil
 }
 
-func (s *Service) CancelConnectionTestForActor(ctx context.Context, actor executionapp.Actor, testID string) (*ConnectionTestSnapshot, error) {
-	registry := s.connectionTestRegistry()
-	current, err := registry.get(testID, actor)
+func (s *Service) CancelAnalysisForActor(ctx context.Context, actor executionapp.Actor, analysisID string) (*AnalysisSnapshot, error) {
+	registry := s.analysisRegistry()
+	current, err := registry.get(analysisID, actor)
 	if err != nil {
 		return nil, err
 	}
@@ -494,19 +570,19 @@ func (s *Service) CancelConnectionTestForActor(ctx context.Context, actor execut
 		if _, err := s.executionService.Cancel(ctx, actor, current.ExecutionID); err != nil {
 			return nil, err
 		}
-		snapshot, err := registry.get(testID, actor)
+		snapshot, err := registry.get(analysisID, actor)
 		if err != nil {
 			return nil, err
 		}
 		return &snapshot, nil
 	}
-	snapshot, err := registry.requestCancel(testID, actor)
+	snapshot, err := registry.requestCancel(analysisID, actor)
 	if err != nil {
 		return nil, err
 	}
 	return &snapshot, nil
 }
 
-func (s *Service) SubscribeConnectionTestForActor(actor executionapp.Actor, testID string) (ConnectionTestSnapshot, <-chan ConnectionTestSnapshot, func(), error) {
-	return s.connectionTestRegistry().subscribe(testID, actor)
+func (s *Service) SubscribeAnalysisForActor(actor executionapp.Actor, analysisID string) (AnalysisSnapshot, <-chan AnalysisSnapshot, func(), error) {
+	return s.analysisRegistry().subscribe(analysisID, actor)
 }

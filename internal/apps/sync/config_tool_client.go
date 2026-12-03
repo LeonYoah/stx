@@ -36,7 +36,9 @@ type ConfigToolClient interface {
 	InspectDAG(ctx context.Context, endpoint *ConfigToolEndpoint, req *ConfigToolContentRequest) (*ConfigToolDAGResponse, error)
 	InspectWebUIDAG(ctx context.Context, endpoint *ConfigToolEndpoint, req *ConfigToolContentRequest) (*ConfigToolWebUIDAGResponse, error)
 	ValidateConfig(ctx context.Context, endpoint *ConfigToolEndpoint, req *ConfigToolValidateRequest) (*ConfigToolValidateResponse, error)
-	ValidateConfigStream(ctx context.Context, endpoint *ConfigToolEndpoint, req *ConfigToolValidateRequest, onEvent func(ConfigToolValidateStreamEvent)) (*ConfigToolValidateResponse, error)
+	ValidateConfigStream(ctx context.Context, endpoint *ConfigToolEndpoint, req *ConfigToolValidateRequest, onEvent func(ConfigToolStreamEvent)) (*ConfigToolValidateResponse, error)
+	InspectWebUIDAGStream(ctx context.Context, endpoint *ConfigToolEndpoint, req *ConfigToolContentRequest, onEvent func(ConfigToolStreamEvent)) (*ConfigToolWebUIDAGResponse, error)
+	PreviewSinkSaveModeStream(ctx context.Context, endpoint *ConfigToolEndpoint, req *ConfigToolSinkSaveModePreviewRequest, onEvent func(ConfigToolStreamEvent)) (*ConfigToolSinkSaveModePreviewResponse, error)
 	DeriveSourcePreview(ctx context.Context, endpoint *ConfigToolEndpoint, req *ConfigToolPreviewRequest) (*ConfigToolPreviewResponse, error)
 	DeriveTransformPreview(ctx context.Context, endpoint *ConfigToolEndpoint, req *ConfigToolPreviewRequest) (*ConfigToolPreviewResponse, error)
 	ListPlugins(ctx context.Context, endpoint *ConfigToolEndpoint, req *ConfigToolPluginListRequest) (*ConfigToolPluginListResponse, error)
@@ -292,11 +294,11 @@ type ConfigToolValidationCheck struct {
 	DurationMs    int64  `json:"durationMs,omitempty"`
 }
 
-type ConfigToolValidateStreamEvent struct {
+type ConfigToolStreamEvent struct {
 	Type    string                      `json:"type"`
 	Nodes   []ConfigToolValidationCheck `json:"nodes,omitempty"`
 	Node    *ConfigToolValidationCheck  `json:"node,omitempty"`
-	Result  *ConfigToolValidateResponse `json:"result,omitempty"`
+	Result  json.RawMessage             `json:"result,omitempty"`
 	Message string                      `json:"message,omitempty"`
 }
 
@@ -457,42 +459,61 @@ func (c *DefaultConfigToolClient) postJSON(ctx context.Context, endpoint *Config
 	return nil
 }
 
-func (c *DefaultConfigToolClient) ValidateConfigStream(ctx context.Context, endpoint *ConfigToolEndpoint, req *ConfigToolValidateRequest, onEvent func(ConfigToolValidateStreamEvent)) (*ConfigToolValidateResponse, error) {
-	const path = "/api/v1/config/validate/stream"
-	if endpoint == nil || strings.TrimSpace(endpoint.BaseURL) == "" {
-		return nil, fmt.Errorf("sync: config tool endpoint is required")
-	}
-	body, err := json.Marshal(req)
-	if err != nil {
+func (c *DefaultConfigToolClient) ValidateConfigStream(ctx context.Context, endpoint *ConfigToolEndpoint, req *ConfigToolValidateRequest, onEvent func(ConfigToolStreamEvent)) (*ConfigToolValidateResponse, error) {
+	var result ConfigToolValidateResponse
+	if err := c.postNDJSONStream(ctx, endpoint, "/api/v1/config/validate/stream", req, onEvent, &result); err != nil {
 		return nil, err
+	}
+	return &result, nil
+}
+
+func (c *DefaultConfigToolClient) InspectWebUIDAGStream(ctx context.Context, endpoint *ConfigToolEndpoint, req *ConfigToolContentRequest, onEvent func(ConfigToolStreamEvent)) (*ConfigToolWebUIDAGResponse, error) {
+	var result ConfigToolWebUIDAGResponse
+	if err := c.postNDJSONStream(ctx, endpoint, "/api/v1/config/webui-dag/stream", req, onEvent, &result); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+func (c *DefaultConfigToolClient) PreviewSinkSaveModeStream(ctx context.Context, endpoint *ConfigToolEndpoint, req *ConfigToolSinkSaveModePreviewRequest, onEvent func(ConfigToolStreamEvent)) (*ConfigToolSinkSaveModePreviewResponse, error) {
+	var result ConfigToolSinkSaveModePreviewResponse
+	if err := c.postNDJSONStream(ctx, endpoint, "/api/v1/config/preview/sink-savemode/stream", req, onEvent, &result); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+func (c *DefaultConfigToolClient) postNDJSONStream(ctx context.Context, endpoint *ConfigToolEndpoint, path string, payload any, onEvent func(ConfigToolStreamEvent), out any) error {
+	if endpoint == nil || strings.TrimSpace(endpoint.BaseURL) == "" {
+		return fmt.Errorf("sync: config tool endpoint is required")
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return err
 	}
 	targetURL := strings.TrimRight(strings.TrimSpace(endpoint.BaseURL), "/") + path
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(body))
 	if err != nil {
-		return nil, err
+		return err
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 	streamClient := *c.clientForEndpoint(endpoint)
 	streamClient.Timeout = 0
 	resp, err := streamClient.Do(httpReq)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		respBody, _ := io.ReadAll(resp.Body)
-		return nil, parseConfigToolError(resp.StatusCode, path, respBody)
+		return parseConfigToolError(resp.StatusCode, path, respBody)
 	}
 	if !strings.Contains(resp.Header.Get("Content-Type"), "ndjson") {
 		respBody, err := io.ReadAll(resp.Body)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		var legacy ConfigToolValidateResponse
-		if err := json.Unmarshal(respBody, &legacy); err != nil {
-			return nil, err
-		}
-		return &legacy, nil
+		return json.Unmarshal(respBody, out)
 	}
 	scanner := bufio.NewScanner(resp.Body)
 	scanner.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
@@ -501,19 +522,19 @@ func (c *DefaultConfigToolClient) ValidateConfigStream(ctx context.Context, endp
 		if len(line) == 0 {
 			continue
 		}
-		var event ConfigToolValidateStreamEvent
+		var event ConfigToolStreamEvent
 		if err := json.Unmarshal(line, &event); err != nil {
-			return nil, err
+			return err
 		}
 		switch event.Type {
 		case "result":
-			if event.Result == nil {
-				return nil, fmt.Errorf("sync: config tool stream returned an empty result")
+			if len(event.Result) == 0 || string(event.Result) == "null" {
+				return fmt.Errorf("sync: config tool stream returned an empty result")
 			}
-			return event.Result, nil
+			return json.Unmarshal(event.Result, out)
 		case "heartbeat":
 		case "error":
-			return nil, &ConfigToolError{StatusCode: http.StatusInternalServerError, Path: path, Message: humanizeConfigToolMessageWithStatus(http.StatusInternalServerError, path, event.Message), RawBody: string(line)}
+			return &ConfigToolError{StatusCode: http.StatusInternalServerError, Path: path, Message: humanizeConfigToolMessageWithStatus(http.StatusInternalServerError, path, event.Message), RawBody: string(line), ErrorType: inferConfigToolErrorType(event.Message)}
 		default:
 			if onEvent != nil {
 				onEvent(event)
@@ -521,9 +542,9 @@ func (c *DefaultConfigToolClient) ValidateConfigStream(ctx context.Context, endp
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		return nil, err
+		return err
 	}
-	return nil, fmt.Errorf("sync: config tool stream ended before returning a result")
+	return fmt.Errorf("sync: config tool stream ended before returning a result")
 }
 
 func parseConfigToolError(statusCode int, path string, body []byte) error {

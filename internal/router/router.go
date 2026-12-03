@@ -833,8 +833,8 @@ func Serve() {
 			syncService.SetDefaultRetentionDaysProvider(retentionService.DefaultDays)
 			syncService.SetExecutionService(executionService)
 			executionProviders.Register("sync", syncService)
-			executionProviders.Register("sync_connection_test", syncService.ConnectionTestCancellationProvider())
-			syncService.ReconcileInterruptedConnectionTests(context.Background(), time.Now())
+			executionProviders.Register("sync_analysis", syncService.AnalysisCancellationProvider())
+			syncService.ReconcileInterruptedAnalyses(context.Background(), time.Now())
 			syncEngineClient := syncapp.NewSeaTunnelEngineClient()
 			syncService.SetEngineClient(syncEngineClient)
 			syncService.SetApplicationClusterProvider(clusterService)
@@ -923,6 +923,8 @@ func Serve() {
 					syncTaskRouter.POST("/:id/validate", syncHandler.ValidateTask)
 					syncTaskRouter.POST("/:id/test-connections", syncHandler.TestTaskConnections)
 					syncTaskRouter.POST("/:id/connection-tests", syncHandler.StartTaskConnectionTest)
+					syncTaskRouter.POST("/:id/dag-analyses", syncHandler.StartTaskDAGAnalysis)
+					syncTaskRouter.POST("/:id/sink-savemode-analyses", syncHandler.StartTaskSinkSaveModeAnalysis)
 					syncTaskRouter.POST("/:id/dag", syncHandler.GetTaskDAG)
 					syncTaskRouter.POST("/:id/preview", syncHandler.PreviewTask)
 					syncTaskRouter.POST("/:id/preview/sink-savemode", syncHandler.PreviewSinkSaveMode)
@@ -933,9 +935,9 @@ func Serve() {
 					syncTaskRouter.POST("/:id/dolphin/unbind", syncHandler.UnbindDolphin)
 				}
 
-				syncRouter.GET("/connection-tests/:testId", syncHandler.GetConnectionTest)
-				syncRouter.GET("/connection-tests/:testId/events/stream", syncHandler.StreamConnectionTestEvents)
-				syncRouter.POST("/connection-tests/:testId/cancel", syncHandler.CancelConnectionTest)
+				syncRouter.GET("/analyses/:analysisId", syncHandler.GetAnalysis)
+				syncRouter.GET("/analyses/:analysisId/events/stream", syncHandler.StreamAnalysisEvents)
+				syncRouter.POST("/analyses/:analysisId/cancel", syncHandler.CancelAnalysis)
 				syncSchedulerRouter := syncRouter.Group("/scheduler-connections")
 				{
 					syncSchedulerRouter.GET("", syncHandler.ListSchedulerConnections)

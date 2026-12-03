@@ -52,11 +52,10 @@ public class ConfigValidationService {
     }
 
     public Map<String, Object> validate(Map<String, Object> request) {
-        return validate(request, ConnectionTestListener.NOOP);
+        return validate(request, ProgressListener.NOOP);
     }
 
-    public Map<String, Object> validate(
-            Map<String, Object> request, ConnectionTestListener listener) {
+    public Map<String, Object> validate(Map<String, Object> request, ProgressListener listener) {
         boolean testConnection = ProxyRequestUtils.getBoolean(request, "testConnection", false);
         boolean validateOptionRules =
                 ProxyRequestUtils.getBoolean(request, "validateOptionRules", !testConnection);
@@ -129,7 +128,7 @@ public class ConfigValidationService {
     }
 
     private List<Map<String, Object>> testConnections(
-            JobConfigContext context, int timeoutMillis, ConnectionTestListener listener) {
+            JobConfigContext context, int timeoutMillis, ProgressListener listener) {
         ClassLoader originalClassLoader = Thread.currentThread().getContextClassLoader();
         URLClassLoader seatunnelHomeClassLoader = null;
         ClassLoader classLoader = originalClassLoader;

@@ -26,7 +26,7 @@ func syncOperationSpecs() []OperationSpec {
 	var specs []OperationSpec
 
 	taskIDInput := []InputSpec{{Name: "id", Location: InputPath, Required: true, Description: "Sync task ID"}}
-	connectionTestIDInput := []InputSpec{{Name: "testId", Location: InputPath, Required: true, Description: "Connection test ID"}}
+	analysisIDInput := []InputSpec{{Name: "analysisId", Location: InputPath, Required: true, Description: "Background analysis ID"}}
 	jobIDInput := []InputSpec{{Name: "id", Location: InputPath, Required: true, Description: "Job instance ID"}}
 	variableIDInput := []InputSpec{{Name: "id", Location: InputPath, Required: true, Description: "Global variable ID"}}
 	versionIDInputs := []InputSpec{
@@ -150,8 +150,10 @@ func syncOperationSpecs() []OperationSpec {
 		syncOp("sync.task.validate", []string{"sync", "task", "validate"}, "Validate a sync task configuration", "POST", "/api/v1/sync/tasks/:id/validate", RiskR0, "", taskIDInput, "stx sync task validate 1", false, false),
 		syncOp("sync.task.test-connections", []string{"sync", "task", "test-connections"}, "Test data source connections in a sync task", "POST", "/api/v1/sync/tasks/:id/test-connections", RiskR0, "", taskIDInput, "stx sync task test-connections 1", false, false),
 		syncOp("sync.task.connection-test.start", []string{"sync", "task", "connection-test", "start"}, "Start a background connection test for a sync task", "POST", "/api/v1/sync/tasks/:id/connection-tests", RiskR0, "", taskIDInput, "stx sync task connection-test start 1", true, true),
-		syncOp("sync.connection-test.get", []string{"sync", "connection-test", "get"}, "Get background connection test progress and result", "GET", "/api/v1/sync/connection-tests/:testId", RiskR0, "", connectionTestIDInput, "stx sync connection-test get 3f2a9c", true, false),
-		syncOp("sync.connection-test.cancel", []string{"sync", "connection-test", "cancel"}, "Cancel a running background connection test", "POST", "/api/v1/sync/connection-tests/:testId/cancel", RiskR0, "", connectionTestIDInput, "stx sync connection-test cancel 3f2a9c", true, false),
+		syncOp("sync.analysis.get", []string{"sync", "analysis", "get"}, "Get background analysis progress and result (connection test, DAG, SaveMode preview)", "GET", "/api/v1/sync/analyses/:analysisId", RiskR0, "", analysisIDInput, "stx sync analysis get 3f2a9c", true, false),
+		syncOp("sync.analysis.cancel", []string{"sync", "analysis", "cancel"}, "Cancel a running background analysis", "POST", "/api/v1/sync/analyses/:analysisId/cancel", RiskR0, "", analysisIDInput, "stx sync analysis cancel 3f2a9c", true, false),
+		syncOp("sync.task.dag-analysis.start", []string{"sync", "task", "dag-analysis", "start"}, "Start a background DAG analysis for a sync task", "POST", "/api/v1/sync/tasks/:id/dag-analyses", RiskR0, "", taskIDInput, "stx sync task dag-analysis start 1", true, true),
+		syncOp("sync.task.sink-savemode-analysis.start", []string{"sync", "task", "sink-savemode-analysis", "start"}, "Start a background sink SaveMode preview for a sync task", "POST", "/api/v1/sync/tasks/:id/sink-savemode-analyses", RiskR0, "", taskIDInput, "stx sync task sink-savemode-analysis start 1", true, true),
 		syncOp("sync.task.dag", []string{"sync", "task", "dag"}, "Get DAG graph for a sync task", "POST", "/api/v1/sync/tasks/:id/dag", RiskR0, "", taskIDInput, "stx sync task dag 1", false, false),
 		syncOp("sync.task.preview", []string{"sync", "task", "preview"}, "Start a preview sampling session for a sync task", "POST", "/api/v1/sync/tasks/:id/preview", RiskR1, "启动一次轻量数据抽样预览会话，消耗短暂的引擎计算资源。", syncWriteInputs(false, taskIDInput), "stx sync task preview 1 --confirm", false, true),
 		syncOp("sync.task.preview-savemode", []string{"sync", "task", "preview-savemode"}, "Preview sink SaveMode SQL and actions for a sync task", "POST", "/api/v1/sync/tasks/:id/preview/sink-savemode", RiskR0, "", taskIDInput, "stx sync task preview-savemode 1", false, false),

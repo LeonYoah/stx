@@ -45,7 +45,7 @@ type stubConfigToolClient struct {
 	lastDAGReq   *ConfigToolContentRequest
 	lastWebUIReq *ConfigToolContentRequest
 	lastValidReq *ConfigToolValidateRequest
-	streamEvents []ConfigToolValidateStreamEvent
+	streamEvents []ConfigToolStreamEvent
 	streamBlock  chan struct{}
 }
 
@@ -64,7 +64,7 @@ func (s *stubConfigToolClient) ValidateConfig(ctx context.Context, endpoint *Con
 	return s.validateResp, s.validateErr
 }
 
-func (s *stubConfigToolClient) ValidateConfigStream(ctx context.Context, endpoint *ConfigToolEndpoint, req *ConfigToolValidateRequest, onEvent func(ConfigToolValidateStreamEvent)) (*ConfigToolValidateResponse, error) {
+func (s *stubConfigToolClient) ValidateConfigStream(ctx context.Context, endpoint *ConfigToolEndpoint, req *ConfigToolValidateRequest, onEvent func(ConfigToolStreamEvent)) (*ConfigToolValidateResponse, error) {
 	s.lastValidReq = req
 	for _, event := range s.streamEvents {
 		onEvent(event)
@@ -77,6 +77,21 @@ func (s *stubConfigToolClient) ValidateConfigStream(ctx context.Context, endpoin
 		}
 	}
 	return s.validateResp, s.validateErr
+}
+
+func (s *stubConfigToolClient) InspectWebUIDAGStream(ctx context.Context, endpoint *ConfigToolEndpoint, req *ConfigToolContentRequest, onEvent func(ConfigToolStreamEvent)) (*ConfigToolWebUIDAGResponse, error) {
+	s.lastWebUIReq = req
+	for _, event := range s.streamEvents {
+		onEvent(event)
+	}
+	return s.webuiResp, s.webuiErr
+}
+
+func (s *stubConfigToolClient) PreviewSinkSaveModeStream(ctx context.Context, endpoint *ConfigToolEndpoint, req *ConfigToolSinkSaveModePreviewRequest, onEvent func(ConfigToolStreamEvent)) (*ConfigToolSinkSaveModePreviewResponse, error) {
+	for _, event := range s.streamEvents {
+		onEvent(event)
+	}
+	return nil, nil
 }
 
 func (s *stubConfigToolClient) DeriveSourcePreview(ctx context.Context, endpoint *ConfigToolEndpoint, req *ConfigToolPreviewRequest) (*ConfigToolPreviewResponse, error) {

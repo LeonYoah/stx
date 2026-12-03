@@ -63,10 +63,12 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Properties;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 
 import static org.apache.seatunnel.api.options.ConnectorCommonOptions.PLUGIN_INPUT;
@@ -83,6 +85,13 @@ public class JobConfigSupportService {
 
     public JobConfigContext parseJobContext(
             Map<String, Object> request, boolean skipOfficialDisplayPaths) {
+        return parseJobContext(request, skipOfficialDisplayPaths, ProgressListener.NOOP);
+    }
+
+    public JobConfigContext parseJobContext(
+            Map<String, Object> request,
+            boolean skipOfficialDisplayPaths,
+            ProgressListener listener) {
         try {
             Config jobConfig = loadJobConfig(request);
             List<Config> sources = getConfigList(jobConfig, "source");
@@ -93,6 +102,7 @@ public class JobConfigSupportService {
 
             boolean simpleGraph = isSimpleGraph(sources, transforms, sinks);
             List<String> warnings = new ArrayList<>();
+            Map<String, List<CatalogTable>> datasetCatalogTables = new LinkedHashMap<>();
             DatasetDag graph =
                     buildGraph(
                             jobConfig,
@@ -101,9 +111,18 @@ public class JobConfigSupportService {
                             sinks,
                             simpleGraph,
                             warnings,
-                            skipOfficialDisplayPaths);
+                            skipOfficialDisplayPaths,
+                            listener,
+                            datasetCatalogTables);
             return new JobConfigContext(
-                    jobConfig, sources, transforms, sinks, simpleGraph, warnings, graph);
+                    jobConfig,
+                    sources,
+                    transforms,
+                    sinks,
+                    simpleGraph,
+                    warnings,
+                    graph,
+                    datasetCatalogTables);
         } catch (ConfigException e) {
             throw new ProxyException(400, "Config parse failed: " + e.getMessage(), e);
         } catch (ProxyException e) {
@@ -132,7 +151,16 @@ public class JobConfigSupportService {
             List<Config> sinks,
             boolean simpleGraph,
             List<String> warnings) {
-        return buildGraph(jobConfig, sources, transforms, sinks, simpleGraph, warnings, false);
+        return buildGraph(
+                jobConfig,
+                sources,
+                transforms,
+                sinks,
+                simpleGraph,
+                warnings,
+                false,
+                ProgressListener.NOOP,
+                new LinkedHashMap<>());
     }
 
     private DatasetDag buildGraph(
@@ -142,7 +170,9 @@ public class JobConfigSupportService {
             List<Config> sinks,
             boolean simpleGraph,
             List<String> warnings,
-            boolean skipOfficialDisplayPaths) {
+            boolean skipOfficialDisplayPaths,
+            ProgressListener listener,
+            Map<String, List<CatalogTable>> datasetCatalogTables) {
         List<ProxyNode> nodes = new ArrayList<>();
         List<ProxyEdge> edges = new ArrayList<>();
         Map<String, String> producers = new LinkedHashMap<>();
@@ -150,7 +180,7 @@ public class JobConfigSupportService {
                 skipOfficialDisplayPaths
                         ? Collections.emptyMap()
                         : resolveOfficialDisplayPaths(
-                                jobConfig, sources, transforms, sinks, warnings);
+                                sources, transforms, sinks, listener, datasetCatalogTables);
 
         for (int i = 0; i < sources.size(); i++) {
             ReadonlyConfig readonlyConfig = ReadonlyConfig.fromConfig(sources.get(i));
@@ -386,13 +416,13 @@ public class JobConfigSupportService {
     }
 
     private Map<String, OfficialNodeDisplayInfo> resolveOfficialDisplayPaths(
-            Config jobConfig,
             List<Config> sources,
             List<Config> transforms,
             List<Config> sinks,
-            List<String> warnings) {
+            ProgressListener listener,
+            Map<String, List<CatalogTable>> datasetCatalogTables) {
         Map<String, OfficialNodeDisplayInfo> result = new LinkedHashMap<>();
-        Map<String, List<CatalogTable>> datasetCatalogTables = new LinkedHashMap<>();
+        listener.onPlan(resolutionPlan(sources, transforms, sinks));
         ClassLoader originalClassLoader = Thread.currentThread().getContextClassLoader();
         URLClassLoader seatunnelHomeClassLoader = null;
         ClassLoader classLoader = originalClassLoader;
@@ -408,12 +438,23 @@ public class JobConfigSupportService {
                 ReadonlyConfig readonlyConfig = ReadonlyConfig.fromConfig(sourceConfig);
                 String nodeId = nodeId(NodeKind.SOURCE, i);
                 String output = getOutputDataset(readonlyConfig);
+                long started = System.nanoTime();
                 try {
                     List<CatalogTable> catalogTables =
-                            resolveSourceCatalogTables(readonlyConfig, classLoader);
+                            CatalogTableBatchResolver.resolve(
+                                    nodeInfo(NodeKind.SOURCE, i, sourceConfig),
+                                    sourceConfig,
+                                    classLoader,
+                                    listener,
+                                    this::resolveSourceCatalogTables);
                     datasetCatalogTables.put(output, catalogTables);
                     result.put(nodeId, toDisplayInfo(catalogTables));
+                    emitNodeFinished(
+                            listener, NodeKind.SOURCE, i, sourceConfig, catalogTables, started);
                 } catch (Exception e) {
+                    if (CatalogTableBatchResolver.isCancellation(e)) {
+                        throw (ProxyException) e;
+                    }
                     LOG.error(
                             "Official source tablePath resolution failed. index={}, plugin={}, output={}",
                             i,
@@ -435,12 +476,21 @@ public class JobConfigSupportService {
                 String output = getOutputDataset(readonlyConfig);
                 List<CatalogTable> inputCatalogTables =
                         collectInputCatalogTables(readonlyConfig, datasetCatalogTables);
+                CatalogTableBatchResolver.throwIfCancelled(listener);
+                long started = System.nanoTime();
                 try {
                     List<CatalogTable> catalogTables =
                             resolveTransformCatalogTables(
                                     readonlyConfig, inputCatalogTables, classLoader);
                     datasetCatalogTables.put(output, catalogTables);
                     result.put(nodeId, toDisplayInfo(catalogTables));
+                    emitNodeFinished(
+                            listener,
+                            NodeKind.TRANSFORM,
+                            i,
+                            transformConfig,
+                            catalogTables,
+                            started);
                 } catch (Exception e) {
                     LOG.error(
                             "Official transform tablePath resolution failed. index={}, plugin={}, output={}",
@@ -462,11 +512,15 @@ public class JobConfigSupportService {
                 String nodeId = nodeId(NodeKind.SINK, i);
                 List<CatalogTable> inputCatalogTables =
                         collectInputCatalogTables(readonlyConfig, datasetCatalogTables);
+                CatalogTableBatchResolver.throwIfCancelled(listener);
+                long started = System.nanoTime();
                 try {
                     result.put(
                             nodeId,
                             resolveSinkDisplayInfo(
                                     readonlyConfig, inputCatalogTables, classLoader));
+                    emitNodeFinished(
+                            listener, NodeKind.SINK, i, sinkConfig, inputCatalogTables, started);
                 } catch (Exception e) {
                     LOG.error(
                             "Official sink tablePath resolution failed. index={}, plugin={}",
@@ -486,6 +540,66 @@ public class JobConfigSupportService {
             Thread.currentThread().setContextClassLoader(originalClassLoader);
             PluginClassLoaderUtils.closeQuietly(seatunnelHomeClassLoader);
         }
+    }
+
+    private Map<String, Object> nodeInfo(NodeKind kind, int index, Config config) {
+        String kindName = kind.name().toLowerCase(Locale.ROOT);
+        Map<String, Object> info = new LinkedHashMap<>();
+        info.put("nodeId", nodeId(kind, index));
+        info.put("kind", kindName);
+        info.put(
+                "connectorType",
+                String.format(
+                        "%s[%d]-%s",
+                        StringUtils.capitalize(kindName),
+                        index,
+                        ReadonlyConfig.fromConfig(config).get(PLUGIN_NAME)));
+        return info;
+    }
+
+    private List<Map<String, Object>> resolutionPlan(
+            List<Config> sources, List<Config> transforms, List<Config> sinks) {
+        List<Map<String, Object>> plan = new ArrayList<>();
+        for (int i = 0; i < sources.size(); i++) {
+            Map<String, Object> entry = nodeInfo(NodeKind.SOURCE, i, sources.get(i));
+            int tables = 0;
+            for (ConnectionTestRunner.Batch batch :
+                    ConnectionTestRunner.splitBatches(sources.get(i))) {
+                tables += batch.tables.size();
+            }
+            entry.put("status", "pending");
+            entry.put("tableTotal", tables);
+            entry.put("tableChecked", 0);
+            plan.add(entry);
+        }
+        for (int i = 0; i < transforms.size(); i++) {
+            Map<String, Object> entry = nodeInfo(NodeKind.TRANSFORM, i, transforms.get(i));
+            entry.put("status", "pending");
+            plan.add(entry);
+        }
+        for (int i = 0; i < sinks.size(); i++) {
+            Map<String, Object> entry = nodeInfo(NodeKind.SINK, i, sinks.get(i));
+            entry.put("status", "pending");
+            plan.add(entry);
+        }
+        return plan;
+    }
+
+    private void emitNodeFinished(
+            ProgressListener listener,
+            NodeKind kind,
+            int index,
+            Config config,
+            List<CatalogTable> catalogTables,
+            long startedNanos) {
+        Map<String, Object> entry = nodeInfo(kind, index, config);
+        entry.put("status", "success");
+        if (kind == NodeKind.SOURCE) {
+            entry.put("tableTotal", catalogTables.size());
+            entry.put("tableChecked", catalogTables.size());
+        }
+        entry.put("durationMs", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedNanos));
+        listener.onNodeFinished(entry);
     }
 
     URLClassLoader createSeatunnelHomeClassLoader(ClassLoader parent) {

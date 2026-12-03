@@ -58,8 +58,8 @@ type Service struct {
 	configToolClient           ConfigToolClient
 	configToolResolver         ConfigToolResolver
 	jobIDGenerator             *JobIDGenerator
-	connectionTestsOnce        gosync.Once
-	connectionTests            *connectionTestRegistry
+	analysesOnce               gosync.Once
+	analyses                   *analysisRegistry
 	agentSender                AgentCommandSender
 	executionTargetResolver    ExecutionTargetResolver
 	clusterLogProvider         ClusterLogProvider
@@ -1169,6 +1169,10 @@ func (s *Service) prepareTaskConnectionTest(ctx context.Context, id uint, draft 
 }
 
 func (s *Service) BuildTaskDAG(ctx context.Context, id uint, draft *TaskDraftPayload) (*DAGResult, error) {
+	return s.buildTaskDAG(ctx, id, draft, nil)
+}
+
+func (s *Service) buildTaskDAG(ctx context.Context, id uint, draft *TaskDraftPayload, onEvent func(ConfigToolStreamEvent)) (*DAGResult, error) {
 	task, err := s.getTaskForExecution(ctx, id, draft)
 	if err != nil {
 		return nil, err
@@ -1188,7 +1192,13 @@ func (s *Service) BuildTaskDAG(ctx context.Context, id uint, draft *TaskDraftPay
 		if buildErr != nil {
 			return nil, buildErr
 		}
-		webuiResp, dagErr := s.configToolClient.InspectWebUIDAG(ctx, endpoint, req)
+		var webuiResp *ConfigToolWebUIDAGResponse
+		var dagErr error
+		if onEvent != nil {
+			webuiResp, dagErr = s.configToolClient.InspectWebUIDAGStream(ctx, endpoint, req, onEvent)
+		} else {
+			webuiResp, dagErr = s.configToolClient.InspectWebUIDAG(ctx, endpoint, req)
+		}
 		if dagErr != nil {
 			return nil, dagErr
 		}

@@ -4728,6 +4728,66 @@ definitions:
       supports_slot_num:
         type: boolean
     type: object
+  sync.AnalysisKind:
+    enum:
+    - connection_test
+    - dag
+    - sink_savemode
+    type: string
+    x-enum-varnames:
+    - AnalysisKindConnectionTest
+    - AnalysisKindDAG
+    - AnalysisKindSinkSaveMode
+  sync.AnalysisResponse:
+    properties:
+      data:
+        $ref: '#/definitions/sync.AnalysisSnapshot'
+      error_msg:
+        type: string
+    type: object
+  sync.AnalysisSnapshot:
+    properties:
+      analysis_id:
+        type: string
+      dag:
+        $ref: '#/definitions/sync.DAGResult'
+      error:
+        type: string
+      execution_id:
+        type: string
+      finished_at:
+        type: string
+      kind:
+        $ref: '#/definitions/sync.AnalysisKind'
+      nodes:
+        items:
+          $ref: '#/definitions/sync.ValidateCheck'
+        type: array
+      result:
+        $ref: '#/definitions/sync.ValidateResult'
+      save_mode_preview:
+        $ref: '#/definitions/sync.SyncSinkSaveModePreviewResult'
+      started_at:
+        type: string
+      status:
+        $ref: '#/definitions/sync.AnalysisStatus'
+      task_id:
+        type: integer
+    type: object
+  sync.AnalysisStatus:
+    enum:
+    - running
+    - cancel_requested
+    - succeeded
+    - failed
+    - cancelled
+    type: string
+    x-enum-varnames:
+    - AnalysisStatusRunning
+    - AnalysisStatusCancelRequested
+    - AnalysisStatusSucceeded
+    - AnalysisStatusFailed
+    - AnalysisStatusCancelled
   sync.BasicResponse:
     properties:
       data: {}
@@ -4741,50 +4801,25 @@ definitions:
       external_ref:
         type: string
     type: object
-  sync.ConnectionTestResponse:
+  sync.DAGResult:
     properties:
-      data:
-        $ref: '#/definitions/sync.ConnectionTestSnapshot'
-      error_msg:
-        type: string
-    type: object
-  sync.ConnectionTestSnapshot:
-    properties:
-      error:
-        type: string
-      execution_id:
-        type: string
-      finished_at:
-        type: string
+      edges:
+        items:
+          $ref: '#/definitions/sync.JSONMap'
+        type: array
       nodes:
         items:
-          $ref: '#/definitions/sync.ValidateCheck'
+          $ref: '#/definitions/sync.JSONMap'
         type: array
-      result:
-        $ref: '#/definitions/sync.ValidateResult'
-      started_at:
-        type: string
-      status:
-        $ref: '#/definitions/sync.ConnectionTestStatus'
-      task_id:
-        type: integer
-      test_id:
-        type: string
+      simple_graph:
+        type: boolean
+      warnings:
+        items:
+          type: string
+        type: array
+      webui_job:
+        $ref: '#/definitions/sync.JSONMap'
     type: object
-  sync.ConnectionTestStatus:
-    enum:
-    - running
-    - cancel_requested
-    - succeeded
-    - failed
-    - cancelled
-    type: string
-    x-enum-varnames:
-    - ConnectionTestStatusRunning
-    - ConnectionTestStatusCancelRequested
-    - ConnectionTestStatusSucceeded
-    - ConnectionTestStatusFailed
-    - ConnectionTestStatusCancelled
   sync.DeleteJobsRequest:
     properties:
       ids:
@@ -5793,6 +5828,21 @@ definitions:
       unit:
         type: string
     type: object
+  sync.PreviewSyncSinkSaveModeRequest:
+    properties:
+      cluster_id:
+        type: integer
+      draft:
+        $ref: '#/definitions/sync.TaskDraftPayload'
+      include_info_preview:
+        type: boolean
+      sink_index:
+        type: integer
+      sink_node_id:
+        type: string
+    required:
+    - cluster_id
+    type: object
   sync.RealtimeEdge:
     properties:
       points:
@@ -5918,6 +5968,69 @@ definitions:
         $ref: '#/definitions/sync.SchedulerConnection'
       error_msg:
         type: string
+    type: object
+  sync.SyncSinkSaveModePreviewAction:
+    properties:
+      action_type:
+        type: string
+      content:
+        type: string
+      native:
+        type: boolean
+      phase:
+        type: string
+      result_type:
+        type: string
+    type: object
+  sync.SyncSinkSaveModePreviewResult:
+    properties:
+      actions:
+        items:
+          $ref: '#/definitions/sync.SyncSinkSaveModePreviewAction'
+        type: array
+      completeness:
+        type: string
+      connector:
+        type: string
+      data_save_mode:
+        type: string
+      schema_save_mode:
+        type: string
+      sink_index:
+        type: integer
+      supported:
+        type: boolean
+      table_path:
+        type: string
+      tables:
+        items:
+          $ref: '#/definitions/sync.SyncSinkSaveModePreviewTable'
+        type: array
+      warnings:
+        items:
+          type: string
+        type: array
+    type: object
+  sync.SyncSinkSaveModePreviewTable:
+    properties:
+      actions:
+        items:
+          $ref: '#/definitions/sync.SyncSinkSaveModePreviewAction'
+        type: array
+      completeness:
+        type: string
+      data_save_mode:
+        type: string
+      schema_save_mode:
+        type: string
+      supported:
+        type: boolean
+      table_path:
+        type: string
+      warnings:
+        items:
+          type: string
+        type: array
     type: object
   sync.TaskAccessLevel:
     enum:
@@ -10119,12 +10232,12 @@ paths:
             $ref: '#/definitions/plugin.ListPluginsResponse'
       tags:
       - plugins
-  /api/v1/sync/connection-tests/{testId}:
+  /api/v1/sync/analyses/{analysisId}:
     get:
       parameters:
-      - description: 连接测试 ID
+      - description: 后台解析任务 ID
         in: path
-        name: testId
+        name: analysisId
         required: true
         type: string
       produces:
@@ -10133,20 +10246,20 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/sync.ConnectionTestResponse'
+            $ref: '#/definitions/sync.AnalysisResponse'
         "404":
           description: Not Found
           schema:
-            $ref: '#/definitions/sync.ConnectionTestResponse'
-      summary: 获取后台连接测试状态
+            $ref: '#/definitions/sync.AnalysisResponse'
+      summary: 获取后台解析任务状态
       tags:
       - Sync
-  /api/v1/sync/connection-tests/{testId}/cancel:
+  /api/v1/sync/analyses/{analysisId}/cancel:
     post:
       parameters:
-      - description: 连接测试 ID
+      - description: 后台解析任务 ID
         in: path
-        name: testId
+        name: analysisId
         required: true
         type: string
       produces:
@@ -10155,20 +10268,20 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/sync.ConnectionTestResponse'
+            $ref: '#/definitions/sync.AnalysisResponse'
         "404":
           description: Not Found
           schema:
-            $ref: '#/definitions/sync.ConnectionTestResponse'
-      summary: 取消后台连接测试
+            $ref: '#/definitions/sync.AnalysisResponse'
+      summary: 取消后台解析任务
       tags:
       - Sync
-  /api/v1/sync/connection-tests/{testId}/events/stream:
+  /api/v1/sync/analyses/{analysisId}/events/stream:
     get:
       parameters:
-      - description: 连接测试 ID
+      - description: 后台解析任务 ID
         in: path
-        name: testId
+        name: analysisId
         required: true
         type: string
       produces:
@@ -10181,8 +10294,8 @@ paths:
         "404":
           description: Not Found
           schema:
-            $ref: '#/definitions/sync.ConnectionTestResponse'
-      summary: 订阅后台连接测试进度
+            $ref: '#/definitions/sync.AnalysisResponse'
+      summary: 订阅后台解析任务进度
       tags:
       - Sync
   /api/v1/sync/engine-events/{cluster_id}:
@@ -10990,20 +11103,57 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/sync.ConnectionTestResponse'
+            $ref: '#/definitions/sync.AnalysisResponse'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/sync.ConnectionTestResponse'
+            $ref: '#/definitions/sync.AnalysisResponse'
         "403":
           description: Forbidden
           schema:
-            $ref: '#/definitions/sync.ConnectionTestResponse'
+            $ref: '#/definitions/sync.AnalysisResponse'
         "404":
           description: Not Found
           schema:
-            $ref: '#/definitions/sync.ConnectionTestResponse'
+            $ref: '#/definitions/sync.AnalysisResponse'
       summary: 启动同步任务后台连接测试
+      tags:
+      - Sync
+  /api/v1/sync/tasks/{id}/dag-analyses:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: 任务 ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: 草稿内容
+        in: body
+        name: request
+        schema:
+          $ref: '#/definitions/sync.TaskActionRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/sync.AnalysisResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/sync.AnalysisResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/sync.AnalysisResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/sync.AnalysisResponse'
+      summary: 启动同步任务后台 DAG 解析
       tags:
       - Sync
   /api/v1/sync/tasks/{id}/dolphin:
@@ -11183,6 +11333,44 @@ paths:
           schema:
             $ref: '#/definitions/sync.TaskPermissionsResponse'
       summary: 更新同步任务共享权限
+      tags:
+      - Sync
+  /api/v1/sync/tasks/{id}/sink-savemode-analyses:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: 任务 ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: SaveMode 预览参数
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/sync.PreviewSyncSinkSaveModeRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/sync.AnalysisResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/sync.AnalysisResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/sync.AnalysisResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/sync.AnalysisResponse'
+      summary: 启动同步任务后台 Sink SaveMode 预览
       tags:
       - Sync
   /api/v1/version:

@@ -36,7 +36,7 @@ func attachConnectionTestExecution(t *testing.T, service *Service) (*executionap
 		t.Fatalf("migrate: %v", err)
 	}
 	providers := executionapp.NewProviderRegistry()
-	providers.Register(syncConnectionTestExecutionModule, service.ConnectionTestCancellationProvider())
+	providers.Register(syncAnalysisExecutionModule, service.AnalysisCancellationProvider())
 	execService := executionapp.NewService(executionapp.NewRepository(database), providers)
 	execService.SetAuditRepository(audit.NewRepository(database))
 	service.SetExecutionService(execService)
@@ -91,7 +91,7 @@ func TestConnectionTestRecordsSucceededExecutionAndAudit(t *testing.T) {
 		t.Fatalf("expected execution id on snapshot: %#v", started)
 	}
 	item := waitExecutionTerminal(t, execService, started.ExecutionID)
-	if item.Status != executionapp.StatusSucceeded || item.OperationID != syncConnectionTestOperationID || item.ModuleRef != started.TestID || item.OwnerUserID != 1 {
+	if item.Status != executionapp.StatusSucceeded || item.OperationID != syncConnectionTestOperationID || item.ModuleRef != started.AnalysisID || item.OwnerUserID != 1 {
 		t.Fatalf("unexpected execution: %#v", item)
 	}
 	if got := fmt.Sprint(connectionTestAuditActions(t, database, 3)); got != "[execution.create execution.start execution.result]" {
@@ -113,15 +113,15 @@ func TestConnectionTestCancelRecordsCancelledExecution(t *testing.T) {
 	if err != nil {
 		t.Fatalf("start connection test failed: %v", err)
 	}
-	if _, err := service.CancelConnectionTestForActor(context.Background(), owner, started.TestID); err != nil {
+	if _, err := service.CancelAnalysisForActor(context.Background(), owner, started.AnalysisID); err != nil {
 		t.Fatalf("cancel failed: %v", err)
 	}
 	item := waitExecutionTerminal(t, execService, started.ExecutionID)
 	if item.Status != executionapp.StatusCancelled {
 		t.Fatalf("expected cancelled execution, got %s", item.Status)
 	}
-	final := waitConnectionTestTerminal(t, service, owner, started.TestID)
-	if final.Status != ConnectionTestStatusCancelled {
+	final := waitConnectionTestTerminal(t, service, owner, started.AnalysisID)
+	if final.Status != AnalysisStatusCancelled {
 		t.Fatalf("unexpected final snapshot: %#v", final)
 	}
 	actions := connectionTestAuditActions(t, database, 4)
@@ -140,6 +140,13 @@ func TestConnectionTestBlockedBeforeProbeRecordsFailedExecution(t *testing.T) {
 	if err != nil {
 		t.Fatalf("start connection test failed: %v", err)
 	}
+	deadline := time.Now().Add(2 * time.Second)
+	for !started.Status.Terminal() && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+		if started, err = service.GetAnalysisForActor(owner, started.AnalysisID); err != nil {
+			t.Fatalf("get analysis: %v", err)
+		}
+	}
 	if started.Result == nil || started.Result.Valid {
 		t.Fatalf("expected blocked result: %#v", started)
 	}
@@ -149,14 +156,14 @@ func TestConnectionTestBlockedBeforeProbeRecordsFailedExecution(t *testing.T) {
 	}
 }
 
-func TestReconcileInterruptedConnectionTestsFailsOrphanedExecutions(t *testing.T) {
+func TestReconcileInterruptedAnalysesFailsOrphanedExecutions(t *testing.T) {
 	service := newTestSyncService(t)
 	execService, _ := attachConnectionTestExecution(t, service)
 	item, _, err := execService.Create(context.Background(), executionapp.CreateInput{
 		OperationID: syncConnectionTestOperationID,
 		OwnerUserID: 1,
 		ActorType:   executionapp.ActorTypeUser,
-		Module:      syncConnectionTestExecutionModule,
+		Module:      syncAnalysisExecutionModule,
 		ModuleRef:   "orphan",
 		RiskLevel:   executionapp.RiskLevelR0,
 		Status:      executionapp.StatusRunning,
@@ -166,13 +173,13 @@ func TestReconcileInterruptedConnectionTestsFailsOrphanedExecutions(t *testing.T
 		t.Fatalf("create execution: %v", err)
 	}
 
-	service.ReconcileInterruptedConnectionTests(context.Background(), time.Now().Add(time.Second))
+	service.ReconcileInterruptedAnalyses(context.Background(), time.Now().Add(time.Second))
 
 	got, err := execService.Get(context.Background(), executionapp.Actor{IsAdmin: true}, item.ExecutionID)
 	if err != nil {
 		t.Fatalf("get execution: %v", err)
 	}
-	if got.Status != executionapp.StatusFailed || got.ErrorCode != "connection_test_interrupted" {
+	if got.Status != executionapp.StatusFailed || got.ErrorCode != "analysis_interrupted" {
 		t.Fatalf("expected interrupted execution, got %s %s", got.Status, got.ErrorCode)
 	}
 }
@@ -184,7 +191,7 @@ func TestCancelOrphanedConnectionTestExecutionFinishes(t *testing.T) {
 		OperationID: syncConnectionTestOperationID,
 		OwnerUserID: 1,
 		ActorType:   executionapp.ActorTypeUser,
-		Module:      syncConnectionTestExecutionModule,
+		Module:      syncAnalysisExecutionModule,
 		ModuleRef:   "missing",
 		RiskLevel:   executionapp.RiskLevelR0,
 		Status:      executionapp.StatusRunning,
@@ -199,5 +206,37 @@ func TestCancelOrphanedConnectionTestExecutionFinishes(t *testing.T) {
 	}
 	if got.Status != executionapp.StatusCancelled {
 		t.Fatalf("expected cancelled execution, got %s", got.Status)
+	}
+}
+
+func TestDAGAnalysisStreamsProgressAndRecordsExecution(t *testing.T) {
+	service := newTestSyncService(t)
+	file := createConnectionTestFile(t, service)
+	execService, _ := attachConnectionTestExecution(t, service)
+	saveModeNode := ConfigToolValidationCheck{NodeID: "savemode-0", Kind: "savemode", ConnectorType: "Sink[0]-Jdbc", Status: "running", TableTotal: 45, TableChecked: 20}
+	service.SetConfigToolClient(&stubConfigToolClient{
+		streamEvents: []ConfigToolStreamEvent{
+			{Type: "plan", Nodes: []ConfigToolValidationCheck{{NodeID: "source-0", Kind: "source", ConnectorType: "Source[0]-Jdbc", Status: "pending", TableTotal: 45}}},
+			{Type: "progress", Node: &saveModeNode},
+		},
+		webuiResp: &ConfigToolWebUIDAGResponse{SimpleGraph: true},
+	})
+	service.SetConfigToolResolver(&stubConfigToolResolver{endpoint: "http://127.0.0.1:18080"})
+	owner := executionapp.Actor{UserID: 1}
+
+	started, err := service.StartTaskDAGAnalysisForActor(context.Background(), owner, file.ID, nil, ExecutionRequest{})
+	if err != nil {
+		t.Fatalf("start dag analysis failed: %v", err)
+	}
+	final := waitConnectionTestTerminal(t, service, owner, started.AnalysisID)
+	if final.Kind != AnalysisKindDAG || final.Status != AnalysisStatusSucceeded || final.DAG == nil || final.Result != nil {
+		t.Fatalf("unexpected final snapshot: %#v", final)
+	}
+	if len(final.Nodes) != 2 || final.Nodes[1].NodeID != "savemode-0" || final.Nodes[1].TableChecked != 20 {
+		t.Fatalf("savemode progress should be appended: %#v", final.Nodes)
+	}
+	item := waitExecutionTerminal(t, execService, started.ExecutionID)
+	if item.Status != executionapp.StatusSucceeded || item.OperationID != syncDAGAnalysisOperationID {
+		t.Fatalf("unexpected execution: %#v", item)
 	}
 }

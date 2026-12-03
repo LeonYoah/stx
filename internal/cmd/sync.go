@@ -613,6 +613,7 @@ func newSyncTaskTestConnectionsCommand(storeProvider authStoreProvider) *cobra.C
 
 func newSyncTaskDAGCommand(storeProvider authStoreProvider) *cobra.Command {
 	var namespace, configFile string
+	var eventsJSON bool
 	command := &cobra.Command{
 		Use:     "dag <id>",
 		Short:   "Get DAG graph for a sync task",
@@ -638,17 +639,16 @@ func newSyncTaskDAGCommand(storeProvider authStoreProvider) *cobra.Command {
 				body = map[string]any{"draft": map[string]any{"content": string(data)}}
 			}
 
-			var data any
-			operationID := "sync.task.dag"
-			requestID, err := client.Request(command.Context(), http.MethodPost, fmt.Sprintf("/api/v1/sync/tasks/%d/dag", taskID), body, &data)
-			if err != nil {
-				return err
+			events := clioutput.NewTextEventWriter(command.ErrOrStderr())
+			if eventsJSON {
+				events = clioutput.NewEventWriter(command.ErrOrStderr())
 			}
-			return renderCommandResultWithRequestID(command, operationID, requestID, data)
+			return runSyncAnalysis(command, client, events, syncDAGAnalysisSpec(taskID), body)
 		},
 	}
 	command.Flags().StringVar(&namespace, "namespace", "", "Local namespace to use")
 	command.Flags().StringVar(&configFile, "config-file", "", "Optional configuration file to parse instead of saved content")
+	command.Flags().BoolVar(&eventsJSON, "events-json", false, "Emit progress as NDJSON events on stderr (default: plain human-readable text)")
 	return command
 }
 
@@ -734,6 +734,7 @@ func newSyncTaskPreviewCommand(storeProvider authStoreProvider) *cobra.Command {
 func newSyncTaskPreviewSaveModeCommand(storeProvider authStoreProvider) *cobra.Command {
 	var namespace, configFile string
 	var clusterID uint
+	var eventsJSON bool
 
 	command := &cobra.Command{
 		Use:     "preview-savemode <id>",
@@ -766,18 +767,14 @@ func newSyncTaskPreviewSaveModeCommand(storeProvider authStoreProvider) *cobra.C
 				body["draft"] = map[string]any{"content": string(data)}
 			}
 
-			var response struct {
-				ErrorMsg string `json:"error_msg"`
-				Data     any    `json:"data"`
+			events := clioutput.NewTextEventWriter(command.ErrOrStderr())
+			if eventsJSON {
+				events = clioutput.NewEventWriter(command.ErrOrStderr())
 			}
-			operationID := "sync.task.preview-savemode"
-			requestID, err := client.Request(command.Context(), http.MethodPost, fmt.Sprintf("/api/v1/sync/tasks/%d/preview/sink-savemode", taskID), body, &response)
-			if err != nil {
-				return err
-			}
-			return renderCommandResultWithRequestID(command, operationID, requestID, response.Data)
+			return runSyncAnalysis(command, client, events, syncSinkSaveModeAnalysisSpec(taskID), body)
 		},
 	}
+	command.Flags().BoolVar(&eventsJSON, "events-json", false, "Emit progress as NDJSON events on stderr (default: plain human-readable text)")
 	command.Flags().StringVar(&namespace, "namespace", "", "Local namespace to use")
 	command.Flags().UintVar(&clusterID, "cluster-id", 1, "Target SeaTunnel cluster ID")
 	command.Flags().StringVar(&configFile, "config-file", "", "Optional configuration file to test")

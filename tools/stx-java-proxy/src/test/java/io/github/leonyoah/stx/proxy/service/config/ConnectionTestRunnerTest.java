@@ -87,8 +87,8 @@ class ConnectionTestRunnerTest {
         int port = closedPort();
         List<List<Map<String, Object>>> plans = new CopyOnWriteArrayList<>();
         List<Map<String, Object>> finished = new CopyOnWriteArrayList<>();
-        ConnectionTestListener listener =
-                new ConnectionTestListener() {
+        ProgressListener listener =
+                new ProgressListener() {
                     @Override
                     public void onPlan(List<Map<String, Object>> nodes) {
                         plans.add(nodes);
@@ -121,8 +121,8 @@ class ConnectionTestRunnerTest {
     @Test
     void stopsStartingBatchesAfterCancellation() throws Exception {
         int port = closedPort();
-        ConnectionTestListener cancelled =
-                new ConnectionTestListener() {
+        ProgressListener cancelled =
+                new ProgressListener() {
                     @Override
                     public boolean isCancelled() {
                         return true;

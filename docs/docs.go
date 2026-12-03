@@ -6082,7 +6082,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/api/v1/sync/connection-tests/{testId}": {
+        "/api/v1/sync/analyses/{analysisId}": {
             "get": {
                 "produces": [
                     "application/json"
@@ -6090,12 +6090,12 @@ const docTemplate = `{
                 "tags": [
                     "Sync"
                 ],
-                "summary": "获取后台连接测试状态",
+                "summary": "获取后台解析任务状态",
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "连接测试 ID",
-                        "name": "testId",
+                        "description": "后台解析任务 ID",
+                        "name": "analysisId",
                         "in": "path",
                         "required": true
                     }
@@ -6104,19 +6104,19 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/sync.ConnectionTestResponse"
+                            "$ref": "#/definitions/sync.AnalysisResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/sync.ConnectionTestResponse"
+                            "$ref": "#/definitions/sync.AnalysisResponse"
                         }
                     }
                 }
             }
         },
-        "/api/v1/sync/connection-tests/{testId}/cancel": {
+        "/api/v1/sync/analyses/{analysisId}/cancel": {
             "post": {
                 "produces": [
                     "application/json"
@@ -6124,12 +6124,12 @@ const docTemplate = `{
                 "tags": [
                     "Sync"
                 ],
-                "summary": "取消后台连接测试",
+                "summary": "取消后台解析任务",
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "连接测试 ID",
-                        "name": "testId",
+                        "description": "后台解析任务 ID",
+                        "name": "analysisId",
                         "in": "path",
                         "required": true
                     }
@@ -6138,19 +6138,19 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/sync.ConnectionTestResponse"
+                            "$ref": "#/definitions/sync.AnalysisResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/sync.ConnectionTestResponse"
+                            "$ref": "#/definitions/sync.AnalysisResponse"
                         }
                     }
                 }
             }
         },
-        "/api/v1/sync/connection-tests/{testId}/events/stream": {
+        "/api/v1/sync/analyses/{analysisId}/events/stream": {
             "get": {
                 "produces": [
                     "text/event-stream"
@@ -6158,12 +6158,12 @@ const docTemplate = `{
                 "tags": [
                     "Sync"
                 ],
-                "summary": "订阅后台连接测试进度",
+                "summary": "订阅后台解析任务进度",
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "连接测试 ID",
-                        "name": "testId",
+                        "description": "后台解析任务 ID",
+                        "name": "analysisId",
                         "in": "path",
                         "required": true
                     }
@@ -6178,7 +6178,7 @@ const docTemplate = `{
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/sync.ConnectionTestResponse"
+                            "$ref": "#/definitions/sync.AnalysisResponse"
                         }
                     }
                 }
@@ -7409,25 +7409,82 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/sync.ConnectionTestResponse"
+                            "$ref": "#/definitions/sync.AnalysisResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/sync.ConnectionTestResponse"
+                            "$ref": "#/definitions/sync.AnalysisResponse"
                         }
                     },
                     "403": {
                         "description": "Forbidden",
                         "schema": {
-                            "$ref": "#/definitions/sync.ConnectionTestResponse"
+                            "$ref": "#/definitions/sync.AnalysisResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/sync.ConnectionTestResponse"
+                            "$ref": "#/definitions/sync.AnalysisResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/sync/tasks/{id}/dag-analyses": {
+            "post": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Sync"
+                ],
+                "summary": "启动同步任务后台 DAG 解析",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "任务 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "草稿内容",
+                        "name": "request",
+                        "in": "body",
+                        "schema": {
+                            "$ref": "#/definitions/sync.TaskActionRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/sync.AnalysisResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/sync.AnalysisResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/sync.AnalysisResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/sync.AnalysisResponse"
                         }
                     }
                 }
@@ -7702,6 +7759,64 @@ const docTemplate = `{
                         "description": "Not Found",
                         "schema": {
                             "$ref": "#/definitions/sync.TaskPermissionsResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/sync/tasks/{id}/sink-savemode-analyses": {
+            "post": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Sync"
+                ],
+                "summary": "启动同步任务后台 Sink SaveMode 预览",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "任务 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "SaveMode 预览参数",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/sync.PreviewSyncSinkSaveModeRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/sync.AnalysisResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/sync.AnalysisResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/sync.AnalysisResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/sync.AnalysisResponse"
                         }
                     }
                 }
@@ -14596,6 +14711,91 @@ const docTemplate = `{
                 }
             }
         },
+        "sync.AnalysisKind": {
+            "type": "string",
+            "enum": [
+                "connection_test",
+                "dag",
+                "sink_savemode"
+            ],
+            "x-enum-varnames": [
+                "AnalysisKindConnectionTest",
+                "AnalysisKindDAG",
+                "AnalysisKindSinkSaveMode"
+            ]
+        },
+        "sync.AnalysisResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/sync.AnalysisSnapshot"
+                },
+                "error_msg": {
+                    "type": "string"
+                }
+            }
+        },
+        "sync.AnalysisSnapshot": {
+            "type": "object",
+            "properties": {
+                "analysis_id": {
+                    "type": "string"
+                },
+                "dag": {
+                    "$ref": "#/definitions/sync.DAGResult"
+                },
+                "error": {
+                    "type": "string"
+                },
+                "execution_id": {
+                    "type": "string"
+                },
+                "finished_at": {
+                    "type": "string"
+                },
+                "kind": {
+                    "$ref": "#/definitions/sync.AnalysisKind"
+                },
+                "nodes": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/sync.ValidateCheck"
+                    }
+                },
+                "result": {
+                    "$ref": "#/definitions/sync.ValidateResult"
+                },
+                "save_mode_preview": {
+                    "$ref": "#/definitions/sync.SyncSinkSaveModePreviewResult"
+                },
+                "started_at": {
+                    "type": "string"
+                },
+                "status": {
+                    "$ref": "#/definitions/sync.AnalysisStatus"
+                },
+                "task_id": {
+                    "type": "integer"
+                }
+            }
+        },
+        "sync.AnalysisStatus": {
+            "type": "string",
+            "enum": [
+                "running",
+                "cancel_requested",
+                "succeeded",
+                "failed",
+                "cancelled"
+            ],
+            "x-enum-varnames": [
+                "AnalysisStatusRunning",
+                "AnalysisStatusCancelRequested",
+                "AnalysisStatusSucceeded",
+                "AnalysisStatusFailed",
+                "AnalysisStatusCancelled"
+            ]
+        },
         "sync.BasicResponse": {
             "type": "object",
             "properties": {
@@ -14616,68 +14816,34 @@ const docTemplate = `{
                 }
             }
         },
-        "sync.ConnectionTestResponse": {
+        "sync.DAGResult": {
             "type": "object",
             "properties": {
-                "data": {
-                    "$ref": "#/definitions/sync.ConnectionTestSnapshot"
-                },
-                "error_msg": {
-                    "type": "string"
-                }
-            }
-        },
-        "sync.ConnectionTestSnapshot": {
-            "type": "object",
-            "properties": {
-                "error": {
-                    "type": "string"
-                },
-                "execution_id": {
-                    "type": "string"
-                },
-                "finished_at": {
-                    "type": "string"
+                "edges": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/sync.JSONMap"
+                    }
                 },
                 "nodes": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/sync.ValidateCheck"
+                        "$ref": "#/definitions/sync.JSONMap"
                     }
                 },
-                "result": {
-                    "$ref": "#/definitions/sync.ValidateResult"
+                "simple_graph": {
+                    "type": "boolean"
                 },
-                "started_at": {
-                    "type": "string"
+                "warnings": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 },
-                "status": {
-                    "$ref": "#/definitions/sync.ConnectionTestStatus"
-                },
-                "task_id": {
-                    "type": "integer"
-                },
-                "test_id": {
-                    "type": "string"
+                "webui_job": {
+                    "$ref": "#/definitions/sync.JSONMap"
                 }
             }
-        },
-        "sync.ConnectionTestStatus": {
-            "type": "string",
-            "enum": [
-                "running",
-                "cancel_requested",
-                "succeeded",
-                "failed",
-                "cancelled"
-            ],
-            "x-enum-varnames": [
-                "ConnectionTestStatusRunning",
-                "ConnectionTestStatusCancelRequested",
-                "ConnectionTestStatusSucceeded",
-                "ConnectionTestStatusFailed",
-                "ConnectionTestStatusCancelled"
-            ]
         },
         "sync.DeleteJobsRequest": {
             "type": "object",
@@ -16113,6 +16279,29 @@ const docTemplate = `{
                 }
             }
         },
+        "sync.PreviewSyncSinkSaveModeRequest": {
+            "type": "object",
+            "required": [
+                "cluster_id"
+            ],
+            "properties": {
+                "cluster_id": {
+                    "type": "integer"
+                },
+                "draft": {
+                    "$ref": "#/definitions/sync.TaskDraftPayload"
+                },
+                "include_info_preview": {
+                    "type": "boolean"
+                },
+                "sink_index": {
+                    "type": "integer"
+                },
+                "sink_node_id": {
+                    "type": "string"
+                }
+            }
+        },
         "sync.RealtimeEdge": {
             "type": "object",
             "properties": {
@@ -16295,6 +16484,102 @@ const docTemplate = `{
                 },
                 "error_msg": {
                     "type": "string"
+                }
+            }
+        },
+        "sync.SyncSinkSaveModePreviewAction": {
+            "type": "object",
+            "properties": {
+                "action_type": {
+                    "type": "string"
+                },
+                "content": {
+                    "type": "string"
+                },
+                "native": {
+                    "type": "boolean"
+                },
+                "phase": {
+                    "type": "string"
+                },
+                "result_type": {
+                    "type": "string"
+                }
+            }
+        },
+        "sync.SyncSinkSaveModePreviewResult": {
+            "type": "object",
+            "properties": {
+                "actions": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/sync.SyncSinkSaveModePreviewAction"
+                    }
+                },
+                "completeness": {
+                    "type": "string"
+                },
+                "connector": {
+                    "type": "string"
+                },
+                "data_save_mode": {
+                    "type": "string"
+                },
+                "schema_save_mode": {
+                    "type": "string"
+                },
+                "sink_index": {
+                    "type": "integer"
+                },
+                "supported": {
+                    "type": "boolean"
+                },
+                "table_path": {
+                    "type": "string"
+                },
+                "tables": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/sync.SyncSinkSaveModePreviewTable"
+                    }
+                },
+                "warnings": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "sync.SyncSinkSaveModePreviewTable": {
+            "type": "object",
+            "properties": {
+                "actions": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/sync.SyncSinkSaveModePreviewAction"
+                    }
+                },
+                "completeness": {
+                    "type": "string"
+                },
+                "data_save_mode": {
+                    "type": "string"
+                },
+                "schema_save_mode": {
+                    "type": "string"
+                },
+                "supported": {
+                    "type": "boolean"
+                },
+                "table_path": {
+                    "type": "string"
+                },
+                "warnings": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 }
             }
         },

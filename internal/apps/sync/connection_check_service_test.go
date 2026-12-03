@@ -40,11 +40,11 @@ func createConnectionTestFile(t *testing.T, service *Service) *Task {
 	return file
 }
 
-func waitConnectionTestTerminal(t *testing.T, service *Service, actor executionapp.Actor, testID string) *ConnectionTestSnapshot {
+func waitConnectionTestTerminal(t *testing.T, service *Service, actor executionapp.Actor, analysisID string) *AnalysisSnapshot {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		snapshot, err := service.GetConnectionTestForActor(actor, testID)
+		snapshot, err := service.GetAnalysisForActor(actor, analysisID)
 		if err != nil {
 			t.Fatalf("get connection test failed: %v", err)
 		}
@@ -62,7 +62,7 @@ func TestStartTaskConnectionTestStreamsProgressAndResult(t *testing.T) {
 	file := createConnectionTestFile(t, service)
 	node := ConfigToolValidationCheck{NodeID: "source-0", Kind: "source", ConnectorType: "Source[0]-Jdbc", Target: "jdbc:mysql://db/demo", Status: "running", TableTotal: 45, TableChecked: 20}
 	service.SetConfigToolClient(&stubConfigToolClient{
-		streamEvents: []ConfigToolValidateStreamEvent{
+		streamEvents: []ConfigToolStreamEvent{
 			{Type: "plan", Nodes: []ConfigToolValidationCheck{{NodeID: "source-0", Kind: "source", ConnectorType: "Source[0]-Jdbc", Status: "pending", TableTotal: 45}}},
 			{Type: "progress", Node: &node},
 		},
@@ -75,17 +75,17 @@ func TestStartTaskConnectionTestStreamsProgressAndResult(t *testing.T) {
 	if err != nil {
 		t.Fatalf("start connection test failed: %v", err)
 	}
-	final := waitConnectionTestTerminal(t, service, owner, started.TestID)
-	if final.Status != ConnectionTestStatusSucceeded || final.Result == nil || !final.Result.Valid {
+	final := waitConnectionTestTerminal(t, service, owner, started.AnalysisID)
+	if final.Status != AnalysisStatusSucceeded || final.Result == nil || !final.Result.Valid {
 		t.Fatalf("unexpected final snapshot: %#v", final)
 	}
 	if len(final.Nodes) != 1 || final.Nodes[0].TableVerified != 45 || final.Nodes[0].DurationMs != 1200 {
 		t.Fatalf("unexpected nodes: %#v", final.Nodes)
 	}
-	if _, err := service.GetConnectionTestForActor(executionapp.Actor{UserID: 2}, started.TestID); !errors.Is(err, ErrConnectionTestNotFound) {
+	if _, err := service.GetAnalysisForActor(executionapp.Actor{UserID: 2}, started.AnalysisID); !errors.Is(err, ErrAnalysisNotFound) {
 		t.Fatalf("expected other users to be denied, got %v", err)
 	}
-	if _, err := service.GetConnectionTestForActor(executionapp.Actor{UserID: 2, IsAdmin: true}, started.TestID); err != nil {
+	if _, err := service.GetAnalysisForActor(executionapp.Actor{UserID: 2, IsAdmin: true}, started.AnalysisID); err != nil {
 		t.Fatalf("expected admin access, got %v", err)
 	}
 }
@@ -96,7 +96,7 @@ func TestCancelConnectionTestStopsRunningProbe(t *testing.T) {
 	block := make(chan struct{})
 	defer close(block)
 	service.SetConfigToolClient(&stubConfigToolClient{
-		streamEvents: []ConfigToolValidateStreamEvent{{Type: "plan", Nodes: []ConfigToolValidationCheck{{NodeID: "source-0", Kind: "source", Status: "pending"}}}},
+		streamEvents: []ConfigToolStreamEvent{{Type: "plan", Nodes: []ConfigToolValidationCheck{{NodeID: "source-0", Kind: "source", Status: "pending"}}}},
 		streamBlock:  block,
 		validateResp: &ConfigToolValidateResponse{Valid: true},
 	})
@@ -107,26 +107,26 @@ func TestCancelConnectionTestStopsRunningProbe(t *testing.T) {
 	if err != nil {
 		t.Fatalf("start connection test failed: %v", err)
 	}
-	_, events, unsubscribe, err := service.SubscribeConnectionTestForActor(owner, started.TestID)
+	_, events, unsubscribe, err := service.SubscribeAnalysisForActor(owner, started.AnalysisID)
 	if err != nil {
 		t.Fatalf("subscribe failed: %v", err)
 	}
 	defer unsubscribe()
-	if _, err := service.CancelConnectionTestForActor(context.Background(), executionapp.Actor{UserID: 2}, started.TestID); !errors.Is(err, ErrConnectionTestNotFound) {
+	if _, err := service.CancelAnalysisForActor(context.Background(), executionapp.Actor{UserID: 2}, started.AnalysisID); !errors.Is(err, ErrAnalysisNotFound) {
 		t.Fatalf("expected other users to be denied, got %v", err)
 	}
-	if _, err := service.CancelConnectionTestForActor(context.Background(), owner, started.TestID); err != nil {
+	if _, err := service.CancelAnalysisForActor(context.Background(), owner, started.AnalysisID); err != nil {
 		t.Fatalf("cancel failed: %v", err)
 	}
-	final := waitConnectionTestTerminal(t, service, owner, started.TestID)
-	if final.Status != ConnectionTestStatusCancelled || final.FinishedAt == nil {
+	final := waitConnectionTestTerminal(t, service, owner, started.AnalysisID)
+	if final.Status != AnalysisStatusCancelled || final.FinishedAt == nil {
 		t.Fatalf("unexpected final snapshot: %#v", final)
 	}
-	var last ConnectionTestSnapshot
+	var last AnalysisSnapshot
 	for snapshot := range events {
 		last = snapshot
 	}
-	if last.Status != ConnectionTestStatusCancelled {
+	if last.Status != AnalysisStatusCancelled {
 		t.Fatalf("subscriber did not receive the cancelled snapshot: %#v", last)
 	}
 }
@@ -140,14 +140,14 @@ func TestStartTaskConnectionTestRejectsReadOnlyUser(t *testing.T) {
 }
 
 func TestConnectionTestRegistryPrunesFinishedRuns(t *testing.T) {
-	registry := newConnectionTestRegistry()
+	registry := newAnalysisRegistry()
 	now := time.Now()
 	registry.now = func() time.Time { return now }
-	snapshot := registry.create(1, 1, nil)
-	registry.finish(snapshot.TestID, &ValidateResult{Valid: true}, nil, false)
-	now = now.Add(connectionTestRetention + time.Minute)
-	registry.create(1, 1, nil)
-	if _, err := registry.get(snapshot.TestID, executionapp.Actor{UserID: 1}); !errors.Is(err, ErrConnectionTestNotFound) {
+	snapshot := registry.create(1, 1, AnalysisKindConnectionTest, nil)
+	registry.finish(snapshot.AnalysisID, applyConnectionTestResult(&ValidateResult{Valid: true}), nil, false)
+	now = now.Add(analysisRetention + time.Minute)
+	registry.create(1, 1, AnalysisKindConnectionTest, nil)
+	if _, err := registry.get(snapshot.AnalysisID, executionapp.Actor{UserID: 1}); !errors.Is(err, ErrAnalysisNotFound) {
 		t.Fatalf("expected finished run to be pruned, got %v", err)
 	}
 }

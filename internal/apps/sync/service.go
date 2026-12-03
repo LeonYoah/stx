@@ -58,6 +58,8 @@ type Service struct {
 	configToolClient           ConfigToolClient
 	configToolResolver         ConfigToolResolver
 	jobIDGenerator             *JobIDGenerator
+	connectionTestsOnce        gosync.Once
+	connectionTests            *connectionTestRegistry
 	agentSender                AgentCommandSender
 	executionTargetResolver    ExecutionTargetResolver
 	clusterLogProvider         ClusterLogProvider
@@ -1086,6 +1088,40 @@ func (s *Service) ValidateTask(ctx context.Context, id uint, draft *TaskDraftPay
 }
 
 func (s *Service) TestTaskConnections(ctx context.Context, id uint, draft *TaskDraftPayload) (*ValidateResult, error) {
+	prepared, err := s.prepareTaskConnectionTest(ctx, id, draft)
+	if err != nil {
+		return nil, err
+	}
+	if prepared.earlyResult != nil {
+		return prepared.earlyResult, nil
+	}
+	validateResp, err := s.configToolClient.ValidateConfig(ctx, prepared.endpoint, prepared.request)
+	if err != nil {
+		return nil, err
+	}
+	return prepared.result(validateResp), nil
+}
+
+type preparedConnectionTest struct {
+	task        *Task
+	endpoint    *ConfigToolEndpoint
+	request     *ConfigToolValidateRequest
+	earlyResult *ValidateResult
+}
+
+func (p *preparedConnectionTest) result(validateResp *ConfigToolValidateResponse) *ValidateResult {
+	return &ValidateResult{
+		Valid:        validateResp.Valid,
+		Errors:       append([]string{}, validateResp.Errors...),
+		Warnings:     append([]string{}, validateResp.Warnings...),
+		Summary:      defaultString(validateResp.Summary, "Connection test finished."),
+		Resolved:     map[string]string{"mode": string(p.task.Mode), "content_format": string(p.task.ContentFormat)},
+		DetectedVars: detectTemplateVariables(p.task.Content.String()),
+		Checks:       toValidateChecks(validateResp.Checks),
+	}
+}
+
+func (s *Service) prepareTaskConnectionTest(ctx context.Context, id uint, draft *TaskDraftPayload) (*preparedConnectionTest, error) {
 	task, err := s.getTaskForExecution(ctx, id, draft)
 	if err != nil {
 		return nil, err
@@ -1096,47 +1132,40 @@ func (s *Service) TestTaskConnections(ctx context.Context, id uint, draft *TaskD
 	if err := s.validateTargetClusterAllowed(ctx, task.ClusterID); err != nil {
 		return nil, err
 	}
+	prepared := &preparedConnectionTest{task: task}
 	req, err := s.buildConfigToolContentRequest(ctx, task, buildTaskVariableRuntime(task, ""))
 	if err != nil {
 		if errors.Is(err, ErrUndefinedTemplateVariable) {
-			return &ValidateResult{
+			prepared.earlyResult = &ValidateResult{
 				Valid:        false,
 				Errors:       []string{err.Error()},
 				Summary:      "Connection test failed: undefined template variable.",
 				Resolved:     map[string]string{"mode": string(task.Mode), "content_format": string(task.ContentFormat)},
 				DetectedVars: detectTemplateVariables(task.Content.String()),
-			}, nil
+			}
+			return prepared, nil
 		}
 		return nil, err
 	}
 	if s.configToolClient == nil || s.configToolResolver == nil {
-		return &ValidateResult{
+		prepared.earlyResult = &ValidateResult{
 			Valid:    false,
 			Errors:   []string{"sync: config tool resolver is not configured"},
 			Summary:  "Connection test failed.",
 			Resolved: map[string]string{"mode": string(task.Mode), "content_format": string(task.ContentFormat)},
-		}, nil
+		}
+		return prepared, nil
 	}
 	endpoint, err := s.configToolResolver.ResolveConfigToolEndpoint(ctx, task.ClusterID, task.Definition)
 	if err != nil {
 		return nil, err
 	}
-	validateResp, err := s.configToolClient.ValidateConfig(ctx, endpoint, &ConfigToolValidateRequest{
+	prepared.endpoint = endpoint
+	prepared.request = &ConfigToolValidateRequest{
 		ConfigToolContentRequest: *req,
 		TestConnection:           true,
-	})
-	if err != nil {
-		return nil, err
 	}
-	return &ValidateResult{
-		Valid:        validateResp.Valid,
-		Errors:       append([]string{}, validateResp.Errors...),
-		Warnings:     append([]string{}, validateResp.Warnings...),
-		Summary:      defaultString(validateResp.Summary, "Connection test finished."),
-		Resolved:     map[string]string{"mode": string(task.Mode), "content_format": string(task.ContentFormat)},
-		DetectedVars: detectTemplateVariables(task.Content.String()),
-		Checks:       toValidateChecks(validateResp.Checks),
-	}, nil
+	return prepared, nil
 }
 
 func (s *Service) BuildTaskDAG(ctx context.Context, id uint, draft *TaskDraftPayload) (*DAGResult, error) {
@@ -1196,7 +1225,12 @@ func toValidateChecks(items []ConfigToolValidationCheck) []ValidateCheck {
 			Target:        item.Target,
 			ProbeMethod:   item.ProbeMethod,
 			Status:        item.Status,
+			Severity:      item.Severity,
 			Message:       item.Message,
+			TableTotal:    item.TableTotal,
+			TableChecked:  item.TableChecked,
+			TableVerified: item.TableVerified,
+			DurationMs:    item.DurationMs,
 		})
 	}
 	return result

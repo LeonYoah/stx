@@ -18,6 +18,7 @@
 package sync
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -35,6 +36,7 @@ type ConfigToolClient interface {
 	InspectDAG(ctx context.Context, endpoint *ConfigToolEndpoint, req *ConfigToolContentRequest) (*ConfigToolDAGResponse, error)
 	InspectWebUIDAG(ctx context.Context, endpoint *ConfigToolEndpoint, req *ConfigToolContentRequest) (*ConfigToolWebUIDAGResponse, error)
 	ValidateConfig(ctx context.Context, endpoint *ConfigToolEndpoint, req *ConfigToolValidateRequest) (*ConfigToolValidateResponse, error)
+	ValidateConfigStream(ctx context.Context, endpoint *ConfigToolEndpoint, req *ConfigToolValidateRequest, onEvent func(ConfigToolValidateStreamEvent)) (*ConfigToolValidateResponse, error)
 	DeriveSourcePreview(ctx context.Context, endpoint *ConfigToolEndpoint, req *ConfigToolPreviewRequest) (*ConfigToolPreviewResponse, error)
 	DeriveTransformPreview(ctx context.Context, endpoint *ConfigToolEndpoint, req *ConfigToolPreviewRequest) (*ConfigToolPreviewResponse, error)
 	ListPlugins(ctx context.Context, endpoint *ConfigToolEndpoint, req *ConfigToolPluginListRequest) (*ConfigToolPluginListResponse, error)
@@ -282,7 +284,20 @@ type ConfigToolValidationCheck struct {
 	Target        string `json:"target"`
 	ProbeMethod   string `json:"probeMethod,omitempty"`
 	Status        string `json:"status"`
+	Severity      string `json:"severity,omitempty"`
 	Message       string `json:"message"`
+	TableTotal    int    `json:"tableTotal,omitempty"`
+	TableChecked  int    `json:"tableChecked,omitempty"`
+	TableVerified int    `json:"tableVerified,omitempty"`
+	DurationMs    int64  `json:"durationMs,omitempty"`
+}
+
+type ConfigToolValidateStreamEvent struct {
+	Type    string                      `json:"type"`
+	Nodes   []ConfigToolValidationCheck `json:"nodes,omitempty"`
+	Node    *ConfigToolValidationCheck  `json:"node,omitempty"`
+	Result  *ConfigToolValidateResponse `json:"result,omitempty"`
+	Message string                      `json:"message,omitempty"`
 }
 
 type ConfigToolValidateResponse struct {
@@ -440,6 +455,63 @@ func (c *DefaultConfigToolClient) postJSON(ctx context.Context, endpoint *Config
 		return err
 	}
 	return nil
+}
+
+func (c *DefaultConfigToolClient) ValidateConfigStream(ctx context.Context, endpoint *ConfigToolEndpoint, req *ConfigToolValidateRequest, onEvent func(ConfigToolValidateStreamEvent)) (*ConfigToolValidateResponse, error) {
+	const path = "/api/v1/config/validate/stream"
+	if endpoint == nil || strings.TrimSpace(endpoint.BaseURL) == "" {
+		return nil, fmt.Errorf("sync: config tool endpoint is required")
+	}
+	body, err := json.Marshal(req)
+	if err != nil {
+		return nil, err
+	}
+	targetURL := strings.TrimRight(strings.TrimSpace(endpoint.BaseURL), "/") + path
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+	streamClient := *c.clientForEndpoint(endpoint)
+	streamClient.Timeout = 0
+	resp, err := streamClient.Do(httpReq)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		respBody, _ := io.ReadAll(resp.Body)
+		return nil, parseConfigToolError(resp.StatusCode, path, respBody)
+	}
+	scanner := bufio.NewScanner(resp.Body)
+	scanner.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
+	for scanner.Scan() {
+		line := bytes.TrimSpace(scanner.Bytes())
+		if len(line) == 0 {
+			continue
+		}
+		var event ConfigToolValidateStreamEvent
+		if err := json.Unmarshal(line, &event); err != nil {
+			return nil, err
+		}
+		switch event.Type {
+		case "result":
+			if event.Result == nil {
+				return nil, fmt.Errorf("sync: config tool stream returned an empty result")
+			}
+			return event.Result, nil
+		case "error":
+			return nil, &ConfigToolError{StatusCode: http.StatusInternalServerError, Path: path, Message: humanizeConfigToolMessageWithStatus(http.StatusInternalServerError, path, event.Message), RawBody: string(line)}
+		default:
+			if onEvent != nil {
+				onEvent(event)
+			}
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, err
+	}
+	return nil, fmt.Errorf("sync: config tool stream ended before returning a result")
 }
 
 func parseConfigToolError(statusCode int, path string, body []byte) error {

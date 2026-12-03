@@ -4275,6 +4275,54 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/hosts/agent-endpoint": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "hosts"
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/host.AgentEndpointResponse"
+                        }
+                    }
+                }
+            },
+            "put": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "hosts"
+                ],
+                "parameters": [
+                    {
+                        "description": "Agent 接入地址覆盖配置",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/host.UpdateAgentEndpointRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/host.AgentEndpointResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/hosts/k8s/inspect-kubeconfig": {
             "post": {
                 "consumes": [
@@ -4340,8 +4388,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": true
+                            "$ref": "#/definitions/host.CreateHostResponse"
                         }
                     }
                 }
@@ -6035,6 +6082,108 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/sync/connection-tests/{testId}": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Sync"
+                ],
+                "summary": "获取后台连接测试状态",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "连接测试 ID",
+                        "name": "testId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/sync.ConnectionTestResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/sync.ConnectionTestResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/sync/connection-tests/{testId}/cancel": {
+            "post": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Sync"
+                ],
+                "summary": "取消后台连接测试",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "连接测试 ID",
+                        "name": "testId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/sync.ConnectionTestResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/sync.ConnectionTestResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/sync/connection-tests/{testId}/events/stream": {
+            "get": {
+                "produces": [
+                    "text/event-stream"
+                ],
+                "tags": [
+                    "Sync"
+                ],
+                "summary": "订阅后台连接测试进度",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "连接测试 ID",
+                        "name": "testId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "SSE 事件流",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/sync.ConnectionTestResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/sync/engine-events/{cluster_id}": {
             "post": {
                 "consumes": [
@@ -6199,6 +6348,101 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/sync/job-cleanup-settings": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Sync"
+                ],
+                "summary": "获取作业实例自动清理设置",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/sync.JobCleanupSettingsResponse"
+                        }
+                    }
+                }
+            },
+            "put": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Sync"
+                ],
+                "summary": "更新作业实例自动清理设置",
+                "parameters": [
+                    {
+                        "description": "清理设置",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/sync.UpdateJobCleanupSettingsRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/sync.JobCleanupSettingsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/sync.JobCleanupSettingsResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/sync/job-cleanup/run": {
+            "post": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Sync"
+                ],
+                "summary": "立即执行或试算作业实例清理",
+                "parameters": [
+                    {
+                        "description": "dry_run=true 时只试算",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/sync.RunJobCleanupRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/sync.JobCleanupRunResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/sync.JobCleanupRunResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/sync/jobs": {
             "get": {
                 "produces": [
@@ -6331,6 +6575,45 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/sync/jobs/batch-delete": {
+            "post": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Sync"
+                ],
+                "summary": "批量删除已结束的作业实例",
+                "parameters": [
+                    {
+                        "description": "作业实例 ID 列表",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/sync.DeleteJobsRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/sync.DeleteJobsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/sync.DeleteJobsResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/sync/jobs/cancel-by-ref": {
             "post": {
                 "consumes": [
@@ -6371,140 +6654,6 @@ const docTemplate = `{
                         "description": "Conflict",
                         "schema": {
                             "$ref": "#/definitions/sync.JobResponse"
-                        }
-                    }
-                }
-            }
-        },
-        "/api/v1/sync/job-cleanup-settings": {
-            "get": {
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "Sync"
-                ],
-                "summary": "获取作业实例自动清理设置",
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/sync.JobCleanupSettingsResponse"
-                        }
-                    }
-                }
-            },
-            "put": {
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "Sync"
-                ],
-                "summary": "更新作业实例自动清理设置",
-                "parameters": [
-                    {
-                        "description": "清理设置",
-                        "name": "request",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/sync.UpdateJobCleanupSettingsRequest"
-                        }
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/sync.JobCleanupSettingsResponse"
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
-                        "schema": {
-                            "$ref": "#/definitions/sync.JobCleanupSettingsResponse"
-                        }
-                    }
-                }
-            }
-        },
-        "/api/v1/sync/job-cleanup/run": {
-            "post": {
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "Sync"
-                ],
-                "summary": "立即执行或试算作业实例清理",
-                "parameters": [
-                    {
-                        "description": "dry_run=true 时只试算",
-                        "name": "request",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/sync.RunJobCleanupRequest"
-                        }
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/sync.JobCleanupRunResponse"
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
-                        "schema": {
-                            "$ref": "#/definitions/sync.JobCleanupRunResponse"
-                        }
-                    }
-                }
-            }
-        },
-        "/api/v1/sync/jobs/batch-delete": {
-            "post": {
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "Sync"
-                ],
-                "summary": "批量删除已结束的作业实例",
-                "parameters": [
-                    {
-                        "description": "作业实例 ID 列表",
-                        "name": "request",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/sync.DeleteJobsRequest"
-                        }
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/sync.DeleteJobsResponse"
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
-                        "schema": {
-                            "$ref": "#/definitions/sync.DeleteJobsResponse"
                         }
                     }
                 }
@@ -7222,6 +7371,63 @@ const docTemplate = `{
                         "description": "Service Unavailable",
                         "schema": {
                             "$ref": "#/definitions/sync.TaskAlertResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/sync/tasks/{id}/connection-tests": {
+            "post": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Sync"
+                ],
+                "summary": "启动同步任务后台连接测试",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "任务 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "草稿内容",
+                        "name": "request",
+                        "in": "body",
+                        "schema": {
+                            "$ref": "#/definitions/sync.TaskActionRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/sync.ConnectionTestResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/sync.ConnectionTestResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/sync.ConnectionTestResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/sync.ConnectionTestResponse"
                         }
                     }
                 }
@@ -8456,14 +8662,20 @@ const docTemplate = `{
                 "process_not_running",
                 "member_split_brain",
                 "engine_not_ready",
-                "proxy_unhealthy"
+                "proxy_unhealthy",
+                "k8s_pods_starting",
+                "k8s_pods_not_ready",
+                "k8s_boot_failed"
             ],
             "x-enum-varnames": [
                 "ClusterHealthReasonNodeOffline",
                 "ClusterHealthReasonProcessNotRunning",
                 "ClusterHealthReasonMemberSplitBrain",
                 "ClusterHealthReasonEngineNotReady",
-                "ClusterHealthReasonProxyUnhealthy"
+                "ClusterHealthReasonProxyUnhealthy",
+                "ClusterHealthReasonK8sPodsStarting",
+                "ClusterHealthReasonK8sPodsNotReady",
+                "ClusterHealthReasonK8sBootFailed"
             ]
         },
         "cluster.ClusterInfo": {
@@ -12093,6 +12305,99 @@ const docTemplate = `{
                 }
             }
         },
+        "host.AgentEndpointExposeCommands": {
+            "type": "object",
+            "properties": {
+                "load_balancer": {
+                    "type": "string"
+                },
+                "node_port": {
+                    "type": "string"
+                }
+            }
+        },
+        "host.AgentEndpointResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/host.AgentEndpointStatus"
+                },
+                "error_msg": {
+                    "type": "string"
+                }
+            }
+        },
+        "host.AgentEndpointStatus": {
+            "type": "object",
+            "properties": {
+                "expose_commands": {
+                    "$ref": "#/definitions/host.AgentEndpointExposeCommands"
+                },
+                "grpc_addr": {
+                    "type": "string"
+                },
+                "grpc_exposed": {
+                    "type": "boolean"
+                },
+                "grpc_source": {
+                    "type": "string"
+                },
+                "helm_release": {
+                    "type": "string"
+                },
+                "http_cluster_internal": {
+                    "type": "boolean"
+                },
+                "http_source": {
+                    "type": "string"
+                },
+                "http_url": {
+                    "type": "string"
+                },
+                "in_kubernetes": {
+                    "type": "boolean"
+                },
+                "namespace": {
+                    "type": "string"
+                },
+                "needs_setup": {
+                    "type": "boolean"
+                },
+                "override_grpc_addr": {
+                    "type": "string"
+                },
+                "override_http_url": {
+                    "type": "string"
+                },
+                "service_load_balancer": {
+                    "type": "string"
+                },
+                "service_name": {
+                    "type": "string"
+                },
+                "service_node_port": {
+                    "type": "integer"
+                },
+                "service_port": {
+                    "type": "integer"
+                },
+                "service_probe_error": {
+                    "type": "string"
+                },
+                "service_type": {
+                    "type": "string"
+                },
+                "suggested_http_url": {
+                    "type": "string"
+                },
+                "warnings": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
         "host.AgentStatus": {
             "type": "string",
             "enum": [
@@ -12208,6 +12513,9 @@ const docTemplate = `{
                     "properties": {
                         "command": {
                             "type": "string"
+                        },
+                        "endpoint": {
+                            "$ref": "#/definitions/host.AgentEndpointStatus"
                         }
                     }
                 },
@@ -12424,6 +12732,17 @@ const docTemplate = `{
                     }
                 },
                 "error_msg": {
+                    "type": "string"
+                }
+            }
+        },
+        "host.UpdateAgentEndpointRequest": {
+            "type": "object",
+            "properties": {
+                "external_url": {
+                    "type": "string"
+                },
+                "grpc_addr": {
                     "type": "string"
                 }
             }
@@ -12921,6 +13240,71 @@ const docTemplate = `{
                 }
             }
         },
+        "k8s.ApplicationJobOverrides": {
+            "type": "object",
+            "properties": {
+                "active_deadline_seconds": {
+                    "type": "integer"
+                },
+                "env": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/k8s.ApplicationEnvVar"
+                    }
+                },
+                "master_cpu_cores": {
+                    "type": "integer"
+                },
+                "master_http_port": {
+                    "type": "integer"
+                },
+                "master_memory_mb": {
+                    "type": "integer"
+                },
+                "master_node_selector": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "node_selector": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "retention_seconds": {
+                    "type": "integer"
+                },
+                "startup_timeout_millis": {
+                    "type": "integer"
+                },
+                "tolerations": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/k8s.ApplicationToleration"
+                    }
+                },
+                "worker_count": {
+                    "type": "integer"
+                },
+                "worker_cpu_cores": {
+                    "type": "integer"
+                },
+                "worker_memory_mb": {
+                    "type": "integer"
+                },
+                "worker_node_selector": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "worker_slots": {
+                    "type": "integer"
+                }
+            }
+        },
         "k8s.ApplicationToleration": {
             "type": "object",
             "properties": {
@@ -13362,6 +13746,12 @@ const docTemplate = `{
                     "description": "依赖总数 / Total dependencies",
                     "type": "integer"
                 },
+                "dependency_failures": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/plugin.PluginDependencyFailure"
+                    }
+                },
                 "downloaded_bytes": {
                     "description": "已下载字节 / Downloaded bytes",
                     "type": "integer"
@@ -13690,6 +14080,13 @@ const docTemplate = `{
                         "$ref": "#/definitions/plugin.PluginDependency"
                     }
                 },
+                "dependency_failures": {
+                    "description": "下载失败的依赖列表 / Dependencies that failed to download",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/plugin.PluginDependencyFailure"
+                    }
+                },
                 "downloaded_at": {
                     "description": "下载时间 / Downloaded at",
                     "type": "string"
@@ -13697,6 +14094,10 @@ const docTemplate = `{
                 "name": {
                     "description": "插件名称 / Plugin name",
                     "type": "string"
+                },
+                "requires_profile_selection": {
+                    "description": "是否必须显式选择场景画像 / Whether explicit profile selection is required",
+                    "type": "boolean"
                 },
                 "selected_profile_keys": {
                     "description": "选中的画像 / Selected profiles",
@@ -13808,6 +14209,9 @@ const docTemplate = `{
                     "description": "插件名称 / Plugin name",
                     "type": "string"
                 },
+                "requires_profile_selection": {
+                    "type": "boolean"
+                },
                 "version": {
                     "description": "版本号（与 SeaTunnel 主版本一致）/ Version",
                     "type": "string"
@@ -13863,6 +14267,9 @@ const docTemplate = `{
                             "$ref": "#/definitions/plugin.PluginDependencySource"
                         }
                     ]
+                },
+                "source_url": {
+                    "type": "string"
                 },
                 "target_dir": {
                     "description": "目标目录 (connectors/、lib/ 或 plugins/\u003cmapping\u003e) / Target directory",
@@ -13928,6 +14335,26 @@ const docTemplate = `{
                 },
                 "version": {
                     "description": "版本号 / Version",
+                    "type": "string"
+                }
+            }
+        },
+        "plugin.PluginDependencyFailure": {
+            "type": "object",
+            "properties": {
+                "artifact_id": {
+                    "type": "string"
+                },
+                "error": {
+                    "type": "string"
+                },
+                "group_id": {
+                    "type": "string"
+                },
+                "target_dir": {
+                    "type": "string"
+                },
+                "version": {
                     "type": "string"
                 }
             }
@@ -14189,125 +14616,65 @@ const docTemplate = `{
                 }
             }
         },
-        "sync.JobCleanupRunResponse": {
+        "sync.ConnectionTestResponse": {
             "type": "object",
             "properties": {
                 "data": {
-                    "$ref": "#/definitions/sync.JobCleanupRunResult"
+                    "$ref": "#/definitions/sync.ConnectionTestSnapshot"
                 },
                 "error_msg": {
                     "type": "string"
                 }
             }
         },
-        "sync.JobCleanupRunResult": {
+        "sync.ConnectionTestSnapshot": {
             "type": "object",
             "properties": {
-                "by_reason": {
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "integer"
+                "error": {
+                    "type": "string"
+                },
+                "finished_at": {
+                    "type": "string"
+                },
+                "nodes": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/sync.ValidateCheck"
                     }
                 },
-                "deleted": {
-                    "type": "integer"
+                "result": {
+                    "$ref": "#/definitions/sync.ValidateResult"
                 },
-                "dry_run": {
-                    "type": "boolean"
-                },
-                "matched": {
-                    "type": "integer"
-                },
-                "truncated": {
-                    "type": "boolean"
-                }
-            }
-        },
-        "sync.JobCleanupSettings": {
-            "type": "object",
-            "properties": {
-                "canceled_retention_days": {
-                    "type": "integer"
-                },
-                "enabled": {
-                    "type": "boolean"
-                },
-                "failed_retention_days": {
-                    "type": "integer"
-                },
-                "last_run_at": {
+                "started_at": {
                     "type": "string"
                 },
-                "last_run_deleted": {
+                "status": {
+                    "$ref": "#/definitions/sync.ConnectionTestStatus"
+                },
+                "task_id": {
                     "type": "integer"
                 },
-                "max_instances_per_task": {
-                    "type": "integer"
-                },
-                "min_keep_per_task": {
-                    "type": "integer"
-                },
-                "preview_retention_days": {
-                    "type": "integer"
-                },
-                "retention_days": {
-                    "type": "integer"
-                },
-                "success_retention_days": {
-                    "type": "integer"
-                },
-                "updated_at": {
+                "test_id": {
                     "type": "string"
                 }
             }
         },
-        "sync.JobCleanupSettingsResponse": {
-            "type": "object",
-            "properties": {
-                "data": {
-                    "$ref": "#/definitions/sync.JobCleanupSettings"
-                },
-                "error_msg": {
-                    "type": "string"
-                }
-            }
-        },
-        "sync.RunJobCleanupRequest": {
-            "type": "object",
-            "properties": {
-                "dry_run": {
-                    "type": "boolean"
-                }
-            }
-        },
-        "sync.UpdateJobCleanupSettingsRequest": {
-            "type": "object",
-            "properties": {
-                "canceled_retention_days": {
-                    "type": "integer"
-                },
-                "enabled": {
-                    "type": "boolean"
-                },
-                "failed_retention_days": {
-                    "type": "integer"
-                },
-                "max_instances_per_task": {
-                    "type": "integer"
-                },
-                "min_keep_per_task": {
-                    "type": "integer"
-                },
-                "preview_retention_days": {
-                    "type": "integer"
-                },
-                "retention_days": {
-                    "type": "integer"
-                },
-                "success_retention_days": {
-                    "type": "integer"
-                }
-            }
+        "sync.ConnectionTestStatus": {
+            "type": "string",
+            "enum": [
+                "running",
+                "cancel_requested",
+                "succeeded",
+                "failed",
+                "cancelled"
+            ],
+            "x-enum-varnames": [
+                "ConnectionTestStatusRunning",
+                "ConnectionTestStatusCancelRequested",
+                "ConnectionTestStatusSucceeded",
+                "ConnectionTestStatusFailed",
+                "ConnectionTestStatusCancelled"
+            ]
         },
         "sync.DeleteJobsRequest": {
             "type": "object",
@@ -15095,6 +15462,95 @@ const docTemplate = `{
                 }
             }
         },
+        "sync.JobCleanupRunResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/sync.JobCleanupRunResult"
+                },
+                "error_msg": {
+                    "type": "string"
+                }
+            }
+        },
+        "sync.JobCleanupRunResult": {
+            "type": "object",
+            "properties": {
+                "by_reason": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "integer"
+                    }
+                },
+                "deleted": {
+                    "type": "integer"
+                },
+                "dry_run": {
+                    "type": "boolean"
+                },
+                "matched": {
+                    "type": "integer"
+                },
+                "truncated": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "sync.JobCleanupSettings": {
+            "type": "object",
+            "properties": {
+                "canceled_retention_days": {
+                    "type": "integer"
+                },
+                "default_days": {
+                    "type": "integer"
+                },
+                "enabled": {
+                    "type": "boolean"
+                },
+                "failed_retention_days": {
+                    "type": "integer"
+                },
+                "follow_default_days": {
+                    "type": "boolean"
+                },
+                "last_run_at": {
+                    "type": "string"
+                },
+                "last_run_deleted": {
+                    "type": "integer"
+                },
+                "max_instances_per_task": {
+                    "type": "integer"
+                },
+                "min_keep_per_task": {
+                    "type": "integer"
+                },
+                "preview_retention_days": {
+                    "type": "integer"
+                },
+                "retention_days": {
+                    "type": "integer"
+                },
+                "success_retention_days": {
+                    "type": "integer"
+                },
+                "updated_at": {
+                    "type": "string"
+                }
+            }
+        },
+        "sync.JobCleanupSettingsResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/sync.JobCleanupSettings"
+                },
+                "error_msg": {
+                    "type": "string"
+                }
+            }
+        },
         "sync.JobDeleteFailure": {
             "type": "object",
             "properties": {
@@ -15148,6 +15604,12 @@ const docTemplate = `{
                 "attach_generation": {
                     "description": "AttachGeneration 在同一 external_ref 被 CLI 接管时递增，用来忽略过期停止请求。\nAttachGeneration increments when another CLI attaches to the same external_ref so stale cancel requests are ignored.",
                     "type": "integer"
+                },
+                "can_delete": {
+                    "type": "boolean"
+                },
+                "can_force_stop": {
+                    "type": "boolean"
                 },
                 "can_recover": {
                     "type": "boolean"
@@ -15710,6 +16172,14 @@ const docTemplate = `{
                 }
             }
         },
+        "sync.RunJobCleanupRequest": {
+            "type": "object",
+            "properties": {
+                "dry_run": {
+                    "type": "boolean"
+                }
+            }
+        },
         "sync.RunType": {
             "type": "string",
             "enum": [
@@ -15838,6 +16308,32 @@ const docTemplate = `{
                 "TaskAccessLevelPublicEditable"
             ]
         },
+        "sync.TaskActionRequest": {
+            "type": "object",
+            "properties": {
+                "application_overrides": {
+                    "$ref": "#/definitions/k8s.ApplicationJobOverrides"
+                },
+                "close_job": {
+                    "type": "boolean"
+                },
+                "draft": {
+                    "$ref": "#/definitions/sync.TaskDraftPayload"
+                },
+                "external_ref": {
+                    "type": "string"
+                },
+                "schedule_time": {
+                    "type": "string"
+                },
+                "variables": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
         "sync.TaskAlertRequest": {
             "type": "object",
             "properties": {
@@ -15888,6 +16384,38 @@ const docTemplate = `{
                     "$ref": "#/definitions/syncalert.TaskConfig"
                 },
                 "error_msg": {
+                    "type": "string"
+                }
+            }
+        },
+        "sync.TaskDraftPayload": {
+            "type": "object",
+            "properties": {
+                "cluster_id": {
+                    "type": "integer"
+                },
+                "content": {
+                    "type": "string"
+                },
+                "content_format": {
+                    "type": "string"
+                },
+                "definition": {
+                    "$ref": "#/definitions/sync.JSONMap"
+                },
+                "description": {
+                    "type": "string"
+                },
+                "engine_version": {
+                    "type": "string"
+                },
+                "job_name": {
+                    "type": "string"
+                },
+                "mode": {
+                    "type": "string"
+                },
+                "name": {
                     "type": "string"
                 }
             }
@@ -15997,6 +16525,38 @@ const docTemplate = `{
                 }
             }
         },
+        "sync.UpdateJobCleanupSettingsRequest": {
+            "type": "object",
+            "properties": {
+                "canceled_retention_days": {
+                    "type": "integer"
+                },
+                "enabled": {
+                    "type": "boolean"
+                },
+                "failed_retention_days": {
+                    "type": "integer"
+                },
+                "follow_default_days": {
+                    "type": "boolean"
+                },
+                "max_instances_per_task": {
+                    "type": "integer"
+                },
+                "min_keep_per_task": {
+                    "type": "integer"
+                },
+                "preview_retention_days": {
+                    "type": "integer"
+                },
+                "retention_days": {
+                    "type": "integer"
+                },
+                "success_retention_days": {
+                    "type": "integer"
+                }
+            }
+        },
         "sync.UpdateTaskPermissionsRequest": {
             "type": "object",
             "properties": {
@@ -16011,6 +16571,94 @@ const docTemplate = `{
                 },
                 "is_public": {
                     "type": "boolean"
+                }
+            }
+        },
+        "sync.ValidateCheck": {
+            "type": "object",
+            "properties": {
+                "connector_type": {
+                    "type": "string"
+                },
+                "duration_ms": {
+                    "type": "integer"
+                },
+                "kind": {
+                    "type": "string"
+                },
+                "message": {
+                    "type": "string"
+                },
+                "node_id": {
+                    "type": "string"
+                },
+                "probe_method": {
+                    "type": "string"
+                },
+                "severity": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string"
+                },
+                "table_checked": {
+                    "type": "integer"
+                },
+                "table_total": {
+                    "type": "integer"
+                },
+                "table_verified": {
+                    "type": "integer"
+                },
+                "target": {
+                    "type": "string"
+                }
+            }
+        },
+        "sync.ValidateResult": {
+            "type": "object",
+            "properties": {
+                "checks": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/sync.ValidateCheck"
+                    }
+                },
+                "detected_files": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "detected_vars": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "errors": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "resolved": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "summary": {
+                    "type": "string"
+                },
+                "valid": {
+                    "type": "boolean"
+                },
+                "warnings": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 }
             }
         },

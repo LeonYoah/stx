@@ -920,6 +920,7 @@ func Serve() {
 					syncTaskRouter.DELETE("/:id/versions/:versionId", syncHandler.DeleteTaskVersion)
 					syncTaskRouter.POST("/:id/validate", syncHandler.ValidateTask)
 					syncTaskRouter.POST("/:id/test-connections", syncHandler.TestTaskConnections)
+					syncTaskRouter.POST("/:id/connection-tests", syncHandler.StartTaskConnectionTest)
 					syncTaskRouter.POST("/:id/dag", syncHandler.GetTaskDAG)
 					syncTaskRouter.POST("/:id/preview", syncHandler.PreviewTask)
 					syncTaskRouter.POST("/:id/preview/sink-savemode", syncHandler.PreviewSinkSaveMode)
@@ -930,6 +931,9 @@ func Serve() {
 					syncTaskRouter.POST("/:id/dolphin/unbind", syncHandler.UnbindDolphin)
 				}
 
+				syncRouter.GET("/connection-tests/:testId", syncHandler.GetConnectionTest)
+				syncRouter.GET("/connection-tests/:testId/events/stream", syncHandler.StreamConnectionTestEvents)
+				syncRouter.POST("/connection-tests/:testId/cancel", syncHandler.CancelConnectionTest)
 				syncSchedulerRouter := syncRouter.Group("/scheduler-connections")
 				{
 					syncSchedulerRouter.GET("", syncHandler.ListSchedulerConnections)

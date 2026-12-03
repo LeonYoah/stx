@@ -45,6 +45,8 @@ type stubConfigToolClient struct {
 	lastDAGReq   *ConfigToolContentRequest
 	lastWebUIReq *ConfigToolContentRequest
 	lastValidReq *ConfigToolValidateRequest
+	streamEvents []ConfigToolValidateStreamEvent
+	streamBlock  chan struct{}
 }
 
 func (s *stubConfigToolClient) InspectDAG(ctx context.Context, endpoint *ConfigToolEndpoint, req *ConfigToolContentRequest) (*ConfigToolDAGResponse, error) {
@@ -59,6 +61,21 @@ func (s *stubConfigToolClient) InspectWebUIDAG(ctx context.Context, endpoint *Co
 
 func (s *stubConfigToolClient) ValidateConfig(ctx context.Context, endpoint *ConfigToolEndpoint, req *ConfigToolValidateRequest) (*ConfigToolValidateResponse, error) {
 	s.lastValidReq = req
+	return s.validateResp, s.validateErr
+}
+
+func (s *stubConfigToolClient) ValidateConfigStream(ctx context.Context, endpoint *ConfigToolEndpoint, req *ConfigToolValidateRequest, onEvent func(ConfigToolValidateStreamEvent)) (*ConfigToolValidateResponse, error) {
+	s.lastValidReq = req
+	for _, event := range s.streamEvents {
+		onEvent(event)
+	}
+	if s.streamBlock != nil {
+		select {
+		case <-s.streamBlock:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
 	return s.validateResp, s.validateErr
 }
 

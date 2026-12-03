@@ -628,6 +628,9 @@ definitions:
     - member_split_brain
     - engine_not_ready
     - proxy_unhealthy
+    - k8s_pods_starting
+    - k8s_pods_not_ready
+    - k8s_boot_failed
     type: string
     x-enum-varnames:
     - ClusterHealthReasonNodeOffline
@@ -635,6 +638,9 @@ definitions:
     - ClusterHealthReasonMemberSplitBrain
     - ClusterHealthReasonEngineNotReady
     - ClusterHealthReasonProxyUnhealthy
+    - ClusterHealthReasonK8sPodsStarting
+    - ClusterHealthReasonK8sPodsNotReady
+    - ClusterHealthReasonK8sBootFailed
   cluster.ClusterInfo:
     properties:
       auto_registered:
@@ -3143,6 +3149,67 @@ definitions:
       error_msg:
         type: string
     type: object
+  host.AgentEndpointExposeCommands:
+    properties:
+      load_balancer:
+        type: string
+      node_port:
+        type: string
+    type: object
+  host.AgentEndpointResponse:
+    properties:
+      data:
+        $ref: '#/definitions/host.AgentEndpointStatus'
+      error_msg:
+        type: string
+    type: object
+  host.AgentEndpointStatus:
+    properties:
+      expose_commands:
+        $ref: '#/definitions/host.AgentEndpointExposeCommands'
+      grpc_addr:
+        type: string
+      grpc_exposed:
+        type: boolean
+      grpc_source:
+        type: string
+      helm_release:
+        type: string
+      http_cluster_internal:
+        type: boolean
+      http_source:
+        type: string
+      http_url:
+        type: string
+      in_kubernetes:
+        type: boolean
+      namespace:
+        type: string
+      needs_setup:
+        type: boolean
+      override_grpc_addr:
+        type: string
+      override_http_url:
+        type: string
+      service_load_balancer:
+        type: string
+      service_name:
+        type: string
+      service_node_port:
+        type: integer
+      service_port:
+        type: integer
+      service_probe_error:
+        type: string
+      service_type:
+        type: string
+      suggested_http_url:
+        type: string
+      warnings:
+        items:
+          type: string
+        type: array
+    type: object
   host.AgentStatus:
     enum:
     - not_installed
@@ -3221,6 +3288,8 @@ definitions:
         properties:
           command:
             type: string
+          endpoint:
+            $ref: '#/definitions/host.AgentEndpointStatus'
         type: object
       error_msg:
         type: string
@@ -3366,6 +3435,13 @@ definitions:
             type: integer
         type: object
       error_msg:
+        type: string
+    type: object
+  host.UpdateAgentEndpointRequest:
+    properties:
+      external_url:
+        type: string
+      grpc_addr:
         type: string
     type: object
   host.UpdateHostRequest:
@@ -3695,6 +3771,49 @@ definitions:
       value:
         type: string
     type: object
+  k8s.ApplicationJobOverrides:
+    properties:
+      active_deadline_seconds:
+        type: integer
+      env:
+        items:
+          $ref: '#/definitions/k8s.ApplicationEnvVar'
+        type: array
+      master_cpu_cores:
+        type: integer
+      master_http_port:
+        type: integer
+      master_memory_mb:
+        type: integer
+      master_node_selector:
+        additionalProperties:
+          type: string
+        type: object
+      node_selector:
+        additionalProperties:
+          type: string
+        type: object
+      retention_seconds:
+        type: integer
+      startup_timeout_millis:
+        type: integer
+      tolerations:
+        items:
+          $ref: '#/definitions/k8s.ApplicationToleration'
+        type: array
+      worker_count:
+        type: integer
+      worker_cpu_cores:
+        type: integer
+      worker_memory_mb:
+        type: integer
+      worker_node_selector:
+        additionalProperties:
+          type: string
+        type: object
+      worker_slots:
+        type: integer
+    type: object
   k8s.ApplicationToleration:
     properties:
       effect:
@@ -3999,6 +4118,10 @@ definitions:
       dependency_count:
         description: 依赖总数 / Total dependencies
         type: integer
+      dependency_failures:
+        items:
+          $ref: '#/definitions/plugin.PluginDependencyFailure'
+        type: array
       downloaded_bytes:
         description: 已下载字节 / Downloaded bytes
         type: integer
@@ -4223,12 +4346,20 @@ definitions:
         items:
           $ref: '#/definitions/plugin.PluginDependency'
         type: array
+      dependency_failures:
+        description: 下载失败的依赖列表 / Dependencies that failed to download
+        items:
+          $ref: '#/definitions/plugin.PluginDependencyFailure'
+        type: array
       downloaded_at:
         description: 下载时间 / Downloaded at
         type: string
       name:
         description: 插件名称 / Plugin name
         type: string
+      requires_profile_selection:
+        description: 是否必须显式选择场景画像 / Whether explicit profile selection is required
+        type: boolean
       selected_profile_keys:
         description: 选中的画像 / Selected profiles
         items:
@@ -4305,6 +4436,8 @@ definitions:
       name:
         description: 插件名称 / Plugin name
         type: string
+      requires_profile_selection:
+        type: boolean
       version:
         description: 版本号（与 SeaTunnel 主版本一致）/ Version
         type: string
@@ -4349,6 +4482,8 @@ definitions:
         allOf:
         - $ref: '#/definitions/plugin.PluginDependencySource'
         description: 依赖来源 / Dependency source
+      source_url:
+        type: string
       target_dir:
         description: 目标目录 (connectors/、lib/ 或 plugins/<mapping>) / Target directory
         type: string
@@ -4394,6 +4529,19 @@ definitions:
         type: string
       version:
         description: 版本号 / Version
+        type: string
+    type: object
+  plugin.PluginDependencyFailure:
+    properties:
+      artifact_id:
+        type: string
+      error:
+        type: string
+      group_id:
+        type: string
+      target_dir:
+        type: string
+      version:
         type: string
     type: object
   plugin.PluginDependencySource:
@@ -4592,6 +4740,77 @@ definitions:
         type: integer
       external_ref:
         type: string
+    type: object
+  sync.ConnectionTestResponse:
+    properties:
+      data:
+        $ref: '#/definitions/sync.ConnectionTestSnapshot'
+      error_msg:
+        type: string
+    type: object
+  sync.ConnectionTestSnapshot:
+    properties:
+      error:
+        type: string
+      finished_at:
+        type: string
+      nodes:
+        items:
+          $ref: '#/definitions/sync.ValidateCheck'
+        type: array
+      result:
+        $ref: '#/definitions/sync.ValidateResult'
+      started_at:
+        type: string
+      status:
+        $ref: '#/definitions/sync.ConnectionTestStatus'
+      task_id:
+        type: integer
+      test_id:
+        type: string
+    type: object
+  sync.ConnectionTestStatus:
+    enum:
+    - running
+    - cancel_requested
+    - succeeded
+    - failed
+    - cancelled
+    type: string
+    x-enum-varnames:
+    - ConnectionTestStatusRunning
+    - ConnectionTestStatusCancelRequested
+    - ConnectionTestStatusSucceeded
+    - ConnectionTestStatusFailed
+    - ConnectionTestStatusCancelled
+  sync.DeleteJobsRequest:
+    properties:
+      ids:
+        items:
+          type: integer
+        type: array
+    type: object
+  sync.DeleteJobsResponse:
+    properties:
+      data:
+        $ref: '#/definitions/sync.DeleteJobsResult'
+      error_msg:
+        type: string
+    type: object
+  sync.DeleteJobsResult:
+    properties:
+      deleted:
+        items:
+          type: integer
+        type: array
+      failed:
+        items:
+          $ref: '#/definitions/sync.JobDeleteFailure'
+        type: array
+      skipped:
+        items:
+          $ref: '#/definitions/sync.JobDeleteSkip'
+        type: array
     type: object
   sync.DolphinBuiltinSchedule:
     properties:
@@ -5095,6 +5314,78 @@ definitions:
       weeks:
         type: integer
     type: object
+  sync.JobCleanupRunResponse:
+    properties:
+      data:
+        $ref: '#/definitions/sync.JobCleanupRunResult'
+      error_msg:
+        type: string
+    type: object
+  sync.JobCleanupRunResult:
+    properties:
+      by_reason:
+        additionalProperties:
+          type: integer
+        type: object
+      deleted:
+        type: integer
+      dry_run:
+        type: boolean
+      matched:
+        type: integer
+      truncated:
+        type: boolean
+    type: object
+  sync.JobCleanupSettings:
+    properties:
+      canceled_retention_days:
+        type: integer
+      default_days:
+        type: integer
+      enabled:
+        type: boolean
+      failed_retention_days:
+        type: integer
+      follow_default_days:
+        type: boolean
+      last_run_at:
+        type: string
+      last_run_deleted:
+        type: integer
+      max_instances_per_task:
+        type: integer
+      min_keep_per_task:
+        type: integer
+      preview_retention_days:
+        type: integer
+      retention_days:
+        type: integer
+      success_retention_days:
+        type: integer
+      updated_at:
+        type: string
+    type: object
+  sync.JobCleanupSettingsResponse:
+    properties:
+      data:
+        $ref: '#/definitions/sync.JobCleanupSettings'
+      error_msg:
+        type: string
+    type: object
+  sync.JobDeleteFailure:
+    properties:
+      id:
+        type: integer
+      message:
+        type: string
+    type: object
+  sync.JobDeleteSkip:
+    properties:
+      id:
+        type: integer
+      reason:
+        type: string
+    type: object
   sync.JobEventListResponse:
     properties:
       data:
@@ -5118,6 +5409,10 @@ definitions:
           AttachGeneration 在同一 external_ref 被 CLI 接管时递增，用来忽略过期停止请求。
           AttachGeneration increments when another CLI attaches to the same external_ref so stale cancel requests are ignored.
         type: integer
+      can_delete:
+        type: boolean
+      can_force_stop:
+        type: boolean
       can_recover:
         type: boolean
       can_stop:
@@ -5537,6 +5832,11 @@ definitions:
       vertex_id:
         type: integer
     type: object
+  sync.RunJobCleanupRequest:
+    properties:
+      dry_run:
+        type: boolean
+    type: object
   sync.RunType:
     enum:
     - preview
@@ -5627,6 +5927,23 @@ definitions:
     - TaskAccessLevelPrivate
     - TaskAccessLevelPublicReadOnly
     - TaskAccessLevelPublicEditable
+  sync.TaskActionRequest:
+    properties:
+      application_overrides:
+        $ref: '#/definitions/k8s.ApplicationJobOverrides'
+      close_job:
+        type: boolean
+      draft:
+        $ref: '#/definitions/sync.TaskDraftPayload'
+      external_ref:
+        type: string
+      schedule_time:
+        type: string
+      variables:
+        additionalProperties:
+          type: string
+        type: object
+    type: object
   sync.TaskAlertRequest:
     properties:
       cdc_delay_duration_minutes:
@@ -5669,6 +5986,27 @@ definitions:
       data:
         $ref: '#/definitions/syncalert.TaskConfig'
       error_msg:
+        type: string
+    type: object
+  sync.TaskDraftPayload:
+    properties:
+      cluster_id:
+        type: integer
+      content:
+        type: string
+      content_format:
+        type: string
+      definition:
+        $ref: '#/definitions/sync.JSONMap'
+      description:
+        type: string
+      engine_version:
+        type: string
+      job_name:
+        type: string
+      mode:
+        type: string
+      name:
         type: string
     type: object
   sync.TaskPermissions:
@@ -5742,6 +6080,27 @@ definitions:
       stx_callback_url:
         type: string
     type: object
+  sync.UpdateJobCleanupSettingsRequest:
+    properties:
+      canceled_retention_days:
+        type: integer
+      enabled:
+        type: boolean
+      failed_retention_days:
+        type: integer
+      follow_default_days:
+        type: boolean
+      max_instances_per_task:
+        type: integer
+      min_keep_per_task:
+        type: integer
+      preview_retention_days:
+        type: integer
+      retention_days:
+        type: integer
+      success_retention_days:
+        type: integer
+    type: object
   sync.UpdateTaskPermissionsRequest:
     properties:
       access_level:
@@ -5752,6 +6111,64 @@ definitions:
         type: array
       is_public:
         type: boolean
+    type: object
+  sync.ValidateCheck:
+    properties:
+      connector_type:
+        type: string
+      duration_ms:
+        type: integer
+      kind:
+        type: string
+      message:
+        type: string
+      node_id:
+        type: string
+      probe_method:
+        type: string
+      severity:
+        type: string
+      status:
+        type: string
+      table_checked:
+        type: integer
+      table_total:
+        type: integer
+      table_verified:
+        type: integer
+      target:
+        type: string
+    type: object
+  sync.ValidateResult:
+    properties:
+      checks:
+        items:
+          $ref: '#/definitions/sync.ValidateCheck'
+        type: array
+      detected_files:
+        items:
+          type: string
+        type: array
+      detected_vars:
+        items:
+          type: string
+        type: array
+      errors:
+        items:
+          type: string
+        type: array
+      resolved:
+        additionalProperties:
+          type: string
+        type: object
+      summary:
+        type: string
+      valid:
+        type: boolean
+      warnings:
+        items:
+          type: string
+        type: array
     type: object
   syncalert.TaskConfig:
     properties:
@@ -8920,6 +9337,36 @@ paths:
       summary: 测试 K8s 主机连通性与 RBAC / Test kubernetes host connectivity and RBAC
       tags:
       - hosts
+  /api/v1/hosts/agent-endpoint:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/host.AgentEndpointResponse'
+      tags:
+      - hosts
+    put:
+      consumes:
+      - application/json
+      parameters:
+      - description: Agent 接入地址覆盖配置
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/host.UpdateAgentEndpointRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/host.AgentEndpointResponse'
+      tags:
+      - hosts
   /api/v1/hosts/k8s/inspect-kubeconfig:
     post:
       consumes:
@@ -8962,8 +9409,7 @@ paths:
         "200":
           description: OK
           schema:
-            additionalProperties: true
-            type: object
+            $ref: '#/definitions/host.CreateHostResponse'
       summary: 登记本集群为 K8s 主机 / Register the local in-cluster host
       tags:
       - hosts
@@ -9671,6 +10117,72 @@ paths:
             $ref: '#/definitions/plugin.ListPluginsResponse'
       tags:
       - plugins
+  /api/v1/sync/connection-tests/{testId}:
+    get:
+      parameters:
+      - description: 连接测试 ID
+        in: path
+        name: testId
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/sync.ConnectionTestResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/sync.ConnectionTestResponse'
+      summary: 获取后台连接测试状态
+      tags:
+      - Sync
+  /api/v1/sync/connection-tests/{testId}/cancel:
+    post:
+      parameters:
+      - description: 连接测试 ID
+        in: path
+        name: testId
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/sync.ConnectionTestResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/sync.ConnectionTestResponse'
+      summary: 取消后台连接测试
+      tags:
+      - Sync
+  /api/v1/sync/connection-tests/{testId}/events/stream:
+    get:
+      parameters:
+      - description: 连接测试 ID
+        in: path
+        name: testId
+        required: true
+        type: string
+      produces:
+      - text/event-stream
+      responses:
+        "200":
+          description: SSE 事件流
+          schema:
+            type: string
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/sync.ConnectionTestResponse'
+      summary: 订阅后台连接测试进度
+      tags:
+      - Sync
   /api/v1/sync/engine-events/{cluster_id}:
     post:
       consumes:
@@ -9777,6 +10289,67 @@ paths:
           schema:
             $ref: '#/definitions/sync.EventChannelResponse'
       summary: 开关集群事件通道或轮换 token（改写 seatunnel.yaml，需滚动重启生效）
+      tags:
+      - Sync
+  /api/v1/sync/job-cleanup-settings:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/sync.JobCleanupSettingsResponse'
+      summary: 获取作业实例自动清理设置
+      tags:
+      - Sync
+    put:
+      consumes:
+      - application/json
+      parameters:
+      - description: 清理设置
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/sync.UpdateJobCleanupSettingsRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/sync.JobCleanupSettingsResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/sync.JobCleanupSettingsResponse'
+      summary: 更新作业实例自动清理设置
+      tags:
+      - Sync
+  /api/v1/sync/job-cleanup/run:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: dry_run=true 时只试算
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/sync.RunJobCleanupRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/sync.JobCleanupRunResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/sync.JobCleanupRunResponse'
+      summary: 立即执行或试算作业实例清理
       tags:
       - Sync
   /api/v1/sync/jobs:
@@ -10035,6 +10608,31 @@ paths:
           schema:
             $ref: '#/definitions/sync.JobTimeseriesResponse'
       summary: 获取作业指标时序
+      tags:
+      - Sync
+  /api/v1/sync/jobs/batch-delete:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: 作业实例 ID 列表
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/sync.DeleteJobsRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/sync.DeleteJobsResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/sync.DeleteJobsResponse'
+      summary: 批量删除已结束的作业实例
       tags:
       - Sync
   /api/v1/sync/jobs/cancel-by-ref:
@@ -10367,6 +10965,43 @@ paths:
           schema:
             $ref: '#/definitions/sync.TaskAlertResponse'
       summary: 保存任务的作业告警配置（立即生效）
+      tags:
+      - Sync
+  /api/v1/sync/tasks/{id}/connection-tests:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: 任务 ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: 草稿内容
+        in: body
+        name: request
+        schema:
+          $ref: '#/definitions/sync.TaskActionRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/sync.ConnectionTestResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/sync.ConnectionTestResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/sync.ConnectionTestResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/sync.ConnectionTestResponse'
+      summary: 启动同步任务后台连接测试
       tags:
       - Sync
   /api/v1/sync/tasks/{id}/dolphin:

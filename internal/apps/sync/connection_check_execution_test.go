@@ -60,13 +60,19 @@ func waitExecutionTerminal(t *testing.T, execService *executionapp.Service, exec
 	return nil
 }
 
-func connectionTestAuditActions(t *testing.T, database *gorm.DB) []string {
+func connectionTestAuditActions(t *testing.T, database *gorm.DB, want int) []string {
 	t.Helper()
-	var actions []string
-	if err := database.Model(&audit.AuditLog{}).Order("id").Pluck("action", &actions).Error; err != nil {
-		t.Fatalf("list audit actions: %v", err)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var actions []string
+		if err := database.Model(&audit.AuditLog{}).Order("id").Pluck("action", &actions).Error; err != nil {
+			t.Fatalf("list audit actions: %v", err)
+		}
+		if len(actions) >= want || time.Now().After(deadline) {
+			return actions
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
-	return actions
 }
 
 func TestConnectionTestRecordsSucceededExecutionAndAudit(t *testing.T) {
@@ -88,7 +94,7 @@ func TestConnectionTestRecordsSucceededExecutionAndAudit(t *testing.T) {
 	if item.Status != executionapp.StatusSucceeded || item.OperationID != syncConnectionTestOperationID || item.ModuleRef != started.TestID || item.OwnerUserID != 1 {
 		t.Fatalf("unexpected execution: %#v", item)
 	}
-	if got := fmt.Sprint(connectionTestAuditActions(t, database)); got != "[execution.create execution.start execution.result]" {
+	if got := fmt.Sprint(connectionTestAuditActions(t, database, 3)); got != "[execution.create execution.start execution.result]" {
 		t.Fatalf("unexpected audit actions: %s", got)
 	}
 }
@@ -118,7 +124,7 @@ func TestConnectionTestCancelRecordsCancelledExecution(t *testing.T) {
 	if final.Status != ConnectionTestStatusCancelled {
 		t.Fatalf("unexpected final snapshot: %#v", final)
 	}
-	actions := connectionTestAuditActions(t, database)
+	actions := connectionTestAuditActions(t, database, 4)
 	if fmt.Sprint(actions) != "[execution.create execution.start execution.cancel execution.result]" && fmt.Sprint(actions) != "[execution.create execution.start execution.result execution.cancel]" {
 		t.Fatalf("unexpected audit actions: %v", actions)
 	}

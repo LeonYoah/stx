@@ -834,6 +834,7 @@ func Serve() {
 			syncService.SetExecutionService(executionService)
 			executionProviders.Register("sync", syncService)
 			executionProviders.Register("sync_connection_test", syncService.ConnectionTestCancellationProvider())
+			syncService.ReconcileInterruptedConnectionTests(context.Background(), time.Now())
 			syncEngineClient := syncapp.NewSeaTunnelEngineClient()
 			syncService.SetEngineClient(syncEngineClient)
 			syncService.SetApplicationClusterProvider(clusterService)

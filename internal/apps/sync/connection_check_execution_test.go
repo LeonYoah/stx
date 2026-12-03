@@ -26,18 +26,12 @@ import (
 	"github.com/LeonYoah/stx/internal/apps/audit"
 	"github.com/LeonYoah/stx/internal/apps/auth"
 	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
-	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
 )
 
 func attachConnectionTestExecution(t *testing.T, service *Service) (*executionapp.Service, *gorm.DB) {
 	t.Helper()
-	dsn := fmt.Sprintf("file:connection-test-execution-%s?mode=memory&cache=shared", t.Name())
-	database, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
-	if err != nil {
-		t.Fatalf("open db: %v", err)
-	}
+	database := service.repo.db
 	if err := database.AutoMigrate(&auth.User{}, &audit.AuditLog{}, &executionapp.Execution{}, &executionapp.Confirmation{}); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
@@ -127,5 +121,77 @@ func TestConnectionTestCancelRecordsCancelledExecution(t *testing.T) {
 	actions := connectionTestAuditActions(t, database)
 	if fmt.Sprint(actions) != "[execution.create execution.start execution.cancel execution.result]" && fmt.Sprint(actions) != "[execution.create execution.start execution.result execution.cancel]" {
 		t.Fatalf("unexpected audit actions: %v", actions)
+	}
+}
+
+func TestConnectionTestBlockedBeforeProbeRecordsFailedExecution(t *testing.T) {
+	service := newTestSyncService(t)
+	file := createConnectionTestFile(t, service)
+	execService, _ := attachConnectionTestExecution(t, service)
+	owner := executionapp.Actor{UserID: 1}
+
+	started, err := service.StartTaskConnectionTestForActor(context.Background(), owner, file.ID, nil, ExecutionRequest{})
+	if err != nil {
+		t.Fatalf("start connection test failed: %v", err)
+	}
+	if started.Result == nil || started.Result.Valid {
+		t.Fatalf("expected blocked result: %#v", started)
+	}
+	item := waitExecutionTerminal(t, execService, started.ExecutionID)
+	if item.Status != executionapp.StatusFailed || item.ErrorCode != "connection_test_failed" {
+		t.Fatalf("expected failed execution, got %s %s", item.Status, item.ErrorCode)
+	}
+}
+
+func TestReconcileInterruptedConnectionTestsFailsOrphanedExecutions(t *testing.T) {
+	service := newTestSyncService(t)
+	execService, _ := attachConnectionTestExecution(t, service)
+	item, _, err := execService.Create(context.Background(), executionapp.CreateInput{
+		OperationID: syncConnectionTestOperationID,
+		OwnerUserID: 1,
+		ActorType:   executionapp.ActorTypeUser,
+		Module:      syncConnectionTestExecutionModule,
+		ModuleRef:   "orphan",
+		RiskLevel:   executionapp.RiskLevelR0,
+		Status:      executionapp.StatusRunning,
+		Cancellable: true,
+	})
+	if err != nil {
+		t.Fatalf("create execution: %v", err)
+	}
+
+	service.ReconcileInterruptedConnectionTests(context.Background(), time.Now().Add(time.Second))
+
+	got, err := execService.Get(context.Background(), executionapp.Actor{IsAdmin: true}, item.ExecutionID)
+	if err != nil {
+		t.Fatalf("get execution: %v", err)
+	}
+	if got.Status != executionapp.StatusFailed || got.ErrorCode != "connection_test_interrupted" {
+		t.Fatalf("expected interrupted execution, got %s %s", got.Status, got.ErrorCode)
+	}
+}
+
+func TestCancelOrphanedConnectionTestExecutionFinishes(t *testing.T) {
+	service := newTestSyncService(t)
+	execService, _ := attachConnectionTestExecution(t, service)
+	item, _, err := execService.Create(context.Background(), executionapp.CreateInput{
+		OperationID: syncConnectionTestOperationID,
+		OwnerUserID: 1,
+		ActorType:   executionapp.ActorTypeUser,
+		Module:      syncConnectionTestExecutionModule,
+		ModuleRef:   "missing",
+		RiskLevel:   executionapp.RiskLevelR0,
+		Status:      executionapp.StatusRunning,
+		Cancellable: true,
+	})
+	if err != nil {
+		t.Fatalf("create execution: %v", err)
+	}
+	got, err := execService.Cancel(context.Background(), executionapp.Actor{UserID: 1}, item.ExecutionID)
+	if err != nil {
+		t.Fatalf("cancel execution: %v", err)
+	}
+	if got.Status != executionapp.StatusCancelled {
+		t.Fatalf("expected cancelled execution, got %s", got.Status)
 	}
 }

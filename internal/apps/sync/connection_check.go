@@ -28,6 +28,7 @@ import (
 
 	"github.com/LeonYoah/stx/internal/apps/audit"
 	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
+	"github.com/LeonYoah/stx/internal/logger"
 )
 
 type ConnectionTestStatus string
@@ -354,34 +355,77 @@ func (s *Service) finishConnectionTestExecution(ctx context.Context, snapshot Co
 	if s.executionService == nil || snapshot.ExecutionID == "" {
 		return
 	}
-	item, err := s.executionService.Get(ctx, executionapp.Actor{IsAdmin: true}, snapshot.ExecutionID)
-	if err != nil || executionapp.IsTerminal(item.Status) {
-		return
-	}
-	target := executionapp.StatusSucceeded
-	updates := map[string]any{"cancellable": false}
-	switch snapshot.Status {
-	case ConnectionTestStatusCancelled:
-		target = executionapp.StatusCancelled
-	case ConnectionTestStatusFailed:
-		target = executionapp.StatusFailed
-		if timedOut {
-			target = executionapp.StatusTimedOut
-		}
-		updates["error_code"] = "connection_test_failed"
-		updates["error_message"] = audit.RedactText(snapshot.Error)
-	}
-	from := item.Status
-	if target == executionapp.StatusCancelled && from == executionapp.StatusRunning {
-		if err := s.executionService.Transition(ctx, item.ExecutionID, from, executionapp.StatusCancelRequested, nil); err != nil {
+	target, updates := connectionTestExecutionOutcome(snapshot, timedOut)
+	for attempt := 0; attempt < 3; attempt++ {
+		item, err := s.executionService.Get(ctx, executionapp.Actor{IsAdmin: true}, snapshot.ExecutionID)
+		if err != nil || executionapp.IsTerminal(item.Status) {
 			return
 		}
-		from = executionapp.StatusCancelRequested
+		from := item.Status
+		if target == executionapp.StatusCancelled && from == executionapp.StatusRunning {
+			if err := s.executionService.Transition(ctx, item.ExecutionID, from, executionapp.StatusCancelRequested, nil); err != nil {
+				continue
+			}
+			from = executionapp.StatusCancelRequested
+		}
+		next := target
+		if next == executionapp.StatusTimedOut && from != executionapp.StatusRunning && from != executionapp.StatusCancelling {
+			next = executionapp.StatusFailed
+		}
+		if err := s.executionService.Transition(ctx, item.ExecutionID, from, next, updates); err == nil || !errors.Is(err, executionapp.ErrConcurrentUpdate) {
+			return
+		}
 	}
-	if target == executionapp.StatusTimedOut && from != executionapp.StatusRunning {
-		target = executionapp.StatusFailed
+}
+
+func connectionTestExecutionOutcome(snapshot ConnectionTestSnapshot, timedOut bool) (executionapp.Status, map[string]any) {
+	updates := map[string]any{"cancellable": false}
+	switch {
+	case snapshot.Status == ConnectionTestStatusCancelled:
+		return executionapp.StatusCancelled, updates
+	case snapshot.Status == ConnectionTestStatusFailed:
+		updates["error_code"] = "connection_test_failed"
+		updates["error_message"] = audit.RedactText(snapshot.Error)
+		if timedOut {
+			return executionapp.StatusTimedOut, updates
+		}
+		return executionapp.StatusFailed, updates
+	case snapshot.Result != nil && !snapshot.Result.Valid:
+		updates["error_code"] = "connection_test_failed"
+		updates["error_message"] = audit.RedactText(snapshot.Result.Summary)
+		return executionapp.StatusFailed, updates
+	default:
+		return executionapp.StatusSucceeded, updates
 	}
-	_ = s.executionService.Transition(ctx, item.ExecutionID, from, target, updates)
+}
+
+func (s *Service) ReconcileInterruptedConnectionTests(ctx context.Context, processStartedAt time.Time) {
+	if s == nil || s.executionService == nil || s.repo == nil || s.repo.db == nil {
+		return
+	}
+	var executionIDs []string
+	if err := s.repo.db.WithContext(ctx).Model(&executionapp.Execution{}).
+		Where("module = ? AND status IN ? AND created_at < ?", syncConnectionTestExecutionModule, []executionapp.Status{
+			executionapp.StatusPending,
+			executionapp.StatusRunning,
+			executionapp.StatusCancelRequested,
+			executionapp.StatusCancelling,
+		}, processStartedAt).
+		Pluck("execution_id", &executionIDs).Error; err != nil {
+		logger.WarnF(ctx, "[Sync] 收尾中断的连接测试执行记录失败: %v", err)
+		return
+	}
+	for _, executionID := range executionIDs {
+		item, err := s.executionService.Get(ctx, executionapp.Actor{IsAdmin: true}, executionID)
+		if err != nil || executionapp.IsTerminal(item.Status) {
+			continue
+		}
+		_ = s.executionService.Transition(ctx, executionID, item.Status, executionapp.StatusFailed, map[string]any{
+			"cancellable":   false,
+			"error_code":    "connection_test_interrupted",
+			"error_message": "connection test interrupted by server restart",
+		})
+	}
 }
 
 type connectionTestCancellationProvider struct {
@@ -397,6 +441,9 @@ func (p connectionTestCancellationProvider) RequestCancel(_ context.Context, ite
 		return executionapp.CancelResult{}, ErrConnectionTestNotFound
 	}
 	snapshot, err := p.service.connectionTestRegistry().requestCancel(item.ModuleRef, executionapp.Actor{IsAdmin: true})
+	if errors.Is(err, ErrConnectionTestNotFound) {
+		return executionapp.CancelResult{Status: executionapp.StatusCancelled, Cancellable: false}, nil
+	}
 	if err != nil {
 		return executionapp.CancelResult{}, err
 	}

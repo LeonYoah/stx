@@ -219,7 +219,7 @@ type NotificationDelivery struct {
 	ResponseStatusCode  int        `json:"response_status_code"`
 	ResponseBodyExcerpt string     `json:"response_body_excerpt" gorm:"type:text"`
 	SentAt              *time.Time `json:"sent_at"`
-	CreatedAt           time.Time  `json:"created_at" gorm:"autoCreateTime"`
+	CreatedAt           time.Time  `json:"created_at" gorm:"autoCreateTime;index"`
 	UpdatedAt           time.Time  `json:"updated_at" gorm:"autoUpdateTime"`
 }
 
@@ -252,8 +252,8 @@ type RemoteAlertRecord struct {
 	LabelsJSON      string `json:"labels_json" gorm:"type:text"`
 	AnnotationsJSON string `json:"annotations_json" gorm:"type:text"`
 
-	EndsAt         int64      `json:"ends_at"`
-	ResolvedAt     *time.Time `json:"resolved_at"`
+	EndsAt         int64      `json:"ends_at" gorm:"index"`
+	ResolvedAt     *time.Time `json:"resolved_at" gorm:"index"`
 	LastReceivedAt time.Time  `json:"last_received_at" gorm:"index"`
 	CreatedAt      time.Time  `json:"created_at" gorm:"autoCreateTime"`
 	UpdatedAt      time.Time  `json:"updated_at" gorm:"autoUpdateTime"`

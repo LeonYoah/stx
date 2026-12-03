@@ -24,6 +24,7 @@ import org.junit.jupiter.api.Test;
 
 import io.github.leonyoah.stx.proxy.service.support.ProxyException;
 
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -67,7 +68,7 @@ class CatalogTableBatchResolverTest {
                     return Collections.emptyList();
                 });
         assertEquals(3, batchSizes.size());
-        assertEquals(List.of(5, 10, 12), checked);
+        assertEquals(Arrays.asList(5, 10, 12), checked);
     }
 
     @Test
@@ -123,7 +124,7 @@ class CatalogTableBatchResolverTest {
         List<Integer> completed = new CopyOnWriteArrayList<>();
         List<Integer> results =
                 CatalogTableBatchResolver.mapOrdered(
-                        List.of(1, 2, 3, 4, 5, 6),
+                        Arrays.asList(1, 2, 3, 4, 5, 6),
                         getClass().getClassLoader(),
                         null,
                         value -> {
@@ -136,8 +137,8 @@ class CatalogTableBatchResolverTest {
                             return value * 10;
                         },
                         (index, value) -> completed.add(index));
-        assertEquals(List.of(10, 20, 30, 40, 50, 60), results);
-        assertEquals(List.of(0, 1, 2, 3, 4, 5), completed);
+        assertEquals(Arrays.asList(10, 20, 30, 40, 50, 60), results);
+        assertEquals(Arrays.asList(0, 1, 2, 3, 4, 5), completed);
         assertTrue(threads.size() > 1);
     }
 }

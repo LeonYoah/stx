@@ -1208,7 +1208,7 @@ func (s *Service) buildTaskDAG(ctx context.Context, id uint, draft *TaskDraftPay
 				return nil, marshalErr
 			}
 			return &DAGResult{
-				Nodes:       extractWebUIDAGNodes(webuiResp.JobDag.VertexInfoMap),
+				Nodes:       extractWebUIDAGNodes(webuiResp.JobDag.VertexInfoMap, onEvent == nil),
 				Edges:       extractWebUIDAGEdges(webuiResp.JobDag.PipelineEdges),
 				WebUIJob:    rawWebUIJob,
 				SimpleGraph: webuiResp.SimpleGraph,
@@ -2572,7 +2572,7 @@ func structToJSONMap(value interface{}) (JSONMap, error) {
 	return result, nil
 }
 
-func extractWebUIDAGNodes(vertexInfoMap map[string]ConfigToolWebUIDAGVertexInfo) []JSONMap {
+func extractWebUIDAGNodes(vertexInfoMap map[string]ConfigToolWebUIDAGVertexInfo, includeDetails bool) []JSONMap {
 	type keyedVertex struct {
 		key   string
 		value ConfigToolWebUIDAGVertexInfo
@@ -2589,18 +2589,21 @@ func extractWebUIDAGNodes(vertexInfoMap map[string]ConfigToolWebUIDAGVertexInfo)
 	})
 	nodes := make([]JSONMap, 0, len(keyed))
 	for _, item := range keyed {
-		nodes = append(nodes, JSONMap{
-			"id":               item.value.VertexID,
-			"vertexId":         item.value.VertexID,
-			"name":             item.value.ConnectorType,
-			"type":             item.value.Type,
-			"connectorType":    item.value.ConnectorType,
-			"tablePaths":       append([]string{}, item.value.TablePaths...),
-			"tableColumns":     item.value.TableColumns,
-			"tableSchemas":     item.value.TableSchemas,
-			"saveModePreviews": item.value.SaveModePreviews,
-			"saveModeWarnings": append([]string{}, item.value.SaveModeWarnings...),
-		})
+		node := JSONMap{
+			"id":            item.value.VertexID,
+			"vertexId":      item.value.VertexID,
+			"name":          item.value.ConnectorType,
+			"type":          item.value.Type,
+			"connectorType": item.value.ConnectorType,
+			"tablePaths":    append([]string{}, item.value.TablePaths...),
+		}
+		if includeDetails {
+			node["tableColumns"] = item.value.TableColumns
+			node["tableSchemas"] = item.value.TableSchemas
+			node["saveModePreviews"] = item.value.SaveModePreviews
+			node["saveModeWarnings"] = append([]string{}, item.value.SaveModeWarnings...)
+		}
+		nodes = append(nodes, node)
 	}
 	return nodes
 }

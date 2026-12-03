@@ -136,9 +136,11 @@ services.sync.getJobPlanDag(jobId)                                   // GET /syn
   不满足唯一映射、动态多表指标、端点多表或表名为 default 时保留原始 key，且非单链路配对优先采用带前缀正式行避免被同表无前缀残留 key 打断。拓扑、指标页逐表链路与 Sankey 使用同一份对齐结果；指标页悬停必须保留去重后的原始 key 便于排查。
 - **实时叠加**：节点忙碌度取 `latestVertexBusy`；连线背压按 `target_vertex_id` 取最新 `bpRatio`；节点“被反压” = 出边背压最大值。
   节点配色照 Flink：默认 `#1890ff`，按忙碌度向 `#ee2222` 混合，再按被反压向 `#888888` 混合（`nodeColors`）。连线只标背压 %（引擎没有按边的吞吐）。
-- **布局与性能**：`dag-layout.ts` 用 dagre，参数照 Flink（`LR` / `network-simplex` / `DL` / `ranksep 150` / `edgesep 150`），节点固定
-  260px 宽；布局只按 `structureKey` 缓存，轮询刷新只改节点 data。React Flow、dagre 只能在 `job-detail/JobTopology` 动态导入的 chunk 里，
-  `dag-model.ts`、`JobDetailDialog.tsx` 等会被工作台静态导入的文件不得引入它们（复制函数在 `copy-text.ts`）。
+- **布局与性能**：`dag-layout.ts` 用 dagre，参数照 Flink（`LR` / `DL` / `ranksep 150` / `edgesep 150`），节点固定
+  260px 宽；小图保持 `network-simplex`，节点或边超过 80 时切换 `longest-path`，避免多表扇入布局阻塞首帧。布局只按
+  `structureKey` 缓存，轮询刷新只改节点 data。React Flow、dagre 只能在 `job-detail/JobTopology` 动态导入的 chunk 里，
+  `dag-model.ts`、`JobDetailDialog.tsx` 等会被工作台静态导入的文件不得引入它们（复制函数在 `copy-text.ts`）。算子列表必须用
+  `@tanstack/react-virtual` 虚拟化，大 DAG 不能一次挂载全部行。
 - **多表**：节点只显示首表 + 数量（`shortTablePath`：去掉库名再中间省略，保证表名结尾可见；可复制）；抽屉表列表 / 选择器 /
   按表指标每次最多渲染 200 行，搜索收窄。
 - **卡片配色**（参照 Flink `node.component`）：每个节点都铺同一色相的浅色底（`nodeSurface`，默认 Flink 蓝），颜色代表“算子”而不是
@@ -172,6 +174,7 @@ services.sync.getJobPlanDag(jobId)                                   // GET /syn
 
 ### 6. Tests Required
 - `job-detail/__tests__/dag-model.test.ts`：作业 #26 真实结构归一化与合并、多 pipeline 去重、500 表索引、表级 0 与作业级非 0 冲突时的单节点兜底、多同类型节点不错挂全局指标、实时叠加、Flink 配色、扇入扇出布局不重叠、`structureKey` 稳定。
+- `job-detail/__tests__/dag-layout.test.ts`：小图 / 大图的 ranker 选择与大扇入布局不重叠；`job-detail/__tests__/OperatorList.test.tsx`：大算子列表虚拟化且小列表完整渲染。
 - `job-detail/__tests__/dag-model.live.test.ts` + `scripts/e2e/run-seatunnel-metrics-real.sh`：用真实 SeaTunnel 3.1.0 + Kafka + Iceberg（本地 Hadoop catalog warehouse）跑流式作业，采集 `/job-info` 后验证拓扑指标索引非 0；该 CI 不依赖 HDFS 集群或外部云服务。
 - `job-detail/__tests__/table-schema.test.ts`：列 / 主键 / 唯一键 / 可空解析，`__default__` 建表计划兜底。
 - `job-detail/__tests__/DagNodeDrawer.test.tsx`：同样的表集合、新的对象引用重新渲染后，选中表与搜索词保留。
@@ -219,6 +222,7 @@ const positions = useMemo(() => layoutDag(graph, size), [layoutKey]);
   - `metrics`
   - `pluginJarsUrls`
 - `metrics` 即使没有 runtime 指标也不能省；必须提供空壳对象，避免前端 DAG 详情区再做特殊分支。
+- 后台解析任务（`/dag-analyses`）里的 legacy `nodes` 只保留节点摘要与 `tablePaths`；`tableColumns` / `tableSchemas` / `saveModePreviews` 一律以 `webui_job` 为唯一权威来源，前端禁止从 legacy `nodes` 读取这些重字段。旧同步接口 `/dag` 为兼容保留完整 legacy 字段。
 
 ### 4. Validation & Error Matrix
 - `config tool` 支持 `/api/v1/config/webui-dag`：

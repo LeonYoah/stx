@@ -159,7 +159,7 @@ export default function JobTopology({mode, jobDag, metrics, jobId, realtimeEnabl
           >
             <GripHorizontal className='size-3 text-muted-foreground' />
           </div>
-          <div className='min-h-0 flex-1 overflow-auto'>
+          <div className='min-h-0 flex-1 overflow-hidden'>
             <OperatorList
               vertices={graph.vertices}
               mode={mode}

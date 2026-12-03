@@ -518,7 +518,11 @@ public class JobConfigSupportService {
                     result.put(
                             nodeId,
                             resolveSinkDisplayInfo(
-                                    readonlyConfig, inputCatalogTables, classLoader, listener));
+                                    readonlyConfig,
+                                    inputCatalogTables,
+                                    classLoader,
+                                    nodeInfo(NodeKind.SINK, i, sinkConfig),
+                                    listener));
                     emitNodeFinished(
                             listener, NodeKind.SINK, i, sinkConfig, inputCatalogTables, started);
                 } catch (Exception e) {
@@ -733,6 +737,7 @@ public class JobConfigSupportService {
             ReadonlyConfig readonlyConfig,
             List<CatalogTable> inputCatalogTables,
             ClassLoader classLoader,
+            Map<String, Object> nodeInfo,
             ProgressListener listener) {
         if (inputCatalogTables.isEmpty()) {
             return OfficialNodeDisplayInfo.empty();
@@ -741,18 +746,38 @@ public class JobConfigSupportService {
         Function<PluginIdentifier, SeaTunnelSink> fallbackCreateSink =
                 pluginIdentifier ->
                         new SeaTunnelSinkPluginDiscovery().createPluginInstance(pluginIdentifier);
+        ProgressListener effectiveListener = listener != null ? listener : ProgressListener.NOOP;
+        int tableTotal = inputCatalogTables.size();
+        int[] checked = {0};
+        List<CatalogTable> resolvedTables =
+                CatalogTableBatchResolver.mapOrdered(
+                        inputCatalogTables,
+                        classLoader,
+                        effectiveListener,
+                        catalogTable -> {
+                            SeaTunnelSink<?, ?, ?, ?> sink =
+                                    FactoryUtil.createAndPrepareSink(
+                                            catalogTable,
+                                            readonlyConfig,
+                                            classLoader,
+                                            factoryId,
+                                            fallbackCreateSink,
+                                            null);
+                            return sink.getWriteCatalogTable().orElse(null);
+                        },
+                        (index, catalogTable) -> {
+                            checked[0]++;
+                            Map<String, Object> progress = new LinkedHashMap<>(nodeInfo);
+                            progress.put("status", "running");
+                            progress.put("tableTotal", tableTotal);
+                            progress.put("tableChecked", checked[0]);
+                            effectiveListener.onProgress(progress);
+                        });
         List<CatalogTable> sinkTables = new ArrayList<>();
-        for (CatalogTable catalogTable : inputCatalogTables) {
-            CatalogTableBatchResolver.throwIfCancelled(listener);
-            SeaTunnelSink<?, ?, ?, ?> sink =
-                    FactoryUtil.createAndPrepareSink(
-                            catalogTable,
-                            readonlyConfig,
-                            classLoader,
-                            factoryId,
-                            fallbackCreateSink,
-                            null);
-            sink.getWriteCatalogTable().ifPresent(sinkTables::add);
+        for (CatalogTable catalogTable : resolvedTables) {
+            if (catalogTable != null) {
+                sinkTables.add(catalogTable);
+            }
         }
         return toDisplayInfo(sinkTables);
     }

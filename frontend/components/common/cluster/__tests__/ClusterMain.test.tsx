@@ -739,7 +739,11 @@ describe('ClusterMain', () => {
     expect(getClustersSafe).toHaveBeenCalledWith(
       expect.objectContaining({scope: 'app_templates'}),
     );
-    expect(screen.queryByText(zh.cluster.list.onlineNodes)).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(
+        screen.queryByText(zh.cluster.list.onlineNodes),
+      ).not.toBeInTheDocument();
+    });
     expect(
       screen.getByText(zh.cluster.k8s.imageOrVersion),
     ).toBeInTheDocument();

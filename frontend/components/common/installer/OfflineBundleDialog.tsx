@@ -17,15 +17,6 @@
 
 'use client';
 
-/**
- * 离线导入 / 导出：统一入口。
- * - 导入：自动识别「离线资产包」或「单个 SeaTunnel bin」
- * - 导出：从本地仓打包安装包（± 插件）为 tar.gz
- * Offline import / export in one dialog.
- * - Import: auto-detect asset bundle vs single SeaTunnel bin archive
- * - Export: pack local package (± plugins) into tar.gz
- */
-
 import {useCallback, useEffect, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {toast} from '@/lib/toast';
@@ -56,7 +47,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import {Tabs, TabsContent, TabsList, TabsTrigger} from '@/components/ui/tabs';
+import {Tabs, TabsContent, TabsList, TabsTrigger} from '@/components/arc/tabs/tabs';
 import {
   createOfflineBundle,
   downloadOfflineBundle,
@@ -73,9 +64,7 @@ type OfflineBundleDialogProps = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   localPackages: PackageInfo[];
-  /** 打开完整「单包上传」表单（含源码包）/ Open full single-package upload form (incl. source) */
   onOpenSinglePackageUpload?: () => void;
-  /** 单包上传到本地仓 / Upload a single bin archive into local cache */
   onUploadSinglePackage?: (file: File, version: string) => Promise<void>;
   onImported?: () => void;
 };
@@ -94,7 +83,6 @@ function formatBytes(size: number): string {
   return `${value.toFixed(idx === 0 ? 0 : 1)} ${units[idx]}`;
 }
 
-/** 是否为 STX 离线资产包文件名 / Whether filename looks like an STX offline asset bundle */
 function isOfflineAssetBundleName(fileName: string): boolean {
   return /stx-seatunnel-offline-.*\.tar\.gz$/i.test(fileName.trim());
 }
@@ -121,11 +109,9 @@ export function OfflineBundleDialog({
   const [importFile, setImportFile] = useState<File | null>(null);
   const [importVersion, setImportVersion] = useState('');
   const [importError, setImportError] = useState<string | null>(null);
-  // null = 跟随是否已有本地安装包；用户点过之后以用户选择为准 / null follows local-package availability until the user toggles it
   const [prereqOpen, setPrereqOpen] = useState<boolean | null>(null);
   const prereqExpanded = prereqOpen ?? localPackages.length === 0;
 
-  // 每次打开都回到默认展开规则（父组件不卸载本弹窗）/ Reset to the default rule on every open (the parent keeps this dialog mounted)
   useEffect(() => {
     if (open) {
       setPrereqOpen(null);
@@ -154,8 +140,6 @@ export function OfflineBundleDialog({
     setImportFile(null);
     setImportVersion('');
     setImportError(null);
-    // 有本地包时默认导出；否则默认导入（无网首装更常见）。
-    // Prefer export when local packages exist; otherwise import (typical offline first install).
     setActiveTab(localPackages.length > 0 ? 'export' : 'import');
     void refreshList();
   }, [open, localPackages, refreshList]);
@@ -295,7 +279,7 @@ export function OfflineBundleDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className='flex max-h-[88vh] w-[95vw] max-w-2xl flex-col overflow-hidden border border-border/80 shadow-2xl sm:max-w-2xl'>
+      <DialogContent className='arc-compact flex max-h-[88vh] w-[95vw] max-w-2xl flex-col overflow-hidden border border-border/80 shadow-2xl sm:max-w-2xl'>
         <DialogHeader>
           <DialogTitle className='flex items-center gap-2'>
             <PackageOpen className='h-5 w-5 text-primary' />
@@ -309,25 +293,25 @@ export function OfflineBundleDialog({
           onValueChange={(v) => setActiveTab(v as 'import' | 'export')}
           className='min-h-0 flex-1 flex flex-col overflow-hidden'
         >
-          <TabsList className='grid h-9 w-full shrink-0 grid-cols-2'>
-            <TabsTrigger
-              value='import'
-              className='text-xs'
-              data-testid='offline-assets-tab-import'
-            >
-              {t('offlineAssetsTabImport')}
-            </TabsTrigger>
-            <TabsTrigger
-              value='export'
-              className='text-xs'
-              data-testid='offline-assets-tab-export'
-            >
-              {t('offlineAssetsTabExport')}
-            </TabsTrigger>
-          </TabsList>
+          <div className='shrink-0'>
+            <TabsList>
+              <TabsTrigger
+                value='import'
+                data-testid='offline-assets-tab-import'
+              >
+                {t('offlineAssetsTabImport')}
+              </TabsTrigger>
+              <TabsTrigger
+                value='export'
+                data-testid='offline-assets-tab-export'
+              >
+                {t('offlineAssetsTabExport')}
+              </TabsTrigger>
+            </TabsList>
+          </div>
 
-          <div className='min-h-0 flex-1 overflow-y-auto py-3 pr-1'>
-            <TabsContent value='import' className='mt-0 space-y-4'>
+          <div className='min-h-0 flex-1 overflow-y-auto overflow-x-clip py-3 pr-1'>
+            <TabsContent value='import' className='mt-0! space-y-4'>
               <ul className='space-y-1.5 rounded-lg border bg-muted/20 px-3.5 py-3 text-xs text-muted-foreground'>
                 <li>{t('offlineImportHintBundle')}</li>
                 <li>{t('offlineImportHintSingle')}</li>
@@ -409,8 +393,7 @@ export function OfflineBundleDialog({
               ) : null}
             </TabsContent>
 
-            <TabsContent value='export' className='mt-0 space-y-4'>
-              {/* 打包前置步骤默认折叠，没有本地安装包时自动展开 / Prerequisites collapse by default and expand when no local package exists */}
+            <TabsContent value='export' className='mt-0! space-y-4'>
               <div className='rounded-lg border'>
                 <button
                   type='button'
@@ -427,7 +410,6 @@ export function OfflineBundleDialog({
                   )}
                   {t('offlineBundlePrereqTitle')}
                 </button>
-                {/* 始终渲染，保证 aria-controls 指向存在的元素 / Always rendered so aria-controls points at a real element */}
                 <ol
                   id='offline-bundle-prereq'
                   hidden={!prereqExpanded}

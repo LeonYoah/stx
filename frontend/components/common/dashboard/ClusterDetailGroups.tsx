@@ -30,7 +30,11 @@ import {
   StatusBarPlot,
   StatusBarTooltip,
 } from '@/components/charts/status-bar';
-import {SoftChip, TruncatedText} from '@/components/common/layout';
+import {
+  SegmentedPanelTransition,
+  SoftChip,
+  TruncatedText,
+} from '@/components/common/layout';
 import {
   Popover,
   PopoverContent,
@@ -62,14 +66,11 @@ const DETAIL_POLL_MS = 30_000;
 const DETAIL_GROUPS = ['jvm', 'gc', 'sched', 'store', 'proc'] as const;
 type DetailGroup = (typeof DETAIL_GROUPS)[number];
 
-/** 节点选择器「全部节点」标识。/ Sentinel value for showing all node instances together. */
 const ALL_INSTANCES = '__all__';
 
-/** 提示里用完整时间，坐标轴只留 HH:mm。/ Full time in tooltips, HH:mm on axes. */
 const formatLabel = (ts: number) => formatDateTimeMinuteTz(ts);
 const formatAxis = (ts: number) => formatDateTimeMinuteTz(ts).slice(-5);
 
-/** 面板单位的数值后缀。/ Value suffix per panel unit. */
 const unitSuffix = (unit: string) =>
   unit === 'bytes'
     ? 'B'
@@ -81,30 +82,21 @@ const unitSuffix = (unit: string) =>
           ? 'ms'
           : '';
 
-/** 虚线展示的维度：已提交堆 / 峰值线程是参考量不是流量线。
- * Dims drawn dashed: committed heap and peak threads are bounds, not flow lines. */
 const DASHED_DIMS: Record<string, string[]> = {
   heap: ['committed'],
   threads: ['peak'],
 };
 
-/** 阈值参考线（虚线常量）：GC 时间占比 10%。/ Dashed threshold constants: GC pause share 10%. */
 const REF_LINES: Record<string, number> = {
   gc_pause: 10,
 };
 
-/** 全零序列判定：8 种 Hazelcast 执行器大多恒 0，整条都是 0 的不画。
- * All-zero detection: most of the 8 Hazelcast executor types sit at zero — series that
- * never leave zero are not drawn. */
 const isAllZero = (points: [number, number][]) =>
   points.every((point) => Math.abs(point[1]) < 1e-9);
 
-/** fd 使用率分档色：≥80% warning。/ fd usage tier: ≥80% warns. */
 const fdTone = (percent: number) =>
   percent >= 80 ? 'bg-[var(--warning)]' : undefined;
 
-/** 变更事件类型配色：节点重启偏告警用 amber，成员变更用 blue，其余中性。
- * Event kind tint: node restarts warn in amber, membership shifts use blue, others stay muted. */
 const eventKindTone = (kind: string) =>
   kind === 'node_restart'
     ? 'amber'
@@ -112,13 +104,6 @@ const eventKindTone = (kind: string) =>
       ? 'blue'
       : 'muted';
 
-/**
- * 恒零信号序列降采样为 ≤maxBuckets 桶：桶内取峰值（尖刺不能被平均抹掉）；
- * StatusBar 对重复 datum id 直接抛错，id 携带桶序号保证唯一。
- * Downsample a usually-zero signal series into ≤maxBuckets buckets pooled by
- * peak (a spike must never average away); StatusBar throws on duplicate datum
- * ids, so ids carry the bucket index to stay unique.
- */
 export function bucketSignalPoints(
   points: [number, number][],
   maxBuckets = 24,
@@ -155,18 +140,6 @@ export function bucketSignalPoints(
   return buckets;
 }
 
-/**
- * 集群页签尾部的「节点指标细节」区：按组懒加载，只请求当前分组。
- * 一个指标一种图：趋势用折线（维度语义色，同维度跨节点同色、节点间可分辨）；
- * 恒零类「有没有」指标（死锁 / 线程池拒绝）换成单行信号条；分区分布用 Donut；
- * 本地持有 / 备份条目用横向分组柱；fd 用量用 Progress。
- * The "node metric details" section at the bottom of the cluster tab, lazily loading one
- * group at a time. One chart shape per metric: trends stay lines (semantic dimension
- * colors — one dim keeps one color across nodes while staying distinguishable);
- * usually-zero "is it happening" metrics (deadlocks, pool rejections) become flat
- * signal rows; partition distribution goes to a donut; owned/backup entries to a
- * grouped horizontal bar; fd usage to progress bars.
- */
 export function ClusterDetailGroups({
   query,
   nodeColors,
@@ -195,19 +168,17 @@ export function ClusterDetailGroups({
           ? {start: query.start, end: query.end}
           : {range: query.range}),
       }),
-    // 自定义时间窗固定不变，不自动刷新。/ A custom window is fixed, so it does not auto-refresh.
     query.start ? 0 : DETAIL_POLL_MS,
   );
-  const data = resource.data;
+  const data =
+    resource.data && (!resource.data.group || resource.data.group === group)
+      ? resource.data
+      : null;
+  const isGroupLoading = resource.loading || (resource.data !== null && !data);
 
-  // 提取当前分组全部节点实例并排序，多节点默认聚焦首节点防止图例笛卡尔积爆炸。
-  // Collect sorted instances across panels; multi-node defaults to the first node to prevent legend explosion.
   const instances = useMemo(() => {
     const set = new Set<string>();
     for (const panel of data?.panels ?? []) {
-      // members 序列的 instance 是集群名而非节点端点，不能混进节点选择器。
-      // members carries cluster names as instance, not node endpoints — keep it
-      // out of the node selector.
       if (panel.key === 'members') {
         continue;
       }
@@ -241,27 +212,15 @@ export function ClusterDetailGroups({
     const map = new Map<string, ReturnType<typeof toLineChartData>>();
     for (const item of data?.panels ?? []) {
       const baseSeries =
-        // 全 0 的 Hazelcast 队列类型不画；类加载只画已加载类数（速率是同一条线的斜率）。
-        // All-zero Hazelcast queue types are skipped; class loading draws the loaded
-        // count only — the rate is the same line's slope.
         item.key === 'hz_queue'
           ? item.series.filter((entry) => !isAllZero(entry.points))
           : item.key === 'classes'
             ? item.series.filter((entry) => entry.label === 'loaded')
             : item.series;
-      // 聚焦单节点时仅保留所选实例的序列；选"全部节点"时全量对比。
-      // members 的 instance 是集群名，按节点过滤会把它筛空，跳过过滤。
-      // Filter to the focused instance when a single node is chosen; keep all when
-      // comparing all nodes. members carries cluster names as instance — node
-      // filtering would empty it, so it skips the filter.
       const series =
         effectiveInstance !== ALL_INSTANCES && item.key !== 'members'
           ? baseSeries.filter((entry) => entry.instance === effectiveInstance)
           : baseSeries;
-      // 同维度标签只有一类（members / total 等）时按实例着色；多维度面板按
-      // 维度语义色（同一维度跨节点同色）。/ Panels whose series all share one label
-      // (members / total / …) color by instance; multi-dim panels take semantic
-      // colors so one dimension keeps one color across nodes.
       const singleLabel = new Set(series.map((entry) => entry.label)).size <= 1;
       const singleInstanceView =
         new Set(series.map((entry) => entry.instance)).size <= 1;
@@ -271,8 +230,6 @@ export function ClusterDetailGroups({
       );
       const dashed = new Set(DASHED_DIMS[item.key] ?? []);
       const named = series.map((entry) => {
-        // 单节点视角下多维面板去掉冗余 IP:port 前缀；跨节点对比时保留节点前缀以便分辨。
-        // Strip redundant IP:port prefix in single-node multi-dim view; keep it when comparing nodes.
         const seriesName =
           singleInstanceView && !singleLabel
             ? entry.label
@@ -313,10 +270,6 @@ export function ClusterDetailGroups({
   const panelTitle = (item: HomeDetailPanel) =>
     t.has(`panels.${item.key}`) ? t(`panels.${item.key}`) : item.key;
 
-  // 状态持有 / 备份条目合并为一张横向分组柱：每行一个 store（多节点时带节点前缀），
-  // 持有 / 备份两根柱一眼看出备份缺失。/ Local owned + backup entries merge into one
-  // grouped horizontal bar: one row per store (node-prefixed when several nodes), the
-  // owned/backup pair makes missing backups obvious.
   const storeBars = useMemo(() => {
     const owned = panelsByKey.get('store_owned')?.series ?? [];
     const backup = panelsByKey.get('store_backup')?.series ?? [];
@@ -341,9 +294,6 @@ export function ClusterDetailGroups({
     return {categories, ownedValues, backupValues};
   }, [panelsByKey]);
 
-  // 死锁线程 / 线程池拒绝：正常恒 0，折线是平的，换单行信号条看「有没有」。
-  // Deadlocks / pool rejections sit at zero — flat lines say nothing, flat signal
-  // rows answer "is it happening".
   const metricRows = useMemo(() => {
     const build = (key: string, preferred: string[]) => {
       const item = panelsByKey.get(key);
@@ -369,10 +319,6 @@ export function ClusterDetailGroups({
           0,
         );
         const slot = byInstance.get(entry.instance);
-        // 同节点多条候选维度（deadlocked / monitor）取窗口峰值最高的一条；峰值
-        // 并列比最新值，再并列比有点者。/ With several candidate dims on one node
-        // keep the series with the highest window peak; ties compare latest
-        // value, then non-empty points.
         if (
           !slot ||
           peak > slot.peak ||
@@ -395,8 +341,6 @@ export function ClusterDetailGroups({
     };
   }, [panelsByKey]);
 
-  // Hazelcast 分区：各节点活跃分区数 → Donut 分布，看是否均衡。
-  // Hazelcast partitions: active count per node → donut, showing whether the spread is even.
   const partitionDonut = useMemo(() => {
     const item = panelsByKey.get('partitions');
     if (!item) {
@@ -421,8 +365,6 @@ export function ClusterDetailGroups({
     })).sort((a, b) => a.label.localeCompare(b.label));
   }, [panelsByKey]);
 
-  // fd：每个节点一条 Progress（已打开 / 上限）。/ fds: one progress bar per node
-  // (open / max).
   const fdRows = useMemo(() => {
     const item = panelsByKey.get('fds');
     if (!item) {
@@ -448,8 +390,6 @@ export function ClusterDetailGroups({
     }).sort((a, b) => b.percent - a.percent);
   }, [panelsByKey]);
 
-  // 时间窗事件按时间倒序排列并按类型汇总计数，避免在图表上方平铺多行胶囊挤占视图。
-  // Sort window events newest-first and aggregate per-kind counts so they never sprawl across rows above the charts.
   const eventSummary = useMemo(() => {
     const raw = data?.events ?? [];
     if (raw.length === 0) {
@@ -474,27 +414,16 @@ export function ClusterDetailGroups({
     };
   }, [data?.events]);
 
-  // 渲染顺序跟面板定义走；合并面板在首个成员的槽位出：
-  // store_backup / class_load_rate 不再单独渲染。
-  // Render order follows the panel list; merged panels take their first member's slot:
-  // store_backup / class_load_rate no longer render on their own.
   const hasOwned = panelsByKey.has('store_owned');
   const hasClasses = panelsByKey.has('classes');
   const cellOrder = (data?.panels ?? [])
     .filter(
-      // 合并面板只在伙伴存在时让位：store_backup 有 owned 时并入柱图槽，
-      // class_load_rate 有 classes 时并入折线槽；伙伴缺失时各自照常渲染。
-      // Merged panels yield only when their partner exists: store_backup folds into
-      // the bar slot when owned is there, class_load_rate into the classes line —
-      // without a partner each renders on its own.
       (item) =>
         !(item.key === 'store_backup' && hasOwned) &&
         !(item.key === 'class_load_rate' && hasClasses),
     )
     .map((item) => item.key);
 
-  // 避免把 key 放进展开对象：React 19 会对 `{...props}` 中包含 key 报错。
-  // Keep `key` out of spread props: React 19 warns whenever a spread object carries `key`.
   const cellProps = (key: string, wide = false, testKey?: string) => ({
     className: `rounded-[var(--radius-panel)] border border-border/50 p-3${wide ? ' md:col-span-2' : ''}`,
     'data-testid': `detail-panel-${testKey ?? key}`,
@@ -504,11 +433,6 @@ export function ClusterDetailGroups({
     <DashboardPanel
       title={t('title')}
       actions={
-        // 动态兄弟元素拼进 children 数组时必须显式给 key，否则 React 19 报
-        // 「unique key」告警（数组里的元素不走静态子级校验）。
-        // Dynamic sibling expressions land in a children array and must carry
-        // explicit keys — React 19's "unique key" warning otherwise fires
-        // (array children skip static-children validation).
         <div className='flex flex-wrap items-center gap-2'>
           {instances.length >= 2 ? (
             <Select
@@ -550,17 +474,18 @@ export function ClusterDetailGroups({
       testId='home-cluster-detail'
     >
 
-      {data?.partial_errors?.length ? (
-        <p
-          key='partial-errors'
-          className='mb-3 text-xs text-amber-600 dark:text-amber-400'
-          role='status'
-        >
-          {t('partial', {keys: data.partial_errors.join(', ')})}
-        </p>
-      ) : null}
+      <SegmentedPanelTransition activeKey={group} order={DETAIL_GROUPS}>
+        {data?.partial_errors?.length ? (
+          <p
+            key='partial-errors'
+            className='mb-3 text-xs text-amber-600 dark:text-amber-400'
+            role='status'
+          >
+            {t('partial', {keys: data.partial_errors.join(', ')})}
+          </p>
+        ) : null}
 
-      {eventSummary ? (
+        {eventSummary ? (
         <div
           key='detail-events'
           className='mb-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 rounded-[calc(var(--radius-panel)-4px)] bg-muted/40 px-3 py-1.5 text-xs'
@@ -654,7 +579,7 @@ export function ClusterDetailGroups({
         </div>
       ) : null}
 
-      {resource.loading && !data ? (
+      {isGroupLoading && !data ? (
         <div
           key='cells-loading'
           className='grid gap-3 md:grid-cols-2 xl:grid-cols-3'
@@ -667,8 +592,6 @@ export function ClusterDetailGroups({
           ))}
         </div>
       ) : data && data.panels.every((item) => item.series.length === 0) ? (
-        // 整组无序列：引擎未上报这类指标（老版本 / 未开启）。/ Whole group empty: the engine does not
-        // report these metrics (old version / disabled).
         <p
           key='cells-empty'
           className='py-10 text-center text-xs text-muted-foreground'
@@ -692,10 +615,6 @@ export function ClusterDetailGroups({
               const rows =
                 key === 'deadlocked' ? metricRows.deadlocked : metricRows.reject;
               const suffix = unitSuffix(item.unit);
-              // 恒零「有没有」指标：每节点一行（最新值 + 状态徽标 + 峰值信号条），
-              // 单层排布不嵌卡片。/ Usually-zero "is it happening" metrics: one flat
-              // row per node (latest value + status chip + peak signal bar), single
-              // layer with no nested card.
               return (
                 <div key={key} {...props}>
                   <div className='mb-2 flex items-baseline gap-2'>
@@ -802,7 +721,6 @@ export function ClusterDetailGroups({
             }
 
             if (key === 'partitions') {
-              // 分区分布：各节点占比 Donut。/ Partition spread: per-node share donut.
               return (
                 <div key={key} {...props}>
                   <div className='mb-2 flex items-baseline gap-2'>
@@ -822,7 +740,6 @@ export function ClusterDetailGroups({
             }
 
             if (key === 'store_owned') {
-              // 本地持有 + 备份合并的横向分组柱。/ Owned + backup merged grouped bars.
               return (
                 <div key={key} {...props}>
                   <div className='mb-2 flex items-baseline gap-2'>
@@ -866,7 +783,6 @@ export function ClusterDetailGroups({
             }
 
             if (key === 'fds') {
-              // fd：每节点一条 Progress（已打开 / 上限）。/ fds: open / max per node.
               return (
                 <div key={key} {...props}>
                   <div className='mb-2 flex items-baseline gap-2'>
@@ -920,8 +836,6 @@ export function ClusterDetailGroups({
                 </div>
                 <LineChart
                   label={title}
-                  // 字节面板单位走 formatBytes（IEC），其余让 unit 拼后缀。
-                  // Byte panels carry their unit in formatBytes (IEC); others take the suffix.
                   unit={item.unit === 'bytes' ? '' : suffix}
                   data={chart?.data ?? []}
                   series={chart?.series ?? []}
@@ -945,6 +859,7 @@ export function ClusterDetailGroups({
           })}
         </div>
       )}
+      </SegmentedPanelTransition>
     </DashboardPanel>
   );
 }

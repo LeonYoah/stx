@@ -67,7 +67,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import {Tabs, TabsContent, TabsList, TabsTrigger} from '@/components/ui/tabs';
+import {Tabs, TabsContent, TabsList, TabsTrigger} from '@/components/arc/tabs/tabs';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {PreviewDataTable} from './PreviewDataTable';
 import {
@@ -2359,29 +2359,27 @@ export function CheckpointInspectDialog({
           onValueChange={setActiveTab}
           className='flex min-h-0 flex-1 flex-col'
         >
-          <div className='border-b border-border/60 bg-background px-6 pt-2 pb-0 shrink-0'>
-            <TabsList className='grid h-9 w-full max-w-[380px] grid-cols-2 bg-muted/40 p-0.5'>
-              <TabsTrigger
-                value='overview'
-                className='gap-1.5 text-xs data-[state=active]:font-semibold'
-              >
-                <Activity className='size-3.5 text-primary' />
-                {t('tabOverviewAndSources')}
+          <div className='border-b border-border/60 bg-background px-6 py-2 shrink-0'>
+            <TabsList>
+              <TabsTrigger value='overview'>
+                <span className='inline-flex items-center gap-1.5'>
+                  <Activity className='size-3.5 text-primary' />
+                  {t('tabOverviewAndSources')}
+                </span>
               </TabsTrigger>
-              <TabsTrigger
-                value='actions'
-                className='gap-1.5 text-xs data-[state=active]:font-semibold'
-              >
-                <Layers className='size-3.5 text-indigo-500' />
-                {t('tabActionsAndSubtasks')}
+              <TabsTrigger value='actions'>
+                <span className='inline-flex items-center gap-1.5'>
+                  <Layers className='size-3.5 text-indigo-500' />
+                  {t('tabActionsAndSubtasks')}
+                </span>
               </TabsTrigger>
             </TabsList>
           </div>
 
-          <div className='min-h-0 flex-1 overflow-y-auto bg-muted/10 p-6'>
+          <div className='min-h-0 flex-1 overflow-y-auto overflow-x-clip bg-muted/10 p-6'>
             <TabsContent
               value='overview'
-              className='mt-0 space-y-4 outline-hidden'
+              className='mt-0! space-y-4 outline-hidden'
             >
               <CheckpointInspectOverviewSection result={activeResult} t={t} />
 
@@ -2495,7 +2493,7 @@ export function CheckpointInspectDialog({
 
             <TabsContent
               value='actions'
-              className='mt-0 space-y-4 outline-hidden'
+              className='mt-0! space-y-4 outline-hidden'
             >
               <CheckpointInspectPrimaryTableSection
                 title={t('operatorActions') || t('actions')}

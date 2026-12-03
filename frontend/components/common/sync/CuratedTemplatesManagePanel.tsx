@@ -68,13 +68,18 @@ import type {
   ExecutionMode,
   TemplatePluginItem,
 } from './sync-studio-utils';
-import {HelpPopover, TruncatedText} from '@/components/common/layout';
+import {
+  HelpPopover,
+  SegmentedPanelTransition,
+  TruncatedText,
+} from '@/components/common/layout';
 
 const MonacoEditor = dynamic(() => import('@monaco-editor/react'), {
   ssr: false,
 });
 
 type EditorMode = 'create' | 'edit' | 'copy';
+const TEMPLATE_LIBRARY_ORDER = ['curated', 'plugins'] as const;
 
 function itemKey(item: SyncCuratedTemplateView) {
   return `${item.origin}-${item.builtin_id || item.id}-${item.name}`;
@@ -86,10 +91,6 @@ function isOwned(item: SyncCuratedTemplateView) {
   );
 }
 
-/**
- * 模板管理：全量列表 + 检索/类型过滤；自建/改/删/创建副本/脚本预览/脚本复制；宽屏 Monaco 代码编辑与脚本预览。
- * Template manage: full list + filters; create/edit/delete/fork/preview/copy; wide Monaco editor and preview.
- */
 export function CuratedTemplatesManagePanel({
   refreshToken = 0,
   onChanged,
@@ -100,9 +101,7 @@ export function CuratedTemplatesManagePanel({
   refreshToken?: number;
   onChanged?: () => void;
   clusterId?: string;
-  /** 把精选模板插入当前编辑器。Insert the curated template into the current editor. */
   onInsert?: (item: SyncCuratedTemplateView) => void;
-  /** 插件默认参数插入，从设置页挪到模板管理。Plugin default inserts, moved here from settings. */
   pluginInsert?: {
     executionMode: ExecutionMode;
     clusterId: string;
@@ -133,20 +132,14 @@ export function CuratedTemplatesManagePanel({
   const [pendingDelete, setPendingDelete] =
     useState<SyncCuratedTemplateView | null>(null);
 
-  // 展开速览脚本的模板 Key 集合
-  // Set of template keys with expanded inline script preview
   const [expandedKeys, setExpandedKeys] = useState<Set<string>>(new Set());
 
-  // 预览弹窗状态
-  // Preview modal dialog state
   const [previewOpen, setPreviewOpen] = useState(false);
   const [previewItem, setPreviewItem] =
     useState<SyncCuratedTemplateView | null>(null);
   const [previewContent, setPreviewContent] = useState('');
   const [previewLoading, setPreviewLoading] = useState(false);
 
-  // 编辑 / 新建 / 副本弹窗状态
-  // Edit / create / copy draft modal dialog state
   const [editorOpen, setEditorOpen] = useState(false);
   const [editorMode, setEditorMode] = useState<EditorMode>('create');
   const [editingId, setEditingId] = useState<number | null>(null);
@@ -178,8 +171,6 @@ export function CuratedTemplatesManagePanel({
   }, [origin, refreshToken]);
 
   const visibleItems = useMemo(() => {
-    // 分区用 Chip 多选在本地筛；来源和关键字再兜一层。
-    // Section chips filter locally; origin and the query get a second local pass.
     const needle = query.trim().toLocaleLowerCase();
     return items.filter((item) => {
       if (origin !== 'all' && item.origin !== origin) {
@@ -198,11 +189,6 @@ export function CuratedTemplatesManagePanel({
     });
   }, [items, origin, query, sections]);
 
-
-  /**
-   * 切换卡片内联脚本速览的展开/收起
-   * Toggle inline script preview expand/collapse for a card
-   */
   const toggleExpanded = (key: string) => {
     setExpandedKeys((prev) => {
       const next = new Set(prev);
@@ -215,10 +201,6 @@ export function CuratedTemplatesManagePanel({
     });
   };
 
-  /**
-   * 打开模板完整预览弹窗
-   * Open full template preview modal dialog
-   */
   const openPreview = (item: SyncCuratedTemplateView) => {
     setPreviewItem(item);
     const fallback = (item.content || '').trim();
@@ -241,8 +223,6 @@ export function CuratedTemplatesManagePanel({
             }
           })
           .catch(() => {
-            // 降级使用原始模板 content
-            // Fallback to raw template content
             setPreviewContent(fallback);
           })
           .finally(() => {
@@ -278,10 +258,6 @@ export function CuratedTemplatesManagePanel({
     setEditorOpen(true);
   };
 
-  /**
-   * 基于现有模板创建副本（系统模板 fork，自建模板生成副本草稿）
-   * Create copy from existing template (fork builtin, or create draft for user templates)
-   */
   const openCopy = async (item: SyncCuratedTemplateView) => {
     const key = itemKey(item);
     setBusyKey(key);
@@ -309,8 +285,6 @@ export function CuratedTemplatesManagePanel({
         return;
       }
 
-      // 我的精选：复制为新建草稿
-      // Mine: duplicate into a create draft
       setEditorMode('copy');
       setEditingId(null);
       setEditName(`${item.name || 'template'} · copy`);
@@ -401,8 +375,6 @@ export function CuratedTemplatesManagePanel({
       className='studio-template-library flex h-full min-h-0 w-full min-w-0 flex-col'
       aria-label={t('curatedManage')}
     >
-      {/* 精选与插件默认是同一套模板库的两个视图，不再把插件默认藏进折叠条。 */}
-      {/* Curated and plugin defaults are two views of one library; plugin defaults stay a first-class view. */}
       <div className='flex shrink-0 items-center gap-1.5 border-b border-border/60 px-3 py-2'>
         <SegmentedControl
           className='min-w-0 flex-1'
@@ -426,8 +398,14 @@ export function CuratedTemplatesManagePanel({
         ) : null}
       </div>
 
-      {library === 'plugins' ? (
-        <div className='min-h-0 flex-1 space-y-3 overflow-y-auto px-3 py-3'>
+      <SegmentedPanelTransition
+        activeKey={library}
+        order={TEMPLATE_LIBRARY_ORDER}
+        className='flex min-h-0 flex-1 flex-col'
+        panelClassName='flex min-h-0 flex-1 flex-col'
+      >
+        {library === 'plugins' ? (
+          <div className='min-h-0 flex-1 space-y-3 overflow-y-auto px-3 py-3'>
           {pluginInsert?.executionMode === 'cluster' ? (
             <>
               <TemplatePluginSelect
@@ -629,8 +607,6 @@ export function CuratedTemplatesManagePanel({
                   </p>
                 ) : null}
 
-                {/* 操作栏：预览、复制脚本、创建副本、编辑、删除、展开速览 */}
-                {/* Action toolbar: preview, copy script, create copy, edit, delete, toggle inline preview */}
                 <div className='mt-1.5 flex flex-wrap items-center gap-1'>
                   {onInsert ? (
                     <Button
@@ -730,8 +706,6 @@ export function CuratedTemplatesManagePanel({
                   </Button>
                 </div>
 
-                {/* 卡片内联速览区 */}
-                {/* Inline script preview card */}
                 {isExpanded ? (
                   <div className='mt-2 rounded-md border border-border/60 bg-muted/20 overflow-hidden'>
                     <div className='flex items-center justify-between border-b border-border/40 bg-muted/30 px-2.5 py-1 text-[10px] text-muted-foreground'>
@@ -769,10 +743,9 @@ export function CuratedTemplatesManagePanel({
         </div>
       )}
         </>
-      )}
+        )}
+      </SegmentedPanelTransition>
 
-      {/* 完整脚本预览弹窗（遵循重内容 4xl/5xl 规范，Monaco 只读高亮） */}
-      {/* Full script preview modal dialog (following 4xl/5xl heavy content spec, Monaco read-only) */}
       <Dialog
         open={previewOpen}
         onOpenChange={(open) => {
@@ -906,8 +879,6 @@ export function CuratedTemplatesManagePanel({
         </DialogContent>
       </Dialog>
 
-      {/* 编辑 / 新建 / 副本弹窗（放宽至 4xl/5xl，Monaco 专业编辑器支持） */}
-      {/* Edit / create / copy draft dialog (widened to 4xl/5xl with Monaco editor) */}
       <Dialog
         open={editorOpen}
         onOpenChange={(open) => {

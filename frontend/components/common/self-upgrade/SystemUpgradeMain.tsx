@@ -39,7 +39,7 @@ import {Card, CardContent, CardHeader, CardTitle} from '@/components/ui/card';
 import {Badge} from '@/components/ui/badge';
 import {FileUpload, type FileUploadHandle} from '@/components/ui/file-upload';
 import {Progress} from '@/components/ui/progress';
-import {Tabs, TabsContent, TabsList, TabsTrigger} from '@/components/ui/tabs';
+import {Tabs, TabsContent, TabsList, TabsTrigger} from '@/components/arc/tabs/tabs';
 import {Skeleton} from '@/components/ui/skeleton';
 import services from '@/lib/services';
 import {
@@ -750,12 +750,13 @@ export function SystemUpgradeMain() {
           <Tabs
             value={stageTab}
             onValueChange={(v) => setStageTab(v as 'online' | 'offline')}
+            className='arc-compact overflow-x-clip'
           >
             <TabsList>
               <TabsTrigger value='online'>{t('tabOnline')}</TabsTrigger>
               <TabsTrigger value='offline'>{t('tabOffline')}</TabsTrigger>
             </TabsList>
-            <TabsContent value='online' className='space-y-3 mt-3'>
+            <TabsContent value='online' className='mt-3! space-y-3'>
               <div className='flex flex-wrap gap-2'>
                 <DisabledReasonTooltip reason={stageBlockedReason}>
                   <Button
@@ -786,7 +787,7 @@ export function SystemUpgradeMain() {
                 ) : null}
               </div>
             </TabsContent>
-            <TabsContent value='offline' className='space-y-3 mt-3'>
+            <TabsContent value='offline' className='mt-3! space-y-3'>
               <FileUpload
                 ref={fileUploadRef}
                 variant='dropzone'

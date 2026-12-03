@@ -71,6 +71,7 @@ import {
   DirtyCloseDialog,
   ExpandableTextPanel,
   NeutralChip,
+  SegmentedPanelTransition,
   SoftChip,
   TruncatedText,
   WorkspaceHeader,
@@ -2129,8 +2130,12 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
                 ) : null}
               </div>
 
-              {runtimeView === 'checkpoint' || runtimeView === 'imap' ? (
-                <div className='overflow-hidden rounded-(--radius-panel) border border-(--border) bg-card'>
+              <SegmentedPanelTransition
+                activeKey={runtimeView}
+                order={runtimeViewOptions.map((item) => item.value)}
+              >
+                {runtimeView === 'checkpoint' || runtimeView === 'imap' ? (
+                  <div className='overflow-hidden rounded-(--radius-panel) border border-(--border) bg-card'>
                   <TableLoadingBar
                     loading={
                       runtimeStorageLoading ||
@@ -2218,21 +2223,17 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
                     )}
                   </div>
                 </div>
-              ) : null}
-
-              {runtimeView === 'proxy' ? (
-                <StxJavaProxyPanel
-                  clusterId={clusterId}
-                  status={stxJavaProxy}
-                  loading={stxJavaProxyLoading}
-                  isKubernetes={clusterIsK8s}
-                  onRefresh={loadStxJavaProxyStatus}
-                  onStatusChange={setStxJavaProxy}
-                />
-              ) : null}
-
-              {runtimeView === 'webui' && hasWebUI ? (
-                <div className='overflow-hidden rounded-(--radius-panel) border border-(--border) bg-card'>
+                ) : runtimeView === 'proxy' ? (
+                  <StxJavaProxyPanel
+                    clusterId={clusterId}
+                    status={stxJavaProxy}
+                    loading={stxJavaProxyLoading}
+                    isKubernetes={clusterIsK8s}
+                    onRefresh={loadStxJavaProxyStatus}
+                    onStatusChange={setStxJavaProxy}
+                  />
+                ) : runtimeView === 'webui' && hasWebUI ? (
+                  <div className='overflow-hidden rounded-(--radius-panel) border border-(--border) bg-card'>
                   <div className='flex flex-wrap items-center justify-between gap-3 border-b-[0.5px] border-border/80 px-5 py-3.5'>
                     <div className='flex min-w-0 items-center gap-2'>
                       <MonitorSmartphone
@@ -2278,7 +2279,8 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
                     referrerPolicy='strict-origin-when-cross-origin'
                   />
                 </div>
-              ) : null}
+                ) : null}
+              </SegmentedPanelTransition>
             </div>
           ) : null}
         </ArcTabsContent>

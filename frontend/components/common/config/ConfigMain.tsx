@@ -15,18 +15,13 @@
  * limitations under the License.
  */
 
-/**
- * Config Management Main Component
- * 配置管理主组件
- */
-
 'use client';
 
 import { useState, useEffect, useCallback } from 'react';
 import { useTranslations } from 'next-intl';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/arc/tabs/tabs';
 import {
   Select,
   SelectContent,
@@ -51,35 +46,23 @@ interface ConfigMainProps {
   clusterName?: string;
 }
 
-/**
- * Config Management Main Component
- * 配置管理主组件
- */
 export function ConfigMain({ clusterId, clusterName }: ConfigMainProps) {
   const t = useTranslations();
 
-  // Data state / 数据状态
   const [configs, setConfigs] = useState<ConfigInfo[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  // Selection state / 选择状态
   const [selectedConfigType, setSelectedConfigType] = useState<ConfigType>(ConfigType.SEATUNNEL);
   const [selectedConfig, setSelectedConfig] = useState<ConfigInfo | null>(null);
   const [activeTab, setActiveTab] = useState<'template' | 'nodes'>('template');
 
-  // Editor state / 编辑器状态
   const [isEditing, setIsEditing] = useState(false);
   const [editContent, setEditContent] = useState('');
 
-  // Version history state / 版本历史状态
   const [versions, setVersions] = useState<ConfigVersionInfo[]>([]);
   const [showVersions, setShowVersions] = useState(false);
 
-  /**
-   * Load cluster configs
-   * 加载集群配置
-   */
   const loadConfigs = useCallback(async () => {
     setLoading(true);
     setError(null);
@@ -99,26 +82,14 @@ export function ConfigMain({ clusterId, clusterName }: ConfigMainProps) {
     loadConfigs();
   }, [loadConfigs]);
 
-  /**
-   * Get template config for selected type
-   * 获取选中类型的模板配置
-   */
   const getTemplateConfig = useCallback(() => {
     return configs.find(c => c.config_type === selectedConfigType && c.is_template);
   }, [configs, selectedConfigType]);
 
-  /**
-   * Get node configs for selected type
-   * 获取选中类型的节点配置
-   */
   const getNodeConfigs = useCallback(() => {
     return configs.filter(c => c.config_type === selectedConfigType && !c.is_template);
   }, [configs, selectedConfigType]);
 
-  /**
-   * Handle config type change
-   * 处理配置类型变更
-   */
   const handleConfigTypeChange = (type: ConfigType) => {
     setSelectedConfigType(type);
     setSelectedConfig(null);
@@ -126,10 +97,6 @@ export function ConfigMain({ clusterId, clusterName }: ConfigMainProps) {
     setShowVersions(false);
   };
 
-  /**
-   * Handle select config
-   * 处理选择配置
-   */
   const handleSelectConfig = (config: ConfigInfo) => {
     setSelectedConfig(config);
     setEditContent(config.content);
@@ -137,10 +104,6 @@ export function ConfigMain({ clusterId, clusterName }: ConfigMainProps) {
     setShowVersions(false);
   };
 
-  /**
-   * Handle save config
-   * 处理保存配置
-   */
   const handleSaveConfig = async (comment?: string) => {
     if (!selectedConfig) {return;}
 
@@ -158,10 +121,6 @@ export function ConfigMain({ clusterId, clusterName }: ConfigMainProps) {
     }
   };
 
-  /**
-   * Handle promote config to cluster
-   * 处理推广配置到集群
-   */
   const handlePromote = async (config: ConfigInfo) => {
     try {
       await services.config.promoteConfig(config.id, {
@@ -175,10 +134,6 @@ export function ConfigMain({ clusterId, clusterName }: ConfigMainProps) {
     }
   };
 
-  /**
-   * Handle sync from template
-   * 处理从模板同步
-   */
   const handleSyncFromTemplate = async (config: ConfigInfo) => {
     try {
       await services.config.syncFromTemplate(config.id, {
@@ -192,10 +147,6 @@ export function ConfigMain({ clusterId, clusterName }: ConfigMainProps) {
     }
   };
 
-  /**
-   * Handle view version history
-   * 处理查看版本历史
-   */
   const handleViewVersions = async (config: ConfigInfo) => {
     try {
       const result = await services.config.getConfigVersions(config.id);
@@ -208,10 +159,6 @@ export function ConfigMain({ clusterId, clusterName }: ConfigMainProps) {
     }
   };
 
-  /**
-   * Handle rollback to version
-   * 处理回滚到指定版本
-   */
   const handleRollback = async (version: number) => {
     if (!selectedConfig) {return;}
 
@@ -252,7 +199,6 @@ export function ConfigMain({ clusterId, clusterName }: ConfigMainProps) {
       animate="visible"
       variants={containerVariants}
     >
-      {/* Header / 标题 */}
       <motion.div variants={itemVariants}>
         <WorkspaceHeader
           icon={<Settings />}
@@ -271,7 +217,6 @@ export function ConfigMain({ clusterId, clusterName }: ConfigMainProps) {
 
       <Separator />
 
-      {/* Error display / 错误显示 */}
       {error && (
         <Card className="border-destructive">
           <CardContent className="pt-6">
@@ -280,7 +225,6 @@ export function ConfigMain({ clusterId, clusterName }: ConfigMainProps) {
         </Card>
       )}
 
-      {/* Config type selector / 配置类型选择器 */}
       <motion.div variants={itemVariants}>
         <Select
           value={selectedConfigType}
@@ -302,26 +246,32 @@ export function ConfigMain({ clusterId, clusterName }: ConfigMainProps) {
         </Select>
       </motion.div>
 
-      {/* Config tabs / 配置标签页 */}
-      <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as 'template' | 'nodes')}>
+      <Tabs
+        value={activeTab}
+        onValueChange={(v) => setActiveTab(v as 'template' | 'nodes')}
+        className="arc-compact overflow-x-clip"
+      >
         <TabsList>
-          <TabsTrigger value="template" className="flex items-center gap-2">
-            <FileText className="h-4 w-4" />
-            {t('config.clusterTemplate')}
+          <TabsTrigger value="template">
+            <span className="inline-flex items-center gap-2">
+              <FileText className="h-4 w-4" />
+              {t('config.clusterTemplate')}
+            </span>
           </TabsTrigger>
-          <TabsTrigger value="nodes" className="flex items-center gap-2">
-            <Server className="h-4 w-4" />
-            {t('config.nodeConfigs')}
-            {nodeConfigs.length > 0 && (
-              <Badge variant="secondary" className="ml-1">
-                {nodeConfigs.length}
-              </Badge>
-            )}
+          <TabsTrigger value="nodes">
+            <span className="inline-flex items-center gap-2">
+              <Server className="h-4 w-4" />
+              {t('config.nodeConfigs')}
+              {nodeConfigs.length > 0 && (
+                <Badge variant="secondary" className="ml-1">
+                  {nodeConfigs.length}
+                </Badge>
+              )}
+            </span>
           </TabsTrigger>
         </TabsList>
 
-        {/* Template tab / 模板标签页 */}
-        <TabsContent value="template" className="mt-4">
+        <TabsContent value="template">
           <Card>
             <CardHeader>
               <CardTitle className="flex items-center gap-2">
@@ -365,8 +315,7 @@ export function ConfigMain({ clusterId, clusterName }: ConfigMainProps) {
           </Card>
         </TabsContent>
 
-        {/* Nodes tab / 节点标签页 */}
-        <TabsContent value="nodes" className="mt-4">
+        <TabsContent value="nodes">
           <Card>
             <CardHeader>
               <CardTitle className="flex items-center gap-2">
@@ -452,7 +401,6 @@ export function ConfigMain({ clusterId, clusterName }: ConfigMainProps) {
         </TabsContent>
       </Tabs>
 
-      {/* Version history dialog / 版本历史对话框 */}
       {showVersions && selectedConfig && (
         <ConfigVersionHistory
           config={selectedConfig}

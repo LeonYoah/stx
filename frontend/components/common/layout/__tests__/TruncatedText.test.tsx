@@ -19,6 +19,7 @@ import {act, fireEvent, render, screen} from '@testing-library/react';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {
   TruncatedText,
+  splitImageForMiddleEllipsis,
   splitPathForMiddleEllipsis,
 } from '../TruncatedText';
 import {resetOverflowTooltipWarmth} from '../OverflowTooltip';
@@ -70,6 +71,14 @@ describe('splitPathForMiddleEllipsis', () => {
     expect(
       splitPathForMiddleEllipsis('/Users/mac/opt/seatunnel-3.0.0'),
     ).toEqual(['/Users/mac', '/opt/seatunnel-3.0.0']);
+  });
+
+  it('caps accumulated tail length so narrow cells do not hard-clip long middle segments', () => {
+    expect(
+      splitPathForMiddleEllipsis(
+        'k8s-pod/seatunnel-e2e-session/e2esess-master-0',
+      ),
+    ).toEqual(['k8s-pod/seatunnel-e2e-session', '/e2esess-master-0']);
   });
 });
 
@@ -124,13 +133,34 @@ describe('TruncatedText', () => {
     fireEvent.keyDown(window, {key: 'Escape'});
     expect(screen.queryByRole('tooltip')).toBeNull();
 
-    // 300ms 温热窗口内再次移入相邻单元格应立即打开，无额外延迟。
-    // Within the 300ms warm window, hovering another overflowing cell opens immediately.
     fireEvent.pointerEnter(cell, {pointerType: 'mouse'});
     expect(screen.getByRole('tooltip')).toBeInTheDocument();
 
     fireEvent.pointerLeave(cell);
     expect(screen.queryByRole('tooltip')).toBeNull();
+  });
+
+  it('preserves container image tag in image mode and skips registry port colons', () => {
+    expect(splitImageForMiddleEllipsis('apache/seatunnel:3.1.0')).toEqual([
+      'apache/seatunnel',
+      ':3.1.0',
+    ]);
+    expect(
+      splitImageForMiddleEllipsis('registry.local:5000/apache/seatunnel'),
+    ).toEqual(['registry.local:5000', '/apache/seatunnel']);
+    expect(splitImageForMiddleEllipsis('v3.1.0')).toBeNull();
+
+    render(
+      <TruncatedText
+        text='apache/seatunnel:3.1.0'
+        mode='image'
+        mono
+        data-testid='image-trunc'
+      />,
+    );
+    expect(screen.getByTestId('image-trunc')).toHaveTextContent(
+      'apache/seatunnel:3.1.0',
+    );
   });
 
   it('forwards data-detail-name for DetailHost fly-in and renders fallback when empty', () => {

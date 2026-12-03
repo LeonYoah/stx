@@ -32,9 +32,7 @@ import {Input} from '@/components/arc/input/input';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import {Select} from '@/components/arc/select/select';
 import {Switch} from '@/components/arc/switch/switch';
-import {Label} from '@/components/ui/label';
 import {ScrollArea} from '@/components/ui/scroll-area';
-import {HelpHint} from '@/components/common/HelpHint';
 import {DisabledReasonTooltip} from '@/components/common/DisabledReasonTooltip';
 import {SyncService} from '@/lib/services/sync/sync.service';
 import type {
@@ -46,6 +44,7 @@ import type {
 } from '@/lib/services/sync/types';
 import {dolphinPushBlockedReason} from '@/components/common/sync/sync-studio-utils';
 import {DolphinScheduleNotice} from '@/components/common/sync/DolphinScheduleNotice';
+import {HelpPopover} from '@/components/common/layout/HelpPopover';
 
 // 任务侧边栏里的推送弹窗：新建工作流、复用已有工作流，或只更新已绑定节点。
 // Sidebar dialog that creates, reuses, or updates a DolphinScheduler SHELL node.
@@ -423,7 +422,7 @@ export function DolphinPushDialog({
                 {/* 已绑定状态行：再次推送的覆盖范围放进问号 / Bound status row; what a re-push overwrites lives in the help hint */}
                 <div className='flex items-center gap-2 font-medium' data-testid='dolphin-bound-status'>
                   <span>{t('dolphinBound')}</span>
-                  <HelpHint
+                  <HelpPopover
                     label={t('dolphinBound')}
                     content={t('dolphinBoundHint')}
                     data-testid='dolphin-bound-hint'
@@ -653,26 +652,15 @@ function ConnectionCreateFields({
             aria-required='true'
           />
         </div>
-        <div className='space-y-1.5 min-w-0 sm:col-span-2'>
-          <div className='flex items-center gap-2'>
-            <Label htmlFor='dolphin-connection-version' className='text-sm font-medium'>
-              {t('dolphinVersion')}
-            </Label>
-            <HelpHint
-              label={t('dolphinVersion')}
-              content={t('dolphinVersionHint')}
-              data-testid='dolphin-connection-version-hint'
-            />
-          </div>
-          <div className='[&_label]:sr-only'>
-            <Input
-              id='dolphin-connection-version'
-              label={t('dolphinVersion')}
-              value={connVersion}
-              onChange={(event) => onVersionChange(event.target.value)}
-              placeholder={t('dolphinVersionPlaceholder')}
-            />
-          </div>
+        <div className='min-w-0 sm:col-span-2'>
+          <Input
+            id='dolphin-connection-version'
+            label={t('dolphinVersion')}
+            description={t('dolphinVersionHint')}
+            value={connVersion}
+            onChange={(event) => onVersionChange(event.target.value)}
+            placeholder={t('dolphinVersionPlaceholder')}
+          />
         </div>
       </div>
       {/* 保存连接使用次级按钮，避免与底部「确认推送」主操作争抢视觉焦点。 */}

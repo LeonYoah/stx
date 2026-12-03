@@ -988,6 +988,8 @@ export interface K8sAppPrecheckResult {
   passed: boolean;
   items: K8sAppPrecheckItem[];
   recommended_app_rbac_yaml?: string;
+  control_plane_ns?: string;
+  control_plane_sa?: string;
 }
 
 export type K8sApplicationRuntimeState =

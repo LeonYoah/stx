@@ -67,11 +67,14 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import {Tabs, TabsContent, TabsList, TabsTrigger} from '@/components/ui/tabs';
+import {Tabs, TabsContent, TabsList, TabsTrigger} from '@/components/arc/tabs/tabs';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
-import {HelpHint} from '@/components/common/HelpHint';
 import {PreviewDataTable} from './PreviewDataTable';
-import {TableLoadingBar} from '@/components/common/layout';
+import {
+  HelpPopover,
+  TableLoadingBar,
+  TruncatedText,
+} from '@/components/common/layout';
 import {
   ResizablePanel,
   ResizablePanels,
@@ -919,7 +922,7 @@ export function CheckpointWorkspacePanel({
                             ) : !matchedFile?.path ? (
                               <Tooltip>
                                 <TooltipTrigger asChild>
-                                  <span className='inline-block cursor-not-allowed'>
+                                  <span className='inline-block'>
                                     {actionButton}
                                   </span>
                                 </TooltipTrigger>
@@ -1430,12 +1433,11 @@ export function CheckpointInspectSourceHighlightsSection({
                             : '-'}
                         </div>
                         {norm.eventTime !== undefined && norm.eventTime > 0 && (
-                          <div
-                            className='mt-1 text-[11px] font-mono text-muted-foreground truncate'
-                            title={formatDateTimeTz(norm.eventTime)}
-                          >
-                            {formatDateTimeTz(norm.eventTime)}
-                          </div>
+                          <TruncatedText
+                            text={formatDateTimeTz(norm.eventTime)}
+                            mono
+                            className='mt-1 text-[11px] text-muted-foreground'
+                          />
                         )}
                       </div>
                     </div>
@@ -2326,12 +2328,12 @@ export function CheckpointInspectDialog({
           <div className='flex items-center justify-between gap-2 rounded-md border border-border/50 bg-background/60 px-3 py-1.5 text-xs'>
             <div className='flex min-w-0 items-center gap-2'>
               <FileCode className='size-3.5 shrink-0 text-muted-foreground' />
-              <span
-                className='truncate font-mono text-[11px] text-muted-foreground'
-                title={activeResult?.path}
-              >
-                {activeResult?.path || '-'}
-              </span>
+              <TruncatedText
+                text={activeResult?.path}
+                mode='path'
+                mono
+                className='min-w-0 text-[11px] text-muted-foreground'
+              />
             </div>
             <div className='flex shrink-0 items-center gap-1'>
               <CopyButton
@@ -2357,29 +2359,27 @@ export function CheckpointInspectDialog({
           onValueChange={setActiveTab}
           className='flex min-h-0 flex-1 flex-col'
         >
-          <div className='border-b border-border/60 bg-background px-6 pt-2 pb-0 shrink-0'>
-            <TabsList className='grid h-9 w-full max-w-[380px] grid-cols-2 bg-muted/40 p-0.5'>
-              <TabsTrigger
-                value='overview'
-                className='gap-1.5 text-xs data-[state=active]:font-semibold'
-              >
-                <Activity className='size-3.5 text-primary' />
-                {t('tabOverviewAndSources')}
+          <div className='border-b border-border/60 bg-background px-6 py-2 shrink-0'>
+            <TabsList>
+              <TabsTrigger value='overview'>
+                <span className='inline-flex items-center gap-1.5'>
+                  <Activity className='size-3.5 text-primary' />
+                  {t('tabOverviewAndSources')}
+                </span>
               </TabsTrigger>
-              <TabsTrigger
-                value='actions'
-                className='gap-1.5 text-xs data-[state=active]:font-semibold'
-              >
-                <Layers className='size-3.5 text-indigo-500' />
-                {t('tabActionsAndSubtasks')}
+              <TabsTrigger value='actions'>
+                <span className='inline-flex items-center gap-1.5'>
+                  <Layers className='size-3.5 text-indigo-500' />
+                  {t('tabActionsAndSubtasks')}
+                </span>
               </TabsTrigger>
             </TabsList>
           </div>
 
-          <div className='min-h-0 flex-1 overflow-y-auto bg-muted/10 p-6'>
+          <div className='min-h-0 flex-1 overflow-y-auto overflow-x-clip bg-muted/10 p-6'>
             <TabsContent
               value='overview'
-              className='mt-0 space-y-4 outline-hidden'
+              className='mt-0! space-y-4 outline-hidden'
             >
               <CheckpointInspectOverviewSection result={activeResult} t={t} />
 
@@ -2395,7 +2395,7 @@ export function CheckpointInspectDialog({
                           <span className='text-xs font-semibold text-foreground'>
                             {t('manualSpecifyConnector')}
                           </span>
-                          <HelpHint
+                          <HelpPopover
                             label={t('manualSpecifyConnector')}
                             content={t('manualSpecifyConnectorDesc')}
                             data-testid='checkpoint-manual-connector-hint'
@@ -2493,7 +2493,7 @@ export function CheckpointInspectDialog({
 
             <TabsContent
               value='actions'
-              className='mt-0 space-y-4 outline-hidden'
+              className='mt-0! space-y-4 outline-hidden'
             >
               <CheckpointInspectPrimaryTableSection
                 title={t('operatorActions') || t('actions')}

@@ -43,7 +43,7 @@ import type {
   DiagnosticsErrorGroup,
 } from '@/lib/services/diagnostics';
 import {cn} from '@/lib/utils';
-import {SoftChip} from '@/components/common/layout';
+import {SoftChip, TruncatedText} from '@/components/common/layout';
 import layout from '@/components/common/layout/list-detail.module.css';
 import {
   formatErrorDateTime,
@@ -225,47 +225,38 @@ export function ErrorGroupDetail({
                       className={cn(
                         'grid cursor-pointer items-center gap-2 px-2.5 py-1.5 text-xs transition-colors hover:bg-muted/40',
                         hasJobIds
-                          ? 'grid-cols-[110px_minmax(0,1fr)_64px_minmax(0,1fr)]'
-                          : 'grid-cols-[110px_minmax(0,1fr)_minmax(0,1fr)]',
+                          ? 'grid-cols-[138px_minmax(0,1fr)_64px_minmax(0,1fr)]'
+                          : 'grid-cols-[138px_minmax(0,1fr)_minmax(0,1fr)]',
                         selectedEvent?.id === event.id &&
                           'bg-primary/5 font-medium border-l-2 border-l-primary',
                       )}
                     >
-                      <span
-                        className='whitespace-nowrap text-muted-foreground font-mono truncate'
-                        title={formatErrorDateTime(event.occurred_at)}
-                      >
-                        {formatErrorDateTime(event.occurred_at)}
-                      </span>
-                      <span
-                        className='truncate text-muted-foreground'
-                        title={formatNodeOrigin({
+                      <TruncatedText
+                        text={formatErrorDateTime(event.occurred_at)}
+                        mono
+                        className='whitespace-nowrap text-muted-foreground'
+                      />
+                      <TruncatedText
+                        text={formatNodeOrigin({
                           nodeId: event.node_id,
                           hostId: event.host_id,
                           hostName: event.host_name,
                           hostIp: event.host_ip,
                           role: event.role,
                         })}
-                      >
-                        {formatNodeOrigin({
-                          nodeId: event.node_id,
-                          hostId: event.host_id,
-                          hostName: event.host_name,
-                          hostIp: event.host_ip,
-                          role: event.role,
-                        })}
-                      </span>
+                        className='text-muted-foreground'
+                      />
                       {hasJobIds ? (
                         <span className='font-mono text-foreground truncate'>
                           {event.job_id || '-'}
                         </span>
                       ) : null}
-                      <span
-                        className='truncate font-mono text-muted-foreground'
-                        title={event.source_file || undefined}
-                      >
-                        {event.source_file || '-'}
-                      </span>
+                      <TruncatedText
+                        text={event.source_file}
+                        mode='path'
+                        mono
+                        className='text-muted-foreground'
+                      />
                     </div>
                   ))
                 )}

@@ -34,13 +34,6 @@
 
 'use client';
 
-/*
- * STX 扩展：label / trailing / selectable / 拖拽 / 右键，行用 div[role=treeitem]
- * 以便行内嵌套快捷按钮。展开与选中仍走官方 FileTree API。
- * STX slots: label, trailing, selectable, drag, context menu. Rows are
- * div[role=treeitem] so hover actions can stay real buttons.
- */
-
 import {AnimatePresence, motion, useReducedMotion} from 'motion/react';
 import {ChevronRight, File, Folder, FolderOpen} from 'lucide-react';
 import {
@@ -60,10 +53,6 @@ import {SharedLayoutBg} from '@/components/motion/shared-layout-bg';
 import {EASE_OUT, SPRING_LAYOUT, SPRING_SWAP} from '@/lib/ease';
 import {cn} from '@/lib/utils';
 
-/**
- * 行级交互扩展，供工作台右键、拖拽、行内编辑复用。
- * Row-level interaction slots for workbench context menu, drag, and inline edit.
- */
 export type FileTreeRowEvents = {
   selectable?: boolean;
   label?: ReactNode;
@@ -112,7 +101,6 @@ export type FileTreeClassNames = {
   label?: string;
 };
 
-/** English defaults. Override per instance with `labels`. */
 export const fileTreeMessages = {
   label: 'Files',
 };
@@ -128,7 +116,6 @@ export interface FileTreeProps {
   defaultExpandedIds?: string[];
   onExpandedChange?: (expandedIds: string[]) => void;
   ariaLabel?: string;
-  /** Override any built-in string. */
   labels?: Partial<FileTreeMessages>;
   indent?: number;
   className?: string;
@@ -159,8 +146,6 @@ function pickRowEvents(props: FileTreeRowEvents): FileTreeRowEvents {
   };
 }
 
-// These declarative parts are read by FileTree and turned into one flattened,
-// keyboard-navigable collection. They intentionally render nothing alone.
 export function FileTreeFolder(_props: FileTreeFolderProps) {
   return null;
 }
@@ -316,8 +301,6 @@ export function FileTree({
   const items = useMemo(() => itemsFromChildren(children), [children]);
   const rows = useMemo(() => flattenItems(items, expanded), [expanded, items]);
 
-  // Keep a real row tabbable in the first commit and immediately after a
-  // collapse removes the previously focused descendant.
   const focusedRow =
     focusedId !== null && rows.some(({item}) => item.value === focusedId)
       ? focusedId
@@ -360,8 +343,6 @@ export function FileTree({
 
   const handleKeyDown = useCallback(
     (event: KeyboardEvent<HTMLElement>, row: FlatFileTreeItem) => {
-      // 行内重命名/新建输入的按键不能再走树导航，否则 Enter 会选中并折叠，方向键会把焦点挪走。
-      // Ignore keys from nested inputs/buttons so inline edit does not also select, toggle, or move focus.
       const source = event.target;
       if (
         source instanceof HTMLElement &&
@@ -419,7 +400,7 @@ export function FileTree({
       aria-label={treeLabel}
       aria-multiselectable='false'
       inset={0}
-      pillClassName='rounded-xl bg-muted'
+      pillClassName='rounded-lg bg-muted/55'
       pillContainerClassName='inset-y-auto top-0 h-9'
       className={cn('min-w-0 w-full overflow-x-hidden', className, classNames?.tree)}
     >

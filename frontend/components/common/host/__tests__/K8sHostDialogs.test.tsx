@@ -28,6 +28,9 @@ import {
 import {CreateHostDialog} from '../CreateHostDialog';
 import {HostDetail} from '../HostDetail';
 import {HostTable} from '../HostTable';
+import {K8sConnectGuideContent} from '../K8sConnectGuideContent';
+import {K8sRBACTemplateSection} from '../K8sRBACTemplateSection';
+import {LocalClusterGrantSection} from '../LocalClusterGrantSection';
 
 const createHostSafe = vi.hoisted(() => vi.fn());
 const updateHostSafe = vi.hoisted(() => vi.fn());
@@ -584,5 +587,149 @@ describe('Kubernetes Host Onboarding, Dual-SA Split, Rotation & Cleanup', () => 
       expect(getLocalClusterSafe).toHaveBeenCalledTimes(2);
     });
     expect(screen.queryByTestId('local-cluster-card')).not.toBeInTheDocument();
+  });
+
+  it('in_cluster host isolates away stx-manager across HostDetail, insufficient probe guide, and HostTable delete', async () => {
+    const localHost = makeK8sHost({
+      id: 9,
+      name: 'local',
+      k8s_auth_mode: 'in_cluster',
+      k8s_access_mode: 'in_cluster',
+      k8s_namespace: 'seatunnel-dev',
+    });
+    getLocalClusterSafe.mockResolvedValue({
+      available: true,
+      namespace: 'stx',
+      service_account: 'stx',
+      api_url: 'https://kubernetes.default.svc',
+      target_namespaces: ['seatunnel-dev'],
+      host_id: 9,
+      host_name: 'local',
+      dismissed: false,
+    });
+
+    const {unmount} = render(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <HostDetail
+          host={localHost}
+          editing={false}
+          onStartEdit={vi.fn()}
+          onCancelEdit={vi.fn()}
+          onUpdated={vi.fn()}
+        />
+      </NextIntlClientProvider>,
+    );
+
+    const grantSection = await screen.findByTestId('local-cluster-grant-section');
+    expect(grantSection).toHaveTextContent('stx / stx');
+    expect(screen.getByTestId('local-cluster-grant-target-ns')).toHaveValue('seatunnel-dev');
+    expect(screen.getByTestId('local-cluster-grant-helm-cmd')).toHaveTextContent(
+      'helm upgrade stx oci://ghcr.io/leonyoah/charts/stx -n stx --reuse-values',
+    );
+    expect(screen.queryByTestId('k8s-rbac-template-toggle')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('local-cluster-grant-mode-kubectl'));
+    const grantYaml = await screen.findByTestId('local-cluster-grant-yaml');
+    expect(grantYaml).toHaveTextContent('name: stx');
+    expect(grantYaml).toHaveTextContent('namespace: seatunnel-dev');
+    expect(grantYaml.textContent).not.toContain('stx-manager');
+    unmount();
+
+    testK8sConnection.mockResolvedValueOnce({
+      connected: true,
+      server_version: 'v1.33.9',
+      permission_mode: 'insufficient',
+      control_plane_sa: 'stx',
+      can_manage_rbac: false,
+      can_list_namespaces: false,
+      rbac: [
+        {group: 'apps', resource: 'deployments', verb: 'create', scope: 'required', allowed: false},
+      ],
+      elapsed_ms: 8,
+    });
+
+    const guideRender = render(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <K8sConnectGuideContent host={localHost} />
+      </NextIntlClientProvider>,
+    );
+    expect(await screen.findByTestId('local-cluster-grant-section')).toBeInTheDocument();
+    expect(screen.queryByTestId('k8s-rbac-template-panel')).not.toBeInTheDocument();
+    guideRender.unmount();
+
+    render(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <HostTable
+          hosts={[localHost]}
+          selectedIds={new Set()}
+          pageAllSelected={false}
+          pageSomeSelected={false}
+          onToggleSelect={vi.fn()}
+          onToggleSelectPage={vi.fn()}
+          onViewDetail={vi.fn()}
+          onEdit={vi.fn()}
+          onDelete={vi.fn()}
+        />
+      </NextIntlClientProvider>,
+    );
+    const row = screen.getByTestId('host-row-9');
+    const menuTrigger = row.querySelector('button[aria-haspopup="menu"]');
+    fireEvent.keyDown(menuTrigger!, {key: 'ArrowDown'});
+    fireEvent.click(await screen.findByText(zh.common.delete));
+    expect(screen.queryByTestId('k8s-delete-cleanup-panel')).not.toBeInTheDocument();
+  });
+
+  it('K8sRBACTemplateSection and LocalClusterGrantSection share unified defaults (delete=true, secrets=false, appSubmit=false)', async () => {
+    getLocalClusterSafe.mockResolvedValue({
+      available: true,
+      namespace: 'stx',
+      service_account: 'stx',
+      target_namespaces: ['stx'],
+      host_id: 1,
+      host_name: 'local',
+      dismissed: false,
+    });
+
+    render(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <K8sRBACTemplateSection namespace='seatunnel-a' defaultOpen />
+        <LocalClusterGrantSection />
+      </NextIntlClientProvider>,
+    );
+
+    const extDelete = screen.getByTestId('k8s-rbac-opt-delete');
+    const extSecret = screen.getByTestId('k8s-rbac-opt-secret');
+    const extApp = screen.getByTestId('k8s-rbac-opt-app-submit');
+    expect(extDelete).toHaveAttribute('aria-checked', 'true');
+    expect(extSecret).toHaveAttribute('aria-checked', 'false');
+    expect(extApp).toHaveAttribute('aria-checked', 'false');
+
+    const extYaml = screen.getByTestId('k8s-rbac-template-yaml');
+    expect(extYaml.textContent).toContain('resources: ["statefulsets", "deployments"]\n    verbs: ["delete"]');
+    expect(extYaml.textContent).toContain('resources: ["services", "configmaps"]\n    verbs: ["delete"]');
+    expect(extYaml.textContent).not.toContain('resources: ["secrets"]');
+    expect(extYaml.textContent).not.toContain('resources: ["events"]');
+
+    fireEvent.click(extDelete);
+    expect(extDelete).toHaveAttribute('aria-checked', 'false');
+    expect(extYaml.textContent).not.toContain('"delete"');
+
+    const localDelete = await screen.findByTestId('local-cluster-grant-opt-delete');
+    const localSecret = screen.getByTestId('local-cluster-grant-opt-secret');
+    const localApp = screen.getByTestId('local-cluster-grant-opt-app-submit');
+    expect(localDelete).toHaveAttribute('aria-checked', 'true');
+    expect(localSecret).toHaveAttribute('aria-checked', 'false');
+    expect(localApp).toHaveAttribute('aria-checked', 'false');
+
+    fireEvent.click(screen.getByTestId('local-cluster-grant-mode-kubectl'));
+    const localYaml = await screen.findByTestId('local-cluster-grant-yaml');
+    expect(localYaml.textContent).toContain('resources: ["statefulsets", "deployments"]\n    verbs: ["delete"]');
+    expect(localYaml.textContent).toContain('resources: ["services", "configmaps"]\n    verbs: ["delete"]');
+    expect(localYaml.textContent).not.toContain('resources: ["secrets"]');
+    expect(localYaml.textContent).not.toContain('resources: ["events"]');
+
+    fireEvent.click(localDelete);
+    expect(localDelete).toHaveAttribute('aria-checked', 'false');
+    expect(localYaml.textContent).not.toContain('"delete"');
   });
 });

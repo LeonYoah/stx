@@ -40,6 +40,8 @@ const (
 	diagnosticsTaskStartImpact                  = "启动诊断任务会执行任务中已选择的资源采集步骤，部分步骤可能增加节点负载。"
 	diagnosticsInspectionCleanupUpdateImpact    = "修改巡检记录清理设置会改变后续自动清理巡检报告和绑定诊断数据的保留策略。"
 	diagnosticsInspectionBatchDeleteImpact      = "删除巡检记录会同时删除其巡检发现项、绑定的诊断任务和磁盘采集包，不可恢复。"
+	diagnosticsErrorGroupExecutionModule        = "diagnostics_error_group"
+	diagnosticsErrorGroupBatchDeleteImpact      = "删除错误分组会同时删除该分组下的全部错误事件，不可恢复；同一错误再次出现时会重新建立分组。"
 )
 
 // beginDiagnosticsSynchronousWrite 为 CLI 和直接 API 写请求创建同步执行记录，网页请求保持现有行为。

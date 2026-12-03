@@ -214,13 +214,11 @@ export function SeaTunnelObserveMenu({
                 {t('viaProxyHint')}
               </TooltipContent>
             </Tooltip>
-            {/* 拿不到原生地址时用 aria-disabled 而不是 disabled：方向键仍能聚焦到这一项，Tooltip 说明原因 */}
-            {/* Without a native address use aria-disabled instead of disabled so arrow keys still reach the item and the tooltip explains why */}
             <Tooltip>
               <TooltipTrigger asChild>
                 <DropdownMenuItem
                   aria-disabled={!nativeURL || undefined}
-                  className={cn(!nativeURL && 'cursor-not-allowed opacity-50')}
+                  className={cn(!nativeURL && 'opacity-50')}
                   onSelect={(event) => {
                     if (!nativeURL) {
                       event.preventDefault();

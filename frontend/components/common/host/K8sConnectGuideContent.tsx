@@ -40,6 +40,7 @@ import {
 } from '@/lib/services/host/types';
 import {formatDateTimeTz} from '@/lib/timezone';
 import {K8sRBACTemplateSection} from './K8sRBACTemplateSection';
+import {LocalClusterGrantSection} from './LocalClusterGrantSection';
 import {
   getK8sConnectErrorHint,
   getK8sCredentialExpiryState,
@@ -584,11 +585,21 @@ export function K8sConnectGuideContent({
                     </p>
                   </div>
                 </div>
-                <K8sRBACTemplateSection
-                  namespace={namespace}
-                  authMode={effectiveAuthMode}
-                  defaultOpen
-                />
+                {effectiveAuthMode === 'in_cluster' ? (
+                  <LocalClusterGrantSection
+                    defaultTargetNamespace={namespace}
+                    fallbackSubjectNamespace='stx'
+                    fallbackSubjectServiceAccount={result?.control_plane_sa || 'stx'}
+                    compact
+                    showTitle={false}
+                  />
+                ) : (
+                  <K8sRBACTemplateSection
+                    namespace={namespace}
+                    authMode={effectiveAuthMode}
+                    defaultOpen
+                  />
+                )}
               </div>
             ) : !isBusy && result?.connected ? (
               <div className='space-y-3'>

@@ -35,7 +35,11 @@ import {Badge} from '@/components/arc/badge/badge';
 import {EmptyState} from '@/components/arc/empty-state/empty-state';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import {Select} from '@/components/arc/select/select';
-import {WorkspaceHeader} from '@/components/common/layout';
+import {
+  HelpPopover,
+  TruncatedText,
+  WorkspaceHeader,
+} from '@/components/common/layout';
 import {Textarea} from '@/components/ui/textarea';
 import {Skeleton} from '@/components/ui/skeleton';
 import {Tabs, TabsList, TabsTrigger} from '@/components/arc/tabs/tabs';
@@ -642,7 +646,7 @@ export function ClusterUpgradeConfig({clusterId}: ClusterUpgradeConfigProps) {
           <div className='flex flex-wrap items-center justify-between gap-2'>
             <h2 className='flex items-center gap-1.5 text-sm font-semibold text-foreground'>
               {t('mergePlanFiles')}
-              <HelpHint
+              <HelpPopover
                 label={t('mergePlanFiles')}
                 content={t('mergeGuide')}
                 data-testid='upgrade-config-merge-guide-hint'
@@ -666,12 +670,12 @@ export function ClusterUpgradeConfig({clusterId}: ClusterUpgradeConfigProps) {
                     )}
                   </Badge>
                 ) : null}
-                <span
-                  className='max-w-[360px] truncate font-mono'
-                  title={selectedFile.target_path}
-                >
-                  {selectedFile.target_path}
-                </span>
+                <TruncatedText
+                  text={selectedFile.target_path}
+                  mode='path'
+                  mono
+                  className='max-w-[360px]'
+                />
                 <Badge
                   tone={selectedFile.conflict_count > 0 ? 'danger' : 'success'}
                   outline

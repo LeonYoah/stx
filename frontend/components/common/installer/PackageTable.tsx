@@ -86,10 +86,6 @@ function formatSpeed(bytesPerSecond: number): string {
   return `${(bytesPerSecond / 1024 / 1024).toFixed(1)} MB/s`;
 }
 
-/**
- * Online / local package list rendered through MorphCatalog.
- * 在线 / 本地安装包列表，经 MorphCatalog 渲染。
- */
 export function PackageTable({
   type,
   versions = [],
@@ -166,10 +162,6 @@ export function PackageTable({
           {label: `v${version}`},
         ];
 
-        // Visible download / retry only — whole row must not trigger download.
-        // 仅可见下载/重试按钮；整行不得触发下载。
-        // 已下载行不渲染按钮；操作列靠 MorphCatalog min-h-9 占位稳住行高。
-        // Downloaded rows omit the button; MorphCatalog min-h-9 keeps action-column height stable.
         const showDownloadButton = !isDownloaded || isFailed;
         const primaryActions = showDownloadButton ? (
           <Button
@@ -196,8 +188,6 @@ export function PackageTable({
           </Button>
         ) : undefined;
 
-        // 仅用接口真实字段填卡；无数据不编造（高度已统一，不再按字段数压缩）。
-        // Only real API fields; never invent values (height is unified — no field-count compacting).
         const fields: NonNullable<MarketplaceCatalogItem['fields']> = [
           {
             label: t('marketplaceUi.fieldSource'),
@@ -272,10 +262,7 @@ export function PackageTable({
           progress,
           meta: isDownloaded ? t('installer.downloaded') : undefined,
           primaryActions,
-          // No empty «…» menu for downloaded rows. / 已下载行不传空菜单。
           menuActions: undefined,
-          // Whole row must not start downloads or other side effects.
-          // 整行不得发起下载或其他副作用。
           onOpen: undefined,
         };
       });

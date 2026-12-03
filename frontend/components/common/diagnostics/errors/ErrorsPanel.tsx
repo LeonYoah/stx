@@ -17,19 +17,15 @@
 
 'use client';
 
-/**
- * 错误组面板：频次分段（服务端 min/max_occurrences）+ 关键字搜索 + TableCard 列表
- * + 常驻详情栏 / 抽屉，与巡检策略面板、告警中心同款布局；group_id 随 URL 深链。
- * Error group panel: frequency segments (server-side min/max_occurrences) +
- * keyword search + TableCard list + persistent rail / drawer, same layout as the
- * policies panel and the alert center; group_id stays deep-linked via the URL.
- */
+import {RetentionToolbarButton} from '@/components/common/admin/retention/RetentionToolbarButton';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {Lightbulb, RefreshCw} from 'lucide-react';
 import {toast} from '@/lib/toast';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import {Button} from '@/components/arc/button/button';
+import {Checkbox} from '@/components/arc/checkbox/checkbox';
+import {ConfirmDialog} from '@/components/common/layout/ConfirmDialog';
 import {useDrawerItem} from '@/components/arc/drawer/drawer';
 import {EmptyState} from '@/components/arc/empty-state/empty-state';
 import {SearchField} from '@/components/arc/search-field/search-field';
@@ -50,7 +46,12 @@ import {
   occurrenceHeatTone,
   type ErrorHeatFilter,
 } from './error-utils';
-import {DetailHost, useDetailNarrow} from '@/components/common/layout';
+import {
+  BatchBar,
+  DetailHost,
+  useDetailNarrow,
+  usePagedSelection,
+} from '@/components/common/layout';
 import {SoftChip, NeutralChip, TruncatedText} from '@/components/common/layout';
 import layout from '@/components/common/layout/list-detail.module.css';
 
@@ -58,13 +59,10 @@ const PAGE_SIZE = 20;
 const EVENT_LIMIT = 20;
 
 export interface ErrorsPanelProps {
-  /** 工作台所选集群：列表与事件按事件维度预过滤。Selected workspace cluster; list and events are pre-filtered on the event scope. */
   clusterId?: number;
   clusterOptions: DiagnosticsClusterOption[];
-  /** URL 深链的目标错误组。Deep-linked error group id from the URL. */
   groupId?: number;
   onSelectGroup?: (groupId: number | null) => void;
-  /** 工具栏集群筛选变化时回填 cluster_id。Writes cluster_id back through the toolbar filter. */
   onClusterChange?: (clusterId: number | undefined) => void;
 }
 
@@ -99,9 +97,6 @@ export function ErrorsPanel({
   const groupsRequestIdRef = useRef(0);
   const detailRequestIdRef = useRef(0);
   const searchRef = useRef<HTMLInputElement>(null);
-  // 名称飞入来源行：仅点击/回车打开时写入，J/K、头部 ↑↓ 与深链不写。
-  // Fly-in origin row: written only on click/Enter open — never by J/K,
-  // header arrows or deep links.
   const flyOriginRef = useRef<HTMLElement | null>(null);
   const [memoriesVersion, setMemoriesVersion] = useState(0);
 
@@ -179,8 +174,6 @@ export function ErrorsPanel({
     void loadGroups();
   }, [loadGroups]);
 
-  // URL 深链：外部传入 group_id 时打开对应详情。
-  // Deep link: an external group_id opens that group's detail.
   useEffect(() => {
     if (groupId) {
       setSelectedGroupId(groupId);
@@ -204,7 +197,63 @@ export function ErrorsPanel({
     onSelectGroup?.(null);
   }, [clearSelectedGroupDetail, onSelectGroup]);
 
-  // 「/」聚焦搜索。「/」 focuses the search field.
+  const pageGroupIds = useMemo(() => groups.map((g) => g.id), [groups]);
+  const {
+    ids: checkedIds,
+    setIds: setCheckedIds,
+    toggle: toggleChecked,
+    togglePage: toggleCheckedPage,
+    pageAllSelected,
+    pageSomeSelected,
+  } = usePagedSelection(pageGroupIds);
+  useEffect(() => {
+    setCheckedIds(new Set());
+  }, [clusterId, setCheckedIds]);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [deleteResult, setDeleteResult] = useState<string | null>(null);
+
+  const runDelete = useCallback(async () => {
+    const targetIds = Array.from(checkedIds);
+    if (targetIds.length === 0) {
+      return;
+    }
+    setDeleteBusy(true);
+    setDeleteResult(null);
+    try {
+      const data = await services.diagnostics.batchDeleteErrorGroups(targetIds);
+      setCheckedIds(new Set());
+      if (selectedGroupId != null && targetIds.includes(selectedGroupId)) {
+        handleCloseDetail();
+      }
+      setDeleteResult(
+        t('batchDeleteResult', {deleted: data.deleted, skipped: data.skipped}),
+      );
+      const lastPage = Math.max(
+        1,
+        Math.ceil((groupTotal - data.deleted) / PAGE_SIZE),
+      );
+      if (page > lastPage) {
+        setPage(lastPage);
+      } else {
+        await loadGroups();
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : t('deleteError'));
+    } finally {
+      setDeleteBusy(false);
+    }
+  }, [
+    checkedIds,
+    groupTotal,
+    handleCloseDetail,
+    loadGroups,
+    page,
+    selectedGroupId,
+    setCheckedIds,
+    t,
+  ]);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
@@ -225,8 +274,6 @@ export function ErrorsPanel({
     setPage(1);
   }, [keywordInput]);
 
-  // 当前页行命中方案映射（本地记忆存储，同步计算）。
-  // Per-page matched-solution map (local memory store, computed synchronously).
   const groupMemoryMap = useMemo(() => {
     const map = new Map<number, boolean>();
     groups.forEach((group) => {
@@ -315,9 +362,6 @@ export function ErrorsPanel({
             value={keywordInput}
             onValueChange={(v) => {
               setKeywordInput(v);
-              // 清空输入即移除已提交关键字；新关键字仍按 Enter 提交。
-              // Clearing the input also drops the committed keyword; new
-              // keywords still submit on Enter.
               if (v === '' && keyword !== '') {
                 setKeyword('');
                 setPage(1);
@@ -345,6 +389,7 @@ export function ErrorsPanel({
           onChange={onClusterChange}
         />
         <div className={layout.toolbarRight}>
+          <RetentionToolbarButton domain='error_diagnostics' />
           <Button
             type='button'
             size='sm'
@@ -364,12 +409,10 @@ export function ErrorsPanel({
 
       <div className={layout.split}>
         <div className={layout.listCol} data-mcols='errors'>
-          {/* 唯一主卡片：骨架/错误/空态由 TableCard 统一承载（§4.4）。
-              Single main card; skeleton/error/empty states are owned by TableCard. */}
           <TableCard
             loading={loading}
             hasData={groups.length > 0}
-            skeletonColumns={5}
+            skeletonColumns={6}
             skeletonRows={6}
             error={error}
             onRetry={() => void loadGroups()}
@@ -404,7 +447,18 @@ export function ErrorsPanel({
               />
             }
           >
-            <div className={layout.rowHead} aria-hidden>
+            <div className={layout.rowHead}>
+              <Checkbox
+                checked={
+                  pageAllSelected
+                    ? true
+                    : pageSomeSelected
+                      ? 'indeterminate'
+                      : false
+                }
+                onCheckedChange={(v) => toggleCheckedPage(v === true)}
+                aria-label={t('selectAll')}
+              />
               <span>{t('columns.group')}</span>
               <span>{t('columns.exception')}</span>
               <span>{t('columns.node')}</span>
@@ -420,6 +474,9 @@ export function ErrorsPanel({
                   role='button'
                   tabIndex={0}
                   onClick={(e) => {
+                    if ((e.target as HTMLElement).closest('[role="checkbox"]')) {
+                      return;
+                    }
                     if (selectedGroupId !== group.id) {
                       flyOriginRef.current = e.currentTarget;
                     }
@@ -431,6 +488,11 @@ export function ErrorsPanel({
                     selectedGroupId === group.id && layout.rowActive,
                   )}
                 >
+                  <Checkbox
+                    checked={checkedIds.has(group.id)}
+                    onCheckedChange={(v) => toggleChecked(group.id, v === true)}
+                    aria-label={t('selectGroup', {name: group.title})}
+                  />
                   <div className={layout.rowName}>
                     <div className={layout.rowNameInline}>
                       <TruncatedText
@@ -470,6 +532,41 @@ export function ErrorsPanel({
               ))}
             </div>
           </TableCard>
+
+          <BatchBar
+            selectedCount={checkedIds.size}
+            result={deleteResult}
+            onClear={() => {
+              setCheckedIds(new Set());
+              setDeleteResult(null);
+            }}
+          >
+            <Button
+              type='button'
+              size='sm'
+              variant='danger'
+              disabled={deleteBusy}
+              onClick={() => setDeleteOpen(true)}
+              data-testid='error-group-batch-delete'
+            >
+              {t('actionDelete')}
+            </Button>
+          </BatchBar>
+          <ConfirmDialog
+            open={deleteOpen}
+            onOpenChange={setDeleteOpen}
+            title={t('deleteConfirmTitle', {count: checkedIds.size})}
+            description={t('deleteConfirmDesc')}
+            cancelLabel={commonT('cancel')}
+            confirmLabel={t('deleteConfirmAction')}
+            confirmVariant='danger'
+            onConfirm={() => {
+              setDeleteOpen(false);
+              void runDelete();
+            }}
+            dialogTestId='error-group-delete-confirm'
+            confirmTestId='error-group-delete-confirm-action'
+          />
         </div>
 
         <DetailHost

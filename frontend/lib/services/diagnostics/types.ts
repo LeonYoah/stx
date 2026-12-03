@@ -243,12 +243,15 @@ export interface StartDiagnosticsInspectionRequest {
 export interface DiagnosticsInspectionCleanupSettings {
   retention_days: number;
   max_reports: number;
+  follow_default_days?: boolean;
+  default_days?: number;
   updated_at?: string;
 }
 
 export interface UpdateDiagnosticsInspectionCleanupSettingsRequest {
   retention_days: number;
   max_reports: number;
+  follow_default_days?: boolean;
 }
 
 export type DiagnosticsInspectionDeleteResultCode =
@@ -607,4 +610,10 @@ export interface UpdateInspectionAutoPolicyRequest {
   auto_create_task?: boolean;
   auto_start_task?: boolean;
   task_options?: DiagnosticsTaskOptions;
+}
+
+export interface BatchDeleteErrorGroupsData {
+  results: {id: number; result: 'deleted' | 'not_found'}[];
+  deleted: number;
+  skipped: number;
 }

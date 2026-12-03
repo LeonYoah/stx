@@ -769,18 +769,12 @@ export function ClusterOverviewTab({
                       : 'Local')}
                 </NeutralChip>
               </div>
-              <p
-                className='truncate font-mono text-xs text-muted-foreground'
-                title={
-                  runtimeStorage?.checkpoint?.namespace ||
-                  configMapName ||
-                  '-'
-                }
-              >
-                {runtimeStorage?.checkpoint?.namespace ||
-                  configMapName ||
-                  '-'}
-              </p>
+              <TruncatedText
+                text={runtimeStorage?.checkpoint?.namespace || configMapName}
+                mode='path'
+                mono
+                className='text-xs text-muted-foreground'
+              />
             </button>
 
             <button
@@ -801,12 +795,12 @@ export function ClusterOverviewTab({
                       : 'Local')}
                 </NeutralChip>
               </div>
-              <p
-                className='truncate font-mono text-xs text-muted-foreground'
-                title={runtimeStorage?.imap?.namespace || configMapName || '-'}
-              >
-                {runtimeStorage?.imap?.namespace || configMapName || '-'}
-              </p>
+              <TruncatedText
+                text={runtimeStorage?.imap?.namespace || configMapName}
+                mode='path'
+                mono
+                className='text-xs text-muted-foreground'
+              />
             </button>
 
             {caps.supportsCompanionProxy ? (
@@ -837,12 +831,11 @@ export function ClusterOverviewTab({
                         : t('cluster.stxJavaProxy.stopped')}
                   </SoftChip>
                 </div>
-                <p
-                  className='truncate font-mono text-xs text-muted-foreground tabular-nums'
-                  title={stxJavaProxy?.endpoint || '-'}
-                >
-                  {stxJavaProxy?.endpoint || '-'}
-                </p>
+                <TruncatedText
+                  text={stxJavaProxy?.endpoint}
+                  mono
+                  className='text-xs text-muted-foreground tabular-nums'
+                />
               </button>
             ) : null}
 
@@ -861,12 +854,11 @@ export function ClusterOverviewTab({
                     {eventChannelStateLabel}
                   </SoftChip>
                 </div>
-                <p
-                  className='truncate font-mono text-xs text-muted-foreground tabular-nums'
-                  title={eventChannelSubtext}
-                >
-                  {eventChannelSubtext}
-                </p>
+                <TruncatedText
+                  text={eventChannelSubtext}
+                  mono
+                  className='text-xs text-muted-foreground tabular-nums'
+                />
               </button>
             ) : null}
           </div>

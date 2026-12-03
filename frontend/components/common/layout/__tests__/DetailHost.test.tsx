@@ -15,7 +15,7 @@
  * limitations under the License.
  */
 
-import {act, render, screen, waitFor} from '@testing-library/react';
+import {act, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import {NextIntlClientProvider} from 'next-intl';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import zh from '@/lib/i18n/locales/zh.json';
@@ -40,8 +40,6 @@ function renderHost(
 }
 
 function mockMatchMedia(matches: boolean) {
-  // JSDOM 没有 matchMedia；matches=false 表示宽屏（走常驻栏）。
-  // JSDOM lacks matchMedia; matches=false means wide layout (persistent rail).
   Object.defineProperty(window, 'matchMedia', {
     writable: true,
     value: vi.fn().mockImplementation(() => ({
@@ -82,13 +80,9 @@ describe('DetailHost', () => {
       </NextIntlClientProvider>,
     );
 
-    // 关闭动画期间栏仍在 DOM（data-state 翻回 closed）。
-    // The rail stays in the DOM during the close animation (state flips back).
     const rail = screen.getByTestId('detail-rail');
     await waitFor(() => expect(rail).toHaveAttribute('data-state', 'closed'));
 
-    // jsdom 不触发 transitionend，走 600ms 卸载兜底。
-    // jsdom never fires transitionend, so the 600ms fallback unmounts it.
     await waitFor(
       () =>
         expect(screen.queryByTestId('detail-rail')).not.toBeInTheDocument(),
@@ -117,8 +111,6 @@ describe('DetailHost', () => {
     rerender(host(false));
     expect(screen.getByTestId('detail-rail')).toBeInTheDocument();
 
-    // 收起动画未播完就重新打开，栏不能被卸载。
-    // Reopening before the collapse finishes must not unmount the rail.
     rerender(host(true));
     await act(async () => {
       await new Promise((r) => setTimeout(r, 700));
@@ -130,6 +122,27 @@ describe('DetailHost', () => {
   it('does not render a persistent rail in narrow mode', () => {
     renderHost({open: true, narrow: true});
     expect(screen.queryByTestId('detail-rail')).not.toBeInTheDocument();
+  });
+
+  it('invokes prev and next callbacks from header nav controls and J/K shortcuts', async () => {
+    const onPrev = vi.fn();
+    const onNext = vi.fn();
+    renderHost({
+      open: true,
+      nav: {index: 1, total: 3, onPrev, onNext},
+    });
+    const nav = await screen.findByTestId('detail-nav');
+    expect(nav).toHaveTextContent('2 / 3');
+
+    fireEvent.click(within(nav).getByRole('button', {name: zh.common.detailNav.next}));
+    fireEvent.click(within(nav).getByRole('button', {name: zh.common.detailNav.prev}));
+    expect(onNext).toHaveBeenCalledTimes(1);
+    expect(onPrev).toHaveBeenCalledTimes(1);
+
+    fireEvent.keyDown(document.body, {key: 'j'});
+    fireEvent.keyDown(document.body, {key: 'k'});
+    expect(onNext).toHaveBeenCalledTimes(2);
+    expect(onPrev).toHaveBeenCalledTimes(2);
   });
 
   it('marks the configured header slot as the fly-in target', async () => {
@@ -167,8 +180,6 @@ describe('canFlyDetailName', () => {
     expect(canFlyDetailName({...base, origin: row()})).toBe(true);
     expect(canFlyDetailName({...base, origin: null})).toBe(false);
     expect(canFlyDetailName({...base, origin: undefined})).toBe(false);
-    // 脱离文档的来源行不算数（翻页后旧行已卸载）。
-    // A detached origin row does not count (paged-away rows are unmounted).
     const detached = document.createElement('div');
     expect(canFlyDetailName({...base, origin: detached})).toBe(false);
   });
@@ -189,12 +200,9 @@ describe('canFlyDetailName', () => {
     expect(
       canFlyDetailName({...base, origin: row(), targetText: '告警 B'}),
     ).toBe(false);
-    // trim 后一致仍算一致（尾部空白、换行不阻断）。
-    // Trailing whitespace/newlines still count as a match.
     expect(
       canFlyDetailName({...base, origin: row(), sourceText: ' 告警 A\n'}),
     ).toBe(true);
-    // 空文本不飞。Empty text never flies.
     expect(canFlyDetailName({...base, origin: row(), sourceText: '  '})).toBe(
       false,
     );

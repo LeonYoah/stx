@@ -739,7 +739,11 @@ describe('ClusterMain', () => {
     expect(getClustersSafe).toHaveBeenCalledWith(
       expect.objectContaining({scope: 'app_templates'}),
     );
-    expect(screen.queryByText(zh.cluster.list.onlineNodes)).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(
+        screen.queryByText(zh.cluster.list.onlineNodes),
+      ).not.toBeInTheDocument();
+    });
     expect(
       screen.getByText(zh.cluster.k8s.imageOrVersion),
     ).toBeInTheDocument();
@@ -747,9 +751,7 @@ describe('ClusterMain', () => {
     expect(
       within(templateRow).getByText(zh.cluster.k8s.appTemplateReadyStatus),
     ).toBeInTheDocument();
-    expect(
-      within(templateRow).getByText('apache/seatunnel:2.3.13'),
-    ).toBeInTheDocument();
+    expect(templateRow).toHaveTextContent('apache/seatunnel:2.3.13');
     expect(within(templateRow).queryByText('0 / 0')).not.toBeInTheDocument();
 
     expect(templateRow.getAttribute('role')).toBeNull();

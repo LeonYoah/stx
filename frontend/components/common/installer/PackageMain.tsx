@@ -15,15 +15,11 @@
  * limitations under the License.
  */
 
-/**
- * Package Management Main Component
- * 安装包管理主组件 — Users 页 UI 语言：bento + 表/卡形变
- */
-
 'use client';
 
 import {useCallback, useMemo, useState} from 'react';
-import {motion, useReducedMotion} from 'motion/react';
+import {AnimatePresence, motion, useReducedMotion} from 'motion/react';
+import {motionTokens} from '@/components/arc/lib/motion-tokens';
 import {toast} from '@/lib/toast';
 import {usePackages} from '@/hooks/use-installer';
 import {notifyOnboardingResourcesChanged} from '@/lib/onboarding/events';
@@ -58,6 +54,7 @@ import {useTranslations} from 'next-intl';
 import {
   WorkspaceHeader,
   StatPillsBar,
+  SegmentedPanelTransition,
   ModuleNavTabs,
   type StatPillItem,
 } from '@/components/common/layout';
@@ -69,6 +66,8 @@ import {
 } from '@/components/common/marketplace';
 import {buildMarketplacePageVariants} from '@/lib/animations/marketplace-motion';
 import type {MirrorSource} from '@/lib/services/installer/types';
+
+const PACKAGE_TAB_ORDER = ['online', 'local', 'images'] as const;
 
 export function PackageMain() {
   const t = useTranslations();
@@ -102,8 +101,6 @@ export function PackageMain() {
   } = usePackages();
   const [uploadDialogOpen, setUploadDialogOpen] = useState(false);
   const [downloadVersion, setDownloadVersion] = useState<string | null>(null);
-  // 删除确认用独立 open，避免 Action preventDefault 后受控状态关不掉
-  // Keep a dedicated open flag so preventDefault on AlertDialogAction cannot leave the dialog stuck
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [deleteVersion, setDeleteVersion] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -128,8 +125,6 @@ export function PackageMain() {
   ) => {
     await uploadPackage(file, version, sourceFile, onProgress);
     setUploadDialogOpen(false);
-    // Refresh onboarding inventory after a real upload lands (AC5).
-    // 上传真正落盘后刷新上手清单库存（AC5）。
     notifyOnboardingResourcesChanged();
   };
 
@@ -137,8 +132,6 @@ export function PackageMain() {
     await uploadSource(version, sourceFile);
   };
 
-  // 打开页面内确认框，不用浏览器原生 confirm；延后到下拉菜单卸下后再开，避免双层 Modal 抢焦点
-  // Open in-app confirm (not window.confirm); defer until the dropdown unmounts so nested modals do not fight focus
   const handleDelete = (version: string) => {
     setDeleteVersion(version);
     window.setTimeout(() => setDeleteConfirmOpen(true), 0);
@@ -245,7 +238,6 @@ export function PackageMain() {
     [localIds, selectedLocalIds],
   );
 
-  /** Batch download online packages; idsOverride re-runs only failed ids (AC10). */
   const handleBatchDownloadOnline = useCallback(
     async (idsOverride?: ReadonlySet<string>) => {
       const selectedIds = idsOverride ?? selectedOnlineIds;
@@ -267,8 +259,6 @@ export function PackageMain() {
       }
       const failed: string[] = [];
       const succeeded: string[] = [];
-      // 多项时用默认镜像并发入队，避免反复弹下载对话框。
-      // Queue selected versions with the default mirror; skip the per-item download dialog.
       await runWithConcurrency(versions, async (version) => {
         const id = `online-${version}`;
         try {
@@ -305,7 +295,6 @@ export function PackageMain() {
     [localVersionSet, selectedOnlineIds, startDownload, t],
   );
 
-  /** AC10: re-execute only previously failed online downloads. */
   const handleRetryFailedOnlineDownloads = useCallback(async () => {
     if (batchFailedIds.size === 0) {
       return;
@@ -351,7 +340,6 @@ export function PackageMain() {
     }
   }, [deletePackage, selectedLocalIds, t]);
 
-  // 状态胶囊配置 / Status pills configuration
   const pillItems: StatPillItem[] = useMemo(
     () => [
       {
@@ -447,7 +435,7 @@ export function PackageMain() {
       )}
 
       <motion.div variants={itemVariants} className='flex flex-1 flex-col'>
-        <Card className='flex min-h-[480px] flex-col overflow-hidden rounded-xl border-border/60 shadow-xs sm:min-h-[calc(100vh-270px)]'>
+        <Card className='flex min-h-[480px] flex-col gap-0 overflow-hidden rounded-xl border-border/60 py-0 shadow-xs sm:min-h-[calc(100vh-270px)]'>
           <div className='flex flex-wrap items-center justify-between gap-2.5 border-b bg-muted/20 p-3 sm:p-3.5'>
             <StatPillsBar
               items={pillItems}
@@ -455,40 +443,80 @@ export function PackageMain() {
               onChange={(key) => setActiveTab(key as 'online' | 'local' | 'images')}
             />
 
-            <div className='flex items-center gap-2'>
-              {activeTab !== 'images' ? (
-              <MarketplaceViewToggle
-                viewMode={
-                  activeTab === 'online' ? onlineViewMode : localViewMode
-                }
-                onViewModeChange={
-                  activeTab === 'online' ? setOnlineViewMode : setLocalViewMode
-                }
-              />
-              ) : null}
-              {activeTab === 'online' && (
-                <Button
-                  variant='ghost'
-                  size='sm'
-                  onClick={refreshVersions}
-                  disabled={refreshingVersions}
-                  className='h-7 rounded-md px-2 text-xs text-muted-foreground hover:text-foreground'
-                >
-                  <RefreshCw
-                    className={`mr-1 h-3 w-3 ${refreshingVersions ? 'animate-spin' : ''}`}
-                  />
-                  {t('installer.refreshVersions')}
-                </Button>
-              )}
+            <div className='relative flex items-center gap-2'>
+              <AnimatePresence initial={false} mode='popLayout'>
+                {activeTab !== 'images' ? (
+                  <motion.div
+                    key='view-toggle'
+                    layout={reduceMotion ? false : 'position'}
+                    initial={{opacity: 0, x: reduceMotion ? 0 : 4}}
+                    animate={{opacity: 1, x: 0}}
+                    exit={{opacity: 0, x: reduceMotion ? 0 : 4}}
+                    transition={{
+                      opacity: {
+                        duration: 0.12,
+                        ease: [...motionTokens.ease.standard],
+                      },
+                      x: {
+                        duration: 0.12,
+                        ease: [...motionTokens.ease.standard],
+                      },
+                      layout: motionTokens.spring.snappy,
+                    }}
+                  >
+                    <MarketplaceViewToggle
+                      viewMode={
+                        activeTab === 'online' ? onlineViewMode : localViewMode
+                      }
+                      onViewModeChange={
+                        activeTab === 'online'
+                          ? setOnlineViewMode
+                          : setLocalViewMode
+                      }
+                    />
+                  </motion.div>
+                ) : null}
+                {activeTab === 'online' ? (
+                  <motion.div
+                    key='refresh-versions'
+                    initial={{opacity: 0, x: reduceMotion ? 0 : 4}}
+                    animate={{opacity: 1, x: 0}}
+                    exit={{opacity: 0, x: reduceMotion ? 0 : 4}}
+                    transition={{
+                      duration: 0.12,
+                      ease: [...motionTokens.ease.standard],
+                    }}
+                  >
+                    <Button
+                      variant='ghost'
+                      size='sm'
+                      onClick={refreshVersions}
+                      disabled={refreshingVersions}
+                      className='h-7 rounded-md px-2 text-xs text-muted-foreground hover:text-foreground'
+                    >
+                      <RefreshCw
+                        className={`mr-1 h-3 w-3 ${refreshingVersions ? 'animate-spin' : ''}`}
+                      />
+                      {t('installer.refreshVersions')}
+                    </Button>
+                  </motion.div>
+                ) : null}
+              </AnimatePresence>
             </div>
           </div>
 
-          <div className='flex flex-1 flex-col gap-4 p-3 sm:p-4'>
-            {activeTab === 'images' ? (
-              <ContainerRegistryPanel />
-            ) : activeTab === 'online' ? (
-              <>
+          <div className='flex flex-1 flex-col p-3 sm:p-4'>
+            <SegmentedPanelTransition
+              activeKey={activeTab}
+              order={PACKAGE_TAB_ORDER}
+              className='flex flex-1 flex-col'
+              panelClassName='flex flex-1 flex-col gap-4'
+            >
+              {activeTab === 'images' ? (
+                <ContainerRegistryPanel />
+              ) : activeTab === 'online' ? (
                 <PackageTable
+                  key='online'
                   type='online'
                   versions={packages?.versions || []}
                   localPackages={packages?.local_packages || []}
@@ -526,10 +554,9 @@ export function PackageMain() {
                     </>
                   }
                 />
-              </>
-            ) : (
-              <>
+              ) : (
                 <PackageTable
+                  key='local'
                   type='local'
                   localPackages={packages?.local_packages || []}
                   loading={loading}
@@ -569,8 +596,8 @@ export function PackageMain() {
                     </>
                   }
                 />
-              </>
-            )}
+              )}
+            </SegmentedPanelTransition>
           </div>
         </Card>
       </motion.div>

@@ -63,6 +63,11 @@ const baseRestrictedSyntaxRules = [
       '禁止对 t() 的第一个 key 参数使用 as never：请使用静态键映射或 t.has() 校验。',
   },
   {
+    selector: "ImportDeclaration[source.value='@/components/ui/tabs']",
+    message:
+      '禁止引入旧版 @/components/ui/tabs：标准页签统一使用 @/components/arc/tabs/tabs，SegmentedControl 驱动的多面板切换统一搭配 @/components/common/layout 的 SegmentedPanelTransition。',
+  },
+  {
     selector:
       "Program:has(ImportSpecifier[imported.name='DetailHost']) ImportDeclaration[source.value=/sortable-data-table/]",
     message:
@@ -115,6 +120,15 @@ const k8sPodStatusRestrictedSyntaxRules = [
   },
 ];
 
+const listRowBadgeRestrictedSyntaxRules = [
+  {
+    selector:
+      "JSXElement:has(JSXAttribute[name.name='className'] MemberExpression[object.name='layout'][property.name='row']) JSXElement[openingElement.name.name='Badge'] > JSXExpressionContainer[expression.type!='JSXEmptyExpression']",
+    message:
+      '列表行（layout.row）里的 Badge 不可裸放动态文本：请用 <TruncatedText> 包裹（Badge 加 max-w-full min-w-0），或改用 SoftChip truncate / NeutralChip，避免长文本挤压邻列。',
+  },
+];
+
 const tableCellRestrictedSyntaxRules = [
   {
     selector:
@@ -128,6 +142,53 @@ const tableCellRestrictedSyntaxRules = [
     message:
       'TableCell 设置 max-w-* 时不可直接裸放文本：请补上 overflow-hidden（推荐搭配 <TruncatedText>）或显式加 whitespace-normal，避免横跨挤压邻列。',
   },
+];
+
+const hintCopyRestrictedSyntaxRules = [
+  {
+    selector:
+      "JSXOpeningElement[name.name='Tooltip'] > JSXAttribute[name.name='delayDuration'] > JSXExpressionContainer > Literal[value=0]",
+    message:
+      '禁止单点覆写 Tooltip delayDuration={0}：请复用共享 500ms 悬停延迟或使用 HELP_HINT_DELAY_MS。',
+  },
+  {
+    selector:
+      "JSXOpeningElement[name.name='HelpHint'] > JSXAttribute[name.name='content'] > :matches(Literal[value=/\\n/], JSXExpressionContainer > Literal[value=/\\n/], JSXExpressionContainer > TemplateLiteral > TemplateElement[value.raw=/\\n/])",
+    message:
+      'HelpHint 仅承接单行短提示（≤35 字）：多行或分段说明请改用 @/components/common/layout/HelpPopover。',
+  },
+  {
+    selector:
+      "JSXOpeningElement[name.name='HelpHint'] > JSXAttribute[name.name='content'] > :matches(Literal[value=/^.{36,}$/], JSXExpressionContainer > Literal[value=/^.{36,}$/])",
+    message:
+      'HelpHint 仅承接单行短提示（≤35 字）：超长说明请改用 @/components/common/layout/HelpPopover。',
+  },
+];
+
+const truncatedTitleRestrictedSyntaxRules = [
+  {
+    selector:
+      "JSXOpeningElement:matches([name.name=/^(span|div|p|dd|dt)$/], [name.object.name='motion'][name.property.name='span']):has(JSXAttribute[name.name='title']):has(JSXAttribute[name.name='className'] :matches(Literal[value=/\\btruncate\\b/], TemplateElement[value.raw=/\\btruncate\\b/], MemberExpression[object.name='layout'][property.name=/^(name|sub)$/]))",
+    message:
+      '禁止在截断文本节点上使用原生 HTML title 兜底：请统一复用 @/components/common/layout 的 <TruncatedText>（静止态零开销 + 主题化溢出浮层）。',
+  },
+];
+
+const cursorNotAllowedRestrictedSyntaxRules = [
+  {
+    selector:
+      "JSXAttribute[name.name='className'] :matches(Literal[value=/\\bcursor-not-allowed\\b/], TemplateElement[value.raw=/\\bcursor-not-allowed\\b/])",
+    message:
+      '禁止业务组件使用 cursor-not-allowed（会触发系统红色禁止图标遮挡按钮）：禁用态请保持默认光标，仅靠降透明表达，原因放 Tooltip 或 DisabledReasonTooltip。',
+  },
+];
+
+const allAppRestrictedSyntaxRules = [
+  ...baseRestrictedSyntaxRules,
+  ...k8sPodStatusRestrictedSyntaxRules,
+  ...tableCellRestrictedSyntaxRules,
+  ...listRowBadgeRestrictedSyntaxRules,
+  ...hintCopyRestrictedSyntaxRules,
 ];
 
 const eslintConfig = [
@@ -155,11 +216,17 @@ const eslintConfig = [
       'require-jsdoc': 'off',
       'linebreak-style': 'off',
       curly: ['error', 'all'],
+      'no-restricted-syntax': ['error', ...allAppRestrictedSyntaxRules],
+    },
+  },
+  {
+    files: ['app/**/*.tsx', 'components/common/**/*.tsx'],
+    rules: {
       'no-restricted-syntax': [
         'error',
-        ...baseRestrictedSyntaxRules,
-        ...k8sPodStatusRestrictedSyntaxRules,
-        ...tableCellRestrictedSyntaxRules,
+        ...allAppRestrictedSyntaxRules,
+        ...truncatedTitleRestrictedSyntaxRules,
+        ...cursorNotAllowedRestrictedSyntaxRules,
       ],
     },
   },

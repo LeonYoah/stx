@@ -15,16 +15,12 @@
  * limitations under the License.
  */
 
-// 文件树组件单元测试
-// Unit tests for TreeView component
-
 import React from 'react';
 import {describe, it, expect, vi, beforeEach} from 'vitest';
 import {render, screen, fireEvent} from '@testing-library/react';
 import {TreeView} from '../TreeView';
 import type {SyncTaskTreeNode} from '@/lib/services/sync';
 
-// Mock next-intl
 vi.mock('next-intl', () => ({
   useTranslations: () => (key: string) => key,
 }));
@@ -56,10 +52,29 @@ vi.mock('motion/react', async () => {
 
   return {
     AnimatePresence: ({children}: {children: React.ReactNode}) => children,
+    animate: (
+      target: {set?: (v: unknown) => void},
+      value: unknown,
+    ) => {
+      target?.set?.(value);
+      return {stop: () => undefined};
+    },
     motion: {
       div: passthrough('div'),
       span: passthrough('span'),
       ul: passthrough('ul'),
+    },
+    useMotionValue: (initial: number) => {
+      let current = initial;
+      return {
+        get: () => current,
+        set: (next: number) => {
+          current = next;
+        },
+        jump: (next: number) => {
+          current = next;
+        },
+      };
     },
     useReducedMotion: () => true,
   };
@@ -203,7 +218,6 @@ describe('TreeView', () => {
       />,
     );
 
-    // config.json has can_edit: false
     fireEvent.doubleClick(screen.getByText('config.json'));
     expect(onRenameStart).not.toHaveBeenCalled();
   });
@@ -220,8 +234,6 @@ describe('TreeView', () => {
       />,
     );
 
-    // 只读态是中性 Eye + muted 着色，琥珀 Lock 不再出现。
-    // Read-only shows a neutral muted Eye; the amber Lock is gone.
     const eyes = container.querySelectorAll('svg.lucide-eye');
     expect(eyes).toHaveLength(1);
     expect(eyes[0].getAttribute('class')).toContain('text-muted-foreground');

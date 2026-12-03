@@ -2024,6 +2024,7 @@ func additionalOperationSpecs() []OperationSpec {
 	specs = append(specs, selfUpgradeOperationSpecs()...)
 	specs = append(specs, additionalReadOperationSpecs()...)
 	specs = append(specs, auditOperationSpecs()...)
+	specs = append(specs, retentionOperationSpecs()...)
 	specs = append(specs, configWriteOperationSpecs()...)
 	specs = append(specs, monitorOperationSpecs()...)
 	specs = append(specs, monitoringReadOperationSpecs()...)
@@ -2128,6 +2129,62 @@ func diagnosticsReadOperationSpecs() []OperationSpec {
   "operation_id": "diagnostics.inspection-cleanup.update",
   "request_id": "req_example",
   "data": {"retention_days":30,"max_reports":200},
+  "result_meta": {"complete": true}
+}`,
+		},
+		{
+			ID:           "diagnostics.error-group.batch-delete",
+			Summary:      "Batch delete error groups with their error events",
+			GeneratedCLI: false,
+			Method:       "POST",
+			Route:        "/api/v1/diagnostics/errors/groups/batch-delete",
+			Mode:         ModeNormal,
+			AuthRequired: true,
+			Risk:         RiskR1,
+			Revision:     1,
+			SupportsPick: false,
+			Impact: &ImpactSpec{
+				Level:   RiskR1,
+				Message: "删除错误分组会同时删除该分组下的全部错误事件，不可恢复；同一错误再次出现时会重新建立分组。",
+			},
+			Input: []InputSpec{
+				{Name: "request", Location: InputBody, Required: true, Description: "Batch delete request: ids (1-500)"},
+				{Name: "Idempotency-Key", Location: InputHeader, Required: true, Description: "Stable key for retrying the same request"},
+				{Name: "X-STX-Confirm", Location: InputHeader, Required: true, Description: "Explicit confirmation of the operation impact"},
+			},
+			OutputExample: `{
+  "api_version": "v1",
+  "operation_id": "diagnostics.error-group.batch-delete",
+  "request_id": "req_example",
+  "data": {"results":[{"id":1,"result":"deleted"}],"deleted":1,"skipped":0},
+  "result_meta": {"complete": true}
+}`,
+		},
+		{
+			ID:           "monitoring.alert-instance.batch-delete",
+			Summary:      "Batch delete recovered alert instances",
+			GeneratedCLI: false,
+			Method:       "POST",
+			Route:        "/api/v1/monitoring/alert-instances/batch-delete",
+			Mode:         ModeNormal,
+			AuthRequired: true,
+			Risk:         RiskR1,
+			Revision:     1,
+			SupportsPick: false,
+			Impact: &ImpactSpec{
+				Level:   RiskR1,
+				Message: "只删除已恢复的告警，并同时删除它的处理记录和通知发送记录；本地告警会一并删除对应的进程事件，不可恢复。",
+			},
+			Input: []InputSpec{
+				{Name: "request", Location: InputBody, Required: true, Description: "Batch delete request: ids (1-500 alert ids)"},
+				{Name: "Idempotency-Key", Location: InputHeader, Required: true, Description: "Stable key for retrying the same request"},
+				{Name: "X-STX-Confirm", Location: InputHeader, Required: true, Description: "Explicit confirmation of the operation impact"},
+			},
+			OutputExample: `{
+  "api_version": "v1",
+  "operation_id": "monitoring.alert-instance.batch-delete",
+  "request_id": "req_example",
+  "data": {"results":[{"id":"remote:abc:1700000000","result":"deleted"}],"deleted":1,"skipped":0},
   "result_meta": {"complete": true}
 }`,
 		},
@@ -2466,7 +2523,7 @@ func clusterAdditionalOperationSpecs() []OperationSpec {
 			[]InputSpec{{Name: "id", Location: InputPath, Required: true, Description: "Cluster ID"}, {Name: "request", Location: InputBody, Required: true, Description: "Fields to update"}},
 			"stx cluster update 6 --description test --confirm"),
 		clusterNonCLIWriteOperation("cluster.delete", "Delete a cluster", "DELETE", "/api/v1/clusters/:id", RiskR2,
-			"删除集群会移除控制面集群登记；裸机集群必须先停止（force_delete 会请求 Agent 删除节点安装目录），Kubernetes 集群会清理伴生 STX Java Proxy（启用 force_delete 时，STX 部署集群会卸载托管工作负载/Service/ConfigMap，已纳管集群仅删除登记的工作负载与 Master Service，均不删除外部 PVC）。", []InputSpec{
+			"删除集群会移除控制面集群登记；裸机集群必须先停止（force_delete 会请求 Agent 删除节点安装目录），Kubernetes 集群会清理 STX Java Proxy（启用 force_delete 时，STX 部署集群会卸载托管工作负载/Service/ConfigMap，已纳管集群仅删除登记的工作负载与 Master Service，均不删除外部 PVC）。", []InputSpec{
 				{Name: "id", Location: InputPath, Required: true, Description: "Cluster ID"},
 				{Name: "force_delete", Location: InputQuery, Required: false, Description: "Remove node installation directories (bare metal), delete Kubernetes workloads/services (STX-deployed or adopted sessions), or cancel active ephemeral jobs"},
 			}),

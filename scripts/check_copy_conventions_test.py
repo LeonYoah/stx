@@ -35,10 +35,14 @@ class TestCopyConventions(unittest.TestCase):
                 json.dumps(
                     {
                         "badSlot": "单 Worker 槽位数",
+                        "badCompanion": "清理伴生 STX Java Proxy",
                         "badVersion": "需要 3.2.0 版本",
                         "goodSlot": "单 Worker Slot 数",
+                        "goodProxy": "STX Java Proxy",
+                        "goodConnector": "附带连接器",
                         "goodVersion": "需要 3.1.0 后续版本",
                         "ignoredSlot": "旧槽位 copy-lint:ignore",
+                        "ignoredCompanion": "旧伴生文案 copy-lint:ignore",
                         "ignoredVersion": "旧 3.2.0 copy-lint:ignore",
                     },
                     ensure_ascii=False,
@@ -58,9 +62,13 @@ class TestCopyConventions(unittest.TestCase):
             violations = copy_lint.scan_locales(locales_dir)
             rules = {(rel, rule, msg) for rel, _, rule, msg in violations}
             self.assertIn(("zh.json", "FORBIDDEN_ZH_SLOT_TERM", "badSlot: matched '槽位' (use 'Slot')"), rules)
+            self.assertIn(
+                ("zh.json", "FORBIDDEN_ZH_COMPANION_TERM", "badCompanion: matched '伴生' (use 'STX Java Proxy' or '附带连接器')"),
+                rules,
+            )
             self.assertIn(("zh.json", "UNRELEASED_VERSION_COPY", "badVersion: matched '3.2.0'"), rules)
             self.assertIn(("en.json", "UNRELEASED_VERSION_COPY", "badImage: matched '3.2.0'"), rules)
-            self.assertEqual(len(violations), 3)
+            self.assertEqual(len(violations), 4)
 
     def test_scan_locales_blocks_legacy_brand_name_and_allows_placeholder_path(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -120,6 +128,41 @@ class TestCopyConventions(unittest.TestCase):
                     ("Sample.tsx", 1, "RAW_CLIPBOARD"),
                     ("Sample.tsx", 2, "JSX_FEEDBACK_LABEL"),
                     ("Sample.tsx", 4, "FORBIDDEN_BRAND_NAME"),
+                ],
+            )
+
+    def test_scan_help_hint_copy_blocks_long_or_multiline_locale_content(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sample = root / "Sample.tsx"
+            sample.write_text(
+                "\n".join(
+                    [
+                        "const t = useTranslations('studio');",
+                        "const longOnly = <HelpHint label={t('label')} content={t('longHint')} />;",
+                        "const multi = <HelpHint content={t('multiHint')} />;",
+                        "const conditional = <HelpHint content={ok ? t('shortHint') : t('longHint')} />;",
+                        "const trailingComma = <HelpHint content={t(\n  'longHint',\n)} />;",
+                        "const short = <HelpHint content={t('shortHint')} />;",
+                        "const ignored = <HelpHint content={t('longHint')} />; // copy-lint:ignore",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            zh_strings = {
+                "studio.longHint": "很" * 36,
+                "studio.multiHint": "第一行\n第二行",
+                "studio.shortHint": "短提示",
+            }
+
+            violations = copy_lint.scan_help_hint_copy(sample, root, zh_strings)
+            self.assertEqual(
+                [(rel, line, rule) for rel, line, rule, _ in violations],
+                [
+                    ("Sample.tsx", 2, "LONG_HELP_HINT_COPY"),
+                    ("Sample.tsx", 3, "MULTILINE_HELP_HINT_COPY"),
+                    ("Sample.tsx", 4, "LONG_HELP_HINT_COPY"),
+                    ("Sample.tsx", 5, "LONG_HELP_HINT_COPY"),
                 ],
             )
 

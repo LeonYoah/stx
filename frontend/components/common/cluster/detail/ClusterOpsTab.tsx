@@ -20,11 +20,16 @@
 import {useRouter} from 'next/navigation';
 import {useTranslations} from 'next-intl';
 import {Activity, ArrowUpRight, Bug} from 'lucide-react';
+import {motion} from 'motion/react';
 import {Badge} from '@/components/arc/badge/badge';
 import {Button} from '@/components/arc/button/button';
 import {EmptyState} from '@/components/arc/empty-state/empty-state';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
-import {SoftChip, TableCard} from '@/components/common/layout';
+import {
+  SegmentedPanelTransition,
+  SoftChip,
+  TableCard,
+} from '@/components/common/layout';
 import {Skeleton} from '@/components/ui/skeleton';
 import {
   Table,
@@ -40,6 +45,12 @@ import {formatDateTimeMinuteTz} from '@/lib/timezone';
 import {MonitorConfigPanel} from '../MonitorConfigPanel';
 import {getExecutionStatusLabel, upgradeStatusTone} from '../upgrade/utils';
 import type {OpsSubView} from './cluster-detail-tabs';
+
+const OPS_VIEW_ORDER: readonly OpsSubView[] = [
+  'guard',
+  'diagnostics',
+  'upgrades',
+];
 
 export interface ClusterOpsTabProps {
   clusterId: number;
@@ -132,31 +143,37 @@ export function ClusterOpsTab({
         />
 
         {view === 'upgrades' && showUpgradeEntry ? (
-          <Button
-            type='button'
-            size='sm'
-            onClick={openUpgradeEntry}
-            data-testid='cluster-ops-upgrade-entry'
+          <motion.div
+            key='cluster-ops-upgrade-entry'
+            initial={{opacity: 0}}
+            animate={{opacity: 1}}
+            transition={{duration: 0.12}}
           >
-            <Activity className='size-3.5' aria-hidden />
-            {upgradeButtonLabel}
-          </Button>
+            <Button
+              type='button'
+              size='sm'
+              onClick={openUpgradeEntry}
+              data-testid='cluster-ops-upgrade-entry'
+            >
+              <Activity className='size-3.5' aria-hidden />
+              {upgradeButtonLabel}
+            </Button>
+          </motion.div>
         ) : null}
       </div>
 
-      {view === 'guard' && showAgentGuard ? (
-        <MonitorConfigPanel
-          clusterId={clusterId}
-          clusterName={clusterName}
-          onDirtyChange={onGuardDirtyChange}
-        />
-      ) : null}
-
-      {view === 'diagnostics' ? (
-        <div
-          className='rounded-(--radius-panel) border border-(--border) bg-card px-6 py-5'
-          data-testid='cluster-ops-diagnostics'
-        >
+      <SegmentedPanelTransition activeKey={view} order={OPS_VIEW_ORDER}>
+        {view === 'guard' && showAgentGuard ? (
+          <MonitorConfigPanel
+            clusterId={clusterId}
+            clusterName={clusterName}
+            onDirtyChange={onGuardDirtyChange}
+          />
+        ) : view === 'diagnostics' ? (
+          <div
+            className='rounded-(--radius-panel) border border-(--border) bg-card px-6 py-5'
+            data-testid='cluster-ops-diagnostics'
+          >
           <div className='flex flex-wrap items-start justify-between gap-3 pb-4'>
             <div className='min-w-0 space-y-1'>
               <div className='flex items-center gap-2'>
@@ -275,10 +292,8 @@ export function ClusterOpsTab({
             )}
           </div>
         </div>
-      ) : null}
-
-      {view === 'upgrades' ? (
-        <TableCard
+        ) : view === 'upgrades' ? (
+          <TableCard
           loading={upgradeTasksLoading}
           hasData={upgradeTasks.length > 0}
           skeletonColumns={8}
@@ -398,7 +413,8 @@ export function ClusterOpsTab({
             </Table>
           </div>
         </TableCard>
-      ) : null}
+        ) : null}
+      </SegmentedPanelTransition>
     </div>
   );
 }

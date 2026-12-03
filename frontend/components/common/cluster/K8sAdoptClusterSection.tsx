@@ -554,7 +554,7 @@ export function K8sAdoptClusterSection({
                     className={cn(
                       'flex flex-col gap-1.5 rounded-md border px-3 py-2.5 text-left transition-colors',
                       adopted
-                        ? 'cursor-not-allowed border-border/60 opacity-60'
+                        ? 'border-border/60 opacity-60'
                         : selected
                           ? 'border-primary bg-primary/8'
                           : 'border-border/80 hover:border-foreground/30 hover:bg-muted/40',

@@ -98,10 +98,10 @@ func TestValidateRejectsRepeatedNonQueryInput(t *testing.T) {
 }
 
 func TestRegistryContainsGeneratedCLIReadBatches(t *testing.T) {
-	require.Len(t, Registry(), 330)
+	require.Len(t, Registry(), 334)
 
 	expected := map[string]struct{}{
-		"auth.user-info.get": {}, "auth.profile.update": {}, "admin.user.list": {}, "admin.user.get": {}, "admin.token.list": {},
+		"auth.user-info.get": {}, "auth.profile.update": {}, "admin.user.list": {}, "admin.user.get": {}, "admin.token.list": {}, "admin.retention.get": {}, "admin.retention.set": {},
 		"dashboard.overview.get": {}, "dashboard.stats.get": {},
 		"dashboard.cluster.list": {}, "dashboard.host.list": {}, "dashboard.activity.list": {}, "dashboard.home.summary": {}, "dashboard.home.clusters": {}, "dashboard.home.jobs": {}, "dashboard.home.volume": {}, "dashboard.home.cluster-detail": {}, "dashboard.home.hosts": {},
 		"host.list": {}, "host.get": {}, "host.agent.install-command.get": {}, "host.agent-endpoint.get": {}, "host.agent-endpoint.update": {}, "cluster.list": {}, "cluster.get": {},

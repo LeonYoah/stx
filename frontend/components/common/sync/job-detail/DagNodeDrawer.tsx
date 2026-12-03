@@ -28,8 +28,7 @@ import {Input} from '@/components/ui/input';
 import {Popover, PopoverContent, PopoverTrigger} from '@/components/ui/popover';
 import {Table, TableBody, TableCell, TableHead, TableHeader, TableRow} from '@/components/ui/table';
 import {Tabs, TabsContent, TabsList, TabsTrigger} from '@/components/arc/tabs/tabs';
-import {HelpHint} from '@/components/common/HelpHint';
-import {HelpPopover} from '@/components/common/layout';
+import {HelpPopover, TruncatedText} from '@/components/common/layout';
 import {cn} from '@/lib/utils';
 import type {SyncSinkSaveModePreviewTable} from '@/lib/services/sync';
 import {
@@ -108,9 +107,11 @@ function TablePicker({tables, value, onChange}: {tables: string[]; value: string
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button variant='outline' size='sm' className='h-8 w-full justify-between gap-2 font-mono text-xs'>
-          <span className='min-w-0 truncate' title={value}>
-            {value || t('pickTable')}
-          </span>
+          <TruncatedText
+            text={value || t('pickTable')}
+            tooltip={value || undefined}
+            className='min-w-0'
+          />
           <ChevronsUpDown className='size-3.5 shrink-0 opacity-60' />
         </Button>
       </PopoverTrigger>
@@ -352,7 +353,7 @@ export function DagNodeDrawer({
                 />
               ) : null}
               {schemaHint ? (
-                <HelpHint side='left' label={t('tab.schema')} content={schemaHint} data-testid='dag-node-schema-hint' />
+                <HelpPopover side='left' label={t('tab.schema')} content={schemaHint} data-testid='dag-node-schema-hint' />
               ) : null}
             </div>
           ) : null}
@@ -457,7 +458,7 @@ export function DagNodeDrawer({
                   <TablePicker tables={vertex.tablePaths} value={table} onChange={setTable} />
                 </div>
               ) : null}
-              <HelpHint
+              <HelpPopover
                 side='left'
                 label={t('tab.plan')}
                 content={runtime ? t('planReadonlyHint') : t('planPreviewHint')}
@@ -515,7 +516,12 @@ export function DagNodeDrawer({
                     {tableMetrics.slice(0, limit).map((row) => (
                       <TableRow key={row.path}>
                         <TableCell className='max-w-[260px] overflow-hidden px-2 py-1.5 font-mono'>
-                          <span className='block truncate' title={row.path}>{shortTablePath(row.path, 36)}</span>
+                          <TruncatedText
+                            text={shortTablePath(row.path, 36)}
+                            tooltip={row.path}
+                            alwaysTooltip={shortTablePath(row.path, 36) !== row.path}
+                            mono
+                          />
                         </TableCell>
                         <TableCell className='px-2 py-1.5 font-mono'>{formatCount(row.count)}</TableCell>
                         <TableCell className='px-2 py-1.5 font-mono'>{formatBytes(row.bytes)}</TableCell>

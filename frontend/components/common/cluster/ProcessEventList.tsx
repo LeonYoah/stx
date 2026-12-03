@@ -17,6 +17,7 @@
 
 'use client';
 
+import {RetentionToolbarButton} from '@/components/common/admin/retention/RetentionToolbarButton';
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {
@@ -368,6 +369,7 @@ export function ProcessEventList({
               options={filterOptions}
             />
           </div>
+          <RetentionToolbarButton domain='process_events' />
           <Button
             type='button'
             variant='secondary'

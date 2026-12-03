@@ -26,7 +26,6 @@ import {Badge} from '@/components/arc/badge/badge';
 import {Button} from '@/components/arc/button/button';
 import {ConfirmMorph} from '@/components/arc/confirm-morph/confirm-morph';
 import {Switch} from '@/components/arc/switch/switch';
-import {HelpHint} from '@/components/common/HelpHint';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {
   CalendarClock,
@@ -52,6 +51,7 @@ import {
   getRunModeLabel,
 } from '@/components/common/sync/sync-studio-utils';
 import {writeClipboard} from '@/components/arc/lib/use-copy-feedback';
+import {HelpPopover} from '@/components/common/layout/HelpPopover';
 
 export interface TaskScheduleValue {
   enabled: boolean;
@@ -175,35 +175,21 @@ export function TaskScheduleSidebarPanel({
 
   return (
     <div className={cn('studio-sidebar-chrome min-w-0 space-y-4', className)}>
-      {/* 标题、状态、开关一行排开，不再套卡片，长说明进 HelpHint。 */}
-      {/* Title, status, and switch on one row. No nested card; long copy lives in HelpHint. */}
       <div className='space-y-2'>
         <div className='flex flex-wrap items-center justify-between gap-2'>
           <div className='flex min-w-0 items-center gap-1.5'>
             <h2 className='truncate text-xs font-medium text-foreground'>
               {t('taskSchedule')}
             </h2>
-            <HelpHint
+            <HelpPopover
               side='bottom'
               label={t('taskSchedule')}
               content={t('scheduleLightweightBadgeHint')}
               data-testid='schedule-production-notice'
             />
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <button
-                  type='button'
-                  className='inline-flex cursor-help rounded-[var(--radius-control)]'
-                >
-                  <Badge tone='warning' size='sm' outline>
-                    {t('scheduleLightweightBadge')}
-                  </Badge>
-                </button>
-              </TooltipTrigger>
-              <TooltipContent className='max-w-[320px] text-xs leading-5'>
-                {t('scheduleLightweightBadgeHint')}
-              </TooltipContent>
-            </Tooltip>
+            <Badge tone='warning' size='sm' outline>
+              {t('scheduleLightweightBadge')}
+            </Badge>
             <Badge
               tone={value.enabled ? 'success' : 'neutral'}
               size='sm'

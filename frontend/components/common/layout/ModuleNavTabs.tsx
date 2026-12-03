@@ -38,45 +38,24 @@ import {GripVertical} from 'lucide-react';
 import {useTranslations} from 'next-intl';
 import {cn} from '@/lib/utils';
 
-/**
- * 模块顶层导航 Tab 项定义
- * Navigation tab item definition for top-level twin modules
- */
 export interface ModuleNavTabItem {
-  /** 唯一标识 / Unique key */
   key: string;
-  /** 显示标题 / Display label */
   label: React.ReactNode;
-  /** 目标路由链接 / Target route link */
   href: string;
-  /** 前置图标 / Leading icon */
   icon?: React.ReactNode;
-  /** 可选的徽标数字或文字 / Optional badge count or text */
   badge?: React.ReactNode;
 }
 
 export interface ModuleNavTabsProps {
-  /** 选项列表 / Tab items list */
   items: ModuleNavTabItem[];
-  /** 当前激活的项 key / Currently active item key */
   activeKey: string;
-  /**
-   * 排序分组 ID：按组写入 localStorage 跨页面共享；未传时默认按项 key 派生稳定组 ID
-   * Reorder group id: persists tab order across sibling pages; derived from item keys when omitted
-   */
   reorderGroupId?: string;
-  /** 是否允许拖拽排序（多于 1 项时默认开启） / Enable drag-to-reorder (defaults to true when items.length > 1) */
   reorderable?: boolean;
-  /** 自定义外层容器类名 / Custom container class name */
   className?: string;
 }
 
 const ORDER_STORAGE_PREFIX = 'stx.module-nav.order:';
 
-/**
- * 读取本地排序：保留已知 key 顺序，并追加新增项
- * Load persisted order: keep known keys, append any newly introduced tabs
- */
 function loadOrder(groupId: string, keys: string[]): string[] {
   if (typeof window === 'undefined') {
     return keys;
@@ -115,7 +94,7 @@ function saveOrder(groupId: string, keys: string[]): void {
       JSON.stringify(keys),
     );
   } catch {
-    // 隐私模式或配额满时忽略持久化失败 / Ignore persist failures in private mode or quota full
+    return;
   }
 }
 
@@ -138,10 +117,6 @@ function sortItemsByKeys(
   return ordered;
 }
 
-/**
- * 普通 Tab 链接（不可排序）
- * Plain tab link (not reorderable)
- */
 function ModuleNavTabLink({
   item,
   isActive,
@@ -159,8 +134,8 @@ function ModuleNavTabLink({
         'relative inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs transition-all duration-150 select-none whitespace-nowrap',
         withGripPadding && 'pl-4',
         isActive
-          ? 'border border-border/50 bg-background font-semibold text-foreground shadow-2xs'
-          : 'font-medium text-muted-foreground hover:bg-background/40 hover:text-foreground',
+          ? 'border border-transparent bg-[oklch(93.8%_0_0)] font-semibold text-foreground shadow-none dark:border-border/50 dark:bg-background dark:shadow-2xs'
+          : 'font-medium text-muted-foreground hover:bg-muted/70 hover:text-foreground dark:hover:bg-background/40',
       )}
     >
       {item.icon ? (
@@ -181,10 +156,6 @@ function ModuleNavTabLink({
   );
 }
 
-/**
- * 单个可排序 Tab：拖动手柄与路由 Link 分离，避免拖拽触发跳转
- * One sortable tab: grip handle is isolated from the route Link so drag does not navigate
- */
 function SortableModuleNavTab({
   item,
   isActive,
@@ -229,8 +200,6 @@ function SortableModuleNavTab({
         {...attributes}
         {...listeners}
         onClick={(event) => {
-          // 阻止冒泡到 Link，纯点击手柄不应导航
-          // Stop bubbling into Link so a plain grip click does not navigate
           event.preventDefault();
           event.stopPropagation();
         }}
@@ -243,10 +212,6 @@ function SortableModuleNavTab({
   );
 }
 
-/**
- * 模块顶层 Tab 切换栏（主机/集群、安装包/插件等孪生模块；可选拖拽排序）
- * Top-level module tab bar for twin domains; optional drag-and-drop reorder
- */
 export function ModuleNavTabs({
   items,
   activeKey,
@@ -256,8 +221,6 @@ export function ModuleNavTabs({
 }: ModuleNavTabsProps) {
   const itemKeys = useMemo(() => items.map((item) => item.key), [items]);
   const itemKeysSignature = itemKeys.join('|');
-  // 未显式传 reorderGroupId 时，按排序后的 key 集合派生稳定组 ID，避免调用方漏传导致无法拖拽排序。
-  // Derive a deterministic group id from sorted keys when omitted so callers cannot accidentally drop drag-reorder.
   const effectiveGroupId = useMemo(
     () => reorderGroupId ?? [...itemKeys].sort().join('-'),
     [reorderGroupId, itemKeys],
@@ -265,8 +228,6 @@ export function ModuleNavTabs({
   const reorderable = reorderableProp && items.length > 1;
   const [orderKeys, setOrderKeys] = useState<string[]>(itemKeys);
 
-  // 客户端读取同组持久化顺序，保证孪生页面共享先后
-  // Load shared order on the client so sibling pages stay in sync
   useEffect(() => {
     if (!reorderable) {
       setOrderKeys(itemKeys);
@@ -282,8 +243,6 @@ export function ModuleNavTabs({
 
   const sensors = useSensors(
     useSensor(PointerSensor, {
-      // 略微位移才算拖拽，避免误触导航
-      // Require a small move before drag starts so clicks still navigate
       activationConstraint: {distance: 6},
     }),
   );
@@ -309,16 +268,11 @@ export function ModuleNavTabs({
     <nav
       aria-label='Module navigation'
       className={cn(
-        'inline-flex items-center gap-1 rounded-lg border border-border/40 bg-muted/60 p-0.5 text-xs backdrop-blur-xs dark:bg-muted/40',
+        'inline-flex items-center gap-1 rounded-lg border border-transparent bg-transparent p-0.5 text-xs dark:border-border/40 dark:bg-muted/40 dark:backdrop-blur-xs',
         className,
       )}
     >
       {reorderable ? (
-        // dnd-kit 默认每次渲染生成随机 id，SSR/CSR 不一致会让 aria-describedby
-        // 触发 hydration mismatch；用 effectiveGroupId 固定下来。
-        // dnd-kit generates a random id per render, so SSR/CSR disagree on
-        // aria-describedby and React reports a hydration mismatch; pin it to
-        // the effective reorder group id.
         <DndContext
           id={`module-nav-${effectiveGroupId}`}
           sensors={sensors}

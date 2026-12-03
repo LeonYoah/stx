@@ -29,9 +29,9 @@ import SegmentedControl from '@/components/arc/segmented-control/segmented-contr
 import {Skeleton} from '@/components/arc/skeleton/skeleton';
 import {Alert} from '@/components/arc/alert/alert';
 import {JavaHomePicker} from '@/components/common/java/JavaHomePicker';
-import {HelpHint} from '@/components/common/HelpHint';
 import {Textarea} from '@/components/ui/textarea';
 import {
+  HelpPopover,
   DirtyCloseDialog,
   NeutralChip,
   SoftChip,
@@ -1118,7 +1118,7 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess, initialInfra
                           <span className='text-xs font-semibold text-foreground'>
                             {t('cluster.stxJavaProxy.title')}
                           </span>
-                          <HelpHint
+                          <HelpPopover
                             label={t('cluster.stxJavaProxy.title')}
                             content={t('cluster.stxJavaProxyDesc')}
                             data-testid='register-cluster-java-proxy-hint'
@@ -1127,7 +1127,7 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess, initialInfra
                             {t('cluster.wizard.modeBadgeProduction')}
                           </NeutralChip>
                         </div>
-                        <div className='flex items-center gap-2 pt-1'>
+                        <div className='pt-1'>
                           <Checkbox
                             id='auto-start-proxy'
                             checked={autoStartProxy}
@@ -1135,11 +1135,7 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess, initialInfra
                               setAutoStartProxy(checked === true)
                             }
                             label={t('cluster.autoStartProxy')}
-                          />
-                          <HelpHint
-                            label={t('cluster.autoStartProxy')}
-                            content={t('cluster.autoStartProxyHelp')}
-                            data-testid='register-cluster-auto-start-proxy-hint'
+                            description={t('cluster.autoStartProxyHelp')}
                           />
                         </div>
                       </div>

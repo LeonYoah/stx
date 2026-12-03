@@ -16,6 +16,7 @@
  */
 
 import {describe, it, expect, beforeEach, vi, afterEach} from 'vitest';
+import {renderToString} from 'react-dom/server';
 import {render, screen, fireEvent, act, waitFor} from '@testing-library/react';
 import {ProfileButton} from '../ManagementBar';
 
@@ -151,6 +152,12 @@ describe('ProfileButton', () => {
     vi.useRealTimers();
   });
 
+  it('omits Radix aria-controls during SSR to prevent hydration ID mismatches', () => {
+    const html = renderToString(<ProfileButton />);
+    expect(html).toContain('data-testid="profile-dock-trigger"');
+    expect(html).not.toContain('aria-controls');
+  });
+
   it('opens profile dialog without navigating to /system-upgrade', async () => {
     render(<ProfileButton />);
 
@@ -167,7 +174,6 @@ describe('ProfileButton', () => {
     fireEvent.click(screen.getByTestId('profile-dock-trigger'));
     expect(await screen.findByTestId('profile-dialog')).toBeTruthy();
 
-    // Before arming window elapses, click must not navigate (click-through guard).
     fireEvent.click(screen.getByTestId('profile-check-update'));
     expect(push).not.toHaveBeenCalled();
 

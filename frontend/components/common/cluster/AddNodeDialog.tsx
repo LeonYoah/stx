@@ -30,7 +30,7 @@ import {Dialog, DialogContent} from '@/components/arc/dialog/dialog';
 import {Input} from '@/components/arc/input/input';
 import {Select} from '@/components/arc/select/select';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
-import {TableLoadingBar} from '@/components/common/layout';
+import {HelpPopover, TableLoadingBar} from '@/components/common/layout';
 import {JavaHomePicker} from '@/components/common/java/JavaHomePicker';
 import {HelpHint} from '@/components/common/HelpHint';
 import {AgentStatus, HostInfo} from '@/lib/services/host/types';
@@ -430,7 +430,7 @@ export function AddNodeDialog({
             })}
             description={ts('rollingRestartDesc')}
           />
-          <HelpHint
+          <HelpPopover
             className='mt-0.5 shrink-0'
             label={ts('rollingRestartHintLabel')}
             content={ts('rollingRestartWhyHint')}

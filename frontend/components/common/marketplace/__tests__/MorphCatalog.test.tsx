@@ -15,11 +15,6 @@
  * limitations under the License.
  */
 
-/**
- * MorphCatalog interaction + empty-menu + flip + loading-dim tests.
- * MorphCatalog 交互、空菜单、翻面与加载变淡测试。
- */
-
 import React from 'react';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {cleanup, fireEvent, render, screen} from '@testing-library/react';
@@ -194,8 +189,6 @@ describe('MarketplaceMorphCatalog', () => {
     ];
     render(<MarketplaceMorphCatalog items={items} viewMode='card' />);
 
-    // 右上角眼睛入口可发现详情；不再用翻转气泡。
-    // Top-right eye is the discoverable detail control; no flip bubble.
     expect(screen.getByTestId('marketplace-detail-plugin')).toBeInTheDocument();
     expect(
       screen.queryByTestId('marketplace-flip-plugin-front'),
@@ -205,7 +198,6 @@ describe('MarketplaceMorphCatalog', () => {
     fireEvent.click(screen.getByTestId('marketplace-badge-plugin'));
     expect(onOpen).not.toHaveBeenCalled();
 
-    // 空白区域点击翻转，不打开详情。 / Blank click flips; does not open detail.
     fireEvent.click(screen.getByTestId('marketplace-flip-plugin'));
     expect(onOpen).not.toHaveBeenCalled();
     expect(screen.getByTestId('marketplace-card-plugin')).toHaveAttribute(
@@ -415,8 +407,6 @@ describe('MarketplaceMorphCatalog', () => {
     const card = screen.getByTestId('marketplace-card-a');
     expect(card).toBeInTheDocument();
     expect(screen.getByTestId('marketplace-card-front-a')).toBeInTheDocument();
-    // Motion mock strips animate; ensure the card shell is in the document after remount.
-    // Motion mock 会剥掉 animate；这里确认重挂后卡片外壳仍在。
     expect(card.getAttribute('data-flipped')).toBe('false');
   });
 });

@@ -69,6 +69,7 @@ import {
   DetailHost,
   DirtyCloseDialog,
   TableCard,
+  TruncatedText,
   WorkspaceHeader,
   useBeforeUnload,
   useDetailNarrow,
@@ -705,25 +706,24 @@ export function UserManagement() {
                     })}
                   />
                   <div className={layout.rowName}>
-                    <span
+                    <TruncatedText
+                      text={user.username}
                       className={layout.name}
-                      title={user.username}
-                      data-detail-name
-                    >
-                      {user.username}
-                    </span>
+                      detailName
+                    />
                     <span className={layout.sub}>#{user.id}</span>
                   </div>
-                  <span className={layout.sub}>{user.nickname || '-'}</span>
-                  <span
-                    className={cn(layout.sub, 'truncate')}
-                    title={user.email || ''}
-                  >
-                    {user.email || '-'}
-                  </span>
+                  <TruncatedText
+                    text={user.nickname}
+                    className={layout.sub}
+                  />
+                  <TruncatedText
+                    text={user.email}
+                    className={layout.sub}
+                  />
                   {user.is_admin ? (
                     <Badge variant='default'>
-                      {t('admin.userManagement.isAdmin')}
+                      <TruncatedText text={t('admin.userManagement.isAdmin')} />
                     </Badge>
                   ) : (
                     <Badge variant='secondary'>User</Badge>
@@ -869,16 +869,24 @@ export function UserManagement() {
                     <Badge
                       variant={drawerUser.is_active ? 'default' : 'secondary'}
                     >
-                      {drawerUser.is_active
-                        ? t('common.enabled')
-                        : t('common.disabled')}
+                      <TruncatedText
+                        text={
+                          drawerUser.is_active
+                            ? t('common.enabled')
+                            : t('common.disabled')
+                        }
+                      />
                     </Badge>
                     <Badge
                       variant={drawerUser.is_admin ? 'default' : 'outline'}
                     >
-                      {drawerUser.is_admin
-                        ? t('admin.userManagement.isAdmin')
-                        : 'User'}
+                      <TruncatedText
+                        text={
+                          drawerUser.is_admin
+                            ? t('admin.userManagement.isAdmin')
+                            : 'User'
+                        }
+                      />
                     </Badge>
                   </div>
                   <dl className={layout.detailKvGrid}>

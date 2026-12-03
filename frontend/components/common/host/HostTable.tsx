@@ -239,10 +239,12 @@ export function HostTable({
                 <span className={layout.sub}>#{host.id}</span>
               )}
             </div>
-            <Badge variant='outline'>
-              {t(
-                `host.types.${host.host_type === HostType.BARE_METAL ? 'bareMetal' : host.host_type}`,
-              )}
+            <Badge variant='outline' className='max-w-full min-w-0'>
+              <TruncatedText
+                text={t(
+                  `host.types.${host.host_type === HostType.BARE_METAL ? 'bareMetal' : host.host_type}`,
+                )}
+              />
             </Badge>
             <TruncatedText
               text={connectionLabel(host)}
@@ -280,8 +282,11 @@ export function HostTable({
                   </Tooltip>
                 </TooltipProvider>
               ) : (
-                <Badge variant={getHostStatusBadgeVariant(host)}>
-                  {getHostStatusLabel(host, t)}
+                <Badge
+                  variant={getHostStatusBadgeVariant(host)}
+                  className='max-w-full min-w-0'
+                >
+                  <TruncatedText text={getHostStatusLabel(host, t)} />
                 </Badge>
               )}
             </div>
@@ -412,7 +417,8 @@ export function HostTable({
               {t('host.deleteConfirm', {name: deleteTarget?.name || ''})}
             </AlertDialogDescription>
           </AlertDialogHeader>
-          {deleteTarget?.host_type === HostType.KUBERNETES ? (
+          {deleteTarget?.host_type === HostType.KUBERNETES &&
+          !isLocalK8sHost(deleteTarget) ? (
             <div
               className='space-y-2 rounded-[var(--radius-control)] border-[0.5px] border-border/80 bg-muted/20 p-3 text-xs'
               data-testid='k8s-delete-cleanup-panel'

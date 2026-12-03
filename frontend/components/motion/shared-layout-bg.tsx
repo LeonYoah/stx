@@ -33,11 +33,11 @@
 'use client';
 
 import {
-  AnimatePresence,
+  animate,
   type HTMLMotionProps,
   motion,
+  useMotionValue,
   useReducedMotion,
-  type Variants,
 } from 'motion/react';
 import {
   Children,
@@ -50,38 +50,27 @@ import {
   type ReactElement,
   type ReactNode,
   type Ref,
-  useId,
+  useCallback,
+  useLayoutEffect,
   useRef,
-  useState,
 } from 'react';
-import {SPRING_LAYOUT} from '@/lib/ease';
 import {cn} from '@/lib/utils';
 
 export interface SharedLayoutBgProps
   extends Omit<HTMLAttributes<HTMLElement>, 'children'> {
   children: ReactNode;
-  /** Semantic container used for the children. */
   as?: 'div' | 'ul';
-  /** Tailwind class applied to the moving pill. Defaults to a subtle foreground tint. */
   pillClassName?: string;
-  /** Horizontal inset of the pill relative to each row (px). Default 20. */
   inset?: number;
-  /** Optional positioning override for the pill wrapper inside each item. */
   pillContainerClassName?: string;
 }
 
-const variants: Variants = {
-  initial: {opacity: 0, filter: 'blur(6px)'},
-  animate: {opacity: 1, filter: 'blur(0px)'},
-  exit: (isActive: boolean) =>
-    !isActive ? {opacity: 0, filter: 'blur(6px)'} : {},
-};
-
-const reducedVariants: Variants = {
-  initial: {opacity: 0},
-  animate: {opacity: 1},
-  exit: (isActive: boolean) => (!isActive ? {opacity: 0} : {}),
-};
+const HOVER_PILL_SPRING = {
+  type: 'spring',
+  stiffness: 1100,
+  damping: 38,
+  mass: 0.22,
+} as const;
 
 export const SharedLayoutBg = forwardRef<HTMLElement, SharedLayoutBgProps>(
   function SharedLayoutBg(
@@ -98,17 +87,65 @@ export const SharedLayoutBg = forwardRef<HTMLElement, SharedLayoutBgProps>(
     },
     forwardedRef,
   ) {
-    const [activeId, setActiveId] = useState<string | null>(null);
-    const uid = useId();
-    const reduce = useReducedMotion();
-    // Focus leaving the list only clears the pill when the pointer is not
-    // still resting on an item.
+    const reduce = useReducedMotion() ?? false;
     const hovering = useRef(false);
+    const visibleRef = useRef(false);
+    const activeElRef = useRef<HTMLElement | null>(null);
+    const pillRef = useRef<HTMLSpanElement | null>(null);
+
+    const y = useMotionValue(0);
+    const height = useMotionValue(0);
+    const opacity = useMotionValue(0);
+
+    const moveToRow = useCallback(
+      (target: HTMLElement) => {
+        activeElRef.current = target;
+        const nextY = target.offsetTop;
+        const nextHeight = target.offsetHeight;
+        if (pillRef.current) {
+          pillRef.current.dataset.active = 'true';
+        }
+        if (!visibleRef.current || reduce) {
+          y.jump(nextY);
+          height.jump(nextHeight);
+          visibleRef.current = true;
+          animate(opacity, 1, {duration: reduce ? 0 : 0.07});
+          return;
+        }
+        animate(y, nextY, HOVER_PILL_SPRING);
+        animate(height, nextHeight, HOVER_PILL_SPRING);
+        animate(opacity, 1, {duration: 0.06});
+      },
+      [height, opacity, reduce, y],
+    );
+
+    const hidePill = useCallback(() => {
+      visibleRef.current = false;
+      activeElRef.current = null;
+      if (pillRef.current) {
+        pillRef.current.dataset.active = 'false';
+      }
+      animate(opacity, 0, {duration: reduce ? 0 : 0.08});
+    }, [opacity, reduce]);
+
+    useLayoutEffect(() => {
+      if (!visibleRef.current) {
+        return;
+      }
+      const el = activeElRef.current;
+      if (!el || !el.isConnected) {
+        hidePill();
+        return;
+      }
+      y.jump(el.offsetTop);
+      height.jump(el.offsetHeight);
+    }, [children, height, hidePill, y]);
 
     const renderedChildren = Children.toArray(children)
       .filter(isValidElement)
       .map((child, index) => {
         const el = child as ReactElement<{
+          'data-shared-layout-item'?: string;
           className?: string;
           onMouseEnter?: (event: MouseEvent<HTMLElement>) => void;
           onFocus?: (event: FocusEvent<HTMLElement>) => void;
@@ -119,59 +156,38 @@ export const SharedLayoutBg = forwardRef<HTMLElement, SharedLayoutBgProps>(
           el,
           {
             key: childKey,
-            // min-w-0：树行是 flex 子项，默认 min-width:auto 会按文件名撑开。
-            // min-w-0: flex items default to min-width:auto and grow to the filename.
-            className: cn('relative min-w-0 w-full', el.props.className),
+            'data-shared-layout-item': '',
+            className: cn('relative z-10 min-w-0 w-full', el.props.className),
             onMouseEnter: (event: MouseEvent<HTMLElement>) => {
               el.props.onMouseEnter?.(event);
               hovering.current = true;
-              setActiveId(childKey);
+              moveToRow(event.currentTarget);
             },
-            // Focus bubbles in React, so a link or button anywhere inside the
-            // item brings the pill to it for keyboard users too.
             onFocus: (event: FocusEvent<HTMLElement>) => {
               el.props.onFocus?.(event);
-              setActiveId(childKey);
+              moveToRow(event.currentTarget);
             },
           },
-          <>
-            <AnimatePresence custom={activeId !== null}>
-              {activeId !== null ? (
-                <motion.div
-                  variants={reduce ? reducedVariants : variants}
-                  initial='initial'
-                  animate='animate'
-                  exit='exit'
-                  custom={activeId !== null}
-                  className={cn(
-                    'pointer-events-none absolute inset-y-0',
-                    pillContainerClassName,
-                  )}
-                  style={{left: -inset, right: -inset}}
-                >
-                  {activeId === childKey ? (
-                    <motion.div
-                      layoutId={`shared-bg-${uid}`}
-                      transition={reduce ? {duration: 0} : SPRING_LAYOUT}
-                      className={cn(
-                        'pointer-events-none h-full w-full rounded-2xl bg-muted/80',
-                        pillClassName,
-                      )}
-                    />
-                  ) : null}
-                </motion.div>
-              ) : null}
-            </AnimatePresence>
-            <div className='relative z-10 min-w-0 w-full'>{el.props.children}</div>
-          </>,
+          el.props.children,
         );
       });
 
     const handleMouseLeave = (event: MouseEvent<HTMLElement>) => {
       hovering.current = false;
-      // Keep the pill on a focused item so keyboard position stays visible.
-      if (!event.currentTarget.contains(document.activeElement)) {
-        setActiveId(null);
+      const focused = document.activeElement;
+      if (
+        focused instanceof HTMLElement &&
+        event.currentTarget.contains(focused) &&
+        focused.matches(':focus-visible')
+      ) {
+        const focusedRow = focused.closest<HTMLElement>(
+          '[data-shared-layout-item]',
+        );
+        if (focusedRow) {
+          moveToRow(focusedRow);
+        }
+      } else {
+        hidePill();
       }
       onMouseLeave?.(event);
     };
@@ -182,33 +198,52 @@ export const SharedLayoutBg = forwardRef<HTMLElement, SharedLayoutBgProps>(
         !hovering.current &&
         !(next instanceof Node && event.currentTarget.contains(next))
       ) {
-        setActiveId(null);
+        hidePill();
       }
       onBlur?.(event);
     };
 
-    // layoutRoot scopes the pill's layout projection to this list, so fixed or
-    // scrolled ancestors can't smear scroll offsets into its movement.
+    const hoverPill = (
+      <motion.span
+        ref={pillRef}
+        data-slot='shared-layout-pill'
+        data-active='false'
+        aria-hidden='true'
+        className={cn(
+          'pointer-events-none absolute top-0 z-0 rounded-lg bg-muted/55 will-change-transform',
+          pillContainerClassName,
+          pillClassName,
+        )}
+        style={{
+          left: -inset,
+          right: -inset,
+          y,
+          height,
+          opacity,
+        }}
+      />
+    );
+
     return as === 'ul' ? (
       <motion.ul
         {...(props as HTMLMotionProps<'ul'>)}
         ref={forwardedRef as Ref<HTMLUListElement>}
-        layoutRoot
         onMouseLeave={handleMouseLeave}
         onBlur={handleBlur}
-        className={cn('flex w-full flex-col', className)}
+        className={cn('relative flex w-full flex-col', className)}
       >
+        {hoverPill}
         {renderedChildren}
       </motion.ul>
     ) : (
       <motion.div
         {...(props as HTMLMotionProps<'div'>)}
         ref={forwardedRef as Ref<HTMLDivElement>}
-        layoutRoot
         onMouseLeave={handleMouseLeave}
         onBlur={handleBlur}
-        className={cn('flex w-full flex-col', className)}
+        className={cn('relative flex w-full flex-col', className)}
       >
+        {hoverPill}
         {renderedChildren}
       </motion.div>
     );

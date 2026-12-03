@@ -269,7 +269,7 @@
    Diagnostics error groups: title+sample / exception / origin node / heat / last seen. */
 
 .listCol[data-mcols='errors'] :is(.row, .rowHead) {
-  --cols: minmax(0, 1.8fr) minmax(0, 1fr) minmax(0, 1fr) 88px 140px;
+  --cols: 24px minmax(0, 1.8fr) minmax(0, 1fr) minmax(0, 1fr) 88px 140px;
 }
 
 /* 诊断巡检：勾选 / 编号 / 触发方式 / 状态 / 发现项+摘要 / 回溯窗口 / 完成时间。
@@ -288,7 +288,20 @@
 }
 
 .listCol[data-mcols='clusters-app-templates'] :is(.row, .rowHead) {
-  --cols: 24px minmax(0, 1.5fr) 88px minmax(108px, 0.7fr) minmax(0, 1.2fr) 84px;
+  --cols: 24px minmax(0, 1.4fr) 88px minmax(100px, 0.7fr) minmax(160px, 1.4fr) 84px;
+}
+
+.split:has(> .rail[data-state='open'])
+  .listCol[data-mcols='clusters-app-templates']
+  :is(.row, .rowHead) {
+  --cols: 24px minmax(0, 1.4fr) 84px minmax(136px, 1.2fr) 76px;
+}
+
+.split:has(> .rail[data-state='open'])
+  .listCol[data-mcols='clusters-app-templates']
+  :is(.row, .rowHead)
+  > :nth-child(4) {
+  display: none;
 }
 
 /* 集群已安装插件：勾选 / 插件名称+标签 / 分类 / 版本 / 安装时间 / 操作。
@@ -1277,13 +1290,12 @@
   .listCol[data-mcols='policies'] :is(.row, .rowHead) > :nth-child(4) {
     display: none;
   }
-  /* 窄屏错误组行只留标题 + 频次徽章。Narrow error rows keep title + heat chip only. */
   .listCol[data-mcols='errors'] :is(.row, .rowHead) {
-    --cols: minmax(0, 1fr) 64px;
+    --cols: 24px minmax(0, 1fr) 64px;
   }
-  .listCol[data-mcols='errors'] :is(.row, .rowHead) > :nth-child(2),
   .listCol[data-mcols='errors'] :is(.row, .rowHead) > :nth-child(3),
-  .listCol[data-mcols='errors'] :is(.row, .rowHead) > :nth-child(5) {
+  .listCol[data-mcols='errors'] :is(.row, .rowHead) > :nth-child(4),
+  .listCol[data-mcols='errors'] :is(.row, .rowHead) > :nth-child(6) {
     display: none;
   }
   /* 窄屏巡检行只留状态 + 发现项摘要。Narrow inspection rows keep status + findings summary. */

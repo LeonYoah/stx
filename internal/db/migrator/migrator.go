@@ -28,6 +28,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/LeonYoah/stx/internal/apps/retention"
 	"log"
 	"os"
 	"strings"
@@ -360,6 +361,7 @@ func managedModels() []interface{} {
 		&diagnostics.DiagnosticStepLog{},
 		&diagnostics.InspectionAutoPolicy{},
 		&diagnostics.InspectionCleanupSettings{},
+		&retention.Setting{},
 		&diagnostics.TroubleshootingMemory{},
 		&stupgrade.UpgradePlanRecord{},
 		&stupgrade.UpgradeTask{},

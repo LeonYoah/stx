@@ -206,7 +206,7 @@ export function DiagnosticResourceSelector({
               className={cn(
                 'flex items-start gap-2.5 rounded-lg border p-3 transition-colors',
                 checked && !clusterUnsupported && 'border-primary/50 bg-primary/5',
-                itemDisabled && 'cursor-not-allowed opacity-60',
+                itemDisabled && 'opacity-60',
                 !itemDisabled && 'cursor-pointer hover:bg-muted/30',
               )}
             >

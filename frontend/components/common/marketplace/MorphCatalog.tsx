@@ -64,7 +64,6 @@ import {MarketplaceSelectionToolbar} from './SelectionToolbar';
 import {MarketplaceStatusDot} from './StatusDot';
 import type {MarketplaceCatalogItem, MarketplaceViewMode} from './types';
 
-/** Interactive selectors that must not trigger shell onOpen. / 不应触发外壳 onOpen 的交互选择器。 */
 export const MARKETPLACE_INTERACTIVE_SELECTOR =
   'button,a,input,select,textarea,label,[role=menuitem],[role=checkbox],[role=menu]';
 
@@ -73,14 +72,9 @@ export type MarketplaceSelectionState = {
   onToggle: (id: string, selected: boolean) => void;
   onToggleAll: (selected: boolean) => void;
   onClear?: () => void;
-  /** When false, row checkbox is disabled. / 返回 false 时该行不可勾选。 */
   isItemSelectable?: (item: MarketplaceCatalogItem) => boolean;
 };
 
-/**
- * True when menuActions has at least one renderable child (empty fragments → false).
- * 有可渲染菜单项时为 true；空 Fragment 视为无菜单。
- */
 export function hasMarketplaceMenuActions(node: ReactNode): boolean {
   if (node == null || typeof node === 'boolean') {
     return false;
@@ -101,11 +95,6 @@ export function hasMarketplaceMenuActions(node: ReactNode): boolean {
   });
 }
 
-/**
- * Skip shell open when the event lands on / bubbles from nested interactive controls,
- * or when the target is outside the shell (e.g. Radix portal menu).
- * 点在嵌套交互控件上，或目标不在外壳 DOM 内（如 Portal 菜单）时跳过打开。
- */
 export function shouldSkipMarketplaceShellOpen(
   target: EventTarget | null,
   currentTarget: EventTarget | null,
@@ -127,11 +116,6 @@ export function shouldSkipMarketplaceShellOpen(
   return false;
 }
 
-/**
- * Shared table ↔ card catalog with layoutId morph per item id.
- * Cards use Inspira-style click-to-flip (blank area); title opens detail.
- * 表/卡共用目录：表头与行共用 CATALOG_TABLE_GRID；卡片空白点击翻转（Inspira 风格），标题打开详情。
- */
 export function MarketplaceMorphCatalog({
   items,
   viewMode,
@@ -151,7 +135,6 @@ export function MarketplaceMorphCatalog({
   empty?: ReactNode;
   className?: string;
   selection?: MarketplaceSelectionState;
-  /** Bulk action buttons (table view + selection only). / 批量操作按钮（仅表格+有选中时）。 */
   bulkActions?: ReactNode;
   bulkHint?: ReactNode;
   'data-testid'?: string;
@@ -408,7 +391,6 @@ function MorphItem({
 
   const identity = (
     <div className='flex min-w-0 items-center gap-3'>
-      {/* legacy leading (e.g. old checkbox) ignored when catalog owns selection column */}
       {!selection ? item.leading : null}
       {item.icon ? (
         <motion.div
@@ -466,8 +448,6 @@ function MorphItem({
   const fields = item.fields || [];
   const progress = item.progress;
   const showMenu = hasMarketplaceMenuActions(item.menuActions);
-  // 有次要信息即可翻面；减少动态时改为无旋转切换，两面仍可访问。
-  // Flip whenever secondary content exists; reduced motion keeps a non-3D toggle.
   const canFlip = Boolean(
     fields.length > 0 || item.aside || item.description || item.meta,
   );
@@ -533,8 +513,6 @@ function MorphItem({
       </div>
     ) : null;
 
-  // min-h-9 + py-0.5：已下载空操作列也稳住行高，并给 1px 边框/焦点环留缝。
-  // min-h-9 + py-0.5: keep empty (downloaded) action cells tall and unclipped for borders/rings.
   const tableActions = (
     <div
       data-col='actions'
@@ -546,8 +524,6 @@ function MorphItem({
     </div>
   );
 
-  // 信息列：meta（如「已下载」）+ 进度；绝不把「已下载」塞进操作列。
-  // Meta column holds status text like「已下载」; never park it in the actions column.
   const metaCell = (
     <div
       data-col='meta'
@@ -703,8 +679,6 @@ function MorphItem({
     </div>
   );
 
-  // 背面：仅次要信息（简介/字段/aside），不堆操作按钮；再点空白翻回。
-  // Back: secondary info only — no action pile; blank click flips back.
   const backFace = (
     <div
       data-testid={`marketplace-card-back-${item.id}`}
@@ -751,8 +725,6 @@ function MorphItem({
     </div>
   );
 
-  // 无可翻内容时仍渲染单面卡，保持网格高度一致。
-  // Single-face tile when nothing to flip — keeps grid height stable.
   const body = canFlip ? (
     <FlipCard
       flipped={flipped}
@@ -770,8 +742,6 @@ function MorphItem({
     <div
       data-testid={`marketplace-flip-${item.id}`}
       data-flipped='false'
-      // overflow-visible：底栏按钮边框与 focus 环不被外壳裁掉。
-      // overflow-visible: footer button borders/focus rings are not clipped by the shell.
       className={cn(
         MARKETPLACE_PLUGIN_CARD_HEIGHT_CLASS,
         'overflow-visible rounded-2xl border border-border/70 bg-card',

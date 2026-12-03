@@ -17,12 +17,6 @@
 
 'use client';
 
-/**
- * Rules panel: cluster-level rules list + detail rail, and the job-level view.
- * 规则面板：集群级规则列表 + 常驻详情栏 / 抽屉，以及作业级视图。
- * 版式遵循 design.md §9.7：状态分段带计数、工具栏一行、边框表格表面、
- * 整行按钮 + 方向键、底部居中批量条（可撤销）、≥1080px 常驻详情栏。
- */
 import {
   useCallback,
   useEffect,
@@ -39,6 +33,7 @@ import {Alert} from '@/components/arc/alert/alert';
 import {SeverityChip} from '../status-chips';
 import {
   NeutralChip,
+  SegmentedPanelTransition,
   TruncatedText,
   useOverflowTooltip,
 } from '@/components/common/layout';
@@ -76,7 +71,6 @@ import {
 } from './JobRulesPanel';
 
 export interface RulesPanelProps {
-  /** 深链初始选中规则。Deep-linked rule key to open on mount. */
   initialActiveKey?: string;
   onConfigureNotify?: () => void;
 }
@@ -88,8 +82,8 @@ type PendingNav =
   | {type: 'cluster'; clusterId: number | null};
 
 const PAGE_SIZE = 10;
+const RULE_SCOPE_ORDER = ['cluster', 'job'] as const;
 
-/** 整层替换 PUT 的体：raw 层字段原样回传，调用方只覆盖要改的字段。 / Whole-layer PUT body builder. */
 export function layerBody(
   raw: {
     enabled: boolean | null;
@@ -131,8 +125,6 @@ export function RulesPanel({
   const [statusFilter, setStatusFilter] = useState<RuleStatusFilter>('all');
   const [sort, setSort] = useState<RuleSort>('default');
   const [query, setQuery] = useState('');
-  // 作业级筛选态在此托管，让两级共用同一工具栏行（交互样式对齐集群级）。
-  // Job-level filter state lives here so both scopes share one toolbar row.
   const [jobStatusFilter, setJobStatusFilter] = useState<JobStatusFilter>('all');
   const [jobQuery, setJobQuery] = useState('');
   const [jobCounts, setJobCounts] = useState<JobSegCounts>({
@@ -143,13 +135,7 @@ export function RulesPanel({
   const [activeKey, setActiveKey] = useState<string | null>(
     initialActiveKey ?? null,
   );
-  // 视角切换：null = 全局默认基线，number = 查看并直接编辑该集群的生效配置。
-  // Context perspective: null = global baseline; number = view & edit effective rules for one cluster.
   const [contextClusterId, setContextClusterId] = useState<number | null>(null);
-  // 未保存拦截：dirty 由详情上报；pendingNav 非空时弹出居中确认弹窗，
-  // 确认放弃后才落地目标行或切换集群视角。
-  // Dirty-close guard: dirty comes from detail; pendingNav opens the confirm dialog
-  // before switching rule or cluster perspective.
   const [ruleDirty, setRuleDirty] = useState(false);
   const [pendingNav, setPendingNav] = useState<PendingNav | null>(null);
   const view = searchParams.get('view') === 'grid' ? 'grid' : 'list';
@@ -173,17 +159,12 @@ export function RulesPanel({
   } | null>(null);
   const [batchBusy, setBatchBusy] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
-  // 名称飞入来源行：仅点击/回车打开时写入，J/K、头部 ↑↓ 与深链不写。
-  // Fly-in origin row: written only on click/Enter open — never by J/K,
-  // header arrows or deep links.
   const flyOriginRef = useRef<HTMLElement | null>(null);
 
   const load = useCallback(async () => {
     const [ruleData, defData, clusterData] = await Promise.all([
       services.monitoring.listClusterRules(),
       services.monitoring.getAlertNotificationDefaults().catch(() => null),
-      // 后端 ListClustersRequest 限制 size<=100，超过会被 binding 拒绝。
-      // Backend caps ListClustersRequest size at 100; larger values fail binding.
       services.cluster.getClusters({current: 1, size: 100}).catch(() => null),
     ]);
     setRules(Array.isArray(ruleData) ? ruleData : []);
@@ -199,7 +180,6 @@ export function RulesPanel({
     });
   }, [load]);
 
-  // 「/」聚焦搜索，Esc 在搜索框内清空。'/' focuses search; Esc clears inside it.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
@@ -239,8 +219,6 @@ export function RulesPanel({
             : c.name,
       });
     }
-    // 补充不在首页集群列表中但已有专属配置的集群。
-    // Include overridden clusters absent from the fetched cluster page.
     for (const [id, cnt] of clusterOverrideCounts.entries()) {
       if (!seen.has(id)) {
         const ovName =
@@ -318,8 +296,6 @@ export function RulesPanel({
     return {all: rules.length, enabled, disabled, exceptions};
   }, [rules, contextClusterId]);
 
-  // 客户端分页：目录 ~21 条，分页保持列表区高度稳定。
-  // Client-side pagination keeps the list region a stable height.
   const [page, setPage] = useState(1);
   useEffect(() => {
     setPage(1);
@@ -339,12 +315,8 @@ export function RulesPanel({
   } = usePagedSelection(pageKeys);
 
   const active = rules.find((r) => r.key === activeKey) ?? null;
-  // 关闭动画期间保留最后打开的 rules，抽屉滑出时内容不先消失。
-  // Keep the last opened rule mounted while the drawer slides out.
   const drawerRule = useDrawerItem(active);
 
-  // 有未保存草稿时先拦截并弹出确认框；确认放弃后才落地目标行或切换视角。
-  // Dirty drafts intercept close/row-switch/context-switch; only discard commits.
   const requestKey = useCallback(
     (key: string | null) => {
       if (key === activeKey) {
@@ -411,8 +383,6 @@ export function RulesPanel({
     [pathname, router, searchParams],
   );
 
-  /** 行内即时开关：按当前视角写全局层或单集群覆盖层，失败回滚并在行内提示。
-   * Inline enable toggle: updates global or cluster-override layer depending on active perspective. */
   const toggleEnabled = useCallback(
     async (rule: ClusterRule, on: boolean) => {
       if (toggling.has(rule.key)) {
@@ -490,8 +460,6 @@ export function RulesPanel({
     [toggling, contextClusterId],
   );
 
-  /** 批量开关：按当前视角更新全局或集群覆盖层；undo 保存旧状态供一键还原。
-   * Batch toggle on active perspective; undo restores prior layers (or removes created overrides). */
   const batchSet = useCallback(
     async (enabled: boolean) => {
       const targets = rules.filter(
@@ -593,8 +561,6 @@ export function RulesPanel({
     }
   }, [undo]);
 
-  // 「已停用 N 条 · 撤销」约 5 秒后自动消失。
-  // The undo bar dismisses itself after ~5s.
   useEffect(() => {
     if (!undo) {
       return;
@@ -787,11 +753,18 @@ export function RulesPanel({
         )}
       </div>
 
-      {scope === 'cluster' ? (
-        <div className={layout.split}>
+      <SegmentedPanelTransition
+        activeKey={scope}
+        order={RULE_SCOPE_ORDER}
+        className={cn(
+          'flex min-h-0 flex-1 flex-col',
+          scope === 'cluster' && active != null && 'overflow-visible!',
+        )}
+        panelClassName='flex min-h-0 flex-1 flex-col'
+      >
+        {scope === 'cluster' ? (
+          <div className={layout.split}>
           <div className={layout.listCol} data-mcols='rules'>
-            {/* 唯一主卡片：骨架/错误/空态/分页由 TableCard 统一承载（§4.4）。
-                Single main card via TableCard: skeleton/error/empty/pagination. */}
             <TableCard
               loading={loading}
               hasData={filtered.length > 0}
@@ -951,15 +924,16 @@ export function RulesPanel({
             onKeepEditing={() => setPendingNav(null)}
           />
         </div>
-      ) : (
-        <JobRulesPanel
-          statusFilter={jobStatusFilter}
-          query={jobQuery}
-          onStatusFilterChange={setJobStatusFilter}
-          onQueryChange={setJobQuery}
-          onCountsChange={setJobCounts}
-        />
-      )}
+        ) : (
+          <JobRulesPanel
+            statusFilter={jobStatusFilter}
+            query={jobQuery}
+            onStatusFilterChange={setJobStatusFilter}
+            onQueryChange={setJobQuery}
+            onCountsChange={setJobCounts}
+          />
+        )}
+      </SegmentedPanelTransition>
     </div>
   );
 }
@@ -995,8 +969,6 @@ function RuleListView({
   const allSelected = rules.length > 0 && rules.every((r) => selected.has(r.key));
   const someSelected = !allSelected && rules.some((r) => selected.has(r.key));
 
-  // 方向键在行间移动焦点，Enter / Space 打开。
-  // Arrow keys move focus across rows; Enter / Space opens.
   const onRowKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
     if (e.target !== e.currentTarget) {
       return;

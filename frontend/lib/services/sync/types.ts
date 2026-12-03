@@ -342,7 +342,6 @@ export interface SyncDeleteJobsResult {
   failed: {id: number; message: string}[];
 }
 
-/** 状态天数为 null 时跟随 retention_days。/ A null status day field follows retention_days. */
 export interface SyncJobCleanupRules {
   retention_days: number;
   success_retention_days: number | null;
@@ -354,6 +353,8 @@ export interface SyncJobCleanupRules {
 
 export interface SyncJobCleanupSettings extends SyncJobCleanupRules {
   enabled: boolean;
+  follow_default_days?: boolean;
+  default_days?: number;
   preview_retention_days: number;
   last_run_at?: string;
   last_run_deleted: number;
@@ -362,7 +363,7 @@ export interface SyncJobCleanupSettings extends SyncJobCleanupRules {
 
 export type UpdateSyncJobCleanupSettingsRequest = Omit<
   SyncJobCleanupSettings,
-  'last_run_at' | 'last_run_deleted' | 'updated_at'
+  'last_run_at' | 'last_run_deleted' | 'updated_at' | 'default_days'
 >;
 
 export type SyncJobCleanupReason =

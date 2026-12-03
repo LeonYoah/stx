@@ -71,7 +71,9 @@ import {
   DirtyCloseDialog,
   ExpandableTextPanel,
   NeutralChip,
+  SegmentedPanelTransition,
   SoftChip,
+  TruncatedText,
   WorkspaceHeader,
   TableLoadingBar,
 } from '@/components/common/layout';
@@ -1545,33 +1547,39 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
               {t('cluster.runtimeStorage.path')}
             </dt>
             <dd
-              className='truncate font-mono font-medium text-foreground'
+              className='min-w-0'
               data-testid={`cluster-runtime-storage-${kind}-path`}
-              title={spec.namespace || '-'}
             >
-              {spec.namespace || '-'}
+              <TruncatedText
+                text={spec.namespace}
+                mode='path'
+                mono
+                className='font-medium text-foreground'
+              />
             </dd>
           </div>
           <div className='min-w-0 space-y-1'>
             <dt className='text-muted-foreground'>
               {t('cluster.runtimeStorage.endpoint')}
             </dt>
-            <dd
-              className='truncate font-mono font-medium text-foreground'
-              title={spec.endpoint || '-'}
-            >
-              {spec.endpoint || '-'}
+            <dd className='min-w-0'>
+              <TruncatedText
+                text={spec.endpoint}
+                mono
+                className='font-medium text-foreground'
+              />
             </dd>
           </div>
           <div className='min-w-0 space-y-1'>
             <dt className='text-muted-foreground'>
               {t('cluster.runtimeStorage.bucket')}
             </dt>
-            <dd
-              className='truncate font-mono font-medium text-foreground'
-              title={spec.bucket || '-'}
-            >
-              {spec.bucket || '-'}
+            <dd className='min-w-0'>
+              <TruncatedText
+                text={spec.bucket}
+                mono
+                className='font-medium text-foreground'
+              />
             </dd>
           </div>
           <div className='min-w-0 space-y-1'>
@@ -1627,12 +1635,11 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
                     <div className='font-medium text-foreground'>
                       {host.host_name || host.host_id}
                     </div>
-                    <div
-                      className='truncate text-muted-foreground'
-                      title={host.message}
-                    >
-                      {host.message}
-                    </div>
+                    <TruncatedText
+                      text={host.message}
+                      fallback=''
+                      className='text-muted-foreground'
+                    />
                   </div>
                   <SoftChip tone={host.success ? 'emerald' : 'rose'}>
                     {host.success
@@ -1656,12 +1663,12 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
                   <div className='font-medium text-foreground'>
                     {node.host_name}
                   </div>
-                  <div
-                    className='truncate font-mono text-muted-foreground'
-                    title={node.path || '-'}
-                  >
-                    {node.path || '-'}
-                  </div>
+                  <TruncatedText
+                    text={node.path}
+                    mode='path'
+                    mono
+                    className='text-muted-foreground'
+                  />
                 </div>
                 <div className='shrink-0 text-right tabular-nums'>
                   <div className='font-mono font-medium'>
@@ -2123,8 +2130,12 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
                 ) : null}
               </div>
 
-              {runtimeView === 'checkpoint' || runtimeView === 'imap' ? (
-                <div className='overflow-hidden rounded-(--radius-panel) border border-(--border) bg-card'>
+              <SegmentedPanelTransition
+                activeKey={runtimeView}
+                order={runtimeViewOptions.map((item) => item.value)}
+              >
+                {runtimeView === 'checkpoint' || runtimeView === 'imap' ? (
+                  <div className='overflow-hidden rounded-(--radius-panel) border border-(--border) bg-card'>
                   <TableLoadingBar
                     loading={
                       runtimeStorageLoading ||
@@ -2212,21 +2223,17 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
                     )}
                   </div>
                 </div>
-              ) : null}
-
-              {runtimeView === 'proxy' ? (
-                <StxJavaProxyPanel
-                  clusterId={clusterId}
-                  status={stxJavaProxy}
-                  loading={stxJavaProxyLoading}
-                  isKubernetes={clusterIsK8s}
-                  onRefresh={loadStxJavaProxyStatus}
-                  onStatusChange={setStxJavaProxy}
-                />
-              ) : null}
-
-              {runtimeView === 'webui' && hasWebUI ? (
-                <div className='overflow-hidden rounded-(--radius-panel) border border-(--border) bg-card'>
+                ) : runtimeView === 'proxy' ? (
+                  <StxJavaProxyPanel
+                    clusterId={clusterId}
+                    status={stxJavaProxy}
+                    loading={stxJavaProxyLoading}
+                    isKubernetes={clusterIsK8s}
+                    onRefresh={loadStxJavaProxyStatus}
+                    onStatusChange={setStxJavaProxy}
+                  />
+                ) : runtimeView === 'webui' && hasWebUI ? (
+                  <div className='overflow-hidden rounded-(--radius-panel) border border-(--border) bg-card'>
                   <div className='flex flex-wrap items-center justify-between gap-3 border-b-[0.5px] border-border/80 px-5 py-3.5'>
                     <div className='flex min-w-0 items-center gap-2'>
                       <MonitorSmartphone
@@ -2272,7 +2279,8 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
                     referrerPolicy='strict-origin-when-cross-origin'
                   />
                 </div>
-              ) : null}
+                ) : null}
+              </SegmentedPanelTransition>
             </div>
           ) : null}
         </ArcTabsContent>
@@ -2581,13 +2589,13 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
             </span>
           }
           description={
-            <span className='flex items-center gap-1.5 font-mono text-xs'>
-              <span
-                className='truncate'
-                title={runtimeStoragePreview?.path || '-'}
-              >
-                {runtimeStoragePreview?.path || '-'}
-              </span>
+            <span className='flex min-w-0 items-center gap-1.5 font-mono text-xs'>
+              <TruncatedText
+                text={runtimeStoragePreview?.path}
+                mode='path'
+                mono
+                className='min-w-0'
+              />
               {runtimeStoragePreview?.path ? (
                 <CopyButton
                   value={runtimeStoragePreview.path}
@@ -2625,11 +2633,12 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
                 <dt className='text-muted-foreground'>
                   {t('cluster.runtimeStorage.fileName')}
                 </dt>
-                <dd
-                  className='truncate font-mono font-medium text-foreground'
-                  title={runtimeStoragePreview?.file_name || '-'}
-                >
-                  {runtimeStoragePreview?.file_name || '-'}
+                <dd className='min-w-0'>
+                  <TruncatedText
+                    text={runtimeStoragePreview?.file_name}
+                    mono
+                    className='font-medium text-foreground'
+                  />
                 </dd>
               </div>
               <div className='min-w-0 space-y-0.5'>
@@ -2690,12 +2699,12 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
           className='arc-compact w-[min(94vw,1080px)]!'
           title={t('cluster.runtimeStorage.inspectWal')}
           description={
-            <span
-              className='block truncate font-mono text-xs'
-              title={imapInspectResult?.path || '-'}
-            >
-              {imapInspectResult?.path || '-'}
-            </span>
+            <TruncatedText
+              text={imapInspectResult?.path}
+              mode='path'
+              mono
+              className='text-xs'
+            />
           }
         >
           <div className='space-y-4'>
@@ -2704,11 +2713,12 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
                 <dt className='text-muted-foreground'>
                   {t('cluster.runtimeStorage.fileName')}
                 </dt>
-                <dd
-                  className='truncate font-mono font-medium'
-                  title={imapInspectResult?.file_name || '-'}
-                >
-                  {imapInspectResult?.file_name || '-'}
+                <dd className='min-w-0'>
+                  <TruncatedText
+                    text={imapInspectResult?.file_name}
+                    mono
+                    className='font-medium'
+                  />
                 </dd>
               </div>
               <div className='min-w-0 space-y-0.5'>

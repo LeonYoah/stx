@@ -17,19 +17,21 @@
 
 'use client';
 
-/**
- * Licensed to the Apache Software Foundation (ASF) under one or more
- * contributor license agreements.
- */
-
 import {Suspense} from 'react';
 import {useSearchParams} from 'next/navigation';
 import {UserManagement} from '@/components/common/admin/UserManagement';
 import {TokenManagement} from '@/components/common/admin/TokenManagement';
+import {DataRetentionManagement} from '@/components/common/admin/retention/DataRetentionManagement';
 
 function AccountsPageInner() {
   const tab = useSearchParams().get('tab');
-  return tab === 'tokens' ? <TokenManagement /> : <UserManagement />;
+  if (tab === 'tokens') {
+    return <TokenManagement />;
+  }
+  if (tab === 'retention') {
+    return <DataRetentionManagement />;
+  }
+  return <UserManagement />;
 }
 
 export default function UsersPage() {

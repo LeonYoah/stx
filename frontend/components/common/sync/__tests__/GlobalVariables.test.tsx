@@ -71,7 +71,7 @@ describe('GlobalVariableDialog', () => {
     expect(screen.getByPlaceholderText('variableKeyPlaceholder')).toBeDefined();
   });
 
-  it('switches to secret mode and moves the security notice into a help hint', async () => {
+  it('switches to secret mode and moves the security notice into a help popover', async () => {
     render(
       <GlobalVariableDialog
         open={true}
@@ -84,16 +84,12 @@ describe('GlobalVariableDialog', () => {
     const secretButton = screen.getByText('typeSecret');
     fireEvent.click(secretButton);
 
-    // 安全说明不再常驻，收进「变量值」旁的问号 / The notice is no longer inline; it lives in the value label's help hint
     expect(screen.queryByText('secretProtectionNotice')).toBeNull();
     const hint = screen.getByTestId('variable-value-secret-hint');
     await act(async () => {
-      hint.focus();
-      fireEvent.focus(hint);
+      fireEvent.click(hint);
     });
-    expect(await screen.findByRole('tooltip')).toHaveTextContent(
-      'secretProtectionNotice',
-    );
+    expect(await screen.findByText('secretProtectionNotice')).toBeTruthy();
     expect(
       screen.getByPlaceholderText('secretValueCreatePlaceholder'),
     ).toBeDefined();

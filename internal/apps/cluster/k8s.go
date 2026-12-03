@@ -1134,7 +1134,7 @@ func (h *Handler) DeleteK8sPodHandler(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"error_msg": "", "data": gin.H{"success": true}})
 }
 
-// @Summary 重试伴生 Proxy 拉起 / Retry companion proxy bootstrap
+// @Summary 重试 STX Java Proxy 拉起 / Retry STX Java Proxy bootstrap
 // @Tags clusters
 // @Produce json
 // @Param id path int true "集群 ID / Cluster ID"

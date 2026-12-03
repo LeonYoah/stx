@@ -41,6 +41,7 @@ import {Skeleton} from '@/components/arc/skeleton/skeleton';
 import {deriveK8sHeapMB} from '@/components/common/k8s/K8sMemorySizing';
 import {
   NeutralChip,
+  SegmentedPanelTransition,
   SoftChip,
   TruncatedText,
 } from '@/components/common/layout';
@@ -71,6 +72,13 @@ import {K8sAppRunsPanel} from './K8sAppRunsPanel';
 import {StxJavaProxyPanel} from './StxJavaProxyPanel';
 
 export type K8sTemplatePanel = 'overview' | 'runs' | 'configs' | 'proxy';
+
+const K8S_TEMPLATE_PANEL_ORDER: readonly K8sTemplatePanel[] = [
+  'overview',
+  'runs',
+  'configs',
+  'proxy',
+];
 
 export function parseK8sTemplatePanel(raw?: string | null): K8sTemplatePanel {
   switch (raw) {
@@ -514,11 +522,16 @@ export function K8sAppTemplateDrawer({
                   </Button>
                 }
               />
-            ) : panel === 'overview' ? (
-              <div
-                className='space-y-5'
-                data-testid='template-drawer-panel-overview'
+            ) : (
+              <SegmentedPanelTransition
+                activeKey={panel}
+                order={K8S_TEMPLATE_PANEL_ORDER}
               >
+                {panel === 'overview' ? (
+                  <div
+                    className='space-y-5'
+                    data-testid='template-drawer-panel-overview'
+                  >
                 <Alert
                   tone='info'
                   title={t('cluster.k8s.appTemplateSummaryTitle')}
@@ -838,13 +851,15 @@ export function K8sAppTemplateDrawer({
                   <h3 className='text-sm font-semibold text-foreground'>
                     {t('cluster.k8s.templateDrawerPluginsSection')}
                   </h3>
-                  <ClusterPlugins
-                    key={`plugins-${cluster.id}-${localRefreshTick}`}
-                    clusterId={cluster.id}
-                    compact
-                  />
-                </section>
-              </div>
+                    <ClusterPlugins
+                      key={`plugins-${cluster.id}-${localRefreshTick}`}
+                      clusterId={cluster.id}
+                      compact
+                    />
+                  </section>
+                </div>
+                )}
+              </SegmentedPanelTransition>
             )}
           </div>
         </div>

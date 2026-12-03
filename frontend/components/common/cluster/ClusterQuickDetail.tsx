@@ -34,7 +34,7 @@ import {
 } from 'lucide-react';
 import {Alert} from '@/components/arc/alert/alert';
 import {Button} from '@/components/arc/button/button';
-import {NeutralChip} from '@/components/common/layout';
+import {NeutralChip, TruncatedText} from '@/components/common/layout';
 import layout from '@/components/common/layout/list-detail.module.css';
 import {Skeleton} from '@/components/ui/skeleton';
 import services from '@/lib/services';
@@ -361,9 +361,7 @@ export function ClusterQuickDetail({
 
       {error ? (
         <div className='flex items-center justify-between gap-2 border-b-[0.5px] border-border/80 py-3 text-xs text-destructive'>
-          <span className='min-w-0 truncate' title={error}>
-            {error}
-          </span>
+          <TruncatedText text={error} className='min-w-0 flex-1' />
           <Button
             type='button'
             size='sm'
@@ -383,12 +381,11 @@ export function ClusterQuickDetail({
           <div className='min-w-0 space-y-1'>
             <dt className='text-muted-foreground'>{t('cluster.clusterCode')}</dt>
             <dd className='flex items-center gap-1 font-mono font-medium'>
-              <span
-                className='min-w-0 truncate'
-                title={mergedCluster.cluster_code || '-'}
-              >
-                {mergedCluster.cluster_code || '-'}
-              </span>
+              <TruncatedText
+                text={mergedCluster.cluster_code}
+                mono
+                className='min-w-0'
+              />
               {mergedCluster.cluster_code ? (
                 <CopyValueButton
                   value={mergedCluster.cluster_code}
@@ -447,20 +444,23 @@ export function ClusterQuickDetail({
                 <dt className='text-muted-foreground'>
                   {t('cluster.k8s.namespace')}
                 </dt>
-                <dd
-                  className='truncate font-mono font-medium'
-                  title={k8sNamespace || '-'}
-                >
-                  {k8sNamespace || '-'}
+                <dd className='min-w-0'>
+                  <TruncatedText
+                    text={k8sNamespace}
+                    mono
+                    className='font-medium'
+                  />
                 </dd>
               </div>
               <div className='min-w-0 space-y-1'>
                 <dt className='text-muted-foreground'>{t('cluster.k8s.image')}</dt>
-                <dd
-                  className='truncate font-mono font-medium'
-                  title={k8sImage || '-'}
-                >
-                  {k8sImage || '-'}
+                <dd className='min-w-0'>
+                  <TruncatedText
+                    text={k8sImage}
+                    mode='image'
+                    mono
+                    className='font-medium'
+                  />
                 </dd>
               </div>
             </>
@@ -469,12 +469,12 @@ export function ClusterQuickDetail({
             <div className='col-span-2 min-w-0 space-y-1'>
               <dt className='text-muted-foreground'>{t('cluster.installDir')}</dt>
               <dd className='flex items-center gap-1.5 rounded-md bg-muted/50 px-2.5 py-1.5 font-mono text-xs'>
-                <span
-                  className='min-w-0 flex-1 truncate'
-                  title={mergedCluster.install_dir || '-'}
-                >
-                  {mergedCluster.install_dir || '-'}
-                </span>
+                <TruncatedText
+                  text={mergedCluster.install_dir}
+                  mode='path'
+                  mono
+                  className='min-w-0 flex-1'
+                />
                 {mergedCluster.install_dir ? (
                   <CopyValueButton
                     value={mergedCluster.install_dir}

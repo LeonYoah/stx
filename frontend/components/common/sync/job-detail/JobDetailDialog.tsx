@@ -42,7 +42,6 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import {cn} from '@/lib/utils';
 import services from '@/lib/services';
 import type {SyncJobInstance, SyncJobK8sEvent} from '@/lib/services/sync';
 import {ConnectorMissingHint} from '../ConnectorMissingHint';
@@ -331,8 +330,12 @@ export function JobDetailDialog({
             {meta.map((item) => (
               <div key={item.label} className='flex min-w-0 items-center gap-1.5'>
                 <dt className='whitespace-nowrap text-muted-foreground'>{item.label}</dt>
-                <dd className={cn('min-w-0 max-w-[260px] truncate text-foreground', item.mono && 'font-mono')} title={item.value}>
-                  {item.value}
+                <dd className='min-w-0 max-w-[260px]'>
+                  <TruncatedText
+                    text={item.value}
+                    mono={item.mono}
+                    className='text-foreground'
+                  />
                 </dd>
                 {item.copy ? (
                   <CopyButton
@@ -370,9 +373,16 @@ export function JobDetailDialog({
             <div className='rounded-md border border-destructive/30 bg-destructive/5 px-2.5 py-1.5 text-xs'>
               <div className='flex items-start gap-2'>
                 <AlertTriangle className='mt-0.5 size-3.5 shrink-0 text-destructive' />
-                <span className={cn('min-w-0 flex-1 text-destructive', !errorExpanded && 'truncate')} title={errorExpanded ? undefined : errorMessage}>
-                  {errorExpanded ? t('errorTitle') : errorMessage}
-                </span>
+                {errorExpanded ? (
+                  <span className='min-w-0 flex-1 text-destructive'>
+                    {t('errorTitle')}
+                  </span>
+                ) : (
+                  <TruncatedText
+                    text={errorMessage}
+                    className='min-w-0 flex-1 text-destructive'
+                  />
+                )}
                 <button type='button' className='shrink-0 text-muted-foreground hover:text-foreground' onClick={() => setErrorExpanded((value) => !value)}>
                   {errorExpanded ? t('collapse') : t('expand')}
                 </button>

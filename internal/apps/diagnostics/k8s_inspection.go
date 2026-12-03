@@ -85,9 +85,9 @@ func (s *Service) evaluateK8sAppTemplateFindings(
 				Severity:        InspectionFindingSeverityCritical,
 				Category:        "node_health",
 				CheckCode:       inspectionCheckK8sCompanionProxyUnhealthy,
-				CheckName:       bilingualText("伴生 Proxy 异常", "Companion Proxy Unhealthy"),
-				Summary:         bilingualText(fmt.Sprintf("App 模板 %s 的伴生 stx-java-proxy 处于异常状态", clusterInfo.Name), fmt.Sprintf("Companion stx-java-proxy for Application template %s is unhealthy", clusterInfo.Name)),
-				Recommendation:  bilingualText("检查伴生 stx-java-proxy Deployment 状态、Pod 日志与外部访问地址配置。", "Check companion stx-java-proxy Deployment status, pod logs, and external endpoint configuration."),
+				CheckName:       bilingualText("STX Java Proxy 异常", "STX Java Proxy Unhealthy"),
+				Summary:         bilingualText(fmt.Sprintf("App 模板 %s 的 STX Java Proxy 处于异常状态", clusterInfo.Name), fmt.Sprintf("STX Java Proxy for Application template %s is unhealthy", clusterInfo.Name)),
+				Recommendation:  bilingualText("检查 STX Java Proxy Deployment 状态、Pod 日志与外部访问地址配置。", "Check STX Java Proxy Deployment status, pod logs, and external endpoint configuration."),
 				EvidenceSummary: truncateString(fmt.Sprintf("host_id=%d, namespace=%s, detail=%s", hostID, namespace, evidence), 1024),
 				RelatedHostID:   hostID,
 			})
@@ -106,7 +106,7 @@ func (s *Service) evaluateK8sAppTemplateFindings(
 			CheckCode:       inspectionCheckK8sHostUnreachable,
 			CheckName:       bilingualText("K8s App 模板异常", "K8s App Template Unhealthy"),
 			Summary:         bilingualText(fmt.Sprintf("App 模板 %s 健康检查未通过", clusterInfo.Name), fmt.Sprintf("Application template %s health check failed", clusterInfo.Name)),
-			Recommendation:  bilingualText("检查 Kubernetes 主机连通性、伴生 Proxy 状态与模板配置。", "Check Kubernetes host connectivity, companion proxy status, and template configuration."),
+			Recommendation:  bilingualText("检查 Kubernetes 主机连通性、STX Java Proxy 状态与模板配置。", "Check Kubernetes host connectivity, STX Java Proxy status, and template configuration."),
 			EvidenceSummary: truncateString(fmt.Sprintf("host_id=%d, namespace=%s, reasons=%s", hostID, namespace, reasonText), 1024),
 			RelatedHostID:   hostID,
 		})

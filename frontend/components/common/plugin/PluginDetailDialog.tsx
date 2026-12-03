@@ -30,7 +30,7 @@ import {Badge} from '@/components/ui/badge';
 import {Button} from '@/components/ui/button';
 import {Checkbox} from '@/components/ui/checkbox';
 import {Input} from '@/components/ui/input';
-import {Tabs, TabsList, TabsTrigger} from '@/components/ui/tabs';
+import {Tabs, TabsList, TabsTrigger} from '@/components/arc/tabs/tabs';
 import {toast} from '@/lib/toast';
 import {
   Table,
@@ -66,7 +66,6 @@ import {openSeaTunnelAskAi, isKapaAskAiAllowed} from '@/lib/services/kapa-ai';
 import {PluginDependencyConfigSection} from './DependencyConfigDialog';
 import {
   HELP_HINT_DELAY_MS,
-  HelpHint,
 } from '@/components/common/HelpHint';
 import {
   Tooltip,
@@ -79,6 +78,10 @@ import {
   getConnectorSemanticIcon,
 } from './connector-quick-helper';
 import {CopyButton} from '@/components/arc/copy-button/copy-button';
+import {HelpPopover} from '@/components/common/layout/HelpPopover';
+import {SegmentedPanelTransition} from '@/components/common/layout/SegmentedPanelTransition';
+
+const PLUGIN_DETAIL_TAB_ORDER = ['overview', 'dependencies', 'custom'] as const;
 
 interface PluginDetailDialogProps {
   open: boolean;
@@ -88,14 +91,9 @@ interface PluginDetailDialogProps {
   selectedProfileKeys?: string[];
   onSelectedProfileKeysChange?: (keys: string[]) => void;
   onDownload?: (plugin: Plugin, profileKeys: string[]) => void;
-  /** 打开时默认定位的标签页（例如 JDBC 需选场景时直达 dependencies）/ Initial tab when opened (e.g. jump straight to dependencies for JDBC profile selection) */
   initialTab?: 'overview' | 'dependencies' | 'custom';
 }
 
-/**
- * Check if the SeaTunnel version supports isolated dependency directory
- * 检查 SeaTunnel 版本是否支持隔离依赖目录 (plugins/<mapping>/lib)
- */
 function supportsIsolatedDependency(version?: string): boolean {
   if (!version) {
     return false;
@@ -116,26 +114,14 @@ function supportsIsolatedDependency(version?: string): boolean {
   return true;
 }
 
-/**
- * Remove duplicate strings
- * 数组去重辅助方法
- */
 function dedupeStrings(values: string[]): string[] {
   return Array.from(new Set(values.filter(Boolean)));
 }
 
-/**
- * Build test identifier for dependency actions
- * 构建依赖操作的测试标识符
- */
 function buildDependencyActionId(prefix: string, artifactId: string): string {
   return `${prefix}-${artifactId.replace(/[^a-z0-9]+/gi, '-').replace(/^-+|-+$/g, '')}`.toLowerCase();
 }
 
-/**
- * Plugin Detail Dialog Component
- * 插件详情弹窗组件 - 展示连接器元数据、官方文档直达、附属依赖与自定义驱动配置
- */
 export function PluginDetailDialog({
   open,
   onOpenChange,
@@ -149,7 +135,6 @@ export function PluginDetailDialog({
   const t = useTranslations();
   const {locale} = useLocale();
 
-  // State management / 状态管理
   const [officialDeps, setOfficialDeps] =
     useState<OfficialDependenciesResponse | null>(null);
   const [loadingOfficialDeps, setLoadingOfficialDeps] = useState(false);
@@ -160,14 +145,9 @@ export function PluginDetailDialog({
     'overview' | 'dependencies' | 'custom'
   >(initialTab);
   const [profileFilter, setProfileFilter] = useState('');
-  // Tab 内容区滚动容器：切 Tab 时复位到顶部，避免继承上一 Tab 的 scrollTop。
-  // Body scroll container: reset to top on tab change so prior scroll does not carry over.
   const bodyScrollRef = useRef<HTMLDivElement | null>(null);
-  // 记录已成功加载的插件+版本，重复打开同键时静默刷新不闪 spinner。
-  // Track last successful plugin+version load so reopen/silent refresh skips spinner flash.
   const loadedOfficialDepsKeyRef = useRef<string | null>(null);
 
-  // Version and metadata resolution / 版本与元数据推导
   const effectiveVersion = seatunnelVersion || plugin.version;
   const semanticIcon = getConnectorSemanticIcon(plugin.name, plugin.category);
   const IconComponent = semanticIcon.icon;
@@ -175,7 +155,6 @@ export function PluginDetailDialog({
   const useIsolatedDeps = supportsIsolatedDependency(effectiveVersion);
   const officialDepsKey = `${plugin?.name || ''}@${effectiveVersion || ''}`;
 
-  // Load official dependencies / 加载官方依赖画像
   const loadOfficialDeps = useCallback(async () => {
     if (!plugin?.name) {
       return;
@@ -206,15 +185,12 @@ export function PluginDetailDialog({
       return;
     }
     setActiveTab(initialTab);
-    // 插件或版本切换时清掉旧画像，避免短暂展示错误依赖。
-    // Clear stale profiles when plugin/version changes to avoid briefly showing wrong deps.
     if (loadedOfficialDepsKeyRef.current !== officialDepsKey) {
       setOfficialDeps(null);
     }
     void loadOfficialDeps();
   }, [initialTab, loadOfficialDeps, officialDepsKey, open, plugin?.name]);
 
-  // Profiles resolution / 画像列表与过滤
   const availableProfiles = useMemo(
     () => officialDeps?.profiles || [],
     [officialDeps?.profiles],
@@ -233,7 +209,6 @@ export function PluginDetailDialog({
     );
   }, [availableProfiles, profileFilter]);
 
-  // Effective dependencies computation / 计算当前生效的官方依赖列表
   const effectiveDependencies = useMemo(() => {
     if (!officialDeps) {
       return [];
@@ -284,7 +259,6 @@ export function PluginDetailDialog({
     [effectiveDependencies],
   );
 
-  // Profile selection handlers / 场景画像勾选处理
   const handleToggleProfile = (profileKey: string, checked: boolean) => {
     const next = new Set(selectedProfileKeys);
     if (checked) {
@@ -305,7 +279,6 @@ export function PluginDetailDialog({
     onSelectedProfileKeysChange?.([]);
   };
 
-  // Official dependency enable/disable handlers / 依赖禁用与启用处理
   const handleDisableOfficialDependency = async (dep: PluginDependency) => {
     const actionKey = `${dep.group_id}:${dep.artifact_id}:${dep.version}:${dep.target_dir}:disable`;
     setOperatingDependencyKey(actionKey);
@@ -350,10 +323,6 @@ export function PluginDetailDialog({
     }
   };
 
-  /**
-   * Open Ask AI with connector name + SeaTunnel version context
-   * 打开 Ask AI，并携带连接器名称与 SeaTunnel 版本上下文
-   */
   const handleOpenAskAi = async () => {
     const connectorName = plugin.display_name || plugin.name;
     const initialQuery = t('plugin.askAiQuestionTemplate', {
@@ -386,21 +355,14 @@ export function PluginDetailDialog({
 
   const downloadDisabled = hasMultiProfiles && selectedProfileKeys.length === 0;
 
-  // Render helpers / 局部渲染逻辑
   const shouldRenderOverview = activeTab === 'overview';
   const shouldRenderDependencies = activeTab === 'dependencies';
   const shouldRenderCustom = activeTab === 'custom';
 
-  /**
-   * Switch tab; scroll reset is handled in the activeTab effect below.
-   * 切换 Tab；滚动复位由下方 activeTab effect 统一处理。
-   */
   const handleTabChange = useCallback((val: string) => {
     setActiveTab(val as 'overview' | 'dependencies' | 'custom');
   }, []);
 
-  // 切 Tab 后把内容区滚回顶部，避免继承上一 Tab 的 scrollTop。
-  // After a tab change, reset body scroll so the prior tab's scrollTop does not carry over.
   useEffect(() => {
     const node = bodyScrollRef.current;
     if (node) {
@@ -412,14 +374,9 @@ export function PluginDetailDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         data-testid={`plugin-detail-dialog-${plugin.name}`}
-        // 抬高遮罩与内容层级至 z-[60]，避免在 Arc Dialog（z-51，如集群部署向导）内打开时被遮挡。
-        // Bump overlay and content to z-[60] so opening inside an Arc Dialog (z-51, e.g. deploy wizard) stays on top.
         overlayClassName='z-[60]'
-        // #129 AC8：固定高度，切 Tab 尺寸不变；头/Tab/底栏固定，仅内容区滚动。
-        // #129 AC8: fixed height so tab switches do not resize; header/tabs/footer stick, body scrolls.
-        className='z-[60] flex h-[min(85vh,720px)] max-h-[min(85vh,720px)] w-[94vw] max-w-[94vw] flex-col gap-0 overflow-hidden p-0 sm:max-w-[760px] lg:max-w-[820px]'
+        className='arc-compact z-[60] flex h-[min(85vh,720px)] max-h-[min(85vh,720px)] w-[94vw] max-w-[94vw] flex-col gap-0 overflow-hidden p-0 sm:max-w-[760px] lg:max-w-[820px]'
       >
-        {/* Header with high-density visual hierarchy / 高辨识度强化头部 */}
         <DialogHeader className='px-6 pt-5 pb-4 border-b-[0.5px] border-border/80 shrink-0 bg-muted/10'>
           <div className='flex items-start justify-between gap-4'>
             <div className='flex items-center gap-3.5 min-w-0'>
@@ -479,7 +436,6 @@ export function PluginDetailDialog({
               </div>
             </div>
 
-            {/* Quick header action for official docs / 顶部官方文档快捷直达入口 */}
             <div className='flex items-center gap-2 shrink-0 pr-8'>
               {(docUrls.sourceDocUrl || docUrls.sinkDocUrl) && (
                 <Button
@@ -502,33 +458,31 @@ export function PluginDetailDialog({
           </div>
         </DialogHeader>
 
-        {/* Tab switcher bar / 顶层 Tab 分组控制栏 */}
         <div className='flex shrink-0 items-center justify-between gap-2 border-b-[0.5px] border-border/80 bg-muted/15 px-6 py-2.5'>
           <Tabs value={activeTab} onValueChange={handleTabChange}>
-            <TabsList className='h-8'>
+            <TabsList>
               <TabsTrigger
                 value='overview'
                 data-testid='plugin-detail-tab-overview'
-                className='text-xs px-3'
               >
                 {t('plugin.tabOverview')}
               </TabsTrigger>
               <TabsTrigger
                 value='dependencies'
                 data-testid='plugin-detail-tab-dependencies'
-                className='text-xs px-3'
               >
-                {t('plugin.tabDependencies')}
-                {effectiveDependencies.length > 0 && (
-                  <span className='ml-1 rounded-full bg-primary/10 px-1.5 py-0.2 text-[10px] font-semibold text-primary'>
-                    {effectiveDependencies.length}
-                  </span>
-                )}
+                <span className='inline-flex items-center gap-1'>
+                  {t('plugin.tabDependencies')}
+                  {effectiveDependencies.length > 0 && (
+                    <span className='rounded-full bg-primary/10 px-1.5 py-0.2 text-[10px] font-semibold text-primary tabular-nums'>
+                      {effectiveDependencies.length}
+                    </span>
+                  )}
+                </span>
               </TabsTrigger>
               <TabsTrigger
                 value='custom'
                 data-testid='plugin-detail-tab-custom'
-                className='text-xs px-3'
               >
                 {t('plugin.tabCustom')}
               </TabsTrigger>
@@ -536,24 +490,23 @@ export function PluginDetailDialog({
           </Tabs>
         </div>
 
-        {/* 中间内容区独立滚动：固定弹窗高度下 flex-1 + min-h-0 才能裁切
-            Body scrolls alone; flex-1 + min-h-0 clips under the fixed dialog height */}
         <div
           ref={bodyScrollRef}
           data-testid='plugin-detail-body-scroll'
-          className='min-h-0 flex-1 overflow-y-auto'
+          className='min-h-0 flex-1 overflow-y-auto overflow-x-clip'
         >
-          {/* 单层扁平内容画布：直接承接各 Tab 分组，避免弹窗内再套卡片边框与阴影。
-              Single-layer flat content surface directly inside the dialog, avoiding nested card borders and shadows. */}
           <div className='min-h-full px-6 py-5'>
-            {/* Section 1: Overview — top-aligned; flat groups separated by whitespace and 0.5px hairlines.
-                概览顶部对齐；各组信息压平为单层，以留白与 0.5px 细线自然分隔。 */}
+            <SegmentedPanelTransition
+              activeKey={activeTab}
+              order={PLUGIN_DETAIL_TAB_ORDER}
+              className='min-h-full flex flex-col'
+              panelClassName='min-h-full flex flex-col'
+            >
             {shouldRenderOverview && (
               <div
                 data-testid='plugin-detail-overview-panel'
                 className='flex min-h-full flex-col justify-start'
               >
-                {/* Plugin description / 插件描述 */}
                 <div className='space-y-1.5 pb-5'>
                   <h4 className='text-sm font-semibold flex items-center gap-2'>
                     <Package className='h-4 w-4 text-primary' />
@@ -564,7 +517,6 @@ export function PluginDetailDialog({
                   </p>
                 </div>
 
-                {/* Maven coordinates with 1-click copy / Maven 坐标与一键复制 */}
                 <div className='space-y-2.5 border-t-[0.5px] border-border/80 py-5'>
                   <div className='flex items-center justify-between gap-2 flex-wrap'>
                     <span className='text-xs font-medium flex items-center gap-1.5 text-muted-foreground'>
@@ -586,7 +538,6 @@ export function PluginDetailDialog({
                       />
                     </div>
                   </div>
-                  {/* 单行横向 GAV 坐标条，彻底避免折行 / Single-row GAV bar preventing line breaks */}
                   <div className='flex items-center gap-2 overflow-x-auto rounded-md bg-muted/50 px-3 py-2 font-mono text-xs whitespace-nowrap scrollbar-none'>
                     <span className='text-muted-foreground select-none shrink-0'>Maven</span>
                     <span className='text-muted-foreground/40 select-none shrink-0'>|</span>
@@ -601,7 +552,6 @@ export function PluginDetailDialog({
                   </div>
                 </div>
 
-                {/* 官方配置文档与样例直达 / Official documentation & configuration samples */}
                 <div className='space-y-3 border-t-[0.5px] border-border/80 py-5'>
                   <h4 className='text-sm font-semibold flex items-center gap-2'>
                     <BookOpen className='h-4 w-4 text-primary' />
@@ -658,7 +608,6 @@ export function PluginDetailDialog({
                   </div>
                 </div>
 
-                {/* 官方附属依赖速览行（提供直接跳转） / Official dependencies snapshot summary */}
                 {effectiveDependencies.length > 0 && (
                   <div className='flex items-center justify-between gap-3 border-t-[0.5px] border-border/80 py-4 text-xs'>
                     <div className='flex items-center gap-2 text-foreground min-w-0'>
@@ -688,7 +637,6 @@ export function PluginDetailDialog({
                   </div>
                 )}
 
-                {/* Installation paths explanation / 安装路径说明 */}
                 <div className='space-y-2 border-t-[0.5px] border-border/80 pt-5'>
                   <div className='flex items-center gap-2'>
                     <h5 className='text-xs font-medium text-muted-foreground flex items-center gap-1.5'>
@@ -696,7 +644,7 @@ export function PluginDetailDialog({
                       {t('plugin.installPath')}
                     </h5>
                     {useIsolatedDeps ? (
-                      <HelpHint
+                      <HelpPopover
                         label={t('plugin.installPath')}
                         content={t('plugin.installPathIsolatedDesc')}
                         data-testid='plugin-install-path-hint'
@@ -722,7 +670,6 @@ export function PluginDetailDialog({
               </div>
             )}
 
-            {/* Section 2: Official Dependencies & Profiles / 第二部分：官方依赖画像与消除重复的统一表格 */}
             {shouldRenderDependencies && (
               <div
                 className='space-y-0'
@@ -744,7 +691,6 @@ export function PluginDetailDialog({
                   </div>
                 ) : (
                   <div>
-                    {/* Scenario profiles selection / 场景画像勾选器 */}
                     {hasMultiProfiles && (
                       <div className='space-y-3 border-t-[0.5px] border-border/80 py-5'>
                         <div className='flex items-center justify-between gap-2 flex-wrap'>
@@ -771,7 +717,6 @@ export function PluginDetailDialog({
                           </div>
                         </div>
 
-                        {/* Search filter for profiles / 场景快速搜索过滤 */}
                         {availableProfiles.length > 5 && (
                           <div className='relative'>
                             <Search className='absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground' />
@@ -836,7 +781,6 @@ export function PluginDetailDialog({
                       </div>
                     )}
 
-                    {/* Consolidated Active Official Dependencies Table / 消除重复的单张统一依赖表格 */}
                     {effectiveDependencies.length > 0 ? (
                       <div
                         className='space-y-3 border-t-[0.5px] border-border/80 py-5'
@@ -971,7 +915,6 @@ export function PluginDetailDialog({
                       </div>
                     )}
 
-                    {/* Disabled Official Dependencies / 已禁用的官方依赖列表 */}
                     {disabledDependencies.length > 0 && (
                       <div
                         className='space-y-3 border-t-[0.5px] border-border/80 pt-5'
@@ -1057,7 +1000,6 @@ export function PluginDetailDialog({
               </div>
             )}
 
-            {/* Section 3: Custom Dependencies / 第三部分：自定义补丁与驱动扩展 */}
             {shouldRenderCustom && (
               <PluginDependencyConfigSection
                 pluginName={plugin.name}
@@ -1066,10 +1008,10 @@ export function PluginDetailDialog({
                 onChanged={loadOfficialDeps}
               />
             )}
+            </SegmentedPanelTransition>
           </div>
         </div>
 
-        {/* Footer actions / 底部操作栏 */}
         {onDownload && (
           <div className='px-6 py-3.5 border-t-[0.5px] border-border/80 bg-muted/10 shrink-0 flex items-center justify-between gap-3'>
             <div className='text-xs text-muted-foreground'>

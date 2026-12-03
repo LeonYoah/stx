@@ -28,7 +28,7 @@ helm install stx deploy/helm/stx -n stx --create-namespace
 
 ## 3. 部署形态与命令
 
-下面所有命令中的 `<version>` 替换为发布版本号（不带 `v` 前缀），`{ns1,ns2}` 替换为希望 STX 管理的命名空间；不写 `rbac.targetNamespaces` 时默认只授权 release 所在命名空间。
+下面所有命令中的 `<version>` 替换为发布版本号（不带 `v` 前缀）。安装涉及**两个命名空间**：`-n stx` 运行 STX 控制面，`rbac.targetNamespaces` 指定 STX 要管理的 SeaTunnel 业务命名空间（不写时默认复用 `-n stx`；若指定独立命名空间，需先 `kubectl create ns <ns>`，或按第 6 节显式开启 `--set rbac.createTargetNamespaces=true`）。
 
 ### ① 前后端分离 + 内置 MySQL（默认）
 
@@ -154,11 +154,20 @@ kubectl -n stx port-forward svc/stx-frontend 17880:17880   # allInOne 时 svc/st
 - **NodePort**：`--set service.type=NodePort --set service.nodePort=30880`（留空则随机分配）
 - **Ingress**：`--set ingress.enabled=true --set ingress.host=stx.example.com`，可选 `ingress.className`、`ingress.tls`（数组）、`ingress.annotations`（map）。路径 `/` 指向前端 Service。
 
-## 6. 授权命名空间（rbac.targetNamespaces）
+## 6. 命名空间划分与 RBAC 授权（rbac.targetNamespaces）
 
-STX 在目标命名空间创建 `<release>-manager` Role + RoleBinding，绑定到 release 命名空间的 STX ServiceAccount。核心权限只读 Pod/Pod 日志 + 管理 services/configmaps/statefulsets/deployments/replicasets，**不含 `pods/proxy` / `services/proxy`**。可选开关：
+STX 在 Kubernetes 中区分**两个命名空间角色**：
 
-- `rbac.allowDelete`（默认 `true`）：仅限授权命名空间内删除 SeaTunnel 工作负载、Service 与受管 ConfigMap 所需的删除权；若希望禁止 STX 删除任何 K8s 资源可设 `--set rbac.allowDelete=false`
+1. **STX 控制面命名空间**（`helm install ... -n stx --create-namespace` 中的 `stx`）：运行 STX 自身的 backend、frontend、内置数据库和 PVC，由 `--create-namespace` 自动创建。
+2. **SeaTunnel 目标命名空间**（`rbac.targetNamespaces`）：用于部署或纳管 SeaTunnel 引擎集群。
+   - **不填 `rbac.targetNamespaces`**：默认复用 STX 控制面所在的 release 命名空间（`stx`），无需额外建命名空间。
+   - **指定独立目标命名空间**（如 `--set "rbac.targetNamespaces={seatunnel-prod}"`）：默认**不会**自动创建目标命名空间（`rbac.createTargetNamespaces: false`），避免 Helm 接管已有业务命名空间导致冲突，也防止误操作影响真实集群。请先由管理员执行 `kubectl create ns seatunnel-prod`。
+   - **全新环境按需自动补建**：确需安装时自动创建尚未存在的目标命名空间，可显式开启 `--set rbac.createTargetNamespaces=true`。该开关会自动跳过 release 自身命名空间及集群中已存在的命名空间，且创建的 `Namespace` 固定带 `"helm.sh/resource-policy": keep` 注解，执行 `helm uninstall` 时**不会删除**目标命名空间及其中的 SeaTunnel 集群和 PVC（离线 `helm template` / GitOps 渲染无法调用 `lookup` 探测集群现存状态，不建议在已有命名空间的 GitOps 流程中开启）。
+
+STX 会在每个目标命名空间创建 `<release>-manager` Role 和 RoleBinding，绑定到 release 命名空间的 STX ServiceAccount。核心权限只读 Pod/Pod 日志并管理 services/configmaps/statefulsets/deployments/replicasets，**不含 `pods/proxy` / `services/proxy`**。可选开关：
+
+- `rbac.createTargetNamespaces`（默认 `false`）：按需自动创建 `rbac.targetNamespaces` 中尚未存在的非 release 命名空间（带 `helm.sh/resource-policy: keep`，卸载保留）
+- `rbac.allowDelete`（默认 `true`）：仅限授权命名空间内删除 SeaTunnel 工作负载、Service 和受管 ConfigMap 所需的删除权；若希望禁止 STX 删除任何 K8s 资源可设 `--set rbac.allowDelete=false`
 - `rbac.allowSecrets`（默认 `false`）：读写 secrets（保存 kubeconfig 等敏感凭据）
 - `rbac.allowApplication`（默认 `false`）：Kubernetes Application 模式提交作业所需的 batch/jobs 管理、pods 删除回收、events 读取、secrets 读写
 
@@ -228,14 +237,19 @@ auth / 内置数据库 Secret 在升级中保持不变，登录态与数据不�
 | `image.allInOne` | `stx-all-in-one` | 合一镜像名 |
 | `image.tag` | `""`（取 Chart appVersion） | 镜像 tag |
 | `image.pullPolicy` | `IfNotPresent` | 拉取策略 |
-| `imagePullSecrets` | `[]` | 私有 registry 拉取凭据（适用于 STX 与内置数据库 pod） |
+| `imagePullSecrets` | `[]` | 私有 registry 拉取凭据（适用于 STX 和内置数据库 pod） |
+| `podAnnotations` / `podLabels` | `{}` / `{}` | 附加到全部工作负载 Pod 的注解和标签（不影响 `selector.matchLabels`） |
 | `allInOne.enabled` | `false` | 合一形态：单 Deployment+单 Service 暴露 17880/17800/17890 |
-| `backend.resources` | `{}` | 后端/合一容器 resources |
+| `backend.resources` / `extraEnv` | `{}` / `[]` | 后端/合一容器 resources 和自定义额外环境变量 |
+| `backend.podSecurityContext` / `securityContext` | `{}` / `{}` | 后端/合一（含等待数据库 initContainer）安全上下文 |
 | `backend.nodeSelector` / `tolerations` / `affinity` | `{}` / `[]` / `{}` | 后端/合一 pod 调度约束 |
 | `frontend.replicas` | `1` | 前端副本数（分离形态） |
-| `frontend.resources` | `{}` | 前端容器 resources |
+| `frontend.resources` / `extraEnv` | `{}` / `[]` | 前端容器 resources 和自定义额外环境变量 |
+| `frontend.podSecurityContext` / `securityContext` | `{}` / `{}` | 前端安全上下文 |
+| `frontend.nodeSelector` / `tolerations` / `affinity` | `{}` / `[]` / `{}` | 前端 pod 调度约束 |
 | `persistence.enabled` | `true` | 数据 PVC；为 false 时改挂 emptyDir（数据随 pod 重建丢失） |
 | `persistence.size` | `50Gi` | 数据 PVC 容量 |
+| `persistence.accessModes` | `["ReadWriteOnce"]` | 数据 PVC 访问模式 |
 | `persistence.storageClass` | `""`（默认 SC） | 存储类 |
 | `persistence.existingClaim` | `""` | 复用已有 PVC |
 | `database.type` | `""`（自动） | `""`（默认内置 MySQL）/ `sqlite` / `mysql` / `postgres` |
@@ -247,14 +261,16 @@ auth / 内置数据库 Secret 在升级中保持不变，登录态与数据不�
 | `database.passwordKey` | `password` | 上述 Secret 中的键名 |
 | `mysql.enabled` | `null`（自动启用） | 内置 MySQL（试用/小规模，无 HA/备份）；设为 `false` 可切回 SQLite |
 | `mysql.image.repository` / `tag` / `pullPolicy` | `""`（按 `image.mirror` 解析）/ `8.4` / `IfNotPresent` | 内置 MySQL 镜像 |
-| `mysql.auth.existingSecret` | `""` | 自带凭据 Secret，需含 `root-password`、`password` 键 |
-| `mysql.persistence.enabled` / `size` / `storageClass` / `existingClaim` | `true` / `20Gi` / `""` / `""` | 内置 MySQL 存储（挂载 `subPath: mysql`） |
-| `mysql.resources` | `{}` | MySQL 容器 resources |
+| `mysql.auth.existingSecret` / `passwordKey` / `rootPasswordKey` | `""` / `password` / `root-password` | 自带凭据 Secret 及其键名 |
+| `mysql.persistence.enabled` / `size` / `accessModes` / `storageClass` / `existingClaim` | `true` / `20Gi` / `["ReadWriteOnce"]` / `""` / `""` | 内置 MySQL 存储（挂载 `subPath: mysql`） |
+| `mysql.resources` / `podSecurityContext` / `securityContext` | `{}` / `{}` / `{}` | MySQL 资源和安全上下文 |
+| `mysql.nodeSelector` / `tolerations` / `affinity` | `{}` / `[]` / `{}` | MySQL pod 调度约束 |
 | `postgresql.enabled` | `false` | 内置 PostgreSQL（设为 `true` 自动关闭默认内置 MySQL） |
 | `postgresql.image.repository` / `tag` / `pullPolicy` | `""`（按 `image.mirror` 解析）/ `16-alpine` / `IfNotPresent` | 内置 PostgreSQL 镜像 |
-| `postgresql.auth.existingSecret` | `""` | 自带凭据 Secret，需含 `password` 键 |
-| `postgresql.persistence.enabled` / `size` / `storageClass` / `existingClaim` | `true` / `20Gi` / `""` / `""` | 内置 PostgreSQL 存储 |
-| `postgresql.resources` | `{}` | PostgreSQL 容器 resources |
+| `postgresql.auth.existingSecret` / `passwordKey` | `""` / `password` | 自带凭据 Secret 及其密码键名 |
+| `postgresql.persistence.enabled` / `size` / `accessModes` / `storageClass` / `existingClaim` | `true` / `20Gi` / `["ReadWriteOnce"]` / `""` / `""` | 内置 PostgreSQL 存储 |
+| `postgresql.resources` / `podSecurityContext` / `securityContext` | `{}` / `{}` / `{}` | PostgreSQL 资源和安全上下文 |
+| `postgresql.nodeSelector` / `tolerations` / `affinity` | `{}` / `[]` / `{}` | PostgreSQL pod 调度约束 |
 | `auth.existingSecret` | `""` | 自带 session/admin 凭据 Secret |
 | `auth.sessionSecretKey` / `adminPasswordKey` | `session-secret` / `admin-password` | 上述 Secret 键名 |
 | `app.externalURL` | `""`（默认集群内 DNS 指向后端） | 后端可达地址，写入 `STX_EXTERNAL_URL` |
@@ -262,10 +278,12 @@ auth / 内置数据库 Secret 在升级中保持不变，登录态与数据不�
 | `service.type` | `ClusterIP` | 前端/合一 Service 类型 |
 | `service.frontendPort` | `17880` | Service 暴露端口 |
 | `service.nodePort` | `""` | NodePort 模式下指定端口 |
+| `service.annotations` | `{}` | 前端/合一 Service 注解（如云厂商 LoadBalancer 注解） |
 | `ingress.enabled` | `false` | 生成 Ingress |
 | `ingress.className` / `host` / `tls` / `annotations` | `""` / `""` / `[]` / `{}` | Ingress 配置，路径 `/api` → 后端、`/` → 前端 |
 | `rbac.create` | `true` | 创建 Role/RoleBinding |
-| `rbac.targetNamespaces` | `[]`（=release 命名空间） | STX 可管理的命名空间列表 |
+| `rbac.targetNamespaces` | `[]`（=release 命名空间） | STX 可管理的 SeaTunnel 目标命名空间列表 |
+| `rbac.createTargetNamespaces` | `false` | 自动补建尚未存在的非 release 目标命名空间（带 `helm.sh/resource-policy: keep`，卸载不删） |
 | `rbac.allowDelete` | `true` | 允许删除授权命名空间内的 SeaTunnel 工作负载/Service/受管 ConfigMap |
 | `rbac.allowSecrets` / `allowApplication` | `false` | 见第 6 节 |
 | `serviceAccount.create` | `true` | 创建 STX ServiceAccount |

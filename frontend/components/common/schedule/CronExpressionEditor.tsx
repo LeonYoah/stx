@@ -22,6 +22,7 @@ import {useEffect, useMemo, useState, type Dispatch, type ReactNode, type SetSta
 import ChipGroup from '@/components/arc/chip-group/chip-group';
 import {Input} from '@/components/arc/input/input';
 import {Input as CompactInput} from '@/components/ui/input';
+import {TruncatedText} from '@/components/common/layout';
 
 import {
   cronToText,
@@ -68,19 +69,15 @@ function BuilderFields({
   labels: CronExpressionEditorLabels;
 }) {
   return (
-    // 5 段 Cron 字段栅格布局（防止窄栏下标签被迫换行）
-    // 5-field Cron grid layout (prevent labels from forced wrapping in narrow columns)
     <div className='grid grid-cols-5 gap-1.5'>
       {(['minute', 'hour', 'dayOfMonth', 'month', 'dayOfWeek'] as const).map((key) => {
         const fullLabel = labels[`cron${key.charAt(0).toUpperCase()}${key.slice(1)}` as keyof CronExpressionEditorLabels] as string;
         return (
           <div key={key} className='min-w-0 space-y-1 text-center'>
-            <span
-              title={fullLabel}
-              className='block truncate text-[10px] font-medium text-muted-foreground whitespace-nowrap'
-            >
-              {fullLabel}
-            </span>
+            <TruncatedText
+              text={fullLabel}
+              className='text-[10px] font-medium text-muted-foreground whitespace-nowrap'
+            />
             <CompactInput
               aria-label={fullLabel}
               value={parts[key]}

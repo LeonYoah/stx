@@ -285,3 +285,32 @@ func TestJobCleanupMinKeepWinsOverTaskCapAndSkipsExternalJobs(t *testing.T) {
 		t.Fatalf("custom task should keep its minimum of 3, left = %v", left)
 	}
 }
+
+func TestJobCleanupFollowsDefaultDays(t *testing.T) {
+	service := newJobCleanupTestService(t)
+	service.SetDefaultRetentionDaysProvider(func(context.Context) (int, error) { return 5, nil })
+	ctx := context.Background()
+	admin := executionapp.Actor{UserID: 1, IsAdmin: true}
+	if _, _, err := service.SaveJobCleanupSettingsForActor(ctx, admin, &UpdateJobCleanupSettingsRequest{
+		Enabled: boolPtr(true), RetentionDays: intPtr(30), PreviewRetentionDays: intPtr(0),
+		MaxInstancesPerTask: intPtr(0), MinKeepPerTask: intPtr(0), FollowDefaultDays: boolPtr(true),
+	}); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+	settings, err := service.GetJobCleanupSettingsForActor(ctx, admin)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if !settings.FollowDefaultDays || settings.RetentionDays != 5 || settings.DefaultDays != 5 {
+		t.Fatalf("unexpected settings: %+v", settings)
+	}
+	createCleanupJob(t, service, 0, RunTypeRun, JobStatusSuccess, 6*24*time.Hour)
+	createCleanupJob(t, service, 0, RunTypeRun, JobStatusSuccess, 4*24*time.Hour)
+	result, err := service.RunJobCleanupForActor(ctx, admin, true)
+	if err != nil {
+		t.Fatalf("dry run: %v", err)
+	}
+	if result.Matched != 1 {
+		t.Fatalf("want 1 job older than the default 5 days, got %d", result.Matched)
+	}
+}

@@ -17,15 +17,6 @@
 
 'use client';
 
-/**
- * Command Detail Component
- * 命令详情组件
- *
- * Displays detailed information about a command execution,
- * including output logs and error information.
- * 显示命令执行的详细信息，包括输出日志和错误信息。
- */
-
 import {useTranslations} from 'next-intl';
 import {Badge} from '@/components/ui/badge';
 import {Progress} from '@/components/ui/progress';
@@ -38,7 +29,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from '@/components/ui/sheet';
-import {Tabs, TabsContent, TabsList, TabsTrigger} from '@/components/ui/tabs';
+import {Tabs, TabsContent, TabsList, TabsTrigger} from '@/components/arc/tabs/tabs';
 import {
   Terminal,
   Clock,
@@ -57,10 +48,6 @@ interface CommandDetailProps {
   command: CommandLogInfo;
 }
 
-/**
- * Get status icon
- * 获取状态图标
- */
 function getStatusIcon(status: CommandStatus) {
   switch (status) {
     case CommandStatus.SUCCESS:
@@ -78,11 +65,6 @@ function getStatusIcon(status: CommandStatus) {
   }
 }
 
-
-/**
- * Get status badge variant
- * 获取状态徽章变体
- */
 function getStatusBadgeVariant(
   status: CommandStatus,
 ): 'default' | 'secondary' | 'destructive' | 'outline' {
@@ -102,19 +84,11 @@ function getStatusBadgeVariant(
   }
 }
 
-/**
- * Format date time
- * 格式化日期时间
- */
 function formatDateTime(dateStr: string | null): string {
   if (!dateStr) {return '-';}
   return formatDateTimeTz(dateStr);
 }
 
-/**
- * Format duration between two dates
- * 格式化两个日期之间的时长
- */
 function formatDuration(
   startedAt: string | null,
   finishedAt: string | null,
@@ -133,10 +107,6 @@ function formatDuration(
   return `${hours} 小时 ${remainingMinutes} 分`;
 }
 
-/**
- * Command Detail Component
- * 命令详情组件
- */
 export function CommandDetail({
   open,
   onOpenChange,
@@ -146,7 +116,7 @@ export function CommandDetail({
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent className='w-[600px] sm:max-w-[600px]'>
+      <SheetContent className='arc-compact w-[600px] sm:max-w-[600px]'>
         <SheetHeader>
           <SheetTitle className='flex items-center gap-2'>
             <Terminal className='h-5 w-5' />
@@ -158,7 +128,6 @@ export function CommandDetail({
         </SheetHeader>
 
         <div className='mt-6 space-y-6'>
-          {/* Status Overview / 状态概览 */}
           <div className='flex items-center justify-between p-4 bg-muted rounded-lg'>
             <div className='flex items-center gap-3'>
               {getStatusIcon(command.status)}
@@ -184,7 +153,6 @@ export function CommandDetail({
 
           <Separator />
 
-          {/* Basic Info / 基本信息 */}
           <div className='grid grid-cols-2 gap-4'>
             <div>
               <p className='text-sm text-muted-foreground'>
@@ -216,7 +184,6 @@ export function CommandDetail({
 
           <Separator />
 
-          {/* Time Info / 时间信息 */}
           <div className='grid grid-cols-3 gap-4'>
             <div>
               <p className='text-sm text-muted-foreground flex items-center gap-1'>
@@ -259,16 +226,15 @@ export function CommandDetail({
 
           {command.display_command ? <Separator /> : null}
 
-          {/* Output and Error Tabs / 输出和错误标签页 */}
-          <Tabs defaultValue='output' className='w-full'>
-            <TabsList className='grid w-full grid-cols-3'>
+          <Tabs defaultValue='output' className='w-full overflow-x-clip'>
+            <TabsList>
               <TabsTrigger value='output'>{t('audit.output')}</TabsTrigger>
               <TabsTrigger value='error'>{t('audit.error')}</TabsTrigger>
               <TabsTrigger value='parameters'>
                 {t('audit.parameters')}
               </TabsTrigger>
             </TabsList>
-            <TabsContent value='output' className='mt-4'>
+            <TabsContent value='output'>
               <ScrollArea className='h-[200px] w-full rounded-md border p-4'>
                 {command.output ? (
                   <pre className='text-xs font-mono whitespace-pre-wrap'>
@@ -281,7 +247,7 @@ export function CommandDetail({
                 )}
               </ScrollArea>
             </TabsContent>
-            <TabsContent value='error' className='mt-4'>
+            <TabsContent value='error'>
               <ScrollArea className='h-[200px] w-full rounded-md border p-4'>
                 {command.error ? (
                   <pre className='text-xs font-mono whitespace-pre-wrap text-red-500'>
@@ -294,7 +260,7 @@ export function CommandDetail({
                 )}
               </ScrollArea>
             </TabsContent>
-            <TabsContent value='parameters' className='mt-4'>
+            <TabsContent value='parameters'>
               <ScrollArea className='h-[200px] w-full rounded-md border p-4'>
                 {command.parameters ? (
                   <pre className='text-xs font-mono whitespace-pre-wrap'>

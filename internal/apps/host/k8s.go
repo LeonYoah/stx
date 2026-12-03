@@ -20,6 +20,7 @@ package host
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -39,10 +40,13 @@ func K8sCredentialsLoaderFromRepository(repo *Repository) k8s.CredentialsLoader 
 	return func(ctx context.Context, hostID uint) (*k8s.Credentials, error) {
 		h, err := repo.GetByID(ctx, hostID)
 		if err != nil {
+			if errors.Is(err, ErrHostNotFound) {
+				return nil, fmt.Errorf("%w: %w", k8s.ErrHostNotFound, err)
+			}
 			return nil, err
 		}
 		if h == nil {
-			return nil, ErrHostNotFound
+			return nil, fmt.Errorf("%w: %w", k8s.ErrHostNotFound, ErrHostNotFound)
 		}
 		kubeconfig, err := secretbox.Decrypt(h.K8sKubeconfig)
 		if err != nil {

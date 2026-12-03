@@ -78,7 +78,7 @@ import {
   getClusterK8sNamespace,
 } from '@/lib/cluster-capabilities';
 import {isBareMetalInfra, isK8sInfra} from '@/lib/infra';
-import {useViewMorph} from '@/lib/animations/view-morph';
+import {useViewMorph, type ViewMorph} from '@/lib/animations/view-morph';
 import services from '@/lib/services';
 import {
   ClusterStatus,
@@ -274,6 +274,7 @@ export function ClusterMain() {
   const urlQuery = searchParams.get('q') ?? '';
   const currentPage = Math.max(1, Number(searchParams.get('page')) || 1);
   const viewMode = parseViewMode(searchParams.get('view'));
+  const morph = useViewMorph('clusters', viewMode);
   const activeClusterIdParam = Number(searchParams.get('cluster')) || null;
 
   const [searchInput, setSearchInput] = useState(urlQuery);
@@ -1254,7 +1255,7 @@ export function ClusterMain() {
                 </Button>
               </div>
             ) : null}
-            <LayoutGroup>
+            <LayoutGroup id='clusters-view'>
               {viewMode === 'grid' ? (
                 <div
                   className='grid min-h-0 flex-1 content-start grid-cols-[repeat(auto-fill,minmax(320px,1fr))] gap-4 overflow-y-auto p-4'
@@ -1273,6 +1274,7 @@ export function ClusterMain() {
                       selected={selectedIds.has(cluster.id)}
                       isDefault={isSoleDefaultCluster}
                       operating={operatingClusterId === cluster.id}
+                      morph={morph}
                       flyOrigin={flyOriginRef}
                       onSelect={handleOpenCluster}
                       onToggleSelect={(target, checked) =>
@@ -1298,6 +1300,7 @@ export function ClusterMain() {
                   onToggleSelectPage={toggleSelectPage}
                   isSoleDefaultCluster={isSoleDefaultCluster}
                   operatingClusterId={operatingClusterId}
+                  morph={morph}
                   flyOrigin={flyOriginRef}
                   onOpen={handleOpenCluster}
                   onEdit={handleEditCluster}
@@ -1595,6 +1598,7 @@ interface ClusterListTableProps {
   onToggleSelectPage: (on: boolean) => void;
   isSoleDefaultCluster: boolean;
   operatingClusterId: number | null;
+  morph: ViewMorph;
   flyOrigin: RefObject<HTMLElement | null>;
   onOpen: (cluster: ClusterInfo) => void;
   onEdit: (cluster: ClusterInfo) => void;
@@ -1615,6 +1619,7 @@ function ClusterListTable({
   onToggleSelectPage,
   isSoleDefaultCluster,
   operatingClusterId,
+  morph,
   flyOrigin,
   onOpen,
   onEdit,
@@ -1624,11 +1629,16 @@ function ClusterListTable({
 }: ClusterListTableProps) {
   const t = useTranslations();
   const router = useRouter();
-  const morph = useViewMorph('clusters');
 
   return (
     <>
-      <div className={layout.rowHead} role='row'>
+      <motion.div
+        className={layout.rowHead}
+        role='row'
+        initial={morph.morphing ? {opacity: 0} : false}
+        animate={{opacity: 1}}
+        transition={morph.fadeTransition}
+      >
         <Checkbox
           checked={
             pageAllSelected ? true : pageSomeSelected ? 'indeterminate' : false
@@ -1662,7 +1672,7 @@ function ClusterListTable({
             <span className='text-right'>{t('cluster.actions')}</span>
           </>
         )}
-      </div>
+      </motion.div>
       <div className={layout.tableScroll} data-testid='cluster-list-view'>
         {clusters.map((cluster) => {
           const operating = operatingClusterId === cluster.id;
@@ -1763,8 +1773,13 @@ function ClusterListTable({
           };
 
           return (
-            <div
+            <motion.div
               key={cluster.id}
+              layout={morph.layout}
+              layoutId={morph.id(String(cluster.id))}
+              layoutDependency={morph.layoutDependency}
+              transition={morph.transition}
+              data-morphing={morph.morphing ? 'true' : undefined}
               data-cluster-row
               aria-current={isActive ? 'true' : undefined}
               data-testid={`cluster-row-${cluster.id}`}
@@ -1800,7 +1815,9 @@ function ClusterListTable({
                     className='min-w-[6rem] max-w-full cursor-pointer rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60'
                   >
                     <motion.span
+                      layout={morph.positionLayout}
                       layoutId={morph.id(String(cluster.id), 'title')}
+                      layoutDependency={morph.layoutDependency}
                       transition={morph.transition}
                       className='block min-w-0 max-w-full'
                     >
@@ -1858,7 +1875,9 @@ function ClusterListTable({
 
               <div className='flex min-w-0 items-center'>
                 <motion.span
+                  layout={morph.positionLayout}
                   layoutId={morph.id(String(cluster.id), 'status')}
+                  layoutDependency={morph.layoutDependency}
                   transition={morph.transition}
                   className='inline-flex min-w-0'
                 >
@@ -1897,7 +1916,9 @@ function ClusterListTable({
                 <>
                   <div className='flex min-w-0 items-center'>
                     <motion.span
+                      layout={morph.positionLayout}
                       layoutId={morph.id(String(cluster.id), 'mode')}
+                      layoutDependency={morph.layoutDependency}
                       transition={morph.transition}
                       className='inline-flex min-w-0 max-w-full'
                     >
@@ -1980,7 +2001,7 @@ function ClusterListTable({
                   }
                 />
               </div>
-            </div>
+            </motion.div>
           );
         })}
       </div>

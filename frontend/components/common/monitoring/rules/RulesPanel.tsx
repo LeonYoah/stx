@@ -57,7 +57,7 @@ import type {
 } from '@/lib/services/monitoring';
 import {cn} from '@/lib/utils';
 import {formatRuleThreshold, resolveRuleForCluster} from '../monitoring-utils';
-import {useViewMorph} from '@/lib/animations/view-morph';
+import {useViewMorph, type ViewMorph} from '@/lib/animations/view-morph';
 import {DetailHost, useDetailNarrow} from '@/components/common/layout';
 import {DirtyCloseDialog} from '@/components/common/layout';
 import {BatchBar, usePagedSelection} from '@/components/common/layout';
@@ -139,6 +139,7 @@ export function RulesPanel({
   const [ruleDirty, setRuleDirty] = useState(false);
   const [pendingNav, setPendingNav] = useState<PendingNav | null>(null);
   const view = searchParams.get('view') === 'grid' ? 'grid' : 'list';
+  const morph = useViewMorph('monitoring-rules', view);
   const [rules, setRules] = useState<ClusterRule[]>([]);
   const [clusters, setClusters] = useState<ClusterInfo[]>([]);
   const [defaults, setDefaults] = useState<AlertNotificationDefaults | null>(
@@ -800,7 +801,7 @@ export function RulesPanel({
                 />
               }
             >
-              <LayoutGroup>
+              <LayoutGroup id='monitoring-rules-view'>
                 {view === 'grid' ? (
                   <div className={styles.cardsGrid}>
                     {pageItems.map((rule) => (
@@ -809,6 +810,7 @@ export function RulesPanel({
                         rule={rule}
                         contextClusterId={contextClusterId}
                         active={activeKey === rule.key}
+                        morph={morph}
                         flyOrigin={flyOriginRef}
                         onOpen={() => requestKey(rule.key)}
                         onToggleEnabled={(on) => void toggleEnabled(rule, on)}
@@ -822,6 +824,7 @@ export function RulesPanel({
                     activeKey={activeKey}
                     selected={selected}
                     toggling={toggling}
+                    morph={morph}
                     flyOrigin={flyOriginRef}
                     onOpen={requestKey}
                     onSelect={toggleSelect}
@@ -941,6 +944,7 @@ function RuleListView({
   activeKey,
   selected,
   toggling,
+  morph,
   flyOrigin,
   onOpen,
   onSelect,
@@ -952,6 +956,7 @@ function RuleListView({
   activeKey: string | null;
   selected: Set<string>;
   toggling: Set<string>;
+  morph: ViewMorph;
   flyOrigin: RefObject<HTMLElement | null>;
   onOpen: (key: string) => void;
   onSelect: (key: string, on: boolean) => void;
@@ -961,7 +966,6 @@ function RuleListView({
   const t = useTranslations('monitoring');
   const locale = useLocale();
   const listRef = useRef<HTMLDivElement>(null);
-  const morph = useViewMorph('monitoring-rules');
   const allSelected = rules.length > 0 && rules.every((r) => selected.has(r.key));
   const someSelected = !allSelected && rules.some((r) => selected.has(r.key));
 
@@ -989,7 +993,12 @@ function RuleListView({
 
   return (
     <>
-      <div className={layout.rowHead}>
+      <motion.div
+        className={layout.rowHead}
+        initial={morph.morphing ? {opacity: 0} : false}
+        animate={{opacity: 1}}
+        transition={morph.fadeTransition}
+      >
         <Checkbox
           checked={allSelected ? true : someSelected ? 'indeterminate' : false}
           onCheckedChange={(v) => onSelectAll(v === true)}
@@ -1003,7 +1012,7 @@ function RuleListView({
           {contextClusterId != null ? t('colSource') : t('colExceptions')}
         </span>
         <span className={layout.right}>{t('fieldEnabled')}</span>
-      </div>
+      </motion.div>
       <div className={layout.tableScroll} ref={listRef}>
         {rules.map((rule) => {
           const resolved = resolveRuleForCluster(rule, contextClusterId);
@@ -1013,8 +1022,13 @@ function RuleListView({
               ? rule.description_en || rule.description
               : rule.description;
           return (
-            <div
+            <motion.div
               key={rule.key}
+              layout={morph.layout}
+              layoutId={morph.id(rule.key)}
+              layoutDependency={morph.layoutDependency}
+              transition={morph.transition}
+              data-morphing={morph.morphing ? 'true' : undefined}
               data-testid={`rule-row-${rule.key}`}
               data-mrow={rule.key}
               role='button'
@@ -1046,7 +1060,9 @@ function RuleListView({
               />
               <div className={layout.rowName}>
                 <motion.span
+                  layout={morph.positionLayout}
                   layoutId={morph.id(rule.key, 'title')}
+                  layoutDependency={morph.layoutDependency}
                   transition={morph.transition}
                   className='min-w-0 max-w-full'
                   data-detail-name
@@ -1054,7 +1070,9 @@ function RuleListView({
                   <TruncatedText text={name} className={layout.name} />
                 </motion.span>
                 <motion.span
+                  layout={morph.positionLayout}
                   layoutId={morph.id(rule.key, 'desc')}
+                  layoutDependency={morph.layoutDependency}
                   transition={morph.transition}
                   className='min-w-0 max-w-full'
                 >
@@ -1066,7 +1084,9 @@ function RuleListView({
                 />
               </div>
               <motion.span
+                layout={morph.positionLayout}
                 layoutId={morph.id(rule.key, 'sev')}
+                layoutDependency={morph.layoutDependency}
                 transition={morph.transition}
                 className='min-w-0'
               >
@@ -1128,7 +1148,7 @@ function RuleListView({
                   onClick={(e) => e.stopPropagation()}
                 />
               </div>
-            </div>
+            </motion.div>
           );
         })}
       </div>
@@ -1140,6 +1160,7 @@ function RuleCard({
   rule,
   contextClusterId,
   active,
+  morph,
   flyOrigin,
   onOpen,
   onToggleEnabled,
@@ -1147,13 +1168,13 @@ function RuleCard({
   rule: ClusterRule;
   contextClusterId: number | null;
   active: boolean;
+  morph: ViewMorph;
   flyOrigin: RefObject<HTMLElement | null>;
   onOpen: () => void;
   onToggleEnabled: (on: boolean) => void;
 }) {
   const t = useTranslations('monitoring');
   const locale = useLocale();
-  const morph = useViewMorph('monitoring-rules');
   const resolved = resolveRuleForCluster(rule, contextClusterId);
   const name = locale === 'en' ? rule.name_en || rule.name : rule.name;
   const description =
@@ -1175,7 +1196,11 @@ function RuleCard({
         ? ` · ${t('exceptions', {count: rule.override_count})}`
         : '';
   return (
-    <div
+    <motion.div
+      layout={morph.layout}
+      layoutId={morph.id(rule.key)}
+      layoutDependency={morph.layoutDependency}
+      transition={morph.transition}
       role='button'
       tabIndex={0}
       data-testid={`rule-card-${rule.key}`}
@@ -1210,7 +1235,9 @@ function RuleCard({
     >
       <div className={styles.cardRow}>
         <motion.span
+          layout={morph.positionLayout}
           layoutId={morph.id(rule.key, 'title')}
+          layoutDependency={morph.layoutDependency}
           transition={morph.transition}
           className='min-w-0 flex-1'
           data-detail-name
@@ -1218,7 +1245,9 @@ function RuleCard({
           <TruncatedText text={name} className={layout.name} />
         </motion.span>
         <motion.span
+          layout={morph.positionLayout}
           layoutId={morph.id(rule.key, 'sev')}
+          layoutDependency={morph.layoutDependency}
           transition={morph.transition}
           className='shrink-0'
         >
@@ -1234,7 +1263,9 @@ function RuleCard({
       </div>
       <motion.p
         ref={descRef}
+        layout={morph.positionLayout}
         layoutId={morph.id(rule.key, 'desc')}
+        layoutDependency={morph.layoutDependency}
         transition={morph.transition}
         className={cn(layout.sub, styles.clamp2)}
         {...descTooltipProps}
@@ -1242,7 +1273,13 @@ function RuleCard({
         {description}
       </motion.p>
       {descTooltipPortal}
-      <div className={styles.cardRow} style={{alignItems: 'center'}}>
+      <motion.div
+        initial={morph.morphing ? {opacity: 0} : false}
+        animate={{opacity: 1}}
+        transition={morph.fadeTransition}
+        className={styles.cardRow}
+        style={{alignItems: 'center'}}
+      >
         <span className={cn(layout.sub, styles.num, 'min-w-0 truncate')}>
           {formatRuleThreshold(
             {
@@ -1261,7 +1298,7 @@ function RuleCard({
           aria-label={t('fieldEnabled')}
           className='shrink-0'
         />
-      </div>
-    </div>
+      </motion.div>
+    </motion.div>
   );
 }

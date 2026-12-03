@@ -25,7 +25,6 @@ import {
   AlertTriangle,
   ArrowLeft,
   CheckCircle2,
-  ChevronDown,
   ChevronRight,
   FileSearch,
   Package,
@@ -42,6 +41,7 @@ import {EmptyState} from '@/components/arc/empty-state/empty-state';
 import {Input} from '@/components/arc/input/input';
 import {Select} from '@/components/arc/select/select';
 import {
+  CollapsiblePanel,
   HelpPopover,
   TableLoadingBar,
   TruncatedText,
@@ -57,6 +57,7 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import services from '@/lib/services';
+import {cn} from '@/lib/utils';
 import {
   resolveSelectableSeatunnelVersions,
   resolveUpgradeTargetVersion,
@@ -103,7 +104,6 @@ export function ClusterUpgradePrepare({clusterId}: ClusterUpgradePrepareProps) {
   const [loading, setLoading] = useState(true);
   const [runningPrecheck, setRunningPrecheck] = useState(false);
   const [initializingConfigs, setInitializingConfigs] = useState(false);
-  // 高级选项默认折叠，渐进式披露 / Advanced options collapsed by default
   const [advancedExpanded, setAdvancedExpanded] = useState(false);
   const [nodeJavaHomes, setNodeJavaHomes] = useState<Record<string, string>>(
     {},
@@ -123,7 +123,6 @@ export function ClusterUpgradePrepare({clusterId}: ClusterUpgradePrepareProps) {
     if (draft.request?.connector_names?.length) {
       setConnectorNamesText(draft.request.connector_names.join(','));
     }
-    // 草稿已有高级字段时自动展开 / Auto-expand when draft has advanced fields
     if (
       draft.request?.package_checksum ||
       draft.request?.connector_names?.length
@@ -440,9 +439,6 @@ export function ClusterUpgradePrepare({clusterId}: ClusterUpgradePrepareProps) {
     ],
   );
 
-  // 「进入配置合并页」不可用时的原因 / Why continuing to the merge page is blocked
-  // 能继续时为 null；aria-disabled + Tooltip 共用同一个按钮
-  // null when continuing is allowed; the same button takes aria-disabled + tooltip otherwise
   const continueBlockedReason = canContinueToConfig
     ? null
     : !precheck
@@ -453,7 +449,6 @@ export function ClusterUpgradePrepare({clusterId}: ClusterUpgradePrepareProps) {
           ? t('draftChangedNoticeTitle')
           : t('continueBlockedHint');
 
-  // 零塌陷加载：首屏骨架屏占位 / Zero-collapse loading skeleton
   if (loading && !cluster) {
     return (
       <div
@@ -532,8 +527,6 @@ export function ClusterUpgradePrepare({clusterId}: ClusterUpgradePrepareProps) {
         }
         actions={
           <div className='flex flex-wrap items-center gap-2'>
-            {/* 返回和清空是一组次要动作；继续单独用主按钮，禁用原因留在 tooltip。 */}
-            {/* Back and clear share one group. Continue stays a primary button so the blocked reason can sit on a tooltip. */}
             <ButtonGroup
               label={t('upgradeStagesAria')}
               size='sm'
@@ -580,7 +573,6 @@ export function ClusterUpgradePrepare({clusterId}: ClusterUpgradePrepareProps) {
       ) : null}
 
       <div className='grid items-start gap-4 xl:grid-cols-[400px_minmax(0,1fr)]'>
-        {/* 左侧参数输入单层扁平画布 / Left parameter input flat single-layer surface */}
         <section className='overflow-hidden rounded-(--radius-panel) border border-(--border) bg-card'>
           <div className='px-5 py-4'>
             <h2 className='flex items-center gap-1.5 text-sm font-semibold text-foreground'>
@@ -623,7 +615,6 @@ export function ClusterUpgradePrepare({clusterId}: ClusterUpgradePrepareProps) {
               placeholder={t('targetInstallDirPlaceholder')}
             />
 
-            {/* 高级选项折叠：用 0.5px 细线自然分隔，不套子框 / Advanced options collapsible separated by 0.5px hairline */}
             <div className='border-t-[0.5px] border-border/80 pt-3'>
               <button
                 type='button'
@@ -633,38 +624,41 @@ export function ClusterUpgradePrepare({clusterId}: ClusterUpgradePrepareProps) {
                 data-testid='upgrade-prepare-advanced-toggle'
               >
                 <span className='inline-flex items-center gap-1.5'>
-                  {advancedExpanded ? (
-                    <ChevronDown className='size-3.5' aria-hidden />
-                  ) : (
-                    <ChevronRight className='size-3.5' aria-hidden />
-                  )}
+                  <ChevronRight
+                    className={cn(
+                      'size-3.5 transition-transform duration-150',
+                      advancedExpanded && 'rotate-90',
+                    )}
+                    aria-hidden
+                  />
                   {t('advancedOptions')}
                 </span>
               </button>
-              {advancedExpanded ? (
-                <div className='mt-3 space-y-3'>
-                  <Input
-                    id='package-checksum'
-                    label={t('packageChecksum')}
-                    className='font-mono text-xs'
-                    value={packageChecksum}
-                    onChange={(event) =>
-                      setPackageChecksum(event.target.value)
-                    }
-                    placeholder={t('packageChecksumPlaceholder')}
-                  />
-                  <Input
-                    id='connector-names'
-                    label={t('connectorNames')}
-                    className='font-mono text-xs'
-                    value={connectorNamesText}
-                    onChange={(event) =>
-                      setConnectorNamesText(event.target.value)
-                    }
-                    placeholder={t('connectorNamesPlaceholder')}
-                  />
-                </div>
-              ) : null}
+              <CollapsiblePanel
+                open={advancedExpanded}
+                className='mt-3 space-y-3'
+              >
+                <Input
+                  id='package-checksum'
+                  label={t('packageChecksum')}
+                  className='font-mono text-xs'
+                  value={packageChecksum}
+                  onChange={(event) =>
+                    setPackageChecksum(event.target.value)
+                  }
+                  placeholder={t('packageChecksumPlaceholder')}
+                />
+                <Input
+                  id='connector-names'
+                  label={t('connectorNames')}
+                  className='font-mono text-xs'
+                  value={connectorNamesText}
+                  onChange={(event) =>
+                    setConnectorNamesText(event.target.value)
+                  }
+                  placeholder={t('connectorNamesPlaceholder')}
+                />
+              </CollapsiblePanel>
             </div>
 
             <div className='flex flex-wrap items-center gap-2 border-t-[0.5px] border-border/80 pt-4'>
@@ -695,12 +689,9 @@ export function ClusterUpgradePrepare({clusterId}: ClusterUpgradePrepareProps) {
           </div>
         </section>
 
-        {/* 右侧结果区压平为单层扁平画布，以 0.5px 细线分隔摘要 / 阻断项 / 节点目标 */}
-        {/* Right results flattened into one single-layer card divided by 0.5px hairlines */}
         <section className='relative overflow-hidden rounded-(--radius-panel) border border-(--border) bg-card'>
           <TableLoadingBar loading={runningPrecheck} />
 
-          {/* 1. 预检摘要 / Precheck summary */}
           <div className='px-6 py-5' data-testid='upgrade-prepare-summary'>
             <div className='flex flex-wrap items-center justify-between gap-2 pb-4'>
               <h2 className='text-sm font-semibold text-foreground'>
@@ -801,7 +792,6 @@ export function ClusterUpgradePrepare({clusterId}: ClusterUpgradePrepareProps) {
             )}
           </div>
 
-          {/* 2. 预检问题 / Precheck issues */}
           {precheck ? (
             <div
               className='border-t-[0.5px] border-border/80 px-6 py-5'
@@ -957,7 +947,6 @@ export function ClusterUpgradePrepare({clusterId}: ClusterUpgradePrepareProps) {
             </div>
           ) : null}
 
-          {/* 3. 节点目标矩阵 / Node target matrix */}
           {precheck?.node_targets?.length ? (
             <div
               className='border-t-[0.5px] border-border/80 px-6 py-5'

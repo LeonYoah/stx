@@ -40,4 +40,5 @@ export * from './OverflowTooltip';
 export * from './TruncatedText';
 export * from './HelpPopover';
 export * from './VirtualizedLogViewer';
+export * from './CollapsiblePanel';
 export * from './batch-bar';

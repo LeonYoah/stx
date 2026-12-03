@@ -15,46 +15,61 @@
  * limitations under the License.
  */
 
-/**
- * Shared table ↔ card item morph: the same item renders in two layouts with
- * matching layoutId anchors, Motion FLIPs them under one tween.
- * 表卡形变共享原语：同一 item 在两种视图里使用相同的 layoutId 锚点，
- * 由 Motion 在统一 tween 下做 FLIP 位移缩放；减少动效时自动退化为瞬时切换。
- */
-
-import {useMemo} from 'react';
+import {useEffect, useMemo, useState} from 'react';
 import {useReducedMotion, type Transition} from 'motion/react';
 
-/** Morph tween stays in the 150–250ms band. / 形变时长落在 150～250ms。 */
 export const VIEW_MORPH_TRANSITION: Transition = {
   type: 'tween',
   duration: 0.2,
   ease: [0.22, 1, 0.36, 1],
 };
 
+export const VIEW_SWITCH_FADE_TRANSITION: Transition = {
+  type: 'tween',
+  duration: 0.16,
+  ease: [0.22, 1, 0.36, 1],
+};
+
+export const VIEW_MORPH_SETTLE_MS = 240;
+
 const VIEW_MORPH_INSTANT: Transition = {duration: 0.01};
 
 export interface ViewMorph {
-  /**
-   * layoutId for an item part shared across both views (undefined part = the
-   * item shell); undefined under reduced motion.
-   * item 部件在两种视图间共享的 layoutId（不传 part 表示外壳）；减少动效时为 undefined。
-   */
   id: (itemId: string, part?: string) => string | undefined;
-  /** Pass to motion `layout` on morph shells. / 传给形变外壳的 motion layout。 */
   layout: boolean;
+  positionLayout: 'position' | false;
+  layoutDependency: string | undefined;
   transition: Transition;
+  morphing: boolean;
+  fadeInitial: {opacity: number; y?: number} | false;
+  fadeAnimate: {opacity: number; y: number};
+  fadeTransition: Transition;
 }
 
-/**
- * Shared-element morph ids + transition for a list that renders the same item
- * in two layouts (table row ↔ card). Both views must reuse the same `part`
- * names so Motion can FLIP between them; wrap the list in LayoutGroup.
- * 供「同一 item 两种布局」列表生成共享锚点 layoutId 与统一过渡；两种视图必须使用
- * 相同的 part 名才能让 Motion 正确对应，列表外层需包 LayoutGroup。
- */
-export function useViewMorph(scope: string): ViewMorph {
+export function useViewMorph(scope: string, viewKey?: string): ViewMorph {
   const reduceMotion = useReducedMotion() ?? false;
+  const [prevViewKey, setPrevViewKey] = useState(viewKey);
+  const [morphing, setMorphing] = useState(false);
+
+  if (viewKey !== undefined && viewKey !== prevViewKey) {
+    setPrevViewKey(viewKey);
+    if (!reduceMotion) {
+      setMorphing(true);
+    }
+  }
+
+  useEffect(() => {
+    if (!morphing) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setMorphing(false);
+    }, VIEW_MORPH_SETTLE_MS);
+    return () => window.clearTimeout(timer);
+  }, [morphing, viewKey]);
+
+  const activeMorphing = !reduceMotion && morphing;
+
   return useMemo(
     () => ({
       id: (itemId: string, part?: string) =>
@@ -62,8 +77,16 @@ export function useViewMorph(scope: string): ViewMorph {
           ? undefined
           : `${scope}-item-${itemId}${part ? `-${part}` : ''}`,
       layout: !reduceMotion,
+      positionLayout: reduceMotion ? false : 'position',
+      layoutDependency: viewKey,
       transition: reduceMotion ? VIEW_MORPH_INSTANT : VIEW_MORPH_TRANSITION,
+      morphing: activeMorphing,
+      fadeInitial: activeMorphing ? {opacity: 0, y: 4} : false,
+      fadeAnimate: {opacity: 1, y: 0},
+      fadeTransition: reduceMotion
+        ? VIEW_MORPH_INSTANT
+        : VIEW_SWITCH_FADE_TRANSITION,
     }),
-    [reduceMotion, scope],
+    [activeMorphing, reduceMotion, scope, viewKey],
   );
 }

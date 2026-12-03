@@ -15,16 +15,10 @@
  * limitations under the License.
  */
 
-/**
- * Package catalog (online / local) with table ↔ card morph.
- * Online rows never download via whole-row click — only explicit buttons.
- * 安装包目录（在线 / 本地），支持表卡形变。
- * 在线版本整行不触发下载，只通过显式按钮发起。
- */
-
 'use client';
 
 import {useMemo, type ReactNode} from 'react';
+import {motion} from 'motion/react';
 import {
   Download,
   FileCode2,
@@ -42,6 +36,7 @@ import {
   type MarketplaceSelectionState,
   type MarketplaceViewMode,
 } from '@/components/common/marketplace';
+import {useViewMorph} from '@/lib/animations/view-morph';
 import {PackageCardCarousel} from './PackageCardCarousel';
 import {formatDateTimeTz} from '@/lib/timezone';
 import type {DownloadTask, PackageInfo} from '@/lib/services/installer/types';
@@ -91,10 +86,6 @@ function formatSpeed(bytesPerSecond: number): string {
   return `${(bytesPerSecond / 1024 / 1024).toFixed(1)} MB/s`;
 }
 
-/**
- * Online / local package list rendered through MorphCatalog.
- * 在线 / 本地安装包列表，经 MorphCatalog 渲染。
- */
 export function PackageTable({
   type,
   versions = [],
@@ -171,10 +162,6 @@ export function PackageTable({
           {label: `v${version}`},
         ];
 
-        // Visible download / retry only — whole row must not trigger download.
-        // 仅可见下载/重试按钮；整行不得触发下载。
-        // 已下载行不渲染按钮；操作列靠 MorphCatalog min-h-9 占位稳住行高。
-        // Downloaded rows omit the button; MorphCatalog min-h-9 keeps action-column height stable.
         const showDownloadButton = !isDownloaded || isFailed;
         const primaryActions = showDownloadButton ? (
           <Button
@@ -201,8 +188,6 @@ export function PackageTable({
           </Button>
         ) : undefined;
 
-        // 仅用接口真实字段填卡；无数据不编造（高度已统一，不再按字段数压缩）。
-        // Only real API fields; never invent values (height is unified — no field-count compacting).
         const fields: NonNullable<MarketplaceCatalogItem['fields']> = [
           {
             label: t('marketplaceUi.fieldSource'),
@@ -277,10 +262,7 @@ export function PackageTable({
           progress,
           meta: isDownloaded ? t('installer.downloaded') : undefined,
           primaryActions,
-          // No empty «…» menu for downloaded rows. / 已下载行不传空菜单。
           menuActions: undefined,
-          // Whole row must not start downloads or other side effects.
-          // 整行不得发起下载或其他副作用。
           onOpen: undefined,
         };
       });
@@ -436,32 +418,36 @@ export function PackageTable({
 
   const catalogTestId =
     type === 'online' ? 'package-online-catalog' : 'package-local-catalog';
-
-  // 卡片视图改用 Apple 轮播，避免平铺网格；默认仍是表格。
-  // Card view uses the Apple carousel instead of a flat grid; table remains the default.
-  if (viewMode === 'card') {
-    return (
-      <PackageCardCarousel
-        items={items}
-        loading={Boolean(loading)}
-        error={error}
-        empty={empty}
-        data-testid={catalogTestId}
-      />
-    );
-  }
+  const morph = useViewMorph(catalogTestId, viewMode);
 
   return (
-    <MarketplaceMorphCatalog
-      items={items}
-      viewMode='table'
-      loading={Boolean(loading)}
-      error={error}
-      empty={empty}
-      selection={selection}
-      bulkActions={bulkActions}
-      bulkHint={bulkHint}
-      data-testid={catalogTestId}
-    />
+    <motion.div
+      key={viewMode}
+      initial={morph.fadeInitial}
+      animate={morph.fadeAnimate}
+      transition={morph.fadeTransition}
+    >
+      {viewMode === 'card' ? (
+        <PackageCardCarousel
+          items={items}
+          loading={Boolean(loading)}
+          error={error}
+          empty={empty}
+          data-testid={catalogTestId}
+        />
+      ) : (
+        <MarketplaceMorphCatalog
+          items={items}
+          viewMode='table'
+          loading={Boolean(loading)}
+          error={error}
+          empty={empty}
+          selection={selection}
+          bulkActions={bulkActions}
+          bulkHint={bulkHint}
+          data-testid={catalogTestId}
+        />
+      )}
+    </motion.div>
   );
 }

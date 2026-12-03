@@ -6421,6 +6421,7 @@
     "analysisStatusRunning": "Running",
     "analysisStatusSuccess": "Done",
     "analysisNodeSaveMode": "{name} SaveMode preview",
+    "analysisSaveModeTables": "SaveMode {checked}/{total} tables",
     "dagAnalysisProgressTitle": "Parsing DAG",
     "dagAnalysisCancelled": "DAG parsing cancelled",
     "waitForActiveRun": "Please wait for the current run or preview to finish, or cancel it first",

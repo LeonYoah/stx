@@ -6421,6 +6421,7 @@
     "analysisStatusRunning": "进行中",
     "analysisStatusSuccess": "已完成",
     "analysisNodeSaveMode": "{name} SaveMode 预览",
+    "analysisSaveModeTables": "SaveMode {checked}/{total} 张表",
     "dagAnalysisProgressTitle": "正在解析 DAG",
     "dagAnalysisCancelled": "已取消 DAG 解析",
     "waitForActiveRun": "请先等待当前运行或预览结束，或先取消它",

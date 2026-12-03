@@ -68,8 +68,46 @@ describe('StudioAnalysisProgress', () => {
     expect(summarizeAnalysisNodes(buildNodes())).toEqual({
       done: 3,
       total: 16,
-      tableTotal: 160,
+      tableTotal: 80,
       tableChecked: 55,
+      tablePhase: 'schema',
+    });
+  });
+
+  it('switches table progress to the SaveMode phase instead of adding both phases', () => {
+    const nodes: SyncValidationCheck[] = [
+      {
+        node_id: 'source-0',
+        kind: 'source',
+        connector_type: 'Source[0]-Jdbc',
+        status: 'success',
+        message: '',
+        table_total: 45,
+        table_checked: 45,
+      },
+      {
+        node_id: 'sink-0',
+        kind: 'sink',
+        connector_type: 'Sink[0]-Jdbc',
+        status: 'success',
+        message: '',
+      },
+      {
+        node_id: 'savemode-0',
+        kind: 'savemode',
+        connector_type: 'Sink[0]-Jdbc',
+        status: 'running',
+        message: '',
+        table_total: 45,
+        table_checked: 40,
+      },
+    ];
+    expect(summarizeAnalysisNodes(nodes)).toEqual({
+      done: 2,
+      total: 3,
+      tableTotal: 45,
+      tableChecked: 40,
+      tablePhase: 'savemode',
     });
   });
 
@@ -86,7 +124,7 @@ describe('StudioAnalysisProgress', () => {
     const bar = screen.getByTestId('studio-analysis-progress');
     expect(bar.className).toContain('h-10');
     expect(within(bar).getByText('3/16 个节点')).toBeTruthy();
-    expect(within(bar).getByText('55/160 张表')).toBeTruthy();
+    expect(within(bar).getByText('55/80 张表')).toBeTruthy();
     expect(within(bar).getByText('已等待 12 秒')).toBeTruthy();
     expect(screen.queryByTestId('studio-analysis-progress-nodes')).toBeNull();
 

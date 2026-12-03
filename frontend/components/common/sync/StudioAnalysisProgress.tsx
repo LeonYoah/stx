@@ -110,6 +110,13 @@ function nodeTableChecked(node: SyncValidationCheck): number {
 
 export function summarizeAnalysisNodes(nodes: SyncValidationCheck[]) {
   let done = 0;
+  const saveModeNodes = nodes.filter((node) => node.kind === 'savemode');
+  const saveModeStarted = saveModeNodes.some(
+    (node) => resolveAnalysisNodeTone(node.status) !== 'pending',
+  );
+  const tablePhase: 'schema' | 'savemode' = saveModeStarted
+    ? 'savemode'
+    : 'schema';
   let tableTotal = 0;
   let tableChecked = 0;
   for (const node of nodes) {
@@ -117,10 +124,13 @@ export function summarizeAnalysisNodes(nodes: SyncValidationCheck[]) {
     if (tone !== 'pending' && tone !== 'running') {
       done += 1;
     }
+    if ((node.kind === 'savemode') !== saveModeStarted) {
+      continue;
+    }
     tableTotal += node.table_total ?? 0;
     tableChecked += nodeTableChecked(node);
   }
-  return {done, total: nodes.length, tableTotal, tableChecked};
+  return {done, total: nodes.length, tableTotal, tableChecked, tablePhase};
 }
 
 function NodeRow({
@@ -220,10 +230,12 @@ export function StudioAnalysisProgress({
       )}
       {summary.tableTotal > 0 ? (
         <span className='hidden shrink-0 whitespace-nowrap text-xs tabular-nums text-muted-foreground sm:inline'>
-          {t('connectionTestTables', {
-            checked: summary.tableChecked,
-            total: summary.tableTotal,
-          })}
+          {t(
+            summary.tablePhase === 'savemode'
+              ? 'analysisSaveModeTables'
+              : 'connectionTestTables',
+            {checked: summary.tableChecked, total: summary.tableTotal},
+          )}
         </span>
       ) : null}
       <Progress

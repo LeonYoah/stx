@@ -236,6 +236,7 @@ class ConnectionProbeSupport {
         private final CompletableFuture<Void> done;
         private final long deadlineNanos;
         private final int timeoutMillis;
+        private volatile boolean expired;
 
         private ProbeHandle(
                 Map<String, Object> base,
@@ -269,8 +270,32 @@ class ConnectionProbeSupport {
             future.cancel(true);
         }
 
-        boolean isSettled() {
-            return future.isDone() || System.nanoTime() >= deadlineNanos;
+        boolean waitUntilSettled(long sliceMillis) {
+            if (future.isDone()) {
+                return true;
+            }
+            long remaining = deadlineNanos - System.nanoTime();
+            if (remaining <= 0) {
+                expired = true;
+                return true;
+            }
+            try {
+                future.get(
+                        Math.min(remaining, TimeUnit.MILLISECONDS.toNanos(sliceMillis)),
+                        TimeUnit.NANOSECONDS);
+                return true;
+            } catch (TimeoutException e) {
+                if (deadlineNanos - System.nanoTime() <= 0) {
+                    expired = true;
+                    return true;
+                }
+                return false;
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return true;
+            } catch (ExecutionException | java.util.concurrent.CancellationException e) {
+                return true;
+            }
         }
 
         /** 带节点元信息的基础结果副本。 Copy of the base result with node metadata. */
@@ -283,6 +308,10 @@ class ConnectionProbeSupport {
          * and returns a failed result.
          */
         Map<String, Object> await() {
+            if (expired) {
+                future.cancel(true);
+                return timeoutResult(base, timeoutMillis);
+            }
             long remaining = deadlineNanos - System.nanoTime();
             try {
                 Map<String, Object> result =

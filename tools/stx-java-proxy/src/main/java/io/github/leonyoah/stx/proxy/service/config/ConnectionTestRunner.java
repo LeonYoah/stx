@@ -199,14 +199,17 @@ final class ConnectionTestRunner {
             if (listener.isCancelled()) {
                 return false;
             }
-            if (handles.stream().allMatch(ConnectionProbeSupport.ProbeHandle::isSettled)) {
-                return true;
+            boolean settled = true;
+            for (ConnectionProbeSupport.ProbeHandle handle : handles) {
+                if (!handle.waitUntilSettled(CANCEL_POLL_MILLIS)) {
+                    settled = false;
+                }
             }
-            try {
-                Thread.sleep(CANCEL_POLL_MILLIS);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
+            if (Thread.currentThread().isInterrupted()) {
                 return false;
+            }
+            if (settled) {
+                return true;
             }
         }
     }

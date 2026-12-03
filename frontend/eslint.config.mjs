@@ -63,6 +63,11 @@ const baseRestrictedSyntaxRules = [
       '禁止对 t() 的第一个 key 参数使用 as never：请使用静态键映射或 t.has() 校验。',
   },
   {
+    selector: "ImportDeclaration[source.value='@/components/ui/tabs']",
+    message:
+      '禁止引入旧版 @/components/ui/tabs：标准页签统一使用 @/components/arc/tabs/tabs，SegmentedControl 驱动的多面板切换统一搭配 @/components/common/layout 的 SegmentedPanelTransition。',
+  },
+  {
     selector:
       "Program:has(ImportSpecifier[imported.name='DetailHost']) ImportDeclaration[source.value=/sortable-data-table/]",
     message:

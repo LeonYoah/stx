@@ -34,7 +34,7 @@ import {
   Card,
   CardContent,
 } from '@/components/ui/card';
-import {Tabs, TabsContent, TabsList, TabsTrigger} from '@/components/ui/tabs';
+import {Tabs, TabsContent, TabsList, TabsTrigger} from '@/components/arc/tabs/tabs';
 import {
   Select,
   SelectContent,
@@ -2543,9 +2543,9 @@ export function PluginMain() {
               <Tabs
                 value={activeBatchProfileTab}
                 onValueChange={setActiveBatchProfileTab}
-                className='w-full'
+                className='arc-compact w-full overflow-x-clip'
               >
-                <TabsList className='w-full flex flex-wrap h-auto justify-start'>
+                <TabsList>
                   {batchProfilePlugins.map((plugin) => (
                     <TabsTrigger key={plugin.name} value={plugin.name}>
                       {plugin.display_name || plugin.name}

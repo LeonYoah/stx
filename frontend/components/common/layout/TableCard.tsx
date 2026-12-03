@@ -18,23 +18,17 @@
 'use client';
 
 import {useEffect, useRef, useState, type ReactNode} from 'react';
-import {motion, useReducedMotion} from 'motion/react';
 import {useTranslations} from 'next-intl';
 import {Button} from '@/components/arc/button/button';
 import {Pagination} from '@/components/ui/pagination';
 import {cn} from '@/lib/utils';
+import layout from './list-detail.module.css';
 import {TableLoadingBar} from './TableLoadingBar';
 import {TableSkeletonRows} from './TableSkeletonRows';
 import {TruncatedText} from './TruncatedText';
 
 const SKELETON_DELAY_MS = 300;
 const SKELETON_MIN_STAY_MS = 500;
-const TABLE_SLOT_FADE_TRANSITION = {
-  type: 'tween' as const,
-  duration: 0.16,
-  ease: [0.22, 1, 0.36, 1] as const,
-};
-const TABLE_SLOT_INSTANT_TRANSITION = {duration: 0.01};
 
 function useSkeletonVisible(loading: boolean, hasData: boolean): boolean {
   const wantSkeleton = loading && !hasData;
@@ -96,7 +90,6 @@ export function TableCard({
   children,
 }: TableCardProps) {
   const t = useTranslations('monitoring');
-  const reduceMotion = useReducedMotion() ?? false;
   const skeletonVisible = useSkeletonVisible(loading, hasData);
   const slotKey = skeletonVisible
     ? 'skeleton'
@@ -115,11 +108,7 @@ export function TableCard({
     }
   }
 
-  const slotInitial =
-    hasSlotChanged && !reduceMotion ? {opacity: 0} : false;
-  const slotTransition = reduceMotion
-    ? TABLE_SLOT_INSTANT_TRANSITION
-    : TABLE_SLOT_FADE_TRANSITION;
+  const slotFadeClass = hasSlotChanged ? layout.tableSlotFade : undefined;
 
   return (
     <div
@@ -133,12 +122,9 @@ export function TableCard({
     >
       <TableLoadingBar loading={loading && hasData} />
       {skeletonVisible ? (
-        <motion.div
+        <div
           key='skeleton'
-          initial={slotInitial}
-          animate={{opacity: 1}}
-          transition={slotTransition}
-          className='min-h-0 flex-1 overflow-hidden px-3 py-2'
+          className={cn('min-h-0 flex-1 overflow-hidden px-3 py-2', slotFadeClass)}
         >
           <table className='w-full table-fixed'>
             <tbody>
@@ -148,14 +134,11 @@ export function TableCard({
               />
             </tbody>
           </table>
-        </motion.div>
+        </div>
       ) : hasData ? (
-        <motion.div
+        <div
           key='data'
-          initial={slotInitial}
-          animate={{opacity: 1}}
-          transition={slotTransition}
-          className={cn('flex min-h-0 flex-1 flex-col', bodyClassName)}
+          className={cn('flex min-h-0 flex-1 flex-col', bodyClassName, slotFadeClass)}
         >
           {error ? (
             <div
@@ -176,14 +159,14 @@ export function TableCard({
             </div>
           ) : null}
           {children}
-        </motion.div>
+        </div>
       ) : error ? (
-        <motion.div
+        <div
           key='error'
-          initial={slotInitial}
-          animate={{opacity: 1}}
-          transition={slotTransition}
-          className='flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-6'
+          className={cn(
+            'flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-6',
+            slotFadeClass,
+          )}
           role='alert'
         >
           <span className='max-w-md text-center text-sm text-destructive'>
@@ -199,17 +182,14 @@ export function TableCard({
               {t('retry')}
             </Button>
           ) : null}
-        </motion.div>
+        </div>
       ) : (
-        <motion.div
+        <div
           key='empty'
-          initial={slotInitial}
-          animate={{opacity: 1}}
-          transition={slotTransition}
-          className='flex min-h-0 flex-1 items-center justify-center'
+          className={cn('flex min-h-0 flex-1 items-center justify-center', slotFadeClass)}
         >
           {empty}
-        </motion.div>
+        </div>
       )}
       {pagination ? (
         <div

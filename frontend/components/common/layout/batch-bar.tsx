@@ -19,20 +19,11 @@
 
 import {useCallback, useMemo, useState} from 'react';
 import type {ReactNode} from 'react';
-import {motion, useReducedMotion} from 'motion/react';
 import {useTranslations} from 'next-intl';
 import {X} from 'lucide-react';
 import {cn} from '@/lib/utils';
 import {Button} from '@/components/arc/button/button';
 import layout from './list-detail.module.css';
-
-const BATCH_BAR_ENTER_TRANSITION = {
-  type: 'tween' as const,
-  duration: 0.18,
-  ease: [0.22, 1, 0.36, 1] as const,
-};
-
-const BATCH_BAR_INSTANT_TRANSITION = {duration: 0.01};
 
 export function mergeIdsIntoSelection<T>(
   current: ReadonlySet<T>,
@@ -118,7 +109,6 @@ export function BatchBar({
   placement = 'footer',
 }: BatchBarProps) {
   const t = useTranslations('common');
-  const reduceMotion = useReducedMotion() ?? false;
   if (selectedCount <= 0 && !result) {
     return null;
   }
@@ -130,17 +120,10 @@ export function BatchBar({
         placement === 'viewport' && layout.batchBarWrapViewport,
       )}
     >
-      <motion.div
-        className={layout.batchBar}
+      <div
+        className={cn(layout.batchBar, layout.batchBarEnter)}
         role='status'
         data-testid={testId}
-        initial={reduceMotion ? false : {opacity: 0, y: 12, scale: 0.98}}
-        animate={{opacity: 1, y: 0, scale: 1}}
-        transition={
-          reduceMotion
-            ? BATCH_BAR_INSTANT_TRANSITION
-            : BATCH_BAR_ENTER_TRANSITION
-        }
       >
         {selectedCount > 0 ? (
           <span>
@@ -161,7 +144,7 @@ export function BatchBar({
         >
           <X className='size-4' aria-hidden />
         </Button>
-      </motion.div>
+      </div>
     </div>
   );
 }

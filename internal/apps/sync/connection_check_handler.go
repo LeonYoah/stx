@@ -56,7 +56,7 @@ func (h *Handler) StartTaskConnectionTest(c *gin.Context) {
 			return
 		}
 	}
-	snapshot, err := h.service.StartTaskConnectionTestForActor(c.Request.Context(), currentExecutionActor(c), id, req.Draft)
+	snapshot, err := h.service.StartTaskConnectionTestForActor(c.Request.Context(), currentExecutionActor(c), id, req.Draft, syncExecutionRequest(c, req))
 	if err != nil {
 		c.JSON(h.getStatusCodeForError(err), ConnectionTestResponse{ErrorMsg: err.Error()})
 		return
@@ -90,7 +90,7 @@ func (h *Handler) GetConnectionTest(c *gin.Context) {
 // @Failure 404 {object} ConnectionTestResponse
 // @Router /api/v1/sync/connection-tests/{testId}/cancel [post]
 func (h *Handler) CancelConnectionTest(c *gin.Context) {
-	snapshot, err := h.service.CancelConnectionTestForActor(currentExecutionActor(c), c.Param("testId"))
+	snapshot, err := h.service.CancelConnectionTestForActor(c.Request.Context(), currentExecutionActor(c), c.Param("testId"))
 	if err != nil {
 		c.JSON(h.getStatusCodeForError(err), ConnectionTestResponse{ErrorMsg: err.Error()})
 		return

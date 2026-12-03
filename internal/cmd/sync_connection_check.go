@@ -52,11 +52,12 @@ type syncConnectionTestNode struct {
 }
 
 type syncConnectionTestSnapshot struct {
-	TestID string                   `json:"test_id"`
-	Status string                   `json:"status"`
-	Nodes  []syncConnectionTestNode `json:"nodes"`
-	Result any                      `json:"result,omitempty"`
-	Error  string                   `json:"error,omitempty"`
+	TestID      string                   `json:"test_id"`
+	ExecutionID string                   `json:"execution_id,omitempty"`
+	Status      string                   `json:"status"`
+	Nodes       []syncConnectionTestNode `json:"nodes"`
+	Result      any                      `json:"result,omitempty"`
+	Error       string                   `json:"error,omitempty"`
 }
 
 func (s syncConnectionTestSnapshot) terminal() bool {
@@ -88,6 +89,7 @@ func runSyncConnectionTest(command *cobra.Command, client *cliClient.Client, eve
 		Event:       "connection_test_started",
 		OperationID: syncConnectionTestStartOperation,
 		RequestID:   requestID,
+		ExecutionID: snapshot.ExecutionID,
 		Level:       "info",
 		Status:      snapshot.Status,
 		Message:     "connection test " + snapshot.TestID + " started",

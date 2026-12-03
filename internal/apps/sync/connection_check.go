@@ -22,6 +22,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"strings"
 	gosync "sync"
 	"time"
 
@@ -40,6 +41,11 @@ const (
 )
 
 const (
+	syncConnectionTestExecutionModule = "sync_connection_test"
+	syncConnectionTestOperationID     = "sync.task.connection-test.start"
+)
+
+const (
 	connectionTestMaxDuration = 10 * time.Minute
 	connectionTestRetention   = 10 * time.Minute
 )
@@ -49,14 +55,15 @@ func (s ConnectionTestStatus) Terminal() bool {
 }
 
 type ConnectionTestSnapshot struct {
-	TestID     string               `json:"test_id"`
-	TaskID     uint                 `json:"task_id"`
-	Status     ConnectionTestStatus `json:"status"`
-	StartedAt  time.Time            `json:"started_at"`
-	FinishedAt *time.Time           `json:"finished_at,omitempty"`
-	Nodes      []ValidateCheck      `json:"nodes"`
-	Result     *ValidateResult      `json:"result,omitempty"`
-	Error      string               `json:"error,omitempty"`
+	TestID      string               `json:"test_id"`
+	TaskID      uint                 `json:"task_id"`
+	ExecutionID string               `json:"execution_id,omitempty"`
+	Status      ConnectionTestStatus `json:"status"`
+	StartedAt   time.Time            `json:"started_at"`
+	FinishedAt  *time.Time           `json:"finished_at,omitempty"`
+	Nodes       []ValidateCheck      `json:"nodes"`
+	Result      *ValidateResult      `json:"result,omitempty"`
+	Error       string               `json:"error,omitempty"`
 }
 
 type connectionTestRun struct {
@@ -149,6 +156,16 @@ func (r *connectionTestRegistry) get(testID string, actor executionapp.Actor) (C
 		return ConnectionTestSnapshot{}, err
 	}
 	return cloneConnectionTestSnapshot(run.snapshot), nil
+}
+
+func (r *connectionTestRegistry) snapshot(testID string) (ConnectionTestSnapshot, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	run, ok := r.runs[testID]
+	if !ok {
+		return ConnectionTestSnapshot{}, false
+	}
+	return cloneConnectionTestSnapshot(run.snapshot), true
 }
 
 func (r *connectionTestRegistry) update(testID string, mutate func(*ConnectionTestSnapshot)) {
@@ -252,7 +269,7 @@ func applyConnectionTestEvent(snapshot *ConnectionTestSnapshot, event ConfigTool
 	}
 }
 
-func (s *Service) StartTaskConnectionTestForActor(ctx context.Context, actor executionapp.Actor, id uint, draft *TaskDraftPayload) (*ConnectionTestSnapshot, error) {
+func (s *Service) StartTaskConnectionTestForActor(ctx context.Context, actor executionapp.Actor, id uint, draft *TaskDraftPayload, request ExecutionRequest) (*ConnectionTestSnapshot, error) {
 	task, err := s.repo.GetTaskByID(ctx, id)
 	if err != nil {
 		return nil, err
@@ -265,13 +282,27 @@ func (s *Service) StartTaskConnectionTestForActor(ctx context.Context, actor exe
 		return nil, err
 	}
 	registry := s.connectionTestRegistry()
-	runCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), connectionTestMaxDuration)
+	backgroundCtx := context.WithoutCancel(ctx)
+	runCtx, cancel := context.WithTimeout(backgroundCtx, connectionTestMaxDuration)
 	snapshot := registry.create(id, actor.UserID, cancel)
 	testID := snapshot.TestID
+	executionID, err := s.startConnectionTestExecution(ctx, actor, testID, request)
+	if err != nil {
+		cancel()
+		registry.finish(testID, nil, err, false)
+		return nil, err
+	}
+	if executionID != "" {
+		registry.update(testID, func(item *ConnectionTestSnapshot) {
+			item.ExecutionID = executionID
+		})
+		snapshot.ExecutionID = executionID
+	}
 	if prepared.earlyResult != nil {
 		cancel()
 		registry.finish(testID, prepared.earlyResult, nil, false)
 		final, err := registry.get(testID, actor)
+		s.finishConnectionTestExecution(backgroundCtx, final, false)
 		return &final, err
 	}
 	go func() {
@@ -286,8 +317,93 @@ func (s *Service) StartTaskConnectionTestForActor(ctx context.Context, actor exe
 			result = prepared.result(validateResp)
 		}
 		registry.finish(testID, result, runErr, errors.Is(runCtx.Err(), context.Canceled))
+		if final, ok := registry.snapshot(testID); ok {
+			s.finishConnectionTestExecution(backgroundCtx, final, errors.Is(runCtx.Err(), context.DeadlineExceeded))
+		}
 	}()
 	return &snapshot, nil
+}
+
+func (s *Service) startConnectionTestExecution(ctx context.Context, actor executionapp.Actor, testID string, request ExecutionRequest) (string, error) {
+	if s.executionService == nil {
+		return "", nil
+	}
+	item, _, err := s.executionService.Create(ctx, executionapp.CreateInput{
+		OperationID: syncConnectionTestOperationID,
+		OwnerUserID: actor.UserID,
+		ActorType:   executionActorType(uint(actor.UserID)),
+		Module:      syncConnectionTestExecutionModule,
+		ModuleRef:   testID,
+		RequestID:   strings.TrimSpace(request.RequestID),
+		RequestHash: strings.TrimSpace(request.RequestHash),
+		RiskLevel:   executionapp.RiskLevelR0,
+		Status:      executionapp.StatusPending,
+		Cancellable: true,
+		ClientType:  strings.TrimSpace(request.ClientType),
+	})
+	if err != nil {
+		return "", err
+	}
+	if err := s.executionService.Transition(ctx, item.ExecutionID, executionapp.StatusPending, executionapp.StatusRunning, nil); err != nil {
+		return "", err
+	}
+	return item.ExecutionID, nil
+}
+
+func (s *Service) finishConnectionTestExecution(ctx context.Context, snapshot ConnectionTestSnapshot, timedOut bool) {
+	if s.executionService == nil || snapshot.ExecutionID == "" {
+		return
+	}
+	item, err := s.executionService.Get(ctx, executionapp.Actor{IsAdmin: true}, snapshot.ExecutionID)
+	if err != nil || executionapp.IsTerminal(item.Status) {
+		return
+	}
+	target := executionapp.StatusSucceeded
+	updates := map[string]any{"cancellable": false}
+	switch snapshot.Status {
+	case ConnectionTestStatusCancelled:
+		target = executionapp.StatusCancelled
+	case ConnectionTestStatusFailed:
+		target = executionapp.StatusFailed
+		if timedOut {
+			target = executionapp.StatusTimedOut
+		}
+		updates["error_code"] = "connection_test_failed"
+		updates["error_message"] = audit.RedactText(snapshot.Error)
+	}
+	from := item.Status
+	if target == executionapp.StatusCancelled && from == executionapp.StatusRunning {
+		if err := s.executionService.Transition(ctx, item.ExecutionID, from, executionapp.StatusCancelRequested, nil); err != nil {
+			return
+		}
+		from = executionapp.StatusCancelRequested
+	}
+	if target == executionapp.StatusTimedOut && from != executionapp.StatusRunning {
+		target = executionapp.StatusFailed
+	}
+	_ = s.executionService.Transition(ctx, item.ExecutionID, from, target, updates)
+}
+
+type connectionTestCancellationProvider struct {
+	service *Service
+}
+
+func (s *Service) ConnectionTestCancellationProvider() executionapp.CancellationProvider {
+	return connectionTestCancellationProvider{service: s}
+}
+
+func (p connectionTestCancellationProvider) RequestCancel(_ context.Context, item *executionapp.Execution, _ executionapp.Actor) (executionapp.CancelResult, error) {
+	if item == nil {
+		return executionapp.CancelResult{}, ErrConnectionTestNotFound
+	}
+	snapshot, err := p.service.connectionTestRegistry().requestCancel(item.ModuleRef, executionapp.Actor{IsAdmin: true})
+	if err != nil {
+		return executionapp.CancelResult{}, err
+	}
+	if snapshot.Status.Terminal() {
+		return executionapp.CancelResult{Status: executionapp.StatusCancelRequested, Cancellable: false}, nil
+	}
+	return executionapp.CancelResult{Status: executionapp.StatusCancelRequested, Cancellable: true}, nil
 }
 
 func (r *connectionTestRegistry) finish(testID string, result *ValidateResult, runErr error, cancelled bool) {
@@ -321,8 +437,23 @@ func (s *Service) GetConnectionTestForActor(actor executionapp.Actor, testID str
 	return &snapshot, nil
 }
 
-func (s *Service) CancelConnectionTestForActor(actor executionapp.Actor, testID string) (*ConnectionTestSnapshot, error) {
-	snapshot, err := s.connectionTestRegistry().requestCancel(testID, actor)
+func (s *Service) CancelConnectionTestForActor(ctx context.Context, actor executionapp.Actor, testID string) (*ConnectionTestSnapshot, error) {
+	registry := s.connectionTestRegistry()
+	current, err := registry.get(testID, actor)
+	if err != nil {
+		return nil, err
+	}
+	if s.executionService != nil && current.ExecutionID != "" && !current.Status.Terminal() {
+		if _, err := s.executionService.Cancel(ctx, actor, current.ExecutionID); err != nil {
+			return nil, err
+		}
+		snapshot, err := registry.get(testID, actor)
+		if err != nil {
+			return nil, err
+		}
+		return &snapshot, nil
+	}
+	snapshot, err := registry.requestCancel(testID, actor)
 	if err != nil {
 		return nil, err
 	}

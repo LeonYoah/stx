@@ -14633,6 +14633,9 @@ const docTemplate = `{
                 "error": {
                     "type": "string"
                 },
+                "execution_id": {
+                    "type": "string"
+                },
                 "finished_at": {
                     "type": "string"
                 },

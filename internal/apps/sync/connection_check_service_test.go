@@ -71,7 +71,7 @@ func TestStartTaskConnectionTestStreamsProgressAndResult(t *testing.T) {
 	service.SetConfigToolResolver(&stubConfigToolResolver{endpoint: "http://127.0.0.1:18080"})
 	owner := executionapp.Actor{UserID: 1}
 
-	started, err := service.StartTaskConnectionTestForActor(context.Background(), owner, file.ID, nil)
+	started, err := service.StartTaskConnectionTestForActor(context.Background(), owner, file.ID, nil, ExecutionRequest{})
 	if err != nil {
 		t.Fatalf("start connection test failed: %v", err)
 	}
@@ -103,7 +103,7 @@ func TestCancelConnectionTestStopsRunningProbe(t *testing.T) {
 	service.SetConfigToolResolver(&stubConfigToolResolver{endpoint: "http://127.0.0.1:18080"})
 	owner := executionapp.Actor{UserID: 1}
 
-	started, err := service.StartTaskConnectionTestForActor(context.Background(), owner, file.ID, nil)
+	started, err := service.StartTaskConnectionTestForActor(context.Background(), owner, file.ID, nil, ExecutionRequest{})
 	if err != nil {
 		t.Fatalf("start connection test failed: %v", err)
 	}
@@ -112,10 +112,10 @@ func TestCancelConnectionTestStopsRunningProbe(t *testing.T) {
 		t.Fatalf("subscribe failed: %v", err)
 	}
 	defer unsubscribe()
-	if _, err := service.CancelConnectionTestForActor(executionapp.Actor{UserID: 2}, started.TestID); !errors.Is(err, ErrConnectionTestNotFound) {
+	if _, err := service.CancelConnectionTestForActor(context.Background(), executionapp.Actor{UserID: 2}, started.TestID); !errors.Is(err, ErrConnectionTestNotFound) {
 		t.Fatalf("expected other users to be denied, got %v", err)
 	}
-	if _, err := service.CancelConnectionTestForActor(owner, started.TestID); err != nil {
+	if _, err := service.CancelConnectionTestForActor(context.Background(), owner, started.TestID); err != nil {
 		t.Fatalf("cancel failed: %v", err)
 	}
 	final := waitConnectionTestTerminal(t, service, owner, started.TestID)
@@ -134,7 +134,7 @@ func TestCancelConnectionTestStopsRunningProbe(t *testing.T) {
 func TestStartTaskConnectionTestRejectsReadOnlyUser(t *testing.T) {
 	service := newTestSyncService(t)
 	file := createConnectionTestFile(t, service)
-	if _, err := service.StartTaskConnectionTestForActor(context.Background(), executionapp.Actor{UserID: 99}, file.ID, nil); !errors.Is(err, ErrTaskReadOnly) {
+	if _, err := service.StartTaskConnectionTestForActor(context.Background(), executionapp.Actor{UserID: 99}, file.ID, nil, ExecutionRequest{}); !errors.Is(err, ErrTaskReadOnly) {
 		t.Fatalf("expected read-only error, got %v", err)
 	}
 }

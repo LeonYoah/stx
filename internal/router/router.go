@@ -833,6 +833,7 @@ func Serve() {
 			syncService.SetDefaultRetentionDaysProvider(retentionService.DefaultDays)
 			syncService.SetExecutionService(executionService)
 			executionProviders.Register("sync", syncService)
+			executionProviders.Register("sync_connection_test", syncService.ConnectionTestCancellationProvider())
 			syncEngineClient := syncapp.NewSeaTunnelEngineClient()
 			syncService.SetEngineClient(syncEngineClient)
 			syncService.SetApplicationClusterProvider(clusterService)

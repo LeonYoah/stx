@@ -545,6 +545,7 @@ export type SyncConnectionTestStatus =
 export interface SyncConnectionTestSnapshot {
   test_id: string;
   task_id: number;
+  execution_id?: string;
   status: SyncConnectionTestStatus;
   started_at: string;
   finished_at?: string;

@@ -374,7 +374,10 @@ export function ValidationResultPanel({result}: {result: SyncValidateResult | nu
                         ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300'
                         : check.status === 'failed'
                           ? 'border-red-200 bg-red-50 text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300'
-                          : 'border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-500/30 dark:bg-slate-500/10 dark:text-slate-300',
+                          : check.status === 'incomplete' ||
+                              check.severity === 'warning'
+                            ? 'border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300'
+                            : 'border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-500/30 dark:bg-slate-500/10 dark:text-slate-300',
                     )}
                   >
                     {check.status}
@@ -388,6 +391,25 @@ export function ValidationResultPanel({result}: {result: SyncValidateResult | nu
                 <div className='mt-2 text-xs text-muted-foreground'>
                   {check.message}
                 </div>
+                {check.table_total || check.duration_ms ? (
+                  <div className='mt-1 flex flex-wrap gap-x-3 text-[11px] tabular-nums text-muted-foreground'>
+                    {check.table_total ? (
+                      <span className='whitespace-nowrap'>
+                        {t('connectionTestTables', {
+                          checked: check.table_verified ?? 0,
+                          total: check.table_total,
+                        })}
+                      </span>
+                    ) : null}
+                    {check.duration_ms ? (
+                      <span className='whitespace-nowrap'>
+                        {t('connectionTestDuration', {
+                          seconds: (check.duration_ms / 1000).toFixed(1),
+                        })}
+                      </span>
+                    ) : null}
+                  </div>
+                ) : null}
               </div>
             ))}
           </div>

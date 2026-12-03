@@ -115,6 +115,7 @@ import type {
   SyncTaskTreeNode,
   SyncTaskVersion,
   SyncValidateResult,
+  SyncConnectionTestSnapshot,
 } from '@/lib/services/sync';
 import {Badge} from '@/components/ui/badge';
 import {Button} from '@/components/ui/button';
@@ -217,6 +218,7 @@ import {
   StudioActionErrorDialog,
   StudioErrorDiagnosticsView,
 } from './StudioDialogs';
+import {ConnectionTestProgress} from './ConnectionTestProgress';
 import {
   TreeView,
 } from './TreeView';
@@ -516,6 +518,30 @@ export function DataSyncStudio() {
   const [loading, setLoading] = useState(true);
   const [actionPending, setActionPending] = useState<PendingActionKind | null>(
     null,
+  );
+  const [connectionTest, setConnectionTest] =
+    useState<SyncConnectionTestSnapshot | null>(null);
+  const [connectionTestElapsed, setConnectionTestElapsed] = useState(0);
+  const connectionTestSourceRef = useRef<EventSource | null>(null);
+  const connectionTestStartedAtRef = useRef(0);
+  const connectionTestRunning = actionPending === 'test_connections';
+  useEffect(() => {
+    if (!connectionTestRunning) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setConnectionTestElapsed(
+        Math.floor((Date.now() - connectionTestStartedAtRef.current) / 1000),
+      );
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [connectionTestRunning]);
+  useEffect(
+    () => () => {
+      connectionTestSourceRef.current?.close();
+      connectionTestSourceRef.current = null;
+    },
+    [],
   );
   const [previewRunDialog, setPreviewRunDialog] =
     useState<PreviewRunDialogState>({
@@ -3845,33 +3871,131 @@ export function DataSyncStudio() {
       return;
     }
     setActionPending('test_connections');
+    connectionTestStartedAtRef.current = Date.now();
+    setConnectionTestElapsed(0);
+    setConnectionTest(null);
     try {
-      const result = await services.sync.testConnections(actionContext.taskId, {
-        draft: actionContext.draft,
-      });
-      setValidationTitle(t('testConnections'));
-      setValidationResult(result);
-      setValidationOpen(true);
-      if (result.valid) {
-        toast.success(t('connectionsPassed'));
-      }
-    } catch (error) {
-      const uiError = formatSyncUserFacingError(
-        error,
-        t('testConnectionsFailedTitle'),
-        t,
+      const started = await services.sync.startConnectionTest(
+        actionContext.taskId,
+        {draft: actionContext.draft},
       );
-      setValidationTitle(uiError.title);
-      setValidationResult({
-        valid: false,
-        errors: [uiError.description],
-        warnings: [],
-        summary: uiError.title,
-      });
-      setValidationOpen(true);
-    } finally {
-      setActionPending((current) =>
-        current === 'test_connections' ? null : current,
+      setConnectionTest(started);
+      if (isConnectionTestTerminal(started.status)) {
+        finishConnectionTest(started);
+        return;
+      }
+      subscribeConnectionTest(started.test_id);
+    } catch (error) {
+      showConnectionTestError(error);
+      endConnectionTest();
+    }
+  };
+
+  const isConnectionTestTerminal = (status: string) =>
+    status === 'succeeded' || status === 'failed' || status === 'cancelled';
+
+  const endConnectionTest = () => {
+    connectionTestSourceRef.current?.close();
+    connectionTestSourceRef.current = null;
+    setConnectionTest(null);
+    setActionPending((current) =>
+      current === 'test_connections' ? null : current,
+    );
+  };
+
+  const showConnectionTestError = (error: unknown) => {
+    const uiError = formatSyncUserFacingError(
+      error,
+      t('testConnectionsFailedTitle'),
+      t,
+    );
+    setValidationTitle(uiError.title);
+    setValidationResult({
+      valid: false,
+      errors: [uiError.description],
+      warnings: [],
+      summary: uiError.title,
+    });
+    setValidationOpen(true);
+  };
+
+  const finishConnectionTest = (snapshot: SyncConnectionTestSnapshot) => {
+    endConnectionTest();
+    if (snapshot.status === 'cancelled') {
+      toast.info(t('connectionTestCancelled'));
+      return;
+    }
+    if (!snapshot.result) {
+      showConnectionTestError(
+        new Error(snapshot.error || t('testConnectionsFailedTitle')),
+      );
+      return;
+    }
+    setValidationTitle(t('testConnections'));
+    setValidationResult(snapshot.result);
+    setValidationOpen(true);
+    if (snapshot.result.valid) {
+      toast.success(t('connectionsPassed'));
+    }
+  };
+
+  const subscribeConnectionTest = (testId: string) => {
+    connectionTestSourceRef.current?.close();
+    const source = new EventSource(
+      services.sync.getConnectionTestEventsUrl(testId),
+    );
+    connectionTestSourceRef.current = source;
+    source.addEventListener('snapshot', (event) => {
+      const snapshot = JSON.parse(
+        (event as MessageEvent<string>).data,
+      ) as SyncConnectionTestSnapshot;
+      if (isConnectionTestTerminal(snapshot.status)) {
+        source.close();
+        finishConnectionTest(snapshot);
+        return;
+      }
+      setConnectionTest(snapshot);
+    });
+    source.onerror = () => {
+      if (source.readyState !== EventSource.CLOSED) {
+        return;
+      }
+      if (connectionTestSourceRef.current !== source) {
+        return;
+      }
+      services.sync
+        .getConnectionTest(testId)
+        .then((snapshot) => {
+          if (isConnectionTestTerminal(snapshot.status)) {
+            finishConnectionTest(snapshot);
+            return;
+          }
+          subscribeConnectionTest(testId);
+        })
+        .catch((error: unknown) => {
+          showConnectionTestError(error);
+          endConnectionTest();
+        });
+    };
+  };
+
+  const handleCancelConnectionTest = async () => {
+    if (!connectionTest) {
+      return;
+    }
+    try {
+      const snapshot = await services.sync.cancelConnectionTest(
+        connectionTest.test_id,
+      );
+      if (isConnectionTestTerminal(snapshot.status)) {
+        finishConnectionTest(snapshot);
+        return;
+      }
+      setConnectionTest(snapshot);
+    } catch (error) {
+      toast.error(
+        formatSyncUserFacingError(error, t('testConnectionsFailedTitle'), t)
+          .description,
       );
     }
   };
@@ -5027,7 +5151,13 @@ export function DataSyncStudio() {
         </CardContent>
       </Card>
 
-      {actionPending ? (
+      {actionPending === 'test_connections' ? (
+        <ConnectionTestProgress
+          elapsedSeconds={connectionTestElapsed}
+          onCancel={() => void handleCancelConnectionTest()}
+          snapshot={connectionTest}
+        />
+      ) : actionPending ? (
         <div className='flex min-w-0 flex-wrap items-center gap-2 rounded-lg border border-primary/20 bg-primary/5 px-3 py-2 text-sm text-primary shadow-sm'>
           <Loader2 className='size-4 shrink-0 animate-spin' />
           <span className='min-w-0'>{getPendingActionLabel(t, actionPending)}</span>

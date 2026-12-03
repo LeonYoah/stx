@@ -54,6 +54,7 @@ import type {
   SyncTaskVersion,
   SyncTaskVersionListData,
   SyncValidateResult,
+  SyncConnectionTestSnapshot,
   SyncTaskActionRequest,
   SyncRecoverJobRequest,
   UpdateSyncGlobalVariableRequest,
@@ -252,6 +253,37 @@ export class SyncService extends BaseService {
       `/tasks/${taskId}/test-connections`,
       request || {},
     );
+  }
+
+  static async startConnectionTest(
+    taskId: number,
+    request?: SyncTaskActionRequest,
+  ): Promise<SyncConnectionTestSnapshot> {
+    return this.post<SyncConnectionTestSnapshot>(
+      `/tasks/${taskId}/connection-tests`,
+      request || {},
+    );
+  }
+
+  static async getConnectionTest(
+    testId: string,
+  ): Promise<SyncConnectionTestSnapshot> {
+    return this.get<SyncConnectionTestSnapshot>(
+      `/connection-tests/${encodeURIComponent(testId)}`,
+    );
+  }
+
+  static async cancelConnectionTest(
+    testId: string,
+  ): Promise<SyncConnectionTestSnapshot> {
+    return this.post<SyncConnectionTestSnapshot>(
+      `/connection-tests/${encodeURIComponent(testId)}/cancel`,
+      {},
+    );
+  }
+
+  static getConnectionTestEventsUrl(testId: string): string {
+    return `/api/v1${this.basePath}/connection-tests/${encodeURIComponent(testId)}/events/stream`;
   }
 
   static async buildDag(

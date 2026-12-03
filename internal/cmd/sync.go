@@ -572,6 +572,7 @@ func newSyncTaskValidateCommand(storeProvider authStoreProvider) *cobra.Command 
 
 func newSyncTaskTestConnectionsCommand(storeProvider authStoreProvider) *cobra.Command {
 	var namespace, configFile string
+	var eventsJSON bool
 	command := &cobra.Command{
 		Use:     "test-connections <id>",
 		Short:   "Test data source connections in a sync task",
@@ -597,17 +598,16 @@ func newSyncTaskTestConnectionsCommand(storeProvider authStoreProvider) *cobra.C
 				body = map[string]any{"draft": map[string]any{"content": string(data)}}
 			}
 
-			var data any
-			operationID := "sync.task.test-connections"
-			requestID, err := client.Request(command.Context(), http.MethodPost, fmt.Sprintf("/api/v1/sync/tasks/%d/test-connections", taskID), body, &data)
-			if err != nil {
-				return err
+			events := clioutput.NewTextEventWriter(command.ErrOrStderr())
+			if eventsJSON {
+				events = clioutput.NewEventWriter(command.ErrOrStderr())
 			}
-			return renderCommandResultWithRequestID(command, operationID, requestID, data)
+			return runSyncConnectionTest(command, client, events, taskID, body)
 		},
 	}
 	command.Flags().StringVar(&namespace, "namespace", "", "Local namespace to use")
 	command.Flags().StringVar(&configFile, "config-file", "", "Optional configuration file to test instead of saved content")
+	command.Flags().BoolVar(&eventsJSON, "events-json", false, "Emit progress as NDJSON events on stderr (default: plain human-readable text)")
 	return command
 }
 

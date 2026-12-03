@@ -74,7 +74,11 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import {ScrollArea} from '@/components/ui/scroll-area';
-import {StatPillsBar, type StatPillItem} from '@/components/common/layout';
+import {
+  StatPillsBar,
+  TruncatedText,
+  type StatPillItem,
+} from '@/components/common/layout';
 import {SaveMemoryDialog} from './SaveMemoryDialog';
 import {formatDateTz} from '@/lib/timezone';
 import {CopyButton} from '@/components/arc/copy-button/copy-button';
@@ -456,14 +460,17 @@ export function TroubleshootingMemoryCenter({
                       </Badge>
 
                       {entry.fingerprint && (
-                        <span
-                          className='inline-flex items-center gap-1 font-mono text-[10px] text-muted-foreground bg-muted/60 px-1.5 py-0.5 rounded border border-border/60 max-w-[200px] truncate'
-                          title={t('fingerprintTooltip', {
-                            fingerprint: entry.fingerprint,
-                          })}
-                        >
+                        <span className='inline-flex items-center gap-1 font-mono text-[10px] text-muted-foreground bg-muted/60 px-1.5 py-0.5 rounded border border-border/60 max-w-[200px] min-w-0'>
                           <Fingerprint className='size-2.5 shrink-0 text-primary' />
-                          <span className='truncate'>{entry.fingerprint}</span>
+                          <TruncatedText
+                            text={entry.fingerprint}
+                            tooltip={t('fingerprintTooltip', {
+                              fingerprint: entry.fingerprint,
+                            })}
+                            alwaysTooltip
+                            mono
+                            className='min-w-0'
+                          />
                         </span>
                       )}
                     </div>

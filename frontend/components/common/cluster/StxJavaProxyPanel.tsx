@@ -41,6 +41,7 @@ import {Tooltip} from '@/components/arc/tooltip/tooltip';
 import {
   SoftChip,
   TableLoadingBar,
+  TruncatedText,
   VirtualizedLogViewer,
 } from '@/components/common/layout';
 import {deriveProxyContainerMemory} from '@/lib/k8s-proxy-memory';
@@ -355,11 +356,12 @@ export function StxJavaProxyPanel({
               <dt className='text-muted-foreground'>
                 {t('cluster.stxJavaProxy.endpoint')}
               </dt>
-              <dd
-                className='truncate font-mono font-medium tabular-nums'
-                title={status?.endpoint || '-'}
-              >
-                {status?.endpoint || '-'}
+              <dd className='min-w-0'>
+                <TruncatedText
+                  text={status?.endpoint}
+                  mono
+                  className='font-medium tabular-nums'
+                />
               </dd>
             </div>
             <div className='min-w-0 space-y-1'>
@@ -374,11 +376,13 @@ export function StxJavaProxyPanel({
               <dt className='text-muted-foreground'>
                 {t('cluster.stxJavaProxy.logPath')}
               </dt>
-              <dd
-                className='truncate font-mono font-medium'
-                title={status?.log_path || '-'}
-              >
-                {status?.log_path?.trim() ? status.log_path : '-'}
+              <dd className='min-w-0'>
+                <TruncatedText
+                  text={status?.log_path}
+                  mode='path'
+                  mono
+                  className='font-medium'
+                />
               </dd>
             </div>
             <div className='min-w-0 space-y-1'>
@@ -405,15 +409,16 @@ export function StxJavaProxyPanel({
               <dt className='text-muted-foreground'>
                 {t('cluster.stxJavaProxy.jvmOpts')}
               </dt>
-              <dd
-                className='truncate font-mono font-medium'
-                title={
-                  status?.jvm_opts || t('cluster.stxJavaProxy.jvmOptsDefault')
-                }
-              >
-                {status?.jvm_opts?.trim()
-                  ? status.jvm_opts
-                  : t('cluster.stxJavaProxy.jvmOptsDefault')}
+              <dd className='min-w-0'>
+                <TruncatedText
+                  text={
+                    status?.jvm_opts?.trim()
+                      ? status.jvm_opts
+                      : t('cluster.stxJavaProxy.jvmOptsDefault')
+                  }
+                  mono
+                  className='font-medium'
+                />
               </dd>
             </div>
           </dl>
@@ -524,12 +529,12 @@ export function StxJavaProxyPanel({
           bodyClassName='flex min-h-0 flex-1 flex-col overflow-hidden p-4!'
           title={t('cluster.stxJavaProxy.viewRuntimeLog')}
           description={
-            <span
-              className='block truncate font-mono text-xs'
-              title={logResult?.log_path || status?.log_path || '-'}
-            >
-              {logResult?.log_path || status?.log_path || '-'}
-            </span>
+            <TruncatedText
+              text={logResult?.log_path || status?.log_path}
+              mode='path'
+              mono
+              className='text-xs'
+            />
           }
           data-testid='stx-java-proxy-log-dialog'
         >

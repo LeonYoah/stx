@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -32,8 +33,76 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 )
 
-// KubeconfigContextSummary 描述单个 kubeconfig 上下文的结构化摘要（不含明文秘钥）。
-// KubeconfigContextSummary describes a single kubeconfig context without exposing secrets.
+var (
+	kubeconfigWrappedFieldRe        = regexp.MustCompile(`^(\s*)(token|certificate-authority-data|client-certificate-data|client-key-data):(.*)$`)
+	kubeconfigWrappedContinuationRe = regexp.MustCompile(`^[A-Za-z0-9+/=._-]+['"]?$`)
+)
+
+func isYAMLBlockScalarIndicator(val string) bool {
+	if val == "" {
+		return false
+	}
+	return val[0] == '|' || val[0] == '>'
+}
+
+func isWrappedContinuationLine(trimmed string) bool {
+	if trimmed == "" || trimmed == "-" || trimmed == "---" || trimmed == "..." {
+		return false
+	}
+	return kubeconfigWrappedContinuationRe.MatchString(trimmed)
+}
+
+func SanitizeKubeconfig(raw string) string {
+	if raw == "" {
+		return raw
+	}
+	normalized := strings.ReplaceAll(raw, "\r\n", "\n")
+	normalized = strings.ReplaceAll(normalized, "\r", "\n")
+	lines := strings.Split(normalized, "\n")
+	out := make([]string, 0, len(lines))
+	for i := 0; i < len(lines); i++ {
+		line := lines[i]
+		m := kubeconfigWrappedFieldRe.FindStringSubmatch(line)
+		if m == nil {
+			out = append(out, line)
+			continue
+		}
+		indent, key, rest := m[1], m[2], strings.TrimSpace(m[3])
+		if isYAMLBlockScalarIndicator(rest) {
+			out = append(out, line)
+			continue
+		}
+		quotedClosed := len(rest) >= 2 && ((rest[0] == '"' && rest[len(rest)-1] == '"') || (rest[0] == '\'' && rest[len(rest)-1] == '\''))
+		if quotedClosed {
+			out = append(out, line)
+			continue
+		}
+		joined := rest
+		for i+1 < len(lines) {
+			nextTrimmed := strings.TrimSpace(lines[i+1])
+			if !isWrappedContinuationLine(nextTrimmed) {
+				break
+			}
+			joined += nextTrimmed
+			i++
+			if len(joined) >= 2 && ((joined[0] == '"' && joined[len(joined)-1] == '"') || (joined[0] == '\'' && joined[len(joined)-1] == '\'')) {
+				break
+			}
+		}
+		if joined == rest {
+			out = append(out, line)
+		} else {
+			out = append(out, indent+key+": "+joined)
+		}
+	}
+	return strings.Join(out, "\n")
+}
+
+func sanitizeInlineToken(token string) string {
+	cleaned := strings.NewReplacer("\r", "", "\n", "").Replace(token)
+	return strings.TrimSpace(cleaned)
+}
+
 type KubeconfigContextSummary struct {
 	Name                string     `json:"name"`
 	Cluster             string     `json:"cluster"`
@@ -47,8 +116,6 @@ type KubeconfigContextSummary struct {
 	CredentialKind      string     `json:"credential_kind"`
 }
 
-// KubeconfigInspectResult 返回 kubeconfig 解析与结构校验结果。
-// KubeconfigInspectResult returns kubeconfig parsing and validation findings.
 type KubeconfigInspectResult struct {
 	Valid           bool                       `json:"valid"`
 	Error           string                     `json:"error,omitempty"`
@@ -58,10 +125,8 @@ type KubeconfigInspectResult struct {
 	Warnings        []string                   `json:"warnings,omitempty"`
 }
 
-// ParseBearerTokenExpiry 解析 ServiceAccount / OIDC JWT 中的 exp 过期时间与凭据类型。
-// ParseBearerTokenExpiry parses the exp claim and credential kind from a Kubernetes bearer JWT.
 func ParseBearerTokenExpiry(token string) (*time.Time, string) {
-	trimmed := strings.TrimSpace(token)
+	trimmed := sanitizeInlineToken(token)
 	if trimmed == "" {
 		return nil, "unknown"
 	}
@@ -91,8 +156,6 @@ func ParseBearerTokenExpiry(token string) (*time.Time, string) {
 	return nil, kind
 }
 
-// ParseX509CertExpiry 从 PEM 客户端证书解析 NotAfter 到期时间。
-// ParseX509CertExpiry parses NotAfter from a PEM-encoded client certificate.
 func ParseX509CertExpiry(pemBytes []byte) *time.Time {
 	if len(pemBytes) == 0 {
 		return nil
@@ -112,8 +175,6 @@ func ParseX509CertExpiry(pemBytes []byte) *time.Time {
 	return nil
 }
 
-// ExtractCredentialsExpiry 尽最大努力提取凭据（Token 或 Kubeconfig）的到期时间。
-// ExtractCredentialsExpiry best-effort extracts the earliest expiration time from Credentials.
 func ExtractCredentialsExpiry(cred *Credentials) *time.Time {
 	if cred == nil {
 		return nil
@@ -127,7 +188,7 @@ func ExtractCredentialsExpiry(cred *Credentials) *time.Time {
 		exp, _ := ParseBearerTokenExpiry(cred.Token)
 		return exp
 	case AuthModeKubeconfig:
-		cfg, err := clientcmd.Load([]byte(cred.Kubeconfig))
+		cfg, err := clientcmd.Load([]byte(SanitizeKubeconfig(cred.Kubeconfig)))
 		if err != nil || cfg == nil || len(cfg.Contexts) == 0 {
 			return nil
 		}
@@ -191,18 +252,16 @@ func appendUniqueWarning(warnings []string, code string) []string {
 	return append(warnings, code)
 }
 
-// InspectKubeconfig 解析 kubeconfig 上下文清单、地址、到期时间与常见打包问题，绝不回显明文凭据。
-// InspectKubeconfig parses kubeconfig contexts, endpoints, credential expirations, and portability
-// warnings without returning plaintext credentials.
 func InspectKubeconfig(raw string, preferredContext string) *KubeconfigInspectResult {
 	res := &KubeconfigInspectResult{
 		Contexts: []KubeconfigContextSummary{},
 	}
-	if strings.TrimSpace(raw) == "" {
+	sanitized := SanitizeKubeconfig(raw)
+	if strings.TrimSpace(sanitized) == "" {
 		res.Error = "k8s: kubeconfig content is required"
 		return res
 	}
-	cfg, err := clientcmd.Load([]byte(raw))
+	cfg, err := clientcmd.Load([]byte(sanitized))
 	if err != nil || cfg == nil {
 		if err != nil {
 			res.Error = err.Error()
@@ -309,15 +368,12 @@ func InspectKubeconfig(raw string, preferredContext string) *KubeconfigInspectRe
 	return res
 }
 
-// NormalizeKubeconfig 校验并规范化 kubeconfig（应用所选上下文与可选 API Server 覆写），
-// 仅写入规范化 YAML 与解析出的 server 地址。
-// NormalizeKubeconfig validates and normalizes kubeconfig YAML with optional context selection
-// and API server URL override, returning the canonical YAML and resolved server URL.
 func NormalizeKubeconfig(raw, contextName, serverOverride string) (string, string, error) {
-	if strings.TrimSpace(raw) == "" {
+	sanitized := SanitizeKubeconfig(raw)
+	if strings.TrimSpace(sanitized) == "" {
 		return "", "", fmt.Errorf("k8s: kubeconfig content is required")
 	}
-	cfg, err := clientcmd.Load([]byte(raw))
+	cfg, err := clientcmd.Load([]byte(sanitized))
 	if err != nil || cfg == nil {
 		return "", "", fmt.Errorf("k8s: invalid kubeconfig: %w", err)
 	}

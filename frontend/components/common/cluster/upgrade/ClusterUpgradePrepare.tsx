@@ -41,7 +41,12 @@ import {ButtonGroup} from '@/components/arc/button-group/button-group';
 import {EmptyState} from '@/components/arc/empty-state/empty-state';
 import {Input} from '@/components/arc/input/input';
 import {Select} from '@/components/arc/select/select';
-import {HelpPopover, TableLoadingBar, WorkspaceHeader} from '@/components/common/layout';
+import {
+  HelpPopover,
+  TableLoadingBar,
+  TruncatedText,
+  WorkspaceHeader,
+} from '@/components/common/layout';
 import {Skeleton} from '@/components/ui/skeleton';
 import {
   Table,
@@ -1085,17 +1090,14 @@ function SummarySection({
         {icon}
         {title}
       </div>
-      <div
-        className='mt-1.5 truncate font-mono text-sm font-medium text-foreground tabular-nums'
-        title={description}
-      >
-        {description}
-      </div>
+      <TruncatedText
+        text={description}
+        mono
+        className='mt-1.5 text-sm font-medium text-foreground tabular-nums'
+      />
       <div className='mt-2.5 space-y-1 text-xs text-muted-foreground tabular-nums'>
         {lines.map((line) => (
-          <div key={line} className='truncate' title={line}>
-            {line}
-          </div>
+          <TruncatedText key={line} text={line} />
         ))}
       </div>
     </div>

@@ -574,7 +574,7 @@ export function GlobalVariablesSidebarPanel({
                                   size='icon'
                                   variant='ghost'
                                   disabled
-                                  className='size-6 text-muted-foreground/40 cursor-not-allowed'
+                                  className='size-6 text-muted-foreground/40'
                                 >
                                   <Pencil className='size-3' />
                                 </Button>

@@ -22,6 +22,7 @@ export * from './ManagementBar';
 export * from './ThemeProvider';
 export * from './WorkspaceHeader';
 export * from './StatPillsBar';
+export * from './SegmentedPanelTransition';
 export * from './CompactTimeFilter';
 export * from './ArcDateRangePicker';
 export * from './TableLoadingBar';

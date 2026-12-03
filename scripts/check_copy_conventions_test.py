@@ -35,10 +35,14 @@ class TestCopyConventions(unittest.TestCase):
                 json.dumps(
                     {
                         "badSlot": "单 Worker 槽位数",
+                        "badCompanion": "清理伴生 STX Java Proxy",
                         "badVersion": "需要 3.2.0 版本",
                         "goodSlot": "单 Worker Slot 数",
+                        "goodProxy": "STX Java Proxy",
+                        "goodConnector": "附带连接器",
                         "goodVersion": "需要 3.1.0 后续版本",
                         "ignoredSlot": "旧槽位 copy-lint:ignore",
+                        "ignoredCompanion": "旧伴生文案 copy-lint:ignore",
                         "ignoredVersion": "旧 3.2.0 copy-lint:ignore",
                     },
                     ensure_ascii=False,
@@ -58,9 +62,13 @@ class TestCopyConventions(unittest.TestCase):
             violations = copy_lint.scan_locales(locales_dir)
             rules = {(rel, rule, msg) for rel, _, rule, msg in violations}
             self.assertIn(("zh.json", "FORBIDDEN_ZH_SLOT_TERM", "badSlot: matched '槽位' (use 'Slot')"), rules)
+            self.assertIn(
+                ("zh.json", "FORBIDDEN_ZH_COMPANION_TERM", "badCompanion: matched '伴生' (use 'STX Java Proxy' or '附带连接器')"),
+                rules,
+            )
             self.assertIn(("zh.json", "UNRELEASED_VERSION_COPY", "badVersion: matched '3.2.0'"), rules)
             self.assertIn(("en.json", "UNRELEASED_VERSION_COPY", "badImage: matched '3.2.0'"), rules)
-            self.assertEqual(len(violations), 3)
+            self.assertEqual(len(violations), 4)
 
     def test_scan_locales_blocks_legacy_brand_name_and_allows_placeholder_path(self):
         with tempfile.TemporaryDirectory() as tmp:

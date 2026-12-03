@@ -161,4 +161,62 @@ users:
 			t.Fatalf("expected invalid result with error, got %+v", res)
 		}
 	})
+
+	t.Run("sanitizes terminal-wrapped token and certificate-authority-data across inspect, normalize, and BuildRESTConfig", func(t *testing.T) {
+		certPEM := makeSelfSignedPEMCert(t, certNotAfter)
+		caEncoded := base64.StdEncoding.EncodeToString(certPEM)
+		wrappedCA := caEncoded[:32] + "\n" + caEncoded[32:72] + "\r\n  " + caEncoded[72:]
+		wrappedJWT := jwtA[:20] + "\n" + jwtA[20:55] + "\n" + jwtA[55:]
+		wrappedYAML := fmt.Sprintf(`apiVersion: v1
+kind: Config
+clusters:
+- name: stx-cluster
+  cluster:
+    server: https://10.0.0.10:6443
+    certificate-authority-data: %s
+contexts:
+- name: stx-context
+  context:
+    cluster: stx-cluster
+    namespace: seatunnel-prod
+    user: stx-manager
+current-context: stx-context
+users:
+- name: stx-manager
+  user:
+    token: %s
+`, wrappedCA, wrappedJWT)
+
+		sanitized := SanitizeKubeconfig(wrappedYAML)
+		if !strings.Contains(sanitized, "certificate-authority-data: "+caEncoded) {
+			t.Fatalf("expected unwrapped certificate-authority-data, got:\n%s", sanitized)
+		}
+		if !strings.Contains(sanitized, "token: "+jwtA) {
+			t.Fatalf("expected unwrapped token, got:\n%s", sanitized)
+		}
+
+		res := InspectKubeconfig(wrappedYAML, "")
+		if !res.Valid || len(res.Contexts) != 1 || res.Contexts[0].CredentialKind != "service_account_jwt" {
+			t.Fatalf("expected wrapped kubeconfig to inspect validly, got %+v", res)
+		}
+
+		normalized, serverURL, err := NormalizeKubeconfig(wrappedYAML, "", "")
+		if err != nil || serverURL != "https://10.0.0.10:6443" || !strings.Contains(normalized, jwtA) {
+			t.Fatalf("NormalizeKubeconfig on wrapped YAML failed: server=%q err=%v", serverURL, err)
+		}
+
+		restCfg, err := BuildRESTConfig(&Credentials{
+			AuthMode:   AuthModeKubeconfig,
+			Kubeconfig: wrappedYAML,
+		})
+		if err != nil {
+			t.Fatalf("BuildRESTConfig on wrapped kubeconfig failed: %v", err)
+		}
+		if restCfg.BearerToken != jwtA {
+			t.Fatalf("BearerToken mismatch: got %q want %q", restCfg.BearerToken, jwtA)
+		}
+		if string(restCfg.TLSClientConfig.CAData) != string(certPEM) {
+			t.Fatalf("CAData mismatch after unwrapping")
+		}
+	})
 }

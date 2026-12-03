@@ -22,6 +22,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -599,6 +600,44 @@ func TestK8sApplicationPrecheckRBACRejectionAndDegradation(t *testing.T) {
 		}
 		if !foundCleanupPass {
 			t.Fatalf("expected rbac_rest_nodeport_cleanup info pass item, got %+v", allowedRes.Items)
+		}
+	})
+
+	t.Run("host_not_found returns dedicated error instead of API unreachable in both session and application precheck", func(t *testing.T) {
+		svc := setupK8sAppTestService(t, fake.NewSimpleClientset())
+		svc.SetK8sDependencies(k8s.NewClientManagerWithFactory(
+			func(context.Context, uint) (*k8s.Credentials, error) {
+				return nil, fmt.Errorf("%w: host: host not found", k8s.ErrHostNotFound)
+			},
+			func(*rest.Config) (kubernetes.Interface, error) {
+				return fake.NewSimpleClientset(), nil
+			},
+		), nil, nil)
+
+		appRes, err := svc.K8sApplicationPrecheck(ctx, &K8sAppPrecheckRequest{
+			HostID:         999,
+			Namespace:      "app-ns",
+			ServiceAccount: "seatunnel-application",
+		})
+		if err != nil {
+			t.Fatalf("K8sApplicationPrecheck returned unexpected error: %v", err)
+		}
+		if appRes.Passed || len(appRes.Items) != 1 || appRes.Items[0].Name != "host_not_found" {
+			t.Fatalf("expected single host_not_found item, got %+v", appRes)
+		}
+		if strings.Contains(appRes.Items[0].Message, "Kubernetes API 不可达") {
+			t.Fatalf("host_not_found must not masquerade as API unreachable: %q", appRes.Items[0].Message)
+		}
+
+		sessRes, err := svc.K8sPrecheck(ctx, &K8sPrecheckRequest{
+			HostID:    999,
+			Namespace: "seatunnel",
+		})
+		if err != nil {
+			t.Fatalf("K8sPrecheck returned unexpected error: %v", err)
+		}
+		if sessRes.Passed || len(sessRes.Items) != 1 || sessRes.Items[0].Name != "host_not_found" {
+			t.Fatalf("expected single host_not_found item for session precheck, got %+v", sessRes)
 		}
 	})
 }

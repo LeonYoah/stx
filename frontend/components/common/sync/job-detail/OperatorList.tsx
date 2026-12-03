@@ -21,6 +21,7 @@ import {useMemo, useState} from 'react';
 import {ArrowDown, ArrowUp} from 'lucide-react';
 import {useTranslations} from 'next-intl';
 import {Table, TableBody, TableCell, TableHead, TableHeader, TableRow} from '@/components/ui/table';
+import {TruncatedText} from '@/components/common/layout';
 import {cn} from '@/lib/utils';
 import {
   backpressureTone,
@@ -144,9 +145,12 @@ export function OperatorList({
               <TableCell className={cn('sticky left-0 max-w-[320px] overflow-hidden bg-background px-2 py-1.5', selected && 'bg-primary/5')}>
                 <div className='flex min-w-0 items-center gap-1.5'>
                   <span className='font-mono text-[10px] text-muted-foreground'>#{row.vertex.vertexId}</span>
-                  <span className='truncate font-medium' title={row.vertex.rawName}>
-                    {row.vertex.displayName}
-                  </span>
+                  <TruncatedText
+                    text={row.vertex.displayName}
+                    tooltip={row.vertex.rawName}
+                    alwaysTooltip={row.vertex.rawName !== row.vertex.displayName}
+                    className='min-w-0 font-medium'
+                  />
                 </div>
               </TableCell>
               <TableCell className='whitespace-nowrap px-2 py-1.5'>

@@ -17,14 +17,6 @@
 
 'use client';
 
-/**
- * 集群守护与自愈策略面板：单层扁平画布 + 0.5px 细线分隔。
- * auto_restart 开关拨动立即持久化（仅提交 { auto_restart }，不污染未保存数值参数），
- * 带固定占位保存态与失败回滚重试；5 项数值参数保留独立保存/重置与脏态上报。
- * Cluster guard & auto-restart policy panel: flat single-layer surface with 0.5px hairlines.
- * The auto_restart Switch persists immediately via partial PUT with optimistic UI, inline
- * status, and rollback/retry on failure; numeric parameters keep Save/Reset + dirty tracking.
- */
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {Activity, Check, RefreshCw, RotateCcw, Save} from 'lucide-react';
@@ -32,6 +24,7 @@ import {Badge} from '@/components/arc/badge/badge';
 import {Button} from '@/components/arc/button/button';
 import {Input} from '@/components/arc/input/input';
 import {Switch} from '@/components/arc/switch/switch';
+import {TruncatedText} from '@/components/common/layout';
 import {Skeleton} from '@/components/ui/skeleton';
 import {
   Tooltip,
@@ -387,10 +380,11 @@ export function MonitorConfigPanel({
                   {t('monitor.autoRestartSaved')}
                 </span>
               ) : autoRestartState.kind === 'error' ? (
-                <span className='inline-flex items-center gap-2 text-destructive'>
-                  <span className='truncate' title={autoRestartState.message}>
-                    {autoRestartState.message}
-                  </span>
+                <span className='inline-flex min-w-0 items-center gap-2 text-destructive'>
+                  <TruncatedText
+                    text={autoRestartState.message}
+                    className='min-w-0'
+                  />
                   <button
                     type='button'
                     className='shrink-0 underline underline-offset-2 hover:opacity-80'

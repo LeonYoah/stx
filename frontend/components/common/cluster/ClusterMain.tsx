@@ -61,8 +61,10 @@ import {
   ConfirmDialog,
   ModuleNavTabs,
   NeutralChip,
+  SegmentedPanelTransition,
   SoftChip,
   TableCard,
+  TruncatedText,
   WorkspaceHeader,
   useDetailNarrow,
   usePagedSelection,
@@ -114,6 +116,12 @@ type StatusFilter = 'all' | ClusterStatus;
 type ModeFilter = 'all' | DeploymentMode;
 type ScopeFilter = 'persistent' | 'app_instances' | 'app_templates';
 type ViewMode = 'list' | 'grid';
+
+const CLUSTER_SCOPE_ORDER: readonly ScopeFilter[] = [
+  'persistent',
+  'app_instances',
+  'app_templates',
+];
 
 function parseScopeFilter(raw: string | null): ScopeFilter {
   if (raw === 'app_instances') {
@@ -273,8 +281,32 @@ export function ClusterMain() {
     setSearchInput(urlQuery);
   }, [urlQuery]);
 
+  const scopeQueryKey = useMemo(
+    () =>
+      JSON.stringify([
+        filterStatus,
+        filterScope === 'persistent' ? filterMode : 'all',
+        urlQuery,
+        currentPage,
+      ]),
+    [currentPage, filterMode, filterScope, filterStatus, urlQuery],
+  );
   const [clusters, setClusters] = useState<ClusterInfo[]>([]);
   const [total, setTotal] = useState(0);
+  const [loadedScope, setLoadedScope] = useState<ScopeFilter | null>(null);
+  const [scopeCache, setScopeCache] = useState<
+    Partial<
+      Record<
+        ScopeFilter,
+        {
+          queryKey: string;
+          clusters: ClusterInfo[];
+          total: number;
+          warnings: string[];
+        }
+      >
+    >
+  >({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
@@ -320,7 +352,31 @@ export function ClusterMain() {
   } | null>(null);
   const selectedClustersMapRef = useRef<Map<number, ClusterInfo>>(new Map());
 
-  const pageIds = useMemo(() => clusters.map((c) => c.id), [clusters]);
+  const cachedScopeData =
+    scopeCache[filterScope]?.queryKey === scopeQueryKey
+      ? scopeCache[filterScope]
+      : undefined;
+  const isCurrentScopeLoaded = loadedScope === filterScope;
+  const displayClusters = useMemo(
+    () =>
+      isCurrentScopeLoaded
+        ? clusters
+        : (cachedScopeData?.clusters ?? []),
+    [cachedScopeData, clusters, isCurrentScopeLoaded],
+  );
+  const displayTotal = isCurrentScopeLoaded
+    ? total
+    : (cachedScopeData?.total ?? 0);
+  const displayWarnings = isCurrentScopeLoaded
+    ? warnings
+    : (cachedScopeData?.warnings ?? []);
+  const scopePendingFirstLoad =
+    loading && !isCurrentScopeLoaded && !cachedScopeData;
+
+  const pageIds = useMemo(
+    () => displayClusters.map((c) => c.id),
+    [displayClusters],
+  );
   const {
     ids: selectedIds,
     setIds: setSelectedIds,
@@ -452,24 +508,47 @@ export function ClusterMain() {
         return;
       }
       if (result.success && result.data) {
-        setClusters(result.data.clusters ?? []);
-        setTotal(result.data.total ?? 0);
-        setWarnings(result.data.warnings ?? []);
+        const nextClusters = result.data.clusters ?? [];
+        const nextTotal = result.data.total ?? 0;
+        const nextWarnings = result.data.warnings ?? [];
+        setClusters(nextClusters);
+        setTotal(nextTotal);
+        setWarnings(nextWarnings);
+        setLoadedScope(filterScope);
+        setScopeCache((prev) => ({
+          ...prev,
+          [filterScope]: {
+            queryKey: scopeQueryKey,
+            clusters: nextClusters,
+            total: nextTotal,
+            warnings: nextWarnings,
+          },
+        }));
         setError(null);
       } else {
+        setLoadedScope(filterScope);
         setError(result.error || t('cluster.loadError'));
       }
     } catch (err) {
       if (seq !== reqSeqRef.current) {
         return;
       }
+      setLoadedScope(filterScope);
       setError(err instanceof Error ? err.message : t('cluster.loadError'));
     } finally {
       if (seq === reqSeqRef.current) {
         setLoading(false);
       }
     }
-  }, [currentPage, filterMode, filterScope, filterStatus, t, urlQuery]);
+  }, [
+    currentPage,
+    filterMode,
+    filterScope,
+    filterStatus,
+    scopeQueryKey,
+    t,
+    urlQuery,
+  ]);
 
   const handleEditCluster = useCallback((cluster: ClusterInfo) => {
     if (getClusterCapabilitiesFromCluster(cluster).isK8sAppTemplate) {
@@ -525,9 +604,9 @@ export function ClusterMain() {
   const matchedClusterParam = useMemo(
     () =>
       activeClusterIdParam
-        ? (clusters.find((c) => c.id === activeClusterIdParam) ?? null)
+        ? (displayClusters.find((c) => c.id === activeClusterIdParam) ?? null)
         : null,
-    [activeClusterIdParam, clusters],
+    [activeClusterIdParam, displayClusters],
   );
 
   const activeCluster = useMemo(
@@ -566,9 +645,9 @@ export function ClusterMain() {
   const activeTemplateInitialCluster = useMemo(
     () =>
       activeTemplateIdParam
-        ? (clusters.find((c) => c.id === activeTemplateIdParam) ?? null)
+        ? (displayClusters.find((c) => c.id === activeTemplateIdParam) ?? null)
         : null,
-    [activeTemplateIdParam, clusters],
+    [activeTemplateIdParam, displayClusters],
   );
 
   const {
@@ -726,10 +805,10 @@ export function ClusterMain() {
 
   const nonTemplateClusters = useMemo(
     () =>
-      clusters.filter(
+      displayClusters.filter(
         (c) => !getClusterCapabilitiesFromCluster(c).isK8sAppTemplate,
       ),
-    [clusters],
+    [displayClusters],
   );
 
   const activeIndex = activeCluster
@@ -771,8 +850,8 @@ export function ClusterMain() {
     void loadClusters();
   };
 
-  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
-  const isSoleDefaultCluster = total === 1 && !hasActiveFilters;
+  const totalPages = Math.max(1, Math.ceil(displayTotal / PAGE_SIZE));
+  const isSoleDefaultCluster = displayTotal === 1 && !hasActiveFilters;
   const listMcols =
     filterScope === 'app_templates'
       ? 'clusters-app-templates'
@@ -919,7 +998,13 @@ export function ClusterMain() {
         </div>
 
         {filterScope === 'persistent' ? (
-          <div className='w-[124px] shrink-0'>
+          <motion.div
+            key='cluster-mode-filter'
+            initial={{opacity: 0}}
+            animate={{opacity: 1}}
+            transition={{duration: 0.12}}
+            className='w-[124px] shrink-0'
+          >
             <Select
               aria-label={t('cluster.list.modeFilterLabel')}
               value={filterMode}
@@ -934,21 +1019,28 @@ export function ClusterMain() {
                 },
               ]}
             />
-          </div>
+          </motion.div>
         ) : null}
 
         <div className={layout.toolbarRight}>
-          {filterScope === 'app_instances' && clusters.length > 0 ? (
-            <Button
-              type='button'
-              variant='secondary'
-              size='sm'
-              onClick={() => setCleanupDialogOpen(true)}
-              data-testid='cluster-cleanup-ephemeral-btn'
+          {filterScope === 'app_instances' && displayClusters.length > 0 ? (
+            <motion.div
+              key='cluster-cleanup-ephemeral'
+              initial={{opacity: 0}}
+              animate={{opacity: 1}}
+              transition={{duration: 0.12}}
             >
-              <Trash2 className='size-3.5' aria-hidden />
-              {t('cluster.k8s.cleanupEphemeral')}
-            </Button>
+              <Button
+                type='button'
+                variant='secondary'
+                size='sm'
+                onClick={() => setCleanupDialogOpen(true)}
+                data-testid='cluster-cleanup-ephemeral-btn'
+              >
+                <Trash2 className='size-3.5' aria-hidden />
+                {t('cluster.k8s.cleanupEphemeral')}
+              </Button>
+            </motion.div>
           ) : null}
           {hasActiveFilters ? (
             <Button
@@ -1005,28 +1097,38 @@ export function ClusterMain() {
       </div>
 
       <div className={layout.split}>
-        <div className={layout.listCol} data-mcols={listMcols}>
-          <TableCard
-            loading={loading}
-            hasData={clusters.length > 0}
-            skeletonColumns={filterScope === 'persistent' ? 7 : 6}
-            skeletonRows={6}
-            error={error}
-            onRetry={() => void loadClusters()}
-            pagination={
-              total > 0
-                ? {
-                    currentPage,
-                    totalPages,
-                    pageSize: PAGE_SIZE,
-                    totalItems: total,
-                    onPageChange: (page) =>
-                      updateQuery({page: page > 1 ? String(page) : null}),
-                  }
-                : undefined
-            }
-            empty={
-              hasActiveFilters ? (
+        <div className='relative flex min-h-0 min-w-0 flex-1 flex-col'>
+          <SegmentedPanelTransition
+            activeKey={filterScope}
+            order={CLUSTER_SCOPE_ORDER}
+            className={cn(
+              'flex min-h-0 flex-1 flex-col',
+              activeCluster && 'overflow-visible!',
+            )}
+            panelClassName='flex min-h-0 flex-1 flex-col'
+          >
+            <div className={layout.listCol} data-mcols={listMcols}>
+              <TableCard
+              loading={loading || !isCurrentScopeLoaded}
+              hasData={displayClusters.length > 0}
+              skeletonColumns={filterScope === 'persistent' ? 7 : 6}
+              skeletonRows={6}
+              error={isCurrentScopeLoaded ? error : null}
+              onRetry={() => void loadClusters()}
+              pagination={
+                displayTotal > 0
+                  ? {
+                      currentPage,
+                      totalPages,
+                      pageSize: PAGE_SIZE,
+                      totalItems: displayTotal,
+                      onPageChange: (page) =>
+                        updateQuery({page: page > 1 ? String(page) : null}),
+                    }
+                  : undefined
+              }
+              empty={
+                scopePendingFirstLoad ? null : hasActiveFilters ? (
                 <EmptyState
                   title={t('cluster.list.emptyFilteredTitle')}
                   description={t('cluster.list.emptyFilteredDesc')}
@@ -1114,13 +1216,13 @@ export function ClusterMain() {
               )
             }
           >
-            {!error && warnings.length > 0 ? (
+            {!error && displayWarnings.length > 0 ? (
               <div
                 className='border-b border-(--border) bg-amber-500/5 px-4 py-2 text-xs text-amber-800 dark:text-amber-200'
                 role='status'
                 data-testid='cluster-list-warnings'
               >
-                {t('cluster.list.configWarnings', {count: warnings.length})}
+                {t('cluster.list.configWarnings', {count: displayWarnings.length})}
               </div>
             ) : null}
             {!error && localAdoptHint ? (
@@ -1158,7 +1260,7 @@ export function ClusterMain() {
                   className='grid min-h-0 flex-1 content-start grid-cols-[repeat(auto-fill,minmax(320px,1fr))] gap-4 overflow-y-auto p-4'
                   data-testid='cluster-grid-view'
                 >
-                  {clusters.map((cluster) => (
+                  {displayClusters.map((cluster) => (
                     <ClusterCard
                       key={cluster.id}
                       cluster={cluster}
@@ -1186,7 +1288,7 @@ export function ClusterMain() {
               ) : (
                 <ClusterListTable
                   scope={filterScope}
-                  clusters={clusters}
+                  clusters={displayClusters}
                   activeClusterId={activeCluster?.id ?? null}
                   activeTemplateId={activeTemplateIdParam}
                   selectedIds={selectedIds}
@@ -1206,6 +1308,8 @@ export function ClusterMain() {
               )}
             </LayoutGroup>
           </TableCard>
+            </div>
+          </SegmentedPanelTransition>
 
           <BatchBar
             selectedCount={selectedIds.size}
@@ -1276,8 +1380,8 @@ export function ClusterMain() {
               onDelete={requestDelete}
               onManageTemplate={handleOpenTemplate}
             />
-          ) : null}
-        </DetailHost>
+            ) : null}
+          </DetailHost>
       </div>
 
       <K8sAppTemplateDrawer
@@ -1584,7 +1688,9 @@ function ClusterListTable({
             onlineNodes < totalNodes;
           const subText =
             cluster.description ||
-            (caps.isK8sAppTemplate ? k8sImage : '') ||
+            (caps.isK8sAppTemplate && scope !== 'app_templates'
+              ? k8sImage
+              : '') ||
             cluster.cluster_code ||
             `#${cluster.id}`;
 
@@ -1696,11 +1802,13 @@ function ClusterListTable({
                     <motion.span
                       layoutId={morph.id(String(cluster.id), 'title')}
                       transition={morph.transition}
-                      data-detail-name
-                      className={cn(layout.name, 'block')}
-                      title={cluster.name}
+                      className='block min-w-0 max-w-full'
                     >
-                      {cluster.name}
+                      <TruncatedText
+                        text={cluster.name}
+                        className={layout.name}
+                        detailName
+                      />
                     </motion.span>
                   </button>
                   {isSoleDefaultCluster ? (
@@ -1745,9 +1853,7 @@ function ClusterListTable({
                     </span>
                   ) : null}
                 </div>
-                <span className={layout.sub} title={subText}>
-                  {subText}
-                </span>
+                <TruncatedText text={subText} className={layout.sub} />
               </div>
 
               <div className='flex min-w-0 items-center'>
@@ -1762,27 +1868,27 @@ function ClusterListTable({
 
               {scope === 'app_templates' ? (
                 <>
-                  <span
-                    className='truncate font-mono text-xs text-muted-foreground'
-                    title={k8sNamespace || '-'}
-                  >
-                    {k8sNamespace || '-'}
-                  </span>
-                  <span
-                    className='truncate font-mono text-xs text-muted-foreground tabular-nums'
-                    title={k8sImage || (cluster.version ? `v${cluster.version}` : '-')}
-                  >
-                    {k8sImage || (cluster.version ? `v${cluster.version}` : '-')}
-                  </span>
+                  <TruncatedText
+                    text={k8sNamespace}
+                    mono
+                    className='text-xs text-muted-foreground'
+                  />
+                  <TruncatedText
+                    text={
+                      k8sImage || (cluster.version ? `v${cluster.version}` : '')
+                    }
+                    mode={k8sImage ? 'image' : 'end'}
+                    mono
+                    className='text-xs text-muted-foreground tabular-nums'
+                  />
                 </>
               ) : scope === 'app_instances' ? (
                 <>
-                  <span
-                    className='truncate font-mono text-xs text-muted-foreground'
-                    title={k8sNamespace || '-'}
-                  >
-                    {k8sNamespace || '-'}
-                  </span>
+                  <TruncatedText
+                    text={k8sNamespace}
+                    mono
+                    className='text-xs text-muted-foreground'
+                  />
                   <span className='truncate font-mono text-xs text-muted-foreground tabular-nums'>
                     {cluster.version ? `v${cluster.version}` : '-'}
                   </span>
@@ -1818,12 +1924,11 @@ function ClusterListTable({
                       <span className='text-muted-foreground'> / {totalNodes}</span>
                     </span>
                   ) : (
-                    <span
-                      className='truncate font-mono text-xs text-muted-foreground'
-                      title={k8sNamespace || '-'}
-                    >
-                      {k8sNamespace || '-'}
-                    </span>
+                    <TruncatedText
+                      text={k8sNamespace}
+                      mono
+                      className='text-xs text-muted-foreground'
+                    />
                   )}
                 </>
               )}

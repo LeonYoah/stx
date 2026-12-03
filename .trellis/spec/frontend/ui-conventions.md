@@ -119,6 +119,11 @@
 - **表卡切换与共享形变（`ViewToggle` + `useViewMorph`）**：
   - 列表在表格与卡片网格间切换统一用 `components/common/ViewToggle.tsx`（16px 图标 + `ariaLabel`），直接并入卡片头或工具栏右侧。
   - 共享元素形变调用 `lib/animations/view-morph.ts` 的 `useViewMorph(scope)`：同一 item 在双视图使用相同 `part` 锚点生成 `layoutId`，Motion 以 200ms tween 做 FLIP 形变，外层包 `LayoutGroup`，`useReducedMotion` 自动退化。
+- **面板与页签切换动效（Arc `Tabs` 与 `SegmentedPanelTransition` 分工）**：
+  - 标准页签一律使用 `@/components/arc/tabs/tabs`（自带滑动选中胶囊与 `±8px` 方向面板过渡，**禁止**引入旧版 `@/components/ui/tabs`，由 `frontend/eslint.config.mjs` 的 `no-restricted-syntax` 硬门禁拦截）；在滚动容器内承载 `TabsContent` 时外层加 `overflow-x-clip` 防横向滚动条闪烁，图标与文字并排时在 `TabsTrigger` 内包 `<span className='inline-flex items-center gap-1.5'>`。
+  - `SegmentedControl` / `StatPillsBar` 驱动的**多面板 / 多视图切换**（切换后表头列结构、主体组件或空态整体变化，如 `/clusters` 作用域、`K8sAppTemplateDrawer` 子面板、`ClusterDetail` 运行时/运维子视图、`RulesPanel` 集群级/作业级、`/packages`、`/plugins`、首页指标分组、模板库视图等），统一使用 `components/common/layout/SegmentedPanelTransition.tsx`（复用 Arc `Tabs` 同套 `motionTokens`：`±8px` 方向轻推、`0.2s` 淡入、`popLayout`、退场 `inert` 防误点、`useReducedMotion` 自动降级为原位淡入淡出）。
+  - 与 `DetailHost` 常驻栏同屏时，`DetailHost` 与 `BatchBar` 必须留在 `SegmentedPanelTransition` 之外，且常驻栏打开态给过渡容器挂 `overflow-visible!` 避免裁切 `#178` 悬浮行阴影；若切面板会触发异步拉取，需按当前 key 对齐/缓存快照，避免新面板滑入瞬间闪现旧作用域行或假空态。
+  - **克制边界（不加面板滑动）**：同表状态/时间/日志级别筛选（如主机状态、`CompactTimeFilter`、错误/巡检/日志过滤）、表单或向导内的选项单选、以及跨路由 `ModuleNavTabs` 均不套面板滑动。
 - **底部浮动批量操作条（`BatchBar`）与列表多选**：
   - 多选批量操作统一复用 `components/common/layout/batch-bar.tsx`（搭配 `usePagedSelection`），浮于底部 Dock 上方（`bottom-24`）且仅在 `selectedCount > 0`（或展示刚结束的 `result`）时出现（清除收敛为紧凑 X 图标按钮）；**禁止**在表格头部或上方插入占位横条顶高表格；分栏页面与底部分页共存时定位在分页栏上方，不遮挡页码。
   - **表/卡多选一致契约**：表格在 `list-detail.module.css` 首列预留 `24px` 放 `@/components/arc/checkbox/checkbox`（表头全选当前页，响应式 `@media` 同步调整隐藏列的 `:nth-child` 索引）；表/卡切换页面（如 `/clusters`）必须在卡片视图同步提供勾选框；行与卡片的 `onClick` 必须拦截 `[role="checkbox"]` 防止勾选误触打开详情；切换主作用域/Tab（如 `scope`）时自动 `clear()` 选中集合。
@@ -156,6 +161,7 @@
   | 场景 | 组件 |
   |---|---|
   | 少量选项下拉 | Arc `Select`；2–5 个短选项且互斥的筛选用 `SegmentedControl` |
+  | 页签与多面板切换 | 标准页签统一用 Arc `Tabs`（禁止 `@/components/ui/tabs`）；`SegmentedControl` / `StatPillsBar` 驱动的多面板切换搭配 `SegmentedPanelTransition`（同表筛选不加滑动） |
   | 可搜索 / 长列表 / 数量不固定的数据 | Arc `Combobox` |
   | 短提示 / 多行帮助 | 单行短提示（≤35 字）用 Arc `Tooltip`；多行解释/参数细则用 `HelpPopover`（`@uiarc/popover`） |
   | 行内操作 | 统一走 Arc `Button` ghost + `iconOnly`（`MoreHorizontal`）+ Arc `DropdownMenu`（破坏性项 `destructive` + `separatorBefore`，对齐告警中心）；不在表尾手拼零散定制图标按钮组 |
@@ -220,7 +226,7 @@
 - [ ] **页面与复杂面板 `kubai-design-tips` 自审查（长期约束）**：每新增或大幅改版一个前端页面、弹窗或复杂面板，提交前必须执行一次 `kubai-design-tips` skill 自审查（核查浮层分工 009、悬停时机 025、选择控件 020、加载/空态 017/022、缓动连续性 011/015 及多宽度响应式表现），确认无列溢出、控件裁切或交互噪音后再提交。
 - [ ] 列表工具栏的清理 / 数据保留入口均为 `CalendarClock` 图标按钮（`iconOnly` + `Tooltip` + `aria-label`），与其他列表一致。
 - [ ] 列表页采用单行左对齐工具栏（Arc `SearchField` 支持 Enter、无冗余「搜索」按钮）+ `TableCard`（300/500ms 骨架、刷新保留旧数据可交互只亮 `TableLoadingBar`、卡片内错条重试、区分场景的 Arc `EmptyState`、底部分页）；不新引入 `StatPillsBar`，无按当前页拼凑的假状态计数；筛选/页码同步 URL 并具竞态保护。
-- [ ] 列表 + 详情分栏复用 `DetailHost` 与 #178 联动约束；表/卡切换用 `ViewToggle` + `useViewMorph`；多选批量条用底部浮动 `BatchBar` + `usePagedSelection`（`24px` 首列 & 卡片 Checkbox 均拦截 `[role="checkbox"]` 防误触、切 Scope 清空选择、高危 `forceDelete` 默认不预勾、仅保留失败项重试）；互斥挂载的 `SegmentedControl` 传共享 `layoutGroup`。
+- [ ] 列表 + 详情分栏复用 `DetailHost` 与 #178 联动约束；表/卡切换用 `ViewToggle` + `useViewMorph`；标准页签统一用 Arc `Tabs`（无 `@/components/ui/tabs`），多面板 `SegmentedControl` 切换统一套 `SegmentedPanelTransition`（同表筛选不加滑动）；多选批量条用底部浮动 `BatchBar` + `usePagedSelection`（`24px` 首列 & 卡片 Checkbox 均拦截 `[role="checkbox"]` 防误触、切 Scope 清空选择、高危 `forceDelete` 默认不预勾、仅保留失败项重试）；互斥挂载的 `SegmentedControl` 传共享 `layoutGroup`。
 - [ ] 状态标签保留原本 `@/components/ui/badge`（或既有 Arc `Badge`），兼顾浅/深色对比度；K8s Pod 状态徽章与过滤统一走 `frontend/lib/k8s-pod-status.ts`（禁止手写 `pod.ready` 漏判 `Succeeded`）。
 - [ ] 数值统一 `tabular-nums`，路径/标识符/日志无 `break-all` 硬折；长文本表格列用 `table-fixed` + `<TruncatedText>` + `overflow-hidden`（或显式 `whitespace-normal break-words`），长 mono 日志不包 Radix `ScrollArea`；Arc `Tooltip` 仅限 ≤35 字单行短提示，多行帮助用 `<HelpPopover>`，行内副标题最多 1 句短话；Arc 弹窗显式声明宽度（`w-[min(...)]!`）且 Portal 节点挂 `.arc-compact`（存量 shadcn 弹窗宽度写 `sm:max-w-*`）。
 - [ ] 敏感凭据不回显明文、编辑留空保留原值；异步资源创建后有心跳闭环向导。

@@ -213,7 +213,7 @@ func k8sOperationSpecs() []OperationSpec {
 		clusterBodyOperation(
 			"cluster.k8s-app-template-create", []string{"cluster", "k8s-app-template-create"}, "Create a Kubernetes Application template",
 			"POST", "/api/v1/clusters/kubernetes/application-templates", RiskR1,
-			"创建 Kubernetes Application 模板登记；选择 STX 托管配置时将创建对应 ConfigMap，并按配置部署伴生 STX Java Proxy。",
+			"创建 Kubernetes Application 模板登记；选择 STX 托管配置时将创建对应 ConfigMap，并按配置部署 STX Java Proxy。",
 			[]InputSpec{
 				{Name: "name", Location: InputBody, Required: true, Description: "Template name"},
 				{Name: "host_id", Location: InputBody, Required: true, Description: "Kubernetes host ID"},
@@ -256,7 +256,7 @@ func k8sOperationSpecs() []OperationSpec {
 			"stx cluster k8s-app-precheck --host-id 1 --k8s-namespace default --service-account seatunnel-application",
 		),
 		k8sClusterReadOperation(
-			"cluster.k8s-config-defaults", []string{"cluster", "k8s-config-defaults"}, "Read default engine config files from the companion Java Proxy image",
+			"cluster.k8s-config-defaults", []string{"cluster", "k8s-config-defaults"}, "Read default engine config files from the STX Java Proxy image",
 			"GET", "/api/v1/clusters/:id/k8s/config-defaults",
 			[]InputSpec{{Name: "id", Location: InputPath, Required: true, Description: "Cluster or template ID"}},
 			"stx cluster k8s-config-defaults 1",

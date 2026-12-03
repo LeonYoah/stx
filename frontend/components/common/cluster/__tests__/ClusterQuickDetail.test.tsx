@@ -243,7 +243,7 @@ describe('ClusterQuickDetail', () => {
     expect(summary).toBeInTheDocument();
     expect(screen.getByText(zh.cluster.k8s.appTemplateReadyStatus)).toBeInTheDocument();
     expect(screen.getByText('seatunnel-app-ns')).toBeInTheDocument();
-    expect(screen.getByText('apache/seatunnel:2.3.13')).toBeInTheDocument();
+    expect(document.body).toHaveTextContent('apache/seatunnel:2.3.13');
     expect(screen.queryByText(zh.cluster.noNodes)).not.toBeInTheDocument();
     expect(screen.queryByTestId('cluster-quick-upgrade')).not.toBeInTheDocument();
     expect(screen.queryByTestId('cluster-quick-nodes')).not.toBeInTheDocument();

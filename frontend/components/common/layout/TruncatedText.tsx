@@ -17,14 +17,6 @@
 
 'use client';
 
-/**
- * 全局截断文本与路径展示原语：基于 useOverflowTooltip 实现静止态零浮层实例开销，
- * 仅在实际溢出（或显式指定 alwaysTooltip）时在悬停 180ms 后弹出主题化浮层显示完整原文；
- * 支持 `mode='path'` 路径中间省略保留末尾关键段，以及可选的悬停一键复制（仅开启时订阅 i18n）。
- * Global truncated text / path primitive: built on useOverflowTooltip for zero rest-state
- * overlay overhead, lazily revealing full content in a themed portal only on actual overflow
- * (or alwaysTooltip). Supports `mode='path'` middle-truncation and opt-in hover copy.
- */
 import {
   useCallback,
   useMemo,
@@ -44,35 +36,20 @@ import {
 import {writeClipboard} from '@/components/arc/lib/use-copy-feedback';
 
 export interface TruncatedTextProps {
-  /** 完整原文；为空时回退展示 fallback / Full raw text; renders fallback when empty */
   text?: string | null;
-  /** 空值占位符，默认 '-' / Empty placeholder, defaults to '-' */
   fallback?: string;
-  /** 自定义悬停提示内容；默认直接展示完整原文 / Custom tooltip content; defaults to full text */
   tooltip?: ReactNode;
-  /** 即使未截断也展示提示（如附加版本/状态说明时）/ Always show tooltip even if text fits */
   alwaysTooltip?: boolean;
-  /** 'end' 尾部省略；'path' 路径中间省略保留末尾关键段 / 'end' tail ellipsis; 'path' middle ellipsis keeping tail segments */
-  mode?: 'end' | 'path';
-  /** 使用等宽字体（适合路径、ID、版本号）/ Use monospace font */
+  mode?: 'end' | 'path' | 'image';
   mono?: boolean;
-  /** 悬停时在右侧浮现一键复制按钮（复制完整原文）/ Reveal a subtle copy button on hover */
   copyable?: boolean;
-  /** 挂 data-detail-name 供 DetailHost 飞入动画定位 / Attach data-detail-name for DetailHost fly-in */
   detailName?: boolean;
-  /** Tooltip 弹出方向 / Tooltip placement */
   side?: OverflowTooltipSide;
   className?: string;
   textClassName?: string;
   'data-testid'?: string;
 }
 
-/**
- * 将长路径拆分为「可截断前缀 + 保留尾部」，确保如
- * `/Library/Java/JavaVirtualMachines/jdk-26.jdk/Contents/Home` 在窄列中保留关键尾部段。
- * Split a long path into a truncatable prefix and a pinned tail so narrow columns keep
- * the distinguishing trailing segments (e.g. `.../jdk-26.jdk/Contents/Home`).
- */
 export function splitPathForMiddleEllipsis(
   value: string,
 ): [string, string] | null {
@@ -81,17 +58,18 @@ export function splitPathForMiddleEllipsis(
   }
   const hasLeadingSlash = value.startsWith('/');
   const segments = value.split('/').filter(Boolean);
-  // 短路径（<28 字符或 ≤2 段，如 /opt/jdk11、/usr/lib/jvm/java-8）保持单节点不做中间拆分。
-  // Short paths (<28 chars or <=2 segments like /opt/jdk11) stay a single node without splitting.
   if (segments.length <= 2) {
     return null;
   }
 
   let tailCount = 1;
   let tailLen = segments[segments.length - 1].length;
-  // 向上吸纳至多 3 段，直到尾部具备足够辨识度（≥18 字符），同时至少留出 1 段前缀。
-  // Accumulate up to 3 trailing segments until >=18 chars for distinctiveness while keeping >=1 prefix segment.
-  while (tailCount < 3 && tailCount < segments.length - 1 && tailLen < 18) {
+  while (
+    tailCount < 3 &&
+    tailCount < segments.length - 1 &&
+    tailLen < 18 &&
+    tailLen + 1 + segments[segments.length - tailCount - 1].length <= 28
+  ) {
     tailCount += 1;
     tailLen += 1 + segments[segments.length - tailCount].length;
   }
@@ -103,8 +81,21 @@ export function splitPathForMiddleEllipsis(
   return [prefix, tail];
 }
 
-/** 仅在开启 copyable 时挂载，避免普通列表单元格普遍订阅 useTranslations。
-    Mounted only when copyable is enabled so regular table cells skip subscribing to next-intl. */
+export function splitImageForMiddleEllipsis(
+  value: string,
+): [string, string] | null {
+  const lastSlash = value.lastIndexOf('/');
+  const colonIdx = value.lastIndexOf(':');
+  if (colonIdx > lastSlash && colonIdx > 0) {
+    const tail = value.slice(colonIdx);
+    const prefix = value.slice(0, colonIdx);
+    if (prefix.length > 0 && tail.length >= 2 && tail.length <= 24) {
+      return [prefix, tail];
+    }
+  }
+  return splitPathForMiddleEllipsis(value);
+}
+
 function CopyTextButton({value}: {value: string}) {
   const t = useTranslations('common');
   const [copied, setCopied] = useState(false);
@@ -119,7 +110,7 @@ function CopyTextButton({value}: {value: string}) {
         toast.success(t('copied'));
         window.setTimeout(() => setCopied(false), 1600);
       } catch {
-        // 剪贴板不可用时静默忽略 / Ignore clipboard errors
+        return;
       }
     },
     [t, value],
@@ -164,13 +155,22 @@ export function TruncatedText({
   const hasValue = raw.length > 0;
 
   const prefixRef = useRef<HTMLSpanElement>(null);
+  const tailRef = useRef<HTMLSpanElement>(null);
   const fullRef = useRef<HTMLSpanElement>(null);
   const anchorRef = useRef<HTMLSpanElement>(null);
 
-  const pathParts = useMemo(
-    () => (mode === 'path' && hasValue ? splitPathForMiddleEllipsis(raw) : null),
-    [mode, hasValue, raw],
-  );
+  const splitParts = useMemo(() => {
+    if (!hasValue) {
+      return null;
+    }
+    if (mode === 'path') {
+      return splitPathForMiddleEllipsis(raw);
+    }
+    if (mode === 'image') {
+      return splitImageForMiddleEllipsis(raw);
+    }
+    return null;
+  }, [mode, hasValue, raw]);
 
   const tooltipBody = useMemo(
     () =>
@@ -183,8 +183,9 @@ export function TruncatedText({
   );
 
   const {triggerProps, portal} = useOverflowTooltip({
-    targetRef: pathParts ? prefixRef : fullRef,
-    anchorRef: pathParts ? anchorRef : fullRef,
+    targetRef: splitParts ? prefixRef : fullRef,
+    secondaryTargetRef: splitParts ? tailRef : undefined,
+    anchorRef: splitParts ? anchorRef : fullRef,
     content: tooltipBody,
     alwaysShow: alwaysTooltip,
     side,
@@ -207,23 +208,25 @@ export function TruncatedText({
     );
   }
 
-  const textElement = pathParts ? (
+  const textElement = splitParts ? (
     <span
       ref={anchorRef}
       {...triggerProps}
       data-testid={copyable ? undefined : testId}
       data-detail-name={detailName ? '' : undefined}
       className={cn(
-        'inline-flex min-w-0 max-w-full items-baseline overflow-hidden whitespace-nowrap align-bottom',
+        'flex min-w-0 max-w-full items-baseline overflow-hidden whitespace-nowrap',
         mono && 'font-mono',
         !copyable && className,
         textClassName,
       )}
     >
       <span ref={prefixRef} className='min-w-0 truncate'>
-        {pathParts[0]}
+        {splitParts[0]}
       </span>
-      <span className='shrink-0'>{pathParts[1]}</span>
+      <span ref={tailRef} className='min-w-0 shrink-0 max-w-full truncate'>
+        {splitParts[1]}
+      </span>
     </span>
   ) : (
     <span

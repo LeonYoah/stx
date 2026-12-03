@@ -38,7 +38,7 @@ import {
   DropdownMenu,
   type DropdownItem,
 } from '@/components/arc/dropdown-menu/dropdown-menu';
-import {NeutralChip, SoftChip} from '@/components/common/layout';
+import {NeutralChip, SoftChip, TruncatedText} from '@/components/common/layout';
 import {useViewMorph} from '@/lib/animations/view-morph';
 import {
   getClusterCapabilitiesFromCluster,
@@ -235,11 +235,13 @@ export function ClusterCard({
               <motion.span
                 layoutId={morph.id(String(cluster.id), 'title')}
                 transition={morph.transition}
-                data-detail-name
-                className='truncate text-sm font-semibold text-foreground'
-                title={cluster.name}
+                className='block min-w-0 max-w-full'
               >
-                {cluster.name}
+                <TruncatedText
+                  text={cluster.name}
+                  className='text-sm font-semibold text-foreground'
+                  detailName
+                />
               </motion.span>
               {isDefault ? (
                 <NeutralChip>{t('cluster.defaultBadge')}</NeutralChip>
@@ -252,20 +254,20 @@ export function ClusterCard({
                 </span>
               ) : null}
             </div>
-            <p
-              className='truncate text-xs text-muted-foreground'
-              title={
+            <TruncatedText
+              text={
                 cluster.description ||
                 (caps.isK8sAppTemplate ? k8sImage : '') ||
                 cluster.cluster_code ||
-                ''
+                `#${cluster.id}`
               }
-            >
-              {cluster.description ||
-                (caps.isK8sAppTemplate ? k8sImage : '') ||
-                cluster.cluster_code ||
-                `#${cluster.id}`}
-            </p>
+              mode={
+                !cluster.description && caps.isK8sAppTemplate && k8sImage
+                  ? 'image'
+                  : 'end'
+              }
+              className='text-xs text-muted-foreground'
+            />
           </div>
           <div
             className='shrink-0'
@@ -362,20 +364,16 @@ export function ClusterCard({
               </span>
             </>
           ) : (
-            <span
-              className='truncate font-mono text-muted-foreground'
-              title={
+            <TruncatedText
+              text={
                 k8sNamespace ||
                 (caps.isK8sAppTemplate
                   ? t('cluster.k8s.appTemplateNoNodesShort')
-                  : '-')
+                  : '')
               }
-            >
-              {k8sNamespace ||
-                (caps.isK8sAppTemplate
-                  ? t('cluster.k8s.appTemplateNoNodesShort')
-                  : '-')}
-            </span>
+              mono
+              className='min-w-0 text-muted-foreground'
+            />
           )}
         </div>
 

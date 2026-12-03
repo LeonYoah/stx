@@ -1,0 +1,43 @@
+# Licensed to the Apache Software Foundation (ASF) under one or more
+# contributor license agreements.  See the NOTICE file distributed with
+# this work for additional information regarding copyright ownership.
+# The ASF licenses this file to You under the Apache License, Version 2.0
+# (the "License"); you may not use this file except in compliance with
+# the License.  You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+{{- if and .Values.rbac.create .Values.rbac.createTargetNamespaces }}
+{{- $nss := uniq (.Values.rbac.targetNamespaces | default (list .Release.Namespace)) }}
+{{- $emitted := false }}
+{{- range $ns := $nss }}
+{{- if and $ns (ne $ns $.Release.Namespace) }}
+{{- $existing := lookup "v1" "Namespace" "" $ns }}
+{{- $annotations := dict }}
+{{- if and $existing $existing.metadata $existing.metadata.annotations }}
+{{- $annotations = $existing.metadata.annotations }}
+{{- end }}
+{{- $ownedByRelease := and $existing (eq (get $annotations "meta.helm.sh/release-name") $.Release.Name) (eq (get $annotations "meta.helm.sh/release-namespace") $.Release.Namespace) }}
+{{- if or (not $existing) $ownedByRelease }}
+{{- if $emitted }}
+---
+{{- end }}
+{{- $emitted = true }}
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ $ns }}
+  annotations:
+    "helm.sh/resource-policy": keep
+  labels:
+    {{- include "stx.labels" $ | nindent 4 }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}

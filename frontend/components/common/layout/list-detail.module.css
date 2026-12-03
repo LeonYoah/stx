@@ -288,7 +288,20 @@
 }
 
 .listCol[data-mcols='clusters-app-templates'] :is(.row, .rowHead) {
-  --cols: 24px minmax(0, 1.5fr) 88px minmax(108px, 0.7fr) minmax(0, 1.2fr) 84px;
+  --cols: 24px minmax(0, 1.4fr) 88px minmax(100px, 0.7fr) minmax(160px, 1.4fr) 84px;
+}
+
+.split:has(> .rail[data-state='open'])
+  .listCol[data-mcols='clusters-app-templates']
+  :is(.row, .rowHead) {
+  --cols: 24px minmax(0, 1.4fr) 84px minmax(136px, 1.2fr) 76px;
+}
+
+.split:has(> .rail[data-state='open'])
+  .listCol[data-mcols='clusters-app-templates']
+  :is(.row, .rowHead)
+  > :nth-child(4) {
+  display: none;
 }
 
 /* 集群已安装插件：勾选 / 插件名称+标签 / 分类 / 版本 / 安装时间 / 操作。

@@ -46,6 +46,8 @@ import (
 
 type AuthMode string
 
+var ErrHostNotFound = errors.New("k8s: host not found")
+
 const (
 	AuthModeKubeconfig AuthMode = "kubeconfig"
 
@@ -165,10 +167,11 @@ func (m *ClientManager) WithCredentials(cred *Credentials) *ClientManager {
 }
 
 func ParseKubeconfigServerURL(kubeconfig string) (string, error) {
-	if strings.TrimSpace(kubeconfig) == "" {
+	sanitized := SanitizeKubeconfig(kubeconfig)
+	if strings.TrimSpace(sanitized) == "" {
 		return "", fmt.Errorf("k8s: kubeconfig content is required")
 	}
-	cfg, err := clientcmd.RESTConfigFromKubeConfig([]byte(kubeconfig))
+	cfg, err := clientcmd.RESTConfigFromKubeConfig([]byte(sanitized))
 	if err != nil {
 		return "", fmt.Errorf("k8s: invalid kubeconfig: %w", err)
 	}
@@ -185,10 +188,11 @@ func BuildRESTConfig(cred *Credentials) (*rest.Config, error) {
 	}
 	switch mode {
 	case AuthModeKubeconfig:
-		if strings.TrimSpace(cred.Kubeconfig) == "" {
+		sanitized := SanitizeKubeconfig(cred.Kubeconfig)
+		if strings.TrimSpace(sanitized) == "" {
 			return nil, fmt.Errorf("k8s: kubeconfig content is required for kubeconfig auth mode")
 		}
-		cfg, err := clientcmd.RESTConfigFromKubeConfig([]byte(cred.Kubeconfig))
+		cfg, err := clientcmd.RESTConfigFromKubeConfig([]byte(sanitized))
 		if err != nil {
 			return nil, fmt.Errorf("k8s: invalid kubeconfig: %w", err)
 		}
@@ -197,12 +201,13 @@ func BuildRESTConfig(cred *Credentials) (*rest.Config, error) {
 		if strings.TrimSpace(cred.APIURL) == "" {
 			return nil, fmt.Errorf("k8s: api url is required for token auth mode")
 		}
-		if strings.TrimSpace(cred.Token) == "" {
+		cleanedToken := sanitizeInlineToken(cred.Token)
+		if cleanedToken == "" {
 			return nil, fmt.Errorf("k8s: token is required for token auth mode")
 		}
 		cfg := &rest.Config{
 			Host:        strings.TrimRight(strings.TrimSpace(cred.APIURL), "/"),
-			BearerToken: strings.TrimSpace(cred.Token),
+			BearerToken: cleanedToken,
 			TLSClientConfig: rest.TLSClientConfig{
 				Insecure: cred.InsecureSkipTLS,
 			},

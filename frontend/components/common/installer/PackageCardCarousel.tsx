@@ -32,6 +32,7 @@ import {
   AppleCarouselItem,
 } from '@/components/inspira/ui/apple-card-carousel';
 import {MarketplaceStatusDot} from '@/components/common/marketplace';
+import {TruncatedText} from '@/components/common/layout';
 import {hasMarketplaceMenuActions} from '@/components/common/marketplace/MorphCatalog';
 import {
   PACKAGE_APPLE_CARD_HEIGHT_CLASS,
@@ -202,12 +203,10 @@ export function PackageCardCarousel({
                           <span className='shrink-0 text-muted-foreground'>
                             {field.label}
                           </span>
-                          <span
-                            className='truncate font-medium text-foreground'
-                            title={field.value}
-                          >
-                            {field.value}
-                          </span>
+                          <TruncatedText
+                            text={field.value}
+                            className='min-w-0 font-medium text-foreground'
+                          />
                         </div>
                       ))}
                     </div>

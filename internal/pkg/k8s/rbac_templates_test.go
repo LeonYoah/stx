@@ -181,7 +181,7 @@ func TestRenderMinimalRBACYAML(t *testing.T) {
 	if docCoversRule(optRole, "", "services/proxy", "get") || docCoversRule(optRole, "", "pods/proxy", "get") {
 		t.Fatalf("control-plane YAML must never include services/proxy or pods/proxy")
 	}
-	if kcCmd := RenderKubeconfigCommand("seatunnel-prod", "ops-stx"); !strings.Contains(kcCmd, "create token ops-stx --duration=87600h") || !strings.Contains(kcCmd, "certificate-authority-data") {
+	if kcCmd := RenderKubeconfigCommand("seatunnel-prod", "ops-stx"); !strings.Contains(kcCmd, "create token ops-stx --duration=87600h") || !strings.Contains(kcCmd, "certificate-authority-data") || !strings.Contains(kcCmd, "cat <<EOF > stx-kubeconfig.yaml") {
 		t.Fatalf("unexpected kubeconfig cmd: %q", kcCmd)
 	}
 }

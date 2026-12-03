@@ -1221,7 +1221,11 @@ export function HostDetail({
                 </section>
               ) : null}
 
-              {isLocalK8sHost(host) ? <LocalClusterGrantSection /> : null}
+              {isLocalK8sHost(host) ? (
+                <LocalClusterGrantSection
+                  defaultTargetNamespace={host.k8s_namespace || ''}
+                />
+              ) : null}
 
               {host.host_type === HostType.BARE_METAL ? (
                 <section className={layout.detailSection}>

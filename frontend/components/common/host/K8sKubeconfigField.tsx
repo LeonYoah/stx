@@ -17,15 +17,6 @@
 
 'use client';
 
-/**
- * Kubernetes Kubeconfig 上传与即时结构化解析组件（Structured Output）：
- * 支持文件上传或粘贴 YAML，250ms 防抖调用后端 inspectK8sKubeconfig，
- * 解析结果以单层扁平结构化卡片呈现（状态头 + 上下文/命名空间/到期字段层级 + 风险行内修复操作）。
- * Kubernetes Kubeconfig upload & structured-output inspection field:
- * supports upload or paste with 250ms debounced inspectK8sKubeconfig, rendering parsed metadata
- * as a compact structured card with field hierarchy and inline remediation actions.
- */
-
 import {useEffect, useMemo, useRef, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {AlertTriangle, Upload} from 'lucide-react';
@@ -41,7 +32,10 @@ import type {
   K8sAccessMode,
   K8sKubeconfigInspectResult,
 } from '@/lib/services/host/types';
-import {renderK8sExportKubeconfigCommand} from '@/lib/k8s-rbac-templates';
+import {
+  renderK8sExportKubeconfigCommand,
+  sanitizeK8sKubeconfig,
+} from '@/lib/k8s-rbac-templates';
 import {formatDateTimeTz} from '@/lib/timezone';
 import {getK8sCredentialExpiryState} from './host-status';
 
@@ -115,7 +109,7 @@ export function K8sKubeconfigField({
   onInspectResultRef.current = onInspectResult;
 
   useEffect(() => {
-    const trimmed = value.trim();
+    const trimmed = sanitizeK8sKubeconfig(value).trim();
     if (!trimmed) {
       serverTouchedRef.current = false;
       lastSeededContextRef.current = '';
@@ -161,8 +155,7 @@ export function K8sKubeconfigField({
           }
         })
         .catch(() => {
-          // 防抖请求被取消或接口不可用时保留现有表单输入，不阻塞手动提交。
-          // Ignore aborted/transient inspect failures so users can still proceed cleanly.
+          return;
         })
         .finally(() => {
           if (!controller.signal.aborted) {
@@ -232,7 +225,7 @@ export function K8sKubeconfigField({
       if (typeof reader.result === 'string') {
         serverTouchedRef.current = false;
         onContextChange('');
-        onChange(reader.result);
+        onChange(sanitizeK8sKubeconfig(reader.result));
       }
     };
     reader.readAsText(file);
@@ -271,7 +264,7 @@ export function K8sKubeconfigField({
         onChange={(e) => {
           serverTouchedRef.current = false;
           onContextChange('');
-          onChange(e.target.value);
+          onChange(sanitizeK8sKubeconfig(e.target.value));
         }}
         placeholder={t('host.kubeconfigPlaceholder')}
         className='font-mono text-xs'
@@ -295,7 +288,6 @@ export function K8sKubeconfigField({
             {t('host.k8sKubeconfigParseFailed', {error: inspectResult.error || ''})}
           </p>
         ) : (
-          /* Structured Output 解析结果卡片：状态头 + 字段层级 + 行内修复动作 / Structured parsed card */
           <div
             className='overflow-hidden rounded-[var(--radius-control)] bg-muted/35 dark:bg-muted/25'
             data-testid={`${testIdPrefix}-inspect-panel`}

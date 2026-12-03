@@ -372,7 +372,6 @@ export function RuntimeStorageFileExplorer({
             <TooltipContent side='bottom'>{t('rootDir')}</TooltipContent>
           </Tooltip>
 
-          {/* 可点击面包屑路径条 / Interactive breadcrumb bar */}
           <div className='flex min-w-0 flex-1 items-center gap-1 overflow-x-auto rounded-lg border border-border/60 bg-background/80 px-2.5 py-1 text-xs'>
             <HardDrive className='size-3.5 shrink-0 text-muted-foreground mr-0.5' />
             {breadcrumbs.map((seg, idx) => (
@@ -381,20 +380,25 @@ export function RuntimeStorageFileExplorer({
                   <ChevronRight className='size-3 shrink-0 text-muted-foreground/40' />
                 )}
                 {seg.isCurrent ? (
-                  <span
-                    className='shrink-0 font-mono font-semibold text-foreground truncate max-w-[220px]'
-                    title={seg.path}
-                  >
-                    {seg.name}
-                  </span>
+                  <TruncatedText
+                    text={seg.name}
+                    tooltip={seg.path}
+                    alwaysTooltip={seg.path !== seg.name}
+                    mono
+                    className='shrink-0 max-w-[220px] font-semibold text-foreground'
+                  />
                 ) : (
                   <button
                     type='button'
-                    className='shrink-0 font-mono text-muted-foreground hover:text-primary hover:underline transition-colors max-w-[180px] truncate'
-                    title={seg.path}
+                    className='shrink-0 max-w-[180px] text-left font-mono text-muted-foreground transition-colors hover:text-primary hover:underline'
                     onClick={() => onNavigate(seg.path)}
                   >
-                    {seg.name}
+                    <TruncatedText
+                      text={seg.name}
+                      tooltip={seg.path}
+                      alwaysTooltip={seg.path !== seg.name}
+                      mono
+                    />
                   </button>
                 )}
               </React.Fragment>

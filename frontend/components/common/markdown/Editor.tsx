@@ -20,7 +20,7 @@
 import {useState, useRef, useCallback, useEffect} from 'react';
 import {Button} from '@/components/ui/button';
 import {Textarea} from '@/components/ui/textarea';
-import {Tabs, TabsList, TabsTrigger} from '@/components/ui/tabs';
+import {Tabs, TabsList, TabsTrigger} from '@/components/arc/tabs/tabs';
 import {
   Tooltip,
   TooltipContent,
@@ -64,9 +64,6 @@ interface MarkdownEditorProps {
   disabled?: boolean;
 }
 
-/**
- * Markdown编辑器组件
- */
 export function MarkdownEditor({
   value,
   onChange,
@@ -213,9 +210,6 @@ export function MarkdownEditor({
     }
   }, [value, displayLineCount]);
 
-  /**
-   * 在光标位置插入文本
-   */
   const insertText = useCallback(
     (beforeText: string, afterText: string = '') => {
       const textarea = textareaRef.current;
@@ -243,9 +237,6 @@ export function MarkdownEditor({
     [value, onChange],
   );
 
-  /**
-   * 在行首插入文本（用于标题、列表等）
-   */
   const insertLineText = useCallback(
     (prefix: string) => {
       const textarea = textareaRef.current;
@@ -289,9 +280,6 @@ export function MarkdownEditor({
     [value, onChange],
   );
 
-  /**
-   * 工具栏按钮配置
-   */
   const toolbarButtons = [
     {
       icon: Bold,
@@ -400,12 +388,10 @@ export function MarkdownEditor({
 
   return (
     <div className={`border rounded-lg overflow-hidden w-full ${className}`}>
-      {/* 工具栏 */}
       <div className='border-b bg-gray-50 dark:bg-gray-900 px-3 py-2'>
         <div className='flex items-center justify-between'>
           <div className='flex items-center gap-1 flex-1 overflow-hidden'>
             <TooltipProvider>
-              {/* 主要按钮 */}
               {primaryButtons.map((button, index) => (
                 <Tooltip key={index}>
                   <TooltipTrigger asChild>
@@ -425,7 +411,6 @@ export function MarkdownEditor({
                 </Tooltip>
               ))}
 
-              {/* 更多按钮下拉菜单 */}
               {secondaryButtons.length > 0 && (
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
@@ -455,20 +440,24 @@ export function MarkdownEditor({
             </TooltipProvider>
           </div>
 
-          {/* 模式切换 */}
           <div className='flex-shrink-0 ml-2'>
             <Tabs
               value={mode}
               onValueChange={(value) => setMode(value as 'edit' | 'preview')}
+              className='arc-compact'
             >
-              <TabsList className='h-8'>
-                <TabsTrigger value='edit' className='text-xs px-2 py-1'>
-                  <Edit3 className='h-3 w-3 md:mr-1' />
-                  <span className='hidden md:inline'>编辑</span>
+              <TabsList>
+                <TabsTrigger value='edit'>
+                  <span className='inline-flex items-center gap-1'>
+                    <Edit3 className='h-3 w-3' />
+                    <span className='hidden md:inline'>编辑</span>
+                  </span>
                 </TabsTrigger>
-                <TabsTrigger value='preview' className='text-xs px-2 py-1'>
-                  <Eye className='h-3 w-3 md:mr-1' />
-                  <span className='hidden md:inline'>预览</span>
+                <TabsTrigger value='preview'>
+                  <span className='inline-flex items-center gap-1'>
+                    <Eye className='h-3 w-3' />
+                    <span className='hidden md:inline'>预览</span>
+                  </span>
                 </TabsTrigger>
               </TabsList>
             </Tabs>
@@ -476,11 +465,9 @@ export function MarkdownEditor({
         </div>
       </div>
 
-      {/* 内容区域 */}
       <div className='relative'>
         {mode === 'edit' ? (
           <div className='relative flex'>
-            {/* 行号区域 */}
             <div
               ref={lineNumbersRef}
               className={`flex-shrink-0 ${getLineNumberWidth()} bg-gray-50 dark:bg-gray-800 border-r border-gray-200 dark:border-gray-700 overflow-hidden text-right ${isMobile ? 'pr-1' : 'pr-2'} font-mono text-muted-foreground select-none`}
@@ -535,7 +522,6 @@ export function MarkdownEditor({
                       </div>
                     ),
                   )}
-              {/* 填充空行以保持最小高度 */}
               {displayLineCount < 15 &&
                 Array.from({length: 15 - displayLineCount}, (_, i) => (
                   <div
@@ -548,7 +534,6 @@ export function MarkdownEditor({
                 ))}
             </div>
 
-            {/* 文本编辑区域 */}
             <div className='flex-1 relative'>
               <Textarea
                 ref={textareaRef}

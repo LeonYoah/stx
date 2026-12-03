@@ -28,7 +28,7 @@
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {Plus} from 'lucide-react';
-import {NeutralChip, SoftChip} from '@/components/common/layout';
+import {NeutralChip, SoftChip, TruncatedText} from '@/components/common/layout';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import {Button} from '@/components/arc/button/button';
 import {useDrawerItem} from '@/components/arc/drawer/drawer';
@@ -56,7 +56,6 @@ import layout from '@/components/common/layout/list-detail.module.css';
 
 const CHANNEL_TYPES = ['webhook', 'email', 'dingtalk', 'wecom', 'feishu'];
 const PAGE_SIZE = 10;
-/** Radix Select 不允许空字符串选项值，「全部」用哨兵值再映射回 ''。 / Sentinel for "all" (Radix rejects ''). */
 const ALL_VALUE = '__all__';
 
 export function NotifyPanel() {
@@ -435,16 +434,11 @@ export function NotifyPanel() {
               </span>
             ) : null}
             {defaultsStatus === 'error' ? (
-              <span
-                className={cn(
-                  layout.xsText,
-                  layout.dangerText,
-                  'max-w-56 truncate',
-                )}
-                title={defaultsError ?? undefined}
-              >
-                {defaultsError}
-              </span>
+              <TruncatedText
+                text={defaultsError}
+                fallback=''
+                className={cn(layout.xsText, layout.dangerText, 'max-w-56')}
+              />
             ) : null}
             <Button
               type='button'
@@ -673,23 +667,20 @@ export function NotifyPanel() {
                     )}
                   >
                     <div className={layout.rowName}>
-                      <span
+                      <TruncatedText
+                        text={c.name}
                         className={layout.name}
-                        title={c.name}
-                        data-detail-name
-                      >
-                        {c.name}
-                      </span>
+                        detailName
+                      />
                     </div>
                     <NeutralChip>
                       {t(`channelType.${c.type}`)}
                     </NeutralChip>
-                    <span
+                    <TruncatedText
+                      text={c.endpoint || c.config?.email?.host}
+                      fallback='—'
                       className={cn(layout.sub, styles.mono)}
-                      title={c.endpoint || c.config?.email?.host || ''}
-                    >
-                      {c.endpoint || c.config?.email?.host || '—'}
-                    </span>
+                    />
                     <span
                       className={layout.rowActions}
                       style={{justifyContent: 'flex-start'}}
@@ -704,18 +695,20 @@ export function NotifyPanel() {
                         {t('testChannel')}
                       </Button>
                       {testResult[c.id] ? (
-                        <span
+                        <TruncatedText
+                          text={
+                            testResult[c.id].ok ? t('testOk') : t('testFailed')
+                          }
+                          tooltip={testResult[c.id].detail ?? t('testOk')}
+                          alwaysTooltip={Boolean(testResult[c.id].detail)}
                           className={cn(
                             layout.xsText,
-                            'max-w-28 truncate',
+                            'max-w-28',
                             testResult[c.id].ok
                               ? layout.muted
                               : layout.dangerText,
                           )}
-                          title={testResult[c.id].detail ?? t('testOk')}
-                        >
-                          {testResult[c.id].ok ? t('testOk') : t('testFailed')}
-                        </span>
+                        />
                       ) : null}
                     </span>
                     <div className={layout.rowActions}>

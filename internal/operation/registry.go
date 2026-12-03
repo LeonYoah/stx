@@ -2523,7 +2523,7 @@ func clusterAdditionalOperationSpecs() []OperationSpec {
 			[]InputSpec{{Name: "id", Location: InputPath, Required: true, Description: "Cluster ID"}, {Name: "request", Location: InputBody, Required: true, Description: "Fields to update"}},
 			"stx cluster update 6 --description test --confirm"),
 		clusterNonCLIWriteOperation("cluster.delete", "Delete a cluster", "DELETE", "/api/v1/clusters/:id", RiskR2,
-			"删除集群会移除控制面集群登记；裸机集群必须先停止（force_delete 会请求 Agent 删除节点安装目录），Kubernetes 集群会清理伴生 STX Java Proxy（启用 force_delete 时，STX 部署集群会卸载托管工作负载/Service/ConfigMap，已纳管集群仅删除登记的工作负载与 Master Service，均不删除外部 PVC）。", []InputSpec{
+			"删除集群会移除控制面集群登记；裸机集群必须先停止（force_delete 会请求 Agent 删除节点安装目录），Kubernetes 集群会清理 STX Java Proxy（启用 force_delete 时，STX 部署集群会卸载托管工作负载/Service/ConfigMap，已纳管集群仅删除登记的工作负载与 Master Service，均不删除外部 PVC）。", []InputSpec{
 				{Name: "id", Location: InputPath, Required: true, Description: "Cluster ID"},
 				{Name: "force_delete", Location: InputQuery, Required: false, Description: "Remove node installation directories (bare metal), delete Kubernetes workloads/services (STX-deployed or adopted sessions), or cancel active ephemeral jobs"},
 			}),

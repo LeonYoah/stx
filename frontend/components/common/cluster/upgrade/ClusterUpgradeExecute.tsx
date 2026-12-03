@@ -41,7 +41,12 @@ import {ButtonGroup} from '@/components/arc/button-group/button-group';
 import {EmptyState} from '@/components/arc/empty-state/empty-state';
 import {Select} from '@/components/arc/select/select';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
-import {HelpPopover, TableLoadingBar, WorkspaceHeader} from '@/components/common/layout';
+import {
+  HelpPopover,
+  TableLoadingBar,
+  TruncatedText,
+  WorkspaceHeader,
+} from '@/components/common/layout';
 import {Pagination} from '@/components/ui/pagination';
 import {HELP_HINT_DELAY_MS, HelpHint} from '@/components/common/HelpHint';
 import {Progress} from '@/components/ui/progress';
@@ -920,20 +925,20 @@ export function ClusterUpgradeExecute({clusterId}: ClusterUpgradeExecuteProps) {
                           {target.source_version || currentPlan.source_version}
                         </TableCell>
                         <TableCell>
-                          <div
-                            className='max-w-[200px] truncate font-mono text-xs'
-                            title={target.source_install_dir || '-'}
-                          >
-                            {target.source_install_dir || '-'}
-                          </div>
+                          <TruncatedText
+                            text={target.source_install_dir}
+                            mode='path'
+                            mono
+                            className='max-w-[200px] text-xs'
+                          />
                         </TableCell>
                         <TableCell>
-                          <div
-                            className='max-w-[200px] truncate font-mono text-xs'
-                            title={target.target_install_dir || '-'}
-                          >
-                            {target.target_install_dir || '-'}
-                          </div>
+                          <TruncatedText
+                            text={target.target_install_dir}
+                            mode='path'
+                            mono
+                            className='max-w-[200px] text-xs'
+                          />
                         </TableCell>
                       </TableRow>
                     ))}
@@ -1280,19 +1285,16 @@ interface StatusSummaryCellProps {
   mono?: boolean;
 }
 
-/**
- * 扁平状态摘要单元格：嵌入单层状态栏，以 0.5px 竖线分隔。
- * Flat status summary cell inside the single-layer summary bar, separated by 0.5px hairlines.
- */
 function StatusSummaryCell({title, value, mono}: StatusSummaryCellProps) {
   return (
     <div className='min-w-0 px-5 py-3.5'>
       <dt className='truncate text-xs text-muted-foreground'>{title}</dt>
-      <dd
-        className={`mt-1 truncate text-sm font-semibold text-foreground tabular-nums ${mono ? 'font-mono' : ''}`}
-        title={value}
-      >
-        {value}
+      <dd className='mt-1 min-w-0'>
+        <TruncatedText
+          text={value}
+          mono={mono}
+          className='text-sm font-semibold text-foreground tabular-nums'
+        />
       </dd>
     </div>
   );
@@ -1306,10 +1308,6 @@ interface PlanSummarySectionProps {
   className?: string;
 }
 
-/**
- * 计划资产摘要分区：安装包 / 插件只读速览（单层无嵌套框）。
- * Flat plan asset summary section for package / connector read-only preview.
- */
 function PlanSummarySection({
   icon,
   title,
@@ -1323,17 +1321,14 @@ function PlanSummarySection({
         {icon}
         {title}
       </div>
-      <div
-        className='mt-1.5 truncate font-mono text-sm font-medium text-foreground tabular-nums'
-        title={description}
-      >
-        {description}
-      </div>
+      <TruncatedText
+        text={description}
+        mono
+        className='mt-1.5 text-sm font-medium text-foreground tabular-nums'
+      />
       <div className='mt-2.5 space-y-1 text-xs text-muted-foreground tabular-nums'>
         {lines.map((line) => (
-          <div key={line} className='truncate' title={line}>
-            {line}
-          </div>
+          <TruncatedText key={line} text={line} />
         ))}
       </div>
     </div>

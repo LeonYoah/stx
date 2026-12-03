@@ -29,6 +29,7 @@ RAW_CLIPBOARD_RE = re.compile(r"navigator\.clipboard|execCommand\(\s*['\"]copy['
 JSX_LABEL_RE = re.compile(r"\b(?:copiedLabel|failedLabel)=\{")
 FORBIDDEN_LOCALE_COPY_RE = re.compile(r"\*/proxy|\bin_cluster\b|\bapiserver_proxy\b")
 FORBIDDEN_ZH_LOCALE_SLOT_RE = re.compile(r"槽位")
+FORBIDDEN_ZH_LOCALE_COMPANION_RE = re.compile(r"伴生")
 UNRELEASED_LOCALE_VERSION_RE = re.compile(r"(?<![\d.])3\.2\.0(?![\d.])")
 FORBIDDEN_BRAND_NAME_RE = re.compile(r"\bseatunnel[-_ ]?x(?!x)\b", re.IGNORECASE | re.ASCII)
 
@@ -200,6 +201,8 @@ def scan_locales(locales_dir: Path = LOCALES_DIR):
                 violations.append((rel, 0, "FORBIDDEN_LOCALE_COPY", f"{key}: matched {m.group(0)!r}"))
             if is_zh and FORBIDDEN_ZH_LOCALE_SLOT_RE.search(value):
                 violations.append((rel, 0, "FORBIDDEN_ZH_SLOT_TERM", f"{key}: matched '槽位' (use 'Slot')"))
+            if is_zh and FORBIDDEN_ZH_LOCALE_COMPANION_RE.search(value):
+                violations.append((rel, 0, "FORBIDDEN_ZH_COMPANION_TERM", f"{key}: matched '伴生' (use 'STX Java Proxy' or '附带连接器')"))
             if UNRELEASED_LOCALE_VERSION_RE.search(value):
                 violations.append((rel, 0, "UNRELEASED_VERSION_COPY", f"{key}: matched '3.2.0'"))
             if BRAND_IGNORE_MARK not in value:
@@ -246,7 +249,7 @@ def main():
     print(f"copy conventions: {len(all_violations)} violation(s):")
     for rel, lineno, rule, snippet in all_violations:
         print(f"  {rel}:{lineno} [{rule}] {snippet[:100]}")
-    print("修复方式：复制统一走 writeClipboard / Arc CopyButton；反馈文案由组件内部 i18n 控制；HelpHint 只承接 ≤35 字单行行内短提示，长文案改用 HelpPopover；中文术语用 Slot（不用槽位）；品牌名统一使用 STX；locale 文案禁止出现 3.2.0、*/proxy 或 in_cluster/apiserver_proxy。")
+    print("修复方式：复制统一走 writeClipboard / Arc CopyButton；反馈文案由组件内部 i18n 控制；HelpHint 只承接 ≤35 字单行行内短提示，长文案改用 HelpPopover；中文术语用 Slot（不用槽位）、用 STX Java Proxy 或附带连接器（不用伴生）；品牌名统一使用 STX；locale 文案禁止出现 3.2.0、*/proxy 或 in_cluster/apiserver_proxy。")
     return 1
 
 

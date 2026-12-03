@@ -54,7 +54,7 @@ import type {
   SyncTaskVersion,
   SyncTaskVersionListData,
   SyncValidateResult,
-  SyncConnectionTestSnapshot,
+  SyncAnalysisSnapshot,
   SyncTaskActionRequest,
   SyncRecoverJobRequest,
   UpdateSyncGlobalVariableRequest,
@@ -258,32 +258,40 @@ export class SyncService extends BaseService {
   static async startConnectionTest(
     taskId: number,
     request?: SyncTaskActionRequest,
-  ): Promise<SyncConnectionTestSnapshot> {
-    return this.post<SyncConnectionTestSnapshot>(
+  ): Promise<SyncAnalysisSnapshot> {
+    return this.post<SyncAnalysisSnapshot>(
       `/tasks/${taskId}/connection-tests`,
       request || {},
     );
   }
 
-  static async getConnectionTest(
-    testId: string,
-  ): Promise<SyncConnectionTestSnapshot> {
-    return this.get<SyncConnectionTestSnapshot>(
-      `/connection-tests/${encodeURIComponent(testId)}`,
+  static async startDagAnalysis(
+    taskId: number,
+    request?: SyncTaskActionRequest,
+  ): Promise<SyncAnalysisSnapshot> {
+    return this.post<SyncAnalysisSnapshot>(
+      `/tasks/${taskId}/dag-analyses`,
+      request || {},
     );
   }
 
-  static async cancelConnectionTest(
-    testId: string,
-  ): Promise<SyncConnectionTestSnapshot> {
-    return this.post<SyncConnectionTestSnapshot>(
-      `/connection-tests/${encodeURIComponent(testId)}/cancel`,
+  static async getAnalysis(analysisId: string): Promise<SyncAnalysisSnapshot> {
+    return this.get<SyncAnalysisSnapshot>(
+      `/analyses/${encodeURIComponent(analysisId)}`,
+    );
+  }
+
+  static async cancelAnalysis(
+    analysisId: string,
+  ): Promise<SyncAnalysisSnapshot> {
+    return this.post<SyncAnalysisSnapshot>(
+      `/analyses/${encodeURIComponent(analysisId)}/cancel`,
       {},
     );
   }
 
-  static getConnectionTestEventsUrl(testId: string): string {
-    return `/api/v1${this.basePath}/connection-tests/${encodeURIComponent(testId)}/events/stream`;
+  static getAnalysisEventsUrl(analysisId: string): string {
+    return `/api/v1${this.basePath}/analyses/${encodeURIComponent(analysisId)}/events/stream`;
   }
 
   static async buildDag(

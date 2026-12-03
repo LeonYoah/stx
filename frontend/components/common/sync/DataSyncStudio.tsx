@@ -115,7 +115,7 @@ import type {
   SyncTaskTreeNode,
   SyncTaskVersion,
   SyncValidateResult,
-  SyncConnectionTestSnapshot,
+  SyncAnalysisSnapshot,
 } from '@/lib/services/sync';
 import {Badge} from '@/components/ui/badge';
 import {Button} from '@/components/ui/button';
@@ -218,7 +218,7 @@ import {
   StudioActionErrorDialog,
   StudioErrorDiagnosticsView,
 } from './StudioDialogs';
-import {ConnectionTestProgress} from './ConnectionTestProgress';
+import {StudioAnalysisProgress} from './StudioAnalysisProgress';
 import {
   TreeView,
 } from './TreeView';
@@ -233,6 +233,7 @@ import {
   type ExecutionMode,
   type LogFilterMode,
   type OpenFileTab,
+  type AnalysisPendingKind,
   type PendingActionKind,
   type PersistedWorkspaceTabs,
   type PluginEnumCatalogMap,
@@ -519,27 +520,31 @@ export function DataSyncStudio() {
   const [actionPending, setActionPending] = useState<PendingActionKind | null>(
     null,
   );
-  const [connectionTest, setConnectionTest] =
-    useState<SyncConnectionTestSnapshot | null>(null);
-  const [connectionTestElapsed, setConnectionTestElapsed] = useState(0);
-  const connectionTestSourceRef = useRef<EventSource | null>(null);
-  const connectionTestStartedAtRef = useRef(0);
-  const connectionTestRunning = actionPending === 'test_connections';
+  const [analysis, setAnalysis] = useState<SyncAnalysisSnapshot | null>(
+    null,
+  );
+  const [analysisElapsed, setAnalysisElapsed] = useState(0);
+  const analysisSourceRef = useRef<EventSource | null>(null);
+  const analysisStartedAtRef = useRef(0);
+  const actionPendingRef = useRef<PendingActionKind | null>(null);
+  actionPendingRef.current = actionPending;
+  const analysisRunning =
+    actionPending === 'test_connections' || actionPending === 'dag';
   useEffect(() => {
-    if (!connectionTestRunning) {
+    if (!analysisRunning) {
       return;
     }
     const timer = window.setInterval(() => {
-      setConnectionTestElapsed(
-        Math.floor((Date.now() - connectionTestStartedAtRef.current) / 1000),
+      setAnalysisElapsed(
+        Math.floor((Date.now() - analysisStartedAtRef.current) / 1000),
       );
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [connectionTestRunning]);
+  }, [analysisRunning]);
   useEffect(
     () => () => {
-      connectionTestSourceRef.current?.close();
-      connectionTestSourceRef.current = null;
+      analysisSourceRef.current?.close();
+      analysisSourceRef.current = null;
     },
     [],
   );
@@ -3833,7 +3838,7 @@ export function DataSyncStudio() {
     if (!actionContext) {
       return;
     }
-    setActionPending('dag');
+    beginAnalysis('dag');
     try {
       const passed = await runPreflightValidation(
         actionContext.taskId,
@@ -3841,23 +3846,17 @@ export function DataSyncStudio() {
         actionContext.draft,
       );
       if (!passed) {
+        endAnalysis();
         return;
       }
-      const result = await services.sync.buildDag(actionContext.taskId, {
-        draft: actionContext.draft,
-      });
-      setDagResult(result);
-      setDagError(null);
-      setDagOpen(true);
-      toast.success(t('dagGenerated'));
-    } catch (error) {
-      setDagResult(null);
-      setDagError(
-        formatSyncUserFacingError(error, t('dagParseFailedTitle'), t),
+      await launchAnalysis(() =>
+        services.sync.startDagAnalysis(actionContext.taskId, {
+          draft: actionContext.draft,
+        }),
       );
-      setDagOpen(true);
-    } finally {
-      setActionPending((current) => (current === 'dag' ? null : current));
+    } catch (error) {
+      showAnalysisError('dag', error);
+      endAnalysis();
     }
   };
 
@@ -3870,40 +3869,61 @@ export function DataSyncStudio() {
     if (!actionContext) {
       return;
     }
-    setActionPending('test_connections');
-    connectionTestStartedAtRef.current = Date.now();
-    setConnectionTestElapsed(0);
-    setConnectionTest(null);
+    beginAnalysis('test_connections');
     try {
-      const started = await services.sync.startConnectionTest(
-        actionContext.taskId,
-        {draft: actionContext.draft},
+      await launchAnalysis(() =>
+        services.sync.startConnectionTest(actionContext.taskId, {
+          draft: actionContext.draft,
+        }),
       );
-      setConnectionTest(started);
-      if (isConnectionTestTerminal(started.status)) {
-        finishConnectionTest(started);
-        return;
-      }
-      subscribeConnectionTest(started.test_id);
     } catch (error) {
-      showConnectionTestError(error);
-      endConnectionTest();
+      showAnalysisError('test_connections', error);
+      endAnalysis();
     }
   };
 
-  const isConnectionTestTerminal = (status: string) =>
+  const beginAnalysis = (kind: AnalysisPendingKind) => {
+    analysisSourceRef.current?.close();
+    analysisSourceRef.current = null;
+    setActionPending(kind);
+    analysisStartedAtRef.current = Date.now();
+    setAnalysisElapsed(0);
+    setAnalysis(null);
+  };
+
+  const launchAnalysis = async (
+    start: () => Promise<SyncAnalysisSnapshot>,
+  ) => {
+    const started = await start();
+    setAnalysis(started);
+    if (isAnalysisTerminal(started.status)) {
+      finishAnalysis(started);
+      return;
+    }
+    subscribeAnalysis(started.analysis_id);
+  };
+
+  const isAnalysisTerminal = (status: string) =>
     status === 'succeeded' || status === 'failed' || status === 'cancelled';
 
-  const endConnectionTest = () => {
-    connectionTestSourceRef.current?.close();
-    connectionTestSourceRef.current = null;
-    setConnectionTest(null);
+  const endAnalysis = () => {
+    analysisSourceRef.current?.close();
+    analysisSourceRef.current = null;
+    setAnalysis(null);
     setActionPending((current) =>
-      current === 'test_connections' ? null : current,
+      current === 'test_connections' || current === 'dag' ? null : current,
     );
   };
 
-  const showConnectionTestError = (error: unknown) => {
+  const showAnalysisError = (kind: AnalysisPendingKind, error: unknown) => {
+    if (kind === 'dag') {
+      setDagResult(null);
+      setDagError(
+        formatSyncUserFacingError(error, t('dagParseFailedTitle'), t),
+      );
+      setDagOpen(true);
+      return;
+    }
     const uiError = formatSyncUserFacingError(
       error,
       t('testConnectionsFailedTitle'),
@@ -3919,14 +3939,33 @@ export function DataSyncStudio() {
     setValidationOpen(true);
   };
 
-  const finishConnectionTest = (snapshot: SyncConnectionTestSnapshot) => {
-    endConnectionTest();
+  const finishAnalysis = (snapshot: SyncAnalysisSnapshot) => {
+    endAnalysis();
+    const kind: AnalysisPendingKind =
+      snapshot.kind === 'dag' ? 'dag' : 'test_connections';
     if (snapshot.status === 'cancelled') {
-      toast.info(t('connectionTestCancelled'));
+      toast.info(
+        kind === 'dag' ? t('dagAnalysisCancelled') : t('connectionTestCancelled'),
+      );
+      return;
+    }
+    if (kind === 'dag') {
+      if (snapshot.status !== 'succeeded' || !snapshot.dag) {
+        showAnalysisError(
+          kind,
+          new Error(snapshot.error || t('dagParseFailedTitle')),
+        );
+        return;
+      }
+      setDagResult(snapshot.dag);
+      setDagError(null);
+      setDagOpen(true);
+      toast.success(t('dagGenerated'));
       return;
     }
     if (!snapshot.result) {
-      showConnectionTestError(
+      showAnalysisError(
+        kind,
         new Error(snapshot.error || t('testConnectionsFailedTitle')),
       );
       return;
@@ -3939,63 +3978,69 @@ export function DataSyncStudio() {
     }
   };
 
-  const subscribeConnectionTest = (testId: string) => {
-    connectionTestSourceRef.current?.close();
+  const subscribeAnalysis = (analysisId: string) => {
+    analysisSourceRef.current?.close();
     const source = new EventSource(
-      services.sync.getConnectionTestEventsUrl(testId),
+      services.sync.getAnalysisEventsUrl(analysisId),
     );
-    connectionTestSourceRef.current = source;
+    analysisSourceRef.current = source;
     source.addEventListener('snapshot', (event) => {
       const snapshot = JSON.parse(
         (event as MessageEvent<string>).data,
-      ) as SyncConnectionTestSnapshot;
-      if (isConnectionTestTerminal(snapshot.status)) {
+      ) as SyncAnalysisSnapshot;
+      if (isAnalysisTerminal(snapshot.status)) {
         source.close();
-        finishConnectionTest(snapshot);
+        finishAnalysis(snapshot);
         return;
       }
-      setConnectionTest(snapshot);
+      setAnalysis(snapshot);
     });
     source.onerror = () => {
       if (source.readyState !== EventSource.CLOSED) {
         return;
       }
-      if (connectionTestSourceRef.current !== source) {
+      if (analysisSourceRef.current !== source) {
         return;
       }
       services.sync
-        .getConnectionTest(testId)
+        .getAnalysis(analysisId)
         .then((snapshot) => {
-          if (isConnectionTestTerminal(snapshot.status)) {
-            finishConnectionTest(snapshot);
+          if (isAnalysisTerminal(snapshot.status)) {
+            finishAnalysis(snapshot);
             return;
           }
-          subscribeConnectionTest(testId);
+          subscribeAnalysis(analysisId);
         })
         .catch((error: unknown) => {
-          showConnectionTestError(error);
-          endConnectionTest();
+          showAnalysisError(
+            actionPendingRef.current === 'dag' ? 'dag' : 'test_connections',
+            error,
+          );
+          endAnalysis();
         });
     };
   };
 
-  const handleCancelConnectionTest = async () => {
-    if (!connectionTest) {
+  const handleCancelAnalysis = async () => {
+    if (!analysis) {
       return;
     }
     try {
-      const snapshot = await services.sync.cancelConnectionTest(
-        connectionTest.test_id,
-      );
-      if (isConnectionTestTerminal(snapshot.status)) {
-        finishConnectionTest(snapshot);
+      const snapshot = await services.sync.cancelAnalysis(analysis.analysis_id);
+      if (isAnalysisTerminal(snapshot.status)) {
+        finishAnalysis(snapshot);
         return;
       }
-      setConnectionTest(snapshot);
+      setAnalysis(snapshot);
     } catch (error) {
       toast.error(
-        formatSyncUserFacingError(error, t('testConnectionsFailedTitle'), t)
-          .description,
+        formatSyncUserFacingError(
+          error,
+          analysis.kind === 'dag'
+            ? t('dagParseFailedTitle')
+            : t('testConnectionsFailedTitle'),
+          t,
+        ).description,
       );
     }
   };
@@ -5151,11 +5196,16 @@ export function DataSyncStudio() {
         </CardContent>
       </Card>
 
-      {actionPending === 'test_connections' ? (
-        <ConnectionTestProgress
-          elapsedSeconds={connectionTestElapsed}
-          onCancel={() => void handleCancelConnectionTest()}
-          snapshot={connectionTest}
+      {analysisRunning ? (
+        <StudioAnalysisProgress
+          elapsedSeconds={analysisElapsed}
+          onCancel={() => void handleCancelAnalysis()}
+          snapshot={analysis}
+          title={
+            actionPending === 'dag'
+              ? t('dagAnalysisProgressTitle')
+              : t('connectionTestProgressTitle')
+          }
         />
       ) : actionPending ? (
         <div className='flex min-w-0 flex-wrap items-center gap-2 rounded-lg border border-primary/20 bg-primary/5 px-3 py-2 text-sm text-primary shadow-sm'>

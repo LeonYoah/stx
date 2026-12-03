@@ -535,22 +535,27 @@ export interface SyncValidationCheck {
   duration_ms?: number;
 }
 
-export type SyncConnectionTestStatus =
+export type SyncAnalysisStatus =
   | 'running'
   | 'cancel_requested'
   | 'succeeded'
   | 'failed'
   | 'cancelled';
 
-export interface SyncConnectionTestSnapshot {
-  test_id: string;
+export type SyncAnalysisKind = 'connection_test' | 'dag' | 'sink_savemode';
+
+export interface SyncAnalysisSnapshot {
+  analysis_id: string;
+  kind: SyncAnalysisKind;
   task_id: number;
   execution_id?: string;
-  status: SyncConnectionTestStatus;
+  status: SyncAnalysisStatus;
   started_at: string;
   finished_at?: string;
   nodes: SyncValidationCheck[];
   result?: SyncValidateResult;
+  dag?: SyncDagResult;
+  save_mode_preview?: SyncJSON;
   error?: string;
 }
 

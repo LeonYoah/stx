@@ -23,6 +23,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	cliClient "github.com/LeonYoah/stx/internal/cli/client"
@@ -61,6 +64,8 @@ func (s syncConnectionTestSnapshot) terminal() bool {
 }
 
 func runSyncConnectionTest(command *cobra.Command, client *cliClient.Client, events *clioutput.EventWriter, taskID uint, body any) error {
+	ctx, stop := signal.NotifyContext(command.Context(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 	if err := checkSpecialOperation(command, client, syncConnectionTestStartOperation); err != nil {
 		var cliErr *clioutput.CLIError
 		if !errors.As(err, &cliErr) || cliErr.Code != clioutput.CodeNotFound {
@@ -75,7 +80,7 @@ func runSyncConnectionTest(command *cobra.Command, client *cliClient.Client, eve
 	}
 
 	var snapshot syncConnectionTestSnapshot
-	requestID, err := client.Request(command.Context(), http.MethodPost, fmt.Sprintf("/api/v1/sync/tasks/%d/connection-tests", taskID), body, &snapshot)
+	requestID, err := client.Request(ctx, http.MethodPost, fmt.Sprintf("/api/v1/sync/tasks/%d/connection-tests", taskID), body, &snapshot)
 	if err != nil {
 		return err
 	}
@@ -95,14 +100,14 @@ func runSyncConnectionTest(command *cobra.Command, client *cliClient.Client, eve
 			return finishSyncConnectionTest(command, requestID, snapshot)
 		}
 		select {
-		case <-command.Context().Done():
+		case <-ctx.Done():
 			cancelSyncConnectionTest(client, snapshot.TestID)
 			return clioutput.NewError(clioutput.CodeConflict, "connection test cancelled: "+snapshot.TestID, clioutput.ExitConflict, false)
 		case <-time.After(syncConnectionTestPollInterval):
 		}
 		next := syncConnectionTestSnapshot{}
-		if _, err := client.Request(command.Context(), http.MethodGet, "/api/v1/sync/connection-tests/"+url.PathEscape(snapshot.TestID), nil, &next); err != nil {
-			if command.Context().Err() != nil {
+		if _, err := client.Request(ctx, http.MethodGet, "/api/v1/sync/connection-tests/"+url.PathEscape(snapshot.TestID), nil, &next); err != nil {
+			if ctx.Err() != nil {
 				cancelSyncConnectionTest(client, snapshot.TestID)
 			}
 			return err

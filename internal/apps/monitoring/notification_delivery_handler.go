@@ -25,11 +25,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/LeonYoah/stx/internal/pkg/httpx"
 	"github.com/gin-gonic/gin"
 )
 
-// TestNotificationChannel handles POST /api/v1/monitoring/notification-channels/:id/test
-// TestNotificationChannel 处理通知渠道测试发送接口。
 func (h *Handler) TestNotificationChannel(c *gin.Context) {
 	channelID, err := strconv.ParseUint(c.Param("id"), 10, 32)
 	if err != nil {
@@ -39,7 +38,7 @@ func (h *Handler) TestNotificationChannel(c *gin.Context) {
 
 	var req NotificationChannelTestRequest
 	if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
-		c.JSON(http.StatusBadRequest, Response{ErrorMsg: "invalid request body: " + err.Error()})
+		c.JSON(http.StatusBadRequest, Response{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 
@@ -51,12 +50,10 @@ func (h *Handler) TestNotificationChannel(c *gin.Context) {
 	c.JSON(http.StatusOK, Response{Data: data})
 }
 
-// TestNotificationChannelDraft handles POST /api/v1/monitoring/notification-channels/test
-// TestNotificationChannelDraft 处理未保存通知渠道草稿测试发送接口。
 func (h *Handler) TestNotificationChannelDraft(c *gin.Context) {
 	var req NotificationChannelDraftTestRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, Response{ErrorMsg: "invalid request body: " + err.Error()})
+		c.JSON(http.StatusBadRequest, Response{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	if err := req.Validate(); err != nil {
@@ -72,12 +69,10 @@ func (h *Handler) TestNotificationChannelDraft(c *gin.Context) {
 	c.JSON(http.StatusOK, Response{Data: data})
 }
 
-// TestNotificationChannelConnection handles POST /api/v1/monitoring/notification-channels/test-connection
-// TestNotificationChannelConnection 处理通知渠道连接测试接口。
 func (h *Handler) TestNotificationChannelConnection(c *gin.Context) {
 	var req NotificationChannelConnectionTestRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, Response{ErrorMsg: "invalid request body: " + err.Error()})
+		c.JSON(http.StatusBadRequest, Response{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	if err := req.Validate(); err != nil {
@@ -93,8 +88,6 @@ func (h *Handler) TestNotificationChannelConnection(c *gin.Context) {
 	c.JSON(http.StatusOK, Response{Data: data})
 }
 
-// ListNotificationDeliveries handles GET /api/v1/monitoring/notification-deliveries
-// ListNotificationDeliveries 处理通知投递历史列表接口。
 func (h *Handler) ListNotificationDeliveries(c *gin.Context) {
 	filter := &NotificationDeliveryFilter{}
 	if policyIDStr := strings.TrimSpace(c.Query("policy_id")); policyIDStr != "" {

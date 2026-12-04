@@ -23,11 +23,10 @@ import (
 
 	"github.com/LeonYoah/stx/internal/apps/auth"
 	"github.com/LeonYoah/stx/internal/db"
+	"github.com/LeonYoah/stx/internal/pkg/httpx"
 	"github.com/gin-gonic/gin"
 )
 
-// ListCLITokensRequest 是管理员令牌列表请求。
-// ListCLITokensRequest is the administrator token list request.
 type ListCLITokensRequest struct {
 	Current  int    `json:"current" form:"current" binding:"min=1"`
 	Size     int    `json:"size" form:"size" binding:"min=1,max=100"`
@@ -37,8 +36,6 @@ type ListCLITokensRequest struct {
 	Status   string `json:"status" form:"status"`
 }
 
-// ListCLITokensData 是令牌列表响应数据。
-// ListCLITokensData is the token list response payload.
 type ListCLITokensData struct {
 	Total   int64               `json:"total"`
 	Active  int64               `json:"active"`
@@ -47,44 +44,32 @@ type ListCLITokensData struct {
 	Tokens  []auth.CLITokenInfo `json:"tokens"`
 }
 
-// ListCLITokensResponse 是管理员令牌列表响应。
-// ListCLITokensResponse is the administrator token list response.
 type ListCLITokensResponse struct {
 	ErrorMsg string             `json:"error_msg"`
 	Data     *ListCLITokensData `json:"data"`
 }
 
-// CreateCLITokenRequest 是管理员签发令牌请求。
-// CreateCLITokenRequest is the administrator token issue request.
 type CreateCLITokenRequest struct {
 	UserID    uint64 `json:"user_id" binding:"required"`
 	Name      string `json:"name" binding:"required,max=100"`
 	ExpiresIn string `json:"expires_in"`
 }
 
-// CreateCLITokenResult 是签发令牌后仅一次包含原文的结果。
-// CreateCLITokenResult is the issue result and includes plaintext only once.
 type CreateCLITokenResult struct {
 	auth.CLITokenInfo
 	Token string `json:"token,omitempty"`
 }
 
-// CreateCLITokenResponse 是管理员签发令牌响应。
-// CreateCLITokenResponse is the administrator token issue response.
 type CreateCLITokenResponse struct {
 	ErrorMsg string                `json:"error_msg"`
 	Data     *CreateCLITokenResult `json:"data"`
 }
 
-// RevokeCLITokenResponse 是管理员吊销令牌响应。
-// RevokeCLITokenResponse is the administrator token revoke response.
 type RevokeCLITokenResponse struct {
 	ErrorMsg string             `json:"error_msg"`
 	Data     *auth.CLITokenInfo `json:"data"`
 }
 
-// ListCLITokensHandler 列出全部 CLI 令牌元数据，不返回原文。
-// ListCLITokensHandler lists CLI token metadata and never returns plaintext.
 // @Tags admin
 // @Param request query ListCLITokensRequest true "request query"
 // @Produce json
@@ -93,7 +78,7 @@ type RevokeCLITokenResponse struct {
 func ListCLITokensHandler(c *gin.Context) {
 	req := &ListCLITokensRequest{}
 	if err := c.ShouldBindQuery(req); err != nil {
-		c.JSON(http.StatusBadRequest, ListCLITokensResponse{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, ListCLITokensResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 
@@ -124,8 +109,6 @@ func ListCLITokensHandler(c *gin.Context) {
 	})
 }
 
-// NewCreateCLITokenResult 根据签发结果和所属用户组装一次性响应。
-// NewCreateCLITokenResult builds the one-time issue response for the owning user.
 func NewCreateCLITokenResult(issue *auth.CLITokenIssue, user *auth.User, now time.Time) *CreateCLITokenResult {
 	if issue == nil {
 		return nil

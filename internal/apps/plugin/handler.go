@@ -19,7 +19,6 @@ package plugin
 
 import (
 	"errors"
-	"github.com/LeonYoah/stx/internal/pkg/locale"
 	"io"
 	"net/http"
 	"strconv"
@@ -27,6 +26,8 @@ import (
 	"github.com/LeonYoah/stx/internal/apps/audit"
 	"github.com/LeonYoah/stx/internal/apps/auth"
 	"github.com/LeonYoah/stx/internal/logger"
+	"github.com/LeonYoah/stx/internal/pkg/httpx"
+	"github.com/LeonYoah/stx/internal/pkg/locale"
 	"github.com/gin-gonic/gin"
 )
 
@@ -147,7 +148,7 @@ func (h *Handler) InstallPlugin(c *gin.Context) {
 
 	var req InstallPluginRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, InstallPluginResponse{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, InstallPluginResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 
@@ -271,7 +272,7 @@ func (h *Handler) DownloadPlugin(c *gin.Context) {
 
 	var req DownloadPluginRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, DownloadPluginResponse{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, DownloadPluginResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 
@@ -301,7 +302,7 @@ type DownloadAllPluginsResponse struct {
 func (h *Handler) DownloadAllPlugins(c *gin.Context) {
 	var req DownloadAllPluginsRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, DownloadAllPluginsResponse{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, DownloadAllPluginsResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 
@@ -452,7 +453,7 @@ func (h *Handler) AddDependency(c *gin.Context) {
 
 	var req AddDependencyRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, AddDependencyResponse{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, AddDependencyResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	req.PluginName = name
@@ -536,7 +537,7 @@ func (h *Handler) DisableDependency(c *gin.Context) {
 	}
 	var req DisableDependencyRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, DisableDependencyResponse{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, DisableDependencyResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	req.PluginName = name
@@ -603,7 +604,7 @@ func (h *Handler) AnalyzeOfficialDependencies(c *gin.Context) {
 	}
 	var req AnalyzeOfficialDependenciesRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, GetOfficialDependenciesResponse{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, GetOfficialDependenciesResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	data, err := h.service.AnalyzeOfficialDependencies(c.Request.Context(), name, req.Version, req.ProfileKey, req.ForceRefresh)

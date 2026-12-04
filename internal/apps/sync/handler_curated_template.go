@@ -18,19 +18,19 @@
 package sync
 
 import (
+	"errors"
+	"io"
 	"net/http"
 
+	"github.com/LeonYoah/stx/internal/pkg/httpx"
 	"github.com/gin-gonic/gin"
 )
 
-// ListCuratedTemplates handles POST /api/v1/sync/curated-templates/list.
-// ListCuratedTemplates 处理精选模板列表。
 func (h *Handler) ListCuratedTemplates(c *gin.Context) {
 	var req ListCuratedTemplatesRequest
-	if err := c.ShouldBindJSON(&req); err != nil && err.Error() != "EOF" {
-		// Allow empty body.
+	if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
 		if c.Request.ContentLength != 0 {
-			c.JSON(http.StatusBadRequest, CuratedTemplateListResponse{ErrorMsg: err.Error()})
+			c.JSON(http.StatusBadRequest, CuratedTemplateListResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 			return
 		}
 	}
@@ -42,12 +42,10 @@ func (h *Handler) ListCuratedTemplates(c *gin.Context) {
 	c.JSON(http.StatusOK, CuratedTemplateListResponse{Data: data})
 }
 
-// CreateCuratedTemplate handles POST /api/v1/sync/curated-templates.
-// CreateCuratedTemplate 处理创建精选模板。
 func (h *Handler) CreateCuratedTemplate(c *gin.Context) {
 	var req CreateCuratedTemplateRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, CuratedTemplateResponse{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, CuratedTemplateResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	item, err := h.service.CreateCuratedTemplate(c.Request.Context(), &req, getCurrentUserID(c))
@@ -58,8 +56,6 @@ func (h *Handler) CreateCuratedTemplate(c *gin.Context) {
 	c.JSON(http.StatusOK, CuratedTemplateResponse{Data: item})
 }
 
-// UpdateCuratedTemplate handles PUT /api/v1/sync/curated-templates/:id.
-// UpdateCuratedTemplate 处理更新精选模板。
 func (h *Handler) UpdateCuratedTemplate(c *gin.Context) {
 	id, ok := parseUintParam(c, "id")
 	if !ok {
@@ -68,7 +64,7 @@ func (h *Handler) UpdateCuratedTemplate(c *gin.Context) {
 	}
 	var req UpdateCuratedTemplateRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, CuratedTemplateResponse{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, CuratedTemplateResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	item, err := h.service.UpdateCuratedTemplate(c.Request.Context(), id, &req, getCurrentUserID(c))
@@ -79,8 +75,6 @@ func (h *Handler) UpdateCuratedTemplate(c *gin.Context) {
 	c.JSON(http.StatusOK, CuratedTemplateResponse{Data: item})
 }
 
-// DeleteCuratedTemplate handles DELETE /api/v1/sync/curated-templates/:id.
-// DeleteCuratedTemplate 处理删除精选模板。
 func (h *Handler) DeleteCuratedTemplate(c *gin.Context) {
 	id, ok := parseUintParam(c, "id")
 	if !ok {
@@ -94,12 +88,10 @@ func (h *Handler) DeleteCuratedTemplate(c *gin.Context) {
 	c.JSON(http.StatusOK, CuratedTemplateResponse{})
 }
 
-// ForkCuratedTemplate handles POST /api/v1/sync/curated-templates/fork.
-// ForkCuratedTemplate 处理 fork 内置精选。
 func (h *Handler) ForkCuratedTemplate(c *gin.Context) {
 	var req ForkCuratedTemplateRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, CuratedTemplateResponse{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, CuratedTemplateResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	item, err := h.service.ForkCuratedTemplate(c.Request.Context(), &req, getCurrentUserID(c))
@@ -110,12 +102,10 @@ func (h *Handler) ForkCuratedTemplate(c *gin.Context) {
 	c.JSON(http.StatusOK, CuratedTemplateResponse{Data: item})
 }
 
-// ParseCuratedCombo handles POST /api/v1/sync/curated-templates/parse-combo.
-// ParseCuratedCombo 处理一键组合四节解析。
 func (h *Handler) ParseCuratedCombo(c *gin.Context) {
 	var req ParseCuratedComboRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, CuratedComboParseResponse{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, CuratedComboParseResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	data, err := h.service.ParseCuratedCombo(c.Request.Context(), &req)
@@ -139,12 +129,10 @@ type curatedInsertResponse struct {
 	} `json:"data"`
 }
 
-// RenderCuratedTemplate handles POST /api/v1/sync/curated-templates/render.
-// RenderCuratedTemplate 按集群版本渲染可插入正文（含低版本 plugin IO 改写）。
 func (h *Handler) RenderCuratedTemplate(c *gin.Context) {
 	var req curatedInsertRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, curatedInsertResponse{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, curatedInsertResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	content, err := h.service.GetCuratedTemplateContentForInsert(

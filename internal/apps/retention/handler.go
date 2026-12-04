@@ -27,6 +27,7 @@ import (
 	"github.com/LeonYoah/stx/internal/apps/auth"
 	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
 	"github.com/LeonYoah/stx/internal/logger"
+	"github.com/LeonYoah/stx/internal/pkg/httpx"
 )
 
 const (
@@ -63,7 +64,7 @@ func (h *Handler) GetSettings(c *gin.Context) {
 func (h *Handler) PutSettings(c *gin.Context) {
 	var req UpdateRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, SettingsResponse{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, SettingsResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	if err := validateUpdate(&req); err != nil {

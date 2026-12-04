@@ -29,6 +29,7 @@ import (
 	"github.com/LeonYoah/stx/internal/apps/auth"
 	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
 	"github.com/LeonYoah/stx/internal/logger"
+	"github.com/LeonYoah/stx/internal/pkg/httpx"
 	"github.com/gin-gonic/gin"
 )
 
@@ -37,31 +38,21 @@ const (
 	eventChannelUpdateImpact      = "会修改该集群全部节点的 seatunnel.yaml（event-report-http），需滚动重启集群后生效。"
 )
 
-// EventChannelResponse 包装事件通道状态。
-// EventChannelResponse wraps the event channel status.
 type EventChannelResponse struct {
 	ErrorMsg string              `json:"error_msg"`
 	Data     *EventChannelStatus `json:"data"`
 }
 
-// EngineEventIngestResponse 包装事件接收结果。
-// EngineEventIngestResponse wraps the event ingest result.
 type EngineEventIngestResponse struct {
 	ErrorMsg string                   `json:"error_msg"`
 	Data     *EngineEventIngestResult `json:"data"`
 }
 
-// JobEventListResponse 包装作业事件时间线。
-// JobEventListResponse wraps the job event timeline.
 type JobEventListResponse struct {
 	ErrorMsg string              `json:"error_msg"`
 	Data     *JobEventListResult `json:"data"`
 }
 
-// IngestEngineEvents 处理 POST /api/v1/sync/engine-events/:cluster_id（SeaTunnel event-report-http 回调，无需登录）。
-// 只有 token 错误返回 401；其余情况都返回 200，避免引擎反复重试同一批而堵住后续事件。
-// IngestEngineEvents handles POST /api/v1/sync/engine-events/:cluster_id (SeaTunnel event-report-http callback,
-// no login). Only a bad token returns 401; everything else returns 200 so the engine never retries one batch forever.
 // @Summary 接收 SeaTunnel 引擎事件上报
 // @Tags Sync
 // @Accept json
@@ -84,8 +75,6 @@ func (h *Handler) IngestEngineEvents(c *gin.Context) {
 		c.JSON(http.StatusOK, EngineEventIngestResponse{Data: &EngineEventIngestResult{Ignored: "body_too_large"}})
 		return
 	}
-	// 请求结束后仍要完成落库，避免引擎超时断开导致已收到的事件丢失。
-	// Persist even if the engine disconnects so events already received are not lost.
 	result, err := h.service.IngestEngineEvents(context.WithoutCancel(c.Request.Context()), clusterID, c.GetHeader("Authorization"), body)
 	if err != nil {
 		if errors.Is(err, ErrEventChannelUnauthorized) {
@@ -99,8 +88,6 @@ func (h *Handler) IngestEngineEvents(c *gin.Context) {
 	c.JSON(http.StatusOK, EngineEventIngestResponse{Data: result})
 }
 
-// GetEventChannel 处理 GET /api/v1/sync/event-channels/:cluster_id。
-// GetEventChannel handles GET /api/v1/sync/event-channels/:cluster_id.
 // @Summary 获取集群事件通道状态
 // @Tags Sync
 // @Produce json
@@ -123,9 +110,6 @@ func (h *Handler) GetEventChannel(c *gin.Context) {
 	c.JSON(http.StatusOK, EventChannelResponse{Data: status})
 }
 
-// UpdateEventChannel 处理 PUT /api/v1/sync/event-channels/:cluster_id；CLI 与直接 API 调用走 R2 确认与幂等，网页保持原有交互。
-// UpdateEventChannel handles PUT /api/v1/sync/event-channels/:cluster_id; CLI and direct API calls go through R2
-// confirmation and idempotency while web requests keep their dialog-based flow.
 // @Summary 开关集群事件通道或轮换 token（改写 seatunnel.yaml，需滚动重启生效）
 // @Tags Sync
 // @Accept json
@@ -147,7 +131,7 @@ func (h *Handler) UpdateEventChannel(c *gin.Context) {
 	}
 	var req UpdateEventChannelRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, EventChannelResponse{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, EventChannelResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	actor := currentExecutionActor(c)
@@ -183,8 +167,6 @@ func (h *Handler) UpdateEventChannel(c *gin.Context) {
 	c.JSON(http.StatusOK, EventChannelResponse{Data: status})
 }
 
-// ListJobEvents 处理 GET /api/v1/sync/jobs/:id/events。
-// ListJobEvents handles GET /api/v1/sync/jobs/:id/events.
 // @Summary 获取作业事件时间线
 // @Tags Sync
 // @Produce json
@@ -216,9 +198,6 @@ func (h *Handler) ListJobEvents(c *gin.Context) {
 	c.JSON(http.StatusOK, JobEventListResponse{Data: result})
 }
 
-// beginSyncSynchronousWrite 为 CLI 与直接 API 写请求执行确认与幂等检查；网页请求跳过（与 config 写接口一致）。
-// beginSyncSynchronousWrite applies confirmation and idempotency checks to CLI and direct API writes; web requests
-// skip it, matching the config write endpoints.
 func (h *Handler) beginSyncSynchronousWrite(c *gin.Context, actor executionapp.Actor, operationID, moduleRef string, risk executionapp.RiskLevel, impact string, payload any) (*executionapp.Execution, bool, error) {
 	metadata := executionapp.MetadataFromGin(c)
 	if h == nil || h.service == nil || h.service.executionService == nil || metadata.ClientType == "web" {
@@ -243,8 +222,6 @@ func (h *Handler) beginSyncSynchronousWrite(c *gin.Context, actor executionapp.A
 	})
 }
 
-// finishSyncSynchronousWrite 在客户端断开后仍完成公共执行记录。
-// finishSyncSynchronousWrite completes the shared execution record even after the client disconnects.
 func (h *Handler) finishSyncSynchronousWrite(c *gin.Context, item *executionapp.Execution, resultRef string, runErr error) {
 	if h == nil || h.service == nil || h.service.executionService == nil || item == nil {
 		return

@@ -18,10 +18,13 @@
 package sync
 
 import (
+	"errors"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
 
+	"github.com/LeonYoah/stx/internal/pkg/httpx"
 	"github.com/gin-gonic/gin"
 )
 
@@ -65,8 +68,6 @@ type DolphinTaskStatusResponse struct {
 	Data     *DolphinTaskStatus `json:"data"`
 }
 
-// ListSchedulerConnections 处理 GET /api/v1/sync/scheduler-connections。
-// ListSchedulerConnections handles GET /api/v1/sync/scheduler-connections.
 // @Summary 列出调度器连接
 // @Tags Sync
 // @Produce json
@@ -81,8 +82,6 @@ func (h *Handler) ListSchedulerConnections(c *gin.Context) {
 	c.JSON(http.StatusOK, SchedulerConnectionListResponse{Data: &SchedulerConnectionListData{Items: items}})
 }
 
-// CreateSchedulerConnection 处理 POST /api/v1/sync/scheduler-connections。
-// CreateSchedulerConnection handles POST /api/v1/sync/scheduler-connections.
 // @Summary 创建调度器连接
 // @Tags Sync
 // @Accept json
@@ -94,7 +93,7 @@ func (h *Handler) ListSchedulerConnections(c *gin.Context) {
 func (h *Handler) CreateSchedulerConnection(c *gin.Context) {
 	var req SchedulerConnectionRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, SchedulerConnectionResponse{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, SchedulerConnectionResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	item, err := h.service.CreateSchedulerConnection(c.Request.Context(), &req, getCurrentUserID(c))
@@ -105,8 +104,6 @@ func (h *Handler) CreateSchedulerConnection(c *gin.Context) {
 	c.JSON(http.StatusOK, SchedulerConnectionResponse{Data: item})
 }
 
-// UpdateSchedulerConnection 处理 PUT /api/v1/sync/scheduler-connections/:id。
-// UpdateSchedulerConnection handles PUT /api/v1/sync/scheduler-connections/:id.
 // @Summary 更新调度器连接
 // @Tags Sync
 // @Accept json
@@ -125,7 +122,7 @@ func (h *Handler) UpdateSchedulerConnection(c *gin.Context) {
 	}
 	var req SchedulerConnectionRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, SchedulerConnectionResponse{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, SchedulerConnectionResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	item, err := h.service.UpdateSchedulerConnection(c.Request.Context(), id, &req)
@@ -136,8 +133,6 @@ func (h *Handler) UpdateSchedulerConnection(c *gin.Context) {
 	c.JSON(http.StatusOK, SchedulerConnectionResponse{Data: item})
 }
 
-// ListDolphinProjects 处理 GET /api/v1/sync/scheduler-connections/:id/projects。
-// ListDolphinProjects handles GET /api/v1/sync/scheduler-connections/:id/projects.
 // @Summary 列出 Dolphin 项目
 // @Tags Sync
 // @Produce json
@@ -159,8 +154,6 @@ func (h *Handler) ListDolphinProjects(c *gin.Context) {
 	c.JSON(http.StatusOK, DolphinProjectListResponse{Data: items})
 }
 
-// ListDolphinWorkflows 处理 GET /api/v1/sync/scheduler-connections/:id/projects/:projectCode/workflows。
-// ListDolphinWorkflows handles GET /api/v1/sync/scheduler-connections/:id/projects/:projectCode/workflows.
 // @Summary 列出 Dolphin 工作流
 // @Tags Sync
 // @Produce json
@@ -188,8 +181,6 @@ func (h *Handler) ListDolphinWorkflows(c *gin.Context) {
 	c.JSON(http.StatusOK, DolphinWorkflowListResponse{Data: items})
 }
 
-// GetDolphinWorkflow 处理 GET /api/v1/sync/scheduler-connections/:id/projects/:projectCode/workflows/:workflowCode。
-// GetDolphinWorkflow handles GET /api/v1/sync/scheduler-connections/:id/projects/:projectCode/workflows/:workflowCode.
 // @Summary 读取 Dolphin 工作流定义
 // @Tags Sync
 // @Produce json
@@ -223,8 +214,6 @@ func (h *Handler) GetDolphinWorkflow(c *gin.Context) {
 	c.JSON(http.StatusOK, DolphinWorkflowDetailResponse{Data: item})
 }
 
-// GetDolphinTaskStatus 处理 GET /api/v1/sync/tasks/:id/dolphin。
-// GetDolphinTaskStatus handles GET /api/v1/sync/tasks/:id/dolphin.
 // @Summary 获取任务的 Dolphin 绑定状态
 // @Tags Sync
 // @Produce json
@@ -247,8 +236,6 @@ func (h *Handler) GetDolphinTaskStatus(c *gin.Context) {
 	c.JSON(http.StatusOK, DolphinTaskStatusResponse{Data: item})
 }
 
-// GetDolphinScript 处理 GET /api/v1/sync/tasks/:id/dolphin/script。
-// GetDolphinScript handles GET /api/v1/sync/tasks/:id/dolphin/script.
 // @Summary 生成 Dolphin SHELL 节点脚本
 // @Tags Sync
 // @Produce json
@@ -287,8 +274,6 @@ func (h *Handler) GetDolphinScript(c *gin.Context) {
 	c.JSON(http.StatusOK, DolphinScriptResponse{Data: item})
 }
 
-// PushDolphin 处理 POST /api/v1/sync/tasks/:id/dolphin/push。
-// PushDolphin handles POST /api/v1/sync/tasks/:id/dolphin/push.
 // @Summary 把同步任务推送到 DolphinScheduler
 // @Tags Sync
 // @Accept json
@@ -306,8 +291,8 @@ func (h *Handler) PushDolphin(c *gin.Context) {
 		return
 	}
 	var req DolphinPushRequest
-	if err := c.ShouldBindJSON(&req); err != nil && err.Error() != "EOF" {
-		c.JSON(http.StatusBadRequest, DolphinPushResponse{ErrorMsg: err.Error()})
+	if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
+		c.JSON(http.StatusBadRequest, DolphinPushResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	item, err := h.service.PushDolphin(c.Request.Context(), currentExecutionActor(c), id, &req)
@@ -318,8 +303,6 @@ func (h *Handler) PushDolphin(c *gin.Context) {
 	c.JSON(http.StatusOK, DolphinPushResponse{Data: item})
 }
 
-// UnbindDolphin 处理 POST /api/v1/sync/tasks/:id/dolphin/unbind。
-// UnbindDolphin handles POST /api/v1/sync/tasks/:id/dolphin/unbind.
 // @Summary 解除任务与 Dolphin 的绑定
 // @Tags Sync
 // @Produce json

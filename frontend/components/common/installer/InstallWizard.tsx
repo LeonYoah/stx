@@ -335,13 +335,11 @@ export function InstallWizard({
   // Handle next step / 处理下一步
   const handleNext = useCallback(async () => {
     if (currentStep.id === 'plugins') {
-      // Start installation when moving from plugins to install step
-      // 从插件步骤移动到安装步骤时开始安装
-      setCurrentStepIndex(3);
-      setInstallationStarted(true);
       try {
         const request = buildInstallRequest();
         await startInstallation(request);
+        setCurrentStepIndex(3);
+        setInstallationStarted(true);
       } catch (err) {
         console.error('Failed to start installation:', err);
       }
@@ -446,42 +444,52 @@ export function InstallWizard({
         );
       case 'plugins':
         return (
-          <PluginSelectStep
-            version={config.version}
-            mirror={config.mirror}
-            onMirrorChange={(mirror) => updateConfig({mirror})}
-            selectedPlugins={config.connector.selected_plugins || []}
-            selectedPluginProfiles={
-              config.connector.selected_plugin_profiles || {}
-            }
-            onPluginsChange={(plugins: string[]) => {
-              const selectedPluginSet = new Set(plugins);
-              const nextProfiles = Object.fromEntries(
-                Object.entries(
-                  config.connector.selected_plugin_profiles || {},
-                ).filter(([pluginName]) => selectedPluginSet.has(pluginName)),
-              );
-              updateConfig({
-                connector: {
-                  ...config.connector,
-                  install_connectors: plugins.length > 0,
-                  selected_plugins: plugins,
-                  selected_plugin_profiles: nextProfiles,
-                },
-              });
-            }}
-            onPluginProfilesChange={(pluginName, profileKeys) =>
-              updateConfig({
-                connector: {
-                  ...config.connector,
-                  selected_plugin_profiles: {
-                    ...(config.connector.selected_plugin_profiles || {}),
-                    [pluginName]: profileKeys,
+          <div className='space-y-4'>
+            {installError ? (
+              <div
+                className='rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive'
+                data-testid='install-start-error'
+              >
+                {installError}
+              </div>
+            ) : null}
+            <PluginSelectStep
+              version={config.version}
+              mirror={config.mirror}
+              onMirrorChange={(mirror) => updateConfig({mirror})}
+              selectedPlugins={config.connector.selected_plugins || []}
+              selectedPluginProfiles={
+                config.connector.selected_plugin_profiles || {}
+              }
+              onPluginsChange={(plugins: string[]) => {
+                const selectedPluginSet = new Set(plugins);
+                const nextProfiles = Object.fromEntries(
+                  Object.entries(
+                    config.connector.selected_plugin_profiles || {},
+                  ).filter(([pluginName]) => selectedPluginSet.has(pluginName)),
+                );
+                updateConfig({
+                  connector: {
+                    ...config.connector,
+                    install_connectors: plugins.length > 0,
+                    selected_plugins: plugins,
+                    selected_plugin_profiles: nextProfiles,
                   },
-                },
-              })
-            }
-          />
+                });
+              }}
+              onPluginProfilesChange={(pluginName, profileKeys) =>
+                updateConfig({
+                  connector: {
+                    ...config.connector,
+                    selected_plugin_profiles: {
+                      ...(config.connector.selected_plugin_profiles || {}),
+                      [pluginName]: profileKeys,
+                    },
+                  },
+                })
+              }
+            />
+          </div>
         );
       case 'install':
         return (

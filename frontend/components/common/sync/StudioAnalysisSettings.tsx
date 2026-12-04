@@ -93,7 +93,7 @@ export function StudioAnalysisSettings({
             aria-label={t('analysisSettings')}
             className={cn(
               'inline-flex h-8 items-center gap-1 rounded-md border border-border/60 px-2 text-xs text-muted-foreground transition-colors',
-              'hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50',
+              'hover:bg-accent hover:text-foreground disabled:opacity-50',
             )}
           >
             <Settings2 className='size-3.5' />

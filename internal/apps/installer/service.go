@@ -55,21 +55,23 @@ import (
 
 // Common errors / 常见错误
 var (
-	ErrPackageNotFound        = errors.New("package not found")
-	ErrPackageAlreadyExists   = errors.New("package already exists")
-	ErrInvalidPackageVersion  = errors.New("invalid package version")
-	ErrInvalidPackageFile     = errors.New("invalid package file")
-	ErrInvalidPackagePath     = errors.New("invalid package path")
-	ErrPackageTooLarge        = errors.New("package too large")
-	ErrSourcePackageNotFound  = errors.New("source package not found")
-	ErrInvalidSourcePackage   = errors.New("invalid source package")
-	ErrInvalidUploadID        = errors.New("invalid upload id")
-	ErrInvalidChunkIndex      = errors.New("invalid chunk index")
-	ErrChunkOutOfOrder        = errors.New("chunk out of order")
-	ErrInstallationNotFound   = errors.New("installation not found")
-	ErrInstallationInProgress = errors.New("installation already in progress")
-	ErrHostNotConnected       = errors.New("host agent not connected")
-	ErrAgentNotFound          = errors.New("agent not found")
+	ErrPackageNotFound          = errors.New("package not found")
+	ErrPackageAlreadyExists     = errors.New("package already exists")
+	ErrInvalidPackageVersion    = errors.New("invalid package version")
+	ErrInvalidPackageFile       = errors.New("invalid package file")
+	ErrInvalidPackagePath       = errors.New("invalid package path")
+	ErrPackageTooLarge          = errors.New("package too large")
+	ErrSourcePackageNotFound    = errors.New("source package not found")
+	ErrInvalidSourcePackage     = errors.New("invalid source package")
+	ErrInvalidUploadID          = errors.New("invalid upload id")
+	ErrInvalidChunkIndex        = errors.New("invalid chunk index")
+	ErrChunkOutOfOrder          = errors.New("chunk out of order")
+	ErrInstallationNotFound     = errors.New("installation not found")
+	ErrInstallationInProgress   = errors.New("installation already in progress")
+	ErrRuntimeStorageNotReady   = errors.New("runtime storage path or endpoint is not ready")
+	ErrInstallationPathNotReady = errors.New("installation path is not ready")
+	ErrHostNotConnected         = errors.New("host agent not connected")
+	ErrAgentNotFound            = errors.New("agent not found")
 )
 
 var packageVersionRegexp = regexp.MustCompile(`^[0-9A-Za-z._+-]{1,64}$`)
@@ -1113,7 +1115,7 @@ func (s *Service) savePackageFromReader(ctx context.Context, version, fileName s
 const (
 	// 单连接器 jar 与单次安装包解压的字节上限，防止恶意构造的 tar.gz 解压炸弹耗尽磁盘。
 	// Per-jar and per-archive byte caps when extracting bundled connectors to prevent decompression bombs.
-	maxBundledConnectorJarBytes   int64 = 512 << 20
+	maxBundledConnectorJarBytes    int64 = 512 << 20
 	maxBundledConnectorsTotalBytes int64 = 4 << 30
 )
 
@@ -2459,6 +2461,12 @@ func (s *Service) validateCheckpointStorageOnHost(ctx context.Context, host *Hos
 	case CheckpointStorageLocalFile:
 		return s.runPathReadyCheck(ctx, host.AgentID, strings.TrimSpace(cfg.Namespace))
 	case CheckpointStorageHDFS:
+		if result := s.validateRuntimeStorageLocalFiles(ctx, host.AgentID, map[string]string{
+			"kerberos_keytab_file_path": cfg.KerberosKeytabFilePath,
+			"hdfs_site_path":            cfg.HdfsSitePath,
+		}); result != nil {
+			return result
+		}
 		if cfg.HDFSHAEnabled {
 			if strings.TrimSpace(cfg.HDFSNameServices) == "" {
 				return &RuntimeStorageValidationHostResult{Success: false, Message: "hdfs_name_services is required for HDFS HA storage"}
@@ -2487,6 +2495,12 @@ func (s *Service) validateIMAPStorageOnHost(ctx context.Context, host *HostInfo,
 	case IMAPStorageLocalFile:
 		return s.runPathReadyCheck(ctx, host.AgentID, strings.TrimSpace(cfg.Namespace))
 	case IMAPStorageHDFS:
+		if result := s.validateRuntimeStorageLocalFiles(ctx, host.AgentID, map[string]string{
+			"kerberos_keytab_file_path": cfg.KerberosKeytabFilePath,
+			"hdfs_site_path":            cfg.HdfsSitePath,
+		}); result != nil {
+			return result
+		}
 		if cfg.HDFSHAEnabled {
 			if strings.TrimSpace(cfg.HDFSNameServices) == "" {
 				return &RuntimeStorageValidationHostResult{Success: false, Message: "hdfs_name_services is required for HDFS HA storage"}
@@ -2499,6 +2513,35 @@ func (s *Service) validateIMAPStorageOnHost(ctx context.Context, host *HostInfo,
 	default:
 		return &RuntimeStorageValidationHostResult{Success: false, Message: fmt.Sprintf("unsupported imap storage type: %s", cfg.StorageType)}
 	}
+}
+
+func (s *Service) validateRuntimeStorageLocalFiles(ctx context.Context, agentID string, paths map[string]string) *RuntimeStorageValidationHostResult {
+	keys := make([]string, 0, len(paths))
+	for key := range paths {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		path := strings.TrimSpace(paths[key])
+		if path == "" {
+			continue
+		}
+		success, output, err := s.agentManager.SendCommand(ctx, agentID, "stat_path", map[string]string{"path": path})
+		if err != nil || !success {
+			message := strings.TrimSpace(output)
+			if err != nil {
+				message = err.Error()
+			}
+			return &RuntimeStorageValidationHostResult{Success: false, Message: fmt.Sprintf("%s check failed for %s: %s", key, path, message)}
+		}
+		var parsed struct {
+			Details map[string]string `json:"details"`
+		}
+		if json.Unmarshal([]byte(strings.TrimSpace(output)), &parsed) != nil || parsed.Details["exists"] != "true" || parsed.Details["is_dir"] == "true" {
+			return &RuntimeStorageValidationHostResult{Success: false, Message: fmt.Sprintf("%s does not exist or is not a readable file: %s", key, path)}
+		}
+	}
+	return nil
 }
 
 func (s *Service) validateHDFSHAOnHost(ctx context.Context, agentID string, rawNamenodes string, addr1, addr2 string) *RuntimeStorageValidationHostResult {
@@ -2729,6 +2772,10 @@ func (s *Service) StartInstallation(ctx context.Context, req *InstallationReques
 	s.resolveInstallationJVM(ctx, req)
 	s.resolveMemberAddresses(ctx, req)
 
+	if err := s.preflightInstallationRuntimeStorage(ctx, req); err != nil {
+		return nil, err
+	}
+
 	s.installMu.Lock()
 	defer s.installMu.Unlock()
 
@@ -2758,6 +2805,70 @@ func (s *Service) StartInstallation(ctx context.Context, req *InstallationReques
 	go s.runInstallation(locale.WithLocale(context.Background(), locale.FromContext(ctx)), req, status)
 
 	return status, nil
+}
+
+func (s *Service) preflightInstallationRuntimeStorage(ctx context.Context, req *InstallationRequest) error {
+	if s.hostProvider == nil || s.agentManager == nil || req == nil {
+		return nil
+	}
+	hostID64, err := strconv.ParseUint(strings.TrimSpace(req.HostID), 10, 64)
+	if err != nil || hostID64 == 0 {
+		return nil
+	}
+	hostID := uint(hostID64)
+	failures := make([]string, 0, 2)
+	if strings.TrimSpace(req.InstallDir) != "" {
+		if hostInfo, err := s.hostProvider.GetHostByID(ctx, hostID); err == nil && hostInfo != nil && strings.TrimSpace(hostInfo.AgentID) != "" {
+			if result := s.runPathReadyCheck(ctx, hostInfo.AgentID, strings.TrimSpace(req.InstallDir)); result != nil && !result.Success {
+				return fmt.Errorf("%w: %s", ErrInstallationPathNotReady, result.Message)
+			}
+		}
+	}
+	if path := strings.TrimSpace(req.AgentPackagePath); path != "" {
+		hostInfo, err := s.hostProvider.GetHostByID(ctx, hostID)
+		if err != nil || hostInfo == nil || strings.TrimSpace(hostInfo.AgentID) == "" {
+			return fmt.Errorf("%w: %s", ErrInvalidPackagePath, locale.Pick(ctx, "无法确认 Agent 在线状态", "unable to confirm agent online status"))
+		}
+		success, output, err := s.agentManager.SendCommand(ctx, hostInfo.AgentID, "stat_path", map[string]string{"path": path})
+		exists := false
+		var parsed struct {
+			Details map[string]string `json:"details"`
+		}
+		if json.Unmarshal([]byte(strings.TrimSpace(output)), &parsed) == nil {
+			exists = parsed.Details["exists"] == "true"
+		}
+		if err != nil || !success || !exists {
+			return fmt.Errorf("%w: %s", ErrInvalidPackagePath, locale.Pick(ctx, "Agent 侧安装包路径不存在或不可读", "agent-side package path does not exist or is not readable")+": "+path)
+		}
+	}
+	if req.Checkpoint != nil {
+		result, err := s.ValidateRuntimeStorage(ctx, &RuntimeStorageValidationRequest{
+			HostIDs: []uint{hostID}, Kind: RuntimeStorageValidationCheckpoint, Checkpoint: req.Checkpoint,
+		})
+		if err != nil {
+			failures = append(failures, err.Error())
+		} else if result != nil && !result.Success {
+			for _, host := range result.Hosts {
+				failures = append(failures, locale.Pick(ctx, "Checkpoint 存储不可用", "Checkpoint storage is not ready")+": "+host.Message)
+			}
+		}
+	}
+	if req.IMAP != nil {
+		result, err := s.ValidateRuntimeStorage(ctx, &RuntimeStorageValidationRequest{
+			HostIDs: []uint{hostID}, Kind: RuntimeStorageValidationIMAP, IMAP: req.IMAP,
+		})
+		if err != nil {
+			failures = append(failures, err.Error())
+		} else if result != nil && !result.Success {
+			for _, host := range result.Hosts {
+				failures = append(failures, locale.Pick(ctx, "IMAP 存储不可用", "IMAP storage is not ready")+": "+host.Message)
+			}
+		}
+	}
+	if len(failures) > 0 {
+		return fmt.Errorf("%w: %s", ErrRuntimeStorageNotReady, strings.Join(failures, "; "))
+	}
+	return nil
 }
 
 func (s *Service) resolveInstallationJVM(ctx context.Context, req *InstallationRequest) {

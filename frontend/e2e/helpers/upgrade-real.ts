@@ -173,11 +173,11 @@ export async function installSourceCluster(
         },
         checkpoint: {
           storage_type: 'LOCAL_FILE',
-          namespace: '/tmp/seatunnel/checkpoint/',
+          namespace: '/opt/seatunnel/checkpoint/',
         },
         imap: {
           storage_type: 'DISABLED',
-          namespace: '/tmp/seatunnel/imap/',
+          namespace: '/opt/seatunnel/imap/',
         },
         ports: {
           master_hazelcast_port: options.clusterPort,
@@ -247,11 +247,11 @@ export async function installSourceCluster(
         },
         checkpoint: {
           storage_type: 'LOCAL_FILE',
-          namespace: '/tmp/seatunnel/checkpoint/',
+          namespace: '/opt/seatunnel/checkpoint/',
         },
         imap: {
           storage_type: 'DISABLED',
-          namespace: '/tmp/seatunnel/imap/',
+          namespace: '/opt/seatunnel/imap/',
         },
       },
     },

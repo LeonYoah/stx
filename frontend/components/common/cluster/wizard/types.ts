@@ -172,11 +172,11 @@ export const defaultClusterDeployConfig: ClusterDeployConfig = {
   },
   checkpoint: {
     storage_type: 'LOCAL_FILE',
-    namespace: '/tmp/seatunnel/checkpoint/',
+    namespace: '/opt/seatunnel/checkpoint/',
   },
   imap: {
     storage_type: 'DISABLED',
-    namespace: '/tmp/seatunnel/imap/',
+    namespace: '/opt/seatunnel/imap/',
   },
   selectedPlugins: [],
   selectedPluginProfiles: {},
@@ -282,11 +282,11 @@ export const INITIAL_K8S_WIZARD_FORM: K8sWizardFormState = {
   stx_callback_url: '',
   checkpoint: {
     storage_type: 'LOCAL_FILE',
-    namespace: '/tmp/seatunnel/checkpoint/',
+    namespace: '/opt/seatunnel/checkpoint/',
   },
   imap: {
     storage_type: 'DISABLED',
-    namespace: '/tmp/seatunnel/imap/',
+    namespace: '/opt/seatunnel/imap/',
   },
 };
 

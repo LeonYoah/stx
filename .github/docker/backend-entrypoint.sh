@@ -16,11 +16,30 @@
 
 set -euo pipefail
 
+require_writable_dir() {
+  local dir="$1"
+  local probe="$dir/.stx-write-test"
+  if ! mkdir -p "$dir" 2>/dev/null; then
+    echo "[entrypoint] required directory cannot be created: $dir; check bind mount path and permissions" >&2
+    exit 1
+  fi
+  if ! touch "$probe" 2>/dev/null; then
+    echo "[entrypoint] required directory is not writable: $dir; check bind mount ownership and permissions" >&2
+    exit 1
+  fi
+  rm -f "$probe"
+}
+
+require_writable_dir /opt/stx/data
+require_writable_dir /opt/stx/lib
+
 # 种子资产补齐：若 /opt/stx/lib 缺少内置代理或 Agent 资产（例如被宿主机空卷挂载覆盖），自动从种子目录补齐
 # Seed assets auto-completion: if /opt/stx/lib is missing builtin proxy or Agent assets (e.g. masked by host bind mount), seed from defaults
 if [[ -d /opt/stx/default-lib ]]; then
-  mkdir -p /opt/stx/lib
-  cp -rn /opt/stx/default-lib/* /opt/stx/lib/ 2>/dev/null || true
+  if ! cp -rn /opt/stx/default-lib/* /opt/stx/lib/ 2>/dev/null; then
+    echo "[entrypoint] failed to seed required assets into writable directory: /opt/stx/lib; check bind mount permissions and disk space" >&2
+    exit 1
+  fi
 fi
 
 # 如果没有传入参数，默认执行 server 命令

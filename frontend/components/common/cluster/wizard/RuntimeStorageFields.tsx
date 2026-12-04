@@ -448,7 +448,7 @@ export function RuntimeStorageSections({
         imap.storage_type === 'DISABLED'
           ? DEFAULT_IMAP_STORAGE
           : imap.storage_type,
-      namespace: imap.namespace || '/tmp/seatunnel/imap/',
+      namespace: imap.namespace || '/opt/seatunnel/imap/',
     });
   };
 
@@ -508,7 +508,7 @@ export function RuntimeStorageSections({
           }
           placeholder={
             checkpoint.storage_type === 'LOCAL_FILE'
-              ? '/tmp/seatunnel/checkpoint/'
+              ? '/opt/seatunnel/checkpoint/'
               : '/seatunnel/checkpoint/'
           }
           className='font-mono text-xs'
@@ -651,7 +651,7 @@ export function RuntimeStorageSections({
               onChange={(e) => onChangeImap({...imap, namespace: e.target.value})}
               placeholder={
                 imap.storage_type === 'LOCAL_FILE'
-                  ? '/tmp/seatunnel/imap/'
+                  ? '/opt/seatunnel/imap/'
                   : '/seatunnel/imap/'
               }
               className='font-mono text-xs'

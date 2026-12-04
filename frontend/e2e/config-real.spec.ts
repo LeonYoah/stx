@@ -173,7 +173,7 @@ test.describe.serial('config real e2e', () => {
     await compareButton.click();
     await expect(
       page.getByTestId('cluster-configs-version-compare-content'),
-    ).toContainText('/tmp/seatunnel/checkpoint/');
+    ).toContainText('/opt/seatunnel/checkpoint/');
     await expect(
       page.getByTestId('cluster-configs-version-compare-content'),
     ).toContainText(repairedNamespace);
@@ -184,7 +184,7 @@ test.describe.serial('config real e2e', () => {
       initialTemplate.id,
     );
     const rollbackTarget = versions.find((version) =>
-      version.content.includes('/tmp/seatunnel/checkpoint/'),
+      version.content.includes('/opt/seatunnel/checkpoint/'),
     );
     expect(rollbackTarget).toBeTruthy();
     await rollbackClusterConfig(
@@ -197,7 +197,7 @@ test.describe.serial('config real e2e', () => {
       request,
       cluster.clusterId,
       ConfigType.SEATUNNEL,
-      (config) => config.content.includes('/tmp/seatunnel/checkpoint/'),
+      (config) => config.content.includes('/opt/seatunnel/checkpoint/'),
     );
     await page.reload();
     await page.getByTestId('cluster-detail-tab-configs').click();
@@ -212,7 +212,7 @@ test.describe.serial('config real e2e', () => {
     );
     await waitForFileToContain(
       files.seatunnel,
-      ['namespace: /tmp/seatunnel/checkpoint/'],
+      ['namespace: /opt/seatunnel/checkpoint/'],
       60000,
     );
     await waitForAllNodeConfigsMatchingTemplate(
@@ -227,7 +227,7 @@ test.describe.serial('config real e2e', () => {
 
     const liveSeatunnelConfig = await waitForFileContent(files.seatunnel);
     const importedSeatunnelConfig = liveSeatunnelConfig.replace(
-      '/tmp/seatunnel/checkpoint/',
+      '/opt/seatunnel/checkpoint/',
       importedNamespace,
     );
     expect(importedSeatunnelConfig).not.toBe(liveSeatunnelConfig);

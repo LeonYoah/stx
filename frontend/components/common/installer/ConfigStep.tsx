@@ -1010,7 +1010,7 @@ export function ConfigStep({
                 onChange={(e) =>
                   handleCheckpointChange('namespace', e.target.value)
                 }
-                placeholder='/tmp/seatunnel/checkpoint/'
+                placeholder='/opt/seatunnel/checkpoint/'
               />
             </div>
 
@@ -1508,7 +1508,7 @@ export function ConfigStep({
                     onChange={(e) =>
                       handleImapChange('namespace', e.target.value)
                     }
-                    placeholder='/tmp/seatunnel/imap/'
+                    placeholder='/opt/seatunnel/imap/'
                   />
                 </div>
 

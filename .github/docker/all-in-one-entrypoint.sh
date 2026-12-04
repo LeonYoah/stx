@@ -28,6 +28,22 @@ FRONTEND_ENABLE="${FRONTEND_ENABLE:-true}"
 FRONTEND_PORT="${FRONTEND_PORT:-17880}"
 BACKEND_BASE_URL="${BACKEND_BASE_URL:-${NEXT_PUBLIC_BACKEND_BASE_URL:-http://127.0.0.1:17800}}"
 
+require_writable_dir() {
+  local dir="$1"
+  local probe="$dir/.stx-write-test"
+  if ! mkdir -p "$dir" 2>/dev/null; then
+    echo "[entrypoint] required directory cannot be created: $dir; check bind mount path and permissions" >&2
+    exit 1
+  fi
+  if ! touch "$probe" 2>/dev/null; then
+    echo "[entrypoint] required directory is not writable: $dir; check bind mount ownership and permissions" >&2
+    exit 1
+  fi
+  rm -f "$probe"
+}
+
+require_writable_dir "$BASE_DIR/data"
+require_writable_dir "$BASE_DIR/lib"
 mkdir -p "$LOG_DIR" "$RUN_DIR"
 
 terminate() {
@@ -51,8 +67,10 @@ fi
 # 种子资产补齐：若 /opt/stx/lib 缺少内置代理或 Agent 资产（例如被宿主机空卷挂载覆盖），自动从种子目录补齐
 # Seed assets auto-completion: if /opt/stx/lib is missing builtin proxy or Agent assets (e.g. masked by host bind mount), seed from defaults
 if [[ -d "$BASE_DIR/default-lib" ]]; then
-  mkdir -p "$BASE_DIR/lib"
-  cp -rn "$BASE_DIR/default-lib"/* "$BASE_DIR/lib/" 2>/dev/null || true
+  if ! cp -rn "$BASE_DIR/default-lib"/* "$BASE_DIR/lib/" 2>/dev/null; then
+    echo "[entrypoint] failed to seed required assets into writable directory: $BASE_DIR/lib; check bind mount permissions and disk space" >&2
+    exit 1
+  fi
 fi
 
 # 启动服务端（统一使用 server 命令）

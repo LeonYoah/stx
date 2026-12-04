@@ -260,7 +260,7 @@ test.describe.serial('upgrade real e2e', () => {
     await assertFileContains(files.seatunnel, [
       'enable-http: true',
       `port: ${httpPort}`,
-      'namespace: /tmp/seatunnel/checkpoint/',
+      'namespace: /opt/seatunnel/checkpoint/',
       'fs.defaultFS: file:///',
     ]);
     await assertFileContains(files.hazelcast, ['enabled: false']);

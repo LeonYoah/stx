@@ -96,11 +96,89 @@ export function precheckPortsForHost(
   return ports;
 }
 
-export function deploymentConfigSignature(config: ClusterDeployConfig): string {
+export interface DeployMemberAddresses {
+  masterAddresses: string[];
+  workerAddresses: string[];
+}
+
+export function buildDeployMemberAddresses(
+  deployNodes: DeployNodePlan[],
+  deploymentMode: DeploymentMode,
+): DeployMemberAddresses {
+  if (deploymentMode === DeploymentMode.HYBRID) {
+    return {
+      masterAddresses: Array.from(
+        new Set(
+          deployNodes
+            .map((node) => (node.host.ip_address || '').trim())
+            .filter(Boolean),
+        ),
+      ),
+      workerAddresses: [],
+    };
+  }
+
+  return {
+    masterAddresses: Array.from(
+      new Set(
+        deployNodes
+          .filter((node) => node.role === NodeRole.MASTER)
+          .map((node) => (node.host.ip_address || '').trim())
+          .filter(Boolean),
+      ),
+    ),
+    workerAddresses: Array.from(
+      new Set(
+        deployNodes
+          .filter((node) => node.role === NodeRole.WORKER)
+          .map((node) => (node.host.ip_address || '').trim())
+          .filter(Boolean),
+      ),
+    ),
+  };
+}
+
+export function bareMetalPrecheckSignature(
+  selectedHosts: HostWithRole[],
+  config: Pick<
+    ClusterDeployConfig,
+    | 'deploymentMode'
+    | 'version'
+    | 'installDir'
+    | 'clusterPort'
+    | 'workerPort'
+    | 'javaProxyPort'
+    | 'httpPort'
+  >,
+  httpEnabled: boolean,
+): string {
+  return JSON.stringify({
+    hosts: selectedHosts.map((item) => ({
+      id: item.host.id,
+      roles: [...item.roles].sort(),
+      javaHome: (item.javaHome || '').trim(),
+      ports: precheckPortsForHost(item.roles, config, httpEnabled),
+    })),
+    deploymentMode: config.deploymentMode,
+    version: config.version.trim(),
+    installDir: config.installDir.trim(),
+  });
+}
+
+export function deploymentConfigSignature(
+  config: ClusterDeployConfig,
+  members?: DeployMemberAddresses,
+): string {
+  const normalizedProfiles = Object.fromEntries(
+    Object.entries(config.selectedPluginProfiles || {})
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([plugin, profiles]) => [plugin, [...profiles].sort()]),
+  );
+
   return JSON.stringify({
     deploymentMode: config.deploymentMode,
-    version: config.version,
-    installDir: config.installDir,
+    version: config.version.trim(),
+    installDir: config.installDir.trim(),
     mirror: config.mirror,
     clusterPort: config.clusterPort,
     httpPort: config.httpPort,
@@ -110,8 +188,10 @@ export function deploymentConfigSignature(config: ClusterDeployConfig): string {
     jvm: config.jvm,
     checkpoint: config.checkpoint,
     imap: config.imap,
-    selectedPlugins: config.selectedPlugins,
-    selectedPluginProfiles: config.selectedPluginProfiles,
+    selectedPlugins: [...config.selectedPlugins].sort(),
+    selectedPluginProfiles: normalizedProfiles,
+    masterAddresses: [...(members?.masterAddresses || [])].sort(),
+    workerAddresses: [...(members?.workerAddresses || [])].sort(),
   });
 }
 
@@ -119,8 +199,9 @@ export function completedInstallKey(
   signature: string,
   hostId: number,
   role: NodeRole,
+  javaHome = '',
 ): string {
-  return `${signature}:${hostId}:${role}`;
+  return `${signature}:${hostId}:${role}:${javaHome.trim()}`;
 }
 
 export function isInactiveUninstalledNode(node: NodeInfo): boolean {
@@ -132,6 +213,8 @@ export function isInactiveUninstalledNode(node: NodeInfo): boolean {
     return false;
   }
   return (
-    node.status === NodeStatus.PENDING || node.status === NodeStatus.STOPPED
+    node.status === NodeStatus.PENDING ||
+    node.status === NodeStatus.STOPPED ||
+    node.status === NodeStatus.ERROR
   );
 }

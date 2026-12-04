@@ -1740,19 +1740,24 @@ func (m *InstallerManager) executeStepVerify(params *InstallParams, reporter Pro
 	return nil
 }
 
-// executeStepExtract extracts the installation package
-// executeStepExtract 解压安装包
 func (m *InstallerManager) executeStepExtract(ctx context.Context, params *InstallParams, reporter ProgressReporter) error {
 	reporter.Report(InstallStepExtract, 0, "Extracting package...")
-	checksum, err := CalculateChecksum(params.PackagePath)
-	if err != nil {
-		return fmt.Errorf("%w: failed to calculate package checksum: %v", ErrExtractionFailed, err)
+	savedChecksum := readManagedInstallMarkerChecksum(params.InstallDir)
+	if savedChecksum != "" && hasExtractedInstallLayout(params.InstallDir) {
+		checksum := strings.ToLower(strings.TrimSpace(params.ExpectedChecksum))
+		if checksum == "" {
+			var err error
+			checksum, err = CalculateChecksum(params.PackagePath)
+			if err != nil {
+				return fmt.Errorf("%w: failed to calculate package checksum: %v", ErrExtractionFailed, err)
+			}
+		}
+		if checksum == savedChecksum {
+			reporter.Report(InstallStepExtract, 100, "Package already extracted")
+			return nil
+		}
 	}
-	if checksum != "" && readManagedInstallMarkerChecksum(params.InstallDir) == checksum {
-		reporter.Report(InstallStepExtract, 100, "Package already extracted")
-		return nil
-	}
-	if err := m.extractPackageWithChecksum(ctx, params.PackagePath, params.InstallDir, reporter, checksum); err != nil {
+	if err := m.extractPackage(ctx, params.PackagePath, params.InstallDir, reporter); err != nil {
 		return err
 	}
 	reporter.Report(InstallStepExtract, 100, "Extraction completed")
@@ -2619,36 +2624,28 @@ func CalculateChecksum(filePath string) (string, error) {
 	return hex.EncodeToString(hash.Sum(nil)), nil
 }
 
-// extractPackage extracts a tar.gz package to the specified directory
-// extractPackage 将 tar.gz 安装包解压到指定目录
 func (m *InstallerManager) extractPackage(ctx context.Context, packagePath, destDir string, reporter ProgressReporter) error {
-	return m.extractPackageWithChecksum(ctx, packagePath, destDir, reporter, "")
-}
-
-func (m *InstallerManager) extractPackageWithChecksum(ctx context.Context, packagePath, destDir string, reporter ProgressReporter, checksum string) error {
-	// Open the package file / 打开安装包文件
 	file, err := os.Open(packagePath)
 	if err != nil {
 		return fmt.Errorf("%w: failed to open package: %v", ErrExtractionFailed, err)
 	}
 	defer file.Close()
 
-	// Create gzip reader / 创建 gzip 读取器
-	gzReader, err := gzip.NewReader(file)
+	hash := sha256.New()
+	teeReader := io.TeeReader(file, hash)
+
+	gzReader, err := gzip.NewReader(teeReader)
 	if err != nil {
 		return fmt.Errorf("%w: failed to create gzip reader: %v", ErrExtractionFailed, err)
 	}
 	defer gzReader.Close()
 
-	// Create tar reader / 创建 tar 读取器
 	tarReader := tar.NewReader(gzReader)
 
-	// Create destination directory / 创建目标目录
 	if err := os.MkdirAll(destDir, 0755); err != nil {
 		return fmt.Errorf("%w: failed to create destination directory: %v", ErrExtractionFailed, err)
 	}
 
-	// Extract files / 解压文件
 	fileCount := 0
 	for {
 		select {
@@ -2665,12 +2662,8 @@ func (m *InstallerManager) extractPackageWithChecksum(ctx context.Context, packa
 			return fmt.Errorf("%w: failed to read tar header: %v", ErrExtractionFailed, err)
 		}
 
-		// Construct target path / 构建目标路径
-		// Strip the first directory component if it exists (e.g., apache-seatunnel-2.3.4/)
-		// 如果存在，去除第一个目录组件（例如 apache-seatunnel-2.3.4/）
 		targetPath := filepath.Join(destDir, stripFirstComponent(header.Name))
 
-		// Security check: prevent path traversal / 安全检查：防止路径遍历
 		if !strings.HasPrefix(filepath.Clean(targetPath), filepath.Clean(destDir)) {
 			return fmt.Errorf("%w: invalid file path in archive: %s", ErrExtractionFailed, header.Name)
 		}
@@ -2681,18 +2674,15 @@ func (m *InstallerManager) extractPackageWithChecksum(ctx context.Context, packa
 				return fmt.Errorf("%w: failed to create directory: %v", ErrExtractionFailed, err)
 			}
 		case tar.TypeReg:
-			// Create parent directory / 创建父目录
 			if err := os.MkdirAll(filepath.Dir(targetPath), 0755); err != nil {
 				return fmt.Errorf("%w: failed to create parent directory: %v", ErrExtractionFailed, err)
 			}
 
-			// Create file / 创建文件
 			outFile, err := os.OpenFile(targetPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, os.FileMode(header.Mode))
 			if err != nil {
 				return fmt.Errorf("%w: failed to create file: %v", ErrExtractionFailed, err)
 			}
 
-			// Copy content / 复制内容
 			if _, err := io.Copy(outFile, tarReader); err != nil {
 				outFile.Close()
 				return fmt.Errorf("%w: failed to write file: %v", ErrExtractionFailed, err)
@@ -2704,23 +2694,17 @@ func (m *InstallerManager) extractPackageWithChecksum(ctx context.Context, packa
 				reporter.Report(InstallStepExtract, 50, fmt.Sprintf("Extracted %d files...", fileCount))
 			}
 		case tar.TypeSymlink:
-			// Create symlink / 创建符号链接
 			if err := os.Symlink(header.Linkname, targetPath); err != nil {
-				// Ignore symlink errors on Windows / 在 Windows 上忽略符号链接错误
 				if !os.IsExist(err) {
-					// Log but don't fail / 记录但不失败
 				}
 			}
 		}
 	}
 
-	if checksum == "" {
-		var err error
-		checksum, err = CalculateChecksum(packagePath)
-		if err != nil {
-			return fmt.Errorf("%w: failed to calculate package checksum: %v", ErrExtractionFailed, err)
-		}
+	if _, err := io.Copy(io.Discard, teeReader); err != nil {
+		return fmt.Errorf("%w: failed to finish package checksum: %v", ErrExtractionFailed, err)
 	}
+	checksum := hex.EncodeToString(hash.Sum(nil))
 	if err := writeManagedInstallMarkerWithChecksum(destDir, checksum); err != nil {
 		return fmt.Errorf("%w: failed to write install marker: %v", ErrExtractionFailed, err)
 	}

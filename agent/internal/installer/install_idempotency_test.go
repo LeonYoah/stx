@@ -42,6 +42,8 @@ func writeInstallTarball(t *testing.T, path string, jarContent string) {
 	}{
 		{name: "apache-seatunnel-2.3.13/bin/", mode: 0o755},
 		{name: "apache-seatunnel-2.3.13/bin/seatunnel-cluster.sh", content: "#!/bin/sh\n", mode: 0o755},
+		{name: "apache-seatunnel-2.3.13/config/", mode: 0o755},
+		{name: "apache-seatunnel-2.3.13/config/seatunnel.yaml", content: "seatunnel:\n  engine: {}\n", mode: 0o644},
 		{name: "apache-seatunnel-2.3.13/lib/", mode: 0o755},
 		{name: "apache-seatunnel-2.3.13/lib/seatunnel-core.jar", content: jarContent, mode: 0o644},
 	}
@@ -149,5 +151,69 @@ func TestExecuteStepExtractReextractsDifferentPackage(t *testing.T) {
 	}
 	if string(content) != "second-package" {
 		t.Fatalf("different package did not replace extracted content: %q", content)
+	}
+}
+
+func TestExecuteStepExtractReextractsWhenLayoutIncomplete(t *testing.T) {
+	root := t.TempDir()
+	packagePath := filepath.Join(root, "apache-seatunnel-2.3.13-bin.tar.gz")
+	installDir := filepath.Join(root, "seatunnel")
+	writeInstallTarball(t, packagePath, "complete-package")
+	checksum, err := CalculateChecksum(packagePath)
+	if err != nil {
+		t.Fatalf("calculate checksum: %v", err)
+	}
+	manager := NewInstallerManager()
+	params := &InstallParams{
+		Version:          "2.3.13",
+		PackagePath:      packagePath,
+		InstallDir:       installDir,
+		ExpectedChecksum: checksum,
+	}
+	reporter := &NoOpProgressReporter{}
+	if err := manager.executeStepExtract(context.Background(), params, reporter); err != nil {
+		t.Fatalf("first extract: %v", err)
+	}
+	seatunnelConfig := filepath.Join(installDir, "config", "seatunnel.yaml")
+	if err := os.Remove(seatunnelConfig); err != nil {
+		t.Fatalf("remove seatunnel.yaml: %v", err)
+	}
+	if err := manager.executeStepExtract(context.Background(), params, reporter); err != nil {
+		t.Fatalf("second extract after missing config: %v", err)
+	}
+	if _, err := os.Stat(seatunnelConfig); err != nil {
+		t.Fatalf("expected missing seatunnel.yaml to be restored: %v", err)
+	}
+}
+
+func TestExecuteStepExtractSkipsSamePackageWithoutExpectedChecksum(t *testing.T) {
+	root := t.TempDir()
+	packagePath := filepath.Join(root, "apache-seatunnel-2.3.13-bin.tar.gz")
+	installDir := filepath.Join(root, "seatunnel")
+	writeInstallTarball(t, packagePath, "stream-hashed-bytes")
+	manager := NewInstallerManager()
+	params := &InstallParams{
+		Version:     "2.3.13",
+		PackagePath: packagePath,
+		InstallDir:  installDir,
+	}
+	reporter := &NoOpProgressReporter{}
+	if err := manager.executeStepExtract(context.Background(), params, reporter); err != nil {
+		t.Fatalf("first extract: %v", err)
+	}
+	jarPath := filepath.Join(installDir, "lib", "seatunnel-core.jar")
+	oldTime := time.Unix(1700000000, 0)
+	if err := os.Chtimes(jarPath, oldTime, oldTime); err != nil {
+		t.Fatalf("set jar mtime: %v", err)
+	}
+	if err := manager.executeStepExtract(context.Background(), params, reporter); err != nil {
+		t.Fatalf("second extract: %v", err)
+	}
+	info, err := os.Stat(jarPath)
+	if err != nil {
+		t.Fatalf("stat jar: %v", err)
+	}
+	if !info.ModTime().Equal(oldTime) {
+		t.Fatalf("same package without expected checksum was extracted again: mtime=%s want=%s", info.ModTime(), oldTime)
 	}
 }

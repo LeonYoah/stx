@@ -81,6 +81,8 @@ import {
 } from './wizard/K8sWizardSteps';
 import {K8sResourcesStep} from './wizard/K8sResourcesStep';
 import {
+  bareMetalPrecheckSignature,
+  buildDeployMemberAddresses,
   buildDeployNodes,
   completedInstallKey,
   deploymentConfigSignature,
@@ -145,11 +147,13 @@ export function ClusterDeployWizard({
     [],
   );
   const [precheckRunning, setPrecheckRunning] = useState(false);
+  const [precheckResultSignature, setPrecheckResultSignature] = useState('');
   const precheckRunIdRef = useRef(0);
   const invalidatePrecheck = useCallback(() => {
     precheckRunIdRef.current += 1;
     setPrecheckResults([]);
     setPrecheckRunning(false);
+    setPrecheckResultSignature('');
   }, []);
   const [k8sPrecheckPassed, setK8sPrecheckPassed] = useState<boolean | null>(null);
   useEffect(() => {
@@ -221,9 +225,13 @@ export function ClusterDeployWizard({
     () => buildDeployNodes(selectedHosts, config.deploymentMode),
     [config.deploymentMode, selectedHosts],
   );
+  const deployMembers = useMemo(
+    () => buildDeployMemberAddresses(deployNodes, config.deploymentMode),
+    [deployNodes, config.deploymentMode],
+  );
   const deploymentSignature = useMemo(
-    () => deploymentConfigSignature(config),
-    [config],
+    () => deploymentConfigSignature(config, deployMembers),
+    [config, deployMembers],
   );
 
   const localPackages = useMemo(
@@ -258,6 +266,29 @@ export function ClusterDeployWizard({
       config.httpPort,
     ],
   );
+  const precheckSignature = useMemo(
+    () =>
+      bareMetalPrecheckSignature(
+        selectedHosts,
+        {
+          ...precheckPortConfig,
+          version: config.version,
+          installDir: config.installDir,
+        },
+        httpServiceSupported && config.runtime.enable_http,
+      ),
+    [
+      selectedHosts,
+      precheckPortConfig,
+      config.version,
+      config.installDir,
+      httpServiceSupported,
+      config.runtime.enable_http,
+    ],
+  );
+  useEffect(() => {
+    invalidatePrecheck();
+  }, [precheckSignature, invalidatePrecheck]);
   const eventChannelSupported = Boolean(
     versionCapabilities?.supports_event_channel,
   );
@@ -354,22 +385,17 @@ export function ClusterDeployWizard({
             : h,
         ),
       );
-      invalidatePrecheck();
     },
-    [invalidatePrecheck],
+    [],
   );
 
-  const fillAllJavaHome = useCallback(
-    (javaHome: string) => {
-      setHostsWithRole((prev) =>
-        prev.map((h) =>
-          h.selected ? {...h, javaHome, javaHomeAutoPrefilled: false} : h,
-        ),
-      );
-      invalidatePrecheck();
-    },
-    [invalidatePrecheck],
-  );
+  const fillAllJavaHome = useCallback((javaHome: string) => {
+    setHostsWithRole((prev) =>
+      prev.map((h) =>
+        h.selected ? {...h, javaHome, javaHomeAutoPrefilled: false} : h,
+      ),
+    );
+  }, []);
 
   const prevVersionRef = useRef<string>('');
   useEffect(() => {
@@ -395,7 +421,9 @@ export function ClusterDeployWizard({
     }
 
     const runId = ++precheckRunIdRef.current;
+    const runSignature = precheckSignature;
     setPrecheckRunning(true);
+    setPrecheckResultSignature(runSignature);
 
     const initialResults: HostPrecheckResult[] = selectedHosts.map((h) => ({
       hostId: h.host.id,
@@ -449,13 +477,27 @@ export function ClusterDeployWizard({
     selectedHosts,
     config.installDir,
     precheckPortConfig,
+    precheckSignature,
     config.runtime.enable_http,
     config.version,
     httpServiceSupported,
   ]);
 
+  const precheckHasRun = useMemo(() => {
+    return (
+      precheckResults.length > 0 &&
+      !precheckRunning &&
+      precheckResultSignature === precheckSignature
+    );
+  }, [
+    precheckResults,
+    precheckRunning,
+    precheckResultSignature,
+    precheckSignature,
+  ]);
+
   const allPrechecksPassed = useMemo(() => {
-    if (precheckResults.length === 0 || precheckRunning) {
+    if (!precheckHasRun) {
       return false;
     }
     return precheckResults.every(
@@ -464,59 +506,45 @@ export function ClusterDeployWizard({
         (r.result.overall_status === 'passed' ||
           r.result.overall_status === 'warning'),
     );
-  }, [precheckResults, precheckRunning]);
+  }, [precheckHasRun, precheckResults]);
 
-  const precheckHasRun = useMemo(() => {
-    return precheckResults.length > 0 && !precheckRunning;
-  }, [precheckResults, precheckRunning]);
-
-  const updateConfig = useCallback((updates: Partial<ClusterDeployConfig>) => {
-    if (updates.version !== undefined) {
-      versionUserTouchedRef.current = true;
-    }
-    setConfig((prev) => {
-      const precheckChanged =
-        (updates.deploymentMode !== undefined &&
-          updates.deploymentMode !== prev.deploymentMode) ||
-        (updates.version !== undefined && updates.version !== prev.version) ||
-        (updates.installDir !== undefined &&
-          updates.installDir !== prev.installDir) ||
-        (updates.clusterPort !== undefined &&
-          updates.clusterPort !== prev.clusterPort) ||
-        (updates.workerPort !== undefined &&
-          updates.workerPort !== prev.workerPort) ||
-        (updates.javaProxyPort !== undefined &&
-          updates.javaProxyPort !== prev.javaProxyPort) ||
-        (updates.httpPort !== undefined &&
-          updates.httpPort !== prev.httpPort) ||
-        (updates.runtime !== undefined &&
-          updates.runtime.enable_http !== prev.runtime.enable_http);
-      if (precheckChanged) {
-        invalidatePrecheck();
+  const updateConfig = useCallback(
+    (updates: Partial<ClusterDeployConfig>) => {
+      if (updates.version !== undefined) {
+        versionUserTouchedRef.current = true;
       }
+      setConfig((prev) => {
+        const effectiveUpdates =
+          createdClusterId !== null && updates.deploymentMode !== undefined
+            ? {...updates, deploymentMode: prev.deploymentMode}
+            : updates;
+        const next: ClusterDeployConfig = {...prev, ...effectiveUpdates};
 
-      const next: ClusterDeployConfig = {...prev, ...updates};
-
-      if (
-        updates.version !== undefined &&
-        updates.version !== prev.version &&
-        updates.installDir === undefined
-      ) {
-        const previousDefaultDir = buildSeatunnelInstallDir(prev.version);
-        const isDefaultInstallDir =
-          !prev.installDir ||
-          prev.installDir === previousDefaultDir ||
-          prev.installDir === buildSeatunnelInstallDir();
-        if (isDefaultInstallDir) {
-          next.installDir = buildSeatunnelInstallDir(updates.version);
-        } else if (prev.version && prev.installDir.includes(prev.version)) {
-          next.installDir = prev.installDir.replace(prev.version, updates.version);
+        if (
+          effectiveUpdates.version !== undefined &&
+          effectiveUpdates.version !== prev.version &&
+          effectiveUpdates.installDir === undefined
+        ) {
+          const previousDefaultDir = buildSeatunnelInstallDir(prev.version);
+          const isDefaultInstallDir =
+            !prev.installDir ||
+            prev.installDir === previousDefaultDir ||
+            prev.installDir === buildSeatunnelInstallDir();
+          if (isDefaultInstallDir) {
+            next.installDir = buildSeatunnelInstallDir(effectiveUpdates.version);
+          } else if (prev.version && prev.installDir.includes(prev.version)) {
+            next.installDir = prev.installDir.replace(
+              prev.version,
+              effectiveUpdates.version,
+            );
+          }
         }
-      }
 
-      return next;
-    });
-  }, [invalidatePrecheck]);
+        return next;
+      });
+    },
+    [createdClusterId],
+  );
 
   const applyCheckpointToImap = useCallback(() => {
     updateConfig({
@@ -552,8 +580,7 @@ export function ClusterDeployWizard({
     setHostsWithRole((prev) =>
       prev.map((h) => (h.host.id === hostId ? {...h, selected: !h.selected} : h)),
     );
-    invalidatePrecheck();
-  }, [invalidatePrecheck]);
+  }, []);
 
   const toggleHostRole = useCallback((hostId: number, role: NodeRole) => {
     setHostsWithRole((prev) =>
@@ -571,8 +598,7 @@ export function ClusterDeployWizard({
         return {...h, roles: [...h.roles, role]};
       }),
     );
-    invalidatePrecheck();
-  }, [invalidatePrecheck]);
+  }, []);
 
   const proceedBlockReason = useCallback((): string | null => {
     if (infraTarget === 'kubernetes') {
@@ -944,30 +970,7 @@ export function ClusterDeployWizard({
       }
       updateStep('add_nodes', 'success', t('cluster.wizard.steps.nodesAdded'));
 
-      const masterAddresses =
-        config.deploymentMode === DeploymentMode.HYBRID
-          ? deployNodes
-              .map((n) => n.host.ip_address || '')
-              .filter((ip) => ip !== '')
-          : [
-              ...new Set(
-                deployNodes
-                  .filter((n) => n.role === 'master')
-                  .map((n) => n.host.ip_address || '')
-                  .filter(Boolean),
-              ),
-            ];
-      const workerAddresses =
-        config.deploymentMode === DeploymentMode.SEPARATED
-          ? [
-              ...new Set(
-                deployNodes
-                  .filter((n) => n.role === 'worker')
-                  .map((n) => n.host.ip_address || '')
-                  .filter(Boolean),
-              ),
-            ]
-          : [];
+      const {masterAddresses, workerAddresses} = deployMembers;
 
       for (let i = 0; i < deployNodes.length; i++) {
         const {host, role} = deployNodes[i];
@@ -975,11 +978,14 @@ export function ClusterDeployWizard({
           deployNodes.length > selectedHosts.length
             ? `${host.name} (${role})`
             : host.name;
+        const hostJavaHome =
+          selectedHosts.find((h) => h.host.id === host.id)?.javaHome || '';
 
         const installKey = completedInstallKey(
           deploymentSignature,
           host.id,
           role,
+          hostJavaHome,
         );
         if (completedInstallKeysRef.current.has(installKey)) {
           updateStep(
@@ -1000,8 +1006,6 @@ export function ClusterDeployWizard({
           label,
           0,
         );
-        const hostJavaHome =
-          selectedHosts.find((h) => h.host.id === host.id)?.javaHome || '';
         const installResult = await services.installer.startInstallation(
           host.id,
           {
@@ -1133,6 +1137,7 @@ export function ClusterDeployWizard({
     config,
     selectedHosts,
     deployNodes,
+    deployMembers,
     deploymentSignature,
     t,
     createdClusterId,
@@ -1398,6 +1403,7 @@ export function ClusterDeployWizard({
             localPackages={localPackages}
             packagesLoading={packagesLoading}
             defaultVersion={resolvedDefaultVersion}
+            deploymentModeLocked={createdClusterId !== null}
           />
         );
       case 'hosts':
@@ -1509,6 +1515,7 @@ export function ClusterDeployWizard({
       >
         {!deploying &&
           !k8sDeploying &&
+          createdClusterId === null &&
           (infraTarget === 'kubernetes' ||
             (currentStep.id !== 'deploy' && currentStep.id !== 'complete')) && (
             <div className='flex shrink-0 flex-wrap items-center justify-between gap-2 border-b-[0.5px] border-border/80 px-6 py-2.5'>

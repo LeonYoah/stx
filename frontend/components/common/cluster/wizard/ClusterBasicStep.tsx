@@ -15,14 +15,6 @@
  * limitations under the License.
  */
 
-/**
- * Cluster Basic Info Step Component
- * 集群基本信息配置步骤
- *
- * Compact form for cluster name, description, deployment mode, and install path.
- * 紧凑清晰的集群名称、描述、部署模式及安装路径表单。
- */
-
 'use client';
 
 import React from 'react';
@@ -42,18 +34,13 @@ import {isValidClusterCode, recommendClusterCode} from '@/lib/cluster-code';
 import type {PackageInfo, AvailableVersions} from '@/lib/services/installer/types';
 
 interface ClusterBasicStepProps {
-  /** Cluster deploy configuration / 集群配置状态 */
   config: ClusterDeployConfig;
-  /** Update configuration callback / 更新配置回调 */
   updateConfig: (updates: Partial<ClusterDeployConfig>) => void;
-  /** Packages data / 安装包数据 */
   packages?: AvailableVersions | null;
-  /** Local packages list / 本地缓存包列表 */
   localPackages: PackageInfo[];
-  /** Packages loading status / 安装包加载状态 */
   packagesLoading: boolean;
-  /** 默认预选版本号 / Default preselected version */
   defaultVersion: string;
+  deploymentModeLocked?: boolean;
 }
 
 export function ClusterBasicStep({
@@ -63,6 +50,7 @@ export function ClusterBasicStep({
   localPackages,
   packagesLoading,
   defaultVersion,
+  deploymentModeLocked = false,
 }: ClusterBasicStepProps) {
   const t = useTranslations();
   const [codeTouched, setCodeTouched] = React.useState(Boolean(config.clusterCode));
@@ -88,7 +76,6 @@ export function ClusterBasicStep({
     <div className='h-full flex flex-col overflow-hidden'>
       <div className='flex-1 min-h-0 overflow-y-auto pr-4'>
         <div className='space-y-5 max-w-3xl mx-auto py-2'>
-          {/* Cluster Name & Code / 集群名称与集群标识 */}
           <div className='grid grid-cols-1 items-start md:grid-cols-2 gap-4'>
             <Input
               id='cluster-name'
@@ -107,7 +94,6 @@ export function ClusterBasicStep({
               autoFocus
             />
 
-            {/* 详细说明 hint 钉在 label 行右侧 / Long explanation hint pinned to the label row */}
             <div className='relative'>
               <Input
                 id='cluster-code'
@@ -140,7 +126,6 @@ export function ClusterBasicStep({
             </div>
           </div>
 
-          {/* Description / 描述 */}
           <Input
             id='cluster-desc'
             label={t('cluster.descriptionLabel')}
@@ -149,17 +134,20 @@ export function ClusterBasicStep({
             placeholder={t('cluster.descriptionPlaceholder')}
           />
 
-          {/* Deployment Mode Selection / 部署模式选择 */}
           <div className='space-y-2'>
             <span className='block text-xs font-medium text-foreground'>
               {t('cluster.deploymentMode')}
             </span>
             <RadioCards
               layout='grid'
+              disabled={deploymentModeLocked}
               value={config.deploymentMode}
-              onValueChange={(value) =>
-                updateConfig({deploymentMode: value as DeploymentMode})
-              }
+              onValueChange={(value) => {
+                if (deploymentModeLocked) {
+                  return;
+                }
+                updateConfig({deploymentMode: value as DeploymentMode});
+              }}
               options={[
                 {
                   value: DeploymentMode.HYBRID,
@@ -187,7 +175,6 @@ export function ClusterBasicStep({
             />
           </div>
 
-          {/* Version & Install Directory / 版本与安装目录 */}
           <div className='grid grid-cols-1 items-start md:grid-cols-2 gap-4 pt-4 border-t-[0.5px] border-border/80'>
             <div className='space-y-1.5'>
               <Select
@@ -204,7 +191,6 @@ export function ClusterBasicStep({
                     : version,
                 }))}
               />
-              {/* 本地已就绪指示 / Status chip when the chosen version is cached locally */}
               {selectedVersionIsLocal && (
                 <div className='flex flex-wrap items-center gap-1.5'>
                   <SoftChip tone='emerald'>

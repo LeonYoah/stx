@@ -27,8 +27,12 @@ package router
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
+	"net"
 	"net/http"
 	"net/url"
+	"os"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"time"
@@ -41,7 +45,7 @@ import (
 	"go.uber.org/zap"
 )
 
-const slowHTTPRequestThreshold = time.Second
+var slowHTTPRequestThreshold = time.Second
 
 var sensitiveQueryKeys = map[string]struct{}{
 	"token":         {},
@@ -107,7 +111,7 @@ func loggerMiddleware() gin.HandlerFunc {
 			logger.Error(c.Request.Context(), "http request", fields...)
 		case statusCode >= http.StatusBadRequest:
 			logger.Warn(c.Request.Context(), "http request", fields...)
-		case latency >= slowHTTPRequestThreshold:
+		case !isStreamingHTTPRequest(c) && latency >= slowHTTPRequestThreshold:
 			logger.Warn(c.Request.Context(), "http slow request", fields...)
 		case isReadOnlyHTTPMethod(method):
 			logger.Debug(c.Request.Context(), "http request", fields...)
@@ -115,6 +119,74 @@ func loggerMiddleware() gin.HandlerFunc {
 			logger.Info(c.Request.Context(), "http request", fields...)
 		}
 	}
+}
+
+func recoveryMiddleware() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		defer func() {
+			r := recover()
+			if r == nil {
+				return
+			}
+			ctx := c.Request.Context()
+			fields := make([]zap.Field, 0, 6)
+			fields = append(fields,
+				zap.String("method", c.Request.Method),
+				zap.String("path", c.Request.URL.Path),
+			)
+			if rawQuery := c.Request.URL.RawQuery; rawQuery != "" {
+				fields = append(fields, zap.String("query", redactQueryString(rawQuery)))
+			}
+			fields = append(fields,
+				zap.String("ip", c.ClientIP()),
+				zap.Any("panic", r),
+			)
+			if isBrokenPipeError(r) {
+				logger.Warn(ctx, "http client disconnected", fields...)
+				if err, ok := r.(error); ok {
+					_ = c.Error(err)
+				}
+				c.Abort()
+				return
+			}
+			fields = append(fields, zap.String("stack", string(debug.Stack())))
+			logger.Error(ctx, "http request panic", fields...)
+			c.AbortWithStatus(http.StatusInternalServerError)
+		}()
+		c.Next()
+	}
+}
+
+func isBrokenPipeError(r any) bool {
+	err, ok := r.(error)
+	if !ok {
+		return false
+	}
+	var opErr *net.OpError
+	if !errors.As(err, &opErr) {
+		return false
+	}
+	var sysErr *os.SyscallError
+	if !errors.As(opErr, &sysErr) {
+		return false
+	}
+	msg := strings.ToLower(sysErr.Error())
+	return strings.Contains(msg, "broken pipe") || strings.Contains(msg, "connection reset by peer")
+}
+
+func isStreamingHTTPRequest(c *gin.Context) bool {
+	if c.Writer.Status() == http.StatusSwitchingProtocols {
+		return true
+	}
+	if strings.EqualFold(strings.TrimSpace(c.GetHeader("Upgrade")), "websocket") {
+		return true
+	}
+	contentType := strings.ToLower(strings.TrimSpace(c.Writer.Header().Get("Content-Type")))
+	if strings.HasPrefix(contentType, "text/event-stream") {
+		return true
+	}
+	accept := strings.ToLower(c.GetHeader("Accept"))
+	return strings.Contains(accept, "text/event-stream")
 }
 
 func isReadOnlyHTTPMethod(method string) bool {

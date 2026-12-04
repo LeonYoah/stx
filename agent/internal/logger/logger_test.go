@@ -19,6 +19,7 @@ package logger
 import (
 	"context"
 	"encoding/json"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -61,14 +62,23 @@ func TestAgentLogger_DefaultConsoleAndOptionalJSON(t *testing.T) {
 	}))
 
 	Info(ctx, "install step completed", zap.String("step", "extract"))
-	_ = getBaseLogger().Sync()
+	log.Print("third-party stdlib log line")
+	_ = Sync()
 
 	jsonRaw, err := os.ReadFile(jsonLogPath)
 	require.NoError(t, err)
+	jsonLines := strings.Split(strings.TrimSpace(string(jsonRaw)), "\n")
+	require.Len(t, jsonLines, 2)
+
 	var parsed map[string]any
-	require.NoError(t, json.Unmarshal([]byte(strings.TrimSpace(string(jsonRaw))), &parsed))
+	require.NoError(t, json.Unmarshal([]byte(jsonLines[0]), &parsed))
 	assert.Equal(t, "info", parsed["level"])
 	assert.Equal(t, "install step completed", parsed["msg"])
 	assert.Equal(t, "cmd-1", parsed["command_id"])
 	assert.Equal(t, "extract", parsed["step"])
+
+	var stdlibParsed map[string]any
+	require.NoError(t, json.Unmarshal([]byte(jsonLines[1]), &stdlibParsed))
+	assert.Equal(t, "stdlib", stdlibParsed["module"])
+	assert.Equal(t, "third-party stdlib log line", stdlibParsed["msg"])
 }

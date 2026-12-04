@@ -1684,7 +1684,21 @@ func precheckAgentMessage(output string) string {
 }
 
 func (s *Service) RunPrecheck(ctx context.Context, hostID uint, req *PrecheckRequest) (*PrecheckResult, error) {
-	logger.InfoF(ctx, "Start precheck: host=%d", hostID)
+	startedAt := time.Now()
+	reqInstallDir := ""
+	reqTargetVersion := ""
+	var reqPorts []int
+	if req != nil {
+		reqInstallDir = req.InstallDir
+		reqTargetVersion = req.TargetVersion
+		reqPorts = req.Ports
+	}
+	logger.Info(ctx, "host precheck started",
+		zap.Uint("host_id", hostID),
+		zap.String("install_dir", reqInstallDir),
+		zap.Ints("ports", reqPorts),
+		zap.String("target_version", reqTargetVersion),
+	)
 
 	result := &PrecheckResult{
 		Items:         make([]PrecheckItem, 0),
@@ -1702,6 +1716,11 @@ func (s *Service) RunPrecheck(ctx context.Context, hostID uint, req *PrecheckReq
 		result.Items = append(result.Items, agentItem)
 		result.OverallStatus = CheckStatusFailed
 		result.Summary = locale.Pick(ctx, "预检查失败：主机提供者未配置", "Precheck failed: host provider not configured")
+		logger.Warn(ctx, "host precheck failed early",
+			zap.Uint("host_id", hostID),
+			zap.String("reason", "host_provider_not_configured"),
+			zap.Int64("elapsed_ms", time.Since(startedAt).Milliseconds()),
+		)
 		return result, nil
 	}
 
@@ -1712,6 +1731,12 @@ func (s *Service) RunPrecheck(ctx context.Context, hostID uint, req *PrecheckReq
 		result.Items = append(result.Items, agentItem)
 		result.OverallStatus = CheckStatusFailed
 		result.Summary = locale.Pick(ctx, "预检查失败：无法获取主机信息", "Precheck failed: cannot get host info")
+		logger.Warn(ctx, "host precheck failed early",
+			zap.Uint("host_id", hostID),
+			zap.String("reason", "host_not_found"),
+			zap.Int64("elapsed_ms", time.Since(startedAt).Milliseconds()),
+			zap.Error(err),
+		)
 		return result, nil
 	}
 
@@ -1721,6 +1746,13 @@ func (s *Service) RunPrecheck(ctx context.Context, hostID uint, req *PrecheckReq
 		result.Items = append(result.Items, agentItem)
 		result.OverallStatus = CheckStatusFailed
 		result.Summary = locale.Pick(ctx, "预检查失败：Agent 未安装", "Precheck failed: Agent not installed")
+		logger.Warn(ctx, "host precheck failed early",
+			zap.Uint("host_id", hostID),
+			zap.String("host_name", hostInfo.Name),
+			zap.String("agent_status", hostInfo.AgentStatus),
+			zap.String("reason", "agent_not_installed"),
+			zap.Int64("elapsed_ms", time.Since(startedAt).Milliseconds()),
+		)
 		return result, nil
 	}
 
@@ -1730,6 +1762,13 @@ func (s *Service) RunPrecheck(ctx context.Context, hostID uint, req *PrecheckReq
 		result.Items = append(result.Items, agentItem)
 		result.OverallStatus = CheckStatusFailed
 		result.Summary = locale.Pick(ctx, "预检查失败：Agent 离线", "Precheck failed: Agent offline")
+		logger.Warn(ctx, "host precheck failed early",
+			zap.Uint("host_id", hostID),
+			zap.String("host_name", hostInfo.Name),
+			zap.String("agent_id", hostInfo.AgentID),
+			zap.String("reason", "agent_offline"),
+			zap.Int64("elapsed_ms", time.Since(startedAt).Milliseconds()),
+		)
 		return result, nil
 	}
 
@@ -1739,6 +1778,12 @@ func (s *Service) RunPrecheck(ctx context.Context, hostID uint, req *PrecheckReq
 
 	if s.agentManager == nil || hostInfo.AgentID == "" {
 		result.Summary = locale.Pick(ctx, "Agent 可用，但无法执行详细检查", "Agent is available, but cannot perform detailed checks")
+		logger.Warn(ctx, "host precheck skipped detailed checks",
+			zap.Uint("host_id", hostID),
+			zap.String("host_name", hostInfo.Name),
+			zap.String("reason", "agent_manager_or_id_unavailable"),
+			zap.Int64("elapsed_ms", time.Since(startedAt).Milliseconds()),
+		)
 		return result, nil
 	}
 
@@ -1845,7 +1890,7 @@ func (s *Service) RunPrecheck(ctx context.Context, hostID uint, req *PrecheckReq
 			result.OverallStatus = CheckStatusFailed
 		}
 		result.Items = append(result.Items, javaItem)
-		return s.finishPrecheckSummary(ctx, hostID, result), nil
+		return s.finishPrecheckSummary(ctx, hostID, installDir, startedAt, result), nil
 	}
 
 	javaParams := map[string]string{
@@ -1900,21 +1945,25 @@ func (s *Service) RunPrecheck(ctx context.Context, hostID uint, req *PrecheckReq
 		}
 	}
 	result.Items = append(result.Items, javaItem)
-	return s.finishPrecheckSummary(ctx, hostID, result), nil
+	return s.finishPrecheckSummary(ctx, hostID, installDir, startedAt, result), nil
 }
 
-func (s *Service) finishPrecheckSummary(ctx context.Context, hostID uint, result *PrecheckResult) *PrecheckResult {
+func (s *Service) finishPrecheckSummary(ctx context.Context, hostID uint, installDir string, startedAt time.Time, result *PrecheckResult) *PrecheckResult {
 	passedCount := 0
 	failedCount := 0
 	warningCount := 0
+	failedItems := make([]string, 0)
+	warningItems := make([]string, 0)
 	for _, item := range result.Items {
 		switch item.Status {
 		case CheckStatusPassed:
 			passedCount++
 		case CheckStatusFailed:
 			failedCount++
+			failedItems = append(failedItems, item.Name)
 		case CheckStatusWarning:
 			warningCount++
+			warningItems = append(warningItems, item.Name)
 		}
 	}
 
@@ -1935,7 +1984,36 @@ func (s *Service) finishPrecheckSummary(ctx context.Context, hostID uint, result
 		result.Summary = locale.Pick(ctx, fmt.Sprintf("预检查失败：%d 通过，%d 失败，%d 警告", passedCount, failedCount, warningCount), fmt.Sprintf("Precheck failed: %d passed, %d failed, %d warnings", passedCount, failedCount, warningCount))
 	}
 
-	logger.InfoF(ctx, "Precheck completed: host=%d, status=%s", hostID, result.OverallStatus)
+	fields := []zap.Field{
+		zap.Uint("host_id", hostID),
+		zap.String("install_dir", installDir),
+		zap.String("status", string(result.OverallStatus)),
+		zap.Int("passed", passedCount),
+		zap.Int("failed", failedCount),
+		zap.Int("warnings", warningCount),
+		zap.Int64("elapsed_ms", time.Since(startedAt).Milliseconds()),
+	}
+	if len(failedItems) > 0 {
+		fields = append(fields, zap.Strings("failed_items", failedItems))
+		for _, item := range result.Items {
+			if item.Status == CheckStatusFailed {
+				if reason, ok := item.Details["agent_message"].(string); ok && reason != "" {
+					fields = append(fields, zap.String(item.Name+"_reason", reason))
+				}
+				if ports, ok := item.Details["unavailable_ports"].([]int); ok && len(ports) > 0 {
+					fields = append(fields, zap.Ints("unavailable_ports", ports))
+				}
+			}
+		}
+	}
+	if len(warningItems) > 0 {
+		fields = append(fields, zap.Strings("warning_items", warningItems))
+	}
+	if result.OverallStatus == CheckStatusPassed {
+		logger.Info(ctx, "host precheck completed", fields...)
+	} else {
+		logger.Warn(ctx, "host precheck completed with issues", fields...)
+	}
 	return result
 }
 

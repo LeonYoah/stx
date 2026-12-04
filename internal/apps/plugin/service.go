@@ -1480,10 +1480,15 @@ func (s *Service) StartInstallPluginAsync(ctx context.Context, clusterID uint, r
 					StartedAt:  &startedAt,
 				})
 			}
-			logger.ErrorF(workerCtx, "[Plugin] async install failed: cluster=%d plugin=%s err=%v", clusterID, req.PluginName, installErr)
+			logger.Error(workerCtx, "plugin async install failed",
+				zap.Int64("elapsed_ms", time.Since(startedAt).Milliseconds()),
+				zap.Error(installErr),
+			)
 			return
 		}
-		logger.InfoF(workerCtx, "[Plugin] async install completed: cluster=%d plugin=%s task=%s", clusterID, req.PluginName, taskID)
+		logger.Info(workerCtx, "plugin async install completed",
+			zap.Int64("elapsed_ms", time.Since(startedAt).Milliseconds()),
+		)
 	}(clusterID, &reqCopy, taskID, startedAt)
 
 	return progress, nil

@@ -20,26 +20,23 @@ package selfupgrade
 import (
 	"context"
 	"fmt"
-	"log"
 	"os"
 	"path/filepath"
 	"time"
 
+	"github.com/LeonYoah/stx/internal/logger"
 	"github.com/LeonYoah/stx/internal/pkg/locale"
 	stxversion "github.com/LeonYoah/stx/internal/version"
+	"go.uber.org/zap"
 )
 
-// restartHandoverDelay 是旧进程在交棒后退出前的等待，让正在进行的状态轮询拿到"重启中"。
-// restartHandoverDelay is how long the old process waits before exiting so in-flight status polls see "restarting".
 var restartHandoverDelay = 1200 * time.Millisecond
 
-// restartResultGrace 是在 watchdog 超时之外再等待结果的余量。/ restartResultGrace is extra time to wait for the result.
 var restartResultGrace = 30 * time.Second
 
 func (s *Service) activeTaskPath() string  { return filepath.Join(s.stagingDir, activeTaskFile) }
 func (s *Service) restartPlanPath() string { return filepath.Join(s.stagingDir, restartPlanFile) }
 
-// planRestartDryRun 在演练中描述会重启哪些进程，不做任何变更。/ planRestartDryRun describes the restarts without changing anything.
 func (s *Service) planRestartDryRun(taskID string) string {
 	info := s.RestartPlanPreview()
 	restarts := []ProcessRestart{{Component: "control_plane", Strategy: info.ControlPlaneStrategy, Status: RestartWouldDoThis,
@@ -60,12 +57,8 @@ func (s *Service) planRestartDryRun(taskID string) string {
 	return msg + ", Agents and running stx-java-proxy; SeaTunnel is not touched / 演练模式：未重启任何进程；真实应用会重启控制面、前端、Agent 与运行中的 stx-java-proxy，SeaTunnel 不受影响"
 }
 
-// beginControlPlaneRestart 持久化任务与重启计划、启动 watchdog，然后让控制面重启到新二进制。
-// 返回 nil 表示已交棒（独立部署时本进程稍后退出），之后由新进程（或回滚后的旧进程）在 resumeAfterRestart 中收尾。
-// beginControlPlaneRestart persists the task and restart plan, starts the watchdog and then restarts the control
-// plane onto the new binary. nil means the handover happened (standalone: this process exits shortly); the new
-// process (or the rolled-back old one) finishes in resumeAfterRestart.
 func (s *Service) beginControlPlaneRestart(taskID, target string) error {
+	ctx := context.Background()
 	from := stxversion.Current().Version
 	plan, err := s.buildRestartPlan(taskID, target, from)
 	if err != nil {
@@ -97,19 +90,18 @@ func (s *Service) beginControlPlaneRestart(taskID, target string) error {
 	if err := writeJSONFile(s.activeTaskPath(), snapshot); err != nil {
 		return fmt.Errorf("persist task: %w", err)
 	}
-	// 进程管理器会连同前端一起重启：提前换入新前端目录（失败时 watchdog 会换回）。
-	// A process manager restarts the frontend too: swap the new frontend dir in now (the watchdog swaps it back on failure).
 	if fp := plan.Frontend; fp != nil && fp.ManagedBy != "" && fp.NewDir != "" && fp.AppDir != "" {
 		fp.Swapped = swapFrontendDir(fp.AppDir, fp.NewDir)
 	}
 	if fs := plan.FrontendSwap; fs != nil {
 		fs.Swapped = swapFrontendDir(fs.AppDir, fs.NewDir)
 		if !fs.Swapped {
-			log.Printf("[self-upgrade] staged frontend swap into %s failed", fs.AppDir)
+			logger.Warn(ctx, "self-upgrade staged frontend swap failed",
+				zap.String("task_id", taskID),
+				zap.String("app_dir", fs.AppDir),
+			)
 		}
 	}
-	// 落盘前绝对化路径，确保独立会话 / systemd 单元即使用 cwd=/ 也能读写 plan/ready/result（DEF-UPG-1）。
-	// Absolutize before persist so a detached / systemd unit with cwd=/ can still read/write plan/ready/result (DEF-UPG-1).
 	absolutizeRestartPlan(plan)
 	planPath := absPath(s.restartPlanPath())
 	if err := writeJSONFile(planPath, plan); err != nil {
@@ -123,7 +115,14 @@ func (s *Service) beginControlPlaneRestart(taskID, target string) error {
 		_ = os.Remove(planPath)
 		return fmt.Errorf("start restart watchdog: %w", err)
 	}
-	log.Printf("[self-upgrade] task %s: restarting control plane onto %s via %s (watchdog started)", taskID, target, plan.Strategy.Kind)
+	logger.Info(ctx, "self-upgrade control plane restart initiated",
+		zap.String("task_id", taskID),
+		zap.String("from_version", from),
+		zap.String("target_version", target),
+		zap.String("strategy", plan.Strategy.Kind),
+		zap.Int("old_pid", plan.OldPID),
+		zap.Bool("has_frontend", plan.Frontend != nil || plan.FrontendSwap != nil),
+	)
 
 	if plan.Strategy.Kind == RestartStrategyStandalone {
 		go func() {
@@ -132,14 +131,15 @@ func (s *Service) beginControlPlaneRestart(taskID, target string) error {
 		}()
 		return nil
 	}
-	// 进程管理器可能没有重启本进程：此时 watchdog 会报告失败，由仍存活的本进程收尾。
-	// The process manager may not restart this process; the watchdog then reports failure and this surviving
-	// process finishes the task.
 	go s.awaitRestartOutcome(taskID, plan, true)
 	go func() {
 		time.Sleep(restartHandoverDelay)
 		if err := runManagerCommandFn(plan.Strategy.Command, plan.Env, plan.Dir); err != nil {
-			log.Printf("[self-upgrade] restart command %v failed: %v", plan.Strategy.Command, err)
+			logger.Error(context.Background(), "self-upgrade manager restart command failed",
+				zap.String("task_id", taskID),
+				zap.Strings("command", plan.Strategy.Command),
+				zap.Error(err),
+			)
 		}
 	}()
 	return nil
@@ -188,9 +188,6 @@ func (s *Service) snapshotTaskLocked() *TaskState {
 	return &cp
 }
 
-// resumeAfterRestart 在服务启动时检查是否有因自升级重启而中断的任务：写就绪标记供 watchdog 判断，再等待结果收尾。
-// resumeAfterRestart runs at service start: if a task was handed over by a self-upgrade restart, write the ready
-// marker for the watchdog and finish the task once the result is in.
 func (s *Service) resumeAfterRestart() {
 	var task TaskState
 	if err := readJSONFile(s.activeTaskPath(), &task); err != nil || task.ID == "" {
@@ -198,7 +195,10 @@ func (s *Service) resumeAfterRestart() {
 	}
 	var plan restartPlan
 	if err := readJSONFile(s.restartPlanPath(), &plan); err != nil || plan.TaskID != task.ID {
-		// 没有计划却有任务：重启前被中断。/ a task without a plan: interrupted before the restart.
+		logger.Warn(context.Background(), "self-upgrade active task found without restart plan, marking failed",
+			zap.String("task_id", task.ID),
+			zap.String("target_version", task.TargetVersion),
+		)
 		s.mu.Lock()
 		s.task = &task
 		s.mu.Unlock()
@@ -211,23 +211,19 @@ func (s *Service) resumeAfterRestart() {
 	s.task = &task
 	s.mu.Unlock()
 	_ = writeJSONFile(plan.ReadyPath, readyMarker{PID: os.Getpid(), Version: stxversion.Current().Version, TaskID: task.ID})
-	log.Printf("[self-upgrade] resumed task %s after restart (running %s, target %s)", task.ID, stxversion.Current().Version, plan.TargetVersion)
+	logger.Info(context.Background(), "self-upgrade resumed task after restart",
+		zap.String("task_id", task.ID),
+		zap.String("current_version", stxversion.Current().Version),
+		zap.String("target_version", plan.TargetVersion),
+	)
 	go s.awaitRestartOutcome(task.ID, &plan, false)
 }
 
-// awaitRestartOutcome 等待 watchdog 结果并收尾；只有一个进程会真正收尾（任务文件被删除后其余调用无效）。
-// awaitRestartOutcome waits for the watchdog result and finishes; only one process finishes (later calls are no-ops
-// once the task file is gone).
-//
-// handover 为 true 表示调用方是交棒的旧进程：成功结果属于新进程，旧进程不处理。
-// handover is true for the old, handing-over process: a success result belongs to the new process.
 func (s *Service) awaitRestartOutcome(taskID string, plan *restartPlan, handover bool) {
 	deadline := time.Now().Add(time.Duration(plan.TimeoutSeconds)*time.Second*2 + oldProcessExitTimeout + restartResultGrace)
 	for time.Now().Before(deadline) {
 		var res restartResult
 		if err := readJSONFile(plan.ResultPath, &res); err == nil && res.Status != "" {
-			// 结果为成功但本进程是旧版本：说明本进程即将被替换，交给新进程。
-			// A success result while this process is the old version means this process is about to be replaced.
 			if res.Status == restartOutcomeSucceeded && (handover || !sameVersion(stxversion.Current().Version, plan.TargetVersion)) {
 				return
 			}
@@ -239,9 +235,6 @@ func (s *Service) awaitRestartOutcome(taskID string, plan *restartPlan, handover
 	s.finishRestart(taskID, plan, nil)
 }
 
-// finishRestart 根据 watchdog 结果与本进程版本完成任务、写历史；失败时回滚 Agent 与 proxy。
-// finishRestart completes the task and history from the watchdog result and this process's version; on failure it
-// rolls back Agents and proxies.
 func (s *Service) finishRestart(taskID string, plan *restartPlan, res *restartResult) {
 	s.mu.Lock()
 	if s.task == nil || s.task.ID != taskID || s.task.Status != StatusUpgrading {
@@ -254,7 +247,6 @@ func (s *Service) finishRestart(taskID string, plan *restartPlan, res *restartRe
 	}
 	cur := stxversion.Current().Version
 	onTarget := sameVersion(cur, plan.TargetVersion)
-	// 合并重启结果 / merge restart results
 	if res != nil {
 		merged := []ProcessRestart{res.ControlPlane}
 		if res.ControlPlane.Component == "" {
@@ -269,7 +261,6 @@ func (s *Service) finishRestart(taskID string, plan *restartPlan, res *restartRe
 	}
 	succeeded := onTarget && (res == nil || res.Status == restartOutcomeSucceeded)
 	if onTarget && res != nil && res.Status != restartOutcomeSucceeded {
-		// 理论上不会发生：已在目标版本却报告失败，以实际运行版本为准。/ should not happen; trust the running version.
 		succeeded = true
 	}
 	_ = os.Remove(s.activeTaskPath())
@@ -301,12 +292,15 @@ func (s *Service) finishRestart(taskID string, plan *restartPlan, res *restartRe
 		s.stage.Message = "upgrade completed successfully"
 		s.recordHistoryLocked(s.historyRecordLocked(plan.FromVersion, StatusSucceeded, "", "", ""))
 		s.mu.Unlock()
+		logger.Info(context.Background(), "self-upgrade control plane restart succeeded",
+			zap.String("task_id", taskID),
+			zap.String("from_version", plan.FromVersion),
+			zap.String("current_version", cur),
+			zap.String("step_status", stepStatus),
+		)
 		return
 	}
 
-	// 失败：本进程运行的是旧版本（watchdog 已回滚或重启未发生）。确保二进制恢复为备份。
-	// Failure: this process runs the old version (watchdog rolled back, or the restart never happened). Make sure
-	// the binary is the backup again.
 	reason := "control plane did not come back on " + plan.TargetVersion
 	status := StatusFailed
 	if res != nil {
@@ -318,8 +312,6 @@ func (s *Service) finishRestart(taskID string, plan *restartPlan, res *restartRe
 		}
 	}
 	if binaryAlreadyRestored(restartExecutable()) {
-		// watchdog 已把备份恢复为可执行文件并以其启动本进程；不要再覆盖正在运行的二进制。
-		// The watchdog already restored the backup and started this process from it; do not replace the running binary again.
 		status = "rolled_back"
 	} else if s.rollbackLocked(plan.TargetVersion, StepRestart) {
 		status = "rolled_back"
@@ -340,16 +332,17 @@ func (s *Service) finishRestart(taskID string, plan *restartPlan, res *restartRe
 	s.stage.Message = "upgrade failed and was rolled back"
 	s.recordHistoryLocked(s.historyRecordLocked(plan.FromVersion, status, StepRestart, reason, CodeVerifyFail))
 	target := plan.TargetVersion
-	// Add 必须在临界区内完成：外部一旦看到终态，taskWg 计数已 +1，Wait 不会漏过这个
-	// 晚起的收尾写盘 goroutine（否则其 saveHistoryLocked 会撞上 t.TempDir 删目录）。
-	// The Add must happen inside the critical section: once the terminal state is
-	// observable the taskWg count is already bumped, so Wait cannot miss this late
-	// tail writer (otherwise its saveHistoryLocked races t.TempDir's RemoveAll).
 	s.taskWg.Add(1)
 	s.mu.Unlock()
 
-	// 控制面已回到旧版本：把 Agent 与 proxy 也恢复到备份，保持一致。
-	// The control plane is back on the old version: restore Agents and proxies to their backups as well.
+	logger.Error(context.Background(), "self-upgrade control plane restart failed",
+		zap.String("task_id", taskID),
+		zap.String("current_version", cur),
+		zap.String("target_version", target),
+		zap.String("status", status),
+		zap.String("reason", reason),
+	)
+
 	go func() {
 		defer s.taskWg.Done()
 		ctx := context.Background()
@@ -363,7 +356,6 @@ func (s *Service) finishRestart(taskID string, plan *restartPlan, res *restartRe
 		s.rollbackUpgradedAgents(ctx, taskID, target)
 		s.mu.Lock()
 		if s.task != nil && s.task.ID == taskID {
-			// 用回滚后的节点状态刷新历史。/ refresh the history with the rolled-back node states.
 			list := s.loadHistoryLocked()
 			for i := range list {
 				if list[i].ID == taskID {
@@ -376,7 +368,6 @@ func (s *Service) finishRestart(taskID string, plan *restartPlan, res *restartRe
 	}()
 }
 
-// historyRecordLocked 由当前任务生成历史记录。/ historyRecordLocked builds a history record from the current task.
 func (s *Service) historyRecordLocked(from, status, failureStep, reason, code string) UpgradeHistoryRecord {
 	now := time.Now().UTC()
 	started := now
@@ -415,8 +406,6 @@ func (s *Service) historyRecordLocked(from, status, failureStep, reason, code st
 	}
 }
 
-// binaryAlreadyRestored 判断可执行文件是否已与其 .bak 内容一致（即 watchdog 已完成恢复）。
-// binaryAlreadyRestored reports whether the executable already matches its .bak (the watchdog restored it).
 func binaryAlreadyRestored(exe string) bool {
 	a, err := sha256File(exe)
 	if err != nil {

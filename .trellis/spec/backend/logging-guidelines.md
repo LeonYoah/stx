@@ -7,7 +7,7 @@
 ## 概述
 
 - **统一日志底座**：主后端（`internal/logger`）与 Agent（`agent/internal/logger`）均基于 `go.uber.org/zap` + `lumberjack` 构建，共享 `internal/pkg/logx` 的编码器与上下文字段容器。
-- **启动边界**：仅在 `stx server`（`internal/cmd/api.go`）与 `stx-agent`（`agent/cmd/main.go`）启动时显式调用 `logger.Init(...)`，严禁在 `func init()` 中提前创建日志文件，确保 `stx` CLI 客户端命令不产生本地服务端日志文件。`internal/logger.Init()` 同时通过 `zap.RedirectStdLog` 兜底接管第三方库标准库输出。
+- **启动边界**：仅在 `stx server`（`internal/cmd/api.go`）与 `stx-agent`（`agent/cmd/main.go`）启动时显式调用 `logger.Init(...)`，严禁在 `func init()` 中提前创建日志文件，确保 `stx` CLI 客户端命令不产生本地服务端日志文件。服务端与 Agent 均在 `Init` 时通过 `zap.RedirectStdLog` 兜底接管第三方库标准库输出，并在进程优雅退出时调用 `logger.Sync()`。
 - **推荐调用风格**：新代码与修改代码统一使用强类型结构化字段 API：
   ```go
   logger.Info(ctx, "agent registered",
@@ -51,13 +51,14 @@
 - **Warn**：可恢复异常、客户端 4xx、慢请求（`>= 1s`）、慢 SQL（`>= 200ms`）、心跳超时离线、并发冲突拒绝（如 `ErrInstallationInProgress`）。
 - **Error**：服务端 5xx、命令下发/执行失败、关键持久化失败。
 
-### HTTP 请求日志（`loggerMiddleware`）分级契约
+### HTTP 请求日志（`loggerMiddleware`）与 Panic 兜底（`recoveryMiddleware`）契约
 - `status >= 500`：`Error`
 - `400 <= status < 500`：`Warn`
-- `latency >= 1s`：`Warn`（`http slow request`）
+- `latency >= 1s`（非 SSE / WebSocket 流式请求）：`Warn`（`http slow request`）；`Content-Type: text/event-stream`、`Accept: text/event-stream` 与 WebSocket 升级请求豁免慢请求告警，避免长连接正常关闭误报。
 - 正常快速的只读请求（`GET` / `HEAD` / `OPTIONS` 且 `status < 400`）：**统一降为 `Debug`**，避免前端轮询刷屏淹没业务日志。
 - 写请求（`POST` / `PUT` / `DELETE` / `PATCH` 且 `status < 400`）：`Info`。
 - Query 参数中包含 `token`、`access_token`、`refresh_token`、`password`、`secret`、`client_secret`、`code` 时自动脱敏为 `***`。
+- HTTP Panic 由自定义 `recoveryMiddleware` 捕获并通过 `internal/logger` 输出结构化 `Error`（附带 `req_id`、`method`、`path`、`panic`、`stack`；客户端断连 broken pipe 记为 `Warn`），禁止使用绕过统一日志的裸 `gin.Recovery()`。
 
 ---
 

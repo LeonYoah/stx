@@ -166,53 +166,44 @@ func (a *Agent) Run() error {
 	a.mu.Unlock()
 
 	ctx := a.ctx
-	logger.InfoF(ctx, "========================================")
-	logger.InfoF(ctx, "  STX Agent Starting...")
-	logger.InfoF(ctx, "  STX Agent 正在启动...")
-	logger.InfoF(ctx, "========================================")
-	logger.InfoF(ctx, "Version: %s, Commit: %s, Build: %s", stxversion.Version, stxversion.GitCommit, stxversion.BuildTime)
-	logger.InfoF(ctx, "Control Plane: %v", a.config.ControlPlane.Addresses)
-	logger.InfoF(ctx, "Heartbeat Interval: %v", a.config.Heartbeat.Interval)
-	logger.InfoF(ctx, "Log Level: %s", a.config.Log.Level)
+	logger.Info(ctx, "agent starting",
+		zap.String("version", stxversion.Version),
+		zap.String("commit", stxversion.GitCommit),
+		zap.String("build_time", stxversion.BuildTime),
+		zap.Strings("control_plane", a.config.ControlPlane.Addresses),
+		zap.Duration("heartbeat_interval", a.config.Heartbeat.Interval),
+		zap.String("log_level", a.config.Log.Level),
+		zap.String("log_format", a.config.Log.Format),
+	)
 
-	logger.InfoF(ctx, "[1/8] Starting process manager...")
 	if err := a.processManager.Start(a.ctx); err != nil {
 		return fmt.Errorf("failed to start process manager: %w", err)
 	}
 
 	a.processManager.SetEventHandler(a.handleProcessEvent)
 
-	logger.InfoF(ctx, "[2/8] Starting process monitor...")
 	a.setupProcessMonitor()
 	if err := a.processMonitor.Start(a.ctx); err != nil {
-		logger.WarnF(ctx, "Warning: failed to start process monitor: %v", err)
+		logger.Warn(ctx, "failed to start process monitor", zap.Error(err))
 	}
 
-	logger.InfoF(ctx, "[3/8] Initializing process discovery...")
-
-	logger.InfoF(ctx, "[4/8] Starting event reporter...")
 	a.eventReporter.Start()
-
-	logger.InfoF(ctx, "[5/8] Registering command handlers...")
 	a.registerCommandHandlers()
 
-	logger.InfoF(ctx, "[6/8] Connecting to Control Plane...")
 	if err := a.connectToControlPlane(); err != nil {
 		return fmt.Errorf("failed to connect to Control Plane: %w", err)
 	}
 
-	logger.InfoF(ctx, "[7/8] Registering with Control Plane...")
 	if err := a.registerWithControlPlane(); err != nil {
 		return fmt.Errorf("failed to register with Control Plane: %w", err)
 	}
 
-	logger.InfoF(ctx, "[8/8] Starting background services...")
 	a.startBackgroundServices()
 
-	logger.InfoF(ctx, "========================================")
-	logger.InfoF(ctx, "  Agent started successfully!")
-	logger.InfoF(ctx, "  Agent 启动成功！")
-	logger.InfoF(ctx, "========================================")
+	logger.Info(ctx, "agent started",
+		zap.String("agent_id", a.grpcClient.GetAgentID()),
+		zap.String("version", stxversion.Version),
+	)
 
 	<-a.ctx.Done()
 
@@ -365,8 +356,7 @@ func (a *Agent) connectToControlPlane() error {
 	defer cancel()
 
 	if err := a.grpcClient.Connect(connectCtx); err != nil {
-		logger.WarnF(ctx, "Initial connection failed, will retry in background: %v", err)
-		logger.WarnF(ctx, "初始连接失败，将在后台重试：%v", err)
+		logger.Warn(ctx, "initial control plane connection failed, retrying in background", zap.Error(err))
 
 		a.wg.Add(1)
 		go func() {
@@ -841,7 +831,16 @@ func (a *Agent) runCommandStreamLoop() {
 }
 
 func (a *Agent) handleCommand(ctx context.Context, cmd *pb.CommandRequest) (*pb.CommandResponse, error) {
-	logger.InfoF(ctx, "Received command: %s (type: %s)", cmd.CommandId, cmd.Type.String())
+	startedAt := time.Now()
+	cmdFields := []zap.Field{
+		zap.String("command_id", cmd.CommandId),
+		zap.String("command_type", cmd.Type.String()),
+	}
+	if subCmd := strings.TrimSpace(cmd.Parameters["sub_command"]); subCmd != "" {
+		cmdFields = append(cmdFields, zap.String("sub_command", subCmd))
+	}
+	ctx = logger.WithFields(ctx, cmdFields...)
+	logger.Info(ctx, "agent command received")
 
 	reporter := &executor.CallbackReporter{
 		CommandID: cmd.CommandId,
@@ -852,6 +851,7 @@ func (a *Agent) handleCommand(ctx context.Context, cmd *pb.CommandRequest) (*pb.
 	}
 
 	resp, err := a.executor.Execute(ctx, cmd, reporter)
+	elapsedMs := time.Since(startedAt).Milliseconds()
 	if a.metricsCollector != nil {
 		result := "success"
 		if err != nil || resp == nil || resp.Status == pb.CommandStatus_FAILED {
@@ -860,15 +860,29 @@ func (a *Agent) handleCommand(ctx context.Context, cmd *pb.CommandRequest) (*pb.
 		a.metricsCollector.RecordCommandResult(cmd.Type.String(), result)
 	}
 	if err != nil {
-		logger.ErrorF(ctx, "Command %s failed: %v", cmd.CommandId, err)
+		logger.Error(ctx, "agent command failed",
+			zap.Int64("elapsed_ms", elapsedMs),
+			zap.Error(err),
+		)
+	} else if resp == nil {
+		logger.Warn(ctx, "agent command returned nil response",
+			zap.Int64("elapsed_ms", elapsedMs),
+		)
 	} else if resp.Status == pb.CommandStatus_FAILED {
 		reason := resp.Error
 		if reason == "" {
 			reason = "unknown"
 		}
-		logger.WarnF(ctx, "Command %s (type: %s) completed: FAILED, reason: %s", cmd.CommandId, cmd.Type.String(), reason)
+		logger.Warn(ctx, "agent command completed with failure",
+			zap.String("status", resp.Status.String()),
+			zap.String("reason", reason),
+			zap.Int64("elapsed_ms", elapsedMs),
+		)
 	} else {
-		logger.InfoF(ctx, "Command %s (type: %s) completed: %s", cmd.CommandId, cmd.Type.String(), resp.Status.String())
+		logger.Info(ctx, "agent command completed",
+			zap.String("status", resp.Status.String()),
+			zap.Int64("elapsed_ms", elapsedMs),
+		)
 	}
 
 	return resp, err
@@ -1821,32 +1835,24 @@ func (a *Agent) Shutdown() {
 	a.mu.Unlock()
 
 	ctx := context.Background()
-	logger.InfoF(ctx, "========================================")
-	logger.InfoF(ctx, "  Shutting down Agent service...")
-	logger.InfoF(ctx, "  正在关闭 Agent 服务...")
-	logger.InfoF(ctx, "========================================")
+	agentID := ""
+	if a.grpcClient != nil {
+		agentID = a.grpcClient.GetAgentID()
+	}
+	logger.Info(ctx, "agent shutting down", zap.String("agent_id", agentID))
 
-	logger.InfoF(ctx, "[1/6] Stopping command acceptance...")
-
-	logger.InfoF(ctx, "[2/6] Stopping process monitor...")
 	if err := a.processMonitor.Stop(); err != nil {
-		logger.WarnF(ctx, "Warning: Error stopping process monitor: %v", err)
+		logger.Warn(ctx, "failed to stop process monitor", zap.Error(err))
 	}
 
-	logger.InfoF(ctx, "[3/6] Stopping event reporter...")
 	a.eventReporter.Stop()
 
-	logger.InfoF(ctx, "[4/6] Waiting for running tasks...")
-
-	logger.InfoF(ctx, "[5/6] Keeping SeaTunnel processes running...")
-
 	if err := a.processManager.Stop(); err != nil {
-		logger.WarnF(ctx, "Warning: Error stopping process manager: %v", err)
+		logger.Warn(ctx, "failed to stop process manager", zap.Error(err))
 	}
 
-	logger.InfoF(ctx, "[6/6] Closing connections...")
 	if err := a.grpcClient.Disconnect(); err != nil {
-		logger.WarnF(ctx, "Warning: Error disconnecting: %v", err)
+		logger.Warn(ctx, "failed to disconnect gRPC client", zap.Error(err))
 	}
 
 	a.cancel()
@@ -1859,15 +1865,13 @@ func (a *Agent) Shutdown() {
 
 	select {
 	case <-done:
-		logger.InfoF(ctx, "All goroutines stopped")
+		logger.Info(ctx, "agent background goroutines stopped")
 	case <-time.After(10 * time.Second):
-		logger.WarnF(ctx, "Timeout waiting for goroutines")
+		logger.Warn(ctx, "timeout waiting for agent background goroutines")
 	}
 
-	logger.InfoF(ctx, "========================================")
-	logger.InfoF(ctx, "  Agent shutdown complete")
-	logger.InfoF(ctx, "  Agent 关闭完成")
-	logger.InfoF(ctx, "========================================")
+	logger.Info(ctx, "agent shutdown complete", zap.String("agent_id", agentID))
+	_ = logger.Sync()
 }
 
 func getParamString(params map[string]string, key, defaultValue string) string {

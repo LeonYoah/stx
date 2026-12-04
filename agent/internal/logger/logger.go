@@ -39,6 +39,7 @@ var (
 	fallbackOnce sync.Once
 	fallbackBase *zap.Logger
 	fallbackCall *zap.Logger
+	stdLogUndo   func()
 )
 
 func localLocation() *time.Location {
@@ -98,10 +99,18 @@ func Init(cfg *config.Config) error {
 	builtCaller := builtBase.WithOptions(zap.AddCallerSkip(1))
 
 	mu.Lock()
+	if stdLogUndo != nil {
+		stdLogUndo()
+	}
 	baseLogger = builtBase
 	callerLogger = builtCaller
+	stdLogUndo = zap.RedirectStdLog(builtBase.Named("stdlib"))
 	mu.Unlock()
 	return nil
+}
+
+func Sync() error {
+	return getBaseLogger().Sync()
 }
 
 func L() *zap.SugaredLogger {

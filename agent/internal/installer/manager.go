@@ -1016,7 +1016,7 @@ func (m *InstallerManager) InstallStepByStep(ctx context.Context, params *Instal
 		{InstallStepConfigureCluster, func() error { return m.executeStepConfigureCluster(params, reporter) }},
 		{InstallStepConfigureCheckpoint, func() error { return m.executeStepConfigureCheckpoint(ctx, params, reporter) }},
 		{InstallStepConfigureIMAP, func() error { return m.executeStepConfigureIMAP(ctx, params, reporter) }},
-		{InstallStepConfigureJVM, func() error { return m.executeStepConfigureJVM(params, reporter) }},
+		{InstallStepConfigureJVM, func() error { return m.executeStepConfigureJVM(ctx, params, reporter) }},
 		{InstallStepInstallPlugins, func() error { return m.executeStepInstallPlugins(ctx, params, reporter) }},
 		{InstallStepRegisterCluster, func() error { return m.executeStepRegisterCluster(params, reporter) }},
 	}
@@ -1095,7 +1095,7 @@ func (m *InstallerManager) ExecuteStep(ctx context.Context, step InstallStep, pa
 	case InstallStepConfigureIMAP:
 		err = m.executeStepConfigureIMAP(ctx, params, reporter)
 	case InstallStepConfigureJVM:
-		err = m.executeStepConfigureJVM(params, reporter)
+		err = m.executeStepConfigureJVM(ctx, params, reporter)
 	case InstallStepInstallPlugins:
 		err = m.executeStepInstallPlugins(ctx, params, reporter)
 	case InstallStepRegisterCluster:
@@ -1316,22 +1316,30 @@ func (m *InstallerManager) executeStepConfigureIMAP(ctx context.Context, params 
 	return nil
 }
 
-func (m *InstallerManager) executeStepConfigureJVM(params *InstallParams, reporter ProgressReporter) error {
-	ctx := context.Background()
+func (m *InstallerManager) executeStepConfigureJVM(ctx context.Context, params *InstallParams, reporter ProgressReporter) error {
 	if params.JVM == nil {
-		logger.InfoF(ctx, "[JVM] JVM config is nil, skipping configuration")
+		logger.Debug(ctx, "JVM config is nil, skipping configuration")
 		reporter.Report(InstallStepConfigureJVM, 100, "JVM configuration skipped (using defaults)")
 		return nil
 	}
 
-	logger.InfoF(ctx, "[JVM] Configuring JVM with: hybrid=%d, master=%d, worker=%d, mode=%s",
-		params.JVM.HybridHeapSize, params.JVM.MasterHeapSize, params.JVM.WorkerHeapSize, params.DeploymentMode)
 	reporter.Report(InstallStepConfigureJVM, 0, "Configuring JVM...")
-	if err := m.configureJVM(params); err != nil {
-		logger.ErrorF(ctx, "[JVM] Configuration failed: %v", err)
+	if err := m.configureJVM(ctx, params); err != nil {
+		logger.Error(ctx, "JVM configuration failed",
+			zap.String("deployment_mode", string(params.DeploymentMode)),
+			zap.Int("hybrid_heap_gb", params.JVM.HybridHeapSize),
+			zap.Int("master_heap_gb", params.JVM.MasterHeapSize),
+			zap.Int("worker_heap_gb", params.JVM.WorkerHeapSize),
+			zap.Error(err),
+		)
 		return err
 	}
-	logger.InfoF(ctx, "[JVM] Configuration completed successfully")
+	logger.Info(ctx, "JVM configured",
+		zap.String("deployment_mode", string(params.DeploymentMode)),
+		zap.Int("hybrid_heap_gb", params.JVM.HybridHeapSize),
+		zap.Int("master_heap_gb", params.JVM.MasterHeapSize),
+		zap.Int("worker_heap_gb", params.JVM.WorkerHeapSize),
+	)
 	reporter.Report(InstallStepConfigureJVM, 100, "JVM configured")
 	return nil
 }
@@ -1822,39 +1830,49 @@ func (m *InstallerManager) downloadFile(ctx context.Context, url string, targetP
 	return os.Rename(tempPath, targetPath)
 }
 
-func (m *InstallerManager) configureJVM(params *InstallParams) error {
-	ctx := context.Background()
+func (m *InstallerManager) configureJVM(ctx context.Context, params *InstallParams) error {
 	if params.JVM == nil {
-		logger.InfoF(ctx, "[configureJVM] JVM config is nil, skipping")
+		logger.Debug(ctx, "JVM config is nil, skipping")
 		return nil
 	}
 
 	configDir := filepath.Join(params.InstallDir, "config")
-	logger.InfoF(ctx, "[configureJVM] Config dir: %s, DeploymentMode: %s", configDir, params.DeploymentMode)
+	logger.Debug(ctx, "configuring JVM options",
+		zap.String("config_dir", configDir),
+		zap.String("deployment_mode", string(params.DeploymentMode)),
+	)
 
 	if params.DeploymentMode == DeploymentModeHybrid {
 		jvmOptionsPath := filepath.Join(configDir, "jvm_options")
 		heapMB := NormalizeHeapSizeMB(params.JVM.HybridHeapSize)
-		logger.InfoF(ctx, "[configureJVM] Hybrid mode: modifying %s with heap=%dMB", jvmOptionsPath, heapMB)
-		if err := m.modifyJVMOptions(jvmOptionsPath, heapMB); err != nil {
-			logger.ErrorF(ctx, "[configureJVM] Error modifying %s: %v", jvmOptionsPath, err)
+		if err := m.modifyJVMOptionsWithContext(ctx, jvmOptionsPath, heapMB); err != nil {
+			logger.Error(ctx, "failed to modify JVM options file",
+				zap.String("file", jvmOptionsPath),
+				zap.Int("heap_mb", heapMB),
+				zap.Error(err),
+			)
 			return err
 		}
-		logger.InfoF(ctx, "[configureJVM] Successfully modified %s", jvmOptionsPath)
 	} else {
 		masterOptionsPath := filepath.Join(configDir, "jvm_master_options")
 		masterMB := NormalizeHeapSizeMB(params.JVM.MasterHeapSize)
-		logger.InfoF(ctx, "[configureJVM] Separated mode: modifying %s with heap=%dMB", masterOptionsPath, masterMB)
-		if err := m.modifyJVMOptions(masterOptionsPath, masterMB); err != nil {
-			logger.ErrorF(ctx, "[configureJVM] Error modifying %s: %v", masterOptionsPath, err)
+		if err := m.modifyJVMOptionsWithContext(ctx, masterOptionsPath, masterMB); err != nil {
+			logger.Error(ctx, "failed to modify master JVM options file",
+				zap.String("file", masterOptionsPath),
+				zap.Int("heap_mb", masterMB),
+				zap.Error(err),
+			)
 			return err
 		}
 
 		workerOptionsPath := filepath.Join(configDir, "jvm_worker_options")
 		workerMB := NormalizeHeapSizeMB(params.JVM.WorkerHeapSize)
-		logger.InfoF(ctx, "[configureJVM] Separated mode: modifying %s with heap=%dMB", workerOptionsPath, workerMB)
-		if err := m.modifyJVMOptions(workerOptionsPath, workerMB); err != nil {
-			logger.ErrorF(ctx, "[configureJVM] Error modifying %s: %v", workerOptionsPath, err)
+		if err := m.modifyJVMOptionsWithContext(ctx, workerOptionsPath, workerMB); err != nil {
+			logger.Error(ctx, "failed to modify worker JVM options file",
+				zap.String("file", workerOptionsPath),
+				zap.Int("heap_mb", workerMB),
+				zap.Error(err),
+			)
 			return err
 		}
 	}
@@ -1863,21 +1881,19 @@ func (m *InstallerManager) configureJVM(params *InstallParams) error {
 }
 
 func (m *InstallerManager) modifyJVMOptions(filePath string, heapSizeMB int) error {
-	ctx := context.Background()
-	logger.InfoF(ctx, "[modifyJVMOptions] Starting: file=%s, heapSize=%dMB", filePath, heapSizeMB)
+	return m.modifyJVMOptionsWithContext(context.Background(), filePath, heapSizeMB)
+}
 
+func (m *InstallerManager) modifyJVMOptionsWithContext(ctx context.Context, filePath string, heapSizeMB int) error {
 	if err := backupFile(filePath); err != nil {
-		logger.ErrorF(ctx, "[modifyJVMOptions] Backup failed: %v", err)
 		return fmt.Errorf("%w: %v", ErrConfigGenerationFailed, err)
 	}
 
 	content, err := os.ReadFile(filePath)
 	if err != nil {
-		logger.ErrorF(ctx, "[modifyJVMOptions] Read failed: %v", err)
 		return fmt.Errorf("%w: failed to read %s: %v", ErrConfigGenerationFailed, filePath, err)
 	}
 
-	logger.InfoF(ctx, "[modifyJVMOptions] File content length: %d bytes", len(content))
 	lines := strings.Split(string(content), "\n")
 	var result []string
 	xmsModified := false
@@ -1892,11 +1908,9 @@ func (m *InstallerManager) modifyJVMOptions(filePath string, heapSizeMB int) err
 		trimmed := strings.TrimSpace(line)
 
 		if xmsPattern.MatchString(trimmed) {
-			logger.InfoF(ctx, "[modifyJVMOptions] Found Xms line: '%s' -> '%s'", trimmed, xmsLine)
 			result = append(result, xmsLine)
 			xmsModified = true
 		} else if xmxPattern.MatchString(trimmed) {
-			logger.InfoF(ctx, "[modifyJVMOptions] Found Xmx line: '%s' -> '%s'", trimmed, xmxLine)
 			result = append(result, xmxLine)
 			xmxModified = true
 		} else {
@@ -1904,15 +1918,19 @@ func (m *InstallerManager) modifyJVMOptions(filePath string, heapSizeMB int) err
 		}
 	}
 
-	logger.InfoF(ctx, "[modifyJVMOptions] Modifications: Xms=%v, Xmx=%v", xmsModified, xmxModified)
 	contentStr := strings.Join(result, "\n")
 
 	if err := os.WriteFile(filePath, []byte(contentStr), 0644); err != nil {
-		logger.ErrorF(ctx, "[modifyJVMOptions] Write failed: %v", err)
 		return fmt.Errorf("%w: failed to write %s: %v", ErrConfigGenerationFailed, filePath, err)
 	}
 
-	logger.InfoF(ctx, "[modifyJVMOptions] Successfully wrote %d bytes to %s", len(contentStr), filePath)
+	logger.Debug(ctx, "updated JVM options file",
+		zap.String("file", filePath),
+		zap.Int("heap_mb", heapSizeMB),
+		zap.Bool("xms_modified", xmsModified),
+		zap.Bool("xmx_modified", xmxModified),
+		zap.Int("bytes", len(contentStr)),
+	)
 	return nil
 }
 

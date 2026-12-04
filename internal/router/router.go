@@ -156,7 +156,7 @@ func Serve() {
 	}
 
 	r := gin.New()
-	r.Use(gin.Recovery())
+	r.Use(recoveryMiddleware())
 
 	if err := session.InitSessionStore(); err != nil {
 		logger.Error(ctx, "failed to initialize session store", zap.Error(err))

@@ -71,7 +71,14 @@ func (s *Service) StartPlanExecution(ctx context.Context, planID uint, createdBy
 	}
 
 	go func(taskID uint) {
-		_, _ = s.executeTask(locale.WithLocale(context.Background(), locale.FromContext(ctx)), taskID)
+		bgCtx := locale.WithLocale(context.Background(), locale.FromContext(ctx))
+		if _, err := s.executeTask(bgCtx, taskID); err != nil {
+			logger.Error(bgCtx, "async upgrade execution terminated with error",
+				zap.Uint("task_id", taskID),
+				zap.Uint("plan_id", planID),
+				zap.Error(err),
+			)
+		}
 	}(task.ID)
 
 	return s.GetTaskDetail(ctx, task.ID)

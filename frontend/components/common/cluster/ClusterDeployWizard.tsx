@@ -145,6 +145,12 @@ export function ClusterDeployWizard({
     [],
   );
   const [precheckRunning, setPrecheckRunning] = useState(false);
+  const precheckRunIdRef = useRef(0);
+  const invalidatePrecheck = useCallback(() => {
+    precheckRunIdRef.current += 1;
+    setPrecheckResults([]);
+    setPrecheckRunning(false);
+  }, []);
   const [k8sPrecheckPassed, setK8sPrecheckPassed] = useState<boolean | null>(null);
   useEffect(() => {
     setK8sPrecheckPassed(null);
@@ -348,21 +354,22 @@ export function ClusterDeployWizard({
             : h,
         ),
       );
-      setPrecheckResults([]);
-      setPrecheckRunning(false);
+      invalidatePrecheck();
     },
-    [],
+    [invalidatePrecheck],
   );
 
-  const fillAllJavaHome = useCallback((javaHome: string) => {
-    setHostsWithRole((prev) =>
-      prev.map((h) =>
-        h.selected ? {...h, javaHome, javaHomeAutoPrefilled: false} : h,
-      ),
-    );
-    setPrecheckResults([]);
-    setPrecheckRunning(false);
-  }, []);
+  const fillAllJavaHome = useCallback(
+    (javaHome: string) => {
+      setHostsWithRole((prev) =>
+        prev.map((h) =>
+          h.selected ? {...h, javaHome, javaHomeAutoPrefilled: false} : h,
+        ),
+      );
+      invalidatePrecheck();
+    },
+    [invalidatePrecheck],
+  );
 
   const prevVersionRef = useRef<string>('');
   useEffect(() => {
@@ -387,6 +394,7 @@ export function ClusterDeployWizard({
       return;
     }
 
+    const runId = ++precheckRunIdRef.current;
     setPrecheckRunning(true);
 
     const initialResults: HostPrecheckResult[] = selectedHosts.map((h) => ({
@@ -432,6 +440,9 @@ export function ClusterDeployWizard({
     });
 
     const results = await Promise.all(promises);
+    if (runId !== precheckRunIdRef.current) {
+      return;
+    }
     setPrecheckResults(results);
     setPrecheckRunning(false);
   }, [
@@ -481,8 +492,7 @@ export function ClusterDeployWizard({
         (updates.runtime !== undefined &&
           updates.runtime.enable_http !== prev.runtime.enable_http);
       if (precheckChanged) {
-        setPrecheckResults([]);
-        setPrecheckRunning(false);
+        invalidatePrecheck();
       }
 
       const next: ClusterDeployConfig = {...prev, ...updates};
@@ -506,7 +516,7 @@ export function ClusterDeployWizard({
 
       return next;
     });
-  }, []);
+  }, [invalidatePrecheck]);
 
   const applyCheckpointToImap = useCallback(() => {
     updateConfig({
@@ -542,9 +552,8 @@ export function ClusterDeployWizard({
     setHostsWithRole((prev) =>
       prev.map((h) => (h.host.id === hostId ? {...h, selected: !h.selected} : h)),
     );
-    setPrecheckResults([]);
-    setPrecheckRunning(false);
-  }, []);
+    invalidatePrecheck();
+  }, [invalidatePrecheck]);
 
   const toggleHostRole = useCallback((hostId: number, role: NodeRole) => {
     setHostsWithRole((prev) =>
@@ -562,9 +571,8 @@ export function ClusterDeployWizard({
         return {...h, roles: [...h.roles, role]};
       }),
     );
-    setPrecheckResults([]);
-    setPrecheckRunning(false);
-  }, []);
+    invalidatePrecheck();
+  }, [invalidatePrecheck]);
 
   const proceedBlockReason = useCallback((): string | null => {
     if (infraTarget === 'kubernetes') {
@@ -1201,15 +1209,14 @@ export function ClusterDeployWizard({
     setDeployWarnings([]);
     setCreatedClusterId(null);
     completedInstallKeysRef.current.clear();
-    setPrecheckResults([]);
-    setPrecheckRunning(false);
+    invalidatePrecheck();
     setDeployCancelOpen(false);
     setDirtyCloseOpen(false);
     onOpenChange(false);
     if (createdClusterId) {
       onComplete?.(createdClusterId);
     }
-  }, [onOpenChange, createdClusterId, onComplete]);
+  }, [onOpenChange, createdClusterId, onComplete, invalidatePrecheck]);
 
 
 

@@ -224,6 +224,7 @@ import {
 } from './TreeView';
 import {StudioSplitHandle} from './StudioSplitHandle';
 import { StudioTreeContextMenu } from './StudioTreeContextMenu';
+import {StudioAnalysisSettings} from './StudioAnalysisSettings';
 import { StudioSharePopover } from './StudioSharePopover';
 import { StudioQuickOpenDialog } from './StudioQuickOpenDialog';
 import {
@@ -523,9 +524,14 @@ export function DataSyncStudio() {
   const [analysis, setAnalysis] = useState<SyncAnalysisSnapshot | null>(
     null,
   );
+  const [analysisCancelRequested, setAnalysisCancelRequested] =
+    useState(false);
+  const [analysisSettingsOpen, setAnalysisSettingsOpen] = useState(false);
   const [analysisElapsed, setAnalysisElapsed] = useState(0);
   const analysisSourceRef = useRef<EventSource | null>(null);
   const analysisStartedAtRef = useRef(0);
+  const analysisCancelRequestedRef = useRef(false);
+  const analysisGenerationRef = useRef(0);
   const actionPendingRef = useRef<PendingActionKind | null>(null);
   actionPendingRef.current = actionPending;
   const analysisRunning =
@@ -3805,10 +3811,12 @@ export function DataSyncStudio() {
       draft ? {draft} : {},
     );
     if (!result.valid) {
-      setValidationTitle(t('validateConfigTitle'));
-      setValidationResult(result);
-      setValidationOpen(true);
-      toast.error(t('preflightValidationFailed', {action: actionLabel}));
+      if (!analysisCancelRequestedRef.current) {
+        setValidationTitle(t('validateConfigTitle'));
+        setValidationResult(result);
+        setValidationOpen(true);
+        toast.error(t('preflightValidationFailed', {action: actionLabel}));
+      }
       return false;
     }
     return true;
@@ -3855,7 +3863,9 @@ export function DataSyncStudio() {
         }),
       );
     } catch (error) {
-      showAnalysisError('dag', error);
+      if (!analysisCancelRequestedRef.current) {
+        showAnalysisError('dag', error);
+      }
       endAnalysis();
     }
   };
@@ -3877,7 +3887,9 @@ export function DataSyncStudio() {
         }),
       );
     } catch (error) {
-      showAnalysisError('test_connections', error);
+      if (!analysisCancelRequestedRef.current) {
+        showAnalysisError('test_connections', error);
+      }
       endAnalysis();
     }
   };
@@ -3885,6 +3897,9 @@ export function DataSyncStudio() {
   const beginAnalysis = (kind: AnalysisPendingKind) => {
     analysisSourceRef.current?.close();
     analysisSourceRef.current = null;
+    analysisCancelRequestedRef.current = false;
+    analysisGenerationRef.current += 1;
+    setAnalysisCancelRequested(false);
     setActionPending(kind);
     analysisStartedAtRef.current = Date.now();
     setAnalysisElapsed(0);
@@ -3894,8 +3909,17 @@ export function DataSyncStudio() {
   const launchAnalysis = async (
     start: () => Promise<SyncAnalysisSnapshot>,
   ) => {
+    const generation = analysisGenerationRef.current;
     const started = await start();
+    if (generation !== analysisGenerationRef.current) {
+      void services.sync.cancelAnalysis(started.analysis_id).catch(() => {});
+      return;
+    }
     setAnalysis(started);
+    if (analysisCancelRequestedRef.current) {
+      await requestAnalysisCancellation(started, true);
+      return;
+    }
     if (isAnalysisTerminal(started.status)) {
       finishAnalysis(started);
       return;
@@ -3909,6 +3933,9 @@ export function DataSyncStudio() {
   const endAnalysis = () => {
     analysisSourceRef.current?.close();
     analysisSourceRef.current = null;
+    analysisCancelRequestedRef.current = false;
+    analysisGenerationRef.current += 1;
+    setAnalysisCancelRequested(false);
     setAnalysis(null);
     setActionPending((current) =>
       current === 'test_connections' || current === 'dag' ? null : current,
@@ -4021,28 +4048,52 @@ export function DataSyncStudio() {
     };
   };
 
-  const handleCancelAnalysis = async () => {
-    if (!analysis) {
-      return;
-    }
+  const requestAnalysisCancellation = async (
+    current: SyncAnalysisSnapshot,
+    subscribeAfterwards = false,
+  ) => {
+    const generation = analysisGenerationRef.current;
     try {
-      const snapshot = await services.sync.cancelAnalysis(analysis.analysis_id);
+      const snapshot = await services.sync.cancelAnalysis(current.analysis_id);
+      if (generation !== analysisGenerationRef.current) {
+        return;
+      }
       if (isAnalysisTerminal(snapshot.status)) {
         finishAnalysis(snapshot);
         return;
       }
       setAnalysis(snapshot);
+      if (subscribeAfterwards) {
+        subscribeAnalysis(snapshot.analysis_id);
+      }
     } catch (error) {
+      if (generation !== analysisGenerationRef.current) {
+        return;
+      }
+      analysisCancelRequestedRef.current = false;
+      setAnalysisCancelRequested(false);
       toast.error(
         formatSyncUserFacingError(
           error,
-          analysis.kind === 'dag'
+          current.kind === 'dag'
             ? t('dagParseFailedTitle')
             : t('testConnectionsFailedTitle'),
           t,
         ).description,
       );
+      if (subscribeAfterwards) {
+        subscribeAnalysis(current.analysis_id);
+      }
     }
+  };
+
+  const handleCancelAnalysis = async () => {
+    analysisCancelRequestedRef.current = true;
+    setAnalysisCancelRequested(true);
+    if (!analysis) {
+      return;
+    }
+    await requestAnalysisCancellation(analysis);
   };
 
   const handlePreview = async () => {
@@ -4251,6 +4302,18 @@ export function DataSyncStudio() {
       };
       if (next.id) {
         markEditorDraft(next.id, next, customVariableRowsRef.current, true);
+      }
+      return next;
+    });
+  };
+
+  const handleAnalysisParallelismChange = (value: number | null) => {
+    updateEditorDefinition((def) => {
+      const next = {...def};
+      if (value === null) {
+        delete next.analysis_parallelism;
+      } else {
+        next.analysis_parallelism = value;
       }
       return next;
     });
@@ -4960,6 +5023,13 @@ export function DataSyncStudio() {
                     },
                   ]}
                 />
+                <StudioAnalysisSettings
+                  disabled={saving || !editor.canEdit}
+                  open={analysisSettingsOpen}
+                  value={toObject(editor.definition).analysis_parallelism}
+                  onChange={handleAnalysisParallelismChange}
+                  onOpenChange={setAnalysisSettingsOpen}
+                />
                 {previewUnsupportedByCluster ? (
                   <Tooltip delayDuration={HELP_HINT_DELAY_MS}>
                     <TooltipTrigger asChild>
@@ -4977,6 +5047,15 @@ export function DataSyncStudio() {
                   </Tooltip>
                 ) : null}
               </div>
+            ) : studioTopbarTier === 'compact' ? (
+              <StudioAnalysisSettings
+                compact
+                disabled={saving || !editor.canEdit}
+                open={analysisSettingsOpen}
+                value={toObject(editor.definition).analysis_parallelism}
+                onChange={handleAnalysisParallelismChange}
+                onOpenChange={setAnalysisSettingsOpen}
+              />
             ) : null}
 
             {draftSaveStatus === 'error' ? (
@@ -5083,6 +5162,13 @@ export function DataSyncStudio() {
                                   !editor.name.trim() ||
                                   actionPending !== null,
                                 onSelect: () => handleBuildDag(),
+                              },
+                              {
+                                id: 'inspect-analysis-settings',
+                                label: t('analysisSettings'),
+                                icon: <Settings />,
+                                disabled: saving || !editor.canEdit,
+                                onSelect: () => setAnalysisSettingsOpen(true),
                               },
                               {
                                 id: 'inspect-preview',
@@ -5198,6 +5284,7 @@ export function DataSyncStudio() {
 
       {analysisRunning ? (
         <StudioAnalysisProgress
+          cancelRequested={analysisCancelRequested}
           elapsedSeconds={analysisElapsed}
           onCancel={() => void handleCancelAnalysis()}
           snapshot={analysis}

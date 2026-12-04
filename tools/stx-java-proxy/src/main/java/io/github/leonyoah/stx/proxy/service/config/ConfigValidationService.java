@@ -152,7 +152,9 @@ public class ConfigValidationService {
                                 context.getGraph().getNodes().get(sinkOffset + i),
                                 context.getSinks().get(i)));
             }
-            runner = new ConnectionTestRunner(classLoader, timeoutMillis, listener);
+            runner =
+                    new ConnectionTestRunner(
+                            classLoader, timeoutMillis, listener, context.getAnalysisParallelism());
             return runner.run(targets);
         } finally {
             releaseWhenProbesFinish(

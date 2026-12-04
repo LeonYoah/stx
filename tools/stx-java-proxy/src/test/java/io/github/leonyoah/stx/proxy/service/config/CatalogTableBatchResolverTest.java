@@ -32,6 +32,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -140,5 +141,29 @@ class CatalogTableBatchResolverTest {
         assertEquals(Arrays.asList(10, 20, 30, 40, 50, 60), results);
         assertEquals(Arrays.asList(0, 1, 2, 3, 4, 5), completed);
         assertTrue(threads.size() > 1);
+    }
+
+    @Test
+    void mapOrderedHonorsConfiguredParallelism() {
+        AtomicInteger active = new AtomicInteger();
+        AtomicInteger maxActive = new AtomicInteger();
+        CatalogTableBatchResolver.mapOrdered(
+                Arrays.asList(1, 2, 3, 4, 5, 6),
+                getClass().getClassLoader(),
+                null,
+                value -> {
+                    int current = active.incrementAndGet();
+                    maxActive.accumulateAndGet(current, Math::max);
+                    try {
+                        Thread.sleep(30);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                    active.decrementAndGet();
+                    return value;
+                },
+                (index, value) -> {},
+                2);
+        assertEquals(2, maxActive.get());
     }
 }

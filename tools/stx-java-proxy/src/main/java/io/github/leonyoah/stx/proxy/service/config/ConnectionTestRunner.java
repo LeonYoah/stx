@@ -33,10 +33,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 
 final class ConnectionTestRunner {
 
@@ -47,19 +44,6 @@ final class ConnectionTestRunner {
     static final String STATUS_CANCELLED = "cancelled";
     static final String TABLE_VERIFYING_PROBE = "dry-run-spi";
     static final long CANCEL_POLL_MILLIS = 100;
-
-    private static final AtomicInteger COORDINATOR_SEQ = new AtomicInteger();
-    private static final ExecutorService COORDINATORS =
-            Executors.newCachedThreadPool(
-                    r -> {
-                        Thread t =
-                                new Thread(
-                                        r,
-                                        "stx-connection-test-coordinator-"
-                                                + COORDINATOR_SEQ.incrementAndGet());
-                        t.setDaemon(true);
-                        return t;
-                    });
 
     static final class NodeTarget {
         final ProxyNode node;
@@ -81,18 +65,38 @@ final class ConnectionTestRunner {
         }
     }
 
+    private static final class NodeWork {
+        private final NodeTarget target;
+        private final List<Batch> batches;
+
+        private NodeWork(NodeTarget target, List<Batch> batches) {
+            this.target = target;
+            this.batches = batches;
+        }
+    }
+
     private final ClassLoader classLoader;
     private final int timeoutMillis;
     private final ProgressListener listener;
+    private final int parallelism;
     private final List<CompletableFuture<Void>> workerCompletions =
             Collections.synchronizedList(new ArrayList<>());
     private final List<ConnectionProbeSupport.ProbeHandle> activeHandles =
             Collections.synchronizedList(new ArrayList<>());
 
     ConnectionTestRunner(ClassLoader classLoader, int timeoutMillis, ProgressListener listener) {
+        this(classLoader, timeoutMillis, listener, BATCH_PARALLELISM);
+    }
+
+    ConnectionTestRunner(
+            ClassLoader classLoader,
+            int timeoutMillis,
+            ProgressListener listener,
+            int parallelism) {
         this.classLoader = classLoader;
         this.timeoutMillis = Math.max(1, timeoutMillis);
         this.listener = listener != null ? listener : ProgressListener.NOOP;
+        this.parallelism = AnalysisParallelism.normalize(parallelism);
     }
 
     List<CompletableFuture<Void>> workerCompletions() {
@@ -115,18 +119,35 @@ final class ConnectionTestRunner {
             plan.add(entry);
         }
         listener.onPlan(plan);
-        List<CompletableFuture<Map<String, Object>>> futures = new ArrayList<>();
+        List<NodeWork> workItems = new ArrayList<>();
         for (int i = 0; i < targets.size(); i++) {
-            NodeTarget target = targets.get(i);
-            List<Batch> batches = batchesPerNode.get(i);
-            futures.add(
-                    CompletableFuture.supplyAsync(() -> probeNode(target, batches), COORDINATORS));
+            workItems.add(new NodeWork(targets.get(i), batchesPerNode.get(i)));
         }
-        List<Map<String, Object>> checks = new ArrayList<>();
-        for (CompletableFuture<Map<String, Object>> future : futures) {
-            checks.add(future.join());
-        }
-        return checks;
+        int batchParallelism = targets.size() == 1 ? parallelism : 1;
+        ProgressListener schedulingListener =
+                new ProgressListener() {
+                    @Override
+                    public void onPlan(List<Map<String, Object>> nodes) {
+                        listener.onPlan(nodes);
+                    }
+
+                    @Override
+                    public void onProgress(Map<String, Object> node) {
+                        listener.onProgress(node);
+                    }
+
+                    @Override
+                    public void onNodeFinished(Map<String, Object> node) {
+                        listener.onNodeFinished(node);
+                    }
+                };
+        return CatalogTableBatchResolver.mapOrdered(
+                workItems,
+                classLoader,
+                schedulingListener,
+                work -> probeNode(work.target, work.batches, batchParallelism),
+                (index, check) -> {},
+                parallelism);
     }
 
     void cancelActiveProbes() {
@@ -137,20 +158,21 @@ final class ConnectionTestRunner {
         }
     }
 
-    private Map<String, Object> probeNode(NodeTarget target, List<Batch> batches) {
+    private Map<String, Object> probeNode(
+            NodeTarget target, List<Batch> batches, int batchParallelism) {
         long started = System.nanoTime();
         int tableTotal = countTables(batches);
         List<Map<String, Object>> outcomes = new ArrayList<>();
         List<Batch> finished = new ArrayList<>();
         int checked = 0;
         boolean cancelled = false;
-        for (int offset = 0; offset < batches.size(); offset += BATCH_PARALLELISM) {
+        for (int offset = 0; offset < batches.size(); offset += batchParallelism) {
             if (listener.isCancelled()) {
                 cancelled = true;
                 break;
             }
             List<Batch> window =
-                    batches.subList(offset, Math.min(batches.size(), offset + BATCH_PARALLELISM));
+                    batches.subList(offset, Math.min(batches.size(), offset + batchParallelism));
             List<ConnectionProbeSupport.ProbeHandle> handles = new ArrayList<>();
             for (Batch batch : window) {
                 ConnectionProbeSupport.ProbeHandle handle =

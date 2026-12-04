@@ -35,6 +35,7 @@ public class JobConfigContext {
     private final List<String> warnings;
     private final DatasetDag graph;
     private final Map<String, List<CatalogTable>> datasetCatalogTables;
+    private final int analysisParallelism;
 
     public JobConfigContext(
             Config jobConfig,
@@ -56,6 +57,28 @@ public class JobConfigContext {
             List<String> warnings,
             DatasetDag graph,
             Map<String, List<CatalogTable>> datasetCatalogTables) {
+        this(
+                jobConfig,
+                sources,
+                transforms,
+                sinks,
+                simpleGraph,
+                warnings,
+                graph,
+                datasetCatalogTables,
+                4);
+    }
+
+    public JobConfigContext(
+            Config jobConfig,
+            List<Config> sources,
+            List<Config> transforms,
+            List<Config> sinks,
+            boolean simpleGraph,
+            List<String> warnings,
+            DatasetDag graph,
+            Map<String, List<CatalogTable>> datasetCatalogTables,
+            int analysisParallelism) {
         this.datasetCatalogTables =
                 datasetCatalogTables == null
                         ? Collections.emptyMap()
@@ -67,6 +90,7 @@ public class JobConfigContext {
         this.simpleGraph = simpleGraph;
         this.warnings = Collections.unmodifiableList(warnings);
         this.graph = graph;
+        this.analysisParallelism = analysisParallelism;
     }
 
     public Config getJobConfig() {
@@ -99,5 +123,9 @@ public class JobConfigContext {
 
     public Map<String, List<CatalogTable>> getDatasetCatalogTables() {
         return datasetCatalogTables;
+    }
+
+    public int getAnalysisParallelism() {
+        return analysisParallelism;
     }
 }

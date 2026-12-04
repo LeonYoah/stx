@@ -49,10 +49,15 @@ function buildNodes(): SyncValidationCheck[] {
   return nodes;
 }
 
-function renderProgress(snapshot: SyncAnalysisSnapshot | null, onCancel = vi.fn()) {
+function renderProgress(
+  snapshot: SyncAnalysisSnapshot | null,
+  onCancel = vi.fn(),
+  cancelRequested = false,
+) {
   render(
     <NextIntlClientProvider locale='zh' messages={zh}>
       <StudioAnalysisProgress
+        cancelRequested={cancelRequested}
         elapsedSeconds={12}
         onCancel={onCancel}
         snapshot={snapshot}
@@ -140,12 +145,21 @@ describe('StudioAnalysisProgress', () => {
     expect(onCancel).toHaveBeenCalledTimes(1);
   });
 
-  it('shows preparing state and disables cancel before the task starts', () => {
-    renderProgress(null);
+  it('keeps cancel available before the task starts and shows cancelling after click', () => {
+    const onCancel = renderProgress(null);
     expect(screen.getByText('正在解析节点')).toBeTruthy();
-    expect(
-      (screen.getByRole('button', {name: '取消'}) as HTMLButtonElement).disabled,
-    ).toBe(true);
+    const cancel = screen.getByRole('button', {name: '取消'}) as HTMLButtonElement;
+    expect(cancel.disabled).toBe(false);
+    fireEvent.click(cancel);
+    expect(onCancel).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole('button', {name: /详情/})).toBeNull();
+  });
+
+  it('disables cancel immediately when cancellation was requested before startup finished', () => {
+    renderProgress(null, vi.fn(), true);
+    const cancelling = screen.getByRole('button', {
+      name: '正在取消',
+    }) as HTMLButtonElement;
+    expect(cancelling.disabled).toBe(true);
   });
 });

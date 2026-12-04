@@ -223,6 +223,7 @@ const positions = useMemo(() => layoutDag(graph, size), [layoutKey]);
   - `pluginJarsUrls`
 - `metrics` 即使没有 runtime 指标也不能省；必须提供空壳对象，避免前端 DAG 详情区再做特殊分支。
 - 后台解析任务（`/dag-analyses`）里的 legacy `nodes` 只保留节点摘要与 `tablePaths`；`tableColumns` / `tableSchemas` / `saveModePreviews` 一律以 `webui_job` 为唯一权威来源，前端禁止从 legacy `nodes` 读取这些重字段。旧同步接口 `/dag` 为兼容保留完整 legacy 字段。
+- 任务定义里的 `analysis_parallelism` 是编辑期解析并发（连接测试、DAG、SaveMode 预览共用），缺省为 4，允许范围 1–16；后端转发给 config tool 时使用 `analysisParallelism`，服务端必须 clamp 到同一范围，且跨节点并发不得与表级并发嵌套放大。
 
 ### 4. Validation & Error Matrix
 - `config tool` 支持 `/api/v1/config/webui-dag`：

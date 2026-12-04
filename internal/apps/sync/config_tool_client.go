@@ -58,10 +58,11 @@ type ConfigToolResolver interface {
 }
 
 type ConfigToolContentRequest struct {
-	Content       string   `json:"content,omitempty"`
-	ContentFormat string   `json:"contentFormat,omitempty"`
-	FilePath      string   `json:"filePath,omitempty"`
-	Variables     []string `json:"variables,omitempty"`
+	Content             string   `json:"content,omitempty"`
+	ContentFormat       string   `json:"contentFormat,omitempty"`
+	FilePath            string   `json:"filePath,omitempty"`
+	Variables           []string `json:"variables,omitempty"`
+	AnalysisParallelism int      `json:"analysisParallelism,omitempty"`
 }
 
 type ConfigToolPreviewRequest struct {

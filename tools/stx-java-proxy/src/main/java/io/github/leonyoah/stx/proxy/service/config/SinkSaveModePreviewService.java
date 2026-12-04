@@ -79,7 +79,8 @@ public class SinkSaveModePreviewService {
             throw new ProxyException(400, "Save mode preview requires at least one sink");
         }
         int sinkIndex = resolveSinkIndex(request, context);
-        return preview(context, request, sinkIndex, listener);
+        return preview(
+                context, request, sinkIndex, listener, AnalysisParallelism.fromRequest(request));
     }
 
     Map<String, Object> preview(
@@ -92,6 +93,15 @@ public class SinkSaveModePreviewService {
             Map<String, Object> request,
             int sinkIndex,
             ProgressListener listener) {
+        return preview(context, request, sinkIndex, listener, context.getAnalysisParallelism());
+    }
+
+    Map<String, Object> preview(
+            JobConfigContext context,
+            Map<String, Object> request,
+            int sinkIndex,
+            ProgressListener listener,
+            int tableParallelism) {
         Config sinkConfig = context.getSinks().get(sinkIndex);
         ReadonlyConfig sinkReadonlyConfig = ReadonlyConfig.fromConfig(sinkConfig);
         String connector = sinkReadonlyConfig.get(PLUGIN_NAME);
@@ -148,7 +158,8 @@ public class SinkSaveModePreviewService {
                                 progress.put("tableTotal", tableTotal);
                                 progress.put("tableChecked", checked[0]);
                                 listener.onProgress(progress);
-                            });
+                            },
+                            tableParallelism);
             List<Map<String, Object>> previewEntries = new ArrayList<>();
             Set<String> completeness = new LinkedHashSet<>();
             boolean supported = false;

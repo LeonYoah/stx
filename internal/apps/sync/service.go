@@ -2702,11 +2702,20 @@ func (s *Service) buildConfigToolContentRequest(ctx context.Context, task *Task,
 	if err != nil {
 		return nil, err
 	}
+	req := &ConfigToolContentRequest{
+		ContentFormat: normalizeSubmitFormat(string(task.ContentFormat)),
+		Variables:     stringSliceValue(task.Definition, "variables"),
+	}
+	if parallelism, ok := intValue(task.Definition, "analysis_parallelism"); ok {
+		req.AnalysisParallelism = parallelism
+	}
 	if raw := strings.TrimSpace(resolvedContent); raw != "" {
-		return &ConfigToolContentRequest{Content: raw, ContentFormat: normalizeSubmitFormat(string(task.ContentFormat)), Variables: stringSliceValue(task.Definition, "variables")}, nil
+		req.Content = raw
+		return req, nil
 	}
 	if path := strings.TrimSpace(stringValue(task.Definition, "file_path", "config_file_path")); path != "" {
-		return &ConfigToolContentRequest{FilePath: path, ContentFormat: normalizeSubmitFormat(string(task.ContentFormat)), Variables: stringSliceValue(task.Definition, "variables")}, nil
+		req.FilePath = path
+		return req, nil
 	}
 	return nil, ErrTaskDefinitionEmpty
 }

@@ -768,6 +768,25 @@ func TestTestTaskConnectionsReturnsConfigToolChecks(t *testing.T) {
 	}
 }
 
+func TestBuildConfigToolContentRequestIncludesAnalysisParallelism(t *testing.T) {
+	service := newTestSyncService(t)
+	task := &Task{
+		Name:          "parallelism-demo",
+		ContentFormat: ContentFormatHOCON,
+		Content:       "env { parallelism = 1 }",
+		Definition: JSONMap{
+			"analysis_parallelism": float64(8),
+		},
+	}
+	req, err := service.buildConfigToolContentRequest(context.Background(), task, buildTaskVariableRuntime(task, ""))
+	if err != nil {
+		t.Fatalf("build config tool content request failed: %v", err)
+	}
+	if req.AnalysisParallelism != 8 {
+		t.Fatalf("analysis parallelism = %d, want 8", req.AnalysisParallelism)
+	}
+}
+
 func TestResolveTaskContentAppliesGlobalAndCustomVariables(t *testing.T) {
 	service := newTestSyncService(t)
 	ctx := context.Background()

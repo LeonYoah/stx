@@ -53,6 +53,22 @@ final class CatalogTableBatchResolver {
             ClassLoader classLoader,
             ProgressListener listener,
             BiFunction<ReadonlyConfig, ClassLoader, List<CatalogTable>> resolver) {
+        return resolve(
+                nodeInfo,
+                sourceConfig,
+                classLoader,
+                listener,
+                resolver,
+                ConnectionTestRunner.BATCH_PARALLELISM);
+    }
+
+    static List<CatalogTable> resolve(
+            Map<String, Object> nodeInfo,
+            Config sourceConfig,
+            ClassLoader classLoader,
+            ProgressListener listener,
+            BiFunction<ReadonlyConfig, ClassLoader, List<CatalogTable>> resolver,
+            int parallelism) {
         ProgressListener effectiveListener = listener != null ? listener : ProgressListener.NOOP;
         List<ConnectionTestRunner.Batch> batches = ConnectionTestRunner.splitBatches(sourceConfig);
         throwIfCancelled(effectiveListener);
@@ -80,7 +96,8 @@ final class CatalogTableBatchResolver {
                             progress.put("tableTotal", total);
                             progress.put("tableChecked", checked[0]);
                             effectiveListener.onProgress(progress);
-                        });
+                        },
+                        parallelism);
         List<CatalogTable> merged = new ArrayList<>();
         for (List<CatalogTable> tables : results) {
             merged.addAll(tables);
@@ -94,6 +111,22 @@ final class CatalogTableBatchResolver {
             ProgressListener listener,
             Function<T, R> task,
             BiConsumer<Integer, R> onCompleted) {
+        return mapOrdered(
+                items,
+                classLoader,
+                listener,
+                task,
+                onCompleted,
+                ConnectionTestRunner.BATCH_PARALLELISM);
+    }
+
+    static <T, R> List<R> mapOrdered(
+            List<T> items,
+            ClassLoader classLoader,
+            ProgressListener listener,
+            Function<T, R> task,
+            BiConsumer<Integer, R> onCompleted,
+            int parallelism) {
         ProgressListener effectiveListener = listener != null ? listener : ProgressListener.NOOP;
         List<R> results = new ArrayList<>();
         if (items.size() <= 1) {
@@ -107,7 +140,7 @@ final class CatalogTableBatchResolver {
         }
         ExecutorService executor =
                 Executors.newFixedThreadPool(
-                        Math.min(ConnectionTestRunner.BATCH_PARALLELISM, items.size()),
+                        Math.min(AnalysisParallelism.normalize(parallelism), items.size()),
                         runnable -> {
                             Thread thread =
                                     new Thread(

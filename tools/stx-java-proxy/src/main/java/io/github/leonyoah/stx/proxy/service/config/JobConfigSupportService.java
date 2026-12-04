@@ -94,6 +94,7 @@ public class JobConfigSupportService {
             ProgressListener listener) {
         try {
             Config jobConfig = loadJobConfig(request);
+            int analysisParallelism = AnalysisParallelism.fromRequest(request);
             List<Config> sources = getConfigList(jobConfig, "source");
             List<Config> transforms = getConfigList(jobConfig, "transform");
             List<Config> sinks = getConfigList(jobConfig, "sink");
@@ -113,7 +114,8 @@ public class JobConfigSupportService {
                             warnings,
                             skipOfficialDisplayPaths,
                             listener,
-                            datasetCatalogTables);
+                            datasetCatalogTables,
+                            analysisParallelism);
             return new JobConfigContext(
                     jobConfig,
                     sources,
@@ -122,7 +124,8 @@ public class JobConfigSupportService {
                     simpleGraph,
                     warnings,
                     graph,
-                    datasetCatalogTables);
+                    datasetCatalogTables,
+                    analysisParallelism);
         } catch (ConfigException e) {
             throw new ProxyException(400, "Config parse failed: " + e.getMessage(), e);
         } catch (ProxyException e) {
@@ -160,7 +163,8 @@ public class JobConfigSupportService {
                 warnings,
                 false,
                 ProgressListener.NOOP,
-                new LinkedHashMap<>());
+                new LinkedHashMap<>(),
+                AnalysisParallelism.DEFAULT);
     }
 
     private DatasetDag buildGraph(
@@ -172,7 +176,8 @@ public class JobConfigSupportService {
             List<String> warnings,
             boolean skipOfficialDisplayPaths,
             ProgressListener listener,
-            Map<String, List<CatalogTable>> datasetCatalogTables) {
+            Map<String, List<CatalogTable>> datasetCatalogTables,
+            int analysisParallelism) {
         List<ProxyNode> nodes = new ArrayList<>();
         List<ProxyEdge> edges = new ArrayList<>();
         Map<String, String> producers = new LinkedHashMap<>();
@@ -180,7 +185,12 @@ public class JobConfigSupportService {
                 skipOfficialDisplayPaths
                         ? Collections.emptyMap()
                         : resolveOfficialDisplayPaths(
-                                sources, transforms, sinks, listener, datasetCatalogTables);
+                                sources,
+                                transforms,
+                                sinks,
+                                listener,
+                                datasetCatalogTables,
+                                analysisParallelism);
 
         for (int i = 0; i < sources.size(); i++) {
             ReadonlyConfig readonlyConfig = ReadonlyConfig.fromConfig(sources.get(i));
@@ -420,7 +430,8 @@ public class JobConfigSupportService {
             List<Config> transforms,
             List<Config> sinks,
             ProgressListener listener,
-            Map<String, List<CatalogTable>> datasetCatalogTables) {
+            Map<String, List<CatalogTable>> datasetCatalogTables,
+            int analysisParallelism) {
         Map<String, OfficialNodeDisplayInfo> result = new LinkedHashMap<>();
         listener.onPlan(resolutionPlan(sources, transforms, sinks));
         ClassLoader originalClassLoader = Thread.currentThread().getContextClassLoader();
@@ -432,41 +443,30 @@ public class JobConfigSupportService {
                 classLoader = seatunnelHomeClassLoader;
                 Thread.currentThread().setContextClassLoader(classLoader);
             }
+            final ClassLoader resolutionClassLoader = classLoader;
 
+            List<IndexedConfig> sourceItems = new ArrayList<>();
             for (int i = 0; i < sources.size(); i++) {
-                Config sourceConfig = sources.get(i);
-                ReadonlyConfig readonlyConfig = ReadonlyConfig.fromConfig(sourceConfig);
-                String nodeId = nodeId(NodeKind.SOURCE, i);
-                String output = getOutputDataset(readonlyConfig);
-                long started = System.nanoTime();
-                try {
-                    List<CatalogTable> catalogTables =
-                            CatalogTableBatchResolver.resolve(
-                                    nodeInfo(NodeKind.SOURCE, i, sourceConfig),
-                                    sourceConfig,
-                                    classLoader,
-                                    listener,
-                                    this::resolveSourceCatalogTables);
-                    datasetCatalogTables.put(output, catalogTables);
-                    result.put(nodeId, toDisplayInfo(catalogTables));
-                    emitNodeFinished(
-                            listener, NodeKind.SOURCE, i, sourceConfig, catalogTables, started);
-                } catch (Exception e) {
-                    if (CatalogTableBatchResolver.isCancellation(e)) {
-                        throw (ProxyException) e;
-                    }
-                    LOG.error(
-                            "Official source tablePath resolution failed. index={}, plugin={}, output={}",
-                            i,
-                            readonlyConfig.get(PLUGIN_NAME),
-                            output,
-                            e);
-                    throw new ProxyException(
-                            400,
-                            buildOfficialResolutionError(
-                                    "Source", i, readonlyConfig.get(PLUGIN_NAME), e),
-                            e);
-                }
+                sourceItems.add(new IndexedConfig(i, sources.get(i)));
+            }
+            int sourceTableParallelism = sources.size() == 1 ? analysisParallelism : 1;
+            List<NodeResolution> sourceResolutions =
+                    CatalogTableBatchResolver.mapOrdered(
+                            sourceItems,
+                            resolutionClassLoader,
+                            listener,
+                            item ->
+                                    resolveSourceNode(
+                                            item.index,
+                                            item.config,
+                                            resolutionClassLoader,
+                                            listener,
+                                            sourceTableParallelism),
+                            (index, resolution) -> {},
+                            analysisParallelism);
+            for (NodeResolution resolution : sourceResolutions) {
+                datasetCatalogTables.put(resolution.output, resolution.catalogTables);
+                result.put(resolution.nodeId, resolution.displayInfo);
             }
 
             for (int i = 0; i < transforms.size(); i++) {
@@ -481,7 +481,7 @@ public class JobConfigSupportService {
                 try {
                     List<CatalogTable> catalogTables =
                             resolveTransformCatalogTables(
-                                    readonlyConfig, inputCatalogTables, classLoader);
+                                    readonlyConfig, inputCatalogTables, resolutionClassLoader);
                     datasetCatalogTables.put(output, catalogTables);
                     result.put(nodeId, toDisplayInfo(catalogTables));
                     emitNodeFinished(
@@ -506,43 +506,143 @@ public class JobConfigSupportService {
                 }
             }
 
+            List<IndexedConfig> sinkItems = new ArrayList<>();
             for (int i = 0; i < sinks.size(); i++) {
-                Config sinkConfig = sinks.get(i);
-                ReadonlyConfig readonlyConfig = ReadonlyConfig.fromConfig(sinkConfig);
-                String nodeId = nodeId(NodeKind.SINK, i);
-                List<CatalogTable> inputCatalogTables =
-                        collectInputCatalogTables(readonlyConfig, datasetCatalogTables);
-                CatalogTableBatchResolver.throwIfCancelled(listener);
-                long started = System.nanoTime();
-                try {
-                    result.put(
-                            nodeId,
-                            resolveSinkDisplayInfo(
-                                    readonlyConfig,
-                                    inputCatalogTables,
-                                    classLoader,
-                                    nodeInfo(NodeKind.SINK, i, sinkConfig),
-                                    listener));
-                    emitNodeFinished(
-                            listener, NodeKind.SINK, i, sinkConfig, inputCatalogTables, started);
-                } catch (Exception e) {
-                    LOG.error(
-                            "Official sink tablePath resolution failed. index={}, plugin={}",
-                            i,
-                            readonlyConfig.get(PLUGIN_NAME),
-                            e);
-                    throw new ProxyException(
-                            400,
-                            buildOfficialResolutionError(
-                                    "Sink", i, readonlyConfig.get(PLUGIN_NAME), e),
-                            e);
-                }
+                sinkItems.add(new IndexedConfig(i, sinks.get(i)));
+            }
+            int sinkTableParallelism = sinks.size() == 1 ? analysisParallelism : 1;
+            List<NodeResolution> sinkResolutions =
+                    CatalogTableBatchResolver.mapOrdered(
+                            sinkItems,
+                            resolutionClassLoader,
+                            listener,
+                            item ->
+                                    resolveSinkNode(
+                                            item.index,
+                                            item.config,
+                                            datasetCatalogTables,
+                                            resolutionClassLoader,
+                                            listener,
+                                            sinkTableParallelism),
+                            (index, resolution) -> {},
+                            analysisParallelism);
+            for (NodeResolution resolution : sinkResolutions) {
+                result.put(resolution.nodeId, resolution.displayInfo);
             }
 
             return result;
         } finally {
             Thread.currentThread().setContextClassLoader(originalClassLoader);
             PluginClassLoaderUtils.closeQuietly(seatunnelHomeClassLoader);
+        }
+    }
+
+    private NodeResolution resolveSourceNode(
+            int index,
+            Config sourceConfig,
+            ClassLoader classLoader,
+            ProgressListener listener,
+            int tableParallelism) {
+        ReadonlyConfig readonlyConfig = ReadonlyConfig.fromConfig(sourceConfig);
+        String nodeId = nodeId(NodeKind.SOURCE, index);
+        String output = getOutputDataset(readonlyConfig);
+        long started = System.nanoTime();
+        try {
+            List<CatalogTable> catalogTables =
+                    CatalogTableBatchResolver.resolve(
+                            nodeInfo(NodeKind.SOURCE, index, sourceConfig),
+                            sourceConfig,
+                            classLoader,
+                            listener,
+                            this::resolveSourceCatalogTables,
+                            tableParallelism);
+            emitNodeFinished(
+                    listener, NodeKind.SOURCE, index, sourceConfig, catalogTables, started);
+            return new NodeResolution(nodeId, output, catalogTables, toDisplayInfo(catalogTables));
+        } catch (Exception e) {
+            if (CatalogTableBatchResolver.isCancellation(e)) {
+                throw (ProxyException) e;
+            }
+            LOG.error(
+                    "Official source tablePath resolution failed. index={}, plugin={}, output={}",
+                    index,
+                    readonlyConfig.get(PLUGIN_NAME),
+                    output,
+                    e);
+            throw new ProxyException(
+                    400,
+                    buildOfficialResolutionError(
+                            "Source", index, readonlyConfig.get(PLUGIN_NAME), e),
+                    e);
+        }
+    }
+
+    private NodeResolution resolveSinkNode(
+            int index,
+            Config sinkConfig,
+            Map<String, List<CatalogTable>> datasetCatalogTables,
+            ClassLoader classLoader,
+            ProgressListener listener,
+            int tableParallelism) {
+        ReadonlyConfig readonlyConfig = ReadonlyConfig.fromConfig(sinkConfig);
+        String nodeId = nodeId(NodeKind.SINK, index);
+        List<CatalogTable> inputCatalogTables =
+                collectInputCatalogTables(readonlyConfig, datasetCatalogTables);
+        CatalogTableBatchResolver.throwIfCancelled(listener);
+        long started = System.nanoTime();
+        try {
+            OfficialNodeDisplayInfo displayInfo =
+                    resolveSinkDisplayInfo(
+                            readonlyConfig,
+                            inputCatalogTables,
+                            classLoader,
+                            nodeInfo(NodeKind.SINK, index, sinkConfig),
+                            listener,
+                            tableParallelism);
+            emitNodeFinished(
+                    listener, NodeKind.SINK, index, sinkConfig, inputCatalogTables, started);
+            return new NodeResolution(nodeId, null, Collections.emptyList(), displayInfo);
+        } catch (Exception e) {
+            if (CatalogTableBatchResolver.isCancellation(e)) {
+                throw (ProxyException) e;
+            }
+            LOG.error(
+                    "Official sink tablePath resolution failed. index={}, plugin={}",
+                    index,
+                    readonlyConfig.get(PLUGIN_NAME),
+                    e);
+            throw new ProxyException(
+                    400,
+                    buildOfficialResolutionError("Sink", index, readonlyConfig.get(PLUGIN_NAME), e),
+                    e);
+        }
+    }
+
+    private static final class IndexedConfig {
+        private final int index;
+        private final Config config;
+
+        private IndexedConfig(int index, Config config) {
+            this.index = index;
+            this.config = config;
+        }
+    }
+
+    private static final class NodeResolution {
+        private final String nodeId;
+        private final String output;
+        private final List<CatalogTable> catalogTables;
+        private final OfficialNodeDisplayInfo displayInfo;
+
+        private NodeResolution(
+                String nodeId,
+                String output,
+                List<CatalogTable> catalogTables,
+                OfficialNodeDisplayInfo displayInfo) {
+            this.nodeId = nodeId;
+            this.output = output;
+            this.catalogTables = catalogTables;
+            this.displayInfo = displayInfo;
         }
     }
 
@@ -738,7 +838,8 @@ public class JobConfigSupportService {
             List<CatalogTable> inputCatalogTables,
             ClassLoader classLoader,
             Map<String, Object> nodeInfo,
-            ProgressListener listener) {
+            ProgressListener listener,
+            int parallelism) {
         if (inputCatalogTables.isEmpty()) {
             return OfficialNodeDisplayInfo.empty();
         }
@@ -772,7 +873,8 @@ public class JobConfigSupportService {
                             progress.put("tableTotal", tableTotal);
                             progress.put("tableChecked", checked[0]);
                             effectiveListener.onProgress(progress);
-                        });
+                        },
+                        parallelism);
         List<CatalogTable> sinkTables = new ArrayList<>();
         for (CatalogTable catalogTable : resolvedTables) {
             if (catalogTable != null) {

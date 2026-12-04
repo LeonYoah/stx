@@ -92,6 +92,33 @@ public class WebUiDagPreviewService {
             JobConfigContext context, Map<String, Object> request, ProgressListener listener) {
         DatasetDag graph = context.getGraph();
         List<ProxyNode> orderedNodes = topologicalSort(graph);
+        List<ProxyNode> sinkNodes = new ArrayList<>();
+        for (ProxyNode node : orderedNodes) {
+            if (node.getKind() == NodeKind.SINK) {
+                sinkNodes.add(node);
+            }
+        }
+        int tableParallelism = sinkNodes.size() == 1 ? context.getAnalysisParallelism() : 1;
+        List<SaveModePreviewNodeResult> saveModeResults =
+                CatalogTableBatchResolver.mapOrdered(
+                        sinkNodes,
+                        Thread.currentThread().getContextClassLoader(),
+                        listener,
+                        node ->
+                                new SaveModePreviewNodeResult(
+                                        node.getNodeId(),
+                                        resolveSaveModePreviewAttachment(
+                                                context,
+                                                request,
+                                                node,
+                                                listener,
+                                                tableParallelism)),
+                        (index, result) -> {},
+                        context.getAnalysisParallelism());
+        Map<String, SaveModePreviewAttachment> saveModeAttachments = new LinkedHashMap<>();
+        for (SaveModePreviewNodeResult result : saveModeResults) {
+            saveModeAttachments.put(result.nodeId, result.attachment);
+        }
         Map<String, Integer> nodeIds = new LinkedHashMap<>();
         Map<Integer, WebUiDagVertexInfo> vertexInfoMap = new LinkedHashMap<>();
         for (int i = 0; i < orderedNodes.size(); i++) {
@@ -99,7 +126,8 @@ public class WebUiDagPreviewService {
             int vertexId = i + 1;
             nodeIds.put(node.getNodeId(), vertexId);
             SaveModePreviewAttachment saveModePreviewAttachment =
-                    resolveSaveModePreviewAttachment(context, request, node, listener);
+                    saveModeAttachments.getOrDefault(
+                            node.getNodeId(), SaveModePreviewAttachment.empty());
             vertexInfoMap.put(
                     vertexId,
                     new WebUiDagVertexInfo(
@@ -132,14 +160,15 @@ public class WebUiDagPreviewService {
             JobConfigContext context,
             Map<String, Object> request,
             ProxyNode node,
-            ProgressListener listener) {
+            ProgressListener listener,
+            int tableParallelism) {
         if (node.getKind() != NodeKind.SINK) {
             return SaveModePreviewAttachment.empty();
         }
         try {
             Map<String, Object> previewResult =
                     sinkSaveModePreviewService.preview(
-                            context, request, node.getConfigIndex(), listener);
+                            context, request, node.getConfigIndex(), listener, tableParallelism);
             return new SaveModePreviewAttachment(
                     sinkSaveModePreviewService.toVertexTablePreviews(
                             previewResult, buildTablePaths(node)),
@@ -161,6 +190,16 @@ public class WebUiDagPreviewService {
                             String.format(
                                     "SaveMode preview skipped for %s: %s",
                                     buildConnectorType(node), e.getMessage())));
+        }
+    }
+
+    private static class SaveModePreviewNodeResult {
+        private final String nodeId;
+        private final SaveModePreviewAttachment attachment;
+
+        private SaveModePreviewNodeResult(String nodeId, SaveModePreviewAttachment attachment) {
+            this.nodeId = nodeId;
+            this.attachment = attachment;
         }
     }
 

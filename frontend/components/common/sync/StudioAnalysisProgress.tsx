@@ -193,15 +193,17 @@ export function StudioAnalysisProgress({
   title,
   snapshot,
   elapsedSeconds,
+  cancelRequested = false,
   onCancel,
 }: {
   title: string;
   snapshot: SyncAnalysisSnapshot | null;
   elapsedSeconds: number;
+  cancelRequested?: boolean;
   onCancel: () => void;
 }) {
   const t = useTranslations('workbenchStudio');
-  const cancelling = snapshot?.status === 'cancel_requested';
+  const cancelling = cancelRequested || snapshot?.status === 'cancel_requested';
   const nodes = snapshot?.nodes ?? [];
   const summary = summarizeAnalysisNodes(nodes);
   const progressValue =
@@ -283,7 +285,7 @@ export function StudioAnalysisProgress({
         ) : null}
         <Button
           className='h-7 shrink-0 px-2 text-xs'
-          disabled={!snapshot || cancelling}
+          disabled={cancelling}
           onClick={onCancel}
           size='sm'
           variant='outline'

@@ -237,6 +237,8 @@ export function ClusterDeployWizard({
   const eventChannelUserSet = useRef(false);
   const k8sEventChannelUserSet = useRef(false);
   const httpServiceUserSet = useRef(false);
+  const deployAbortRef = useRef(false);
+  const activeInstallHostIdRef = useRef<number | null>(null);
 
   useEffect(() => {
     const trimmed = k8sForm.version.trim();
@@ -681,6 +683,8 @@ export function ClusterDeployWizard({
   const canProceed = useCallback(() => proceedBlockReason() === null, [proceedBlockReason]);
 
   const handleDeploy = useCallback(async () => {
+    deployAbortRef.current = false;
+    activeInstallHostIdRef.current = null;
     setDeploying(true);
     setDeployStatus('running');
     setDeployProgress(0);
@@ -842,6 +846,9 @@ export function ClusterDeployWizard({
           : [];
 
       for (let i = 0; i < deployNodes.length; i++) {
+        if (deployAbortRef.current) {
+          return;
+        }
         const {host, role} = deployNodes[i];
         const label =
           deployNodes.length > selectedHosts.length
@@ -857,6 +864,7 @@ export function ClusterDeployWizard({
         );
         const hostJavaHome =
           selectedHosts.find((h) => h.host.id === host.id)?.javaHome || '';
+        activeInstallHostIdRef.current = host.id;
         const installResult = await services.installer.startInstallation(
           host.id,
           {
@@ -929,7 +937,13 @@ export function ClusterDeployWizard({
         };
 
         while (status.status === 'running') {
+          if (deployAbortRef.current) {
+            return;
+          }
           await new Promise((resolve) => setTimeout(resolve, 1000));
+          if (deployAbortRef.current) {
+            return;
+          }
           status = await services.installer.getInstallationStatus(host.id);
           updateStepsFromStatus();
 
@@ -947,6 +961,7 @@ export function ClusterDeployWizard({
             );
           }
         }
+        activeInstallHostIdRef.current = null;
 
         updateStepsFromStatus();
 
@@ -977,10 +992,14 @@ export function ClusterDeployWizard({
       await new Promise((resolve) => setTimeout(resolve, 800));
       setCurrentStepIndex(wizardSteps.length - 1);
     } catch (err) {
+      if (deployAbortRef.current) {
+        return;
+      }
       setDeployStatus('failed');
       setDeployError(err instanceof Error ? err.message : 'Deployment failed');
       toast.error(t('cluster.wizard.deployFailed'));
     } finally {
+      activeInstallHostIdRef.current = null;
       setDeploying(false);
     }
   }, [config, selectedHosts, deployNodes, t, createdClusterId, eventChannelSupported, wizardSteps.length]);
@@ -1062,6 +1081,16 @@ export function ClusterDeployWizard({
       onComplete?.(createdClusterId);
     }
   }, [onOpenChange, createdClusterId, onComplete]);
+
+  const abortDeployAndClose = useCallback(() => {
+    deployAbortRef.current = true;
+    const activeHostId = activeInstallHostIdRef.current;
+    activeInstallHostIdRef.current = null;
+    if (activeHostId !== null) {
+      void services.installer.cancelInstallation(activeHostId).catch(() => {});
+    }
+    closeNow();
+  }, [closeNow]);
 
 
 
@@ -1485,7 +1514,7 @@ export function ClusterDeployWizard({
       cancelLabel={t('cluster.wizard.continueDeploy')}
       confirmLabel={t('cluster.wizard.abortAndClose')}
       confirmVariant='danger'
-      onConfirm={closeNow}
+      onConfirm={abortDeployAndClose}
     />
 
     <DirtyCloseDialog

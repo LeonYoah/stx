@@ -936,6 +936,7 @@ heartbeat:
 
 log:
   level: info
+  format: console
   file: ${LOG_DIR}/agent.log
   max_size: 100
   max_backups: 5

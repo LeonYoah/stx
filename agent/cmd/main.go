@@ -15,15 +15,6 @@
  * limitations under the License.
  */
 
-// Package main is the entry point for the STX Agent service.
-// main 包是 STX Agent 服务的入口点。
-//
-// Agent is a daemon process deployed on physical/VM nodes that:
-// Agent 是部署在物理机/VM 节点上的守护进程，负责：
-// - Communicates with Control Plane via gRPC / 通过 gRPC 与 Control Plane 通信
-// - Executes remote operations (install, start, stop, etc.) / 执行远程运维操作（安装、启动、停止等）
-// - Reports heartbeat and resource usage / 上报心跳和资源使用情况
-// - Manages SeaTunnel processes / 管理 SeaTunnel 进程
 package main
 
 import (
@@ -47,6 +38,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"go.uber.org/zap"
 
 	pb "github.com/LeonYoah/stx/agent"
 	"github.com/LeonYoah/stx/agent/internal/collector"
@@ -70,123 +62,64 @@ import (
 
 var agentLogTimestampPattern = regexp.MustCompile(`\b(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:,\d{3})?)\b`)
 
-// Agent represents the main agent service that integrates all components
-// Agent 表示集成所有组件的主要 Agent 服务
-// Requirements 1.1: Agent service startup - load config, init gRPC client, register with Control Plane
-// 需求 1.1：Agent 服务启动 - 加载配置、初始化 gRPC 客户端、向 Control Plane 注册
 type Agent struct {
-	// config holds the agent configuration
-	// config 保存 Agent 配置
 	config *config.Config
 
-	// ctx is the main context for the agent
-	// ctx 是 Agent 的主上下文
 	ctx context.Context
 
-	// cancel cancels the main context
-	// cancel 取消主上下文
 	cancel context.CancelFunc
 
-	// grpcClient is the gRPC client for Control Plane communication
-	// grpcClient 是与 Control Plane 通信的 gRPC 客户端
 	grpcClient *agentgrpc.Client
 
-	// executor handles command execution and routing
-	// executor 处理命令执行和路由
 	executor *executor.CommandExecutor
 
-	// processManager manages SeaTunnel process lifecycle
-	// processManager 管理 SeaTunnel 进程生命周期
 	processManager *process.ProcessManager
 
-	// metricsCollector collects system and process metrics
-	// metricsCollector 采集系统和进程指标
 	metricsCollector *collector.MetricsCollector
 
-	// installerManager handles SeaTunnel installation
-	// installerManager 处理 SeaTunnel 安装
 	installerManager *installer.InstallerManager
 
-	// processMonitor monitors SeaTunnel process status
-	// processMonitor 监控 SeaTunnel 进程状态
 	processMonitor *monitor.ProcessMonitor
 
-	// matchSeaTunnelProcess 校验 PID 是否属于指定安装目录和角色，测试可替换该依赖。
-	// matchSeaTunnelProcess verifies PID ownership by install directory and role and can be replaced in tests.
 	matchSeaTunnelProcess func(context.Context, int, string, string) (bool, error)
 
-	// findSeaTunnelProcess 按安装目录和角色查找进程，测试可替换该依赖。
-	// findSeaTunnelProcess finds a process by install directory and role and can be replaced in tests.
 	findSeaTunnelProcess func(context.Context, string, string) (int, string, error)
 
-	// autoRestarter handles automatic process restart
-	// autoRestarter 处理自动进程重启
 	autoRestarter *restart.AutoRestarter
 
-	// eventReporter handles process event reporting
-	// eventReporter 处理进程事件上报
 	eventReporter *monitor.EventReporter
 
-	// errorCollector handles incremental Seatunnel ERROR log collection.
-	// errorCollector 处理 Seatunnel ERROR 日志增量采集。
 	errorCollector *agentdiagnostics.Collector
 
-	// wg tracks running goroutines for graceful shutdown
-	// wg 跟踪运行中的 goroutine 以实现优雅关闭
 	wg sync.WaitGroup
 
-	// registerMu 串行化向 Control Plane 的注册，避免心跳 NotFound 与重连后注册并发冲突。
-	// registerMu serializes Control Plane registration to avoid races between NotFound re-register and post-reconnect register.
 	registerMu sync.Mutex
 
-	// registeredCh 在首次成功注册后关闭，用于确认自升级试运行。
-	// registeredCh is closed after the first successful registration; it confirms a self-upgrade trial.
 	registeredCh   chan struct{}
 	registeredOnce sync.Once
 
-	// selfUpdateMu 防止并发自升级/回滚。/ selfUpdateMu prevents concurrent self-update or rollback.
 	selfUpdateMu sync.Mutex
 
-	// heartbeatIntervalNs 存当前生效的心跳间隔（纳秒）：applyRemoteConfig 在 gRPC
-	// 回调里改写，心跳与主机指标两条循环在各自 goroutine 里读，直接读写
-	// a.config.Heartbeat.Interval 会构成数据竞争，这里用原子量中转。
-	// heartbeatIntervalNs holds the effective heartbeat interval in nanoseconds:
-	// applyRemoteConfig writes it from a gRPC callback while the heartbeat and
-	// host-metrics loops read it from their own goroutines; touching
-	// a.config.Heartbeat.Interval directly would race, so an atomic relays it.
 	heartbeatIntervalNs atomic.Int64
 
-	// running indicates if the agent is running
-	// running 表示 Agent 是否正在运行
 	running bool
 
-	// mu protects the running state
-	// mu 保护运行状态
 	mu sync.RWMutex
 }
 
-// NewAgent creates a new Agent instance with all components initialized
-// NewAgent 创建一个初始化所有组件的新 Agent 实例
 func NewAgent(cfg *config.Config) *Agent {
 	ctx, cancel := context.WithCancel(context.Background())
 
-	// Create process manager / 创建进程管理器
 	pm := process.NewProcessManager()
 
-	// Create metrics collector with process manager / 使用进程管理器创建指标采集器
 	mc := collector.NewMetricsCollector(pm)
 
-	// Create command executor / 创建命令执行器
 	exec := executor.NewCommandExecutor()
 
-	// Create gRPC client / 创建 gRPC 客户端
 	grpcClient := agentgrpc.NewClient(cfg)
 
-	// Create installer manager / 创建安装管理器
 	im := installer.NewInstallerManager()
 
-	// Agent-side package dir: pulled packages land here and it is the offline fallback source.
-	// Agent 侧安装包目录：拉取的安装包存放于此，同时作为离线兜底来源。
 	packageDir := cfg.SeaTunnel.EffectivePackageDir()
 	im.SetLocalPackageDir(packageDir)
 	executor.GetPackageTransferManager().SetDirectories(filepath.Join(packageDir, ".tmp", "packages"), packageDir)
@@ -194,16 +127,12 @@ func NewAgent(cfg *config.Config) *Agent {
 		return grpcClient.OpenPackageStream(ctx, transferID, offset)
 	})
 
-	// Create process monitor / 创建进程监控器
 	pmon := monitor.NewProcessMonitor()
 
-	// Create auto restarter / 创建自动重启器
 	ar := restart.NewAutoRestarter(pm)
 
-	// Create event reporter / 创建事件上报器
-	er := monitor.NewEventReporter(nil) // Will set report func later / 稍后设置上报函数
+	er := monitor.NewEventReporter(nil)
 
-	// Create diagnostics error collector / 创建诊断错误采集器
 	ec := agentdiagnostics.NewCollector(grpcClient)
 
 	agent := &Agent{
@@ -223,21 +152,10 @@ func NewAgent(cfg *config.Config) *Agent {
 		errorCollector:        ec,
 		registeredCh:          make(chan struct{}),
 	}
-	// 初始生效间隔 = 本地配置；远程下发后经 heartbeatIntervalNs 换挡。
-	// The initial effective interval is the local config; remote updates shift it
-	// through heartbeatIntervalNs.
 	agent.heartbeatIntervalNs.Store(int64(cfg.Heartbeat.Interval))
 	return agent
 }
 
-// Run starts the Agent service and all its components
-// Run 启动 Agent 服务及其所有组件
-// Requirements 1.1: Agent startup - load config, init gRPC client, register with Control Plane
-// Requirements 1.2: After successful registration, establish bidirectional gRPC stream
-// Requirements 1.3: Send heartbeat every 10 seconds with resource usage
-// 需求 1.1：Agent 启动 - 加载配置、初始化 gRPC 客户端、向 Control Plane 注册
-// 需求 1.2：注册成功后，建立双向 gRPC 流连接
-// 需求 1.3：每 10 秒发送心跳，包含资源使用率
 func (a *Agent) Run() error {
 	a.mu.Lock()
 	if a.running {
@@ -257,52 +175,37 @@ func (a *Agent) Run() error {
 	logger.InfoF(ctx, "Heartbeat Interval: %v", a.config.Heartbeat.Interval)
 	logger.InfoF(ctx, "Log Level: %s", a.config.Log.Level)
 
-	// Step 1: Start process manager for monitoring
-	// 步骤 1：启动进程管理器进行监控
 	logger.InfoF(ctx, "[1/8] Starting process manager...")
 	if err := a.processManager.Start(a.ctx); err != nil {
 		return fmt.Errorf("failed to start process manager: %w", err)
 	}
 
-	// Set up process event handler / 设置进程事件处理器
 	a.processManager.SetEventHandler(a.handleProcessEvent)
 
-	// Step 2: Start process monitor / 启动进程监控器
 	logger.InfoF(ctx, "[2/8] Starting process monitor...")
 	a.setupProcessMonitor()
 	if err := a.processMonitor.Start(a.ctx); err != nil {
 		logger.WarnF(ctx, "Warning: failed to start process monitor: %v", err)
 	}
 
-	// Step 3: Initialize process discovery (simplified, no auto-scan)
-	// 步骤 3：初始化进程发现（简化版，无自动扫描）
 	logger.InfoF(ctx, "[3/8] Initializing process discovery...")
 
-	// Step 4: Start event reporter / 启动事件上报器
 	logger.InfoF(ctx, "[4/8] Starting event reporter...")
 	a.eventReporter.Start()
 
-	// Step 5: Register command handlers
-	// 步骤 5：注册命令处理器
 	logger.InfoF(ctx, "[5/8] Registering command handlers...")
 	a.registerCommandHandlers()
 
-	// Step 6: Connect to Control Plane
-	// 步骤 6：连接到 Control Plane
 	logger.InfoF(ctx, "[6/8] Connecting to Control Plane...")
 	if err := a.connectToControlPlane(); err != nil {
 		return fmt.Errorf("failed to connect to Control Plane: %w", err)
 	}
 
-	// Step 7: Register with Control Plane
-	// 步骤 7：向 Control Plane 注册
 	logger.InfoF(ctx, "[7/8] Registering with Control Plane...")
 	if err := a.registerWithControlPlane(); err != nil {
 		return fmt.Errorf("failed to register with Control Plane: %w", err)
 	}
 
-	// Step 8: Start background services
-	// 步骤 8：启动后台服务
 	logger.InfoF(ctx, "[8/8] Starting background services...")
 	a.startBackgroundServices()
 
@@ -311,26 +214,19 @@ func (a *Agent) Run() error {
 	logger.InfoF(ctx, "  Agent 启动成功！")
 	logger.InfoF(ctx, "========================================")
 
-	// Wait for context cancellation (shutdown signal)
-	// 等待上下文取消（关闭信号）
 	<-a.ctx.Done()
 
 	return nil
 }
 
-// setupProcessMonitor sets up the process monitor with callbacks
-// setupProcessMonitor 设置进程监控器的回调
 func (a *Agent) setupProcessMonitor() {
-	// Set event handler / 设置事件处理器
 	a.processMonitor.SetEventHandler(func(event *monitor.ProcessEvent) {
 		ctx := context.Background()
 		logger.InfoF(ctx, "[Agent] Process event: type=%s, name=%s, pid=%d", event.Type, event.Name, event.PID)
 
-		// Report event to Control Plane via gRPC / 通过 gRPC 向 Control Plane 上报事件
 		go a.reportProcessEvent(event)
 	})
 
-	// Set crash handler to trigger auto restart / 设置崩溃处理器以触发自动重启
 	a.processMonitor.SetCrashHandler(func(proc *monitor.TrackedProcess) {
 		ctx := context.Background()
 		logger.ErrorF(ctx, "[Agent] Process crashed: %s (PID: %d), triggering auto restart", proc.Name, proc.PID)
@@ -339,11 +235,9 @@ func (a *Agent) setupProcessMonitor() {
 		}
 	})
 
-	// Set restart callback to update PID and report event / 设置重启回调以更新 PID 并上报事件
 	a.autoRestarter.SetCallback(func(processName string, success bool, err error) {
 		ctx := context.Background()
 		if !success {
-			// Report restart failed event / 上报重启失败事件
 			proc := a.processMonitor.GetTrackedProcess(processName)
 			if proc != nil {
 				event := &monitor.ProcessEvent{
@@ -362,17 +256,14 @@ func (a *Agent) setupProcessMonitor() {
 			return
 		}
 
-		// Get new PID from process manager / 从进程管理器获取新 PID
 		info, err := a.processManager.GetStatus(a.ctx, processName)
 		if err != nil || info.PID <= 0 {
 			logger.ErrorF(ctx, "[Agent] Failed to get new PID after restart: %v", err)
 			return
 		}
 
-		// Update process monitor with new PID / 使用新 PID 更新进程监控器
 		a.processMonitor.UpdateProcessPID(processName, info.PID)
 
-		// Get tracked process for details / 获取跟踪进程的详细信息
 		proc := a.processMonitor.GetTrackedProcess(processName)
 		installDir := ""
 		role := ""
@@ -381,7 +272,6 @@ func (a *Agent) setupProcessMonitor() {
 			role = proc.Role
 		}
 
-		// Report restarted event with new PID / 上报带有新 PID 的重启事件
 		details := map[string]interface{}{
 			"install_dir": installDir,
 			"role":        role,
@@ -408,8 +298,6 @@ func (a *Agent) setupProcessMonitor() {
 	})
 }
 
-// reportProcessEvent reports a process event to Control Plane via gRPC.
-// reportProcessEvent 通过 gRPC 向 Control Plane 上报进程事件。
 func (a *Agent) reportProcessEvent(event *monitor.ProcessEvent) {
 	ctx := a.ctx
 	if !a.grpcClient.IsConnected() {
@@ -418,8 +306,6 @@ func (a *Agent) reportProcessEvent(event *monitor.ProcessEvent) {
 		return
 	}
 
-	// Convert monitor.ProcessEvent to pb.ProcessEventReport
-	// 将 monitor.ProcessEvent 转换为 pb.ProcessEventReport
 	var eventType pb.ProcessEventType
 	switch event.Type {
 	case monitor.EventStarted:
@@ -473,18 +359,12 @@ func extractProcessEventReportFields(event *monitor.ProcessEvent) (installDir, r
 	return installDir, role, details
 }
 
-// connectToControlPlane establishes connection to Control Plane with retry
-// connectToControlPlane 建立与 Control Plane 的连接（带重试）
 func (a *Agent) connectToControlPlane() error {
 	ctx := a.ctx
-	// Create a context with timeout for initial connection
-	// 为初始连接创建带超时的上下文
 	connectCtx, cancel := context.WithTimeout(a.ctx, 30*time.Second)
 	defer cancel()
 
 	if err := a.grpcClient.Connect(connectCtx); err != nil {
-		// If initial connection fails, start reconnection in background
-		// 如果初始连接失败，在后台启动重连
 		logger.WarnF(ctx, "Initial connection failed, will retry in background: %v", err)
 		logger.WarnF(ctx, "初始连接失败，将在后台重试：%v", err)
 
@@ -502,15 +382,13 @@ func (a *Agent) connectToControlPlane() error {
 				logger.ErrorF(ctx, "Re-registration failed: %v", err)
 			}
 		}()
-		return nil // Don't fail startup, let reconnection handle it
+		return nil
 	}
 
 	logger.InfoF(ctx, "Connected to Control Plane")
 	return nil
 }
 
-// registerWithControlPlane sends registration request to Control Plane
-// registerWithControlPlane 向 Control Plane 发送注册请求
 func (a *Agent) registerWithControlPlane() error {
 	a.registerMu.Lock()
 	defer a.registerMu.Unlock()
@@ -521,7 +399,6 @@ func (a *Agent) registerWithControlPlane() error {
 		return nil
 	}
 
-	// Collect system info for registration / 收集系统信息用于注册
 	sysInfo := a.metricsCollector.GetSystemInfo()
 	hostname := a.metricsCollector.GetHostname()
 	ipAddress := a.resolveAgentIP()
@@ -548,14 +425,11 @@ func (a *Agent) registerWithControlPlane() error {
 		return fmt.Errorf("registration rejected: %s", resp.Message)
 	}
 
-	// Save the assigned agent ID / 保存分配的 Agent ID
 	a.grpcClient.SetAgentID(resp.AssignedId)
 	a.markRegistered()
 
 	logger.InfoF(ctx, "Registered successfully with ID: %s", resp.AssignedId)
 
-	// Align diagnostics collector cursor with server-side persisted cursor.
-	// 对齐诊断采集器游标，避免 Agent 重启后按 initialTail 回采导致重复上报。
 	if a.errorCollector != nil {
 		if cursors, err := a.grpcClient.GetDiagnosticsLogCursors(ctx); err != nil {
 			logger.WarnF(ctx, "[Diagnostics] Failed to load diagnostics cursors: %v", err)
@@ -578,11 +452,8 @@ func (a *Agent) registerWithControlPlane() error {
 		}
 	}
 
-	// Set up event reporter with gRPC report function / 设置事件上报器的 gRPC 上报函数
 	a.setupEventReporter()
 
-	// Apply configuration from Control Plane if provided
-	// 如果提供，应用来自 Control Plane 的配置
 	if resp.Config != nil {
 		a.applyRemoteConfig(resp.Config)
 	}
@@ -590,24 +461,14 @@ func (a *Agent) registerWithControlPlane() error {
 	return nil
 }
 
-// resolveAgentIP 确定 Agent 用于注册的最佳 IP 地址。
-// 优先级：1. 手动配置的 IP；2. 通向 Control Plane 的内核出口路由 IP；3. 网卡 IP 兜底。
-// resolveAgentIP determines the best IP address for the Agent to register with.
-// Priority: 1. Manually configured IP; 2. Kernel outbound route to Control Plane; 3. Network interface IP fallback.
 func (a *Agent) resolveAgentIP() string {
-	// 1. 配置文件中手动指定的 IP
-	// 1. Manually specified IP in config
 	if configuredIP := strings.TrimSpace(a.config.Agent.IP); configuredIP != "" {
 		logger.InfoF(a.ctx, "Using manually configured Agent IP: %s", configuredIP)
 		return configuredIP
 	}
 
-	// 2. 查询通往 Control Plane 的内核路由表出口 IP
-	// 2. Kernel routing table lookup towards Control Plane
 	for _, addr := range a.config.ControlPlane.Addresses {
 		if outbound := a.metricsCollector.GetOutboundIP(addr); outbound != "" {
-			// 如果出口 IP 不是回环地址，说明是真正的物理/局域网接口
-			// If outbound IP is not loopback, it is the real network interface
 			if outbound != "127.0.0.1" && outbound != "::1" {
 				logger.InfoF(a.ctx, "Detected outbound IP towards Control Plane (%s): %s", addr, outbound)
 				return outbound
@@ -615,20 +476,14 @@ func (a *Agent) resolveAgentIP() string {
 		}
 	}
 
-	// 3. 兜底回退到枚举物理网卡 IP (hostname -I)
-	// 3. Fallback to network interfaces enumeration (hostname -I)
 	fallbackIP := a.metricsCollector.GetIPAddress()
 	if fallbackIP != "" {
 		return fallbackIP
 	}
 
-	// 4. 若未找到其他有效 IP 则退回回环地址
-	// 4. Default to loopback if nothing else found
 	return "127.0.0.1"
 }
 
-// collectLocalIPAddresses 汇总本机全部网卡 IP，并确保主注册 IP 也在列表中。
-// collectLocalIPAddresses aggregates all local interface IPs and ensures the primary register IP is included.
 func (a *Agent) collectLocalIPAddresses(primaryIP string) []string {
 	ips := a.metricsCollector.ListLocalIPAddresses()
 	primaryIP = strings.TrimSpace(primaryIP)
@@ -643,18 +498,12 @@ func (a *Agent) collectLocalIPAddresses(primaryIP string) []string {
 	return append(ips, primaryIP)
 }
 
-// setupEventReporter sets up the event reporter with gRPC report function.
-// setupEventReporter 设置事件上报器的 gRPC 上报函数。
 func (a *Agent) setupEventReporter() {
 	ctx := a.ctx
 	agentID := a.grpcClient.GetAgentID()
 
-	// Create a report function that sends events via gRPC
-	// 创建一个通过 gRPC 发送事件的上报函数
 	reportFunc := func(events []*monitor.ProcessEvent) error {
 		for _, event := range events {
-			// Convert monitor.ProcessEvent to pb.ProcessEventReport
-			// 将 monitor.ProcessEvent 转换为 pb.ProcessEventReport
 			var eventType pb.ProcessEventType
 			switch event.Type {
 			case monitor.EventStarted:
@@ -695,8 +544,6 @@ func (a *Agent) setupEventReporter() {
 	logger.InfoF(ctx, "[Agent] Event reporter configured")
 }
 
-// applyRemoteConfig applies configuration received from Control Plane
-// applyRemoteConfig 应用从 Control Plane 接收的配置
 func (a *Agent) applyRemoteConfig(cfg *pb.AgentConfig) {
 	ctx := a.ctx
 	logger.InfoF(ctx, "Received remote config from Control Plane: HeartbeatInterval=%d seconds", cfg.HeartbeatInterval)
@@ -708,9 +555,6 @@ func (a *Agent) applyRemoteConfig(cfg *pb.AgentConfig) {
 		newInterval := time.Duration(cfg.HeartbeatInterval) * time.Second
 		if a.config.Heartbeat.Interval != newInterval {
 			a.config.Heartbeat.Interval = newInterval
-			// 原子量先于/独立于持久化更新，两条循环下个 tick 即换挡。
-			// The atomic shifts independently of persistence so both loops pick the
-			// new interval on their next tick.
 			a.heartbeatIntervalNs.Store(int64(newInterval))
 			configChanged = true
 			logger.InfoF(ctx, "Applied heartbeat interval from Control Plane: %v", newInterval)
@@ -719,7 +563,6 @@ func (a *Agent) applyRemoteConfig(cfg *pb.AgentConfig) {
 		logger.WarnF(ctx, "Remote HeartbeatInterval is 0 or negative, keeping local config")
 	}
 
-	// Persist config changes to local file / 将配置变更持久化到本地文件
 	if configChanged {
 		if err := a.persistConfigToFile(); err != nil {
 			logger.WarnF(ctx, "Warning: Failed to persist config to file: %v", err)
@@ -729,34 +572,26 @@ func (a *Agent) applyRemoteConfig(cfg *pb.AgentConfig) {
 	}
 }
 
-// persistConfigToFile saves the current config to the local config file
-// persistConfigToFile 将当前配置保存到本地配置文件
 func (a *Agent) persistConfigToFile() error {
 	ctx := a.ctx
 	configPath := config.DefaultConfigPath
 
-	// Read existing config file content
 	content, err := os.ReadFile(configPath)
 	if err != nil {
 		return fmt.Errorf("failed to read config file: %w", err)
 	}
 
-	// Update heartbeat interval in the config content
-	// Format: "interval: 10s" -> "interval: 60s"
 	lines := strings.Split(string(content), "\n")
 	inHeartbeatSection := false
 	for i, line := range lines {
 		trimmed := strings.TrimSpace(line)
-		// Detect heartbeat section
 		if strings.Contains(strings.ToLower(trimmed), "heartbeat") {
 			inHeartbeatSection = true
 			continue
 		}
-		// Detect next section (non-indented line that's not empty or comment)
 		if inHeartbeatSection && len(trimmed) > 0 && !strings.HasPrefix(trimmed, "#") && !strings.HasPrefix(line, " ") && !strings.HasPrefix(line, "\t") {
 			inHeartbeatSection = false
 		}
-		// Update interval in heartbeat section
 		if inHeartbeatSection && strings.HasPrefix(trimmed, "interval:") {
 			indent := line[:len(line)-len(strings.TrimLeft(line, " \t"))]
 			lines[i] = fmt.Sprintf("%sinterval: %s", indent, a.config.Heartbeat.Interval.String())
@@ -765,7 +600,6 @@ func (a *Agent) persistConfigToFile() error {
 		}
 	}
 
-	// Write back to file
 	newContent := strings.Join(lines, "\n")
 	if err := os.WriteFile(configPath, []byte(newContent), 0644); err != nil {
 		return fmt.Errorf("failed to write config file: %w", err)
@@ -774,57 +608,37 @@ func (a *Agent) persistConfigToFile() error {
 	return nil
 }
 
-// startBackgroundServices starts all background goroutines
-// startBackgroundServices 启动所有后台 goroutine
 func (a *Agent) startBackgroundServices() {
-	// Start heartbeat service / 启动心跳服务
 	a.wg.Add(1)
 	go func() {
 		defer a.wg.Done()
 		a.runHeartbeatLoop()
 	}()
 
-	// Start host metrics loop (E3) — 独立 goroutine，绝不能挂在心跳里：
-	// 采集里的 statfs/分区枚举可能慢，心跳一被拖慢，控制面就误判离线。
-	// Start the host metrics loop (E3) in its own goroutine — it must never ride the
-	// heartbeat: collection statfs/partition calls can be slow, and a delayed heartbeat
-	// reads as an offline agent on the control plane.
 	a.wg.Add(1)
 	go func() {
 		defer a.wg.Done()
 		a.runHostMetricsLoop()
 	}()
 
-	// Start command stream listener / 启动命令流监听器
 	a.wg.Add(1)
 	go func() {
 		defer a.wg.Done()
 		a.runCommandStreamLoop()
 	}()
 
-	// Start connection monitor / 启动连接监控
 	a.wg.Add(1)
 	go func() {
 		defer a.wg.Done()
 		a.runConnectionMonitor()
 	}()
 
-	// Start diagnostics error collector / 启动诊断错误采集器
 	if a.errorCollector != nil {
 		a.errorCollector.Start(a.ctx)
-		// 启动时先按当前已跟踪进程同步一次扫描目标（通常为空调用也安全），
-		// 之后的目标增量由 START/RESTART/UPDATE_MONITOR_CONFIG 负责刷新。
-		// Seed scan targets from already-tracked processes once at startup (a safe no-op when
-		// empty); later target changes are refreshed by START/RESTART/UPDATE_MONITOR_CONFIG.
 		a.updateDiagnosticsTargets(a.ctx)
 	}
 }
 
-// currentHeartbeatInterval 返回当前生效的心跳间隔：applyRemoteConfig 会在运行期
-// 原子更新 heartbeatIntervalNs，两条循环每次 tick 重读并 Reset，保持一致不换档脱节。
-// currentHeartbeatInterval returns the effective heartbeat interval: applyRemoteConfig
-// atomically updates heartbeatIntervalNs at runtime; both loops re-read it every tick
-// and Reset so they shift together instead of drifting apart.
 func (a *Agent) currentHeartbeatInterval() time.Duration {
 	interval := time.Duration(a.heartbeatIntervalNs.Load())
 	if interval <= 0 {
@@ -833,10 +647,6 @@ func (a *Agent) currentHeartbeatInterval() time.Duration {
 	return interval
 }
 
-// runHeartbeatLoop runs the heartbeat sending loop
-// runHeartbeatLoop 运行心跳发送循环
-// Requirements 1.3: Send heartbeat every 10 seconds with resource usage
-// 需求 1.3：每 10 秒发送心跳，包含资源使用率
 func (a *Agent) runHeartbeatLoop() {
 	ctx := a.ctx
 	interval := a.currentHeartbeatInterval()
@@ -852,7 +662,6 @@ func (a *Agent) runHeartbeatLoop() {
 			logger.InfoF(ctx, "Heartbeat loop stopped")
 			return
 		case <-ticker.C:
-			// 远程下发了新间隔就换挡。/ Shift when the control plane pushed a new interval.
 			if next := a.currentHeartbeatInterval(); next != interval {
 				interval = next
 				ticker.Reset(interval)
@@ -863,25 +672,17 @@ func (a *Agent) runHeartbeatLoop() {
 	}
 }
 
-// sendHeartbeat sends a single heartbeat to Control Plane
-// sendHeartbeat 向 Control Plane 发送单次心跳
 func (a *Agent) sendHeartbeat() {
 	ctx := a.ctx
 	if !a.grpcClient.IsConnected() {
-		return // Skip if not connected / 如果未连接则跳过
+		return
 	}
 
-	// Collect metrics / 采集指标
 	usage, _ := a.metricsCollector.Collect()
 
-	// Collect tracked process status (same view as monitor loop) and send to Control Plane.
-	// This allows the server to correct DB when it was stale (e.g. DB says PID=0/stopped but process is actually running).
-	// 采集与监控巡检一致的进程状态并上报，便于服务端纠正 DB 与主机不一致（如 DB 显示停止但进程实际在跑）。
 	trackedProcesses := a.processMonitor.GetAllTrackedProcesses()
 	processes := make([]*pb.ProcessStatus, 0, len(trackedProcesses))
 	for _, proc := range trackedProcesses {
-		// 心跳必须核对安装目录和角色，不能只看 PID 是否存在。
-		// Heartbeats must verify install directory and role instead of checking PID existence alone.
 		status := "stopped"
 		reportedPID := 0
 		alive := isProcessAlive(proc.PID)
@@ -910,14 +711,10 @@ func (a *Agent) sendHeartbeat() {
 	_, err := a.grpcClient.SendHeartbeat(a.ctx, usage, processes)
 	if err != nil {
 		logger.ErrorF(ctx, "Heartbeat failed: %v", err)
-		// 平台自监控：累计心跳失败，下一轮主机指标上报时带出去。
-		// Platform self-monitoring: count the failure so the next host-metrics report carries it.
 		if a.metricsCollector != nil {
 			a.metricsCollector.RecordHeartbeatFailure()
 		}
 
-		// Check if agent needs to re-register (Control Plane restarted)
-		// 检查是否需要重新注册（Control Plane 重启了）
 		if isNotFoundError(err) {
 			logger.WarnF(ctx, "Agent not found on Control Plane, re-registering...")
 			go func() {
@@ -929,8 +726,6 @@ func (a *Agent) sendHeartbeat() {
 			return
 		}
 
-		// 传输错误：立刻清掉假在线并单飞快速重连 + 注册。
-		// Transport error: clear sticky online and single-flight fast reconnect + register.
 		if agentgrpc.IsTransportError(err) {
 			logger.WarnF(ctx, "Heartbeat transport error, triggering fast reconnect...")
 			a.grpcClient.MarkDisconnected()
@@ -940,23 +735,11 @@ func (a *Agent) sendHeartbeat() {
 	}
 }
 
-// hostMetricsCollectTimeout 限定一轮采集的耗时上限；hostMetricsReportTimeout 限定上报
-// RPC 的耗时上限 —— 两者都必须远小于心跳间隔，防止指标链路反向拖慢在线判定。
-// hostMetricsCollectTimeout caps one collection round; hostMetricsReportTimeout caps the
-// report RPC — both stay well under the heartbeat interval so the metrics path can never
-// drag down liveness detection.
 const (
 	hostMetricsCollectTimeout = 8 * time.Second
 	hostMetricsReportTimeout  = 5 * time.Second
 )
 
-// runHostMetricsLoop runs the dedicated host-metrics collect+report loop (E3).
-// runHostMetricsLoop 运行独立的主机指标采集+上报循环（E3）：
-// 与心跳同周期但互不阻塞；采集/上报各自带超时；控制面回 Unimplemented（旧版本）或
-// NotFound（agent 未绑定主机，控制面收到但丢弃）都属预期，静默不刷屏。
-// Runs on the same cadence as the heartbeat but never blocks it; collection and the report
-// RPC each carry their own timeout; a control-plane Unimplemented (old version) or
-// NotFound (agent unbound — server accepts and drops) is expected and silenced.
 func (a *Agent) runHostMetricsLoop() {
 	ctx := a.ctx
 	interval := a.currentHeartbeatInterval()
@@ -972,8 +755,6 @@ func (a *Agent) runHostMetricsLoop() {
 			logger.InfoF(ctx, "Host metrics loop stopped")
 			return
 		case <-ticker.C:
-			// 跟随心跳间隔的远程变更，两条循环不脱节。/ Follow remote heartbeat
-			// interval changes so the two loops never drift apart.
 			if next := a.currentHeartbeatInterval(); next != interval {
 				interval = next
 				ticker.Reset(interval)
@@ -998,8 +779,6 @@ func (a *Agent) runHostMetricsLoop() {
 	}
 }
 
-// triggerReconnectAndRegister 单飞触发重连，成功后立即重新注册。
-// triggerReconnectAndRegister single-flights reconnect and registers immediately on success.
 func (a *Agent) triggerReconnectAndRegister() {
 	a.wg.Add(1)
 	go func() {
@@ -1018,12 +797,6 @@ func (a *Agent) triggerReconnectAndRegister() {
 	}()
 }
 
-// runCommandStreamLoop runs the command stream listener loop
-// runCommandStreamLoop 运行命令流监听循环
-// Requirements 1.2: Establish bidirectional gRPC stream for commands
-// Requirements 1.5: Receive commands, validate, execute, and report results
-// 需求 1.2：建立双向 gRPC 流用于命令
-// 需求 1.5：接收命令、验证、执行并上报结果
 func (a *Agent) runCommandStreamLoop() {
 	ctx := a.ctx
 	logger.InfoF(ctx, "Command stream loop started")
@@ -1041,13 +814,10 @@ func (a *Agent) runCommandStreamLoop() {
 			continue
 		}
 
-		// Start command stream / 启动命令流
 		err := a.grpcClient.StartCommandStream(a.ctx, a.handleCommand)
 		if err != nil {
 			logger.ErrorF(ctx, "Command stream error: %v, will retry...", err)
 
-			// Check if agent needs to re-register (Control Plane restarted)
-			// 检查是否需要重新注册（Control Plane 重启了）
 			if isNotFoundError(err) {
 				logger.WarnF(ctx, "Agent not found on Control Plane, re-registering...")
 				if regErr := a.registerWithControlPlane(); regErr != nil {
@@ -1057,8 +827,6 @@ func (a *Agent) runCommandStreamLoop() {
 				continue
 			}
 
-			// 传输错误：清假在线并快速重连，短等待后由循环看 IsConnected。
-			// Transport error: clear sticky online and fast-reconnect; short wait then re-check IsConnected.
 			if agentgrpc.IsTransportError(err) {
 				logger.WarnF(ctx, "Command stream transport error, triggering fast reconnect...")
 				a.grpcClient.MarkDisconnected()
@@ -1072,13 +840,9 @@ func (a *Agent) runCommandStreamLoop() {
 	}
 }
 
-// handleCommand handles a command received from Control Plane
-// handleCommand 处理从 Control Plane 接收的命令
 func (a *Agent) handleCommand(ctx context.Context, cmd *pb.CommandRequest) (*pb.CommandResponse, error) {
 	logger.InfoF(ctx, "Received command: %s (type: %s)", cmd.CommandId, cmd.Type.String())
 
-	// Create a progress reporter that sends updates via gRPC
-	// 创建通过 gRPC 发送更新的进度上报器
 	reporter := &executor.CallbackReporter{
 		CommandID: cmd.CommandId,
 		Callback: func(commandID string, progress int32, output string) error {
@@ -1087,11 +851,7 @@ func (a *Agent) handleCommand(ctx context.Context, cmd *pb.CommandRequest) (*pb.
 		},
 	}
 
-	// Execute the command / 执行命令
 	resp, err := a.executor.Execute(ctx, cmd, reporter)
-	// 平台自监控：按 {type,result} 累计命令结果（执行器错误或 FAILED 状态都算 failed）。
-	// Platform self-monitoring: count the outcome under {type,result} (executor errors
-	// and FAILED statuses both count as failed).
 	if a.metricsCollector != nil {
 		result := "success"
 		if err != nil || resp == nil || resp.Status == pb.CommandStatus_FAILED {
@@ -1114,10 +874,6 @@ func (a *Agent) handleCommand(ctx context.Context, cmd *pb.CommandRequest) (*pb.
 	return resp, err
 }
 
-// runConnectionMonitor monitors connection status and triggers reconnection
-// runConnectionMonitor 监控连接状态并触发重连
-// Requirements 1.4: Reconnect with exponential backoff on disconnect
-// 需求 1.4：断开连接时使用指数退避重连
 func (a *Agent) runConnectionMonitor() {
 	ctx := a.ctx
 	ticker := time.NewTicker(5 * time.Second)
@@ -1133,85 +889,61 @@ func (a *Agent) runConnectionMonitor() {
 		case <-ticker.C:
 			if !a.grpcClient.IsConnected() {
 				logger.WarnF(ctx, "Connection lost, attempting reconnection...")
-				// 走单飞重连，避免每 5s 叠多个 Reconnect 协程。
-				// Use single-flight reconnect to avoid stacking Reconnect goroutines every 5s.
 				a.triggerReconnectAndRegister()
 			}
 		}
 	}
 }
 
-// handleProcessEvent handles process lifecycle events
-// handleProcessEvent 处理进程生命周期事件
 func (a *Agent) handleProcessEvent(name string, event process.ProcessEvent, info *process.ProcessInfo) {
 	ctx := a.ctx
 	logger.InfoF(ctx, "Process event: %s - %s (PID: %d, Status: %s)", name, event, info.PID, info.Status)
 
-	// TODO: Report process events to Control Plane
-	// TODO: 向 Control Plane 上报进程事件
 }
 
-// registerCommandHandlers registers all command handlers with the executor
-// registerCommandHandlers 向执行器注册所有命令处理器
 func (a *Agent) registerCommandHandlers() {
 	ctx := a.ctx
-	// Register precheck handler / 注册预检查处理器
 	a.executor.RegisterHandler(pb.CommandType_PRECHECK, a.handlePrecheckCommand)
 
-	// Register installation handlers / 注册安装处理器
 	a.executor.RegisterHandler(pb.CommandType_INSTALL, a.handleInstallCommand)
 	a.executor.RegisterHandler(pb.CommandType_UNINSTALL, a.handleUninstallCommand)
 	a.executor.RegisterHandler(pb.CommandType_UPGRADE, a.handleUpgradeCommand)
 
-	// Register process management handlers / 注册进程管理处理器
 	a.executor.RegisterHandler(pb.CommandType_START, a.handleStartCommand)
 	a.executor.RegisterHandler(pb.CommandType_STOP, a.handleStopCommand)
 	a.executor.RegisterHandler(pb.CommandType_RESTART, a.handleRestartCommand)
 	a.executor.RegisterHandler(pb.CommandType_STATUS, a.handleStatusCommand)
 
-	// Register diagnostic handlers / 注册诊断处理器
 	a.executor.RegisterHandler(pb.CommandType_COLLECT_LOGS, a.handleCollectLogsCommand)
 	a.executor.RegisterHandler(pb.CommandType_THREAD_DUMP, a.handleThreadDumpCommand)
 	a.executor.RegisterHandler(pb.CommandType_JVM_DUMP, a.handleJVMDumpCommand)
 
-	// Register cluster discovery and monitoring handlers / 注册集群发现和监控处理器
 	a.executor.RegisterHandler(pb.CommandType_DISCOVER_CLUSTERS, a.handleDiscoverClustersCommand)
 	a.executor.RegisterHandler(pb.CommandType_UPDATE_MONITOR_CONFIG, a.handleUpdateMonitorConfigCommand)
 	a.executor.RegisterHandler(pb.CommandType_REMOVE_INSTALL_DIR, a.handleRemoveInstallDirCommand)
 
-	// Initialize plugin manager and register plugin handlers / 初始化插件管理器并注册插件处理器
 	executor.InitPluginManager(a.config.SeaTunnel.InstallDir)
 	if manager := executor.GetPluginManager(); manager != nil {
 		manager.SetTempDir(filepath.Join(a.config.SeaTunnel.EffectivePackageDir(), ".tmp", "plugins"))
 	}
 	executor.RegisterPluginHandlers(a.executor)
 
-	// Register package transfer handlers / 注册安装包传输处理器
 	executor.RegisterPackageHandlers(a.executor)
 
-	// Register config handlers / 注册配置处理器
 	configHandlers := executor.NewConfigHandlers()
 	configHandlers.RegisterHandlers(a.executor)
 
 	logger.InfoF(ctx, "Registered %d command handlers", len(a.executor.GetRegisteredTypes()))
 }
 
-// Command handler implementations / 命令处理器实现
-
 func (a *Agent) handlePrecheckCommand(ctx context.Context, cmd *pb.CommandRequest, reporter executor.ProgressReporter) (*pb.CommandResponse, error) {
-	// Check if sub_command is specified for specific precheck operations
-	// 检查是否指定了 sub_command 用于特定的预检查操作
 	subCommand := cmd.Parameters["sub_command"]
 	if subCommand != "" && subCommand != "full" {
-		// Delegate to specific precheck handlers
-		// 委托给特定的预检查处理器
 		return executor.HandlePrecheckCommand(ctx, cmd, reporter)
 	}
 
 	reporter.Report(10, "Starting precheck...")
 
-	// Create precheck params from command parameters
-	// 从命令参数创建预检查参数
 	params := &installer.PrecheckParams{
 		InstallDir:     getParamString(cmd.Parameters, "install_dir", "/opt/seatunnel"),
 		MinMemoryMB:    int64(getParamInt(cmd.Parameters, "min_memory_mb", 4096)),
@@ -1228,7 +960,6 @@ func (a *Agent) handlePrecheckCommand(ctx context.Context, cmd *pb.CommandReques
 
 	reporter.Report(100, "Precheck completed")
 
-	// Format result as output / 将结果格式化为输出
 	output := formatPrecheckResult(result)
 	return executor.CreateSuccessResponse(cmd.CommandId, output), nil
 }
@@ -1236,8 +967,6 @@ func (a *Agent) handlePrecheckCommand(ctx context.Context, cmd *pb.CommandReques
 func (a *Agent) handleInstallCommand(ctx context.Context, cmd *pb.CommandRequest, reporter executor.ProgressReporter) (*pb.CommandResponse, error) {
 	reporter.Report(5, "Preparing installation...")
 
-	// Create install params from command parameters
-	// 从命令参数创建安装参数
 	version := getParamString(cmd.Parameters, "version", seatunnel.DefaultVersion())
 	installDir := getParamString(cmd.Parameters, "install_dir", seatunnel.DefaultInstallDir(version))
 	params := &installer.InstallParams{
@@ -1285,7 +1014,6 @@ func (a *Agent) handleInstallCommand(ctx context.Context, cmd *pb.CommandRequest
 		params.JobLogMode = installer.JobLogMode(strings.ToLower(jobLogMode))
 	}
 
-	// Parse JVM config / 解析 JVM 配置
 	jvmHybridHeap := getParamInt(cmd.Parameters, "jvm_hybrid_heap", 0)
 	jvmMasterHeap := getParamInt(cmd.Parameters, "jvm_master_heap", 0)
 	jvmWorkerHeap := getParamInt(cmd.Parameters, "jvm_worker_heap", 0)
@@ -1301,7 +1029,6 @@ func (a *Agent) handleInstallCommand(ctx context.Context, cmd *pb.CommandRequest
 		logger.InfoF(ctx, "[Install] JVM config not created (all values are 0)")
 	}
 
-	// Parse checkpoint config / 解析检查点配置
 	checkpointStorageType := getParamString(cmd.Parameters, "checkpoint_storage_type", "")
 	checkpointNamespace := getParamString(cmd.Parameters, "checkpoint_namespace", "")
 	if checkpointStorageType != "" {
@@ -1309,13 +1036,11 @@ func (a *Agent) handleInstallCommand(ctx context.Context, cmd *pb.CommandRequest
 			StorageType: installer.CheckpointStorageType(checkpointStorageType),
 			Namespace:   checkpointNamespace,
 		}
-		// HDFS config
 		hdfsHost := getParamString(cmd.Parameters, "checkpoint_hdfs_host", "")
 		if hdfsHost != "" {
 			params.Checkpoint.HDFSNameNodeHost = hdfsHost
 			params.Checkpoint.HDFSNameNodePort = getParamInt(cmd.Parameters, "checkpoint_hdfs_port", 8020)
 		}
-		// HDFS Kerberos config / HDFS Kerberos 配置
 		kerberosPrincipal := getParamString(cmd.Parameters, "checkpoint_kerberos_principal", "")
 		if kerberosPrincipal != "" {
 			params.Checkpoint.KerberosPrincipal = kerberosPrincipal
@@ -1324,7 +1049,6 @@ func (a *Agent) handleInstallCommand(ctx context.Context, cmd *pb.CommandRequest
 		if kerberosKeytabPath != "" {
 			params.Checkpoint.KerberosKeytabFilePath = kerberosKeytabPath
 		}
-		// HDFS HA config / HDFS HA 配置
 		hdfsHAEnabled := getParamString(cmd.Parameters, "checkpoint_hdfs_ha_enabled", "")
 		if hdfsHAEnabled == "true" {
 			params.Checkpoint.HDFSHAEnabled = true
@@ -1334,7 +1058,6 @@ func (a *Agent) handleInstallCommand(ctx context.Context, cmd *pb.CommandRequest
 			params.Checkpoint.HDFSNamenodeRPCAddress2 = getParamString(cmd.Parameters, "checkpoint_hdfs_namenode_rpc_address_2", "")
 			params.Checkpoint.HDFSFailoverProxyProvider = getParamString(cmd.Parameters, "checkpoint_hdfs_failover_proxy_provider", "")
 		}
-		// OSS/S3 config
 		storageEndpoint := getParamString(cmd.Parameters, "checkpoint_storage_endpoint", "")
 		storageBucket := getParamString(cmd.Parameters, "checkpoint_storage_bucket", "")
 		if storageEndpoint != "" || storageBucket != "" {
@@ -1348,7 +1071,6 @@ func (a *Agent) handleInstallCommand(ctx context.Context, cmd *pb.CommandRequest
 		logger.InfoF(ctx, "[Install] Checkpoint config created: type=%s, namespace=%s", checkpointStorageType, checkpointNamespace)
 	}
 
-	// Parse IMAP config / 解析 IMAP 配置
 	imapStorageType := getParamString(cmd.Parameters, "imap_storage_type", "")
 	imapNamespace := getParamString(cmd.Parameters, "imap_namespace", "")
 	if imapStorageType != "" {
@@ -1390,19 +1112,16 @@ func (a *Agent) handleInstallCommand(ctx context.Context, cmd *pb.CommandRequest
 		logger.InfoF(ctx, "[Install] IMAP config created: type=%s, namespace=%s", imapStorageType, imapNamespace)
 	}
 
-	// Parse master addresses / 解析 master 地址列表
 	masterAddressesStr := getParamString(cmd.Parameters, "master_addresses", "")
 	if masterAddressesStr != "" {
 		params.MasterAddresses = strings.Split(masterAddressesStr, ",")
 	}
 
-	// Parse worker addresses (for separated mode) / 解析 worker 地址列表（分离模式）
 	workerAddressesStr := getParamString(cmd.Parameters, "worker_addresses", "")
 	if workerAddressesStr != "" {
 		params.WorkerAddresses = strings.Split(workerAddressesStr, ",")
 	}
 
-	// Parse install mode / 解析安装模式
 	installMode := getParamString(cmd.Parameters, "install_mode", "online")
 	if installMode == "offline" {
 		params.Mode = installer.InstallModeOffline
@@ -1410,41 +1129,38 @@ func (a *Agent) handleInstallCommand(ctx context.Context, cmd *pb.CommandRequest
 		params.Mode = installer.InstallModeOnline
 	}
 
-	// Parse package path (from gRPC transfer or local) / 解析安装包路径（来自 gRPC 传输或本地）
 	packagePath := getParamString(cmd.Parameters, "package_path", "")
 	if packagePath != "" {
 		params.PackagePath = packagePath
-		params.Mode = installer.InstallModeOffline // Use offline mode when package path is provided
-		// Expected SHA256 of the transferred package, verified before extraction.
-		// 已传输安装包的期望 SHA256，解压前校验。
+		params.Mode = installer.InstallModeOffline
 		params.ExpectedChecksum = getParamString(cmd.Parameters, "package_checksum", "")
 	}
 
-	// Agent-local fallback package (no internet download) / Agent 本地兜底安装包（不从互联网下载）
 	params.PackageFileName = getParamString(cmd.Parameters, "package_file_name", "")
 	params.AgentLocalPackagePath = getParamString(cmd.Parameters, "agent_package_path", "")
 
-	// Parse mirror source / 解析镜像源
 	mirror := getParamString(cmd.Parameters, "mirror", "")
 	if mirror != "" {
 		params.Mirror = installer.MirrorSource(mirror)
 	}
 
-	// 将控制面下发的节点 JDK 写入安装上下文，确保安装期间拉起的 stx-java-proxy / 存储探测与 SeaTunnel 使用同一个 JDK。
-	// Attach the Control Plane's node JDK to the install context so stx-java-proxy and storage probes started during
-	// installation use the exact same JDK as SeaTunnel.
 	if javaHome := javaenv.NormalizeHome(getParamString(cmd.Parameters, javaenv.ParamJavaHome, "")); javaHome != "" {
 		ctx = javaenv.WithHome(ctx, javaHome)
 	}
 
-	// Create progress adapter / 创建进度适配器
+	ctx = logger.WithFields(ctx,
+		zap.String("command_id", cmd.CommandId),
+		zap.String("cluster_id", params.ClusterID),
+		zap.String("version", params.Version),
+		zap.String("role", string(params.NodeRole)),
+		zap.String("install_dir", params.InstallDir),
+	)
+
 	installReporter := &installerProgressAdapter{
 		reporter:  reporter,
 		commandID: cmd.CommandId,
 	}
 
-	// Use InstallStepByStep for complete installation including JVM configuration
-	// 使用 InstallStepByStep 进行完整安装，包括 JVM 配置
 	result, err := a.installerManager.InstallStepByStep(ctx, params, installReporter)
 	if err != nil {
 		return executor.CreateErrorResponse(cmd.CommandId, err.Error()), err
@@ -1485,8 +1201,6 @@ func (a *Agent) handleStartCommand(ctx context.Context, cmd *pb.CommandRequest, 
 			getParamInt(cmd.Parameters, "port", 0),
 			getParamString(cmd.Parameters, "jvm_opts", ""),
 			javaenv.NormalizeHome(getParamString(cmd.Parameters, javaenv.ParamJavaHome, "")),
-			// 控制面下发的资产基址；本地缺脚本/jar 时按此拉取（DEF-R2-1）。
-			// Asset base URL from Control Plane; used to pull script/jar when local copies are missing (DEF-R2-1).
 			getParamString(cmd.Parameters, "asset_base_url", ""),
 		)
 		if err != nil {
@@ -1509,19 +1223,11 @@ func (a *Agent) handleStartCommand(ctx context.Context, cmd *pb.CommandRequest, 
 		Role:       role,
 		ConfigDir:  getParamString(cmd.Parameters, "config_dir", ""),
 		LogDir:     getParamString(cmd.Parameters, "log_dir", ""),
-		// 节点 JDK 由控制面 cluster_nodes.java_home 下发；为空沿用原有 PATH java。
-		// The node JDK comes from the Control Plane's cluster_nodes.java_home; empty keeps the original PATH java.
-		JavaHome: javaenv.NormalizeHome(getParamString(cmd.Parameters, javaenv.ParamJavaHome, "")),
+		JavaHome:   javaenv.NormalizeHome(getParamString(cmd.Parameters, javaenv.ParamJavaHome, "")),
 	}
 
-	// 自动重启只负责之后的崩溃拉起。START 必须立刻把进程拉起来并登记真实 PID，
-	// 不能用 PID=0 注册再等 restarter 把“崩溃”当成启动（那会空等默认重启间隔）。
-	// Auto-restart only covers later crashes. START must launch the process now and track the real PID;
-	// registering PID=0 and waiting for the restarter to treat it as a crash inserts the default restart delay.
 	err := a.processManager.StartProcess(ctx, processName, params)
 	if err != nil {
-		// 已在运行视为启动成功（幂等），避免批量 start 把健康节点打成失败。
-		// Treat already-running as a successful start (idempotent) so batch start does not fail healthy nodes.
 		if errors.Is(err, process.ErrProcessAlreadyRunning) {
 			logger.InfoF(ctx, "[Agent] Process already running, treating start as success: %s", processName)
 			if info, statusErr := a.processManager.GetStatus(ctx, processName); statusErr == nil && info.PID > 0 {
@@ -1542,11 +1248,6 @@ func (a *Agent) handleStartCommand(ctx context.Context, cmd *pb.CommandRequest, 
 		if a.autoRestarter.IsEnabled() {
 			a.autoRestarter.ResetRestartCount(processName)
 		}
-		// START 不一定伴随 UPDATE_MONITOR_CONFIG 推送（新建/注册集群直接下发 START），
-		// 需要在这里同步诊断扫描目标，否则新集群进程进不了错误中心。
-		// START is not always followed by an UPDATE_MONITOR_CONFIG push (cluster create/register
-		// issues START directly), so sync diagnostics targets here or the new process never
-		// reaches the error center.
 		a.updateDiagnosticsTargets(ctx)
 		logger.InfoF(ctx, "[Agent] Process started and tracked: %s (PID: %d)", processName, info.PID)
 	}
@@ -1585,8 +1286,6 @@ func (a *Agent) handleStopCommand(ctx context.Context, cmd *pb.CommandRequest, r
 		Role:       role,
 	}
 
-	// 无论是否开启自动拉起，都先标手动停止，避免监控把计划内 stop 报成 crash。
-	// Always mark manual stop (even when auto-restart is off) so monitors never report an intentional stop as a crash.
 	a.processMonitor.MarkManuallyStopped(processName)
 
 	err := a.processManager.StopProcess(ctx, processName, stopParams)
@@ -1595,7 +1294,6 @@ func (a *Agent) handleStopCommand(ctx context.Context, cmd *pb.CommandRequest, r
 		return executor.CreateErrorResponse(cmd.CommandId, err.Error()), err
 	}
 
-	// Untrack the process / 取消跟踪进程
 	a.processMonitor.UntrackProcess(processName)
 
 	reporter.Report(100, "Process stopped")
@@ -1646,44 +1344,30 @@ func (a *Agent) handleRestartCommand(ctx context.Context, cmd *pb.CommandRequest
 		Role:       role,
 	}
 
-	// 先标手动停止，避免计划内重启的 stop 窗口被监控报成 crash。
-	// Mark manual stop first so the intentional restart stop window is not reported as a crash.
 	a.processMonitor.MarkManuallyStopped(processName)
 
-	// Check if auto-restart is enabled to avoid conflict
-	// 检查是否启用了自动重启以避免冲突
 	if a.autoRestarter.IsEnabled() {
-		// Auto-restart enabled: stop process, then set PID=0 to let auto-restarter handle the start
-		// 自动重启已启用：停止进程，然后设置 PID=0 让自动重启器处理启动
 		err := a.processManager.StopProcess(ctx, processName, stopParams)
 		if err != nil {
 			a.processMonitor.ClearManuallyStopped(processName)
 			return executor.CreateErrorResponse(cmd.CommandId, err.Error()), err
 		}
 
-		// Register process with PID=0, auto-restarter will start it
-		// 用 PID=0 注册进程，自动重启器会启动它
 		a.processMonitor.TrackProcessSilent(processName, 0, installDir, role, startParams)
 		a.processMonitor.SetProcessClusterID(processName, clusterID)
 		a.processMonitor.SetProcessOriginAttribution(processName, cmd.CommandId, getParamString(cmd.Parameters, "request_id", ""))
 		a.autoRestarter.ResetRestartCount(processName)
-		// 新增/替换跟踪后同步诊断目标，与 START 同理，保证错误中心覆盖重启中的进程。
-		// Sync diagnostics targets after tracking changes, same as START, so the error center
-		// keeps covering the process being restarted.
 		a.updateDiagnosticsTargets(ctx)
 		logger.InfoF(ctx, "[Agent] Process stopped, registered for auto-restart: %s", processName)
 		reporter.Report(100, "Process stopped, auto-restart will start it")
 		return executor.CreateSuccessResponse(cmd.CommandId, fmt.Sprintf("Process stopped, auto-restart will start it (role: %s)", role)), nil
 	}
 
-	// Auto-restart disabled: restart process directly
-	// 自动重启已禁用：直接重启进程
 	err := a.processManager.RestartProcess(ctx, processName, startParams, stopParams)
 	if err != nil {
 		return executor.CreateErrorResponse(cmd.CommandId, err.Error()), err
 	}
 
-	// Update tracking with new PID / 使用新 PID 更新跟踪
 	if info, err := a.processManager.GetStatus(ctx, processName); err == nil && info.PID > 0 {
 		a.processMonitor.TrackProcess(processName, info.PID, installDir, role, startParams)
 		a.processMonitor.SetProcessClusterID(processName, clusterID)
@@ -1715,8 +1399,6 @@ func (a *Agent) handleStatusCommand(ctx context.Context, cmd *pb.CommandRequest,
 
 	info, err := a.processManager.GetStatus(ctx, processName)
 	if err != nil {
-		// Process not found is not an error, just return status
-		// 进程未找到不是错误，只返回状态
 		return executor.CreateSuccessResponse(cmd.CommandId, fmt.Sprintf("Process not found: %s", processName)), nil
 	}
 
@@ -1732,11 +1414,6 @@ func isSTXJavaProxyServiceCommand(params map[string]string) bool {
 	return service == "stx_java_proxy" || target == "stx_java_proxy"
 }
 
-// stxJavaProxyCommandContext 把命令里的 port 参数放进 ctx：Start/Restart 已用作 preferredPort，
-// Stop/Status 同样按集群配置端口精确探测，避免落到默认端口串到其他集群实例。
-// stxJavaProxyCommandContext injects the command's port into ctx: Start/Restart already use it
-// as preferredPort; Stop/Status probe the cluster-configured port too so they never fall back
-// to the default port and cross into another cluster's instance.
 func stxJavaProxyCommandContext(ctx context.Context, params map[string]string) context.Context {
 	if port := getParamInt(params, "port", 0); port > 0 {
 		return installer.ContextWithSTXJavaProxyPort(ctx, port)
@@ -1774,39 +1451,23 @@ func (a *Agent) handleCollectLogsCommand(ctx context.Context, cmd *pb.CommandReq
 	startTimeRaw := getParamString(cmd.Parameters, "start_time", "")
 	endTimeRaw := getParamString(cmd.Parameters, "end_time", "")
 
-	// If date is specified, try to find the dated log file
-	// 如果指定了日期，尝试查找带日期的日志文件
 	actualLogFile := logFile
 	if date != "" {
-		// Try common rolling log patterns / 尝试常见的滚动日志模式
-		// Pattern 1: seatunnel-engine-master.log.2025-12-18
-		// Pattern 2: seatunnel-engine-worker.log.2025-11-12-1 (with sequence number)
-		// User may input full suffix like "2025-11-12-1" directly
-		// 用户可能直接输入完整后缀如 "2025-11-12-1"
 		datedFile := logFile + "." + date
 		if _, err := os.Stat(datedFile); err == nil {
 			actualLogFile = datedFile
 		} else {
-			// Try glob pattern to find matching files / 尝试 glob 模式查找匹配文件
-			// This handles cases like user input "2025-11-12" and we find "2025-11-12-1"
-			// 这处理用户输入 "2025-11-12" 而我们找到 "2025-11-12-1" 的情况
 			matches, _ := filepath.Glob(logFile + "." + date + "*")
 			if len(matches) > 0 {
-				// Use the first match (or latest if multiple)
-				// 使用第一个匹配（如果有多个则使用最新的）
 				actualLogFile = matches[len(matches)-1]
 			} else {
-				// Still not found, keep the dated file path for error message
-				// 仍未找到，保留带日期的文件路径用于错误消息
 				actualLogFile = datedFile
 			}
 		}
 	}
 
 	fileInfo, statErr := os.Stat(actualLogFile)
-	// Check if file exists / 检查文件是否存在
 	if os.IsNotExist(statErr) {
-		// List available log files / 列出可用的日志文件
 		dir := filepath.Dir(logFile)
 		base := filepath.Base(logFile)
 		files, _ := filepath.Glob(filepath.Join(dir, base+"*"))
@@ -1991,7 +1652,6 @@ func (a *Agent) handleCollectLogsCommand(ctx context.Context, cmd *pb.CommandReq
 		return executor.CreateErrorResponse(cmd.CommandId, fmt.Sprintf("Failed to read log file: %v", err)), nil
 	}
 
-	// Apply filter if specified / 如果指定了过滤器则应用
 	if filter != "" {
 		filteredLines := []string{}
 		for _, line := range strings.Split(string(output), "\n") {
@@ -2126,8 +1786,6 @@ func (a *Agent) handleJVMDumpCommand(ctx context.Context, cmd *pb.CommandRequest
 	return executor.CreateSuccessResponse(cmd.CommandId, payload), nil
 }
 
-// readLastNLines reads the last N lines from a file
-// readLastNLines 从文件中读取最后 N 行
 func readLastNLines(filename string, n int) ([]byte, error) {
 	content, err := os.ReadFile(filename)
 	if err != nil {
@@ -2141,8 +1799,6 @@ func readLastNLines(filename string, n int) ([]byte, error) {
 	return []byte(strings.Join(lines[startIdx:], "\n")), nil
 }
 
-// readFirstNLines reads the first N lines from a file
-// readFirstNLines 从文件中读取前 N 行
 func readFirstNLines(filename string, n int) ([]byte, error) {
 	content, err := os.ReadFile(filename)
 	if err != nil {
@@ -2155,10 +1811,6 @@ func readFirstNLines(filename string, n int) ([]byte, error) {
 	return []byte(strings.Join(lines, "\n")), nil
 }
 
-// Shutdown gracefully stops the Agent service
-// Shutdown 优雅地停止 Agent 服务
-// Requirements 1.6: Graceful shutdown - complete running tasks, send offline notification, close connections
-// 需求 1.6：优雅关闭 - 完成正在执行的任务、发送下线通知、关闭连接
 func (a *Agent) Shutdown() {
 	a.mu.Lock()
 	if !a.running {
@@ -2174,53 +1826,31 @@ func (a *Agent) Shutdown() {
 	logger.InfoF(ctx, "  正在关闭 Agent 服务...")
 	logger.InfoF(ctx, "========================================")
 
-	// Step 1: Stop accepting new commands
-	// 步骤 1：停止接受新命令
 	logger.InfoF(ctx, "[1/6] Stopping command acceptance...")
 
-	// Step 2: Stop process monitor / 停止进程监控器
 	logger.InfoF(ctx, "[2/6] Stopping process monitor...")
 	if err := a.processMonitor.Stop(); err != nil {
 		logger.WarnF(ctx, "Warning: Error stopping process monitor: %v", err)
 	}
 
-	// Step 3: Stop event reporter / 停止事件上报器
 	logger.InfoF(ctx, "[3/6] Stopping event reporter...")
 	a.eventReporter.Stop()
 
-	// Step 4: Wait for running tasks to complete (with timeout)
-	// 步骤 4：等待运行中的任务完成（带超时）
 	logger.InfoF(ctx, "[4/6] Waiting for running tasks...")
-	// Note: The executor handles task completion internally
-	// 注意：执行器内部处理任务完成
 
-	// Step 5: Keep SeaTunnel processes running (do NOT stop them)
-	// 步骤 5：保持 SeaTunnel 进程运行（不停止它们）
-	// Agent restart should not affect running SeaTunnel processes
-	// Agent 重启不应影响正在运行的 SeaTunnel 进程
 	logger.InfoF(ctx, "[5/6] Keeping SeaTunnel processes running...")
-	// Note: We intentionally do NOT call processManager.StopAll() here
-	// 注意：我们故意不在这里调用 processManager.StopAll()
 
-	// Stop process manager (just cleanup internal state, not the processes)
-	// 停止进程管理器（只清理内部状态，不停止进程）
 	if err := a.processManager.Stop(); err != nil {
 		logger.WarnF(ctx, "Warning: Error stopping process manager: %v", err)
 	}
 
-	// Step 6: Close gRPC connection
-	// 步骤 6：关闭 gRPC 连接
 	logger.InfoF(ctx, "[6/6] Closing connections...")
 	if err := a.grpcClient.Disconnect(); err != nil {
 		logger.WarnF(ctx, "Warning: Error disconnecting: %v", err)
 	}
 
-	// Cancel main context to stop all goroutines
-	// 取消主上下文以停止所有 goroutine
 	a.cancel()
 
-	// Wait for all goroutines to finish (with timeout)
-	// 等待所有 goroutine 完成（带超时）
 	done := make(chan struct{})
 	go func() {
 		a.wg.Wait()
@@ -2240,10 +1870,6 @@ func (a *Agent) Shutdown() {
 	logger.InfoF(ctx, "========================================")
 }
 
-// Helper functions / 辅助函数
-
-// getParamString gets a string parameter with default value
-// getParamString 获取字符串参数，带默认值
 func getParamString(params map[string]string, key, defaultValue string) string {
 	if v, ok := params[key]; ok && v != "" {
 		return v
@@ -2251,8 +1877,6 @@ func getParamString(params map[string]string, key, defaultValue string) string {
 	return defaultValue
 }
 
-// getParamInt gets an integer parameter with default value
-// getParamInt 获取整数参数，带默认值
 func getParamInt(params map[string]string, key string, defaultValue int) int {
 	if v, ok := params[key]; ok && v != "" {
 		var result int
@@ -2263,8 +1887,6 @@ func getParamInt(params map[string]string, key string, defaultValue int) int {
 	return defaultValue
 }
 
-// getParamBool gets a boolean parameter with default value
-// getParamBool 获取布尔参数，带默认值
 func getParamBool(params map[string]string, key string, defaultValue bool) bool {
 	if v, ok := params[key]; ok {
 		return v == "true" || v == "1" || v == "yes"
@@ -2272,18 +1894,10 @@ func getParamBool(params map[string]string, key string, defaultValue bool) bool 
 	return defaultValue
 }
 
-// getParamIntSlice gets an integer slice parameter with default value
-// getParamIntSlice 获取整数切片参数，带默认值
 func getParamIntSlice(params map[string]string, key string, defaultValue []int) []int {
-	// For simplicity, return default value
-	// 为简单起见，返回默认值
-	// TODO: Implement parsing of comma-separated integers
-	// TODO: 实现逗号分隔整数的解析
 	return defaultValue
 }
 
-// formatPrecheckResult formats precheck result as string
-// formatPrecheckResult 将预检查结果格式化为字符串
 func formatPrecheckResult(result *installer.PrecheckResult) string {
 	var sb string
 	sb = "Precheck Results"
@@ -2311,8 +1925,6 @@ func formatPrecheckResult(result *installer.PrecheckResult) string {
 	return sb
 }
 
-// installerProgressAdapter adapts installer.ProgressReporter to executor.ProgressReporter
-// installerProgressAdapter 将 installer.ProgressReporter 适配到 executor.ProgressReporter
 type installerProgressAdapter struct {
 	reporter  executor.ProgressReporter
 	commandID string
@@ -2338,8 +1950,6 @@ func (a *installerProgressAdapter) ReportStepSkipped(step installer.InstallStep,
 	return a.reporter.Report(0, fmt.Sprintf("Skipped step: %s - %s", step, reason))
 }
 
-// rootCmd is the root command for the Agent CLI
-// rootCmd 是 Agent CLI 的根命令
 var rootCmd = &cobra.Command{
 	Use:   "stx-agent",
 	Short: "STX Agent - Node daemon for SeaTunnel cluster management",
@@ -2355,8 +1965,6 @@ It communicates with the Control Plane via gRPC to:
 	RunE: runAgent,
 }
 
-// versionCmd shows version information
-// versionCmd 显示版本信息
 var versionCmd = &cobra.Command{
 	Use:   "version",
 	Short: "Print version information",
@@ -2366,14 +1974,11 @@ var versionCmd = &cobra.Command{
 			"STX Agent\n  Version:    %s\n  Git Commit: %s\n  Build Time: %s\n  Go Version: %s\n  OS/Arch:    %s/%s\n",
 			stxversion.Version, stxversion.GitCommit, stxversion.BuildTime, runtime.Version(), runtime.GOOS, runtime.GOARCH,
 		)
-		// 同时打印到控制台和写入日志，保持 CLI 体验又统一日志出口
 		fmt.Print(msg)
 		logger.InfoF(ctx, "%s", strings.TrimSpace(msg))
 	},
 }
 
-// configFile is the path to the configuration file
-// configFile 是配置文件的路径
 var (
 	configFile string
 	hostIDFlag uint64
@@ -2381,29 +1986,19 @@ var (
 )
 
 func init() {
-	// Add flags to root command
-	// 向根命令添加标志
 	rootCmd.PersistentFlags().StringVarP(&configFile, "config", "c", "", "config file path (default: /etc/stx-agent/config.yaml)")
 	rootCmd.PersistentFlags().Uint64Var(&hostIDFlag, "host-id", 0, "pre-assigned host ID from Control Plane")
 	rootCmd.PersistentFlags().StringVar(&ipFlag, "ip", "", "manually override outbound IP")
 
-	// Add subcommands
-	// 添加子命令
 	rootCmd.AddCommand(versionCmd)
 }
 
-// runAgent is the main entry point for the Agent service
-// runAgent 是 Agent 服务的主入口点
 func runAgent(cmd *cobra.Command, args []string) error {
-	// Load configuration
-	// 加载配置
 	cfg, err := config.Load(configFile)
 	if err != nil {
 		return fmt.Errorf("failed to load config: %w", err)
 	}
 
-	// Apply CLI overrides if provided
-	// 如果提供了命令行覆盖参数，则应用
 	if hostIDFlag > 0 {
 		cfg.Agent.HostID = hostIDFlag
 	}
@@ -2411,28 +2006,19 @@ func runAgent(cmd *cobra.Command, args []string) error {
 		cfg.Agent.IP = ipFlag
 	}
 
-	// Validate configuration
-	// 验证配置
 	if err := cfg.Validate(); err != nil {
 		return fmt.Errorf("invalid config: %w", err)
 	}
 
-	// 初始化 Agent 日志（同时输出到控制台和文件）
 	if err := logger.Init(cfg); err != nil {
 		return fmt.Errorf("failed to init logger: %w", err)
 	}
 
-	// Create agent
-	// 创建 Agent
 	agent := NewAgent(cfg)
 
-	// Setup signal handling for graceful shutdown
-	// 设置信号处理以实现优雅关闭
 	sigChan := make(chan os.Signal, 1)
 	signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 
-	// Run agent in goroutine
-	// 在 goroutine 中运行 Agent
 	errChan := make(chan error, 1)
 	startFailed := make(chan struct{})
 	go func() {
@@ -2443,9 +2029,6 @@ func runAgent(cmd *cobra.Command, args []string) error {
 		errChan <- err
 	}()
 
-	// 自升级后的试运行：注册超时或启动失败则恢复备份并以旧版本重启。
-	// Trial after a self-upgrade: restore the backup and restart as the old version when
-	// registration times out or startup fails.
 	if trial := selfupdate.TrialFromEnv(); trial != nil {
 		logger.InfoF(context.Background(), "[SelfUpdate] Trial run after upgrade from %s (timeout %s)", trial.FromVersion, trial.Timeout)
 		trialDone := make(chan bool, 1)
@@ -2454,8 +2037,6 @@ func runAgent(cmd *cobra.Command, args []string) error {
 				logger.ErrorF(context.Background(), "[SelfUpdate] Rolling back to previous binary: %s, rollback error: %v", reason, err)
 			})
 		}()
-		// 启动失败时等待回滚 exec 完成（成功 exec 不会返回）。
-		// On startup failure wait for the rollback exec (a successful exec never returns).
 		defer func() {
 			select {
 			case <-startFailed:
@@ -2465,8 +2046,6 @@ func runAgent(cmd *cobra.Command, args []string) error {
 		}()
 	}
 
-	// Wait for signal or error
-	// 等待信号或错误
 	select {
 	case sig := <-sigChan:
 		ctx := context.Background()
@@ -2488,10 +2067,6 @@ func main() {
 	}
 }
 
-// isNotFoundError checks if the error indicates agent not found on Control Plane
-// isNotFoundError 检查错误是否表示 Agent 在 Control Plane 上未找到
-// This typically happens when Control Plane restarts and loses in-memory agent state
-// 这通常发生在 Control Plane 重启并丢失内存中的 Agent 状态时
 func isNotFoundError(err error) bool {
 	if err == nil {
 		return false
@@ -2503,21 +2078,13 @@ func isNotFoundError(err error) bool {
 		strings.Contains(errStr, "re-register")
 }
 
-// isUnimplementedError 检查错误是否为 RPC 未实现（旧控制面没有该方法）。
-// isUnimplementedError reports whether the error is an unimplemented RPC (the control
-// plane predates the method).
 func isUnimplementedError(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "Unimplemented")
 }
 
-// handleDiscoverClustersCommand handles the DISCOVER_CLUSTERS command (simplified)
-// handleDiscoverClustersCommand 处理 DISCOVER_CLUSTERS 命令（简化版）
-// Only scans for running SeaTunnel processes, returns PID, role, install_dir
-// 只扫描运行中的 SeaTunnel 进程，返回 PID、角色、安装目录
 func (a *Agent) handleDiscoverClustersCommand(ctx context.Context, cmd *pb.CommandRequest, reporter executor.ProgressReporter) (*pb.CommandResponse, error) {
 	reporter.Report(10, "Scanning for SeaTunnel processes...")
 
-	// Use simplified process discovery / 使用简化的进程发现
 	processDiscovery := discovery.NewProcessDiscovery()
 	processes, err := processDiscovery.DiscoverProcesses()
 	if err != nil {
@@ -2526,8 +2093,6 @@ func (a *Agent) handleDiscoverClustersCommand(ctx context.Context, cmd *pb.Comma
 
 	reporter.Report(80, fmt.Sprintf("Found %d process(es)", len(processes)))
 
-	// Format output as JSON for easier parsing / 格式化输出为 JSON 以便于解析
-	// 包含所有发现的字段：PID、角色、安装目录、版本、hazelcast端口、api端口、集群标识 / Include all discovered fields: PID, role, install_dir, version, hazelcast_port, api_port, cluster_name
 	type ProcessInfo struct {
 		PID           int    `json:"pid"`
 		Role          string `json:"role"`
@@ -2590,14 +2155,9 @@ func (a *Agent) updateDiagnosticsTargets(ctx context.Context) {
 	logger.InfoF(ctx, "[Diagnostics] Updated %d scan targets", len(targets))
 }
 
-// handleUpdateMonitorConfigCommand handles the UPDATE_MONITOR_CONFIG command
-// handleUpdateMonitorConfigCommand 处理 UPDATE_MONITOR_CONFIG 命令
-// Requirements 5.5: Apply new config immediately without restart
-// 需求 5.5：立即应用新配置，无需重启
 func (a *Agent) handleUpdateMonitorConfigCommand(ctx context.Context, cmd *pb.CommandRequest, reporter executor.ProgressReporter) (*pb.CommandResponse, error) {
 	reporter.Report(10, "Updating monitor config...")
 
-	// Parse config from parameters / 从参数解析配置
 	autoMonitorEnabled := getParamBool(cmd.Parameters, "auto_monitor", true)
 	autoRestartEnabled := getParamBool(cmd.Parameters, "auto_restart", true)
 	clusterID := strings.TrimSpace(getParamString(cmd.Parameters, "cluster_id", ""))
@@ -2610,16 +2170,12 @@ func (a *Agent) handleUpdateMonitorConfigCommand(ctx context.Context, cmd *pb.Co
 		CooldownPeriod: time.Duration(getParamInt(cmd.Parameters, "cooldown_period", 1800)) * time.Second,
 	}
 
-	// Update auto restarter config / 更新自动重启器配置
 	a.autoRestarter.UpdateConfig(config)
 
-	// Update process monitor interval if specified / 如果指定则更新进程监控间隔
 	if monitorInterval := getParamInt(cmd.Parameters, "monitor_interval", 0); monitorInterval > 0 {
 		a.processMonitor.SetMonitorInterval(time.Duration(monitorInterval) * time.Second)
 	}
 
-	// If auto-monitor is disabled, untrack all processes immediately.
-	// 如果禁用了自动监控，静默取消跟踪所有进程（不发送事件，因为进程仍在运行）
 	if !autoMonitorEnabled {
 		trackedProcesses := a.processMonitor.GetAllTrackedProcesses()
 		for _, proc := range trackedProcesses {
@@ -2634,8 +2190,6 @@ func (a *Agent) handleUpdateMonitorConfigCommand(ctx context.Context, cmd *pb.Co
 		return executor.CreateSuccessResponse(cmd.CommandId, "Monitor config updated, auto-monitor disabled"), nil
 	}
 
-	// Parse and track processes from Control Plane.
-	// 解析并跟踪来自 Control Plane 的受管进程。
 	if trackedProcessesJSON != "" {
 		var trackedProcesses []struct {
 			PID        int    `json:"pid"`
@@ -2643,8 +2197,7 @@ func (a *Agent) handleUpdateMonitorConfigCommand(ctx context.Context, cmd *pb.Co
 			ClusterID  uint   `json:"cluster_id"`
 			InstallDir string `json:"install_dir"`
 			Role       string `json:"role"`
-			// JavaHome 是节点配置的 JDK，自动拉起时继续使用。/ JavaHome is the node's configured JDK, reused by auto-restart.
-			JavaHome string `json:"java_home"`
+			JavaHome   string `json:"java_home"`
 		}
 		if err := json.Unmarshal([]byte(trackedProcessesJSON), &trackedProcesses); err != nil {
 			logger.ErrorF(ctx, "[Agent] Failed to parse tracked_processes: %v", err)
@@ -2676,7 +2229,6 @@ func (a *Agent) handleUpdateMonitorConfigCommand(ctx context.Context, cmd *pb.Co
 					processClusterID = clusterID
 				}
 				resolvedPID := a.resolveMonitorProcessPID(ctx, processName, proc.PID, proc.InstallDir, proc.Role)
-				// Create start params for potential restart / 创建启动参数用于可能的重启
 				startParams := &process.StartParams{
 					InstallDir: proc.InstallDir,
 					Role:       proc.Role,
@@ -2703,8 +2255,6 @@ func (a *Agent) handleUpdateMonitorConfigCommand(ctx context.Context, cmd *pb.Co
 	return executor.CreateSuccessResponse(cmd.CommandId, "Monitor config updated successfully"), nil
 }
 
-// resolveMonitorProcessPID 核对控制面下发的 PID，并优先保留 Agent 已确认的本地 PID。
-// resolveMonitorProcessPID verifies the Control Plane PID and prefers a locally verified PID already tracked by the Agent.
 func (a *Agent) resolveMonitorProcessPID(ctx context.Context, processName string, configuredPID int, installDir, role string) int {
 	candidates := make([]int, 0, 2)
 	if existing := a.processMonitor.GetTrackedProcess(processName); existing != nil && existing.PID > 0 {
@@ -2717,8 +2267,6 @@ func (a *Agent) resolveMonitorProcessPID(ctx context.Context, processName string
 	for _, pid := range candidates {
 		matched, err := a.matchSeaTunnelProcess(ctx, pid, installDir, role)
 		if err != nil {
-			// 无法读取系统进程时保留候选 PID，避免监控抖动触发重复启动。
-			// Keep the candidate PID when process inspection fails to avoid a duplicate start caused by monitoring jitter.
 			logger.WarnF(ctx, "[Agent] Failed to verify monitored PID %d for %s: %v", pid, processName, err)
 			return pid
 		}
@@ -2739,8 +2287,6 @@ func (a *Agent) resolveMonitorProcessPID(ctx context.Context, processName string
 	return 0
 }
 
-// handleRemoveInstallDirCommand handles the REMOVE_INSTALL_DIR command (force delete: remove install directory on host).
-// handleRemoveInstallDirCommand 处理 REMOVE_INSTALL_DIR 命令（强制删除：删除主机上的安装目录）。
 func (a *Agent) handleRemoveInstallDirCommand(ctx context.Context, cmd *pb.CommandRequest, reporter executor.ProgressReporter) (*pb.CommandResponse, error) {
 	reporter.Report(10, "Removing install directory...")
 
@@ -2760,8 +2306,6 @@ func (a *Agent) handleRemoveInstallDirCommand(ctx context.Context, cmd *pb.Comma
 	return executor.CreateSuccessResponse(cmd.CommandId, fmt.Sprintf("Install directory removed: %s", removedDir)), nil
 }
 
-// isProcessAlive checks if a process with the given PID is alive
-// isProcessAlive 检查给定 PID 的进程是否存活
 func isProcessAlive(pid int) bool {
 	if pid <= 0 {
 		return false
@@ -2772,14 +2316,11 @@ func isProcessAlive(pid int) bool {
 		return false
 	}
 
-	// On Unix, FindProcess always succeeds, so we need to send signal 0 to check
-	// 在 Unix 上，FindProcess 总是成功，所以我们需要发送信号 0 来检查
 	if runtime.GOOS != "windows" {
 		err = process.Signal(syscall.Signal(0))
 		return err == nil
 	}
 
-	// On Windows, use tasklist / 在 Windows 上使用 tasklist
 	cmd := exec.Command("tasklist", "/FI", fmt.Sprintf("PID eq %d", pid), "/NH")
 	output, err := cmd.Output()
 	if err != nil {
@@ -2788,8 +2329,6 @@ func isProcessAlive(pid int) bool {
 	return strings.Contains(string(output), strconv.Itoa(pid))
 }
 
-// getProcessMetrics gets CPU and memory usage for a process
-// getProcessMetrics 获取进程的 CPU 和内存使用率
 func getProcessMetrics(pid int) (cpuUsage float64, memoryUsage int64) {
 	if pid <= 0 {
 		return 0, 0
@@ -2797,8 +2336,6 @@ func getProcessMetrics(pid int) (cpuUsage float64, memoryUsage int64) {
 
 	switch runtime.GOOS {
 	case "linux":
-		// Read /proc/[pid]/statm for memory info
-		// 读取 /proc/[pid]/statm 获取内存信息
 		statmPath := fmt.Sprintf("/proc/%d/statm", pid)
 		statmData, err := os.ReadFile(statmPath)
 		if err != nil {
@@ -2806,8 +2343,6 @@ func getProcessMetrics(pid int) (cpuUsage float64, memoryUsage int64) {
 		}
 		statmFields := strings.Fields(string(statmData))
 		if len(statmFields) >= 2 {
-			// RSS is in pages, convert to bytes (assuming 4KB pages)
-			// RSS 以页为单位，转换为字节（假设 4KB 页）
 			rss, _ := strconv.ParseInt(statmFields[1], 10, 64)
 			memoryUsage = rss * 4096
 		}

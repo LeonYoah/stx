@@ -25,7 +25,12 @@
 package router
 
 import (
+	"crypto/rand"
+	"encoding/hex"
+	"net/http"
+	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/LeonYoah/stx/internal/logger"
@@ -33,52 +38,124 @@ import (
 	"github.com/LeonYoah/stx/internal/pkg/locale"
 	"github.com/gin-gonic/gin"
 	"go.opentelemetry.io/otel/codes"
-	"go.opentelemetry.io/otel/trace"
+	"go.uber.org/zap"
 )
+
+const slowHTTPRequestThreshold = time.Second
+
+var sensitiveQueryKeys = map[string]struct{}{
+	"token":         {},
+	"access_token":  {},
+	"refresh_token": {},
+	"password":      {},
+	"secret":        {},
+	"client_secret": {},
+	"code":          {},
+}
 
 func loggerMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		// 初始化 Trace
-		ctx, span := otel_trace.Start(c.Request.Context(), "LoggerMiddleware")
-		defer span.End()
-
-		// 开始计时
-		start := time.Now()
-
-		// 记录请求路径和 Query
-		requestPath := c.Request.URL.Path
-		path := requestPath
-		raw := c.Request.URL.RawQuery
-		if raw != "" {
-			path = path + "?" + raw
+		reqID := strings.TrimSpace(c.GetHeader("X-Request-ID"))
+		if reqID == "" {
+			reqID = newShortRequestID()
 		}
+		c.Header("X-Request-ID", reqID)
 
-		// 执行请求
+		ctx := logger.WithRequestID(c.Request.Context(), reqID)
+		ctx, span := otel_trace.Start(ctx, "LoggerMiddleware")
+		defer span.End()
+		c.Request = c.Request.WithContext(ctx)
+
+		start := time.Now()
+		method := c.Request.Method
+		requestPath := c.Request.URL.Path
+		rawQuery := c.Request.URL.RawQuery
+
 		c.Next()
 
-		// 停止计时
-		end := time.Now()
-		latency := end.Sub(start)
+		latency := time.Since(start)
+		statusCode := c.Writer.Status()
+		respBytes := c.Writer.Size()
+		if respBytes < 0 {
+			respBytes = 0
+		}
 
-		logger.InfoF(
-			ctx,
-			"[LoggerMiddleware] %s %s\nStartTime: %s\nEndTime: %s\nLatency: %d\nClientIP: %s\nResponse: %d %d",
-			c.Request.Method,
-			path,
-			start.Format(time.RFC3339),
-			end.Format(time.RFC3339),
-			latency.Milliseconds(),
-			c.ClientIP(),
-			c.Writer.Status(),
-			c.Writer.Size(),
+		fields := make([]zap.Field, 0, 8)
+		fields = append(fields,
+			zap.String("method", method),
+			zap.String("path", requestPath),
 		)
+		if rawQuery != "" {
+			fields = append(fields, zap.String("query", redactQueryString(rawQuery)))
+		}
+		fields = append(fields,
+			zap.Int("status", statusCode),
+			zap.Duration("latency", latency),
+			zap.Int("bytes", respBytes),
+			zap.String("ip", c.ClientIP()),
+		)
+		if len(c.Errors) > 0 {
+			fields = append(fields, zap.String("error", strings.TrimSpace(c.Errors.ByType(gin.ErrorTypePrivate).String())))
+		}
 
-		// 设置 Span 状态
-		if c.Writer.Status() >= 400 {
-			span := trace.SpanFromContext(ctx)
-			span.SetStatus(codes.Error, strconv.Itoa(c.Writer.Status()))
+		if statusCode >= 400 {
+			span.SetStatus(codes.Error, strconv.Itoa(statusCode))
+		}
+
+		switch {
+		case statusCode >= http.StatusInternalServerError:
+			logger.Error(c.Request.Context(), "http request", fields...)
+		case statusCode >= http.StatusBadRequest:
+			logger.Warn(c.Request.Context(), "http request", fields...)
+		case latency >= slowHTTPRequestThreshold:
+			logger.Warn(c.Request.Context(), "http slow request", fields...)
+		case isReadOnlyHTTPMethod(method):
+			logger.Debug(c.Request.Context(), "http request", fields...)
+		default:
+			logger.Info(c.Request.Context(), "http request", fields...)
 		}
 	}
+}
+
+func isReadOnlyHTTPMethod(method string) bool {
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
+		return true
+	default:
+		return false
+	}
+}
+
+func newShortRequestID() string {
+	var b [6]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return strconv.FormatInt(time.Now().UnixNano(), 36)
+	}
+	return hex.EncodeToString(b[:])
+}
+
+func redactQueryString(raw string) string {
+	lower := strings.ToLower(raw)
+	needsRedact := false
+	for key := range sensitiveQueryKeys {
+		if strings.Contains(lower, key+"=") {
+			needsRedact = true
+			break
+		}
+	}
+	if !needsRedact {
+		return raw
+	}
+	values, err := url.ParseQuery(raw)
+	if err != nil {
+		return "[redacted]"
+	}
+	for k := range values {
+		if _, secret := sensitiveQueryKeys[strings.ToLower(k)]; secret {
+			values.Set(k, "***")
+		}
+	}
+	return values.Encode()
 }
 
 func localeMiddleware() gin.HandlerFunc {

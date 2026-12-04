@@ -93,6 +93,12 @@ jobs:
       - name: Runtime storage cross-layer contract
         run: python3 scripts/check_runtime_storage_contract.py
 
+      - name: Logging policy unit tests
+        run: python3 -m unittest scripts/check_logging_policy_test.py
+
+      - name: Logging policy gate
+        run: python3 scripts/check_logging_policy.py --baseline scripts/logging_baseline.json
+
   install-scripts-test:
     name: Install Scripts Tests
     runs-on: ubuntu-latest

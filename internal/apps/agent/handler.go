@@ -15,8 +15,6 @@
  * limitations under the License.
  */
 
-// Package agent provides Agent distribution and management for the STX Control Plane.
-// agent 包提供 STX Control Plane 的 Agent 分发和管理功能。
 package agent
 
 import (
@@ -106,26 +104,15 @@ func NewHandler(cfg *HandlerConfig) *Handler {
 	}
 }
 
-// ==================== Response Types 响应类型 ====================
-
-// ErrorResponse represents an error response.
-// ErrorResponse 表示错误响应。
 type ErrorResponse struct {
 	ErrorMsg string `json:"error_msg"`
 }
 
-// ==================== Install Script Handler 安装脚本处理器 ====================
-
-// GetInstallScript handles GET /api/v1/agent/install.sh - returns the Agent install script.
-// GetInstallScript 处理 GET /api/v1/agent/install.sh - 返回 Agent 安装脚本。
-// Requirements: 2.1 - Returns shell script with auto-detection logic for OS and architecture.
 // @Tags agent
 // @Produce text/x-shellscript
 // @Success 200 {string} string "Install script"
 // @Router /api/v1/agent/install.sh [get]
 func (h *Handler) GetInstallScript(c *gin.Context) {
-	// Parse optional host_id from query parameters
-	// 从查询参数中解析可选的 host_id
 	var hostID uint64
 	if hostIDStr := strings.TrimSpace(c.Query("host_id")); hostIDStr != "" {
 		if parsed, err := strconv.ParseUint(hostIDStr, 10, 64); err == nil {
@@ -147,8 +134,6 @@ func (h *Handler) GetInstallScript(c *gin.Context) {
 		return
 	}
 
-	// Generate the install script
-	// 生成安装脚本
 	script, err := generator.Generate()
 	if err != nil {
 		logger.ErrorF(c.Request.Context(), "[Agent] Failed to generate install script: %v", err)
@@ -156,20 +141,12 @@ func (h *Handler) GetInstallScript(c *gin.Context) {
 		return
 	}
 
-	// Set content type for shell script
-	// 设置 shell 脚本的内容类型
 	c.Header("Content-Type", "text/x-shellscript; charset=utf-8")
 	c.Header("Content-Disposition", "attachment; filename=install.sh")
 
-	// Write the script to response
-	// 将脚本写入响应
 	c.String(http.StatusOK, script)
 }
 
-// ==================== Download Handler 下载处理器 ====================
-
-// supportedArchitectures defines the supported OS and architecture combinations.
-// supportedArchitectures 定义支持的操作系统和架构组合。
 var supportedArchitectures = map[string]map[string]string{
 	"linux": {
 		"amd64": "stx-agent-linux-amd64",
@@ -181,9 +158,6 @@ var supportedArchitectures = map[string]map[string]string{
 	},
 }
 
-// DownloadAgent handles GET /api/v1/agent/download - downloads the Agent binary.
-// DownloadAgent 处理 GET /api/v1/agent/download - 下载 Agent 二进制文件。
-// Requirements: 2.2 - Downloads Agent binary for the specified OS and architecture.
 // @Tags agent
 // @Param os query string true "Operating system (linux, darwin)"
 // @Param arch query string true "CPU architecture (amd64, arm64)"
@@ -193,13 +167,9 @@ var supportedArchitectures = map[string]map[string]string{
 // @Failure 404 {object} ErrorResponse "Binary not found"
 // @Router /api/v1/agent/download [get]
 func (h *Handler) DownloadAgent(c *gin.Context) {
-	// Get query parameters
-	// 获取查询参数
 	osType := strings.ToLower(c.Query("os"))
 	arch := strings.ToLower(c.Query("arch"))
 
-	// Validate parameters
-	// 验证参数
 	if osType == "" || arch == "" {
 		c.JSON(http.StatusBadRequest, ErrorResponse{
 			ErrorMsg: locale.Pick(c.Request.Context(), "缺少必需参数: os 和 arch", "Missing required parameters: os and arch"),
@@ -207,8 +177,6 @@ func (h *Handler) DownloadAgent(c *gin.Context) {
 		return
 	}
 
-	// Check if OS is supported
-	// 检查操作系统是否支持
 	archMap, osSupported := supportedArchitectures[osType]
 	if !osSupported {
 		c.JSON(http.StatusBadRequest, ErrorResponse{
@@ -217,8 +185,6 @@ func (h *Handler) DownloadAgent(c *gin.Context) {
 		return
 	}
 
-	// Check if architecture is supported
-	// 检查架构是否支持
 	binaryName, archSupported := archMap[arch]
 	if !archSupported {
 		c.JSON(http.StatusBadRequest, ErrorResponse{
@@ -227,12 +193,8 @@ func (h *Handler) DownloadAgent(c *gin.Context) {
 		return
 	}
 
-	// Build binary path
-	// 构建二进制文件路径
 	binaryPath := filepath.Join(h.agentBinaryDir, binaryName)
 
-	// Check if binary exists; when using default directory, check fallback locations if not found
-	// 检查二进制文件是否存在；使用默认目录时，若未找到尝试候选备选目录
 	if _, err := os.Stat(binaryPath); os.IsNotExist(err) && h.agentBinaryDir == "./lib/agent" {
 		candidates := []string{
 			filepath.Join("/opt/stx/lib/agent", binaryName),
@@ -250,8 +212,6 @@ func (h *Handler) DownloadAgent(c *gin.Context) {
 		}
 	}
 
-	// Check if binary exists
-	// 检查二进制文件是否存在
 	if _, err := os.Stat(binaryPath); os.IsNotExist(err) {
 		logger.WarnF(c.Request.Context(), "[Agent] Binary not found: %s", binaryPath)
 		c.JSON(http.StatusNotFound, ErrorResponse{
@@ -260,28 +220,20 @@ func (h *Handler) DownloadAgent(c *gin.Context) {
 		return
 	}
 
-	// Set headers for binary download
-	// 设置二进制下载的头信息
 	c.Header("Content-Type", "application/octet-stream")
 	c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=%s", binaryName))
 
-	// Serve the file
-	// 提供文件
 	c.File(binaryPath)
 
 	logger.InfoF(c.Request.Context(), "[Agent] Binary downloaded: %s-%s", osType, arch)
 }
 
-// DownloadCA handles GET /api/v1/agent/ca.crt - downloads the gRPC TLS CA for Agent install.
-// DownloadCA 处理 GET /api/v1/agent/ca.crt - 下载供 Agent 安装流使用的 gRPC TLS CA。
 // @Tags agent
 // @Produce application/x-pem-file
 // @Success 200 {file} binary "CA certificate"
 // @Failure 404 {object} ErrorResponse "TLS disabled or CA not found"
 // @Router /api/v1/agent/ca.crt [get]
 func (h *Handler) DownloadCA(c *gin.Context) {
-	// TLS off → no CA to distribute.
-	// TLS 未开启 → 没有可下发的 CA。
 	if !h.tlsEnabled {
 		c.JSON(http.StatusNotFound, ErrorResponse{
 			ErrorMsg: "gRPC TLS is not enabled on Control Plane / Control Plane 未启用 gRPC TLS",
@@ -308,32 +260,18 @@ func (h *Handler) DownloadCA(c *gin.Context) {
 	logger.InfoF(c.Request.Context(), "[Agent] CA certificate downloaded: %s", h.caFile)
 }
 
-// DownloadSTXJavaProxyJar handles GET /api/v1/agent/assets/stx-java-proxy.jar - downloads the stx-java-proxy thin jar.
-// Optional query `version` selects the epoch (v2/v3 or a SeaTunnel version mapped to an epoch).
-// DownloadSTXJavaProxyJar 处理 GET /api/v1/agent/assets/stx-java-proxy.jar - 下载 stx-java-proxy 薄 jar。
-// 可选查询参数 `version` 选择代际（v2/v3，或可映射到代际的 SeaTunnel 版本）。
 func (h *Handler) DownloadSTXJavaProxyJar(c *gin.Context) {
-	// 查询参数形式保留「缺代际则回退默认 jar」行为，兼容旧 Agent 安装脚本。
-	// Query-param form keeps fallback-to-default for older Agent install scripts.
 	h.serveSTXJavaProxyJar(c, c.Query("version"), false)
 }
 
-// DownloadSTXJavaProxyEpochJar handles GET /api/v1/agent/assets/stx-java-proxy-v{2,3}.jar
-// (filename-style URLs mirroring stx-java-proxy.sh so Agents and operators can download jars the same way).
-// DownloadSTXJavaProxyEpochJar 处理 GET /api/v1/agent/assets/stx-java-proxy-v{2,3}.jar
-// （与 stx-java-proxy.sh 相同的「文件名路径」风格，便于 Agent/运维按同样方式下载 jar）。
 func (h *Handler) DownloadSTXJavaProxyEpochJar(c *gin.Context) {
 	h.DownloadSTXJavaProxyEpochJarFor(c, c.Param("epoch"))
 }
 
-// DownloadSTXJavaProxyEpochJarFor serves a specific epoch jar by filename-style route.
-// DownloadSTXJavaProxyEpochJarFor 按文件名风格路由下发指定代际 jar。
 func (h *Handler) DownloadSTXJavaProxyEpochJarFor(c *gin.Context, epoch string) {
 	epoch = strings.TrimSpace(epoch)
 	switch epoch {
 	case seatunnelmeta.STXJavaProxyEpochV2, seatunnelmeta.STXJavaProxyEpochV3:
-		// 文件名路径必须返回该代际本身，禁止回退到默认 jar，避免把 v2 误标成 v3。
-		// Filename routes must serve that exact epoch; never fall back to the default jar.
 		h.serveSTXJavaProxyJar(c, epoch, true)
 	default:
 		c.JSON(http.StatusBadRequest, ErrorResponse{
@@ -342,10 +280,6 @@ func (h *Handler) DownloadSTXJavaProxyEpochJarFor(c *gin.Context, epoch string) 
 	}
 }
 
-// serveSTXJavaProxyJar resolves and serves a proxy jar for the requested epoch/version.
-// When strictEpoch is true, missing versioned jars return 404 instead of falling back to the default jar.
-// serveSTXJavaProxyJar 按请求的代际/版本解析并下发 proxy jar。
-// strictEpoch 为 true 时，缺失的代际 jar 直接 404，不回退默认 jar。
 func (h *Handler) serveSTXJavaProxyJar(c *gin.Context, version string, strictEpoch bool) {
 	assetPath, downloadName, err := h.resolveSTXJavaProxyJarAsset(version)
 	if err != nil {
@@ -376,12 +310,8 @@ func (h *Handler) serveSTXJavaProxyJar(c *gin.Context, version string, strictEpo
 	)
 }
 
-// DownloadSTXJavaProxyScript handles GET /api/v1/agent/assets/stx-java-proxy.sh - downloads the stx-java-proxy launcher script.
-// DownloadSTXJavaProxyScript 处理 GET /api/v1/agent/assets/stx-java-proxy.sh - 下载 stx-java-proxy 启动脚本。
 func (h *Handler) DownloadSTXJavaProxyScript(c *gin.Context) {
 	scriptPath := h.stxJavaProxyScriptPath
-	// 使用默认脚本路径且文件不存在时，尝试候选备选路径
-	// When using default script path and file does not exist, check fallback candidate paths
 	if _, err := os.Stat(scriptPath); os.IsNotExist(err) && scriptPath == filepath.Join("./scripts", seatunnelmeta.STXJavaProxyScriptFileName) {
 		candidates := []string{
 			filepath.Join("/opt/stx/scripts", seatunnelmeta.STXJavaProxyScriptFileName),
@@ -414,8 +344,6 @@ func (h *Handler) resolveSTXJavaProxyJarAsset(version string) (string, string, e
 
 	if requestedVersion == "" || requestedVersion == seatunnelmeta.DefaultSTXJavaProxyVersion {
 		jarPath := h.stxJavaProxyJarPath
-		// 使用默认 jar 路径且文件不存在时，尝试备选路径
-		// When using default jar path and file is missing, try fallback candidates
 		if _, err := os.Stat(jarPath); os.IsNotExist(err) && jarPath == defaultExpectedPath {
 			candidates := []string{
 				filepath.Join("/opt/stx/lib", defaultJarName),
@@ -453,8 +381,6 @@ func (h *Handler) resolveSTXJavaProxyJarAsset(version string) (string, string, e
 		return versionedPath, filepath.Base(versionedPath), nil
 	}
 
-	// 尝试特定版本候选备选路径
-	// Try fallback candidates for requested version
 	if baseDir == "./lib" || baseDir == "/opt/stx/lib" {
 		candidates := []string{
 			filepath.Join("/opt/stx/lib", requestedJarName),
@@ -578,15 +504,7 @@ func (h *Handler) getGRPCAddr() string {
 	return fmt.Sprintf("%s:%s", addr, h.grpcPort)
 }
 
-// ==================== Uninstall Script Handler 卸载脚本处理器 ====================
-
-// uninstallScriptTemplate is the template for the Agent uninstall script.
-// uninstallScriptTemplate 是 Agent 卸载脚本的模板。
 const uninstallScriptTemplate = `#!/bin/bash
-# STX Agent Uninstall Script
-# STX Agent 卸载脚本
-# Generated by STX Control Plane
-# 由 STX Control Plane 生成
 
 set -e
 
@@ -604,6 +522,7 @@ SUPPORT_SCRIPT_DIR=""
 START_WRAPPER=""
 SYSTEMD_UNIT_PATH=""
 LAUNCHD_PLIST_PATH=""
+MANUAL_PID_FILE=""
 USE_SYSTEMD_USER=0
 
 RED='\033[0;31m'
@@ -661,6 +580,7 @@ resolve_paths() {
     SUPPORT_LIB_DIR="${INSTALL_DIR}/lib"
     SUPPORT_SCRIPT_DIR="${INSTALL_DIR}/scripts"
     START_WRAPPER="${BIN_DIR}/${AGENT_BINARY}-start.sh"
+    MANUAL_PID_FILE="${LOG_DIR}/${SERVICE_NAME}.pid"
     LAUNCHD_PLIST_PATH="${HOME}/Library/LaunchAgents/${LAUNCHD_LABEL}.plist"
     if [ "$(id -u)" -eq 0 ]; then
         USE_SYSTEMD_USER=0
@@ -724,6 +644,30 @@ stop_java_proxy() {
     rm -f "${pid_file}" 2>/dev/null || true
 }
 
+stop_manual_agent() {
+    if [ ! -f "${MANUAL_PID_FILE}" ]; then
+        return 0
+    fi
+
+    local pid
+    pid=$(tr -d '[:space:]' < "${MANUAL_PID_FILE}" 2>/dev/null || true)
+    if [ -n "${pid}" ] && kill -0 "${pid}" 2>/dev/null; then
+        local cmdline=""
+        if command -v ps >/dev/null 2>&1; then
+            cmdline=$(ps -ww -p "${pid}" -o command= 2>/dev/null || true)
+        fi
+        if printf '%s' "${cmdline}" | grep -F "${BIN_DIR}/${AGENT_BINARY}" >/dev/null 2>&1; then
+            kill "${pid}" 2>/dev/null || true
+            sleep 1
+            if kill -0 "${pid}" 2>/dev/null; then
+                kill -9 "${pid}" 2>/dev/null || true
+            fi
+            log_info "Background Agent process stopped / 后台 Agent 进程已停止"
+        fi
+    fi
+    rm -f "${MANUAL_PID_FILE}" 2>/dev/null || true
+}
+
 stop_agent() {
     log_info "Stopping Agent service..."
     log_info "正在停止 Agent 服务..."
@@ -740,6 +684,7 @@ stop_agent() {
                     log_info "Agent service is not running / Agent 服务未运行"
                 fi
             fi
+            stop_manual_agent
             ;;
         darwin)
             if [ -f "${LAUNCHD_PLIST_PATH}" ] && command -v launchctl >/dev/null 2>&1; then
@@ -770,7 +715,6 @@ remove_service() {
             else
                 log_info "Systemd unit not found / 未找到 systemd unit"
             fi
-            # Legacy system path cleanup / 清理旧版系统路径
             if [ -f "/etc/systemd/system/${SERVICE_NAME}.service" ] && [ "${SYSTEMD_UNIT_PATH}" != "/etc/systemd/system/${SERVICE_NAME}.service" ]; then
                 rm -f "/etc/systemd/system/${SERVICE_NAME}.service"
                 systemctl daemon-reload 2>/dev/null || true
@@ -807,11 +751,9 @@ remove_files() {
         log_info "Keeping log files at ${LOG_DIR} / 保留日志于 ${LOG_DIR}"
     fi
 
-    # Remove empty home dirs / 清理空的主目录层级
     rmdir "${BIN_DIR}" 2>/dev/null || true
     rmdir "${INSTALL_DIR}" 2>/dev/null || true
 
-    # Legacy path cleanup (previous install layout) / 清理旧版安装路径
     rm -f "/usr/local/bin/${AGENT_BINARY}" 2>/dev/null || true
     rm -f "/usr/local/bin/${AGENT_BINARY}-start.sh" 2>/dev/null || true
     if [ "${remove_logs_flag}" = "yes" ]; then
@@ -841,13 +783,11 @@ main() {
                 remove_logs_flag="yes"
                 ;;
             --host-id=*)
-                # 兼容安装参数透传，静默忽略 / Accept and ignore install-only parameter for compatibility
                 ;;
             --host-id)
                 shift
                 ;;
             --auth-token=*|--control-plane-addr=*|--grpc-port=*)
-                # 兼容透传参数 / Accept install flags
                 ;;
             --auth-token|--control-plane-addr|--grpc-port)
                 shift
@@ -889,19 +829,13 @@ main() {
 main "$@"
 `
 
-// GetUninstallScript handles GET /api/v1/agent/uninstall.sh - returns the Agent uninstall script.
-// GetUninstallScript 处理 GET /api/v1/agent/uninstall.sh - 返回 Agent 卸载脚本。
 // @Tags agent
 // @Produce text/x-shellscript
 // @Success 200 {string} string "Uninstall script"
 // @Router /api/v1/agent/uninstall.sh [get]
 func (h *Handler) GetUninstallScript(c *gin.Context) {
-	// Set content type for shell script
-	// 设置 shell 脚本的内容类型
 	c.Header("Content-Type", "text/x-shellscript; charset=utf-8")
 	c.Header("Content-Disposition", "attachment; filename=uninstall.sh")
 
-	// Write the uninstall script directly (no template variables needed)
-	// 直接写入卸载脚本（不需要模板变量）
 	c.String(http.StatusOK, uninstallScriptTemplate)
 }

@@ -15,8 +15,6 @@
  * limitations under the License.
  */
 
-// Package agent provides Agent distribution and management for the STX Control Plane.
-// agent 包提供 STX Control Plane 的 Agent 分发和管理功能。
 package agent
 
 import (
@@ -28,171 +26,86 @@ import (
 	seatunnelmeta "github.com/LeonYoah/stx/internal/seatunnel"
 )
 
-// InstallScriptGenerator generates Agent installation scripts.
-// InstallScriptGenerator 生成 Agent 安装脚本。
-// Requirements: 2.1, 2.2, 2.3, 2.4, 2.5, 2.6 - Implements one-click Agent installation.
 type InstallScriptGenerator struct {
-	// controlPlaneAddr is the HTTP address of the Control Plane.
-	// controlPlaneAddr 是 Control Plane 的 HTTP 地址。
 	controlPlaneAddr string
 
-	// grpcAddr is the gRPC address for Agent connection.
-	// grpcAddr 是 Agent 连接的 gRPC 地址。
 	grpcAddr string
 
-	// heartbeatInterval is the heartbeat interval in seconds.
-	// heartbeatInterval 是心跳间隔（秒）。
 	heartbeatInterval int
 
-	// tlsEnabled indicates whether Control Plane gRPC TLS is enabled.
-	// tlsEnabled 表示 Control Plane gRPC TLS 是否已启用。
 	tlsEnabled bool
 
-	// hostID is the optional pre-bound host ID.
-	// hostID 是可选的预绑定主机 ID。
 	hostID uint64
 
-	// template is the parsed install script template.
-	// template 是解析后的安装脚本模板。
 	template *template.Template
 }
 
-// InstallScriptConfig holds configuration for the install script generator.
-// InstallScriptConfig 保存安装脚本生成器的配置。
 type InstallScriptConfig struct {
-	// ControlPlaneAddr is the HTTP address of the Control Plane.
-	// ControlPlaneAddr 是 Control Plane 的 HTTP 地址。
 	ControlPlaneAddr string
 
-	// GRPCAddr is the gRPC address for Agent connection.
-	// GRPCAddr 是 Agent 连接的 gRPC 地址。
 	GRPCAddr string
 
-	// HeartbeatInterval is the heartbeat interval in seconds from Control Plane config.
-	// HeartbeatInterval 是来自 Control Plane 配置的心跳间隔（秒）。
 	HeartbeatInterval int
 
-	// TLSEnabled indicates whether Control Plane gRPC TLS is enabled (Agent should fetch CA).
-	// TLSEnabled 表示 Control Plane gRPC TLS 是否已启用（Agent 应拉取 CA）。
 	TLSEnabled bool
 
-	// HostID is the optional pre-bound host ID.
-	// HostID 是可选的预绑定主机 ID。
 	HostID uint64
 }
 
-// InstallScriptData holds data for rendering the install script template.
-// InstallScriptData 保存渲染安装脚本模板的数据。
 type InstallScriptData struct {
-	// ControlPlaneAddr is the HTTP address of the Control Plane.
-	// ControlPlaneAddr 是 Control Plane 的 HTTP 地址。
 	ControlPlaneAddr string
 
-	// GRPCAddr is the gRPC address for Agent connection.
-	// GRPCAddr 是 Agent 连接的 gRPC 地址。
 	GRPCAddr string
 
-	// InstallDir is the Agent home root (bin/etc/logs/lib live underneath).
-	// InstallDir 是 Agent 主目录（其下包含 bin/etc/logs/lib）。
 	InstallDir string
 
-	// ConfigDir is kept for compatibility; the install script always derives etc/ under InstallDir.
-	// ConfigDir 为兼容字段保留；安装脚本始终从 InstallDir 推导 etc/。
 	ConfigDir string
 
-	// AgentBinary is the name of the Agent binary file.
-	// AgentBinary 是 Agent 二进制文件的名称。
 	AgentBinary string
 
-	// ServiceName is the service name (systemd unit / launchd label suffix).
-	// ServiceName 是服务名（systemd unit / launchd label 后缀）。
 	ServiceName string
 
-	// SupportDir is kept for compatibility; the install script always uses InstallDir as support root.
-	// SupportDir 为兼容字段保留；安装脚本始终以 InstallDir 作为辅助资产根目录。
 	SupportDir string
 
-	// STXJavaProxyVersion is the default packaged stx-java-proxy version.
-	// STXJavaProxyVersion 是默认打包的 stx-java-proxy 版本。
 	STXJavaProxyVersion string
 
-	// STXJavaProxyEpochs is the space-separated list of proxy epochs to install (e.g. "v2 v3").
-	// STXJavaProxyEpochs 是要安装的 proxy 代际列表（空格分隔，如 "v2 v3"）。
 	STXJavaProxyEpochs string
 
-	// STXJavaProxyJarFileName is the packaged default stx-java-proxy jar file name.
-	// STXJavaProxyJarFileName 是默认打包的 stx-java-proxy jar 文件名。
 	STXJavaProxyJarFileName string
 
-	// STXJavaProxyScriptFileName is the packaged stx-java-proxy script file name.
-	// STXJavaProxyScriptFileName 是打包的 stx-java-proxy 脚本文件名。
 	STXJavaProxyScriptFileName string
 
-	// HeartbeatInterval is the heartbeat interval string (e.g., "60s").
-	// HeartbeatInterval 是心跳间隔字符串（如 "60s"）。
 	HeartbeatInterval string
 
-	// TLSEnabled indicates whether Agent should enable gRPC TLS and download CA.
-	// TLSEnabled 表示 Agent 是否应启用 gRPC TLS 并下载 CA。
 	TLSEnabled bool
 
-	// AgentCAFile is the on-host path where the downloaded CA certificate is stored.
-	// AgentCAFile 是本机保存已下载 CA 证书的路径。
 	AgentCAFile string
 
-	// HostID is the optional pre-bound host ID.
-	// HostID 是可选的预绑定主机 ID。
 	HostID uint64
 }
 
-// SupportedPlatform represents a supported OS and architecture combination.
-// SupportedPlatform 表示支持的操作系统和架构组合。
 type SupportedPlatform struct {
-	// OS is the operating system (linux, darwin).
-	// OS 是操作系统（linux, darwin）。
 	OS string
 
-	// Arch is the CPU architecture (amd64, arm64).
-	// Arch 是 CPU 架构（amd64, arm64）。
 	Arch string
 
-	// BinaryName is the name of the binary file for this platform.
-	// BinaryName 是此平台的二进制文件名称。
 	BinaryName string
 }
 
-// DefaultAgentHomePath is the default Agent home shown in one-click install commands.
-// Prefer $HOME form so zsh/bash do not mangle a leading tilde in --install-dir=...
-// DefaultAgentHomePath 是一键安装命令中展示的默认 Agent 主目录。
-// 优先使用 $HOME 形式，避免 zsh/bash 在 --install-dir=... 里误处理开头的 ~。
 const DefaultAgentHomePath = "$HOME/.stx/agent"
 
-// DefaultInstallDir is the default Agent home embedded in the install script ($HOME form).
-// DefaultInstallDir 是安装脚本内嵌的默认 Agent 主目录（$HOME 形式）。
 const DefaultInstallDir = "$HOME/.stx/agent"
 
-// DefaultConfigDir is the default configuration directory derived from DefaultInstallDir.
-// DefaultConfigDir 是由 DefaultInstallDir 推导的默认配置目录。
 const DefaultConfigDir = DefaultInstallDir + "/etc"
 
-// DefaultAgentBinary is the default name of the Agent binary.
-// DefaultAgentBinary 是 Agent 二进制文件的默认名称。
 const DefaultAgentBinary = "stx-agent"
 
-// DefaultServiceName is the default service name (systemd unit / launchd label suffix).
-// DefaultServiceName 是默认服务名（systemd unit / launchd label 后缀）。
 const DefaultServiceName = "stx-agent"
 
-// DefaultSupportDir is the default support-asset root (same as Agent home).
-// DefaultSupportDir 是默认辅助资产根目录（与 Agent 主目录相同）。
 const DefaultSupportDir = DefaultInstallDir
 
-// DefaultAgentCAFile is the default on-host path for the Control Plane CA certificate.
-// DefaultAgentCAFile 是 Control Plane CA 证书在本机的默认路径。
 const DefaultAgentCAFile = DefaultConfigDir + "/certs/ca.crt"
 
-// FormatInstallCommand builds the one-click Agent install command with an explicit --install-dir.
-// FormatInstallCommand 生成带显式 --install-dir 的 Agent 一键安装命令。
 func FormatInstallCommand(controlPlaneAddr string) string {
 	addr := strings.TrimRight(strings.TrimSpace(controlPlaneAddr), "/")
 	if addr == "" {
@@ -208,9 +121,6 @@ func FormatInstallCommand(controlPlaneAddr string) string {
 	)
 }
 
-// SupportedPlatforms defines all supported OS and architecture combinations.
-// SupportedPlatforms 定义所有支持的操作系统和架构组合。
-// Requirements: 2.1, 2.2 - Supports linux-amd64 and linux-arm64.
 var SupportedPlatforms = []SupportedPlatform{
 	{OS: "linux", Arch: "amd64", BinaryName: "stx-agent-linux-amd64"},
 	{OS: "linux", Arch: "arm64", BinaryName: "stx-agent-linux-arm64"},
@@ -218,15 +128,11 @@ var SupportedPlatforms = []SupportedPlatform{
 	{OS: "darwin", Arch: "arm64", BinaryName: "stx-agent-darwin-arm64"},
 }
 
-// NewInstallScriptGenerator creates a new InstallScriptGenerator instance.
-// NewInstallScriptGenerator 创建一个新的 InstallScriptGenerator 实例。
 func NewInstallScriptGenerator(cfg *InstallScriptConfig) (*InstallScriptGenerator, error) {
 	if cfg == nil {
 		cfg = &InstallScriptConfig{}
 	}
 
-	// Set defaults
-	// 设置默认值
 	controlPlaneAddr := cfg.ControlPlaneAddr
 	if controlPlaneAddr == "" {
 		controlPlaneAddr = "localhost:8080"
@@ -239,11 +145,9 @@ func NewInstallScriptGenerator(cfg *InstallScriptConfig) (*InstallScriptGenerato
 
 	heartbeatInterval := cfg.HeartbeatInterval
 	if heartbeatInterval <= 0 {
-		heartbeatInterval = 10 // Default 10 seconds
+		heartbeatInterval = 10
 	}
 
-	// Parse template
-	// 解析模板
 	tmpl, err := template.New("install_script").Parse(installScriptTemplateContent)
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse install script template: %w", err)
@@ -259,9 +163,6 @@ func NewInstallScriptGenerator(cfg *InstallScriptConfig) (*InstallScriptGenerato
 	}, nil
 }
 
-// Generate generates the install script with the configured settings.
-// Generate 使用配置的设置生成安装脚本。
-// Requirements: 2.1 - Returns shell script with auto-detection logic for OS and architecture.
 func (g *InstallScriptGenerator) Generate() (string, error) {
 	data := &InstallScriptData{
 		ControlPlaneAddr:           g.formatControlPlaneURL(),
@@ -284,15 +185,11 @@ func (g *InstallScriptGenerator) Generate() (string, error) {
 	return g.GenerateWithData(data)
 }
 
-// GenerateWithData generates the install script with custom data.
-// GenerateWithData 使用自定义数据生成安装脚本。
 func (g *InstallScriptGenerator) GenerateWithData(data *InstallScriptData) (string, error) {
 	if data == nil {
 		return "", fmt.Errorf("install script data cannot be nil")
 	}
 
-	// Set defaults if not provided
-	// 如果未提供则设置默认值
 	if data.ControlPlaneAddr == "" {
 		data.ControlPlaneAddr = g.formatControlPlaneURL()
 	}
@@ -338,16 +235,12 @@ func (g *InstallScriptGenerator) GenerateWithData(data *InstallScriptData) (stri
 	return buf.String(), nil
 }
 
-// formatControlPlaneURL formats the Control Plane address as a full URL.
-// formatControlPlaneURL 将 Control Plane 地址格式化为完整 URL。
 func (g *InstallScriptGenerator) formatControlPlaneURL() string {
 	addr := g.controlPlaneAddr
 	if addr == "" {
 		addr = "localhost:8080"
 	}
 
-	// Add http:// prefix if not present
-	// 如果没有 http:// 前缀则添加
 	if !strings.HasPrefix(addr, "http://") && !strings.HasPrefix(addr, "https://") {
 		addr = "http://" + addr
 	}
@@ -355,14 +248,10 @@ func (g *InstallScriptGenerator) formatControlPlaneURL() string {
 	return addr
 }
 
-// GetSupportedPlatforms returns all supported platforms.
-// GetSupportedPlatforms 返回所有支持的平台。
 func GetSupportedPlatforms() []SupportedPlatform {
 	return SupportedPlatforms
 }
 
-// IsPlatformSupported checks if a platform is supported.
-// IsPlatformSupported 检查平台是否受支持。
 func IsPlatformSupported(os, arch string) bool {
 	os = strings.ToLower(os)
 	arch = strings.ToLower(arch)
@@ -375,8 +264,6 @@ func IsPlatformSupported(os, arch string) bool {
 	return false
 }
 
-// GetBinaryName returns the binary name for a platform.
-// GetBinaryName 返回平台的二进制文件名称。
 func GetBinaryName(os, arch string) (string, bool) {
 	os = strings.ToLower(os)
 	arch = strings.ToLower(arch)
@@ -389,9 +276,6 @@ func GetBinaryName(os, arch string) (string, bool) {
 	return "", false
 }
 
-// NormalizeArch normalizes architecture names to standard format.
-// NormalizeArch 将架构名称标准化为标准格式。
-// Requirements: 2.1 - Supports architecture detection (x86_64 -> amd64, aarch64 -> arm64).
 func NormalizeArch(arch string) string {
 	arch = strings.ToLower(arch)
 	switch arch {
@@ -404,33 +288,15 @@ func NormalizeArch(arch string) string {
 	}
 }
 
-// NormalizeOS normalizes OS names to standard format.
-// NormalizeOS 将操作系统名称标准化为标准格式。
 func NormalizeOS(os string) string {
 	return strings.ToLower(os)
 }
 
-// installScriptTemplateContent is the template for the Agent install script.
-// installScriptTemplateContent 是 Agent 安装脚本的模板。
-// Requirements: 2.1, 2.2, 2.3, 2.4, 2.5, 2.6 - Implements one-click Agent installation.
 // i18n-lint:ignore
 const installScriptTemplateContent = `#!/bin/bash
-# ============================================================================
-# STX Agent Install Script
-# STX Agent 安装脚本
-# Generated by STX Control Plane
-# 由 STX Control Plane 生成
-# ============================================================================
-# - Auto-detects OS/arch (linux, darwin / amd64, arm64)
-# - Downloads Agent binary and support assets from Control Plane
-# - Installs under a single home dir (default: $HOME/.stx/agent)
-# - Non-root friendly: Linux uses systemd --user; Darwin uses launchd
-# - Root on Linux uses system systemd
-# ============================================================================
 
 set -e
 
-# ==================== Configuration 配置 ====================
 CONTROL_PLANE_ADDR="{{.ControlPlaneAddr}}"
 GRPC_ADDR="{{.GRPCAddr}}"
 DEFAULT_INSTALL_DIR="{{.InstallDir}}"
@@ -447,8 +313,8 @@ INSTALL_DIR=""
 IS_ROOT=0
 USE_SYSTEMD_USER=0
 OS_TYPE=""
+SERVICE_MODE=""
 
-# Derived after resolve_paths / 路径解析后填充
 BIN_DIR=""
 CONFIG_DIR=""
 LOG_DIR=""
@@ -462,8 +328,8 @@ AGENT_CA_DIR=""
 START_WRAPPER=""
 SYSTEMD_UNIT_PATH=""
 LAUNCHD_PLIST_PATH=""
+MANUAL_PID_FILE=""
 
-# ==================== Colors 颜色 ====================
 RED='\033[0;31m'
 GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
@@ -500,18 +366,11 @@ Examples / 示例:
 EOF
 }
 
-# Expand ~ / $HOME and normalize install-dir.
-# 展开 ~ / $HOME 并规范化安装目录。
-# Note: never use ${var#~/} — bash tilde-expands the # pattern into $HOME/,
-# producing broken paths like /Users/x/~/.stx/agent.
-# 注意：不要用 ${var#~/}——bash 会把 # 模式里的 ~/ 展开成 $HOME/，
-# 从而得到 /Users/x/~/.stx/agent 这种错误路径。
 expand_path() {
     local raw="$1"
     local tilde_slash='~/'
     local home_var='$HOME'
     local home_brace='${HOME}'
-    # Strip wrapping quotes / 去掉包裹引号
     raw="${raw%\"}"
     raw="${raw#\"}"
     raw="${raw%\'}"
@@ -522,13 +381,11 @@ expand_path() {
     elif [ "${raw#"${tilde_slash}"}" != "${raw}" ]; then
         raw="${HOME}/${raw#"${tilde_slash}"}"
     elif [ "${raw#"${home_var}"}" != "${raw}" ]; then
-        # Expand literal $HOME... from generated defaults / 展开脚本默认值中的字面 $HOME
         raw="${HOME}${raw#"${home_var}"}"
     elif [ "${raw#"${home_brace}"}" != "${raw}" ]; then
         raw="${HOME}${raw#"${home_brace}"}"
     fi
 
-    # Collapse trailing slashes except root / 去掉末尾多余斜杠
     while [ "${#raw}" -gt 1 ] && [ "${raw%/}" != "${raw}" ]; do
         raw="${raw%/}"
     done
@@ -633,6 +490,7 @@ resolve_paths() {
     AGENT_CA_FILE="${CONFIG_DIR}/certs/ca.crt"
     AGENT_CA_DIR="$(dirname "${AGENT_CA_FILE}")"
     START_WRAPPER="${BIN_DIR}/${AGENT_BINARY}-start.sh"
+    MANUAL_PID_FILE="${LOG_DIR}/${SERVICE_NAME}.pid"
 
     if [ "$(id -u)" -eq 0 ]; then
         IS_ROOT=1
@@ -664,13 +522,77 @@ systemctl_do() {
     fi
 }
 
+prepare_systemd_user_env() {
+    if [ "${USE_SYSTEMD_USER}" -ne 1 ]; then
+        return 0
+    fi
+
+    local runtime_dir="/run/user/$(id -u)"
+    if [ "${XDG_RUNTIME_DIR:-}" != "${runtime_dir}" ] && [ -d "${runtime_dir}" ]; then
+        export XDG_RUNTIME_DIR="${runtime_dir}"
+    fi
+    if [ -n "${XDG_RUNTIME_DIR:-}" ] && [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && [ -S "${XDG_RUNTIME_DIR}/bus" ]; then
+        export DBUS_SESSION_BUS_ADDRESS="unix:path=${XDG_RUNTIME_DIR}/bus"
+    fi
+}
+
+systemd_available() {
+    if ! command -v systemctl >/dev/null 2>&1; then
+        return 1
+    fi
+    if [ "${USE_SYSTEMD_USER}" -eq 1 ]; then
+        prepare_systemd_user_env
+    elif [ ! -d /run/systemd/system ]; then
+        return 1
+    fi
+    systemctl_do show-environment >/dev/null 2>&1
+}
+
+warn_systemd_user_fallback() {
+    log_warn "systemd user session is unavailable; falling back to background process mode"
+    log_warn "用户级 systemd 会话不可用；将降级为后台进程模式运行"
+    log_warn "For auto-start, log in directly over SSH as $(id -un), or ask an administrator to run before installation:"
+    log_warn "如需开机自启与退出后常驻，请直接 SSH 登录该用户，或让管理员在安装前执行："
+    log_warn "  sudo loginctl enable-linger $(id -un)"
+    log_warn "  sudo systemctl start user@$(id -u)"
+}
+
+use_manual_service_mode() {
+    SERVICE_MODE="manual"
+}
+
+stop_manual_agent() {
+    if [ ! -f "${MANUAL_PID_FILE}" ]; then
+        return 0
+    fi
+
+    local pid
+    pid=$(tr -d '[:space:]' < "${MANUAL_PID_FILE}" 2>/dev/null || true)
+    if [ -n "${pid}" ] && kill -0 "${pid}" 2>/dev/null; then
+        local cmdline=""
+        if command -v ps >/dev/null 2>&1; then
+            cmdline=$(ps -ww -p "${pid}" -o command= 2>/dev/null || true)
+        fi
+        if printf '%s' "${cmdline}" | grep -F "${BIN_DIR}/${AGENT_BINARY}" >/dev/null 2>&1; then
+            kill "${pid}" 2>/dev/null || true
+            sleep 1
+            if kill -0 "${pid}" 2>/dev/null; then
+                kill -9 "${pid}" 2>/dev/null || true
+            fi
+        fi
+    fi
+    rm -f "${MANUAL_PID_FILE}" 2>/dev/null || true
+}
+
 stop_existing_service() {
     case "${OS_TYPE}" in
         linux)
             if command -v systemctl >/dev/null 2>&1; then
+                prepare_systemd_user_env
                 systemctl_do stop "${SERVICE_NAME}" 2>/dev/null || true
                 systemctl_do disable "${SERVICE_NAME}" 2>/dev/null || true
             fi
+            stop_manual_agent
             ;;
         darwin)
             if [ -f "${LAUNCHD_PLIST_PATH}" ] && command -v launchctl >/dev/null 2>&1; then
@@ -699,6 +621,7 @@ cleanup() {
         rm -rf "${SUPPORT_SCRIPT_DIR}" 2>/dev/null || true
         rm -f "${SYSTEMD_UNIT_PATH}" 2>/dev/null || true
         rm -f "${LAUNCHD_PLIST_PATH}" 2>/dev/null || true
+        rm -f "${MANUAL_PID_FILE}" 2>/dev/null || true
         rm -f "/tmp/${AGENT_BINARY}" 2>/dev/null || true
         rm -f "/tmp/${SERVICE_NAME}-ca.crt" 2>/dev/null || true
         rm -f "/tmp/${SERVICE_NAME}-{{.STXJavaProxyJarFileName}}" 2>/dev/null || true
@@ -825,9 +748,6 @@ download_support_assets() {
     log_step "Downloading Agent support assets..."
     log_step "正在下载 Agent 辅助资产..."
 
-    # 下载全部代际 jar（v2/v3）；默认代际必须成功，其余代际若控制面尚未发布则跳过。
-    # Download every epoch jar (v2/v3); the default epoch is required, others may be skipped
-    # when the control plane has not published that epoch yet.
     for epoch in ${CAPABILITY_PROXY_EPOCHS}; do
         jar_name="stx-java-proxy-${epoch}.jar"
         jar_url="${CONTROL_PLANE_ADDR}/api/v1/agent/assets/stx-java-proxy.jar?version=${epoch}"
@@ -871,9 +791,6 @@ download_support_assets() {
             continue
         fi
 
-        # 控制面若尚未提供该代际，会回退返回默认 jar；通过 Content-Disposition 识别并跳过误装。
-        # When the control plane lacks this epoch it falls back to the default jar; detect via
-        # Content-Disposition and skip installing the wrong artifact as this epoch.
         if [ -f "${temp_hdr}" ] && ! grep -qiE "filename=.*stx-java-proxy-${epoch}\\.jar" "${temp_hdr}"; then
             if [ "${epoch}" = "${CAPABILITY_PROXY_VERSION}" ]; then
                 log_warn "Content-Disposition did not match ${jar_name}; keeping download as default epoch"
@@ -998,12 +915,6 @@ install_agent() {
     fi
 
     cat > "${CONFIG_DIR}/config.yaml" << EOF
-# ============================================================================
-# STX Agent Configuration
-# STX Agent 配置文件
-# Generated by install script
-# 由安装脚本生成
-# ============================================================================
 
 agent:
   id: "${AGENT_ID}"
@@ -1032,12 +943,6 @@ log:
 
 seatunnel:
   install_dir: /opt/seatunnel
-  # Agent-local SeaTunnel package dir: packages pulled from the Control Plane land here, and it is
-  # searched as the offline fallback when transfer fails (no internet download). Env override:
-  # AGENT_SEATUNNEL_PACKAGE_DIR. Default: <agent install dir>/packages
-  # Agent 本地 SeaTunnel 安装包目录：从 Control Plane 拉取的安装包存放于此，传输失败时作为离线兜底查找目录
-  # （不会从互联网下载）。可用环境变量 AGENT_SEATUNNEL_PACKAGE_DIR 覆盖，默认 <Agent 安装目录>/packages
-  # package_dir: ${INSTALL_DIR}/packages
 EOF
 
     log_info "Configuration file created at ${CONFIG_DIR}/config.yaml"
@@ -1092,7 +997,6 @@ install_support_assets() {
 create_start_wrapper() {
     cat > "${START_WRAPPER}" << EOF
 #!/bin/bash
-# STX Agent Startup Wrapper / STX Agent 启动包装脚本
 if [ -f /etc/profile ]; then
     # shellcheck disable=SC1091
     source /etc/profile
@@ -1106,8 +1010,6 @@ if [ -f "\${HOME}/.bash_profile" ]; then
     source "\${HOME}/.bash_profile"
 fi
 if [ -z "\$JAVA_HOME" ]; then
-    # 只看 JAVA_HOME 和几个固定目录；读不到的目录直接跳过，不报错。
-    # Only JAVA_HOME and a few fixed directories; unreadable dirs are skipped with no error.
     for root in /usr/lib/jvm /usr/java /opt/java /opt/jdk /usr/local/java /usr/local/jdk /Library/Java/JavaVirtualMachines; do
         if [ -x "\$root/bin/java" ]; then
             export JAVA_HOME="\$root"
@@ -1135,8 +1037,6 @@ if [ -n "\$JAVA_HOME" ] && [ -d "\$JAVA_HOME/bin" ]; then
 fi
 export STX_JAVA_PROXY_HOME="${SUPPORT_DIR}"
 export STX_JAVA_PROXY_SCRIPT="${CAPABILITY_PROXY_SCRIPT}"
-# 控制面资产基址：本地缺脚本/jar 时 Agent 可按此拉取（与安装时下载同源）。
-# Control Plane asset base: Agent may pull missing script/jar from here (same source as install downloads).
 export STX_JAVA_PROXY_ASSET_BASE="${CONTROL_PLANE_ADDR}/api/v1/agent/assets"
 exec "${BIN_DIR}/${AGENT_BINARY}" "\$@"
 EOF
@@ -1150,8 +1050,20 @@ create_systemd_service() {
     log_step "正在创建 systemd 服务..."
 
     if ! command -v systemctl >/dev/null 2>&1; then
-        log_warn "systemctl not available, skipping service creation"
-        log_warn "systemctl 不可用，跳过服务创建"
+        log_warn "systemctl not available; falling back to background process mode"
+        log_warn "systemctl 不可用；将降级为后台进程模式运行"
+        use_manual_service_mode
+        return 0
+    fi
+
+    if ! systemd_available; then
+        if [ "${USE_SYSTEMD_USER}" -eq 1 ]; then
+            warn_systemd_user_fallback
+        else
+            log_warn "systemd system manager is unavailable; falling back to background process mode"
+            log_warn "系统级 systemd 不可用；将降级为后台进程模式运行"
+        fi
+        use_manual_service_mode
         return 0
     fi
 
@@ -1195,15 +1107,27 @@ Environment="PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 WantedBy=${wanted_by}
 EOF
 
-    systemctl_do daemon-reload
-    systemctl_do enable "${SERVICE_NAME}"
+    if ! systemctl_do daemon-reload; then
+        log_warn "systemd daemon-reload failed; falling back to background process mode"
+        log_warn "systemd daemon-reload 失败；将降级为后台进程模式运行"
+        use_manual_service_mode
+        return 0
+    fi
+    if ! systemctl_do enable "${SERVICE_NAME}"; then
+        log_warn "systemd enable failed; falling back to background process mode"
+        log_warn "systemd enable 失败；将降级为后台进程模式运行"
+        use_manual_service_mode
+        return 0
+    fi
 
     if [ "${USE_SYSTEMD_USER}" -eq 1 ]; then
+        SERVICE_MODE="user"
         log_info "User systemd service created: ${SYSTEMD_UNIT_PATH}"
         log_info "用户级 systemd 服务已创建: ${SYSTEMD_UNIT_PATH}"
-        log_info "Tip: enable lingering for background run after logout: loginctl enable-linger \$USER"
-        log_info "提示: 若需注销后仍运行，可执行: loginctl enable-linger \$USER"
+        log_info "Tip: enable lingering for background run after logout: sudo loginctl enable-linger $(id -un)"
+        log_info "提示: 若需注销后仍运行，可执行: sudo loginctl enable-linger $(id -un)"
     else
+        SERVICE_MODE="system"
         log_info "System systemd service created: ${SYSTEMD_UNIT_PATH}"
         log_info "系统级 systemd 服务已创建: ${SYSTEMD_UNIT_PATH}"
     fi
@@ -1214,8 +1138,9 @@ create_launchd_service() {
     log_step "正在创建 launchd 服务..."
 
     if ! command -v launchctl >/dev/null 2>&1; then
-        log_warn "launchctl not available, skipping service creation"
-        log_warn "launchctl 不可用，跳过服务创建"
+        log_warn "launchctl not available; falling back to background process mode"
+        log_warn "launchctl 不可用；将降级为后台进程模式运行"
+        use_manual_service_mode
         return 0
     fi
 
@@ -1256,18 +1181,19 @@ create_launchd_service() {
 </plist>
 EOF
 
-    # Prefer modern bootstrap; fall back to load -w / 优先 bootstrap，失败则 load -w
     launchctl bootout "gui/$(id -u)" "${LAUNCHD_PLIST_PATH}" 2>/dev/null || true
     if ! launchctl bootstrap "gui/$(id -u)" "${LAUNCHD_PLIST_PATH}" 2>/dev/null; then
         launchctl unload "${LAUNCHD_PLIST_PATH}" 2>/dev/null || true
         launchctl load -w "${LAUNCHD_PLIST_PATH}"
     fi
 
+    SERVICE_MODE="launchd"
     log_info "launchd service created: ${LAUNCHD_PLIST_PATH}"
     log_info "launchd 服务已创建: ${LAUNCHD_PLIST_PATH}"
 }
 
 create_service() {
+    SERVICE_MODE="manual"
     create_start_wrapper
     case "${OS_TYPE}" in
         linux) create_systemd_service ;;
@@ -1279,10 +1205,35 @@ create_service() {
     esac
 }
 
+start_manual_agent() {
+    mkdir -p "${LOG_DIR}"
+    stop_manual_agent
+
+    nohup /bin/bash "${START_WRAPPER}" --config "${CONFIG_DIR}/config.yaml" >> "${LOG_DIR}/agent.log" 2>&1 < /dev/null &
+    local pid=$!
+    echo "${pid}" > "${MANUAL_PID_FILE}"
+    sleep 3
+
+    if kill -0 "${pid}" 2>/dev/null; then
+        log_warn "Agent is running in background process mode without service auto-restart (pid ${pid})"
+        log_warn "Agent 已降级为后台进程运行，无服务自动重启能力（pid ${pid}）"
+    else
+        rm -f "${MANUAL_PID_FILE}" 2>/dev/null || true
+        log_error "Failed to start Agent in background process mode"
+        log_error "后台进程模式启动 Agent 失败"
+        log_info "Check logs: tail -n 100 ${LOG_DIR}/agent.log"
+        log_info "查看日志: tail -n 100 ${LOG_DIR}/agent.log"
+        exit 1
+    fi
+}
+
 start_agent() {
     log_step "Starting Agent service..."
     log_step "正在启动 Agent 服务..."
 
+    if [ "${SERVICE_MODE}" = "manual" ]; then
+        start_manual_agent
+    else
     case "${OS_TYPE}" in
         linux)
             if ! command -v systemctl >/dev/null 2>&1; then
@@ -1291,22 +1242,41 @@ start_agent() {
                 log_info "  /bin/bash ${START_WRAPPER} --config ${CONFIG_DIR}/config.yaml"
                 return 0
             fi
-            systemctl_do start "${SERVICE_NAME}"
-            sleep 3
-            if systemctl_do is-active --quiet "${SERVICE_NAME}"; then
-                log_info "Agent service started successfully"
-                log_info "Agent 服务启动成功"
-            else
-                log_error "Failed to start Agent service"
-                log_error "启动 Agent 服务失败"
-                if [ "${USE_SYSTEMD_USER}" -eq 1 ]; then
-                    log_info "Check logs: journalctl --user -u ${SERVICE_NAME} -n 50"
-                    log_info "查看日志: journalctl --user -u ${SERVICE_NAME} -n 50"
+            if ! systemctl_do start "${SERVICE_NAME}"; then
+                if ! systemd_available; then
+                    log_warn "systemd start failed because the manager is unavailable; falling back to background process mode"
+                    log_warn "systemd 管理器不可用导致启动失败；将降级为后台进程模式运行"
+                    use_manual_service_mode
+                    start_manual_agent
                 else
-                    log_info "Check logs: journalctl -u ${SERVICE_NAME} -n 50"
-                    log_info "查看日志: journalctl -u ${SERVICE_NAME} -n 50"
+                    log_error "Failed to start Agent service"
+                    log_error "启动 Agent 服务失败"
+                    if [ "${USE_SYSTEMD_USER}" -eq 1 ]; then
+                        log_info "Check logs: journalctl --user -u ${SERVICE_NAME} -n 50"
+                        log_info "查看日志: journalctl --user -u ${SERVICE_NAME} -n 50"
+                    else
+                        log_info "Check logs: journalctl -u ${SERVICE_NAME} -n 50"
+                        log_info "查看日志: journalctl -u ${SERVICE_NAME} -n 50"
+                    fi
+                    exit 1
                 fi
-                exit 1
+            else
+                sleep 3
+                if systemctl_do is-active --quiet "${SERVICE_NAME}"; then
+                    log_info "Agent service started successfully"
+                    log_info "Agent 服务启动成功"
+                else
+                    log_error "Failed to start Agent service"
+                    log_error "启动 Agent 服务失败"
+                    if [ "${USE_SYSTEMD_USER}" -eq 1 ]; then
+                        log_info "Check logs: journalctl --user -u ${SERVICE_NAME} -n 50"
+                        log_info "查看日志: journalctl --user -u ${SERVICE_NAME} -n 50"
+                    else
+                        log_info "Check logs: journalctl -u ${SERVICE_NAME} -n 50"
+                        log_info "查看日志: journalctl -u ${SERVICE_NAME} -n 50"
+                    fi
+                    exit 1
+                fi
             fi
             ;;
         darwin)
@@ -1316,8 +1286,6 @@ start_agent() {
                 log_info "  /bin/bash ${START_WRAPPER} --config ${CONFIG_DIR}/config.yaml"
                 return 0
             fi
-            # kickstart if bootstrapped; otherwise load already started it
-            # 若已 bootstrap 则 kickstart；否则 load 时通常已拉起
             launchctl kickstart -k "gui/$(id -u)/${LAUNCHD_LABEL}" 2>/dev/null || true
             sleep 2
             if launchctl print "gui/$(id -u)/${LAUNCHD_LABEL}" >/dev/null 2>&1 || \
@@ -1333,6 +1301,7 @@ start_agent() {
             log_info "  /bin/bash ${START_WRAPPER} --config ${CONFIG_DIR}/config.yaml"
             ;;
     esac
+    fi
 
     log_info "Waiting for Agent to register with Control Plane..."
     log_info "正在等待 Agent 向 Control Plane 注册..."
@@ -1364,23 +1333,30 @@ print_summary() {
     echo -e "${BLUE}Useful Commands / 常用命令:${NC}"
     case "${OS_TYPE}" in
         linux)
-            if [ "${USE_SYSTEMD_USER}" -eq 1 ]; then
+            if [ "${SERVICE_MODE}" = "user" ]; then
                 echo -e "  systemctl --user status ${SERVICE_NAME}"
                 echo -e "  journalctl --user -u ${SERVICE_NAME} -f"
                 echo -e "  systemctl --user restart ${SERVICE_NAME}"
                 echo -e "  systemctl --user stop ${SERVICE_NAME}"
-            else
+            elif [ "${SERVICE_MODE}" = "system" ]; then
                 echo -e "  systemctl status ${SERVICE_NAME}"
                 echo -e "  journalctl -u ${SERVICE_NAME} -f"
                 echo -e "  systemctl restart ${SERVICE_NAME}"
                 echo -e "  systemctl stop ${SERVICE_NAME}"
+            else
+                echo -e "  nohup /bin/bash ${START_WRAPPER} --config ${CONFIG_DIR}/config.yaml >> ${LOG_DIR}/agent.log 2>&1 &"
+                echo -e "  kill \$(cat ${MANUAL_PID_FILE})"
             fi
             ;;
         darwin)
-            echo -e "  launchctl print gui/\$(id -u)/${LAUNCHD_LABEL}"
-            echo -e "  launchctl kickstart -k gui/\$(id -u)/${LAUNCHD_LABEL}"
-            echo -e "  launchctl bootout gui/\$(id -u) ${LAUNCHD_PLIST_PATH}"
-            echo -e "  tail -f ${LOG_DIR}/agent.log"
+            if [ "${SERVICE_MODE}" = "manual" ]; then
+                echo -e "  nohup /bin/bash ${START_WRAPPER} --config ${CONFIG_DIR}/config.yaml >> ${LOG_DIR}/agent.log 2>&1 &"
+                echo -e "  kill \$(cat ${MANUAL_PID_FILE})"
+            else
+                echo -e "  launchctl print gui/\$(id -u)/${LAUNCHD_LABEL}"
+                echo -e "  launchctl kickstart -k gui/\$(id -u)/${LAUNCHD_LABEL}"
+                echo -e "  launchctl bootout gui/\$(id -u) ${LAUNCHD_PLIST_PATH}"
+            fi
             ;;
     esac
     echo -e "  tail -f ${LOG_DIR}/agent.log"

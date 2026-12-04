@@ -583,6 +583,11 @@ export function HostInstallGuideContent({
             )}
           </div>
         </div>
+
+        <div className='flex items-start gap-2 rounded-md bg-amber-500/10 px-3 py-2 text-[11px] leading-relaxed text-amber-700 dark:text-amber-300'>
+          <span className='mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500' />
+          <span>{t('host.installGuide.systemdUserHint')}</span>
+        </div>
       </div>
 
       <div className='rounded-lg border p-3.5 transition-all bg-card/60 shadow-2xs'>

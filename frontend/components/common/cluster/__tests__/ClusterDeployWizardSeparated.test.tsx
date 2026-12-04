@@ -150,7 +150,7 @@ describe('separated deployment planning', () => {
     ).toBe(false);
     expect(
       isInactiveUninstalledNode({...base, status: NodeStatus.STOPPED}),
-    ).toBe(false);
+    ).toBe(true);
     expect(isInactiveUninstalledNode({...base, process_pid: 123})).toBe(false);
   });
 });

@@ -131,5 +131,7 @@ export function isInactiveUninstalledNode(node: NodeInfo): boolean {
   ) {
     return false;
   }
-  return node.status === NodeStatus.PENDING;
+  return (
+    node.status === NodeStatus.PENDING || node.status === NodeStatus.STOPPED
+  );
 }

@@ -32,16 +32,14 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip';
 import {CustomVariableItem} from './CustomVariableDialog';
+import {Code2, KeyRound, ShieldCheck} from 'lucide-react';
 import {
-  Plus,
-  Lock,
-  Code2,
-  Pencil,
-  Trash2,
-  Copy,
-  KeyRound,
-  ShieldCheck,
-} from 'lucide-react';
+  AnimatedCopyIcon as Copy,
+  AnimatedLockIcon as Lock,
+  AnimatedPencilIcon as Pencil,
+  AnimatedPlusIcon as Plus,
+  AnimatedTrash2Icon as Trash2,
+} from '@/components/icons/animated-icons';
 
 export interface CustomVariablesSectionProps {
   variables: CustomVariableItem[];

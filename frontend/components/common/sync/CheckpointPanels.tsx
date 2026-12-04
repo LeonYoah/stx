@@ -29,19 +29,21 @@ import {
   ChevronRight,
   Clock,
   Database,
-  Eye,
   FileCode,
   HardDrive,
-  Layers,
   Loader2,
   Minus,
-  Plus,
-  RefreshCw,
-  RotateCcw,
-  Sparkles,
   Terminal,
   Zap,
 } from 'lucide-react';
+import {
+  AnimatedEyeIcon as Eye,
+  AnimatedLayersIcon as Layers,
+  AnimatedPlusIcon as Plus,
+  AnimatedRefreshCwIcon as RefreshCw,
+  AnimatedRotateCcwIcon as RotateCcw,
+  AnimatedSparklesIcon as Sparkles,
+} from '@/components/icons/animated-icons';
 import {Badge} from '@/components/ui/badge';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';

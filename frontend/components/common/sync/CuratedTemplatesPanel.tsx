@@ -19,7 +19,12 @@
 
 import {useEffect, useMemo, useState} from 'react';
 import {useTranslations} from 'next-intl';
-import {Eye, Loader2, Plus, Sparkles} from 'lucide-react';
+import {Loader2} from 'lucide-react';
+import {
+  AnimatedEyeIcon as Eye,
+  AnimatedPlusIcon as Plus,
+  AnimatedSparklesIcon as Sparkles,
+} from '@/components/icons/animated-icons';
 import {Badge} from '@/components/ui/badge';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';

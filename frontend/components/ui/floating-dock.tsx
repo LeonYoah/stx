@@ -141,13 +141,16 @@ const FloatingDockMobile = memo(
                     {item.customComponent ? (
                       <div
                         data-dock-custom='true'
+                        data-icon-hover=''
                         className={cn(
                           'flex h-9 w-9 items-center justify-center rounded-full bg-gray-50 dark:bg-neutral-900',
                           buttonClassName,
                         )}
                         onClick={(event) => event.stopPropagation()}
                       >
-                        {item.customComponent}
+                        <div className='flex h-5 w-5 items-center justify-center'>
+                          {item.customComponent}
+                        </div>
                       </div>
                     ) : item.href ? (
                       isExternal ? (
@@ -155,6 +158,7 @@ const FloatingDockMobile = memo(
                           href={item.href}
                           target='_blank'
                           rel='noopener noreferrer'
+                          data-icon-hover=''
                           className={cn(
                             'flex h-9 w-9 items-center justify-center rounded-full transition-colors',
                             active
@@ -163,7 +167,7 @@ const FloatingDockMobile = memo(
                             buttonClassName,
                           )}
                         >
-                          <div className='flex items-center justify-center'>
+                          <div className='flex h-5 w-5 items-center justify-center'>
                             {item.icon}
                           </div>
                         </a>
@@ -171,6 +175,7 @@ const FloatingDockMobile = memo(
                         <Link
                           href={item.href}
                           prefetch={true}
+                          data-icon-hover=''
                           onClick={() => {
                             item.onClick?.();
                             setOpen(false);
@@ -183,7 +188,7 @@ const FloatingDockMobile = memo(
                             buttonClassName,
                           )}
                         >
-                          <div className='flex items-center justify-center'>
+                          <div className='flex h-5 w-5 items-center justify-center'>
                             {item.icon}
                           </div>
                         </Link>
@@ -191,6 +196,7 @@ const FloatingDockMobile = memo(
                     ) : (
                       <button
                         type='button'
+                        data-icon-hover=''
                         onClick={() => {
                           item.onClick?.();
                           setOpen(false);
@@ -200,7 +206,7 @@ const FloatingDockMobile = memo(
                           buttonClassName,
                         )}
                       >
-                        <div className='flex items-center justify-center'>
+                        <div className='flex h-5 w-5 items-center justify-center'>
                           {item.icon}
                         </div>
                       </button>
@@ -403,6 +409,7 @@ const IconContainer = memo(
     const content = (
       <motion.div
         ref={ref}
+        data-icon-hover=''
         style={{width: size, height: size}}
         whileTap={{scale: 0.92}}
         onMouseEnter={handleMouseEnter}

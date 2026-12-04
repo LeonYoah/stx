@@ -47,18 +47,20 @@ import {
 import {
   Globe2,
   HelpCircle,
-  Plus,
-  Lock,
-  Copy,
-  Pencil,
-  Trash2,
-  MoreHorizontal,
   Code2,
   ShieldCheck,
   KeyRound,
-  Clock3,
   CalendarDays,
 } from 'lucide-react';
+import {
+  AnimatedClock3Icon as Clock3,
+  AnimatedCopyIcon as Copy,
+  AnimatedLockIcon as Lock,
+  AnimatedMoreHorizontalIcon as MoreHorizontal,
+  AnimatedPencilIcon as Pencil,
+  AnimatedPlusIcon as Plus,
+  AnimatedTrash2Icon as Trash2,
+} from '@/components/icons/animated-icons';
 
 export type GlobalVariableTabType = 'all' | 'string' | 'time' | 'secret';
 

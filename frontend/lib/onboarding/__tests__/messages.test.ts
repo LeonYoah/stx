@@ -24,14 +24,15 @@ describe('formatStepStatusDetail (#109 copy)', () => {
     checkFailed: '检查失败，请重试',
     'errors.package_missing': '还缺安装包',
     'errors.plugin_missing': '还缺插件',
-    'errors.hosts_not_connected': '有服务器未连接',
+    'errors.hosts_not_connected': '有主机未连接',
+    'errors.k8s_template_not_ready':
+      '请打开应用模板详情确认 Kubernetes 连接和运行环境就绪',
     'errors.generic': '检查失败，请重试',
     missingHosts: '未连接：{hosts}',
   };
-  /** Minimal ICU plural stub for en one/other used in assertions. */
   const enCatalog: Record<string, string> = {
     'errors.hosts_not_connected':
-      '{count, plural, one {A server is not connected} other {Some servers are not connected}}',
+      '{count, plural, one {A host is not connected} other {Some hosts are not connected}}',
     missingHosts:
       '{count, plural, one {Offline host: {hosts}} other {Offline hosts: {hosts}}}',
   };
@@ -73,19 +74,20 @@ describe('formatStepStatusDetail (#109 copy)', () => {
     );
     expect(
       formatStepStatusDetail(t, 'incomplete', 'hosts_not_connected', ['b']),
-    ).toBe('有服务器未连接 未连接：b');
+    ).toBe('有主机未连接 未连接：b');
+    expect(
+      formatStepStatusDetail(t, 'incomplete', 'k8s_template_not_ready'),
+    ).toBe('请打开应用模板详情确认 Kubernetes 连接和运行环境就绪');
   });
 
   it('uses English singular/plural for offline host detail', () => {
-    // Stub next-intl ICU one/other without a full plural parser.
-    // 用简易分支模拟 next-intl 的 one/other，避免在单测里嵌套解析 ICU。
     const tEn = ((key: string, values?: Record<string, string | number>) => {
       const count = typeof values?.count === 'number' ? values.count : 0;
       const hosts = values?.hosts != null ? String(values.hosts) : '';
       if (key === 'errors.hosts_not_connected') {
         return count === 1
-          ? 'A server is not connected'
-          : 'Some servers are not connected';
+          ? 'A host is not connected'
+          : 'Some hosts are not connected';
       }
       if (key === 'missingHosts') {
         return count === 1
@@ -97,13 +99,13 @@ describe('formatStepStatusDetail (#109 copy)', () => {
     tEn.has = (key: string) => key in enCatalog || key in catalog;
     expect(
       formatStepStatusDetail(tEn, 'incomplete', 'hosts_not_connected', ['b']),
-    ).toBe('A server is not connected Offline host: b');
+    ).toBe('A host is not connected Offline host: b');
     expect(
       formatStepStatusDetail(tEn, 'incomplete', 'hosts_not_connected', [
         'a',
         'b',
       ]),
-    ).toBe('Some servers are not connected Offline hosts: a, b');
+    ).toBe('Some hosts are not connected Offline hosts: a, b');
   });
 
   it('maps errors to check-failed copy', () => {

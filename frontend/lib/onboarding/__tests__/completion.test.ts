@@ -24,6 +24,7 @@ import {
   evaluateResources,
   findReadyInventoryCombo,
   isHostAgentReady,
+  isK8sOnboardingContext,
   normalizeInventoryVersion,
   resolveOnboardingTargetCluster,
   shouldBindOnboardingTargetCluster,
@@ -115,10 +116,20 @@ describe('findReadyInventoryCombo AC6', () => {
     );
     expect(result.errorMessage).toBe('package_missing');
   });
+
+  it('auto-completes resources in Kubernetes image mode without local packages', () => {
+    const result = evaluateResources([], [], {
+      k8sImageMode: true,
+      packagesFetchFailed: true,
+      pluginsFetchFailed: true,
+    });
+    expect(result.status).toBe('complete');
+    expect(result.meta?.k8sImageReady).toBe(true);
+  });
 });
 
-describe('isHostAgentReady AC7', () => {
-  it('requires installed AND online together', () => {
+describe('isHostAgentReady AC7 & Kubernetes hosts', () => {
+  it('requires installed AND online together for bare metal', () => {
     expect(
       isHostAgentReady({is_online: true, agent_status: 'installed'}),
     ).toBe(true);
@@ -131,14 +142,182 @@ describe('isHostAgentReady AC7', () => {
     expect(
       isHostAgentReady({status: 'connected', agent_status: 'installed'}),
     ).toBe(true);
+    expect(
+      isHostAgentReady({
+        host_type: 'bare_metal',
+        is_online: true,
+        agent_status: 'not_installed',
+      }),
+    ).toBe(false);
+  });
+
+  it('treats online Kubernetes and Docker hosts as ready without an Agent', () => {
+    expect(
+      isHostAgentReady({
+        host_type: 'kubernetes',
+        is_online: true,
+        status: 'connected',
+      }),
+    ).toBe(true);
+    expect(
+      isHostAgentReady({
+        host_type: 'kubernetes',
+        status: 'connected',
+      }),
+    ).toBe(true);
+    expect(
+      isHostAgentReady({
+        host_type: 'kubernetes',
+        is_online: false,
+        status: 'error',
+      }),
+    ).toBe(false);
+    expect(
+      isHostAgentReady({
+        host_type: 'kubernetes',
+        is_online: false,
+        status: 'connected',
+      }),
+    ).toBe(false);
+    expect(
+      isHostAgentReady({
+        host_type: 'docker',
+        is_online: true,
+        status: 'connected',
+      }),
+    ).toBe(true);
+    expect(
+      isHostAgentReady({
+        host_type: 'docker',
+        is_online: false,
+        status: 'offline',
+      }),
+    ).toBe(false);
+  });
+});
+
+describe('isK8sOnboardingContext', () => {
+  it('detects K8s mode from target cluster, all-K8s clusters, or all-K8s hosts', () => {
+    expect(
+      isK8sOnboardingContext({
+        hosts: [],
+        clusters: [],
+        resolvedTargetClusterId: null,
+      }),
+    ).toBe(false);
+    expect(
+      isK8sOnboardingContext({
+        hosts: [
+          {
+            id: 1,
+            name: 'local',
+            hostType: 'kubernetes',
+            isOnline: true,
+            agentReady: true,
+          },
+        ],
+        clusters: [],
+        resolvedTargetClusterId: null,
+      }),
+    ).toBe(true);
+    expect(
+      isK8sOnboardingContext({
+        hosts: [
+          {
+            id: 1,
+            name: 'local',
+            hostType: 'kubernetes',
+            isOnline: true,
+            agentReady: true,
+          },
+          {
+            id: 2,
+            name: 'bm-1',
+            hostType: 'bare_metal',
+            isOnline: true,
+            agentReady: true,
+          },
+        ],
+        clusters: [],
+        resolvedTargetClusterId: null,
+      }),
+    ).toBe(false);
+    expect(
+      isK8sOnboardingContext({
+        hosts: [
+          {
+            id: 1,
+            name: 'local',
+            hostType: 'kubernetes',
+            isOnline: true,
+            agentReady: true,
+          },
+          {
+            id: 2,
+            name: 'bm-1',
+            hostType: 'bare_metal',
+            isOnline: true,
+            agentReady: true,
+          },
+        ],
+        clusters: [
+          {id: 11, infraType: 'bare_metal'},
+          {id: 14, infraType: 'kubernetes_session', k8sHostId: 1},
+        ],
+        resolvedTargetClusterId: 14,
+      }),
+    ).toBe(true);
+    expect(
+      isK8sOnboardingContext({
+        hosts: [
+          {
+            id: 1,
+            name: 'local',
+            hostType: 'kubernetes',
+            isOnline: true,
+            agentReady: true,
+          },
+          {
+            id: 2,
+            name: 'bm-1',
+            hostType: 'bare_metal',
+            isOnline: true,
+            agentReady: true,
+          },
+        ],
+        clusters: [
+          {id: 11, infraType: 'bare_metal'},
+          {id: 14, infraType: 'kubernetes_session', k8sHostId: 1},
+        ],
+        resolvedTargetClusterId: 11,
+      }),
+    ).toBe(false);
+    expect(
+      isK8sOnboardingContext({
+        hosts: [
+          {
+            id: 2,
+            name: 'bm-1',
+            hostType: 'bare_metal',
+            isOnline: true,
+            agentReady: true,
+          },
+        ],
+        clusters: [
+          {id: 14, infraType: 'kubernetes_session', k8sHostId: 1},
+          {id: 18, infraType: 'kubernetes_application_template', k8sHostId: 1},
+        ],
+        resolvedTargetClusterId: null,
+      }),
+    ).toBe(true);
   });
 });
 
 describe('evaluateHostsAgents AC7', () => {
   it('incomplete with no hosts before cluster', () => {
-    expect(
-      evaluateHostsAgents([], [], null).errorMessage,
-    ).toBe('hosts_missing');
+    expect(evaluateHostsAgents([], [], null).errorMessage).toBe(
+      'hosts_missing',
+    );
   });
 
   it('completes when every managed host is online and ready', () => {
@@ -182,8 +361,6 @@ describe('evaluateHostsAgents AC7', () => {
         id: 2,
         name: 'beta',
         isOnline: false,
-        // Bug repro: installed but offline must NOT be ready.
-        // 缺陷复现：已安装但离线不得算就绪。
         agentReady: isHostAgentReady({
           is_online: false,
           agent_status: 'installed',
@@ -254,6 +431,42 @@ describe('evaluateHostsAgents AC7', () => {
     expect(result.status).toBe('incomplete');
     expect(result.missing).toContain('b');
   });
+
+  it('falls back to k8sHostId when K8s target has empty targetNodes', () => {
+    const onlineK8sHost = {
+      id: 10,
+      name: 'k8s-prod',
+      hostType: 'kubernetes',
+      isOnline: true,
+      agentReady: isHostAgentReady({
+        host_type: 'kubernetes',
+        is_online: true,
+        status: 'connected',
+      }),
+    };
+    const templateRef = {
+      id: 18,
+      name: 'app-tpl',
+      infraType: 'kubernetes_application_template',
+      k8sHostId: 10,
+    };
+    expect(
+      evaluateHostsAgents([onlineK8sHost], [], 18, {targetCluster: templateRef})
+        .status,
+    ).toBe('complete');
+
+    const offlineK8sHost = {
+      ...onlineK8sHost,
+      isOnline: false,
+      agentReady: false,
+    };
+    const offlineResult = evaluateHostsAgents([offlineK8sHost], [], 18, {
+      targetCluster: templateRef,
+    });
+    expect(offlineResult.status).toBe('incomplete');
+    expect(offlineResult.errorMessage).toBe('hosts_not_connected');
+    expect(offlineResult.missing).toEqual(['k8s-prod']);
+  });
 });
 
 describe('shouldBindOnboardingTargetCluster AC1 loop guard', () => {
@@ -279,8 +492,6 @@ describe('finished latch AC4 vs AC7 offline', () => {
         ONBOARDING_STEP_IDS.firstScript,
       ],
     };
-    // AC7 would mark hosts incomplete if evaluated — but AC4 latch blocks evaluation.
-    // 若仍评估，AC7 会判主机未完成；AC4 闩锁禁止评估，避免引导回退/重现。
     const offlineEval = evaluateHostsAgents(
       [
         {
@@ -342,10 +553,44 @@ describe('resolveOnboardingTargetCluster AC1', () => {
 });
 
 describe('evaluateCluster / firstScript', () => {
-  it('does not complete cluster on empty nodes', () => {
-    expect(
-      evaluateCluster(1, [], true).errorMessage,
-    ).toBe('nodes_empty');
+  it('does not complete bare-metal cluster on empty nodes', () => {
+    expect(evaluateCluster(1, [], true).errorMessage).toBe('nodes_empty');
+  });
+
+  it('completes healthy K8s application template even with zero persistent nodes', () => {
+    const templateRef = {
+      id: 18,
+      name: 'app-tpl',
+      infraType: 'kubernetes_application_template',
+      k8sHostId: 10,
+    };
+    const healthy = evaluateCluster(18, [], true, {targetCluster: templateRef});
+    expect(healthy.status).toBe('complete');
+    expect(healthy.meta?.k8sAppTemplate).toBe(true);
+
+    const unhealthy = evaluateCluster(18, [], false, {
+      targetCluster: templateRef,
+    });
+    expect(unhealthy.status).toBe('incomplete');
+    expect(unhealthy.errorMessage).toBe('k8s_template_not_ready');
+  });
+
+  it('keeps K8s session incomplete when health is false even if listed pods are ready', () => {
+    const res = evaluateCluster(
+      14,
+      [{hostId: 10, hostName: 'pod-0', isOnline: true, processRunning: true}],
+      false,
+      {
+        targetCluster: {
+          id: 14,
+          infraType: 'kubernetes_session',
+          k8sHostId: 10,
+        },
+      },
+    );
+    expect(res.status).toBe('incomplete');
+    expect(res.errorMessage).toBe('nodes_not_ready');
+    expect(res.missing).toBeUndefined();
   });
 
   it('rejects null and other-cluster jobs', () => {
@@ -373,7 +618,7 @@ describe('evaluateCluster / firstScript', () => {
   });
 });
 
-describe('evaluateAllSteps path denominator', () => {
+describe('evaluateAllSteps path denominator & Kubernetes flows', () => {
   it('existing path never includes resources or proxy', () => {
     const results = evaluateAllSteps({
       path: 'existing',
@@ -413,6 +658,161 @@ describe('evaluateAllSteps path denominator', () => {
       jobs: [{id: 1, clusterId: 1, status: 'success'}],
     });
     expect(results).toHaveLength(4);
+    expect(results.every((r) => r.status === 'complete')).toBe(true);
+  });
+
+  it('auto-completes resources and hosts on Helm K8s local host before any cluster exists', () => {
+    const results = evaluateAllSteps({
+      path: 'new',
+      state: DEFAULT_ONBOARDING_STATE,
+      localPackages: [],
+      localPlugins: [],
+      hosts: [
+        {
+          id: 1,
+          name: 'local',
+          hostType: 'kubernetes',
+          isOnline: true,
+          agentReady: isHostAgentReady({
+            host_type: 'kubernetes',
+            is_online: true,
+            status: 'connected',
+          }),
+        },
+      ],
+      clusters: [],
+      targetNodes: [],
+      resolvedTargetClusterId: null,
+      clusterHealthyEnough: false,
+      jobs: [],
+    });
+    expect(results.map((r) => [r.id, r.status])).toEqual([
+      [ONBOARDING_STEP_IDS.resources, 'complete'],
+      [ONBOARDING_STEP_IDS.hostsAgents, 'complete'],
+      [ONBOARDING_STEP_IDS.cluster, 'incomplete'],
+      [ONBOARDING_STEP_IDS.firstScript, 'incomplete'],
+    ]);
+    expect(results[0]?.meta?.k8sImageReady).toBe(true);
+  });
+
+  it('completes all 4 steps for a Kubernetes Session cluster without local tarballs', () => {
+    const results = evaluateAllSteps({
+      path: 'new',
+      state: {...DEFAULT_ONBOARDING_STATE, targetClusterId: 14},
+      localPackages: [],
+      localPlugins: [],
+      hosts: [
+        {
+          id: 10,
+          name: 'k8s-dev',
+          hostType: 'kubernetes',
+          isOnline: true,
+          agentReady: true,
+        },
+      ],
+      clusters: [
+        {
+          id: 14,
+          name: 'e2e-sess',
+          infraType: 'kubernetes_session',
+          k8sHostId: 10,
+        },
+      ],
+      targetNodes: [
+        {
+          hostId: 10,
+          hostName: 'e2e-sess-master-0',
+          isOnline: true,
+          processRunning: true,
+        },
+      ],
+      resolvedTargetClusterId: 14,
+      clusterHealthyEnough: true,
+      jobs: [{id: 101, clusterId: 14, status: 'success'}],
+    });
+    expect(results).toHaveLength(4);
+    expect(results.every((r) => r.status === 'complete')).toBe(true);
+    expect(results[0]?.meta?.k8sImageReady).toBe(true);
+  });
+
+  it('completes all 4 steps for a Kubernetes Application template with zero persistent nodes', () => {
+    const results = evaluateAllSteps({
+      path: 'new',
+      state: {...DEFAULT_ONBOARDING_STATE, targetClusterId: 18},
+      localPackages: [],
+      localPlugins: [],
+      hosts: [
+        {
+          id: 10,
+          name: 'k8s-dev',
+          hostType: 'kubernetes',
+          isOnline: true,
+          agentReady: true,
+        },
+        {
+          id: 2,
+          name: 'bm-offline',
+          hostType: 'bare_metal',
+          isOnline: false,
+          agentReady: false,
+        },
+      ],
+      clusters: [
+        {id: 11, name: 'standalone', infraType: 'bare_metal'},
+        {
+          id: 18,
+          name: 'k8s-app-tpl',
+          infraType: 'kubernetes_application_template',
+          k8sHostId: 10,
+        },
+      ],
+      targetNodes: [],
+      resolvedTargetClusterId: 18,
+      clusterHealthyEnough: true,
+      jobs: [{id: 202, clusterId: 18, status: 'running'}],
+    });
+    expect(results).toHaveLength(4);
+    expect(results.every((r) => r.status === 'complete')).toBe(true);
+    expect(results[0]?.meta?.k8sImageReady).toBe(true);
+    expect(results[2]?.meta?.k8sAppTemplate).toBe(true);
+  });
+
+  it('completes existing path for an adopted Kubernetes Session cluster', () => {
+    const results = evaluateAllSteps({
+      path: 'existing',
+      state: DEFAULT_ONBOARDING_STATE,
+      localPackages: [],
+      localPlugins: [],
+      hosts: [
+        {
+          id: 10,
+          name: 'k8s-prod',
+          hostType: 'kubernetes',
+          isOnline: true,
+          agentReady: true,
+        },
+      ],
+      clusters: [
+        {
+          id: 20,
+          name: 'adopted-sess',
+          infraType: 'kubernetes_session',
+          k8sHostId: 10,
+        },
+      ],
+      targetNodes: [
+        {
+          hostId: 10,
+          hostName: 'adopted-master-0',
+          isOnline: true,
+          processRunning: true,
+        },
+      ],
+      resolvedTargetClusterId: 20,
+      clusterHealthyEnough: true,
+      jobs: [{id: 303, clusterId: 20, status: 'success'}],
+    });
+    expect(results).toHaveLength(3);
     expect(results.every((r) => r.status === 'complete')).toBe(true);
   });
 });

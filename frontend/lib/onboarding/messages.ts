@@ -35,6 +35,7 @@ const ERROR_KEYS = new Set([
   'cluster_ambiguous',
   'nodes_empty',
   'nodes_not_ready',
+  'k8s_template_not_ready',
   'job_not_running_or_success',
   'generic',
 ]);
@@ -44,10 +45,6 @@ type Translate = ((
   values?: Record<string, string | number>,
 ) => string) & {has?: (key: string) => boolean};
 
-/**
- * User-facing step detail: prefer concrete shortage copy over raw "incomplete".
- * 步骤用户文案：优先具体缺项，禁止裸「未完成」/机器码。
- */
 export function formatStepStatusDetail(
   t: Translate,
   status: StepCheckStatus,
@@ -71,7 +68,6 @@ export function formatStepStatusDetail(
     }
     return t('checkFailed');
   }
-  // incomplete — concrete shortage messages / 未完成：具体缺项
   const missingValues =
     missing && missing.length > 0
       ? {count: missing.length, hosts: missing.join(', ')}
@@ -80,8 +76,6 @@ export function formatStepStatusDetail(
     const errorKey = `errors.${errorMessage}`;
     const known =
       ERROR_KEYS.has(errorMessage) && (!t.has || t.has(errorKey));
-    // Pass count so en ICU plurals resolve (one/other).
-    // 传入 count，英文 ICU 单复数才能正确解析。
     let detail = known ? t(errorKey, missingValues) : t('errors.generic');
     if (missingValues) {
       detail = `${detail} ${t('missingHosts', missingValues)}`;
@@ -94,10 +88,6 @@ export function formatStepStatusDetail(
   return t('errors.generic');
 }
 
-/**
- * Translate shell lastError codes; never surface backend validation prose.
- * 将外壳 lastError 码译为用户文案，禁止直显后端校验原文。
- */
 export function formatOnboardingLastError(
   t: Translate,
   lastError: string | null | undefined,

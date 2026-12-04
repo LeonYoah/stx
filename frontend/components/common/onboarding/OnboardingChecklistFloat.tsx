@@ -34,10 +34,6 @@ import {
 import {cn} from '@/lib/utils';
 import {useOnboarding} from './OnboardingContext';
 
-/**
- * Floating Arc checklist with STX three-state shell (no plan/bindings card).
- * Arc 浮窗清单 + STX 三态外壳（无目标与计划资源卡片）。
- */
 export function OnboardingChecklistFloat() {
   const t = useTranslations('onboarding');
   const router = useRouter();
@@ -87,13 +83,18 @@ export function OnboardingChecklistFloat() {
 
     const list: OnboardingStep[] = [];
     if (state.path === 'new') {
+      const resourcesResult = resultMap.get(ONBOARDING_STEP_IDS.resources);
+      const resourcesDoneKey =
+        resourcesResult?.meta?.k8sImageReady === true
+          ? 'stepResourcesDoneK8s'
+          : 'stepResourcesDone';
       list.push({
         id: ONBOARDING_STEP_IDS.resources,
         title: t('stepResources'),
         description: describe(
           ONBOARDING_STEP_IDS.resources,
           'stepResources',
-          'stepResourcesDone',
+          resourcesDoneKey,
         ),
         actionLabel: t('goPrepare'),
         externalCompletion: true,
@@ -102,6 +103,11 @@ export function OnboardingChecklistFloat() {
         },
       });
     }
+    const clusterResult = resultMap.get(ONBOARDING_STEP_IDS.cluster);
+    const clusterDoneKey =
+      clusterResult?.meta?.k8sAppTemplate === true
+        ? 'stepClusterDoneK8sTemplate'
+        : 'stepClusterDone';
     list.push(
       {
         id: ONBOARDING_STEP_IDS.hostsAgents,
@@ -124,7 +130,7 @@ export function OnboardingChecklistFloat() {
         description: describe(
           ONBOARDING_STEP_IDS.cluster,
           state.path === 'new' ? 'stepClusterNew' : 'stepClusterExisting',
-          'stepClusterDone',
+          clusterDoneKey,
         ),
         actionLabel:
           state.path === 'new' ? t('goInstallCluster') : t('goAddCluster'),
@@ -169,8 +175,6 @@ export function OnboardingChecklistFloat() {
         type='button'
         data-testid='stx-onboarding-pill'
         className={cn(
-          // Capsule exception: rounded-full for collapsed guide pill.
-          // 胶囊例外：收起引导使用 rounded-full。
           'fixed z-[41] flex items-center gap-2 rounded-full border border-border/60 bg-card/95 px-3 py-2 shadow-lg backdrop-blur',
           'right-4 bottom-[calc(max(5.5rem,env(safe-area-inset-bottom))+3.25rem)] md:right-6 md:bottom-[5.5rem]',
         )}

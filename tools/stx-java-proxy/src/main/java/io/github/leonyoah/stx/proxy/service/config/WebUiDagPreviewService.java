@@ -26,6 +26,7 @@ import io.github.leonyoah.stx.proxy.model.WebUiDagEdge;
 import io.github.leonyoah.stx.proxy.model.WebUiDagPreviewResult;
 import io.github.leonyoah.stx.proxy.model.WebUiDagVertexInfo;
 import io.github.leonyoah.stx.proxy.model.WebUiJobDag;
+import io.github.leonyoah.stx.proxy.service.support.ProxyException;
 import io.github.leonyoah.stx.proxy.service.support.ProxyRequestUtils;
 import io.github.leonyoah.stx.proxy.service.support.StringUtils;
 
@@ -66,8 +67,13 @@ public class WebUiDagPreviewService {
     }
 
     public WebUiDagPreviewResult preview(Map<String, Object> request) {
-        JobConfigContext context = jobConfigSupportService.parseJobContext(request);
-        WebUiJobDag jobDag = toWebUiJobDag(context, request);
+        return preview(request, ProgressListener.NOOP);
+    }
+
+    public WebUiDagPreviewResult preview(Map<String, Object> request, ProgressListener listener) {
+        JobConfigContext context =
+                jobConfigSupportService.parseJobContext(request, false, listener);
+        WebUiJobDag jobDag = toWebUiJobDag(context, request, listener);
         return new WebUiDagPreviewResult(
                 PREVIEW_JOB_ID,
                 "Config Preview",
@@ -82,9 +88,37 @@ public class WebUiDagPreviewService {
                 context.getWarnings());
     }
 
-    private WebUiJobDag toWebUiJobDag(JobConfigContext context, Map<String, Object> request) {
+    private WebUiJobDag toWebUiJobDag(
+            JobConfigContext context, Map<String, Object> request, ProgressListener listener) {
         DatasetDag graph = context.getGraph();
         List<ProxyNode> orderedNodes = topologicalSort(graph);
+        List<ProxyNode> sinkNodes = new ArrayList<>();
+        for (ProxyNode node : orderedNodes) {
+            if (node.getKind() == NodeKind.SINK) {
+                sinkNodes.add(node);
+            }
+        }
+        int tableParallelism = sinkNodes.size() == 1 ? context.getAnalysisParallelism() : 1;
+        List<SaveModePreviewNodeResult> saveModeResults =
+                CatalogTableBatchResolver.mapOrdered(
+                        sinkNodes,
+                        Thread.currentThread().getContextClassLoader(),
+                        listener,
+                        node ->
+                                new SaveModePreviewNodeResult(
+                                        node.getNodeId(),
+                                        resolveSaveModePreviewAttachment(
+                                                context,
+                                                request,
+                                                node,
+                                                listener,
+                                                tableParallelism)),
+                        (index, result) -> {},
+                        context.getAnalysisParallelism());
+        Map<String, SaveModePreviewAttachment> saveModeAttachments = new LinkedHashMap<>();
+        for (SaveModePreviewNodeResult result : saveModeResults) {
+            saveModeAttachments.put(result.nodeId, result.attachment);
+        }
         Map<String, Integer> nodeIds = new LinkedHashMap<>();
         Map<Integer, WebUiDagVertexInfo> vertexInfoMap = new LinkedHashMap<>();
         for (int i = 0; i < orderedNodes.size(); i++) {
@@ -92,7 +126,8 @@ public class WebUiDagPreviewService {
             int vertexId = i + 1;
             nodeIds.put(node.getNodeId(), vertexId);
             SaveModePreviewAttachment saveModePreviewAttachment =
-                    resolveSaveModePreviewAttachment(context, request, node);
+                    saveModeAttachments.getOrDefault(
+                            node.getNodeId(), SaveModePreviewAttachment.empty());
             vertexInfoMap.put(
                     vertexId,
                     new WebUiDagVertexInfo(
@@ -122,24 +157,49 @@ public class WebUiDagPreviewService {
     }
 
     private SaveModePreviewAttachment resolveSaveModePreviewAttachment(
-            JobConfigContext context, Map<String, Object> request, ProxyNode node) {
+            JobConfigContext context,
+            Map<String, Object> request,
+            ProxyNode node,
+            ProgressListener listener,
+            int tableParallelism) {
         if (node.getKind() != NodeKind.SINK) {
             return SaveModePreviewAttachment.empty();
         }
         try {
             Map<String, Object> previewResult =
-                    sinkSaveModePreviewService.preview(context, request, node.getConfigIndex());
+                    sinkSaveModePreviewService.preview(
+                            context, request, node.getConfigIndex(), listener, tableParallelism);
             return new SaveModePreviewAttachment(
                     sinkSaveModePreviewService.toVertexTablePreviews(
                             previewResult, buildTablePaths(node)),
                     ProxyRequestUtils.getStringList(previewResult, "warnings"));
         } catch (Exception e) {
+            if (CatalogTableBatchResolver.isCancellation(e)) {
+                throw (ProxyException) e;
+            }
+            Map<String, Object> skipped = new LinkedHashMap<>();
+            skipped.put("nodeId", "savemode-" + node.getConfigIndex());
+            skipped.put("kind", "savemode");
+            skipped.put("connectorType", buildConnectorType(node));
+            skipped.put("status", "warning");
+            skipped.put("message", e.getMessage());
+            listener.onNodeFinished(skipped);
             return new SaveModePreviewAttachment(
                     Collections.emptyMap(),
                     Collections.singletonList(
                             String.format(
                                     "SaveMode preview skipped for %s: %s",
                                     buildConnectorType(node), e.getMessage())));
+        }
+    }
+
+    private static class SaveModePreviewNodeResult {
+        private final String nodeId;
+        private final SaveModePreviewAttachment attachment;
+
+        private SaveModePreviewNodeResult(String nodeId, SaveModePreviewAttachment attachment) {
+            this.nodeId = nodeId;
+            this.attachment = attachment;
         }
     }
 

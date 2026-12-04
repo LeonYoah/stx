@@ -58,6 +58,8 @@ type Service struct {
 	configToolClient           ConfigToolClient
 	configToolResolver         ConfigToolResolver
 	jobIDGenerator             *JobIDGenerator
+	analysesOnce               gosync.Once
+	analyses                   *analysisRegistry
 	agentSender                AgentCommandSender
 	executionTargetResolver    ExecutionTargetResolver
 	clusterLogProvider         ClusterLogProvider
@@ -1086,6 +1088,40 @@ func (s *Service) ValidateTask(ctx context.Context, id uint, draft *TaskDraftPay
 }
 
 func (s *Service) TestTaskConnections(ctx context.Context, id uint, draft *TaskDraftPayload) (*ValidateResult, error) {
+	prepared, err := s.prepareTaskConnectionTest(ctx, id, draft)
+	if err != nil {
+		return nil, err
+	}
+	if prepared.earlyResult != nil {
+		return prepared.earlyResult, nil
+	}
+	validateResp, err := s.configToolClient.ValidateConfig(ctx, prepared.endpoint, prepared.request)
+	if err != nil {
+		return nil, err
+	}
+	return prepared.result(validateResp), nil
+}
+
+type preparedConnectionTest struct {
+	task        *Task
+	endpoint    *ConfigToolEndpoint
+	request     *ConfigToolValidateRequest
+	earlyResult *ValidateResult
+}
+
+func (p *preparedConnectionTest) result(validateResp *ConfigToolValidateResponse) *ValidateResult {
+	return &ValidateResult{
+		Valid:        validateResp.Valid,
+		Errors:       append([]string{}, validateResp.Errors...),
+		Warnings:     append([]string{}, validateResp.Warnings...),
+		Summary:      defaultString(validateResp.Summary, "Connection test finished."),
+		Resolved:     map[string]string{"mode": string(p.task.Mode), "content_format": string(p.task.ContentFormat)},
+		DetectedVars: detectTemplateVariables(p.task.Content.String()),
+		Checks:       toValidateChecks(validateResp.Checks),
+	}
+}
+
+func (s *Service) prepareTaskConnectionTest(ctx context.Context, id uint, draft *TaskDraftPayload) (*preparedConnectionTest, error) {
 	task, err := s.getTaskForExecution(ctx, id, draft)
 	if err != nil {
 		return nil, err
@@ -1096,50 +1132,47 @@ func (s *Service) TestTaskConnections(ctx context.Context, id uint, draft *TaskD
 	if err := s.validateTargetClusterAllowed(ctx, task.ClusterID); err != nil {
 		return nil, err
 	}
+	prepared := &preparedConnectionTest{task: task}
 	req, err := s.buildConfigToolContentRequest(ctx, task, buildTaskVariableRuntime(task, ""))
 	if err != nil {
 		if errors.Is(err, ErrUndefinedTemplateVariable) {
-			return &ValidateResult{
+			prepared.earlyResult = &ValidateResult{
 				Valid:        false,
 				Errors:       []string{err.Error()},
 				Summary:      "Connection test failed: undefined template variable.",
 				Resolved:     map[string]string{"mode": string(task.Mode), "content_format": string(task.ContentFormat)},
 				DetectedVars: detectTemplateVariables(task.Content.String()),
-			}, nil
+			}
+			return prepared, nil
 		}
 		return nil, err
 	}
 	if s.configToolClient == nil || s.configToolResolver == nil {
-		return &ValidateResult{
+		prepared.earlyResult = &ValidateResult{
 			Valid:    false,
 			Errors:   []string{"sync: config tool resolver is not configured"},
 			Summary:  "Connection test failed.",
 			Resolved: map[string]string{"mode": string(task.Mode), "content_format": string(task.ContentFormat)},
-		}, nil
+		}
+		return prepared, nil
 	}
 	endpoint, err := s.configToolResolver.ResolveConfigToolEndpoint(ctx, task.ClusterID, task.Definition)
 	if err != nil {
 		return nil, err
 	}
-	validateResp, err := s.configToolClient.ValidateConfig(ctx, endpoint, &ConfigToolValidateRequest{
+	prepared.endpoint = endpoint
+	prepared.request = &ConfigToolValidateRequest{
 		ConfigToolContentRequest: *req,
 		TestConnection:           true,
-	})
-	if err != nil {
-		return nil, err
 	}
-	return &ValidateResult{
-		Valid:        validateResp.Valid,
-		Errors:       append([]string{}, validateResp.Errors...),
-		Warnings:     append([]string{}, validateResp.Warnings...),
-		Summary:      defaultString(validateResp.Summary, "Connection test finished."),
-		Resolved:     map[string]string{"mode": string(task.Mode), "content_format": string(task.ContentFormat)},
-		DetectedVars: detectTemplateVariables(task.Content.String()),
-		Checks:       toValidateChecks(validateResp.Checks),
-	}, nil
+	return prepared, nil
 }
 
 func (s *Service) BuildTaskDAG(ctx context.Context, id uint, draft *TaskDraftPayload) (*DAGResult, error) {
+	return s.buildTaskDAG(ctx, id, draft, nil)
+}
+
+func (s *Service) buildTaskDAG(ctx context.Context, id uint, draft *TaskDraftPayload, onEvent func(ConfigToolStreamEvent)) (*DAGResult, error) {
 	task, err := s.getTaskForExecution(ctx, id, draft)
 	if err != nil {
 		return nil, err
@@ -1159,7 +1192,13 @@ func (s *Service) BuildTaskDAG(ctx context.Context, id uint, draft *TaskDraftPay
 		if buildErr != nil {
 			return nil, buildErr
 		}
-		webuiResp, dagErr := s.configToolClient.InspectWebUIDAG(ctx, endpoint, req)
+		var webuiResp *ConfigToolWebUIDAGResponse
+		var dagErr error
+		if onEvent != nil {
+			webuiResp, dagErr = s.configToolClient.InspectWebUIDAGStream(ctx, endpoint, req, onEvent)
+		} else {
+			webuiResp, dagErr = s.configToolClient.InspectWebUIDAG(ctx, endpoint, req)
+		}
 		if dagErr != nil {
 			return nil, dagErr
 		}
@@ -1169,7 +1208,7 @@ func (s *Service) BuildTaskDAG(ctx context.Context, id uint, draft *TaskDraftPay
 				return nil, marshalErr
 			}
 			return &DAGResult{
-				Nodes:       extractWebUIDAGNodes(webuiResp.JobDag.VertexInfoMap),
+				Nodes:       extractWebUIDAGNodes(webuiResp.JobDag.VertexInfoMap, onEvent == nil),
 				Edges:       extractWebUIDAGEdges(webuiResp.JobDag.PipelineEdges),
 				WebUIJob:    rawWebUIJob,
 				SimpleGraph: webuiResp.SimpleGraph,
@@ -1196,7 +1235,12 @@ func toValidateChecks(items []ConfigToolValidationCheck) []ValidateCheck {
 			Target:        item.Target,
 			ProbeMethod:   item.ProbeMethod,
 			Status:        item.Status,
+			Severity:      item.Severity,
 			Message:       item.Message,
+			TableTotal:    item.TableTotal,
+			TableChecked:  item.TableChecked,
+			TableVerified: item.TableVerified,
+			DurationMs:    item.DurationMs,
 		})
 	}
 	return result
@@ -2528,7 +2572,7 @@ func structToJSONMap(value interface{}) (JSONMap, error) {
 	return result, nil
 }
 
-func extractWebUIDAGNodes(vertexInfoMap map[string]ConfigToolWebUIDAGVertexInfo) []JSONMap {
+func extractWebUIDAGNodes(vertexInfoMap map[string]ConfigToolWebUIDAGVertexInfo, includeDetails bool) []JSONMap {
 	type keyedVertex struct {
 		key   string
 		value ConfigToolWebUIDAGVertexInfo
@@ -2545,18 +2589,21 @@ func extractWebUIDAGNodes(vertexInfoMap map[string]ConfigToolWebUIDAGVertexInfo)
 	})
 	nodes := make([]JSONMap, 0, len(keyed))
 	for _, item := range keyed {
-		nodes = append(nodes, JSONMap{
-			"id":               item.value.VertexID,
-			"vertexId":         item.value.VertexID,
-			"name":             item.value.ConnectorType,
-			"type":             item.value.Type,
-			"connectorType":    item.value.ConnectorType,
-			"tablePaths":       append([]string{}, item.value.TablePaths...),
-			"tableColumns":     item.value.TableColumns,
-			"tableSchemas":     item.value.TableSchemas,
-			"saveModePreviews": item.value.SaveModePreviews,
-			"saveModeWarnings": append([]string{}, item.value.SaveModeWarnings...),
-		})
+		node := JSONMap{
+			"id":            item.value.VertexID,
+			"vertexId":      item.value.VertexID,
+			"name":          item.value.ConnectorType,
+			"type":          item.value.Type,
+			"connectorType": item.value.ConnectorType,
+			"tablePaths":    append([]string{}, item.value.TablePaths...),
+		}
+		if includeDetails {
+			node["tableColumns"] = item.value.TableColumns
+			node["tableSchemas"] = item.value.TableSchemas
+			node["saveModePreviews"] = item.value.SaveModePreviews
+			node["saveModeWarnings"] = append([]string{}, item.value.SaveModeWarnings...)
+		}
+		nodes = append(nodes, node)
 	}
 	return nodes
 }
@@ -2655,11 +2702,20 @@ func (s *Service) buildConfigToolContentRequest(ctx context.Context, task *Task,
 	if err != nil {
 		return nil, err
 	}
+	req := &ConfigToolContentRequest{
+		ContentFormat: normalizeSubmitFormat(string(task.ContentFormat)),
+		Variables:     stringSliceValue(task.Definition, "variables"),
+	}
+	if parallelism, ok := intValue(task.Definition, "analysis_parallelism"); ok {
+		req.AnalysisParallelism = parallelism
+	}
 	if raw := strings.TrimSpace(resolvedContent); raw != "" {
-		return &ConfigToolContentRequest{Content: raw, ContentFormat: normalizeSubmitFormat(string(task.ContentFormat)), Variables: stringSliceValue(task.Definition, "variables")}, nil
+		req.Content = raw
+		return req, nil
 	}
 	if path := strings.TrimSpace(stringValue(task.Definition, "file_path", "config_file_path")); path != "" {
-		return &ConfigToolContentRequest{FilePath: path, ContentFormat: normalizeSubmitFormat(string(task.ContentFormat)), Variables: stringSliceValue(task.Definition, "variables")}, nil
+		req.FilePath = path
+		return req, nil
 	}
 	return nil, ErrTaskDefinitionEmpty
 }

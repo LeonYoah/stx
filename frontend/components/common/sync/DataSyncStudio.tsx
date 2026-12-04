@@ -115,6 +115,7 @@ import type {
   SyncTaskTreeNode,
   SyncTaskVersion,
   SyncValidateResult,
+  SyncAnalysisSnapshot,
 } from '@/lib/services/sync';
 import {Badge} from '@/components/ui/badge';
 import {Button} from '@/components/ui/button';
@@ -218,11 +219,13 @@ import {
   StudioActionErrorDialog,
   StudioErrorDiagnosticsView,
 } from './StudioDialogs';
+import {StudioAnalysisProgress} from './StudioAnalysisProgress';
 import {
   TreeView,
 } from './TreeView';
 import {StudioSplitHandle} from './StudioSplitHandle';
 import { StudioTreeContextMenu } from './StudioTreeContextMenu';
+import {StudioAnalysisSettings} from './StudioAnalysisSettings';
 import { StudioSharePopover } from './StudioSharePopover';
 import { StudioQuickOpenDialog } from './StudioQuickOpenDialog';
 import {
@@ -232,6 +235,7 @@ import {
   type ExecutionMode,
   type LogFilterMode,
   type OpenFileTab,
+  type AnalysisPendingKind,
   type PendingActionKind,
   type PersistedWorkspaceTabs,
   type PluginEnumCatalogMap,
@@ -517,6 +521,39 @@ export function DataSyncStudio() {
   const [loading, setLoading] = useState(true);
   const [actionPending, setActionPending] = useState<PendingActionKind | null>(
     null,
+  );
+  const [analysis, setAnalysis] = useState<SyncAnalysisSnapshot | null>(
+    null,
+  );
+  const [analysisCancelRequested, setAnalysisCancelRequested] =
+    useState(false);
+  const [analysisSettingsOpen, setAnalysisSettingsOpen] = useState(false);
+  const [analysisElapsed, setAnalysisElapsed] = useState(0);
+  const analysisSourceRef = useRef<EventSource | null>(null);
+  const analysisStartedAtRef = useRef(0);
+  const analysisCancelRequestedRef = useRef(false);
+  const analysisGenerationRef = useRef(0);
+  const actionPendingRef = useRef<PendingActionKind | null>(null);
+  actionPendingRef.current = actionPending;
+  const analysisRunning =
+    actionPending === 'test_connections' || actionPending === 'dag';
+  useEffect(() => {
+    if (!analysisRunning) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setAnalysisElapsed(
+        Math.floor((Date.now() - analysisStartedAtRef.current) / 1000),
+      );
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [analysisRunning]);
+  useEffect(
+    () => () => {
+      analysisSourceRef.current?.close();
+      analysisSourceRef.current = null;
+    },
+    [],
   );
   const [previewRunDialog, setPreviewRunDialog] =
     useState<PreviewRunDialogState>({
@@ -3775,10 +3812,12 @@ export function DataSyncStudio() {
       draft ? {draft} : {},
     );
     if (!result.valid) {
-      setValidationTitle(t('validateConfigTitle'));
-      setValidationResult(result);
-      setValidationOpen(true);
-      toast.error(t('preflightValidationFailed', {action: actionLabel}));
+      if (!analysisCancelRequestedRef.current) {
+        setValidationTitle(t('validateConfigTitle'));
+        setValidationResult(result);
+        setValidationOpen(true);
+        toast.error(t('preflightValidationFailed', {action: actionLabel}));
+      }
       return false;
     }
     return true;
@@ -3808,7 +3847,7 @@ export function DataSyncStudio() {
     if (!actionContext) {
       return;
     }
-    setActionPending('dag');
+    beginAnalysis('dag');
     try {
       const passed = await runPreflightValidation(
         actionContext.taskId,
@@ -3816,23 +3855,19 @@ export function DataSyncStudio() {
         actionContext.draft,
       );
       if (!passed) {
+        endAnalysis();
         return;
       }
-      const result = await services.sync.buildDag(actionContext.taskId, {
-        draft: actionContext.draft,
-      });
-      setDagResult(result);
-      setDagError(null);
-      setDagOpen(true);
-      toast.success(t('dagGenerated'));
-    } catch (error) {
-      setDagResult(null);
-      setDagError(
-        formatSyncUserFacingError(error, t('dagParseFailedTitle'), t),
+      await launchAnalysis(() =>
+        services.sync.startDagAnalysis(actionContext.taskId, {
+          draft: actionContext.draft,
+        }),
       );
-      setDagOpen(true);
-    } finally {
-      setActionPending((current) => (current === 'dag' ? null : current));
+    } catch (error) {
+      if (!analysisCancelRequestedRef.current) {
+        showAnalysisError('dag', error);
+      }
+      endAnalysis();
     }
   };
 
@@ -3845,36 +3880,221 @@ export function DataSyncStudio() {
     if (!actionContext) {
       return;
     }
-    setActionPending('test_connections');
+    beginAnalysis('test_connections');
     try {
-      const result = await services.sync.testConnections(actionContext.taskId, {
-        draft: actionContext.draft,
-      });
-      setValidationTitle(t('testConnections'));
-      setValidationResult(result);
-      setValidationOpen(true);
-      if (result.valid) {
-        toast.success(t('connectionsPassed'));
+      await launchAnalysis(() =>
+        services.sync.startConnectionTest(actionContext.taskId, {
+          draft: actionContext.draft,
+        }),
+      );
+    } catch (error) {
+      if (!analysisCancelRequestedRef.current) {
+        showAnalysisError('test_connections', error);
+      }
+      endAnalysis();
+    }
+  };
+
+  const beginAnalysis = (kind: AnalysisPendingKind) => {
+    analysisSourceRef.current?.close();
+    analysisSourceRef.current = null;
+    analysisCancelRequestedRef.current = false;
+    analysisGenerationRef.current += 1;
+    setAnalysisCancelRequested(false);
+    setActionPending(kind);
+    analysisStartedAtRef.current = Date.now();
+    setAnalysisElapsed(0);
+    setAnalysis(null);
+  };
+
+  const launchAnalysis = async (
+    start: () => Promise<SyncAnalysisSnapshot>,
+  ) => {
+    const generation = analysisGenerationRef.current;
+    const started = await start();
+    if (generation !== analysisGenerationRef.current) {
+      void services.sync.cancelAnalysis(started.analysis_id).catch(() => {});
+      return;
+    }
+    setAnalysis(started);
+    if (analysisCancelRequestedRef.current) {
+      await requestAnalysisCancellation(started, true);
+      return;
+    }
+    if (isAnalysisTerminal(started.status)) {
+      finishAnalysis(started);
+      return;
+    }
+    subscribeAnalysis(started.analysis_id);
+  };
+
+  const isAnalysisTerminal = (status: string) =>
+    status === 'succeeded' || status === 'failed' || status === 'cancelled';
+
+  const endAnalysis = () => {
+    analysisSourceRef.current?.close();
+    analysisSourceRef.current = null;
+    analysisCancelRequestedRef.current = false;
+    analysisGenerationRef.current += 1;
+    setAnalysisCancelRequested(false);
+    setAnalysis(null);
+    setActionPending((current) =>
+      current === 'test_connections' || current === 'dag' ? null : current,
+    );
+  };
+
+  const showAnalysisError = (kind: AnalysisPendingKind, error: unknown) => {
+    if (kind === 'dag') {
+      setDagResult(null);
+      setDagError(
+        formatSyncUserFacingError(error, t('dagParseFailedTitle'), t),
+      );
+      setDagOpen(true);
+      return;
+    }
+    const uiError = formatSyncUserFacingError(
+      error,
+      t('testConnectionsFailedTitle'),
+      t,
+    );
+    setValidationTitle(uiError.title);
+    setValidationResult({
+      valid: false,
+      errors: [uiError.description],
+      warnings: [],
+      summary: uiError.title,
+    });
+    setValidationOpen(true);
+  };
+
+  const finishAnalysis = (snapshot: SyncAnalysisSnapshot) => {
+    endAnalysis();
+    const kind: AnalysisPendingKind =
+      snapshot.kind === 'dag' ? 'dag' : 'test_connections';
+    if (snapshot.status === 'cancelled') {
+      toast.info(
+        kind === 'dag' ? t('dagAnalysisCancelled') : t('connectionTestCancelled'),
+      );
+      return;
+    }
+    if (kind === 'dag') {
+      if (snapshot.status !== 'succeeded' || !snapshot.dag) {
+        showAnalysisError(
+          kind,
+          new Error(snapshot.error || t('dagParseFailedTitle')),
+        );
+        return;
+      }
+      setDagResult(snapshot.dag);
+      setDagError(null);
+      setDagOpen(true);
+      toast.success(t('dagGenerated'));
+      return;
+    }
+    if (!snapshot.result) {
+      showAnalysisError(
+        kind,
+        new Error(snapshot.error || t('testConnectionsFailedTitle')),
+      );
+      return;
+    }
+    setValidationTitle(t('testConnections'));
+    setValidationResult(snapshot.result);
+    setValidationOpen(true);
+    if (snapshot.result.valid) {
+      toast.success(t('connectionsPassed'));
+    }
+  };
+
+  const subscribeAnalysis = (analysisId: string) => {
+    analysisSourceRef.current?.close();
+    const source = new EventSource(
+      services.sync.getAnalysisEventsUrl(analysisId),
+    );
+    analysisSourceRef.current = source;
+    source.addEventListener('snapshot', (event) => {
+      const snapshot = JSON.parse(
+        (event as MessageEvent<string>).data,
+      ) as SyncAnalysisSnapshot;
+      if (isAnalysisTerminal(snapshot.status)) {
+        source.close();
+        finishAnalysis(snapshot);
+        return;
+      }
+      setAnalysis(snapshot);
+    });
+    source.onerror = () => {
+      if (source.readyState !== EventSource.CLOSED) {
+        return;
+      }
+      if (analysisSourceRef.current !== source) {
+        return;
+      }
+      services.sync
+        .getAnalysis(analysisId)
+        .then((snapshot) => {
+          if (isAnalysisTerminal(snapshot.status)) {
+            finishAnalysis(snapshot);
+            return;
+          }
+          subscribeAnalysis(analysisId);
+        })
+        .catch((error: unknown) => {
+          showAnalysisError(
+            actionPendingRef.current === 'dag' ? 'dag' : 'test_connections',
+            error,
+          );
+          endAnalysis();
+        });
+    };
+  };
+
+  const requestAnalysisCancellation = async (
+    current: SyncAnalysisSnapshot,
+    subscribeAfterwards = false,
+  ) => {
+    const generation = analysisGenerationRef.current;
+    try {
+      const snapshot = await services.sync.cancelAnalysis(current.analysis_id);
+      if (generation !== analysisGenerationRef.current) {
+        return;
+      }
+      if (isAnalysisTerminal(snapshot.status)) {
+        finishAnalysis(snapshot);
+        return;
+      }
+      setAnalysis(snapshot);
+      if (subscribeAfterwards) {
+        subscribeAnalysis(snapshot.analysis_id);
       }
     } catch (error) {
-      const uiError = formatSyncUserFacingError(
-        error,
-        t('testConnectionsFailedTitle'),
-        t,
+      if (generation !== analysisGenerationRef.current) {
+        return;
+      }
+      analysisCancelRequestedRef.current = false;
+      setAnalysisCancelRequested(false);
+      toast.error(
+        formatSyncUserFacingError(
+          error,
+          current.kind === 'dag'
+            ? t('dagParseFailedTitle')
+            : t('testConnectionsFailedTitle'),
+          t,
+        ).description,
       );
-      setValidationTitle(uiError.title);
-      setValidationResult({
-        valid: false,
-        errors: [uiError.description],
-        warnings: [],
-        summary: uiError.title,
-      });
-      setValidationOpen(true);
-    } finally {
-      setActionPending((current) =>
-        current === 'test_connections' ? null : current,
-      );
+      if (subscribeAfterwards) {
+        subscribeAnalysis(current.analysis_id);
+      }
     }
+  };
+
+  const handleCancelAnalysis = async () => {
+    analysisCancelRequestedRef.current = true;
+    setAnalysisCancelRequested(true);
+    if (!analysis) {
+      return;
+    }
+    await requestAnalysisCancellation(analysis);
   };
 
   const handlePreview = async () => {
@@ -4083,6 +4303,18 @@ export function DataSyncStudio() {
       };
       if (next.id) {
         markEditorDraft(next.id, next, customVariableRowsRef.current, true);
+      }
+      return next;
+    });
+  };
+
+  const handleAnalysisParallelismChange = (value: number | null) => {
+    updateEditorDefinition((def) => {
+      const next = {...def};
+      if (value === null) {
+        delete next.analysis_parallelism;
+      } else {
+        next.analysis_parallelism = value;
       }
       return next;
     });
@@ -4792,6 +5024,13 @@ export function DataSyncStudio() {
                     },
                   ]}
                 />
+                <StudioAnalysisSettings
+                  disabled={saving || !editor.canEdit}
+                  open={analysisSettingsOpen}
+                  value={toObject(editor.definition).analysis_parallelism}
+                  onChange={handleAnalysisParallelismChange}
+                  onOpenChange={setAnalysisSettingsOpen}
+                />
                 {previewUnsupportedByCluster ? (
                   <Tooltip delayDuration={HELP_HINT_DELAY_MS}>
                     <TooltipTrigger asChild>
@@ -4809,6 +5048,15 @@ export function DataSyncStudio() {
                   </Tooltip>
                 ) : null}
               </div>
+            ) : studioTopbarTier === 'compact' ? (
+              <StudioAnalysisSettings
+                compact
+                disabled={saving || !editor.canEdit}
+                open={analysisSettingsOpen}
+                value={toObject(editor.definition).analysis_parallelism}
+                onChange={handleAnalysisParallelismChange}
+                onOpenChange={setAnalysisSettingsOpen}
+              />
             ) : null}
 
             {draftSaveStatus === 'error' ? (
@@ -4915,6 +5163,13 @@ export function DataSyncStudio() {
                                   !editor.name.trim() ||
                                   actionPending !== null,
                                 onSelect: () => handleBuildDag(),
+                              },
+                              {
+                                id: 'inspect-analysis-settings',
+                                label: t('analysisSettings'),
+                                icon: <Settings />,
+                                disabled: saving || !editor.canEdit,
+                                onSelect: () => setAnalysisSettingsOpen(true),
                               },
                               {
                                 id: 'inspect-preview',
@@ -5028,7 +5283,19 @@ export function DataSyncStudio() {
         </CardContent>
       </Card>
 
-      {actionPending ? (
+      {analysisRunning ? (
+        <StudioAnalysisProgress
+          cancelRequested={analysisCancelRequested}
+          elapsedSeconds={analysisElapsed}
+          onCancel={() => void handleCancelAnalysis()}
+          snapshot={analysis}
+          title={
+            actionPending === 'dag'
+              ? t('dagAnalysisProgressTitle')
+              : t('connectionTestProgressTitle')
+          }
+        />
+      ) : actionPending ? (
         <div className='flex min-w-0 flex-wrap items-center gap-2 rounded-lg border border-primary/20 bg-primary/5 px-3 py-2 text-sm text-primary shadow-sm'>
           <Loader2 className='size-4 shrink-0 animate-spin' />
           <span className='min-w-0'>{getPendingActionLabel(t, actionPending)}</span>

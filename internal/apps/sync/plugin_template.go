@@ -825,6 +825,15 @@ func (s *Service) PreviewSinkSaveMode(
 	taskID uint,
 	req *PreviewSyncSinkSaveModeRequest,
 ) (*SyncSinkSaveModePreviewResult, error) {
+	return s.previewSinkSaveMode(ctx, taskID, req, nil)
+}
+
+func (s *Service) previewSinkSaveMode(
+	ctx context.Context,
+	taskID uint,
+	req *PreviewSyncSinkSaveModeRequest,
+	onEvent func(ConfigToolStreamEvent),
+) (*SyncSinkSaveModePreviewResult, error) {
 	if req == nil {
 		return nil, fmt.Errorf("sync: sink save mode preview request is required")
 	}
@@ -849,7 +858,12 @@ func (s *Service) PreviewSinkSaveMode(
 		SinkNodeID:               strings.TrimSpace(req.SinkNodeID),
 		IncludeInfoPreview:       boolValue(req.IncludeInfoPreview, true),
 	}
-	result, err := s.configToolClient.PreviewSinkSaveMode(ctx, endpoint, proxyReq)
+	var result *ConfigToolSinkSaveModePreviewResponse
+	if onEvent != nil {
+		result, err = s.configToolClient.PreviewSinkSaveModeStream(ctx, endpoint, proxyReq, onEvent)
+	} else {
+		result, err = s.configToolClient.PreviewSinkSaveMode(ctx, endpoint, proxyReq)
+	}
 	if err != nil {
 		return nil, err
 	}

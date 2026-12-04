@@ -1,0 +1,113 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *    http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import {render, screen} from '@testing-library/react';
+import {NextIntlClientProvider} from 'next-intl';
+import {afterEach, describe, expect, it} from 'vitest';
+import zh from '@/lib/i18n/locales/zh.json';
+import type {DagVertex} from '../dag-model';
+import {OperatorList} from '../OperatorList';
+
+const originalOffsetHeight = Object.getOwnPropertyDescriptor(
+  HTMLElement.prototype,
+  'offsetHeight',
+);
+const originalOffsetWidth = Object.getOwnPropertyDescriptor(
+  HTMLElement.prototype,
+  'offsetWidth',
+);
+
+function mockLayoutMetrics() {
+  Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
+    configurable: true,
+    get(this: HTMLElement) {
+      return this.hasAttribute('data-index') ? 31 : 400;
+    },
+  });
+  Object.defineProperty(HTMLElement.prototype, 'offsetWidth', {
+    configurable: true,
+    get() {
+      return 800;
+    },
+  });
+}
+
+afterEach(() => {
+  if (originalOffsetHeight) {
+    Object.defineProperty(
+      HTMLElement.prototype,
+      'offsetHeight',
+      originalOffsetHeight,
+    );
+  }
+  if (originalOffsetWidth) {
+    Object.defineProperty(
+      HTMLElement.prototype,
+      'offsetWidth',
+      originalOffsetWidth,
+    );
+  }
+});
+
+function vertices(count: number): DagVertex[] {
+  return Array.from({length: count}, (_, index) => ({
+    vertexId: index + 1,
+    type: 'source',
+    displayName: `Source[${index}]-Jdbc`,
+    connector: 'Jdbc',
+    rawName: `Source[${index}]-Jdbc`,
+    metricPrefix: `Source[${index}]`,
+    tablePaths: [`db.table_${index}`],
+  }));
+}
+
+function renderList(count: number, mode: 'plan' | 'runtime' = 'plan') {
+  return render(
+    <NextIntlClientProvider locale='zh' messages={zh}>
+      <OperatorList
+        vertices={vertices(count)}
+        mode={mode}
+        selectedVertexId={null}
+        onSelectVertex={() => {}}
+      />
+    </NextIntlClientProvider>,
+  );
+}
+
+describe('OperatorList', () => {
+  it('virtualizes large operator lists', () => {
+    mockLayoutMetrics();
+    const {container} = renderList(500);
+    expect(screen.getByText('Source[0]-Jdbc')).toBeInTheDocument();
+    expect(screen.queryByText('Source[499]-Jdbc')).not.toBeInTheDocument();
+    expect(container.querySelectorAll('tbody tr').length).toBeLessThan(80);
+  });
+
+  it('keeps small lists fully visible', () => {
+    mockLayoutMetrics();
+    const {container} = renderList(10);
+    expect(screen.getByText('Source[9]-Jdbc')).toBeInTheDocument();
+    expect(container.querySelectorAll('tbody tr').length).toBe(10);
+  });
+
+  it('spans runtime padding across the visible columns', () => {
+    mockLayoutMetrics();
+    const {container} = renderList(500, 'runtime');
+    const paddingCell = container.querySelector('tbody tr[aria-hidden="true"] td');
+    expect(paddingCell).toHaveAttribute('colspan', '10');
+  });
+});

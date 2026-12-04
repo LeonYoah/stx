@@ -186,6 +186,8 @@ export type RightSidebarTab =
 export type BottomConsoleTab = 'jobs' | 'logs' | 'preview' | 'checkpoint';
 export type ExecutionMode = 'cluster' | 'local';
 export type LogFilterMode = 'all' | 'warn' | 'error';
+export type AnalysisPendingKind = 'dag' | 'test_connections';
+
 export type PendingActionKind =
   | 'dag'
   | 'preview'

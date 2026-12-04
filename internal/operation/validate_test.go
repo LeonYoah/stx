@@ -98,7 +98,7 @@ func TestValidateRejectsRepeatedNonQueryInput(t *testing.T) {
 }
 
 func TestRegistryContainsGeneratedCLIReadBatches(t *testing.T) {
-	require.Len(t, Registry(), 334)
+	require.Len(t, Registry(), 339)
 
 	expected := map[string]struct{}{
 		"auth.user-info.get": {}, "auth.profile.update": {}, "admin.user.list": {}, "admin.user.get": {}, "admin.token.list": {}, "admin.retention.get": {}, "admin.retention.set": {},
@@ -148,7 +148,7 @@ func TestRegistryContainsGeneratedCLIReadBatches(t *testing.T) {
 		"sync.task.dolphin.status": {}, "sync.task.dolphin.script": {},
 		"sync.job.list": {}, "sync.job.sparklines": {}, "sync.job.get": {}, "sync.job.logs": {},
 		"sync.job.checkpoint": {}, "sync.job.preview": {}, "sync.job.realtime": {}, "sync.job.plan-dag": {}, "sync.job.timeseries": {}, "sync.job.events": {}, "sync.job.k8s-events": {},
-		"sync.event-channel.get": {}, "sync.task.alert.get": {}, "sync.job-cleanup.get": {}, "sync.job-cleanup.set": {}, "sync.job-cleanup.run": {},
+		"sync.event-channel.get": {}, "sync.task.alert.get": {}, "sync.job-cleanup.get": {}, "sync.job-cleanup.set": {}, "sync.job-cleanup.run": {}, "sync.analysis.get": {}, "sync.analysis.cancel": {}, "sync.task.connection-test.start": {}, "sync.task.dag-analysis.start": {}, "sync.task.sink-savemode-analysis.start": {},
 		"sync.variable.list":             {},
 		"sync.scheduler.connection.list": {}, "sync.scheduler.connection.projects": {},
 		"sync.scheduler.connection.workflows": {}, "sync.scheduler.connection.workflow.get": {},
@@ -371,7 +371,7 @@ func TestRegistryContainsDiscoveryOperationAndLegacyExceptions(t *testing.T) {
 	for _, exception := range RouteExceptions() {
 		exceptions[exception.Method+" "+exception.Route] = exception
 	}
-	require.Len(t, RouteExceptions(), 32)
+	require.Len(t, RouteExceptions(), 33)
 	require.Contains(t, exceptions, "GET /api/v1/version")
 	require.Contains(t, exceptions, "POST /api/v1/sync/engine-events/:cluster_id")
 	require.Contains(t, exceptions, "POST /api/v1/auth/login")

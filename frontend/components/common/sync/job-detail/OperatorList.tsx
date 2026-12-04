@@ -17,9 +17,10 @@
 
 'use client';
 
-import {useMemo, useState} from 'react';
+import {useMemo, useRef, useState} from 'react';
 import {ArrowDown, ArrowUp} from 'lucide-react';
 import {useTranslations} from 'next-intl';
+import {useVirtualizer} from '@tanstack/react-virtual';
 import {Table, TableBody, TableCell, TableHead, TableHeader, TableRow} from '@/components/ui/table';
 import {TruncatedText} from '@/components/common/layout';
 import {cn} from '@/lib/utils';
@@ -98,6 +99,19 @@ export function OperatorList({
     });
   }, [vertices, metricIndex, overlay, sort]);
 
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const virtualizer = useVirtualizer({
+    count: rows.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => 31,
+    overscan: 8,
+    initialRect: {width: 800, height: 400},
+  });
+  const virtualRows = virtualizer.getVirtualItems();
+  const totalSize = virtualizer.getTotalSize();
+  const paddingTop = virtualRows.length > 0 ? virtualRows[0].start : 0;
+  const paddingBottom = virtualRows.length > 0 ? totalSize - virtualRows[virtualRows.length - 1].end : 0;
+
   const runtime = mode === 'runtime';
   const header = (key: SortKey, label: string, className?: string) => (
     <TableHead className={cn('h-8 whitespace-nowrap px-2 text-xs', className)}>
@@ -112,8 +126,11 @@ export function OperatorList({
     </TableHead>
   );
 
+  const columnCount = runtime ? 10 : 3;
+
   return (
-    <Table className='text-xs' data-testid='dag-operator-list'>
+    <div ref={scrollRef} className='h-full overflow-auto'>
+      <Table className='text-xs' data-testid='dag-operator-list'>
       <TableHeader className='sticky top-0 z-10 bg-background'>
         <TableRow className='hover:bg-transparent'>
           {header('vertexId', t('col.name'), 'sticky left-0 z-10 bg-background min-w-[240px]')}
@@ -133,11 +150,19 @@ export function OperatorList({
         </TableRow>
       </TableHeader>
       <TableBody>
-        {rows.map((row) => {
+        {paddingTop > 0 ? (
+          <TableRow aria-hidden='true' className='hover:bg-transparent'>
+            <TableCell colSpan={columnCount} className='border-0 p-0' style={{height: paddingTop}} />
+          </TableRow>
+        ) : null}
+        {virtualRows.map((virtualRow) => {
+          const row = rows[virtualRow.index];
           const selected = row.vertex.vertexId === selectedVertexId;
           return (
             <TableRow
               key={row.vertex.vertexId}
+              ref={virtualizer.measureElement}
+              data-index={virtualRow.index}
               className={cn('cursor-pointer', selected && 'bg-primary/5')}
               onClick={() => onSelectVertex(selected ? null : row.vertex.vertexId)}
               data-state={selected ? 'selected' : undefined}
@@ -178,7 +203,13 @@ export function OperatorList({
             </TableRow>
           );
         })}
+        {paddingBottom > 0 ? (
+          <TableRow aria-hidden='true' className='hover:bg-transparent'>
+            <TableCell colSpan={columnCount} className='border-0 p-0' style={{height: paddingBottom}} />
+          </TableRow>
+        ) : null}
       </TableBody>
-    </Table>
+      </Table>
+    </div>
   );
 }

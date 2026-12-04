@@ -93,7 +93,7 @@ type Execution struct {
 	ErrorCode          string     `json:"error_code,omitempty" gorm:"size:80"`
 	ErrorMessage       string     `json:"error_message,omitempty" gorm:"type:text"`
 	StartedAt          *time.Time `json:"started_at,omitempty"`
-	FinishedAt         *time.Time `json:"finished_at,omitempty"`
+	FinishedAt         *time.Time `json:"finished_at,omitempty" gorm:"index"`
 	CreatedAt          time.Time  `json:"created_at" gorm:"autoCreateTime;index"`
 	UpdatedAt          time.Time  `json:"updated_at" gorm:"autoUpdateTime"`
 }

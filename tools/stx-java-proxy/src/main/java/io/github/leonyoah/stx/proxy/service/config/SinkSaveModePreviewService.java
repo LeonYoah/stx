@@ -51,6 +51,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 
 import static org.apache.seatunnel.api.options.ConnectorCommonOptions.PLUGIN_NAME;
@@ -68,16 +69,39 @@ public class SinkSaveModePreviewService {
     }
 
     public Map<String, Object> preview(Map<String, Object> request) {
-        JobConfigContext context = jobConfigSupportService.parseJobContext(request);
+        return preview(request, ProgressListener.NOOP);
+    }
+
+    public Map<String, Object> preview(Map<String, Object> request, ProgressListener listener) {
+        JobConfigContext context =
+                jobConfigSupportService.parseJobContext(request, false, listener);
         if (context.getSinks().isEmpty()) {
             throw new ProxyException(400, "Save mode preview requires at least one sink");
         }
         int sinkIndex = resolveSinkIndex(request, context);
-        return preview(context, request, sinkIndex);
+        return preview(
+                context, request, sinkIndex, listener, AnalysisParallelism.fromRequest(request));
     }
 
     Map<String, Object> preview(
             JobConfigContext context, Map<String, Object> request, int sinkIndex) {
+        return preview(context, request, sinkIndex, ProgressListener.NOOP);
+    }
+
+    Map<String, Object> preview(
+            JobConfigContext context,
+            Map<String, Object> request,
+            int sinkIndex,
+            ProgressListener listener) {
+        return preview(context, request, sinkIndex, listener, context.getAnalysisParallelism());
+    }
+
+    Map<String, Object> preview(
+            JobConfigContext context,
+            Map<String, Object> request,
+            int sinkIndex,
+            ProgressListener listener,
+            int tableParallelism) {
         Config sinkConfig = context.getSinks().get(sinkIndex);
         ReadonlyConfig sinkReadonlyConfig = ReadonlyConfig.fromConfig(sinkConfig);
         String connector = sinkReadonlyConfig.get(PLUGIN_NAME);
@@ -106,21 +130,51 @@ public class SinkSaveModePreviewService {
                                 sinkIndex, connector));
             }
 
+            Map<String, Object> nodeInfo = saveModeNodeInfo(sinkIndex, connector);
+            int tableTotal = inputCatalogTables.size();
+            long started = System.nanoTime();
+            int[] checked = {0};
+            List<TablePreview> tablePreviews =
+                    CatalogTableBatchResolver.mapOrdered(
+                            inputCatalogTables,
+                            effectiveClassLoader,
+                            listener,
+                            inputCatalogTable -> {
+                                TablePreview tablePreview = new TablePreview();
+                                tablePreview.entry =
+                                        previewSingleTable(
+                                                sinkReadonlyConfig,
+                                                connector,
+                                                inputCatalogTable,
+                                                effectiveClassLoader,
+                                                tablePreview.warnings,
+                                                tablePreview.completeness);
+                                return tablePreview;
+                            },
+                            (index, tablePreview) -> {
+                                checked[0]++;
+                                Map<String, Object> progress = new LinkedHashMap<>(nodeInfo);
+                                progress.put("status", "running");
+                                progress.put("tableTotal", tableTotal);
+                                progress.put("tableChecked", checked[0]);
+                                listener.onProgress(progress);
+                            },
+                            tableParallelism);
             List<Map<String, Object>> previewEntries = new ArrayList<>();
             Set<String> completeness = new LinkedHashSet<>();
             boolean supported = false;
-            for (CatalogTable inputCatalogTable : inputCatalogTables) {
-                Map<String, Object> entry =
-                        previewSingleTable(
-                                sinkReadonlyConfig,
-                                connector,
-                                inputCatalogTable,
-                                effectiveClassLoader,
-                                warnings,
-                                completeness);
-                previewEntries.add(entry);
-                supported |= Boolean.TRUE.equals(entry.get("supported"));
+            for (TablePreview tablePreview : tablePreviews) {
+                previewEntries.add(tablePreview.entry);
+                warnings.addAll(tablePreview.warnings);
+                completeness.addAll(tablePreview.completeness);
+                supported |= Boolean.TRUE.equals(tablePreview.entry.get("supported"));
             }
+            Map<String, Object> finished = new LinkedHashMap<>(nodeInfo);
+            finished.put("status", "success");
+            finished.put("tableTotal", tableTotal);
+            finished.put("tableChecked", tableTotal);
+            finished.put("durationMs", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started));
+            listener.onNodeFinished(finished);
 
             Map<String, Object> result = new LinkedHashMap<>();
             result.put("ok", true);
@@ -139,6 +193,20 @@ public class SinkSaveModePreviewService {
             Thread.currentThread().setContextClassLoader(originalClassLoader);
             PluginClassLoaderUtils.closeQuietly(pluginClassLoader);
         }
+    }
+
+    private static Map<String, Object> saveModeNodeInfo(int sinkIndex, String connector) {
+        Map<String, Object> info = new LinkedHashMap<>();
+        info.put("nodeId", "savemode-" + sinkIndex);
+        info.put("kind", "savemode");
+        info.put("connectorType", String.format("Sink[%d]-%s", sinkIndex, connector));
+        return info;
+    }
+
+    private static final class TablePreview {
+        private final List<String> warnings = new ArrayList<>();
+        private final Set<String> completeness = new LinkedHashSet<>();
+        private Map<String, Object> entry;
     }
 
     Map<String, Map<String, Object>> toVertexTablePreviews(
@@ -251,6 +319,9 @@ public class SinkSaveModePreviewService {
 
     private Map<String, List<CatalogTable>> resolveDatasetCatalogTables(
             JobConfigContext context, ClassLoader classLoader) {
+        if (!context.getDatasetCatalogTables().isEmpty()) {
+            return context.getDatasetCatalogTables();
+        }
         Map<String, List<CatalogTable>> datasetCatalogTables = new LinkedHashMap<>();
         for (Config sourceConfig : context.getSources()) {
             ReadonlyConfig readonlyConfig = ReadonlyConfig.fromConfig(sourceConfig);
@@ -423,7 +494,6 @@ public class SinkSaveModePreviewService {
             try {
                 handler.close();
             } catch (Exception ignored) {
-                // no-op
             }
         }
     }

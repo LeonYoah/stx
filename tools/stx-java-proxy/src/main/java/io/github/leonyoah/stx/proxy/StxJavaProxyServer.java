@@ -33,6 +33,7 @@ import io.github.leonyoah.stx.proxy.service.config.ConfigDefaultsService;
 import io.github.leonyoah.stx.proxy.service.config.ConfigResourceService;
 import io.github.leonyoah.stx.proxy.service.config.ConfigValidationService;
 import io.github.leonyoah.stx.proxy.service.config.PreviewConfigService;
+import io.github.leonyoah.stx.proxy.service.config.ProgressListener;
 import io.github.leonyoah.stx.proxy.service.config.SinkSaveModePreviewService;
 import io.github.leonyoah.stx.proxy.service.plugin.PluginEnumValueService;
 import io.github.leonyoah.stx.proxy.service.plugin.PluginOptionSchemaService;
@@ -55,9 +56,13 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.function.BiFunction;
 
 public class StxJavaProxyServer {
 
@@ -200,6 +205,13 @@ public class StxJavaProxyServer {
                         writeJson(exchange, 500, errorBody(e.getMessage()));
                     }
                 });
+        httpServer.createContext("/api/v1/config/validate/stream", this::handleValidateStream);
+        httpServer.createContext(
+                "/api/v1/config/webui-dag/stream",
+                exchange -> handleNdjsonStream(exchange, configResourceService::inspectWebUiDag));
+        httpServer.createContext(
+                "/api/v1/config/preview/sink-savemode/stream",
+                exchange -> handleNdjsonStream(exchange, sinkSaveModePreviewService::preview));
         httpServer.createContext(
                 "/api/v1/config/validate",
                 new JsonPostHandler() {
@@ -377,6 +389,98 @@ public class StxJavaProxyServer {
                         return iMapWalInspectService.inspect(request);
                     }
                 });
+    }
+
+    private void handleValidateStream(HttpExchange exchange) throws IOException {
+        handleNdjsonStream(exchange, configValidationService::validate);
+    }
+
+    private void handleNdjsonStream(
+            HttpExchange exchange, BiFunction<Map<String, Object>, ProgressListener, Object> action)
+            throws IOException {
+        if (!"POST".equalsIgnoreCase(exchange.getRequestMethod())) {
+            writeJson(exchange, 405, errorBody("Method not allowed"));
+            return;
+        }
+        Map<String, Object> request;
+        try {
+            request = parseRequest(exchange.getRequestBody());
+        } catch (Exception e) {
+            writeJson(exchange, 400, errorBody(e.getMessage()));
+            return;
+        }
+        exchange.getResponseHeaders().set("Content-Type", "application/x-ndjson; charset=utf-8");
+        exchange.sendResponseHeaders(200, 0);
+        NdjsonProgressListener listener = new NdjsonProgressListener(exchange.getResponseBody());
+        ScheduledExecutorService heartbeat =
+                Executors.newSingleThreadScheduledExecutor(
+                        runnable -> {
+                            Thread thread = new Thread(runnable, "stx-ndjson-stream-heartbeat");
+                            thread.setDaemon(true);
+                            return thread;
+                        });
+        heartbeat.scheduleAtFixedRate(
+                () -> listener.emit("heartbeat", "at", System.currentTimeMillis()),
+                1,
+                1,
+                TimeUnit.SECONDS);
+        try {
+            listener.emit("result", "result", action.apply(request, listener));
+        } catch (ProxyException e) {
+            LOG.warn("Streaming request failed: {}", e.getMessage());
+            listener.emit("error", "message", e.getMessage());
+        } catch (Exception e) {
+            LOG.error("Unexpected streaming request failure", e);
+            listener.emit("error", "message", e.getMessage());
+        } finally {
+            heartbeat.shutdownNow();
+            exchange.close();
+        }
+    }
+
+    static final class NdjsonProgressListener implements ProgressListener {
+        private final OutputStream output;
+        private volatile boolean cancelled;
+
+        NdjsonProgressListener(OutputStream output) {
+            this.output = output;
+        }
+
+        @Override
+        public void onPlan(List<Map<String, Object>> nodes) {
+            emit("plan", "nodes", nodes);
+        }
+
+        @Override
+        public void onProgress(Map<String, Object> progress) {
+            emit("progress", "node", progress);
+        }
+
+        @Override
+        public void onNodeFinished(Map<String, Object> check) {
+            emit("node", "node", check);
+        }
+
+        @Override
+        public boolean isCancelled() {
+            return cancelled;
+        }
+
+        synchronized void emit(String type, String key, Object value) {
+            if (cancelled) {
+                return;
+            }
+            Map<String, Object> event = new LinkedHashMap<>();
+            event.put("type", type);
+            event.put(key, value);
+            try {
+                output.write(
+                        (JsonUtils.toJsonString(event) + "\n").getBytes(StandardCharsets.UTF_8));
+                output.flush();
+            } catch (IOException e) {
+                cancelled = true;
+            }
+        }
     }
 
     private abstract class JsonPostHandler implements HttpHandler {

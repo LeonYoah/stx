@@ -63,4 +63,8 @@ public class ConfigResourceService {
     public Object inspectWebUiDag(Map<String, Object> request) {
         return webUiDagPreviewService.preview(request);
     }
+
+    public Object inspectWebUiDag(Map<String, Object> request, ProgressListener listener) {
+        return webUiDagPreviewService.preview(request, listener);
+    }
 }

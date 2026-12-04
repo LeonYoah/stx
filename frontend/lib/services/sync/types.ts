@@ -527,7 +527,36 @@ export interface SyncValidationCheck {
   target?: string;
   probe_method?: string;
   status: string;
+  severity?: string;
   message: string;
+  table_total?: number;
+  table_checked?: number;
+  table_verified?: number;
+  duration_ms?: number;
+}
+
+export type SyncAnalysisStatus =
+  | 'running'
+  | 'cancel_requested'
+  | 'succeeded'
+  | 'failed'
+  | 'cancelled';
+
+export type SyncAnalysisKind = 'connection_test' | 'dag' | 'sink_savemode';
+
+export interface SyncAnalysisSnapshot {
+  analysis_id: string;
+  kind: SyncAnalysisKind;
+  task_id: number;
+  execution_id?: string;
+  status: SyncAnalysisStatus;
+  started_at: string;
+  finished_at?: string;
+  nodes: SyncValidationCheck[];
+  result?: SyncValidateResult;
+  dag?: SyncDagResult;
+  save_mode_preview?: SyncJSON;
+  error?: string;
 }
 
 export interface SyncDagResult {

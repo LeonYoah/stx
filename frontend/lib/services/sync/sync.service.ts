@@ -54,6 +54,7 @@ import type {
   SyncTaskVersion,
   SyncTaskVersionListData,
   SyncValidateResult,
+  SyncAnalysisSnapshot,
   SyncTaskActionRequest,
   SyncRecoverJobRequest,
   UpdateSyncGlobalVariableRequest,
@@ -252,6 +253,45 @@ export class SyncService extends BaseService {
       `/tasks/${taskId}/test-connections`,
       request || {},
     );
+  }
+
+  static async startConnectionTest(
+    taskId: number,
+    request?: SyncTaskActionRequest,
+  ): Promise<SyncAnalysisSnapshot> {
+    return this.post<SyncAnalysisSnapshot>(
+      `/tasks/${taskId}/connection-tests`,
+      request || {},
+    );
+  }
+
+  static async startDagAnalysis(
+    taskId: number,
+    request?: SyncTaskActionRequest,
+  ): Promise<SyncAnalysisSnapshot> {
+    return this.post<SyncAnalysisSnapshot>(
+      `/tasks/${taskId}/dag-analyses`,
+      request || {},
+    );
+  }
+
+  static async getAnalysis(analysisId: string): Promise<SyncAnalysisSnapshot> {
+    return this.get<SyncAnalysisSnapshot>(
+      `/analyses/${encodeURIComponent(analysisId)}`,
+    );
+  }
+
+  static async cancelAnalysis(
+    analysisId: string,
+  ): Promise<SyncAnalysisSnapshot> {
+    return this.post<SyncAnalysisSnapshot>(
+      `/analyses/${encodeURIComponent(analysisId)}/cancel`,
+      {},
+    );
+  }
+
+  static getAnalysisEventsUrl(analysisId: string): string {
+    return `/api/v1${this.basePath}/analyses/${encodeURIComponent(analysisId)}/events/stream`;
   }
 
   static async buildDag(

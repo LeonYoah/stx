@@ -185,7 +185,12 @@ type ValidateCheck struct {
 	Target        string `json:"target,omitempty"`
 	ProbeMethod   string `json:"probe_method,omitempty"`
 	Status        string `json:"status"`
+	Severity      string `json:"severity,omitempty"`
 	Message       string `json:"message"`
+	TableTotal    int    `json:"table_total,omitempty"`
+	TableChecked  int    `json:"table_checked,omitempty"`
+	TableVerified int    `json:"table_verified,omitempty"`
+	DurationMs    int64  `json:"duration_ms,omitempty"`
 }
 
 type DAGResult struct {

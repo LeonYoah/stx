@@ -45,6 +45,8 @@ type stubConfigToolClient struct {
 	lastDAGReq   *ConfigToolContentRequest
 	lastWebUIReq *ConfigToolContentRequest
 	lastValidReq *ConfigToolValidateRequest
+	streamEvents []ConfigToolStreamEvent
+	streamBlock  chan struct{}
 }
 
 func (s *stubConfigToolClient) InspectDAG(ctx context.Context, endpoint *ConfigToolEndpoint, req *ConfigToolContentRequest) (*ConfigToolDAGResponse, error) {
@@ -60,6 +62,36 @@ func (s *stubConfigToolClient) InspectWebUIDAG(ctx context.Context, endpoint *Co
 func (s *stubConfigToolClient) ValidateConfig(ctx context.Context, endpoint *ConfigToolEndpoint, req *ConfigToolValidateRequest) (*ConfigToolValidateResponse, error) {
 	s.lastValidReq = req
 	return s.validateResp, s.validateErr
+}
+
+func (s *stubConfigToolClient) ValidateConfigStream(ctx context.Context, endpoint *ConfigToolEndpoint, req *ConfigToolValidateRequest, onEvent func(ConfigToolStreamEvent)) (*ConfigToolValidateResponse, error) {
+	s.lastValidReq = req
+	for _, event := range s.streamEvents {
+		onEvent(event)
+	}
+	if s.streamBlock != nil {
+		select {
+		case <-s.streamBlock:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	return s.validateResp, s.validateErr
+}
+
+func (s *stubConfigToolClient) InspectWebUIDAGStream(ctx context.Context, endpoint *ConfigToolEndpoint, req *ConfigToolContentRequest, onEvent func(ConfigToolStreamEvent)) (*ConfigToolWebUIDAGResponse, error) {
+	s.lastWebUIReq = req
+	for _, event := range s.streamEvents {
+		onEvent(event)
+	}
+	return s.webuiResp, s.webuiErr
+}
+
+func (s *stubConfigToolClient) PreviewSinkSaveModeStream(ctx context.Context, endpoint *ConfigToolEndpoint, req *ConfigToolSinkSaveModePreviewRequest, onEvent func(ConfigToolStreamEvent)) (*ConfigToolSinkSaveModePreviewResponse, error) {
+	for _, event := range s.streamEvents {
+		onEvent(event)
+	}
+	return nil, nil
 }
 
 func (s *stubConfigToolClient) DeriveSourcePreview(ctx context.Context, endpoint *ConfigToolEndpoint, req *ConfigToolPreviewRequest) (*ConfigToolPreviewResponse, error) {
@@ -733,6 +765,25 @@ func TestTestTaskConnectionsReturnsConfigToolChecks(t *testing.T) {
 	}
 	if len(result.Checks) != 1 || result.Checks[0].Status != "failed" {
 		t.Fatalf("unexpected checks: %#v", result.Checks)
+	}
+}
+
+func TestBuildConfigToolContentRequestIncludesAnalysisParallelism(t *testing.T) {
+	service := newTestSyncService(t)
+	task := &Task{
+		Name:          "parallelism-demo",
+		ContentFormat: ContentFormatHOCON,
+		Content:       "env { parallelism = 1 }",
+		Definition: JSONMap{
+			"analysis_parallelism": float64(8),
+		},
+	}
+	req, err := service.buildConfigToolContentRequest(context.Background(), task, buildTaskVariableRuntime(task, ""))
+	if err != nil {
+		t.Fatalf("build config tool content request failed: %v", err)
+	}
+	if req.AnalysisParallelism != 8 {
+		t.Fatalf("analysis parallelism = %d, want 8", req.AnalysisParallelism)
 	}
 }
 

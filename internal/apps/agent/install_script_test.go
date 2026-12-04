@@ -15,19 +15,18 @@
  * limitations under the License.
  */
 
-// Package agent provides Agent distribution and management for the STX Control Plane.
-// agent 包提供 STX Control Plane 的 Agent 分发和管理功能。
 package agent
 
 import (
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	seatunnelmeta "github.com/LeonYoah/stx/internal/seatunnel"
 )
 
-// TestFormatInstallCommand verifies the one-click install command shape.
-// TestFormatInstallCommand 验证一键安装命令形态。
 func TestFormatInstallCommand(t *testing.T) {
 	cmd := FormatInstallCommand("192.168.1.10:8000")
 	if !strings.Contains(cmd, "http://192.168.1.10:8000/api/v1/agent/install.sh") {
@@ -38,8 +37,6 @@ func TestFormatInstallCommand(t *testing.T) {
 	}
 }
 
-// TestNewInstallScriptGenerator tests the creation of InstallScriptGenerator.
-// TestNewInstallScriptGenerator 测试 InstallScriptGenerator 的创建。
 func TestNewInstallScriptGenerator(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -80,8 +77,6 @@ func TestNewInstallScriptGenerator(t *testing.T) {
 	}
 }
 
-// TestInstallScriptGenerate tests the script generation.
-// TestInstallScriptGenerate 测试脚本生成。
 func TestInstallScriptGenerate(t *testing.T) {
 	gen, err := NewInstallScriptGenerator(&InstallScriptConfig{
 		ControlPlaneAddr: "http://test-server:8080",
@@ -96,8 +91,6 @@ func TestInstallScriptGenerate(t *testing.T) {
 		t.Fatalf("Generate() error = %v", err)
 	}
 
-	// Verify script contains expected content
-	// 验证脚本包含预期内容
 	expectedContents := []string{
 		"#!/bin/bash",
 		"CONTROL_PLANE_ADDR=\"http://test-server:8080\"",
@@ -112,6 +105,11 @@ func TestInstallScriptGenerate(t *testing.T) {
 		"install_agent",
 		"create_systemd_service",
 		"create_launchd_service",
+		"prepare_systemd_user_env",
+		"warn_systemd_user_fallback",
+		"start_manual_agent",
+		"SERVICE_MODE=\"manual\"",
+		"sudo loginctl enable-linger",
 		"start_agent",
 		"systemctl --user",
 		"launchctl",
@@ -135,8 +133,42 @@ func TestInstallScriptGenerate(t *testing.T) {
 	}
 }
 
-// TestInstallScriptGenerateWithData tests script generation with custom data.
-// TestInstallScriptGenerateWithData 测试使用自定义数据生成脚本。
+func TestInstallScriptGenerateBashSyntax(t *testing.T) {
+	gen, err := NewInstallScriptGenerator(nil)
+	if err != nil {
+		t.Fatalf("NewInstallScriptGenerator: %v", err)
+	}
+	script, err := gen.Generate()
+	if err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+
+	scriptPath := filepath.Join(t.TempDir(), "install.sh")
+	if err := os.WriteFile(scriptPath, []byte(script), 0o755); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+	output, err := exec.Command("bash", "-n", scriptPath).CombinedOutput()
+	if err != nil {
+		t.Fatalf("bash -n failed: %v\n%s", err, output)
+	}
+}
+
+func TestUninstallScriptTemplateBashSyntax(t *testing.T) {
+	if !strings.Contains(uninstallScriptTemplate, "stop_manual_agent") ||
+		!strings.Contains(uninstallScriptTemplate, "MANUAL_PID_FILE") {
+		t.Fatal("uninstall script missing background process cleanup")
+	}
+
+	scriptPath := filepath.Join(t.TempDir(), "uninstall.sh")
+	if err := os.WriteFile(scriptPath, []byte(uninstallScriptTemplate), 0o755); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+	output, err := exec.Command("bash", "-n", scriptPath).CombinedOutput()
+	if err != nil {
+		t.Fatalf("bash -n failed: %v\n%s", err, output)
+	}
+}
+
 func TestInstallScriptGenerateWithData(t *testing.T) {
 	gen, err := NewInstallScriptGenerator(nil)
 	if err != nil {
@@ -158,8 +190,6 @@ func TestInstallScriptGenerateWithData(t *testing.T) {
 		t.Fatalf("GenerateWithData() error = %v", err)
 	}
 
-	// Verify custom values are in the script
-	// 验证自定义值在脚本中
 	expectedContents := []string{
 		"http://custom-server:9090",
 		"custom-server:60000",
@@ -175,8 +205,6 @@ func TestInstallScriptGenerateWithData(t *testing.T) {
 	}
 }
 
-// TestInstallScriptGenerateWithNilData tests error handling for nil data.
-// TestInstallScriptGenerateWithNilData 测试 nil 数据的错误处理。
 func TestInstallScriptGenerateWithNilData(t *testing.T) {
 	gen, err := NewInstallScriptGenerator(nil)
 	if err != nil {
@@ -189,8 +217,6 @@ func TestInstallScriptGenerateWithNilData(t *testing.T) {
 	}
 }
 
-// TestIsPlatformSupported tests platform support checking.
-// TestIsPlatformSupported 测试平台支持检查。
 func TestIsPlatformSupported(t *testing.T) {
 	tests := []struct {
 		os   string
@@ -217,8 +243,6 @@ func TestIsPlatformSupported(t *testing.T) {
 	}
 }
 
-// TestGetBinaryName tests binary name retrieval.
-// TestGetBinaryName 测试二进制文件名称获取。
 func TestGetBinaryName(t *testing.T) {
 	tests := []struct {
 		os       string
@@ -246,8 +270,6 @@ func TestGetBinaryName(t *testing.T) {
 	}
 }
 
-// TestNormalizeArch tests architecture normalization.
-// TestNormalizeArch 测试架构标准化。
 func TestNormalizeArch(t *testing.T) {
 	tests := []struct {
 		input string
@@ -274,8 +296,6 @@ func TestNormalizeArch(t *testing.T) {
 	}
 }
 
-// TestInstallScriptGenerate_WithHostID tests that HostID is included in the script.
-// TestInstallScriptGenerate_WithHostID 测试生成的脚本中包含预绑定的 HostID。
 func TestInstallScriptGenerate_WithHostID(t *testing.T) {
 	generator, err := NewInstallScriptGenerator(&InstallScriptConfig{
 		ControlPlaneAddr:  "localhost:8080",
@@ -303,8 +323,6 @@ func TestInstallScriptGenerate_WithHostID(t *testing.T) {
 	}
 }
 
-// TestNormalizeOS tests OS normalization.
-// TestNormalizeOS 测试操作系统标准化。
 func TestNormalizeOS(t *testing.T) {
 	tests := []struct {
 		input string
@@ -328,8 +346,6 @@ func TestNormalizeOS(t *testing.T) {
 	}
 }
 
-// TestGetSupportedPlatforms tests retrieval of supported platforms.
-// TestGetSupportedPlatforms 测试获取支持的平台。
 func TestGetSupportedPlatforms(t *testing.T) {
 	platforms := GetSupportedPlatforms()
 
@@ -337,8 +353,6 @@ func TestGetSupportedPlatforms(t *testing.T) {
 		t.Errorf("Expected 4 supported platforms, got %d", len(platforms))
 	}
 
-	// Verify all expected platforms are present
-	// 验证所有预期平台都存在
 	expectedPlatforms := map[string]bool{
 		"linux-amd64":  false,
 		"linux-arm64":  false,
@@ -360,8 +374,6 @@ func TestGetSupportedPlatforms(t *testing.T) {
 	}
 }
 
-// TestInstallScriptGenerate_TLSEnabled verifies CA download and Agent TLS config when CP TLS is on.
-// TestInstallScriptGenerate_TLSEnabled 验证 Control Plane 开启 TLS 时脚本会下载 CA 并启用 Agent TLS。
 func TestInstallScriptGenerate_TLSEnabled(t *testing.T) {
 	gen, err := NewInstallScriptGenerator(&InstallScriptConfig{
 		ControlPlaneAddr: "http://cp.example.com:8000",
@@ -392,8 +404,6 @@ func TestInstallScriptGenerate_TLSEnabled(t *testing.T) {
 	}
 }
 
-// TestInstallScriptGenerate_TLSDisabled verifies CA download is skipped when CP TLS is off.
-// TestInstallScriptGenerate_TLSDisabled 验证 Control Plane 未开 TLS 时脚本跳过 CA 下载。
 func TestInstallScriptGenerate_TLSDisabled(t *testing.T) {
 	gen, err := NewInstallScriptGenerator(&InstallScriptConfig{
 		ControlPlaneAddr: "http://cp.example.com:8000",
@@ -415,15 +425,11 @@ func TestInstallScriptGenerate_TLSDisabled(t *testing.T) {
 	if !strings.Contains(script, "enabled: false") {
 		t.Error("expected tls.enabled: false in generated config")
 	}
-	// download_ca function still exists but skips when GRPC_TLS_ENABLED != true
-	// download_ca 函数仍存在，但在 GRPC_TLS_ENABLED != true 时会跳过
 	if !strings.Contains(script, "download_ca") {
 		t.Error("expected download_ca helper to remain in script")
 	}
 }
 
-// TestInstallScriptContainsRequirements tests that the script implements all requirements.
-// TestInstallScriptContainsRequirements 测试脚本实现了所有需求。
 func TestInstallScriptContainsRequirements(t *testing.T) {
 	gen, err := NewInstallScriptGenerator(nil)
 	if err != nil {
@@ -435,14 +441,10 @@ func TestInstallScriptContainsRequirements(t *testing.T) {
 		t.Fatalf("Generate() error = %v", err)
 	}
 
-	// Requirement 2.1: Auto-detection of OS and architecture
-	// 需求 2.1: 自动检测操作系统和架构
 	if !strings.Contains(script, "detect_os") || !strings.Contains(script, "detect_arch") {
 		t.Error("Script missing OS/architecture detection (Requirement 2.1)")
 	}
 
-	// Requirement 2.2: Download from Control Plane
-	// 需求 2.2: 从 Control Plane 下载
 	if !strings.Contains(script, "download_agent") || !strings.Contains(script, "/api/v1/agent/download") {
 		t.Error("Script missing download functionality (Requirement 2.2)")
 	}
@@ -453,8 +455,6 @@ func TestInstallScriptContainsRequirements(t *testing.T) {
 		t.Error("Script missing stx-java-proxy asset download functionality")
 	}
 
-	// Requirement 2.3: Install under Agent home ($HOME/.stx/agent by default) and create config
-	// 需求 2.3: 安装到 Agent 主目录（默认 $HOME/.stx/agent）并创建配置
 	if !strings.Contains(script, "$HOME/.stx/agent") || !strings.Contains(script, "--install-dir") {
 		t.Error("Script missing default Agent home / --install-dir (Requirement 2.3)")
 	}
@@ -465,8 +465,6 @@ func TestInstallScriptContainsRequirements(t *testing.T) {
 		t.Error("Script missing support asset installation path")
 	}
 
-	// Requirement 2.4: Create service with auto-start (systemd or launchd)
-	// 需求 2.4: 创建服务并自动启动（systemd 或 launchd）
 	if !strings.Contains(script, "create_systemd_service") || !strings.Contains(script, "systemctl") {
 		t.Error("Script missing systemd service creation (Requirement 2.4)")
 	}
@@ -474,14 +472,10 @@ func TestInstallScriptContainsRequirements(t *testing.T) {
 		t.Error("Script missing launchd service creation for macOS")
 	}
 
-	// Requirement 2.5: Start Agent and wait for registration
-	// 需求 2.5: 启动 Agent 并等待注册
 	if !strings.Contains(script, "start_agent") {
 		t.Error("Script missing Agent start functionality (Requirement 2.5)")
 	}
 
-	// Requirement 2.6: Error handling with cleanup
-	// 需求 2.6: 错误处理和清理
 	if !strings.Contains(script, "cleanup") || !strings.Contains(script, "trap") {
 		t.Error("Script missing error handling/cleanup (Requirement 2.6)")
 	}

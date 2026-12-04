@@ -104,6 +104,8 @@ describe('HostInstallGuideContent K8s endpoint onboarding', () => {
     await screen.findByText(/10\.0\.0\.5:17800/);
     expect(screen.queryByTestId('k8s-agent-endpoint-setup')).toBeNull();
     expect(screen.queryByTestId('k8s-agent-endpoint-ready')).toBeNull();
+    expect(screen.getByText('host.installGuide.systemdUserHint')).not.toBeNull();
+    expect(screen.getByText((content) => content.includes('host.installGuide.step1Text'))).not.toBeNull();
   });
 
   it('shows K8s setup banner, switches NodePort/LoadBalancer command, and saves manual override', async () => {

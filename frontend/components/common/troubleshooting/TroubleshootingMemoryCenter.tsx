@@ -84,23 +84,11 @@ import {formatDateTz} from '@/lib/timezone';
 import {CopyButton} from '@/components/arc/copy-button/copy-button';
 
 export interface TroubleshootingMemoryCenterProps {
-  // 可选过滤的集群 ID
-  // Optional cluster ID filter
   clusterId?: number;
-  // 可选过滤的集群名称
-  // Optional cluster name filter
-  // 宿主注入的集群筛选控件（工具栏末端插槽）。Host-provided cluster filter
-  // control rendered at the end of the toolbar slot.
   clusterFilter?: ReactNode;
-  // 选定某条排障经验时的外部回调
-  // External callback when selecting a memory entry
-  // 自定义类名
-  // Custom CSS class name
   className?: string;
 }
 
-// 格式化日期时间
-// Format ISO date string into readable local date
 function formatDateTime(value?: string | null): string {
   if (!value) {
     return '-';
@@ -112,10 +100,6 @@ function formatDateTime(value?: string | null): string {
   return formatDateTz(parsed);
 }
 
-/**
- * 统一经验库工作台
- * Unified Playbooks workspace
- */
 export function TroubleshootingMemoryCenter({
   clusterId,
   clusterFilter,
@@ -126,40 +110,25 @@ export function TroubleshootingMemoryCenter({
   const {locale} = useLocale();
   const isEn = String(locale).toLowerCase().startsWith('en');
 
-  // 数据列表与加载状态
-  // Memory entries list and loading state
   const [memories, setMemories] = useState<TroubleshootingMemoryEntry[]>([]);
   const [loading, setLoading] = useState(true);
 
-  // 搜索关键字与过滤类型
-  // Search keyword and filter category
   const [searchKeyword, setSearchKeyword] = useState('');
   const [activeFilter, setActiveFilter] = useState('all');
 
-  // 弹窗状态管理（新建 / 编辑）
-  // Dialog state management (create / edit)
   const [saveDialogOpen, setSaveDialogOpen] = useState(false);
   const [editingMemory, setEditingMemory] =
     useState<TroubleshootingMemoryEntry | null>(null);
 
-  // 删除确认对话框状态
-  // Delete confirmation dialog state
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [deletingMemory, setDeletingMemory] =
     useState<TroubleshootingMemoryEntry | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
 
-  // 完整详情查看弹窗状态
-  // Full detail viewing dialog state
   const [detailModalOpen, setDetailModalOpen] = useState(false);
   const [selectedDetail, setSelectedDetail] =
     useState<TroubleshootingMemoryEntry | null>(null);
 
-  // 复制反馈状态缓存
-  // Copied feedback status cache
-
-  // 加载经验数据（预置方案跟随全局语言切分，自定义方案全量加载）
-  // Load memory entries from backend and cache (presets follow global language, custom entries display across all languages)
   const loadMemories = useCallback(async () => {
     setLoading(true);
     try {
@@ -168,21 +137,19 @@ export function TroubleshootingMemoryCenter({
         language: isEn ? 'en' : 'zh',
       });
       setMemories(data);
-    } catch {
-      toast.error(t('loadError'));
+    } catch (err) {
+      toast.error(
+        err instanceof Error && err.message ? err.message : t('loadError'),
+      );
     } finally {
       setLoading(false);
     }
   }, [clusterId, isEn, t]);
 
-  // 初始化加载
-  // Initial loading
   useEffect(() => {
     void loadMemories();
   }, [loadMemories]);
 
-  // 计算各分类统计数量
-  // Compute categorized statistics counts
   const stats = useMemo(() => {
     const total = memories.length;
     const preset = memories.filter((m) => m.is_preset).length;
@@ -192,8 +159,6 @@ export function TroubleshootingMemoryCenter({
     return {total, preset, custom, errorCount, alertCount};
   }, [memories]);
 
-  // 胶囊分类项配置
-  // Stat pills configuration
   const pillItems: StatPillItem[] = useMemo(
     () => [
       {
@@ -231,12 +196,8 @@ export function TroubleshootingMemoryCenter({
     [stats, t],
   );
 
-  // 综合过滤与搜索匹配逻辑
-  // Combined filtering and search match logic
   const filteredMemories = useMemo(() => {
     return memories.filter((item) => {
-      // 1. 胶囊状态过滤
-      // 1. Pill category filter
       if (activeFilter === 'preset' && !item.is_preset) {
         return false;
       }
@@ -250,8 +211,6 @@ export function TroubleshootingMemoryCenter({
         return false;
       }
 
-      // 2. 关键字搜索过滤（官方经典方案支持跨语言双向匹配）
-      // 2. Keyword search filter (supports cross-lingual matching for preset solutions)
       const keyword = searchKeyword.trim();
       if (!keyword) {
         return true;
@@ -261,24 +220,16 @@ export function TroubleshootingMemoryCenter({
     });
   }, [activeFilter, memories, searchKeyword]);
 
-  // 复制解决方案至剪贴板
-
-  // 打开新建经验弹窗
-  // Open dialog to record new memory
   const handleOpenCreate = useCallback(() => {
     setEditingMemory(null);
     setSaveDialogOpen(true);
   }, []);
 
-  // 打开编辑经验弹窗
-  // Open dialog to edit existing memory
   const handleOpenEdit = useCallback((entry: TroubleshootingMemoryEntry) => {
     setEditingMemory(entry);
     setSaveDialogOpen(true);
   }, []);
 
-  // 触发删除确认
-  // Trigger delete confirmation prompt
   const handleRequestDelete = useCallback(
     (entry: TroubleshootingMemoryEntry) => {
       if (entry.is_preset) {
@@ -291,8 +242,6 @@ export function TroubleshootingMemoryCenter({
     [t],
   );
 
-  // 确认执行删除
-  // Confirm and execute memory deletion
   const handleConfirmDelete = useCallback(async () => {
     if (!deletingMemory) {
       return;
@@ -304,15 +253,15 @@ export function TroubleshootingMemoryCenter({
       setDeleteConfirmOpen(false);
       setDeletingMemory(null);
       await loadMemories();
-    } catch {
-      toast.error(t('deleteFailed'));
+    } catch (err) {
+      toast.error(
+        err instanceof Error && err.message ? err.message : t('deleteFailed'),
+      );
     } finally {
       setIsDeleting(false);
     }
   }, [deletingMemory, loadMemories, t]);
 
-  // 打开完整详情弹窗
-  // Open full detail modal
   const handleOpenDetail = useCallback((entry: TroubleshootingMemoryEntry) => {
     setSelectedDetail(entry);
     setDetailModalOpen(true);
@@ -320,16 +269,12 @@ export function TroubleshootingMemoryCenter({
 
   return (
     <div className={cn('space-y-3.5', className)}>
-      {/* 顶部胶囊统计与快速筛选栏（高信息密度，符合 UI Spec） */}
-      {/* Top Stat Pills Bar for distribution overview and quick category switching */}
       <StatPillsBar
         items={pillItems}
         activeKey={activeFilter}
         onChange={(key) => setActiveFilter(key)}
       />
 
-      {/* 搜索与快捷操作工具条 */}
-      {/* Search and Quick Action Toolbar */}
       <div className='flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between rounded-lg border bg-card/60 p-2.5 shadow-2xs'>
         <div className='relative flex-1 max-w-md'>
           <Search className='absolute left-2.5 top-2.5 size-3.5 text-muted-foreground' />
@@ -377,8 +322,6 @@ export function TroubleshootingMemoryCenter({
         </div>
       </div>
 
-      {/* 经验卡片网格区域 */}
-      {/* Troubleshooting Memories Card Grid */}
       {loading && memories.length === 0 ? (
         <div className='grid grid-cols-1 xl:grid-cols-2 gap-3.5'>
           {Array.from({length: 4}).map((_, idx) => (
@@ -415,8 +358,6 @@ export function TroubleshootingMemoryCenter({
       ) : (
         <div className='grid grid-cols-1 xl:grid-cols-2 gap-3.5'>
           {filteredMemories.map((rawEntry) => {
-            // 官方经典方案根据全局语言切分自适应，自定义方案保持原样
-            // Presets adapt according to global language; custom entries remain as-is
             const entry = getLocalizedMemory(rawEntry, locale) || rawEntry;
 
             return (
@@ -428,8 +369,6 @@ export function TroubleshootingMemoryCenter({
                 )}
               >
                 <div className='space-y-2.5'>
-                  {/* 卡片头部：分类属性、指纹胶囊与操作按钮 */}
-                  {/* Card Header: Category badges, fingerprint capsule, and action buttons */}
                   <div className='flex items-start justify-between gap-2'>
                     <div className='flex flex-wrap items-center gap-1.5'>
                       {entry.is_preset ? (
@@ -508,8 +447,6 @@ export function TroubleshootingMemoryCenter({
                     </div>
                   </div>
 
-                  {/* 方案标题 */}
-                  {/* Solution Title */}
                   <h4
                     onClick={() => handleOpenDetail(rawEntry)}
                     className='text-sm font-semibold text-foreground tracking-tight line-clamp-1 hover:text-primary transition-colors cursor-pointer'
@@ -517,16 +454,12 @@ export function TroubleshootingMemoryCenter({
                     {entry.title}
                   </h4>
 
-                  {/* 异常现象摘录 */}
-                  {/* Symptom / Error excerpt */}
                   {entry.error_summary && (
                     <div className='font-mono text-[11px] text-muted-foreground bg-muted/40 rounded-md px-2.5 py-1.5 line-clamp-2 border border-border/40'>
                       {entry.error_summary}
                     </div>
                   )}
 
-                  {/* 核心排障处理方案卡片 */}
-                  {/* Core Verified Remediation Solution Box */}
                   <div className='rounded-lg border border-emerald-500/25 bg-emerald-500/[0.03] dark:bg-emerald-950/20 p-2.5 space-y-1'>
                     <div className='flex items-center justify-between text-[11px] font-semibold text-emerald-700 dark:text-emerald-400'>
                       <span className='flex items-center gap-1'>
@@ -548,8 +481,6 @@ export function TroubleshootingMemoryCenter({
                     </pre>
                   </div>
 
-                  {/* 根因分析或防范建议摘要（渐进式轻量呈现） */}
-                  {/* Compact Root Cause / Preventive Tips Snippets */}
                   {(entry.root_cause || entry.preventive_tips) && (
                     <div className='grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]'>
                       {entry.root_cause && (
@@ -576,8 +507,6 @@ export function TroubleshootingMemoryCenter({
                   )}
                 </div>
 
-                {/* 卡片底部：分类标签、记录人与更新时间 */}
-                {/* Card Footer: Categorical tags, author, and updated timestamp */}
                 <div className='flex items-center justify-between pt-3 mt-3 border-t border-border/50 text-[11px] text-muted-foreground'>
                   <div className='flex flex-wrap items-center gap-1 max-w-[60%] truncate'>
                     {(entry.tags || []).slice(0, 3).map((tag) => (
@@ -613,8 +542,6 @@ export function TroubleshootingMemoryCenter({
         </div>
       )}
 
-      {/* 方案新建与编辑弹窗（复用高审美 SaveMemoryDialog） */}
-      {/* Save and Edit Memory Dialog */}
       <SaveMemoryDialog
         open={saveDialogOpen}
         onOpenChange={setSaveDialogOpen}
@@ -639,8 +566,6 @@ export function TroubleshootingMemoryCenter({
         onSaved={loadMemories}
       />
 
-      {/* 删除确认对话框 */}
-      {/* Delete Confirmation Alert Dialog */}
       <AlertDialog open={deleteConfirmOpen} onOpenChange={setDeleteConfirmOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -664,9 +589,6 @@ export function TroubleshootingMemoryCenter({
         </AlertDialogContent>
       </AlertDialog>
 
-      {/* 完整排障方案阅读弹窗 */}
-      {/* 完整排障方案阅读弹窗 */}
-      {/* Full Troubleshooting Solution Detail Dialog */}
       <Dialog open={detailModalOpen} onOpenChange={setDetailModalOpen}>
         <DialogContent className='sm:max-w-2xl max-h-[85vh] flex flex-col p-0 gap-0'>
           {(() => {
@@ -710,8 +632,6 @@ export function TroubleshootingMemoryCenter({
 
                 <ScrollArea className='flex-1 p-5'>
                   <div className='space-y-4 text-xs'>
-                    {/* 故障现象摘录 */}
-                    {/* Fault Symptom */}
                     {detail.error_summary && (
                       <div className='space-y-1.5'>
                         <div className='font-medium text-foreground flex items-center gap-1'>
@@ -728,8 +648,6 @@ export function TroubleshootingMemoryCenter({
                       </div>
                     )}
 
-                    {/* 完整解决方案 */}
-                    {/* Complete Solution */}
                     <div className='space-y-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/[0.03] dark:bg-emerald-950/20 p-3'>
                       <div className='flex items-center justify-between font-semibold text-emerald-700 dark:text-emerald-400'>
                         <span className='flex items-center gap-1.5'>
@@ -752,8 +670,6 @@ export function TroubleshootingMemoryCenter({
                       </pre>
                     </div>
 
-                    {/* 根因剖析 */}
-                    {/* Root Cause Analysis */}
                     {detail.root_cause && (
                       <div className='space-y-1.5'>
                         <div className='font-medium text-foreground flex items-center gap-1'>
@@ -766,8 +682,6 @@ export function TroubleshootingMemoryCenter({
                       </div>
                     )}
 
-                    {/* 防范建议 */}
-                    {/* Prevention Tips */}
                     {detail.preventive_tips && (
                       <div className='space-y-1.5'>
                         <div className='font-medium text-foreground flex items-center gap-1'>
@@ -780,8 +694,6 @@ export function TroubleshootingMemoryCenter({
                       </div>
                     )}
 
-                    {/* 标签与元数据 */}
-                    {/* Tags and Metadata */}
                     <div className='flex flex-wrap items-center justify-between gap-2 pt-2 border-t text-[11px] text-muted-foreground'>
                       <div className='flex flex-wrap items-center gap-1'>
                         <Tag className='size-3 text-muted-foreground/70' />
@@ -828,8 +740,6 @@ export function TroubleshootingMemoryCenter({
                         if (!entry) {
                           return;
                         }
-                        // 等详情弹窗卸下焦点后再打开编辑，避免两个 Dialog 抢焦点导致表单不出现
-                        // Open the editor after the detail dialog releases focus so the two dialogs do not fight
                         window.setTimeout(() => handleOpenEdit(entry), 0);
                       }}
                       className='h-8 text-xs'

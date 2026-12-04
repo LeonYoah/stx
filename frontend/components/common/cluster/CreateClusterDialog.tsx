@@ -277,8 +277,12 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess, initialInfra
         const allProcesses = Array.from(newProcessesByHost.values()).flat();
         autoDetectDeploymentMode(allProcesses);
       }
-    } catch {
-      toast.error(t('discovery.discoverError'));
+    } catch (err) {
+      toast.error(
+        err instanceof Error && err.message
+          ? err.message
+          : t('discovery.discoverError'),
+      );
     } finally {
       setDiscoveryLoading(false);
     }

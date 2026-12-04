@@ -15,13 +15,6 @@
  * limitations under the License.
  */
 
-/**
- * DiscoverClusterDialog - 发现集群对话框组件
- * Displays cluster discovery progress and results.
- * 显示集群发现进度和结果。
- * Requirements: 1.2, 1.9, 9.1, 9.2
- */
-
 'use client';
 
 import { useState, useCallback } from 'react';
@@ -63,18 +56,15 @@ export function DiscoverClusterDialog({
   const [result, setResult] = useState<DiscoveryResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selectedDirs, setSelectedDirs] = useState<Set<string>>(new Set());
-  /** install_dir -> java_home (AC1e) */
   const [javaHomes, setJavaHomes] = useState<Record<string, string>>({});
 
-  // Start discovery / 开始发现
   const handleDiscover = useCallback(async () => {
     try {
       setState('discovering');
       setError(null);
       const discoveryResult = await triggerDiscovery(hostId);
       setResult(discoveryResult);
-      
-      // Auto-select new clusters / 自动选择新发现的集群
+
       const newDirs = new Set<string>();
       discoveryResult.clusters?.forEach((cluster) => {
         if (cluster.is_new) {
@@ -82,7 +72,6 @@ export function DiscoverClusterDialog({
         }
       });
       setSelectedDirs(newDirs);
-      // Prefill from first node's process JDK when available (AC1f) / 有进程 JDK 时预填
       const seeded: Record<string, string> = {};
       discoveryResult.clusters?.forEach((cluster) => {
         const fromNode = cluster.nodes?.find((n) => n.java_home)?.java_home;
@@ -93,13 +82,15 @@ export function DiscoverClusterDialog({
       setJavaHomes(seeded);
       setState('discovered');
     } catch (err) {
-      console.error('Discovery failed:', err);
-      setError(t('discovery.discoverFailed'));
+      setError(
+        err instanceof Error && err.message
+          ? err.message
+          : t('discovery.discoverFailed'),
+      );
       setState('error');
     }
   }, [hostId, t]);
 
-  // Confirm import / 确认导入
   const handleConfirm = useCallback(async () => {
     if (selectedDirs.size === 0) {
       toast.error(t('discovery.selectAtLeastOne'));
@@ -119,27 +110,28 @@ export function DiscoverClusterDialog({
         install_dirs: Array.from(selectedDirs),
         java_homes: Object.keys(homes).length > 0 ? homes : undefined,
       });
-      
+
       setState('confirmed');
-      toast.success(t('discovery.importSuccess', { count: response.count }));
-      
+      toast.success(t('discovery.importSuccess', {count: response.count}));
+
       if (onSuccess) {
         onSuccess(response.cluster_ids);
       }
-      
-      // Close dialog after short delay / 短暂延迟后关闭对话框
+
       setTimeout(() => {
         onOpenChange(false);
         resetState();
       }, 1500);
     } catch (err) {
-      console.error('Confirm failed:', err);
-      setError(t('discovery.confirmFailed'));
+      setError(
+        err instanceof Error && err.message
+          ? err.message
+          : t('discovery.confirmFailed'),
+      );
       setState('error');
     }
   }, [hostId, selectedDirs, javaHomes, t, onSuccess, onOpenChange]);
 
-  // Reset state / 重置状态
   const resetState = () => {
     setState('idle');
     setResult(null);
@@ -148,7 +140,6 @@ export function DiscoverClusterDialog({
     setJavaHomes({});
   };
 
-  // Handle dialog close / 处理对话框关闭
   const handleOpenChange = (newOpen: boolean) => {
     if (!newOpen) {
       resetState();
@@ -156,7 +147,6 @@ export function DiscoverClusterDialog({
     onOpenChange(newOpen);
   };
 
-  // Toggle cluster selection / 切换集群选择
   const toggleCluster = (installDir: string) => {
     setSelectedDirs((prev) => {
       const next = new Set(prev);
@@ -169,7 +159,6 @@ export function DiscoverClusterDialog({
     });
   };
 
-  // Render cluster card / 渲染集群卡片
   const renderClusterCard = (cluster: DiscoveredCluster) => {
     const isSelected = selectedDirs.has(cluster.install_dir);
     const isNew = cluster.is_new;

@@ -22,6 +22,7 @@ import {
   createOfflineBundle,
   deletePackage,
   downloadOfflineBundle,
+  downloadSourcePackage,
   fetchSourcePackage,
   importOfflineBundle,
   uploadPackage,
@@ -223,5 +224,55 @@ describe('installer service shared execution headers', () => {
     );
     expect(clickedDownload).toBe('stx-seatunnel-offline-3.1.0.tar.gz');
     expect(document.querySelector('a')).toBeNull();
+  });
+
+  it('下载源码包复用流式解包并在服务端报错时透出 error_msg', async () => {
+    const createObjectURL = vi.fn().mockReturnValue('blob:source-url');
+    const revokeObjectURL = vi.fn();
+    Object.defineProperty(URL, 'createObjectURL', {
+      configurable: true,
+      writable: true,
+      value: createObjectURL,
+    });
+    Object.defineProperty(URL, 'revokeObjectURL', {
+      configurable: true,
+      writable: true,
+      value: revokeObjectURL,
+    });
+    const clickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(() => {});
+
+    const get = vi
+      .spyOn(apiClient, 'get')
+      .mockResolvedValueOnce({
+        status: 200,
+        headers: {
+          'content-disposition':
+            'attachment; filename="apache-seatunnel-2.3.13-src.tar.gz"',
+        },
+        data: new Blob(['source-bytes']),
+      } as never)
+      .mockResolvedValueOnce({
+        status: 404,
+        headers: {'x-request-id': 'req-src-404'},
+        data: new Blob([JSON.stringify({error_msg: '源码包不存在'})], {
+          type: 'application/json',
+        }),
+      } as never);
+
+    await downloadSourcePackage('2.3.13');
+    expect(get).toHaveBeenCalledWith('/packages/2.3.13/source/download', {
+      params: undefined,
+      responseType: 'blob',
+      timeout: 0,
+    });
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+
+    await expect(downloadSourcePackage('2.3.13')).rejects.toMatchObject({
+      message: '源码包不存在',
+      status: 404,
+      requestId: 'req-src-404',
+    });
   });
 });

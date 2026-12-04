@@ -132,6 +132,15 @@ func (m *Manager) SetSeaTunnelPath(path string) {
 	m.seatunnelPath = path
 }
 
+func (m *Manager) SetTempDir(path string) {
+	if strings.TrimSpace(path) == "" {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.tempDir = filepath.Clean(path)
+}
+
 // GetSeaTunnelPath returns the SeaTunnel installation path.
 // GetSeaTunnelPath 返回 SeaTunnel 安装路径。
 func (m *Manager) GetSeaTunnelPath() string {
@@ -177,6 +186,10 @@ func (m *Manager) ReceivePluginChunk(pluginName, version, fileType, targetDir, f
 			StartTime:     time.Now(),
 		}
 		m.transfers[key] = state
+	}
+
+	if err := os.MkdirAll(m.tempDir, 0755); err != nil {
+		return state.ReceivedBytes, fmt.Errorf("failed to create temp dir: %w", err)
 	}
 
 	// Open temp file for writing / 打开临时文件进行写入

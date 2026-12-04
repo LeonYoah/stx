@@ -189,7 +189,7 @@ func NewAgent(cfg *config.Config) *Agent {
 	// Agent 侧安装包目录：拉取的安装包存放于此，同时作为离线兜底来源。
 	packageDir := cfg.SeaTunnel.EffectivePackageDir()
 	im.SetLocalPackageDir(packageDir)
-	executor.GetPackageTransferManager().SetDirectories("", packageDir)
+	executor.GetPackageTransferManager().SetDirectories(filepath.Join(packageDir, ".tmp", "packages"), packageDir)
 	executor.SetPackageStreamOpener(func(ctx context.Context, transferID string, offset int64) (executor.PackageChunkStream, error) {
 		return grpcClient.OpenPackageStream(ctx, transferID, offset)
 	})
@@ -1181,6 +1181,9 @@ func (a *Agent) registerCommandHandlers() {
 
 	// Initialize plugin manager and register plugin handlers / 初始化插件管理器并注册插件处理器
 	executor.InitPluginManager(a.config.SeaTunnel.InstallDir)
+	if manager := executor.GetPluginManager(); manager != nil {
+		manager.SetTempDir(filepath.Join(a.config.SeaTunnel.EffectivePackageDir(), ".tmp", "plugins"))
+	}
 	executor.RegisterPluginHandlers(a.executor)
 
 	// Register package transfer handlers / 注册安装包传输处理器

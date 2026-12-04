@@ -837,7 +837,7 @@ func (h *Handler) StartInstallation(c *gin.Context) {
 
 	status, err := h.service.StartInstallation(c.Request.Context(), &req)
 	if err != nil {
-		if errors.Is(err, javaruntime.ErrInvalidJavaHome) {
+		if errors.Is(err, javaruntime.ErrInvalidJavaHome) || errors.Is(err, ErrRuntimeStorageNotReady) || errors.Is(err, ErrInstallationPathNotReady) || errors.Is(err, ErrInvalidPackagePath) {
 			c.JSON(http.StatusBadRequest, InstallResponse{ErrorMsg: err.Error()})
 			return
 		}

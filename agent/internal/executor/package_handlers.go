@@ -234,6 +234,13 @@ func (m *PackageTransferManager) ReceiveChunk(ctx context.Context, req *Transfer
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
+	if err := os.MkdirAll(m.tempDir, 0755); err != nil {
+		return nil, fmt.Errorf("failed to create temp dir: %w", err)
+	}
+	if err := os.MkdirAll(m.packageDir, 0755); err != nil {
+		return nil, fmt.Errorf("failed to create package dir: %w", err)
+	}
+
 	// Get or create transfer state / 获取或创建传输状态
 	state, exists := m.activeTransfers[req.Version]
 	if !exists {

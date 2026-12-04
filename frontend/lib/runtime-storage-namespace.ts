@@ -20,14 +20,14 @@
  * Map Checkpoint namespace to IMAP by renaming the last path segment checkpoint → imap
  *
  * 例 / Examples:
- * - /tmp/seatunnel/checkpoint/ → /tmp/seatunnel/imap/
+ * - /opt/seatunnel/checkpoint/ → /opt/seatunnel/imap/
  * - /seatunnel/checkpoint → /seatunnel/imap
  * - /data/ck → /data/ck（末级不是 checkpoint 则原样返回）
  */
 export function mapCheckpointNamespaceToImap(namespace: string): string {
   const raw = (namespace || '').trim();
   if (!raw) {
-    return '/tmp/seatunnel/imap/';
+    return '/opt/seatunnel/imap/';
   }
 
   const hasTrailingSlash = raw.endsWith('/');

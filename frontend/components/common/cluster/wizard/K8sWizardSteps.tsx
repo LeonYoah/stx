@@ -356,7 +356,7 @@ export function K8sConfigContent({
     patch({
       imap: {
         ...form.checkpoint,
-        namespace: form.imap.namespace || '/tmp/seatunnel/imap/',
+        namespace: form.imap.namespace || '/opt/seatunnel/imap/',
       },
     });
   };

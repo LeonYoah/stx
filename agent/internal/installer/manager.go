@@ -1035,11 +1035,11 @@ func DefaultInstallParams() *InstallParams {
 		},
 		Checkpoint: &CheckpointConfig{
 			StorageType: CheckpointStorageLocalFile,
-			Namespace:   "/tmp/seatunnel/checkpoint/",
+			Namespace:   "/opt/seatunnel/checkpoint/",
 		},
 		IMAP: &IMAPConfig{
 			StorageType: IMAPStorageDisabled,
-			Namespace:   "/tmp/seatunnel/imap/",
+			Namespace:   "/opt/seatunnel/imap/",
 		},
 		Connector: &ConnectorConfig{
 			InstallConnectors: true,
@@ -1064,7 +1064,7 @@ func DefaultJVMConfig() *JVMConfig {
 func DefaultCheckpointConfig() *CheckpointConfig {
 	return &CheckpointConfig{
 		StorageType: CheckpointStorageLocalFile,
-		Namespace:   "/tmp/seatunnel/checkpoint/",
+		Namespace:   "/opt/seatunnel/checkpoint/",
 	}
 }
 
@@ -1073,7 +1073,7 @@ func DefaultCheckpointConfig() *CheckpointConfig {
 func DefaultIMAPConfig() *IMAPConfig {
 	return &IMAPConfig{
 		StorageType: IMAPStorageDisabled,
-		Namespace:   "/tmp/seatunnel/imap/",
+		Namespace:   "/opt/seatunnel/imap/",
 	}
 }
 

@@ -186,3 +186,28 @@ func TestPullRejectsUnsafeFileName(t *testing.T) {
 		t.Fatal("expected error")
 	}
 }
+
+func TestReceiveChunkRecreatesTransferDirs(t *testing.T) {
+	base := t.TempDir()
+	mgr := &PackageTransferManager{
+		tempDir:         filepath.Join(base, "tmp"),
+		packageDir:      filepath.Join(base, "packages"),
+		activeTransfers: make(map[string]*packageTransferState),
+	}
+	if err := os.MkdirAll(mgr.tempDir, 0o755); err != nil {
+		t.Fatalf("mkdir temp: %v", err)
+	}
+	if err := os.RemoveAll(mgr.tempDir); err != nil {
+		t.Fatalf("remove temp: %v", err)
+	}
+
+	resp, err := mgr.ReceiveChunk(context.Background(), &TransferPackageRequest{
+		Version: "3.1.0", FileName: "apache-seatunnel-3.1.0-bin.tar.gz", Chunk: []byte("x"), TotalSize: 1, IsLast: true,
+	})
+	if err != nil {
+		t.Fatalf("receive chunk: %v", err)
+	}
+	if !resp.Success {
+		t.Fatalf("expected success: %s", resp.Message)
+	}
+}

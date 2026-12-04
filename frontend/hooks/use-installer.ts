@@ -510,11 +510,11 @@ const defaultConfig: InstallWizardConfig = {
   },
   checkpoint: {
     storage_type: 'LOCAL_FILE',
-    namespace: '/tmp/seatunnel/checkpoint/',
+    namespace: '/opt/seatunnel/checkpoint/',
   },
   imap: {
     storage_type: 'DISABLED',
-    namespace: '/tmp/seatunnel/imap/',
+    namespace: '/opt/seatunnel/imap/',
   },
   connector: {
     install_connectors: false,

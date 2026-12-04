@@ -160,3 +160,21 @@ func TestUninstallPluginKeepsDependencyDirWhenNotRequested(t *testing.T) {
 		t.Fatalf("dependency jar should remain when removeDependencies=false: %v", err)
 	}
 }
+
+func TestReceivePluginChunkRecreatesTempDir(t *testing.T) {
+	baseDir := t.TempDir()
+	tempDir := filepath.Join(baseDir, "staging", "plugins")
+	manager := NewManager(baseDir)
+	manager.SetTempDir(tempDir)
+	if err := os.RemoveAll(tempDir); err != nil {
+		t.Fatalf("remove temp dir: %v", err)
+	}
+
+	received, err := manager.ReceivePluginChunk("cdc-mysql", "3.1.0", "connector", "connectors", "connector-cdc-mysql-3.1.0.jar", []byte("jar"), 0, 3, true, "")
+	if err != nil {
+		t.Fatalf("receive chunk: %v", err)
+	}
+	if received != 3 {
+		t.Fatalf("expected 3 bytes, got %d", received)
+	}
+}

@@ -63,6 +63,16 @@ FRONTEND_SYNC_KEYS = [
     "s3_credentials_provider",
 ]
 
+TMP_RUNTIME_DEFAULTS = ("/tmp/seatunnel/checkpoint/", "/tmp/seatunnel/imap/")
+TRANSFER_FILES = (
+    ROOT / "agent/internal/plugin/manager.go",
+    ROOT / "agent/internal/executor/package_handlers.go",
+)
+ENTRYPOINTS = (
+    ROOT / ".github/docker/backend-entrypoint.sh",
+    ROOT / ".github/docker/all-in-one-entrypoint.sh",
+)
+
 
 STRUCT_FIELDS = [
     "HDFSNameNodeHost",
@@ -177,6 +187,30 @@ def main() -> int:
         missing_keys = [key for key in FRONTEND_SYNC_KEYS if key not in body]
         if missing_keys:
             errors.append(f"{FRONTEND_INSTALLER_CONFIG.relative_to(ROOT)}:{fn_name} missing runtime-storage fields: {', '.join(missing_keys)}")
+
+    production_defaults = [
+        ROOT / "agent/internal/installer/manager.go",
+        ROOT / "frontend/hooks/use-installer.ts",
+        ROOT / "frontend/components/common/cluster/wizard/types.ts",
+        ROOT / "frontend/lib/runtime-storage-namespace.ts",
+    ]
+    for path in production_defaults:
+        text = path.read_text(encoding="utf-8")
+        for value in TMP_RUNTIME_DEFAULTS:
+            if value in text:
+                errors.append(f"{path.relative_to(ROOT)} must not use persistent runtime default under /tmp: {value}")
+
+    for path in TRANSFER_FILES:
+        text = path.read_text(encoding="utf-8")
+        if "failed to create temp dir" not in text:
+            errors.append(f"{path.relative_to(ROOT)} must self-heal transfer temp directories before writing chunks")
+
+    for path in ENTRYPOINTS:
+        text = path.read_text(encoding="utf-8")
+        if "required directory is not writable" not in text:
+            errors.append(f"{path.relative_to(ROOT)} must fail fast when mounted data/lib directories are not writable")
+        if re.search(r"cp\s+-rn[^\n]*\|\|\s*true", text):
+            errors.append(f"{path.relative_to(ROOT)} must not hide seed asset copy failures")
 
     if errors:
         for error in errors:

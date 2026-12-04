@@ -22,10 +22,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"github.com/LeonYoah/stx/internal/pkg/infra"
 	"github.com/LeonYoah/stx/internal/pkg/k8s"
 	"github.com/LeonYoah/stx/internal/pkg/locale"
+	"io"
 	"log"
 	"strconv"
 	"strings"
@@ -1699,6 +1699,10 @@ func (s *Service) syncNodeRuntimeAPIPort(ctx context.Context, clusterID uint, no
 
 	content, err := s.configAgentClient.PullConfig(ctx, node.HostID, installDir, appconfig.ConfigTypeSeatunnel)
 	if err != nil {
+		if !NodeHasActiveProcess(node) && strings.Contains(err.Error(), "config file not found") {
+			logger.InfoF(ctx, "[Cluster] skip api_port runtime sync for inactive node=%d: seatunnel.yaml not found", node.ID)
+			return nil
+		}
 		return fmt.Errorf("pull seatunnel.yaml failed: %w", err)
 	}
 	updatedContent, err := updateSeatunnelHTTPPort(content, node.APIPort)
@@ -1711,6 +1715,9 @@ func (s *Service) syncNodeRuntimeAPIPort(ctx context.Context, clusterID uint, no
 
 	logger.InfoF(ctx, "[Cluster] synced seatunnel.yaml http.port for node=%d: %d -> %d", node.ID, previousAPIPort, node.APIPort)
 
+	if !NodeHasActiveProcess(node) {
+		return nil
+	}
 	if _, err := s.restartNodeWithResolvedSpec(ctx, clusterID, node); err != nil {
 		return fmt.Errorf("restart node after api_port change failed: %w", err)
 	}

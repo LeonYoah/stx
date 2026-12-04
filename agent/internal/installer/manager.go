@@ -1744,7 +1744,15 @@ func (m *InstallerManager) executeStepVerify(params *InstallParams, reporter Pro
 // executeStepExtract 解压安装包
 func (m *InstallerManager) executeStepExtract(ctx context.Context, params *InstallParams, reporter ProgressReporter) error {
 	reporter.Report(InstallStepExtract, 0, "Extracting package...")
-	if err := m.extractPackage(ctx, params.PackagePath, params.InstallDir, reporter); err != nil {
+	checksum, err := CalculateChecksum(params.PackagePath)
+	if err != nil {
+		return fmt.Errorf("%w: failed to calculate package checksum: %v", ErrExtractionFailed, err)
+	}
+	if checksum != "" && readManagedInstallMarkerChecksum(params.InstallDir) == checksum {
+		reporter.Report(InstallStepExtract, 100, "Package already extracted")
+		return nil
+	}
+	if err := m.extractPackageWithChecksum(ctx, params.PackagePath, params.InstallDir, reporter, checksum); err != nil {
 		return err
 	}
 	reporter.Report(InstallStepExtract, 100, "Extraction completed")
@@ -2614,6 +2622,10 @@ func CalculateChecksum(filePath string) (string, error) {
 // extractPackage extracts a tar.gz package to the specified directory
 // extractPackage 将 tar.gz 安装包解压到指定目录
 func (m *InstallerManager) extractPackage(ctx context.Context, packagePath, destDir string, reporter ProgressReporter) error {
+	return m.extractPackageWithChecksum(ctx, packagePath, destDir, reporter, "")
+}
+
+func (m *InstallerManager) extractPackageWithChecksum(ctx context.Context, packagePath, destDir string, reporter ProgressReporter, checksum string) error {
 	// Open the package file / 打开安装包文件
 	file, err := os.Open(packagePath)
 	if err != nil {
@@ -2702,7 +2714,14 @@ func (m *InstallerManager) extractPackage(ctx context.Context, packagePath, dest
 		}
 	}
 
-	if err := WriteManagedInstallMarker(destDir); err != nil {
+	if checksum == "" {
+		var err error
+		checksum, err = CalculateChecksum(packagePath)
+		if err != nil {
+			return fmt.Errorf("%w: failed to calculate package checksum: %v", ErrExtractionFailed, err)
+		}
+	}
+	if err := writeManagedInstallMarkerWithChecksum(destDir, checksum); err != nil {
 		return fmt.Errorf("%w: failed to write install marker: %v", ErrExtractionFailed, err)
 	}
 

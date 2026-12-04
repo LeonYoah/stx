@@ -80,6 +80,13 @@ import {
   buildK8sCreatePayload,
 } from './wizard/K8sWizardSteps';
 import {K8sResourcesStep} from './wizard/K8sResourcesStep';
+import {
+  buildDeployNodes,
+  completedInstallKey,
+  deploymentConfigSignature,
+  isInactiveUninstalledNode,
+  precheckPortsForHost,
+} from './wizard/deploy-plan';
 
 type DeployInfraTarget = 'bare_metal' | 'kubernetes';
 
@@ -121,6 +128,7 @@ export function ClusterDeployWizard({
   const [deployError, setDeployError] = useState<string | null>(null);
   const [deployWarnings, setDeployWarnings] = useState<string[]>([]);
   const [createdClusterId, setCreatedClusterId] = useState<number | null>(null);
+  const completedInstallKeysRef = useRef<Set<string>>(new Set());
 
   const [deployCancelOpen, setDeployCancelOpen] = useState(false);
   const [dirtyCloseOpen, setDirtyCloseOpen] = useState(false);
@@ -203,17 +211,14 @@ export function ClusterDeployWizard({
     [hostsWithRole],
   );
 
-  const deployNodes = useMemo(() => {
-    if (config.deploymentMode === DeploymentMode.HYBRID) {
-      return selectedHosts.map((h) => ({
-        host: h.host,
-        role: NodeRole.MASTER_WORKER,
-      }));
-    }
-    return selectedHosts.flatMap((h) =>
-      (h.roles as NodeRole[]).map((role) => ({host: h.host, role})),
-    );
-  }, [config.deploymentMode, selectedHosts]);
+  const deployNodes = useMemo(
+    () => buildDeployNodes(selectedHosts, config.deploymentMode),
+    [config.deploymentMode, selectedHosts],
+  );
+  const deploymentSignature = useMemo(
+    () => deploymentConfigSignature(config),
+    [config],
+  );
 
   const localPackages = useMemo(
     () => packages?.local_packages || [],
@@ -230,6 +235,22 @@ export function ClusterDeployWizard({
   );
   const httpServiceSupported = Boolean(
     versionCapabilities?.supports_http_service,
+  );
+  const precheckPortConfig = useMemo(
+    () => ({
+      deploymentMode: config.deploymentMode,
+      clusterPort: config.clusterPort,
+      workerPort: config.workerPort,
+      javaProxyPort: config.javaProxyPort,
+      httpPort: config.httpPort,
+    }),
+    [
+      config.deploymentMode,
+      config.clusterPort,
+      config.workerPort,
+      config.javaProxyPort,
+      config.httpPort,
+    ],
   );
   const eventChannelSupported = Boolean(
     versionCapabilities?.supports_event_channel,
@@ -327,6 +348,8 @@ export function ClusterDeployWizard({
             : h,
         ),
       );
+      setPrecheckResults([]);
+      setPrecheckRunning(false);
     },
     [],
   );
@@ -337,6 +360,8 @@ export function ClusterDeployWizard({
         h.selected ? {...h, javaHome, javaHomeAutoPrefilled: false} : h,
       ),
     );
+    setPrecheckResults([]);
+    setPrecheckRunning(false);
   }, []);
 
   const prevVersionRef = useRef<string>('');
@@ -373,31 +398,17 @@ export function ClusterDeployWizard({
     }));
     setPrecheckResults(initialResults);
 
-    const portsToCheck =
-      config.deploymentMode === DeploymentMode.SEPARATED
-        ? [
-            config.clusterPort,
-            config.workerPort,
-            config.javaProxyPort,
-            ...(httpServiceSupported && config.runtime.enable_http
-              ? [config.httpPort]
-              : []),
-          ]
-        : [
-            config.clusterPort,
-            config.javaProxyPort,
-            ...(httpServiceSupported && config.runtime.enable_http
-              ? [config.httpPort]
-              : []),
-          ];
-
     const promises = selectedHosts.map(async (hostWithRole) => {
       try {
         const result = await services.installer.runPrecheck(
           hostWithRole.host.id,
           {
             install_dir: config.installDir,
-            ports: portsToCheck,
+            ports: precheckPortsForHost(
+              hostWithRole.roles,
+              precheckPortConfig,
+              httpServiceSupported && config.runtime.enable_http,
+            ),
             java_home: hostWithRole.javaHome || undefined,
             target_version: config.version || undefined,
           },
@@ -426,11 +437,7 @@ export function ClusterDeployWizard({
   }, [
     selectedHosts,
     config.installDir,
-    config.clusterPort,
-    config.httpPort,
-    config.workerPort,
-    config.javaProxyPort,
-    config.deploymentMode,
+    precheckPortConfig,
     config.runtime.enable_http,
     config.version,
     httpServiceSupported,
@@ -457,10 +464,23 @@ export function ClusterDeployWizard({
       versionUserTouchedRef.current = true;
     }
     setConfig((prev) => {
-      if (
-        updates.deploymentMode !== undefined &&
-        updates.deploymentMode !== prev.deploymentMode
-      ) {
+      const precheckChanged =
+        (updates.deploymentMode !== undefined &&
+          updates.deploymentMode !== prev.deploymentMode) ||
+        (updates.version !== undefined && updates.version !== prev.version) ||
+        (updates.installDir !== undefined &&
+          updates.installDir !== prev.installDir) ||
+        (updates.clusterPort !== undefined &&
+          updates.clusterPort !== prev.clusterPort) ||
+        (updates.workerPort !== undefined &&
+          updates.workerPort !== prev.workerPort) ||
+        (updates.javaProxyPort !== undefined &&
+          updates.javaProxyPort !== prev.javaProxyPort) ||
+        (updates.httpPort !== undefined &&
+          updates.httpPort !== prev.httpPort) ||
+        (updates.runtime !== undefined &&
+          updates.runtime.enable_http !== prev.runtime.enable_http);
+      if (precheckChanged) {
         setPrecheckResults([]);
         setPrecheckRunning(false);
       }
@@ -542,6 +562,8 @@ export function ClusterDeployWizard({
         return {...h, roles: [...h.roles, role]};
       }),
     );
+    setPrecheckResults([]);
+    setPrecheckRunning(false);
   }, []);
 
   const proceedBlockReason = useCallback((): string | null => {
@@ -678,7 +700,10 @@ export function ClusterDeployWizard({
     k8sPrecheckPassed,
   ]);
 
-  const canProceed = useCallback(() => proceedBlockReason() === null, [proceedBlockReason]);
+  const canProceed = useCallback(
+    () => proceedBlockReason() === null,
+    [proceedBlockReason],
+  );
 
   const handleDeploy = useCallback(async () => {
     setDeploying(true);
@@ -728,33 +753,36 @@ export function ClusterDeployWizard({
 
     try {
       let clusterId = createdClusterId;
+      const clusterConfig = {
+        runtime: config.runtime,
+        jvm: config.jvm,
+        checkpoint: config.checkpoint,
+        imap: config.imap,
+        ports: {
+          master_hazelcast_port: config.clusterPort,
+          master_api_port: config.httpPort,
+          worker_port: config.workerPort,
+          java_proxy_port: config.javaProxyPort,
+        },
+      };
 
+      updateStep(
+        'create_cluster',
+        'running',
+        t('cluster.wizard.steps.creatingCluster'),
+      );
+      setDeployProgress(10);
       if (!clusterId) {
-        updateStep(
-          'create_cluster',
-          'running',
-          t('cluster.wizard.steps.creatingCluster'),
-        );
-        setDeployProgress(10);
         const clusterResult = await services.cluster.createClusterSafe({
           name: config.name,
-          cluster_code: config.clusterCode ? config.clusterCode.trim() : undefined,
+          cluster_code: config.clusterCode
+            ? config.clusterCode.trim()
+            : undefined,
           description: config.description || undefined,
           deployment_mode: config.deploymentMode,
           version: config.version,
           install_dir: config.installDir,
-          config: {
-            runtime: config.runtime,
-            jvm: config.jvm,
-            checkpoint: config.checkpoint,
-            imap: config.imap,
-            ports: {
-              master_hazelcast_port: config.clusterPort,
-              master_api_port: config.httpPort,
-              worker_port: config.workerPort,
-              java_proxy_port: config.javaProxyPort,
-            },
-          },
+          config: clusterConfig,
         });
 
         if (!clusterResult.success || !clusterResult.data) {
@@ -768,15 +796,48 @@ export function ClusterDeployWizard({
 
         clusterId = clusterResult.data.id;
         setCreatedClusterId(clusterId);
-        updateStep(
-          'create_cluster',
-          'success',
-          t('cluster.wizard.steps.clusterCreated'),
+      } else {
+        const updateResult = await services.cluster.updateClusterSafe(
+          clusterId,
+          {
+            name: config.name,
+            description: config.description || undefined,
+            version: config.version,
+            install_dir: config.installDir,
+            config: clusterConfig,
+          },
         );
+        if (!updateResult.success) {
+          updateStep(
+            'create_cluster',
+            'failed',
+            updateResult.error || 'Failed to update cluster',
+          );
+          throw new Error(updateResult.error || 'Failed to update cluster');
+        }
       }
+      updateStep(
+        'create_cluster',
+        'success',
+        t('cluster.wizard.steps.clusterCreated'),
+      );
       setDeployProgress(20);
 
       updateStep('add_nodes', 'running', t('cluster.wizard.steps.addingNodes'));
+      const nodesResult = await services.cluster.getNodesSafe(clusterId);
+      if (!nodesResult.success) {
+        updateStep(
+          'add_nodes',
+          'failed',
+          nodesResult.error || 'Failed to load cluster nodes',
+        );
+        throw new Error(nodesResult.error || 'Failed to load cluster nodes');
+      }
+      const existingNodes = [...(nodesResult.data || [])];
+      const desiredNodeKeys = new Set(
+        deployNodes.map(({host, role}) => `${host.id}:${role}`),
+      );
+
       for (let i = 0; i < deployNodes.length; i++) {
         const {host, role} = deployNodes[i];
         const label =
@@ -791,13 +852,11 @@ export function ClusterDeployWizard({
         );
         const hostJava =
           selectedHosts.find((h) => h.host.id === host.id)?.javaHome || '';
-        await services.cluster.addNodeSafe(clusterId, {
-          host_id: host.id,
-          role,
+        const nodePayload = {
           install_dir: config.installDir,
-          java_home: hostJava || undefined,
+          java_home: hostJava,
           hazelcast_port:
-            role === 'worker' &&
+            role === NodeRole.WORKER &&
             config.deploymentMode === DeploymentMode.SEPARATED
               ? config.workerPort
               : config.clusterPort,
@@ -805,7 +864,49 @@ export function ClusterDeployWizard({
             role === NodeRole.MASTER || role === NodeRole.MASTER_WORKER
               ? config.httpPort
               : undefined,
-        });
+          worker_port:
+            config.deploymentMode === DeploymentMode.SEPARATED ||
+            role === NodeRole.MASTER_WORKER
+              ? config.workerPort
+              : undefined,
+        };
+        const existingNode = existingNodes.find(
+          (node) => node.host_id === host.id && node.role === role,
+        );
+        if (existingNode) {
+          const updateResult = await services.cluster.updateNodeSafe(
+            clusterId,
+            existingNode.id,
+            nodePayload,
+          );
+          if (!updateResult.success) {
+            updateStep(
+              'add_node',
+              'failed',
+              updateResult.error || 'Failed to update node',
+              label,
+            );
+            throw new Error(updateResult.error || 'Failed to update node');
+          }
+        } else {
+          const addResult = await services.cluster.addNodeSafe(clusterId, {
+            host_id: host.id,
+            role,
+            ...nodePayload,
+          });
+          if (!addResult.success) {
+            updateStep(
+              'add_node',
+              'failed',
+              addResult.error || 'Failed to add node',
+              label,
+            );
+            throw new Error(addResult.error || 'Failed to add node');
+          }
+          if (addResult.data) {
+            existingNodes.push(addResult.data);
+          }
+        }
         updateStep(
           'add_node',
           'success',
@@ -813,6 +914,25 @@ export function ClusterDeployWizard({
           label,
         );
         setDeployProgress(20 + ((i + 1) / deployNodes.length) * 30);
+      }
+
+      for (const node of existingNodes) {
+        const nodeKey = `${node.host_id}:${node.role}`;
+        if (desiredNodeKeys.has(nodeKey) || !isInactiveUninstalledNode(node)) {
+          continue;
+        }
+        const removeResult = await services.cluster.removeNodeSafe(
+          clusterId,
+          node.id,
+        );
+        if (!removeResult.success) {
+          updateStep(
+            'add_nodes',
+            'failed',
+            removeResult.error || 'Failed to remove stale node',
+          );
+          throw new Error(removeResult.error || 'Failed to remove stale node');
+        }
       }
       updateStep('add_nodes', 'success', t('cluster.wizard.steps.nodesAdded'));
 
@@ -847,6 +967,23 @@ export function ClusterDeployWizard({
           deployNodes.length > selectedHosts.length
             ? `${host.name} (${role})`
             : host.name;
+
+        const installKey = completedInstallKey(
+          deploymentSignature,
+          host.id,
+          role,
+        );
+        if (completedInstallKeysRef.current.has(installKey)) {
+          updateStep(
+            'install',
+            'success',
+            t('cluster.wizard.steps.installComplete'),
+            label,
+            100,
+          );
+          setDeployProgress(50 + ((i + 1) / deployNodes.length) * 40);
+          continue;
+        }
 
         updateStep(
           'install',
@@ -967,6 +1104,7 @@ export function ClusterDeployWizard({
           label,
           100,
         );
+        completedInstallKeysRef.current.add(installKey);
         setDeployProgress(50 + ((i + 1) / deployNodes.length) * 40);
       }
 
@@ -983,7 +1121,16 @@ export function ClusterDeployWizard({
     } finally {
       setDeploying(false);
     }
-  }, [config, selectedHosts, deployNodes, t, createdClusterId, eventChannelSupported, wizardSteps.length]);
+  }, [
+    config,
+    selectedHosts,
+    deployNodes,
+    deploymentSignature,
+    t,
+    createdClusterId,
+    eventChannelSupported,
+    wizardSteps.length,
+  ]);
 
   const handleNext = useCallback(() => {
     if (currentStep.id === 'plugins') {
@@ -1053,6 +1200,7 @@ export function ClusterDeployWizard({
     setDeployError(null);
     setDeployWarnings([]);
     setCreatedClusterId(null);
+    completedInstallKeysRef.current.clear();
     setPrecheckResults([]);
     setPrecheckRunning(false);
     setDeployCancelOpen(false);

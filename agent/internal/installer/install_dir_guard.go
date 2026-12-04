@@ -43,11 +43,32 @@ func RemoveManagedInstallDir(installDir string) (string, error) {
 // WriteManagedInstallMarker writes a marker file so future cleanup can distinguish
 // SeaTunnel-managed directories from arbitrary host paths.
 func WriteManagedInstallMarker(installDir string) error {
+	return writeManagedInstallMarkerWithChecksum(installDir, "")
+}
+
+func writeManagedInstallMarkerWithChecksum(installDir, checksum string) error {
 	clean, err := normalizeInstallDirPath(installDir)
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(clean, managedInstallMarkerFileName), []byte("managed_by=stx-agent\n"), 0644)
+	content := "managed_by=stx-agent\n"
+	if checksum != "" {
+		content += "package_sha256=" + checksum + "\n"
+	}
+	return os.WriteFile(filepath.Join(clean, managedInstallMarkerFileName), []byte(content), 0644)
+}
+
+func readManagedInstallMarkerChecksum(installDir string) string {
+	content, err := os.ReadFile(filepath.Join(installDir, managedInstallMarkerFileName))
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(string(content), "\n") {
+		if value, ok := strings.CutPrefix(line, "package_sha256="); ok {
+			return strings.TrimSpace(value)
+		}
+	}
+	return ""
 }
 
 func validateManagedInstallDir(installDir string) (string, error) {

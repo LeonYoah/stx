@@ -59,6 +59,7 @@ import {
   defaultAppEnableHazelcastRestV1,
   supportsAppMasterHttpV2,
 } from '@/lib/seatunnel-version';
+import {useOnboardingOptional} from '@/components/common/onboarding/OnboardingContext';
 import {EngineEventChannelCard} from './EngineEventChannelCard';
 import services from '@/lib/services';
 import type {
@@ -147,6 +148,28 @@ export function K8sAppTemplateDrawer({
 }: K8sAppTemplateDrawerProps) {
   const t = useTranslations();
   const router = useRouter();
+  const onboarding = useOnboardingOptional();
+  const bindTargetCluster = onboarding?.bindTargetCluster;
+  const onboardingReady = onboarding?.ready;
+  const onboardingFinished = onboarding?.state.finished;
+
+  useEffect(() => {
+    if (
+      !open ||
+      !onboardingReady ||
+      onboardingFinished ||
+      !(templateId && templateId > 0)
+    ) {
+      return;
+    }
+    bindTargetCluster?.(templateId);
+  }, [
+    open,
+    templateId,
+    onboardingReady,
+    onboardingFinished,
+    bindTargetCluster,
+  ]);
 
   const [cluster, setCluster] = useState<ClusterInfo | null>(() =>
     initialCluster && templateId && initialCluster.id === templateId

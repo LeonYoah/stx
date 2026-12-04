@@ -72,12 +72,18 @@ import {
 } from '@/components/common/layout';
 import layout from '@/components/common/layout/list-detail.module.css';
 import {ViewToggle} from '@/components/common/ViewToggle';
+import {useOnboardingOptional} from '@/components/common/onboarding/OnboardingContext';
 import {
   getClusterCapabilitiesFromCluster,
   getClusterK8sImage,
   getClusterK8sNamespace,
 } from '@/lib/cluster-capabilities';
-import {isBareMetalInfra, isK8sInfra} from '@/lib/infra';
+import {
+  isBareMetalInfra,
+  isEphemeralAppCluster,
+  isK8sInfra,
+} from '@/lib/infra';
+import {notifyOnboardingResourcesChanged} from '@/lib/onboarding/events';
 import {useViewMorph, type ViewMorph} from '@/lib/animations/view-morph';
 import services from '@/lib/services';
 import {
@@ -632,6 +638,11 @@ export function ClusterMain() {
     }
   }, [matchedClusterParam, updateQuery]);
 
+  const onboarding = useOnboardingOptional();
+  const bindTargetCluster = onboarding?.bindTargetCluster;
+  const onboardingReady = onboarding?.ready;
+  const onboardingFinished = onboarding?.state.finished;
+
   useEffect(() => {
     if (
       activeCluster &&
@@ -640,6 +651,23 @@ export function ClusterMain() {
       setLastDrawerCluster(activeCluster);
     }
   }, [activeCluster]);
+
+  useEffect(() => {
+    if (
+      !onboardingReady ||
+      onboardingFinished ||
+      !activeCluster ||
+      isEphemeralAppCluster(activeCluster)
+    ) {
+      return;
+    }
+    bindTargetCluster?.(activeCluster.id);
+  }, [
+    activeCluster,
+    onboardingReady,
+    onboardingFinished,
+    bindTargetCluster,
+  ]);
 
   const drawerCluster = activeCluster ?? lastDrawerCluster;
 
@@ -1490,6 +1518,7 @@ export function ClusterMain() {
           const wasEditing = editingAppTemplate !== null;
           setIsAppTemplateDialogOpen(false);
           setEditingAppTemplate(null);
+          notifyOnboardingResourcesChanged();
           if (wasEditing) {
             setTemplateDrawerRefreshTick((v) => v + 1);
             setQuickDetailRefreshTick((v) => v + 1);
@@ -1536,6 +1565,7 @@ export function ClusterMain() {
           setIsCreateDialogOpen(false);
           setAdoptPreset(null);
           setLocalAdoptHint(null);
+          notifyOnboardingResourcesChanged();
           void loadClusters();
         }}
       />
@@ -1544,6 +1574,7 @@ export function ClusterMain() {
         open={isDeployWizardOpen}
         onOpenChange={setIsDeployWizardOpen}
         onComplete={() => {
+          notifyOnboardingResourcesChanged();
           void loadClusters();
         }}
       />

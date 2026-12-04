@@ -1,8 +1,6 @@
-/* The card holds no padding of its own: the header pads itself, so hiding the body leaves an evenly padded bar. */
-.card { container-type: inline-size; width: 100%; min-width: 0; border: 1px solid var(--border); border-radius: var(--radius-surface); background: var(--surface); color: var(--foreground); }
-/* Sticky header keeps collapse / fully-hide reachable while the float shell scrolls.
-   粘性头部：浮层外壳滚动时收起/完全隐藏仍可达。 */
-.header { position: sticky; top: 0; z-index: 2; display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; align-items: center; column-gap: var(--space-3); padding: var(--space-5); background: var(--surface); }
+.card { container-type: inline-size; width: 100%; min-width: 0; overflow: clip; border: 1px solid var(--border); border-radius: var(--radius-surface); background: var(--surface); color: var(--foreground); }
+.header { position: sticky; top: 0; z-index: 2; display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; align-items: center; column-gap: var(--space-3); padding: var(--space-5); border-top-left-radius: calc(var(--radius-surface) - 1px); border-top-right-radius: calc(var(--radius-surface) - 1px); background: var(--surface); }
+.card[data-hidden] .header { border-radius: calc(var(--radius-surface) - 1px); }
 .heading { display: grid; min-width: 0; gap: 1px; }
 .title { margin: 0; color: var(--foreground); font-family: var(--font-body); font-size: var(--text-base); font-weight: 500; letter-spacing: var(--tracking-body); line-height: var(--leading-body); }
 .count { margin: 0; color: var(--text-muted); font-size: var(--text-sm); line-height: var(--leading-body); }

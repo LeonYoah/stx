@@ -17,14 +17,6 @@
 
 'use client';
 
-/**
- * 主机管理：TableCard + DetailHost（#178 联动/飞入）+ 跨页多选 BatchBar；
- * /hosts/[id] 深链打开常驻详情；状态分段无分桶计数。
- * Host management: TableCard + DetailHost (#178 linked motion/fly-in) +
- * cross-page BatchBar; /hosts/[id] deep-links into the persistent detail;
- * status segments have no bucket counts.
- */
-
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {useRouter} from 'next/navigation';
 import {useTranslations} from 'next-intl';
@@ -58,6 +50,7 @@ import {
 } from '@/components/common/layout';
 import layout from '@/components/common/layout/list-detail.module.css';
 import {useServerListQuery} from '@/lib/hooks/use-server-list-query';
+import {notifyOnboardingResourcesChanged} from '@/lib/onboarding/events';
 import services from '@/lib/services';
 import {
   HostInfo,
@@ -81,7 +74,6 @@ type PendingDetailAction =
   | {kind: 'edit'; host: HostInfo};
 
 export interface HostMainProps {
-  /** `/hosts/[id]` 深链目标。Deep-link target from `/hosts/[id]`. */
   initialHostId?: number | null;
 }
 
@@ -221,8 +213,6 @@ export function HostMain({initialHostId = null}: HostMainProps) {
     [router, t],
   );
 
-  // 深链：外部 /hosts/[id]（含浏览器前进/后退）打开对应常驻详情，跳过行内已触发的同 id。
-  // Deep link: external /hosts/[id] (including Back/Forward) opens the persistent detail; skip ids already opened in-page.
   useEffect(() => {
     if (initialHostId && initialHostId !== lastSyncedDeepLinkRef.current) {
       lastSyncedDeepLinkRef.current = initialHostId;
@@ -233,8 +223,6 @@ export function HostMain({initialHostId = null}: HostMainProps) {
 
   const commitOpenHostDetail = useCallback(
     (host: HostInfo, origin?: HTMLElement | null, startEditing = false) => {
-      // 仅点击/回车写入 flyOrigin；J/K、编辑入口与深链不写（#178）。
-      // Only click/Enter write flyOrigin; J/K, edit menu, and deep links do not (#178).
       if (origin) {
         flyOriginRef.current = origin;
       } else {
@@ -245,8 +233,6 @@ export function HostMain({initialHostId = null}: HostMainProps) {
       setSelectedHostId(host.id);
       setSelectedHost(host);
       void loadHostDetail(host.id, host);
-      // 仅在深链路由上同步 path；layout.tsx 对 `/hosts/*` 共用同一 key，不触发整页重挂。
-      // Sync path only on the deep-link route; layout.tsx shares one key for `/hosts/*` so switching rows will not remount.
       if (initialHostId != null) {
         lastSyncedDeepLinkRef.current = host.id;
         router.replace(`/hosts/${host.id}`, {scroll: false});
@@ -348,6 +334,7 @@ export function HostMain({initialHostId = null}: HostMainProps) {
         setSelectedIds(next);
       }
       void loadHosts();
+      notifyOnboardingResourcesChanged();
     } else {
       toast.error(result.error || t('host.deleteError'));
     }
@@ -377,9 +364,9 @@ export function HostMain({initialHostId = null}: HostMainProps) {
     setBatchResult(outcome);
     setBatchBusy(false);
     setBatchDeleteOpen(false);
-    // 保留失败项勾选以便直接重试，清除已成功项。Keep failed items selected for direct retry; clear succeeded ones.
     setSelectedIds(new Set(failedIds));
     void loadHosts();
+    notifyOnboardingResourcesChanged();
     const summary = t('host.batchResult', {
       ok: outcome.ok,
       skipped: outcome.skipped,
@@ -404,8 +391,7 @@ export function HostMain({initialHostId = null}: HostMainProps) {
 
   const handleHostCreated = (newHost?: HostInfo) => {
     void loadHosts();
-    // 物理机与 Kubernetes 均有第 2 步在线引导（Agent 安装 / K8s 连通与 RBAC 体检），不提前关窗。
-    // Both bare metal and Kubernetes enter Step 2 guided onboarding, so keep the dialog open for them.
+    notifyOnboardingResourcesChanged();
     if (
       newHost &&
       newHost.host_type !== HostType.BARE_METAL &&
@@ -424,6 +410,7 @@ export function HostMain({initialHostId = null}: HostMainProps) {
     setDetailDirty(false);
     setDetailEditing(false);
     void loadHosts();
+    notifyOnboardingResourcesChanged();
     if (updatedHost && selectedHostId === updatedHost.id) {
       setSelectedHost(updatedHost);
     } else if (drawerHost) {
@@ -450,7 +437,6 @@ export function HostMain({initialHostId = null}: HostMainProps) {
       ? {
           index: activeIndex,
           total: hosts.length,
-          // J/K / 头部导航不写 flyOrigin。J/K and header nav never write flyOrigin.
           onPrev: () =>
             activeIndex > 0 && openHostDetail(hosts[activeIndex - 1]),
           onNext: () =>

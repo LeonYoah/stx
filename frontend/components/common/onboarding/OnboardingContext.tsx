@@ -29,27 +29,28 @@ import {
 } from 'react';
 import {usePathname} from 'next/navigation';
 import {useAuth} from '@/hooks/use-auth';
+import {isK8sInfra} from '@/lib/infra';
 import services from '@/lib/services';
-import {NodeStatus} from '@/lib/services/cluster/types';
+import {NodeStatus, type ClusterInfo} from '@/lib/services/cluster/types';
 import {getSyncJobClusterId} from '@/components/common/sync/sync-studio-utils';
 import {
   completedIdsFromResults,
   evaluateAllSteps,
   isHostAgentReady,
+  isK8sOnboardingContext,
   isPathFullyComplete,
   resolveOnboardingTargetCluster,
   shouldBindOnboardingTargetCluster,
   shouldEvaluateOnboardingProgress,
   stepsForPath,
+  type ClusterRef,
   type JobSnapshot,
 } from '@/lib/onboarding/completion';
 import {
   classifyOnboardingFetchError,
   fetchAllPages,
 } from '@/lib/onboarding/fetch-all';
-import {
-  ONBOARDING_RESOURCES_CHANGED_EVENT,
-} from '@/lib/onboarding/events';
+import {ONBOARDING_RESOURCES_CHANGED_EVENT} from '@/lib/onboarding/events';
 import {
   loadOnboardingState,
   saveOnboardingState,
@@ -62,8 +63,16 @@ import {
   type StepCheckResult,
 } from '@/lib/onboarding/types';
 
-/** Poll while guide is active; keep ≤5s freshness for resource returns (AC5). */
 const POLL_MS = 5000;
+
+function extractClusterK8sHostId(cluster: ClusterInfo): number | null {
+  if (typeof cluster.k8s_host_id === 'number' && cluster.k8s_host_id > 0) {
+    return cluster.k8s_host_id;
+  }
+  const k8sCfg = cluster.config?.kubernetes as {host_id?: unknown} | undefined;
+  const raw = Number(k8sCfg?.host_id);
+  return Number.isFinite(raw) && raw > 0 ? raw : null;
+}
 
 type OnboardingContextValue = {
   ready: boolean;
@@ -75,7 +84,6 @@ type OnboardingContextValue = {
   selectPath: (path: OnboardingPath) => void;
   setDisplayMode: (mode: OnboardingDisplayMode) => void;
   resumeGuide: () => void;
-  /** Record cluster the user actually opened/created / 记录用户实际打开或创建的集群 */
   bindTargetCluster: (clusterId: number) => void;
   clearTargetCluster: () => void;
   refresh: () => Promise<void>;
@@ -83,10 +91,6 @@ type OnboardingContextValue = {
 
 const OnboardingContext = createContext<OnboardingContextValue | null>(null);
 
-/**
- * Provides per-user onboarding state, persistence, and real resource aggregation.
- * 提供按用户上手状态、持久化与真实资源聚合。
- */
 export function OnboardingProvider({children}: {children: ReactNode}) {
   const {user, isAuthenticated, isLoading} = useAuth();
   const userId = user?.id;
@@ -100,7 +104,6 @@ export function OnboardingProvider({children}: {children: ReactNode}) {
   const [lastError, setLastError] = useState<string | null>(null);
   const stateRef = useRef(state);
   stateRef.current = state;
-  /** Monotonic generation so stale async refresh cannot overwrite newer results. */
   const refreshGenRef = useRef(0);
 
   useEffect(() => {
@@ -143,10 +146,6 @@ export function OnboardingProvider({children}: {children: ReactNode}) {
     [persist],
   );
 
-  /**
-   * Stable binder: skip no-op writes so ClusterDetail effect cannot loop.
-   * 稳定绑定函数：跳过无变更写入，避免 ClusterDetail effect 死循环。
-   */
   const bindTargetCluster = useCallback(
     (clusterId: number) => {
       if (
@@ -157,8 +156,6 @@ export function OnboardingProvider({children}: {children: ReactNode}) {
       ) {
         return;
       }
-      // Only record clusters the user actually opened/created.
-      // 仅记录用户实际打开或创建的集群。
       patch({targetClusterId: clusterId});
     },
     [patch],
@@ -166,8 +163,6 @@ export function OnboardingProvider({children}: {children: ReactNode}) {
 
   const refresh = useCallback(async () => {
     const current = stateRef.current;
-    // AC4 finished latch: skip re-evaluation so offline/scale-out cannot roll back.
-    // AC4 完成闩锁：跳过重评，避免离线/扩容回退完成态。
     if (!ready || !shouldEvaluateOnboardingProgress(current)) {
       setStepResults([]);
       return;
@@ -181,69 +176,112 @@ export function OnboardingProvider({children}: {children: ReactNode}) {
       let packagesFetchFailed = false;
       let pluginsFetchFailed = false;
 
-      const packagesResult = await services.installer
-        .listPackages()
-        .then((data) => ({ok: true as const, data}))
-        .catch((error: unknown) => ({
-          ok: false as const,
-          error: classifyOnboardingFetchError(error, 'packages_fetch_failed'),
-        }));
+      const [packagesResult, localPluginsResult, hostsResult, clustersResult] =
+        await Promise.all([
+          services.installer
+            .listPackages()
+            .then((data) => ({ok: true as const, data}))
+            .catch((error: unknown) => ({
+              ok: false as const,
+              error: classifyOnboardingFetchError(
+                error,
+                'packages_fetch_failed',
+              ),
+            })),
+          services.plugin
+            .listLocalPlugins()
+            .then((data) => ({ok: true as const, data}))
+            .catch((error: unknown) => ({
+              ok: false as const,
+              error: classifyOnboardingFetchError(
+                error,
+                'plugins_fetch_failed',
+              ),
+              data: [] as Awaited<
+                ReturnType<typeof services.plugin.listLocalPlugins>
+              >,
+            })),
+          fetchAllPages((page) =>
+            services.host
+              .getHosts({current: page.current, size: page.size})
+              .then((data) => ({
+                total: data.total ?? 0,
+                items: data.hosts || [],
+              })),
+          )
+            .then((items) => ({ok: true as const, items}))
+            .catch((error: unknown) => ({
+              ok: false as const,
+              error: classifyOnboardingFetchError(error, 'hosts_fetch_failed'),
+              items: [] as Awaited<
+                ReturnType<typeof services.host.getHosts>
+              >['hosts'],
+            })),
+          fetchAllPages((page) =>
+            services.cluster
+              .getClusters({current: page.current, size: page.size})
+              .then((data) => ({
+                total: data.total ?? 0,
+                items: data.clusters || [],
+              })),
+          )
+            .then((items) => ({ok: true as const, items}))
+            .catch((error: unknown) => ({
+              ok: false as const,
+              error: classifyOnboardingFetchError(
+                error,
+                'clusters_fetch_failed',
+              ),
+              items: [] as ClusterInfo[],
+            })),
+        ]);
 
-      const localPluginsResult = await services.plugin
-        .listLocalPlugins()
-        .then((data) => ({ok: true as const, data}))
-        .catch((error: unknown) => ({
-          ok: false as const,
-          error: classifyOnboardingFetchError(error, 'plugins_fetch_failed'),
-          data: [] as Awaited<
-            ReturnType<typeof services.plugin.listLocalPlugins>
-          >,
-        }));
-
-      const hostsResult = await fetchAllPages((page) =>
-        services.host
-          .getHosts({current: page.current, size: page.size})
-          .then((data) => ({
-            total: data.total ?? 0,
-            items: data.hosts || [],
-          })),
-      )
-        .then((items) => ({ok: true as const, items}))
-        .catch((error: unknown) => ({
-          ok: false as const,
-          error: classifyOnboardingFetchError(error, 'hosts_fetch_failed'),
-          items: [] as Awaited<
-            ReturnType<typeof services.host.getHosts>
-          >['hosts'],
-        }));
-
-      const clustersResult = await fetchAllPages((page) =>
-        services.cluster
-          .getClusters({current: page.current, size: page.size})
-          .then((data) => ({
-            total: data.total ?? 0,
-            items: data.clusters || [],
-          })),
-      )
-        .then((items) => ({ok: true as const, items}))
-        .catch((error: unknown) => ({
-          ok: false as const,
-          error: classifyOnboardingFetchError(error, 'clusters_fetch_failed'),
-          items: [] as {id: number; name: string}[],
-        }));
-
-      // Drop stale response after newer refresh started / 丢弃被更新一轮抢先的结果
       if (gen !== refreshGenRef.current) {
         return;
       }
 
+      const packages = packagesResult.ok
+        ? packagesResult.data
+        : {local_packages: []};
+      const localPlugins = localPluginsResult.ok ? localPluginsResult.data : [];
+      const hosts = (hostsResult.ok ? hostsResult.items : []).map((h) => ({
+        id: h.id,
+        name: h.name,
+        hostType: h.host_type,
+        isOnline: !!h.is_online,
+        agentReady: isHostAgentReady(h),
+      }));
+      const clusters: ClusterRef[] = (
+        clustersResult.ok ? clustersResult.items : []
+      ).map((c) => ({
+        id: c.id,
+        name: c.name,
+        infraType: c.infra_type ?? null,
+        k8sHostId: extractClusterK8sHostId(c),
+      }));
+
+      const resolved = resolveOnboardingTargetCluster(current, clusters);
+      const resolvedCluster =
+        resolved.clusterId != null
+          ? (clusters.find((c) => c.id === resolved.clusterId) ?? null)
+          : null;
+      const k8sMode = isK8sOnboardingContext({
+        hosts,
+        clusters,
+        resolvedTargetClusterId: resolved.clusterId,
+      });
+
       if (!packagesResult.ok) {
         packagesFetchFailed = true;
-        setLastError(packagesResult.error);
+        if (!k8sMode) {
+          setLastError(packagesResult.error);
+        }
       }
       if (!localPluginsResult.ok) {
         pluginsFetchFailed = true;
-        setLastError(localPluginsResult.error);
+        if (!k8sMode) {
+          setLastError(localPluginsResult.error);
+        }
       }
       if (!hostsResult.ok) {
         hostsFetchFailed = true;
@@ -253,22 +291,7 @@ export function OnboardingProvider({children}: {children: ReactNode}) {
         setLastError(clustersResult.error);
       }
 
-      const packages = packagesResult.ok ? packagesResult.data : {local_packages: []};
-      const localPlugins = localPluginsResult.ok ? localPluginsResult.data : [];
-      const hosts = (hostsResult.ok ? hostsResult.items : []).map((h) => ({
-        id: h.id,
-        name: h.name,
-        isOnline: !!h.is_online,
-        agentReady: isHostAgentReady(h),
-      }));
-      const clusters = (clustersResult.ok ? clustersResult.items : []).map(
-        (c) => ({id: c.id, name: c.name}),
-      );
-
-      const resolved = resolveOnboardingTargetCluster(current, clusters);
       if (resolved.clearStaleBinding && current.targetClusterId != null) {
-        // Clear stale id without inventing a multi-cluster pick.
-        // 清理失效绑定，不在多集群场景擅自写入。
         patch({
           targetClusterId:
             resolved.clusterId != null && clusters.length === 1
@@ -287,13 +310,27 @@ export function OnboardingProvider({children}: {children: ReactNode}) {
       let jobs: JobSnapshot[] = [];
 
       if (resolved.clusterId != null) {
-        try {
-          const status = await services.cluster.getClusterStatus(
-            resolved.clusterId,
-          );
-          if (gen !== refreshGenRef.current) {
-            return;
-          }
+        const [statusResult, jobListResult] = await Promise.all([
+          services.cluster
+            .getClusterStatus(resolved.clusterId)
+            .then((status) => ({ok: true as const, status}))
+            .catch((error: unknown) => ({
+              ok: false as const,
+              error: classifyOnboardingFetchError(
+                error,
+                'cluster_status_failed',
+              ),
+            })),
+          services.sync
+            .listJobs({current: 1, size: 50})
+            .then((jobList) => ({ok: true as const, jobList}))
+            .catch(() => ({ok: false as const})),
+        ]);
+        if (gen !== refreshGenRef.current) {
+          return;
+        }
+        if (statusResult.ok) {
+          const status = statusResult.status;
           targetNodes = (status.nodes || []).map((n) => ({
             hostId: n.host_id,
             hostName: n.host_name,
@@ -304,32 +341,22 @@ export function OnboardingProvider({children}: {children: ReactNode}) {
           const allRunning =
             targetNodes.length > 0 &&
             targetNodes.every((n) => n.processRunning && n.isOnline);
-          clusterHealthyEnough = healthy || allRunning;
-        } catch (error) {
+          clusterHealthyEnough = isK8sInfra(resolvedCluster?.infraType)
+            ? healthy
+            : healthy || allRunning;
+        } else {
           clusterStatusFailed = true;
           targetNodes = [];
           clusterHealthyEnough = false;
-          if (gen === refreshGenRef.current) {
-            setLastError(
-              classifyOnboardingFetchError(error, 'cluster_status_failed'),
-            );
-          }
+          setLastError(statusResult.error);
         }
-
-        try {
-          const jobList = await services.sync.listJobs({
-            current: 1,
-            size: 50,
-          });
-          if (gen !== refreshGenRef.current) {
-            return;
-          }
-          jobs = (jobList.items || []).map((job) => ({
+        if (jobListResult.ok) {
+          jobs = (jobListResult.jobList.items || []).map((job) => ({
             id: job.id,
             clusterId: getSyncJobClusterId(job),
             status: String(job.status || ''),
           }));
-        } catch {
+        } else {
           jobs = [];
         }
       }
@@ -344,8 +371,6 @@ export function OnboardingProvider({children}: {children: ReactNode}) {
       }));
 
       const latest = stateRef.current;
-      // Refresh entry already requires a path; re-check after awaits (race-safe).
-      // 入口已要求有 path；await 后再确认一次，避免竞态下 path 被清空。
       const path = latest.path || current.path;
       if (!path) {
         setStepResults([]);
@@ -382,8 +407,6 @@ export function OnboardingProvider({children}: {children: ReactNode}) {
           finished: true,
           displayMode: 'hidden',
           completedStepIds: completed,
-          // Persist the resolved target only when evaluation used a concrete id.
-          // 仅在评估使用了明确目标时写入。
           targetClusterId:
             latest.targetClusterId ?? resolved.clusterId ?? null,
         });
@@ -407,10 +430,7 @@ export function OnboardingProvider({children}: {children: ReactNode}) {
     }
   }, [persist, patch, ready]);
 
-  // Poll + re-check on route return / focus / resource-changed (AC5).
-  // 轮询；从业务页返回、获焦、资源变更时重查（AC5）。
   useEffect(() => {
-    // AC4: finished guide must not poll resources / AC4：已完成引导不得再轮询资源
     if (
       !ready ||
       !shouldEvaluateOnboardingProgress({
@@ -469,8 +489,6 @@ export function OnboardingProvider({children}: {children: ReactNode}) {
           targetClusterId: null,
         }),
       setDisplayMode: (mode) => {
-        // finished 闩锁禁止因资源轮询自动弹开；用户仍可主动收起/隐藏/由 Profile 恢复展开。
-        // Finished latch blocks auto-reopen from resource polling; user may still collapse/hide/resume via Profile.
         patch({displayMode: mode});
       },
       resumeGuide: () => {
@@ -499,10 +517,6 @@ export function OnboardingProvider({children}: {children: ReactNode}) {
   );
 }
 
-/**
- * Access onboarding context; throws outside provider.
- * 读取上手上下文；在 Provider 外抛错。
- */
 export function useOnboarding(): OnboardingContextValue {
   const ctx = useContext(OnboardingContext);
   if (!ctx) {
@@ -511,10 +525,6 @@ export function useOnboarding(): OnboardingContextValue {
   return ctx;
 }
 
-/**
- * Optional hook when provider may be absent (e.g. login page).
- * Provider 可能不存在时的可选钩子（如登录页）。
- */
 export function useOnboardingOptional(): OnboardingContextValue | null {
   return useContext(OnboardingContext);
 }

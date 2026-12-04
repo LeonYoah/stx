@@ -62,3 +62,14 @@ STX 控制面升级后（二进制原地升级、Docker 镜像替换或 `helm up
   - **控制面启动异步幂等对账**：控制面每次启动在 DB 初始化和 K8s 依赖注入完成后，后台异步幂等对账所有非临时（`auto_registered=false`）且 `java_proxy.mode=managed`（含历史空值）的 K8s Session 集群和 Application 模板（跳过 `auto_registered=true` 临时实例及 `disabled`/`external`/`reuse_cluster` 模式）。当 `ConfigMap` 或 `Deployment` 模板注解的 `stx.seatunnel.apache.org/jar-sha256` 与控制面当前对应代际（`v2`/`v3`）jar 不一致时，自动更新 `ConfigMap` 并触发 `Deployment` 零中断 `RollingUpdate`；单集群出错只记录告警日志，不中断其余集群对账。
   - **停用状态保护（`replicas=0`）**：若用户已显式停止伴生 Proxy（`Deployment.Spec.Replicas == 0`），对账仅更新 `ConfigMap` 和 Pod 模板注解，保持 `replicas=0` 不意外拉起，待用户后续手动启动时再以新 jar 运行。
   - **手动兜底入口**：`self-upgrade rollout-agents`（`POST /api/v1/self-upgrade/agents/rollout` 和 CLI `stx self-upgrade rollout-agents`）同步挂载上述 K8s 伴生 Proxy 对账作为手动兜底入口。
+
+---
+
+## 6. 多底座主机就绪与横切流程自检契约
+
+新增基础设施底座（如 Kubernetes、YARN）或新的集群执行模式（如 Application 模板）时，除主业务表单与详情页外，必须同步排查以下横切逻辑，避免沿用物理机/常驻节点假设导致死锁或误判：
+
+- **主机就绪判定按底座区分**：仅 `bare_metal` 主机要求同时满足「在线且 `agent_status === 'installed'`」；`kubernetes` / `docker` 主机不安装 Agent，应按在线与凭证有效状态判定就绪（前端上手引导统一走 `isHostAgentReady`，尊重后端显式 `is_online: false`）。
+- **无本地安装包的镜像底座豁免**：依赖容器镜像部署的底座（Kubernetes 等）不得阻塞在本地 `.tar.gz` 安装包与本地插件缓存检查上；上手引导 `resources` 步骤按目标集群或底座上下文自动识别镜像模式并免阻。
+- **空常驻节点模式（Application 模板）兼容**：`kubernetes_application_template` 等无常驻节点的模板，其节点列表为空（`nodes: []`）属常态；主机覆盖检查在节点列表为空时需回退到 `k8s_host_id`，健康度与完成态判定需以模板自身 `health_status` 为准，而非要求 `nodes.length > 0`。
+- **横切入口与引导目标绑定同步覆盖**：每新增集群详情形态（如独立抽屉 `K8sAppTemplateDrawer`、右侧速览栏 `DetailHost`）或主机/集群/模板增删改入口时，同步检查 `bindTargetCluster` 绑定、实时刷新事件 `notifyOnboardingResourcesChanged()` 及中英文文案覆盖。

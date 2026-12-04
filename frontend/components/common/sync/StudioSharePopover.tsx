@@ -19,16 +19,14 @@
 
 import React, { useState } from 'react';
 import { useTranslations } from 'next-intl';
+import {Shield, UserCheck, Check} from 'lucide-react';
 import {
-  Users,
-  Globe,
-  Lock,
-  Eye,
-  Shield,
-  UserCheck,
-  X,
-  Check,
-} from 'lucide-react';
+  AnimatedEyeIcon as Eye,
+  AnimatedGlobeIcon as Globe,
+  AnimatedLockIcon as Lock,
+  AnimatedUsersIcon as Users,
+  AnimatedXIcon as X,
+} from '@/components/icons/animated-icons';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Label } from '@/components/ui/label';

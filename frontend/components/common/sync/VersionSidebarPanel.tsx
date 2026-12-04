@@ -18,7 +18,11 @@
 'use client';
 
 import {useTranslations} from 'next-intl';
-import {GitCommit, HelpCircle, MoreHorizontal, Trash2} from 'lucide-react';
+import {GitCommit, HelpCircle} from 'lucide-react';
+import {
+  AnimatedMoreHorizontalIcon as MoreHorizontal,
+  AnimatedTrash2Icon as Trash2,
+} from '@/components/icons/animated-icons';
 import {Badge} from '@/components/ui/badge';
 import {Button} from '@/components/ui/button';
 import {

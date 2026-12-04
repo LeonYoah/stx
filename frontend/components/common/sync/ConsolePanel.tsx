@@ -19,14 +19,14 @@
 
 import {useCallback, useState} from 'react';
 import {useTranslations} from 'next-intl';
+import {AlertTriangle} from 'lucide-react';
 import {
-  AlertTriangle,
-  Download,
-  ExternalLink,
-  FileText,
-  History,
-  Maximize2,
-} from 'lucide-react';
+  AnimatedDownloadIcon as Download,
+  AnimatedExternalLinkIcon as ExternalLink,
+  AnimatedFileTextIcon as FileText,
+  AnimatedHistoryIcon as History,
+  AnimatedMaximize2Icon as Maximize2,
+} from '@/components/icons/animated-icons';
 import {Button as ArcButton} from '@/components/arc/button/button';
 import {
   Dialog as ArcDialog,

@@ -20,7 +20,11 @@
 import {useEffect, useId, useRef, useState} from 'react';
 import * as TabsPrimitive from '@radix-ui/react-tabs';
 import {LayoutGroup, motion, useReducedMotion} from 'motion/react';
-import {FileCode2, MoreHorizontal, X} from 'lucide-react';
+import {FileCode2} from 'lucide-react';
+import {
+  AnimatedMoreHorizontalIcon as MoreHorizontal,
+  AnimatedXIcon as X,
+} from '@/components/icons/animated-icons';
 import {useTranslations} from 'next-intl';
 import {motionTokens} from '@/components/arc/lib/motion-tokens';
 import {Button} from '@/components/arc/button/button';

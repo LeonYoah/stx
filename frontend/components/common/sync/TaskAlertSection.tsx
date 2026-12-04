@@ -19,7 +19,8 @@
 
 import {useCallback, useEffect, useState} from 'react';
 import {useTranslations} from 'next-intl';
-import {BellRing, HelpCircle} from 'lucide-react';
+import {HelpCircle} from 'lucide-react';
+import {AnimatedBellRingIcon as BellRing} from '@/components/icons/animated-icons';
 import {toast} from '@/lib/toast';
 import {Badge} from '@/components/ui/badge';
 import {Button} from '@/components/ui/button';

@@ -21,18 +21,15 @@ import dynamic from 'next/dynamic';
 import {useEffect, useMemo, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {useTheme} from 'next-themes';
+import {ChevronDown, ChevronUp, FileCode, Loader2} from 'lucide-react';
 import {
-  ChevronDown,
-  ChevronUp,
-  CopyPlus,
-  Eye,
-  FileCode,
-  Loader2,
-  Maximize2,
-  Pencil,
-  Plus,
-  Trash2,
-} from 'lucide-react';
+  AnimatedCopyPlusIcon as CopyPlus,
+  AnimatedEyeIcon as Eye,
+  AnimatedMaximize2Icon as Maximize2,
+  AnimatedPencilIcon as Pencil,
+  AnimatedPlusIcon as Plus,
+  AnimatedTrash2Icon as Trash2,
+} from '@/components/icons/animated-icons';
 import {toast} from '@/lib/toast';
 import {Badge} from '@/components/ui/badge';
 import {Button} from '@/components/ui/button';

@@ -20,7 +20,8 @@
 import {useEffect, useMemo, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {Collapsible as CollapsiblePrimitive} from 'radix-ui';
-import {ChevronRight, Plus} from 'lucide-react';
+import {ChevronRight} from 'lucide-react';
+import {AnimatedPlusIcon as Plus} from '@/components/icons/animated-icons';
 import {Combobox} from '@/components/arc/combobox/combobox';
 import {Select} from '@/components/arc/select/select';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';

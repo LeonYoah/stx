@@ -464,7 +464,15 @@ func (h *Handler) StartDownload(c *gin.Context) {
 	}
 	task, err := h.service.StartDownloadWithExecution(c.Request.Context(), currentInstallerActor(c), &req, installerExecutionRequest(metadata, requestHash))
 	if err != nil {
-		if err == ErrDownloadInProgress {
+		if errors.Is(err, ErrDownloadInProgress) {
+			mirror := string(req.Mirror)
+			if mirror == "" && task != nil {
+				mirror = string(task.Mirror)
+			}
+			logger.Warn(c.Request.Context(), "package download already in progress",
+				zap.String("version", req.Version),
+				zap.String("mirror", mirror),
+			)
 			c.JSON(http.StatusOK, DownloadResponse{Data: task, ErrorMsg: locale.Pick(c.Request.Context(), "下载已在进行中", "Download already in progress")})
 			return
 		}
@@ -752,7 +760,27 @@ func (h *Handler) StartInstallation(c *gin.Context) {
 			return
 		}
 		if errors.Is(err, ErrInstallationInProgress) {
-			c.JSON(http.StatusConflict, InstallResponse{ErrorMsg: err.Error()})
+			ctx := c.Request.Context()
+			snapshot, snapErr := h.service.GetInstallationStatusSnapshot(ctx, uint(hostID))
+			var msg string
+			if snapErr == nil && snapshot != nil && snapshot.CurrentStep != "" {
+				msg = fmt.Sprintf(
+					locale.Pick(ctx,
+						"主机 %d 已有进行中的安装任务（当前步骤: %s，进度: %d%%），请等待完成或取消后重试",
+						"Host %d already has an installation in progress (step: %s, progress: %d%%); wait for it to finish or cancel and retry",
+					),
+					hostID, snapshot.CurrentStep, snapshot.Progress,
+				)
+			} else {
+				msg = fmt.Sprintf(
+					locale.Pick(ctx,
+						"主机 %d 已有进行中的安装任务，请等待完成或取消后重试",
+						"Host %d already has an installation in progress; wait for it to finish or cancel and retry",
+					),
+					hostID,
+				)
+			}
+			c.JSON(http.StatusConflict, InstallResponse{ErrorMsg: msg})
 			return
 		}
 		logger.Error(c.Request.Context(), "failed to start installation",

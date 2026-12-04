@@ -25,9 +25,12 @@
 package router
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/url"
@@ -44,6 +47,59 @@ import (
 	"go.opentelemetry.io/otel/codes"
 	"go.uber.org/zap"
 )
+
+const (
+	maxErrorBodyCaptureBytes = 2048
+	maxLoggedErrorLength     = 512
+)
+
+type errorBodyCaptureWriter struct {
+	gin.ResponseWriter
+	buf       bytes.Buffer
+	truncated bool
+}
+
+var _ gin.ResponseWriter = (*errorBodyCaptureWriter)(nil)
+
+func (w *errorBodyCaptureWriter) Write(data []byte) (int, error) {
+	n, err := w.ResponseWriter.Write(data)
+	if n > 0 && w.Status() >= http.StatusBadRequest {
+		if take := w.nextCaptureSliceLen(n); take > 0 {
+			_, _ = w.buf.Write(data[:take])
+		}
+	}
+	return n, err
+}
+
+func (w *errorBodyCaptureWriter) WriteString(s string) (int, error) {
+	n, err := w.ResponseWriter.WriteString(s)
+	if n > 0 && w.Status() >= http.StatusBadRequest {
+		if take := w.nextCaptureSliceLen(n); take > 0 {
+			_, _ = w.buf.WriteString(s[:take])
+		}
+	}
+	return n, err
+}
+
+func (w *errorBodyCaptureWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
+}
+
+func (w *errorBodyCaptureWriter) nextCaptureSliceLen(length int) int {
+	if w.truncated || length <= 0 {
+		return 0
+	}
+	remaining := maxErrorBodyCaptureBytes - w.buf.Len()
+	if remaining <= 0 {
+		w.truncated = true
+		return 0
+	}
+	if length > remaining {
+		w.truncated = true
+		return remaining
+	}
+	return length
+}
 
 var slowHTTPRequestThreshold = time.Second
 
@@ -70,6 +126,14 @@ func loggerMiddleware() gin.HandlerFunc {
 		defer span.End()
 		c.Request = c.Request.WithContext(ctx)
 
+		captureWriter := &errorBodyCaptureWriter{ResponseWriter: c.Writer}
+		c.Writer = captureWriter
+		defer func(orig gin.ResponseWriter) {
+			if c.Writer == captureWriter {
+				c.Writer = orig
+			}
+		}(captureWriter.ResponseWriter)
+
 		start := time.Now()
 		method := c.Request.Method
 		requestPath := c.Request.URL.Path
@@ -78,8 +142,8 @@ func loggerMiddleware() gin.HandlerFunc {
 		c.Next()
 
 		latency := time.Since(start)
-		statusCode := c.Writer.Status()
-		respBytes := c.Writer.Size()
+		statusCode := captureWriter.Status()
+		respBytes := captureWriter.Size()
 		if respBytes < 0 {
 			respBytes = 0
 		}
@@ -100,6 +164,10 @@ func loggerMiddleware() gin.HandlerFunc {
 		)
 		if len(c.Errors) > 0 {
 			fields = append(fields, zap.String("error", strings.TrimSpace(c.Errors.ByType(gin.ErrorTypePrivate).String())))
+		} else if statusCode >= http.StatusBadRequest {
+			if errText := extractErrorFromResponseBody(captureWriter.buf.Bytes()); errText != "" {
+				fields = append(fields, zap.String("error", errText))
+			}
 		}
 
 		if statusCode >= 400 {
@@ -119,6 +187,60 @@ func loggerMiddleware() gin.HandlerFunc {
 			logger.Info(c.Request.Context(), "http request", fields...)
 		}
 	}
+}
+
+func extractErrorFromResponseBody(body []byte) string {
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) == 0 {
+		return ""
+	}
+	if trimmed[0] == '{' {
+		var payload map[string]any
+		if json.Unmarshal(trimmed, &payload) == nil {
+			hasErrorKey := false
+			for _, key := range []string{"error_msg", "error", "message"} {
+				rawVal, ok := payload[key]
+				if !ok {
+					continue
+				}
+				hasErrorKey = true
+				if rawVal == nil {
+					continue
+				}
+				switch v := rawVal.(type) {
+				case string:
+					if text := normalizeLoggedErrorText(v); text != "" {
+						return text
+					}
+				case map[string]any:
+					for _, nestedKey := range []string{"error_msg", "message", "error"} {
+						if msg, ok := v[nestedKey].(string); ok {
+							if text := normalizeLoggedErrorText(msg); text != "" {
+								return text
+							}
+						}
+					}
+				}
+			}
+			if hasErrorKey {
+				return ""
+			}
+		}
+	}
+	return normalizeLoggedErrorText(string(trimmed))
+}
+
+func normalizeLoggedErrorText(raw string) string {
+	valid := strings.ToValidUTF8(raw, "")
+	cleaned := strings.Join(strings.Fields(valid), " ")
+	if cleaned == "" {
+		return ""
+	}
+	runes := []rune(cleaned)
+	if len(runes) <= maxLoggedErrorLength {
+		return cleaned
+	}
+	return string(runes[:maxLoggedErrorLength-3]) + "..."
 }
 
 func recoveryMiddleware() gin.HandlerFunc {
@@ -151,7 +273,12 @@ func recoveryMiddleware() gin.HandlerFunc {
 			}
 			fields = append(fields, zap.String("stack", string(debug.Stack())))
 			logger.Error(ctx, "http request panic", fields...)
-			c.AbortWithStatus(http.StatusInternalServerError)
+			reqID := strings.TrimSpace(logger.RequestIDFromContext(ctx))
+			errorMsg := locale.Pick(ctx, "服务器内部错误", "Internal server error")
+			if reqID != "" {
+				errorMsg = fmt.Sprintf(locale.Pick(ctx, "服务器内部错误（请求 ID: %s）", "Internal server error (request ID: %s)"), reqID)
+			}
+			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error_msg": errorMsg})
 		}()
 		c.Next()
 	}

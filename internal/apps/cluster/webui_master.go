@@ -28,10 +28,12 @@ import (
 	"sync"
 	"time"
 
+	"github.com/LeonYoah/stx/internal/logger"
 	"github.com/LeonYoah/stx/internal/pkg/k8s"
 	"github.com/LeonYoah/stx/internal/pkg/locale"
 	"github.com/LeonYoah/stx/internal/seatunnel"
 	"github.com/gin-gonic/gin"
+	"go.uber.org/zap"
 )
 
 const (
@@ -349,6 +351,10 @@ func (h *Handler) proxyK8sWebUI(c *gin.Context, clusterObj *Cluster, clusterID u
 		}
 		base, rt, err = h.service.resolveK8sAppInstanceWebUIEndpoint(c.Request.Context(), clusterObj)
 		if err != nil {
+			logger.Warn(c.Request.Context(), "failed to resolve k8s application webui endpoint",
+				zap.Uint("cluster_id", clusterID),
+				zap.Error(err),
+			)
 			c.JSON(http.StatusBadGateway, gin.H{"error_msg": locale.Pick(c.Request.Context(), "Application 实例 Master Web UI 当前不可达", "Application instance Master Web UI is currently unreachable")})
 			return
 		}

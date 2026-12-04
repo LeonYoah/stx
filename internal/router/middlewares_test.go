@@ -18,6 +18,7 @@ package router
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -25,6 +26,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/LeonYoah/stx/internal/logger"
 	"github.com/gin-gonic/gin"
@@ -93,6 +95,146 @@ func TestLoggerMiddleware_DowngradesFastGETAndLogsWritesAndErrors(t *testing.T) 
 	assert.Equal(t, "GET", failEntry["method"])
 	assert.Equal(t, "/api/v1/fail", failEntry["path"])
 	assert.Equal(t, float64(500), failEntry["status"])
+	assert.Equal(t, "boom", failEntry["error"])
+}
+
+func TestLoggerMiddleware_CapturesErrorBodiesAndPreservesInterfaces(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	logFile := filepath.Join(t.TempDir(), "errors.log")
+	require.NoError(t, logger.InitWithOptions(logger.Options{
+		Level:    "info",
+		Format:   "json",
+		Output:   "file",
+		FilePath: logFile,
+	}))
+
+	oversizedText := strings.Repeat("A", 3000)
+
+	r := gin.New()
+	r.Use(loggerMiddleware())
+	r.GET("/api/v1/err-msg", func(c *gin.Context) {
+		c.JSON(http.StatusBadRequest, gin.H{"error_msg": "invalid cluster"})
+	})
+	r.GET("/api/v1/err-key", func(c *gin.Context) {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "missing token"})
+	})
+	r.GET("/api/v1/msg-key", func(c *gin.Context) {
+		c.JSON(http.StatusForbidden, gin.H{"message": "forbidden action"})
+	})
+	r.GET("/api/v1/plain-multi", func(c *gin.Context) {
+		c.String(http.StatusBadGateway, "upstream failed\n  retry later\t")
+	})
+	r.GET("/api/v1/oversized", func(c *gin.Context) {
+		c.String(http.StatusInternalServerError, oversizedText)
+	})
+	r.GET("/api/v1/gin-error", func(c *gin.Context) {
+		_ = c.Error(errors.New("private context failure"))
+		c.JSON(http.StatusInternalServerError, gin.H{"error_msg": "ignored body"})
+	})
+	r.GET("/api/v1/ok-stream", func(c *gin.Context) {
+		flusher, ok := c.Writer.(http.Flusher)
+		require.True(t, ok)
+		_, ok = c.Writer.(http.Hijacker)
+		require.True(t, ok)
+		cw, ok := c.Writer.(*errorBodyCaptureWriter)
+		require.True(t, ok)
+		c.Header("Content-Type", "text/event-stream")
+		c.Status(http.StatusOK)
+		_, _ = c.Writer.WriteString("data: hello\n\n")
+		flusher.Flush()
+		assert.Equal(t, 0, cw.buf.Len())
+	})
+
+	for _, path := range []string{
+		"/api/v1/err-msg",
+		"/api/v1/err-key",
+		"/api/v1/msg-key",
+		"/api/v1/plain-multi",
+	} {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		assert.GreaterOrEqual(t, w.Code, 400)
+	}
+
+	wOversized := httptest.NewRecorder()
+	r.ServeHTTP(wOversized, httptest.NewRequest(http.MethodGet, "/api/v1/oversized", nil))
+	assert.Equal(t, http.StatusInternalServerError, wOversized.Code)
+	assert.Equal(t, oversizedText, wOversized.Body.String())
+
+	wGinErr := httptest.NewRecorder()
+	r.ServeHTTP(wGinErr, httptest.NewRequest(http.MethodGet, "/api/v1/gin-error", nil))
+	assert.Equal(t, http.StatusInternalServerError, wGinErr.Code)
+
+	wStream := httptest.NewRecorder()
+	r.ServeHTTP(wStream, httptest.NewRequest(http.MethodGet, "/api/v1/ok-stream", nil))
+	assert.Equal(t, http.StatusOK, wStream.Code)
+	assert.True(t, wStream.Flushed)
+	assert.Equal(t, "data: hello\n\n", wStream.Body.String())
+
+	_ = logger.Sync()
+	raw, err := os.ReadFile(logFile)
+	require.NoError(t, err)
+	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	require.Len(t, lines, 6)
+
+	var entries []map[string]any
+	for _, line := range lines {
+		var entry map[string]any
+		require.NoError(t, json.Unmarshal([]byte(line), &entry))
+		entries = append(entries, entry)
+	}
+
+	assert.Equal(t, "warn", entries[0]["level"])
+	assert.Equal(t, "invalid cluster", entries[0]["error"])
+
+	assert.Equal(t, "warn", entries[1]["level"])
+	assert.Equal(t, "missing token", entries[1]["error"])
+
+	assert.Equal(t, "warn", entries[2]["level"])
+	assert.Equal(t, "forbidden action", entries[2]["error"])
+
+	assert.Equal(t, "error", entries[3]["level"])
+	assert.Equal(t, "upstream failed retry later", entries[3]["error"])
+
+	assert.Equal(t, "error", entries[4]["level"])
+	oversizedLogged, _ := entries[4]["error"].(string)
+	assert.Equal(t, maxLoggedErrorLength, utf8.RuneCountInString(oversizedLogged))
+	assert.True(t, strings.HasSuffix(oversizedLogged, "..."))
+
+	assert.Equal(t, "error", entries[5]["level"])
+	assert.Contains(t, entries[5]["error"], "private context failure")
+}
+
+func TestErrorBodyCaptureWriter_ZeroBufferOnSuccessAndCapsAt2KB(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	recOK := httptest.NewRecorder()
+	cOK, _ := gin.CreateTestContext(recOK)
+	cwOK := &errorBodyCaptureWriter{ResponseWriter: cOK.Writer}
+	cwOK.WriteHeader(http.StatusOK)
+	_, err := cwOK.Write([]byte("ok-payload"))
+	require.NoError(t, err)
+	assert.Equal(t, 0, cwOK.buf.Len())
+	assert.Equal(t, "ok-payload", recOK.Body.String())
+
+	recRedirect := httptest.NewRecorder()
+	cRedirect, _ := gin.CreateTestContext(recRedirect)
+	cwRedirect := &errorBodyCaptureWriter{ResponseWriter: cRedirect.Writer}
+	cwRedirect.WriteHeader(http.StatusFound)
+	_, err = cwRedirect.WriteString("redirect-payload")
+	require.NoError(t, err)
+	assert.Equal(t, 0, cwRedirect.buf.Len())
+
+	recErr := httptest.NewRecorder()
+	cErr, _ := gin.CreateTestContext(recErr)
+	cwErr := &errorBodyCaptureWriter{ResponseWriter: cErr.Writer}
+	cwErr.WriteHeader(http.StatusBadRequest)
+	large := strings.Repeat("z", 4096)
+	_, err = cwErr.WriteString(large)
+	require.NoError(t, err)
+	assert.Equal(t, maxErrorBodyCaptureBytes, cwErr.buf.Len())
+	assert.True(t, cwErr.truncated)
+	assert.Equal(t, large, recErr.Body.String())
 }
 
 func TestLoggerMiddleware_ExemptsSSEFromSlowRequestWarning(t *testing.T) {
@@ -165,6 +307,11 @@ func TestRecoveryMiddleware_LogsStructuredPanicWithRequestID(t *testing.T) {
 	req.Header.Set("X-Request-ID", "panic-req-1")
 	r.ServeHTTP(w, req)
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
+	assert.Contains(t, w.Header().Get("Content-Type"), "application/json")
+
+	var respBody map[string]any
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &respBody))
+	assert.Equal(t, "服务器内部错误（请求 ID: panic-req-1）", respBody["error_msg"])
 
 	_ = logger.Sync()
 	raw, err := os.ReadFile(logFile)
@@ -181,4 +328,45 @@ func TestRecoveryMiddleware_LogsStructuredPanicWithRequestID(t *testing.T) {
 	assert.Equal(t, "panic-req-1", entry["req_id"])
 	assert.Equal(t, "unexpected nil pointer", entry["panic"])
 	assert.NotEmpty(t, entry["stack"])
+}
+
+func TestRecoveryMiddleware_LocalizedJSONResponse(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	logFile := filepath.Join(t.TempDir(), "panic-locale.log")
+	require.NoError(t, logger.InitWithOptions(logger.Options{
+		Level:    "info",
+		Format:   "json",
+		Output:   "file",
+		FilePath: logFile,
+	}))
+
+	r := gin.New()
+	r.Use(recoveryMiddleware(), loggerMiddleware(), localeMiddleware())
+	r.GET("/api/v1/boom", func(c *gin.Context) {
+		panic("boom")
+	})
+
+	wEn := httptest.NewRecorder()
+	reqEn := httptest.NewRequest(http.MethodGet, "/api/v1/boom?lang=en", nil)
+	reqEn.Header.Set("X-Request-ID", "panic-req-en")
+	r.ServeHTTP(wEn, reqEn)
+	assert.Equal(t, http.StatusInternalServerError, wEn.Code)
+
+	var bodyEn map[string]any
+	require.NoError(t, json.Unmarshal(wEn.Body.Bytes(), &bodyEn))
+	assert.Equal(t, "Internal server error (request ID: panic-req-en)", bodyEn["error_msg"])
+
+	rNoReqID := gin.New()
+	rNoReqID.Use(recoveryMiddleware(), localeMiddleware())
+	rNoReqID.GET("/api/v1/boom", func(c *gin.Context) {
+		panic("boom")
+	})
+
+	wNoReqID := httptest.NewRecorder()
+	rNoReqID.ServeHTTP(wNoReqID, httptest.NewRequest(http.MethodGet, "/api/v1/boom?lang=en", nil))
+	assert.Equal(t, http.StatusInternalServerError, wNoReqID.Code)
+
+	var bodyNoReqID map[string]any
+	require.NoError(t, json.Unmarshal(wNoReqID.Body.Bytes(), &bodyNoReqID))
+	assert.Equal(t, "Internal server error", bodyNoReqID["error_msg"])
 }

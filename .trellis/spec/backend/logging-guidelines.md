@@ -58,7 +58,8 @@
 - 正常快速的只读请求（`GET` / `HEAD` / `OPTIONS` 且 `status < 400`）：**统一降为 `Debug`**，避免前端轮询刷屏淹没业务日志。
 - 写请求（`POST` / `PUT` / `DELETE` / `PATCH` 且 `status < 400`）：`Info`。
 - Query 参数中包含 `token`、`access_token`、`refresh_token`、`password`、`secret`、`client_secret`、`code` 时自动脱敏为 `***`。
-- HTTP Panic 由自定义 `recoveryMiddleware` 捕获并通过 `internal/logger` 输出结构化 `Error`（附带 `req_id`、`method`、`path`、`panic`、`stack`；客户端断连 broken pipe 记为 `Warn`），禁止使用绕过统一日志的裸 `gin.Recovery()`。
+- **4xx/5xx 错误原因自动提取**：`loggerMiddleware` 通过轻量 `errorBodyCaptureWriter` 包装 `c.Writer`（完整透传 `gin.ResponseWriter`、`http.Flusher`、`http.Hijacker` 等接口，不破坏 SSE / WebSocket）；仅在 `status >= 400` 时缓冲最多 2KB 响应体（2xx/3xx 零分配零缓冲）。当 `status >= 400` 且 `len(c.Errors) == 0` 时，自动从响应 JSON 中提取 `error_msg` / `error` / `message`（非 JSON 则取裁剪后的单行文本，最长 512 字符），写入 `WARN`/`ERROR http request` 日志的 `error` 字段。
+- HTTP Panic 由自定义 `recoveryMiddleware` 捕获并通过 `internal/logger` 输出结构化 `Error`（附带 `req_id`、`method`、`path`、`panic`、`stack`；客户端断连 broken pipe 记为 `Warn`），禁止使用绕过统一日志的裸 `gin.Recovery()`。除客户端断连外，响应统一返回本地化 HTTP 500 JSON（`{"error_msg": ...}`），当上下文存在 `req_id` 时在文案中附带 `（请求 ID: xxx）` / ` (request ID: xxx)`，便于前端提示与运维检索日志。
 
 ---
 

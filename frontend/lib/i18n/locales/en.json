@@ -1035,7 +1035,7 @@
     "stepClusterNew": "Install a SeaTunnel cluster",
     "stepClusterNewDesc": "In Cluster Management, click \"Create Cluster\": deploy on bare-metal hosts with your package, deploy a Kubernetes Session cluster, or create a Kubernetes Application template. Then open details to confirm it is ready.",
     "stepClusterExisting": "Connect an existing cluster",
-    "stepClusterExistingDesc": "In Cluster Management, register your existing bare-metal or Kubernetes Session cluster (or create a Kubernetes Application template), then open details to confirm it is ready.",
+    "stepClusterExistingDesc": "In Cluster Management, click \"Register Cluster\" to connect an existing bare-metal or Kubernetes Session cluster (or create a Kubernetes Application template from the \"Create Cluster\" menu), then open details to confirm it is ready.",
     "stepClusterDone": "Cluster is running normally",
     "stepClusterDoneK8sTemplate": "Application template is ready",
     "stepFirstScript": "Run the first script",
@@ -1044,7 +1044,7 @@
     "goPrepare": "Prepare",
     "goAddServers": "Open Host Management",
     "goInstallCluster": "Install cluster",
-    "goAddCluster": "Add cluster",
+    "goAddCluster": "Register cluster",
     "goWorkbench": "Open workbench",
     "missingHosts": "{count, plural, one {Offline host: {hosts}} other {Offline hosts: {hosts}}}",
     "errors": {

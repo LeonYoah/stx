@@ -176,56 +176,65 @@ export function OnboardingProvider({children}: {children: ReactNode}) {
       let packagesFetchFailed = false;
       let pluginsFetchFailed = false;
 
-      const packagesResult = await services.installer
-        .listPackages()
-        .then((data) => ({ok: true as const, data}))
-        .catch((error: unknown) => ({
-          ok: false as const,
-          error: classifyOnboardingFetchError(error, 'packages_fetch_failed'),
-        }));
-
-      const localPluginsResult = await services.plugin
-        .listLocalPlugins()
-        .then((data) => ({ok: true as const, data}))
-        .catch((error: unknown) => ({
-          ok: false as const,
-          error: classifyOnboardingFetchError(error, 'plugins_fetch_failed'),
-          data: [] as Awaited<
-            ReturnType<typeof services.plugin.listLocalPlugins>
-          >,
-        }));
-
-      const hostsResult = await fetchAllPages((page) =>
-        services.host
-          .getHosts({current: page.current, size: page.size})
-          .then((data) => ({
-            total: data.total ?? 0,
-            items: data.hosts || [],
-          })),
-      )
-        .then((items) => ({ok: true as const, items}))
-        .catch((error: unknown) => ({
-          ok: false as const,
-          error: classifyOnboardingFetchError(error, 'hosts_fetch_failed'),
-          items: [] as Awaited<
-            ReturnType<typeof services.host.getHosts>
-          >['hosts'],
-        }));
-
-      const clustersResult = await fetchAllPages((page) =>
-        services.cluster
-          .getClusters({current: page.current, size: page.size})
-          .then((data) => ({
-            total: data.total ?? 0,
-            items: data.clusters || [],
-          })),
-      )
-        .then((items) => ({ok: true as const, items}))
-        .catch((error: unknown) => ({
-          ok: false as const,
-          error: classifyOnboardingFetchError(error, 'clusters_fetch_failed'),
-          items: [] as ClusterInfo[],
-        }));
+      const [packagesResult, localPluginsResult, hostsResult, clustersResult] =
+        await Promise.all([
+          services.installer
+            .listPackages()
+            .then((data) => ({ok: true as const, data}))
+            .catch((error: unknown) => ({
+              ok: false as const,
+              error: classifyOnboardingFetchError(
+                error,
+                'packages_fetch_failed',
+              ),
+            })),
+          services.plugin
+            .listLocalPlugins()
+            .then((data) => ({ok: true as const, data}))
+            .catch((error: unknown) => ({
+              ok: false as const,
+              error: classifyOnboardingFetchError(
+                error,
+                'plugins_fetch_failed',
+              ),
+              data: [] as Awaited<
+                ReturnType<typeof services.plugin.listLocalPlugins>
+              >,
+            })),
+          fetchAllPages((page) =>
+            services.host
+              .getHosts({current: page.current, size: page.size})
+              .then((data) => ({
+                total: data.total ?? 0,
+                items: data.hosts || [],
+              })),
+          )
+            .then((items) => ({ok: true as const, items}))
+            .catch((error: unknown) => ({
+              ok: false as const,
+              error: classifyOnboardingFetchError(error, 'hosts_fetch_failed'),
+              items: [] as Awaited<
+                ReturnType<typeof services.host.getHosts>
+              >['hosts'],
+            })),
+          fetchAllPages((page) =>
+            services.cluster
+              .getClusters({current: page.current, size: page.size})
+              .then((data) => ({
+                total: data.total ?? 0,
+                items: data.clusters || [],
+              })),
+          )
+            .then((items) => ({ok: true as const, items}))
+            .catch((error: unknown) => ({
+              ok: false as const,
+              error: classifyOnboardingFetchError(
+                error,
+                'clusters_fetch_failed',
+              ),
+              items: [] as ClusterInfo[],
+            })),
+        ]);
 
       if (gen !== refreshGenRef.current) {
         return;
@@ -301,13 +310,27 @@ export function OnboardingProvider({children}: {children: ReactNode}) {
       let jobs: JobSnapshot[] = [];
 
       if (resolved.clusterId != null) {
-        try {
-          const status = await services.cluster.getClusterStatus(
-            resolved.clusterId,
-          );
-          if (gen !== refreshGenRef.current) {
-            return;
-          }
+        const [statusResult, jobListResult] = await Promise.all([
+          services.cluster
+            .getClusterStatus(resolved.clusterId)
+            .then((status) => ({ok: true as const, status}))
+            .catch((error: unknown) => ({
+              ok: false as const,
+              error: classifyOnboardingFetchError(
+                error,
+                'cluster_status_failed',
+              ),
+            })),
+          services.sync
+            .listJobs({current: 1, size: 50})
+            .then((jobList) => ({ok: true as const, jobList}))
+            .catch(() => ({ok: false as const})),
+        ]);
+        if (gen !== refreshGenRef.current) {
+          return;
+        }
+        if (statusResult.ok) {
+          const status = statusResult.status;
           targetNodes = (status.nodes || []).map((n) => ({
             hostId: n.host_id,
             hostName: n.host_name,
@@ -321,31 +344,19 @@ export function OnboardingProvider({children}: {children: ReactNode}) {
           clusterHealthyEnough = isK8sInfra(resolvedCluster?.infraType)
             ? healthy
             : healthy || allRunning;
-        } catch (error) {
+        } else {
           clusterStatusFailed = true;
           targetNodes = [];
           clusterHealthyEnough = false;
-          if (gen === refreshGenRef.current) {
-            setLastError(
-              classifyOnboardingFetchError(error, 'cluster_status_failed'),
-            );
-          }
+          setLastError(statusResult.error);
         }
-
-        try {
-          const jobList = await services.sync.listJobs({
-            current: 1,
-            size: 50,
-          });
-          if (gen !== refreshGenRef.current) {
-            return;
-          }
-          jobs = (jobList.items || []).map((job) => ({
+        if (jobListResult.ok) {
+          jobs = (jobListResult.jobList.items || []).map((job) => ({
             id: job.id,
             clusterId: getSyncJobClusterId(job),
             status: String(job.status || ''),
           }));
-        } catch {
+        } else {
           jobs = [];
         }
       }

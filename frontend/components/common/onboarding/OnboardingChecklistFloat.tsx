@@ -176,7 +176,7 @@ export function OnboardingChecklistFloat() {
         data-testid='stx-onboarding-pill'
         className={cn(
           'fixed z-[41] flex items-center gap-2 rounded-full border border-border/60 bg-card/95 px-3 py-2 shadow-lg backdrop-blur',
-          'right-4 bottom-[calc(max(5.5rem,env(safe-area-inset-bottom))+3.25rem)] md:right-6 md:bottom-[5.5rem]',
+          'right-[4.75rem] bottom-[calc(max(5.5rem,env(safe-area-inset-bottom))+3.25rem)] md:right-6 md:bottom-[5.5rem]',
         )}
         onClick={() => setDisplayMode('expanded')}
         aria-label={t('pillAria', {done: doneCount, total})}
@@ -193,8 +193,8 @@ export function OnboardingChecklistFloat() {
     <div
       data-testid='stx-onboarding-float'
       className={cn(
-        'fixed z-[41] flex w-[min(360px,calc(100vw-1.5rem))] flex-col gap-2 overflow-y-auto overscroll-contain',
-        'right-4 bottom-[calc(max(5.5rem,env(safe-area-inset-bottom))+3.25rem)] md:right-6 md:bottom-[5.5rem]',
+        'fixed z-[41] flex w-[min(360px,calc(100vw-5.75rem))] md:w-[360px] flex-col gap-2 overflow-y-auto overscroll-contain',
+        'right-[4.75rem] bottom-[calc(max(5.5rem,env(safe-area-inset-bottom))+3.25rem)] md:right-6 md:bottom-[5.5rem]',
         'max-h-[min(70vh,560px)]',
       )}
     >

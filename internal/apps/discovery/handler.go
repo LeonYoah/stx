@@ -18,10 +18,11 @@
 package discovery
 
 import (
-	"github.com/LeonYoah/stx/internal/pkg/locale"
 	"net/http"
 	"strconv"
 
+	"github.com/LeonYoah/stx/internal/pkg/httpx"
+	"github.com/LeonYoah/stx/internal/pkg/locale"
 	"github.com/gin-gonic/gin"
 )
 
@@ -121,7 +122,7 @@ func (h *Handler) ConfirmDiscovery(c *gin.Context) {
 
 	var req ConfirmDiscoveryRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error_msg": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error_msg": httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	req.HostID = uint(hostID)

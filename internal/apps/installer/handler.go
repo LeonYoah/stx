@@ -21,7 +21,6 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"github.com/LeonYoah/stx/internal/pkg/locale"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -35,6 +34,8 @@ import (
 	"github.com/LeonYoah/stx/internal/apps/javaruntime"
 	"github.com/LeonYoah/stx/internal/config"
 	"github.com/LeonYoah/stx/internal/logger"
+	"github.com/LeonYoah/stx/internal/pkg/httpx"
+	"github.com/LeonYoah/stx/internal/pkg/locale"
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 )
@@ -270,7 +271,7 @@ func (h *Handler) FetchSourcePackage(c *gin.Context) {
 	version := strings.TrimSpace(c.Param("version"))
 	var request SourceFetchRequest
 	if err := c.ShouldBindJSON(&request); err != nil && !errors.Is(err, io.EOF) {
-		c.JSON(http.StatusBadRequest, UploadPackageResponse{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, UploadPackageResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	metadata := executionapp.MetadataFromGin(c)
@@ -452,7 +453,7 @@ type DownloadListResponse struct {
 func (h *Handler) StartDownload(c *gin.Context) {
 	var req DownloadRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, DownloadResponse{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, DownloadResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 
@@ -715,7 +716,7 @@ func (h *Handler) RunPrecheck(c *gin.Context) {
 func (h *Handler) ValidateRuntimeStorage(c *gin.Context) {
 	var req RuntimeStorageValidationRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, RuntimeStorageValidationResponse{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, RuntimeStorageValidationResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	result, err := h.service.ValidateRuntimeStorage(c.Request.Context(), &req)
@@ -747,7 +748,7 @@ func (h *Handler) StartInstallation(c *gin.Context) {
 
 	var req InstallationRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, InstallResponse{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, InstallResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 
@@ -846,7 +847,7 @@ func (h *Handler) RetryStep(c *gin.Context) {
 
 	var req RetryStepRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, InstallResponse{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, InstallResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 
@@ -929,7 +930,7 @@ func (h *Handler) ListOfflineBundles(c *gin.Context) {
 func (h *Handler) CreateOfflineBundle(c *gin.Context) {
 	var req OfflineBundleCreateRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, offlineBundleResponse{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, offlineBundleResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	info, err := h.service.CreateOfflineBundle(c.Request.Context(), &req)

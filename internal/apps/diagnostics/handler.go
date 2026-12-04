@@ -37,6 +37,7 @@ import (
 	clusterapp "github.com/LeonYoah/stx/internal/apps/cluster"
 	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
 	"github.com/LeonYoah/stx/internal/logger"
+	"github.com/LeonYoah/stx/internal/pkg/httpx"
 	"github.com/LeonYoah/stx/internal/pkg/locale"
 	"github.com/LeonYoah/stx/internal/pkg/timex"
 	"go.uber.org/zap"
@@ -117,7 +118,7 @@ func (h *Handler) RunDiagnosticResource(c *gin.Context) {
 	code := DiagnosticResourceCode(strings.TrimSpace(c.Param("code")))
 	var req RunDiagnosticResourceRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, Response{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, Response{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	requestHash, err := executionapp.HashRequest(struct {
@@ -218,7 +219,7 @@ func (h *Handler) StartInspection(c *gin.Context) {
 	lang := diagnosticsLanguageFromRequest(c)
 	var req StartClusterInspectionRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, Response{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, Response{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	executionItem, existing, err := h.beginDiagnosticsSynchronousWrite(c, "diagnostics.inspection.run", diagnosticsInspectionExecutionModule, "", executionapp.RiskLevelR1, diagnosticsInspectionRunImpact, req)
@@ -293,7 +294,7 @@ func (h *Handler) GetInspectionCleanupSettings(c *gin.Context) {
 func (h *Handler) PutInspectionCleanupSettings(c *gin.Context) {
 	var req UpdateInspectionCleanupSettingsRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, Response{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, Response{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	executionItem, existing, err := h.beginDiagnosticsSynchronousWrite(c, "diagnostics.inspection-cleanup.update", diagnosticsInspectionCleanupExecutionModule, "", executionapp.RiskLevelR1, diagnosticsInspectionCleanupUpdateImpact, req)
@@ -318,7 +319,7 @@ func (h *Handler) PutInspectionCleanupSettings(c *gin.Context) {
 func (h *Handler) BatchDeleteInspectionReports(c *gin.Context) {
 	var req BatchDeleteInspectionReportsRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, Response{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, Response{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	executionItem, existing, err := h.beginDiagnosticsSynchronousWrite(c, "diagnostics.inspection.batch-delete", diagnosticsInspectionCleanupExecutionModule, "", executionapp.RiskLevelR1, diagnosticsInspectionBatchDeleteImpact, req)
@@ -374,7 +375,7 @@ func (h *Handler) BatchDeleteInspectionReports(c *gin.Context) {
 func (h *Handler) BatchDeleteErrorGroups(c *gin.Context) {
 	var req BatchDeleteErrorGroupsRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, Response{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, Response{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	executionItem, existing, err := h.beginDiagnosticsSynchronousWrite(c, "diagnostics.error-group.batch-delete", diagnosticsErrorGroupExecutionModule, "", executionapp.RiskLevelR1, diagnosticsErrorGroupBatchDeleteImpact, req)
@@ -415,7 +416,7 @@ func (h *Handler) CreateDiagnosticTask(c *gin.Context) {
 	lang := diagnosticsLanguageFromRequest(c)
 	var req CreateDiagnosticTaskRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, Response{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, Response{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 
@@ -1227,7 +1228,7 @@ func (h *Handler) ListAutoPolicies(c *gin.Context) {
 func (h *Handler) CreateAutoPolicy(c *gin.Context) {
 	var req CreateInspectionAutoPolicyRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, Response{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, Response{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	if err := validateAutoPolicyTaskOptionsForActor(currentDiagnosticActor(c), req.TaskOptions); err != nil {
@@ -1285,7 +1286,7 @@ func (h *Handler) UpdateAutoPolicy(c *gin.Context) {
 
 	var req UpdateInspectionAutoPolicyRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, Response{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, Response{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	if err := validateAutoPolicyTaskOptionsForActor(currentDiagnosticActor(c), req.TaskOptions); err != nil {

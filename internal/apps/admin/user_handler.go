@@ -29,6 +29,7 @@ import (
 	"github.com/LeonYoah/stx/internal/config"
 	"github.com/LeonYoah/stx/internal/db"
 	"github.com/LeonYoah/stx/internal/logger"
+	"github.com/LeonYoah/stx/internal/pkg/httpx"
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
@@ -58,7 +59,7 @@ type ListUsersResponse struct {
 func ListUsersHandler(c *gin.Context) {
 	req := &ListUsersRequest{}
 	if err := c.ShouldBindQuery(req); err != nil {
-		c.JSON(http.StatusBadRequest, ListUsersResponse{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, ListUsersResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 
@@ -125,7 +126,7 @@ type CreateUserResponse struct {
 func CreateUserHandler(c *gin.Context) {
 	var req CreateUserRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, CreateUserResponse{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, CreateUserResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 
@@ -207,7 +208,7 @@ func UpdateUserHandler(c *gin.Context) {
 
 	var req UpdateUserRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, UpdateUserResponse{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, UpdateUserResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	if err := ValidateSelfUpdate(auth.GetUserIDFromContext(c), userID, &req); err != nil {

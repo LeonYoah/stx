@@ -46,6 +46,7 @@ import (
 	"github.com/LeonYoah/stx/internal/pkg/syncalert"
 	"github.com/LeonYoah/stx/internal/pkg/timex"
 	"github.com/LeonYoah/stx/internal/seatunnel"
+	"go.uber.org/zap"
 )
 
 var safeTaskNamePattern = regexp.MustCompile(`^[\p{L}\p{N}._-]+$`)
@@ -1958,6 +1959,14 @@ func (s *Service) submitTaskInstance(ctx context.Context, task *Task, createdBy 
 }
 
 func (s *Service) submitTaskInstanceWithPayload(ctx context.Context, task *Task, createdBy uint, runType RunType, platformJobID string, startWithSavepoint bool, recoveredFrom *uint, submitBody []byte, submitFormat string, jobName string, opts *SubmitOptions) (*JobInstance, error) {
+	ctx = logger.WithFields(ctx,
+		zap.Uint("task_id", task.ID),
+		zap.Uint("cluster_id", task.ClusterID),
+		zap.String("run_type", string(runType)),
+		zap.String("platform_job_id", platformJobID),
+		zap.String("job_name", jobName),
+		zap.String("trigger_source", triggerSourceForSubmit(runType, opts)),
+	)
 
 	if backend, template := s.applicationBackendForCluster(ctx, task.ClusterID); backend != nil && template != nil {
 		return s.submitApplicationTaskInstance(
@@ -2010,6 +2019,7 @@ func (s *Service) submitTaskInstanceWithPayload(ctx context.Context, task *Task,
 	if s.engineClient != nil && s.runtimeResolver != nil {
 		endpoint, err := s.runtimeResolver.ResolveEngineEndpoint(ctx, task.ClusterID, task.Definition)
 		if err != nil {
+			logger.Warn(ctx, "sync job submit endpoint resolution failed", zap.Error(err))
 			s.recordFailedDolphinSubmit(ctx, instance, err)
 			s.reportSubmitFailed(ctx, task, instance, err)
 			return nil, err
@@ -2023,6 +2033,8 @@ func (s *Service) submitTaskInstanceWithPayload(ctx context.Context, task *Task,
 			}
 		}
 		defer s.trackInflightSubmit(platformJobID)()
+		logger.Info(ctx, "sync job submit started", zap.String("format", submitFormat), zap.Bool("start_with_savepoint", startWithSavepoint))
+		submitStartedAt := time.Now()
 		resp, err := s.engineClient.Submit(ctx, &EngineSubmitRequest{Endpoint: endpoint, Format: submitFormat, JobID: platformJobID, JobName: jobName, StartWithSavepoint: startWithSavepoint, Body: submitBody})
 		err = s.classifySubmitError(ctx, task.ClusterID, err)
 		if err != nil {
@@ -2031,10 +2043,16 @@ func (s *Service) submitTaskInstanceWithPayload(ctx context.Context, task *Task,
 			if errors.As(err, &unknownErr) && strings.TrimSpace(platformJobID) != "" {
 				return s.recordUnknownSubmitOutcome(ctx, task, instance, endpoint, unknownErr)
 			}
+			logger.Error(ctx, "sync job submit failed", zap.Int64("elapsed_ms", time.Since(submitStartedAt).Milliseconds()), zap.Error(err))
 			s.recordFailedDolphinSubmit(ctx, instance, err)
 			s.reportSubmitFailed(ctx, task, instance, err)
 			return nil, err
 		}
+		logger.Info(ctx, "sync job submit accepted",
+			zap.String("engine_job_id", strings.TrimSpace(resp.JobID)),
+			zap.String("engine_api_mode", defaultString(resp.APIMode, "v2")),
+			zap.Int64("elapsed_ms", time.Since(submitStartedAt).Milliseconds()),
+		)
 		instance.EngineJobID = strings.TrimSpace(resp.JobID)
 		instance.SubmitSpec["engine_api_mode"] = defaultString(resp.APIMode, "v2")
 		instance.SubmitSpec["engine_base_url"] = defaultString(resp.EndpointBaseURL, endpoint.BaseURL)
@@ -2053,6 +2071,7 @@ func (s *Service) submitTaskInstanceWithPayload(ctx context.Context, task *Task,
 		instance.EngineJobID = platformJobID
 	}
 	if err := s.repo.CreateJobInstance(ctx, instance); err != nil {
+		logger.Error(ctx, "sync job submit persistence failed", zap.String("engine_job_id", instance.EngineJobID), zap.Error(err))
 		return nil, err
 	}
 

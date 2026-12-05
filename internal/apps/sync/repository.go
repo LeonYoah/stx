@@ -440,7 +440,7 @@ func jobListSubmitSpecSelect(dialect string) string {
 	case "postgres":
 		return "submit_spec::jsonb - 'submitted_content'"
 	default:
-		return "json_remove(submit_spec, '$.submitted_content')"
+		return "CASE WHEN json_valid(submit_spec) THEN json_remove(submit_spec, '$.submitted_content') ELSE submit_spec END"
 	}
 }
 

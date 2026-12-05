@@ -209,4 +209,3 @@ Once approved by the user:
    - `pnpm test`
 4. **Git Commit Guidelines**:
    - Use Chinese for git commit messages.
-   - Bilingual code comments: "中文在前，英文在后" (Chinese first, English second).

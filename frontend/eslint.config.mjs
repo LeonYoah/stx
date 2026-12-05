@@ -99,6 +99,16 @@ const baseRestrictedSyntaxRules = [
   },
 ];
 
+const statPillsAndConfirmRules = [
+  {
+    selector:
+      "ImportDeclaration ImportSpecifier[imported.name='StatPillsBar']",
+    message:
+      'StatPillsBar 已弃用：状态筛选统一走 Arc SegmentedControl（单选）或 chip-group（多选）。历史未迁页面须 eslint-disable 并注明迁走期限。',
+  },
+];
+
+
 const k8sPodStatusRestrictedSyntaxRules = [
   {
     selector:
@@ -185,6 +195,7 @@ const cursorNotAllowedRestrictedSyntaxRules = [
 
 const allAppRestrictedSyntaxRules = [
   ...baseRestrictedSyntaxRules,
+  ...statPillsAndConfirmRules,
   ...k8sPodStatusRestrictedSyntaxRules,
   ...tableCellRestrictedSyntaxRules,
   ...listRowBadgeRestrictedSyntaxRules,
@@ -217,6 +228,13 @@ const eslintConfig = [
       'linebreak-style': 'off',
       curly: ['error', 'all'],
       'no-restricted-syntax': ['error', ...allAppRestrictedSyntaxRules],
+      'no-restricted-globals': [
+        'error',
+        {
+          name: 'confirm',
+          message: '全站禁止 confirm/window.confirm：轻量行内确认用 Arc ConfirmMorph，高危确认用 AlertDialog。',
+        },
+      ],
     },
   },
   {

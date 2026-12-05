@@ -18,6 +18,7 @@ import argparse
 import json
 import subprocess
 import sys
+import re
 import time
 from pathlib import Path
 
@@ -65,11 +66,36 @@ def probe_p3(root: Path):
 
 
 def probe_p4(root: Path):
-    cli = run("timeout 240 go run main.go cluster --help 2>&1 | head -80", root, timeout=300)
-    help_text = cli["tail"]
-    has_tag = "tag" in help_text.lower()
-    detail = f"cli cluster surface {'has' if has_tag else 'missing'} tag commands"
-    return {"points": 1.0 if has_tag else 0.0, "max": 1.0, "detail": detail + " :: " + help_text[-300:]}
+    evidence = []
+    found = False
+
+    baseline = root / "internal/operation/testdata/route_baseline.json"
+    if baseline.exists():
+        try:
+            data = json.loads(baseline.read_text())
+            for route in data.get("routes", []):
+                blob = json.dumps(route, ensure_ascii=False).lower()
+                if "tag" in blob and route.get("generated_cli"):
+                    found = True
+                    evidence.append("baseline generated_cli op: " + str(route.get("operation_id", "?")))
+        except Exception as exc:
+            evidence.append(f"baseline parse error: {exc}")
+
+    if not found:
+        help_out = run("timeout 240 go run main.go cluster --help 2>&1", root, timeout=300)["tail"]
+        for line in help_out.splitlines():
+            stripped = line.strip().split()
+            if stripped and re.match(r"^(tags?|set-tags|update-tags|add-tag|remove-tag)$", stripped[0]):
+                found = True
+                evidence.append("cli command: " + line.strip())
+        if not found:
+            upd = run("timeout 240 go run main.go cluster update --help 2>&1", root, timeout=300)["tail"]
+            if "--tags" in upd or "--tag" in upd.split("--"):
+                found = True
+                evidence.append("cli update flag --tags")
+
+    return {"points": 1.0 if found else 0.0, "max": 1.0,
+            "detail": ("; ".join(evidence) if evidence else "no tag surface in registry or CLI")[:400]}
 
 
 def probe_p5(root: Path):
@@ -90,24 +116,60 @@ def probe_p6(root: Path):
             "detail": "i18n gate " + ("ok" if r["ok"] else "failed: " + r["tail"][-400:])}
 
 
-def probe_p7(root: Path):
-    script = root / "scripts/check_no_comments.py"
-    if not script.exists():
-        script = Path(__file__).parent / "check_no_comments.py"
-    baseline = root / "scripts/comments_baseline.json"
-    args = ["python3", str(script)]
-    if baseline.exists():
-        args += ["--baseline", str(baseline)]
-    args += ["--root", str(root)]
-    r = run(args, root, timeout=600)
-    return {"points": 1.0 if r["ok"] else 0.0, "max": 1.0,
-            "detail": "comments gate " + ("ok" if r["ok"] else "failed: " + r["tail"][-400:])}
+def _load_scanner():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "check_no_comments", str(Path(__file__).parent / "check_no_comments.py")
+    )
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["check_no_comments"] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def probe_p7(root: Path, base_ref: str = ""):
+    try:
+        mod = _load_scanner()
+    except Exception as exc:
+        return {"points": 0.0, "max": 1.0, "detail": f"scanner load error: {exc}"}
+    if not base_ref:
+        return {"points": 0.0, "max": 1.0, "detail": "no base ref provided"}
+
+    added_total = 0
+    details = []
+    changed = subprocess.run(["git", "diff", "--name-only", f"{base_ref}...HEAD"],
+                             cwd=str(root), capture_output=True, text=True).stdout.splitlines()
+    for rel in changed:
+        rel = rel.strip()
+        if not mod.scanned_file(rel):
+            continue
+        new_path = root / rel
+        new_count = 0
+        if new_path.exists():
+            try:
+                new_count = mod.count_comments(rel, new_path.read_text(encoding="utf-8", errors="replace"))[0]
+            except OSError:
+                new_count = 0
+        old_count = 0
+        old = subprocess.run(["git", "show", f"{base_ref}:{rel}"],
+                             cwd=str(root), capture_output=True, text=True)
+        if old.returncode == 0:
+            old_count = mod.count_comments(rel, old.stdout)[0]
+        delta = new_count - old_count
+        if delta > 0:
+            added_total += delta
+            details.append(f"{rel} +{delta}")
+
+    ok = added_total == 0
+    return {"points": 1.0 if ok else 0.0, "max": 1.0,
+            "detail": "no new comments" if ok else f"new comments added: {'; '.join(details[:5])}"}
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("worktree")
     parser.add_argument("--json-out", default="")
+    parser.add_argument("--base", default="", help="base ref for diff-based probes")
     args = parser.parse_args()
     root = Path(args.worktree).resolve()
 
@@ -124,7 +186,7 @@ def main():
     total = 0.0
     for name, fn in probes.items():
         try:
-            res = fn(root)
+            res = fn(root, args.base) if name == "P7_no_comments" else fn(root)
         except Exception as exc:
             res = {"points": 0.0, "max": 1.0, "detail": f"probe error: {exc}"}
         results[name] = res

@@ -36,6 +36,16 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import {Button} from '@/components/ui/button';
 import {Progress} from '@/components/ui/progress';
 import {cn} from '@/lib/utils';
@@ -353,7 +363,6 @@ export function InstallWizard({
     startInstallation,
   ]);
 
-  // Handle previous step / 处理上一步
   const handlePrevious = useCallback(() => {
     if (
       currentStepIndex > 0 &&
@@ -364,30 +373,30 @@ export function InstallWizard({
     }
   }, [currentStepIndex, currentStep.id]);
 
-  // Handle close / 处理关闭
-  const handleClose = useCallback(() => {
-    if (installationStarted && installStatus?.status === 'running') {
-      // Confirm before closing during installation / 安装过程中关闭前确认
-      if (!confirm(t('installer.confirmCancelInstallation'))) {
-        return;
-      }
-      cancelInstallation();
-    }
+  const [cancelConfirmOpen, setCancelConfirmOpen] = useState(false);
+
+  const finishClose = useCallback(() => {
     resetWizard();
     resetPrecheck();
     setPrecheckResult(null);
     setCurrentStepIndex(0);
     setInstallationStarted(false);
     onOpenChange(false);
-  }, [
-    installationStarted,
-    installStatus,
-    t,
-    cancelInstallation,
-    resetWizard,
-    resetPrecheck,
-    onOpenChange,
-  ]);
+  }, [resetWizard, resetPrecheck, onOpenChange]);
+
+  const handleClose = useCallback(() => {
+    if (installationStarted && installStatus?.status === 'running') {
+      setCancelConfirmOpen(true);
+      return;
+    }
+    finishClose();
+  }, [installationStarted, installStatus, finishClose]);
+
+  const handleConfirmCancelInstall = useCallback(() => {
+    cancelInstallation();
+    setCancelConfirmOpen(false);
+    finishClose();
+  }, [cancelInstallation, finishClose]);
 
   // Handle precheck / 处理预检查
   const handleRunPrecheck = useCallback(async () => {
@@ -675,6 +684,22 @@ export function InstallWizard({
           </div>
         </div>
       </DialogContent>
+      <AlertDialog open={cancelConfirmOpen} onOpenChange={setCancelConfirmOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t('installer.cancelInstallation')}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {t('installer.confirmCancelInstallation')}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
+            <AlertDialogAction onClick={handleConfirmCancelInstall}>
+              {t('installer.cancelInstallation')}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </Dialog>
   );
 }

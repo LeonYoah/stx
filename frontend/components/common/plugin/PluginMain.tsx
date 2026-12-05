@@ -62,6 +62,7 @@ import {AnimatePresence, motion, useReducedMotion} from 'motion/react';
 import {motionTokens} from '@/components/arc/lib/motion-tokens';
 import {
   WorkspaceHeader,
+  // eslint-disable-next-line no-restricted-syntax -- StatPillsBar 历史遗留页面，待迁移后移除
   StatPillsBar,
   SegmentedPanelTransition,
   ModuleNavTabs,

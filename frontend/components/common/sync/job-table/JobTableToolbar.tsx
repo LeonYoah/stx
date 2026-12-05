@@ -22,6 +22,7 @@ import {useTranslations} from 'next-intl';
 import {ArrowDownWideNarrow, Check, Search} from 'lucide-react';
 import {DropdownMenu} from '@/components/arc/dropdown-menu/dropdown-menu';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
+// eslint-disable-next-line no-restricted-syntax -- StatPillsBar 历史遗留页面，待迁移 SegmentedControl/chip-group 后移除
 import {StatPillsBar, type StatPillItem} from '@/components/common/layout';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';

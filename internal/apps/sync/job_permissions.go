@@ -89,21 +89,40 @@ func (s *Service) loadJobPermissions(ctx context.Context, actor executionapp.Act
 // decorateJobPermissions 批量给列表行填权限，同一任务只读一次。
 // decorateJobPermissions fills permissions on list rows, loading each task once.
 func (s *Service) decorateJobPermissions(ctx context.Context, actor executionapp.Actor, jobs []*JobInstance) {
-	tasks := map[uint]*Task{}
+	ids := make([]uint, 0, len(jobs))
+	seen := map[uint]struct{}{}
+	for _, job := range jobs {
+		if job == nil || job.Source == JobSourceExternal || job.TaskID == 0 || job.TaskDeletedAt != nil {
+			continue
+		}
+		if _, ok := seen[job.TaskID]; ok {
+			continue
+		}
+		seen[job.TaskID] = struct{}{}
+		ids = append(ids, job.TaskID)
+	}
+	tasks, err := s.repo.GetTaskMetadataByIDs(ctx, ids)
+	resolved := map[uint]bool{}
+	if err == nil {
+		for _, id := range ids {
+			resolved[id] = true
+		}
+	} else {
+		tasks = map[uint]*Task{}
+	}
 	for _, job := range jobs {
 		if job == nil {
 			continue
 		}
 		var task *Task
 		if job.Source != JobSourceExternal && job.TaskID > 0 && job.TaskDeletedAt == nil {
-			cached, ok := tasks[job.TaskID]
-			if !ok {
-				if loaded, err := s.repo.GetTaskByID(ctx, job.TaskID); err == nil {
-					cached = loaded
+			if !resolved[job.TaskID] {
+				if loaded, loadErr := s.repo.GetTaskByID(ctx, job.TaskID); loadErr == nil {
+					tasks[job.TaskID] = loaded
 				}
-				tasks[job.TaskID] = cached
+				resolved[job.TaskID] = true
 			}
-			task = cached
+			task = tasks[job.TaskID]
 		}
 		applyJobPermissions(job, EvaluateJobPermissions(job, task, actor))
 	}

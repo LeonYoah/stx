@@ -159,6 +159,11 @@ type Service struct {
 	seedLoadedVersions map[string]bool
 	seedLoadedMu       sync.RWMutex
 
+	localPluginsCache    []LocalPlugin
+	localPluginsCacheAt  time.Time
+	localPluginsCacheGen uint64
+	localPluginsCacheMu  sync.RWMutex
+
 	bundledConnectorsMu sync.RWMutex
 	bundledConnectors   map[uint]bundledConnectorCacheEntry
 }
@@ -1080,6 +1085,7 @@ func (s *Service) DownloadPlugin(ctx context.Context, name, version string, mirr
 			logger.Error(downloadCtx, "plugin download failed", zap.Error(err))
 			return
 		}
+		s.InvalidateLocalPluginsCache()
 		logger.Info(downloadCtx, "plugin download completed")
 	}()
 
@@ -1169,7 +1175,46 @@ func (s *Service) GetDownloadStatus(name, version string, profileKeys []string) 
 	}
 }
 
+var localPluginsCacheTTL = 30 * time.Second
+
+func (s *Service) InvalidateLocalPluginsCache() {
+	if s == nil {
+		return
+	}
+	s.localPluginsCacheMu.Lock()
+	s.localPluginsCache = nil
+	s.localPluginsCacheAt = time.Time{}
+	s.localPluginsCacheGen++
+	s.localPluginsCacheMu.Unlock()
+}
+
 func (s *Service) ListLocalPlugins() ([]LocalPlugin, error) {
+	if s == nil {
+		return nil, fmt.Errorf("plugin service unavailable")
+	}
+	s.localPluginsCacheMu.RLock()
+	if s.localPluginsCache != nil && time.Since(s.localPluginsCacheAt) < localPluginsCacheTTL {
+		cached := append([]LocalPlugin(nil), s.localPluginsCache...)
+		s.localPluginsCacheMu.RUnlock()
+		return cached, nil
+	}
+	gen := s.localPluginsCacheGen
+	s.localPluginsCacheMu.RUnlock()
+
+	plugins, err := s.listLocalPluginsUncached()
+	if err != nil {
+		return nil, err
+	}
+	s.localPluginsCacheMu.Lock()
+	if gen == s.localPluginsCacheGen {
+		s.localPluginsCache = append([]LocalPlugin(nil), plugins...)
+		s.localPluginsCacheAt = time.Now()
+	}
+	s.localPluginsCacheMu.Unlock()
+	return plugins, nil
+}
+
+func (s *Service) listLocalPluginsUncached() ([]LocalPlugin, error) {
 	plugins, err := s.downloader.ListLocalPlugins()
 	if err != nil {
 		return nil, err
@@ -1274,6 +1319,7 @@ func (s *Service) DownloadAllPlugins(ctx context.Context, version string, mirror
 				logger.Error(downloadCtx, "plugin batch download failed", zap.String("plugin", plugin.Name), zap.String("version", version), zap.Error(err))
 			} else {
 				progress.Downloaded++
+				s.InvalidateLocalPluginsCache()
 				logger.Info(downloadCtx, "plugin batch download completed", zap.String("plugin", plugin.Name), zap.String("version", version))
 			}
 		}
@@ -1308,7 +1354,11 @@ func (s *Service) isPluginConnectorDownloaded(plugin *Plugin, version string) bo
 }
 
 func (s *Service) DeleteLocalPlugin(name, version string) error {
-	return s.downloader.DeleteLocalPlugin(name, version)
+	err := s.downloader.DeleteLocalPlugin(name, version)
+	if err == nil {
+		s.InvalidateLocalPluginsCache()
+	}
+	return err
 }
 
 func (s *Service) resolveLocalArtifactID(ctx context.Context, name, version string) string {
@@ -2083,7 +2133,11 @@ func (s *Service) DownloadPluginSync(ctx context.Context, pluginName, version, m
 	connectorReady := s.isPluginConnectorDownloaded(plugin, version)
 	dependenciesReady := s.arePluginDependenciesDownloaded(plugin)
 
-	return s.downloader.DownloadPlugin(ctx, plugin, downloadMirror, selectedProfiles, connectorReady, dependenciesReady, nil)
+	err = s.downloader.DownloadPlugin(ctx, plugin, downloadMirror, selectedProfiles, connectorReady, dependenciesReady, nil)
+	if err == nil {
+		s.InvalidateLocalPluginsCache()
+	}
+	return err
 }
 
 func (s *Service) GetPluginPreparationFingerprint(ctx context.Context, pluginName, version string, profileKeys []string) (string, error) {

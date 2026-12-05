@@ -1848,7 +1848,10 @@ func TestSubmitScheduledTaskUsesPublishedVersionSnapshot(t *testing.T) {
 	if total != 1 || len(jobs) != 1 {
 		t.Fatalf("expected one scheduled job, got total=%d len=%d", total, len(jobs))
 	}
-	job := jobs[0]
+	job, err := service.repo.GetJobInstanceByID(ctx, jobs[0].ID)
+	if err != nil {
+		t.Fatalf("load scheduled job failed: %v", err)
+	}
 	if job.RunType != RunTypeSchedule {
 		t.Fatalf("expected run type schedule, got %s", job.RunType)
 	}

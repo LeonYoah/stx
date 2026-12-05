@@ -157,6 +157,14 @@ func (r *Repository) ListCommandLogs(ctx context.Context, filter *CommandLogFilt
 		query = query.Offset(offset).Limit(filter.PageSize)
 	}
 
+	if filter != nil && filter.Lite {
+		query = query.Select(
+			"id", "command_id", "request_id", "execution_id", "agent_id", "host_id", "command_type",
+			"client_type", "display_command", "parameters", "status", "progress", "started_at",
+			"finished_at", "created_at", "created_by",
+		)
+	}
+
 	var logs []*CommandLog
 	if err := query.Order("created_at DESC").Find(&logs).Error; err != nil {
 		return nil, 0, err

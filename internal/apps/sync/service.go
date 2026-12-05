@@ -588,10 +588,20 @@ func (s *Service) GetTaskTree(ctx context.Context) ([]*TaskTreeNode, error) {
 }
 
 func (s *Service) GetTaskTreeForActor(ctx context.Context, actor executionapp.Actor) ([]*TaskTreeNode, error) {
+	return s.GetTaskTreeForActorMode(ctx, actor, false)
+}
+
+func (s *Service) GetTaskTreeForActorMode(ctx context.Context, actor executionapp.Actor, metadataOnly bool) ([]*TaskTreeNode, error) {
 	if err := s.ensureRootFilesNested(ctx); err != nil {
 		return nil, err
 	}
-	tasks, err := s.repo.ListAllTasks(ctx)
+	var tasks []*Task
+	var err error
+	if metadataOnly {
+		tasks, err = s.repo.ListAllTaskMetadata(ctx)
+	} else {
+		tasks, err = s.repo.ListAllTasks(ctx)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -747,7 +757,7 @@ func (s *Service) DeleteTaskForActor(ctx context.Context, actor executionapp.Act
 	}
 	s.applyTaskDefaults(task)
 
-	tasks, err := s.repo.ListAllTasks(ctx)
+	tasks, err := s.repo.ListAllTaskMetadata(ctx)
 	if err != nil {
 		return err
 	}
@@ -3425,7 +3435,7 @@ func extractDefinitionVariables(definition JSONMap, keys ...string) map[string]s
 }
 
 func (s *Service) ensureRootFilesNested(ctx context.Context) error {
-	tasks, err := s.repo.ListAllTasks(ctx)
+	tasks, err := s.repo.ListAllTaskMetadata(ctx)
 	if err != nil {
 		return err
 	}
@@ -3459,8 +3469,7 @@ func (s *Service) ensureRootFilesNested(ctx context.Context) error {
 			}
 		}
 		for _, file := range rootFiles {
-			file.ParentID = &folder.ID
-			if err := tx.UpdateTask(ctx, file); err != nil {
+			if err := tx.UpdateTaskParentID(ctx, file.ID, &folder.ID); err != nil {
 				return err
 			}
 		}

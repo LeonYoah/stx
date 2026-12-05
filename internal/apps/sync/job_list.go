@@ -266,7 +266,7 @@ func (s *Service) scopeJobFilterForActor(ctx context.Context, actor executionapp
 		}
 		return nil
 	}
-	tasks, err := s.repo.ListAllTasks(ctx)
+	tasks, err := s.repo.ListAllTaskMetadata(ctx)
 	if err != nil {
 		return err
 	}

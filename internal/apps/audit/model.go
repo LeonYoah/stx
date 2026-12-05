@@ -185,6 +185,7 @@ type CommandLogFilter struct {
 	EndTime     *time.Time    `json:"end_time"`
 	CreatedBy   *uint         `json:"created_by"`
 	RequestID   string        `json:"request_id"`
+	Lite        bool          `json:"-"`
 	Page        int           `json:"page"`
 	PageSize    int           `json:"page_size"`
 }

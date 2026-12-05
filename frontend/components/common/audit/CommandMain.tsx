@@ -72,6 +72,7 @@ export function CommandMain() {
       const params: ListCommandLogsRequest = {
         current: currentPage,
         size: pageSize,
+        lite: 1,
         command_id: searchCommandId || undefined,
         status:
           filterStatus !== 'all' ? (filterStatus as CommandStatus) : undefined,
@@ -127,6 +128,13 @@ export function CommandMain() {
   const handleViewDetail = (command: CommandLogInfo) => {
     setSelectedCommand(command);
     setIsDetailOpen(true);
+    void services.audit.getCommandLogSafe(command.id).then((result) => {
+      if (result.success && result.data) {
+        setSelectedCommand((current) =>
+          current?.id === command.id ? result.data! : current,
+        );
+      }
+    });
   };
 
   const handleClearFilters = () => {

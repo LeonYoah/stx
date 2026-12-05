@@ -75,7 +75,10 @@ func (s *Service) GetSettings(ctx context.Context) (*SettingsInfo, error) {
 }
 
 func buildInfo(byDomain map[string]*Setting) *SettingsInfo {
-	info := &SettingsInfo{Domains: make([]*DomainInfo, 0, len(Domains))}
+	info := &SettingsInfo{
+		DefaultDays: DefaultRetentionDays,
+		Domains:     make([]*DomainInfo, 0, len(Domains)),
+	}
 	if row := byDomain[DomainDefault]; row != nil {
 		info.DefaultDays = row.Days
 	}
@@ -274,5 +277,5 @@ func (s *Service) DefaultDays(ctx context.Context) (int, error) {
 	if row := byDomain[DomainDefault]; row != nil {
 		return row.Days, nil
 	}
-	return 0, nil
+	return DefaultRetentionDays, nil
 }

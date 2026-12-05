@@ -69,11 +69,39 @@ func TestValidateUpdateRejectsBadInput(t *testing.T) {
 	require.ErrorIs(t, validateUpdate(&UpdateRequest{}), ErrInvalidRequest)
 }
 
-func TestSweepDefaultOffKeepsData(t *testing.T) {
+func TestDefaultRetentionIs90Days(t *testing.T) {
 	svc, db := newTestService(t)
+	ctx := context.Background()
+	info, err := svc.GetSettings(ctx)
+	require.NoError(t, err)
+	require.Equal(t, DefaultRetentionDays, info.DefaultDays)
+	for _, item := range info.Domains {
+		require.Equal(t, ModeInherit, item.Mode)
+		require.Equal(t, DefaultRetentionDays, item.EffectiveDays)
+	}
+	days, err := svc.DefaultDays(ctx)
+	require.NoError(t, err)
+	require.Equal(t, DefaultRetentionDays, days)
+
+	now := time.Now().UTC()
+	require.NoError(t, db.Create(&audit.AuditLog{Action: "update", ResourceType: "x", CreatedAt: now.Add(-100 * 24 * time.Hour)}).Error)
+	require.NoError(t, db.Create(&audit.AuditLog{Action: "update", ResourceType: "x", CreatedAt: now.Add(-80 * 24 * time.Hour)}).Error)
+	svc.Sweep(ctx)
+
+	var count int64
+	require.NoError(t, db.Model(&audit.AuditLog{}).Count(&count).Error)
+	require.Equal(t, int64(1), count)
+}
+
+func TestSweepExplicitOffKeepsData(t *testing.T) {
+	svc, db := newTestService(t)
+	ctx := context.Background()
+	off := 0
+	_, _, err := svc.SaveSettings(ctx, &UpdateRequest{DefaultDays: &off})
+	require.NoError(t, err)
 	old := time.Now().UTC().Add(-400 * 24 * time.Hour)
 	require.NoError(t, db.Create(&audit.AuditLog{Action: "update", ResourceType: "x", CreatedAt: old}).Error)
-	svc.Sweep(context.Background())
+	svc.Sweep(ctx)
 	var count int64
 	require.NoError(t, db.Model(&audit.AuditLog{}).Count(&count).Error)
 	require.Equal(t, int64(1), count)

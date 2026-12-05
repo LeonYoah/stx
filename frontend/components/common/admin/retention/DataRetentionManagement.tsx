@@ -32,7 +32,6 @@ import {NumberField} from '@/components/arc/number-field/number-field';
 import {WorkspaceHeader} from '@/components/common/layout';
 import layout from '@/components/common/layout/list-detail.module.css';
 import {JobCleanupSettingsDialog} from '@/components/common/sync/job-table';
-import {InspectionCleanupSettingsDialog} from '@/components/common/diagnostics/inspections/InspectionCleanupSettingsDialog';
 import services from '@/lib/services';
 import type {
   RetentionDomainInfo,
@@ -49,34 +48,21 @@ import {
   isRetentionRuleValid,
   type RetentionRule,
 } from './RetentionRuleEditor';
+import {RetentionGroupAdvancedDialog} from './RetentionGroupAdvancedDialog';
+import {
+  DEFAULT_RETENTION_DAYS,
+  RETENTION_GROUPS,
+  getRetentionGroup,
+  inspectionRuleOf,
+  jobRuleOf,
+  resolveUnifiedRule,
+  sameRetentionRule,
+  summarizeDomainRuns,
+  type RetentionAdvancedGroupKey,
+  type RetentionGroupConfig,
+} from './retention-groups';
 
 type RuleMap = Record<RetentionDomainKey, RetentionRule>;
-
-function jobRuleOf(settings: SyncJobCleanupSettings): RetentionRule {
-  if (!settings.enabled) {
-    return {mode: 'never', days: settings.retention_days};
-  }
-  return {
-    mode: settings.follow_default_days ? 'inherit' : 'custom',
-    days: settings.retention_days,
-  };
-}
-
-function inspectionRuleOf(
-  settings: DiagnosticsInspectionCleanupSettings,
-): RetentionRule {
-  if (settings.follow_default_days) {
-    return {mode: 'inherit', days: settings.retention_days};
-  }
-  if (settings.retention_days === 0 && settings.max_reports === 0) {
-    return {mode: 'never', days: 0};
-  }
-  return {mode: 'custom', days: settings.retention_days};
-}
-
-function sameRule(a: RetentionRule, b: RetentionRule): boolean {
-  return a.mode === b.mode && (a.mode !== 'custom' || a.days === b.days);
-}
 
 function toRuleMap(domains: RetentionDomainInfo[]): RuleMap {
   return Object.fromEntries(
@@ -88,13 +74,14 @@ export function DataRetentionManagement() {
   const t = useTranslations('admin.retention');
   const commonT = useTranslations('common');
   const [settings, setSettings] = useState<RetentionSettings | null>(null);
-  const [defaultDays, setDefaultDays] = useState(0);
+  const [defaultDays, setDefaultDays] = useState(DEFAULT_RETENTION_DAYS);
   const [rules, setRules] = useState<RuleMap | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [jobCleanupOpen, setJobCleanupOpen] = useState(false);
-  const [inspectionCleanupOpen, setInspectionCleanupOpen] = useState(false);
+  const [advancedGroup, setAdvancedGroup] =
+    useState<RetentionAdvancedGroupKey | null>(null);
   const [jobSettings, setJobSettings] = useState<SyncJobCleanupSettings | null>(
     null,
   );
@@ -105,51 +92,43 @@ export function DataRetentionManagement() {
     null,
   );
 
-  const loadCleanupSettings = useCallback(
-    async (keep?: {job?: boolean; inspection?: boolean}) => {
-      const [job, inspection] = await Promise.all([
-        services.sync.getJobCleanupSettings().catch(() => null),
-        services.diagnostics.getInspectionCleanupSettingsSafe(),
-      ]);
-      setJobSettings(job);
-      if (!keep?.job) {
-        setJobRule(job ? jobRuleOf(job) : null);
-      }
-      const inspectionData =
-        inspection.success && inspection.data ? inspection.data : null;
-      setInspectionSettings(inspectionData);
-      if (!keep?.inspection) {
-        setInspectionRule(
-          inspectionData ? inspectionRuleOf(inspectionData) : null,
-        );
-      }
-    },
-    [],
-  );
-
-  useEffect(() => {
-    void loadCleanupSettings();
-  }, [loadCleanupSettings]);
-
   const applySettings = useCallback((data: RetentionSettings) => {
     setSettings(data);
     setDefaultDays(data.default_days);
     setRules(toRuleMap(data.domains));
   }, []);
 
+  const loadAll = useCallback(async () => {
+    const [retentionRes, jobRes, inspectionRes] = await Promise.all([
+      services.adminRetention.getSettingsSafe(),
+      services.sync.getJobCleanupSettings().catch(() => null),
+      services.diagnostics.getInspectionCleanupSettingsSafe(),
+    ]);
+    return {retentionRes, jobRes, inspectionRes};
+  }, []);
+
   useEffect(() => {
     let active = true;
-    void services.adminRetention
-      .getSettingsSafe()
-      .then((result) => {
+    void loadAll()
+      .then(({retentionRes, jobRes, inspectionRes}) => {
         if (!active) {
           return;
         }
-        if (!result.success) {
-          setLoadError(result.error || t('loadError'));
+        if (!retentionRes.success) {
+          setLoadError(retentionRes.error || t('loadError'));
           return;
         }
-        applySettings(result.data);
+        applySettings(retentionRes.data);
+        setJobSettings(jobRes);
+        setJobRule(jobRes ? jobRuleOf(jobRes) : null);
+        const inspectionData =
+          inspectionRes.success && inspectionRes.data
+            ? inspectionRes.data
+            : null;
+        setInspectionSettings(inspectionData);
+        setInspectionRule(
+          inspectionData ? inspectionRuleOf(inspectionData) : null,
+        );
       })
       .finally(() => {
         if (active) {
@@ -159,14 +138,62 @@ export function DataRetentionManagement() {
     return () => {
       active = false;
     };
-  }, [applySettings, t]);
+  }, [applySettings, loadAll, t]);
+
+  const reloadJobSettings = useCallback(async (keepDraft: boolean) => {
+    const job = await services.sync.getJobCleanupSettings().catch(() => null);
+    setJobSettings(job);
+    if (!keepDraft) {
+      setJobRule(job ? jobRuleOf(job) : null);
+    }
+  }, []);
+
+  const reloadGroupAfterAdvancedSave = useCallback(
+    async (groupKey: RetentionAdvancedGroupKey) => {
+      const group = getRetentionGroup(groupKey);
+      const [retentionRes, inspectionRes] = await Promise.all([
+        services.adminRetention.getSettingsSafe(),
+        group.includesInspections
+          ? services.diagnostics.getInspectionCleanupSettingsSafe()
+          : Promise.resolve(null),
+      ]);
+      if (retentionRes.success) {
+        const latestMap = toRuleMap(retentionRes.data.domains);
+        setSettings((prev) => {
+          const defaultDirty =
+            prev !== null && prev.default_days !== defaultDays;
+          if (!defaultDirty) {
+            setDefaultDays(retentionRes.data.default_days);
+          }
+          return retentionRes.data;
+        });
+        setRules((prev) => {
+          if (!prev) {
+            return latestMap;
+          }
+          const next = {...prev};
+          for (const key of group.domains) {
+            next[key] = latestMap[key];
+          }
+          return next;
+        });
+      }
+      if (inspectionRes?.success && inspectionRes.data) {
+        setInspectionSettings(inspectionRes.data);
+        setInspectionRule(inspectionRuleOf(inspectionRes.data));
+      }
+    },
+    [defaultDays],
+  );
 
   const jobDirty =
-    !!jobSettings && !!jobRule && !sameRule(jobRule, jobRuleOf(jobSettings));
+    !!jobSettings &&
+    !!jobRule &&
+    !sameRetentionRule(jobRule, jobRuleOf(jobSettings));
   const inspectionDirty =
     !!inspectionSettings &&
     !!inspectionRule &&
-    !sameRule(inspectionRule, inspectionRuleOf(inspectionSettings));
+    !sameRetentionRule(inspectionRule, inspectionRuleOf(inspectionSettings));
 
   const dirty = useMemo(() => {
     if (!settings || !rules) {
@@ -175,13 +202,10 @@ export function DataRetentionManagement() {
     if (settings.default_days !== defaultDays || jobDirty || inspectionDirty) {
       return true;
     }
-    return settings.domains.some((item) => {
-      const rule = rules[item.key];
-      return (
-        rule.mode !== item.mode ||
-        (rule.mode === 'custom' && rule.days !== item.days)
-      );
-    });
+    return settings.domains.some(
+      (item) =>
+        !sameRetentionRule(rules[item.key], {mode: item.mode, days: item.days}),
+    );
   }, [defaultDays, inspectionDirty, jobDirty, rules, settings]);
 
   const valid = useMemo(
@@ -239,13 +263,13 @@ export function DataRetentionManagement() {
       return;
     }
     const changedDomains = settings.domains
-      .filter((item) => {
-        const rule = rules[item.key];
-        return (
-          rule.mode !== item.mode ||
-          (rule.mode === 'custom' && rule.days !== item.days)
-        );
-      })
+      .filter(
+        (item) =>
+          !sameRetentionRule(rules[item.key], {
+            mode: item.mode,
+            days: item.days,
+          }),
+      )
       .map((item) => ({
         key: item.key,
         mode: rules[item.key].mode,
@@ -267,7 +291,15 @@ export function DataRetentionManagement() {
         }
         applySettings(result.data);
       }
-      await loadCleanupSettings();
+      const {jobRes, inspectionRes} = await loadAll();
+      setJobSettings(jobRes);
+      setJobRule(jobRes ? jobRuleOf(jobRes) : null);
+      const inspectionData =
+        inspectionRes.success && inspectionRes.data ? inspectionRes.data : null;
+      setInspectionSettings(inspectionData);
+      setInspectionRule(
+        inspectionData ? inspectionRuleOf(inspectionData) : null,
+      );
       toast.success(t('saveSuccess'));
     } catch (error) {
       toast.error(
@@ -278,15 +310,69 @@ export function DataRetentionManagement() {
     } finally {
       setSaving(false);
     }
-  }, [
-    applySettings,
-    defaultDays,
-    loadCleanupSettings,
-    rules,
-    saveCleanupRules,
-    settings,
-    t,
-  ]);
+  }, [applySettings, defaultDays, loadAll, rules, saveCleanupRules, settings, t]);
+
+  const formatRuleShort = useCallback(
+    (rule: RetentionRule, allowNoTime = false): string => {
+      if (rule.mode === 'never') {
+        return t('effectiveOff');
+      }
+      const effective = effectiveRetentionDays(rule, defaultDays);
+      if (effective > 0) {
+        return t('effectiveDays', {count: effective});
+      }
+      return allowNoTime ? t('effectiveNoTime') : t('effectiveOff');
+    },
+    [defaultDays, t],
+  );
+
+  const handleGroupRuleChange = useCallback(
+    (group: RetentionGroupConfig, next: RetentionRule) => {
+      if (group.includesJobs) {
+        setJobRule(next);
+        return;
+      }
+      if (group.domains.length > 0) {
+        setRules((prev) => {
+          if (!prev) {
+            return prev;
+          }
+          const updated = {...prev};
+          for (const key of group.domains) {
+            updated[key] = next;
+          }
+          return updated;
+        });
+      }
+      if (group.includesInspections) {
+        setInspectionRule(next);
+      }
+    },
+    [],
+  );
+
+  const handleUnifyGroup = useCallback(
+    (group: RetentionGroupConfig) => {
+      if (!rules) {
+        return;
+      }
+      const primaryKey = group.domains[0];
+      const primaryRule =
+        primaryKey && rules[primaryKey] && isRetentionRuleValid(rules[primaryKey])
+          ? rules[primaryKey]
+          : ({mode: 'inherit', days: 0} satisfies RetentionRule);
+      handleGroupRuleChange(group, primaryRule);
+    },
+    [handleGroupRuleChange, rules],
+  );
+
+  const domainInfoByKey = useMemo(() => {
+    const map = new Map<RetentionDomainKey, RetentionDomainInfo>();
+    for (const item of settings?.domains ?? []) {
+      map.set(item.key, item);
+    }
+    return map;
+  }, [settings]);
 
   return (
     <div className={cn(layout.page, layout.pageViewport)}>
@@ -315,205 +401,257 @@ export function DataRetentionManagement() {
       <div className='min-h-0 flex-1 overflow-y-auto'>
         {loading ? (
           <div
-            className='flex items-center justify-center py-16 text-muted-foreground'
+            className='mx-auto max-w-4xl rounded-[var(--radius-panel)] border border-border/70 bg-card'
             role='status'
+            aria-label={commonT('loading')}
           >
-            <Loader2 className='size-4 animate-spin' aria-hidden />
-            <span className='ml-2 text-sm'>{commonT('loading')}</span>
+            <div className='p-4 md:px-5'>
+              <div className='h-4 w-28 animate-pulse rounded bg-muted/60' />
+              <div className='mt-2 h-8 w-56 animate-pulse rounded-[var(--radius-control)] bg-muted/50' />
+            </div>
+            <div className='divide-y divide-border/70 border-t-[0.5px] border-border/80'>
+              {RETENTION_GROUPS.map((group) => (
+                <div
+                  key={group.key}
+                  className='grid gap-3 p-4 md:grid-cols-[minmax(0,13.5rem)_minmax(0,1fr)_minmax(0,13.5rem)] md:items-center md:px-5'
+                >
+                  <div className='space-y-2'>
+                    <div className='h-4 w-24 animate-pulse rounded bg-muted/60' />
+                    <div className='h-3 w-40 animate-pulse rounded bg-muted/40' />
+                  </div>
+                  <div className='h-8 w-52 animate-pulse rounded-[var(--radius-control)] bg-muted/50' />
+                  <div className='space-y-2 md:ml-auto'>
+                    <div className='h-4 w-20 animate-pulse rounded bg-muted/60' />
+                    <div className='h-3 w-28 animate-pulse rounded bg-muted/40' />
+                  </div>
+                </div>
+              ))}
+            </div>
           </div>
         ) : loadError || !settings || !rules ? (
           <div className='py-8 text-sm text-destructive' role='alert'>
             {loadError || t('loadError')}
           </div>
         ) : (
-          <div className='mx-auto flex max-w-4xl flex-col gap-4 pb-6'>
-            <section className='rounded-xl border border-border/70 bg-card p-4'>
-              <div className='max-w-xs'>
-                <NumberField
-                  label={t('defaultDays')}
-                  value={defaultDays}
-                  onValueChange={setDefaultDays}
-                  min={0}
-                  max={RETENTION_MAX_DAYS}
-                  suffix={t('daysSuffix')}
-                  disabled={saving}
-                  description={
-                    defaultDays > 0
-                      ? t('defaultDaysOn', {count: defaultDays})
-                      : t('defaultDaysOff')
-                  }
-                />
+          <div className='mx-auto flex w-full max-w-4xl flex-col pb-6'>
+            <section className='rounded-[var(--radius-panel)] border border-border/70 bg-card'>
+              <div className='p-4 md:px-5'>
+                <div className='max-w-xs'>
+                  <NumberField
+                    label={t('defaultDays')}
+                    value={defaultDays}
+                    onValueChange={setDefaultDays}
+                    min={0}
+                    max={RETENTION_MAX_DAYS}
+                    suffix={t('daysSuffix')}
+                    disabled={saving}
+                    description={
+                      defaultDays > 0
+                        ? t('defaultDaysOn', {count: defaultDays})
+                        : t('defaultDaysOff')
+                    }
+                  />
+                </div>
               </div>
-            </section>
-            <section className='divide-y divide-border/70 rounded-xl border border-border/70 bg-card'>
-              {settings.domains.map((item) => {
-                const rule = rules[item.key];
-                const effective = effectiveRetentionDays(rule, defaultDays);
-                return (
-                  <div
-                    key={item.key}
-                    className='grid gap-3 p-4 md:grid-cols-[minmax(0,12rem)_minmax(0,1fr)_minmax(0,12rem)] md:items-center'
-                    data-testid={`retention-row-${item.key}`}
-                  >
-                    <div className='min-w-0'>
-                      <div className='text-sm font-medium'>
-                        {t(`domains.${item.key}.label`)}
-                      </div>
-                      <div className='text-xs text-muted-foreground'>
-                        {t(`domains.${item.key}.hint`)}
-                      </div>
-                    </div>
-                    <RetentionRuleEditor
-                      rule={rule}
-                      label={t(`domains.${item.key}.label`)}
-                      disabled={saving}
-                      onChange={(next) =>
-                        setRules((prev) =>
-                          prev ? {...prev, [item.key]: next} : prev,
-                        )
+              <div className='divide-y divide-border/70 border-t-[0.5px] border-border/80'>
+                {RETENTION_GROUPS.map((group) => {
+                  const groupLabel = t(`groups.${group.key}.label`);
+                  const groupHint = t(`groups.${group.key}.hint`);
+
+                  const memberRules: RetentionRule[] = [];
+                  for (const key of group.domains) {
+                    if (rules[key]) {
+                      memberRules.push(rules[key]);
+                    }
+                  }
+                  if (group.includesInspections && inspectionRule) {
+                    memberRules.push(inspectionRule);
+                  }
+                  if (group.includesJobs && jobRule) {
+                    memberRules.push(jobRule);
+                  }
+
+                  const unifiedRule = resolveUnifiedRule(memberRules);
+                  const isMixed =
+                    memberRules.length > 1 && unifiedRule === null;
+                  const effective = unifiedRule
+                    ? effectiveRetentionDays(unifiedRule, defaultDays)
+                    : 0;
+                  const minDays = group.includesJobs ? 0 : 1;
+                  const unifiedValid =
+                    unifiedRule !== null &&
+                    isRetentionRuleValid(unifiedRule, minDays);
+
+                  const groupDomainItems = group.domains
+                    .map((key) => domainInfoByKey.get(key))
+                    .filter((item): item is RetentionDomainInfo => !!item);
+                  const runSummary = group.includesJobs
+                    ? {
+                        lastRunAt: jobSettings?.last_run_at ?? null,
+                        lastDeleted: jobSettings?.last_run_deleted ?? 0,
                       }
-                    />
-                    <div className='min-w-0 text-xs text-muted-foreground md:text-right'>
-                      <div
-                        className={cn(
-                          'font-medium',
-                          effective > 0 ? 'text-foreground' : undefined,
-                        )}
-                      >
-                        {isRetentionRuleValid(rule)
-                          ? effective > 0
-                            ? t('effectiveDays', {count: effective})
-                            : t('effectiveOff')
-                          : t('customDaysInvalid')}
-                      </div>
-                      <div className='truncate'>
-                        {item.last_run_at
-                          ? t('lastRun', {
-                              time: formatDateTimeMinuteTz(item.last_run_at),
-                              count: item.last_deleted,
-                            })
-                          : t('neverRun')}
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </section>
-            <section className='divide-y divide-border/70 rounded-xl border border-border/70 bg-card'>
-              {[
-                {
-                  key: 'jobs',
-                  label: t('jobInstances'),
-                  hint: t('jobInstancesHint'),
-                  rule: jobRule,
-                  setRule: setJobRule,
-                  lastRunAt: jobSettings?.last_run_at,
-                  lastDeleted: jobSettings?.last_run_deleted ?? 0,
-                  previewDays: jobSettings?.preview_retention_days ?? 0,
-                  onAdvanced: () => setJobCleanupOpen(true),
-                },
-                {
-                  key: 'inspections',
-                  label: t('inspections'),
-                  hint: t('inspectionsHint'),
-                  rule: inspectionRule,
-                  setRule: setInspectionRule,
-                  lastRunAt: undefined,
-                  lastDeleted: 0,
-                  previewDays: 0,
-                  onAdvanced: () => setInspectionCleanupOpen(true),
-                },
-              ].map((row) => {
-                const effective = row.rule
-                  ? effectiveRetentionDays(row.rule, defaultDays)
-                  : 0;
-                return (
-                  <div
-                    key={row.key}
-                    className='grid gap-3 p-4 md:grid-cols-[minmax(0,12rem)_minmax(0,1fr)_minmax(0,12rem)] md:items-center'
-                    data-testid={`retention-row-${row.key}`}
-                  >
-                    <div className='min-w-0'>
-                      <div className='text-sm font-medium'>{row.label}</div>
-                      <div className='text-xs text-muted-foreground'>
-                        {row.hint}
-                      </div>
-                    </div>
-                    {row.rule ? (
-                      <RetentionRuleEditor
-                        rule={row.rule}
-                        label={row.label}
-                        disabled={saving}
-                        minDays={0}
-                        onChange={row.setRule}
-                      />
-                    ) : (
-                      <div />
-                    )}
-                    <div className='min-w-0 text-xs text-muted-foreground md:text-right'>
-                      <div
-                        className={cn(
-                          'font-medium',
-                          effective > 0 ? 'text-foreground' : undefined,
-                        )}
-                      >
-                        {!row.rule || row.rule.mode === 'never'
+                    : summarizeDomainRuns(groupDomainItems);
+
+                  const previewDays = group.includesJobs
+                    ? (jobSettings?.preview_retention_days ?? 0)
+                    : 0;
+                  const maxReports = group.includesInspections
+                    ? (inspectionSettings?.max_reports ?? 0)
+                    : 0;
+
+                  const mixedItems: Array<{label: string; value: string}> = [];
+                  if (isMixed) {
+                    for (const key of group.domains) {
+                      if (rules[key]) {
+                        mixedItems.push({
+                          label: t(`domains.${key}.label`),
+                          value: formatRuleShort(rules[key]),
+                        });
+                      }
+                    }
+                    if (group.includesInspections && inspectionRule) {
+                      mixedItems.push({
+                        label: t('inspections'),
+                        value: formatRuleShort(inspectionRule, true),
+                      });
+                    }
+                  }
+
+                  const effectiveLabel = isMixed
+                    ? t('mixedStatus')
+                    : !unifiedRule
+                      ? t('effectiveOff')
+                      : !unifiedValid
+                        ? t('customDaysInvalid')
+                        : unifiedRule.mode === 'never'
                           ? t('effectiveOff')
                           : effective > 0
                             ? t('effectiveDays', {count: effective})
-                            : row.previewDays > 0
-                              ? t('effectivePreviewOnly', {
-                                  count: row.previewDays,
-                                })
-                              : t('effectiveNoTime')}
+                            : previewDays > 0
+                              ? t('effectivePreviewOnly', {count: previewDays})
+                              : group.includesJobs
+                                ? t('effectiveNoTime')
+                                : t('effectiveOff');
+
+                  return (
+                    <div
+                      key={group.key}
+                      className='grid gap-3 p-4 md:grid-cols-[minmax(0,13.5rem)_minmax(0,1fr)_minmax(0,13.5rem)] md:items-center md:px-5'
+                      data-testid={`retention-row-${group.key}`}
+                    >
+                      <div className='min-w-0'>
+                        <div className='text-sm font-medium'>{groupLabel}</div>
+                        <div className='text-xs text-muted-foreground'>
+                          {groupHint}
+                        </div>
                       </div>
-                      {row.key === 'jobs' ? (
+                      {isMixed ? (
+                        <div className='flex flex-wrap items-center gap-x-3 gap-y-2'>
+                          <div className='text-xs leading-relaxed text-muted-foreground tabular-nums'>
+                            {mixedItems
+                              .map((entry) =>
+                                t('mixedItem', {
+                                  label: entry.label,
+                                  value: entry.value,
+                                }),
+                              )
+                              .join(' · ')}
+                          </div>
+                          <Button
+                            type='button'
+                            size='sm'
+                            variant='secondary'
+                            disabled={saving}
+                            onClick={() => handleUnifyGroup(group)}
+                            data-testid={`retention-unify-${group.key}`}
+                          >
+                            {t('unifyGroup')}
+                          </Button>
+                        </div>
+                      ) : unifiedRule ? (
+                        <RetentionRuleEditor
+                          rule={unifiedRule}
+                          label={groupLabel}
+                          disabled={saving}
+                          minDays={minDays}
+                          onChange={(next) => handleGroupRuleChange(group, next)}
+                        />
+                      ) : (
+                        <div />
+                      )}
+                      <div className='min-w-0 text-xs tabular-nums text-muted-foreground md:text-right'>
+                        <div
+                          className={cn(
+                            'font-medium',
+                            isMixed || effective > 0
+                              ? 'text-foreground'
+                              : undefined,
+                          )}
+                        >
+                          {effectiveLabel}
+                        </div>
+                        {group.includesInspections && maxReports > 0 ? (
+                          <div className='truncate'>
+                            {t('inspectionMaxReportsSummary', {
+                              count: maxReports,
+                            })}
+                          </div>
+                        ) : null}
                         <div className='truncate'>
-                          {row.lastRunAt
+                          {runSummary.lastRunAt
                             ? t('lastRun', {
-                                time: formatDateTimeMinuteTz(row.lastRunAt),
-                                count: row.lastDeleted,
+                                time: formatDateTimeMinuteTz(
+                                  runSummary.lastRunAt,
+                                ),
+                                count: runSummary.lastDeleted,
                               })
                             : t('neverRun')}
                         </div>
-                      ) : null}
-                      <Button
-                        type='button'
-                        size='sm'
-                        variant='ghost'
-                        className='mt-1 md:-mr-2'
-                        onClick={row.onAdvanced}
-                        disabled={saving}
-                        data-testid={`retention-advanced-${row.key}`}
-                      >
-                        <SlidersHorizontal className='size-3.5' aria-hidden />
-                        {t('advanced')}
-                      </Button>
+                        <Button
+                          type='button'
+                          size='sm'
+                          variant='ghost'
+                          className='mt-1 md:-mr-2'
+                          onClick={() => {
+                            if (group.key === 'jobs') {
+                              setJobCleanupOpen(true);
+                            } else {
+                              setAdvancedGroup(group.key);
+                            }
+                          }}
+                          disabled={saving}
+                          data-testid={`retention-advanced-${group.key}`}
+                        >
+                          <SlidersHorizontal className='size-3.5' aria-hidden />
+                          {t('advanced')}
+                        </Button>
+                      </div>
                     </div>
-                  </div>
-                );
-              })}
+                  );
+                })}
+              </div>
             </section>
           </div>
         )}
       </div>
+      <RetentionGroupAdvancedDialog
+        group={advancedGroup}
+        onOpenChange={(open) => {
+          if (!open) {
+            setAdvancedGroup(null);
+          }
+        }}
+        onSaved={(groupKey) => {
+          void reloadGroupAfterAdvancedSave(groupKey);
+        }}
+      />
       <JobCleanupSettingsDialog
         open={jobCleanupOpen}
         advancedOnly
         onOpenChange={(open) => {
           setJobCleanupOpen(open);
           if (!open) {
-            void loadCleanupSettings({job: jobDirty, inspection: true});
-          }
-        }}
-      />
-      <InspectionCleanupSettingsDialog
-        open={inspectionCleanupOpen}
-        advancedOnly
-        onOpenChange={(open) => {
-          setInspectionCleanupOpen(open);
-          if (!open) {
-            void loadCleanupSettings({job: true, inspection: inspectionDirty});
+            void reloadJobSettings(jobDirty);
           }
         }}
       />

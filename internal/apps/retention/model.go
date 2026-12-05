@@ -39,7 +39,10 @@ const (
 	DomainProcessEvents          = "process_events"
 )
 
-const MaxRetentionDays = 3650
+const (
+	DefaultRetentionDays = 90
+	MaxRetentionDays     = 3650
+)
 
 var Domains = []string{
 	DomainAuditLogs,

@@ -30,13 +30,8 @@ import (
 	"github.com/LeonYoah/stx/internal/pkg/timex"
 )
 
-// inspectionCleanupSettingsRowID 单行设置固定主键，upsert 只写这一行。
-// inspectionCleanupSettingsRowID is the fixed primary key of the single settings row.
 const inspectionCleanupSettingsRowID = 1
 
-// GetInspectionCleanupSettings returns the stored cleanup settings, or zero values when the
-// row has never been written (feature defaults to "no cleanup").
-// GetInspectionCleanupSettings 返回已保存的清理设置；从未写入时返回零值（默认不清理）。
 func (r *Repository) GetInspectionCleanupSettings(ctx context.Context) (*InspectionCleanupSettings, error) {
 	if r == nil || r.db == nil {
 		return nil, ErrDiagnosticsRepositoryUnavailable
@@ -45,15 +40,13 @@ func (r *Repository) GetInspectionCleanupSettings(ctx context.Context) (*Inspect
 	err := r.db.WithContext(ctx).First(&row, inspectionCleanupSettingsRowID).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return &InspectionCleanupSettings{}, nil
+			return &InspectionCleanupSettings{FollowDefaultDays: true}, nil
 		}
 		return nil, fmt.Errorf("get inspection cleanup settings: %w", err)
 	}
 	return &row, nil
 }
 
-// SaveInspectionCleanupSettings upserts the single cleanup settings row.
-// SaveInspectionCleanupSettings 更新或写入唯一一行清理设置。
 func (r *Repository) SaveInspectionCleanupSettings(ctx context.Context, retentionDays, maxReports int, followDefaultDays bool) (*InspectionCleanupSettings, error) {
 	if r == nil || r.db == nil {
 		return nil, ErrDiagnosticsRepositoryUnavailable
@@ -70,10 +63,6 @@ func (r *Repository) SaveInspectionCleanupSettings(ctx context.Context, retentio
 	return r.GetInspectionCleanupSettings(ctx)
 }
 
-// zombieUpdatedAtScope 构造「updated_at 早于进程启动或早于僵死窗口」的 OR 条件，
-// sqlite 下走 julianday 与 applyOccurredAt* 同一套时间比较约定。
-// zombieUpdatedAtScope builds the "updated_at before process start or before the stale
-// window" OR predicate, sharing the julianday convention used by applyOccurredAt* on sqlite.
 func zombieUpdatedAtScope(dialector string, processStartedAt, staleBefore time.Time) func(*gorm.DB) *gorm.DB {
 	return func(db *gorm.DB) *gorm.DB {
 		if strings.EqualFold(dialector, "sqlite") {
@@ -86,12 +75,6 @@ func zombieUpdatedAtScope(dialector string, processStartedAt, staleBefore time.T
 	}
 }
 
-// ListDiagnosticTasksByInspectionReportIDs returns every diagnostic task bound to one of the
-// given inspection reports (source_ref.inspection_report_id match), newest first.
-// Dialect handling mirrors GetLatestDiagnosticTaskByInspectionReportID.
-// ListDiagnosticTasksByInspectionReportIDs 返回绑定到指定巡检记录的全部诊断任务
-// （source_ref.inspection_report_id 命中），按创建时间倒序；方言处理与
-// GetLatestDiagnosticTaskByInspectionReportID 一致。
 func (r *Repository) ListDiagnosticTasksByInspectionReportIDs(ctx context.Context, reportIDs []uint) ([]*DiagnosticTask, error) {
 	if r == nil || r.db == nil {
 		return nil, ErrDiagnosticsRepositoryUnavailable
@@ -125,13 +108,6 @@ func (r *Repository) ListDiagnosticTasksByInspectionReportIDs(ctx context.Contex
 	return tasks, nil
 }
 
-// ListExpiredInspectionReportIDs 返回满足清理条件的终态巡检记录 id：
-// retentionDays>0 时收 created_at 早于阈值的记录；maxReports>0 时收总量超过上限后
-// 最旧的记录。两个条件取并集，按 id 升序（即创建顺序）返回，limit>0 时截断。
-// ListExpiredInspectionReportIDs returns ids of terminal inspection reports matching the
-// cleanup policy: when retentionDays>0, reports created before the cutoff; when
-// maxReports>0, the oldest reports beyond the cap. Union of both, oldest first, truncated
-// to limit when positive.
 func (r *Repository) ListExpiredInspectionReportIDs(ctx context.Context, retentionDays, maxReports int, now time.Time, limit int) ([]uint, error) {
 	if r == nil || r.db == nil {
 		return nil, ErrDiagnosticsRepositoryUnavailable
@@ -177,13 +153,6 @@ func (r *Repository) ListExpiredInspectionReportIDs(ctx context.Context, retenti
 	return result, nil
 }
 
-// DeleteInspectionReportsCascade deletes, inside the caller-managed transaction repository,
-// everything bound to the given inspection reports: findings, bound diagnostic tasks and
-// their steps / node executions / logs, and finally the report rows themselves.
-// It returns the bundle dirs of the deleted tasks so the caller can remove them after commit.
-// DeleteInspectionReportsCascade 在调用方管理的事务仓储内删除指定巡检记录的全部绑定物：
-// 发现项、绑定诊断任务及其步骤 / 节点执行 / 日志，最后删记录行本身；
-// 返回被删任务的 bundle 目录供提交后移除。
 func (r *Repository) DeleteInspectionReportsCascade(ctx context.Context, reportIDs, taskIDs []uint) ([]string, error) {
 	if r == nil || r.db == nil {
 		return nil, ErrDiagnosticsRepositoryUnavailable
@@ -235,11 +204,6 @@ func (r *Repository) DeleteInspectionReportsCascade(ctx context.Context, reportI
 	return bundleDirs, nil
 }
 
-// ReconcileInterruptedInspectionReports marks non-terminal inspection reports whose
-// updated_at predates the process start (or is older than the stale window) as failed.
-// Returns the reconciled report ids.
-// ReconcileInterruptedInspectionReports 把 updated_at 早于进程启动（或超过僵死窗口）的
-// 非终态巡检记录置为 failed，返回被收尾的记录 id。
 func (r *Repository) ReconcileInterruptedInspectionReports(ctx context.Context, processStartedAt, staleBefore time.Time, message string) ([]uint, error) {
 	if r == nil || r.db == nil {
 		return nil, ErrDiagnosticsRepositoryUnavailable
@@ -269,14 +233,6 @@ func (r *Repository) ReconcileInterruptedInspectionReports(ctx context.Context, 
 	return ids, nil
 }
 
-// ReconcileInterruptedDiagnosticTasks closes non-terminal diagnostic tasks whose updated_at
-// predates the process start (or is older than the stale window): cancel-requested and
-// cancelling tasks become cancelled, everything else becomes failed. Non-terminal steps and
-// node executions belonging to reconciled tasks are closed with the same terminal status.
-// Returns the reconciled task ids.
-// ReconcileInterruptedDiagnosticTasks 把 updated_at 早于进程启动（或超过僵死窗口）的
-// 非终态诊断任务收尾：cancel_requested / cancelling 置 cancelled，其余置 failed；
-// 属于被收尾任务的非终态步骤与节点执行同步置为同一终态。返回被收尾的任务 id。
 func (r *Repository) ReconcileInterruptedDiagnosticTasks(ctx context.Context, processStartedAt, staleBefore time.Time, failureMessage string) ([]uint, error) {
 	if r == nil || r.db == nil {
 		return nil, ErrDiagnosticsRepositoryUnavailable
@@ -325,12 +281,6 @@ func (r *Repository) ReconcileInterruptedDiagnosticTasks(ctx context.Context, pr
 		}
 	}
 
-	// 收尾掉的任务可能有子行还停在非终态；按任务 id 把这些子行同步置终态，
-	// 避免详情页永久转圈。skipped 只出现在步骤/节点执行上，任务本身不写 skipped，
-	// 这里把任务表可能出现的 skipped 也视为可收尾的非终态。
-	// Steps / node executions of reconciled tasks can remain non-terminal; close them with
-	// the same terminal status so detail views stop spinning. "skipped" only appears on
-	// child rows in practice, but any non-terminal status on a task is treated as closable.
 	nonTerminal := []DiagnosticTaskStatus{
 		DiagnosticTaskStatusPending, DiagnosticTaskStatusReady, DiagnosticTaskStatusRunning,
 		DiagnosticTaskStatusCancelRequested, DiagnosticTaskStatusCancelling, DiagnosticTaskStatusSkipped,

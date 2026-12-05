@@ -104,3 +104,40 @@ func TestCreateCommandLogDuplicateUsesConflictSemantics(t *testing.T) {
 		t.Fatalf("duplicate insert should not create rows, total=%d", total)
 	}
 }
+
+func TestCommandLogTextTruncationKeepsContentAfterInvalidUTF8(t *testing.T) {
+	value := "\xff" + strings.Repeat("a", commandLogTextMaxBytes+100)
+	truncated := truncateCommandLogText(value, commandLogTextMaxBytes)
+	if len(truncated) > commandLogTextMaxBytes {
+		t.Fatalf("truncated value exceeds limit: %d", len(truncated))
+	}
+	if !strings.Contains(truncated, strings.Repeat("a", 100)) {
+		t.Fatal("valid content after invalid UTF-8 byte was removed")
+	}
+}
+
+func TestFailedVolatileProbeIsStored(t *testing.T) {
+	database, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	if err := database.AutoMigrate(&CommandLog{}); err != nil {
+		t.Fatalf("migrate command logs: %v", err)
+	}
+	repo := NewRepository(database)
+	failed := &CommandLog{CommandID: "failed-probe", AgentID: "agent-1", CommandType: "check_process", Status: CommandStatusFailed, Error: "process check failed"}
+	if err := repo.CreateCommandLog(context.Background(), failed); err != nil {
+		t.Fatalf("create failed probe: %v", err)
+	}
+	if _, err := repo.GetCommandLogByCommandID(context.Background(), "failed-probe"); err != nil {
+		t.Fatalf("failed probe should be stored: %v", err)
+	}
+}
+
+func TestAppendCommandLogOutputKeepsSingleTruncationMarker(t *testing.T) {
+	first := AppendCommandLogOutput("", strings.Repeat("a", commandLogTextMaxBytes+100))
+	second := AppendCommandLogOutput(first, strings.Repeat("b", 100))
+	if got := strings.Count(second, "…[truncated "); got != 1 {
+		t.Fatalf("expected one truncation marker, got %d", got)
+	}
+}

@@ -136,7 +136,7 @@ func initSQLiteDialector(sqlitePath string) (gorm.Dialector, error) {
 
 	appLogger.Debug(context.Background(), "opening sqlite database", zap.String("path", sqlitePath))
 	dsn := fmt.Sprintf(
-		"file:%s?_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(ON)",
+		"file:%s?_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(ON)&_txlock=immediate",
 		sqlitePath,
 	)
 	return sqlite.Open(dsn), nil
@@ -213,7 +213,7 @@ func configureSQLiteRuntime(database *gorm.DB, dbConfig config.DatabaseConfig) e
 		return nil
 	}
 	maxOpen := dbConfig.MaxOpenConn
-	if maxOpen <= 0 {
+	if maxOpen <= 0 || maxOpen > 16 {
 		maxOpen = 16
 	}
 	maxIdle := dbConfig.MaxIdleConn

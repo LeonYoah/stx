@@ -19,12 +19,12 @@ package cluster
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
 
-	"github.com/LeonYoah/stx/internal/db"
 	"github.com/LeonYoah/stx/internal/pkg/infra"
 	"gorm.io/gorm"
 )
@@ -197,50 +197,48 @@ func (r *Repository) hydrateClusterConfigs(ctx context.Context, clusters []*Clus
 		return warnings
 	}
 
-	configs := make(map[uint]interface{}, len(ids))
-	rows, err := r.db.WithContext(ctx).Raw("SELECT id, config FROM clusters WHERE id IN ?", ids).Rows()
-	if err != nil {
-		for _, cluster := range clusters {
-			if cluster == nil {
-				continue
+	configs := make(map[uint][]byte, len(ids))
+	chunkErrors := make(map[uint]error)
+	for start := 0; start < len(ids); start += 500 {
+		end := min(start+500, len(ids))
+		chunk := ids[start:end]
+		rows, queryErr := r.db.WithContext(ctx).Raw("SELECT id, config FROM clusters WHERE id IN ?", chunk).Rows()
+		if queryErr != nil {
+			for _, id := range chunk {
+				chunkErrors[id] = queryErr
 			}
-			cluster.Config = nil
-			cluster.ConfigScanError = err.Error()
-			warnings = append(warnings, fmt.Sprintf("cluster %q (id=%d): failed to read config: %v", cluster.Name, cluster.ID, err))
-		}
-		return warnings
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var id uint
-		var raw interface{}
-		if scanErr := rows.Scan(&id, &raw); scanErr != nil {
-			err = errors.Join(err, scanErr)
 			continue
 		}
-		configs[id] = raw
-	}
-	if rowsErr := rows.Err(); rowsErr != nil {
-		err = errors.Join(err, rowsErr)
+		for rows.Next() {
+			var id uint
+			var raw sql.NullString
+			if scanErr := rows.Scan(&id, &raw); scanErr != nil {
+				warnings = append(warnings, fmt.Sprintf("failed to scan one cluster config row: %v", scanErr))
+				continue
+			}
+			if raw.Valid {
+				configs[id] = []byte(raw.String)
+			} else {
+				configs[id] = nil
+			}
+		}
+		if rowsErr := rows.Err(); rowsErr != nil {
+			warnings = append(warnings, fmt.Sprintf("failed to iterate cluster config rows: %v", rowsErr))
+		}
+		_ = rows.Close()
 	}
 
 	for _, cluster := range clusters {
 		if cluster == nil {
 			continue
 		}
-		if err != nil {
+		if readErr := chunkErrors[cluster.ID]; readErr != nil {
 			cluster.Config = nil
-			cluster.ConfigScanError = err.Error()
-			warnings = append(warnings, fmt.Sprintf("cluster %q (id=%d): failed to read config: %v", cluster.Name, cluster.ID, err))
+			cluster.ConfigScanError = readErr.Error()
+			warnings = append(warnings, fmt.Sprintf("cluster %q (id=%d): failed to read config: %v", cluster.Name, cluster.ID, readErr))
 			continue
 		}
-		bytes, jsonErr := db.JSONScanBytes(configs[cluster.ID])
-		if jsonErr != nil {
-			cluster.Config = nil
-			cluster.ConfigScanError = jsonErr.Error()
-			warnings = append(warnings, fmt.Sprintf("cluster %q (id=%d): %v", cluster.Name, cluster.ID, jsonErr))
-			continue
-		}
+		bytes := configs[cluster.ID]
 		if len(bytes) == 0 {
 			cluster.Config = nil
 			continue

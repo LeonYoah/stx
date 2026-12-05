@@ -60,7 +60,7 @@ func (r *Repository) CreateCommandLog(ctx context.Context, log *CommandLog) erro
 		return ErrCommandTypeEmpty
 	}
 
-	if shouldSkipVolatileProbeCommandLog(log) {
+	if ShouldSkipVolatileProbeCommandLog(log) {
 		return nil
 	}
 	prepareCommandLogForWrite(log)
@@ -102,7 +102,7 @@ func (r *Repository) GetCommandLogByIDForOwner(ctx context.Context, id, ownerUse
 
 func (r *Repository) GetCommandLogByCommandID(ctx context.Context, commandID string) (*CommandLog, error) {
 	var log CommandLog
-	if err := r.db.WithContext(ctx).Where("command_id = ?", commandID).First(&log).Error; err != nil {
+	if err := r.db.WithContext(ctx).Where("command_id = ?", commandID).Take(&log).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, ErrCommandLogNotFound
 		}

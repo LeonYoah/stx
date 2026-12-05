@@ -21,7 +21,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-	"unicode/utf8"
 )
 
 const (
@@ -136,15 +135,15 @@ func truncateCommandLogText(value string, maxBytes int) string {
 	if limit < 0 {
 		limit = 0
 	}
-	prefix := value[:limit]
-	for !utf8.ValidString(prefix) && len(prefix) > 0 {
-		prefix = prefix[:len(prefix)-1]
-	}
-	return strings.TrimRight(prefix, "\x00") + marker
+	prefix := strings.TrimRight(strings.ToValidUTF8(value[:limit], ""), "\x00")
+	return prefix + marker
 }
 
-func shouldSkipVolatileProbeCommandLog(log *CommandLog) bool {
+func ShouldSkipVolatileProbeCommandLog(log *CommandLog) bool {
 	if log == nil || log.RequestID != "" || log.ExecutionID != "" || log.CreatedBy != nil {
+		return false
+	}
+	if log.Status == CommandStatusFailed || log.Error != "" {
 		return false
 	}
 	switch log.CommandType {
@@ -153,4 +152,14 @@ func shouldSkipVolatileProbeCommandLog(log *CommandLog) bool {
 	default:
 		return false
 	}
+}
+
+func AppendCommandLogOutput(existing, delta string) string {
+	if delta == "" {
+		return existing
+	}
+	if markerStart := strings.LastIndex(existing, "…[truncated "); markerStart >= 0 && strings.HasSuffix(existing, "]") {
+		existing = existing[:markerStart]
+	}
+	return truncateCommandLogText(existing+delta, commandLogTextMaxBytes)
 }

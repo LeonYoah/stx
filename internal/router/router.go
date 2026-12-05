@@ -1477,6 +1477,9 @@ func (a *agentCommandSenderAdapter) recordCommandLog(ctx context.Context, agentI
 	if commandType == "transfer_plugin" && resp.Status == pb.CommandStatus_RUNNING {
 		commandLog.Status = audit.CommandStatusSuccess
 	}
+	if audit.ShouldSkipVolatileProbeCommandLog(commandLog) {
+		return
+	}
 	existing, lookupErr := a.auditRepo.GetCommandLogByCommandID(ctx, resp.CommandId)
 	var commandLogErr error
 	if lookupErr == nil {
@@ -1522,6 +1525,9 @@ func (a *agentCommandSenderAdapter) recordPendingCommandLog(ctx context.Context,
 		Progress:       0,
 		StartedAt:      &startedAt,
 		CreatedBy:      createdBy,
+	}
+	if audit.ShouldSkipVolatileProbeCommandLog(commandLog) {
+		return
 	}
 	if err := a.auditRepo.CreateCommandLog(ctx, commandLog); err != nil && !errors.Is(err, audit.ErrCommandIDDuplicate) {
 		logger.Warn(ctx, "failed to save pending agent command log", zap.String("command_id", commandID), zap.Error(err))

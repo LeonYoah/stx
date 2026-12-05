@@ -643,6 +643,11 @@ func (s *Service) StartJobCleanupRuntime(ctx context.Context) {
 	}()
 }
 
+// @Summary 获取作业实例自动清理设置
+// @Tags Sync
+// @Produce json
+// @Success 200 {object} JobCleanupSettingsResponse
+// @Router /api/v1/sync/job-cleanup-settings [get]
 func (h *Handler) GetJobCleanupSettings(c *gin.Context) {
 	data, err := h.service.GetJobCleanupSettingsForActor(c.Request.Context(), currentExecutionActor(c))
 	if err != nil {
@@ -652,6 +657,14 @@ func (h *Handler) GetJobCleanupSettings(c *gin.Context) {
 	c.JSON(http.StatusOK, JobCleanupSettingsResponse{Data: data})
 }
 
+// @Summary 更新作业实例自动清理设置
+// @Tags Sync
+// @Accept json
+// @Produce json
+// @Param request body UpdateJobCleanupSettingsRequest true "清理设置"
+// @Success 200 {object} JobCleanupSettingsResponse
+// @Failure 400 {object} JobCleanupSettingsResponse
+// @Router /api/v1/sync/job-cleanup-settings [put]
 func (h *Handler) PutJobCleanupSettings(c *gin.Context) {
 	var req UpdateJobCleanupSettingsRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -692,6 +705,14 @@ func (h *Handler) PutJobCleanupSettings(c *gin.Context) {
 	c.JSON(http.StatusOK, JobCleanupSettingsResponse{Data: after})
 }
 
+// @Summary 立即执行或试算作业实例清理
+// @Tags Sync
+// @Accept json
+// @Produce json
+// @Param request body RunJobCleanupRequest true "dry_run=true 时只试算"
+// @Success 200 {object} JobCleanupRunResponse
+// @Failure 400 {object} JobCleanupRunResponse
+// @Router /api/v1/sync/job-cleanup/run [post]
 func (h *Handler) RunJobCleanup(c *gin.Context) {
 	var req RunJobCleanupRequest
 	if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {

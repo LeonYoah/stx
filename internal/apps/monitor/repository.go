@@ -322,32 +322,31 @@ func (r *Repository) ListLatestEventsByTypes(ctx context.Context, clusterID uint
 	if clusterID == 0 || len(eventTypes) == 0 {
 		return nil, nil
 	}
-	var idRows []struct {
-		MaxID uint `gorm:"column:max_id"`
-	}
-	if err := r.db.WithContext(ctx).
-		Table("process_events").
-		Select("MAX(id) AS max_id").
-		Where("cluster_id = ? AND event_type IN ?", clusterID, eventTypes).
-		Group("cluster_id, node_id, host_id, process_name, event_type").
-		Scan(&idRows).Error; err != nil {
+	var ids []uint
+	if err := r.db.WithContext(ctx).Raw(`
+		SELECT id
+		FROM (
+			SELECT id, ROW_NUMBER() OVER (
+				PARTITION BY cluster_id, node_id, host_id, process_name, event_type
+				ORDER BY created_at DESC, id DESC
+			) AS ranking
+			FROM process_events
+			WHERE cluster_id = ? AND event_type IN ?
+		) ranked
+		WHERE ranking = 1`, clusterID, eventTypes).Scan(&ids).Error; err != nil {
 		return nil, err
-	}
-	if len(idRows) == 0 {
-		return nil, nil
-	}
-	ids := make([]uint, 0, len(idRows))
-	for _, row := range idRows {
-		if row.MaxID > 0 {
-			ids = append(ids, row.MaxID)
-		}
 	}
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	var events []ProcessEvent
-	if err := r.db.WithContext(ctx).Where("id IN ?", ids).Find(&events).Error; err != nil {
-		return nil, err
+	events := make([]ProcessEvent, 0, len(ids))
+	for start := 0; start < len(ids); start += 500 {
+		end := min(start+500, len(ids))
+		var batch []ProcessEvent
+		if err := r.db.WithContext(ctx).Where("id IN ?", ids[start:end]).Find(&batch).Error; err != nil {
+			return nil, err
+		}
+		events = append(events, batch...)
 	}
 	return events, nil
 }

@@ -349,8 +349,30 @@ func truncateString(s string, maxLen int) string {
 	return s[:maxLen] + "..."
 }
 
+func (s *Server) skipsVolatileProbeCommandLogUpdate(resp *pb.CommandResponse) bool {
+	if resp == nil || s.agentManager == nil {
+		return false
+	}
+	cmdCtx, ok := s.agentManager.GetCommand(resp.CommandId)
+	if !ok || cmdCtx == nil {
+		return false
+	}
+	if cmdCtx.Type == pb.CommandType_PULL_CONFIG {
+		return true
+	}
+	switch strings.TrimSpace(cmdCtx.Parameters["sub_command"]) {
+	case "check_process", "check_engine_health":
+		return true
+	default:
+		return false
+	}
+}
+
 func (s *Server) updateCommandLog(resp *pb.CommandResponse) {
 	ctx := context.Background()
+	if s.skipsVolatileProbeCommandLogUpdate(resp) {
+		return
+	}
 
 	cmdLog, err := s.auditRepo.GetCommandLogByCommandID(ctx, resp.CommandId)
 	if err != nil {
@@ -379,7 +401,7 @@ func (s *Server) updateCommandLog(resp *pb.CommandResponse) {
 	}
 
 	if resp.Output != "" {
-		updates["output"] = cmdLog.Output + resp.Output
+		updates["output"] = audit.AppendCommandLogOutput(cmdLog.Output, resp.Output)
 	}
 
 	if resp.Error != "" {

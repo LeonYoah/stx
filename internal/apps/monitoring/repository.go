@@ -76,27 +76,28 @@ func (r *Repository) ListCriticalEvents(ctx context.Context, filter *AlertEventQ
 	}
 
 	criticalTypes := alertableProcessEventTypes()
-
-	countQuery := r.db.WithContext(ctx).
-		Table("process_events").
-		Where("process_events.event_type IN ?", criticalTypes)
-
-	if filter.ClusterID > 0 {
-		countQuery = countQuery.Where("process_events.cluster_id = ?", filter.ClusterID)
-	}
-	if filter.StartTime != nil {
-		countQuery = countQuery.Where("process_events.created_at >= ?", timex.BoundPtr(filter.StartTime))
-	}
-	if filter.EndTime != nil {
-		countQuery = countQuery.Where("process_events.created_at <= ?", timex.BoundPtr(filter.EndTime))
-	}
-	if filter.FiringOnly {
-		countQuery = applyFiringCriticalEventFilter(countQuery)
-	}
-
+	paged := filter.Page > 0 && filter.PageSize > 0
 	var total int64
-	if err := countQuery.Count(&total).Error; err != nil {
-		return nil, 0, err
+	if paged {
+		countQuery := r.db.WithContext(ctx).
+			Table("process_events").
+			Where("process_events.event_type IN ?", criticalTypes)
+
+		if filter.ClusterID > 0 {
+			countQuery = countQuery.Where("process_events.cluster_id = ?", filter.ClusterID)
+		}
+		if filter.StartTime != nil {
+			countQuery = countQuery.Where("process_events.created_at >= ?", timex.BoundPtr(filter.StartTime))
+		}
+		if filter.EndTime != nil {
+			countQuery = countQuery.Where("process_events.created_at <= ?", timex.BoundPtr(filter.EndTime))
+		}
+		if filter.FiringOnly {
+			countQuery = applyFiringCriticalEventFilter(countQuery)
+		}
+		if err := countQuery.Count(&total).Error; err != nil {
+			return nil, 0, err
+		}
 	}
 
 	query := r.db.WithContext(ctx).
@@ -131,6 +132,9 @@ func (r *Repository) ListCriticalEvents(ctx context.Context, filter *AlertEventQ
 		return nil, 0, err
 	}
 
+	if !paged {
+		total = int64(len(rows))
+	}
 	return rows, total, nil
 }
 
@@ -154,7 +158,7 @@ func applyFiringCriticalEventFilter(query *gorm.DB) *gorm.DB {
 			SELECT 1 FROM process_events recovery
 			WHERE recovery.cluster_id = process_events.cluster_id
 				AND recovery.node_id = 0
-				AND recovery.process_name = process_events.process_name
+				AND TRIM(recovery.process_name) = TRIM(process_events.process_name)
 				AND recovery.event_type = ?
 				AND recovery.created_at > process_events.created_at
 		)

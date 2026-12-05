@@ -179,6 +179,57 @@ func (r *Repository) ListAllTasks(ctx context.Context) ([]*Task, error) {
 	return tasks, nil
 }
 
+func (r *Repository) ListAllTaskMetadata(ctx context.Context) ([]*Task, error) {
+	var tasks []*Task
+	if err := r.db.WithContext(ctx).
+		Select(
+			"id", "parent_id", "node_type", "name", "description", "cluster_id", "engine_version",
+			"mode", "status", "content_format", "job_name", "definition", "sort_order", "current_version",
+			"created_by", "created_at", "updated_at",
+		).
+		Order("sort_order ASC").
+		Order("CASE WHEN parent_id IS NULL THEN 0 ELSE 1 END ASC").
+		Order("node_type ASC").
+		Order("name ASC").
+		Find(&tasks).Error; err != nil {
+		return nil, err
+	}
+	return tasks, nil
+}
+
+func (r *Repository) GetTaskMetadataByIDs(ctx context.Context, ids []uint) (map[uint]*Task, error) {
+	out := make(map[uint]*Task, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	var tasks []*Task
+	if err := r.db.WithContext(ctx).
+		Select(
+			"id", "parent_id", "node_type", "name", "description", "cluster_id", "engine_version",
+			"mode", "status", "content_format", "job_name", "definition", "sort_order", "current_version",
+			"created_by", "created_at", "updated_at",
+		).
+		Where("id IN ?", ids).
+		Find(&tasks).Error; err != nil {
+		return nil, err
+	}
+	for _, task := range tasks {
+		out[task.ID] = task
+	}
+	return out, nil
+}
+
+func (r *Repository) UpdateTaskParentID(ctx context.Context, id uint, parentID *uint) error {
+	result := r.db.WithContext(ctx).Model(&Task{}).Where("id = ?", id).Updates(map[string]interface{}{"parent_id": parentID})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return ErrTaskNotFound
+	}
+	return nil
+}
+
 func (r *Repository) UpdateTask(ctx context.Context, task *Task) error {
 	result := r.db.WithContext(ctx).Save(task)
 	if result.Error != nil {
@@ -280,6 +331,7 @@ func (r *Repository) GetLatestScheduledJobInstancesByTaskIDs(ctx context.Context
 	}
 	var instances []*JobInstance
 	if err := r.db.WithContext(ctx).
+		Select("id", "task_id", "started_at", "created_at").
 		Where("task_id IN ?", taskIDs).
 		Where("run_type = ?", RunTypeSchedule).
 		Order("task_id ASC").
@@ -342,6 +394,27 @@ func (r *Repository) GetJobInstanceByIDForOwner(ctx context.Context, id, ownerUs
 	return &instance, nil
 }
 
+func jobListSubmitSpecSelect(dialect string) string {
+	switch dialect {
+	case "mysql":
+		return "JSON_REMOVE(submit_spec, '$.submitted_content')"
+	case "postgres":
+		return "submit_spec::jsonb - 'submitted_content'"
+	default:
+		return "CASE WHEN json_valid(submit_spec) THEN json_remove(submit_spec, '$.submitted_content') ELSE submit_spec END"
+	}
+}
+
+func jobListSelectColumns(dialect string) []string {
+	return []string{
+		"id", "execution_id", "task_id", "task_version", "run_type", "platform_job_id", "engine_job_id",
+		"recovered_from_instance_id", "status", "cluster_id", "job_mode", "source", "task_deleted_at",
+		"last_synced_at", "sync_state", "sync_fail_count", "result_preview", "error_message", "started_at",
+		"finished_at", "created_by", "created_at", "updated_at", "external_ref", "attach_generation",
+		jobListSubmitSpecSelect(dialect) + " AS submit_spec",
+	}
+}
+
 func (r *Repository) ListJobInstances(ctx context.Context, filter *JobFilter) ([]*JobInstance, int64, error) {
 	query := r.applyJobFilter(r.db.WithContext(ctx).Model(&JobInstance{}), filter, true)
 
@@ -359,7 +432,7 @@ func (r *Repository) ListJobInstances(ctx context.Context, filter *JobFilter) ([
 	}
 
 	var instances []*JobInstance
-	if err := applyJobListOrder(query, filter).Find(&instances).Error; err != nil {
+	if err := applyJobListOrder(query.Select(jobListSelectColumns(r.db.Dialector.Name())), filter).Find(&instances).Error; err != nil {
 		return nil, 0, err
 	}
 	return instances, total, nil

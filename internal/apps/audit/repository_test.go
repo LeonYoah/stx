@@ -1046,3 +1046,38 @@ func TestProperty_CommandLogRequiredFields(t *testing.T) {
 
 	properties.TestingRun(t)
 }
+
+func TestListCommandLogsLiteOmitsOutputAndError(t *testing.T) {
+	db, cleanup := setupTestDB(t)
+	defer cleanup()
+	repo := NewRepository(db)
+	ctx := context.Background()
+	if err := repo.CreateCommandLog(ctx, &CommandLog{
+		CommandID:   "cmd-lite",
+		AgentID:     "agent-1",
+		CommandType: "install",
+		Status:      CommandStatusSuccess,
+		Output:      "large-output",
+		Error:       "large-error",
+	}); err != nil {
+		t.Fatalf("create command log: %v", err)
+	}
+
+	logs, total, err := repo.ListCommandLogs(ctx, &CommandLogFilter{Lite: true, Page: 1, PageSize: 10})
+	if err != nil {
+		t.Fatalf("list lite command logs: %v", err)
+	}
+	if total != 1 || len(logs) != 1 {
+		t.Fatalf("expected one command log, total=%d len=%d", total, len(logs))
+	}
+	if logs[0].Output != "" || logs[0].Error != "" {
+		t.Fatalf("lite list loaded large fields: output=%q error=%q", logs[0].Output, logs[0].Error)
+	}
+	full, err := repo.GetCommandLogByCommandID(ctx, "cmd-lite")
+	if err != nil {
+		t.Fatalf("load full command log: %v", err)
+	}
+	if full.Output != "large-output" || full.Error != "large-error" {
+		t.Fatalf("full detail lost output/error: output=%q error=%q", full.Output, full.Error)
+	}
+}

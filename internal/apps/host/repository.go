@@ -78,6 +78,17 @@ func (r *Repository) GetByID(ctx context.Context, id uint) (*Host, error) {
 	return &host, nil
 }
 
+func (r *Repository) GetByIDs(ctx context.Context, ids []uint) ([]*Host, error) {
+	if len(ids) == 0 {
+		return []*Host{}, nil
+	}
+	var hosts []*Host
+	if err := r.db.WithContext(ctx).Where("id IN ?", ids).Find(&hosts).Error; err != nil {
+		return nil, err
+	}
+	return hosts, nil
+}
+
 func (r *Repository) GetByIP(ctx context.Context, ip string) (*Host, error) {
 	var host Host
 	if err := r.db.WithContext(ctx).Where("ip_address = ?", ip).First(&host).Error; err != nil {

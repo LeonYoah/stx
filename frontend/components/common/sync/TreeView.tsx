@@ -18,6 +18,7 @@
 'use client';
 
 import {
+  memo,
   useState,
   useRef,
   useEffect,
@@ -48,13 +49,8 @@ import {cn} from '@/lib/utils';
 import type {SyncTaskTreeNode} from '@/lib/services/sync';
 import {findTreeNode} from './sync-studio-utils';
 
-/** 行内新建占位节点 id，避免与真实任务 id 冲突。 / Synthetic id for the inline-create row. */
 const CREATE_ROW_VALUE = '__creating__';
 
-/**
- * 文件名随资源栏宽度截断，悬停才展示全称。
- * Filename shrinks with the explorer width; hover reveals the full name.
- */
 function TreeNodeName({name}: {name: string}) {
   const labelRef = useRef<HTMLSpanElement>(null);
   const [truncated, setTruncated] = useState(false);
@@ -93,10 +89,6 @@ function TreeNodeName({name}: {name: string}) {
   );
 }
 
-/**
- * 根据文件名扩展名返回对应的 VSCode 风格图标
- * Return VSCode-style icon based on file extension
- */
 function getFileIcon(name: string) {
   const lower = name.toLowerCase();
   if (lower.endsWith('.conf') || lower.endsWith('.hocon')) {
@@ -139,25 +131,17 @@ export interface TreeViewProps {
   ) => void;
   dirtyNodeIds?: number[];
 
-  // 展开状态由 beUI FileTree 回报，避免与 onSelect 重复折叠。
-  // Expansion is owned by beUI FileTree so onSelect does not double-toggle.
   onExpandedChange?: (expandedIds: number[]) => void;
 
-  // 行内重命名状态与回调
-  // Inline rename state and callbacks
   renamingNodeId?: number | null;
   onRenameStart?: (node: SyncTaskTreeNode) => void;
   onRenameCommit?: (node: SyncTaskTreeNode, newName: string) => void | Promise<void>;
   onRenameCancel?: () => void;
 
-  // 行内新建输入状态与回调
-  // Inline creation state and callbacks
   creatingNode?: {parentId: number | null; nodeType: 'file' | 'folder'} | null;
   onCreateCommit?: (name: string) => void | Promise<void>;
   onCreateCancel?: () => void;
 
-  // 拖拽移动状态与回调
-  // Drag-and-drop state and callbacks
   draggingNodeId?: number | null;
   dragOverFolderId?: number | null;
   onDragStart?: (node: SyncTaskTreeNode) => void;
@@ -167,13 +151,7 @@ export interface TreeViewProps {
   onDragEnd?: () => void;
 }
 
-/**
- * 工作台资源树：用 beUI File Tree 做展开、选中高亮和键盘导航，
- * 右键、行内重命名/新建、拖拽移动仍走原有回调。
- * Workbench explorer: beUI File Tree handles expand, selection, and keyboard
- * navigation; context menu, inline rename/create, and drag-move stay custom.
- */
-export function TreeView({
+function TreeViewComponent({
   nodes,
   selectedNodeId,
   selectedFolderId,
@@ -202,8 +180,6 @@ export function TreeView({
   const renameInputRef = useRef<HTMLInputElement>(null);
   const createInputRef = useRef<HTMLInputElement>(null);
 
-  // 扁平树后必须在整棵树上查找重命名目标，不能只看当前层。
-  // After flattening, look up the rename target in the whole tree.
   useEffect(() => {
     if (renamingNodeId === null) {return;}
     const target = findTreeNode(nodes, renamingNodeId);
@@ -221,8 +197,6 @@ export function TreeView({
     }, 30);
   }, [renamingNodeId, nodes]);
 
-  // 当触发行内新建时聚焦输入框
-  // Focus input when triggering inline creation
   useEffect(() => {
     if (creatingNode) {
       setTimeout(() => {
@@ -341,8 +315,6 @@ export function TreeView({
         {node.node_type === 'file' && node.can_edit === false ? (
           <Tooltip>
             <TooltipTrigger asChild>
-              {/* 只读是可查看的正常状态，用中性 Eye 而非警示色 Lock。 */}
-              {/* Read-only is a normal viewable state: neutral Eye, not a warning Lock. */}
               <Eye className='size-3.5 text-muted-foreground shrink-0' />
             </TooltipTrigger>
             <TooltipContent side='right'>{t('readOnlyViewOnly')}</TooltipContent>
@@ -483,3 +455,40 @@ export function TreeView({
     </FileTree>
   );
 }
+
+function sameNumberSet(left: number[], right: number[]): boolean {
+  if (left.length !== right.length) {
+    return false;
+  }
+  const values = new Set(left);
+  return right.every((value) => values.has(value));
+}
+
+function areTreeViewPropsEqual(prev: TreeViewProps, next: TreeViewProps): boolean {
+  return (
+    prev.nodes === next.nodes &&
+    prev.selectedNodeId === next.selectedNodeId &&
+    prev.selectedFolderId === next.selectedFolderId &&
+    prev.expandedFolderIds === next.expandedFolderIds &&
+    prev.onExpandedChange === next.onExpandedChange &&
+    prev.onSelect === next.onSelect &&
+    prev.onContextMenu === next.onContextMenu &&
+    sameNumberSet(prev.dirtyNodeIds ?? [], next.dirtyNodeIds ?? []) &&
+    prev.renamingNodeId === next.renamingNodeId &&
+    prev.onRenameStart === next.onRenameStart &&
+    prev.onRenameCommit === next.onRenameCommit &&
+    prev.onRenameCancel === next.onRenameCancel &&
+    prev.creatingNode === next.creatingNode &&
+    prev.onCreateCommit === next.onCreateCommit &&
+    prev.onCreateCancel === next.onCreateCancel &&
+    prev.draggingNodeId === next.draggingNodeId &&
+    prev.dragOverFolderId === next.dragOverFolderId &&
+    prev.onDragStart === next.onDragStart &&
+    prev.onDragOver === next.onDragOver &&
+    prev.onDragLeave === next.onDragLeave &&
+    prev.onDrop === next.onDrop &&
+    prev.onDragEnd === next.onDragEnd
+  );
+}
+
+export const TreeView = memo(TreeViewComponent, areTreeViewPropsEqual);

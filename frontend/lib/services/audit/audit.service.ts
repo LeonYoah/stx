@@ -81,6 +81,7 @@ export class AuditService extends BaseService {
           status: params.status,
           start_time: params.start_time,
           end_time: params.end_time,
+          lite: params.lite,
         },
       },
     );

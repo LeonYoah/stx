@@ -100,7 +100,7 @@ export class SyncService extends BaseService {
   protected static readonly basePath = '/sync';
 
   static async getTree(): Promise<SyncTaskTreeData> {
-    return this.get<SyncTaskTreeData>('/tree');
+    return this.get<SyncTaskTreeData>('/tree', {lite: 1});
   }
 
   static async listTasks(params?: {

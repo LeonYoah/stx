@@ -18,7 +18,7 @@
 'use client';
 
 import {RetentionToolbarButton} from '@/components/common/admin/retention/RetentionToolbarButton';
-import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {memo, useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {Lightbulb, RefreshCw} from 'lucide-react';
 import {toast} from '@/lib/toast';
@@ -65,6 +65,86 @@ export interface ErrorsPanelProps {
   onSelectGroup?: (groupId: number | null) => void;
   onClusterChange?: (clusterId: number | undefined) => void;
 }
+
+interface ErrorGroupRowProps {
+  group: DiagnosticsErrorGroup;
+  selected: boolean;
+  checked: boolean;
+  hasMemory: boolean;
+  onOpen: (group: DiagnosticsErrorGroup, origin: HTMLElement) => void;
+  onToggle: (id: number, checked: boolean) => void;
+  onRowKeyDown: (e: React.KeyboardEvent<HTMLElement>, id: number) => void;
+  selectLabel: string;
+  occurrencesLabel: string;
+  solutionLabel: string;
+}
+
+const ErrorGroupRow = memo(function ErrorGroupRow({
+  group,
+  selected,
+  checked,
+  hasMemory,
+  onOpen,
+  onToggle,
+  onRowKeyDown,
+  selectLabel,
+  occurrencesLabel,
+  solutionLabel,
+}: ErrorGroupRowProps) {
+  return (
+    <div
+      data-mrow={group.id}
+      data-testid={`error-row-${group.id}`}
+      role='button'
+      tabIndex={0}
+      onClick={(e) => {
+        if ((e.target as HTMLElement).closest('[role="checkbox"]')) {
+          return;
+        }
+        onOpen(group, e.currentTarget);
+      }}
+      onKeyDown={(e) => onRowKeyDown(e, group.id)}
+      className={cn(layout.row, selected && layout.rowActive)}
+    >
+      <Checkbox
+        checked={checked}
+        onCheckedChange={(v) => onToggle(group.id, v === true)}
+        aria-label={selectLabel}
+      />
+      <div className={layout.rowName}>
+        <div className={layout.rowNameInline}>
+          <TruncatedText text={group.title} className={layout.name} detailName />
+          {hasMemory ? (
+            <SoftChip tone='emerald'>
+              <Lightbulb className='size-3' aria-hidden />
+              {solutionLabel}
+            </SoftChip>
+          ) : null}
+        </div>
+        <TruncatedText
+          text={group.sample_message || group.fingerprint}
+          className={layout.sub}
+        />
+      </div>
+      <NeutralChip>{group.exception_class || '-'}</NeutralChip>
+      <TruncatedText
+        text={formatNodeOrigin({
+          nodeId: group.last_node_id,
+          hostId: group.last_host_id,
+          hostName: group.last_host_name,
+          hostIp: group.last_host_ip,
+        })}
+        className={layout.sub}
+      />
+      <SoftChip tone={occurrenceHeatTone(group.occurrence_count)}>
+        {occurrencesLabel}
+      </SoftChip>
+      <span className={cn(layout.sub, 'whitespace-nowrap')}>
+        {formatErrorDateTime(group.last_seen_at)}
+      </span>
+    </div>
+  );
+});
 
 export function ErrorsPanel({
   clusterId,
@@ -310,7 +390,7 @@ export function ErrorsPanel({
         }
       : undefined;
 
-  const onRowKeyDown = (e: React.KeyboardEvent<HTMLElement>, id: number) => {
+  const onRowKeyDown = useCallback((e: React.KeyboardEvent<HTMLElement>, id: number) => {
     if (e.target !== e.currentTarget) {
       return;
     }
@@ -333,7 +413,24 @@ export function ErrorsPanel({
         openGroupDetail(target);
       }
     }
-  };
+  }, [groups, selectedGroupId, openGroupDetail]);
+
+  const handleRowOpen = useCallback(
+    (targetGroup: DiagnosticsErrorGroup, origin: HTMLElement) => {
+      if (selectedGroupId !== targetGroup.id) {
+        flyOriginRef.current = origin;
+      }
+      openGroupDetail(targetGroup);
+    },
+    [openGroupDetail, selectedGroupId],
+  );
+
+  const handleRowToggle = useCallback(
+    (id: number, checked: boolean) => {
+      toggleChecked(id, checked);
+    },
+    [toggleChecked],
+  );
 
   const filtersActive = keyword !== '' || heatFilter !== 'all';
   const seg = (key: ErrorHeatFilter, label: string) => ({value: key, label});
@@ -467,68 +564,21 @@ export function ErrorsPanel({
             </div>
             <div className={layout.tableScroll}>
               {groups.map((group) => (
-                <div
+                <ErrorGroupRow
                   key={group.id}
-                  data-mrow={group.id}
-                  data-testid={`error-row-${group.id}`}
-                  role='button'
-                  tabIndex={0}
-                  onClick={(e) => {
-                    if ((e.target as HTMLElement).closest('[role="checkbox"]')) {
-                      return;
-                    }
-                    if (selectedGroupId !== group.id) {
-                      flyOriginRef.current = e.currentTarget;
-                    }
-                    openGroupDetail(group);
-                  }}
-                  onKeyDown={(e) => onRowKeyDown(e, group.id)}
-                  className={cn(
-                    layout.row,
-                    selectedGroupId === group.id && layout.rowActive,
-                  )}
-                >
-                  <Checkbox
-                    checked={checkedIds.has(group.id)}
-                    onCheckedChange={(v) => toggleChecked(group.id, v === true)}
-                    aria-label={t('selectGroup', {name: group.title})}
-                  />
-                  <div className={layout.rowName}>
-                    <div className={layout.rowNameInline}>
-                      <TruncatedText
-                        text={group.title}
-                        className={layout.name}
-                        detailName
-                      />
-                      {groupMemoryMap.get(group.id) ? (
-                        <SoftChip tone='emerald'>
-                          <Lightbulb className='size-3' aria-hidden />
-                          {tsT('hasSolution')}
-                        </SoftChip>
-                      ) : null}
-                    </div>
-                    <TruncatedText
-                      text={group.sample_message || group.fingerprint}
-                      className={layout.sub}
-                    />
-                  </div>
-                  <NeutralChip>{group.exception_class || '-'}</NeutralChip>
-                  <TruncatedText
-                    text={formatNodeOrigin({
-                      nodeId: group.last_node_id,
-                      hostId: group.last_host_id,
-                      hostName: group.last_host_name,
-                      hostIp: group.last_host_ip,
-                    })}
-                    className={layout.sub}
-                  />
-                  <SoftChip tone={occurrenceHeatTone(group.occurrence_count)}>
-                    {t('occurrencesShort', {count: group.occurrence_count})}
-                  </SoftChip>
-                  <span className={cn(layout.sub, 'whitespace-nowrap')}>
-                    {formatErrorDateTime(group.last_seen_at)}
-                  </span>
-                </div>
+                  group={group}
+                  selected={selectedGroupId === group.id}
+                  checked={checkedIds.has(group.id)}
+                  hasMemory={groupMemoryMap.get(group.id) === true}
+                  onOpen={handleRowOpen}
+                  onToggle={handleRowToggle}
+                  onRowKeyDown={onRowKeyDown}
+                  selectLabel={t('selectGroup', {name: group.title})}
+                  occurrencesLabel={t('occurrencesShort', {
+                    count: group.occurrence_count,
+                  })}
+                  solutionLabel={tsT('hasSolution')}
+                />
               ))}
             </div>
           </TableCard>

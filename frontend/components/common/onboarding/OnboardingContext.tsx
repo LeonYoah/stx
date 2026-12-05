@@ -105,6 +105,7 @@ export function OnboardingProvider({children}: {children: ReactNode}) {
   const stateRef = useRef(state);
   stateRef.current = state;
   const refreshGenRef = useRef(0);
+  const refreshInFlightRef = useRef<Promise<void> | null>(null);
 
   useEffect(() => {
     if (isLoading) {
@@ -161,7 +162,11 @@ export function OnboardingProvider({children}: {children: ReactNode}) {
     [patch],
   );
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(() => {
+    if (refreshInFlightRef.current) {
+      return refreshInFlightRef.current;
+    }
+    const promise = (async () => {
     const current = stateRef.current;
     if (!ready || !shouldEvaluateOnboardingProgress(current)) {
       setStepResults([]);
@@ -428,6 +433,13 @@ export function OnboardingProvider({children}: {children: ReactNode}) {
         setChecking(false);
       }
     }
+    })().finally(() => {
+      if (refreshInFlightRef.current === promise) {
+        refreshInFlightRef.current = null;
+      }
+    });
+    refreshInFlightRef.current = promise;
+    return promise;
   }, [persist, patch, ready]);
 
   useEffect(() => {
@@ -442,7 +454,9 @@ export function OnboardingProvider({children}: {children: ReactNode}) {
     }
     void refresh();
     const timer = window.setInterval(() => {
-      void refresh();
+      if (document.visibilityState === 'visible') {
+        void refresh();
+      }
     }, POLL_MS);
     const onVisible = () => {
       if (document.visibilityState === 'visible') {

@@ -1,0 +1,1102 @@
+[
+ {
+  "cat": "root",
+  "path": "AGENTS.md",
+  "bytes": 7916
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/trellis-session-insight/SKILL.md",
+  "bytes": 6379
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/trellis-session-insight/references/cli-quick-reference.md",
+  "bytes": 6834
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/trellis-session-insight/references/triggering-patterns.md",
+  "bytes": 4058
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/trellis-continue/SKILL.md",
+  "bytes": 2890
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/arc/composition.md",
+  "bytes": 7465
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/arc/responsive.md",
+  "bytes": 2560
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/arc/INSTRUCTIONS.md",
+  "bytes": 3219
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/arc/accessibility.md",
+  "bytes": 3851
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/arc/motion.md",
+  "bytes": 5299
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/arc/checklist.md",
+  "bytes": 4581
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/arc/components.md",
+  "bytes": 10963
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/arc/copy.md",
+  "bytes": 3193
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/arc/example-dashboard.md",
+  "bytes": 6058
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/arc/example-pricing.md",
+  "bytes": 7531
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/arc/example-settings.md",
+  "bytes": 7308
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/arc/design.md",
+  "bytes": 7657
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/arc/SKILL.md",
+  "bytes": 7510
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/trellis-check/SKILL.md",
+  "bytes": 2814
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/trellis-break-loop/SKILL.md",
+  "bytes": 6963
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/compare-seatunnel-plugin-baseline/SKILL.md",
+  "bytes": 12376
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/trellis-spec-bootstrap/SKILL.md",
+  "bytes": 2679
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/trellis-spec-bootstrap/references/mcp-setup.md",
+  "bytes": 2766
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/trellis-spec-bootstrap/references/spec-task-planning.md",
+  "bytes": 2231
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/trellis-spec-bootstrap/references/spec-writing.md",
+  "bytes": 2176
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/trellis-spec-bootstrap/references/repository-analysis.md",
+  "bytes": 2745
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/trellis-start/SKILL.md",
+  "bytes": 2832
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/trellis-before-dev/SKILL.md",
+  "bytes": 1853
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/trellis-update-spec/SKILL.md",
+  "bytes": 10109
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/trellis-channel/SKILL.md",
+  "bytes": 4872
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/trellis-channel/references/workers.md",
+  "bytes": 11151
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/trellis-channel/references/command-reference.md",
+  "bytes": 17365
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/trellis-channel/references/workflows.md",
+  "bytes": 4488
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/trellis-channel/references/forum.md",
+  "bytes": 7970
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/trellis-channel/references/progress-debugging.md",
+  "bytes": 8496
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/trellis-finish-work/SKILL.md",
+  "bytes": 3699
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/kubai-design-tips/SKILL.md",
+  "bytes": 4645
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/kubai-design-tips/catalog/index.md",
+  "bytes": 4318
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/kubai-design-tips/catalog/motion.md",
+  "bytes": 4167
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/kubai-design-tips/catalog/components.md",
+  "bytes": 5186
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/kubai-design-tips/catalog/type-layout.md",
+  "bytes": 1008
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/kubai-design-tips/catalog/feedback.md",
+  "bytes": 3541
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/kubai-design-tips/catalog/effects.md",
+  "bytes": 3278
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/kubai-design-tips/tips/023-mobile-web.md",
+  "bytes": 17210
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/kubai-design-tips/tips/004-continuous-corners.md",
+  "bytes": 1369
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/kubai-design-tips/tips/010-liquid-glass.md",
+  "bytes": 7203
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/kubai-design-tips/tips/020-choice-controls.md",
+  "bytes": 8733
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/kubai-design-tips/tips/019-scroll-cards.md",
+  "bytes": 13124
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/kubai-design-tips/tips/005-drag-ripple.md",
+  "bytes": 1712
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/kubai-design-tips/tips/006-book-cards.md",
+  "bytes": 9710
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/kubai-design-tips/tips/003-ascii-dither.md",
+  "bytes": 6698
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/kubai-design-tips/tips/018-holo-card.md",
+  "bytes": 17848
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/kubai-design-tips/tips/014-card-delete.md",
+  "bytes": 22102
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/kubai-design-tips/tips/012-message-bubbles.md",
+  "bytes": 16746
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/kubai-design-tips/tips/013-shockwave-glow.md",
+  "bytes": 13242
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/kubai-design-tips/tips/007-type-switches.md",
+  "bytes": 4585
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/kubai-design-tips/tips/024-image-loading.md",
+  "bytes": 15472
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/kubai-design-tips/tips/016-toast-or-notification.md",
+  "bytes": 11772
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/kubai-design-tips/tips/001-skeuomorphic-buttons.md",
+  "bytes": 3521
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/kubai-design-tips/tips/022-empty-states.md",
+  "bytes": 13652
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/kubai-design-tips/tips/017-loading-states.md",
+  "bytes": 12181
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/kubai-design-tips/tips/011-easing-curves.md",
+  "bytes": 4900
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/kubai-design-tips/tips/015-ui-continuity.md",
+  "bytes": 10231
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/kubai-design-tips/tips/009-overlays.md",
+  "bytes": 6414
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/kubai-design-tips/tips/025-hover-timing.md",
+  "bytes": 7284
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/kubai-design-tips/tips/008-wiki-layout.md",
+  "bytes": 4314
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/kubai-design-tips/tips/021-ring-cards.md",
+  "bytes": 12311
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/kubai-design-tips/tips/002-cascade-menu.md",
+  "bytes": 6253
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/kubai-design-tips/notes/popover-origin.md",
+  "bytes": 2437
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/kubai-design-tips/notes/design-system-pass.md",
+  "bytes": 4022
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/trellis-brainstorm/SKILL.md",
+  "bytes": 6170
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/start/SKILL.md",
+  "bytes": 9072
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/trellis-meta/SKILL.md",
+  "bytes": 12594
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/trellis-meta/references/local-architecture/context-injection.md",
+  "bytes": 4065
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/trellis-meta/references/local-architecture/task-system.md",
+  "bytes": 6114
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/trellis-meta/references/local-architecture/generated-files.md",
+  "bytes": 3903
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/trellis-meta/references/local-architecture/overview.md",
+  "bytes": 3747
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/trellis-meta/references/local-architecture/workspace-memory.md",
+  "bytes": 2766
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/trellis-meta/references/local-architecture/multi-agent-channel.md",
+  "bytes": 6785
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/trellis-meta/references/local-architecture/spec-system.md",
+  "bytes": 3435
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/trellis-meta/references/local-architecture/workflow.md",
+  "bytes": 3756
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/trellis-meta/references/local-architecture/bundled-skills.md",
+  "bytes": 11534
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/trellis-meta/references/platform-files/skills-and-commands.md",
+  "bytes": 3928
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/trellis-meta/references/platform-files/hooks-and-settings.md",
+  "bytes": 4079
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/trellis-meta/references/platform-files/platform-map.md",
+  "bytes": 5069
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/trellis-meta/references/platform-files/agents.md",
+  "bytes": 3896
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/trellis-meta/references/platform-files/overview.md",
+  "bytes": 3424
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/trellis-meta/references/customize-local/change-hooks.md",
+  "bytes": 2314
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/trellis-meta/references/customize-local/change-agents.md",
+  "bytes": 2667
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/trellis-meta/references/customize-local/change-workflow.md",
+  "bytes": 4284
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/trellis-meta/references/customize-local/change-context-loading.md",
+  "bytes": 3306
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/trellis-meta/references/customize-local/change-skills-or-commands.md",
+  "bytes": 6954
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/trellis-meta/references/customize-local/change-spec-structure.md",
+  "bytes": 2387
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/trellis-meta/references/customize-local/overview.md",
+  "bytes": 2868
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/trellis-meta/references/customize-local/change-task-lifecycle.md",
+  "bytes": 4597
+ },
+ {
+  "cat": "agents_skills",
+  "path": ".agents/skills/trellis-meta/references/customize-local/add-project-local-conventions.md",
+  "bytes": 2508
+ },
+ {
+  "cat": "claude_skills",
+  "path": ".claude/skills/trellis-session-insight/SKILL.md",
+  "bytes": 6379
+ },
+ {
+  "cat": "claude_skills",
+  "path": ".claude/skills/trellis-session-insight/references/cli-quick-reference.md",
+  "bytes": 6834
+ },
+ {
+  "cat": "claude_skills",
+  "path": ".claude/skills/trellis-session-insight/references/triggering-patterns.md",
+  "bytes": 4058
+ },
+ {
+  "cat": "claude_skills",
+  "path": ".claude/skills/arc/composition.md",
+  "bytes": 7465
+ },
+ {
+  "cat": "claude_skills",
+  "path": ".claude/skills/arc/responsive.md",
+  "bytes": 2560
+ },
+ {
+  "cat": "claude_skills",
+  "path": ".claude/skills/arc/INSTRUCTIONS.md",
+  "bytes": 3219
+ },
+ {
+  "cat": "claude_skills",
+  "path": ".claude/skills/arc/accessibility.md",
+  "bytes": 3851
+ },
+ {
+  "cat": "claude_skills",
+  "path": ".claude/skills/arc/motion.md",
+  "bytes": 5299
+ },
+ {
+  "cat": "claude_skills",
+  "path": ".claude/skills/arc/checklist.md",
+  "bytes": 4581
+ },
+ {
+  "cat": "claude_skills",
+  "path": ".claude/skills/arc/components.md",
+  "bytes": 10963
+ },
+ {
+  "cat": "claude_skills",
+  "path": ".claude/skills/arc/copy.md",
+  "bytes": 3193
+ },
+ {
+  "cat": "claude_skills",
+  "path": ".claude/skills/arc/example-dashboard.md",
+  "bytes": 6058
+ },
+ {
+  "cat": "claude_skills",
+  "path": ".claude/skills/arc/example-pricing.md",
+  "bytes": 7531
+ },
+ {
+  "cat": "claude_skills",
+  "path": ".claude/skills/arc/example-settings.md",
+  "bytes": 7308
+ },
+ {
+  "cat": "claude_skills",
+  "path": ".claude/skills/arc/design.md",
+  "bytes": 7657
+ },
+ {
+  "cat": "claude_skills",
+  "path": ".claude/skills/arc/SKILL.md",
+  "bytes": 7510
+ },
+ {
+  "cat": "claude_skills",
+  "path": ".claude/skills/trellis-check/SKILL.md",
+  "bytes": 2814
+ },
+ {
+  "cat": "claude_skills",
+  "path": ".claude/skills/trellis-break-loop/SKILL.md",
+  "bytes": 6963
+ },
+ {
+  "cat": "claude_skills",
+  "path": ".claude/skills/trellis-spec-bootstrap/SKILL.md",
+  "bytes": 2679
+ },
+ {
+  "cat": "claude_skills",
+  "path": ".claude/skills/trellis-spec-bootstrap/references/mcp-setup.md",
+  "bytes": 2766
+ },
+ {
+  "cat": "claude_skills",
+  "path": ".claude/skills/trellis-spec-bootstrap/references/spec-task-planning.md",
+  "bytes": 2231
+ },
+ {
+  "cat": "claude_skills",
+  "path": ".claude/skills/trellis-spec-bootstrap/references/spec-writing.md",
+  "bytes": 2176
+ },
+ {
+  "cat": "claude_skills",
+  "path": ".claude/skills/trellis-spec-bootstrap/references/repository-analysis.md",
+  "bytes": 2745
+ },
+ {
+  "cat": "claude_skills",
+  "path": ".claude/skills/trellis-before-dev/SKILL.md",
+  "bytes": 1853
+ },
+ {
+  "cat": "claude_skills",
+  "path": ".claude/skills/trellis-update-spec/SKILL.md",
+  "bytes": 10054
+ },
+ {
+  "cat": "claude_skills",
+  "path": ".claude/skills/trellis-channel/SKILL.md",
+  "bytes": 4872
+ },
+ {
+  "cat": "claude_skills",
+  "path": ".claude/skills/trellis-channel/references/workers.md",
+  "bytes": 11151
+ },
+ {
+  "cat": "claude_skills",
+  "path": ".claude/skills/trellis-channel/references/command-reference.md",
+  "bytes": 17365
+ },
+ {
+  "cat": "claude_skills",
+  "path": ".claude/skills/trellis-channel/references/workflows.md",
+  "bytes": 4488
+ },
+ {
+  "cat": "claude_skills",
+  "path": ".claude/skills/trellis-channel/references/forum.md",
+  "bytes": 7970
+ },
+ {
+  "cat": "claude_skills",
+  "path": ".claude/skills/trellis-channel/references/progress-debugging.md",
+  "bytes": 8496
+ },
+ {
+  "cat": "claude_skills",
+  "path": ".claude/skills/trellis-brainstorm/SKILL.md",
+  "bytes": 6170
+ },
+ {
+  "cat": "claude_skills",
+  "path": ".claude/skills/trellis-meta/SKILL.md",
+  "bytes": 12594
+ },
+ {
+  "cat": "claude_skills",
+  "path": ".claude/skills/trellis-meta/references/local-architecture/context-injection.md",
+  "bytes": 4065
+ },
+ {
+  "cat": "claude_skills",
+  "path": ".claude/skills/trellis-meta/references/local-architecture/task-system.md",
+  "bytes": 6114
+ },
+ {
+  "cat": "claude_skills",
+  "path": ".claude/skills/trellis-meta/references/local-architecture/generated-files.md",
+  "bytes": 3903
+ },
+ {
+  "cat": "claude_skills",
+  "path": ".claude/skills/trellis-meta/references/local-architecture/overview.md",
+  "bytes": 3747
+ },
+ {
+  "cat": "claude_skills",
+  "path": ".claude/skills/trellis-meta/references/local-architecture/workspace-memory.md",
+  "bytes": 2766
+ },
+ {
+  "cat": "claude_skills",
+  "path": ".claude/skills/trellis-meta/references/local-architecture/multi-agent-channel.md",
+  "bytes": 6785
+ },
+ {
+  "cat": "claude_skills",
+  "path": ".claude/skills/trellis-meta/references/local-architecture/spec-system.md",
+  "bytes": 3435
+ },
+ {
+  "cat": "claude_skills",
+  "path": ".claude/skills/trellis-meta/references/local-architecture/workflow.md",
+  "bytes": 3756
+ },
+ {
+  "cat": "claude_skills",
+  "path": ".claude/skills/trellis-meta/references/local-architecture/bundled-skills.md",
+  "bytes": 11534
+ },
+ {
+  "cat": "claude_skills",
+  "path": ".claude/skills/trellis-meta/references/platform-files/skills-and-commands.md",
+  "bytes": 3928
+ },
+ {
+  "cat": "claude_skills",
+  "path": ".claude/skills/trellis-meta/references/platform-files/hooks-and-settings.md",
+  "bytes": 4079
+ },
+ {
+  "cat": "claude_skills",
+  "path": ".claude/skills/trellis-meta/references/platform-files/platform-map.md",
+  "bytes": 5069
+ },
+ {
+  "cat": "claude_skills",
+  "path": ".claude/skills/trellis-meta/references/platform-files/agents.md",
+  "bytes": 3896
+ },
+ {
+  "cat": "claude_skills",
+  "path": ".claude/skills/trellis-meta/references/platform-files/overview.md",
+  "bytes": 3424
+ },
+ {
+  "cat": "claude_skills",
+  "path": ".claude/skills/trellis-meta/references/customize-local/change-hooks.md",
+  "bytes": 2314
+ },
+ {
+  "cat": "claude_skills",
+  "path": ".claude/skills/trellis-meta/references/customize-local/change-agents.md",
+  "bytes": 2667
+ },
+ {
+  "cat": "claude_skills",
+  "path": ".claude/skills/trellis-meta/references/customize-local/change-workflow.md",
+  "bytes": 4284
+ },
+ {
+  "cat": "claude_skills",
+  "path": ".claude/skills/trellis-meta/references/customize-local/change-context-loading.md",
+  "bytes": 3306
+ },
+ {
+  "cat": "claude_skills",
+  "path": ".claude/skills/trellis-meta/references/customize-local/change-skills-or-commands.md",
+  "bytes": 6954
+ },
+ {
+  "cat": "claude_skills",
+  "path": ".claude/skills/trellis-meta/references/customize-local/change-spec-structure.md",
+  "bytes": 2387
+ },
+ {
+  "cat": "claude_skills",
+  "path": ".claude/skills/trellis-meta/references/customize-local/overview.md",
+  "bytes": 2868
+ },
+ {
+  "cat": "claude_skills",
+  "path": ".claude/skills/trellis-meta/references/customize-local/change-task-lifecycle.md",
+  "bytes": 4597
+ },
+ {
+  "cat": "claude_skills",
+  "path": ".claude/skills/trellis-meta/references/customize-local/add-project-local-conventions.md",
+  "bytes": 2508
+ },
+ {
+  "cat": "claude_agents",
+  "path": ".claude/agents/trellis-check.md",
+  "bytes": 3609
+ },
+ {
+  "cat": "claude_agents",
+  "path": ".claude/agents/trellis-implement.md",
+  "bytes": 3408
+ },
+ {
+  "cat": "claude_agents",
+  "path": ".claude/agents/trellis-research.md",
+  "bytes": 3820
+ },
+ {
+  "cat": "claude_commands",
+  "path": ".claude/commands/trellis/continue.md",
+  "bytes": 2592
+ },
+ {
+  "cat": "claude_commands",
+  "path": ".claude/commands/trellis/start.md",
+  "bytes": 10366
+ },
+ {
+  "cat": "claude_commands",
+  "path": ".claude/commands/trellis/finish-work.md",
+  "bytes": 3428
+ },
+ {
+  "cat": "claude_settings",
+  "path": ".claude/settings.local.json",
+  "bytes": 662
+ },
+ {
+  "cat": "claude_settings",
+  "path": ".claude/settings.json",
+  "bytes": 1521
+ },
+ {
+  "cat": "codex",
+  "path": ".codex/config.toml",
+  "bytes": 1548
+ },
+ {
+  "cat": "codex",
+  "path": ".codex/hooks.json",
+  "bytes": 259
+ },
+ {
+  "cat": "codex",
+  "path": ".codex/agents/trellis-check.toml",
+  "bytes": 4459
+ },
+ {
+  "cat": "codex",
+  "path": ".codex/agents/trellis-research.toml",
+  "bytes": 2359
+ },
+ {
+  "cat": "codex",
+  "path": ".codex/agents/trellis-implement.toml",
+  "bytes": 3884
+ },
+ {
+  "cat": "codex",
+  "path": ".codex/skills/openspec-explore/SKILL.md",
+  "bytes": 10569
+ },
+ {
+  "cat": "codex",
+  "path": ".codex/skills/openspec-propose/SKILL.md",
+  "bytes": 4646
+ },
+ {
+  "cat": "codex",
+  "path": ".codex/skills/openspec-archive-change/SKILL.md",
+  "bytes": 4157
+ },
+ {
+  "cat": "codex",
+  "path": ".codex/skills/openspec-apply-change/SKILL.md",
+  "bytes": 4724
+ },
+ {
+  "cat": "trellis_spec",
+  "path": ".trellis/spec/backend/managed-process-identity.md",
+  "bytes": 3611
+ },
+ {
+  "cat": "trellis_spec",
+  "path": ".trellis/spec/backend/index.md",
+  "bytes": 6610
+ },
+ {
+  "cat": "trellis_spec",
+  "path": ".trellis/spec/backend/cluster-alert-rules.md",
+  "bytes": 13629
+ },
+ {
+  "cat": "trellis_spec",
+  "path": ".trellis/spec/backend/error-handling.md",
+  "bytes": 6260
+ },
+ {
+  "cat": "trellis_spec",
+  "path": ".trellis/spec/backend/directory-structure.md",
+  "bytes": 7110
+ },
+ {
+  "cat": "trellis_spec",
+  "path": ".trellis/spec/backend/quality-guidelines.md",
+  "bytes": 12486
+ },
+ {
+  "cat": "trellis_spec",
+  "path": ".trellis/spec/backend/pprof.md",
+  "bytes": 2797
+ },
+ {
+  "cat": "trellis_spec",
+  "path": ".trellis/spec/backend/embedded-tsdb-self-obs.md",
+  "bytes": 3072
+ },
+ {
+  "cat": "trellis_spec",
+  "path": ".trellis/spec/backend/dolphin-scheduler-shell.md",
+  "bytes": 16017
+ },
+ {
+  "cat": "trellis_spec",
+  "path": ".trellis/spec/backend/logging-guidelines.md",
+  "bytes": 7780
+ },
+ {
+  "cat": "trellis_spec",
+  "path": ".trellis/spec/backend/cli-guidelines.md",
+  "bytes": 34518
+ },
+ {
+  "cat": "trellis_spec",
+  "path": ".trellis/spec/backend/embedded-tsdb-capacity.md",
+  "bytes": 9991
+ },
+ {
+  "cat": "trellis_spec",
+  "path": ".trellis/spec/backend/job-status-reconciler.md",
+  "bytes": 30561
+ },
+ {
+  "cat": "trellis_spec",
+  "path": ".trellis/spec/backend/engine-events-and-realtime.md",
+  "bytes": 18584
+ },
+ {
+  "cat": "trellis_spec",
+  "path": ".trellis/spec/backend/sync-alerts.md",
+  "bytes": 30594
+ },
+ {
+  "cat": "trellis_spec",
+  "path": ".trellis/spec/backend/database-guidelines.md",
+  "bytes": 6891
+ },
+ {
+  "cat": "trellis_spec",
+  "path": ".trellis/spec/backend/engine-timezone.md",
+  "bytes": 2709
+ },
+ {
+  "cat": "trellis_spec",
+  "path": ".trellis/spec/backend/job-plan-dag.md",
+  "bytes": 5401
+ },
+ {
+  "cat": "trellis_spec",
+  "path": ".trellis/spec/backend/execution-security-guidelines.md",
+  "bytes": 42929
+ },
+ {
+  "cat": "trellis_spec",
+  "path": ".trellis/spec/backend/platform-self-monitoring.md",
+  "bytes": 5143
+ },
+ {
+  "cat": "trellis_spec",
+  "path": ".trellis/spec/frontend/e2e-testing.md",
+  "bytes": 13219
+ },
+ {
+  "cat": "trellis_spec",
+  "path": ".trellis/spec/frontend/index.md",
+  "bytes": 13588
+ },
+ {
+  "cat": "trellis_spec",
+  "path": ".trellis/spec/frontend/directory-structure.md",
+  "bytes": 8399
+ },
+ {
+  "cat": "trellis_spec",
+  "path": ".trellis/spec/frontend/ui-conventions.md",
+  "bytes": 43155
+ },
+ {
+  "cat": "trellis_spec",
+  "path": ".trellis/spec/frontend/api-and-services.md",
+  "bytes": 23068
+ },
+ {
+  "cat": "trellis_spec",
+  "path": ".trellis/spec/guides/index.md",
+  "bytes": 934
+ },
+ {
+  "cat": "trellis_spec",
+  "path": ".trellis/spec/guides/deployment-mode-model.md",
+  "bytes": 9783
+ },
+ {
+  "cat": "trellis_spec",
+  "path": ".trellis/spec/guides/cross-layer-thinking-guide.md",
+  "bytes": 10268
+ },
+ {
+  "cat": "trellis_spec",
+  "path": ".trellis/spec/infra/index.md",
+  "bytes": 1430
+ },
+ {
+  "cat": "trellis_spec",
+  "path": ".trellis/spec/infra/packaging-and-install.md",
+  "bytes": 12365
+ },
+ {
+  "cat": "trellis_workflow",
+  "path": ".trellis/workflow.md",
+  "bytes": 30566
+ },
+ {
+  "cat": "trellis_agents_dir",
+  "path": ".trellis/agents/check.md",
+  "bytes": 2537
+ },
+ {
+  "cat": "trellis_agents_dir",
+  "path": ".trellis/agents/implement.md",
+  "bytes": 2344
+ },
+ {
+  "cat": "docs_arch",
+  "path": "docs/swagger.yaml",
+  "bytes": 284392
+ },
+ {
+  "cat": "docs_arch",
+  "path": "docs/secondary-development.md",
+  "bytes": 3668
+ },
+ {
+  "cat": "docs_arch",
+  "path": "docs/ci-native-matrix-build.md",
+  "bytes": 5507
+ },
+ {
+  "cat": "docs_arch",
+  "path": "docs/timezone-design.md",
+  "bytes": 3175
+ },
+ {
+  "cat": "docs_arch",
+  "path": "docs/seatunnel-cluster-commands.md",
+  "bytes": 5497
+ },
+ {
+  "cat": "docs_arch",
+  "path": "docs/\u4e8c\u6b21\u5f00\u53d1.md",
+  "bytes": 2287
+ },
+ {
+  "cat": "docs_arch",
+  "path": "docs/\u5168\u91cf\u529f\u80fd\u6587\u6863\u4e0e\u76ee\u5f55\u89c4\u5212.md",
+  "bytes": 13976
+ },
+ {
+  "cat": "docs_arch",
+  "path": "docs/00-\u5feb\u901f\u5f00\u59cb.md",
+  "bytes": 3484
+ },
+ {
+  "cat": "docs_arch",
+  "path": "docs/\u4e00\u952e\u5b89\u88c5\u4e0e\u90e8\u7f72\u8bbe\u8ba1.md",
+  "bytes": 19576
+ },
+ {
+  "cat": "docs_arch",
+  "path": "docs/managed-capability-proxy-service.md",
+  "bytes": 3627
+ },
+ {
+  "cat": "docs_arch",
+  "path": "docs/swagger.json",
+  "bytes": 569123
+ },
+ {
+  "cat": "docs_arch",
+  "path": "docs/\u5185\u7f6e\u76d1\u63a7\u8bf4\u660e.md",
+  "bytes": 17343
+ },
+ {
+  "cat": "docs_arch",
+  "path": "docs/checkpoint-inspection-and-normalization-architecture.md",
+  "bytes": 12685
+ },
+ {
+  "cat": "docs_arch",
+  "path": "docs/st-upgrade-mvp-design.md",
+  "bytes": 7361
+ },
+ {
+  "cat": "docs_arch",
+  "path": "docs/\u6253\u5305\u53d1\u5e03\u8bf4\u660e.md",
+  "bytes": 17231
+ },
+ {
+  "cat": "docs_arch",
+  "path": "docs/\u544a\u8b66\u4e2d\u5fc3\u89e6\u53d1-\u6062\u590d-\u5904\u7406-\u901a\u77e5\u8bbe\u8ba1\u8bf4\u660e.md",
+  "bytes": 10082
+ },
+ {
+  "cat": "docs_arch",
+  "path": "docs/stx-self-version.md",
+  "bytes": 6386
+ },
+ {
+  "cat": "docs_arch",
+  "path": "docs/seatunnel-3.0-adaptation-architecture.md",
+  "bytes": 9783
+ }
+]

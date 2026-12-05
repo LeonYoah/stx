@@ -23,7 +23,7 @@ import {usePathname} from 'next/navigation';
 import {FloatingDock} from '@/components/ui/floating-dock';
 import {BarChart3, Check, Github} from 'lucide-react';
 import {
-  AnimatedArrowUpCircleIcon,
+  AnimatedCircleArrowUpIcon,
   AnimatedGlobeIcon as Globe,
   AnimatedLogOutIcon,
   AnimatedUserIcon,
@@ -669,7 +669,7 @@ export const ProfileButton = memo(() => {
                           disabled={!user.is_admin}
                           onClick={handleCheckUpdate}
                         >
-                          <AnimatedArrowUpCircleIcon className='h-4 w-4 mr-1.5' />
+                          <AnimatedCircleArrowUpIcon className='h-4 w-4 mr-1.5' />
                           {t('checkUpdate')}
                         </Button>
                       </div>

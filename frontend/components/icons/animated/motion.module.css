@@ -836,7 +836,9 @@
 :global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .arrowUpCircleArrow,
 :global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .arrowUpCircleArrow,
 :global(a:not([aria-disabled='true']):not([data-disabled]):hover) .arrowUpCircleArrow,
-:global([data-icon-hover]:not([aria-disabled='true']):not([data-disabled]):hover) .arrowUpCircleArrow {
+:global([data-icon-hover]:not([aria-disabled='true']):not([data-disabled]):hover) .arrowUpCircleArrow,
+:global([role='menuitem']:not([data-disabled]):hover) .arrowUpCircleArrow,
+:global([role='menuitem']:not([data-disabled])[data-highlighted]) .arrowUpCircleArrow {
   transform: translateY(-1.5px);
 }
 

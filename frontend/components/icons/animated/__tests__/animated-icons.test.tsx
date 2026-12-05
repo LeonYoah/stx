@@ -84,6 +84,9 @@ describe('animated icon contract', () => {
     const constrainedBlocks = [
       /\.terminalPrompt[^{}]*\{[^}]*transform:\s*translateX\((-?\d+(?:\.\d+)?)px\)/,
       /\.panelBottomArrow[^{}]*\{[^}]*transform:\s*translateY\((-?\d+(?:\.\d+)?)px\)/,
+      /\.panelNudgeLeft[^{}]*\{[^}]*transform:\s*translateX\((-?\d+(?:\.\d+)?)px\)/,
+      /\.panelNudgeRight[^{}]*\{[^}]*transform:\s*translateX\((-?\d+(?:\.\d+)?)px\)/,
+      /\.arrowUpCircleArrow[^{}]*\{[^}]*transform:\s*translateY\((-?\d+(?:\.\d+)?)px\)/,
     ];
 
     for (const pattern of constrainedBlocks) {

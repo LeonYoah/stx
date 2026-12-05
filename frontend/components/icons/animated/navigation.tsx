@@ -214,7 +214,7 @@ export function AnimatedServerIcon({className, ...props}: AnimatedIconProps) {
   );
 }
 
-export function AnimatedArrowUpCircleIcon({
+export function AnimatedCircleArrowUpIcon({
   className,
   ...props
 }: AnimatedIconProps) {

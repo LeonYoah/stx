@@ -30,8 +30,8 @@ import {useTranslations} from 'next-intl';
 import {LayoutGroup, motion} from 'motion/react';
 import {ChevronDown} from 'lucide-react';
 import {
-  AnimatedActivityIcon as Activity,
   AnimatedArrowUpRightIcon as ArrowUpRight,
+  AnimatedCircleArrowUpIcon as CircleArrowUp,
   AnimatedLayersIcon as Layers,
   AnimatedLayoutGridIcon,
   AnimatedMoreHorizontalIcon as MoreHorizontal,
@@ -1764,7 +1764,7 @@ function ClusterListTable({
               ? [
                   {
                     label: t('stUpgrade.entry'),
-                    icon: <Activity className='size-3.5' aria-hidden />,
+                    icon: <CircleArrowUp className='size-3.5' aria-hidden />,
                     onSelect: () => onUpgrade(cluster),
                   },
                   {

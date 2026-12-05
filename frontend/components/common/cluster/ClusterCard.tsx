@@ -22,8 +22,8 @@ import {useRouter} from 'next/navigation';
 import {useTranslations} from 'next-intl';
 import {motion} from 'motion/react';
 import {
-  AnimatedActivityIcon as Activity,
   AnimatedArrowUpRightIcon as ArrowUpRight,
+  AnimatedCircleArrowUpIcon as CircleArrowUp,
   AnimatedMoreHorizontalIcon as MoreHorizontal,
   AnimatedPencilIcon as Pencil,
   AnimatedPlayIcon as Play,
@@ -130,7 +130,7 @@ export function ClusterCard({
       ? [
           {
             label: t('stUpgrade.entry'),
-            icon: <Activity className='size-3.5' aria-hidden />,
+            icon: <CircleArrowUp className='size-3.5' aria-hidden />,
             onSelect: () => {
               if (onUpgrade) {
                 onUpgrade(cluster);

@@ -19,7 +19,7 @@
 
 import {useEffect, useMemo, useRef, useState, type RefObject} from 'react';
 import {useTranslations} from 'next-intl';
-import {ArrowUpCircle, Bot, BugPlay} from 'lucide-react';
+import {Bot, BugPlay, CircleArrowUp} from 'lucide-react';
 import {
   AnimatedHistoryIcon as History,
   AnimatedPackageIcon as Package,
@@ -196,7 +196,7 @@ export function LoginBrandPanel() {
 
   const chips = [
     {icon: Package, label: t('auth.brand.chipInstall')},
-    {icon: ArrowUpCircle, label: t('auth.brand.chipUpgrade')},
+    {icon: CircleArrowUp, label: t('auth.brand.chipUpgrade')},
     {icon: Pencil, label: t('auth.brand.chipMarketplace')},
     {icon: Bot, label: t('auth.brand.chipAgent')},
     {icon: History, label: t('auth.brand.chipCheckpoint')},

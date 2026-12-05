@@ -17,9 +17,9 @@
 
 import type {ComponentType} from 'react';
 import {
-  ArrowUpCircle,
   BellRing,
   CalendarClock,
+  CircleArrowUp,
   KeyRound,
   Layers,
   Package,
@@ -33,9 +33,9 @@ import {
   Users,
 } from 'lucide-react';
 import {
-  AnimatedArrowUpCircleIcon,
   AnimatedBellRingIcon,
   AnimatedCalendarClockIcon,
+  AnimatedCircleArrowUpIcon,
   AnimatedKeyRoundIcon,
   AnimatedLayersIcon,
   AnimatedPackageIcon,
@@ -107,8 +107,8 @@ export const MODULE_ICONS: Record<ModuleIconKey, ModuleIconDefinition> = {
   },
   config: {icon: Settings, animatedIcon: AnimatedSettingsIcon, iconTint: true},
   selfUpgrade: {
-    icon: ArrowUpCircle,
-    animatedIcon: AnimatedArrowUpCircleIcon,
+    icon: CircleArrowUp,
+    animatedIcon: AnimatedCircleArrowUpIcon,
     iconTint: true,
   },
 };

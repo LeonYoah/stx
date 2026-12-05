@@ -21,10 +21,10 @@ import {useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {
   TriangleAlert,
-  ArrowUpCircle,
   FlaskConical,
   ShieldCheck,
 } from 'lucide-react';
+import {AnimatedCircleArrowUpIcon as CircleArrowUp} from '@/components/icons/animated';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -125,7 +125,7 @@ export function ExecuteActions({
           }}
           data-testid='self-upgrade-start'
         >
-          <ArrowUpCircle className='h-4 w-4 mr-1.5' />
+          <CircleArrowUp className='h-4 w-4 mr-1.5' />
           {t('startUpgrade')}
         </Button>
       </DisabledReasonTooltip>

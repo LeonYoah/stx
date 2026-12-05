@@ -22,7 +22,7 @@ import {useRouter} from 'next/navigation';
 import {useTranslations} from 'next-intl';
 import {ArrowRight, Boxes, Bug, FileCode2} from 'lucide-react';
 import {
-  AnimatedActivityIcon as Activity,
+  AnimatedCircleArrowUpIcon as CircleArrowUp,
   AnimatedPencilIcon as Pencil,
   AnimatedPlayIcon as Play,
   AnimatedRotateCcwIcon as RotateCcw,
@@ -671,7 +671,7 @@ export function ClusterQuickDetail({
                 router.push(`/clusters/${mergedCluster.id}/upgrade/prepare`);
               }}
             >
-              <Activity className='size-3.5' aria-hidden />
+              <CircleArrowUp className='size-3.5' aria-hidden />
               {t('stUpgrade.entry')}
             </Button>
           ) : null}

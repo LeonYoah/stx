@@ -19,7 +19,8 @@
 
 import {useState} from 'react';
 import {useTranslations} from 'next-intl';
-import {ArrowUpCircle, ShieldCheck} from 'lucide-react';
+import {ShieldCheck} from 'lucide-react';
+import {AnimatedCircleArrowUpIcon as CircleArrowUp} from '@/components/icons/animated';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -223,7 +224,7 @@ export function AgentVersionsPanel({
               disabled={!canRollout || busy}
               onClick={() => setConfirmOpen(true)}
             >
-              <ArrowUpCircle className='h-3.5 w-3.5 mr-1' />
+              <CircleArrowUp className='h-3.5 w-3.5 mr-1' />
               {t('rolloutAgentsButton')}
             </Button>
           ) : null}

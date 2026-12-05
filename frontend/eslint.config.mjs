@@ -237,7 +237,7 @@ const eslintConfig = [
     },
   },
   {
-    files: ['components/**/*.{ts,tsx}', 'hooks/**/*.{ts,tsx}'],
+    files: ['app/**/*.{ts,tsx}', 'components/**/*.{ts,tsx}', 'hooks/**/*.{ts,tsx}'],
     rules: {
       'no-restricted-imports': [
         'error',
@@ -245,7 +245,7 @@ const eslintConfig = [
           paths: [
             {
               name: 'axios',
-              message: '组件与 hooks 不得直接引入 axios：请通过 lib/services/<domain> 的静态 service 调用接口，统一保留 ApiError、401/403/超时与 error_msg 处理。',
+              message: '页面、组件与 hooks 不得直接引入 axios：请通过 lib/services/<domain> 的静态 service 调用接口，统一保留 ApiError、401/403/超时与 error_msg 处理。',
             },
           ],
         },
@@ -254,7 +254,7 @@ const eslintConfig = [
         'error',
         {
           name: 'fetch',
-          message: '组件与 hooks 不得直接调用 fetch：请通过 lib/services/<domain> 的静态 service 调用接口，统一保留 ApiError、401/403/超时与 error_msg 处理。',
+          message: '页面、组件与 hooks 不得直接调用 fetch：请通过 lib/services/<domain> 的静态 service 调用接口，统一保留 ApiError、401/403/超时与 error_msg 处理。',
         },
       ],
     },
@@ -281,6 +281,7 @@ const eslintConfig = [
     files: ['**/__tests__/**', '**/*.test.ts', '**/*.test.tsx', 'e2e/**'],
     rules: {
       '@typescript-eslint/no-explicit-any': 'off',
+      'no-restricted-globals': 'off',
     },
   },
 ];

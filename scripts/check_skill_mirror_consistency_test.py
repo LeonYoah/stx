@@ -60,6 +60,23 @@ class MirrorConsistencyTest(unittest.TestCase):
             self.write(claude, rel, "claude commands")
             self.assertEqual(mirror_check.mirror_errors(agents, claude), [])
 
+    def test_missing_claude_file_in_shared_skill_is_detected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            agents = Path(tmp) / "agents"
+            claude = Path(tmp) / "claude"
+            self.write(agents, "demo/SKILL.md", "same")
+            self.write(claude, "demo/SKILL.md", "same")
+            self.write(agents, "demo/references/extra.md", "new")
+            self.assertEqual(len(mirror_check.mirror_errors(agents, claude)), 1)
+
+    def test_agents_only_skill_is_allowed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            agents = Path(tmp) / "agents"
+            claude = Path(tmp) / "claude"
+            self.write(agents, "agents-only/SKILL.md", "only here")
+            claude.mkdir()
+            self.assertEqual(mirror_check.mirror_errors(agents, claude), [])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -36,12 +36,16 @@ def skill_files(root: Path) -> dict[str, bytes]:
 def mirror_errors(agents_root: Path, claude_root: Path) -> list[str]:
     agents = skill_files(agents_root)
     claude = skill_files(claude_root)
+    shared_skills = {rel.split("/", 1)[0] for rel in claude if "/" in rel}
     errors: list[str] = []
     for rel, content in sorted(claude.items()):
         if rel not in agents:
             errors.append(f"{rel}: present in {claude_root} but missing from {agents_root}")
         elif agents[rel] != content and rel not in INTENTIONAL_PLATFORM_DIFFS:
             errors.append(f"{rel}: mirrored skill content differs")
+    for rel in sorted(agents):
+        if "/" in rel and rel.split("/", 1)[0] in shared_skills and rel not in claude:
+            errors.append(f"{rel}: present in {agents_root} shared skill but missing from {claude_root}")
     return errors
 
 

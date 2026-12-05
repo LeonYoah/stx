@@ -28,19 +28,48 @@ const metricsTrend = readFileSync(
   'utf8',
 );
 
+function extractClassTokenSets(source: string): Set<string>[] {
+  const results: Set<string>[] = [];
+  const pattern = /className\s*=\s*(?:['"]([^'"]+)['"]|\{cn\(([^)]+)\)\})/g;
+  for (const match of source.matchAll(pattern)) {
+    const raw = match[1] ?? match[2] ?? '';
+    const tokens = raw
+      .replace(/['",`]/g, ' ')
+      .split(/\s+/)
+      .filter(Boolean);
+    if (tokens.length > 0) {
+      results.push(new Set(tokens));
+    }
+  }
+  return results;
+}
+
+function hasElementWithClasses(sets: Set<string>[], required: string[]): boolean {
+  return sets.some((tokens) => required.every((cls) => tokens.has(cls)));
+}
+
 describe('job detail narrow-width overflow contract', () => {
   it('keeps the detail actions and tab header wrapping instead of forcing horizontal overflow', () => {
-    expect(jobDetail).toContain("ml-auto flex flex-wrap items-center gap-1.5");
-    expect(jobDetail).toContain('studio-detail-tabs flex min-w-0 flex-wrap items-center');
-    expect(jobDetail).toContain("min-w-0 max-w-full overflow-x-auto");
-    expect(jobDetail).toContain("ml-auto flex max-w-full flex-wrap items-center gap-1.5");
-    expect(jobDetail).not.toContain("ml-auto flex shrink-0 items-center gap-1.5");
+    const classes = extractClassTokenSets(jobDetail);
+    expect(hasElementWithClasses(classes, ['ml-auto', 'flex', 'flex-wrap', 'items-center'])).toBe(true);
+    expect(hasElementWithClasses(classes, ['studio-detail-tabs', 'flex', 'min-w-0', 'flex-wrap'])).toBe(true);
+    expect(hasElementWithClasses(classes, ['min-w-0', 'max-w-full', 'overflow-x-auto'])).toBe(true);
+    expect(hasElementWithClasses(classes, ['ml-auto', 'flex', 'max-w-full', 'flex-wrap'])).toBe(true);
+    expect(
+      classes.some(
+        (tokens) =>
+          tokens.has('ml-auto') &&
+          tokens.has('shrink-0') &&
+          !tokens.has('flex-wrap'),
+      ),
+    ).toBe(false);
   });
 
   it('keeps metrics range controls scrollable and hero cards shrinkable', () => {
-    expect(metricsTrend).toContain("<div className='max-w-full overflow-x-auto'>");
-    expect(metricsTrend).toContain('grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5');
-    expect(metricsTrend).toContain("key={item.k} className='min-w-0 rounded-lg");
-    expect(metricsTrend).not.toContain('grid grid-cols-2 gap-3 md:grid-cols-5');
+    const classes = extractClassTokenSets(metricsTrend);
+    expect(hasElementWithClasses(classes, ['max-w-full', 'overflow-x-auto'])).toBe(true);
+    expect(hasElementWithClasses(classes, ['grid', 'grid-cols-2', 'sm:grid-cols-3', 'lg:grid-cols-5'])).toBe(true);
+    expect(hasElementWithClasses(classes, ['min-w-0', 'rounded-lg'])).toBe(true);
+    expect(hasElementWithClasses(classes, ['grid', 'grid-cols-2', 'md:grid-cols-5'])).toBe(false);
   });
 });

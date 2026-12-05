@@ -64,6 +64,23 @@ jobs:
       - name: Check database dialect compatibility
         run: python3 scripts/check_db_compatibility.py
 
+      - name: Plain comment policy unit tests
+        run: python3 -m unittest scripts/check_no_plain_comments_test.py
+
+      - name: Plain comment policy gate for pull request changes
+        if: github.event_name == 'pull_request'
+        run: python3 scripts/check_no_plain_comments.py --base-ref "origin/${{ github.base_ref }}" --head-ref "${{ github.sha }}"
+
+      - name: Plain comment policy gate for push changes
+        if: github.event_name == 'push'
+        run: python3 scripts/check_no_plain_comments.py --base-ref "${{ github.event.before }}" --head-ref "${{ github.sha }}"
+
+      - name: Skill mirror consistency unit tests
+        run: python3 -m unittest scripts/check_skill_mirror_consistency_test.py
+
+      - name: Skill mirror consistency gate
+        run: python3 scripts/check_skill_mirror_consistency.py
+
       - name: i18n policy script unit tests
         run: python3 -m unittest scripts/check_i18n_policy_test.py
 

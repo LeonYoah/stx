@@ -132,6 +132,12 @@ const listRowBadgeRestrictedSyntaxRules = [
 const tableCellRestrictedSyntaxRules = [
   {
     selector:
+      "JSXOpeningElement[name.name='Table']:has(JSXAttribute[name.name='className'] :matches(Literal[value=/\\btable-fixed\\b/], TemplateElement[value.raw=/\\btable-fixed\\b/])):not(:has(JSXAttribute[name.name='className'] :matches(Literal[value=/\\bmin-w-/], TemplateElement[value.raw=/\\bmin-w-/])))",
+    message:
+      'table-fixed 表格必须显式声明 min-w-*，让窄屏由横向滚动承接而不是压碎固定列。',
+  },
+  {
+    selector:
       "JSXOpeningElement[name.name='TableCell']:has(JSXAttribute[name.name='className'] :matches(Literal[value=/\\bbreak-(?:all|words)\\b/], TemplateElement[value.raw=/\\bbreak-(?:all|words)\\b/])):not(:has(JSXAttribute[name.name='className'] :matches(Literal[value=/\\bwhitespace-(?:normal|pre-wrap)\\b/], TemplateElement[value.raw=/\\bwhitespace-(?:normal|pre-wrap)\\b/])))",
     message:
       'TableCell 默认自带 whitespace-nowrap：使用 break-all / break-words 必须显式加 whitespace-normal 或 whitespace-pre-wrap，否则长文本不会换行而越界。',
@@ -227,6 +233,29 @@ const eslintConfig = [
         ...allAppRestrictedSyntaxRules,
         ...truncatedTitleRestrictedSyntaxRules,
         ...cursorNotAllowedRestrictedSyntaxRules,
+      ],
+    },
+  },
+  {
+    files: ['components/**/*.{ts,tsx}', 'hooks/**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            {
+              name: 'axios',
+              message: '组件与 hooks 不得直接引入 axios：请通过 lib/services/<domain> 的静态 service 调用接口，统一保留 ApiError、401/403/超时与 error_msg 处理。',
+            },
+          ],
+        },
+      ],
+      'no-restricted-globals': [
+        'error',
+        {
+          name: 'fetch',
+          message: '组件与 hooks 不得直接调用 fetch：请通过 lib/services/<domain> 的静态 service 调用接口，统一保留 ApiError、401/403/超时与 error_msg 处理。',
+        },
       ],
     },
   },

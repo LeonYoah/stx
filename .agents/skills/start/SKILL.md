@@ -279,7 +279,7 @@ Run a quality pass in the main session with the `trellis-check` skill (do not di
 3. Remind user to:
    - Test the changes
    - Commit when ready
-   - Run `$record-session` to record this session
+   - Run `$finish-work` to finish and record this session
 
 ---
 
@@ -302,8 +302,7 @@ If yes, resume from the appropriate step (usually Step 7 or 8).
 | Skill | When to Use |
 |---------|-------------|
 | `$start` | Begin a session (this skill) |
-| `$finish-work` | Before committing changes |
-| `$record-session` | After completing a task |
+| `$finish-work` | Before committing and when completing a task |
 
 ### AI Scripts `[AI]`
 

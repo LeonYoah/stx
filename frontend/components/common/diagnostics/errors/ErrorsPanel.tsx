@@ -390,7 +390,7 @@ export function ErrorsPanel({
         }
       : undefined;
 
-  const onRowKeyDown = (e: React.KeyboardEvent<HTMLElement>, id: number) => {
+  const onRowKeyDown = useCallback((e: React.KeyboardEvent<HTMLElement>, id: number) => {
     if (e.target !== e.currentTarget) {
       return;
     }
@@ -413,7 +413,7 @@ export function ErrorsPanel({
         openGroupDetail(target);
       }
     }
-  };
+  }, [groups, selectedGroupId, openGroupDetail]);
 
   const handleRowOpen = useCallback(
     (targetGroup: DiagnosticsErrorGroup, origin: HTMLElement) => {

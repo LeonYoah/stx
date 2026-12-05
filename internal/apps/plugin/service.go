@@ -159,9 +159,10 @@ type Service struct {
 	seedLoadedVersions map[string]bool
 	seedLoadedMu       sync.RWMutex
 
-	localPluginsCache   []LocalPlugin
-	localPluginsCacheAt time.Time
-	localPluginsCacheMu sync.RWMutex
+	localPluginsCache    []LocalPlugin
+	localPluginsCacheAt  time.Time
+	localPluginsCacheGen uint64
+	localPluginsCacheMu  sync.RWMutex
 
 	bundledConnectorsMu sync.RWMutex
 	bundledConnectors   map[uint]bundledConnectorCacheEntry
@@ -1183,6 +1184,7 @@ func (s *Service) InvalidateLocalPluginsCache() {
 	s.localPluginsCacheMu.Lock()
 	s.localPluginsCache = nil
 	s.localPluginsCacheAt = time.Time{}
+	s.localPluginsCacheGen++
 	s.localPluginsCacheMu.Unlock()
 }
 
@@ -1196,6 +1198,7 @@ func (s *Service) ListLocalPlugins() ([]LocalPlugin, error) {
 		s.localPluginsCacheMu.RUnlock()
 		return cached, nil
 	}
+	gen := s.localPluginsCacheGen
 	s.localPluginsCacheMu.RUnlock()
 
 	plugins, err := s.listLocalPluginsUncached()
@@ -1203,8 +1206,10 @@ func (s *Service) ListLocalPlugins() ([]LocalPlugin, error) {
 		return nil, err
 	}
 	s.localPluginsCacheMu.Lock()
-	s.localPluginsCache = append([]LocalPlugin(nil), plugins...)
-	s.localPluginsCacheAt = time.Now()
+	if gen == s.localPluginsCacheGen {
+		s.localPluginsCache = append([]LocalPlugin(nil), plugins...)
+		s.localPluginsCacheAt = time.Now()
+	}
 	s.localPluginsCacheMu.Unlock()
 	return plugins, nil
 }

@@ -17,16 +17,16 @@
 
 import React, { useEffect, useRef, useLayoutEffect, useState } from 'react';
 import { useTranslations } from 'next-intl';
+import {FolderInput} from 'lucide-react';
 import {
-  ChevronsUpDown,
-  FilePlus2,
-  FolderPlus,
-  Pencil,
-  FolderInput,
-  Copy,
-  Trash2,
-  RefreshCw,
-} from 'lucide-react';
+  AnimatedChevronsUpDownIcon as ChevronsUpDown,
+  AnimatedCopyIcon as Copy,
+  AnimatedFilePlus2Icon as FilePlus2,
+  AnimatedFolderPlusIcon as FolderPlus,
+  AnimatedPencilIcon as Pencil,
+  AnimatedRefreshCwIcon as RefreshCw,
+  AnimatedTrash2Icon as Trash2,
+} from '@/components/icons/animated-icons';
 import { SyncTaskTreeNode, TreeContextMenuState } from './sync-studio-utils';
 
 // ============================================================================

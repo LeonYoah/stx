@@ -18,7 +18,13 @@
 'use client';
 
 import {useEffect, useMemo, useState} from 'react';
-import {ChevronsLeft, ChevronsRight, ChevronsUpDown, Copy, RefreshCw, X} from 'lucide-react';
+import {ChevronsLeft, ChevronsRight} from 'lucide-react';
+import {
+  AnimatedChevronsUpDownIcon as ChevronsUpDown,
+  AnimatedCopyIcon as Copy,
+  AnimatedRefreshCwIcon as RefreshCw,
+  AnimatedXIcon as X,
+} from '@/components/icons/animated-icons';
 import {useTranslations} from 'next-intl';
 import {CopyButton} from '@/components/arc/copy-button/copy-button';
 import {Badge} from '@/components/ui/badge';

@@ -24,10 +24,6 @@ import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {HELP_HINT_DELAY_MS} from '@/components/common/HelpHint';
 import {cn} from '@/lib/utils';
 
-/**
- * 侧边栏图标选项卡按钮
- * Sidebar icon tab button
- */
 export function SidebarIconTab({
   active,
   icon,
@@ -44,6 +40,7 @@ export function SidebarIconTab({
       <TooltipTrigger asChild>
         <button
           type='button'
+          data-icon-hover=''
           aria-label={label}
           className={cn(
             'flex h-9 w-9 items-center justify-center rounded-[var(--radius-control)] border transition-colors',
@@ -61,15 +58,6 @@ export function SidebarIconTab({
   );
 }
 
-/**
- * 工作台侧边栏外壳容器。
- * contentMode=scroll：整页滚动（版本等）；fill：子面板自管高度（模板管理、设置页上下两段）。
- * flush：fill 时不再加外壳内边距，由子面板自己分段留白。
- * 收起入口在顶栏两端（#110 AC11），本组件不再放收起按钮。
- * Studio sidebar shell. scroll = page scroll; fill = child owns height (templates, split settings).
- * flush = fill without shell padding so the child can pad each pane.
- * Collapse lives on the topbar ends (#110 AC11); this shell has no collapse control.
- */
 export function StudioSidebarShell({
   children,
   rail,

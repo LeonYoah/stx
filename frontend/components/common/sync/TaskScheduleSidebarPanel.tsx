@@ -28,14 +28,14 @@ import {ConfirmMorph} from '@/components/arc/confirm-morph/confirm-morph';
 import {Switch} from '@/components/arc/switch/switch';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {
-  CalendarClock,
-  Copy,
-  ExternalLink,
-  History,
-  Maximize2,
-  Unplug,
-  Upload,
-} from 'lucide-react';
+  AnimatedCalendarClockIcon as CalendarClock,
+  AnimatedCopyIcon as Copy,
+  AnimatedExternalLinkIcon as ExternalLink,
+  AnimatedHistoryIcon as History,
+  AnimatedMaximize2Icon as Maximize2,
+  AnimatedUnplugIcon as Unplug,
+  AnimatedUploadIcon as Upload,
+} from '@/components/icons/animated-icons';
 import {toast} from '@/lib/toast';
 
 import {DolphinPushDialog} from '@/components/common/sync/DolphinPushDialog';

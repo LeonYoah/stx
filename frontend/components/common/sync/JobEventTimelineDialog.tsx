@@ -19,13 +19,11 @@
 
 import {useEffect, useMemo, useRef, useState} from 'react';
 import {useLocale, useTranslations} from 'next-intl';
+import {Activity, FileCode2, Waypoints} from 'lucide-react';
 import {
-  Activity,
-  Clock3,
-  FileCode2,
-  RefreshCw,
-  Waypoints,
-} from 'lucide-react';
+  AnimatedClock3Icon as Clock3,
+  AnimatedRefreshCwIcon as RefreshCw,
+} from '@/components/icons/animated-icons';
 import {Badge} from '@/components/ui/badge';
 import {Skeleton} from '@/components/ui/skeleton';
 import {Timeline, type TimelineEvent} from '@/components/arc/timeline/timeline';

@@ -39,41 +39,42 @@ import {toast} from '@/lib/toast';
 import {
   Check,
   ChevronRight,
-  ChevronsUpDown,
-  Columns2,
   Cpu,
   Folder,
-  FolderPlus,
   FileCode2,
-  FilePlus2,
-  GitBranch,
-  FileStack,
-  Tags,
-  Maximize2,
-  Minimize2,
-  PanelLeftClose,
-  PanelLeftOpen,
-  PanelRightClose,
-  PanelRightOpen,
-  PlugZap,
-  Play,
-  RefreshCw,
-  FolderTree,
-  Save,
-  Settings,
-  Square,
-  Upload,
-  GitCompareArrows,
-  LayoutPanelTop,
-  Globe2,
-  MoreHorizontal,
-  Plus,
   Loader2,
-  Eye,
-  Clock3,
   HelpCircle,
 } from 'lucide-react';
 import './studio-chrome.css';
+import {
+  AnimatedActivityIcon as Activity,
+  AnimatedBracesIcon as CurlyBracketsIcon,
+  AnimatedChevronsUpDownIcon as ChevronsUpDown,
+  AnimatedClock3Icon as Clock3,
+  AnimatedCloudUploadIcon as CloudUpload,
+  AnimatedColumns2Icon as Columns2,
+  AnimatedEyeIcon as Eye,
+  AnimatedFilePlus2Icon as FilePlus2,
+  AnimatedFileStackIcon as FileStack,
+  AnimatedFolderPlusIcon as FolderPlus,
+  AnimatedGitCompareArrowsIcon as GitCompareArrows,
+  AnimatedLayoutPanelTopIcon as LayoutPanelTop,
+  AnimatedMaximize2Icon as Maximize2,
+  AnimatedMinimize2Icon as Minimize2,
+  AnimatedMoreHorizontalIcon as MoreHorizontal,
+  AnimatedPanelLeftCloseIcon as PanelLeftClose,
+  AnimatedPanelLeftOpenIcon as PanelLeftOpen,
+  AnimatedPanelRightCloseIcon as PanelRightClose,
+  AnimatedPanelRightOpenIcon as PanelRightOpen,
+  AnimatedPlayIcon as Play,
+  AnimatedPlusIcon as Plus,
+  AnimatedRefreshCwIcon as RefreshCw,
+  AnimatedSaveIcon as Save,
+  AnimatedSettingsIcon as Settings,
+  AnimatedShare2Icon as Share2,
+  AnimatedSquareIcon as Square,
+  AnimatedTagsIcon as Tags,
+} from '@/components/icons/animated-icons';
 import {Button as ArcButton} from '@/components/arc/button/button';
 import {
   ButtonGroup,
@@ -336,23 +337,6 @@ import {
 import {writeClipboard} from '@/components/arc/lib/use-copy-feedback';
 
 const OPTION_RULE_MARKER_OWNER = 'stx-option-rule';
-
-function CurlyBracketsIcon({className}: {className?: string}) {
-  return (
-    <svg
-      viewBox='0 0 16 16'
-      fill='currentColor'
-      aria-hidden='true'
-      className={className}
-    >
-      <path
-        fillRule='evenodd'
-        clipRule='evenodd'
-        d='M3.413 3.421A.84.84 0 0 1 4.25 2.5a.75.75 0 0 0 0-1.5a2.34 2.34 0 0 0-2.33 2.563l.199 2.096a.9.9 0 0 1-.677.957l-.139.035a1.39 1.39 0 0 0 0 2.698l.14.035a.9.9 0 0 1 .676.957l-.2 2.096A2.34 2.34 0 0 0 4.25 15a.75.75 0 0 0 0-1.5a.84.84 0 0 1-.837-.921l.2-2.096A2.4 2.4 0 0 0 2.04 8a2.4 2.4 0 0 0 1.571-2.483zm9.175 9.158a.84.84 0 0 1-.838.921a.75.75 0 0 0 0 1.5a2.34 2.34 0 0 0 2.33-2.563l-.199-2.096a.9.9 0 0 1 .677-.957l.139-.035a1.39 1.39 0 0 0 0-2.698l-.14-.035a.9.9 0 0 1-.676-.957l.2-2.096A2.34 2.34 0 0 0 11.75 1a.75.75 0 0 0 0 1.5c.496 0 .884.427.838.921l-.2 2.096A2.4 2.4 0 0 0 13.959 8a2.4 2.4 0 0 0-1.571 2.483z'
-      />
-    </svg>
-  );
-}
 
 const STUDIO_JOB_PAGE_SIZE = 20;
 const STUDIO_JOB_POLL_MS = 30_000;
@@ -4969,12 +4953,20 @@ export function DataSyncStudio() {
               >
                 {executionMode === 'local' ? (
                   <>
-                    <Cpu className='size-3 shrink-0' />
+                    <Cpu className='size-3.5 shrink-0' />
                     <span className='truncate font-medium'>{t('localMode')}</span>
                   </>
                 ) : (
                   <>
-                    <Globe2 className='size-3 shrink-0' />
+                    <span
+                      aria-hidden='true'
+                      className={cn(
+                        'size-1.5 shrink-0 rounded-full',
+                        currentCluster
+                          ? 'bg-emerald-500'
+                          : 'bg-muted-foreground/45',
+                      )}
+                    />
                     <span className='truncate font-medium'>
                       {currentCluster?.name || t('unassignedCluster')}
                     </span>
@@ -4993,7 +4985,7 @@ export function DataSyncStudio() {
                     {
                       id: 'test',
                       label: t('inspectTest'),
-                      icon: <PlugZap />,
+                      icon: <Activity />,
                       disabled:
                         saving ||
                         !editor.name.trim() ||
@@ -5004,7 +4996,7 @@ export function DataSyncStudio() {
                     {
                       id: 'dag',
                       label: 'DAG',
-                      icon: <GitBranch />,
+                      icon: <Share2 />,
                       disabled:
                         saving || !editor.name.trim() || actionPending !== null,
                       onSelect: () => handleBuildDag(),
@@ -5102,7 +5094,7 @@ export function DataSyncStudio() {
                       {
                         id: 'publish',
                         label: t('publish'),
-                        icon: <Upload />,
+                        icon: <CloudUpload />,
                         iconOnly: studioTopbarTier !== 'wide',
                         disabled:
                           saving ||
@@ -5146,7 +5138,7 @@ export function DataSyncStudio() {
                               {
                                 id: 'inspect-test',
                                 label: t('inspectTest'),
-                                icon: <PlugZap />,
+                                icon: <Activity />,
                                 disabled:
                                   saving ||
                                   !editor.name.trim() ||
@@ -5157,7 +5149,7 @@ export function DataSyncStudio() {
                               {
                                 id: 'inspect-dag',
                                 label: 'DAG',
-                                icon: <GitBranch />,
+                                icon: <Share2 />,
                                 disabled:
                                   saving ||
                                   !editor.name.trim() ||
@@ -5351,7 +5343,6 @@ export function DataSyncStudio() {
           <CardContent className='flex h-full min-h-0 min-w-0 flex-col p-0'>
             <div className='flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border/60 bg-muted/15 px-2.5'>
               <div className='flex min-w-0 items-center gap-1.5 text-[11px] font-medium text-foreground/80'>
-                <FolderTree className='size-3.5 shrink-0 text-primary/80' />
                 <span className='truncate'>{t('resources')}</span>
                 <span className='rounded-full bg-muted/60 px-1.5 py-0.2 font-mono text-[10px] font-normal text-muted-foreground'>
                   {fileCount}

@@ -20,7 +20,11 @@
 import {useCallback, useEffect, useMemo, useState, type ReactNode} from 'react';
 import dynamic from 'next/dynamic';
 import {useRouter} from 'next/navigation';
-import {AlertTriangle, ExternalLink, RefreshCw} from 'lucide-react';
+import {AlertTriangle} from 'lucide-react';
+import {
+  AnimatedExternalLinkIcon as ExternalLink,
+  AnimatedRefreshCwIcon as RefreshCw,
+} from '@/components/icons/animated-icons';
 import {useTranslations} from 'next-intl';
 import {Badge, type BadgeTone} from '@/components/arc/badge/badge';
 import {Button} from '@/components/arc/button/button';

@@ -23,23 +23,21 @@ import {usePathname} from 'next/navigation';
 import {FloatingDock} from '@/components/ui/floating-dock';
 import {
   BarChartIcon,
-  BellRing,
-  User,
   LogOutIcon,
   Globe,
   Check,
   GithubIcon,
-  Users,
-  Server,
-  Layers,
-  Terminal,
-  ScrollText,
-  Package,
-  Puzzle,
-  BugPlay,
-  ScanSearch,
   ArrowUpCircle,
 } from 'lucide-react';
+import {
+  AnimatedBellRingIcon,
+  AnimatedBugPlayIcon,
+  AnimatedLayersIcon,
+  AnimatedPackageIcon,
+  AnimatedScrollTextIcon,
+  AnimatedUserIcon,
+  AnimatedUsersIcon,
+} from '@/components/icons/animated-icons';
 import {useThemeUtils} from '@/hooks/use-theme-utils';
 import {useAuth} from '@/hooks/use-auth';
 import {useOnboardingOptional} from '@/components/common/onboarding/OnboardingContext';
@@ -78,22 +76,18 @@ import {
 } from '@/lib/timezone';
 
 const IconOptions = {
-  className: 'h-4 w-4',
+  className: 'size-[78%]',
 } as const;
 
 const StaticIcons = {
-  user: <User {...IconOptions} />,
-  users: <Users {...IconOptions} />,
-  server: <Server {...IconOptions} />,
-  layers: <Layers {...IconOptions} />,
-  terminal: <Terminal {...IconOptions} />,
-  scrollText: <ScrollText {...IconOptions} />,
-  package: <Package {...IconOptions} />,
-  puzzle: <Puzzle {...IconOptions} />,
-  workbench: <BugPlay {...IconOptions} />,
-  dashboard: <STXMark className='size-5 object-contain' />,
-  monitoring: <BellRing {...IconOptions} />,
-  diagnostics: <ScanSearch {...IconOptions} />,
+  user: <AnimatedUserIcon {...IconOptions} />,
+  users: <AnimatedUsersIcon {...IconOptions} />,
+  layers: <AnimatedLayersIcon {...IconOptions} />,
+  scrollText: <AnimatedScrollTextIcon {...IconOptions} />,
+  package: <AnimatedPackageIcon {...IconOptions} />,
+  workbench: <AnimatedBugPlayIcon {...IconOptions} />,
+  dashboard: <STXMark className='size-full object-contain' />,
+  monitoring: <AnimatedBellRingIcon {...IconOptions} />,
   divider: <div />,
 };
 
@@ -321,7 +315,7 @@ export const ProfileButton = memo(() => {
         }
       }}
     >
-      <User className='h-4 w-4' />
+      <AnimatedUserIcon className='size-[78%]' />
     </button>
   );
 

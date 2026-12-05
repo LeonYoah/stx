@@ -125,9 +125,9 @@ export interface SyncTaskTreeNode {
   mode: SyncTaskMode;
   status: SyncTaskStatus;
   content_format: SyncFormat;
-  content: string;
+  content?: string;
   job_name: string;
-  definition: SyncJSON;
+  definition?: SyncJSON;
   sort_order: number;
   current_version: number;
   schedule_enabled?: boolean;

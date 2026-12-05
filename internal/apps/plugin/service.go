@@ -1174,7 +1174,7 @@ func (s *Service) GetDownloadStatus(name, version string, profileKeys []string) 
 	}
 }
 
-var localPluginsCacheTTL = 2 * time.Second
+var localPluginsCacheTTL = 30 * time.Second
 
 func (s *Service) InvalidateLocalPluginsCache() {
 	if s == nil {

@@ -225,9 +225,9 @@ func findOrCreateOAuthUser(ctx context.Context, info *OAuthUserInfo) (*auth.User
 	var user auth.User
 
 	oauthID := fmt.Sprintf("%s:%s", info.Provider, info.ID)
-	tx := db.DB(ctx).Where("oauth_id = ?", oauthID).Order("id ASC").First(&user)
+	tx := db.DB(ctx).Where("oauth_id = ?", oauthID).Order("id ASC").Take(&user)
 	if tx.Error != nil && strings.Contains(strings.ToLower(tx.Error.Error()), "oauth_id") {
-		tx = db.DB(ctx).Where("o_auth_id = ?", oauthID).Order("id ASC").First(&user)
+		tx = db.DB(ctx).Where("o_auth_id = ?", oauthID).Order("id ASC").Take(&user)
 	}
 
 	if tx.Error == nil {

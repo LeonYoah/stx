@@ -83,6 +83,7 @@ import {SearchField} from '@/components/arc/search-field/search-field';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import {useAuth} from '@/hooks/use-auth';
 import {useWorkbenchLeaveGuard} from '@/hooks/use-workbench-leave-guard';
+import {useStableCallback} from '@/hooks/use-stable-callback';
 import {getClusterCapabilitiesFromCluster} from '@/lib/cluster-capabilities';
 import services from '@/lib/services';
 import {cn} from '@/lib/utils';
@@ -4803,6 +4804,19 @@ export function DataSyncStudio() {
     }
   }, [editor.id, editor.definition, editor.accessLevel, editor.isPublic, t]);
 
+  const handleTreeSelect = useStableCallback(handleSelectNode);
+  const handleTreeContextMenu = useStableCallback(openTreeContextMenu);
+  const handleTreeRenameStart = useStableCallback(handleRenameStart);
+  const handleTreeRenameCommit = useStableCallback(handleRenameCommit);
+  const handleTreeRenameCancel = useStableCallback(handleRenameCancel);
+  const handleTreeCreateCommit = useStableCallback(handleInlineCreateCommit);
+  const handleTreeCreateCancel = useStableCallback(handleInlineCreateCancel);
+  const handleTreeDragStart = useStableCallback(handleDragStart);
+  const handleTreeDragOver = useStableCallback(handleDragOver);
+  const handleTreeDragLeave = useStableCallback(handleDragLeave);
+  const handleTreeDrop = useStableCallback(handleDrop);
+  const handleTreeDragEnd = useStableCallback(handleDragEnd);
+
   const isSavepointRecoverDisabled =
     executionMode === 'local' ||
     hasActiveRun ||
@@ -5468,23 +5482,23 @@ export function DataSyncStudio() {
                     selectedFolderId={selectedFolderId}
                     expandedFolderIds={expandedFolderIds}
                     onExpandedChange={setExpandedFolderIds}
-                    onSelect={handleSelectNode}
-                    onContextMenu={openTreeContextMenu}
+                    onSelect={handleTreeSelect}
+                    onContextMenu={handleTreeContextMenu}
                     dirtyNodeIds={dirtyNodeIds}
                     renamingNodeId={renamingNodeId}
-                    onRenameStart={handleRenameStart}
-                    onRenameCommit={handleRenameCommit}
-                    onRenameCancel={handleRenameCancel}
+                    onRenameStart={handleTreeRenameStart}
+                    onRenameCommit={handleTreeRenameCommit}
+                    onRenameCancel={handleTreeRenameCancel}
                     creatingNode={creatingNode}
-                    onCreateCommit={handleInlineCreateCommit}
-                    onCreateCancel={handleInlineCreateCancel}
+                    onCreateCommit={handleTreeCreateCommit}
+                    onCreateCancel={handleTreeCreateCancel}
                     draggingNodeId={draggingNodeId}
                     dragOverFolderId={dragOverFolderId}
-                    onDragStart={handleDragStart}
-                    onDragOver={handleDragOver}
-                    onDragLeave={handleDragLeave}
-                    onDrop={handleDrop}
-                    onDragEnd={handleDragEnd}
+                    onDragStart={handleTreeDragStart}
+                    onDragOver={handleTreeDragOver}
+                    onDragLeave={handleTreeDragLeave}
+                    onDrop={handleTreeDrop}
+                    onDragEnd={handleTreeDragEnd}
                   />
                 )}
               </div>

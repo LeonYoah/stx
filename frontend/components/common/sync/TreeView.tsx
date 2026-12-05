@@ -18,6 +18,7 @@
 'use client';
 
 import {
+  memo,
   useState,
   useRef,
   useEffect,
@@ -152,7 +153,7 @@ export interface TreeViewProps {
   onDragEnd?: () => void;
 }
 
-export function TreeView({
+function TreeViewComponent({
   nodes,
   selectedNodeId,
   selectedFolderId,
@@ -456,3 +457,40 @@ export function TreeView({
     </FileTree>
   );
 }
+
+function sameNumberSet(left: number[], right: number[]): boolean {
+  if (left.length !== right.length) {
+    return false;
+  }
+  const values = new Set(left);
+  return right.every((value) => values.has(value));
+}
+
+function areTreeViewPropsEqual(prev: TreeViewProps, next: TreeViewProps): boolean {
+  return (
+    prev.nodes === next.nodes &&
+    prev.selectedNodeId === next.selectedNodeId &&
+    prev.selectedFolderId === next.selectedFolderId &&
+    prev.expandedFolderIds === next.expandedFolderIds &&
+    prev.onExpandedChange === next.onExpandedChange &&
+    prev.onSelect === next.onSelect &&
+    prev.onContextMenu === next.onContextMenu &&
+    sameNumberSet(prev.dirtyNodeIds ?? [], next.dirtyNodeIds ?? []) &&
+    prev.renamingNodeId === next.renamingNodeId &&
+    prev.onRenameStart === next.onRenameStart &&
+    prev.onRenameCommit === next.onRenameCommit &&
+    prev.onRenameCancel === next.onRenameCancel &&
+    prev.creatingNode === next.creatingNode &&
+    prev.onCreateCommit === next.onCreateCommit &&
+    prev.onCreateCancel === next.onCreateCancel &&
+    prev.draggingNodeId === next.draggingNodeId &&
+    prev.dragOverFolderId === next.dragOverFolderId &&
+    prev.onDragStart === next.onDragStart &&
+    prev.onDragOver === next.onDragOver &&
+    prev.onDragLeave === next.onDragLeave &&
+    prev.onDrop === next.onDrop &&
+    prev.onDragEnd === next.onDragEnd
+  );
+}
+
+export const TreeView = memo(TreeViewComponent, areTreeViewPropsEqual);

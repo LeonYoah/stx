@@ -270,7 +270,7 @@ func (s *Service) StartTaskScheduleRuntime(ctx context.Context) {
 }
 
 func (s *Service) triggerScheduledTasks(ctx context.Context, now time.Time) error {
-	tasks, err := s.repo.ListAllTasks(ctx)
+	tasks, err := s.repo.ListAllTaskMetadata(ctx)
 	if err != nil {
 		return err
 	}

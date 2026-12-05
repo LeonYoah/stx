@@ -215,7 +215,7 @@ func (r *Repository) DeleteEventsByClusterID(ctx context.Context, clusterID uint
 
 func (r *Repository) GetLatestEventByNodeID(ctx context.Context, nodeID uint) (*ProcessEvent, error) {
 	var event ProcessEvent
-	err := r.db.WithContext(ctx).Where("node_id = ?", nodeID).Order("created_at DESC").First(&event).Error
+	err := r.db.WithContext(ctx).Where("node_id = ?", nodeID).Order("created_at DESC").Take(&event).Error
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
 			return nil, nil
@@ -234,7 +234,7 @@ func (r *Repository) GetLatestEventByNodeIDAndTypes(ctx context.Context, nodeID 
 	err := r.db.WithContext(ctx).
 		Where("node_id = ? AND event_type IN ?", nodeID, eventTypes).
 		Order("created_at DESC, id DESC").
-		First(&event).Error
+		Take(&event).Error
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
 			return nil, nil
@@ -253,7 +253,7 @@ func (r *Repository) HasNodeEventAfter(ctx context.Context, nodeID uint, after t
 	err := r.db.WithContext(ctx).
 		Where("node_id = ? AND event_type IN ? AND created_at > ?", nodeID, eventTypes, timex.Bound(after)).
 		Order("created_at ASC").
-		First(&event).Error
+		Take(&event).Error
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
 			return false, nil, nil
@@ -286,7 +286,7 @@ func (r *Repository) GetLatestEventBySubject(ctx context.Context, clusterID, nod
 	err := r.db.WithContext(ctx).
 		Where("cluster_id = ? AND node_id = ? AND host_id = ? AND event_type IN ?", clusterID, nodeID, hostID, eventTypes).
 		Order("created_at DESC, id DESC").
-		First(&event).Error
+		Take(&event).Error
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
 			return nil, nil
@@ -308,7 +308,7 @@ func (r *Repository) GetLatestEventBySubjectWithProcess(ctx context.Context, clu
 	err := r.db.WithContext(ctx).
 		Where("cluster_id = ? AND node_id = ? AND host_id = ? AND process_name = ? AND event_type IN ?", clusterID, nodeID, hostID, trimmed, eventTypes).
 		Order("created_at DESC, id DESC").
-		First(&event).Error
+		Take(&event).Error
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
 			return nil, nil
@@ -316,6 +316,39 @@ func (r *Repository) GetLatestEventBySubjectWithProcess(ctx context.Context, clu
 		return nil, err
 	}
 	return &event, nil
+}
+
+func (r *Repository) ListLatestEventsByTypes(ctx context.Context, clusterID uint, eventTypes []ProcessEventType) ([]ProcessEvent, error) {
+	if clusterID == 0 || len(eventTypes) == 0 {
+		return nil, nil
+	}
+	var ids []uint
+	if err := r.db.WithContext(ctx).Raw(`
+		SELECT id
+		FROM (
+			SELECT id, ROW_NUMBER() OVER (
+				PARTITION BY cluster_id, node_id, host_id, process_name, event_type
+				ORDER BY created_at DESC, id DESC
+			) AS ranking
+			FROM process_events
+			WHERE cluster_id = ? AND event_type IN ?
+		) ranked
+		WHERE ranking = 1`, clusterID, eventTypes).Scan(&ids).Error; err != nil {
+		return nil, err
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	events := make([]ProcessEvent, 0, len(ids))
+	for start := 0; start < len(ids); start += 500 {
+		end := min(start+500, len(ids))
+		var batch []ProcessEvent
+		if err := r.db.WithContext(ctx).Where("id IN ?", ids[start:end]).Find(&batch).Error; err != nil {
+			return nil, err
+		}
+		events = append(events, batch...)
+	}
+	return events, nil
 }
 
 func (r *Repository) ListClusterEventsAfter(ctx context.Context, clusterIDs []uint, after time.Time, eventTypes []ProcessEventType) ([]ProcessEvent, error) {

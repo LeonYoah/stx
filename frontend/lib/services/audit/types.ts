@@ -164,6 +164,7 @@ export interface ListCommandLogsRequest {
   start_time?: string;
   /** Filter by end time (RFC3339 format) / 按结束时间过滤（RFC3339 格式） */
   end_time?: string;
+  lite?: number;
 }
 
 /**

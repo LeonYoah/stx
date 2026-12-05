@@ -272,9 +272,9 @@ type TaskTreeNode struct {
 	Mode                    TaskMode        `json:"mode"`
 	Status                  TaskStatus      `json:"status"`
 	ContentFormat           ContentFormat   `json:"content_format"`
-	Content                 string          `json:"content"`
+	Content                 string          `json:"content,omitempty"`
 	JobName                 string          `json:"job_name"`
-	Definition              JSONMap         `json:"definition"`
+	Definition              JSONMap         `json:"definition,omitempty"`
 	SortOrder               int             `json:"sort_order"`
 	CurrentVersion          int             `json:"current_version"`
 	ScheduleEnabled         bool            `json:"schedule_enabled,omitempty"`

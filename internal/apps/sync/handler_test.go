@@ -25,6 +25,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/LeonYoah/stx/internal/apps/audit"
@@ -33,6 +34,56 @@ import (
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 )
+
+func TestGetTaskTreeLiteOmitsEditorPayload(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	service := newTestSyncService(t)
+	ctx := context.Background()
+	folder, err := service.CreateTask(ctx, &CreateTaskRequest{NodeType: string(TaskNodeTypeFolder), Name: "lite_folder"}, 1)
+	if err != nil {
+		t.Fatalf("create folder: %v", err)
+	}
+	if _, err := service.CreateTask(ctx, &CreateTaskRequest{
+		ParentID:      &folder.ID,
+		NodeType:      string(TaskNodeTypeFile),
+		Name:          "lite_job.conf",
+		ContentFormat: string(ContentFormatHOCON),
+		Content:       "env { parallelism = 100 }",
+		Definition:    JSONMap{"custom_variables": map[string]interface{}{"password": "secret"}},
+	}, 1); err != nil {
+		t.Fatalf("create file: %v", err)
+	}
+
+	handler := NewHandler(service)
+	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		auth.SetUserToContext(c, &auth.User{ID: 1, Username: "admin", IsAdmin: true, IsActive: true})
+		c.Next()
+	})
+	router.GET("/api/v1/sync/tree", handler.GetTaskTree)
+
+	liteResp := httptest.NewRecorder()
+	router.ServeHTTP(liteResp, httptest.NewRequest(http.MethodGet, "/api/v1/sync/tree?lite=1", nil))
+	if liteResp.Code != http.StatusOK {
+		t.Fatalf("lite tree returned %d: %s", liteResp.Code, liteResp.Body.String())
+	}
+	liteBody := liteResp.Body.String()
+	if strings.Contains(liteBody, "parallelism = 100") || strings.Contains(liteBody, "custom_variables") {
+		t.Fatalf("lite tree leaks editor payload: %s", liteBody)
+	}
+	if !strings.Contains(liteBody, "lite_job.conf") {
+		t.Fatalf("lite tree must keep node metadata: %s", liteBody)
+	}
+
+	fullResp := httptest.NewRecorder()
+	router.ServeHTTP(fullResp, httptest.NewRequest(http.MethodGet, "/api/v1/sync/tree", nil))
+	if fullResp.Code != http.StatusOK {
+		t.Fatalf("full tree returned %d: %s", fullResp.Code, fullResp.Body.String())
+	}
+	if !strings.Contains(fullResp.Body.String(), "parallelism = 100") {
+		t.Fatalf("full tree must preserve content compatibility: %s", fullResp.Body.String())
+	}
+}
 
 func TestGetJobLogsRejectsLegacyLinesQuery(t *testing.T) {
 	gin.SetMode(gin.TestMode)

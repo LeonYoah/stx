@@ -48,6 +48,7 @@ type ListCommandLogsRequest struct {
 	Status      CommandStatus `json:"status" form:"status"`
 	StartTime   string        `json:"start_time" form:"start_time"`
 	EndTime     string        `json:"end_time" form:"end_time"`
+	Lite        bool          `json:"lite" form:"lite"`
 }
 
 type ListCommandLogsResponse struct {

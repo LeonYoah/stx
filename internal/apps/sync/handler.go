@@ -166,12 +166,27 @@ func (h *Handler) ListTasks(c *gin.Context) {
 }
 
 func (h *Handler) GetTaskTree(c *gin.Context) {
-	items, err := h.service.GetTaskTreeForActor(c.Request.Context(), currentExecutionActor(c))
+	lite := queryFlag(c, "lite")
+	items, err := h.service.GetTaskTreeForActorMode(c.Request.Context(), currentExecutionActor(c), lite)
 	if err != nil {
 		c.JSON(h.getStatusCodeForError(err), TaskTreeResponse{ErrorMsg: err.Error()})
 		return
 	}
+	if lite {
+		stripTaskTreeEditorPayload(items)
+	}
 	c.JSON(http.StatusOK, TaskTreeResponse{Data: &TaskTreeData{Items: sanitizeTaskTreeForResponse(items)}})
+}
+
+func stripTaskTreeEditorPayload(nodes []*TaskTreeNode) {
+	for _, node := range nodes {
+		if node == nil {
+			continue
+		}
+		node.Content = ""
+		node.Definition = nil
+		stripTaskTreeEditorPayload(node.Children)
+	}
 }
 
 func (h *Handler) GetTask(c *gin.Context) {

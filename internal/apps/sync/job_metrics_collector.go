@@ -42,7 +42,7 @@ func (s *Service) StartJobObservabilityCollector(ctx context.Context) {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				s.collectJobObservabilityMetrics(ctx)
+				s.collectJobObservabilityMetrics(withActiveJobSnapshot(ctx))
 			}
 		}
 	}()
@@ -55,7 +55,7 @@ func (s *Service) collectJobObservabilityMetrics(ctx context.Context) {
 	if s.repo == nil || s.engineClient == nil {
 		return
 	}
-	jobs, err := s.repo.ListNonTerminalJobInstances(ctx, 500)
+	jobs, err := s.listActiveJobInstances(ctx, 500)
 	if err != nil || len(jobs) == 0 {
 		return
 	}

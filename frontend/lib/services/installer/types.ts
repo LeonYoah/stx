@@ -363,19 +363,14 @@ export interface InstallationStatus {
 
 // ==================== Precheck Types 预检查类型 ====================
 
-/**
- * Precheck request options
- * 预检查请求选项
- */
 export interface PrecheckRequest {
+  cluster_id?: number;
   min_memory_mb?: number;
   min_cpu_cores?: number;
   min_disk_space_mb?: number;
   install_dir?: string;
   ports?: number[];
-  /** Node JDK directory; empty means auto detection / 节点 JDK 目录，空表示自动探测 */
   java_home?: string;
-  /** SeaTunnel target version for version-aware JDK checks (3.1.0+ requires Java 11) / 目标 SeaTunnel 版本，用于版本感知的 JDK 判定（3.1.0+ 要求 Java 11） */
   target_version?: string;
 }
 

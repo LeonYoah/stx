@@ -1244,6 +1244,21 @@ func (m *InstallerManager) executeStepVerify(params *InstallParams, reporter Pro
 
 func (m *InstallerManager) executeStepExtract(ctx context.Context, params *InstallParams, reporter ProgressReporter) error {
 	reporter.Report(InstallStepExtract, 0, "Extracting package...")
+	savedChecksum := readManagedInstallMarkerChecksum(params.InstallDir)
+	if savedChecksum != "" && hasExtractedInstallLayout(params.InstallDir) {
+		checksum := strings.ToLower(strings.TrimSpace(params.ExpectedChecksum))
+		if checksum == "" {
+			var err error
+			checksum, err = CalculateChecksum(params.PackagePath)
+			if err != nil {
+				return fmt.Errorf("%w: failed to calculate package checksum: %v", ErrExtractionFailed, err)
+			}
+		}
+		if checksum == savedChecksum {
+			reporter.Report(InstallStepExtract, 100, "Package already extracted")
+			return nil
+		}
+	}
 	if err := m.extractPackage(ctx, params.PackagePath, params.InstallDir, reporter); err != nil {
 		return err
 	}
@@ -2032,7 +2047,10 @@ func (m *InstallerManager) extractPackage(ctx context.Context, packagePath, dest
 	}
 	defer file.Close()
 
-	gzReader, err := gzip.NewReader(file)
+	hash := sha256.New()
+	teeReader := io.TeeReader(file, hash)
+
+	gzReader, err := gzip.NewReader(teeReader)
 	if err != nil {
 		return fmt.Errorf("%w: failed to create gzip reader: %v", ErrExtractionFailed, err)
 	}
@@ -2099,7 +2117,11 @@ func (m *InstallerManager) extractPackage(ctx context.Context, packagePath, dest
 		}
 	}
 
-	if err := WriteManagedInstallMarker(destDir); err != nil {
+	if _, err := io.Copy(io.Discard, teeReader); err != nil {
+		return fmt.Errorf("%w: failed to finish package checksum: %v", ErrExtractionFailed, err)
+	}
+	checksum := hex.EncodeToString(hash.Sum(nil))
+	if err := writeManagedInstallMarkerWithChecksum(destDir, checksum); err != nil {
 		return fmt.Errorf("%w: failed to write install marker: %v", ErrExtractionFailed, err)
 	}
 

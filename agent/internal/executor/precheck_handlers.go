@@ -219,8 +219,6 @@ func HandlePrecheckCommand(ctx context.Context, cmd *pb.CommandRequest, reporter
 	return CreateErrorResponse(cmd.CommandId, string(output)), nil
 }
 
-// handleCheckPort handles the check_port sub-command
-// handleCheckPort 处理 check_port 子命令
 func handleCheckPort(ctx context.Context, params map[string]string) (*PrecheckResult, error) {
 	portStr := params["port"]
 	if portStr == "" {
@@ -239,13 +237,33 @@ func handleCheckPort(ctx context.Context, params map[string]string) (*PrecheckRe
 	}
 
 	checkResult := installer.CheckPortListening(port)
+	details := map[string]string{
+		"port": portStr,
+	}
+
+	if checkResult.Success {
+		ownedKind := strings.TrimSpace(params["owned_kind"])
+		installDir := strings.TrimSpace(params["install_dir"])
+		if ownedKind != "" && installDir != "" {
+			owned := false
+			switch ownedKind {
+			case "seatunnel":
+				owned = installer.IsSeaTunnelPortOwnedByInstallDir(ctx, port, installDir, strings.TrimSpace(params["role"]))
+			case "java_proxy":
+				owned = installer.IsSTXJavaProxyOwnedByInstallDir(ctx, port, installDir)
+			}
+			if owned {
+				details["owned_by_install_dir"] = "true"
+				details["owned_kind"] = ownedKind
+				details["install_dir"] = installDir
+			}
+		}
+	}
 
 	return &PrecheckResult{
 		Success: checkResult.Success,
 		Message: checkResult.Message,
-		Details: map[string]string{
-			"port": portStr,
-		},
+		Details: details,
 	}, nil
 }
 

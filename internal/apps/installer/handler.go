@@ -639,6 +639,7 @@ func multipartFileSize(file *multipart.FileHeader) int64 {
 }
 
 type PrecheckRequest struct {
+	ClusterID      uint   `json:"cluster_id,omitempty"`
 	MinMemoryMB    int64  `json:"min_memory_mb"`
 	MinCPUCores    int    `json:"min_cpu_cores"`
 	MinDiskSpaceMB int64  `json:"min_disk_space_mb"`

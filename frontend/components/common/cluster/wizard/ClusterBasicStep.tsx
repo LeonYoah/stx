@@ -37,6 +37,7 @@ interface ClusterBasicStepProps {
   localPackages: PackageInfo[];
   packagesLoading: boolean;
   defaultVersion: string;
+  deploymentModeLocked?: boolean;
 }
 
 export function ClusterBasicStep({
@@ -46,6 +47,7 @@ export function ClusterBasicStep({
   localPackages,
   packagesLoading,
   defaultVersion,
+  deploymentModeLocked = false,
 }: ClusterBasicStepProps) {
   const t = useTranslations();
   const [codeTouched, setCodeTouched] = React.useState(Boolean(config.clusterCode));
@@ -135,10 +137,14 @@ export function ClusterBasicStep({
             </span>
             <RadioCards
               layout='grid'
+              disabled={deploymentModeLocked}
               value={config.deploymentMode}
-              onValueChange={(value) =>
-                updateConfig({deploymentMode: value as DeploymentMode})
-              }
+              onValueChange={(value) => {
+                if (deploymentModeLocked) {
+                  return;
+                }
+                updateConfig({deploymentMode: value as DeploymentMode});
+              }}
               options={[
                 {
                   value: DeploymentMode.HYBRID,

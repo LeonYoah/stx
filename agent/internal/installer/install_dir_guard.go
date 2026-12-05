@@ -26,8 +26,6 @@ import (
 
 const managedInstallMarkerFileName = ".stx-managed"
 
-// RemoveManagedInstallDir removes a SeaTunnel installation directory after validating
-// that the path is a STX-managed installation directory.
 func RemoveManagedInstallDir(installDir string) (string, error) {
 	clean, err := validateManagedInstallDir(installDir)
 	if err != nil {
@@ -40,14 +38,48 @@ func RemoveManagedInstallDir(installDir string) (string, error) {
 	return clean, nil
 }
 
-// WriteManagedInstallMarker writes a marker file so future cleanup can distinguish
-// SeaTunnel-managed directories from arbitrary host paths.
 func WriteManagedInstallMarker(installDir string) error {
+	return writeManagedInstallMarkerWithChecksum(installDir, "")
+}
+
+func writeManagedInstallMarkerWithChecksum(installDir, checksum string) error {
 	clean, err := normalizeInstallDirPath(installDir)
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(clean, managedInstallMarkerFileName), []byte("managed_by=stx-agent\n"), 0644)
+	content := "managed_by=stx-agent\n"
+	if checksum != "" {
+		content += "package_sha256=" + strings.ToLower(strings.TrimSpace(checksum)) + "\n"
+	}
+	return os.WriteFile(filepath.Join(clean, managedInstallMarkerFileName), []byte(content), 0644)
+}
+
+func readManagedInstallMarkerChecksum(installDir string) string {
+	content, err := os.ReadFile(filepath.Join(installDir, managedInstallMarkerFileName))
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(string(content), "\n") {
+		if value, ok := strings.CutPrefix(line, "package_sha256="); ok {
+			return strings.ToLower(strings.TrimSpace(value))
+		}
+	}
+	return ""
+}
+
+func hasExtractedInstallLayout(installDir string) bool {
+	requiredFiles := []string{
+		filepath.Join(installDir, "bin", "seatunnel-cluster.sh"),
+		filepath.Join(installDir, "config", "seatunnel.yaml"),
+	}
+	for _, path := range requiredFiles {
+		info, err := os.Stat(path)
+		if err != nil || info.IsDir() {
+			return false
+		}
+	}
+	libInfo, err := os.Stat(filepath.Join(installDir, "lib"))
+	return err == nil && libInfo.IsDir()
 }
 
 func validateManagedInstallDir(installDir string) (string, error) {

@@ -1075,7 +1075,7 @@ func (s *Service) StartEngineEventRuntime(ctx context.Context) {
 					_ = s.updateEventChannelStatsWithAlert(ctx, clusterID, nil, map[string]any{"expect_missed_at": now})
 				}
 			case <-cdcDelayTicker.C:
-				s.evaluateCDCDelayAlerts(ctx)
+				s.evaluateCDCDelayAlerts(withActiveJobSnapshot(ctx))
 			case <-purgeTicker.C:
 				if removed, err := s.repo.PurgeEngineEventsBefore(ctx, s.events.clock().Add(-engineEventRetention)); err != nil {
 					logger.WarnF(ctx, "[Sync] purge engine events failed: %v", err)

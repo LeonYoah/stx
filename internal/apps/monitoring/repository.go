@@ -30,18 +30,15 @@ import (
 	"github.com/LeonYoah/stx/internal/pkg/timex"
 )
 
-// AlertEventQueryFilter defines query options for alert events.
-// AlertEventQueryFilter 定义告警事件查询条件。
 type AlertEventQueryFilter struct {
-	ClusterID uint
-	StartTime *time.Time
-	EndTime   *time.Time
-	Page      int
-	PageSize  int
+	ClusterID  uint
+	StartTime  *time.Time
+	EndTime    *time.Time
+	Page       int
+	PageSize   int
+	FiringOnly bool
 }
 
-// AlertEventSource represents joined alert event rows from DB.
-// AlertEventSource 表示从 DB 联表查询出的告警事件记录。
 type AlertEventSource struct {
 	ID          uint                     `json:"id"`
 	ClusterID   uint                     `json:"cluster_id"`
@@ -59,52 +56,48 @@ type AlertEventSource struct {
 	IP          string                   `json:"ip"`
 }
 
-// RemoteAlertClusterStat represents aggregated remote alert counters per cluster.
-// RemoteAlertClusterStat 表示按集群聚合的远程告警计数。
 type RemoteAlertClusterStat struct {
 	ClusterID     string `json:"cluster_id"`
 	ActiveCount   int64  `json:"active_count"`
 	CriticalCount int64  `json:"critical_count"`
 }
 
-// Repository provides data access for monitoring center.
-// Repository 提供监控中心的数据访问能力。
 type Repository struct {
 	db *gorm.DB
 }
 
-// NewRepository creates a new monitoring repository.
-// NewRepository 创建监控中心仓库。
 func NewRepository(db *gorm.DB) *Repository {
 	return &Repository{db: db}
 }
 
-// ListCriticalEvents returns critical process events joined with host and cluster info.
-// ListCriticalEvents 返回关键进程事件（含主机和集群信息）。
 func (r *Repository) ListCriticalEvents(ctx context.Context, filter *AlertEventQueryFilter) ([]*AlertEventSource, int64, error) {
 	if filter == nil {
 		filter = &AlertEventQueryFilter{}
 	}
 
 	criticalTypes := alertableProcessEventTypes()
-
-	countQuery := r.db.WithContext(ctx).
-		Table("process_events").
-		Where("process_events.event_type IN ?", criticalTypes)
-
-	if filter.ClusterID > 0 {
-		countQuery = countQuery.Where("process_events.cluster_id = ?", filter.ClusterID)
-	}
-	if filter.StartTime != nil {
-		countQuery = countQuery.Where("process_events.created_at >= ?", timex.BoundPtr(filter.StartTime))
-	}
-	if filter.EndTime != nil {
-		countQuery = countQuery.Where("process_events.created_at <= ?", timex.BoundPtr(filter.EndTime))
-	}
-
+	paged := filter.Page > 0 && filter.PageSize > 0
 	var total int64
-	if err := countQuery.Count(&total).Error; err != nil {
-		return nil, 0, err
+	if paged {
+		countQuery := r.db.WithContext(ctx).
+			Table("process_events").
+			Where("process_events.event_type IN ?", criticalTypes)
+
+		if filter.ClusterID > 0 {
+			countQuery = countQuery.Where("process_events.cluster_id = ?", filter.ClusterID)
+		}
+		if filter.StartTime != nil {
+			countQuery = countQuery.Where("process_events.created_at >= ?", timex.BoundPtr(filter.StartTime))
+		}
+		if filter.EndTime != nil {
+			countQuery = countQuery.Where("process_events.created_at <= ?", timex.BoundPtr(filter.EndTime))
+		}
+		if filter.FiringOnly {
+			countQuery = applyFiringCriticalEventFilter(countQuery)
+		}
+		if err := countQuery.Count(&total).Error; err != nil {
+			return nil, 0, err
+		}
 	}
 
 	query := r.db.WithContext(ctx).
@@ -123,6 +116,9 @@ func (r *Repository) ListCriticalEvents(ctx context.Context, filter *AlertEventQ
 	if filter.EndTime != nil {
 		query = query.Where("process_events.created_at <= ?", timex.BoundPtr(filter.EndTime))
 	}
+	if filter.FiringOnly {
+		query = applyFiringCriticalEventFilter(query)
+	}
 
 	if filter.Page > 0 && filter.PageSize > 0 {
 		offset := (filter.Page - 1) * filter.PageSize
@@ -136,11 +132,74 @@ func (r *Repository) ListCriticalEvents(ctx context.Context, filter *AlertEventQ
 		return nil, 0, err
 	}
 
+	if !paged {
+		total = int64(len(rows))
+	}
 	return rows, total, nil
 }
 
-// GetEventStateByEventID returns state for one event. Nil if not found.
-// GetEventStateByEventID 返回单个事件状态，未找到返回 nil。
+func applyFiringCriticalEventFilter(query *gorm.DB) *gorm.DB {
+	return query.Where(`(
+		process_events.event_type IN (?, ?, ?) AND NOT EXISTS (
+			SELECT 1 FROM process_events recovery
+			WHERE recovery.node_id = process_events.node_id
+				AND recovery.event_type IN (?, ?, ?)
+				AND recovery.created_at > process_events.created_at
+		)
+	) OR (
+		process_events.event_type = ? AND process_events.node_id <> 0 AND NOT EXISTS (
+			SELECT 1 FROM process_events recovery
+			WHERE recovery.node_id = process_events.node_id
+				AND recovery.event_type = ?
+				AND recovery.created_at > process_events.created_at
+		)
+	) OR (
+		process_events.event_type = ? AND process_events.node_id = 0 AND process_events.process_name <> '' AND NOT EXISTS (
+			SELECT 1 FROM process_events recovery
+			WHERE recovery.cluster_id = process_events.cluster_id
+				AND recovery.node_id = 0
+				AND TRIM(recovery.process_name) = TRIM(process_events.process_name)
+				AND recovery.event_type = ?
+				AND recovery.created_at > process_events.created_at
+		)
+	) OR (
+		process_events.event_type = ? AND NOT EXISTS (
+			SELECT 1 FROM process_events recovery
+			WHERE recovery.cluster_id = process_events.cluster_id
+				AND recovery.node_id = process_events.node_id
+				AND recovery.host_id = process_events.host_id
+				AND recovery.event_type = ?
+				AND recovery.created_at > process_events.created_at
+		)
+	) OR (
+		process_events.event_type = ? AND NOT EXISTS (
+			SELECT 1 FROM process_events recovery
+			WHERE recovery.cluster_id = process_events.cluster_id
+				AND recovery.node_id = process_events.node_id
+				AND recovery.host_id = process_events.host_id
+				AND recovery.event_type = ?
+				AND recovery.created_at > process_events.created_at
+		)
+	) OR (
+		process_events.event_type = ? AND NOT EXISTS (
+			SELECT 1 FROM process_events recovery
+			WHERE recovery.cluster_id = process_events.cluster_id
+				AND recovery.node_id = process_events.node_id
+				AND recovery.host_id = process_events.host_id
+				AND recovery.event_type = ?
+				AND recovery.created_at > process_events.created_at
+		)
+	)`,
+		monitor.EventTypeCrashed, monitor.EventTypeRestartFailed, monitor.EventTypeRestartLimitReached,
+		monitor.EventTypeStarted, monitor.EventTypeRestarted, monitor.EventTypeNodeRecovered,
+		monitor.EventTypeNodeOffline, monitor.EventTypeNodeRecovered,
+		monitor.EventTypeNodeOffline, monitor.EventTypeNodeRecovered,
+		monitor.EventTypeAgentOffline, monitor.EventTypeAgentRecovered,
+		monitor.EventTypeMasterUnavailable, monitor.EventTypeMasterRecovered,
+		monitor.EventTypeWorkerInsufficient, monitor.EventTypeWorkerRecovered,
+	)
+}
+
 func (r *Repository) GetEventStateByEventID(ctx context.Context, eventID uint) (*AlertEventState, error) {
 	var state AlertEventState
 	err := r.db.WithContext(ctx).Where("event_id = ?", eventID).First(&state).Error
@@ -153,8 +212,6 @@ func (r *Repository) GetEventStateByEventID(ctx context.Context, eventID uint) (
 	return &state, nil
 }
 
-// SaveEventState creates or updates alert event state.
-// SaveEventState 创建或更新告警事件状态。
 func (r *Repository) SaveEventState(ctx context.Context, state *AlertEventState) error {
 	if state == nil {
 		return nil
@@ -174,8 +231,6 @@ func (r *Repository) SaveEventState(ctx context.Context, state *AlertEventState)
 		FirstOrCreate(&AlertEventState{EventID: state.EventID}).Error
 }
 
-// ListEventStatesByEventIDs returns states mapped by event_id.
-// ListEventStatesByEventIDs 根据事件 ID 列表返回状态映射。
 func (r *Repository) ListEventStatesByEventIDs(ctx context.Context, eventIDs []uint) (map[uint]*AlertEventState, error) {
 	result := make(map[uint]*AlertEventState)
 	if len(eventIDs) == 0 {
@@ -195,8 +250,6 @@ func (r *Repository) ListEventStatesByEventIDs(ctx context.Context, eventIDs []u
 	return result, nil
 }
 
-// ListNotificationChannels returns all notification channels.
-// ListNotificationChannels 返回全部通知渠道。
 func (r *Repository) ListNotificationChannels(ctx context.Context) ([]*NotificationChannel, error) {
 	var channels []*NotificationChannel
 	if err := r.db.WithContext(ctx).
@@ -207,8 +260,6 @@ func (r *Repository) ListNotificationChannels(ctx context.Context) ([]*Notificat
 	return channels, nil
 }
 
-// GetNotificationChannelByID returns one channel by ID.
-// GetNotificationChannelByID 根据 ID 返回单条通知渠道。
 func (r *Repository) GetNotificationChannelByID(ctx context.Context, id uint) (*NotificationChannel, error) {
 	var channel NotificationChannel
 	if err := r.db.WithContext(ctx).First(&channel, id).Error; err != nil {
@@ -217,26 +268,18 @@ func (r *Repository) GetNotificationChannelByID(ctx context.Context, id uint) (*
 	return &channel, nil
 }
 
-// CreateNotificationChannel creates a channel.
-// CreateNotificationChannel 创建通知渠道。
 func (r *Repository) CreateNotificationChannel(ctx context.Context, channel *NotificationChannel) error {
 	return r.db.WithContext(ctx).Select("*").Create(channel).Error
 }
 
-// SaveNotificationChannel updates a channel.
-// SaveNotificationChannel 更新通知渠道。
 func (r *Repository) SaveNotificationChannel(ctx context.Context, channel *NotificationChannel) error {
 	return r.db.WithContext(ctx).Save(channel).Error
 }
 
-// DeleteNotificationChannel deletes channel by ID.
-// DeleteNotificationChannel 根据 ID 删除通知渠道。
 func (r *Repository) DeleteNotificationChannel(ctx context.Context, id uint) error {
 	return r.db.WithContext(ctx).Delete(&NotificationChannel{}, id).Error
 }
 
-// UpsertRemoteAlert creates or updates one normalized remote alert record.
-// UpsertRemoteAlert 创建或更新一条标准化远程告警记录。
 func (r *Repository) UpsertRemoteAlert(ctx context.Context, record *RemoteAlertRecord) error {
 	if record == nil {
 		return nil
@@ -269,8 +312,6 @@ func (r *Repository) UpsertRemoteAlert(ctx context.Context, record *RemoteAlertR
 		Create(record).Error
 }
 
-// ListRemoteAlerts returns remote alert records with pagination and filters.
-// ListRemoteAlerts 返回远程告警记录列表（支持分页与过滤）。
 func (r *Repository) ListRemoteAlerts(ctx context.Context, filter *RemoteAlertFilter) ([]*RemoteAlertRecord, int64, error) {
 	if filter == nil {
 		filter = &RemoteAlertFilter{}
@@ -307,8 +348,6 @@ func (r *Repository) ListRemoteAlerts(ctx context.Context, filter *RemoteAlertFi
 	return rows, total, nil
 }
 
-// ListUnresolvedRemoteAlerts 返回指定集群里未恢复的远程告警（只取统计需要的列）。
-// ListUnresolvedRemoteAlerts returns unresolved remote alerts of the given clusters (only the columns counting needs).
 func (r *Repository) ListUnresolvedRemoteAlerts(ctx context.Context, clusterIDs []string) ([]*RemoteAlertRecord, error) {
 	if len(clusterIDs) == 0 {
 		return nil, nil
@@ -322,16 +361,6 @@ func (r *Repository) ListUnresolvedRemoteAlerts(ctx context.Context, clusterIDs 
 	return rows, err
 }
 
-// ResolveStaleRemoteAlertsByFingerprint 把同指纹、starts_at 不同的未恢复记录标记为已恢复。
-// 评估器重启或规则组重载会重置内存态，相同告警会以新 starts_at 重新上报；旧行若无人收编就会
-// 一直挂着 firing，造成重复实例与计数虚高。新的（指纹, starts_at）实例出现时，旧实例一律按
-// resolvedAt 收编为 resolved，同一指纹任意时刻只保留一个未恢复实例。
-// ResolveStaleRemoteAlertsByFingerprint marks unresolved records of the same fingerprint but a
-// different starts_at as resolved. Evaluator restarts or rule-group reloads reset in-memory state,
-// so the same alert is reported again with a fresh starts_at; without superseding, the old rows
-// would stay firing forever, duplicating instances and inflating counts. When a new
-// (fingerprint, starts_at) instance arrives, every older instance is folded into resolved at
-// resolvedAt, keeping at most one unresolved instance per fingerprint at any moment.
 func (r *Repository) ResolveStaleRemoteAlertsByFingerprint(ctx context.Context, fingerprint string, keepStartsAt int64, resolvedAt time.Time) error {
 	fingerprint = strings.TrimSpace(fingerprint)
 	if fingerprint == "" {

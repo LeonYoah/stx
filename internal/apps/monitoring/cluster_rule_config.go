@@ -29,11 +29,6 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-// ClusterRuleConfig 是某条集群级规则的全局配置行（monitoring_cluster_rule_configs），
-// 每规则至多一行；指针字段为 nil 表示沿用目录默认值。
-// ClusterRuleConfig is the global config row of one cluster rule
-// (monitoring_cluster_rule_configs), at most one row per rule; nil pointer fields inherit the
-// catalog default.
 type ClusterRuleConfig struct {
 	ID                  uint      `json:"id" gorm:"primaryKey;autoIncrement"`
 	RuleKey             string    `json:"rule_key" gorm:"size:120;not null;uniqueIndex"`
@@ -48,17 +43,10 @@ type ClusterRuleConfig struct {
 	UpdatedAt           time.Time `json:"updated_at" gorm:"autoUpdateTime"`
 }
 
-// TableName specifies the table name for ClusterRuleConfig.
-// TableName 指定 ClusterRuleConfig 表名。
 func (ClusterRuleConfig) TableName() string {
 	return "monitoring_cluster_rule_configs"
 }
 
-// ClusterRuleOverride 是某条集群级规则在单个集群上的例外配置
-// （monitoring_cluster_rule_overrides）；指针字段为 nil 表示继承上一层（全局配置或目录默认）。
-// ClusterRuleOverride is one cluster exception of a cluster rule
-// (monitoring_cluster_rule_overrides); nil pointer fields inherit the layer above (global
-// config or catalog default).
 type ClusterRuleOverride struct {
 	ID                  uint      `json:"id" gorm:"primaryKey;autoIncrement"`
 	RuleKey             string    `json:"rule_key" gorm:"size:120;not null;uniqueIndex:ux_monitoring_cluster_rule_override"`
@@ -74,17 +62,10 @@ type ClusterRuleOverride struct {
 	UpdatedAt           time.Time `json:"updated_at" gorm:"autoUpdateTime"`
 }
 
-// TableName specifies the table name for ClusterRuleOverride.
-// TableName 指定 ClusterRuleOverride 表名。
 func (ClusterRuleOverride) TableName() string {
 	return "monitoring_cluster_rule_overrides"
 }
 
-// AlertNotificationDefaults 是单行默认通知（monitoring_alert_notification_defaults）：
-// 通知方式为 "" / "default" 的集群级规则共用这份渠道、接收人、冷却与恢复开关。
-// AlertNotificationDefaults is the single-row default notification
-// (monitoring_alert_notification_defaults): cluster rules whose notify mode is "" / "default"
-// share these channels, receivers, cooldown and recovery switch.
 type AlertNotificationDefaults struct {
 	ID                  uint      `json:"id" gorm:"primaryKey;autoIncrement"`
 	ChannelIDsJSON      string    `json:"channel_ids_json" gorm:"type:text"`
@@ -94,15 +75,10 @@ type AlertNotificationDefaults struct {
 	UpdatedAt           time.Time `json:"updated_at" gorm:"autoUpdateTime"`
 }
 
-// TableName specifies the table name for AlertNotificationDefaults.
-// TableName 指定 AlertNotificationDefaults 表名。
 func (AlertNotificationDefaults) TableName() string {
 	return "monitoring_alert_notification_defaults"
 }
 
-// clusterRuleFields 是一层规则配置（全局行或集群例外行都可归约到它），指针字段为 nil 表示继承。
-// clusterRuleFields is one configuration layer (both the global row and a cluster override row
-// reduce to it); nil pointer fields mean inherit.
 type clusterRuleFields struct {
 	Enabled             *bool
 	Threshold           *float64
@@ -143,10 +119,6 @@ func (o *ClusterRuleOverride) fields() *clusterRuleFields {
 	}
 }
 
-// resolvedRuleConfig 是目录默认 → 全局配置 → 集群例外逐字段覆盖后的生效配置，
-// 所有判定与投递只读这个结构。
-// resolvedRuleConfig is the effective config after per-field layering of catalog default →
-// global config → cluster override; every evaluation and delivery path reads only this shape.
 type resolvedRuleConfig struct {
 	RuleKey         string
 	ClusterID       uint
@@ -162,8 +134,6 @@ type resolvedRuleConfig struct {
 	SendRecovery    bool
 }
 
-// clusterRuleCacheTTL 是解析结果的进程内缓存时长；测试可设为 0 关闭。
-// clusterRuleCacheTTL is the in-process cache TTL of resolved configs; tests may set it to 0.
 var clusterRuleCacheTTL = 3 * time.Second
 
 type clusterRuleCacheEntry struct {
@@ -171,9 +141,6 @@ type clusterRuleCacheEntry struct {
 	expiresAt time.Time
 }
 
-// clusterRuleLayers 一次装载三层配置，供单点解析与规则组构建共用。
-// clusterRuleLayers loads the three configuration layers at once, shared by single-point
-// resolution and managed rule-group building.
 type clusterRuleLayers struct {
 	globals   map[string]*clusterRuleFields
 	overrides map[string]map[uint]*clusterRuleFields
@@ -221,11 +188,9 @@ func sortUintSlice(values []uint) {
 	}
 }
 
-// GetClusterRuleConfig 返回一条规则的全局配置；不存在时返回 (nil, nil)。
-// GetClusterRuleConfig returns the global config row of one rule; (nil, nil) when absent.
 func (r *Repository) GetClusterRuleConfig(ctx context.Context, ruleKey string) (*ClusterRuleConfig, error) {
 	var row ClusterRuleConfig
-	err := r.db.WithContext(ctx).Where("rule_key = ?", strings.TrimSpace(ruleKey)).First(&row).Error
+	err := r.db.WithContext(ctx).Where("rule_key = ?", strings.TrimSpace(ruleKey)).Take(&row).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, nil
@@ -235,8 +200,6 @@ func (r *Repository) GetClusterRuleConfig(ctx context.Context, ruleKey string) (
 	return &row, nil
 }
 
-// ListClusterRuleConfigs 返回全部规则全局配置行。
-// ListClusterRuleConfigs returns every global rule config row.
 func (r *Repository) ListClusterRuleConfigs(ctx context.Context) ([]*ClusterRuleConfig, error) {
 	var rows []*ClusterRuleConfig
 	if err := r.db.WithContext(ctx).Order("id ASC").Find(&rows).Error; err != nil {
@@ -245,8 +208,6 @@ func (r *Repository) ListClusterRuleConfigs(ctx context.Context) ([]*ClusterRule
 	return rows, nil
 }
 
-// UpsertClusterRuleConfig 按 rule_key 幂等写入全局配置。
-// UpsertClusterRuleConfig upserts the global config row keyed by rule_key.
 func (r *Repository) UpsertClusterRuleConfig(ctx context.Context, row *ClusterRuleConfig) error {
 	if row == nil {
 		return fmt.Errorf("cluster rule config is required")
@@ -260,14 +221,10 @@ func (r *Repository) UpsertClusterRuleConfig(ctx context.Context, row *ClusterRu
 	}).Create(row).Error
 }
 
-// DeleteClusterRuleConfig 删除一条规则的全局配置（恢复目录默认）。
-// DeleteClusterRuleConfig removes the global config row of one rule (back to catalog defaults).
 func (r *Repository) DeleteClusterRuleConfig(ctx context.Context, ruleKey string) error {
 	return r.db.WithContext(ctx).Where("rule_key = ?", strings.TrimSpace(ruleKey)).Delete(&ClusterRuleConfig{}).Error
 }
 
-// GetClusterRuleOverride 返回某集群对一条规则的例外；不存在时返回 (nil, nil)。
-// GetClusterRuleOverride returns one cluster's override of a rule; (nil, nil) when absent.
 func (r *Repository) GetClusterRuleOverride(ctx context.Context, ruleKey string, clusterID uint) (*ClusterRuleOverride, error) {
 	var row ClusterRuleOverride
 	err := r.db.WithContext(ctx).
@@ -282,8 +239,6 @@ func (r *Repository) GetClusterRuleOverride(ctx context.Context, ruleKey string,
 	return &row, nil
 }
 
-// ListClusterRuleOverrides 返回一条规则的全部集群例外。
-// ListClusterRuleOverrides returns every cluster override of one rule.
 func (r *Repository) ListClusterRuleOverrides(ctx context.Context, ruleKey string) ([]*ClusterRuleOverride, error) {
 	var rows []*ClusterRuleOverride
 	if err := r.db.WithContext(ctx).
@@ -295,9 +250,6 @@ func (r *Repository) ListClusterRuleOverrides(ctx context.Context, ruleKey strin
 	return rows, nil
 }
 
-// ListAllClusterRuleOverrides 返回全部集群例外行（托管 TSDB 规则组构建用）。
-// ListAllClusterRuleOverrides returns every cluster override row (used by managed tsdb
-// rule-group builds).
 func (r *Repository) ListAllClusterRuleOverrides(ctx context.Context) ([]*ClusterRuleOverride, error) {
 	var rows []*ClusterRuleOverride
 	if err := r.db.WithContext(ctx).Order("rule_key ASC, cluster_id ASC").Find(&rows).Error; err != nil {
@@ -306,8 +258,6 @@ func (r *Repository) ListAllClusterRuleOverrides(ctx context.Context) ([]*Cluste
 	return rows, nil
 }
 
-// UpsertClusterRuleOverride 按 (rule_key, cluster_id) 幂等写入集群例外。
-// UpsertClusterRuleOverride upserts the override row keyed by (rule_key, cluster_id).
 func (r *Repository) UpsertClusterRuleOverride(ctx context.Context, row *ClusterRuleOverride) error {
 	if row == nil {
 		return fmt.Errorf("cluster rule override is required")
@@ -321,20 +271,15 @@ func (r *Repository) UpsertClusterRuleOverride(ctx context.Context, row *Cluster
 	}).Create(row).Error
 }
 
-// DeleteClusterRuleOverride 删除某集群对一条规则的例外。
-// DeleteClusterRuleOverride removes one cluster's override of a rule.
 func (r *Repository) DeleteClusterRuleOverride(ctx context.Context, ruleKey string, clusterID uint) error {
 	return r.db.WithContext(ctx).
 		Where("rule_key = ? AND cluster_id = ?", strings.TrimSpace(ruleKey), clusterID).
 		Delete(&ClusterRuleOverride{}).Error
 }
 
-// GetAlertNotificationDefaults 返回单行默认通知；未配置时返回 (nil, nil)。
-// GetAlertNotificationDefaults returns the single default-notification row; (nil, nil) when
-// unconfigured.
 func (r *Repository) GetAlertNotificationDefaults(ctx context.Context) (*AlertNotificationDefaults, error) {
 	var row AlertNotificationDefaults
-	err := r.db.WithContext(ctx).Order("id ASC").First(&row).Error
+	err := r.db.WithContext(ctx).Order("id ASC").Take(&row).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, nil
@@ -344,9 +289,6 @@ func (r *Repository) GetAlertNotificationDefaults(ctx context.Context) (*AlertNo
 	return &row, nil
 }
 
-// SaveAlertNotificationDefaults 写入单行默认通知（首行更新，否则创建）。
-// SaveAlertNotificationDefaults writes the single default-notification row (updates the first
-// row or creates one).
 func (r *Repository) SaveAlertNotificationDefaults(ctx context.Context, row *AlertNotificationDefaults) error {
 	if row == nil {
 		return fmt.Errorf("alert notification defaults are required")
@@ -363,9 +305,6 @@ func (r *Repository) SaveAlertNotificationDefaults(ctx context.Context, row *Ale
 	return r.db.WithContext(ctx).Save(row).Error
 }
 
-// loadClusterRuleLayers 一次读出三张表的当前内容；规则组构建必须直读（不走缓存），保证重建用的是最新写入。
-// loadClusterRuleLayers reads the three tables at once; rule-group builds must read directly
-// (bypassing the cache) so a rebuild sees the freshest writes.
 func (s *Service) loadClusterRuleLayers(ctx context.Context) (*clusterRuleLayers, error) {
 	layers := &clusterRuleLayers{
 		globals:   map[string]*clusterRuleFields{},
@@ -403,8 +342,6 @@ func (s *Service) loadClusterRuleLayers(ctx context.Context) (*clusterRuleLayers
 	return layers, nil
 }
 
-// resolveClusterRuleFromLayers 在已装载的三层配置上解析单条规则（不含缓存与 DB 读取）。
-// resolveClusterRuleFromLayers resolves one rule over already-loaded layers (no cache, no DB).
 func resolveClusterRuleFromLayers(def *ClusterRuleDefinition, layers *clusterRuleLayers, clusterID uint) *resolvedRuleConfig {
 	if def == nil {
 		return nil
@@ -442,11 +379,6 @@ func resolveClusterRuleFromLayers(def *ClusterRuleDefinition, layers *clusterRul
 	apply(layers.global(def.Key))
 	apply(layers.override(def.Key, clusterID))
 
-	// 通知方式整体成组覆盖：提供非空 notify_mode 的那一层同时接管渠道与接收人；
-	// 某层只写渠道不写 mode 不会改变生效方式。
-	// The notify mode takes over as a unit: the layer that provides a non-empty notify_mode also
-	// owns channels and receivers; a layer that only stores channel ids without a mode never
-	// changes the effective mode.
 	notifySource := layers.global(def.Key)
 	if override := layers.override(def.Key, clusterID); override != nil && override.NotifyMode != "" {
 		notifySource = override
@@ -471,18 +403,13 @@ func notifySourceMode(fields *clusterRuleFields) string {
 	return fields.NotifyMode
 }
 
-// resolveRuleNotification 按生效通知方式解析实际投递的渠道与接收人，并套用默认通知的冷却 / 恢复开关。
-// resolveRuleNotification resolves the actual delivery channels and receivers from the effective
-// notify mode, and applies the cooldown / recovery switches from the default notification.
 func resolveRuleNotification(cfg *resolvedRuleConfig, defaults *AlertNotificationDefaults) {
 	if cfg == nil {
 		return
 	}
 	switch cfg.NotifyMode {
 	case clusterRuleNotifyModeCustom:
-		// 渠道与接收人已在逐字段覆盖时取自提供 custom 的那一层，这里不动。
-		// Channels and receivers were already taken from the layer that provided custom; nothing
-		// to do here.
+
 	case clusterRuleNotifyModeNone:
 		cfg.ChannelIDs = nil
 		cfg.ReceiverUserIDs = nil
@@ -504,8 +431,6 @@ func resolveRuleNotification(cfg *resolvedRuleConfig, defaults *AlertNotificatio
 	}
 }
 
-// resolveRuleSeverity 归一化规则的生效级别（缺省 / 未知一律 warning）。
-// resolveRuleSeverity normalizes the effective rule severity (missing / unknown always warning).
 func resolveRuleSeverity(cfg *resolvedRuleConfig) AlertSeverity {
 	if cfg == nil {
 		return AlertSeverityWarning
@@ -513,9 +438,6 @@ func resolveRuleSeverity(cfg *resolvedRuleConfig) AlertSeverity {
 	return normalizeAlertPolicySeverity(cfg.Severity)
 }
 
-// deliversExternally 判断规则当前是否具备外投条件：启用 + critical + 生效通知里至少一条渠道。
-// deliversExternally reports whether the rule can deliver externally right now: enabled +
-// critical + at least one channel in the effective notification.
 func (c *resolvedRuleConfig) deliversExternally() bool {
 	if c == nil || !c.Enabled {
 		return false
@@ -523,13 +445,6 @@ func (c *resolvedRuleConfig) deliversExternally() bool {
 	return resolveRuleSeverity(c) == AlertSeverityCritical && len(c.ChannelIDs) > 0
 }
 
-// deliveryPolicy 把解析结果包装成 AlertPolicy 载体，复用既有投递缝（去重键、冷却提醒、
-// 静默 / 关闭、恢复前置、失败重试）。ID 恒为 0：NotificationDelivery.PolicyID 不再写入，
-// 策略执行统计的 ApplyAlertPolicyExecutionState 对 0 也是 no-op。
-// deliveryPolicy wraps the resolved config as an AlertPolicy carrier so the existing delivery
-// seam (dedupe keys, cooldown reminders, silence / close, recovery precondition, backoff
-// retry) is reused. ID is always 0: NotificationDelivery.PolicyID is no longer written and the
-// execution-stats ApplyAlertPolicyExecutionState is a no-op for 0.
 func (c *resolvedRuleConfig) deliveryPolicy() *AlertPolicy {
 	if c == nil {
 		return nil
@@ -555,9 +470,6 @@ func (c *resolvedRuleConfig) deliveryPolicy() *AlertPolicy {
 	}
 }
 
-// deliveryPolicies 把解析结果包装成投递策略切片；不外投（未启用 / warning / 无渠道）时为空。
-// deliveryPolicies wraps the resolved config as a delivery policy slice; empty when the rule
-// must not deliver externally (disabled / warning / no channel).
 func (c *resolvedRuleConfig) deliveryPolicies() []*AlertPolicy {
 	if !c.deliversExternally() {
 		return nil
@@ -572,11 +484,6 @@ func clusterRuleScopeClusterID(clusterID uint) string {
 	return strconv.FormatUint(uint64(clusterID), 10)
 }
 
-// ResolveClusterRule 是规则生效配置的唯一读取入口：目录默认 → 全局配置 → 集群例外逐字段覆盖，
-// 带短 TTL 进程内缓存；未知规则键返回 (nil, nil)。
-// ResolveClusterRule is the single read entry point of effective rule config: catalog default →
-// global config → cluster override merged field by field, backed by a short-TTL in-process
-// cache; unknown rule keys return (nil, nil).
 func (s *Service) ResolveClusterRule(ctx context.Context, ruleKey string, clusterID uint) (*resolvedRuleConfig, error) {
 	def := lookupClusterRuleDefinition(ruleKey)
 	if def == nil || s == nil || s.repo == nil {
@@ -627,11 +534,6 @@ func (s *Service) storeClusterRuleCache(cacheKey string, cfg *resolvedRuleConfig
 	}
 }
 
-// invalidateClusterRuleResolution 在配置写入后调用：清掉解析缓存，并触发 TSDB 托管规则组
-// 立即重建（复用评估器的 reloadCh，未启动时是空操作）。
-// invalidateClusterRuleResolution runs after config writes: it clears the resolution cache and
-// asks the managed tsdb rule group to rebuild immediately (reusing the evaluator reloadCh; a
-// no-op when the evaluator is not running).
 func (s *Service) invalidateClusterRuleResolution() {
 	if s == nil {
 		return
@@ -644,8 +546,6 @@ func (s *Service) invalidateClusterRuleResolution() {
 	}
 }
 
-// ensureClusterRuleCache 给 Service 初始化解析缓存（NewService 调用）。
-// ensureClusterRuleCache initialises the resolution cache on Service (called by NewService).
 func (s *Service) ensureClusterRuleCache() {
 	s.clusterRuleCacheMu.Lock()
 	defer s.clusterRuleCacheMu.Unlock()
@@ -654,9 +554,6 @@ func (s *Service) ensureClusterRuleCache() {
 	}
 }
 
-// SaveClusterRuleConfig 写入一条规则的全局配置（保存前校验 + 失效缓存 + 触发规则组重建）。
-// SaveClusterRuleConfig writes the global config of one rule (validated first, then the cache
-// is invalidated and the rule-group rebuild triggered).
 func (s *Service) SaveClusterRuleConfig(ctx context.Context, ruleKey string, fields *clusterRuleFields) (*ClusterRuleConfig, error) {
 	if err := s.validateClusterRuleSave(ctx, ruleKey, 0, fields); err != nil {
 		return nil, err
@@ -670,8 +567,6 @@ func (s *Service) SaveClusterRuleConfig(ctx context.Context, ruleKey string, fie
 	return s.repo.GetClusterRuleConfig(ctx, row.RuleKey)
 }
 
-// DeleteClusterRuleConfig 删除一条规则的全局配置，恢复目录默认。
-// DeleteClusterRuleConfig removes the global config of one rule, restoring catalog defaults.
 func (s *Service) DeleteClusterRuleConfig(ctx context.Context, ruleKey string) error {
 	if lookupClusterRuleDefinition(ruleKey) == nil {
 		return ErrClusterRuleNotFound
@@ -683,8 +578,6 @@ func (s *Service) DeleteClusterRuleConfig(ctx context.Context, ruleKey string) e
 	return nil
 }
 
-// SaveClusterRuleOverride 写入某集群对一条规则的例外配置。
-// SaveClusterRuleOverride writes one cluster's override of a rule.
 func (s *Service) SaveClusterRuleOverride(ctx context.Context, ruleKey string, clusterID uint, fields *clusterRuleFields) (*ClusterRuleOverride, error) {
 	if clusterID == 0 {
 		return nil, fmt.Errorf("cluster id is required")
@@ -701,8 +594,6 @@ func (s *Service) SaveClusterRuleOverride(ctx context.Context, ruleKey string, c
 	return s.repo.GetClusterRuleOverride(ctx, row.RuleKey, row.ClusterID)
 }
 
-// DeleteClusterRuleOverride 删除某集群对一条规则的例外。
-// DeleteClusterRuleOverride removes one cluster's override of a rule.
 func (s *Service) DeleteClusterRuleOverride(ctx context.Context, ruleKey string, clusterID uint) error {
 	if lookupClusterRuleDefinition(ruleKey) == nil {
 		return ErrClusterRuleNotFound
@@ -714,9 +605,6 @@ func (s *Service) DeleteClusterRuleOverride(ctx context.Context, ruleKey string,
 	return nil
 }
 
-// SaveAlertNotificationDefaults 写入默认通知（渠道严格校验：存在、启用、邮件有可达接收人）。
-// SaveAlertNotificationDefaults writes the default notification (channels are strictly
-// validated: exist, enabled, email channels reachable).
 func (s *Service) SaveAlertNotificationDefaults(ctx context.Context, channelIDs []uint, receiverUserIDs []uint64, cooldownMinutes int, sendRecovery bool) (*AlertNotificationDefaults, error) {
 	if s == nil || s.repo == nil {
 		return nil, fmt.Errorf("monitoring repository is not configured")
@@ -775,13 +663,6 @@ func applyClusterRuleFieldsToOverride(row *ClusterRuleOverride, fields *clusterR
 	row.ReceiverUserIDsJSON = fields.ReceiverUserIDsJSON
 }
 
-// validateClusterRuleSave 保存前校验：字段值域 + critical 时生效通知必须至少有一个启用的
-// 外部渠道且邮件渠道有可达接收人（含例外层）。candidate 按所在层（clusterID==0 为全局）
-// 叠在现有配置上模拟生效结果。
-// validateClusterRuleSave validates a pending write: field value ranges plus, for a critical
-// effective severity, the effective notification must hold at least one enabled external
-// channel with reachable email recipients (exception layer included). The candidate is layered
-// at its own level (clusterID==0 is global) over the stored config to simulate the outcome.
 func (s *Service) validateClusterRuleSave(ctx context.Context, ruleKey string, clusterID uint, candidate *clusterRuleFields) error {
 	def := lookupClusterRuleDefinition(ruleKey)
 	if def == nil {
@@ -822,9 +703,7 @@ func (s *Service) validateClusterRuleSave(ctx context.Context, ruleKey string, c
 	candidateChannelIDs := unmarshalAlertPolicyChannelIDs(candidate.ChannelIDsJSON)
 	candidateReceiverIDs := unmarshalAlertPolicyReceiverUserIDs(candidate.ReceiverUserIDsJSON)
 	if strings.TrimSpace(candidate.NotifyMode) == clusterRuleNotifyModeCustom {
-		// 自定义通知：所选渠道逐条校验存在且启用，邮件渠道要有可达接收人（规则接收人或渠道收件人）。
-		// Custom notification: every selected channel must exist and be enabled, and each email
-		// channel must reach somebody (rule receivers or channel recipients).
+
 		if _, err := validateAlertChannelSelection(ctx, s.repo, candidateChannelIDs, len(candidateReceiverIDs) > 0,
 			ErrAlertPolicyNotificationChannelNotFound, ErrClusterRuleChannelDisabled, ErrClusterRuleEmailRecipientMissing); err != nil {
 			return err
@@ -834,9 +713,6 @@ func (s *Service) validateClusterRuleSave(ctx context.Context, ruleKey string, c
 		}
 	}
 
-	// 把候选层叠加到现有配置上，模拟保存后的生效结果再做 critical 不变式校验。
-	// Layer the candidate over the stored config to simulate the post-save outcome before the
-	// critical invariant check.
 	layers, err := s.loadClusterRuleLayers(ctx)
 	if err != nil {
 		return err
@@ -858,11 +734,7 @@ func (s *Service) validateClusterRuleSave(ctx context.Context, ruleKey string, c
 	if clusterID != 0 {
 		return nil
 	}
-	// 全局保存会把未覆盖 severity 的例外一起推成 critical；逐条复算例外的生效结果，
-	// 任何一个不满足 critical 不变式都拒绝整次写入，避免保存后遗留不可外投的 critical 规则。
-	// A global save also pushes overrides that don't pin severity into critical; re-resolve
-	// every stored override and reject the write when any of them violates the critical
-	// invariant, so no unreachable critical rule is left behind.
+
 	for _, overrideClusterID := range layers.overrideClusterIDs(def.Key) {
 		overrideEffective := resolveClusterRuleFromLayers(def, layers, overrideClusterID)
 		if resolveRuleSeverity(overrideEffective) != AlertSeverityCritical {
@@ -875,11 +747,6 @@ func (s *Service) validateClusterRuleSave(ctx context.Context, ruleKey string, c
 	return nil
 }
 
-// validateClusterRuleEffectiveNotification 校验 critical 规则的生效通知：至少有一个启用的
-// 外部渠道，且每个启用的邮件渠道有可达接收人（配置接收人或渠道自带收件人）。
-// validateClusterRuleEffectiveNotification checks the effective notification of a critical
-// rule: at least one enabled external channel, and every enabled email channel reachable
-// (configured receivers or channel-level recipients).
 func (s *Service) validateClusterRuleEffectiveNotification(ctx context.Context, channelIDs []uint, receiverUserIDs []uint64) error {
 	hasExternal := false
 	for _, channelID := range normalizeAlertPolicyChannelIDs(channelIDs) {

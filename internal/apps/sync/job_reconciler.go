@@ -61,7 +61,7 @@ func (s *Service) StartJobReconciler(ctx context.Context) {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				_ = s.reconcileActiveJobs(ctx)
+				_ = s.reconcileActiveJobs(withActiveJobSnapshot(ctx))
 			case <-fastTicker.C:
 				if s.hasDueFastReconcileAppJobs(s.appFastReconcile.clock()) {
 					_ = s.reconcileYoungApplicationJobs(ctx)
@@ -142,7 +142,7 @@ func (s *Service) reconcileYoungApplicationJobs(ctx context.Context) error {
 
 func (s *Service) reconcileActiveJobs(ctx context.Context) error {
 	s.backfillFailedJobErrors(ctx, time.Now())
-	jobs, err := s.repo.ListNonTerminalJobInstances(ctx, 500)
+	jobs, err := s.listActiveJobInstances(ctx, 500)
 	if err != nil {
 		return err
 	}

@@ -92,6 +92,60 @@ type availabilityPendingKey struct {
 	ProcessName string
 }
 
+type availabilityLatestEventIndex struct {
+	items []monitor.ProcessEvent
+}
+
+func availabilityEventTypePairs() []monitor.ProcessEventType {
+	seen := map[monitor.ProcessEventType]struct{}{}
+	out := make([]monitor.ProcessEventType, 0, len(availabilityRuleEventTypes)*2)
+	for _, pair := range availabilityRuleEventTypes {
+		for _, eventType := range pair {
+			if _, ok := seen[eventType]; ok {
+				continue
+			}
+			seen[eventType] = struct{}{}
+			out = append(out, eventType)
+		}
+	}
+	return out
+}
+
+func (s *Service) loadAvailabilityLatestEvents(ctx context.Context, clusterID uint) (*availabilityLatestEventIndex, error) {
+	if s == nil || s.monitorService == nil {
+		return &availabilityLatestEventIndex{}, nil
+	}
+	items, err := s.monitorService.ListLatestEventsByTypes(ctx, clusterID, availabilityEventTypePairs())
+	if err != nil {
+		return nil, err
+	}
+	return &availabilityLatestEventIndex{items: items}, nil
+}
+
+func (idx *availabilityLatestEventIndex) latest(subject availabilityPendingKey, types [2]monitor.ProcessEventType) *monitor.ProcessEvent {
+	if idx == nil {
+		return nil
+	}
+	processName := strings.TrimSpace(subject.ProcessName)
+	var latest *monitor.ProcessEvent
+	for i := range idx.items {
+		event := &idx.items[i]
+		if event.ClusterID != subject.ClusterID || event.NodeID != subject.NodeID || event.HostID != subject.HostID {
+			continue
+		}
+		if event.EventType != types[0] && event.EventType != types[1] {
+			continue
+		}
+		if processName != "" && strings.TrimSpace(event.ProcessName) != processName {
+			continue
+		}
+		if latest == nil || event.CreatedAt.After(latest.CreatedAt) || (event.CreatedAt.Equal(latest.CreatedAt) && event.ID > latest.ID) {
+			latest = event
+		}
+	}
+	return latest
+}
+
 type availabilityEvaluator struct {
 	mu      sync.Mutex
 	pending map[availabilityPendingKey]time.Time
@@ -577,6 +631,11 @@ func (s *Service) evaluateK8sClusterAvailability(
 		hostID = *item.K8sHostID
 	}
 
+	latestEvents, err := s.loadAvailabilityLatestEvents(ctx, item.ID)
+	if err != nil {
+		return err
+	}
+
 	var evalErrs []error
 	rules := map[string]*resolvedRuleConfig{}
 	for _, key := range []string{AlertRuleKeyNodeOffline, clusterRuleKeyMasterUnavailable, clusterRuleKeyWorkerInsufficient} {
@@ -634,7 +693,7 @@ func (s *Service) evaluateK8sClusterAvailability(
 			"is_online":       strconv.FormatBool(pod.Ready),
 			"evaluation_mode": availabilityEvaluationMode,
 		}
-		if obsErr := s.observeAvailabilitySubject(ctx, subject, unhealthy, rules[AlertRuleKeyNodeOffline], event, details, now); obsErr != nil {
+		if obsErr := s.observeAvailabilitySubject(ctx, subject, unhealthy, latestEvents, rules[AlertRuleKeyNodeOffline], event, details, now); obsErr != nil {
 			evalErrs = append(evalErrs, obsErr)
 		}
 
@@ -676,7 +735,7 @@ func (s *Service) evaluateK8sClusterAvailability(
 			"unhealthy_nodes":  strings.Join(unhealthyMasterNames, ","),
 			"evaluation_mode":  availabilityEvaluationMode,
 		}
-		if obsErr := s.observeAvailabilitySubject(ctx, subject, healthyMasters == 0, rules[clusterRuleKeyMasterUnavailable], event, details, now); obsErr != nil {
+		if obsErr := s.observeAvailabilitySubject(ctx, subject, healthyMasters == 0, latestEvents, rules[clusterRuleKeyMasterUnavailable], event, details, now); obsErr != nil {
 			evalErrs = append(evalErrs, obsErr)
 		}
 	}
@@ -696,7 +755,7 @@ func (s *Service) evaluateK8sClusterAvailability(
 			"threshold":        strconv.FormatFloat(threshold, 'f', -1, 64),
 			"evaluation_mode":  availabilityEvaluationMode,
 		}
-		if obsErr := s.observeAvailabilitySubject(ctx, subject, float64(healthyWorkers) < threshold, rules[clusterRuleKeyWorkerInsufficient], event, details, now); obsErr != nil {
+		if obsErr := s.observeAvailabilitySubject(ctx, subject, float64(healthyWorkers) < threshold, latestEvents, rules[clusterRuleKeyWorkerInsufficient], event, details, now); obsErr != nil {
 			evalErrs = append(evalErrs, obsErr)
 		}
 	}
@@ -756,6 +815,11 @@ func (s *Service) evaluateClusterAvailability(
 		reasonsByNode[node.ID] = availabilityNodeOfflineReasons(node, signals)
 	}
 
+	latestEvents, err := s.loadAvailabilityLatestEvents(ctx, item.ID)
+	if err != nil {
+		return err
+	}
+
 	var evalErrs []error
 	rules := map[string]*resolvedRuleConfig{}
 	for _, key := range []string{AlertRuleKeyNodeOffline, clusterRuleKeyAgentOffline, clusterRuleKeyMasterUnavailable, clusterRuleKeyWorkerInsufficient} {
@@ -791,16 +855,16 @@ func (s *Service) evaluateClusterAvailability(
 			"process_pid":     strconv.Itoa(node.ProcessPID),
 			"evaluation_mode": availabilityEvaluationMode,
 		}
-		if err := s.observeAvailabilitySubject(ctx, subject, len(reasons) > 0, rules[AlertRuleKeyNodeOffline], event, details, now); err != nil {
+		if err := s.observeAvailabilitySubject(ctx, subject, len(reasons) > 0, latestEvents, rules[AlertRuleKeyNodeOffline], event, details, now); err != nil {
 			evalErrs = append(evalErrs, err)
 		}
 	}
 
 	if item.Capabilities().SupportsAgentMonitorConfig {
-		s.evaluateAgentOfflineSubjects(ctx, item, evalNodes, rules[clusterRuleKeyAgentOffline], seen, now, &evalErrs)
+		s.evaluateAgentOfflineSubjects(ctx, item, evalNodes, latestEvents, rules[clusterRuleKeyAgentOffline], seen, now, &evalErrs)
 	}
-	s.evaluateMasterUnavailableSubject(ctx, item, evalNodes, reasonsByNode, rules[clusterRuleKeyMasterUnavailable], seen, now, &evalErrs)
-	s.evaluateWorkerInsufficientSubject(ctx, item, evalNodes, reasonsByNode, rules[clusterRuleKeyWorkerInsufficient], seen, now, &evalErrs)
+	s.evaluateMasterUnavailableSubject(ctx, item, evalNodes, reasonsByNode, latestEvents, rules[clusterRuleKeyMasterUnavailable], seen, now, &evalErrs)
+	s.evaluateWorkerInsufficientSubject(ctx, item, evalNodes, reasonsByNode, latestEvents, rules[clusterRuleKeyWorkerInsufficient], seen, now, &evalErrs)
 	return errors.Join(evalErrs...)
 }
 
@@ -808,6 +872,7 @@ func (s *Service) evaluateAgentOfflineSubjects(
 	ctx context.Context,
 	item *cluster.Cluster,
 	evalNodes []*cluster.NodeInfo,
+	latestEvents *availabilityLatestEventIndex,
 	rule *resolvedRuleConfig,
 	seen map[availabilityPendingKey]struct{},
 	now time.Time,
@@ -846,7 +911,7 @@ func (s *Service) evaluateAgentOfflineSubjects(
 			"nodes":           strings.Join(names, ","),
 			"evaluation_mode": availabilityEvaluationMode,
 		}
-		if err := s.observeAvailabilitySubject(ctx, subject, offline, rule, event, details, now); err != nil {
+		if err := s.observeAvailabilitySubject(ctx, subject, offline, latestEvents, rule, event, details, now); err != nil {
 			*evalErrs = append(*evalErrs, err)
 		}
 	}
@@ -857,6 +922,7 @@ func (s *Service) evaluateMasterUnavailableSubject(
 	item *cluster.Cluster,
 	evalNodes []*cluster.NodeInfo,
 	reasonsByNode map[uint][]string,
+	latestEvents *availabilityLatestEventIndex,
 	rule *resolvedRuleConfig,
 	seen map[availabilityPendingKey]struct{},
 	now time.Time,
@@ -891,7 +957,7 @@ func (s *Service) evaluateMasterUnavailableSubject(
 		"unhealthy_nodes":  strings.Join(unhealthyNames, ","),
 		"evaluation_mode":  availabilityEvaluationMode,
 	}
-	if err := s.observeAvailabilitySubject(ctx, subject, healthy == 0, rule, event, details, now); err != nil {
+	if err := s.observeAvailabilitySubject(ctx, subject, healthy == 0, latestEvents, rule, event, details, now); err != nil {
 		*evalErrs = append(*evalErrs, err)
 	}
 }
@@ -901,6 +967,7 @@ func (s *Service) evaluateWorkerInsufficientSubject(
 	item *cluster.Cluster,
 	evalNodes []*cluster.NodeInfo,
 	reasonsByNode map[uint][]string,
+	latestEvents *availabilityLatestEventIndex,
 	rule *resolvedRuleConfig,
 	seen map[availabilityPendingKey]struct{},
 	now time.Time,
@@ -934,7 +1001,7 @@ func (s *Service) evaluateWorkerInsufficientSubject(
 		"threshold":        strconv.FormatFloat(threshold, 'f', -1, 64),
 		"evaluation_mode":  availabilityEvaluationMode,
 	}
-	if err := s.observeAvailabilitySubject(ctx, subject, float64(healthy) < threshold, rule, event, details, now); err != nil {
+	if err := s.observeAvailabilitySubject(ctx, subject, float64(healthy) < threshold, latestEvents, rule, event, details, now); err != nil {
 		*evalErrs = append(*evalErrs, err)
 	}
 }
@@ -943,6 +1010,7 @@ func (s *Service) observeAvailabilitySubject(
 	ctx context.Context,
 	subject availabilityPendingKey,
 	unhealthy bool,
+	latestEvents *availabilityLatestEventIndex,
 	rule *resolvedRuleConfig,
 	firingEvent *monitor.ProcessEvent,
 	details map[string]string,
@@ -958,24 +1026,7 @@ func (s *Service) observeAvailabilitySubject(
 		return nil
 	}
 
-	var (
-		latest *monitor.ProcessEvent
-		err    error
-	)
-	if strings.TrimSpace(subject.ProcessName) != "" {
-		latest, err = s.monitorService.GetLatestSubjectEventByTypesAndProcess(
-			ctx, subject.ClusterID, subject.NodeID, subject.HostID, subject.ProcessName,
-			[]monitor.ProcessEventType{types[0], types[1]},
-		)
-	} else {
-		latest, err = s.monitorService.GetLatestSubjectEventByTypes(
-			ctx, subject.ClusterID, subject.NodeID, subject.HostID,
-			[]monitor.ProcessEventType{types[0], types[1]},
-		)
-	}
-	if err != nil {
-		return err
-	}
+	latest := latestEvents.latest(subject, types)
 	active := latest != nil && latest.EventType == types[0]
 
 	if !unhealthy {

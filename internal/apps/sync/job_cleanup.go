@@ -233,7 +233,7 @@ func parseTaskJobCleanup(definition JSONMap) (string, jobCleanupPolicy) {
 
 func (r *Repository) GetJobCleanupSettings(ctx context.Context) (*JobCleanupSettings, error) {
 	var row JobCleanupSettings
-	err := r.db.WithContext(ctx).Order("id ASC").First(&row).Error
+	err := r.db.WithContext(ctx).Order("id ASC").Take(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return defaultJobCleanupSettings(), nil
 	}

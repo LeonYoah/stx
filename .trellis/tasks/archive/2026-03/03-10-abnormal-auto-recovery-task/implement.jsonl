@@ -1,5 +1,0 @@
-{"file": ".trellis/workflow.md", "reason": "Project workflow and conventions"}
-{"file": ".trellis/spec/backend/index.md", "reason": "Backend development guide"}
-{"file": ".trellis/spec/frontend/index.md", "reason": "Frontend development guide"}
-{"file": "docs/st-upgrade-mvp-design.md", "reason": "Existing step/log visualization design for upgrade tasks"}
-{"file": "docs/observability-remote-design.md", "reason": "Existing observability integration boundaries and product context"}

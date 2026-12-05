@@ -1,4 +1,0 @@
-{"file": ".trellis/spec/guides/deployment-mode-model.md", "reason": "核查双端 Proxy 跟升、jar-sha256 注解与 replicas=0 停用态保护契约"}
-{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "核查零普通代码注释、License 头与代码质量标准"}
-{"file": ".trellis/spec/backend/error-handling.md", "reason": "核查单集群对账失败不中断全局及 rollout-agents 返回码契约"}
-{"file": ".trellis/spec/infra/packaging-and-install.md", "reason": "核查 release 资产 SHA256 与镜像/主机目录布局"}

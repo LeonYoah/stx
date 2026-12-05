@@ -24,6 +24,9 @@ window.EventTarget.prototype.dispatchEvent = function dispatchEvent(
   event: Event,
 ) {
   const ownerDocument = (this as Partial<Node>).ownerDocument;
+  if (ownerDocument && ownerDocument !== document) {
+    return true;
+  }
   const targetWindow = ownerDocument ? ownerDocument.defaultView : window;
   if (!targetWindow) {
     return true;

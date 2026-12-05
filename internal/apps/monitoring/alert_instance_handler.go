@@ -26,11 +26,10 @@ import (
 	"time"
 
 	"github.com/LeonYoah/stx/internal/apps/auth"
+	"github.com/LeonYoah/stx/internal/pkg/httpx"
 	"github.com/gin-gonic/gin"
 )
 
-// ListAlertInstances handles GET /api/v1/monitoring/alert-instances.
-// ListAlertInstances 处理统一告警实例列表查询接口。
 func (h *Handler) ListAlertInstances(c *gin.Context) {
 	filter := &AlertInstanceFilter{}
 
@@ -134,8 +133,6 @@ func (h *Handler) ListAlertInstances(c *gin.Context) {
 	c.JSON(http.StatusOK, Response{Data: data})
 }
 
-// AcknowledgeAlertInstance handles POST /api/v1/monitoring/alert-instances/:id/ack.
-// AcknowledgeAlertInstance 处理统一告警实例确认接口。
 func (h *Handler) AcknowledgeAlertInstance(c *gin.Context) {
 	alertID := strings.TrimSpace(c.Param("id"))
 	if alertID == "" {
@@ -145,7 +142,7 @@ func (h *Handler) AcknowledgeAlertInstance(c *gin.Context) {
 
 	req := &AcknowledgeAlertRequest{}
 	if err := c.ShouldBindJSON(req); err != nil && !errors.Is(err, io.EOF) {
-		c.JSON(http.StatusBadRequest, Response{ErrorMsg: "invalid request body: " + err.Error()})
+		c.JSON(http.StatusBadRequest, Response{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 
@@ -162,8 +159,6 @@ func (h *Handler) AcknowledgeAlertInstance(c *gin.Context) {
 	c.JSON(http.StatusOK, Response{Data: data})
 }
 
-// SilenceAlertInstance handles POST /api/v1/monitoring/alert-instances/:id/silence.
-// SilenceAlertInstance 处理统一告警实例静默接口。
 func (h *Handler) SilenceAlertInstance(c *gin.Context) {
 	alertID := strings.TrimSpace(c.Param("id"))
 	if alertID == "" {
@@ -173,7 +168,7 @@ func (h *Handler) SilenceAlertInstance(c *gin.Context) {
 
 	req := &SilenceAlertRequest{}
 	if err := c.ShouldBindJSON(req); err != nil {
-		c.JSON(http.StatusBadRequest, Response{ErrorMsg: "invalid request body: " + err.Error()})
+		c.JSON(http.StatusBadRequest, Response{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	if err := req.Validate(); err != nil {
@@ -194,8 +189,6 @@ func (h *Handler) SilenceAlertInstance(c *gin.Context) {
 	c.JSON(http.StatusOK, Response{Data: data})
 }
 
-// CloseAlertInstance handles POST /api/v1/monitoring/alert-instances/:id/close.
-// CloseAlertInstance 处理统一告警实例关闭接口。
 func (h *Handler) CloseAlertInstance(c *gin.Context) {
 	alertID := strings.TrimSpace(c.Param("id"))
 	if alertID == "" {
@@ -205,7 +198,7 @@ func (h *Handler) CloseAlertInstance(c *gin.Context) {
 
 	req := &AcknowledgeAlertRequest{}
 	if err := c.ShouldBindJSON(req); err != nil && !errors.Is(err, io.EOF) {
-		c.JSON(http.StatusBadRequest, Response{ErrorMsg: "invalid request body: " + err.Error()})
+		c.JSON(http.StatusBadRequest, Response{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 

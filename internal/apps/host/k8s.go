@@ -32,6 +32,7 @@ import (
 	"github.com/LeonYoah/stx/internal/apps/audit"
 	"github.com/LeonYoah/stx/internal/apps/auth"
 	"github.com/LeonYoah/stx/internal/logger"
+	"github.com/LeonYoah/stx/internal/pkg/httpx"
 	"github.com/LeonYoah/stx/internal/pkg/k8s"
 	"github.com/LeonYoah/stx/internal/utils/secretbox"
 )
@@ -206,7 +207,7 @@ func (h *Handler) TestK8sConnection(c *gin.Context) {
 func (h *Handler) TestK8sDraftConnection(c *gin.Context) {
 	var req K8sDraftTestRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error_msg": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error_msg": httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	mgr, err := h.buildK8sManager()
@@ -319,7 +320,7 @@ func (h *Handler) TestK8sDraftConnection(c *gin.Context) {
 func (h *Handler) InspectK8sKubeconfig(c *gin.Context) {
 	var req InspectK8sKubeconfigRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error_msg": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error_msg": httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	res := k8s.InspectKubeconfig(req.Kubeconfig, req.Context)

@@ -27,13 +27,14 @@ package cmd
 import (
 	"context"
 	"fmt"
-	"log"
 
 	"github.com/LeonYoah/stx/internal/config"
 	"github.com/LeonYoah/stx/internal/db/migrator"
+	"github.com/LeonYoah/stx/internal/logger"
 	"github.com/LeonYoah/stx/internal/pkg/layoutheal"
 	"github.com/LeonYoah/stx/internal/router"
 	"github.com/spf13/cobra"
+	"go.uber.org/zap"
 )
 
 func newServerCommand(serverRunner func() error) *cobra.Command {
@@ -60,26 +61,21 @@ func newAPICompatibilityCommand(serverRunner func() error) *cobra.Command {
 	}
 }
 
-// runServer 只在 server 或兼容 api 命令执行时加载服务端配置、迁移数据库并启动服务。
-// runServer loads server configuration, migrates the database, and starts services only for server commands.
 func runServer() error {
 	if err := config.ServerConfigError(); err != nil {
 		return fmt.Errorf("load server configuration: %w", err)
 	}
+	if err := logger.Init(); err != nil {
+		return fmt.Errorf("initialize logger: %w", err)
+	}
+	defer func() { _ = logger.Sync() }()
+
 	migrator.Migrate()
 
-	// 一键升级由旧版本升级器执行，它不替换 bin/：旧 start.sh 每次重启都会拉起外部监控三件套。
-	// 所以新二进制启动时在检测到安装目录布局时先用内嵌脚本自修复 bin/，再在后台窗口内按
-	// pid 文件停掉旧三件套（只停进程，不删 observability/ 数据）。非安装布局（开发机、Docker）
-	// 会跳过全部动作。
-	// The in-app upgrade is executed by the OLD upgrader, which never replaces bin/: the legacy
-	// start.sh keeps launching the external monitoring trio on every restart. So on startup the
-	// new binary self-heals bin/ from the embedded scripts when an install layout is detected,
-	// then stops the trio by pid file in a background window (processes only, observability/
-	// data is kept). Non-install layouts (dev machines, Docker) skip everything.
-	healResult, healErr := layoutheal.Heal(context.Background(), layoutheal.Options{})
+	ctx := context.Background()
+	healResult, healErr := layoutheal.Heal(ctx, layoutheal.Options{})
 	if healErr != nil {
-		log.Printf("install layout heal failed: %v\n", healErr)
+		logger.Warn(ctx, "install layout heal failed", zap.Error(healErr))
 	}
 	if healResult.InstallDir != "" {
 		go layoutheal.ReapLegacyObservability(context.Background(), healResult.InstallDir,

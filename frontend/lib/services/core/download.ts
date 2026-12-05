@@ -16,6 +16,7 @@
  */
 
 import apiClient from './api-client';
+import {resolveApiResponseError} from './api-error';
 
 export function parseDownloadFilename(disposition: string): string {
   if (!disposition) {
@@ -45,21 +46,12 @@ export async function downloadBlobFromEndpoint(
     params,
     responseType: 'blob',
     timeout: 0,
-    validateStatus: (status) =>
-      (status >= 200 && status < 300) || status === 400 || status === 404,
   });
   if (response.status >= 400) {
-    let message = '';
-    if (response.data instanceof Blob) {
-      try {
-        const raw = await response.data.text();
-        const parsed = JSON.parse(raw) as {error_msg?: string};
-        message = parsed.error_msg || raw;
-      } catch {
-        message = '';
-      }
-    }
-    throw new Error(message || `Download failed (${response.status})`);
+    throw await resolveApiResponseError(
+      response,
+      `Download failed (${response.status})`,
+    );
   }
   const disposition =
     typeof response.headers?.['content-disposition'] === 'string'

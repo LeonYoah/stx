@@ -11,6 +11,10 @@ check_brand:
 	python3 -m unittest scripts/check_brand_name_test.py
 	python3 scripts/check_brand_name.py
 
+check_logging:
+	python3 -m unittest scripts/check_logging_policy_test.py
+	python3 scripts/check_logging_policy.py --baseline scripts/logging_baseline.json
+
 check_i18n: check_brand
 	python3 -m unittest scripts/check_i18n_policy_test.py
 	python3 -m unittest scripts/check_copy_conventions_test.py
@@ -23,7 +27,7 @@ add_apache_license:
 proto:
 	scripts/proto.sh
 
-pre_commit: tidy swagger check_license check_brand check_i18n
+pre_commit: tidy swagger check_license check_brand check_i18n check_logging
 
 # 先打包发版产物（dist/releases/），再构建只消费产物的 Docker 镜像。
 # Package release artifacts (dist/releases/) first, then build images that only consume them.
@@ -44,4 +48,4 @@ docker-images-from-dist:
 docker-smoke:
 	scripts/docker-build-images.sh $(DOCKER_BUILD_ARGS) --skip-package --verify --smoke
 
-.PHONY: check_brand check_i18n check_license docker-images docker-images-from-dist docker-smoke
+.PHONY: check_brand check_i18n check_license check_logging docker-images docker-images-from-dist docker-smoke

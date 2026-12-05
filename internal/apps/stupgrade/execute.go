@@ -31,39 +31,31 @@ import (
 	appconfig "github.com/LeonYoah/stx/internal/apps/config"
 	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
 	installerapp "github.com/LeonYoah/stx/internal/apps/installer"
+	"github.com/LeonYoah/stx/internal/logger"
 	"github.com/LeonYoah/stx/internal/seatunnel"
+	"go.uber.org/zap"
 )
 
-// ClusterOperator 定义升级执行期所需的集群生命周期能力。
-// ClusterOperator defines the cluster lifecycle capabilities required during upgrade execution.
 type ClusterOperator interface {
 	Start(ctx context.Context, clusterID uint) (*clusterapp.OperationResult, error)
 	Stop(ctx context.Context, clusterID uint) (*clusterapp.OperationResult, error)
 	Update(ctx context.Context, id uint, req *clusterapp.UpdateClusterRequest) (*clusterapp.Cluster, error)
 	UpdateNode(ctx context.Context, clusterID uint, nodeID uint, req *clusterapp.UpdateNodeRequest) (*clusterapp.ClusterNode, error)
-	// StopSTXJavaProxy 按集群当前元数据停止托管 stx-java-proxy。
-	// StopSTXJavaProxy stops the managed stx-java-proxy using current cluster metadata.
+
 	StopSTXJavaProxy(ctx context.Context, clusterID uint) (*clusterapp.STXJavaProxyStatus, error)
-	// RestartSTXJavaProxy 按集群当前元数据（切版本后为目标目录/版本）重启托管 stx-java-proxy。
-	// RestartSTXJavaProxy restarts managed stx-java-proxy using current cluster metadata (target dir/version after switch).
+
 	RestartSTXJavaProxy(ctx context.Context, clusterID uint) (*clusterapp.STXJavaProxyStatus, error)
 }
 
-// PackageTransferer 定义安装包分发能力。
-// PackageTransferer defines the package distribution capability.
 type PackageTransferer interface {
 	TransferPackageToAgent(ctx context.Context, agentID string, version string, status *installerapp.InstallationStatus) (remotePath string, err error)
 }
 
-// AgentCommandSender 定义升级执行所需的 Agent 命令能力。
-// AgentCommandSender defines the Agent command capabilities required by upgrade execution.
 type AgentCommandSender interface {
 	GetAgentByHostID(hostID uint) (agentID string, connected bool)
 	SendCommand(ctx context.Context, agentID string, commandType string, params map[string]string) (success bool, output string, err error)
 }
 
-// ExecutePlan 基于已落盘计划同步执行批次升级，并在失败时自动回滚。
-// ExecutePlan executes a batch upgrade synchronously from a persisted plan and automatically rolls back on failure.
 func (s *Service) ExecutePlan(ctx context.Context, planID uint, createdBy uint) (*UpgradeTask, error) {
 	task, err := s.prepareExecutionTask(ctx, planID, createdBy)
 	if err != nil {
@@ -72,8 +64,6 @@ func (s *Service) ExecutePlan(ctx context.Context, planID uint, createdBy uint) 
 	return s.executeTask(ctx, task.ID)
 }
 
-// StartPlanExecution 基于已落盘计划异步启动批次升级。
-// StartPlanExecution starts a batch upgrade asynchronously from a persisted plan.
 func (s *Service) StartPlanExecution(ctx context.Context, planID uint, createdBy uint) (*UpgradeTask, error) {
 	task, err := s.prepareExecutionTask(ctx, planID, createdBy)
 	if err != nil {
@@ -81,7 +71,14 @@ func (s *Service) StartPlanExecution(ctx context.Context, planID uint, createdBy
 	}
 
 	go func(taskID uint) {
-		_, _ = s.executeTask(locale.WithLocale(context.Background(), locale.FromContext(ctx)), taskID)
+		bgCtx := locale.WithLocale(context.Background(), locale.FromContext(ctx))
+		if _, err := s.executeTask(bgCtx, taskID); err != nil {
+			logger.Error(bgCtx, "async upgrade execution terminated with error",
+				zap.Uint("task_id", taskID),
+				zap.Uint("plan_id", planID),
+				zap.Error(err),
+			)
+		}
 	}(task.ID)
 
 	return s.GetTaskDetail(ctx, task.ID)
@@ -112,6 +109,14 @@ func (s *Service) executeTask(ctx context.Context, taskID uint) (*UpgradeTask, e
 		ExecutionID: task.ExecutionID,
 		OwnerUserID: task.CreatedBy,
 	})
+	ctx = logger.WithFields(ctx,
+		zap.Uint("task_id", task.ID),
+		zap.Uint("plan_id", task.PlanID),
+		zap.Uint("cluster_id", task.ClusterID),
+		zap.String("execution_id", task.ExecutionID),
+		zap.String("source_version", task.SourceVersion),
+		zap.String("target_version", task.TargetVersion),
+	)
 	plan := normalizePlanSnapshot(task.Plan.Snapshot)
 	startedAt := time.Now()
 	updated, err := s.repo.UpdateTaskFields(ctx, task.ID, []ExecutionStatus{ExecutionStatusPending, ExecutionStatusReady}, map[string]any{
@@ -142,6 +147,10 @@ func (s *Service) executeTask(ctx context.Context, taskID uint) (*UpgradeTask, e
 	if err := s.syncExecutionFromTask(ctx, task); err != nil {
 		return nil, err
 	}
+	logger.Info(ctx, "upgrade execution started",
+		zap.Int("node_count", len(task.NodeExecutions)),
+		zap.Int("step_count", len(task.Steps)),
+	)
 
 	nodesByKey, nodesByClusterNodeID := buildNodeExecutionIndexes(task.NodeExecutions)
 	backupPaths := make(map[string]string)
@@ -149,6 +158,12 @@ func (s *Service) executeTask(ctx context.Context, taskID uint) (*UpgradeTask, e
 		rollbackEligible := canRollbackTask(task.Steps)
 		task.Status = ExecutionStatusFailed
 		task.FailureReason = normalizeUserVisibleText(err.Error())
+		logger.Error(ctx, "upgrade execution failed",
+			zap.String("failure_step", string(task.FailureStep)),
+			zap.Bool("rollback_eligible", rollbackEligible),
+			zap.Int64("elapsed_ms", time.Since(startedAt).Milliseconds()),
+			zap.Error(err),
+		)
 		if rollbackEligible {
 			task.RollbackStatus = ExecutionStatusRollbackRunning
 			if updateErr := s.UpdateTask(ctx, task); updateErr != nil {
@@ -160,9 +175,11 @@ func (s *Service) executeTask(ctx context.Context, taskID uint) (*UpgradeTask, e
 				task.RollbackReason = normalizeUserVisibleText(rollbackErr.Error())
 				_ = s.finalizeNodeExecutionsRollbackFailed(ctx, task, rollbackErr.Error())
 				_ = s.recordFailureClosureStep(ctx, task, locale.Pick(ctx, fmt.Sprintf("升级在 %s 失败：%s；回滚失败：%s", task.FailureStep, task.FailureReason, rollbackErr.Error()), fmt.Sprintf("upgrade failed at %s: %s; rollback failed: %s", task.FailureStep, task.FailureReason, rollbackErr.Error())))
+				logger.Error(ctx, "upgrade rollback failed", zap.Error(rollbackErr))
 			} else {
 				task.RollbackStatus = ExecutionStatusRollbackSucceeded
 				_ = s.recordFailureClosureStep(ctx, task, locale.Pick(ctx, fmt.Sprintf("升级在 %s 失败：%s；回滚成功", task.FailureStep, task.FailureReason), fmt.Sprintf("upgrade failed at %s: %s; rollback succeeded", task.FailureStep, task.FailureReason)))
+				logger.Warn(ctx, "upgrade rollback succeeded")
 			}
 		} else {
 			task.RollbackStatus = ExecutionStatusSkipped
@@ -190,6 +207,9 @@ func (s *Service) executeTask(ctx context.Context, taskID uint) (*UpgradeTask, e
 	if err := s.syncExecutionFromTask(ctx, task); err != nil {
 		return nil, err
 	}
+	logger.Info(ctx, "upgrade execution succeeded",
+		zap.Int64("elapsed_ms", time.Since(startedAt).Milliseconds()),
+	)
 	return s.GetTaskDetail(ctx, task.ID)
 }
 
@@ -238,8 +258,7 @@ func (s *Service) executePlanSteps(ctx context.Context, task *UpgradeTask, plan 
 			appliedConfigTypes := countUniqueMergeConfigTypes(plan.ConfigMergePlan.Files)
 			successMessage = locale.Pick(ctx, fmt.Sprintf("已应用 %d 个合并后的配置文件", appliedConfigTypes), fmt.Sprintf("applied %d merged config files", appliedConfigTypes))
 		case StepCodeStopCluster:
-			// 先停 proxy 再停 SeaTunnel，避免旧 classpath 悬挂。
-			// Stop proxy before SeaTunnel so the old classpath is not left hanging.
+
 			stepErr = s.stopJavaProxyForUpgrade(ctx, task, step, plan)
 			if stepErr == nil {
 				stepErr = s.executeClusterLifecycleStep(ctx, task, step, clusterapp.OperationStop, nodesByClusterNodeID, ExecutionStatusRunning)
@@ -298,11 +317,6 @@ func (s *Service) rollbackTask(ctx context.Context, task *UpgradeTask, plan Upgr
 		return fmt.Errorf("回滚步骤未完整初始化")
 	}
 
-	// 失败发生在切换窗口（STOP_CLUSTER）之前且源目录未被原地修改时，旧集群从未被停止，
-	// 回滚只需确认源目录完好，不应停集群再拉起（否则会造成无谓的全集群停机）。
-	// When the failure happened before the cutover window (STOP_CLUSTER) and the source dir was not
-	// modified in place, the old cluster was never stopped: rollback only needs to confirm the source dir
-	// is intact and must not stop/restart the cluster (which would cause needless full-cluster downtime).
 	if !cutoverWindowEntered(task.Steps) && !sourceDirModified(backupPaths) {
 		return s.rollbackBeforeCutover(ctx, task, plan, nodesByKey, prepareStep, restoreStep, restartStep, verifyStep)
 	}
@@ -313,8 +327,7 @@ func (s *Service) rollbackTask(ctx context.Context, task *UpgradeTask, plan Upgr
 	if err := s.appendTaskLog(ctx, task.ID, uintPtr(prepareStep.ID), nil, prepareStep.Code, LogLevelWarn, LogEventTypeRollback, locale.Pick(ctx, fmt.Sprintf("因 %s 失败触发回滚：%s", task.FailureStep, task.FailureReason), fmt.Sprintf("rollback triggered because %s failed: %s", task.FailureStep, task.FailureReason)), ""); err != nil {
 		return err
 	}
-	// 回滚停集群前先停 proxy，避免目标目录残留进程干扰恢复。
-	// Stop proxy before rollback cluster stop to avoid leftover processes on the target dir.
+
 	if err := s.stopJavaProxyForUpgrade(ctx, task, prepareStep, plan); err != nil {
 		return err
 	}
@@ -382,8 +395,7 @@ func (s *Service) rollbackTask(ctx context.Context, task *UpgradeTask, plan Upgr
 		}
 		return err
 	}
-	// 元数据已回到源版本后，best-effort 重启 proxy 对齐旧 classpath。
-	// After metadata is restored to the source version, best-effort restart proxy for the old classpath.
+
 	if _, restartErr := s.restartJavaProxyBestEffort(ctx, task, restartStep, plan.SourceVersion); restartErr != nil {
 		return restartErr
 	}
@@ -584,8 +596,7 @@ func (s *Service) executeSyncConnectorsStep(ctx context.Context, task *UpgradeTa
 			if err := s.appendNodeLog(ctx, step, node, LogLevelInfo, LogEventTypeProgress, locale.Pick(ctx, fmt.Sprintf("正在传输 connector %s", connector.PluginName), fmt.Sprintf("transferring connector %s", connector.PluginName)), transferSummary); err != nil {
 				return err
 			}
-			// 若计划中包含画像则直接使用；若为空则兜底解析，确保驱动依赖正常传输
-			// Use profiles from the plan when present; otherwise fallback to resolve profiles so driver dependencies are transferred
+
 			profileKeys := connector.ProfileKeys
 			if len(profileKeys) == 0 && s.pluginProvider != nil {
 				profileKeys = s.pluginProvider.ResolvePluginProfiles(ctx, connector.PluginName, connector.Version)
@@ -668,10 +679,6 @@ func (s *Service) executeMergeConfigStep(ctx context.Context, task *UpgradeTask,
 	return nil
 }
 
-// resolveMergedConfigFilesForHost 为指定主机挑选每种配置类型实际生效的合并文件：
-// 优先取 HostIDs 包含该主机的变体文件，否则回退到集群级文件（HostIDs 为空）。
-// resolveMergedConfigFilesForHost picks the effective merged file per config type for a host:
-// the variant whose HostIDs contains the host wins, otherwise the cluster-wide file applies.
 func resolveMergedConfigFilesForHost(files []ConfigMergeFile, hostID uint) []ConfigMergeFile {
 	filesByType := make(map[string][]ConfigMergeFile)
 	configTypes := make([]string, 0)
@@ -715,9 +722,6 @@ func resolveMergedConfigFilesForHost(files []ConfigMergeFile, hostID uint) []Con
 	return resolved
 }
 
-// nodePortInfosForHost 收集同一主机上全部节点目标（如 master+worker 共享主机）的端口信息。
-// nodePortInfosForHost collects port infos of every node target on the same host
-// (e.g. master+worker sharing one host), always including the current target.
 func nodePortInfosForHost(nodeTargets []NodeTarget, target NodeTarget) []appconfig.NodePortInfo {
 	infos := make([]appconfig.NodePortInfo, 0, len(nodeTargets))
 	for _, candidate := range nodeTargets {
@@ -748,11 +752,6 @@ func countUniqueMergeConfigTypes(files []ConfigMergeFile) int {
 	return len(types)
 }
 
-// syncUpgradedConfigsToStore 在升级完成后把合并结果回写 STX configs 表。
-// 此时集群已通过健康检查与冒烟测试，回写失败只记告警、绝不回滚已健康的集群。
-// syncUpgradedConfigsToStore writes merged configs back into the STX configs store after
-// the upgrade finished. By then health check and smoke test have passed, so writeback
-// failures are warnings only and never roll back the healthy cluster.
 func (s *Service) syncUpgradedConfigsToStore(ctx context.Context, task *UpgradeTask, step *UpgradeTaskStep, plan UpgradePlanSnapshot) (string, error) {
 	syncer := s.configStoreSyncer
 	if syncer == nil {
@@ -789,13 +788,6 @@ func (s *Service) warnConfigStoreSync(ctx context.Context, task *UpgradeTask, st
 	return warning, nil
 }
 
-// buildUpgradeConfigSyncItems 把合并计划组装成 configs 表回写条目：
-// 模板取集群级文件，否则取 default 变体，否则取第一个变体；
-// 每台目标主机按其生效变体写入节点配置，member-list 类型按主机派生 endpoint。
-// buildUpgradeConfigSyncItems assembles configs-table writeback items from the merge plan:
-// the template comes from the cluster-wide file, else the default variant, else the first
-// variant; each target host gets its effective variant as node config, with member-list
-// types deriving the host-specific endpoint.
 func buildUpgradeConfigSyncItems(plan UpgradePlanSnapshot) ([]appconfig.UpgradeConfigSyncItem, error) {
 	filesByType := make(map[string][]ConfigMergeFile)
 	configTypes := make([]string, 0)
@@ -855,10 +847,6 @@ func buildUpgradeConfigSyncItems(plan UpgradePlanSnapshot) ([]appconfig.UpgradeC
 	return items, nil
 }
 
-// selectVariantTemplateContent 选取某配置类型的模板回写内容：
-// 集群级文件优先，其次 default 变体，最后回退第一个文件。
-// selectVariantTemplateContent picks the template writeback content for a config type:
-// cluster-wide file first, then the default variant, then the first file.
 func selectVariantTemplateContent(files []ConfigMergeFile) string {
 	for _, file := range files {
 		if len(file.HostIDs) == 0 {
@@ -957,8 +945,7 @@ func (s *Service) executeHealthCheckStep(ctx context.Context, task *UpgradeTask,
 			_ = s.failNodeStep(ctx, step, node, ExecutionStatusFailed, err, commandSummary)
 			return err
 		}
-		// 目录结构正确不代表服务可用：必须确认目标目录下的 SeaTunnel 进程真正运行。
-		// A valid layout does not mean the service is up: the SeaTunnel process of the target dir must run.
+
 		if err := s.waitForNodeProcessRunning(ctx, target.HostID, target.TargetInstallDir, target.Role); err != nil {
 			_ = s.failNodeStep(ctx, step, node, ExecutionStatusFailed, err, commandSummary)
 			return err
@@ -967,8 +954,7 @@ func (s *Service) executeHealthCheckStep(ctx context.Context, task *UpgradeTask,
 			return err
 		}
 	}
-	// 所有节点进程就绪后，再确认集群聚合健康（含成员一致性）。
-	// After every node process is up, confirm the aggregated cluster health (including member agreement).
+
 	if err := s.waitForClusterHealthy(ctx, task.ClusterID); err != nil {
 		return err
 	}
@@ -1000,8 +986,7 @@ func (s *Service) executeSmokeTestStep(ctx context.Context, task *UpgradeTask, s
 		output, err = s.runManagedCommand(ctx, target.HostID, map[string]string{
 			"sub_command": "run_smoke_test_template",
 			"install_dir": target.TargetInstallDir,
-			// SWITCH_VERSION 已把目标 JDK 写入节点记录；冒烟仍显式带上计划里的目标路径，避免补全器按旧目录漏传。
-			// SWITCH_VERSION already wrote the target JDK onto the node record; smoke still sends the plan's target path so the enricher cannot miss it against the old directory.
+
 			"java_home": target.JavaHome,
 		})
 		if err == nil || !isRetryableSmokeTestError(err) || attempt == maxAttempts {
@@ -1058,8 +1043,6 @@ func (s *Service) executeSmokeTestStep(ctx context.Context, task *UpgradeTask, s
 	return fmt.Sprintf("已完成升级后可用性验证，执行节点：%s，第 %d 次尝试通过", target.HostName, attempt), nil
 }
 
-// isRetryableSmokeTestError 判断冒烟任务是否因集群暂未就绪而失败。
-// isRetryableSmokeTestError reports whether the smoke test failed because the cluster is temporarily not ready.
 func isRetryableSmokeTestError(err error) bool {
 	if err == nil {
 		return false
@@ -1078,8 +1061,6 @@ func isRetryableSmokeTestError(err error) bool {
 	return false
 }
 
-// waitBeforeSmokeRetry 使用可替换的等待函数，避免测试真实等待。
-// waitBeforeSmokeRetry uses an injectable wait function so tests do not sleep in real time.
 func (s *Service) waitBeforeSmokeRetry(ctx context.Context, delay time.Duration) error {
 	if s.waitForRetry == nil {
 		return waitForRetryDelay(ctx, delay)
@@ -1087,8 +1068,6 @@ func (s *Service) waitBeforeSmokeRetry(ctx context.Context, delay time.Duration)
 	return s.waitForRetry(ctx, delay)
 }
 
-// formatRetryDelayChinese 生成适合中文文案使用的短等待时长。
-// formatRetryDelayChinese formats a short retry delay for Chinese user-facing messages.
 func formatRetryDelayChinese(delay time.Duration) string {
 	if delay%time.Second == 0 {
 		return fmt.Sprintf("%d 秒", int(delay/time.Second))
@@ -1096,8 +1075,6 @@ func formatRetryDelayChinese(delay time.Duration) string {
 	return delay.String()
 }
 
-// nodeExecutionID 返回可选的节点执行编号。
-// nodeExecutionID returns the optional node execution identifier.
 func nodeExecutionID(node *UpgradeNodeExecution) *uint {
 	if node == nil {
 		return nil
@@ -1105,10 +1082,6 @@ func nodeExecutionID(node *UpgradeNodeExecution) *uint {
 	return uintPtr(node.ID)
 }
 
-// executeRestartJavaProxyStep 在集群已切到目标版本后重启托管 stx-java-proxy。
-// 失败只记告警，不阻断升级（与 SMOKE_TEST 同策略），避免 proxy 可选能力拖垮主流程。
-// executeRestartJavaProxyStep restarts managed stx-java-proxy after the cluster is on the target version.
-// Failures are warnings only (same policy as SMOKE_TEST) so optional proxy capability cannot block upgrades.
 func (s *Service) executeRestartJavaProxyStep(
 	ctx context.Context,
 	task *UpgradeTask,
@@ -1137,12 +1110,6 @@ func (s *Service) executeRestartJavaProxyStep(
 	return locale.Pick(ctx, fmt.Sprintf("目标版本 %s（代际 %s）的 stx-java-proxy 重启已完成（含告警）", plan.TargetVersion, epoch), fmt.Sprintf("stx-java-proxy restart finished with warnings for target version %s (epoch %s)", plan.TargetVersion, epoch)), nil
 }
 
-// stopJavaProxyForUpgrade 在停 SeaTunnel 前 best-effort 停止 proxy：
-// 1) 按集群当前元数据停（切版本前通常是源目录）；
-// 2) 双目录升级时额外按目标目录下发 stop，清理失败升级残留。
-// stopJavaProxyForUpgrade best-effort stops proxy before SeaTunnel stop:
-// 1) stop via current cluster metadata (usually the source dir before switch);
-// 2) for dual-dir upgrades, also stop against the target dir to clear leftovers from failed upgrades.
 func (s *Service) stopJavaProxyForUpgrade(
 	ctx context.Context,
 	task *UpgradeTask,
@@ -1172,8 +1139,6 @@ func (s *Service) stopJavaProxyForUpgrade(
 		}
 	}
 
-	// 双目录：源目录已通过集群元数据停止；再对目标目录各 master 节点补一次 stop。
-	// Dual-dir: source dir was stopped via cluster metadata; also stop any leftover proxy on target dirs.
 	for _, target := range plan.NodeTargets {
 		if sameInstallDirForUpgrade(target.SourceInstallDir, target.TargetInstallDir) {
 			continue
@@ -1216,10 +1181,6 @@ func (s *Service) stopJavaProxyForUpgrade(
 	return nil
 }
 
-// restartJavaProxyBestEffort 按当前集群元数据重启 proxy；失败只记 WARN，返回 (status, nil)。
-// 仅在写日志失败时返回 error，避免拖垮升级/回滚主链路。
-// restartJavaProxyBestEffort restarts proxy using current cluster metadata; failures are WARN-only and return (status, nil).
-// It only returns error when appending logs fails, so upgrade/rollback is not blocked.
 func (s *Service) restartJavaProxyBestEffort(
 	ctx context.Context,
 	task *UpgradeTask,
@@ -1263,8 +1224,6 @@ func (s *Service) restartJavaProxyBestEffort(
 	return status, nil
 }
 
-// isBenignJavaProxyLifecycleError 判断 proxy 启停失败是否可忽略（未运行 / 已停止 / 无 master）。
-// isBenignJavaProxyLifecycleError reports whether a proxy lifecycle error is benign (not running / already stopped / no master).
 func isBenignJavaProxyLifecycleError(err error) bool {
 	if err == nil {
 		return true
@@ -1365,8 +1324,7 @@ func (s *Service) executeClusterLifecycleStep(ctx context.Context, task *Upgrade
 		if stepErr == nil {
 			stepErr = fmt.Errorf("%s", result.Message)
 		}
-		// 集群操作整体失败时，未回报结果的节点不能停留在 running / rollback_running。
-		// When the operation failed overall, nodes without a result must not stay running.
+
 		for clusterNodeID, node := range nodesByClusterNodeID {
 			if reported[clusterNodeID] {
 				continue
@@ -1420,7 +1378,7 @@ func (s *Service) finalizeNodeExecutionsRollbackFailed(ctx context.Context, task
 			continue
 		}
 		if node.Status == ExecutionStatusRollbackFailed && node.CompletedAt != nil {
-			// 已带具体失败原因的节点保持原样。Keep the node-specific failure as-is.
+
 			continue
 		}
 		node.Status = ExecutionStatusRollbackFailed
@@ -1436,13 +1394,6 @@ func (s *Service) finalizeNodeExecutionsRollbackFailed(ctx context.Context, task
 	return nil
 }
 
-// nodeJavaHomePointer 返回切版本或回滚时要写入的 JDK。
-// 回滚：SourceJavaHome != nil 时原样写回（空串表示源是自动探测）；nil 表示旧快照，回落到 java_home。
-// 切版本：写入目标 java_home；旧快照两个字段都空则不碰节点记录。
-// nodeJavaHomePointer returns the JDK to persist on switch or rollback.
-// Restore writes SourceJavaHome as-is when present (empty means the source was auto
-// detection); a nil pointer is a legacy snapshot and falls back to java_home.
-// Switch writes the target java_home; both empty on a legacy snapshot leaves the node untouched.
 func nodeJavaHomePointer(target NodeTarget, restore bool) *string {
 	if restore {
 		if target.SourceJavaHome != nil {
@@ -1540,6 +1491,11 @@ func (s *Service) startStep(ctx context.Context, task *UpgradeTask, step *Upgrad
 	if err := s.UpdateTask(ctx, task); err != nil {
 		return err
 	}
+	logger.Info(ctx, "upgrade step started",
+		zap.String("step", string(step.Code)),
+		zap.Int("sequence", step.Sequence),
+		zap.Bool("rollback_step", IsRollbackStep(step.Code)),
+	)
 	return s.appendTaskLog(ctx, task.ID, uintPtr(step.ID), nil, step.Code, LogLevelInfo, LogEventTypeStarted, normalizeUserVisibleText(locale.Pick(ctx, fmt.Sprintf("%s 开始执行", step.Code), fmt.Sprintf("%s started", step.Code))), "")
 }
 
@@ -1551,6 +1507,11 @@ func (s *Service) finishStep(ctx context.Context, task *UpgradeTask, step *Upgra
 	if err := s.UpdateTaskStep(ctx, step); err != nil {
 		return err
 	}
+	fields := []zap.Field{zap.String("step", string(step.Code))}
+	if step.StartedAt != nil {
+		fields = append(fields, zap.Int64("step_elapsed_ms", time.Since(*step.StartedAt).Milliseconds()))
+	}
+	logger.Info(ctx, "upgrade step succeeded", fields...)
 	return s.appendTaskLog(ctx, task.ID, uintPtr(step.ID), nil, step.Code, LogLevelInfo, LogEventTypeSuccess, normalizeUserVisibleText(message), "")
 }
 
@@ -1565,11 +1526,7 @@ func (s *Service) failStep(ctx context.Context, task *UpgradeTask, step *Upgrade
 	if IsRollbackStep(step.Code) {
 		task.RollbackStatus = ExecutionStatusRollbackFailed
 		task.RollbackReason = normalizeUserVisibleText(err.Error())
-		// 回滚失败是终态：必须先把节点收敛为终态，再持久化任务的 rollback_failed，
-		// 否则轮询方可能读到“任务已终态、节点仍 rollback_running”的中间态后停止刷新。
-		// A failed rollback is terminal: settle node executions before persisting the
-		// task's rollback_failed so pollers never observe a terminal task with nodes
-		// still rollback_running and stop refreshing on that snapshot.
+
 		if finalizeErr := s.finalizeNodeExecutionsRollbackFailed(ctx, task, err.Error()); finalizeErr != nil {
 			return finalizeErr
 		}
@@ -1583,6 +1540,15 @@ func (s *Service) failStep(ctx context.Context, task *UpgradeTask, step *Upgrade
 	if updateErr := s.UpdateTask(ctx, task); updateErr != nil {
 		return updateErr
 	}
+	fields := []zap.Field{
+		zap.String("step", string(step.Code)),
+		zap.Bool("rollback_step", IsRollbackStep(step.Code)),
+		zap.Error(err),
+	}
+	if step.StartedAt != nil {
+		fields = append(fields, zap.Int64("step_elapsed_ms", time.Since(*step.StartedAt).Milliseconds()))
+	}
+	logger.Error(ctx, "upgrade step failed", fields...)
 	return s.appendTaskLog(ctx, task.ID, uintPtr(step.ID), nil, step.Code, LogLevelError, LogEventTypeFailed, normalizeUserVisibleText(err.Error()), "")
 }
 
@@ -1641,6 +1607,13 @@ func (s *Service) failNodeStep(ctx context.Context, step *UpgradeTaskStep, node 
 	if updateErr := s.UpdateNodeExecution(ctx, node); updateErr != nil {
 		return updateErr
 	}
+	logger.Error(ctx, "upgrade node step failed",
+		zap.String("step", string(step.Code)),
+		zap.Uint("host_id", node.HostID),
+		zap.String("host_name", node.HostName),
+		zap.String("role", node.Role),
+		zap.Error(err),
+	)
 	return s.appendNodeLog(ctx, step, node, LogLevelError, LogEventTypeFailed, normalizeUserVisibleText(err.Error()), commandSummary)
 }
 
@@ -1783,8 +1756,6 @@ func canRollbackTask(steps []UpgradeTaskStep) bool {
 	return false
 }
 
-// cutoverWindowEntered 判断升级是否已进入切换窗口（STOP_CLUSTER 已开始执行）。
-// cutoverWindowEntered reports whether the upgrade has entered the cutover window (STOP_CLUSTER started).
 func cutoverWindowEntered(steps []UpgradeTaskStep) bool {
 	for _, step := range steps {
 		if step.Code != StepCodeStopCluster {
@@ -1795,8 +1766,6 @@ func cutoverWindowEntered(steps []UpgradeTaskStep) bool {
 	return false
 }
 
-// sourceDirModified 判断是否存在原地升级（源目录已备份，可能已被改写）。
-// sourceDirModified reports whether any node is upgraded in place (source dir backed up and possibly rewritten).
 func sourceDirModified(backupPaths map[string]string) bool {
 	for _, backupDir := range backupPaths {
 		if strings.TrimSpace(backupDir) != "" {
@@ -1806,9 +1775,6 @@ func sourceDirModified(backupPaths map[string]string) bool {
 	return false
 }
 
-// rollbackBeforeCutover 处理切换窗口前的失败：不停集群、不恢复快照，只校验源目录仍完好。
-// rollbackBeforeCutover handles failures before the cutover window: it neither stops the cluster nor
-// restores snapshots; it only verifies that the source dirs are still intact.
 func (s *Service) rollbackBeforeCutover(ctx context.Context, task *UpgradeTask, plan UpgradePlanSnapshot, nodesByKey map[string]*UpgradeNodeExecution, prepareStep, restoreStep, restartStep, verifyStep *UpgradeTaskStep) error {
 	if err := s.startStep(ctx, task, prepareStep); err != nil {
 		return err
@@ -1852,8 +1818,6 @@ func (s *Service) rollbackBeforeCutover(ctx context.Context, task *UpgradeTask, 
 	return s.finishStep(ctx, task, verifyStep, locale.Pick(ctx, "回滚校验完成，集群未被中断", "rollback verification completed; cluster was not interrupted"))
 }
 
-// skipStep 将步骤标记为跳过并记录原因。
-// skipStep marks a step as skipped and records the reason.
 func (s *Service) skipStep(ctx context.Context, task *UpgradeTask, step *UpgradeTaskStep, message string) error {
 	now := time.Now()
 	step.Status = ExecutionStatusSkipped

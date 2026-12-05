@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "stdlib_log_files": {
+    "internal/apps/cluster/k8s_application.go": 2,
+    "internal/apps/cluster/service.go": 4,
+    "internal/apps/diagnostics/auto_policy_checker.go": 3,
+    "internal/apps/diagnostics/auto_policy_runtime.go": 3,
+    "internal/apps/diagnostics/auto_policy_service.go": 2,
+    "internal/apps/diagnostics/service.go": 2,
+    "internal/apps/discovery/service.go": 12,
+    "internal/apps/monitor/service.go": 13,
+    "internal/apps/monitoring/availability_evaluator.go": 2,
+    "internal/apps/monitoring/service.go": 1,
+    "internal/apps/monitoring/sync_alert_delivery_retry.go": 2,
+    "internal/apps/monitoring/sync_alerts.go": 5,
+    "internal/cmd/scheduler.go": 2,
+    "internal/cmd/worker.go": 2,
+    "internal/db/migrator/alert_rule_catalog_migration.go": 1,
+    "internal/db/migrator/legacy_alerts_migration.go": 1,
+    "internal/db/migrator/migrator.go": 23,
+    "internal/db/migrator/startup_index_migration.go": 1,
+    "internal/db/migrator/time_utc_migration.go": 2,
+    "internal/pkg/layoutheal/heal.go": 1,
+    "internal/pkg/layoutheal/reap.go": 1
+  }
+}

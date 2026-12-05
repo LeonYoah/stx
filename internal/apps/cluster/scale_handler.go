@@ -27,72 +27,54 @@ import (
 	"github.com/LeonYoah/stx/internal/apps/auth"
 	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
 	"github.com/LeonYoah/stx/internal/logger"
+	"github.com/LeonYoah/stx/internal/pkg/httpx"
 	"github.com/LeonYoah/stx/internal/pkg/locale"
 	"github.com/gin-gonic/gin"
 )
 
-// ScaleHandler 提供集群扩缩容的 HTTP 接口。
-// ScaleHandler serves the cluster scaling HTTP endpoints.
 type ScaleHandler struct {
 	service   *ScaleService
 	auditRepo *audit.Repository
 }
 
-// NewScaleHandler 创建扩缩容处理器；auditRepo 为 nil 时跳过业务审计（公共执行审计仍会记录）。
-// NewScaleHandler creates the scaling handler; with a nil auditRepo the business audit is skipped (shared execution
-// audits are still recorded).
 func NewScaleHandler(service *ScaleService, auditRepo *audit.Repository) *ScaleHandler {
 	return &ScaleHandler{service: service, auditRepo: auditRepo}
 }
 
-// ScalePlanResponse 是伸缩计划响应。
-// ScalePlanResponse is the scaling plan response.
 type ScalePlanResponse struct {
 	ErrorCode string     `json:"error_code,omitempty"`
 	ErrorMsg  string     `json:"error_msg"`
 	Data      *ScalePlan `json:"data"`
 }
 
-// ScaleSubmitResponse 是提交或重试伸缩操作的响应。
-// ScaleSubmitResponse is the response of submitting or retrying a scaling operation.
 type ScaleSubmitResponse struct {
 	ErrorCode string             `json:"error_code,omitempty"`
 	ErrorMsg  string             `json:"error_msg"`
 	Data      *ScaleSubmitResult `json:"data"`
 }
 
-// ScaleOperationResponse 是伸缩操作详情响应。
-// ScaleOperationResponse is the scaling operation detail response.
 type ScaleOperationResponse struct {
 	ErrorCode string              `json:"error_code,omitempty"`
 	ErrorMsg  string              `json:"error_msg"`
 	Data      *ScaleOperationInfo `json:"data"`
 }
 
-// ScaleOperationListData 是伸缩操作列表数据，Items 永不为 null。
-// ScaleOperationListData is the scaling operation list payload; Items is never null.
 type ScaleOperationListData struct {
 	Items []*ScaleOperationInfo `json:"items"`
 }
 
-// ScaleOperationListResponse 是伸缩操作列表响应。
-// ScaleOperationListResponse is the scaling operation list response.
 type ScaleOperationListResponse struct {
 	ErrorCode string                  `json:"error_code,omitempty"`
 	ErrorMsg  string                  `json:"error_msg"`
 	Data      *ScaleOperationListData `json:"data"`
 }
 
-// scaleErrorResponse 是伸缩接口的错误响应。
-// scaleErrorResponse is the error response of scaling endpoints.
 type scaleErrorResponse struct {
 	ErrorCode string `json:"error_code,omitempty"`
 	ErrorMsg  string `json:"error_msg"`
 	Data      any    `json:"data"`
 }
 
-// PlanScaleOut 处理 POST /api/v1/clusters/:id/scale-out/plan，返回扩容计划（R0，只读）。
-// PlanScaleOut handles POST /api/v1/clusters/:id/scale-out/plan and returns a scale-out plan (R0, read-only).
 // @Summary 计算扩容计划 / Compute a scale-out plan
 // @Tags clusters
 // @Accept json
@@ -109,7 +91,7 @@ func (h *ScaleHandler) PlanScaleOut(c *gin.Context) {
 	}
 	var req ScaleOutRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		writeScaleError(c, errors.Join(ErrScaleInvalidRequest, err))
+		writeScaleBindError(c, err)
 		return
 	}
 	plan, err := h.service.PlanScaleOut(c.Request.Context(), clusterID, &req, string(locale.FromContext(c.Request.Context())))
@@ -120,8 +102,6 @@ func (h *ScaleHandler) PlanScaleOut(c *gin.Context) {
 	c.JSON(http.StatusOK, ScalePlanResponse{Data: plan})
 }
 
-// ScaleOut 处理 POST /api/v1/clusters/:id/scale-out，提交扩容（R2，两步确认，异步执行）。
-// ScaleOut handles POST /api/v1/clusters/:id/scale-out and submits a scale-out (R2, two-step confirmation, async).
 // @Summary 提交扩容 / Submit a scale-out
 // @Tags clusters
 // @Accept json
@@ -140,7 +120,7 @@ func (h *ScaleHandler) ScaleOut(c *gin.Context) {
 	}
 	var req ScaleOutSubmitRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		writeScaleError(c, errors.Join(ErrScaleInvalidRequest, err))
+		writeScaleBindError(c, err)
 		return
 	}
 	meta, err := scaleExecutionMeta(c, struct {
@@ -160,8 +140,6 @@ func (h *ScaleHandler) ScaleOut(c *gin.Context) {
 	c.JSON(http.StatusOK, ScaleSubmitResponse{Data: result})
 }
 
-// PlanScaleIn 处理 POST /api/v1/clusters/:id/nodes/:nodeId/scale-in/plan，返回缩容计划（R0，只读）。
-// PlanScaleIn handles POST /api/v1/clusters/:id/nodes/:nodeId/scale-in/plan and returns a scale-in plan (R0).
 // @Summary 计算缩容计划 / Compute a scale-in plan
 // @Tags clusters
 // @Produce json
@@ -187,8 +165,6 @@ func (h *ScaleHandler) PlanScaleIn(c *gin.Context) {
 	c.JSON(http.StatusOK, ScalePlanResponse{Data: plan})
 }
 
-// ScaleIn 处理 POST /api/v1/clusters/:id/nodes/:nodeId/scale-in，提交缩容（R2，两步确认，异步执行）。
-// ScaleIn handles POST /api/v1/clusters/:id/nodes/:nodeId/scale-in and submits a scale-in (R2, two-step, async).
 // @Summary 提交缩容 / Submit a scale-in
 // @Tags clusters
 // @Accept json
@@ -212,7 +188,7 @@ func (h *ScaleHandler) ScaleIn(c *gin.Context) {
 	}
 	var req ScaleInSubmitRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		writeScaleError(c, errors.Join(ErrScaleInvalidRequest, err))
+		writeScaleBindError(c, err)
 		return
 	}
 	meta, err := scaleExecutionMeta(c, struct {
@@ -233,8 +209,6 @@ func (h *ScaleHandler) ScaleIn(c *gin.Context) {
 	c.JSON(http.StatusOK, ScaleSubmitResponse{Data: result})
 }
 
-// GetScaleOperation 处理 GET /api/v1/clusters/:id/scale-operations/:opId，返回操作详情与步骤。
-// GetScaleOperation handles GET /api/v1/clusters/:id/scale-operations/:opId and returns details and steps.
 // @Summary 查询伸缩操作 / Get a scaling operation
 // @Tags clusters
 // @Produce json
@@ -259,9 +233,6 @@ func (h *ScaleHandler) GetScaleOperation(c *gin.Context) {
 	c.JSON(http.StatusOK, ScaleOperationResponse{Data: info})
 }
 
-// ListScaleOperations 处理 GET /api/v1/clusters/:id/scale-operations，可按 status 过滤（页面刷新后恢复进行中操作）。
-// ListScaleOperations handles GET /api/v1/clusters/:id/scale-operations, optionally filtered by status (used to
-// resume running operations after a page refresh).
 // @Summary 列出伸缩操作 / List scaling operations
 // @Tags clusters
 // @Produce json
@@ -291,9 +262,6 @@ func (h *ScaleHandler) ListScaleOperations(c *gin.Context) {
 	c.JSON(http.StatusOK, ScaleOperationListResponse{Data: &ScaleOperationListData{Items: items}})
 }
 
-// RetryScaleOperation 处理 POST /api/v1/clusters/:id/scale-operations/:opId/retry，从失败步骤重试（R1）。
-// RetryScaleOperation handles POST /api/v1/clusters/:id/scale-operations/:opId/retry and retries from the failed
-// step (R1).
 // @Summary 重试伸缩操作 / Retry a scaling operation
 // @Tags clusters
 // @Produce json
@@ -330,8 +298,6 @@ func (h *ScaleHandler) RetryScaleOperation(c *gin.Context) {
 	c.JSON(http.StatusOK, ScaleSubmitResponse{Data: result})
 }
 
-// recordAudit 记录业务审计（集群名、执行编号、伸缩操作编号）。
-// recordAudit records the business audit (cluster name, execution ID, scaling operation ID).
 func (h *ScaleHandler) recordAudit(c *gin.Context, action string, clusterID uint, result *ScaleSubmitResult, extra audit.AuditDetails) {
 	if h.auditRepo == nil || result == nil {
 		return
@@ -350,8 +316,6 @@ func (h *ScaleHandler) recordAudit(c *gin.Context, action string, clusterID uint
 	}
 }
 
-// scaleExecutionMeta 从请求头读取公共执行元数据并计算请求摘要。
-// scaleExecutionMeta reads shared-execution metadata from headers and hashes the request.
 func scaleExecutionMeta(c *gin.Context, request any) (ScaleExecutionRequest, error) {
 	metadata := executionapp.MetadataFromGin(c)
 	hash, err := executionapp.HashRequest(request)
@@ -370,8 +334,6 @@ func scaleExecutionMeta(c *gin.Context, request any) (ScaleExecutionRequest, err
 	}, nil
 }
 
-// scaleActorFromGin 读取登录用户作为执行归属。
-// scaleActorFromGin reads the logged-in user as the execution owner.
 func scaleActorFromGin(c *gin.Context) executionapp.Actor {
 	user := auth.GetUserFromContext(c)
 	if user == nil {
@@ -380,8 +342,6 @@ func scaleActorFromGin(c *gin.Context) executionapp.Actor {
 	return executionapp.Actor{UserID: user.ID, IsAdmin: user.IsAdmin}
 }
 
-// scaleUintParam 解析路径中的正整数参数，失败时直接写入 400。
-// scaleUintParam parses a positive integer path parameter and writes 400 on failure.
 func scaleUintParam(c *gin.Context, name string) (uint, bool) {
 	value, err := strconv.ParseUint(c.Param(name), 10, 64)
 	if err != nil || value == 0 {
@@ -391,9 +351,13 @@ func scaleUintParam(c *gin.Context, name string) (uint, bool) {
 	return uint(value), true
 }
 
-// writeScaleError 统一写出伸缩接口错误：公共执行错误（确认、幂等、权限）沿用 execution.WriteError，其余按领域错误映射。
-// writeScaleError writes scaling endpoint errors: shared execution errors (confirmation, idempotency, permission)
-// reuse execution.WriteError and the rest are mapped from domain errors.
+func writeScaleBindError(c *gin.Context, err error) {
+	c.JSON(http.StatusBadRequest, scaleErrorResponse{
+		ErrorCode: ErrorCodeScaleInvalidRequest,
+		ErrorMsg:  httpx.FormatBindError(c.Request.Context(), err),
+	})
+}
+
 func writeScaleError(c *gin.Context, err error) {
 	var confirmationErr *executionapp.ConfirmationRequiredError
 	if errors.As(err, &confirmationErr) || isScaleExecutionError(err) {
@@ -402,9 +366,6 @@ func writeScaleError(c *gin.Context, err error) {
 	}
 	status, code := scaleErrorStatus(err)
 	response := scaleErrorResponse{ErrorCode: code, ErrorMsg: err.Error()}
-	// 并发冲突时把进行中操作的编号、类型与发起人放进 data，看不到该操作的用户也能知道原因。
-	// On a conflict, put the running operation's ID, kind and initiator in data so users who cannot see it still
-	// learn why.
 	var inProgress *ScaleInProgressError
 	if errors.As(err, &inProgress) {
 		response.Data = inProgress
@@ -431,8 +392,6 @@ func isScaleExecutionError(err error) bool {
 	return false
 }
 
-// scaleErrorStatus 把伸缩领域错误映射为 HTTP 状态码与稳定错误编码。
-// scaleErrorStatus maps scaling domain errors to HTTP status codes and stable error codes.
 func scaleErrorStatus(err error) (int, string) {
 	switch {
 	case errors.Is(err, ErrClusterScaleInProgress):

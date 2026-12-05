@@ -19,7 +19,6 @@ package userwrite
 
 import (
 	"fmt"
-	"github.com/LeonYoah/stx/internal/pkg/locale"
 	"net/http"
 	"net/mail"
 	"strconv"
@@ -29,11 +28,11 @@ import (
 	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
 	"github.com/LeonYoah/stx/internal/db"
 	"github.com/LeonYoah/stx/internal/logger"
+	"github.com/LeonYoah/stx/internal/pkg/httpx"
+	"github.com/LeonYoah/stx/internal/pkg/locale"
 	"github.com/gin-gonic/gin"
 )
 
-// UpdateProfile 更新当前登录用户的个人资料，并为 CLI/API 调用记录公共执行。
-// UpdateProfile updates the current user profile and records shared execution for CLI/API calls.
 func (h *Handler) UpdateProfile(c *gin.Context) {
 	userID := auth.GetUserIDFromContext(c)
 	if userID == 0 {
@@ -42,7 +41,7 @@ func (h *Handler) UpdateProfile(c *gin.Context) {
 	}
 	var req auth.UpdateProfileRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, auth.UpdateProfileResponse{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, auth.UpdateProfileResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	email := strings.TrimSpace(req.Email)

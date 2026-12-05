@@ -23,6 +23,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/LeonYoah/stx/internal/pkg/httpx"
 	"github.com/gin-gonic/gin"
 )
 
@@ -31,7 +32,6 @@ type AnalysisResponse struct {
 	Data     *AnalysisSnapshot `json:"data"`
 }
 
-// StartTaskConnectionTest godoc
 // @Summary 启动同步任务后台连接测试
 // @Tags Sync
 // @Accept json
@@ -52,7 +52,7 @@ func (h *Handler) StartTaskConnectionTest(c *gin.Context) {
 	var req TaskActionRequest
 	if c.Request.ContentLength > 0 {
 		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, AnalysisResponse{ErrorMsg: err.Error()})
+			c.JSON(http.StatusBadRequest, AnalysisResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 			return
 		}
 	}
@@ -64,7 +64,6 @@ func (h *Handler) StartTaskConnectionTest(c *gin.Context) {
 	c.JSON(http.StatusOK, AnalysisResponse{Data: snapshot})
 }
 
-// StartTaskDAGAnalysis godoc
 // @Summary 启动同步任务后台 DAG 解析
 // @Tags Sync
 // @Accept json
@@ -85,7 +84,7 @@ func (h *Handler) StartTaskDAGAnalysis(c *gin.Context) {
 	var req TaskActionRequest
 	if c.Request.ContentLength > 0 {
 		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, AnalysisResponse{ErrorMsg: err.Error()})
+			c.JSON(http.StatusBadRequest, AnalysisResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 			return
 		}
 	}
@@ -97,7 +96,6 @@ func (h *Handler) StartTaskDAGAnalysis(c *gin.Context) {
 	c.JSON(http.StatusOK, AnalysisResponse{Data: snapshot})
 }
 
-// StartTaskSinkSaveModeAnalysis godoc
 // @Summary 启动同步任务后台 Sink SaveMode 预览
 // @Tags Sync
 // @Accept json
@@ -117,7 +115,7 @@ func (h *Handler) StartTaskSinkSaveModeAnalysis(c *gin.Context) {
 	}
 	var req PreviewSyncSinkSaveModeRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, AnalysisResponse{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, AnalysisResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	snapshot, err := h.service.StartTaskSinkSaveModeAnalysisForActor(c.Request.Context(), currentExecutionActor(c), id, &req, syncExecutionRequest(c, req))
@@ -128,7 +126,6 @@ func (h *Handler) StartTaskSinkSaveModeAnalysis(c *gin.Context) {
 	c.JSON(http.StatusOK, AnalysisResponse{Data: snapshot})
 }
 
-// GetAnalysis godoc
 // @Summary 获取后台解析任务状态
 // @Tags Sync
 // @Produce json
@@ -145,7 +142,6 @@ func (h *Handler) GetAnalysis(c *gin.Context) {
 	c.JSON(http.StatusOK, AnalysisResponse{Data: snapshot})
 }
 
-// CancelAnalysis godoc
 // @Summary 取消后台解析任务
 // @Tags Sync
 // @Produce json
@@ -162,7 +158,6 @@ func (h *Handler) CancelAnalysis(c *gin.Context) {
 	c.JSON(http.StatusOK, AnalysisResponse{Data: snapshot})
 }
 
-// StreamAnalysisEvents godoc
 // @Summary 订阅后台解析任务进度
 // @Tags Sync
 // @Produce text/event-stream

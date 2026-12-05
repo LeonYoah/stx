@@ -22,6 +22,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/LeonYoah/stx/internal/pkg/httpx"
 	"github.com/LeonYoah/stx/internal/pkg/locale"
 	"github.com/gin-gonic/gin"
 )
@@ -39,8 +40,6 @@ func registryErrorStatus(err error) int {
 	}
 }
 
-// ListContainerRegistries GET /api/v1/packages/registries
-// ListContainerRegistries 列出登记的镜像仓库。
 // @Summary 列出镜像仓库 / List container registries
 // @Tags packages
 // @Produce json
@@ -58,8 +57,6 @@ func (h *Handler) ListContainerRegistries(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"error_msg": "", "data": gin.H{"items": rows}})
 }
 
-// CreateContainerRegistry POST /api/v1/packages/registries
-// CreateContainerRegistry 登记镜像仓库。
 // @Summary 登记镜像仓库（管理员） / Register a container registry (admin)
 // @Tags packages
 // @Produce json
@@ -69,7 +66,7 @@ func (h *Handler) ListContainerRegistries(c *gin.Context) {
 func (h *Handler) CreateContainerRegistry(c *gin.Context) {
 	var req ContainerRegistryRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error_msg": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error_msg": httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	row, err := h.service.CreateContainerRegistry(c.Request.Context(), &req)
@@ -80,8 +77,6 @@ func (h *Handler) CreateContainerRegistry(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"error_msg": "", "data": row})
 }
 
-// UpdateContainerRegistry PUT /api/v1/packages/registries/:id
-// UpdateContainerRegistry 更新镜像仓库。
 // @Summary 更新镜像仓库（管理员） / Update a container registry (admin)
 // @Tags packages
 // @Produce json
@@ -97,7 +92,7 @@ func (h *Handler) UpdateContainerRegistry(c *gin.Context) {
 	}
 	var req ContainerRegistryRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error_msg": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error_msg": httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	row, err := h.service.UpdateContainerRegistry(c.Request.Context(), uint(id), &req)
@@ -108,8 +103,6 @@ func (h *Handler) UpdateContainerRegistry(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"error_msg": "", "data": row})
 }
 
-// DeleteContainerRegistry DELETE /api/v1/packages/registries/:id
-// DeleteContainerRegistry 删除镜像仓库。
 // @Summary 删除镜像仓库（管理员） / Delete a container registry (admin)
 // @Tags packages
 // @Produce json
@@ -129,8 +122,6 @@ func (h *Handler) DeleteContainerRegistry(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"error_msg": "", "data": gin.H{"success": true}})
 }
 
-// TestContainerRegistry POST /api/v1/packages/registries/:id/test
-// TestContainerRegistry 测试仓库连通性并刷新 catalog 缓存。
 // @Summary 测试镜像仓库连通性 / Test registry connectivity and refresh catalog
 // @Tags packages
 // @Produce json
@@ -152,8 +143,6 @@ func (h *Handler) TestContainerRegistry(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"error_msg": "", "data": row})
 }
 
-// ListContainerRegistryTags GET /api/v1/packages/registries/:id/tags?repo=x
-// ListContainerRegistryTags 实时探测仓库中指定镜像的 tag 列表。
 // @Summary 探测镜像 tag 列表 / Probe tags of a repository
 // @Tags packages
 // @Produce json
@@ -183,8 +172,6 @@ func (h *Handler) ListContainerRegistryTags(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"error_msg": "", "data": gin.H{"items": tags}})
 }
 
-// ProbeRegistryTransient POST /api/v1/packages/registries/probe
-// ProbeRegistryTransient 注册/编辑前不落库测试连通性（管理员）。
 // @Summary 注册或编辑前测试仓库连通性（管理员） / Probe a registry before save (admin)
 // @Tags packages
 // @Accept json
@@ -195,7 +182,7 @@ func (h *Handler) ListContainerRegistryTags(c *gin.Context) {
 func (h *Handler) ProbeRegistryTransient(c *gin.Context) {
 	var req ContainerRegistryProbeRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error_msg": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error_msg": httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	res, err := h.service.ProbeRegistryTransient(c.Request.Context(), &req)

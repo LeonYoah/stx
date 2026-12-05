@@ -18,27 +18,22 @@
 package discovery
 
 import (
-	"github.com/LeonYoah/stx/internal/pkg/locale"
 	"net/http"
 	"strconv"
 
+	"github.com/LeonYoah/stx/internal/pkg/httpx"
+	"github.com/LeonYoah/stx/internal/pkg/locale"
 	"github.com/gin-gonic/gin"
 )
 
-// Handler handles HTTP requests for cluster discovery.
-// Handler 处理集群发现的 HTTP 请求。
 type Handler struct {
 	service *Service
 }
 
-// NewHandler creates a new discovery handler.
-// NewHandler 创建新的发现处理器。
 func NewHandler(service *Service) *Handler {
 	return &Handler{service: service}
 }
 
-// DiscoverProcesses handles POST /api/v1/hosts/:id/discover-processes
-// DiscoverProcesses 处理 POST /api/v1/hosts/:id/discover-processes
 // @Summary Discover SeaTunnel processes on a host (simplified)
 // @Description Scan for running SeaTunnel processes, returns PID, role, install_dir only
 // @Tags Discovery
@@ -53,7 +48,7 @@ func NewHandler(service *Service) *Handler {
 func (h *Handler) DiscoverProcesses(c *gin.Context) {
 	hostID, err := strconv.ParseUint(c.Param("id"), 10, 32)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": locale.Pick(c.Request.Context(), "无效的主机 ID", "invalid host id")})
+		c.JSON(http.StatusBadRequest, gin.H{"error_msg": locale.Pick(c.Request.Context(), "无效的主机 ID", "invalid host id")})
 		return
 	}
 
@@ -61,11 +56,11 @@ func (h *Handler) DiscoverProcesses(c *gin.Context) {
 	if err != nil {
 		switch err {
 		case ErrHostNotFound:
-			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+			c.JSON(http.StatusNotFound, gin.H{"error_msg": err.Error()})
 		case ErrAgentNotInstalled, ErrAgentOffline:
-			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			c.JSON(http.StatusBadRequest, gin.H{"error_msg": err.Error()})
 		default:
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			c.JSON(http.StatusInternalServerError, gin.H{"error_msg": err.Error()})
 		}
 		return
 	}
@@ -73,8 +68,6 @@ func (h *Handler) DiscoverProcesses(c *gin.Context) {
 	c.JSON(http.StatusOK, result)
 }
 
-// TriggerDiscovery handles POST /api/v1/hosts/:id/discover
-// TriggerDiscovery 处理 POST /api/v1/hosts/:id/discover
 // @Summary Trigger cluster discovery on a host
 // @Description Trigger SeaTunnel cluster discovery on a specific host via Agent
 // @Tags Discovery
@@ -89,7 +82,7 @@ func (h *Handler) DiscoverProcesses(c *gin.Context) {
 func (h *Handler) TriggerDiscovery(c *gin.Context) {
 	hostID, err := strconv.ParseUint(c.Param("id"), 10, 32)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": locale.Pick(c.Request.Context(), "无效的主机 ID", "invalid host id")})
+		c.JSON(http.StatusBadRequest, gin.H{"error_msg": locale.Pick(c.Request.Context(), "无效的主机 ID", "invalid host id")})
 		return
 	}
 
@@ -97,11 +90,11 @@ func (h *Handler) TriggerDiscovery(c *gin.Context) {
 	if err != nil {
 		switch err {
 		case ErrHostNotFound:
-			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+			c.JSON(http.StatusNotFound, gin.H{"error_msg": err.Error()})
 		case ErrAgentNotInstalled, ErrAgentOffline:
-			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			c.JSON(http.StatusBadRequest, gin.H{"error_msg": err.Error()})
 		default:
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			c.JSON(http.StatusInternalServerError, gin.H{"error_msg": err.Error()})
 		}
 		return
 	}
@@ -109,8 +102,6 @@ func (h *Handler) TriggerDiscovery(c *gin.Context) {
 	c.JSON(http.StatusOK, result)
 }
 
-// ConfirmDiscovery handles POST /api/v1/hosts/:id/discover/confirm
-// ConfirmDiscovery 处理 POST /api/v1/hosts/:id/discover/confirm
 // @Summary Confirm and import discovered clusters
 // @Description Confirm discovered clusters and import them into the system
 // @Tags Discovery
@@ -125,13 +116,13 @@ func (h *Handler) TriggerDiscovery(c *gin.Context) {
 func (h *Handler) ConfirmDiscovery(c *gin.Context) {
 	hostID, err := strconv.ParseUint(c.Param("id"), 10, 32)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": locale.Pick(c.Request.Context(), "无效的主机 ID", "invalid host id")})
+		c.JSON(http.StatusBadRequest, gin.H{"error_msg": locale.Pick(c.Request.Context(), "无效的主机 ID", "invalid host id")})
 		return
 	}
 
 	var req ConfirmDiscoveryRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error_msg": httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	req.HostID = uint(hostID)
@@ -140,11 +131,11 @@ func (h *Handler) ConfirmDiscovery(c *gin.Context) {
 	if err != nil {
 		switch err {
 		case ErrHostNotFound:
-			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+			c.JSON(http.StatusNotFound, gin.H{"error_msg": err.Error()})
 		case ErrAgentNotInstalled, ErrAgentOffline:
-			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			c.JSON(http.StatusBadRequest, gin.H{"error_msg": err.Error()})
 		default:
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			c.JSON(http.StatusInternalServerError, gin.H{"error_msg": err.Error()})
 		}
 		return
 	}

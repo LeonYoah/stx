@@ -35,6 +35,7 @@ import (
 	"github.com/LeonYoah/stx/internal/apps/auth"
 	"github.com/LeonYoah/stx/internal/db"
 	"github.com/LeonYoah/stx/internal/logger"
+	"github.com/LeonYoah/stx/internal/pkg/httpx"
 	"github.com/gin-contrib/sessions"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -90,22 +91,19 @@ func writeOAuthPendingStates(ginSession sessions.Session, states map[string]int6
 	return nil
 }
 
-// GetLoginURL godoc
 // @Tags oauth
 // @Param provider query string false "OAuth provider (github, google)"
 // @Produce json
 // @Success 200 {object} GetLoginURLResponse
 // @Router /api/v1/oauth/login [get]
 func GetLoginURL(c *gin.Context) {
-	// 获取 provider 参数
 	providerStr := c.Query("provider")
 	if providerStr == "" {
-		providerStr = "github" // 默认使用 GitHub
+		providerStr = "github"
 	}
 
 	provider := OAuthProvider(strings.ToLower(providerStr))
 
-	// 检查提供商是否启用
 	if !IsProviderEnabled(provider) {
 		c.JSON(http.StatusBadRequest, GetLoginURLResponse{
 			ErrorMsg: fmt.Sprintf("OAuth provider '%s' is not enabled", provider),
@@ -113,17 +111,14 @@ func GetLoginURL(c *gin.Context) {
 		return
 	}
 
-	// 获取提供商配置
 	oauthConfig, err := GetProvider(provider)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, GetLoginURLResponse{ErrorMsg: err.Error()})
 		return
 	}
 
-	// 生成 state，包含 provider 信息
 	state := fmt.Sprintf("%s:%s", provider, uuid.NewString())
 
-	// 使用 Gin cookie session 存储待校验的 OAuth state，保证多实例下也可校验。
 	ginSession := sessions.Default(c)
 	now := time.Now()
 	pendingStates := pruneOAuthPendingStates(loadOAuthPendingStates(ginSession), now)
@@ -137,7 +132,6 @@ func GetLoginURL(c *gin.Context) {
 		return
 	}
 
-	// 构造登录 URL
 	c.JSON(http.StatusOK, GetLoginURLResponse{Data: oauthConfig.AuthCodeURL(state)})
 }
 
@@ -151,21 +145,18 @@ type CallbackResponse struct {
 	Data     any    `json:"data"`
 }
 
-// Callback godoc
 // @Tags oauth
 // @Param request body CallbackRequest true "request body"
 // @Produce json
 // @Success 200 {object} CallbackResponse
 // @Router /api/v1/oauth/callback [post]
 func Callback(c *gin.Context) {
-	// init req
 	var req CallbackRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, CallbackResponse{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, CallbackResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 
-	// check state（使用 Gin cookie session，避免多实例/重启场景下丢失）
 	ginSession := sessions.Default(c)
 	now := time.Now()
 	pendingStates := pruneOAuthPendingStates(loadOAuthPendingStates(ginSession), now)
@@ -184,7 +175,6 @@ func Callback(c *gin.Context) {
 		return
 	}
 
-	// 从 state 中解析 provider
 	parts := strings.SplitN(req.State, ":", 2)
 	if len(parts) != 2 {
 		c.JSON(http.StatusBadRequest, CallbackResponse{ErrorMsg: "Invalid state format"})
@@ -192,14 +182,12 @@ func Callback(c *gin.Context) {
 	}
 	provider := OAuthProvider(parts[0])
 
-	// 获取提供商配置
 	oauthConfig, err := GetProvider(provider)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, CallbackResponse{ErrorMsg: err.Error()})
 		return
 	}
 
-	// 交换 code 获取 token
 	token, err := oauthConfig.Exchange(c.Request.Context(), req.Code)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, CallbackResponse{
@@ -208,7 +196,6 @@ func Callback(c *gin.Context) {
 		return
 	}
 
-	// 获取用户信息
 	userInfo, err := FetchUserInfo(c.Request.Context(), provider, token)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, CallbackResponse{
@@ -217,14 +204,12 @@ func Callback(c *gin.Context) {
 		return
 	}
 
-	// 查找或创建用户
 	user, err := findOrCreateOAuthUser(c.Request.Context(), userInfo)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, CallbackResponse{ErrorMsg: err.Error()})
 		return
 	}
 
-	// bind to session
 	ginSession.Set(UserIDKey, user.ID)
 	ginSession.Set(UserNameKey, user.Username)
 	if err := ginSession.Save(); err != nil {
@@ -232,25 +217,20 @@ func Callback(c *gin.Context) {
 		return
 	}
 
-	// response
 	c.JSON(http.StatusOK, CallbackResponse{})
 	logger.InfoF(c.Request.Context(), "[OAuthCallback] provider=%s user_id=%d username=%s", provider, user.ID, user.Username)
 }
 
-// findOrCreateOAuthUser 查找或创建 OAuth 用户（使用统一的 auth.User 表）
 func findOrCreateOAuthUser(ctx context.Context, info *OAuthUserInfo) (*auth.User, error) {
 	var user auth.User
 
-	// 先尝试通过 OAuth ID 查找
 	oauthID := fmt.Sprintf("%s:%s", info.Provider, info.ID)
 	tx := db.DB(ctx).Where("oauth_id = ?", oauthID).Order("id ASC").First(&user)
 	if tx.Error != nil && strings.Contains(strings.ToLower(tx.Error.Error()), "oauth_id") {
-		// 容错：旧库若仍为 o_auth_id 字段
 		tx = db.DB(ctx).Where("o_auth_id = ?", oauthID).Order("id ASC").First(&user)
 	}
 
 	if tx.Error == nil {
-		// 用户已存在，更新信息
 		user.AvatarURL = info.AvatarURL
 		if info.Name != "" {
 			user.Nickname = info.Name
@@ -264,7 +244,6 @@ func findOrCreateOAuthUser(ctx context.Context, info *OAuthUserInfo) (*auth.User
 
 	username := buildOAuthUsername(ctx, info)
 
-	// 创建新用户
 	user = auth.User{
 		Username:  username,
 		Nickname:  info.Name,
@@ -304,7 +283,6 @@ func buildOAuthUsername(ctx context.Context, info *OAuthUserInfo) string {
 	return fmt.Sprintf("%s_%d", candidate, time.Now().UnixNano())
 }
 
-// GetEnabledProvidersHandler 获取启用的 OAuth 提供商列表
 // @Tags oauth
 // @Produce json
 // @Success 200 {object} map[string]any

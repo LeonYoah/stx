@@ -24,19 +24,15 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gin-gonic/gin"
-
+	"github.com/LeonYoah/stx/internal/pkg/httpx"
 	"github.com/LeonYoah/stx/internal/pkg/locale"
+	"github.com/gin-gonic/gin"
 )
 
-// GetAlertRuleCatalog handles GET /api/v1/monitoring/alert-rules/catalog.
-// GetAlertRuleCatalog 处理告警规则目录查询接口，巡检条件、通知路由与 CLI 从这里取可选规则键。
 func (h *Handler) GetAlertRuleCatalog(c *gin.Context) {
 	c.JSON(http.StatusOK, Response{Data: AlertRuleCatalog(string(locale.FromContext(c.Request.Context())))})
 }
 
-// ListAlertPolicies handles GET /api/v1/monitoring/alert-policies.
-// ListAlertPolicies 处理统一告警策略列表接口。
 func (h *Handler) ListAlertPolicies(c *gin.Context) {
 	filter := &AlertPolicyListFilter{PolicyType: AlertPolicyBuilderKind(strings.TrimSpace(c.Query("policy_type")))}
 	if raw := strings.TrimSpace(c.Query("task_id")); raw != "" {
@@ -55,8 +51,6 @@ func (h *Handler) ListAlertPolicies(c *gin.Context) {
 	c.JSON(http.StatusOK, Response{Data: data})
 }
 
-// ListAlertPolicyExecutions handles GET /api/v1/monitoring/alert-policies/:id/executions.
-// ListAlertPolicyExecutions 处理统一告警策略执行历史列表接口。
 func (h *Handler) ListAlertPolicyExecutions(c *gin.Context) {
 	policyID, err := strconv.ParseUint(c.Param("id"), 10, 32)
 	if err != nil {
@@ -136,12 +130,10 @@ func (h *Handler) ListAlertPolicyExecutions(c *gin.Context) {
 	c.JSON(http.StatusOK, Response{Data: data})
 }
 
-// CreateAlertPolicy handles POST /api/v1/monitoring/alert-policies.
-// CreateAlertPolicy 处理统一告警策略创建接口。
 func (h *Handler) CreateAlertPolicy(c *gin.Context) {
 	var req UpsertAlertPolicyRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, Response{ErrorMsg: "invalid request body: " + err.Error()})
+		c.JSON(http.StatusBadRequest, Response{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	if err := req.Validate(); err != nil {
@@ -157,8 +149,6 @@ func (h *Handler) CreateAlertPolicy(c *gin.Context) {
 	c.JSON(http.StatusOK, Response{Data: data})
 }
 
-// UpdateAlertPolicy handles PUT /api/v1/monitoring/alert-policies/:id.
-// UpdateAlertPolicy 处理统一告警策略更新接口。
 func (h *Handler) UpdateAlertPolicy(c *gin.Context) {
 	policyID, err := strconv.ParseUint(c.Param("id"), 10, 32)
 	if err != nil {
@@ -168,7 +158,7 @@ func (h *Handler) UpdateAlertPolicy(c *gin.Context) {
 
 	var req UpsertAlertPolicyRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, Response{ErrorMsg: "invalid request body: " + err.Error()})
+		c.JSON(http.StatusBadRequest, Response{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	if err := req.Validate(); err != nil {
@@ -184,8 +174,6 @@ func (h *Handler) UpdateAlertPolicy(c *gin.Context) {
 	c.JSON(http.StatusOK, Response{Data: data})
 }
 
-// DeleteAlertPolicy handles DELETE /api/v1/monitoring/alert-policies/:id.
-// DeleteAlertPolicy 处理统一告警策略删除接口。
 func (h *Handler) DeleteAlertPolicy(c *gin.Context) {
 	policyID, err := strconv.ParseUint(c.Param("id"), 10, 32)
 	if err != nil {

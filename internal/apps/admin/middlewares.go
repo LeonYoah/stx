@@ -25,6 +25,7 @@
 package admin
 
 import (
+	"errors"
 	"net/http"
 
 	"github.com/LeonYoah/stx/internal/apps/auth"
@@ -32,39 +33,42 @@ import (
 	"github.com/LeonYoah/stx/internal/logger"
 	"github.com/LeonYoah/stx/internal/otel_trace"
 	"github.com/gin-gonic/gin"
+	"go.uber.org/zap"
+	"gorm.io/gorm"
 )
 
-// LoginAdminRequired 管理员权限验证中间件
 func LoginAdminRequired() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		// init trace
 		ctx, span := otel_trace.Start(c.Request.Context(), "LoginAdminRequired")
 		defer span.End()
 
-		// 获取当前用户 ID
 		userID := auth.GetUserIDFromContext(c)
 		if userID == 0 {
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error_msg": "未登录", "data": nil})
 			return
 		}
 
-		// 查询用户信息
 		user, err := auth.FindByID(db.DB(ctx), userID)
 		if err != nil {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error_msg": "用户不存在", "data": nil})
+			if errors.Is(err, auth.ErrUserNotFound) || errors.Is(err, gorm.ErrRecordNotFound) {
+				c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error_msg": "用户不存在", "data": nil})
+				return
+			}
+			logger.Error(ctx, "failed to load user in admin middleware",
+				zap.Uint64("user_id", userID),
+				zap.Error(err),
+			)
+			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error_msg": auth.ErrMsgInternalError, "data": nil})
 			return
 		}
 
-		// 检查是否为管理员
 		if !user.IsAdmin {
 			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error_msg": AdminRequired, "data": nil})
 			return
 		}
 
-		// log
 		logger.InfoF(ctx, "[LoginAdminRequired] %d %s", user.ID, user.Username)
 
-		// next
 		c.Next()
 	}
 }

@@ -23,11 +23,10 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/LeonYoah/stx/internal/pkg/httpx"
 	"github.com/gin-gonic/gin"
 )
 
-// ListClusterRuleViews handles GET /api/v1/monitoring/cluster-rules.
-// ListClusterRuleViews 处理集群级规则列表查询接口。
 func (h *Handler) ListClusterRuleViews(c *gin.Context) {
 	data, err := h.service.ListClusterRuleViews(c.Request.Context())
 	if err != nil {
@@ -37,8 +36,6 @@ func (h *Handler) ListClusterRuleViews(c *gin.Context) {
 	c.JSON(http.StatusOK, Response{Data: data})
 }
 
-// GetClusterRuleView handles GET /api/v1/monitoring/cluster-rules/:key.
-// GetClusterRuleView 处理单条集群级规则查询接口。
 func (h *Handler) GetClusterRuleView(c *gin.Context) {
 	data, err := h.service.GetClusterRuleView(c.Request.Context(), c.Param("key"))
 	if err != nil {
@@ -48,12 +45,10 @@ func (h *Handler) GetClusterRuleView(c *gin.Context) {
 	c.JSON(http.StatusOK, Response{Data: data})
 }
 
-// PutClusterRule handles PUT /api/v1/monitoring/cluster-rules/:key（整层替换全局配置）。
-// PutClusterRule handles PUT /api/v1/monitoring/cluster-rules/:key (replacing the whole global layer).
 func (h *Handler) PutClusterRule(c *gin.Context) {
 	var req clusterRuleLayerRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, Response{ErrorMsg: "invalid request body: " + err.Error()})
+		c.JSON(http.StatusBadRequest, Response{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	ctx := c.Request.Context()
@@ -70,9 +65,6 @@ func (h *Handler) PutClusterRule(c *gin.Context) {
 	c.JSON(http.StatusOK, Response{Data: data})
 }
 
-// DeleteClusterRule handles DELETE /api/v1/monitoring/cluster-rules/:key（删全局层，恢复目录默认）。
-// DeleteClusterRule handles DELETE /api/v1/monitoring/cluster-rules/:key (removing the global
-// layer and restoring catalog defaults).
 func (h *Handler) DeleteClusterRule(c *gin.Context) {
 	ctx := c.Request.Context()
 	key := c.Param("key")
@@ -88,8 +80,6 @@ func (h *Handler) DeleteClusterRule(c *gin.Context) {
 	c.JSON(http.StatusOK, Response{Data: data})
 }
 
-// PutClusterRuleOverride handles PUT /api/v1/monitoring/cluster-rules/:key/clusters/:clusterId.
-// PutClusterRuleOverride 处理单集群例外整层替换接口。
 func (h *Handler) PutClusterRuleOverride(c *gin.Context) {
 	clusterID, err := strconv.ParseUint(c.Param("clusterId"), 10, 32)
 	if err != nil || clusterID == 0 {
@@ -98,7 +88,7 @@ func (h *Handler) PutClusterRuleOverride(c *gin.Context) {
 	}
 	var req clusterRuleLayerRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, Response{ErrorMsg: "invalid request body: " + err.Error()})
+		c.JSON(http.StatusBadRequest, Response{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	ctx := c.Request.Context()
@@ -115,8 +105,6 @@ func (h *Handler) PutClusterRuleOverride(c *gin.Context) {
 	c.JSON(http.StatusOK, Response{Data: data})
 }
 
-// DeleteClusterRuleOverride handles DELETE /api/v1/monitoring/cluster-rules/:key/clusters/:clusterId.
-// DeleteClusterRuleOverride 处理单集群例外删除接口。
 func (h *Handler) DeleteClusterRuleOverride(c *gin.Context) {
 	clusterID, err := strconv.ParseUint(c.Param("clusterId"), 10, 32)
 	if err != nil || clusterID == 0 {
@@ -137,8 +125,6 @@ func (h *Handler) DeleteClusterRuleOverride(c *gin.Context) {
 	c.JSON(http.StatusOK, Response{Data: data})
 }
 
-// GetAlertNotificationDefaults handles GET /api/v1/monitoring/alert-notification-defaults.
-// GetAlertNotificationDefaults 处理默认通知查询接口；未配置时返回 configured=false。
 func (h *Handler) GetAlertNotificationDefaults(c *gin.Context) {
 	data, err := h.service.GetAlertNotificationDefaultsView(c.Request.Context())
 	if err != nil {
@@ -148,12 +134,10 @@ func (h *Handler) GetAlertNotificationDefaults(c *gin.Context) {
 	c.JSON(http.StatusOK, Response{Data: data})
 }
 
-// PutAlertNotificationDefaults handles PUT /api/v1/monitoring/alert-notification-defaults.
-// PutAlertNotificationDefaults 处理默认通知整行替换接口。
 func (h *Handler) PutAlertNotificationDefaults(c *gin.Context) {
 	var req alertNotificationDefaultsRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, Response{ErrorMsg: "invalid request body: " + err.Error()})
+		c.JSON(http.StatusBadRequest, Response{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	var channelIDs []uint
@@ -189,10 +173,6 @@ func (h *Handler) PutAlertNotificationDefaults(c *gin.Context) {
 	c.JSON(http.StatusOK, Response{Data: data})
 }
 
-// clusterRuleErrorStatusCode 把集群规则与通知错误哨兵映射为 HTTP 状态码：规则不存在 404，
-// 校验类错误 400，其余 500。
-// clusterRuleErrorStatusCode maps cluster-rule and notification error sentinels to HTTP codes:
-// missing rule 404, validation errors 400, anything else 500.
 func clusterRuleErrorStatusCode(err error) int {
 	switch {
 	case errors.Is(err, ErrClusterRuleNotFound):

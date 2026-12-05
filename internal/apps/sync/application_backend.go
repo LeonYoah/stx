@@ -38,14 +38,15 @@ import (
 	"github.com/LeonYoah/stx/internal/pkg/infra"
 	"github.com/LeonYoah/stx/internal/pkg/k8s"
 	"github.com/LeonYoah/stx/internal/seatunnel"
+	"go.uber.org/zap"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 )
 
 const (
-	submitSpecAppBackendKey        = "execution_backend"
-	submitSpecAppIDKey             = "application_id"
-	submitSpecAppNamespaceKey      = "application_namespace"
+	submitSpecAppBackendKey              = "execution_backend"
+	submitSpecAppIDKey                   = "application_id"
+	submitSpecAppNamespaceKey            = "application_namespace"
 	submitSpecAppMasterPortKey           = "master_port"
 	submitSpecAppMasterHTTPPortKey       = "master_http_port"
 	submitSpecAppEnableRestV1Key         = "enable_hazelcast_rest_v1"
@@ -53,9 +54,9 @@ const (
 	submitSpecAppRestNodePortServiceKey  = "rest_node_port_service"
 	submitSpecAppRestNodePortAPIModeKey  = "rest_node_port_api_mode"
 	submitSpecAppAccessModeKey           = "access_mode"
-	submitSpecEphemeralClusterID   = "ephemeral_cluster_id"
-	submitSpecRestoreJobIDKey      = "restore_job_id"
-	appBackendNameK8s              = "kubernetes_application"
+	submitSpecEphemeralClusterID         = "ephemeral_cluster_id"
+	submitSpecRestoreJobIDKey            = "restore_job_id"
+	appBackendNameK8s                    = "kubernetes_application"
 
 	resultPreviewFinalLogsSnapshotKey = "final_logs_snapshot"
 	resultPreviewK8sEventsSnapshotKey = "k8s_events_snapshot"
@@ -310,6 +311,8 @@ func (s *Service) submitApplicationTaskInstance(
 	submitBody, observability := s.applyObservabilityInjection(ctx, &taskForObs, submitBody, submitFormat)
 	eventReport := s.resolveApplicationEventReportConfig(ctx, template)
 
+	logger.Info(ctx, "sync application job submit started", zap.String("backend", backend.Name()))
+	submitStartedAt := time.Now()
 	out, err := backend.Submit(ctx, &ApplicationSubmitInput{
 		Cluster:       template,
 		Task:          task,
@@ -321,6 +324,7 @@ func (s *Service) submitApplicationTaskInstance(
 		EventReport:   eventReport,
 	})
 	if err != nil {
+		logger.Error(ctx, "sync application job submit failed", zap.String("backend", backend.Name()), zap.Int64("elapsed_ms", time.Since(submitStartedAt).Milliseconds()), zap.Error(err))
 		failedInst := &JobInstance{
 			TaskID:        task.ID,
 			RunType:       runType,
@@ -406,8 +410,15 @@ func (s *Service) submitApplicationTaskInstance(
 	}
 	applySubmitOptionsToInstance(instance, opts)
 	if err := s.repo.CreateJobInstance(ctx, instance); err != nil {
+		logger.Error(ctx, "sync application job submit persistence failed", zap.String("backend", backend.Name()), zap.String("engine_job_id", instance.EngineJobID), zap.Error(err))
 		return nil, err
 	}
+	logger.Info(ctx, "sync application job submit accepted",
+		zap.String("backend", backend.Name()),
+		zap.String("engine_job_id", instance.EngineJobID),
+		zap.String("application_id", out.ApplicationID),
+		zap.Int64("elapsed_ms", time.Since(submitStartedAt).Milliseconds()),
+	)
 
 	if s.appClusterProvider != nil && template != nil {
 		tplCfg := template.K8sApplicationConfig()

@@ -19,7 +19,6 @@ package host
 
 import (
 	"errors"
-	"github.com/LeonYoah/stx/internal/pkg/locale"
 	"net/http"
 	"strconv"
 
@@ -27,7 +26,9 @@ import (
 	"github.com/LeonYoah/stx/internal/apps/auth"
 	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
 	"github.com/LeonYoah/stx/internal/logger"
+	"github.com/LeonYoah/stx/internal/pkg/httpx"
 	"github.com/LeonYoah/stx/internal/pkg/k8s"
+	"github.com/LeonYoah/stx/internal/pkg/locale"
 	"github.com/gin-gonic/gin"
 )
 
@@ -104,7 +105,7 @@ type AgentEndpointResponse struct {
 func (h *Handler) CreateHost(c *gin.Context) {
 	var req CreateHostRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, CreateHostResponse{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, CreateHostResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 
@@ -129,7 +130,7 @@ func (h *Handler) CreateHost(c *gin.Context) {
 func (h *Handler) ListHosts(c *gin.Context) {
 	req := &ListHostsRequest{Current: 1, Size: 20}
 	if err := c.ShouldBindQuery(req); err != nil {
-		c.JSON(http.StatusBadRequest, ListHostsResponse{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, ListHostsResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 
@@ -199,7 +200,7 @@ func (h *Handler) UpdateHost(c *gin.Context) {
 
 	var req UpdateHostRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, UpdateHostResponse{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, UpdateHostResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 
@@ -334,7 +335,7 @@ func (h *Handler) GetAgentEndpoint(c *gin.Context) {
 func (h *Handler) UpdateAgentEndpoint(c *gin.Context) {
 	var req UpdateAgentEndpointRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, AgentEndpointResponse{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, AgentEndpointResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	userID := auth.GetUserIDFromContext(c)

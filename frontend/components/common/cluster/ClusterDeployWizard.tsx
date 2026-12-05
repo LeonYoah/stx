@@ -137,6 +137,8 @@ export function ClusterDeployWizard({
     [],
   );
   const [precheckRunning, setPrecheckRunning] = useState(false);
+  const [precheckSignature, setPrecheckSignature] = useState('');
+  const precheckRequestIdRef = useRef(0);
   const [k8sPrecheckPassed, setK8sPrecheckPassed] = useState<boolean | null>(null);
   useEffect(() => {
     setK8sPrecheckPassed(null);
@@ -237,6 +239,8 @@ export function ClusterDeployWizard({
   const eventChannelUserSet = useRef(false);
   const k8sEventChannelUserSet = useRef(false);
   const httpServiceUserSet = useRef(false);
+  const deployAbortRef = useRef(false);
+  const activeInstallHostIdRef = useRef<number | null>(null);
 
   useEffect(() => {
     const trimmed = k8sForm.version.trim();
@@ -357,23 +361,8 @@ export function ClusterDeployWizard({
     prevVersionRef.current = currentVersion;
   }, [config.version]);
 
-  const runPrecheck = useCallback(async () => {
-    if (selectedHosts.length === 0) {
-      return;
-    }
-
-    setPrecheckRunning(true);
-
-    const initialResults: HostPrecheckResult[] = selectedHosts.map((h) => ({
-      hostId: h.host.id,
-      hostName: h.host.name,
-      loading: true,
-      result: null,
-      error: null,
-    }));
-    setPrecheckResults(initialResults);
-
-    const portsToCheck =
+  const bareMetalPrecheckPorts = useMemo(
+    () =>
       config.deploymentMode === DeploymentMode.SEPARATED
         ? [
             config.clusterPort,
@@ -389,7 +378,66 @@ export function ClusterDeployWizard({
             ...(httpServiceSupported && config.runtime.enable_http
               ? [config.httpPort]
               : []),
-          ];
+          ],
+    [
+      config.deploymentMode,
+      config.clusterPort,
+      config.workerPort,
+      config.javaProxyPort,
+      config.httpPort,
+      config.runtime.enable_http,
+      httpServiceSupported,
+    ],
+  );
+
+  const bareMetalPrecheckSignature = useMemo(
+    () =>
+      JSON.stringify({
+        hosts: selectedHosts.map((h) => ({
+          id: h.host.id,
+          javaHome: (h.javaHome || '').trim(),
+        })),
+        installDir: config.installDir.trim(),
+        deploymentMode: config.deploymentMode,
+        ports: bareMetalPrecheckPorts,
+        version: config.version.trim(),
+      }),
+    [
+      selectedHosts,
+      config.installDir,
+      config.deploymentMode,
+      bareMetalPrecheckPorts,
+      config.version,
+    ],
+  );
+
+  useEffect(() => {
+    precheckRequestIdRef.current += 1;
+    setPrecheckResults([]);
+    setPrecheckRunning(false);
+    setPrecheckSignature('');
+  }, [bareMetalPrecheckSignature]);
+
+  const runPrecheck = useCallback(async () => {
+    if (selectedHosts.length === 0) {
+      return;
+    }
+
+    const requestId = precheckRequestIdRef.current + 1;
+    precheckRequestIdRef.current = requestId;
+    const requestSignature = bareMetalPrecheckSignature;
+
+    setPrecheckRunning(true);
+    setPrecheckSignature(requestSignature);
+
+    const initialResults: HostPrecheckResult[] = selectedHosts.map((h) => ({
+      hostId: h.host.id,
+      hostName: h.host.name,
+      loading: true,
+      result: null,
+      error: null,
+    }));
+    setPrecheckResults(initialResults);
 
     const promises = selectedHosts.map(async (hostWithRole) => {
       try {
@@ -397,7 +445,7 @@ export function ClusterDeployWizard({
           hostWithRole.host.id,
           {
             install_dir: config.installDir,
-            ports: portsToCheck,
+            ports: bareMetalPrecheckPorts,
             java_home: hostWithRole.javaHome || undefined,
             target_version: config.version || undefined,
           },
@@ -421,23 +469,34 @@ export function ClusterDeployWizard({
     });
 
     const results = await Promise.all(promises);
+    if (requestId !== precheckRequestIdRef.current) {
+      return;
+    }
     setPrecheckResults(results);
     setPrecheckRunning(false);
   }, [
     selectedHosts,
     config.installDir,
-    config.clusterPort,
-    config.httpPort,
-    config.workerPort,
-    config.javaProxyPort,
-    config.deploymentMode,
-    config.runtime.enable_http,
     config.version,
-    httpServiceSupported,
+    bareMetalPrecheckPorts,
+    bareMetalPrecheckSignature,
+  ]);
+
+  const precheckHasRun = useMemo(() => {
+    return (
+      precheckResults.length > 0 &&
+      !precheckRunning &&
+      precheckSignature === bareMetalPrecheckSignature
+    );
+  }, [
+    precheckResults,
+    precheckRunning,
+    precheckSignature,
+    bareMetalPrecheckSignature,
   ]);
 
   const allPrechecksPassed = useMemo(() => {
-    if (precheckResults.length === 0 || precheckRunning) {
+    if (!precheckHasRun) {
       return false;
     }
     return precheckResults.every(
@@ -446,25 +505,13 @@ export function ClusterDeployWizard({
         (r.result.overall_status === 'passed' ||
           r.result.overall_status === 'warning'),
     );
-  }, [precheckResults, precheckRunning]);
-
-  const precheckHasRun = useMemo(() => {
-    return precheckResults.length > 0 && !precheckRunning;
-  }, [precheckResults, precheckRunning]);
+  }, [precheckHasRun, precheckResults]);
 
   const updateConfig = useCallback((updates: Partial<ClusterDeployConfig>) => {
     if (updates.version !== undefined) {
       versionUserTouchedRef.current = true;
     }
     setConfig((prev) => {
-      if (
-        updates.deploymentMode !== undefined &&
-        updates.deploymentMode !== prev.deploymentMode
-      ) {
-        setPrecheckResults([]);
-        setPrecheckRunning(false);
-      }
-
       const next: ClusterDeployConfig = {...prev, ...updates};
 
       if (
@@ -522,8 +569,6 @@ export function ClusterDeployWizard({
     setHostsWithRole((prev) =>
       prev.map((h) => (h.host.id === hostId ? {...h, selected: !h.selected} : h)),
     );
-    setPrecheckResults([]);
-    setPrecheckRunning(false);
   }, []);
 
   const toggleHostRole = useCallback((hostId: number, role: NodeRole) => {
@@ -681,6 +726,8 @@ export function ClusterDeployWizard({
   const canProceed = useCallback(() => proceedBlockReason() === null, [proceedBlockReason]);
 
   const handleDeploy = useCallback(async () => {
+    deployAbortRef.current = false;
+    activeInstallHostIdRef.current = null;
     setDeploying(true);
     setDeployStatus('running');
     setDeployProgress(0);
@@ -842,6 +889,9 @@ export function ClusterDeployWizard({
           : [];
 
       for (let i = 0; i < deployNodes.length; i++) {
+        if (deployAbortRef.current) {
+          return;
+        }
         const {host, role} = deployNodes[i];
         const label =
           deployNodes.length > selectedHosts.length
@@ -857,6 +907,7 @@ export function ClusterDeployWizard({
         );
         const hostJavaHome =
           selectedHosts.find((h) => h.host.id === host.id)?.javaHome || '';
+        activeInstallHostIdRef.current = host.id;
         const installResult = await services.installer.startInstallation(
           host.id,
           {
@@ -929,7 +980,13 @@ export function ClusterDeployWizard({
         };
 
         while (status.status === 'running') {
+          if (deployAbortRef.current) {
+            return;
+          }
           await new Promise((resolve) => setTimeout(resolve, 1000));
+          if (deployAbortRef.current) {
+            return;
+          }
           status = await services.installer.getInstallationStatus(host.id);
           updateStepsFromStatus();
 
@@ -947,6 +1004,7 @@ export function ClusterDeployWizard({
             );
           }
         }
+        activeInstallHostIdRef.current = null;
 
         updateStepsFromStatus();
 
@@ -977,10 +1035,14 @@ export function ClusterDeployWizard({
       await new Promise((resolve) => setTimeout(resolve, 800));
       setCurrentStepIndex(wizardSteps.length - 1);
     } catch (err) {
+      if (deployAbortRef.current) {
+        return;
+      }
       setDeployStatus('failed');
       setDeployError(err instanceof Error ? err.message : 'Deployment failed');
       toast.error(t('cluster.wizard.deployFailed'));
     } finally {
+      activeInstallHostIdRef.current = null;
       setDeploying(false);
     }
   }, [config, selectedHosts, deployNodes, t, createdClusterId, eventChannelSupported, wizardSteps.length]);
@@ -1053,8 +1115,10 @@ export function ClusterDeployWizard({
     setDeployError(null);
     setDeployWarnings([]);
     setCreatedClusterId(null);
+    precheckRequestIdRef.current += 1;
     setPrecheckResults([]);
     setPrecheckRunning(false);
+    setPrecheckSignature('');
     setDeployCancelOpen(false);
     setDirtyCloseOpen(false);
     onOpenChange(false);
@@ -1062,6 +1126,16 @@ export function ClusterDeployWizard({
       onComplete?.(createdClusterId);
     }
   }, [onOpenChange, createdClusterId, onComplete]);
+
+  const abortDeployAndClose = useCallback(() => {
+    deployAbortRef.current = true;
+    const activeHostId = activeInstallHostIdRef.current;
+    activeInstallHostIdRef.current = null;
+    if (activeHostId !== null) {
+      void services.installer.cancelInstallation(activeHostId).catch(() => {});
+    }
+    closeNow();
+  }, [closeNow]);
 
 
 
@@ -1485,7 +1559,7 @@ export function ClusterDeployWizard({
       cancelLabel={t('cluster.wizard.continueDeploy')}
       confirmLabel={t('cluster.wizard.abortAndClose')}
       confirmVariant='danger'
-      onConfirm={closeNow}
+      onConfirm={abortDeployAndClose}
     />
 
     <DirtyCloseDialog

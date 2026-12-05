@@ -29,34 +29,27 @@ import (
 	clusterapp "github.com/LeonYoah/stx/internal/apps/cluster"
 	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
 	hostapp "github.com/LeonYoah/stx/internal/apps/host"
+	"github.com/LeonYoah/stx/internal/pkg/httpx"
 	"github.com/gin-gonic/gin"
 )
 
-// Handler 处理升级预检查与计划接口。
-// Handler handles upgrade precheck and plan APIs.
 type Handler struct {
 	service *Service
 }
 
-// Response 统一响应结构。
-// Response is the common response envelope.
 type Response struct {
 	ErrorMsg string      `json:"error_msg"`
 	Data     interface{} `json:"data"`
 }
 
-// NewHandler 创建升级处理器。
-// NewHandler creates an upgrade handler.
 func NewHandler(service *Service) *Handler {
 	return &Handler{service: service}
 }
 
-// RunPrecheck 处理升级预检查请求。
-// RunPrecheck handles the upgrade precheck request.
 func (h *Handler) RunPrecheck(c *gin.Context) {
 	var req PrecheckRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, Response{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, Response{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 
@@ -73,12 +66,10 @@ func (h *Handler) RunPrecheck(c *gin.Context) {
 	c.JSON(statusCode, Response{Data: result})
 }
 
-// CreatePlan 处理升级计划生成请求。
-// CreatePlan handles the upgrade plan creation request.
 func (h *Handler) CreatePlan(c *gin.Context) {
 	var req CreatePlanRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, Response{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, Response{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 
@@ -99,8 +90,6 @@ func (h *Handler) CreatePlan(c *gin.Context) {
 	c.JSON(statusCode, Response{Data: result})
 }
 
-// GetPlan 获取升级计划详情。
-// GetPlan gets the upgrade plan detail.
 func (h *Handler) GetPlan(c *gin.Context) {
 	planID, err := strconv.ParseUint(c.Param("id"), 10, 32)
 	if err != nil {
@@ -116,12 +105,10 @@ func (h *Handler) GetPlan(c *gin.Context) {
 	c.JSON(http.StatusOK, Response{Data: plan})
 }
 
-// ExecutePlan 启动升级计划执行。
-// ExecutePlan starts the execution of an upgrade plan.
 func (h *Handler) ExecutePlan(c *gin.Context) {
 	var req ExecutePlanRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, Response{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, Response{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 
@@ -150,8 +137,6 @@ func (h *Handler) ExecutePlan(c *gin.Context) {
 	c.JSON(http.StatusAccepted, Response{Data: task})
 }
 
-// GetTask 获取升级任务详情。
-// GetTask gets the upgrade task detail.
 func (h *Handler) GetTask(c *gin.Context) {
 	taskID, err := strconv.ParseUint(c.Param("id"), 10, 32)
 	if err != nil {
@@ -167,8 +152,6 @@ func (h *Handler) GetTask(c *gin.Context) {
 	c.JSON(http.StatusOK, Response{Data: task})
 }
 
-// ListTasks 获取升级任务列表。
-// ListTasks gets the paginated upgrade task list.
 func (h *Handler) ListTasks(c *gin.Context) {
 	filter, err := buildTaskListFilter(c)
 	if err != nil {
@@ -190,8 +173,6 @@ func (h *Handler) ListTasks(c *gin.Context) {
 	}})
 }
 
-// ListTaskSteps 获取升级任务步骤与节点执行详情。
-// ListTaskSteps gets the upgrade task steps and node execution details.
 func (h *Handler) ListTaskSteps(c *gin.Context) {
 	taskID, err := strconv.ParseUint(c.Param("id"), 10, 32)
 	if err != nil {
@@ -218,8 +199,6 @@ func (h *Handler) ListTaskSteps(c *gin.Context) {
 	}})
 }
 
-// ListTaskLogs 查询升级任务日志。
-// ListTaskLogs queries the upgrade task logs.
 func (h *Handler) ListTaskLogs(c *gin.Context) {
 	taskID, err := strconv.ParseUint(c.Param("id"), 10, 32)
 	if err != nil {
@@ -247,8 +226,6 @@ func (h *Handler) ListTaskLogs(c *gin.Context) {
 	}})
 }
 
-// StreamTaskEvents 通过 SSE 推送升级任务事件流。
-// StreamTaskEvents pushes the upgrade task event stream via SSE.
 func (h *Handler) StreamTaskEvents(c *gin.Context) {
 	taskID, err := strconv.ParseUint(c.Param("id"), 10, 32)
 	if err != nil {
@@ -331,8 +308,6 @@ func getStatusCodeForError(err error) int {
 	}
 }
 
-// writeError 输出升级接口错误，并保留公共执行确认信息。
-// writeError writes an upgrade API error while preserving shared-execution confirmation details.
 func (h *Handler) writeError(c *gin.Context, err error) {
 	var confirmationErr *executionapp.ConfirmationRequiredError
 	if errors.As(err, &confirmationErr) {

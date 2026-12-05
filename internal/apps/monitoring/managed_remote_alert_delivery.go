@@ -26,14 +26,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/LeonYoah/stx/internal/logger"
 	"github.com/LeonYoah/stx/internal/pkg/timex"
+	"go.uber.org/zap"
 )
 
-// parseManagedRemoteRuleKey 从记录 labels 里识别 managed 规则告警：managed_by=stx 时按
-// rule_key 返回目录规则键；标签缺失 rule_key 时返回 ("", true) 表示「是 managed 记录但规则不可解析」。
-// parseManagedRemoteRuleKey recognises managed rule alerts from record labels: with
-// managed_by=stx it returns the catalog key from rule_key; a missing rule_key yields
-// ("", true), i.e. "a managed record whose rule cannot be resolved".
 func parseManagedRemoteRuleKey(record *RemoteAlertRecord) (string, bool) {
 	if record == nil {
 		return "", false
@@ -85,10 +82,6 @@ func (s *Service) deliverManagedRemoteAlertPolicyNotifications(
 	if err != nil {
 		return true, err
 	}
-	// warning / 通知关闭 / 未启用的规则不外投；unknown 键（比如阶段 3 之前的 availability
-	// 规则）同样直接吞掉。
-	// Rules that are warning / notification-off / disabled do not deliver externally; unknown
-	// keys (e.g. availability rules before phase 3) are swallowed the same way.
 	if !rule.deliversExternally() {
 		return true, nil
 	}
@@ -259,6 +252,7 @@ func (s *Service) dispatchManagedRemoteAlertPolicyDelivery(
 		}
 	}
 
+	startedAt := time.Now()
 	attempt, sendErr := s.sendManagedRemoteAlertPolicyNotification(ctx, channel, record, policy, eventType)
 	if attempt != nil {
 		delivery.RequestPayload = attempt.RequestPayload
@@ -266,10 +260,24 @@ func (s *Service) dispatchManagedRemoteAlertPolicyDelivery(
 		delivery.ResponseBodyExcerpt = attempt.ResponseBody
 		delivery.SentAt = attempt.SentAt
 	}
+	logFields := []zap.Field{
+		zap.Uint("policy_id", policy.ID),
+		zap.Uint("channel_id", channel.ID),
+		zap.String("channel_type", string(channel.Type)),
+		zap.String("channel_name", strings.TrimSpace(channel.Name)),
+		zap.String("event_type", string(eventType)),
+		zap.String("alert_name", delivery.AlertName),
+		zap.String("cluster_id", delivery.ClusterID),
+		zap.Int("attempt", delivery.AttemptCount),
+		zap.Int("status_code", delivery.ResponseStatusCode),
+		zap.Int64("elapsed_ms", time.Since(startedAt).Milliseconds()),
+	}
 	if sendErr != nil {
+		logger.Warn(ctx, "remote alert notification delivery failed", append(logFields, zap.Error(sendErr))...)
 		delivery.Status = string(NotificationDeliveryStatusFailed)
 		delivery.LastError = sendErr.Error()
 		if err := s.repo.SaveNotificationDelivery(ctx, delivery); err != nil {
+			logger.Error(ctx, "remote alert notification delivery persistence failed", append(logFields, zap.Error(err))...)
 			return nil, err
 		}
 		return &alertPolicyChannelDispatchResult{LastError: sendErr.Error()}, sendErr
@@ -278,8 +286,10 @@ func (s *Service) dispatchManagedRemoteAlertPolicyDelivery(
 	delivery.Status = string(NotificationDeliveryStatusSent)
 	delivery.LastError = ""
 	if err := s.repo.SaveNotificationDelivery(ctx, delivery); err != nil {
+		logger.Error(ctx, "remote alert notification delivery persistence failed", append(logFields, zap.Error(err))...)
 		return nil, err
 	}
+	logger.Info(ctx, "remote alert notification delivered", logFields...)
 	return &alertPolicyChannelDispatchResult{
 		DeliveryCountDelta: 1,
 		LastDeliveredAt:    toUTCTimePointer(delivery.SentAt),

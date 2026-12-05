@@ -20,11 +20,12 @@ package sync
 import (
 	"context"
 	"fmt"
-	"log"
 	"strings"
 	"time"
 
+	"github.com/LeonYoah/stx/internal/logger"
 	"github.com/LeonYoah/stx/internal/pkg/schedulex"
+	"go.uber.org/zap"
 )
 
 const (
@@ -154,10 +155,6 @@ func validateTaskDefinition(definition JSONMap) error {
 	return validateDefinitionAccessLevel(definition)
 }
 
-// validateDefinitionAccessLevel 在写入路径拦截非法 access_level：存在且非空时必须是三态字符串，
-// 非字符串或空串之外无法归一化的值都返回 ErrInvalidTaskAccessLevel。
-// validateDefinitionAccessLevel rejects invalid access_level on write paths: a present non-empty
-// value must be a three-state string; non-string or unnormalizable values return ErrInvalidTaskAccessLevel.
 func validateDefinitionAccessLevel(definition JSONMap) error {
 	if definition == nil {
 		return nil
@@ -186,8 +183,6 @@ func triggerSourceForRunType(runType RunType) string {
 	}
 }
 
-// triggerSourceForSubmit 区分手动、内置定时和 Dolphin 外部调度。
-// triggerSourceForSubmit tells manual, built-in cron, and Dolphin external triggers apart.
 func triggerSourceForSubmit(runType RunType, opts *SubmitOptions) string {
 	if _, _, ok := parseDolphinExternalRef(opts.externalRef()); ok {
 		return dolphinTriggerSource
@@ -195,8 +190,6 @@ func triggerSourceForSubmit(runType RunType, opts *SubmitOptions) string {
 	return triggerSourceForRunType(runType)
 }
 
-// recordFailedDolphinSubmit 在引擎提交失败时仍留下 Dolphin 触发的失败作业，方便运行记录区分来源。
-// recordFailedDolphinSubmit still writes a failed job when a Dolphin-triggered engine submit fails, so run history keeps the source.
 func (s *Service) recordFailedDolphinSubmit(ctx context.Context, instance *JobInstance, submitErr error) {
 	if s == nil || s.repo == nil || instance == nil || submitErr == nil {
 		return
@@ -215,8 +208,6 @@ func (s *Service) recordFailedDolphinSubmit(ctx context.Context, instance *JobIn
 	_ = s.repo.CreateJobInstance(ctx, instance)
 }
 
-// taskFromCurrentPublishedVersion 取出当前已发布快照；没有发布版本则拒绝运行。
-// taskFromCurrentPublishedVersion loads the current published snapshot and rejects unpublished tasks.
 func (s *Service) taskFromCurrentPublishedVersion(ctx context.Context, task *Task) (*Task, error) {
 	if task == nil || task.CurrentVersion <= 0 {
 		return nil, ErrTaskNotPublished
@@ -271,7 +262,7 @@ func (s *Service) StartTaskScheduleRuntime(ctx context.Context) {
 				return
 			case now := <-ticker.C:
 				if err := s.triggerScheduledTasks(ctx, now); err != nil {
-					log.Printf("[SyncSchedule] tick failed: %v", err)
+					logger.Warn(ctx, "sync schedule tick failed", zap.Error(err))
 				}
 			}
 		}
@@ -291,11 +282,10 @@ func (s *Service) triggerScheduledTasks(ctx context.Context, now time.Time) erro
 		if item.NodeType != TaskNodeTypeFile || item.CurrentVersion <= 0 || item.Status != TaskStatusPublished {
 			continue
 		}
-		// 已绑定 Dolphin 的任务由外部调度触发，内置分钟扫描不再提交。
-		// Bound Dolphin tasks are triggered externally; the built-in minute scanner must not submit them.
+
 		binding, bindErr := s.repo.GetSchedulerBindingByTaskID(ctx, item.ID)
 		if bindErr != nil {
-			log.Printf("[SyncSchedule] task %d binding lookup failed: %v", item.ID, bindErr)
+			logger.Warn(ctx, "sync schedule binding lookup failed", zap.Uint("task_id", item.ID), zap.Error(bindErr))
 			continue
 		}
 		if binding != nil {
@@ -303,12 +293,12 @@ func (s *Service) triggerScheduledTasks(ctx context.Context, now time.Time) erro
 		}
 		cfg, err := parseTaskSchedule(item.Definition)
 		if err != nil {
-			log.Printf("[SyncSchedule] task %d schedule ignored: %v", item.ID, err)
+			logger.Warn(ctx, "sync schedule ignored invalid config", zap.Uint("task_id", item.ID), zap.Error(err))
 			continue
 		}
 		matched, windowStart, windowEnd, err := cfg.matches(now)
 		if err != nil {
-			log.Printf("[SyncSchedule] task %d schedule invalid: %v", item.ID, err)
+			logger.Warn(ctx, "sync schedule match failed", zap.Uint("task_id", item.ID), zap.Error(err))
 			continue
 		}
 		if !matched {
@@ -322,7 +312,20 @@ func (s *Service) triggerScheduledTasks(ctx context.Context, now time.Time) erro
 			continue
 		}
 		if err := s.submitScheduledTask(ctx, item); err != nil {
-			log.Printf("[SyncSchedule] task %d submit failed: %v", item.ID, err)
+			logger.Error(ctx, "sync scheduled task submit failed",
+				zap.Uint("task_id", item.ID),
+				zap.Uint("cluster_id", item.ClusterID),
+				zap.Time("window_start", windowStart),
+				zap.Time("window_end", windowEnd),
+				zap.Error(err),
+			)
+		} else {
+			logger.Info(ctx, "sync scheduled task submitted",
+				zap.Uint("task_id", item.ID),
+				zap.Uint("cluster_id", item.ClusterID),
+				zap.Time("window_start", windowStart),
+				zap.Time("window_end", windowEnd),
+			)
 		}
 	}
 	return nil

@@ -26,13 +26,14 @@ package otel_trace
 
 import (
 	"context"
-	"log"
 	"sync"
 
 	"github.com/LeonYoah/stx/internal/config"
+	"github.com/LeonYoah/stx/internal/logger"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/trace"
 	"go.opentelemetry.io/otel/trace/noop"
+	"go.uber.org/zap"
 )
 
 var (
@@ -43,33 +44,23 @@ var (
 	enabled       bool
 )
 
-// Init initializes the OpenTelemetry tracing based on configuration.
-// Init 根据配置初始化 OpenTelemetry 追踪。
-// This should be called after config is loaded.
-// 这应该在配置加载后调用。
 func Init() {
 	initOnce.Do(func() {
-		// Check if telemetry is enabled in config
-		// 检查配置中是否启用了遥测
+		ctx := context.Background()
 		if !config.Config.Telemetry.Enabled {
-			log.Println("[Trace] OpenTelemetry tracing is disabled")
-			// Use noop tracer when disabled / 禁用时使用空操作追踪器
+			logger.Debug(ctx, "opentelemetry tracing disabled")
 			Tracer = noop.NewTracerProvider().Tracer("noop")
 			enabled = false
 			initialized = true
 			return
 		}
 
-		log.Println("[Trace] Initializing OpenTelemetry tracing...")
-
-		// 初始化 Propagator
 		prop := newPropagator()
 		otel.SetTextMapPropagator(prop)
 
-		// 初始化 Trace Provider
 		tracerProvider, err := newTracerProvider()
 		if err != nil {
-			log.Printf("[Trace] Failed to init trace provider, using noop tracer: %v", err)
+			logger.Warn(ctx, "failed to initialize opentelemetry trace provider, falling back to noop", zap.Error(err))
 			Tracer = noop.NewTracerProvider().Tracer("noop")
 			enabled = false
 			initialized = true
@@ -79,16 +70,13 @@ func Init() {
 		shutdownFuncs = append(shutdownFuncs, tracerProvider.Shutdown)
 		otel.SetTracerProvider(tracerProvider)
 
-		// 初始化 Tracer
 		Tracer = tracerProvider.Tracer("github.com/LeonYoah/stx")
 		enabled = true
 		initialized = true
-		log.Println("[Trace] OpenTelemetry tracing initialized")
+		logger.Info(ctx, "opentelemetry tracing initialized", zap.String("endpoint", config.Config.Telemetry.Endpoint))
 	})
 }
 
-// IsEnabled returns whether tracing is enabled.
-// IsEnabled 返回追踪是否已启用。
 func IsEnabled() bool {
 	return enabled
 }
@@ -102,7 +90,6 @@ func Shutdown(ctx context.Context) {
 
 func Start(ctx context.Context, name string, opts ...trace.SpanStartOption) (context.Context, trace.Span) {
 	if Tracer == nil {
-		// Return noop span if not initialized / 如果未初始化则返回空操作 span
 		return ctx, noop.Span{}
 	}
 	return Tracer.Start(ctx, name, opts...)

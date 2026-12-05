@@ -24,31 +24,26 @@ import (
 
 	"github.com/LeonYoah/stx/internal/apps/auth"
 	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
+	"github.com/LeonYoah/stx/internal/pkg/httpx"
 	"github.com/gin-gonic/gin"
 )
 
-// Handler 配置管理 HTTP 处理器
 type Handler struct {
 	service          *Service
 	executionService *executionapp.Service
 }
 
-// NewHandler 创建处理器实例
 func NewHandler(service *Service) *Handler {
 	return &Handler{service: service}
 }
 
-// SetExecutionService 设置 CLI 和直接 API 写请求使用的公共执行服务。
-// SetExecutionService sets the shared execution service used by CLI and direct API writes.
 func (h *Handler) SetExecutionService(service *executionapp.Service) { h.executionService = service }
 
-// Response 标准响应格式
 type Response struct {
 	ErrorMsg string      `json:"error_msg"`
 	Data     interface{} `json:"data"`
 }
 
-// GetClusterConfigs 获取集群所有配置
 // @Summary 获取集群配置列表
 // @Tags Config
 // @Produce json
@@ -71,7 +66,6 @@ func (h *Handler) GetClusterConfigs(c *gin.Context) {
 	c.JSON(http.StatusOK, Response{ErrorMsg: "", Data: configs})
 }
 
-// GetConfig 获取配置详情
 // @Summary 获取配置详情
 // @Tags Config
 // @Produce json
@@ -98,7 +92,6 @@ func (h *Handler) GetConfig(c *gin.Context) {
 	c.JSON(http.StatusOK, Response{ErrorMsg: "", Data: config})
 }
 
-// NormalizeConfig 智能修复（规范化）配置内容
 // @Summary 规范化配置内容
 // @Tags Config
 // @Accept json
@@ -109,7 +102,7 @@ func (h *Handler) GetConfig(c *gin.Context) {
 func (h *Handler) NormalizeConfig(c *gin.Context) {
 	var req NormalizeConfigRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, Response{ErrorMsg: err.Error(), Data: nil})
+		c.JSON(http.StatusBadRequest, Response{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err), Data: nil})
 		return
 	}
 
@@ -127,7 +120,6 @@ func (h *Handler) NormalizeConfig(c *gin.Context) {
 	c.JSON(http.StatusOK, Response{ErrorMsg: "", Data: map[string]string{"content": content}})
 }
 
-// UpdateConfig 更新配置
 // @Summary 更新配置
 // @Tags Config
 // @Accept json
@@ -145,7 +137,7 @@ func (h *Handler) UpdateConfig(c *gin.Context) {
 
 	var req UpdateConfigRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, Response{ErrorMsg: err.Error(), Data: nil})
+		c.JSON(http.StatusBadRequest, Response{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err), Data: nil})
 		return
 	}
 	executionItem, existing, err := h.beginConfigWrite(c, "config.update", strconv.FormatUint(id, 10), executionapp.RiskLevelR1, configUpdateImpact, struct {
@@ -185,7 +177,6 @@ func (h *Handler) UpdateConfig(c *gin.Context) {
 	c.JSON(http.StatusOK, Response{ErrorMsg: "", Data: config})
 }
 
-// GetConfigVersions 获取配置版本历史
 // @Summary 获取配置版本历史
 // @Tags Config
 // @Produce json
@@ -208,7 +199,6 @@ func (h *Handler) GetConfigVersions(c *gin.Context) {
 	c.JSON(http.StatusOK, Response{ErrorMsg: "", Data: versions})
 }
 
-// RollbackConfig 回滚配置到指定版本
 // @Summary 回滚配置
 // @Tags Config
 // @Accept json
@@ -226,7 +216,7 @@ func (h *Handler) RollbackConfig(c *gin.Context) {
 
 	var req RollbackConfigRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, Response{ErrorMsg: err.Error(), Data: nil})
+		c.JSON(http.StatusBadRequest, Response{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err), Data: nil})
 		return
 	}
 	executionItem, existing, err := h.beginConfigWrite(c, "config.rollback", strconv.FormatUint(id, 10), executionapp.RiskLevelR1, configRollbackImpact, struct {
@@ -270,7 +260,6 @@ func (h *Handler) RollbackConfig(c *gin.Context) {
 	c.JSON(http.StatusOK, Response{ErrorMsg: "", Data: config})
 }
 
-// PromoteConfig 推广配置到集群
 // @Summary 推广配置到集群
 // @Tags Config
 // @Accept json
@@ -288,7 +277,6 @@ func (h *Handler) PromoteConfig(c *gin.Context) {
 
 	var req PromoteConfigRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		// 允许空 body
 		req = PromoteConfigRequest{}
 	}
 	executionItem, existing, err := h.beginConfigWrite(c, "config.promote", strconv.FormatUint(id, 10), executionapp.RiskLevelR2, configPromoteImpact, struct {
@@ -334,7 +322,6 @@ func (h *Handler) PromoteConfig(c *gin.Context) {
 	c.JSON(http.StatusOK, Response{ErrorMsg: "", Data: payload})
 }
 
-// SyncFromTemplate 从集群模板同步
 // @Summary 从集群模板同步配置
 // @Tags Config
 // @Accept json
@@ -352,7 +339,6 @@ func (h *Handler) SyncFromTemplate(c *gin.Context) {
 
 	var req SyncConfigRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		// 允许空 body
 		req = SyncConfigRequest{}
 	}
 	executionItem, existing, err := h.beginConfigWrite(c, "config.sync", strconv.FormatUint(id, 10), executionapp.RiskLevelR1, configSyncImpact, struct {
@@ -400,13 +386,11 @@ func (h *Handler) SyncFromTemplate(c *gin.Context) {
 	c.JSON(http.StatusOK, Response{ErrorMsg: "", Data: config})
 }
 
-// InitClusterConfigsRequest 初始化集群配置请求
 type InitClusterConfigsRequest struct {
 	HostID     uint   `json:"host_id" binding:"required"`
 	InstallDir string `json:"install_dir" binding:"required"`
 }
 
-// InitClusterConfigs 初始化集群配置（从节点拉取）
 // @Summary 初始化集群配置
 // @Tags Config
 // @Accept json
@@ -424,7 +408,7 @@ func (h *Handler) InitClusterConfigs(c *gin.Context) {
 
 	var req InitClusterConfigsRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, Response{ErrorMsg: err.Error(), Data: nil})
+		c.JSON(http.StatusBadRequest, Response{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err), Data: nil})
 		return
 	}
 	executionItem, existing, err := h.beginConfigWrite(c, "config.cluster.init", strconv.FormatUint(clusterID, 10), executionapp.RiskLevelR1, configClusterInitImpact, struct {
@@ -456,12 +440,10 @@ func (h *Handler) InitClusterConfigs(c *gin.Context) {
 	c.JSON(http.StatusOK, Response{ErrorMsg: "", Data: map[string]string{"message": "cluster configs initialized successfully"}})
 }
 
-// PushConfigRequest 推送配置请求
 type PushConfigRequest struct {
 	InstallDir string `json:"install_dir" binding:"required"`
 }
 
-// PushConfigToNode 推送配置到节点
 // @Summary 推送配置到节点
 // @Tags Config
 // @Accept json
@@ -479,7 +461,7 @@ func (h *Handler) PushConfigToNode(c *gin.Context) {
 
 	var req PushConfigRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, Response{ErrorMsg: err.Error(), Data: nil})
+		c.JSON(http.StatusBadRequest, Response{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err), Data: nil})
 		return
 	}
 	executionItem, existing, err := h.beginConfigWrite(c, "config.push", strconv.FormatUint(id, 10), executionapp.RiskLevelR2, configPushImpact, struct {
@@ -514,12 +496,10 @@ func (h *Handler) PushConfigToNode(c *gin.Context) {
 	c.JSON(http.StatusOK, Response{ErrorMsg: "", Data: map[string]string{"message": "config pushed to node successfully"}})
 }
 
-// SyncTemplateToAllNodesRequest 同步模板到所有节点请求
 type SyncTemplateToAllNodesRequest struct {
 	ConfigType string `json:"config_type" binding:"required"`
 }
 
-// SyncTemplateToAllNodes 将集群模板同步到所有节点
 // @Summary 同步模板到所有节点
 // @Tags Config
 // @Accept json
@@ -537,7 +517,7 @@ func (h *Handler) SyncTemplateToAllNodes(c *gin.Context) {
 
 	var req SyncTemplateToAllNodesRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, Response{ErrorMsg: err.Error(), Data: nil})
+		c.JSON(http.StatusBadRequest, Response{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err), Data: nil})
 		return
 	}
 	executionItem, existing, err := h.beginConfigWrite(c, "config.cluster.sync-all", strconv.FormatUint(clusterID, 10), executionapp.RiskLevelR2, configClusterSyncAllImpact, struct {
@@ -577,8 +557,6 @@ func (h *Handler) SyncTemplateToAllNodes(c *gin.Context) {
 	c.JSON(http.StatusOK, Response{ErrorMsg: "", Data: syncResultPayload(result)})
 }
 
-// syncResultPayload 构建与逐节点结果一致的同步响应。
-// syncResultPayload builds a sync response consistent with the per-node results.
 func syncResultPayload(result *SyncAllResult) map[string]interface{} {
 	if result == nil {
 		result = &SyncAllResult{}
@@ -594,8 +572,6 @@ func syncResultPayload(result *SyncAllResult) map[string]interface{} {
 	}
 }
 
-// getUserID 从统一认证上下文获取用户 ID。
-// getUserID reads the user ID from the shared authentication context.
 func getUserID(c *gin.Context) uint {
 	return uint(auth.GetUserIDFromContext(c))
 }

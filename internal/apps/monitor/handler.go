@@ -18,28 +18,23 @@
 package monitor
 
 import (
-	"github.com/LeonYoah/stx/internal/pkg/locale"
 	"net/http"
 	"strconv"
 	"time"
 
+	"github.com/LeonYoah/stx/internal/pkg/httpx"
+	"github.com/LeonYoah/stx/internal/pkg/locale"
 	"github.com/gin-gonic/gin"
 )
 
-// Handler handles HTTP requests for monitor configuration and events.
-// Handler 处理监控配置和事件的 HTTP 请求。
 type Handler struct {
 	service *Service
 }
 
-// NewHandler creates a new monitor handler.
-// NewHandler 创建新的监控处理器。
 func NewHandler(service *Service) *Handler {
 	return &Handler{service: service}
 }
 
-// GetMonitorConfig handles GET /api/v1/clusters/:id/monitor-config
-// GetMonitorConfig 处理 GET /api/v1/clusters/:id/monitor-config
 // @Summary Get monitor configuration for a cluster
 // @Description Get the monitoring configuration for a specific cluster
 // @Tags Monitor
@@ -53,21 +48,19 @@ func NewHandler(service *Service) *Handler {
 func (h *Handler) GetMonitorConfig(c *gin.Context) {
 	clusterID, err := strconv.ParseUint(c.Param("id"), 10, 32)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": locale.Pick(c.Request.Context(), "无效的集群 ID", "invalid cluster id")})
+		c.JSON(http.StatusBadRequest, gin.H{"error_msg": locale.Pick(c.Request.Context(), "无效的集群 ID", "invalid cluster id")})
 		return
 	}
 
 	config, err := h.service.GetOrCreateConfig(c.Request.Context(), uint(clusterID))
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error_msg": err.Error()})
 		return
 	}
 
 	c.JSON(http.StatusOK, config)
 }
 
-// UpdateMonitorConfig handles PUT /api/v1/clusters/:id/monitor-config
-// UpdateMonitorConfig 处理 PUT /api/v1/clusters/:id/monitor-config
 // @Summary Update monitor configuration for a cluster
 // @Description Update the monitoring configuration for a specific cluster
 // @Tags Monitor
@@ -82,20 +75,20 @@ func (h *Handler) GetMonitorConfig(c *gin.Context) {
 func (h *Handler) UpdateMonitorConfig(c *gin.Context) {
 	clusterID, err := strconv.ParseUint(c.Param("id"), 10, 32)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": locale.Pick(c.Request.Context(), "无效的集群 ID", "invalid cluster id")})
+		c.JSON(http.StatusBadRequest, gin.H{"error_msg": locale.Pick(c.Request.Context(), "无效的集群 ID", "invalid cluster id")})
 		return
 	}
 
 	var req UpdateMonitorConfigRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error_msg": httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 
 	config, err := h.service.UpdateConfig(c.Request.Context(), uint(clusterID), &req)
 	if err != nil {
 		if err == ErrKubernetesMonitorConfigUnsupported {
-			c.JSON(http.StatusBadRequest, gin.H{"error": locale.Pick(c.Request.Context(),
+			c.JSON(http.StatusBadRequest, gin.H{"error_msg": locale.Pick(c.Request.Context(),
 				"K8s 集群的进程自愈由 kubelet RestartPolicy 与 Liveness/Readiness Probe 原生托管，无需配置主机 Agent 自愈参数",
 				"Process self-healing for Kubernetes clusters is natively managed by the kubelet RestartPolicy and Liveness/Readiness probes; host agent self-healing parameters are not applicable")})
 			return
@@ -103,18 +96,16 @@ func (h *Handler) UpdateMonitorConfig(c *gin.Context) {
 		if err == ErrInvalidMonitorInterval || err == ErrInvalidRestartDelay ||
 			err == ErrInvalidMaxRestarts || err == ErrInvalidTimeWindow ||
 			err == ErrInvalidCooldownPeriod {
-			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			c.JSON(http.StatusBadRequest, gin.H{"error_msg": err.Error()})
 			return
 		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error_msg": err.Error()})
 		return
 	}
 
 	c.JSON(http.StatusOK, config)
 }
 
-// ListProcessEvents handles GET /api/v1/clusters/:id/events
-// ListProcessEvents 处理 GET /api/v1/clusters/:id/events
 // @Summary List process events for a cluster
 // @Description Get a list of process events for a specific cluster
 // @Tags Monitor
@@ -134,7 +125,7 @@ func (h *Handler) UpdateMonitorConfig(c *gin.Context) {
 func (h *Handler) ListProcessEvents(c *gin.Context) {
 	clusterID, err := strconv.ParseUint(c.Param("id"), 10, 32)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": locale.Pick(c.Request.Context(), "无效的集群 ID", "invalid cluster id")})
+		c.JSON(http.StatusBadRequest, gin.H{"error_msg": locale.Pick(c.Request.Context(), "无效的集群 ID", "invalid cluster id")})
 		return
 	}
 
@@ -142,7 +133,6 @@ func (h *Handler) ListProcessEvents(c *gin.Context) {
 		ClusterID: uint(clusterID),
 	}
 
-	// Parse query parameters / 解析查询参数
 	if eventType := c.Query("event_type"); eventType != "" {
 		filter.EventType = ProcessEventType(eventType)
 	}
@@ -174,7 +164,7 @@ func (h *Handler) ListProcessEvents(c *gin.Context) {
 
 	events, total, err := h.service.ListEvents(c.Request.Context(), filter)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error_msg": err.Error()})
 		return
 	}
 
@@ -186,8 +176,6 @@ func (h *Handler) ListProcessEvents(c *gin.Context) {
 	})
 }
 
-// GetEventStats handles GET /api/v1/clusters/:id/events/stats
-// GetEventStats 处理 GET /api/v1/clusters/:id/events/stats
 // @Summary Get event statistics for a cluster
 // @Description Get event statistics for a specific cluster
 // @Tags Monitor
@@ -202,7 +190,7 @@ func (h *Handler) ListProcessEvents(c *gin.Context) {
 func (h *Handler) GetEventStats(c *gin.Context) {
 	clusterID, err := strconv.ParseUint(c.Param("id"), 10, 32)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": locale.Pick(c.Request.Context(), "无效的集群 ID", "invalid cluster id")})
+		c.JSON(http.StatusBadRequest, gin.H{"error_msg": locale.Pick(c.Request.Context(), "无效的集群 ID", "invalid cluster id")})
 		return
 	}
 
@@ -215,7 +203,7 @@ func (h *Handler) GetEventStats(c *gin.Context) {
 
 	stats, err := h.service.GetEventStats(c.Request.Context(), uint(clusterID), since)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error_msg": err.Error()})
 		return
 	}
 

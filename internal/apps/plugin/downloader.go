@@ -15,8 +15,6 @@
  * limitations under the License.
  */
 
-// Package plugin provides SeaTunnel plugin marketplace management.
-// plugin 包提供 SeaTunnel 插件市场管理功能。
 package plugin
 
 import (
@@ -40,9 +38,11 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/LeonYoah/stx/internal/logger"
+	"go.uber.org/zap"
 )
 
-// Downloader errors / 下载器错误
 var (
 	ErrDownloadFailed     = errors.New("download failed")
 	ErrChecksumMismatch   = errors.New("checksum mismatch")
@@ -50,13 +50,9 @@ var (
 	ErrDownloadCancelled  = errors.New("download cancelled")
 	ErrDownloadInProgress = errors.New("download already in progress")
 
-	// errTransportFailed 标记传输层失败（连接重置、超时等），换源重试有成功率。
-	// errTransportFailed marks transport-layer failures (reset, timeout); switching mirrors may succeed.
 	errTransportFailed = errors.New("transport failure")
 )
 
-// httpStatusError 携带 HTTP 状态码，兜底逻辑据此判断是否换源。
-// httpStatusError carries the HTTP status so the fallback can decide whether to switch mirrors.
 type httpStatusError struct {
 	code int
 }
@@ -67,8 +63,6 @@ func (e httpStatusError) Error() string {
 
 func (e httpStatusError) Unwrap() error { return ErrDownloadFailed }
 
-// transportError 保留原始错误，同时暴露传输失败标记供兜底判断。
-// transportError keeps the original error while exposing the transport-failure marker.
 type transportError struct{ err error }
 
 func (e transportError) Error() string { return fmt.Sprintf("failed to download: %s", e.err) }
@@ -76,8 +70,6 @@ func (e transportError) Unwrap() []error {
 	return []error{errTransportFailed, e.err}
 }
 
-// shouldTryNextMirror 判断失败是否值得换下一个镜像源重试。
-// shouldTryNextMirror reports whether the failure is worth retrying on the next mirror.
 func shouldTryNextMirror(err error) bool {
 	if errors.Is(err, ErrFileNotFound) {
 		return true
@@ -89,53 +81,39 @@ func shouldTryNextMirror(err error) bool {
 	return errors.Is(err, errTransportFailed)
 }
 
-// DownloadProgress represents the progress of a download task.
-// DownloadProgress 表示下载任务的进度。
 type DownloadProgress struct {
-	PluginName          string                    `json:"plugin_name"`                     // 插件名称 / Plugin name
-	Version             string                    `json:"version"`                         // 版本号 / Version
-	Status              string                    `json:"status"`                          // 状态: pending/downloading/completed/failed / Status
-	Progress            int                       `json:"progress"`                        // 进度 (0-100) / Progress
-	CurrentStep         string                    `json:"current_step"`                    // 当前步骤 / Current step
-	CurrentArtifact     string                    `json:"current_artifact,omitempty"`      // 当前下载条目 / Current downloading artifact
-	CurrentArtifactKind string                    `json:"current_artifact_kind,omitempty"` // connector / dependency
-	DownloadedBytes     int64                     `json:"downloaded_bytes"`                // 已下载字节 / Downloaded bytes
-	TotalBytes          int64                     `json:"total_bytes"`                     // 总字节 / Total bytes
-	Speed               int64                     `json:"speed"`                           // 下载速度 (bytes/s) / Download speed
-	Message             string                    `json:"message,omitempty"`               // 消息 / Message
-	Error               string                    `json:"error,omitempty"`                 // 错误信息 / Error message
-	StartTime           time.Time                 `json:"start_time"`                      // 开始时间 / Start time
-	EndTime             *time.Time                `json:"end_time,omitempty"`              // 结束时间 / End time
-	ConnectorCount      int                       `json:"connector_count,omitempty"`       // 连接器总数 / Total connectors
-	ConnectorCompleted  int                       `json:"connector_completed,omitempty"`   // 已完成连接器 / Completed connectors
-	DependencyCount     int                       `json:"dependency_count,omitempty"`      // 依赖总数 / Total dependencies
-	DependencyCompleted int                       `json:"dependency_completed,omitempty"`  // 已完成依赖 / Completed dependencies
+	PluginName          string                    `json:"plugin_name"`
+	Version             string                    `json:"version"`
+	Status              string                    `json:"status"`
+	Progress            int                       `json:"progress"`
+	CurrentStep         string                    `json:"current_step"`
+	CurrentArtifact     string                    `json:"current_artifact,omitempty"`
+	CurrentArtifactKind string                    `json:"current_artifact_kind,omitempty"`
+	DownloadedBytes     int64                     `json:"downloaded_bytes"`
+	TotalBytes          int64                     `json:"total_bytes"`
+	Speed               int64                     `json:"speed"`
+	Message             string                    `json:"message,omitempty"`
+	Error               string                    `json:"error,omitempty"`
+	StartTime           time.Time                 `json:"start_time"`
+	EndTime             *time.Time                `json:"end_time,omitempty"`
+	ConnectorCount      int                       `json:"connector_count,omitempty"`
+	ConnectorCompleted  int                       `json:"connector_completed,omitempty"`
+	DependencyCount     int                       `json:"dependency_count,omitempty"`
+	DependencyCompleted int                       `json:"dependency_completed,omitempty"`
 	DependencyFailures  []PluginDependencyFailure `json:"dependency_failures,omitempty"`
-	SelectedProfileKeys []string                  `json:"selected_profile_keys,omitempty"` // 选中的画像 / Selected profiles
+	SelectedProfileKeys []string                  `json:"selected_profile_keys,omitempty"`
 }
 
-// ProgressCallback is a callback function for reporting download progress.
-// ProgressCallback 是用于报告下载进度的回调函数。
 type ProgressCallback func(progress *DownloadProgress)
 
-// Downloader handles plugin file downloads from Maven repositories.
-// Downloader 处理从 Maven 仓库下载插件文件。
 type Downloader struct {
-	// pluginsDir is the base directory for storing downloaded plugins
-	// pluginsDir 是存储下载插件的基础目录
 	pluginsDir string
 
-	// httpClient is the HTTP client for downloading files
-	// httpClient 是用于下载文件的 HTTP 客户端
 	httpClient *http.Client
 
-	// activeDownloads tracks currently active downloads
-	// activeDownloads 跟踪当前活动的下载
 	activeDownloads map[string]*DownloadProgress
 	downloadsMu     sync.RWMutex
 
-	// cancelFuncs stores cancel functions for active downloads
-	// cancelFuncs 存储活动下载的取消函数
 	cancelFuncs map[string]context.CancelFunc
 	cancelMu    sync.Mutex
 }
@@ -153,53 +131,32 @@ type localPluginMetadata struct {
 
 var connectorFilenamePattern = regexp.MustCompile(`^(connector-.+)-(\d+\.\d+\.\d+(?:[-A-Za-z0-9._]+)?)\.jar$`)
 
-// NewDownloader creates a new Downloader instance.
-// NewDownloader 创建一个新的 Downloader 实例。
 func NewDownloader(pluginsDir string) *Downloader {
 	return &Downloader{
 		pluginsDir: pluginsDir,
 		httpClient: &http.Client{
-			Timeout: 30 * time.Minute, // Long timeout for large files / 大文件的长超时
+			Timeout: 30 * time.Minute,
 		},
 		activeDownloads: make(map[string]*DownloadProgress),
 		cancelFuncs:     make(map[string]context.CancelFunc),
 	}
 }
 
-// GetPluginsDir returns the plugins directory path.
-// GetPluginsDir 返回插件目录路径。
 func (d *Downloader) GetPluginsDir() string {
 	return d.pluginsDir
 }
 
-// GetConnectorPath returns the path for a connector jar file.
-// GetConnectorPath 返回连接器 jar 文件的路径。
-// Path format: plugins_dir/${version}/connectors/${artifactId}-${version}.jar
-// The artifactID should be provided directly from plugin.ArtifactID (e.g., connector-cdc-mysql)
-// artifactID 应该直接从 plugin.ArtifactID 提供（如 connector-cdc-mysql）
 func (d *Downloader) GetConnectorPath(artifactID, version string) string {
 	return filepath.Join(d.pluginsDir, version, "connectors", fmt.Sprintf("%s-%s.jar", artifactID, version))
 }
 
-// GetConnectorPathByName returns the path for a connector jar file by plugin name.
-// GetConnectorPathByName 通过插件名称返回连接器 jar 文件的路径。
-// This is a convenience method that looks up the artifact ID from the plugin name.
-// 这是一个便捷方法，从插件名称查找 artifact ID。
-// Deprecated: Use GetConnectorPath with artifact_id directly when possible.
-// 已弃用：尽可能直接使用 GetConnectorPath 和 artifact_id。
 func (d *Downloader) GetConnectorPathByName(name, version string) string {
 	artifactID := getArtifactIDForPath(name)
 	return d.GetConnectorPath(artifactID, version)
 }
 
-// pluginArtifactMappingsForPath contains all special plugin name to artifact ID mappings.
-// pluginArtifactMappingsForPath 包含所有特殊的插件名称到 artifact ID 的映射。
-// This mapping is based on SeaTunnel's Maven repository structure.
-// 此映射基于 SeaTunnel 的 Maven 仓库结构。
-// NOTE: This must be kept in sync with service.go's pluginArtifactMappings
-// 注意：此映射必须与 service.go 的 pluginArtifactMappings 保持同步 TODO 看看后面有没有更方便的页面抓取
 var pluginArtifactMappingsForPath = map[string]string{
-	// CDC connectors / CDC 连接器
+
 	"mysql-cdc":     "connector-cdc-mysql",
 	"postgres-cdc":  "connector-cdc-postgres",
 	"sqlserver-cdc": "connector-cdc-sqlserver",
@@ -208,10 +165,9 @@ var pluginArtifactMappingsForPath = map[string]string{
 	"tidb-cdc":      "connector-cdc-tidb",
 	"db2-cdc":       "connector-cdc-db2",
 	"opengauss-cdc": "connector-cdc-opengauss",
-	// 3.1.0 起新增 / Added in 3.1.0
+
 	"oceanbase-cdc": "connector-cdc-oceanbase",
 
-	// File connectors / 文件连接器
 	"localfile": "connector-file-local",
 	"hdfsfile":  "connector-file-hadoop",
 	"s3file":    "connector-file-s3",
@@ -220,10 +176,9 @@ var pluginArtifactMappingsForPath = map[string]string{
 	"sftpfile":  "connector-file-sftp",
 	"cosfile":   "connector-file-cos",
 	"obsfile":   "connector-file-obs",
-	// 3.1.0 起新增 / Added in 3.1.0
+
 	"smbfile": "connector-file-smb",
 
-	// HTTP-based connectors / 基于 HTTP 的连接器
 	"http":      "connector-http-base",
 	"feishu":    "connector-http-feishu",
 	"github":    "connector-http-github",
@@ -236,64 +191,51 @@ var pluginArtifactMappingsForPath = map[string]string{
 	"onesignal": "connector-http-onesignal",
 	"persistiq": "connector-http-persistiq",
 	"wechat":    "connector-http-wechat",
-	// 3.1.0 起新增 / Added in 3.1.0
+
 	"asana":    "connector-http-asana",
 	"intercom": "connector-http-intercom",
 	"paypal":   "connector-http-paypal",
 	"splunk":   "connector-http-splunk",
 	"typeform": "connector-http-typeform",
 
-	// JDBC connector and JDBC-based databases / JDBC 连接器和基于 JDBC 的数据库
-	// All these databases use connector-jdbc with their respective drivers
-	// 所有这些数据库都使用 connector-jdbc 配合各自的驱动
 	"jdbc":       "connector-jdbc",
-	"mysql":      "connector-jdbc", // Driver: com.mysql.cj.jdbc.Driver
-	"postgresql": "connector-jdbc", // Driver: org.postgresql.Driver
-	"dm":         "connector-jdbc", // Driver: dm.jdbc.driver.DmDriver (达梦数据库)
-	"phoenix":    "connector-jdbc", // Driver: org.apache.phoenix.queryserver.client.Driver
-	"sqlserver":  "connector-jdbc", // Driver: com.microsoft.sqlserver.jdbc.SQLServerDriver
-	"oracle":     "connector-jdbc", // Driver: oracle.jdbc.OracleDriver
-	"sqlite":     "connector-jdbc", // Driver: org.sqlite.JDBC
-	"gbase8a":    "connector-jdbc", // Driver: com.gbase.jdbc.Driver
-	"db2":        "connector-jdbc", // Driver: com.ibm.db2.jcc.DB2Driver
+	"mysql":      "connector-jdbc",
+	"postgresql": "connector-jdbc",
+	"dm":         "connector-jdbc",
+	"phoenix":    "connector-jdbc",
+	"sqlserver":  "connector-jdbc",
+	"oracle":     "connector-jdbc",
+	"sqlite":     "connector-jdbc",
+	"gbase8a":    "connector-jdbc",
+	"db2":        "connector-jdbc",
 	"tablestore": "connector-tablestore",
-	"saphana":    "connector-jdbc", // Driver: com.sap.db.jdbc.Driver
-	"teradata":   "connector-jdbc", // Driver: com.teradata.jdbc.TeraDriver
-	"snowflake":  "connector-jdbc", // Driver: net.snowflake.client.jdbc.SnowflakeDriver
-	"redshift":   "connector-jdbc", // Driver: com.amazon.redshift.jdbc42.Driver
-	"vertica":    "connector-jdbc", // Driver: com.vertica.jdbc.Driver
-	"kingbase":   "connector-jdbc", // Driver: com.kingbase8.Driver (人大金仓)
-	"oceanbase":  "connector-jdbc", // Driver: com.oceanbase.jdbc.Driver
-	"xugu":       "connector-jdbc", // Driver: com.xugu.cloudjdbc.Driver (虚谷数据库)
-	"iris":       "connector-jdbc", // Driver: com.intersystems.jdbc.IRISDriver
-	"opengauss":  "connector-jdbc", // Driver: org.opengauss.Driver
-	"highgo":     "connector-jdbc", // Driver: com.highgo.jdbc.Driver (瀚高数据库)
-	"presto":     "connector-jdbc", // Driver: com.facebook.presto.jdbc.PrestoDriver
-	"trino":      "connector-jdbc", // Driver: io.trino.jdbc.TrinoDriver
+	"saphana":    "connector-jdbc",
+	"teradata":   "connector-jdbc",
+	"snowflake":  "connector-jdbc",
+	"redshift":   "connector-jdbc",
+	"vertica":    "connector-jdbc",
+	"kingbase":   "connector-jdbc",
+	"oceanbase":  "connector-jdbc",
+	"xugu":       "connector-jdbc",
+	"iris":       "connector-jdbc",
+	"opengauss":  "connector-jdbc",
+	"highgo":     "connector-jdbc",
+	"presto":     "connector-jdbc",
+	"trino":      "connector-jdbc",
 
-	// 3.1.0 起新增的消息与分析类连接器：名字与 connector- 前缀推导结果不一致，需显式映射。
-	// Messaging/analytics connectors added in 3.1.0 whose names do not match the
-	// connector-<name> default derivation and need explicit mapping.
 	"azureeventhubs":   "connector-azure-event-hubs",
 	"googleanalytics4": "connector-google-analytics4",
 }
 
-// getArtifactIDForPath returns the correct Maven artifact ID for a plugin name.
-// getArtifactIDForPath 返回插件名称对应的正确 Maven artifact ID。
-// This is used as a fallback when artifact_id is not available.
-// 当 artifact_id 不可用时作为备用。
 func getArtifactIDForPath(name string) string {
-	// Check special mappings first / 首先检查特殊映射
+
 	if artifactID, ok := pluginArtifactMappingsForPath[name]; ok {
 		return artifactID
 	}
 
-	// Default: connector-${name} / 默认：connector-${name}
 	return fmt.Sprintf("connector-%s", name)
 }
 
-// pluginNameForArtifact 把 Maven artifact ID 反查成控制面插件名（connector-cdc-mysql → mysql-cdc）。
-// pluginNameForArtifact reverses a Maven artifact ID to the Control Plane plugin name (connector-cdc-mysql → mysql-cdc).
 func pluginNameForArtifact(artifactID string) string {
 	artifactID = strings.TrimSpace(artifactID)
 	if artifactID == "" {
@@ -321,8 +263,6 @@ func pluginNameForArtifact(artifactID string) string {
 	return canonical
 }
 
-// pluginNameFromConnectorList 把节点 list_plugins 返回的短名（文件名里 connector- 之后的一段）还原成控制面插件名。
-// pluginNameFromConnectorList turns the short name from node list_plugins (the segment after connector- in the filename) into the Control Plane plugin name.
 func pluginNameFromConnectorList(name string) string {
 	name = strings.TrimSpace(name)
 	if name == "" {
@@ -334,8 +274,6 @@ func pluginNameFromConnectorList(name string) string {
 	return pluginNameForArtifact("connector-" + name)
 }
 
-// GetDependencyPath returns the path for a dependency file under the requested target dir.
-// GetDependencyPath 返回指定 target_dir 下的依赖文件路径。
 func (d *Downloader) GetDependencyPath(artifactID, version, pluginVersion, targetDir string) string {
 	normalized, err := normalizePluginTargetDir(targetDir)
 	if err != nil {
@@ -344,8 +282,6 @@ func (d *Downloader) GetDependencyPath(artifactID, version, pluginVersion, targe
 	return filepath.Join(d.pluginsDir, pluginVersion, filepath.FromSlash(normalized), fmt.Sprintf("%s-%s.jar", artifactID, version))
 }
 
-// GetLibPath returns the legacy lib directory path for a dependency file.
-// GetLibPath 返回依赖库文件在传统 lib 目录下的路径。
 func (d *Downloader) GetLibPath(artifactID, version, pluginVersion string) string {
 	return d.GetDependencyPath(artifactID, version, pluginVersion, "lib")
 }
@@ -400,8 +336,6 @@ func (d *Downloader) readPluginMetadata(pluginName, version string) (*localPlugi
 	return &payload, nil
 }
 
-// resolveConnectorPath 返回本地已存在的连接器 jar 路径；优先精确版本，其次兼容内部后缀版本下的基础版本 jar（如 3.1.0-hotfix1 -> 3.1.0）。
-// resolveConnectorPath returns an existing local connector jar path, checking exact version first and then base version for internal suffix releases (e.g. 3.1.0-hotfix1 -> 3.1.0).
 func (d *Downloader) resolveConnectorPath(artifactID, version string) string {
 	exactPath := d.GetConnectorPath(artifactID, version)
 	if _, err := os.Stat(exactPath); err == nil {
@@ -420,8 +354,6 @@ func (d *Downloader) resolveConnectorPathByName(name, version string) string {
 	return d.resolveConnectorPath(getArtifactIDForPath(name), version)
 }
 
-// filterPendingDependencyFailures 过滤掉磁盘上已补齐的依赖失败项，避免手动上传或重试后仍持续告警。
-// filterPendingDependencyFailures drops recorded dependency failures whose jar is already present on disk.
 func (d *Downloader) filterPendingDependencyFailures(version string, failures []PluginDependencyFailure) []PluginDependencyFailure {
 	if len(failures) == 0 {
 		return nil
@@ -439,28 +371,18 @@ func (d *Downloader) filterPendingDependencyFailures(version string, failures []
 	return pending
 }
 
-// IsConnectorDownloaded checks if a connector is already downloaded.
-// IsConnectorDownloaded 检查连接器是否已下载。
-// Note: Uses GetConnectorPathByName which maps plugin name to artifact ID.
-// 注意：使用 GetConnectorPathByName 将插件名称映射到 artifact ID。
 func (d *Downloader) IsConnectorDownloaded(name, version string) bool {
 	path := d.resolveConnectorPathByName(name, version)
 	_, err := os.Stat(path)
 	return err == nil
 }
 
-// IsConnectorDownloadedByArtifactID checks if a connector is already downloaded using artifact ID.
-// IsConnectorDownloadedByArtifactID 使用 artifact ID 检查连接器是否已下载。
 func (d *Downloader) IsConnectorDownloadedByArtifactID(artifactID, version string) bool {
 	path := d.resolveConnectorPath(artifactID, version)
 	_, err := os.Stat(path)
 	return err == nil
 }
 
-// ReadPluginFile reads the plugin file content from local storage.
-// ReadPluginFile 从本地存储读取插件文件内容。
-// Note: Uses GetConnectorPathByName which maps plugin name to artifact ID.
-// 注意：使用 GetConnectorPathByName 将插件名称映射到 artifact ID。
 func (d *Downloader) ReadPluginFile(name, version string) ([]byte, error) {
 	path := d.resolveConnectorPathByName(name, version)
 	data, err := os.ReadFile(path)
@@ -470,8 +392,6 @@ func (d *Downloader) ReadPluginFile(name, version string) ([]byte, error) {
 	return data, nil
 }
 
-// ReadPluginFileByArtifactID reads the plugin file content using artifact ID.
-// ReadPluginFileByArtifactID 使用 artifact ID 读取插件文件内容。
 func (d *Downloader) ReadPluginFileByArtifactID(artifactID, version string) ([]byte, error) {
 	path := d.resolveConnectorPath(artifactID, version)
 	data, err := os.ReadFile(path)
@@ -481,16 +401,12 @@ func (d *Downloader) ReadPluginFileByArtifactID(artifactID, version string) ([]b
 	return data, nil
 }
 
-// IsDependencyDownloaded checks if a dependency is already downloaded.
-// IsDependencyDownloaded 检查依赖是否已下载。
 func (d *Downloader) IsDependencyDownloaded(artifactID, depVersion, pluginVersion, targetDir string) bool {
 	path := d.GetDependencyPath(artifactID, depVersion, pluginVersion, targetDir)
 	_, err := os.Stat(path)
 	return err == nil
 }
 
-// GetDownloadProgress returns the current download progress for a plugin.
-// GetDownloadProgress 返回插件的当前下载进度。
 func (d *Downloader) GetDownloadProgress(name, version string) *DownloadProgress {
 	key := fmt.Sprintf("%s:%s", name, version)
 	d.downloadsMu.RLock()
@@ -498,8 +414,6 @@ func (d *Downloader) GetDownloadProgress(name, version string) *DownloadProgress
 	return d.activeDownloads[key]
 }
 
-// ListActiveDownloads returns all active download tasks.
-// ListActiveDownloads 返回所有活动的下载任务。
 func (d *Downloader) ListActiveDownloads() []*DownloadProgress {
 	d.downloadsMu.RLock()
 	defer d.downloadsMu.RUnlock()
@@ -511,8 +425,6 @@ func (d *Downloader) ListActiveDownloads() []*DownloadProgress {
 	return result
 }
 
-// UpsertActiveDownload stores or updates an active download progress entry.
-// UpsertActiveDownload 存储或更新活动下载进度。
 func (d *Downloader) UpsertActiveDownload(progress *DownloadProgress) {
 	if progress == nil {
 		return
@@ -523,8 +435,6 @@ func (d *Downloader) UpsertActiveDownload(progress *DownloadProgress) {
 	d.downloadsMu.Unlock()
 }
 
-// ClearActiveDownload removes an active download progress entry.
-// ClearActiveDownload 删除活动下载进度。
 func (d *Downloader) ClearActiveDownload(name, version string) {
 	key := fmt.Sprintf("%s:%s", name, version)
 	d.downloadsMu.Lock()
@@ -532,8 +442,6 @@ func (d *Downloader) ClearActiveDownload(name, version string) {
 	d.downloadsMu.Unlock()
 }
 
-// CancelDownload cancels an active download.
-// CancelDownload 取消活动的下载。
 func (d *Downloader) CancelDownload(name, version string) error {
 	key := fmt.Sprintf("%s:%s", name, version)
 
@@ -549,15 +457,9 @@ func (d *Downloader) CancelDownload(name, version string) error {
 	return nil
 }
 
-// DownloadConnector downloads a connector jar from Maven repository.
-// DownloadConnector 从 Maven 仓库下载连接器 jar。
-// Downloads to: plugins_dir/${version}/connectors/connector-${name}-${version}.jar
 func (d *Downloader) DownloadConnector(ctx context.Context, plugin *Plugin, mirror MirrorSource, callback ProgressCallback) error {
 	key := fmt.Sprintf("%s:%s", plugin.Name, plugin.Version)
 
-	// Check if already downloading / 检查是否正在下载
-	// 终态（failed/completed）条目不拦截重试，仅在进行中时报冲突。
-	// Terminal entries (failed/completed) do not block retries; only in-flight ones conflict.
 	d.downloadsMu.RLock()
 	if p, exists := d.activeDownloads[key]; exists && p.Status == "downloading" {
 		d.downloadsMu.RUnlock()
@@ -565,7 +467,6 @@ func (d *Downloader) DownloadConnector(ctx context.Context, plugin *Plugin, mirr
 	}
 	d.downloadsMu.RUnlock()
 
-	// Create cancellable context / 创建可取消的上下文
 	downloadCtx, cancel := context.WithCancel(ctx)
 
 	d.cancelMu.Lock()
@@ -578,15 +479,13 @@ func (d *Downloader) DownloadConnector(ctx context.Context, plugin *Plugin, mirr
 		d.cancelMu.Unlock()
 	}()
 
-	// Ensure artifact_id is set / 确保 artifact_id 已设置
 	artifactID := plugin.ArtifactID
 	if artifactID == "" {
-		// Fallback to mapping if artifact_id is not set / 如果 artifact_id 未设置则使用映射
+
 		artifactID = getArtifactIDForPath(plugin.Name)
-		fmt.Printf("[Download] Warning: plugin.ArtifactID is empty for %s, using fallback: %s\n", plugin.Name, artifactID)
+		logger.Warn(ctx, "plugin artifact id missing, fallback applied", zap.String("plugin", plugin.Name), zap.String("artifact_id", artifactID))
 	}
 
-	// Initialize progress / 初始化进度
 	progress := &DownloadProgress{
 		PluginName:          plugin.Name,
 		Version:             plugin.Version,
@@ -608,30 +507,24 @@ func (d *Downloader) DownloadConnector(ctx context.Context, plugin *Plugin, mirr
 
 	defer func() {
 		d.downloadsMu.Lock()
-		// 失败态保留，供状态接口返回 failed 与错误信息；成功态由磁盘文件判定。
-		// Keep failed entries so the status API can report the error; success is derived from files on disk.
+
 		if progress.Status != "failed" {
 			delete(d.activeDownloads, key)
 		}
 		d.downloadsMu.Unlock()
 	}()
 
-	// Build Maven URL / 构建 Maven URL
 	baseURL := MirrorURLs[mirror]
 	if baseURL == "" {
 		baseURL = MirrorURLs[MirrorSourceApache]
 	}
 
-	// Maven path: groupId/artifactId/version/artifactId-version.jar
-	// Example: org/apache/seatunnel/connector-jdbc/2.3.12/connector-jdbc-2.3.12.jar
 	groupPath := strings.ReplaceAll(plugin.GroupID, ".", "/")
 
 	jarName := fmt.Sprintf("%s-%s.jar", artifactID, plugin.Version)
 	urls := d.buildArtifactURLs(baseURL, groupPath, artifactID, plugin.Version, jarName, mirror)
-	fmt.Printf("[Download] URLs: %v\n", urls)
+	logger.Debug(ctx, "plugin connector download candidates resolved", zap.String("plugin", plugin.Name), zap.String("version", plugin.Version), zap.Strings("urls", urls))
 
-	// Create target directory / 创建目标目录
-	// Use artifact_id directly for file path / 直接使用 artifact_id 作为文件路径
 	targetPath := d.GetConnectorPath(artifactID, plugin.Version)
 	targetDir := filepath.Dir(targetPath)
 	if err := os.MkdirAll(targetDir, 0755); err != nil {
@@ -643,7 +536,6 @@ func (d *Downloader) DownloadConnector(ctx context.Context, plugin *Plugin, mirr
 		return fmt.Errorf("failed to create directory: %w", err)
 	}
 
-	// Download the jar file / 下载 jar 文件
 	_, sha1URL, err := d.downloadArtifactWithFallback(downloadCtx, urls, targetPath, progress, callback)
 	if err != nil {
 		progress.Status = "failed"
@@ -656,7 +548,6 @@ func (d *Downloader) DownloadConnector(ctx context.Context, plugin *Plugin, mirr
 		return err
 	}
 
-	// Verify checksum / 验证校验和
 	progress.CurrentStep = locale.Pick(ctx, "验证校验和", "Verifying checksum")
 	progress.CurrentArtifact = artifactID
 	progress.CurrentArtifactKind = "connector"
@@ -665,7 +556,7 @@ func (d *Downloader) DownloadConnector(ctx context.Context, plugin *Plugin, mirr
 	}
 
 	if err := d.verifyChecksum(downloadCtx, targetPath, sha1URL); err != nil {
-		// Remove the downloaded file if checksum fails / 如果校验失败则删除下载的文件
+
 		os.Remove(targetPath)
 		progress.Status = "failed"
 		progress.Error = err.Error()
@@ -677,7 +568,6 @@ func (d *Downloader) DownloadConnector(ctx context.Context, plugin *Plugin, mirr
 		return err
 	}
 
-	// Mark as completed / 标记为完成
 	progress.Status = "completed"
 	progress.Progress = 100
 	progress.CurrentStep = locale.Pick(ctx, "完成", "Completed")
@@ -693,9 +583,6 @@ func (d *Downloader) DownloadConnector(ctx context.Context, plugin *Plugin, mirr
 	return nil
 }
 
-// DownloadDependencies downloads all dependencies for a plugin.
-// DownloadDependencies 下载插件的所有依赖。
-// Downloads to: plugins_dir/${version}/lib/
 func (d *Downloader) DownloadDependencies(ctx context.Context, plugin *Plugin, mirror MirrorSource, callback ProgressCallback) ([]PluginDependencyFailure, error) {
 	if len(plugin.Dependencies) == 0 {
 		return nil, nil
@@ -728,14 +615,12 @@ func (d *Downloader) DownloadDependencies(ctx context.Context, plugin *Plugin, m
 			return dependencyFailures, fmt.Errorf("failed to create dependency directory: %w", err)
 		}
 
-		// Check if already downloaded / 检查是否已下载
 		if d.IsDependencyDownloaded(dep.ArtifactID, dep.Version, plugin.Version, targetDir) {
 			continue
 		}
 
 		targetPath := d.GetDependencyPath(dep.ArtifactID, dep.Version, plugin.Version, targetDir)
 
-		// Create progress for this dependency / 为此依赖创建进度
 		progress := &DownloadProgress{
 			PluginName:          plugin.Name,
 			Version:             plugin.Version,
@@ -969,8 +854,7 @@ func (d *Downloader) copyUploadedDependency(targetPath, storedPath string) error
 func (d *Downloader) buildArtifactURLs(baseURL, groupPath, artifactID, version, jarName string, mirror MirrorSource) []string {
 	primary := fmt.Sprintf("%s/%s/%s/%s/%s", baseURL, groupPath, artifactID, version, jarName)
 	urls := []string{primary}
-	// 其余镜像按固定顺序兜底：默认 Apache 源被限流/宕机时也有 aliyun、华为云可切。
-	// Remaining mirrors are fallbacks in fixed order: a rate-limited or down Apache still has aliyun/huaweicloud to try.
+
 	for _, m := range []MirrorSource{MirrorSourceApache, MirrorSourceAliyun, MirrorSourceHuaweiCloud} {
 		if m == mirror {
 			continue
@@ -1005,8 +889,6 @@ func (d *Downloader) downloadArtifactWithFallback(ctx context.Context, urls []st
 	return "", "", lastErr
 }
 
-// DownloadPlugin downloads a plugin and all its dependencies.
-// DownloadPlugin 下载插件及其所有依赖。
 func (d *Downloader) DownloadPlugin(ctx context.Context, plugin *Plugin, mirror MirrorSource, selectedProfileKeys []string, connectorReady, dependenciesReady bool, callback ProgressCallback) error {
 	if plugin == nil {
 		return fmt.Errorf("plugin is nil")
@@ -1036,8 +918,7 @@ func (d *Downloader) DownloadPlugin(ctx context.Context, plugin *Plugin, mirror 
 		}
 		d.UpsertActiveDownload(progress)
 		defer func() {
-			// 失败态保留，供状态接口返回 failed 与错误信息。
-			// Keep failed entries so the status API can report the error.
+
 			if progress.Status != "failed" {
 				d.ClearActiveDownload(plugin.Name, plugin.Version)
 			}
@@ -1097,17 +978,14 @@ func (d *Downloader) DownloadPlugin(ctx context.Context, plugin *Plugin, mirror 
 	return nil
 }
 
-// downloadFile downloads a file from URL to the target path with progress reporting.
-// downloadFile 从 URL 下载文件到目标路径，并报告进度。
 func (d *Downloader) downloadFile(ctx context.Context, url, targetPath string, progress *DownloadProgress, callback ProgressCallback) error {
-	// Create HTTP request / 创建 HTTP 请求
+
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return fmt.Errorf("failed to create request: %w", err)
 	}
 	applyMavenRequestHeaders(req)
 
-	// Execute request / 执行请求
 	resp, err := d.httpClient.Do(req)
 	if err != nil {
 		if errors.Is(err, context.Canceled) {
@@ -1125,10 +1003,8 @@ func (d *Downloader) downloadFile(ctx context.Context, url, targetPath string, p
 		return httpStatusError{code: resp.StatusCode}
 	}
 
-	// Get content length / 获取内容长度
 	progress.TotalBytes = resp.ContentLength
 
-	// Create target file / 创建目标文件
 	tmpPath := targetPath + ".tmp"
 	file, err := os.Create(tmpPath)
 	if err != nil {
@@ -1136,14 +1012,13 @@ func (d *Downloader) downloadFile(ctx context.Context, url, targetPath string, p
 	}
 	defer func() {
 		file.Close()
-		// Clean up temp file on error / 出错时清理临时文件
+
 		if progress.Status != "completed" {
 			os.Remove(tmpPath)
 		}
 	}()
 
-	// Download with progress tracking / 带进度跟踪的下载
-	buf := make([]byte, 32*1024) // 32KB buffer
+	buf := make([]byte, 32*1024)
 	startTime := time.Now()
 	lastReportTime := startTime
 
@@ -1162,7 +1037,6 @@ func (d *Downloader) downloadFile(ctx context.Context, url, targetPath string, p
 
 			progress.DownloadedBytes += int64(n)
 
-			// Calculate progress and speed / 计算进度和速度
 			if progress.TotalBytes > 0 {
 				progress.Progress = int((progress.DownloadedBytes * 100) / progress.TotalBytes)
 			}
@@ -1172,7 +1046,6 @@ func (d *Downloader) downloadFile(ctx context.Context, url, targetPath string, p
 				progress.Speed = int64(float64(progress.DownloadedBytes) / elapsed)
 			}
 
-			// Report progress every 500ms / 每 500ms 报告一次进度
 			if time.Since(lastReportTime) > 500*time.Millisecond && callback != nil {
 				callback(progress)
 				lastReportTime = time.Now()
@@ -1187,10 +1060,8 @@ func (d *Downloader) downloadFile(ctx context.Context, url, targetPath string, p
 		}
 	}
 
-	// Close file before rename / 重命名前关闭文件
 	file.Close()
 
-	// Rename temp file to target / 将临时文件重命名为目标文件
 	if err := os.Rename(tmpPath, targetPath); err != nil {
 		return fmt.Errorf("failed to rename file: %w", err)
 	}
@@ -1198,10 +1069,8 @@ func (d *Downloader) downloadFile(ctx context.Context, url, targetPath string, p
 	return nil
 }
 
-// verifyChecksum verifies the SHA1 checksum of a downloaded file.
-// verifyChecksum 验证下载文件的 SHA1 校验和。
 func (d *Downloader) verifyChecksum(ctx context.Context, filePath, sha1URL string) error {
-	// Download SHA1 checksum / 下载 SHA1 校验和
+
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, sha1URL, nil)
 	if err != nil {
 		return fmt.Errorf("failed to create checksum request: %w", err)
@@ -1210,29 +1079,27 @@ func (d *Downloader) verifyChecksum(ctx context.Context, filePath, sha1URL strin
 
 	resp, err := d.httpClient.Do(req)
 	if err != nil {
-		// If checksum file not available, skip verification / 如果校验和文件不可用，跳过验证
+
 		return nil
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		// If checksum file not available, skip verification / 如果校验和文件不可用，跳过验证
+
 		return nil
 	}
 
-	// Read expected checksum / 读取预期的校验和
 	checksumBytes, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil // Skip verification on read error / 读取错误时跳过验证
+		return nil
 	}
 
 	expectedChecksum := strings.TrimSpace(string(checksumBytes))
-	// Some checksum files contain additional info, extract just the hash / 某些校验和文件包含额外信息，只提取哈希值
+
 	if idx := strings.Index(expectedChecksum, " "); idx > 0 {
 		expectedChecksum = expectedChecksum[:idx]
 	}
 
-	// Calculate actual checksum / 计算实际校验和
 	file, err := os.Open(filePath)
 	if err != nil {
 		return fmt.Errorf("failed to open file for checksum: %w", err)
@@ -1253,15 +1120,12 @@ func (d *Downloader) verifyChecksum(ctx context.Context, filePath, sha1URL strin
 	return nil
 }
 
-// ListLocalPlugins returns a list of locally downloaded plugins.
-// ListLocalPlugins 返回本地已下载的插件列表。
 func (d *Downloader) ListLocalPlugins() ([]LocalPlugin, error) {
 	var plugins []LocalPlugin
 	metadataByVersion := make(map[string]map[string]*localPluginMetadata)
 	attachedArtifactsByVersion := make(map[string]map[string]struct{})
 	hiddenPluginsByVersion := make(map[string]map[string]struct{})
 
-	// Walk through plugins directory / 遍历插件目录
 	entries, err := os.ReadDir(d.pluginsDir)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -1303,7 +1167,6 @@ func (d *Downloader) ListLocalPlugins() ([]LocalPlugin, error) {
 		}
 		connectorsDir := filepath.Join(d.pluginsDir, version, "connectors")
 
-		// List connector jars / 列出连接器 jar
 		connectorEntries, err := os.ReadDir(connectorsDir)
 		if err != nil {
 			continue
@@ -1327,7 +1190,6 @@ func (d *Downloader) ListLocalPlugins() ([]LocalPlugin, error) {
 				modTime = info.ModTime()
 			}
 
-			// Determine category from plugin name / 从插件名称判断分类
 			category := determinePluginCategory(name)
 
 			plugins = append(plugins, LocalPlugin{
@@ -1409,10 +1271,6 @@ func connectorEmbeddedVersionMatches(embeddedVersion, version string) bool {
 	return base != version && embeddedVersion == base
 }
 
-// parsePluginNameFromFilename extracts the plugin name from a jar filename.
-// parsePluginNameFromFilename 从 jar 文件名中提取插件名称。
-// Returns plugin name, artifact ID and embedded version.
-// 返回插件名称、artifact ID 和文件名内嵌版本。
 func parseConnectorFilename(filename, fallbackVersion string) (string, string, string) {
 	if matches := connectorFilenamePattern.FindStringSubmatch(filename); len(matches) == 3 {
 		artifactID := matches[1]
@@ -1430,28 +1288,18 @@ func parseConnectorFilename(filename, fallbackVersion string) (string, string, s
 	return name, artifactID, ""
 }
 
-// determinePluginCategory determines the category of a plugin from its name.
-// determinePluginCategory 从插件名称判断插件分类。
-// Now all plugins are connectors.
-// 现在所有插件都是连接器。
 func determinePluginCategory(name string) PluginCategory {
-	// All plugins fetched from Maven are connectors / 从 Maven 获取的所有插件都是连接器
+
 	return PluginCategoryConnector
 }
 
-// DeleteLocalPlugin deletes a locally downloaded plugin.
-// DeleteLocalPlugin 删除本地已下载的插件。
-// Note: Uses GetConnectorPathByName which maps plugin name to artifact ID.
-// 注意：使用 GetConnectorPathByName 将插件名称映射到 artifact ID。
 func (d *Downloader) DeleteLocalPlugin(name, version string) error {
 	connectorPath := d.resolveConnectorPathByName(name, version)
 
-	// Check if exists / 检查是否存在
 	if _, err := os.Stat(connectorPath); os.IsNotExist(err) {
 		return ErrFileNotFound
 	}
 
-	// Remove connector jar / 删除连接器 jar
 	if err := os.Remove(connectorPath); err != nil {
 		return fmt.Errorf("failed to delete connector: %w", err)
 	}
@@ -1461,19 +1309,17 @@ func (d *Downloader) DeleteLocalPlugin(name, version string) error {
 	return nil
 }
 
-// LocalPlugin represents a locally downloaded plugin.
-// LocalPlugin 表示本地已下载的插件。
 type LocalPlugin struct {
-	Name                     string                    `json:"name"`                                 // 插件名称 / Plugin name
-	ArtifactID               string                    `json:"artifact_id"`                          // Maven artifact ID / Maven artifact ID
-	Version                  string                    `json:"version"`                              // 版本号 / Version
-	Category                 PluginCategory            `json:"category"`                             // 插件分类 / Plugin category
-	ConnectorPath            string                    `json:"connector_path"`                       // 连接器路径 / Connector path
-	Size                     int64                     `json:"size"`                                 // 文件大小 / File size
-	DownloadedAt             time.Time                 `json:"downloaded_at"`                        // 下载时间 / Downloaded at
-	SelectedProfileKeys      []string                  `json:"selected_profile_keys,omitempty"`      // 选中的画像 / Selected profiles
-	AttachedConnectors       []string                  `json:"attached_connectors,omitempty"`        // 自动附带的连接器 / Attached connectors
-	Dependencies             []PluginDependency        `json:"dependencies,omitempty"`               // 自动附带的依赖 / Auto attached dependencies
-	DependencyFailures       []PluginDependencyFailure `json:"dependency_failures,omitempty"`        // 下载失败的依赖列表 / Dependencies that failed to download
-	RequiresProfileSelection bool                      `json:"requires_profile_selection,omitempty"` // 是否必须显式选择场景画像 / Whether explicit profile selection is required
+	Name                     string                    `json:"name"`
+	ArtifactID               string                    `json:"artifact_id"`
+	Version                  string                    `json:"version"`
+	Category                 PluginCategory            `json:"category"`
+	ConnectorPath            string                    `json:"connector_path"`
+	Size                     int64                     `json:"size"`
+	DownloadedAt             time.Time                 `json:"downloaded_at"`
+	SelectedProfileKeys      []string                  `json:"selected_profile_keys,omitempty"`
+	AttachedConnectors       []string                  `json:"attached_connectors,omitempty"`
+	Dependencies             []PluginDependency        `json:"dependencies,omitempty"`
+	DependencyFailures       []PluginDependencyFailure `json:"dependency_failures,omitempty"`
+	RequiresProfileSelection bool                      `json:"requires_profile_selection,omitempty"`
 }

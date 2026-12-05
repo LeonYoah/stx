@@ -21,7 +21,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/LeonYoah/stx/internal/pkg/locale"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -34,7 +33,9 @@ import (
 	installerapp "github.com/LeonYoah/stx/internal/apps/installer"
 	"github.com/LeonYoah/stx/internal/apps/javaruntime"
 	"github.com/LeonYoah/stx/internal/logger"
+	"github.com/LeonYoah/stx/internal/pkg/httpx"
 	"github.com/LeonYoah/stx/internal/pkg/k8s"
+	"github.com/LeonYoah/stx/internal/pkg/locale"
 	"github.com/gin-gonic/gin"
 )
 
@@ -255,7 +256,7 @@ type PrecheckNodeResponse struct {
 func (h *Handler) CreateCluster(c *gin.Context) {
 	var req CreateClusterRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, CreateClusterResponse{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, CreateClusterResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 
@@ -312,7 +313,7 @@ func (h *Handler) UpdateSTXJavaProxyConfig(c *gin.Context) {
 	}
 	var req UpdateSTXJavaProxyConfigRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, STXJavaProxyResponse{ErrorMsg: fmt.Sprintf("invalid request payload: %v", err)})
+		c.JSON(http.StatusBadRequest, STXJavaProxyResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	status, err := h.service.UpdateSTXJavaProxyConfig(c.Request.Context(), uint(clusterID), &req)
@@ -368,7 +369,7 @@ func (h *Handler) handleSTXJavaProxyOperation(c *gin.Context, fn func(context.Co
 func (h *Handler) ListClusters(c *gin.Context) {
 	req := &ListClustersRequest{Current: 1, Size: 20}
 	if err := c.ShouldBindQuery(req); err != nil {
-		c.JSON(http.StatusBadRequest, ListClustersResponse{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, ListClustersResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 
@@ -444,7 +445,7 @@ func (h *Handler) UpdateCluster(c *gin.Context) {
 
 	var req UpdateClusterRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, UpdateClusterResponse{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, UpdateClusterResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 
@@ -529,7 +530,7 @@ func (h *Handler) AddNode(c *gin.Context) {
 
 	var req AddNodeRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, AddNodeResponse{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, AddNodeResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 
@@ -557,7 +558,7 @@ func (h *Handler) AddNodes(c *gin.Context) {
 
 	var req AddNodesRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, AddNodesResponse{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, AddNodesResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 
@@ -663,7 +664,7 @@ func (h *Handler) UpdateNode(c *gin.Context) {
 
 	var req UpdateNodeRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, AddNodeResponse{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, AddNodeResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 
@@ -907,7 +908,7 @@ func (h *Handler) ApplyRuntimeStorage(c *gin.Context) {
 	kind := installerapp.RuntimeStorageValidationKind(strings.ToLower(strings.TrimSpace(c.Param("kind"))))
 	var req ApplyRuntimeStorageRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, ApplyRuntimeStorageResponse{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, ApplyRuntimeStorageResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	result, err := h.service.ApplyRuntimeStorage(c.Request.Context(), uint(clusterID), kind, &req, uint(auth.GetUserIDFromContext(c)))
@@ -926,7 +927,7 @@ func (h *Handler) SwitchJobLogMode(c *gin.Context) {
 	}
 	var req SwitchJobLogModeRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, SwitchJobLogModeResponse{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, SwitchJobLogModeResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	result, err := h.service.SwitchJobLogMode(c.Request.Context(), uint(clusterID), &req, uint(auth.GetUserIDFromContext(c)))
@@ -1142,7 +1143,7 @@ func (h *Handler) PrecheckNode(c *gin.Context) {
 
 	var req PrecheckRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, PrecheckNodeResponse{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, PrecheckNodeResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 

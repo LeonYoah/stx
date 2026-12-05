@@ -26,7 +26,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"github.com/LeonYoah/stx/internal/pkg/locale"
 	"io"
 	"net/http"
 	"os"
@@ -39,8 +38,11 @@ import (
 
 	"github.com/LeonYoah/stx/install"
 	"github.com/LeonYoah/stx/internal/config"
+	"github.com/LeonYoah/stx/internal/logger"
+	"github.com/LeonYoah/stx/internal/pkg/locale"
 	stxversion "github.com/LeonYoah/stx/internal/version"
 	"github.com/google/uuid"
+	"go.uber.org/zap"
 )
 
 func DefaultAssetCatalog() []AssetSpec {
@@ -652,10 +654,16 @@ func (s *Service) runMockDownload(ctx context.Context, taskID, target, sim strin
 }
 
 func (s *Service) runRealDownload(ctx context.Context, taskID, target, sim string) {
+	startedAt := time.Now()
 	owner := envOr("STX_GITHUB_OWNER", "LeonYoah")
 	repo := envOr("STX_GITHUB_REPO", "stx")
 	arch := runtimeGOARCH()
 	tag := "v" + stxversion.Normalize(target)
+	ctx = logger.WithFields(ctx,
+		zap.String("task_id", taskID),
+		zap.String("target_version", target),
+		zap.String("arch", arch),
+	)
 	dir, dirErr := s.versionStagingDir(target)
 	if dirErr != nil {
 		s.failStage(taskID, dirErr, CodeInvalidRequest, dirErr.Error())
@@ -666,6 +674,10 @@ func (s *Service) runRealDownload(ctx context.Context, taskID, target, sim strin
 	bundleName := fmt.Sprintf("stx-upgrade-%s-linux-%s.tar.gz", tag, arch)
 	bundleAlias := fmt.Sprintf("stx-upgrade-linux-%s.tar.gz", arch)
 	destPath := filepath.Join(dir, bundleName)
+
+	logger.Info(ctx, "self-upgrade bundle download started",
+		zap.String("bundle", bundleName),
+	)
 
 	s.mu.Lock()
 	if len(s.stage.Assets) > 0 {
@@ -686,6 +698,11 @@ func (s *Service) runRealDownload(ctx context.Context, taskID, target, sim strin
 	})
 
 	if err != nil {
+		logger.Warn(ctx, "self-upgrade versioned bundle download failed, falling back to alias",
+			zap.String("bundle", bundleName),
+			zap.String("fallback", bundleAlias),
+			zap.Error(err),
+		)
 
 		err = s.downloadWithFallback(ctx, owner, repo, tag, bundleAlias, destPath, func(done, total int64) {
 			if total > 0 {
@@ -699,8 +716,11 @@ func (s *Service) runRealDownload(ctx context.Context, taskID, target, sim strin
 	}
 
 	if err != nil {
-
 		stxName := fmt.Sprintf("stx-linux-%s", arch)
+		logger.Warn(ctx, "self-upgrade alias bundle download failed, falling back to standalone binary",
+			zap.String("fallback", stxName),
+			zap.Error(err),
+		)
 		stxDest := filepath.Join(dir, stxName)
 		err = s.downloadWithFallback(ctx, owner, repo, tag, stxName, stxDest, func(done, total int64) {
 			if total > 0 {
@@ -743,6 +763,9 @@ func (s *Service) runRealDownload(ctx context.Context, taskID, target, sim strin
 	s.task.Cancellable = false
 	s.task.CompletedAt = &now
 	s.cancelF = nil
+	logger.Info(ctx, "self-upgrade bundle staged",
+		zap.Int64("elapsed_ms", time.Since(startedAt).Milliseconds()),
+	)
 }
 
 func (s *Service) downloadWithFallback(ctx context.Context, owner, repo, tag, assetName, destPath string, progressCb func(done, total int64)) error {
@@ -1296,6 +1319,7 @@ func (s *Service) ImportOffline(filename string, r io.Reader, simulateFailure st
 		return &cp, nil
 	}
 
+	startedAt := time.Now()
 	destPath := filepath.Join(dir, filename)
 	out, err := os.OpenFile(destPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
 	if err != nil {
@@ -1309,15 +1333,31 @@ func (s *Service) ImportOffline(filename string, r io.Reader, simulateFailure st
 	out.Close()
 	if err != nil || written == 0 {
 		_ = os.Remove(destPath)
+		logger.Warn(context.Background(), "self-upgrade offline bundle copy failed",
+			zap.String("target_version", target),
+			zap.String("file_name", filename),
+			zap.Int64("bytes", written),
+			zap.Error(err),
+		)
 		return nil, fmt.Errorf("%w: %v", ErrBadOfflineImport, err)
 	}
 
 	if strings.HasSuffix(lower, ".zip") {
 		if uErr := unpackZip(destPath, dir); uErr != nil {
+			logger.Warn(context.Background(), "self-upgrade offline zip unpack failed",
+				zap.String("target_version", target),
+				zap.String("file_name", filename),
+				zap.Error(uErr),
+			)
 			return nil, fmt.Errorf("%w: %v", ErrBadOfflineImport, uErr)
 		}
 	} else {
 		if uErr := unpackTarGz(destPath, dir); uErr != nil {
+			logger.Warn(context.Background(), "self-upgrade offline tar.gz unpack failed",
+				zap.String("target_version", target),
+				zap.String("file_name", filename),
+				zap.Error(uErr),
+			)
 			return nil, fmt.Errorf("%w: %v", ErrBadOfflineImport, uErr)
 		}
 	}
@@ -1345,6 +1385,13 @@ func (s *Service) ImportOffline(filename string, r io.Reader, simulateFailure st
 		CompletedAt:   &now,
 	}
 	cp := cloneStage(s.stage)
+	logger.Info(context.Background(), "self-upgrade offline bundle imported",
+		zap.String("task_id", s.task.ID),
+		zap.String("target_version", target),
+		zap.String("file_name", filename),
+		zap.Int64("bytes", written),
+		zap.Int64("elapsed_ms", time.Since(startedAt).Milliseconds()),
+	)
 	return &cp, nil
 }
 
@@ -1433,6 +1480,14 @@ func (s *Service) Execute(ctx context.Context, req ExecuteRequest) (*TaskState, 
 	cp.Steps = append([]StepState(nil), task.Steps...)
 	s.mu.Unlock()
 
+	logger.Info(ctx, "self-upgrade execution queued",
+		zap.String("task_id", taskID),
+		zap.String("from_version", stxversion.Current().Version),
+		zap.String("target_version", target),
+		zap.String("mode", mode),
+		zap.Bool("dry_run", mode == ExecModeDryRun),
+	)
+
 	s.taskWg.Add(1)
 	go func() {
 		defer s.taskWg.Done()
@@ -1442,6 +1497,12 @@ func (s *Service) Execute(ctx context.Context, req ExecuteRequest) (*TaskState, 
 }
 
 func (s *Service) runExecute(ctx context.Context, taskID, target, sim string, apply bool) {
+	startedAt := time.Now()
+	ctx = logger.WithFields(ctx,
+		zap.String("task_id", taskID),
+		zap.String("target_version", target),
+		zap.Bool("apply", apply),
+	)
 	order := []string{StepControlPlane, StepAgent, StepProxy, StepRestart, StepVerify}
 	failMap := map[string]error{
 		CodeStepFailControlPlane: ErrStepFailControlPlane,
@@ -1493,6 +1554,9 @@ func (s *Service) runExecute(ctx context.Context, taskID, target, sim string, ap
 			s.task.Cancellable = false
 		}
 		s.mu.Unlock()
+
+		stepStartedAt := time.Now()
+		logger.Info(ctx, "self-upgrade step started", zap.String("step", code))
 
 		time.Sleep(220 * time.Millisecond)
 
@@ -1569,6 +1633,11 @@ func (s *Service) runExecute(ctx context.Context, taskID, target, sim string, ap
 			}
 		}
 		s.mu.Unlock()
+		logger.Info(ctx, "self-upgrade step completed",
+			zap.String("step", code),
+			zap.String("status", stepStatus),
+			zap.Int64("elapsed_ms", time.Since(stepStartedAt).Milliseconds()),
+		)
 	}
 
 	s.mu.Lock()
@@ -1627,6 +1696,10 @@ func (s *Service) runExecute(ctx context.Context, taskID, target, sim string, ap
 		AgentNodes:     s.task.AgentNodes,
 	}
 	s.recordHistoryLocked(rec)
+	logger.Info(ctx, "self-upgrade execution succeeded",
+		zap.String("execution_mode", s.task.ExecutionMode),
+		zap.Int64("elapsed_ms", time.Since(startedAt).Milliseconds()),
+	)
 }
 
 func (s *Service) applyStep(target, code string, apply bool) error {
@@ -1802,7 +1875,13 @@ func (s *Service) failStage(taskID string, err error, code, msg string) {
 	s.task.Cancellable = false
 	s.task.CompletedAt = &now
 	s.cancelF = nil
-	_ = err
+	logger.Error(context.Background(), "self-upgrade staging failed",
+		zap.String("task_id", taskID),
+		zap.String("target_version", s.stage.TargetVersion),
+		zap.String("error_code", code),
+		zap.String("reason", msg),
+		zap.Error(err),
+	)
 }
 
 func (s *Service) failExecute(taskID, step string, err error, code, msg string) {
@@ -1864,7 +1943,17 @@ func (s *Service) failExecute(taskID, step string, err error, code, msg string) 
 		AgentNodes:     s.task.AgentNodes,
 	}
 	s.recordHistoryLocked(rec)
-	_ = err
+	logger.Error(context.Background(), "self-upgrade execution failed",
+		zap.String("task_id", taskID),
+		zap.String("target_version", s.task.TargetVersion),
+		zap.String("failure_step", step),
+		zap.String("error_code", code),
+		zap.String("status", status),
+		zap.Bool("rolled_back", rolledBack),
+		zap.String("reason", msg),
+		zap.Int64("elapsed_ms", durationMs),
+		zap.Error(err),
+	)
 }
 
 func (s *Service) ListHistory() []UpgradeHistoryRecord {

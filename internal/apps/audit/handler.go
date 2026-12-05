@@ -15,37 +15,28 @@
  * limitations under the License.
  */
 
-// Package audit provides command logging and audit trail functionality for the STX Agent system.
-// 审计包提供 STX Agent 系统的命令日志和审计追踪功能。
 package audit
 
 import (
 	"errors"
-	"github.com/LeonYoah/stx/internal/pkg/locale"
 	"net/http"
 	"strconv"
 	"time"
 
 	"github.com/LeonYoah/stx/internal/apps/auth"
+	"github.com/LeonYoah/stx/internal/pkg/httpx"
+	"github.com/LeonYoah/stx/internal/pkg/locale"
 	"github.com/gin-gonic/gin"
 )
 
-// Handler provides HTTP handlers for audit and command log operations.
-// Handler 提供审计和命令日志操作的 HTTP 处理器。
 type Handler struct {
 	repo *Repository
 }
 
-// NewHandler creates a new Handler instance.
-// NewHandler 创建一个新的 Handler 实例。
 func NewHandler(repo *Repository) *Handler {
 	return &Handler{repo: repo}
 }
 
-// ==================== Request/Response Types 请求/响应类型 ====================
-
-// ListCommandLogsRequest represents the request for listing command logs.
-// ListCommandLogsRequest 表示获取命令日志列表的请求。
 type ListCommandLogsRequest struct {
 	Current     int           `json:"current" form:"current" binding:"min=1"`
 	Size        int           `json:"size" form:"size" binding:"min=1,max=100"`
@@ -59,8 +50,6 @@ type ListCommandLogsRequest struct {
 	EndTime     string        `json:"end_time" form:"end_time"`
 }
 
-// ListCommandLogsResponse represents the response for listing command logs.
-// ListCommandLogsResponse 表示获取命令日志列表的响应。
 type ListCommandLogsResponse struct {
 	ErrorMsg string `json:"error_msg"`
 	Data     *struct {
@@ -69,15 +58,11 @@ type ListCommandLogsResponse struct {
 	} `json:"data"`
 }
 
-// GetCommandLogResponse represents the response for getting a command log.
-// GetCommandLogResponse 表示获取命令日志详情的响应。
 type GetCommandLogResponse struct {
 	ErrorMsg string          `json:"error_msg"`
 	Data     *CommandLogInfo `json:"data"`
 }
 
-// ListAuditLogsRequest represents the request for listing audit logs.
-// ListAuditLogsRequest 表示获取审计日志列表的请求。
 type ListAuditLogsRequest struct {
 	Current      int    `json:"current" form:"current" binding:"min=1"`
 	Size         int    `json:"size" form:"size" binding:"min=1,max=100"`
@@ -92,13 +77,11 @@ type ListAuditLogsRequest struct {
 	CommandID    string `json:"command_id" form:"command_id"`
 	ClientType   string `json:"client_type" form:"client_type"`
 	ResultStatus string `json:"result_status" form:"result_status"`
-	Trigger      string `json:"trigger" form:"trigger"` // "auto" | "manual"
+	Trigger      string `json:"trigger" form:"trigger"`
 	StartTime    string `json:"start_time" form:"start_time"`
 	EndTime      string `json:"end_time" form:"end_time"`
 }
 
-// ListAuditLogsResponse represents the response for listing audit logs.
-// ListAuditLogsResponse 表示获取审计日志列表的响应。
 type ListAuditLogsResponse struct {
 	ErrorMsg string `json:"error_msg"`
 	Data     *struct {
@@ -107,31 +90,23 @@ type ListAuditLogsResponse struct {
 	} `json:"data"`
 }
 
-// GetAuditLogResponse represents the response for getting an audit log.
-// GetAuditLogResponse 表示获取审计日志详情的响应。
 type GetAuditLogResponse struct {
 	ErrorMsg string        `json:"error_msg"`
 	Data     *AuditLogInfo `json:"data"`
 }
 
-// ==================== Command Log Handlers 命令日志处理器 ====================
-
-// ListCommandLogs handles GET /api/v1/commands - lists command logs with filtering and pagination.
-// ListCommandLogs 处理 GET /api/v1/commands - 获取命令日志列表（支持过滤和分页）。
 // @Tags audit
 // @Param request query ListCommandLogsRequest true "查询参数"
 // @Produce json
 // @Success 200 {object} ListCommandLogsResponse
 // @Router /api/v1/commands [get]
-// Requirements: 10.1, 10.4
 func (h *Handler) ListCommandLogs(c *gin.Context) {
 	req := &ListCommandLogsRequest{Current: 1, Size: 20}
 	if err := c.ShouldBindQuery(req); err != nil {
-		c.JSON(http.StatusBadRequest, ListCommandLogsResponse{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, ListCommandLogsResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 
-	// Parse time filters - 解析时间过滤条件
 	var startTime, endTime *time.Time
 	if req.StartTime != "" {
 		t, err := time.Parse(time.RFC3339, req.StartTime)
@@ -157,7 +132,6 @@ func (h *Handler) ListCommandLogs(c *gin.Context) {
 		endTime = &endOfDay
 	}
 
-	// Build filter from request - 从请求构建过滤条件
 	filter := &CommandLogFilter{
 		CommandID:   req.CommandID,
 		AgentID:     req.AgentID,
@@ -186,7 +160,6 @@ func (h *Handler) ListCommandLogs(c *gin.Context) {
 		return
 	}
 
-	// Convert to response format - 转换为响应格式
 	commands := make([]*CommandLogInfo, len(logs))
 	for i, log := range logs {
 		commands[i] = log.ToCommandLogInfo()
@@ -203,14 +176,11 @@ func (h *Handler) ListCommandLogs(c *gin.Context) {
 	})
 }
 
-// GetCommandLog handles GET /api/v1/commands/:id - gets a command log by ID.
-// GetCommandLog 处理 GET /api/v1/commands/:id - 根据 ID 获取命令日志详情。
 // @Tags audit
 // @Produce json
 // @Param id path int true "命令日志ID"
 // @Success 200 {object} GetCommandLogResponse
 // @Router /api/v1/commands/{id} [get]
-// Requirements: 10.1
 func (h *Handler) GetCommandLog(c *gin.Context) {
 	logID, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil {
@@ -235,24 +205,18 @@ func (h *Handler) GetCommandLog(c *gin.Context) {
 	c.JSON(http.StatusOK, GetCommandLogResponse{Data: log.ToCommandLogInfo()})
 }
 
-// ==================== Audit Log Handlers 审计日志处理器 ====================
-
-// ListAuditLogs handles GET /api/v1/audit-logs - lists audit logs with filtering and pagination.
-// ListAuditLogs 处理 GET /api/v1/audit-logs - 获取审计日志列表（支持过滤和分页）。
 // @Tags audit
 // @Param request query ListAuditLogsRequest true "查询参数"
 // @Produce json
 // @Success 200 {object} ListAuditLogsResponse
 // @Router /api/v1/audit-logs [get]
-// Requirements: 10.4
 func (h *Handler) ListAuditLogs(c *gin.Context) {
 	req := &ListAuditLogsRequest{Current: 1, Size: 20}
 	if err := c.ShouldBindQuery(req); err != nil {
-		c.JSON(http.StatusBadRequest, ListAuditLogsResponse{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, ListAuditLogsResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 
-	// Parse time filters - 解析时间过滤条件
 	var startTime, endTime *time.Time
 	if req.StartTime != "" {
 		t, err := time.Parse(time.RFC3339, req.StartTime)
@@ -272,14 +236,12 @@ func (h *Handler) ListAuditLogs(c *gin.Context) {
 			})
 			return
 		}
-		// 结束时间规范为“该日”在 UTC 的当日 23:59:59.999，避免选“今天”时漏掉当天数据（时区/存储差异）
 		utc := t.UTC()
 		y, m, d := utc.Date()
 		endOfDay := time.Date(y, m, d, 23, 59, 59, 999999999, time.UTC)
 		endTime = &endOfDay
 	}
 
-	// Build filter from request - 从请求构建过滤条件
 	filter := &AuditLogFilter{
 		UserID:       req.UserID,
 		Username:     req.Username,
@@ -317,7 +279,6 @@ func (h *Handler) ListAuditLogs(c *gin.Context) {
 		return
 	}
 
-	// Convert to response format - 转换为响应格式
 	auditLogs := make([]*AuditLogInfo, len(logs))
 	requestIDs := make([]string, 0, len(logs))
 	for i, log := range logs {
@@ -345,14 +306,11 @@ func (h *Handler) ListAuditLogs(c *gin.Context) {
 	})
 }
 
-// GetAuditLog handles GET /api/v1/audit-logs/:id - gets an audit log by ID.
-// GetAuditLog 处理 GET /api/v1/audit-logs/:id - 根据 ID 获取审计日志详情。
 // @Tags audit
 // @Produce json
 // @Param id path int true "审计日志ID"
 // @Success 200 {object} GetAuditLogResponse
 // @Router /api/v1/audit-logs/{id} [get]
-// Requirements: 10.4
 func (h *Handler) GetAuditLog(c *gin.Context) {
 	logID, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil {
@@ -377,10 +335,6 @@ func (h *Handler) GetAuditLog(c *gin.Context) {
 	c.JSON(http.StatusOK, GetAuditLogResponse{Data: log.ToAuditLogInfo()})
 }
 
-// ==================== Helper Methods 辅助方法 ====================
-
-// getStatusCodeForError returns the appropriate HTTP status code for an error.
-// getStatusCodeForError 根据错误返回适当的 HTTP 状态码。
 func (h *Handler) getStatusCodeForError(err error) int {
 	switch {
 	case errors.Is(err, ErrCommandLogNotFound):

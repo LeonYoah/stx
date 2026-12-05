@@ -508,8 +508,9 @@ func (s *Service) ListSeatunnelErrorGroups(ctx context.Context, filter *Seatunne
 	}
 	page, pageSize := normalizePagination(filter.Page, filter.PageSize)
 	items := make([]*SeatunnelErrorGroupInfo, 0, len(groups))
+	displays := s.resolveDiagnosticHostDisplayBatch(ctx, hostIDsOfGroups(groups))
 	for _, group := range groups {
-		items = append(items, s.buildSeatunnelErrorGroupInfo(ctx, group))
+		items = append(items, group.ToInfo(displays[group.LastHostID]))
 	}
 	return &SeatunnelErrorGroupsData{Items: items, Total: total, Page: page, PageSize: pageSize}, nil
 }
@@ -527,8 +528,9 @@ func (s *Service) ListSeatunnelErrorEvents(ctx context.Context, filter *Seatunne
 	}
 	page, pageSize := normalizePagination(filter.Page, filter.PageSize)
 	items := make([]*SeatunnelErrorEventInfo, 0, len(events))
+	displays := s.resolveDiagnosticHostDisplayBatch(ctx, hostIDsOfEvents(events))
 	for _, event := range events {
-		items = append(items, s.buildSeatunnelErrorEventInfo(ctx, event))
+		items = append(items, event.ToInfo(displays[event.HostID]))
 	}
 	return &SeatunnelErrorEventsData{Items: items, Total: total, Page: page, PageSize: pageSize}, nil
 }
@@ -579,6 +581,59 @@ func (s *Service) buildSeatunnelErrorEventInfo(ctx context.Context, event *Seatu
 		return nil
 	}
 	return event.ToInfo(s.resolveDiagnosticHostDisplayContext(ctx, event.HostID))
+}
+
+func hostIDsOfGroups(groups []*SeatunnelErrorGroup) []uint {
+	seen := map[uint]struct{}{}
+	ids := make([]uint, 0, len(groups))
+	for _, g := range groups {
+		if g != nil && g.LastHostID != 0 {
+			if _, ok := seen[g.LastHostID]; !ok {
+				seen[g.LastHostID] = struct{}{}
+				ids = append(ids, g.LastHostID)
+			}
+		}
+	}
+	return ids
+}
+
+func hostIDsOfEvents(events []*SeatunnelErrorEvent) []uint {
+	seen := map[uint]struct{}{}
+	ids := make([]uint, 0, len(events))
+	for _, e := range events {
+		if e != nil && e.HostID != 0 {
+			if _, ok := seen[e.HostID]; !ok {
+				seen[e.HostID] = struct{}{}
+				ids = append(ids, e.HostID)
+			}
+		}
+	}
+	return ids
+}
+
+func (s *Service) resolveDiagnosticHostDisplayBatch(ctx context.Context, hostIDs []uint) map[uint]*DiagnosticHostDisplayContext {
+	out := make(map[uint]*DiagnosticHostDisplayContext, len(hostIDs))
+	if s == nil || s.hostService == nil || len(hostIDs) == 0 {
+		return out
+	}
+	type hostBatchReader interface {
+		GetHostsByIDs(ctx context.Context, ids []uint) (map[uint]*cluster.HostInfo, error)
+	}
+	if batch, ok := s.hostService.(hostBatchReader); ok {
+		hosts, err := batch.GetHostsByIDs(ctx, hostIDs)
+		if err == nil {
+			for id, h := range hosts {
+				if h != nil {
+					out[id] = &DiagnosticHostDisplayContext{HostName: strings.TrimSpace(h.Name), HostIP: strings.TrimSpace(h.IPAddress)}
+				}
+			}
+			return out
+		}
+	}
+	for _, id := range hostIDs {
+		out[id] = s.resolveDiagnosticHostDisplayContext(ctx, id)
+	}
+	return out
 }
 
 func (s *Service) resolveDiagnosticHostDisplayContext(ctx context.Context, hostID uint) *DiagnosticHostDisplayContext {

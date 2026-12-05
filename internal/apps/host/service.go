@@ -853,6 +853,36 @@ func (s *Service) GetHostByID(ctx context.Context, id uint) (*cluster.HostInfo, 
 	}, nil
 }
 
+func (s *Service) GetHostsByIDs(ctx context.Context, ids []uint) (map[uint]*cluster.HostInfo, error) {
+	out := make(map[uint]*cluster.HostInfo, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	hosts, err := s.repo.GetByIDs(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	startedAt := s.processStartedAt
+	for _, host := range hosts {
+		out[host.ID] = &cluster.HostInfo{
+			ID:                       host.ID,
+			Name:                     host.Name,
+			HostType:                 string(host.HostType),
+			IPAddress:                host.IPAddress,
+			AgentID:                  host.AgentID,
+			AgentStatus:              string(host.AgentStatus),
+			LastHeartbeat:            host.LastHeartbeat,
+			ProcessStartedAt:         &startedAt,
+			DiskUsage:                host.DiskUsage,
+			Timezone:                 host.Timezone,
+			K8sNamespace:             host.K8sNamespace,
+			K8sDefaultServiceAccount: host.K8sDefaultServiceAccount,
+			K8sAccessMode:            host.K8sAccessMode,
+		}
+	}
+	return out, nil
+}
+
 func (s *Service) UpdateHostStatus(ctx context.Context, hostID uint, status HostStatus) error {
 	host, err := s.repo.GetByID(ctx, hostID)
 	if err != nil {

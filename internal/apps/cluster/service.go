@@ -1713,6 +1713,14 @@ func (s *Service) UpdateNode(ctx context.Context, clusterID uint, nodeID uint, r
 
 	s.detectAndUpdateNodeProcess(ctx, node, node.HostID)
 
+	refreshedNode, err := s.repo.GetNodeByID(ctx, node.ID)
+	if err != nil {
+		return nil, err
+	}
+	if refreshedNode != nil {
+		node = refreshedNode
+	}
+
 	s.updateClusterStatusFromNodes(ctx, clusterID)
 
 	s.pushMonitorConfigToHost(ctx, clusterID, node.HostID)

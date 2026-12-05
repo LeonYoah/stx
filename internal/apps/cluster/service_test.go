@@ -360,6 +360,46 @@ func TestUpdateNodeSkipsMissingRuntimeConfigForInactiveNode(t *testing.T) {
 	}
 }
 
+func TestUpdateNodeReturnsRefreshedProcessState(t *testing.T) {
+	db, cleanup := setupServiceTestDB(t)
+	defer cleanup()
+
+	repo := NewRepository(db)
+	hostProvider := NewMockHostProvider()
+	now := time.Now()
+	hostProvider.AddHost(&HostInfo{ID: 1, Name: "host-1", IPAddress: "127.0.0.1", AgentID: "agent-1", LastHeartbeat: &now})
+	service := NewService(repo, hostProvider, &ServiceConfig{})
+	service.SetAgentCommandSender(&mockOperationAgentSender{})
+
+	ctx := context.Background()
+	cluster := &Cluster{Name: "demo", DeploymentMode: DeploymentModeHybrid, InstallDir: "/opt/seatunnel", Status: ClusterStatusRunning}
+	if err := repo.Create(ctx, cluster); err != nil {
+		t.Fatalf("create cluster failed: %v", err)
+	}
+	node := &ClusterNode{
+		ClusterID:     cluster.ID,
+		HostID:        1,
+		Role:          NodeRoleMasterWorker,
+		InstallDir:    "/opt/seatunnel",
+		HazelcastPort: 5801,
+		APIPort:       8080,
+		WorkerPort:    5802,
+		Status:        NodeStatusError,
+		ProcessPID:    0,
+	}
+	if err := repo.AddNode(ctx, node); err != nil {
+		t.Fatalf("create node failed: %v", err)
+	}
+
+	updated, err := service.UpdateNode(ctx, cluster.ID, node.ID, &UpdateNodeRequest{})
+	if err != nil {
+		t.Fatalf("UpdateNode returned error: %v", err)
+	}
+	if updated.Status != NodeStatusRunning || updated.ProcessPID != 4321 {
+		t.Fatalf("expected refreshed running process state, got status=%s pid=%d", updated.Status, updated.ProcessPID)
+	}
+}
+
 type mockJavaCheckSender struct {
 	mockOperationAgentSender
 	failHomes map[string]bool

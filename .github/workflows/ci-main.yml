@@ -107,7 +107,9 @@ jobs:
 
       - name: PR title language gate
         if: github.event_name == 'pull_request'
-        run: python3 scripts/check_pr_title.py --title "${{ github.event.pull_request.title }}"
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: python3 scripts/check_pr_title.py --title "$PR_TITLE"
 
       - name: Setup Go for proto check
         uses: actions/setup-go@v5

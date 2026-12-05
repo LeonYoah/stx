@@ -63,6 +63,30 @@ func TestHostPrecheckSendsOptionalBodyWithoutConfirmation(t *testing.T) {
 	}
 }
 
+func TestHostPrecheckSendsClusterIDFlag(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path == "/api/v1/capabilities" {
+			writeHostInstallCapabilities(t, writer, "host.precheck", "R0")
+			return
+		}
+		var body map[string]any
+		if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
+			t.Fatalf("decode precheck body: %v", err)
+		}
+		if body["cluster_id"] != float64(99) || body["install_dir"] != "/opt/seatunnel-2.3.13" {
+			t.Fatalf("unexpected precheck body: %#v", body)
+		}
+		_ = json.NewEncoder(writer).Encode(map[string]any{"data": map[string]any{"passed": true}})
+	}))
+	defer server.Close()
+
+	store := newExecutionTestStore(t, server.URL, "test-token")
+	_, stderr, exitCode := runHostInstallCommand(t, store, "host", "precheck", "10", "--cluster-id", "99", "--install-dir", "/opt/seatunnel-2.3.13", "--port", "5801")
+	if exitCode != int(clioutput.ExitSuccess) || strings.TrimSpace(stderr) != "" {
+		t.Fatalf("precheck with cluster-id failed: code=%d stderr=%s", exitCode, stderr)
+	}
+}
+
 func TestHostInstallStartSendsBodySafetyHeadersAndNextCommand(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		if request.URL.Path == "/api/v1/capabilities" {

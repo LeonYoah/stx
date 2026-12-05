@@ -23,10 +23,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"github.com/LeonYoah/stx/internal/pkg/infra"
-	"github.com/LeonYoah/stx/internal/pkg/k8s"
-	"github.com/LeonYoah/stx/internal/pkg/locale"
 	"log"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -36,6 +34,9 @@ import (
 	installerapp "github.com/LeonYoah/stx/internal/apps/installer"
 	"github.com/LeonYoah/stx/internal/apps/javaruntime"
 	"github.com/LeonYoah/stx/internal/logger"
+	"github.com/LeonYoah/stx/internal/pkg/infra"
+	"github.com/LeonYoah/stx/internal/pkg/k8s"
+	"github.com/LeonYoah/stx/internal/pkg/locale"
 	"github.com/LeonYoah/stx/internal/processidentity"
 	"github.com/LeonYoah/stx/internal/seatunnel"
 	"gopkg.in/yaml.v3"
@@ -1412,6 +1413,70 @@ func (s *Service) ResolveClusterNodeAddresses(ctx context.Context, clusterID uin
 	return addresses, nil
 }
 
+func (s *Service) ResolveClusterHostOwnedPorts(ctx context.Context, clusterID uint, hostID uint, installDir string) ([]installerapp.ClusterOwnedPort, error) {
+	if clusterID == 0 || hostID == 0 {
+		return nil, nil
+	}
+	targetDir := filepath.Clean(strings.TrimSpace(installDir))
+	if targetDir == "" || targetDir == "." {
+		targetDir = "/opt/seatunnel"
+	}
+	cluster, err := s.repo.GetByID(ctx, clusterID, true)
+	if err != nil || cluster == nil {
+		return nil, err
+	}
+
+	owned := make([]installerapp.ClusterOwnedPort, 0)
+	hasNodeAtDir := false
+	for i := range cluster.Nodes {
+		node := &cluster.Nodes[i]
+		if node.HostID != hostID {
+			continue
+		}
+		nodeDir := filepath.Clean(resolveNodeInstallDir(node.InstallDir, cluster.InstallDir))
+		if nodeDir != targetDir {
+			continue
+		}
+		hasNodeAtDir = true
+		if !NodeHasActiveProcess(node) {
+			continue
+		}
+		role := string(node.Role)
+		if node.HazelcastPort > 0 {
+			owned = append(owned, installerapp.ClusterOwnedPort{
+				Port:       node.HazelcastPort,
+				Kind:       installerapp.OwnedPortKindSeaTunnel,
+				Role:       role,
+				InstallDir: targetDir,
+			})
+		}
+		if node.Role != NodeRoleWorker && node.APIPort > 0 {
+			owned = append(owned, installerapp.ClusterOwnedPort{
+				Port:       node.APIPort,
+				Kind:       installerapp.OwnedPortKindSeaTunnel,
+				Role:       role,
+				InstallDir: targetDir,
+			})
+		}
+	}
+
+	if hasNodeAtDir {
+		javaProxyPort := 18080
+		if proxyCfg := cluster.Config.GetSTXJavaProxyConfig(); proxyCfg != nil && proxyCfg.Port > 0 {
+			javaProxyPort = proxyCfg.Port
+		} else if ports := cluster.Config.GetPortConfig(); ports != nil && ports.JavaProxyPort > 0 {
+			javaProxyPort = ports.JavaProxyPort
+		}
+		owned = append(owned, installerapp.ClusterOwnedPort{
+			Port:       javaProxyPort,
+			Kind:       installerapp.OwnedPortKindJavaProxy,
+			InstallDir: targetDir,
+		})
+	}
+
+	return owned, nil
+}
+
 func (s *Service) GetNode(ctx context.Context, nodeID uint) (*ClusterNode, error) {
 	return s.repo.GetNodeByID(ctx, nodeID)
 }
@@ -1648,6 +1713,14 @@ func (s *Service) UpdateNode(ctx context.Context, clusterID uint, nodeID uint, r
 
 	s.detectAndUpdateNodeProcess(ctx, node, node.HostID)
 
+	refreshedNode, err := s.repo.GetNodeByID(ctx, node.ID)
+	if err != nil {
+		return nil, err
+	}
+	if refreshedNode != nil {
+		node = refreshedNode
+	}
+
 	s.updateClusterStatusFromNodes(ctx, clusterID)
 
 	s.pushMonitorConfigToHost(ctx, clusterID, node.HostID)
@@ -1699,6 +1772,10 @@ func (s *Service) syncNodeRuntimeAPIPort(ctx context.Context, clusterID uint, no
 
 	content, err := s.configAgentClient.PullConfig(ctx, node.HostID, installDir, appconfig.ConfigTypeSeatunnel)
 	if err != nil {
+		if !NodeHasActiveProcess(node) && strings.Contains(err.Error(), "config file not found") {
+			logger.InfoF(ctx, "[Cluster] skip api_port runtime sync for inactive node=%d: seatunnel.yaml not found", node.ID)
+			return nil
+		}
 		return fmt.Errorf("pull seatunnel.yaml failed: %w", err)
 	}
 	updatedContent, err := updateSeatunnelHTTPPort(content, node.APIPort)
@@ -1711,6 +1788,9 @@ func (s *Service) syncNodeRuntimeAPIPort(ctx context.Context, clusterID uint, no
 
 	logger.InfoF(ctx, "[Cluster] synced seatunnel.yaml http.port for node=%d: %d -> %d", node.ID, previousAPIPort, node.APIPort)
 
+	if !NodeHasActiveProcess(node) {
+		return nil
+	}
 	if _, err := s.restartNodeWithResolvedSpec(ctx, clusterID, node); err != nil {
 		return fmt.Errorf("restart node after api_port change failed: %w", err)
 	}

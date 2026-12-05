@@ -1026,6 +1026,7 @@ func Serve() {
 				installerService.SetNodeStatusUpdater(clusterService)
 				installerService.SetNodeStarter(clusterService)
 				installerService.SetClusterNodeAddressesResolver(clusterService)
+				installerService.SetClusterHostOwnedPortsResolver(clusterService)
 				logger.Debug(ctx, "agent adapters wired into plugin and installer services")
 			}
 

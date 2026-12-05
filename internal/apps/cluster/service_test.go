@@ -100,6 +100,7 @@ func (s *scriptedAgentSender) SendCommand(ctx context.Context, agentID string, c
 
 type mockConfigAgentClient struct {
 	pullContent string
+	pullErr     error
 	pushed      string
 	pullCalls   int
 	pushCalls   int
@@ -107,6 +108,9 @@ type mockConfigAgentClient struct {
 
 func (m *mockConfigAgentClient) PullConfig(ctx context.Context, hostID uint, installDir string, configType appconfig.ConfigType) (string, error) {
 	m.pullCalls++
+	if m.pullErr != nil {
+		return "", m.pullErr
+	}
 	return m.pullContent, nil
 }
 
@@ -301,6 +305,98 @@ func TestUpdateNodeSyncsSeatunnelHTTPPortAndRestartsNode(t *testing.T) {
 	}
 	if !foundRestart {
 		t.Fatalf("expected restart command after api port sync")
+	}
+}
+
+func TestUpdateNodeSkipsMissingRuntimeConfigForInactiveNode(t *testing.T) {
+	db, cleanup := setupServiceTestDB(t)
+	defer cleanup()
+
+	repo := NewRepository(db)
+	hostProvider := NewMockHostProvider()
+	now := time.Now()
+	hostProvider.AddHost(&HostInfo{ID: 1, Name: "host-1", IPAddress: "127.0.0.1", AgentID: "agent-1", LastHeartbeat: &now})
+
+	service := NewService(repo, hostProvider, &ServiceConfig{})
+	configClient := &mockConfigAgentClient{pullErr: fmt.Errorf("config file not found: /opt/new/config/seatunnel.yaml")}
+	service.SetConfigAgentClient(configClient)
+	agentSender := &scriptedAgentSender{send: func(_ context.Context, _ string, commandType string, _ map[string]string) (bool, string, error) {
+		if commandType == "check_process" {
+			return false, "process not found", nil
+		}
+		return true, "ok", nil
+	}}
+	service.SetAgentCommandSender(agentSender)
+
+	ctx := context.Background()
+	cluster := &Cluster{Name: "demo", DeploymentMode: DeploymentModeHybrid, InstallDir: "/opt/seatunnel", Status: ClusterStatusCreated}
+	if err := repo.Create(ctx, cluster); err != nil {
+		t.Fatalf("create cluster failed: %v", err)
+	}
+	node := &ClusterNode{
+		ClusterID:     cluster.ID,
+		HostID:        1,
+		Role:          NodeRoleMasterWorker,
+		InstallDir:    "/opt/new",
+		HazelcastPort: 5801,
+		APIPort:       8080,
+		WorkerPort:    5802,
+		Status:        NodeStatusStopped,
+	}
+	if err := repo.AddNode(ctx, node); err != nil {
+		t.Fatalf("create node failed: %v", err)
+	}
+
+	newPort := 18081
+	updated, err := service.UpdateNode(ctx, cluster.ID, node.ID, &UpdateNodeRequest{APIPort: &newPort})
+	if err != nil {
+		t.Fatalf("UpdateNode returned error: %v", err)
+	}
+	if updated.APIPort != newPort {
+		t.Fatalf("expected api port %d, got %d", newPort, updated.APIPort)
+	}
+	if configClient.pullCalls != 1 || configClient.pushCalls != 0 {
+		t.Fatalf("expected one pull without push, got pull=%d push=%d", configClient.pullCalls, configClient.pushCalls)
+	}
+}
+
+func TestUpdateNodeReturnsRefreshedProcessState(t *testing.T) {
+	db, cleanup := setupServiceTestDB(t)
+	defer cleanup()
+
+	repo := NewRepository(db)
+	hostProvider := NewMockHostProvider()
+	now := time.Now()
+	hostProvider.AddHost(&HostInfo{ID: 1, Name: "host-1", IPAddress: "127.0.0.1", AgentID: "agent-1", LastHeartbeat: &now})
+	service := NewService(repo, hostProvider, &ServiceConfig{})
+	service.SetAgentCommandSender(&mockOperationAgentSender{})
+
+	ctx := context.Background()
+	cluster := &Cluster{Name: "demo", DeploymentMode: DeploymentModeHybrid, InstallDir: "/opt/seatunnel", Status: ClusterStatusRunning}
+	if err := repo.Create(ctx, cluster); err != nil {
+		t.Fatalf("create cluster failed: %v", err)
+	}
+	node := &ClusterNode{
+		ClusterID:     cluster.ID,
+		HostID:        1,
+		Role:          NodeRoleMasterWorker,
+		InstallDir:    "/opt/seatunnel",
+		HazelcastPort: 5801,
+		APIPort:       8080,
+		WorkerPort:    5802,
+		Status:        NodeStatusError,
+		ProcessPID:    0,
+	}
+	if err := repo.AddNode(ctx, node); err != nil {
+		t.Fatalf("create node failed: %v", err)
+	}
+
+	updated, err := service.UpdateNode(ctx, cluster.ID, node.ID, &UpdateNodeRequest{})
+	if err != nil {
+		t.Fatalf("UpdateNode returned error: %v", err)
+	}
+	if updated.Status != NodeStatusRunning || updated.ProcessPID != 4321 {
+		t.Fatalf("expected refreshed running process state, got status=%s pid=%d", updated.Status, updated.ProcessPID)
 	}
 }
 
@@ -2054,5 +2150,75 @@ func TestListExternalDiscoveryClusterIDsSkipsApplicationTemplatesAndInstances(t 
 	sort.Slice(want, func(i, j int) bool { return want[i] < want[j] })
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("expected discovery cluster IDs %v, got %v", want, got)
+	}
+}
+
+func TestResolveClusterHostOwnedPorts(t *testing.T) {
+	db, cleanup := setupServiceTestDB(t)
+	defer cleanup()
+	repo := NewRepository(db)
+	svc := NewService(repo, nil, nil)
+	ctx := context.Background()
+
+	c := &Cluster{
+		Name:           "owned-ports-cluster",
+		DeploymentMode: DeploymentModeSeparated,
+		Version:        "2.3.13",
+		Status:         ClusterStatusRunning,
+		InstallDir:     "/opt/seatunnel-2.3.13",
+		Config: ClusterConfig{
+			"ports": map[string]interface{}{
+				"master_hazelcast_port": 5801,
+				"master_api_port":       8080,
+				"worker_port":           5802,
+				"java_proxy_port":       18081,
+			},
+		},
+	}
+	if err := repo.Create(ctx, c); err != nil {
+		t.Fatalf("create cluster: %v", err)
+	}
+
+	nodes := []*ClusterNode{
+		{ClusterID: c.ID, HostID: 1, Role: NodeRoleMaster, InstallDir: "/opt/seatunnel-2.3.13", HazelcastPort: 5801, APIPort: 8080, Status: NodeStatusRunning, ProcessPID: 4242},
+		{ClusterID: c.ID, HostID: 1, Role: NodeRoleWorker, InstallDir: "/opt/seatunnel-2.3.13", HazelcastPort: 5802, Status: NodeStatusRunning, ProcessPID: 4243},
+		{ClusterID: c.ID, HostID: 2, Role: NodeRoleWorker, InstallDir: "/opt/seatunnel-2.3.13", HazelcastPort: 5802, Status: NodeStatusError, ProcessPID: 0},
+	}
+	for _, node := range nodes {
+		if err := repo.AddNode(ctx, node); err != nil {
+			t.Fatalf("add node: %v", err)
+		}
+	}
+
+	host1Owned, err := svc.ResolveClusterHostOwnedPorts(ctx, c.ID, 1, "/opt/seatunnel-2.3.13/")
+	if err != nil {
+		t.Fatalf("ResolveClusterHostOwnedPorts host1: %v", err)
+	}
+	if len(host1Owned) != 4 {
+		t.Fatalf("expected 4 owned ports on host 1, got %+v", host1Owned)
+	}
+
+	host1OtherDir, err := svc.ResolveClusterHostOwnedPorts(ctx, c.ID, 1, "/opt/seatunnel-other")
+	if err != nil {
+		t.Fatalf("ResolveClusterHostOwnedPorts host1 other dir: %v", err)
+	}
+	if len(host1OtherDir) != 0 {
+		t.Fatalf("expected no owned ports for mismatched install_dir, got %+v", host1OtherDir)
+	}
+
+	host2Owned, err := svc.ResolveClusterHostOwnedPorts(ctx, c.ID, 2, "/opt/seatunnel-2.3.13")
+	if err != nil {
+		t.Fatalf("ResolveClusterHostOwnedPorts host2: %v", err)
+	}
+	if len(host2Owned) != 1 || host2Owned[0].Port != 18081 || host2Owned[0].Kind != "java_proxy" {
+		t.Fatalf("expected only java_proxy candidate on inactive host 2, got %+v", host2Owned)
+	}
+
+	host3Owned, err := svc.ResolveClusterHostOwnedPorts(ctx, c.ID, 3, "/opt/seatunnel-2.3.13")
+	if err != nil {
+		t.Fatalf("ResolveClusterHostOwnedPorts host3: %v", err)
+	}
+	if len(host3Owned) != 0 {
+		t.Fatalf("expected no owned ports on host not in cluster, got %+v", host3Owned)
 	}
 }

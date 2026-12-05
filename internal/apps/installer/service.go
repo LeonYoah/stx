@@ -148,6 +148,22 @@ type ClusterMemberListReconciler interface {
 	ReconcileClusterMemberList(ctx context.Context, clusterID uint) error
 }
 
+const (
+	OwnedPortKindSeaTunnel = "seatunnel"
+	OwnedPortKindJavaProxy = "java_proxy"
+)
+
+type ClusterOwnedPort struct {
+	Port       int
+	Kind       string
+	Role       string
+	InstallDir string
+}
+
+type ClusterHostOwnedPortsResolver interface {
+	ResolveClusterHostOwnedPorts(ctx context.Context, clusterID uint, hostID uint, installDir string) ([]ClusterOwnedPort, error)
+}
+
 type EventChannelEnabler interface {
 	EnableEventChannelForInstall(ctx context.Context, clusterID uint, version string) error
 }
@@ -220,6 +236,7 @@ type Service struct {
 
 	nodeAddressesResolver ClusterNodeAddressesResolver
 	memberListReconciler  ClusterMemberListReconciler
+	ownedPortsResolver    ClusterHostOwnedPortsResolver
 
 	configInitializer ConfigInitializer
 
@@ -345,6 +362,10 @@ func (s *Service) SetClusterNodeAddressesResolver(resolver ClusterNodeAddressesR
 
 func (s *Service) SetClusterMemberListReconciler(reconciler ClusterMemberListReconciler) {
 	s.memberListReconciler = reconciler
+}
+
+func (s *Service) SetClusterHostOwnedPortsResolver(resolver ClusterHostOwnedPortsResolver) {
+	s.ownedPortsResolver = resolver
 }
 
 func (s *Service) SetConfigInitializer(initializer ConfigInitializer) {
@@ -1683,6 +1704,54 @@ func precheckAgentMessage(output string) string {
 	return strings.TrimSpace(payload.Error)
 }
 
+func precheckPortOwnedByInstallDir(output string) bool {
+	trimmed := strings.TrimSpace(output)
+	if trimmed == "" {
+		return false
+	}
+	var payload struct {
+		Details map[string]string `json:"details"`
+	}
+	if err := json.Unmarshal([]byte(trimmed), &payload); err != nil {
+		return false
+	}
+	return strings.EqualFold(strings.TrimSpace(payload.Details["owned_by_install_dir"]), "true")
+}
+
+func (s *Service) checkPrecheckPort(ctx context.Context, agentID string, port int, ownedCandidates []ClusterOwnedPort) (available bool, owned bool) {
+	if len(ownedCandidates) == 0 {
+		success, _, err := s.agentManager.SendCommand(ctx, agentID, "check_port", map[string]string{
+			"port": fmt.Sprintf("%d", port),
+		})
+		if err != nil || success {
+			return false, false
+		}
+		return true, false
+	}
+
+	for _, candidate := range ownedCandidates {
+		params := map[string]string{
+			"port":        fmt.Sprintf("%d", port),
+			"owned_kind":  candidate.Kind,
+			"install_dir": candidate.InstallDir,
+		}
+		if candidate.Role != "" {
+			params["role"] = candidate.Role
+		}
+		success, output, err := s.agentManager.SendCommand(ctx, agentID, "check_port", params)
+		if err != nil {
+			return false, false
+		}
+		if !success {
+			return true, false
+		}
+		if precheckPortOwnedByInstallDir(output) {
+			return false, true
+		}
+	}
+	return false, false
+}
+
 func (s *Service) RunPrecheck(ctx context.Context, hostID uint, req *PrecheckRequest) (*PrecheckResult, error) {
 	startedAt := time.Now()
 	reqInstallDir := ""
@@ -1787,9 +1856,38 @@ func (s *Service) RunPrecheck(ctx context.Context, hostID uint, req *PrecheckReq
 		return result, nil
 	}
 
-	ports := req.Ports
+	installDir := ""
+	if req != nil {
+		installDir = strings.TrimSpace(req.InstallDir)
+	}
+	if installDir == "" {
+		installDir = "/opt/seatunnel"
+	}
+
+	var ports []int
+	if req != nil {
+		ports = req.Ports
+	}
 	if len(ports) == 0 {
 		ports = DefaultPrecheckPorts
+	}
+
+	ownedCandidatesByPort := make(map[int][]ClusterOwnedPort)
+	if req != nil && req.ClusterID > 0 && s.ownedPortsResolver != nil {
+		candidates, resolveErr := s.ownedPortsResolver.ResolveClusterHostOwnedPorts(ctx, req.ClusterID, hostID, installDir)
+		if resolveErr != nil {
+			logger.Warn(ctx, "failed to resolve cluster owned ports for precheck",
+				zap.Uint("cluster_id", req.ClusterID),
+				zap.Uint("host_id", hostID),
+				zap.Error(resolveErr),
+			)
+		} else {
+			for _, candidate := range candidates {
+				if candidate.Port > 0 {
+					ownedCandidatesByPort[candidate.Port] = append(ownedCandidatesByPort[candidate.Port], candidate)
+				}
+			}
+		}
 	}
 
 	portsItem := PrecheckItem{
@@ -1800,38 +1898,39 @@ func (s *Service) RunPrecheck(ctx context.Context, hostID uint, req *PrecheckReq
 
 	unavailablePorts := make([]int, 0)
 	availablePorts := make([]int, 0)
+	ownedPorts := make([]int, 0)
 
 	for _, port := range ports {
-		params := map[string]string{
-			"port": fmt.Sprintf("%d", port),
-		}
-		success, _, err := s.agentManager.SendCommand(ctx, hostInfo.AgentID, "check_port", params)
-		if err != nil {
-			unavailablePorts = append(unavailablePorts, port)
-		} else if success {
-			unavailablePorts = append(unavailablePorts, port)
-		} else {
+		available, owned := s.checkPrecheckPort(ctx, hostInfo.AgentID, port, ownedCandidatesByPort[port])
+		switch {
+		case available:
 			availablePorts = append(availablePorts, port)
+		case owned:
+			ownedPorts = append(ownedPorts, port)
+		default:
+			unavailablePorts = append(unavailablePorts, port)
 		}
 	}
 
 	portsItem.Details["available_ports"] = availablePorts
 	portsItem.Details["unavailable_ports"] = unavailablePorts
+	if len(ownedPorts) > 0 {
+		portsItem.Details["owned_ports"] = ownedPorts
+	}
 
 	if len(unavailablePorts) == 0 {
 		portsItem.Status = CheckStatusPassed
-		portsItem.Message = locale.Pick(ctx, fmt.Sprintf("所有端口可用: %v", ports), fmt.Sprintf("All ports are available: %v", ports))
+		if len(ownedPorts) > 0 {
+			portsItem.Message = locale.Pick(ctx, fmt.Sprintf("端口检查通过，本集群已占用端口: %v", ownedPorts), fmt.Sprintf("Port check passed; ports in use by this cluster: %v", ownedPorts))
+		} else {
+			portsItem.Message = locale.Pick(ctx, fmt.Sprintf("所有端口可用: %v", ports), fmt.Sprintf("All ports are available: %v", ports))
+		}
 	} else {
 		portsItem.Status = CheckStatusFailed
 		portsItem.Message = locale.Pick(ctx, fmt.Sprintf("端口被占用: %v", unavailablePorts), fmt.Sprintf("Ports in use: %v", unavailablePorts))
 		result.OverallStatus = CheckStatusFailed
 	}
 	result.Items = append(result.Items, portsItem)
-
-	installDir := req.InstallDir
-	if installDir == "" {
-		installDir = "/opt/seatunnel"
-	}
 
 	dirItem := PrecheckItem{
 		Name:    "disk",

@@ -1,0 +1,38 @@
+{
+  "id": "global-icon-unification",
+  "name": "global-icon-unification",
+  "title": "STX 全局图标体系统一、部分更换与微动效全面铺开",
+  "description": "基于 Lucide 单一图标源拆分模块化微动效图标库，替换 Dock 工作台(SquareTerminal)与移动端折叠图标(PanelBottomOpen)并移除 @tabler/icons-react，统一全站 Lucide 新版状态前缀、高频动作语义与尺寸阶梯，并补充 ESLint 规则检查与 spec 更新。",
+  "status": "planned",
+  "dev_type": "frontend",
+  "scope": "frontend,icons,ui,lint",
+  "package": "frontend",
+  "priority": "P2",
+  "creator": "antigravity",
+  "assignee": null,
+  "createdAt": "2026-12-05",
+  "completedAt": null,
+  "branch": null,
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": null,
+  "relatedFiles": [
+    "frontend/components/icons/animated-icons.tsx",
+    "frontend/components/icons/animated-icons.module.css",
+    "frontend/components/common/layout/ManagementBar.tsx",
+    "frontend/components/common/layout/WorkspaceHeader.tsx",
+    "frontend/components/common/layout/ModuleNavTabs.tsx",
+    "frontend/components/ui/floating-dock.tsx",
+    "frontend/eslint.config.mjs",
+    "frontend/package.json",
+    ".trellis/spec/frontend/ui-conventions.md"
+  ],
+  "notes": "前置依赖 PR #241 (feat/workbench-animated-icons)。用户已全部拍板选型与推进节奏，交由实施代理完整实施。",
+  "meta": {
+    "prerequisite_pr": "https://github.com/LeonYoah/stx/pull/241"
+  }
+}

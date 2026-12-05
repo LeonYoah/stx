@@ -15,15 +15,15 @@
  * limitations under the License.
  */
 
-// 全局变量新建与编辑弹窗组件
-// Global variable create and edit dialog component
-
 'use client';
 
 import React, {useState, useEffect} from 'react';
 import {useTranslations} from 'next-intl';
 import {toast} from '@/lib/toast';
-import {FileText, Lock} from 'lucide-react';
+import {
+  AnimatedFileTextIcon as FileText,
+  AnimatedLockIcon as Lock,
+} from '@/components/icons/animated';
 import {Dialog, DialogContent} from '@/components/arc/dialog/dialog';
 import {
   SyncGlobalVariable,
@@ -41,10 +41,6 @@ export interface GlobalVariableDialogProps {
   ) => Promise<boolean | void>;
 }
 
-/**
- * 全局变量新建/编辑弹窗组件（使用 Arc Dialog + VariableDialogForm）。
- * Global variable creation and editing dialog (Arc Dialog + VariableDialogForm).
- */
 export function GlobalVariableDialog({
   open,
   onOpenChange,
@@ -70,8 +66,7 @@ export function GlobalVariableDialog({
       const isSecret =
         variable.value_type === 'secret' || variable.value === '******';
       setValueType(isSecret ? 'secret' : 'string');
-      // 编辑保密类型时，输入框保持留空以支持“留空保持不变”
-      // When editing secret type, keep input empty to support "leave blank to keep unchanged"
+
       setValue(isSecret ? '' : variable.value || '');
       setDescription(variable.description || '');
       setShowPassword(false);
@@ -106,8 +101,7 @@ export function GlobalVariableDialog({
       });
       onOpenChange(false);
     } catch {
-      // 外部 onSave 已处理 toast 提示
-      // Outer onSave already caught and toasted error
+
     } finally {
       setSubmitting(false);
     }

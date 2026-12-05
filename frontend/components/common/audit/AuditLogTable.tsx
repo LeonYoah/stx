@@ -17,15 +17,14 @@
 
 'use client';
 
-/**
- * 审计日志行渲染：只负责表头 + 行；加载/空/分页由外层 TableCard 承担。
- * Audit log row renderer: header + rows only; TableCard owns loading/empty/pagination.
- */
-
 import {useTranslations} from 'next-intl';
 import {Badge} from '@/components/ui/badge';
 import {TruncatedText} from '@/components/common/layout';
-import {Globe, KeyRound, User} from 'lucide-react';
+import {
+  AnimatedGlobeIcon as Globe,
+  AnimatedKeyRoundIcon as KeyRound,
+  AnimatedUserIcon as User,
+} from '@/components/icons/animated';
 import {cn} from '@/lib/utils';
 import {AuditLogInfo} from '@/lib/services/audit/types';
 import {lookupAuditLabel, type AuditTranslator} from './audit-i18n';
@@ -37,10 +36,6 @@ interface AuditLogTableProps {
   onOpenTrace?: (log: AuditLogInfo) => void;
 }
 
-/**
- * Format resource display for table; cluster_node "53/48" -> "集群编号 53 下的节点 48"
- * 格式化资源名称展示：cluster_node 的 53/48 显示为「集群编号 53 下的节点 48」
- */
 function formatResourceDisplay(
   resourceType: string,
   resourceId: string,
@@ -63,8 +58,7 @@ function formatResourceDisplay(
     const [clusterId] = resourceId.split('/');
     return t('audit.clusterNodeResourceName', {clusterId, nodeId});
   }
-  // 命令行只展示具体命令名，类型列已经说明这是命令。
-  // The name column shows the concrete command; the type column already says it is a command.
+
   if (resourceType === 'agent_command') {
     const commandType =
       typeof details?.command_type === 'string'
@@ -244,10 +238,6 @@ function getActionBadgeVariant(
   }
 }
 
-/**
- * Audit Log Table Component
- * 审计日志表格组件
- */
 export function AuditLogTable({logs, onOpenTrace}: AuditLogTableProps) {
   const t = useTranslations();
 

@@ -19,7 +19,13 @@
 
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {useTranslations} from 'next-intl';
-import {Activity, Check, RefreshCw, RotateCcw, Save} from 'lucide-react';
+import {Check} from 'lucide-react';
+import {
+  AnimatedActivityIcon as Activity,
+  AnimatedRefreshCwIcon as RefreshCw,
+  AnimatedRotateCcwIcon as RotateCcw,
+  AnimatedSaveIcon as Save,
+} from '@/components/icons/animated';
 import {Badge} from '@/components/arc/badge/badge';
 import {Button} from '@/components/arc/button/button';
 import {Input} from '@/components/arc/input/input';
@@ -56,7 +62,7 @@ type AutoRestartState =
 export interface MonitorConfigPanelProps {
   clusterId: number;
   clusterName?: string;
-  /** 仅针对 5 项数值参数的未保存脏态回调 / Dirty-state callback for the 5 numeric parameters */
+
   onDirtyChange?: (dirty: boolean) => void;
 }
 
@@ -80,7 +86,6 @@ export function MonitorConfigPanel({
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  // auto_restart 独立状态（拨动立即生效）/ Independent state for immediate auto_restart Switch
   const [autoRestart, setAutoRestart] = useState(false);
   const [autoRestartState, setAutoRestartState] = useState<AutoRestartState>({
     kind: 'idle',
@@ -88,7 +93,6 @@ export function MonitorConfigPanel({
   const savedTimerRef = useRef<number | null>(null);
   const toggleSeqRef = useRef(0);
 
-  // 5 项数值策略参数 / 5 numeric policy parameters
   const [numericForm, setNumericForm] = useState<NumericFormState>({
     monitor_interval: 5,
     restart_delay: 10,
@@ -142,8 +146,6 @@ export function MonitorConfigPanel({
     void loadConfig();
   }, [loadConfig]);
 
-  // 拨动 auto_restart 立即局部提交，不覆盖未保存的数值草稿；失败自动回滚并提供重试。
-  // Toggle auto_restart with immediate partial PUT without touching unsaved numeric edits; rollback + retry on error.
   const persistAutoRestart = useCallback(
     async (nextValue: boolean) => {
       const previousValue = config?.auto_restart ?? !nextValue;
@@ -238,7 +240,6 @@ export function MonitorConfigPanel({
     }
   };
 
-  // 同构骨架屏，严禁居中单个 Spinner 替换整卡 / Matching skeleton, never a lone centered spinner
   if (loading && !config) {
     return (
       <div
@@ -283,7 +284,7 @@ export function MonitorConfigPanel({
       className='rounded-(--radius-panel) border border-(--border) bg-card px-6 py-5'
       data-testid='monitor-config-panel'
     >
-      {/* 头部：标题与同步版本信息 / Header: title and sync metadata */}
+
       <div className='flex flex-wrap items-start justify-between gap-3 pb-5'>
         <div className='min-w-0 space-y-1'>
           <h3 className='text-sm font-semibold text-foreground'>
@@ -311,7 +312,6 @@ export function MonitorConfigPanel({
         </div>
       </div>
 
-      {/* 分组 1：守护与自动重启（拨动即刻生效，不套嵌套框）/ Group 1: Instant switches */}
       <div className='grid gap-6 border-t-[0.5px] border-border/80 py-5 md:grid-cols-2'>
         <div className='flex items-center justify-between gap-4'>
           <div className='min-w-0 space-y-0.5'>
@@ -364,7 +364,7 @@ export function MonitorConfigPanel({
             <p className='text-xs text-muted-foreground'>
               {t('monitor.autoRestartDesc')}
             </p>
-            {/* 固定位置轻量即时保存反馈 / Fixed-slot inline instant-save status */}
+
             <div
               className='min-h-4 pt-0.5 text-xs'
               aria-live='polite'
@@ -376,7 +376,7 @@ export function MonitorConfigPanel({
                 </span>
               ) : autoRestartState.kind === 'saved' ? (
                 <span className='inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400'>
-                  <Check className='size-3' aria-hidden />
+                  <Check className='size-3.5' aria-hidden />
                   {t('monitor.autoRestartSaved')}
                 </span>
               ) : autoRestartState.kind === 'error' ? (
@@ -409,7 +409,6 @@ export function MonitorConfigPanel({
         </div>
       </div>
 
-      {/* 分组 2：自愈策略阈值参数（显式保存/重置）/ Group 2: Threshold parameters */}
       <div className='space-y-4 border-t-[0.5px] border-border/80 pt-5'>
         <div className='grid gap-x-5 gap-y-4 md:grid-cols-2 lg:grid-cols-3'>
           <Input

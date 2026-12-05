@@ -22,16 +22,16 @@ import {useRouter} from 'next/navigation';
 import {useTranslations} from 'next-intl';
 import {motion} from 'motion/react';
 import {
-  Activity,
-  ArrowUpRight,
-  MoreHorizontal,
-  Pencil,
-  Play,
-  RotateCcw,
-  Server,
-  Square,
-  Trash2,
-} from 'lucide-react';
+  AnimatedActivityIcon as Activity,
+  AnimatedArrowUpRightIcon as ArrowUpRight,
+  AnimatedMoreHorizontalIcon as MoreHorizontal,
+  AnimatedPencilIcon as Pencil,
+  AnimatedPlayIcon as Play,
+  AnimatedRotateCcwIcon as RotateCcw,
+  AnimatedServerIcon as Server,
+  AnimatedSquareIcon as Square,
+  AnimatedTrash2Icon as Trash2,
+} from '@/components/icons/animated';
 import {Button} from '@/components/arc/button/button';
 import {Checkbox} from '@/components/arc/checkbox/checkbox';
 import {

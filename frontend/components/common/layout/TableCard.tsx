@@ -20,6 +20,7 @@
 import {useEffect, useRef, useState, type ReactNode} from 'react';
 import {useTranslations} from 'next-intl';
 import {Button} from '@/components/arc/button/button';
+import {AnimatedRefreshCwIcon} from '@/components/icons/animated';
 import {Pagination} from '@/components/ui/pagination';
 import {cn} from '@/lib/utils';
 import layout from './list-detail.module.css';
@@ -153,6 +154,7 @@ export function TableCard({
                   size='sm'
                   onClick={onRetry}
                 >
+                  <AnimatedRefreshCwIcon className='size-3.5' aria-hidden />
                   {t('retry')}
                 </Button>
               ) : null}
@@ -179,6 +181,7 @@ export function TableCard({
               size='sm'
               onClick={onRetry}
             >
+              <AnimatedRefreshCwIcon className='size-3.5' aria-hidden />
               {t('retry')}
             </Button>
           ) : null}

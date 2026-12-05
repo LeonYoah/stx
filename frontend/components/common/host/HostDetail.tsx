@@ -24,14 +24,12 @@ import {Label} from '@/components/ui/label';
 import {Progress} from '@/components/ui/progress';
 import {Skeleton} from '@/components/ui/skeleton';
 import {Textarea} from '@/components/ui/textarea';
+import {Cpu, HardDrive, MemoryStick} from 'lucide-react';
 import {
-  Clock,
-  Cpu,
-  HardDrive,
-  KeyRound,
-  MemoryStick,
-  Pencil,
-} from 'lucide-react';
+  AnimatedClock3Icon as Clock3,
+  AnimatedKeyRoundIcon as KeyRound,
+  AnimatedPencilIcon as Pencil,
+} from '@/components/icons/animated';
 import {Button} from '@/components/arc/button/button';
 import {Checkbox} from '@/components/arc/checkbox/checkbox';
 import {CopyButton} from '@/components/arc/copy-button/copy-button';
@@ -860,7 +858,7 @@ export function HostDetail({
                     <h3 className={layout.sectionTitle}>{t('host.resources')}</h3>
                     {host.last_check ? (
                       <span className='inline-flex items-center gap-1 text-xs text-muted-foreground'>
-                        <Clock className='size-3' aria-hidden />
+                        <Clock3 className='size-3.5' aria-hidden />
                         {formatDateTime(host.last_check)}
                       </span>
                     ) : null}

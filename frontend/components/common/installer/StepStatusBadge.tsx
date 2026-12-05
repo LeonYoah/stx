@@ -15,41 +15,29 @@
  * limitations under the License.
  */
 
-/**
- * Step Status Badge Component
- * 步骤状态徽章组件
- *
- * Displays the status of an installation step with appropriate styling.
- * 显示安装步骤的状态，带有适当的样式。
- */
-
 'use client';
 
 import { cn } from '@/lib/utils';
 import {
-  CheckCircle2,
+  CircleCheck,
   Circle,
   Loader2,
-  XCircle,
+  CircleX,
   SkipForward,
 } from 'lucide-react';
 import type { StepStatus } from '@/lib/services/installer/types';
 
 interface StepStatusBadgeProps {
-  /** Step status / 步骤状态 */
+
   status: StepStatus;
-  /** Show text label / 显示文本标签 */
+
   showLabel?: boolean;
-  /** Custom class name / 自定义类名 */
+
   className?: string;
-  /** Size variant / 尺寸变体 */
+
   size?: 'sm' | 'md' | 'lg';
 }
 
-/**
- * Status configuration for each step status
- * 每个步骤状态的配置
- */
 const statusConfig: Record<
   StepStatus,
   {
@@ -78,7 +66,7 @@ const statusConfig: Record<
     iconColor: 'text-blue-500 animate-spin',
   },
   success: {
-    icon: CheckCircle2,
+    icon: CircleCheck,
     label: 'Success',
     labelZh: '成功',
     bgColor: 'bg-green-100 dark:bg-green-900/30',
@@ -86,7 +74,7 @@ const statusConfig: Record<
     iconColor: 'text-green-500',
   },
   failed: {
-    icon: XCircle,
+    icon: CircleX,
     label: 'Failed',
     labelZh: '失败',
     bgColor: 'bg-red-100 dark:bg-red-900/30',
@@ -103,14 +91,10 @@ const statusConfig: Record<
   },
 };
 
-/**
- * Size configuration
- * 尺寸配置
- */
 const sizeConfig = {
   sm: {
     badge: 'px-1.5 py-0.5 text-xs',
-    icon: 'h-3 w-3',
+    icon: 'size-3.5',
     gap: 'gap-1',
   },
   md: {
@@ -152,10 +136,6 @@ export function StepStatusBadge({
   );
 }
 
-/**
- * Icon-only status indicator
- * 仅图标的状态指示器
- */
 export function StepStatusIcon({
   status,
   className,

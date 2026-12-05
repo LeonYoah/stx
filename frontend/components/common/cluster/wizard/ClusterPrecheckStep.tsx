@@ -15,14 +15,6 @@
  * limitations under the License.
  */
 
-/**
- * Cluster Precheck Step Component
- * 集群环境预检查步骤组件
- *
- * Automated, streamlined host environment and port precheck step.
- * 自动化、紧凑流畅的主机环境、端口与依赖项预检查步骤。
- */
-
 'use client';
 
 import React, {useEffect} from 'react';
@@ -31,33 +23,31 @@ import {Button} from '@/components/arc/button/button';
 import {Skeleton} from '@/components/arc/skeleton/skeleton';
 import {Alert} from '@/components/arc/alert/alert';
 import {NeutralChip, SoftChip, TruncatedText} from '@/components/common/layout';
+import {CircleCheck, CircleX, TriangleAlert} from 'lucide-react';
 import {
-  CheckCircle2,
-  AlertTriangle,
-  XCircle,
-  RotateCw,
-  Server,
-  SlidersHorizontal,
-} from 'lucide-react';
+  AnimatedRefreshCwIcon as RefreshCw,
+  AnimatedServerIcon as Server,
+  AnimatedSlidersHorizontalIcon as SlidersHorizontal,
+} from '@/components/icons/animated';
 import {cn} from '@/lib/utils';
 import {localizeBackendText} from '@/lib/i18n/localize-text';
 import type {CheckStatus} from '@/lib/services/installer/types';
 import {HostPrecheckResult, HostWithRole} from './types';
 
 interface ClusterPrecheckStepProps {
-  /** Precheck results per host / 各主机的预检查结果 */
+
   precheckResults: HostPrecheckResult[];
-  /** Whether precheck is running / 是否正在运行检查 */
+
   precheckRunning: boolean;
-  /** Whether precheck has completed / 是否已完成检查 */
+
   precheckHasRun: boolean;
-  /** Whether all hosts passed / 是否所有主机均通过 */
+
   allPrechecksPassed: boolean;
-  /** Trigger precheck function / 触发预检查方法 */
+
   runPrecheck: () => Promise<void>;
-  /** Selected hosts list / 选中主机列表 */
+
   selectedHosts: HostWithRole[];
-  /** Jump back to the config step / 预检失败时返回配置步骤 */
+
   onBackToConfig?: () => void;
 }
 
@@ -72,14 +62,11 @@ export function ClusterPrecheckStep({
 }: ClusterPrecheckStepProps) {
   const t = useTranslations();
 
-  // Auto-run precheck upon entering this step if not yet executed
-  // 进入此步骤且尚未执行检查时，自动启动预检查
   useEffect(() => {
     if (!precheckHasRun && !precheckRunning && selectedHosts.length > 0) {
       runPrecheck();
     }
   }, [precheckHasRun, precheckRunning, selectedHosts.length, runPrecheck]);
-
 
   const jdkFailures = precheckResults
     .map((r) => {
@@ -103,13 +90,13 @@ export function ClusterPrecheckStep({
     switch (status) {
       case 'passed':
         return (
-          <CheckCircle2 className='h-3.5 w-3.5 text-emerald-500 shrink-0' />
+          <CircleCheck className='h-3.5 w-3.5 text-emerald-500 shrink-0' />
         );
       case 'failed':
-        return <XCircle className='h-3.5 w-3.5 text-red-500 shrink-0' />;
+        return <CircleX className='h-3.5 w-3.5 text-red-500 shrink-0' />;
       case 'warning':
         return (
-          <AlertTriangle className='h-3.5 w-3.5 text-amber-500 shrink-0' />
+          <TriangleAlert className='h-3.5 w-3.5 text-amber-500 shrink-0' />
         );
       default:
         return null;
@@ -118,7 +105,7 @@ export function ClusterPrecheckStep({
 
   return (
     <div className='h-full flex flex-col overflow-hidden'>
-      {/* Top Header & Action Bar / 顶部摘要与操作栏 */}
+
       <div className='flex items-center justify-between pb-3 border-b-[0.5px] border-border/80'>
         <div className='flex items-center gap-2.5'>
           <span className='text-sm font-medium text-foreground'>
@@ -131,12 +118,12 @@ export function ClusterPrecheckStep({
           ) : precheckHasRun ? (
             allPrechecksPassed ? (
               <SoftChip tone='emerald'>
-                <CheckCircle2 className='h-3 w-3' aria-hidden />
+                <CircleCheck className='size-3.5' aria-hidden />
                 {t('cluster.wizard.precheckAllPassed')}
               </SoftChip>
             ) : (
               <SoftChip tone='rose'>
-                <XCircle className='h-3 w-3' aria-hidden />
+                <CircleX className='size-3.5' aria-hidden />
                 {t('cluster.wizard.precheckPartialFailed')}
               </SoftChip>
             )
@@ -144,7 +131,7 @@ export function ClusterPrecheckStep({
         </div>
 
         <div className='flex items-center gap-2'>
-          {/* 预检失败时可直接回配置步修正 / Failed prechecks can jump straight back to config */}
+
           {precheckHasRun && !allPrechecksPassed && !precheckRunning && onBackToConfig && (
             <Button
               type='button'
@@ -164,7 +151,7 @@ export function ClusterPrecheckStep({
             disabled={precheckRunning}
             loading={precheckRunning}
           >
-            {!precheckRunning && <RotateCw className='size-3.5' aria-hidden />}
+            {!precheckRunning && <RefreshCw className='size-3.5' aria-hidden />}
             {precheckRunning
               ? t('cluster.wizard.precheckCheckingAction')
               : t('cluster.wizard.rerunPrecheck')}
@@ -172,7 +159,6 @@ export function ClusterPrecheckStep({
         </div>
       </div>
 
-      {/* JDK failure summary / JDK 失败汇总 */}
       {jdkFailures.length > 0 && !precheckRunning && (
         <div className='pt-3'>
           <Alert
@@ -196,7 +182,6 @@ export function ClusterPrecheckStep({
         </div>
       )}
 
-      {/* Host Precheck Results List / 主机检查明细列表 */}
       <div className='flex-1 min-h-0 overflow-y-auto pr-4 mt-3'>
         <div className='max-w-4xl mx-auto'>
           {precheckResults.map((hostResult, index) => {

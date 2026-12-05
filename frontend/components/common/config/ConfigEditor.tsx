@@ -15,11 +15,6 @@
  * limitations under the License.
  */
 
-/**
- * Config Editor Component
- * 配置编辑器组件
- */
-
 'use client';
 
 import { useState } from 'react';
@@ -36,7 +31,14 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Edit, Save, X, History, Upload, Download } from 'lucide-react';
+import {
+  AnimatedDownloadIcon as Download,
+  AnimatedHistoryIcon as History,
+  AnimatedPencilIcon as Pencil,
+  AnimatedSaveIcon as Save,
+  AnimatedUploadIcon as Upload,
+  AnimatedXIcon as X,
+} from '@/components/icons/animated';
 import type { ConfigInfo } from '@/lib/services/config';
 import {formatDateTimeTz} from '@/lib/timezone';
 
@@ -55,10 +57,6 @@ interface ConfigEditorProps {
   showSync?: boolean;
 }
 
-/**
- * Config Editor Component
- * 配置编辑器组件
- */
 export function ConfigEditor({
   config,
   content,
@@ -89,7 +87,7 @@ export function ConfigEditor({
 
   return (
     <div className="space-y-4">
-      {/* Toolbar / 工具栏 */}
+
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
           <span className="text-sm text-muted-foreground">
@@ -131,7 +129,7 @@ export function ConfigEditor({
                 </Button>
               )}
               <Button size="sm" onClick={onEdit}>
-                <Edit className="h-4 w-4 mr-1" />
+                <Pencil className="h-4 w-4 mr-1" />
                 {t('common.edit')}
               </Button>
             </>
@@ -139,7 +137,6 @@ export function ConfigEditor({
         </div>
       </div>
 
-      {/* Editor / 编辑器 */}
       <Textarea
         value={content}
         onChange={(e) => onChange(e.target.value)}
@@ -150,7 +147,6 @@ export function ConfigEditor({
         placeholder={t('config.contentPlaceholder')}
       />
 
-      {/* Save dialog / 保存对话框 */}
       <Dialog open={showSaveDialog} onOpenChange={setShowSaveDialog}>
         <DialogContent>
           <DialogHeader>

@@ -17,7 +17,7 @@
 
 'use client';
 
-import {Settings2} from 'lucide-react';
+import {AnimatedSettingsIcon as Settings} from '@/components/icons/animated';
 import {useTranslations} from 'next-intl';
 import {useEffect, useRef, useState} from 'react';
 
@@ -96,7 +96,7 @@ export function StudioAnalysisSettings({
               'hover:bg-accent hover:text-foreground disabled:opacity-50',
             )}
           >
-            <Settings2 className='size-3.5' />
+            <Settings className='size-3.5' />
             <span className='font-mono'>{effectiveValue}×</span>
           </button>
         )}

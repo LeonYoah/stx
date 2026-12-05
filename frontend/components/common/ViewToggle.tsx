@@ -17,14 +17,10 @@
 
 'use client';
 
-import type {CSSProperties} from 'react';
-import type {LucideIcon} from 'lucide-react';
+import type {ComponentType, CSSProperties} from 'react';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import {cn} from '@/lib/utils';
 
-// 图标视图切换在 .arc-compact 容器之外也要保持统一的半胶囊紧凑尺度，token 收敛进组件。
-// Semi-capsule compact tokens live inside the component so icon view toggles
-// stay consistent outside .arc-compact containers without per-caller overrides.
 const COMPACT_SCOPE: CSSProperties = {
   ['--radius-control' as string]: '0.875rem',
   ['--control-height-sm' as string]: '1.875rem',
@@ -32,18 +28,12 @@ const COMPACT_SCOPE: CSSProperties = {
 
 export interface ViewToggleOption {
   value: string;
-  /** 段内图标，统一按 16px 渲染并 aria-hidden；无障碍名由 ariaLabel 提供。 / Segment icon, rendered at 16px and hidden from AT; the accessible name comes from ariaLabel. */
-  icon: LucideIcon;
+
+  icon: ComponentType<{className?: string; 'aria-hidden'?: boolean | 'true' | 'false'}>;
   ariaLabel: string;
   testId?: string;
 }
 
-/**
- * Icon-only segmented view switcher (e.g. table / card, list / grid) on top of
- * Arc SegmentedControl, with compact console tokens applied.
- * 纯图标分段视图切换（如 表格/卡片、列表/网格），基于 Arc SegmentedControl，
- * 内置控制台紧凑尺度。
- */
 export function ViewToggle({
   label,
   value,
@@ -52,7 +42,7 @@ export function ViewToggle({
   className,
   testId,
 }: {
-  /** 整组的无障碍名 / Accessible name for the whole group */
+
   label: string;
   value: string;
   onValueChange: (value: string) => void;

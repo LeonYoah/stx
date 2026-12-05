@@ -19,7 +19,7 @@
 
 import {useMemo} from 'react';
 import {useTranslations} from 'next-intl';
-import {X} from 'lucide-react';
+import {AnimatedXIcon as X} from '@/components/icons/animated';
 import type {DateRange} from '@/components/arc/date-range-picker/date-range-picker';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import {Button} from '@/components/arc/button/button';
@@ -34,45 +34,30 @@ export interface TimePresetOption {
 }
 
 export interface CompactTimeFilterProps {
-  // 开始时间（墙上时间 YYYY-MM-DDTHH:mm：小时预设与日历 Apply 都精确到分钟）
-  // Start wall time YYYY-MM-DDTHH:mm: hour presets and calendar Apply are both minute-precise
+
   startTime: string;
-  // 结束时间（墙上时间：小时预设为 YYYY-MM-DDTHH:mm，日历 Apply 为所选分钟的 :59.999）
-  // End wall time: hour presets are YYYY-MM-DDTHH:mm; calendar Apply is the chosen minute's :59.999
+
   endTime: string;
-  // 开始时间变更回调
-  // Callback when start time is updated
+
   onStartTimeChange: (val: string) => void;
-  // 结束时间变更回调
-  // Callback when end time is updated
+
   onEndTimeChange: (val: string) => void;
-  // 清除起止时间回调
-  // Callback when clearing time filters
+
   onClear: () => void;
-  // 当前激活的快捷预设分钟数（为 null 表示自定义或未选）
-  // Currently active quick preset in minutes (null indicates custom or unset)
+
   activePreset?: number | null;
-  // 选择时间快捷预设回调
-  // Callback when a quick time preset is clicked
+
   onApplyPreset?: (minutes: number) => void;
-  // 自定义预设列表（可选，默认包含 1h、6h、24h、7d）
-  // Custom preset options (optional, defaults to 1h, 6h, 24h, 7d)
+
   presets?: TimePresetOption[];
-  // 自定义容器样式
-  // Custom container class name
+
   className?: string;
 }
 
-// 格式化 Date 为 datetime-local 输入值，按用户有效时区（用户时区，否则浏览器）。
-// Format a Date as a datetime-local value in the effective user timezone (user tz, else browser).
 export function formatToDateTimeLocal(date: Date): string {
   return formatDateTimeLocalInput(date);
 }
 
-/**
- * 紧凑时间范围筛选：相对时段用分段控件，自定义区间（精确到分钟）用 Arc DateRangePicker。
- * Compact time filter: relative windows on a segmented control, custom ranges (down to the minute) on Arc DateRangePicker.
- */
 export function CompactTimeFilter({
   startTime,
   endTime,
@@ -95,9 +80,7 @@ export function CompactTimeFilter({
   ];
 
   const hasActiveTime = Boolean(startTime || endTime);
-  // 自定义区间精确到分钟：恢复替换 datetime-local 前的筛选精度，小时预设写入的时刻也能原样回显。
-  // Custom ranges go down to the minute: restores the precision the old datetime-local inputs had, and hour presets
-  // echo back with their exact clock.
+
   const rangeValue = useMemo(
     () => wallTimesToDateTimeRange(startTime, endTime),
     [startTime, endTime],
@@ -140,7 +123,7 @@ export function CompactTimeFilter({
           onClick={onClear}
           aria-label={t('alerts.clearTimeFilter')}
         >
-          <X size={14} strokeWidth={1.75} aria-hidden='true' />
+          <X className='size-3.5' strokeWidth={1.75} aria-hidden='true' />
           {t('alerts.clearTimeFilter')}
         </Button>
       ) : null}

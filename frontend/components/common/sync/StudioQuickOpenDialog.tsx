@@ -20,20 +20,22 @@
 import React, { useMemo, useEffect, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import {
-  FileCode2,
-  Database,
-  Braces,
-  FileText,
-  File,
+  ArrowRight,
   Code2,
-  SquareTerminal,
+  Database,
+  File,
+  FileCode2,
   Folder,
   PlayCircle,
-  FilePlus2,
-  FolderPlus,
-  ArrowRight,
-  Activity,
+  SquareTerminal,
 } from 'lucide-react';
+import {
+  AnimatedActivityIcon as Activity,
+  AnimatedBracesIcon as Braces,
+  AnimatedFilePlus2Icon as FilePlus2,
+  AnimatedFileTextIcon as FileText,
+  AnimatedFolderPlusIcon as FolderPlus,
+} from '@/components/icons/animated';
 import {
   CommandDialog,
   CommandInput,
@@ -50,10 +52,6 @@ import {
   getNodeBreadcrumbSegments,
 } from './sync-studio-utils';
 import { cn } from '@/lib/utils';
-
-// ============================================================================
-// 文件图标映射 / File Icon Mapping
-// ============================================================================
 
 function getFileIcon(fileName: string) {
   const ext = fileName.includes('.')
@@ -80,10 +78,6 @@ function getFileIcon(fileName: string) {
   }
 }
 
-// ============================================================================
-// 类型定义 / Type Definitions
-// ============================================================================
-
 export interface StudioQuickOpenJobItem {
   id: number;
   task_id: number;
@@ -103,11 +97,6 @@ export interface StudioQuickOpenDialogProps {
   onNewFolder?: () => void;
 }
 
-// ============================================================================
-// 组件实现：VSCode 风格 Quick Open 多结果浮层
-// Component Implementation: VSCode-style Quick Open Multi-Result Palette
-// ============================================================================
-
 export function StudioQuickOpenDialog({
   open,
   onOpenChange,
@@ -121,8 +110,6 @@ export function StudioQuickOpenDialog({
   const t = useTranslations('workbenchStudio');
   const [query, setQuery] = useState('');
 
-  // 扁平化提取树中所有文件节点并生成路径面包屑
-  // Flatten and extract all file nodes from tree with path breadcrumbs
   const allFiles = useMemo(() => {
     const nodes = flattenTree(tree);
     return nodes
@@ -138,8 +125,6 @@ export function StudioQuickOpenDialog({
       });
   }, [tree]);
 
-  // 全局快捷键 Cmd+P / Ctrl+P 侦听
-  // Global shortcut Cmd+P / Ctrl+P listener
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'p') {
@@ -151,16 +136,12 @@ export function StudioQuickOpenDialog({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [open, onOpenChange]);
 
-  // 重置输入词
-  // Reset query on close
   useEffect(() => {
     if (!open) {
       setQuery('');
     }
   }, [open]);
 
-  // 判断是否为纯数字查询（优先定位 Job ID）
-  // Check if query is purely numeric (prioritize locating Job ID)
   const isNumericQuery = /^\d+$/.test(query.trim());
 
   return (
@@ -182,8 +163,6 @@ export function StudioQuickOpenDialog({
           {t('noMatchingResults')}
         </CommandEmpty>
 
-        {/* 快捷定位输入数字 Job ID */}
-        {/* Direct numerical Job ID jump item */}
         {isNumericQuery ? (
           <CommandGroup heading={t('matchingJobs')}>
             <CommandItem
@@ -203,13 +182,11 @@ export function StudioQuickOpenDialog({
                   ({t('locate')})
                 </span>
               </div>
-              <ArrowRight className='size-3 text-muted-foreground' />
+              <ArrowRight className='size-3.5 text-muted-foreground' />
             </CommandItem>
           </CommandGroup>
         ) : null}
 
-        {/* 匹配的文件列表 */}
-        {/* Matching task files */}
         <CommandGroup heading={`${t('matchingFiles')} (${allFiles.length})`}>
           {allFiles.map(({ node, folderPath, iconMeta }) => {
             const IconComponent = iconMeta.icon;
@@ -233,15 +210,13 @@ export function StudioQuickOpenDialog({
                     </span>
                     {folderPath ? (
                       <span className='flex items-center gap-1 text-[10px] text-muted-foreground/80 truncate'>
-                        <Folder className='size-2.5 shrink-0 opacity-60' />
+                        <Folder className='size-3.5 shrink-0 opacity-60' />
                         <span className='truncate'>{folderPath}</span>
                       </span>
                     ) : null}
                   </div>
                 </div>
 
-                {/* 状态徽标与快捷键提示 */}
-                {/* Status pill & version */}
                 <div className='flex items-center gap-1.5 shrink-0'>
                   {node.current_version ? (
                     <span className='font-mono text-[10px] text-muted-foreground/60'>
@@ -265,8 +240,6 @@ export function StudioQuickOpenDialog({
           })}
         </CommandGroup>
 
-        {/* 最近作业实例（若有） */}
-        {/* Recent job executions (if available) */}
         {recentJobs.length > 0 ? (
           <>
             <CommandSeparator />
@@ -307,8 +280,6 @@ export function StudioQuickOpenDialog({
           </>
         ) : null}
 
-        {/* 快捷操作组（当输入为空或匹配快捷动作时） */}
-        {/* Quick Actions Group */}
         <CommandSeparator />
         <CommandGroup heading={t('quickActions')}>
           {onNewFile ? (

@@ -20,14 +20,13 @@
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {useRouter} from 'next/navigation';
 import {useTranslations} from 'next-intl';
+import {ArrowRight, Bug} from 'lucide-react';
 import {
-  ArrowRight,
-  Bug,
-  MoreHorizontal,
-  Pencil,
-  RefreshCw,
-  Trash2,
-} from 'lucide-react';
+  AnimatedMoreHorizontalIcon as MoreHorizontal,
+  AnimatedPencilIcon as Pencil,
+  AnimatedRefreshCwIcon as RefreshCw,
+  AnimatedTrash2Icon as Trash2,
+} from '@/components/icons/animated';
 import {Alert} from '@/components/arc/alert/alert';
 import {Button} from '@/components/arc/button/button';
 import {Drawer, DrawerContent} from '@/components/arc/drawer/drawer';

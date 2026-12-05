@@ -20,7 +20,8 @@
 import Link from 'next/link';
 import {useId, useState} from 'react';
 import {useTranslations} from 'next-intl';
-import {ArrowUpRight, FileSearch, Search} from 'lucide-react';
+import {FileSearch, Search} from 'lucide-react';
+import {AnimatedArrowUpRightIcon as ArrowUpRight} from '@/components/icons/animated';
 import type {DiagnosticsInspectionFinding} from '@/lib/services/diagnostics';
 import {cn} from '@/lib/utils';
 import {localizeDiagnosticsText} from './text-utils';
@@ -48,8 +49,6 @@ const severityStyles = {
   },
 } as const;
 
-// 一条发现先呈现观测值，检查代码和排查方向由读者自行展开。
-// Show observed evidence first; leave check metadata and investigation hints on demand.
 export function InspectionFindingCard({
   finding,
   index,
@@ -135,8 +134,7 @@ export function InspectionFindingCard({
                   </span>
                 </span>
               </button>
-              {/* 折叠内容常驻 DOM 才能做高度过渡；inert 在收起时把它移出无障碍树与焦点序列。
-                  Content stays mounted so its height can transition; inert removes it from the a11y tree and tab order while collapsed. */}
+
               <div
                 id={detailsId}
                 inert={!detailsOpen}
@@ -197,8 +195,6 @@ export function InspectionFindingCard({
   );
 }
 
-// 零发现只描述本次检查结果，不宣称整个集群健康。
-// An empty inspection describes this run only, not the health of the entire cluster.
 export function InspectionZeroState({compact = false}: {compact?: boolean}) {
   const t = useTranslations('diagnosticsCenter.inspections');
   return (

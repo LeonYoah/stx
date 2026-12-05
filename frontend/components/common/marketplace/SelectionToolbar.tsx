@@ -19,15 +19,10 @@
 
 import type {ReactNode} from 'react';
 import {useTranslations} from 'next-intl';
-import {X} from 'lucide-react';
+import {AnimatedXIcon as X} from '@/components/icons/animated';
 import {Button} from '@/components/ui/button';
 import {cn} from '@/lib/utils';
 
-/**
- * 底部居中浮动批量操作条：避让底部 Dock，不顶高上方表格造成布局跳动；仅表格有选中时出现。
- * Centered floating bulk action bar above the bottom Dock: avoids pushing the table
- * down when items are selected; rendered in table view when selectedCount > 0.
- */
 export function MarketplaceSelectionToolbar({
   selectedCount,
   onClear,
@@ -39,7 +34,7 @@ export function MarketplaceSelectionToolbar({
   selectedCount: number;
   onClear?: () => void;
   children?: ReactNode;
-  /** e.g.「将处理 N 项，跳过 M 项」. / 例如跳过说明。 */
+
   hint?: ReactNode;
   className?: string;
   'data-testid'?: string;

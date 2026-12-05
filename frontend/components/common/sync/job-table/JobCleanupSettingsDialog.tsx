@@ -20,7 +20,7 @@
 import {useCallback, useEffect, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {Eraser, Loader2} from 'lucide-react';
-import {AnimatedSaveIcon as Save} from '@/components/icons/animated-icons';
+import {AnimatedSaveIcon as Save} from '@/components/icons/animated';
 import {toast} from '@/lib/toast';
 import {Button} from '@/components/arc/button/button';
 import {Dialog, DialogContent} from '@/components/arc/dialog/dialog';

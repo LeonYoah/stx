@@ -19,19 +19,14 @@
 
 import {useState, useEffect, useCallback, useRef, type ReactNode} from 'react';
 import {useTranslations} from 'next-intl';
+import {CircleAlert, FileCode, Fingerprint, Lightbulb, ShieldCheck, Tag} from 'lucide-react';
 import {
-  AlertCircle,
-  FileCode,
-  Fingerprint,
-  Lightbulb,
-  Maximize2,
-  Minimize2,
-  Plus,
-  Save,
-  ShieldCheck,
-  Tag,
-  X,
-} from 'lucide-react';
+  AnimatedMaximize2Icon as Maximize2,
+  AnimatedMinimize2Icon as Minimize2,
+  AnimatedPlusIcon as Plus,
+  AnimatedSaveIcon as Save,
+  AnimatedXIcon as X,
+} from '@/components/icons/animated';
 import {toast} from '@/lib/toast';
 import {useAuth} from '@/hooks/use-auth';
 import {cn} from '@/lib/utils';
@@ -51,7 +46,6 @@ import {Input} from '@/components/ui/input';
 import {Label} from '@/components/ui/label';
 import {Textarea} from '@/components/ui/textarea';
 
-/** 可单独放大编辑的大文本字段 / Expandable long-text fields */
 type ExpandableFieldKey =
   | 'solution'
   | 'root_cause'
@@ -65,10 +59,6 @@ const FIELD_EXPAND_TITLES: Record<ExpandableFieldKey, string> = {
   error_summary: '故障现象 / 关键错误日志摘要',
 };
 
-/**
- * 大文本区：默认固定高度内部滚动，标题旁可单独放大编辑，不跟弹窗全局放大绑定。
- * Long text field: fixed height with internal scroll by default; expand one field at a time without global dialog maximize.
- */
 function MemoryTextField({
   id,
   label,
@@ -118,8 +108,7 @@ function MemoryTextField({
           </Button>
         </div>
       </div>
-      {/* field-sizing-fixed 覆盖全局 Textarea 的 content 自适应，避免内容撑高布局 */}
-      {/* field-sizing-fixed overrides the shared Textarea content sizing so long text scrolls instead of growing */}
+
       <Textarea
         id={id}
         value={value}
@@ -138,22 +127,11 @@ function MemoryTextField({
 }
 
 export interface SaveMemoryDialogProps {
-  /**
-   * 弹窗是否可见
-   * Whether dialog is open
-   */
+
   open: boolean;
 
-  /**
-   * 弹窗开关控制函数
-   * Open change callback
-   */
   onOpenChange: (open: boolean) => void;
 
-  /**
-   * 预填充或待编辑的经验数据
-   * Initial data pre-filled from error or alert context
-   */
   initialData?: {
     id?: string;
     target_type?: TroubleshootingTargetType;
@@ -169,15 +147,9 @@ export interface SaveMemoryDialogProps {
     author?: string;
   } | null;
 
-  /**
-   * 保存成功回调
-   * Callback fired after successful save
-   */
   onSaved?: (entry: TroubleshootingMemoryEntry) => void;
 }
 
-// 常见快捷分类标签候选
-// Common quick tag candidates for SeaTunnel troubleshooting
 const QUICK_TAGS = [
   'mysql',
   'jdbc',
@@ -192,10 +164,6 @@ const QUICK_TAGS = [
   'seatunnel-env',
 ];
 
-/**
- * 经验库方案编辑弹窗
- * Dialog to record or edit a verified playbook entry
- */
 export function SaveMemoryDialog({
   open,
   onOpenChange,
@@ -220,13 +188,11 @@ export function SaveMemoryDialog({
   const [customTagInput, setCustomTagInput] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [isMaximized, setIsMaximized] = useState(false);
-  // 当前单独放大编辑的大文本字段；与弹窗全局放大互不绑定。
-  // Which long-text field is expanded for focused editing; independent from dialog maximize.
+
   const [expandedField, setExpandedField] = useState<ExpandableFieldKey | null>(null);
   const [errors, setErrors] = useState<{title?: string; solution?: string}>({});
   const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
-  // 打开时快照一次表单，脏表单关闭前走未保存拦截。
-  // Snapshot the filled form on open; closing a dirty form asks first.
+
   const filledSnapshotRef = useRef('');
 
   const formSnapshot = useCallback(
@@ -255,7 +221,6 @@ export function SaveMemoryDialog({
     ],
   );
 
-  // 弹窗打开时拉取有权限的候选用户列表（用于作者快捷下拉选择）
   useEffect(() => {
     if (!open) {
       return;
@@ -278,15 +243,13 @@ export function SaveMemoryDialog({
         setUserOptions(opts);
       })
       .catch(() => {
-        // 静默降级：如失败则仅使用当前用户与手动输入
+
       });
     return () => {
       isMounted = false;
     };
   }, [open]);
 
-  // 初始化或当 initialData 变动时预填充表单
-  // Sync form state when initialData changes or dialog opens
   useEffect(() => {
     if (open && initialData) {
       const next = {
@@ -381,8 +344,6 @@ export function SaveMemoryDialog({
     [errors.solution, expandedField],
   );
 
-  // 添加自定义标签
-  // Add custom tag
   const handleAddTag = useCallback((tagToAdd: string) => {
     const trimmed = tagToAdd.trim().toLowerCase();
     if (!trimmed) {
@@ -392,14 +353,10 @@ export function SaveMemoryDialog({
     setCustomTagInput('');
   }, []);
 
-  // 移除标签
-  // Remove tag
   const handleRemoveTag = useCallback((tagToRemove: string) => {
     setTags((prev) => prev.filter((t) => t !== tagToRemove));
   }, []);
 
-  // 提交保存排障经验
-  // Submit and persist troubleshooting memory
   const handleSubmit = useCallback(async () => {
     const newErrors: {title?: string; solution?: string} = {};
     if (!title.trim()) {
@@ -411,8 +368,7 @@ export function SaveMemoryDialog({
 
     if (Object.keys(newErrors).length > 0) {
       setErrors(newErrors);
-      // 校验失败只留内联错误并把首个报错字段滚入视野聚焦，不再叠加全局 toast。
-      // On invalid fields keep the inline errors and focus the first one; no global toast.
+
       if (newErrors.title && expandedField) {
         setExpandedField(null);
       }
@@ -476,16 +432,12 @@ export function SaveMemoryDialog({
     title,
   ]);
 
-  // 插入排障步骤模板
-  // Insert step-by-step troubleshooting template
   const handleInsertTemplate = useCallback(() => {
     const template = `1. 排查定位：\n2. 处置操作（改动参数/执行命令）：\n3. 验证结果：服务恢复正常运行。`;
     setSolution((prev) => (prev.trim() ? `${prev}\n\n${template}` : template));
     setErrors((prev) => ({...prev, solution: undefined}));
   }, []);
 
-  // 关闭请求：脏表单先确认，干净直接关。
-  // Close request: confirm first when the form is dirty; clean closes pass through.
   const requestClose = useCallback(() => {
     if (formSnapshot() !== filledSnapshotRef.current) {
       setConfirmDiscardOpen(true);
@@ -552,13 +504,11 @@ export function SaveMemoryDialog({
               : 'h-[min(85dvh,720px)]!',
           )}
         >
-          {/* 表单主体：默认滚动；单个字段放大时用同层覆盖编辑 */}
-          {/* Form body: scroll by default; one field can cover this pane for focused editing */}
+
           <div className='relative min-h-0 flex-1 overflow-hidden'>
             <div className='h-full overflow-y-auto px-5 py-4'>
               <div className='space-y-4 text-xs pr-1'>
-                {/* 区域 1：关联故障指纹与类型 */}
-                {/* Section 1: Fault fingerprint context and target category */}
+
                 <div className='flex items-center justify-between gap-3 px-3 py-2 rounded-lg bg-muted/40 border border-border/60'>
                   <div className='flex items-center gap-1.5 min-w-0 flex-1'>
                     <Fingerprint className='size-3.5 text-primary shrink-0' />
@@ -599,8 +549,6 @@ export function SaveMemoryDialog({
                   )}
                 </div>
 
-                {/* 区域 2：方案标题 */}
-                {/* Section 2: Solution Title */}
                 <ArcInput
                   id='memory-field-title'
                   label='方案标题'
@@ -615,8 +563,6 @@ export function SaveMemoryDialog({
                   error={errors.title}
                 />
 
-                {/* 区域 3：核心必填解决方案（高信噪比主视区） */}
-                {/* Section 3: Core mandatory solution and execution steps */}
                 <div className='rounded-xl border border-border/60 bg-muted/10 p-3'>
                   <MemoryTextField
                     id='memory-field-solution'
@@ -649,21 +595,19 @@ export function SaveMemoryDialog({
                         onClick={handleInsertTemplate}
                         className='text-[11px] text-primary hover:underline cursor-pointer flex items-center gap-0.5'
                       >
-                        <Plus className='size-3' />
+                        <Plus className='size-3.5' />
                         插入步骤模板
                       </button>
                     }
                   />
                   {errors.solution && (
                     <p className='mt-1.5 text-[11px] text-destructive flex items-center gap-1 font-medium'>
-                      <AlertCircle className='size-3 shrink-0' />
+                      <CircleAlert className='size-3.5 shrink-0' />
                       {errors.solution}
                     </p>
                   )}
                 </div>
 
-                {/* 区域 4：根因剖析与防范建议（两列紧凑并排） */}
-                {/* Section 4: Root cause and preventive tips in compact two-column grid */}
                 <div className='grid grid-cols-1 sm:grid-cols-2 gap-3'>
                   <MemoryTextField
                     id='memory-field-root-cause'
@@ -690,8 +634,6 @@ export function SaveMemoryDialog({
                   />
                 </div>
 
-                {/* 区域 5：故障现象摘要（选填） */}
-                {/* Section 5: Error summary text snippet */}
                 <MemoryTextField
                   id='memory-field-error-summary'
                   fieldKey='error_summary'
@@ -704,18 +646,16 @@ export function SaveMemoryDialog({
                   placeholder='可粘贴简要报错日志或异常栈片段...'
                   label={
                     <>
-                      <FileCode className='size-3 text-muted-foreground' />
+                      <FileCode className='size-3.5 text-muted-foreground' />
                       <span className='text-muted-foreground'>故障现象 / 关键错误日志摘要（选填）</span>
                     </>
                   }
                 />
 
-                {/* 区域 6：分类标签与记录人（底栏紧凑两列） */}
-                {/* Section 6: Categorical tags and author */}
                 <div className='grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1 border-t border-border/40'>
                   <div className='space-y-1.5'>
                     <Label className='text-xs font-medium text-muted-foreground flex items-center gap-1'>
-                      <Tag className='size-3' />
+                      <Tag className='size-3.5' />
                       <span>分类检索标签</span>
                     </Label>
                     <div className='flex items-center gap-1 flex-wrap min-h-6'>
@@ -754,7 +694,7 @@ export function SaveMemoryDialog({
                         size='sm'
                         onClick={() => handleAddTag(customTagInput)}
                       >
-                        <Plus className='size-3' />
+                        <Plus className='size-3.5' />
                         添加
                       </Button>
                       <div className='text-[10px] text-muted-foreground flex items-center gap-1 flex-wrap'>
@@ -799,8 +739,6 @@ export function SaveMemoryDialog({
               </div>
             </div>
 
-            {/* 单个大文本字段的放大编辑层：盖住表单主体，不新开全局弹窗 */}
-            {/* Focused editor overlay for one long-text field; covers the form body without a nested dialog */}
             {expandedField ? (
               <div className='absolute inset-0 z-20 flex flex-col bg-background px-5 py-3'>
                 <div className='mb-2 flex items-center justify-between gap-2'>
@@ -817,7 +755,7 @@ export function SaveMemoryDialog({
                         onClick={handleInsertTemplate}
                         className='text-[11px] text-primary hover:underline cursor-pointer flex items-center gap-0.5'
                       >
-                        <Plus className='size-3' />
+                        <Plus className='size-3.5' />
                         插入步骤模板
                       </button>
                     ) : null}
@@ -848,7 +786,7 @@ export function SaveMemoryDialog({
                 />
                 {expandedField === 'solution' && errors.solution ? (
                   <p className='mt-1.5 text-[11px] text-destructive flex items-center gap-1 font-medium'>
-                    <AlertCircle className='size-3 shrink-0' />
+                    <CircleAlert className='size-3.5 shrink-0' />
                     {errors.solution}
                   </p>
                 ) : null}
@@ -856,7 +794,6 @@ export function SaveMemoryDialog({
             ) : null}
           </div>
 
-          {/* 弹窗底部操作 / Dialog Footer */}
           <div className='px-5 py-3 border-t border-border/60 bg-muted/20 flex items-center justify-between shrink-0'>
             <Button
               type='button'

@@ -19,7 +19,11 @@
 
 import {useCallback, useEffect, useMemo, useState} from 'react';
 import {useTranslations} from 'next-intl';
-import {CalendarClock, Loader2, Save, SlidersHorizontal} from 'lucide-react';
+import {Loader2} from 'lucide-react';
+import {
+  AnimatedSaveIcon as Save,
+  AnimatedSlidersHorizontalIcon as SlidersHorizontal,
+} from '@/components/icons/animated';
 import {toast} from '@/lib/toast';
 import {cn} from '@/lib/utils';
 import {formatDateTimeMinuteTz} from '@/lib/timezone';
@@ -287,7 +291,7 @@ export function DataRetentionManagement() {
   return (
     <div className={cn(layout.page, layout.pageViewport)}>
       <WorkspaceHeader
-        icon={<CalendarClock />}
+        iconKey='retention'
         title={t('title')}
         subtitle={t('subtitle')}
         tabs={<AccountsNavTabs activeKey='retention' />}

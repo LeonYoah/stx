@@ -26,7 +26,7 @@ import {
   type PointerEvent,
   type ReactNode,
 } from 'react';
-import {HelpCircle} from 'lucide-react';
+import {CircleHelp} from 'lucide-react';
 import {useTranslations} from 'next-intl';
 import {
   Popover,
@@ -285,7 +285,7 @@ export function HelpPopover({
             className,
           )}
         >
-          <HelpCircle className={cn('size-3.5', iconClassName)} aria-hidden />
+          <CircleHelp className={cn('size-3.5', iconClassName)} aria-hidden />
         </button>
       </PopoverTrigger>
       <PopoverContent

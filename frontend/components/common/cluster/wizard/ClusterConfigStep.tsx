@@ -15,7 +15,6 @@
  * limitations under the License.
  */
 
-
 'use client';
 
 import React from 'react';
@@ -25,13 +24,12 @@ import {Checkbox} from '@/components/arc/checkbox/checkbox';
 import {Button} from '@/components/arc/button/button';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import {NeutralChip, SoftChip} from '@/components/common/layout';
+import {CircleCheck, HardDrive} from 'lucide-react';
 import {
-  CheckCircle2,
-  Download,
-  ExternalLink,
-  HardDrive,
-  Sliders,
-} from 'lucide-react';
+  AnimatedDownloadIcon as Download,
+  AnimatedExternalLinkIcon as ExternalLink,
+  AnimatedSlidersHorizontalIcon as SlidersHorizontal,
+} from '@/components/icons/animated';
 import {DeploymentMode} from '@/lib/services/cluster/types';
 import {RuntimeAdvancedConfigCard} from '@/components/common/installer/RuntimeAdvancedConfigCard';
 import {JavaHomePicker} from '@/components/common/java/JavaHomePicker';
@@ -115,7 +113,7 @@ export function ClusterConfigStep({
                   </span>
                   {isPackageLocal ? (
                     <SoftChip tone='emerald'>
-                      <CheckCircle2 className='h-3 w-3' aria-hidden />
+                      <CircleCheck className='size-3.5' aria-hidden />
                       {t('cluster.wizard.localPackageReady')}
                     </SoftChip>
                   ) : (
@@ -161,7 +159,7 @@ export function ClusterConfigStep({
                 onClick={() => window.open('/packages', '_blank')}
               >
                 {t('cluster.wizard.packageManage')}
-                <ExternalLink className='size-3' aria-hidden />
+                <ExternalLink className='size-3.5' aria-hidden />
               </Button>
             </div>
           </section>
@@ -235,7 +233,7 @@ export function ClusterConfigStep({
           <section className='border-t-[0.5px] border-border/80 py-4 grid grid-cols-1 md:grid-cols-2 gap-6'>
             <div className='space-y-2.5'>
               <h3 className='text-xs font-semibold flex items-center gap-1.5 text-foreground'>
-                <Sliders className='h-3.5 w-3.5 text-muted-foreground' />
+                <SlidersHorizontal className='h-3.5 w-3.5 text-muted-foreground' />
                 {t('cluster.wizard.portMapping')}
               </h3>
               <div className='grid grid-cols-2 gap-2.5'>

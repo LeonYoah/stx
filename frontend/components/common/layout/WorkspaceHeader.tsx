@@ -24,47 +24,31 @@ import gsap from 'gsap';
 import {useGSAP} from '@gsap/react';
 import {cn} from '@/lib/utils';
 import {shouldReduceMotion} from '@/lib/animations/gsap-motion';
+import {MODULE_ICONS, type ModuleIconKey} from '@/components/icons/semantic';
 
 export interface BreadcrumbItem {
-  /** 面包屑文本 / Breadcrumb label */
   label: React.ReactNode;
-  /** 跳转链接 / Optional route href */
   href?: string;
-  /** 自定义点击 / Optional click handler */
   onClick?: () => void;
 }
 
 export interface WorkspaceHeaderProps {
-  /** 面包屑导航项（仅下钻/详情/向导页展示） / Breadcrumb navigation items (for detail/subpages only) */
   breadcrumbs?: BreadcrumbItem[];
-  /** 左侧图标组件 / Leading icon component */
-  icon: React.ReactNode;
-  /** 主标题 / Main title */
+  icon?: React.ReactNode;
+  iconKey?: ModuleIconKey;
   title: React.ReactNode;
-  /** 副标题 / Subtitle */
   subtitle?: React.ReactNode;
-  /** 标题旁徽标 / Optional badge next to title */
   badge?: React.ReactNode;
-  /** 顶层模块切换 Tab / Top-level module navigation tabs */
   tabs?: React.ReactNode;
-  /** 右侧操作区 / Optional action buttons on the right */
   actions?: React.ReactNode;
-  /**
-   * 是否用主题色图标容器包装；品牌图（如 STXMark）应设为 false。
-   * Wrap Lucide icons in theme primary container; set false for brand marks like STXMark.
-   */
   iconTint?: boolean;
-  /** 自定义容器类名 / Custom container class name */
   className?: string;
 }
 
-/**
- * 统一的工作空间紧凑型头部。
- * Unified compact workspace header.
- */
 export function WorkspaceHeader({
   breadcrumbs,
   icon,
+  iconKey,
   title,
   subtitle,
   badge,
@@ -73,6 +57,9 @@ export function WorkspaceHeader({
   iconTint = true,
   className,
 }: WorkspaceHeaderProps) {
+  const ResolvedModuleIcon = iconKey ? MODULE_ICONS[iconKey].icon : null;
+  const resolvedIcon = icon ?? (ResolvedModuleIcon ? <ResolvedModuleIcon /> : null);
+  const resolvedIconTint = iconKey ? MODULE_ICONS[iconKey].iconTint : iconTint;
   const containerRef = useRef<HTMLDivElement>(null);
 
   useGSAP(
@@ -80,8 +67,6 @@ export function WorkspaceHeader({
       if (shouldReduceMotion()) {
         return;
       }
-      // 直接对 ref 元素补间，避免类选择器在 scope 未就绪时触发 "target not found"。
-      // Tween the ref element directly so the class selector can't miss before scope is ready.
       const el = containerRef.current;
       if (!el) {
         return;
@@ -102,8 +87,6 @@ export function WorkspaceHeader({
       ref={containerRef}
       className={cn('workspace-header-content flex flex-col gap-1.5', className)}
     >
-      {/* 顶置标准微型面包屑导航（仅详情页传入时展示） */}
-      {/* Top standardized micro breadcrumb navigation (rendered only when provided on detail pages) */}
       {breadcrumbs && breadcrumbs.length > 0 && (
         <nav
           aria-label='breadcrumb'
@@ -115,7 +98,7 @@ export function WorkspaceHeader({
               <React.Fragment key={index}>
                 {index > 0 && (
                   <ChevronRight
-                    className='size-3 shrink-0 opacity-40'
+                    className='size-3.5 shrink-0 opacity-40'
                     aria-hidden='true'
                   />
                 )}
@@ -152,15 +135,17 @@ export function WorkspaceHeader({
 
       <div className='flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between'>
         <div className='flex items-center gap-2.5'>
-          {iconTint ? (
-            <div className='flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary ring-1 ring-primary/20 shadow-2xs [&_svg]:size-[1.125rem]'>
-              {icon}
-            </div>
-          ) : (
-            <div className='size-8 shrink-0 [&_img]:size-full [&_img]:object-contain'>
-              {icon}
-            </div>
-          )}
+          {resolvedIcon ? (
+            resolvedIconTint ? (
+              <div className='flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary ring-1 ring-primary/20 shadow-2xs [&_svg]:size-5'>
+                {resolvedIcon}
+              </div>
+            ) : (
+              <div className='size-8 shrink-0 [&_img]:size-full [&_img]:object-contain'>
+                {resolvedIcon}
+              </div>
+            )
+          ) : null}
           <div>
             <div className='flex flex-wrap items-center gap-2.5'>
               <h1 className='text-lg font-bold leading-tight tracking-tight text-foreground'>
@@ -170,8 +155,6 @@ export function WorkspaceHeader({
               {tabs}
             </div>
             {subtitle && (
-              // 副标题可为含 div 的 ReactNode，用 div 避免 <p> 嵌套块级元素导致 hydration 报错
-              // Subtitle may be a ReactNode with divs; use div to avoid invalid <p> nesting / hydration errors
               <div className='mt-0.5 text-xs text-muted-foreground'>{subtitle}</div>
             )}
           </div>

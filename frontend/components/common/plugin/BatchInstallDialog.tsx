@@ -15,14 +15,6 @@
  * limitations under the License.
  */
 
-/**
- * Batch Install Plugin Dialog
- * 批量安装插件对话框
- *
- * Allows installing multiple plugins to a selected cluster.
- * 允许将多个插件安装到选定的集群。
- */
-
 'use client';
 
 import { useState, useEffect, useCallback } from 'react';
@@ -53,7 +45,7 @@ import { Badge } from '@/components/ui/badge';
 import { Progress } from '@/components/ui/progress';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { toast } from '@/lib/toast';
-import { Loader2, CheckCircle, XCircle, AlertCircle } from 'lucide-react';
+import { Loader2, CircleCheck, CircleX, CircleAlert } from 'lucide-react';
 import services from '@/lib/services';
 import type { Plugin } from '@/lib/services/plugin/types';
 
@@ -85,7 +77,6 @@ export function BatchInstallDialog({
 }: BatchInstallDialogProps) {
   const t = useTranslations();
 
-  // State / 状态
   const [clusters, setClusters] = useState<Cluster[]>([]);
   const [selectedClusterId, setSelectedClusterId] = useState<string>('');
   const [loading, setLoading] = useState(false);
@@ -95,7 +86,7 @@ export function BatchInstallDialog({
   const loadClusters = useCallback(async () => {
     setLoading(true);
     try {
-      // 获取集群列表（只取前 100 条，按需要可调整）
+
       const result = await services.cluster.getClustersSafe({
         current: 1,
         size: 100,
@@ -105,15 +96,12 @@ export function BatchInstallDialog({
       });
 
       if (result.success && result.data) {
-        // Filter clusters with matching version / 过滤版本匹配的集群
-        // K8s 集群遵循不可变镜像原则，不提供动态安装入口。
-        // K8s clusters follow the immutable-image principle and are excluded.
+
         const matchingClusters = (result.data.clusters || []).filter(
           (c: Cluster) => c.version === version && isBareMetalInfra(c.infra_type),
         );
         setClusters(matchingClusters);
-        // 唯一匹配或已记住偏好时自动选中，免再手选。
-        // Auto-select sole match or remembered preference.
+
         const preferred = resolvePreferredClusterId(matchingClusters);
         setSelectedClusterId(preferred != null ? String(preferred) : '');
       } else {
@@ -128,24 +116,20 @@ export function BatchInstallDialog({
     }
   }, [version]);
 
-  // Load clusters / 加载集群列表
   useEffect(() => {
     if (open) {
       void loadClusters();
-      // Reset install statuses; cluster selection is filled after load.
-      // 重置安装状态；集群选择在加载后自动填入。
+
       setInstallStatuses([]);
     }
   }, [open, loadClusters]);
 
-  // Handle batch install / 处理批量安装
   const handleBatchInstall = async () => {
     if (!selectedClusterId || plugins.length === 0) {return;}
 
     setInstalling(true);
     const clusterId = parseInt(selectedClusterId, 10);
 
-    // Initialize statuses / 初始化状态
     setInstallStatuses(
       plugins.map((p) => ({
         pluginName: p.name,
@@ -156,11 +140,9 @@ export function BatchInstallDialog({
     let successCount = 0;
     let errorCount = 0;
 
-    // Install plugins one by one / 逐个安装插件
     for (let i = 0; i < plugins.length; i++) {
       const plugin = plugins[i];
 
-      // Update status to installing / 更新状态为安装中
       setInstallStatuses((prev) =>
         prev.map((s) =>
           s.pluginName === plugin.name ? { ...s, status: 'installing' } : s
@@ -171,7 +153,6 @@ export function BatchInstallDialog({
         await services.plugin.installPluginAndWait(clusterId, plugin.name, version);
         successCount++;
 
-        // Update status to success / 更新状态为成功
         setInstallStatuses((prev) =>
           prev.map((s) =>
             s.pluginName === plugin.name
@@ -184,7 +165,6 @@ export function BatchInstallDialog({
         const errorMsg =
           error instanceof Error ? error.message : t('plugin.installError');
 
-        // Update status to error / 更新状态为错误
         setInstallStatuses((prev) =>
           prev.map((s) =>
             s.pluginName === plugin.name
@@ -197,7 +177,6 @@ export function BatchInstallDialog({
 
     setInstalling(false);
 
-    // Show summary toast / 显示汇总提示
     if (errorCount === 0) {
       toast.success(
         t('plugin.batchInstallComplete', { count: successCount })
@@ -212,24 +191,22 @@ export function BatchInstallDialog({
     }
   };
 
-  // Calculate progress / 计算进度
   const completedCount = installStatuses.filter(
     (s) => s.status === 'success' || s.status === 'error'
   ).length;
   const progress =
     plugins.length > 0 ? (completedCount / plugins.length) * 100 : 0;
 
-  // Get status icon / 获取状态图标
   const getStatusIcon = (status: InstallStatus['status']) => {
     switch (status) {
       case 'installing':
         return <Loader2 className="h-4 w-4 animate-spin text-blue-500" />;
       case 'success':
-        return <CheckCircle className="h-4 w-4 text-green-500" />;
+        return <CircleCheck className="h-4 w-4 text-green-500" />;
       case 'error':
-        return <XCircle className="h-4 w-4 text-red-500" />;
+        return <CircleX className="h-4 w-4 text-red-500" />;
       default:
-        return <AlertCircle className="h-4 w-4 text-muted-foreground" />;
+        return <CircleAlert className="h-4 w-4 text-muted-foreground" />;
     }
   };
 
@@ -244,7 +221,7 @@ export function BatchInstallDialog({
         </DialogHeader>
 
         <div className="px-6 py-5">
-          {/* Cluster selector / 集群选择器 */}
+
           <div className="space-y-2 pb-5">
             <label className="text-sm font-medium">
               {t('plugin.selectCluster')}
@@ -283,7 +260,6 @@ export function BatchInstallDialog({
             </Select>
           </div>
 
-          {/* Plugin list / 插件列表 */}
           <div className="space-y-2.5 border-t-[0.5px] border-border/80 pt-5">
             <label className="text-sm font-medium">
               {t('plugin.pluginsToInstall')}
@@ -320,7 +296,6 @@ export function BatchInstallDialog({
             </ScrollArea>
           </div>
 
-          {/* Progress bar / 进度条 */}
           {installing && (
             <div className="mt-5 space-y-2 border-t-[0.5px] border-border/80 pt-4">
               <div className="flex items-center justify-between text-sm">

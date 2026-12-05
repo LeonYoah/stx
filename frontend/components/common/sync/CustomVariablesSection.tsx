@@ -15,9 +15,6 @@
  * limitations under the License.
  */
 
-// 自定义变量配置面板展示组件
-// Custom variables configuration section component for workbench studio
-
 'use client';
 
 import React from 'react';
@@ -32,14 +29,15 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip';
 import {CustomVariableItem} from './CustomVariableDialog';
-import {Code2, KeyRound, ShieldCheck} from 'lucide-react';
+import {Code2, ShieldCheck} from 'lucide-react';
 import {
   AnimatedCopyIcon as Copy,
+  AnimatedKeyRoundIcon as KeyRound,
   AnimatedLockIcon as Lock,
   AnimatedPencilIcon as Pencil,
   AnimatedPlusIcon as Plus,
   AnimatedTrash2Icon as Trash2,
-} from '@/components/icons/animated-icons';
+} from '@/components/icons/animated';
 
 export interface CustomVariablesSectionProps {
   variables: CustomVariableItem[];
@@ -48,17 +46,10 @@ export interface CustomVariablesSectionProps {
   onDelete: (id: string) => void;
   onCopyReference: (key: string) => void;
   onCopyValue: (value: string) => void;
-  /**
-   * 嵌进「任务变量」时不再套一层标题和卡片，避免双 header。
-   * When nested under Task variables, skip the extra title and card so the pane has one header.
-   */
+
   embedded?: boolean;
 }
 
-/**
- * 任务级自定义变量展示面板
- * Task-level custom variables presentation section
- */
 export function CustomVariablesSection({
   variables,
   onOpenCreate,
@@ -111,8 +102,6 @@ export function CustomVariablesSection({
         </div>
       )}
 
-      {/* 变量列表 */}
-      {/* Variables list */}
       <div className='space-y-2'>
         {variables.length === 0 ? (
           embedded ? (
@@ -132,7 +121,7 @@ export function CustomVariablesSection({
                 className='mt-2.5 h-7 gap-1 text-xs'
                 onClick={onOpenCreate}
               >
-                <Plus className='size-3' />
+                <Plus className='size-3.5' />
                 {t('addCustomVariable')}
               </Button>
             </div>
@@ -146,8 +135,7 @@ export function CustomVariablesSection({
                 key={item.id}
                 className='group relative rounded-lg border border-border/60 bg-background/80 hover:bg-background hover:border-primary/40 hover:shadow-xs transition-all duration-200 p-2.5 space-y-2'
               >
-                {/* 顶行：变量引用语法 + 类型标识 + 编辑/删除操作 */}
-                {/* Header row: variable reference syntax + type badge + actions */}
+
                 <div className='flex items-center justify-between gap-1.5'>
                   <div className='flex items-center gap-1.5 min-w-0 flex-wrap'>
                     <Tooltip>
@@ -157,7 +145,7 @@ export function CustomVariablesSection({
                           onClick={() => onCopyReference(item.key)}
                           className='inline-flex items-center gap-1 font-mono font-medium text-xs text-foreground bg-muted/60 hover:bg-primary/10 hover:text-primary px-1.5 py-0.5 rounded border border-border/60 transition-colors cursor-pointer text-left'
                         >
-                          <Code2 className='size-3 shrink-0 text-primary' />
+                          <Code2 className='size-3.5 shrink-0 text-primary' />
                           <span className='truncate max-w-[140px]'>
                             {`{{${item.key}}}`}
                           </span>
@@ -173,7 +161,7 @@ export function CustomVariablesSection({
                         variant='outline'
                         className='text-[10px] px-1.5 py-0 h-4 border-amber-500/40 text-amber-600 dark:text-amber-400 bg-amber-500/10 gap-0.5 font-normal shrink-0'
                       >
-                        <Lock className='size-2.5' />
+                        <Lock className='size-3.5' />
                         {t('secretMaskedBadge')}
                       </Badge>
                     ) : (
@@ -186,8 +174,6 @@ export function CustomVariablesSection({
                     )}
                   </div>
 
-                  {/* 右侧快捷操作按钮 */}
-                  {/* Right quick actions */}
                   <div className='flex items-center gap-0.5 shrink-0 opacity-80 group-hover:opacity-100 transition-opacity'>
                     <Tooltip>
                       <TooltipTrigger asChild>
@@ -198,7 +184,7 @@ export function CustomVariablesSection({
                           className='size-6 text-muted-foreground hover:text-primary'
                           onClick={() => onOpenEdit(item)}
                         >
-                          <Pencil className='size-3' />
+                          <Pencil className='size-3.5' />
                         </Button>
                       </TooltipTrigger>
                       <TooltipContent side='top' className='text-xs'>
@@ -215,7 +201,7 @@ export function CustomVariablesSection({
                           className='size-6 text-muted-foreground hover:text-destructive'
                           onClick={() => onDelete(item.id)}
                         >
-                          <Trash2 className='size-3' />
+                          <Trash2 className='size-3.5' />
                         </Button>
                       </TooltipTrigger>
                       <TooltipContent side='top' className='text-xs'>
@@ -225,11 +211,9 @@ export function CustomVariablesSection({
                   </div>
                 </div>
 
-                {/* 变量值展示区域：保密脱敏 vs 普通文本 */}
-                {/* Value display area: Secret masked vs plain text */}
                 {isSecret ? (
                   <div className='flex items-center gap-1.5 text-xs text-muted-foreground font-mono bg-amber-500/5 px-2 py-1 rounded border border-amber-500/20 select-none'>
-                    <ShieldCheck className='size-3 text-amber-500 shrink-0' />
+                    <ShieldCheck className='size-3.5 text-amber-500 shrink-0' />
                     <span className='tracking-widest text-foreground/80 font-bold text-[11px]'>
                       ••••••••
                     </span>
@@ -259,7 +243,7 @@ export function CustomVariablesSection({
                             className='size-5 text-muted-foreground hover:text-foreground shrink-0'
                             onClick={() => onCopyValue(item.value)}
                           >
-                            <Copy className='size-3' />
+                            <Copy className='size-3.5' />
                           </Button>
                         </TooltipTrigger>
                         <TooltipContent side='top' className='text-xs'>
@@ -270,8 +254,6 @@ export function CustomVariablesSection({
                   </div>
                 )}
 
-                {/* 描述信息（如果有） */}
-                {/* Optional description */}
                 {item.description ? (
                   <p className='text-[11px] text-muted-foreground/80 truncate px-0.5'>
                     {item.description}

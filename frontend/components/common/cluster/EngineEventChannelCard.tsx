@@ -20,7 +20,8 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {toast} from '@/lib/toast';
-import {HelpCircle, Radio, RefreshCw} from 'lucide-react';
+import {CircleHelp, Radio} from 'lucide-react';
+import {AnimatedRefreshCwIcon as RefreshCw} from '@/components/icons/animated';
 import {Tooltip} from '@/components/arc/tooltip/tooltip';
 import {Button} from '@/components/arc/button/button';
 import {Skeleton} from '@/components/arc/skeleton/skeleton';
@@ -209,7 +210,7 @@ export function EngineEventChannelCard({
             aria-label={t('description')}
             data-testid='cluster-event-channel-help'
           >
-            <HelpCircle className='size-3.5' />
+            <CircleHelp className='size-3.5' />
           </button>
         </Tooltip>
         {status ? (

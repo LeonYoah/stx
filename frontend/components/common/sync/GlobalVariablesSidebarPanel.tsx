@@ -15,9 +15,6 @@
  * limitations under the License.
  */
 
-// 全局变量工作台侧边栏面板组件（在全局变量类型 Tab 下集成全部、文本、时间、保密四类）
-// Global variables sidebar panel component for workbench studio (integrates All, Text, Time, and Secret under sub-tabs)
-
 'use client';
 
 import React, {useState, useMemo, useEffect} from 'react';
@@ -44,23 +41,18 @@ import {
   resolveBuiltinPreviewExpression,
   BuiltinTimeVariableItem,
 } from './builtin-time-variables';
-import {
-  Globe2,
-  HelpCircle,
-  Code2,
-  ShieldCheck,
-  KeyRound,
-  CalendarDays,
-} from 'lucide-react';
+import {CalendarDays, CircleHelp, Code2, ShieldCheck} from 'lucide-react';
 import {
   AnimatedClock3Icon as Clock3,
   AnimatedCopyIcon as Copy,
+  AnimatedGlobeIcon as Globe,
+  AnimatedKeyRoundIcon as KeyRound,
   AnimatedLockIcon as Lock,
   AnimatedMoreHorizontalIcon as MoreHorizontal,
   AnimatedPencilIcon as Pencil,
   AnimatedPlusIcon as Plus,
   AnimatedTrash2Icon as Trash2,
-} from '@/components/icons/animated-icons';
+} from '@/components/icons/animated';
 
 export type GlobalVariableTabType = 'all' | 'string' | 'time' | 'secret';
 
@@ -80,10 +72,6 @@ export interface GlobalVariablesSidebarPanelProps {
   onCopyReference: (key: string) => void;
 }
 
-/**
- * 简单分页组件
- * Simple pagination component
- */
 function SimplePagination({
   total,
   page,
@@ -131,10 +119,6 @@ function SimplePagination({
   );
 }
 
-/**
- * 全局变量侧边栏面板组件
- * Global variables sidebar panel
- */
 export function GlobalVariablesSidebarPanel({
   variables,
   total,
@@ -152,8 +136,6 @@ export function GlobalVariablesSidebarPanel({
 }: GlobalVariablesSidebarPanelProps) {
   const t = useTranslations('workbenchStudio');
 
-  // 将外部传入的默认 Tab 标准化为内部类型
-  // Normalize incoming defaultTab prop to internal type
   const resolveInitialTab = (
     tab?: GlobalVariableTabType | 'vars',
   ): GlobalVariableTabType => {
@@ -161,8 +143,6 @@ export function GlobalVariablesSidebarPanel({
     return tab;
   };
 
-  // 类型过滤状态：全部 | 文本 | 时间 | 保密
-  // Type filter state: all | string | time | secret
   const [typeFilter, setTypeFilter] = useState<GlobalVariableTabType>(() =>
     resolveInitialTab(defaultTab),
   );
@@ -173,22 +153,14 @@ export function GlobalVariablesSidebarPanel({
     }
   }, [defaultTab]);
 
-  // 统一搜索关键字（对全局变量和内置时间变量同时生效）
-  // Unified search query (applies to both global and builtin time variables)
   const [searchQuery, setSearchQuery] = useState('');
 
-  // 内置时间变量类别过滤
-  // Builtin time variables category filter
   const [timeCategoryFilter, setTimeCategoryFilter] = useState<
     'all' | BuiltinTimeVariableItem['category']
   >('all');
 
-  // 固定的实时求值基准时间
-  // Fixed evaluation baseline timestamp
   const now = useMemo(() => new Date(), []);
 
-  // 本地过滤后的全局变量列表
-  // Filtered global variables
   const filteredVariables = useMemo(() => {
     return variables.filter((item) => {
       const isSecret = item.value_type === 'secret' || item.value === '******';
@@ -209,8 +181,6 @@ export function GlobalVariablesSidebarPanel({
     });
   }, [variables, typeFilter, searchQuery]);
 
-  // 本地过滤后的内置时间变量列表
-  // Filtered built-in time variables
   const filteredTimeVariables = useMemo(() => {
     return BUILTIN_TIME_VARIABLE_ITEMS.filter((item) => {
       if (timeCategoryFilter !== 'all' && item.category !== timeCategoryFilter) {
@@ -229,12 +199,11 @@ export function GlobalVariablesSidebarPanel({
 
   return (
     <div className='studio-sidebar-chrome min-w-0 w-full space-y-3'>
-      {/* 顶部标题栏与操作 */}
-      {/* Header bar and action */}
+
       <div className='space-y-2.5 border-b border-border/40 pb-3'>
         <div className='flex items-center justify-between gap-1'>
           <div className='flex items-center gap-1.5 min-w-0'>
-            <Globe2 className='size-4 text-primary shrink-0' />
+            <Globe className='size-4 text-primary shrink-0' />
             <span className='font-semibold text-xs tracking-tight text-foreground truncate'>
               {t('globalVariables')}
             </span>
@@ -244,7 +213,7 @@ export function GlobalVariablesSidebarPanel({
             >
               {isTimeMode ? BUILTIN_TIME_VARIABLE_ITEMS.length : total}
             </Badge>
-            {/* 说明收进标题旁 HelpCircle，按当前 Tab 切换 / Description lives in the title HelpCircle, switched by tab */}
+
             <Tooltip>
               <TooltipTrigger asChild>
                 <button
@@ -256,7 +225,7 @@ export function GlobalVariablesSidebarPanel({
                       : t('globalVariablesDesc')
                   }
                 >
-                  <HelpCircle className='size-3' />
+                  <CircleHelp className='size-3.5' />
                 </button>
               </TooltipTrigger>
               <TooltipContent side='top' className='text-xs max-w-[260px]'>
@@ -279,8 +248,6 @@ export function GlobalVariablesSidebarPanel({
           )}
         </div>
 
-        {/* 快捷搜索与类型筛选走同一套 Arc 控件，不再手写 Input / 胶囊。 */}
-        {/* Search and type filter use the same Arc controls instead of a custom Input / pill row. */}
         <div className='studio-search-field'>
           <SearchField
             label={
@@ -309,8 +276,6 @@ export function GlobalVariablesSidebarPanel({
           ]}
         />
 
-        {/* 时间变量类别用 Chip 单选；清空则回到全部。 */}
-        {/* Time-variable categories are a single ChipGroup; clearing returns to all. */}
         {isTimeMode && (
           <ChipGroup
             multiple={false}
@@ -335,11 +300,8 @@ export function GlobalVariablesSidebarPanel({
         )}
       </div>
 
-      {/* 主体列表渲染区域 */}
-      {/* Main list rendering area */}
       {isTimeMode ? (
-        /* 内置时间变量卡片列表 */
-        /* Builtin time variables list */
+
         <div className='space-y-2 pb-1'>
           {filteredTimeVariables.length === 0 ? (
             <div className='flex flex-col items-center justify-center py-8 px-2 text-center rounded-lg border border-dashed border-border/60 bg-muted/10'>
@@ -373,8 +335,7 @@ export function GlobalVariablesSidebarPanel({
                   key={item.expr}
                   className='group relative rounded-lg border border-border/60 bg-card/70 hover:bg-card/95 hover:border-sky-500/40 hover:shadow-xs transition-all duration-200 p-2.5 space-y-2'
                 >
-                  {/* 顶栏：变量表达式 + 类别标签 + 复制快捷键 */}
-                  {/* Header: Expression badge + category pill + quick copy */}
+
                   <div className='flex items-center justify-between gap-1.5'>
                     <div className='flex items-center gap-1.5 min-w-0 flex-wrap'>
                       <Tooltip>
@@ -384,7 +345,7 @@ export function GlobalVariablesSidebarPanel({
                             onClick={() => onCopyReference(item.expr)}
                             className='inline-flex items-center gap-1 font-mono font-medium text-xs text-foreground bg-muted/60 hover:bg-sky-500/10 hover:text-sky-600 dark:hover:text-sky-400 px-1.5 py-0.5 rounded border border-border/60 transition-colors cursor-pointer text-left'
                           >
-                            <Code2 className='size-3 shrink-0 text-sky-500' />
+                            <Code2 className='size-3.5 shrink-0 text-sky-500' />
                             <span className='truncate max-w-[150px]'>
                               {`{{${item.expr}}}`}
                             </span>
@@ -411,8 +372,6 @@ export function GlobalVariablesSidebarPanel({
                       </Badge>
                     </div>
 
-                    {/* 复制按键组 */}
-                    {/* Copy actions */}
                     <div className='flex items-center gap-0.5 shrink-0 opacity-80 group-hover:opacity-100 transition-opacity'>
                       <Tooltip>
                         <TooltipTrigger asChild>
@@ -422,7 +381,7 @@ export function GlobalVariablesSidebarPanel({
                             className='size-6 text-muted-foreground hover:text-sky-500'
                             onClick={() => onCopyReference(item.expr)}
                           >
-                            <Code2 className='size-3' />
+                            <Code2 className='size-3.5' />
                           </Button>
                         </TooltipTrigger>
                         <TooltipContent side='top' className='text-xs'>
@@ -439,7 +398,7 @@ export function GlobalVariablesSidebarPanel({
                               className='size-6 text-muted-foreground hover:text-foreground'
                               onClick={() => onCopyValue(previewValue)}
                             >
-                              <Copy className='size-3' />
+                              <Copy className='size-3.5' />
                             </Button>
                           </TooltipTrigger>
                           <TooltipContent side='top' className='text-xs'>
@@ -450,11 +409,9 @@ export function GlobalVariablesSidebarPanel({
                     </div>
                   </div>
 
-                  {/* 实时动态计算预览行 */}
-                  {/* Real-time dynamic calculation preview row */}
                   <div className='flex items-center justify-between gap-2 bg-muted/20 rounded p-1.5 border border-border/30 text-xs'>
                     <div className='flex items-center gap-1.5 text-muted-foreground'>
-                      <Clock3 className='size-3 text-sky-500 shrink-0' />
+                      <Clock3 className='size-3.5 text-sky-500 shrink-0' />
                       <span className='text-[11px]'>{t('currentCalculatedValue')}:</span>
                     </div>
                     <span className='font-mono font-medium text-xs text-sky-600 dark:text-sky-400 select-all'>
@@ -462,8 +419,6 @@ export function GlobalVariablesSidebarPanel({
                     </span>
                   </div>
 
-                  {/* 表达式描述说明 */}
-                  {/* Expression description */}
                   <p className='text-[11px] text-muted-foreground leading-normal'>
                     {t(item.descKey)}
                   </p>
@@ -473,8 +428,7 @@ export function GlobalVariablesSidebarPanel({
           )}
         </div>
       ) : (
-        /* 全局变量卡片列表 */
-        /* Global variables list */
+
         <>
           <div className='space-y-2 pb-1'>
             {filteredVariables.length === 0 ? (
@@ -492,7 +446,7 @@ export function GlobalVariablesSidebarPanel({
                     className='h-7 text-xs mt-3 gap-1'
                     onClick={onOpenCreate}
                   >
-                    <Plus className='size-3' />
+                    <Plus className='size-3.5' />
                     {t('newGlobalVariable')}
                   </Button>
                 )}
@@ -509,8 +463,7 @@ export function GlobalVariablesSidebarPanel({
                     key={item.id}
                     className='group relative rounded-lg border border-border/60 bg-card/70 hover:bg-card/95 hover:border-primary/40 hover:shadow-xs transition-all duration-200 p-2.5 space-y-2'
                   >
-                    {/* 顶栏：变量键名 + 类型标签 + 快捷操作 */}
-                    {/* Header: Variable key + type badge + quick actions */}
+
                     <div className='flex items-center justify-between gap-1.5'>
                       <div className='flex items-center gap-1.5 min-w-0 flex-wrap'>
                         <Tooltip>
@@ -520,7 +473,7 @@ export function GlobalVariablesSidebarPanel({
                               onClick={() => onCopyReference(item.key)}
                               className='inline-flex items-center gap-1 font-mono font-medium text-xs text-foreground bg-muted/60 hover:bg-primary/10 hover:text-primary px-1.5 py-0.5 rounded border border-border/60 transition-colors cursor-pointer text-left'
                             >
-                              <Code2 className='size-3 shrink-0 text-primary' />
+                              <Code2 className='size-3.5 shrink-0 text-primary' />
                               <span className='truncate max-w-[130px]'>
                                 {`{{${item.key}}}`}
                               </span>
@@ -536,7 +489,7 @@ export function GlobalVariablesSidebarPanel({
                             variant='outline'
                             className='text-[10px] px-1.5 py-0 h-4 border-amber-500/40 text-amber-600 dark:text-amber-400 bg-amber-500/10 gap-0.5 font-normal shrink-0'
                           >
-                            <Lock className='size-2.5' />
+                            <Lock className='size-3.5' />
                             {t('secretMaskedBadge')}
                           </Badge>
                         ) : (
@@ -549,8 +502,6 @@ export function GlobalVariablesSidebarPanel({
                         )}
                       </div>
 
-                      {/* 操作按钮区 */}
-                      {/* Actions */}
                       <div className='flex items-center gap-0.5 shrink-0 opacity-80 group-hover:opacity-100 transition-opacity'>
                         {canEdit ? (
                           <Tooltip>
@@ -561,7 +512,7 @@ export function GlobalVariablesSidebarPanel({
                                 className='size-6 text-muted-foreground hover:text-primary'
                                 onClick={() => onOpenEdit(item)}
                               >
-                                <Pencil className='size-3' />
+                                <Pencil className='size-3.5' />
                               </Button>
                             </TooltipTrigger>
                             <TooltipContent side='top' className='text-xs'>
@@ -578,7 +529,7 @@ export function GlobalVariablesSidebarPanel({
                                   disabled
                                   className='size-6 text-muted-foreground/40'
                                 >
-                                  <Pencil className='size-3' />
+                                  <Pencil className='size-3.5' />
                                 </Button>
                               </span>
                             </TooltipTrigger>
@@ -595,7 +546,7 @@ export function GlobalVariablesSidebarPanel({
                               variant='ghost'
                               className='size-6 text-muted-foreground hover:text-foreground'
                             >
-                              <MoreHorizontal className='size-3' />
+                              <MoreHorizontal className='size-3.5' />
                             </Button>
                           </DropdownMenuTrigger>
                           <DropdownMenuContent align='end' className='text-xs'>
@@ -635,8 +586,6 @@ export function GlobalVariablesSidebarPanel({
                       </div>
                     </div>
 
-                    {/* 变量值展示区域 */}
-                    {/* Value row: Masked for secret, plain text for string */}
                     <div className='flex items-center justify-between gap-2 bg-muted/20 rounded p-1.5 border border-border/30'>
                       {isSecret ? (
                         <Tooltip>
@@ -678,7 +627,7 @@ export function GlobalVariablesSidebarPanel({
                               className='size-5 text-muted-foreground hover:text-foreground shrink-0'
                               onClick={() => onCopyValue(item.value)}
                             >
-                              <Copy className='size-2.5' />
+                              <Copy className='size-3.5' />
                             </Button>
                           </TooltipTrigger>
                           <TooltipContent side='left' className='text-xs'>
@@ -694,7 +643,7 @@ export function GlobalVariablesSidebarPanel({
                               className='size-5 text-muted-foreground/60 hover:text-primary shrink-0'
                               onClick={() => onCopyReference(item.key)}
                             >
-                              <Code2 className='size-2.5' />
+                              <Code2 className='size-3.5' />
                             </Button>
                           </TooltipTrigger>
                           <TooltipContent side='left' className='text-xs'>
@@ -704,8 +653,6 @@ export function GlobalVariablesSidebarPanel({
                       )}
                     </div>
 
-                    {/* 描述说明 */}
-                    {/* Description */}
                     {item.description ? (
                       <p className='text-[11px] text-muted-foreground leading-tight truncate'>
                         {item.description}
@@ -717,8 +664,6 @@ export function GlobalVariablesSidebarPanel({
             )}
           </div>
 
-          {/* 分页 */}
-          {/* Pagination */}
           <SimplePagination
             total={total}
             page={page}

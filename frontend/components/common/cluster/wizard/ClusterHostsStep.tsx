@@ -15,14 +15,6 @@
  * limitations under the License.
  */
 
-/**
- * Cluster Hosts Selection Step Component
- * 集群主机选择与角色分配步骤
- *
- * Clean, high-density host selector with inline role toggles for separated mode.
- * 紧凑高密度的主机选择列表，支持分离模式下行内直接切换 Master/Worker 角色。
- */
-
 'use client';
 
 import React from 'react';
@@ -33,23 +25,24 @@ import {Button} from '@/components/arc/button/button';
 import {Skeleton} from '@/components/arc/skeleton/skeleton';
 import {EmptyState} from '@/components/arc/empty-state/empty-state';
 import {NeutralChip, SoftChip} from '@/components/common/layout';
-import {Server, Crown, Wrench, Cpu, HardDrive} from 'lucide-react';
+import {Cpu, Crown, HardDrive, Wrench} from 'lucide-react';
+import {AnimatedServerIcon as Server} from '@/components/icons/animated';
 import {cn} from '@/lib/utils';
 import {DeploymentMode, NodeRole} from '@/lib/services/cluster/types';
 import {HostWithRole} from './types';
 
 interface ClusterHostsStepProps {
-  /** Host list with roles / 带角色的主机列表 */
+
   hostsWithRole: HostWithRole[];
-  /** Loading status / 加载状态 */
+
   loadingHosts: boolean;
-  /** Current deployment mode / 当前部署模式 */
+
   deploymentMode: DeploymentMode;
-  /** Toggle host selection callback / 切换主机选中状态回调 */
+
   toggleHostSelection: (hostId: number) => void;
-  /** Toggle host role callback / 切换主机角色回调 */
+
   toggleHostRole: (hostId: number, role: NodeRole) => void;
-  /** Selected hosts list / 已选择的主机列表 */
+
   selectedHosts: HostWithRole[];
 }
 
@@ -64,7 +57,6 @@ export function ClusterHostsStep({
   const t = useTranslations();
   const router = useRouter();
 
-  // Calculate master and worker counts in separated mode / 计算分离模式下 Master 和 Worker 数量
   const masterCount = selectedHosts.filter((h) =>
     h.roles.includes(NodeRole.MASTER),
   ).length;
@@ -74,7 +66,7 @@ export function ClusterHostsStep({
 
   return (
     <div className='h-full flex flex-col overflow-hidden'>
-      {/* Top Status Bar / 顶部状态栏 */}
+
       <div className='flex items-center justify-between pb-3 border-b-[0.5px] border-border/80'>
         <div className='flex items-center gap-2'>
           <span className='text-sm font-medium text-foreground'>
@@ -88,28 +80,27 @@ export function ClusterHostsStep({
           </NeutralChip>
         </div>
 
-        {/* Separated Mode Role Summary / 分离模式角色摘要 */}
         {deploymentMode === DeploymentMode.SEPARATED && (
           <div className='flex items-center gap-2 text-xs'>
             {masterCount > 0 ? (
               <SoftChip tone='amber' className='font-mono tabular-nums'>
-                <Crown className='h-3 w-3' aria-hidden />
+                <Crown className='size-3.5' aria-hidden />
                 Master: {masterCount}
               </SoftChip>
             ) : (
               <NeutralChip className='font-mono tabular-nums border-dashed'>
-                <Crown className='h-3 w-3' aria-hidden />
+                <Crown className='size-3.5' aria-hidden />
                 Master: 0
               </NeutralChip>
             )}
             {workerCount > 0 ? (
               <SoftChip tone='blue' className='font-mono tabular-nums'>
-                <Wrench className='h-3 w-3' aria-hidden />
+                <Wrench className='size-3.5' aria-hidden />
                 Worker: {workerCount}
               </SoftChip>
             ) : (
               <NeutralChip className='font-mono tabular-nums border-dashed'>
-                <Wrench className='h-3 w-3' aria-hidden />
+                <Wrench className='size-3.5' aria-hidden />
                 Worker: 0
               </NeutralChip>
             )}
@@ -117,7 +108,6 @@ export function ClusterHostsStep({
         )}
       </div>
 
-      {/* Host List / 主机列表 */}
       <div className='flex-1 min-h-0 overflow-y-auto pr-4 mt-3'>
         {loadingHosts ? (
           <Skeleton lines={5} label={t('cluster.wizard.loadingHosts')} />
@@ -169,7 +159,6 @@ export function ClusterHostsStep({
                     className='shrink-0'
                   />
 
-                  {/* Host Basic Info / 主机基础信息 */}
                   <div className='flex-1 min-w-0 flex items-center justify-between gap-4'>
                     <div className='min-w-0'>
                       <div className='flex items-center gap-2'>
@@ -181,23 +170,21 @@ export function ClusterHostsStep({
                         </NeutralChip>
                       </div>
 
-                      {/* Hardware Specs / 硬件规格 */}
                       <div className='flex items-center gap-2.5 text-[11px] text-muted-foreground mt-1 tabular-nums'>
                         <span className='flex items-center gap-1'>
-                          <Cpu className='h-3 w-3 opacity-70' />
+                          <Cpu className='size-3.5 opacity-70' />
                           {t('cluster.wizard.cpuCores', {
                             count: item.host.cpu_cores ?? 0,
                           })}
                         </span>
                         <span className='text-border'>•</span>
                         <span className='flex items-center gap-1'>
-                          <HardDrive className='h-3 w-3 opacity-70' />
+                          <HardDrive className='size-3.5 opacity-70' />
                           {memoryGb} GB
                         </span>
                       </div>
                     </div>
 
-                    {/* Role Toggles (Separated Mode) / 分离模式角色勾选 */}
                     {item.selected &&
                       deploymentMode === DeploymentMode.SEPARATED && (
                         <div

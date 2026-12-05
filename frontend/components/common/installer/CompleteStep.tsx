@@ -15,14 +15,6 @@
  * limitations under the License.
  */
 
-/**
- * Complete Step Component
- * 完成步骤组件
- *
- * Displays installation result and provides next actions.
- * 显示安装结果并提供后续操作。
- */
-
 'use client';
 
 import {useTranslations} from 'next-intl';
@@ -38,33 +30,30 @@ import {Button} from '@/components/ui/button';
 import {Badge} from '@/components/ui/badge';
 import {Separator} from '@/components/ui/separator';
 import {cn} from '@/lib/utils';
+import {ArrowRight, PartyPopper, TriangleAlert} from 'lucide-react';
 import {
-  Server,
-  Play,
-  Package,
-  Clock,
-  ArrowRight,
-  PartyPopper,
-  AlertTriangle,
-} from 'lucide-react';
+  AnimatedClock3Icon as Clock3,
+  AnimatedPackageIcon as Package,
+  AnimatedPlayIcon as Play,
+  AnimatedServerIcon as Server,
+} from '@/components/icons/animated';
 import type {InstallationStatus} from '@/lib/services/installer/types';
 
 interface CompleteStepProps {
-  /** Installation status / 安装状态 */
+
   status: InstallationStatus | null;
-  /** Host ID / 主机 ID */
+
   hostId: number | string;
-  /** Host name / 主机名称 */
+
   hostName?: string;
-  /** Cluster ID / 集群 ID */
+
   clusterId?: number | string;
-  /** Selected plugins / 已选择的插件 */
+
   selectedPlugins: string[];
-  /** Callback to close wizard / 关闭向导的回调 */
+
   onClose: () => void;
 }
 
-// Format duration / 格式化持续时间
 function formatDuration(startTime?: string, endTime?: string): string {
   if (!startTime || !endTime) {
     return '-';
@@ -97,13 +86,11 @@ export function CompleteStep({
   const isSuccess = status?.status === 'success';
   const isFailed = status?.status === 'failed';
 
-  // Navigate to host detail / 导航到主机详情
   const handleViewHost = () => {
     onClose();
     router.push(`/hosts?id=${hostId}`);
   };
 
-  // Navigate to cluster detail / 导航到集群详情
   const handleViewCluster = () => {
     if (clusterId) {
       onClose();
@@ -111,20 +98,18 @@ export function CompleteStep({
     }
   };
 
-  // Navigate to plugin marketplace / 导航到插件市场
   const handleGoToPlugins = () => {
     onClose();
     router.push('/plugins');
   };
 
-  // Count successful steps / 统计成功步骤数
   const successfulSteps =
     status?.steps.filter((s) => s.status === 'success').length || 0;
   const totalSteps = status?.steps.length || 0;
 
   return (
     <div className='space-y-6'>
-      {/* Result card / 结果卡片 */}
+
       <Card
         className={cn(
           'border-2',
@@ -135,7 +120,7 @@ export function CompleteStep({
       >
         <CardContent className='pt-8 pb-6'>
           <div className='text-center'>
-            {/* Status icon / 状态图标 */}
+
             <div
               className={cn(
                 'mx-auto w-20 h-20 rounded-full flex items-center justify-center mb-4',
@@ -146,11 +131,10 @@ export function CompleteStep({
               {isSuccess ? (
                 <PartyPopper className='h-10 w-10 text-green-600 dark:text-green-400' />
               ) : (
-                <AlertTriangle className='h-10 w-10 text-red-600 dark:text-red-400' />
+                <TriangleAlert className='h-10 w-10 text-red-600 dark:text-red-400' />
               )}
             </div>
 
-            {/* Status text / 状态文本 */}
             <h2
               className={cn(
                 'text-2xl font-bold mb-2',
@@ -174,7 +158,6 @@ export function CompleteStep({
         </CardContent>
       </Card>
 
-      {/* Summary card / 摘要卡片 */}
       <Card>
         <CardHeader className='pb-3'>
           <CardTitle className='text-base'>
@@ -182,7 +165,7 @@ export function CompleteStep({
           </CardTitle>
         </CardHeader>
         <CardContent className='space-y-4'>
-          {/* Host info / 主机信息 */}
+
           <div className='flex items-center justify-between'>
             <span className='text-sm text-muted-foreground'>
               {t('host.name')}
@@ -190,13 +173,12 @@ export function CompleteStep({
             <span className='font-medium'>{hostName || `Host #${hostId}`}</span>
           </div>
 
-          {/* Duration / 持续时间 */}
           <div className='flex items-center justify-between'>
             <span className='text-sm text-muted-foreground'>
               {t('installer.duration')}
             </span>
             <div className='flex items-center gap-1'>
-              <Clock className='h-4 w-4 text-muted-foreground' />
+              <Clock3 className='h-4 w-4 text-muted-foreground' />
               <span className='font-medium'>
                 {formatDuration(
                   status?.start_time,
@@ -206,7 +188,6 @@ export function CompleteStep({
             </div>
           </div>
 
-          {/* Steps completed / 完成的步骤 */}
           <div className='flex items-center justify-between'>
             <span className='text-sm text-muted-foreground'>
               {t('installer.stepsCompleted') || 'Steps Completed'}
@@ -218,7 +199,6 @@ export function CompleteStep({
 
           <Separator />
 
-          {/* Installed plugins / 已安装的插件 */}
           {selectedPlugins.length > 0 && (
             <div>
               <h4 className='text-sm font-medium mb-2'>
@@ -227,7 +207,7 @@ export function CompleteStep({
               <div className='flex flex-wrap gap-2'>
                 {selectedPlugins.map((plugin) => (
                   <Badge key={plugin} variant='outline' className='gap-1'>
-                    <Package className='h-3 w-3' />
+                    <Package className='size-3.5' />
                     {plugin}
                   </Badge>
                 ))}
@@ -248,7 +228,6 @@ export function CompleteStep({
         </CardContent>
       </Card>
 
-      {/* Action buttons / 操作按钮 */}
       <Card>
         <CardHeader className='pb-3'>
           <CardTitle className='text-base'>
@@ -260,7 +239,7 @@ export function CompleteStep({
         </CardHeader>
         <CardContent>
           <div className='grid grid-cols-1 md:grid-cols-3 gap-4'>
-            {/* View host / 查看主机 */}
+
             <Button
               variant='outline'
               className='h-auto py-4 flex flex-col items-center gap-2'
@@ -270,7 +249,6 @@ export function CompleteStep({
               <span>{t('installer.viewHost')}</span>
             </Button>
 
-            {/* Start cluster / 启动集群 */}
             {clusterId && (
               <Button
                 variant='outline'
@@ -283,7 +261,6 @@ export function CompleteStep({
               </Button>
             )}
 
-            {/* Go to plugin marketplace / 进入插件市场 */}
             <Button
               variant='outline'
               className='h-auto py-4 flex flex-col items-center gap-2'
@@ -296,7 +273,6 @@ export function CompleteStep({
         </CardContent>
       </Card>
 
-      {/* Close button / 关闭按钮 */}
       <div className='flex justify-center'>
         <Button onClick={onClose} className='gap-2'>
           {t('common.close')}

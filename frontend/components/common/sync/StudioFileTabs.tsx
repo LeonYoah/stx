@@ -24,7 +24,7 @@ import {FileCode2} from 'lucide-react';
 import {
   AnimatedMoreHorizontalIcon as MoreHorizontal,
   AnimatedXIcon as X,
-} from '@/components/icons/animated-icons';
+} from '@/components/icons/animated';
 import {useTranslations} from 'next-intl';
 import {motionTokens} from '@/components/arc/lib/motion-tokens';
 import {Button} from '@/components/arc/button/button';
@@ -188,8 +188,6 @@ export function StudioFileTabs({
                       />
                     ) : null}
 
-                    {/* 标签触发器与关闭按钮拆成兄弟节点，保证无障碍语义与不嵌套 button。 */}
-                    {/* Keep Trigger and close button as siblings so WAI-ARIA tabs stay valid without nested buttons. */}
                     <TabsPrimitive.Trigger
                       value={String(tab.id)}
                       className={cn(
@@ -249,7 +247,6 @@ export function StudioFileTabs({
         </div>
       </LayoutGroup>
 
-      {/* 标签栏快捷菜单（关闭其他 / 关闭全部） / Tab bar overflow menu */}
       {tabs.length > 0 ? (
         <div className='flex items-center pl-1'>
           <DropdownMenu
@@ -284,7 +281,6 @@ export function StudioFileTabs({
         </div>
       ) : null}
 
-      {/* 右键上下文菜单（沿用 Arc 弹层 Token） / Right-click context menu using Arc popover tokens */}
       {contextMenu ? (
         <div
           ref={menuRef}

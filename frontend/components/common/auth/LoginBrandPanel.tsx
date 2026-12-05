@@ -19,20 +19,14 @@
 
 import {useEffect, useMemo, useRef, useState, type RefObject} from 'react';
 import {useTranslations} from 'next-intl';
+import {ArrowUpCircle, Bot, BugPlay} from 'lucide-react';
 import {
-  Package,
-  ArrowUpCircle,
-  PencilLine,
-  Bot,
-  History,
-  BugPlay,
-} from 'lucide-react';
-import {STXLogo, STXLogoDark} from '@/components/icons/logo';
+  AnimatedHistoryIcon as History,
+  AnimatedPackageIcon as Package,
+  AnimatedPencilIcon as Pencil,
+} from '@/components/icons/animated';
+import {STXLogo, STXLogoDark} from '@/components/icons/brand';
 
-/**
- * 左侧品牌面板鼠标跟随交互。
- * Pointer-follow interaction for the left brand panel.
- */
 function useInteractivePanel(panelRef: RefObject<HTMLElement | null>) {
   useEffect(() => {
     const panel = panelRef.current;
@@ -91,10 +85,6 @@ function useInteractivePanel(panelRef: RefObject<HTMLElement | null>) {
   }, [panelRef]);
 }
 
-/**
- * 能力关键词打字机效果。
- * Typewriter cycle for capability keywords.
- */
 function useTypewriter(
   words: string[],
   options: {
@@ -152,10 +142,6 @@ function useTypewriter(
   return display;
 }
 
-/**
- * 背景幻灯片隧道装饰。
- * Decorative slide-tunnel backdrop.
- */
 function SlideTunnel() {
   return (
     <div className='stx-bw-slide-tunnel' aria-hidden='true'>
@@ -189,17 +175,11 @@ function SlideTunnel() {
   );
 }
 
-/**
- * 登录页左侧品牌视觉区：锁章 + 主标题 + 单行能力标签 + 右下打字机。
- * Left brand panel: mark, headline, one-line chips, BR typewriter.
- */
 export function LoginBrandPanel() {
   const t = useTranslations();
   const panelRef = useRef<HTMLElement>(null);
   useInteractivePanel(panelRef);
 
-  // 词组需保持引用稳定，避免打字机 effect 每帧重置。
-  // Keep a stable word list so the typewriter effect does not reset every render.
   const capabilityWords = useMemo(
     () => [
       t('auth.brand.capabilityAgent'),
@@ -214,12 +194,10 @@ export function LoginBrandPanel() {
   );
   const typed = useTypewriter(capabilityWords);
 
-  // 能力标签：安装/升级相邻，AI Agent 与 CLI+Skill 合并为一枚。
-  // Capability chips: install next to upgrade; AI Agent + CLI/Skill as one chip.
   const chips = [
     {icon: Package, label: t('auth.brand.chipInstall')},
     {icon: ArrowUpCircle, label: t('auth.brand.chipUpgrade')},
-    {icon: PencilLine, label: t('auth.brand.chipMarketplace')},
+    {icon: Pencil, label: t('auth.brand.chipMarketplace')},
     {icon: Bot, label: t('auth.brand.chipAgent')},
     {icon: History, label: t('auth.brand.chipCheckpoint')},
     {icon: BugPlay, label: t('auth.brand.chipDebugJob')},

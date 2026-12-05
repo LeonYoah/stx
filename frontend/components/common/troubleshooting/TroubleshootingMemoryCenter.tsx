@@ -20,27 +20,29 @@
 import {useState, useEffect, useMemo, useCallback, type ReactNode} from 'react';
 import {useTranslations} from 'next-intl';
 import {
-  AlertCircle,
-  AlertTriangle,
   BookOpen,
   Calendar,
   ChevronRight,
-  Edit3,
+  CircleAlert,
   FileCode,
   Fingerprint,
   Lightbulb,
-  Plus,
-  RefreshCw,
   Search,
   ShieldAlert,
   ShieldCheck,
-  Sparkles,
   Tag,
-  Trash2,
-  User,
-  Users,
-  X,
+  TriangleAlert,
 } from 'lucide-react';
+import {
+  AnimatedPencilIcon as Pencil,
+  AnimatedPlusIcon as Plus,
+  AnimatedRefreshCwIcon as RefreshCw,
+  AnimatedSparklesIcon as Sparkles,
+  AnimatedTrash2Icon as Trash2,
+  AnimatedUserIcon as User,
+  AnimatedUsersIcon as Users,
+  AnimatedXIcon as X,
+} from '@/components/icons/animated';
 import {toast} from '@/lib/toast';
 import {cn} from '@/lib/utils';
 import {useLocale} from '@/lib/i18n';
@@ -184,7 +186,7 @@ export function TroubleshootingMemoryCenter({
         key: 'error',
         label: t('errorType'),
         count: stats.errorCount,
-        icon: <AlertTriangle className='size-3.5 text-red-500' />,
+        icon: <TriangleAlert className='size-3.5 text-red-500' />,
       },
       {
         key: 'alert',
@@ -376,7 +378,7 @@ export function TroubleshootingMemoryCenter({
                           variant='secondary'
                           className='h-5 px-1.5 text-[10px] font-medium gap-1 bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20'
                         >
-                          <Sparkles className='size-2.5 text-amber-500' />
+                          <Sparkles className='size-3.5 text-amber-500' />
                           {t('presetSolution')}
                         </Badge>
                       ) : (
@@ -384,7 +386,7 @@ export function TroubleshootingMemoryCenter({
                           variant='secondary'
                           className='h-5 px-1.5 text-[10px] font-medium gap-1 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20'
                         >
-                          <Users className='size-2.5 text-emerald-600 dark:text-emerald-400' />
+                          <Users className='size-3.5 text-emerald-600 dark:text-emerald-400' />
                           {t('teamSolution')}
                         </Badge>
                       )}
@@ -400,7 +402,7 @@ export function TroubleshootingMemoryCenter({
 
                       {entry.fingerprint && (
                         <span className='inline-flex items-center gap-1 font-mono text-[10px] text-muted-foreground bg-muted/60 px-1.5 py-0.5 rounded border border-border/60 max-w-[200px] min-w-0'>
-                          <Fingerprint className='size-2.5 shrink-0 text-primary' />
+                          <Fingerprint className='size-3.5 shrink-0 text-primary' />
                           <TruncatedText
                             text={entry.fingerprint}
                             tooltip={t('fingerprintTooltip', {
@@ -430,7 +432,7 @@ export function TroubleshootingMemoryCenter({
                         className='size-7 text-muted-foreground hover:text-foreground'
                         title={t('edit')}
                       >
-                        <Edit3 className='size-3.5' />
+                        <Pencil className='size-3.5' />
                       </Button>
 
                       {!rawEntry.is_preset && (
@@ -472,7 +474,7 @@ export function TroubleshootingMemoryCenter({
                         className='text-[10px] font-normal hover:underline cursor-pointer flex items-center gap-0.5'
                       >
                         {t('viewFullDetail')}
-                        <ChevronRight className='size-3' />
+                        <ChevronRight className='size-3.5' />
                       </button>
                     </div>
 
@@ -527,11 +529,11 @@ export function TroubleshootingMemoryCenter({
 
                   <div className='flex items-center gap-3 shrink-0'>
                     <span className='flex items-center gap-1'>
-                      <User className='size-3 text-muted-foreground/70' />
+                      <User className='size-3.5 text-muted-foreground/70' />
                       <span className='max-w-[80px] truncate'>{entry.author}</span>
                     </span>
                     <span className='flex items-center gap-1'>
-                      <Calendar className='size-3 text-muted-foreground/70' />
+                      <Calendar className='size-3.5 text-muted-foreground/70' />
                       <span>{formatDateTime(entry.updated_at)}</span>
                     </span>
                   </div>
@@ -622,7 +624,7 @@ export function TroubleshootingMemoryCenter({
                     )}
                   </div>
                   <DialogDescription className='text-xs font-mono text-muted-foreground flex items-center gap-1.5 mt-1'>
-                    <Fingerprint className='size-3 text-primary' />
+                    <Fingerprint className='size-3.5 text-primary' />
                     <span>
                       {isEn ? 'Fingerprint: ' : '指纹: '}
                       {detail.fingerprint || '-'}
@@ -673,7 +675,7 @@ export function TroubleshootingMemoryCenter({
                     {detail.root_cause && (
                       <div className='space-y-1.5'>
                         <div className='font-medium text-foreground flex items-center gap-1'>
-                          <AlertCircle className='size-3.5 text-amber-500' />
+                          <CircleAlert className='size-3.5 text-amber-500' />
                           <span>{t('rootCause')}</span>
                         </div>
                         <p className='text-muted-foreground leading-relaxed p-2.5 rounded bg-muted/30 border border-border/40'>
@@ -696,7 +698,7 @@ export function TroubleshootingMemoryCenter({
 
                     <div className='flex flex-wrap items-center justify-between gap-2 pt-2 border-t text-[11px] text-muted-foreground'>
                       <div className='flex flex-wrap items-center gap-1'>
-                        <Tag className='size-3 text-muted-foreground/70' />
+                        <Tag className='size-3.5 text-muted-foreground/70' />
                         {(detail.tags || []).map((t) => (
                           <Badge
                             key={t}
@@ -744,7 +746,7 @@ export function TroubleshootingMemoryCenter({
                       }}
                       className='h-8 text-xs'
                     >
-                      <Edit3 className='mr-1 size-3.5' />
+                      <Pencil className='mr-1 size-3.5' />
                       {t('edit')}
                     </Button>
                     <CopyButton

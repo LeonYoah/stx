@@ -20,11 +20,11 @@
 import {useCallback, useEffect, useMemo, useState, type ReactNode} from 'react';
 import dynamic from 'next/dynamic';
 import {useRouter} from 'next/navigation';
-import {AlertTriangle} from 'lucide-react';
+import {TriangleAlert} from 'lucide-react';
 import {
   AnimatedExternalLinkIcon as ExternalLink,
   AnimatedRefreshCwIcon as RefreshCw,
-} from '@/components/icons/animated-icons';
+} from '@/components/icons/animated';
 import {useTranslations} from 'next-intl';
 import {Badge, type BadgeTone} from '@/components/arc/badge/badge';
 import {Button} from '@/components/arc/button/button';
@@ -367,7 +367,7 @@ export function JobDetailDialog({
                     }}
                   >
                     #{ephemeralClusterId}
-                    <ExternalLink className='size-3' aria-hidden />
+                    <ExternalLink className='size-3.5' aria-hidden />
                   </button>
                 </dd>
               </div>
@@ -376,7 +376,7 @@ export function JobDetailDialog({
           {errorMessage ? (
             <div className='rounded-md border border-destructive/30 bg-destructive/5 px-2.5 py-1.5 text-xs'>
               <div className='flex items-start gap-2'>
-                <AlertTriangle className='mt-0.5 size-3.5 shrink-0 text-destructive' />
+                <TriangleAlert className='mt-0.5 size-3.5 shrink-0 text-destructive' />
                 {errorExpanded ? (
                   <span className='min-w-0 flex-1 text-destructive'>
                     {t('errorTitle')}

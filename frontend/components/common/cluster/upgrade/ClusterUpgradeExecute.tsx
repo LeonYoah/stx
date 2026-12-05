@@ -21,19 +21,16 @@ import {useCallback, useEffect, useMemo, useRef, useState, type ReactNode} from 
 import {useRouter, useSearchParams} from 'next/navigation';
 import {useTranslations} from 'next-intl';
 import {toast} from '@/lib/toast';
+import {ArrowLeft, ListOrdered, PlayCircle, TriangleAlert} from 'lucide-react';
 import {
-  AlertTriangle,
-  ArrowLeft,
-  Clock3,
-  History,
-  ListOrdered,
-  Package,
-  PlayCircle,
-  PlugZap,
-  RefreshCw,
-  Server,
-  Terminal,
-} from 'lucide-react';
+  AnimatedClock3Icon as Clock3,
+  AnimatedHistoryIcon as History,
+  AnimatedPackageIcon as Package,
+  AnimatedPlugZapIcon as PlugZap,
+  AnimatedRefreshCwIcon as RefreshCw,
+  AnimatedServerIcon as Server,
+  AnimatedTerminalIcon as Terminal,
+} from '@/components/icons/animated';
 import {Alert as ArcAlert} from '@/components/arc/alert/alert';
 import {Button} from '@/components/arc/button/button';
 import {Badge} from '@/components/arc/badge/badge';
@@ -115,15 +112,13 @@ export function ClusterUpgradeExecute({clusterId}: ClusterUpgradeExecuteProps) {
     page_size: 100,
   });
   const [loading, setLoading] = useState(true);
-  // planLoadError：读取失败（非 404）；missingPlan 仅用于「确实没有计划」。
-  // planLoadError covers read failures (not 404); missingPlan is only for true absence.
+
   const [planLoadError, setPlanLoadError] = useState<string | null>(null);
-  // 错误卡上重试：保留错误卡，不整页骨架；防连点。
-  // Error-card retry keeps the card (no full-page skeleton) and blocks double clicks.
+
   const [retrying, setRetrying] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [starting, setStarting] = useState(false);
-  // 步骤 / 节点视图切换，释放横向空间 / Toggle steps vs nodes for horizontal space
+
   const [executionView, setExecutionView] = useState<'steps' | 'nodes'>(
     'steps',
   );
@@ -167,8 +162,7 @@ export function ClusterUpgradeExecute({clusterId}: ClusterUpgradeExecuteProps) {
         if (seq !== reqSeqRef.current) {
           return;
         }
-        // 轮询 / settle 静默：不 toast、不清空 plan/task，避免运行中每 3s 弹窗或误跳空态。
-        // Silent poll/settle: no toast and no plan/task clear, so a mid-run blip cannot spam or empty the page.
+
         if (silent) {
           return;
         }
@@ -253,16 +247,14 @@ export function ClusterUpgradeExecute({clusterId}: ClusterUpgradeExecuteProps) {
         const message =
           error instanceof Error ? error.message : t('loadExecuteFailed');
         const status = (error as Error & {status?: number}).status;
-        // 404 → 计划不存在；其它（含 snapshot 扫描失败的 500）→ 读取失败错误态。
-        // 404 → plan missing; other errors (incl. snapshot scan 500) → read-failure state.
+
         if (status === 404) {
           setPlan(null);
           setPlanLoadError(null);
         } else {
           setPlanLoadError(message);
         }
-        // 原始后端错误只走 toast；卡片用本地化说明，避免整页暴露 Go 错误串。
-        // Raw backend errors stay in toast; the card uses localized copy only.
+
         toast.error(message);
       } finally {
         if (!skipLoading) {
@@ -335,8 +327,6 @@ export function ClusterUpgradeExecute({clusterId}: ClusterUpgradeExecuteProps) {
     };
   }, [hasActiveTask, loadTaskState, logsQuery, task?.id]);
 
-  // 任务从活跃转为终态时再拉取一次，避免停在最后一次轮询的中间态（例如节点仍显示回滚中）。
-  // Refresh once more when the task settles so the page never freezes on an intermediate snapshot.
   useRefreshOnSettle(hasActiveTask, () => {
     if (task?.id) {
       void loadTaskState(task.id, logsQuery, {silent: true}).catch(
@@ -556,7 +546,7 @@ export function ClusterUpgradeExecute({clusterId}: ClusterUpgradeExecuteProps) {
               data-testid='upgrade-plan-load-error'
             >
               <EmptyState
-                icon={<AlertTriangle />}
+                icon={<TriangleAlert />}
                 title={t('loadPlanFailed')}
                 description={t('loadPlanFailedDesc')}
                 action={
@@ -677,7 +667,6 @@ export function ClusterUpgradeExecute({clusterId}: ClusterUpgradeExecuteProps) {
 
       <UpgradeSteps current='execute' clusterId={clusterId} />
 
-      {/* 4 项执行状态收敛为单条扁平摘要栏（0.5px 竖线分隔）/ Converge 4 status cells into one flat hairline bar */}
       <div className='relative overflow-hidden rounded-(--radius-panel) border border-(--border) bg-card'>
         <TableLoadingBar loading={refreshing} />
         <dl className='grid grid-cols-2 divide-y-[0.5px] divide-border/80 xl:grid-cols-4 xl:divide-x-[0.5px] xl:divide-y-0'>
@@ -771,7 +760,6 @@ export function ClusterUpgradeExecute({clusterId}: ClusterUpgradeExecuteProps) {
         </ArcAlert>
       ) : null}
 
-      {/* 尚未启动任务：展示单层扁平计划复核视图，避免空壳点「开始」 / Before start: flat plan review */}
       {!task ? (
         <>
           <section
@@ -950,7 +938,7 @@ export function ClusterUpgradeExecute({clusterId}: ClusterUpgradeExecuteProps) {
         </>
       ) : (
         <div className='grid items-stretch gap-4 xl:grid-cols-[minmax(0,1fr)_440px]'>
-          {/* 左侧步骤 / 节点执行详情单层扁平画布 / Left steps/nodes flat single-layer panel */}
+
           <section
             className={`flex flex-col overflow-hidden rounded-(--radius-panel) border border-(--border) bg-card ${EXECUTION_PANES_HEIGHT_CLASS}`}
           >
@@ -1062,7 +1050,7 @@ export function ClusterUpgradeExecute({clusterId}: ClusterUpgradeExecuteProps) {
                             {node.current_step || '-'}
                           </TableCell>
                           <TableCell>
-                            {/* 截断 + Tooltip 完整展示 / Truncate with full Tooltip */}
+
                             <Tooltip delayDuration={HELP_HINT_DELAY_MS}>
                               <TooltipTrigger asChild>
                                 <div className='max-w-[340px] cursor-help truncate text-left'>
@@ -1088,8 +1076,6 @@ export function ClusterUpgradeExecute({clusterId}: ClusterUpgradeExecuteProps) {
             )}
           </section>
 
-          {/* 右侧执行日志单层扁平画布：原生 overflow-auto + 0.5px 细线日志行 + SegmentedControl 日志级别 */}
-          {/* Right execution logs flat panel: native overflow-auto, 0.5px hairline log rows, SegmentedControl log level */}
           <section
             className={`flex flex-col overflow-hidden rounded-(--radius-panel) border border-(--border) bg-card ${EXECUTION_PANES_HEIGHT_CLASS}`}
           >
@@ -1224,7 +1210,7 @@ export function ClusterUpgradeExecute({clusterId}: ClusterUpgradeExecuteProps) {
                         </Badge>
                         <span className='font-mono'>{log.step_code}</span>
                         <span className='ml-auto inline-flex items-center gap-1 font-mono tabular-nums'>
-                          <Clock3 className='size-3' aria-hidden />
+                          <Clock3 className='size-3.5' aria-hidden />
                           {formatDateTimeTz(log.created_at)}
                         </span>
                       </div>
@@ -1233,7 +1219,7 @@ export function ClusterUpgradeExecute({clusterId}: ClusterUpgradeExecuteProps) {
                       </div>
                       {log.command_summary ? (
                         <div className='mt-1.5 flex items-start gap-1.5 overflow-x-auto rounded-md bg-muted/40 px-2.5 py-1.5 font-mono text-[11px] text-muted-foreground'>
-                          <Terminal className='mt-0.5 size-3 shrink-0' aria-hidden />
+                          <Terminal className='mt-0.5 size-3.5 shrink-0' aria-hidden />
                           <span className='whitespace-pre-wrap break-words'>
                             {log.command_summary}
                           </span>

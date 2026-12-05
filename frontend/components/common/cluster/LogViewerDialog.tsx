@@ -27,7 +27,10 @@ import {
   type ReactNode,
 } from 'react';
 import {useTranslations} from 'next-intl';
-import {SlidersHorizontal, X} from 'lucide-react';
+import {
+  AnimatedSlidersHorizontalIcon as SlidersHorizontal,
+  AnimatedXIcon as X,
+} from '@/components/icons/animated';
 import {toast} from '@/lib/toast';
 import {Button} from '@/components/arc/button/button';
 import {Dialog, DialogContent} from '@/components/arc/dialog/dialog';
@@ -367,7 +370,7 @@ export function LogViewerDialog({
                         'rounded p-0.5 text-muted-foreground transition-colors hover:text-foreground',
                       )}
                     >
-                      <X className='size-3' aria-hidden />
+                      <X className='size-3.5' aria-hidden />
                     </button>
                   </span>
                 ) : null}
@@ -385,7 +388,7 @@ export function LogViewerDialog({
                         'rounded p-0.5 text-muted-foreground transition-colors hover:text-foreground',
                       )}
                     >
-                      <X className='size-3' aria-hidden />
+                      <X className='size-3.5' aria-hidden />
                     </button>
                   </span>
                 ) : null}

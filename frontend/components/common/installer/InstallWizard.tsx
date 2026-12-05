@@ -15,16 +15,6 @@
  * limitations under the License.
  */
 
-/**
- * Install Wizard Component
- * 安装向导组件
- *
- * Multi-step wizard for installing SeaTunnel on a host.
- * Supports triggering from host detail page or cluster detail page.
- * 多步骤向导，用于在主机上安装 SeaTunnel。
- * 支持从主机详情页或集群详情页触发。
- */
-
 'use client';
 
 import {useState, useCallback, useEffect} from 'react';
@@ -39,13 +29,8 @@ import {
 import {Button} from '@/components/ui/button';
 import {Progress} from '@/components/ui/progress';
 import {cn} from '@/lib/utils';
-import {
-  CheckCircle2,
-  ChevronLeft,
-  ChevronRight,
-  X,
-  Loader2,
-} from 'lucide-react';
+import {ChevronLeft, ChevronRight, CircleCheck, Loader2} from 'lucide-react';
+import {AnimatedXIcon as X} from '@/components/icons/animated';
 import {DisabledReasonTooltip} from '@/components/common/DisabledReasonTooltip';
 import services from '@/lib/services';
 import {
@@ -68,7 +53,6 @@ import type {
 } from '@/lib/services/installer/types';
 import {isSeatunnelVersionAtLeast} from '@/lib/seatunnel-version';
 
-// Wizard step type / 向导步骤类型
 export type WizardStepType =
   | 'precheck'
   | 'config'
@@ -76,11 +60,10 @@ export type WizardStepType =
   | 'install'
   | 'complete';
 
-// Step configuration / 步骤配置
 interface StepConfig {
   id: WizardStepType;
   titleKey: string;
-  /** 步骤说明；与标题重复时省略 / Step description, omitted when it would just repeat the title */
+
   descKey?: string;
 }
 
@@ -112,25 +95,25 @@ const WIZARD_STEPS: StepConfig[] = [
 ];
 
 interface InstallWizardProps {
-  /** Whether the dialog is open / 对话框是否打开 */
+
   open: boolean;
-  /** Callback when dialog open state changes / 对话框打开状态变化时的回调 */
+
   onOpenChange: (open: boolean) => void;
-  /** Host ID to install SeaTunnel on / 要安装 SeaTunnel 的主机 ID */
+
   hostId: number | string;
-  /** Host name for display / 显示用的主机名称 */
+
   hostName?: string;
-  /** Cluster ID if triggered from cluster page / 如果从集群页面触发，则为集群 ID */
+
   clusterId?: number | string;
-  /** Callback when installation completes / 安装完成时的回调 */
+
   onComplete?: (status: InstallationStatus) => void;
-  /** Initial version to select / 初始选择的版本 */
+
   initialVersion?: string;
-  /** Initial install directory override / 初始安装目录 */
+
   initialInstallDir?: string;
-  /** Initial cluster communication port override / 初始集群通信端口 */
+
   initialClusterPort?: number;
-  /** Initial HTTP port override / 初始 HTTP 端口 */
+
   initialHttpPort?: number;
 }
 
@@ -153,16 +136,12 @@ export function InstallWizard({
   );
   const [installationStarted, setInstallationStarted] = useState(false);
   const [hostMemoryBytes, setHostMemoryBytes] = useState<number | undefined>();
-  // 主机内存请求进行中；成功/失败都会结束，避免永远卡住 Next。
-  // Host-memory fetch in flight; cleared on success or failure so Next never sticks.
+
   const [hostMemoryLoading, setHostMemoryLoading] = useState(false);
 
-  // Wizard state management / 向导状态管理
   const {config, updateConfig, resetWizard, buildInstallRequest} =
     useInstallWizard();
 
-  // 拉取主机总内存，供堆校验使用（拿不到则只做范围校验）。
-  // Load host total memory for heap checks; range-only when unavailable.
   useEffect(() => {
     if (!open) {
       return;
@@ -191,7 +170,6 @@ export function InstallWizard({
     };
   }, [open, hostId]);
 
-  // Precheck hook / 预检查 hook
   const {
     result: precheckData,
     loading: precheckLoading,
@@ -200,7 +178,6 @@ export function InstallWizard({
     reset: resetPrecheck,
   } = usePrecheck(hostId);
 
-  // Installation hook / 安装 hook
   const {
     status: installStatus,
     loading: installLoading,
@@ -211,7 +188,6 @@ export function InstallWizard({
     refresh: refreshInstallStatus,
   } = useInstallation(hostId);
 
-  // Set initial version if provided / 如果提供了初始版本则设置
   useEffect(() => {
     if (initialVersion) {
       updateConfig({version: initialVersion});
@@ -236,38 +212,29 @@ export function InstallWizard({
     }
   }, [initialClusterPort, updateConfig]);
 
-  // Set cluster ID if provided / 如果提供了集群 ID 则设置
   useEffect(() => {
     if (clusterId) {
       updateConfig({clusterId: String(clusterId)});
     }
   }, [clusterId, updateConfig]);
 
-  // Update precheck result when data changes / 当数据变化时更新预检查结果
   useEffect(() => {
     if (precheckData) {
       setPrecheckResult(precheckData);
     }
   }, [precheckData]);
 
-  // Handle installation completion / 处理安装完成
   useEffect(() => {
     if (installStatus?.status === 'success') {
-      setCurrentStepIndex(4); // Move to complete step / 移动到完成步骤
+      setCurrentStepIndex(4);
       onComplete?.(installStatus);
     }
   }, [installStatus?.status, installStatus, onComplete]);
 
-  // Current step / 当前步骤
   const currentStep = WIZARD_STEPS[currentStepIndex];
 
-  // Calculate progress / 计算进度
   const progress = ((currentStepIndex + 1) / WIZARD_STEPS.length) * 100;
 
-  /**
-   * 「下一步」被禁用的原因；null 表示可继续。与 DisabledReasonTooltip 共用。
-   * Why Next is blocked; null means proceed. Shared with DisabledReasonTooltip.
-   */
   const proceedBlockReason = useCallback((): string | null => {
     const hasProfileSelectionIssue = (
       config.connector.selected_plugins || []
@@ -323,8 +290,6 @@ export function InstallWizard({
     t,
   ]);
 
-  // 处理中用原生 disabled；仅校验失败才 aria-disabled + 原因 Tooltip。
-  // Busy uses native disabled; validation failures alone use aria-disabled + reason Tooltip.
   const nextBusy =
     precheckLoading ||
     installLoading ||
@@ -332,7 +297,6 @@ export function InstallWizard({
   const nextValidationReason = nextBusy ? null : proceedBlockReason();
   const nextValidationBlocked = nextValidationReason !== null;
 
-  // Handle next step / 处理下一步
   const handleNext = useCallback(async () => {
     if (currentStep.id === 'plugins') {
       try {
@@ -353,7 +317,6 @@ export function InstallWizard({
     startInstallation,
   ]);
 
-  // Handle previous step / 处理上一步
   const handlePrevious = useCallback(() => {
     if (
       currentStepIndex > 0 &&
@@ -364,10 +327,9 @@ export function InstallWizard({
     }
   }, [currentStepIndex, currentStep.id]);
 
-  // Handle close / 处理关闭
   const handleClose = useCallback(() => {
     if (installationStarted && installStatus?.status === 'running') {
-      // Confirm before closing during installation / 安装过程中关闭前确认
+
       if (!confirm(t('installer.confirmCancelInstallation'))) {
         return;
       }
@@ -389,7 +351,6 @@ export function InstallWizard({
     onOpenChange,
   ]);
 
-  // Handle precheck / 处理预检查
   const handleRunPrecheck = useCallback(async () => {
     const supportsHTTPService = isSeatunnelVersionAtLeast(
       config.version,
@@ -421,7 +382,6 @@ export function InstallWizard({
     runPrecheck,
   ]);
 
-  // Render step content / 渲染步骤内容
   const renderStepContent = () => {
     switch (currentStep.id) {
       case 'precheck':
@@ -524,8 +484,7 @@ export function InstallWizard({
       <DialogContent
         data-testid='install-wizard-dialog'
         className='sm:max-w-4xl max-h-[90vh] overflow-hidden flex flex-col'
-        // 没有步骤说明时显式去掉 aria-describedby，避免 Radix 告警
-        // Drop aria-describedby explicitly when the step has no description
+
         {...(currentStep.descKey ? {} : {'aria-describedby': undefined})}
       >
         <DialogHeader>
@@ -542,7 +501,6 @@ export function InstallWizard({
           ) : null}
         </DialogHeader>
 
-        {/* Step indicator / 步骤指示器 */}
         <div className='py-4'>
           <div className='flex items-center justify-between mb-2'>
             {WIZARD_STEPS.map((step, index) => (
@@ -553,7 +511,7 @@ export function InstallWizard({
                   index < WIZARD_STEPS.length - 1 && 'flex-1',
                 )}
               >
-                {/* Step circle / 步骤圆圈 */}
+
                 <div
                   className={cn(
                     'flex items-center justify-center w-8 h-8 rounded-full border-2 transition-colors',
@@ -565,7 +523,7 @@ export function InstallWizard({
                   )}
                 >
                   {index < currentStepIndex ? (
-                    <CheckCircle2 className='h-5 w-5' />
+                    <CircleCheck className='h-5 w-5' />
                   ) : index === currentStepIndex &&
                     (installLoading || precheckLoading) ? (
                     <Loader2 className='h-4 w-4 animate-spin' />
@@ -574,11 +532,9 @@ export function InstallWizard({
                   )}
                 </div>
 
-                {/* Step label / 步骤标签 */}
                 <span
                   className={cn(
-                    // 步骤名是原子标签，禁止被挤成「预检/查」式折行
-                    // Step names are atomic labels; never let them wrap mid-word
+
                     'ml-2 text-sm font-medium hidden sm:inline whitespace-nowrap',
                     index === currentStepIndex && 'text-primary',
                     index !== currentStepIndex && 'text-muted-foreground',
@@ -587,7 +543,6 @@ export function InstallWizard({
                   {t(step.titleKey)}
                 </span>
 
-                {/* Connector line / 连接线 */}
                 {index < WIZARD_STEPS.length - 1 && (
                   <div
                     className={cn(
@@ -604,7 +559,6 @@ export function InstallWizard({
           <Progress value={progress} className='h-1' />
         </div>
 
-        {/* Step content / 步骤内容 */}
         <div
           className='flex-1 overflow-y-auto min-h-[400px] py-4'
           data-testid={`install-wizard-step-${currentStep.id}`}
@@ -612,7 +566,6 @@ export function InstallWizard({
           {renderStepContent()}
         </div>
 
-        {/* Footer buttons / 底部按钮 */}
         <div className='flex items-center justify-between pt-4 border-t'>
           <Button
             variant='outline'
@@ -638,7 +591,7 @@ export function InstallWizard({
 
             {currentStep.id === 'complete' ? (
               <Button onClick={handleClose}>{t('common.close')}</Button>
-            ) : currentStep.id === 'install' ? null : ( // No next button during installation / 安装过程中没有下一步按钮
+            ) : currentStep.id === 'install' ? null : (
               <DisabledReasonTooltip reason={nextValidationReason}>
                 <Button
                   onClick={() => {

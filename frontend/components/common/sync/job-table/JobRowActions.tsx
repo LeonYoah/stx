@@ -21,7 +21,7 @@ import Link from 'next/link';
 import {
   AnimatedMoreHorizontalIcon as MoreHorizontal,
   AnimatedSquareArrowOutUpRightIcon as SquareArrowOutUpRight,
-} from '@/components/icons/animated-icons';
+} from '@/components/icons/animated';
 import {Button} from '@/components/ui/button';
 import {
   DropdownMenu,

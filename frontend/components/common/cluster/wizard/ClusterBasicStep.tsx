@@ -23,7 +23,11 @@ import {Input} from '@/components/arc/input/input';
 import {Select} from '@/components/arc/select/select';
 import {RadioCards} from '@/components/arc/radio-cards/radio-cards';
 import {HelpPopover, NeutralChip, SoftChip} from '@/components/common/layout';
-import {Download, Server, Layers} from 'lucide-react';
+import {
+  AnimatedDownloadIcon as Download,
+  AnimatedLayersIcon as Layers,
+  AnimatedServerIcon as Server,
+} from '@/components/icons/animated';
 import {DeploymentMode} from '@/lib/services/cluster/types';
 import {ClusterDeployConfig} from './types';
 import {resolveSelectableSeatunnelVersions} from '@/lib/seatunnel-version';
@@ -191,7 +195,7 @@ export function ClusterBasicStep({
               {selectedVersionIsLocal && (
                 <div className='flex flex-wrap items-center gap-1.5'>
                   <SoftChip tone='emerald'>
-                    <Download className='h-3 w-3' aria-hidden />
+                    <Download className='size-3.5' aria-hidden />
                     {t('cluster.wizard.localReady')}
                   </SoftChip>
                 </div>

@@ -30,15 +30,12 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet';
 import {Tabs, TabsContent, TabsList, TabsTrigger} from '@/components/arc/tabs/tabs';
+import {CircleAlert, CircleCheck, CircleX, Loader2} from 'lucide-react';
 import {
-  Terminal,
-  Clock,
-  Server,
-  AlertCircle,
-  CheckCircle,
-  XCircle,
-  Loader2,
-} from 'lucide-react';
+  AnimatedClock3Icon as Clock3,
+  AnimatedServerIcon as Server,
+  AnimatedTerminalIcon as Terminal,
+} from '@/components/icons/animated';
 import {CommandLogInfo, CommandStatus} from '@/lib/services/audit/types';
 import {formatDateTimeTz} from '@/lib/timezone';
 
@@ -51,17 +48,17 @@ interface CommandDetailProps {
 function getStatusIcon(status: CommandStatus) {
   switch (status) {
     case CommandStatus.SUCCESS:
-      return <CheckCircle className='h-5 w-5 text-green-500' />;
+      return <CircleCheck className='h-5 w-5 text-green-500' />;
     case CommandStatus.RUNNING:
       return <Loader2 className='h-5 w-5 text-blue-500 animate-spin' />;
     case CommandStatus.PENDING:
-      return <Clock className='h-5 w-5 text-yellow-500' />;
+      return <Clock3 className='h-5 w-5 text-yellow-500' />;
     case CommandStatus.FAILED:
-      return <XCircle className='h-5 w-5 text-red-500' />;
+      return <CircleX className='h-5 w-5 text-red-500' />;
     case CommandStatus.CANCELLED:
-      return <AlertCircle className='h-5 w-5 text-gray-500' />;
+      return <CircleAlert className='h-5 w-5 text-gray-500' />;
     default:
-      return <Clock className='h-5 w-5 text-gray-500' />;
+      return <Clock3 className='h-5 w-5 text-gray-500' />;
   }
 }
 
@@ -187,21 +184,21 @@ export function CommandDetail({
           <div className='grid grid-cols-3 gap-4'>
             <div>
               <p className='text-sm text-muted-foreground flex items-center gap-1'>
-                <Clock className='h-3 w-3' />
+                <Clock3 className='size-3.5' />
                 {t('audit.createdAt')}
               </p>
               <p className='text-sm'>{formatDateTime(command.created_at)}</p>
             </div>
             <div>
               <p className='text-sm text-muted-foreground flex items-center gap-1'>
-                <Server className='h-3 w-3' />
+                <Server className='size-3.5' />
                 {t('audit.startedAt')}
               </p>
               <p className='text-sm'>{formatDateTime(command.started_at)}</p>
             </div>
             <div>
               <p className='text-sm text-muted-foreground flex items-center gap-1'>
-                <CheckCircle className='h-3 w-3' />
+                <CircleCheck className='size-3.5' />
                 {t('audit.finishedAt')}
               </p>
               <p className='text-sm'>{formatDateTime(command.finished_at)}</p>

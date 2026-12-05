@@ -15,16 +15,14 @@
  * limitations under the License.
  */
 
-/**
- * Plugin Grid / Catalog — table ↔ card via shared MorphCatalog.
- * 插件目录：通过共享 MorphCatalog 在表格与卡片间切换。
- */
-
 'use client';
 
 import {useEffect, useMemo, useState} from 'react';
 import {useTranslations} from 'next-intl';
-import {Download, ExternalLink} from 'lucide-react';
+import {
+  AnimatedDownloadIcon as Download,
+  AnimatedExternalLinkIcon as ExternalLink,
+} from '@/components/icons/animated';
 import {Button} from '@/components/ui/button';
 import {DropdownMenuItem} from '@/components/ui/dropdown-menu';
 import {Pagination} from '@/components/ui/pagination';
@@ -58,7 +56,7 @@ interface PluginGridProps {
   downloadProgressMap?: Map<string, number>;
   failedDownloadMap?: Map<string, string>;
   installedClusterCountMap?: Map<string, number>;
-  /** Table multi-select (hidden action bar in card view). / 表格多选（卡片视图保留选中但不显示操作条）。 */
+
   selection?: MarketplaceSelectionState;
   bulkActions?: ReactNode;
   bulkHint?: ReactNode;
@@ -66,10 +64,6 @@ interface PluginGridProps {
 
 const DEFAULT_PAGE_SIZE = 12;
 
-/**
- * Available-plugins catalog with pagination and table/card morph.
- * 「在线可用」目录：分页 + 表/卡形变。
- */
 export function PluginGrid({
   plugins,
   loading,
@@ -136,8 +130,7 @@ export function PluginGrid({
         locale,
         plugin.category,
       );
-      // Prefer a real connector page; only fall back to the connectors index when none exist.
-      // 优先真实连接器文档页；两边都不存在时才回退到连接器索引。
+
       const docsUrl =
         docUrls.sourceDocUrl ||
         docUrls.sinkDocUrl ||
@@ -193,8 +186,6 @@ export function PluginGrid({
         });
       }
 
-      // 文档等次要入口进「…」菜单；无精确文档时标明指向索引页。
-      // Docs stay in the «…» menu; label index fallback when no exact page exists.
       const menuActions = (
         <DropdownMenuItem
           onClick={(e) => {
@@ -252,8 +243,7 @@ export function PluginGrid({
       return {
         id: downloadKey,
         title: plugin.display_name || plugin.name,
-        // 正面展示版本；完整简介挪到背面。
-        // Version on the front; full blurb moves to the card back.
+
         subtitle: `v${plugin.version}`,
         description: plugin.description || undefined,
         icon: (
@@ -275,8 +265,7 @@ export function PluginGrid({
         ),
         badges,
         status,
-        // 背面：依赖、集群、失败详情等次要信息。
-        // Card back: deps, clusters, failure detail — secondary only.
+
         fields: [
           {
             label: t('plugin.officialDependencyStatus'),
@@ -304,8 +293,7 @@ export function PluginGrid({
         primaryActions,
         menuActions,
         onOpen: () => onViewDetail(plugin),
-        // e2e 兼容：点击标题即打开详情（plugin-card-*）。
-        // e2e compat: title click opens detail (plugin-card-*).
+
         testIds: {
           open: `plugin-card-${plugin.name}`,
           card: `plugin-card-shell-${plugin.name}`,

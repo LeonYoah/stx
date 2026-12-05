@@ -20,13 +20,8 @@
 import {useCallback, useEffect, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {toast} from '@/lib/toast';
-import {
-  ChevronDown,
-  ChevronRight,
-  Download,
-  Loader2,
-  PackageOpen,
-} from 'lucide-react';
+import {ChevronDown, ChevronRight, Loader2, PackageOpen} from 'lucide-react';
+import {AnimatedDownloadIcon as Download} from '@/components/icons/animated';
 import {Button} from '@/components/ui/button';
 import {Checkbox} from '@/components/ui/checkbox';
 import {

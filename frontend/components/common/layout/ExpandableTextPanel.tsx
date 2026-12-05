@@ -17,17 +17,12 @@
 
 'use client';
 
-/**
- * 只读长文本面板：原生双向滚动 + Workbench 放大 + 可选复制。
- * 禁止用 ScrollArea 包 mono 长文（默认仅纵向条，外层 overflow-hidden 会裁切）。
- *
- * Read-only long-text panel: native both-axis scroll + Workbench expand + optional copy.
- * Do not wrap mono long text in ScrollArea (vertical-only bar + overflow-hidden clips lines).
- */
-
 import {Fragment, useCallback, useMemo, useState, type CSSProperties, type ReactNode} from 'react';
 import {useTranslations} from 'next-intl';
-import {Copy, Maximize2} from 'lucide-react';
+import {
+  AnimatedCopyIcon as Copy,
+  AnimatedMaximize2Icon as Maximize2,
+} from '@/components/icons/animated';
 import {toast} from '@/lib/toast';
 import {cn} from '@/lib/utils';
 import {Button} from '@/components/ui/button';
@@ -44,41 +39,32 @@ import {CopyButton} from '@/components/arc/copy-button/copy-button';
 export type ExpandableTextPanelTone = 'dark' | 'plain';
 
 export type ExpandableTextPanelProps = {
-  /** 紧凑区 / 放大弹窗标题 / Compact and expand dialog title */
+
   title?: ReactNode;
-  /** 次要来源路径等 / Secondary path or source hint */
+
   subtitle?: ReactNode;
-  /** 正文；空则展示 emptyLabel / Body text; empty shows emptyLabel */
+
   content?: string | null;
   emptyLabel?: string;
-  /** 紧凑区高度，默认 260px / Compact viewport height, default 260px */
+
   height?: number | string;
-  /** 紧凑区额外 class（如 flex-1 min-h-0）/ Extra class for compact root */
+
   className?: string;
-  /** 滚动容器额外 class / Extra class for scroll viewport */
+
   bodyClassName?: string;
   tone?: ExpandableTextPanelTone;
-  /**
-   * false：保留换行、横向可滚；true：自动折行。
-   * false: keep lines + horizontal scroll; true: wrap with break-all.
-   */
+
   wrap?: boolean;
-  /**
-   * 逐行命中的提亮正则（如堆栈里的异常类行）；不传则纯文本渲染。
-   * Per-line emphasis regex (e.g. exception lines in stacks); plain text when unset.
-   */
+
   emphasisPattern?: RegExp;
   showCopy?: boolean;
   showExpand?: boolean;
-  /**
-   * 是否展示顶栏（标题 + 操作）。无标题且关闭 copy/expand 时可关。
-   * Whether to render the chrome toolbar. Can hide when embedded under a DialogHeader.
-   */
+
   showToolbar?: boolean;
   copyLabel?: string;
   expandLabel?: string;
   copiedLabel?: string;
-  /** 复制成功后的回调；默认 clipboard + toast / After copy; default clipboard + toast */
+
   onCopy?: (text: string) => void;
   toolbarExtra?: ReactNode;
 };
@@ -90,18 +76,13 @@ function resolveHeight(height: number | string | undefined): CSSProperties {
   if (typeof height === 'number') {
     return {height};
   }
-  // 支持 '50vh' / 'flex' 语义：纯 class 时用空 style，由 bodyClassName/className 控高。
-  // Support '50vh' or flex sizing via classes: leave style empty when height is a utility keyword.
+
   if (height === 'flex' || height === 'auto') {
     return {};
   }
   return {height};
 }
 
-/**
- * 只读长文本通用面板（滚动 + 放大）。
- * Shared read-only long-text panel with scroll and expand.
- */
 export function ExpandableTextPanel({
   title,
   subtitle,
@@ -134,9 +115,6 @@ export function ExpandableTextPanel({
   }, [content, resolvedEmpty]);
   const hasContent = typeof content === 'string' && content.trim().length > 0;
 
-  // 命中 emphasisPattern 的行提亮；全局正则带 lastIndex 状态，复制后再逐行 test。
-  // Lines matching emphasisPattern are highlighted; global regexps carry lastIndex
-  // state, so clone before testing per line.
   const renderedContent = useMemo(() => {
     if (!emphasisPattern) {
       return displayText;
@@ -293,8 +271,7 @@ export function ExpandableTextPanel({
 
       {showExpand ? (
         <Dialog open={expanded} onOpenChange={setExpanded}>
-          {/* 本面板常嵌在错误/任务等弹窗里：放大窗与遮罩抬到 z-[70]，否则与宿主弹窗同层按挂载序互压。
-              This panel is often nested inside error/task dialogs: raise window + overlay to z-[70] or same-z mount order lets the host cover it. */}
+
           <WorkbenchDialogContent
             className='z-[70] gap-0 border border-border/80 p-0 shadow-2xl dark:border-border/60'
             overlayClassName='z-[70]'

@@ -19,12 +19,12 @@
 
 import {useTranslations} from 'next-intl';
 import {
-  AlertTriangle,
+  TriangleAlert,
   ArrowRight,
-  CheckCircle2,
+  CircleCheck,
   ChevronRight,
   MinusCircle,
-  XCircle,
+  CircleX,
 } from 'lucide-react';
 
 import {Checkbox} from '@/components/arc/checkbox/checkbox';
@@ -35,39 +35,29 @@ import type {
   ScaleStepName,
 } from '@/lib/services/cluster';
 
-/**
- * 伸缩计划展示：阻断 / 提醒 / 通过分级、成员变化、插件、作业风险与确认勾选。
- * 遵循渐进式披露：阻断与提醒默认展开，通过项折叠。
- * Scaling plan view: blocking / warning / passed tiers, member changes, plugins, job risk and
- * acknowledgements. Follows progressive disclosure: blocking and warning items are expanded,
- * passed items are collapsed.
- */
 export interface ScalePlanViewProps {
   plan: ScalePlan;
-  /** 回环重启确认（扩容）/ Loopback restart acknowledgement (scale-out) */
+
   restartAck?: boolean;
   onRestartAckChange?: (value: boolean) => void;
-  /** 作业风险确认（缩容）/ Job risk acknowledgement (scale-in) */
+
   jobsAck?: boolean;
   onJobsAckChange?: (value: boolean) => void;
-  /** 计划外、由用户选择追加的步骤（如滚动重启）/ Extra user-chosen steps appended to the preview (e.g. rolling restart) */
+
   extraSteps?: ScaleStepName[];
 }
 
-/**
- * 预检项状态图标 / Precheck status icon
- */
-function CheckIcon({status}: {status: ScaleCheck['status']}) {
+function Check({status}: {status: ScaleCheck['status']}) {
   switch (status) {
     case 'passed':
       return (
-        <CheckCircle2 className='mt-0.5 h-4 w-4 shrink-0 text-green-600' />
+        <CircleCheck className='mt-0.5 h-4 w-4 shrink-0 text-green-600' />
       );
     case 'failed':
-      return <XCircle className='mt-0.5 h-4 w-4 shrink-0 text-red-600' />;
+      return <CircleX className='mt-0.5 h-4 w-4 shrink-0 text-red-600' />;
     case 'warning':
       return (
-        <AlertTriangle className='mt-0.5 h-4 w-4 shrink-0 text-amber-500' />
+        <TriangleAlert className='mt-0.5 h-4 w-4 shrink-0 text-amber-500' />
       );
     default:
       return (
@@ -76,10 +66,6 @@ function CheckIcon({status}: {status: ScaleCheck['status']}) {
   }
 }
 
-/**
- * 地址胶囊：原子信息不折断，整体随容器换行。
- * Address chips: atomic values never break internally and wrap as a whole.
- */
 function AddressChips({addresses}: {addresses: string[]}) {
   if (addresses.length === 0) {
     return <span className='text-xs text-muted-foreground'>—</span>;
@@ -132,7 +118,7 @@ export function ScalePlanView({
       key={`${check.name}-${index}`}
       className='flex items-start gap-2 text-sm'
     >
-      <CheckIcon status={check.status} />
+      <Check status={check.status} />
       <div className='min-w-0'>
         <span className='font-medium'>{checkLabel(check.name)}</span>
         {check.target && (
@@ -317,7 +303,7 @@ export function ScalePlanView({
                       </span>
                     )}
                     {plugin.profile_unknown && (
-                      <AlertTriangle className='h-3 w-3 text-amber-500' />
+                      <TriangleAlert className='size-3.5 text-amber-500' />
                     )}
                   </NeutralChip>
                 </li>
@@ -345,7 +331,7 @@ export function ScalePlanView({
             {previewSteps.map((step, index) => (
               <li key={step} className='flex items-center gap-1'>
                 {index > 0 && (
-                  <ArrowRight className='h-3 w-3 text-muted-foreground' />
+                  <ArrowRight className='size-3.5 text-muted-foreground' />
                 )}
                 <span className='whitespace-nowrap rounded bg-muted px-1.5 py-0.5'>
                   {t(`steps.${step}`)}

@@ -26,12 +26,8 @@ import {
   AnimatedPencilIcon as Pencil,
   AnimatedRefreshCwIcon as RefreshCw,
   AnimatedTrash2Icon as Trash2,
-} from '@/components/icons/animated-icons';
+} from '@/components/icons/animated';
 import { SyncTaskTreeNode, TreeContextMenuState } from './sync-studio-utils';
-
-// ============================================================================
-// 类型定义 / Type Definitions
-// ============================================================================
 
 export interface StudioTreeContextMenuProps {
   menuState: TreeContextMenuState;
@@ -46,11 +42,6 @@ export interface StudioTreeContextMenuProps {
   onToggleCollapseAll?: () => void;
   foldersExpanded?: boolean;
 }
-
-// ============================================================================
-// 组件实现：VSCode 风格右键上下文菜单
-// Component Implementation: VSCode-style Right-Click Context Menu
-// ============================================================================
 
 export function StudioTreeContextMenu({
   menuState,
@@ -72,8 +63,6 @@ export function StudioTreeContextMenu({
     y: menuState.y,
   });
 
-  // 视口边界碰撞检测，防止菜单溢出屏幕右侧或底部
-  // Viewport collision detection to prevent menu overflowing right or bottom edges
   useLayoutEffect(() => {
     if (!menuRef.current) {
       return;
@@ -92,8 +81,6 @@ export function StudioTreeContextMenu({
     setAdjustedPos({ x: nextX, y: nextY });
   }, [menuState.x, menuState.y]);
 
-  // 全局点击与 Escape 快捷键监听关闭
-  // Global click and Escape key listener for closing
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
@@ -122,11 +109,7 @@ export function StudioTreeContextMenu({
   const isFolder = menuState.kind === 'folder';
   const isFile = menuState.kind === 'file';
   const canEdit = menuState.node?.can_edit !== false;
-  // 删除与后端 DeleteTaskForActor 对齐：仅所有者/管理员可见；created_by 为 0 的遗留任务视为公共财产可删；
-  // is_owner 缺失的旧数据回退到 can_edit 判断，避免误藏删除入口。
-  // Delete mirrors backend DeleteTaskForActor: owner/admin only; legacy tasks with created_by = 0 count as
-  // shared assets and are deletable; when is_owner is missing fall back to can_edit so the delete entry
-  // is not hidden by mistake.
+
   const canDelete =
     menuState.node != null &&
     (menuState.node.is_owner === true ||
@@ -140,8 +123,6 @@ export function StudioTreeContextMenu({
       style={{ left: adjustedPos.x, top: adjustedPos.y }}
       onContextMenu={(e) => e.preventDefault()}
     >
-      {/* 新建操作组：仅根目录或文件夹展示 */}
-      {/* Creation group: shown only for root or folder */}
       {isRoot || isFolder ? (
         <>
           <button
@@ -174,8 +155,6 @@ export function StudioTreeContextMenu({
         </>
       ) : null}
 
-      {/* 修改与移动组 */}
-      {/* Modification & movement group */}
       {!isRoot && canEdit && menuState.node ? (
         <>
           <button
@@ -210,8 +189,6 @@ export function StudioTreeContextMenu({
         </>
       ) : null}
 
-      {/* 文件复制 */}
-      {/* File duplication */}
       {isFile && menuState.node ? (
         <button
           type='button'
@@ -228,8 +205,6 @@ export function StudioTreeContextMenu({
         </button>
       ) : null}
 
-      {/* 危险操作组：删除 */}
-      {/* Destructive group: delete */}
       {!isRoot && canDelete && menuState.node ? (
         <>
           <div className='my-1 h-px bg-border/40' />
@@ -249,8 +224,6 @@ export function StudioTreeContextMenu({
         </>
       ) : null}
 
-      {/* 辅助组：空白处可展开/折叠全部，刷新始终可用。 */}
-      {/* Utility group: blank-area expand/collapse, refresh always available. */}
       <div className='my-1 h-px bg-border/40' />
       {isRoot && onToggleCollapseAll ? (
         <button

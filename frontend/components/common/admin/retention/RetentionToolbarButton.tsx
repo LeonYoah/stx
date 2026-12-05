@@ -19,10 +19,10 @@
 
 import {useState} from 'react';
 import {useTranslations} from 'next-intl';
-import {CalendarClock} from 'lucide-react';
 import {Button} from '@/components/arc/button/button';
 import {Tooltip} from '@/components/arc/tooltip/tooltip';
 import {useAuth} from '@/hooks/use-auth';
+import {MODULE_ICONS} from '@/components/icons/semantic';
 import type {RetentionDomainKey} from '@/lib/services/admin/retention.service';
 import {RetentionSettingsDialog} from './RetentionSettingsDialog';
 
@@ -34,6 +34,7 @@ export function RetentionToolbarButton({domain}: {domain: RetentionDomainKey}) {
     return null;
   }
   const title = t('toolbarTitle', {name: t(`domains.${domain}.label`)});
+  const RetentionIcon = MODULE_ICONS.retention.animatedIcon;
   return (
     <>
       <Tooltip content={title}>
@@ -46,7 +47,7 @@ export function RetentionToolbarButton({domain}: {domain: RetentionDomainKey}) {
           onClick={() => setOpen(true)}
           data-testid={`retention-settings-${domain}`}
         >
-          <CalendarClock className='size-3.5' aria-hidden />
+          <RetentionIcon className='size-3.5' aria-hidden />
         </Button>
       </Tooltip>
       <RetentionSettingsDialog

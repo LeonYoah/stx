@@ -35,10 +35,6 @@ export type StudioSortDescriptor<K extends string = string> = {
   direction: StudioSortDirection;
 };
 
-/**
- * 切换当前列排序：第一次用 initial，之后在升序/降序间翻转。
- * Toggle the active column sort: first click uses initial, then flips asc/desc.
- */
 export function nextStudioSort<K extends string>(
   current: StudioSortDescriptor<K> | null,
   key: K,
@@ -54,10 +50,6 @@ function isEmptySortValue(value: unknown): boolean {
   return value === null || value === undefined || value === '';
 }
 
-/**
- * 空值沉底；数字和可解析日期按数值比，其余按数字感知字符串比。
- * Empty values sink; numbers and parseable dates compare numerically, everything else uses numeric-aware text.
- */
 export function compareStudioValues(left: unknown, right: unknown): number {
   if (isEmptySortValue(left) && isEmptySortValue(right)) {
     return 0;
@@ -100,10 +92,6 @@ export function compareStudioValues(left: unknown, right: unknown): number {
   });
 }
 
-/**
- * 按当前描述符排序；没有描述符时保持原顺序。
- * Sort a copy by the active descriptor; keep the original order when none is set.
- */
 export function applyStudioSort<T>(
   rows: T[],
   sort: StudioSortDescriptor | null,
@@ -248,11 +236,11 @@ export function StudioSortableColumnHeader({
       <span className='min-w-0 truncate'>{label}</span>
       <span className='studio-data-table__sort-icon' aria-hidden='true'>
         {sortDirection === 'asc' ? (
-          <ArrowUp className='size-3' />
+          <ArrowUp className='size-3.5' />
         ) : sortDirection === 'desc' ? (
-          <ArrowDown className='size-3' />
+          <ArrowDown className='size-3.5' />
         ) : (
-          <ArrowUp className='size-3 opacity-0 group-hover:opacity-40' />
+          <ArrowUp className='size-3.5 opacity-0 group-hover:opacity-40' />
         )}
       </span>
     </button>

@@ -15,14 +15,6 @@
  * limitations under the License.
  */
 
-/**
- * Plugin Selection Step Component
- * 插件选择步骤组件
- *
- * Allows users to select plugins to install with SeaTunnel.
- * 允许用户选择要与 SeaTunnel 一起安装的插件。
- */
-
 'use client';
 
 import {useState, useMemo, useCallback} from 'react';
@@ -37,12 +29,8 @@ import {Alert} from '@/components/arc/alert/alert';
 import {EmptyState} from '@/components/arc/empty-state/empty-state';
 import {NeutralChip, SoftChip} from '@/components/common/layout';
 import {cn} from '@/lib/utils';
-import {
-  Package,
-  Info,
-  CheckCircle2,
-  Layers3,
-} from 'lucide-react';
+import {CircleCheck, Info, Layers3} from 'lucide-react';
+import {AnimatedPackageIcon as Package} from '@/components/icons/animated';
 import {toast} from '@/lib/toast';
 import type {Plugin, MirrorSource} from '@/lib/services/plugin/types';
 import {PluginDetailDialog} from '@/components/common/plugin/PluginDetailDialog';
@@ -55,26 +43,23 @@ function normalizePluginDescription(description: string): string {
 }
 
 interface PluginSelectStepProps {
-  /** SeaTunnel version / SeaTunnel 版本 */
+
   version: string;
-  /** Mirror source / 镜像源 */
+
   mirror: MirrorSource;
-  /** Callback when mirror source changes / 镜像源变化时的回调 */
+
   onMirrorChange?: (mirror: MirrorSource) => void;
-  /** Selected plugin names / 已选择的插件名称 */
+
   selectedPlugins: string[];
-  /** Callback when plugins selection changes / 插件选择变化时的回调 */
+
   onPluginsChange: (plugins: string[]) => void;
-  /** Selected profile keys by plugin / 按插件记录画像选择 */
+
   selectedPluginProfiles?: Record<string, string[]>;
-  /** Callback when plugin profile selection changes / 插件画像选择变化回调 */
+
   onPluginProfilesChange?: (pluginName: string, profileKeys: string[]) => void;
-  /**
-   * 紧凑模式：去双层卡片与重复标题，仅保留一行工具栏 + 原生滚动列表
-   * Compact: drop the nested cards/titles, keep one toolbar row + native scroll list
-   */
+
   compact?: boolean;
-  /** 隐藏镜像源选择（集群向导中已在配置步统一设置）/ Hide mirror picker when configured centrally */
+
   hideMirror?: boolean;
 }
 
@@ -107,10 +92,8 @@ export function PluginSelectStep({
     [],
   );
 
-  // Fetch available plugins / 获取可用插件
   const {plugins, loading, error} = useAvailablePlugins(version, mirror);
 
-  // Filter and search plugins / 过滤和搜索插件
   const filteredPlugins = useMemo(() => {
     let result = plugins;
     if (searchQuery.trim()) {
@@ -126,7 +109,6 @@ export function PluginSelectStep({
     return result;
   }, [plugins, searchQuery]);
 
-  // Render plugin card / 渲染插件卡片
   const renderPluginCard = (plugin: Plugin) => {
     const isSelected = selectedPlugins.includes(plugin.name);
     const selectedProfileKeys = getSelectedProfileKeys(plugin.name);
@@ -139,8 +121,7 @@ export function PluginSelectStep({
       if (nextSelected) {
         onPluginsChange([...selectedPlugins, plugin.name]);
         if (profileMissing) {
-          // 需选场景时直接定位到官方依赖/场景 Tab，一步勾选无需手动切 Tab。
-          // Jump straight to the dependencies/profiles tab when scenario selection is required.
+
           setDetailInitialTab('dependencies');
           setDetailPlugin(plugin);
           toast.info(t('plugin.selectScenarioFirst'));
@@ -162,7 +143,7 @@ export function PluginSelectStep({
         )}
         onClick={handleToggle}
       >
-        {/* Checkbox / 复选框 */}
+
         <Checkbox
           checked={isSelected}
           onCheckedChange={() => handleToggle()}
@@ -171,7 +152,6 @@ export function PluginSelectStep({
           className='mt-1'
         />
 
-        {/* Plugin info / 插件信息 */}
         <div className='flex-1 min-w-0'>
           <div className='mb-1 flex items-center gap-2'>
             <span className='font-medium text-sm truncate'>
@@ -191,7 +171,7 @@ export function PluginSelectStep({
             </NeutralChip>
             {selectedProfileKeys.length > 0 && (
               <SoftChip tone='blue' className='tabular-nums'>
-                <Layers3 className='h-3 w-3' aria-hidden />
+                <Layers3 className='size-3.5' aria-hidden />
                 {t('plugin.selectedProfiles')}: {selectedProfileKeys.length}
               </SoftChip>
             )}
@@ -207,7 +187,6 @@ export function PluginSelectStep({
           )}
         </div>
 
-        {/* Info button / 信息按钮 */}
         <Button
           variant='ghost'
           size='sm'
@@ -304,8 +283,6 @@ export function PluginSelectStep({
     />
   ) : null;
 
-  // 紧凑布局：一行工具栏 + 充满剩余高度的原生滚动列表
-  // Compact: single toolbar row + native scroll list filling the rest
   if (compact) {
     return (
       <div className='h-full min-h-0 flex flex-col gap-3'>
@@ -320,7 +297,7 @@ export function PluginSelectStep({
           </div>
           {mirrorSelect}
           <NeutralChip className='shrink-0 font-mono tabular-nums'>
-            <CheckCircle2 className='h-3 w-3' aria-hidden />
+            <CircleCheck className='size-3.5' aria-hidden />
             {t('cluster.wizard.pluginsSelectedCount', {
               count: selectedPlugins.length,
             })}
@@ -334,7 +311,7 @@ export function PluginSelectStep({
 
   return (
     <div className='space-y-4'>
-      {/* Header / 头部 */}
+
       <div className='space-y-3'>
         <div className='flex items-center justify-between'>
           <h3 className='text-sm font-semibold flex items-center gap-2'>
@@ -342,12 +319,11 @@ export function PluginSelectStep({
             {t('installer.pluginSelection')}
           </h3>
           <NeutralChip className='font-mono tabular-nums'>
-            <CheckCircle2 className='h-3 w-3' aria-hidden />
+            <CircleCheck className='size-3.5' aria-hidden />
             {selectedPlugins.length} {t('plugin.selectedCount')}
           </NeutralChip>
         </div>
 
-        {/* Search and mirror selection / 搜索与镜像源选择 */}
         <div className='flex flex-col gap-4 lg:flex-row lg:items-end'>
           <div className='relative flex-1'>
             <SearchField
@@ -361,7 +337,6 @@ export function PluginSelectStep({
         </div>
       </div>
 
-      {/* Plugin list / 插件列表 */}
       {listBody}
 
       {detailDialog}

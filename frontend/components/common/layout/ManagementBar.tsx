@@ -21,23 +21,13 @@ import {useState, useEffect, useMemo, useCallback, memo} from 'react';
 import {useTranslations} from 'next-intl';
 import {usePathname} from 'next/navigation';
 import {FloatingDock} from '@/components/ui/floating-dock';
+import {BarChart3, Check, Github} from 'lucide-react';
 import {
-  BarChartIcon,
-  LogOutIcon,
-  Globe,
-  Check,
-  GithubIcon,
-  ArrowUpCircle,
-} from 'lucide-react';
-import {
-  AnimatedBellRingIcon,
-  AnimatedBugPlayIcon,
-  AnimatedLayersIcon,
-  AnimatedPackageIcon,
-  AnimatedScrollTextIcon,
+  AnimatedArrowUpCircleIcon,
+  AnimatedGlobeIcon as Globe,
+  AnimatedLogOutIcon,
   AnimatedUserIcon,
-  AnimatedUsersIcon,
-} from '@/components/icons/animated-icons';
+} from '@/components/icons/animated';
 import {useThemeUtils} from '@/hooks/use-theme-utils';
 import {useAuth} from '@/hooks/use-auth';
 import {useOnboardingOptional} from '@/components/common/onboarding/OnboardingContext';
@@ -65,7 +55,7 @@ import {Avatar, AvatarFallback, AvatarImage} from '@/components/ui/avatar';
 import {TrustLevel} from '@/lib/services/core';
 import {useLocale, locales, localeNames, Locale} from '@/lib/i18n';
 import services from '@/lib/services';
-import {STXMark} from '@/components/icons/logo';
+import {MODULE_ICONS} from '@/components/icons/semantic';
 import {
   FOLLOW_BROWSER_TIMEZONE,
   getBrowserTimezone,
@@ -79,15 +69,23 @@ const IconOptions = {
   className: 'size-[78%]',
 } as const;
 
-const StaticIcons = {
+const DashboardIcon = MODULE_ICONS.dashboard.animatedIcon;
+const WorkbenchIcon = MODULE_ICONS.workbench.animatedIcon;
+const ClustersIcon = MODULE_ICONS.clusters.animatedIcon;
+const PackagesIcon = MODULE_ICONS.packages.animatedIcon;
+const MonitoringIcon = MODULE_ICONS.monitoring.animatedIcon;
+const AuditIcon = MODULE_ICONS.audit.animatedIcon;
+const UsersIcon = MODULE_ICONS.users.animatedIcon;
+
+const DockIcons = {
   user: <AnimatedUserIcon {...IconOptions} />,
-  users: <AnimatedUsersIcon {...IconOptions} />,
-  layers: <AnimatedLayersIcon {...IconOptions} />,
-  scrollText: <AnimatedScrollTextIcon {...IconOptions} />,
-  package: <AnimatedPackageIcon {...IconOptions} />,
-  workbench: <AnimatedBugPlayIcon {...IconOptions} />,
-  dashboard: <STXMark className='size-full object-contain' />,
-  monitoring: <AnimatedBellRingIcon {...IconOptions} />,
+  users: <UsersIcon {...IconOptions} />,
+  layers: <ClustersIcon {...IconOptions} />,
+  scrollText: <AuditIcon {...IconOptions} />,
+  package: <PackagesIcon {...IconOptions} />,
+  workbench: <WorkbenchIcon {...IconOptions} />,
+  dashboard: <DashboardIcon className='size-full object-contain' />,
+  monitoring: <MonitoringIcon {...IconOptions} />,
   divider: <div />,
 };
 
@@ -378,7 +376,7 @@ export const ProfileButton = memo(() => {
                     size='sm'
                     className='shrink-0'
                   >
-                    <LogOutIcon className='w-4 h-4 mr-1' />
+                    <AnimatedLogOutIcon className='w-4 h-4 mr-1' />
                     {t('logout')}
                   </Button>
                 </div>
@@ -390,7 +388,7 @@ export const ProfileButton = memo(() => {
                     {t('communityScore')}
                   </h4>
                   <div className='text-lg font-bold text-primary flex items-center gap-2'>
-                    <BarChartIcon className='h-4 w-4 text-primary' />
+                    <BarChart3 className='h-4 w-4 text-primary' />
                     <CountingNumber
                       number={user.score || 0}
                       fromNumber={0}
@@ -490,7 +488,7 @@ export const ProfileButton = memo(() => {
                     <span className='text-sm'>
                       {localeNames[loc as Locale]}
                     </span>
-                    {languageDraft === loc && <Check className='h-3 w-3' />}
+                    {languageDraft === loc && <Check className='size-3.5' />}
                   </button>
                 ))}
               </div>
@@ -609,7 +607,7 @@ export const ProfileButton = memo(() => {
                 className='flex items-center gap-3 p-2 rounded-md hover:bg-muted/50 transition-colors group'
               >
                 <div className='flex items-center justify-center w-8 h-8 rounded-md bg-orange-500/10 group-hover:bg-orange-500/20 transition-colors'>
-                  <GithubIcon className='h-4 w-4 text-orange-600' />
+                  <Github className='h-4 w-4 text-orange-600' />
                 </div>
                 <span className='text-sm font-medium'>
                   {t('seatunnelRepo')}
@@ -622,7 +620,7 @@ export const ProfileButton = memo(() => {
                 className='flex items-center gap-3 p-2 rounded-md hover:bg-muted/50 transition-colors group'
               >
                 <div className='flex items-center justify-center w-8 h-8 rounded-md bg-blue-500/10 group-hover:bg-blue-500/20 transition-colors'>
-                  <GithubIcon className='h-4 w-4 text-blue-600' />
+                  <Github className='h-4 w-4 text-blue-600' />
                 </div>
                 <span className='text-sm font-medium'>{t('stxRepo')}</span>
               </Link>
@@ -671,7 +669,7 @@ export const ProfileButton = memo(() => {
                           disabled={!user.is_admin}
                           onClick={handleCheckUpdate}
                         >
-                          <ArrowUpCircle className='h-4 w-4 mr-1.5' />
+                          <AnimatedArrowUpCircleIcon className='h-4 w-4 mr-1.5' />
                           {t('checkUpdate')}
                         </Button>
                       </div>
@@ -727,42 +725,42 @@ export function ManagementBar() {
 
     items.push({
       title: tDock('dashboard'),
-      icon: StaticIcons.dashboard,
+      icon: DockIcons.dashboard,
       href: '/dashboard',
       isActive: isRouteActive('/dashboard'),
     });
 
     items.push({
       title: tDock('workbench'),
-      icon: StaticIcons.workbench,
+      icon: DockIcons.workbench,
       href: '/workbench',
       isActive: isRouteActive('/workbench'),
     });
 
     items.push({
       title: tDock('hostsAndClusters'),
-      icon: StaticIcons.layers,
+      icon: DockIcons.layers,
       href: '/clusters',
       isActive: isRouteActive('/clusters') || isRouteActive('/hosts'),
     });
 
     items.push({
       title: tDock('packagesAndPlugins'),
-      icon: StaticIcons.package,
+      icon: DockIcons.package,
       href: '/packages',
       isActive: isRouteActive('/packages') || isRouteActive('/plugins'),
     });
 
     items.push({
       title: tDock('alertsAndDiagnostics'),
-      icon: StaticIcons.monitoring,
+      icon: DockIcons.monitoring,
       href: '/monitoring',
       isActive: isRouteActive('/monitoring') || isRouteActive('/diagnostics'),
     });
 
     items.push({
       title: tDock('auditLogs'),
-      icon: StaticIcons.scrollText,
+      icon: DockIcons.scrollText,
       href: '/audit-logs',
       isActive: isRouteActive('/audit-logs'),
     });
@@ -770,7 +768,7 @@ export function ManagementBar() {
     if (user?.is_admin) {
       items.push({
         title: tDock('systemManagement'),
-        icon: StaticIcons.users,
+        icon: DockIcons.users,
         href: '/admin/users',
         isActive: isRouteActive('/admin/users'),
       });
@@ -778,12 +776,12 @@ export function ManagementBar() {
 
     items.push({
       title: 'divider',
-      icon: StaticIcons.divider,
+      icon: DockIcons.divider,
     });
 
     items.push({
       title: tDock('profile'),
-      icon: StaticIcons.user,
+      icon: DockIcons.user,
       customComponent: <ProfileButton />,
     });
 

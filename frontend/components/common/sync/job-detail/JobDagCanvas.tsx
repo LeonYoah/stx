@@ -38,7 +38,8 @@ import {
   type Node,
   type NodeProps,
 } from '@xyflow/react';
-import {Copy, Table2} from 'lucide-react';
+import {Table2} from 'lucide-react';
+import {AnimatedCopyIcon as Copy} from '@/components/icons/animated';
 import {useTheme} from 'next-themes';
 import {useTranslations} from 'next-intl';
 import {TruncatedText} from '@/components/common/layout';
@@ -65,9 +66,6 @@ import {OperatorIcon, operatorAccent} from './operator-style';
 
 export type DagMode = 'plan' | 'runtime';
 
-// 节点固定尺寸（同 Flink 固定宽），布局只取决于结构；长表名靠中间省略 + 悬停 + 复制 + 抽屉完整展示。
-// Fixed node size (Flink also uses a fixed width) so layout depends only on structure; long table names rely on middle
-// ellipsis, hover, copy and the drawer for the full value.
 export const NODE_WIDTH = 260;
 const NODE_HEIGHT: Record<DagMode, number> = {plan: 86, runtime: 138};
 const TABLE_LABEL_CHARS = 30;
@@ -93,10 +91,6 @@ interface OperatorEdgeData extends Record<string, unknown> {
 type OperatorNodeType = Node<OperatorNodeData, 'operator'>;
 type OperatorEdgeType = Edge<OperatorEdgeData, 'operator'>;
 
-/**
- * 卡片里的迷你进度条：忙碌度用 Flink 的蓝→红混色，被反压用与连线相同的分档色。
- * Mini bar inside the card: busyness uses Flink's blue→red blend, backpressure the same tiers as the edges.
- */
 function HealthBar({label, value, color, hint}: {label: string; value?: number; color?: string; hint: string}) {
   const ratio = typeof value === 'number' && Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : null;
   return (
@@ -112,18 +106,11 @@ function HealthBar({label, value, color, hint}: {label: string; value?: number; 
   );
 }
 
-/**
- * 算子卡片：类型只靠小图标和一行灰色元信息表达；卡片统一铺浅色底，运行中按 Flink 规则让边框与底色随负载连续混色。
- * Operator card: the type is conveyed only by a small icon and a muted meta line; every card gets a light tinted fill,
- * and in runtime mode the border and fill blend continuously with load following Flink's rules.
- */
 const OperatorNode = memo(function OperatorNode({data}: NodeProps<OperatorNodeType>) {
   const t = useTranslations('workbenchStudio.jobDetail');
   const {vertex, mode, stats, busy, backpressured, selected, dimmed, theme} = data;
   const runtime = mode === 'runtime';
-  // 所有节点都铺同一色相的浅色底（同 Flink），运行模式下按忙碌度 / 被反压程度连续变化，编辑器预览保持默认蓝。
-  // Every node gets the same light hue (like Flink); in runtime mode it shifts continuously with busyness /
-  // backpressure, while the editor preview keeps the default blue.
+
   const surface = nodeSurface(runtime ? busy : undefined, runtime ? backpressured : undefined, theme);
   const firstTable = vertex.tablePaths[0];
   const moreTables = vertex.tablePaths.length - 1;
@@ -143,7 +130,7 @@ const OperatorNode = memo(function OperatorNode({data}: NodeProps<OperatorNodeTy
       <Handle type='target' position={Position.Left} isConnectable={false} className='!size-1.5 !border-0 !bg-muted-foreground/40' />
       <div className='flex flex-col gap-1 px-3 pt-2.5'>
         <div className='flex items-center gap-1.5 font-mono text-[10px] text-muted-foreground'>
-          <OperatorIcon type={vertex.type} className='size-3' />
+          <OperatorIcon type={vertex.type} className='size-3.5' />
           <span className='truncate uppercase tracking-wide'>{vertex.metricPrefix ?? vertex.type}</span>
           <span className='text-muted-foreground/50'>·</span>
           <span>#{vertex.vertexId}</span>
@@ -156,7 +143,7 @@ const OperatorNode = memo(function OperatorNode({data}: NodeProps<OperatorNodeTy
           className='text-[13px] font-semibold leading-5'
         />
         <div className='flex h-4 min-w-0 items-center gap-1 text-[11px] text-muted-foreground'>
-          <Table2 className='size-3 shrink-0' />
+          <Table2 className='size-3.5 shrink-0' />
           {firstTable ? (
             <>
               <TruncatedText
@@ -185,7 +172,7 @@ const OperatorNode = memo(function OperatorNode({data}: NodeProps<OperatorNodeTy
                   copyText(firstTable, t('copied'));
                 }}
               >
-                <Copy className='size-3' />
+                <Copy className='size-3.5' />
               </button>
             </>
           ) : (
@@ -201,7 +188,7 @@ const OperatorNode = memo(function OperatorNode({data}: NodeProps<OperatorNodeTy
           </div>
           <div className='flex items-center gap-3'>
             <HealthBar label='Busy' value={busy} color={nodeColors(busy, undefined)?.border} hint={t('busyMaxHint')} />
-            {/* Sink 没有下游，不存在被反压，只显示忙碌度。/ Sinks have no downstream, so they cannot be backpressured. */}
+
             {!isSink ? (
               <HealthBar label='BP' value={backpressured} color={backpressureStroke(backpressured)} hint={t('backpressuredMaxHint')} />
             ) : null}
@@ -266,9 +253,6 @@ function JobDagCanvasInner({graph, mode, metricIndex, overlay, selectedVertexId,
   const nodeHeight = NODE_HEIGHT[mode];
   const layoutKey = `${structureKey(graph)}|${mode}`;
 
-  // 布局只依赖结构签名：指标与实时数据刷新不会触发 dagre 重排（同 Flink updateNode 只改数据）。
-  // Layout depends only on the structure signature: metric and realtime refreshes never rerun dagre (like Flink's
-  // updateNode, which only changes data).
   const positions = useMemo(
     () => layoutDag(graph, {width: NODE_WIDTH, height: nodeHeight}),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -337,11 +321,6 @@ function JobDagCanvasInner({graph, mode, metricIndex, overlay, selectedVertexId,
     [graph.edges, mode, overlay, selectedVertexId],
   );
 
-  // 结构变化后重新适应视图；选中节点时把它和上下游一起适配进视口（同 Flink focusNode 高亮相邻节点），取消选中时恢复全图。
-  // 抽屉开合会改变画布宽度，React Flow 通过 ResizeObserver 异步拿到新尺寸，所以稍等再适配。
-  // Refit after structural changes; on selection fit the node together with its upstream and downstream (like Flink's
-  // focusNode highlighting neighbors), and restore the full view on deselection. Opening or closing the drawer changes
-  // the canvas width, which React Flow learns asynchronously through a ResizeObserver, so the fit waits briefly.
   const FIT_DELAY_MS = 80;
   const firstFit = useRef(true);
   useEffect(() => {
@@ -392,11 +371,6 @@ function JobDagCanvasInner({graph, mode, metricIndex, overlay, selectedVertexId,
   );
 }
 
-/**
- * Flink 风格作业拓扑画布：dagre 左→右布局、只读节点、运行模式按忙碌度 / 被反压程度混色并在连线上标背压。
- * Flink-style job topology canvas: dagre left-to-right layout, read-only nodes, and in runtime mode node colors blended
- * by busyness / backpressure plus backpressure labels on edges.
- */
 export default function JobDagCanvas(props: JobDagCanvasProps) {
   return (
     <ReactFlowProvider>

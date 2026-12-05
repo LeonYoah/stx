@@ -17,14 +17,6 @@
 
 'use client';
 
-/**
- * Command Table Component
- * 命令表格组件
- *
- * Displays a table of command logs with actions for viewing details.
- * 显示命令日志表格，支持查看详情操作。
- */
-
 import {useTranslations} from 'next-intl';
 import {Button} from '@/components/ui/button';
 import {Badge} from '@/components/ui/badge';
@@ -44,7 +36,7 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from '@/components/ui/tooltip';
-import {Eye} from 'lucide-react';
+import {AnimatedEyeIcon as Eye} from '@/components/icons/animated';
 import {CommandLogInfo, CommandStatus} from '@/lib/services/audit/types';
 import {formatDateTimeTz} from '@/lib/timezone';
 
@@ -60,10 +52,6 @@ interface CommandTableProps {
   onViewDetail: (command: CommandLogInfo) => void;
 }
 
-/**
- * Get status badge variant
- * 获取状态徽章变体
- */
 function getStatusBadgeVariant(
   status: CommandStatus,
 ): 'default' | 'secondary' | 'destructive' | 'outline' {
@@ -83,11 +71,6 @@ function getStatusBadgeVariant(
   }
 }
 
-
-/**
- * Format duration between two dates
- * 格式化两个日期之间的时长
- */
 function formatDuration(
   startedAt: string | null,
   finishedAt: string | null,
@@ -106,10 +89,6 @@ function formatDuration(
   return `${hours}h ${remainingMinutes}m`;
 }
 
-/**
- * Command Table Component
- * 命令表格组件
- */
 export function CommandTable({
   commands,
   loading,
@@ -216,7 +195,6 @@ export function CommandTable({
         </Table>
         </div>
 
-        {/* 底部分页栏 / Table Footer Pagination */}
         <div className='border-t bg-muted/10 px-4 py-2.5 mt-auto'>
           <Pagination
             currentPage={currentPage}

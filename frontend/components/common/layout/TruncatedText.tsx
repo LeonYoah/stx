@@ -26,7 +26,8 @@ import {
   type ReactNode,
 } from 'react';
 import {useTranslations} from 'next-intl';
-import {Check, Copy} from 'lucide-react';
+import {Check} from 'lucide-react';
+import {AnimatedCopyIcon as Copy} from '@/components/icons/animated';
 import {toast} from '@/lib/toast';
 import {cn} from '@/lib/utils';
 import {
@@ -129,9 +130,9 @@ function CopyTextButton({value}: {value: string}) {
       )}
     >
       {copied ? (
-        <Check className='size-3 text-emerald-500' aria-hidden />
+        <Check className='size-3.5 text-emerald-500' aria-hidden />
       ) : (
-        <Copy className='size-3' aria-hidden />
+        <Copy className='size-3.5' aria-hidden />
       )}
     </button>
   );

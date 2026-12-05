@@ -19,7 +19,10 @@
 
 import {useCallback, useEffect, useMemo, useState} from 'react';
 import {useTranslations} from 'next-intl';
-import {FileText, RotateCw} from 'lucide-react';
+import {
+  AnimatedFileTextIcon as FileText,
+  AnimatedRefreshCwIcon as RefreshCw,
+} from '@/components/icons/animated';
 import {Button} from '@/components/arc/button/button';
 import {CopyButton} from '@/components/arc/copy-button/copy-button';
 import {Dialog, DialogContent} from '@/components/arc/dialog/dialog';
@@ -390,7 +393,7 @@ export function K8sNodesPanel({clusterId, cluster, readOnly = false, refreshTrig
                         disabled={operating}
                         onClick={() => setDeletePodConfirm(pod.name)}
                       >
-                        <RotateCw className='size-3.5' aria-hidden />
+                        <RefreshCw className='size-3.5' aria-hidden />
                       </Button>
                     ) : null}
                   </div>

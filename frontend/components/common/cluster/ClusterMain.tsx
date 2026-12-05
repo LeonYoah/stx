@@ -28,23 +28,23 @@ import {
 import {usePathname, useRouter, useSearchParams} from 'next/navigation';
 import {useTranslations} from 'next-intl';
 import {LayoutGroup, motion} from 'motion/react';
+import {ChevronDown} from 'lucide-react';
 import {
-  Activity,
-  ArrowUpRight,
-  ChevronDown,
-  Layers,
-  LayoutGrid,
-  List,
-  MoreHorizontal,
-  Pencil,
-  Play,
-  Plus,
-  RefreshCw,
-  RotateCcw,
-  Server,
-  Square,
-  Trash2,
-} from 'lucide-react';
+  AnimatedActivityIcon as Activity,
+  AnimatedArrowUpRightIcon as ArrowUpRight,
+  AnimatedLayersIcon as Layers,
+  AnimatedLayoutGridIcon,
+  AnimatedMoreHorizontalIcon as MoreHorizontal,
+  AnimatedPencilIcon as Pencil,
+  AnimatedPlayIcon as Play,
+  AnimatedPlusIcon as Plus,
+  AnimatedRefreshCwIcon as RefreshCw,
+  AnimatedRotateCcwIcon as RotateCcw,
+  AnimatedServerIcon as Server,
+  AnimatedSquareIcon as Square,
+  AnimatedTable2Icon,
+  AnimatedTrash2Icon as Trash2,
+} from '@/components/icons/animated';
 import {Button} from '@/components/arc/button/button';
 import {Checkbox} from '@/components/arc/checkbox/checkbox';
 import {
@@ -894,7 +894,7 @@ export function ClusterMain() {
       data-testid='cluster-main-page'
     >
       <WorkspaceHeader
-        icon={<Layers />}
+        iconKey='clusters'
         title={t('cluster.title')}
         subtitle={t('cluster.description')}
         tabs={
@@ -905,13 +905,13 @@ export function ClusterMain() {
                 key: 'clusters',
                 label: t('cluster.title'),
                 href: '/clusters',
-                icon: <Layers className='size-3.5' />,
+                iconKey: 'clusters',
               },
               {
                 key: 'hosts',
                 label: t('host.title'),
                 href: '/hosts',
-                icon: <Server className='size-3.5' />,
+                iconKey: 'hosts',
               },
             ]}
             activeKey='clusters'
@@ -1090,12 +1090,12 @@ export function ClusterMain() {
             options={[
               {
                 value: 'list',
-                icon: List,
+                icon: AnimatedTable2Icon,
                 ariaLabel: t('cluster.list.viewList'),
               },
               {
                 value: 'grid',
-                icon: LayoutGrid,
+                icon: AnimatedLayoutGridIcon,
                 ariaLabel: t('cluster.list.viewGrid'),
               },
             ]}

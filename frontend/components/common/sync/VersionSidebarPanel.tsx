@@ -18,11 +18,11 @@
 'use client';
 
 import {useTranslations} from 'next-intl';
-import {GitCommit, HelpCircle} from 'lucide-react';
+import {CircleHelp, GitCommit} from 'lucide-react';
 import {
   AnimatedMoreHorizontalIcon as MoreHorizontal,
   AnimatedTrash2Icon as Trash2,
-} from '@/components/icons/animated-icons';
+} from '@/components/icons/animated';
 import {Badge} from '@/components/ui/badge';
 import {Button} from '@/components/ui/button';
 import {
@@ -75,8 +75,7 @@ export function VersionSidebarPanel({
   }
   return (
     <div className='space-y-3 min-w-0 w-full'>
-      {/* 版本总览卡片 */}
-      {/* Version summary card */}
+
       <div className='rounded-lg border border-border/60 bg-muted/10 p-3'>
         <div className='flex items-center justify-between gap-2'>
           <div>
@@ -89,7 +88,7 @@ export function VersionSidebarPanel({
                     className='text-muted-foreground/60 hover:text-foreground'
                     aria-label={t('versionManagementDesc')}
                   >
-                    <HelpCircle className='size-3' />
+                    <CircleHelp className='size-3.5' />
                   </button>
                 </TooltipTrigger>
                 <TooltipContent
@@ -112,7 +111,7 @@ export function VersionSidebarPanel({
                 className='h-6 gap-1 px-2 text-[11px]'
                 onClick={onPublish}
               >
-                <GitCommit className='size-3 text-primary' />
+                <GitCommit className='size-3.5 text-primary' />
                 <span>{t('publishNewVersion')}</span>
               </Button>
             ) : null}
@@ -123,8 +122,6 @@ export function VersionSidebarPanel({
         </div>
       </div>
 
-      {/* 版本列表卡片 */}
-      {/* Version items list */}
       <div className='space-y-2'>
         {versions.length > 0 ? (
           versions.map((version) => {
@@ -162,8 +159,6 @@ export function VersionSidebarPanel({
                   {formatDateTimeTz(version.created_at)}
                 </div>
 
-                {/* 操作按键组 */}
-                {/* Actions button group */}
                 <div className='flex items-center justify-between gap-1 pt-2 border-t border-border/40'>
                   <div className='flex items-center gap-1'>
                     <Button

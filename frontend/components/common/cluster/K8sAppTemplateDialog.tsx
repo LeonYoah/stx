@@ -20,14 +20,14 @@
 import {useCallback, useEffect, useId, useMemo, useRef, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {
-  AlertTriangle,
-  CheckCircle2,
   ChevronDown,
   ChevronRight,
-  ExternalLink,
+  CircleCheck,
+  CircleX,
   ShieldCheck,
-  XCircle,
+  TriangleAlert,
 } from 'lucide-react';
+import {AnimatedExternalLinkIcon as ExternalLink} from '@/components/icons/animated';
 import {Alert} from '@/components/arc/alert/alert';
 import {Button} from '@/components/arc/button/button';
 import {Checkbox} from '@/components/arc/checkbox/checkbox';
@@ -1807,11 +1807,11 @@ export function K8sAppTemplateDialog({
                                 className='flex items-start gap-2 leading-relaxed'
                               >
                                 {!item.passed || item.level === 'error' ? (
-                                  <XCircle className='mt-0.5 size-3.5 shrink-0 text-destructive' />
+                                  <CircleX className='mt-0.5 size-3.5 shrink-0 text-destructive' />
                                 ) : item.level === 'warning' ? (
-                                  <AlertTriangle className='mt-0.5 size-3.5 shrink-0 text-amber-500 dark:text-amber-400' />
+                                  <TriangleAlert className='mt-0.5 size-3.5 shrink-0 text-amber-500 dark:text-amber-400' />
                                 ) : (
-                                  <CheckCircle2 className='mt-0.5 size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400' />
+                                  <CircleCheck className='mt-0.5 size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400' />
                                 )}
                                 <span className='min-w-0 flex-1 text-foreground'>
                                   {item.message}
@@ -1859,11 +1859,11 @@ export function K8sAppTemplateDialog({
                                       className='flex items-start gap-2 leading-relaxed'
                                     >
                                       {!item.passed || item.level === 'error' ? (
-                                        <XCircle className='mt-0.5 size-3.5 shrink-0 text-destructive' />
+                                        <CircleX className='mt-0.5 size-3.5 shrink-0 text-destructive' />
                                       ) : item.level === 'warning' ? (
-                                        <AlertTriangle className='mt-0.5 size-3.5 shrink-0 text-amber-500 dark:text-amber-400' />
+                                        <TriangleAlert className='mt-0.5 size-3.5 shrink-0 text-amber-500 dark:text-amber-400' />
                                       ) : (
-                                        <CheckCircle2 className='mt-0.5 size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400' />
+                                        <CircleCheck className='mt-0.5 size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400' />
                                       )}
                                       <span className='min-w-0 flex-1 text-foreground'>
                                         {item.message}
@@ -1872,7 +1872,7 @@ export function K8sAppTemplateDialog({
                                   ))
                                 ) : (
                                   <div className='flex items-start gap-2 leading-relaxed'>
-                                    <CheckCircle2 className='mt-0.5 size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400' />
+                                    <CircleCheck className='mt-0.5 size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400' />
                                     <span className='min-w-0 flex-1 text-foreground'>
                                       {t('cluster.k8s.appPrecheckControlPlaneReady')}
                                     </span>
@@ -1939,11 +1939,11 @@ export function K8sAppTemplateDialog({
                                       className='flex items-start gap-2 leading-relaxed'
                                     >
                                       {!item.passed || item.level === 'error' ? (
-                                        <XCircle className='mt-0.5 size-3.5 shrink-0 text-destructive' />
+                                        <CircleX className='mt-0.5 size-3.5 shrink-0 text-destructive' />
                                       ) : item.level === 'warning' ? (
-                                        <AlertTriangle className='mt-0.5 size-3.5 shrink-0 text-amber-500 dark:text-amber-400' />
+                                        <TriangleAlert className='mt-0.5 size-3.5 shrink-0 text-amber-500 dark:text-amber-400' />
                                       ) : (
-                                        <CheckCircle2 className='mt-0.5 size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400' />
+                                        <CircleCheck className='mt-0.5 size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400' />
                                       )}
                                       <span className='min-w-0 flex-1 text-foreground'>
                                         {item.message}
@@ -1952,7 +1952,7 @@ export function K8sAppTemplateDialog({
                                   ))
                                 ) : (
                                   <div className='flex items-start gap-2 leading-relaxed'>
-                                    <CheckCircle2 className='mt-0.5 size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400' />
+                                    <CircleCheck className='mt-0.5 size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400' />
                                     <span className='min-w-0 flex-1 text-foreground'>
                                       {t('cluster.k8s.appPrecheckEngineReady')}
                                     </span>
@@ -2034,7 +2034,7 @@ export function K8sAppTemplateDialog({
                                       >
                                         {t('cluster.k8s.appPrecheckHostDetailLink')}
                                         <ExternalLink
-                                          className='size-3'
+                                          className='size-3.5'
                                           aria-hidden
                                         />
                                       </Button>

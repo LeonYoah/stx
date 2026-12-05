@@ -27,7 +27,8 @@ import {
 } from 'react';
 import {usePathname, useRouter, useSearchParams} from 'next/navigation';
 import {useLocale, useTranslations} from 'next-intl';
-import {ArrowDownWideNarrow, Check, LayoutGrid, List, Undo2} from 'lucide-react';
+import {ArrowDownWideNarrow, Check, Undo2} from 'lucide-react';
+import {AnimatedLayoutGridIcon, AnimatedTable2Icon} from '@/components/icons/animated';
 import {LayoutGroup, motion} from 'motion/react';
 import {Alert} from '@/components/arc/alert/alert';
 import {SeverityChip} from '../status-chips';
@@ -710,12 +711,12 @@ export function RulesPanel({
                 options={[
                   {
                     value: 'list',
-                    icon: List,
+                    icon: AnimatedTable2Icon,
                     ariaLabel: t('viewList'),
                   },
                   {
                     value: 'grid',
-                    icon: LayoutGrid,
+                    icon: AnimatedLayoutGridIcon,
                     ariaLabel: t('viewGrid'),
                   },
                 ]}

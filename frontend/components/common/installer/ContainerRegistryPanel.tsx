@@ -26,7 +26,13 @@ import {
   type KeyboardEvent,
 } from 'react';
 import {useTranslations} from 'next-intl';
-import {Container, Loader2, MoreHorizontal, Pencil, PlugZap, Trash2} from 'lucide-react';
+import {Container, Loader2} from 'lucide-react';
+import {
+  AnimatedMoreHorizontalIcon as MoreHorizontal,
+  AnimatedPencilIcon as Pencil,
+  AnimatedPlugZapIcon as PlugZap,
+  AnimatedTrash2Icon as Trash2,
+} from '@/components/icons/animated';
 import {useAuth} from '@/hooks/use-auth';
 import {ActionButton} from '@/components/arc/action-button/action-button';
 import {Button} from '@/components/arc/button/button';
@@ -82,13 +88,6 @@ type PendingEditTransition =
   | {type: 'close'}
   | {type: 'switch'; row: ContainerRegistry; origin?: HTMLElement | null};
 
-// ContainerRegistryPanel 镜像仓库管理面板：TableCard + DetailHost（#178 零间距联动、
-// 行浮起凹圆角、名称飞入与 J/K 切换）、居中 Dialog 注册、默认镜像名配置、未保存拦截与
-// docker.io 锁定、BatchBar + AlertDialog 批量删除及管理员门控。
-// ContainerRegistryPanel manages container registries with TableCard + DetailHost (#178
-// zero-gap linked motion, active row lift with concave corners, name fly-in, and J/K nav),
-// a centered create Dialog, optional default repository path, dirty-close guard + locked
-// docker.io host, BatchBar + AlertDialog bulk deletion, and admin capability gating.
 export function ContainerRegistryPanel() {
   const t = useTranslations('packages.registry');
   const tCommon = useTranslations('common');
@@ -99,7 +98,6 @@ export function ContainerRegistryPanel() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  // 新建弹窗状态 / Create dialog state
   const [createOpen, setCreateOpen] = useState(false);
   const [createHost, setCreateHost] = useState('');
   const [createDefaultRepo, setCreateDefaultRepo] = useState('');
@@ -109,7 +107,6 @@ export function ContainerRegistryPanel() {
   const [createError, setCreateError] = useState<string | null>(null);
   const [createProbeResult, setCreateProbeResult] = useState<{ok: boolean; text: string} | null>(null);
 
-  // 右侧编辑常驻栏状态 / Edit DetailHost rail state
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editHost, setEditHost] = useState('');
   const [editDefaultRepo, setEditDefaultRepo] = useState('');
@@ -121,7 +118,6 @@ export function ContainerRegistryPanel() {
   const [pendingTransition, setPendingTransition] = useState<PendingEditTransition | null>(null);
   const flyOriginRef = useRef<HTMLElement | null>(null);
 
-  // 多选批量删除状态 / Selection & batch delete state
   const pageIds = useMemo(() => items.map((row) => row.id), [items]);
   const {
     ids: selectedIds,
@@ -134,7 +130,6 @@ export function ContainerRegistryPanel() {
   const [batchConfirmOpen, setBatchConfirmOpen] = useState(false);
   const [batchDeleting, setBatchDeleting] = useState(false);
 
-  // 行内操作状态（单行探测中集合 + 单行删除确认弹窗）/ Row action state (probing set + single delete confirm)
   const [testingIds, setTestingIds] = useState<Set<number>>(() => new Set());
   const [deleteTarget, setDeleteTarget] = useState<ContainerRegistry | null>(null);
   const [deletingSingle, setDeletingSingle] = useState(false);
@@ -167,8 +162,7 @@ export function ContainerRegistryPanel() {
 
   const applyEditRow = useCallback(
     (row: ContainerRegistry, origin?: HTMLElement | null) => {
-      // 仅点击/回车打开或切换不同行时写入 flyOrigin；J/K 与 ↑↓ 导航不触发飞入。
-      // Only record flyOrigin on click/Enter for a different row; J/K and arrow nav skip fly-in.
+
       if (origin && editingId !== row.id) {
         flyOriginRef.current = origin;
       } else {
@@ -178,8 +172,7 @@ export function ContainerRegistryPanel() {
       setEditHost(row.host);
       setEditDefaultRepo(row.default_repo || '');
       setEditUsername(row.username || '');
-      // 密码永不出库；留空保持既有密文。
-      // Stored passwords never leave the backend; an empty field keeps the secret.
+
       setEditPassword('');
       setEditError(null);
       setEditProbeResult(null);

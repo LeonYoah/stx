@@ -19,7 +19,7 @@
 
 import {useCallback, useEffect, useMemo, useState, type CSSProperties, type ReactNode} from 'react';
 import {useTranslations} from 'next-intl';
-import {Activity} from 'lucide-react';
+import {AnimatedActivityIcon as Activity} from '@/components/icons/animated';
 import {BarChart} from '@/components/arc/bar-chart/bar-chart';
 import {BrushChart} from '@/components/arc/brush-chart/brush-chart';
 import {DonutChart} from '@/components/arc/donut-chart/donut-chart';

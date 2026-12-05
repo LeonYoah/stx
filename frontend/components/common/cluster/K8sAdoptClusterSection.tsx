@@ -19,13 +19,8 @@
 
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {useTranslations} from 'next-intl';
-import {
-  ChevronDown,
-  ChevronRight,
-  Cloud,
-  Search,
-  SlidersHorizontal,
-} from 'lucide-react';
+import {ChevronDown, ChevronRight, Cloud, Search} from 'lucide-react';
+import {AnimatedSlidersHorizontalIcon as SlidersHorizontal} from '@/components/icons/animated';
 import {Alert} from '@/components/arc/alert/alert';
 import {Button} from '@/components/arc/button/button';
 import {EmptyState} from '@/components/arc/empty-state/empty-state';

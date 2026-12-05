@@ -24,7 +24,7 @@ import {
   AnimatedEyeIcon as Eye,
   AnimatedPlusIcon as Plus,
   AnimatedSparklesIcon as Sparkles,
-} from '@/components/icons/animated-icons';
+} from '@/components/icons/animated';
 import {Badge} from '@/components/ui/badge';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
@@ -56,23 +56,18 @@ function itemKey(item: SyncCuratedTemplateView) {
   return `${item.origin}-${item.builtin_id || item.id}-${item.name}`;
 }
 
-/**
- * 精选模板插入面板：列表在上可选预览，确认后再插入。
- * Curated insert panel: list on top with preview, insert after confirm.
- */
 export function CuratedTemplatesPanel({
   onInsert,
   clusterId,
   refreshToken = 0,
 }: {
   onInsert: (item: SyncCuratedTemplateView) => void;
-  /** 有集群时用 render 预览（含低版本 plugin IO 改写） / Use render for preview when cluster is set */
+
   clusterId?: string;
   refreshToken?: number;
 }) {
   const t = useTranslations('workbenchStudio');
-  // 来源枚举走 i18n，未知值降级原值（与 CuratedTemplatesManagePanel 一致）
-  // Origin enum goes through i18n, unknown values fall back to the raw value (same as CuratedTemplatesManagePanel)
+
   const getOriginLabel = (orig: string) => {
     if (orig === 'builtin') {
       return t('curatedOriginBuiltin');
@@ -134,8 +129,6 @@ export function CuratedTemplatesPanel({
     [items, selectedKey],
   );
 
-  // 选中后立刻展示正文；有集群再走 render 做版本改写预览
-  // Show content immediately on select; render with cluster for legacy rewrite preview
   useEffect(() => {
     if (!selected) {
       setPreview('');
@@ -177,8 +170,6 @@ export function CuratedTemplatesPanel({
     };
   }, [selected, clusterId]);
 
-  // 列表刷新后若当前选中项消失则清空
-  // Clear selection when it disappears after list refresh
   useEffect(() => {
     if (selectedKey && !items.some((item) => itemKey(item) === selectedKey)) {
       setSelectedKey(null);
@@ -274,19 +265,15 @@ export function CuratedTemplatesPanel({
         </div>
       )}
 
-      {/* 预览区：选中后展示 HOCON */}
-      {/* Preview pane: show HOCON after selection */}
       <div className='rounded-md border border-border/60 bg-background/70 overflow-hidden'>
         <div className='flex items-center justify-between gap-2 border-b border-border/40 px-2.5 py-1.5'>
           <div className='flex items-center gap-1.5 text-[10px] uppercase tracking-wide text-muted-foreground'>
-            <Eye className='size-3' />
+            <Eye className='size-3.5' />
             <span>{t('curatedPreview')}</span>
             {previewLoading ? (
-              <Loader2 className='size-3 animate-spin' />
+              <Loader2 className='size-3.5 animate-spin' />
             ) : null}
           </div>
-          {/* 预览操作区：复制脚本与插入编辑器 */}
-          {/* Preview action toolbar: copy script and insert into editor */}
           <div className='flex items-center gap-1'>
             <CopyButton
               value={preview || ''}
@@ -295,8 +282,6 @@ export function CuratedTemplatesPanel({
               disabled={!selected || !preview}
               className='h-6 min-h-0 px-1.5 text-[11px]'
             />
-            {/* 「插入」旁提示：修改模板请到「模板管理」；禁用时也能触发，故外包 span */}
-            {/* Hint next to Insert: edit templates in Template Manage; wrapped in a span so it also fires while disabled */}
             <Tooltip>
               <TooltipTrigger asChild>
                 <span className='inline-flex' tabIndex={selected ? -1 : 0}>
@@ -314,7 +299,7 @@ export function CuratedTemplatesPanel({
                       }
                     }}
                   >
-                    <Plus className='size-3 mr-1' />
+                    <Plus className='size-3.5 mr-1' />
                     {t('curatedInsert')}
                   </Button>
                 </span>

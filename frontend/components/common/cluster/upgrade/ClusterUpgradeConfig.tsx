@@ -21,14 +21,8 @@ import {type ReactNode, useEffect, useMemo, useState} from 'react';
 import {useRouter} from 'next/navigation';
 import {useTranslations} from 'next-intl';
 import {toast} from '@/lib/toast';
-import {
-  AlertTriangle,
-  ArrowLeft,
-  CheckCircle2,
-  FileDiff,
-  Merge,
-  Save,
-} from 'lucide-react';
+import {ArrowLeft, CircleCheck, FileDiff, Merge, TriangleAlert} from 'lucide-react';
+import {AnimatedSaveIcon as Save} from '@/components/icons/animated';
 import {Alert as ArcAlert} from '@/components/arc/alert/alert';
 import {Button} from '@/components/arc/button/button';
 import {Badge} from '@/components/arc/badge/badge';
@@ -106,9 +100,9 @@ export function ClusterUpgradeConfig({clusterId}: ClusterUpgradeConfigProps) {
   const [unifyDialogOpen, setUnifyDialogOpen] = useState(false);
   const [creatingPlan, setCreatingPlan] = useState(false);
   const [highlightedRowId, setHighlightedRowId] = useState<string | null>(null);
-  // session 同步水合完成前显示骨架 / Skeleton until session hydrate finishes
+
   const [hydrated, setHydrated] = useState(false);
-  // 生成计划被阻断时展示的预检查问题 / Blocking precheck issues after createPlan fails
+
   const [blockedIssues, setBlockedIssues] = useState<BlockingIssue[]>([]);
 
   useEffect(() => {
@@ -131,7 +125,7 @@ export function ClusterUpgradeConfig({clusterId}: ClusterUpgradeConfigProps) {
       ) || initialPlan.files[0];
     setSelectedConfigType(initialFile?.config_type || '');
     setSelectedFileKey(initialFile ? getMergeFileKey(initialFile) : '');
-    // 恢复上次 createPlan 阻断时写入 session 的 issues / Restore issues from last blocked createPlan
+
     const sessionIssues = (session.precheck.issues || []).filter(
       (issue) => issue.blocking,
     );
@@ -210,7 +204,7 @@ export function ClusterUpgradeConfig({clusterId}: ClusterUpgradeConfigProps) {
   );
 
   const unresolvedCount = mergePlan?.conflict_count || 0;
-  // 有未处理差异时不能生成计划 / Plan creation is blocked while differences remain unresolved
+
   const createPlanBlockedReason =
     unresolvedCount > 0 ? t('createPlanBlockedHint') : null;
 
@@ -557,8 +551,7 @@ export function ClusterUpgradeConfig({clusterId}: ClusterUpgradeConfigProps) {
               <ArrowLeft className='size-3.5' aria-hidden />
               {t('backToPrepare')}
             </Button>
-            {/* 只渲染一个 Button：有未处理差异时用 aria-disabled + Tooltip，状态变化不重新挂载 */}
-            {/* A single Button: aria-disabled + tooltip while differences remain, never remounted */}
+
             <DisabledReasonTooltip reason={createPlanBlockedReason}>
               <Button
                 size='sm'
@@ -591,7 +584,7 @@ export function ClusterUpgradeConfig({clusterId}: ClusterUpgradeConfigProps) {
           <div className='flex flex-wrap items-start justify-between gap-3 pb-3'>
             <div className='space-y-0.5'>
               <h2 className='flex items-center gap-2 text-sm font-semibold text-foreground'>
-                <AlertTriangle className='size-4 text-amber-600' aria-hidden />
+                <TriangleAlert className='size-4 text-amber-600' aria-hidden />
                 {t('planBlockedIssuesTitle')}
               </h2>
               <p className='text-xs text-muted-foreground'>
@@ -639,8 +632,6 @@ export function ClusterUpgradeConfig({clusterId}: ClusterUpgradeConfigProps) {
         }
       />
 
-      {/* 文件 Tab 与三栏合并器收敛到同一张通栏单层扁平画布，以 0.5px 细线分隔 */}
-      {/* File tabs and 3-column merge editor unified in one full-width flat single-layer surface */}
       <section className='overflow-hidden rounded-(--radius-panel) border border-(--border) bg-card'>
         <div className='space-y-3 px-5 py-4'>
           <div className='flex flex-wrap items-center justify-between gap-2'>
@@ -718,7 +709,7 @@ export function ClusterUpgradeConfig({clusterId}: ClusterUpgradeConfigProps) {
                           {t('variantCountBadge', {count: variants.length})}
                         </Badge>
                       ) : null}
-                      {/* 冲突文件用红色数字角标，无冲突用状态文案 / Conflict count badge vs status label */}
+
                       {totalConflicts > 0 ? (
                         <Badge
                           tone='danger'
@@ -801,7 +792,7 @@ export function ClusterUpgradeConfig({clusterId}: ClusterUpgradeConfigProps) {
             {selectedFileSummary &&
             selectedFileSummary.state !== 'manual_pending' ? (
               <div className='flex items-center gap-2 border-b-[0.5px] border-border/80 bg-emerald-500/5 px-5 py-2.5 text-xs font-medium text-emerald-700 dark:text-emerald-300'>
-                <CheckCircle2 className='size-3.5 shrink-0' aria-hidden />
+                <CircleCheck className='size-3.5 shrink-0' aria-hidden />
                 <span>{t(selectedFileSummary.titleKey)}</span>
               </div>
             ) : null}

@@ -19,7 +19,11 @@
 
 import {useRouter} from 'next/navigation';
 import {useTranslations} from 'next-intl';
-import {Activity, ArrowUpRight, Bug} from 'lucide-react';
+import {Bug} from 'lucide-react';
+import {
+  AnimatedActivityIcon as Activity,
+  AnimatedArrowUpRightIcon as ArrowUpRight,
+} from '@/components/icons/animated';
 import {motion} from 'motion/react';
 import {Badge} from '@/components/arc/badge/badge';
 import {Button} from '@/components/arc/button/button';

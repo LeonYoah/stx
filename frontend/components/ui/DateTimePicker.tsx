@@ -20,7 +20,8 @@
 import {useState, useEffect} from 'react';
 import {format} from 'date-fns';
 import {zhCN} from 'date-fns/locale';
-import {CalendarIcon, Clock} from 'lucide-react';
+import {Calendar as CalendarGlyph} from 'lucide-react';
+import {AnimatedClock3Icon as Clock3} from '@/components/icons/animated';
 import {Button} from '@/components/ui/button';
 import {Calendar} from '@/components/ui/calendar';
 import {Label} from '@/components/ui/label';
@@ -133,7 +134,7 @@ export function DateTimePicker({
             )}
             disabled={disabled}
           >
-            <CalendarIcon className='mr-2 h-4 w-4' />
+            <CalendarGlyph className='mr-2 h-4 w-4' />
             {selectedDate ? (
               format(selectedDate, 'yyyy年MM月dd日 HH:mm:ss', {locale: zhCN})
             ) : (
@@ -166,7 +167,7 @@ export function DateTimePicker({
             <div className='flex flex-col p-3 gap-3 '>
               <div className='flex items-center justify-between'>
                 <div className='flex items-center gap-2'>
-                  <Clock className='h-3 w-3' />
+                  <Clock3 className='size-3.5' />
                   <span className='text-xs font-medium'>选择时间</span>
                 </div>
                 <Button

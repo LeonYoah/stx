@@ -19,14 +19,13 @@
 
 import {useCallback, useEffect, useMemo, useState} from 'react';
 import {useTranslations} from 'next-intl';
-import {RefreshCw} from 'lucide-react';
+import {AnimatedRefreshCwIcon as RefreshCw} from '@/components/icons/animated';
 import {
   Tabs,
   TabsContent,
   TabsList,
   TabsTrigger,
 } from '@/components/arc/tabs/tabs';
-import {STXMark} from '@/components/icons/logo';
 import {WorkspaceHeader} from '@/components/common/layout';
 import {ArcDateRangePicker} from '@/components/common/layout/ArcDateRangePicker';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
@@ -162,8 +161,7 @@ export function HomeDashboard() {
   return (
     <div className='flex flex-col gap-4 pb-28' data-testid='home-dashboard'>
       <WorkspaceHeader
-        icon={<STXMark className='size-8 object-contain' />}
-        iconTint={false}
+        iconKey='dashboard'
         title={t('title')}
         actions={
           <div className='flex flex-wrap items-center gap-2'>

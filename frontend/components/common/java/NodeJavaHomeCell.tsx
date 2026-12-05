@@ -24,7 +24,6 @@ import {Loader2} from 'lucide-react';
 import {TruncatedText} from '@/components/common/layout';
 import {cn} from '@/lib/utils';
 
-/** Per-node JDK runtime fetch state for AC7 / 节点 JDK 运行时拉取状态（AC7） */
 export type NodeJavaRuntimeView =
   | {status: 'loading'}
   | {
@@ -36,17 +35,13 @@ export type NodeJavaRuntimeView =
   | {status: 'error'};
 
 interface NodeJavaHomeCellProps {
-  /** Configured path; empty means auto detection / 配置路径，空表示自动探测 */
+
   configuredJavaHome?: string;
   runtime?: NodeJavaRuntimeView;
   className?: string;
   'data-testid'?: string;
 }
 
-/**
- * Show configured JDK path plus fetched version (AC7). Path always renders; version failure never blocks.
- * 显示配置的 JDK 路径与拉取到的版本（AC7）。路径始终展示；版本失败不阻塞页面。
- */
 export function NodeJavaHomeCell({
   configuredJavaHome,
   runtime,
@@ -63,7 +58,7 @@ export function NodeJavaHomeCell({
   if (!runtime || runtime.status === 'loading') {
     versionLine = (
       <span className='inline-flex items-center gap-1 text-muted-foreground'>
-        <Loader2 className='h-3 w-3 animate-spin' />
+        <Loader2 className='size-3.5 animate-spin' />
         {t('javaHome.versionLoading')}
       </span>
     );

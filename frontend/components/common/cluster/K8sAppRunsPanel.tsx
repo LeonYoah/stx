@@ -20,7 +20,7 @@
 import {useCallback, useEffect, useState} from 'react';
 import Link from 'next/link';
 import {useTranslations} from 'next-intl';
-import {RefreshCw} from 'lucide-react';
+import {AnimatedRefreshCwIcon as RefreshCw} from '@/components/icons/animated';
 import {Button} from '@/components/arc/button/button';
 import {EmptyState} from '@/components/arc/empty-state/empty-state';
 import {SoftChip, TableCard, TruncatedText} from '@/components/common/layout';

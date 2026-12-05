@@ -40,20 +40,15 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
+import {ArrowRight, Ban, BookOpen, FolderOpen, Layers3, Search} from 'lucide-react';
 import {
-  Ban,
-  BookOpen,
-  Download,
-  ExternalLink,
-  FolderOpen,
-  Layers3,
-  Package,
-  RefreshCw,
-  RotateCcw,
-  Search,
-  Sparkles,
-  ArrowRight,
-} from 'lucide-react';
+  AnimatedDownloadIcon as Download,
+  AnimatedExternalLinkIcon as ExternalLink,
+  AnimatedPackageIcon as Package,
+  AnimatedRefreshCwIcon as RefreshCw,
+  AnimatedRotateCcwIcon as RotateCcw,
+  AnimatedSparklesIcon as Sparkles,
+} from '@/components/icons/animated';
 import type {
   OfficialDependenciesResponse,
   Plugin,

@@ -157,7 +157,7 @@ export default function JobTopology({mode, jobDag, metrics, jobId, realtimeEnabl
             className='flex h-2 shrink-0 cursor-row-resize items-center justify-center border-y border-border/60 bg-muted/30 hover:bg-muted'
             onPointerDown={onResizeStart}
           >
-            <GripHorizontal className='size-3 text-muted-foreground' />
+            <GripHorizontal className='size-3.5 text-muted-foreground' />
           </div>
           <div className='min-h-0 flex-1 overflow-hidden'>
             <OperatorList

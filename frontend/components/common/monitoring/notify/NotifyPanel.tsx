@@ -17,17 +17,9 @@
 
 'use client';
 
-/**
- * Notify panel: default notification as a settings group (four label/control
- * rows, save in the group head) plus the channel list following the shared
- * list-page layout (search + type filter + table + detail rail / drawer).
- * 通知面板：默认通知 = 设置分组（渠道/接收人/冷却/恢复通知 四行，左标签右控件，
- * 保存在分组标题行右侧）；渠道列表按列表页版式（搜索 + 类型筛选 + 表格 +
- * 常驻详情栏 / 抽屉），行内测试与启用开关，删除收敛进详情抽屉。
- */
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {useTranslations} from 'next-intl';
-import {Plus} from 'lucide-react';
+import {AnimatedPlusIcon as Plus} from '@/components/icons/animated';
 import {NeutralChip, SoftChip, TruncatedText} from '@/components/common/layout';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import {Button} from '@/components/arc/button/button';
@@ -73,16 +65,14 @@ export function NotifyPanel() {
     send_recovery: true,
   });
   const [configured, setConfigured] = useState(false);
-  // 最近一次从服务端拿到的默认通知快照，用于脏判断；未配置时保存钮不常亮。
-  // Last server-known defaults snapshot for dirty tracking so the save button
-  // is not permanently lit.
+
   const [savedDefaults, setSavedDefaults] = useState(defaults);
   const [channels, setChannels] = useState<NotificationChannel[]>([]);
   const [users, setUsers] = useState<NotificationRecipientUser[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [editKey, setEditKey] = useState<number | '__new__' | null>(null);
-  // 测试结果内联在渠道行上，不走 toast。Inline row-level test results.
+
   const [testing, setTesting] = useState<Set<number>>(new Set());
   const [testResult, setTestResult] = useState<
     Record<number, {ok: boolean; detail?: string}>
@@ -99,9 +89,7 @@ export function NotifyPanel() {
     number | '__new__' | 'close' | NotifyView | null
   >(null);
   const searchRef = useRef<HTMLInputElement>(null);
-  // 名称飞入来源行：仅点击/回车打开时写入，J/K、头部 ↑↓ 与深链不写。
-  // Fly-in origin row: written only on click/Enter open — never by J/K,
-  // header arrows or deep links.
+
   const flyOriginRef = useRef<HTMLElement | null>(null);
   useBeforeUnload(channelDirty && editKey !== null);
 
@@ -109,9 +97,6 @@ export function NotifyPanel() {
   const drawerOpen = editKey !== null && editKey !== '__new__';
   const drawerChannel = useDrawerItem(editingChannel);
 
-  // 表单有改动时（新建或编辑）关闭、切行、切视图都走未保存确认。
-  // Closing, switching rows, or switching views with a dirty form (new or
-  // existing channel) goes through the unsaved-changes confirmation.
   const requestEdit = useCallback(
     (key: number | '__new__' | null) => {
       if (key === editKey) {
@@ -139,9 +124,6 @@ export function NotifyPanel() {
     setEditKey(target && target !== 'close' ? target : null);
   }, [discardTarget]);
 
-  // 渠道编辑有脏表单时，切到投递记录视图同样走未保存确认；否则直接切换。
-  // Switching to the deliveries view with a dirty channel edit goes through the
-  // same unsaved-changes confirmation; otherwise the switch is immediate.
   const requestView = useCallback(
     (v: NotifyView) => {
       if (v === view) {
@@ -194,7 +176,6 @@ export function NotifyPanel() {
     });
   }, [load]);
 
-  // 「/」聚焦搜索。「/」 focuses the search field.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
@@ -356,7 +337,7 @@ export function NotifyPanel() {
     });
   }, [channels, typeFilter, query]);
   const [page, setPage] = useState(1);
-  // 筛选变化回第一页。Filters reset to page 1.
+
   useEffect(() => {
     setPage(1);
   }, [query, typeFilter]);
@@ -416,9 +397,7 @@ export function NotifyPanel() {
 
   return (
     <div className={layout.page} style={{overflowY: 'auto'}}>
-      {/* 默认通知：设置分组，保存在分组标题行右侧；首屏加载在分组内出骨架行。
-          Default notification as a settings group; save sits in the group head,
-          and the first load shows skeleton rows inside the group. */}
+
       <section className={styles.group}>
         <div className={styles.groupHead}>
           <span className={styles.groupTitle}>
@@ -517,7 +496,6 @@ export function NotifyPanel() {
         )}
       </section>
 
-      {/* 渠道 / Channels */}
       <section className={layout.sectionStack} style={{flex: 1, minHeight: 0}}>
         {view === 'deliveries' ? (
           <DeliveriesPanel
@@ -577,8 +555,7 @@ export function NotifyPanel() {
 
             <div className={layout.split}>
           <div className={layout.listCol} data-mcols='channels'>
-            {/* 唯一主卡片：骨架/错误/空态由 TableCard 统一承载（§4.4）。
-                Single main card; skeleton/error/empty states are owned by TableCard. */}
+
             <TableCard
               loading={loading}
               hasData={filtered.length > 0}
@@ -724,11 +701,6 @@ export function NotifyPanel() {
             </TableCard>
           </div>
 
-          {/* 编辑走常驻栏/抽屉；新建用居中 Arc 弹窗（创建型不用抽屉），同一
-              ChannelDrawerBody 承载两种容器；关闭与切换视图统一走脏表单拦截。
-              Editing uses the rail/drawer; creation is a centered Arc dialog.
-              Both containers host the same ChannelDrawerBody, and closing or
-              switching views goes through the dirty-form interception. */}
           {editKey === '__new__' ? (
             <Dialog open onOpenChange={(o) => !o && requestEdit(null)}>
               <DialogContent

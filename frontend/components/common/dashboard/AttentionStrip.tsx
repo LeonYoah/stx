@@ -19,19 +19,13 @@
 
 import Link from 'next/link';
 import {useFormatter, useTranslations} from 'next-intl';
-import {AlertTriangle, CircleAlert} from 'lucide-react';
+import {TriangleAlert, CircleAlert} from 'lucide-react';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import type {HomeAttentionItem} from '@/lib/services/dashboard';
 import {cn} from '@/lib/utils';
 
 const MAX_ITEMS = 10;
 
-/**
- * 「需要处理」横条：合并作业失败、CDC 延迟、高背压与告警，严重在前；单行横向滚动，不撑高首屏。
- * 无权查看的作业只展示，不提供跳转。
- * The "needs attention" strip: job failures, CDC delay, high backpressure and alerts, critical first; one horizontally
- * scrolling row that never grows the first viewport. Jobs the user cannot view are display-only.
- */
 export function AttentionStrip({
   items,
   jobHref,
@@ -43,9 +37,6 @@ export function AttentionStrip({
   const format = useFormatter();
   const visible = items.slice(0, MAX_ITEMS);
 
-  // 无事项时退成无框单行文字：空横条留着边框会像一块没收起来的区域。
-  // With nothing pending the strip falls back to a borderless one-liner — a
-  // framed empty bar reads like a section that failed to collapse.
   if (visible.length === 0) {
     return (
       <p
@@ -66,7 +57,7 @@ export function AttentionStrip({
         {t('title')}
       </span>
       {visible.map((item, index) => {
-        const Icon = item.kind === 'job_failed' ? CircleAlert : AlertTriangle;
+        const Icon = item.kind === 'job_failed' ? CircleAlert : TriangleAlert;
         const detail =
           item.kind === 'cdc_delay' && item.value !== undefined
             ? `${format.number(item.value, {maximumFractionDigits: 1})}s`

@@ -20,15 +20,15 @@
 import {useMemo, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {
-  FileText,
-  Pencil,
-  Play,
-  Plus,
-  RotateCcw,
-  Server,
-  Square,
-  Trash2,
-} from 'lucide-react';
+  AnimatedFileTextIcon as FileText,
+  AnimatedPencilIcon as Pencil,
+  AnimatedPlayIcon as Play,
+  AnimatedPlusIcon as Plus,
+  AnimatedRotateCcwIcon as RotateCcw,
+  AnimatedServerIcon as Server,
+  AnimatedSquareIcon as Square,
+  AnimatedTrash2Icon as Trash2,
+} from '@/components/icons/animated';
 import {Alert} from '@/components/arc/alert/alert';
 import {Button} from '@/components/arc/button/button';
 import {Checkbox} from '@/components/arc/checkbox/checkbox';

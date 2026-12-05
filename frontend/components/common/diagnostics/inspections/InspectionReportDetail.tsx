@@ -20,11 +20,11 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {
-  Download,
-  ExternalLink,
-  FileText,
-  Package,
-} from 'lucide-react';
+  AnimatedDownloadIcon as Download,
+  AnimatedExternalLinkIcon as ExternalLink,
+  AnimatedFileTextIcon as FileText,
+  AnimatedPackageIcon as Package,
+} from '@/components/icons/animated';
 import {toast} from '@/lib/toast';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import {Button} from '@/components/arc/button/button';

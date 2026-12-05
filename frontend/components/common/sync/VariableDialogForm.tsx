@@ -17,24 +17,15 @@
 
 'use client';
 
-/**
- * Shared Arc form body for GlobalVariableDialog and CustomVariableDialog:
- * RadioCards for type selection, Arc Input for key/secret/description, and
- * Arc Button footer.
- * 全局变量与自定义变量弹窗共用的 Arc 表单体：RadioCards 类型选择、Arc Input 输入
- * 控件与 Arc Button 底栏。
- */
 import React from 'react';
 import {useTranslations} from 'next-intl';
+import {Code2, EyeOff, ShieldCheck} from 'lucide-react';
 import {
-  Code2,
-  Eye,
-  EyeOff,
-  FileText,
-  Lock,
-  ShieldCheck,
-  Sparkles,
-} from 'lucide-react';
+  AnimatedEyeIcon as Eye,
+  AnimatedFileTextIcon as FileText,
+  AnimatedLockIcon as Lock,
+  AnimatedSparklesIcon as Sparkles,
+} from '@/components/icons/animated';
 import {Button} from '@/components/arc/button/button';
 import {Input} from '@/components/arc/input/input';
 import {RadioCards} from '@/components/arc/radio-cards/radio-cards';
@@ -86,7 +77,7 @@ export function VariableDialogForm({
 
   return (
     <form onSubmit={onSubmit} className='space-y-4'>
-      {/* 变量类型选择卡片（Arc RadioCards） / Variable type selector (Arc RadioCards) */}
+
       <div className='space-y-2'>
         <Label className='text-xs font-medium text-foreground/90'>
           {t('variableType')}
@@ -115,7 +106,6 @@ export function VariableDialogForm({
         />
       </div>
 
-      {/* 变量键名输入 / Variable key input */}
       <div className='space-y-1.5'>
         <div className='flex items-center justify-between'>
           <Label
@@ -126,7 +116,7 @@ export function VariableDialogForm({
           </Label>
           {variableKey.trim() ? (
             <span className='inline-flex items-center gap-1 rounded bg-primary/10 px-1.5 py-0.5 font-mono text-[11px] text-primary/90'>
-              <Code2 className='size-3' />
+              <Code2 className='size-3.5' />
               {`{{${variableKey.trim()}}}`}
             </span>
           ) : null}
@@ -149,7 +139,6 @@ export function VariableDialogForm({
         </p>
       </div>
 
-      {/* 变量值输入及安全提示 / Variable value input & security notice */}
       <div className='space-y-1.5'>
         <div className='flex items-center gap-2'>
           <Label
@@ -173,8 +162,7 @@ export function VariableDialogForm({
         {valueType === 'secret' ? (
           <div className='space-y-2'>
             {isEditing ? (
-              // 编辑敏感凭据提示（留空保持原值，需常显）
-              // Secret editing notice banner (blank keeps the current value; stays visible)
+
               <div className='flex items-start gap-2 rounded-[var(--radius-control)] border border-amber-500/20 bg-amber-500/5 p-2.5 text-xs leading-relaxed text-amber-700 dark:text-amber-300/90'>
                 <ShieldCheck className='mt-0.5 size-4 shrink-0 text-amber-500' />
                 <div className='text-[11px]'>
@@ -229,7 +217,6 @@ export function VariableDialogForm({
         )}
       </div>
 
-      {/* 描述说明 / Description */}
       <Input
         id={descId}
         label={t('optionalDescription')}
@@ -239,11 +226,10 @@ export function VariableDialogForm({
         className='text-xs'
       />
 
-      {/* 语法引用预览底栏 / Syntax reference preview */}
       {variableKey.trim() ? (
         <div className='flex items-center justify-between rounded-[var(--radius-control)] border border-border/50 bg-muted/40 px-3 py-2 text-xs'>
           <span className='flex items-center gap-1 text-[11px] text-muted-foreground'>
-            <Sparkles className='size-3 text-amber-500' />
+            <Sparkles className='size-3.5 text-amber-500' />
             {t('syntaxPreview')}:
           </span>
           <code className='rounded border border-border/50 bg-background px-1.5 py-0.5 font-mono text-xs font-semibold text-primary'>

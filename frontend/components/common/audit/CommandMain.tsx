@@ -17,7 +17,6 @@
 
 'use client';
 
-
 import {RetentionToolbarButton} from '@/components/common/admin/retention/RetentionToolbarButton';
 import {useState, useEffect, useCallback} from 'react';
 import {useTranslations} from 'next-intl';
@@ -32,7 +31,10 @@ import {
 } from '@/components/ui/select';
 import {Separator} from '@/components/ui/separator';
 import {toast} from '@/lib/toast';
-import {Search, Terminal, RefreshCw} from 'lucide-react';
+import {Search} from 'lucide-react';
+import {
+  AnimatedRefreshCwIcon as RefreshCw,
+} from '@/components/icons/animated';
 import {motion} from 'motion/react';
 import {easeOut} from 'motion';
 import {WorkspaceHeader} from '@/components/common/layout';
@@ -59,7 +61,6 @@ export function CommandMain() {
   const [searchCommandId, setSearchCommandId] = useState('');
   const [filterStatus, setFilterStatus] = useState<string>('all');
   const [filterCommandType, setFilterCommandType] = useState<string>('all');
-
 
   const [isDetailOpen, setIsDetailOpen] = useState(false);
   const [selectedCommand, setSelectedCommand] = useState<CommandLogInfo | null>(
@@ -168,7 +169,7 @@ export function CommandMain() {
     >
       <motion.div variants={itemVariants}>
         <WorkspaceHeader
-          icon={<Terminal />}
+          iconKey='commands'
           title={t('audit.commandsTitle')}
           subtitle={t('audit.commandsDescription')}
           actions={

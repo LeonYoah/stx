@@ -48,18 +48,12 @@ import {Badge} from '@/components/ui/badge';
 import {Checkbox} from '@/components/ui/checkbox';
 import {cn} from '@/lib/utils';
 import {mapCheckpointNamespaceToImap} from '@/lib/runtime-storage-namespace';
+import {CircleCheck, Cloud, Database, HardDrive, Info, Loader2, TriangleAlert} from 'lucide-react';
 import {
-  Cloud,
-  HardDrive,
-  Server,
-  Layers,
-  Settings,
-  Database,
-  Loader2,
-  AlertTriangle,
-  CheckCircle2,
-  Info,
-} from 'lucide-react';
+  AnimatedLayersIcon as Layers,
+  AnimatedServerIcon as Server,
+  AnimatedSettingsIcon as Settings,
+} from '@/components/icons/animated';
 import type {
   InstallMode,
   MirrorSource,
@@ -930,7 +924,6 @@ export function ConfigStep({
           </CardContent>
         </Card>
 
-
         <Card>
           <CardHeader className='pb-3'>
             <div className='flex items-start justify-between gap-3'>
@@ -954,7 +947,7 @@ export function ConfigStep({
             {checkpointNeedsSharedWarning && (
               <div className='rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-900/40 dark:bg-amber-950/30 dark:text-amber-100'>
                 <div className='flex items-start gap-2'>
-                  <AlertTriangle className='mt-0.5 h-4 w-4 shrink-0' />
+                  <TriangleAlert className='mt-0.5 h-4 w-4 shrink-0' />
                   <div>
                     {t('installer.runtimeStorage.checkpointLocalWarning')}
                   </div>
@@ -1372,9 +1365,9 @@ export function ConfigStep({
               >
                 <div className='flex items-center gap-2 font-medium'>
                   {storageValidation.checkpoint.success ? (
-                    <CheckCircle2 className='h-4 w-4 text-green-600' />
+                    <CircleCheck className='h-4 w-4 text-green-600' />
                   ) : (
-                    <AlertTriangle className='h-4 w-4 text-amber-600' />
+                    <TriangleAlert className='h-4 w-4 text-amber-600' />
                   )}
                   <span>
                     {storageValidation.checkpoint.success
@@ -1445,7 +1438,7 @@ export function ConfigStep({
                   data-testid='install-imap-2313-workaround'
                 >
                   <div className='flex items-start gap-2'>
-                    <AlertTriangle className='mt-0.5 h-4 w-4 shrink-0' />
+                    <TriangleAlert className='mt-0.5 h-4 w-4 shrink-0' />
                     <div>
                       {t(
                         'cluster.runtimeStorage.imapCheckpointMonitorWorkaroundNotice',
@@ -1869,9 +1862,9 @@ export function ConfigStep({
                   >
                     <div className='flex items-center gap-2 font-medium'>
                       {storageValidation.imap.success ? (
-                        <CheckCircle2 className='h-4 w-4 text-green-600' />
+                        <CircleCheck className='h-4 w-4 text-green-600' />
                       ) : (
-                        <AlertTriangle className='h-4 w-4 text-amber-600' />
+                        <TriangleAlert className='h-4 w-4 text-amber-600' />
                       )}
                       <span>
                         {storageValidation.imap.success

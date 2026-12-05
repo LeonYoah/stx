@@ -19,19 +19,14 @@
 
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {useTranslations} from 'next-intl';
+import { Check, ChevronDown, CircleCheck, CircleX, Loader2} from 'lucide-react';
 import {
-  ArrowUpCircle,
-  Check,
-  CheckCircle2,
-  ChevronDown,
-  Clock,
-  History,
-  Loader2,
-  Package,
-  RefreshCw,
-  Upload,
-  XCircle,
-} from 'lucide-react';
+  AnimatedClock3Icon as Clock3,
+  AnimatedHistoryIcon as History,
+  AnimatedPackageIcon as Package,
+  AnimatedRefreshCwIcon as RefreshCw,
+  AnimatedUploadIcon as Upload,
+} from '@/components/icons/animated';
 import {WorkspaceHeader} from '@/components/common/layout/WorkspaceHeader';
 import {TableLoadingBar} from '@/components/common/layout/TableLoadingBar';
 import {Button} from '@/components/ui/button';
@@ -536,7 +531,7 @@ export function SystemUpgradeMain() {
       <TableLoadingBar loading={Boolean(refreshing || busy)} />
 
       <WorkspaceHeader
-        icon={<ArrowUpCircle className='h-5 w-5' />}
+        iconKey='selfUpgrade'
         title={t('title')}
         subtitle={t('subtitle')}
         actions={
@@ -631,7 +626,7 @@ export function SystemUpgradeMain() {
 
       {errorBanner ? (
         <div className='flex gap-3 rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2.5 text-sm'>
-          <XCircle className='h-4 w-4 text-destructive shrink-0 mt-0.5' />
+          <CircleX className='h-4 w-4 text-destructive shrink-0 mt-0.5' />
           <div>
             <div className='font-medium text-destructive'>{t('errorTitle')}</div>
             <div className='text-muted-foreground'>{errorBanner}</div>
@@ -856,11 +851,11 @@ export function SystemUpgradeMain() {
                   )}
                 >
                   {asset.status === 'ready' ? (
-                    <CheckCircle2 className='h-4 w-4 text-emerald-600' />
+                    <CircleCheck className='h-4 w-4 text-emerald-600' />
                   ) : asset.status === 'loading' ? (
                     <Loader2 className='h-4 w-4 animate-spin text-amber-600' />
                   ) : asset.status === 'failed' ? (
-                    <XCircle className='h-4 w-4 text-destructive' />
+                    <CircleX className='h-4 w-4 text-destructive' />
                   ) : (
                     <Package className='h-4 w-4 text-muted-foreground' />
                   )}
@@ -1096,7 +1091,7 @@ export function SystemUpgradeMain() {
 
                       <div className='flex items-center gap-2 ml-auto'>
                         <span className='text-xs text-muted-foreground flex items-center gap-1 tabular-nums'>
-                          <Clock className='h-3 w-3' />
+                          <Clock3 className='size-3.5' />
                           {durationSec}s
                         </span>
                         <span className='text-xs text-muted-foreground hidden sm:inline tabular-nums'>
@@ -1135,7 +1130,7 @@ export function SystemUpgradeMain() {
 
                     {(record.failure_step || record.failure_reason) ? (
                       <div className='rounded bg-destructive/10 border border-destructive/20 px-2.5 py-1.5 text-xs text-destructive flex items-start gap-1.5'>
-                        <XCircle className='h-3.5 w-3.5 shrink-0 mt-0.5' />
+                        <CircleX className='h-3.5 w-3.5 shrink-0 mt-0.5' />
                         <div>
                           <span className='font-semibold'>
                             {t('historyFailedStep')}: {record.failure_step}

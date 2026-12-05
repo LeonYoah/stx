@@ -30,7 +30,8 @@ import {
 } from '@/components/common/layout';
 import {DisabledReasonTooltip} from '@/components/common/DisabledReasonTooltip';
 import {motion, useReducedMotion} from 'motion/react';
-import {ChevronLeft, ChevronRight, X, PlayCircle, Layers} from 'lucide-react';
+import {ChevronLeft, ChevronRight, PlayCircle} from 'lucide-react';
+import {AnimatedLayersIcon as Layers, AnimatedXIcon as X} from '@/components/icons/animated';
 import {toast} from '@/lib/toast';
 import services from '@/lib/services';
 import {usePackages} from '@/hooks/use-installer';
@@ -377,7 +378,6 @@ export function ClusterDeployWizard({
       },
     }));
   }, [versionCapabilities]);
-
 
   const setHostJavaHome = useCallback(
     (hostId: number, javaHome: string, isAutoPrefill?: boolean) => {

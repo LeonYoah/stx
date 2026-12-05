@@ -20,7 +20,7 @@
 import {useCallback, useMemo, useState} from 'react';
 import type {ReactNode} from 'react';
 import {useTranslations} from 'next-intl';
-import {X} from 'lucide-react';
+import {AnimatedXIcon} from '@/components/icons/animated';
 import {cn} from '@/lib/utils';
 import {Button} from '@/components/arc/button/button';
 import layout from './list-detail.module.css';
@@ -142,7 +142,7 @@ export function BatchBar({
           aria-label={clearLabel ?? t('clearSelection')}
           onClick={onClear}
         >
-          <X className='size-4' aria-hidden />
+          <AnimatedXIcon className='size-4' aria-hidden />
         </Button>
       </div>
     </div>

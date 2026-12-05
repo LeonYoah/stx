@@ -18,12 +18,12 @@
 'use client';
 
 import {
-  CheckCircle2,
+  CircleCheck,
   ChevronDown,
   CircleAlert,
   CircleDashed,
   Loader2,
-  XCircle,
+  CircleX,
 } from 'lucide-react';
 import {useTranslations} from 'next-intl';
 import {Button} from '@/components/ui/button';
@@ -89,9 +89,9 @@ function NodeStatusIcon({tone}: {tone: NodeTone}) {
     case 'running':
       return <Loader2 className={cn(className, 'animate-spin')} />;
     case 'success':
-      return <CheckCircle2 className={className} />;
+      return <CircleCheck className={className} />;
     case 'failed':
-      return <XCircle className={className} />;
+      return <CircleX className={className} />;
     case 'warning':
       return <CircleAlert className={className} />;
     default:

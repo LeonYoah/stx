@@ -36,16 +36,7 @@ import {
 } from 'react';
 import {useTheme} from 'next-themes';
 import {toast} from '@/lib/toast';
-import {
-  Check,
-  ChevronRight,
-  Cpu,
-  Folder,
-  FileCode2,
-  Loader2,
-  HelpCircle,
-} from 'lucide-react';
-import './studio-chrome.css';
+import {Check, ChevronRight, CircleHelp, Cpu, FileCode2, Folder, Loader2} from 'lucide-react';
 import {
   AnimatedActivityIcon as Activity,
   AnimatedBracesIcon as CurlyBracketsIcon,
@@ -74,7 +65,8 @@ import {
   AnimatedShare2Icon as Share2,
   AnimatedSquareIcon as Square,
   AnimatedTagsIcon as Tags,
-} from '@/components/icons/animated-icons';
+} from '@/components/icons/animated';
+import './studio-chrome.css';
 import {Button as ArcButton} from '@/components/arc/button/button';
 import {
   ButtonGroup,
@@ -4903,7 +4895,7 @@ export function DataSyncStudio() {
                       <Tooltip>
                         <TooltipTrigger asChild>
                           <span className='inline-flex items-center gap-1 rounded-full bg-muted/60 px-2 py-0.5 text-[10px] font-normal text-muted-foreground'>
-                            <Eye className='size-2.5' />
+                            <Eye className='size-3.5' />
                             {t('readOnly')}
                           </span>
                         </TooltipTrigger>
@@ -5540,11 +5532,11 @@ export function DataSyncStudio() {
                     <span className='max-w-[120px] truncate hover:text-foreground transition-colors cursor-default'>
                       {segment}
                     </span>
-                    <ChevronRight className='size-3 shrink-0 text-muted-foreground/40' />
+                    <ChevronRight className='size-3.5 shrink-0 text-muted-foreground/40' />
                   </span>
                 ))}
                 <span className='flex items-center gap-1 font-medium text-foreground max-w-[180px] truncate'>
-                  <FileCode2 className='size-3 text-primary shrink-0' />
+                  <FileCode2 className='size-3.5 text-primary shrink-0' />
                   <span className='truncate'>
                     {activeTaskBreadcrumbs[activeTaskBreadcrumbs.length - 1]}
                   </span>
@@ -6367,7 +6359,7 @@ export function DataSyncStudio() {
                     className='text-muted-foreground/60 hover:text-foreground'
                     aria-label={t('helpLabel')}
                   >
-                    <HelpCircle className='size-3.5' />
+                    <CircleHelp className='size-3.5' />
                   </button>
                 </TooltipTrigger>
                 <TooltipContent

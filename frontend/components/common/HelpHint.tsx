@@ -15,10 +15,9 @@
  * limitations under the License.
  */
 
-
 'use client';
 
-import {HelpCircle} from 'lucide-react';
+import {CircleHelp} from 'lucide-react';
 import {useTranslations} from 'next-intl';
 
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
@@ -58,7 +57,7 @@ export function HelpHint({
             className,
           )}
         >
-          <HelpCircle className='size-3.5' />
+          <CircleHelp className='size-3.5' />
         </button>
       </TooltipTrigger>
       <TooltipContent

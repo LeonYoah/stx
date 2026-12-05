@@ -32,7 +32,12 @@ import {
 import { Separator } from '@/components/ui/separator';
 import { Badge } from '@/components/ui/badge';
 import { toast } from '@/lib/toast';
-import { RefreshCw, Settings, FileText, Server, Check, AlertTriangle } from 'lucide-react';
+import {Check, TriangleAlert} from 'lucide-react';
+import {
+  AnimatedFileTextIcon as FileText,
+  AnimatedRefreshCwIcon as RefreshCw,
+  AnimatedServerIcon as Server,
+} from '@/components/icons/animated';
 import {WorkspaceHeader} from '@/components/common/layout';
 import { motion } from 'motion/react';
 import services from '@/lib/services';
@@ -201,7 +206,7 @@ export function ConfigMain({ clusterId, clusterName }: ConfigMainProps) {
     >
       <motion.div variants={itemVariants}>
         <WorkspaceHeader
-          icon={<Settings />}
+          iconKey='config'
           title={t('config.title')}
           subtitle={
             clusterName ? t('config.clusterConfigDesc', { name: clusterName }) : t('config.desc')
@@ -357,12 +362,12 @@ export function ConfigMain({ clusterId, clusterName }: ConfigMainProps) {
                           <div className="flex items-center gap-2">
                             {config.match_template ? (
                               <Badge variant="outline" className="text-green-600">
-                                <Check className="h-3 w-3 mr-1" />
+                                <Check className="size-3.5 mr-1" />
                                 {t('config.matchTemplate')}
                               </Badge>
                             ) : (
                               <Badge variant="outline" className="text-yellow-600">
-                                <AlertTriangle className="h-3 w-3 mr-1" />
+                                <TriangleAlert className="size-3.5 mr-1" />
                                 {t('config.customized')}
                               </Badge>
                             )}

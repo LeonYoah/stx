@@ -19,7 +19,7 @@
 
 import * as React from 'react';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
-import {XIcon} from 'lucide-react';
+import {AnimatedXIcon as X} from '@/components/icons/animated';
 
 import {cn} from '@/lib/utils';
 
@@ -69,10 +69,7 @@ function DialogContent({
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean;
-  /**
-   * 遮罩层级覆盖：弹窗内再开弹窗（如长文放大）需与内容一起抬层时使用。
-   * Overlay class override: pair with content z-bump when a dialog opens inside another dialog.
-   */
+
   overlayClassName?: string;
 }) {
   return (
@@ -88,13 +85,12 @@ function DialogContent({
       >
         {children}
         {showCloseButton && (
-          // 固定点击区并把图标居中，避免 16px 裸 X 笔画偏位、发虚
-          // Fixed hit area with a centered icon so the bare 16px X does not sit off-center or look faint
+
           <DialogPrimitive.Close
             data-slot='dialog-close'
             className='absolute top-3.5 right-3.5 z-50 inline-flex size-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden disabled:pointer-events-none'
           >
-            <XIcon className='size-4' strokeWidth={1.75} />
+            <X className='size-4' strokeWidth={1.75} />
             <span className='sr-only'>Close</span>
           </DialogPrimitive.Close>
         )}
@@ -130,8 +126,7 @@ function DialogHeader({className, ...props}: React.ComponentProps<'div'>) {
   return (
     <div
       data-slot='dialog-header'
-      // pr-* 放在 className 之后，避免业务侧 px-* 覆盖关闭按钮预留位。
-      // Keep trailing pr-* so consumer px-* does not eat the close-button clearance.
+
       className={cn(
         'flex flex-col gap-2 text-center sm:text-left',
         className,

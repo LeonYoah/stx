@@ -27,7 +27,8 @@ import {
   type ReactNode,
 } from 'react';
 import {useTranslations} from 'next-intl';
-import {Check, ChevronDown, Plus, X} from 'lucide-react';
+import {Check, ChevronDown} from 'lucide-react';
+import {AnimatedPlusIcon as Plus, AnimatedXIcon as X} from '@/components/icons/animated';
 import {cn} from '@/lib/utils';
 
 export interface K8sResourceComboboxOption {
@@ -497,7 +498,7 @@ export function K8sResourceCombobox(props: K8sResourceComboboxProps) {
                       }}
                       className='inline-flex size-3.5 shrink-0 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:text-[var(--foreground)]'
                     >
-                      <X className='size-3' aria-hidden />
+                      <X className='size-3.5' aria-hidden />
                     </button>
                   ) : null}
                 </span>

@@ -51,20 +51,16 @@ import {
   supportsClusterRuntimeStorageQuery,
   supportsClusterWebUI,
 } from '@/lib/cluster-capabilities';
+import {ArrowLeft, Bug, Database, File, MonitorSmartphone} from 'lucide-react';
 import {
-  ArrowLeft,
-  Pencil,
-  Trash2,
-  RefreshCw,
-  Activity,
-  Bug,
-  File,
-  FileText,
-  MonitorSmartphone,
-  Database,
-  Layers,
-  MoreHorizontal,
-} from 'lucide-react';
+  AnimatedActivityIcon as Activity,
+  AnimatedFileTextIcon as FileText,
+  AnimatedLayersIcon as Layers,
+  AnimatedMoreHorizontalIcon as MoreHorizontal,
+  AnimatedPencilIcon as Pencil,
+  AnimatedRefreshCwIcon as RefreshCw,
+  AnimatedTrash2Icon as Trash2,
+} from '@/components/icons/animated';
 import {Tooltip} from '@/components/arc/tooltip/tooltip';
 import {
   ConfirmDialog,

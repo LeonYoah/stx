@@ -23,27 +23,27 @@ import {useCallback, useEffect, useMemo, useState, type ReactNode} from 'react';
 import {useLocale, useTranslations} from 'next-intl';
 import {jobWorkbenchHref} from './job-table/job-table-format';
 import {
-  Activity,
-  AlertTriangle,
   CheckCheck,
   ChevronRight,
-  Clock,
   Database,
   FileCode,
   HardDrive,
   Loader2,
   Minus,
-  Terminal,
+  TriangleAlert,
   Zap,
 } from 'lucide-react';
 import {
+  AnimatedActivityIcon as Activity,
+  AnimatedClock3Icon as Clock3,
   AnimatedEyeIcon as Eye,
   AnimatedLayersIcon as Layers,
   AnimatedPlusIcon as Plus,
   AnimatedRefreshCwIcon as RefreshCw,
   AnimatedRotateCcwIcon as RotateCcw,
   AnimatedSparklesIcon as Sparkles,
-} from '@/components/icons/animated-icons';
+  AnimatedTerminalIcon as Terminal,
+} from '@/components/icons/animated';
 import {Badge} from '@/components/ui/badge';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
@@ -552,7 +552,7 @@ export function CheckpointWorkspacePanel({
           <div className='max-w-md space-y-3 rounded-xl border border-dashed border-border/60 bg-muted/20 p-5 text-left'>
             <div className='flex items-center justify-between gap-2'>
               <span className='font-medium text-foreground text-sm flex items-center gap-1.5'>
-                <Clock className='size-4 text-muted-foreground' />
+                <Clock3 className='size-4 text-muted-foreground' />
                 {emptyTitleText}
               </span>
               <Button
@@ -872,9 +872,9 @@ export function CheckpointWorkspacePanel({
                           }
                         >
                           {inspectLoadingPath === matchedFile?.path ? (
-                            <Loader2 className='mr-1 size-3 animate-spin' />
+                            <Loader2 className='mr-1 size-3.5 animate-spin' />
                           ) : (
-                            <Eye className='mr-1 size-3 text-muted-foreground' />
+                            <Eye className='mr-1 size-3.5 text-muted-foreground' />
                           )}
                           {t('viewDetails')}
                         </Button>
@@ -976,8 +976,8 @@ export function CheckpointDetailsSummary({
       )}
     >
       <span className='inline-flex size-4 shrink-0 items-center justify-center rounded-sm border border-border/60 text-muted-foreground'>
-        <Plus className='size-3 group-open:hidden' />
-        <Minus className='hidden size-3 group-open:block' />
+        <Plus className='size-3.5 group-open:hidden' />
+        <Minus className='hidden size-3.5 group-open:block' />
       </span>
       <div className='min-w-0 flex-1'>{children}</div>
     </summary>
@@ -1200,7 +1200,7 @@ export function CheckpointInspectSourceHighlightsSection({
             className='h-6.5 gap-1 px-2 text-[11px] text-muted-foreground hover:text-foreground'
             onClick={onToggleManual}
           >
-            <RotateCcw className='size-3 text-muted-foreground' />
+            <RotateCcw className='size-3.5 text-muted-foreground' />
             <span>
               {reSpecifyLabel ||
                 (isManualOpen ? '收起配置' : '重新指定连接器')}
@@ -1216,7 +1216,7 @@ export function CheckpointInspectSourceHighlightsSection({
               return (
                 <div className='rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-700 dark:text-amber-300'>
                   <div className='flex items-start gap-2.5'>
-                    <AlertTriangle className='mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400' />
+                    <TriangleAlert className='mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400' />
                     <div className='min-w-0 flex-1 space-y-1.5'>
                       <div className='text-xs font-medium leading-relaxed'>
                         {friendly.summary}
@@ -1826,7 +1826,7 @@ export function CheckpointInspectOverviewSection({
         <details className='group text-xs'>
           <summary className='flex cursor-pointer list-none items-center gap-1 text-muted-foreground transition-colors hover:text-foreground'>
             <span>{t('rawDetails') || '更多元数据'}</span>
-            <ChevronRight className='size-3 transition-transform duration-200 group-open:rotate-90' />
+            <ChevronRight className='size-3.5 transition-transform duration-200 group-open:rotate-90' />
           </summary>
           <div className='mt-2.5 overflow-hidden rounded-md border border-border/50 bg-background'>
             <Table>
@@ -2311,13 +2311,13 @@ export function CheckpointInspectDialog({
             {renderCheckpointFieldValue('status', status)}
             <span className='ml-auto flex items-center gap-2'>
               <span className='inline-flex items-center gap-1.5 rounded-md border border-border/60 bg-background/80 px-2.5 py-1 text-xs font-normal text-muted-foreground shadow-xs'>
-                <Clock className='size-3 text-primary' />
+                <Clock3 className='size-3.5 text-primary' />
                 <span className='font-mono font-medium text-foreground'>
                   {duration}
                 </span>
               </span>
               <span className='inline-flex items-center gap-1.5 rounded-md border border-border/60 bg-background/80 px-2.5 py-1 text-xs font-normal text-muted-foreground shadow-xs'>
-                <HardDrive className='size-3 text-emerald-500' />
+                <HardDrive className='size-3.5 text-emerald-500' />
                 <span className='font-mono font-medium text-foreground'>
                   {stateSizeFormatted}
                 </span>

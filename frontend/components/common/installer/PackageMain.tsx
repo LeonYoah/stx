@@ -40,16 +40,13 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import {Card} from '@/components/ui/card';
+import {Cloud, HardDrive, PackageOpen} from 'lucide-react';
 import {
-  RefreshCw,
-  Package,
-  Puzzle,
-  Cloud,
-  HardDrive,
-  PackageOpen,
-  Download,
-  Trash2,
-} from 'lucide-react';
+  AnimatedDownloadIcon as Download,
+  AnimatedPackageIcon as Package,
+  AnimatedRefreshCwIcon as RefreshCw,
+  AnimatedTrash2Icon as Trash2,
+} from '@/components/icons/animated';
 import {useTranslations} from 'next-intl';
 import {
   WorkspaceHeader,
@@ -375,7 +372,7 @@ export function PackageMain() {
     >
       <motion.div variants={itemVariants}>
         <WorkspaceHeader
-          icon={<Package />}
+          iconKey='packages'
           title={t('installer.packageManagement')}
           subtitle={t('installer.packageManagementDesc')}
           tabs={
@@ -386,13 +383,13 @@ export function PackageMain() {
                   key: 'packages',
                   label: t('installer.packageManagement'),
                   href: '/packages',
-                  icon: <Package className='size-3.5' />,
+                  iconKey: 'packages',
                 },
                 {
                   key: 'plugins',
                   label: t('dock.pluginMarketplace'),
                   href: '/plugins',
-                  icon: <Puzzle className='size-3.5' />,
+                  iconKey: 'plugins',
                 },
               ]}
               activeKey='packages'
@@ -495,7 +492,7 @@ export function PackageMain() {
                       className='h-7 rounded-md px-2 text-xs text-muted-foreground hover:text-foreground'
                     >
                       <RefreshCw
-                        className={`mr-1 h-3 w-3 ${refreshingVersions ? 'animate-spin' : ''}`}
+                        className={`mr-1 size-3.5 ${refreshingVersions ? 'animate-spin' : ''}`}
                       />
                       {t('installer.refreshVersions')}
                     </Button>

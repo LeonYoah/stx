@@ -17,16 +17,13 @@
 
 'use client';
 
-/**
- * 错误组详情体：经验库置顶 + 元信息 + 样本摘要 + 近期事件 + 选中事件堆栈 +
- * 底部操作栏，常驻详情栏 / 抽屉形态共用（detailCol 结构由宿主给宽）。
- * Error group detail body: memory card + meta + sample summary + recent events +
- * selected-event stack + footer actions, shared by the persistent rail and the
- * drawer (the detailCol contract is width-adaptive).
- */
 import {useMemo, useState} from 'react';
 import {useTranslations} from 'next-intl';
-import {ArrowUpRight, FileCode, Lightbulb, Server} from 'lucide-react';
+import {FileCode, Lightbulb} from 'lucide-react';
+import {
+  AnimatedArrowUpRightIcon as ArrowUpRight,
+  AnimatedServerIcon as Server,
+} from '@/components/icons/animated';
 import {Button} from '@/components/arc/button/button';
 import {CopyButton} from '@/components/arc/copy-button/copy-button';
 import {Button as UIButton} from '@/components/ui/button';
@@ -52,18 +49,16 @@ import {
   resolveGroupClusterLabel,
 } from './error-utils';
 
-// 堆栈证据里把 ERROR 级日志行、"Caused by" 链与异常类行提亮，方便扫读。
-// Highlight ERROR-level log lines, "Caused by" chains, and exception class lines in stack evidence for scanability.
 const STACK_EVIDENCE_EMPHASIS =
   /\bERROR\b|\bCaused by\b|^[\w.$]+(?:Exception|Error|Throwable)\b/;
 
 export interface ErrorGroupDetailProps {
-  /** 保留的错误组（useDrawerItem 输出），深链时可能为空。Retained group (useDrawerItem output); may be null on deep links before the fetch resolves. */
+
   group: DiagnosticsErrorGroup | null;
   events: DiagnosticsErrorEvent[];
   loading: boolean;
   clusterOptions: DiagnosticsClusterOption[];
-  /** 经验库写后版本号，驱动命中重算。Bumped after a memory save so matches recompute. */
+
   memoriesVersion: number;
   onMemoriesChanged: () => void;
   onClose: () => void;
@@ -83,8 +78,6 @@ export function ErrorGroupDetail({
   const [selectedEventId, setSelectedEventId] = useState<number | null>(null);
   const [memoryDialogOpen, setMemoryDialogOpen] = useState(false);
 
-  // 命中方案依赖本地记忆存储 + 写后版本号，与旧面板同语义。
-  // Memory matching uses the local store plus the post-save version, as before.
   const matchedMemories = useMemo(() => {
     if (!group) {
       return [];
@@ -102,8 +95,6 @@ export function ErrorGroupDetail({
   const selectedEvent =
     events.find((item) => item.id === selectedEventId) ?? events[0];
 
-  // 整列都是空 job 时只剩占位符，直接收掉给来源列让位。
-  // An all-empty job column is pure placeholder; drop it so the source column gets the room.
   const hasJobIds = events.some((event) => Boolean(event.job_id));
 
   const clusterLabel = group
@@ -127,9 +118,6 @@ export function ErrorGroupDetail({
               onAddOrEdit={() => setMemoryDialogOpen(true)}
             />
 
-            {/* 元信息：频次 / 首末次 / 来源节点 / 归属集群（按 last_cluster_id 反查，
-                与当前筛选无关）。Meta: heat / first & last seen / origin node /
-                owning cluster (resolved from last_cluster_id, not the filter). */}
             <div className='rounded-lg border p-3.5 space-y-2 bg-muted/15'>
               <div className='font-semibold text-foreground flex items-center gap-1.5 text-xs'>
                 <Server className='h-3.5 w-3.5 text-primary' aria-hidden />
@@ -176,8 +164,6 @@ export function ErrorGroupDetail({
               </div>
             </div>
 
-            {/* 样本摘要 + 复制（CopyButton 自带失败态，无需手写 clipboard 调用）。
-                Sample summary + copy (CopyButton owns the failure state; no manual clipboard call). */}
             <div className='space-y-1.5'>
               <div className='font-semibold text-foreground flex items-center justify-between text-xs'>
                 <span>{t('summaryTitle')}</span>
@@ -194,7 +180,6 @@ export function ErrorGroupDetail({
               </div>
             </div>
 
-            {/* 近期事件样本，点击切换下方堆栈。Recent events; selecting swaps the stack below. */}
             <div className='space-y-2 pt-1 border-t'>
               <div className='flex items-center justify-between'>
                 <div className='font-semibold text-foreground text-xs'>
@@ -320,9 +305,6 @@ export function ErrorGroupDetail({
         </div>
       ) : null}
 
-      {/* 归属集群按错误组自身 last_cluster_id 预填，而不是当前筛选集群。
-          The owning cluster is prefilled from the group's last_cluster_id, not
-          the current filter cluster. */}
       <SaveMemoryDialog
         open={memoryDialogOpen}
         onOpenChange={setMemoryDialogOpen}

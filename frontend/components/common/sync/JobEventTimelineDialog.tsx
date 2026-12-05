@@ -19,11 +19,12 @@
 
 import {useEffect, useMemo, useRef, useState} from 'react';
 import {useLocale, useTranslations} from 'next-intl';
-import {Activity, FileCode2, Waypoints} from 'lucide-react';
+import {FileCode2, Waypoints} from 'lucide-react';
 import {
+  AnimatedActivityIcon as Activity,
   AnimatedClock3Icon as Clock3,
   AnimatedRefreshCwIcon as RefreshCw,
-} from '@/components/icons/animated-icons';
+} from '@/components/icons/animated';
 import {Badge} from '@/components/ui/badge';
 import {Skeleton} from '@/components/ui/skeleton';
 import {Timeline, type TimelineEvent} from '@/components/arc/timeline/timeline';
@@ -33,13 +34,10 @@ import services from '@/lib/services';
 import type {SyncEngineEvent, SyncJobInstance} from '@/lib/services/sync';
 import {getRealtimeEntry} from './sync-studio-utils';
 
-// 运行中作业的时间线刷新间隔（引擎每 10 秒批量上报一次）。
-// Timeline refresh interval for running jobs (the engine reports in 10-second batches).
 const TIMELINE_POLL_MS = 10000;
 
 export type EngineEventFamily = 'status' | 'schema' | 'delay' | 'lifecycle' | 'other';
 
-/** 按事件类型归类 / Classify an event type into a display family. */
 export function engineEventFamily(eventType: string): EngineEventFamily {
   if (eventType === 'JOB_STATUS') {
     return 'status';
@@ -56,15 +54,10 @@ export function engineEventFamily(eventType: string): EngineEventFamily {
   return 'other';
 }
 
-/** 时间线行：普通事件，或折叠的一组连续生命周期事件 / Timeline row: one event or a collapsed run of lifecycle events. */
 export type TimelineRow =
   | {kind: 'event'; event: SyncEngineEvent}
   | {kind: 'lifecycle'; events: SyncEngineEvent[]};
 
-/**
- * 把连续的生命周期事件折叠成一行，其余事件原样保留。
- * Collapse consecutive lifecycle events into one row and keep other events as they are.
- */
 export function buildTimelineRows(events: SyncEngineEvent[]): TimelineRow[] {
   const rows: TimelineRow[] = [];
   for (const event of events) {
@@ -82,17 +75,12 @@ export function buildTimelineRows(events: SyncEngineEvent[]): TimelineRow[] {
   return rows;
 }
 
-/**
- * 从 schema change 事件里取表名与列名做摘要。
- * Summarize a schema change event by table and column names.
- */
 export function schemaChangeSummary(payload: Record<string, unknown>): string {
   const table = (payload.tableIdentifier ?? payload.tablePath) as Record<string, unknown> | undefined;
   const tableName = table
     ? [table.databaseName, table.schemaName, table.tableName].filter(Boolean).join('.')
     : '';
-  // 增列 / 改列的 column 是对象（带 sourceType），删列的 column 是列名字符串（如 MySQL DROP COLUMN）。
-  // ADD / MODIFY carry a column object (with sourceType); DROP carries the column name as a string (e.g. MySQL DROP COLUMN).
+
   const columnOf = (item: Record<string, unknown>) => {
     if (typeof item.column === 'string') {
       return item.column.trim();
@@ -102,8 +90,7 @@ export function schemaChangeSummary(payload: Record<string, unknown>): string {
     const sourceType = String(column?.sourceType ?? '').trim();
     return name && sourceType ? `${name} ${sourceType}` : name;
   };
-  // UPDATE_COLUMNS 把多个子变更放在 events 里（如 PG 的 ADD COLUMN），逐个取列名并标注操作。
-  // UPDATE_COLUMNS carries several sub-changes in `events` (e.g. PG ADD COLUMN); list each column with its operation.
+
   const subEvents = Array.isArray(payload.events) ? (payload.events as Record<string, unknown>[]) : [];
   const columns = subEvents.length
     ? subEvents
@@ -127,10 +114,6 @@ export function schemaChangeSummary(payload: Record<string, unknown>): string {
   return [tableName, columns].filter(Boolean).join(' · ');
 }
 
-/**
- * 事件原始数据：完整字段格式化成 JSON（服务端已脱敏），可复制、可放大。
- * Raw event data: every field as formatted JSON (already redacted server-side), copyable and expandable.
- */
 function EventRawData({event}: {event: SyncEngineEvent}) {
   const content = JSON.stringify(
     {
@@ -148,7 +131,6 @@ function EventRawData({event}: {event: SyncEngineEvent}) {
   return <ExpandableTextPanel content={content} height={240} className='mt-1.5' />;
 }
 
-/** 生命周期折叠组内每条子事件：行内展开自己的原始数据。/ One lifecycle sub-event; expands its raw data in place. */
 function LifecycleSubRow({event}: {event: SyncEngineEvent}) {
   const [open, setOpen] = useState(false);
   return (
@@ -169,7 +151,6 @@ function LifecycleSubRow({event}: {event: SyncEngineEvent}) {
   );
 }
 
-/** 折叠组详情：组内生命周期事件逐条列出。/ Group detail: the folded lifecycle events one per row. */
 function LifecycleGroupDetail({events}: {events: SyncEngineEvent[]}) {
   return (
     <ul className='space-y-0.5'>
@@ -180,7 +161,6 @@ function LifecycleGroupDetail({events}: {events: SyncEngineEvent[]}) {
   );
 }
 
-/** 状态事件按结果着色，其余保持中性；标题本身已写明结果，tone 只做点缀。/ Status events get an outcome tone; others stay neutral since the title already states it. */
 function eventTone(event: SyncEngineEvent): TimelineEvent['tone'] {
   if (engineEventFamily(event.event_type) !== 'status') {
     return undefined;
@@ -203,12 +183,6 @@ const FAMILY_ICON: Record<EngineEventFamily, React.ReactNode> = {
   other: <Waypoints className='size-3.5' aria-hidden />,
 };
 
-/**
- * 作业事件时间线：引擎上报的状态变化、DDL（schema change）、CDC 延迟与生命周期事件。作为作业详情的页签内嵌，
- * active 为假（页签不可见）时不请求也不轮询。
- * Job event timeline: engine-reported status changes, DDL (schema change), CDC delay and lifecycle events. Embedded
- * as a job detail tab; nothing is requested or polled while active is false (tab hidden).
- */
 export function JobEventTimelineContent({
   job,
   active,

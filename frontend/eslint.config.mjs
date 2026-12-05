@@ -183,6 +183,39 @@ const cursorNotAllowedRestrictedSyntaxRules = [
   },
 ];
 
+const lucideRestrictedImportNames = [
+  'AlertTriangle',
+  'AlertCircle',
+  'CheckCircle',
+  'CheckCircle2',
+  'XCircle',
+  'HelpCircle',
+  'Edit',
+  'Edit3',
+  'PencilLine',
+  'RotateCw',
+  'Settings2',
+  'Sliders',
+  'MoreVertical',
+  'Globe2',
+  'Clock',
+  'SearchIcon',
+  'CalendarIcon',
+  'LogOutIcon',
+  'BarChartIcon',
+  'GithubIcon',
+  'XIcon',
+  'CheckIcon',
+  'ChevronDownIcon',
+  'ChevronLeftIcon',
+  'ChevronRightIcon',
+  'ChevronUpIcon',
+  'CircleIcon',
+  'PanelLeftIcon',
+  'SunIcon',
+  'MoonIcon',
+];
+
 const allAppRestrictedSyntaxRules = [
   ...baseRestrictedSyntaxRules,
   ...k8sPodStatusRestrictedSyntaxRules,
@@ -217,6 +250,29 @@ const eslintConfig = [
       'linebreak-style': 'off',
       curly: ['error', 'all'],
       'no-restricted-syntax': ['error', ...allAppRestrictedSyntaxRules],
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            {
+              name: '@tabler/icons-react',
+              message: '禁止引入 @tabler/icons-react：全站图标统一使用 lucide-react 与 @/components/icons/animated。',
+            },
+          ],
+          patterns: [
+            {
+              group: ['lucide-react'],
+              importNames: lucideRestrictedImportNames,
+              message: '禁止使用 Lucide 旧状态名、重复动作名或 *Icon 后缀别名：请按 ui-conventions §1 使用标准语义图标。',
+            },
+            {
+              group: ['lucide-react'],
+              importNamePattern: '^(?!LucideIcon$)[A-Z].*Icon$',
+              message: '禁止从 lucide-react 引入 *Icon 后缀别名：请使用无后缀标准名称。',
+            },
+          ],
+        },
+      ],
     },
   },
   {
@@ -240,6 +296,12 @@ const eslintConfig = [
     ],
     rules: {
       'no-restricted-syntax': ['error', ...baseRestrictedSyntaxRules],
+    },
+  },
+  {
+    files: ['components/arc/**/*'],
+    rules: {
+      'no-restricted-imports': 'off',
     },
   },
   {

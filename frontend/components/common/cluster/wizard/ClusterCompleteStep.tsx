@@ -15,14 +15,6 @@
  * limitations under the License.
  */
 
-/**
- * Cluster Complete Step Component
- * 集群创建完成步骤组件
- *
- * Polished summary card with topology breakdown and immediate navigation CTA.
- * 精致的集群拓扑概要卡片与直达集群控制台的操作入口。
- */
-
 'use client';
 
 import React from 'react';
@@ -30,29 +22,24 @@ import {useTranslations} from 'next-intl';
 import {Button} from '@/components/arc/button/button';
 import {Alert} from '@/components/arc/alert/alert';
 import {NeutralChip} from '@/components/common/layout';
-import {
-  CheckCircle2,
-  Layers,
-  ArrowRight,
-} from 'lucide-react';
+import {ArrowRight, CircleCheck} from 'lucide-react';
+import {AnimatedLayersIcon as Layers} from '@/components/icons/animated';
 import {DeploymentMode, NodeRole} from '@/lib/services/cluster/types';
 import {isSeatunnelVersionAtLeast} from '@/lib/seatunnel-version';
 import {ClusterDeployConfig, HostWithRole, K8sWizardFormState} from './types';
 
 interface ClusterCompleteStepProps {
-  /** Cluster deploy config / 集群部署配置 */
+
   config: ClusterDeployConfig;
-  /** Selected hosts / 已选主机 */
+
   selectedHosts: HostWithRole[];
-  /** Warning messages / 警告信息 */
+
   deployWarnings: string[] | string | null;
-  /** K8s 向导表单：存在时按 K8s 语义渲染摘要（命名空间/形态/副本），不走物理主机计数。
-      K8s wizard form state: when present the summary renders Kubernetes semantics
-      (namespace/topology/replicas) instead of physical host counts. */
+
   k8sForm?: K8sWizardFormState;
-  /** Close dialog callback / 关闭向导回调 */
+
   onClose: () => void;
-  /** View cluster callback / 查看集群回调 */
+
   onComplete: () => void;
 }
 
@@ -84,16 +71,15 @@ export function ClusterCompleteStep({
   return (
     <div className='h-full overflow-y-auto'>
       <div className='flex flex-col items-center max-w-xl mx-auto py-4 text-center'>
-        {/* Success Hero / 成功标识 */}
+
         <div className='w-12 h-12 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-600 flex items-center justify-center mb-3'>
-          <CheckCircle2 className='w-6 h-6 stroke-[2.5]' />
+          <CircleCheck className='w-6 h-6 stroke-[2.5]' />
         </div>
 
         <h2 className='text-lg font-bold text-foreground'>
           {t('cluster.wizard.completeTitle')}
         </h2>
 
-        {/* Deploy Warnings / 部署告警（完成页同样展示） */}
         {warningsList.length > 0 && (
           <div className='w-full mt-4 text-left'>
             <Alert tone='warning' title={t('cluster.wizard.deployWarnings')}>
@@ -108,7 +94,6 @@ export function ClusterCompleteStep({
           </div>
         )}
 
-        {/* Cluster Summary / 集群规格摘要（单层画布 + 0.5px 细线） */}
         <div className='w-full mt-5 text-left'>
           <div className='flex items-center justify-between pb-2.5 border-b-[0.5px] border-border/80'>
             <div className='flex items-center gap-2 min-w-0'>
@@ -192,7 +177,6 @@ export function ClusterCompleteStep({
           </div>
         </div>
 
-        {/* Action Buttons / 底部快捷按钮 */}
         <div className='flex items-center gap-3 mt-6'>
           <Button type='button' variant='secondary' size='sm' onClick={onClose}>
             {t('cluster.wizard.finishAndClose')}

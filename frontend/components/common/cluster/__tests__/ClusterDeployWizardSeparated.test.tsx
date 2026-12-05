@@ -39,6 +39,7 @@ import {
   completedInstallKey,
   deploymentConfigSignature,
   isInactiveUninstalledNode,
+  needsStopBeforeReinstall,
   precheckPortsForHost,
 } from '../wizard/deploy-plan';
 import {
@@ -55,6 +56,7 @@ const getNodesSafeMock = vi.fn();
 const addNodeSafeMock = vi.fn();
 const updateNodeSafeMock = vi.fn();
 const removeNodeSafeMock = vi.fn();
+const stopNodeSafeMock = vi.fn();
 const startInstallationMock = vi.fn();
 
 const mockPackages = {
@@ -154,6 +156,7 @@ vi.mock('@/lib/services', () => ({
       addNodeSafe: (...args: unknown[]) => addNodeSafeMock(...args),
       updateNodeSafe: (...args: unknown[]) => updateNodeSafeMock(...args),
       removeNodeSafe: (...args: unknown[]) => removeNodeSafeMock(...args),
+      stopNodeSafe: (...args: unknown[]) => stopNodeSafeMock(...args),
     },
   },
 }));
@@ -506,6 +509,28 @@ describe('separated deployment planning', () => {
         process_pid: 456,
       }),
     ).toBe(false);
+    expect(
+      needsStopBeforeReinstall({
+        ...base,
+        status: NodeStatus.RUNNING,
+        process_pid: 0,
+      }),
+    ).toBe(true);
+    expect(
+      needsStopBeforeReinstall({
+        ...base,
+        status: NodeStatus.ERROR,
+        process_pid: 456,
+      }),
+    ).toBe(true);
+    expect(
+      needsStopBeforeReinstall({
+        ...base,
+        status: NodeStatus.ERROR,
+        process_pid: 0,
+      }),
+    ).toBe(false);
+    expect(needsStopBeforeReinstall(undefined)).toBe(false);
   });
 });
 
@@ -519,6 +544,7 @@ describe('ClusterDeployWizard multi-node precheck and retry interactions', () =>
     addNodeSafeMock.mockReset();
     updateNodeSafeMock.mockReset();
     removeNodeSafeMock.mockReset();
+    stopNodeSafeMock.mockReset();
     startInstallationMock.mockReset();
 
     getHostsSafeMock.mockResolvedValue({
@@ -664,16 +690,36 @@ describe('ClusterDeployWizard multi-node precheck and retry interactions', () =>
     );
     updateNodeSafeMock.mockResolvedValue({success: true, data: {}});
     removeNodeSafeMock.mockResolvedValue({success: true});
+    const events: string[] = [];
+    stopNodeSafeMock.mockImplementation(async (clusterId: number, nodeId: number) => {
+      events.push(`stop:${clusterId}:${nodeId}`);
+      return {success: true, data: {success: true}};
+    });
     startInstallationMock
-      .mockResolvedValueOnce({status: 'success', steps: []})
-      .mockResolvedValueOnce({status: 'success', steps: []})
-      .mockResolvedValueOnce({
-        status: 'failed',
-        error: 'worker start failed',
-        steps: [],
+      .mockImplementationOnce(async () => {
+        events.push('install:1:master');
+        return {status: 'success', steps: []};
       })
-      .mockResolvedValueOnce({status: 'success', steps: []})
-      .mockResolvedValueOnce({status: 'success', steps: []});
+      .mockImplementationOnce(async () => {
+        events.push('install:1:worker');
+        return {status: 'success', steps: []};
+      })
+      .mockImplementationOnce(async () => {
+        events.push('install:2:worker');
+        return {
+          status: 'failed',
+          error: 'worker start failed',
+          steps: [],
+        };
+      })
+      .mockImplementationOnce(async () => {
+        events.push('install:retry:1:master');
+        return {status: 'success', steps: []};
+      })
+      .mockImplementationOnce(async () => {
+        events.push('install:retry:1:worker');
+        return {status: 'success', steps: []};
+      });
 
     render(<ClusterDeployWizard open onOpenChange={vi.fn()} />);
 
@@ -733,6 +779,30 @@ describe('ClusterDeployWizard multi-node precheck and retry interactions', () =>
     await waitFor(() => {
       expect(startInstallationMock).toHaveBeenCalledTimes(5);
     });
+    expect(runPrecheckMock).toHaveBeenNthCalledWith(
+      1,
+      1,
+      expect.objectContaining({cluster_id: undefined}),
+    );
+    expect(runPrecheckMock).toHaveBeenLastCalledWith(
+      1,
+      expect.objectContaining({
+        cluster_id: 99,
+        java_home: '/opt/jdk17',
+      }),
+    );
+    expect(stopNodeSafeMock).toHaveBeenNthCalledWith(1, 99, 101);
+    expect(stopNodeSafeMock).toHaveBeenNthCalledWith(2, 99, 102);
+    expect(stopNodeSafeMock).toHaveBeenCalledTimes(2);
+    expect(events).toEqual([
+      'install:1:master',
+      'install:1:worker',
+      'install:2:worker',
+      'stop:99:101',
+      'install:retry:1:master',
+      'stop:99:102',
+      'install:retry:1:worker',
+    ]);
     expect(startInstallationMock).toHaveBeenNthCalledWith(
       4,
       1,
@@ -740,6 +810,122 @@ describe('ClusterDeployWizard multi-node precheck and retry interactions', () =>
         node_role: NodeRole.MASTER,
         java_home: '/opt/jdk17',
       }),
+    );
+  });
+
+  it('skips stopping unchanged running nodes and does not stop inactive error nodes on retry', async () => {
+    runPrecheckMock.mockResolvedValue(passedPrecheck);
+    createClusterSafeMock.mockResolvedValue({success: true, data: {id: 99}});
+    updateClusterSafeMock.mockResolvedValue({success: true, data: {id: 99}});
+    getNodesSafeMock
+      .mockResolvedValueOnce({success: true, data: []})
+      .mockResolvedValueOnce({
+        success: true,
+        data: [
+          {
+            id: 101,
+            cluster_id: 99,
+            host_id: 1,
+            host_name: 'host-1',
+            host_ip: '10.0.0.1',
+            role: NodeRole.MASTER,
+            install_dir: '/opt/seatunnel-2.3.13',
+            hazelcast_port: 5801,
+            api_port: 8080,
+            worker_port: 0,
+            status: NodeStatus.RUNNING,
+            process_pid: 4242,
+            process_status: 'running',
+            created_at: '2026-12-01T00:00:00Z',
+            updated_at: '2026-12-01T00:00:00Z',
+          },
+          {
+            id: 102,
+            cluster_id: 99,
+            host_id: 1,
+            host_name: 'host-1',
+            host_ip: '10.0.0.1',
+            role: NodeRole.WORKER,
+            install_dir: '/opt/seatunnel-2.3.13',
+            hazelcast_port: 5802,
+            api_port: 0,
+            worker_port: 0,
+            status: NodeStatus.RUNNING,
+            process_pid: 4243,
+            process_status: 'running',
+            created_at: '2026-12-01T00:00:00Z',
+            updated_at: '2026-12-01T00:00:00Z',
+          },
+          {
+            id: 103,
+            cluster_id: 99,
+            host_id: 2,
+            host_name: 'host-2',
+            host_ip: '10.0.0.2',
+            role: NodeRole.WORKER,
+            install_dir: '/opt/seatunnel-2.3.13',
+            hazelcast_port: 5802,
+            api_port: 0,
+            worker_port: 0,
+            status: NodeStatus.ERROR,
+            process_pid: 0,
+            process_status: 'stopped',
+            created_at: '2026-12-01T00:00:00Z',
+            updated_at: '2026-12-01T00:00:00Z',
+          },
+        ],
+      });
+    addNodeSafeMock.mockImplementation(
+      async (_clusterId: number, payload: {host_id: number; role: NodeRole}) => ({
+        success: true,
+        data: {id: payload.host_id * 10, ...payload},
+      }),
+    );
+    updateNodeSafeMock.mockResolvedValue({success: true, data: {}});
+    stopNodeSafeMock.mockResolvedValue({success: true, data: {success: true}});
+    startInstallationMock
+      .mockResolvedValueOnce({status: 'success', steps: []})
+      .mockResolvedValueOnce({status: 'success', steps: []})
+      .mockResolvedValueOnce({status: 'failed', error: 'worker failed', steps: []})
+      .mockResolvedValueOnce({status: 'success', steps: []});
+
+    render(<ClusterDeployWizard open onOpenChange={vi.fn()} />);
+
+    fireEvent.change(screen.getByTestId('cluster-name-input'), {
+      target: {value: 'cluster-retry-skip'},
+    });
+    fireEvent.click(screen.getByRole('button', {name: 'common.next'}));
+
+    await screen.findByTestId('select-host-1');
+    fireEvent.click(screen.getByTestId('select-host-1'));
+    fireEvent.click(screen.getByTestId('toggle-master-1'));
+    fireEvent.click(screen.getByTestId('select-host-2'));
+    fireEvent.click(screen.getByRole('button', {name: 'common.next'}));
+    fireEvent.click(screen.getByRole('button', {name: 'common.next'}));
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole('button', {name: 'common.next'}),
+      ).not.toHaveAttribute('aria-disabled', 'true');
+    });
+    fireEvent.click(screen.getByRole('button', {name: 'common.next'}));
+    fireEvent.click(screen.getByRole('button', {name: 'cluster.wizard.startDeploy'}));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('deploy-status')).toHaveTextContent('failed');
+    });
+
+    fireEvent.click(screen.getByTestId('back-to-plugins-btn'));
+    fireEvent.click(screen.getByRole('button', {name: 'cluster.wizard.startDeploy'}));
+
+    await waitFor(() => {
+      expect(startInstallationMock).toHaveBeenCalledTimes(4);
+    });
+    expect(stopNodeSafeMock).not.toHaveBeenCalled();
+    expect(startInstallationMock).toHaveBeenNthCalledWith(
+      4,
+      2,
+      expect.objectContaining({node_role: NodeRole.WORKER}),
     );
   });
 });

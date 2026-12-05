@@ -87,6 +87,7 @@ import {
   completedInstallKey,
   deploymentConfigSignature,
   isInactiveUninstalledNode,
+  needsStopBeforeReinstall,
   precheckPortsForHost,
 } from './wizard/deploy-plan';
 
@@ -439,6 +440,7 @@ export function ClusterDeployWizard({
         const result = await services.installer.runPrecheck(
           hostWithRole.host.id,
           {
+            cluster_id: createdClusterId || undefined,
             install_dir: config.installDir,
             ports: precheckPortsForHost(
               hostWithRole.roles,
@@ -474,6 +476,7 @@ export function ClusterDeployWizard({
     setPrecheckResults(results);
     setPrecheckRunning(false);
   }, [
+    createdClusterId,
     selectedHosts,
     config.installDir,
     precheckPortConfig,
@@ -904,9 +907,11 @@ export function ClusterDeployWizard({
               ? config.workerPort
               : undefined,
         };
-        const existingNode = existingNodes.find(
+        const existingNodeIndex = existingNodes.findIndex(
           (node) => node.host_id === host.id && node.role === role,
         );
+        const existingNode =
+          existingNodeIndex >= 0 ? existingNodes[existingNodeIndex] : undefined;
         if (existingNode) {
           const updateResult = await services.cluster.updateNodeSafe(
             clusterId,
@@ -921,6 +926,9 @@ export function ClusterDeployWizard({
               label,
             );
             throw new Error(updateResult.error || 'Failed to update node');
+          }
+          if (updateResult.data && typeof updateResult.data.id === 'number') {
+            existingNodes[existingNodeIndex] = updateResult.data;
           }
         } else {
           const addResult = await services.cluster.addNodeSafe(clusterId, {
@@ -1006,6 +1014,26 @@ export function ClusterDeployWizard({
           label,
           0,
         );
+        const currentNode = existingNodes.find(
+          (node) => node.host_id === host.id && node.role === role,
+        );
+        if (needsStopBeforeReinstall(currentNode) && currentNode) {
+          const stopResult = await services.cluster.stopNodeSafe(
+            clusterId,
+            currentNode.id,
+          );
+          if (!stopResult.success) {
+            updateStep(
+              'install',
+              'failed',
+              stopResult.error || 'Failed to stop running node before reinstall',
+              label,
+            );
+            throw new Error(
+              `Failed to stop running node ${label}: ${stopResult.error || 'unknown error'}`,
+            );
+          }
+        }
         const installResult = await services.installer.startInstallation(
           host.id,
           {

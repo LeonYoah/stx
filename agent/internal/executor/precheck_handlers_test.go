@@ -20,9 +20,11 @@ package executor
 import (
 	"context"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -310,5 +312,45 @@ func TestIMAPConfigFromParamsPreservesRuntimeStorageFields(t *testing.T) {
 	}
 	if !cfg.HDFSHAEnabled || cfg.HdfsSitePath == "" || cfg.DisableCache == nil || !*cfg.DisableCache {
 		t.Fatalf("IMAP runtime storage params not preserved: %#v", cfg)
+	}
+}
+
+func TestHandleCheckPortDoesNotMarkForeignListenerAsOwned(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen ephemeral port: %v", err)
+	}
+	port := listener.Addr().(*net.TCPAddr).Port
+
+	res, err := handleCheckPort(context.Background(), map[string]string{
+		"port":        strconv.Itoa(port),
+		"owned_kind":  "java_proxy",
+		"install_dir": "/opt/seatunnel-2.3.13",
+	})
+	if err != nil {
+		_ = listener.Close()
+		t.Fatalf("handleCheckPort listening: %v", err)
+	}
+	if !res.Success {
+		_ = listener.Close()
+		t.Fatalf("expected listening port to report success=true, got %+v", res)
+	}
+	if res.Details["owned_by_install_dir"] != "" {
+		_ = listener.Close()
+		t.Fatalf("expected foreign listener not to be marked owned_by_install_dir, got %+v", res.Details)
+	}
+
+	_ = listener.Close()
+	closedRes, err := handleCheckPort(context.Background(), map[string]string{
+		"port":        strconv.Itoa(port),
+		"owned_kind":  "seatunnel",
+		"install_dir": "/opt/seatunnel-2.3.13",
+		"role":        "master",
+	})
+	if err != nil {
+		t.Fatalf("handleCheckPort closed: %v", err)
+	}
+	if closedRes.Success || closedRes.Details["owned_by_install_dir"] != "" {
+		t.Fatalf("expected closed port not listening and not owned, got %+v", closedRes)
 	}
 }

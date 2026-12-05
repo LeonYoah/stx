@@ -1031,6 +1031,7 @@ func Serve() {
 				log.Println("[API] Node starter injected into installer service")
 
 				installerService.SetClusterNodeAddressesResolver(clusterService)
+				installerService.SetClusterHostOwnedPortsResolver(clusterService)
 			}
 
 			pluginHandler := plugin.NewHandler(pluginService, auditRepo)

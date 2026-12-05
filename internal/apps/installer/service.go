@@ -194,6 +194,22 @@ type ClusterMemberListReconciler interface {
 	ReconcileClusterMemberList(ctx context.Context, clusterID uint) error
 }
 
+const (
+	OwnedPortKindSeaTunnel = "seatunnel"
+	OwnedPortKindJavaProxy = "java_proxy"
+)
+
+type ClusterOwnedPort struct {
+	Port       int
+	Kind       string
+	Role       string
+	InstallDir string
+}
+
+type ClusterHostOwnedPortsResolver interface {
+	ResolveClusterHostOwnedPorts(ctx context.Context, clusterID uint, hostID uint, installDir string) ([]ClusterOwnedPort, error)
+}
+
 // EventChannelEnabler 在一键安装登记 seatunnel.yaml 之后、节点启动之前写入事件通道。
 // EventChannelEnabler writes the event channel after one-click install registers seatunnel.yaml and before the node starts.
 type EventChannelEnabler interface {
@@ -318,6 +334,7 @@ type Service struct {
 	// nodeAddressesResolver 用于在调用方未传 member-list 地址时按集群兜底组装
 	nodeAddressesResolver ClusterNodeAddressesResolver
 	memberListReconciler  ClusterMemberListReconciler
+	ownedPortsResolver    ClusterHostOwnedPortsResolver
 
 	// configInitializer is used to initialize cluster configs after installation
 	// configInitializer 用于安装完成后初始化集群配置
@@ -495,6 +512,10 @@ func (s *Service) SetClusterNodeAddressesResolver(resolver ClusterNodeAddressesR
 
 func (s *Service) SetClusterMemberListReconciler(reconciler ClusterMemberListReconciler) {
 	s.memberListReconciler = reconciler
+}
+
+func (s *Service) SetClusterHostOwnedPortsResolver(resolver ClusterHostOwnedPortsResolver) {
+	s.ownedPortsResolver = resolver
 }
 
 // SetConfigInitializer sets the config initializer for initializing cluster configs.
@@ -1980,12 +2001,54 @@ func precheckAgentMessage(output string) string {
 	return strings.TrimSpace(payload.Error)
 }
 
-// RunPrecheck runs precheck on a host via Agent.
-// RunPrecheck 通过 Agent 在主机上运行预检查。
-// This is for INSTALLATION precheck - ports should be AVAILABLE (not in use).
-// 这是安装预检查 - 端口应该可用（未被占用）。
-// This is opposite to PrecheckNode which checks if SeaTunnel is running.
-// 这与 PrecheckNode 相反，后者检查 SeaTunnel 是否正在运行。
+func precheckPortOwnedByInstallDir(output string) bool {
+	trimmed := strings.TrimSpace(output)
+	if trimmed == "" {
+		return false
+	}
+	var payload struct {
+		Details map[string]string `json:"details"`
+	}
+	if err := json.Unmarshal([]byte(trimmed), &payload); err != nil {
+		return false
+	}
+	return strings.EqualFold(strings.TrimSpace(payload.Details["owned_by_install_dir"]), "true")
+}
+
+func (s *Service) checkPrecheckPort(ctx context.Context, agentID string, port int, ownedCandidates []ClusterOwnedPort) (available bool, owned bool) {
+	if len(ownedCandidates) == 0 {
+		success, _, err := s.agentManager.SendCommand(ctx, agentID, "check_port", map[string]string{
+			"port": fmt.Sprintf("%d", port),
+		})
+		if err != nil || success {
+			return false, false
+		}
+		return true, false
+	}
+
+	for _, candidate := range ownedCandidates {
+		params := map[string]string{
+			"port":        fmt.Sprintf("%d", port),
+			"owned_kind":  candidate.Kind,
+			"install_dir": candidate.InstallDir,
+		}
+		if candidate.Role != "" {
+			params["role"] = candidate.Role
+		}
+		success, output, err := s.agentManager.SendCommand(ctx, agentID, "check_port", params)
+		if err != nil {
+			return false, false
+		}
+		if !success {
+			return true, false
+		}
+		if precheckPortOwnedByInstallDir(output) {
+			return false, true
+		}
+	}
+	return false, false
+}
+
 func (s *Service) RunPrecheck(ctx context.Context, hostID uint, req *PrecheckRequest) (*PrecheckResult, error) {
 	logger.InfoF(ctx, "Start precheck: host=%d", hostID)
 
@@ -2057,11 +2120,34 @@ func (s *Service) RunPrecheck(ctx context.Context, hostID uint, req *PrecheckReq
 		return result, nil
 	}
 
-	// Check 2: Ports are available (NOT in use) - opposite to PrecheckNode
-	// 检查 2：端口可用（未被占用）- 与 PrecheckNode 相反
-	ports := req.Ports
+	installDir := ""
+	if req != nil {
+		installDir = strings.TrimSpace(req.InstallDir)
+	}
+	if installDir == "" {
+		installDir = "/opt/seatunnel"
+	}
+
+	var ports []int
+	if req != nil {
+		ports = req.Ports
+	}
 	if len(ports) == 0 {
 		ports = DefaultPrecheckPorts
+	}
+
+	ownedCandidatesByPort := make(map[int][]ClusterOwnedPort)
+	if req != nil && req.ClusterID > 0 && s.ownedPortsResolver != nil {
+		candidates, resolveErr := s.ownedPortsResolver.ResolveClusterHostOwnedPorts(ctx, req.ClusterID, hostID, installDir)
+		if resolveErr != nil {
+			logger.WarnF(ctx, "Failed to resolve cluster owned ports for precheck: cluster=%d, host=%d, err=%v", req.ClusterID, hostID, resolveErr)
+		} else {
+			for _, candidate := range candidates {
+				if candidate.Port > 0 {
+					ownedCandidatesByPort[candidate.Port] = append(ownedCandidatesByPort[candidate.Port], candidate)
+				}
+			}
+		}
 	}
 
 	portsItem := PrecheckItem{
@@ -2072,46 +2158,39 @@ func (s *Service) RunPrecheck(ctx context.Context, hostID uint, req *PrecheckReq
 
 	unavailablePorts := make([]int, 0)
 	availablePorts := make([]int, 0)
+	ownedPorts := make([]int, 0)
 
 	for _, port := range ports {
-		params := map[string]string{
-			"port": fmt.Sprintf("%d", port),
-		}
-		success, _, err := s.agentManager.SendCommand(ctx, hostInfo.AgentID, "check_port", params)
-		if err != nil {
-			// Error checking port, treat as unavailable
-			// 检查端口出错，视为不可用
-			unavailablePorts = append(unavailablePorts, port)
-		} else if success {
-			// Port is listening = port is IN USE = FAILED for installation
-			// 端口正在监听 = 端口被占用 = 安装失败
-			unavailablePorts = append(unavailablePorts, port)
-		} else {
-			// Port is not listening = port is AVAILABLE = PASSED for installation
-			// 端口未监听 = 端口可用 = 安装通过
+		available, owned := s.checkPrecheckPort(ctx, hostInfo.AgentID, port, ownedCandidatesByPort[port])
+		switch {
+		case available:
 			availablePorts = append(availablePorts, port)
+		case owned:
+			ownedPorts = append(ownedPorts, port)
+		default:
+			unavailablePorts = append(unavailablePorts, port)
 		}
 	}
 
 	portsItem.Details["available_ports"] = availablePorts
 	portsItem.Details["unavailable_ports"] = unavailablePorts
+	if len(ownedPorts) > 0 {
+		portsItem.Details["owned_ports"] = ownedPorts
+	}
 
 	if len(unavailablePorts) == 0 {
 		portsItem.Status = CheckStatusPassed
-		portsItem.Message = locale.Pick(ctx, fmt.Sprintf("所有端口可用: %v", ports), fmt.Sprintf("All ports are available: %v", ports))
+		if len(ownedPorts) > 0 {
+			portsItem.Message = locale.Pick(ctx, fmt.Sprintf("端口检查通过，本集群已占用端口: %v", ownedPorts), fmt.Sprintf("Port check passed; ports in use by this cluster: %v", ownedPorts))
+		} else {
+			portsItem.Message = locale.Pick(ctx, fmt.Sprintf("所有端口可用: %v", ports), fmt.Sprintf("All ports are available: %v", ports))
+		}
 	} else {
 		portsItem.Status = CheckStatusFailed
 		portsItem.Message = locale.Pick(ctx, fmt.Sprintf("端口被占用: %v", unavailablePorts), fmt.Sprintf("Ports in use: %v", unavailablePorts))
 		result.OverallStatus = CheckStatusFailed
 	}
 	result.Items = append(result.Items, portsItem)
-
-	// Check 3: Directory is writable
-	// 检查 3：目录可写
-	installDir := req.InstallDir
-	if installDir == "" {
-		installDir = "/opt/seatunnel"
-	}
 
 	dirItem := PrecheckItem{
 		Name:    "disk",

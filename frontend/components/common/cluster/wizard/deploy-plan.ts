@@ -204,6 +204,13 @@ export function completedInstallKey(
   return `${signature}:${hostId}:${role}:${javaHome.trim()}`;
 }
 
+export function needsStopBeforeReinstall(node: NodeInfo | undefined): boolean {
+  if (!node) {
+    return false;
+  }
+  return node.status === NodeStatus.RUNNING || node.process_pid > 0;
+}
+
 export function isInactiveUninstalledNode(node: NodeInfo): boolean {
   if (
     node.status === NodeStatus.RUNNING ||

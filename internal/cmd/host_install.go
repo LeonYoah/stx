@@ -49,6 +49,7 @@ func addHostInstallCommands(root *cobra.Command, storeProvider authStoreProvider
 
 func newHostPrecheckCommand(storeProvider authStoreProvider) *cobra.Command {
 	var namespace, installDir, javaHome, targetVersion, requestFile string
+	var clusterID uint
 	var minMemoryMB, minDiskSpaceMB int64
 	var minCPUCores int
 	var ports []int
@@ -69,6 +70,9 @@ func newHostPrecheckCommand(storeProvider authStoreProvider) *cobra.Command {
 			setChangedString(command, body, "install-dir", installDir)
 			setChangedString(command, body, "java-home", javaHome)
 			setChangedString(command, body, "target-version", targetVersion)
+			if command.Flags().Changed("cluster-id") {
+				body["cluster_id"] = clusterID
+			}
 			if command.Flags().Changed("min-memory-mb") {
 				body["min_memory_mb"] = minMemoryMB
 			}
@@ -98,6 +102,7 @@ func newHostPrecheckCommand(storeProvider authStoreProvider) *cobra.Command {
 		},
 	}
 	command.Flags().StringVar(&namespace, "namespace", "", "Local namespace to use")
+	command.Flags().UintVar(&clusterID, "cluster-id", 0, "Existing cluster ID whose active processes at install-dir are allowed to hold their ports")
 	command.Flags().StringVar(&installDir, "install-dir", "", "SeaTunnel installation directory to check")
 	command.Flags().StringVar(&javaHome, "java-home", "", "Node JDK directory; <java-home>/bin/java is used, empty keeps auto detection")
 	command.Flags().StringVar(&targetVersion, "target-version", "", "SeaTunnel version being installed; enables version-aware JDK checks (3.1.0+ requires Java 11)")

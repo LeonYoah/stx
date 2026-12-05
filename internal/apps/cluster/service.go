@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -1410,6 +1411,70 @@ func (s *Service) ResolveClusterNodeAddresses(ctx context.Context, clusterID uin
 		})
 	}
 	return addresses, nil
+}
+
+func (s *Service) ResolveClusterHostOwnedPorts(ctx context.Context, clusterID uint, hostID uint, installDir string) ([]installerapp.ClusterOwnedPort, error) {
+	if clusterID == 0 || hostID == 0 {
+		return nil, nil
+	}
+	targetDir := filepath.Clean(strings.TrimSpace(installDir))
+	if targetDir == "" || targetDir == "." {
+		targetDir = "/opt/seatunnel"
+	}
+	cluster, err := s.repo.GetByID(ctx, clusterID, true)
+	if err != nil || cluster == nil {
+		return nil, err
+	}
+
+	owned := make([]installerapp.ClusterOwnedPort, 0)
+	hasNodeAtDir := false
+	for i := range cluster.Nodes {
+		node := &cluster.Nodes[i]
+		if node.HostID != hostID {
+			continue
+		}
+		nodeDir := filepath.Clean(resolveNodeInstallDir(node.InstallDir, cluster.InstallDir))
+		if nodeDir != targetDir {
+			continue
+		}
+		hasNodeAtDir = true
+		if !NodeHasActiveProcess(node) {
+			continue
+		}
+		role := string(node.Role)
+		if node.HazelcastPort > 0 {
+			owned = append(owned, installerapp.ClusterOwnedPort{
+				Port:       node.HazelcastPort,
+				Kind:       installerapp.OwnedPortKindSeaTunnel,
+				Role:       role,
+				InstallDir: targetDir,
+			})
+		}
+		if node.Role != NodeRoleWorker && node.APIPort > 0 {
+			owned = append(owned, installerapp.ClusterOwnedPort{
+				Port:       node.APIPort,
+				Kind:       installerapp.OwnedPortKindSeaTunnel,
+				Role:       role,
+				InstallDir: targetDir,
+			})
+		}
+	}
+
+	if hasNodeAtDir {
+		javaProxyPort := 18080
+		if proxyCfg := cluster.Config.GetSTXJavaProxyConfig(); proxyCfg != nil && proxyCfg.Port > 0 {
+			javaProxyPort = proxyCfg.Port
+		} else if ports := cluster.Config.GetPortConfig(); ports != nil && ports.JavaProxyPort > 0 {
+			javaProxyPort = ports.JavaProxyPort
+		}
+		owned = append(owned, installerapp.ClusterOwnedPort{
+			Port:       javaProxyPort,
+			Kind:       installerapp.OwnedPortKindJavaProxy,
+			InstallDir: targetDir,
+		})
+	}
+
+	return owned, nil
 }
 
 func (s *Service) GetNode(ctx context.Context, nodeID uint) (*ClusterNode, error) {

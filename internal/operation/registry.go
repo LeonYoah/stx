@@ -849,6 +849,7 @@ var registry = append([]OperationSpec{
 		UsesAgent:    true,
 		Input: []InputSpec{
 			{Name: "id", Location: InputPath, Required: true, Description: "Host ID"},
+			{Name: "cluster_id", Location: InputBody, Description: "Existing cluster ID whose active processes at install_dir are allowed to hold their ports"},
 			{Name: "install_dir", Location: InputBody, Description: "SeaTunnel installation directory"},
 		},
 		Impact:  &ImpactSpec{Level: RiskR0, Message: "Runs read-only installation checks on the target host.", Performance: "Reads system resources, disk space, Java information, and port availability."},

@@ -693,19 +693,14 @@ func multipartFileSize(file *multipart.FileHeader) int64 {
 // PrecheckRequest represents the request for precheck.
 // PrecheckRequest 表示预检查请求。
 type PrecheckRequest struct {
+	ClusterID      uint   `json:"cluster_id,omitempty"`
 	MinMemoryMB    int64  `json:"min_memory_mb"`
 	MinCPUCores    int    `json:"min_cpu_cores"`
 	MinDiskSpaceMB int64  `json:"min_disk_space_mb"`
 	InstallDir     string `json:"install_dir"`
 	Ports          []int  `json:"ports"`
-	// JavaHome 是该节点指定的 JDK 目录；为空时沿用原有的 PATH 探测。
-	// JavaHome is the JDK directory specified for this node; empty keeps the original PATH detection.
-	JavaHome string `json:"java_home"`
-	// TargetVersion 是目标 SeaTunnel 版本，用于版本感知的 JDK 判定（≥3.1.0 要求 JDK 11+）；
-	// 为空时沿用 {8,11} 的旧矩阵，保证旧调用方行为不变。
-	// TargetVersion is the SeaTunnel version being installed, enabling version-aware JDK verdicts
-	// (≥3.1.0 requires JDK 11+); empty keeps the legacy {8,11} matrix for older callers.
-	TargetVersion string `json:"target_version,omitempty"`
+	JavaHome       string `json:"java_home"`
+	TargetVersion  string `json:"target_version,omitempty"`
 }
 
 // PrecheckResponse represents the response for precheck.

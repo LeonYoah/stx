@@ -76,3 +76,31 @@ func TestListCriticalEventsFiringOnly(t *testing.T) {
 		t.Fatalf("unexpected firing rows: %+v", rows)
 	}
 }
+
+func TestListCriticalEventsFiringOnlyKeepsClusterFilterAcrossBranches(t *testing.T) {
+	database, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	if err := database.AutoMigrate(&monitor.ProcessEvent{}, &host.Host{}, &cluster.Cluster{}); err != nil {
+		t.Fatalf("migrate process events: %v", err)
+	}
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	events := []monitor.ProcessEvent{
+		{ClusterID: 1, NodeID: 11, HostID: 21, EventType: monitor.EventTypeCrashed, CreatedAt: base},
+		{ClusterID: 2, NodeID: 12, HostID: 22, EventType: monitor.EventTypeNodeOffline, CreatedAt: base.Add(time.Minute)},
+		{ClusterID: 2, NodeID: 13, HostID: 23, EventType: monitor.EventTypeAgentOffline, CreatedAt: base.Add(2 * time.Minute)},
+	}
+	for i := range events {
+		if err := database.Create(&events[i]).Error; err != nil {
+			t.Fatalf("create event %d: %v", i, err)
+		}
+	}
+	rows, total, err := NewRepository(database).ListCriticalEvents(context.Background(), &AlertEventQueryFilter{ClusterID: 1, FiringOnly: true})
+	if err != nil {
+		t.Fatalf("list firing events: %v", err)
+	}
+	if total != 1 || len(rows) != 1 || rows[0].ClusterID != 1 {
+		t.Fatalf("expected only cluster 1 firing row, total=%d rows=%+v", total, rows)
+	}
+}

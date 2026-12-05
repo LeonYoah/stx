@@ -185,6 +185,52 @@ func TestAgentCommandSendFailureUpdatesPendingAuditRecord(t *testing.T) {
 	}
 }
 
+func TestVolatileProbeSendFailureIsRecorded(t *testing.T) {
+	database, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	if err := database.AutoMigrate(&audit.CommandLog{}); err != nil {
+		t.Fatalf("migrate command logs: %v", err)
+	}
+	repo := audit.NewRepository(database)
+	adapter := &agentCommandSenderAdapter{manager: agentapp.NewManager(nil), auditRepo: repo}
+	if _, _, err := adapter.SendCommand(context.Background(), "missing-agent", "check_process", map[string]string{
+		"role":        "hybrid",
+		"sub_command": "check_process",
+	}); err == nil {
+		t.Fatal("missing agent should fail")
+	}
+	var count int64
+	if err := database.Model(&audit.CommandLog{}).Count(&count).Error; err != nil {
+		t.Fatalf("count command logs: %v", err)
+	}
+	if count != 1 {
+		t.Fatalf("volatile probe failure should create one command log, got %d", count)
+	}
+	var item audit.CommandLog
+	if err := database.Take(&item).Error; err != nil {
+		t.Fatalf("load command log: %v", err)
+	}
+	if item.CommandType != "check_process" || item.Status != audit.CommandStatusFailed || item.Error == "" || item.FinishedAt == nil {
+		t.Fatalf("volatile probe failure record is incomplete: %+v", item)
+	}
+}
+
+func TestAgentCommandNilPrecheckParamsDoNotPanic(t *testing.T) {
+	database, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	if err := database.AutoMigrate(&audit.CommandLog{}); err != nil {
+		t.Fatalf("migrate command logs: %v", err)
+	}
+	adapter := &agentCommandSenderAdapter{manager: agentapp.NewManager(nil), auditRepo: audit.NewRepository(database)}
+	if _, _, err := adapter.SendCommand(context.Background(), "missing-agent", "check_process", nil); err == nil {
+		t.Fatal("missing agent should fail")
+	}
+}
+
 func TestPluginAgentCommandSendFailureUpdatesPendingAuditRecord(t *testing.T) {
 	database, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	if err != nil {

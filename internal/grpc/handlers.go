@@ -335,10 +335,14 @@ func (s *Server) handleCommandResponse(agentID string, resp *pb.CommandResponse)
 		zap.Int32("progress", resp.Progress),
 	)
 
+	var cmdCtx *agent.CommandContext
+	if s.agentManager != nil {
+		cmdCtx, _ = s.agentManager.GetCommand(resp.CommandId)
+	}
 	s.agentManager.HandleCommandResponse(resp)
 
 	if s.auditRepo != nil {
-		s.updateCommandLog(resp)
+		s.updateCommandLog(resp, cmdCtx)
 	}
 }
 
@@ -349,12 +353,11 @@ func truncateString(s string, maxLen int) string {
 	return s[:maxLen] + "..."
 }
 
-func (s *Server) skipsVolatileProbeCommandLogUpdate(resp *pb.CommandResponse) bool {
-	if resp == nil || s.agentManager == nil {
+func (s *Server) skipsVolatileProbeCommandLogUpdate(cmdCtx *agent.CommandContext) bool {
+	if cmdCtx == nil {
 		return false
 	}
-	cmdCtx, ok := s.agentManager.GetCommand(resp.CommandId)
-	if !ok || cmdCtx == nil {
+	if strings.TrimSpace(cmdCtx.Parameters["request_id"]) != "" || strings.TrimSpace(cmdCtx.Parameters["execution_id"]) != "" {
 		return false
 	}
 	if cmdCtx.Type == pb.CommandType_PULL_CONFIG {
@@ -368,9 +371,9 @@ func (s *Server) skipsVolatileProbeCommandLogUpdate(resp *pb.CommandResponse) bo
 	}
 }
 
-func (s *Server) updateCommandLog(resp *pb.CommandResponse) {
+func (s *Server) updateCommandLog(resp *pb.CommandResponse, cmdCtx *agent.CommandContext) {
 	ctx := context.Background()
-	if s.skipsVolatileProbeCommandLogUpdate(resp) {
+	if s.skipsVolatileProbeCommandLogUpdate(cmdCtx) {
 		return
 	}
 

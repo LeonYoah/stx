@@ -99,6 +99,16 @@ jobs:
       - name: Logging policy gate
         run: python3 scripts/check_logging_policy.py --baseline scripts/logging_baseline.json
 
+      - name: No-comments policy unit tests
+        run: python3 -m unittest scripts/check_no_comments_test.py
+
+      - name: No-comments policy gate
+        run: python3 scripts/check_no_comments.py --baseline scripts/comments_baseline.json
+
+      - name: PR title language gate
+        if: github.event_name == 'pull_request'
+        run: python3 scripts/check_pr_title.py --title "${{ github.event.pull_request.title }}"
+
   install-scripts-test:
     name: Install Scripts Tests
     runs-on: ubuntu-latest

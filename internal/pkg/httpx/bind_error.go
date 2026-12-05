@@ -44,7 +44,10 @@ func FormatBindError(ctx context.Context, err error) string {
 	if err == nil {
 		return ""
 	}
-	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+	if errors.Is(err, io.ErrUnexpectedEOF) {
+		return locale.Pick(ctx, "请求体不完整或 JSON 格式错误", "Request body is incomplete or malformed JSON")
+	}
+	if errors.Is(err, io.EOF) {
 		return locale.Pick(ctx, "请求体不能为空", "Request body is required")
 	}
 

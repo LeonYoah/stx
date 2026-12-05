@@ -64,13 +64,17 @@ func TestFormatBindError_NilAndEOF(t *testing.T) {
 		t.Fatalf("expected empty string for nil error, got %q", got)
 	}
 
-	for _, err := range []error{io.EOF, io.ErrUnexpectedEOF} {
-		if got := FormatBindError(zhCtx(), err); got != "请求体不能为空" {
-			t.Fatalf("zh EOF got %q", got)
-		}
-		if got := FormatBindError(enCtx(), err); got != "Request body is required" {
-			t.Fatalf("en EOF got %q", got)
-		}
+	if got := FormatBindError(zhCtx(), io.EOF); got != "请求体不能为空" {
+		t.Fatalf("zh EOF got %q", got)
+	}
+	if got := FormatBindError(enCtx(), io.EOF); got != "Request body is required" {
+		t.Fatalf("en EOF got %q", got)
+	}
+	if got := FormatBindError(zhCtx(), io.ErrUnexpectedEOF); got != "请求体不完整或 JSON 格式错误" {
+		t.Fatalf("zh unexpected EOF got %q", got)
+	}
+	if got := FormatBindError(enCtx(), io.ErrUnexpectedEOF); got != "Request body is incomplete or malformed JSON" {
+		t.Fatalf("en unexpected EOF got %q", got)
 	}
 
 	var req struct {
@@ -85,6 +89,17 @@ func TestFormatBindError_NilAndEOF(t *testing.T) {
 	}
 	if got := FormatBindError(enCtx(), err); got != "Request body is required" {
 		t.Fatalf("en empty body got %q", got)
+	}
+
+	err = bindJSONError(t, `{`, &req)
+	if err == nil {
+		t.Fatal("expected unexpected EOF bind error")
+	}
+	if got := FormatBindError(zhCtx(), err); got != "请求体不完整或 JSON 格式错误" {
+		t.Fatalf("zh truncated body got %q", got)
+	}
+	if got := FormatBindError(enCtx(), err); got != "Request body is incomplete or malformed JSON" {
+		t.Fatalf("en truncated body got %q", got)
 	}
 }
 

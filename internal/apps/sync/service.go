@@ -94,6 +94,7 @@ type Service struct {
 	k8sClientManager    *k8s.ClientManager
 	appEndpointProbe    appEndpointProber
 	appFastReconcile    appFastReconcileTracker
+	activeJobs          activeJobSnapshotState
 	appJobFailureHookMu gosync.RWMutex
 	appJobFailureHook   AppJobFailureHook
 }

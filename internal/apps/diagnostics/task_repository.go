@@ -27,8 +27,6 @@ import (
 	"gorm.io/gorm"
 )
 
-// CreateDiagnosticTask persists one diagnostics task.
-// CreateDiagnosticTask 持久化一条诊断任务。
 func (r *Repository) CreateDiagnosticTask(ctx context.Context, task *DiagnosticTask) error {
 	if r == nil || r.db == nil {
 		return ErrDiagnosticsRepositoryUnavailable
@@ -36,8 +34,6 @@ func (r *Repository) CreateDiagnosticTask(ctx context.Context, task *DiagnosticT
 	return r.db.WithContext(ctx).Create(task).Error
 }
 
-// GetDiagnosticTaskByID fetches one diagnostics task with its related steps and node executions.
-// GetDiagnosticTaskByID 获取一条诊断任务及其关联步骤和节点执行。
 func (r *Repository) GetDiagnosticTaskByID(ctx context.Context, id uint) (*DiagnosticTask, error) {
 	if r == nil || r.db == nil {
 		return nil, ErrDiagnosticsRepositoryUnavailable
@@ -50,7 +46,7 @@ func (r *Repository) GetDiagnosticTaskByID(ctx context.Context, id uint) (*Diagn
 		Preload("NodeExecutions", func(db *gorm.DB) *gorm.DB {
 			return db.Order("host_id ASC, role ASC")
 		})
-	if err := query.First(&task, id).Error; err != nil {
+	if err := query.Take(&task, id).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, ErrDiagnosticTaskNotFound
 		}
@@ -59,8 +55,6 @@ func (r *Repository) GetDiagnosticTaskByID(ctx context.Context, id uint) (*Diagn
 	return &task, nil
 }
 
-// GetDiagnosticTaskByIDForOwner 按用户归属读取诊断任务，管理员可跳过归属限制。
-// GetDiagnosticTaskByIDForOwner loads a diagnostics task under owner scope, while administrators may bypass the owner filter.
 func (r *Repository) GetDiagnosticTaskByIDForOwner(ctx context.Context, id, ownerUserID uint, includeAll bool) (*DiagnosticTask, error) {
 	if r == nil || r.db == nil {
 		return nil, ErrDiagnosticsRepositoryUnavailable
@@ -82,8 +76,6 @@ func (r *Repository) GetDiagnosticTaskByIDForOwner(ctx context.Context, id, owne
 	return &task, nil
 }
 
-// UpdateDiagnosticTask updates one diagnostics task.
-// UpdateDiagnosticTask 更新一条诊断任务。
 func (r *Repository) UpdateDiagnosticTask(ctx context.Context, task *DiagnosticTask) error {
 	if r == nil || r.db == nil {
 		return ErrDiagnosticsRepositoryUnavailable
@@ -98,8 +90,6 @@ func (r *Repository) UpdateDiagnosticTask(ctx context.Context, task *DiagnosticT
 	return nil
 }
 
-// UpdateDiagnosticTaskFields 按旧状态条件更新诊断任务字段，避免完成与取消互相覆盖。
-// UpdateDiagnosticTaskFields updates diagnostic task fields under an expected-status guard to prevent completion and cancellation races.
 func (r *Repository) UpdateDiagnosticTaskFields(ctx context.Context, taskID uint, expected []DiagnosticTaskStatus, updates map[string]any) (bool, error) {
 	if r == nil || r.db == nil {
 		return false, ErrDiagnosticsRepositoryUnavailable
@@ -117,9 +107,6 @@ func (r *Repository) UpdateDiagnosticTaskFields(ctx context.Context, taskID uint
 	return result.RowsAffected > 0, nil
 }
 
-// GetLatestDiagnosticTaskByInspectionReportID returns the most recent diagnostic task
-// whose source_ref.inspection_report_id equals reportID, with steps and node executions preloaded.
-// Returns nil, nil when no such task exists.
 func (r *Repository) GetLatestDiagnosticTaskByInspectionReportID(ctx context.Context, reportID uint) (*DiagnosticTask, error) {
 	if r == nil || r.db == nil {
 		return nil, ErrDiagnosticsRepositoryUnavailable
@@ -165,8 +152,6 @@ func (r *Repository) GetLatestDiagnosticTaskByInspectionReportID(ctx context.Con
 	return &task, nil
 }
 
-// ListDiagnosticTasks queries diagnostics task summaries with filters and pagination.
-// ListDiagnosticTasks 按过滤条件分页查询诊断任务摘要。
 func (r *Repository) ListDiagnosticTasks(ctx context.Context, filter *DiagnosticTaskListFilter) ([]*DiagnosticTaskSummary, int64, error) {
 	if r == nil || r.db == nil {
 		return nil, 0, ErrDiagnosticsRepositoryUnavailable
@@ -223,8 +208,6 @@ func (r *Repository) ListDiagnosticTasks(ctx context.Context, filter *Diagnostic
 	return items, total, err
 }
 
-// CreateDiagnosticTaskSteps creates diagnostics task steps in batch.
-// CreateDiagnosticTaskSteps 批量创建诊断任务步骤。
 func (r *Repository) CreateDiagnosticTaskSteps(ctx context.Context, steps []*DiagnosticTaskStep) error {
 	if r == nil || r.db == nil {
 		return ErrDiagnosticsRepositoryUnavailable
@@ -235,8 +218,6 @@ func (r *Repository) CreateDiagnosticTaskSteps(ctx context.Context, steps []*Dia
 	return r.db.WithContext(ctx).Create(&steps).Error
 }
 
-// UpdateDiagnosticTaskStep updates one diagnostics task step.
-// UpdateDiagnosticTaskStep 更新一条诊断任务步骤。
 func (r *Repository) UpdateDiagnosticTaskStep(ctx context.Context, step *DiagnosticTaskStep) error {
 	if r == nil || r.db == nil {
 		return ErrDiagnosticsRepositoryUnavailable
@@ -251,8 +232,6 @@ func (r *Repository) UpdateDiagnosticTaskStep(ctx context.Context, step *Diagnos
 	return nil
 }
 
-// ListDiagnosticTaskSteps lists steps of one diagnostics task.
-// ListDiagnosticTaskSteps 获取单个诊断任务的步骤列表。
 func (r *Repository) ListDiagnosticTaskSteps(ctx context.Context, taskID uint) ([]*DiagnosticTaskStep, error) {
 	if r == nil || r.db == nil {
 		return nil, ErrDiagnosticsRepositoryUnavailable
@@ -262,8 +241,6 @@ func (r *Repository) ListDiagnosticTaskSteps(ctx context.Context, taskID uint) (
 	return steps, err
 }
 
-// ListDiagnosticTaskStepsForOwner 仅在调用者可以查看父任务时返回步骤。
-// ListDiagnosticTaskStepsForOwner returns steps only when the parent task is visible to the actor.
 func (r *Repository) ListDiagnosticTaskStepsForOwner(ctx context.Context, taskID, ownerUserID uint, includeAll bool) ([]*DiagnosticTaskStep, error) {
 	if _, err := r.GetDiagnosticTaskByIDForOwner(ctx, taskID, ownerUserID, includeAll); err != nil {
 		return nil, err
@@ -271,8 +248,6 @@ func (r *Repository) ListDiagnosticTaskStepsForOwner(ctx context.Context, taskID
 	return r.ListDiagnosticTaskSteps(ctx, taskID)
 }
 
-// CreateDiagnosticNodeExecutions creates diagnostics node execution records in batch.
-// CreateDiagnosticNodeExecutions 批量创建诊断节点执行记录。
 func (r *Repository) CreateDiagnosticNodeExecutions(ctx context.Context, nodes []*DiagnosticNodeExecution) error {
 	if r == nil || r.db == nil {
 		return ErrDiagnosticsRepositoryUnavailable
@@ -283,8 +258,6 @@ func (r *Repository) CreateDiagnosticNodeExecutions(ctx context.Context, nodes [
 	return r.db.WithContext(ctx).Create(&nodes).Error
 }
 
-// UpdateDiagnosticNodeExecution updates one diagnostics node execution.
-// UpdateDiagnosticNodeExecution 更新一条诊断节点执行记录。
 func (r *Repository) UpdateDiagnosticNodeExecution(ctx context.Context, node *DiagnosticNodeExecution) error {
 	if r == nil || r.db == nil {
 		return ErrDiagnosticsRepositoryUnavailable
@@ -299,8 +272,6 @@ func (r *Repository) UpdateDiagnosticNodeExecution(ctx context.Context, node *Di
 	return nil
 }
 
-// ListDiagnosticNodeExecutions lists node executions of one diagnostics task.
-// ListDiagnosticNodeExecutions 获取单个诊断任务的节点执行列表。
 func (r *Repository) ListDiagnosticNodeExecutions(ctx context.Context, taskID uint) ([]*DiagnosticNodeExecution, error) {
 	if r == nil || r.db == nil {
 		return nil, ErrDiagnosticsRepositoryUnavailable
@@ -310,8 +281,6 @@ func (r *Repository) ListDiagnosticNodeExecutions(ctx context.Context, taskID ui
 	return nodes, err
 }
 
-// SkipPendingDiagnosticNodeExecutions 将尚未开始的节点执行标记为跳过。
-// SkipPendingDiagnosticNodeExecutions marks node executions that have not started as skipped.
 func (r *Repository) SkipPendingDiagnosticNodeExecutions(ctx context.Context, taskID uint, message string, completedAt time.Time) error {
 	if r == nil || r.db == nil {
 		return ErrDiagnosticsRepositoryUnavailable
@@ -327,8 +296,6 @@ func (r *Repository) SkipPendingDiagnosticNodeExecutions(ctx context.Context, ta
 		}).Error
 }
 
-// CreateDiagnosticStepLog creates one diagnostics step log.
-// CreateDiagnosticStepLog 创建一条诊断步骤日志。
 func (r *Repository) CreateDiagnosticStepLog(ctx context.Context, log *DiagnosticStepLog) error {
 	if r == nil || r.db == nil {
 		return ErrDiagnosticsRepositoryUnavailable
@@ -336,8 +303,6 @@ func (r *Repository) CreateDiagnosticStepLog(ctx context.Context, log *Diagnosti
 	return r.db.WithContext(ctx).Create(log).Error
 }
 
-// ListDiagnosticStepLogs queries diagnostics task logs with filters and pagination.
-// ListDiagnosticStepLogs 按过滤条件分页查询诊断任务日志。
 func (r *Repository) ListDiagnosticStepLogs(ctx context.Context, filter *DiagnosticTaskLogFilter) ([]*DiagnosticStepLog, int64, error) {
 	if r == nil || r.db == nil {
 		return nil, 0, ErrDiagnosticsRepositoryUnavailable

@@ -86,7 +86,7 @@ func TestAgentCommandSenderAdapterRecordsOwnerExecutionAndRedactsSecrets(t *test
 	}
 }
 
-func TestAgentCommandSenderAdapterOmitsCheckProcessFromAuditLogs(t *testing.T) {
+func TestAgentCommandSenderAdapterSkipsVolatileCheckProcessLogs(t *testing.T) {
 	database, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
@@ -107,8 +107,8 @@ func TestAgentCommandSenderAdapterOmitsCheckProcessFromAuditLogs(t *testing.T) {
 		Output:    `{"success":true,"details":{"pid":"92322"}}`,
 	})
 
-	if _, err := repo.GetCommandLogByCommandID(context.Background(), "check-process-command-1"); err != nil {
-		t.Fatalf("check_process should remain in technical command logs: %v", err)
+	if _, err := repo.GetCommandLogByCommandID(context.Background(), "check-process-command-1"); err == nil {
+		t.Fatal("background check_process probe should not create a command log")
 	}
 	logs, total, err := repo.ListAuditLogs(context.Background(), &audit.AuditLogFilter{
 		CommandID:  "check-process-command-1",
@@ -182,6 +182,52 @@ func TestAgentCommandSendFailureUpdatesPendingAuditRecord(t *testing.T) {
 	}
 	if !strings.Contains(item.DisplayCommand, "agent:thread_dump") {
 		t.Fatalf("failed command should retain a safe display command: %q", item.DisplayCommand)
+	}
+}
+
+func TestVolatileProbeSendFailureIsRecorded(t *testing.T) {
+	database, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	if err := database.AutoMigrate(&audit.CommandLog{}); err != nil {
+		t.Fatalf("migrate command logs: %v", err)
+	}
+	repo := audit.NewRepository(database)
+	adapter := &agentCommandSenderAdapter{manager: agentapp.NewManager(nil), auditRepo: repo}
+	if _, _, err := adapter.SendCommand(context.Background(), "missing-agent", "check_process", map[string]string{
+		"role":        "hybrid",
+		"sub_command": "check_process",
+	}); err == nil {
+		t.Fatal("missing agent should fail")
+	}
+	var count int64
+	if err := database.Model(&audit.CommandLog{}).Count(&count).Error; err != nil {
+		t.Fatalf("count command logs: %v", err)
+	}
+	if count != 1 {
+		t.Fatalf("volatile probe failure should create one command log, got %d", count)
+	}
+	var item audit.CommandLog
+	if err := database.Take(&item).Error; err != nil {
+		t.Fatalf("load command log: %v", err)
+	}
+	if item.CommandType != "check_process" || item.Status != audit.CommandStatusFailed || item.Error == "" || item.FinishedAt == nil {
+		t.Fatalf("volatile probe failure record is incomplete: %+v", item)
+	}
+}
+
+func TestAgentCommandNilPrecheckParamsDoNotPanic(t *testing.T) {
+	database, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	if err := database.AutoMigrate(&audit.CommandLog{}); err != nil {
+		t.Fatalf("migrate command logs: %v", err)
+	}
+	adapter := &agentCommandSenderAdapter{manager: agentapp.NewManager(nil), auditRepo: audit.NewRepository(database)}
+	if _, _, err := adapter.SendCommand(context.Background(), "missing-agent", "check_process", nil); err == nil {
+		t.Fatal("missing agent should fail")
 	}
 }
 

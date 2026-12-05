@@ -335,10 +335,14 @@ func (s *Server) handleCommandResponse(agentID string, resp *pb.CommandResponse)
 		zap.Int32("progress", resp.Progress),
 	)
 
+	var cmdCtx *agent.CommandContext
+	if s.agentManager != nil {
+		cmdCtx, _ = s.agentManager.GetCommand(resp.CommandId)
+	}
 	s.agentManager.HandleCommandResponse(resp)
 
 	if s.auditRepo != nil {
-		s.updateCommandLog(resp)
+		s.updateCommandLog(resp, cmdCtx)
 	}
 }
 
@@ -349,8 +353,29 @@ func truncateString(s string, maxLen int) string {
 	return s[:maxLen] + "..."
 }
 
-func (s *Server) updateCommandLog(resp *pb.CommandResponse) {
+func (s *Server) skipsVolatileProbeCommandLogUpdate(cmdCtx *agent.CommandContext) bool {
+	if cmdCtx == nil {
+		return false
+	}
+	if strings.TrimSpace(cmdCtx.Parameters["request_id"]) != "" || strings.TrimSpace(cmdCtx.Parameters["execution_id"]) != "" {
+		return false
+	}
+	if cmdCtx.Type == pb.CommandType_PULL_CONFIG {
+		return true
+	}
+	switch strings.TrimSpace(cmdCtx.Parameters["sub_command"]) {
+	case "check_process", "check_engine_health":
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *Server) updateCommandLog(resp *pb.CommandResponse, cmdCtx *agent.CommandContext) {
 	ctx := context.Background()
+	if s.skipsVolatileProbeCommandLogUpdate(cmdCtx) {
+		return
+	}
 
 	cmdLog, err := s.auditRepo.GetCommandLogByCommandID(ctx, resp.CommandId)
 	if err != nil {
@@ -379,7 +404,7 @@ func (s *Server) updateCommandLog(resp *pb.CommandResponse) {
 	}
 
 	if resp.Output != "" {
-		updates["output"] = cmdLog.Output + resp.Output
+		updates["output"] = audit.AppendCommandLogOutput(cmdLog.Output, resp.Output)
 	}
 
 	if resp.Error != "" {

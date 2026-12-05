@@ -1390,10 +1390,6 @@ func (a *agentCommandSenderAdapter) SendCommand(ctx context.Context, agentID str
 
 	cmdType := a.stringToCommandType(commandType)
 
-	if cmdType == pb.CommandType_PRECHECK && params["sub_command"] == "" {
-		params["sub_command"] = commandType
-	}
-
 	timeout := 30 * time.Second
 	switch commandType {
 	case "get_logs", "thread_dump":
@@ -1418,6 +1414,9 @@ func (a *agentCommandSenderAdapter) SendCommand(ctx context.Context, agentID str
 		}
 		params = clone
 	}
+	if cmdType == pb.CommandType_PRECHECK && params["sub_command"] == "" {
+		params["sub_command"] = commandType
+	}
 	if strings.TrimSpace(params["request_id"]) == "" {
 		if requestID := strings.TrimSpace(audit.CommandMetadataFromContext(ctx).RequestID); requestID != "" {
 			params["request_id"] = requestID
@@ -1426,7 +1425,7 @@ func (a *agentCommandSenderAdapter) SendCommand(ctx context.Context, agentID str
 	a.recordPendingCommandLog(ctx, commandID, agentID, commandType, params, startedAt)
 	resp, err := a.manager.SendCommandWithID(ctx, commandID, agentID, cmdType, params, timeout)
 	if err != nil {
-		a.recordFailedCommandLog(ctx, commandID, err)
+		a.recordFailedCommandLog(ctx, commandID, agentID, commandType, params, startedAt, err)
 		return false, "", err
 	}
 	a.recordCommandLog(ctx, agentID, commandType, params, startedAt, resp)
@@ -1477,6 +1476,9 @@ func (a *agentCommandSenderAdapter) recordCommandLog(ctx context.Context, agentI
 	if commandType == "transfer_plugin" && resp.Status == pb.CommandStatus_RUNNING {
 		commandLog.Status = audit.CommandStatusSuccess
 	}
+	if audit.ShouldSkipVolatileProbeCommandLog(commandLog) {
+		return
+	}
 	existing, lookupErr := a.auditRepo.GetCommandLogByCommandID(ctx, resp.CommandId)
 	var commandLogErr error
 	if lookupErr == nil {
@@ -1523,6 +1525,9 @@ func (a *agentCommandSenderAdapter) recordPendingCommandLog(ctx context.Context,
 		StartedAt:      &startedAt,
 		CreatedBy:      createdBy,
 	}
+	if audit.ShouldSkipVolatileProbeCommandLog(commandLog) {
+		return
+	}
 	if err := a.auditRepo.CreateCommandLog(ctx, commandLog); err != nil && !errors.Is(err, audit.ErrCommandIDDuplicate) {
 		logger.Warn(ctx, "failed to save pending agent command log", zap.String("command_id", commandID), zap.Error(err))
 	}
@@ -1555,15 +1560,47 @@ func base64PayloadSize(value string) int {
 	return size
 }
 
-func (a *agentCommandSenderAdapter) recordFailedCommandLog(ctx context.Context, commandID string, commandErr error) {
+func (a *agentCommandSenderAdapter) recordFailedCommandLog(ctx context.Context, commandID, agentID, commandType string, params map[string]string, startedAt time.Time, commandErr error) {
 	if a.auditRepo == nil || strings.TrimSpace(commandID) == "" {
 		return
 	}
+	finishedAt := time.Now()
 	item, err := a.auditRepo.GetCommandLogByCommandID(ctx, commandID)
 	if err != nil {
+		if !errors.Is(err, audit.ErrCommandLogNotFound) {
+			return
+		}
+		metadata := audit.CommandMetadataFromContext(ctx)
+		safeParams := sanitizeAgentCommandParameters(commandType, params)
+		parameters := make(audit.CommandParameters, len(safeParams))
+		for key, value := range safeParams {
+			parameters[key] = value
+		}
+		var createdBy *uint
+		if metadata.OwnerUserID > 0 {
+			ownerUserID := metadata.OwnerUserID
+			createdBy = &ownerUserID
+		}
+		item = &audit.CommandLog{
+			CommandID:      commandID,
+			RequestID:      strings.TrimSpace(metadata.RequestID),
+			ExecutionID:    strings.TrimSpace(metadata.ExecutionID),
+			AgentID:        agentID,
+			CommandType:    commandType,
+			ClientType:     strings.TrimSpace(metadata.ClientType),
+			DisplayCommand: buildAgentDisplayCommand(commandType, safeParams, ""),
+			Parameters:     parameters,
+			Status:         audit.CommandStatusFailed,
+			Error:          commandErr.Error(),
+			StartedAt:      &startedAt,
+			FinishedAt:     &finishedAt,
+			CreatedBy:      createdBy,
+		}
+		if createErr := a.auditRepo.CreateCommandLog(ctx, item); createErr != nil && !errors.Is(createErr, audit.ErrCommandIDDuplicate) {
+			logger.Warn(ctx, "failed to create failed agent command log", zap.String("command_id", commandID), zap.Error(createErr))
+		}
 		return
 	}
-	finishedAt := time.Now()
 	item.Status = audit.CommandStatusFailed
 	item.Error = commandErr.Error()
 	item.FinishedAt = &finishedAt
@@ -1690,7 +1727,7 @@ func (a *pluginAgentCommandSenderAdapter) SendCommand(ctx context.Context, agent
 		auditSender.recordPendingCommandLog(ctx, commandID, agentID, commandType, params, startedAt)
 		resp, err = a.manager.SendCommandWithID(ctx, commandID, agentID, cmdType, params, timeout)
 		if err != nil {
-			auditSender.recordFailedCommandLog(ctx, commandID, err)
+			auditSender.recordFailedCommandLog(ctx, commandID, agentID, commandType, params, startedAt, err)
 			return false, "", err
 		}
 		auditSender.recordCommandLog(ctx, agentID, commandType, params, startedAt, resp)

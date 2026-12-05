@@ -111,7 +111,7 @@ func OpenDB(dbConfig config.DatabaseConfig) (*gorm.DB, error) {
 	}
 
 	if dbType == DatabaseTypeSQLite {
-		if err := configureSQLiteRuntime(database); err != nil {
+		if err := configureSQLiteRuntime(database, dbConfig); err != nil {
 			return nil, fmt.Errorf("[Database] 配置 SQLite 运行时失败: %w", err)
 		}
 	} else {
@@ -136,7 +136,7 @@ func initSQLiteDialector(sqlitePath string) (gorm.Dialector, error) {
 
 	appLogger.Debug(context.Background(), "opening sqlite database", zap.String("path", sqlitePath))
 	dsn := fmt.Sprintf(
-		"file:%s?_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(ON)",
+		"file:%s?_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(ON)&_txlock=immediate",
 		sqlitePath,
 	)
 	return sqlite.Open(dsn), nil
@@ -198,7 +198,7 @@ func configureConnectionPool(database *gorm.DB, dbConfig config.DatabaseConfig) 
 	return nil
 }
 
-func configureSQLiteRuntime(database *gorm.DB) error {
+func configureSQLiteRuntime(database *gorm.DB, dbConfig config.DatabaseConfig) error {
 	if database == nil {
 		return fmt.Errorf("database instance is nil")
 	}
@@ -206,10 +206,33 @@ func configureSQLiteRuntime(database *gorm.DB) error {
 	if err != nil {
 		return fmt.Errorf("获取底层 SQLite 连接失败: %w", err)
 	}
-	sqlDB.SetMaxOpenConns(1)
-	sqlDB.SetMaxIdleConns(1)
-	sqlDB.SetConnMaxLifetime(0)
+	if sqliteUsesSharedMemory(dbConfig.SQLitePath) {
+		sqlDB.SetMaxOpenConns(1)
+		sqlDB.SetMaxIdleConns(1)
+		sqlDB.SetConnMaxLifetime(0)
+		return nil
+	}
+	maxOpen := dbConfig.MaxOpenConn
+	if maxOpen <= 0 || maxOpen > 16 {
+		maxOpen = 16
+	}
+	maxIdle := dbConfig.MaxIdleConn
+	if maxIdle <= 0 || maxIdle > maxOpen {
+		maxIdle = maxOpen
+	}
+	sqlDB.SetMaxOpenConns(maxOpen)
+	sqlDB.SetMaxIdleConns(maxIdle)
+	if dbConfig.ConnMaxLifetime > 0 {
+		sqlDB.SetConnMaxLifetime(time.Duration(dbConfig.ConnMaxLifetime) * time.Second)
+	} else {
+		sqlDB.SetConnMaxLifetime(0)
+	}
 	return nil
+}
+
+func sqliteUsesSharedMemory(path string) bool {
+	trimmed := strings.TrimSpace(path)
+	return trimmed == ":memory:" || strings.Contains(trimmed, "mode=memory") || strings.HasPrefix(trimmed, "file::memory:")
 }
 
 func getGormLogger(level string) gormlogger.Interface {

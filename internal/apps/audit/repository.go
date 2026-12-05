@@ -64,13 +64,7 @@ func (r *Repository) CreateCommandLog(ctx context.Context, log *CommandLog) erro
 		return nil
 	}
 	prepareCommandLogForWrite(log)
-	query := r.db.WithContext(ctx)
-	if r.db.Dialector.Name() == "mysql" {
-		query = query.Clauses(clause.Insert{Modifier: "IGNORE"})
-	} else {
-		query = query.Clauses(clause.OnConflict{DoNothing: true})
-	}
-	result := query.Create(log)
+	result := r.db.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(log)
 	if result.Error != nil {
 		return result.Error
 	}

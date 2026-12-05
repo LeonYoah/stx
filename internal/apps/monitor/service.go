@@ -398,6 +398,10 @@ func (s *Service) GetLatestSubjectEventByTypes(ctx context.Context, clusterID, n
 	return s.repo.GetLatestEventBySubject(ctx, clusterID, nodeID, hostID, eventTypes)
 }
 
+func (s *Service) ListLatestEventsByTypes(ctx context.Context, clusterID uint, eventTypes []ProcessEventType) ([]ProcessEvent, error) {
+	return s.repo.ListLatestEventsByTypes(ctx, clusterID, eventTypes)
+}
+
 func (s *Service) GetLatestSubjectEventByTypesAndProcess(ctx context.Context, clusterID, nodeID, hostID uint, processName string, eventTypes []ProcessEventType) (*ProcessEvent, error) {
 	return s.repo.GetLatestEventBySubjectWithProcess(ctx, clusterID, nodeID, hostID, processName, eventTypes)
 }

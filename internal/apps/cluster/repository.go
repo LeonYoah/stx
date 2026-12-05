@@ -187,22 +187,58 @@ func (r *Repository) ListEphemeralInstances(ctx context.Context, limit int) ([]*
 
 func (r *Repository) hydrateClusterConfigs(ctx context.Context, clusters []*Cluster) []string {
 	warnings := make([]string, 0)
+	ids := make([]uint, 0, len(clusters))
+	for _, cluster := range clusters {
+		if cluster != nil {
+			ids = append(ids, cluster.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return warnings
+	}
+
+	configs := make(map[uint]interface{}, len(ids))
+	rows, err := r.db.WithContext(ctx).Raw("SELECT id, config FROM clusters WHERE id IN ?", ids).Rows()
+	if err != nil {
+		for _, cluster := range clusters {
+			if cluster == nil {
+				continue
+			}
+			cluster.Config = nil
+			cluster.ConfigScanError = err.Error()
+			warnings = append(warnings, fmt.Sprintf("cluster %q (id=%d): failed to read config: %v", cluster.Name, cluster.ID, err))
+		}
+		return warnings
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id uint
+		var raw interface{}
+		if scanErr := rows.Scan(&id, &raw); scanErr != nil {
+			err = errors.Join(err, scanErr)
+			continue
+		}
+		configs[id] = raw
+	}
+	if rowsErr := rows.Err(); rowsErr != nil {
+		err = errors.Join(err, rowsErr)
+	}
+
 	for _, cluster := range clusters {
 		if cluster == nil {
 			continue
 		}
-		var raw interface{}
-		if err := r.db.WithContext(ctx).Raw("SELECT config FROM clusters WHERE id = ?", cluster.ID).Row().Scan(&raw); err != nil {
+		if err != nil {
 			cluster.Config = nil
 			cluster.ConfigScanError = err.Error()
 			warnings = append(warnings, fmt.Sprintf("cluster %q (id=%d): failed to read config: %v", cluster.Name, cluster.ID, err))
 			continue
 		}
-		bytes, err := db.JSONScanBytes(raw)
-		if err != nil {
+		bytes, jsonErr := db.JSONScanBytes(configs[cluster.ID])
+		if jsonErr != nil {
 			cluster.Config = nil
-			cluster.ConfigScanError = err.Error()
-			warnings = append(warnings, fmt.Sprintf("cluster %q (id=%d): %v", cluster.Name, cluster.ID, err))
+			cluster.ConfigScanError = jsonErr.Error()
+			warnings = append(warnings, fmt.Sprintf("cluster %q (id=%d): %v", cluster.Name, cluster.ID, jsonErr))
 			continue
 		}
 		if len(bytes) == 0 {
@@ -210,10 +246,10 @@ func (r *Repository) hydrateClusterConfigs(ctx context.Context, clusters []*Clus
 			continue
 		}
 		var cfg ClusterConfig
-		if err := json.Unmarshal(bytes, &cfg); err != nil {
+		if jsonErr := json.Unmarshal(bytes, &cfg); jsonErr != nil {
 			cluster.Config = nil
-			cluster.ConfigScanError = err.Error()
-			warnings = append(warnings, fmt.Sprintf("cluster %q (id=%d): invalid config JSON: %v", cluster.Name, cluster.ID, err))
+			cluster.ConfigScanError = jsonErr.Error()
+			warnings = append(warnings, fmt.Sprintf("cluster %q (id=%d): invalid config JSON: %v", cluster.Name, cluster.ID, jsonErr))
 			continue
 		}
 		cluster.Config = cfg

@@ -91,11 +91,6 @@ func writeOAuthPendingStates(ginSession sessions.Session, states map[string]int6
 	return nil
 }
 
-// @Tags oauth
-// @Param provider query string false "OAuth provider (github, google)"
-// @Produce json
-// @Success 200 {object} GetLoginURLResponse
-// @Router /api/v1/oauth/login [get]
 func GetLoginURL(c *gin.Context) {
 	providerStr := c.Query("provider")
 	if providerStr == "" {
@@ -145,11 +140,6 @@ type CallbackResponse struct {
 	Data     any    `json:"data"`
 }
 
-// @Tags oauth
-// @Param request body CallbackRequest true "request body"
-// @Produce json
-// @Success 200 {object} CallbackResponse
-// @Router /api/v1/oauth/callback [post]
 func Callback(c *gin.Context) {
 	var req CallbackRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -225,9 +215,9 @@ func findOrCreateOAuthUser(ctx context.Context, info *OAuthUserInfo) (*auth.User
 	var user auth.User
 
 	oauthID := fmt.Sprintf("%s:%s", info.Provider, info.ID)
-	tx := db.DB(ctx).Where("oauth_id = ?", oauthID).Order("id ASC").First(&user)
+	tx := db.DB(ctx).Where("oauth_id = ?", oauthID).Order("id ASC").Take(&user)
 	if tx.Error != nil && strings.Contains(strings.ToLower(tx.Error.Error()), "oauth_id") {
-		tx = db.DB(ctx).Where("o_auth_id = ?", oauthID).Order("id ASC").First(&user)
+		tx = db.DB(ctx).Where("o_auth_id = ?", oauthID).Order("id ASC").Take(&user)
 	}
 
 	if tx.Error == nil {
@@ -283,10 +273,6 @@ func buildOAuthUsername(ctx context.Context, info *OAuthUserInfo) string {
 	return fmt.Sprintf("%s_%d", candidate, time.Now().UnixNano())
 }
 
-// @Tags oauth
-// @Produce json
-// @Success 200 {object} map[string]any
-// @Router /api/v1/oauth/providers [get]
 func GetEnabledProvidersHandler(c *gin.Context) {
 	providers := GetEnabledProviders()
 	providerNames := make([]string, len(providers))

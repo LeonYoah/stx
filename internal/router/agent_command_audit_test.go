@@ -86,7 +86,7 @@ func TestAgentCommandSenderAdapterRecordsOwnerExecutionAndRedactsSecrets(t *test
 	}
 }
 
-func TestAgentCommandSenderAdapterOmitsCheckProcessFromAuditLogs(t *testing.T) {
+func TestAgentCommandSenderAdapterSkipsVolatileCheckProcessLogs(t *testing.T) {
 	database, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
@@ -107,8 +107,8 @@ func TestAgentCommandSenderAdapterOmitsCheckProcessFromAuditLogs(t *testing.T) {
 		Output:    `{"success":true,"details":{"pid":"92322"}}`,
 	})
 
-	if _, err := repo.GetCommandLogByCommandID(context.Background(), "check-process-command-1"); err != nil {
-		t.Fatalf("check_process should remain in technical command logs: %v", err)
+	if _, err := repo.GetCommandLogByCommandID(context.Background(), "check-process-command-1"); err == nil {
+		t.Fatal("background check_process probe should not create a command log")
 	}
 	logs, total, err := repo.ListAuditLogs(context.Background(), &audit.AuditLogFilter{
 		CommandID:  "check-process-command-1",

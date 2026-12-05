@@ -465,8 +465,9 @@ func (s *Service) CloseAlertInstance(ctx context.Context, alertID, operator, not
 
 func (s *Service) buildLocalAlertInstances(ctx context.Context, filter *AlertInstanceFilter, now time.Time) ([]*AlertInstance, error) {
 	localFilter := &AlertEventQueryFilter{
-		StartTime: filter.StartTime,
-		EndTime:   filter.EndTime,
+		StartTime:  filter.StartTime,
+		EndTime:    filter.EndTime,
+		FiringOnly: filter.Status == AlertDisplayStatusFiring || filter.LifecycleStatus == AlertLifecycleStatusFiring,
 	}
 	if filter.ClusterID != "" {
 		clusterID, err := strconv.ParseUint(strings.TrimSpace(filter.ClusterID), 10, 32)
@@ -500,9 +501,16 @@ func (s *Service) buildLocalAlertInstances(ctx context.Context, filter *AlertIns
 		return nil, err
 	}
 
-	recoveryIndex, err := s.loadLocalRecoveryIndex(ctx, rows)
-	if err != nil {
-		return nil, err
+	recoveryIndex := &localRecoveryIndex{
+		byNode:       map[uint][]monitor.ProcessEvent{},
+		bySubject:    map[string][]monitor.ProcessEvent{},
+		byPodSubject: map[string][]monitor.ProcessEvent{},
+	}
+	if !localFilter.FiringOnly {
+		recoveryIndex, err = s.loadLocalRecoveryIndex(ctx, rows)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	ruleCache := make(map[string]*resolvedRuleConfig)

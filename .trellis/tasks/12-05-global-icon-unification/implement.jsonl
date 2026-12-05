@@ -1,0 +1,4 @@
+{"file": ".trellis/spec/frontend/index.md", "reason": "前端架构与开发规范总索引"}
+{"file": ".trellis/spec/frontend/ui-conventions.md", "reason": "STX 图标选型、页头规范、尺寸阶梯与动效克制边界"}
+{"file": ".trellis/spec/frontend/directory-structure.md", "reason": "frontend/components/icons/ 模块化目录组织约定"}
+{"file": "frontend/eslint.config.mjs", "reason": "既有静态规则结构，新增 no-restricted-imports 时复用豁免与报错约定"}

@@ -31,6 +31,7 @@ import (
 
 	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
 	"github.com/LeonYoah/stx/internal/logger"
+	"github.com/LeonYoah/stx/internal/pkg/httpx"
 )
 
 const (
@@ -241,8 +242,6 @@ func (s *Service) DeleteJobsForActor(ctx context.Context, actor executionapp.Act
 	return result, nil
 }
 
-// DeleteJobs 处理 POST /api/v1/sync/jobs/batch-delete。
-// DeleteJobs handles POST /api/v1/sync/jobs/batch-delete.
 // @Summary 批量删除已结束的作业实例
 // @Tags Sync
 // @Accept json
@@ -254,7 +253,7 @@ func (s *Service) DeleteJobsForActor(ctx context.Context, actor executionapp.Act
 func (h *Handler) DeleteJobs(c *gin.Context) {
 	var req DeleteJobsRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, DeleteJobsResponse{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, DeleteJobsResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	actor := currentExecutionActor(c)

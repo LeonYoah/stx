@@ -36,6 +36,7 @@ import (
 	"github.com/LeonYoah/stx/internal/apps/auth"
 	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
 	"github.com/LeonYoah/stx/internal/config"
+	"github.com/LeonYoah/stx/internal/pkg/httpx"
 	"github.com/LeonYoah/stx/internal/pkg/promquery"
 	"github.com/LeonYoah/stx/internal/pkg/syncalert"
 )
@@ -138,7 +139,7 @@ type BasicResponse struct {
 func (h *Handler) CreateTask(c *gin.Context) {
 	var req CreateTaskRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, TaskResponse{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, TaskResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	actor := currentExecutionActor(c)
@@ -231,7 +232,7 @@ func (h *Handler) UpdateTaskPermissions(c *gin.Context) {
 	}
 	var req UpdateTaskPermissionsRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, TaskPermissionsResponse{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, TaskPermissionsResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	before, after, err := h.service.UpdateTaskPermissionsForActor(c.Request.Context(), currentExecutionActor(c), id, &req)
@@ -262,7 +263,7 @@ func (h *Handler) ListGlobalVariables(c *gin.Context) {
 func (h *Handler) CreateGlobalVariable(c *gin.Context) {
 	var req CreateGlobalVariableRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, GlobalVariableResponse{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, GlobalVariableResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	item, err := h.service.CreateGlobalVariable(c.Request.Context(), &req, getCurrentUserID(c))
@@ -282,7 +283,7 @@ func (h *Handler) UpdateGlobalVariable(c *gin.Context) {
 	}
 	var req UpdateGlobalVariableRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, GlobalVariableResponse{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, GlobalVariableResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	item, err := h.service.UpdateGlobalVariableForActor(c.Request.Context(), actor, id, &req)
@@ -315,7 +316,7 @@ func (h *Handler) UpdateTask(c *gin.Context) {
 	}
 	var req UpdateTaskRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, TaskResponse{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, TaskResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	task, err := h.service.UpdateTaskForActor(c.Request.Context(), currentExecutionActor(c), id, &req)
@@ -352,7 +353,7 @@ func (h *Handler) PublishTask(c *gin.Context) {
 	}
 	var req PublishTaskRequest
 	if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
-		c.JSON(http.StatusBadRequest, TaskVersionResponse{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, TaskVersionResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	_, version, err := h.service.PublishTaskForActor(c.Request.Context(), currentExecutionActor(c), id, req.Comment, getCurrentUserID(c))
@@ -431,7 +432,7 @@ func (h *Handler) ValidateTask(c *gin.Context) {
 	var req TaskActionRequest
 	if c.Request.ContentLength > 0 {
 		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, ValidateResponse{ErrorMsg: err.Error()})
+			c.JSON(http.StatusBadRequest, ValidateResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 			return
 		}
 	}
@@ -452,7 +453,7 @@ func (h *Handler) TestTaskConnections(c *gin.Context) {
 	var req TaskActionRequest
 	if c.Request.ContentLength > 0 {
 		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, ValidateResponse{ErrorMsg: err.Error()})
+			c.JSON(http.StatusBadRequest, ValidateResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 			return
 		}
 	}
@@ -473,7 +474,7 @@ func (h *Handler) GetTaskDAG(c *gin.Context) {
 	var req TaskActionRequest
 	if c.Request.ContentLength > 0 {
 		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, DAGResponse{ErrorMsg: err.Error()})
+			c.JSON(http.StatusBadRequest, DAGResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 			return
 		}
 	}
@@ -494,7 +495,7 @@ func (h *Handler) PreviewTask(c *gin.Context) {
 	var req PreviewTaskRequest
 	if c.Request.ContentLength > 0 {
 		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, JobResponse{ErrorMsg: err.Error()})
+			c.JSON(http.StatusBadRequest, JobResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 			return
 		}
 	}
@@ -515,7 +516,7 @@ func (h *Handler) SubmitTask(c *gin.Context) {
 	var req TaskActionRequest
 	if c.Request.ContentLength > 0 {
 		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, JobResponse{ErrorMsg: err.Error()})
+			c.JSON(http.StatusBadRequest, JobResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 			return
 		}
 	}
@@ -921,7 +922,7 @@ func (h *Handler) CollectPreview(c *gin.Context) {
 	c.Request.Body = io.NopCloser(bytes.NewReader(rawBody))
 	var req PreviewCollectRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, BasicResponse{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, BasicResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	if strings.TrimSpace(req.PlatformJobID) == "" {
@@ -968,7 +969,7 @@ func (h *Handler) RecoverJob(c *gin.Context) {
 	var req RecoverJobRequest
 	if c.Request.ContentLength > 0 {
 		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, JobResponse{ErrorMsg: err.Error()})
+			c.JSON(http.StatusBadRequest, JobResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 			return
 		}
 	}
@@ -1002,7 +1003,7 @@ func (h *Handler) CancelJob(c *gin.Context) {
 	}
 	var req CancelJobRequest
 	if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
-		c.JSON(http.StatusBadRequest, JobResponse{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, JobResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	job, err := h.service.CancelJobForActor(c.Request.Context(), currentExecutionActor(c), id, req.StopWithSavepoint)
@@ -1013,8 +1014,6 @@ func (h *Handler) CancelJob(c *gin.Context) {
 	c.JSON(http.StatusOK, JobResponse{Data: sanitizeJobForResponse(job)})
 }
 
-// ForceStopJob 处理 POST /api/v1/sync/jobs/:id/force-stop：不等引擎确认直接把未结束作业记为已取消。
-// ForceStopJob handles POST /api/v1/sync/jobs/:id/force-stop: marks an unfinished job canceled without waiting for the engine.
 func (h *Handler) ForceStopJob(c *gin.Context) {
 	id, ok := parseUintParam(c, "id")
 	if !ok {
@@ -1041,7 +1040,7 @@ func (h *Handler) ForceStopJob(c *gin.Context) {
 func (h *Handler) CancelJobByRef(c *gin.Context) {
 	var req CancelByRefRequest
 	if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
-		c.JSON(http.StatusBadRequest, JobResponse{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, JobResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	job, err := h.service.CancelJobByRef(c.Request.Context(), currentExecutionActor(c), req.ExternalRef, req.AttachGeneration)

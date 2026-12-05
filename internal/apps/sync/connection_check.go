@@ -22,6 +22,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"strings"
 	gosync "sync"
 	"time"
@@ -29,6 +30,8 @@ import (
 	"github.com/LeonYoah/stx/internal/apps/audit"
 	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
 	"github.com/LeonYoah/stx/internal/logger"
+	"github.com/LeonYoah/stx/internal/pkg/locale"
+	"go.uber.org/zap"
 )
 
 type AnalysisStatus string
@@ -390,6 +393,14 @@ func (s *Service) startAnalysis(ctx context.Context, actor executionapp.Actor, t
 		})
 		snapshot.ExecutionID = executionID
 	}
+	logCtx := logger.WithFields(backgroundCtx,
+		zap.String("analysis_id", analysisID),
+		zap.Uint("task_id", taskID),
+		zap.String("kind", string(kind)),
+		zap.String("execution_id", executionID),
+		zap.Uint64("owner_user_id", actor.UserID),
+	)
+	logger.Info(logCtx, "sync analysis started")
 	go func() {
 		defer cancel()
 		apply, runErr := run(runCtx, func(event ConfigToolStreamEvent) {
@@ -397,9 +408,14 @@ func (s *Service) startAnalysis(ctx context.Context, actor executionapp.Actor, t
 				applyAnalysisEvent(item, event)
 			})
 		})
+		timedOut := errors.Is(runCtx.Err(), context.DeadlineExceeded)
+		if timedOut {
+			runErr = analysisTimeoutError(logCtx, kind)
+		}
 		registry.finish(analysisID, apply, runErr, errors.Is(runCtx.Err(), context.Canceled))
 		if final, ok := registry.snapshot(analysisID); ok {
-			s.finishAnalysisExecution(backgroundCtx, final, errors.Is(runCtx.Err(), context.DeadlineExceeded))
+			logSyncAnalysisFinished(logCtx, final)
+			s.finishAnalysisExecution(backgroundCtx, final, timedOut)
 		}
 	}()
 	return &snapshot, nil
@@ -492,7 +508,7 @@ func (s *Service) ReconcileInterruptedAnalyses(ctx context.Context, processStart
 			executionapp.StatusCancelling,
 		}, processStartedAt).
 		Pluck("execution_id", &executionIDs).Error; err != nil {
-		logger.WarnF(ctx, "[Sync] 收尾中断的连接测试执行记录失败: %v", err)
+		logger.WarnF(ctx, "[Sync] failed to finalize interrupted analysis execution records: %v", err)
 		return
 	}
 	for _, executionID := range executionIDs {
@@ -533,6 +549,35 @@ func (p analysisCancellationProvider) RequestCancel(_ context.Context, item *exe
 	return executionapp.CancelResult{Status: executionapp.StatusCancelRequested, Cancellable: true}, nil
 }
 
+func analysisTimeoutError(ctx context.Context, kind AnalysisKind) error {
+	switch kind {
+	case AnalysisKindDAG:
+		return fmt.Errorf("%s", locale.Pick(ctx, "DAG 解析超过 10 分钟仍未完成，请检查 stx-java-proxy、集群状态和数据库连通性后重试", "DAG analysis did not finish within 10 minutes; check stx-java-proxy, cluster health and database connectivity, then retry"))
+	case AnalysisKindSinkSaveMode:
+		return fmt.Errorf("%s", locale.Pick(ctx, "SaveMode 预览超过 10 分钟仍未完成，请检查 stx-java-proxy、集群状态和数据库连通性后重试", "SaveMode preview did not finish within 10 minutes; check stx-java-proxy, cluster health and database connectivity, then retry"))
+	default:
+		return fmt.Errorf("%s", locale.Pick(ctx, "连接测试超过 10 分钟仍未完成，请检查 stx-java-proxy、集群状态和数据库连通性后重试", "connection test did not finish within 10 minutes; check stx-java-proxy, cluster health and database connectivity, then retry"))
+	}
+}
+
+func logSyncAnalysisFinished(ctx context.Context, snapshot AnalysisSnapshot) {
+	fields := []zap.Field{
+		zap.String("status", string(snapshot.Status)),
+		zap.Int("node_count", len(snapshot.Nodes)),
+	}
+	if snapshot.FinishedAt != nil {
+		fields = append(fields, zap.Int64("elapsed_ms", snapshot.FinishedAt.Sub(snapshot.StartedAt).Milliseconds()))
+	}
+	switch snapshot.Status {
+	case AnalysisStatusSucceeded:
+		logger.Info(ctx, "sync analysis succeeded", fields...)
+	case AnalysisStatusCancelled:
+		logger.Info(ctx, "sync analysis cancelled", fields...)
+	default:
+		logger.Warn(ctx, "sync analysis failed", append(fields, zap.String("error", audit.RedactText(snapshot.Error)))...)
+	}
+}
+
 func (r *analysisRegistry) finish(analysisID string, apply func(*AnalysisSnapshot), runErr error, cancelled bool) {
 	r.update(analysisID, func(snapshot *AnalysisSnapshot) {
 		finishedAt := r.now()
@@ -542,7 +587,7 @@ func (r *analysisRegistry) finish(analysisID string, apply func(*AnalysisSnapsho
 			snapshot.Status = AnalysisStatusCancelled
 		case runErr != nil:
 			snapshot.Status = AnalysisStatusFailed
-			snapshot.Error = runErr.Error()
+			snapshot.Error = audit.RedactText(runErr.Error())
 		default:
 			snapshot.Status = AnalysisStatusSucceeded
 			if apply != nil {

@@ -20,6 +20,7 @@ package sync
 import (
 	"net/http"
 
+	"github.com/LeonYoah/stx/internal/pkg/httpx"
 	"github.com/gin-gonic/gin"
 )
 
@@ -48,11 +49,10 @@ type PluginEnumCatalogResponse struct {
 	Data     *SyncPluginEnumCatalogResult `json:"data"`
 }
 
-// ListPluginFactories handles POST /api/v1/sync/plugins/list.
 func (h *Handler) ListPluginFactories(c *gin.Context) {
 	var req ListSyncPluginFactoriesRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, PluginFactoryListResponse{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, PluginFactoryListResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	result, err := h.service.ListPluginFactories(c.Request.Context(), &req)
@@ -63,11 +63,10 @@ func (h *Handler) ListPluginFactories(c *gin.Context) {
 	c.JSON(http.StatusOK, PluginFactoryListResponse{Data: result})
 }
 
-// GetPluginOptions handles POST /api/v1/sync/plugins/options.
 func (h *Handler) GetPluginOptions(c *gin.Context) {
 	var req GetSyncPluginOptionsRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, PluginOptionSchemaResponse{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, PluginOptionSchemaResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	result, err := h.service.GetPluginOptions(c.Request.Context(), &req)
@@ -78,11 +77,10 @@ func (h *Handler) GetPluginOptions(c *gin.Context) {
 	c.JSON(http.StatusOK, PluginOptionSchemaResponse{Data: result})
 }
 
-// RenderPluginTemplate handles POST /api/v1/sync/plugins/template.
 func (h *Handler) RenderPluginTemplate(c *gin.Context) {
 	var req RenderSyncPluginTemplateRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, PluginTemplateResponse{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, PluginTemplateResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	result, err := h.service.RenderPluginTemplate(c.Request.Context(), &req)
@@ -93,11 +91,10 @@ func (h *Handler) RenderPluginTemplate(c *gin.Context) {
 	c.JSON(http.StatusOK, PluginTemplateResponse{Data: result})
 }
 
-// ListPluginEnumValues handles POST /api/v1/sync/plugins/enum-values.
 func (h *Handler) ListPluginEnumValues(c *gin.Context) {
 	var req ListSyncPluginEnumValuesRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, PluginEnumValuesResponse{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, PluginEnumValuesResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	result, err := h.service.ListPluginEnumValues(c.Request.Context(), &req)
@@ -108,11 +105,10 @@ func (h *Handler) ListPluginEnumValues(c *gin.Context) {
 	c.JSON(http.StatusOK, PluginEnumValuesResponse{Data: result})
 }
 
-// ListPluginEnumCatalog handles POST /api/v1/sync/plugins/enum-catalog.
 func (h *Handler) ListPluginEnumCatalog(c *gin.Context) {
 	var req ListSyncPluginEnumCatalogRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, PluginEnumCatalogResponse{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, PluginEnumCatalogResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	result, err := h.service.ListPluginEnumCatalog(c.Request.Context(), &req)
@@ -128,7 +124,6 @@ type SinkSaveModePreviewResponse struct {
 	Data     *SyncSinkSaveModePreviewResult `json:"data"`
 }
 
-// PreviewSinkSaveMode handles POST /api/v1/sync/tasks/:id/preview/sink-savemode.
 func (h *Handler) PreviewSinkSaveMode(c *gin.Context) {
 	id, ok := parseUintParam(c, "id")
 	if !ok {
@@ -137,7 +132,7 @@ func (h *Handler) PreviewSinkSaveMode(c *gin.Context) {
 	}
 	var req PreviewSyncSinkSaveModeRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, SinkSaveModePreviewResponse{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, SinkSaveModePreviewResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	result, err := h.service.PreviewSinkSaveMode(c.Request.Context(), id, &req)

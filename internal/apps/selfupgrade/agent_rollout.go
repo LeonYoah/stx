@@ -23,7 +23,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"github.com/LeonYoah/stx/internal/pkg/locale"
 	"io"
 	"os"
 	"path/filepath"
@@ -32,7 +31,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/LeonYoah/stx/internal/logger"
+	"github.com/LeonYoah/stx/internal/pkg/locale"
 	stxversion "github.com/LeonYoah/stx/internal/version"
+	"go.uber.org/zap"
 )
 
 const (
@@ -302,8 +304,14 @@ func (s *Service) taskAgentNodes(taskID string) []AgentNodeUpgrade {
 }
 
 func (s *Service) rolloutAgents(ctx context.Context, taskID, target string, fleet AgentFleet, opts RolloutOptions) (string, bool, error) {
+	startedAt := time.Now()
 	nodes, err := fleet.ListNodes(ctx)
 	if err != nil {
+		logger.Error(ctx, "self-upgrade list agent nodes failed",
+			zap.String("task_id", taskID),
+			zap.String("target_version", target),
+			zap.Error(err),
+		)
 		return "", false, fmt.Errorf("%w: list agent nodes: %v", ErrStepFailAgent, err)
 	}
 	sort.Slice(nodes, func(i, j int) bool { return nodes[i].HostID < nodes[j].HostID })
@@ -335,6 +343,14 @@ func (s *Service) rolloutAgents(ctx context.Context, taskID, target string, flee
 	s.mu.Unlock()
 	s.addPendingAgents(taskID, target, offline)
 
+	logger.Info(ctx, "self-upgrade agent rollout started",
+		zap.String("task_id", taskID),
+		zap.String("target_version", target),
+		zap.Int("total_nodes", len(nodes)),
+		zap.Int("upgrade_count", len(todo)),
+		zap.Int("offline_count", len(offline)),
+	)
+
 	sem := make(chan struct{}, opts.Concurrency)
 	var wg sync.WaitGroup
 	for _, n := range todo {
@@ -348,6 +364,21 @@ func (s *Service) rolloutAgents(ctx context.Context, taskID, target string, flee
 	}
 	wg.Wait()
 	summary, partial := summarizeAgentNodes(s.taskAgentNodes(taskID))
+	if partial {
+		logger.Warn(ctx, "self-upgrade agent rollout partially completed",
+			zap.String("task_id", taskID),
+			zap.String("target_version", target),
+			zap.String("summary", summary),
+			zap.Int64("elapsed_ms", time.Since(startedAt).Milliseconds()),
+		)
+	} else {
+		logger.Info(ctx, "self-upgrade agent rollout completed",
+			zap.String("task_id", taskID),
+			zap.String("target_version", target),
+			zap.String("summary", summary),
+			zap.Int64("elapsed_ms", time.Since(startedAt).Milliseconds()),
+		)
+	}
 	return summary, partial, nil
 }
 
@@ -371,6 +402,14 @@ func summarizeAgentNodes(nodes []AgentNodeUpgrade) (string, bool) {
 }
 
 func (s *Service) upgradeAgentNode(ctx context.Context, taskID, target string, n FleetNode, fleet AgentFleet, opts RolloutOptions) string {
+	startedAt := time.Now()
+	nodeCtx := logger.WithFields(ctx,
+		zap.String("task_id", taskID),
+		zap.Uint("host_id", n.HostID),
+		zap.String("agent_id", n.AgentID),
+		zap.String("from_version", n.Version),
+		zap.String("target_version", target),
+	)
 	set := func(status, msg string) {
 		s.updateAgentNode(taskID, n.HostID, func(st *AgentNodeUpgrade) {
 			st.Status, st.Message = status, msg
@@ -379,16 +418,26 @@ func (s *Service) upgradeAgentNode(ctx context.Context, taskID, target string, n
 	set(NodeUpgradeRunning, locale.Pick(ctx, "正在传输 Agent 二进制", "transferring agent binary"))
 	bin, err := s.agentBinaryFor(target, n.OS, n.Arch)
 	if err != nil {
+		logger.Error(nodeCtx, "self-upgrade agent binary resolve failed",
+			zap.String("os", n.OS),
+			zap.String("arch", n.Arch),
+			zap.Error(err),
+		)
 		set(NodeUpgradeFailed, err.Error())
 		return NodeUpgradeFailed
 	}
 	sum, err := sha256File(bin)
 	if err != nil {
+		logger.Error(nodeCtx, "self-upgrade agent binary hash failed", zap.Error(err))
 		set(NodeUpgradeFailed, "hash agent binary: "+err.Error())
 		return NodeUpgradeFailed
 	}
 	remote, err := fleet.TransferFile(ctx, n.AgentID, fmt.Sprintf("stx-agent-%s-%s", stxversion.Normalize(target), sum[:12]), bin, sum)
 	if err != nil {
+		logger.Error(nodeCtx, "self-upgrade agent binary transfer failed",
+			zap.Int64("elapsed_ms", time.Since(startedAt).Milliseconds()),
+			zap.Error(err),
+		)
 		set(NodeUpgradeFailed, "transfer failed, node unchanged: "+err.Error()+" / 传输失败，节点未变更")
 		return NodeUpgradeFailed
 	}
@@ -401,6 +450,10 @@ func (s *Service) upgradeAgentNode(ctx context.Context, taskID, target string, n
 		"target_version": stxversion.Normalize(target),
 	}, opts.CommandTimeout)
 	if err != nil {
+		logger.Error(nodeCtx, "self-upgrade agent command failed",
+			zap.Int64("elapsed_ms", time.Since(startedAt).Milliseconds()),
+			zap.Error(err),
+		)
 		set(NodeUpgradeFailed, "agent rejected the new binary, node unchanged: "+err.Error()+" / Agent 拒绝新二进制，节点未变更")
 		return NodeUpgradeFailed
 	}
@@ -408,6 +461,9 @@ func (s *Service) upgradeAgentNode(ctx context.Context, taskID, target string, n
 		s.updateAgentNode(taskID, n.HostID, func(st *AgentNodeUpgrade) {
 			st.Status, st.Message, st.CurrentVersion = NodeUpgradeSucceeded, locale.Pick(ctx, "已是目标版本", "already on target version"), target
 		})
+		logger.Info(nodeCtx, "self-upgrade agent already on target version",
+			zap.Int64("elapsed_ms", time.Since(startedAt).Milliseconds()),
+		)
 		return NodeUpgradeSucceeded
 	}
 	status, cur, msg := waitAgentReconnect(ctx, fleet, n.HostID, target, sentAt, opts)
@@ -417,6 +473,18 @@ func (s *Service) upgradeAgentNode(ctx context.Context, taskID, target string, n
 			st.CurrentVersion = cur
 		}
 	})
+	if status == NodeUpgradeSucceeded {
+		logger.Info(nodeCtx, "self-upgrade agent node succeeded",
+			zap.String("current_version", cur),
+			zap.Int64("elapsed_ms", time.Since(startedAt).Milliseconds()),
+		)
+	} else {
+		logger.Warn(nodeCtx, "self-upgrade agent node did not reach target version",
+			zap.String("status", status),
+			zap.String("current_version", cur),
+			zap.Int64("elapsed_ms", time.Since(startedAt).Milliseconds()),
+		)
+	}
 	return status
 }
 
@@ -453,6 +521,10 @@ func (s *Service) rollbackUpgradedAgents(ctx context.Context, taskID, target str
 	if fleet == nil {
 		return
 	}
+	logger.Warn(ctx, "self-upgrade rolling back upgraded agents",
+		zap.String("task_id", taskID),
+		zap.String("target_version", target),
+	)
 	var wg sync.WaitGroup
 	for _, st := range s.taskAgentNodes(taskID) {
 		if st.Status != NodeUpgradeSucceeded || sameVersion(st.FromVersion, target) || st.FromVersion == "" {
@@ -469,6 +541,12 @@ func (s *Service) rollbackUpgradedAgents(ctx context.Context, taskID, target str
 			}
 			sentAt := time.Now()
 			if _, err := fleet.SendUpgradeCommand(ctx, st.AgentID, map[string]string{"sub_command": subCommandAgentSelfRollback}, opts.CommandTimeout); err != nil {
+				logger.Error(ctx, "self-upgrade agent rollback command failed",
+					zap.String("task_id", taskID),
+					zap.Uint("host_id", st.HostID),
+					zap.String("agent_id", st.AgentID),
+					zap.Error(err),
+				)
 				s.updateAgentNode(taskID, st.HostID, func(n *AgentNodeUpgrade) {
 					n.Message = "control plane rolled back but agent rollback failed: " + err.Error() + " / 控制面已回滚，Agent 回滚失败"
 					n.Status = NodeUpgradeFailed
@@ -476,6 +554,22 @@ func (s *Service) rollbackUpgradedAgents(ctx context.Context, taskID, target str
 				return
 			}
 			status, cur, _ := waitAgentReconnect(ctx, fleet, st.HostID, st.FromVersion, sentAt, opts)
+			if status == NodeUpgradeSucceeded {
+				logger.Info(ctx, "self-upgrade agent rolled back",
+					zap.String("task_id", taskID),
+					zap.Uint("host_id", st.HostID),
+					zap.String("agent_id", st.AgentID),
+					zap.String("restored_version", cur),
+				)
+			} else {
+				logger.Error(ctx, "self-upgrade agent rollback did not restore previous version",
+					zap.String("task_id", taskID),
+					zap.Uint("host_id", st.HostID),
+					zap.String("agent_id", st.AgentID),
+					zap.String("expected_version", st.FromVersion),
+					zap.String("current_version", cur),
+				)
+			}
 			s.updateAgentNode(taskID, st.HostID, func(n *AgentNodeUpgrade) {
 				if cur != "" {
 					n.CurrentVersion = cur
@@ -578,6 +672,7 @@ func summarizeProxyRestarts(list []proxyRestartEntry) (string, string) {
 }
 
 func (s *Service) rolloutProxyJars(ctx context.Context, taskID, target string, fleet AgentFleet, opts RolloutOptions) (string, bool) {
+	startedAt := time.Now()
 	jars := s.proxyJarsFor(target)
 	nodes := s.taskAgentNodes(taskID)
 	msg := ""
@@ -631,6 +726,21 @@ func (s *Service) rolloutProxyJars(ctx context.Context, taskID, target string, f
 			}
 			msg += fmt.Sprintf("; k8s companion proxies: %d updated, %d skipped, %d failed", kUpdated, kSkipped, kFailed)
 		}
+	}
+	if partial {
+		logger.Warn(ctx, "self-upgrade proxy jars rollout partially completed",
+			zap.String("task_id", taskID),
+			zap.String("target_version", target),
+			zap.String("summary", msg),
+			zap.Int64("elapsed_ms", time.Since(startedAt).Milliseconds()),
+		)
+	} else {
+		logger.Info(ctx, "self-upgrade proxy jars rollout completed",
+			zap.String("task_id", taskID),
+			zap.String("target_version", target),
+			zap.String("summary", msg),
+			zap.Int64("elapsed_ms", time.Since(startedAt).Milliseconds()),
+		)
 	}
 	return msg, partial
 }
@@ -799,6 +909,13 @@ func (s *Service) HandleAgentReady(ctx context.Context, hostID uint) {
 		s.updateAgentNode(entry.TaskID, hostID, func(st *AgentNodeUpgrade) {
 			st.AgentID, st.FromVersion, st.CurrentVersion = n.AgentID, n.Version, n.Version
 		})
+		logger.Info(runCtx, "self-upgrade catching up reconnected agent",
+			zap.String("task_id", entry.TaskID),
+			zap.Uint("host_id", hostID),
+			zap.String("agent_id", n.AgentID),
+			zap.String("from_version", n.Version),
+			zap.String("target_version", entry.TargetVersion),
+		)
 		if s.upgradeAgentNode(runCtx, entry.TaskID, entry.TargetVersion, n, fleet, opts) != NodeUpgradeSucceeded {
 			return
 		}
@@ -858,6 +975,13 @@ func (s *Service) RolloutOutdatedAgents(ctx context.Context, req RolloutAgentsRe
 	cp := *task
 	cp.Steps = append([]StepState(nil), task.Steps...)
 	s.mu.Unlock()
+
+	logger.Info(ctx, "self-upgrade standalone agent rollout queued",
+		zap.String("task_id", taskID),
+		zap.String("target_version", target),
+		zap.Int("outdated_count", outdated),
+		zap.Bool("dry_run", dryRun),
+	)
 
 	s.taskWg.Add(1)
 	go func() {
@@ -1001,6 +1125,21 @@ func (s *Service) finishAgentRollout(ctx context.Context, taskID, target string,
 		AgentNodes:     append([]AgentNodeUpgrade(nil), s.task.AgentNodes...),
 	}
 	s.recordHistoryLocked(rec)
+	if partial {
+		logger.Warn(ctx, "self-upgrade standalone agent rollout finished partially",
+			zap.String("task_id", taskID),
+			zap.String("target_version", target),
+			zap.Bool("dry_run", s.task.DryRun),
+			zap.Int64("elapsed_ms", durationMs),
+		)
+	} else {
+		logger.Info(ctx, "self-upgrade standalone agent rollout finished",
+			zap.String("task_id", taskID),
+			zap.String("target_version", target),
+			zap.Bool("dry_run", s.task.DryRun),
+			zap.Int64("elapsed_ms", durationMs),
+		)
+	}
 }
 
 func (s *Service) planAgentsDryRun(ctx context.Context, taskID, target string) string {

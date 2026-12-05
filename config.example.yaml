@@ -209,7 +209,7 @@ storage:
 # 日志配置
 log:
   level: "info"  # debug, info, warn, error, fatal, panic
-  format: "json"  # text, json
+  format: "console"  # console (默认，易读单行 key=value；文件无颜色码), json (单行结构化 JSON，适合接入 ELK/Loki)
   output: "both"  # stdout, file, both
   file_path: "./logs/stx.log"
   max_size: 100

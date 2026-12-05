@@ -15,12 +15,8 @@
  * limitations under the License.
  */
 
-/**
- * SeaTunnel Installer Service
- * SeaTunnel 安装管理服务
- */
-
 import apiClient from '../core/api-client';
+import {downloadBlobFromEndpoint} from '../core/download';
 import {createWebExecutionHeaders} from '../core/execution-headers';
 import {localizeBackendText} from '@/lib/i18n/localize-text';
 import {translateApiError} from '@/lib/i18n/api-error-text';
@@ -52,15 +48,9 @@ import type {
 } from './types';
 
 const API_PREFIX = '';
-const DEFAULT_UPLOAD_CHUNK_SIZE = 8 * 1024 * 1024; // 8MB
-const SOURCE_FETCH_TIMEOUT_MS = 10 * 60 * 1000; // 10 minutes / 10分钟
+const DEFAULT_UPLOAD_CHUNK_SIZE = 8 * 1024 * 1024;
+const SOURCE_FETCH_TIMEOUT_MS = 10 * 60 * 1000;
 
-// ==================== Package Management 安装包管理 ====================
-
-/**
- * List available packages and versions
- * 获取可用安装包和版本列表
- */
 export async function listPackages(): Promise<AvailableVersions> {
   const response = await apiClient.get<ListPackagesResponse>(
     `${API_PREFIX}/packages`,
@@ -71,10 +61,6 @@ export async function listPackages(): Promise<AvailableVersions> {
   return response.data.data!;
 }
 
-/**
- * Get package info by version
- * 根据版本获取安装包信息
- */
 export async function getPackageInfo(version: string): Promise<PackageInfo> {
   const response = await apiClient.get<GetPackageInfoResponse>(
     `${API_PREFIX}/packages/${version}`,
@@ -85,10 +71,6 @@ export async function getPackageInfo(version: string): Promise<PackageInfo> {
   return response.data.data!;
 }
 
-/**
- * Upload offline package
- * 上传离线安装包
- */
 export async function uploadPackage(
   file: File,
   version: string,
@@ -169,10 +151,7 @@ function createChunkUploadID(version: string): string {
   return `upload_${Date.now()}_${sanitizedVersion}_${randomPart}`.slice(0, 120);
 }
 
-/** Delete a local runtime package through the web console. / 通过网页控制台删除本地运行包。 */
 export async function deletePackage(version: string): Promise<void> {
-  // R1 删除要求幂等键和显式确认，与下载安装包同一套请求头
-  // R1 delete requires an idempotency key and explicit confirmation, same headers as package download
   const {headers} = createWebExecutionHeaders('package-delete');
   const response = await apiClient.delete<DeletePackageResponse>(
     `${API_PREFIX}/packages/${version}`,
@@ -185,7 +164,6 @@ export async function deletePackage(version: string): Promise<void> {
   }
 }
 
-/** Upload or replace the source archive associated with a runtime package. / 上传或替换运行包关联的源码包。 */
 export async function uploadSourcePackage(
   version: string,
   sourceFile: File,
@@ -212,7 +190,6 @@ export async function uploadSourcePackage(
   return response.data.data;
 }
 
-/** Fetch source from a remote mirror. / 从远端镜像补充源码包。 */
 export async function fetchSourcePackage(
   version: string,
   mirror: MirrorSource = 'apache',
@@ -232,23 +209,13 @@ export async function fetchSourcePackage(
   return response.data.data;
 }
 
-/** Download source through the authenticated STX API. / 通过已认证的 STX API 下载源码包。 */
 export async function downloadSourcePackage(version: string): Promise<void> {
-  const response = await apiClient.get<Blob>(
+  await downloadBlobFromEndpoint(
     `${API_PREFIX}/packages/${version}/source/download`,
-    {responseType: 'blob'},
+    `apache-seatunnel-${version}-src.tar.gz`,
   );
-  const url = URL.createObjectURL(response.data);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = `apache-seatunnel-${version}-src.tar.gz`;
-  anchor.click();
-  URL.revokeObjectURL(url);
 }
 
-// ==================== Offline asset bundles 离线资产包 ====================
-
-/** List generated offline bundles / 列出已生成的离线资产包 */
 export async function listOfflineBundles(): Promise<OfflineBundleInfo[]> {
   const response = await apiClient.get<OfflineBundleListResponse>(
     `${API_PREFIX}/packages/offline-bundles`,
@@ -308,16 +275,6 @@ export async function importOfflineBundle(file: File): Promise<OfflineBundleInfo
   return response.data.data;
 }
 
-// ==================== Precheck 预检查 ====================
-
-/**
- * Run precheck on a host
- * 在主机上运行预检查
- */
-/**
- * List detectable JDKs on a host for the wizard dropdown (AC1b).
- * 列出主机上可探测的 JDK，供向导下拉选择（AC1b）。
- */
 export async function listJavaRuntimes(
   hostId: number | string,
 ): Promise<import('./types').JavaRuntimeCandidate[]> {
@@ -345,10 +302,6 @@ export async function runPrecheck(
   return response.data.data!;
 }
 
-/**
- * Validate runtime storage connectivity for checkpoint or IMAP.
- * 校验 checkpoint 或 IMAP 的运行时存储连通性。
- */
 export async function validateRuntimeStorage(
   request: RuntimeStorageValidationRequest,
 ): Promise<RuntimeStorageValidationResult> {
@@ -372,12 +325,6 @@ export async function validateRuntimeStorage(
   };
 }
 
-// ==================== Installation 安装 ====================
-
-/**
- * Start installation on a host
- * 在主机上开始安装
- */
 export async function startInstallation(
   hostId: number | string,
   request: Omit<InstallationRequest, 'host_id'>,
@@ -392,10 +339,6 @@ export async function startInstallation(
   return response.data.data!;
 }
 
-/**
- * Get installation status
- * 获取安装状态
- */
 export async function getInstallationStatus(
   hostId: number | string,
 ): Promise<InstallationStatus> {
@@ -408,10 +351,6 @@ export async function getInstallationStatus(
   return response.data.data!;
 }
 
-/**
- * Retry a failed installation step
- * 重试失败的安装步骤
- */
 export async function retryStep(
   hostId: number | string,
   step: string,
@@ -426,10 +365,6 @@ export async function retryStep(
   return response.data.data!;
 }
 
-/**
- * Cancel ongoing installation
- * 取消正在进行的安装
- */
 export async function cancelInstallation(
   hostId: number | string,
 ): Promise<InstallationStatus> {
@@ -443,12 +378,6 @@ export async function cancelInstallation(
   return response.data.data!;
 }
 
-// ==================== Package Download 安装包下载 ====================
-
-/**
- * Start downloading a package to server
- * 开始下载安装包到服务器
- */
 export async function startDownload(
   version: string,
   mirror?: MirrorSource,
@@ -470,10 +399,6 @@ export async function startDownload(
   return response.data.data!;
 }
 
-/**
- * Get download status for a version
- * 获取某版本的下载状态
- */
 export async function getDownloadStatus(
   version: string,
 ): Promise<DownloadTask> {
@@ -486,10 +411,6 @@ export async function getDownloadStatus(
   return response.data.data!;
 }
 
-/**
- * Cancel a download
- * 取消下载
- */
 export async function cancelDownload(version: string): Promise<DownloadTask> {
   const {headers} = createWebExecutionHeaders('package-download-cancel');
   const response = await apiClient.post<DownloadResponse>(
@@ -503,10 +424,6 @@ export async function cancelDownload(version: string): Promise<DownloadTask> {
   return response.data.data!;
 }
 
-/**
- * List all download tasks
- * 获取所有下载任务
- */
 export async function listDownloads(): Promise<DownloadTask[]> {
   const response = await apiClient.get<DownloadListResponse>(
     `${API_PREFIX}/packages/downloads`,
@@ -517,17 +434,11 @@ export async function listDownloads(): Promise<DownloadTask[]> {
   return response.data.data || [];
 }
 
-// ==================== Version Management 版本管理 ====================
-
 interface RefreshVersionsResponse {
   error_msg?: string;
   data: string[];
 }
 
-/**
- * Refresh version list from Apache Archive
- * 从 Apache Archive 刷新版本列表
- */
 export async function refreshVersions(): Promise<{
   versions: string[];
   warning?: string;
@@ -542,10 +453,7 @@ export async function refreshVersions(): Promise<{
   };
 }
 
-// ==================== Export all functions 导出所有函数 ====================
-
 export const installerService = {
-  // Package management / 安装包管理
   listPackages,
   getPackageInfo,
   uploadPackage,
@@ -553,23 +461,18 @@ export const installerService = {
   uploadSourcePackage,
   fetchSourcePackage,
   downloadSourcePackage,
-  // Offline bundles / 离线资产包
   listOfflineBundles,
   createOfflineBundle,
   downloadOfflineBundle,
   importOfflineBundle,
-  // Package download / 安装包下载
   startDownload,
   getDownloadStatus,
   cancelDownload,
   listDownloads,
-  // Version management / 版本管理
   refreshVersions,
-  // Precheck / 预检查
   listJavaRuntimes,
   runPrecheck,
   validateRuntimeStorage,
-  // Installation / 安装
   startInstallation,
   getInstallationStatus,
   retryStep,

@@ -23,7 +23,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"net/http"
 	"os"
 	"os/signal"
@@ -97,7 +96,9 @@ func Serve() {
 	}
 
 	if err := db.InitDatabase(); err != nil {
-		log.Fatalf("[API] 初始化数据库失败: %v\n", err)
+		logger.Error(ctx, "failed to initialize database", zap.Error(err))
+		_ = logger.Sync()
+		os.Exit(1)
 	}
 
 	var agentManager *agent.Manager
@@ -141,7 +142,7 @@ func Serve() {
 	if config.IsGRPCEnabled() {
 
 		if _, err := tlsbootstrap.EnsureGRPCTLS(tlsbootstrap.Options{}); err != nil {
-			log.Printf("Failed to bootstrap gRPC TLS, continuing with current config: %v\n", err)
+			logger.Warn(ctx, "failed to bootstrap gRPC TLS, continuing with current config", zap.Error(err))
 		}
 		grpcSrv, agentManager = initGRPCServer(ctx, self)
 		if grpcSrv != nil {
@@ -151,14 +152,16 @@ func Serve() {
 			defer agentManager.Stop()
 		}
 	} else {
-		log.Println("gRPC server is disabled")
+		logger.Info(ctx, "gRPC server is disabled")
 	}
 
 	r := gin.New()
-	r.Use(gin.Recovery())
+	r.Use(recoveryMiddleware())
 
 	if err := session.InitSessionStore(); err != nil {
-		log.Fatalf("[API] 初始化会话存储失败: %v\n", err)
+		logger.Error(ctx, "failed to initialize session store", zap.Error(err))
+		_ = logger.Sync()
+		os.Exit(1)
 	}
 	r.Use(sessions.Sessions(config.Config.App.SessionCookieName, session.GinStore))
 
@@ -370,7 +373,7 @@ func Serve() {
 					manager:     agentManager,
 					hostService: hostService,
 				})
-				log.Println("[API] Agent command sender injected into cluster service")
+				logger.Debug(ctx, "agent command sender wired into cluster service")
 			}
 
 			clusterHandler := cluster.NewHandler(clusterService, auditRepo)
@@ -379,9 +382,9 @@ func Serve() {
 			scaleService := cluster.NewScaleService(clusterService, cluster.NewScaleRepository(db.DB(context.Background())))
 			scaleService.SetExecutionService(executionService)
 			if recovered, err := scaleService.RecoverInterruptedOperations(ctx); err != nil {
-				log.Printf("Failed to mark interrupted scaling operations: %v\n", err)
+				logger.Warn(ctx, "failed to mark interrupted scaling operations", zap.Error(err))
 			} else if recovered > 0 {
-				log.Printf("Marked %d scaling operation(s) interrupted by restart as failed\n", recovered)
+				logger.Info(ctx, "marked scaling operations interrupted by restart as failed", zap.Int("recovered", recovered))
 			}
 			scaleHandler := cluster.NewScaleHandler(scaleService, auditRepo)
 
@@ -479,7 +482,7 @@ func Serve() {
 				monitorService.SetConfigSender(&monitorAgentConfigSenderAdapter{
 					manager: agentManager,
 				})
-				log.Println("[API] Node provider and config sender injected into monitor service")
+				logger.Debug(ctx, "node provider and config sender wired into monitor service")
 			}
 
 			clusterService.SetOnBeforeClusterDelete(func(ctx context.Context, clusterID uint) {
@@ -697,11 +700,11 @@ func Serve() {
 
 			if agentManager != nil {
 				discoveryService.SetAgentDiscoverer(&discoveryAgentDiscovererAdapter{manager: agentManager})
-				log.Println("[API] Agent discoverer injected into discovery service")
+				logger.Debug(ctx, "agent discoverer wired into discovery service")
 			}
 
 			discoveryService.SetClusterMatcher(clusterService)
-			log.Println("[API] Cluster matcher injected into discovery service")
+			logger.Debug(ctx, "cluster matcher wired into discovery service")
 			discoveryHandler := discovery.NewHandler(discoveryService)
 
 			hostRouter.POST("/:id/discover", discoveryHandler.TriggerDiscovery)
@@ -1019,19 +1022,12 @@ func Serve() {
 				pluginService.SetAgentCommandSender(&pluginAgentCommandSenderAdapter{manager: agentManager, auditRepo: auditRepo})
 				pluginService.SetClusterNodeGetter(&clusterNodeGetterAdapter{clusterService: clusterService})
 				pluginService.SetHostInfoGetter(&hostInfoGetterAdapter{hostService: hostService})
-				log.Println("[API] Agent command sender injected into plugin service")
-
 				installerService.SetPluginTransferer(pluginService)
-				log.Println("[API] Plugin transferer injected into installer service")
-
 				installerService.SetNodeStatusUpdater(clusterService)
-				log.Println("[API] Node status updater injected into installer service")
-
 				installerService.SetNodeStarter(clusterService)
-				log.Println("[API] Node starter injected into installer service")
-
 				installerService.SetClusterNodeAddressesResolver(clusterService)
 				installerService.SetClusterHostOwnedPortsResolver(clusterService)
+				logger.Debug(ctx, "agent adapters wired into plugin and installer services")
 			}
 
 			pluginHandler := plugin.NewHandler(pluginService, auditRepo)
@@ -1097,9 +1093,9 @@ func Serve() {
 			grpcServer.RegisterAgentReadyHook(clusterService.EnsureSTXJavaProxyOnHost)
 			grpcServer.RegisterAgentReadyHook(func(ctx context.Context, hostID uint) {
 				if committed, err := configService.RetryPendingPushes(ctx, hostID); err != nil {
-					log.Printf("[Config] retry pending pushes for host %d failed: %v", hostID, err)
+					logger.Warn(ctx, "retry pending config pushes failed", zap.Uint("host_id", hostID), zap.Error(err))
 				} else if committed > 0 {
-					log.Printf("[Config] re-pushed %d pending config(s) to host %d after agent reconnect", committed, hostID)
+					logger.Info(ctx, "re-pushed pending configs after agent reconnect", zap.Uint("host_id", hostID), zap.Int("count", committed))
 				}
 			})
 			configService.SetK8sConfigMapSource(clusterService)
@@ -1126,16 +1122,16 @@ func Serve() {
 			})
 			hostService.SetOnHostDeleted(func(ctx context.Context, hostID uint) {
 				if deleted, err := configService.DeleteConfigsByHost(ctx, hostID); err != nil {
-					log.Printf("[API] Delete configs of deleted host %d failed: %v", hostID, err)
+					logger.Warn(ctx, "delete configs of deleted host failed", zap.Uint("host_id", hostID), zap.Error(err))
 				} else if deleted > 0 {
-					log.Printf("[API] Deleted %d config records of deleted host %d", deleted, hostID)
+					logger.Info(ctx, "deleted config records of deleted host", zap.Uint("host_id", hostID), zap.Int("deleted", deleted))
 				}
 			})
 
 			installerService.SetConfigInitializer(configService)
 			installerService.SetEventChannelEnabler(syncService)
 			clusterService.SetK8sEventChannelEnabler(syncService)
-			log.Println("[API] Config initializer injected into installer service")
+			logger.Debug(ctx, "config initializer wired into installer service")
 
 			appconfig.RegisterRoutes(apiV1Router, configHandler)
 
@@ -1215,12 +1211,11 @@ func Serve() {
 		Enabled: config.Config.App.Pprof.Enabled,
 		Addr:    config.Config.App.Pprof.Addr,
 	}); err != nil {
-
-		logger.WarnF(ctx, "[API] 本机 pprof 监听失败，HTTP API 继续启动: %v / local pprof listen failed, HTTP API continues: %v", err, err)
+		logger.Warn(ctx, "local pprof listen failed, HTTP API continues", zap.Error(err))
 	}
 	defer debugpprof.Stop()
 
-	log.Printf("HTTP server starting on %s\n", config.Config.App.Addr)
+	logger.Info(ctx, "HTTP server starting", zap.String("addr", config.Config.App.Addr))
 	shutdownCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	httpServer := &http.Server{Addr: config.Config.App.Addr, Handler: r}
@@ -1228,15 +1223,17 @@ func Serve() {
 	go func() {
 		defer close(shutdownDone)
 		<-shutdownCtx.Done()
-		log.Printf("[API] http server shutting down")
+		logger.Info(ctx, "HTTP server shutting down")
 		cleanupCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		if err := httpServer.Shutdown(cleanupCtx); err != nil {
-			log.Printf("[API] http server shutdown failed: %v\n", err)
+			logger.Error(ctx, "HTTP server shutdown failed", zap.Error(err))
 		}
 	}()
 	if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		log.Fatalf("[API] serve api failed: %v\n", err)
+		logger.Error(ctx, "HTTP server failed", zap.Error(err))
+		_ = logger.Sync()
+		os.Exit(1)
 	}
 	stop()
 	<-shutdownDone
@@ -1263,12 +1260,7 @@ func debugPprofHandler(c *gin.Context) {
 
 func initGRPCServer(ctx context.Context, self *selfmetrics.Metrics) (*grpcServer.Server, *agent.Manager) {
 	grpcConfig := config.GetGRPCConfig()
-
-	logger, err := zap.NewProduction()
-	if err != nil {
-		log.Printf("Failed to create logger: %v\n", err)
-		logger, _ = zap.NewDevelopment()
-	}
+	grpcLogger := logger.Named("grpc")
 
 	agentManager := agent.NewManager(&agent.ManagerConfig{
 		HeartbeatInterval: time.Duration(grpcConfig.HeartbeatInterval) * time.Second,
@@ -1300,7 +1292,7 @@ func initGRPCServer(ctx context.Context, self *selfmetrics.Metrics) (*grpcServer
 		HeartbeatInterval: grpcConfig.HeartbeatInterval,
 	}
 
-	srv := grpcServer.NewServer(serverConfig, agentManager, hostService, auditRepo, logger)
+	srv := grpcServer.NewServer(serverConfig, agentManager, hostService, auditRepo, grpcLogger)
 
 	if self != nil {
 		srv.SetMetricsInterceptors(self.UnaryServerInterceptor, self.StreamServerInterceptor)
@@ -1327,17 +1319,17 @@ func initGRPCServer(ctx context.Context, self *selfmetrics.Metrics) (*grpcServer
 	diagnosticsService.SetHostReader(hostService)
 	diagnosticsService.SetAgentCommandSender(&agentCommandSenderAdapter{manager: agentManager, auditRepo: auditRepo})
 	grpcServer.SetDiagnosticsService(diagnosticsService)
-	log.Println("[gRPC] Cluster node provider, monitor service and diagnostics service set for gRPC handlers")
+	logger.Debug(ctx, "gRPC handler dependencies configured")
 
 	if err := srv.Start(ctx); err != nil {
-		log.Printf("Failed to start gRPC server: %v\n", err)
+		logger.Error(ctx, "failed to start gRPC server", zap.Int("port", grpcConfig.Port), zap.Error(err))
 		return nil, nil
 	}
 
-	log.Printf("gRPC server started on port %d\n", grpcConfig.Port)
+	logger.Info(ctx, "gRPC server started", zap.Int("port", grpcConfig.Port), zap.Bool("tls", grpcConfig.TLSEnabled))
 
 	if err := agentManager.Start(ctx); err != nil {
-		log.Printf("Failed to start Agent Manager: %v\n", err)
+		logger.Error(ctx, "failed to start agent manager", zap.Error(err))
 	}
 
 	return srv, agentManager
@@ -1497,7 +1489,7 @@ func (a *agentCommandSenderAdapter) recordCommandLog(ctx context.Context, agentI
 		commandLogErr = lookupErr
 	}
 	if commandLogErr != nil && !errors.Is(commandLogErr, audit.ErrCommandIDDuplicate) {
-		log.Printf("[Audit] 保存 Agent 命令日志失败: command_id=%s err=%v", resp.CommandId, commandLogErr)
+		logger.Warn(ctx, "failed to save agent command log", zap.String("command_id", resp.CommandId), zap.Error(commandLogErr))
 	}
 
 }
@@ -1532,7 +1524,7 @@ func (a *agentCommandSenderAdapter) recordPendingCommandLog(ctx context.Context,
 		CreatedBy:      createdBy,
 	}
 	if err := a.auditRepo.CreateCommandLog(ctx, commandLog); err != nil && !errors.Is(err, audit.ErrCommandIDDuplicate) {
-		log.Printf("[Audit] 保存待发送 Agent 命令失败: command_id=%s err=%v", commandID, err)
+		logger.Warn(ctx, "failed to save pending agent command log", zap.String("command_id", commandID), zap.Error(err))
 	}
 }
 
@@ -1576,7 +1568,7 @@ func (a *agentCommandSenderAdapter) recordFailedCommandLog(ctx context.Context, 
 	item.Error = commandErr.Error()
 	item.FinishedAt = &finishedAt
 	if err := a.auditRepo.UpdateCommandLog(ctx, item); err != nil {
-		log.Printf("[Audit] 更新失败 Agent 命令日志失败: command_id=%s err=%v", commandID, err)
+		logger.Warn(ctx, "failed to update failed agent command log", zap.String("command_id", commandID), zap.Error(err))
 	}
 }
 
@@ -2205,8 +2197,7 @@ func parseDiscoveredProcessesJSON(output string) ([]*discovery.DiscoveredProcess
 
 	var result DiscoveryResult
 	if err := json.Unmarshal([]byte(output), &result); err != nil {
-
-		log.Printf("[Discovery] JSON parse failed, trying text parse: %v", err)
+		logger.Debug(context.Background(), "discovery JSON parse failed, falling back to text parse", zap.Error(err))
 		return parseDiscoveredProcessesText(output), nil
 	}
 
@@ -2328,7 +2319,7 @@ func (a *monitorAgentConfigSenderAdapter) SendMonitorConfig(ctx context.Context,
 	if len(processes) > 0 {
 		processesJSON, err := json.Marshal(processes)
 		if err != nil {
-			log.Printf("[Monitor] Failed to marshal processes: %v", err)
+			logger.Warn(ctx, "failed to marshal tracked processes", zap.Error(err))
 		} else {
 			params["tracked_processes"] = string(processesJSON)
 		}

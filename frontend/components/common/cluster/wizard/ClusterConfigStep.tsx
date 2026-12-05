@@ -46,6 +46,7 @@ import {
   heapFieldErrorKey,
   validateHeapSizeMB,
 } from '@/lib/services/installer/heap';
+import {buildSeatunnelInstallDir} from '@/lib/seatunnel-version';
 import {RuntimeStorageSections} from './RuntimeStorageFields';
 import {ClusterDeployConfig, HostWithRole} from './types';
 
@@ -162,6 +163,21 @@ export function ClusterConfigStep({
                 {t('cluster.wizard.packageManage')}
                 <ExternalLink className='size-3' aria-hidden />
               </Button>
+            </div>
+          </section>
+
+          <section className='border-t-[0.5px] border-border/80 py-4'>
+            <div className='max-w-xl'>
+              <Input
+                id='installDir'
+                data-testid='cluster-wizard-install-dir'
+                label={t('installer.installDirLabel')}
+                required
+                value={config.installDir}
+                onChange={(e) => updateConfig({installDir: e.target.value})}
+                placeholder={buildSeatunnelInstallDir(config.version)}
+                className='font-mono text-xs'
+              />
             </div>
           </section>
 

@@ -27,129 +27,93 @@ package logger
 import (
 	"context"
 	"fmt"
-	"log"
 	"os"
 	"path/filepath"
-	"sync"
+	"strings"
 
-	"github.com/LeonYoah/stx/internal/config"
+	"github.com/LeonYoah/stx/internal/pkg/logx"
+	"github.com/LeonYoah/stx/internal/pkg/timex"
 	"go.opentelemetry.io/otel/trace"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 	"gopkg.in/natefinch/lumberjack.v2"
 )
 
-var (
-	logWriter         zapcore.WriteSyncer
-	initLogWriterOnce sync.Once
-	initLogWriterErr  error
-)
+func buildCore(opts Options) (zapcore.Core, error) {
+	level, err := logx.ParseLevel(opts.Level)
+	if err != nil {
+		return nil, fmt.Errorf("[Logger] %w", err)
+	}
 
-// GetLogWriter 获取日志输出写入器
-func GetLogWriter() (zapcore.WriteSyncer, error) {
-	initLogWriterOnce.Do(func() {
-		logWriter, initLogWriterErr = initWriter()
-	})
-
-	return logWriter, initLogWriterErr
-}
-
-func initWriter() (zapcore.WriteSyncer, error) {
-	logConfig := config.Config.Log
-
-	var writers []zapcore.WriteSyncer
-
-	// 兼容旧配置：默认 stdout
-	output := logConfig.Output
+	output := strings.ToLower(strings.TrimSpace(opts.Output))
 	if output == "" {
 		output = "stdout"
 	}
+	format := strings.ToLower(strings.TrimSpace(opts.Format))
 
-	// 是否写入文件（file 或 both）
+	var cores []zapcore.Core
+
 	if output == "file" || output == "both" {
-		logPath := logConfig.FilePath
+		logPath := strings.TrimSpace(opts.FilePath)
 		if logPath == "" {
 			logPath = "./logs/stx.log"
 		}
-
 		logDir := filepath.Dir(logPath)
 		if err := os.MkdirAll(logDir, 0750); err != nil {
 			return nil, fmt.Errorf("[Logger] create log file dir err: %w", err)
 		}
 
-		logOutput := &lumberjack.Logger{
+		fileWriter := &lumberjack.Logger{
 			Filename:   logPath,
-			MaxSize:    logConfig.MaxSize,
-			MaxBackups: logConfig.MaxBackups,
-			MaxAge:     logConfig.MaxAge,
-			Compress:   logConfig.Compress,
+			MaxSize:    opts.MaxSize,
+			MaxBackups: opts.MaxBackups,
+			MaxAge:     opts.MaxAge,
+			Compress:   opts.Compress,
 		}
-		writers = append(writers, zapcore.AddSync(logOutput))
+		var fileEnc zapcore.Encoder
+		if format == "json" {
+			fileEnc = logx.NewJSONEncoder(timex.DisplayLocation)
+		} else {
+			fileEnc = logx.NewConsoleEncoder(false, timex.DisplayLocation)
+		}
+		cores = append(cores, zapcore.NewCore(fileEnc, zapcore.AddSync(fileWriter), level))
 	}
 
-	// 是否输出到控制台（stdout 或 both）
-	if output == "stdout" || output == "both" {
-		writers = append(writers, zapcore.AddSync(os.Stdout))
+	if output == "stdout" || output == "both" || len(cores) == 0 {
+		var stdoutEnc zapcore.Encoder
+		if format == "json" {
+			stdoutEnc = logx.NewJSONEncoder(timex.DisplayLocation)
+		} else {
+			stdoutEnc = logx.NewConsoleEncoder(logx.IsTerminal(os.Stdout), timex.DisplayLocation)
+		}
+		cores = append(cores, zapcore.NewCore(stdoutEnc, zapcore.AddSync(os.Stdout), level))
 	}
 
-	// 兜底：如果配置了未知值，仍然输出到 stdout
-	if len(writers) == 0 {
-		writers = append(writers, zapcore.AddSync(os.Stdout))
+	if len(cores) == 1 {
+		return cores[0], nil
 	}
-
-	if len(writers) == 1 {
-		return writers[0], nil
-	}
-	return zapcore.NewMultiWriteSyncer(writers...), nil
+	return zapcore.NewTee(cores...), nil
 }
 
-// getEncoder 获取日志编码器
-func getEncoder() zapcore.Encoder {
-	// 编码器配置
-	encoderConfig := zapcore.EncoderConfig{
-		TimeKey:        "time",
-		LevelKey:       "level",
-		NameKey:        "logger",
-		CallerKey:      "caller",
-		MessageKey:     "msg",
-		StacktraceKey:  "stacktrace",
-		LineEnding:     zapcore.DefaultLineEnding,
-		EncodeLevel:    zapcore.LowercaseLevelEncoder,
-		EncodeTime:     zapcore.ISO8601TimeEncoder,
-		EncodeDuration: zapcore.SecondsDurationEncoder,
-		EncodeCaller:   zapcore.ShortCallerEncoder,
-	}
-
-	if config.Config.Log.Format == "json" {
-		return zapcore.NewJSONEncoder(encoderConfig)
-	}
-	return zapcore.NewConsoleEncoder(encoderConfig)
+func buildDefaultStdoutCore() zapcore.Core {
+	enc := logx.NewConsoleEncoder(logx.IsTerminal(os.Stdout), timex.DisplayLocation)
+	return zapcore.NewCore(enc, zapcore.AddSync(os.Stdout), zapcore.InfoLevel)
 }
 
-// getLogLevel 获取日志级别
-func getLogLevel() zapcore.Level {
-	level := config.Config.Log.Level
-
-	switch level {
-	case "debug":
-		return zapcore.DebugLevel
-	case "info":
-		return zapcore.InfoLevel
-	case "warn":
-		return zapcore.WarnLevel
-	case "error":
-		return zapcore.ErrorLevel
-	default:
-		log.Fatalf("[Logger] invalid log level: %s\n", level)
-		return zapcore.InfoLevel
+func buildFields(ctx context.Context, callFields []zap.Field) []zap.Field {
+	var traceFields []zap.Field
+	if ctx != nil {
+		sc := trace.SpanFromContext(ctx).SpanContext()
+		if sc.IsValid() {
+			traceFields = append(traceFields,
+				zap.String("trace_id", sc.TraceID().String()),
+				zap.String("span_id", sc.SpanID().String()),
+			)
+		} else if reqID := logx.RequestIDFromContext(ctx); reqID != "" {
+			traceFields = append(traceFields, zap.String("req_id", reqID))
+		}
 	}
-}
-
-func getTraceIDFields(ctx context.Context) []zap.Field {
-	span := trace.SpanFromContext(ctx)
-	spanContext := span.SpanContext()
-	return []zap.Field{
-		zap.String("traceID", spanContext.TraceID().String()),
-		zap.String("spanID", spanContext.SpanID().String()),
-	}
+	ctxFields := logx.FieldsFromContext(ctx)
+	base := logx.MergeFields(traceFields, ctxFields)
+	return logx.MergeFields(base, callFields)
 }

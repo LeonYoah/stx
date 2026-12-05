@@ -36,6 +36,7 @@ import (
 
 	appconfig "github.com/LeonYoah/stx/internal/apps/config"
 	"github.com/LeonYoah/stx/internal/logger"
+	"github.com/LeonYoah/stx/internal/pkg/httpx"
 	"github.com/LeonYoah/stx/internal/pkg/infra"
 	"github.com/LeonYoah/stx/internal/pkg/k8s"
 	"github.com/LeonYoah/stx/internal/pkg/locale"
@@ -1682,7 +1683,7 @@ func sortedMapKeys(m map[string]string) []string {
 func (h *Handler) CreateK8sApplicationTemplateHandler(c *gin.Context) {
 	var req K8sAppTemplateRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error_msg": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error_msg": httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	result, err := h.service.CreateK8sApplicationTemplate(c.Request.Context(), &req)
@@ -1708,7 +1709,7 @@ func (h *Handler) UpdateK8sApplicationTemplateHandler(c *gin.Context) {
 	}
 	var req K8sAppTemplateRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error_msg": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error_msg": httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	result, err := h.service.UpdateK8sApplicationTemplate(c.Request.Context(), uint(id), &req)
@@ -1728,7 +1729,7 @@ func (h *Handler) UpdateK8sApplicationTemplateHandler(c *gin.Context) {
 func (h *Handler) K8sApplicationPrecheckHandler(c *gin.Context) {
 	var req K8sAppPrecheckRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error_msg": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error_msg": httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	res, err := h.service.K8sApplicationPrecheck(c.Request.Context(), &req)
@@ -1790,7 +1791,7 @@ func (h *Handler) CleanupEphemeralAppClustersHandler(c *gin.Context) {
 	var req CleanupEphemeralRequest
 	if c.Request.ContentLength > 0 {
 		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error_msg": err.Error()})
+			c.JSON(http.StatusBadRequest, gin.H{"error_msg": httpx.FormatBindError(c.Request.Context(), err)})
 			return
 		}
 	}
@@ -1816,7 +1817,7 @@ func (h *Handler) ResetK8sAppConfigMapFileHandler(c *gin.Context) {
 	}
 	var req K8sAppConfigMapResetRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error_msg": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error_msg": httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	res, err := h.service.ResetK8sAppTemplateConfigMapFile(c.Request.Context(), cluster, req.FileName)

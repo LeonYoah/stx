@@ -30,13 +30,12 @@ import (
 	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
 	"github.com/LeonYoah/stx/internal/db"
 	"github.com/LeonYoah/stx/internal/logger"
+	"github.com/LeonYoah/stx/internal/pkg/httpx"
 	"github.com/gin-gonic/gin"
 )
 
 const adminTokenExecutionModule = "cli_token"
 
-// CreateCLIToken 由管理员签发带名称的 CLI 令牌，原文只在首次成功时返回。
-// CreateCLIToken issues a named CLI token for an administrator and returns plaintext only on first success.
 // @Tags admin
 // @Accept json
 // @Produce json
@@ -46,7 +45,7 @@ const adminTokenExecutionModule = "cli_token"
 func (h *Handler) CreateCLIToken(c *gin.Context) {
 	var req admin.CreateCLITokenRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, admin.CreateCLITokenResponse{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, admin.CreateCLITokenResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	req.Name = strings.TrimSpace(req.Name)
@@ -107,8 +106,6 @@ func (h *Handler) CreateCLIToken(c *gin.Context) {
 	c.JSON(http.StatusOK, admin.CreateCLITokenResponse{Data: admin.NewCreateCLITokenResult(issue, user, now)})
 }
 
-// RevokeCLIToken 由管理员吊销指定 CLI 令牌。
-// RevokeCLIToken lets an administrator revoke a CLI token.
 // @Tags admin
 // @Produce json
 // @Param id path int true "Token ID"

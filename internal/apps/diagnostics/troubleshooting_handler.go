@@ -28,6 +28,7 @@ import (
 	"github.com/LeonYoah/stx/internal/apps/auth"
 	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
 	"github.com/LeonYoah/stx/internal/logger"
+	"github.com/LeonYoah/stx/internal/pkg/httpx"
 	"github.com/LeonYoah/stx/internal/pkg/locale"
 	"github.com/gin-gonic/gin"
 )
@@ -38,8 +39,6 @@ const (
 	troubleshootingMemoryUpdateImpact    = "修改排障经验记录会改变后续诊断和人工排查读取到的内容。"
 )
 
-// ListTroubleshootingMemories handles GET /api/v1/diagnostics/troubleshooting-memories
-// ListTroubleshootingMemories 处理 GET /api/v1/diagnostics/troubleshooting-memories
 func (h *Handler) ListTroubleshootingMemories(c *gin.Context) {
 	lang := string(locale.FromContext(c.Request.Context()))
 
@@ -83,8 +82,6 @@ func (h *Handler) ListTroubleshootingMemories(c *gin.Context) {
 	})
 }
 
-// GetTroubleshootingMemory handles GET /api/v1/diagnostics/troubleshooting-memories/:id
-// GetTroubleshootingMemory 处理 GET /api/v1/diagnostics/troubleshooting-memories/:id
 func (h *Handler) GetTroubleshootingMemory(c *gin.Context) {
 	idStr := strings.TrimSpace(c.Param("id"))
 	id, err := strconv.ParseUint(idStr, 10, 32)
@@ -102,12 +99,10 @@ func (h *Handler) GetTroubleshootingMemory(c *gin.Context) {
 	c.JSON(http.StatusOK, Response{Data: item})
 }
 
-// CreateTroubleshootingMemory handles POST /api/v1/diagnostics/troubleshooting-memories
-// CreateTroubleshootingMemory 处理 POST /api/v1/diagnostics/troubleshooting-memories
 func (h *Handler) CreateTroubleshootingMemory(c *gin.Context) {
 	var req CreateTroubleshootingMemoryRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, Response{ErrorMsg: "Invalid request payload: " + err.Error()})
+		c.JSON(http.StatusBadRequest, Response{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	requestHash, err := executionapp.HashRequest(req)
@@ -140,8 +135,6 @@ func (h *Handler) CreateTroubleshootingMemory(c *gin.Context) {
 	c.JSON(http.StatusOK, Response{Data: item})
 }
 
-// UpdateTroubleshootingMemory handles PUT /api/v1/diagnostics/troubleshooting-memories/:id
-// UpdateTroubleshootingMemory 处理 PUT /api/v1/diagnostics/troubleshooting-memories/:id
 func (h *Handler) UpdateTroubleshootingMemory(c *gin.Context) {
 	idStr := strings.TrimSpace(c.Param("id"))
 	id, err := strconv.ParseUint(idStr, 10, 32)
@@ -152,7 +145,7 @@ func (h *Handler) UpdateTroubleshootingMemory(c *gin.Context) {
 
 	var req UpdateTroubleshootingMemoryRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, Response{ErrorMsg: "Invalid request payload: " + err.Error()})
+		c.JSON(http.StatusBadRequest, Response{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	requestHash, err := executionapp.HashRequest(struct {
@@ -188,8 +181,6 @@ func (h *Handler) UpdateTroubleshootingMemory(c *gin.Context) {
 	c.JSON(http.StatusOK, Response{Data: item})
 }
 
-// beginTroubleshootingMemoryWrite 为 CLI/API 写请求执行确认和幂等校验，网页请求保持现有行为。
-// beginTroubleshootingMemoryWrite applies confirmation and idempotency checks to CLI/API writes while preserving web behavior.
 func (h *Handler) beginTroubleshootingMemoryWrite(c *gin.Context, operationID, moduleRef, impact, requestHash string) (*executionapp.Execution, bool, error) {
 	metadata := executionapp.MetadataFromGin(c)
 	if h == nil || h.service == nil || h.service.executionService == nil || metadata.ClientType == "web" {
@@ -203,8 +194,6 @@ func (h *Handler) beginTroubleshootingMemoryWrite(c *gin.Context, operationID, m
 	})
 }
 
-// finishTroubleshootingMemoryWrite 在客户端断开后仍完成公共执行状态记录。
-// finishTroubleshootingMemoryWrite completes the shared execution record even after client cancellation.
 func (h *Handler) finishTroubleshootingMemoryWrite(c *gin.Context, item *executionapp.Execution, resultRef string, runErr error) {
 	if h == nil || h.service == nil || h.service.executionService == nil || item == nil {
 		return
@@ -215,8 +204,6 @@ func (h *Handler) finishTroubleshootingMemoryWrite(c *gin.Context, item *executi
 	}
 }
 
-// writeExistingTroubleshootingMemory 返回幂等请求第一次执行产生的记录。
-// writeExistingTroubleshootingMemory returns the record produced by the first idempotent request.
 func (h *Handler) writeExistingTroubleshootingMemory(c *gin.Context, item *executionapp.Execution) {
 	if item == nil || item.Status != executionapp.StatusSucceeded {
 		status := executionapp.Status("")
@@ -239,8 +226,6 @@ func (h *Handler) writeExistingTroubleshootingMemory(c *gin.Context, item *execu
 	c.JSON(http.StatusOK, Response{Data: memory})
 }
 
-// recordTroubleshootingMemoryAudit 记录排障经验写操作的发起用户和客户端来源。
-// recordTroubleshootingMemoryAudit records the actor and client source of a troubleshooting-memory write.
 func (h *Handler) recordTroubleshootingMemoryAudit(c *gin.Context, action string, item *TroubleshootingMemoryItem) {
 	if h == nil || h.auditRepo == nil || item == nil {
 		return
@@ -250,8 +235,6 @@ func (h *Handler) recordTroubleshootingMemoryAudit(c *gin.Context, action string
 		audit.AuditDetails{"trigger": "manual", "risk_level": "R1", "result_status": "succeeded"})
 }
 
-// DeleteTroubleshootingMemory handles DELETE /api/v1/diagnostics/troubleshooting-memories/:id
-// DeleteTroubleshootingMemory 处理 DELETE /api/v1/diagnostics/troubleshooting-memories/:id
 func (h *Handler) DeleteTroubleshootingMemory(c *gin.Context) {
 	idStr := strings.TrimSpace(c.Param("id"))
 	id, err := strconv.ParseUint(idStr, 10, 32)

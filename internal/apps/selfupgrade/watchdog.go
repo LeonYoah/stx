@@ -20,8 +20,6 @@ package selfupgrade
 import (
 	"context"
 	"fmt"
-	"github.com/LeonYoah/stx/internal/pkg/locale"
-	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -29,40 +27,39 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/LeonYoah/stx/internal/logger"
+	"github.com/LeonYoah/stx/internal/pkg/locale"
 	stxversion "github.com/LeonYoah/stx/internal/version"
+	"go.uber.org/zap"
 )
 
-// RunRestartWatchdog 是隐藏子命令 __self-upgrade-restart 的入口，由旧二进制在独立会话中运行：
-//  1. 等待旧控制面退出（进程管理器策略下由管理器负责停止并重启）；
-//  2. 独立部署时以相同 argv/env/cwd/输出拉起新二进制；
-//  3. 等待新进程写入就绪标记（版本 = 目标版本）且健康接口返回 200；
-//  4. 失败时恢复备份二进制并以同样方式拉起旧版本，结果记为 rolled_back；
-//  5. 成功后重启随包前端（失败则恢复旧前端目录）；
-//  6. 把结果写入 restart-result.json，由存活的控制面收尾任务与历史。
-//
-// 它只操作 STX 自身的控制面与前端进程，从不触碰 SeaTunnel/Hazelcast。
-//
-// RunRestartWatchdog is the entry of the hidden __self-upgrade-restart sub-command, run detached by the old binary:
-//  1. wait for the old control plane to exit (process managers stop and restart it themselves);
-//  2. in standalone deployments start the new binary with the same argv/env/cwd/output;
-//  3. wait for the ready marker (version = target) and a 200 from the health endpoint;
-//  4. on failure restore the backup binary, start the old version the same way and report rolled_back;
-//  5. after success restart the bundled frontend (restoring the old frontend dir if it fails);
-//  6. write restart-result.json for the surviving control plane to finish the task and history.
-//
-// It only operates on STX's own control plane and frontend processes, never on SeaTunnel/Hazelcast.
 func RunRestartWatchdog(planPath string) error {
-	// 绝对化 --plan：systemd-run 单元默认 cwd=/，相对路径会读不到交棒计划（DEF-UPG-1）。
-	// Absolutize --plan: systemd-run units default to cwd=/ and miss a relative handover plan (DEF-UPG-1).
 	planPath = absPath(planPath)
 	var plan restartPlan
 	if err := readJSONFile(planPath, &plan); err != nil {
 		return fmt.Errorf("read restart plan: %w", err)
 	}
 	absolutizeRestartPlan(&plan)
-	res := watchdogRun(context.Background(), &plan)
+	ctx := logger.WithFields(context.Background(),
+		zap.String("task_id", plan.TaskID),
+		zap.String("from_version", plan.FromVersion),
+		zap.String("target_version", plan.TargetVersion),
+		zap.String("strategy", plan.Strategy.Kind),
+	)
+	res := watchdogRun(ctx, &plan)
 	res.At = time.Now().UTC()
-	log.Printf("[self-upgrade watchdog] task %s finished: %s %s", plan.TaskID, res.Status, res.Reason)
+	if res.Status == restartOutcomeSucceeded {
+		logger.Info(ctx, "self-upgrade watchdog finished",
+			zap.String("status", res.Status),
+			zap.Int("new_pid", res.ControlPlane.NewPID),
+		)
+	} else {
+		logger.Warn(ctx, "self-upgrade watchdog finished",
+			zap.String("status", res.Status),
+			zap.String("reason", res.Reason),
+			zap.Int("new_pid", res.ControlPlane.NewPID),
+		)
+	}
 	return writeJSONFile(plan.ResultPath, res)
 }
 
@@ -83,7 +80,6 @@ func watchdogRun(ctx context.Context, plan *restartPlan) restartResult {
 			}
 			return restartResult{Status: restartOutcomeFailed, Reason: cp.Message, ControlPlane: cp}
 		}
-		// 旧进程未按计划退出：先温和再强制，仅针对控制面自身 PID。/ old process did not exit: TERM then KILL, own PID only.
 		_ = syscall.Kill(plan.OldPID, syscall.SIGTERM)
 		if !waitProcessExit(plan.OldPID, 10*time.Second) {
 			_ = syscall.Kill(plan.OldPID, syscall.SIGKILL)
@@ -109,9 +105,10 @@ func watchdogRun(ctx context.Context, plan *restartPlan) restartResult {
 		return res
 	}
 
-	// 新版本未能就绪：停止它、恢复备份并拉起旧版本。/ new version not ready: stop it, restore the backup, start the old one.
 	reason := err.Error()
-	log.Printf("[self-upgrade watchdog] new control plane not ready: %s; rolling back", reason)
+	logger.Warn(ctx, "self-upgrade watchdog rolling back control plane",
+		zap.String("reason", reason),
+	)
 	if standalone && newPID > 0 && processAlive(newPID) {
 		_ = syscall.Kill(newPID, syscall.SIGTERM)
 		if !waitProcessExit(newPID, 10*time.Second) {
@@ -120,13 +117,13 @@ func watchdogRun(ctx context.Context, plan *restartPlan) restartResult {
 		}
 	}
 	if fp := plan.Frontend; fp != nil && fp.Swapped {
-		// 进程管理器重启前换入的新前端随之恢复。/ restore the frontend dir swapped in before the manager restart.
 		restoreSwappedFrontendDir(fp.AppDir)
 	}
 	if fs := plan.FrontendSwap; fs != nil && fs.Swapped {
 		restoreSwappedFrontendDir(fs.AppDir)
 	}
 	if rerr := restoreBinary(plan.Backup, plan.Executable); rerr != nil {
+		logger.Error(ctx, "self-upgrade watchdog failed to restore backup binary", zap.Error(rerr))
 		cp.Status = RestartFailed
 		cp.Message = locale.Pick(ctx, fmt.Sprintf("新控制面失败（%s）且恢复备份失败: %v", reason, rerr), fmt.Sprintf("new control plane failed (%s) and restoring the backup failed: %v", reason, rerr))
 		return restartResult{Status: restartOutcomeFailed, Reason: cp.Message, ControlPlane: cp}
@@ -137,6 +134,7 @@ func watchdogRun(ctx context.Context, plan *restartPlan) restartResult {
 		oldPID, err = waitControlPlaneReady(ctx, plan, oldPID, plan.FromVersion, timeout)
 	}
 	if err != nil {
+		logger.Error(ctx, "self-upgrade watchdog failed to restart rolled-back control plane", zap.Error(err))
 		cp.Status = RestartFailed
 		cp.Message = locale.Pick(ctx, fmt.Sprintf("新控制面失败（%s），已恢复 %s 但未能启动: %v", reason, plan.FromVersion, err), fmt.Sprintf("new control plane failed (%s); restored %s but it did not come back: %v", reason, plan.FromVersion, err))
 		return restartResult{Status: restartOutcomeFailed, Reason: cp.Message, ControlPlane: cp}
@@ -146,14 +144,8 @@ func watchdogRun(ctx context.Context, plan *restartPlan) restartResult {
 	return restartResult{Status: restartOutcomeRolledBack, Reason: reason, ControlPlane: cp}
 }
 
-// startControlPlane 独立部署时直接拉起；进程管理器部署时发出（或依赖已发出的）重启命令，返回 0 表示 PID 由就绪标记给出。
-// startControlPlane starts the binary directly in standalone mode; with a process manager it relies on (or issues)
-// the restart command and returns 0, meaning the PID comes from the ready marker.
 func startControlPlane(plan *restartPlan, rollback bool) (int, error) {
 	if plan.Strategy.Kind != RestartStrategyStandalone {
-		// 首次重启命令由旧进程发出；回滚时需要管理器用恢复后的二进制再重启一次。
-		// The first restart command is issued by the old process; a rollback needs the manager to restart again
-		// with the restored binary.
 		if rollback && len(plan.Strategy.Command) > 0 {
 			return 0, runManagerCommandFn(plan.Strategy.Command, plan.Env, plan.Dir)
 		}
@@ -164,7 +156,6 @@ func startControlPlane(plan *restartPlan, rollback bool) (int, error) {
 		argv = []string{plan.Executable, "server"}
 	}
 	cmd := exec.Command(plan.Executable)
-	// 保留原始 argv（含 argv[0]），与原进程的命令行完全一致。/ keep the original argv (incl. argv[0]) verbatim.
 	cmd.Args = append([]string(nil), argv...)
 	cmd.Env = plan.Env
 	cmd.Dir = plan.Dir
@@ -207,7 +198,6 @@ func startControlPlane(plan *restartPlan, rollback bool) (int, error) {
 	return pid, nil
 }
 
-// waitControlPlaneReady 等待就绪标记（版本匹配、进程存活）与健康接口。/ waitControlPlaneReady waits for the ready marker and health.
 func waitControlPlaneReady(ctx context.Context, plan *restartPlan, pid int, wantVersion string, timeout time.Duration) (int, error) {
 	deadline := time.Now().Add(timeout)
 	exited := watchedExits.load(pid)
@@ -244,8 +234,6 @@ func waitProcessExit(pid int, timeout time.Duration) bool {
 	return true
 }
 
-// restoreBinary 用备份覆盖可执行文件，失败的新二进制保留为 .failed 便于排查。
-// restoreBinary overwrites the executable with the backup; the failed new binary is kept as .failed for diagnosis.
 func restoreBinary(backup, exe string) error {
 	if fi, err := os.Stat(backup); err != nil || fi.Size() == 0 {
 		return fmt.Errorf("backup %s missing", backup)
@@ -260,9 +248,6 @@ func restoreBinary(backup, exe string) error {
 	return os.Rename(tmp, exe)
 }
 
-// restartFrontend 替换（若有新版本）并重启随包前端；失败时恢复旧目录并重启。进程管理器托管时只校验。
-// restartFrontend swaps in the new frontend (when present) and restarts it; on failure it restores the old dir and
-// restarts again. When a process manager owns it, only verification is done.
 func restartFrontend(ctx context.Context, plan *restartPlan) ProcessRestart {
 	fp := plan.Frontend
 	pr := ProcessRestart{Component: "frontend", Strategy: RestartStrategyStandalone, OldPID: fp.PID}
@@ -367,7 +352,6 @@ func restoreSwappedFrontendDir(appDir string) {
 	_ = os.Rename(appDir+".bak", appDir)
 }
 
-// stopFrontend 只在命令行确认是 node server.js 时才发送信号。/ stopFrontend only signals a verified `node server.js` process.
 func stopFrontend(pid int) {
 	if pid <= 0 || !processAlive(pid) {
 		return

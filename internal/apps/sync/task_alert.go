@@ -27,6 +27,7 @@ import (
 	"github.com/LeonYoah/stx/internal/apps/audit"
 	"github.com/LeonYoah/stx/internal/apps/auth"
 	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
+	"github.com/LeonYoah/stx/internal/pkg/httpx"
 	"github.com/LeonYoah/stx/internal/pkg/syncalert"
 )
 
@@ -37,34 +38,18 @@ const (
 	taskAlertDeleteImpact      = "删除该任务的作业告警配置，之后不再产生新告警，正在告警中的阶段会被关闭。"
 )
 
-// TaskAlertRequest 是 PUT /api/v1/sync/tasks/:id/alert 的请求体；enabled、send_recovery 默认 true，cooldown_minutes 默认 60。
-// TaskAlertRequest is the body of PUT /api/v1/sync/tasks/:id/alert; enabled and send_recovery default to true and
-// cooldown_minutes to 60.
 type TaskAlertRequest struct {
-	Enabled         *bool    `json:"enabled"`
-	Rules           []string `json:"rules"`
-	ChannelIDs      []uint   `json:"channel_ids"`
-	ReceiverUserIDs []uint   `json:"receiver_user_ids"`
-	NotifyTaskOwner bool     `json:"notify_task_owner"`
-	CooldownMinutes *int     `json:"cooldown_minutes"`
-	SendRecovery    *bool    `json:"send_recovery"`
-	// CDCDelayThresholdSeconds 是 B4 阈值（秒），范围 10~86400，超出返回 400。不填时保留已保存的值（新建时为默认 60）；
-	// 明确填 0 表示恢复默认 60。
-	// CDCDelayThresholdSeconds is the B4 threshold in seconds, range 10..86400, else 400. Omitted keeps the stored
-	// value (the default 60 on create); an explicit 0 resets to the default 60.
-	CDCDelayThresholdSeconds *int `json:"cdc_delay_threshold_seconds"`
-	// CDCDelayDurationMinutes 是 B4 持续时间（分钟），范围 1~60，超出返回 400。不填时保留已保存的值（新建时为默认 5）；
-	// 明确填 0 表示恢复默认 5。
-	// CDCDelayDurationMinutes is the B4 duration in minutes, range 1..60, else 400. Omitted keeps the stored value
-	// (the default 5 on create); an explicit 0 resets to the default 5.
-	CDCDelayDurationMinutes *int `json:"cdc_delay_duration_minutes"`
+	Enabled                  *bool    `json:"enabled"`
+	Rules                    []string `json:"rules"`
+	ChannelIDs               []uint   `json:"channel_ids"`
+	ReceiverUserIDs          []uint   `json:"receiver_user_ids"`
+	NotifyTaskOwner          bool     `json:"notify_task_owner"`
+	CooldownMinutes          *int     `json:"cooldown_minutes"`
+	SendRecovery             *bool    `json:"send_recovery"`
+	CDCDelayThresholdSeconds *int     `json:"cdc_delay_threshold_seconds"`
+	CDCDelayDurationMinutes  *int     `json:"cdc_delay_duration_minutes"`
 }
 
-// toTaskConfig 补齐默认值后转成告警配置；stored 是已保存的配置（没有时为 nil），不填的 B4 参数沿用它的值，
-// 老客户端（不认识 cdc_delay_*）保存一次不会把自定义的阈值、持续时间冲回默认值。
-// toTaskConfig fills defaults and converts the request into an alert config; stored is the saved config (nil when
-// none) and omitted B4 parameters keep its values, so an old client that does not know cdc_delay_* never resets a
-// custom threshold or duration to the defaults.
 func (r *TaskAlertRequest) toTaskConfig(stored *syncalert.TaskConfig) *syncalert.TaskConfig {
 	cfg := &syncalert.TaskConfig{
 		Enabled:         true,
@@ -75,7 +60,6 @@ func (r *TaskAlertRequest) toTaskConfig(stored *syncalert.TaskConfig) *syncalert
 		CooldownMinutes: syncalert.DefaultCooldownMinutes,
 		SendRecovery:    true,
 	}
-	// 0 由 Normalize 补成默认值。 / Normalize turns 0 into the default.
 	if stored != nil && stored.Configured {
 		cfg.CDCDelayThresholdSeconds = stored.CDCDelayThresholdSeconds
 		cfg.CDCDelayDurationMinutes = stored.CDCDelayDurationMinutes
@@ -98,15 +82,11 @@ func (r *TaskAlertRequest) toTaskConfig(stored *syncalert.TaskConfig) *syncalert
 	return cfg
 }
 
-// TaskAlertResponse 是任务告警接口的响应。
-// TaskAlertResponse is the response of the task alert API.
 type TaskAlertResponse struct {
 	ErrorMsg string                `json:"error_msg"`
 	Data     *syncalert.TaskConfig `json:"data"`
 }
 
-// loadTaskForAlert 读取文件任务并检查权限：edit 为 true 时要求可编辑，否则要求可查看。
-// loadTaskForAlert loads a file task and checks permission: edit requires edit rights, otherwise view rights.
 func (s *Service) loadTaskForAlert(ctx context.Context, actor executionapp.Actor, taskID uint, edit bool) (*Task, error) {
 	if s.alertStore == nil {
 		return nil, ErrTaskAlertUnavailable
@@ -128,9 +108,6 @@ func (s *Service) loadTaskForAlert(ctx context.Context, actor executionapp.Actor
 	return task, nil
 }
 
-// GetTaskAlertForActor 返回任务告警配置；没有配置时 configured=false。能看到任务的人都能查看。
-// GetTaskAlertForActor returns the task alert config (configured=false when none); anyone who can view the task may
-// read it.
 func (s *Service) GetTaskAlertForActor(ctx context.Context, actor executionapp.Actor, taskID uint) (*syncalert.TaskConfig, error) {
 	if _, err := s.loadTaskForAlert(ctx, actor, taskID, false); err != nil {
 		return nil, err
@@ -138,9 +115,6 @@ func (s *Service) GetTaskAlertForActor(ctx context.Context, actor executionapp.A
 	return s.alertStore.GetTaskAlertConfig(ctx, taskID)
 }
 
-// UpdateTaskAlertForActor 新建或修改任务告警配置，立即生效，不跟随任务版本；需要任务编辑权限。
-// UpdateTaskAlertForActor creates or updates the task alert config; it takes effect immediately, is not versioned
-// with the task and requires edit rights.
 func (s *Service) UpdateTaskAlertForActor(ctx context.Context, actor executionapp.Actor, taskID uint, req *TaskAlertRequest) (*syncalert.TaskConfig, error) {
 	task, err := s.loadTaskForAlert(ctx, actor, taskID, true)
 	if err != nil {
@@ -160,8 +134,6 @@ func (s *Service) UpdateTaskAlertForActor(ctx context.Context, actor executionap
 	return s.alertStore.SaveTaskAlertConfig(ctx, ref, req.toTaskConfig(stored))
 }
 
-// DeleteTaskAlertForActor 删除任务告警配置并结束告警中的阶段；需要任务编辑权限。
-// DeleteTaskAlertForActor deletes the task alert config and ends firing episodes; it requires edit rights.
 func (s *Service) DeleteTaskAlertForActor(ctx context.Context, actor executionapp.Actor, taskID uint) error {
 	if _, err := s.loadTaskForAlert(ctx, actor, taskID, true); err != nil {
 		return err
@@ -170,8 +142,6 @@ func (s *Service) DeleteTaskAlertForActor(ctx context.Context, actor executionap
 	return s.alertStore.DeleteTaskAlertConfig(ctx, taskID)
 }
 
-// GetTaskAlert 处理 GET /api/v1/sync/tasks/:id/alert。
-// GetTaskAlert handles GET /api/v1/sync/tasks/:id/alert.
 // @Summary 获取任务的作业告警配置
 // @Tags Sync
 // @Produce json
@@ -196,9 +166,6 @@ func (h *Handler) GetTaskAlert(c *gin.Context) {
 	c.JSON(http.StatusOK, TaskAlertResponse{Data: cfg})
 }
 
-// UpdateTaskAlert 处理 PUT /api/v1/sync/tasks/:id/alert；CLI 与直接 API 调用走 R1 确认与幂等，网页保持原有交互。
-// UpdateTaskAlert handles PUT /api/v1/sync/tasks/:id/alert; CLI and direct API calls go through R1 confirmation and
-// idempotency while web requests keep their own flow.
 // @Summary 保存任务的作业告警配置（立即生效）
 // @Tags Sync
 // @Accept json
@@ -221,7 +188,7 @@ func (h *Handler) UpdateTaskAlert(c *gin.Context) {
 	}
 	var req TaskAlertRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, TaskAlertResponse{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, TaskAlertResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	actor := currentExecutionActor(c)
@@ -263,9 +230,6 @@ func (h *Handler) UpdateTaskAlert(c *gin.Context) {
 	c.JSON(http.StatusOK, TaskAlertResponse{Data: cfg})
 }
 
-// DeleteTaskAlert 处理 DELETE /api/v1/sync/tasks/:id/alert；只在网页和 API 提供，CLI 用 set --disable 停用。
-// DeleteTaskAlert handles DELETE /api/v1/sync/tasks/:id/alert; only offered in the web UI and API, the CLI disables
-// with set --disable.
 // @Summary 删除任务的作业告警配置
 // @Tags Sync
 // @Produce json

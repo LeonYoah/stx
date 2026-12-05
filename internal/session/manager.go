@@ -15,36 +15,31 @@
  * limitations under the License.
  */
 
-// Package session 提供会话管理功能。
 package session
 
 import (
-	"log"
+	"context"
 
 	"github.com/LeonYoah/stx/internal/config"
+	"github.com/LeonYoah/stx/internal/logger"
 	"github.com/gin-contrib/sessions"
 	"github.com/gin-contrib/sessions/cookie"
+	"go.uber.org/zap"
 )
 
-// Store 全局会话存储实例。
 var Store SessionStore
 
-// GinStore 全局 Gin 会话存储实例（用于 HTTP 会话）。
 var GinStore sessions.Store
 
-// StoreType 会话存储类型。
 type StoreType string
 
 const (
-	// StoreTypeMemory 内存存储。
 	StoreTypeMemory StoreType = "memory"
 )
 
-// InitSessionStore 初始化会话存储。
-// STX 默认使用内存 SessionStore + Cookie Gin 会话。
 func InitSessionStore() error {
 	appConfig := config.Config.App
-	log.Println("[Session] 使用内存会话存储")
+	logger.Debug(context.Background(), "session store initialized", zap.String("store", string(StoreTypeMemory)))
 	return initMemoryStore(appConfig)
 }
 
@@ -64,7 +59,6 @@ func initMemoryStore(appConfig config.AppConfig) error {
 	return nil
 }
 
-// GetStoreType 获取当前会话存储类型。
 func GetStoreType() StoreType {
 	return StoreTypeMemory
 }

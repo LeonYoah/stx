@@ -28,6 +28,7 @@ import (
 	"github.com/LeonYoah/stx/internal/logger"
 	"github.com/LeonYoah/stx/internal/pkg/k8s"
 	"github.com/LeonYoah/stx/internal/utils/secretbox"
+	"go.uber.org/zap"
 )
 
 const DefaultHeartbeatTimeout = 30 * time.Second
@@ -598,11 +599,15 @@ func (s *Service) UpdateAgentStatus(ctx context.Context, hostID uint, ipAddress 
 	var host *Host
 	var err error
 	created := false
+	matchBy := ""
 
 	if hostID > 0 {
 		host, err = s.repo.GetByID(ctx, hostID)
 		if err != nil && !errors.Is(err, ErrHostNotFound) {
 			return nil, err
+		}
+		if host != nil {
+			matchBy = "host_id"
 		}
 	}
 
@@ -611,12 +616,16 @@ func (s *Service) UpdateAgentStatus(ctx context.Context, hostID uint, ipAddress 
 		if err != nil && !errors.Is(err, ErrHostNotFound) {
 			return nil, err
 		}
+		if host != nil {
+			matchBy = "ip"
+		}
 	}
 
 	if host == nil && hostname != "" {
 		namedHost, err := s.repo.GetByName(ctx, hostname)
 		if err == nil && namedHost != nil && (namedHost.AgentStatus == AgentStatusNotInstalled || namedHost.AgentStatus == "") {
 			host = namedHost
+			matchBy = "hostname"
 		}
 	}
 
@@ -626,13 +635,23 @@ func (s *Service) UpdateAgentStatus(ctx context.Context, hostID uint, ipAddress 
 			return nil, err
 		}
 		created = true
+		matchBy = "auto_created"
 	}
 
 	if !created && shouldCorrectHostIP(host.IPAddress, ipAddress, localIPs) {
+		oldIP := host.IPAddress
 		host.IPAddress = ipAddress
 		if err := s.repo.Update(ctx, host); err != nil {
 			return nil, err
 		}
+		logger.Info(ctx, "updated host IP from agent registration",
+			zap.Uint("host_id", host.ID),
+			zap.String("host_name", host.Name),
+			zap.String("agent_id", agentID),
+			zap.String("old_ip", oldIP),
+			zap.String("new_ip", ipAddress),
+			zap.Strings("local_ips", localIPs),
+		)
 	}
 
 	if err := s.repo.UpdateAgentStatus(ctx, host.ID, AgentStatusInstalled, agentID, version); err != nil {
@@ -645,7 +664,21 @@ func (s *Service) UpdateAgentStatus(ctx context.Context, hostID uint, ipAddress 
 		}
 	}
 
-	return s.repo.GetByID(ctx, host.ID)
+	updated, err := s.repo.GetByID(ctx, host.ID)
+	if err != nil {
+		return nil, err
+	}
+
+	logger.Info(ctx, "host bound to agent",
+		zap.Uint("host_id", updated.ID),
+		zap.String("host_name", updated.Name),
+		zap.String("agent_id", agentID),
+		zap.String("match_by", matchBy),
+		zap.Bool("auto_created", created),
+		zap.String("ip", updated.IPAddress),
+		zap.String("version", version),
+	)
+	return updated, nil
 }
 
 func shouldCorrectHostIP(storedIP, reportedIP string, localIPs []string) bool {

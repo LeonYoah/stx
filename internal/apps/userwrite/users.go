@@ -29,15 +29,14 @@ import (
 	"github.com/LeonYoah/stx/internal/config"
 	"github.com/LeonYoah/stx/internal/db"
 	"github.com/LeonYoah/stx/internal/logger"
+	"github.com/LeonYoah/stx/internal/pkg/httpx"
 	"github.com/gin-gonic/gin"
 )
 
-// CreateUser 创建用户，密码只用于业务写入和不可逆请求摘要。
-// CreateUser creates a user and uses the password only for the business write and irreversible request digest.
 func (h *Handler) CreateUser(c *gin.Context) {
 	var req admin.CreateUserRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, admin.CreateUserResponse{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, admin.CreateUserResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	req.Username = strings.TrimSpace(req.Username)
@@ -88,8 +87,6 @@ func (h *Handler) CreateUser(c *gin.Context) {
 	c.JSON(http.StatusOK, admin.CreateUserResponse{Data: user.ToUserInfo()})
 }
 
-// UpdateUser 更新用户字段，布尔字段通过指针保留“未提供”和 false 的差异。
-// UpdateUser updates user fields while pointer booleans preserve the difference between omitted and false.
 func (h *Handler) UpdateUser(c *gin.Context) {
 	userID, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil {
@@ -98,11 +95,9 @@ func (h *Handler) UpdateUser(c *gin.Context) {
 	}
 	var req admin.UpdateUserRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, admin.UpdateUserResponse{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, admin.UpdateUserResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
-	// 在登记执行记录前拒绝停用自己或取消自己的管理员权限，与「不能删除当前登录用户」一致。
-	// Refuse to deactivate or demote the current user before recording an execution, like the self-delete guard.
 	if err := admin.ValidateSelfUpdate(auth.GetUserIDFromContext(c), userID, &req); err != nil {
 		c.JSON(http.StatusBadRequest, admin.UpdateUserResponse{ErrorMsg: err.Error()})
 		return
@@ -180,8 +175,6 @@ func (h *Handler) UpdateUser(c *gin.Context) {
 	c.JSON(http.StatusOK, admin.UpdateUserResponse{Data: user.ToUserInfo()})
 }
 
-// DeleteUser 删除非当前用户，CLI/API 调用必须先取得一次性确认编号。
-// DeleteUser deletes a user other than the current actor and requires one-time confirmation for CLI/API calls.
 func (h *Handler) DeleteUser(c *gin.Context) {
 	userID, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil {

@@ -26,10 +26,7 @@ import {HelpPopover, NeutralChip, SoftChip} from '@/components/common/layout';
 import {Download, Server, Layers} from 'lucide-react';
 import {DeploymentMode} from '@/lib/services/cluster/types';
 import {ClusterDeployConfig} from './types';
-import {
-  buildSeatunnelInstallDir,
-  resolveSelectableSeatunnelVersions,
-} from '@/lib/seatunnel-version';
+import {resolveSelectableSeatunnelVersions} from '@/lib/seatunnel-version';
 import {isValidClusterCode, recommendClusterCode} from '@/lib/cluster-code';
 import type {PackageInfo, AvailableVersions} from '@/lib/services/installer/types';
 
@@ -200,15 +197,6 @@ export function ClusterBasicStep({
                 </div>
               )}
             </div>
-
-            <Input
-              id='installDir'
-              label={t('installer.installDirLabel')}
-              value={config.installDir}
-              onChange={(e) => updateConfig({installDir: e.target.value})}
-              placeholder={buildSeatunnelInstallDir(config.version || defaultVersion)}
-              className='font-mono text-xs'
-            />
           </div>
         </div>
       </div>

@@ -15,29 +15,26 @@
  * limitations under the License.
  */
 
-// Package auth 提供用户认证相关的 HTTP 处理器
 package auth
 
 import (
-	"github.com/LeonYoah/stx/internal/pkg/locale"
 	"net/http"
 	"net/mail"
 	"strings"
 
-	"github.com/gin-contrib/sessions"
-	"github.com/gin-gonic/gin"
-
 	"github.com/LeonYoah/stx/internal/db"
 	"github.com/LeonYoah/stx/internal/logger"
+	"github.com/LeonYoah/stx/internal/pkg/httpx"
+	"github.com/LeonYoah/stx/internal/pkg/locale"
+	"github.com/gin-contrib/sessions"
+	"github.com/gin-gonic/gin"
 )
 
-// 会话键常量
 const (
 	SessionKeyUserID   = "user_id"
 	SessionKeyUsername = "username"
 )
 
-// 错误消息常量（不暴露具体是用户名还是密码错误）
 const (
 	ErrMsgInvalidCredentials = "用户名或密码错误"
 	ErrMsgEmptyCredentials   = "用户名和密码不能为空"
@@ -48,46 +45,37 @@ const (
 	ErrMsgCLITokenInvalid    = "CLI 令牌无效或已过期"
 )
 
-// LoginRequest 登录请求
 type LoginRequest struct {
 	Username string `json:"username" binding:"required"`
 	Password string `json:"password" binding:"required"`
 }
 
-// LoginResponse 登录响应
 type LoginResponse struct {
 	ErrorMsg string      `json:"error_msg"`
 	Data     interface{} `json:"data"`
 }
 
-// UserInfoResponse 用户信息响应
 type UserInfoResponse struct {
 	ErrorMsg string    `json:"error_msg"`
 	Data     *UserInfo `json:"data"`
 }
 
-// LogoutResponse 登出响应
 type LogoutResponse struct {
 	ErrorMsg string      `json:"error_msg"`
 	Data     interface{} `json:"data"`
 }
 
-// UpdateProfileRequest 更新当前登录用户的个人信息请求。
 type UpdateProfileRequest struct {
-	Email    string `json:"email" binding:"omitempty,max=255"`
-	Language string `json:"language" binding:"omitempty,oneof=zh en"`
-	// Timezone 为 nil 表示不修改；空串表示跟随浏览器；否则必须为 IANA 时区。
-	// Timezone nil = unchanged; "" = follow browser; otherwise an IANA timezone name.
+	Email    string  `json:"email" binding:"omitempty,max=255"`
+	Language string  `json:"language" binding:"omitempty,oneof=zh en"`
 	Timezone *string `json:"timezone"`
 }
 
-// UpdateProfileResponse 更新当前登录用户的个人信息响应。
 type UpdateProfileResponse struct {
 	ErrorMsg string    `json:"error_msg"`
 	Data     *UserInfo `json:"data"`
 }
 
-// Login 处理用户登录
 // @Tags auth
 // @Accept json
 // @Produce json
@@ -97,51 +85,42 @@ type UpdateProfileResponse struct {
 func Login(c *gin.Context) {
 	var req LoginRequest
 
-	// 绑定请求参数
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, LoginResponse{ErrorMsg: ErrMsgEmptyCredentials})
 		return
 	}
 
-	// 验证用户名和密码不为空（去除空白字符后）
 	username := strings.TrimSpace(req.Username)
-	password := req.Password // 密码不去除空白，保持原样
+	password := req.Password
 
 	if username == "" || password == "" {
 		c.JSON(http.StatusBadRequest, LoginResponse{ErrorMsg: ErrMsgEmptyCredentials})
 		return
 	}
 
-	// 查找用户
 	user, err := FindByUsername(db.GetDB(c.Request.Context()), username)
 	if err != nil {
-		// 不暴露用户是否存在，统一返回凭证错误
 		logger.InfoF(c.Request.Context(), "[Auth] 登录失败 - 用户不存在: %s", username)
 		c.JSON(http.StatusUnauthorized, LoginResponse{ErrorMsg: ErrMsgInvalidCredentials})
 		return
 	}
 
-	// 验证密码
 	if !user.CheckPassword(password) {
 		logger.InfoF(c.Request.Context(), "[Auth] 登录失败 - 密码错误: %s", username)
 		c.JSON(http.StatusUnauthorized, LoginResponse{ErrorMsg: ErrMsgInvalidCredentials})
 		return
 	}
 
-	// 检查用户是否激活
 	if !user.IsActive {
 		logger.InfoF(c.Request.Context(), "[Auth] 登录失败 - 用户已禁用: %s", username)
 		c.JSON(http.StatusForbidden, LoginResponse{ErrorMsg: ErrMsgUserInactive})
 		return
 	}
 
-	// 更新最后登录时间
 	if err := user.UpdateLastLogin(db.GetDB(c.Request.Context())); err != nil {
 		logger.ErrorF(c.Request.Context(), "[Auth] 更新最后登录时间失败: %v", err)
-		// 不影响登录流程，继续执行
 	}
 
-	// 创建会话
 	session := sessions.Default(c)
 	session.Set(SessionKeyUserID, user.ID)
 	session.Set(SessionKeyUsername, user.Username)
@@ -155,7 +134,6 @@ func Login(c *gin.Context) {
 	c.JSON(http.StatusOK, LoginResponse{Data: user.ToUserInfo()})
 }
 
-// Logout 处理用户登出
 // @Tags auth
 // @Produce json
 // @Success 200 {object} LogoutResponse
@@ -163,11 +141,9 @@ func Login(c *gin.Context) {
 func Logout(c *gin.Context) {
 	session := sessions.Default(c)
 
-	// 获取用户信息用于日志
 	userID := session.Get(SessionKeyUserID)
 	username := session.Get(SessionKeyUsername)
 
-	// 清除会话
 	session.Clear()
 	if err := session.Save(); err != nil {
 		logger.ErrorF(c.Request.Context(), "[Auth] 清除会话失败: %v", err)
@@ -179,20 +155,17 @@ func Logout(c *gin.Context) {
 	c.JSON(http.StatusOK, LogoutResponse{})
 }
 
-// GetUserInfo 获取当前登录用户信息
 // @Tags auth
 // @Produce json
 // @Success 200 {object} UserInfoResponse
 // @Router /api/v1/auth/user-info [get]
 func GetUserInfo(c *gin.Context) {
-	// 从上下文获取用户 ID
 	userID := GetUserIDFromContext(c)
 	if userID == 0 {
 		c.JSON(http.StatusUnauthorized, UserInfoResponse{ErrorMsg: "未登录"})
 		return
 	}
 
-	// 查询用户信息
 	user, err := FindByID(db.GetDB(c.Request.Context()), userID)
 	if err != nil {
 		logger.ErrorF(c.Request.Context(), "[Auth] 获取用户信息失败: %v", err)
@@ -203,7 +176,6 @@ func GetUserInfo(c *gin.Context) {
 	c.JSON(http.StatusOK, UserInfoResponse{Data: user.ToUserInfo()})
 }
 
-// UpdateProfile 更新当前登录用户的个人信息（支持邮箱和语言偏好）。
 // @Tags auth
 // @Accept json
 // @Produce json
@@ -219,7 +191,7 @@ func UpdateProfile(c *gin.Context) {
 
 	var req UpdateProfileRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, UpdateProfileResponse{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, UpdateProfileResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 
@@ -291,7 +263,6 @@ func UpdateProfile(c *gin.Context) {
 	c.JSON(http.StatusOK, UpdateProfileResponse{Data: user.ToUserInfo()})
 }
 
-// GetUserIDFromContext 从 Gin 上下文获取用户 ID
 func GetUserIDFromContext(c *gin.Context) uint64 {
 	if user := GetUserFromContext(c); user != nil {
 		return user.ID
@@ -302,7 +273,6 @@ func GetUserIDFromContext(c *gin.Context) uint64 {
 		return 0
 	}
 
-	// 处理不同类型的转换
 	switch v := userID.(type) {
 	case uint64:
 		return v
@@ -317,7 +287,6 @@ func GetUserIDFromContext(c *gin.Context) uint64 {
 	}
 }
 
-// GetUsernameFromContext 从 Gin 上下文获取用户名
 func GetUsernameFromContext(c *gin.Context) string {
 	if user := GetUserFromContext(c); user != nil {
 		return user.Username

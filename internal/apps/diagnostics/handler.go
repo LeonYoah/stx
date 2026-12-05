@@ -37,31 +37,25 @@ import (
 	clusterapp "github.com/LeonYoah/stx/internal/apps/cluster"
 	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
 	"github.com/LeonYoah/stx/internal/logger"
+	"github.com/LeonYoah/stx/internal/pkg/httpx"
 	"github.com/LeonYoah/stx/internal/pkg/locale"
 	"github.com/LeonYoah/stx/internal/pkg/timex"
+	"go.uber.org/zap"
 )
 
-// Handler handles diagnostics workspace HTTP requests.
-// Handler 处理诊断中心工作台 HTTP 请求。
 type Handler struct {
 	service   *Service
 	auditRepo *audit.Repository
 }
 
-// NewHandler creates a diagnostics handler.
-// NewHandler 创建诊断中心处理器。
 func NewHandler(service *Service) *Handler {
 	return &Handler{service: service}
 }
 
-// SetAuditRepository 设置诊断资源访问使用的审计仓库。
-// SetAuditRepository sets the audit repository used for diagnostic resource access.
 func (h *Handler) SetAuditRepository(repo *audit.Repository) {
 	h.auditRepo = repo
 }
 
-// GetWorkspaceBootstrap handles GET /api/v1/diagnostics/bootstrap
-// GetWorkspaceBootstrap 处理 GET /api/v1/diagnostics/bootstrap
 func (h *Handler) GetWorkspaceBootstrap(c *gin.Context) {
 	lang := diagnosticsLanguageFromRequest(c)
 	req := &WorkspaceBootstrapRequest{
@@ -88,8 +82,6 @@ func (h *Handler) GetWorkspaceBootstrap(c *gin.Context) {
 	c.JSON(http.StatusOK, Response{Data: localizeWorkspaceBootstrapData(data, lang)})
 }
 
-// ListDiagnosticResources handles GET /api/v1/diagnostics/resources.
-// ListDiagnosticResources 处理 GET /api/v1/diagnostics/resources。
 // @Tags diagnostics
 // @Produce json
 // @Success 200 {object} Response
@@ -98,8 +90,6 @@ func (h *Handler) ListDiagnosticResources(c *gin.Context) {
 	c.JSON(http.StatusOK, Response{Data: ListDiagnosticResources()})
 }
 
-// GetDiagnosticResource handles GET /api/v1/diagnostics/resources/:code.
-// GetDiagnosticResource 处理 GET /api/v1/diagnostics/resources/:code。
 // @Tags diagnostics
 // @Produce json
 // @Param code path string true "诊断资源编码"
@@ -115,8 +105,6 @@ func (h *Handler) GetDiagnosticResource(c *gin.Context) {
 	c.JSON(http.StatusOK, Response{Data: resource})
 }
 
-// RunDiagnosticResource handles POST /api/v1/diagnostics/resources/:code/run.
-// RunDiagnosticResource 处理 POST /api/v1/diagnostics/resources/:code/run。
 // @Tags diagnostics
 // @Accept json
 // @Produce json
@@ -130,7 +118,7 @@ func (h *Handler) RunDiagnosticResource(c *gin.Context) {
 	code := DiagnosticResourceCode(strings.TrimSpace(c.Param("code")))
 	var req RunDiagnosticResourceRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, Response{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, Response{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	requestHash, err := executionapp.HashRequest(struct {
@@ -166,8 +154,6 @@ func (h *Handler) RunDiagnosticResource(c *gin.Context) {
 	c.JSON(http.StatusCreated, Response{Data: localizeDiagnosticTask(task, diagnosticsLanguageFromRequest(c))})
 }
 
-// ListSeatunnelErrorGroups handles GET /api/v1/diagnostics/errors/groups.
-// ListSeatunnelErrorGroups 处理 GET /api/v1/diagnostics/errors/groups。
 func (h *Handler) ListSeatunnelErrorGroups(c *gin.Context) {
 	filter, err := parseErrorGroupFilter(c)
 	if err != nil {
@@ -183,8 +169,6 @@ func (h *Handler) ListSeatunnelErrorGroups(c *gin.Context) {
 	c.JSON(http.StatusOK, Response{Data: data})
 }
 
-// ListSeatunnelErrorEvents handles GET /api/v1/diagnostics/errors/events.
-// ListSeatunnelErrorEvents 处理 GET /api/v1/diagnostics/errors/events。
 func (h *Handler) ListSeatunnelErrorEvents(c *gin.Context) {
 	filter, err := parseErrorEventFilter(c)
 	if err != nil {
@@ -200,8 +184,6 @@ func (h *Handler) ListSeatunnelErrorEvents(c *gin.Context) {
 	c.JSON(http.StatusOK, Response{Data: data})
 }
 
-// GetSeatunnelErrorGroupDetail handles GET /api/v1/diagnostics/errors/groups/:id.
-// GetSeatunnelErrorGroupDetail 处理 GET /api/v1/diagnostics/errors/groups/:id。
 func (h *Handler) GetSeatunnelErrorGroupDetail(c *gin.Context) {
 	groupID, err := parseUintQueryValue(c.Param("id"), "id")
 	if err != nil {
@@ -233,13 +215,11 @@ func (h *Handler) GetSeatunnelErrorGroupDetail(c *gin.Context) {
 	c.JSON(http.StatusOK, Response{Data: data})
 }
 
-// StartInspection handles POST /api/v1/diagnostics/inspections.
-// StartInspection 处理 POST /api/v1/diagnostics/inspections。
 func (h *Handler) StartInspection(c *gin.Context) {
 	lang := diagnosticsLanguageFromRequest(c)
 	var req StartClusterInspectionRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, Response{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, Response{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	executionItem, existing, err := h.beginDiagnosticsSynchronousWrite(c, "diagnostics.inspection.run", diagnosticsInspectionExecutionModule, "", executionapp.RiskLevelR1, diagnosticsInspectionRunImpact, req)
@@ -270,8 +250,6 @@ func (h *Handler) StartInspection(c *gin.Context) {
 	c.JSON(http.StatusCreated, Response{Data: localizeInspectionReportDetailData(data, lang)})
 }
 
-// ListInspectionReports handles GET /api/v1/diagnostics/inspections.
-// ListInspectionReports 处理 GET /api/v1/diagnostics/inspections。
 func (h *Handler) ListInspectionReports(c *gin.Context) {
 	lang := diagnosticsLanguageFromRequest(c)
 	filter, err := parseInspectionReportFilter(c)
@@ -288,8 +266,6 @@ func (h *Handler) ListInspectionReports(c *gin.Context) {
 	c.JSON(http.StatusOK, Response{Data: localizeInspectionReportsData(data, lang)})
 }
 
-// GetInspectionReportDetail handles GET /api/v1/diagnostics/inspections/:id.
-// GetInspectionReportDetail 处理 GET /api/v1/diagnostics/inspections/:id。
 func (h *Handler) GetInspectionReportDetail(c *gin.Context) {
 	lang := diagnosticsLanguageFromRequest(c)
 	reportID, err := parseUintQueryValue(c.Param("id"), "id")
@@ -306,8 +282,6 @@ func (h *Handler) GetInspectionReportDetail(c *gin.Context) {
 	c.JSON(http.StatusOK, Response{Data: localizeInspectionReportDetailData(data, lang)})
 }
 
-// GetInspectionCleanupSettings handles GET /api/v1/diagnostics/inspection-cleanup-settings.
-// GetInspectionCleanupSettings 处理 GET /api/v1/diagnostics/inspection-cleanup-settings。
 func (h *Handler) GetInspectionCleanupSettings(c *gin.Context) {
 	data, err := h.service.GetInspectionCleanupSettings(c.Request.Context())
 	if err != nil {
@@ -317,12 +291,10 @@ func (h *Handler) GetInspectionCleanupSettings(c *gin.Context) {
 	c.JSON(http.StatusOK, Response{Data: data})
 }
 
-// PutInspectionCleanupSettings handles PUT /api/v1/diagnostics/inspection-cleanup-settings.
-// PutInspectionCleanupSettings 处理 PUT /api/v1/diagnostics/inspection-cleanup-settings。
 func (h *Handler) PutInspectionCleanupSettings(c *gin.Context) {
 	var req UpdateInspectionCleanupSettingsRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, Response{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, Response{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	executionItem, existing, err := h.beginDiagnosticsSynchronousWrite(c, "diagnostics.inspection-cleanup.update", diagnosticsInspectionCleanupExecutionModule, "", executionapp.RiskLevelR1, diagnosticsInspectionCleanupUpdateImpact, req)
@@ -344,12 +316,10 @@ func (h *Handler) PutInspectionCleanupSettings(c *gin.Context) {
 	c.JSON(http.StatusOK, Response{Data: data})
 }
 
-// BatchDeleteInspectionReports handles POST /api/v1/diagnostics/inspections/batch-delete.
-// BatchDeleteInspectionReports 处理 POST /api/v1/diagnostics/inspections/batch-delete。
 func (h *Handler) BatchDeleteInspectionReports(c *gin.Context) {
 	var req BatchDeleteInspectionReportsRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, Response{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, Response{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	executionItem, existing, err := h.beginDiagnosticsSynchronousWrite(c, "diagnostics.inspection.batch-delete", diagnosticsInspectionCleanupExecutionModule, "", executionapp.RiskLevelR1, diagnosticsInspectionBatchDeleteImpact, req)
@@ -380,8 +350,6 @@ func (h *Handler) BatchDeleteInspectionReports(c *gin.Context) {
 			data.Skipped++
 		}
 	}
-	// 删除动作必须留痕：谁选了哪些记录、删了几条、跳了几条。
-	// The delete must be auditable: who selected which records, how many deleted/skipped.
 	if recordErr := audit.RecordFromGin(
 		c,
 		h.auditRepo,
@@ -407,7 +375,7 @@ func (h *Handler) BatchDeleteInspectionReports(c *gin.Context) {
 func (h *Handler) BatchDeleteErrorGroups(c *gin.Context) {
 	var req BatchDeleteErrorGroupsRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, Response{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, Response{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	executionItem, existing, err := h.beginDiagnosticsSynchronousWrite(c, "diagnostics.error-group.batch-delete", diagnosticsErrorGroupExecutionModule, "", executionapp.RiskLevelR1, diagnosticsErrorGroupBatchDeleteImpact, req)
@@ -444,13 +412,11 @@ func (h *Handler) BatchDeleteErrorGroups(c *gin.Context) {
 	c.JSON(http.StatusOK, Response{Data: data})
 }
 
-// CreateDiagnosticTask handles POST /api/v1/diagnostics/tasks.
-// CreateDiagnosticTask 处理 POST /api/v1/diagnostics/tasks。
 func (h *Handler) CreateDiagnosticTask(c *gin.Context) {
 	lang := diagnosticsLanguageFromRequest(c)
 	var req CreateDiagnosticTaskRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, Response{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, Response{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 
@@ -502,8 +468,6 @@ func (h *Handler) CreateDiagnosticTask(c *gin.Context) {
 	c.JSON(http.StatusCreated, Response{Data: localizeDiagnosticTask(data, lang)})
 }
 
-// ListDiagnosticTasks handles GET /api/v1/diagnostics/tasks.
-// ListDiagnosticTasks 处理 GET /api/v1/diagnostics/tasks。
 func (h *Handler) ListDiagnosticTasks(c *gin.Context) {
 	lang := diagnosticsLanguageFromRequest(c)
 	filter, err := parseDiagnosticTaskFilter(c)
@@ -525,8 +489,6 @@ func (h *Handler) ListDiagnosticTasks(c *gin.Context) {
 	}, lang)})
 }
 
-// GetDiagnosticTaskDetail handles GET /api/v1/diagnostics/tasks/:id.
-// GetDiagnosticTaskDetail 处理 GET /api/v1/diagnostics/tasks/:id。
 func (h *Handler) GetDiagnosticTask(c *gin.Context) {
 	lang := diagnosticsLanguageFromRequest(c)
 	taskID, err := parseUintQueryValue(c.Param("id"), "id")
@@ -543,8 +505,6 @@ func (h *Handler) GetDiagnosticTask(c *gin.Context) {
 	c.JSON(http.StatusOK, Response{Data: localizeDiagnosticTask(data, lang)})
 }
 
-// ListDiagnosticTaskSteps handles GET /api/v1/diagnostics/tasks/:id/steps.
-// ListDiagnosticTaskSteps 处理 GET /api/v1/diagnostics/tasks/:id/steps。
 func (h *Handler) ListDiagnosticTaskSteps(c *gin.Context) {
 	lang := diagnosticsLanguageFromRequest(c)
 	taskID, err := parseUintQueryValue(c.Param("id"), "id")
@@ -561,8 +521,6 @@ func (h *Handler) ListDiagnosticTaskSteps(c *gin.Context) {
 	c.JSON(http.StatusOK, Response{Data: localizeDiagnosticTaskSteps(data, lang)})
 }
 
-// ListDiagnosticTaskArtifacts handles GET /api/v1/diagnostics/tasks/:id/artifacts.
-// ListDiagnosticTaskArtifacts 处理 GET /api/v1/diagnostics/tasks/:id/artifacts。
 // @Tags diagnostics
 // @Produce json
 // @Param id path int true "诊断任务 ID"
@@ -583,8 +541,6 @@ func (h *Handler) ListDiagnosticTaskArtifacts(c *gin.Context) {
 	c.JSON(http.StatusOK, Response{Data: map[string]any{"items": items, "total": len(items)}})
 }
 
-// ListDiagnosticTaskLogs handles GET /api/v1/diagnostics/tasks/:id/logs.
-// ListDiagnosticTaskLogs 处理 GET /api/v1/diagnostics/tasks/:id/logs。
 func (h *Handler) ListDiagnosticTaskLogs(c *gin.Context) {
 	lang := diagnosticsLanguageFromRequest(c)
 	taskID, err := parseUintQueryValue(c.Param("id"), "id")
@@ -613,8 +569,6 @@ func (h *Handler) ListDiagnosticTaskLogs(c *gin.Context) {
 	}, lang)})
 }
 
-// StartDiagnosticTask handles POST /api/v1/diagnostics/tasks/:id/start.
-// StartDiagnosticTask 处理 POST /api/v1/diagnostics/tasks/:id/start。
 func (h *Handler) StartDiagnosticTask(c *gin.Context) {
 	lang := diagnosticsLanguageFromRequest(c)
 	taskID, err := parseUintQueryValue(c.Param("id"), "id")
@@ -648,8 +602,6 @@ func (h *Handler) StartDiagnosticTask(c *gin.Context) {
 	c.JSON(http.StatusOK, Response{Data: localizeDiagnosticTask(data, lang)})
 }
 
-// StreamDiagnosticTaskEvents handles GET /api/v1/diagnostics/tasks/:id/events/stream.
-// StreamDiagnosticTaskEvents 处理 GET /api/v1/diagnostics/tasks/:id/events/stream。
 func (h *Handler) StreamDiagnosticTaskEvents(c *gin.Context) {
 	lang := diagnosticsLanguageFromRequest(c)
 	taskID, err := parseUintQueryValue(c.Param("id"), "id")
@@ -717,8 +669,6 @@ func (h *Handler) StreamDiagnosticTaskEvents(c *gin.Context) {
 	}
 }
 
-// PreviewDiagnosticTaskHTML handles GET /api/v1/diagnostics/tasks/:id/html.
-// PreviewDiagnosticTaskHTML 处理 GET /api/v1/diagnostics/tasks/:id/html。
 func (h *Handler) PreviewDiagnosticTaskHTML(c *gin.Context) {
 	lang := diagnosticsLanguageFromRequest(c)
 	task, path, err := h.resolveDiagnosticTaskFile(c, func(task *DiagnosticTask) string {
@@ -729,7 +679,7 @@ func (h *Handler) PreviewDiagnosticTaskHTML(c *gin.Context) {
 		return
 	}
 	if err := h.recordDiagnosticResourceAccess(c, task, "diagnostics.file.preview", "html", filepath.Base(path)); err != nil {
-		c.JSON(http.StatusInternalServerError, Response{ErrorMsg: "failed to record diagnostic resource access"})
+		h.failDiagnosticResourceAccessAudit(c, task, "diagnostics.file.preview", err)
 		return
 	}
 
@@ -742,8 +692,6 @@ func (h *Handler) PreviewDiagnosticTaskHTML(c *gin.Context) {
 	c.File(path)
 }
 
-// PreviewDiagnosticTaskFile handles GET /api/v1/diagnostics/tasks/:id/files/*path.
-// PreviewDiagnosticTaskFile 处理 GET /api/v1/diagnostics/tasks/:id/files/*path。
 func (h *Handler) PreviewDiagnosticTaskFile(c *gin.Context) {
 	relativePath := strings.TrimPrefix(strings.TrimSpace(c.Param("path")), "/")
 	if relativePath == "" {
@@ -763,7 +711,7 @@ func (h *Handler) PreviewDiagnosticTaskFile(c *gin.Context) {
 		return
 	}
 	if err := h.recordDiagnosticResourceAccess(c, task, "diagnostics.file.read", strings.TrimPrefix(strings.ToLower(filepath.Ext(path)), "."), relativePath); err != nil {
-		c.JSON(http.StatusInternalServerError, Response{ErrorMsg: "failed to record diagnostic resource access"})
+		h.failDiagnosticResourceAccessAudit(c, task, "diagnostics.file.read", err)
 		return
 	}
 
@@ -776,8 +724,6 @@ func (h *Handler) PreviewDiagnosticTaskFile(c *gin.Context) {
 	c.File(path)
 }
 
-// DownloadDiagnosticTaskBundle handles GET /api/v1/diagnostics/tasks/:id/bundle.
-// DownloadDiagnosticTaskBundle 处理 GET /api/v1/diagnostics/tasks/:id/bundle。
 func (h *Handler) DownloadDiagnosticTaskBundle(c *gin.Context) {
 	task, bundleDir, err := h.resolveDiagnosticTaskFile(c, func(task *DiagnosticTask) string {
 		return task.BundleDir
@@ -787,7 +733,7 @@ func (h *Handler) DownloadDiagnosticTaskBundle(c *gin.Context) {
 		return
 	}
 	if err := h.recordDiagnosticResourceAccess(c, task, "diagnostics.bundle.download", "zip", ""); err != nil {
-		c.JSON(http.StatusInternalServerError, Response{ErrorMsg: "failed to record diagnostic resource access"})
+		h.failDiagnosticResourceAccessAudit(c, task, "diagnostics.bundle.download", err)
 		return
 	}
 
@@ -838,6 +784,19 @@ func (h *Handler) DownloadDiagnosticTaskBundle(c *gin.Context) {
 	if walkErr != nil {
 		c.Error(walkErr)
 	}
+}
+
+func (h *Handler) failDiagnosticResourceAccessAudit(c *gin.Context, task *DiagnosticTask, action string, err error) {
+	var taskID uint
+	if task != nil {
+		taskID = task.ID
+	}
+	logger.Error(c.Request.Context(), "failed to record diagnostic resource access",
+		zap.Uint("task_id", taskID),
+		zap.String("action", action),
+		zap.Error(err),
+	)
+	c.JSON(http.StatusInternalServerError, Response{ErrorMsg: "failed to record diagnostic resource access"})
 }
 
 func (h *Handler) recordDiagnosticResourceAccess(c *gin.Context, task *DiagnosticTask, action, fileType, relativePath string) error {
@@ -1152,8 +1111,6 @@ func parseOptionalInt(raw string, defaultValue int) (int, error) {
 	return parsed, nil
 }
 
-// parseOptionalNonNegativeInt 解析可选非负整数查询参数：空 → nil；非整数或负数报错（400 风格同上）。
-// parseOptionalNonNegativeInt parses an optional non-negative integer query value: empty → nil; non-integer or negative errors out (400 like above).
 func parseOptionalNonNegativeInt(raw string) (*int, error) {
 	value := strings.TrimSpace(raw)
 	if value == "" {
@@ -1166,8 +1123,6 @@ func parseOptionalNonNegativeInt(raw string) (*int, error) {
 	return &parsed, nil
 }
 
-// parseOptionalTime 解析时间查询参数：要求 RFC3339 带偏移；无偏移值必须同时提供 tz（IANA）参数。
-// parseOptionalTime parses a time query value: RFC3339 with offset, or a naive value plus an explicit tz parameter.
 func parseOptionalTime(raw, tz string) (*time.Time, error) {
 	value := strings.TrimSpace(raw)
 	if value == "" {
@@ -1199,8 +1154,6 @@ func getDiagnosticsStatusCode(err error) int {
 	}
 }
 
-// writeDiagnosticsError 输出诊断接口错误，并保留公共执行确认信息。
-// writeDiagnosticsError writes a diagnostic API error while preserving shared-execution confirmation details.
 func (h *Handler) writeDiagnosticsError(c *gin.Context, err error) {
 	var confirmationErr *executionapp.ConfirmationRequiredError
 	if errors.As(err, &confirmationErr) {
@@ -1227,8 +1180,6 @@ func currentDiagnosticActor(c *gin.Context) executionapp.Actor {
 	return executionapp.Actor{UserID: uint64(user.ID), IsAdmin: user.IsAdmin}
 }
 
-// validateAutoPolicyTaskOptionsForActor 阻止普通用户通过自动策略绕过 JVM Dump 管理员限制。
-// validateAutoPolicyTaskOptionsForActor prevents non-admin users from bypassing JVM dump restrictions through auto policies.
 func validateAutoPolicyTaskOptionsForActor(actor executionapp.Actor, options *DiagnosticTaskOptions) error {
 	if options == nil {
 		return nil
@@ -1239,16 +1190,12 @@ func validateAutoPolicyTaskOptionsForActor(actor executionapp.Actor, options *Di
 	return nil
 }
 
-// ListBuiltinConditionTemplates handles GET /api/v1/diagnostics/auto-policies/templates.
-// ListBuiltinConditionTemplates 处理 GET /api/v1/diagnostics/auto-policies/templates。
 func (h *Handler) ListBuiltinConditionTemplates(c *gin.Context) {
 	lang := diagnosticsLanguageFromRequest(c)
 	templates := h.service.ListBuiltinConditionTemplates()
 	c.JSON(http.StatusOK, Response{Data: localizeBuiltinConditionTemplates(templates, lang)})
 }
 
-// ListAutoPolicies handles GET /api/v1/diagnostics/auto-policies.
-// ListAutoPolicies 处理 GET /api/v1/diagnostics/auto-policies。
 func (h *Handler) ListAutoPolicies(c *gin.Context) {
 	var clusterID *uint
 	if raw := strings.TrimSpace(c.Query("cluster_id")); raw != "" {
@@ -1278,12 +1225,10 @@ func (h *Handler) ListAutoPolicies(c *gin.Context) {
 	c.JSON(http.StatusOK, Response{Data: data})
 }
 
-// CreateAutoPolicy handles POST /api/v1/diagnostics/auto-policies.
-// CreateAutoPolicy 处理 POST /api/v1/diagnostics/auto-policies。
 func (h *Handler) CreateAutoPolicy(c *gin.Context) {
 	var req CreateInspectionAutoPolicyRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, Response{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, Response{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	if err := validateAutoPolicyTaskOptionsForActor(currentDiagnosticActor(c), req.TaskOptions); err != nil {
@@ -1317,8 +1262,6 @@ func (h *Handler) CreateAutoPolicy(c *gin.Context) {
 	c.JSON(http.StatusCreated, Response{Data: data})
 }
 
-// GetAutoPolicy handles GET /api/v1/diagnostics/auto-policies/:id.
-// GetAutoPolicy 处理 GET /api/v1/diagnostics/auto-policies/:id。
 func (h *Handler) GetAutoPolicy(c *gin.Context) {
 	policyID, err := parseUintQueryValue(c.Param("id"), "id")
 	if err != nil {
@@ -1334,8 +1277,6 @@ func (h *Handler) GetAutoPolicy(c *gin.Context) {
 	c.JSON(http.StatusOK, Response{Data: data})
 }
 
-// UpdateAutoPolicy handles PUT /api/v1/diagnostics/auto-policies/:id.
-// UpdateAutoPolicy 处理 PUT /api/v1/diagnostics/auto-policies/:id。
 func (h *Handler) UpdateAutoPolicy(c *gin.Context) {
 	policyID, err := parseUintQueryValue(c.Param("id"), "id")
 	if err != nil {
@@ -1345,7 +1286,7 @@ func (h *Handler) UpdateAutoPolicy(c *gin.Context) {
 
 	var req UpdateInspectionAutoPolicyRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, Response{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, Response{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	if err := validateAutoPolicyTaskOptionsForActor(currentDiagnosticActor(c), req.TaskOptions); err != nil {
@@ -1378,8 +1319,6 @@ func (h *Handler) UpdateAutoPolicy(c *gin.Context) {
 	c.JSON(http.StatusOK, Response{Data: data})
 }
 
-// DeleteAutoPolicy handles DELETE /api/v1/diagnostics/auto-policies/:id.
-// DeleteAutoPolicy 处理 DELETE /api/v1/diagnostics/auto-policies/:id。
 func (h *Handler) DeleteAutoPolicy(c *gin.Context) {
 	policyID, err := parseUintQueryValue(c.Param("id"), "id")
 	if err != nil {

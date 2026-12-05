@@ -20,55 +20,73 @@ package config
 import (
 	"context"
 	"fmt"
-	"github.com/LeonYoah/stx/internal/pkg/locale"
 	"time"
 
 	"github.com/LeonYoah/stx/internal/db"
+	"github.com/LeonYoah/stx/internal/logger"
+	"github.com/LeonYoah/stx/internal/pkg/locale"
+	"go.uber.org/zap"
 )
 
-// nodeApplyOutcome 描述一次节点配置变更的结果。
-// nodeApplyOutcome describes the result of applying a change to one node config.
 type nodeApplyOutcome struct {
-	// Applied 表示已推送到节点并提交为新版本（或无需推送直接提交）。
-	// Applied means the content was pushed and committed as a new version (or committed without push).
-	Applied bool
-	// Pending 表示推送失败，新内容已暂存为待推送，版本未提升。
-	// Pending means the push failed and the new content was parked as pending without a version bump.
-	Pending bool
-	// PushError 推送失败原因。
-	// PushError is the push failure reason.
+	Applied   bool
+	Pending   bool
 	PushError string
 }
 
-// canPushNodeConfig 判断节点配置是否具备推送条件（节点配置且已配置 Agent 客户端）。
-// canPushNodeConfig reports whether a node config can be pushed (node config with an Agent client configured).
 func (s *Service) canPushNodeConfig(config *Config) bool {
 	return config != nil && config.HostID != nil && s.nodeInfoProvider != nil && s.agentClient != nil
 }
 
-// applyNodeConfigContent 先推送到节点、成功后再提交新版本；推送失败时不提升版本，只记录待推送。
-// 不具备推送条件（模板、未配置 Agent、未知安装目录）时直接提交，保持原有行为。
-// applyNodeConfigContent pushes to the node first and commits a new version only after a successful push;
-// on push failure the version is not bumped and the content is recorded as pending. When pushing is not
-// possible (template, no Agent client, unknown install dir) it commits directly, keeping the old behavior.
 func (s *Service) applyNodeConfigContent(ctx context.Context, config *Config, content, comment string, userID uint) (*nodeApplyOutcome, error) {
 	if !s.canPushNodeConfig(config) {
 		if err := s.commitConfigVersion(ctx, config, content, comment, userID); err != nil {
+			logger.Error(ctx, "config version commit failed",
+				zap.Uint("config_id", config.ID),
+				zap.Uint("cluster_id", config.ClusterID),
+				zap.String("config_type", string(config.ConfigType)),
+				zap.Bool("is_template", config.IsTemplate()),
+				zap.Error(err),
+			)
 			return nil, err
 		}
+		logger.Info(ctx, "config version committed",
+			zap.Uint("config_id", config.ID),
+			zap.Uint("cluster_id", config.ClusterID),
+			zap.String("config_type", string(config.ConfigType)),
+			zap.Int("version", config.Version),
+			zap.Bool("is_template", config.IsTemplate()),
+		)
 		return &nodeApplyOutcome{Applied: true}, nil
 	}
 
+	startedAt := time.Now()
+	hostID := *config.HostID
+
 	if IsMemberListConfigType(config.ConfigType) {
 		if derived, err := s.deriveHostEndpoint(ctx, config, content); err != nil {
+			logger.Error(ctx, "config host endpoint derivation failed",
+				zap.Uint("config_id", config.ID),
+				zap.Uint("cluster_id", config.ClusterID),
+				zap.Uint("host_id", hostID),
+				zap.String("config_type", string(config.ConfigType)),
+				zap.Error(err),
+			)
 			return nil, err
 		} else {
 			content = derived
 		}
 	}
 
-	installDirs, dirErr := s.nodeInfoProvider.GetNodeInstallDirs(ctx, config.ClusterID, *config.HostID)
+	installDirs, dirErr := s.nodeInfoProvider.GetNodeInstallDirs(ctx, config.ClusterID, hostID)
 	if dirErr != nil {
+		logger.Warn(ctx, "config push deferred: failed to resolve node install dirs",
+			zap.Uint("config_id", config.ID),
+			zap.Uint("cluster_id", config.ClusterID),
+			zap.Uint("host_id", hostID),
+			zap.String("config_type", string(config.ConfigType)),
+			zap.Error(dirErr),
+		)
 		pushErr := locale.Pick(ctx, "获取节点安装目录失败", "failed to resolve node install dir: ") + dirErr.Error()
 		if err := s.markPendingPush(ctx, config, content, comment, userID, pushErr); err != nil {
 			return nil, err
@@ -79,11 +97,27 @@ func (s *Service) applyNodeConfigContent(ctx context.Context, config *Config, co
 		if err := s.commitConfigVersion(ctx, config, content, comment, userID); err != nil {
 			return nil, err
 		}
+		logger.Info(ctx, "config version committed without push targets",
+			zap.Uint("config_id", config.ID),
+			zap.Uint("cluster_id", config.ClusterID),
+			zap.Uint("host_id", hostID),
+			zap.String("config_type", string(config.ConfigType)),
+			zap.Int("version", config.Version),
+		)
 		return &nodeApplyOutcome{Applied: true}, nil
 	}
 
 	for _, installDir := range installDirs {
-		if err := s.agentClient.PushConfig(ctx, *config.HostID, installDir, config.ConfigType, content); err != nil {
+		if err := s.agentClient.PushConfig(ctx, hostID, installDir, config.ConfigType, content); err != nil {
+			logger.Warn(ctx, "config push to node failed, marked pending",
+				zap.Uint("config_id", config.ID),
+				zap.Uint("cluster_id", config.ClusterID),
+				zap.Uint("host_id", hostID),
+				zap.String("config_type", string(config.ConfigType)),
+				zap.String("install_dir", installDir),
+				zap.Int64("elapsed_ms", time.Since(startedAt).Milliseconds()),
+				zap.Error(err),
+			)
 			pushErr := locale.Pick(ctx, "推送配置到节点失败", "failed to push config to node: ") + err.Error()
 			if markErr := s.markPendingPush(ctx, config, content, comment, userID, pushErr); markErr != nil {
 				return nil, markErr
@@ -92,9 +126,25 @@ func (s *Service) applyNodeConfigContent(ctx context.Context, config *Config, co
 		}
 	}
 	if err := s.commitConfigVersion(ctx, config, content, comment, userID); err != nil {
+		logger.Error(ctx, "config commit failed after push succeeded",
+			zap.Uint("config_id", config.ID),
+			zap.Uint("cluster_id", config.ClusterID),
+			zap.Uint("host_id", hostID),
+			zap.String("config_type", string(config.ConfigType)),
+			zap.Error(err),
+		)
 		return nil, err
 	}
 	s.syncDerivedRuntimeMetadata(ctx, config.ClusterID, config.HostID, config.ConfigType, content)
+	logger.Info(ctx, "config pushed and committed",
+		zap.Uint("config_id", config.ID),
+		zap.Uint("cluster_id", config.ClusterID),
+		zap.Uint("host_id", hostID),
+		zap.String("config_type", string(config.ConfigType)),
+		zap.Int("version", config.Version),
+		zap.Int("dir_count", len(installDirs)),
+		zap.Int64("elapsed_ms", time.Since(startedAt).Milliseconds()),
+	)
 	return &nodeApplyOutcome{Applied: true}, nil
 }
 
@@ -114,8 +164,6 @@ func (s *Service) deriveHostEndpoint(ctx context.Context, config *Config, conten
 	return ApplyHazelcastEndpoint(content, config.ConfigType, mode, hostIP, ports)
 }
 
-// commitConfigVersion 提交新内容为新版本，并清除待推送标记。
-// commitConfigVersion commits new content as a new version and clears the pending marker.
 func (s *Service) commitConfigVersion(ctx context.Context, config *Config, content, comment string, userID uint) error {
 	config.Content = db.ScriptText(content)
 	config.Version = config.Version + 1
@@ -136,8 +184,6 @@ func (s *Service) commitConfigVersion(ctx context.Context, config *Config, conte
 	})
 }
 
-// markPendingPush 记录待推送内容与失败原因，不修改当前内容与版本号。
-// markPendingPush records the pending content and failure reason without touching current content/version.
 func (s *Service) markPendingPush(ctx context.Context, config *Config, content, comment string, userID uint, reason string) error {
 	now := time.Now()
 	config.SyncStatus = ConfigSyncStatusPendingPush
@@ -169,9 +215,6 @@ func truncateSyncError(reason string) string {
 	return string(runes[:maxLen]) + "..."
 }
 
-// RetryPendingPushes 重推某主机上所有待推送的节点配置（Agent 重连后调用）。返回成功提交的数量。
-// RetryPendingPushes re-pushes every pending node config of a host (called after the Agent reconnects)
-// and returns how many were committed.
 func (s *Service) RetryPendingPushes(ctx context.Context, hostID uint) (int, error) {
 	if hostID == 0 {
 		return 0, nil
@@ -217,17 +260,21 @@ func (s *Service) retryPendingPush(ctx context.Context, config *Config) (*nodeAp
 	return s.applyNodeConfigContent(ctx, config, content, comment, userID)
 }
 
-// syncNodesToContent 将一组节点配置同步到目标内容，逐节点“先推送后提交”，并汇总逐节点结果。
-// syncNodesToContent syncs node configs to the target content with push-then-commit per node and
-// aggregates per-node results.
 func (s *Service) syncNodesToContent(ctx context.Context, nodeConfigs []*Config, content, comment string, userID uint) (*SyncAllResult, error) {
+	startedAt := time.Now()
 	result := &SyncAllResult{
 		NodeResults: make([]*NodeSyncResult, 0, len(nodeConfigs)),
 		PushErrors:  make([]*PushError, 0),
 	}
+	var clusterID uint
+	var configType ConfigType
 	for _, nc := range nodeConfigs {
 		if nc == nil || nc.HostID == nil {
 			continue
+		}
+		if clusterID == 0 {
+			clusterID = nc.ClusterID
+			configType = nc.ConfigType
 		}
 		nodeResult := &NodeSyncResult{ConfigID: nc.ID, HostID: *nc.HostID}
 		if s.hostProvider != nil {
@@ -248,8 +295,6 @@ func (s *Service) syncNodesToContent(ctx context.Context, nodeConfigs []*Config,
 			err     error
 		)
 		if nc.Content.String() == content {
-			// 内容已一致但存在旧的待推送内容：目标已变，清除待推送即可。
-			// Content already matches but a stale pending change exists: the target moved, just clear it.
 			clearPendingPush(nc)
 			err = s.repo.Update(ctx, nc)
 			outcome = &nodeApplyOutcome{Applied: true}
@@ -272,11 +317,25 @@ func (s *Service) syncNodesToContent(ctx context.Context, nodeConfigs []*Config,
 		}
 		result.NodeResults = append(result.NodeResults, nodeResult)
 	}
+	if len(result.NodeResults) > 0 {
+		fields := []zap.Field{
+			zap.Uint("cluster_id", clusterID),
+			zap.String("config_type", string(configType)),
+			zap.Int("total", len(result.NodeResults)),
+			zap.Int("synced", result.SyncedCount),
+			zap.Int("unchanged", result.UnchangedCount),
+			zap.Int("pending", result.PendingCount),
+			zap.Int64("elapsed_ms", time.Since(startedAt).Milliseconds()),
+		}
+		if result.PendingCount > 0 {
+			logger.Warn(ctx, "config batch sync partially completed", fields...)
+		} else {
+			logger.Info(ctx, "config batch sync completed", fields...)
+		}
+	}
 	return result, nil
 }
 
-// SyncResultMessage 生成与逐节点结果一致的汇总说明。
-// SyncResultMessage builds a summary message consistent with the per-node results.
 func SyncResultMessage(result *SyncAllResult) string {
 	if result == nil {
 		return ""

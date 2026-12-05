@@ -28,7 +28,9 @@ import (
 	"time"
 
 	"github.com/LeonYoah/stx/internal/apps/monitor"
+	"github.com/LeonYoah/stx/internal/logger"
 	"github.com/LeonYoah/stx/internal/pkg/timex"
+	"go.uber.org/zap"
 )
 
 type AlertPolicyExecutionStateUpdate struct {
@@ -568,6 +570,7 @@ func (s *Service) sendAndRecordAlertDelivery(
 	message *alertMessage,
 	policy *AlertPolicy,
 ) (*alertPolicyChannelDispatchResult, error) {
+	startedAt := time.Now()
 	guard := alertSweepGuardFrom(ctx)
 	sendCtx, cancel := guard.sendContext(ctx)
 	attempt, sendErr := s.sendAlertMessage(sendCtx, channel, message, policy)
@@ -584,10 +587,24 @@ func (s *Service) sendAndRecordAlertDelivery(
 		delivery.ResponseBodyExcerpt = attempt.ResponseBody
 		delivery.SentAt = attempt.SentAt
 	}
+	logFields := []zap.Field{
+		zap.Uint("policy_id", policy.ID),
+		zap.Uint("channel_id", channel.ID),
+		zap.String("channel_type", string(channel.Type)),
+		zap.String("channel_name", strings.TrimSpace(channel.Name)),
+		zap.String("event_type", delivery.EventType),
+		zap.String("alert_name", delivery.AlertName),
+		zap.String("cluster_id", delivery.ClusterID),
+		zap.Int("attempt", delivery.AttemptCount),
+		zap.Int("status_code", delivery.ResponseStatusCode),
+		zap.Int64("elapsed_ms", time.Since(startedAt).Milliseconds()),
+	}
 	if sendErr != nil {
+		logger.Warn(ctx, "alert notification delivery failed", append(logFields, zap.Error(sendErr))...)
 		delivery.Status = string(NotificationDeliveryStatusFailed)
 		delivery.LastError = sendErr.Error()
 		if err := s.repo.SaveNotificationDelivery(ctx, delivery); err != nil {
+			logger.Error(ctx, "alert notification delivery persistence failed", append(logFields, zap.Error(err))...)
 			return nil, err
 		}
 		return &alertPolicyChannelDispatchResult{
@@ -598,8 +615,10 @@ func (s *Service) sendAndRecordAlertDelivery(
 	delivery.Status = string(NotificationDeliveryStatusSent)
 	delivery.LastError = ""
 	if err := s.repo.SaveNotificationDelivery(ctx, delivery); err != nil {
+		logger.Error(ctx, "alert notification delivery persistence failed", append(logFields, zap.Error(err))...)
 		return nil, err
 	}
+	logger.Info(ctx, "alert notification delivered", logFields...)
 	return &alertPolicyChannelDispatchResult{
 		DeliveryCountDelta: 1,
 		LastDeliveredAt:    toUTCTimePointer(delivery.SentAt),
@@ -610,8 +629,18 @@ func (s *Service) sendAndRecordAlertDelivery(
 func alertSweepSkipResult(ctx context.Context, channelID uint, retry bool) *alertPolicyChannelDispatchResult {
 	switch alertSweepGuardFrom(ctx).checkPhase(channelID, retry) {
 	case alertSweepSkipChannelFailed:
+		logger.Warn(ctx, "alert notification delivery skipped by sweep guard",
+			zap.Uint("channel_id", channelID),
+			zap.Bool("retry", retry),
+			zap.String("reason", "channel_failed"),
+		)
 		return &alertPolicyChannelDispatchResult{LastError: alertSweepChannelFailedError, Failed: true}
 	case alertSweepSkipBudget:
+		logger.Warn(ctx, "alert notification delivery deferred by sweep guard",
+			zap.Uint("channel_id", channelID),
+			zap.Bool("retry", retry),
+			zap.String("reason", "sweep_budget_exhausted"),
+		)
 		return &alertPolicyChannelDispatchResult{Deferred: true}
 	default:
 		return nil

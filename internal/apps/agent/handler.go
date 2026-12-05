@@ -34,6 +34,7 @@ import (
 	"github.com/LeonYoah/stx/internal/logger"
 	seatunnelmeta "github.com/LeonYoah/stx/internal/seatunnel"
 	"github.com/gin-gonic/gin"
+	"go.uber.org/zap"
 )
 
 var stxJavaProxyVersionPattern = regexp.MustCompile(`^[0-9A-Za-z._-]+$`)
@@ -129,17 +130,33 @@ func (h *Handler) GetInstallScript(c *gin.Context) {
 		HostID:            hostID,
 	})
 	if err != nil {
-		logger.ErrorF(c.Request.Context(), "[Agent] Failed to create install script generator: %v", err)
+		logger.Error(c.Request.Context(), "failed to create agent install script generator",
+			zap.Uint64("host_id", hostID),
+			zap.String("client_ip", c.ClientIP()),
+			zap.Error(err),
+		)
 		c.JSON(http.StatusInternalServerError, ErrorResponse{ErrorMsg: "Failed to generate install script"})
 		return
 	}
 
 	script, err := generator.Generate()
 	if err != nil {
-		logger.ErrorF(c.Request.Context(), "[Agent] Failed to generate install script: %v", err)
+		logger.Error(c.Request.Context(), "failed to generate agent install script",
+			zap.Uint64("host_id", hostID),
+			zap.String("client_ip", c.ClientIP()),
+			zap.Error(err),
+		)
 		c.JSON(http.StatusInternalServerError, ErrorResponse{ErrorMsg: "Failed to generate install script"})
 		return
 	}
+
+	logger.Info(c.Request.Context(), "agent install script generated",
+		zap.Uint64("host_id", hostID),
+		zap.String("client_ip", c.ClientIP()),
+		zap.String("control_plane_url", controlPlaneURL),
+		zap.String("grpc_addr", grpcAddr),
+		zap.Bool("tls_enabled", h.tlsEnabled),
+	)
 
 	c.Header("Content-Type", "text/x-shellscript; charset=utf-8")
 	c.Header("Content-Disposition", "attachment; filename=install.sh")
@@ -213,7 +230,12 @@ func (h *Handler) DownloadAgent(c *gin.Context) {
 	}
 
 	if _, err := os.Stat(binaryPath); os.IsNotExist(err) {
-		logger.WarnF(c.Request.Context(), "[Agent] Binary not found: %s", binaryPath)
+		logger.Warn(c.Request.Context(), "agent binary not found",
+			zap.String("os", osType),
+			zap.String("arch", arch),
+			zap.String("path", binaryPath),
+			zap.String("client_ip", c.ClientIP()),
+		)
 		c.JSON(http.StatusNotFound, ErrorResponse{
 			ErrorMsg: fmt.Sprintf("Agent binary not found for %s-%s. Please contact administrator", osType, arch),
 		})
@@ -225,7 +247,12 @@ func (h *Handler) DownloadAgent(c *gin.Context) {
 
 	c.File(binaryPath)
 
-	logger.InfoF(c.Request.Context(), "[Agent] Binary downloaded: %s-%s", osType, arch)
+	logger.Info(c.Request.Context(), "agent binary downloaded",
+		zap.String("os", osType),
+		zap.String("arch", arch),
+		zap.String("path", binaryPath),
+		zap.String("client_ip", c.ClientIP()),
+	)
 }
 
 // @Tags agent
@@ -247,7 +274,10 @@ func (h *Handler) DownloadCA(c *gin.Context) {
 		return
 	}
 	if _, err := os.Stat(h.caFile); os.IsNotExist(err) {
-		logger.WarnF(c.Request.Context(), "[Agent] CA certificate not found: %s", h.caFile)
+		logger.Warn(c.Request.Context(), "gRPC CA certificate not found",
+			zap.String("path", h.caFile),
+			zap.String("client_ip", c.ClientIP()),
+		)
 		c.JSON(http.StatusNotFound, ErrorResponse{
 			ErrorMsg: "CA certificate not found. Please contact administrator",
 		})
@@ -257,7 +287,10 @@ func (h *Handler) DownloadCA(c *gin.Context) {
 	c.Header("Content-Type", "application/x-pem-file")
 	c.Header("Content-Disposition", "attachment; filename=ca.crt")
 	c.File(h.caFile)
-	logger.InfoF(c.Request.Context(), "[Agent] CA certificate downloaded: %s", h.caFile)
+	logger.Info(c.Request.Context(), "gRPC CA certificate downloaded",
+		zap.String("path", h.caFile),
+		zap.String("client_ip", c.ClientIP()),
+	)
 }
 
 func (h *Handler) DownloadSTXJavaProxyJar(c *gin.Context) {
@@ -409,7 +442,11 @@ func (h *Handler) serveStaticAssetDownload(
 	errorLabel string,
 ) {
 	if _, err := os.Stat(assetPath); os.IsNotExist(err) {
-		logger.WarnF(c.Request.Context(), "[Agent] %s not found: %s", logLabel, assetPath)
+		logger.Warn(c.Request.Context(), "agent support asset not found",
+			zap.String("asset", logLabel),
+			zap.String("path", assetPath),
+			zap.String("client_ip", c.ClientIP()),
+		)
 		c.JSON(http.StatusNotFound, ErrorResponse{
 			ErrorMsg: fmt.Sprintf("%s not found. Please contact administrator", errorLabel),
 		})
@@ -420,7 +457,11 @@ func (h *Handler) serveStaticAssetDownload(
 	c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=%s", downloadName))
 	c.File(assetPath)
 
-	logger.InfoF(c.Request.Context(), "[Agent] %s downloaded: %s", logLabel, assetPath)
+	logger.Info(c.Request.Context(), "agent support asset downloaded",
+		zap.String("asset", logLabel),
+		zap.String("path", assetPath),
+		zap.String("client_ip", c.ClientIP()),
+	)
 }
 
 func (h *Handler) resolveScriptEndpoints(c *gin.Context) (string, string) {

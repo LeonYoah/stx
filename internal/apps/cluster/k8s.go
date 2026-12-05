@@ -34,6 +34,7 @@ import (
 	"github.com/LeonYoah/stx/internal/apps/audit"
 	installerapp "github.com/LeonYoah/stx/internal/apps/installer"
 	pluginapp "github.com/LeonYoah/stx/internal/apps/plugin"
+	"github.com/LeonYoah/stx/internal/pkg/httpx"
 	"github.com/LeonYoah/stx/internal/pkg/infra"
 	"github.com/LeonYoah/stx/internal/pkg/k8s"
 	"github.com/LeonYoah/stx/internal/pkg/locale"
@@ -916,7 +917,7 @@ func (s *Service) requireK8sSession(cluster *Cluster) (*k8s.SessionConfig, error
 func (h *Handler) CreateKubernetesCluster(c *gin.Context) {
 	var req K8sClusterCreateRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error_msg": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error_msg": httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	result, err := h.service.CreateKubernetes(c.Request.Context(), &req)
@@ -964,7 +965,7 @@ func (h *Handler) ScaleK8s(c *gin.Context) {
 		Replicas  int    `json:"replicas"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error_msg": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error_msg": httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	if err := h.service.ScaleK8sComponent(c.Request.Context(), cluster, req.Component, req.Replicas); err != nil {
@@ -990,7 +991,7 @@ func (h *Handler) RolloutRestartK8s(c *gin.Context) {
 		Component string `json:"component" binding:"required"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error_msg": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error_msg": httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	if err := h.service.RolloutRestartK8s(c.Request.Context(), cluster, req.Component); err != nil {
@@ -1017,7 +1018,7 @@ func (h *Handler) UpgradeK8sImage(c *gin.Context) {
 		TargetVersion string `json:"target_version"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error_msg": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error_msg": httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	if err := h.service.UpgradeK8sImage(c.Request.Context(), cluster, req.Image, req.TargetVersion); err != nil {
@@ -1194,7 +1195,7 @@ func (h *Handler) UpdateK8sConfigMapFile(c *gin.Context) {
 		Restart bool   `json:"restart"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error_msg": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error_msg": httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	if err := h.service.WriteK8sConfigMapFile(c.Request.Context(), cluster, fileName, req.Content, req.Restart); err != nil {

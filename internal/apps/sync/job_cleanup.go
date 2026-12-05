@@ -36,6 +36,7 @@ import (
 	"github.com/LeonYoah/stx/internal/apps/auth"
 	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
 	"github.com/LeonYoah/stx/internal/logger"
+	"github.com/LeonYoah/stx/internal/pkg/httpx"
 )
 
 const (
@@ -74,11 +75,6 @@ var (
 
 var jobCleanupRunning atomic.Bool
 
-// JobCleanupSettings 三个维度：时间（RetentionDays 通用天数，状态天数为 nil 时跟随它）、状态（按状态覆盖天数）、
-// 数量（MaxInstancesPerTask 上限）；MinKeepPerTask 保证时间规则不会清空任务的最近 K 条历史。
-// JobCleanupSettings has three dimensions: time (RetentionDays, used by any status whose own days are nil),
-// status (per-status day overrides) and count (MaxInstancesPerTask); MinKeepPerTask stops the time rule from
-// emptying a task's newest K instances.
 type JobCleanupSettings struct {
 	ID                    uint       `json:"-" gorm:"primaryKey;autoIncrement"`
 	Enabled               bool       `json:"enabled" gorm:"not null;default:false"`
@@ -108,8 +104,6 @@ func defaultJobCleanupSettings() *JobCleanupSettings {
 	}
 }
 
-// UpdateJobCleanupSettingsRequest 整体替换设置；状态天数传 null 表示跟随 retention_days。
-// UpdateJobCleanupSettingsRequest replaces the settings as a whole; a null status day field follows retention_days.
 type UpdateJobCleanupSettingsRequest struct {
 	Enabled               *bool `json:"enabled"`
 	RetentionDays         *int  `json:"retention_days"`
@@ -144,8 +138,6 @@ type JobCleanupRunResponse struct {
 	Data     *JobCleanupRunResult `json:"data,omitempty"`
 }
 
-// jobCleanupPolicy 保存已解析的生效天数：状态覆盖优先，缺省时取通用天数。
-// jobCleanupPolicy holds resolved effective days: a status override wins, otherwise the general days apply.
 type jobCleanupPolicy struct {
 	SuccessRetentionDays  int
 	CanceledRetentionDays int
@@ -219,16 +211,11 @@ func parseTaskJobCleanup(definition JSONMap) (string, jobCleanupPolicy) {
 			}
 			return clampJobCleanupValue(jobCleanupInt(value), maxJobCleanupRetentionDay)
 		}
-		// 缺少 min_keep_per_task 时按默认值保底，避免旧配置被时间规则清空历史。
-		// A missing min_keep_per_task falls back to the default so older configs never lose all history to the time rule.
 		minKeep := defaultJobCleanupMinKeep
 		if value, ok := raw["min_keep_per_task"]; ok && value != nil {
 			minKeep = clampJobCleanupValue(jobCleanupInt(value), maxJobCleanupInstances)
 		}
 		maxInstances := clampJobCleanupValue(jobCleanupInt(raw["max_instances_per_task"]), maxJobCleanupInstances)
-		// 任务定义保存时不校验清理规则；最少保留大于数量上限时以最少保留为准，数量规则不会删到保底以下。
-		// Task definitions are saved without validating cleanup rules; when the minimum exceeds the cap the minimum
-		// wins, so the count rule never deletes below it.
 		if maxInstances > 0 && minKeep > maxInstances {
 			maxInstances = minKeep
 		}
@@ -299,8 +286,6 @@ func (c *jobCleanupCollector) baseQuery(ctx context.Context) *gorm.DB {
 		Where("status IN ?", []JobStatus{JobStatusSuccess, JobStatusSavepointDone, JobStatusFailed, JobStatusCanceled})
 }
 
-// protectedIDs 返回任务最近 keep 条已结束非预览实例，时间规则不删除它们。
-// protectedIDs returns a task's newest keep finished non-preview instances, which the time rule never deletes.
 func (c *jobCleanupCollector) protectedIDs(ctx context.Context, taskID uint, keep int) (map[uint]struct{}, error) {
 	if ids, ok := c.protected[taskID]; ok {
 		return ids, nil
@@ -344,8 +329,6 @@ func (c *jobCleanupCollector) collectExpired(ctx context.Context, scope func(*go
 		eligible := make([]*JobInstance, 0, len(jobs))
 		for _, job := range jobs {
 			lastID = job.ID
-			// task_id 为 0 的外部作业不属于任何任务，不适用每任务保底。
-			// External jobs with task_id 0 belong to no task, so the per-task minimum does not apply.
 			if minKeep > 0 && job.TaskID > 0 {
 				keep, err := c.protectedIDs(ctx, job.TaskID, minKeep)
 				if err != nil {
@@ -660,8 +643,6 @@ func (s *Service) StartJobCleanupRuntime(ctx context.Context) {
 	}()
 }
 
-// GetJobCleanupSettings 处理 GET /api/v1/sync/job-cleanup-settings。
-// GetJobCleanupSettings handles GET /api/v1/sync/job-cleanup-settings.
 // @Summary 获取作业实例自动清理设置
 // @Tags Sync
 // @Produce json
@@ -676,8 +657,6 @@ func (h *Handler) GetJobCleanupSettings(c *gin.Context) {
 	c.JSON(http.StatusOK, JobCleanupSettingsResponse{Data: data})
 }
 
-// PutJobCleanupSettings 处理 PUT /api/v1/sync/job-cleanup-settings。
-// PutJobCleanupSettings handles PUT /api/v1/sync/job-cleanup-settings.
 // @Summary 更新作业实例自动清理设置
 // @Tags Sync
 // @Accept json
@@ -689,7 +668,7 @@ func (h *Handler) GetJobCleanupSettings(c *gin.Context) {
 func (h *Handler) PutJobCleanupSettings(c *gin.Context) {
 	var req UpdateJobCleanupSettingsRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, JobCleanupSettingsResponse{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, JobCleanupSettingsResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	actor := currentExecutionActor(c)
@@ -726,8 +705,6 @@ func (h *Handler) PutJobCleanupSettings(c *gin.Context) {
 	c.JSON(http.StatusOK, JobCleanupSettingsResponse{Data: after})
 }
 
-// RunJobCleanup 处理 POST /api/v1/sync/job-cleanup/run。
-// RunJobCleanup handles POST /api/v1/sync/job-cleanup/run.
 // @Summary 立即执行或试算作业实例清理
 // @Tags Sync
 // @Accept json
@@ -739,7 +716,7 @@ func (h *Handler) PutJobCleanupSettings(c *gin.Context) {
 func (h *Handler) RunJobCleanup(c *gin.Context) {
 	var req RunJobCleanupRequest
 	if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
-		c.JSON(http.StatusBadRequest, JobCleanupRunResponse{ErrorMsg: err.Error()})
+		c.JSON(http.StatusBadRequest, JobCleanupRunResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	actor := currentExecutionActor(c)

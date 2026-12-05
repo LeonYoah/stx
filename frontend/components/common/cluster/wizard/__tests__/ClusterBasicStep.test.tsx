@@ -15,11 +15,6 @@
  * limitations under the License.
  */
 
-/**
- * ClusterBasicStep：验证内网手动上传的本地安装包版本可选，且不再渲染冗余的推荐版本徽标。
- * ClusterBasicStep: verifies manually uploaded offline versions are selectable and no recommended badge renders.
- */
-
 import React from 'react';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {cleanup, fireEvent, render, screen} from '@testing-library/react';
@@ -113,6 +108,7 @@ describe('ClusterBasicStep version selection', () => {
     );
     expect(screen.getByText('cluster.wizard.localReady')).toBeInTheDocument();
     expect(screen.queryByText('installer.recommended')).not.toBeInTheDocument();
+    expect(document.getElementById('installDir')).not.toBeInTheDocument();
 
     fireEvent.change(select, {target: {value: '2.3.12'}});
     expect(updateConfig).toHaveBeenCalledWith({version: '2.3.12'});

@@ -19,20 +19,19 @@ package monitoring
 
 import (
 	"errors"
-	audit "github.com/LeonYoah/stx/internal/apps/audit"
-	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
+	audit "github.com/LeonYoah/stx/internal/apps/audit"
+	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
 	"github.com/LeonYoah/stx/internal/config"
+	"github.com/LeonYoah/stx/internal/pkg/httpx"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 )
 
-// Handler handles monitoring overview HTTP requests.
-// Handler 处理监控总览 HTTP 请求。
 type Handler struct {
 	service          *Service
 	executionService *executionapp.Service
@@ -44,14 +43,10 @@ func (h *Handler) SetWriteDependencies(executionService *executionapp.Service, a
 	h.auditRepo = auditRepo
 }
 
-// NewHandler creates a new monitoring handler.
-// NewHandler 创建新的监控处理器。
 func NewHandler(service *Service) *Handler {
 	return &Handler{service: service}
 }
 
-// GetOverview handles GET /api/v1/monitoring/overview
-// GetOverview 处理 GET /api/v1/monitoring/overview
 func (h *Handler) GetOverview(c *gin.Context) {
 	data, err := h.service.GetOverview(c.Request.Context())
 	if err != nil {
@@ -62,8 +57,6 @@ func (h *Handler) GetOverview(c *gin.Context) {
 	c.JSON(http.StatusOK, Response{Data: data})
 }
 
-// GetClusterOverview handles GET /api/v1/monitoring/clusters/:id/overview
-// GetClusterOverview 处理 GET /api/v1/monitoring/clusters/:id/overview
 func (h *Handler) GetClusterOverview(c *gin.Context) {
 	clusterID, err := strconv.ParseUint(c.Param("id"), 10, 32)
 	if err != nil {
@@ -80,8 +73,6 @@ func (h *Handler) GetClusterOverview(c *gin.Context) {
 	c.JSON(http.StatusOK, Response{Data: data})
 }
 
-// GetIntegrationStatus handles GET /api/v1/monitoring/integration/status
-// GetIntegrationStatus 处理 GET /api/v1/monitoring/integration/status
 func (h *Handler) GetIntegrationStatus(c *gin.Context) {
 	data, err := h.service.GetIntegrationStatus(c.Request.Context())
 	if err != nil {
@@ -91,8 +82,6 @@ func (h *Handler) GetIntegrationStatus(c *gin.Context) {
 	c.JSON(http.StatusOK, Response{Data: data})
 }
 
-// ListNotifiableUsers handles GET /api/v1/monitoring/notifiable-users.
-// ListNotifiableUsers 处理可通知用户列表接口。
 func (h *Handler) ListNotifiableUsers(c *gin.Context) {
 	data, err := h.service.ListNotifiableUsers(c.Request.Context())
 	if err != nil {
@@ -102,8 +91,6 @@ func (h *Handler) ListNotifiableUsers(c *gin.Context) {
 	c.JSON(http.StatusOK, Response{Data: data})
 }
 
-// ListRemoteAlerts handles GET /api/v1/monitoring/remote-alerts.
-// ListRemoteAlerts 处理远程告警记录查询接口。
 func (h *Handler) ListRemoteAlerts(c *gin.Context) {
 	if !config.Config.Observability.Enabled {
 		c.JSON(http.StatusServiceUnavailable, Response{ErrorMsg: "observability is disabled"})
@@ -162,8 +149,6 @@ func (h *Handler) ListRemoteAlerts(c *gin.Context) {
 	c.JSON(http.StatusOK, Response{Data: data})
 }
 
-// GetClustersHealth handles GET /api/v1/clusters/health.
-// GetClustersHealth 处理集群健康摘要查询接口。
 func (h *Handler) GetClustersHealth(c *gin.Context) {
 	if !config.Config.Observability.Enabled {
 		c.JSON(http.StatusServiceUnavailable, Response{ErrorMsg: "observability is disabled"})
@@ -178,8 +163,6 @@ func (h *Handler) GetClustersHealth(c *gin.Context) {
 	c.JSON(http.StatusOK, Response{Data: data})
 }
 
-// GetPlatformHealth handles GET /api/v1/monitoring/platform-health.
-// GetPlatformHealth 处理平台健康摘要查询接口。
 func (h *Handler) GetPlatformHealth(c *gin.Context) {
 	if !config.Config.Observability.Enabled {
 		c.JSON(http.StatusServiceUnavailable, Response{ErrorMsg: "observability is disabled"})
@@ -194,11 +177,6 @@ func (h *Handler) GetPlatformHealth(c *gin.Context) {
 	c.JSON(http.StatusOK, Response{Data: data})
 }
 
-// GetPlatformSnapshot handles GET /api/v1/monitoring/platform.
-// 平台自监控快照：observability 不可用时不报错，返回 available=false + reason 的空态快照。
-// GetPlatformSnapshot 处理平台自监控快照查询接口。
-// Platform self-monitoring snapshot: when observability is unavailable it does not
-// error — the response is an empty snapshot with available=false and a reason.
 func (h *Handler) GetPlatformSnapshot(c *gin.Context) {
 	data, err := h.service.GetPlatformSnapshot(c.Request.Context())
 	if err != nil {
@@ -208,8 +186,6 @@ func (h *Handler) GetPlatformSnapshot(c *gin.Context) {
 	c.JSON(http.StatusOK, Response{Data: data})
 }
 
-// ListNotificationChannels handles GET /api/v1/monitoring/notification-channels
-// ListNotificationChannels 处理 GET /api/v1/monitoring/notification-channels
 func (h *Handler) ListNotificationChannels(c *gin.Context) {
 	data, err := h.service.ListNotificationChannels(c.Request.Context())
 	if err != nil {
@@ -219,12 +195,10 @@ func (h *Handler) ListNotificationChannels(c *gin.Context) {
 	c.JSON(http.StatusOK, Response{Data: data})
 }
 
-// CreateNotificationChannel handles POST /api/v1/monitoring/notification-channels
-// CreateNotificationChannel 处理 POST /api/v1/monitoring/notification-channels
 func (h *Handler) CreateNotificationChannel(c *gin.Context) {
 	var req UpsertNotificationChannelRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, Response{ErrorMsg: "invalid request body: " + err.Error()})
+		c.JSON(http.StatusBadRequest, Response{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	if err := req.Validate(); err != nil {
@@ -240,8 +214,6 @@ func (h *Handler) CreateNotificationChannel(c *gin.Context) {
 	c.JSON(http.StatusOK, Response{Data: data})
 }
 
-// UpdateNotificationChannel handles PUT /api/v1/monitoring/notification-channels/:id
-// UpdateNotificationChannel 处理 PUT /api/v1/monitoring/notification-channels/:id
 func (h *Handler) UpdateNotificationChannel(c *gin.Context) {
 	channelID, err := strconv.ParseUint(c.Param("id"), 10, 32)
 	if err != nil {
@@ -251,7 +223,7 @@ func (h *Handler) UpdateNotificationChannel(c *gin.Context) {
 
 	var req UpsertNotificationChannelRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, Response{ErrorMsg: "invalid request body: " + err.Error()})
+		c.JSON(http.StatusBadRequest, Response{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
 	if err := req.Validate(); err != nil {
@@ -267,9 +239,6 @@ func (h *Handler) UpdateNotificationChannel(c *gin.Context) {
 	c.JSON(http.StatusOK, Response{Data: data})
 }
 
-// notificationChannelUpsertStatusCode 把渠道创建 / 更新错误映射为 HTTP 状态码：校验错误 400，渠道不存在 404，其余 500。
-// notificationChannelUpsertStatusCode maps channel create / update errors to HTTP codes: validation 400, missing
-// channel 404, anything else 500.
 func notificationChannelUpsertStatusCode(err error) int {
 	switch {
 	case errors.Is(err, ErrInvalidNotificationChannel):
@@ -281,8 +250,6 @@ func notificationChannelUpsertStatusCode(err error) int {
 	}
 }
 
-// DeleteNotificationChannel handles DELETE /api/v1/monitoring/notification-channels/:id
-// DeleteNotificationChannel 处理 DELETE /api/v1/monitoring/notification-channels/:id
 func (h *Handler) DeleteNotificationChannel(c *gin.Context) {
 	channelID, err := strconv.ParseUint(c.Param("id"), 10, 32)
 	if err != nil {

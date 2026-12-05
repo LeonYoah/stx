@@ -296,6 +296,8 @@ export function ClusterDeployWizard({
   const eventChannelUserSet = useRef(false);
   const k8sEventChannelUserSet = useRef(false);
   const httpServiceUserSet = useRef(false);
+  const deployAbortRef = useRef(false);
+  const activeInstallHostIdRef = useRef<number | null>(null);
 
   useEffect(() => {
     const trimmed = k8sForm.version.trim();
@@ -743,6 +745,8 @@ export function ClusterDeployWizard({
   );
 
   const handleDeploy = useCallback(async () => {
+    deployAbortRef.current = false;
+    activeInstallHostIdRef.current = null;
     setDeploying(true);
     setDeployStatus('running');
     setDeployProgress(0);
@@ -981,6 +985,9 @@ export function ClusterDeployWizard({
       const {masterAddresses, workerAddresses} = deployMembers;
 
       for (let i = 0; i < deployNodes.length; i++) {
+        if (deployAbortRef.current) {
+          return;
+        }
         const {host, role} = deployNodes[i];
         const label =
           deployNodes.length > selectedHosts.length
@@ -1034,6 +1041,7 @@ export function ClusterDeployWizard({
             );
           }
         }
+        activeInstallHostIdRef.current = host.id;
         const installResult = await services.installer.startInstallation(
           host.id,
           {
@@ -1106,7 +1114,13 @@ export function ClusterDeployWizard({
         };
 
         while (status.status === 'running') {
+          if (deployAbortRef.current) {
+            return;
+          }
           await new Promise((resolve) => setTimeout(resolve, 1000));
+          if (deployAbortRef.current) {
+            return;
+          }
           status = await services.installer.getInstallationStatus(host.id);
           updateStepsFromStatus();
 
@@ -1125,6 +1139,7 @@ export function ClusterDeployWizard({
           }
         }
 
+        activeInstallHostIdRef.current = null;
         updateStepsFromStatus();
 
         if (status.status === 'failed') {
@@ -1155,10 +1170,14 @@ export function ClusterDeployWizard({
       await new Promise((resolve) => setTimeout(resolve, 800));
       setCurrentStepIndex(wizardSteps.length - 1);
     } catch (err) {
+      if (deployAbortRef.current) {
+        return;
+      }
       setDeployStatus('failed');
       setDeployError(err instanceof Error ? err.message : 'Deployment failed');
       toast.error(t('cluster.wizard.deployFailed'));
     } finally {
+      activeInstallHostIdRef.current = null;
       setDeploying(false);
     }
   }, [
@@ -1251,7 +1270,15 @@ export function ClusterDeployWizard({
     }
   }, [onOpenChange, createdClusterId, onComplete, invalidatePrecheck]);
 
-
+  const abortDeployAndClose = useCallback(() => {
+    deployAbortRef.current = true;
+    const activeHostId = activeInstallHostIdRef.current;
+    activeInstallHostIdRef.current = null;
+    if (activeHostId !== null) {
+      void services.installer.cancelInstallation(activeHostId).catch(() => {});
+    }
+    closeNow();
+  }, [closeNow]);
 
   const handleK8sDeploy = useCallback(async () => {
     if (k8sDeploying) {
@@ -1675,7 +1702,7 @@ export function ClusterDeployWizard({
       cancelLabel={t('cluster.wizard.continueDeploy')}
       confirmLabel={t('cluster.wizard.abortAndClose')}
       confirmVariant='danger'
-      onConfirm={closeNow}
+      onConfirm={abortDeployAndClose}
     />
 
     <DirtyCloseDialog

@@ -12,38 +12,10 @@
 
 ## 注释、文件头与语言输出
 
-### 禁止代码注释（全局硬规范）
+### 禁止代码注释与 License 头（均为 CI 硬门禁）
 
-- **写代码不写注释**：新增或修改后端代码时禁止编写普通注释（含函数说明注释、行内解释注释、双语注释等）；实际逻辑必须通过清晰的命名、拆分与代码本身表达，而非依赖注释。
-- **编辑文件时移除已有普通注释**：修改源文件时，顺手清理该文件中已有的普通注释，避免过时注释与代码逻辑偏离。
-- **仅豁免机器解析必需项**：
-  - 文件顶部的 Apache 2.0 License 头（或 vendored 文件的 MIT 头）；
-  - 编译器 / 工具链指令（`//go:build`、`//go:embed`、`//go:generate`、`// i18n-lint:ignore`、`// nolint` 等）；
-  - Swagger 接口注解（`// @Summary`、`// @Router`、`// @Param`、`// @Success`、`// @Tags`、`// @Produce` 等）；
-  - 代码生成器产物（如 `*.pb.go`）。
-
-### 新建文件须带 License 头
-
-- **每个新建的后端源文件必须在文件顶部添加 Apache 2.0 License 头。** 紧接在 `package` 声明之前，`*/` 与 `package` 之间不要多空行。完整内容如下：
-
-```
-/*
- * Licensed to the Apache Software Foundation (ASF) under one or more
- * contributor license agreements.  See the NOTICE file distributed with
- * this work for additional information regarding copyright ownership.
- * The ASF licenses this file to You under the Apache License, Version 2.0
- * (the "License"); you may not use this file except in compliance with
- * the License.  You may obtain a copy of the License at
- *
- *    http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
- */
-```
+- 不写普通代码注释、License 头必备：`scripts/check_no_comments.py` 与 `scripts/check_license.py` 增量/全量拦截，违规即 CI 失败；机器指令豁免口径以 lint 实现为准。
+- 编辑文件时顺手移除旧注释（lint 只拦增量，清理靠自觉）。
 
 ### 用户可见语言输出
 

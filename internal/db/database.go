@@ -20,12 +20,16 @@ package db
 import (
 	"context"
 	"fmt"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/glebarez/sqlite"
+	mysqldriver "github.com/go-sql-driver/mysql"
 	"go.uber.org/zap"
 	"gorm.io/driver/mysql"
 	"gorm.io/driver/postgres"
@@ -44,6 +48,13 @@ const (
 	DatabaseTypeSQLite   = "sqlite"
 	DatabaseTypeMySQL    = "mysql"
 	DatabaseTypePostgres = "postgres"
+
+	defaultMaxIdleConns    = 10
+	defaultMaxOpenConns    = 50
+	defaultConnMaxLifetime = 30 * time.Minute
+	defaultConnMaxIdleTime = 5 * time.Minute
+	defaultDialTimeout     = 10 * time.Second
+	defaultIOTimeout       = 30 * time.Second
 )
 
 func InitDatabase() error {
@@ -72,51 +83,59 @@ func OpenDB(dbConfig config.DatabaseConfig) (*gorm.DB, error) {
 	ctx := context.Background()
 	var err error
 	var dialector gorm.Dialector
+	var sqlitePool *sqliteSplitConnPool
 
-	dbType := dbConfig.Type
+	dbType := strings.ToLower(strings.TrimSpace(dbConfig.Type))
 	if dbType == "" {
 		dbType = DatabaseTypeSQLite
 	}
 
 	switch dbType {
 	case DatabaseTypeSQLite:
-		dialector, err = initSQLiteDialector(dbConfig.SQLitePath)
+		dialector, sqlitePool, err = initSQLiteDialector(dbConfig)
 	case DatabaseTypeMySQL:
 		dialector, err = initMySQLDialector(dbConfig)
 	case DatabaseTypePostgres:
 		dialector, err = initPostgresDialector(dbConfig)
 	default:
-		return nil, fmt.Errorf("[Database] 不支持的数据库类型: %s，支持的类型: sqlite, mysql, postgres", dbType)
+		return nil, fmt.Errorf("[Database] unsupported database type %q, expected sqlite, mysql, or postgres", dbType)
 	}
 
 	if err != nil {
-		return nil, fmt.Errorf("[Database] 初始化 %s 驱动失败: %w", dbType, err)
+		return nil, fmt.Errorf("[Database] failed to initialize %s driver: %w", dbType, err)
 	}
 
+	cleanupOnErr := func() {
+		if sqlitePool != nil {
+			_ = sqlitePool.Close()
+		}
+	}
+
+	slowThreshold := time.Duration(dbConfig.SlowThresholdMs) * time.Millisecond
 	database, err := gorm.Open(dialector, &gorm.Config{
 		DisableForeignKeyConstraintWhenMigrating: true,
-		Logger:                                   getGormLogger(dbConfig.LogLevel),
+		SkipDefaultTransaction:                   true,
+		TranslateError:                           true,
+		Logger:                                   getGormLogger(dbConfig.LogLevel, slowThreshold),
 		NowFunc:                                  timex.Now,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("[Database] 连接 %s 数据库失败: %w", dbType, err)
+		cleanupOnErr()
+		return nil, fmt.Errorf("[Database] failed to connect to %s database: %w", dbType, err)
 	}
 
 	if err := database.Use(UTCPlugin{}); err != nil {
-		return nil, fmt.Errorf("[Database] 注册 UTC 插件失败: %w", err)
+		cleanupOnErr()
+		return nil, fmt.Errorf("[Database] failed to register UTC plugin: %w", err)
 	}
 
 	if err := database.Use(tracing.NewPlugin(tracing.WithoutMetrics())); err != nil {
 		appLogger.Warn(ctx, "failed to initialize database tracing plugin", zap.Error(err))
 	}
 
-	if dbType == DatabaseTypeSQLite {
-		if err := configureSQLiteRuntime(database, dbConfig); err != nil {
-			return nil, fmt.Errorf("[Database] 配置 SQLite 运行时失败: %w", err)
-		}
-	} else {
+	if dbType != DatabaseTypeSQLite {
 		if err := configureConnectionPool(database, dbConfig); err != nil {
-			return nil, fmt.Errorf("[Database] 配置连接池失败: %w", err)
+			return nil, fmt.Errorf("[Database] failed to configure connection pool: %w", err)
 		}
 	}
 
@@ -124,56 +143,92 @@ func OpenDB(dbConfig config.DatabaseConfig) (*gorm.DB, error) {
 	return database, nil
 }
 
-func initSQLiteDialector(sqlitePath string) (gorm.Dialector, error) {
+func buildSQLiteDSN(sqlitePath string) string {
+	return appendSQLiteDSNParams(
+		sqlitePath,
+		"_txlock=immediate&_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(ON)&_pragma=temp_store(MEMORY)&_pragma=cache_size(-32000)&_pragma=wal_autocheckpoint(1000)",
+	)
+}
+
+func initSQLiteDialector(dbConfig config.DatabaseConfig) (gorm.Dialector, *sqliteSplitConnPool, error) {
+	sqlitePath := dbConfig.SQLitePath
 	if sqlitePath == "" {
 		sqlitePath = "./data/stx.db"
 	}
 
-	dir := filepath.Dir(sqlitePath)
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return nil, fmt.Errorf("创建 SQLite 目录失败: %w", err)
+	if !sqliteUsesSharedMemory(sqlitePath) && !strings.HasPrefix(sqlitePath, "file:") {
+		dir := filepath.Dir(sqlitePath)
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			return nil, nil, fmt.Errorf("failed to create sqlite directory: %w", err)
+		}
 	}
 
 	appLogger.Debug(context.Background(), "opening sqlite database", zap.String("path", sqlitePath))
-	dsn := fmt.Sprintf(
-		"file:%s?_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(ON)&_txlock=immediate",
-		sqlitePath,
-	)
-	return sqlite.Open(dsn), nil
+	pool, writeDSN, err := openSQLiteSplitConnPool(sqlitePath, dbConfig)
+	if err != nil {
+		return nil, nil, err
+	}
+	return &sqlite.Dialector{
+		DriverName: sqlite.DriverName,
+		DSN:        writeDSN,
+		Conn:       pool,
+	}, pool, nil
+}
+
+func buildMySQLDSN(dbConfig config.DatabaseConfig) string {
+	cfg := mysqldriver.NewConfig()
+	cfg.User = dbConfig.Username
+	cfg.Passwd = dbConfig.Password
+	cfg.Net = "tcp"
+	cfg.Addr = net.JoinHostPort(dbConfig.Host, strconv.Itoa(dbConfig.Port))
+	cfg.DBName = dbConfig.Database
+	cfg.ParseTime = true
+	cfg.Loc = time.UTC
+	cfg.Timeout = defaultDialTimeout
+	cfg.ReadTimeout = defaultIOTimeout
+	cfg.WriteTimeout = defaultIOTimeout
+	cfg.Params = map[string]string{
+		"charset":   "utf8mb4",
+		"time_zone": "'+00:00'",
+	}
+	return cfg.FormatDSN()
 }
 
 func initMySQLDialector(dbConfig config.DatabaseConfig) (gorm.Dialector, error) {
-	dsn := fmt.Sprintf(
-		"%s:%s@tcp(%s:%d)/%s?charset=utf8mb4&parseTime=True&loc=UTC&time_zone=%%27%%2B00%%3A00%%27",
-		dbConfig.Username,
-		dbConfig.Password,
-		dbConfig.Host,
-		dbConfig.Port,
-		dbConfig.Database,
-	)
 	appLogger.Debug(context.Background(), "opening mysql database",
 		zap.String("host", dbConfig.Host),
 		zap.Int("port", dbConfig.Port),
 		zap.String("database", dbConfig.Database),
 	)
-	return mysql.Open(dsn), nil
+	return mysql.Open(buildMySQLDSN(dbConfig)), nil
+}
+
+func buildPostgresDSN(dbConfig config.DatabaseConfig) string {
+	sslMode := strings.TrimSpace(dbConfig.SSLMode)
+	if sslMode == "" {
+		sslMode = "disable"
+	}
+	query := url.Values{}
+	query.Set("sslmode", sslMode)
+	query.Set("TimeZone", "UTC")
+	query.Set("connect_timeout", strconv.Itoa(int(defaultDialTimeout.Seconds())))
+	u := &url.URL{
+		Scheme:   "postgres",
+		User:     url.UserPassword(dbConfig.Username, dbConfig.Password),
+		Host:     net.JoinHostPort(dbConfig.Host, strconv.Itoa(dbConfig.Port)),
+		Path:     dbConfig.Database,
+		RawQuery: query.Encode(),
+	}
+	return u.String()
 }
 
 func initPostgresDialector(dbConfig config.DatabaseConfig) (gorm.Dialector, error) {
-	dsn := fmt.Sprintf(
-		"host=%s port=%d user=%s password=%s dbname=%s sslmode=disable TimeZone=UTC",
-		dbConfig.Host,
-		dbConfig.Port,
-		dbConfig.Username,
-		dbConfig.Password,
-		dbConfig.Database,
-	)
 	appLogger.Debug(context.Background(), "opening postgres database",
 		zap.String("host", dbConfig.Host),
 		zap.Int("port", dbConfig.Port),
 		zap.String("database", dbConfig.Database),
 	)
-	return postgres.Open(dsn), nil
+	return postgres.Open(buildPostgresDSN(dbConfig)), nil
 }
 
 func configureConnectionPool(database *gorm.DB, dbConfig config.DatabaseConfig) error {
@@ -182,60 +237,38 @@ func configureConnectionPool(database *gorm.DB, dbConfig config.DatabaseConfig) 
 	}
 	sqlDB, err := database.DB()
 	if err != nil {
-		return fmt.Errorf("获取底层数据库连接失败: %w", err)
+		return fmt.Errorf("failed to obtain underlying sql.DB: %w", err)
 	}
 
-	if dbConfig.MaxIdleConn > 0 {
-		sqlDB.SetMaxIdleConns(dbConfig.MaxIdleConn)
-	}
-	if dbConfig.MaxOpenConn > 0 {
-		sqlDB.SetMaxOpenConns(dbConfig.MaxOpenConn)
-	}
-	if dbConfig.ConnMaxLifetime > 0 {
-		sqlDB.SetConnMaxLifetime(time.Duration(dbConfig.ConnMaxLifetime) * time.Second)
-	}
-
-	return nil
-}
-
-func configureSQLiteRuntime(database *gorm.DB, dbConfig config.DatabaseConfig) error {
-	if database == nil {
-		return fmt.Errorf("database instance is nil")
-	}
-	sqlDB, err := database.DB()
-	if err != nil {
-		return fmt.Errorf("获取底层 SQLite 连接失败: %w", err)
-	}
-	if sqliteUsesSharedMemory(dbConfig.SQLitePath) {
-		sqlDB.SetMaxOpenConns(1)
-		sqlDB.SetMaxIdleConns(1)
-		sqlDB.SetConnMaxLifetime(0)
-		return nil
-	}
 	maxOpen := dbConfig.MaxOpenConn
-	if maxOpen <= 0 || maxOpen > 16 {
-		maxOpen = 16
+	if maxOpen <= 0 {
+		maxOpen = defaultMaxOpenConns
 	}
 	maxIdle := dbConfig.MaxIdleConn
-	if maxIdle <= 0 || maxIdle > maxOpen {
+	if maxIdle <= 0 {
+		maxIdle = defaultMaxIdleConns
+	}
+	if maxIdle > maxOpen {
 		maxIdle = maxOpen
 	}
+	connMaxLifetime := defaultConnMaxLifetime
+	if dbConfig.ConnMaxLifetime > 0 {
+		connMaxLifetime = time.Duration(dbConfig.ConnMaxLifetime) * time.Second
+	}
+	connMaxIdleTime := defaultConnMaxIdleTime
+	if dbConfig.ConnMaxIdleTime > 0 {
+		connMaxIdleTime = time.Duration(dbConfig.ConnMaxIdleTime) * time.Second
+	}
+
 	sqlDB.SetMaxOpenConns(maxOpen)
 	sqlDB.SetMaxIdleConns(maxIdle)
-	if dbConfig.ConnMaxLifetime > 0 {
-		sqlDB.SetConnMaxLifetime(time.Duration(dbConfig.ConnMaxLifetime) * time.Second)
-	} else {
-		sqlDB.SetConnMaxLifetime(0)
-	}
+	sqlDB.SetConnMaxLifetime(connMaxLifetime)
+	sqlDB.SetConnMaxIdleTime(connMaxIdleTime)
+
 	return nil
 }
 
-func sqliteUsesSharedMemory(path string) bool {
-	trimmed := strings.TrimSpace(path)
-	return trimmed == ":memory:" || strings.Contains(trimmed, "mode=memory") || strings.HasPrefix(trimmed, "file::memory:")
-}
-
-func getGormLogger(level string) gormlogger.Interface {
+func getGormLogger(level string, slowThreshold time.Duration) gormlogger.Interface {
 	var logLevel gormlogger.LogLevel
 	switch strings.ToLower(strings.TrimSpace(level)) {
 	case "silent":
@@ -249,7 +282,7 @@ func getGormLogger(level string) gormlogger.Interface {
 	default:
 		logLevel = gormlogger.Warn
 	}
-	return newZapGormLogger(logLevel)
+	return newZapGormLogger(logLevel, slowThreshold)
 }
 
 func GetDB(ctx context.Context) *gorm.DB {
@@ -267,18 +300,29 @@ func SetGlobalDB(database *gorm.DB) {
 	globalDB = database
 }
 
+func CloseDB(database *gorm.DB) error {
+	if database == nil {
+		return nil
+	}
+	if database.Config != nil {
+		if closer, ok := database.Config.ConnPool.(interface{ Close() error }); ok {
+			return closer.Close()
+		}
+	}
+	sqlDB, err := database.DB()
+	if err != nil {
+		return fmt.Errorf("failed to obtain underlying sql.DB: %w", err)
+	}
+	return sqlDB.Close()
+}
+
 func CloseDatabase() error {
 	if globalDB == nil {
 		return nil
 	}
-
-	sqlDB, err := globalDB.DB()
+	target := globalDB
 	globalDB = nil
-	if err != nil {
-		return fmt.Errorf("获取底层数据库连接失败: %w", err)
-	}
-
-	return sqlDB.Close()
+	return CloseDB(target)
 }
 
 func IsDatabaseInitialized() bool {

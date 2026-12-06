@@ -147,9 +147,14 @@ func (r *Repository) Delete(ctx context.Context, id uint) error {
 	return r.db.WithContext(ctx).Delete(&Config{}, id).Error
 }
 
-// DeleteByCluster 删除集群所有配置
 func (r *Repository) DeleteByCluster(ctx context.Context, clusterID uint) error {
-	return r.db.WithContext(ctx).Where("cluster_id = ?", clusterID).Delete(&Config{}).Error
+	return r.Transaction(ctx, func(tx *Repository) error {
+		subQuery := tx.db.WithContext(ctx).Model(&Config{}).Select("id").Where("cluster_id = ?", clusterID)
+		if err := tx.db.WithContext(ctx).Where("config_id IN (?)", subQuery).Delete(&ConfigVersion{}).Error; err != nil {
+			return err
+		}
+		return tx.db.WithContext(ctx).Where("cluster_id = ?", clusterID).Delete(&Config{}).Error
+	})
 }
 
 // CreateVersion 创建配置版本

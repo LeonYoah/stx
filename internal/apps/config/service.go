@@ -155,12 +155,26 @@ func (s *Service) GetByCluster(ctx context.Context, clusterID uint) ([]*ConfigIn
 		}
 	}
 
+	hostCache := make(map[uint]*HostInfo)
+	if s.hostProvider != nil {
+		for _, c := range configs {
+			if c.HostID == nil {
+				continue
+			}
+			if _, seen := hostCache[*c.HostID]; seen {
+				continue
+			}
+			if h, err := s.hostProvider.GetHostByID(ctx, *c.HostID); err == nil {
+				hostCache[*c.HostID] = h
+			} else {
+				hostCache[*c.HostID] = nil
+			}
+		}
+	}
+
 	result := make([]*ConfigInfo, 0, len(configs))
 	for _, c := range configs {
-		info, err := s.toConfigInfo(ctx, c)
-		if err != nil {
-			return nil, err
-		}
+		info := s.toConfigInfoWithHostCache(c, hostCache)
 		if !c.IsTemplate() {
 			if tpl, ok := templates[c.ConfigType]; ok {
 				info.MatchTemplate = c.Content == tpl.Content
@@ -538,7 +552,7 @@ func (s *Service) PushConfigToNode(ctx context.Context, id uint, installDir stri
 	return nil
 }
 
-func (s *Service) toConfigInfo(ctx context.Context, config *Config) (*ConfigInfo, error) {
+func (s *Service) toConfigInfoWithHostCache(config *Config, hostCache map[uint]*HostInfo) *ConfigInfo {
 	info := &ConfigInfo{
 		ID:         config.ID,
 		ClusterID:  config.ClusterID,
@@ -560,16 +574,23 @@ func (s *Service) toConfigInfo(ctx context.Context, config *Config) (*ConfigInfo
 			info.PendingSince = config.PendingSince
 		}
 	}
-
-	if config.HostID != nil && s.hostProvider != nil {
-		host, err := s.hostProvider.GetHostByID(ctx, *config.HostID)
-		if err == nil {
-			info.HostName = host.Name
-			info.HostIP = host.IPAddress
+	if config.HostID != nil && hostCache != nil {
+		if h := hostCache[*config.HostID]; h != nil {
+			info.HostName = h.Name
+			info.HostIP = h.IPAddress
 		}
 	}
+	return info
+}
 
-	return info, nil
+func (s *Service) toConfigInfo(ctx context.Context, config *Config) (*ConfigInfo, error) {
+	var hostCache map[uint]*HostInfo
+	if config.HostID != nil && s.hostProvider != nil {
+		if h, err := s.hostProvider.GetHostByID(ctx, *config.HostID); err == nil && h != nil {
+			hostCache = map[uint]*HostInfo{*config.HostID: h}
+		}
+	}
+	return s.toConfigInfoWithHostCache(config, hostCache), nil
 }
 
 func (s *Service) syncDerivedRuntimeMetadata(ctx context.Context, clusterID uint, hostID *uint, configType ConfigType, content string) {

@@ -80,6 +80,10 @@ type HostProvider interface {
 	GetHostByID(ctx context.Context, id uint) (*HostInfo, error)
 }
 
+type BatchHostProvider interface {
+	GetHostsByIDs(ctx context.Context, ids []uint) (map[uint]*HostInfo, error)
+}
+
 type ClusterHealthReasonCode string
 
 const (
@@ -494,17 +498,91 @@ func (s *Service) GetByName(ctx context.Context, name string) (*Cluster, error) 
 	return s.repo.GetByName(ctx, name)
 }
 
+func (s *Service) resolveHostMap(ctx context.Context, hostIDs []uint) map[uint]*HostInfo {
+	if s.hostProvider == nil || len(hostIDs) == 0 {
+		return nil
+	}
+	if batchProvider, ok := s.hostProvider.(BatchHostProvider); ok {
+		hosts, err := batchProvider.GetHostsByIDs(ctx, hostIDs)
+		if err == nil {
+			return hosts
+		}
+	}
+	hosts := make(map[uint]*HostInfo, len(hostIDs))
+	for _, id := range hostIDs {
+		if id == 0 {
+			continue
+		}
+		if _, seen := hosts[id]; seen {
+			continue
+		}
+		if h, err := s.hostProvider.GetHostByID(ctx, id); err == nil && h != nil {
+			hosts[id] = h
+		}
+	}
+	return hosts
+}
+
+func deriveClusterStatusFromNodes(nodes []ClusterNode) (ClusterStatus, bool) {
+	if len(nodes) == 0 {
+		return "", false
+	}
+	runningCount := 0
+	stoppedCount := 0
+	errorCount := 0
+	for _, node := range nodes {
+		switch node.Status {
+		case NodeStatusRunning:
+			runningCount++
+		case NodeStatusStopped:
+			stoppedCount++
+		case NodeStatusError:
+			errorCount++
+		}
+	}
+	switch {
+	case errorCount > 0:
+		return ClusterStatusError, true
+	case runningCount == len(nodes):
+		return ClusterStatusRunning, true
+	case stoppedCount == len(nodes):
+		return ClusterStatusStopped, true
+	case runningCount > 0:
+		return ClusterStatusRunning, true
+	default:
+		return ClusterStatusCreated, true
+	}
+}
+
+func (s *Service) syncClusterStatusesFromLoadedNodes(ctx context.Context, clusters []*Cluster) bool {
+	changed := false
+	for _, c := range clusters {
+		if c == nil || len(c.Nodes) == 0 {
+			continue
+		}
+		newStatus, ok := deriveClusterStatusFromNodes(c.Nodes)
+		if !ok || newStatus == c.Status {
+			continue
+		}
+		if err := s.repo.UpdateStatusIfChanged(ctx, c.ID, newStatus); err == nil {
+			c.Status = newStatus
+			changed = true
+		}
+	}
+	return changed
+}
+
 func (s *Service) List(ctx context.Context, filter *ClusterFilter) ([]*Cluster, int64, error) {
-	clusters, _, err := s.repo.List(ctx, filter)
+	clusters, total, err := s.repo.List(ctx, filter)
 	if err != nil {
 		return nil, 0, err
 	}
 
-	for _, c := range clusters {
-		s.updateClusterStatusFromNodes(ctx, c.ID)
+	if s.syncClusterStatusesFromLoadedNodes(ctx, clusters) && filter != nil && filter.Status != "" {
+		return s.repo.List(ctx, filter)
 	}
 
-	return s.repo.List(ctx, filter)
+	return clusters, total, nil
 }
 
 func (s *Service) ListWithInfo(ctx context.Context, filter *ClusterFilter) ([]*ClusterInfo, int64, error) {
@@ -513,25 +591,45 @@ func (s *Service) ListWithInfo(ctx context.Context, filter *ClusterFilter) ([]*C
 }
 
 func (s *Service) ListWithInfoAndWarnings(ctx context.Context, filter *ClusterFilter) ([]*ClusterInfo, int64, []string, error) {
-	clusters, _, err := s.repo.List(ctx, filter)
-	if err != nil {
-		return nil, 0, nil, err
-	}
-	for _, c := range clusters {
-		s.updateClusterStatusFromNodes(ctx, c.ID)
-	}
-
 	clusters, total, warnings, err := s.repo.ListWithWarnings(ctx, filter)
 	if err != nil {
 		return nil, 0, nil, err
 	}
+	if s.syncClusterStatusesFromLoadedNodes(ctx, clusters) && filter != nil && filter.Status != "" {
+		clusters, total, warnings, err = s.repo.ListWithWarnings(ctx, filter)
+		if err != nil {
+			return nil, 0, nil, err
+		}
+	}
+
+	allHostIDs := make([]uint, 0)
+	for _, c := range clusters {
+		for _, node := range c.Nodes {
+			allHostIDs = append(allHostIDs, node.HostID)
+		}
+	}
+	hostMap := s.resolveHostMap(ctx, allHostIDs)
 
 	infos := make([]*ClusterInfo, len(clusters))
 	for i, c := range clusters {
-		infos[i] = s.clusterInfoWithStatus(ctx, c)
+		infos[i] = s.clusterInfoWithLoadedCluster(ctx, c, hostMap)
 	}
 
 	return infos, total, warnings, nil
+}
+
+func (s *Service) GetByIDs(ctx context.Context, ids []uint) (map[uint]*Cluster, error) {
+	clusters, err := s.repo.GetByIDs(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[uint]*Cluster, len(clusters))
+	for _, c := range clusters {
+		if c != nil {
+			out[c.ID] = c
+		}
+	}
+	return out, nil
 }
 
 func (s *Service) GetWithInfo(ctx context.Context, id uint) (*ClusterInfo, error) {
@@ -543,18 +641,27 @@ func (s *Service) GetWithInfo(ctx context.Context, id uint) (*ClusterInfo, error
 }
 
 func (s *Service) clusterInfoWithStatus(ctx context.Context, c *Cluster) *ClusterInfo {
-	info := c.ToClusterInfo()
-	status, err := s.GetStatus(ctx, c.ID)
-	if err == nil {
-		info.Status = status.Status
-		if c.IsKubernetes() {
-			info.NodeCount = status.TotalNodes
-		}
-		info.OnlineNodes = status.OnlineNodes
-		info.HealthStatus = string(status.HealthStatus)
-	} else {
-		info.HealthStatus = string(HealthStatusUnknown)
+	hostIDs := make([]uint, 0, len(c.Nodes))
+	for _, node := range c.Nodes {
+		hostIDs = append(hostIDs, node.HostID)
 	}
+	return s.clusterInfoWithLoadedCluster(ctx, c, s.resolveHostMap(ctx, hostIDs))
+}
+
+func (s *Service) clusterInfoWithLoadedCluster(ctx context.Context, c *Cluster, hostMap map[uint]*HostInfo) *ClusterInfo {
+	if s.refreshNodeProcessesForStatus(ctx, c) {
+		if refreshed, err := s.repo.GetByID(ctx, c.ID, true); err == nil {
+			c = refreshed
+		}
+	}
+	info := c.ToClusterInfo()
+	status := s.buildClusterStatus(ctx, c, hostMap)
+	info.Status = status.Status
+	if c.IsKubernetes() {
+		info.NodeCount = status.TotalNodes
+	}
+	info.OnlineNodes = status.OnlineNodes
+	info.HealthStatus = string(status.HealthStatus)
 	return info
 }
 
@@ -1368,13 +1475,18 @@ func (s *Service) GetNodes(ctx context.Context, clusterID uint) ([]*NodeInfo, er
 		return nil, err
 	}
 
+	hostIDs := make([]uint, 0, len(nodes))
+	for _, node := range nodes {
+		hostIDs = append(hostIDs, node.HostID)
+	}
+	hostMap := s.resolveHostMap(ctx, hostIDs)
+
 	nodeInfos := make([]*NodeInfo, len(nodes))
 	for i, node := range nodes {
 		nodeInfo := buildNodeInfo(node)
 
 		if s.hostProvider != nil {
-			hostInfo, err := s.hostProvider.GetHostByID(ctx, node.HostID)
-			if err == nil {
+			if hostInfo, ok := hostMap[node.HostID]; ok && hostInfo != nil {
 				nodeInfo.HostName = hostInfo.Name
 				nodeInfo.HostIP = hostInfo.IPAddress
 				nodeInfo.IsOnline = hostInfo.IsOnline(s.heartbeatTimeout)
@@ -1879,13 +1991,21 @@ func (s *Service) GetStatus(ctx context.Context, clusterID uint) (*ClusterStatus
 		return nil, err
 	}
 
-	s.refreshNodeProcessesForStatus(ctx, cluster)
-
-	cluster, err = s.repo.GetByID(ctx, clusterID, true)
-	if err != nil {
-		return nil, err
+	if s.refreshNodeProcessesForStatus(ctx, cluster) {
+		cluster, err = s.repo.GetByID(ctx, clusterID, true)
+		if err != nil {
+			return nil, err
+		}
 	}
 
+	hostIDs := make([]uint, 0, len(cluster.Nodes))
+	for _, node := range cluster.Nodes {
+		hostIDs = append(hostIDs, node.HostID)
+	}
+	return s.buildClusterStatus(ctx, cluster, s.resolveHostMap(ctx, hostIDs)), nil
+}
+
+func (s *Service) buildClusterStatus(ctx context.Context, cluster *Cluster, hostMap map[uint]*HostInfo) *ClusterStatusInfo {
 	statusInfo := &ClusterStatusInfo{
 		ClusterID:   cluster.ID,
 		ClusterName: cluster.Name,
@@ -1907,8 +2027,7 @@ func (s *Service) GetStatus(ctx context.Context, clusterID uint) (*ClusterStatus
 		}
 
 		if s.hostProvider != nil {
-			hostInfo, err := s.hostProvider.GetHostByID(ctx, node.HostID)
-			if err == nil {
+			if hostInfo, ok := hostMap[node.HostID]; ok && hostInfo != nil {
 				nodeStatus.HostName = hostInfo.Name
 				nodeStatus.HostIP = hostInfo.IPAddress
 				nodeStatus.IsOnline = hostInfo.IsOnline(s.heartbeatTimeout)
@@ -1935,12 +2054,12 @@ func (s *Service) GetStatus(ctx context.Context, clusterID uint) (*ClusterStatus
 
 	s.evaluateClusterHealth(ctx, cluster, statusInfo)
 
-	return statusInfo, nil
+	return statusInfo
 }
 
-func (s *Service) refreshNodeProcessesForStatus(ctx context.Context, cluster *Cluster) {
+func (s *Service) refreshNodeProcessesForStatus(ctx context.Context, cluster *Cluster) bool {
 	if cluster == nil || s.hostProvider == nil || s.agentSender == nil {
-		return
+		return false
 	}
 
 	shouldRefresh := cluster.Status == ClusterStatusRunning || cluster.Status == ClusterStatusDeploying
@@ -1954,18 +2073,23 @@ func (s *Service) refreshNodeProcessesForStatus(ctx context.Context, cluster *Cl
 	}
 
 	if !shouldRefresh {
-		return
+		return false
 	}
 
+	refreshedAny := false
 	for i := range cluster.Nodes {
 		node := &cluster.Nodes[i]
 		if node.Status != NodeStatusRunning && node.ProcessPID <= 0 && node.Status != NodeStatusPending {
 			continue
 		}
 		s.detectAndUpdateNodeProcess(ctx, node, node.HostID)
+		refreshedAny = true
 	}
 
-	s.updateClusterStatusFromNodes(ctx, cluster.ID)
+	if refreshedAny {
+		s.updateClusterStatusFromNodes(ctx, cluster.ID)
+	}
+	return refreshedAny
 }
 
 func (s *Service) IsClusterHealthy(ctx context.Context, clusterID uint) (bool, error) {
@@ -2648,41 +2772,21 @@ func (s *Service) updateClusterStatusFromNodes(ctx context.Context, clusterID ui
 		return
 	}
 
-	runningCount := 0
-	stoppedCount := 0
-	errorCount := 0
-	otherCount := 0
-
-	for _, node := range nodes {
-		switch node.Status {
-		case NodeStatusRunning:
-			runningCount++
-		case NodeStatusStopped:
-			stoppedCount++
-		case NodeStatusError:
-			errorCount++
-		default:
-			otherCount++
+	valueNodes := make([]ClusterNode, len(nodes))
+	for i, n := range nodes {
+		if n != nil {
+			valueNodes[i] = *n
 		}
 	}
-
-	var newStatus ClusterStatus
-	if errorCount > 0 {
-		newStatus = ClusterStatusError
-	} else if runningCount == len(nodes) {
-		newStatus = ClusterStatusRunning
-	} else if stoppedCount == len(nodes) {
-		newStatus = ClusterStatusStopped
-	} else if runningCount > 0 {
-		newStatus = ClusterStatusRunning
-	} else {
-		newStatus = ClusterStatusCreated
+	newStatus, ok := deriveClusterStatusFromNodes(valueNodes)
+	if !ok {
+		return
 	}
 
-	logger.DebugF(ctx, "[Cluster] updateClusterStatusFromNodes: cluster_id=%d, running=%d, stopped=%d, error=%d, other=%d, newStatus=%s",
-		clusterID, runningCount, stoppedCount, errorCount, otherCount, newStatus)
+	logger.DebugF(ctx, "[Cluster] updateClusterStatusFromNodes: cluster_id=%d, node_count=%d, newStatus=%s",
+		clusterID, len(nodes), newStatus)
 
-	_ = s.repo.UpdateStatus(ctx, clusterID, newStatus)
+	_ = s.repo.UpdateStatusIfChanged(ctx, clusterID, newStatus)
 }
 
 type GetNodeLogsRequest struct {

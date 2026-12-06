@@ -592,9 +592,6 @@ func (s *Service) GetTaskTreeForActor(ctx context.Context, actor executionapp.Ac
 }
 
 func (s *Service) GetTaskTreeForActorMode(ctx context.Context, actor executionapp.Actor, metadataOnly bool) ([]*TaskTreeNode, error) {
-	if err := s.ensureRootFilesNested(ctx); err != nil {
-		return nil, err
-	}
 	var tasks []*Task
 	var err error
 	if metadataOnly {
@@ -602,6 +599,10 @@ func (s *Service) GetTaskTreeForActorMode(ctx context.Context, actor executionap
 	} else {
 		tasks, err = s.repo.ListAllTasks(ctx)
 	}
+	if err != nil {
+		return nil, err
+	}
+	tasks, err = s.ensureRootFilesNestedLoaded(ctx, tasks)
 	if err != nil {
 		return nil, err
 	}
@@ -3434,11 +3435,7 @@ func extractDefinitionVariables(definition JSONMap, keys ...string) map[string]s
 	return result
 }
 
-func (s *Service) ensureRootFilesNested(ctx context.Context) error {
-	tasks, err := s.repo.ListAllTaskMetadata(ctx)
-	if err != nil {
-		return err
-	}
+func (s *Service) ensureRootFilesNestedLoaded(ctx context.Context, tasks []*Task) ([]*Task, error) {
 	rootFiles := make([]*Task, 0)
 	var targetFolder *Task
 	for _, task := range tasks {
@@ -3453,9 +3450,10 @@ func (s *Service) ensureRootFilesNested(ctx context.Context) error {
 		}
 	}
 	if len(rootFiles) == 0 {
-		return nil
+		return tasks, nil
 	}
-	return s.repo.Transaction(ctx, func(tx *Repository) error {
+	var createdFolder *Task
+	err := s.repo.Transaction(ctx, func(tx *Repository) error {
 		folder := targetFolder
 		if folder == nil {
 			folder = &Task{
@@ -3467,14 +3465,28 @@ func (s *Service) ensureRootFilesNested(ctx context.Context) error {
 			if err := tx.CreateTask(ctx, folder); err != nil {
 				return err
 			}
+			createdFolder = folder
+		}
+		fileIDs := make([]uint, 0, len(rootFiles))
+		for _, file := range rootFiles {
+			fileIDs = append(fileIDs, file.ID)
+		}
+		if err := tx.UpdateTasksParentID(ctx, fileIDs, folder.ID); err != nil {
+			return err
 		}
 		for _, file := range rootFiles {
-			if err := tx.UpdateTaskParentID(ctx, file.ID, &folder.ID); err != nil {
-				return err
-			}
+			parentID := folder.ID
+			file.ParentID = &parentID
 		}
 		return nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	if createdFolder != nil {
+		tasks = append([]*Task{createdFolder}, tasks...)
+	}
+	return tasks, nil
 }
 
 func normalizeGlobalVariableKey(raw string) (string, error) {

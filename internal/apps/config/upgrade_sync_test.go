@@ -37,7 +37,7 @@ func reloadSyncConfig(t *testing.T, database *gorm.DB, id uint) *Config {
 func latestSyncVersion(t *testing.T, database *gorm.DB, configID uint) *ConfigVersion {
 	t.Helper()
 	var version ConfigVersion
-	if err := database.Where("config_id = ?", configID).Order("version DESC").First(&version).Error; err != nil {
+	if err := database.Where("config_id = ?", configID).Order("version DESC").Take(&version).Error; err != nil {
 		t.Fatalf("failed to load config version for %d: %v", configID, err)
 	}
 	return &version

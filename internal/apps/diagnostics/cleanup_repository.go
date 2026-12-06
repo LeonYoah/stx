@@ -82,28 +82,20 @@ func (r *Repository) ListDiagnosticTasksByInspectionReportIDs(ctx context.Contex
 	if len(reportIDs) == 0 {
 		return []*DiagnosticTask{}, nil
 	}
-	dialector := r.db.Dialector.Name()
-	var query *gorm.DB
-	switch dialector {
-	case "sqlite":
-		query = r.db.WithContext(ctx).Where(
-			"trigger_source = ? AND json_extract(source_ref, '$.inspection_report_id') IN ?",
-			DiagnosticTaskSourceInspectionFinding, reportIDs,
-		)
-	case "mysql":
-		query = r.db.WithContext(ctx).Where(
-			"trigger_source = ? AND CAST(JSON_UNQUOTE(JSON_EXTRACT(source_ref, '$.inspection_report_id')) AS UNSIGNED) IN ?",
-			DiagnosticTaskSourceInspectionFinding, reportIDs,
-		)
-	default:
-		query = r.db.WithContext(ctx).Where(
-			"trigger_source = ? AND (source_ref->>'inspection_report_id')::bigint IN ?",
-			DiagnosticTaskSourceInspectionFinding, reportIDs,
-		)
-	}
 	tasks := make([]*DiagnosticTask, 0, len(reportIDs))
-	if err := query.Order("created_at DESC").Find(&tasks).Error; err != nil {
-		return nil, fmt.Errorf("list diagnostic tasks by inspection_report_id: %w", err)
+	for start := 0; start < len(reportIDs); start += 500 {
+		end := start + 500
+		if end > len(reportIDs) {
+			end = len(reportIDs)
+		}
+		var batch []*DiagnosticTask
+		if err := r.db.WithContext(ctx).
+			Where("trigger_source = ? AND inspection_report_id IN ?", DiagnosticTaskSourceInspectionFinding, reportIDs[start:end]).
+			Order("created_at DESC, id DESC").
+			Find(&batch).Error; err != nil {
+			return nil, fmt.Errorf("list diagnostic tasks by inspection_report_id: %w", err)
+		}
+		tasks = append(tasks, batch...)
 	}
 	return tasks, nil
 }
@@ -256,56 +248,73 @@ func (r *Repository) ReconcileInterruptedDiagnosticTasks(ctx context.Context, pr
 		return nil, fmt.Errorf("list interrupted zombie tasks: %w", err)
 	}
 	reconciled := append(append([]uint{}, cancelIDs...), failIDs...)
-
-	if len(cancelIDs) > 0 {
-		if err := r.db.WithContext(ctx).Model(&DiagnosticTask{}).
-			Where("id IN ?", cancelIDs).
-			Updates(map[string]any{
-				"status":       DiagnosticTaskStatusCancelled,
-				"completed_at": now,
-				"updated_at":   now,
-			}).Error; err != nil {
-			return nil, fmt.Errorf("reconcile cancelling diagnostic tasks: %w", err)
-		}
-	}
-	if len(failIDs) > 0 {
-		if err := r.db.WithContext(ctx).Model(&DiagnosticTask{}).
-			Where("id IN ?", failIDs).
-			Updates(map[string]any{
-				"status":         DiagnosticTaskStatusFailed,
-				"failure_reason": failureMessage,
-				"completed_at":   now,
-				"updated_at":     now,
-			}).Error; err != nil {
-			return nil, fmt.Errorf("reconcile interrupted diagnostic tasks: %w", err)
-		}
+	if len(reconciled) == 0 {
+		return reconciled, nil
 	}
 
 	nonTerminal := []DiagnosticTaskStatus{
 		DiagnosticTaskStatusPending, DiagnosticTaskStatusReady, DiagnosticTaskStatusRunning,
 		DiagnosticTaskStatusCancelRequested, DiagnosticTaskStatusCancelling, DiagnosticTaskStatusSkipped,
 	}
-	closeChildren := func(taskIDs []uint, status DiagnosticTaskStatus) error {
-		if len(taskIDs) == 0 {
-			return nil
+
+	err = r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		for start := 0; start < len(cancelIDs); start += 500 {
+			end := start + 500
+			if end > len(cancelIDs) {
+				end = len(cancelIDs)
+			}
+			chunk := cancelIDs[start:end]
+			if err := tx.Model(&DiagnosticTask{}).
+				Where("id IN ?", chunk).
+				Updates(map[string]any{
+					"status":       DiagnosticTaskStatusCancelled,
+					"completed_at": now,
+					"updated_at":   now,
+				}).Error; err != nil {
+				return fmt.Errorf("reconcile cancelling diagnostic tasks: %w", err)
+			}
+			if err := tx.Model(&DiagnosticTaskStep{}).
+				Where("task_id IN ? AND status IN ?", chunk, nonTerminal).
+				Updates(map[string]any{"status": DiagnosticTaskStatusCancelled, "completed_at": now, "updated_at": now}).Error; err != nil {
+				return fmt.Errorf("close cancelled task steps: %w", err)
+			}
+			if err := tx.Model(&DiagnosticNodeExecution{}).
+				Where("task_id IN ? AND status IN ?", chunk, nonTerminal).
+				Updates(map[string]any{"status": DiagnosticTaskStatusCancelled, "completed_at": now, "updated_at": now}).Error; err != nil {
+				return fmt.Errorf("close cancelled task nodes: %w", err)
+			}
 		}
-		if err := r.db.WithContext(ctx).Model(&DiagnosticTaskStep{}).
-			Where("task_id IN ? AND status IN ?", taskIDs, nonTerminal).
-			Updates(map[string]any{"status": status, "completed_at": now, "updated_at": now}).Error; err != nil {
-			return err
-		}
-		if err := r.db.WithContext(ctx).Model(&DiagnosticNodeExecution{}).
-			Where("task_id IN ? AND status IN ?", taskIDs, nonTerminal).
-			Updates(map[string]any{"status": status, "completed_at": now, "updated_at": now}).Error; err != nil {
-			return err
+		for start := 0; start < len(failIDs); start += 500 {
+			end := start + 500
+			if end > len(failIDs) {
+				end = len(failIDs)
+			}
+			chunk := failIDs[start:end]
+			if err := tx.Model(&DiagnosticTask{}).
+				Where("id IN ?", chunk).
+				Updates(map[string]any{
+					"status":         DiagnosticTaskStatusFailed,
+					"failure_reason": failureMessage,
+					"completed_at":   now,
+					"updated_at":     now,
+				}).Error; err != nil {
+				return fmt.Errorf("reconcile interrupted diagnostic tasks: %w", err)
+			}
+			if err := tx.Model(&DiagnosticTaskStep{}).
+				Where("task_id IN ? AND status IN ?", chunk, nonTerminal).
+				Updates(map[string]any{"status": DiagnosticTaskStatusFailed, "completed_at": now, "updated_at": now}).Error; err != nil {
+				return fmt.Errorf("close failed task steps: %w", err)
+			}
+			if err := tx.Model(&DiagnosticNodeExecution{}).
+				Where("task_id IN ? AND status IN ?", chunk, nonTerminal).
+				Updates(map[string]any{"status": DiagnosticTaskStatusFailed, "completed_at": now, "updated_at": now}).Error; err != nil {
+				return fmt.Errorf("close failed task nodes: %w", err)
+			}
 		}
 		return nil
-	}
-	if err := closeChildren(cancelIDs, DiagnosticTaskStatusCancelled); err != nil {
-		return reconciled, fmt.Errorf("close cancelled task children: %w", err)
-	}
-	if err := closeChildren(failIDs, DiagnosticTaskStatusFailed); err != nil {
-		return reconciled, fmt.Errorf("close failed task children: %w", err)
+	})
+	if err != nil {
+		return nil, err
 	}
 	return reconciled, nil
 }

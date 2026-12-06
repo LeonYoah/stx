@@ -78,17 +78,6 @@ func (r *Repository) GetByID(ctx context.Context, id uint) (*Host, error) {
 	return &host, nil
 }
 
-func (r *Repository) GetByIDs(ctx context.Context, ids []uint) ([]*Host, error) {
-	if len(ids) == 0 {
-		return []*Host{}, nil
-	}
-	var hosts []*Host
-	if err := r.db.WithContext(ctx).Where("id IN ?", ids).Find(&hosts).Error; err != nil {
-		return nil, err
-	}
-	return hosts, nil
-}
-
 func (r *Repository) GetByIP(ctx context.Context, ip string) (*Host, error) {
 	var host Host
 	if err := r.db.WithContext(ctx).Where("ip_address = ?", ip).First(&host).Error; err != nil {
@@ -137,34 +126,96 @@ func (r *Repository) GetByAgentID(ctx context.Context, agentID string) (*Host, e
 	return &host, nil
 }
 
+func (r *Repository) GetByIDs(ctx context.Context, ids []uint) ([]*Host, error) {
+	if len(ids) == 0 {
+		return []*Host{}, nil
+	}
+	seen := make(map[uint]struct{}, len(ids))
+	unique := make([]uint, 0, len(ids))
+	for _, id := range ids {
+		if id == 0 {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		unique = append(unique, id)
+	}
+	if len(unique) == 0 {
+		return []*Host{}, nil
+	}
+	hosts := make([]*Host, 0, len(unique))
+	for start := 0; start < len(unique); start += 500 {
+		end := start + 500
+		if end > len(unique) {
+			end = len(unique)
+		}
+		var batch []*Host
+		if err := r.db.WithContext(ctx).Where("id IN ?", unique[start:end]).Find(&batch).Error; err != nil {
+			return nil, err
+		}
+		hosts = append(hosts, batch...)
+	}
+	return hosts, nil
+}
+
 func (r *Repository) List(ctx context.Context, filter *HostFilter, heartbeatTimeout time.Duration, since time.Time) ([]*Host, int64, error) {
 	query := r.db.WithContext(ctx).Model(&Host{})
 
 	if filter != nil {
 		if filter.Name != "" {
-
 			query = query.Where("LOWER(name) LIKE LOWER(?)", "%"+filter.Name+"%")
 		}
-
 		if filter.HostType != "" {
 			query = query.Where("host_type = ?", filter.HostType)
 		}
 		if filter.IPAddress != "" {
-
 			query = query.Where("LOWER(ip_address) LIKE LOWER(?)", "%"+filter.IPAddress+"%")
 		}
-
 		if filter.Status != "" {
 			query = query.Where("status = ?", filter.Status)
 		}
 		if filter.AgentStatus != "" {
 			query = query.Where("agent_status = ?", filter.AgentStatus)
 		}
+		if filter.IsOnline != nil {
+			now := time.Now().UTC()
+			cutoff := now.Add(-heartbeatTimeout)
+			if !since.IsZero() && since.UTC().After(cutoff) {
+				if *filter.IsOnline {
+					query = query.Where(
+						"(host_type = ? AND status = ? AND (k8s_credential_expires_at IS NULL OR k8s_credential_expires_at > ?)) OR (host_type <> ? AND last_heartbeat IS NOT NULL AND last_heartbeat > ? AND last_heartbeat >= ?)",
+						HostTypeKubernetes, HostStatusConnected, now, HostTypeKubernetes, since.UTC(), cutoff,
+					)
+				} else {
+					query = query.Where(
+						"NOT ((host_type = ? AND status = ? AND (k8s_credential_expires_at IS NULL OR k8s_credential_expires_at > ?)) OR (host_type <> ? AND last_heartbeat IS NOT NULL AND last_heartbeat > ? AND last_heartbeat >= ?))",
+						HostTypeKubernetes, HostStatusConnected, now, HostTypeKubernetes, since.UTC(), cutoff,
+					)
+				}
+			} else {
+				if *filter.IsOnline {
+					query = query.Where(
+						"(host_type = ? AND status = ? AND (k8s_credential_expires_at IS NULL OR k8s_credential_expires_at > ?)) OR (host_type <> ? AND last_heartbeat IS NOT NULL AND last_heartbeat >= ?)",
+						HostTypeKubernetes, HostStatusConnected, now, HostTypeKubernetes, cutoff,
+					)
+				} else {
+					query = query.Where(
+						"NOT ((host_type = ? AND status = ? AND (k8s_credential_expires_at IS NULL OR k8s_credential_expires_at > ?)) OR (host_type <> ? AND last_heartbeat IS NOT NULL AND last_heartbeat >= ?))",
+						HostTypeKubernetes, HostStatusConnected, now, HostTypeKubernetes, cutoff,
+					)
+				}
+			}
+		}
 	}
 
 	var total int64
 	if err := query.Count(&total).Error; err != nil {
 		return nil, 0, err
+	}
+	if total == 0 {
+		return []*Host{}, 0, nil
 	}
 
 	if filter != nil && filter.PageSize > 0 {
@@ -178,16 +229,6 @@ func (r *Repository) List(ctx context.Context, filter *HostFilter, heartbeatTime
 	var hosts []*Host
 	if err := query.Order("created_at DESC").Find(&hosts).Error; err != nil {
 		return nil, 0, err
-	}
-
-	if filter != nil && filter.IsOnline != nil {
-		filteredHosts := make([]*Host, 0)
-		for _, h := range hosts {
-			if h.IsOnlineWithSince(heartbeatTimeout, since) == *filter.IsOnline {
-				filteredHosts = append(filteredHosts, h)
-			}
-		}
-		hosts = filteredHosts
 	}
 
 	return hosts, total, nil
@@ -227,7 +268,23 @@ func (r *Repository) Update(ctx context.Context, host *Host) error {
 		}
 	}
 
-	return r.db.WithContext(ctx).Save(host).Error
+	return r.db.WithContext(ctx).
+		Omit("last_heartbeat", "cpu_usage", "memory_usage", "disk_usage", "agent_status", "agent_id", "agent_version", "timezone").
+		Save(host).Error
+}
+
+func (r *Repository) UpdateFields(ctx context.Context, id uint, updates map[string]interface{}) error {
+	if len(updates) == 0 {
+		return nil
+	}
+	result := r.db.WithContext(ctx).Model(&Host{}).Where("id = ?", id).Updates(updates)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return ErrHostNotFound
+	}
+	return nil
 }
 
 func (r *Repository) Delete(ctx context.Context, id uint) error {
@@ -268,7 +325,7 @@ func (r *Repository) UpdateAgentStatus(ctx context.Context, id uint, status Agen
 }
 
 func (r *Repository) UpdateHeartbeat(ctx context.Context, id uint, cpuUsage, memoryUsage, diskUsage float64, timezone string) error {
-	now := time.Now()
+	now := time.Now().UTC()
 	updates := map[string]interface{}{
 		"last_heartbeat": now,
 		"cpu_usage":      cpuUsage,
@@ -279,6 +336,29 @@ func (r *Repository) UpdateHeartbeat(ctx context.Context, id uint, cpuUsage, mem
 		updates["timezone"] = tz
 	}
 	result := r.db.WithContext(ctx).Model(&Host{}).Where("id = ?", id).Updates(updates)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return ErrHostNotFound
+	}
+	return nil
+}
+
+func (r *Repository) UpdateHeartbeatByAgentID(ctx context.Context, agentID string, cpuUsage, memoryUsage, diskUsage float64, timezone string) error {
+	now := time.Now().UTC()
+	updates := map[string]interface{}{
+		"last_heartbeat": now,
+		"cpu_usage":      cpuUsage,
+		"memory_usage":   memoryUsage,
+		"disk_usage":     diskUsage,
+		"agent_status":   gorm.Expr("CASE WHEN agent_status = ? THEN ? ELSE agent_status END", AgentStatusOffline, AgentStatusInstalled),
+		"status":         gorm.Expr("CASE WHEN agent_status = ? THEN ? ELSE status END", AgentStatusOffline, HostStatusConnected),
+	}
+	if tz := strings.TrimSpace(timezone); tz != "" {
+		updates["timezone"] = tz
+	}
+	result := r.db.WithContext(ctx).Model(&Host{}).Where("agent_id = ?", agentID).Updates(updates)
 	if result.Error != nil {
 		return result.Error
 	}
@@ -306,10 +386,13 @@ func (r *Repository) UpdateSystemInfo(ctx context.Context, id uint, osType, arch
 }
 
 func (r *Repository) MarkOfflineHosts(ctx context.Context, timeout time.Duration) (int64, error) {
-	cutoff := time.Now().Add(-timeout)
+	cutoff := time.Now().UTC().Add(-timeout)
 	result := r.db.WithContext(ctx).Model(&Host{}).
 		Where("agent_status = ? AND last_heartbeat < ?", AgentStatusInstalled, cutoff).
-		Update("agent_status", AgentStatusOffline)
+		Updates(map[string]interface{}{
+			"agent_status": AgentStatusOffline,
+			"status":       HostStatusOffline,
+		})
 	return result.RowsAffected, result.Error
 }
 

@@ -83,8 +83,8 @@ type UpgradePlanRecord struct {
 	Status             PlanStatus          `json:"status" gorm:"size:20;not null;index"`
 	BlockingIssueCount int                 `json:"blocking_issue_count" gorm:"default:0"`
 	Snapshot           UpgradePlanSnapshot `json:"snapshot" gorm:"type:json;not null"`
-	CreatedBy          uint                `json:"created_by"`
-	CreatedAt          time.Time           `json:"created_at" gorm:"autoCreateTime"`
+	CreatedBy          uint                `json:"created_by" gorm:"index"`
+	CreatedAt          time.Time           `json:"created_at" gorm:"autoCreateTime;index"`
 	UpdatedAt          time.Time           `json:"updated_at" gorm:"autoUpdateTime"`
 }
 
@@ -111,8 +111,8 @@ type UpgradeTask struct {
 	RollbackReason string                 `json:"rollback_reason" gorm:"type:text"`
 	StartedAt      *time.Time             `json:"started_at"`
 	CompletedAt    *time.Time             `json:"completed_at"`
-	CreatedBy      uint                   `json:"created_by"`
-	CreatedAt      time.Time              `json:"created_at" gorm:"autoCreateTime"`
+	CreatedBy      uint                   `json:"created_by" gorm:"index"`
+	CreatedAt      time.Time              `json:"created_at" gorm:"autoCreateTime;index"`
 	UpdatedAt      time.Time              `json:"updated_at" gorm:"autoUpdateTime"`
 	Plan           UpgradePlanRecord      `json:"plan" gorm:"foreignKey:PlanID"`
 	Steps          []UpgradeTaskStep      `json:"steps" gorm:"foreignKey:TaskID"`
@@ -129,9 +129,9 @@ func (UpgradeTask) TableName() string {
 // UpgradeTaskStep persists a task step.
 type UpgradeTaskStep struct {
 	ID          uint            `json:"id" gorm:"primaryKey;autoIncrement"`
-	TaskID      uint            `json:"task_id" gorm:"index;not null;uniqueIndex:idx_st_upgrade_task_step_code"`
+	TaskID      uint            `json:"task_id" gorm:"not null;uniqueIndex:idx_st_upgrade_task_step_code;index:idx_st_upgrade_steps_task_seq,priority:1"`
 	Code        StepCode        `json:"code" gorm:"size:64;not null;uniqueIndex:idx_st_upgrade_task_step_code"`
-	Sequence    int             `json:"sequence" gorm:"not null;index"`
+	Sequence    int             `json:"sequence" gorm:"not null;index:idx_st_upgrade_steps_task_seq,priority:2"`
 	Status      ExecutionStatus `json:"status" gorm:"size:32;not null;index"`
 	Message     string          `json:"message" gorm:"type:text"`
 	Error       string          `json:"error" gorm:"type:text"`
@@ -152,7 +152,7 @@ func (UpgradeTaskStep) TableName() string {
 // UpgradeNodeExecution persists node-level execution state.
 type UpgradeNodeExecution struct {
 	ID               uint            `json:"id" gorm:"primaryKey;autoIncrement"`
-	TaskID           uint            `json:"task_id" gorm:"index;not null;uniqueIndex:idx_st_upgrade_task_node_scope"`
+	TaskID           uint            `json:"task_id" gorm:"not null;uniqueIndex:idx_st_upgrade_task_node_scope"`
 	TaskStepID       *uint           `json:"task_step_id" gorm:"index"`
 	ClusterNodeID    uint            `json:"cluster_node_id" gorm:"index"`
 	HostID           uint            `json:"host_id" gorm:"index;not null;uniqueIndex:idx_st_upgrade_task_node_scope"`
@@ -183,7 +183,7 @@ func (UpgradeNodeExecution) TableName() string {
 // UpgradeStepLog persists step and node logs.
 type UpgradeStepLog struct {
 	ID              uint         `json:"id" gorm:"primaryKey;autoIncrement"`
-	TaskID          uint         `json:"task_id" gorm:"index;index:idx_upgrade_step_logs_task_created,priority:1;not null"`
+	TaskID          uint         `json:"task_id" gorm:"index:idx_upgrade_step_logs_task_created,priority:1;not null"`
 	TaskStepID      *uint        `json:"task_step_id" gorm:"index"`
 	NodeExecutionID *uint        `json:"node_execution_id" gorm:"index"`
 	StepCode        StepCode     `json:"step_code" gorm:"size:64;index"`

@@ -20,8 +20,10 @@ package monitoring
 import (
 	"context"
 	"errors"
+	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/LeonYoah/stx/internal/pkg/timex"
 )
@@ -39,52 +41,109 @@ func (r *Repository) GetAlertStateBySourceKey(ctx context.Context, sourceKey str
 	return &state, nil
 }
 
-// ListAlertStatesBySourceKeys returns unified alert states mapped by source_key.
-// ListAlertStatesBySourceKeys 根据 source_key 列表返回统一告警状态映射。
 func (r *Repository) ListAlertStatesBySourceKeys(ctx context.Context, sourceKeys []string) (map[string]*AlertState, error) {
 	result := make(map[string]*AlertState)
 	if len(sourceKeys) == 0 {
 		return result, nil
 	}
 
-	var states []*AlertState
-	if err := r.db.WithContext(ctx).
-		Where("source_key IN ?", sourceKeys).
-		Find(&states).Error; err != nil {
-		return nil, err
-	}
-
-	for _, state := range states {
-		if state == nil {
-			continue
+	for start := 0; start < len(sourceKeys); start += 500 {
+		end := start + 500
+		if end > len(sourceKeys) {
+			end = len(sourceKeys)
 		}
-		result[state.SourceKey] = state
+		var states []*AlertState
+		if err := r.db.WithContext(ctx).
+			Where("source_key IN ?", sourceKeys[start:end]).
+			Find(&states).Error; err != nil {
+			return nil, err
+		}
+		for _, state := range states {
+			if state == nil {
+				continue
+			}
+			result[state.SourceKey] = state
+		}
 	}
 	return result, nil
 }
 
-// SaveAlertState creates or updates one unified alert state.
-// SaveAlertState 创建或更新一条统一告警状态。
 func (r *Repository) SaveAlertState(ctx context.Context, state *AlertState) error {
 	if state == nil {
 		return nil
 	}
-	return r.db.WithContext(ctx).
-		Where("source_key = ?", state.SourceKey).
-		Assign(map[string]interface{}{
-			"source_type":     state.SourceType,
-			"cluster_id":      state.ClusterID,
-			"handling_status": state.HandlingStatus,
-			"acknowledged_by": state.AcknowledgedBy,
-			"acknowledged_at": state.AcknowledgedAt,
-			"silenced_by":     state.SilencedBy,
-			"silenced_until":  state.SilencedUntil,
-			"closed_by":       state.ClosedBy,
-			"closed_at":       state.ClosedAt,
-			"note":            state.Note,
-			"updated_at":      timex.Now(),
-		}).
-		FirstOrCreate(&AlertState{SourceKey: state.SourceKey}).Error
+	row := *state
+	row.UpdatedAt = timex.Now()
+	return r.db.WithContext(ctx).Clauses(clause.OnConflict{
+		Columns: []clause.Column{{Name: "source_key"}},
+		DoUpdates: clause.Assignments(map[string]interface{}{
+			"source_type":     row.SourceType,
+			"cluster_id":      row.ClusterID,
+			"handling_status": row.HandlingStatus,
+			"acknowledged_by": row.AcknowledgedBy,
+			"acknowledged_at": row.AcknowledgedAt,
+			"silenced_by":     row.SilencedBy,
+			"silenced_until":  row.SilencedUntil,
+			"closed_by":       row.ClosedBy,
+			"closed_at":       row.ClosedAt,
+			"note":            row.Note,
+			"updated_at":      row.UpdatedAt,
+		}),
+	}).Create(&row).Error
+}
+
+func (r *Repository) GetLatestClosedJobAlertTimesByTaskIDs(ctx context.Context, clusterID uint, ruleKey string, taskIDs []uint) (map[uint]time.Time, error) {
+	out := make(map[uint]time.Time)
+	if len(taskIDs) == 0 {
+		return out, nil
+	}
+	type epRow struct {
+		ID     uint
+		TaskID uint
+	}
+	epQuery := r.db.WithContext(ctx).Model(&SyncAlertEpisode{}).
+		Select("id, task_id").
+		Where("scope = ? AND rule_key = ? AND task_id IN ?", SyncAlertEpisodeScopeTask, ruleKey, taskIDs)
+	if clusterID > 0 {
+		epQuery = epQuery.Where("cluster_id = ?", clusterID)
+	}
+	var episodes []epRow
+	if err := epQuery.Scan(&episodes).Error; err != nil {
+		return nil, err
+	}
+	if len(episodes) == 0 {
+		return out, nil
+	}
+	sourceKeys := make([]string, 0, len(episodes))
+	taskBySourceKey := make(map[string]uint, len(episodes))
+	for _, ep := range episodes {
+		key := buildSyncAlertSourceKey(ep.ID)
+		sourceKeys = append(sourceKeys, key)
+		taskBySourceKey[key] = ep.TaskID
+	}
+	for start := 0; start < len(sourceKeys); start += 500 {
+		end := start + 500
+		if end > len(sourceKeys) {
+			end = len(sourceKeys)
+		}
+		var states []AlertState
+		if err := r.db.WithContext(ctx).
+			Select("source_key", "closed_at").
+			Where("source_key IN ? AND handling_status = ? AND closed_at IS NOT NULL", sourceKeys[start:end], AlertHandlingStatusClosed).
+			Find(&states).Error; err != nil {
+			return nil, err
+		}
+		for _, st := range states {
+			if st.ClosedAt == nil {
+				continue
+			}
+			taskID := taskBySourceKey[st.SourceKey]
+			if until, ok := out[taskID]; !ok || st.ClosedAt.After(until) {
+				out[taskID] = *st.ClosedAt
+			}
+		}
+	}
+	return out, nil
 }
 
 // GetRemoteAlertByFingerprintAndStartsAt returns one remote alert record by unique key.

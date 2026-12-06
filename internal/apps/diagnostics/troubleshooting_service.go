@@ -22,15 +22,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/LeonYoah/stx/internal/pkg/locale"
 	"strconv"
 	"strings"
+	"sync"
+
+	"github.com/LeonYoah/stx/internal/pkg/locale"
 )
 
-// TroubleshootingService 负责排障经验记忆库的业务逻辑与数据转换
-// TroubleshootingService manages business logic and model translation for troubleshooting memories
 type TroubleshootingService struct {
-	repo *TroubleshootingRepository
+	repo     *TroubleshootingRepository
+	seedOnce sync.Once
 }
 
 // NewTroubleshootingService 创建排障经验服务实例
@@ -89,12 +90,10 @@ func (s *TroubleshootingService) ToItem(m *TroubleshootingMemory) *Troubleshooti
 	}
 }
 
-// ListMemories 查询排障经验列表
-// ListMemories queries troubleshooting memories matching given filter
 func (s *TroubleshootingService) ListMemories(ctx context.Context, query *TroubleshootingMemoryQuery) ([]*TroubleshootingMemoryItem, int64, error) {
-	// 尝试自动播种经典官方案例
-	// Attempt seeding preset cases if database table is currently empty
-	_ = s.repo.SeedPresetMemories(ctx)
+	s.seedOnce.Do(func() {
+		_ = s.repo.SeedPresetMemories(ctx)
+	})
 
 	records, total, err := s.repo.List(ctx, query)
 	if err != nil {

@@ -63,7 +63,8 @@ func (h *Handler) CreateUser(c *gin.Context) {
 		h.writeExistingUser(c, item, true)
 		return
 	}
-	if _, err := auth.FindByUsername(db.DB(c.Request.Context()), req.Username); err == nil {
+	database := db.GetDB(c.Request.Context())
+	if _, err := auth.FindByUsername(database, req.Username); err == nil {
 		runErr := fmt.Errorf("用户名已存在")
 		h.finish(c, item, "", runErr)
 		c.JSON(http.StatusBadRequest, admin.CreateUserResponse{ErrorMsg: runErr.Error()})
@@ -75,7 +76,7 @@ func (h *Handler) CreateUser(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, admin.CreateUserResponse{ErrorMsg: err.Error()})
 		return
 	}
-	if err := user.Create(db.DB(c.Request.Context())); err != nil {
+	if err := user.Create(database); err != nil {
 		h.finish(c, item, "", err)
 		c.JSON(http.StatusInternalServerError, admin.CreateUserResponse{ErrorMsg: err.Error()})
 		return
@@ -128,7 +129,8 @@ func (h *Handler) UpdateUser(c *gin.Context) {
 		h.writeExistingUser(c, item, false)
 		return
 	}
-	user, err := auth.FindByID(db.DB(c.Request.Context()), userID)
+	database := db.GetDB(c.Request.Context())
+	user, err := auth.FindByID(database, userID)
 	if err != nil {
 		h.finish(c, item, "", err)
 		c.JSON(http.StatusNotFound, admin.UpdateUserResponse{ErrorMsg: "用户不存在"})
@@ -156,13 +158,13 @@ func (h *Handler) UpdateUser(c *gin.Context) {
 		updates["password_hash"] = user.PasswordHash
 	}
 	if len(updates) > 0 {
-		if err := db.DB(c.Request.Context()).Model(user).Updates(updates).Error; err != nil {
+		if err := database.Model(user).Updates(updates).Error; err != nil {
 			h.finish(c, item, "", err)
 			c.JSON(http.StatusInternalServerError, admin.UpdateUserResponse{ErrorMsg: err.Error()})
 			return
 		}
 	}
-	user, err = auth.FindByID(db.DB(c.Request.Context()), userID)
+	user, err = auth.FindByID(database, userID)
 	if err != nil {
 		h.finish(c, item, "", err)
 		c.JSON(http.StatusInternalServerError, admin.UpdateUserResponse{ErrorMsg: err.Error()})
@@ -210,13 +212,14 @@ func (h *Handler) DeleteUser(c *gin.Context) {
 		c.JSON(http.StatusOK, admin.DeleteUserResponse{})
 		return
 	}
-	user, err := auth.FindByID(db.DB(c.Request.Context()), userID)
+	database := db.GetDB(c.Request.Context())
+	user, err := auth.FindByID(database, userID)
 	if err != nil {
 		h.finish(c, item, "", err)
 		c.JSON(http.StatusNotFound, admin.DeleteUserResponse{ErrorMsg: "用户不存在"})
 		return
 	}
-	if err := db.DB(c.Request.Context()).Delete(user).Error; err != nil {
+	if err := auth.DeleteUserCascade(db.GetDB(c.Request.Context()), user); err != nil {
 		h.finish(c, item, "", err)
 		c.JSON(http.StatusInternalServerError, admin.DeleteUserResponse{ErrorMsg: err.Error()})
 		return

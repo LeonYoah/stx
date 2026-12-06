@@ -72,17 +72,17 @@ type Host struct {
 	DiskUsage   float64    `json:"disk_usage" gorm:"type:decimal(5,2)"`
 	LastCheck   *time.Time `json:"last_check"`
 
-	IPAddress     string      `json:"ip_address" gorm:"size:45"`
+	IPAddress     string      `json:"ip_address" gorm:"size:45;index"`
 	SSHPort       int         `json:"ssh_port" gorm:"default:22"`
 	AgentID       string      `json:"agent_id" gorm:"size:100;index"`
-	AgentStatus   AgentStatus `json:"agent_status" gorm:"size:20;default:not_installed;index"`
+	AgentStatus   AgentStatus `json:"agent_status" gorm:"size:20;default:not_installed;index:idx_hosts_agent_status_hb,priority:1"`
 	AgentVersion  string      `json:"agent_version" gorm:"size:20"`
 	OSType        string      `json:"os_type" gorm:"size:20"`
 	Arch          string      `json:"arch" gorm:"size:20"`
 	CPUCores      int         `json:"cpu_cores"`
 	TotalMemory   int64       `json:"total_memory"`
 	TotalDisk     int64       `json:"total_disk"`
-	LastHeartbeat *time.Time  `json:"last_heartbeat"`
+	LastHeartbeat *time.Time  `json:"last_heartbeat" gorm:"index:idx_hosts_agent_status_hb,priority:2"`
 	Timezone      string      `json:"timezone" gorm:"size:64"`
 
 	DockerAPIURL     string `json:"docker_api_url" gorm:"size:255"`
@@ -103,7 +103,7 @@ type Host struct {
 	K8sPermissionMode        string     `json:"k8s_permission_mode" gorm:"size:20"`
 	K8sCredentialExpiresAt   *time.Time `json:"k8s_credential_expires_at"`
 
-	CreatedAt time.Time `json:"created_at" gorm:"autoCreateTime"`
+	CreatedAt time.Time `json:"created_at" gorm:"autoCreateTime;index"`
 	UpdatedAt time.Time `json:"updated_at" gorm:"autoUpdateTime"`
 	CreatedBy uint      `json:"created_by"`
 }

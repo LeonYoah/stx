@@ -61,7 +61,7 @@ const (
 type Execution struct {
 	ID          uint64    `json:"-" gorm:"primaryKey;autoIncrement"`
 	ExecutionID string    `json:"execution_id" gorm:"size:36;uniqueIndex;not null"`
-	OperationID string    `json:"operation_id" gorm:"size:160;not null;index;uniqueIndex:idx_execution_idempotency"`
+	OperationID string    `json:"operation_id" gorm:"size:160;not null;uniqueIndex:idx_execution_idempotency"`
 	OwnerUserID uint64    `json:"owner_user_id" gorm:"not null;index;uniqueIndex:idx_execution_idempotency"`
 	ActorType   ActorType `json:"actor_type" gorm:"size:16;not null"`
 	Module      string    `json:"module" gorm:"size:64;not null;index"`
@@ -85,7 +85,7 @@ type Execution struct {
 	IdempotencyKeyHash *string    `json:"-" gorm:"size:64;uniqueIndex:idx_execution_idempotency"`
 	RequestHash        string     `json:"-" gorm:"size:64"`
 	RiskLevel          RiskLevel  `json:"risk_level" gorm:"size:4;not null"`
-	Status             Status     `json:"status" gorm:"size:32;not null;index"`
+	Status             Status     `json:"status" gorm:"size:32;not null;index:idx_executions_status_finished,priority:1"`
 	Cancellable        bool       `json:"cancellable" gorm:"not null;default:false"`
 	CancellableReason  string     `json:"cancellable_reason,omitempty" gorm:"size:160"`
 	Progress           int        `json:"progress" gorm:"not null;default:0"`
@@ -93,7 +93,7 @@ type Execution struct {
 	ErrorCode          string     `json:"error_code,omitempty" gorm:"size:80"`
 	ErrorMessage       string     `json:"error_message,omitempty" gorm:"type:text"`
 	StartedAt          *time.Time `json:"started_at,omitempty"`
-	FinishedAt         *time.Time `json:"finished_at,omitempty" gorm:"index"`
+	FinishedAt         *time.Time `json:"finished_at,omitempty" gorm:"index;index:idx_executions_status_finished,priority:2"`
 	CreatedAt          time.Time  `json:"created_at" gorm:"autoCreateTime;index"`
 	UpdatedAt          time.Time  `json:"updated_at" gorm:"autoUpdateTime"`
 }

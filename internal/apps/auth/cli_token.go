@@ -288,10 +288,13 @@ func AuthenticateCLIToken(database *gorm.DB, plaintext string, now time.Time) (*
 	if !user.IsActive {
 		return nil, nil, ErrUserInactive
 	}
-	if err := database.Model(&CLIToken{}).Where("id = ?", token.ID).Update("last_used_at", now).Error; err != nil {
-		return nil, nil, fmt.Errorf("auth: 更新 CLI 令牌使用时间失败: %w", err)
+	if token.LastUsedAt == nil || now.Sub(*token.LastUsedAt) >= time.Minute || now.Before(*token.LastUsedAt) {
+		if err := database.Model(&CLIToken{}).Where("id = ?", token.ID).Update("last_used_at", now.UTC()).Error; err != nil {
+			return nil, nil, fmt.Errorf("auth: 更新 CLI 令牌使用时间失败: %w", err)
+		}
+		usedAt := now
+		token.LastUsedAt = &usedAt
 	}
-	token.LastUsedAt = &now
 	return &token, user, nil
 }
 
@@ -383,16 +386,27 @@ func ListCLITokens(database *gorm.DB, filter CLITokenFilter, now time.Time) ([]C
 		Joins("LEFT JOIN auth_users AS u ON u.id = t.user_id")
 	base = applyCLITokenMetadataFilter(base, filter)
 
-	counts, err := countCLITokens(base, now)
+	counts, err := countCLITokens(base, now.UTC())
 	if err != nil {
 		return nil, 0, CLITokenCounts{}, err
 	}
 
-	listQuery := applyCLITokenStatusFilter(base.Session(&gorm.Session{}), filter.Status, now)
 	var total int64
-	if err := listQuery.Session(&gorm.Session{}).Count(&total).Error; err != nil {
-		return nil, 0, CLITokenCounts{}, fmt.Errorf("auth: 统计 CLI 令牌失败: %w", err)
+	switch strings.ToLower(strings.TrimSpace(filter.Status)) {
+	case CLITokenStatusRevoked:
+		total = counts.Revoked
+	case CLITokenStatusExpired:
+		total = counts.Expired
+	case CLITokenStatusActive:
+		total = counts.Active
+	default:
+		total = counts.Total
 	}
+	if total == 0 {
+		return []CLITokenInfo{}, 0, counts, nil
+	}
+
+	listQuery := applyCLITokenStatusFilter(base.Session(&gorm.Session{}), filter.Status, now.UTC())
 
 	var rows []cliTokenListRow
 	offset := (filter.Page - 1) * filter.PageSize
@@ -425,31 +439,33 @@ func applyCLITokenMetadataFilter(query *gorm.DB, filter CLITokenFilter) *gorm.DB
 }
 
 func applyCLITokenStatusFilter(query *gorm.DB, status string, now time.Time) *gorm.DB {
+	bound := now.UTC()
 	switch strings.ToLower(strings.TrimSpace(status)) {
 	case CLITokenStatusRevoked:
 		return query.Where("t.revoked_at IS NOT NULL")
 	case CLITokenStatusExpired:
-		return query.Where("t.revoked_at IS NULL AND t.expires_at IS NOT NULL AND t.expires_at <= ?", now)
+		return query.Where("t.revoked_at IS NULL AND t.expires_at IS NOT NULL AND t.expires_at <= ?", bound)
 	case CLITokenStatusActive:
-		return query.Where("t.revoked_at IS NULL AND (t.expires_at IS NULL OR t.expires_at > ?)", now)
+		return query.Where("t.revoked_at IS NULL AND (t.expires_at IS NULL OR t.expires_at > ?)", bound)
 	default:
 		return query
 	}
 }
 
 func countCLITokens(base *gorm.DB, now time.Time) (CLITokenCounts, error) {
+	bound := now.UTC()
 	var counts CLITokenCounts
-	if err := base.Session(&gorm.Session{}).Count(&counts.Total).Error; err != nil {
+	err := base.Session(&gorm.Session{}).
+		Select(
+			"COUNT(*) AS total, "+
+				"COALESCE(SUM(CASE WHEN t.revoked_at IS NULL AND (t.expires_at IS NULL OR t.expires_at > ?) THEN 1 ELSE 0 END), 0) AS active, "+
+				"COALESCE(SUM(CASE WHEN t.revoked_at IS NULL AND t.expires_at IS NOT NULL AND t.expires_at <= ? THEN 1 ELSE 0 END), 0) AS expired, "+
+				"COALESCE(SUM(CASE WHEN t.revoked_at IS NOT NULL THEN 1 ELSE 0 END), 0) AS revoked",
+			bound, bound,
+		).
+		Scan(&counts).Error
+	if err != nil {
 		return CLITokenCounts{}, fmt.Errorf("auth: 统计 CLI 令牌失败: %w", err)
-	}
-	if err := applyCLITokenStatusFilter(base.Session(&gorm.Session{}), CLITokenStatusActive, now).Count(&counts.Active).Error; err != nil {
-		return CLITokenCounts{}, fmt.Errorf("auth: 统计有效 CLI 令牌失败: %w", err)
-	}
-	if err := applyCLITokenStatusFilter(base.Session(&gorm.Session{}), CLITokenStatusExpired, now).Count(&counts.Expired).Error; err != nil {
-		return CLITokenCounts{}, fmt.Errorf("auth: 统计过期 CLI 令牌失败: %w", err)
-	}
-	if err := applyCLITokenStatusFilter(base.Session(&gorm.Session{}), CLITokenStatusRevoked, now).Count(&counts.Revoked).Error; err != nil {
-		return CLITokenCounts{}, fmt.Errorf("auth: 统计已吊销 CLI 令牌失败: %w", err)
 	}
 	return counts, nil
 }

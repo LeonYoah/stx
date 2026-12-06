@@ -52,18 +52,20 @@ func deleteInChunks(ctx context.Context, db *gorm.DB, model any, limit int, scop
 
 func deleteInChunksWithRecheck(ctx context.Context, db *gorm.DB, model any, limit int, scope func(*gorm.DB) *gorm.DB, beforeDelete func(tx *gorm.DB, ids []uint64) error, recheck bool) (int64, error) {
 	var total int64
+	var lastID uint64
 	for limit <= 0 || total < int64(limit) {
 		size := purgeChunkSize
 		if limit > 0 && int64(size) > int64(limit)-total {
 			size = int(int64(limit) - total)
 		}
 		var ids []uint64
-		if err := scope(db.WithContext(ctx).Model(model)).Order("id ASC").Limit(size).Pluck("id", &ids).Error; err != nil {
+		if err := scope(db.WithContext(ctx).Model(model)).Where("id > ?", lastID).Order("id ASC").Limit(size).Pluck("id", &ids).Error; err != nil {
 			return total, err
 		}
 		if len(ids) == 0 {
 			break
 		}
+		lastID = ids[len(ids)-1]
 		err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 			if beforeDelete != nil {
 				if err := beforeDelete(tx, ids); err != nil {
@@ -270,7 +272,7 @@ func (s *Service) purgeProcessEvents(ctx context.Context, db *gorm.DB, cutoff ti
 }
 
 func purgeExpiredConfirmations(ctx context.Context, db *gorm.DB, cutoff time.Time) (int64, error) {
-	return deleteInChunks(ctx, db, &execution.Confirmation{}, 0, func(q *gorm.DB) *gorm.DB {
+	return deleteInChunks(ctx, db, &execution.Confirmation{}, sweepDomainLimit, func(q *gorm.DB) *gorm.DB {
 		return q.Where("expires_at < ?", timex.Bound(cutoff))
 	}, nil)
 }

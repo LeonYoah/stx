@@ -124,9 +124,7 @@ func (s *Service) GetHomeJobSummary(ctx context.Context, actor executionapp.Acto
 	countFailed := func(from, to time.Time) (int64, error) {
 		f := base
 		f.Statuses, f.FinishedAfter, f.FinishedBefore = failedStatuses, &from, &to
-		f.Size = 1
-		_, n, err := s.ListJobs(ctx, &f)
-		return n, err
+		return s.repo.CountJobInstances(ctx, &f)
 	}
 	if out.Failed24h, err = countFailed(now.Add(-24*time.Hour), now.Add(time.Minute)); err != nil {
 		return nil, err

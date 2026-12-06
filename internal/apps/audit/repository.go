@@ -21,6 +21,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -222,6 +223,35 @@ func (r *Repository) UpdateCommandLogStatus(ctx context.Context, id uint, update
 	return nil
 }
 
+func (r *Repository) ApplyCommandResponse(ctx context.Context, commandID string, status CommandStatus, progress int, appendOutput, errMsg string, now time.Time) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var cmdLog CommandLog
+		if err := tx.Select("id", "output", "started_at").Where("command_id = ?", commandID).Take(&cmdLog).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrCommandLogNotFound
+			}
+			return err
+		}
+		updates := map[string]interface{}{
+			"status":   status,
+			"progress": progress,
+		}
+		if appendOutput != "" {
+			updates["output"] = AppendCommandLogOutput(cmdLog.Output, appendOutput)
+		}
+		if errMsg != "" {
+			updates["error"] = errMsg
+		}
+		if status == CommandStatusRunning && cmdLog.StartedAt == nil {
+			updates["started_at"] = now.UTC()
+		}
+		if status == CommandStatusSuccess || status == CommandStatusFailed || status == CommandStatusCancelled {
+			updates["finished_at"] = now.UTC()
+		}
+		prepareCommandLogUpdatesForWrite(updates)
+		return tx.Model(&CommandLog{}).Where("id = ?", cmdLog.ID).Updates(updates).Error
+	})
+}
 func (r *Repository) DeleteCommandLog(ctx context.Context, id uint) error {
 	result := r.db.WithContext(ctx).Delete(&CommandLog{}, id)
 	if result.Error != nil {

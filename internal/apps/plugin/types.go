@@ -195,15 +195,15 @@ type Plugin struct {
 // Note: Plugins are managed at cluster level, not host level.
 // 注意：插件在集群级别管理，而非主机级别。
 type InstalledPlugin struct {
-	ID                      uint               `gorm:"primaryKey" json:"id"`
-	ClusterID               uint               `gorm:"index;not null" json:"cluster_id"`                 // 集群 ID / Cluster ID
-	PluginName              string             `gorm:"size:100;not null;index" json:"plugin_name"`       // 插件名称 / Plugin name
-	ArtifactID              string             `gorm:"size:100" json:"artifact_id"`                      // Maven artifact ID (e.g., connector-cdc-mysql)
-	Category                PluginCategory     `gorm:"size:20;not null" json:"category"`                 // 分类 / Category
-	Version                 string             `gorm:"size:20;not null" json:"version"`                  // 版本号 / Version
-	Status                  PluginStatus       `gorm:"size:20;not null;default:installed" json:"status"` // 状态 / Status
-	InstallPath             string             `gorm:"size:255" json:"install_path"`                     // 安装路径 / Install path
-	InstalledAt             time.Time          `gorm:"not null" json:"installed_at"`                     // 安装时间 / Installed at
+	ID                      uint                      `gorm:"primaryKey" json:"id"`
+	ClusterID               uint                      `gorm:"not null;index:idx_installed_plugins_cluster_name,priority:1;index:idx_installed_plugins_cluster_installed,priority:1" json:"cluster_id"`
+	PluginName              string                    `gorm:"size:100;not null;index;index:idx_installed_plugins_cluster_name,priority:2" json:"plugin_name"`
+	ArtifactID              string                    `gorm:"size:100" json:"artifact_id"`
+	Category                PluginCategory            `gorm:"size:20;not null" json:"category"`
+	Version                 string                    `gorm:"size:20;not null" json:"version"`
+	Status                  PluginStatus              `gorm:"size:20;not null;default:installed" json:"status"`
+	InstallPath             string                    `gorm:"size:255" json:"install_path"`
+	InstalledAt             time.Time                 `gorm:"not null;index:idx_installed_plugins_cluster_installed,priority:2" json:"installed_at"`
 	UpdatedAt               time.Time          `json:"updated_at"`                                       // 更新时间 / Updated at
 	InstalledBy             uint               `json:"installed_by,omitempty"`                           // 安装者 ID / Installed by
 	SelectedProfileKeys     []string           `gorm:"-" json:"selected_profile_keys,omitempty"`         // 选中的画像 / Selected profiles
@@ -531,7 +531,7 @@ type PluginDependencyProfileItem struct {
 	ArtifactID string    `gorm:"size:128;not null;index:idx_plugin_dep_profile_item_unique,unique" json:"artifact_id"`
 	Version    string    `gorm:"size:64;not null;index:idx_plugin_dep_profile_item_unique,unique" json:"version"`
 	TargetDir  string    `gorm:"size:64;not null;index:idx_plugin_dep_profile_item_unique,unique" json:"target_dir"`
-	Required   bool      `gorm:"not null;default:true" json:"required"`
+	Required   bool      `gorm:"not null" json:"required"`
 	SourceURL  string    `gorm:"size:500" json:"source_url"`
 	Note       string    `gorm:"type:text" json:"note"`
 	CreatedAt  time.Time `json:"created_at"`

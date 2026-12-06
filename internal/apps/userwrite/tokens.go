@@ -73,7 +73,7 @@ func (h *Handler) CreateCLIToken(c *gin.Context) {
 		return
 	}
 
-	database := db.DB(c.Request.Context())
+	database := db.GetDB(c.Request.Context())
 	user, err := auth.FindByID(database, req.UserID)
 	if err != nil {
 		runErr := fmt.Errorf("用户不存在")
@@ -135,8 +135,9 @@ func (h *Handler) RevokeCLIToken(c *gin.Context) {
 		return
 	}
 
+	database := db.GetDB(c.Request.Context())
 	now := time.Now()
-	token, err := auth.RevokeCLITokenByID(db.DB(c.Request.Context()), tokenID, now)
+	token, err := auth.RevokeCLITokenByID(database, tokenID, now)
 	if err != nil {
 		h.finish(c, item, "", err)
 		status := http.StatusInternalServerError
@@ -148,7 +149,7 @@ func (h *Handler) RevokeCLIToken(c *gin.Context) {
 	}
 
 	username := ""
-	if owner, findErr := auth.FindByID(db.DB(c.Request.Context()), token.UserID); findErr == nil {
+	if owner, findErr := auth.FindByID(database, token.UserID); findErr == nil {
 		username = owner.Username
 	}
 	info := token.ToInfo(username, now)
@@ -190,13 +191,14 @@ func (h *Handler) writeExistingRevokedCLIToken(c *gin.Context, item *executionap
 		executionapp.WriteError(c, executionapp.ErrConcurrentUpdate)
 		return
 	}
-	token, err := auth.FindCLITokenByID(db.DB(c.Request.Context()), tokenID)
+	database := db.GetDB(c.Request.Context())
+	token, err := auth.FindCLITokenByID(database, tokenID)
 	if err != nil {
 		c.JSON(http.StatusNotFound, admin.RevokeCLITokenResponse{ErrorMsg: err.Error()})
 		return
 	}
 	username := ""
-	if owner, findErr := auth.FindByID(db.DB(c.Request.Context()), token.UserID); findErr == nil {
+	if owner, findErr := auth.FindByID(database, token.UserID); findErr == nil {
 		username = owner.Username
 	}
 	info := token.ToInfo(username, time.Now())
@@ -204,13 +206,14 @@ func (h *Handler) writeExistingRevokedCLIToken(c *gin.Context, item *executionap
 }
 
 func (h *Handler) writeCLITokenWithoutPlaintext(c *gin.Context, tokenID uint64) {
-	token, err := auth.FindCLITokenByID(db.DB(c.Request.Context()), tokenID)
+	database := db.GetDB(c.Request.Context())
+	token, err := auth.FindCLITokenByID(database, tokenID)
 	if err != nil {
 		c.JSON(http.StatusNotFound, admin.CreateCLITokenResponse{ErrorMsg: err.Error()})
 		return
 	}
 	username := ""
-	if owner, findErr := auth.FindByID(db.DB(c.Request.Context()), token.UserID); findErr == nil {
+	if owner, findErr := auth.FindByID(database, token.UserID); findErr == nil {
 		username = owner.Username
 	}
 	info := token.ToInfo(username, time.Now())

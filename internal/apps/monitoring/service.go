@@ -73,10 +73,19 @@ type Service struct {
 	clustersHealthCache map[uint]*ClusterHealthData
 	clustersHealthUntil map[uint]time.Time
 
-	clusterRuleCacheMu sync.Mutex
-	clusterRuleCache   map[string]*clusterRuleCacheEntry
+	clusterRuleCacheMu         sync.Mutex
+	clusterRuleCache           map[string]*clusterRuleCacheEntry
+	clusterRuleLayersCache     *clusterRuleLayers
+	clusterRuleLayersExpiresAt time.Time
 
 	platformHosts platformHostLister
+}
+
+func (s *Service) GetLatestClosedJobAlertTimesByTaskIDs(ctx context.Context, clusterID uint, ruleKey string, taskIDs []uint) (map[uint]time.Time, error) {
+	if s == nil || s.repo == nil {
+		return map[uint]time.Time{}, nil
+	}
+	return s.repo.GetLatestClosedJobAlertTimesByTaskIDs(ctx, clusterID, ruleKey, taskIDs)
 }
 
 func NewService(clusterService *cluster.Service, monitorService *monitor.Service, repo *Repository) *Service {

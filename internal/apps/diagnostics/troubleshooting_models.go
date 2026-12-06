@@ -57,7 +57,7 @@ type TroubleshootingMemory struct {
 	Author         string    `json:"author" gorm:"size:100;not null;default:'运维工程师'"`
 	IsPreset       bool      `json:"is_preset" gorm:"default:false;index"`
 	CreatedAt      time.Time `json:"created_at" gorm:"autoCreateTime;index"`
-	UpdatedAt      time.Time `json:"updated_at" gorm:"autoUpdateTime"`
+	UpdatedAt      time.Time `json:"updated_at" gorm:"autoUpdateTime;index"`
 }
 
 // TableName 指定 TroubleshootingMemory 的数据库表名

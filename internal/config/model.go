@@ -159,25 +159,23 @@ type authConfig struct {
 	BcryptCost           int    `mapstructure:"bcrypt_cost"`
 }
 
-// DatabaseConfig 数据库配置（导出供其他包使用）
 type DatabaseConfig struct {
 	Enabled         bool   `mapstructure:"enabled"`
-	Type            string `mapstructure:"type"`        // sqlite, mysql, postgres
-	SQLitePath      string `mapstructure:"sqlite_path"` // SQLite 文件路径
+	Type            string `mapstructure:"type"`
+	SQLitePath      string `mapstructure:"sqlite_path"`
 	Host            string `mapstructure:"host"`
 	Port            int    `mapstructure:"port"`
 	Username        string `mapstructure:"username"`
 	Password        string `mapstructure:"password"`
 	Database        string `mapstructure:"database"`
+	SSLMode         string `mapstructure:"ssl_mode"`
 	MaxIdleConn     int    `mapstructure:"max_idle_conn"`
 	MaxOpenConn     int    `mapstructure:"max_open_conn"`
 	ConnMaxLifetime int    `mapstructure:"conn_max_lifetime"`
-	// LegacyTimezone 升级前 MySQL DATETIME 列写入时使用的时区（旧 DSN 为 loc=Local），用于一次性迁移到 UTC；
-	// 为空时使用当前进程 time.Local。SQLite 自带偏移、PostgreSQL 为 timestamptz，均无需此项。
-	// LegacyTimezone is the zone legacy MySQL DATETIME values were written in (old DSN used loc=Local), used once to
-	// migrate them to UTC; empty means the process time.Local. SQLite stores offsets and PostgreSQL uses timestamptz.
-	LegacyTimezone string `mapstructure:"legacy_timezone"`
-	LogLevel       string `mapstructure:"log_level"`
+	ConnMaxIdleTime int    `mapstructure:"conn_max_idle_time"`
+	SlowThresholdMs int    `mapstructure:"slow_threshold_ms"`
+	LegacyTimezone  string `mapstructure:"legacy_timezone"`
+	LogLevel        string `mapstructure:"log_level"`
 }
 
 type GRPCConfig struct {

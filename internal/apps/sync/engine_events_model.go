@@ -59,12 +59,12 @@ func (EngineEventChannel) TableName() string {
 // EngineEvent is one sanitized, de-duplicated engine event (JOB_STATUS, schema change, lifecycle, CDC delay minute bucket).
 type EngineEvent struct {
 	ID            uint      `json:"id" gorm:"primaryKey;autoIncrement"`
-	ClusterID     uint      `json:"cluster_id" gorm:"not null;index:idx_sync_engine_events_cluster_time,priority:1"`
-	EngineJobID   string    `json:"engine_job_id" gorm:"size:64;index"`
-	JobInstanceID *uint     `json:"job_instance_id,omitempty" gorm:"index"`
-	EventType     string    `json:"event_type" gorm:"size:64;not null;index"`
+	ClusterID     uint      `json:"cluster_id" gorm:"not null;index:idx_sync_engine_events_cluster_time,priority:1;index:idx_sync_engine_events_cluster_engjob,priority:1;index:idx_sync_engine_events_cluster_type_time,priority:1"`
+	EngineJobID   string    `json:"engine_job_id" gorm:"size:64;index;index:idx_sync_engine_events_cluster_engjob,priority:2"`
+	JobInstanceID *uint     `json:"job_instance_id,omitempty" gorm:"index:idx_sync_engine_events_job_time,priority:1"`
+	EventType     string    `json:"event_type" gorm:"size:64;not null;index:idx_sync_engine_events_cluster_type_time,priority:2"`
 	JobStatus     string    `json:"job_status,omitempty" gorm:"size:32"`
-	EventTimeMs   int64     `json:"event_time_ms" gorm:"not null;index:idx_sync_engine_events_cluster_time,priority:2"`
+	EventTimeMs   int64     `json:"event_time_ms" gorm:"not null;index:idx_sync_engine_events_cluster_time,priority:2;index:idx_sync_engine_events_job_time,priority:2;index:idx_sync_engine_events_cluster_type_time,priority:3"`
 	Payload       JSONMap   `json:"payload" gorm:"type:json"`
 	DedupeKey     string    `json:"-" gorm:"size:64;not null;uniqueIndex"`
 	ReceivedAt    time.Time `json:"received_at" gorm:"not null;index"`

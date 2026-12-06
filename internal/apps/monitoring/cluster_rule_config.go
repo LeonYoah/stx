@@ -493,13 +493,44 @@ func (s *Service) ResolveClusterRule(ctx context.Context, ruleKey string, cluste
 	if cached := s.readClusterRuleCache(cacheKey); cached != nil {
 		return cached, nil
 	}
-	layers, err := s.loadClusterRuleLayers(ctx)
-	if err != nil {
-		return nil, err
+	layers := s.readClusterRuleLayersCache()
+	if layers == nil {
+		loaded, err := s.loadClusterRuleLayers(ctx)
+		if err != nil {
+			return nil, err
+		}
+		layers = loaded
+		s.storeClusterRuleLayersCache(layers)
 	}
 	cfg := resolveClusterRuleFromLayers(def, layers, clusterID)
 	s.storeClusterRuleCache(cacheKey, cfg)
 	return cfg, nil
+}
+
+func (s *Service) readClusterRuleLayersCache() *clusterRuleLayers {
+	if clusterRuleCacheTTL <= 0 {
+		return nil
+	}
+	s.clusterRuleCacheMu.Lock()
+	defer s.clusterRuleCacheMu.Unlock()
+	if s.clusterRuleLayersCache == nil {
+		return nil
+	}
+	if !timeNowUTC().Before(s.clusterRuleLayersExpiresAt) {
+		s.clusterRuleLayersCache = nil
+		return nil
+	}
+	return s.clusterRuleLayersCache
+}
+
+func (s *Service) storeClusterRuleLayersCache(layers *clusterRuleLayers) {
+	if clusterRuleCacheTTL <= 0 || layers == nil {
+		return
+	}
+	s.clusterRuleCacheMu.Lock()
+	defer s.clusterRuleCacheMu.Unlock()
+	s.clusterRuleLayersCache = layers
+	s.clusterRuleLayersExpiresAt = timeNowUTC().Add(clusterRuleCacheTTL)
 }
 
 func (s *Service) readClusterRuleCache(cacheKey string) *resolvedRuleConfig {
@@ -540,6 +571,8 @@ func (s *Service) invalidateClusterRuleResolution() {
 	}
 	s.clusterRuleCacheMu.Lock()
 	s.clusterRuleCache = map[string]*clusterRuleCacheEntry{}
+	s.clusterRuleLayersCache = nil
+	s.clusterRuleLayersExpiresAt = time.Time{}
 	s.clusterRuleCacheMu.Unlock()
 	if evaluator := s.metricEvaluator.Load(); evaluator != nil {
 		evaluator.RequestReload()

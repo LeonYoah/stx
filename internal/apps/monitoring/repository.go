@@ -216,19 +216,21 @@ func (r *Repository) SaveEventState(ctx context.Context, state *AlertEventState)
 	if state == nil {
 		return nil
 	}
-	return r.db.WithContext(ctx).
-		Where("event_id = ?", state.EventID).
-		Assign(map[string]interface{}{
-			"cluster_id":      state.ClusterID,
-			"status":          state.Status,
-			"acknowledged_by": state.AcknowledgedBy,
-			"acknowledged_at": state.AcknowledgedAt,
-			"silenced_by":     state.SilencedBy,
-			"silenced_until":  state.SilencedUntil,
-			"note":            state.Note,
-			"updated_at":      timex.Now(),
-		}).
-		FirstOrCreate(&AlertEventState{EventID: state.EventID}).Error
+	row := *state
+	row.UpdatedAt = timex.Now()
+	return r.db.WithContext(ctx).Clauses(clause.OnConflict{
+		Columns: []clause.Column{{Name: "event_id"}},
+		DoUpdates: clause.Assignments(map[string]interface{}{
+			"cluster_id":      row.ClusterID,
+			"status":          row.Status,
+			"acknowledged_by": row.AcknowledgedBy,
+			"acknowledged_at": row.AcknowledgedAt,
+			"silenced_by":     row.SilencedBy,
+			"silenced_until":  row.SilencedUntil,
+			"note":            row.Note,
+			"updated_at":      row.UpdatedAt,
+		}),
+	}).Create(&row).Error
 }
 
 func (r *Repository) ListEventStatesByEventIDs(ctx context.Context, eventIDs []uint) (map[uint]*AlertEventState, error) {
@@ -237,15 +239,20 @@ func (r *Repository) ListEventStatesByEventIDs(ctx context.Context, eventIDs []u
 		return result, nil
 	}
 
-	var states []*AlertEventState
-	if err := r.db.WithContext(ctx).
-		Where("event_id IN ?", eventIDs).
-		Find(&states).Error; err != nil {
-		return nil, err
-	}
-
-	for _, s := range states {
-		result[s.EventID] = s
+	for start := 0; start < len(eventIDs); start += 500 {
+		end := start + 500
+		if end > len(eventIDs) {
+			end = len(eventIDs)
+		}
+		var states []*AlertEventState
+		if err := r.db.WithContext(ctx).
+			Where("event_id IN ?", eventIDs[start:end]).
+			Find(&states).Error; err != nil {
+			return nil, err
+		}
+		for _, s := range states {
+			result[s.EventID] = s
+		}
 	}
 	return result, nil
 }
@@ -322,7 +329,7 @@ func (r *Repository) ListRemoteAlerts(ctx context.Context, filter *RemoteAlertFi
 		query = query.Where("cluster_id = ?", filter.ClusterID)
 	}
 	if filter.Status != "" {
-		query = query.Where("LOWER(status) = ?", strings.ToLower(filter.Status))
+		query = query.Where("status = ?", strings.ToLower(strings.TrimSpace(filter.Status)))
 	}
 	if filter.StartTime != nil {
 		query = query.Where("starts_at >= ?", filter.StartTime.Unix())
@@ -334,6 +341,9 @@ func (r *Repository) ListRemoteAlerts(ctx context.Context, filter *RemoteAlertFi
 	var total int64
 	if err := query.Count(&total).Error; err != nil {
 		return nil, 0, err
+	}
+	if total == 0 {
+		return []*RemoteAlertRecord{}, 0, nil
 	}
 
 	if filter.Page > 0 && filter.PageSize > 0 {
@@ -356,7 +366,7 @@ func (r *Repository) ListUnresolvedRemoteAlerts(ctx context.Context, clusterIDs 
 	err := r.db.WithContext(ctx).Model(&RemoteAlertRecord{}).
 		Select("cluster_id", "severity", "fingerprint", "starts_at").
 		Where("cluster_id IN ?", clusterIDs).
-		Where("LOWER(status) <> ?", "resolved").
+		Where("status <> ?", "resolved").
 		Find(&rows).Error
 	return rows, err
 }
@@ -369,7 +379,7 @@ func (r *Repository) ResolveStaleRemoteAlertsByFingerprint(ctx context.Context, 
 	return r.db.WithContext(ctx).Model(&RemoteAlertRecord{}).
 		Where("fingerprint = ?", fingerprint).
 		Where("starts_at <> ?", keepStartsAt).
-		Where("LOWER(status) <> ?", "resolved").
+		Where("status <> ?", "resolved").
 		Updates(map[string]interface{}{
 			"status":      "resolved",
 			"resolved_at": resolvedAt.UTC(),

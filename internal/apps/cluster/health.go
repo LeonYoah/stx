@@ -166,7 +166,7 @@ func (s *Service) evaluateClusterHealth(ctx context.Context, cluster *Cluster, s
 	}
 	if cluster.Status == ClusterStatusDeploying {
 		cluster.Status = ClusterStatusRunning
-		if err := s.repo.Update(ctx, cluster); err != nil {
+		if err := s.repo.UpdateStatus(ctx, cluster.ID, ClusterStatusRunning); err != nil {
 			statusInfo.HealthReasons = append(statusInfo.HealthReasons, locale.Pick(ctx, "状态收敛写入失败: "+err.Error(), "status convergence write failed: "+err.Error()))
 		}
 	}
@@ -586,7 +586,7 @@ func (s *Service) evaluateK8sClusterHealth(ctx context.Context, cluster *Cluster
 		cluster.Status = ClusterStatusRunning
 		statusInfo.Status = ClusterStatusRunning
 		if s.repo != nil {
-			if err := s.repo.Update(ctx, cluster); err != nil {
+			if err := s.repo.UpdateStatus(ctx, cluster.ID, ClusterStatusRunning); err != nil {
 				statusInfo.HealthReasons = append(statusInfo.HealthReasons, locale.Pick(ctx, "状态收敛写入失败: "+err.Error(), "status convergence write failed: "+err.Error()))
 			}
 		}

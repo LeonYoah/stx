@@ -21,7 +21,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"strings"
 	"sync"
 	"time"
@@ -32,6 +31,7 @@ import (
 	"github.com/LeonYoah/stx/internal/apps/monitor"
 	monitoringapp "github.com/LeonYoah/stx/internal/apps/monitoring"
 	"github.com/LeonYoah/stx/internal/db"
+	"github.com/LeonYoah/stx/internal/logger"
 	"github.com/LeonYoah/stx/internal/pkg/infra"
 	"github.com/LeonYoah/stx/internal/pkg/k8s"
 	"github.com/LeonYoah/stx/internal/pkg/timex"
@@ -54,6 +54,14 @@ type processEventReader interface {
 
 type alertInstanceReader interface {
 	ListAlertInstances(ctx context.Context, filter *monitoringapp.AlertInstanceFilter) (*monitoringapp.AlertInstanceListData, error)
+}
+
+type batchHostReader interface {
+	GetHostsByIDs(ctx context.Context, ids []uint) (map[uint]*cluster.HostInfo, error)
+}
+
+type batchClusterReader interface {
+	GetByIDs(ctx context.Context, ids []uint) (map[uint]*cluster.Cluster, error)
 }
 
 type hostReader interface {
@@ -134,7 +142,7 @@ func NewService(clusterService *cluster.Service, monitorService *monitor.Service
 	var repo *Repository
 	var configRepo *appconfig.Repository
 	if db.IsDatabaseInitialized() {
-		database := db.DB(context.Background())
+		database := db.GetDB(context.Background())
 		repo = NewRepository(database)
 		configRepo = appconfig.NewRepository(database)
 	}
@@ -144,7 +152,7 @@ func NewService(clusterService *cluster.Service, monitorService *monitor.Service
 func NewServiceWithRepository(repo *Repository, clusterService clusterReader, monitorService processEventReader, monitoringService alertInstanceReader) *Service {
 	var configRepo *appconfig.Repository
 	if db.IsDatabaseInitialized() {
-		configRepo = appconfig.NewRepository(db.DB(context.Background()))
+		configRepo = appconfig.NewRepository(db.GetDB(context.Background()))
 	}
 	return newDiagnosticsService(repo, configRepo, clusterService, monitorService, monitoringService)
 }
@@ -376,58 +384,23 @@ func (s *Service) IngestSeatunnelError(ctx context.Context, req *IngestSeatunnel
 			})
 		}
 
-		group, err := tx.GetErrorGroupByFingerprint(ctx, fingerprint)
+		group, err := tx.UpsertErrorGroupOccurrence(ctx, &SeatunnelErrorGroup{
+			Fingerprint:        fingerprint,
+			FingerprintVersion: DefaultFingerprintVersion,
+			Title:              title,
+			ExceptionClass:     exceptionClass,
+			NormalizedText:     normalized,
+			SampleMessage:      req.Message,
+			SampleEvidence:     req.Evidence,
+			OccurrenceCount:    1,
+			FirstSeenAt:        req.OccurredAt,
+			LastSeenAt:         req.OccurredAt,
+			LastClusterID:      req.ClusterID,
+			LastNodeID:         req.NodeID,
+			LastHostID:         req.HostID,
+		})
 		if err != nil {
-			if !errors.Is(err, ErrSeatunnelErrorGroupNotFound) {
-				return err
-			}
-			group = &SeatunnelErrorGroup{
-				Fingerprint:        fingerprint,
-				FingerprintVersion: DefaultFingerprintVersion,
-				Title:              title,
-				ExceptionClass:     exceptionClass,
-				NormalizedText:     normalized,
-				SampleMessage:      req.Message,
-				SampleEvidence:     req.Evidence,
-				OccurrenceCount:    1,
-				FirstSeenAt:        req.OccurredAt,
-				LastSeenAt:         req.OccurredAt,
-				LastClusterID:      req.ClusterID,
-				LastNodeID:         req.NodeID,
-				LastHostID:         req.HostID,
-			}
-			if err := tx.CreateErrorGroup(ctx, group); err != nil {
-				return err
-			}
-		} else {
-			if group.FirstSeenAt.IsZero() || req.OccurredAt.Before(group.FirstSeenAt) {
-				group.FirstSeenAt = req.OccurredAt
-			}
-			if group.LastSeenAt.IsZero() || req.OccurredAt.After(group.LastSeenAt) {
-				group.LastSeenAt = req.OccurredAt
-			}
-			group.OccurrenceCount++
-			if title != "" {
-				group.Title = title
-			}
-			if exceptionClass != "" {
-				group.ExceptionClass = exceptionClass
-			}
-			if normalized != "" {
-				group.NormalizedText = normalized
-			}
-			if req.Message != "" {
-				group.SampleMessage = req.Message
-			}
-			if req.Evidence != "" {
-				group.SampleEvidence = req.Evidence
-			}
-			group.LastClusterID = req.ClusterID
-			group.LastNodeID = req.NodeID
-			group.LastHostID = req.HostID
-			if err := tx.UpdateErrorGroup(ctx, group); err != nil {
-				return err
-			}
+			return err
 		}
 
 		event := &SeatunnelErrorEvent{
@@ -476,11 +449,12 @@ func (s *Service) IngestSeatunnelError(ctx context.Context, req *IngestSeatunnel
 		msg := req.Message
 		occurredAt := req.OccurredAt
 		go func() {
-			if err := s.policyChecker.CheckJavaErrorTrigger(context.Background(), clusterID, ec, msg); err != nil {
-				log.Printf("[DiagnosticsAutoPolicy] auto-policy check failed: cluster_id=%d err=%v", clusterID, err)
+			bgCtx := context.Background()
+			if err := s.policyChecker.CheckJavaErrorTrigger(bgCtx, clusterID, ec, msg); err != nil {
+				logger.WarnF(bgCtx, "[DiagnosticsAutoPolicy] auto-policy check failed: cluster_id=%d err=%v", clusterID, err)
 			}
-			if err := s.policyChecker.CheckErrorSpikePolicies(context.Background(), clusterID, occurredAt); err != nil {
-				log.Printf("[DiagnosticsAutoPolicy] error-spike check failed: cluster_id=%d err=%v", clusterID, err)
+			if err := s.policyChecker.CheckErrorSpikePolicies(bgCtx, clusterID, occurredAt); err != nil {
+				logger.WarnF(bgCtx, "[DiagnosticsAutoPolicy] error-spike check failed: cluster_id=%d err=%v", clusterID, err)
 			}
 		}()
 	}
@@ -510,6 +484,9 @@ func (s *Service) ListSeatunnelErrorGroups(ctx context.Context, filter *Seatunne
 	items := make([]*SeatunnelErrorGroupInfo, 0, len(groups))
 	displays := s.resolveDiagnosticHostDisplayBatch(ctx, hostIDsOfGroups(groups))
 	for _, group := range groups {
+		if group == nil {
+			continue
+		}
 		items = append(items, group.ToInfo(displays[group.LastHostID]))
 	}
 	return &SeatunnelErrorGroupsData{Items: items, Total: total, Page: page, PageSize: pageSize}, nil
@@ -530,6 +507,9 @@ func (s *Service) ListSeatunnelErrorEvents(ctx context.Context, filter *Seatunne
 	items := make([]*SeatunnelErrorEventInfo, 0, len(events))
 	displays := s.resolveDiagnosticHostDisplayBatch(ctx, hostIDsOfEvents(events))
 	for _, event := range events {
+		if event == nil {
+			continue
+		}
 		items = append(items, event.ToInfo(displays[event.HostID]))
 	}
 	return &SeatunnelErrorEventsData{Items: items, Total: total, Page: page, PageSize: pageSize}, nil
@@ -550,23 +530,103 @@ func (s *Service) GetSeatunnelErrorGroupDetail(ctx context.Context, filter *Seat
 	if err != nil {
 		return nil, err
 	}
+	hostIDs := make([]uint, 0, len(events)+1)
+	if group != nil && group.LastHostID > 0 {
+		hostIDs = append(hostIDs, group.LastHostID)
+	}
+	for _, event := range events {
+		if event != nil && event.HostID > 0 {
+			hostIDs = append(hostIDs, event.HostID)
+		}
+	}
+	hostDisplays := s.resolveDiagnosticHostDisplayMap(ctx, hostIDs)
 	items := make([]*SeatunnelErrorEventInfo, 0, len(events))
 	for _, event := range events {
-		items = append(items, s.buildSeatunnelErrorEventInfo(ctx, event))
+		if event == nil {
+			continue
+		}
+		items = append(items, event.ToInfo(hostDisplays[event.HostID]))
 	}
-	groupInfo := s.buildSeatunnelErrorGroupInfo(ctx, group)
+	var groupInfo *SeatunnelErrorGroupInfo
+	if group != nil {
+		groupInfo = group.ToInfo(hostDisplays[group.LastHostID])
+	}
 	if groupInfo != nil && len(events) > 0 {
 		latestEvent := events[0]
 		groupInfo.LastClusterID = latestEvent.ClusterID
 		groupInfo.LastNodeID = latestEvent.NodeID
 		groupInfo.LastHostID = latestEvent.HostID
 		groupInfo.LastSeenAt = latestEvent.OccurredAt
-		if display := s.resolveDiagnosticHostDisplayContext(ctx, latestEvent.HostID); display != nil {
+		if display := hostDisplays[latestEvent.HostID]; display != nil {
 			groupInfo.LastHostName = display.HostName
 			groupInfo.LastHostIP = display.HostIP
 		}
 	}
 	return &SeatunnelErrorGroupDetailData{Group: groupInfo, Events: items}, nil
+}
+
+func (s *Service) resolveDiagnosticHostDisplayMap(ctx context.Context, hostIDs []uint) map[uint]*DiagnosticHostDisplayContext {
+	out := make(map[uint]*DiagnosticHostDisplayContext)
+	if s == nil || s.hostService == nil || len(hostIDs) == 0 {
+		return out
+	}
+	if batch, ok := s.hostService.(batchHostReader); ok {
+		hosts, err := batch.GetHostsByIDs(ctx, hostIDs)
+		if err == nil {
+			for id, hostInfo := range hosts {
+				if hostInfo == nil {
+					continue
+				}
+				out[id] = &DiagnosticHostDisplayContext{
+					HostName: strings.TrimSpace(hostInfo.Name),
+					HostIP:   strings.TrimSpace(hostInfo.IPAddress),
+				}
+			}
+			return out
+		}
+	}
+	for _, id := range hostIDs {
+		if id == 0 {
+			continue
+		}
+		if _, seen := out[id]; seen {
+			continue
+		}
+		out[id] = s.resolveDiagnosticHostDisplayContext(ctx, id)
+	}
+	return out
+}
+
+func (s *Service) resolveClusterNamesMap(ctx context.Context, clusterIDs []uint) map[uint]string {
+	out := make(map[uint]string)
+	if s == nil || s.clusterService == nil || len(clusterIDs) == 0 {
+		return out
+	}
+	if batch, ok := s.clusterService.(batchClusterReader); ok {
+		clusters, err := batch.GetByIDs(ctx, clusterIDs)
+		if err == nil {
+			for id, c := range clusters {
+				if c != nil {
+					out[id] = c.Name
+				}
+			}
+			return out
+		}
+	}
+	seen := make(map[uint]struct{}, len(clusterIDs))
+	for _, id := range clusterIDs {
+		if id == 0 {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		if c, err := s.clusterService.Get(ctx, id); err == nil && c != nil {
+			out[id] = c.Name
+		}
+	}
+	return out
 }
 
 func (s *Service) buildSeatunnelErrorGroupInfo(ctx context.Context, group *SeatunnelErrorGroup) *SeatunnelErrorGroupInfo {

@@ -24,8 +24,8 @@ import (
 type MonitorConfig struct {
 	ID              uint       `json:"id" gorm:"primaryKey;autoIncrement"`
 	ClusterID       uint       `json:"cluster_id" gorm:"uniqueIndex;not null"`
-	AutoMonitor     bool       `json:"auto_monitor" gorm:"default:true"`
-	AutoRestart     bool       `json:"auto_restart" gorm:"default:true"`
+	AutoMonitor     bool       `json:"auto_monitor" gorm:"not null"`
+	AutoRestart     bool       `json:"auto_restart" gorm:"not null"`
 	MonitorInterval int        `json:"monitor_interval" gorm:"default:5"`
 	RestartDelay    int        `json:"restart_delay" gorm:"default:10"`
 	MaxRestarts     int        `json:"max_restarts" gorm:"default:3"`
@@ -66,16 +66,16 @@ const (
 
 type ProcessEvent struct {
 	ID          uint             `json:"id" gorm:"primaryKey;autoIncrement"`
-	ClusterID   uint             `json:"cluster_id" gorm:"index"`
-	NodeID      uint             `json:"node_id" gorm:"index;index:idx_process_events_node_type_created,priority:1"`
+	ClusterID   uint             `json:"cluster_id" gorm:"index:idx_process_events_cluster_type_created,priority:1;index:idx_process_events_cluster_created,priority:1"`
+	NodeID      uint             `json:"node_id" gorm:"index:idx_process_events_node_type_created,priority:1;index:idx_process_events_node_created,priority:1"`
 	HostID      uint             `json:"host_id" gorm:"index"`
-	EventType   ProcessEventType `json:"event_type" gorm:"size:30;index;index:idx_process_events_node_type_created,priority:2"`
+	EventType   ProcessEventType `json:"event_type" gorm:"size:30;index;index:idx_process_events_node_type_created,priority:2;index:idx_process_events_cluster_type_created,priority:2"`
 	PID         int              `json:"pid"`
 	ProcessName string           `json:"process_name" gorm:"size:100"`
 	InstallDir  string           `json:"install_dir" gorm:"size:255"`
 	Role        string           `json:"role" gorm:"size:20"`
 	Details     string           `json:"details" gorm:"type:text"`
-	CreatedAt   time.Time        `json:"created_at" gorm:"autoCreateTime;index;index:idx_process_events_node_type_created,priority:3"`
+	CreatedAt   time.Time        `json:"created_at" gorm:"autoCreateTime;index;index:idx_process_events_node_type_created,priority:3;index:idx_process_events_cluster_type_created,priority:3;index:idx_process_events_cluster_created,priority:2;index:idx_process_events_node_created,priority:2"`
 }
 
 func (ProcessEvent) TableName() string {

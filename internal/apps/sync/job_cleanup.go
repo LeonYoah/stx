@@ -456,16 +456,16 @@ func (s *Service) collectOverflowInstances(ctx context.Context, collector *jobCl
 			collector.capped = true
 			return nil
 		}
-		var newest []uint
+		var boundaryIDs []uint
 		if err := s.repo.db.WithContext(ctx).Model(&JobInstance{}).
 			Where("task_id = ? AND run_type <> ?", count.TaskID, RunTypePreview).
-			Order("id DESC").Limit(keep).Pluck("id", &newest).Error; err != nil {
+			Order("id DESC").Offset(keep - 1).Limit(1).Pluck("id", &boundaryIDs).Error; err != nil {
 			return err
 		}
-		query := collector.baseQuery(ctx).Where("task_id = ? AND run_type <> ?", count.TaskID, RunTypePreview)
-		if len(newest) > 0 {
-			query = query.Where("id NOT IN ?", newest)
+		if len(boundaryIDs) == 0 {
+			continue
 		}
+		query := collector.baseQuery(ctx).Where("task_id = ? AND run_type <> ? AND id < ?", count.TaskID, RunTypePreview, boundaryIDs[0])
 		var jobs []*JobInstance
 		if err := query.Order("id ASC").Limit(collector.remaining() + 1).Find(&jobs).Error; err != nil {
 			return err

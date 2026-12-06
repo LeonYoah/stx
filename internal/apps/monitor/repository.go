@@ -19,6 +19,7 @@ package monitor
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
@@ -43,7 +44,7 @@ func (r *Repository) GetConfigByClusterID(ctx context.Context, clusterID uint) (
 	var config MonitorConfig
 	err := r.db.WithContext(ctx).Where("cluster_id = ?", clusterID).First(&config).Error
 	if err != nil {
-		if err == gorm.ErrRecordNotFound {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, ErrConfigNotFound
 		}
 		return nil, err
@@ -55,12 +56,25 @@ func (r *Repository) UpdateConfig(ctx context.Context, config *MonitorConfig) er
 	return r.db.WithContext(ctx).Save(config).Error
 }
 
+func (r *Repository) UpdateConfigLastSyncAt(ctx context.Context, clusterID uint, syncedAt time.Time) error {
+	result := r.db.WithContext(ctx).Model(&MonitorConfig{}).
+		Where("cluster_id = ?", clusterID).
+		Update("last_sync_at", syncedAt.UTC())
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return ErrConfigNotFound
+	}
+	return nil
+}
+
 func (r *Repository) DeleteConfigByClusterID(ctx context.Context, clusterID uint) error {
 	return r.db.WithContext(ctx).Where("cluster_id = ?", clusterID).Delete(&MonitorConfig{}).Error
 }
 
 func (r *Repository) GetClusterInfraType(ctx context.Context, clusterID uint) (string, bool) {
-	if r == nil || r.db == nil || clusterID == 0 || !r.db.Migrator().HasTable("clusters") {
+	if r == nil || r.db == nil || clusterID == 0 {
 		return "", false
 	}
 	var row struct {
@@ -80,7 +94,7 @@ func (r *Repository) GetEventByID(ctx context.Context, id uint) (*ProcessEvent, 
 	var event ProcessEvent
 	err := r.db.WithContext(ctx).First(&event, id).Error
 	if err != nil {
-		if err == gorm.ErrRecordNotFound {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, ErrEventNotFound
 		}
 		return nil, err
@@ -215,9 +229,9 @@ func (r *Repository) DeleteEventsByClusterID(ctx context.Context, clusterID uint
 
 func (r *Repository) GetLatestEventByNodeID(ctx context.Context, nodeID uint) (*ProcessEvent, error) {
 	var event ProcessEvent
-	err := r.db.WithContext(ctx).Where("node_id = ?", nodeID).Order("created_at DESC").Take(&event).Error
+	err := r.db.WithContext(ctx).Where("node_id = ?", nodeID).Order("created_at DESC, id DESC").Take(&event).Error
 	if err != nil {
-		if err == gorm.ErrRecordNotFound {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, nil
 		}
 		return nil, err
@@ -236,7 +250,7 @@ func (r *Repository) GetLatestEventByNodeIDAndTypes(ctx context.Context, nodeID 
 		Order("created_at DESC, id DESC").
 		Take(&event).Error
 	if err != nil {
-		if err == gorm.ErrRecordNotFound {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, nil
 		}
 		return nil, err
@@ -252,10 +266,10 @@ func (r *Repository) HasNodeEventAfter(ctx context.Context, nodeID uint, after t
 	var event ProcessEvent
 	err := r.db.WithContext(ctx).
 		Where("node_id = ? AND event_type IN ? AND created_at > ?", nodeID, eventTypes, timex.Bound(after)).
-		Order("created_at ASC").
+		Order("created_at ASC, id ASC").
 		Take(&event).Error
 	if err != nil {
-		if err == gorm.ErrRecordNotFound {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return false, nil, nil
 		}
 		return false, nil, err
@@ -268,12 +282,19 @@ func (r *Repository) ListNodeEventsAfter(ctx context.Context, nodeIDs []uint, af
 		return nil, nil
 	}
 	var events []ProcessEvent
-	err := r.db.WithContext(ctx).
-		Where("node_id IN ? AND event_type IN ? AND created_at > ?", nodeIDs, eventTypes, timex.Bound(after)).
-		Order("created_at ASC").
-		Find(&events).Error
-	if err != nil {
-		return nil, err
+	for start := 0; start < len(nodeIDs); start += 500 {
+		end := start + 500
+		if end > len(nodeIDs) {
+			end = len(nodeIDs)
+		}
+		var batch []ProcessEvent
+		if err := r.db.WithContext(ctx).
+			Where("node_id IN ? AND event_type IN ? AND created_at > ?", nodeIDs[start:end], eventTypes, timex.Bound(after)).
+			Order("created_at ASC").
+			Find(&batch).Error; err != nil {
+			return nil, err
+		}
+		events = append(events, batch...)
 	}
 	return events, nil
 }
@@ -288,7 +309,7 @@ func (r *Repository) GetLatestEventBySubject(ctx context.Context, clusterID, nod
 		Order("created_at DESC, id DESC").
 		Take(&event).Error
 	if err != nil {
-		if err == gorm.ErrRecordNotFound {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, nil
 		}
 		return nil, err
@@ -310,7 +331,7 @@ func (r *Repository) GetLatestEventBySubjectWithProcess(ctx context.Context, clu
 		Order("created_at DESC, id DESC").
 		Take(&event).Error
 	if err != nil {
-		if err == gorm.ErrRecordNotFound {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, nil
 		}
 		return nil, err
@@ -356,12 +377,19 @@ func (r *Repository) ListClusterEventsAfter(ctx context.Context, clusterIDs []ui
 		return nil, nil
 	}
 	var events []ProcessEvent
-	err := r.db.WithContext(ctx).
-		Where("cluster_id IN ? AND event_type IN ? AND created_at > ?", clusterIDs, eventTypes, timex.Bound(after)).
-		Order("created_at ASC").
-		Find(&events).Error
-	if err != nil {
-		return nil, err
+	for start := 0; start < len(clusterIDs); start += 500 {
+		end := start + 500
+		if end > len(clusterIDs) {
+			end = len(clusterIDs)
+		}
+		var batch []ProcessEvent
+		if err := r.db.WithContext(ctx).
+			Where("cluster_id IN ? AND event_type IN ? AND created_at > ?", clusterIDs[start:end], eventTypes, timex.Bound(after)).
+			Order("created_at ASC").
+			Find(&batch).Error; err != nil {
+			return nil, err
+		}
+		events = append(events, batch...)
 	}
 	return events, nil
 }
@@ -376,4 +404,32 @@ func (r *Repository) CountEventsByType(ctx context.Context, clusterID uint, even
 		return 0, err
 	}
 	return count, nil
+}
+
+func (r *Repository) CountEventsGroupedByType(ctx context.Context, clusterID uint, eventTypes []ProcessEventType, since *time.Time) (map[ProcessEventType]int64, error) {
+	stats := make(map[ProcessEventType]int64, len(eventTypes))
+	for _, et := range eventTypes {
+		stats[et] = 0
+	}
+	if len(eventTypes) == 0 {
+		return stats, nil
+	}
+	type row struct {
+		EventType ProcessEventType
+		Total     int64
+	}
+	query := r.db.WithContext(ctx).Model(&ProcessEvent{}).
+		Select("event_type, COUNT(*) AS total").
+		Where("cluster_id = ? AND event_type IN ?", clusterID, eventTypes)
+	if since != nil {
+		query = query.Where("created_at >= ?", timex.BoundPtr(since))
+	}
+	var rows []row
+	if err := query.Group("event_type").Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	for _, item := range rows {
+		stats[item.EventType] = item.Total
+	}
+	return stats, nil
 }

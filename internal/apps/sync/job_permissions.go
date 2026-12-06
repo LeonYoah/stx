@@ -86,8 +86,6 @@ func (s *Service) loadJobPermissions(ctx context.Context, actor executionapp.Act
 	return EvaluateJobPermissions(job, task, actor)
 }
 
-// decorateJobPermissions 批量给列表行填权限，同一任务只读一次。
-// decorateJobPermissions fills permissions on list rows, loading each task once.
 func (s *Service) decorateJobPermissions(ctx context.Context, actor executionapp.Actor, jobs []*JobInstance) {
 	ids := make([]uint, 0, len(jobs))
 	seen := map[uint]struct{}{}

@@ -103,17 +103,13 @@ func (r *Repository) ListAutoPolicies(ctx context.Context, clusterID *uint, page
 	return policies, total, nil
 }
 
-// ListEnabledPoliciesForCluster returns enabled policies applicable to a cluster.
-// It returns policies where ClusterID equals the given clusterID OR ClusterID is 0 (global).
-// ListEnabledPoliciesForCluster 返回适用于指定集群的已启用策略。
-// 返回 ClusterID 等于给定值或 ClusterID 为 0（全局）的策略。
-func (r *Repository) ListEnabledPoliciesForCluster(ctx context.Context, clusterID uint) ([]*InspectionAutoPolicy, error) {
+func (r *Repository) ListAllEnabledPolicies(ctx context.Context) ([]*InspectionAutoPolicy, error) {
 	if r == nil || r.db == nil {
 		return nil, ErrDiagnosticsRepositoryUnavailable
 	}
 	var policies []*InspectionAutoPolicy
 	if err := r.db.WithContext(ctx).
-		Where("enabled = ? AND (cluster_id = ? OR cluster_id = 0)", true, clusterID).
+		Where("enabled = ?", true).
 		Order("cluster_id DESC, id ASC").
 		Find(&policies).Error; err != nil {
 		return nil, err
@@ -121,8 +117,20 @@ func (r *Repository) ListEnabledPoliciesForCluster(ctx context.Context, clusterI
 	return policies, nil
 }
 
-// GetLastInspectionReportForCluster returns the most recent inspection report for a cluster.
-// GetLastInspectionReportForCluster 返回指定集群的最近一条巡检报告。
+func (r *Repository) ListEnabledPoliciesForCluster(ctx context.Context, clusterID uint) ([]*InspectionAutoPolicy, error) {
+	if r == nil || r.db == nil {
+		return nil, ErrDiagnosticsRepositoryUnavailable
+	}
+	var policies []*InspectionAutoPolicy
+	if err := r.db.WithContext(ctx).
+		Where("enabled = ? AND cluster_id IN ?", true, []uint{clusterID, 0}).
+		Order("cluster_id DESC, id ASC").
+		Find(&policies).Error; err != nil {
+		return nil, err
+	}
+	return policies, nil
+}
+
 func (r *Repository) GetLastInspectionReportForCluster(ctx context.Context, clusterID uint) (*ClusterInspectionReport, error) {
 	if r == nil || r.db == nil {
 		return nil, ErrDiagnosticsRepositoryUnavailable
@@ -131,7 +139,7 @@ func (r *Repository) GetLastInspectionReportForCluster(ctx context.Context, clus
 	if err := r.db.WithContext(ctx).
 		Where("cluster_id = ?", clusterID).
 		Order("created_at DESC").
-		First(&report).Error; err != nil {
+		Take(&report).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, ErrInspectionReportNotFound
 		}
@@ -140,8 +148,6 @@ func (r *Repository) GetLastInspectionReportForCluster(ctx context.Context, clus
 	return &report, nil
 }
 
-// GetLastInspectionReportForRequester returns the most recent inspection report for one cluster/requester pair.
-// GetLastInspectionReportForRequester 返回指定集群与请求者组合下最近的一条巡检报告。
 func (r *Repository) GetLastInspectionReportForRequester(ctx context.Context, clusterID uint, requestedBy string) (*ClusterInspectionReport, error) {
 	if r == nil || r.db == nil {
 		return nil, ErrDiagnosticsRepositoryUnavailable
@@ -150,7 +156,7 @@ func (r *Repository) GetLastInspectionReportForRequester(ctx context.Context, cl
 	if err := r.db.WithContext(ctx).
 		Where("cluster_id = ? AND requested_by = ?", clusterID, requestedBy).
 		Order("created_at DESC").
-		First(&report).Error; err != nil {
+		Take(&report).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, ErrInspectionReportNotFound
 		}

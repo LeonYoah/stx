@@ -28,11 +28,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/LeonYoah/stx/internal/apps/retention"
-	"log"
 	"os"
 	"strings"
-	"time"
 
 	"github.com/LeonYoah/stx/internal/apps/audit"
 	"github.com/LeonYoah/stx/internal/apps/auth"
@@ -45,39 +42,52 @@ import (
 	"github.com/LeonYoah/stx/internal/apps/monitor"
 	monitoringapp "github.com/LeonYoah/stx/internal/apps/monitoring"
 	"github.com/LeonYoah/stx/internal/apps/plugin"
+	"github.com/LeonYoah/stx/internal/apps/retention"
 	"github.com/LeonYoah/stx/internal/apps/stupgrade"
 	syncapp "github.com/LeonYoah/stx/internal/apps/sync"
 	"github.com/LeonYoah/stx/internal/config"
 	"github.com/LeonYoah/stx/internal/db"
+	appLogger "github.com/LeonYoah/stx/internal/logger"
+	"github.com/LeonYoah/stx/internal/pkg/timex"
+	"go.uber.org/zap"
 	"gorm.io/gorm"
 )
 
-func Migrate() {
+const (
+	mysqlScriptTextColumnsMigrationName = "mysql_script_text_columns_v1"
+)
 
+func Migrate() {
+	ctx := context.Background()
 	if err := db.InitDatabase(); err != nil {
-		log.Fatalf("[Database] 初始化数据库失败: %v\n", err)
+		appLogger.Error(ctx, "database initialization failed", zap.Error(err))
+		_ = appLogger.Sync()
+		os.Exit(1)
 	}
 
 	if !db.IsDatabaseInitialized() {
-		log.Println("[Database] 数据库未启用，跳过迁移")
+		appLogger.Info(ctx, "database disabled, skipping migration")
 		return
 	}
 
-	if err := MigrateWithDB(db.GetDB(context.Background()), db.GetDatabaseType()); err != nil {
-		log.Fatalf("[Database] auto migrate failed: %v\n", err)
+	if err := MigrateWithDB(db.GetDB(ctx), db.GetDatabaseType()); err != nil {
+		appLogger.Error(ctx, "auto migrate failed", zap.Error(err))
+		_ = appLogger.Sync()
+		os.Exit(1)
 	}
-	log.Printf("[Database] auto migrate success\n")
+	appLogger.Info(ctx, "auto migrate succeeded")
 }
 
 func MigrateWithDB(database *gorm.DB, dbType string) error {
 	if database == nil {
 		return errors.New("database connection is nil")
 	}
+	ctx := context.Background()
 
 	if database.Migrator().HasTable(&auth.User{}) {
 		if database.Migrator().HasColumn(&auth.User{}, "o_auth_id") && !database.Migrator().HasColumn(&auth.User{}, "oauth_id") {
 			if err := database.Migrator().RenameColumn(&auth.User{}, "o_auth_id", "oauth_id"); err != nil {
-				log.Printf("[Database] failed to rename o_auth_id to oauth_id: %v\n", err)
+				appLogger.Warn(ctx, "failed to rename o_auth_id to oauth_id", zap.Error(err))
 			}
 		}
 	}
@@ -85,56 +95,35 @@ func MigrateWithDB(database *gorm.DB, dbType string) error {
 	if err := database.AutoMigrate(managedModels()...); err != nil {
 		return fmt.Errorf("auto migrate failed: %w", err)
 	}
-	log.Printf("[Database] auto migrate success\n")
+
+	if err := database.AutoMigrate(&SchemaFlag{}); err != nil {
+		return fmt.Errorf("auto migrate schema flags failed: %w", err)
+	}
 
 	if err := ensureCLITokenExpiresAtNullable(database); err != nil {
-		log.Printf("[Database] failed to allow null CLI token expires_at: %v\n", err)
+		appLogger.Warn(ctx, "failed to allow null CLI token expires_at", zap.Error(err))
 	}
 
 	if database.Migrator().HasTable("container_images") {
 		if err := database.Migrator().DropTable("container_images"); err != nil {
-			log.Printf("[Database] failed to drop legacy container_images: %v\n", err)
+			appLogger.Warn(ctx, "failed to drop legacy container_images", zap.Error(err))
 		}
 	}
-	seedContainerRegistries(database)
+	seedContainerRegistries(ctx, database)
 
 	if err := MigrateTimeColumnsToUTC(database, dbType, managedModels(), config.GetDatabaseLegacyTimezone()); err != nil {
 		return fmt.Errorf("migrate time columns to utc failed: %w", err)
 	}
 
 	if err := ensureMySQLScriptTextColumns(database); err != nil {
-		log.Printf("[Database] ensure MySQL script text columns failed: %v\n", err)
+		appLogger.Warn(ctx, "ensure MySQL script text columns failed", zap.Error(err))
 	}
 
 	if err := migrateStartupUniqueIndexes(database); err != nil {
 		return fmt.Errorf("migrate startup unique indexes failed: %w", err)
 	}
 
-	upgradeMigrator := database.Migrator()
-
-	if upgradeMigrator.HasTable(&diagnostics.SeatunnelErrorEvent{}) && !upgradeMigrator.HasIndex(&diagnostics.SeatunnelErrorEvent{}, "idx_diagnostics_error_events_cluster_error_group") {
-		if err := upgradeMigrator.CreateIndex(&diagnostics.SeatunnelErrorEvent{}, "idx_diagnostics_error_events_cluster_error_group"); err != nil {
-			log.Printf("[Database] failed to create idx_diagnostics_error_events_cluster_error_group: %v\n", err)
-		}
-	}
-
-	if upgradeMigrator.HasTable(&monitor.ProcessEvent{}) && !upgradeMigrator.HasIndex(&monitor.ProcessEvent{}, "idx_process_events_node_type_created") {
-		if err := upgradeMigrator.CreateIndex(&monitor.ProcessEvent{}, "idx_process_events_node_type_created"); err != nil {
-			log.Printf("[Database] failed to create idx_process_events_node_type_created: %v\n", err)
-		}
-	}
-
-	if upgradeMigrator.HasTable(&diagnostics.DiagnosticStepLog{}) && !upgradeMigrator.HasIndex(&diagnostics.DiagnosticStepLog{}, "idx_diag_task_logs_task_created") {
-		if err := upgradeMigrator.CreateIndex(&diagnostics.DiagnosticStepLog{}, "idx_diag_task_logs_task_created"); err != nil {
-			log.Printf("[Database] failed to create idx_diag_task_logs_task_created: %v\n", err)
-		}
-	}
-
-	if upgradeMigrator.HasTable(&stupgrade.UpgradeStepLog{}) && !upgradeMigrator.HasIndex(&stupgrade.UpgradeStepLog{}, "idx_upgrade_step_logs_task_created") {
-		if err := upgradeMigrator.CreateIndex(&stupgrade.UpgradeStepLog{}, "idx_upgrade_step_logs_task_created"); err != nil {
-			log.Printf("[Database] failed to create idx_upgrade_step_logs_task_created: %v\n", err)
-		}
-	}
+	ensureCompositeIndexes(ctx, database)
 
 	if err := deleteLegacyCustomPromQLAlertPolicies(database); err != nil {
 		return fmt.Errorf("delete legacy custom_promql alert policies failed: %w", err)
@@ -148,35 +137,99 @@ func MigrateWithDB(database *gorm.DB, dbType string) error {
 		return fmt.Errorf("backfill diagnostics report auto policy ids failed: %w", err)
 	}
 
+	if err := backfillDiagnosticsTaskInspectionReportIDs(database); err != nil {
+		return fmt.Errorf("backfill diagnostics task inspection report ids failed: %w", err)
+	}
+
 	if err := MigrateAlertRuleCatalog(database); err != nil {
 		return fmt.Errorf("migrate alert rule catalog failed: %w", err)
 	}
 
 	if err := InitDefaultAdminUserWithDB(database); err != nil {
-		log.Printf("[Database] 初始化默认管理员用户失败: %v\n", err)
+		appLogger.Warn(ctx, "failed to initialize default admin user", zap.Error(err))
 	}
 
 	troubleshootingRepo := diagnostics.NewTroubleshootingRepository(database)
-	if err := troubleshootingRepo.SeedPresetMemories(context.Background()); err != nil {
-		log.Printf("Failed to seed preset troubleshooting memories: %v\n", err)
-	}
-
-	if dbType == "mysql" {
-		if err := createStoredProceduresWithDB(database); err != nil {
-			log.Printf("[Database] create stored procedures failed (may not be supported): %v\n", err)
-		}
-	} else {
-		log.Printf("[Database] 跳过存储过程创建（当前数据库类型: %s）\n", dbType)
+	if err := troubleshootingRepo.SeedPresetMemories(ctx); err != nil {
+		appLogger.Warn(ctx, "failed to seed preset troubleshooting memories", zap.Error(err))
 	}
 
 	return nil
+}
+
+func ensureCompositeIndexes(ctx context.Context, database *gorm.DB) {
+	type indexTarget struct {
+		model interface{}
+		name  string
+	}
+	targets := []indexTarget{
+		{model: &diagnostics.SeatunnelErrorEvent{}, name: "idx_diagnostics_error_events_cluster_error_group"},
+		{model: &diagnostics.SeatunnelErrorEvent{}, name: "idx_diag_err_events_cluster_occurred"},
+		{model: &diagnostics.SeatunnelErrorEvent{}, name: "idx_diag_err_events_group_occurred"},
+		{model: &diagnostics.ClusterInspectionReport{}, name: "idx_diag_insp_reports_cluster_created"},
+		{model: &diagnostics.ClusterInspectionReport{}, name: "idx_diag_insp_reports_cluster_req_created"},
+		{model: &diagnostics.ClusterInspectionReport{}, name: "idx_diag_insp_reports_policy_created"},
+		{model: &diagnostics.ClusterInspectionReport{}, name: "idx_diag_insp_reports_status_created"},
+		{model: &diagnostics.ClusterInspectionFinding{}, name: "idx_diag_insp_findings_report_sev"},
+		{model: &diagnostics.ClusterInspectionFinding{}, name: "idx_diag_insp_findings_sev_report"},
+		{model: &diagnostics.DiagnosticTask{}, name: "idx_diag_tasks_cluster_created"},
+		{model: &diagnostics.DiagnosticStepLog{}, name: "idx_diag_task_logs_task_created"},
+		{model: &diagnostics.InspectionAutoPolicy{}, name: "idx_diag_auto_policies_enabled_cluster"},
+		{model: &monitor.ProcessEvent{}, name: "idx_process_events_node_type_created"},
+		{model: &monitor.ProcessEvent{}, name: "idx_process_events_cluster_type_created"},
+		{model: &monitor.ProcessEvent{}, name: "idx_process_events_cluster_created"},
+		{model: &monitor.ProcessEvent{}, name: "idx_process_events_node_created"},
+		{model: &stupgrade.UpgradeStepLog{}, name: "idx_upgrade_step_logs_task_created"},
+		{model: &stupgrade.UpgradeTaskStep{}, name: "idx_st_upgrade_steps_task_seq"},
+		{model: &syncapp.Task{}, name: "idx_sync_tasks_parent_name"},
+		{model: &syncapp.TaskVersion{}, name: "idx_sync_task_versions_task_ver"},
+		{model: &syncapp.JobInstance{}, name: "idx_sync_jobs_status_updated"},
+		{model: &syncapp.JobInstance{}, name: "idx_sync_jobs_status_finished"},
+		{model: &syncapp.JobInstance{}, name: "idx_sync_jobs_task_status_id"},
+		{model: &syncapp.JobInstance{}, name: "idx_sync_jobs_task_run_created"},
+		{model: &syncapp.JobInstance{}, name: "idx_sync_jobs_extref_status"},
+		{model: &syncapp.JobInstance{}, name: "idx_sync_jobs_cluster_status_run"},
+		{model: &syncapp.EngineEvent{}, name: "idx_sync_engine_events_job_time"},
+		{model: &syncapp.EngineEvent{}, name: "idx_sync_engine_events_cluster_engjob"},
+		{model: &syncapp.EngineEvent{}, name: "idx_sync_engine_events_cluster_type_time"},
+		{model: &syncapp.PreviewTable{}, name: "idx_sync_preview_tables_session_path"},
+		{model: &syncapp.PreviewRow{}, name: "idx_sync_preview_rows_table_row"},
+		{model: &syncapp.CuratedTemplate{}, name: "idx_sync_curated_owner_builtin"},
+		{model: &syncapp.CuratedTemplate{}, name: "idx_sync_curated_owner_updated"},
+		{model: &monitoringapp.NotificationDelivery{}, name: "idx_monitoring_delivery_status_type"},
+		{model: &monitoringapp.RemoteAlertRecord{}, name: "idx_monitoring_remote_cluster_status_starts"},
+		{model: &monitoringapp.SyncAlertEpisode{}, name: "idx_sync_alert_ep_cluster_status_occ"},
+		{model: &monitoringapp.SyncAlertEpisode{}, name: "idx_sync_alert_ep_task_status"},
+		{model: &monitoringapp.AlertPolicy{}, name: "idx_monitoring_policies_type_task"},
+		{model: &host.Host{}, name: "idx_hosts_agent_status_hb"},
+		{model: &cluster.ClusterNode{}, name: "idx_cluster_nodes_cluster_host_role"},
+		{model: &cluster.ClusterNode{}, name: "idx_cluster_nodes_host_dir_role"},
+		{model: &appconfig.Config{}, name: "idx_configs_cluster_type_host"},
+		{model: &appconfig.Config{}, name: "idx_configs_cluster_updated"},
+		{model: &appconfig.Config{}, name: "idx_configs_host_sync"},
+		{model: &appconfig.ConfigVersion{}, name: "idx_config_versions_cfg_ver"},
+		{model: &plugin.InstalledPlugin{}, name: "idx_installed_plugins_cluster_name"},
+		{model: &plugin.InstalledPlugin{}, name: "idx_installed_plugins_cluster_installed"},
+		{model: &audit.CommandLog{}, name: "idx_command_logs_creator_created"},
+		{model: &audit.CommandLog{}, name: "idx_command_logs_status_created"},
+		{model: &audit.AuditLog{}, name: "idx_audit_logs_user_created"},
+		{model: &execution.Execution{}, name: "idx_executions_status_finished"},
+	}
+	upgradeMigrator := database.Migrator()
+	for _, target := range targets {
+		if upgradeMigrator.HasTable(target.model) && !upgradeMigrator.HasIndex(target.model, target.name) {
+			if err := upgradeMigrator.CreateIndex(target.model, target.name); err != nil {
+				appLogger.Warn(ctx, "failed to create composite index", zap.String("index", target.name), zap.Error(err))
+			}
+		}
+	}
 }
 
 func InitDefaultAdminUserWithDB(database *gorm.DB) error {
 	if database == nil {
 		return errors.New("database connection is nil")
 	}
-
+	ctx := context.Background()
 	authConfig := config.GetAuthConfig()
 
 	var count int64
@@ -185,21 +238,19 @@ func InitDefaultAdminUserWithDB(database *gorm.DB) error {
 	}
 
 	if count > 0 {
-		log.Println("[Database] 用户表已有数据，跳过默认管理员初始化")
 		return nil
 	}
 
 	var existingUser auth.User
-	err := database.Where("username = ?", authConfig.DefaultAdminUsername).First(&existingUser).Error
+	err := database.Where("username = ?", authConfig.DefaultAdminUsername).Take(&existingUser).Error
 	if err == nil {
-		log.Printf("[Database] 管理员用户 '%s' 已存在，跳过创建\n", authConfig.DefaultAdminUsername)
 		return nil
 	}
 	if !errors.Is(err, gorm.ErrRecordNotFound) {
 		return err
 	}
 
-	now := time.Now()
+	now := timex.Now()
 	adminUser := &auth.User{
 		Username:    authConfig.DefaultAdminUsername,
 		Nickname:    "系统管理员",
@@ -216,36 +267,12 @@ func InitDefaultAdminUserWithDB(database *gorm.DB) error {
 		return err
 	}
 
-	log.Printf("[Database] 成功创建默认管理员用户: %s\n", authConfig.DefaultAdminUsername)
+	appLogger.Info(ctx, "created default admin user", zap.String("username", authConfig.DefaultAdminUsername))
 	return nil
 }
 
 func initDefaultAdminUser() error {
 	return InitDefaultAdminUserWithDB(db.GetDB(context.Background()))
-}
-
-func createStoredProceduresWithDB(database *gorm.DB) error {
-	if database == nil {
-		return errors.New("database instance is nil")
-	}
-
-	sqlFile := "support-files/sql/create_dashboard_proc.sql"
-	if _, err := os.Stat(sqlFile); os.IsNotExist(err) {
-
-		return nil
-	}
-	content, err := os.ReadFile(sqlFile)
-	if err != nil {
-		return err
-	}
-
-	sqlContent := string(content)
-
-	sqlContent = strings.Replace(sqlContent, "DELIMITER $$", "", -1)
-	sqlContent = strings.Replace(sqlContent, "DELIMITER ;", "", -1)
-	sqlContent = strings.Replace(sqlContent, "$$", ";", -1)
-
-	return database.Exec(sqlContent).Error
 }
 
 func ensureMySQLScriptTextColumns(database *gorm.DB) error {
@@ -254,6 +281,11 @@ func ensureMySQLScriptTextColumns(database *gorm.DB) error {
 	}
 	if !strings.EqualFold(database.Dialector.Name(), "mysql") {
 		return nil
+	}
+
+	applied, err := schemaMigrationApplied(database, mysqlScriptTextColumnsMigrationName)
+	if err != nil || applied {
+		return err
 	}
 
 	type scriptColumn struct {
@@ -279,11 +311,7 @@ func ensureMySQLScriptTextColumns(database *gorm.DB) error {
 			return fmt.Errorf("upgrade %s.%s to MEDIUMTEXT: %w", item.table, item.column, err)
 		}
 	}
-	return nil
-}
-
-func createStoredProcedures() error {
-	return createStoredProceduresWithDB(db.GetDB(context.Background()))
+	return markSchemaMigrationApplied(database, mysqlScriptTextColumnsMigrationName, "ensure script text columns use MEDIUMTEXT on MySQL")
 }
 
 func ensureCLITokenExpiresAtNullable(database *gorm.DB) error {
@@ -385,22 +413,22 @@ func managedModels() []interface{} {
 	}
 }
 
-func seedContainerRegistries(database *gorm.DB) {
+func seedContainerRegistries(ctx context.Context, database *gorm.DB) {
 	if database == nil {
 		return
 	}
 	var existing installer.ContainerRegistry
-	err := database.Where("host = ?", installer.DockerHubRegistryHost).First(&existing).Error
+	err := database.Where("host = ?", installer.DockerHubRegistryHost).Take(&existing).Error
 	if err == nil {
 		if existing.IsSystem && strings.TrimSpace(existing.DefaultRepo) == "" {
 			if upErr := database.Model(&existing).Update("default_repo", installer.DockerHubOfficialRepo).Error; upErr != nil {
-				log.Printf("[Database] failed to backfill docker.io default_repo: %v\n", upErr)
+				appLogger.Warn(ctx, "failed to backfill docker.io default_repo", zap.Error(upErr))
 			}
 		}
 		return
 	}
 	if !errors.Is(err, gorm.ErrRecordNotFound) {
-		log.Printf("[Database] failed to check container registry seed: %v\n", err)
+		appLogger.Warn(ctx, "failed to check container registry seed", zap.Error(err))
 		return
 	}
 	row := &installer.ContainerRegistry{
@@ -411,6 +439,6 @@ func seedContainerRegistries(database *gorm.DB) {
 		ProbeScheme: "https",
 	}
 	if err := database.Create(row).Error; err != nil {
-		log.Printf("[Database] failed to seed docker.io registry: %v\n", err)
+		appLogger.Warn(ctx, "failed to seed docker.io registry", zap.Error(err))
 	}
 }

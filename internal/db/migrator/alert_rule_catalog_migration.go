@@ -696,9 +696,11 @@ func writeAlertNotificationDefaultsRow(tx *gorm.DB, migratedEnabledPolicies, all
 	}
 	sendRecovery := true
 	if len(migratedEnabledPolicies) > 0 {
+		sendRecovery = false
 		for _, policy := range migratedEnabledPolicies {
-			if !policy.SendRecovery {
-				sendRecovery = false
+			if policy.SendRecovery {
+				sendRecovery = true
+				break
 			}
 		}
 	}

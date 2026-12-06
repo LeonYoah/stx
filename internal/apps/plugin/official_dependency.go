@@ -294,16 +294,40 @@ func profilesRequireExplicitSelection(profiles []PluginDependencyProfile) bool {
 	return true
 }
 
-// enrichPluginsWithDependencyState adds lightweight dependency status for plugin marketplace.
-// enrichPluginsWithDependencyState 为插件市场补充轻量依赖状态。
 func (s *Service) enrichPluginsWithDependencyState(ctx context.Context, version string, plugins []Plugin) []Plugin {
 	if len(plugins) == 0 {
 		return plugins
 	}
 	result := make([]Plugin, len(plugins))
 	copy(result, plugins)
+	if s.repo == nil {
+		for i := range result {
+			result[i].DependencyStatus = PluginDependencyStatusUnknown
+			result[i].DependencyResolutionMode = DependencyResolutionModeNone
+		}
+		return result
+	}
+
+	pluginNames := make([]string, 0, len(result))
 	for i := range result {
-		profiles, effective, status, mode, baseline, _ := s.resolveStoredOfficialDependencies(ctx, result[i].Name, version, nil)
+		pluginNames = append(pluginNames, result[i].Name)
+	}
+	profilesByPlugin, err := s.repo.ListDependencyProfilesByPlugins(ctx, pluginNames)
+	if err != nil {
+		profilesByPlugin = map[string][]PluginDependencyProfile{}
+	}
+	disablesByPlugin, err := s.repo.ListDependencyDisablesByPlugins(ctx, pluginNames, version)
+	if err != nil {
+		disablesByPlugin = map[string][]PluginDependencyDisable{}
+	}
+
+	for i := range result {
+		profiles, effective, status, mode, baseline, _ := resolveStoredOfficialDependenciesFromData(
+			profilesByPlugin[result[i].Name],
+			disablesByPlugin[result[i].Name],
+			version,
+			nil,
+		)
 		result[i].DependencyStatus = status
 		result[i].DependencyCount = len(effective)
 		result[i].DependencyBaselineVersion = baseline
@@ -347,14 +371,21 @@ func (s *Service) resolveStoredOfficialDependencies(ctx context.Context, pluginN
 	if err != nil || len(profiles) == 0 {
 		return []PluginDependencyProfile{}, []PluginDependency{}, PluginDependencyStatusUnknown, DependencyResolutionModeNone, "", nil
 	}
+	disabledItems, err := s.repo.ListDependencyDisables(ctx, pluginName, version)
+	if err != nil {
+		disabledItems = nil
+	}
+	return resolveStoredOfficialDependenciesFromData(profiles, disabledItems, version, profileKeys)
+}
+
+func resolveStoredOfficialDependenciesFromData(profiles []PluginDependencyProfile, disabledItems []PluginDependencyDisable, version string, profileKeys []string) ([]PluginDependencyProfile, []PluginDependency, PluginDependencyStatus, DependencyResolutionMode, string, []PluginDependencyDisable) {
+	if len(profiles) == 0 {
+		return []PluginDependencyProfile{}, []PluginDependency{}, PluginDependencyStatusUnknown, DependencyResolutionModeNone, "", nil
+	}
 
 	selectedProfiles := selectBestProfiles(profiles, version, normalizeProfileKeys(profileKeys))
 	if len(selectedProfiles) == 0 {
 		return []PluginDependencyProfile{}, []PluginDependency{}, PluginDependencyStatusUnknown, DependencyResolutionModeNone, "", nil
-	}
-	disabledItems, err := s.repo.ListDependencyDisables(ctx, pluginName, version)
-	if err != nil {
-		disabledItems = nil
 	}
 	disabledByKey := make(map[string]PluginDependencyDisable, len(disabledItems))
 	for _, item := range disabledItems {

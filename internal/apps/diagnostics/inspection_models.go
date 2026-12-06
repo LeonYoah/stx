@@ -89,13 +89,13 @@ const (
 // ClusterInspectionReport 存储一条持久化的集群巡检执行记录。
 type ClusterInspectionReport struct {
 	ID                uint                    `json:"id" gorm:"primaryKey;autoIncrement"`
-	ClusterID         uint                    `json:"cluster_id" gorm:"index;not null"`
-	Status            InspectionReportStatus  `json:"status" gorm:"size:20;index;not null"`
+	ClusterID         uint                    `json:"cluster_id" gorm:"not null;index:idx_diag_insp_reports_cluster_created,priority:1;index:idx_diag_insp_reports_cluster_req_created,priority:1"`
+	Status            InspectionReportStatus  `json:"status" gorm:"size:20;not null;index:idx_diag_insp_reports_status_created,priority:1"`
 	TriggerSource     InspectionTriggerSource `json:"trigger_source" gorm:"size:32;index;not null"`
 	LookbackMinutes   int                     `json:"lookback_minutes" gorm:"default:30"`
 	ErrorThreshold    int                     `json:"error_threshold" gorm:"default:1"`
 	RequestedByUserID uint                    `json:"requested_by_user_id" gorm:"index"`
-	RequestedBy       string                  `json:"requested_by" gorm:"size:120;index"`
+	RequestedBy       string                  `json:"requested_by" gorm:"size:120;index:idx_diag_insp_reports_cluster_req_created,priority:2"`
 	Summary           string                  `json:"summary" gorm:"type:text"`
 	ErrorMessage      string                  `json:"error_message" gorm:"type:text"`
 	FindingTotal      int                     `json:"finding_total" gorm:"default:0"`
@@ -103,14 +103,11 @@ type ClusterInspectionReport struct {
 	WarningCount      int                     `json:"warning_count" gorm:"default:0"`
 	InfoCount         int                     `json:"info_count" gorm:"default:0"`
 	AutoTriggerReason string                  `json:"auto_trigger_reason" gorm:"size:200"`
-	// AutoPolicyID 记录触发本报告的自动巡检策略 ID；手动巡检为 0。存量数据由迁移回填。
-	// AutoPolicyID identifies the auto-inspection policy that triggered this report;
-	// manual inspections keep 0. Historical rows are backfilled by the migrator.
-	AutoPolicyID uint       `json:"auto_policy_id" gorm:"index;not null;default:0"`
-	StartedAt    *time.Time `json:"started_at" gorm:"index"`
-	FinishedAt   *time.Time `json:"finished_at" gorm:"index"`
-	CreatedAt    time.Time  `json:"created_at" gorm:"autoCreateTime;index"`
-	UpdatedAt    time.Time  `json:"updated_at" gorm:"autoUpdateTime"`
+	AutoPolicyID      uint                    `json:"auto_policy_id" gorm:"not null;default:0;index:idx_diag_insp_reports_policy_created,priority:1"`
+	StartedAt         *time.Time              `json:"started_at" gorm:"index"`
+	FinishedAt        *time.Time              `json:"finished_at" gorm:"index"`
+	CreatedAt         time.Time               `json:"created_at" gorm:"autoCreateTime;index;index:idx_diag_insp_reports_cluster_created,priority:2;index:idx_diag_insp_reports_cluster_req_created,priority:3;index:idx_diag_insp_reports_policy_created,priority:2;index:idx_diag_insp_reports_status_created,priority:2"`
+	UpdatedAt         time.Time               `json:"updated_at" gorm:"autoUpdateTime;index"`
 }
 
 // TableName specifies the table name for ClusterInspectionReport.
@@ -123,9 +120,9 @@ func (ClusterInspectionReport) TableName() string {
 // ClusterInspectionFinding 存储巡检报告中的一条结构化发现项。
 type ClusterInspectionFinding struct {
 	ID                  uint                      `json:"id" gorm:"primaryKey;autoIncrement"`
-	ReportID            uint                      `json:"report_id" gorm:"index;not null"`
+	ReportID            uint                      `json:"report_id" gorm:"not null;index:idx_diag_insp_findings_report_sev,priority:1;index:idx_diag_insp_findings_sev_report,priority:2"`
 	ClusterID           uint                      `json:"cluster_id" gorm:"index;not null"`
-	Severity            InspectionFindingSeverity `json:"severity" gorm:"size:20;index;not null"`
+	Severity            InspectionFindingSeverity `json:"severity" gorm:"size:20;not null;index:idx_diag_insp_findings_report_sev,priority:2;index:idx_diag_insp_findings_sev_report,priority:1"`
 	Category            string                    `json:"category" gorm:"size:64;index;not null"`
 	CheckCode           string                    `json:"check_code" gorm:"size:100;index;not null"`
 	CheckName           string                    `json:"check_name" gorm:"size:200"`

@@ -299,13 +299,7 @@ func (s *Service) DeleteConfig(ctx context.Context, clusterID uint) error {
 }
 
 func (s *Service) MarkConfigSynced(ctx context.Context, clusterID uint) error {
-	config, err := s.repo.GetConfigByClusterID(ctx, clusterID)
-	if err != nil {
-		return err
-	}
-	now := time.Now()
-	config.LastSyncAt = &now
-	return s.repo.UpdateConfig(ctx, config)
+	return s.repo.UpdateConfigLastSyncAt(ctx, clusterID, time.Now().UTC())
 }
 
 func (s *Service) RecordEvent(ctx context.Context, event *ProcessEvent) error {
@@ -411,7 +405,6 @@ func (s *Service) ListClusterEventsAfter(ctx context.Context, clusterIDs []uint,
 }
 
 func (s *Service) GetEventStats(ctx context.Context, clusterID uint, since *time.Time) (map[ProcessEventType]int64, error) {
-	stats := make(map[ProcessEventType]int64)
 	eventTypes := []ProcessEventType{
 		EventTypeStarted,
 		EventTypeStopped,
@@ -422,12 +415,5 @@ func (s *Service) GetEventStats(ctx context.Context, clusterID uint, since *time
 		EventTypeNodeOffline,
 		EventTypeNodeRecovered,
 	}
-	for _, eventType := range eventTypes {
-		count, err := s.repo.CountEventsByType(ctx, clusterID, eventType, since)
-		if err != nil {
-			return nil, err
-		}
-		stats[eventType] = count
-	}
-	return stats, nil
+	return s.repo.CountEventsGroupedByType(ctx, clusterID, eventTypes, since)
 }

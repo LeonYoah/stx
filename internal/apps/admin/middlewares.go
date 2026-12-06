@@ -42,24 +42,28 @@ func LoginAdminRequired() gin.HandlerFunc {
 		ctx, span := otel_trace.Start(c.Request.Context(), "LoginAdminRequired")
 		defer span.End()
 
-		userID := auth.GetUserIDFromContext(c)
-		if userID == 0 {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error_msg": "未登录", "data": nil})
-			return
-		}
-
-		user, err := auth.FindByID(db.DB(ctx), userID)
-		if err != nil {
-			if errors.Is(err, auth.ErrUserNotFound) || errors.Is(err, gorm.ErrRecordNotFound) {
-				c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error_msg": "用户不存在", "data": nil})
+		user := auth.GetUserFromContext(c)
+		if user == nil {
+			userID := auth.GetUserIDFromContext(c)
+			if userID == 0 {
+				c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error_msg": "未登录", "data": nil})
 				return
 			}
-			logger.Error(ctx, "failed to load user in admin middleware",
-				zap.Uint64("user_id", userID),
-				zap.Error(err),
-			)
-			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error_msg": auth.ErrMsgInternalError, "data": nil})
-			return
+
+			var err error
+			user, err = auth.FindByID(db.GetDB(ctx), userID)
+			if err != nil {
+				if errors.Is(err, auth.ErrUserNotFound) || errors.Is(err, gorm.ErrRecordNotFound) {
+					c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error_msg": "用户不存在", "data": nil})
+					return
+				}
+				logger.Error(ctx, "failed to load user in admin middleware",
+					zap.Uint64("user_id", userID),
+					zap.Error(err),
+				)
+				c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error_msg": auth.ErrMsgInternalError, "data": nil})
+				return
+			}
 		}
 
 		if !user.IsAdmin {
@@ -68,7 +72,6 @@ func LoginAdminRequired() gin.HandlerFunc {
 		}
 
 		logger.InfoF(ctx, "[LoginAdminRequired] %d %s", user.ID, user.Username)
-
 		c.Next()
 	}
 }

@@ -210,43 +210,36 @@ func normalizeTaskAccessLevel(raw string) (TaskAccessLevel, error) {
 // Task represents one sync studio workspace node.
 // Task 表示一个数据同步工作台节点。
 type Task struct {
-	ID            uint          `json:"id" gorm:"primaryKey;autoIncrement"`
-	ParentID      *uint         `json:"parent_id,omitempty" gorm:"index"`
-	NodeType      TaskNodeType  `json:"node_type" gorm:"size:20;not null;default:file;index"`
-	Name          string        `json:"name" gorm:"size:120;not null;index"`
-	Description   string        `json:"description" gorm:"type:text"`
-	ClusterID     uint          `json:"cluster_id" gorm:"index"`
-	EngineVersion string        `json:"engine_version" gorm:"size:50"`
-	Mode          TaskMode      `json:"mode" gorm:"size:20;default:streaming"`
-	Status        TaskStatus    `json:"status" gorm:"size:20;default:draft;index"`
-	ContentFormat ContentFormat `json:"content_format" gorm:"size:20;not null;default:hocon"`
-	// Content 存储任务定义内容（HOCON 或 JSON）；MySQL 用 MEDIUMTEXT，PG/SQLite 用 TEXT。
-	// Content stores task definition (HOCON/JSON); MySQL uses MEDIUMTEXT, PG/SQLite use TEXT.
-	Content                 db.ScriptText `json:"content"`
-	JobName                 string        `json:"job_name" gorm:"size:255"`
-	Definition              JSONMap       `json:"definition" gorm:"type:json"`
-	SortOrder               int           `json:"sort_order" gorm:"default:0;index"`
-	CurrentVersion          int           `json:"current_version" gorm:"default:0"`
-	ScheduleEnabled         bool          `json:"schedule_enabled" gorm:"-"`
-	ScheduleCronExpr        string        `json:"schedule_cron_expr,omitempty" gorm:"-"`
-	ScheduleTimezone        string        `json:"schedule_timezone,omitempty" gorm:"-"`
-	ScheduleLastTriggeredAt *time.Time    `json:"schedule_last_triggered_at,omitempty" gorm:"-"`
-	ScheduleNextTriggeredAt *time.Time    `json:"schedule_next_triggered_at,omitempty" gorm:"-"`
-	CanEdit                 bool          `json:"can_edit" gorm:"-"`
-	CanRun                  bool          `json:"can_run" gorm:"-"`
-	IsOwner                 bool          `json:"is_owner" gorm:"-"`
-	IsCollaborator          bool          `json:"is_collaborator" gorm:"-"`
-	IsPublicTask            bool          `json:"is_public" gorm:"-"`
-	// TaskAccessLevel 是响应里输出的共享访问级别，由 DecoratePermissions 填充，不落库。
-	// TaskAccessLevel is the sharing level serialized to clients; DecoratePermissions fills it and it is not persisted.
-	TaskAccessLevel TaskAccessLevel `json:"access_level" gorm:"-"`
-	CreatedBy       uint            `json:"created_by"`
-	CreatedAt       time.Time       `json:"created_at" gorm:"autoCreateTime"`
-	UpdatedAt       time.Time       `json:"updated_at" gorm:"autoUpdateTime"`
-
-	// TimeoutDefaults 只在任务详情里返回全局超时默认值，供任务设置的占位提示使用。
-	// TimeoutDefaults is returned on task detail only, carrying global timeout defaults for the settings placeholders.
-	TimeoutDefaults *TaskTimeoutDefaults `json:"timeout_defaults,omitempty" gorm:"-"`
+	ID                      uint                 `json:"id" gorm:"primaryKey;autoIncrement"`
+	ParentID                *uint                `json:"parent_id,omitempty" gorm:"index;index:idx_sync_tasks_parent_name,priority:1"`
+	NodeType                TaskNodeType         `json:"node_type" gorm:"size:20;not null;default:file;index"`
+	Name                    string               `json:"name" gorm:"size:120;not null;index;index:idx_sync_tasks_parent_name,priority:2"`
+	Description             string               `json:"description" gorm:"type:text"`
+	ClusterID               uint                 `json:"cluster_id" gorm:"index"`
+	EngineVersion           string               `json:"engine_version" gorm:"size:50"`
+	Mode                    TaskMode             `json:"mode" gorm:"size:20;default:streaming"`
+	Status                  TaskStatus           `json:"status" gorm:"size:20;default:draft;index"`
+	ContentFormat           ContentFormat        `json:"content_format" gorm:"size:20;not null;default:hocon"`
+	Content                 db.ScriptText        `json:"content"`
+	JobName                 string               `json:"job_name" gorm:"size:255"`
+	Definition              JSONMap              `json:"definition" gorm:"type:json"`
+	SortOrder               int                  `json:"sort_order" gorm:"default:0;index"`
+	CurrentVersion          int                  `json:"current_version" gorm:"default:0"`
+	ScheduleEnabled         bool                 `json:"schedule_enabled" gorm:"-"`
+	ScheduleCronExpr        string               `json:"schedule_cron_expr,omitempty" gorm:"-"`
+	ScheduleTimezone        string               `json:"schedule_timezone,omitempty" gorm:"-"`
+	ScheduleLastTriggeredAt *time.Time           `json:"schedule_last_triggered_at,omitempty" gorm:"-"`
+	ScheduleNextTriggeredAt *time.Time           `json:"schedule_next_triggered_at,omitempty" gorm:"-"`
+	CanEdit                 bool                 `json:"can_edit" gorm:"-"`
+	CanRun                  bool                 `json:"can_run" gorm:"-"`
+	IsOwner                 bool                 `json:"is_owner" gorm:"-"`
+	IsCollaborator          bool                 `json:"is_collaborator" gorm:"-"`
+	IsPublicTask            bool                 `json:"is_public" gorm:"-"`
+	TaskAccessLevel         TaskAccessLevel      `json:"access_level" gorm:"-"`
+	CreatedBy               uint                 `json:"created_by" gorm:"index"`
+	CreatedAt               time.Time            `json:"created_at" gorm:"autoCreateTime"`
+	UpdatedAt               time.Time            `json:"updated_at" gorm:"autoUpdateTime"`
+	TimeoutDefaults         *TaskTimeoutDefaults `json:"timeout_defaults,omitempty" gorm:"-"`
 }
 
 // TableName returns the sync task table name.
@@ -442,22 +435,20 @@ type TaskPermissions struct {
 // TaskVersion 存储同步文件任务的一次不可变快照。
 type TaskVersion struct {
 	ID                    uint          `json:"id" gorm:"primaryKey;autoIncrement"`
-	TaskID                uint          `json:"task_id" gorm:"index;not null"`
-	Version               int           `json:"version" gorm:"not null"`
+	TaskID                uint          `json:"task_id" gorm:"not null;index:idx_sync_task_versions_task_ver,priority:1"`
+	Version               int           `json:"version" gorm:"not null;index:idx_sync_task_versions_task_ver,priority:2"`
 	NameSnapshot          string        `json:"name_snapshot" gorm:"size:120"`
 	DescriptionSnapshot   string        `json:"description_snapshot" gorm:"type:text"`
 	ClusterIDSnapshot     uint          `json:"cluster_id_snapshot"`
 	EngineVersionSnapshot string        `json:"engine_version_snapshot" gorm:"size:50"`
 	ModeSnapshot          TaskMode      `json:"mode_snapshot" gorm:"size:20"`
 	ContentFormatSnapshot ContentFormat `json:"content_format_snapshot" gorm:"size:20"`
-	// ContentSnapshot 存储版本快照内容（HOCON 或 JSON）；MySQL 用 MEDIUMTEXT，PG/SQLite 用 TEXT。
-	// ContentSnapshot stores version snapshot (HOCON/JSON); MySQL uses MEDIUMTEXT, PG/SQLite use TEXT.
-	ContentSnapshot    db.ScriptText `json:"content_snapshot"`
-	JobNameSnapshot    string        `json:"job_name_snapshot" gorm:"size:255"`
-	DefinitionSnapshot JSONMap       `json:"definition_snapshot" gorm:"type:json"`
-	Comment            string        `json:"comment" gorm:"size:255"`
-	CreatedBy          uint          `json:"created_by"`
-	CreatedAt          time.Time     `json:"created_at" gorm:"autoCreateTime"`
+	ContentSnapshot       db.ScriptText `json:"content_snapshot"`
+	JobNameSnapshot       string        `json:"job_name_snapshot" gorm:"size:255"`
+	DefinitionSnapshot    JSONMap       `json:"definition_snapshot" gorm:"type:json"`
+	Comment               string        `json:"comment" gorm:"size:255"`
+	CreatedBy             uint          `json:"created_by"`
+	CreatedAt             time.Time     `json:"created_at" gorm:"autoCreateTime"`
 }
 
 // TableName returns the sync task version table name.
@@ -469,76 +460,42 @@ func (TaskVersion) TableName() string {
 // JobInstance stores one preview/run/recover execution instance.
 // JobInstance 存储一次预览/运行/恢复执行实例。
 type JobInstance struct {
-	ID                      uint      `json:"id" gorm:"primaryKey;autoIncrement"`
-	ExecutionID             string    `json:"execution_id" gorm:"size:36;index"`
-	TaskID                  uint      `json:"task_id" gorm:"index;not null"`
-	TaskVersion             int       `json:"task_version" gorm:"not null"`
-	RunType                 RunType   `json:"run_type" gorm:"size:20;not null;index"`
-	PlatformJobID           string    `json:"platform_job_id" gorm:"size:32;index"`
-	EngineJobID             string    `json:"engine_job_id" gorm:"size:255;index;index:idx_cluster_engine_job,priority:2"`
-	RecoveredFromInstanceID *uint     `json:"recovered_from_instance_id,omitempty" gorm:"index"`
-	Status                  JobStatus `json:"status" gorm:"size:20;default:pending;index"`
-	// ClusterID / JobMode 是从提交快照派生的维度列，创建时由 BeforeCreate 填写、启动时回填历史行，供作业列表按集群 / 模式筛选。
-	// ClusterID / JobMode are dimension columns derived from the submit snapshot: BeforeCreate fills them and startup
-	// backfills old rows, so the job list can filter by cluster and mode in SQL.
-	ClusterID uint   `json:"cluster_id" gorm:"index;index:idx_cluster_engine_job,priority:1"`
-	JobMode   string `json:"-" gorm:"size:20;index"`
-	// Source 区分 STX 提交与外部发现的作业；老数据靠列默认值视为 stx。
-	// Source separates STX-submitted jobs from discovered external ones; old rows default to stx via the column.
-	Source JobSource `json:"source" gorm:"size:20;not null;default:'stx';index"`
-	// TaskDeletedAt 记录所属任务被删除的时间：作业行保留，避免引擎上的历史作业被再次当作外部作业导入。
-	// TaskDeletedAt marks when the owning task was deleted; the row is kept so the engine's history is not
-	// re-imported as external jobs.
-	TaskDeletedAt *time.Time `json:"task_deleted_at,omitempty" gorm:"index"`
-	// LastSyncedAt 记录最近一次成功向 SeaTunnel 对齐状态的时间（UTC）。
-	// LastSyncedAt is when STX last successfully synced runtime state from SeaTunnel (UTC).
-	LastSyncedAt *time.Time `json:"last_synced_at,omitempty"`
-	// SyncState 表示观察面新鲜度：ok / degraded / stale / unknown。
-	// SyncState indicates observation freshness: ok / degraded / stale / unknown.
-	SyncState JobSyncState `json:"sync_state" gorm:"size:20;default:unknown;index"`
-	// SyncFailCount 连续问引擎失败次数，成功对齐后归零。
-	// SyncFailCount counts consecutive engine sync failures; reset after a successful sync.
-	SyncFailCount int `json:"sync_fail_count" gorm:"not null;default:0"`
-	// SyncLagMs 由 API 根据 last_synced_at 派生，不落库。
-	// SyncLagMs is derived from last_synced_at at read time and is not persisted.
-	SyncLagMs int64 `json:"sync_lag_ms,omitempty" gorm:"-"`
-	// CancelOverdue 表示取消中作业已越过停止截止时间，由 API 派生，不落库。
-	// CancelOverdue reports a cancelling job past its stop deadline; derived at read time and not persisted.
-	CancelOverdue bool `json:"cancel_overdue,omitempty" gorm:"-"`
-	// Mode 从提交快照回填，供 CLI --wait 区分批任务和实时任务，不落库。
-	// Mode is copied from the submit snapshot so CLI --wait can tell batch from streaming; it is not persisted.
-	Mode          string  `json:"mode,omitempty" gorm:"-"`
-	SubmitSpec    JSONMap `json:"submit_spec" gorm:"type:json"`
-	ResultPreview JSONMap `json:"result_preview" gorm:"type:json"`
-	ErrorMessage  string  `json:"error_message" gorm:"type:text"`
-	// StartedAt / FinishedAt / CreatedBy / CreatedAt 是列表默认排序、24 小时窗口与非管理员可见性筛选的
-	// 高频条件列，建索引避免全表扫描与 filesort。
-	// StartedAt / FinishedAt / CreatedBy / CreatedAt back the list's default ordering, 24h windows and the
-	// non-admin visibility filter; index them to avoid full scans and filesorts.
-	StartedAt  *time.Time `json:"started_at" gorm:"index"`
-	FinishedAt *time.Time `json:"finished_at" gorm:"index"`
-	CreatedBy  uint       `json:"created_by" gorm:"index"`
-	CreatedAt  time.Time  `json:"created_at" gorm:"autoCreateTime;index"`
-	UpdatedAt  time.Time  `json:"updated_at" gorm:"autoUpdateTime"`
-	// ExternalRef 记录外部调度器这次运行的引用，例如 ds:{工作流实例}:{节点 code}。
-	// ExternalRef stores the external scheduler run identity such as ds:{workflowInstance}:{taskCode}.
-	ExternalRef string `json:"external_ref,omitempty" gorm:"size:255;index"`
-	// AttachGeneration 在同一 external_ref 被 CLI 接管时递增，用来忽略过期停止请求。
-	// AttachGeneration increments when another CLI attaches to the same external_ref so stale cancel requests are ignored.
-	AttachGeneration int `json:"attach_generation" gorm:"not null;default:0"`
-	// CDCDelay 是事件通道聚合的 CDC 延迟摘要（内存态，响应时补充，不落库）。
-	// CDCDelay is the CDC delay summary aggregated from the event channel (in memory, filled at response time).
-	CDCDelay *JobCDCDelay `json:"cdc_delay,omitempty" gorm:"-"`
-	// TaskName / Live 只在全局作业列表（with_live=1）里补充，不落库。
-	// TaskName / Live are filled only for the global job list (with_live=1) and are not persisted.
-	TaskName string          `json:"task_name,omitempty" gorm:"-"`
-	Live     *JobLiveMetrics `json:"live,omitempty" gorm:"-"`
-	// CanStop / CanRecover 是按当前用户裁决的操作权限，响应时填充，不落库。
-	// CanStop / CanRecover are the caller's action permissions, filled at response time and not persisted.
-	CanStop      bool `json:"can_stop" gorm:"-"`
-	CanRecover   bool `json:"can_recover" gorm:"-"`
-	CanDelete    bool `json:"can_delete" gorm:"-"`
-	CanForceStop bool `json:"can_force_stop" gorm:"-"`
+	ID                      uint            `json:"id" gorm:"primaryKey;autoIncrement"`
+	ExecutionID             string          `json:"execution_id" gorm:"size:36;index"`
+	TaskID                  uint            `json:"task_id" gorm:"not null;index:idx_sync_jobs_task_status_id,priority:1;index:idx_sync_jobs_task_run_created,priority:1"`
+	TaskVersion             int             `json:"task_version" gorm:"not null"`
+	RunType                 RunType         `json:"run_type" gorm:"size:20;not null;index:idx_sync_jobs_task_run_created,priority:2;index:idx_sync_jobs_cluster_status_run,priority:3"`
+	PlatformJobID           string          `json:"platform_job_id" gorm:"size:32;index"`
+	EngineJobID             string          `json:"engine_job_id" gorm:"size:255;index;index:idx_cluster_engine_job,priority:2"`
+	RecoveredFromInstanceID *uint           `json:"recovered_from_instance_id,omitempty"`
+	Status                  JobStatus       `json:"status" gorm:"size:20;default:pending;index:idx_sync_jobs_status_updated,priority:1;index:idx_sync_jobs_status_finished,priority:1;index:idx_sync_jobs_task_status_id,priority:2;index:idx_sync_jobs_cluster_status_run,priority:2;index:idx_sync_jobs_extref_status,priority:2"`
+	ClusterID               uint            `json:"cluster_id" gorm:"index:idx_cluster_engine_job,priority:1;index:idx_sync_jobs_cluster_status_run,priority:1"`
+	JobMode                 string          `json:"-" gorm:"size:20"`
+	Source                  JobSource       `json:"source" gorm:"size:20;not null;default:'stx'"`
+	TaskDeletedAt           *time.Time      `json:"task_deleted_at,omitempty"`
+	LastSyncedAt            *time.Time      `json:"last_synced_at,omitempty"`
+	SyncState               JobSyncState    `json:"sync_state" gorm:"size:20;default:unknown"`
+	SyncFailCount           int             `json:"sync_fail_count" gorm:"not null;default:0"`
+	SyncLagMs               int64           `json:"sync_lag_ms,omitempty" gorm:"-"`
+	CancelOverdue           bool            `json:"cancel_overdue,omitempty" gorm:"-"`
+	Mode                    string          `json:"mode,omitempty" gorm:"-"`
+	SubmitSpec              JSONMap         `json:"submit_spec" gorm:"type:json"`
+	ResultPreview           JSONMap         `json:"result_preview" gorm:"type:json"`
+	ErrorMessage            string          `json:"error_message" gorm:"type:text"`
+	StartedAt               *time.Time      `json:"started_at" gorm:"index"`
+	FinishedAt              *time.Time      `json:"finished_at" gorm:"index;index:idx_sync_jobs_status_finished,priority:2"`
+	CreatedBy               uint            `json:"created_by" gorm:"index"`
+	CreatedAt               time.Time       `json:"created_at" gorm:"autoCreateTime;index;index:idx_sync_jobs_task_run_created,priority:3"`
+	UpdatedAt               time.Time       `json:"updated_at" gorm:"autoUpdateTime;index:idx_sync_jobs_status_updated,priority:2"`
+	ExternalRef             string          `json:"external_ref,omitempty" gorm:"size:255;index:idx_sync_jobs_extref_status,priority:1"`
+	AttachGeneration        int             `json:"attach_generation" gorm:"not null;default:0"`
+	CDCDelay                *JobCDCDelay    `json:"cdc_delay,omitempty" gorm:"-"`
+	TaskName                string          `json:"task_name,omitempty" gorm:"-"`
+	Live                    *JobLiveMetrics `json:"live,omitempty" gorm:"-"`
+	CanStop                 bool            `json:"can_stop" gorm:"-"`
+	CanRecover              bool            `json:"can_recover" gorm:"-"`
+	CanDelete               bool            `json:"can_delete" gorm:"-"`
+	CanForceStop            bool            `json:"can_force_stop" gorm:"-"`
 }
 
 // TableName returns the sync job instance table name.
@@ -605,23 +562,19 @@ type PreviewSession struct {
 	Truncated      bool       `json:"truncated" gorm:"not null;default:false"`
 	LastError      string     `json:"last_error" gorm:"type:text"`
 	StartedAt      *time.Time `json:"started_at"`
-	FinishedAt     *time.Time `json:"finished_at"`
+	FinishedAt     *time.Time `json:"finished_at" gorm:"index"`
 	CreatedAt      time.Time  `json:"created_at" gorm:"autoCreateTime"`
 	UpdatedAt      time.Time  `json:"updated_at" gorm:"autoUpdateTime"`
 }
 
-// TableName returns the preview session table name.
-// TableName 返回预览会话表名。
 func (PreviewSession) TableName() string {
 	return "sync_preview_sessions"
 }
 
-// PreviewTable stores one preview table group under a session.
-// PreviewTable 存储预览会话中的一张表分组。
 type PreviewTable struct {
 	ID          uint            `json:"id" gorm:"primaryKey;autoIncrement"`
-	SessionID   uint            `json:"session_id" gorm:"index;not null"`
-	TablePath   string          `json:"table_path" gorm:"size:512;index;not null"`
+	SessionID   uint            `json:"session_id" gorm:"not null;index:idx_sync_preview_tables_session_path,priority:1"`
+	TablePath   string          `json:"table_path" gorm:"size:512;not null;index:idx_sync_preview_tables_session_path,priority:2"`
 	DisplayName string          `json:"display_name" gorm:"size:512"`
 	Columns     JSONStringSlice `json:"columns" gorm:"type:json"`
 	RowCount    int             `json:"row_count" gorm:"not null;default:0"`
@@ -629,19 +582,15 @@ type PreviewTable struct {
 	UpdatedAt   time.Time       `json:"updated_at" gorm:"autoUpdateTime"`
 }
 
-// TableName returns the preview table table name.
-// TableName 返回预览表分组表名。
 func (PreviewTable) TableName() string {
 	return "sync_preview_tables"
 }
 
-// PreviewRow stores one preview data row.
-// PreviewRow 存储一条预览数据行。
 type PreviewRow struct {
 	ID        uint      `json:"id" gorm:"primaryKey;autoIncrement"`
 	SessionID uint      `json:"session_id" gorm:"index;not null"`
-	TableID   uint      `json:"table_id" gorm:"index;not null"`
-	RowIndex  int       `json:"row_index" gorm:"index;not null"`
+	TableID   uint      `json:"table_id" gorm:"not null;index:idx_sync_preview_rows_table_row,priority:1"`
+	RowIndex  int       `json:"row_index" gorm:"not null;index:idx_sync_preview_rows_table_row,priority:2"`
 	RowData   JSONMap   `json:"row_data" gorm:"type:json"`
 	CreatedAt time.Time `json:"created_at" gorm:"autoCreateTime"`
 }
@@ -674,20 +623,18 @@ const (
 // CuratedTemplate 存储用户自建或从内置 fork 的精选模板行。
 type CuratedTemplate struct {
 	ID          uint            `json:"id" gorm:"primaryKey;autoIncrement"`
-	BuiltinID   string          `json:"builtin_id" gorm:"size:120;index"`
-	OwnerUserID uint            `json:"owner_user_id" gorm:"index;not null"`
+	BuiltinID   string          `json:"builtin_id" gorm:"size:120;index:idx_sync_curated_owner_builtin,priority:2"`
+	OwnerUserID uint            `json:"owner_user_id" gorm:"not null;index:idx_sync_curated_owner_builtin,priority:1;index:idx_sync_curated_owner_updated,priority:1"`
 	Name        string          `json:"name" gorm:"size:200;not null"`
 	Description string          `json:"description" gorm:"type:text"`
 	Section     string          `json:"section" gorm:"size:32;not null;index"`
 	Mode        string          `json:"mode" gorm:"size:32;not null;default:'ANY'"`
 	Pattern     string          `json:"pattern" gorm:"size:32;not null;default:'other'"`
 	Connectors  JSONStringSlice `json:"connectors" gorm:"type:json"`
-	// Content 精选模板脚本正文；MySQL 用 MEDIUMTEXT，PG/SQLite 用 TEXT。
-	// Content is curated template script body; MySQL uses MEDIUMTEXT, PG/SQLite use TEXT.
-	Content   db.ScriptText `json:"content" gorm:"not null"`
-	Enabled   bool          `json:"enabled" gorm:"not null;default:true"`
-	CreatedAt time.Time     `json:"created_at" gorm:"autoCreateTime"`
-	UpdatedAt time.Time     `json:"updated_at" gorm:"autoUpdateTime"`
+	Content     db.ScriptText   `json:"content" gorm:"not null"`
+	Enabled     bool            `json:"enabled" gorm:"not null"`
+	CreatedAt   time.Time       `json:"created_at" gorm:"autoCreateTime"`
+	UpdatedAt   time.Time       `json:"updated_at" gorm:"autoUpdateTime;index:idx_sync_curated_owner_updated,priority:2"`
 }
 
 // TableName returns the curated template table name.

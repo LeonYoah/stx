@@ -20,7 +20,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	appLogger "github.com/LeonYoah/stx/internal/logger"
@@ -29,18 +31,60 @@ import (
 	gormlogger "gorm.io/gorm/logger"
 )
 
-const slowSQLThreshold = 200 * time.Millisecond
+const (
+	defaultSlowSQLThreshold = 200 * time.Millisecond
+	maxLoggedSQLLength      = 2048
+)
 
-type zapGormLogger struct {
-	level gormlogger.LogLevel
+type QueryObserver func(elapsed time.Duration, err error, slow bool)
+
+var (
+	queryObserverPtr atomic.Pointer[QueryObserver]
+	sensitiveSQLRe   = regexp.MustCompile(`(?i)((?:password|passwd|secret|token|kubeconfig|private_key|api_key|access_key|token_hash|password_hash|ssh_key|ca_cert)[^=,\s]*\s*=\s*)'(?:''|[^'])*'`)
+)
+
+func SetQueryObserver(fn QueryObserver) {
+	if fn == nil {
+		queryObserverPtr.Store(nil)
+		return
+	}
+	queryObserverPtr.Store(&fn)
 }
 
-func newZapGormLogger(level gormlogger.LogLevel) gormlogger.Interface {
-	return &zapGormLogger{level: level}
+func observeSQLQuery(elapsed time.Duration, err error, slow bool) {
+	if p := queryObserverPtr.Load(); p != nil && *p != nil {
+		(*p)(elapsed, err, slow)
+	}
+}
+
+func sanitizeSQLForLog(raw string) string {
+	sanitized := sensitiveSQLRe.ReplaceAllString(raw, `${1}'[REDACTED]'`)
+	if len(sanitized) <= maxLoggedSQLLength {
+		return sanitized
+	}
+	return sanitized[:maxLoggedSQLLength] + "...(truncated)"
+}
+
+type zapGormLogger struct {
+	level         gormlogger.LogLevel
+	slowThreshold time.Duration
+}
+
+func newZapGormLogger(level gormlogger.LogLevel, slowThreshold time.Duration) gormlogger.Interface {
+	if slowThreshold <= 0 {
+		slowThreshold = defaultSlowSQLThreshold
+	}
+	return &zapGormLogger{
+		level:         level,
+		slowThreshold: slowThreshold,
+	}
 }
 
 func (l *zapGormLogger) LogMode(level gormlogger.LogLevel) gormlogger.Interface {
-	return &zapGormLogger{level: level}
+	return &zapGormLogger{
+		level:         level,
+		slowThreshold: l.slowThreshold,
+	}
 }
 
 func (l *zapGormLogger) Info(ctx context.Context, msg string, data ...interface{}) {
@@ -62,32 +106,40 @@ func (l *zapGormLogger) Error(ctx context.Context, msg string, data ...interface
 }
 
 func (l *zapGormLogger) Trace(ctx context.Context, begin time.Time, fc func() (sql string, rowsAffected int64), err error) {
+	elapsed := time.Since(begin)
+	threshold := l.slowThreshold
+	if threshold <= 0 {
+		threshold = defaultSlowSQLThreshold
+	}
+	isErr := err != nil && !errors.Is(err, gorm.ErrRecordNotFound)
+	isSlow := elapsed >= threshold
+	observeSQLQuery(elapsed, err, isSlow)
+
 	if l.level <= gormlogger.Silent {
 		return
 	}
-	elapsed := time.Since(begin)
 	switch {
-	case err != nil && l.level >= gormlogger.Error && !errors.Is(err, gorm.ErrRecordNotFound):
+	case isErr && l.level >= gormlogger.Error:
 		sql, rows := fc()
 		appLogger.Error(ctx, "sql execution failed",
 			zap.Duration("elapsed", elapsed),
 			zap.Int64("rows", rows),
-			zap.String("sql", sql),
+			zap.String("sql", sanitizeSQLForLog(sql)),
 			zap.Error(err),
 		)
-	case elapsed >= slowSQLThreshold && l.level >= gormlogger.Warn:
+	case isSlow && l.level >= gormlogger.Warn:
 		sql, rows := fc()
 		appLogger.Warn(ctx, "slow sql query",
 			zap.Duration("elapsed", elapsed),
 			zap.Int64("rows", rows),
-			zap.String("sql", sql),
+			zap.String("sql", sanitizeSQLForLog(sql)),
 		)
 	case l.level >= gormlogger.Info:
 		sql, rows := fc()
 		appLogger.Debug(ctx, "sql query",
 			zap.Duration("elapsed", elapsed),
 			zap.Int64("rows", rows),
-			zap.String("sql", sql),
+			zap.String("sql", sanitizeSQLForLog(sql)),
 		)
 	}
 }

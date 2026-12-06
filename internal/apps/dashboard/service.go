@@ -181,29 +181,26 @@ func (s *OverviewService) resolveK8sClusterOverview(ctx context.Context, c *clus
 	return snap
 }
 
-func (s *OverviewService) GetOverviewStats(ctx context.Context) (*OverviewStats, error) {
-	stats := &OverviewStats{}
-
-	hosts, _, err := s.hostRepo.List(ctx, &host.HostFilter{PageSize: 1000}, s.heartbeatTimeout, s.processStartedAt)
-	if err != nil {
-		return nil, err
+func (s *OverviewService) buildOverviewStats(ctx context.Context, hosts []*host.Host, clusters []*cluster.Cluster) *OverviewStats {
+	stats := &OverviewStats{
+		TotalHosts: len(hosts),
 	}
-	stats.TotalHosts = len(hosts)
+	hostOnline := make(map[uint]bool, len(hosts))
 	for _, h := range hosts {
-		if h.IsOnlineWithSince(s.heartbeatTimeout, s.processStartedAt) {
+		if h == nil {
+			continue
+		}
+		online := h.IsOnlineWithSince(s.heartbeatTimeout, s.processStartedAt)
+		hostOnline[h.ID] = online
+		if online {
 			stats.OnlineHosts++
 		}
 		if h.AgentStatus == host.AgentStatusInstalled {
 			stats.TotalAgents++
-			if h.IsOnlineWithSince(s.heartbeatTimeout, s.processStartedAt) {
+			if online {
 				stats.OnlineAgents++
 			}
 		}
-	}
-
-	clusters, _, err := s.clusterRepo.List(ctx, &cluster.ClusterFilter{PageSize: 1000})
-	if err != nil {
-		return nil, err
 	}
 
 	for _, c := range clusters {
@@ -232,15 +229,10 @@ func (s *OverviewService) GetOverviewStats(ctx context.Context) (*OverviewStats,
 			continue
 		}
 
-		clusterWithNodes, err := s.clusterRepo.GetByID(ctx, c.ID, true)
-		if err != nil {
-			continue
-		}
-		stats.TotalNodes += len(clusterWithNodes.Nodes)
+		stats.TotalNodes += len(c.Nodes)
 		clusterHasOnlineNode := false
-		for _, n := range clusterWithNodes.Nodes {
-			h, err := s.hostRepo.GetByID(ctx, n.HostID)
-			online := err == nil && h.IsOnlineWithSince(s.heartbeatTimeout, s.processStartedAt)
+		for _, n := range c.Nodes {
+			online := hostOnline[n.HostID]
 			if online {
 				clusterHasOnlineNode = true
 			}
@@ -267,19 +259,25 @@ func (s *OverviewService) GetOverviewStats(ctx context.Context) (*OverviewStats,
 		}
 	}
 
-	return stats, nil
+	return stats
 }
 
-func (s *OverviewService) GetClusterSummaries(ctx context.Context, limit int) ([]*ClusterSummary, error) {
-	if limit <= 0 {
-		limit = 5
+func (s *OverviewService) GetOverviewStats(ctx context.Context) (*OverviewStats, error) {
+	hosts, _, err := s.hostRepo.List(ctx, &host.HostFilter{PageSize: 1000}, s.heartbeatTimeout, s.processStartedAt)
+	if err != nil {
+		return nil, err
 	}
-
 	clusters, _, err := s.clusterRepo.List(ctx, &cluster.ClusterFilter{PageSize: 1000})
 	if err != nil {
 		return nil, err
 	}
+	return s.buildOverviewStats(ctx, hosts, clusters), nil
+}
 
+func (s *OverviewService) buildClusterSummaries(ctx context.Context, clusters []*cluster.Cluster, hostOnline map[uint]bool, limit int) []*ClusterSummary {
+	if limit <= 0 {
+		limit = 5
+	}
 	summaries := make([]*ClusterSummary, 0, limit)
 	for _, c := range clusters {
 		if len(summaries) >= limit {
@@ -309,23 +307,17 @@ func (s *OverviewService) GetClusterSummaries(ctx context.Context, limit int) ([
 			continue
 		}
 
-		clusterWithNodes, err := s.clusterRepo.GetByID(ctx, c.ID, true)
-		if err != nil {
-			continue
-		}
-
 		summary := &ClusterSummary{
 			ID:             c.ID,
 			Name:           c.Name,
 			Status:         string(c.Status),
 			DeploymentMode: string(c.DeploymentMode),
-			TotalNodes:     len(clusterWithNodes.Nodes),
+			TotalNodes:     len(c.Nodes),
 		}
 
-		for _, n := range clusterWithNodes.Nodes {
+		for _, n := range c.Nodes {
 			countNodeRole(summary, n.Role)
-			h, err := s.hostRepo.GetByID(ctx, n.HostID)
-			online := err == nil && h.IsOnlineWithSince(s.heartbeatTimeout, s.processStartedAt)
+			online := hostOnline[n.HostID]
 			if online {
 				summary.OnlineNodes++
 			}
@@ -339,21 +331,50 @@ func (s *OverviewService) GetClusterSummaries(ctx context.Context, limit int) ([
 
 		summaries = append(summaries, summary)
 	}
-
-	return summaries, nil
+	return summaries
 }
 
-func (s *OverviewService) GetHostSummaries(ctx context.Context, limit int) ([]*HostSummary, error) {
+func (s *OverviewService) GetClusterSummaries(ctx context.Context, limit int) ([]*ClusterSummary, error) {
 	if limit <= 0 {
 		limit = 5
 	}
 
-	hosts, _, err := s.hostRepo.List(ctx, &host.HostFilter{PageSize: limit}, s.heartbeatTimeout, s.processStartedAt)
+	clusters, _, err := s.clusterRepo.List(ctx, &cluster.ClusterFilter{PageSize: 1000})
 	if err != nil {
 		return nil, err
 	}
 
-	clusters, _, _ := s.clusterRepo.List(ctx, &cluster.ClusterFilter{PageSize: 1000})
+	hostIDs := make([]uint, 0)
+	for _, c := range clusters {
+		if !isRuntimeDashboardCluster(c) || c.Capabilities().IsKubernetes {
+			continue
+		}
+		for _, n := range c.Nodes {
+			hostIDs = append(hostIDs, n.HostID)
+		}
+	}
+	hostOnline := make(map[uint]bool, len(hostIDs))
+	if len(hostIDs) > 0 {
+		if hosts, err := s.hostRepo.GetByIDs(ctx, hostIDs); err == nil {
+			for _, h := range hosts {
+				if h != nil {
+					hostOnline[h.ID] = h.IsOnlineWithSince(s.heartbeatTimeout, s.processStartedAt)
+				}
+			}
+		}
+	}
+
+	return s.buildClusterSummaries(ctx, clusters, hostOnline, limit), nil
+}
+
+func (s *OverviewService) buildHostSummaries(ctx context.Context, hosts []*host.Host, clusters []*cluster.Cluster, limit int) []*HostSummary {
+	if limit <= 0 {
+		limit = 5
+	}
+	if len(hosts) > limit {
+		hosts = hosts[:limit]
+	}
+
 	hostNodeCount := make(map[uint]int)
 	for _, c := range clusters {
 		if !isRuntimeDashboardCluster(c) {
@@ -366,11 +387,7 @@ func (s *OverviewService) GetHostSummaries(ctx context.Context, limit int) ([]*H
 			}
 			continue
 		}
-		clusterWithNodes, err := s.clusterRepo.GetByID(ctx, c.ID, true)
-		if err != nil {
-			continue
-		}
-		for _, n := range clusterWithNodes.Nodes {
+		for _, n := range c.Nodes {
 			hostNodeCount[n.HostID]++
 		}
 	}
@@ -386,8 +403,21 @@ func (s *OverviewService) GetHostSummaries(ctx context.Context, limit int) ([]*H
 			NodeCount:   hostNodeCount[h.ID],
 		})
 	}
+	return summaries
+}
 
-	return summaries, nil
+func (s *OverviewService) GetHostSummaries(ctx context.Context, limit int) ([]*HostSummary, error) {
+	if limit <= 0 {
+		limit = 5
+	}
+
+	hosts, _, err := s.hostRepo.List(ctx, &host.HostFilter{PageSize: limit}, s.heartbeatTimeout, s.processStartedAt)
+	if err != nil {
+		return nil, err
+	}
+
+	clusters, _, _ := s.clusterRepo.List(ctx, &cluster.ClusterFilter{PageSize: 1000})
+	return s.buildHostSummaries(ctx, hosts, clusters, limit), nil
 }
 
 func (s *OverviewService) GetRecentActivities(ctx context.Context, limit int) ([]*RecentActivity, error) {
@@ -441,20 +471,25 @@ func (s *OverviewService) GetRecentActivities(ctx context.Context, limit int) ([
 }
 
 func (s *OverviewService) GetOverviewData(ctx context.Context) (*OverviewData, error) {
-	stats, err := s.GetOverviewStats(ctx)
+	hosts, _, err := s.hostRepo.List(ctx, &host.HostFilter{PageSize: 1000}, s.heartbeatTimeout, s.processStartedAt)
+	if err != nil {
+		return nil, err
+	}
+	clusters, _, err := s.clusterRepo.List(ctx, &cluster.ClusterFilter{PageSize: 1000})
 	if err != nil {
 		return nil, err
 	}
 
-	clusterSummaries, err := s.GetClusterSummaries(ctx, 5)
-	if err != nil {
-		return nil, err
+	hostOnline := make(map[uint]bool, len(hosts))
+	for _, h := range hosts {
+		if h != nil {
+			hostOnline[h.ID] = h.IsOnlineWithSince(s.heartbeatTimeout, s.processStartedAt)
+		}
 	}
 
-	hostSummaries, err := s.GetHostSummaries(ctx, 5)
-	if err != nil {
-		return nil, err
-	}
+	stats := s.buildOverviewStats(ctx, hosts, clusters)
+	clusterSummaries := s.buildClusterSummaries(ctx, clusters, hostOnline, 5)
+	hostSummaries := s.buildHostSummaries(ctx, hosts, clusters, 5)
 
 	recentActivities, err := s.GetRecentActivities(ctx, 10)
 	if err != nil {

@@ -242,7 +242,12 @@ func UpdateProfile(c *gin.Context) {
 		updates["timezone"] = timezone
 	}
 
-	if err := db.GetDB(c.Request.Context()).
+	database := db.GetDB(c.Request.Context())
+	if database == nil {
+		c.JSON(http.StatusInternalServerError, UpdateProfileResponse{ErrorMsg: ErrMsgInternalError})
+		return
+	}
+	if err := database.
 		Model(user).
 		Updates(updates).Error; err != nil {
 		logger.ErrorF(c.Request.Context(), "[Auth] 更新个人信息失败: user_id=%d err=%v", userID, err)

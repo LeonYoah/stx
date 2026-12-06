@@ -163,13 +163,21 @@ func (s *Service) ListInspectionReports(ctx context.Context, filter *ClusterInsp
 		return nil, err
 	}
 
+	clusterIDs := make([]uint, 0, len(reports))
+	for _, report := range reports {
+		if report != nil && report.ClusterID > 0 {
+			clusterIDs = append(clusterIDs, report.ClusterID)
+		}
+	}
+	clusterNames := s.resolveClusterNamesMap(ctx, clusterIDs)
+
 	page, pageSize := normalizePagination(filter.Page, filter.PageSize)
 	items := make([]*ClusterInspectionReportInfo, 0, len(reports))
 	for _, report := range reports {
 		info := report.ToInfo()
-		if info != nil && s.clusterService != nil {
-			if clusterInfo, err := s.clusterService.Get(ctx, report.ClusterID); err == nil && clusterInfo != nil {
-				info.ClusterName = clusterInfo.Name
+		if info != nil {
+			if name, ok := clusterNames[report.ClusterID]; ok {
+				info.ClusterName = name
 			}
 		}
 		items = append(items, info)
@@ -201,9 +209,17 @@ func (s *Service) GetInspectionReportDetail(ctx context.Context, reportID uint) 
 		return nil, err
 	}
 
+	hostIDs := make([]uint, 0, len(findings))
+	for _, finding := range findings {
+		if finding != nil && finding.RelatedHostID > 0 {
+			hostIDs = append(hostIDs, finding.RelatedHostID)
+		}
+	}
+	hostDisplays := s.resolveDiagnosticHostDisplayMap(ctx, hostIDs)
+
 	items := make([]*ClusterInspectionFindingInfo, 0, len(findings))
 	for _, finding := range findings {
-		items = append(items, finding.ToInfo(s.resolveDiagnosticHostDisplayContext(ctx, finding.RelatedHostID)))
+		items = append(items, finding.ToInfo(hostDisplays[finding.RelatedHostID]))
 	}
 
 	var relatedTask *DiagnosticTask

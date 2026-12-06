@@ -394,15 +394,12 @@ func (r *ScaleRepository) List(ctx context.Context, filter ScaleOperationFilter)
 	return ops, nil
 }
 
-// FindRunningByCluster 返回集群上进行中的伸缩操作（不区分归属，用于互斥），没有时返回 nil。
-// FindRunningByCluster returns the running scaling operation of a cluster regardless of owner (for mutual
-// exclusion), or nil when none.
 func (r *ScaleRepository) FindRunningByCluster(ctx context.Context, clusterID uint) (*ClusterScaleOperation, error) {
 	var op ClusterScaleOperation
 	err := r.db.WithContext(ctx).
 		Where("cluster_id = ? AND status = ?", clusterID, ScaleOperationRunning).
 		Order("id DESC").
-		First(&op).Error
+		Take(&op).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, nil

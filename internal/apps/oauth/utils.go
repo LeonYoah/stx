@@ -104,8 +104,15 @@ func doOAuth(ctx context.Context, code string) (*User, error) {
 		return nil, err
 	}
 
+	database := db.GetDB(ctx)
+	if database == nil {
+		err := errors.New("database not initialized")
+		span.SetStatus(codes.Error, err.Error())
+		return nil, err
+	}
+
 	var user User
-	tx := db.DB(ctx).Where("id = ?", userInfo.Id).First(&user)
+	tx := database.Where("id = ?", userInfo.Id).First(&user)
 	if tx.Error != nil {
 		if errors.Is(tx.Error, gorm.ErrRecordNotFound) {
 			user = User{
@@ -117,7 +124,7 @@ func doOAuth(ctx context.Context, code string) (*User, error) {
 				TrustLevel:  userInfo.TrustLevel,
 				LastLoginAt: timex.Now(),
 			}
-			tx = db.DB(ctx).Create(&user)
+			tx = database.Create(&user)
 			if tx.Error != nil {
 				span.SetStatus(codes.Error, tx.Error.Error())
 				return nil, tx.Error
@@ -138,7 +145,7 @@ func doOAuth(ctx context.Context, code string) (*User, error) {
 		user.IsActive = userInfo.Active
 		user.TrustLevel = userInfo.TrustLevel
 		user.LastLoginAt = timex.Now()
-		tx = db.DB(ctx).Save(&user)
+		tx = database.Save(&user)
 		if tx.Error != nil {
 			span.SetStatus(codes.Error, tx.Error.Error())
 			return nil, tx.Error

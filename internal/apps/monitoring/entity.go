@@ -28,7 +28,7 @@ type AlertRule struct {
 	RuleName      string        `json:"rule_name" gorm:"size:120;not null"`
 	Description   string        `json:"description" gorm:"type:text"`
 	Severity      AlertSeverity `json:"severity" gorm:"size:20;default:warning"`
-	Enabled       bool          `json:"enabled" gorm:"default:true"`
+	Enabled       bool          `json:"enabled" gorm:"not null"`
 	Threshold     int           `json:"threshold" gorm:"default:1"`
 	WindowSeconds int           `json:"window_seconds" gorm:"default:300"`
 	CreatedAt     time.Time     `json:"created_at" gorm:"autoCreateTime"`
@@ -47,14 +47,14 @@ type AlertPolicy struct {
 	ID                         uint                       `json:"id" gorm:"primaryKey;autoIncrement"`
 	Name                       string                     `json:"name" gorm:"size:160;not null;index"`
 	Description                string                     `json:"description" gorm:"type:text"`
-	PolicyType                 AlertPolicyBuilderKind     `json:"policy_type" gorm:"size:40;not null;index"`
+	PolicyType                 AlertPolicyBuilderKind     `json:"policy_type" gorm:"size:40;not null;index:idx_monitoring_policies_type_task,priority:1"`
 	TemplateKey                string                     `json:"template_key" gorm:"size:120;index"`
 	LegacyRuleKey              string                     `json:"legacy_rule_key" gorm:"size:120;index"`
 	ClusterID                  string                     `json:"cluster_id" gorm:"size:64;index"`
 	Severity                   AlertSeverity              `json:"severity" gorm:"size:20;default:warning"`
-	Enabled                    bool                       `json:"enabled" gorm:"default:true"`
+	Enabled                    bool                       `json:"enabled" gorm:"not null"`
 	CooldownMinutes            int                        `json:"cooldown_minutes" gorm:"default:0"`
-	SendRecovery               bool                       `json:"send_recovery" gorm:"default:true"`
+	SendRecovery               bool                       `json:"send_recovery" gorm:"not null"`
 	PromQL                     string                     `json:"promql" gorm:"type:text"`
 	ConditionsJSON             string                     `json:"conditions_json" gorm:"type:text"`
 	NotificationChannelIDsJSON string                     `json:"notification_channel_ids_json" gorm:"type:text"`
@@ -67,7 +67,7 @@ type AlertPolicy struct {
 	LastExecutionError         string                     `json:"last_execution_error" gorm:"type:text"`
 	// TaskID 只用于 sync_job 策略：所属同步任务，0 表示不是任务策略。
 	// TaskID is only used by sync_job policies: the owning sync task; 0 means not a task policy.
-	TaskID uint `json:"task_id" gorm:"not null;default:0;index"`
+	TaskID uint `json:"task_id" gorm:"not null;default:0;index;index:idx_monitoring_policies_type_task,priority:2"`
 	// NotifyTaskOwner 只用于 sync_job 策略：邮件渠道是否同时发给任务创建人。
 	// NotifyTaskOwner is only used by sync_job policies: whether email channels also reach the task creator.
 	NotifyTaskOwner bool      `json:"notify_task_owner" gorm:"not null;default:false"`
@@ -204,15 +204,15 @@ type NotificationDelivery struct {
 	ID                  uint       `json:"id" gorm:"primaryKey;autoIncrement"`
 	AlertID             string     `json:"alert_id" gorm:"size:255;index"`
 	SourceType          string     `json:"source_type" gorm:"size:40;index"`
-	SourceKey           string     `json:"source_key" gorm:"size:255;index;uniqueIndex:ux_monitoring_delivery_source_channel_event,priority:1"`
+	SourceKey           string     `json:"source_key" gorm:"size:255;uniqueIndex:ux_monitoring_delivery_source_channel_event,priority:1"`
 	PolicyID            uint       `json:"policy_id" gorm:"index"`
 	ClusterID           string     `json:"cluster_id" gorm:"size:64;index"`
-	ClusterName         string     `json:"cluster_name" gorm:"size:255;index"`
-	AlertName           string     `json:"alert_name" gorm:"size:255;index"`
+	ClusterName         string     `json:"cluster_name" gorm:"size:255"`
+	AlertName           string     `json:"alert_name" gorm:"size:255"`
 	ChannelID           uint       `json:"channel_id" gorm:"not null;index;uniqueIndex:ux_monitoring_delivery_source_channel_event,priority:2"`
 	ChannelName         string     `json:"channel_name" gorm:"size:120"`
-	EventType           string     `json:"event_type" gorm:"size:20;not null;index;uniqueIndex:ux_monitoring_delivery_source_channel_event,priority:3"`
-	Status              string     `json:"status" gorm:"size:20;not null;index"`
+	EventType           string     `json:"event_type" gorm:"size:20;not null;uniqueIndex:ux_monitoring_delivery_source_channel_event,priority:3;index:idx_monitoring_delivery_status_type,priority:2"`
+	Status              string     `json:"status" gorm:"size:20;not null;index:idx_monitoring_delivery_status_type,priority:1"`
 	AttemptCount        int        `json:"attempt_count" gorm:"default:0"`
 	LastError           string     `json:"last_error" gorm:"type:text"`
 	RequestPayload      string     `json:"request_payload" gorm:"type:text"`
@@ -220,7 +220,7 @@ type NotificationDelivery struct {
 	ResponseBodyExcerpt string     `json:"response_body_excerpt" gorm:"type:text"`
 	SentAt              *time.Time `json:"sent_at"`
 	CreatedAt           time.Time  `json:"created_at" gorm:"autoCreateTime;index"`
-	UpdatedAt           time.Time  `json:"updated_at" gorm:"autoUpdateTime"`
+	UpdatedAt           time.Time  `json:"updated_at" gorm:"autoUpdateTime;index"`
 }
 
 // TableName specifies the table name for NotificationDelivery.
@@ -234,16 +234,16 @@ func (NotificationDelivery) TableName() string {
 type RemoteAlertRecord struct {
 	ID uint `json:"id" gorm:"primaryKey;autoIncrement"`
 
-	Fingerprint string `json:"fingerprint" gorm:"size:255;not null;index;uniqueIndex:ux_monitoring_remote_alert"`
-	StartsAt    int64  `json:"starts_at" gorm:"not null;index;uniqueIndex:ux_monitoring_remote_alert"`
+	Fingerprint string `json:"fingerprint" gorm:"size:255;not null;uniqueIndex:ux_monitoring_remote_alert,priority:1"`
+	StartsAt    int64  `json:"starts_at" gorm:"not null;index;uniqueIndex:ux_monitoring_remote_alert,priority:2;index:idx_monitoring_remote_cluster_status_starts,priority:3"`
 
-	Status      string `json:"status" gorm:"size:32;index"`
+	Status      string `json:"status" gorm:"size:32;index;index:idx_monitoring_remote_cluster_status_starts,priority:2"`
 	Receiver    string `json:"receiver" gorm:"size:200"`
 	AlertName   string `json:"alert_name" gorm:"size:255;index"`
-	Severity    string `json:"severity" gorm:"size:64;index"`
-	ClusterID   string `json:"cluster_id" gorm:"size:64;index"`
-	ClusterName string `json:"cluster_name" gorm:"size:255;index"`
-	Env         string `json:"env" gorm:"size:64;index"`
+	Severity    string `json:"severity" gorm:"size:64"`
+	ClusterID   string `json:"cluster_id" gorm:"size:64;index:idx_monitoring_remote_cluster_status_starts,priority:1"`
+	ClusterName string `json:"cluster_name" gorm:"size:255"`
+	Env         string `json:"env" gorm:"size:64"`
 
 	GeneratorURL string `json:"generator_url" gorm:"size:1024"`
 	Summary      string `json:"summary" gorm:"type:text"`

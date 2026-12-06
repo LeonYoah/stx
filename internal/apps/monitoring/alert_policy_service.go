@@ -150,23 +150,9 @@ func (s *Service) CreateAlertPolicy(ctx context.Context, req *UpsertAlertPolicyR
 		NotifyTaskOwner:            req.NotifyTaskOwner != nil && *req.NotifyTaskOwner,
 	}
 
-	if err := s.repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		txRepo := &Repository{db: tx}
-		if err := txRepo.CreateAlertPolicy(ctx, policy); err != nil {
-			return err
-		}
-		policy.Enabled = req.Enabled == nil || *req.Enabled
-		policy.SendRecovery = req.SendRecovery == nil || *req.SendRecovery
-		if err := txRepo.SaveAlertPolicy(ctx, policy); err != nil {
-			return err
-		}
-		return nil
-	}); err != nil {
+	if err := s.repo.CreateAlertPolicy(ctx, policy); err != nil {
 		return nil, err
 	}
-	// 策略提交后触发评估器即时重建规则组；评估器未装配（observability 关闭或 tsdb 未就绪）时为空操作。
-	// After the policy commits, ask the evaluator to rebuild its rule groups immediately; a no-op
-	// when the evaluator is not assembled (observability off or tsdb not ready).
 	s.requestMetricEvalReload()
 	return toAlertPolicyDTO(policy), nil
 }

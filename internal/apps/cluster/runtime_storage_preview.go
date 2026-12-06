@@ -359,70 +359,66 @@ func (s *Service) tryResolveJobConfigForCheckpoint(
 		}
 	}
 
-	// 2. 若找到 engineJobID 且数据库可用，优先从同步任务实例表检索提交配置
-	// 2. If engineJobID is found and DB is available, query sync_job_instances for original submission script
 	if engineJobID != "" && s.repo != nil && s.repo.db != nil {
-		if s.repo.db.Migrator().HasTable("sync_job_instances") {
-			var row struct {
-				SubmitSpec    string `gorm:"column:submit_spec"`
-				ResultPreview string `gorm:"column:result_preview"`
-				TaskID        uint   `gorm:"column:task_id"`
-			}
-			if err := s.repo.db.WithContext(ctx).Table("sync_job_instances").
-				Select("submit_spec, result_preview, task_id").
-				Where("engine_job_id = ?", engineJobID).
-				Order("id DESC").
-				Limit(1).
-				Scan(&row).Error; err == nil {
-				if strings.TrimSpace(row.SubmitSpec) != "" {
-					var spec map[string]interface{}
-					if json.Unmarshal([]byte(row.SubmitSpec), &spec) == nil {
-						if content, ok := spec["submitted_content"].(string); ok && strings.TrimSpace(content) != "" {
-							format := "hocon"
-							if f, ok := spec["submitted_format"].(string); ok && f != "" {
-								format = f
-							} else if f, ok := spec["format"].(string); ok && f != "" {
-								format = f
-							}
-							return &RuntimeStorageCheckpointInspectJobConfig{
-								Content:       content,
-								ContentFormat: format,
-							}
-						}
-					}
-				}
-				if strings.TrimSpace(row.ResultPreview) != "" {
-					var preview map[string]interface{}
-					if json.Unmarshal([]byte(row.ResultPreview), &preview) == nil {
-						if content, ok := preview["preview_content"].(string); ok && strings.TrimSpace(content) != "" {
-							format := "hocon"
-							if f, ok := preview["content_format"].(string); ok && f != "" {
-								format = f
-							}
-							return &RuntimeStorageCheckpointInspectJobConfig{
-								Content:       content,
-								ContentFormat: format,
-							}
-						}
-					}
-				}
-				if row.TaskID > 0 && s.repo.db.Migrator().HasTable("sync_tasks") {
-					var task struct {
-						Content       string `gorm:"column:content"`
-						ContentFormat string `gorm:"column:content_format"`
-					}
-					if err := s.repo.db.WithContext(ctx).Table("sync_tasks").
-						Select("content, content_format").
-						Where("id = ?", row.TaskID).
-						Scan(&task).Error; err == nil && strings.TrimSpace(task.Content) != "" {
-						format := task.ContentFormat
-						if format == "" {
-							format = "hocon"
+		var row struct {
+			SubmitSpec    string `gorm:"column:submit_spec"`
+			ResultPreview string `gorm:"column:result_preview"`
+			TaskID        uint   `gorm:"column:task_id"`
+		}
+		if err := s.repo.db.WithContext(ctx).Table("sync_job_instances").
+			Select("submit_spec, result_preview, task_id").
+			Where("engine_job_id = ?", engineJobID).
+			Order("id DESC").
+			Limit(1).
+			Scan(&row).Error; err == nil {
+			if strings.TrimSpace(row.SubmitSpec) != "" {
+				var spec map[string]interface{}
+				if json.Unmarshal([]byte(row.SubmitSpec), &spec) == nil {
+					if content, ok := spec["submitted_content"].(string); ok && strings.TrimSpace(content) != "" {
+						format := "hocon"
+						if f, ok := spec["submitted_format"].(string); ok && f != "" {
+							format = f
+						} else if f, ok := spec["format"].(string); ok && f != "" {
+							format = f
 						}
 						return &RuntimeStorageCheckpointInspectJobConfig{
-							Content:       task.Content,
+							Content:       content,
 							ContentFormat: format,
 						}
+					}
+				}
+			}
+			if strings.TrimSpace(row.ResultPreview) != "" {
+				var preview map[string]interface{}
+				if json.Unmarshal([]byte(row.ResultPreview), &preview) == nil {
+					if content, ok := preview["preview_content"].(string); ok && strings.TrimSpace(content) != "" {
+						format := "hocon"
+						if f, ok := preview["content_format"].(string); ok && f != "" {
+							format = f
+						}
+						return &RuntimeStorageCheckpointInspectJobConfig{
+							Content:       content,
+							ContentFormat: format,
+						}
+					}
+				}
+			}
+			if row.TaskID > 0 {
+				var task struct {
+					Content       string `gorm:"column:content"`
+					ContentFormat string `gorm:"column:content_format"`
+				}
+				if err := s.repo.db.WithContext(ctx).Table("sync_tasks").
+					Select("content, content_format").
+					Where("id = ?", row.TaskID).
+					Scan(&task).Error; err == nil && strings.TrimSpace(task.Content) != "" {
+					format := task.ContentFormat
+					if format == "" {
+						format = "hocon"
+					}
+					return &RuntimeStorageCheckpointInspectJobConfig{
+						Content:       task.Content,
+						ContentFormat: format,
 					}
 				}
 			}

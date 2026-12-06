@@ -22,6 +22,7 @@ import (
 	"errors"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type Repository struct {
@@ -116,7 +117,7 @@ func (r *Repository) GetTaskByIDForOwner(ctx context.Context, id, ownerUserID ui
 }
 
 func (r *Repository) UpdateTask(ctx context.Context, task *UpgradeTask) error {
-	result := r.db.WithContext(ctx).Save(task)
+	result := r.db.WithContext(ctx).Omit(clause.Associations).Save(task)
 	if result.Error != nil {
 		return result.Error
 	}
@@ -217,7 +218,15 @@ func (r *Repository) ListTaskSteps(ctx context.Context, taskID uint) ([]*Upgrade
 }
 
 func (r *Repository) ListTaskStepsForOwner(ctx context.Context, taskID, ownerUserID uint, includeAll bool) ([]*UpgradeTaskStep, error) {
-	if _, err := r.GetTaskByIDForOwner(ctx, taskID, ownerUserID, includeAll); err != nil {
+	query := r.db.WithContext(ctx).Model(&UpgradeTask{}).Select("id").Where("id = ?", taskID)
+	if !includeAll {
+		query = query.Where("created_by = ?", ownerUserID)
+	}
+	var id uint
+	if err := query.Take(&id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrUpgradeTaskNotFound
+		}
 		return nil, err
 	}
 	return r.ListTaskSteps(ctx, taskID)

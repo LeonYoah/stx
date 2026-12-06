@@ -152,7 +152,7 @@ func (s *Server) GetDiagnosticsLogCursors(ctx context.Context, req *pb.Diagnosti
 		return &pb.DiagnosticsCursorResponse{}, nil
 	}
 
-	repo := diagnostics.NewRepository(db.DB(ctx))
+	repo := diagnostics.NewRepository(db.GetDB(ctx))
 	cursors, err := repo.ListLogCursorsByAgent(ctx, req.AgentId)
 	if err != nil {
 		s.logger.Error("GetDiagnosticsLogCursors failed",
@@ -377,11 +377,6 @@ func (s *Server) updateCommandLog(resp *pb.CommandResponse, cmdCtx *agent.Comman
 		return
 	}
 
-	cmdLog, err := s.auditRepo.GetCommandLogByCommandID(ctx, resp.CommandId)
-	if err != nil {
-		return
-	}
-
 	var auditStatus audit.CommandStatus
 	switch resp.Status {
 	case pb.CommandStatus_PENDING:
@@ -398,32 +393,7 @@ func (s *Server) updateCommandLog(resp *pb.CommandResponse, cmdCtx *agent.Comman
 		auditStatus = audit.CommandStatusPending
 	}
 
-	updates := map[string]interface{}{
-		"status":   auditStatus,
-		"progress": int(resp.Progress),
-	}
-
-	if resp.Output != "" {
-		updates["output"] = audit.AppendCommandLogOutput(cmdLog.Output, resp.Output)
-	}
-
-	if resp.Error != "" {
-		updates["error"] = resp.Error
-	}
-
-	if auditStatus == audit.CommandStatusRunning && cmdLog.StartedAt == nil {
-		now := time.Now()
-		updates["started_at"] = now
-	}
-
-	if auditStatus == audit.CommandStatusSuccess ||
-		auditStatus == audit.CommandStatusFailed ||
-		auditStatus == audit.CommandStatusCancelled {
-		now := time.Now()
-		updates["finished_at"] = now
-	}
-
-	if err := s.auditRepo.UpdateCommandLogStatus(ctx, cmdLog.ID, updates); err != nil {
+	if err := s.auditRepo.ApplyCommandResponse(ctx, resp.CommandId, auditStatus, int(resp.Progress), resp.Output, resp.Error, time.Now().UTC()); err != nil && !errors.Is(err, audit.ErrCommandLogNotFound) {
 		s.logger.Warn("Failed to update command log",
 			zap.String("command_id", resp.CommandId),
 			zap.Error(err),
@@ -618,6 +588,9 @@ type ClusterNodeProvider interface {
 	GetClusterNodeDisplayInfo(ctx context.Context, clusterID, nodeID uint) (clusterName, nodeDisplay string)
 }
 
+type HeartbeatNodeProvider interface {
+	GetNodesForHeartbeatByHostID(ctx context.Context, hostID uint) ([]*NodeWithMonitorConfig, error)
+}
 type NodeWithMonitorConfig struct {
 	ClusterID     uint                   `json:"cluster_id"`
 	NodeID        uint                   `json:"node_id"`
@@ -1102,12 +1075,30 @@ func (s *Server) pushMonitorConfigToAgent(ctx context.Context, agentID string, h
 	)
 }
 
+func mapHeartbeatProcessStatus(processStatus string) string {
+	switch processStatus {
+	case "running":
+		return "running"
+	case "crashed":
+		return "error"
+	default:
+		return "stopped"
+	}
+}
 func (s *Server) updateProcessStatusFromHeartbeat(ctx context.Context, hostID uint, processes []*pb.ProcessStatus) {
 	if clusterNodeProvider == nil {
 		return
 	}
 
-	nodes, err := clusterNodeProvider.GetNodesByHostID(ctx, hostID)
+	var (
+		nodes []*NodeWithMonitorConfig
+		err   error
+	)
+	if hbProvider, ok := clusterNodeProvider.(HeartbeatNodeProvider); ok {
+		nodes, err = hbProvider.GetNodesForHeartbeatByHostID(ctx, hostID)
+	} else {
+		nodes, err = clusterNodeProvider.GetNodesByHostID(ctx, hostID)
+	}
 	if err != nil {
 		s.logger.Warn("Failed to get nodes for heartbeat update",
 			zap.Uint("host_id", hostID),
@@ -1116,12 +1107,12 @@ func (s *Server) updateProcessStatusFromHeartbeat(ctx context.Context, hostID ui
 		return
 	}
 
-	processMap := make(map[string]*pb.ProcessStatus)
+	processMap := make(map[string]*pb.ProcessStatus, len(processes))
 	for _, proc := range processes {
 		processMap[proc.Name] = proc
 	}
 
-	clusterIDsSeen := make(map[uint]struct{})
+	clusterIDsChanged := make(map[uint]struct{})
 	for _, node := range nodes {
 		processName := processidentity.ManagedName(node.InstallDir, node.Role)
 
@@ -1130,16 +1121,21 @@ func (s *Server) updateProcessStatusFromHeartbeat(ctx context.Context, hostID ui
 			continue
 		}
 
+		mappedStatus := mapHeartbeatProcessStatus(proc.Status)
+		if node.ProcessPID == int(proc.Pid) && node.Status == mappedStatus {
+			continue
+		}
 		if err := clusterNodeProvider.UpdateNodeProcessStatus(ctx, node.NodeID, int(proc.Pid), proc.Status); err != nil {
 			s.logger.Warn("Failed to update node process status from heartbeat",
 				zap.Uint("node_id", node.NodeID),
 				zap.Error(err),
 			)
+			continue
 		}
-		clusterIDsSeen[node.ClusterID] = struct{}{}
+		clusterIDsChanged[node.ClusterID] = struct{}{}
 	}
 
-	for cid := range clusterIDsSeen {
+	for cid := range clusterIDsChanged {
 		clusterNodeProvider.RefreshClusterStatusFromNodes(ctx, cid)
 	}
 }

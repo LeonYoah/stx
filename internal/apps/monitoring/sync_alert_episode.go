@@ -72,29 +72,26 @@ const (
 type SyncAlertEpisode struct {
 	ID                uint                   `json:"id" gorm:"primaryKey;autoIncrement"`
 	Scope             SyncAlertEpisodeScope  `json:"scope" gorm:"size:20;not null;index:idx_sync_alert_episode_key,priority:1"`
-	ClusterID         uint                   `json:"cluster_id" gorm:"not null;default:0;index:idx_sync_alert_episode_key,priority:2"`
-	TaskID            uint                   `json:"task_id" gorm:"not null;default:0;index:idx_sync_alert_episode_key,priority:3"`
+	ClusterID         uint                   `json:"cluster_id" gorm:"not null;default:0;index:idx_sync_alert_episode_key,priority:2;index:idx_sync_alert_ep_cluster_status_occ,priority:1"`
+	TaskID            uint                   `json:"task_id" gorm:"not null;default:0;index:idx_sync_alert_episode_key,priority:3;index:idx_sync_alert_ep_task_status,priority:1"`
 	RuleKey           string                 `json:"rule_key" gorm:"size:80;not null;index:idx_sync_alert_episode_key,priority:4"`
-	Status            SyncAlertEpisodeStatus `json:"status" gorm:"size:20;not null;index"`
+	Status            SyncAlertEpisodeStatus `json:"status" gorm:"size:20;not null;index;index:idx_sync_alert_ep_cluster_status_occ,priority:2;index:idx_sync_alert_ep_task_status,priority:2"`
 	Severity          AlertSeverity          `json:"severity" gorm:"size:20"`
 	ClusterName       string                 `json:"cluster_name" gorm:"size:255"`
 	TaskName          string                 `json:"task_name" gorm:"size:255"`
 	TaskCreatorID     uint                   `json:"task_creator_id" gorm:"not null;default:0"`
 	OccurrenceCount   int                    `json:"occurrence_count" gorm:"not null;default:1"`
 	FirstFiredAt      time.Time              `json:"first_fired_at" gorm:"index"`
-	LastOccurredAt    time.Time              `json:"last_occurred_at"`
+	LastOccurredAt    time.Time              `json:"last_occurred_at" gorm:"index;index:idx_sync_alert_ep_cluster_status_occ,priority:3"`
 	LastJobID         uint                   `json:"last_job_id" gorm:"not null;default:0"`
 	LastEngineJobID   string                 `json:"last_engine_job_id" gorm:"size:64"`
 	LastTriggerSource string                 `json:"last_trigger_source" gorm:"size:40"`
 	LastMessage       string                 `json:"last_message" gorm:"type:text"`
-	// LastDetail 是最近一次信号带的结构化明细（JSON），目前只有 B4 的 syncalert.CDCDelayDetail；新增列，旧版本忽略。
-	// LastDetail is the structured detail (JSON) of the latest signal, currently only B4's syncalert.CDCDelayDetail;
-	// an added column that older versions ignore.
-	LastDetail    string     `json:"last_detail,omitempty" gorm:"type:text"`
-	ResolvedAt    *time.Time `json:"resolved_at" gorm:"index"`
-	ResolveReason string     `json:"resolve_reason" gorm:"size:40"`
-	CreatedAt     time.Time  `json:"created_at" gorm:"autoCreateTime"`
-	UpdatedAt     time.Time  `json:"updated_at" gorm:"autoUpdateTime"`
+	LastDetail        string                 `json:"last_detail,omitempty" gorm:"type:text"`
+	ResolvedAt        *time.Time             `json:"resolved_at" gorm:"index"`
+	ResolveReason     string                 `json:"resolve_reason" gorm:"size:40"`
+	CreatedAt         time.Time              `json:"created_at" gorm:"autoCreateTime"`
+	UpdatedAt         time.Time              `json:"updated_at" gorm:"autoUpdateTime"`
 }
 
 // TableName 指定告警阶段表名。
@@ -159,14 +156,12 @@ func (r *Repository) GetSyncAlertEpisodeByID(ctx context.Context, id uint) (*Syn
 	return &episode, nil
 }
 
-// FindFiringSyncAlertEpisode 查同一个键的 firing 阶段；没有时返回 nil。
-// FindFiringSyncAlertEpisode finds the firing episode of a key; it returns nil when there is none.
 func (r *Repository) FindFiringSyncAlertEpisode(ctx context.Context, scope SyncAlertEpisodeScope, clusterID, taskID uint, ruleKey string) (*SyncAlertEpisode, error) {
 	var episode SyncAlertEpisode
 	err := r.db.WithContext(ctx).
 		Where("scope = ? AND cluster_id = ? AND task_id = ? AND rule_key = ? AND status = ?", scope, clusterID, taskID, ruleKey, SyncAlertEpisodeFiring).
 		Order("id DESC").
-		First(&episode).Error
+		Take(&episode).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, nil
 	}

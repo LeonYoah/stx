@@ -131,8 +131,20 @@ func (c *AutoPolicyChecker) CheckScheduledPolicies(ctx context.Context, clusterI
 	return nil
 }
 
-// CheckAlertFiringPolicies evaluates alert-firing policies through unified alert instances.
-// CheckAlertFiringPolicies 通过统一告警实例评估告警触发类策略。
+func hasEnabledConditionCode(policies []*InspectionAutoPolicy, code InspectionConditionTemplateCode) bool {
+	for _, policy := range policies {
+		if policy == nil || !policy.Enabled {
+			continue
+		}
+		for _, condition := range policy.Conditions {
+			if condition.Enabled && condition.TemplateCode == code {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (c *AutoPolicyChecker) CheckAlertFiringPolicies(ctx context.Context, clusterID uint, now time.Time) error {
 	if c == nil || c.repo == nil || c.service == nil || clusterID == 0 {
 		return nil
@@ -144,6 +156,9 @@ func (c *AutoPolicyChecker) CheckAlertFiringPolicies(ctx context.Context, cluste
 	policies, err := c.repo.ListEnabledPoliciesForCluster(ctx, clusterID)
 	if err != nil {
 		return fmt.Errorf("auto-policy: failed to list alert-firing policies for cluster %d: %w", clusterID, err)
+	}
+	if !hasEnabledConditionCode(policies, ConditionCodeAlertFiring) {
+		return nil
 	}
 	alerts, err := c.service.monitoringService.ListAlertInstances(ctx, &monitoringapp.AlertInstanceFilter{
 		ClusterID: fmt.Sprintf("%d", clusterID),

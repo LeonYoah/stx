@@ -27,6 +27,7 @@ import (
 
 	"github.com/LeonYoah/stx/internal/pkg/infra"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type Repository struct {
@@ -132,6 +133,9 @@ func (r *Repository) ListWithWarnings(ctx context.Context, filter *ClusterFilter
 	var total int64
 	if err := query.Count(&total).Error; err != nil {
 		return nil, 0, nil, err
+	}
+	if total == 0 {
+		return []*Cluster{}, 0, []string{}, nil
 	}
 
 	if filter != nil && filter.PageSize > 0 {
@@ -274,7 +278,7 @@ func (r *Repository) Update(ctx context.Context, cluster *Cluster) error {
 		}
 	}
 
-	return r.db.WithContext(ctx).Save(cluster).Error
+	return r.db.WithContext(ctx).Omit(clause.Associations).Save(cluster).Error
 }
 
 func (r *Repository) Delete(ctx context.Context, id uint) error {
@@ -303,6 +307,45 @@ func (r *Repository) UpdateStatus(ctx context.Context, id uint, status ClusterSt
 		return ErrClusterNotFound
 	}
 	return nil
+}
+
+func (r *Repository) UpdateStatusIfChanged(ctx context.Context, id uint, status ClusterStatus) error {
+	return r.db.WithContext(ctx).Model(&Cluster{}).Where("id = ? AND status <> ?", id, status).Update("status", status).Error
+}
+
+func (r *Repository) GetByIDs(ctx context.Context, ids []uint) ([]*Cluster, error) {
+	if len(ids) == 0 {
+		return []*Cluster{}, nil
+	}
+	seen := make(map[uint]struct{}, len(ids))
+	unique := make([]uint, 0, len(ids))
+	for _, id := range ids {
+		if id == 0 {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		unique = append(unique, id)
+	}
+	if len(unique) == 0 {
+		return []*Cluster{}, nil
+	}
+	out := make([]*Cluster, 0, len(unique))
+	for start := 0; start < len(unique); start += 500 {
+		end := start + 500
+		if end > len(unique) {
+			end = len(unique)
+		}
+		var batch []*Cluster
+		if err := r.db.WithContext(ctx).Omit("Config").Where("id IN ?", unique[start:end]).Find(&batch).Error; err != nil {
+			return nil, err
+		}
+		out = append(out, batch...)
+	}
+	_ = r.hydrateClusterConfigs(ctx, out)
+	return out, nil
 }
 
 func (r *Repository) ExistsByName(ctx context.Context, name string) (bool, error) {
@@ -454,6 +497,7 @@ func (r *Repository) CountNodesByClusterID(ctx context.Context, clusterID uint) 
 func (r *Repository) GetClustersWithHostID(ctx context.Context, hostID uint) ([]*Cluster, error) {
 	var clusters []*Cluster
 	if err := r.db.WithContext(ctx).
+		Distinct("clusters.*").
 		Joins("JOIN cluster_nodes ON cluster_nodes.cluster_id = clusters.id").
 		Where("cluster_nodes.host_id = ?", hostID).
 		Find(&clusters).Error; err != nil {

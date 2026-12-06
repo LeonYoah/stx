@@ -117,21 +117,18 @@ func (r *Repository) List(ctx context.Context, filter *PluginFilter) ([]Installe
 		query = query.Offset(offset).Limit(filter.PageSize)
 	}
 
-	// Execute query / 执行查询
-	if err := query.Order("installed_at DESC").Find(&plugins).Error; err != nil {
+	if err := query.Order("installed_at DESC, id ASC").Find(&plugins).Error; err != nil {
 		return nil, 0, err
 	}
 
 	return plugins, total, nil
 }
 
-// ListByCluster retrieves all installed plugins for a specific cluster.
-// ListByCluster 获取指定集群的所有已安装插件。
 func (r *Repository) ListByCluster(ctx context.Context, clusterID uint) ([]InstalledPlugin, error) {
 	var plugins []InstalledPlugin
 	if err := r.db.WithContext(ctx).
 		Where("cluster_id = ?", clusterID).
-		Order("installed_at DESC").
+		Order("installed_at DESC, id ASC").
 		Find(&plugins).Error; err != nil {
 		return nil, err
 	}
@@ -419,67 +416,193 @@ func (r *Repository) ListDependencyProfilesByPlugin(ctx context.Context, pluginN
 	return profiles, nil
 }
 
-// UpsertDependencyProfile upserts one profile and replaces its items.
-// UpsertDependencyProfile upsert 一份依赖画像并替换其子项。
+func (r *Repository) ListDependencyProfilesByPlugins(ctx context.Context, pluginNames []string) (map[string][]PluginDependencyProfile, error) {
+	out := make(map[string][]PluginDependencyProfile, len(pluginNames))
+	if len(pluginNames) == 0 {
+		return out, nil
+	}
+	seen := make(map[string]struct{}, len(pluginNames))
+	unique := make([]string, 0, len(pluginNames))
+	for _, name := range pluginNames {
+		if name == "" {
+			continue
+		}
+		if _, ok := seen[name]; ok {
+			continue
+		}
+		seen[name] = struct{}{}
+		unique = append(unique, name)
+	}
+	for start := 0; start < len(unique); start += 500 {
+		end := start + 500
+		if end > len(unique) {
+			end = len(unique)
+		}
+		var profiles []PluginDependencyProfile
+		if err := r.db.WithContext(ctx).
+			Preload("Items", func(db *gorm.DB) *gorm.DB {
+				return db.Order("id ASC")
+			}).
+			Where("plugin_name IN ?", unique[start:end]).
+			Order("plugin_name ASC, is_default DESC, profile_key ASC, id ASC").
+			Find(&profiles).Error; err != nil {
+			return nil, err
+		}
+		for _, p := range profiles {
+			out[p.PluginName] = append(out[p.PluginName], p)
+		}
+	}
+	return out, nil
+}
+
+func (r *Repository) ListDependencyDisablesByPlugins(ctx context.Context, pluginNames []string, seatunnelVersion string) (map[string][]PluginDependencyDisable, error) {
+	out := make(map[string][]PluginDependencyDisable, len(pluginNames))
+	if len(pluginNames) == 0 {
+		return out, nil
+	}
+	seen := make(map[string]struct{}, len(pluginNames))
+	unique := make([]string, 0, len(pluginNames))
+	for _, name := range pluginNames {
+		if name == "" {
+			continue
+		}
+		if _, ok := seen[name]; ok {
+			continue
+		}
+		seen[name] = struct{}{}
+		unique = append(unique, name)
+	}
+	for start := 0; start < len(unique); start += 500 {
+		end := start + 500
+		if end > len(unique) {
+			end = len(unique)
+		}
+		var disables []PluginDependencyDisable
+		query := r.db.WithContext(ctx).Where("plugin_name IN ?", unique[start:end])
+		if seatunnelVersion != "" {
+			query = query.Where("seatunnel_version = ?", seatunnelVersion)
+		}
+		if err := query.Order("id ASC").Find(&disables).Error; err != nil {
+			return nil, err
+		}
+		for _, d := range disables {
+			out[d.PluginName] = append(out[d.PluginName], d)
+		}
+	}
+	return out, nil
+}
+
+func (r *Repository) upsertDependencyProfileInTx(ctx context.Context, tx *Repository, profile *PluginDependencyProfile) error {
+	if profile == nil {
+		return nil
+	}
+	base := *profile
+	base.Items = nil
+	if err := tx.db.WithContext(ctx).
+		Select("*").
+		Clauses(clause.OnConflict{
+			Columns:   []clause.Column{{Name: "seatunnel_version"}, {Name: "plugin_name"}, {Name: "profile_key"}, {Name: "engine_scope"}, {Name: "source_kind"}},
+			DoUpdates: clause.AssignmentColumns([]string{"artifact_id", "profile_name", "baseline_version_used", "resolution_mode", "target_dir", "applies_to", "include_versions", "excluded_versions", "doc_slug", "doc_source_url", "confidence", "is_default", "no_additional_dependencies", "content_hash", "updated_at"}),
+		}).
+		Create(&base).Error; err != nil {
+		return err
+	}
+
+	var persisted PluginDependencyProfile
+	if err := tx.db.WithContext(ctx).
+		Where("seatunnel_version = ? AND plugin_name = ? AND profile_key = ? AND engine_scope = ? AND source_kind = ?", profile.SeatunnelVersion, profile.PluginName, profile.ProfileKey, profile.EngineScope, profile.SourceKind).
+		Take(&persisted).Error; err != nil {
+		return err
+	}
+
+	if err := tx.db.WithContext(ctx).Where("profile_id = ?", persisted.ID).Delete(&PluginDependencyProfileItem{}).Error; err != nil {
+		return err
+	}
+
+	if len(profile.Items) == 0 {
+		return nil
+	}
+	items := make([]PluginDependencyProfileItem, 0, len(profile.Items))
+	for _, item := range profile.Items {
+		item.ProfileID = persisted.ID
+		items = append(items, item)
+	}
+	return tx.db.WithContext(ctx).Select("*").CreateInBatches(&items, 200).Error
+}
+
 func (r *Repository) UpsertDependencyProfile(ctx context.Context, profile *PluginDependencyProfile) error {
 	if profile == nil {
 		return nil
 	}
 	return r.Transaction(ctx, func(tx *Repository) error {
-		base := *profile
-		base.Items = nil
-		if err := tx.db.WithContext(ctx).
-			Select("*").
-			Clauses(clause.OnConflict{
-				Columns:   []clause.Column{{Name: "seatunnel_version"}, {Name: "plugin_name"}, {Name: "profile_key"}, {Name: "engine_scope"}, {Name: "source_kind"}},
-				DoUpdates: clause.AssignmentColumns([]string{"artifact_id", "profile_name", "baseline_version_used", "resolution_mode", "target_dir", "applies_to", "include_versions", "excluded_versions", "doc_slug", "doc_source_url", "confidence", "is_default", "no_additional_dependencies", "content_hash", "updated_at"}),
-			}).
-			Create(&base).Error; err != nil {
-			return err
-		}
-
-		var persisted PluginDependencyProfile
-		if err := tx.db.WithContext(ctx).
-			Where("seatunnel_version = ? AND plugin_name = ? AND profile_key = ? AND engine_scope = ? AND source_kind = ?", profile.SeatunnelVersion, profile.PluginName, profile.ProfileKey, profile.EngineScope, profile.SourceKind).
-			First(&persisted).Error; err != nil {
-			return err
-		}
-
-		if err := tx.db.WithContext(ctx).Where("profile_id = ?", persisted.ID).Delete(&PluginDependencyProfileItem{}).Error; err != nil {
-			return err
-		}
-
-		if len(profile.Items) == 0 {
-			return nil
-		}
-		items := make([]PluginDependencyProfileItem, 0, len(profile.Items))
-		for _, item := range profile.Items {
-			item.ProfileID = persisted.ID
-			items = append(items, item)
-		}
-		return tx.db.WithContext(ctx).Create(&items).Error
+		return r.upsertDependencyProfileInTx(ctx, tx, profile)
 	})
 }
 
-// DeleteStaleDependencyProfiles removes official profiles that are no longer present in the latest seed for one version.
-// DeleteStaleDependencyProfiles 删除某个版本中最新 seed 已不存在的官方依赖画像。
+func (r *Repository) UpsertDependencyProfilesAndPrune(ctx context.Context, seatunnelVersion string, sourceKind PluginDependencyProfileSource, profiles []PluginDependencyProfile, keepKeys map[string]struct{}) error {
+	return r.Transaction(ctx, func(tx *Repository) error {
+		for i := range profiles {
+			if err := r.upsertDependencyProfileInTx(ctx, tx, &profiles[i]); err != nil {
+				return err
+			}
+		}
+		var existing []PluginDependencyProfile
+		if err := tx.db.WithContext(ctx).
+			Select("id", "plugin_name", "profile_key", "engine_scope").
+			Where("seatunnel_version = ? AND source_kind = ?", seatunnelVersion, sourceKind).
+			Find(&existing).Error; err != nil {
+			return err
+		}
+		staleIDs := make([]uint, 0)
+		for _, profile := range existing {
+			key := profile.PluginName + ":" + profile.ProfileKey + ":" + profile.EngineScope
+			if _, ok := keepKeys[key]; !ok {
+				staleIDs = append(staleIDs, profile.ID)
+			}
+		}
+		for start := 0; start < len(staleIDs); start += 500 {
+			end := start + 500
+			if end > len(staleIDs) {
+				end = len(staleIDs)
+			}
+			chunk := staleIDs[start:end]
+			if err := tx.db.WithContext(ctx).Where("profile_id IN ?", chunk).Delete(&PluginDependencyProfileItem{}).Error; err != nil {
+				return err
+			}
+			if err := tx.db.WithContext(ctx).Where("id IN ?", chunk).Delete(&PluginDependencyProfile{}).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
 func (r *Repository) DeleteStaleDependencyProfiles(ctx context.Context, seatunnelVersion string, sourceKind PluginDependencyProfileSource, keepKeys map[string]struct{}) error {
 	return r.Transaction(ctx, func(tx *Repository) error {
 		var profiles []PluginDependencyProfile
 		if err := tx.db.WithContext(ctx).
+			Select("id", "plugin_name", "profile_key", "engine_scope").
 			Where("seatunnel_version = ? AND source_kind = ?", seatunnelVersion, sourceKind).
 			Find(&profiles).Error; err != nil {
 			return err
 		}
+		staleIDs := make([]uint, 0)
 		for _, profile := range profiles {
 			key := profile.PluginName + ":" + profile.ProfileKey + ":" + profile.EngineScope
-			if _, ok := keepKeys[key]; ok {
-				continue
+			if _, ok := keepKeys[key]; !ok {
+				staleIDs = append(staleIDs, profile.ID)
 			}
-			if err := tx.db.WithContext(ctx).Where("profile_id = ?", profile.ID).Delete(&PluginDependencyProfileItem{}).Error; err != nil {
+		}
+		for start := 0; start < len(staleIDs); start += 500 {
+			end := start + 500
+			if end > len(staleIDs) {
+				end = len(staleIDs)
+			}
+			chunk := staleIDs[start:end]
+			if err := tx.db.WithContext(ctx).Where("profile_id IN ?", chunk).Delete(&PluginDependencyProfileItem{}).Error; err != nil {
 				return err
 			}
-			if err := tx.db.WithContext(ctx).Delete(&PluginDependencyProfile{}, profile.ID).Error; err != nil {
+			if err := tx.db.WithContext(ctx).Where("id IN ?", chunk).Delete(&PluginDependencyProfile{}).Error; err != nil {
 				return err
 			}
 		}

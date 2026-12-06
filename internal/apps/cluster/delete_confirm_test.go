@@ -201,7 +201,7 @@ func TestDeleteClusterRejectsExpiredOrReusedConfirmation(t *testing.T) {
 	confirmationID := parseConfirmationID(t, first.Body.Bytes())
 
 	var row executionapp.Confirmation
-	if err := env.db.Where("owner_user_id = ?", env.user.ID).Order("id desc").First(&row).Error; err != nil {
+	if err := env.db.Where("owner_user_id = ?", env.user.ID).Order("id desc").Take(&row).Error; err != nil {
 		t.Fatalf("load confirmation: %v", err)
 	}
 	expired := time.Now().UTC().Add(-time.Minute)

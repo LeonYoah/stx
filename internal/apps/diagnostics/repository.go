@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/LeonYoah/stx/internal/pkg/timex"
 )
@@ -141,27 +142,63 @@ func (r *Repository) GetLogCursor(ctx context.Context, agentID, installDir, role
 	return &cursor, nil
 }
 
-// UpsertLogCursor creates or updates one source file cursor.
-// UpsertLogCursor 创建或更新一个来源文件游标。
 func (r *Repository) UpsertLogCursor(ctx context.Context, cursor *SeatunnelLogCursor) error {
 	if r == nil || r.db == nil {
 		return ErrDiagnosticsRepositoryUnavailable
 	}
-
-	existing, err := r.GetLogCursor(ctx, cursor.AgentID, cursor.InstallDir, cursor.Role, cursor.SourceFile)
-	if err != nil && !errors.Is(err, ErrSeatunnelLogCursorNotFound) {
-		return err
+	if cursor == nil {
+		return nil
 	}
-	if existing == nil {
-		return r.db.WithContext(ctx).Create(cursor).Error
-	}
+	return r.db.WithContext(ctx).Clauses(clause.OnConflict{
+		Columns: []clause.Column{
+			{Name: "agent_id"},
+			{Name: "install_dir"},
+			{Name: "role"},
+			{Name: "source_file"},
+		},
+		DoUpdates: clause.AssignmentColumns([]string{"host_id", "cluster_id", "node_id", "cursor_offset", "last_occurred_at", "updated_at"}),
+	}).Create(cursor).Error
+}
 
-	existing.HostID = cursor.HostID
-	existing.ClusterID = cursor.ClusterID
-	existing.NodeID = cursor.NodeID
-	existing.CursorOffset = cursor.CursorOffset
-	existing.LastOccurredAt = cursor.LastOccurredAt
-	return r.db.WithContext(ctx).Save(existing).Error
+func (r *Repository) UpsertErrorGroupOccurrence(ctx context.Context, group *SeatunnelErrorGroup) (*SeatunnelErrorGroup, error) {
+	if r == nil || r.db == nil {
+		return nil, ErrDiagnosticsRepositoryUnavailable
+	}
+	if group == nil {
+		return nil, ErrInvalidSeatunnelErrorRequest
+	}
+	now := timex.Now()
+	updates := map[string]interface{}{
+		"occurrence_count": gorm.Expr("occurrence_count + 1"),
+		"first_seen_at":    gorm.Expr("CASE WHEN first_seen_at IS NULL OR ? < first_seen_at THEN ? ELSE first_seen_at END", timex.Bound(group.FirstSeenAt), timex.Bound(group.FirstSeenAt)),
+		"last_seen_at":     gorm.Expr("CASE WHEN last_seen_at IS NULL OR ? > last_seen_at THEN ? ELSE last_seen_at END", timex.Bound(group.LastSeenAt), timex.Bound(group.LastSeenAt)),
+		"last_cluster_id":  group.LastClusterID,
+		"last_node_id":     group.LastNodeID,
+		"last_host_id":     group.LastHostID,
+		"updated_at":       now,
+	}
+	if group.Title != "" {
+		updates["title"] = group.Title
+	}
+	if group.ExceptionClass != "" {
+		updates["exception_class"] = group.ExceptionClass
+	}
+	if group.NormalizedText != "" {
+		updates["normalized_text"] = group.NormalizedText
+	}
+	if group.SampleMessage != "" {
+		updates["sample_message"] = group.SampleMessage
+	}
+	if group.SampleEvidence != "" {
+		updates["sample_evidence"] = group.SampleEvidence
+	}
+	if err := r.db.WithContext(ctx).Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "fingerprint"}},
+		DoUpdates: clause.Assignments(updates),
+	}).Create(group).Error; err != nil {
+		return nil, err
+	}
+	return r.GetErrorGroupByFingerprint(ctx, group.Fingerprint)
 }
 
 // ListLogCursorsByAgent lists all log cursors for a given agent.
@@ -227,10 +264,13 @@ func (r *Repository) ListErrorGroups(ctx context.Context, filter *SeatunnelError
 	if err := query.Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
+	if total == 0 {
+		return []*SeatunnelErrorGroup{}, 0, nil
+	}
 
 	page, pageSize := normalizePagination(filter.Page, filter.PageSize)
 	var groups []*SeatunnelErrorGroup
-	if err := query.Order("last_seen_at DESC").Offset((page - 1) * pageSize).Limit(pageSize).Find(&groups).Error; err != nil {
+	if err := query.Omit("normalized_text", "sample_evidence").Order("last_seen_at DESC").Offset((page - 1) * pageSize).Limit(pageSize).Find(&groups).Error; err != nil {
 		return nil, 0, err
 	}
 	return groups, total, nil
@@ -252,10 +292,13 @@ func (r *Repository) ListErrorEvents(ctx context.Context, filter *SeatunnelError
 	if err := query.Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
+	if total == 0 {
+		return []*SeatunnelErrorEvent{}, 0, nil
+	}
 
 	page, pageSize := normalizePagination(filter.Page, filter.PageSize)
 	var events []*SeatunnelErrorEvent
-	if err := query.Order("occurred_at DESC").Offset((page - 1) * pageSize).Limit(pageSize).Find(&events).Error; err != nil {
+	if err := query.Omit("normalized_text").Order("occurred_at DESC").Offset((page - 1) * pageSize).Limit(pageSize).Find(&events).Error; err != nil {
 		return nil, 0, err
 	}
 	return events, total, nil

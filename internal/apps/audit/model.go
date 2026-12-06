@@ -105,31 +105,25 @@ func (d *AuditDetails) Scan(value interface{}) error {
 }
 
 // CommandLog represents a record of command execution by an Agent.
-// CommandLog 表示 Agent 执行命令的记录。
-// Requirements: 10.1, 10.3
 type CommandLog struct {
-	ID          uint   `json:"id" gorm:"primaryKey;autoIncrement"`
-	CommandID   string `json:"command_id" gorm:"size:50;uniqueIndex;not null"`
-	RequestID   string `json:"request_id,omitempty" gorm:"size:64;index"`
-	ExecutionID string `json:"execution_id,omitempty" gorm:"size:36;index"`
-	AgentID     string `json:"agent_id" gorm:"size:100;not null;index"`
-	HostID      *uint  `json:"host_id" gorm:"index"`
-	CommandType string `json:"command_type" gorm:"size:30;not null"`
-	ClientType  string `json:"client_type,omitempty" gorm:"size:20;index"`
-	// DisplayCommand 保存经过脱敏、适合审计展示的实际命令或 Agent 操作说明。
-	// DisplayCommand stores a redacted command or Agent action description suitable for audit display.
+	ID             uint              `json:"id" gorm:"primaryKey;autoIncrement"`
+	CommandID      string            `json:"command_id" gorm:"size:50;uniqueIndex;not null"`
+	RequestID      string            `json:"request_id,omitempty" gorm:"size:64;index"`
+	ExecutionID    string            `json:"execution_id,omitempty" gorm:"size:36;index"`
+	AgentID        string            `json:"agent_id" gorm:"size:100;not null;index"`
+	HostID         *uint             `json:"host_id" gorm:"index"`
+	CommandType    string            `json:"command_type" gorm:"size:30;not null;index"`
+	ClientType     string            `json:"client_type,omitempty" gorm:"size:20"`
 	DisplayCommand string            `json:"display_command,omitempty" gorm:"type:text"`
 	Parameters     CommandParameters `json:"parameters" gorm:"type:json"`
-	Status         CommandStatus     `json:"status" gorm:"size:20;not null;index"`
+	Status         CommandStatus     `json:"status" gorm:"size:20;not null;index:idx_command_logs_status_created,priority:1"`
 	Progress       int               `json:"progress" gorm:"default:0"`
-	// Output 存储命令执行的原始内容输出，兼容 SQLite/MySQL/PostgreSQL。
-	// Output stores the raw command execution output, compatible with SQLite/MySQL/PostgreSQL.
-	Output     string     `json:"output" gorm:"type:text"`
-	Error      string     `json:"error" gorm:"type:text"`
-	StartedAt  *time.Time `json:"started_at"`
-	FinishedAt *time.Time `json:"finished_at"`
-	CreatedAt  time.Time  `json:"created_at" gorm:"autoCreateTime;index"`
-	CreatedBy  *uint      `json:"created_by"`
+	Output         string            `json:"output" gorm:"type:text"`
+	Error          string            `json:"error" gorm:"type:text"`
+	StartedAt      *time.Time        `json:"started_at"`
+	FinishedAt     *time.Time        `json:"finished_at"`
+	CreatedAt      time.Time         `json:"created_at" gorm:"autoCreateTime;index;index:idx_command_logs_creator_created,priority:2;index:idx_command_logs_status_created,priority:2"`
+	CreatedBy      *uint             `json:"created_by" gorm:"index:idx_command_logs_creator_created,priority:1"`
 }
 
 // TableName specifies the table name for the CommandLog model.
@@ -138,33 +132,28 @@ func (CommandLog) TableName() string {
 	return "command_logs"
 }
 
-// AuditLog represents an audit trail entry for system operations.
-// AuditLog 表示系统操作的审计追踪条目。
-// Requirements: 10.3, 10.4
 type AuditLog struct {
-	ID           uint    `json:"id" gorm:"primaryKey;autoIncrement"`
-	UserID       *uint   `json:"user_id" gorm:"index"`
-	Username     string  `json:"username" gorm:"size:100"`
-	TokenID      *uint64 `json:"token_id,omitempty" gorm:"index"`
-	TokenPrefix  string  `json:"token_prefix,omitempty" gorm:"size:16;index"`
-	TokenName    string  `json:"token_name,omitempty" gorm:"size:100"`
-	Action       string  `json:"action" gorm:"size:50;not null;index"`
-	ResourceType string  `json:"resource_type" gorm:"size:50;not null;index:idx_resource"`
-	ResourceID   string  `json:"resource_id" gorm:"size:100;index:idx_resource"`
-	ResourceName string  `json:"resource_name" gorm:"size:200"`
-	RequestID    string  `json:"request_id,omitempty" gorm:"size:64;index"`
-	ExecutionID  string  `json:"execution_id,omitempty" gorm:"size:36;index"`
-	CommandID    string  `json:"command_id,omitempty" gorm:"size:50;index"`
-	ClientType   string  `json:"client_type,omitempty" gorm:"size:20;index"`
-	RiskLevel    string  `json:"risk_level,omitempty" gorm:"size:4;index"`
-	ResultStatus string  `json:"result_status,omitempty" gorm:"size:32;index"`
-	// Trigger: "auto" (Agent) or "manual" (user), empty for legacy records.
-	// Trigger：自动（Agent）或手动（用户），空表示旧数据。
-	Trigger   string       `json:"trigger" gorm:"size:20;index"`
-	Details   AuditDetails `json:"details" gorm:"type:json"`
-	IPAddress string       `json:"ip_address" gorm:"size:45"`
-	UserAgent string       `json:"user_agent" gorm:"size:500"`
-	CreatedAt time.Time    `json:"created_at" gorm:"autoCreateTime;index"`
+	ID           uint         `json:"id" gorm:"primaryKey;autoIncrement"`
+	UserID       *uint        `json:"user_id" gorm:"index:idx_audit_logs_user_created,priority:1"`
+	Username     string       `json:"username" gorm:"size:100"`
+	TokenID      *uint64      `json:"token_id,omitempty" gorm:"index"`
+	TokenPrefix  string       `json:"token_prefix,omitempty" gorm:"size:16"`
+	TokenName    string       `json:"token_name,omitempty" gorm:"size:100"`
+	Action       string       `json:"action" gorm:"size:50;not null;index"`
+	ResourceType string       `json:"resource_type" gorm:"size:50;not null;index:idx_resource"`
+	ResourceID   string       `json:"resource_id" gorm:"size:100;index:idx_resource"`
+	ResourceName string       `json:"resource_name" gorm:"size:200"`
+	RequestID    string       `json:"request_id,omitempty" gorm:"size:64;index"`
+	ExecutionID  string       `json:"execution_id,omitempty" gorm:"size:36;index"`
+	CommandID    string       `json:"command_id,omitempty" gorm:"size:50;index"`
+	ClientType   string       `json:"client_type,omitempty" gorm:"size:20"`
+	RiskLevel    string       `json:"risk_level,omitempty" gorm:"size:4"`
+	ResultStatus string       `json:"result_status,omitempty" gorm:"size:32"`
+	Trigger      string       `json:"trigger" gorm:"size:20"`
+	Details      AuditDetails `json:"details" gorm:"type:json"`
+	IPAddress    string       `json:"ip_address" gorm:"size:45"`
+	UserAgent    string       `json:"user_agent" gorm:"size:500"`
+	CreatedAt    time.Time    `json:"created_at" gorm:"autoCreateTime;index;index:idx_audit_logs_user_created,priority:2"`
 }
 
 // TableName specifies the table name for the AuditLog model.

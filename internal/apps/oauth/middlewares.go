@@ -45,9 +45,13 @@ func LoginRequired() gin.HandlerFunc {
 			return
 		}
 
-		// load user from db to make sure is active
+		database := db.GetDB(ctx)
+		if database == nil {
+			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error_msg": "database not initialized", "data": nil})
+			return
+		}
 		var user User
-		tx := db.DB(ctx).Where("id = ? AND is_active = ?", userId, true).First(&user)
+		tx := database.Where("id = ? AND is_active = ?", userId, true).First(&user)
 		if tx.Error != nil {
 			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error_msg": tx.Error.Error(), "data": nil})
 			return

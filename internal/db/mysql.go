@@ -30,13 +30,6 @@ import (
 	"gorm.io/gorm"
 )
 
-var (
-	db *gorm.DB
-)
-
-// DB 已废弃，请使用 GetDB(ctx)；保留该函数只为兼容现有调用。
-// DB is deprecated in favor of GetDB(ctx) and remains only for existing callers.
 func DB(ctx context.Context) *gorm.DB {
-	// 使用统一数据库实例。/ Use the shared database instance.
 	return GetDB(ctx)
 }

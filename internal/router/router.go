@@ -108,6 +108,7 @@ func Serve() {
 		}
 		return float64(len(agentManager.ListAgents()))
 	})
+	db.SetQueryObserver(self.RecordDBQuery)
 
 	if leftovers := config.LegacyObservabilitySections(); len(leftovers) > 0 {
 		logger.WarnF(ctx, "deprecated external monitoring sections [%s] detected; they no longer take effect, please remove them from the config file", strings.Join(leftovers, ", "))
@@ -123,8 +124,10 @@ func Serve() {
 		} else {
 
 			selfCollectors := self.Collectors()
-			if sqlDB, derr := db.DB(ctx).DB(); derr == nil && sqlDB != nil {
-				selfCollectors = append(selfCollectors, promcollectors.NewDBStatsCollector(sqlDB, "stx"))
+			if globalDB := db.GetGlobalDB(); globalDB != nil {
+				if sqlDB, derr := globalDB.DB(); derr == nil && sqlDB != nil {
+					selfCollectors = append(selfCollectors, promcollectors.NewDBStatsCollector(sqlDB, "stx"))
+				}
 			}
 			if rerr := embedts.RegisterSelfCollectors(selfCollectors...); rerr != nil {
 				logger.WarnF(ctx, "failed to register platform self collectors: %v", rerr)
@@ -179,8 +182,8 @@ func Serve() {
 		apiV1Router := apiGroup.Group("/v1")
 		{
 
-			auditRepo := audit.NewRepository(db.DB(context.Background()))
-			executionRepo := execution.NewRepository(db.DB(context.Background()))
+			auditRepo := audit.NewRepository(db.GetDB(context.Background()))
+			executionRepo := execution.NewRepository(db.GetDB(context.Background()))
 			executionProviders := execution.NewProviderRegistry()
 			executionService := execution.NewService(executionRepo, executionProviders)
 			executionService.SetAuditRepository(auditRepo)
@@ -207,7 +210,7 @@ func Serve() {
 			apiV1Router.GET("/oauth/login", oauth.GetLoginURL)
 			apiV1Router.POST("/oauth/callback", oauth.Callback)
 
-			retentionService := retention.NewService(db.DB(context.Background()))
+			retentionService := retention.NewService(db.GetDB(context.Background()))
 			retentionService.StartRuntime(ctx)
 			adminRouter := apiV1Router.Group("/admin")
 			adminRouter.Use(auth.LoginRequired(), admin.LoginAdminRequired())
@@ -232,8 +235,8 @@ func Serve() {
 				}
 			}
 
-			hostRepo := host.NewRepository(db.DB(context.Background()))
-			clusterRepo := cluster.NewRepository(db.DB(context.Background()))
+			hostRepo := host.NewRepository(db.GetDB(context.Background()))
+			clusterRepo := cluster.NewRepository(db.GetDB(context.Background()))
 
 			executionHandler := execution.NewHandler(executionService)
 			executionRouter := apiV1Router.Group("/executions")
@@ -379,7 +382,7 @@ func Serve() {
 			clusterHandler := cluster.NewHandler(clusterService, auditRepo)
 			clusterHandler.SetExecutionService(executionService)
 
-			scaleService := cluster.NewScaleService(clusterService, cluster.NewScaleRepository(db.DB(context.Background())))
+			scaleService := cluster.NewScaleService(clusterService, cluster.NewScaleRepository(db.GetDB(context.Background())))
 			scaleService.SetExecutionService(executionService)
 			if recovered, err := scaleService.RecoverInterruptedOperations(ctx); err != nil {
 				logger.Warn(ctx, "failed to mark interrupted scaling operations", zap.Error(err))
@@ -464,7 +467,7 @@ func Serve() {
 				clusterRouter.Any("/:id/webui/*proxyPath", clusterHandler.ProxyWebUI)
 			}
 
-			monitorRepo := monitor.NewRepository(db.DB(context.Background()))
+			monitorRepo := monitor.NewRepository(db.GetDB(context.Background()))
 			monitorService := monitor.NewService(monitorRepo)
 
 			monitorService.SetClusterCapabilityResolver(func(ctx context.Context, clusterID uint) (infra.Capabilities, bool) {
@@ -498,7 +501,7 @@ func Serve() {
 			clusterRouter.GET("/:id/events", monitorHandler.ListProcessEvents)
 			clusterRouter.GET("/:id/events/stats", monitorHandler.GetEventStats)
 
-			monitoringRepo := monitoringapp.NewRepository(db.DB(context.Background()))
+			monitoringRepo := monitoringapp.NewRepository(db.GetDB(context.Background()))
 			monitoringService := monitoringapp.NewService(clusterService, monitorService, monitoringRepo)
 			retentionService.SetLocalAlertGuard(monitoringService.UnresolvedLocalAlertEventIDs)
 			monitorService.SetOnEventRecorded(monitoringService.DispatchAlertPolicyEvent)
@@ -831,7 +834,7 @@ func Serve() {
 				packageRouter.POST("/download/:version/cancel", installerHandler.CancelDownload)
 			}
 
-			syncRepo := syncapp.NewRepository(db.DB(context.Background()))
+			syncRepo := syncapp.NewRepository(db.GetDB(context.Background()))
 			syncService := syncapp.NewService(syncRepo)
 			syncService.SetDefaultRetentionDaysProvider(retentionService.DefaultDays)
 			syncService.SetExecutionService(executionService)
@@ -1011,7 +1014,7 @@ func Serve() {
 				}
 			}
 
-			pluginRepo := plugin.NewRepository(db.DB(context.Background()))
+			pluginRepo := plugin.NewRepository(db.GetDB(context.Background()))
 			pluginService := plugin.NewService(pluginRepo)
 
 			syncService.SetInstalledPluginProvider(pluginService)
@@ -1083,7 +1086,7 @@ func Serve() {
 
 			clusterRouter.GET("/:id/plugins/:name/progress", pluginHandler.GetInstallProgress)
 
-			configRepo := appconfig.NewRepository(db.DB(context.Background()))
+			configRepo := appconfig.NewRepository(db.GetDB(context.Background()))
 			configAgentClient := &configAgentClientAdapter{manager: agentManager, hostService: hostService}
 			configNodeInfoProvider := &configNodeInfoProviderAdapter{clusterService: clusterService}
 			configService := appconfig.NewService(configRepo, &configHostProviderAdapter{hostService: hostService}, configNodeInfoProvider, configAgentClient)
@@ -1135,7 +1138,7 @@ func Serve() {
 
 			appconfig.RegisterRoutes(apiV1Router, configHandler)
 
-			stUpgradeRepo := stupgrade.NewRepository(db.DB(context.Background()))
+			stUpgradeRepo := stupgrade.NewRepository(db.GetDB(context.Background()))
 			stUpgradeService := stupgrade.NewService(stUpgradeRepo)
 			stUpgradeService.SetExecutionService(executionService)
 			executionProviders.Register("stupgrade", stUpgradeService)
@@ -1268,8 +1271,8 @@ func initGRPCServer(ctx context.Context, self *selfmetrics.Metrics) (*grpcServer
 		CheckInterval:     5 * time.Second,
 	})
 
-	hostRepo := host.NewRepository(db.DB(ctx))
-	clusterRepo := cluster.NewRepository(db.DB(ctx))
+	hostRepo := host.NewRepository(db.GetDB(ctx))
+	clusterRepo := cluster.NewRepository(db.GetDB(ctx))
 	hostService := host.NewService(hostRepo, clusterRepo, &host.ServiceConfig{
 		HeartbeatTimeout: time.Duration(grpcConfig.HeartbeatTimeout) * time.Second,
 		ControlPlaneAddr: config.GetExternalURL(),
@@ -1279,7 +1282,7 @@ func initGRPCServer(ctx context.Context, self *selfmetrics.Metrics) (*grpcServer
 
 	agentManager.SetCommandParamEnricher(newNodeJavaHomeEnricher(hostRepo, clusterRepo))
 
-	auditRepo := audit.NewRepository(db.DB(ctx))
+	auditRepo := audit.NewRepository(db.GetDB(ctx))
 
 	serverConfig := &grpcServer.ServerConfig{
 		Port:              grpcConfig.Port,
@@ -1303,9 +1306,9 @@ func initGRPCServer(ctx context.Context, self *selfmetrics.Metrics) (*grpcServer
 		AssetBaseURL:     strings.TrimRight(config.GetExternalURL(), "/") + "/api/v1/agent/assets",
 	})
 	bindEngineLocationLookup(clusterService)
-	monitorRepo := monitor.NewRepository(db.DB(ctx))
+	monitorRepo := monitor.NewRepository(db.GetDB(ctx))
 	monitorService := monitor.NewService(monitorRepo)
-	monitoringRepo := monitoringapp.NewRepository(db.DB(ctx))
+	monitoringRepo := monitoringapp.NewRepository(db.GetDB(ctx))
 	monitoringService := monitoringapp.NewService(clusterService, monitorService, monitoringRepo)
 	monitorService.SetOnEventRecorded(monitoringService.DispatchAlertPolicyEvent)
 	grpcServer.SetClusterNodeProvider(&grpcClusterNodeProviderAdapter{
@@ -1315,7 +1318,7 @@ func initGRPCServer(ctx context.Context, self *selfmetrics.Metrics) (*grpcServer
 
 	grpcServer.SetMonitorService(monitorService)
 	diagnosticsService := diagnostics.NewService(clusterService, monitorService, monitoringService)
-	diagnosticsService.SetDefaultRetentionDaysProvider(retention.NewService(db.DB(context.Background())).DefaultDays)
+	diagnosticsService.SetDefaultRetentionDaysProvider(retention.NewService(db.GetDB(context.Background())).DefaultDays)
 	diagnosticsService.SetHostReader(hostService)
 	diagnosticsService.SetAgentCommandSender(&agentCommandSenderAdapter{manager: agentManager, auditRepo: auditRepo})
 	grpcServer.SetDiagnosticsService(diagnosticsService)
@@ -2373,6 +2376,27 @@ type grpcClusterNodeProviderAdapter struct {
 
 func (a *grpcClusterNodeProviderAdapter) GetNodeByHostAndInstallDirAndRole(ctx context.Context, hostID uint, installDir, role string) (clusterID, nodeID uint, found bool, err error) {
 	return a.clusterService.GetNodeByHostAndInstallDirAndRole(ctx, hostID, installDir, role)
+}
+
+func (a *grpcClusterNodeProviderAdapter) GetNodesForHeartbeatByHostID(ctx context.Context, hostID uint) ([]*grpcServer.NodeWithMonitorConfig, error) {
+	nodes, err := a.clusterService.GetNodesByHostID(ctx, hostID)
+	if err != nil {
+		return nil, err
+	}
+
+	result := make([]*grpcServer.NodeWithMonitorConfig, 0, len(nodes))
+	for _, node := range nodes {
+		result = append(result, &grpcServer.NodeWithMonitorConfig{
+			ClusterID:  node.ClusterID,
+			NodeID:     node.ID,
+			InstallDir: node.InstallDir,
+			Role:       string(node.Role),
+			ProcessPID: node.ProcessPID,
+			Status:     string(node.Status),
+			JavaHome:   node.JavaHome,
+		})
+	}
+	return result, nil
 }
 
 func (a *grpcClusterNodeProviderAdapter) GetNodesByHostID(ctx context.Context, hostID uint) ([]*grpcServer.NodeWithMonitorConfig, error) {

@@ -288,7 +288,7 @@ func TestPatchMemberListHybridPatchesTemplateAndHostsOnly(t *testing.T) {
 		t.Fatalf("template = v%d\n%s", tpl.Version, tpl.Content.String())
 	}
 	var latest ConfigVersion
-	database.Where("config_id = ?", tpl.ID).Order("version DESC").First(&latest)
+	database.Where("config_id = ?", tpl.ID).Order("version DESC").Take(&latest)
 	if !strings.Contains(latest.Comment, "scale:42") {
 		t.Fatalf("version comment should carry opRef, got %q", latest.Comment)
 	}

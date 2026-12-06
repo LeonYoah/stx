@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/LeonYoah/stx/internal/db"
+	"gorm.io/gorm"
 )
 
 type DiagnosticTaskStatus string
@@ -236,39 +237,47 @@ func DefaultDiagnosticTaskSteps() []DiagnosticPlanStep {
 }
 
 type DiagnosticTask struct {
-	ID              uint                      `json:"id" gorm:"primaryKey;autoIncrement"`
-	ExecutionID     string                    `json:"execution_id,omitempty" gorm:"size:36;index"`
-	ClusterID       uint                      `json:"cluster_id" gorm:"index;not null"`
-	TriggerSource   DiagnosticTaskSourceType  `json:"trigger_source" gorm:"size:40;index;not null"`
-	SourceRef       DiagnosticTaskSourceRef   `json:"source_ref" gorm:"type:json;not null"`
-	Options         DiagnosticTaskOptions     `json:"options" gorm:"type:json;not null"`
-	LookbackMinutes int                       `json:"lookback_minutes" gorm:"default:0"`
-	Status          DiagnosticTaskStatus      `json:"status" gorm:"size:32;index;not null"`
-	CurrentStep     DiagnosticStepCode        `json:"current_step" gorm:"size:64;index"`
-	FailureStep     DiagnosticStepCode        `json:"failure_step" gorm:"size:64"`
-	FailureReason   string                    `json:"failure_reason" gorm:"type:text"`
-	SelectedNodes   DiagnosticTaskNodeTargets `json:"selected_nodes" gorm:"type:json;not null"`
-	Summary         string                    `json:"summary" gorm:"type:text"`
-	BundleDir       string                    `json:"bundle_dir" gorm:"size:500"`
-	ManifestPath    string                    `json:"manifest_path" gorm:"size:500"`
-	IndexPath       string                    `json:"index_path" gorm:"size:500"`
-	StartedAt       *time.Time                `json:"started_at"`
-	CompletedAt     *time.Time                `json:"completed_at"`
-	CreatedBy       uint                      `json:"created_by"`
-	CreatedByName   string                    `json:"created_by_name" gorm:"size:120;index"`
-	CreatedAt       time.Time                 `json:"created_at" gorm:"autoCreateTime;index"`
-	UpdatedAt       time.Time                 `json:"updated_at" gorm:"autoUpdateTime"`
-	Steps           []DiagnosticTaskStep      `json:"steps" gorm:"foreignKey:TaskID"`
-	NodeExecutions  []DiagnosticNodeExecution `json:"node_executions" gorm:"foreignKey:TaskID"`
+	ID                 uint                      `json:"id" gorm:"primaryKey;autoIncrement"`
+	ExecutionID        string                    `json:"execution_id,omitempty" gorm:"size:36;index"`
+	ClusterID          uint                      `json:"cluster_id" gorm:"not null;index:idx_diag_tasks_cluster_created,priority:1"`
+	TriggerSource      DiagnosticTaskSourceType  `json:"trigger_source" gorm:"size:40;index;not null"`
+	InspectionReportID uint                      `json:"inspection_report_id,omitempty" gorm:"not null;default:0;index"`
+	SourceRef          DiagnosticTaskSourceRef   `json:"source_ref" gorm:"type:json;not null"`
+	Options            DiagnosticTaskOptions     `json:"options" gorm:"type:json;not null"`
+	LookbackMinutes    int                       `json:"lookback_minutes" gorm:"default:0"`
+	Status             DiagnosticTaskStatus      `json:"status" gorm:"size:32;index;not null"`
+	CurrentStep        DiagnosticStepCode        `json:"current_step" gorm:"size:64;index"`
+	FailureStep        DiagnosticStepCode        `json:"failure_step" gorm:"size:64"`
+	FailureReason      string                    `json:"failure_reason" gorm:"type:text"`
+	SelectedNodes      DiagnosticTaskNodeTargets `json:"selected_nodes" gorm:"type:json;not null"`
+	Summary            string                    `json:"summary" gorm:"type:text"`
+	BundleDir          string                    `json:"bundle_dir" gorm:"size:500"`
+	ManifestPath       string                    `json:"manifest_path" gorm:"size:500"`
+	IndexPath          string                    `json:"index_path" gorm:"size:500"`
+	StartedAt          *time.Time                `json:"started_at"`
+	CompletedAt        *time.Time                `json:"completed_at"`
+	CreatedBy          uint                      `json:"created_by" gorm:"index"`
+	CreatedByName      string                    `json:"created_by_name" gorm:"size:120;index"`
+	CreatedAt          time.Time                 `json:"created_at" gorm:"autoCreateTime;index;index:idx_diag_tasks_cluster_created,priority:2"`
+	UpdatedAt          time.Time                 `json:"updated_at" gorm:"autoUpdateTime;index"`
+	Steps              []DiagnosticTaskStep      `json:"steps" gorm:"foreignKey:TaskID"`
+	NodeExecutions     []DiagnosticNodeExecution `json:"node_executions" gorm:"foreignKey:TaskID"`
 }
 
 func (DiagnosticTask) TableName() string {
 	return "diagnostics_tasks"
 }
 
+func (t *DiagnosticTask) BeforeSave(_ *gorm.DB) error {
+	if t != nil && t.InspectionReportID == 0 && t.SourceRef.InspectionReportID > 0 {
+		t.InspectionReportID = t.SourceRef.InspectionReportID
+	}
+	return nil
+}
+
 type DiagnosticTaskStep struct {
 	ID          uint                 `json:"id" gorm:"primaryKey;autoIncrement"`
-	TaskID      uint                 `json:"task_id" gorm:"index;not null;uniqueIndex:idx_diagnostics_task_step_code"`
+	TaskID      uint                 `json:"task_id" gorm:"not null;uniqueIndex:idx_diagnostics_task_step_code"`
 	Code        DiagnosticStepCode   `json:"code" gorm:"size:64;not null;uniqueIndex:idx_diagnostics_task_step_code"`
 	Sequence    int                  `json:"sequence" gorm:"not null;index"`
 	Title       string               `json:"title" gorm:"size:120"`
@@ -288,7 +297,7 @@ func (DiagnosticTaskStep) TableName() string {
 
 type DiagnosticNodeExecution struct {
 	ID            uint                 `json:"id" gorm:"primaryKey;autoIncrement"`
-	TaskID        uint                 `json:"task_id" gorm:"index;not null;uniqueIndex:idx_diagnostics_task_node_scope"`
+	TaskID        uint                 `json:"task_id" gorm:"not null;uniqueIndex:idx_diagnostics_task_node_scope"`
 	TaskStepID    *uint                `json:"task_step_id" gorm:"index"`
 	ClusterNodeID uint                 `json:"cluster_node_id" gorm:"index"`
 	NodeID        uint                 `json:"node_id" gorm:"index"`
@@ -314,7 +323,7 @@ func (DiagnosticNodeExecution) TableName() string {
 
 type DiagnosticStepLog struct {
 	ID              uint                   `json:"id" gorm:"primaryKey;autoIncrement"`
-	TaskID          uint                   `json:"task_id" gorm:"index;index:idx_diag_task_logs_task_created,priority:1;not null"`
+	TaskID          uint                   `json:"task_id" gorm:"index:idx_diag_task_logs_task_created,priority:1;not null"`
 	TaskStepID      *uint                  `json:"task_step_id" gorm:"index"`
 	NodeExecutionID *uint                  `json:"node_execution_id" gorm:"index"`
 	StepCode        DiagnosticStepCode     `json:"step_code" gorm:"size:64;index"`

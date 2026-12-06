@@ -61,7 +61,7 @@ func (r *Repository) ExistingEngineJobIDs(ctx context.Context, clusterID uint, e
 		end := min(start+500, len(engineJobIDs))
 		var ids []string
 		if err := r.db.WithContext(ctx).Model(&JobInstance{}).
-			Where("(cluster_id = ? OR cluster_id = 0) AND engine_job_id IN ?", clusterID, engineJobIDs[start:end]).
+			Where("cluster_id IN ? AND engine_job_id IN ?", []uint{clusterID, 0}, engineJobIDs[start:end]).
 			Distinct().Pluck("engine_job_id", &ids).Error; err != nil {
 			return nil, err
 		}
@@ -150,6 +150,9 @@ func (r *Repository) ListTasks(ctx context.Context, filter *TaskFilter) ([]*Task
 	if err := query.Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
+	if total == 0 {
+		return []*Task{}, 0, nil
+	}
 
 	if filter != nil && filter.Size > 0 {
 		offset := 0
@@ -202,19 +205,36 @@ func (r *Repository) GetTaskMetadataByIDs(ctx context.Context, ids []uint) (map[
 	if len(ids) == 0 {
 		return out, nil
 	}
-	var tasks []*Task
-	if err := r.db.WithContext(ctx).
-		Select(
-			"id", "parent_id", "node_type", "name", "description", "cluster_id", "engine_version",
-			"mode", "status", "content_format", "job_name", "definition", "sort_order", "current_version",
-			"created_by", "created_at", "updated_at",
-		).
-		Where("id IN ?", ids).
-		Find(&tasks).Error; err != nil {
-		return nil, err
+	seen := make(map[uint]struct{}, len(ids))
+	unique := make([]uint, 0, len(ids))
+	for _, id := range ids {
+		if id == 0 {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		unique = append(unique, id)
 	}
-	for _, task := range tasks {
-		out[task.ID] = task
+	for start := 0; start < len(unique); start += 500 {
+		end := min(start+500, len(unique))
+		var batch []*Task
+		if err := r.db.WithContext(ctx).
+			Select(
+				"id", "parent_id", "node_type", "name", "description", "cluster_id", "engine_version",
+				"mode", "status", "content_format", "job_name", "definition", "sort_order", "current_version",
+				"created_by", "created_at", "updated_at",
+			).
+			Where("id IN ?", unique[start:end]).
+			Find(&batch).Error; err != nil {
+			return nil, err
+		}
+		for _, item := range batch {
+			if item != nil {
+				out[item.ID] = item
+			}
+		}
 	}
 	return out, nil
 }
@@ -230,6 +250,12 @@ func (r *Repository) UpdateTaskParentID(ctx context.Context, id uint, parentID *
 	return nil
 }
 
+func (r *Repository) UpdateTasksParentID(ctx context.Context, taskIDs []uint, parentID uint) error {
+	if len(taskIDs) == 0 {
+		return nil
+	}
+	return r.db.WithContext(ctx).Model(&Task{}).Where("id IN ?", taskIDs).Update("parent_id", parentID).Error
+}
 func (r *Repository) UpdateTask(ctx context.Context, task *Task) error {
 	result := r.db.WithContext(ctx).Save(task)
 	if result.Error != nil {
@@ -272,6 +298,9 @@ func (r *Repository) ListTaskVersionsByTaskIDPaginated(ctx context.Context, task
 	var total int64
 	if err := query.Count(&total).Error; err != nil {
 		return nil, 0, err
+	}
+	if total == 0 {
+		return []*TaskVersion{}, 0, nil
 	}
 	var versions []*TaskVersion
 	if size > 0 {
@@ -329,24 +358,45 @@ func (r *Repository) GetLatestScheduledJobInstancesByTaskIDs(ctx context.Context
 	if len(taskIDs) == 0 {
 		return result, nil
 	}
-	var instances []*JobInstance
-	if err := r.db.WithContext(ctx).
-		Select("id", "task_id", "started_at", "created_at").
-		Where("task_id IN ?", taskIDs).
-		Where("run_type = ?", RunTypeSchedule).
-		Order("task_id ASC").
-		Order("created_at DESC").
-		Find(&instances).Error; err != nil {
-		return nil, err
+	type latestRow struct {
+		TaskID   uint
+		LatestID uint
 	}
-	for _, item := range instances {
-		if item == nil {
+	for start := 0; start < len(taskIDs); start += 500 {
+		end := min(start+500, len(taskIDs))
+		var latest []latestRow
+		if err := r.db.WithContext(ctx).Model(&JobInstance{}).
+			Select("task_id, MAX(id) AS latest_id").
+			Where("task_id IN ?", taskIDs[start:end]).
+			Where("run_type = ?", RunTypeSchedule).
+			Group("task_id").
+			Scan(&latest).Error; err != nil {
+			return nil, err
+		}
+		if len(latest) == 0 {
 			continue
 		}
-		if _, ok := result[item.TaskID]; ok {
+		ids := make([]uint, 0, len(latest))
+		for _, row := range latest {
+			if row.LatestID > 0 {
+				ids = append(ids, row.LatestID)
+			}
+		}
+		if len(ids) == 0 {
 			continue
 		}
-		result[item.TaskID] = item
+		var instances []*JobInstance
+		if err := r.db.WithContext(ctx).
+			Select("id", "task_id", "status", "run_type", "started_at", "finished_at", "created_at").
+			Where("id IN ?", ids).
+			Find(&instances).Error; err != nil {
+			return nil, err
+		}
+		for _, item := range instances {
+			if item != nil {
+				result[item.TaskID] = item
+			}
+		}
 	}
 	return result, nil
 }
@@ -414,13 +464,15 @@ func jobListSelectColumns(dialect string) []string {
 		jobListSubmitSpecSelect(dialect) + " AS submit_spec",
 	}
 }
-
 func (r *Repository) ListJobInstances(ctx context.Context, filter *JobFilter) ([]*JobInstance, int64, error) {
-	query := r.applyJobFilter(r.db.WithContext(ctx).Model(&JobInstance{}), filter, true)
+	query := r.applyJobFilter(ctx, r.db.WithContext(ctx).Model(&JobInstance{}), filter, true)
 
 	var total int64
 	if err := query.Count(&total).Error; err != nil {
 		return nil, 0, err
+	}
+	if total == 0 {
+		return []*JobInstance{}, 0, nil
 	}
 
 	if filter != nil && filter.Size > 0 {
@@ -438,13 +490,21 @@ func (r *Repository) ListJobInstances(ctx context.Context, filter *JobFilter) ([
 	return instances, total, nil
 }
 
+func (r *Repository) CountJobInstances(ctx context.Context, filter *JobFilter) (int64, error) {
+	query := r.applyJobFilter(ctx, r.db.WithContext(ctx).Model(&JobInstance{}), filter, true)
+	var total int64
+	if err := query.Count(&total).Error; err != nil {
+		return 0, err
+	}
+	return total, nil
+}
 func (r *Repository) CountJobInstancesByStatus(ctx context.Context, filter *JobFilter) (map[JobStatus]int64, error) {
 	type row struct {
 		Status JobStatus
 		Total  int64
 	}
 	var rows []row
-	query := r.applyJobFilter(r.db.WithContext(ctx).Model(&JobInstance{}), filter, false)
+	query := r.applyJobFilter(ctx, r.db.WithContext(ctx).Model(&JobInstance{}), filter, false)
 	if err := query.Select("status, COUNT(*) AS total").Group("status").Scan(&rows).Error; err != nil {
 		return nil, err
 	}
@@ -455,7 +515,7 @@ func (r *Repository) CountJobInstancesByStatus(ctx context.Context, filter *JobF
 	return out, nil
 }
 
-func (r *Repository) applyJobFilter(query *gorm.DB, filter *JobFilter, withStatus bool) *gorm.DB {
+func (r *Repository) applyJobFilter(ctx context.Context, query *gorm.DB, filter *JobFilter, withStatus bool) *gorm.DB {
 	if filter == nil {
 		return query
 	}
@@ -516,8 +576,7 @@ func (r *Repository) applyJobFilter(query *gorm.DB, filter *JobFilter, withStatu
 		query = query.Where("cluster_id = ?", filter.ClusterID)
 	}
 	if keyword := strings.TrimSpace(filter.Keyword); keyword != "" {
-
-		taskIDs := r.db.Model(&Task{}).Select("id").Where("LOWER(name) LIKE LOWER(?)", "%"+keyword+"%")
+		taskIDs := r.db.WithContext(ctx).Model(&Task{}).Select("id").Where("LOWER(name) LIKE LOWER(?)", "%"+keyword+"%")
 		query = query.Where("(task_id IN (?) OR engine_job_id = ? OR platform_job_id = ?)", taskIDs, keyword, keyword)
 	}
 	return query
@@ -741,7 +800,7 @@ func (r *Repository) GetPreviewJobInstanceByPlatformOrEngineJobID(ctx context.Co
 		return nil, ErrJobInstanceNotFound
 	}
 	var instance JobInstance
-	if err := query.Order("created_at DESC").Take(&instance).Error; err != nil {
+	if err := query.Order("created_at DESC, id DESC").Take(&instance).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, ErrJobInstanceNotFound
 		}
@@ -821,7 +880,7 @@ func (r *Repository) CreatePreviewRows(ctx context.Context, rows []*PreviewRow) 
 	if len(rows) == 0 {
 		return nil
 	}
-	return r.db.WithContext(ctx).Create(&rows).Error
+	return r.db.WithContext(ctx).CreateInBatches(&rows, 200).Error
 }
 
 func (r *Repository) DeletePreviewRowsByTableID(ctx context.Context, tableID uint) error {

@@ -197,9 +197,9 @@ func (items *InspectionConditionItems) Scan(value interface{}) error {
 // InspectionAutoPolicy 存储一条自动巡检触发策略。
 type InspectionAutoPolicy struct {
 	ID              uint                     `json:"id" gorm:"primaryKey;autoIncrement"`
-	ClusterID       uint                     `json:"cluster_id" gorm:"index;not null;default:0"`
+	ClusterID       uint                     `json:"cluster_id" gorm:"not null;default:0;index:idx_diag_auto_policies_enabled_cluster,priority:2"`
 	Name            string                   `json:"name" gorm:"size:200;not null"`
-	Enabled         bool                     `json:"enabled" gorm:"not null"`
+	Enabled         bool                     `json:"enabled" gorm:"not null;index:idx_diag_auto_policies_enabled_cluster,priority:1"`
 	Conditions      InspectionConditionItems `json:"conditions" gorm:"type:json;not null"`
 	CooldownMinutes int                      `json:"cooldown_minutes" gorm:"not null;default:30"`
 	// AutoCreateTask controls whether a diagnostics bundle task should be created automatically after an inspection is triggered.

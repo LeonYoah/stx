@@ -23,6 +23,7 @@ import (
 	"strings"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 var activeJobStatuses = []JobStatus{
@@ -45,7 +46,7 @@ func (r *Repository) GetActiveJobByExternalRef(ctx context.Context, ref string) 
 	err := r.db.WithContext(ctx).
 		Where("external_ref = ? AND status IN ?", ref, activeJobStatuses).
 		Order("id DESC").
-		First(&instance).Error
+		Take(&instance).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, nil
@@ -168,22 +169,34 @@ func (r *Repository) GetSchedulerBindingByTaskID(ctx context.Context, taskID uin
 	return &item, nil
 }
 
-// SaveSchedulerBinding 创建或更新任务绑定。
-// SaveSchedulerBinding creates or updates a task binding.
+func (r *Repository) ListBoundTaskIDs(ctx context.Context, taskIDs []uint) (map[uint]struct{}, error) {
+	out := make(map[uint]struct{})
+	if len(taskIDs) == 0 {
+		return out, nil
+	}
+	for start := 0; start < len(taskIDs); start += 500 {
+		end := min(start+500, len(taskIDs))
+		var ids []uint
+		if err := r.db.WithContext(ctx).Model(&TaskSchedulerBinding{}).
+			Where("task_id IN ?", taskIDs[start:end]).
+			Pluck("task_id", &ids).Error; err != nil {
+			return nil, err
+		}
+		for _, id := range ids {
+			out[id] = struct{}{}
+		}
+	}
+	return out, nil
+}
+
 func (r *Repository) SaveSchedulerBinding(ctx context.Context, item *TaskSchedulerBinding) error {
 	if item == nil {
 		return ErrSchedulerBindingNotFound
 	}
-	existing, err := r.GetSchedulerBindingByTaskID(ctx, item.TaskID)
-	if err != nil {
-		return err
-	}
-	if existing == nil {
-		return r.db.WithContext(ctx).Create(item).Error
-	}
-	item.ID = existing.ID
-	item.CreatedAt = existing.CreatedAt
-	return r.db.WithContext(ctx).Save(item).Error
+	return r.db.WithContext(ctx).Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "task_id"}},
+		DoUpdates: clause.AssignmentColumns([]string{"kind", "connection_id", "project_code", "workflow_code", "task_code", "workflow_name", "console_url", "pushed_at", "pushed_by", "task_version", "updated_at"}),
+	}).Create(item).Error
 }
 
 // DeleteSchedulerBindingByTaskID 删除任务绑定，不影响 Dolphin 侧节点。

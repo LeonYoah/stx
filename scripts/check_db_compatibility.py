@@ -71,7 +71,30 @@ RULES: List[Tuple[str, re.Pattern, str, str]] = [
         "禁止在 SQL 查询字符串中使用 MySQL 专有反引号 `（PostgreSQL 会报语法错误），请移除反引号或使用标准双引号",
         "Forbidden MySQL backtick ` in SQL query strings (causes syntax error in PostgreSQL), remove backticks or use standard identifiers",
     ),
+    (
+        "FORBIDDEN_GORM_BOOL_DEFAULT_TRUE",
+        re.compile(r'\bbool\b.*gorm:"[^"]*\bdefault:true\b[^"]*"'),
+        "禁止在 bool 字段上使用 gorm default:true（GORM Create 会将显式 false 静默覆写为 true），请改用 not null 并在业务构造时显式赋值",
+        "Forbidden gorm default:true on bool field (GORM Create silently overwrites explicit false to true); use not null and set defaults in code",
+    ),
+    (
+        "FORBIDDEN_DEPRECATED_DB_CALL",
+        re.compile(r'\bdb\.DB\([^)]+\)'),
+        "禁止调用已废弃的 db.DB(ctx)，请统一使用 db.GetDB(ctx)",
+        "Forbidden deprecated db.DB(ctx) call; use db.GetDB(ctx) instead",
+    ),
+    (
+        "FORBIDDEN_RUNTIME_HAS_TABLE",
+        re.compile(r'\.Migrator\(\)\.HasTable\('),
+        "禁止在运行时业务查询中调用 Migrator().HasTable()，Schema 检查仅允许在 internal/db/migrator/ 中执行",
+        "Forbidden runtime Migrator().HasTable() outside internal/db/migrator/",
+    ),
 ]
+
+MULTILINE_ORDER_DESC_FIRST_RE = re.compile(
+    r'\.Order\([^)]*\bdesc\b[^)]*\)\s*\.\s*First\(',
+    re.IGNORECASE | re.DOTALL,
+)
 
 # 忽略的文件或路径 / Files or directories to exclude
 EXCLUDED_PATHS = [
@@ -99,13 +122,19 @@ def scan_file(filepath: str) -> List[str]:
     except Exception as e:
         return [f"Failed to read file {rel_path}: {e}"]
 
+    non_comment_lines = []
     for line_idx, line in enumerate(lines, start=1):
-        # 跳过纯单行注释 / Skip single-line comments
         stripped = line.strip()
         if stripped.startswith("//") or stripped.startswith("/*") or stripped.startswith("*"):
+            non_comment_lines.append("")
             continue
+        non_comment_lines.append(line)
 
         for rule_name, pattern, msg_cn, msg_en in RULES:
+            if rule_name == "FORBIDDEN_DEPRECATED_DB_CALL" and rel_path.endswith("internal/db/mysql.go"):
+                continue
+            if rule_name == "FORBIDDEN_RUNTIME_HAS_TABLE" and rel_path.startswith("internal/db/migrator/"):
+                continue
             match = pattern.search(line)
             if match:
                 violations.append(
@@ -114,6 +143,17 @@ def scan_file(filepath: str) -> List[str]:
                     f"  CN: {msg_cn}\n"
                     f"  EN: {msg_en}"
                 )
+
+    joined = "".join(non_comment_lines)
+    for match in MULTILINE_ORDER_DESC_FIRST_RE.finditer(joined):
+        line_idx = joined[:match.start()].count("\n") + 1
+        snippet = " ".join(match.group(0).split())
+        violations.append(
+            f"[FORBIDDEN_ORDER_DESC_FIRST] {rel_path}:{line_idx}\n"
+            f"  Content: {snippet}\n"
+            f"  CN: 禁止对 DESC 排序再调用 First()（GORM 会额外拼接主键 ASC），请改用 Take()",
+            f"  EN: Forbidden Order(... DESC).First() (GORM appends primary key ASC); use Take() instead",
+        )
 
     return violations
 
@@ -147,12 +187,11 @@ def check_composite_indexes(target_dir: str) -> List[str]:
                     if not m_tag:
                         continue
                     tag = m_tag.group(1)
-                    m_idx = index_re.search(tag)
-                    if m_idx:
+                    m_sz = size_re.search(tag)
+                    sz = int(m_sz.group(1)) if m_sz else 0
+                    col = stripped.split()[0]
+                    for m_idx in index_re.finditer(tag):
                         idx_name = m_idx.group(1)
-                        m_sz = size_re.search(tag)
-                        sz = int(m_sz.group(1)) if m_sz else 0
-                        col = stripped.split()[0]
                         indexes[idx_name]["cols"].append((col, sz, line_idx))
                         indexes[idx_name]["total_size"] += sz
                         indexes[idx_name]["file"] = filepath

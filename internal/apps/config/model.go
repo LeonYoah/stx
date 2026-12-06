@@ -119,26 +119,18 @@ func GetConfigTypesForMode(deploymentMode string) []ConfigType {
 	return HybridConfigTypes
 }
 
-// Config 配置文件表
-// HostID 为 NULL 表示集群模板配置，否则为节点级配置
 type Config struct {
-	ID         uint          `json:"id" gorm:"primaryKey;autoIncrement"`
-	ClusterID  uint          `json:"cluster_id" gorm:"index;not null"`
-	HostID     *uint         `json:"host_id" gorm:"index"`                // NULL = 集群模板
-	ConfigType ConfigType    `json:"config_type" gorm:"size:50;not null"` // 配置类型
-	FilePath   string        `json:"file_path" gorm:"size:255"`           // 节点上的实际路径
-	Content    db.ScriptText `json:"content"`                             // 配置内容；MySQL MEDIUMTEXT / PG·SQLite TEXT
-	Version    int           `json:"version" gorm:"default:1"`            // 当前版本号
-	UpdatedAt  time.Time     `json:"updated_at" gorm:"autoUpdateTime"`
-	UpdatedBy  uint          `json:"updated_by"`
-	CreatedAt  time.Time     `json:"created_at" gorm:"autoCreateTime"`
-
-	// 节点同步状态：节点配置只有在推送到节点成功后才会提交为新版本；推送失败时新内容暂存为待推送，
-	// 版本号与当前内容保持节点上的真实值，Agent 重连后自动重推。
-	// Node sync state: a node config is committed as a new version only after it was pushed to the node.
-	// When the push fails the new content is parked as pending, version/content keep the node's real value,
-	// and the push is retried automatically once the Agent reconnects.
-	SyncStatus     ConfigSyncStatus `json:"sync_status" gorm:"size:20"`
+	ID             uint             `json:"id" gorm:"primaryKey;autoIncrement"`
+	ClusterID      uint             `json:"cluster_id" gorm:"not null;index:idx_configs_cluster_type_host,priority:1;index:idx_configs_cluster_updated,priority:1"`
+	HostID         *uint            `json:"host_id" gorm:"index:idx_configs_cluster_type_host,priority:3;index:idx_configs_host_sync,priority:1"`
+	ConfigType     ConfigType       `json:"config_type" gorm:"size:50;not null;index:idx_configs_cluster_type_host,priority:2"`
+	FilePath       string           `json:"file_path" gorm:"size:255"`
+	Content        db.ScriptText    `json:"content"`
+	Version        int              `json:"version" gorm:"default:1"`
+	UpdatedAt      time.Time        `json:"updated_at" gorm:"autoUpdateTime;index:idx_configs_cluster_updated,priority:2"`
+	UpdatedBy      uint             `json:"updated_by"`
+	CreatedAt      time.Time        `json:"created_at" gorm:"autoCreateTime"`
+	SyncStatus     ConfigSyncStatus `json:"sync_status" gorm:"size:20;index:idx_configs_host_sync,priority:2"`
 	SyncError      string           `json:"sync_error" gorm:"size:1024"`
 	PendingContent db.ScriptText    `json:"-"`
 	PendingComment string           `json:"-" gorm:"size:255"`
@@ -175,13 +167,12 @@ func (c *Config) IsTemplate() bool {
 	return c.HostID == nil
 }
 
-// ConfigVersion 配置版本表
 type ConfigVersion struct {
 	ID        uint          `json:"id" gorm:"primaryKey;autoIncrement"`
-	ConfigID  uint          `json:"config_id" gorm:"index;not null"`
-	Version   int           `json:"version" gorm:"not null"`
-	Content   db.ScriptText `json:"content"`                 // 配置版本正文；MySQL MEDIUMTEXT / PG·SQLite TEXT
-	Comment   string        `json:"comment" gorm:"size:255"` // 修改说明
+	ConfigID  uint          `json:"config_id" gorm:"not null;index:idx_config_versions_cfg_ver,priority:1"`
+	Version   int           `json:"version" gorm:"not null;index:idx_config_versions_cfg_ver,priority:2"`
+	Content   db.ScriptText `json:"content"`
+	Comment   string        `json:"comment" gorm:"size:255"`
 	CreatedBy uint          `json:"created_by"`
 	CreatedAt time.Time     `json:"created_at" gorm:"autoCreateTime"`
 }

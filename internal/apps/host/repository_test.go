@@ -24,6 +24,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/glebarez/sqlite"
 	"github.com/leanovate/gopter"
@@ -358,5 +359,41 @@ func TestValidateIPAddress(t *testing.T) {
 				t.Errorf("ValidateIPAddress(%q) = %v, want %v", tt.ip, result, tt.expected)
 			}
 		})
+	}
+}
+
+func TestUpdateHeartbeatByAgentID_RestoresOfflineHostStatus(t *testing.T) {
+	db, cleanup := setupTestDB(t)
+	defer cleanup()
+
+	repo := NewRepository(db)
+	ctx := context.Background()
+	stale := time.Now().UTC().Add(-10 * time.Minute)
+	h := &Host{
+		Name:          "offline-reconnect-host",
+		IPAddress:     "10.0.0.15",
+		AgentID:       "agent-reconnect-1",
+		AgentStatus:   AgentStatusInstalled,
+		Status:        HostStatusConnected,
+		LastHeartbeat: &stale,
+	}
+	if err := repo.Create(ctx, h); err != nil {
+		t.Fatalf("create host failed: %v", err)
+	}
+	if affected, err := repo.MarkOfflineHosts(ctx, time.Minute); err != nil || affected != 1 {
+		t.Fatalf("MarkOfflineHosts failed: affected=%d err=%v", affected, err)
+	}
+	if err := repo.UpdateHeartbeatByAgentID(ctx, h.AgentID, 12.5, 34.0, 56.0, "Asia/Shanghai"); err != nil {
+		t.Fatalf("UpdateHeartbeatByAgentID failed: %v", err)
+	}
+	reloaded, err := repo.GetByID(ctx, h.ID)
+	if err != nil {
+		t.Fatalf("reload host failed: %v", err)
+	}
+	if reloaded.AgentStatus != AgentStatusInstalled {
+		t.Fatalf("expected agent_status=%s, got %s", AgentStatusInstalled, reloaded.AgentStatus)
+	}
+	if reloaded.Status != HostStatusConnected {
+		t.Fatalf("expected status=%s, got %s", HostStatusConnected, reloaded.Status)
 	}
 }

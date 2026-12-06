@@ -48,18 +48,18 @@ func (SeatunnelErrorGroup) TableName() string {
 
 type SeatunnelErrorEvent struct {
 	ID             uint      `json:"id" gorm:"primaryKey;autoIncrement"`
-	ErrorGroupID   uint      `json:"error_group_id" gorm:"index;index:idx_diagnostics_error_events_cluster_error_group,priority:2;not null"`
+	ErrorGroupID   uint      `json:"error_group_id" gorm:"not null;index:idx_diagnostics_error_events_cluster_error_group,priority:2;index:idx_diag_err_events_group_occurred,priority:1"`
 	Fingerprint    string    `json:"fingerprint" gorm:"size:64;index;not null"`
-	ClusterID      uint      `json:"cluster_id" gorm:"index;index:idx_diagnostics_error_events_cluster_error_group,priority:1"`
+	ClusterID      uint      `json:"cluster_id" gorm:"index:idx_diagnostics_error_events_cluster_error_group,priority:1;index:idx_diag_err_events_cluster_occurred,priority:1"`
 	NodeID         uint      `json:"node_id" gorm:"index"`
 	HostID         uint      `json:"host_id" gorm:"index"`
 	AgentID        string    `json:"agent_id" gorm:"size:100;index;not null"`
-	Role           string    `json:"role" gorm:"size:20;index"`
+	Role           string    `json:"role" gorm:"size:20"`
 	InstallDir     string    `json:"install_dir" gorm:"size:255"`
-	SourceFile     string    `json:"source_file" gorm:"size:500;index"`
-	SourceKind     string    `json:"source_kind" gorm:"size:20;index"`
+	SourceFile     string    `json:"source_file" gorm:"size:500"`
+	SourceKind     string    `json:"source_kind" gorm:"size:20"`
 	JobID          string    `json:"job_id" gorm:"size:100;index"`
-	OccurredAt     time.Time `json:"occurred_at" gorm:"index"`
+	OccurredAt     time.Time `json:"occurred_at" gorm:"index;index:idx_diag_err_events_cluster_occurred,priority:2;index:idx_diag_err_events_group_occurred,priority:2"`
 	Message        string    `json:"message" gorm:"type:text"`
 	ExceptionClass string    `json:"exception_class" gorm:"size:255;index"`
 	NormalizedText string    `json:"normalized_text" gorm:"type:text"`

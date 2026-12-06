@@ -28,6 +28,7 @@ import (
 	"github.com/LeonYoah/stx/internal/apps/audit"
 	"github.com/LeonYoah/stx/internal/apps/auth"
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm/clause"
 
 	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
 	"github.com/LeonYoah/stx/internal/logger"
@@ -127,6 +128,8 @@ func (r *Repository) DeleteJobInstancesCascade(ctx context.Context, jobs []*JobI
 			return err
 		}
 		tombstoned := map[string]struct{}{}
+		tombstones := make([]JobTombstone, 0, len(jobs))
+		deletedAt := at.UTC()
 		for _, job := range jobs {
 			engineJobID := strings.TrimSpace(job.EngineJobID)
 			if engineJobID == "" {
@@ -137,16 +140,18 @@ func (r *Repository) DeleteJobInstancesCascade(ctx context.Context, jobs []*JobI
 				continue
 			}
 			tombstoned[key] = struct{}{}
-			result := tx.db.WithContext(ctx).Model(&JobTombstone{}).
-				Where("cluster_id = ? AND engine_job_id = ?", job.ClusterID, engineJobID).
-				UpdateColumn("deleted_at", at.UTC())
-			if result.Error != nil {
-				return result.Error
-			}
-			if result.RowsAffected == 0 {
-				if err := tx.db.WithContext(ctx).Create(&JobTombstone{ClusterID: job.ClusterID, EngineJobID: engineJobID, DeletedAt: at.UTC()}).Error; err != nil {
-					return err
-				}
+			tombstones = append(tombstones, JobTombstone{
+				ClusterID:   job.ClusterID,
+				EngineJobID: engineJobID,
+				DeletedAt:   deletedAt,
+			})
+		}
+		if len(tombstones) > 0 {
+			if err := tx.db.WithContext(ctx).Clauses(clause.OnConflict{
+				Columns:   []clause.Column{{Name: "cluster_id"}, {Name: "engine_job_id"}},
+				DoUpdates: clause.AssignmentColumns([]string{"deleted_at"}),
+			}).CreateInBatches(&tombstones, 200).Error; err != nil {
+				return err
 			}
 		}
 		return tx.db.WithContext(ctx).Where("id IN ?", ids).Delete(&JobInstance{}).Error
@@ -156,7 +161,7 @@ func (r *Repository) DeleteJobInstancesCascade(ctx context.Context, jobs []*JobI
 func (r *Repository) tombstonedEngineJobIDs(ctx context.Context, clusterID uint, engineJobIDs []string) ([]string, error) {
 	var ids []string
 	err := r.db.WithContext(ctx).Model(&JobTombstone{}).
-		Where("(cluster_id = ? OR cluster_id = 0) AND engine_job_id IN ?", clusterID, engineJobIDs).
+		Where("cluster_id IN ? AND engine_job_id IN ?", []uint{clusterID, 0}, engineJobIDs).
 		Distinct().Pluck("engine_job_id", &ids).Error
 	return ids, err
 }
@@ -190,8 +195,14 @@ func (s *Service) DeleteJobsForActor(ctx context.Context, actor executionapp.Act
 	for _, job := range jobs {
 		byID[job.ID] = job
 	}
+	taskIDs := make([]uint, 0, len(jobs))
+	for _, job := range jobs {
+		if job != nil && job.Source != JobSourceExternal && job.TaskID > 0 && job.TaskDeletedAt == nil {
+			taskIDs = append(taskIDs, job.TaskID)
+		}
+	}
+	tasks, _ := s.repo.GetTaskMetadataByIDs(ctx, taskIDs)
 	result := &DeleteJobsResult{Deleted: []uint{}, Skipped: []JobDeleteSkip{}, Failed: []JobDeleteFailure{}}
-	tasks := map[uint]*Task{}
 	var targets []*JobInstance
 	for _, id := range unique {
 		job, ok := byID[id]
@@ -201,14 +212,7 @@ func (s *Service) DeleteJobsForActor(ctx context.Context, actor executionapp.Act
 		}
 		var task *Task
 		if job.Source != JobSourceExternal && job.TaskID > 0 && job.TaskDeletedAt == nil {
-			cached, loaded := tasks[job.TaskID]
-			if !loaded {
-				if found, err := s.repo.GetTaskByID(ctx, job.TaskID); err == nil {
-					cached = found
-				}
-				tasks[job.TaskID] = cached
-			}
-			task = cached
+			task = tasks[job.TaskID]
 		}
 		perms := EvaluateJobPermissions(job, task, actor)
 		if !perms.CanView {

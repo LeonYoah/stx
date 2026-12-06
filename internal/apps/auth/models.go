@@ -29,12 +29,13 @@ import (
 )
 
 var (
-	ErrUserNotFound      = errors.New("auth: 用户不存在")
-	ErrInvalidPassword   = errors.New("auth: 密码错误")
-	ErrUserInactive      = errors.New("auth: 用户已禁用")
-	ErrEmptyCredentials  = errors.New("auth: 用户名或密码不能为空")
-	ErrPasswordTooShort  = errors.New("auth: 密码长度不能少于6位")
-	ErrUserAlreadyExists = errors.New("auth: 用户名已存在")
+	ErrUserNotFound           = errors.New("auth: 用户不存在")
+	ErrInvalidPassword        = errors.New("auth: 密码错误")
+	ErrUserInactive           = errors.New("auth: 用户已禁用")
+	ErrEmptyCredentials       = errors.New("auth: 用户名或密码不能为空")
+	ErrPasswordTooShort       = errors.New("auth: 密码长度不能少于6位")
+	ErrUserAlreadyExists      = errors.New("auth: 用户名已存在")
+	ErrDatabaseNotInitialized = errors.New("database not initialized")
 )
 
 const DefaultBcryptCost = 10
@@ -61,7 +62,7 @@ type User struct {
 	Timezone    string     `json:"timezone" gorm:"size:64;default:''"`
 	AvatarURL   string     `json:"avatar_url" gorm:"column:avatar_url;size:255"`
 	OAuthID     string     `json:"oauth_id" gorm:"column:oauth_id;size:255;index"`
-	IsActive    bool       `json:"is_active" gorm:"default:true"`
+	IsActive    bool       `json:"is_active" gorm:"not null"`
 	IsAdmin     bool       `json:"is_admin" gorm:"default:false"`
 	LastLoginAt *time.Time `json:"last_login_at"`
 	CreatedAt   time.Time  `json:"created_at" gorm:"autoCreateTime"`
@@ -115,6 +116,9 @@ func (u *User) IsValidBcryptHash() bool {
 }
 
 func FindByUsername(db *gorm.DB, username string) (*User, error) {
+	if db == nil {
+		return nil, ErrDatabaseNotInitialized
+	}
 	var user User
 	if err := db.Where("username = ?", username).Take(&user).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -126,6 +130,9 @@ func FindByUsername(db *gorm.DB, username string) (*User, error) {
 }
 
 func FindByID(db *gorm.DB, id uint64) (*User, error) {
+	if db == nil {
+		return nil, ErrDatabaseNotInitialized
+	}
 	var user User
 	if err := db.First(&user, id).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -137,10 +144,27 @@ func FindByID(db *gorm.DB, id uint64) (*User, error) {
 }
 
 func (u *User) Create(db *gorm.DB) error {
+	if db == nil {
+		return ErrDatabaseNotInitialized
+	}
 	return db.Create(u).Error
 }
 
+func DeleteUserCascade(db *gorm.DB, user *User) error {
+	if db == nil {
+		return ErrDatabaseNotInitialized
+	}
+	return db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("user_id = ?", user.ID).Delete(&CLIToken{}).Error; err != nil {
+			return err
+		}
+		return tx.Delete(user).Error
+	})
+}
 func (u *User) UpdateLastLogin(db *gorm.DB) error {
+	if db == nil {
+		return ErrDatabaseNotInitialized
+	}
 	now := time.Now()
 	u.LastLoginAt = &now
 	return db.Model(u).Update("last_login_at", u.LastLoginAt).Error

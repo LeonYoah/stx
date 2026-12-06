@@ -27,6 +27,7 @@ package oauth
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -39,6 +40,7 @@ import (
 	"github.com/gin-contrib/sessions"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 )
 
 type GetLoginURLResponse struct {
@@ -222,28 +224,41 @@ func Callback(c *gin.Context) {
 }
 
 func findOrCreateOAuthUser(ctx context.Context, info *OAuthUserInfo) (*auth.User, error) {
-	var user auth.User
+	database := db.GetDB(ctx)
+	if database == nil {
+		return nil, fmt.Errorf("database not initialized")
+	}
 
+	var user auth.User
 	oauthID := fmt.Sprintf("%s:%s", info.Provider, info.ID)
-	tx := db.DB(ctx).Where("oauth_id = ?", oauthID).Order("id ASC").Take(&user)
+	tx := database.Where("oauth_id = ?", oauthID).Order("id ASC").Take(&user)
 	if tx.Error != nil && strings.Contains(strings.ToLower(tx.Error.Error()), "oauth_id") {
-		tx = db.DB(ctx).Where("o_auth_id = ?", oauthID).Order("id ASC").Take(&user)
+		tx = database.Where("o_auth_id = ?", oauthID).Order("id ASC").Take(&user)
 	}
 
 	if tx.Error == nil {
+		updates := map[string]any{
+			"avatar_url": info.AvatarURL,
+		}
 		user.AvatarURL = info.AvatarURL
 		if info.Name != "" {
 			user.Nickname = info.Name
+			updates["nickname"] = info.Name
 		}
-		if strings.TrimSpace(info.Email) != "" {
-			user.Email = strings.TrimSpace(info.Email)
+		if trimmedEmail := strings.TrimSpace(info.Email); trimmedEmail != "" {
+			user.Email = trimmedEmail
+			updates["email"] = trimmedEmail
 		}
-		db.DB(ctx).Save(&user)
+		if err := database.Model(&user).Updates(updates).Error; err != nil {
+			return nil, fmt.Errorf("failed to update user: %w", err)
+		}
 		return &user, nil
 	}
+	if !errors.Is(tx.Error, gorm.ErrRecordNotFound) {
+		return nil, fmt.Errorf("failed to query user: %w", tx.Error)
+	}
 
-	username := buildOAuthUsername(ctx, info)
-
+	username := buildOAuthUsername(ctx, database, info)
 	user = auth.User{
 		Username:  username,
 		Nickname:  info.Name,
@@ -253,21 +268,21 @@ func findOrCreateOAuthUser(ctx context.Context, info *OAuthUserInfo) (*auth.User
 		IsActive:  true,
 	}
 
-	if err := db.DB(ctx).Create(&user).Error; err != nil {
+	if err := database.Create(&user).Error; err != nil {
 		return nil, fmt.Errorf("failed to create user: %w", err)
 	}
 
 	return &user, nil
 }
 
-func buildOAuthUsername(ctx context.Context, info *OAuthUserInfo) string {
+func buildOAuthUsername(ctx context.Context, database *gorm.DB, info *OAuthUserInfo) string {
 	base := strings.TrimSpace(info.Username)
 	if base == "" {
 		base = fmt.Sprintf("%s_user", info.Provider)
 	}
 
 	var count int64
-	tx := db.DB(ctx).Model(&auth.User{}).Where("username = ?", base).Count(&count)
+	tx := database.WithContext(ctx).Model(&auth.User{}).Where("username = ?", base).Count(&count)
 	if tx.Error != nil || count == 0 {
 		return base
 	}
@@ -275,7 +290,7 @@ func buildOAuthUsername(ctx context.Context, info *OAuthUserInfo) string {
 	suffix := strings.NewReplacer(":", "_", "@", "_", " ", "_").Replace(fmt.Sprintf("%s_%s", info.Provider, info.ID))
 	candidate := fmt.Sprintf("%s_%s", base, suffix)
 
-	tx = db.DB(ctx).Model(&auth.User{}).Where("username = ?", candidate).Count(&count)
+	tx = database.WithContext(ctx).Model(&auth.User{}).Where("username = ?", candidate).Count(&count)
 	if tx.Error != nil || count == 0 {
 		return candidate
 	}

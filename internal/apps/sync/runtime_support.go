@@ -1802,116 +1802,120 @@ func (s *Service) CollectPreview(ctx context.Context, req *PreviewCollectRequest
 		acceptedRows = append([]map[string]interface{}{}, req.Rows[:remaining]...)
 		session.Truncated = true
 	}
-	table, tableErr := s.repo.GetPreviewTableByPath(ctx, session.ID, datasetName)
-	if tableErr != nil && !errors.Is(tableErr, ErrTaskNotFound) {
-		return tableErr
-	}
-	if table == nil {
-		table = &PreviewTable{
-			SessionID:   session.ID,
-			TablePath:   datasetName,
-			DisplayName: datasetName,
-			Columns:     append(JSONStringSlice{}, columns...),
+	var table *PreviewTable
+	if err := s.repo.Transaction(ctx, func(tx *Repository) error {
+		var tableErr error
+		table, tableErr = tx.GetPreviewTableByPath(ctx, session.ID, datasetName)
+		if tableErr != nil && !errors.Is(tableErr, ErrTaskNotFound) {
+			return tableErr
 		}
-		if err := s.repo.CreatePreviewTable(ctx, table); err != nil {
-			return err
-		}
-		session.TableCount += 1
-	} else {
-		if len(columns) > 0 {
-			table.Columns = append(JSONStringSlice{}, columns...)
-		} else if len(table.Columns) > 0 && len(schemaOrder) > 0 {
-			table.Columns = alignPreviewColumnsOrder(table.Columns, schemaOrder, nil)
-		}
-		if req.Replace {
-			session.TotalRows -= table.RowCount
-			if session.TotalRows < 0 {
-				session.TotalRows = 0
+		if table == nil {
+			table = &PreviewTable{
+				SessionID:   session.ID,
+				TablePath:   datasetName,
+				DisplayName: datasetName,
+				Columns:     append(JSONStringSlice{}, columns...),
 			}
-			table.RowCount = 0
-			if err := s.repo.DeletePreviewRowsByTableID(ctx, table.ID); err != nil {
+			if err := tx.CreatePreviewTable(ctx, table); err != nil {
 				return err
 			}
+			session.TableCount += 1
+		} else {
+			if len(columns) > 0 {
+				table.Columns = append(JSONStringSlice{}, columns...)
+			} else if len(table.Columns) > 0 && len(schemaOrder) > 0 {
+				table.Columns = alignPreviewColumnsOrder(table.Columns, schemaOrder, nil)
+			}
+			if req.Replace {
+				session.TotalRows -= table.RowCount
+				if session.TotalRows < 0 {
+					session.TotalRows = 0
+				}
+				table.RowCount = 0
+				if err := tx.DeletePreviewRowsByTableID(ctx, table.ID); err != nil {
+					return err
+				}
+			}
 		}
-	}
-	if len(acceptedRows) > 0 {
-		batch := make([]*PreviewRow, 0, len(acceptedRows))
-		for index, row := range acceptedRows {
-			batch = append(batch, &PreviewRow{
-				SessionID: session.ID,
-				TableID:   table.ID,
-				RowIndex:  table.RowCount + index,
-				RowData:   cloneJSONMap(row),
-			})
+		if len(acceptedRows) > 0 {
+			batch := make([]*PreviewRow, 0, len(acceptedRows))
+			for index, row := range acceptedRows {
+				batch = append(batch, &PreviewRow{
+					SessionID: session.ID,
+					TableID:   table.ID,
+					RowIndex:  table.RowCount + index,
+					RowData:   cloneJSONMap(row),
+				})
+			}
+			if err := tx.CreatePreviewRows(ctx, batch); err != nil {
+				return err
+			}
+			table.RowCount += len(acceptedRows)
+			session.TotalRows += len(acceptedRows)
 		}
-		if err := s.repo.CreatePreviewRows(ctx, batch); err != nil {
+		if err := tx.UpdatePreviewTable(ctx, table); err != nil {
 			return err
 		}
-		table.RowCount += len(acceptedRows)
-		session.TotalRows += len(acceptedRows)
-	}
-	if err := s.repo.UpdatePreviewTable(ctx, table); err != nil {
-		return err
-	}
-	if session.TotalRows >= rowLimit {
-		session.Truncated = true
-	}
-	session.RowLimit = rowLimit
-	if session.Truncated {
-		session.Status = "truncated"
-		finishedAt := time.Now()
-		session.FinishedAt = &finishedAt
-	} else {
-		session.Status = "collecting"
-	}
-	if err := s.repo.UpdatePreviewSession(ctx, session); err != nil {
-		return err
-	}
-	datasets := toDatasetSlice(instance.ResultPreview["datasets"])
-	dataset := JSONMap{
-		"name":       datasetName,
-		"catalog":    cloneAnyMap(req.Catalog),
-		"columns":    columns,
-		"rows":       acceptedRows,
-		"page":       normalizePositive(req.Page, 1),
-		"page_size":  normalizePositive(req.PageSize, len(acceptedRows)),
-		"total":      normalizePositive(req.Total, len(acceptedRows)),
-		"updated_at": time.Now().Format(time.RFC3339),
-	}
-	replaced := false
-	for idx, item := range datasets {
-		if strings.EqualFold(strings.TrimSpace(stringValue(item, "name")), datasetName) {
-			if !req.Replace {
-				existingRows := mapRowsValue(item["rows"])
-				dataset["rows"] = append(existingRows, acceptedRows...)
-				dataset["rows"] = trimPreviewRows(dataset["rows"], rowLimit)
-				dataset["page"] = 1
-				dataset["page_size"] = len(mapRowsValue(dataset["rows"]))
-				dataset["total"] = len(mapRowsValue(dataset["rows"]))
-			}
-			datasets[idx] = dataset
-			replaced = true
-			break
+		if session.TotalRows >= rowLimit {
+			session.Truncated = true
 		}
-	}
-	if !replaced {
-		dataset["rows"] = trimPreviewRows(dataset["rows"], rowLimit)
-		dataset["page_size"] = len(mapRowsValue(dataset["rows"]))
-		dataset["total"] = len(mapRowsValue(dataset["rows"]))
-		datasets = append(datasets, dataset)
-	}
-	instance.ResultPreview["datasets"] = datasets
-	instance.ResultPreview["columns"] = columns
-	aggregatedRows := make([]map[string]interface{}, 0)
-	for _, item := range datasets {
-		aggregatedRows = append(aggregatedRows, mapRowsValue(item["rows"])...)
-	}
-	instance.ResultPreview["rows"] = aggregatedRows
-	instance.ResultPreview["preview_row_limit"] = rowLimit
-	instance.ResultPreview["preview_total_rows"] = session.TotalRows
-	instance.ResultPreview["preview_table_count"] = session.TableCount
-	instance.ResultPreview["preview_truncated"] = session.Truncated
-	if err := s.repo.UpdateJobInstance(ctx, instance); err != nil {
+		session.RowLimit = rowLimit
+		if session.Truncated {
+			session.Status = "truncated"
+			finishedAt := time.Now()
+			session.FinishedAt = &finishedAt
+		} else {
+			session.Status = "collecting"
+		}
+		if err := tx.UpdatePreviewSession(ctx, session); err != nil {
+			return err
+		}
+		datasets := toDatasetSlice(instance.ResultPreview["datasets"])
+		dataset := JSONMap{
+			"name":       datasetName,
+			"catalog":    cloneAnyMap(req.Catalog),
+			"columns":    columns,
+			"rows":       acceptedRows,
+			"page":       normalizePositive(req.Page, 1),
+			"page_size":  normalizePositive(req.PageSize, len(acceptedRows)),
+			"total":      normalizePositive(req.Total, len(acceptedRows)),
+			"updated_at": time.Now().Format(time.RFC3339),
+		}
+		replaced := false
+		for idx, item := range datasets {
+			if strings.EqualFold(strings.TrimSpace(stringValue(item, "name")), datasetName) {
+				if !req.Replace {
+					existingRows := mapRowsValue(item["rows"])
+					dataset["rows"] = append(existingRows, acceptedRows...)
+					dataset["rows"] = trimPreviewRows(dataset["rows"], rowLimit)
+					dataset["page"] = 1
+					dataset["page_size"] = len(mapRowsValue(dataset["rows"]))
+					dataset["total"] = len(mapRowsValue(dataset["rows"]))
+				}
+				datasets[idx] = dataset
+				replaced = true
+				break
+			}
+		}
+		if !replaced {
+			dataset["rows"] = trimPreviewRows(dataset["rows"], rowLimit)
+			dataset["page_size"] = len(mapRowsValue(dataset["rows"]))
+			dataset["total"] = len(mapRowsValue(dataset["rows"]))
+			datasets = append(datasets, dataset)
+		}
+		instance.ResultPreview["datasets"] = datasets
+		instance.ResultPreview["columns"] = columns
+		aggregatedRows := make([]map[string]interface{}, 0)
+		for _, item := range datasets {
+			aggregatedRows = append(aggregatedRows, mapRowsValue(item["rows"])...)
+		}
+		instance.ResultPreview["rows"] = aggregatedRows
+		instance.ResultPreview["preview_row_limit"] = rowLimit
+		instance.ResultPreview["preview_total_rows"] = session.TotalRows
+		instance.ResultPreview["preview_table_count"] = session.TableCount
+		instance.ResultPreview["preview_truncated"] = session.Truncated
+		return tx.UpdateJobInstance(ctx, instance)
+	}); err != nil {
 		return err
 	}
 	if session.Truncated && (instance.Status == JobStatusPending || instance.Status == JobStatusRunning) {

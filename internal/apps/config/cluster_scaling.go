@@ -207,15 +207,17 @@ func (s *Service) importTemplateFromNode(ctx context.Context, clusterID uint, co
 		existing.Version = existing.Version + 1
 		existing.UpdatedBy = userID
 		existing.UpdatedAt = time.Now()
-		if err := s.repo.Update(ctx, existing); err != nil {
-			return nil, err
-		}
-		if err := s.repo.CreateVersion(ctx, &ConfigVersion{
-			ConfigID:  existing.ID,
-			Version:   existing.Version,
-			Content:   db.ScriptText(content),
-			Comment:   "Updated from node sync",
-			CreatedBy: userID,
+		if err := s.repo.Transaction(ctx, func(tx *Repository) error {
+			if err := tx.Update(ctx, existing); err != nil {
+				return err
+			}
+			return tx.CreateVersion(ctx, &ConfigVersion{
+				ConfigID:  existing.ID,
+				Version:   existing.Version,
+				Content:   db.ScriptText(content),
+				Comment:   "Updated from node sync",
+				CreatedBy: userID,
+			})
 		}); err != nil {
 			return nil, err
 		}
@@ -233,24 +235,23 @@ func (s *Service) importTemplateFromNode(ctx context.Context, clusterID uint, co
 		Version:    1,
 		UpdatedBy:  userID,
 	}
-	if err := s.repo.Create(ctx, template); err != nil {
-		return nil, err
-	}
-	if err := s.repo.CreateVersion(ctx, &ConfigVersion{
-		ConfigID:  template.ID,
-		Version:   1,
-		Content:   db.ScriptText(content),
-		Comment:   "Initial config from installation",
-		CreatedBy: userID,
+	if err := s.repo.Transaction(ctx, func(tx *Repository) error {
+		if err := tx.Create(ctx, template); err != nil {
+			return err
+		}
+		return tx.CreateVersion(ctx, &ConfigVersion{
+			ConfigID:  template.ID,
+			Version:   1,
+			Content:   db.ScriptText(content),
+			Comment:   "Initial config from installation",
+			CreatedBy: userID,
+		})
 	}); err != nil {
 		return nil, err
 	}
 	return &ConfigChangeItem{ConfigID: template.ID, ConfigType: configType, IsTemplate: true, Status: ConfigChangeCreated, Version: 1}, nil
 }
 
-// importNodeConfigFromNode 以节点真实内容创建或刷新该主机的配置记录（不推送，节点文件即真相）。
-// importNodeConfigFromNode creates or refreshes this host's record with the node's real content (no push;
-// the node file is the truth).
 func (s *Service) importNodeConfigFromNode(ctx context.Context, clusterID uint, hostID uint, configType ConfigType, content string, userID uint) (*ConfigChangeItem, error) {
 	hostRef := hostID
 	existing, err := s.repo.GetNodeConfig(ctx, clusterID, hostID, configType)
@@ -266,15 +267,17 @@ func (s *Service) importNodeConfigFromNode(ctx context.Context, clusterID uint, 
 		existing.Version = existing.Version + 1
 		existing.UpdatedBy = userID
 		existing.UpdatedAt = time.Now()
-		if err := s.repo.Update(ctx, existing); err != nil {
-			return nil, err
-		}
-		if err := s.repo.CreateVersion(ctx, &ConfigVersion{
-			ConfigID:  existing.ID,
-			Version:   existing.Version,
-			Content:   db.ScriptText(content),
-			Comment:   "Updated from node sync",
-			CreatedBy: userID,
+		if err := s.repo.Transaction(ctx, func(tx *Repository) error {
+			if err := tx.Update(ctx, existing); err != nil {
+				return err
+			}
+			return tx.CreateVersion(ctx, &ConfigVersion{
+				ConfigID:  existing.ID,
+				Version:   existing.Version,
+				Content:   db.ScriptText(content),
+				Comment:   "Updated from node sync",
+				CreatedBy: userID,
+			})
 		}); err != nil {
 			return nil, err
 		}

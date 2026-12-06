@@ -21,7 +21,6 @@ import (
 	"context"
 	"errors"
 	"strings"
-	"time"
 
 	"github.com/LeonYoah/stx/internal/apps/monitor"
 	"github.com/LeonYoah/stx/internal/pkg/timex"
@@ -76,114 +75,205 @@ func (s *Service) DeleteAlertInstances(ctx context.Context, ids []string) (*Batc
 	if len(unique) == 0 || len(unique) > AlertInstanceBatchDeleteLimit {
 		return nil, ErrAlertInstanceBatchInvalid
 	}
-	data := &BatchDeleteAlertInstancesData{Results: make([]*AlertInstanceDeleteResult, 0, len(unique))}
+	data := &BatchDeleteAlertInstancesData{Results: make([]*AlertInstanceDeleteResult, len(unique))}
 	now := timex.Now()
-	for _, id := range unique {
-		code, err := s.deleteAlertInstance(ctx, id, now)
+
+	type parsedItem struct {
+		idx    int
+		id     string
+		parsed *parsedAlertSourceKey
+	}
+	var (
+		localItems   []parsedItem
+		metricItems  []parsedItem
+		episodeItems []parsedItem
+	)
+	for i, id := range unique {
+		parsed, err := parseAlertSourceKey(id)
 		if err != nil {
+			data.Results[i] = &AlertInstanceDeleteResult{ID: id, Result: AlertInstanceDeleteResultInvalidID}
+			data.Skipped++
+			continue
+		}
+		item := parsedItem{idx: i, id: id, parsed: parsed}
+		switch parsed.Kind {
+		case alertStoreLocalEvent:
+			localItems = append(localItems, item)
+		case alertStoreMetricRecord:
+			metricItems = append(metricItems, item)
+		case alertStoreSyncEpisode:
+			episodeItems = append(episodeItems, item)
+		default:
+			data.Results[i] = &AlertInstanceDeleteResult{ID: id, Result: AlertInstanceDeleteResultInvalidID}
+			data.Skipped++
+		}
+	}
+
+	var (
+		deleteSourceKeys []string
+		deleteEventIDs   []uint
+		deleteMetricIDs  []uint
+		deleteEpisodeIDs []uint
+	)
+
+	if len(localItems) > 0 {
+		if s.monitorService == nil {
+			for _, item := range localItems {
+				data.Results[item.idx] = &AlertInstanceDeleteResult{ID: item.id, Result: AlertInstanceDeleteResultNotFound}
+				data.Skipped++
+			}
+		} else {
+			eventIDs := make([]uint, 0, len(localItems))
+			for _, item := range localItems {
+				eventIDs = append(eventIDs, item.parsed.EventID)
+			}
+			var events []monitor.ProcessEvent
+			if err := s.repo.db.WithContext(ctx).Where("id IN ?", eventIDs).Find(&events).Error; err != nil {
+				return nil, err
+			}
+			eventByID := make(map[uint]monitor.ProcessEvent, len(events))
+			rows := make([]*AlertEventSource, 0, len(events))
+			for _, event := range events {
+				eventByID[event.ID] = event
+				if isAlertableEventType(event.EventType) {
+					rows = append(rows, &AlertEventSource{
+						ID: event.ID, ClusterID: event.ClusterID, NodeID: event.NodeID, HostID: event.HostID,
+						EventType: event.EventType, PID: event.PID, ProcessName: event.ProcessName,
+						InstallDir: event.InstallDir, Role: event.Role, Details: event.Details, CreatedAt: event.CreatedAt,
+					})
+				}
+			}
+			var recoveryIndex *localRecoveryIndex
+			if len(rows) > 0 {
+				var err error
+				recoveryIndex, err = s.loadLocalRecoveryIndex(ctx, rows)
+				if err != nil {
+					return nil, err
+				}
+			}
+			rowByID := make(map[uint]*AlertEventSource, len(rows))
+			for _, row := range rows {
+				rowByID[row.ID] = row
+			}
+			for _, item := range localItems {
+				row, ok := rowByID[item.parsed.EventID]
+				if !ok {
+					data.Results[item.idx] = &AlertInstanceDeleteResult{ID: item.id, Result: AlertInstanceDeleteResultNotFound}
+					data.Skipped++
+					continue
+				}
+				lifecycle, _, err := s.resolveLocalAlertLifecycle(ctx, row, recoveryIndex)
+				if err != nil {
+					return nil, err
+				}
+				if lifecycle != AlertLifecycleStatusResolved {
+					data.Results[item.idx] = &AlertInstanceDeleteResult{ID: item.id, Result: AlertInstanceDeleteResultActive}
+					data.Skipped++
+					continue
+				}
+				deleteSourceKeys = append(deleteSourceKeys, item.parsed.SourceKey)
+				deleteEventIDs = append(deleteEventIDs, row.ID)
+				data.Results[item.idx] = &AlertInstanceDeleteResult{ID: item.id, Result: AlertInstanceDeleteResultDeleted}
+				data.Deleted++
+			}
+		}
+	}
+
+	if len(metricItems) > 0 {
+		for _, item := range metricItems {
+			record, err := s.repo.GetRemoteAlertByFingerprintAndStartsAt(ctx, item.parsed.Fingerprint, item.parsed.StartsAt)
+			if err != nil {
+				return nil, err
+			}
+			if record == nil {
+				data.Results[item.idx] = &AlertInstanceDeleteResult{ID: item.id, Result: AlertInstanceDeleteResultNotFound}
+				data.Skipped++
+				continue
+			}
+			lifecycle, _ := resolveRemoteLifecycleStatus(record.Status, record.EndsAt, record.LastReceivedAt, now)
+			if lifecycle != AlertLifecycleStatusResolved {
+				data.Results[item.idx] = &AlertInstanceDeleteResult{ID: item.id, Result: AlertInstanceDeleteResultActive}
+				data.Skipped++
+				continue
+			}
+			deleteSourceKeys = append(deleteSourceKeys, item.parsed.SourceKey)
+			deleteMetricIDs = append(deleteMetricIDs, record.ID)
+			data.Results[item.idx] = &AlertInstanceDeleteResult{ID: item.id, Result: AlertInstanceDeleteResultDeleted}
+			data.Deleted++
+		}
+	}
+
+	if len(episodeItems) > 0 {
+		episodeIDs := make([]uint, 0, len(episodeItems))
+		for _, item := range episodeItems {
+			episodeIDs = append(episodeIDs, item.parsed.EpisodeID)
+		}
+		var episodes []SyncAlertEpisode
+		if err := s.repo.db.WithContext(ctx).Where("id IN ?", episodeIDs).Find(&episodes).Error; err != nil {
 			return nil, err
 		}
-		data.Results = append(data.Results, &AlertInstanceDeleteResult{ID: id, Result: code})
-		if code == AlertInstanceDeleteResultDeleted {
+		episodeByID := make(map[uint]SyncAlertEpisode, len(episodes))
+		for _, ep := range episodes {
+			episodeByID[ep.ID] = ep
+		}
+		for _, item := range episodeItems {
+			episode, ok := episodeByID[item.parsed.EpisodeID]
+			if !ok {
+				data.Results[item.idx] = &AlertInstanceDeleteResult{ID: item.id, Result: AlertInstanceDeleteResultNotFound}
+				data.Skipped++
+				continue
+			}
+			if episode.Status != SyncAlertEpisodeResolved {
+				data.Results[item.idx] = &AlertInstanceDeleteResult{ID: item.id, Result: AlertInstanceDeleteResultActive}
+				data.Skipped++
+				continue
+			}
+			deleteSourceKeys = append(deleteSourceKeys, item.parsed.SourceKey)
+			deleteEpisodeIDs = append(deleteEpisodeIDs, episode.ID)
+			data.Results[item.idx] = &AlertInstanceDeleteResult{ID: item.id, Result: AlertInstanceDeleteResultDeleted}
 			data.Deleted++
-		} else {
-			data.Skipped++
+		}
+	}
+
+	if len(deleteSourceKeys) > 0 {
+		if err := s.repo.deleteAlertSourcesBatch(ctx, deleteSourceKeys, deleteEventIDs, deleteMetricIDs, deleteEpisodeIDs); err != nil {
+			return nil, err
 		}
 	}
 	return data, nil
 }
 
-func (s *Service) deleteAlertInstance(ctx context.Context, alertID string, now time.Time) (AlertInstanceDeleteResultCode, error) {
-	parsed, err := parseAlertSourceKey(alertID)
-	if err != nil {
-		return AlertInstanceDeleteResultInvalidID, nil
-	}
-	switch parsed.Kind {
-	case alertStoreLocalEvent:
-		if s.monitorService == nil {
-			return AlertInstanceDeleteResultNotFound, nil
-		}
-		event, err := s.monitorService.GetEvent(ctx, parsed.EventID)
-		if err != nil {
-			if errors.Is(err, monitor.ErrEventNotFound) {
-				return AlertInstanceDeleteResultNotFound, nil
+func (r *Repository) deleteAlertSourcesBatch(ctx context.Context, sourceKeys []string, eventIDs, metricIDs, episodeIDs []uint) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if len(eventIDs) > 0 {
+			if err := tx.Where("event_id IN ?", eventIDs).Delete(&AlertEventState{}).Error; err != nil {
+				return err
 			}
-			return "", err
 		}
-		if !isAlertableEventType(event.EventType) {
-			return AlertInstanceDeleteResultNotFound, nil
+		if len(sourceKeys) > 0 {
+			if err := tx.Where("source_key IN ?", sourceKeys).Delete(&AlertState{}).Error; err != nil {
+				return err
+			}
+			if err := tx.Where("source_key IN ?", sourceKeys).Delete(&NotificationDelivery{}).Error; err != nil {
+				return err
+			}
 		}
-		row := &AlertEventSource{
-			ID: event.ID, ClusterID: event.ClusterID, NodeID: event.NodeID, HostID: event.HostID,
-			EventType: event.EventType, PID: event.PID, ProcessName: event.ProcessName,
-			InstallDir: event.InstallDir, Role: event.Role, Details: event.Details, CreatedAt: event.CreatedAt,
+		if len(eventIDs) > 0 {
+			if err := tx.Where("id IN ?", eventIDs).Delete(&monitor.ProcessEvent{}).Error; err != nil {
+				return err
+			}
 		}
-		recoveryIndex, err := s.loadLocalRecoveryIndex(ctx, []*AlertEventSource{row})
-		if err != nil {
-			return "", err
+		if len(metricIDs) > 0 {
+			if err := tx.Where("id IN ?", metricIDs).Delete(&RemoteAlertRecord{}).Error; err != nil {
+				return err
+			}
 		}
-		lifecycle, _, err := s.resolveLocalAlertLifecycle(ctx, row, recoveryIndex)
-		if err != nil {
-			return "", err
+		if len(episodeIDs) > 0 {
+			if err := tx.Where("id IN ?", episodeIDs).Delete(&SyncAlertEpisode{}).Error; err != nil {
+				return err
+			}
 		}
-		if lifecycle != AlertLifecycleStatusResolved {
-			return AlertInstanceDeleteResultActive, nil
-		}
-		return AlertInstanceDeleteResultDeleted, s.repo.deleteLocalAlertSource(ctx, parsed.SourceKey, event.ID)
-	case alertStoreMetricRecord:
-		record, err := s.repo.GetRemoteAlertByFingerprintAndStartsAt(ctx, parsed.Fingerprint, parsed.StartsAt)
-		if err != nil {
-			return "", err
-		}
-		if record == nil {
-			return AlertInstanceDeleteResultNotFound, nil
-		}
-		lifecycle, _ := resolveRemoteLifecycleStatus(record.Status, record.EndsAt, record.LastReceivedAt, now)
-		if lifecycle != AlertLifecycleStatusResolved {
-			return AlertInstanceDeleteResultActive, nil
-		}
-		return AlertInstanceDeleteResultDeleted, s.repo.deleteAlertSource(ctx, parsed.SourceKey, &RemoteAlertRecord{}, record.ID)
-	case alertStoreSyncEpisode:
-		episode, err := s.repo.GetSyncAlertEpisodeByID(ctx, parsed.EpisodeID)
-		if err != nil {
-			return "", err
-		}
-		if episode == nil {
-			return AlertInstanceDeleteResultNotFound, nil
-		}
-		if episode.Status != SyncAlertEpisodeResolved {
-			return AlertInstanceDeleteResultActive, nil
-		}
-		return AlertInstanceDeleteResultDeleted, s.repo.deleteAlertSource(ctx, parsed.SourceKey, &SyncAlertEpisode{}, episode.ID)
-	default:
-		return AlertInstanceDeleteResultInvalidID, nil
-	}
-}
-
-func (r *Repository) deleteLocalAlertSource(ctx context.Context, sourceKey string, eventID uint) error {
-	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("event_id = ?", eventID).Delete(&AlertEventState{}).Error; err != nil {
-			return err
-		}
-		if err := tx.Where("source_key = ?", sourceKey).Delete(&AlertState{}).Error; err != nil {
-			return err
-		}
-		if err := tx.Where("source_key = ?", sourceKey).Delete(&NotificationDelivery{}).Error; err != nil {
-			return err
-		}
-		return tx.Delete(&monitor.ProcessEvent{}, eventID).Error
-	})
-}
-
-func (r *Repository) deleteAlertSource(ctx context.Context, sourceKey string, model any, id uint) error {
-	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("source_key = ?", sourceKey).Delete(&AlertState{}).Error; err != nil {
-			return err
-		}
-		if err := tx.Where("source_key = ?", sourceKey).Delete(&NotificationDelivery{}).Error; err != nil {
-			return err
-		}
-		return tx.Delete(model, id).Error
+		return nil
 	})
 }
 

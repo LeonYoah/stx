@@ -153,7 +153,7 @@ type Cluster struct {
 	AutoRegistered      bool           `json:"auto_registered" gorm:"default:false;index"`
 	ParentClusterID     *uint          `json:"parent_cluster_id" gorm:"index"`
 	SourceJobInstanceID *uint          `json:"source_job_instance_id"`
-	CreatedAt           time.Time      `json:"created_at" gorm:"autoCreateTime"`
+	CreatedAt           time.Time      `json:"created_at" gorm:"autoCreateTime;index"`
 	UpdatedAt           time.Time      `json:"updated_at" gorm:"autoUpdateTime"`
 	CreatedBy           uint           `json:"created_by"`
 	Nodes               []ClusterNode  `json:"nodes" gorm:"foreignKey:ClusterID"`
@@ -172,10 +172,10 @@ func (Cluster) TableName() string {
 
 type ClusterNode struct {
 	ID            uint          `json:"id" gorm:"primaryKey;autoIncrement"`
-	ClusterID     uint          `json:"cluster_id" gorm:"index;not null"`
-	HostID        uint          `json:"host_id" gorm:"index;not null"`
-	Role          NodeRole      `json:"role" gorm:"size:20;not null"`
-	InstallDir    string        `json:"install_dir" gorm:"size:255"`
+	ClusterID     uint          `json:"cluster_id" gorm:"not null;index:idx_cluster_nodes_cluster_host_role,priority:1"`
+	HostID        uint          `json:"host_id" gorm:"not null;index:idx_cluster_nodes_cluster_host_role,priority:2;index:idx_cluster_nodes_host_dir_role,priority:1"`
+	Role          NodeRole      `json:"role" gorm:"size:20;not null;index:idx_cluster_nodes_cluster_host_role,priority:3;index:idx_cluster_nodes_host_dir_role,priority:3"`
+	InstallDir    string        `json:"install_dir" gorm:"size:255;index:idx_cluster_nodes_host_dir_role,priority:2"`
 	HazelcastPort int           `json:"hazelcast_port"`
 	APIPort       int           `json:"api_port"`
 	WorkerPort    int           `json:"worker_port"`

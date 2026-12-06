@@ -64,7 +64,12 @@ func ListUsersHandler(c *gin.Context) {
 	}
 
 	offset := (req.Current - 1) * req.Size
-	query := db.DB(c.Request.Context()).Model(&auth.User{})
+	database := db.GetDB(c.Request.Context())
+	if database == nil {
+		c.JSON(http.StatusInternalServerError, ListUsersResponse{ErrorMsg: "database not initialized"})
+		return
+	}
+	query := database.Model(&auth.User{})
 
 	if req.Username != "" {
 		query = query.Where("LOWER(username) LIKE LOWER(?)", req.Username+"%")
@@ -130,7 +135,8 @@ func CreateUserHandler(c *gin.Context) {
 		return
 	}
 
-	_, err := auth.FindByUsername(db.DB(c.Request.Context()), req.Username)
+	database := db.GetDB(c.Request.Context())
+	_, err := auth.FindByUsername(database, req.Username)
 	if err == nil {
 		c.JSON(http.StatusBadRequest, CreateUserResponse{ErrorMsg: "用户名已存在"})
 		return
@@ -149,12 +155,12 @@ func CreateUserHandler(c *gin.Context) {
 		return
 	}
 
-	if err := user.Create(db.DB(c.Request.Context())); err != nil {
+	if err := user.Create(database); err != nil {
 		c.JSON(http.StatusInternalServerError, CreateUserResponse{ErrorMsg: err.Error()})
 		return
 	}
 
-	auditRepo := audit.NewRepository(db.DB(c.Request.Context()))
+	auditRepo := audit.NewRepository(database)
 	_ = audit.RecordFromGin(c, auditRepo, auth.GetUserIDFromContext(c), auth.GetUsernameFromContext(c),
 		"create", "user", strconv.FormatUint(uint64(user.ID), 10), user.Username, audit.AuditDetails{"trigger": "manual"})
 	logger.InfoF(c.Request.Context(), "[Admin] 创建用户成功: %s", user.Username)
@@ -216,6 +222,7 @@ func UpdateUserHandler(c *gin.Context) {
 		return
 	}
 
+	database := db.GetDB(c.Request.Context())
 	user, statusCode, errMsg := findAdminTargetUser(c.Request.Context(), userID)
 	if errMsg != "" {
 		c.JSON(statusCode, UpdateUserResponse{ErrorMsg: errMsg})
@@ -245,7 +252,7 @@ func UpdateUserHandler(c *gin.Context) {
 	}
 
 	if len(updates) > 0 {
-		if err := db.DB(c.Request.Context()).Model(user).Updates(updates).Error; err != nil {
+		if err := database.Model(user).Updates(updates).Error; err != nil {
 			c.JSON(http.StatusInternalServerError, UpdateUserResponse{ErrorMsg: err.Error()})
 			return
 		}
@@ -257,7 +264,7 @@ func UpdateUserHandler(c *gin.Context) {
 		return
 	}
 
-	auditRepo := audit.NewRepository(db.DB(c.Request.Context()))
+	auditRepo := audit.NewRepository(database)
 	_ = audit.RecordFromGin(c, auditRepo, auth.GetUserIDFromContext(c), auth.GetUsernameFromContext(c),
 		"update", "user", strconv.FormatUint(userID, 10), user.Username, audit.AuditDetails{"trigger": "manual"})
 	logger.InfoF(c.Request.Context(), "[Admin] 更新用户成功: %s", user.Username)
@@ -281,6 +288,7 @@ func DeleteUserHandler(c *gin.Context) {
 		return
 	}
 
+	database := db.GetDB(c.Request.Context())
 	user, statusCode, errMsg := findAdminTargetUser(c.Request.Context(), userID)
 	if errMsg != "" {
 		c.JSON(statusCode, DeleteUserResponse{ErrorMsg: errMsg})
@@ -293,12 +301,12 @@ func DeleteUserHandler(c *gin.Context) {
 		return
 	}
 
-	if err := db.DB(c.Request.Context()).Delete(user).Error; err != nil {
+	if err := auth.DeleteUserCascade(database, user); err != nil {
 		c.JSON(http.StatusInternalServerError, DeleteUserResponse{ErrorMsg: err.Error()})
 		return
 	}
 
-	auditRepo := audit.NewRepository(db.DB(c.Request.Context()))
+	auditRepo := audit.NewRepository(database)
 	_ = audit.RecordFromGin(c, auditRepo, auth.GetUserIDFromContext(c), auth.GetUsernameFromContext(c),
 		"delete", "user", strconv.FormatUint(userID, 10), user.Username, audit.AuditDetails{"trigger": "manual"})
 	logger.InfoF(c.Request.Context(), "[Admin] 删除用户成功: %s", user.Username)
@@ -332,7 +340,7 @@ func GetUserHandler(c *gin.Context) {
 }
 
 func findAdminTargetUser(ctx context.Context, userID uint64) (*auth.User, int, string) {
-	user, err := auth.FindByID(db.DB(ctx), userID)
+	user, err := auth.FindByID(db.GetDB(ctx), userID)
 	if err == nil {
 		return user, 0, ""
 	}

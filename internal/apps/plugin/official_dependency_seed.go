@@ -91,6 +91,12 @@ func (s *Service) ensureBundledSeedLoaded(ctx context.Context, version string) {
 	}
 	s.seedLoadedMu.RUnlock()
 
+	s.seedLoadedMu.Lock()
+	defer s.seedLoadedMu.Unlock()
+	if s.seedLoadedVersions[version] {
+		return
+	}
+
 	seed, err := loadOfficialDependencySeed(version)
 	if err != nil || seed == nil {
 		return
@@ -99,10 +105,7 @@ func (s *Service) ensureBundledSeedLoaded(ctx context.Context, version string) {
 	if err := s.loadOfficialDependencySeedIntoDB(ctx, seed); err != nil {
 		return
 	}
-
-	s.seedLoadedMu.Lock()
 	s.seedLoadedVersions[version] = true
-	s.seedLoadedMu.Unlock()
 }
 
 func loadOfficialDependencySeed(version string) (*officialDependencySeedFile, error) {
@@ -126,6 +129,7 @@ func (s *Service) loadOfficialDependencySeedIntoDB(ctx context.Context, seed *of
 		catalogByName[item.Name] = item
 	}
 
+	profiles := make([]PluginDependencyProfile, 0, len(seed.DefaultNotRequired)+len(seed.Profiles))
 	for _, item := range seed.DefaultNotRequired {
 		catalog, ok := catalogByName[item]
 		if !ok {
@@ -151,9 +155,7 @@ func (s *Service) loadOfficialDependencySeedIntoDB(ctx context.Context, seed *of
 			Items:                    []PluginDependencyProfileItem{},
 		}
 		keepKeys[profile.PluginName+":"+profile.ProfileKey+":"+profile.EngineScope] = struct{}{}
-		if err := s.repo.UpsertDependencyProfile(ctx, &profile); err != nil {
-			return err
-		}
+		profiles = append(profiles, profile)
 	}
 
 	for _, spec := range seed.Profiles {
@@ -200,12 +202,10 @@ func (s *Service) loadOfficialDependencySeedIntoDB(ctx context.Context, seed *of
 			Items:                    items,
 		}
 		keepKeys[profile.PluginName+":"+profile.ProfileKey+":"+profile.EngineScope] = struct{}{}
-		if err := s.repo.UpsertDependencyProfile(ctx, &profile); err != nil {
-			return err
-		}
+		profiles = append(profiles, profile)
 	}
 
-	return s.repo.DeleteStaleDependencyProfiles(ctx, seed.RequestedVersion, PluginDependencyProfileSourceOfficialSeed, keepKeys)
+	return s.repo.UpsertDependencyProfilesAndPrune(ctx, seed.RequestedVersion, PluginDependencyProfileSourceOfficialSeed, profiles, keepKeys)
 }
 
 func normalizeOfficialDependencySeed(seed *officialDependencySeedFile) {

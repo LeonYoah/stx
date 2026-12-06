@@ -90,7 +90,7 @@ func (h *Handler) writeExistingUser(c *gin.Context, item *executionapp.Execution
 		executionapp.WriteError(c, executionapp.ErrConcurrentUpdate)
 		return
 	}
-	user, err := auth.FindByID(db.DB(c.Request.Context()), userID)
+	user, err := auth.FindByID(db.GetDB(c.Request.Context()), userID)
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error_msg": "用户不存在", "data": nil})
 		return

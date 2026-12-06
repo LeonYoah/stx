@@ -274,6 +274,8 @@ func (s *Service) triggerScheduledTasks(ctx context.Context, now time.Time) erro
 	if err != nil {
 		return err
 	}
+	candidates := make([]*Task, 0)
+	candidateIDs := make([]uint, 0)
 	for _, item := range tasks {
 		if item == nil {
 			continue
@@ -282,13 +284,22 @@ func (s *Service) triggerScheduledTasks(ctx context.Context, now time.Time) erro
 		if item.NodeType != TaskNodeTypeFile || item.CurrentVersion <= 0 || item.Status != TaskStatusPublished {
 			continue
 		}
-
-		binding, bindErr := s.repo.GetSchedulerBindingByTaskID(ctx, item.ID)
-		if bindErr != nil {
-			logger.Warn(ctx, "sync schedule binding lookup failed", zap.Uint("task_id", item.ID), zap.Error(bindErr))
+		cfg, cfgErr := parseTaskSchedule(item.Definition)
+		if cfgErr != nil || cfg == nil || !cfg.Enabled {
 			continue
 		}
-		if binding != nil {
+		candidates = append(candidates, item)
+		candidateIDs = append(candidateIDs, item.ID)
+	}
+	if len(candidates) == 0 {
+		return nil
+	}
+	boundTaskIDs, err := s.repo.ListBoundTaskIDs(ctx, candidateIDs)
+	if err != nil {
+		return err
+	}
+	for _, item := range candidates {
+		if _, bound := boundTaskIDs[item.ID]; bound {
 			continue
 		}
 		cfg, err := parseTaskSchedule(item.Definition)

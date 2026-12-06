@@ -82,7 +82,7 @@ func ListCLITokensHandler(c *gin.Context) {
 		return
 	}
 
-	tokens, total, counts, err := auth.ListCLITokens(db.DB(c.Request.Context()), auth.CLITokenFilter{
+	tokens, total, counts, err := auth.ListCLITokens(db.GetDB(c.Request.Context()), auth.CLITokenFilter{
 		UserID:   req.UserID,
 		Username: req.Username,
 		Name:     req.Name,

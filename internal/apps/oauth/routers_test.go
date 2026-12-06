@@ -95,10 +95,10 @@ func TestFindOrCreateOAuthUserDoesNotLinkExistingUsername(t *testing.T) {
 		require.NoError(t, db.CloseDatabase())
 	})
 
-	require.NoError(t, db.DB(ctx).AutoMigrate(&auth.User{}))
+	require.NoError(t, db.GetDB(ctx).AutoMigrate(&auth.User{}))
 
 	existing := &auth.User{Username: "admin", PasswordHash: "hashed", IsActive: true}
-	require.NoError(t, db.DB(ctx).Create(existing).Error)
+	require.NoError(t, db.GetDB(ctx).Create(existing).Error)
 
 	info := &OAuthUserInfo{
 		Provider:  string(ProviderGitHub),
@@ -116,17 +116,15 @@ func TestFindOrCreateOAuthUserDoesNotLinkExistingUsername(t *testing.T) {
 	require.Equal(t, "github:attacker-id", user.OAuthID)
 
 	var unchanged auth.User
-	require.NoError(t, db.DB(ctx).First(&unchanged, existing.ID).Error)
+	require.NoError(t, db.GetDB(ctx).First(&unchanged, existing.ID).Error)
 	require.Empty(t, unchanged.OAuthID)
 
-	// 重复登录测试：使用相同 OAuth ID 再次调用 findOrCreateOAuthUser，必须返回同一用户，不能重复创建新用户
-	// Repeated login test: calling findOrCreateOAuthUser again with the same OAuth ID must return the same user and not create a duplicate
 	secondUser, err := findOrCreateOAuthUser(ctx, info)
 	require.NoError(t, err)
 	require.Equal(t, user.ID, secondUser.ID)
 	require.Equal(t, user.Username, secondUser.Username)
 
 	var totalOAuthUsers int64
-	require.NoError(t, db.DB(ctx).Model(&auth.User{}).Where("oauth_id = ?", "github:attacker-id").Count(&totalOAuthUsers).Error)
+	require.NoError(t, db.GetDB(ctx).Model(&auth.User{}).Where("oauth_id = ?", "github:attacker-id").Count(&totalOAuthUsers).Error)
 	require.Equal(t, int64(1), totalOAuthUsers)
 }

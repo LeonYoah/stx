@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 func (r *Repository) CreateDiagnosticTask(ctx context.Context, task *DiagnosticTask) error {
@@ -80,7 +81,7 @@ func (r *Repository) UpdateDiagnosticTask(ctx context.Context, task *DiagnosticT
 	if r == nil || r.db == nil {
 		return ErrDiagnosticsRepositoryUnavailable
 	}
-	result := r.db.WithContext(ctx).Save(task)
+	result := r.db.WithContext(ctx).Omit(clause.Associations).Save(task)
 	if result.Error != nil {
 		return result.Error
 	}
@@ -114,35 +115,17 @@ func (r *Repository) GetLatestDiagnosticTaskByInspectionReportID(ctx context.Con
 	if reportID == 0 {
 		return nil, nil
 	}
-	dialector := r.db.Dialector.Name()
-	var query *gorm.DB
-	switch dialector {
-	case "sqlite":
-		query = r.db.WithContext(ctx).Where(
-			"trigger_source = ? AND json_extract(source_ref, '$.inspection_report_id') = ?",
-			DiagnosticTaskSourceInspectionFinding, reportID,
-		)
-	case "mysql":
-		query = r.db.WithContext(ctx).Where(
-			"trigger_source = ? AND CAST(JSON_UNQUOTE(JSON_EXTRACT(source_ref, '$.inspection_report_id')) AS UNSIGNED) = ?",
-			DiagnosticTaskSourceInspectionFinding, reportID,
-		)
-	default:
-		query = r.db.WithContext(ctx).Where(
-			"trigger_source = ? AND (source_ref->>'inspection_report_id')::bigint = ?",
-			DiagnosticTaskSourceInspectionFinding, reportID,
-		)
-	}
 	var task DiagnosticTask
-	err := query.
+	err := r.db.WithContext(ctx).
+		Where("trigger_source = ? AND inspection_report_id = ?", DiagnosticTaskSourceInspectionFinding, reportID).
 		Preload("Steps", func(db *gorm.DB) *gorm.DB {
 			return db.Order("sequence ASC")
 		}).
 		Preload("NodeExecutions", func(db *gorm.DB) *gorm.DB {
 			return db.Order("host_id ASC, role ASC")
 		}).
-		Order("created_at DESC").
-		First(&task).Error
+		Order("created_at DESC, id DESC").
+		Take(&task).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, nil
@@ -242,7 +225,18 @@ func (r *Repository) ListDiagnosticTaskSteps(ctx context.Context, taskID uint) (
 }
 
 func (r *Repository) ListDiagnosticTaskStepsForOwner(ctx context.Context, taskID, ownerUserID uint, includeAll bool) ([]*DiagnosticTaskStep, error) {
-	if _, err := r.GetDiagnosticTaskByIDForOwner(ctx, taskID, ownerUserID, includeAll); err != nil {
+	if r == nil || r.db == nil {
+		return nil, ErrDiagnosticsRepositoryUnavailable
+	}
+	query := r.db.WithContext(ctx).Model(&DiagnosticTask{}).Select("id").Where("id = ?", taskID)
+	if !includeAll {
+		query = query.Where("created_by = ?", ownerUserID)
+	}
+	var id uint
+	if err := query.Take(&id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrDiagnosticTaskNotFound
+		}
 		return nil, err
 	}
 	return r.ListDiagnosticTaskSteps(ctx, taskID)

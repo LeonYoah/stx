@@ -759,21 +759,22 @@ func (s *Service) UpdateHeartbeat(ctx context.Context, agentID string, cpuUsage,
 	return s.UpdateHeartbeatWithTimezone(ctx, agentID, cpuUsage, memoryUsage, diskUsage, "")
 }
 
-func (s *Service) UpdateHeartbeatWithTimezone(ctx context.Context, agentID string, cpuUsage, memoryUsage, diskUsage float64, timezone string) error {
-
-	host, err := s.repo.GetByAgentID(ctx, agentID)
+func (s *Service) GetByIDs(ctx context.Context, ids []uint) (map[uint]*Host, error) {
+	hosts, err := s.repo.GetByIDs(ctx, ids)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	out := make(map[uint]*Host, len(hosts))
+	for _, h := range hosts {
+		if h != nil {
+			out[h.ID] = h
+		}
+	}
+	return out, nil
+}
 
-	if err := s.repo.UpdateHeartbeat(ctx, host.ID, cpuUsage, memoryUsage, diskUsage, timezone); err != nil {
-		return err
-	}
-
-	if host.AgentStatus == AgentStatusOffline {
-		_ = s.repo.UpdateAgentStatus(ctx, host.ID, AgentStatusInstalled, host.AgentID, host.AgentVersion)
-	}
-	return nil
+func (s *Service) UpdateHeartbeatWithTimezone(ctx context.Context, agentID string, cpuUsage, memoryUsage, diskUsage float64, timezone string) error {
+	return s.repo.UpdateHeartbeatByAgentID(ctx, agentID, cpuUsage, memoryUsage, diskUsage, timezone)
 }
 
 func (s *Service) UpdateHeartbeatByID(ctx context.Context, hostID uint, cpuUsage, memoryUsage, diskUsage float64) error {
@@ -829,12 +830,7 @@ func (s *Service) GetHeartbeatTimeout() time.Duration {
 	return s.heartbeatTimeout
 }
 
-func (s *Service) GetHostByID(ctx context.Context, id uint) (*cluster.HostInfo, error) {
-	host, err := s.repo.GetByID(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-
+func (s *Service) toClusterHostInfo(host *Host) *cluster.HostInfo {
 	startedAt := s.processStartedAt
 	return &cluster.HostInfo{
 		ID:                       host.ID,
@@ -850,47 +846,35 @@ func (s *Service) GetHostByID(ctx context.Context, id uint) (*cluster.HostInfo, 
 		K8sNamespace:             host.K8sNamespace,
 		K8sDefaultServiceAccount: host.K8sDefaultServiceAccount,
 		K8sAccessMode:            host.K8sAccessMode,
-	}, nil
+	}
+}
+
+func (s *Service) GetHostByID(ctx context.Context, id uint) (*cluster.HostInfo, error) {
+	host, err := s.repo.GetByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return s.toClusterHostInfo(host), nil
 }
 
 func (s *Service) GetHostsByIDs(ctx context.Context, ids []uint) (map[uint]*cluster.HostInfo, error) {
-	out := make(map[uint]*cluster.HostInfo, len(ids))
-	if len(ids) == 0 {
-		return out, nil
-	}
 	hosts, err := s.repo.GetByIDs(ctx, ids)
 	if err != nil {
 		return nil, err
 	}
-	startedAt := s.processStartedAt
-	for _, host := range hosts {
-		out[host.ID] = &cluster.HostInfo{
-			ID:                       host.ID,
-			Name:                     host.Name,
-			HostType:                 string(host.HostType),
-			IPAddress:                host.IPAddress,
-			AgentID:                  host.AgentID,
-			AgentStatus:              string(host.AgentStatus),
-			LastHeartbeat:            host.LastHeartbeat,
-			ProcessStartedAt:         &startedAt,
-			DiskUsage:                host.DiskUsage,
-			Timezone:                 host.Timezone,
-			K8sNamespace:             host.K8sNamespace,
-			K8sDefaultServiceAccount: host.K8sDefaultServiceAccount,
-			K8sAccessMode:            host.K8sAccessMode,
+	out := make(map[uint]*cluster.HostInfo, len(hosts))
+	for _, h := range hosts {
+		if h != nil {
+			out[h.ID] = s.toClusterHostInfo(h)
 		}
 	}
 	return out, nil
 }
 
 func (s *Service) UpdateHostStatus(ctx context.Context, hostID uint, status HostStatus) error {
-	host, err := s.repo.GetByID(ctx, hostID)
-	if err != nil {
-		return err
-	}
-
-	host.Status = status
-	return s.repo.Update(ctx, host)
+	return s.repo.UpdateFields(ctx, hostID, map[string]interface{}{
+		"status": status,
+	})
 }
 
 func (s *Service) UpdateDockerVersion(ctx context.Context, hostID uint, version string) error {
@@ -903,9 +887,10 @@ func (s *Service) UpdateDockerVersion(ctx context.Context, hostID uint, version 
 		return ErrHostTypeInvalid
 	}
 
-	host.DockerVersion = version
-	host.Status = HostStatusConnected
-	return s.repo.Update(ctx, host)
+	return s.repo.UpdateFields(ctx, hostID, map[string]interface{}{
+		"docker_version": version,
+		"status":         HostStatusConnected,
+	})
 }
 
 func (s *Service) UpdateK8sVersion(ctx context.Context, hostID uint, version string) error {
@@ -918,24 +903,20 @@ func (s *Service) UpdateK8sVersion(ctx context.Context, hostID uint, version str
 		return ErrHostTypeInvalid
 	}
 
-	host.K8sVersion = version
-	host.Status = HostStatusConnected
-	return s.repo.Update(ctx, host)
+	return s.repo.UpdateFields(ctx, hostID, map[string]interface{}{
+		"k8s_version": version,
+		"status":      HostStatusConnected,
+	})
 }
 
 func (s *Service) UpdateResourceUsage(ctx context.Context, hostID uint, cpuUsage, memoryUsage, diskUsage float64) error {
-	host, err := s.repo.GetByID(ctx, hostID)
-	if err != nil {
-		return err
-	}
-
-	host.CPUUsage = cpuUsage
-	host.MemoryUsage = memoryUsage
-	host.DiskUsage = diskUsage
-	now := time.Now()
-	host.LastCheck = &now
-
-	return s.repo.Update(ctx, host)
+	now := time.Now().UTC()
+	return s.repo.UpdateFields(ctx, hostID, map[string]interface{}{
+		"cpu_usage":    cpuUsage,
+		"memory_usage": memoryUsage,
+		"disk_usage":   diskUsage,
+		"last_check":   now,
+	})
 }
 
 func (s *Service) defaultK8sNamespace(ctx context.Context, hostID uint) string {
@@ -950,17 +931,15 @@ func (s *Service) defaultK8sNamespace(ctx context.Context, hostID uint) string {
 }
 
 func (s *Service) updateK8sVersionAfterProbe(ctx context.Context, hostID uint, version, permissionMode string, credExpiresAt *time.Time) {
-	h, err := s.repo.GetByID(ctx, hostID)
-	if err != nil || h == nil {
-		return
+	updates := map[string]interface{}{
+		"k8s_version": version,
+		"status":      HostStatusConnected,
 	}
-	h.K8sVersion = version
 	if permissionMode != "" {
-		h.K8sPermissionMode = permissionMode
+		updates["k8s_permission_mode"] = permissionMode
 	}
 	if credExpiresAt != nil {
-		h.K8sCredentialExpiresAt = credExpiresAt
+		updates["k8s_credential_expires_at"] = credExpiresAt.UTC()
 	}
-	h.Status = HostStatusConnected
-	_ = s.repo.Update(ctx, h)
+	_ = s.repo.UpdateFields(ctx, hostID, updates)
 }

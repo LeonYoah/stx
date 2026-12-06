@@ -22,17 +22,19 @@ import {useRouter} from 'next/navigation';
 import {useTranslations} from 'next-intl';
 import {toast} from '@/lib/toast';
 import {
-  AlertTriangle,
   ArrowLeft,
-  CheckCircle2,
   ChevronRight,
+  CircleCheck,
   FileSearch,
-  Package,
-  PlugZap,
-  RefreshCw,
   ServerCog,
   ShieldAlert,
+  TriangleAlert,
 } from 'lucide-react';
+import {
+  AnimatedPackageIcon as Package,
+  AnimatedPlugZapIcon as PlugZap,
+  AnimatedRefreshCwIcon as RefreshCw,
+} from '@/components/icons/animated';
 import {Alert as ArcAlert} from '@/components/arc/alert/alert';
 import {Button} from '@/components/arc/button/button';
 import {Badge} from '@/components/arc/badge/badge';
@@ -783,7 +785,7 @@ export function ClusterUpgradePrepare({clusterId}: ClusterUpgradePrepareProps) {
                       className='flex items-center gap-1.5 text-amber-700 dark:text-amber-300'
                       data-testid='upgrade-prepare-plugin-missing-warning'
                     >
-                      <AlertTriangle className='size-3.5 shrink-0' aria-hidden />
+                      <TriangleAlert className='size-3.5 shrink-0' aria-hidden />
                       {t('pluginPackageMissingWarning')}
                     </p>
                   ) : null}
@@ -807,7 +809,7 @@ export function ClusterUpgradePrepare({clusterId}: ClusterUpgradePrepareProps) {
 
               {precheck.issues.length === 0 ? (
                 <div className='flex items-center gap-2 text-sm text-emerald-700 dark:text-emerald-300'>
-                  <CheckCircle2 className='size-4 shrink-0' aria-hidden />
+                  <CircleCheck className='size-4 shrink-0' aria-hidden />
                   <span>{t('noIssues')}</span>
                 </div>
               ) : (

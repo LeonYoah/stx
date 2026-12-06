@@ -15,14 +15,6 @@
  * limitations under the License.
  */
 
-/**
- * Installation Step Component
- * 安装步骤组件
- *
- * Displays installation progress and allows retry/cancel.
- * 显示安装进度并允许重试/取消。
- */
-
 'use client';
 
 import {useTranslations} from 'next-intl';
@@ -37,17 +29,12 @@ import {Button} from '@/components/ui/button';
 import {Progress} from '@/components/ui/progress';
 import {ScrollArea} from '@/components/ui/scroll-area';
 import {cn} from '@/lib/utils';
+import {Circle, CircleAlert, CircleCheck, CircleX, Loader2, SkipForward} from 'lucide-react';
 import {
-  CheckCircle2,
-  XCircle,
-  Loader2,
-  Clock,
-  RefreshCw,
-  RotateCcw,
-  AlertCircle,
-  Circle,
-  SkipForward,
-} from 'lucide-react';
+  AnimatedClock3Icon as Clock3,
+  AnimatedRefreshCwIcon as RefreshCw,
+  AnimatedRotateCcwIcon as RotateCcw,
+} from '@/components/icons/animated';
 import type {
   InstallationStatus,
   StepInfo,
@@ -55,23 +42,22 @@ import type {
 } from '@/lib/services/installer/types';
 
 interface InstallStepProps {
-  /** Host ID / 主机 ID */
+
   hostId: number | string;
-  /** Installation status / 安装状态 */
+
   status: InstallationStatus | null;
-  /** Loading state / 加载状态 */
+
   loading: boolean;
-  /** Error message / 错误信息 */
+
   error: string | null;
-  /** Callback to retry a step / 重试步骤的回调 */
+
   onRetry: (step: string) => Promise<InstallationStatus>;
-  /** Callback to cancel installation / 取消安装的回调 */
+
   onCancel: () => Promise<InstallationStatus>;
-  /** Callback to refresh status / 刷新状态的回调 */
+
   onRefresh: () => Promise<InstallationStatus | null>;
 }
 
-// Step name translations / 步骤名称翻译
 const stepNames: Record<string, {en: string; zh: string}> = {
   download: {en: 'Download Package', zh: '下载安装包'},
   verify: {en: 'Verify Checksum', zh: '校验文件'},
@@ -84,19 +70,17 @@ const stepNames: Record<string, {en: string; zh: string}> = {
   complete: {en: 'Complete', zh: '完成'},
 };
 
-// Status icons / 状态图标
 const statusIcons: Record<
   StepStatus,
   React.ComponentType<{className?: string}>
 > = {
   pending: Circle,
   running: Loader2,
-  success: CheckCircle2,
-  failed: XCircle,
+  success: CircleCheck,
+  failed: CircleX,
   skipped: SkipForward,
 };
 
-// Status colors / 状态颜色
 const statusColors: Record<StepStatus, string> = {
   pending: 'text-muted-foreground',
   running: 'text-blue-500',
@@ -105,7 +89,6 @@ const statusColors: Record<StepStatus, string> = {
   skipped: 'text-gray-400',
 };
 
-// Format duration / 格式化持续时间
 function formatDuration(startTime?: string, endTime?: string): string {
   if (!startTime) {
     return '-';
@@ -134,7 +117,6 @@ export function InstallStep({
 }: InstallStepProps) {
   const t = useTranslations();
 
-  // Get overall status icon / 获取整体状态图标
   const getOverallStatusIcon = () => {
     if (!status) {
       return <Loader2 className='h-6 w-6 animate-spin text-muted-foreground' />;
@@ -142,17 +124,16 @@ export function InstallStep({
 
     switch (status.status) {
       case 'success':
-        return <CheckCircle2 className='h-6 w-6 text-green-500' />;
+        return <CircleCheck className='h-6 w-6 text-green-500' />;
       case 'failed':
-        return <XCircle className='h-6 w-6 text-red-500' />;
+        return <CircleX className='h-6 w-6 text-red-500' />;
       case 'running':
         return <Loader2 className='h-6 w-6 animate-spin text-blue-500' />;
       default:
-        return <Clock className='h-6 w-6 text-muted-foreground' />;
+        return <Clock3 className='h-6 w-6 text-muted-foreground' />;
     }
   };
 
-  // Get overall status text / 获取整体状态文本
   const getOverallStatusText = () => {
     if (!status) {
       return t('common.loading');
@@ -170,7 +151,6 @@ export function InstallStep({
     }
   };
 
-  // Render step item / 渲染步骤项
   const renderStepItem = (step: StepInfo) => {
     const StatusIcon = statusIcons[step.status];
     const stepName = stepNames[step.step] || {en: step.name, zh: step.name};
@@ -186,7 +166,7 @@ export function InstallStep({
           step.status === 'failed' && 'bg-red-50/50 dark:bg-red-900/10',
         )}
       >
-        {/* Step number and icon / 步骤编号和图标 */}
+
         <div
           className={cn(
             'flex items-center justify-center w-10 h-10 rounded-full border-2 flex-shrink-0',
@@ -210,7 +190,6 @@ export function InstallStep({
           />
         </div>
 
-        {/* Step content / 步骤内容 */}
         <div className='flex-1 min-w-0'>
           <div className='flex items-center justify-between gap-2'>
             <div>
@@ -224,7 +203,6 @@ export function InstallStep({
             )}
           </div>
 
-          {/* Progress bar for running step / 运行中步骤的进度条 */}
           {step.status === 'running' && step.progress > 0 && (
             <div className='mt-2'>
               <Progress value={step.progress} className='h-2' />
@@ -234,12 +212,10 @@ export function InstallStep({
             </div>
           )}
 
-          {/* Message / 消息 */}
           {step.message && (
             <p className='text-sm text-muted-foreground mt-1'>{step.message}</p>
           )}
 
-          {/* Error and retry / 错误和重试 */}
           {step.status === 'failed' && (
             <div className='mt-2 space-y-2'>
               {step.error && (
@@ -256,7 +232,7 @@ export function InstallStep({
                   className='gap-1'
                   data-testid={`install-step-retry-${step.step}`}
                 >
-                  <RotateCcw className='h-3 w-3' />
+                  <RotateCcw className='size-3.5' />
                   {t('installer.retryStep')}
                 </Button>
               )}
@@ -269,7 +245,7 @@ export function InstallStep({
 
   return (
     <div className='space-y-4'>
-      {/* Overall status card / 整体状态卡片 */}
+
       <Card data-testid='install-step-overall'>
         <CardHeader className='pb-3'>
           <div className='flex items-center justify-between'>
@@ -303,7 +279,7 @@ export function InstallStep({
                   disabled={loading}
                   className='gap-1'
                 >
-                  <XCircle className='h-4 w-4' />
+                  <CircleX className='h-4 w-4' />
                   {t('installer.cancelInstallation')}
                 </Button>
               )}
@@ -311,7 +287,7 @@ export function InstallStep({
           </div>
         </CardHeader>
         <CardContent>
-          {/* Overall progress / 整体进度 */}
+
           <div className='space-y-2'>
             <div className='flex items-center justify-between text-sm'>
               <span className='text-muted-foreground'>
@@ -322,10 +298,9 @@ export function InstallStep({
             <Progress value={status?.progress || 0} className='h-3' />
           </div>
 
-          {/* Duration / 持续时间 */}
           {status?.start_time && (
             <div className='flex items-center gap-2 mt-3 text-sm text-muted-foreground'>
-              <Clock className='h-4 w-4' />
+              <Clock3 className='h-4 w-4' />
               <span>
                 {t('installer.duration')}:{' '}
                 {formatDuration(
@@ -338,12 +313,11 @@ export function InstallStep({
         </CardContent>
       </Card>
 
-      {/* Error display / 错误显示 */}
       {(error || status?.error) && (
         <Card className='border-destructive'>
           <CardContent className='pt-6'>
             <div className='flex items-start gap-2 text-destructive'>
-              <AlertCircle className='h-5 w-5 flex-shrink-0 mt-0.5' />
+              <CircleAlert className='h-5 w-5 flex-shrink-0 mt-0.5' />
               <div>
                 <p className='font-medium'>
                   {t('installer.installationFailed')}
@@ -355,7 +329,6 @@ export function InstallStep({
         </Card>
       )}
 
-      {/* Steps list / 步骤列表 */}
       <Card>
         <CardHeader className='pb-3'>
           <CardTitle className='text-base'>
@@ -367,7 +340,6 @@ export function InstallStep({
             <div className='space-y-2'>
               {status?.steps.map((step) => renderStepItem(step))}
 
-              {/* Loading state / 加载状态 */}
               {!status && loading && (
                 <div className='flex items-center justify-center py-12'>
                   <Loader2 className='h-8 w-8 animate-spin text-muted-foreground' />

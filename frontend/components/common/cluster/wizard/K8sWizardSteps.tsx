@@ -19,7 +19,11 @@
 
 import {useCallback, useEffect, useState} from 'react';
 import {useTranslations} from 'next-intl';
-import {AlertTriangle, CheckCircle2, Layers, Server, XCircle} from 'lucide-react';
+import {CircleCheck, CircleX, TriangleAlert} from 'lucide-react';
+import {
+  AnimatedLayersIcon as Layers,
+  AnimatedServerIcon as Server,
+} from '@/components/icons/animated';
 import {Input} from '@/components/arc/input/input';
 import {Checkbox} from '@/components/arc/checkbox/checkbox';
 import {Button} from '@/components/arc/button/button';
@@ -720,14 +724,14 @@ export function K8sPrecheckContent({
               data-status={state}
             >
               {state === 'error' ? (
-                <XCircle className='mt-0.5 size-4 shrink-0 text-destructive' aria-hidden />
+                <CircleX className='mt-0.5 size-4 shrink-0 text-destructive' aria-hidden />
               ) : state === 'warning' ? (
-                <AlertTriangle
+                <TriangleAlert
                   className='mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400'
                   aria-hidden
                 />
               ) : (
-                <CheckCircle2
+                <CircleCheck
                   className='mt-0.5 size-4 shrink-0 text-emerald-600 dark:text-emerald-400'
                   aria-hidden
                 />

@@ -19,7 +19,8 @@
 
 import {useEffect, useState} from 'react';
 import {useTranslations} from 'next-intl';
-import {Copy, Database} from 'lucide-react';
+import {Database} from 'lucide-react';
+import {AnimatedCopyIcon as Copy} from '@/components/icons/animated';
 import {Alert} from '@/components/arc/alert/alert';
 import {Button} from '@/components/arc/button/button';
 import {Checkbox} from '@/components/arc/checkbox/checkbox';
@@ -593,7 +594,7 @@ export function RuntimeStorageSections({
                   onClick={onApplyCheckpointToImap}
                   data-testid={applyCheckpointTestId}
                 >
-                  <Copy className='size-3' aria-hidden />
+                  <Copy className='size-3.5' aria-hidden />
                   {t('installer.runtimeStorage.applyToImap')}
                 </Button>
               </div>

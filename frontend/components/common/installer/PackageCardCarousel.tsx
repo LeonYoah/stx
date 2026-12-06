@@ -19,7 +19,7 @@
 
 import type {ReactNode} from 'react';
 import {useTranslations} from 'next-intl';
-import {MoreHorizontal} from 'lucide-react';
+import {AnimatedMoreHorizontalIcon as MoreHorizontal} from '@/components/icons/animated';
 import {Button} from '@/components/ui/button';
 import {
   DropdownMenu,
@@ -41,13 +41,6 @@ import {
 import type {MarketplaceCatalogItem} from '@/components/common/marketplace';
 import {cn} from '@/lib/utils';
 
-/**
- * Apple-style package carousel for card view (Inspira layout, STX package data).
- * 安装包卡片视图的 Apple 风格轮播（Inspira 布局 + STX 安装包数据）。
- *
- * Blank card surface does not open detail — only explicit actions.
- * 卡片空白不打开详情，只保留显式操作。
- */
 export function PackageCardCarousel({
   items,
   loading = false,
@@ -119,16 +112,14 @@ export function PackageCardCarousel({
           <AppleCarouselItem key={item.id} index={index}>
             <article
               data-testid={`package-carousel-card-${item.id}`}
-              // 统一高度；overflow-visible 避免底栏按钮边框与 focus 环被裁。
-              // Unified height; overflow-visible so footer button borders/focus rings stay intact.
+
               className={cn(
                 'relative flex flex-col overflow-visible rounded-3xl border border-border/60 bg-card shadow-xs',
                 PACKAGE_APPLE_CARD_WIDTH_CLASS,
                 PACKAGE_APPLE_CARD_HEIGHT_CLASS,
               )}
             >
-              {/* 渐变单独裁切圆角，不牵连底栏交互层。
-                  Gradient clips to radius alone; does not clip the footer actions. */}
+
               <div
                 aria-hidden='true'
                 className='pointer-events-none absolute inset-0 z-10 overflow-hidden rounded-[inherit]'
@@ -218,8 +209,7 @@ export function PackageCardCarousel({
                 </div>
 
                 <div className='mt-auto flex min-h-9 shrink-0 items-center justify-end gap-1.5 border-t border-border/40 pt-4'>
-                  {/* py-0.5：下载按钮边框/焦点环不被卡片底部裁切。
-                      py-0.5 keeps download borders/focus rings clear of the card bottom. */}
+
                   <div className='flex min-h-9 items-center justify-end gap-1.5 py-0.5'>
                     {item.primaryActions}
                     {showMenu ? (

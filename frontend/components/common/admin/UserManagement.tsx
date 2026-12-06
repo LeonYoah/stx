@@ -17,26 +17,16 @@
 
 'use client';
 
-/**
- * 用户管理：TableCard + DetailHost 常驻详情编辑（#178 联动/飞入 + DirtyCloseDialog）+
- * usePagedSelection/BatchBar；新建用户走居中 Arc 弹窗，破坏性确认走 AlertDialog；
- * 不能操作自己（批量跳过）。
- * User management: TableCard + persistent DetailHost editing (#178 linked motion/fly-in +
- * DirtyCloseDialog) + usePagedSelection/BatchBar; creation uses a centered Arc dialog and
- * destructive confirms stay on AlertDialog; self is never mutated (batch skip).
- */
-
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {useTranslations} from 'next-intl';
+import {UserX} from 'lucide-react';
 import {
-  MoreHorizontal,
-  Pencil,
-  Plus,
-  RefreshCw,
-  Trash2,
-  Users,
-  UserX,
-} from 'lucide-react';
+  AnimatedMoreHorizontalIcon as MoreHorizontal,
+  AnimatedPencilIcon as Pencil,
+  AnimatedPlusIcon as Plus,
+  AnimatedRefreshCwIcon as RefreshCw,
+  AnimatedTrash2Icon as Trash2,
+} from '@/components/icons/animated';
 import {Button} from '@/components/arc/button/button';
 import {Checkbox} from '@/components/arc/checkbox/checkbox';
 import {useDrawerItem} from '@/components/arc/drawer/drawer';
@@ -102,9 +92,7 @@ type PendingDetailTarget =
 export function UserManagement() {
   const t = useTranslations();
   const narrow = useDetailNarrow();
-  // 当前登录用户：不能停用自己或取消自己的管理员权限（后端同样拒绝），避免唯一管理员把自己锁在门外。
-  // Current user: cannot deactivate themselves or revoke their own admin permission (the backend rejects it too),
-  // so a sole admin cannot lock themselves out.
+
   const {user: currentUser} = useAuth();
   const isSelf = useCallback(
     (user: UserInfo | null) =>
@@ -126,8 +114,6 @@ export function UserManagement() {
 
   const [isCreateDialogOpen, setIsCreateDialogOpen] = useState(false);
 
-  // 常驻详情栏状态（含脏表单拦截与名称飞入来源行）。
-  // Persistent detail rail state (with dirty-form interception and name fly-in origin).
   const [activeUserId, setActiveUserId] = useState<number | null>(null);
   const [activeUser, setActiveUser] = useState<UserInfo | null>(null);
   const [editForm, setEditForm] = useState<{
@@ -207,8 +193,7 @@ export function UserManagement() {
       setUsers(nextUsers);
       setTotal(response.total || 0);
       setError(null);
-      // 详情未脏时用最新列表记录同步头部与状态（例如表格里切换了启用状态）。
-      // Sync open detail metadata/status from fresh list rows when not dirty.
+
       setActiveUser((prev) => {
         if (!prev) {
           return prev;
@@ -472,7 +457,7 @@ export function UserManagement() {
       setBatchResult(outcome);
       setBatchBusy(false);
       setBatchConfirm(null);
-      // 保留失败项勾选以便直接重试，清除已成功或跳过项。Keep failed items selected for retry; clear succeeded/skipped ones.
+
       setSelectedIds(new Set(failedIds));
       void loadUsers();
       if (skippedSelf) {
@@ -514,7 +499,7 @@ export function UserManagement() {
       ? {
           index: activeIndex,
           total: users.length,
-          // J/K / 头部导航不写 flyOrigin。J/K and header nav never write flyOrigin.
+
           onPrev: () =>
             activeIndex > 0 && requestSelectUser(users[activeIndex - 1]),
           onNext: () =>
@@ -548,7 +533,7 @@ export function UserManagement() {
   return (
     <div className={cn(layout.page, layout.pageViewport)}>
       <WorkspaceHeader
-        icon={<Users />}
+        iconKey='users'
         title={t('admin.userManagement.title')}
         tabs={<AccountsNavTabs activeKey='users' />}
         actions={

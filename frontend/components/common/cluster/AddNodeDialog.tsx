@@ -20,7 +20,8 @@
 import {useEffect, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {toast} from '@/lib/toast';
-import {Loader2, RefreshCw} from 'lucide-react';
+import {Loader2} from 'lucide-react';
+import {AnimatedRefreshCwIcon as RefreshCw} from '@/components/icons/animated';
 
 import services from '@/lib/services';
 import {Alert as ArcAlert} from '@/components/arc/alert/alert';
@@ -54,15 +55,14 @@ interface AddNodeDialogProps {
   onOpenChange: (open: boolean) => void;
   clusterId: number;
   deploymentMode: DeploymentMode;
-  /** 兼容旧调用方，扩容计划由后端计算 / Kept for existing callers; the backend computes the plan */
+
   clusterConfig?: ClusterConfig;
   clusterInstallDir?: string;
   existingNodes?: NodeInfo[];
-  /** 扩容成功后回调（刷新集群数据）/ Called after a successful scale-out (refresh cluster data) */
+
   onSuccess: () => void;
 }
 
-/** 向导步骤 / Wizard steps */
 type WizardStep = 'host' | 'plan' | 'execute';
 
 const WIZARD_STEPS: WizardStep[] = ['host', 'plan', 'execute'];
@@ -73,22 +73,11 @@ const EMPTY_PORTS: ScaleNodePorts = {
   worker_port: 0,
 };
 
-/**
- * 解析端口输入，非法或空值返回 0（交由后端取默认值）。
- * Parse a port input; invalid or empty values become 0 (the backend picks the default).
- */
 function parsePort(value: string): number {
   const port = Number.parseInt(value, 10);
   return Number.isFinite(port) && port > 0 ? port : 0;
 }
 
-/**
- * 添加节点（扩容）向导：选择主机 → 自动识别安装/纳管并预检 → 执行进度。
- * 计划由后端计算（成员地址、回环修正、插件补齐、预检），前端只负责展示、收集确认与提交。
- * Add-node (scale-out) wizard: choose a host → auto-detect install/register and precheck → execution progress.
- * The backend computes the plan (members, loopback fix, plugin replay, prechecks); the UI only shows it,
- * collects acknowledgements and submits.
- */
 export function AddNodeDialog({
   open,
   onOpenChange,
@@ -106,7 +95,6 @@ export function AddNodeDialog({
   const [hostId, setHostId] = useState('');
   const [role, setRole] = useState<NodeRole | ''>('');
 
-  // 计划与配置 / Plan and configuration
   const [plan, setPlan] = useState<ScalePlan | null>(null);
   const [planLoading, setPlanLoading] = useState(false);
   const [planError, setPlanError] = useState('');
@@ -117,10 +105,9 @@ export function AddNodeDialog({
   const [ports, setPorts] = useState<ScaleNodePorts>(EMPTY_PORTS);
   const [dirty, setDirty] = useState(false);
   const [restartAck, setRestartAck] = useState(false);
-  // 入群后滚动重启现有节点，默认取计划推荐值。/ Rolling-restart existing nodes after the join; defaults to the plan's recommendation.
+
   const [rollingRestart, setRollingRestart] = useState(false);
 
-  // 执行 / Execution
   const [submitting, setSubmitting] = useState(false);
   const [operationId, setOperationId] = useState<number | null>(null);
   const [initialOperation, setInitialOperation] =
@@ -174,15 +161,10 @@ export function AddNodeDialog({
     return () => {
       cancelled = true;
     };
-    // 仅在打开时初始化 / Initialize only when the dialog opens
+
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
-  /**
-   * 组装扩容请求；full=false 时只带主机与角色，让后端自动识别模式并给出默认目录与端口。
-   * Build the scale-out request; with full=false only host and role are sent so the backend detects the mode
-   * and fills default directory and ports.
-   */
   const buildRequest = (full: boolean): ScaleOutRequest => {
     const request: ScaleOutRequest = {host_id: Number(hostId)};
     if (!isHybrid && role) {
@@ -237,8 +219,7 @@ export function AddNodeDialog({
     try {
       const result = await services.clusterScale.submitScaleOut(clusterId, {
         ...buildRequest(true),
-        // 显式提交计划中的模式，保证与用户看到的计划一致。
-        // Submit the plan's mode explicitly so it matches what the user saw.
+
         mode: plan.mode,
         plan_fingerprint: plan.fingerprint,
         loopback_restart_ack: restartAck,
@@ -260,7 +241,7 @@ export function AddNodeDialog({
         );
       } else {
         toast.error(error instanceof Error ? error.message : String(error));
-        // 计划已变化时自动重新预检。/ Re-run the precheck automatically when the plan changed.
+
         const code = (error as {status?: number}).status;
         if (code === 409) {
           void runPlan(true);
@@ -406,11 +387,6 @@ export function AddNodeDialog({
     </div>
   );
 
-  /**
-   * 滚动重启选项：现有节点不会热加载 member-list，重启后才能在集群分裂后主动找回新节点。
-   * Rolling-restart option: existing nodes do not hot-reload the member list; only after a restart can they find the
-   * new node again after a split.
-   */
   const renderRollingRestart = () => {
     const restart = plan?.rolling_restart;
     if (!restart || restart.nodes.length === 0) {
@@ -545,8 +521,7 @@ export function AddNodeDialog({
             }
             onChange={({javaHome: next, isAutoPrefill}) => {
               setJavaHome(next);
-              // 底层探测自动预填默认 JDK 时不误判计划脏态，仅用户主动切换时触发重新预演。
-              // Automatic probe prefill does not mark the plan dirty; only explicit user changes do.
+
               if (!isAutoPrefill) {
                 markDirty();
               }

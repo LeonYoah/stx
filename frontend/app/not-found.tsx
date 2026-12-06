@@ -20,13 +20,12 @@ import {motion} from 'motion/react';
 import {Button} from '@/components/ui/button';
 import {MessageCircle, Home} from 'lucide-react';
 import Link from 'next/link';
-import {STXMark} from '@/components/icons/logo';
+import {STXMark} from '@/components/icons/brand';
 
 export default function NotFound() {
   return (
     <div className='fixed inset-0 flex items-center justify-center dark:bg-black bg-white'>
       <div className='max-w-7xl mx-auto text-center px-4'>
-        {/* 404 大数字 */}
         <motion.div
           initial={{opacity: 0, scale: 0.8}}
           animate={{opacity: 1, scale: 1}}
@@ -38,7 +37,6 @@ export default function NotFound() {
           </span>
         </motion.div>
 
-        {/* 标题动画 */}
         <motion.div
           initial={{opacity: 0, y: 20}}
           animate={{opacity: 1, y: 0}}
@@ -73,7 +71,6 @@ export default function NotFound() {
           </p>
         </motion.div>
 
-        {/* 描述文字 */}
         <motion.div
           initial={{opacity: 0, y: 20}}
           animate={{opacity: 1, y: 0}}
@@ -124,14 +121,13 @@ export default function NotFound() {
                 rel='noopener noreferrer'
                 className='text-blue-500 hover:text-blue-600 underline mx-1 inline-flex items-center gap-1'
               >
-                <MessageCircle className='w-3 h-3' />
+                <MessageCircle className='size-3.5' />
                 提交反馈
               </a>
             </motion.span>
           </p>
         </motion.div>
 
-        {/* 返回首页按钮 */}
         <motion.div
           initial={{opacity: 0, y: 20}}
           animate={{opacity: 1, y: 0}}
@@ -149,7 +145,6 @@ export default function NotFound() {
           </Link>
         </motion.div>
 
-        {/* 底部装饰 */}
         <motion.div
           initial={{opacity: 0}}
           animate={{opacity: 0.5}}

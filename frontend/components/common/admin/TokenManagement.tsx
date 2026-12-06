@@ -19,7 +19,11 @@
 
 import {useCallback, useEffect, useId, useMemo, useRef, useState} from 'react';
 import {useTranslations} from 'next-intl';
-import {KeyRound, Plus, RefreshCw, ShieldOff} from 'lucide-react';
+import {ShieldOff} from 'lucide-react';
+import {
+  AnimatedPlusIcon as Plus,
+  AnimatedRefreshCwIcon as RefreshCw,
+} from '@/components/icons/animated';
 import {toast} from '@/lib/toast';
 import {Button} from '@/components/arc/button/button';
 import {Checkbox} from '@/components/arc/checkbox/checkbox';
@@ -323,7 +327,7 @@ export function TokenManagement() {
   return (
     <div className={cn(layout.page, layout.pageViewport)}>
       <WorkspaceHeader
-        icon={<KeyRound />}
+        iconKey='tokens'
         title={t('admin.tokenManagement.title')}
         subtitle={t('admin.tokenManagement.subtitle')}
         tabs={<AccountsNavTabs activeKey='tokens' />}

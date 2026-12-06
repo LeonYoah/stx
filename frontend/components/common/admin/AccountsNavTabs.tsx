@@ -18,7 +18,7 @@
 'use client';
 
 import {useTranslations} from 'next-intl';
-import {CalendarClock, KeyRound, Users} from 'lucide-react';
+
 import {ModuleNavTabs} from '@/components/common/layout';
 
 export function AccountsNavTabs({
@@ -35,19 +35,19 @@ export function AccountsNavTabs({
           key: 'users',
           label: t('admin.userManagement.title'),
           href: '/admin/users',
-          icon: <Users className='size-3.5' />,
+          iconKey: 'users',
         },
         {
           key: 'tokens',
           label: t('admin.tokenManagement.title'),
           href: '/admin/users?tab=tokens',
-          icon: <KeyRound className='size-3.5' />,
+          iconKey: 'tokens',
         },
         {
           key: 'retention',
           label: t('admin.retention.title'),
           href: '/admin/users?tab=retention',
-          icon: <CalendarClock className='size-3.5' />,
+          iconKey: 'retention',
         },
       ]}
       activeKey={activeKey}

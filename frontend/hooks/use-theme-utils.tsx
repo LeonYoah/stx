@@ -17,7 +17,7 @@
 
 import {useTheme} from 'next-themes';
 import {useTranslations} from 'next-intl';
-import {SunIcon, MoonIcon} from 'lucide-react';
+import {Sun, Moon} from 'lucide-react';
 import {useCallback} from 'react';
 
 const SystemTheme = {
@@ -105,15 +105,15 @@ export function useThemeUtils() {
 
   const getIcon = (className: string) => {
     const baseRules = getBaseRules(
-      <MoonIcon className={className} />,
-      <SunIcon className={className} />,
+      <Moon className={className} />,
+      <Sun className={className} />,
     );
     return select({
       ...baseRules,
       system: selectSystem({
         ...baseRules,
       }),
-      default: <MoonIcon className={className} />,
+      default: <Moon className={className} />,
     });
   };
 

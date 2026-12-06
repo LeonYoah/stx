@@ -17,29 +17,24 @@
 
 'use client';
 
-// 状态 / 级别徽章：沿用旧告警中心（shadcn 版本）的软色徽章设计，用户明确拍板保留。
-// Severity / status chips: keep the original shadcn-era soft-tint badge design
-// from the legacy alerts center — explicitly requested to stay unchanged.
-import {AlertCircle, AlertTriangle, Archive, BadgeCheck, CheckCircle2, Info, VolumeX} from 'lucide-react';
+import {CircleAlert, TriangleAlert, Archive, BadgeCheck, CircleCheck, Info, VolumeX} from 'lucide-react';
 import type {ReactNode} from 'react';
 import {SoftChip} from '@/components/common/layout';
 
-/** 级别徽章：critical 玫瑰 / warning 琥珀 / 其他蓝色，图标 3.5px（旧版 renderSeverityBadge）。 / Severity chip — legacy renderSeverityBadge look. */
 export function SeverityChip({severity, label, className}: {severity: string; label: ReactNode; className?: string}) {
   const normalized = severity.trim().toLowerCase();
   const icon = 'h-3.5 w-3.5';
   if (normalized === 'critical') {
-    return <SoftChip tone='rose' className={className}><AlertCircle className={icon} aria-hidden />{label}</SoftChip>;
+    return <SoftChip tone='rose' className={className}><CircleAlert className={icon} aria-hidden />{label}</SoftChip>;
   }
   if (normalized === 'warning') {
-    return <SoftChip tone='amber' className={className}><AlertTriangle className={icon} aria-hidden />{label}</SoftChip>;
+    return <SoftChip tone='amber' className={className}><TriangleAlert className={icon} aria-hidden />{label}</SoftChip>;
   }
   return <SoftChip tone='blue' className={className}><Info className={icon} aria-hidden />{label}</SoftChip>;
 }
 
 export type AlertStatusChipStatus = 'firing' | 'acknowledged' | 'silenced' | 'resolved' | 'closed' | string;
 
-/** 告警状态徽章：rounded-full 软色，firing 带呼吸点（旧版 renderStatusBadge）。 / Alert status chip — legacy renderStatusBadge look, pulsing dot for firing. */
 export function AlertStatusChip({status, label, className}: {status: AlertStatusChipStatus; label: ReactNode; className?: string}) {
   const icon = 'h-3.5 w-3.5';
   switch (status) {
@@ -58,20 +53,19 @@ export function AlertStatusChip({status, label, className}: {status: AlertStatus
     case 'silenced':
       return <SoftChip tone='amber' className={className}><VolumeX className={icon} aria-hidden />{label}</SoftChip>;
     case 'resolved':
-      return <SoftChip tone='emerald' className={className}><CheckCircle2 className={icon} aria-hidden />{label}</SoftChip>;
+      return <SoftChip tone='emerald' className={className}><CircleCheck className={icon} aria-hidden />{label}</SoftChip>;
     default:
       return <SoftChip tone='muted' className={className}><Archive className={icon} aria-hidden />{label}</SoftChip>;
   }
 }
 
-/** 投递状态徽章：sent 翠绿 / failed 玫瑰 / 其他灰（同一软色家族）。 / Delivery status chip in the same soft-tint family. */
 export function DeliveryChip({status, label, className}: {status: string; label: ReactNode; className?: string}) {
   const icon = 'h-3.5 w-3.5';
   if (status === 'sent') {
-    return <SoftChip tone='emerald' className={className}><CheckCircle2 className={icon} aria-hidden />{label}</SoftChip>;
+    return <SoftChip tone='emerald' className={className}><CircleCheck className={icon} aria-hidden />{label}</SoftChip>;
   }
   if (status === 'failed') {
-    return <SoftChip tone='rose' className={className}><AlertCircle className={icon} aria-hidden />{label}</SoftChip>;
+    return <SoftChip tone='rose' className={className}><CircleAlert className={icon} aria-hidden />{label}</SoftChip>;
   }
   return <SoftChip tone='muted' className={className}>{label}</SoftChip>;
 }

@@ -20,7 +20,7 @@
 import {useEffect, useMemo, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {toast} from '@/lib/toast';
-import {AlertTriangle} from 'lucide-react';
+import {TriangleAlert} from 'lucide-react';
 
 import {Button} from '@/components/arc/button/button';
 import {Checkbox} from '@/components/arc/checkbox/checkbox';
@@ -46,8 +46,6 @@ import {dolphinPushBlockedReason} from '@/components/common/sync/sync-studio-uti
 import {DolphinScheduleNotice} from '@/components/common/sync/DolphinScheduleNotice';
 import {HelpPopover} from '@/components/common/layout/HelpPopover';
 
-// 任务侧边栏里的推送弹窗：新建工作流、复用已有工作流，或只更新已绑定节点。
-// Sidebar dialog that creates, reuses, or updates a DolphinScheduler SHELL node.
 export function DolphinPushDialog({
   open,
   onOpenChange,
@@ -188,8 +186,7 @@ export function DolphinPushDialog({
   const boundRemoteScript = tasks.find(
     (item) => item.code === status?.binding?.task_code,
   )?.raw_script;
-  // 用 Dolphin 现有边加上即将新增的上下游做前端成环预检，最终仍以后端为准。
-  // Preview cycles from existing Dolphin edges plus selected extra edges; the server remains authoritative.
+
   const cyclePreview = useMemo(() => {
     if (mode !== 'reuse' || bound || !workflow) {
       return false;
@@ -272,8 +269,7 @@ export function DolphinPushDialog({
       onOpenChange(false);
     } catch (error) {
       const message = error instanceof Error ? error.message : t('dolphinPushFailed');
-      // 后端成环返回 400，前端仍切到成环提示，避免只出现一条泛化失败 toast。
-      // A cycle is a 400 from the server; keep the in-dialog cycle warning instead of a generic toast.
+
       if (/cycle/i.test(message)) {
         setCycle(true);
         toast.error(t('dolphinCycleBlocked'));
@@ -313,8 +309,6 @@ export function DolphinPushDialog({
     }
   };
 
-  // 不可推送时用 aria-disabled + 原因 Tooltip（按钮仍可聚焦）；推送进行中保持原生 disabled。
-  // Blocked: aria-disabled + reason tooltip (still focusable); while pushing keep the native disabled.
   const blockedReason = cycle
     ? t('dolphinCycleBlocked')
     : pushBlocked === 'unpublished'
@@ -419,7 +413,7 @@ export function DolphinPushDialog({
 
             {bound ? (
               <div className='space-y-3 rounded-[var(--radius-control)] border border-border/60 bg-muted/15 p-3.5 text-xs'>
-                {/* 已绑定状态行：再次推送的覆盖范围放进问号 / Bound status row; what a re-push overwrites lives in the help hint */}
+
                 <div className='flex items-center gap-2 font-medium' data-testid='dolphin-bound-status'>
                   <span>{t('dolphinBound')}</span>
                   <HelpPopover
@@ -514,8 +508,6 @@ export function DolphinPushDialog({
               </>
             )}
 
-            {/* 已有工作流：说明上下线与定时（新建工作流由 STX 创建，无此影响）。 */}
-            {/* Existing workflow: explain offline/online and schedules (a new workflow is created by STX, so no impact). */}
             {workflow && (bound || mode === 'reuse') ? (
               <DolphinScheduleNotice
                 workflow={workflow}
@@ -524,19 +516,19 @@ export function DolphinPushDialog({
             ) : null}
             {cycle ? (
               <div className='flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive'>
-                <AlertTriangle className='mt-0.5 size-3.5 shrink-0' />
+                <TriangleAlert className='mt-0.5 size-3.5 shrink-0' />
                 <span>{t('dolphinCycleBlocked')}</span>
               </div>
             ) : null}
             {pushBlocked === 'unpublished' ? (
               <div className='flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-700 dark:text-amber-400'>
-                <AlertTriangle className='mt-0.5 size-3.5 shrink-0' />
+                <TriangleAlert className='mt-0.5 size-3.5 shrink-0' />
                 <span>{t('dolphinNeedPublish')}</span>
               </div>
             ) : null}
             {pushBlocked === 'no_new_version' ? (
               <div className='flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-700 dark:text-amber-400'>
-                <AlertTriangle className='mt-0.5 size-3.5 shrink-0' />
+                <TriangleAlert className='mt-0.5 size-3.5 shrink-0' />
                 <span>
                   {t('dolphinNeedNewVersion', {
                     pushed: status?.pushed_version || 0,
@@ -593,8 +585,6 @@ export function DolphinPushDialog({
   );
 }
 
-// 新建连接表单：Open API Token 必须带标签且可见，不能只靠 placeholder。
-// New-connection form: the Open API token is a labeled required field, not a placeholder-only input.
 function ConnectionCreateFields({
   connName,
   connURL,
@@ -663,8 +653,7 @@ function ConnectionCreateFields({
           />
         </div>
       </div>
-      {/* 保存连接使用次级按钮，避免与底部「确认推送」主操作争抢视觉焦点。 */}
-      {/* Keep Save Connection secondary so it never competes with the primary Push CTA. */}
+
       <Button type='button' variant='secondary' size='sm' loading={creating} disabled={creating} onClick={onSave}>
         {t('dolphinSaveConnection')}
       </Button>
@@ -672,8 +661,6 @@ function ConnectionCreateFields({
   );
 }
 
-// 复用工作流时勾选上下游节点。
-// Checkbox list for upstream/downstream nodes when reusing a workflow.
 function NodeChecks({
   title,
   tasks,

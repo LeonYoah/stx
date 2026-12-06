@@ -35,14 +35,16 @@
 
 "use client";
 
-import { ArrowDownToLine, ArrowUpToLine, MoreVertical, Trash2 } from "lucide-react";
+import {ArrowDownToLine, ArrowUpToLine} from 'lucide-react';
+import {
+  AnimatedMoreHorizontalIcon as MoreHorizontal,
+  AnimatedTrash2Icon as Trash2,
+} from '@/components/icons/animated';
 import { useEffect } from "react";
 import { createPortal } from "react-dom";
 import type { TableTranslate } from "./messages";
 import { TableMenu } from "./table-menu";
 
-/** The row handle, portaled so it can sit on the row's left border without the
- * scroll container clipping it. Straddles the border to bridge hover. */
 export function RowHandle({
   rowEl,
   id,
@@ -85,7 +87,7 @@ export function RowHandle({
       <TableMenu
         ariaLabel={t("rowOptions", { row: index + 1 })}
         triggerClassName="flex h-6 w-2 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-sm transition-colors hover:bg-primary/90"
-        trigger={<MoreVertical className="h-3 w-3" />}
+        trigger={<MoreHorizontal className="size-3.5" />}
         items={[
           ...(onInsertRow
             ? [

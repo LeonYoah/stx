@@ -22,16 +22,16 @@ import {useRouter} from 'next/navigation';
 import {useTranslations} from 'next-intl';
 import {motion} from 'motion/react';
 import {
-  Activity,
-  ArrowUpRight,
-  MoreHorizontal,
-  Pencil,
-  Play,
-  RotateCcw,
-  Server,
-  Square,
-  Trash2,
-} from 'lucide-react';
+  AnimatedArrowUpRightIcon as ArrowUpRight,
+  AnimatedCircleArrowUpIcon as CircleArrowUp,
+  AnimatedMoreHorizontalIcon as MoreHorizontal,
+  AnimatedPencilIcon as Pencil,
+  AnimatedPlayIcon as Play,
+  AnimatedRotateCcwIcon as RotateCcw,
+  AnimatedServerIcon as Server,
+  AnimatedSquareIcon as Square,
+  AnimatedTrash2Icon as Trash2,
+} from '@/components/icons/animated';
 import {Button} from '@/components/arc/button/button';
 import {Checkbox} from '@/components/arc/checkbox/checkbox';
 import {
@@ -130,7 +130,7 @@ export function ClusterCard({
       ? [
           {
             label: t('stUpgrade.entry'),
-            icon: <Activity className='size-3.5' aria-hidden />,
+            icon: <CircleArrowUp className='size-3.5' aria-hidden />,
             onSelect: () => {
               if (onUpgrade) {
                 onUpgrade(cluster);

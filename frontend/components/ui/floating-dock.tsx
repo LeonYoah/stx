@@ -18,7 +18,7 @@
 'use client';
 
 import {cn} from '@/lib/utils';
-import {IconLayoutNavbarCollapse} from '@tabler/icons-react';
+import {AnimatedPanelBottomOpenIcon} from '@/components/icons/animated';
 import {
   AnimatePresence,
   MotionValue,
@@ -112,7 +112,7 @@ const FloatingDockMobile = memo(
             >
               {items.map((item, idx) => {
                 if (item.title === 'divider') {
-                  return null; // Mobile版本不显示分隔符 / Hide divider in mobile
+                  return null;
                 }
                 const active = isItemActive(item);
                 const isExternal = Boolean(
@@ -141,13 +141,16 @@ const FloatingDockMobile = memo(
                     {item.customComponent ? (
                       <div
                         data-dock-custom='true'
+                        data-icon-hover=''
                         className={cn(
                           'flex h-9 w-9 items-center justify-center rounded-full bg-gray-50 dark:bg-neutral-900',
                           buttonClassName,
                         )}
                         onClick={(event) => event.stopPropagation()}
                       >
-                        {item.customComponent}
+                        <div className='flex h-5 w-5 items-center justify-center'>
+                          {item.customComponent}
+                        </div>
                       </div>
                     ) : item.href ? (
                       isExternal ? (
@@ -155,6 +158,7 @@ const FloatingDockMobile = memo(
                           href={item.href}
                           target='_blank'
                           rel='noopener noreferrer'
+                          data-icon-hover=''
                           className={cn(
                             'flex h-9 w-9 items-center justify-center rounded-full transition-colors',
                             active
@@ -163,7 +167,7 @@ const FloatingDockMobile = memo(
                             buttonClassName,
                           )}
                         >
-                          <div className='flex items-center justify-center'>
+                          <div className='flex h-5 w-5 items-center justify-center'>
                             {item.icon}
                           </div>
                         </a>
@@ -171,6 +175,7 @@ const FloatingDockMobile = memo(
                         <Link
                           href={item.href}
                           prefetch={true}
+                          data-icon-hover=''
                           onClick={() => {
                             item.onClick?.();
                             setOpen(false);
@@ -183,7 +188,7 @@ const FloatingDockMobile = memo(
                             buttonClassName,
                           )}
                         >
-                          <div className='flex items-center justify-center'>
+                          <div className='flex h-5 w-5 items-center justify-center'>
                             {item.icon}
                           </div>
                         </Link>
@@ -191,6 +196,7 @@ const FloatingDockMobile = memo(
                     ) : (
                       <button
                         type='button'
+                        data-icon-hover=''
                         onClick={() => {
                           item.onClick?.();
                           setOpen(false);
@@ -200,7 +206,7 @@ const FloatingDockMobile = memo(
                           buttonClassName,
                         )}
                       >
-                        <div className='flex items-center justify-center'>
+                        <div className='flex h-5 w-5 items-center justify-center'>
                           {item.icon}
                         </div>
                       </button>
@@ -223,7 +229,7 @@ const FloatingDockMobile = memo(
             animate={{rotate: open ? 180 : 0}}
             transition={{duration: 0.25, ease: 'easeInOut'}}
           >
-            <IconLayoutNavbarCollapse className='h-4 w-4 text-neutral-500 dark:text-neutral-400' />
+            <AnimatedPanelBottomOpenIcon className='h-4 w-4 text-neutral-500 dark:text-neutral-400' />
           </motion.div>
         </button>
       </div>
@@ -267,8 +273,6 @@ const FloatingDockDesktop = memo(
           const dividerIndex = items.findIndex(
             (item) => item.title === 'divider',
           );
-          // 取 divider 之前的所有项目，如果没有 divider 则取全部
-          // Take all items before divider, or all items if no divider exists
           const firstRow =
             dividerIndex !== -1 ? items.slice(0, dividerIndex) : items;
           const secondRow =
@@ -321,8 +325,6 @@ const IconContainer = memo(
     const centerRef = useRef<number>(0);
     const pathname = usePathname();
 
-    // 缓存图标中心 X 轴坐标，杜绝 mousemove 过程中的强制布局回流 (Layout Thrashing)
-    // Cache icon center X coordinate to prevent layout thrashing on every mousemove event
     const updateCenter = useCallback(() => {
       if (ref.current) {
         const bounds = ref.current.getBoundingClientRect();
@@ -340,8 +342,6 @@ const IconContainer = memo(
       };
     }, [updateCenter]);
 
-    // 计算鼠标距离：非悬停时返回 Infinity，悬停时直接内存计算，0 次 DOM 测量
-    // Calculate distance: returns Infinity when idle, memory-only calculation when hovered with 0 DOM reflows
     const distance = useTransform(mouseX, (val) => {
       if (val === Infinity) {
         return Infinity;
@@ -353,8 +353,6 @@ const IconContainer = memo(
       return val - centerRef.current;
     });
 
-    // 统一尺寸与图标尺寸弹簧：由 4 个弹簧减半为 2 个弹簧，物理开销减半
-    // Consolidated size and iconSize springs: cut spring instances from 4 to 2, halving physics compute overhead
     const sizeTransform = useTransform(distance, [-150, 0, 150], [40, 68, 40]);
     const iconSizeTransform = useTransform(
       distance,
@@ -385,8 +383,6 @@ const IconContainer = memo(
       setHovered(false);
     }, []);
 
-    // 自动根据当前路由计算激活状态
-    // Automatically determine active state from current pathname
     const isAutoActive = Boolean(
       href &&
         pathname &&
@@ -403,6 +399,7 @@ const IconContainer = memo(
     const content = (
       <motion.div
         ref={ref}
+        data-icon-hover=''
         style={{width: size, height: size}}
         whileTap={{scale: 0.92}}
         onMouseEnter={handleMouseEnter}
@@ -434,8 +431,6 @@ const IconContainer = memo(
           {customComponent || icon}
         </motion.div>
 
-        {/* 激活指示光点：在不同菜单间切换时通过 layoutId 实现丝滑平移过渡 */}
-        {/* Active indicator dot: glides seamlessly between menu items via layoutId transition */}
         {active && (
           <motion.span
             layoutId='floating-dock-active-dot'
@@ -446,8 +441,6 @@ const IconContainer = memo(
       </motion.div>
     );
 
-    // customComponent owns its own interaction (e.g. Profile DialogTrigger).
-    // Do not wrap in Link/button — that caused accidental nav / click-through.
     if (customComponent) {
       return (
         <div

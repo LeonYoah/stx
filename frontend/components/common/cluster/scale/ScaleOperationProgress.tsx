@@ -20,15 +20,8 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {toast} from '@/lib/toast';
-import {
-  AlertTriangle,
-  CheckCircle2,
-  Circle,
-  Loader2,
-  MinusCircle,
-  RotateCcw,
-  XCircle,
-} from 'lucide-react';
+import {Circle, CircleCheck, CircleX, Loader2, MinusCircle, TriangleAlert} from 'lucide-react';
+import {AnimatedRotateCcwIcon as RotateCcw} from '@/components/icons/animated';
 
 import services from '@/lib/services';
 import {Button} from '@/components/arc/button/button';
@@ -38,31 +31,27 @@ import type {
   ScaleStepStatus,
 } from '@/lib/services/cluster';
 
-/** 轮询间隔（毫秒）/ Poll interval in milliseconds */
 const POLL_INTERVAL_MS = 2000;
 
 export interface ScaleOperationProgressProps {
   clusterId: number;
   operationId: number;
-  /** 提交接口返回的首个快照，避免首帧空白 / First snapshot from submit, avoids an empty first frame */
+
   initial?: ScaleOperationInfo | null;
-  /** 操作进入终态时回调（含重试后的终态）/ Called whenever the operation reaches a terminal state */
+
   onFinished?: (operation: ScaleOperationInfo) => void;
 }
 
-/**
- * 步骤状态图标 / Step status icon
- */
 function StepIcon({status}: {status: ScaleStepStatus}) {
   switch (status) {
     case 'succeeded':
-      return <CheckCircle2 className='h-4 w-4 shrink-0 text-green-600' />;
+      return <CircleCheck className='h-4 w-4 shrink-0 text-green-600' />;
     case 'running':
       return <Loader2 className='h-4 w-4 shrink-0 animate-spin text-primary' />;
     case 'partial':
-      return <AlertTriangle className='h-4 w-4 shrink-0 text-amber-500' />;
+      return <TriangleAlert className='h-4 w-4 shrink-0 text-amber-500' />;
     case 'failed':
-      return <XCircle className='h-4 w-4 shrink-0 text-red-600' />;
+      return <CircleX className='h-4 w-4 shrink-0 text-red-600' />;
     case 'skipped':
       return <MinusCircle className='h-4 w-4 shrink-0 text-muted-foreground' />;
     default:
@@ -70,13 +59,6 @@ function StepIcon({status}: {status: ScaleStepStatus}) {
   }
 }
 
-/**
- * 伸缩操作进度：轮询操作详情直至终态，失败时提供「从失败步骤重试」。
- * 步骤列表在首次轮询前用计划步骤占位，保证高度稳定（零塌陷）。
- * Scaling operation progress: polls the operation until it is terminal and offers "retry from failed step"
- * on failure. Before the first poll the planned steps are used as placeholders to keep the height stable
- * (zero collapse).
- */
 export function ScaleOperationProgress({
   clusterId,
   operationId,
@@ -103,7 +85,7 @@ export function ScaleOperationProgress({
       setOperation(next);
       return next;
     } catch {
-      // 轮询失败保持上一帧，下次重试。/ Keep the last frame on a failed poll and try again next tick.
+
       return null;
     }
   }, [clusterId, operationId]);
@@ -127,10 +109,9 @@ export function ScaleOperationProgress({
         clearTimeout(timer);
       }
     };
-    // retrying 变化后重新开始轮询 / Restart polling after a retry
+
   }, [load, retrying]);
 
-  // 终态只回调一次（按 状态+更新时间 去重）。/ Report each terminal state once (deduplicated by status + update time).
   useEffect(() => {
     if (!operation || operation.status === 'running') {
       return;

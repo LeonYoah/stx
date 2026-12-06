@@ -7,9 +7,11 @@
 ## 1. 页面布局、头部与图标
 
 - **主框架与容器**：`app/(main)/layout.tsx` 提供底部常驻 Dock（`ManagementBar`）、顶部路由进度条（`RouteProgressBar`）与全宽自适应内容区（已含 `pb-28` 避让 Dock）。`app/(main)/*` 单页**严禁**再套自带 `max-w-*` 居中或大 padding 的外层 `container`；控制台业务页根容器统一挂 `.arc-compact`。
-- **统一页头**：主页面头部统一使用 `components/common/layout/WorkspaceHeader`，同域切换用 `ModuleNavTabs`，二级页面域用 Arc `TabsList` 放入 `actions`（参考 `MonitoringWorkspace`、`DiagnosticsWorkspace`）。`icon` 与 Dock 保持一致（`lucide-react`）：
-  - 仪表盘 `LayoutDashboard` / 集群 `Layers` / 主机 `Server` / 数据同步 `Workflow` / 安装包 `Package` / 插件 `Boxes` / 诊断 `ScanSearch` / 监控告警 `BellRing` / 审计 `FileText` / 命令历史 `Terminal` / 用户 `Users`。
-- **图标选型先确认，再改代码**：换图标或加新图标前，先在已安装的 `lucide-react`、`@tabler/icons-react` 中检索（Arc 无图标集，HeroUI 文档用 Gravity UI），按实际显示尺寸（如侧栏 16px）列出至少 3 个候选及取舍原因，等开发者确认后再改；仅用单枚未装库图标时内联 SVG，不引整包。
+- **统一页头与模块图标单一真源**：主页面头部统一使用 `components/common/layout/WorkspaceHeader`，同域切换用 `ModuleNavTabs`，二级页面域用 Arc `TabsList` 放入 `actions`（参考 `MonitoringWorkspace`、`DiagnosticsWorkspace`）。模块图标必须从 `components/icons/semantic.ts` 的 `MODULE_ICONS` 通过 `iconKey` 获取，不在调用方重复挑图标或手写 `h-5 w-5 text-primary` 覆盖；品牌图形统一从 `components/icons/brand` 引入。
+- **图标依赖与命名**：业务代码只允许使用 `lucide-react`、`@/components/icons/animated` 与 `@/components/icons/brand`，禁止重新引入 `@tabler/icons-react`；状态图标统一使用 Lucide 新版语义名 `TriangleAlert` / `CircleAlert` / `CircleCheck` / `CircleX` / `CircleHelp`，禁止旧名与 `*Icon` 后缀别名。动作图标统一收敛为 `Pencil` / `RefreshCw` / `Settings` / `SlidersHorizontal` / `MoreHorizontal` / `Globe` / `Clock3`；弹窗详情用 `SquareArrowOutUpRight`、站内跳转用 `ArrowUpRight`、站外链接用 `ExternalLink`、只读预览用 `Eye`。
+- **动效图标边界**：动效图标只在用户可触发的高频交互上使用，状态徽标、只读标识、被动展示与结果反馈保持静态 `lucide-react`（TreeView 只读 `Eye` / `Lock` 契约不得改动）。共享实现统一放在 `components/icons/animated/`，不得复制零散 SVG 动效；悬停/聚焦触发必须同时排除 `:disabled`、`[aria-disabled='true']`、`[data-disabled]`，并尊重 `prefers-reduced-motion`。
+- **框内几何与小尺寸**：`PanelLeft*` / `PanelRight*` / `PanelBottomOpen` / `SquareTerminal` 等受边框约束的图标，悬停位移不得超过 1.5 SVG 单位；`<=12px` 的多笔画图标应升至 `size-3.5`（14px）或按语义改为 `size-1.5 rounded-full` 状态点，避免糊边。
+- **图标选型先确认，再改代码**：新增模块语义或没有既定语义的新图标前，先在已安装的 `lucide-react` 中检索（Arc 无图标集，HeroUI 文档用 Gravity UI），按实际显示尺寸列出至少 3 个候选及取舍原因，等开发者确认后再改；仅用单枚未装库图标时内联 SVG，不引整包。
 - **禁用状态光标**：点不了的按钮保持默认箭头，**禁止** `cursor: not-allowed`（避免系统红色禁止图标遮挡按钮）；禁用靠视觉变淡，原因放 `Tooltip` 或 `DisabledReasonTooltip`。
 
 ---

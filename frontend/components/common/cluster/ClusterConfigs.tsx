@@ -19,24 +19,19 @@
 
 import {useState, useEffect, useCallback, useMemo, useRef} from 'react';
 import {useTranslations} from 'next-intl';
+import {Check, FolderSync, GitCompareArrows, Info, TriangleAlert, WandSparkles} from 'lucide-react';
 import {
-  AlertTriangle,
-  Check,
-  Download,
-  Edit,
-  FileText,
-  FolderSync,
-  GitCompareArrows,
-  History,
-  Info,
-  MoreHorizontal,
-  Plus,
-  RefreshCw,
-  RotateCcw,
-  Trash2,
-  Upload,
-  WandSparkles,
-} from 'lucide-react';
+  AnimatedDownloadIcon as Download,
+  AnimatedFileTextIcon as FileText,
+  AnimatedHistoryIcon as History,
+  AnimatedMoreHorizontalIcon as MoreHorizontal,
+  AnimatedPencilIcon as Pencil,
+  AnimatedPlusIcon as Plus,
+  AnimatedRefreshCwIcon as RefreshCw,
+  AnimatedRotateCcwIcon as RotateCcw,
+  AnimatedTrash2Icon as Trash2,
+  AnimatedUploadIcon as Upload,
+} from '@/components/icons/animated';
 import {Alert as ArcAlert} from '@/components/arc/alert/alert';
 import {Button} from '@/components/arc/button/button';
 import {Checkbox} from '@/components/arc/checkbox/checkbox';
@@ -1365,7 +1360,7 @@ export function ClusterConfigs({
                       onClick={() => handleEdit(templateConfig)}
                       data-testid='cluster-configs-template-edit'
                     >
-                      <Edit className='size-3.5' aria-hidden />
+                      <Pencil className='size-3.5' aria-hidden />
                       {t('common.edit')}
                     </Button>
                   ) : isK8sAppTemplate && hasSelectedImageDefault ? (
@@ -1384,7 +1379,7 @@ export function ClusterConfigs({
                       }
                       data-testid='cluster-configs-template-edit'
                     >
-                      <Edit className='size-3.5' aria-hidden />
+                      <Pencil className='size-3.5' aria-hidden />
                       {t('cluster.k8s.appConfigCustomizeAction')}
                     </Button>
                   ) : null}
@@ -1686,8 +1681,8 @@ export function ClusterConfigs({
                                     data-testid={`cluster-configs-node-pending-${config.id}`}
                                   >
                                     <SoftChip tone='amber'>
-                                      <AlertTriangle
-                                        className='size-3'
+                                      <TriangleAlert
+                                        className='size-3.5'
                                         aria-hidden
                                       />
                                       {t('config.pendingPush')}
@@ -1696,12 +1691,12 @@ export function ClusterConfigs({
                                 ) : null}
                                 {config.match_template ? (
                                   <SoftChip tone='emerald'>
-                                    <Check className='size-3' aria-hidden />
+                                    <Check className='size-3.5' aria-hidden />
                                     {t('config.matchTemplate')}
                                   </SoftChip>
                                 ) : (
                                   <SoftChip tone='amber'>
-                                    <AlertTriangle className='size-3' aria-hidden />
+                                    <TriangleAlert className='size-3.5' aria-hidden />
                                     {t('config.customized')}
                                   </SoftChip>
                                 )}
@@ -1764,7 +1759,7 @@ export function ClusterConfigs({
                                           {
                                             label: t('common.edit'),
                                             icon: (
-                                              <Edit
+                                              <Pencil
                                                 className='size-3.5'
                                                 aria-hidden
                                               />
@@ -2032,7 +2027,7 @@ export function ClusterConfigs({
         }}
         title={
           <span className='flex items-center gap-2 text-amber-600 dark:text-amber-500'>
-            <AlertTriangle className='size-4 shrink-0' aria-hidden />
+            <TriangleAlert className='size-4 shrink-0' aria-hidden />
             {t('cluster.clusterNameChangeWarningTitle')}
           </span>
         }

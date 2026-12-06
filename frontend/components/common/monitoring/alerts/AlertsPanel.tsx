@@ -22,19 +22,21 @@ import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {usePathname, useRouter, useSearchParams} from 'next/navigation';
 import {useLocale, useTranslations} from 'next-intl';
 import {
-  Activity,
   BellOff,
   CheckCheck,
   ChevronRight,
   CircleCheck,
   CircleX,
-  ExternalLink,
   Lightbulb,
-  MoreHorizontal,
   Send,
-  X,
   Zap,
 } from 'lucide-react';
+import {
+  AnimatedActivityIcon as Activity,
+  AnimatedExternalLinkIcon as ExternalLink,
+  AnimatedMoreHorizontalIcon as MoreHorizontal,
+  AnimatedXIcon as X,
+} from '@/components/icons/animated';
 import {AlertStatusChip, DeliveryChip, SeverityChip} from '../status-chips';
 import {NeutralChip, TruncatedText} from '@/components/common/layout';
 import {Button} from '@/components/arc/button/button';
@@ -1542,7 +1544,7 @@ function AlertDetailBody({
           >
             <Activity className='size-3.5' aria-hidden />
             {tMc('alerts.navigateToDiagnostics')}
-            <ExternalLink className='size-3' aria-hidden />
+            <ExternalLink className='size-3.5' aria-hidden />
           </Button>
         </div>
 

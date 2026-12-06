@@ -19,7 +19,8 @@
 
 import {useCallback, useState} from 'react';
 import {useTranslations} from 'next-intl';
-import {Loader2, Play} from 'lucide-react';
+import {Loader2} from 'lucide-react';
+import {AnimatedPlayIcon as Play} from '@/components/icons/animated';
 import {toast} from '@/lib/toast';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import {Button} from '@/components/arc/button/button';
@@ -225,7 +226,7 @@ export function StartInspectionDialog({
             {submitting ? (
               <Loader2 className='size-3.5 animate-spin' aria-hidden />
             ) : (
-              <Play className='size-3 fill-current' aria-hidden />
+              <Play className='size-3.5 fill-current' aria-hidden />
             )}
             {t('startInspection')}
           </Button>

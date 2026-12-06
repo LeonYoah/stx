@@ -75,7 +75,7 @@ export function RetentionRuleEditor({
         onValueChange={(value) =>
           onChange({
             mode: value as RetentionMode,
-            days: value === 'custom' && rule.days < minDays ? 30 : rule.days,
+            days: value === 'custom' && rule.days < minDays ? 90 : rule.days,
           })
         }
         options={[

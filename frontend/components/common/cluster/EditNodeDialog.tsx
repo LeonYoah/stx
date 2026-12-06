@@ -20,7 +20,7 @@
 import {useEffect, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {toast} from '@/lib/toast';
-import {AlertCircle, CheckCircle2, XCircle} from 'lucide-react';
+import {CircleAlert, CircleCheck, CircleX} from 'lucide-react';
 
 import services from '@/lib/services';
 import {Button} from '@/components/arc/button/button';
@@ -195,8 +195,7 @@ export function EditNodeDialog({
         node.role,
         effectiveClusterConfig,
       );
-      // 历史集群配置可能仍是 GB（1–128），展示前规范为 MB。
-      // Legacy cluster configs may still store GB (1–128); coerce to MB before display.
+
       const rawHeap = currentOverride ?? inheritedValue;
       setJvmOverrideEnabled(currentOverride !== undefined);
       setJvmHeapSize(
@@ -276,10 +275,7 @@ export function EditNodeDialog({
         node.id,
         {
           install_dir: installDir.trim(),
-          // 仅变化时提交：服务端会对新路径做 Agent 验活，未改时不下发可避免
-          // 主机离线时仅改端口被 JDK 校验挡住。
-          // Only sent when changed: the server verifies the new path via the Agent,
-          // so omitting unchanged values keeps port-only edits unblocked on offline hosts.
+
           java_home:
             javaHome.trim() !== (node.java_home?.trim() ?? '')
               ? javaHome.trim()
@@ -312,11 +308,11 @@ export function EditNodeDialog({
   const getStatusIcon = (status: string) => {
     switch (status) {
       case 'passed':
-        return <CheckCircle2 className='h-4 w-4 text-green-500' />;
+        return <CircleCheck className='h-4 w-4 text-green-500' />;
       case 'failed':
-        return <XCircle className='h-4 w-4 text-red-500' />;
+        return <CircleX className='h-4 w-4 text-red-500' />;
       default:
-        return <AlertCircle className='h-4 w-4 text-yellow-500' />;
+        return <CircleAlert className='h-4 w-4 text-yellow-500' />;
     }
   };
 
@@ -389,7 +385,6 @@ export function EditNodeDialog({
             className='font-mono'
           />
 
-          {/* 节点 JDK 可编辑：升级为需要更高 JDK 的版本（≥3.1.0）时的换 JDK 出口。/ Editable node JDK: the remediation path when upgrading to a version needing a newer JDK (≥3.1.0). */}
           <JavaHomePicker
             hostId={node.host_id}
             value={javaHome}
@@ -497,9 +492,9 @@ export function EditNodeDialog({
             <div className='space-y-2 border-t-[0.5px] border-border/80 pt-4'>
               <div className='flex items-center gap-2'>
                 {precheckResult.success ? (
-                  <CheckCircle2 className='h-4 w-4 text-emerald-500' />
+                  <CircleCheck className='h-4 w-4 text-emerald-500' />
                 ) : (
-                  <XCircle className='h-4 w-4 text-rose-500' />
+                  <CircleX className='h-4 w-4 text-rose-500' />
                 )}
                 <span className='text-sm font-medium'>
                   {precheckResult.success

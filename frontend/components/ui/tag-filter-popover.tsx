@@ -22,7 +22,8 @@ import {Input} from '@/components/ui/input';
 import {Badge} from '@/components/ui/badge';
 import {Button} from '@/components/ui/button';
 import {Popover, PopoverContent, PopoverTrigger} from '@/components/ui/popover';
-import {Search, Check, X} from 'lucide-react';
+import {Check, Search} from 'lucide-react';
+import {AnimatedXIcon as X} from '@/components/icons/animated';
 import {cn} from '@/lib/utils';
 
 interface TagFilterPopoverProps {
@@ -85,7 +86,7 @@ export function TagFilterPopover({
             </div>
 
             <div className='relative'>
-              <Search className='absolute left-2 top-2.5 h-3 w-3 text-muted-foreground' />
+              <Search className='absolute left-2 top-2.5 size-3.5 text-muted-foreground' />
               <Input
                 placeholder='搜索标签...'
                 value={tagSearchKeyword}
@@ -136,7 +137,7 @@ export function TagFilterPopover({
                           {tag}
                         </span>
                         {isSelected && (
-                          <Check className='h-3 w-3 text-primary' />
+                          <Check className='size-3.5 text-primary' />
                         )}
                       </div>
                     );
@@ -172,7 +173,7 @@ export function TagFilterPopover({
                     }}
                   >
                     {tag}
-                    <X className='h-3 w-3' />
+                    <X className='size-3.5' />
                   </Badge>
                 ))}
               </div>

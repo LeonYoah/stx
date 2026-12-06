@@ -19,7 +19,7 @@
 
 import {useCallback} from 'react';
 import {useTranslations} from 'next-intl';
-import {FileText} from 'lucide-react';
+import {AnimatedFileTextIcon as FileText} from '@/components/icons/animated';
 import {NeutralChip, TruncatedText} from '@/components/common/layout';
 import services from '@/lib/services';
 import type {NodeInfo} from '@/lib/services/cluster/types';

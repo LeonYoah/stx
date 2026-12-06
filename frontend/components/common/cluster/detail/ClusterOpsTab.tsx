@@ -19,7 +19,12 @@
 
 import {useRouter} from 'next/navigation';
 import {useTranslations} from 'next-intl';
-import {Activity, ArrowUpRight, Bug} from 'lucide-react';
+import {Bug, CircleArrowUp as StaticCircleArrowUp} from 'lucide-react';
+import {
+  AnimatedActivityIcon as Activity,
+  AnimatedArrowUpRightIcon as ArrowUpRight,
+  AnimatedCircleArrowUpIcon as CircleArrowUp,
+} from '@/components/icons/animated';
 import {motion} from 'motion/react';
 import {Badge} from '@/components/arc/badge/badge';
 import {Button} from '@/components/arc/button/button';
@@ -155,7 +160,7 @@ export function ClusterOpsTab({
               onClick={openUpgradeEntry}
               data-testid='cluster-ops-upgrade-entry'
             >
-              <Activity className='size-3.5' aria-hidden />
+              <CircleArrowUp className='size-3.5' aria-hidden />
               {upgradeButtonLabel}
             </Button>
           </motion.div>
@@ -311,7 +316,7 @@ export function ClusterOpsTab({
           }
           empty={
             <EmptyState
-              icon={<Activity className='size-6' aria-hidden />}
+              icon={<StaticCircleArrowUp className='size-6' aria-hidden />}
               title={
                 isKubernetes
                   ? t('cluster.k8s.noUpgradeRecords')
@@ -328,7 +333,7 @@ export function ClusterOpsTab({
                   size='sm'
                   onClick={() => openUpgradeEntry()}
                 >
-                  <Activity className='size-3.5' aria-hidden />
+                  <CircleArrowUp className='size-3.5' aria-hidden />
                   {upgradeButtonLabel}
                 </Button>
               }

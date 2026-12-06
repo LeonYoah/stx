@@ -19,7 +19,8 @@
 
 import {useEffect, useMemo, useRef, useState} from 'react';
 import {useTranslations} from 'next-intl';
-import {AlertTriangle, Upload} from 'lucide-react';
+import {TriangleAlert} from 'lucide-react';
+import {AnimatedUploadIcon as Upload} from '@/components/icons/animated';
 import {Badge} from '@/components/ui/badge';
 import {Label} from '@/components/ui/label';
 import {Textarea} from '@/components/ui/textarea';
@@ -381,7 +382,7 @@ export function K8sKubeconfigField({
                       className='flex flex-wrap items-center justify-between gap-2 rounded-md bg-amber-500/10 px-2.5 py-1.5 text-xs text-amber-800 dark:text-amber-300'
                     >
                       <span className='flex min-w-0 items-start gap-1.5'>
-                        <AlertTriangle className='mt-0.5 size-3.5 shrink-0' aria-hidden />
+                        <TriangleAlert className='mt-0.5 size-3.5 shrink-0' aria-hidden />
                         <span>{item.message}</span>
                       </span>
                       {item.withExportAction ? (

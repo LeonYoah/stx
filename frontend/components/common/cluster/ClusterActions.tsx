@@ -17,12 +17,12 @@
 
 'use client';
 
-/**
- * 集群启停重启操作组：复用 useClusterLifecycle 与 Arc Button，消除重复弹窗代码。
- * Cluster lifecycle actions group reusing useClusterLifecycle and Arc Button.
- */
 import {useTranslations} from 'next-intl';
-import {Play, RotateCcw, Square} from 'lucide-react';
+import {
+  AnimatedPlayIcon as Play,
+  AnimatedRotateCcwIcon as RotateCcw,
+  AnimatedSquareIcon as Square,
+} from '@/components/icons/animated';
 import {Button} from '@/components/arc/button/button';
 import {OperationType, type ClusterInfo} from '@/lib/services/cluster/types';
 import {isApplicationInfra} from '@/lib/infra';
@@ -34,10 +34,7 @@ import {
 interface ClusterActionsProps {
   cluster: ClusterInfo;
   onOperationComplete: (operation: OperationType) => void;
-  /**
-   * 重启确认后立刻回调（POST 前）；详情页用它开轮询，避免与 onOperationComplete 重采 baseline。
-   * Fires right after restart confirm (before POST); detail uses it to start poll without recapturing baseline.
-   */
+
   onRestartConfirmed?: () => void;
   variant?: 'default' | 'compact';
 }
@@ -70,8 +67,6 @@ export function ClusterActions({
 
   const busy = operatingClusterId === cluster.id;
 
-  // Application 模板与临时实例不支持 Session 风格的启停/重启操作。
-  // Application templates & ephemeral instances do not support Session start/stop/restart.
   if (isApplicationInfra(cluster.infra_type)) {
     return null;
   }

@@ -17,16 +17,14 @@
 
 'use client';
 
-import {LayoutGrid, List} from 'lucide-react';
+import {
+  AnimatedLayoutGridIcon,
+  AnimatedTable2Icon,
+} from '@/components/icons/animated';
 import {useTranslations} from 'next-intl';
 import {ViewToggle} from '@/components/common/ViewToggle';
 import type {MarketplaceViewMode} from './types';
 
-/**
- * Marketplace table/card icon toggle: shared localized labels and stable
- * test ids for installer and plugin catalog pages.
- * 市场类目录页共用的表格/卡片图标切换：统一文案与测试锚点。
- */
 export function MarketplaceViewToggle({
   viewMode,
   onViewModeChange,
@@ -50,13 +48,13 @@ export function MarketplaceViewToggle({
       options={[
         {
           value: 'table',
-          icon: List,
+          icon: AnimatedTable2Icon,
           ariaLabel: t('viewTable'),
           testId: 'marketplace-view-table',
         },
         {
           value: 'card',
-          icon: LayoutGrid,
+          icon: AnimatedLayoutGridIcon,
           ariaLabel: t('viewCard'),
           testId: 'marketplace-view-card',
         },

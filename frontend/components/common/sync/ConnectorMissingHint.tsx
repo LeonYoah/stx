@@ -18,27 +18,18 @@
 'use client';
 
 import {useTranslations} from 'next-intl';
-import {ExternalLink} from 'lucide-react';
+import {AnimatedExternalLinkIcon as ExternalLink} from '@/components/icons/animated';
 import {Badge} from '@/components/ui/badge';
 import {cn} from '@/lib/utils';
 import {parseConnectorMissingError} from './sync-studio-utils';
 
-/**
- * 已存失败消息里的「缺连接器」归类提示：只按消息文本识别（引擎原文保留在 error_msg 里），
- * 不依赖接口下发的 error_code，因此历史作业同样生效。
- * Connector-missing hint for stored failure messages: recognized from the message text alone
- * (the engine wording is preserved in error_msg), so it works for historical jobs too without
- * relying on a response error_code.
- */
 export function ConnectorMissingHint({
   message,
   preview,
   className,
 }: {
   message: string;
-  // preview 时缺 Http 是预览自己注入的 sink，说明文案要解释这一点（同 formatSyncUserFacingError）。
-  // With preview, a missing Http is the sink preview injected itself, so the copy explains that
-  // (same rule as formatSyncUserFacingError).
+
   preview?: boolean;
   className?: string;
 }) {
@@ -81,7 +72,7 @@ export function ConnectorMissingHint({
         className='inline-flex items-center gap-1 font-medium text-primary hover:underline'
       >
         {t('connectorMissingAction')}
-        <ExternalLink className='size-3' />
+        <ExternalLink className='size-3.5' />
       </a>
     </div>
   );

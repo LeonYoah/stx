@@ -35,7 +35,14 @@ import {Badge} from '@/components/ui/badge';
 import {FileUpload} from '@/components/ui/file-upload';
 import {HelpHint} from '@/components/common/HelpHint';
 import {toast} from '@/lib/toast';
-import {FileCode, Package, Plus, RefreshCw, Trash2, Upload} from 'lucide-react';
+import {FileCode} from 'lucide-react';
+import {
+  AnimatedPackageIcon as Package,
+  AnimatedPlusIcon as Plus,
+  AnimatedRefreshCwIcon as RefreshCw,
+  AnimatedTrash2Icon as Trash2,
+  AnimatedUploadIcon as Upload,
+} from '@/components/icons/animated';
 import {PluginService} from '@/lib/services/plugin';
 import type {PluginDependencyConfig} from '@/lib/services/plugin';
 import {HelpPopover} from '@/components/common/layout/HelpPopover';

@@ -19,8 +19,8 @@ import React from 'react';
 import {
   Settings,
   Server,
-  Sliders,
-  CheckCircle2,
+  SlidersHorizontal,
+  CircleCheck,
   Package,
   PlayCircle,
   PartyPopper,
@@ -70,13 +70,13 @@ export const WIZARD_STEPS: StepConfig[] = [
     id: 'config',
     titleKey: 'cluster.wizard.config',
     descKey: 'cluster.wizard.configDesc',
-    icon: Sliders,
+    icon: SlidersHorizontal,
   },
   {
     id: 'precheck',
     titleKey: 'cluster.wizard.precheck',
     descKey: 'cluster.wizard.precheckDesc',
-    icon: CheckCircle2,
+    icon: CircleCheck,
   },
   {
     id: 'plugins',

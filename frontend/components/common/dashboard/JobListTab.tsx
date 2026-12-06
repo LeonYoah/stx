@@ -22,7 +22,7 @@ import {useTheme} from 'next-themes';
 import {useTranslations} from 'next-intl';
 import {toast} from '@/lib/toast';
 import {useAuth} from '@/hooks/use-auth';
-import {CalendarClock} from 'lucide-react';
+import {AnimatedCalendarClockIcon as CalendarClock} from '@/components/icons/animated';
 import {Button} from '@/components/arc/button/button';
 import {Tooltip} from '@/components/arc/tooltip/tooltip';
 import {
@@ -67,20 +67,12 @@ const VALID_SORTS: readonly string[] = [
   'cdc_delay',
 ];
 
-/** 待确认的批量 / 单行作业操作；bulk=true 时走批量汇总，否则逐条 toast。/ Pending bulk or row job action. */
 interface PendingJobConfirm {
   action: JobRowAction;
   jobs: SyncJobSummary[];
   bulk: boolean;
 }
 
-/**
- * 大盘「作业」页签宿主层：URL 查询状态 ↔ JobListQuery 映射、批量确认、
- * 集群名映射与行操作回调；表格与工具栏全部由 sync/job-table 呈现，详情由 JobDetailHost 就地打开。
- * Dashboard jobs tab host: maps the URL query state to JobListQuery, owns the bulk / row confirm dialog,
- * cluster name mapping and row action callbacks; the table and toolbar live in sync/job-table and the
- * in-place detail is hosted by JobDetailHost.
- */
 export function JobListTab({
   query,
   update,
@@ -97,9 +89,7 @@ export function JobListTab({
   const monacoTheme = resolvedTheme === 'light' ? 'vs' : 'vs-dark';
   const {user: currentUser} = useAuth();
   const initiatorUsers = useNotifiableUsers();
-  // 完整详情弹窗：点击行 / 行操作「详情」/ 多表徽章都就地打开工作台同款 JobDetailDialog（不再有轻量预览抽屉）。
-  // Full detail dialog: row click, the row "details" action, and the multi-table badge all open the same
-  // workbench JobDetailDialog in place (no lightweight preview drawer).
+
   const [detail, setDetail] = useState<{
     job: SyncJobSummary;
     tab: JobDetailTab;
@@ -107,8 +97,6 @@ export function JobListTab({
   const [confirm, setConfirm] = useState<PendingJobConfirm | null>(null);
   const [cleanupOpen, setCleanupOpen] = useState(false);
 
-  // URL 查询 → 受控 JobListQuery（排序 / 状态非法值在这里归一）。
-  // URL query → controlled JobListQuery (invalid sort / status values normalized here).
   const jobQuery = useMemo<JobListQuery>(
     () => ({
       statusGroup: (JOB_STATUS_GROUPS as readonly string[]).includes(
@@ -129,9 +117,7 @@ export function JobListTab({
         : DEFAULT_SORT,
       order:
         query.order === 'asc' || query.order === 'desc' ? query.order : 'desc',
-      // 顶栏时间窗 → 「窗口内活跃」筛选：自定义窗口传毫秒端点，预设传 range（'all' 不筛）。
-      // The header range becomes the "active in window" filter: a custom window sends ms ends, a preset
-      // sends range ('all' stays unfiltered).
+
       activeRange:
         query.start || query.listRange === 'all' ? '' : query.listRange,
       activeFrom: query.start,
@@ -141,7 +127,6 @@ export function JobListTab({
     [query],
   );
 
-  // patch 语义统一映射回 URL（空值删除参数）。/ Patch semantics mapped back onto the URL (empty drops the key).
   const onQueryChange = useCallback(
     (patch: Partial<JobListQuery>) => {
       const urlPatch: Partial<
@@ -185,9 +170,6 @@ export function JobListTab({
   const sparklines = useJobSparklines(list.items, list.updatedAt);
   const bulk = useJobBulkActions(list.reload);
 
-  // 跨页勾选在执行/手动清空前都保留；已消失的作业交给批量动作逐条回报。
-  // Selections survive paging until executed or cleared; jobs that vanish are
-  // reported per-item by the bulk action.
   const pageJobIds = useMemo(
     () => list.items.map((job) => job.id),
     [list.items],
@@ -195,8 +177,6 @@ export function JobListTab({
   const {ids: selected, setIds: setSelected} = usePagedSelection(pageJobIds);
   const knownJobsRef = useRef<ReadonlyMap<number, SyncJobSummary>>(new Map());
 
-  // 大盘逐行构造权限上下文：isOwner = 作业发起人；后端仍是最终裁决。
-  // Per-row actor context on the dashboard: isOwner means the job initiator; the backend stays the final arbiter.
   const actor = useCallback(
     (job: SyncJobSummary): JobActorContext => ({
       isAdmin: currentUser?.is_admin ?? false,
@@ -211,8 +191,6 @@ export function JobListTab({
     [currentUser],
   );
 
-  // 单行操作：确认后直接调接口，toast 提示结果并刷新列表。
-  // Row actions: call the endpoint after confirmation, toast the outcome and reload the list.
   const runRowAction = useCallback(
     async (action: JobRowAction, job: SyncJobSummary) => {
       try {
@@ -256,9 +234,6 @@ export function JobListTab({
     [list.reload, t],
   );
 
-  // 跨页勾选的作业可能不在当前页 items 里：快照累积所有见过的作业，按 id 解析。
-  // Jobs picked on other pages are absent from the current items: resolve them
-  // through an accumulating snapshot of every job seen so far.
   const knownJobs = useMemo(() => {
     knownJobsRef.current = mergeKnownJobs([], list.items, knownJobsRef.current);
     return knownJobsRef.current;
@@ -278,8 +253,7 @@ export function JobListTab({
       return;
     }
     if (pending.bulk) {
-      // 批量：走 useJobBulkActions 的串行汇总，结果展示在批量条里。
-      // Bulk: run through useJobBulkActions' serial aggregation; the result shows in the bulk bar.
+
       void bulk
         .run(pending.action as JobBulkAction, pending.jobs)
         .then((outcome) => {

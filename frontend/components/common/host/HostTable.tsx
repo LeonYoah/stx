@@ -17,13 +17,6 @@
 
 'use client';
 
-/**
- * 主机列表行渲染：勾选列 + 表头/行；加载/空/分页由外层 TableCard 承担。
- * 名称挂 data-detail-name，供 DetailHost 飞入（仅点击/回车写入 flyOrigin）。
- * Host list rows with a checkbox column; TableCard owns loading/empty/pagination.
- * Names carry data-detail-name for DetailHost fly-in (flyOrigin only on click/Enter).
- */
-
 import {useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {Badge} from '@/components/ui/badge';
@@ -43,15 +36,14 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from '@/components/ui/tooltip';
+import {Cloud, Container} from 'lucide-react';
 import {
-  Cloud,
-  Container,
-  MoreHorizontal,
-  Pencil,
-  Server,
-  Terminal,
-  Trash2,
-} from 'lucide-react';
+  AnimatedMoreHorizontalIcon as MoreHorizontal,
+  AnimatedPencilIcon as Pencil,
+  AnimatedServerIcon as Server,
+  AnimatedTerminalIcon as Terminal,
+  AnimatedTrash2Icon as Trash2,
+} from '@/components/icons/animated';
 import {Button} from '@/components/arc/button/button';
 import {Checkbox} from '@/components/arc/checkbox/checkbox';
 import {
@@ -82,7 +74,7 @@ interface HostTableProps {
   pageSomeSelected: boolean;
   onToggleSelect: (id: number, on: boolean) => void;
   onToggleSelectPage: (on: boolean) => void;
-  /** 行点击/回车打开详情；传入行元素供名称飞入。Click/Enter open; pass the row for name fly-in. */
+
   onViewDetail: (host: HostInfo, origin?: HTMLElement | null) => void;
   onEdit: (host: HostInfo) => void;
   onDelete: (host: HostInfo) => void;

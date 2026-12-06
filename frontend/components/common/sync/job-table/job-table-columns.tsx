@@ -318,7 +318,7 @@ function TotalsCell({job, ctx}: CellProps) {
           content={ctx.t('k8sAppSnapshotHint')}
           side='top'
           align='end'
-          iconClassName='size-3'
+          iconClassName='size-3.5'
           data-testid={`${ctx.testIdPrefix}-k8s-app-snapshot-hint-${job.id}`}
         />
       ) : null}

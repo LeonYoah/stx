@@ -17,17 +17,10 @@
 
 'use client';
 
-/**
- * 新建用户弹窗：组合 Arc Dialog / Input / PasswordStrength / RadioCards / Alert / Button，
- * 单层扁平分组（留白 + 0.5px 细线）、字段级行内校验与实时密码强度反馈。
- * Create user dialog: composed from Arc Dialog / Input / PasswordStrength / RadioCards /
- * Alert / Button with single-layer flat sections (whitespace + 0.5px hairlines), inline
- * field validation, and live password strength feedback.
- */
-
 import {useMemo, useState, type FormEvent} from 'react';
 import {useTranslations} from 'next-intl';
-import {ShieldCheck, User} from 'lucide-react';
+import {ShieldCheck} from 'lucide-react';
+import {AnimatedUserIcon as User} from '@/components/icons/animated';
 import {Alert} from '@/components/arc/alert/alert';
 import {Button} from '@/components/arc/button/button';
 import {Dialog, DialogContent} from '@/components/arc/dialog/dialog';

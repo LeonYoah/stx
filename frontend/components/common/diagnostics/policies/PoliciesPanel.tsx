@@ -17,14 +17,6 @@
 
 'use client';
 
-/**
- * 自动巡检策略面板：对齐告警中心通知面板的「搜索 + 状态分段 + TableCard 列表 +
- * 常驻详情栏 / 抽屉 + 居中新建弹窗」结构，关闭 / 切行 / 切视图统一走脏表单拦截。
- * Auto-inspection policy panel: mirrors the monitoring notify panel layout —
- * search + status segments + TableCard list + persistent rail / drawer +
- * centered create dialog — with the same dirty-form interception on close,
- * row switch, and panel exit.
- */
 import {
   useCallback,
   useEffect,
@@ -34,7 +26,10 @@ import {
   type ReactNode,
 } from 'react';
 import {useTranslations} from 'next-intl';
-import {History, Plus} from 'lucide-react';
+import {
+  AnimatedHistoryIcon as History,
+  AnimatedPlusIcon as Plus,
+} from '@/components/icons/animated';
 import {toast} from '@/lib/toast';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import {Badge} from '@/components/arc/badge/badge';
@@ -67,26 +62,24 @@ import layout from '@/components/common/layout/list-detail.module.css';
 
 const PAGE_SIZE = 10;
 type PolicyStatusFilter = 'all' | 'enabled' | 'invalid';
-// 详情底部「查看触发记录」也要过脏表单拦截，借 discardTarget 挂起跳转。
-// The detail footer's "view trigger records" rides the same dirty-form
-// interception via a dedicated discard target.
+
 type DiscardTarget = number | '__new__' | 'close' | {recordsFor: number};
 
 export interface PoliciesPanelProps {
-  /** 当前工作台所选集群；未选时显示全部策略。Selected workspace cluster; all policies when unset. */
+
   clusterId?: number;
   clusterOptions: DiagnosticsClusterOption[];
-  /** 向工作台上报表单脏态，用于顶层标签切换拦截。Report form dirty state so the workspace can intercept tab switches. */
+
   onDirtyChange?: (dirty: boolean) => void;
-  /** 宿主注入的分段切换控件（工具栏最左，与记录视图共享 layoutGroup）。Host-provided view segment rendered first in the toolbar. */
+
   viewSwitch?: ReactNode;
-  /** URL 深链的目标策略 id；到达时打开详情。Deep-linked policy id; opens the detail when it arrives. */
+
   focusPolicyId?: number;
-  /** 详情开合时回填 policy_id。Writes policy_id while the detail opens/closes. */
+
   onSelectPolicy?: (policyId: number | null) => void;
-  /** 详情底部「查看触发记录」。Detail footer "view trigger records" for this policy. */
+
   onViewRecords?: (policyId: number) => void;
-  /** 工具栏集群筛选变化时回填 cluster_id。Writes cluster_id back through the toolbar filter. */
+
   onClusterChange?: (clusterId: number | undefined) => void;
 }
 
@@ -119,9 +112,7 @@ export function PoliciesPanel({
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<PolicyStatusFilter>('all');
   const searchRef = useRef<HTMLInputElement>(null);
-  // 名称飞入来源行：仅点击/回车打开时写入，J/K、头部 ↑↓ 与深链不写。
-  // Fly-in origin row: written only on click/Enter open — never by J/K,
-  // header arrows or deep links.
+
   const flyOriginRef = useRef<HTMLElement | null>(null);
 
   useBeforeUnload(formDirty && editKey !== null);
@@ -133,9 +124,6 @@ export function PoliciesPanel({
   const drawerOpen = editKey !== null && editKey !== '__new__';
   const drawerPolicy = useDrawerItem(editingPolicy);
 
-  // 详情开合时同步 policy_id 深链（仅真实策略 id；__new__ 与关闭都清掉）。
-  // Sync the policy_id deep link on detail open/close (only real ids; '__new__'
-  // and close both clear it).
   const syncPolicySelection = useCallback(
     (key: number | '__new__' | null) => {
       onSelectPolicy?.(typeof key === 'number' ? key : null);
@@ -143,8 +131,6 @@ export function PoliciesPanel({
     [onSelectPolicy],
   );
 
-  // 表单有改动时关闭、切行都走未保存确认。
-  // Closing or switching rows with a dirty form goes through the unsaved-changes confirmation.
   const requestEdit = useCallback(
     (key: number | '__new__' | null) => {
       if (key === editKey) {
@@ -211,7 +197,6 @@ export function PoliciesPanel({
     void load();
   }, [load]);
 
-  // 「/」聚焦搜索。「/」 focuses the search field.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
@@ -227,12 +212,6 @@ export function PoliciesPanel({
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  // policy_id 深链：列表加载完成后打开对应详情（同 report_id / group_id 的
-  // deep-link 语义）。requestEdit 内部会处理脏表单拦截，不在列表里的 id
-  // 静默忽略。
-  // policy_id deep link: once the list loads, open the matching detail (same
-  // semantics as report_id / group_id). requestEdit still intercepts dirty
-  // forms; ids outside the list are ignored silently.
   const focusedRef = useRef<number | null>(null);
   useEffect(() => {
     if (loading || !focusPolicyId || focusPolicyId === focusedRef.current) {
@@ -244,9 +223,6 @@ export function PoliciesPanel({
     }
   }, [loading, focusPolicyId, policies, requestEdit]);
 
-  // 「查看触发记录」：脏表单先挂起跳转，复用 discardTarget 确认流。
-  // "View trigger records": suspend the navigation behind the discard dialog
-  // when the form is dirty.
   const requestViewRecords = useCallback(
     (policyId: number) => {
       if (formDirty && editKey !== null) {
@@ -276,9 +252,6 @@ export function PoliciesPanel({
     [t],
   );
 
-  // 集群筛选先行：选中集群时只看该集群与全局策略，未选时看全部。
-  // Cluster scope first: a selected cluster shows its own plus global
-  // policies; no selection shows everything.
   const scoped = useMemo(
     () =>
       clusterId == null
@@ -315,7 +288,7 @@ export function PoliciesPanel({
   }, [scoped, query, statusFilter]);
 
   const [page, setPage] = useState(1);
-  // 筛选变化回第一页。Filters reset to page 1.
+
   useEffect(() => {
     setPage(1);
   }, [query, statusFilter, clusterId]);
@@ -462,8 +435,7 @@ export function PoliciesPanel({
 
       <div className={layout.split}>
         <div className={layout.listCol} data-mcols='policies'>
-          {/* 唯一主卡片：骨架/错误/空态由 TableCard 统一承载（§4.4）。
-              Single main card; skeleton/error/empty states are owned by TableCard. */}
+
           <TableCard
             loading={loading}
             hasData={filtered.length > 0}
@@ -552,17 +524,14 @@ export function PoliciesPanel({
                         className={layout.name}
                         detailName
                       />
-                      {/* 失效徽标 + 原因行：后端只回原因码 + 取值，文案由本侧按 i18n 翻译。
-                          Invalid badge + reason line: the backend returns a code + value; the message is rendered via i18n here. */}
+
                       {p.invalid_reason ? (
                         <Badge tone='danger' size='sm'>
                           <TruncatedText text={t('invalidBadge')} />
                         </Badge>
                       ) : null}
                     </div>
-                    {/* 失效原因优先于行为句——先解释「为什么不会跑」再看条件。
-                        The invalid reason outranks the behavior sentence —
-                        explain why it won't run before the conditions. */}
+
                     {p.invalid_reason ? (
                       <TruncatedText
                         text={invalidReasonText(p)}
@@ -581,9 +550,7 @@ export function PoliciesPanel({
                     )}
                   </div>
                   <NeutralChip>{scopeLabel(p)}</NeutralChip>
-                  {/* 触发统计来自后端聚合（最近一次 + 7 天计数），未触发显示 —。
-                      Trigger stats come from backend aggregates (latest + 7d
-                      count); untriggered policies show —. */}
+
                   <span className={layout.sub}>
                     {p.last_triggered_at
                       ? formatAgo(
@@ -598,9 +565,7 @@ export function PoliciesPanel({
                       : '—'}
                   </span>
                   <div className={layout.rowActions}>
-                    {/* 「查看触发记录」是行级导航操作，不进表单底栏（导航 ≠ 表单提交）。
-                        "View trigger records" is a per-row navigation action, not a
-                        form action, so it lives on the row rather than the form footer. */}
+
                     <Button
                       type='button'
                       variant='ghost'
@@ -625,9 +590,6 @@ export function PoliciesPanel({
           </TableCard>
         </div>
 
-        {/* 编辑走常驻栏/抽屉；新建用居中 Arc 弹窗，两者共用同一 PolicyFormBody。
-            Editing uses the rail/drawer; creation is a centered Arc dialog. Both
-            containers host the same PolicyFormBody. */}
         {editKey === '__new__' ? (
           <Dialog open onOpenChange={(o) => !o && requestEdit(null)}>
             <DialogContent

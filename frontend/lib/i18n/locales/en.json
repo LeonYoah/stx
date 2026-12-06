@@ -3978,8 +3978,8 @@
           "hint": "Also removes finished execution records"
         },
         "command_logs": {
-          "label": "Command records",
-          "hint": "Running commands are kept"
+          "label": "Command output",
+          "hint": "Agent commands and output; running commands are kept"
         },
         "alert_history": {
           "label": "Alert history",
@@ -3994,10 +3994,35 @@
           "hint": "Cleaned up by when the error occurred"
         },
         "process_events": {
-          "label": "Process events",
-          "hint": "Also removes related local alert handling records"
+          "label": "Node process events",
+          "hint": "Node lifecycle events; unresolved local alert sources are kept"
         }
       },
+      "groups": {
+        "audit": {
+          "label": "Audit records",
+          "hint": "Operation audits, execution records, and Agent command output",
+          "advancedTitle": "Audit records advanced settings"
+        },
+        "monitoring": {
+          "label": "Alerts & monitoring events",
+          "hint": "Resolved alerts, notification deliveries, and node process events",
+          "advancedTitle": "Alerts & monitoring events advanced settings"
+        },
+        "diagnostics": {
+          "label": "Diagnostics & inspections",
+          "hint": "Error diagnostics and historical inspection reports",
+          "advancedTitle": "Diagnostics & inspections advanced settings"
+        },
+        "jobs": {
+          "label": "Job instances",
+          "hint": "Historical sync and preview job runs"
+        }
+      },
+      "mixedStatus": "Configured per item",
+      "mixedItem": "{label}: {value}",
+      "unifyGroup": "Use one rule",
+      "inspectionMaxReportsSummary": "Keep up to {count} inspection reports",
       "advanced": "Advanced",
       "effectiveNoTime": "No time-based cleanup",
       "effectivePreviewOnly": "Only preview jobs, kept {count} days"

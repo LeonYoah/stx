@@ -48,16 +48,12 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
+import {CircleAlert, CloudDownload, Info, Layers3, Loader2} from 'lucide-react';
 import {
-  Loader2,
-  Download,
-  Server,
-  AlertCircle,
-  Info,
-  CloudDownload,
-  Trash2,
-  Layers3,
-} from 'lucide-react';
+  AnimatedDownloadIcon as Download,
+  AnimatedServerIcon as Server,
+  AnimatedTrash2Icon as Trash2,
+} from '@/components/icons/animated';
 import {toast} from '@/lib/toast';
 import type {
   InstalledPlugin,
@@ -853,7 +849,7 @@ export function InstallPluginDialog({
                   <div className='space-y-3 rounded-md bg-amber-50/80 px-4 py-3 dark:bg-amber-950/40'>
                     <div className='flex items-center justify-between gap-4'>
                       <div className='flex items-center gap-2 text-amber-800 dark:text-amber-200'>
-                        <AlertCircle className='h-4 w-4 shrink-0' />
+                        <CircleAlert className='h-4 w-4 shrink-0' />
                         <span className='text-sm'>
                           {t('plugin.downloadFirst')}
                         </span>
@@ -918,7 +914,7 @@ export function InstallPluginDialog({
               {error && (
                 <div className='border-t-[0.5px] border-border/80 py-4'>
                   <div className='flex items-center gap-2 rounded-md bg-destructive/10 px-4 py-3 text-sm text-destructive'>
-                    <AlertCircle className='h-4 w-4 shrink-0' />
+                    <CircleAlert className='h-4 w-4 shrink-0' />
                     <span>{error}</span>
                   </div>
                 </div>
@@ -1042,7 +1038,7 @@ export function InstallPluginDialog({
                   </div>
                 ) : clusterStatuses.length === 0 ? (
                   <div className='flex items-center gap-2 rounded-md bg-amber-50/80 px-4 py-3 text-sm text-amber-800 dark:bg-amber-950/40 dark:text-amber-200'>
-                    <AlertCircle className='h-4 w-4 shrink-0' />
+                    <CircleAlert className='h-4 w-4 shrink-0' />
                     <span>{t('plugin.noClustersAvailable')}</span>
                   </div>
                 ) : (

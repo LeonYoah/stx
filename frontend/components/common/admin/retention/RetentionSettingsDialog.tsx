@@ -20,7 +20,8 @@
 import {useCallback, useEffect, useState} from 'react';
 import Link from 'next/link';
 import {useTranslations} from 'next-intl';
-import {Loader2, Save} from 'lucide-react';
+import {Loader2} from 'lucide-react';
+import {AnimatedSaveIcon as Save} from '@/components/icons/animated';
 import {toast} from '@/lib/toast';
 import {Button} from '@/components/arc/button/button';
 import {Dialog, DialogContent} from '@/components/arc/dialog/dialog';
@@ -32,6 +33,8 @@ import {
   isRetentionRuleValid,
   type RetentionRule,
 } from './RetentionRuleEditor';
+
+import {DEFAULT_RETENTION_DAYS} from './retention-groups';
 
 export const RETENTION_SETTINGS_HREF = '/admin/users?tab=retention';
 
@@ -47,7 +50,7 @@ export function RetentionSettingsDialog({
   const t = useTranslations('admin.retention');
   const commonT = useTranslations('common');
   const [rule, setRule] = useState<RetentionRule>({mode: 'inherit', days: 0});
-  const [defaultDays, setDefaultDays] = useState(0);
+  const [defaultDays, setDefaultDays] = useState(DEFAULT_RETENTION_DAYS);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -117,7 +120,7 @@ export function RetentionSettingsDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         title={t('toolbarTitle', {name})}
-        className='w-[min(calc(100vw-2rem),480px)]!'
+        className='arc-compact w-[min(calc(100vw-2rem),480px)]!'
       >
         {loading ? (
           <div

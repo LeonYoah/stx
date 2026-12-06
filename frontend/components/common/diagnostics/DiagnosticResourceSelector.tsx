@@ -231,7 +231,7 @@ export function DiagnosticResourceSelector({
                       variant='destructive'
                       className='h-5 px-1.5 text-[10px]'
                     >
-                      <ShieldAlert className='mr-1 h-3 w-3' />
+                      <ShieldAlert className='mr-1 size-3.5' />
                       {t('adminOnly')}
                     </Badge>
                   ) : null}

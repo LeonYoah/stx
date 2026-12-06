@@ -38,14 +38,11 @@ import {
   TruncatedText,
   useBeforeUnload,
 } from '@/components/common/layout';
+import {ChevronDown, ChevronRight, Cpu, Search} from 'lucide-react';
 import {
-  Search,
-  Server,
-  Cpu,
-  ChevronDown,
-  ChevronRight,
-  SlidersHorizontal,
-} from 'lucide-react';
+  AnimatedServerIcon as Server,
+  AnimatedSlidersHorizontalIcon as SlidersHorizontal,
+} from '@/components/icons/animated';
 import {toast} from '@/lib/toast';
 import services from '@/lib/services';
 import {DeploymentMode, CreateClusterRequest} from '@/lib/services/cluster/types';

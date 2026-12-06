@@ -19,13 +19,13 @@
 
 import {useMemo, type ReactNode} from 'react';
 import {motion} from 'motion/react';
+import {FileCode2} from 'lucide-react';
 import {
-  Download,
-  FileCode2,
-  Package,
-  Trash2,
-  Upload,
-} from 'lucide-react';
+  AnimatedDownloadIcon as Download,
+  AnimatedPackageIcon as Package,
+  AnimatedTrash2Icon as Trash2,
+  AnimatedUploadIcon as Upload,
+} from '@/components/icons/animated';
 import {useTranslations} from 'next-intl';
 import {Button} from '@/components/ui/button';
 import {DropdownMenuItem} from '@/components/ui/dropdown-menu';

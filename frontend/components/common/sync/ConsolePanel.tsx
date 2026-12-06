@@ -19,14 +19,14 @@
 
 import {useCallback, useState} from 'react';
 import {useTranslations} from 'next-intl';
+import {TriangleAlert} from 'lucide-react';
 import {
-  AlertTriangle,
-  Download,
-  ExternalLink,
-  FileText,
-  History,
-  Maximize2,
-} from 'lucide-react';
+  AnimatedDownloadIcon as Download,
+  AnimatedExternalLinkIcon as ExternalLink,
+  AnimatedFileTextIcon as FileText,
+  AnimatedHistoryIcon as History,
+  AnimatedMaximize2Icon as Maximize2,
+} from '@/components/icons/animated';
 import {Button as ArcButton} from '@/components/arc/button/button';
 import {
   Dialog as ArcDialog,
@@ -78,7 +78,7 @@ export function MixedLogModeBanner({
       <div className='max-w-lg space-y-3 rounded-xl border border-amber-500/30 bg-amber-500/5 p-5 text-left shadow-sm'>
         <div className='flex items-center justify-between gap-2'>
           <div className='flex items-center gap-2 font-medium text-amber-600 dark:text-amber-400 text-sm'>
-            <AlertTriangle className='size-4 shrink-0' />
+            <TriangleAlert className='size-4 shrink-0' />
             <span>{t('mixedLogModeTitle')}</span>
           </div>
           <Badge

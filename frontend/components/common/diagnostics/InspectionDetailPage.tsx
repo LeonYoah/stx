@@ -27,15 +27,14 @@ import {
 } from 'react';
 import Link from 'next/link';
 import {useTranslations} from 'next-intl';
+import {ArrowLeft, Loader2} from 'lucide-react';
 import {
-  Activity,
-  ArrowLeft,
-  Download,
-  ExternalLink,
-  FileText,
-  Loader2,
-  Package,
-} from 'lucide-react';
+  AnimatedActivityIcon as Activity,
+  AnimatedDownloadIcon as Download,
+  AnimatedExternalLinkIcon as ExternalLink,
+  AnimatedFileTextIcon as FileText,
+  AnimatedPackageIcon as Package,
+} from '@/components/icons/animated';
 import {toast} from '@/lib/toast';
 import services from '@/lib/services';
 import type {
@@ -265,7 +264,6 @@ export default function InspectionDetailPage({
     void loadDetail();
   }, [loadDetail]);
 
-  // Sort findings by severity: critical > warning > info
   const sortedFindings = useMemo(
     () =>
       [...findings].sort(
@@ -389,8 +387,6 @@ export default function InspectionDetailPage({
   const hasFindings = findings.length > 0;
   const findingCount = Math.max(report.finding_total, sortedFindings.length);
 
-  // 页面只强调本次有依据的发现，不把零发现解释为集群整体健康。
-  // Focus on findings backed by this run; zero findings do not imply overall cluster health.
   return (
     <div className='space-y-6 pb-28'>
       <WorkspaceHeader
@@ -424,8 +420,7 @@ export default function InspectionDetailPage({
           </span>
         }
       />
-      {/* 巡检结论与概览卡片（内收为内容区容器，避免外层双重 header） */}
-      {/* Inspection overview card (nested inside content area to prevent duplicate outer headers) */}
+
       <div className='rounded-xl border border-border/70 bg-card/40 p-6 shadow-xs'>
         <div className='flex flex-col gap-6 sm:flex-row sm:items-end sm:justify-between'>
           <div className='min-w-0'>
@@ -585,7 +580,6 @@ export default function InspectionDetailPage({
         )}
       </section>
 
-      {/* Diagnostic Bundle Section */}
       {isCompleted && (hasFindings || bundleTask) ? (
         <Card>
           <CardHeader>
@@ -603,7 +597,7 @@ export default function InspectionDetailPage({
                   </Badge>
                   {pollingBundle ? (
                     <span className='flex items-center gap-1 text-xs text-muted-foreground'>
-                      <Loader2 className='h-3 w-3 animate-spin' />
+                      <Loader2 className='size-3.5 animate-spin' />
                       {t('inspections.refreshingLabel')}
                     </span>
                   ) : null}
@@ -694,7 +688,6 @@ export default function InspectionDetailPage({
         </Card>
       ) : null}
 
-      {/* 生成确认弹窗 */}
       <Dialog open={confirmDialogOpen} onOpenChange={setConfirmDialogOpen}>
         <DialogContent className='sm:max-w-md'>
           <DialogHeader>
@@ -811,7 +804,6 @@ export default function InspectionDetailPage({
         </DialogContent>
       </Dialog>
 
-      {/* 查看执行日志弹窗 */}
       <Dialog open={execLogDialogOpen} onOpenChange={setExecLogDialogOpen}>
         <DialogContent className='max-h-[85vh] overflow-hidden flex flex-col sm:max-w-2xl'>
           <DialogHeader>

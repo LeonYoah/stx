@@ -44,20 +44,15 @@ import {
 } from '@/components/ui/select';
 import {Checkbox} from '@/components/ui/checkbox';
 import {toast} from '@/lib/toast';
+import {CheckSquare, DownloadCloud, HardDrive, Search, TriangleAlert} from 'lucide-react';
 import {
-  RefreshCw,
-  Search,
-  Puzzle,
-  Package,
-  HardDrive,
-  Trash2,
-  CheckSquare,
-  Server,
-  Upload,
-  Download,
-  DownloadCloud,
-  AlertTriangle,
-} from 'lucide-react';
+  AnimatedDownloadIcon as Download,
+  AnimatedPackageIcon as Package,
+  AnimatedRefreshCwIcon as RefreshCw,
+  AnimatedServerIcon as Server,
+  AnimatedTrash2Icon as Trash2,
+  AnimatedUploadIcon as Upload,
+} from '@/components/icons/animated';
 import {AnimatePresence, motion, useReducedMotion} from 'motion/react';
 import {motionTokens} from '@/components/arc/lib/motion-tokens';
 import {
@@ -1763,7 +1758,7 @@ export function PluginMain() {
               }`}
             >
               {failed ? (
-                <AlertTriangle className='size-4' />
+                <TriangleAlert className='size-4' />
               ) : (
                 <RefreshCw className='size-4 animate-spin motion-reduce:animate-none' />
               )}
@@ -1963,7 +1958,7 @@ export function PluginMain() {
     >
       <motion.div variants={itemVariants}>
         <WorkspaceHeader
-          icon={<Puzzle className='h-5 w-5 text-primary' />}
+          iconKey='plugins'
           title={t('plugin.marketplace')}
           subtitle={t('plugin.marketplaceDesc')}
           tabs={
@@ -1974,13 +1969,13 @@ export function PluginMain() {
                   key: 'packages',
                   label: t('installer.packageManagement'),
                   href: '/packages',
-                  icon: <Package className='size-3.5' />,
+                  iconKey: 'packages',
                 },
                 {
                   key: 'plugins',
                   label: t('dock.pluginMarketplace'),
                   href: '/plugins',
-                  icon: <Puzzle className='size-3.5' />,
+                  iconKey: 'plugins',
                 },
               ]}
               activeKey='plugins'

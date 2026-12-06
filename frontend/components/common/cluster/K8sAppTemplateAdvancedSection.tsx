@@ -19,7 +19,8 @@
 
 import {useId, useState} from 'react';
 import {useTranslations} from 'next-intl';
-import {ChevronDown, ChevronRight, Plus, Trash2} from 'lucide-react';
+import {ChevronDown, ChevronRight} from 'lucide-react';
+import {AnimatedPlusIcon as Plus, AnimatedTrash2Icon as Trash2} from '@/components/icons/animated';
 import {Button} from '@/components/arc/button/button';
 import {Checkbox} from '@/components/arc/checkbox/checkbox';
 import {Input} from '@/components/arc/input/input';

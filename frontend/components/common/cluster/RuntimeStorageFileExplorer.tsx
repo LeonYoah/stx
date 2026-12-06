@@ -20,20 +20,22 @@
 import React, {useCallback, useMemo, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {
-  Folder,
-  File,
-  FileText,
-  FileCode,
-  Database,
   ChevronRight,
   ChevronUp,
-  Home,
-  RefreshCw,
-  Copy,
-  Eye,
+  Database,
+  File,
+  FileCode,
+  Folder,
   HardDrive,
-  MoreHorizontal,
+  Home,
 } from 'lucide-react';
+import {
+  AnimatedCopyIcon as Copy,
+  AnimatedEyeIcon as Eye,
+  AnimatedFileTextIcon as FileText,
+  AnimatedMoreHorizontalIcon as MoreHorizontal,
+  AnimatedRefreshCwIcon as RefreshCw,
+} from '@/components/icons/animated';
 import {toast} from '@/lib/toast';
 
 import {Button} from '@/components/arc/button/button';
@@ -69,10 +71,6 @@ import type {
 import {writeClipboard} from '@/components/arc/lib/use-copy-feedback';
 import {CopyButton} from '@/components/arc/copy-button/copy-button';
 
-/**
- * 格式化字节大小
- * Format byte count into human-readable string
- */
 function formatBytes(bytes?: number): string {
   if (bytes === undefined || bytes === null || Number.isNaN(bytes)) {
     return '-';
@@ -93,10 +91,6 @@ export interface BreadcrumbSegment {
   isCurrent: boolean;
 }
 
-/**
- * 构造类似操作系统资源管理器的层级可点击面包屑
- * Construct hierarchical clickable breadcrumbs mimicking desktop OS file explorers
- */
 export function buildStorageBreadcrumbs(
   currentPath?: string,
   rootPath?: string,
@@ -117,7 +111,6 @@ export function buildStorageBreadcrumbs(
   const currentSchemeMatch = normCurrent.match(/^([a-zA-Z0-9_+-]+:(?:\/\/)?)?(.*)$/);
   const currentBody = (currentSchemeMatch?.[2] || normCurrent).replace(/\/+$/, '');
 
-  // 若处于根目录 / If at root level
   if (!normCurrent || currentBody === rootBody) {
     return [{name: rootBasename, path: effectiveRoot, isRoot: true, isCurrent: true}];
   }
@@ -175,16 +168,10 @@ export interface RuntimeStorageFileExplorerProps {
   inspectCheckpointLoadingPath?: string | null;
   onInspectIMAPWAL?: (path: string) => void;
   inspectIMAPWALLoadingPath?: string | null;
-  /** 嵌入单层扁平画布时去掉外框 / Remove outer card border when embedded in a flat single-layer surface */
+
   flat?: boolean;
 }
 
-/**
- * 运行时存储文件与目录资源管理器组件
- * Desktop-like file explorer for runtime storage inspection & navigation
- */
-// SeaTunnel 2.3.x 真实 IMAP WAL 文件名为 wal.txt，同时兼容历史 *_wal.txt 命名。
-// SeaTunnel 2.3.x writes IMAP WAL files named wal.txt; also support legacy *_wal.txt naming.
 function isImapWalPath(filePath: string): boolean {
   const normalized = filePath.replace(/\/+$/, '');
   const baseName = (normalized.split('/').pop() || normalized).toLowerCase();
@@ -216,20 +203,17 @@ export function RuntimeStorageFileExplorer({
 
   const effectiveCurrentPath = currentPath || spec.namespace || '';
 
-  // 构造面包屑链 / Build breadcrumbs chain
   const breadcrumbs = useMemo(() => {
     return buildStorageBreadcrumbs(effectiveCurrentPath, spec.namespace);
   }, [effectiveCurrentPath, spec.namespace]);
 
   const isAtRoot = breadcrumbs.length <= 1;
 
-  // 上一级路径 / Parent path
   const parentPath = useMemo(() => {
     if (isAtRoot) {return spec.namespace || '';}
     return breadcrumbs[breadcrumbs.length - 2]?.path || spec.namespace || '';
   }, [breadcrumbs, isAtRoot, spec.namespace]);
 
-  // 复制指定项路径 / Copy item path
   const handleCopyItemPath = useCallback(
     (path: string, e?: React.MouseEvent) => {
       e?.stopPropagation();
@@ -239,7 +223,6 @@ export function RuntimeStorageFileExplorer({
     [t],
   );
 
-  // 复制指定项文件名 / Copy item name
   const handleCopyItemName = useCallback(
     (name: string, e?: React.MouseEvent) => {
       e?.stopPropagation();
@@ -249,8 +232,6 @@ export function RuntimeStorageFileExplorer({
     [t],
   );
 
-  // 过滤项并进行“文件夹置顶 + 自然排序”
-  // Filter items with "directories first + natural alphanumeric sorting"
   const rawItems = listing?.items || [];
   const filteredAndSortedItems = useMemo(() => {
     const trimmed = searchKeyword.trim().toLowerCase();
@@ -261,11 +242,10 @@ export function RuntimeStorageFileExplorer({
     });
 
     return [...filtered].sort((a, b) => {
-      // 1. 文件夹置顶 / Directories first
+
       if (a.directory && !b.directory) {return -1;}
       if (!a.directory && b.directory) {return 1;}
 
-      // 2. 按名称自然数排序 / Natural alphanumeric order by name
       const nameA = a.name || a.path || '';
       const nameB = b.name || b.path || '';
       return nameA.localeCompare(nameB, undefined, {
@@ -275,7 +255,6 @@ export function RuntimeStorageFileExplorer({
     });
   }, [rawItems, searchKeyword]);
 
-  // 统计信息 / Metrics summary
   const dirCount = useMemo(() => {
     return rawItems.filter((item) => item.directory).length;
   }, [rawItems]);
@@ -283,7 +262,6 @@ export function RuntimeStorageFileExplorer({
     return rawItems.filter((item) => !item.directory).length;
   }, [rawItems]);
 
-  // 分页计算 / Pagination calculations
   const totalItems = filteredAndSortedItems.length;
   const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
   const normalizedPage = Math.min(Math.max(1, currentPage), totalPages);
@@ -292,8 +270,6 @@ export function RuntimeStorageFileExplorer({
     return filteredAndSortedItems.slice(start, start + pageSize);
   }, [filteredAndSortedItems, normalizedPage, pageSize]);
 
-  // 处理整行或直接点击：根据文件类型直达操作
-  // Row click dispatcher: navigates directory or triggers primary inspect/preview
   const handleItemClick = useCallback(
     (item: RuntimeStorageListItem) => {
       const itemPath = item.path || item.name || '';
@@ -325,18 +301,15 @@ export function RuntimeStorageFileExplorer({
     >
       <TableLoadingBar loading={loading && Boolean(listing)} />
 
-      {/* 顶部现代化资源管理器地址栏与工具栏 */}
-      {/* Modern OS-style address bar & action toolbar */}
       <div
         className={cn(
           'flex flex-col gap-2.5 border-b-[0.5px] border-border/80 sm:flex-row sm:items-center sm:justify-between',
           flat ? 'pb-3' : 'bg-muted/20 p-3',
         )}
       >
-        {/* 地址栏与快捷层级跳转 */}
-        {/* Address bar with clickable breadcrumbs & level navigation */}
+
         <div className='flex min-w-0 flex-1 items-center gap-1.5'>
-          {/* 返回上一级 / Go up */}
+
           <Tooltip>
             <TooltipTrigger asChild>
               <Button
@@ -354,7 +327,6 @@ export function RuntimeStorageFileExplorer({
             <TooltipContent side='bottom'>{t('upLevel')}</TooltipContent>
           </Tooltip>
 
-          {/* 回到根目录 / Go root */}
           <Tooltip>
             <TooltipTrigger asChild>
               <Button
@@ -377,7 +349,7 @@ export function RuntimeStorageFileExplorer({
             {breadcrumbs.map((seg, idx) => (
               <React.Fragment key={`crumb-${seg.path || idx}`}>
                 {idx > 0 && (
-                  <ChevronRight className='size-3 shrink-0 text-muted-foreground/40' />
+                  <ChevronRight className='size-3.5 shrink-0 text-muted-foreground/40' />
                 )}
                 {seg.isCurrent ? (
                   <TruncatedText
@@ -404,7 +376,6 @@ export function RuntimeStorageFileExplorer({
               </React.Fragment>
             ))}
 
-            {/* 复制当前路径按钮 / Copy current path */}
             <Tooltip>
               <TooltipTrigger asChild>
                 <span className='ml-auto shrink-0 inline-flex'>
@@ -422,7 +393,6 @@ export function RuntimeStorageFileExplorer({
           </div>
         </div>
 
-        {/* 右侧搜索与刷新 / Search & Refresh controls */}
         <div className='flex items-center gap-2 shrink-0'>
           <div className={cn(layout.toolbarSearch, 'w-full sm:w-56')}>
             <SearchField
@@ -460,7 +430,6 @@ export function RuntimeStorageFileExplorer({
         </div>
       </div>
 
-      {/* 数据表格区 / Table display */}
       <Table>
         <TableHeader>
           <TableRow className='bg-muted/10 hover:bg-muted/10'>
@@ -519,10 +488,10 @@ export function RuntimeStorageFileExplorer({
                   className='group cursor-pointer border-border/40 hover:bg-muted/50 transition-colors'
                   onClick={() => handleItemClick(item)}
                 >
-                  {/* 名称与图标列 / Name and icon */}
+
                   <TableCell className='py-2 px-3'>
                     <div className='flex items-center gap-2.5 min-w-0'>
-                      {/* 图标渲染 / Icon rendering */}
+
                       {item.directory ? (
                         <Folder className='size-4 text-amber-500 fill-amber-500/20 shrink-0' />
                       ) : isSerCheckpoint ? (
@@ -551,7 +520,6 @@ export function RuntimeStorageFileExplorer({
                         )}
                       />
 
-                      {/* 专属类型小胶囊 / Exclusive type badge */}
                       {isSerCheckpoint ? (
                         <SoftChip tone='blue' className='font-mono'>
                           CKPT
@@ -564,7 +532,6 @@ export function RuntimeStorageFileExplorer({
                     </div>
                   </TableCell>
 
-                  {/* 大小列 / Size */}
                   <TableCell className='py-2 px-3 whitespace-nowrap text-xs text-muted-foreground font-mono tabular-nums'>
                     {item.directory
                       ? item.size_bytes && item.size_bytes > 0
@@ -573,13 +540,10 @@ export function RuntimeStorageFileExplorer({
                       : formatBytes(item.size_bytes || 0)}
                   </TableCell>
 
-                  {/* 修改时间列 / Modified At */}
                   <TableCell className='py-2 px-3 whitespace-nowrap text-xs text-muted-foreground font-mono tabular-nums'>
                     {item.modified_at || '-'}
                   </TableCell>
 
-                  {/* 操作列：直出快捷按钮 + 更多菜单 */}
-                  {/* Actions column: direct shortcut buttons + dropdown menu */}
                   <TableCell className='py-2 px-3 text-right whitespace-nowrap'>
                     <div
                       className='flex items-center justify-end gap-1'
@@ -672,7 +636,6 @@ export function RuntimeStorageFileExplorer({
                         </Button>
                       )}
 
-                      {/* 更多功能下拉菜单 / More options dropdown */}
                       <DropdownMenu
                         trigger={
                           <Button
@@ -720,7 +683,6 @@ export function RuntimeStorageFileExplorer({
         </TableBody>
       </Table>
 
-      {/* 底部状态信息与分页栏 / Footer status summary & pagination */}
       <div className='flex flex-wrap items-center justify-between gap-3 border-t border-border/50 bg-muted/10 px-3 py-2'>
         <div className='text-xs text-muted-foreground'>
           {searchKeyword

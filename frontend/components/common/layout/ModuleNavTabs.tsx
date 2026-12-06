@@ -37,12 +37,14 @@ import {CSS} from '@dnd-kit/utilities';
 import {GripVertical} from 'lucide-react';
 import {useTranslations} from 'next-intl';
 import {cn} from '@/lib/utils';
+import {MODULE_ICONS, type ModuleIconKey} from '@/components/icons/semantic';
 
 export interface ModuleNavTabItem {
   key: string;
   label: React.ReactNode;
   href: string;
   icon?: React.ReactNode;
+  iconKey?: ModuleIconKey;
   badge?: React.ReactNode;
 }
 
@@ -126,6 +128,10 @@ function ModuleNavTabLink({
   isActive: boolean;
   withGripPadding?: boolean;
 }) {
+  const ResolvedIcon = item.iconKey
+    ? MODULE_ICONS[item.iconKey].animatedIcon
+    : null;
+
   return (
     <Link
       href={item.href}
@@ -138,7 +144,7 @@ function ModuleNavTabLink({
           : 'font-medium text-muted-foreground hover:bg-muted/70 hover:text-foreground dark:hover:bg-background/40',
       )}
     >
-      {item.icon ? (
+      {item.icon || item.iconKey ? (
         <span
           className={cn(
             'shrink-0 transition-colors [&_svg]:size-3.5',
@@ -147,7 +153,7 @@ function ModuleNavTabLink({
               : 'text-muted-foreground group-hover/tab:text-foreground',
           )}
         >
-          {item.icon}
+          {item.icon ?? (ResolvedIcon ? <ResolvedIcon /> : null)}
         </span>
       ) : null}
       <span>{item.label}</span>
@@ -204,7 +210,7 @@ function SortableModuleNavTab({
           event.stopPropagation();
         }}
       >
-        <GripVertical className='size-3' />
+        <GripVertical className='size-3.5' />
       </button>
 
       <ModuleNavTabLink item={item} isActive={isActive} withGripPadding />

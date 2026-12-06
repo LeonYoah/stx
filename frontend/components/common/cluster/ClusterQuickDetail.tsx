@@ -20,18 +20,15 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {useRouter} from 'next/navigation';
 import {useTranslations} from 'next-intl';
+import {ArrowRight, Boxes, Bug, FileCode2} from 'lucide-react';
 import {
-  Activity,
-  ArrowRight,
-  Boxes,
-  Bug,
-  FileCode2,
-  Pencil,
-  Play,
-  RotateCcw,
-  Square,
-  Trash2,
-} from 'lucide-react';
+  AnimatedCircleArrowUpIcon as CircleArrowUp,
+  AnimatedPencilIcon as Pencil,
+  AnimatedPlayIcon as Play,
+  AnimatedRotateCcwIcon as RotateCcw,
+  AnimatedSquareIcon as Square,
+  AnimatedTrash2Icon as Trash2,
+} from '@/components/icons/animated';
 import {Alert} from '@/components/arc/alert/alert';
 import {Button} from '@/components/arc/button/button';
 import {NeutralChip, TruncatedText} from '@/components/common/layout';
@@ -674,7 +671,7 @@ export function ClusterQuickDetail({
                 router.push(`/clusters/${mergedCluster.id}/upgrade/prepare`);
               }}
             >
-              <Activity className='size-3.5' aria-hidden />
+              <CircleArrowUp className='size-3.5' aria-hidden />
               {t('stUpgrade.entry')}
             </Button>
           ) : null}

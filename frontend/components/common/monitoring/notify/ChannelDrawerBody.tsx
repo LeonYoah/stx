@@ -17,19 +17,9 @@
 
 'use client';
 
-/**
- * Channel edit/create body inside the shared detail column: scrolling form
- * (label above control) + deliveries list, actions pinned to the bottom bar.
- * Used by the persistent rail, the narrow drawer, and the centered create
- * dialog alike. Webhook-like types carry the masked endpoint/secret keep
- * contract; the email type carries a full SMTP form.
- * 渠道编辑体：detailCol 两段式（滚动表单 + 底部操作栏），常驻栏、窄抽屉与新建
- * 弹窗共用。Webhook 系渠道遵守地址/密钥脱敏保持契约，邮件渠道带完整 SMTP 表单；
- * 表单内可直接发送测试（草稿测通 / SMTP 连接测试），结果内联展示。
- */
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {useTranslations} from 'next-intl';
-import {Trash2} from 'lucide-react';
+import {AnimatedTrash2Icon as Trash2} from '@/components/icons/animated';
 import {DeliveryChip} from '../status-chips';
 
 import {Button} from '@/components/arc/button/button';
@@ -129,7 +119,7 @@ export function ChannelDrawerBody({
 }: {
   channel: NotificationChannel | null;
   onSaved: () => void;
-  /** 已有渠道的删除入口（详情页内承载破坏性操作）。Delete entry for an existing channel. */
+
   onDelete?: () => Promise<void>;
   onCancel: () => void;
   onDirtyChange?: (dirty: boolean) => void;
@@ -146,8 +136,7 @@ export function ChannelDrawerBody({
     detail?: string;
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
-  // 发送测试时的表单快照：表单再变动时旧结果标记为"可能已过期"。
-  // Snapshot of the form at test time; later edits mark the result stale.
+
   const testedSnapshot = useRef<string | null>(null);
 
   const base = useMemo(() => formFromChannel(channel), [channel]);
@@ -172,9 +161,6 @@ export function ChannelDrawerBody({
     setForm((f) => ({...f, email: {...f.email, ...patch}}));
   }, []);
 
-  // 切换类型复用 utils 的密钥语义：密钥不跨平台沿用，切回原类型时恢复占位符。
-  // Type switching reuses the util secret semantics: secrets never carry across
-  // platforms, and the mask is restored when switching back to the saved type.
   const changeType = useCallback(
     (next: NotificationChannelType) => {
       setForm((f) => {
@@ -223,9 +209,7 @@ export function ChannelDrawerBody({
       });
     }
     const email = form.email;
-    // 密码留空或为脱敏占位符时后端沿用已存值（同 secret 契约）。
-    // An empty or masked password keeps the stored value on the backend (same
-    // contract as the webhook secret).
+
     return {
       name: form.name.trim(),
       type: 'email',
@@ -277,11 +261,6 @@ export function ChannelDrawerBody({
     }
   };
 
-  // webhook 系走草稿测通（真实发送），邮件走 SMTP 连接测试；编辑已保存渠道时
-  // 传 channel_id，后端用真实值补齐脱敏的密钥 / 地址。
-  // Webhook-like types send a real draft test; email runs the SMTP connection
-  // probe. When editing a saved channel, channel_id lets the backend fill the
-  // masked secrets with the stored values.
   const runTest = async () => {
     const payload = buildPayload();
     setTesting(true);
@@ -390,10 +369,7 @@ export function ChannelDrawerBody({
                     setForm((f) => ({
                       ...f,
                       secret: e.target.value,
-                      // 留空不清除已保存密钥，填新值撤销已选清除（同
-                      // utils.setWebhookChannelSecret 的语义）。
-                      // Empty keeps the stored secret; a new value cancels a
-                      // pending clear (same semantics as utils.setWebhookChannelSecret).
+
                       clearSecret:
                         e.target.value.trim() === '' ? f.clearSecret : false,
                     }))

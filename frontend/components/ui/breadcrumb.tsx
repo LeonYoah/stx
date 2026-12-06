@@ -17,7 +17,8 @@
 
 import * as React from 'react';
 import {Slot} from '@radix-ui/react-slot';
-import {ChevronRight, MoreHorizontal} from 'lucide-react';
+import {ChevronRight} from 'lucide-react';
+import {AnimatedMoreHorizontalIcon as MoreHorizontal} from '@/components/icons/animated';
 
 import {cn} from '@/lib/utils';
 

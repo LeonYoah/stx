@@ -15,11 +15,6 @@
  * limitations under the License.
  */
 
-/**
- * Upload Package Dialog Component
- * 上传安装包对话框组件
- */
-
 'use client';
 
 import {useState} from 'react';
@@ -35,7 +30,7 @@ import {Input} from '@/components/ui/input';
 import {Label} from '@/components/ui/label';
 import {Progress} from '@/components/ui/progress';
 import {FileUpload} from '@/components/ui/file-upload';
-import {AlertCircle} from 'lucide-react';
+import {CircleAlert} from 'lucide-react';
 import {useTranslations} from 'next-intl';
 import {
   extractSeatunnelVersionFromPackageFileName,
@@ -68,7 +63,6 @@ export function UploadPackageDialog({
   const [progress, setProgress] = useState(0);
   const [error, setError] = useState<string | null>(null);
 
-  // 处理运行包选择 / Handle runtime package selection
   const handleFileSelect = (selectedFile: File | null) => {
     setFile(selectedFile);
     setError(null);
@@ -83,14 +77,12 @@ export function UploadPackageDialog({
     }
   };
 
-  // 验证并上传 / Validate and upload
   const handleUpload = async () => {
     if (!file || !version) {
       setError(t('installer.pleaseSelectFileAndVersion'));
       return;
     }
 
-    // 验证文件扩展名 / Validate file extension
     if (!file.name.endsWith('.tar.gz')) {
       setError(t('installer.invalidFileFormat'));
       return;
@@ -107,7 +99,6 @@ export function UploadPackageDialog({
 
       setProgress(100);
 
-      // 重置并关闭 / Reset and close
       setTimeout(() => {
         setFile(null);
         setSourceFile(null);
@@ -124,7 +115,6 @@ export function UploadPackageDialog({
     }
   };
 
-  // 对话框关闭时重置状态 / Reset state when dialog closes
   const handleOpenChange = (nextOpen: boolean) => {
     if (!nextOpen) {
       setFile(null);
@@ -144,7 +134,7 @@ export function UploadPackageDialog({
         </DialogHeader>
 
         <div className='space-y-4 py-4'>
-          {/* 运行包拖放区 / Runtime package dropzone */}
+
           <FileUpload
             variant='dropzone'
             accept='.tar.gz'
@@ -156,7 +146,6 @@ export function UploadPackageDialog({
             onFileChange={handleFileSelect}
           />
 
-          {/* 可选源码包：运行包上传成功后再补传，失败不会撤销运行包。 / Optional source archive: uploaded after runtime; failure does not remove runtime. */}
           <div className='space-y-2'>
             <Label htmlFor='source-file'>
               {t('installer.sourcePackageOptional')}
@@ -172,12 +161,11 @@ export function UploadPackageDialog({
               onFileChange={setSourceFile}
             />
             <p className='text-xs text-muted-foreground'>
-              {/* 文件名已在控件内展示，这里只保留说明 / The control already shows the file name; keep only the hint */}
+
               {t('installer.sourcePackageHint')}
             </p>
           </div>
 
-          {/* 版本输入 / Version input */}
           <div className='space-y-2'>
             <Label htmlFor='version'>{t('installer.version')}</Label>
             <Input
@@ -201,7 +189,6 @@ export function UploadPackageDialog({
             ) : null}
           </div>
 
-          {/* 进度条 / Progress bar */}
           {uploading && (
             <div className='space-y-2'>
               <Progress value={progress} />
@@ -211,10 +198,9 @@ export function UploadPackageDialog({
             </div>
           )}
 
-          {/* 表单级错误（版本缺失 / 格式 / 上传失败） / Form-level errors (version, format, upload) */}
           {error && (
             <div className='flex items-center gap-2 text-destructive text-sm'>
-              <AlertCircle className='h-4 w-4' />
+              <CircleAlert className='h-4 w-4' />
               {error}
             </div>
           )}

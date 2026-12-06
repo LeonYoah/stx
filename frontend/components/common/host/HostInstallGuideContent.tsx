@@ -22,18 +22,14 @@ import {useTranslations} from 'next-intl';
 import {Button} from '@/components/ui/button';
 import {Badge} from '@/components/ui/badge';
 import {toast} from '@/lib/toast';
+import {Check, ChevronDown, Cpu, MemoryStick, ShieldCheck} from 'lucide-react';
 import {
-  Check,
-  ChevronDown,
-  Terminal,
-  RefreshCw,
-  Server,
-  ShieldCheck,
-  Sparkles,
-  ExternalLink,
-  Cpu,
-  MemoryStick,
-} from 'lucide-react';
+  AnimatedExternalLinkIcon as ExternalLink,
+  AnimatedRefreshCwIcon as RefreshCw,
+  AnimatedServerIcon as Server,
+  AnimatedSparklesIcon as Sparkles,
+  AnimatedTerminalIcon as Terminal,
+} from '@/components/icons/animated';
 import services from '@/lib/services';
 import {
   AgentEndpointStatus,
@@ -480,7 +476,7 @@ export function HostInstallGuideContent({
               <span>{t('host.installGuide.k8sManualToggle')}</span>
               <ChevronDown
                 className={cn(
-                  'h-3 w-3 transition-transform',
+                  'size-3.5 transition-transform',
                   manualOpen && 'rotate-180',
                 )}
               />
@@ -507,7 +503,7 @@ export function HostInstallGuideContent({
               <span>{t('host.installGuide.k8sManualToggle')}</span>
               <ChevronDown
                 className={cn(
-                  'h-3 w-3 transition-transform',
+                  'size-3.5 transition-transform',
                   manualOpen && 'rotate-180',
                 )}
               />
@@ -614,7 +610,7 @@ export function HostInstallGuideContent({
               </div>
               <div className='p-2 rounded bg-background/80 border text-xs'>
                 <span className='text-muted-foreground block text-[10px] flex items-center gap-1'>
-                  <Cpu className='h-3 w-3 text-blue-500' />
+                  <Cpu className='size-3.5 text-blue-500' />
                   CPU
                 </span>
                 <span className='font-medium font-mono tabular-nums block'>
@@ -623,7 +619,7 @@ export function HostInstallGuideContent({
               </div>
               <div className='p-2 rounded bg-background/80 border text-xs'>
                 <span className='text-muted-foreground block text-[10px] flex items-center gap-1'>
-                  <MemoryStick className='h-3 w-3 text-emerald-500' />
+                  <MemoryStick className='size-3.5 text-emerald-500' />
                   {t('host.memory')}
                 </span>
                 <span className='font-medium font-mono tabular-nums block'>

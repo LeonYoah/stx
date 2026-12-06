@@ -18,23 +18,14 @@
 'use client';
 
 import {useTranslations} from 'next-intl';
-import {AlertTriangle, CalendarClock, Info} from 'lucide-react';
+import {Info, TriangleAlert} from 'lucide-react';
+import {AnimatedCalendarClockIcon as CalendarClock} from '@/components/icons/animated';
 
 import type {
   DolphinBuiltinSchedule,
   DolphinWorkflowDetail,
 } from '@/lib/services/sync/types';
 
-/**
- * 推送到已有工作流前的定时说明：
- * - 工作流在线时推送需先下线、写入后再上线（期间定时不触发，暂停的定时保持暂停）；下线的工作流保持下线；
- * - 定时属于整个工作流，STX 内置 cron 不会沿用，推送后关闭，改由工作流定时驱动；工作流没有定时则不会自动运行。
- * Schedule notes before pushing into an existing workflow:
- * - an online workflow is offlined, written and re-onlined (its schedules do not fire meanwhile and paused ones stay
- *   paused); an offline workflow stays offline;
- * - schedules belong to the whole workflow, so the STX cron is not carried over and is turned off; the workflow's own
- *   schedule drives the task, and a workflow without a schedule never runs automatically.
- */
 export function DolphinScheduleNotice({
   workflow,
   builtinSchedule,
@@ -122,7 +113,7 @@ export function DolphinScheduleNotice({
         }
       >
         {noSchedule ? (
-          <AlertTriangle className='mt-0.5 size-3.5 shrink-0' />
+          <TriangleAlert className='mt-0.5 size-3.5 shrink-0' />
         ) : (
           <Info className='mt-0.5 size-3.5 shrink-0' />
         )}

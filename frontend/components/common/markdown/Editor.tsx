@@ -37,23 +37,25 @@ import ContentRender from './ContentRender';
 import {useIsMobile} from '@/hooks/use-mobile';
 import {
   Bold,
-  Italic,
-  Link,
-  Image,
-  List,
-  ListOrdered,
-  Quote,
   Code,
   Code2,
   Heading1,
   Heading2,
   Heading3,
-  Table,
+  Image,
+  Italic,
+  Link,
+  List,
+  ListOrdered,
   Minus,
-  Eye,
-  Edit3,
-  MoreHorizontal,
+  Quote,
+  Table,
 } from 'lucide-react';
+import {
+  AnimatedEyeIcon as Eye,
+  AnimatedMoreHorizontalIcon as MoreHorizontal,
+  AnimatedPencilIcon as Pencil,
+} from '@/components/icons/animated';
 
 interface MarkdownEditorProps {
   value: string;
@@ -449,13 +451,13 @@ export function MarkdownEditor({
               <TabsList>
                 <TabsTrigger value='edit'>
                   <span className='inline-flex items-center gap-1'>
-                    <Edit3 className='h-3 w-3' />
+                    <Pencil className='size-3.5' />
                     <span className='hidden md:inline'>编辑</span>
                   </span>
                 </TabsTrigger>
                 <TabsTrigger value='preview'>
                   <span className='inline-flex items-center gap-1'>
-                    <Eye className='h-3 w-3' />
+                    <Eye className='size-3.5' />
                     <span className='hidden md:inline'>预览</span>
                   </span>
                 </TabsTrigger>

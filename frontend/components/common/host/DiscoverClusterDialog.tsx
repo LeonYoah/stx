@@ -24,7 +24,8 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Checkbox } from '@/components/ui/checkbox';
 import { ScrollArea } from '@/components/ui/scroll-area';
-import { Loader2, Search, CheckCircle, AlertCircle, Server, FolderOpen, Tag } from 'lucide-react';
+import {CircleAlert, CircleCheck, FolderOpen, Loader2, Search, Tag} from 'lucide-react';
+import {AnimatedServerIcon as Server} from '@/components/icons/animated';
 import { JavaHomePicker } from '@/components/common/java/JavaHomePicker';
 import { toast } from '@/lib/toast';
 import {
@@ -191,13 +192,13 @@ export function DiscoverClusterDialog({
               )}
             </div>
             <div className="flex items-center gap-2 text-sm text-muted-foreground">
-              <FolderOpen className="h-3 w-3" />
+              <FolderOpen className="size-3.5" />
               <span className="font-mono">{cluster.install_dir}</span>
             </div>
             <div className="flex items-center gap-4 text-sm">
               {cluster.version && (
                 <div className="flex items-center gap-1">
-                  <Tag className="h-3 w-3" />
+                  <Tag className="size-3.5" />
                   <span>{cluster.version}</span>
                 </div>
               )}
@@ -290,7 +291,7 @@ export function DiscoverClusterDialog({
                 </ScrollArea>
               ) : (
                 <div className="flex flex-col items-center justify-center py-8 text-center">
-                  <AlertCircle className="h-12 w-12 text-muted-foreground mb-4" />
+                  <CircleAlert className="h-12 w-12 text-muted-foreground mb-4" />
                   <p className="text-muted-foreground">{t('discovery.noClustersFound')}</p>
                 </div>
               )}
@@ -306,14 +307,14 @@ export function DiscoverClusterDialog({
 
           {state === 'confirmed' && (
             <div className="flex flex-col items-center justify-center py-8">
-              <CheckCircle className="h-12 w-12 text-green-500 mb-4" />
+              <CircleCheck className="h-12 w-12 text-green-500 mb-4" />
               <p className="text-green-600">{t('discovery.importComplete')}</p>
             </div>
           )}
 
           {state === 'error' && (
             <div className="flex flex-col items-center justify-center py-8">
-              <AlertCircle className="h-12 w-12 text-destructive mb-4" />
+              <CircleAlert className="h-12 w-12 text-destructive mb-4" />
               <p className="text-destructive mb-4">{error}</p>
               <Button variant="outline" onClick={() => setState('idle')}>
                 {t('common.retry')}

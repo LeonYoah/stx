@@ -17,16 +17,10 @@
 
 'use client';
 
-/**
- * Monitoring workspace: alerts / rules / notify as three peer Arc tabs.
- * 监控工作台：告警 / 规则 / 通知 三个同级 Arc 面板（design.md §9.1 信息架构）。
- * URL 契约：tab=alerts|rules|notify；旧 tab=policies/history 与 section=* 映射到新面板；
- * cluster_id 作为告警筛选初值，rule 深链打开规则详情。
- */
 import {useCallback, useEffect, useMemo, useState} from 'react';
 import {usePathname, useRouter, useSearchParams} from 'next/navigation';
 import {useTranslations} from 'next-intl';
-import {BellRing, ScanSearch} from 'lucide-react';
+
 import {Badge} from '@/components/arc/badge/badge';
 import {
   Tabs,
@@ -42,12 +36,6 @@ import {useMonitoringFiringCount} from './use-firing-count';
 
 type MonitoringTab = 'alerts' | 'rules' | 'notify';
 
-/**
- * 深链映射：新 tab 值直用；旧 policies/rules/integrations/notifications → rules，
- * 旧 history（或 section=history/deliveries/channels）→ notify。
- * Deep-link mapping: new tab values pass through; legacy policies/rules/integrations/
- * notifications → rules; legacy history or delivery/channel sections → notify.
- */
 export function resolveMonitoringTab(
   tab: string | null,
   section: string | null,
@@ -132,18 +120,16 @@ export function MonitoringWorkspace() {
   const openNotify = useCallback(() => setTab('notify'), [setTab]);
 
   return (
-    // 容器级紧凑 token 挂根节点（globals.css .arc-compact）；portal 表面（抽屉/弹窗）另挂 .arc-compact。
-    // Compact container tokens on root (globals.css .arc-compact); portal surfaces attach .arc-compact too.
+
     <div className='arc-compact flex min-h-0 flex-1 flex-col gap-3.5'>
       <Tabs
         value={tab}
         onValueChange={setTab}
         className='flex min-h-0 flex-1 flex-col'
       >
-        {/* 与诊断中心共用模块导航；二级面板收进 actions，沿用旧告警中心的壳。
-            Shared module nav with diagnostics; secondary panels live in actions like the old workspace. */}
+
         <WorkspaceHeader
-          icon={<BellRing />}
+          iconKey='monitoring'
           title={tMc('title')}
           subtitle={tMc('subtitle')}
           tabs={
@@ -154,13 +140,13 @@ export function MonitoringWorkspace() {
                   key: 'monitoring',
                   label: tMc('title'),
                   href: '/monitoring',
-                  icon: <BellRing className='size-3.5' />,
+                  iconKey: 'monitoring',
                 },
                 {
                   key: 'diagnostics',
                   label: tDock('diagnosticsCenter'),
                   href: '/diagnostics',
-                  icon: <ScanSearch className='size-3.5' />,
+                  iconKey: 'diagnostics',
                 },
               ]}
               activeKey='monitoring'

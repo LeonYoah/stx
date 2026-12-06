@@ -15,15 +15,11 @@
  * limitations under the License.
  */
 
-/**
- * 下载在线安装包对话框
- * Download online package dialog
- */
-
 'use client';
 
 import {useEffect, useState} from 'react';
-import {AlertCircle, Download, FileCode2, Loader2} from 'lucide-react';
+import {CircleAlert, FileCode2, Loader2} from 'lucide-react';
+import {AnimatedDownloadIcon as Download} from '@/components/icons/animated';
 import {useTranslations} from 'next-intl';
 import {Button} from '@/components/ui/button';
 import {Checkbox} from '@/components/ui/checkbox';
@@ -58,8 +54,6 @@ interface DownloadPackageDialogProps {
   ) => Promise<void>;
 }
 
-// 为一次下载意图生成稳定键，同一弹窗内重试时复用。
-// Create a stable key for one download intent and reuse it for retries within the same dialog.
 function createDownloadIdempotencyKey(version: string): string {
   const safeVersion = version.replace(/[^0-9A-Za-z_-]/g, '_');
   const randomPart = Math.random().toString(36).slice(2, 10);
@@ -79,8 +73,6 @@ export function DownloadPackageDialog({
   const [error, setError] = useState<string | null>(null);
   const [idempotencyKey, setIdempotencyKey] = useState('');
 
-  // 每次打开时恢复推荐选项，避免上一次操作影响新的下载。
-  // Restore recommended options on each open so a previous action does not affect a new download.
   useEffect(() => {
     if (open) {
       setMirror('aliyun');
@@ -90,8 +82,6 @@ export function DownloadPackageDialog({
     }
   }, [open, version]);
 
-  // 提交下载并仅在服务端成功接收任务后关闭窗口。
-  // Submit the download and close only after the server accepts the task.
   const handleDownload = async () => {
     if (!version) {
       return;
@@ -166,7 +156,7 @@ export function DownloadPackageDialog({
 
           {error && (
             <div className="flex items-start gap-2 rounded-md bg-destructive/10 p-2.5 text-sm text-destructive">
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+              <CircleAlert className="mt-0.5 h-4 w-4 shrink-0" />
               <span>{error}</span>
             </div>
           )}

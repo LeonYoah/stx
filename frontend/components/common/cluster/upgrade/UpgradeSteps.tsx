@@ -25,17 +25,11 @@ import './upgrade-chrome.css';
 export type UpgradeStage = 'prepare' | 'config' | 'execute';
 
 interface UpgradeStepsProps {
-  /** 当前所处升级阶段 / Current upgrade stage */
+
   current: UpgradeStage;
   clusterId: number;
 }
 
-/**
- * 升级三阶段导航。外形对齐 Arc 分段轨道：当前步是抬起的选中块，已完成步只留勾。
- * 不用 SegmentedControl：那是互斥模式切换，这里每一步都是独立路由。
- * Three-stage upgrade navigator, shaped like an Arc segmented track.
- * SegmentedControl is a mode switch; each step here is its own route.
- */
 export function UpgradeSteps({current, clusterId}: UpgradeStepsProps) {
   const t = useTranslations('stUpgrade');
 
@@ -83,7 +77,7 @@ export function UpgradeSteps({current, clusterId}: UpgradeStepsProps) {
           >
             <span className='upgrade-steps__index' aria-hidden>
               {isCompleted && !isCurrent ? (
-                <Check className='size-3' />
+                <Check className='size-3.5' />
               ) : (
                 index + 1
               )}

@@ -15,11 +15,6 @@
  * limitations under the License.
  */
 
-/**
- * Config Version History Component
- * 配置版本历史组件
- */
-
 'use client';
 
 import { useState } from 'react';
@@ -45,7 +40,11 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import { History, RotateCcw, Eye } from 'lucide-react';
+import {
+  AnimatedEyeIcon as Eye,
+  AnimatedHistoryIcon as History,
+  AnimatedRotateCcwIcon as RotateCcw,
+} from '@/components/icons/animated';
 import type { ConfigInfo, ConfigVersionInfo } from '@/lib/services/config';
 import {formatDateTimeTz} from '@/lib/timezone';
 
@@ -56,10 +55,6 @@ interface ConfigVersionHistoryProps {
   onRollback: (version: number) => void;
 }
 
-/**
- * Config Version History Component
- * 配置版本历史组件
- */
 export function ConfigVersionHistory({
   config,
   versions,
@@ -173,7 +168,6 @@ export function ConfigVersionHistory({
         </DialogContent>
       </Dialog>
 
-      {/* View content dialog / 查看内容对话框 */}
       <Dialog open={showContent} onOpenChange={setShowContent}>
         <DialogContent className="sm:max-w-3xl max-h-[80vh]">
           <DialogHeader>
@@ -197,7 +191,6 @@ export function ConfigVersionHistory({
         </DialogContent>
       </Dialog>
 
-      {/* Rollback confirm dialog / 回滚确认对话框 */}
       <AlertDialog open={showRollbackConfirm} onOpenChange={setShowRollbackConfirm}>
         <AlertDialogContent>
           <AlertDialogHeader>

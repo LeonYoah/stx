@@ -17,17 +17,13 @@
 
 'use client';
 
-import {AlertCircle, Check, Loader2} from 'lucide-react';
+import {CircleAlert, Check, Loader2} from 'lucide-react';
 import {useTranslations} from 'next-intl';
 import {HELP_HINT_DELAY_MS} from '@/components/common/HelpHint';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {cn} from '@/lib/utils';
 import type {DraftSaveStatus} from './sync-studio-utils';
 
-/**
- * 顶栏草稿保存状态指示（手动保存与离开前落盘共用）。
- * Top-bar draft save status (shared by manual save and leave flush).
- */
 export function DraftSaveStatusBadge({
   status,
   onRetry,
@@ -54,7 +50,7 @@ export function DraftSaveStatusBadge({
           className,
         )}
       >
-        <Loader2 className='size-3 animate-spin' aria-hidden />
+        <Loader2 className='size-3.5 animate-spin' aria-hidden />
         <span className='whitespace-nowrap'>{t('draftSaving')}</span>
       </span>
     );
@@ -71,7 +67,7 @@ export function DraftSaveStatusBadge({
           className,
         )}
       >
-        <Check className='size-3' aria-hidden />
+        <Check className='size-3.5' aria-hidden />
         <span className='whitespace-nowrap'>{t('draftSaved')}</span>
       </span>
     );
@@ -92,7 +88,7 @@ export function DraftSaveStatusBadge({
           )}
           onClick={onRetry}
         >
-          <AlertCircle className='size-3' aria-hidden />
+          <CircleAlert className='size-3.5' aria-hidden />
           <span className='whitespace-nowrap'>{t('draftSaveFailed')}</span>
         </button>
       </TooltipTrigger>

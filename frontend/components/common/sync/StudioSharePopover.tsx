@@ -19,16 +19,14 @@
 
 import React, { useState } from 'react';
 import { useTranslations } from 'next-intl';
+import {Check, Shield, UserCheck} from 'lucide-react';
 import {
-  Users,
-  Globe,
-  Lock,
-  Eye,
-  Shield,
-  UserCheck,
-  X,
-  Check,
-} from 'lucide-react';
+  AnimatedEyeIcon as Eye,
+  AnimatedGlobeIcon as Globe,
+  AnimatedLockIcon as Lock,
+  AnimatedUsersIcon as Users,
+  AnimatedXIcon as X,
+} from '@/components/icons/animated';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Label } from '@/components/ui/label';
@@ -48,10 +46,6 @@ import { useRovingKeys } from '@/components/common/dashboard/use-roving-keys';
 import { cn } from '@/lib/utils';
 import type { SyncTaskAccessLevel } from '@/lib/services/sync';
 
-// ============================================================================
-// 类型定义 / Type Definitions
-// ============================================================================
-
 export interface StudioSharePopoverProps {
   isOwner?: boolean;
   isCollaborator?: boolean;
@@ -66,9 +60,6 @@ export interface StudioSharePopoverProps {
   onSavePermissions?: () => void | Promise<void>;
 }
 
-// 三态共享级别选项的静态配置：图标与着色约定来自任务设计稿的消歧矩阵。
-// Static config of the three sharing levels; icon and color contract follows the task's
-// visual disambiguation matrix.
 const ACCESS_LEVEL_OPTIONS: Array<{
   value: SyncTaskAccessLevel;
   icon: typeof Lock;
@@ -99,11 +90,6 @@ const ACCESS_LEVEL_OPTIONS: Array<{
   },
 ];
 
-// ============================================================================
-// 组件实现：顶层任务共享与权限协作浮层
-// Component Implementation: Top-Level Task Sharing & Collaborator Popover
-// ============================================================================
-
 export function StudioSharePopover({
   isOwner,
   isCollaborator,
@@ -121,9 +107,6 @@ export function StudioSharePopover({
   const [open, setOpen] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
 
-  // access_level 缺失的旧调用方按 is_public 推导，与后端安全默认一致。
-  // Legacy callers without access_level fall back to the is_public derivation, matching the
-  // backend safe default.
   const accessLevel: SyncTaskAccessLevel =
     accessLevelProp ?? (isPublic === false ? 'private' : 'public_readonly');
   const activeOption =
@@ -154,8 +137,6 @@ export function StudioSharePopover({
     },
   );
 
-  // 触发保存权限
-  // Trigger save permissions
   const handleSave = async () => {
     if (!onSavePermissions) {
       return;
@@ -185,9 +166,7 @@ export function StudioSharePopover({
           )}
         >
           <Users className='size-3.5 text-primary shrink-0 transition-transform group-hover:scale-110' />
-          {/* 共享级别收成着色小标：琥珀 Lock=私有、天蓝 Eye=公开只读、翠绿 Globe=公开可协作。
-              Sharing level collapses to a colored glyph: amber Lock=private, sky Eye=public read-only,
-              emerald Globe=public editable. */}
+
           <span
             title={t(activeOption.labelKey)}
             className={cn(
@@ -203,7 +182,6 @@ export function StudioSharePopover({
             <TriggerIcon className='size-2 shrink-0' />
           </span>
 
-          {/* 协作者人数计数 / Collaborator count */}
           {collaboratorIds.length > 0 ? (
             <span className='rounded-full bg-primary/15 px-1 py-0.2 font-mono text-[9px] font-medium text-primary leading-none'>
               +{collaboratorIds.length}
@@ -217,7 +195,7 @@ export function StudioSharePopover({
         sideOffset={6}
         className='arc-compact w-84 p-0 shadow-xl border-border/80 bg-background/95 backdrop-blur-md rounded-lg overflow-hidden'
       >
-        {/* 顶部标题栏 / Top Header */}
+
         <div className='flex items-center justify-between border-b-[0.5px] border-border/80 bg-muted/25 px-3.5 py-2.5'>
           <div className='flex items-center gap-1.5'>
             <Users className='size-3.5 text-primary' />
@@ -226,14 +204,12 @@ export function StudioSharePopover({
             </span>
           </div>
 
-          {/* 角色标识徽章：所有者 > 共建者 > 团队可协作 > 只读，四态互斥。 */}
-          {/* Role badge, four mutually exclusive states: owner > collaborator > team editable > read-only. */}
           {isOwner ? (
             <Badge
               variant='outline'
               className='h-5 gap-1 border-primary/30 bg-primary/10 px-1.5 text-[10px] font-normal text-primary'
             >
-              <Shield className='size-2.5' />
+              <Shield className='size-3.5' />
               {t('owner')}
             </Badge>
           ) : isCollaborator ? (
@@ -241,7 +217,7 @@ export function StudioSharePopover({
               variant='outline'
               className='h-5 gap-1 border-sky-500/30 bg-sky-500/10 px-1.5 text-[10px] font-normal text-sky-600 dark:text-sky-400'
             >
-              <UserCheck className='size-2.5' />
+              <UserCheck className='size-3.5' />
               {t('collaborator')}
             </Badge>
           ) : canEdit ? (
@@ -249,7 +225,7 @@ export function StudioSharePopover({
               variant='outline'
               className='h-5 gap-1 border-emerald-500/30 bg-emerald-500/10 px-1.5 text-[10px] font-normal text-emerald-600 dark:text-emerald-400'
             >
-              <Globe className='size-2.5' />
+              <Globe className='size-3.5' />
               {t('teamCollaborator')}
             </Badge>
           ) : (
@@ -257,24 +233,22 @@ export function StudioSharePopover({
               variant='outline'
               className='h-5 gap-1 border-border/60 bg-muted/40 px-1.5 text-[10px] font-normal text-muted-foreground'
             >
-              <Eye className='size-2.5' />
+              <Eye className='size-3.5' />
               {t('readOnly')}
             </Badge>
           )}
         </div>
 
-        {/* 所有者信息行 / Owner Information Row */}
         <div className='border-b-[0.5px] border-border/80 px-3.5 py-2.5'>
           <div className='flex items-center justify-between rounded-md border border-border/40 bg-muted/20 px-2.5 py-1.5 text-xs'>
             <span className='text-muted-foreground'>{t('owner')}</span>
             <span className='font-medium text-foreground flex items-center gap-1'>
-              <Shield className='size-3 text-primary/70' />
+              <Shield className='size-3.5 text-primary/70' />
               {ownerName}
             </span>
           </div>
         </div>
 
-        {/* 共享级别竖排单选 / Vertical sharing-level radio rows */}
         <div className='border-b-[0.5px] border-border/80 px-3.5 py-3'>
           <Label className='mb-1.5 block text-xs font-medium text-foreground'>
             {t('taskVisibility')}
@@ -312,7 +286,7 @@ export function StudioSharePopover({
                     <span className='flex items-center justify-between gap-2 text-xs font-medium text-foreground'>
                       {t(option.labelKey)}
                       {selected ? (
-                        <Check className='size-3 shrink-0 text-primary' />
+                        <Check className='size-3.5 shrink-0 text-primary' />
                       ) : null}
                     </span>
                     <span className='mt-0.5 block text-[10px] leading-tight text-muted-foreground'>
@@ -325,7 +299,6 @@ export function StudioSharePopover({
           </div>
         </div>
 
-        {/* 共建开发者管理 / Collaborators Management */}
         <div className='border-b-[0.5px] border-border/80 px-3.5 py-3'>
           <div className='flex items-center justify-between'>
             <Label className='text-xs font-medium text-foreground'>
@@ -336,7 +309,6 @@ export function StudioSharePopover({
             </span>
           </div>
 
-          {/* 添加共建者下拉框 / Add Collaborator Select */}
           {canManage ? (
             <Select
               value='__none__'
@@ -382,7 +354,6 @@ export function StudioSharePopover({
             </Select>
           ) : null}
 
-          {/* 已有共建开发者徽章列表 / Collaborator Badges List */}
           <div className='mt-2 flex max-h-28 flex-wrap gap-1 overflow-y-auto pr-1'>
             {collaboratorIds.length > 0 ? (
               collaboratorIds.map((uid) => {
@@ -394,7 +365,7 @@ export function StudioSharePopover({
                     variant='secondary'
                     className='h-6 gap-1 px-2 text-[11px] font-normal'
                   >
-                    <UserCheck className='size-3 shrink-0 text-sky-500' />
+                    <UserCheck className='size-3.5 shrink-0 text-sky-500' />
                     <span className='max-w-[120px] truncate'>{name}</span>
                     {canManage ? (
                       <button
@@ -419,8 +390,6 @@ export function StudioSharePopover({
             )}
           </div>
 
-          {/* 公开可协作时名单语义切换为保留提示，不清空已有共建者。 */}
-          {/* Under public editable the list hint changes to a keep-notice; existing collaborators are not cleared. */}
           <p className='mt-2 text-[10px] leading-4 text-muted-foreground/80'>
             {accessLevel === 'public_editable'
               ? t('publicEditableCollaboratorHint')
@@ -430,8 +399,6 @@ export function StudioSharePopover({
           </p>
         </div>
 
-        {/* 底部保存动作栏（仅所有者/管理员展示） */}
-        {/* Footer save action bar (shown only for owner/admin) */}
         {canManage && onSavePermissions ? (
           <div className='flex items-center justify-end gap-2 bg-muted/20 px-3.5 py-2'>
             <Button

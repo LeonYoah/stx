@@ -27,7 +27,11 @@ import {
   type ReactNode,
 } from 'react';
 import {useTranslations} from 'next-intl';
-import {AlertCircle, Download, RefreshCw, WrapText} from 'lucide-react';
+import {CircleAlert, WrapText} from 'lucide-react';
+import {
+  AnimatedDownloadIcon as Download,
+  AnimatedRefreshCwIcon as RefreshCw,
+} from '@/components/icons/animated';
 import {Button as ArcButton} from '@/components/arc/button/button';
 import {CopyButton} from '@/components/arc/copy-button/copy-button';
 import {SearchField} from '@/components/arc/search-field/search-field';
@@ -431,7 +435,7 @@ export function VirtualizedLogViewer({
           data-testid='virtualized-log-error'
         >
           <div className='flex items-center gap-2 text-sm font-medium text-destructive'>
-            <AlertCircle className='size-4 shrink-0' aria-hidden />
+            <CircleAlert className='size-4 shrink-0' aria-hidden />
             <span>{error}</span>
           </div>
           {onRetry ? (

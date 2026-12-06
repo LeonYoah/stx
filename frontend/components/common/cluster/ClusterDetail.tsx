@@ -51,20 +51,17 @@ import {
   supportsClusterRuntimeStorageQuery,
   supportsClusterWebUI,
 } from '@/lib/cluster-capabilities';
+import {ArrowLeft, Database, File, MonitorSmartphone} from 'lucide-react';
 import {
-  ArrowLeft,
-  Pencil,
-  Trash2,
-  RefreshCw,
-  Activity,
-  Bug,
-  File,
-  FileText,
-  MonitorSmartphone,
-  Database,
-  Layers,
-  MoreHorizontal,
-} from 'lucide-react';
+  AnimatedActivityIcon as Activity,
+  AnimatedCircleArrowUpIcon as CircleArrowUp,
+  AnimatedFileTextIcon as FileText,
+  AnimatedLayersIcon as Layers,
+  AnimatedMoreHorizontalIcon as MoreHorizontal,
+  AnimatedPencilIcon as Pencil,
+  AnimatedRefreshCwIcon as RefreshCw,
+  AnimatedTrash2Icon as Trash2,
+} from '@/components/icons/animated';
 import {Tooltip} from '@/components/arc/tooltip/tooltip';
 import {
   ConfirmDialog,
@@ -1742,19 +1739,11 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
   ];
 
   const headerMoreItems = [
-    {
-      label: t('cluster.openDiagnostics'),
-      icon: <Bug className='size-3.5' aria-hidden />,
-      onSelect: () =>
-        router.push(
-          `/diagnostics?tab=errors&cluster_id=${clusterId}&source=cluster-detail`,
-        ),
-    },
     ...(clusterCaps.supportsLifecycleOps
       ? [
           {
             label: t('stUpgrade.entry'),
-            icon: <Activity className='size-3.5' aria-hidden />,
+            icon: <CircleArrowUp className='size-3.5' aria-hidden />,
             onSelect: () => {
               if (clusterCaps.isKubernetes) {
                 setK8sUpgradeOpen(true);

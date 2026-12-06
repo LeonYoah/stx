@@ -19,7 +19,7 @@
 
 import {useCallback, useEffect, useMemo, useState} from 'react';
 import {useTranslations} from 'next-intl';
-import {Trash2, X} from 'lucide-react';
+import {AnimatedTrash2Icon as Trash2, AnimatedXIcon as X} from '@/components/icons/animated';
 import {toast} from '@/lib/toast';
 import services from '@/lib/services';
 import {cn} from '@/lib/utils';
@@ -694,7 +694,7 @@ export function PolicyFormBody({
                                                     )
                                                   }
                                                 >
-                                                  <X className='h-3 w-3' />
+                                                  <X className='size-3.5' />
                                                 </button>
                                               </Badge>
                                             );

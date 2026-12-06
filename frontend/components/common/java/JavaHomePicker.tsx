@@ -37,11 +37,11 @@ import {cn} from '@/lib/utils';
 const CUSTOM_VALUE = '__custom__';
 
 export interface JavaHomePickerValue {
-  /** Path submitted to the API / 提交给 API 的具体 JDK 路径 */
+
   javaHome: string;
-  /** Whether the current value is a custom typed path / 当前值是否为用户自填路径 */
+
   isCustom: boolean;
-  /** True when populated automatically from probe/process rather than a manual user click / 是否由底层探测自动预选（非用户手动切换） */
+
   isAutoPrefill?: boolean;
 }
 
@@ -49,30 +49,23 @@ interface JavaHomePickerProps {
   hostId?: number | null;
   value: string;
   onChange: (next: JavaHomePickerValue) => void;
-  /** Prefill from a running process JDK (AC1f); applied once when list loads / 纳管时预选进程 JDK（AC1f） */
+
   preferredJavaHome?: string;
   disabled?: boolean;
   className?: string;
   id?: string;
-  /** Hide the field label when the parent already names the control / 父级已有标题时隐藏字段标签 */
+
   hideLabel?: boolean;
-  /** Deprecated: auto-detect is no longer offered as an option globally / 已废弃：全局不再将「自动探测」作为下拉选项 */
+
   hideAuto?: boolean;
-  /**
-   * 列表探测完成且当前无值时，是否自动预选首个兼容的探测 JDK 供用户确认（默认 true）。
-   * When true (default), auto-select the first compatible probed JDK for user confirmation if value is empty.
-   */
+
   autoSelectFirst?: boolean;
-  /** Target SeaTunnel version used to prefer compatible JDKs / 目标 SeaTunnel 版本，用于按版本匹配优先推荐兼容 JDK */
+
   seatunnelVersion?: string;
-  /** Optional server capability metadata for target version / 可选的版本能力元数据 */
+
   versionCapabilities?: SeatunnelJavaCapabilitiesHint | null;
 }
 
-/**
- * JDK 路径选择器：底层自动探测主机可用 JDK 列表供用户确认与选择，不再提供模糊的「自动探测」选项，并始终保留自定义路径入口。
- * JDK path picker: probes available host JDKs internally for explicit user confirmation/selection (no ambiguous "auto" option) and always offers custom path entry.
- */
 export function JavaHomePicker({
   hostId,
   value,
@@ -93,8 +86,7 @@ export function JavaHomePicker({
   const [appliedInitial, setAppliedInitial] = useState(false);
   const [listLoaded, setListLoaded] = useState(false);
   const [loadError, setLoadError] = useState(false);
-  // 记录由探测器自动预填的 JDK 路径，避免目标版本切换时误覆盖用户手动选择。
-  // Track the auto-prefilled JDK path so version switches refresh defaults without overwriting manual choices.
+
   const autoPrefilledValueRef = useRef<string | null>(null);
 
   const javaRequirement = useMemo(
@@ -143,8 +135,6 @@ export function JavaHomePicker({
     };
   }, [hostId]);
 
-  // 探测列表就绪后按优先级预填具体 JDK 路径（进程实测 JDK > 已有值 > 按版本匹配的兼容探测候选），让用户明确确认或切换。
-  // Once probed, prefill a concrete JDK path in priority order (process JDK > existing value > version-compatible detected candidate) for explicit confirmation.
   useEffect(() => {
     if (appliedInitial || !listLoaded || loading) {
       return;
@@ -184,15 +174,13 @@ export function JavaHomePicker({
       return;
     }
     if (candidates.length === 0) {
-      // 探测列表为空时进入自定义填写，不阻塞（AC1b）/ Empty list → custom entry without blocking (AC1b)
+
       setCustomMode(true);
     }
     setAppliedInitial(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- apply initial selection once per host/list load
   }, [appliedInitial, listLoaded, loading, preferredJavaHome, candidates, orderedCandidates, javaRequirement, autoSelectFirst]);
 
-  // 当已挂载选择器上的目标 SeaTunnel 版本切换时，仅刷新之前自动预填的值，绝不覆盖用户手动选择。
-  // Refresh the auto-prefilled JDK when target SeaTunnel version changes on a mounted picker without touching manual selections.
   useEffect(() => {
     if (
       !appliedInitial ||
@@ -236,7 +224,7 @@ export function JavaHomePicker({
     if (!value || !listLoaded) {
       return;
     }
-    // Sync custom vs detected after the list loads / 列表加载后同步自定义与探测选中状态
+
     const inList = candidates.some((c) => c.java_home === value);
     setCustomMode(!inList);
   }, [value, candidates, listLoaded]);
@@ -291,7 +279,7 @@ export function JavaHomePicker({
           <div className='flex items-center gap-2'>
             {renderBadge()}
             {loading && (
-              <Loader2 className='h-3 w-3 animate-spin text-muted-foreground' />
+              <Loader2 className='size-3.5 animate-spin text-muted-foreground' />
             )}
           </div>
         ) : null
@@ -306,7 +294,7 @@ export function JavaHomePicker({
           <HelpPopover label={t('javaHome.label')} content={t('javaHome.help')} />
           {renderBadge()}
           {loading && (
-            <Loader2 className='h-3 w-3 animate-spin text-muted-foreground' />
+            <Loader2 className='size-3.5 animate-spin text-muted-foreground' />
           )}
         </div>
       )}

@@ -23,6 +23,9 @@ window.EventTarget.prototype.dispatchEvent = function dispatchEvent(
   this: EventTarget,
   event: Event,
 ) {
+  if (typeof document === 'undefined' || typeof window === 'undefined') {
+    return true;
+  }
   const ownerDocument = (this as Partial<Node>).ownerDocument;
   if (ownerDocument && ownerDocument !== document) {
     return true;

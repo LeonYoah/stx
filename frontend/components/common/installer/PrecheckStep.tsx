@@ -15,14 +15,6 @@
  * limitations under the License.
  */
 
-/**
- * Precheck Step Component
- * 预检查步骤组件
- *
- * Displays precheck items and their status.
- * 显示预检查项及其状态。
- */
-
 'use client';
 
 import {useTranslations} from 'next-intl';
@@ -39,18 +31,18 @@ import {ScrollArea} from '@/components/ui/scroll-area';
 import {cn} from '@/lib/utils';
 import {localizeBackendText} from '@/lib/i18n/localize-text';
 import {
-  CheckCircle2,
-  XCircle,
-  AlertTriangle,
-  RefreshCw,
+  CircleCheck,
+  CircleX,
+  Coffee,
   Cpu,
   HardDrive,
+  Loader2,
   MemoryStick,
   Network,
-  Coffee,
-  Loader2,
   PlayCircle,
+  TriangleAlert,
 } from 'lucide-react';
+import {AnimatedRefreshCwIcon as RefreshCw} from '@/components/icons/animated';
 import type {
   PrecheckResult,
   PrecheckItem,
@@ -58,17 +50,16 @@ import type {
 } from '@/lib/services/installer/types';
 
 interface PrecheckStepProps {
-  /** Precheck result / 预检查结果 */
+
   result: PrecheckResult | null;
-  /** Loading state / 加载状态 */
+
   loading: boolean;
-  /** Error message / 错误信息 */
+
   error: string | null;
-  /** Callback to run precheck / 运行预检查的回调 */
+
   onRunPrecheck: () => void;
 }
 
-// Icon mapping for precheck items / 预检查项的图标映射
 const itemIcons: Record<string, React.ComponentType<{className?: string}>> = {
   memory: MemoryStick,
   cpu: Cpu,
@@ -77,7 +68,6 @@ const itemIcons: Record<string, React.ComponentType<{className?: string}>> = {
   java: Coffee,
 };
 
-// Status configuration / 状态配置
 const statusConfig: Record<
   CheckStatus,
   {
@@ -88,19 +78,19 @@ const statusConfig: Record<
   }
 > = {
   passed: {
-    icon: CheckCircle2,
+    icon: CircleCheck,
     color: 'text-green-600 dark:text-green-400',
     bgColor: 'bg-green-100 dark:bg-green-900/30',
     label: 'Passed',
   },
   failed: {
-    icon: XCircle,
+    icon: CircleX,
     color: 'text-red-600 dark:text-red-400',
     bgColor: 'bg-red-100 dark:bg-red-900/30',
     label: 'Failed',
   },
   warning: {
-    icon: AlertTriangle,
+    icon: TriangleAlert,
     color: 'text-yellow-600 dark:text-yellow-400',
     bgColor: 'bg-yellow-100 dark:bg-yellow-900/30',
     label: 'Warning',
@@ -115,7 +105,6 @@ export function PrecheckStep({
 }: PrecheckStepProps) {
   const t = useTranslations();
 
-  // Get overall status badge / 获取整体状态徽章
   const getOverallStatusBadge = () => {
     if (!result) {
       return null;
@@ -127,7 +116,7 @@ export function PrecheckStep({
         variant='outline'
         className={cn('gap-1', config.color, config.bgColor)}
       >
-        <Icon className='h-3 w-3' />
+        <Icon className='size-3.5' />
         {result.overall_status === 'passed' && t('installer.precheckPassed')}
         {result.overall_status === 'failed' && t('installer.precheckFailed')}
         {result.overall_status === 'warning' && t('installer.precheckWarning')}
@@ -135,11 +124,10 @@ export function PrecheckStep({
     );
   };
 
-  // Render precheck item / 渲染预检查项
   const renderPrecheckItem = (item: PrecheckItem) => {
     const config = statusConfig[item.status];
     const StatusIcon = config.icon;
-    const ItemIcon = itemIcons[item.name.toLowerCase()] || CheckCircle2;
+    const ItemIcon = itemIcons[item.name.toLowerCase()] || CircleCheck;
 
     return (
       <div
@@ -154,12 +142,11 @@ export function PrecheckStep({
             'border-green-200 dark:border-green-900/50 bg-green-50/50 dark:bg-green-900/10',
         )}
       >
-        {/* Item icon / 项目图标 */}
+
         <div className={cn('p-2 rounded-lg', config.bgColor)}>
           <ItemIcon className={cn('h-5 w-5', config.color)} />
         </div>
 
-        {/* Item content / 项目内容 */}
         <div className='flex-1 min-w-0'>
           <div className='flex items-center justify-between gap-2'>
             <h4 className='font-medium'>
@@ -172,7 +159,6 @@ export function PrecheckStep({
             {localizeBackendText(item.message)}
           </p>
 
-          {/* Details / 详细信息 */}
           {item.details && Object.keys(item.details).length > 0 && (
             <div className='mt-2 text-xs text-muted-foreground space-y-1'>
               {Object.entries(item.details).map(([key, value]) => (
@@ -190,7 +176,7 @@ export function PrecheckStep({
 
   return (
     <div className='space-y-4'>
-      {/* Header card / 头部卡片 */}
+
       <Card>
         <CardHeader className='pb-3'>
           <div className='flex items-center justify-between'>
@@ -238,19 +224,17 @@ export function PrecheckStep({
         </CardContent>
       </Card>
 
-      {/* Error display / 错误显示 */}
       {error && (
         <Card className='border-destructive'>
           <CardContent className='pt-6'>
             <div className='flex items-start gap-2 text-destructive'>
-              <XCircle className='h-5 w-5 flex-shrink-0 mt-0.5' />
+              <CircleX className='h-5 w-5 flex-shrink-0 mt-0.5' />
               <p>{error}</p>
             </div>
           </CardContent>
         </Card>
       )}
 
-      {/* Precheck items / 预检查项 */}
       {result && result.items.length > 0 && (
         <Card>
           <CardHeader className='pb-3'>
@@ -268,7 +252,6 @@ export function PrecheckStep({
         </Card>
       )}
 
-      {/* Empty state / 空状态 */}
       {!result && !loading && !error && (
         <Card>
           <CardContent className='py-12'>

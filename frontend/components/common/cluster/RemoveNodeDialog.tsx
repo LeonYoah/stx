@@ -17,13 +17,9 @@
 
 'use client';
 
-/**
- * 移除节点（缩容）弹窗：迁移至 Arc Dialog（.arc-compact）+ 单层画布 0.5px 细线 + Arc Alert/Button。
- * Remove-node (scale-in) dialog: Arc Dialog (.arc-compact) + flat 0.5px hairlines + Arc Alert/Button.
- */
 import {useEffect, useState} from 'react';
 import {useTranslations} from 'next-intl';
-import {RefreshCw} from 'lucide-react';
+import {AnimatedRefreshCwIcon as RefreshCw} from '@/components/icons/animated';
 import {Alert} from '@/components/arc/alert/alert';
 import {Button} from '@/components/arc/button/button';
 import {Dialog, DialogContent} from '@/components/arc/dialog/dialog';
@@ -95,7 +91,7 @@ export function RemoveNodeDialog({
     if (node) {
       void loadPlan(node);
     }
-    // 仅在目标节点变化时重新加载 / Reload only when the target node changes
+
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [node?.id]);
 

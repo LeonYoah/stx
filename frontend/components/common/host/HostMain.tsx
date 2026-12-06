@@ -20,7 +20,11 @@
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {useRouter} from 'next/navigation';
 import {useTranslations} from 'next-intl';
-import {Layers, Plus, RefreshCw, Server, Trash2} from 'lucide-react';
+import {
+  AnimatedPlusIcon as Plus,
+  AnimatedRefreshCwIcon as RefreshCw,
+  AnimatedTrash2Icon as Trash2,
+} from '@/components/icons/animated';
 import {toast} from '@/lib/toast';
 import {Button} from '@/components/arc/button/button';
 import {useDrawerItem} from '@/components/arc/drawer/drawer';
@@ -448,7 +452,7 @@ export function HostMain({initialHostId = null}: HostMainProps) {
   return (
     <div className={cn(layout.page, layout.pageViewport)}>
       <WorkspaceHeader
-        icon={<Server />}
+        iconKey='hosts'
         title={t('host.title')}
         subtitle={t('host.description')}
         tabs={
@@ -459,13 +463,13 @@ export function HostMain({initialHostId = null}: HostMainProps) {
                 key: 'clusters',
                 label: t('cluster.title'),
                 href: '/clusters',
-                icon: <Layers className='size-3.5' />,
+                iconKey: 'clusters',
               },
               {
                 key: 'hosts',
                 label: t('host.title'),
                 href: '/hosts',
-                icon: <Server className='size-3.5' />,
+                iconKey: 'hosts',
               },
             ]}
             activeKey='hosts'

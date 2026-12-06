@@ -18,7 +18,10 @@
 'use client';
 
 import Link from 'next/link';
-import {MoreHorizontal, PanelRightOpen} from 'lucide-react';
+import {
+  AnimatedMoreHorizontalIcon as MoreHorizontal,
+  AnimatedSquareArrowOutUpRightIcon as SquareArrowOutUpRight,
+} from '@/components/icons/animated';
 import {Button} from '@/components/ui/button';
 import {
   DropdownMenu,
@@ -41,13 +44,6 @@ import type {
 const ACTION_BUTTON_CLASS =
   'h-7 gap-1 px-2 text-xs text-muted-foreground hover:bg-muted/70 hover:text-foreground';
 
-/**
- * 行内操作（两预设一致）：详情 + 最多一个主操作（活动作业「停止」、可恢复「恢复」）+ 更多菜单
- * （Savepoint 停止 / 在工作台打开 / 复制作业 ID）。可见性与禁用全部由 getJobActionState 判定。
- * Row actions shared by both presets: Details, at most one primary action (Stop on active jobs, Recover on
- * recoverable ones) and a more menu (Savepoint stop / Open in workbench / Copy job ID). Visibility and the
- * disabled state all come from getJobActionState.
- */
 export function JobRowActions({
   job,
   actor,
@@ -58,7 +54,6 @@ export function JobRowActions({
 }: {
   job: SyncJobSummary;
   actor: JobActorContext;
-  /** 「在工作台打开」菜单项仅 global 预设展示 / "Open in workbench" shows on the global preset only. */
   showWorkbenchLink: boolean;
   t: JobTableTranslator;
   onOpenDetail: (job: SyncJobSummary) => void;
@@ -66,7 +61,6 @@ export function JobRowActions({
 }) {
   const actions = getJobActionState(job, actor);
   return (
-    // 操作区点击不冒泡成行激活。/ Clicks in the action cluster must not bubble up to row activation.
     <div
       className='flex items-center justify-end gap-0.5 whitespace-nowrap'
       onClick={(event) => event.stopPropagation()}
@@ -78,7 +72,7 @@ export function JobRowActions({
         aria-label={t('detail')}
         onClick={() => onOpenDetail(job)}
       >
-        <PanelRightOpen className='size-3.5' />
+        <SquareArrowOutUpRight className='size-3.5' />
         {t('detail')}
       </Button>
       {actions.showStop ? (

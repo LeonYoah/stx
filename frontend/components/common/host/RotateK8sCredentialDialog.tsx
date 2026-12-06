@@ -17,17 +17,10 @@
 
 'use client';
 
-/**
- * Kubernetes 主机凭据安全轮换弹窗：
- * 先通过无状态预检接口（testK8sDraftConnection）验证新 Kubeconfig / Token 的连通性与 RBAC，
- * 仅在校验通过后启用「确认替换凭据」，防止错误凭据覆盖在线集群配置。
- * Safe Kubernetes credential rotation dialog: validates replacement credentials via stateless
- * testK8sDraftConnection before enabling the Apply action so invalid credentials never overwrite live hosts.
- */
-
 import {useRef, useState} from 'react';
 import {useTranslations} from 'next-intl';
-import {Check, KeyRound} from 'lucide-react';
+import {Check} from 'lucide-react';
+import {AnimatedKeyRoundIcon as KeyRound} from '@/components/icons/animated';
 import {Badge} from '@/components/ui/badge';
 import {Label} from '@/components/ui/label';
 import {Textarea} from '@/components/ui/textarea';
@@ -213,7 +206,7 @@ export function RotateK8sCredentialDialog({
           nextHost = fresh.data;
         }
       } catch {
-        // 保存已成功但刷新探活瞬态失败时仍回传更新后的主机 / Return updated host even if refresh probe hits transient error.
+
       }
       toast.success(t('host.k8sRotateSuccess'));
       onRotated?.(nextHost);
@@ -349,7 +342,7 @@ export function RotateK8sCredentialDialog({
                     variant='default'
                     className='gap-1 border-emerald-500/30 bg-emerald-500/15 font-medium text-emerald-700 dark:text-emerald-300'
                   >
-                    <Check className='size-3' aria-hidden />
+                    <Check className='size-3.5' aria-hidden />
                     <span>
                       {t('host.k8sConnected')} · {probeResult.server_version || ''}
                     </span>

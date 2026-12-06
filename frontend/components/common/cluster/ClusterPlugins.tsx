@@ -21,16 +21,16 @@ import {useState, useEffect, useCallback, useMemo, useRef} from 'react';
 import {useTranslations} from 'next-intl';
 import {useRouter} from 'next/navigation';
 import {isK8sInfra} from '@/lib/infra';
+import {Layers3} from 'lucide-react';
 import {
-  Eye,
-  Layers3,
-  MoreHorizontal,
-  Package,
-  Plus,
-  Puzzle,
-  RefreshCw,
-  Trash2,
-} from 'lucide-react';
+  AnimatedEyeIcon as Eye,
+  AnimatedMoreHorizontalIcon as MoreHorizontal,
+  AnimatedPackageIcon as Package,
+  AnimatedPlusIcon as Plus,
+  AnimatedPuzzleIcon as Puzzle,
+  AnimatedRefreshCwIcon as RefreshCw,
+  AnimatedTrash2Icon as Trash2,
+} from '@/components/icons/animated';
 import {Button} from '@/components/arc/button/button';
 import {Checkbox} from '@/components/arc/checkbox/checkbox';
 import {

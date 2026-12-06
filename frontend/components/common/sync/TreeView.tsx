@@ -29,16 +29,18 @@ import {
 } from 'react';
 import {useTranslations} from 'next-intl';
 import {
-  Braces,
   Code2,
   Database,
   Eye,
   FileCode2,
-  FilePlus2,
   FileText,
-  FolderPlus,
   SquareTerminal,
 } from 'lucide-react';
+import {
+  AnimatedBracesIcon as Braces,
+  AnimatedFilePlus2Icon as FilePlus2,
+  AnimatedFolderPlusIcon as FolderPlus,
+} from '@/components/icons/animated';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {
   FileTree,

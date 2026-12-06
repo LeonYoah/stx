@@ -21,18 +21,15 @@ import dynamic from 'next/dynamic';
 import {useEffect, useMemo, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {useTheme} from 'next-themes';
+import {ChevronDown, ChevronUp, FileCode, Loader2} from 'lucide-react';
 import {
-  ChevronDown,
-  ChevronUp,
-  CopyPlus,
-  Eye,
-  FileCode,
-  Loader2,
-  Maximize2,
-  Pencil,
-  Plus,
-  Trash2,
-} from 'lucide-react';
+  AnimatedCopyPlusIcon as CopyPlus,
+  AnimatedEyeIcon as Eye,
+  AnimatedMaximize2Icon as Maximize2,
+  AnimatedPencilIcon as Pencil,
+  AnimatedPlusIcon as Plus,
+  AnimatedTrash2Icon as Trash2,
+} from '@/components/icons/animated';
 import {toast} from '@/lib/toast';
 import {Badge} from '@/components/ui/badge';
 import {Button} from '@/components/ui/button';
@@ -616,7 +613,7 @@ export function CuratedTemplatesManagePanel({
                       className='h-6 px-1.5 text-[10px]'
                       onClick={() => onInsert(item)}
                     >
-                      <Plus className='mr-1 size-3' />
+                      <Plus className='mr-1 size-3.5' />
                       {t('curatedInsert')}
                     </Button>
                   ) : null}
@@ -628,7 +625,7 @@ export function CuratedTemplatesManagePanel({
                     onClick={() => openPreview(item)}
                     title={t('curatedPreviewTitle')}
                   >
-                    <Eye className='size-3 mr-1 text-primary' />
+                    <Eye className='size-3.5 mr-1 text-primary' />
                     {t('curatedPreview')}
                   </Button>
                   <CopyButton
@@ -648,9 +645,9 @@ export function CuratedTemplatesManagePanel({
                     title={t('curatedCreateCopyHint')}
                   >
                     {busy ? (
-                      <Loader2 className='size-3 mr-1 animate-spin' />
+                      <Loader2 className='size-3.5 mr-1 animate-spin' />
                     ) : (
-                      <CopyPlus className='size-3 mr-1' />
+                      <CopyPlus className='size-3.5 mr-1' />
                     )}
                     {t('curatedCreateCopy')}
                   </Button>
@@ -663,7 +660,7 @@ export function CuratedTemplatesManagePanel({
                       disabled={busy}
                       onClick={() => openEdit(item)}
                     >
-                      <Pencil className='size-3 mr-1' />
+                      <Pencil className='size-3.5 mr-1' />
                       {t('curatedEdit')}
                     </Button>
                   ) : null}
@@ -676,7 +673,7 @@ export function CuratedTemplatesManagePanel({
                       disabled={busy}
                       onClick={() => setPendingDelete(item)}
                     >
-                      <Trash2 className='size-3 mr-1' />
+                      <Trash2 className='size-3.5 mr-1' />
                       {t('delete')}
                     </Button>
                   ) : null}
@@ -694,12 +691,12 @@ export function CuratedTemplatesManagePanel({
                   >
                     {isExpanded ? (
                       <>
-                        <ChevronUp className='size-3 mr-0.5' />
+                        <ChevronUp className='size-3.5 mr-0.5' />
                         <span>{t('curatedHideInlinePreview')}</span>
                       </>
                     ) : (
                       <>
-                        <ChevronDown className='size-3 mr-0.5' />
+                        <ChevronDown className='size-3.5 mr-0.5' />
                         <span>{t('curatedToggleInlinePreview')}</span>
                       </>
                     )}
@@ -727,7 +724,7 @@ export function CuratedTemplatesManagePanel({
                           className='h-5 px-1.5 text-[10px]'
                           onClick={() => openPreview(item)}
                         >
-                          <Maximize2 className='size-2.5 mr-1' />
+                          <Maximize2 className='size-3.5 mr-1' />
                           {t('curatedPreview')}
                         </Button>
                       </div>
@@ -795,7 +792,7 @@ export function CuratedTemplatesManagePanel({
                 <FileCode className='size-3.5 text-muted-foreground' />
                 <span>{t('curatedPreviewScriptHeading')}</span>
                 {previewLoading ? (
-                  <Loader2 className='size-3 animate-spin text-muted-foreground ml-1' />
+                  <Loader2 className='size-3.5 animate-spin text-muted-foreground ml-1' />
                 ) : null}
               </span>
               <CopyButton

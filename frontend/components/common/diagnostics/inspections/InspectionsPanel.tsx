@@ -19,7 +19,14 @@
 
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {useTranslations} from 'next-intl';
-import {CalendarClock, Check, Play, RefreshCw, Trash2, X} from 'lucide-react';
+import {Check} from 'lucide-react';
+import {
+  AnimatedCalendarClockIcon as CalendarClock,
+  AnimatedPlayIcon as Play,
+  AnimatedRefreshCwIcon as RefreshCw,
+  AnimatedTrash2Icon as Trash2,
+  AnimatedXIcon as X,
+} from '@/components/icons/animated';
 import {toast} from '@/lib/toast';
 import {SearchField} from '@/components/arc/search-field/search-field';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
@@ -513,7 +520,7 @@ export function InspectionsPanel({
       disabled={!clusterId}
       data-testid='inspection-start'
     >
-      <Play className='size-3 fill-current' aria-hidden />
+      <Play className='size-3.5 fill-current' aria-hidden />
       {t('startInspection')}
     </Button>
   );
@@ -626,7 +633,7 @@ export function InspectionsPanel({
               onClick={() => onAutoPolicyFilter?.(null)}
               data-testid='inspection-policy-filter-clear'
             >
-              <X className='size-3' aria-hidden />
+              <X className='size-3.5' aria-hidden />
             </button>
           </SoftChip>
         ) : null}
@@ -637,7 +644,7 @@ export function InspectionsPanel({
             variant='ghost'
             onClick={resetAllFilters}
           >
-            <X className='size-3' aria-hidden />
+            <X className='size-3.5' aria-hidden />
             {t('resetFilters')}
           </Button>
         ) : null}
@@ -831,7 +838,7 @@ export function InspectionsPanel({
                         {report.status === 'completed' &&
                         report.finding_total === 0 ? (
                           <span className='inline-flex items-center gap-1 text-muted-foreground'>
-                            <Check className='size-3' aria-hidden />
+                            <Check className='size-3.5' aria-hidden />
                             {t('evidence.zeroShort')}
                           </span>
                         ) : null}

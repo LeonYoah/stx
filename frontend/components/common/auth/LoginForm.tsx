@@ -17,22 +17,6 @@
 
 'use client';
 
-/**
- * Copyright 2024 Apache Software Foundation
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
- */
-
 import {useState, useEffect, FormEvent, type ReactNode} from 'react';
 import {useSearchParams, useRouter} from 'next/navigation';
 import {useTranslations} from 'next-intl';
@@ -53,23 +37,16 @@ import {
   DialogTitle,
   DialogDescription,
 } from '@/components/ui/dialog';
-import {LoaderCircle, Github, Lock, User} from 'lucide-react';
+import {Github, LoaderCircle} from 'lucide-react';
+import {AnimatedLockIcon as Lock, AnimatedUserIcon as User} from '@/components/icons/animated';
 import {useAuth} from '@/hooks/use-auth';
 import {useThemeUtils} from '@/hooks/use-theme-utils';
 import services from '@/lib/services';
 import {cn} from '@/lib/utils';
 import {LoginBrandPanel} from '@/components/common/auth/LoginBrandPanel';
 
-/**
- * 登录表单组件属性
- * Login form component props
- */
 export type LoginFormProps = React.ComponentProps<'div'>;
 
-/**
- * Google 图标组件
- * Google mark icon
- */
 function GoogleIcon({className}: {className?: string}) {
   return (
     <svg
@@ -99,10 +76,6 @@ function GoogleIcon({className}: {className?: string}) {
   );
 }
 
-/**
- * 带左侧图标的表单字段壳层。
- * Form field shell with a leading icon.
- */
 function AuthField({
   label,
   htmlFor,
@@ -129,10 +102,6 @@ function AuthField({
   );
 }
 
-/**
- * 登录页服务条款 / 隐私政策链接与弹窗。
- * Terms of service and privacy policy links with dialogs.
- */
 function AuthLegalLinks() {
   const t = useTranslations();
 
@@ -144,8 +113,7 @@ function AuthLegalLinks() {
           <DialogTrigger asChild>
             <button type='button'>{t('terms.termsOfService')}</button>
           </DialogTrigger>
-          {/* sm:max-w-3xl 覆盖 dialog 底座的 sm:max-w-lg，恢复条款弹窗宽度
-              sm:max-w-3xl overrides the dialog primitive's sm:max-w-lg so width matches main */}
+
           <DialogContent className='sm:max-w-3xl max-h-[80vh] overflow-y-auto'>
             <DialogHeader>
               <DialogTitle>{t('terms.termsDialog.title')}</DialogTitle>
@@ -417,10 +385,6 @@ function AuthLegalLinks() {
   );
 }
 
-/**
- * 登录表单组件：左右分栏品牌壳 + 凭证 / OAuth 登录。
- * Login form: split brand shell with credentials and OAuth login.
- */
 export function LoginForm({className, ...props}: LoginFormProps) {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -498,10 +462,6 @@ export function LoginForm({className, ...props}: LoginFormProps) {
   const showGoogleLogin = enabledOAuthProviders.includes('google');
   const hasEnabledOAuthProviders = showGitHubLogin || showGoogleLogin;
 
-  /**
-   * 验证表单输入
-   * Validate credential fields
-   */
   const validateForm = (): boolean => {
     if (!username.trim()) {
       setValidationError(t('auth.errors.emptyUsername'));
@@ -515,10 +475,6 @@ export function LoginForm({className, ...props}: LoginFormProps) {
     return true;
   };
 
-  /**
-   * 处理用户名密码登录
-   * Handle username/password login
-   */
   const handleCredentialsLogin = async (e: FormEvent) => {
     e.preventDefault();
 
@@ -539,16 +495,12 @@ export function LoginForm({className, ...props}: LoginFormProps) {
 
       await loginWithCredentials(username, password, validRedirectPath);
     } catch {
-      // 错误已在 hook 中处理 / Error already handled in the auth hook
+
     } finally {
       setIsButtonLoading(false);
     }
   };
 
-  /**
-   * 处理 OAuth 登录
-   * Handle OAuth login
-   */
   const handleOAuthLogin = async (provider: string) => {
     clearError();
     setLogoutMessage('');
@@ -563,7 +515,7 @@ export function LoginForm({className, ...props}: LoginFormProps) {
 
       await loginWithOAuth(provider, validRedirectPath);
     } catch {
-      // 错误已在 hook 中处理 / Error already handled in the auth hook
+
     }
   };
 

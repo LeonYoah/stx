@@ -27,7 +27,10 @@ import {
   type ReactNode,
 } from 'react';
 import {LayoutGroup, motion, useReducedMotion} from 'motion/react';
-import {Eye, MoreHorizontal} from 'lucide-react';
+import {
+  AnimatedEyeIcon as Eye,
+  AnimatedMoreHorizontalIcon as MoreHorizontal,
+} from '@/components/icons/animated';
 import {useTranslations} from 'next-intl';
 import {Badge} from '@/components/ui/badge';
 import {Button} from '@/components/ui/button';

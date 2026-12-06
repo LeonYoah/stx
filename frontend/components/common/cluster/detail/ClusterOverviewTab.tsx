@@ -19,7 +19,8 @@
 
 import {useState} from 'react';
 import {useLocale, useTranslations} from 'next-intl';
-import {Activity, ArrowRight} from 'lucide-react';
+import {ArrowRight} from 'lucide-react';
+import {AnimatedActivityIcon as Activity} from '@/components/icons/animated';
 import {Alert as ArcAlert} from '@/components/arc/alert/alert';
 import {Button} from '@/components/arc/button/button';
 import {Select} from '@/components/arc/select/select';

@@ -20,7 +20,8 @@
 import {RetentionToolbarButton} from '@/components/common/admin/retention/RetentionToolbarButton';
 import {memo, useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {useTranslations} from 'next-intl';
-import {Lightbulb, RefreshCw} from 'lucide-react';
+import {Lightbulb} from 'lucide-react';
+import {AnimatedRefreshCwIcon as RefreshCw} from '@/components/icons/animated';
 import {toast} from '@/lib/toast';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import {Button} from '@/components/arc/button/button';
@@ -116,7 +117,7 @@ const ErrorGroupRow = memo(function ErrorGroupRow({
           <TruncatedText text={group.title} className={layout.name} detailName />
           {hasMemory ? (
             <SoftChip tone='emerald'>
-              <Lightbulb className='size-3' aria-hidden />
+              <Lightbulb className='size-3.5' aria-hidden />
               {solutionLabel}
             </SoftChip>
           ) : null}

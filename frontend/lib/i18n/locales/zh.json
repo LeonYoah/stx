@@ -3978,8 +3978,8 @@
           "hint": "同时清理已结束的执行记录"
         },
         "command_logs": {
-          "label": "命令记录",
-          "hint": "执行中的命令不受影响"
+          "label": "命令输出",
+          "hint": "下发给 Agent 的命令与输出，执行中不受影响"
         },
         "alert_history": {
           "label": "告警历史",
@@ -3994,10 +3994,35 @@
           "hint": "按错误发生时间清理"
         },
         "process_events": {
-          "label": "进程事件",
-          "hint": "同时清理对应的本地告警处理记录"
+          "label": "节点进程事件",
+          "hint": "节点状态变化事件，未恢复本地告警关联项保留"
         }
       },
+      "groups": {
+        "audit": {
+          "label": "审计记录",
+          "hint": "操作审计、执行记录与 Agent 命令输出",
+          "advancedTitle": "审计记录高级设置"
+        },
+        "monitoring": {
+          "label": "告警与监控事件",
+          "hint": "已恢复告警、通知投递与节点进程事件",
+          "advancedTitle": "告警与监控事件高级设置"
+        },
+        "diagnostics": {
+          "label": "诊断与巡检",
+          "hint": "错误诊断记录与历史巡检报告",
+          "advancedTitle": "诊断与巡检高级设置"
+        },
+        "jobs": {
+          "label": "作业实例",
+          "hint": "历史同步与预览作业运行记录"
+        }
+      },
+      "mixedStatus": "已分项设置",
+      "mixedItem": "{label}：{value}",
+      "unifyGroup": "统一设置",
+      "inspectionMaxReportsSummary": "巡检最多保留 {count} 份",
       "advanced": "高级设置",
       "effectiveNoTime": "不按时间清理",
       "effectivePreviewOnly": "仅预览作业保留 {count} 天"

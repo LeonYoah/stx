@@ -18,7 +18,13 @@
 'use client';
 
 import {useEffect, useMemo, useState} from 'react';
-import {ChevronsLeft, ChevronsRight, ChevronsUpDown, Copy, RefreshCw, X} from 'lucide-react';
+import {ChevronsLeft, ChevronsRight} from 'lucide-react';
+import {
+  AnimatedChevronsUpDownIcon as ChevronsUpDown,
+  AnimatedCopyIcon as Copy,
+  AnimatedRefreshCwIcon as RefreshCw,
+  AnimatedXIcon as X,
+} from '@/components/icons/animated';
 import {useTranslations} from 'next-intl';
 import {CopyButton} from '@/components/arc/copy-button/copy-button';
 import {Badge} from '@/components/ui/badge';
@@ -321,7 +327,7 @@ export function DagNodeDrawer({
                   {path}
                 </button>
                 <button type='button' className='shrink-0 text-muted-foreground opacity-0 hover:text-foreground group-hover:opacity-100' onClick={() => copyText(path, t('copied'))} aria-label={t('copyTableName')}>
-                  <Copy className='size-3' />
+                  <Copy className='size-3.5' />
                 </button>
               </li>
             ))}
@@ -369,7 +375,7 @@ export function DagNodeDrawer({
                   aria-label={t('refresh')}
                   data-testid='plan-dag-refresh'
                 >
-                  <RefreshCw className='size-3' />
+                  <RefreshCw className='size-3.5' />
                 </Button>
               ) : null}
             </div>
@@ -383,7 +389,7 @@ export function DagNodeDrawer({
                 aria-label={t('refresh')}
                 data-testid='plan-dag-refresh'
               >
-                <RefreshCw className='size-3' />
+                <RefreshCw className='size-3.5' />
               </Button>
             </div>
           ) : null}

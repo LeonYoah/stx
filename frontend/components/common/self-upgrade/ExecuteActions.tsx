@@ -20,11 +20,11 @@
 import {useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {
-  AlertTriangle,
-  ArrowUpCircle,
+  TriangleAlert,
   FlaskConical,
   ShieldCheck,
 } from 'lucide-react';
+import {AnimatedCircleArrowUpIcon as CircleArrowUp} from '@/components/icons/animated';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -48,7 +48,7 @@ import {
 export interface ExecuteActionsProps {
   targetVersion?: string;
   canUpgrade: boolean;
-  /** 不能升级时的原因，会挂在按钮 Tooltip 上 / Why upgrade is unavailable, shown in the button tooltip */
+
   disabledReason?: string | null;
   busy: boolean;
   restartPlan?: RestartPlanInfo | null;
@@ -56,9 +56,6 @@ export interface ExecuteActionsProps {
   onExecute: (mode: ExecutionMode) => void | Promise<void>;
 }
 
-// ExecuteActions：主按钮「开始升级」先弹确认框再真实应用；次按钮「演练」直接发送 dry_run。
-// ExecuteActions: the primary "Start upgrade" confirms first and then really applies; the secondary
-// "Dry run" sends dry_run directly.
 export function ExecuteActions({
   targetVersion,
   canUpgrade,
@@ -90,8 +87,6 @@ export function ExecuteActions({
     }
   };
 
-  // 有原因时用 aria-disabled + Tooltip；没有原因时保持原生 disabled
-  // With a reason: aria-disabled + tooltip; without one: keep the native disabled
   const blockedReason = !canUpgrade && disabledReason ? disabledReason : null;
   const nativeDisabled = blockedReason ? false : !canUpgrade || busy;
 
@@ -130,7 +125,7 @@ export function ExecuteActions({
           }}
           data-testid='self-upgrade-start'
         >
-          <ArrowUpCircle className='h-4 w-4 mr-1.5' />
+          <CircleArrowUp className='h-4 w-4 mr-1.5' />
           {t('startUpgrade')}
         </Button>
       </DisabledReasonTooltip>
@@ -189,7 +184,7 @@ export function ExecuteActions({
           </dl>
 
           <div className='rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs flex gap-2'>
-            <AlertTriangle className='h-4 w-4 text-amber-600 shrink-0' />
+            <TriangleAlert className='h-4 w-4 text-amber-600 shrink-0' />
             <span>{t('confirmRestartWarning')}</span>
           </div>
           <div

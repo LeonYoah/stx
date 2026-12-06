@@ -28,14 +28,14 @@ import {ConfirmMorph} from '@/components/arc/confirm-morph/confirm-morph';
 import {Switch} from '@/components/arc/switch/switch';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {
-  CalendarClock,
-  Copy,
-  ExternalLink,
-  History,
-  Maximize2,
-  Unplug,
-  Upload,
-} from 'lucide-react';
+  AnimatedCalendarClockIcon as CalendarClock,
+  AnimatedCopyIcon as Copy,
+  AnimatedExternalLinkIcon as ExternalLink,
+  AnimatedHistoryIcon as History,
+  AnimatedMaximize2Icon as Maximize2,
+  AnimatedUnplugIcon as Unplug,
+  AnimatedUploadIcon as Upload,
+} from '@/components/icons/animated';
 import {toast} from '@/lib/toast';
 
 import {DolphinPushDialog} from '@/components/common/sync/DolphinPushDialog';
@@ -78,7 +78,7 @@ export function TaskScheduleSidebarPanel({
   className?: string;
   taskId?: number;
   canEdit?: boolean;
-  /** 定时配置相对已保存版本有改动时为 true / True when the schedule differs from the saved version */
+
   hasUnsavedChanges?: boolean;
 }) {
   const t = useTranslations('workbenchStudio');
@@ -119,8 +119,6 @@ export function TaskScheduleSidebarPanel({
   const timezoneValue = value.timezone || 'Asia/Shanghai';
   const pushBlocked = dolphin == null ? null : dolphinPushBlockedReason(dolphin);
 
-  // 格式化时间展示
-  // Format schedule datetime display
   const formatScheduleTime = (timeStr?: string) => {
     if (!timeStr) {
       return t('scheduleNoTriggerYet');
@@ -141,8 +139,7 @@ export function TaskScheduleSidebarPanel({
   };
 
   const scheduleSwitch = dolphin?.builtin_locked ? (
-    // 已绑定 Dolphin：开关禁用，原因进 Tooltip；禁用控件外包 span 才能触发。
-    // Bound to Dolphin: switch disabled with the reason in a Tooltip; wrap so it still fires.
+
     <Tooltip>
       <TooltipTrigger asChild>
         <span className='inline-flex' tabIndex={0}>
@@ -226,12 +223,10 @@ export function TaskScheduleSidebarPanel({
             {t('scheduleUnsavedHint')}
           </p>
         ) : null}
-        {/* 上次/下次触发：两列纯文本，不再套一层格子卡片。 */}
-        {/* Last/next trigger as two plain columns, not a nested metric card. */}
         <div className='grid grid-cols-2 gap-3'>
           <div className='min-w-0 space-y-1'>
             <div className='flex items-center gap-1 text-[11px] font-medium text-muted-foreground'>
-              <History className='size-3 shrink-0' />
+              <History className='size-3.5 shrink-0' />
               <span className='truncate'>{t('scheduleLastTriggeredAt')}</span>
             </div>
             <div className='truncate font-mono text-xs tabular-nums text-foreground'>
@@ -240,7 +235,7 @@ export function TaskScheduleSidebarPanel({
           </div>
           <div className='min-w-0 space-y-1'>
             <div className='flex items-center gap-1 text-[11px] font-medium text-muted-foreground'>
-              <CalendarClock className='size-3 shrink-0' />
+              <CalendarClock className='size-3.5 shrink-0' />
               <span className='truncate'>{t('scheduleNextTriggeredAt')}</span>
             </div>
             <div className='truncate font-mono text-xs tabular-nums text-foreground'>
@@ -252,8 +247,6 @@ export function TaskScheduleSidebarPanel({
         </div>
       </div>
 
-      {/* Cron 表达式编辑器 */}
-      {/* Cron expression editor */}
       <CronExpressionEditor
           expression={value.cron_expr}
           onExpressionChange={(cronExpr) =>
@@ -300,8 +293,6 @@ export function TaskScheduleSidebarPanel({
 
       {taskId ? (
         <section className='space-y-2.5 border-t border-border/60 pt-3'>
-          {/* 外部调度是同一页的下一段，不再套第二张卡。 */}
-          {/* External schedule is the next section of this page, not a second card. */}
           <div className='flex items-center justify-between gap-2'>
             <h3 className='text-xs font-medium text-foreground'>
               {t('dolphinExternalSchedule')}
@@ -353,8 +344,6 @@ export function TaskScheduleSidebarPanel({
               })}
             </p>
           ) : null}
-          {/* 推送只写 SHELL 节点；Worker stx_ 登录令牌由用户自行绑定，侧栏不开放令牌管理。 */}
-          {/* Push only writes the SHELL node; the worker stx_ login token is bound by the user, not from this sidebar. */}
           <div className='flex flex-wrap items-center gap-1.5'>
             <Button
               type='button'
@@ -407,8 +396,7 @@ export function TaskScheduleSidebarPanel({
             ) : null}
           </div>
           {canEdit && dolphin?.binding ? (
-            // ConfirmMorph 展开后比侧栏按钮宽，单独占一行以免挤开复制/更新。
-            // ConfirmMorph grows wider than a sidebar button; keep it on its own row.
+
             <ConfirmMorph
               tone='danger'
               confirmMode='press'

@@ -20,14 +20,13 @@
 import {RetentionToolbarButton} from '@/components/common/admin/retention/RetentionToolbarButton';
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {useTranslations} from 'next-intl';
+import {CircleX, TriangleAlert} from 'lucide-react';
 import {
-  Activity,
-  AlertTriangle,
-  Play,
-  RefreshCw,
-  Square,
-  XCircle,
-} from 'lucide-react';
+  AnimatedActivityIcon as Activity,
+  AnimatedPlayIcon as Play,
+  AnimatedRefreshCwIcon as RefreshCw,
+  AnimatedSquareIcon as Square,
+} from '@/components/icons/animated';
 import {Button} from '@/components/arc/button/button';
 import {EmptyState} from '@/components/arc/empty-state/empty-state';
 import {Select} from '@/components/arc/select/select';
@@ -70,87 +69,87 @@ const EVENT_TYPE_META: Record<
 > = {
   started: {
     tone: 'emerald',
-    icon: <Play className='size-3' aria-hidden />,
+    icon: <Play className='size-3.5' aria-hidden />,
     labelKey: 'monitor.events.started',
   },
   stopped: {
     tone: 'muted',
-    icon: <Square className='size-3' aria-hidden />,
+    icon: <Square className='size-3.5' aria-hidden />,
     labelKey: 'monitor.events.stopped',
   },
   crashed: {
     tone: 'rose',
-    icon: <XCircle className='size-3' aria-hidden />,
+    icon: <CircleX className='size-3.5' aria-hidden />,
     labelKey: 'monitor.events.crashed',
   },
   restarted: {
     tone: 'emerald',
-    icon: <RefreshCw className='size-3' aria-hidden />,
+    icon: <RefreshCw className='size-3.5' aria-hidden />,
     labelKey: 'monitor.events.restarted',
   },
   restart_failed: {
     tone: 'rose',
-    icon: <AlertTriangle className='size-3' aria-hidden />,
+    icon: <TriangleAlert className='size-3.5' aria-hidden />,
     labelKey: 'monitor.events.restartFailed',
   },
   restart_limit_reached: {
     tone: 'rose',
-    icon: <AlertTriangle className='size-3' aria-hidden />,
+    icon: <TriangleAlert className='size-3.5' aria-hidden />,
     labelKey: 'monitor.events.restartLimitReached',
   },
   cluster_restart_requested: {
     tone: 'blue',
-    icon: <RefreshCw className='size-3' aria-hidden />,
+    icon: <RefreshCw className='size-3.5' aria-hidden />,
     labelKey: 'monitor.events.clusterRestartRequested',
   },
   node_restart_requested: {
     tone: 'blue',
-    icon: <RefreshCw className='size-3' aria-hidden />,
+    icon: <RefreshCw className='size-3.5' aria-hidden />,
     labelKey: 'monitor.events.nodeRestartRequested',
   },
   node_stop_requested: {
     tone: 'amber',
-    icon: <Square className='size-3' aria-hidden />,
+    icon: <Square className='size-3.5' aria-hidden />,
     labelKey: 'monitor.events.nodeStopRequested',
   },
   node_offline: {
     tone: 'rose',
-    icon: <AlertTriangle className='size-3' aria-hidden />,
+    icon: <TriangleAlert className='size-3.5' aria-hidden />,
     labelKey: 'monitor.events.nodeOffline',
   },
   node_recovered: {
     tone: 'emerald',
-    icon: <Activity className='size-3' aria-hidden />,
+    icon: <Activity className='size-3.5' aria-hidden />,
     labelKey: 'monitor.events.nodeRecovered',
   },
   agent_offline: {
     tone: 'rose',
-    icon: <AlertTriangle className='size-3' aria-hidden />,
+    icon: <TriangleAlert className='size-3.5' aria-hidden />,
     labelKey: 'monitor.events.agentOffline',
   },
   agent_recovered: {
     tone: 'emerald',
-    icon: <Activity className='size-3' aria-hidden />,
+    icon: <Activity className='size-3.5' aria-hidden />,
     labelKey: 'monitor.events.agentRecovered',
   },
   master_unavailable: {
     tone: 'rose',
-    icon: <AlertTriangle className='size-3' aria-hidden />,
+    icon: <TriangleAlert className='size-3.5' aria-hidden />,
     labelKey: 'monitor.events.masterUnavailable',
   },
   master_recovered: {
     tone: 'emerald',
-    icon: <Activity className='size-3' aria-hidden />,
+    icon: <Activity className='size-3.5' aria-hidden />,
     labelKey: 'monitor.events.masterRecovered',
   },
   worker_insufficient: {
     tone: 'amber',
-    icon: <AlertTriangle className='size-3' aria-hidden />,
+    icon: <TriangleAlert className='size-3.5' aria-hidden />,
     labelKey: 'monitor.events.workerInsufficient',
   },
   worker_recovered: {
     tone: 'emerald',
-    icon: <Activity className='size-3' aria-hidden />,
+    icon: <Activity className='size-3.5' aria-hidden />,
     labelKey: 'monitor.events.workerRecovered',
   },
 };

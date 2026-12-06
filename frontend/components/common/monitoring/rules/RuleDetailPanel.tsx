@@ -17,18 +17,10 @@
 
 'use client';
 
-/**
- * Rule detail drawer body: global config + compact per-cluster override diff list,
- * plus a focused subview for editing one cluster's override (entered via drill-down
- * or directly from a cluster context view).
- * 规则详情面板：全局配置 + 紧凑的按集群差异摘要列表，以及单集群专属配置的聚焦子视图
- * （可从全局视图下钻进入，或在顶部切换集群视角后直接进入）。
- * 布局：自身 h-full flex-col + 内部独立滚动区，底栏按当前子视图固定单一保存动作，
- * 避免全局层与集群层两套保存按钮同时出现造成冲突。
- */
 import {useCallback, useEffect, useMemo, useState} from 'react';
 import {useLocale, useTranslations} from 'next-intl';
-import {ArrowLeft, Plus} from 'lucide-react';
+import {ArrowLeft} from 'lucide-react';
+import {AnimatedPlusIcon as Plus} from '@/components/icons/animated';
 import {SeverityChip} from '../status-chips';
 import {NeutralChip, TruncatedText} from '@/components/common/layout';
 import {Combobox} from '@/components/arc/combobox/combobox';
@@ -67,20 +59,19 @@ const FOR_OPTIONS_SECONDS = [0, 60, 120, 300, 600, 900, 1800] as const;
 
 interface RuleDetailPanelProps {
   rule: ClusterRule;
-  /** 外层指定的集群视角；null = 全局默认视角。Active cluster context from RulesPanel; null = global view. */
+
   contextClusterId?: number | null;
-  /** 复用外层集群列表；独立挂载（如单测）未传时自行拉取。Optional cluster list from parent; fetched when omitted. */
+
   clusters?: ClusterInfo[];
   onClose: () => void;
   onSaved: (rule: ClusterRule) => void;
   onToggleEnabled: (rule: ClusterRule, on: boolean) => void;
   onConfigureNotify?: () => void;
   onSwitchToGlobal?: () => void;
-  /** 草稿相对打开快照是否已修改，供宿主拦截关闭。Whether drafts diverge from the open-time snapshot. */
+
   onDirtyChange?: (dirty: boolean) => void;
 }
 
-/** 全局层的可编辑字段；null = 继承目录默认。Editable global-layer fields; null inherits catalog default. */
 interface GlobalDraft {
   threshold: number | null;
   for_seconds: number | null;
@@ -150,16 +141,14 @@ export function RuleDetailPanel({
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // 打开时的全局层快照；保存成功后快照前移，脏判断随之复位。
-  // Global-layer snapshot from open time; a successful save advances it so dirty resets.
+
   const [snapshot, setSnapshot] = useState(() => JSON.stringify(draft));
   const [channels, setChannels] = useState<NotificationChannel[]>([]);
   const [users, setUsers] = useState<NotificationRecipientUser[]>([]);
   const [fetchedClusters, setFetchedClusters] = useState<ClusterInfo[]>([]);
   const [defaults, setDefaults] = useState<AlertNotificationDefaults | null>(null);
   const [addingCluster, setAddingCluster] = useState(false);
-  // 全局视角下下钻编辑的集群 ID；选定集群后直接进内存子视图，不再先发空 PUT。
-  // Cluster ID being drilled into from global view; enters an in-memory subview without an empty PUT.
+
   const [subviewClusterId, setSubviewClusterId] = useState<number | null>(null);
   const [overrideDirty, setOverrideDirty] = useState(false);
   const [confirmBackOpen, setConfirmBackOpen] = useState(false);
@@ -174,8 +163,8 @@ export function RuleDetailPanel({
       services.monitoring.getAlertNotificationDefaults().catch(() => null),
       propClusters
         ? Promise.resolve(null)
-        : // 后端 ListClustersRequest 限制 size<=100，超过会被 binding 拒绝。
-          // Backend caps ListClustersRequest size at 100; larger values fail binding.
+        :
+
           services.cluster.getClusters({current: 1, size: 100}).catch(() => null),
     ]).then(([ch, us, def, cl]) => {
       setChannels(ch.channels ?? []);
@@ -189,8 +178,7 @@ export function RuleDetailPanel({
 
   const severity = draft.severity ?? rule.severity;
   const notifyMode = draft.notify_mode ?? 'default';
-  // critical 生效时必须至少有一个启用的外部渠道；default 模式靠默认通知兜底，由后端校验。
-  // Effective critical requires one enabled external channel; default mode relies on defaults.
+
   const enabledChannels = useMemo(
     () => channels.filter((c) => c.enabled),
     [channels],
@@ -219,8 +207,6 @@ export function RuleDetailPanel({
   }, [dirty, onDirtyChange]);
   useBeforeUnload(dirty);
 
-  // 默认通知摘要：把已配置渠道/接收人拼成一行说明，未配置时给未配置提示。
-  // Default-notification summary as one muted line; unset defaults get an unset hint.
   const defaultsTargets = useMemo(() => {
     if (!defaults?.configured) {
       return null;
@@ -317,7 +303,6 @@ export function RuleDetailPanel({
     (c) => !overriddenClusterIds.has(c.id),
   );
 
-  // 子视图目标集群对象 / Active cluster metadata for the override subview.
   if (activeOverrideClusterId != null) {
     const existingOverride =
       rule.overrides.find((o) => o.cluster_id === activeOverrideClusterId) ??
@@ -409,8 +394,7 @@ export function RuleDetailPanel({
 
   return (
     <div data-testid='rule-detail-panel' className={layout.detailCol}>
-      {/* 级别 + key 作为头部视觉延伸，固定不滚动。
-          Severity + key extend the header; pinned above the scroll area. */}
+
       <div className={styles.metaBand}>
         <SeverityChip
           severity={severity}
@@ -430,8 +414,6 @@ export function RuleDetailPanel({
             : rule.description}
         </p>
 
-        {/* 全局层设置分组：左标签右控件的分隔行，一个分组一个边框。
-            Global-layer settings group: label-left/control-right rows, one border. */}
         <div className={styles.groupInner}>
           <div className={styles.groupRow}>
             <div className={styles.rowLabel}>
@@ -444,9 +426,6 @@ export function RuleDetailPanel({
             />
           </div>
 
-          {/* 有阈值时阈值/持续时间两列并排（标签同基线）；无阈值只渲染持续时间。
-              Threshold + duration share one two-column row (aligned labels);
-              no-threshold rules render duration only, no placeholder. */}
           <div className={cn(styles.groupRow, styles.groupRowStack)}>
             <div
               className={
@@ -644,8 +623,6 @@ export function RuleDetailPanel({
           ) : null}
         </div>
 
-        {/* 按集群单独配置：紧凑 Diff 摘要行 + 选集群后进聚焦子视图。
-            Per-cluster overrides: compact diff summary rows + drill-down subview. */}
         <div className={layout.sectionStack} style={{gap: 8}}>
           <div className={styles.sectionHead}>
             <span className={layout.sectionTitle}>{t('detailExceptions')}</span>
@@ -728,8 +705,6 @@ export function RuleDetailPanel({
         </div>
       </div>
 
-      {/* 底栏常驻详情底部：全局视图只显示全局层保存；状态内联在按钮旁。
-          Persistent bottom bar: global view shows only global save; status stays inline. */}
       <div className={layout.detailFoot}>
         <Button
           type='button'
@@ -767,11 +742,6 @@ export function RuleDetailPanel({
   );
 }
 
-/**
- * 聚焦编辑单个集群覆盖的子视图：每个字段均支持「沿用全局」与「单独覆盖」显式切换。
- * Focused subview for editing one cluster's override: every field shows explicit
- * inherit-global vs overridden state with a one-click reset.
- */
 function OverrideSubview({
   rule,
   clusterName,
@@ -816,8 +786,6 @@ function OverrideSubview({
     onDirtyChange?.(dirty);
   }, [dirty, onDirtyChange]);
 
-  // 外部列表开关直接更新 override 时，若当前无未保存改动则同步快照。
-  // Sync external override updates (e.g. inline table switch) when the form is clean.
   const externalKey = JSON.stringify(buildOverrideDraft(override));
   useEffect(() => {
     if (!dirty && externalKey !== snapshot) {
@@ -885,7 +853,7 @@ function OverrideSubview({
         <p className={styles.descText}>{t('clusterOverrideSubtitle')}</p>
 
         <div className={styles.groupInner}>
-          {/* 启用开关：清晰标示当前是沿用全局还是已单独覆盖，支持一键恢复沿用。 */}
+
           <div className={styles.groupRow}>
             <div className={styles.rowLabel}>
               <span className={styles.rowLabelText}>{t('fieldEnabled')}</span>
@@ -917,7 +885,6 @@ function OverrideSubview({
             />
           </div>
 
-          {/* 阈值与持续时间 */}
           <div className={cn(styles.groupRow, styles.groupRowStack)}>
             <div
               className={
@@ -971,8 +938,7 @@ function OverrideSubview({
                         onClick={() =>
                           setDraft((d) => ({
                             ...d,
-                            // 生效阈值 null（=部署数）时用 min 兜底，否则空值进不了数字编辑态
-                            // fall back to min when effective threshold is null (= deployed count)
+
                             threshold:
                               override?.effective.threshold ??
                               rule.threshold?.value ??

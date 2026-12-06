@@ -20,7 +20,9 @@
 import {RetentionToolbarButton} from '@/components/common/admin/retention/RetentionToolbarButton';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {useTranslations} from 'next-intl';
-import {RefreshCw, ScrollText} from 'lucide-react';
+import {
+  AnimatedRefreshCwIcon as RefreshCw,
+} from '@/components/icons/animated';
 import {Button} from '@/components/arc/button/button';
 import {EmptyState} from '@/components/arc/empty-state/empty-state';
 import {SearchField} from '@/components/arc/search-field/search-field';
@@ -194,7 +196,7 @@ export function AuditLogMain() {
   return (
     <div className={cn(layout.page, layout.pageViewport)}>
       <WorkspaceHeader
-        icon={<ScrollText />}
+        iconKey='audit'
         title={t('audit.auditLogsTitle')}
         subtitle={t('audit.auditLogsDescription')}
         actions={

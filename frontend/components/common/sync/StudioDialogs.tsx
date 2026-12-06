@@ -21,17 +21,17 @@ import dynamic from 'next/dynamic';
 import {useEffect, useMemo, useState, type CSSProperties, type ReactNode} from 'react';
 import {useTranslations} from 'next-intl';
 import {
-  AlertCircle,
-  AlertTriangle,
   ArrowRight,
-  CheckCircle2,
   ChevronDown,
   ChevronRight,
-  ExternalLink,
-  HelpCircle,
+  CircleAlert,
+  CircleCheck,
+  CircleHelp,
   Lightbulb,
   Search,
+  TriangleAlert,
 } from 'lucide-react';
+import {AnimatedExternalLinkIcon as ExternalLink} from '@/components/icons/animated';
 import {Badge} from '@/components/ui/badge';
 import {Button} from '@/components/ui/button';
 import {
@@ -135,7 +135,7 @@ export function StudioErrorDiagnosticsView({
     <div className={cn('flex flex-col gap-3 rounded-lg border border-destructive/20 bg-destructive/[0.03] p-4', className)}>
       <div className='flex items-center justify-between gap-3'>
         <div className='flex items-center gap-2'>
-          <AlertCircle className='size-4 text-destructive shrink-0' />
+          <CircleAlert className='size-4 text-destructive shrink-0' />
           <span className='text-sm font-semibold text-foreground'>{error.title}</span>
           {getCategoryBadge()}
         </div>
@@ -255,9 +255,9 @@ export function ValidationResultPanel({result}: {result: SyncValidateResult | nu
           <div className='flex items-center justify-between gap-3'>
             <div className='flex items-center gap-2'>
               {result.valid ? (
-                <CheckCircle2 className='size-4 text-emerald-500' />
+                <CircleCheck className='size-4 text-emerald-500' />
               ) : (
-                <AlertCircle className='size-4 text-destructive' />
+                <CircleAlert className='size-4 text-destructive' />
               )}
               <span className='text-sm font-medium'>{t('conclusion')}</span>
             </div>
@@ -290,7 +290,7 @@ export function ValidationResultPanel({result}: {result: SyncValidateResult | nu
             <div className='rounded-lg border border-border/60 bg-background/80 p-4'>
               <div className='mb-3 flex items-center justify-between'>
                 <div className='text-sm font-medium flex items-center gap-1.5'>
-                  <AlertCircle className='size-3.5 text-destructive' />
+                  <CircleAlert className='size-3.5 text-destructive' />
                   <span>{t('errors')}</span>
                 </div>
                 <Badge variant='outline' className='text-[10px] text-destructive'>
@@ -314,7 +314,7 @@ export function ValidationResultPanel({result}: {result: SyncValidateResult | nu
             <div className='rounded-lg border border-border/60 bg-background/80 p-4'>
               <div className='mb-3 flex items-center justify-between'>
                 <div className='text-sm font-medium flex items-center gap-1.5'>
-                  <AlertTriangle className='size-3.5 text-amber-500' />
+                  <TriangleAlert className='size-3.5 text-amber-500' />
                   <span>{t('warnings')}</span>
                 </div>
                 <Badge variant='outline' className='text-[10px] text-amber-600 dark:text-amber-400'>
@@ -1027,7 +1027,7 @@ export function MetricsDialogContent({
                   aria-label={t('metricFlowGuideTrigger')}
                   className='-m-1 inline-flex items-center rounded-sm p-1 text-muted-foreground/75 transition-colors hover:text-foreground'
                 >
-                  <HelpCircle className='size-3.5' />
+                  <CircleHelp className='size-3.5' />
                 </button>
               </PopoverTrigger>
               <PopoverContent
@@ -1295,7 +1295,7 @@ export function MetricsDialogContent({
             <>
               {pairedMetricRows.length > 5 ? (
                 <div className='relative mb-2 w-56 max-w-full'>
-                  <Search className='absolute left-2 top-1/2 -translate-y-1/2 size-3 text-muted-foreground' />
+                  <Search className='absolute left-2 top-1/2 -translate-y-1/2 size-3.5 text-muted-foreground' />
                   <Input
                     value={tableSearch}
                     onChange={(event) => setTableSearch(event.target.value)}
@@ -1361,7 +1361,7 @@ export function MetricsDialogContent({
                                     <span className='min-w-0 truncate font-mono text-foreground'>
                                       {row.sourceTable}
                                     </span>
-                                    <ArrowRight className='size-3 shrink-0 text-muted-foreground/60' />
+                                    <ArrowRight className='size-3.5 shrink-0 text-muted-foreground/60' />
                                     <span className='shrink-0 text-muted-foreground'>
                                       {row.sinkNode}
                                     </span>
@@ -1645,7 +1645,6 @@ export function MetricsDialogContent({
     </TooltipProvider>
   );
 }
-
 
 export function JobScriptDialogContent({
   job,

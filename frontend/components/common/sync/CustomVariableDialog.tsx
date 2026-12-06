@@ -15,15 +15,15 @@
  * limitations under the License.
  */
 
-// 自定义变量新建与编辑弹窗组件
-// Custom variable create and edit dialog component
-
 'use client';
 
 import React, {useState, useEffect} from 'react';
 import {useTranslations} from 'next-intl';
 import {toast} from '@/lib/toast';
-import {FileText, Lock} from 'lucide-react';
+import {
+  AnimatedFileTextIcon as FileText,
+  AnimatedLockIcon as Lock,
+} from '@/components/icons/animated';
 import {Dialog, DialogContent} from '@/components/arc/dialog/dialog';
 import {VariableDialogForm} from './VariableDialogForm';
 import {isReservedBuiltinVariableKey} from './builtin-time-variables';
@@ -49,14 +49,8 @@ export interface CustomVariableDialogProps {
   }) => void;
 }
 
-// 单一实现在 sync-studio-utils，这里只做 re-export 保持既有引用不变
-// Single implementation lives in sync-studio-utils; re-exported here to keep existing imports working
 export {isReservedBuiltinVariableKey};
 
-/**
- * 自定义变量新建/编辑弹窗组件（使用 Arc Dialog + VariableDialogForm）。
- * Custom variable creation and editing dialog (Arc Dialog + VariableDialogForm).
- */
 export function CustomVariableDialog({
   open,
   onOpenChange,
@@ -81,8 +75,7 @@ export function CustomVariableDialog({
       setKey(variable.key);
       const isSecret = variable.type === 'secret';
       setValueType(isSecret ? 'secret' : 'string');
-      // 编辑保密类型时输入框留空，提示用户留空保持原值
-      // Keep input empty when editing secret, advising user that blank keeps original
+
       setValue(isSecret ? '' : variable.value || '');
       setDescription(variable.description || '');
       setShowPassword(false);
@@ -103,15 +96,11 @@ export function CustomVariableDialog({
       return;
     }
 
-    // 格式校验：仅允许字母、数字、下划线、中划线、点
-    // Key format validation: only letters, numbers, _, -, .
     if (!/^[a-zA-Z0-9_.-]+$/.test(trimmedKey)) {
       toast.error(t('variableKeyInvalid'));
       return;
     }
 
-    // 保留字冲突校验
-    // Check against reserved keywords
     if (isReservedBuiltinVariableKey(trimmedKey)) {
       toast.error(
         t('reservedBuiltinVariableKey', {key: `{{${trimmedKey}}}`}),
@@ -119,8 +108,6 @@ export function CustomVariableDialog({
       return;
     }
 
-    // 唯一性校验（排除自身）
-    // Duplicate check excluding current variable
     const isDuplicate = existingKeys.some((existingKey) => {
       if (
         isEditing &&

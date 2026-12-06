@@ -18,7 +18,8 @@
 'use client';
 
 import * as React from 'react';
-import {X, Check, PlusCircle, SearchIcon} from 'lucide-react';
+import {Check, PlusCircle, Search} from 'lucide-react';
+import {AnimatedXIcon as X} from '@/components/icons/animated';
 import {Badge} from '@/components/ui/badge';
 import {Button} from '@/components/ui/button';
 import {Popover, PopoverContent, PopoverTrigger} from '@/components/ui/popover';
@@ -66,7 +67,6 @@ function TagSelector({
     [maxTagLength],
   );
 
-  /* 构建虚拟列表项 */
   const listItems = React.useMemo(() => {
     const items: Array<{
       type: 'tag' | 'create' | 'header' | 'empty';
@@ -74,7 +74,6 @@ function TagSelector({
       id: string;
     }> = [];
 
-    // 过滤可用标签
     const filteredTags = availableTags
       .filter((tag) => !selectedTags.includes(tag))
       .filter(
@@ -82,7 +81,6 @@ function TagSelector({
           !searchValue || tag.toLowerCase().includes(searchValue.toLowerCase()),
       );
 
-    // 判断是否显示创建选项
     const shouldShowCreate =
       searchValue &&
       searchValue.trim() &&
@@ -90,7 +88,6 @@ function TagSelector({
         (tag) => tag.toLowerCase() === searchValue.toLowerCase(),
       );
 
-    // 如果没有标签且没有搜索内容
     if (availableTags.length === 0 && !searchValue) {
       items.push({
         type: 'empty',
@@ -100,7 +97,6 @@ function TagSelector({
       return items;
     }
 
-    // 如果有搜索内容但没有匹配的标签
     if (searchValue && filteredTags.length === 0) {
       if (shouldShowCreate) {
         items.push({
@@ -118,7 +114,6 @@ function TagSelector({
       return items;
     }
 
-    // 添加可用标签
     if (filteredTags.length > 0) {
       items.push({
         type: 'header',
@@ -135,7 +130,6 @@ function TagSelector({
       });
     }
 
-    // 添加创建选项
     if (shouldShowCreate && filteredTags.length > 0) {
       items.push({
         type: 'header',
@@ -152,7 +146,6 @@ function TagSelector({
     return items;
   }, [availableTags, selectedTags, searchValue, emptyMessage]);
 
-  // 虚拟列表 @tanstack/react-virtual
   const virtualizer = useVirtualizer({
     count: listItems.length,
     getScrollElement: () => scrollElementRef.current,
@@ -160,10 +153,9 @@ function TagSelector({
     overscan: 5,
   });
 
-  // 当 Popover 打开时，重新计算虚拟列表
   React.useEffect(() => {
     if (isOpen) {
-      // 延迟一帧确保 DOM 已渲染
+
       requestAnimationFrame(() => {
         virtualizer.measure();
       });
@@ -247,7 +239,7 @@ function TagSelector({
                 data-slot='tag-selector-search'
                 className='flex items-center gap-2 border-b p-3'
               >
-                <SearchIcon className='h-4 w-4 shrink-0 opacity-50' />
+                <Search className='h-4 w-4 shrink-0 opacity-50' />
                 <input
                   className='flex-1 bg-transparent border-none outline-none text-sm placeholder:text-muted-foreground'
                   placeholder={`搜索或创建标签(16字符以内)`}
@@ -380,7 +372,7 @@ function TagSelector({
                 className='h-4 w-4 p-0 hover:bg-transparent hover:text-destructive'
                 onClick={() => removeTag(tag)}
               >
-                <X className='h-3 w-3' />
+                <X className='size-3.5' />
               </Button>
             </Badge>
           ))}

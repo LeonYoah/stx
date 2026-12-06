@@ -17,24 +17,10 @@
 
 'use client';
 
-/**
- * 诊断工作台：错误 / 巡检 / 经验库 三个同级 Arc 标签，外壳与告警中心对齐
- * （.arc-compact + Arc Tabs + 模块导航）。巡检标签内部用「巡检记录 | 自动巡检」
- * 分段承载原巡检策略页；旧 ?tab=policies 链接自动改写到 tab=inspections&view=auto。
- * 集群筛选下沉到各面板工具栏的共享 Combobox，cluster_id 是唯一的 URL 事实源；
- * 自动策略表单脏时顶层切换走未保存确认。
- * Diagnostics workspace: errors / inspections / memories as three peer Arc tabs,
- * sharing the monitoring shell (.arc-compact + Arc Tabs + module nav). The
- * inspections tab hosts the old policies page behind a "records | auto" segment;
- * legacy ?tab=policies links rewrite to tab=inspections&view=auto. Cluster
- * filtering lives in each panel toolbar via a shared Combobox with cluster_id as
- * the single URL source of truth; a dirty policy form suspends top-level tab
- * switches behind the unsaved-changes confirmation.
- */
 import {useCallback, useEffect, useMemo, useState} from 'react';
 import {usePathname, useRouter, useSearchParams} from 'next/navigation';
 import {useTranslations} from 'next-intl';
-import {ScanSearch, BellRing} from 'lucide-react';
+
 import {toast} from '@/lib/toast';
 import services from '@/lib/services';
 import {rememberPreferredClusterId} from '@/lib/cluster-preference';
@@ -57,9 +43,6 @@ import {InspectionsPanel} from './inspections/InspectionsPanel';
 import type {InspectionsView} from './inspections/InspectionsPanel';
 import {DirtyCloseDialog} from '@/components/common/layout';
 
-// 解析当前激活的诊断标签页（错误 / 巡检 / 经验库）；旧 policies 链接并入巡检。
-// Resolve the active diagnostics tab (errors / inspections / memories); legacy
-// "policies" links fold into the inspections tab.
 function resolveTab(
   tab: string | null,
   fallback: DiagnosticsTabKey = 'errors',
@@ -73,17 +56,12 @@ function resolveTab(
   return fallback;
 }
 
-// 工作台二级标签由前端固定，bootstrap.default_tab 只决定默认落点。
-// Secondary tabs are fixed in the frontend; bootstrap.default_tab only picks the landing tab.
 const DIAGNOSTICS_TABS: DiagnosticsTabKey[] = [
   'errors',
   'inspections',
   'memories',
 ];
 
-// 巡检标签内部分段：records = 巡检记录（默认，URL 省略 view），auto = 自动巡检策略。
-// Segments inside the inspections tab: records = inspection reports (default,
-// view omitted from the URL), auto = auto-inspection policies.
 function resolveInspectionsView(view: string | null): InspectionsView {
   return view === 'auto' ? 'auto' : 'records';
 }
@@ -98,9 +76,7 @@ export function DiagnosticsWorkspace() {
   const [loading, setLoading] = useState(true);
   const [bootstrap, setBootstrap] =
     useState<DiagnosticsWorkspaceBootstrapData | null>(null);
-  // 策略表单脏态由巡检面板上报；顶层切标签时挂起目标标签走未保存确认。
-  // The policies view reports form dirty state through the inspections panel; a
-  // dirty form suspends top-level tab switches behind the confirmation dialog.
+
   const [policiesDirty, setPoliciesDirty] = useState(false);
   const [pendingTab, setPendingTab] = useState<DiagnosticsTabKey | null>(null);
 
@@ -119,9 +95,7 @@ export function DiagnosticsWorkspace() {
   const alertId = searchParams.get('alert_id') || '';
   const groupId = searchParams.get('group_id') || '';
   const reportId = searchParams.get('report_id') || '';
-  // finding_id / task_id 仅作为换集群时清理的 URL 键保留，不再单独消费。
-  // finding_id / task_id survive only as URL keys cleared on cluster change;
-  // nothing consumes them directly anymore.
+
   const policyId = searchParams.get('policy_id') || '';
   const autoPolicyId = searchParams.get('auto_policy_id') || '';
   const inspectionsView = resolveInspectionsView(searchParams.get('view'));
@@ -143,9 +117,6 @@ export function DiagnosticsWorkspace() {
     [pathname, router, searchParams],
   );
 
-  // 旧 ?tab=policies 链接改写到巡检标签的自动巡检视图，其余深链参数原样保留。
-  // Legacy ?tab=policies links rewrite to the auto view inside inspections;
-  // every other deep-link param carries over untouched.
   useEffect(() => {
     if (rawTab === 'policies') {
       updateQuery({tab: 'inspections', view: 'auto'});
@@ -180,8 +151,6 @@ export function DiagnosticsWorkspace() {
     void loadBootstrap();
   }, [loadBootstrap]);
 
-  // 仅有一个集群且 URL 未指定时，自动切到该默认集群。
-  // When only one cluster exists and URL has no cluster_id, auto-scope to it.
   useEffect(() => {
     if (!bootstrap) {
       return;
@@ -198,9 +167,6 @@ export function DiagnosticsWorkspace() {
     updateQuery({cluster_id: soleId});
   }, [bootstrap, searchParams, updateQuery]);
 
-  // 切换二级 Tab 并同步 URL；巡检标签内策略表单脏时先确认再跳。
-  // Switch the secondary tab and sync the URL; a dirty policy form inside the
-  // inspections tab confirms first.
   const handleTabChange = useCallback(
     (value: string) => {
       const next = resolveTab(value);
@@ -225,9 +191,6 @@ export function DiagnosticsWorkspace() {
     }
   }, [pendingTab, updateQuery]);
 
-  // 集群筛选统一走 cluster_id；换集群时清掉指向旧集群的深链与过滤参数。
-  // Cluster filtering flows through cluster_id only; switching clusters drops
-  // deep links and filters that point at the previous cluster.
   const handleClusterChange = useCallback(
     (clusterId: number | undefined) => {
       if (clusterId) {
@@ -255,8 +218,6 @@ export function DiagnosticsWorkspace() {
     [updateQuery],
   );
 
-  // 「自动 · 规则名」徽章：跳到自动巡检视图并打开对应策略详情。
-  // "Auto · <policy>" chip: jump to the auto view and open that policy detail.
   const handleOpenPolicy = useCallback(
     (id: number) => {
       updateQuery({view: 'auto', policy_id: String(id)});
@@ -264,8 +225,6 @@ export function DiagnosticsWorkspace() {
     [updateQuery],
   );
 
-  // 「查看触发记录」：回巡检记录视图并按该策略过滤。
-  // "View trigger records": back to the records view filtered by that policy.
   const handleViewPolicyRecords = useCallback(
     (id: number) => {
       updateQuery({
@@ -291,10 +250,9 @@ export function DiagnosticsWorkspace() {
         onValueChange={handleTabChange}
         className='flex min-h-0 flex-1 flex-col'
       >
-        {/* 头部：二级 Arc 标签放入 actions，与告警中心 chrome 对齐。
-            Header: secondary Arc tabs in actions to match the monitoring chrome. */}
+
         <WorkspaceHeader
-          icon={<ScanSearch />}
+          iconKey='diagnostics'
           title={t('title')}
           subtitle={t('subtitle')}
           tabs={
@@ -305,13 +263,13 @@ export function DiagnosticsWorkspace() {
                   key: 'monitoring',
                   label: tDock('monitoringCenter'),
                   href: '/monitoring',
-                  icon: <BellRing className='size-3.5' />,
+                  iconKey: 'monitoring',
                 },
                 {
                   key: 'diagnostics',
                   label: t('title'),
                   href: '/diagnostics',
-                  icon: <ScanSearch className='size-3.5' />,
+                  iconKey: 'diagnostics',
                 },
               ]}
               activeKey='diagnostics'

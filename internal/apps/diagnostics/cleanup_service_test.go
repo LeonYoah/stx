@@ -82,8 +82,6 @@ func seedCleanupTask(t *testing.T, repo *Repository, reportID uint, status Diagn
 	return task
 }
 
-// backdateColumns 绕过 gorm 自动时间戳直接改写 created_at / updated_at。
-// backdateColumns writes created_at / updated_at directly past gorm autotime.
 func backdateColumns(t *testing.T, repo *Repository, table string, id uint, createdAt, updatedAt time.Time) {
 	t.Helper()
 	if err := repo.db.Exec(
@@ -111,8 +109,8 @@ func TestInspectionCleanupSettingsRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get default settings: %v", err)
 	}
-	if settings.RetentionDays != 0 || settings.MaxReports != 0 {
-		t.Fatalf("expected default 0/0, got %+v", settings)
+	if settings.RetentionDays != 0 || settings.MaxReports != 0 || !settings.FollowDefaultDays {
+		t.Fatalf("expected default follow_default_days=true with 0/0, got %+v", settings)
 	}
 
 	saved, err := repo.SaveInspectionCleanupSettings(ctx, 30, 200, false)
@@ -122,8 +120,6 @@ func TestInspectionCleanupSettingsRoundTrip(t *testing.T) {
 	if saved.RetentionDays != 30 || saved.MaxReports != 200 || saved.ID != inspectionCleanupSettingsRowID {
 		t.Fatalf("unexpected saved settings: %+v", saved)
 	}
-	// 再存一次必须还是同一行（单行 upsert）。
-	// A second save must still be the same single row (upsert).
 	if _, err := repo.SaveInspectionCleanupSettings(ctx, 0, 0, false); err != nil {
 		t.Fatalf("re-save settings: %v", err)
 	}
@@ -152,8 +148,6 @@ func TestSaveInspectionCleanupSettingsValidation(t *testing.T) {
 	if _, err := svc.SaveInspectionCleanupSettings(ctx, &UpdateInspectionCleanupSettingsRequest{RetentionDays: &over, MaxReports: &zero}); err == nil {
 		t.Fatal("expected error for retention_days over cap")
 	}
-	// 显式 0/0 合法：表示「不自动清理」。
-	// Explicit 0/0 is valid: it means "no automatic cleanup".
 	if _, err := svc.SaveInspectionCleanupSettings(ctx, &UpdateInspectionCleanupSettingsRequest{RetentionDays: &zero, MaxReports: &zero}); err != nil {
 		t.Fatalf("expected 0/0 to be valid, got %v", err)
 	}
@@ -165,11 +159,7 @@ func TestListDiagnosticTasksByInspectionReportIDs(t *testing.T) {
 
 	bound := seedCleanupTask(t, repo, 42, DiagnosticTaskStatusSucceeded)
 	bound2 := seedCleanupTask(t, repo, 42, DiagnosticTaskStatusFailed)
-	// 绑定到其它巡检记录的任务不应被选中。
-	// A task bound to a different report must not be selected.
 	seedCleanupTask(t, repo, 43, DiagnosticTaskStatusSucceeded)
-	// 非巡检来源的任务即使 source_ref 结构类似也不应命中。
-	// Non-inspection tasks must never match even with a similar source_ref.
 	unrelated := &DiagnosticTask{
 		ClusterID:     7,
 		TriggerSource: DiagnosticTaskSourceErrorGroup,
@@ -271,8 +261,6 @@ func TestDeleteInspectionReportsGuards(t *testing.T) {
 	pending := seedCleanupReport(t, repo, InspectionReportStatusPending)
 	doneWithRunningTask := seedCleanupReport(t, repo, InspectionReportStatusCompleted)
 	boundTask := seedCleanupTask(t, repo, doneWithRunningTask.ID, DiagnosticTaskStatusRunning)
-	// 终态报告但绑定任务还在跑：整条跳过，记录保留。
-	// Terminal report whose bound task still runs: skipped entirely, kept.
 
 	results, err := svc.DeleteInspectionReports(ctx, []uint{running.ID, pending.ID, doneWithRunningTask.ID, 9999})
 	if err != nil {
@@ -313,9 +301,6 @@ func TestDeleteInspectionReportsKeepsUnrelatedTasks(t *testing.T) {
 	ctx := context.Background()
 
 	report := seedCleanupReport(t, repo, InspectionReportStatusCompleted)
-	// 从错误组直接发起的诊断任务与巡检记录无绑定，删除记录不得动它。
-	// A task created directly from an error group is unbound; deleting the
-	// report must leave it alone.
 	unrelated := &DiagnosticTask{
 		ClusterID:     7,
 		TriggerSource: DiagnosticTaskSourceErrorGroup,
@@ -345,15 +330,11 @@ func TestListExpiredInspectionReportIDs(t *testing.T) {
 	oldDone := seedCleanupReport(t, repo, InspectionReportStatusCompleted)
 	oldFailed := seedCleanupReport(t, repo, InspectionReportStatusFailed)
 	newDone := seedCleanupReport(t, repo, InspectionReportStatusCompleted)
-	// 非终态的旧记录永不进入清理候选（在跑的东西不是残留物）。
-	// Non-terminal old reports never become cleanup candidates (live work is not residue).
 	oldRunning := seedCleanupReport(t, repo, InspectionReportStatusRunning)
 	for _, id := range []uint{oldDone.ID, oldFailed.ID, oldRunning.ID} {
 		backdateColumns(t, repo, "diagnostics_inspection_reports", id, old, old)
 	}
 
-	// 天数维度：只有到期终态记录。
-	// Age dimension: only expired terminal records.
 	ids, err := repo.ListExpiredInspectionReportIDs(ctx, 30, 0, now, 0)
 	if err != nil {
 		t.Fatalf("expired by days: %v", err)
@@ -367,9 +348,6 @@ func TestListExpiredInspectionReportIDs(t *testing.T) {
 		}
 	}
 
-	// 数量维度：4 条终态保留 1 条 → 最旧的 2 条到期（newDone 留下，oldRunning 不数）。
-	// Count dimension: keep 1 of 3 terminal -> the oldest 2 expire (newDone stays,
-	// oldRunning not counted).
 	ids, err = repo.ListExpiredInspectionReportIDs(ctx, 0, 1, now, 0)
 	if err != nil {
 		t.Fatalf("expired by count: %v", err)
@@ -383,8 +361,6 @@ func TestListExpiredInspectionReportIDs(t *testing.T) {
 		}
 	}
 
-	// 双维度并集 + 0/0 什么都不清。
-	// Combined union, and 0/0 cleans nothing.
 	ids, err = repo.ListExpiredInspectionReportIDs(ctx, 30, 2, now, 0)
 	if err != nil {
 		t.Fatalf("expired union: %v", err)
@@ -423,8 +399,6 @@ func TestReconcileInterruptedDiagnostics(t *testing.T) {
 		t.Fatalf("create node: %v", err)
 	}
 
-	// 僵尸 = updated_at 早于进程启动；新鲜 = 晚于进程启动，绝不能动。
-	// Zombie = updated_at before process start; fresh = after it, must stay.
 	backdateColumns(t, repo, "diagnostics_inspection_reports", zombieReport.ID, old, old)
 	backdateColumns(t, repo, "diagnostics_tasks", zombieTask.ID, old, old)
 	backdateColumns(t, repo, "diagnostics_tasks", cancellingTask.ID, old, old)
@@ -476,8 +450,6 @@ func TestReconcileInterruptedDiagnostics(t *testing.T) {
 	if status != string(DiagnosticTaskStatusRunning) {
 		t.Fatalf("fresh task must stay running, got %s", status)
 	}
-	// 僵尸任务的非终态子行同步收尾。
-	// Non-terminal children of the zombie task are closed too.
 	var closedStep DiagnosticTaskStep
 	if err := repo.db.First(&closedStep, step.ID).Error; err != nil {
 		t.Fatalf("reload step: %v", err)
@@ -500,17 +472,21 @@ func TestSweepExpiredInspectionReports(t *testing.T) {
 	ctx := context.Background()
 	now := time.Now().UTC()
 	old := now.Add(-40 * 24 * time.Hour)
+	expired := now.Add(-100 * 24 * time.Hour)
 
+	expiredReport := seedCleanupReport(t, repo, InspectionReportStatusCompleted)
 	oldReport := seedCleanupReport(t, repo, InspectionReportStatusCompleted)
 	newReport := seedCleanupReport(t, repo, InspectionReportStatusCompleted)
 	boundTask := seedCleanupTask(t, repo, oldReport.ID, DiagnosticTaskStatusSucceeded)
+	backdateColumns(t, repo, "diagnostics_inspection_reports", expiredReport.ID, expired, expired)
 	backdateColumns(t, repo, "diagnostics_inspection_reports", oldReport.ID, old, old)
 
-	// 未配置时不动。
-	// With no settings nothing moves.
 	svc.sweepExpiredInspectionReports(ctx, now)
+	if count := countRows(t, repo, "diagnostics_inspection_reports", "id = ?", expiredReport.ID); count != 0 {
+		t.Fatal("default 90-day retention should sweep 100-day-old report")
+	}
 	if count := countRows(t, repo, "diagnostics_inspection_reports", "id = ?", oldReport.ID); count != 1 {
-		t.Fatal("no settings -> report must stay")
+		t.Fatal("default 90-day retention must keep 40-day-old report")
 	}
 
 	if _, err := svc.SaveInspectionCleanupSettings(ctx, &UpdateInspectionCleanupSettingsRequest{

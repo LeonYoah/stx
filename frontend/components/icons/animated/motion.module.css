@@ -1,0 +1,899 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *    http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+.svg {
+  overflow: visible;
+  display: block;
+}
+
+.part {
+  transform-box: view-box;
+  transform-origin: 12px 12px;
+  transition: transform 340ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.gear {
+  transform-box: view-box;
+  transform-origin: 12px 12px;
+  transition: transform 480ms cubic-bezier(0.34, 1.4, 0.64, 1);
+}
+
+.spin180 {
+  transform-box: view-box;
+  transform-origin: 12px 12px;
+  transition: transform 460ms cubic-bezier(0.34, 1.35, 0.64, 1);
+}
+
+.spin90 {
+  transform-box: view-box;
+  transform-origin: 12px 12px;
+  transition: transform 340ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.folderPlusMark {
+  transform-box: view-box;
+  transform-origin: 12px 13px;
+  transition: transform 340ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.filePlusMark {
+  transform-box: view-box;
+  transform-origin: 6px 15px;
+  transition: transform 340ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.copyPlusMark {
+  transform-box: view-box;
+  transform-origin: 15px 15px;
+  transition: transform 340ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.stackFront {
+  transform-box: view-box;
+  transform-origin: 16px 8px;
+  transition: transform 380ms cubic-bezier(0.34, 1.65, 0.64, 1);
+}
+
+.stackBack {
+  transform-box: view-box;
+  transform-origin: 7px 17px;
+  transition: transform 380ms cubic-bezier(0.34, 1.65, 0.64, 1);
+}
+
+.clockMinute,
+.clockHour {
+  transform-box: view-box;
+  transform-origin: 12px 12px;
+  transition: transform 600ms cubic-bezier(0.34, 1.15, 0.64, 1);
+}
+
+.calClockMinute,
+.calClockHour {
+  transform-box: view-box;
+  transform-origin: 16px 16px;
+  transition: transform 600ms cubic-bezier(0.34, 1.15, 0.64, 1);
+}
+
+.tagFront {
+  transform-box: view-box;
+  transform-origin: 6.5px 9.5px;
+}
+
+.tagBack {
+  transform-box: view-box;
+  transform-origin: 16px 12px;
+  transition: transform 380ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.braceLeft {
+  transform-box: view-box;
+  transform-origin: 6px 12px;
+  transition: transform 360ms cubic-bezier(0.34, 1.75, 0.64, 1);
+}
+
+.braceRight {
+  transform-box: view-box;
+  transform-origin: 18px 12px;
+  transition: transform 360ms cubic-bezier(0.34, 1.75, 0.64, 1);
+}
+
+.trashLid {
+  transform-box: view-box;
+  transform-origin: 4px 6px;
+  transition: transform 340ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.pencilBody {
+  transform-box: view-box;
+  transform-origin: 4px 20px;
+}
+
+.saveClick {
+  transform-box: view-box;
+  transform-origin: 12px 12px;
+}
+
+.eyeBlink {
+  transform-box: view-box;
+  transform-origin: 12px 12px;
+}
+
+.lockShackle {
+  transform-box: view-box;
+  transform-origin: 17px 11px;
+  transition: transform 360ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.packageBody {
+  transform-box: view-box;
+  transform-origin: 12px 14px;
+  transition: transform 380ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.bellBody {
+  transform-box: view-box;
+  transform-origin: 12px 4px;
+}
+
+.bellArcLeft {
+  transform-box: view-box;
+  transform-origin: 4px 5px;
+  transition: transform 320ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.bellArcRight {
+  transform-box: view-box;
+  transform-origin: 20px 5px;
+  transition: transform 320ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.activityLine,
+.dagLine {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 0;
+}
+
+.dagNodeLeft {
+  transform-box: view-box;
+  transform-origin: 6px 12px;
+  transition: transform 360ms cubic-bezier(0.34, 1.65, 0.64, 1);
+}
+
+.dagNodeTop {
+  transform-box: view-box;
+  transform-origin: 18px 5px;
+  transition: transform 360ms cubic-bezier(0.34, 1.65, 0.64, 1);
+}
+
+.dagNodeBottom {
+  transform-box: view-box;
+  transform-origin: 18px 19px;
+  transition: transform 360ms cubic-bezier(0.34, 1.65, 0.64, 1);
+}
+
+.sparkleTop {
+  transform-box: view-box;
+  transform-origin: 20px 5px;
+  transition: transform 360ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.sparkleBottom {
+  transform-box: view-box;
+  transform-origin: 4px 18px;
+  transition: transform 360ms cubic-bezier(0.34, 1.56, 0.64, 1) 45ms;
+}
+
+.dot {
+  transform-box: view-box;
+  transform-origin: 12px 12px;
+}
+
+.terminalPrompt {
+  transform-box: view-box;
+  transform-origin: 8px 10px;
+  transition: transform 320ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.terminalCursor {
+  transition: opacity 180ms ease-in-out;
+}
+
+.panelBottomArrow {
+  transform-box: view-box;
+  transform-origin: 12px 9px;
+  transition: transform 320ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.puzzleBody {
+  transform-box: view-box;
+  transform-origin: 12px 12px;
+  transition: transform 380ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.scanCorners,
+.scanLens {
+  transform-box: view-box;
+  transform-origin: 12px 12px;
+  transition: transform 360ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.keyBody {
+  transform-box: view-box;
+  transform-origin: 12px 12px;
+  transition: transform 380ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.serverTop,
+.serverBottom {
+  transform-box: view-box;
+  transform-origin: 12px 12px;
+  transition: transform 360ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.arrowUpCircleArrow {
+  transform-box: view-box;
+  transform-origin: 12px 12px;
+  transition: transform 320ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.sliderHandleA,
+.sliderHandleB,
+.sliderHandleC {
+  transform-box: view-box;
+  transform-origin: 12px 12px;
+  transition: transform 340ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.arrowUpRightMove,
+.logoutArrow,
+.viewTile {
+  transform-box: view-box;
+  transform-origin: 12px 12px;
+  transition: transform 340ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+@keyframes terminalCursorBlink {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.25;
+  }
+}
+
+@keyframes bellSwing {
+  0% {
+    transform: rotate(0deg);
+  }
+  20% {
+    transform: rotate(18deg);
+  }
+  44% {
+    transform: rotate(-14deg);
+  }
+  68% {
+    transform: rotate(9deg);
+  }
+  86% {
+    transform: rotate(-4deg);
+  }
+  100% {
+    transform: rotate(0deg);
+  }
+}
+
+@keyframes tagSwing {
+  0% {
+    transform: rotate(0deg);
+  }
+  22% {
+    transform: rotate(-24deg);
+  }
+  50% {
+    transform: rotate(14deg);
+  }
+  76% {
+    transform: rotate(-7deg);
+  }
+  100% {
+    transform: rotate(0deg);
+  }
+}
+
+@keyframes eyeBlink {
+  0%,
+  100% {
+    transform: scaleY(1);
+  }
+  42% {
+    transform: scaleY(0.14);
+  }
+}
+
+@keyframes savePress {
+  0%,
+  100% {
+    transform: translateY(0) scale(1);
+  }
+  38% {
+    transform: translateY(2.2px) scale(0.88);
+  }
+  72% {
+    transform: translateY(-0.8px) scale(1.05);
+  }
+}
+
+@keyframes pencilWrite {
+  0%,
+  100% {
+    transform: rotate(0deg) translate(0, 0);
+  }
+  25% {
+    transform: rotate(-16deg) translate(-1px, 0.8px);
+  }
+  56% {
+    transform: rotate(9deg) translate(0.9px, -0.5px);
+  }
+  80% {
+    transform: rotate(-7deg) translate(-0.4px, 0.3px);
+  }
+}
+
+@keyframes dotBounce {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  45% {
+    transform: translateY(-2.6px);
+  }
+}
+
+@keyframes pathDraw {
+  0% {
+    stroke-dashoffset: 1;
+    opacity: 0.15;
+  }
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+}
+
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .gear,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .gear,
+:global(a:not([aria-disabled='true']):not([data-disabled]):hover) .gear,
+:global([data-icon-hover]:not([aria-disabled='true']):not([data-disabled]):hover) .gear,
+:global([data-icon-hover]:not([aria-disabled='true']):not([data-disabled]):focus-visible) .gear {
+  transform: rotate(60deg);
+}
+
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .spin180,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .spin180,
+:global([role='menuitem']:not([data-disabled]):hover) .spin180,
+:global([role='menuitem']:not([data-disabled])[data-highlighted]) .spin180,
+:global(a:not([aria-disabled='true']):not([data-disabled]):hover) .spin180,
+:global([data-icon-hover]:not([aria-disabled='true']):not([data-disabled]):hover) .spin180 {
+  transform: rotate(180deg);
+}
+
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .spinCcw,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .spinCcw,
+:global([role='menuitem']:not([data-disabled]):hover) .spinCcw,
+:global([role='menuitem']:not([data-disabled])[data-highlighted]) .spinCcw,
+:global(a:not([aria-disabled='true']):not([data-disabled]):hover) .spinCcw,
+:global([data-icon-hover]:not([aria-disabled='true']):not([data-disabled]):hover) .spinCcw {
+  transform: rotate(-65deg);
+}
+
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .spin90,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .spin90,
+:global([role='menuitem']:not([data-disabled]):hover) .spin90,
+:global([role='menuitem']:not([data-disabled])[data-highlighted]) .spin90,
+:global(a:not([aria-disabled='true']):not([data-disabled]):hover) .spin90,
+:global([data-icon-hover]:not([aria-disabled='true']):not([data-disabled]):hover) .spin90 {
+  transform: rotate(90deg);
+}
+
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .folderPlusMark,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .folderPlusMark,
+:global([role='menuitem']:not([data-disabled]):hover) .folderPlusMark,
+:global([role='menuitem']:not([data-disabled])[data-highlighted]) .folderPlusMark,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .filePlusMark,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .filePlusMark,
+:global([role='menuitem']:not([data-disabled]):hover) .filePlusMark,
+:global([role='menuitem']:not([data-disabled])[data-highlighted]) .filePlusMark,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .copyPlusMark,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .copyPlusMark,
+:global([role='menuitem']:not([data-disabled]):hover) .copyPlusMark,
+:global([role='menuitem']:not([data-disabled])[data-highlighted]) .copyPlusMark {
+  transform: rotate(90deg) scale(1.14);
+}
+
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .playTriangle,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .playTriangle,
+:global(a:not([aria-disabled='true']):not([data-disabled]):hover) .playTriangle,
+:global([data-icon-hover]:not([aria-disabled='true']):not([data-disabled]):hover) .playTriangle {
+  transform: translateX(2.6px) scale(1.12);
+}
+
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .bugBody,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .bugBody,
+:global(a:not([aria-disabled='true']):not([data-disabled]):hover) .bugBody,
+:global([data-icon-hover]:not([aria-disabled='true']):not([data-disabled]):hover) .bugBody {
+  transform: translateX(-1.4px) rotate(-6deg);
+}
+
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .layerTop,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .layerTop,
+:global(a:not([aria-disabled='true']):not([data-disabled]):hover) .layerTop,
+:global([data-icon-hover]:not([aria-disabled='true']):not([data-disabled]):hover) .layerTop {
+  transform: translateY(-2.6px);
+}
+
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .layerBottom,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .layerBottom,
+:global(a:not([aria-disabled='true']):not([data-disabled]):hover) .layerBottom,
+:global([data-icon-hover]:not([aria-disabled='true']):not([data-disabled]):hover) .layerBottom {
+  transform: translateY(2.2px);
+}
+
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .packageBody,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .packageBody,
+:global(a:not([aria-disabled='true']):not([data-disabled]):hover) .packageBody,
+:global([data-icon-hover]:not([aria-disabled='true']):not([data-disabled]):hover) .packageBody {
+  transform: translateY(-2.4px) rotate(-8deg) scale(1.05);
+}
+
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .bellBody,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .bellBody,
+:global(a:not([aria-disabled='true']):not([data-disabled]):hover) .bellBody,
+:global([data-icon-hover]:not([aria-disabled='true']):not([data-disabled]):hover) .bellBody {
+  animation: bellSwing 580ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .bellArcLeft,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .bellArcLeft,
+:global(a:not([aria-disabled='true']):not([data-disabled]):hover) .bellArcLeft,
+:global([data-icon-hover]:not([aria-disabled='true']):not([data-disabled]):hover) .bellArcLeft {
+  transform: translate(-1.6px, -0.8px) scale(1.15);
+}
+
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .bellArcRight,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .bellArcRight,
+:global(a:not([aria-disabled='true']):not([data-disabled]):hover) .bellArcRight,
+:global([data-icon-hover]:not([aria-disabled='true']):not([data-disabled]):hover) .bellArcRight {
+  transform: translate(1.6px, -0.8px) scale(1.15);
+}
+
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .scrollBody,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .scrollBody,
+:global(a:not([aria-disabled='true']):not([data-disabled]):hover) .scrollBody,
+:global([data-icon-hover]:not([aria-disabled='true']):not([data-disabled]):hover) .scrollBody {
+  transform: rotate(-5deg);
+}
+
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .lineSlideA,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .lineSlideA,
+:global(a:not([aria-disabled='true']):not([data-disabled]):hover) .lineSlideA,
+:global([data-icon-hover]:not([aria-disabled='true']):not([data-disabled]):hover) .lineSlideA {
+  transform: translateX(2.2px);
+}
+
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .lineSlideB,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .lineSlideB,
+:global(a:not([aria-disabled='true']):not([data-disabled]):hover) .lineSlideB,
+:global([data-icon-hover]:not([aria-disabled='true']):not([data-disabled]):hover) .lineSlideB {
+  transform: translateX(2.8px);
+  transition-delay: 45ms;
+}
+
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .userSecondary,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .userSecondary,
+:global(a:not([aria-disabled='true']):not([data-disabled]):hover) .userSecondary,
+:global([data-icon-hover]:not([aria-disabled='true']):not([data-disabled]):hover) .userSecondary {
+  transform: translateX(2.4px);
+}
+
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .userPrimary,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .userPrimary,
+:global(a:not([aria-disabled='true']):not([data-disabled]):hover) .userPrimary,
+:global([data-icon-hover]:not([aria-disabled='true']):not([data-disabled]):hover) .userPrimary {
+  transform: translateY(-1.6px);
+}
+
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .profileHead,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .profileHead,
+:global(a:not([aria-disabled='true']):not([data-disabled]):hover) .profileHead,
+:global([data-icon-hover]:not([aria-disabled='true']):not([data-disabled]):hover) .profileHead {
+  transform: translateY(-2.2px) scale(1.08);
+}
+
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .stackFront,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .stackFront,
+:global([data-icon-hover]:not([aria-disabled='true']):not([data-disabled]):hover) .stackFront,
+:global([data-icon-hover]:not([aria-disabled='true']):not([data-disabled]):focus-visible) .stackFront {
+  transform: translate(2.6px, -2.6px) rotate(8deg);
+}
+
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .stackBack,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .stackBack,
+:global([data-icon-hover]:not([aria-disabled='true']):not([data-disabled]):hover) .stackBack,
+:global([data-icon-hover]:not([aria-disabled='true']):not([data-disabled]):focus-visible) .stackBack {
+  transform: translate(-2px, 2px) rotate(-8deg);
+}
+
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .clockMinute,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .clockMinute,
+:global([data-icon-hover]:not([aria-disabled='true']):not([data-disabled]):hover) .clockMinute,
+:global([data-icon-hover]:not([aria-disabled='true']):not([data-disabled]):focus-visible) .clockMinute,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .calClockMinute,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .calClockMinute {
+  transform: rotate(360deg);
+}
+
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .clockHour,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .clockHour,
+:global([data-icon-hover]:not([aria-disabled='true']):not([data-disabled]):hover) .clockHour,
+:global([data-icon-hover]:not([aria-disabled='true']):not([data-disabled]):focus-visible) .clockHour,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .calClockHour,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .calClockHour {
+  transform: rotate(60deg);
+}
+
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .tagFront,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .tagFront,
+:global([data-icon-hover]:not([aria-disabled='true']):not([data-disabled]):hover) .tagFront,
+:global([data-icon-hover]:not([aria-disabled='true']):not([data-disabled]):focus-visible) .tagFront {
+  animation: tagSwing 620ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .tagBack,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .tagBack,
+:global([data-icon-hover]:not([aria-disabled='true']):not([data-disabled]):hover) .tagBack,
+:global([data-icon-hover]:not([aria-disabled='true']):not([data-disabled]):focus-visible) .tagBack {
+  transform: translate(2.6px, 0.8px) rotate(12deg);
+}
+
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .braceLeft,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .braceLeft,
+:global([data-icon-hover]:not([aria-disabled='true']):not([data-disabled]):hover) .braceLeft,
+:global([data-icon-hover]:not([aria-disabled='true']):not([data-disabled]):focus-visible) .braceLeft {
+  transform: translateX(-3px) scaleY(1.08);
+}
+
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .braceRight,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .braceRight,
+:global([data-icon-hover]:not([aria-disabled='true']):not([data-disabled]):hover) .braceRight,
+:global([data-icon-hover]:not([aria-disabled='true']):not([data-disabled]):focus-visible) .braceRight {
+  transform: translateX(3px) scaleY(1.08);
+}
+
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .nudgeUp,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .nudgeUp,
+:global([role='menuitem']:not([data-disabled]):hover) .nudgeUp,
+:global([role='menuitem']:not([data-disabled])[data-highlighted]) .nudgeUp,
+:global(a:not([aria-disabled='true']):not([data-disabled]):hover) .nudgeUp {
+  transform: translateY(-2.8px);
+}
+
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .nudgeDown,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .nudgeDown,
+:global([role='menuitem']:not([data-disabled]):hover) .nudgeDown,
+:global([role='menuitem']:not([data-disabled])[data-highlighted]) .nudgeDown,
+:global(a:not([aria-disabled='true']):not([data-disabled]):hover) .nudgeDown {
+  transform: translateY(3px);
+}
+
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .nudgeLeft,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .nudgeLeft {
+  transform: translateX(-2.8px);
+}
+
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .nudgeRight,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .nudgeRight {
+  transform: translateX(2.8px);
+}
+
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .panelNudgeLeft,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .panelNudgeLeft {
+  transform: translateX(-1.5px);
+}
+
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .panelNudgeRight,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .panelNudgeRight {
+  transform: translateX(1.5px);
+}
+
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .diagOutTR,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .diagOutTR,
+:global(a:not([aria-disabled='true']):not([data-disabled]):hover) .diagOutTR {
+  transform: translate(2.6px, -2.6px);
+}
+
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .diagOutBL,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .diagOutBL,
+:global(a:not([aria-disabled='true']):not([data-disabled]):hover) .diagOutBL {
+  transform: translate(-2.6px, 2.6px);
+}
+
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .diagInTR,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .diagInTR {
+  transform: translate(-2.2px, 2.2px);
+}
+
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .diagInBL,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .diagInBL {
+  transform: translate(2.2px, -2.2px);
+}
+
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .plugIn,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .plugIn {
+  transform: translate(1.8px, -1.8px);
+}
+
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .zapBolt,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .zapBolt {
+  transform: translate(1.4px, -1.6px) scale(1.18);
+}
+
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .eyeBlink,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .eyeBlink,
+:global([role='menuitem']:not([data-disabled]):hover) .eyeBlink,
+:global([role='menuitem']:not([data-disabled])[data-highlighted]) .eyeBlink {
+  animation: eyeBlink 420ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .saveClick,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .saveClick,
+:global([role='menuitem']:not([data-disabled]):hover) .saveClick,
+:global([role='menuitem']:not([data-disabled])[data-highlighted]) .saveClick {
+  animation: savePress 440ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .stopPress,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .stopPress {
+  transform: scale(0.8);
+}
+
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .trashLid,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .trashLid,
+:global([role='menuitem']:not([data-disabled]):hover) .trashLid,
+:global([role='menuitem']:not([data-disabled])[data-highlighted]) .trashLid {
+  transform: rotate(-28deg) translateY(-1.8px);
+}
+
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .pencilBody,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .pencilBody,
+:global([role='menuitem']:not([data-disabled]):hover) .pencilBody,
+:global([role='menuitem']:not([data-disabled])[data-highlighted]) .pencilBody {
+  animation: pencilWrite 520ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .copyFront,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .copyFront,
+:global([role='menuitem']:not([data-disabled]):hover) .copyFront,
+:global([role='menuitem']:not([data-disabled])[data-highlighted]) .copyFront {
+  transform: translate(2.4px, -2.4px);
+}
+
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .sparkleMain,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .sparkleMain {
+  transform: rotate(28deg) scale(1.12);
+}
+
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .sparkleTop,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .sparkleTop,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .sparkleBottom,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .sparkleBottom {
+  transform: scale(1.38) rotate(45deg);
+}
+
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .lockShackle,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .lockShackle {
+  transform: translateY(-1.6px) rotate(12deg);
+}
+
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .globeSpin,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .globeSpin {
+  transform: rotate(36deg);
+}
+
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .dotA,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .dotA {
+  animation: dotBounce 420ms ease;
+}
+
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .dotB,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .dotB {
+  animation: dotBounce 420ms ease 75ms;
+}
+
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .dotC,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .dotC {
+  animation: dotBounce 420ms ease 150ms;
+}
+
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .activityLine,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .activityLine,
+:global([role='menuitem']:not([data-disabled]):hover) .activityLine,
+:global([role='menuitem']:not([data-disabled])[data-highlighted]) .activityLine {
+  animation: pathDraw 600ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .dagLine,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .dagLine,
+:global([role='menuitem']:not([data-disabled]):hover) .dagLine,
+:global([role='menuitem']:not([data-disabled])[data-highlighted]) .dagLine {
+  animation: pathDraw 560ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .dagNodeLeft,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .dagNodeLeft,
+:global([role='menuitem']:not([data-disabled]):hover) .dagNodeLeft,
+:global([role='menuitem']:not([data-disabled])[data-highlighted]) .dagNodeLeft {
+  transform: translateX(-1.8px);
+}
+
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .dagNodeTop,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .dagNodeTop,
+:global([role='menuitem']:not([data-disabled]):hover) .dagNodeTop,
+:global([role='menuitem']:not([data-disabled])[data-highlighted]) .dagNodeTop {
+  transform: translate(1.8px, -1.6px);
+}
+
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .dagNodeBottom,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .dagNodeBottom,
+:global([role='menuitem']:not([data-disabled]):hover) .dagNodeBottom,
+:global([role='menuitem']:not([data-disabled])[data-highlighted]) .dagNodeBottom {
+  transform: translate(1.8px, 1.6px);
+}
+
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .terminalPrompt,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .terminalPrompt,
+:global(a:not([aria-disabled='true']):not([data-disabled]):hover) .terminalPrompt,
+:global([data-icon-hover]:not([aria-disabled='true']):not([data-disabled]):hover) .terminalPrompt,
+:global([role='menuitem']:not([data-disabled]):hover) .terminalPrompt,
+:global([role='menuitem']:not([data-disabled])[data-highlighted]) .terminalPrompt {
+  transform: translateX(1.2px);
+}
+
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .terminalCursor,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .terminalCursor,
+:global(a:not([aria-disabled='true']):not([data-disabled]):hover) .terminalCursor,
+:global([data-icon-hover]:not([aria-disabled='true']):not([data-disabled]):hover) .terminalCursor,
+:global([role='menuitem']:not([data-disabled]):hover) .terminalCursor,
+:global([role='menuitem']:not([data-disabled])[data-highlighted]) .terminalCursor {
+  animation: terminalCursorBlink 720ms ease-in-out infinite;
+}
+
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .panelBottomArrow,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .panelBottomArrow,
+:global(a:not([aria-disabled='true']):not([data-disabled]):hover) .panelBottomArrow,
+:global([data-icon-hover]:not([aria-disabled='true']):not([data-disabled]):hover) .panelBottomArrow {
+  transform: translateY(-1.2px);
+}
+
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .puzzleBody,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .puzzleBody,
+:global(a:not([aria-disabled='true']):not([data-disabled]):hover) .puzzleBody,
+:global([data-icon-hover]:not([aria-disabled='true']):not([data-disabled]):hover) .puzzleBody,
+:global([role='menuitem']:not([data-disabled]):hover) .puzzleBody,
+:global([role='menuitem']:not([data-disabled])[data-highlighted]) .puzzleBody {
+  transform: rotate(10deg) scale(1.05);
+}
+
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .scanCorners,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .scanCorners,
+:global(a:not([aria-disabled='true']):not([data-disabled]):hover) .scanCorners,
+:global([data-icon-hover]:not([aria-disabled='true']):not([data-disabled]):hover) .scanCorners {
+  transform: scale(1.08);
+}
+
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .scanLens,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .scanLens,
+:global(a:not([aria-disabled='true']):not([data-disabled]):hover) .scanLens,
+:global([data-icon-hover]:not([aria-disabled='true']):not([data-disabled]):hover) .scanLens {
+  transform: translate(1.4px, 1.4px) scale(1.08);
+}
+
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .keyBody,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .keyBody,
+:global(a:not([aria-disabled='true']):not([data-disabled]):hover) .keyBody,
+:global([data-icon-hover]:not([aria-disabled='true']):not([data-disabled]):hover) .keyBody {
+  transform: rotate(-18deg);
+}
+
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .serverTop,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .serverTop,
+:global(a:not([aria-disabled='true']):not([data-disabled]):hover) .serverTop,
+:global([data-icon-hover]:not([aria-disabled='true']):not([data-disabled]):hover) .serverTop {
+  transform: translateX(-1.6px);
+}
+
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .serverBottom,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .serverBottom,
+:global(a:not([aria-disabled='true']):not([data-disabled]):hover) .serverBottom,
+:global([data-icon-hover]:not([aria-disabled='true']):not([data-disabled]):hover) .serverBottom {
+  transform: translateX(1.6px);
+}
+
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .arrowUpCircleArrow,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .arrowUpCircleArrow,
+:global(a:not([aria-disabled='true']):not([data-disabled]):hover) .arrowUpCircleArrow,
+:global([data-icon-hover]:not([aria-disabled='true']):not([data-disabled]):hover) .arrowUpCircleArrow,
+:global([role='menuitem']:not([data-disabled]):hover) .arrowUpCircleArrow,
+:global([role='menuitem']:not([data-disabled])[data-highlighted]) .arrowUpCircleArrow {
+  transform: translateY(-1.5px);
+}
+
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .sliderHandleA,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .sliderHandleA,
+:global([role='menuitem']:not([data-disabled]):hover) .sliderHandleA,
+:global([role='menuitem']:not([data-disabled])[data-highlighted]) .sliderHandleA {
+  transform: translateX(-2.2px);
+}
+
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .sliderHandleB,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .sliderHandleB,
+:global([role='menuitem']:not([data-disabled]):hover) .sliderHandleB,
+:global([role='menuitem']:not([data-disabled])[data-highlighted]) .sliderHandleB {
+  transform: translateX(2.2px);
+}
+
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .sliderHandleC,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .sliderHandleC,
+:global([role='menuitem']:not([data-disabled]):hover) .sliderHandleC,
+:global([role='menuitem']:not([data-disabled])[data-highlighted]) .sliderHandleC {
+  transform: translateX(-2.2px);
+}
+
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .arrowUpRightMove,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .arrowUpRightMove,
+:global(a:not([aria-disabled='true']):not([data-disabled]):hover) .arrowUpRightMove,
+:global([data-icon-hover]:not([aria-disabled='true']):not([data-disabled]):hover) .arrowUpRightMove,
+:global([role='menuitem']:not([data-disabled]):hover) .arrowUpRightMove,
+:global([role='menuitem']:not([data-disabled])[data-highlighted]) .arrowUpRightMove {
+  transform: translate(2.4px, -2.4px);
+}
+
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .logoutArrow,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .logoutArrow,
+:global(a:not([aria-disabled='true']):not([data-disabled]):hover) .logoutArrow,
+:global([data-icon-hover]:not([aria-disabled='true']):not([data-disabled]):hover) .logoutArrow,
+:global([role='menuitem']:not([data-disabled]):hover) .logoutArrow,
+:global([role='menuitem']:not([data-disabled])[data-highlighted]) .logoutArrow {
+  transform: translateX(2.6px);
+}
+
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .viewTile,
+:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .viewTile,
+:global(a:not([aria-disabled='true']):not([data-disabled]):hover) .viewTile,
+:global([data-icon-hover]:not([aria-disabled='true']):not([data-disabled]):hover) .viewTile,
+:global([role='menuitem']:not([data-disabled]):hover) .viewTile,
+:global([role='menuitem']:not([data-disabled])[data-highlighted]) .viewTile {
+  transform: scale(1.08);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .svg * {
+    transition: none !important;
+    animation: none !important;
+    transform: none !important;
+  }
+}

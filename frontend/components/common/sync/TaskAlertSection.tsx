@@ -19,7 +19,8 @@
 
 import {useCallback, useEffect, useState} from 'react';
 import {useTranslations} from 'next-intl';
-import {BellRing, HelpCircle} from 'lucide-react';
+import {CircleHelp} from 'lucide-react';
+import {AnimatedBellRingIcon as BellRing} from '@/components/icons/animated';
 import {toast} from '@/lib/toast';
 import {Badge} from '@/components/ui/badge';
 import {Button} from '@/components/ui/button';
@@ -39,11 +40,6 @@ import type {SyncTaskAlertConfig, SyncTaskAlertRequest} from '@/lib/services/syn
 import {TaskAlertForm} from './TaskAlertForm';
 import {summarizeTaskAlert} from './task-alert-utils';
 
-/**
- * 编辑任务告警配置的弹窗：任务侧栏和策略中心共用，保存走任务告警接口。
- * Dialog for editing a task's alert config, shared by the task sidebar and the policy center; it saves through the
- * task alert API.
- */
 export function TaskAlertDialog({
   open,
   taskId,
@@ -92,7 +88,7 @@ export function TaskAlertDialog({
       onSaved(cleared);
       onOpenChange(false);
     } catch (error) {
-      // confirm-morph 已在原地展示错误态，不再弹 toast。confirm-morph already surfaces the error face; no toast needed.
+
       throw error instanceof Error ? error : new Error(String(error));
     } finally {
       setSaving(false);
@@ -132,11 +128,6 @@ export function TaskAlertDialog({
   );
 }
 
-/**
- * 任务设置侧栏里的"告警"分组：未配置时只显示一行和"配置"按钮；已配置时显示摘要，点击后在弹窗里编辑。
- * The "Alerts" group in the task settings sidebar: one line plus a Configure button when nothing is configured, a
- * summary otherwise; editing happens in a dialog.
- */
 export function TaskAlertSection({
   taskId,
   taskName,
@@ -168,8 +159,7 @@ export function TaskAlertSection({
       setConfig(loaded);
       setChannels(channelData.channels ?? []);
     } catch (error) {
-      // api-client 把 HTTP 状态放在 error.status 上；503 表示告警模块没有启用。
-      // api-client puts the HTTP status on error.status; 503 means the alert module is not enabled.
+
       const status = (error as {status?: number})?.status;
       setConfig(null);
       setUnavailable(status === 503);
@@ -199,7 +189,7 @@ export function TaskAlertSection({
         <Label className='text-[11px] text-muted-foreground'>{t('sectionTitle')}</Label>
         <Tooltip>
           <TooltipTrigger asChild>
-            <HelpCircle className='size-3 cursor-help text-muted-foreground/70' />
+            <CircleHelp className='size-3.5 cursor-help text-muted-foreground/70' />
           </TooltipTrigger>
           <TooltipContent side='top' className='max-w-[260px] text-xs'>
             {t('sectionHint')}
@@ -212,9 +202,7 @@ export function TaskAlertSection({
         <p className='text-xs text-muted-foreground'>{t('unavailable')}</p>
       ) : (
         <div className='flex min-w-0 items-center gap-2 rounded-md border border-border/50 bg-background/60 px-2 py-1.5'>
-          {/* w-0 + flex-1：摘要不参与撑宽，侧栏的 ScrollArea 会按内容最小宽度撑开，长摘要会把整张卡片挤出可视区。 */}
-          {/* w-0 + flex-1: the summary must not widen the row; the sidebar ScrollArea grows to the min-content width, so a
-              long summary would push the whole card out of view. */}
+
           <div className='w-0 min-w-0 flex-1'>
             {summary ? (
               <Tooltip>

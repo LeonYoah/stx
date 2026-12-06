@@ -19,7 +19,7 @@
 
 import {useEffect, useMemo, useRef, useState} from 'react';
 import {useTranslations} from 'next-intl';
-import {CheckCircle2, ChevronRight} from 'lucide-react';
+import {CircleCheck, ChevronRight} from 'lucide-react';
 import {Input} from '@/components/arc/input/input';
 import {Select} from '@/components/arc/select/select';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
@@ -201,7 +201,7 @@ export function K8sImagePullSecretField({
         data-testid={`${testIdPrefix}-sa-detected`}
       >
         <div className='flex min-w-0 items-center gap-1.5 text-emerald-700 dark:text-emerald-300'>
-          <CheckCircle2 className='size-3.5 shrink-0' aria-hidden />
+          <CircleCheck className='size-3.5 shrink-0' aria-hidden />
           <span className='truncate'>
             {t('cluster.k8s.pullSecretSaDetected', {
               sa: effectiveSA,

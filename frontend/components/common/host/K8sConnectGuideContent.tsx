@@ -19,14 +19,8 @@
 
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {useTranslations} from 'next-intl';
-import {
-  AlertTriangle,
-  Check,
-  Cloud,
-  RefreshCw,
-  Wrench,
-  X,
-} from 'lucide-react';
+import {Check, Cloud, TriangleAlert, Wrench} from 'lucide-react';
+import {AnimatedRefreshCwIcon as RefreshCw, AnimatedXIcon as X} from '@/components/icons/animated';
 import {Badge} from '@/components/ui/badge';
 import {Button} from '@/components/arc/button/button';
 import {CollapsiblePanel} from '@/components/common/layout';
@@ -460,9 +454,9 @@ export function K8sConnectGuideContent({
                     }
                   >
                     {result.permission_mode === 'insufficient' ? (
-                      <AlertTriangle className='size-3' aria-hidden />
+                      <TriangleAlert className='size-3.5' aria-hidden />
                     ) : (
-                      <Check className='size-3' aria-hidden />
+                      <Check className='size-3.5' aria-hidden />
                     )}
                     <span>
                       {result.permission_mode === 'insufficient'
@@ -502,7 +496,7 @@ export function K8sConnectGuideContent({
                     </span>
                     {st === 'running' ? (
                       <RefreshCw
-                        className='size-3 shrink-0 animate-spin text-primary'
+                        className='size-3.5 shrink-0 animate-spin text-primary'
                         aria-label={t('host.k8sGuide.stageRunning')}
                       />
                     ) : st === 'ok' ? (
@@ -570,7 +564,7 @@ export function K8sConnectGuideContent({
             ) : !isBusy && result?.permission_mode === 'insufficient' ? (
               <div className='space-y-3'>
                 <div className='flex items-start gap-2 rounded-md bg-rose-500/10 px-3 py-2.5 text-xs'>
-                  <AlertTriangle
+                  <TriangleAlert
                     className='mt-0.5 size-4 shrink-0 text-rose-600'
                     aria-hidden
                   />

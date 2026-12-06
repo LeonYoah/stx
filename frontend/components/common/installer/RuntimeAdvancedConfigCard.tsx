@@ -25,13 +25,11 @@ import {Select} from '@/components/arc/select/select';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import {HelpPopover, NeutralChip} from '@/components/common/layout';
 import {HelpHint} from '@/components/common/HelpHint';
+import {ChevronDown, ChevronRight, Cpu} from 'lucide-react';
 import {
-  Settings2,
-  ChevronDown,
-  ChevronRight,
-  Cpu,
-  Clock,
-} from 'lucide-react';
+  AnimatedClock3Icon as Clock3,
+  AnimatedSettingsIcon as Settings,
+} from '@/components/icons/animated';
 import {cn} from '@/lib/utils';
 import type {
   RuntimeEngineConfig,
@@ -265,7 +263,7 @@ export function RuntimeAdvancedConfigCard({
 
       <div className='space-y-3 pt-3 md:pt-0'>
         <div className='flex items-center gap-1.5 pb-1.5 border-b-[0.5px] border-border/80 text-xs font-semibold text-foreground/90'>
-          <Clock className='h-3.5 w-3.5 text-primary' />
+          <Clock3 className='h-3.5 w-3.5 text-primary' />
           <span>{t('installer.runtimeAdvanced.historySectionTitle')}</span>
         </div>
 
@@ -372,7 +370,7 @@ export function RuntimeAdvancedConfigCard({
         ) : (
           <ChevronRight className={compact ? 'h-3.5 w-3.5' : 'h-4 w-4'} />
         )}
-        <Settings2 className={compact ? 'h-3.5 w-3.5' : 'h-4 w-4'} />
+        <Settings className={compact ? 'h-3.5 w-3.5' : 'h-4 w-4'} />
         {t('installer.runtimeAdvanced.title')}
       </span>
       {!expanded && summaryParts.length > 0 && (

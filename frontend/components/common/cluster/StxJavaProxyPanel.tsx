@@ -19,16 +19,15 @@
 
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {useTranslations} from 'next-intl';
+import {CircleHelp, Cpu} from 'lucide-react';
 import {
-  Cpu,
-  FileText,
-  HelpCircle,
-  Play,
-  RefreshCw,
-  RotateCcw,
-  SlidersHorizontal,
-  Square,
-} from 'lucide-react';
+  AnimatedFileTextIcon as FileText,
+  AnimatedPlayIcon as Play,
+  AnimatedRefreshCwIcon as RefreshCw,
+  AnimatedRotateCcwIcon as RotateCcw,
+  AnimatedSlidersHorizontalIcon as SlidersHorizontal,
+  AnimatedSquareIcon as Square,
+} from '@/components/icons/animated';
 import {Button as ArcButton} from '@/components/arc/button/button';
 import {Checkbox as ArcCheckbox} from '@/components/arc/checkbox/checkbox';
 import {
@@ -306,7 +305,7 @@ export function StxJavaProxyPanel({
               className='text-muted-foreground/70 hover:text-foreground'
               aria-label={t('cluster.stxJavaProxy.description')}
             >
-              <HelpCircle className='size-3.5' />
+              <CircleHelp className='size-3.5' />
             </button>
           </Tooltip>
         </div>

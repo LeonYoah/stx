@@ -17,41 +17,18 @@
 
 'use client';
 
-/**
- * Copyright 2024 Apache Software Foundation
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
- */
-
 import {useEffect, useState} from 'react';
 import {useRouter, useSearchParams} from 'next/navigation';
 import {useTranslations} from 'next-intl';
 import {LiquidButton} from '@/components/animate-ui/buttons/liquid';
-import {CheckCircle2, AlertCircle} from 'lucide-react';
+import {CircleCheck, CircleAlert} from 'lucide-react';
 import services from '@/lib/services';
 import {cn} from '@/lib/utils';
-import {STXMark} from '@/components/icons/logo';
+import {STXMark} from '@/components/icons/brand';
 import {beginWelcomeSplashTransition} from '@/lib/welcome-splash';
 
-/**
- * 回调处理组件属性
- */
 export type CallbackHandlerProps = React.ComponentProps<'div'>;
 
-/**
- * OAuth回调处理组件
- * 处理OAuth登录回调，显示验证状态
- */
 export function CallbackHandler({className, ...props}: CallbackHandlerProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -62,9 +39,7 @@ export function CallbackHandler({className, ...props}: CallbackHandlerProps) {
   const [error, setError] = useState<string>('');
 
   useEffect(() => {
-    /**
-     * 处理OAuth回调
-     */
+
     const handleCallback = async () => {
       try {
         const state = searchParams.get('state');
@@ -88,9 +63,6 @@ export function CallbackHandler({className, ...props}: CallbackHandlerProps) {
 
         sessionStorage.removeItem('oauth_redirect_to');
 
-        // 成功提示停留片刻后淡入黑幕并预约开屏动画，再整页跳转。
-        // Hold the success state briefly, fade to black and arm the welcome
-        // splash, then navigate.
         setTimeout(() => {
           void beginWelcomeSplashTransition().then(() => {
             window.location.href = targetPath;
@@ -142,7 +114,7 @@ export function CallbackHandler({className, ...props}: CallbackHandlerProps) {
             )}
             {status === 'success' && (
               <div className='flex flex-col items-center gap-3'>
-                <CheckCircle2 className='h-8 w-8 text-green-500' />
+                <CircleCheck className='h-8 w-8 text-green-500' />
                 <h2 className='text-lg font-medium text-green-500'>
                   {t('success')}
                 </h2>
@@ -150,7 +122,7 @@ export function CallbackHandler({className, ...props}: CallbackHandlerProps) {
             )}
             {status === 'error' && (
               <div className='flex flex-col items-center gap-4 w-full max-w-sm'>
-                <AlertCircle className='h-8 w-8 text-destructive' />
+                <CircleAlert className='h-8 w-8 text-destructive' />
                 <div className='text-center space-y-3 w-full'>
                   <h2 className='text-md font-medium text-destructive'>
                     {t('failed')} ｜{error}

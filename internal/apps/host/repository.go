@@ -353,7 +353,7 @@ func (r *Repository) UpdateHeartbeatByAgentID(ctx context.Context, agentID strin
 		"memory_usage":   memoryUsage,
 		"disk_usage":     diskUsage,
 		"agent_status":   gorm.Expr("CASE WHEN agent_status = ? THEN ? ELSE agent_status END", AgentStatusOffline, AgentStatusInstalled),
-		"status":         gorm.Expr("CASE WHEN agent_status = ? THEN ? ELSE status END", AgentStatusOffline, HostStatusConnected),
+		"status":         gorm.Expr("CASE WHEN status = ? THEN ? ELSE status END", HostStatusOffline, HostStatusConnected),
 	}
 	if tz := strings.TrimSpace(timezone); tz != "" {
 		updates["timezone"] = tz

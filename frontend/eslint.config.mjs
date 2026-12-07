@@ -183,20 +183,174 @@ const hintCopyRestrictedSyntaxRules = [
   },
 ];
 
-const dateLocaleRestrictedSyntaxRules = [
-  {
-    selector:
-      "CallExpression[callee.type='MemberExpression'][callee.object.type='NewExpression'][callee.object.callee.name='Date'][callee.property.name=/^toLocale(?:Date|Time)?String$/]",
-    message:
-      '禁止直接调用 new Date(...).toLocale*String() 格式化时间：请统一使用 @/lib/timezone（formatDateTimeMinuteTz / formatDateTimeTz / formatDateTz / formatTimeTz）。',
+const isNewDateExpression = (node) =>
+  node &&
+  node.type === 'NewExpression' &&
+  node.callee &&
+  node.callee.type === 'Identifier' &&
+  node.callee.name === 'Date';
+
+const isDateTypeAnnotation = (typeAnnotation) => {
+  const inner =
+    typeAnnotation && typeAnnotation.type === 'TSTypeAnnotation'
+      ? typeAnnotation.typeAnnotation
+      : typeAnnotation;
+  if (!inner) {
+    return false;
+  }
+  if (
+    inner.type === 'TSTypeReference' &&
+    inner.typeName &&
+    inner.typeName.type === 'Identifier' &&
+    inner.typeName.name === 'Date'
+  ) {
+    return true;
+  }
+  if (inner.type === 'TSUnionType') {
+    return inner.types.some((item) => isDateTypeAnnotation(item));
+  }
+  return false;
+};
+
+const getStaticPropertyName = (member) => {
+  if (!member.computed && member.property.type === 'Identifier') {
+    return member.property.name;
+  }
+  if (
+    member.computed &&
+    member.property.type === 'Literal' &&
+    typeof member.property.value === 'string'
+  ) {
+    return member.property.value;
+  }
+  return null;
+};
+
+const unwrapExpression = (node) => {
+  let current = node;
+  while (
+    current &&
+    (current.type === 'TSNonNullExpression' ||
+      current.type === 'TSAsExpression' ||
+      current.type === 'ChainExpression')
+  ) {
+    current = current.expression;
+  }
+  return current;
+};
+
+const stxLocalPlugin = {
+  rules: {
+    'no-date-to-locale-string': {
+      meta: {
+        type: 'problem',
+        schema: [],
+      },
+      create(context) {
+        const scopes = [];
+        const pushScope = () => scopes.push(new Set());
+        const popScope = () => scopes.pop();
+        const markDate = (name) => {
+          if (scopes.length > 0) {
+            scopes[scopes.length - 1].add(name);
+          }
+        };
+        const isDateVar = (name) => {
+          for (let i = scopes.length - 1; i >= 0; i -= 1) {
+            if (scopes[i].has(name)) {
+              return true;
+            }
+          }
+          return false;
+        };
+        const registerParams = (params) => {
+          for (const param of params) {
+            const target =
+              param.type === 'AssignmentPattern' ? param.left : param;
+            if (
+              target.type === 'Identifier' &&
+              (isDateTypeAnnotation(target.typeAnnotation) ||
+                (param.type === 'AssignmentPattern' &&
+                  isNewDateExpression(unwrapExpression(param.right))))
+            ) {
+              markDate(target.name);
+            }
+          }
+        };
+        const enterFunction = (node) => {
+          pushScope();
+          registerParams(node.params || []);
+        };
+
+        return {
+          Program: pushScope,
+          'Program:exit': popScope,
+          BlockStatement: pushScope,
+          'BlockStatement:exit': popScope,
+          FunctionDeclaration: enterFunction,
+          'FunctionDeclaration:exit': popScope,
+          FunctionExpression: enterFunction,
+          'FunctionExpression:exit': popScope,
+          ArrowFunctionExpression: enterFunction,
+          'ArrowFunctionExpression:exit': popScope,
+          VariableDeclarator(node) {
+            if (node.id.type !== 'Identifier') {
+              return;
+            }
+            if (
+              isDateTypeAnnotation(node.id.typeAnnotation) ||
+              isNewDateExpression(unwrapExpression(node.init))
+            ) {
+              markDate(node.id.name);
+            }
+          },
+          AssignmentExpression(node) {
+            if (
+              node.left.type === 'Identifier' &&
+              isNewDateExpression(unwrapExpression(node.right))
+            ) {
+              markDate(node.left.name);
+            }
+          },
+          CallExpression(node) {
+            const callee = unwrapExpression(node.callee);
+            if (!callee || callee.type !== 'MemberExpression') {
+              return;
+            }
+            const propName = getStaticPropertyName(callee);
+            if (!propName) {
+              return;
+            }
+            if (
+              propName === 'toLocaleDateString' ||
+              propName === 'toLocaleTimeString'
+            ) {
+              context.report({
+                node,
+                message:
+                  '禁止直接调用 .toLocaleDateString() / .toLocaleTimeString() 格式化时间：请统一使用 @/lib/timezone（formatDateTz / formatTimeTz）。',
+              });
+              return;
+            }
+            if (propName === 'toLocaleString') {
+              const obj = unwrapExpression(callee.object);
+              if (
+                isNewDateExpression(obj) ||
+                (obj && obj.type === 'Identifier' && isDateVar(obj.name))
+              ) {
+                context.report({
+                  node,
+                  message:
+                    '禁止直接调用 Date.toLocaleString() 格式化时间：请统一使用 @/lib/timezone（formatDateTimeMinuteTz / formatDateTimeTz / formatDateTz / formatTimeTz）。',
+                });
+              }
+            }
+          },
+        };
+      },
+    },
   },
-  {
-    selector:
-      "CallExpression[callee.type='MemberExpression'][callee.property.name=/^toLocale(?:Date|Time)String$/]",
-    message:
-      '禁止直接调用 .toLocaleDateString() / .toLocaleTimeString() 格式化时间：请统一使用 @/lib/timezone（formatDateTz / formatTimeTz）。',
-  },
-];
+};
 
 const truncatedTitleRestrictedSyntaxRules = [
   {
@@ -316,8 +470,25 @@ const eslintConfig = [
         ...allAppRestrictedSyntaxRules,
         ...truncatedTitleRestrictedSyntaxRules,
         ...cursorNotAllowedRestrictedSyntaxRules,
-        ...dateLocaleRestrictedSyntaxRules,
       ],
+    },
+  },
+  {
+    files: [
+      'app/**/*.{ts,tsx}',
+      'components/common/**/*.{ts,tsx}',
+      'hooks/**/*.{ts,tsx}',
+      'lib/**/*.{ts,tsx}',
+    ],
+    ignores: [
+      'lib/timezone.ts',
+      '**/__tests__/**',
+      '**/*.test.ts',
+      '**/*.test.tsx',
+    ],
+    plugins: {stx: stxLocalPlugin},
+    rules: {
+      'stx/no-date-to-locale-string': 'error',
     },
   },
   {

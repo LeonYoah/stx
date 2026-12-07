@@ -37,6 +37,18 @@ EXCLUDE_DIRS = {"node_modules", ".next", "prototype", "e2e"}
 
 USE_TRANSLATIONS_RE = re.compile(r"(?:const|let)\s+(\w+)\s*=\s*useTranslations\(([^)]*)\)")
 TRANSLATION_CALL_RE = re.compile(r"(\w+)\(\s*['\"`]([^'\"`]+)['\"`]\s*(?:,\s*(?:\{[^}]*\})?\s*)?\)")
+DYNAMIC_MAP_TRANSLATION_RE = re.compile(r"(\w+)\(\s*(\w+)\s*\[[^\]]+\]\s*\)")
+LOCAL_VAR_DECL_RE = re.compile(r"\b(?:export\s+)?(?:const|let|var)\s+(\w+)(?:\s*:\s*[^=]+?)?\s*=\s*")
+LOCAL_FUNC_DECL_RE = re.compile(r"\b(?:export\s+)?function\s+(\w+)\s*\([^)]*\)(?:\s*:\s*[^{]+?)?\s*\{")
+IMPORT_SPEC_RE = re.compile(r"import\s+\{([^}]+)\}\s+from\s+['\"](\.[^'\"]+)['\"]")
+OBJECT_STRING_VALUE_RE = re.compile(r":\s*['\"]([^'\"\\]+)['\"]")
+IDENT_RE = re.compile(r"\b([A-Za-z_]\w*)\b")
+JS_KEYWORDS = {
+    "return", "if", "else", "switch", "case", "default", "null", "undefined",
+    "true", "false", "const", "let", "var", "function", "new", "typeof", "void",
+    "in", "of", "for", "while", "do", "break", "continue", "try", "catch", "finally",
+    "throw", "async", "await", "useMemo", "useCallback", "Boolean", "String", "Number",
+}
 HELP_HINT_COPY_LIMIT = 35
 
 
@@ -138,20 +150,262 @@ HINT_COPY_TARGETS = (
 )
 
 
-def scan_help_hint_copy(path: Path, frontend_dir: Path = FRONTEND, zh_strings=None):
+def read_balanced_block(source: str, start: int, open_ch: str, close_ch: str):
+    if start >= len(source) or source[start] != open_ch:
+        return None
+    i = start + 1
+    depth = 1
+    quote = None
+    while i < len(source):
+        ch = source[i]
+        if quote:
+            if ch == "\\":
+                i += 2
+                continue
+            if ch == quote:
+                quote = None
+        elif ch in ("'", '"', "`"):
+            quote = ch
+        elif ch == open_ch:
+            depth += 1
+        elif ch == close_ch:
+            depth -= 1
+            if depth == 0:
+                return source[start : i + 1]
+        i += 1
+    return None
+
+
+def read_statement_rhs(source: str, start: int):
+    i = start
+    paren = 0
+    brace = 0
+    bracket = 0
+    quote = None
+    while i < len(source):
+        ch = source[i]
+        if quote:
+            if ch == "\\":
+                i += 2
+                continue
+            if ch == quote:
+                quote = None
+        elif ch in ("'", '"', "`"):
+            quote = ch
+        elif ch == "(":
+            paren += 1
+        elif ch == ")" and paren > 0:
+            paren -= 1
+        elif ch == "{":
+            brace += 1
+        elif ch == "}" and brace > 0:
+            brace -= 1
+        elif ch == "[":
+            bracket += 1
+        elif ch == "]" and bracket > 0:
+            bracket -= 1
+        elif ch == ";" and paren == 0 and brace == 0 and bracket == 0:
+            return source[start:i]
+        i += 1
+    return source[start:]
+
+
+def extract_local_bindings(source: str):
+    bindings = {}
+    for match in LOCAL_VAR_DECL_RE.finditer(source):
+        name = match.group(1)
+        if name not in bindings:
+            bindings[name] = read_statement_rhs(source, match.end())
+    for match in LOCAL_FUNC_DECL_RE.finditer(source):
+        name = match.group(1)
+        block = read_balanced_block(source, match.end() - 1, "{", "}")
+        if block and name not in bindings:
+            bindings[name] = block
+    return bindings
+
+
+def resolve_relative_import(base_path: Path, rel_spec: str):
+    target = (base_path.parent / rel_spec).resolve()
+    candidates = [
+        target,
+        target.with_suffix(".ts"),
+        target.with_suffix(".tsx"),
+        target / "index.ts",
+        target / "index.tsx",
+    ]
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def extract_imported_bindings(path: Path, source: str):
+    imported = {}
+    for names_raw, rel_spec in IMPORT_SPEC_RE.findall(source):
+        target = resolve_relative_import(path, rel_spec)
+        if not target:
+            continue
+        try:
+            target_source = target.read_text(encoding="utf-8")
+        except (UnicodeDecodeError, OSError):
+            continue
+        target_bindings = extract_local_bindings(target_source)
+        for item in names_raw.split(","):
+            cleaned = item.strip()
+            if not cleaned or cleaned.startswith("type "):
+                continue
+            parts = cleaned.split(" as ")
+            orig = parts[0].strip()
+            alias = parts[1].strip() if len(parts) > 1 else orig
+            if orig in target_bindings:
+                imported[alias] = target_bindings[orig]
+    return imported
+
+
+COMPONENT_DECL_RE = re.compile(
+    r"\b(?:export\s+)?(?:function\s+([A-Z]\w*)\s*\(|const\s+([A-Z]\w*)\s*=)"
+)
+
+
+def enclosing_component_name(source: str, pos: int):
+    last_name = None
+    for match in COMPONENT_DECL_RE.finditer(source, 0, pos):
+        name = match.group(1) or match.group(2)
+        if name:
+            last_name = name
+    return last_name
+
+
+def collect_component_prop_expressions(paths):
+    prop_map = {}
+    comp_tag_re = re.compile(r"<([A-Z]\w*)\b")
+    for path in paths:
+        try:
+            source = path.read_text(encoding="utf-8")
+        except (UnicodeDecodeError, OSError):
+            continue
+        for name in sorted(set(comp_tag_re.findall(source))):
+            for _, tag in iter_jsx_opening_tags(source, name):
+                for prop_match in re.finditer(r"\b(\w+)\s*=\s*\{", tag):
+                    prop_name = prop_match.group(1)
+                    expr = extract_jsx_expression(tag, prop_name)
+                    if expr:
+                        prop_map.setdefault((name, prop_name), []).append((path, expr))
+    return prop_map
+
+
+def resolve_translation_keys(
+    path: Path,
+    source: str,
+    expression: str,
+    tag_start: int,
+    component_props=None,
+    file_cache=None,
+    visited=None,
+    depth: int = 0,
+):
+    if depth > 4:
+        return []
+    if visited is None:
+        visited = set()
+    if file_cache is None:
+        file_cache = {}
+    cache_key = str(path)
+    if cache_key not in file_cache:
+        file_cache[cache_key] = (
+            translation_namespaces(source),
+            extract_local_bindings(source),
+            extract_imported_bindings(path, source),
+        )
+    namespaces, bindings, imported = file_cache[cache_key]
+    keys = []
+
+    for var, key in TRANSLATION_CALL_RE.findall(expression):
+        if var in namespaces:
+            namespace = namespaces[var]
+            keys.append(f"{namespace}.{key}" if namespace else key)
+
+    for var, map_name in DYNAMIC_MAP_TRANSLATION_RE.findall(expression):
+        if var not in namespaces:
+            continue
+        map_rhs = bindings.get(map_name) or imported.get(map_name)
+        if not map_rhs:
+            continue
+        namespace = namespaces[var]
+        for key in OBJECT_STRING_VALUE_RE.findall(map_rhs):
+            keys.append(f"{namespace}.{key}" if namespace else key)
+
+    comp_name = enclosing_component_name(source, tag_start) if component_props else None
+    for ident in IDENT_RE.findall(expression):
+        if ident in JS_KEYWORDS or ident in namespaces:
+            continue
+        visit_token = (cache_key, ident)
+        if visit_token in visited:
+            continue
+        if ident in bindings:
+            visited.add(visit_token)
+            keys.extend(
+                resolve_translation_keys(
+                    path,
+                    source,
+                    bindings[ident],
+                    tag_start,
+                    component_props=component_props,
+                    file_cache=file_cache,
+                    visited=visited,
+                    depth=depth + 1,
+                )
+            )
+        elif comp_name and (comp_name, ident) in component_props:
+            visited.add(visit_token)
+            for parent_path, parent_expr in component_props[(comp_name, ident)]:
+                parent_token = (str(parent_path), comp_name, ident, parent_expr)
+                if parent_token in visited:
+                    continue
+                visited.add(parent_token)
+                try:
+                    parent_source = parent_path.read_text(encoding="utf-8")
+                except (UnicodeDecodeError, OSError):
+                    continue
+                keys.extend(
+                    resolve_translation_keys(
+                        parent_path,
+                        parent_source,
+                        parent_expr,
+                        len(parent_source),
+                        component_props=component_props,
+                        file_cache=file_cache,
+                        visited=visited,
+                        depth=depth + 1,
+                    )
+                )
+
+    return list(dict.fromkeys(keys))
+
+
+def scan_help_hint_copy(
+    path: Path,
+    frontend_dir: Path = FRONTEND,
+    zh_strings=None,
+    en_strings=None,
+    component_props=None,
+    file_cache=None,
+):
     if zh_strings is None:
         zh_strings = load_locale_strings(LOCALES_DIR / "zh.json")
+    if en_strings is None:
+        en_strings = load_locale_strings(LOCALES_DIR / "en.json")
     rel = (
         path.relative_to(frontend_dir).as_posix()
         if path.is_relative_to(frontend_dir)
         else path.name
     )
     violations = []
+    seen = set()
     try:
         source = path.read_text(encoding="utf-8")
     except (UnicodeDecodeError, OSError):
         return violations
-    namespaces = translation_namespaces(source)
     for tag_name, prop_name, multiline_rule, long_rule in HINT_COPY_TARGETS:
         for tag_start, tag in iter_jsx_opening_tags(source, tag_name):
             line_end = source.find("\n", tag_start)
@@ -164,18 +418,33 @@ def scan_help_hint_copy(path: Path, frontend_dir: Path = FRONTEND, zh_strings=No
             if not expression:
                 continue
             lineno = source.count("\n", 0, tag_start) + 1
-            for var, key in TRANSLATION_CALL_RE.findall(expression):
-                if var not in namespaces:
-                    continue
-                namespace = namespaces[var]
-                full_key = f"{namespace}.{key}" if namespace else key
-                value = zh_strings.get(full_key)
-                if not value:
-                    continue
-                if "\n" in value:
-                    violations.append((rel, lineno, multiline_rule, full_key))
-                if len(value) > HELP_HINT_COPY_LIMIT:
-                    violations.append((rel, lineno, long_rule, f"{full_key}: {len(value)} chars"))
+            resolved_keys = resolve_translation_keys(
+                path,
+                source,
+                expression,
+                tag_start,
+                component_props=component_props,
+                file_cache=file_cache,
+            )
+            for full_key in resolved_keys:
+                zh_val = zh_strings.get(full_key)
+                if zh_val:
+                    if "\n" in zh_val:
+                        item = (rel, lineno, multiline_rule, full_key)
+                        if item not in seen:
+                            seen.add(item)
+                            violations.append(item)
+                    if len(zh_val) > HELP_HINT_COPY_LIMIT:
+                        item = (rel, lineno, long_rule, f"{full_key}: {len(zh_val)} chars")
+                        if item not in seen:
+                            seen.add(item)
+                            violations.append(item)
+                en_val = en_strings.get(full_key)
+                if en_val and "\n" in en_val:
+                    item = (rel, lineno, multiline_rule, f"{full_key} (en)")
+                    if item not in seen:
+                        seen.add(item)
+                        violations.append(item)
     return violations
 
 
@@ -255,9 +524,21 @@ def scan_file(path: Path, frontend_dir: Path = FRONTEND):
 def main():
     all_violations = []
     zh_strings = load_locale_strings(LOCALES_DIR / "zh.json")
-    for path in iter_frontend_files():
+    en_strings = load_locale_strings(LOCALES_DIR / "en.json")
+    paths = list(iter_frontend_files())
+    component_props = collect_component_prop_expressions(paths)
+    file_cache = {}
+    for path in paths:
         all_violations.extend(scan_file(path))
-        all_violations.extend(scan_help_hint_copy(path, zh_strings=zh_strings))
+        all_violations.extend(
+            scan_help_hint_copy(
+                path,
+                zh_strings=zh_strings,
+                en_strings=en_strings,
+                component_props=component_props,
+                file_cache=file_cache,
+            )
+        )
     all_violations.extend(scan_locales())
     if not all_violations:
         print("copy conventions: OK, 0 violations")

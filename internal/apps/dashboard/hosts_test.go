@@ -84,7 +84,8 @@ func newHostDashboardService(queries *[]string) *HostDashboardService {
 			}, nil
 		case strings.Contains(q, "stx_k8s_pvc_used_bytes"):
 			return []promquery.Series{
-				{Metric: map[string]string{"host_id": "3", "pvc": "data-0"}, Points: [][2]float64{{1000, 32}}},
+				{Metric: map[string]string{"host_id": "3", "namespace": "ns-a", "pvc": "data-0"}, Points: [][2]float64{{1000, 32}}},
+				{Metric: map[string]string{"host_id": "3", "namespace": "ns-b", "pvc": "data-0"}, Points: [][2]float64{{1000, 68}}},
 			}, nil
 		case strings.Contains(q, "stx_k8s_"):
 			return nil, nil

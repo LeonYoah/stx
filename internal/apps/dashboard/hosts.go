@@ -86,7 +86,7 @@ var k8sHostPanels = []detailPanel{
 		{dimLabel: "cluster_name", expr: `max by (host_id, cluster_name) (stx_k8s_app_max_pod_memory_ratio{%[1]s})`},
 	}},
 	{key: "fs_used", unit: "percent", queries: []detailQuery{
-		{dimLabel: "pvc", expr: `100 * max by (host_id, pvc) (stx_k8s_pvc_used_bytes{%[1]s}) / clamp_min(max by (host_id, pvc) (stx_k8s_pvc_capacity_bytes{%[1]s}), 1)`},
+		{dimLabel: "pvc", expr: `100 * max by (host_id, namespace, pvc) (stx_k8s_pvc_used_bytes{%[1]s}) / clamp_min(max by (host_id, namespace, pvc) (stx_k8s_pvc_capacity_bytes{%[1]s}), 1)`},
 	}},
 	{key: "node_pressure", unit: "count", queries: []detailQuery{
 		{dimLabel: "condition", expr: `max by (host_id, condition) (stx_k8s_node_condition{%[1]s, condition=~"MemoryPressure|DiskPressure|PIDPressure"})`},
@@ -453,6 +453,11 @@ func resolveClusterK8sHostID(c *cluster.Cluster) uint {
 
 func detailSeriesLabel(task *hostTask, serie promquery.Series) string {
 	label := strings.TrimSpace(serie.Metric[task.dimL])
+	if task.dimL == "pvc" && label != "" {
+		if ns := strings.TrimSpace(serie.Metric["namespace"]); ns != "" {
+			label = ns + "/" + label
+		}
+	}
 	if label == "" {
 		label = task.dimL
 	}

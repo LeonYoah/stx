@@ -742,7 +742,10 @@ func (s *Service) evaluateK8sClusterAvailability(
 	}
 
 	pods, err := ops.SessionPods(ctx, cfg, item.EffectiveClusterCode())
-	if apiErr := s.observeK8sAPIServerAvailability(ctx, item, hostID, err != nil, err, latestEvents, rules[clusterRuleKeyAgentOffline], now); apiErr != nil {
+	observeCtx, cancelObserve := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	apiErr := s.observeK8sAPIServerAvailability(observeCtx, item, hostID, err != nil, err, latestEvents, rules[clusterRuleKeyAgentOffline], now)
+	cancelObserve()
+	if apiErr != nil {
 		evalErrs = append(evalErrs, apiErr)
 	}
 	if err != nil {

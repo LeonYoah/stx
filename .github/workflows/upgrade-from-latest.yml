@@ -110,9 +110,11 @@ jobs:
             artifact_name="stx-upgrade-ci-assets-${GITHUB_RUN_ID}"
           fi
 
-          echo "from_version=${from_tag}" >>"$GITHUB_OUTPUT"
-          echo "target_version=${target_ver}" >>"$GITHUB_OUTPUT"
-          echo "artifact_name=${artifact_name}" >>"$GITHUB_OUTPUT"
+          {
+            echo "from_version=${from_tag}"
+            echo "target_version=${target_ver}"
+            echo "artifact_name=${artifact_name}"
+          } >>"$GITHUB_OUTPUT"
           echo "Resolved: FROM=${from_tag} TARGET=${target_ver} ARTIFACT=${artifact_name}"
 
       - name: Checkout

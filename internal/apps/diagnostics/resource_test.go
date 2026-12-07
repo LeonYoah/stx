@@ -117,3 +117,24 @@ func TestDiagnosticExecutionRiskThreadCPUWithDumpIsR1(t *testing.T) {
 		t.Fatalf("普通 thread_cpu 风险错误 / plain thread_cpu risk is incorrect: %s", got)
 	}
 }
+
+func TestIsRequiredDiagnosticStepFailsSingleSelectedResource(t *testing.T) {
+	singleTask := &DiagnosticTask{
+		Options: DiagnosticTaskOptions{
+			SelectedResources: []DiagnosticResourceCode{DiagnosticResourceGCStat},
+			ResourceOnly:      true,
+		},
+	}
+	gcStep := DiagnosticPlanStep{Code: DiagnosticStepCodeCollectGCStat, Required: false}
+	if !isRequiredDiagnosticStep(singleTask, gcStep) {
+		t.Fatal("single selected gc_stat step must be required")
+	}
+	multiTask := &DiagnosticTask{
+		Options: DiagnosticTaskOptions{
+			SelectedResources: []DiagnosticResourceCode{DiagnosticResourceGCStat, DiagnosticResourceVMInfo},
+		},
+	}
+	if isRequiredDiagnosticStep(multiTask, gcStep) {
+		t.Fatal("optional step in multi-resource bundle must remain optional")
+	}
+}

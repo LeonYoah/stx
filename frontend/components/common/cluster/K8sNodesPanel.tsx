@@ -56,6 +56,8 @@ import {
 } from '@/lib/k8s-pod-status';
 import services from '@/lib/services';
 import type {K8sPodInfo, ClusterInfo} from '@/lib/services/cluster/types';
+import type {K8sContainerResource, K8sResourceSnapshot} from '@/lib/services/monitoring/types';
+import {formatBytes} from '@/components/common/dashboard/dashboard-format';
 
 interface K8sNodesPanelProps {
   clusterId: number;
@@ -80,6 +82,7 @@ export function K8sNodesPanel({clusterId, cluster, readOnly = false, refreshTrig
   const [restartOpen, setRestartOpen] = useState(false);
   const [restartRole, setRestartRole] = useState<'master' | 'worker' | 'hybrid'>('worker');
   const [deletePodConfirm, setDeletePodConfirm] = useState<string | null>(null);
+  const [resources, setResources] = useState<K8sResourceSnapshot | null>(null);
 
   const isAppInstance = isK8sAppInstanceInfra(cluster?.infra_type);
   const allowRuntimeMutations = !isAppInstance && !readOnly;
@@ -113,6 +116,23 @@ export function K8sNodesPanel({clusterId, cluster, readOnly = false, refreshTrig
     void loadPods();
   }, [loadPods]);
 
+  const loadResources = useCallback(async () => {
+    try {
+      const snapshot = await services.monitoring.getClusterK8sResources(clusterId);
+      setResources(snapshot);
+    } catch {
+      setResources(null);
+    }
+  }, [clusterId]);
+
+  useEffect(() => {
+    void loadResources();
+    const timer = setInterval(() => {
+      void loadResources();
+    }, 30000);
+    return () => clearInterval(timer);
+  }, [loadResources]);
+
   useEffect(() => {
     if (refreshTrigger && refreshTrigger > 0) {
       void loadPods();
@@ -134,6 +154,52 @@ export function K8sNodesPanel({clusterId, cluster, readOnly = false, refreshTrig
   }, [pods, statusFilter, roleFilter, search]);
 
   const hasActiveFilter = statusFilter !== 'all' || roleFilter !== 'all' || search.trim() !== '';
+
+  const resourceResult = resources?.result;
+  const l1Available = Boolean(resourceResult?.l1?.available);
+  const l2Available = Boolean(resourceResult?.l2?.available);
+  const podResources = useMemo(() => {
+    const map = new Map<string, K8sContainerResource>();
+    for (const item of resourceResult?.containers ?? []) {
+      map.set(item.pod_name, item);
+    }
+    return map;
+  }, [resourceResult]);
+  const pvcResources = useMemo(() => {
+    const map = new Map<string, {used: number; capacity: number}>();
+    for (const item of resourceResult?.pvcs ?? []) {
+      const existing = map.get(item.pod_name) ?? {used: 0, capacity: 0};
+      existing.used += item.used_bytes;
+      existing.capacity += item.capacity_bytes;
+      map.set(item.pod_name, existing);
+    }
+    return map;
+  }, [resourceResult]);
+  const pressureNodes = useMemo(() => {
+    const active = new Map<string, string[]>();
+    for (const item of resourceResult?.conditions ?? []) {
+      if (!item.active) {continue;}
+      const list = active.get(item.node_name) ?? [];
+      list.push(item.condition);
+      active.set(item.node_name, list);
+    }
+    return active;
+  }, [resourceResult]);
+  const l1HintKey = resourceResult && !l1Available
+    ? resourceResult.l1?.reason === 'metrics_server_not_installed'
+      ? 'cluster.k8s.metricsServerMissing'
+      : resourceResult.l1?.reason === 'forbidden'
+        ? 'cluster.k8s.metricsServerForbidden'
+        : null
+    : null;
+  const l2HintKey = resourceResult && !l2Available
+    ? resourceResult.l2?.reason === 'forbidden'
+      ? 'cluster.k8s.nodeStatsForbidden'
+      : resourceResult.l2?.reason === 'unreachable'
+        ? 'cluster.k8s.nodeStatsUnreachable'
+        : null
+    : null;
+  const pendingHint = resources != null && resourceResult == null && Boolean(resources.error);
 
   const openScale = () => {
     setScaleMaster(String(isHybrid ? expectedHybrid : expectedMaster));
@@ -227,6 +293,38 @@ export function K8sNodesPanel({clusterId, cluster, readOnly = false, refreshTrig
     },
     [clusterId, logPod, t],
   );
+
+  const renderUsage = (used: number, limit: number, format: (v: number) => string) => {
+    if (!Number.isFinite(used) || used <= 0) {
+      return <span className='text-xs text-muted-foreground'>—</span>;
+    }
+    if (limit > 0) {
+      const ratio = used / limit;
+      const pct = Math.round(ratio * 100);
+      const tone = ratio >= 0.9 ? 'text-red-600 dark:text-red-400' : ratio >= 0.75 ? 'text-amber-600 dark:text-amber-400' : 'text-foreground';
+      return (
+        <span className={`text-xs tabular-nums ${tone}`} title={`${format(used)} / ${format(limit)}`}>
+          {pct}%
+        </span>
+      );
+    }
+    return <span className='text-xs tabular-nums'>{format(used)}</span>;
+  };
+
+  const renderPvcUsage = (podName: string) => {
+    const pvc = pvcResources.get(podName);
+    if (!pvc || pvc.capacity <= 0) {
+      return <span className='text-xs text-muted-foreground'>—</span>;
+    }
+    const ratio = pvc.used / pvc.capacity;
+    const pct = Math.round(ratio * 100);
+    const tone = ratio >= 0.9 ? 'text-red-600 dark:text-red-400' : ratio >= 0.75 ? 'text-amber-600 dark:text-amber-400' : 'text-foreground';
+    return (
+      <span className={`text-xs tabular-nums ${tone}`} title={`${formatBytes(pvc.used)} / ${formatBytes(pvc.capacity)}`}>
+        {pct}%
+      </span>
+    );
+  };
 
   return (
     <div className='space-y-3' data-testid='k8s-nodes-panel'>
@@ -329,6 +427,22 @@ export function K8sNodesPanel({clusterId, cluster, readOnly = false, refreshTrig
         </div>
       ) : null}
 
+      {l1HintKey ? (
+        <div className='rounded-md bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground' data-testid='k8s-resource-l1-hint'>
+          {t(l1HintKey)}
+        </div>
+      ) : null}
+      {l2HintKey ? (
+        <div className='rounded-md bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground' data-testid='k8s-resource-l2-hint'>
+          {t(l2HintKey)}
+        </div>
+      ) : null}
+      {pendingHint ? (
+        <div className='rounded-md bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground' data-testid='k8s-resource-pending-hint'>
+          {t('cluster.k8s.resourcesPending')}
+        </div>
+      ) : null}
+
       <TableCard
         loading={loading}
         hasData={filtered.length > 0}
@@ -351,6 +465,9 @@ export function K8sNodesPanel({clusterId, cluster, readOnly = false, refreshTrig
                 <TableHead>{t('cluster.k8s.podIP')}</TableHead>
                 <TableHead>{t('cluster.k8s.podPhase')}</TableHead>
                 <TableHead>{t('cluster.k8s.podRestarts')}</TableHead>
+                {l1Available ? <TableHead>{t('cluster.k8s.colCpu')}</TableHead> : null}
+                {l1Available ? <TableHead>{t('cluster.k8s.colMemory')}</TableHead> : null}
+                {l2Available ? <TableHead>{t('cluster.k8s.colPvc')}</TableHead> : null}
                 <TableHead className='pr-4 text-right'>{t('plugin.actions')}</TableHead>
               </TableRow>
             </TableHeader>
@@ -361,7 +478,24 @@ export function K8sNodesPanel({clusterId, cluster, readOnly = false, refreshTrig
                 <TableCell>
                   {pod.role ? <NeutralChip>{t(`cluster.roles.${pod.role}`)}</NeutralChip> : <span className='text-xs text-muted-foreground'>—</span>}
                 </TableCell>
-                <TableCell className='text-xs'>{pod.node_name || '-'}</TableCell>
+                <TableCell className='text-xs'>
+                  <span className='inline-flex flex-wrap items-center gap-1'>
+                    <span>{pod.node_name || '-'}</span>
+                    {l2Available && pod.node_name && pressureNodes.has(pod.node_name)
+                      ? pressureNodes.get(pod.node_name)!.map((condition) => (
+                        <span key={condition} data-testid={`k8s-node-pressure-${pod.node_name}-${condition}`}>
+                          <SoftChip tone='amber'>
+                            {condition === 'MemoryPressure'
+                              ? t('cluster.k8s.pressureMemory')
+                              : condition === 'DiskPressure'
+                                ? t('cluster.k8s.pressureDisk')
+                                : t('cluster.k8s.pressurePid')}
+                          </SoftChip>
+                        </span>
+                      ))
+                      : null}
+                  </span>
+                </TableCell>
                 <TableCell className='font-mono text-xs tabular-nums'>{pod.pod_ip || '-'}</TableCell>
                 <TableCell>
                   <SoftChip tone={getK8sPodBadgeTone(pod)}>
@@ -369,6 +503,25 @@ export function K8sNodesPanel({clusterId, cluster, readOnly = false, refreshTrig
                   </SoftChip>
                 </TableCell>
                 <TableCell className='text-xs tabular-nums'>{pod.restarts}</TableCell>
+                {l1Available ? (
+                  <TableCell>
+                    {(() => {
+                      const res = podResources.get(pod.name);
+                      if (!res) {return <span className='text-xs text-muted-foreground'>—</span>;}
+                      return renderUsage(res.cpu_usage_cores, res.cpu_limit_cores, (v) => `${v.toFixed(2)}c`);
+                    })()}
+                  </TableCell>
+                ) : null}
+                {l1Available ? (
+                  <TableCell>
+                    {(() => {
+                      const res = podResources.get(pod.name);
+                      if (!res) {return <span className='text-xs text-muted-foreground'>—</span>;}
+                      return renderUsage(res.memory_working_set_bytes, res.memory_limit_bytes, formatBytes);
+                    })()}
+                  </TableCell>
+                ) : null}
+                {l2Available ? <TableCell>{renderPvcUsage(pod.name)}</TableCell> : null}
                 <TableCell className='pr-4'>
                   <div className='flex justify-end gap-1'>
                     <Button

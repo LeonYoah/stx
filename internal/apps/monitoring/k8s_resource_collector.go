@@ -1,0 +1,317 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *    http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package monitoring
+
+import (
+	"context"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/prometheus/prometheus/model/labels"
+	"golang.org/x/sync/errgroup"
+
+	"github.com/LeonYoah/stx/internal/apps/cluster"
+	"github.com/LeonYoah/stx/internal/logger"
+	"github.com/LeonYoah/stx/internal/pkg/embedts"
+	"github.com/LeonYoah/stx/internal/pkg/k8s"
+)
+
+const (
+	k8sResourceCollectInterval    = 30 * time.Second
+	k8sResourceCollectConcurrency = 4
+	k8sResourcePerClusterTimeout  = 15 * time.Second
+
+	k8sResourceJobName = "seatunnel_k8s_container"
+
+	metricK8sContainerMemoryWorkingSet = "stx_k8s_container_memory_working_set_bytes"
+	metricK8sContainerMemoryLimit      = "stx_k8s_container_memory_limit_bytes"
+	metricK8sContainerCPUUsage         = "stx_k8s_container_cpu_usage_cores"
+	metricK8sContainerCPULimit         = "stx_k8s_container_cpu_limit_cores"
+	metricK8sPVCUsed                   = "stx_k8s_pvc_used_bytes"
+	metricK8sPVCCapacity               = "stx_k8s_pvc_capacity_bytes"
+	metricK8sNodeCondition             = "stx_k8s_node_condition"
+)
+
+type K8sResourceSnapshot struct {
+	ClusterID   uint                          `json:"cluster_id"`
+	CollectedAt time.Time                     `json:"collected_at"`
+	Result      *k8s.ResourceCollectionResult `json:"result"`
+	Error       string                        `json:"error,omitempty"`
+}
+
+type K8sResourceCollector struct {
+	service   *Service
+	collector *k8s.ResourceMetricsCollector
+
+	mu        sync.RWMutex
+	snapshots map[uint]*K8sResourceSnapshot
+
+	trackers  sync.Map
+	watermark embedts.WriteTsWatermark
+
+	stopCh  chan struct{}
+	stopped sync.WaitGroup
+	stopMu  sync.Mutex
+	running bool
+}
+
+func NewK8sResourceCollector(service *Service) *K8sResourceCollector {
+	return &K8sResourceCollector{
+		service:   service,
+		snapshots: make(map[uint]*K8sResourceSnapshot),
+	}
+}
+
+func (c *K8sResourceCollector) resourceCollector() *k8s.ResourceMetricsCollector {
+	if c.collector != nil {
+		return c.collector
+	}
+	if c.service == nil || c.service.k8sManager == nil {
+		return nil
+	}
+	return k8s.NewResourceMetricsCollector(c.service.k8sManager)
+}
+
+func (c *K8sResourceCollector) SetResourceCollector(collector *k8s.ResourceMetricsCollector) {
+	c.collector = collector
+}
+
+func (c *K8sResourceCollector) Start(ctx context.Context) {
+	if c == nil {
+		return
+	}
+	c.stopMu.Lock()
+	if c.running {
+		c.stopMu.Unlock()
+		return
+	}
+	c.running = true
+	c.stopCh = make(chan struct{})
+	c.stopped.Add(1)
+	c.stopMu.Unlock()
+	go c.loop(ctx)
+}
+
+func (c *K8sResourceCollector) Stop() {
+	if c == nil {
+		return
+	}
+	c.stopMu.Lock()
+	if !c.running {
+		c.stopMu.Unlock()
+		return
+	}
+	close(c.stopCh)
+	c.running = false
+	c.stopMu.Unlock()
+	c.stopped.Wait()
+}
+
+func (c *K8sResourceCollector) loop(ctx context.Context) {
+	defer c.stopped.Done()
+	c.collectAll(ctx)
+	ticker := time.NewTicker(k8sResourceCollectInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-c.stopCh:
+			return
+		case <-ticker.C:
+			c.collectAll(ctx)
+		}
+	}
+}
+
+func (c *K8sResourceCollector) collectAll(ctx context.Context) {
+	rc := c.resourceCollector()
+	if rc == nil || c.service == nil || c.service.clusterService == nil {
+		return
+	}
+	clusters, _, err := c.service.clusterService.List(ctx, &cluster.ClusterFilter{Page: 1, PageSize: 1000})
+	if err != nil {
+		logger.WarnF(ctx, "k8s resource collector failed to list clusters: %v", err)
+		return
+	}
+	group, groupCtx := errgroup.WithContext(ctx)
+	group.SetLimit(k8sResourceCollectConcurrency)
+	for _, item := range clusters {
+		if item == nil {
+			continue
+		}
+		caps := item.Capabilities()
+		if !caps.IsKubernetes || !caps.SupportsRuntimeMetricsScrape {
+			continue
+		}
+		cfg := item.K8sSessionConfig()
+		if cfg == nil {
+			continue
+		}
+		clusterItem := item
+		clusterCfg := cfg
+		group.Go(func() error {
+			clusterCtx, cancel := context.WithTimeout(groupCtx, k8sResourcePerClusterTimeout)
+			defer cancel()
+			c.collectOne(clusterCtx, rc, clusterItem, clusterCfg)
+			return nil
+		})
+	}
+	_ = group.Wait()
+}
+
+func (c *K8sResourceCollector) collectOne(ctx context.Context, rc *k8s.ResourceMetricsCollector, item *cluster.Cluster, cfg *k8s.SessionConfig) {
+	selector := strings.TrimSpace(cfg.LabelSelector)
+	if selector == "" {
+		selector = k8s.LabelClusterCodeKey + "=" + item.EffectiveClusterCode()
+	}
+	result, err := rc.Collect(ctx, cfg.HostID, cfg.Namespace, selector)
+	snapshot := &K8sResourceSnapshot{ClusterID: item.ID, CollectedAt: time.Now().UTC()}
+	if err != nil {
+		snapshot.Error = err.Error()
+		c.storeSnapshot(snapshot)
+		logger.WarnF(ctx, "k8s resource collect failed for cluster %d: %v", item.ID, err)
+		return
+	}
+	snapshot.Result = result
+	c.storeSnapshot(snapshot)
+	c.writeSamples(ctx, item, cfg, result)
+}
+
+func (c *K8sResourceCollector) storeSnapshot(snapshot *K8sResourceSnapshot) {
+	c.mu.Lock()
+	c.snapshots[snapshot.ClusterID] = snapshot
+	c.mu.Unlock()
+}
+
+func (c *K8sResourceCollector) Snapshot(clusterID uint) *K8sResourceSnapshot {
+	if c == nil {
+		return nil
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.snapshots[clusterID]
+}
+
+func baseK8sResourceLabels(builder *labels.Builder, item *cluster.Cluster) {
+	clusterName := strings.TrimSpace(item.Name)
+	if clusterName == "" {
+		clusterName = "unknown"
+	}
+	builder.Set("job", k8sResourceJobName)
+	builder.Set("cluster_id", strconv.FormatUint(uint64(item.ID), 10))
+	builder.Set("cluster_name", clusterName)
+	builder.Set("cluster", clusterName)
+}
+
+func (c *K8sResourceCollector) writeSamples(ctx context.Context, item *cluster.Cluster, cfg *k8s.SessionConfig, result *k8s.ResourceCollectionResult) {
+	if result == nil {
+		return
+	}
+	app := embedts.Appender(ctx)
+	if app == nil {
+		return
+	}
+	flat := make([]embedts.FlatSample, 0, len(result.Containers)*4+len(result.PVCs)*2+len(result.Conditions))
+	lsets := make([]labels.Labels, 0, cap(flat))
+	namespace := strings.TrimSpace(cfg.Namespace)
+
+	appendSample := func(metric string, dims map[string]string, value float64) {
+		builder := labels.NewBuilder(labels.EmptyLabels())
+		builder.Set(labels.MetricName, metric)
+		baseK8sResourceLabels(builder, item)
+		for key, val := range dims {
+			builder.Set(key, val)
+		}
+		lset := builder.Labels()
+		flat = append(flat, embedts.FlatSample{Labels: lset, Value: value})
+		lsets = append(lsets, lset)
+	}
+
+	for _, container := range result.Containers {
+		dims := map[string]string{
+			"instance":  container.PodName,
+			"namespace": container.Namespace,
+			"container": container.Container,
+			"node":      container.NodeName,
+		}
+		if dims["namespace"] == "" {
+			dims["namespace"] = namespace
+		}
+		appendSample(metricK8sContainerMemoryWorkingSet, dims, container.MemoryWorkingSetByte)
+		appendSample(metricK8sContainerCPUUsage, dims, container.CPUUsageCores)
+		if container.MemoryLimitBytes > 0 {
+			appendSample(metricK8sContainerMemoryLimit, dims, container.MemoryLimitBytes)
+		}
+		if container.CPULimitCores > 0 {
+			appendSample(metricK8sContainerCPULimit, dims, container.CPULimitCores)
+		}
+	}
+	for _, pvc := range result.PVCs {
+		dims := map[string]string{
+			"instance":  pvc.PodName,
+			"namespace": namespace,
+			"pvc":       pvc.PVCName,
+		}
+		appendSample(metricK8sPVCUsed, dims, pvc.UsedBytes)
+		appendSample(metricK8sPVCCapacity, dims, pvc.CapacityBytes)
+	}
+	for _, condition := range result.Conditions {
+		value := 0.0
+		if condition.Active {
+			value = 1
+		}
+		appendSample(metricK8sNodeCondition, map[string]string{
+			"instance":  condition.NodeName,
+			"node":      condition.NodeName,
+			"condition": condition.Condition,
+		}, value)
+	}
+	if len(flat) == 0 {
+		c.markStaleIfEmpty(ctx, item.ID, lsets)
+		return
+	}
+	tsMs := c.watermark.Next(time.Now().UnixMilli())
+	if err := embedts.AppendFlatSamples(app, flat, tsMs); err != nil {
+		logger.WarnF(ctx, "k8s resource samples append failed for cluster %d: %v", item.ID, err)
+		return
+	}
+	if err := app.Commit(); err != nil {
+		logger.WarnF(ctx, "k8s resource samples commit failed for cluster %d: %v", item.ID, err)
+		return
+	}
+	tracker := c.trackerFor(item.ID)
+	if stales := tracker.Diff(lsets); len(stales) > 0 {
+		_ = embedts.AppendStaleMarkers(ctx, stales, c.watermark.Next(time.Now().UnixMilli()))
+	}
+}
+
+func (c *K8sResourceCollector) markStaleIfEmpty(ctx context.Context, clusterID uint, current []labels.Labels) {
+	tracker := c.trackerFor(clusterID)
+	if stales := tracker.Diff(current); len(stales) > 0 {
+		_ = embedts.AppendStaleMarkers(ctx, stales, c.watermark.Next(time.Now().UnixMilli()))
+	}
+}
+
+func (c *K8sResourceCollector) trackerFor(clusterID uint) *embedts.SeriesTracker {
+	value, _ := c.trackers.LoadOrStore(clusterID, embedts.NewSeriesTracker())
+	tracker, _ := value.(*embedts.SeriesTracker)
+	return tracker
+}

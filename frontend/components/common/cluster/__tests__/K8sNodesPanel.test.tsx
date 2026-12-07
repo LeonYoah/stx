@@ -28,6 +28,8 @@ import {K8sNodesPanel} from '../K8sNodesPanel';
 
 const getK8sPods = vi.hoisted(() => vi.fn());
 
+const getClusterK8sResources = vi.hoisted(() => vi.fn());
+
 vi.mock('@/lib/services', () => ({
   default: {
     cluster: {
@@ -36,6 +38,9 @@ vi.mock('@/lib/services', () => ({
       rolloutRestartK8s: vi.fn(),
       deleteK8sPod: vi.fn(),
       getK8sPodLogs: vi.fn(),
+    },
+    monitoring: {
+      getClusterK8sResources,
     },
   },
 }));
@@ -53,6 +58,7 @@ describe('K8sNodesPanel', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     getK8sPods.mockResolvedValue([]);
+    getClusterK8sResources.mockRejectedValue(new Error('not available'));
   });
 
   it('displays the current K8s image strip for session clusters', async () => {
@@ -209,5 +215,143 @@ describe('K8sNodesPanel', () => {
     expect(screen.getByText('sess-running-not-ready')).toBeInTheDocument();
     expect(screen.getByText('app-job-pending')).toBeInTheDocument();
     expect(screen.getByText('app-job-failed')).toBeInTheDocument();
+  });
+
+  it('shows container usage ratios when L1 available and hides columns with hint when metrics server missing', async () => {
+    getK8sPods.mockResolvedValue([
+      {
+        name: 'sess-worker-0',
+        role: 'worker',
+        ready: true,
+        phase: 'Running',
+        pod_ip: '10.244.0.11',
+        node_name: 'k8s-node-1',
+        restarts: 0,
+        workload_kind: 'Deployment',
+        workload_name: 'sess-worker',
+      },
+    ]);
+    getClusterK8sResources.mockResolvedValue({
+      cluster_id: 18,
+      collected_at: '2026-12-07T00:00:00Z',
+      result: {
+        l1: {available: true},
+        l2: {available: true},
+        containers: [
+          {
+            pod_name: 'sess-worker-0',
+            namespace: 'seatunnel',
+            container: 'seatunnel',
+            node_name: 'k8s-node-1',
+            cpu_usage_cores: 1.5,
+            memory_working_set_bytes: 966367641.6,
+            cpu_limit_cores: 2,
+            memory_limit_bytes: 1073741824,
+          },
+        ],
+        pvcs: [
+          {
+            pod_name: 'sess-worker-0',
+            pvc_name: 'data',
+            used_bytes: 42949672960,
+            capacity_bytes: 107374182400,
+          },
+        ],
+        conditions: [
+          {node_name: 'k8s-node-1', condition: 'MemoryPressure', active: true},
+        ],
+      },
+    });
+
+    const cluster: ClusterInfo = {
+      id: 18,
+      name: 'k8s-res',
+      cluster_code: 'k8s-res',
+      description: '',
+      deployment_mode: DeploymentMode.SEPARATED,
+      infra_type: 'kubernetes_session',
+      version: '3.1.0',
+      status: ClusterStatus.RUNNING,
+      install_dir: '',
+      config: {},
+      node_count: 1,
+      online_nodes: 1,
+      created_at: '2026-11-28T00:00:00Z',
+      updated_at: '2026-11-28T00:00:00Z',
+    };
+
+    render(
+      <NextIntlClientProvider locale='zh' messages={zhMessages}>
+        <K8sNodesPanel clusterId={cluster.id} cluster={cluster} />
+      </NextIntlClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('k8s-nodes-panel').textContent).toContain('90%');
+    });
+    expect(screen.getByTestId('k8s-nodes-panel').textContent).toContain('75%');
+    expect(screen.getByTestId('k8s-nodes-panel').textContent).toContain('40%');
+    expect(
+      screen.getByTestId('k8s-node-pressure-k8s-node-1-MemoryPressure'),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId('k8s-resource-l1-hint')).not.toBeInTheDocument();
+  });
+
+  it('shows degradation hint instead of fake zero when metrics server missing', async () => {
+    getK8sPods.mockResolvedValue([
+      {
+        name: 'sess-worker-0',
+        role: 'worker',
+        ready: true,
+        phase: 'Running',
+        pod_ip: '10.244.0.11',
+        node_name: 'k8s-node-1',
+        restarts: 0,
+        workload_kind: 'Deployment',
+        workload_name: 'sess-worker',
+      },
+    ]);
+    getClusterK8sResources.mockResolvedValue({
+      cluster_id: 18,
+      collected_at: '2026-12-07T00:00:00Z',
+      result: {
+        l1: {available: false, reason: 'metrics_server_not_installed'},
+        l2: {available: false, reason: 'forbidden'},
+      },
+    });
+
+    const cluster: ClusterInfo = {
+      id: 18,
+      name: 'k8s-res',
+      cluster_code: 'k8s-res',
+      description: '',
+      deployment_mode: DeploymentMode.SEPARATED,
+      infra_type: 'kubernetes_session',
+      version: '3.1.0',
+      status: ClusterStatus.RUNNING,
+      install_dir: '',
+      config: {},
+      node_count: 1,
+      online_nodes: 1,
+      created_at: '2026-11-28T00:00:00Z',
+      updated_at: '2026-11-28T00:00:00Z',
+    };
+
+    render(
+      <NextIntlClientProvider locale='zh' messages={zhMessages}>
+        <K8sNodesPanel clusterId={cluster.id} cluster={cluster} />
+      </NextIntlClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('k8s-resource-l1-hint')).toBeInTheDocument();
+    });
+    expect(screen.getByTestId('k8s-resource-l1-hint').textContent).toContain(
+      'Metrics Server',
+    );
+    expect(screen.getByTestId('k8s-resource-l2-hint')).toBeInTheDocument();
+    const panel = screen.getByTestId('k8s-nodes-panel');
+    expect(panel.textContent).not.toContain('0%');
+    expect(screen.queryByText(zhMessages.cluster.k8s.colCpu)).not.toBeInTheDocument();
   });
 });

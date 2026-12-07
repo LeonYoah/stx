@@ -613,7 +613,13 @@ func Serve() {
 				if err := monitoringService.StartMetricEvaluator(ctx); err != nil {
 					logger.ErrorF(ctx, "embedded alert evaluator failed to start, metric alerts will not be evaluated: %v", err)
 				}
+
 			}
+
+			k8sResourceCollector := monitoringapp.NewK8sResourceCollector(monitoringService)
+			k8sResourceCollector.Start(ctx)
+			defer k8sResourceCollector.Stop()
+			monitoringHandler.SetK8sResourceCollector(k8sResourceCollector)
 
 			monitoringRouter := apiV1Router.Group("/monitoring")
 			monitoringRouter.Use(auth.LoginRequired())
@@ -621,6 +627,7 @@ func Serve() {
 			{
 				monitoringRouter.GET("/overview", monitoringHandler.GetOverview)
 				monitoringRouter.GET("/clusters/:id/overview", monitoringHandler.GetClusterOverview)
+				monitoringRouter.GET("/clusters/:id/k8s-resources", monitoringHandler.GetClusterK8sResources)
 				monitoringRouter.GET("/alert-policies", monitoringHandler.ListAlertPolicies)
 				monitoringRouter.GET("/alert-policies/:id/executions", monitoringHandler.ListAlertPolicyExecutions)
 				monitoringRouter.POST("/alert-policies", monitoringHandler.CreateAlertPolicy)

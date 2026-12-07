@@ -117,6 +117,9 @@ func writeManagerRoleRules(b *strings.Builder, opts MinimalRBACOptions) {
   - apiGroups: [""]
     resources: ["pods"]
     verbs: ["get", "list"]
+  - apiGroups: ["metrics.k8s.io"]
+    resources: ["pods"]
+    verbs: ["get", "list"]
   - apiGroups: [""]
     resources: ["pods/log"]
     verbs: ["get"]
@@ -298,6 +301,47 @@ roleRef:
   kind: Role
   name: %s-role
 `, sa, ns, sa, ns, sa, ns, sa, ns, sa)
+}
+
+func RenderNodeMetricsClusterRoleYAML(managerSA string, namespaces ...string) string {
+	manager := normalizeManagerSA(managerSA)
+	name := manager + "-node-metrics"
+	var b strings.Builder
+	b.WriteString(fmt.Sprintf(`# STX 控制面节点级资源监控权限模板（可选增强层：Kubelet stats/summary 与 Node Conditions）
+# STX control-plane node-level resource monitoring template (optional: kubelet stats/summary and node conditions)
+# 仅当需要在 K8s 面板展示 PVC 磁盘用量与节点压力状态时应用；容器 CPU/内存基础层无需此 ClusterRole
+# Apply only when PVC usage and node pressure visibility is wanted; container CPU/memory works without it
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: %s
+rules:
+  - apiGroups: [""]
+    resources: ["nodes", "nodes/proxy"]
+    verbs: ["get", "list"]
+`, name))
+	subjects := namespaces
+	if len(subjects) == 0 {
+		subjects = []string{"seatunnel"}
+	}
+	for _, ns := range subjects {
+		ns = normalizeTemplateNamespace(ns)
+		b.WriteString(fmt.Sprintf(`---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: %s-%s
+subjects:
+  - kind: ServiceAccount
+    name: %s
+    namespace: %s
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: %s
+`, name, ns, manager, ns, name))
+	}
+	return b.String()
 }
 
 func RenderTokenCommand(namespace string, managerSA ...string) string {

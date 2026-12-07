@@ -2775,7 +2775,21 @@
       "appSecretModeExtraData": "追加 Secret 键值",
       "appSecretRefLabel": "外部 Secret 名称",
       "appExtraSecretDataLabel": "附加 Secret 键值（key=value 每行一条）",
-      "appPathOverridesSummary": "高级容器路径与文件名覆盖"
+      "appPathOverridesSummary": "高级容器路径与文件名覆盖",
+      "colCpu": "CPU",
+      "colMemory": "内存",
+      "colPvc": "PVC 磁盘",
+      "usageOfLimit": "{used} / {total}",
+      "noLimit": "无限额",
+      "metricsServerMissing": "集群未检测到 Metrics Server，容器 CPU/内存用量暂不可用",
+      "metricsServerForbidden": "当前凭据缺少 metrics.k8s.io 读取权限，容器 CPU/内存用量暂不可用",
+      "nodeStatsForbidden": "当前凭据缺少 nodes/proxy 权限，PVC 磁盘与节点压力暂不可用",
+      "nodeStatsUnreachable": "节点统计接口暂不可达，PVC 磁盘与节点压力暂不可用",
+      "nodePressureActive": "节点压力",
+      "pressureMemory": "内存压力",
+      "pressureDisk": "磁盘压力",
+      "pressurePid": "PID 压力",
+      "resourcesPending": "资源指标采集中，稍后自动展示"
     }
   },
   "audit": {

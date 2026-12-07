@@ -36,6 +36,11 @@ type Handler struct {
 	service          *Service
 	executionService *executionapp.Service
 	auditRepo        *audit.Repository
+	resourceScans    *K8sResourceCollector
+}
+
+func (h *Handler) SetK8sResourceCollector(collector *K8sResourceCollector) {
+	h.resourceScans = collector
 }
 
 func (h *Handler) SetWriteDependencies(executionService *executionapp.Service, auditRepo *audit.Repository) {
@@ -71,6 +76,23 @@ func (h *Handler) GetClusterOverview(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, Response{Data: data})
+}
+
+func (h *Handler) GetClusterK8sResources(c *gin.Context) {
+	clusterID, err := strconv.ParseUint(c.Param("id"), 10, 32)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, Response{ErrorMsg: "invalid cluster id"})
+		return
+	}
+	if h.resourceScans == nil {
+		c.JSON(http.StatusOK, Response{Data: &K8sResourceSnapshot{ClusterID: uint(clusterID), Error: "collector unavailable"}})
+		return
+	}
+	snapshot := h.resourceScans.Snapshot(uint(clusterID))
+	if snapshot == nil {
+		snapshot = &K8sResourceSnapshot{ClusterID: uint(clusterID), Error: "no sample collected yet"}
+	}
+	c.JSON(http.StatusOK, Response{Data: snapshot})
 }
 
 func (h *Handler) GetIntegrationStatus(c *gin.Context) {

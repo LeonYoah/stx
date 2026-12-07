@@ -129,6 +129,13 @@ func TestHostDashboardPanelsAndSupport(t *testing.T) {
 	if len(k8sHost.Panels) != 4 {
 		t.Fatalf("k8s panels = %d want 4 (cpu, memory, active_pods, fs_used): %+v", len(k8sHost.Panels), k8sHost.Panels)
 	}
+	for _, panel := range k8sHost.Panels {
+		if panel.Key == "fs_used" {
+			if len(panel.Series) != 2 || panel.Series[0].Label != "ns-a/data-0" || panel.Series[1].Label != "ns-b/data-0" {
+				t.Fatalf("k8s fs_used labels = %+v", panel.Series)
+			}
+		}
+	}
 	var cpu, net *DetailPanel
 	for i := range supported.Panels {
 		switch supported.Panels[i].Key {

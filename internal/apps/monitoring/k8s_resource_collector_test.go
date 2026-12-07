@@ -158,3 +158,38 @@ func TestK8sResourceWriteSamplesAndStale(t *testing.T) {
 		t.Fatalf("new pod series missing: %+v", vec)
 	}
 }
+
+func TestK8sResourceCollectorWriteAppAggregatedAndActivePods(t *testing.T) {
+	if err := embedts.Start(context.Background(), embedts.Options{Dir: t.TempDir()}); err != nil {
+		t.Fatalf("start embedded tsdb: %v", err)
+	}
+	t.Cleanup(func() { _ = embedts.Close() })
+
+	collector := NewK8sResourceCollector(nil)
+	item := &clusterapp.Cluster{Name: "k8s-app-tpl", ClusterCode: "st-app-tpl"}
+	item.ID = 77
+	ctx := context.Background()
+
+	noMetrics := &k8s.ResourceCollectionResult{ActivePodCount: 3}
+	collector.writeAppAggregatedSamples(ctx, item, 9, "st-apps", noMetrics)
+	at := time.Now().Add(10 * time.Second)
+	if vec := k8sResourceInstantVector(t, `stx_k8s_active_pods{host_id="9",cluster_id="77",workload_mode="application"}`, at); len(vec) != 1 || vec[0].F != 3 {
+		t.Fatalf("active pods without metrics = %+v", vec)
+	}
+
+	withMetrics := &k8s.ResourceCollectionResult{
+		ActivePodCount: 2,
+		Containers: []k8s.ContainerResourceUsage{
+			{PodName: "app-job-1", Namespace: "st-apps", Container: "seatunnel", CPUUsageCores: 0.4, CPULimitCores: 1.0, MemoryWorkingSetByte: 400 << 20, MemoryLimitBytes: 1000 << 20},
+			{PodName: "app-job-2", Namespace: "st-apps", Container: "seatunnel", CPUUsageCores: 0.6, CPULimitCores: 1.0, MemoryWorkingSetByte: 800 << 20, MemoryLimitBytes: 1000 << 20},
+		},
+	}
+	collector.writeAppAggregatedSamples(ctx, item, 9, "st-apps", withMetrics)
+	at = time.Now().Add(20 * time.Second)
+	if vec := k8sResourceInstantVector(t, `stx_k8s_container_cpu_usage_cores{host_id="9",cluster_id="77",workload_mode="application"}`, at); len(vec) != 1 || vec[0].F != 1.0 {
+		t.Fatalf("aggregated app cpu = %+v", vec)
+	}
+	if vec := k8sResourceInstantVector(t, `stx_k8s_app_max_pod_memory_ratio{host_id="9",cluster_id="77"}`, at); len(vec) != 1 || vec[0].F != 80 {
+		t.Fatalf("app max pod memory ratio = %+v", vec)
+	}
+}

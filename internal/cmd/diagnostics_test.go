@@ -609,3 +609,17 @@ func TestDiagnosticsTriagePrintsCompactSections(t *testing.T) {
 		}
 	}
 }
+
+func TestWriteDiagnosticResourceRawPreservesPlainTextArtifacts(t *testing.T) {
+	var buf bytes.Buffer
+	stack := "\"main\" #1 prio=5 nid=0x1 runnable\n   java.lang.Thread.State: RUNNABLE\n"
+	err := writeDiagnosticResourceRaw(&buf, "thread_dump", []diagnosticResourceCollectedResult{
+		{Path: "thread-dumps/host-1-worker.txt", Result: stack},
+	})
+	if err != nil {
+		t.Fatalf("writeDiagnosticResourceRaw: %v", err)
+	}
+	if !strings.Contains(buf.String(), "java.lang.Thread.State: RUNNABLE") {
+		t.Fatalf("expected thread dump stack text, got: %q", buf.String())
+	}
+}

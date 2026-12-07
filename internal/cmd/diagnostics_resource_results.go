@@ -263,7 +263,13 @@ func writeDiagnosticResourceRaw(writer io.Writer, code string, results []diagnos
 				return err
 			}
 		default:
-			encoded, err := json.MarshalIndent(object, "", "  ")
+			if text, ok := item.Result.(string); ok {
+				if _, err := fmt.Fprintln(writer, strings.TrimRight(text, "\n")); err != nil {
+					return err
+				}
+				continue
+			}
+			encoded, err := json.MarshalIndent(item.Result, "", "  ")
 			if err != nil {
 				return err
 			}

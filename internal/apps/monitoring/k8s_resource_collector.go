@@ -322,11 +322,15 @@ func (c *K8sResourceCollector) writeSamples(ctx context.Context, item *cluster.C
 			appendSample(metricK8sContainerCPULimit, dims, container.CPULimitCores)
 		}
 	}
-	if len(activePods) > 0 {
+	activePodCount := result.ActivePodCount
+	if activePodCount == 0 && len(activePods) > 0 {
+		activePodCount = len(activePods)
+	}
+	if activePodCount > 0 {
 		appendSample(metricK8sActivePods, map[string]string{
 			"instance":  item.EffectiveClusterCode(),
 			"namespace": namespace,
-		}, float64(len(activePods)))
+		}, float64(activePodCount))
 	}
 	for _, pvc := range result.PVCs {
 		dims := map[string]string{
@@ -414,7 +418,11 @@ func (c *K8sResourceCollector) writeAppAggregatedSamples(ctx context.Context, it
 		"instance":  clusterCode,
 		"namespace": namespace,
 	}
-	appendSample(metricK8sActivePods, aggDims, float64(len(activePods)))
+	activePodCount := result.ActivePodCount
+	if activePodCount == 0 && len(activePods) > 0 {
+		activePodCount = len(activePods)
+	}
+	appendSample(metricK8sActivePods, aggDims, float64(activePodCount))
 	if len(result.Containers) > 0 {
 		appendSample(metricK8sContainerCPUUsage, aggDims, sumCPU)
 		appendSample(metricK8sContainerMemoryWorkingSet, aggDims, sumMemWorkingSet)

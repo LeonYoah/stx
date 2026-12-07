@@ -79,12 +79,13 @@ type PodEphemeralUsage struct {
 }
 
 type ResourceCollectionResult struct {
-	L1         ResourceCapabilityStatus  `json:"l1"`
-	L2         ResourceCapabilityStatus  `json:"l2"`
-	Containers []ContainerResourceUsage  `json:"containers,omitempty"`
-	Conditions []NodeConditionInfo       `json:"conditions,omitempty"`
-	PVCs       []PVCUsage                `json:"pvcs,omitempty"`
-	Ephemeral  []PodEphemeralUsage       `json:"ephemeral,omitempty"`
+	L1             ResourceCapabilityStatus  `json:"l1"`
+	L2             ResourceCapabilityStatus  `json:"l2"`
+	ActivePodCount int                       `json:"active_pod_count"`
+	Containers     []ContainerResourceUsage  `json:"containers,omitempty"`
+	Conditions     []NodeConditionInfo       `json:"conditions,omitempty"`
+	PVCs           []PVCUsage                `json:"pvcs,omitempty"`
+	Ephemeral      []PodEphemeralUsage       `json:"ephemeral,omitempty"`
 }
 
 type capabilityCacheEntry struct {
@@ -300,6 +301,9 @@ func (c *ResourceMetricsCollector) Collect(ctx context.Context, hostID uint, nam
 	for i := range podList.Items {
 		pod := &podList.Items[i]
 		podsByName[pod.Name] = pod
+		if pod.Status.Phase == corev1.PodRunning && pod.DeletionTimestamp == nil {
+			result.ActivePodCount++
+		}
 		if node := strings.TrimSpace(pod.Spec.NodeName); node != "" {
 			nodeSet[node] = struct{}{}
 		}

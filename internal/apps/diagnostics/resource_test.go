@@ -129,6 +129,16 @@ func TestIsRequiredDiagnosticStepFailsSingleSelectedResource(t *testing.T) {
 	if !isRequiredDiagnosticStep(singleTask, gcStep) {
 		t.Fatal("single selected gc_stat step must be required")
 	}
+	bundleTask := &DiagnosticTask{
+		Options: DiagnosticTaskOptions{
+			SelectedResources: []DiagnosticResourceCode{DiagnosticResourceLogSample},
+			ResourceOnly:      false,
+		},
+	}
+	logStep := DiagnosticPlanStep{Code: DiagnosticStepCodeCollectLogSample, Required: false}
+	if isRequiredDiagnosticStep(bundleTask, logStep) {
+		t.Fatal("optional log_sample step in a bundle task must remain optional")
+	}
 	multiTask := &DiagnosticTask{
 		Options: DiagnosticTaskOptions{
 			SelectedResources: []DiagnosticResourceCode{DiagnosticResourceGCStat, DiagnosticResourceVMInfo},

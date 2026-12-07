@@ -721,7 +721,7 @@ func isRequiredDiagnosticStep(task *DiagnosticTask, planStep DiagnosticPlanStep)
 	if planStep.Required {
 		return true
 	}
-	if task == nil || len(task.Options.SelectedResources) != 1 {
+	if task == nil || !task.Options.ResourceOnly || len(task.Options.SelectedResources) != 1 {
 		return false
 	}
 	resourceCode, public := diagnosticResourceForStep(planStep.Code)

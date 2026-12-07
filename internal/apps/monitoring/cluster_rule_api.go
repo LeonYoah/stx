@@ -173,8 +173,6 @@ func (r *clusterRuleLayerRequest) toFields() *clusterRuleFields {
 	return fields
 }
 
-// ListClusterRuleViews 返回全部 21 条集群级规则的 API 视图。
-// ListClusterRuleViews returns the API views of all 21 cluster-level rules.
 func (s *Service) ListClusterRuleViews(ctx context.Context) ([]*ClusterRuleView, error) {
 	keys := make([]string, 0, len(clusterRuleCatalog))
 	for _, def := range clusterRuleCatalog {

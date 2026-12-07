@@ -2775,7 +2775,21 @@
       "appSecretModeExtraData": "Extra Secret data",
       "appSecretRefLabel": "External Secret name",
       "appExtraSecretDataLabel": "Extra Secret data (key=value per line)",
-      "appPathOverridesSummary": "Container path & config file overrides"
+      "appPathOverridesSummary": "Container path & config file overrides",
+      "colCpu": "CPU",
+      "colMemory": "Memory",
+      "colPvc": "PVC Disk",
+      "usageOfLimit": "{used} / {total}",
+      "noLimit": "no limit",
+      "metricsServerMissing": "Metrics Server not detected on this cluster; container CPU/memory unavailable",
+      "metricsServerForbidden": "Current credentials lack metrics.k8s.io read access; container CPU/memory unavailable",
+      "nodeStatsForbidden": "Current credentials lack nodes/proxy access; PVC disk and node pressure unavailable",
+      "nodeStatsUnreachable": "Node stats endpoint unreachable; PVC disk and node pressure unavailable",
+      "nodePressureActive": "Node pressure",
+      "pressureMemory": "memory pressure",
+      "pressureDisk": "disk pressure",
+      "pressurePid": "PID pressure",
+      "resourcesPending": "Collecting resource metrics; they will appear shortly"
     }
   },
   "audit": {

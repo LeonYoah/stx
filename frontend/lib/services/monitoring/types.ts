@@ -823,3 +823,54 @@ export interface BatchDeleteAlertInstancesData {
   deleted: number;
   skipped: number;
 }
+
+export interface K8sResourceCapability {
+  available: boolean;
+  reason?: string;
+  checked_at?: string;
+}
+
+export interface K8sContainerResource {
+  pod_name: string;
+  namespace: string;
+  container: string;
+  node_name: string;
+  cpu_usage_cores: number;
+  memory_working_set_bytes: number;
+  cpu_limit_cores: number;
+  memory_limit_bytes: number;
+}
+
+export interface K8sNodeConditionItem {
+  node_name: string;
+  condition: string;
+  active: boolean;
+}
+
+export interface K8sPVCUsageItem {
+  pod_name: string;
+  pvc_name: string;
+  used_bytes: number;
+  capacity_bytes: number;
+}
+
+export interface K8sPodEphemeralItem {
+  pod_name: string;
+  used_bytes: number;
+}
+
+export interface K8sResourceResult {
+  l1: K8sResourceCapability;
+  l2: K8sResourceCapability;
+  containers?: K8sContainerResource[];
+  conditions?: K8sNodeConditionItem[];
+  pvcs?: K8sPVCUsageItem[];
+  ephemeral?: K8sPodEphemeralItem[];
+}
+
+export interface K8sResourceSnapshot {
+  cluster_id: number;
+  collected_at: string;
+  result?: K8sResourceResult;
+  error?: string;
+}

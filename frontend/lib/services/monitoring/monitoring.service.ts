@@ -39,6 +39,7 @@ import type {
   ClusterHealthData,
   ClusterMonitoringOverviewData,
   IntegrationStatusData,
+  K8sResourceSnapshot,
   MonitoringOverviewData,
   NotificationChannel,
   NotificationChannelConnectionTestResult,
@@ -151,6 +152,14 @@ export class MonitoringService extends BaseService {
   ): Promise<ClusterMonitoringOverviewData> {
     return this.get<ClusterMonitoringOverviewData>(
       `/clusters/${clusterId}/overview`,
+    );
+  }
+
+  static async getClusterK8sResources(
+    clusterId: number,
+  ): Promise<K8sResourceSnapshot> {
+    return this.get<K8sResourceSnapshot>(
+      `/clusters/${clusterId}/k8s-resources`,
     );
   }
 

@@ -24,7 +24,7 @@ import (
 	"strings"
 )
 
-const RegistryRevision = 28
+const RegistryRevision = 29
 
 var registry = append([]OperationSpec{
 	{
@@ -2429,6 +2429,7 @@ func monitoringReadOperationSpecs() []OperationSpec {
 	return []OperationSpec{
 		monitoringReadOperation("monitoring.overview.get", []string{"monitoring", "overview", "get"}, "Get monitoring overview", "/api/v1/monitoring/overview", nil),
 		monitoringReadOperation("monitoring.cluster.overview.get", []string{"monitoring", "cluster", "overview", "get"}, "Get cluster monitoring overview", "/api/v1/monitoring/clusters/:id/overview", clusterID),
+		monitoringReadOperation("monitoring.cluster.k8s-resources.get", []string{"monitoring", "cluster", "k8s-resources", "get"}, "Get cluster K8s container resource snapshot and collection capability", "/api/v1/monitoring/clusters/:id/k8s-resources", clusterID),
 		monitoringReadOperation("monitoring.alert-policy.list", []string{"monitoring", "alert-policy", "list"}, "List alert policies", "/api/v1/monitoring/alert-policies", alertPolicyListInputs),
 		monitoringReadOperation("monitoring.alert-policy.execution.list", []string{"monitoring", "alert-policy", "execution", "list"}, "List alert policy executions", "/api/v1/monitoring/alert-policies/:id/executions", policyExecutionInputs),
 		monitoringReadOperation("monitoring.alert-instance.list", []string{"monitoring", "alert-instance", "list"}, "List alert instances", "/api/v1/monitoring/alert-instances", alertInstanceInputs),

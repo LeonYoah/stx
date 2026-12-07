@@ -218,7 +218,7 @@ func (c *K8sResourceCollector) collectOne(ctx context.Context, rc *k8s.ResourceM
 }
 
 func (c *K8sResourceCollector) collectOneApplication(ctx context.Context, rc *k8s.ResourceMetricsCollector, item *cluster.Cluster, appCfg *k8s.ApplicationTemplateConfig) {
-	selector := k8s.LabelManagedByKey + "=" + k8s.LabelManagedByValue + "," + k8s.LabelClusterCodeKey + "=" + item.EffectiveClusterCode()
+	selector := k8s.AppLabelSTXTemplateID + "=" + strconv.FormatUint(uint64(item.ID), 10)
 	result, err := rc.Collect(ctx, appCfg.HostID, appCfg.Namespace, selector)
 	snapshot := &K8sResourceSnapshot{ClusterID: item.ID, CollectedAt: time.Now().UTC()}
 	if err != nil {

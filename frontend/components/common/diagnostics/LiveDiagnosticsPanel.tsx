@@ -89,14 +89,53 @@ function textValue(value: unknown): string {
   return typeof value === 'string' ? value : '';
 }
 
+function formatJvmBytesFlag(raw: string): string {
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) {
+    return trimmed;
+  }
+  const bytes = Number(trimmed);
+  if (!Number.isFinite(bytes) || bytes <= 0) {
+    return trimmed;
+  }
+  const gib = 1024 * 1024 * 1024;
+  const mib = 1024 * 1024;
+  const kib = 1024;
+  if (bytes % gib === 0) {
+    return `${bytes / gib}g`;
+  }
+  if (bytes % mib === 0) {
+    return `${bytes / mib}m`;
+  }
+  if (bytes % kib === 0) {
+    return `${bytes / kib}k`;
+  }
+  return trimmed;
+}
+
 function heapSummary(flags: string): string {
   const tokens = flags.split(/\s+/).filter(Boolean);
-  const heap = tokens.filter((token) => token.startsWith('-Xms') || token.startsWith('-Xmx'));
-  const gc = tokens.find((token) => token.startsWith('-XX:+Use') && token.endsWith('GC'));
-  if (heap.length === 0) {
-    return '';
+  let xms = '';
+  let xmx = '';
+  let gc = '';
+  for (const token of tokens) {
+    if (token.startsWith('-Xms')) {
+      xms = token;
+    } else if (token.startsWith('-Xmx')) {
+      xmx = token;
+    } else if (token.startsWith('-XX:InitialHeapSize=') && !xms) {
+      xms = `-Xms${formatJvmBytesFlag(token.slice('-XX:InitialHeapSize='.length))}`;
+    } else if (token.startsWith('-XX:MaxHeapSize=') && !xmx) {
+      xmx = `-Xmx${formatJvmBytesFlag(token.slice('-XX:MaxHeapSize='.length))}`;
+    } else if (token.startsWith('-XX:+Use') && token.endsWith('GC')) {
+      gc = token.replace('-XX:+Use', '');
+    }
   }
-  return `${heap.join(' ')}${gc ? ` · ${gc.replace('-XX:+Use', '')}` : ''}`;
+  const heap = [xms, xmx].filter(Boolean);
+  if (heap.length === 0) {
+    return gc;
+  }
+  return `${heap.join(' ')}${gc ? ` · ${gc}` : ''}`;
 }
 
 

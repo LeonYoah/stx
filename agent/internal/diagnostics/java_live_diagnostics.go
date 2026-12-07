@@ -617,13 +617,20 @@ func summarizeVMInfo(result *VMInfoResult) map[string]string {
 		}
 	}
 	for _, token := range strings.Fields(result.Flags) {
-		if strings.HasPrefix(token, "-Xmx") {
+		switch {
+		case strings.HasPrefix(token, "-Xmx"):
 			summary["xmx"] = strings.TrimPrefix(token, "-Xmx")
-		}
-		if strings.HasPrefix(token, "-Xms") {
+		case strings.HasPrefix(token, "-Xms"):
 			summary["xms"] = strings.TrimPrefix(token, "-Xms")
-		}
-		if strings.HasPrefix(token, "-XX:+Use") && strings.HasSuffix(token, "GC") {
+		case strings.HasPrefix(token, "-XX:MaxHeapSize="):
+			if summary["xmx"] == "" {
+				summary["xmx"] = formatJVMHeapBytes(strings.TrimPrefix(token, "-XX:MaxHeapSize="))
+			}
+		case strings.HasPrefix(token, "-XX:InitialHeapSize="):
+			if summary["xms"] == "" {
+				summary["xms"] = formatJVMHeapBytes(strings.TrimPrefix(token, "-XX:InitialHeapSize="))
+			}
+		case strings.HasPrefix(token, "-XX:+Use") && strings.HasSuffix(token, "GC"):
 			summary["gc_algorithm"] = strings.TrimSuffix(strings.TrimPrefix(token, "-XX:+Use"), "GC")
 		}
 	}
@@ -648,6 +655,29 @@ func parseFloatField(value string) float64 {
 func parseIntField(value string) int64 {
 	parsed, _ := strconv.ParseInt(strings.TrimSpace(value), 10, 64)
 	return parsed
+}
+
+func formatJVMHeapBytes(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	bytes, err := strconv.ParseInt(trimmed, 10, 64)
+	if err != nil || bytes <= 0 {
+		return trimmed
+	}
+	const (
+		kib = int64(1024)
+		mib = 1024 * kib
+		gib = 1024 * mib
+	)
+	switch {
+	case bytes%gib == 0:
+		return fmt.Sprintf("%dg", bytes/gib)
+	case bytes%mib == 0:
+		return fmt.Sprintf("%dm", bytes/mib)
+	case bytes%kib == 0:
+		return fmt.Sprintf("%dk", bytes/kib)
+	default:
+		return trimmed
+	}
 }
 
 func roundFloat(value float64, places int) float64 {

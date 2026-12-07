@@ -623,3 +623,10 @@ func TestWriteDiagnosticResourceRawPreservesPlainTextArtifacts(t *testing.T) {
 		t.Fatalf("expected thread dump stack text, got: %q", buf.String())
 	}
 }
+
+func TestDiagnosticHeapSummaryParsesHotSpotHeapFlags(t *testing.T) {
+	got := diagnosticHeapSummary("-XX:InitialHeapSize=268435456 -XX:MaxHeapSize=4294967296 -XX:+UseG1GC")
+	if got != "xms=256m xmx=4g (G1)" {
+		t.Fatalf("unexpected heap summary: %q", got)
+	}
+}

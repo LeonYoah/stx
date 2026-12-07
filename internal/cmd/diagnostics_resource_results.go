@@ -465,26 +465,64 @@ func writeDiagnosticVMInfoRaw(writer io.Writer, object map[string]any) error {
 
 func diagnosticHeapSummary(flags string) string {
 	tokens := strings.Fields(flags)
-	heap := make([]string, 0, 2)
+	xms := ""
+	xmx := ""
 	gc := ""
 	for _, token := range tokens {
-		if strings.HasPrefix(token, "-Xms") {
-			heap = append(heap, "xms="+strings.TrimPrefix(token, "-Xms"))
-		}
-		if strings.HasPrefix(token, "-Xmx") {
-			heap = append(heap, "xmx="+strings.TrimPrefix(token, "-Xmx"))
-		}
-		if strings.HasPrefix(token, "-XX:+Use") && strings.HasSuffix(token, "GC") {
+		switch {
+		case strings.HasPrefix(token, "-Xms"):
+			xms = strings.TrimPrefix(token, "-Xms")
+		case strings.HasPrefix(token, "-Xmx"):
+			xmx = strings.TrimPrefix(token, "-Xmx")
+		case strings.HasPrefix(token, "-XX:InitialHeapSize="):
+			if xms == "" {
+				xms = formatJVMBytesFlag(strings.TrimPrefix(token, "-XX:InitialHeapSize="))
+			}
+		case strings.HasPrefix(token, "-XX:MaxHeapSize="):
+			if xmx == "" {
+				xmx = formatJVMBytesFlag(strings.TrimPrefix(token, "-XX:MaxHeapSize="))
+			}
+		case strings.HasPrefix(token, "-XX:+Use") && strings.HasSuffix(token, "GC"):
 			gc = strings.TrimSuffix(strings.TrimPrefix(token, "-XX:+Use"), "GC")
 		}
 	}
+	heap := make([]string, 0, 2)
+	if xms != "" {
+		heap = append(heap, "xms="+xms)
+	}
+	if xmx != "" {
+		heap = append(heap, "xmx="+xmx)
+	}
 	if len(heap) == 0 {
-		return ""
+		return gc
 	}
 	if gc != "" {
 		return strings.Join(heap, " ") + " (" + gc + ")"
 	}
 	return strings.Join(heap, " ")
+}
+
+func formatJVMBytesFlag(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	bytes, err := strconv.ParseInt(trimmed, 10, 64)
+	if err != nil || bytes <= 0 {
+		return trimmed
+	}
+	const (
+		kib = int64(1024)
+		mib = 1024 * kib
+		gib = 1024 * mib
+	)
+	switch {
+	case bytes%gib == 0:
+		return fmt.Sprintf("%dg", bytes/gib)
+	case bytes%mib == 0:
+		return fmt.Sprintf("%dm", bytes/mib)
+	case bytes%kib == 0:
+		return fmt.Sprintf("%dk", bytes/kib)
+	default:
+		return trimmed
+	}
 }
 
 func diagnosticResultObject(value any) map[string]any {

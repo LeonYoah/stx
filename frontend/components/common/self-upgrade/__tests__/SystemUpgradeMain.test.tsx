@@ -373,7 +373,7 @@ describe('stage (download / import) blocked reasons', () => {
 });
 
 describe('SystemUpgradeMain container modes and standalone Agent rollout', () => {
-  it('renders Docker Compose guidance in Docker mode and triggers outdated Agent rollout after confirm', async () => {
+  it('renders Docker Compose guidance in Docker mode, hides host-only stage/execute controls, and triggers outdated Agent rollout after confirm', async () => {
     selfUpgrade.getStatus.mockResolvedValue(
       stagedStatus({
         deployment_type: 'docker',
@@ -391,14 +391,8 @@ describe('SystemUpgradeMain container modes and standalone Agent rollout', () =>
     expect(screen.getByTestId('self-upgrade-deployment-mode').textContent).toBe(
       'dockerMode',
     );
-    expect(screen.getByTestId('self-upgrade-download')).toHaveAttribute(
-      'aria-disabled',
-      'true',
-    );
-    expect(screen.getByTestId('self-upgrade-start')).toHaveAttribute(
-      'aria-disabled',
-      'true',
-    );
+    expect(screen.queryByTestId('self-upgrade-download')).toBeNull();
+    expect(screen.queryByTestId('self-upgrade-start')).toBeNull();
 
     const rolloutBtn = screen.getByTestId('self-upgrade-rollout-agents');
     fireEvent.click(rolloutBtn);
@@ -413,7 +407,7 @@ describe('SystemUpgradeMain container modes and standalone Agent rollout', () =>
     );
   });
 
-  it('renders Helm upgrade guidance in Kubernetes mode and triggers outdated Agent rollout after confirm', async () => {
+  it('renders Helm upgrade guidance in Kubernetes mode, hides host-only stage/execute controls, and triggers outdated Agent rollout after confirm', async () => {
     selfUpgrade.getStatus.mockResolvedValue(
       stagedStatus({
         deployment_type: 'kubernetes',
@@ -433,14 +427,8 @@ describe('SystemUpgradeMain container modes and standalone Agent rollout', () =>
     expect(screen.getByTestId('self-upgrade-deployment-mode').textContent).toBe(
       'kubernetesMode',
     );
-    expect(screen.getByTestId('self-upgrade-download')).toHaveAttribute(
-      'aria-disabled',
-      'true',
-    );
-    expect(screen.getByTestId('self-upgrade-start')).toHaveAttribute(
-      'aria-disabled',
-      'true',
-    );
+    expect(screen.queryByTestId('self-upgrade-download')).toBeNull();
+    expect(screen.queryByTestId('self-upgrade-start')).toBeNull();
 
     const rolloutBtn = screen.getByTestId('self-upgrade-rollout-agents');
     fireEvent.click(rolloutBtn);
@@ -453,5 +441,44 @@ describe('SystemUpgradeMain container modes and standalone Agent rollout', () =>
     await waitFor(() =>
       expect(selfUpgrade.rolloutAgents).toHaveBeenCalledWith({mode: 'apply'}),
     );
+  });
+
+  it('shows history load failure with retry instead of empty state', async () => {
+    selfUpgrade.getHistory.mockRejectedValueOnce(new Error('network down'));
+    render(<SystemUpgradeMain />);
+    expect(await screen.findByText('historyLoadFailed')).toBeTruthy();
+
+    selfUpgrade.getHistory.mockResolvedValueOnce([]);
+    fireEvent.click(screen.getByRole('button', {name: 'retry'}));
+    expect(await screen.findByText('historyEmpty')).toBeTruthy();
+  });
+
+  it('marks rollout agents button aria-disabled with reason while upgrading', async () => {
+    globalThis.ResizeObserver ??= class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver;
+    selfUpgrade.getStatus.mockResolvedValue(
+      stagedStatus({overall_status: 'upgrading'}),
+    );
+    render(<SystemUpgradeMain />);
+    const rolloutBtn = await screen.findByTestId('self-upgrade-rollout-agents');
+    expect(rolloutBtn).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.focus(rolloutBtn);
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(
+      'rolloutBlockedUpgrading',
+    );
+  });
+
+  it('disables offline dropzone when staging is blocked', async () => {
+    render(<SystemUpgradeMain />);
+    await screen.findByTestId('self-upgrade-download');
+    const offlineTab = screen.getByRole('tab', {name: 'tabOffline'});
+    fireEvent.mouseDown(offlineTab, {button: 0});
+    fireEvent.click(offlineTab);
+    const dropzone = await screen.findByTestId('self-upgrade-offline-upload');
+    expect(dropzone).toHaveAttribute('aria-disabled', 'true');
+    expect(dropzone.querySelector('input[type="file"]')).toBeNull();
   });
 });

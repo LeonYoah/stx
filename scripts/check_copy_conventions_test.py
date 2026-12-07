@@ -145,6 +145,9 @@ class TestCopyConventions(unittest.TestCase):
                         "const trailingComma = <HelpHint content={t(\n  'longHint',\n)} />;",
                         "const short = <HelpHint content={t('shortHint')} />;",
                         "const ignored = <HelpHint content={t('longHint')} />; // copy-lint:ignore",
+                        "const disabledLong = <DisabledReasonTooltip reason={t('longHint')}><button /></DisabledReasonTooltip>;",
+                        "const disabledMulti = <DisabledReasonTooltip reason={t('multiHint')}><button /></DisabledReasonTooltip>;",
+                        "const disabledShort = <DisabledReasonTooltip reason={t('shortHint')}><button /></DisabledReasonTooltip>;",
                     ]
                 ),
                 encoding="utf-8",
@@ -163,6 +166,8 @@ class TestCopyConventions(unittest.TestCase):
                     ("Sample.tsx", 3, "MULTILINE_HELP_HINT_COPY"),
                     ("Sample.tsx", 4, "LONG_HELP_HINT_COPY"),
                     ("Sample.tsx", 5, "LONG_HELP_HINT_COPY"),
+                    ("Sample.tsx", 10, "LONG_DISABLED_REASON_COPY"),
+                    ("Sample.tsx", 11, "MULTILINE_DISABLED_REASON_COPY"),
                 ],
             )
 

@@ -1,7 +1,8 @@
 .button { position: relative; display: inline-flex; min-height: var(--control-height-md); align-items: center; justify-content: center; gap: var(--space-2); border: 1px solid transparent; border-radius: var(--radius-control); padding: 0 var(--space-4); font: inherit; font-size: var(--text-sm); font-weight: 500; line-height: var(--leading-body); white-space: nowrap; cursor: pointer; -webkit-tap-highlight-color: transparent; transition: color var(--duration-fast) var(--ease-standard), background var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard), opacity var(--duration-fast) var(--ease-standard), box-shadow var(--duration-fast) var(--ease-standard); }
 /* 禁用用默认箭头，不用 not-allowed：系统会把它画成红色禁止标。
    Disabled uses the default arrow. not-allowed renders as a red prohibition cursor. */
-.button:disabled { cursor: default; opacity: .52; }
+.button:disabled,
+.button[aria-disabled="true"]:not([aria-busy="true"]) { cursor: default; opacity: .52; }
 .button[aria-busy="true"] { cursor: progress; }
 /* Anchors of floating layers never scale: Radix opens on pointerdown and would measure a shrunken trigger. */
 .button:is([aria-haspopup]:not([aria-haspopup="false"]), [data-state], [role="combobox"]) { transform: none !important; }
@@ -17,19 +18,23 @@
 .ghost { color: var(--text-secondary); background: transparent; border-color: transparent; }
 .danger { color: var(--danger); background: var(--surface); border-color: var(--border); }
 /* A disabled outlined button keeps its shape and fades only its label, so it still reads as a button that is off, not as plain text. */
-.secondary:disabled, .danger:disabled { opacity: 1; color: var(--text-muted); background: var(--surface-muted); border-color: var(--border); }
-.danger:disabled { color: color-mix(in oklab, var(--danger) 55%, var(--surface-muted)); }
-.ghost:disabled { opacity: 1; color: var(--text-muted); }
+.secondary:disabled, .danger:disabled,
+.secondary[aria-disabled="true"]:not([aria-busy="true"]),
+.danger[aria-disabled="true"]:not([aria-busy="true"]) { opacity: 1; color: var(--text-muted); background: var(--surface-muted); border-color: var(--border); }
+.danger:disabled,
+.danger[aria-disabled="true"]:not([aria-busy="true"]) { color: color-mix(in oklab, var(--danger) 55%, var(--surface-muted)); }
+.ghost:disabled,
+.ghost[aria-disabled="true"]:not([aria-busy="true"]) { opacity: 1; color: var(--text-muted); }
 @media (hover: hover) and (pointer: fine) {
-  .primary:hover:not(:disabled) { opacity: .91; box-shadow: var(--shadow-resting); }
-  .secondary:hover:not(:disabled) { background: var(--surface-muted); box-shadow: var(--shadow-resting); }
-  .ghost:hover:not(:disabled) { color: var(--foreground); background: var(--surface-muted); }
-  .danger:hover:not(:disabled) { border-color: var(--danger); background: var(--surface-muted); }
+  .primary:hover:not(:disabled, [aria-disabled="true"]) { opacity: .91; box-shadow: var(--shadow-resting); }
+  .secondary:hover:not(:disabled, [aria-disabled="true"]) { background: var(--surface-muted); box-shadow: var(--shadow-resting); }
+  .ghost:hover:not(:disabled, [aria-disabled="true"]) { color: var(--foreground); background: var(--surface-muted); }
+  .danger:hover:not(:disabled, [aria-disabled="true"]) { border-color: var(--danger); background: var(--surface-muted); }
 }
 /* Color feedback on press, so touch and menu triggers (which never scale) still answer the finger. */
-.primary:active:not(:disabled) { opacity: .84; }
-.secondary:active:not(:disabled), .ghost:active:not(:disabled) { color: var(--foreground); background: var(--surface-muted); }
-.danger:active:not(:disabled) { border-color: var(--danger); background: var(--surface-muted); }
+.primary:active:not(:disabled, [aria-disabled="true"]) { opacity: .84; }
+.secondary:active:not(:disabled, [aria-disabled="true"]), .ghost:active:not(:disabled, [aria-disabled="true"]) { color: var(--foreground); background: var(--surface-muted); }
+.danger:active:not(:disabled, [aria-disabled="true"]) { border-color: var(--danger); background: var(--surface-muted); }
 .sm { min-height: var(--control-height-sm); padding-inline: var(--space-3); font-size: var(--text-sm); }
 .md { min-height: var(--control-height-md); }
 .lg { min-height: var(--control-height-lg); padding-inline: var(--space-5); font-size: var(--text-sm); }

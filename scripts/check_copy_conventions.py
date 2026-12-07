@@ -55,7 +55,11 @@ def iter_jsx_opening_tags(source: str, name: str):
         tag_start = source.find(needle, start)
         if tag_start < 0:
             return
-        i = tag_start + len(needle)
+        after_name = tag_start + len(needle)
+        if after_name < len(source) and (source[after_name].isalnum() or source[after_name] in ("_", "$")):
+            start = after_name
+            continue
+        i = after_name
         depth = 0
         quote = None
         while i < len(source):
@@ -72,9 +76,9 @@ def iter_jsx_opening_tags(source: str, name: str):
                 depth += 1
             elif ch == "}" and depth > 0:
                 depth -= 1
-            elif ch == "/" and depth == 0 and i + 1 < len(source) and source[i + 1] == ">":
-                yield tag_start, source[tag_start : i + 2]
-                start = i + 2
+            elif ch == ">" and depth == 0:
+                yield tag_start, source[tag_start : i + 1]
+                start = i + 1
                 break
             i += 1
         else:
@@ -123,6 +127,17 @@ def translation_namespaces(source: str):
     return namespaces
 
 
+HINT_COPY_TARGETS = (
+    ("HelpHint", "content", "MULTILINE_HELP_HINT_COPY", "LONG_HELP_HINT_COPY"),
+    (
+        "DisabledReasonTooltip",
+        "reason",
+        "MULTILINE_DISABLED_REASON_COPY",
+        "LONG_DISABLED_REASON_COPY",
+    ),
+)
+
+
 def scan_help_hint_copy(path: Path, frontend_dir: Path = FRONTEND, zh_strings=None):
     if zh_strings is None:
         zh_strings = load_locale_strings(LOCALES_DIR / "zh.json")
@@ -137,29 +152,30 @@ def scan_help_hint_copy(path: Path, frontend_dir: Path = FRONTEND, zh_strings=No
     except (UnicodeDecodeError, OSError):
         return violations
     namespaces = translation_namespaces(source)
-    for tag_start, tag in iter_jsx_opening_tags(source, "HelpHint"):
-        line_end = source.find("\n", tag_start)
-        if line_end < 0:
-            line_end = len(source)
-        line_start = source.rfind("\n", 0, tag_start) + 1
-        if IGNORE_MARK in tag or IGNORE_MARK in source[line_start:line_end]:
-            continue
-        expression = extract_jsx_expression(tag, "content")
-        if not expression:
-            continue
-        lineno = source.count("\n", 0, tag_start) + 1
-        for var, key in TRANSLATION_CALL_RE.findall(expression):
-            if var not in namespaces:
+    for tag_name, prop_name, multiline_rule, long_rule in HINT_COPY_TARGETS:
+        for tag_start, tag in iter_jsx_opening_tags(source, tag_name):
+            line_end = source.find("\n", tag_start)
+            if line_end < 0:
+                line_end = len(source)
+            line_start = source.rfind("\n", 0, tag_start) + 1
+            if IGNORE_MARK in tag or IGNORE_MARK in source[line_start:line_end]:
                 continue
-            namespace = namespaces[var]
-            full_key = f"{namespace}.{key}" if namespace else key
-            value = zh_strings.get(full_key)
-            if not value:
+            expression = extract_jsx_expression(tag, prop_name)
+            if not expression:
                 continue
-            if "\n" in value:
-                violations.append((rel, lineno, "MULTILINE_HELP_HINT_COPY", full_key))
-            if len(value) > HELP_HINT_COPY_LIMIT:
-                violations.append((rel, lineno, "LONG_HELP_HINT_COPY", f"{full_key}: {len(value)} chars"))
+            lineno = source.count("\n", 0, tag_start) + 1
+            for var, key in TRANSLATION_CALL_RE.findall(expression):
+                if var not in namespaces:
+                    continue
+                namespace = namespaces[var]
+                full_key = f"{namespace}.{key}" if namespace else key
+                value = zh_strings.get(full_key)
+                if not value:
+                    continue
+                if "\n" in value:
+                    violations.append((rel, lineno, multiline_rule, full_key))
+                if len(value) > HELP_HINT_COPY_LIMIT:
+                    violations.append((rel, lineno, long_rule, f"{full_key}: {len(value)} chars"))
     return violations
 
 

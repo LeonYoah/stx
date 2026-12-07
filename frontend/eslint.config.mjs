@@ -159,15 +159,42 @@ const hintCopyRestrictedSyntaxRules = [
   },
   {
     selector:
-      "JSXOpeningElement[name.name='HelpHint'] > JSXAttribute[name.name='content'] > :matches(Literal[value=/\\n/], JSXExpressionContainer > Literal[value=/\\n/], JSXExpressionContainer > TemplateLiteral > TemplateElement[value.raw=/\\n/])",
+      "JSXOpeningElement[name.name='HelpHint'] > JSXAttribute[name.name='content'] > Literal[value=/\\n/], JSXOpeningElement[name.name='HelpHint'] > JSXAttribute[name.name='content'] > JSXExpressionContainer > Literal[value=/\\n/], JSXOpeningElement[name.name='HelpHint'] > JSXAttribute[name.name='content'] > JSXExpressionContainer > TemplateLiteral > TemplateElement[value.raw=/\\n/]",
     message:
       'HelpHint 仅承接单行短提示（≤35 字）：多行或分段说明请改用 @/components/common/layout/HelpPopover。',
   },
   {
     selector:
-      "JSXOpeningElement[name.name='HelpHint'] > JSXAttribute[name.name='content'] > :matches(Literal[value=/^.{36,}$/], JSXExpressionContainer > Literal[value=/^.{36,}$/])",
+      "JSXOpeningElement[name.name='HelpHint'] > JSXAttribute[name.name='content'] > Literal[value=/^.{36,}$/], JSXOpeningElement[name.name='HelpHint'] > JSXAttribute[name.name='content'] > JSXExpressionContainer > Literal[value=/^.{36,}$/]",
     message:
       'HelpHint 仅承接单行短提示（≤35 字）：超长说明请改用 @/components/common/layout/HelpPopover。',
+  },
+  {
+    selector:
+      "JSXOpeningElement[name.name='DisabledReasonTooltip'] > JSXAttribute[name.name='reason'] > Literal[value=/\\n/], JSXOpeningElement[name.name='DisabledReasonTooltip'] > JSXAttribute[name.name='reason'] > JSXExpressionContainer > Literal[value=/\\n/], JSXOpeningElement[name.name='DisabledReasonTooltip'] > JSXAttribute[name.name='reason'] > JSXExpressionContainer > TemplateLiteral > TemplateElement[value.raw=/\\n/]",
+    message:
+      'DisabledReasonTooltip 仅承接单行短提示（≤35 字）：禁止多行说明。',
+  },
+  {
+    selector:
+      "JSXOpeningElement[name.name='DisabledReasonTooltip'] > JSXAttribute[name.name='reason'] > Literal[value=/^.{36,}$/], JSXOpeningElement[name.name='DisabledReasonTooltip'] > JSXAttribute[name.name='reason'] > JSXExpressionContainer > Literal[value=/^.{36,}$/]",
+    message:
+      'DisabledReasonTooltip 仅承接单行短提示（≤35 字）：请精简禁用原因文案。',
+  },
+];
+
+const dateLocaleRestrictedSyntaxRules = [
+  {
+    selector:
+      "CallExpression[callee.type='MemberExpression'][callee.object.type='NewExpression'][callee.object.callee.name='Date'][callee.property.name=/^toLocale(?:Date|Time)?String$/]",
+    message:
+      '禁止直接调用 new Date(...).toLocale*String() 格式化时间：请统一使用 @/lib/timezone（formatDateTimeMinuteTz / formatDateTimeTz / formatDateTz / formatTimeTz）。',
+  },
+  {
+    selector:
+      "CallExpression[callee.type='MemberExpression'][callee.property.name=/^toLocale(?:Date|Time)String$/]",
+    message:
+      '禁止直接调用 .toLocaleDateString() / .toLocaleTimeString() 格式化时间：请统一使用 @/lib/timezone（formatDateTz / formatTimeTz）。',
   },
 ];
 
@@ -282,13 +309,14 @@ const eslintConfig = [
     },
   },
   {
-    files: ['app/**/*.tsx', 'components/common/**/*.tsx'],
+    files: ['app/**/*.{ts,tsx}', 'components/common/**/*.{ts,tsx}', 'hooks/**/*.{ts,tsx}'],
     rules: {
       'no-restricted-syntax': [
         'error',
         ...allAppRestrictedSyntaxRules,
         ...truncatedTitleRestrictedSyntaxRules,
         ...cursorNotAllowedRestrictedSyntaxRules,
+        ...dateLocaleRestrictedSyntaxRules,
       ],
     },
   },

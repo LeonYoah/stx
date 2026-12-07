@@ -15,11 +15,6 @@
  * limitations under the License.
  */
 
-/**
- * STX console self-upgrade page (admin).
- * STX 控制台自升级页（管理员）。
- */
-
 import {Suspense} from 'react';
 import {SystemUpgradeMain} from '@/components/common/self-upgrade/SystemUpgradeMain';
 

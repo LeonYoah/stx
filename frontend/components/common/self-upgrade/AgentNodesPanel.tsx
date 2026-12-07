@@ -21,6 +21,9 @@ import {useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {ShieldCheck} from 'lucide-react';
 import {AnimatedCircleArrowUpIcon as CircleArrowUp} from '@/components/icons/animated';
+import {Button} from '@/components/arc/button/button';
+import {DisabledReasonTooltip} from '@/components/common/DisabledReasonTooltip';
+import {TruncatedText} from '@/components/common/layout/TruncatedText';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -32,7 +35,6 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import {Badge} from '@/components/ui/badge';
-import {Button} from '@/components/ui/button';
 import {
   agentNodeTone,
   summarizeAgentNodes,
@@ -41,6 +43,7 @@ import {
   type AgentVersionInfo,
 } from '@/lib/services/self-upgrade';
 import {cn} from '@/lib/utils';
+import {translateSafe} from './shared';
 
 const toneClass: Record<AgentNodeTone, string> = {
   success:
@@ -53,20 +56,30 @@ const toneClass: Record<AgentNodeTone, string> = {
   muted: 'text-muted-foreground',
 };
 
+const NODE_STATUS_KEYS: Record<string, string> = {
+  pending: 'nodePending',
+  upgrading: 'nodeUpgrading',
+  succeeded: 'nodeSucceeded',
+  failed: 'nodeFailed',
+  rolled_back: 'nodeRolledBack',
+  offline: 'nodeOffline',
+  skipped: 'nodeSkipped',
+  updated: 'proxyUpdated',
+};
+
+const PROXY_RESTART_KEYS: Record<string, string> = {
+  restarted: 'proxyRestartRestarted',
+  not_running: 'proxyRestartNotRunning',
+  rolled_back: 'proxyRestartRolledBack',
+  failed: 'proxyRestartFailed',
+  skipped: 'proxyRestartSkipped',
+};
+
 function useNodeStatusLabel() {
   const t = useTranslations('selfUpgrade');
   return (status: string): string => {
-    const map: Record<string, string> = {
-      pending: t('nodePending'),
-      upgrading: t('nodeUpgrading'),
-      succeeded: t('nodeSucceeded'),
-      failed: t('nodeFailed'),
-      rolled_back: t('nodeRolledBack'),
-      offline: t('nodeOffline'),
-      skipped: t('nodeSkipped'),
-      updated: t('proxyUpdated'),
-    };
-    return map[status] ?? status;
+    const key = NODE_STATUS_KEYS[status];
+    return key ? translateSafe(t, key, status) : status;
   };
 }
 
@@ -75,18 +88,12 @@ export function AgentNodeList({nodes}: {nodes: AgentNodeUpgrade[]}) {
   const label = useNodeStatusLabel();
   const summary = summarizeAgentNodes(nodes);
   const proxyRestartLabel = (status: string): string => {
-    const map: Record<string, string> = {
-      restarted: t('proxyRestartRestarted'),
-      not_running: t('proxyRestartNotRunning'),
-      rolled_back: t('proxyRestartRolledBack'),
-      failed: t('proxyRestartFailed'),
-      skipped: t('proxyRestartSkipped'),
-    };
-    return map[status] ?? status;
+    const key = PROXY_RESTART_KEYS[status];
+    return key ? translateSafe(t, key, status) : status;
   };
   return (
     <div className='space-y-2' data-testid='agent-node-list'>
-      <div className='text-xs text-muted-foreground'>
+      <div className='text-xs text-muted-foreground tabular-nums'>
         {t('agentNodesSummary', {
           succeeded: summary.succeeded,
           total: summary.total,
@@ -94,17 +101,20 @@ export function AgentNodeList({nodes}: {nodes: AgentNodeUpgrade[]}) {
           offline: summary.offline,
         })}
       </div>
-      <div className='divide-y rounded-md border text-xs'>
+      <div className='divide-y-[0.5px] divide-border/70 rounded-lg bg-muted/30 text-xs'>
         {nodes.map((node) => (
           <div
             key={node.host_id}
             className='flex flex-wrap items-center gap-2 px-3 py-2'
           >
-            <div className='min-w-0 flex-1'>
-              <div className='font-medium truncate'>
-                {node.host_name}
+            <div className='min-w-0 flex-1 space-y-0.5'>
+              <div className='flex min-w-0 items-center gap-1.5 font-medium'>
+                <TruncatedText
+                  text={node.host_name}
+                  className='min-w-0'
+                />
                 {node.ip_address ? (
-                  <span className='ml-1.5 font-mono text-muted-foreground'>
+                  <span className='font-mono tabular-nums text-muted-foreground shrink-0'>
                     {node.ip_address}
                   </span>
                 ) : null}
@@ -116,7 +126,7 @@ export function AgentNodeList({nodes}: {nodes: AgentNodeUpgrade[]}) {
               ) : null}
               {node.proxy_message ? (
                 <div className='text-muted-foreground break-words'>
-                  Proxy: {node.proxy_message}
+                  {t('proxyMessagePrefix', {message: node.proxy_message})}
                 </div>
               ) : null}
               {node.proxy_restart_message ? (
@@ -132,11 +142,11 @@ export function AgentNodeList({nodes}: {nodes: AgentNodeUpgrade[]}) {
               <Badge
                 variant='outline'
                 className={cn(
-                  'text-[10px] shrink-0',
+                  'text-xs font-normal shrink-0',
                   toneClass[agentNodeTone(node.proxy_status)],
                 )}
               >
-                Proxy {label(node.proxy_status)}
+                {t('proxyStatusBadge', {status: label(node.proxy_status)})}
               </Badge>
             ) : null}
             {node.proxy_restart ? (
@@ -144,7 +154,7 @@ export function AgentNodeList({nodes}: {nodes: AgentNodeUpgrade[]}) {
                 variant='outline'
                 data-testid='proxy-restart-badge'
                 className={cn(
-                  'text-[10px] shrink-0',
+                  'text-xs font-normal shrink-0',
                   toneClass[agentNodeTone(node.proxy_restart)],
                 )}
               >
@@ -154,7 +164,7 @@ export function AgentNodeList({nodes}: {nodes: AgentNodeUpgrade[]}) {
             <Badge
               variant='outline'
               className={cn(
-                'text-[10px] shrink-0',
+                'text-xs font-normal shrink-0',
                 toneClass[agentNodeTone(node.status)],
               )}
             >
@@ -172,14 +182,18 @@ export function AgentVersionsPanel({
   outdated,
   controlPlaneVersion,
   canRollout = false,
-  busy = false,
+  rolloutBlockedReason = null,
+  rollingOut = false,
+  otherBusy = false,
   onRolloutAgents,
 }: {
   agents: AgentVersionInfo[];
   outdated: number;
   controlPlaneVersion: string;
   canRollout?: boolean;
-  busy?: boolean;
+  rolloutBlockedReason?: string | null;
+  rollingOut?: boolean;
+  otherBusy?: boolean;
   onRolloutAgents?: () => void | Promise<void>;
 }) {
   const t = useTranslations('selfUpgrade');
@@ -191,16 +205,22 @@ export function AgentVersionsPanel({
 
   const onlineOutdated = agents.filter((a) => !a.up_to_date && a.online).length;
   const offlineOutdated = agents.filter((a) => !a.up_to_date && !a.online).length;
+  const effectiveBlockedReason =
+    !canRollout && !rollingOut && rolloutBlockedReason
+      ? rolloutBlockedReason
+      : null;
 
   return (
-    <div className='space-y-2' data-testid='agent-versions-panel'>
+    <div className='space-y-2.5' data-testid='agent-versions-panel'>
       <div className='flex flex-wrap items-center justify-between gap-2'>
-        <div className='text-xs font-medium'>{t('agentVersionsTitle')}</div>
+        <div className='text-sm font-medium text-foreground'>
+          {t('agentVersionsTitle')}
+        </div>
         <div className='flex flex-wrap items-center gap-2'>
           {outdated > 0 ? (
             <Badge
               variant='outline'
-              className={cn('text-[10px]', toneClass.warning)}
+              className={cn('text-xs font-normal tabular-nums', toneClass.warning)}
             >
               {t('agentsOutdated', {
                 count: outdated,
@@ -210,44 +230,59 @@ export function AgentVersionsPanel({
           ) : (
             <Badge
               variant='outline'
-              className={cn('text-[10px]', toneClass.success)}
+              className={cn('text-xs font-normal', toneClass.success)}
             >
               {t('agentsAllCurrent')}
             </Badge>
           )}
           {outdated > 0 && onRolloutAgents ? (
-            <Button
-              size='sm'
-              variant='outline'
-              className='h-7 px-2.5 text-xs active:scale-[0.98]'
-              data-testid='self-upgrade-rollout-agents'
-              disabled={!canRollout || busy}
-              onClick={() => setConfirmOpen(true)}
-            >
-              <CircleArrowUp className='h-3.5 w-3.5 mr-1' />
-              {t('rolloutAgentsButton')}
-            </Button>
+            <DisabledReasonTooltip reason={effectiveBlockedReason}>
+              <Button
+                type='button'
+                size='sm'
+                variant='secondary'
+                loading={rollingOut}
+                data-testid='self-upgrade-rollout-agents'
+                aria-disabled={effectiveBlockedReason ? 'true' : undefined}
+                disabled={
+                  effectiveBlockedReason
+                    ? false
+                    : !canRollout || otherBusy
+                }
+                onClick={() => {
+                  if (effectiveBlockedReason) {
+                    return;
+                  }
+                  setConfirmOpen(true);
+                }}
+              >
+                <CircleArrowUp className='size-3.5' />
+                {t('rolloutAgentsButton')}
+              </Button>
+            </DisabledReasonTooltip>
           ) : null}
         </div>
       </div>
-      <div className='grid gap-1.5 sm:grid-cols-2 lg:grid-cols-3 text-xs'>
+      <div className='grid gap-2 sm:grid-cols-2 lg:grid-cols-3 text-xs'>
         {agents.map((a) => (
           <div
             key={a.host_id}
             className={cn(
-              'rounded border px-2.5 py-1.5 flex items-center justify-between gap-2',
-              !a.up_to_date && 'border-amber-500/30 bg-amber-500/5',
+              'rounded-lg px-3 py-2 flex items-center justify-between gap-2',
+              a.up_to_date
+                ? 'bg-muted/35'
+                : 'bg-amber-500/10 text-foreground',
             )}
           >
-            <span className='truncate'>
-              {a.host_name}
+            <div className='flex min-w-0 items-center gap-1'>
+              <TruncatedText text={a.host_name} className='min-w-0' />
               {!a.online ? (
-                <span className='ml-1 text-muted-foreground'>
+                <span className='shrink-0 text-muted-foreground'>
                   ({t('nodeOffline')})
                 </span>
               ) : null}
-            </span>
-            <span className='font-mono tabular-nums shrink-0'>
+            </div>
+            <span className='font-mono tabular-nums shrink-0 text-muted-foreground'>
               {a.version || '—'}
             </span>
           </div>
@@ -255,7 +290,10 @@ export function AgentVersionsPanel({
       </div>
 
       <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
-        <AlertDialogContent data-testid='self-upgrade-rollout-confirm'>
+        <AlertDialogContent
+          className='arc-compact'
+          data-testid='self-upgrade-rollout-confirm'
+        >
           <AlertDialogHeader>
             <AlertDialogTitle>
               {t('rolloutConfirmTitle', {
@@ -270,8 +308,8 @@ export function AgentVersionsPanel({
               })}
             </AlertDialogDescription>
           </AlertDialogHeader>
-          <div className='rounded-md border border-emerald-500/30 bg-emerald-500/5 px-3 py-2 text-xs flex gap-2'>
-            <ShieldCheck className='h-4 w-4 text-emerald-600 shrink-0' />
+          <div className='rounded-lg bg-emerald-500/10 px-3 py-2 text-xs flex gap-2 text-emerald-900 dark:text-emerald-200'>
+            <ShieldCheck className='size-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5' aria-hidden />
             <span>{t('confirmSeaTunnelSafe')}</span>
           </div>
           <AlertDialogFooter>

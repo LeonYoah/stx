@@ -79,7 +79,6 @@ const plan: RestartPlanInfo = {
 
 afterEach(cleanup);
 
-// Radix Tooltip 依赖 ResizeObserver / Radix Tooltip needs ResizeObserver in jsdom
 class ResizeObserverStub {
   observe() {}
   unobserve() {}
@@ -96,7 +95,7 @@ function renderActions(
     <ExecuteActions
       targetVersion='v1.0.1'
       canUpgrade
-      busy={false}
+      activeAction={null}
       restartPlan={plan}
       agents={agents}
       onExecute={onExecute}

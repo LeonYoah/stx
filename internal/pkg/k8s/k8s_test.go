@@ -887,7 +887,12 @@ func TestSessionPods_tracesDeploymentThroughReplicaSet(t *testing.T) {
 
 	trueVal := true
 	mkChain := func(deployName, rsName, podName string) {
-		deploy := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: deployName, Namespace: "e2e-ns"}}
+		deploy := &appsv1.Deployment{
+			ObjectMeta: metav1.ObjectMeta{Name: deployName, Namespace: "e2e-ns"},
+			Spec: appsv1.DeploymentSpec{
+				Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": deployName}},
+			},
+		}
 		if _, err := client.AppsV1().Deployments("e2e-ns").Create(ctx, deploy, metav1.CreateOptions{}); err != nil {
 			t.Fatal(err)
 		}
@@ -907,6 +912,7 @@ func TestSessionPods_tracesDeploymentThroughReplicaSet(t *testing.T) {
 			ObjectMeta: metav1.ObjectMeta{
 				Name:      podName,
 				Namespace: "e2e-ns",
+				Labels:    map[string]string{"app": deployName},
 				OwnerReferences: []metav1.OwnerReference{
 					{Kind: "ReplicaSet", Name: rsName, Controller: &trueVal},
 				},
@@ -1062,5 +1068,21 @@ func TestUninstallAdoptedWorkloads_forbiddenScalesToZeroAndReturnsError(t *testi
 	}
 	if sts.Spec.Replicas == nil || *sts.Spec.Replicas != 0 {
 		t.Fatalf("forbidden statefulset should be scaled to 0, got %v", sts.Spec.Replicas)
+	}
+}
+
+func TestSessionProxyPodsReturnsOnlyProxyPods(t *testing.T) {
+	ctx := context.Background()
+	client := fake.NewSimpleClientset(
+		&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "stx-java-proxy-e2e-abc", Namespace: "e2e-ns", Labels: map[string]string{LabelClusterCodeKey: "e2e", LabelComponentKey: "stx-java-proxy"}}, Status: corev1.PodStatus{Phase: corev1.PodRunning, Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}}},
+		&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "e2e-worker-0", Namespace: "e2e-ns", Labels: map[string]string{LabelClusterCodeKey: "e2e", LabelComponentKey: "worker"}}, Status: corev1.PodStatus{Phase: corev1.PodRunning}},
+	)
+	sm := NewSessionManager(newTestManager(client))
+	pods, err := sm.SessionProxyPods(ctx, testSessionConfig(), "e2e")
+	if err != nil {
+		t.Fatalf("SessionProxyPods: %v", err)
+	}
+	if len(pods) != 1 || pods[0].Name != "stx-java-proxy-e2e-abc" || pods[0].Role != "stx-java-proxy" || !pods[0].Ready {
+		t.Fatalf("unexpected proxy pods: %+v", pods)
 	}
 }

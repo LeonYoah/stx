@@ -126,6 +126,14 @@ func (r *Repository) GetByAgentID(ctx context.Context, agentID string) (*Host, e
 	return &host, nil
 }
 
+func (r *Repository) ListKubernetesHosts(ctx context.Context) ([]*Host, error) {
+	hosts := make([]*Host, 0)
+	if err := r.db.WithContext(ctx).Where("host_type = ?", HostTypeKubernetes).Order("id asc").Find(&hosts).Error; err != nil {
+		return nil, err
+	}
+	return hosts, nil
+}
+
 func (r *Repository) GetByIDs(ctx context.Context, ids []uint) ([]*Host, error) {
 	if len(ids) == 0 {
 		return []*Host{}, nil

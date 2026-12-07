@@ -1037,3 +1037,99 @@ func TestCollectK8sMetricsTargets_supportsPerRole5801And5802ForAdoptedCluster(t 
 		}
 	}
 }
+
+func TestEvaluateAvailabilityAlerts_k8sAPIServerFailureFiresAndRecoversAgentOffline(t *testing.T) {
+	service, database, ctx := setupIntegrationStatusService(t, nil)
+
+	k8sHost := &hostapp.Host{
+		ID:        15,
+		Name:      "k8s-prod",
+		HostType:  hostapp.HostTypeKubernetes,
+		Status:    hostapp.HostStatusConnected,
+		K8sAPIURL: "https://127.0.0.1:6443",
+	}
+	if err := database.WithContext(ctx).Create(k8sHost).Error; err != nil {
+		t.Fatalf("create k8s host: %v", err)
+	}
+
+	clientset := fake.NewSimpleClientset()
+	clientset.PrependReactor("list", "pods", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, errors.New("apiserver unavailable")
+	})
+	service.SetK8sClientManager(newFakeK8sManagerForMonitoring(clientset))
+	c := seedK8sSessionCluster(t, service, ctx, k8s.AccessModeInCluster, "", false)
+
+	if err := service.evaluateK8sClusterAvailability(ctx, c, &availabilityMetricSignals{}, map[uint]struct{}{}, map[availabilityPendingKey]struct{}{}, timeNowUTC()); err == nil {
+		t.Fatal("expected apiserver list failure")
+	}
+	ageAvailabilityPending(service, availabilityPendingKey{RuleKey: clusterRuleKeyAgentOffline, ClusterID: c.ID, HostID: 15}, time.Hour)
+	if err := service.evaluateK8sClusterAvailability(ctx, c, &availabilityMetricSignals{}, map[uint]struct{}{}, map[availabilityPendingKey]struct{}{}, timeNowUTC()); err == nil {
+		t.Fatal("expected apiserver list failure on second evaluation")
+	}
+	if got := countAvailabilityEvents(t, database, c.ID, monitor.EventTypeAgentOffline); got != 1 {
+		t.Fatalf("expected 1 agent_offline event for apiserver failure, got %d", got)
+	}
+
+	clientset = fake.NewSimpleClientset(
+		makeK8sSTS("st-ns", "e2esess-master", 1),
+		makeK8sSTS("st-ns", "e2esess-worker", 1),
+		makeK8sPod("st-ns", "e2esess", "e2esess-master-0", "master", "10.244.0.10", true, corev1.PodRunning, ""),
+		makeK8sPod("st-ns", "e2esess", "e2esess-worker-0", "worker", "10.244.0.11", true, corev1.PodRunning, ""),
+	)
+	service.SetK8sClientManager(newFakeK8sManagerForMonitoring(clientset))
+	if err := service.evaluateK8sClusterAvailability(ctx, c, &availabilityMetricSignals{}, map[uint]struct{}{}, map[availabilityPendingKey]struct{}{}, timeNowUTC()); err != nil {
+		t.Fatalf("recovery eval: %v", err)
+	}
+	if got := countAvailabilityEvents(t, database, c.ID, monitor.EventTypeAgentRecovered); got != 1 {
+		t.Fatalf("expected 1 agent_recovered event after apiserver recovery, got %d", got)
+	}
+}
+
+func TestEvaluateK8sClusterAvailability_recoversDisappearedPodZombieAlert(t *testing.T) {
+	service, database, ctx := setupIntegrationStatusService(t, nil)
+
+	k8sHost := &hostapp.Host{
+		ID:        15,
+		Name:      "k8s-prod",
+		HostType:  hostapp.HostTypeKubernetes,
+		Status:    hostapp.HostStatusConnected,
+		K8sAPIURL: "https://127.0.0.1:6443",
+	}
+	if err := database.WithContext(ctx).Create(k8sHost).Error; err != nil {
+		t.Fatalf("create k8s host: %v", err)
+	}
+
+	clientset := fake.NewSimpleClientset(
+		makeK8sSTS("st-ns", "e2esess-master", 1),
+		makeK8sSTS("st-ns", "e2esess-worker", 1),
+		makeK8sPod("st-ns", "e2esess", "e2esess-master-0", "master", "10.244.0.10", true, corev1.PodRunning, ""),
+		makeK8sPod("st-ns", "e2esess", "e2esess-worker-0", "worker", "10.244.0.11", true, corev1.PodRunning, ""),
+	)
+	service.SetK8sClientManager(newFakeK8sManagerForMonitoring(clientset))
+	c := seedK8sSessionCluster(t, service, ctx, k8s.AccessModeInCluster, "", false)
+
+	firing := &monitor.ProcessEvent{
+		ClusterID:   c.ID,
+		HostID:      15,
+		EventType:   monitor.EventTypeNodeOffline,
+		ProcessName: "e2esess-worker-old",
+		Details:     `{"reason":"pod_not_ready"}`,
+	}
+	if err := database.WithContext(ctx).Create(firing).Error; err != nil {
+		t.Fatalf("seed firing zombie event: %v", err)
+	}
+
+	if err := service.evaluateK8sClusterAvailability(ctx, c, &availabilityMetricSignals{}, map[uint]struct{}{}, map[availabilityPendingKey]struct{}{}, timeNowUTC()); err != nil {
+		t.Fatalf("evaluate: %v", err)
+	}
+	var recovered monitor.ProcessEvent
+	err := database.WithContext(ctx).
+		Where("cluster_id = ? AND event_type = ? AND process_name = ?", c.ID, monitor.EventTypeNodeRecovered, "e2esess-worker-old").
+		Take(&recovered).Error
+	if err != nil {
+		t.Fatalf("expected node_recovered for disappeared pod: %v", err)
+	}
+	if !strings.Contains(recovered.Details, "firing_event_id") {
+		t.Fatalf("recovery details must link firing event: %s", recovered.Details)
+	}
+}

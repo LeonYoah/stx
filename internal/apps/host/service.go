@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/LeonYoah/stx/internal/apps/cluster"
@@ -42,7 +43,9 @@ type Service struct {
 	grpcExternalAddr string
 	processStartedAt time.Time
 
-	onHostDeleted func(ctx context.Context, hostID uint)
+	k8sProbeMu      sync.Mutex
+	k8sProbeRunning bool
+	onHostDeleted   func(ctx context.Context, hostID uint)
 }
 
 func (s *Service) SetOnHostDeleted(fn func(ctx context.Context, hostID uint)) {
@@ -934,6 +937,7 @@ func (s *Service) updateK8sVersionAfterProbe(ctx context.Context, hostID uint, v
 	updates := map[string]interface{}{
 		"k8s_version": version,
 		"status":      HostStatusConnected,
+		"last_check":  time.Now().UTC(),
 	}
 	if permissionMode != "" {
 		updates["k8s_permission_mode"] = permissionMode

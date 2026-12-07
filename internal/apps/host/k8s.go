@@ -516,3 +516,87 @@ func (h *Handler) RegisterLocalCluster(c *gin.Context) {
 	logger.InfoF(c.Request.Context(), "[Host] 登记本集群主机成功: %s (type: %s)", host.Name, host.HostType)
 	c.JSON(http.StatusOK, CreateHostResponse{Data: host.ToHostInfo(h.service.GetHeartbeatTimeout(), h.service.GetProcessStartedAt())})
 }
+
+var runK8sHostPeriodicProbe = runK8sProbe
+
+func (s *Service) ProbeK8sHosts(ctx context.Context, mgr *k8s.ClientManager) error {
+	if s == nil || s.repo == nil || mgr == nil {
+		return nil
+	}
+	hosts, err := s.repo.ListKubernetesHosts(ctx)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, item := range hosts {
+		if item == nil || item.ID == 0 {
+			continue
+		}
+		namespace := strings.TrimSpace(item.K8sNamespace)
+		if namespace == "" {
+			namespace = "default"
+		}
+		credMeta, _ := K8sCredentialsLoaderFromRepository(s.repo)(ctx, item.ID)
+		result := runK8sHostPeriodicProbe(ctx, mgr, item.ID, namespace, credMeta)
+		if result == nil {
+			continue
+		}
+		if result.Connected {
+			s.updateK8sVersionAfterProbe(ctx, item.ID, result.ServerVersion, string(result.PermissionMode), result.CredentialExpiresAt)
+			continue
+		}
+		status := HostStatusOffline
+		if item.IsK8sCredentialExpired(time.Now()) || (result.CredentialExpiresAt != nil && !result.CredentialExpiresAt.After(time.Now())) {
+			status = HostStatusError
+		}
+		updates := map[string]interface{}{
+			"status":     status,
+			"last_check": time.Now().UTC(),
+		}
+		if result.CredentialExpiresAt != nil {
+			updates["k8s_credential_expires_at"] = result.CredentialExpiresAt.UTC()
+		}
+		if updateErr := s.repo.UpdateFields(ctx, item.ID, updates); updateErr != nil {
+			errs = append(errs, updateErr)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (s *Service) StartK8sProbeLoop(ctx context.Context, mgr *k8s.ClientManager, interval time.Duration) {
+	if s == nil || mgr == nil {
+		return
+	}
+	if interval <= 0 {
+		interval = time.Minute
+	}
+	s.k8sProbeMu.Lock()
+	if s.k8sProbeRunning {
+		s.k8sProbeMu.Unlock()
+		return
+	}
+	s.k8sProbeRunning = true
+	s.k8sProbeMu.Unlock()
+	go func() {
+		defer func() {
+			s.k8sProbeMu.Lock()
+			s.k8sProbeRunning = false
+			s.k8sProbeMu.Unlock()
+		}()
+		probeCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		_ = s.ProbeK8sHosts(probeCtx, mgr)
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-probeCtx.Done():
+				return
+			case <-ticker.C:
+				if err := s.ProbeK8sHosts(probeCtx, mgr); err != nil {
+					logger.WarnF(probeCtx, "[Host] periodic kubernetes probe failed: %v", err)
+				}
+			}
+		}
+	}()
+}

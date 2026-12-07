@@ -393,3 +393,46 @@ func TestListK8sNamespaceObjectsAllSecretsAndForbiddenFallback(t *testing.T) {
 		}
 	})
 }
+
+func TestProbeK8sHostsUpdatesConnectionStatusAndLastCheck(t *testing.T) {
+	clientset := fake.NewSimpleClientset()
+	_, svc, hostID := setupK8sHostHandlerForTest(t, clientset)
+	mgr := k8s.NewClientManagerWithFactory(
+		K8sCredentialsLoaderFromRepository(svc.repo),
+		func(*rest.Config) (kubernetes.Interface, error) { return clientset, nil },
+	)
+
+	original := runK8sHostPeriodicProbe
+	t.Cleanup(func() { runK8sHostPeriodicProbe = original })
+	connected := false
+	runK8sHostPeriodicProbe = func(_ context.Context, _ *k8s.ClientManager, _ uint, _ string, _ *k8s.Credentials) *K8sTestConnectionResult {
+		return &K8sTestConnectionResult{
+			Connected:      connected,
+			ServerVersion:  "v1.29.0",
+			PermissionMode: k8s.PermissionModeMinimal,
+		}
+	}
+
+	if err := svc.ProbeK8sHosts(context.Background(), mgr); err != nil {
+		t.Fatalf("ProbeK8sHosts offline: %v", err)
+	}
+	stored, err := svc.repo.GetByID(context.Background(), hostID)
+	if err != nil {
+		t.Fatalf("reload offline host: %v", err)
+	}
+	if stored.Status != HostStatusOffline || stored.LastCheck == nil {
+		t.Fatalf("expected offline status with last_check, got status=%q last_check=%v", stored.Status, stored.LastCheck)
+	}
+
+	connected = true
+	if err := svc.ProbeK8sHosts(context.Background(), mgr); err != nil {
+		t.Fatalf("ProbeK8sHosts online: %v", err)
+	}
+	stored, err = svc.repo.GetByID(context.Background(), hostID)
+	if err != nil {
+		t.Fatalf("reload online host: %v", err)
+	}
+	if stored.Status != HostStatusConnected || stored.K8sVersion != "v1.29.0" || stored.K8sPermissionMode != string(k8s.PermissionModeMinimal) || stored.LastCheck == nil {
+		t.Fatalf("expected connected probe state, got %+v", stored)
+	}
+}

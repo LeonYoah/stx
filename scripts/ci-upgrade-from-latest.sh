@@ -25,6 +25,8 @@ SERVER_URL="http://127.0.0.1:${HTTP_PORT}"
 API_BASE="${SERVER_URL}/api/v1"
 FRONTEND_URL="http://127.0.0.1:${FRONTEND_PORT}"
 DIST_DIR="${DIST_DIR:-$ROOT_DIR/dist/upgrade-ci}"
+RELEASES_DIR="${RELEASES_DIR:-}"
+UPGRADE_BUNDLE="${UPGRADE_BUNDLE:-}"
 COLLECT_DIR="${COLLECT_DIR:-$ROOT_DIR/dist/upgrade-ci-artifacts}"
 WORK_DIR="$(mktemp -d)"
 SINK_PORT="${SINK_PORT:-18999}"
@@ -54,11 +56,13 @@ POLICY_NAME="ci-upgrade-policy"
 usage() {
   cat <<'EOF'
 Usage:
-  scripts/ci-upgrade-from-latest.sh [--from <tag>] [--target <ver>]
+  scripts/ci-upgrade-from-latest.sh [--from <tag>] [--target <ver>] [--releases-dir <dir>] [--bundle <file>]
 
 Environment:
   FROM_VERSION       Baseline release tag (default: releases/latest)
   TARGET_VERSION     Target version (default: derived from FROM)
+  RELEASES_DIR       Prebuilt dist/releases dir (skips package-release.sh when bundle exists)
+  UPGRADE_BUNDLE     Prebuilt stx-upgrade-*.tar.gz path (skips package-release.sh)
   GITHUB_REPOSITORY  Repository slug for gh release lookup
   GH_TOKEN           GitHub token for gh CLI
   ADMIN_PASSWORD     Initial admin password
@@ -74,6 +78,10 @@ while [[ $# -gt 0 ]]; do
     --from=*) FROM_VERSION="${1#*=}"; shift ;;
     --target) TARGET_VERSION="${2:-}"; shift 2 ;;
     --target=*) TARGET_VERSION="${1#*=}"; shift ;;
+    --releases-dir) RELEASES_DIR="${2:-}"; shift 2 ;;
+    --releases-dir=*) RELEASES_DIR="${1#*=}"; shift ;;
+    --bundle) UPGRADE_BUNDLE="${2:-}"; shift 2 ;;
+    --bundle=*) UPGRADE_BUNDLE="${1#*=}"; shift ;;
     -h|--help)
       usage
       exit 0
@@ -147,6 +155,27 @@ same_version_release() {
 }
 
 build_upgrade_package() {
+  if [[ -n "$UPGRADE_BUNDLE" ]]; then
+    [[ -f "$UPGRADE_BUNDLE" ]] || die "specified upgrade bundle not found: $UPGRADE_BUNDLE"
+    UPGRADE_PKG="$UPGRADE_BUNDLE"
+    log "reusing prebuilt upgrade bundle: $UPGRADE_PKG"
+    return 0
+  fi
+  if [[ -n "$RELEASES_DIR" ]]; then
+    local candidate
+    for candidate in \
+      "$RELEASES_DIR/stx-upgrade-${TARGET}-linux-amd64.tar.gz" \
+      "$RELEASES_DIR/stx-upgrade-v${TARGET}-linux-amd64.tar.gz" \
+      "$RELEASES_DIR/stx-upgrade-linux-amd64.tar.gz"; do
+      if [[ -f "$candidate" ]]; then
+        UPGRADE_PKG="$candidate"
+        log "reusing prebuilt upgrade bundle from releases dir: $UPGRADE_PKG"
+        return 0
+      fi
+    done
+    die "prebuilt upgrade bundle not found under $RELEASES_DIR for target $TARGET"
+  fi
+
   log "building upgrade bundle for $TARGET ..."
   (cd "$ROOT_DIR" && bash install/package-release.sh \
     --arch amd64 \

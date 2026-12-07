@@ -13,12 +13,6 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# 跨版本升级 CI：先装最新正式版（releases/latest），再用当前代码构建一键升级包，
-# 走应用内自升级后断言。也作为 release-on-tag 发布门禁（workflow_call）。
-# Cross-version upgrade CI: install the latest stable release (releases/latest), build an
-# in-app upgrade bundle from the current tree, upgrade via the self-upgrade API and assert.
-# Also invoked as the release-on-tag publish gate (workflow_call).
-
 name: Upgrade from Latest Release
 
 on:
@@ -26,44 +20,207 @@ on:
     paths:
       - 'internal/apps/selfupgrade/**'
       - 'install/**'
+      - 'deploy/docker/**'
+      - '.github/docker/**'
       - 'internal/db/**'
       - 'internal/config/**'
       - 'internal/pkg/layoutheal/**'
       - 'internal/apps/monitoring/**'
       - 'internal/apps/diagnostics/auto_policy*'
       - 'scripts/ci-upgrade-from-latest.sh'
+      - 'scripts/ci-docker-compose-upgrade.sh'
+      - 'scripts/lib/upgrade-verify-common.sh'
       - '.github/workflows/upgrade-from-latest.yml'
   push:
     branches: [main]
   workflow_dispatch:
     inputs:
       from_version:
-        description: '起始版本 tag（留空 = releases/latest）/ From tag (blank = releases/latest)'
+        description: 'Baseline release tag (blank = releases/latest)'
         required: false
         type: string
       target_version:
-        description: '目标版本（留空 = FROM 的 patch+1-ci.<run>）/ Target version (blank = derived)'
+        description: 'Target version (blank = derived)'
+        required: false
+        type: string
+      packages_artifact_name:
+        description: 'Optional prebuilt dist/releases artifact name'
         required: false
         type: string
   workflow_call:
     inputs:
+      from_version:
+        description: 'Baseline release tag (blank = releases/latest)'
+        required: false
+        type: string
+        default: ''
       target_version:
-        description: '目标版本 / Target version'
+        description: 'Target version'
         required: true
         type: string
+      packages_artifact_name:
+        description: 'Optional prebuilt dist/releases artifact name from caller workflow'
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: read
+  packages: read
 
 concurrency:
   group: upgrade-from-latest-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  upgrade-from-latest:
-    name: Upgrade ${{ inputs.from_version || 'latest' }} -> current
+  prepare-assets:
+    name: Prepare upgrade assets
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 25
+    outputs:
+      from_version: ${{ steps.versions.outputs.from_version }}
+      target_version: ${{ steps.versions.outputs.target_version }}
+      artifact_name: ${{ steps.versions.outputs.artifact_name }}
+
+    steps:
+      - name: Resolve baseline and target versions
+        id: versions
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_FROM: ${{ inputs.from_version }}
+          INPUT_TARGET: ${{ inputs.target_version }}
+          INPUT_ARTIFACT: ${{ inputs.packages_artifact_name }}
+        run: |
+          from_tag="$INPUT_FROM"
+          if [[ -z "$from_tag" ]]; then
+            from_tag="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName -q .tagName)"
+          fi
+          from_tag="v${from_tag#v}"
+          from_ver="${from_tag#v}"
+
+          target_ver="${INPUT_TARGET#v}"
+          if [[ -z "$target_ver" ]]; then
+            base="${from_ver%%-*}"
+            IFS='.' read -r major minor patch <<<"$base"
+            target_ver="${major}.${minor}.$((patch + 1))-ci.${GITHUB_RUN_NUMBER}"
+          fi
+
+          artifact_name="$INPUT_ARTIFACT"
+          if [[ -z "$artifact_name" ]]; then
+            artifact_name="stx-upgrade-ci-assets-${GITHUB_RUN_ID}"
+          fi
+
+          echo "from_version=${from_tag}" >>"$GITHUB_OUTPUT"
+          echo "target_version=${target_ver}" >>"$GITHUB_OUTPUT"
+          echo "artifact_name=${artifact_name}" >>"$GITHUB_OUTPUT"
+          echo "Resolved: FROM=${from_tag} TARGET=${target_ver} ARTIFACT=${artifact_name}"
+
+      - name: Checkout
+        if: inputs.packages_artifact_name == ''
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Go
+        if: inputs.packages_artifact_name == ''
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Setup Java
+        if: inputs.packages_artifact_name == ''
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '11'
+          cache: maven
+
+      - name: Restore frontend and release build caches
+        if: inputs.packages_artifact_name == ''
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.local/share/pnpm/store
+            ~/.cache/node/corepack
+            frontend/.next/cache
+            .cache/release/downloads
+          key: ${{ runner.os }}-upgrade-pkg-${{ hashFiles('frontend/pnpm-lock.yaml', 'install/package-release.sh') }}
+          restore-keys: |
+            ${{ runner.os }}-upgrade-pkg-
+
+      - name: Build split release assets once (amd64 + dual-arch agents)
+        if: inputs.packages_artifact_name == ''
+        env:
+          TARGET_VERSION: ${{ steps.versions.outputs.target_version }}
+        run: |
+          chmod +x install/package-release.sh
+          bash install/package-release.sh \
+            --arch amd64 \
+            --layout split \
+            --build-frontend \
+            --version "${TARGET_VERSION}" \
+            --output-dir dist/releases
+
+      - name: Upload shared upgrade assets
+        if: inputs.packages_artifact_name == ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.versions.outputs.artifact_name }}
+          path: |
+            dist/releases/stx-linux-amd64
+            dist/releases/stx-agent-linux-amd64
+            dist/releases/stx-agent-linux-arm64
+            dist/releases/stx-java-proxy-v2.jar
+            dist/releases/stx-java-proxy-v3.jar
+            dist/releases/frontend-standalone-linux-amd64.tar.gz
+            dist/releases/stx-upgrade-*-linux-amd64.tar.gz
+            dist/releases/stx-upgrade-linux-amd64.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  upgrade-host:
+    name: Upgrade host (${{ needs.prepare-assets.outputs.from_version }} -> ${{ needs.prepare-assets.outputs.target_version }})
+    needs: prepare-assets
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download shared upgrade assets
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.prepare-assets.outputs.artifact_name }}
+          path: dist/releases
+
+      - name: Run bare-metal cross-version upgrade test
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FROM_VERSION: ${{ needs.prepare-assets.outputs.from_version }}
+          TARGET_VERSION: ${{ needs.prepare-assets.outputs.target_version }}
+        run: |
+          bash scripts/ci-upgrade-from-latest.sh \
+            --from "${FROM_VERSION}" \
+            --target "${TARGET_VERSION}" \
+            --releases-dir dist/releases
+
+      - name: Upload collected artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: upgrade-from-latest-${{ github.run_number }}
+          path: dist/upgrade-ci-artifacts/**
+          if-no-files-found: ignore
+          retention-days: 14
+
+  upgrade-docker-compose:
+    name: Upgrade Docker Compose (${{ needs.prepare-assets.outputs.from_version }} -> ${{ needs.prepare-assets.outputs.target_version }})
+    needs: prepare-assets
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
 
     steps:
       - name: Checkout
@@ -75,25 +232,40 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Setup Java
-        uses: actions/setup-java@v4
+      - name: Download shared upgrade assets
+        uses: actions/download-artifact@v4
         with:
-          distribution: temurin
-          java-version: '11'
-          cache: maven
+          name: ${{ needs.prepare-assets.outputs.artifact_name }}
+          path: dist/releases
 
-      - name: Run cross-version upgrade test
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to GHCR for baseline images
         env:
           GH_TOKEN: ${{ github.token }}
-          FROM_VERSION: ${{ inputs.from_version }}
-          TARGET_VERSION: ${{ inputs.target_version }}
-        run: bash scripts/ci-upgrade-from-latest.sh
+          ACTOR: ${{ github.actor }}
+        run: echo "${GH_TOKEN}" | docker login ghcr.io -u "${ACTOR}" --password-stdin || true
 
-      - name: Upload collected artifacts
+      - name: Run Docker Compose cross-version upgrade & Agent rollout test
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FROM_VERSION: ${{ needs.prepare-assets.outputs.from_version }}
+          TARGET_VERSION: ${{ needs.prepare-assets.outputs.target_version }}
+        run: |
+          bash scripts/ci-docker-compose-upgrade.sh \
+            --from "${FROM_VERSION}" \
+            --target "${TARGET_VERSION}" \
+            --releases-dir dist/releases \
+            --image-registry "local.stx.ci/stx" \
+            --image-tag "ci-amd64" \
+            --collect-dir dist/docker-compose-upgrade-artifacts
+
+      - name: Upload Docker Compose upgrade artifacts
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: upgrade-from-latest-${{ github.run_number }}
-          path: dist/upgrade-ci-artifacts/**
+          name: upgrade-docker-compose-${{ github.run_number }}
+          path: dist/docker-compose-upgrade-artifacts/**
           if-no-files-found: ignore
           retention-days: 14

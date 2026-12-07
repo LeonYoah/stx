@@ -21,6 +21,7 @@ on:
       - main
     paths:
       - '.github/docker/**'
+      - 'deploy/docker/**'
       - 'deploy/helm/**'
       - 'go.mod'
       - 'go.sum'
@@ -56,6 +57,7 @@ on:
       - main
     paths:
       - '.github/docker/**'
+      - 'deploy/docker/**'
       - 'deploy/helm/**'
       - 'go.mod'
       - 'go.sum'
@@ -203,6 +205,18 @@ jobs:
           java-version: '11'
           cache: maven
 
+      - name: Restore frontend and release build caches
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.local/share/pnpm/store
+            ~/.cache/node/corepack
+            frontend/.next/cache
+            .cache/release/downloads
+          key: ${{ runner.os }}-docker-pkg-${{ hashFiles('frontend/pnpm-lock.yaml', 'install/package-release.sh') }}
+          restore-keys: |
+            ${{ runner.os }}-docker-pkg-
+
       - name: Build split release assets
         env:
           APP_VERSION: v0.0.0-ci.${{ github.run_number }}
@@ -235,6 +249,7 @@ jobs:
             dist/releases/SHA256SUMS
           if-no-files-found: error
           retention-days: 1
+          compression-level: 0
 
   build-images:
     name: Build ${{ matrix.image_name }} (${{ matrix.arch }})

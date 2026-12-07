@@ -16,7 +16,7 @@
 
 set -euo pipefail
 
-BASE_DIR="/opt/stx"
+BASE_DIR="${STX_BASE_DIR:-/opt/stx}"
 LOG_DIR="$BASE_DIR/logs"
 RUN_DIR="$BASE_DIR/run"
 
@@ -64,17 +64,16 @@ if [[ ! -x "$BACKEND_BIN" ]]; then
   exit 1
 fi
 
-# 种子资产补齐：若 /opt/stx/lib 缺少内置代理或 Agent 资产（例如被宿主机空卷挂载覆盖），自动从种子目录补齐
-# Seed assets auto-completion: if /opt/stx/lib is missing builtin proxy or Agent assets (e.g. masked by host bind mount), seed from defaults
 if [[ -d "$BASE_DIR/default-lib" ]]; then
-  if ! cp -rn "$BASE_DIR/default-lib"/* "$BASE_DIR/lib/" 2>/dev/null; then
-    echo "[entrypoint] failed to seed required assets into writable directory: $BASE_DIR/lib; check bind mount permissions and disk space" >&2
+  if ! cp -rf "$BASE_DIR/default-lib"/. "$BASE_DIR/lib/"; then
+    echo "[entrypoint] failed to sync bundled assets into writable directory: $BASE_DIR/lib; check bind mount permissions and disk space" >&2
     exit 1
+  fi
+  if [[ -d "$BASE_DIR/lib/agent" ]]; then
+    chmod +x "$BASE_DIR/lib/agent"/* 2>/dev/null || true
   fi
 fi
 
-# 启动服务端（统一使用 server 命令）
-# Start server using standard 'server' subcommand
 CONFIG_PATH="$CONFIG_PATH" "$BACKEND_BIN" server >>"$LOG_DIR/backend.log" 2>&1 &
 backend_pid=$!
 echo "$backend_pid" >"$RUN_DIR/backend.pid"

@@ -13,18 +13,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# 公共服务：控制面 + 监控（不含数据库）
-# Shared: control plane (no database). Monitoring is built into stx-backend; nothing else to run.
-# 共享部分：控制面（不含数据库）。监控已内置在 stx-backend 中，无需额外容器。
-#
-# Persistent data uses relative bind mounts under ./data/ (not named volumes).
-# 持久化数据使用 ./data/ 相对路径绑定，不用 named volume。
-
 name: stx
 
 services:
-  # 镜像前缀：海外 ghcr.io/leonyoah；中国华为云 SWR 用 swr.cn-east-3.myhuaweicloud.com/stx（见 .env）。
-  # Image prefix: GHCR overseas; China Huawei SWR uses swr.cn-east-3.myhuaweicloud.com/stx (see .env).
   stx-backend:
     image: ${STX_IMAGE_REGISTRY:-ghcr.io/leonyoah}/stx-backend:${STX_IMAGE_TAG:-latest}
     container_name: stx-backend
@@ -32,11 +23,10 @@ services:
     environment:
       TZ: ${TZ:-Asia/Shanghai}
     volumes:
-      # 仓库内默认挂根目录 example。发版 tar 会把默认改成 ./config.yaml（包内已从 example 拷出）。
-      # In-repo default is the root example. The release tarball rewrites this to ./config.yaml.
       - ${STX_CONFIG_FILE:-../../config.example.yaml}:/opt/stx/config.yaml:ro
       - ./data/stx:/opt/stx/data
-      - ./data/stx-lib:/opt/stx/lib
+      - ./data/stx-lib/packages:/opt/stx/lib/packages
+      - ./data/stx-lib/plugins:/opt/stx/lib/plugins
     ports:
       - "17800:17800"
       - "17890:17890"
@@ -56,8 +46,6 @@ services:
       TZ: ${TZ:-Asia/Shanghai}
       PORT: "17880"
       HOSTNAME: "0.0.0.0"
-      # 容器内 /api 转发走 compose DNS，浏览器只访问前端 17880。
-      # In-container /api rewrite uses compose DNS; browsers only hit the frontend.
       BACKEND_BASE_URL: ${BACKEND_BASE_URL:-http://stx-backend:17800}
     ports:
       - "17880:17880"

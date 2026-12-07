@@ -22,7 +22,6 @@ import {DisabledReasonTooltip} from '../DisabledReasonTooltip';
 
 describe('DisabledReasonTooltip', () => {
   beforeAll(() => {
-    // Radix Popper 依赖 ResizeObserver，jsdom 未提供 / jsdom lacks ResizeObserver
     globalThis.ResizeObserver ??= class {
       observe() {}
       unobserve() {}
@@ -88,5 +87,32 @@ describe('DisabledReasonTooltip', () => {
     });
     expect(await screen.findByRole('tooltip')).toHaveTextContent('先完成预检');
     expect(button).toHaveAccessibleDescription('先完成预检');
+  });
+
+  it('stays open after a touch tap and closes on the next tap', async () => {
+    render(
+      <DisabledReasonTooltip reason='先完成预检'>
+        <button type='button' aria-disabled='true'>
+          go
+        </button>
+      </DisabledReasonTooltip>,
+    );
+    const button = screen.getByRole('button', {name: 'go'});
+    const tap = async () => {
+      for (const fire of [
+        () => fireEvent.pointerDown(button, {pointerType: 'touch'}),
+        () => fireEvent.pointerUp(button, {pointerType: 'touch'}),
+        () => fireEvent.pointerLeave(button, {pointerType: 'touch'}),
+        () => fireEvent.click(button),
+      ]) {
+        await act(async () => {
+          fire();
+        });
+      }
+    };
+    await tap();
+    expect(screen.getByRole('tooltip')).toHaveTextContent('先完成预检');
+    await tap();
+    expect(screen.queryByRole('tooltip')).toBeNull();
   });
 });

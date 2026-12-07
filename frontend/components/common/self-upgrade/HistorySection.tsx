@@ -132,7 +132,9 @@ export function HistorySection({
             const isExpanded = expandedRecordId === record.id;
             const isSuccess = record.status === 'succeeded';
             const isRolledBack = record.status === 'rolled_back';
-            const durationSec = (record.duration_ms / 1000).toFixed(1);
+            const durationLabel = Number.isFinite(record.duration_ms)
+              ? `${(record.duration_ms / 1000).toFixed(1)}s`
+              : '—';
             const hasDetails =
               Boolean(record.steps?.length) ||
               Boolean(record.restarts?.length) ||
@@ -164,7 +166,7 @@ export function HistorySection({
                   <div className='flex flex-wrap items-center gap-2 ml-auto'>
                     <span className='text-xs text-muted-foreground inline-flex items-center gap-1 tabular-nums'>
                       <Clock3 className='size-3.5' aria-hidden />
-                      {durationSec}s
+                      {durationLabel}
                     </span>
                     <span className='text-xs text-muted-foreground tabular-nums'>
                       {record.completed_at

@@ -79,7 +79,8 @@ export function StageSection({
   const anyOtherBusy =
     activeAction !== null && !downloadLoading && !importLoading && !cancelLoading;
   const assets = stage?.assets ?? [];
-  const uploadBlocked = Boolean(stageBlockedReason) || !canStage || anyOtherBusy || importLoading;
+  const stageBusy = activeAction !== null;
+  const uploadBlocked = Boolean(stageBlockedReason) || !canStage || stageBusy;
 
   const importTrigger = (
     <DisabledReasonTooltip reason={stageBlockedReason}>
@@ -90,7 +91,7 @@ export function StageSection({
         loading={importLoading}
         data-testid='self-upgrade-import'
         aria-disabled={stageBlockedReason ? 'true' : undefined}
-        disabled={!stageBlockedReason && (anyOtherBusy || !canStage)}
+        disabled={!stageBlockedReason && !importLoading && (stageBusy || !canStage)}
         onClick={(e) => {
           e.stopPropagation();
           if (stageBlockedReason || uploadBlocked) {
@@ -129,7 +130,7 @@ export function StageSection({
                 loading={downloadLoading}
                 data-testid='self-upgrade-download'
                 aria-disabled={stageBlockedReason ? 'true' : undefined}
-                disabled={!stageBlockedReason && (anyOtherBusy || !canStage)}
+                disabled={!stageBlockedReason && !downloadLoading && (stageBusy || !canStage)}
                 onClick={() => {
                   if (stageBlockedReason) {
                     return;

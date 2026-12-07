@@ -512,7 +512,7 @@ export function SystemUpgradeMain() {
         </ArcAlert>
       ) : null}
 
-      {initialLoading && !status ? (
+      {(initialLoading && !status) || skeletonVisible ? (
         <div
           className='overflow-hidden border border-border bg-card'
           style={{borderRadius: 'var(--radius-panel)'}}

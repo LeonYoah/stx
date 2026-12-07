@@ -18,6 +18,7 @@
 import React from 'react';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -480,5 +481,79 @@ describe('SystemUpgradeMain container modes and standalone Agent rollout', () =>
     const dropzone = await screen.findByTestId('self-upgrade-offline-upload');
     expect(dropzone).toHaveAttribute('aria-disabled', 'true');
     expect(dropzone.querySelector('input[type="file"]')).toBeNull();
+  });
+});
+
+describe('SystemUpgradeMain edge states', () => {
+  it('keeps offline import blocked while an online download is pending', async () => {
+    globalThis.ResizeObserver ??= class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver;
+    selfUpgrade.getStatus.mockResolvedValue(
+      stagedStatus({
+        overall_status: 'available',
+        stage: {status: 'idle', progress: 0, assets: [], cancellable: false},
+      }),
+    );
+    selfUpgrade.startDownload.mockReturnValue(new Promise(() => {}));
+    render(<SystemUpgradeMain />);
+    fireEvent.click(await screen.findByTestId('self-upgrade-download'));
+    await waitFor(() => expect(selfUpgrade.startDownload).toHaveBeenCalled());
+    const offlineTab = screen.getByRole('tab', {name: 'tabOffline'});
+    fireEvent.mouseDown(offlineTab, {button: 0});
+    fireEvent.click(offlineTab);
+    const dropzone = await screen.findByTestId('self-upgrade-offline-upload');
+    expect(dropzone.querySelector('input[type="file"]')).toBeDisabled();
+    expect(screen.getByTestId('self-upgrade-import')).toBeDisabled();
+  });
+
+  it('shows a placeholder instead of NaN when history duration is missing', async () => {
+    selfUpgrade.getHistory.mockResolvedValue([
+      {
+        id: 'a',
+        started_at: '',
+        completed_at: '',
+        from_version: '1.0.0',
+        target_version: '1.0.1',
+        mode: 'offline',
+        deployment_type: 'host',
+        status: 'succeeded',
+        execution_mode: 'apply',
+      },
+    ]);
+    render(<SystemUpgradeMain />);
+    await screen.findByTestId('execution-mode-badge');
+    expect(screen.queryByText(/NaN/)).toBeNull();
+  });
+
+  it('keeps the skeleton for its minimum stay after a slow first response', async () => {
+    vi.useFakeTimers();
+    try {
+      selfUpgrade.getStatus.mockImplementation(
+        () =>
+          new Promise((resolve) => setTimeout(() => resolve(stagedStatus()), 350)),
+      );
+      const {container} = render(<SystemUpgradeMain />);
+      const skeletonCount = () =>
+        container.querySelectorAll('[data-slot="skeleton"]').length;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(320);
+      });
+      expect(skeletonCount()).toBeGreaterThan(0);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(100);
+      });
+      expect(skeletonCount()).toBeGreaterThan(0);
+      expect(screen.queryByTestId('self-upgrade-download')).toBeNull();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(500);
+      });
+      expect(skeletonCount()).toBe(0);
+      expect(screen.getByTestId('self-upgrade-download')).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

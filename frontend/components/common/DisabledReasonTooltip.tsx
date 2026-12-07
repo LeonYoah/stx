@@ -17,7 +17,7 @@
 
 'use client';
 
-import {useState, type ReactElement} from 'react';
+import {useRef, useState, type ReactElement} from 'react';
 
 import {HELP_HINT_DELAY_MS} from '@/components/common/HelpHint';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
@@ -32,6 +32,7 @@ export function DisabledReasonTooltip({
   children,
 }: DisabledReasonTooltipProps) {
   const [open, setOpen] = useState(false);
+  const touchTapRef = useRef(false);
   return (
     <Tooltip
       delayDuration={HELP_HINT_DELAY_MS}
@@ -41,8 +42,20 @@ export function DisabledReasonTooltip({
       <TooltipTrigger
         asChild
         onPointerDown={(event) => {
-          if (reason && event.pointerType === 'touch') {
+          touchTapRef.current = event.pointerType === 'touch';
+          if (reason && touchTapRef.current) {
             setOpen((prev) => !prev);
+          }
+        }}
+        onPointerLeave={(event) => {
+          if (event.pointerType === 'touch') {
+            event.preventDefault();
+          }
+        }}
+        onClick={(event) => {
+          if (touchTapRef.current) {
+            touchTapRef.current = false;
+            event.preventDefault();
           }
         }}
       >

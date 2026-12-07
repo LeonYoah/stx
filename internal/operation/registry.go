@@ -1515,6 +1515,8 @@ var registry = append([]OperationSpec{
 			{Name: "image_pull_secrets", Location: InputBody, Required: false, Description: "Comma separated pull secret names"},
 			{Name: "service_account", Location: InputBody, Required: false, Description: "Service account name"},
 			{Name: "checkpoint_pvc", Location: InputBody, Required: false, Description: "Checkpoint PVC name"},
+			{Name: "master_replicas", Location: InputBody, Required: false, Description: "Planned master replicas"},
+			{Name: "hybrid_replicas", Location: InputBody, Required: false, Description: "Planned hybrid replicas"},
 			{Name: "access_mode", Location: InputBody, Required: false, Description: "Access mode (in_cluster, external)"},
 		},
 		Example: "stx cluster k8s-precheck --host-id 1 --namespace default",

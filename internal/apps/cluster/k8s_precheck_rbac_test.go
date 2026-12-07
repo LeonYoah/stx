@@ -106,6 +106,10 @@ func TestK8sPrecheck_SingleNamespaceMinimalRBAC(t *testing.T) {
 	require.NotNil(t, itemsByName["rbac"])
 	assert.True(t, itemsByName["rbac"].Passed)
 	assert.Equal(t, "info", itemsByName["rbac"].Level)
+	require.NotNil(t, itemsByName["metrics_api"])
+	assert.True(t, itemsByName["metrics_api"].Passed)
+	require.NotNil(t, itemsByName["node_metrics"])
+	assert.True(t, itemsByName["node_metrics"].Passed)
 
 	sa, createRBAC := svc.resolveK8sServiceAccountWithRBAC(context.Background(), 1, "seatunnel-prod", "", nil)
 	assert.False(t, createRBAC)
@@ -302,4 +306,62 @@ func TestK8sPrecheck_ZeroSecretsAndZeroProxy_InClusterAndCredentialChecks(t *tes
 	companionSpec := appCfg.CompanionProxySpec()
 	svc.enrichStandaloneProxyPullSecrets(context.Background(), companionSpec)
 	assert.Equal(t, []string{"ns-global-harbor"}, companionSpec.ImagePullSecrets)
+}
+
+func TestK8sPrecheck_CheckpointPVCBoundAndRWX(t *testing.T) {
+	newSvc := func(objects ...runtime.Object) *Service {
+		client := fake.NewSimpleClientset(objects...)
+		attachMinimalRBACReactors(client, "seatunnel-prod", false)
+		mgr := newLifecycleTestManager(client)
+		hosts := NewMockHostProvider()
+		hosts.AddHost(&HostInfo{ID: 1, Name: "k8s-min", HostType: "kubernetes", K8sNamespace: "seatunnel-prod"})
+		svc := NewService(nil, hosts, nil)
+		svc.SetK8sDependencies(mgr, nil, nil)
+		return svc
+	}
+	itemByName := func(res *K8sPrecheckResult, name string) *K8sPrecheckItem {
+		for _, item := range res.Items {
+			if item.Name == name {
+				return item
+			}
+		}
+		return nil
+	}
+
+	pending := &corev1.PersistentVolumeClaim{
+		ObjectMeta: metav1.ObjectMeta{Name: "checkpoint", Namespace: "seatunnel-prod"},
+		Status:     corev1.PersistentVolumeClaimStatus{Phase: corev1.ClaimPending},
+	}
+	res, err := newSvc(pending).K8sPrecheck(context.Background(), &K8sPrecheckRequest{
+		HostID: 1, Namespace: "seatunnel-prod", ClusterName: "pvc-test", DeploymentMode: "hybrid", CheckpointPVC: "checkpoint", HybridMemory: "1Gi",
+	})
+	require.NoError(t, err)
+	item := itemByName(res, "checkpoint_pvc")
+	require.NotNil(t, item)
+	assert.False(t, item.Passed)
+	assert.Contains(t, item.Message, "Bound")
+
+	rwo := &corev1.PersistentVolumeClaim{
+		ObjectMeta: metav1.ObjectMeta{Name: "checkpoint", Namespace: "seatunnel-prod"},
+		Spec:       corev1.PersistentVolumeClaimSpec{AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce}},
+		Status:     corev1.PersistentVolumeClaimStatus{Phase: corev1.ClaimBound},
+	}
+	res, err = newSvc(rwo).K8sPrecheck(context.Background(), &K8sPrecheckRequest{
+		HostID: 1, Namespace: "seatunnel-prod", ClusterName: "pvc-test", DeploymentMode: "hybrid", CheckpointPVC: "checkpoint", HybridReplicas: 2, HybridMemory: "1Gi",
+	})
+	require.NoError(t, err)
+	item = itemByName(res, "checkpoint_pvc")
+	require.NotNil(t, item)
+	assert.False(t, item.Passed)
+	assert.Contains(t, item.Message, "ReadWriteMany")
+
+	rwx := rwo.DeepCopy()
+	rwx.Spec.AccessModes = []corev1.PersistentVolumeAccessMode{corev1.ReadWriteMany}
+	res, err = newSvc(rwx).K8sPrecheck(context.Background(), &K8sPrecheckRequest{
+		HostID: 1, Namespace: "seatunnel-prod", ClusterName: "pvc-test", DeploymentMode: "hybrid", CheckpointPVC: "checkpoint", HybridReplicas: 2, HybridMemory: "1Gi",
+	})
+	require.NoError(t, err)
+	item = itemByName(res, "checkpoint_pvc")
+	require.NotNil(t, item)
+	assert.True(t, item.Passed)
 }

@@ -220,3 +220,44 @@ users:
 		}
 	})
 }
+
+func TestNormalizeKubeconfigRejectsUnsafeSelectedContext(t *testing.T) {
+	base := `apiVersion: v1
+kind: Config
+clusters:
+- name: test
+  cluster:
+    server: https://k8s.example:6443
+    %s
+contexts:
+- name: test
+  context:
+    cluster: test
+    user: test
+current-context: test
+users:
+- name: test
+  user:
+    %s
+`
+	cases := []struct {
+		name    string
+		cluster string
+		user    string
+	}{
+		{"exec plugin", "insecure-skip-tls-verify: true", "exec:\n      command: aws"},
+		{"auth provider", "insecure-skip-tls-verify: true", "auth-provider:\n      name: gcp\n      config:\n        access-token: token"},
+		{"token file", "insecure-skip-tls-verify: true", "tokenFile: /tmp/token"},
+		{"client certificate file", "insecure-skip-tls-verify: true", "client-certificate: /tmp/client.crt"},
+		{"client key file", "insecure-skip-tls-verify: true", "client-key: /tmp/client.key"},
+		{"certificate authority file", "certificate-authority: /tmp/ca.crt", "token: abc"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, _, err := NormalizeKubeconfig(fmt.Sprintf(base, tc.cluster, tc.user), "", "")
+			if err == nil || !strings.Contains(err.Error(), "not allowed") && !strings.Contains(err.Error(), "local file") {
+				t.Fatalf("expected unsafe kubeconfig rejection, got %v", err)
+			}
+		})
+	}
+}

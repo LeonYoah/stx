@@ -192,6 +192,22 @@ func BuildRESTConfig(cred *Credentials) (*rest.Config, error) {
 		if strings.TrimSpace(sanitized) == "" {
 			return nil, fmt.Errorf("k8s: kubeconfig content is required for kubeconfig auth mode")
 		}
+		cfgObj, err := clientcmd.Load([]byte(sanitized))
+		if err != nil || cfgObj == nil {
+			return nil, fmt.Errorf("k8s: invalid kubeconfig: %w", err)
+		}
+		contextName := strings.TrimSpace(cfgObj.CurrentContext)
+		if contextName == "" && len(cfgObj.Contexts) == 1 {
+			for name := range cfgObj.Contexts {
+				contextName = name
+			}
+		}
+		if contextName == "" {
+			return nil, fmt.Errorf("k8s: invalid kubeconfig: current-context is required")
+		}
+		if err := validateKubeconfigNoLocalCredentialRefs(cfgObj, contextName); err != nil {
+			return nil, err
+		}
 		cfg, err := clientcmd.RESTConfigFromKubeConfig([]byte(sanitized))
 		if err != nil {
 			return nil, fmt.Errorf("k8s: invalid kubeconfig: %w", err)
@@ -268,6 +284,35 @@ func (m *ClientManager) entry(ctx context.Context, hostID uint) (*clientEntry, e
 	return entry, nil
 }
 
+func StreamingRESTConfig(cfg *rest.Config) *rest.Config {
+	if cfg == nil {
+		return nil
+	}
+	streaming := rest.CopyConfig(cfg)
+	streaming.Timeout = 0
+	return streaming
+}
+
+func (m *ClientManager) StreamingRESTConfig(ctx context.Context, hostID uint) (*rest.Config, error) {
+	entry, err := m.entry(ctx, hostID)
+	if err != nil {
+		return nil, err
+	}
+	return StreamingRESTConfig(entry.restConfig), nil
+}
+
+func (m *ClientManager) StreamingClientset(ctx context.Context, hostID uint) (kubernetes.Interface, error) {
+	cfg, err := m.StreamingRESTConfig(ctx, hostID)
+	if err != nil {
+		return nil, err
+	}
+	clientset, err := m.factory(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("k8s: build streaming clientset failed: %w", err)
+	}
+	return clientset, nil
+}
+
 func (m *ClientManager) RESTConfig(ctx context.Context, hostID uint) (*rest.Config, error) {
 	entry, err := m.entry(ctx, hostID)
 	if err != nil {
@@ -322,6 +367,7 @@ const (
 )
 
 type RBACCheckItem struct {
+	Group    string `json:"group,omitempty"`
 	Resource string `json:"resource"`
 	Verb     string `json:"verb"`
 	Allowed  bool   `json:"allowed"`
@@ -387,6 +433,18 @@ var RBACOptionalRules = []struct {
 	{"", "events", "", "list"},
 }
 
+var RBACObservabilityOptionalRules = []struct {
+	Group         string
+	Resource      string
+	Subresource   string
+	Verb          string
+	ClusterScoped bool
+}{
+	{"metrics.k8s.io", "pods", "", "list", false},
+	{"", "nodes", "", "list", true},
+	{"", "nodes", "proxy", "get", true},
+}
+
 var RBACExtendedRules = []struct {
 	Group         string
 	Resource      string
@@ -449,7 +507,7 @@ func (m *ClientManager) PrecheckRBAC(ctx context.Context, hostID uint, namespace
 		verb        string
 		scope       string
 	}
-	specs := make([]rbacRuleSpec, 0, len(RBACRequiredRules)+len(RBACOptionalRules)+len(RBACExtendedRules))
+	specs := make([]rbacRuleSpec, 0, len(RBACRequiredRules)+len(RBACOptionalRules)+len(RBACObservabilityOptionalRules)+len(RBACExtendedRules))
 	for _, rule := range RBACRequiredRules {
 		specs = append(specs, rbacRuleSpec{
 			ns:          namespace,
@@ -463,6 +521,20 @@ func (m *ClientManager) PrecheckRBAC(ctx context.Context, hostID uint, namespace
 	for _, rule := range RBACOptionalRules {
 		specs = append(specs, rbacRuleSpec{
 			ns:          namespace,
+			group:       rule.Group,
+			resource:    rule.Resource,
+			subresource: rule.Subresource,
+			verb:        rule.Verb,
+			scope:       RBACScopeOptional,
+		})
+	}
+	for _, rule := range RBACObservabilityOptionalRules {
+		targetNS := namespace
+		if rule.ClusterScoped {
+			targetNS = ""
+		}
+		specs = append(specs, rbacRuleSpec{
+			ns:          targetNS,
 			group:       rule.Group,
 			resource:    rule.Resource,
 			subresource: rule.Subresource,
@@ -517,7 +589,7 @@ func (m *ClientManager) PrecheckRBAC(ctx context.Context, hostID uint, namespace
 				},
 			}
 			resp, reqErr := clientset.AuthorizationV1().SelfSubjectAccessReviews().Create(runCtx, review, metav1.CreateOptions{})
-			item := RBACCheckItem{Resource: s.resource, Verb: s.verb, Scope: s.scope}
+			item := RBACCheckItem{Group: s.group, Resource: s.resource, Verb: s.verb, Scope: s.scope}
 			if s.subresource != "" {
 				item.Resource = s.resource + "/" + s.subresource
 			}
@@ -579,7 +651,21 @@ func AllRequiredRBACAllowed(items []RBACCheckItem) bool {
 
 func rbacRuleAllowed(items []RBACCheckItem, resource, verb string) bool {
 	for _, item := range items {
+		if item.Group == "" && item.Resource == resource && item.Verb == verb {
+			return item.Allowed
+		}
+	}
+	for _, item := range items {
 		if item.Resource == resource && item.Verb == verb {
+			return item.Allowed
+		}
+	}
+	return false
+}
+
+func rbacRuleAllowedForGroup(items []RBACCheckItem, group, resource, verb string) bool {
+	for _, item := range items {
+		if item.Group == group && item.Resource == resource && item.Verb == verb {
 			return item.Allowed
 		}
 	}

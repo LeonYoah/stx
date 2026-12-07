@@ -28,7 +28,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
+	autoscalingv2 "k8s.io/api/autoscaling/v2"
 	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -205,4 +207,84 @@ func TestCleanupFailedDeployZeroDeleteDegradesToScaleZero(t *testing.T) {
 	require.NoError(t, getErr)
 	require.NotNil(t, sts.Spec.Replicas)
 	assert.Equal(t, int32(0), *sts.Spec.Replicas)
+}
+
+func TestCleanupFailedK8sDeployRemovesRBACAndCredentialSecrets(t *testing.T) {
+	labels := map[string]string{
+		"app.kubernetes.io/managed-by": "stx",
+		k8s.LabelClusterCodeKey:        "demo",
+	}
+	objects := []runtime.Object{
+		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "demo-storage-credentials", Namespace: "seatunnel", Labels: labels}},
+		&corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: "demo", Namespace: "seatunnel", Labels: labels}},
+		&rbacv1.Role{ObjectMeta: metav1.ObjectMeta{Name: "demo", Namespace: "seatunnel", Labels: labels}},
+		&rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Name: "demo", Namespace: "seatunnel", Labels: labels}},
+	}
+	clientset := fake.NewSimpleClientset(objects...)
+	cfg := &k8s.SessionConfig{HostID: 1, Namespace: "seatunnel"}
+	err := cleanupFailedK8sDeploy(context.Background(), newLifecycleTestManager(clientset), cfg, "demo")
+	require.NoError(t, err)
+	ctx := context.Background()
+	_, err = clientset.CoreV1().Secrets("seatunnel").Get(ctx, "demo-storage-credentials", metav1.GetOptions{})
+	assert.True(t, apierrors.IsNotFound(err))
+	_, err = clientset.CoreV1().ServiceAccounts("seatunnel").Get(ctx, "demo", metav1.GetOptions{})
+	assert.True(t, apierrors.IsNotFound(err))
+	_, err = clientset.RbacV1().Roles("seatunnel").Get(ctx, "demo", metav1.GetOptions{})
+	assert.True(t, apierrors.IsNotFound(err))
+	_, err = clientset.RbacV1().RoleBindings("seatunnel").Get(ctx, "demo", metav1.GetOptions{})
+	assert.True(t, apierrors.IsNotFound(err))
+}
+
+func TestEnsureNoHPAConflictBlocksTargetedWorkload(t *testing.T) {
+	hpa := &autoscalingv2.HorizontalPodAutoscaler{
+		ObjectMeta: metav1.ObjectMeta{Name: "engine-hpa", Namespace: "seatunnel"},
+		Spec: autoscalingv2.HorizontalPodAutoscalerSpec{
+			ScaleTargetRef: autoscalingv2.CrossVersionObjectReference{APIVersion: "apps/v1", Kind: "StatefulSet", Name: "demo-master"},
+		},
+	}
+	clientset := fake.NewSimpleClientset(hpa)
+	svc := &Service{k8sManager: newLifecycleTestManager(clientset)}
+	cfg := &k8s.SessionConfig{HostID: 1, Namespace: "seatunnel", MasterWorkloadName: "demo-master", WorkerWorkloadName: "demo-worker"}
+	err := svc.ensureNoHPAConflict(context.Background(), cfg, "master")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "engine-hpa")
+	require.NoError(t, svc.ensureNoHPAConflict(context.Background(), cfg, "worker"))
+}
+
+func TestWorkloadRolloutReadyStatusChecks(t *testing.T) {
+	replicas := int32(2)
+	sts := &appsv1.StatefulSet{
+		ObjectMeta: metav1.ObjectMeta{Generation: 2},
+		Spec:       appsv1.StatefulSetSpec{Replicas: &replicas},
+		Status: appsv1.StatefulSetStatus{
+			ObservedGeneration: 2,
+			UpdatedReplicas:    2,
+			ReadyReplicas:      2,
+			CurrentRevision:    "rev-2",
+			UpdateRevision:     "rev-2",
+		},
+	}
+	ready, progress := statefulSetRolloutReady(sts)
+	assert.True(t, ready, progress)
+	sts.Status.ReadyReplicas = 1
+	ready, progress = statefulSetRolloutReady(sts)
+	assert.False(t, ready)
+	assert.Contains(t, progress, "readyReplicas=1")
+
+	dep := &appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{Generation: 3},
+		Spec:       appsv1.DeploymentSpec{Replicas: &replicas},
+		Status: appsv1.DeploymentStatus{
+			ObservedGeneration: 3,
+			UpdatedReplicas:    2,
+			ReadyReplicas:      2,
+			AvailableReplicas:  2,
+		},
+	}
+	ready, progress = deploymentRolloutReady(dep)
+	assert.True(t, ready, progress)
+	dep.Status.UpdatedReplicas = 1
+	ready, progress = deploymentRolloutReady(dep)
+	assert.False(t, ready)
+	assert.Contains(t, progress, "updatedReplicas=1")
 }

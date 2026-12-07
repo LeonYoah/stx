@@ -19,11 +19,13 @@ package k8s
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -44,7 +46,7 @@ func ManualCleanupCommand(namespace, clusterCode string) string {
 	if ns == "" {
 		ns = "default"
 	}
-	return fmt.Sprintf("kubectl delete statefulset,deployment,service,configmap -n %s -l %s=%s,%s=%s",
+	return fmt.Sprintf("kubectl delete statefulset,deployment,service,configmap,secret,serviceaccount,role,rolebinding,pvc -n %s -l %s=%s,%s=%s",
 		ns, LabelManagedByKey, LabelManagedByValue, LabelClusterCodeKey, strings.TrimSpace(clusterCode))
 }
 
@@ -115,6 +117,7 @@ type SessionResourceNames struct {
 	RoleBinding    string
 
 	RegistryCredentialSecret string
+	StorageCredentialSecret  string
 }
 
 func ResourceNamesFor(clusterCode string) *SessionResourceNames {
@@ -128,6 +131,7 @@ func ResourceNamesFor(clusterCode string) *SessionResourceNames {
 		Role:                     clusterCode,
 		RoleBinding:              clusterCode,
 		RegistryCredentialSecret: "stx-regcred-" + clusterCode,
+		StorageCredentialSecret:  clusterCode + "-storage-credentials",
 	}
 }
 
@@ -172,6 +176,13 @@ func (s *SessionManager) DeployConfigMap(ctx context.Context, opts *DeployOption
 			return nil, err
 		}
 		track("serviceaccount", names.ServiceAccount)
+	}
+
+	if err := ensureSessionStorageCredentialSecret(ctx, clientset, cfg, names, code, opts.ClusterID); err != nil {
+		return nil, err
+	}
+	if len(storageCredentialEnv(cfg, names.StorageCredentialSecret)) > 0 {
+		track("secret", names.StorageCredentialSecret)
 	}
 
 	if err := ensureSessionConfigMap(ctx, clientset, cfg, names, code, opts.ClusterID, opts.EventReport); err != nil {
@@ -335,6 +346,173 @@ func ensureRBAC(ctx context.Context, clientset kubernetes.Interface, ns string, 
 		}
 	}
 	return nil
+}
+
+func isStorageCredentialReference(value string) bool {
+	trimmed := strings.TrimSpace(value)
+	return strings.HasPrefix(trimmed, "${STX_") && strings.HasSuffix(trimmed, "}")
+}
+
+func storageCredentialEntries(cfg *SessionConfig) map[string]string {
+	entries := map[string]string{}
+	put := func(prefix string, spec *SessionStorageSpec) {
+		if spec == nil || !spec.Enabled {
+			return
+		}
+		if value := strings.TrimSpace(spec.AccessKey); value != "" && !isStorageCredentialReference(value) {
+			entries[prefix+"_ACCESS_KEY"] = value
+		}
+		if value := strings.TrimSpace(spec.SecretKey); value != "" && !isStorageCredentialReference(value) {
+			entries[prefix+"_SECRET_KEY"] = value
+		}
+	}
+	put("STX_CHECKPOINT_STORAGE", cfg.Checkpoint)
+	put("STX_IMAP_STORAGE", cfg.IMAP)
+	return entries
+}
+
+func mergeExistingSecretEntries(existing map[string][]byte, desired map[string]string) map[string][]byte {
+	merged := map[string][]byte{}
+	for key, value := range existing {
+		if len(value) > 0 {
+			copied := make([]byte, len(value))
+			copy(copied, value)
+			merged[key] = copied
+		}
+	}
+	for key, value := range desired {
+		merged[key] = []byte(value)
+	}
+	return merged
+}
+
+func ensureSessionStorageCredentialSecret(ctx context.Context, clientset kubernetes.Interface, cfg *SessionConfig, names *SessionResourceNames, code string, clusterID uint) error {
+	desired := storageCredentialEntries(cfg)
+	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		existing, getErr := clientset.CoreV1().Secrets(cfg.Namespace).Get(ctx, names.StorageCredentialSecret, metav1.GetOptions{})
+		if apierrors.IsNotFound(getErr) {
+			if len(desired) == 0 {
+				return nil
+			}
+			data := map[string][]byte{}
+			for key, value := range desired {
+				data[key] = []byte(value)
+			}
+			secret := &corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      names.StorageCredentialSecret,
+					Namespace: cfg.Namespace,
+					Labels:    sessionLabels(code, clusterID, "storage-credentials"),
+				},
+				Type: corev1.SecretTypeOpaque,
+				Data: data,
+			}
+			if _, createErr := clientset.CoreV1().Secrets(cfg.Namespace).Create(ctx, secret, metav1.CreateOptions{}); createErr != nil {
+				return fmt.Errorf("k8s: create storage credential secret failed: %w", createErr)
+			}
+			return nil
+		}
+		if getErr != nil {
+			return fmt.Errorf("k8s: get storage credential secret failed: %w", getErr)
+		}
+		if !isOwnedByCluster(existing.Labels, code) {
+			return errResourceConflict("secret", names.StorageCredentialSecret)
+		}
+		merged := mergeExistingSecretEntries(existing.Data, desired)
+		if len(merged) == 0 && len(desired) == 0 {
+			return nil
+		}
+		existing.Data = merged
+		if existing.Labels == nil {
+			existing.Labels = map[string]string{}
+		}
+		for k, v := range sessionLabels(code, clusterID, "storage-credentials") {
+			existing.Labels[k] = v
+		}
+		_, updateErr := clientset.CoreV1().Secrets(cfg.Namespace).Update(ctx, existing, metav1.UpdateOptions{})
+		return updateErr
+	})
+	if err != nil {
+		if strings.HasPrefix(err.Error(), "k8s:") {
+			return err
+		}
+		return fmt.Errorf("k8s: update storage credential secret failed: %w", err)
+	}
+	return nil
+}
+
+func storageCredentialEnv(cfg *SessionConfig, secretName string) []corev1.EnvVar {
+	keySet := map[string]bool{}
+	put := func(prefix string, spec *SessionStorageSpec) {
+		if spec == nil || !spec.Enabled {
+			return
+		}
+		if strings.TrimSpace(spec.AccessKey) != "" {
+			keySet[prefix+"_ACCESS_KEY"] = true
+		}
+		if strings.TrimSpace(spec.SecretKey) != "" {
+			keySet[prefix+"_SECRET_KEY"] = true
+		}
+	}
+	put("STX_CHECKPOINT_STORAGE", cfg.Checkpoint)
+	put("STX_IMAP_STORAGE", cfg.IMAP)
+	if len(keySet) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(keySet))
+	for key := range keySet {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	env := make([]corev1.EnvVar, 0, len(keys))
+	for _, key := range keys {
+		env = append(env, corev1.EnvVar{
+			Name: key,
+			ValueFrom: &corev1.EnvVarSource{
+				SecretKeyRef: &corev1.SecretKeySelector{
+					LocalObjectReference: corev1.LocalObjectReference{Name: secretName},
+					Key:                  key,
+				},
+			},
+		})
+	}
+	return env
+}
+
+func contentMapHash(files map[string]string) string {
+	keys := make([]string, 0, len(files))
+	for key := range files {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	sum := sha256.New()
+	for _, key := range keys {
+		sum.Write([]byte(key))
+		sum.Write([]byte{0})
+		sum.Write([]byte(files[key]))
+		sum.Write([]byte{0})
+	}
+	return fmt.Sprintf("%x", sum.Sum(nil))
+}
+
+func sessionConfigContentHash(cfg *SessionConfig, code string) string {
+	return contentMapHash(sessionConfigFiles(cfg, code))
+}
+
+func deployedSessionConfigHash(ctx context.Context, clientset kubernetes.Interface, cfg *SessionConfig, names *SessionResourceNames, code string) string {
+	cm, err := clientset.CoreV1().ConfigMaps(cfg.Namespace).Get(ctx, names.ConfigMap, metav1.GetOptions{})
+	if err != nil || cm == nil {
+		return sessionConfigContentHash(cfg, code)
+	}
+	return contentMapHash(cm.Data)
+}
+
+func storageCredentialSecretVersion(ctx context.Context, clientset kubernetes.Interface, namespace, secretName string) string {
+	secret, err := clientset.CoreV1().Secrets(namespace).Get(ctx, secretName, metav1.GetOptions{})
+	if err != nil || secret == nil {
+		return ""
+	}
+	return secret.ResourceVersion
 }
 
 func ensureSessionConfigMap(ctx context.Context, clientset kubernetes.Interface, cfg *SessionConfig, names *SessionResourceNames, code string, clusterID uint, eventReport *ApplicationEventReportConfig) error {
@@ -553,6 +731,56 @@ func intstrPort(port int) intstr.IntOrString {
 	return intstr.FromInt32(int32(port))
 }
 
+func sessionHazelcastConfigFile(role string) string {
+	switch strings.ToLower(strings.TrimSpace(role)) {
+	case "hybrid":
+		return "hazelcast.yaml"
+	case "master":
+		return "hazelcast-master.yaml"
+	default:
+		return "hazelcast-worker.yaml"
+	}
+}
+
+func sessionContainerCommand(cfg *SessionConfig, role string) []string {
+	direct := []string{"/opt/seatunnel/bin/seatunnel-cluster.sh", "-r", engineRoleArg(role)}
+	if len(storageCredentialEnv(cfg, "storage-credentials")) == 0 {
+		return direct
+	}
+	hazelcastFile := sessionHazelcastConfigFile(role)
+	script := `set -eu
+runtime_dir=/tmp/stx-runtime-config
+rm -rf "$runtime_dir"
+mkdir -p "$runtime_dir"
+chmod 700 "$runtime_dir"
+replace_var() {
+  file=$1
+  name=$2
+  value=${!name-}
+  [ -n "$value" ] || return 0
+  yaml_value=$(printf '%s' "$value" | sed "s/'/''/g")
+  escaped=$(printf '%s' "$yaml_value" | sed 's/[\\&|]/\\&/g')
+  pattern='\${'"${name}"'}'
+  sed -i "s|$pattern|$escaped|g" "$file"
+}
+materialize_config() {
+  source_file=$1
+  target_file="$runtime_dir/$(basename "$source_file")"
+  cp "$source_file" "$target_file"
+  chmod 600 "$target_file"
+  for credential_name in STX_CHECKPOINT_STORAGE_ACCESS_KEY STX_CHECKPOINT_STORAGE_SECRET_KEY STX_IMAP_STORAGE_ACCESS_KEY STX_IMAP_STORAGE_SECRET_KEY; do
+    replace_var "$target_file" "$credential_name"
+  done
+  printf '%s' "$target_file"
+}
+SEATUNNEL_CONFIG=$(materialize_config /opt/seatunnel/config/seatunnel.yaml)
+export SEATUNNEL_CONFIG
+HAZELCAST_CONFIG=$(materialize_config "/opt/seatunnel/config/` + hazelcastFile + `")
+export HAZELCAST_CONFIG
+exec /opt/seatunnel/bin/seatunnel-cluster.sh -r ` + engineRoleArg(role)
+	return []string{"/bin/bash", "-c", script}
+}
+
 func ensureSessionStatefulSet(ctx context.Context, clientset kubernetes.Interface, cfg *SessionConfig, names *SessionResourceNames, code string, clusterID uint, role string, createRBAC bool) error {
 	var stsName string
 	var replicas int
@@ -621,6 +849,31 @@ func ensureSessionStatefulSet(ctx context.Context, clientset kubernetes.Interfac
 		})
 	}
 
+	volumeClaimTemplates := []corev1.PersistentVolumeClaim{}
+	if dataSize := strings.TrimSpace(cfg.Storage.DataSize); dataSize != "" {
+		quantity, err := resource.ParseQuantity(dataSize)
+		if err != nil {
+			return fmt.Errorf("k8s: invalid data storage size %q: %w", dataSize, err)
+		}
+		claim := corev1.PersistentVolumeClaim{
+			ObjectMeta: metav1.ObjectMeta{Name: "session-data", Labels: sessionLabels(code, clusterID, role+"-data")},
+			Spec: corev1.PersistentVolumeClaimSpec{
+				AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
+				Resources: corev1.VolumeResourceRequirements{
+					Requests: corev1.ResourceList{corev1.ResourceStorage: quantity},
+				},
+			},
+		}
+		if storageClass := strings.TrimSpace(cfg.Storage.DataStorageClass); storageClass != "" {
+			claim.Spec.StorageClassName = &storageClass
+		}
+		volumeClaimTemplates = append(volumeClaimTemplates, claim)
+		volumeMounts = append(volumeMounts, corev1.VolumeMount{
+			Name:      "session-data",
+			MountPath: "/tmp/seatunnel/data",
+		})
+	}
+
 	ports := []corev1.ContainerPort{
 		{Name: "hazelcast-port", ContainerPort: int32(cfg.HazelcastPort)},
 	}
@@ -634,20 +887,26 @@ func ensureSessionStatefulSet(ctx context.Context, clientset kubernetes.Interfac
 		ports = append(ports, corev1.ContainerPort{Name: "metrics", ContainerPort: int32(metricsPort)})
 	}
 
-	tcpProbe := func() *corev1.Probe {
-		return &corev1.Probe{
-			ProbeHandler: corev1.ProbeHandler{
-				TCPSocket: &corev1.TCPSocketAction{Port: intstrPort(cfg.HazelcastPort)},
-			},
-			InitialDelaySeconds: 30,
-			PeriodSeconds:       30,
-			TimeoutSeconds:      5,
-			FailureThreshold:    3,
-			SuccessThreshold:    1,
-		}
+	tcpHandler := func() corev1.ProbeHandler {
+		return corev1.ProbeHandler{TCPSocket: &corev1.TCPSocketAction{Port: intstrPort(cfg.HazelcastPort)}}
 	}
-	liveness := tcpProbe()
-	readiness := tcpProbe()
+	liveness := &corev1.Probe{
+		ProbeHandler:        tcpHandler(),
+		InitialDelaySeconds: 10,
+		PeriodSeconds:       30,
+		TimeoutSeconds:      5,
+		FailureThreshold:    3,
+		SuccessThreshold:    1,
+	}
+	readiness := &corev1.Probe{
+		ProbeHandler:        tcpHandler(),
+		InitialDelaySeconds: 10,
+		PeriodSeconds:       10,
+		TimeoutSeconds:      5,
+		FailureThreshold:    3,
+		SuccessThreshold:    1,
+	}
+	startupHandler := tcpHandler()
 	if role == "master" || role == "hybrid" {
 		readiness = &corev1.Probe{
 			ProbeHandler: corev1.ProbeHandler{
@@ -656,23 +915,50 @@ func ensureSessionStatefulSet(ctx context.Context, clientset kubernetes.Interfac
 					Port: intstrPort(cfg.MasterHTTPPort),
 				},
 			},
-			InitialDelaySeconds: 30,
-			PeriodSeconds:       30,
+			InitialDelaySeconds: 10,
+			PeriodSeconds:       10,
 			TimeoutSeconds:      5,
 			FailureThreshold:    3,
 			SuccessThreshold:    1,
 		}
+		startupHandler = corev1.ProbeHandler{
+			HTTPGet: &corev1.HTTPGetAction{
+				Path: "/overview",
+				Port: intstrPort(cfg.MasterHTTPPort),
+			},
+		}
+	}
+	startup := &corev1.Probe{
+		ProbeHandler:     startupHandler,
+		PeriodSeconds:    10,
+		TimeoutSeconds:   5,
+		FailureThreshold: 30,
+		SuccessThreshold: 1,
 	}
 
+	allowPrivilegeEscalation := false
 	container := corev1.Container{
 		Name:            stsName,
 		Image:           cfg.Image,
 		ImagePullPolicy: corev1.PullPolicy(cfg.ImagePullPolicy),
-		Command:         []string{"/opt/seatunnel/bin/seatunnel-cluster.sh", "-r", engineRoleArg(role)},
+		Command:         sessionContainerCommand(cfg, role),
 		Ports:           ports,
+		Env:             storageCredentialEnv(cfg, names.StorageCredentialSecret),
 		VolumeMounts:    volumeMounts,
 		LivenessProbe:   liveness,
 		ReadinessProbe:  readiness,
+		StartupProbe:    startup,
+		Lifecycle: &corev1.Lifecycle{
+			PreStop: &corev1.LifecycleHandler{
+				Exec: &corev1.ExecAction{Command: []string{"/bin/sh", "-c", "kill -TERM 1 2>/dev/null || true; sleep 15"}},
+			},
+		},
+		SecurityContext: &corev1.SecurityContext{
+			AllowPrivilegeEscalation: &allowPrivilegeEscalation,
+			Capabilities: &corev1.Capabilities{
+				Drop: []corev1.Capability{"ALL"},
+			},
+		},
 	}
 	if req.CPU != "" || req.Memory != "" {
 		resources := corev1.ResourceRequirements{
@@ -716,6 +1002,13 @@ func ensureSessionStatefulSet(ctx context.Context, clientset kubernetes.Interfac
 	}
 
 	gracePeriod := int64(120)
+	podAnnotations := map[string]string{
+		"stx.seatunnel.apache.org/config-sha256": deployedSessionConfigHash(ctx, clientset, cfg, names, code),
+	}
+	if credentialVersion := storageCredentialSecretVersion(ctx, clientset, cfg.Namespace, names.StorageCredentialSecret); credentialVersion != "" {
+		podAnnotations["stx.seatunnel.apache.org/storage-credentials-version"] = credentialVersion
+	}
+	seccompProfile := corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault}
 	sts := &appsv1.StatefulSet{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      stsName,
@@ -731,8 +1024,9 @@ func ensureSessionStatefulSet(ctx context.Context, clientset kubernetes.Interfac
 			},
 			Selector: &metav1.LabelSelector{MatchLabels: selectorLabels},
 			Template: corev1.PodTemplateSpec{
-				ObjectMeta: metav1.ObjectMeta{Labels: podLabels},
+				ObjectMeta: metav1.ObjectMeta{Labels: podLabels, Annotations: podAnnotations},
 				Spec: corev1.PodSpec{
+					SecurityContext:               &corev1.PodSecurityContext{SeccompProfile: &seccompProfile},
 					ServiceAccountName:            serviceAccount,
 					AutomountServiceAccountToken:  automountSA,
 					TerminationGracePeriodSeconds: &gracePeriod,
@@ -742,6 +1036,9 @@ func ensureSessionStatefulSet(ctx context.Context, clientset kubernetes.Interfac
 				},
 			},
 		},
+	}
+	if len(volumeClaimTemplates) > 0 {
+		sts.Spec.VolumeClaimTemplates = volumeClaimTemplates
 	}
 	if role == "worker" {
 		sts.Spec.ServiceName = names.ClusterSvc
@@ -898,6 +1195,16 @@ func (s *SessionManager) Uninstall(ctx context.Context, cfg *SessionConfig, clus
 			return nil
 		}
 		return clientset.CoreV1().Secrets(ns).Delete(ctx, names.RegistryCredentialSecret, metav1.DeleteOptions{})
+	})
+	deleteOneRBAC("secret/"+names.StorageCredentialSecret, func() error {
+		obj, err := clientset.CoreV1().Secrets(ns).Get(ctx, names.StorageCredentialSecret, metav1.GetOptions{})
+		if err != nil {
+			return err
+		}
+		if !isOwnedByCluster(obj.Labels, clusterCode) {
+			return nil
+		}
+		return clientset.CoreV1().Secrets(ns).Delete(ctx, names.StorageCredentialSecret, metav1.DeleteOptions{})
 	})
 	deleteOneRBAC("role/"+names.Role, func() error {
 		obj, err := clientset.RbacV1().Roles(ns).Get(ctx, names.Role, metav1.GetOptions{})

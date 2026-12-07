@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -481,6 +482,56 @@ users:
 	})
 }
 
+func TestStreamingRESTConfigRemovesGlobalTimeout(t *testing.T) {
+	cfg := &rest.Config{Host: "https://example", Timeout: 15 * time.Second}
+	streaming := StreamingRESTConfig(cfg)
+	if streaming.Timeout != 0 {
+		t.Fatalf("streaming timeout = %s, want 0", streaming.Timeout)
+	}
+	if cfg.Timeout != 15*time.Second {
+		t.Fatalf("source config mutated: %s", cfg.Timeout)
+	}
+}
+
+func TestBuildRESTConfigRejectsExecAndLocalFileCredentials(t *testing.T) {
+	base := `apiVersion: v1
+kind: Config
+clusters:
+- name: test
+  cluster:
+    server: https://k8s.example:6443
+    insecure-skip-tls-verify: true
+contexts:
+- name: test
+  context:
+    cluster: test
+    user: test
+current-context: test
+users:
+- name: test
+  user:
+    %s
+`
+	cases := []struct {
+		name string
+		user string
+	}{
+		{"exec plugin", "exec:\n      command: aws"},
+		{"auth provider", "auth-provider:\n      name: gcp\n      config:\n        access-token: token"},
+		{"token file", "tokenFile: /tmp/token"},
+		{"client certificate file", "client-certificate: /tmp/client.crt"},
+		{"client key file", "client-key: /tmp/client.key"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := BuildRESTConfig(&Credentials{AuthMode: AuthModeKubeconfig, Kubeconfig: fmt.Sprintf(base, tc.user)})
+			if err == nil || !strings.Contains(err.Error(), "not allowed") && !strings.Contains(err.Error(), "local file") {
+				t.Fatalf("expected rejection error, got %v", err)
+			}
+		})
+	}
+}
+
 func TestTransport_baseURLs(t *testing.T) {
 	client := fake.NewSimpleClientset()
 	mgr := newTestManager(client)
@@ -590,6 +641,19 @@ func TestRBACRequiredRulesFollowRealModel(t *testing.T) {
 	}
 	if !seenOptional["secrets"] {
 		t.Fatal("RBACOptionalRules must include secrets")
+	}
+	observability := map[string]bool{}
+	for _, rule := range RBACObservabilityOptionalRules {
+		key := rule.Group + "/" + rule.Resource
+		if rule.Subresource != "" {
+			key += "/" + rule.Subresource
+		}
+		observability[key] = true
+	}
+	for _, key := range []string{"metrics.k8s.io/pods", "/nodes", "/nodes/proxy"} {
+		if !observability[key] {
+			t.Fatalf("RBACObservabilityOptionalRules missing %s", key)
+		}
 	}
 }
 

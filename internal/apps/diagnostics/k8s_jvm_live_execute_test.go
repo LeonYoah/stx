@@ -208,3 +208,31 @@ func TestBuildK8sDiagnosticTaskTargetsFiltersSelectedPods(t *testing.T) {
 		t.Fatal("missing selected pod must fail")
 	}
 }
+
+func TestWriteLiveJVMResultArtifactRedactsNonAllowlistedSystemProperties(t *testing.T) {
+	outputDir := t.TempDir()
+	raw := `{"status":"created","tool":"jcmd","system_properties":"java.version=11.0.22\nos.name=Linux\ncustom.db.cred=super-secret-value\noss.ak=AKIAEXAMPLE"}`
+	artifact, _, err := writeLiveJVMResultArtifact(outputDir, raw, DiagnosticStepCodeCollectVMInfo, DiagnosticResourceVMInfo, DiagnosticTaskNodeTarget{
+		NodeID:   1,
+		HostID:   2,
+		HostName: "node-1",
+		Role:     "worker",
+	})
+	if err != nil {
+		t.Fatalf("writeLiveJVMResultArtifact: %v", err)
+	}
+	data, err := os.ReadFile(artifact.Path)
+	if err != nil {
+		t.Fatalf("read artifact: %v", err)
+	}
+	text := string(data)
+	if !strings.Contains(text, "java.version=11.0.22") || !strings.Contains(text, "os.name=Linux") {
+		t.Fatalf("allowlisted properties should be preserved: %s", text)
+	}
+	if strings.Contains(text, "super-secret-value") || strings.Contains(text, "AKIAEXAMPLE") {
+		t.Fatalf("non-allowlisted system property values must be redacted: %s", text)
+	}
+	if !strings.Contains(text, "custom.db.cred=[REDACTED]") || !strings.Contains(text, "oss.ak=[REDACTED]") {
+		t.Fatalf("expected redacted property placeholders: %s", text)
+	}
+}

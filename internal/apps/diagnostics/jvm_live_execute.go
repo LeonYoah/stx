@@ -161,6 +161,15 @@ func writeLiveJVMResultArtifact(outputDir, raw string, stepCode DiagnosticStepCo
 			object["pod_name"] = selected.PodName
 			object["namespace"] = selected.Namespace
 		}
+		if resourceCode == DiagnosticResourceVMInfo {
+			if rawProps, ok := object["system_properties"].(string); ok && strings.TrimSpace(rawProps) != "" {
+				sanitized, redactedCount := sanitizeVMSystemProperties(rawProps)
+				object["system_properties"] = sanitized
+				if redactedCount > 0 {
+					object["system_properties_note"] = fmt.Sprintf("Redacted %d non-allowlisted system property values", redactedCount)
+				}
+			}
+		}
 	}
 	var meta liveJVMResultMeta
 	_ = json.Unmarshal([]byte(raw), &meta)
@@ -189,6 +198,71 @@ func writeLiveJVMResultArtifact(outputDir, raw string, stepCode DiagnosticStepCo
 		SizeBytes: int64(len(safe)),
 		Message:   firstNonEmptyString(meta.Message, meta.ReasonCode, meta.Tool),
 	}, &meta, nil
+}
+
+func sanitizeVMSystemProperties(raw string) (string, int) {
+	lines := strings.Split(raw, "\n")
+	sanitized := make([]string, 0, len(lines))
+	redactedCount := 0
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			sanitized = append(sanitized, line)
+			continue
+		}
+		separator := strings.IndexByte(line, '=')
+		if separator < 0 {
+			sanitized = append(sanitized, "[REDACTED]")
+			redactedCount++
+			continue
+		}
+		key := strings.TrimSpace(line[:separator])
+		if isSafeVMSystemPropertyKey(key) {
+			sanitized = append(sanitized, line)
+			continue
+		}
+		sanitized = append(sanitized, key+"=[REDACTED]")
+		redactedCount++
+	}
+	return strings.Join(sanitized, "\n"), redactedCount
+}
+
+func isSafeVMSystemPropertyKey(key string) bool {
+	allowedExact := map[string]struct{}{
+		"java.version":         {},
+		"java.version.date":    {},
+		"java.vendor":          {},
+		"java.vendor.url":      {},
+		"java.vendor.version":  {},
+		"java.home":            {},
+		"java.io.tmpdir":       {},
+		"file.encoding":        {},
+		"file.separator":       {},
+		"line.separator":       {},
+		"path.separator":       {},
+		"user.timezone":        {},
+		"user.language":        {},
+		"user.country":         {},
+		"user.region":          {},
+	}
+	if _, ok := allowedExact[key]; ok {
+		return true
+	}
+	for _, prefix := range []string{
+		"java.vm.",
+		"java.runtime.",
+		"java.specification.",
+		"jdk.",
+		"os.",
+		"sun.arch.",
+		"sun.os.",
+		"sun.jnu.",
+	} {
+		if strings.HasPrefix(key, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 func liveJVMResourceLabel(code DiagnosticResourceCode, zh bool) string {

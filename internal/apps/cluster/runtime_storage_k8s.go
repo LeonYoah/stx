@@ -27,7 +27,10 @@ import (
 	"strings"
 	"time"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
 	installerapp "github.com/LeonYoah/stx/internal/apps/installer"
+	"github.com/LeonYoah/stx/internal/pkg/k8s"
 	"github.com/LeonYoah/stx/internal/pkg/locale"
 )
 
@@ -121,6 +124,7 @@ func (s *Service) getK8sRuntimeStorageDetails(ctx context.Context, clusterObj *C
 		if resolved == nil {
 			continue
 		}
+		s.hydrateK8sStorageCredentialsFromSecret(ctx, clusterObj, resolved)
 		if total, statErr := statS3RuntimeStorage(ctx, resolved); statErr == nil {
 			spec.TotalSizeBytes = total
 			spec.SizeAvailable = true
@@ -140,10 +144,59 @@ func (s *Service) resolveK8sRuntimeStorageResolved(ctx context.Context, clusterO
 	if err != nil {
 		return nil, err
 	}
+	var resolved *runtimeStorageResolvedConfig
 	if kind == "imap" {
-		return parseIMAPResolvedConfigFromYAML(hazelcastYAML), nil
+		resolved = parseIMAPResolvedConfigFromYAML(hazelcastYAML)
+	} else {
+		resolved = parseCheckpointResolvedConfigFromYAML(seatunnelYAML)
 	}
-	return parseCheckpointResolvedConfigFromYAML(seatunnelYAML), nil
+	s.hydrateK8sStorageCredentialsFromSecret(ctx, clusterObj, resolved)
+	return resolved, nil
+}
+
+func extractStorageSecretEnvKey(val string) (string, bool) {
+	trimmed := strings.TrimSpace(val)
+	if len(trimmed) > 3 && strings.HasPrefix(trimmed, "${") && strings.HasSuffix(trimmed, "}") {
+		key := strings.TrimSpace(trimmed[2 : len(trimmed)-1])
+		if key != "" {
+			return key, true
+		}
+	}
+	return "", false
+}
+
+func (s *Service) hydrateK8sStorageCredentialsFromSecret(ctx context.Context, clusterObj *Cluster, resolved *runtimeStorageResolvedConfig) {
+	if s == nil || s.k8sManager == nil || clusterObj == nil || resolved == nil {
+		return
+	}
+	akKey, akIsRef := extractStorageSecretEnvKey(resolved.AccessKey)
+	skKey, skIsRef := extractStorageSecretEnvKey(resolved.SecretKey)
+	if !akIsRef && !skIsRef {
+		return
+	}
+	cfg := clusterObj.K8sSessionConfig()
+	if cfg == nil || cfg.HostID == 0 {
+		return
+	}
+	clientset, err := s.k8sManager.Clientset(ctx, cfg.HostID)
+	if err != nil {
+		return
+	}
+	names := k8s.ResourceNamesFor(clusterObj.EffectiveClusterCode())
+	secret, err := clientset.CoreV1().Secrets(cfg.Namespace).Get(ctx, names.StorageCredentialSecret, metav1.GetOptions{})
+	if err != nil || secret == nil {
+		return
+	}
+	if akIsRef {
+		if raw := secret.Data[akKey]; len(raw) > 0 {
+			resolved.AccessKey = string(raw)
+		}
+	}
+	if skIsRef {
+		if raw := secret.Data[skKey]; len(raw) > 0 {
+			resolved.SecretKey = string(raw)
+		}
+	}
 }
 
 func k8sRuntimeStorageBoundaryError(ctx context.Context, storageType string) error {

@@ -629,6 +629,7 @@
         "unsupported": "该主机未绑定 Agent，无主机指标",
         "k8sUnsupported": "Kubernetes 控制面主机通过 K8s API 纳管，无需安装主机 Agent",
         "noSamples": "等待 Agent 上报主机指标…",
+        "k8sNoSamples": "暂无容器资源样本，请确认集群已部署 Metrics Server 并运行 SeaTunnel 负载",
         "emptyDescription": "当前范围没有主机",
         "spec": "{cores} 核 · 内存 {memory}",
         "heartbeat": "心跳 {at}",
@@ -648,6 +649,10 @@
         "panels": {
           "cpu": "CPU 使用率",
           "memory": "内存",
+          "active_pods": "活跃 Pod",
+          "app_peak_mem": "App 单 Pod 峰值内存占比",
+          "node_pressure": "节点压力",
+          "pvc": "PVC 存储",
           "load": "系统负载",
           "net": "网络吞吐",
           "disk_io": "磁盘吞吐",
@@ -659,6 +664,7 @@
         },
         "units": {
           "bytes": "字节",
+          "cores": "核",
           "percent": "百分比",
           "per_second": "每秒",
           "seconds": "秒",
@@ -669,6 +675,7 @@
           "m": "分"
         },
         "fsHint": "容量 · inode",
+        "pvcHint": "持久化卷使用率",
         "fsCapacity": "容量",
         "fsInodes": "inode",
         "refCores": "核数",

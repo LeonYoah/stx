@@ -616,8 +616,8 @@ func TestHostDashboard_planAOnlyReturnsBareMetalHosts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetHostDashboard(0): %v", err)
 	}
-	if len(all.Hosts) != 1 || all.Hosts[0].ID != 1 || all.Hosts[0].HostType != string(host.HostTypeBareMetal) {
-		t.Fatalf("expected only bare-metal host 1, got %+v", all.Hosts)
+	if len(all.Hosts) != 2 || all.Hosts[0].ID != 1 || all.Hosts[1].ID != 15 || all.Hosts[1].HostType != string(host.HostTypeKubernetes) {
+		t.Fatalf("expected bare-metal host 1 and kubernetes host 15, got %+v", all.Hosts)
 	}
 
 	bmScoped, err := svc.GetHostDashboard(context.Background(), 1, "1h", nil)
@@ -633,8 +633,8 @@ func TestHostDashboard_planAOnlyReturnsBareMetalHosts(t *testing.T) {
 		if err != nil {
 			t.Fatalf("GetHostDashboard(%d): %v", k8sClusterID, err)
 		}
-		if got.Hosts == nil || len(got.Hosts) != 0 {
-			t.Fatalf("expected empty bare-metal hosts list for k8s cluster %d, got %+v", k8sClusterID, got.Hosts)
+		if len(got.Hosts) != 1 || got.Hosts[0].ID != 15 || got.Hosts[0].HostType != string(host.HostTypeKubernetes) {
+			t.Fatalf("expected kubernetes host 15 for k8s cluster %d, got %+v", k8sClusterID, got.Hosts)
 		}
 	}
 }

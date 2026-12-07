@@ -15,7 +15,7 @@
  * limitations under the License.
  */
 
-import {render, screen, waitFor} from '@testing-library/react';
+import {render, screen} from '@testing-library/react';
 import {NextIntlClientProvider} from 'next-intl';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import zh from '@/lib/i18n/locales/zh.json';
@@ -170,7 +170,7 @@ describe('HomeDashboard Hosts tab visibility', () => {
     getVolume.mockResolvedValue({points: [], total_rows: 0});
   });
 
-  it('hides the Hosts tab in pure-Kubernetes environments and redirects ?tab=hosts to cluster', async () => {
+  it('keeps the Hosts tab visible in pure-Kubernetes environments without redirecting ?tab=hosts', async () => {
     currentQuery.current.tab = 'hosts';
     getHostsSafe.mockResolvedValue({
       success: true,
@@ -186,14 +186,10 @@ describe('HomeDashboard Hosts tab visibility', () => {
       </NextIntlClientProvider>,
     );
 
-    await waitFor(() => {
-      expect(mockUpdate).toHaveBeenCalledWith({tab: 'cluster'});
-    });
-    await waitFor(() => {
-      expect(
-        screen.queryByRole('tab', {name: zh.dashboard.home.tabs.hosts}),
-      ).not.toBeInTheDocument();
-    });
+    expect(
+      await screen.findByRole('tab', {name: zh.dashboard.home.tabs.hosts}),
+    ).toBeInTheDocument();
+    expect(mockUpdate).not.toHaveBeenCalledWith({tab: 'cluster'});
   });
 
   it('shows the Hosts tab before the first host is onboarded', async () => {

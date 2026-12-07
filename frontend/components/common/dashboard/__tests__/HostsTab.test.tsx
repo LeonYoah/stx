@@ -193,14 +193,14 @@ describe('HostsTab', () => {
     ).toBeTruthy();
   });
 
-  it('excludes kubernetes hosts from the dashboard Hosts tab under scheme A', async () => {
+  it('renders kubernetes hosts with aggregated container, pod, and PVC panels', async () => {
     home.getHosts.mockResolvedValue({
       ...payload('prometheus'),
       hosts: [
         {
           id: 9,
           name: 'k8s-dev',
-          ip: '127.0.0.1',
+          ip: '',
           host_type: 'kubernetes',
           agent_status: 'not_installed',
           status: 'connected',
@@ -208,14 +208,52 @@ describe('HostsTab', () => {
           k8s_api_url: 'https://127.0.0.1:26443',
           cpu_cores: 0,
           total_memory_bytes: 0,
-          metrics_supported: false,
-          panels: [],
+          metrics_supported: true,
+          panels: [
+            {
+              key: 'cpu',
+              unit: 'cores',
+              series: [
+                {
+                  instance: 'k8s-dev',
+                  label: 'stx-k8s-session-demo',
+                  points: [[1700000000000, 0.35]],
+                },
+              ],
+            },
+            {
+              key: 'active_pods',
+              unit: 'count',
+              series: [
+                {
+                  instance: 'k8s-dev',
+                  label: 'stx-k8s-session-demo',
+                  points: [[1700000000000, 2]],
+                },
+              ],
+            },
+            {
+              key: 'fs_used',
+              unit: 'percent',
+              series: [
+                {
+                  instance: 'k8s-dev',
+                  label: 'data-stsession-master-0',
+                  points: [[1700000000000, 42]],
+                },
+              ],
+            },
+          ],
         },
       ],
     });
 
     renderTab();
-    expect(await screen.findByText('当前范围没有主机')).toBeTruthy();
-    expect(screen.queryByText('k8s-dev')).toBeNull();
+    expect(await screen.findByText('k8s-dev')).toBeTruthy();
+    expect(screen.getByTestId('host-k8s-status-9')).toHaveTextContent('K8s 已连接');
+    expect(screen.getByTestId('host-panel-9-cpu')).toBeTruthy();
+    expect(screen.getByTestId('host-panel-9-active_pods')).toBeTruthy();
+    expect(screen.getByTestId('host-panel-9-fs')).toHaveTextContent('PVC 存储');
+    expect(screen.getByTestId('host-panel-9-fs')).toHaveTextContent('42%');
   });
 });

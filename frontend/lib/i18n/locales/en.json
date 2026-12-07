@@ -629,6 +629,7 @@
         "unsupported": "No agent bound to this host — host metrics unavailable",
         "k8sUnsupported": "Kubernetes control-plane host managed via K8s API (no host agent required)",
         "noSamples": "Waiting for the agent to report host metrics…",
+        "k8sNoSamples": "No container resource samples yet — ensure Metrics Server is running with active SeaTunnel workloads",
         "emptyDescription": "No hosts in this scope",
         "spec": "{cores} cores · {memory} memory",
         "heartbeat": "Heartbeat {at}",
@@ -648,6 +649,10 @@
         "panels": {
           "cpu": "CPU usage",
           "memory": "Memory",
+          "active_pods": "Active pods",
+          "app_peak_mem": "App peak pod memory",
+          "node_pressure": "Node pressure",
+          "pvc": "PVC storage",
           "load": "System load",
           "net": "Network throughput",
           "disk_io": "Disk throughput",
@@ -659,6 +664,7 @@
         },
         "units": {
           "bytes": "bytes",
+          "cores": "cores",
           "percent": "percent",
           "per_second": "per second",
           "seconds": "seconds",
@@ -669,6 +675,7 @@
           "m": "m"
         },
         "fsHint": "capacity · inodes",
+        "pvcHint": "PersistentVolumeClaim usage",
         "fsCapacity": "capacity",
         "fsInodes": "inodes",
         "refCores": "cores",

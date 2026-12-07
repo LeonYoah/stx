@@ -71,6 +71,34 @@ var hostPanels = []detailPanel{
 	}},
 }
 
+var k8sHostPanels = []detailPanel{
+	{key: "cpu", unit: "cores", queries: []detailQuery{
+		{dimLabel: "cluster_name", expr: `sum by (host_id, cluster_name) (stx_k8s_container_cpu_usage_cores{%[1]s})`},
+	}},
+	{key: "memory", unit: "bytes", queries: []detailQuery{
+		{dimLabel: "cluster_name", expr: `sum by (host_id, cluster_name) (stx_k8s_container_memory_working_set_bytes{%[1]s})`},
+		{dim: "limit", dimLabel: "cluster_name", expr: `sum by (host_id, cluster_name) (stx_k8s_container_memory_limit_bytes{%[1]s})`},
+	}},
+	{key: "active_pods", unit: "count", queries: []detailQuery{
+		{dimLabel: "cluster_name", expr: `sum by (host_id, cluster_name) (stx_k8s_active_pods{%[1]s})`},
+	}},
+	{key: "app_peak_mem", unit: "percent", queries: []detailQuery{
+		{dimLabel: "cluster_name", expr: `max by (host_id, cluster_name) (stx_k8s_app_max_pod_memory_ratio{%[1]s})`},
+	}},
+	{key: "fs_used", unit: "percent", queries: []detailQuery{
+		{dimLabel: "pvc", expr: `100 * max by (host_id, pvc) (stx_k8s_pvc_used_bytes{%[1]s}) / clamp_min(max by (host_id, pvc) (stx_k8s_pvc_capacity_bytes{%[1]s}), 1)`},
+	}},
+	{key: "node_pressure", unit: "count", queries: []detailQuery{
+		{dimLabel: "condition", expr: `max by (host_id, condition) (stx_k8s_node_condition{%[1]s, condition=~"MemoryPressure|DiskPressure|PIDPressure"})`},
+	}},
+}
+
+var k8sOptionalHostPanelKeys = map[string]bool{
+	"app_peak_mem":  true,
+	"fs_used":       true,
+	"node_pressure": true,
+}
+
 type HomeHostEntry struct {
 	ID               uint          `json:"id"`
 	Name             string        `json:"name"`
@@ -170,15 +198,25 @@ func (s *HostDashboardService) GetHostDashboard(ctx context.Context, clusterID u
 		StepSeconds: step, Hosts: []HomeHostEntry{},
 	}
 
-	hosts, _, err := s.hosts.List(ctx, &host.HostFilter{HostType: host.HostTypeBareMetal})
+	hosts, _, err := s.hosts.List(ctx, &host.HostFilter{})
 	if err != nil {
 		return nil, fmt.Errorf("list hosts: %w", err)
 	}
 	allowed := map[uint]bool(nil)
+	k8sClusterFilter := ""
 	if clusterID > 0 && s.clusters != nil {
 		if getter, ok := s.clusters.(hostClusterGetter); ok {
-			if c, getErr := getter.Get(ctx, clusterID); getErr == nil && c != nil && !c.Capabilities().SupportsAgentMonitorConfig {
-				allowed = map[uint]bool{}
+			if c, getErr := getter.Get(ctx, clusterID); getErr == nil && c != nil {
+				if c.Capabilities().IsKubernetes {
+					allowed = map[uint]bool{}
+					k8sHostID := resolveClusterK8sHostID(c)
+					if k8sHostID > 0 {
+						allowed[k8sHostID] = true
+					}
+					k8sClusterFilter = fmt.Sprintf(`,cluster_id="%d"`, clusterID)
+				} else if !c.Capabilities().SupportsAgentMonitorConfig {
+					allowed = map[uint]bool{}
+				}
 			}
 		}
 		if allowed == nil {
@@ -199,7 +237,7 @@ func (s *HostDashboardService) GetHostDashboard(ctx context.Context, clusterID u
 		if item == nil {
 			continue
 		}
-		if item.HostType != "" && item.HostType != host.HostTypeBareMetal {
+		if item.HostType != "" && item.HostType != host.HostTypeBareMetal && item.HostType != host.HostTypeKubernetes {
 			continue
 		}
 		if allowed != nil && !allowed[item.ID] {
@@ -222,6 +260,10 @@ func (s *HostDashboardService) GetHostDashboard(ctx context.Context, clusterID u
 		if hostType == "" {
 			hostType = host.HostTypeBareMetal
 		}
+		metricsSupported := strings.TrimSpace(item.AgentID) != ""
+		if hostType == host.HostTypeKubernetes {
+			metricsSupported = true
+		}
 		entry := HomeHostEntry{
 			ID:               item.ID,
 			Name:             item.Name,
@@ -231,7 +273,7 @@ func (s *HostDashboardService) GetHostDashboard(ctx context.Context, clusterID u
 			IsOnline:         info.IsOnline,
 			K8sAPIURL:        info.K8sAPIURL,
 			AgentStatus:      string(item.AgentStatus),
-			MetricsSupported: strings.TrimSpace(item.AgentID) != "",
+			MetricsSupported: metricsSupported,
 			CPUCores:         item.CPUCores,
 			TotalMemoryBytes: item.TotalMemory,
 			Panels:           []DetailPanel{},
@@ -246,27 +288,54 @@ func (s *HostDashboardService) GetHostDashboard(ctx context.Context, clusterID u
 		return out, nil
 	}
 
-	hostIndex := map[uint]int{}
-	ids := make([]string, 0, len(entries))
+	bmHostIndex := map[uint]int{}
+	bmIDs := make([]string, 0, len(entries))
+	k8sHostIndex := map[uint]int{}
+	k8sIDs := make([]string, 0, len(entries))
 	for h, item := range entries {
-		if out.Hosts[h].MetricsSupported {
-			hostIndex[item.ID] = h
-			ids = append(ids, strconv.FormatUint(uint64(item.ID), 10))
+		if !out.Hosts[h].MetricsSupported {
+			continue
+		}
+		if out.Hosts[h].HostType == string(host.HostTypeKubernetes) {
+			k8sHostIndex[item.ID] = h
+			k8sIDs = append(k8sIDs, strconv.FormatUint(uint64(item.ID), 10))
+		} else {
+			bmHostIndex[item.ID] = h
+			bmIDs = append(bmIDs, strconv.FormatUint(uint64(item.ID), 10))
 		}
 	}
-	if len(ids) == 0 {
+	if len(bmIDs) == 0 && len(k8sIDs) == 0 {
 		return out, nil
 	}
-	sel := fmt.Sprintf(`job="stx_host",host_id=~"%s"`, strings.Join(ids, "|"))
 
-	tasks := []*hostTask{}
-	for p, panel := range hostPanels {
-		for _, q := range panel.queries {
-			tasks = append(tasks, &hostTask{panel: p, dim: q.dim, dimL: q.dimLabel, query: fmt.Sprintf(adaptDetailExpr(q.kind, q.expr, step), sel)})
+	bmTasks := []*hostTask{}
+	if len(bmIDs) > 0 {
+		sel := fmt.Sprintf(`job="stx_host",host_id=~"%s"`, strings.Join(bmIDs, "|"))
+		for p, panel := range hostPanels {
+			for _, q := range panel.queries {
+				bmTasks = append(bmTasks, &hostTask{panel: p, dim: q.dim, dimL: q.dimLabel, query: fmt.Sprintf(adaptDetailExpr(q.kind, q.expr, step), sel)})
+			}
 		}
 	}
+	k8sTasks := []*hostTask{}
+	if len(k8sIDs) > 0 {
+		k8sSel := fmt.Sprintf(`job="seatunnel_k8s_container",host_id=~"%s"%s`, strings.Join(k8sIDs, "|"), k8sClusterFilter)
+		for p, panel := range k8sHostPanels {
+			for _, q := range panel.queries {
+				k8sTasks = append(k8sTasks, &hostTask{panel: p, dim: q.dim, dimL: q.dimLabel, query: fmt.Sprintf(adaptDetailExpr(q.kind, q.expr, step), k8sSel)})
+			}
+		}
+	}
+
 	var wg gosync.WaitGroup
-	for _, task := range tasks {
+	for _, task := range bmTasks {
+		wg.Add(1)
+		go func(task *hostTask) {
+			defer wg.Done()
+			task.out, task.err = s.rangeQuery(ctx, task.query, start, end, step)
+		}(task)
+	}
+	for _, task := range k8sTasks {
 		wg.Add(1)
 		go func(task *hostTask) {
 			defer wg.Done()
@@ -274,57 +343,80 @@ func (s *HostDashboardService) GetHostDashboard(ctx context.Context, clusterID u
 		}(task)
 	}
 	bootByHost := map[uint]float64{}
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		samples, err := s.instantQuery(ctx,
-			fmt.Sprintf(`max by (host_id) (stx_host_boot_time_seconds{%s})`, sel), end)
-		if err != nil {
-			return
-		}
-		for _, sm := range samples {
-			if id, perr := strconv.ParseUint(sm.Metric["host_id"], 10, 64); perr == nil {
-				bootByHost[uint(id)] = sm.Value
+	if len(bmIDs) > 0 {
+		bmSel := fmt.Sprintf(`job="stx_host",host_id=~"%s"`, strings.Join(bmIDs, "|"))
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			samples, err := s.instantQuery(ctx,
+				fmt.Sprintf(`max by (host_id) (stx_host_boot_time_seconds{%s})`, bmSel), end)
+			if err != nil {
+				return
 			}
-		}
-	}()
+			for _, sm := range samples {
+				if id, perr := strconv.ParseUint(sm.Metric["host_id"], 10, 64); perr == nil {
+					bootByHost[uint(id)] = sm.Value
+				}
+			}
+		}()
+	}
 	wg.Wait()
 
 	seriesByHostPanel := map[int]map[int][]DetailSeries{}
 	partialSeen := map[string]bool{}
-	for _, task := range tasks {
-		if task.err != nil {
-			key := hostPanels[task.panel].key
-			if !partialSeen[key] {
-				out.PartialErrors = append(out.PartialErrors, key)
-				partialSeen[key] = true
-			}
-			continue
-		}
-		for _, serie := range task.out {
-			hostID, err := strconv.ParseUint(serie.Metric["host_id"], 10, 64)
-			if err != nil {
+	collectSeries := func(tasks []*hostTask, panels []detailPanel, index map[uint]int) {
+		for _, task := range tasks {
+			if task.err != nil {
+				key := panels[task.panel].key
+				if !partialSeen[key] {
+					out.PartialErrors = append(out.PartialErrors, key)
+					partialSeen[key] = true
+				}
 				continue
 			}
-			h, ok := hostIndex[uint(hostID)]
-			if !ok {
-				continue
+			for _, serie := range task.out {
+				hostID, err := strconv.ParseUint(serie.Metric["host_id"], 10, 64)
+				if err != nil {
+					continue
+				}
+				h, ok := index[uint(hostID)]
+				if !ok {
+					continue
+				}
+				byPanel := seriesByHostPanel[h]
+				if byPanel == nil {
+					byPanel = map[int][]DetailSeries{}
+					seriesByHostPanel[h] = byPanel
+				}
+				byPanel[task.panel] = append(byPanel[task.panel], DetailSeries{
+					Instance: out.Hosts[h].Name,
+					Label:    detailSeriesLabel(task, serie),
+					Points:   serie.Points,
+				})
 			}
-			byPanel := seriesByHostPanel[h]
-			if byPanel == nil {
-				byPanel = map[int][]DetailSeries{}
-				seriesByHostPanel[h] = byPanel
-			}
-			byPanel[task.panel] = append(byPanel[task.panel], DetailSeries{
-				Instance: out.Hosts[h].Name,
-				Label:    detailSeriesLabel(task, serie),
-				Points:   serie.Points,
-			})
 		}
 	}
+	collectSeries(bmTasks, hostPanels, bmHostIndex)
+	collectSeries(k8sTasks, k8sHostPanels, k8sHostIndex)
+
 	for h := range entries {
 		entry := &out.Hosts[h]
 		if !entry.MetricsSupported {
+			continue
+		}
+		if entry.HostType == string(host.HostTypeKubernetes) {
+			for p, panel := range k8sHostPanels {
+				series := seriesByHostPanel[h][p]
+				if k8sOptionalHostPanelKeys[panel.key] && len(series) == 0 {
+					continue
+				}
+				item := DetailPanel{Key: panel.key, Unit: panel.unit, Series: series}
+				if item.Series == nil {
+					item.Series = []DetailSeries{}
+				}
+				sort.Slice(item.Series, func(a, b int) bool { return item.Series[a].Label < item.Series[b].Label })
+				entry.Panels = append(entry.Panels, item)
+			}
 			continue
 		}
 		for p, panel := range hostPanels {
@@ -341,6 +433,22 @@ func (s *HostDashboardService) GetHostDashboard(ctx context.Context, clusterID u
 		}
 	}
 	return out, nil
+}
+
+func resolveClusterK8sHostID(c *cluster.Cluster) uint {
+	if c == nil {
+		return 0
+	}
+	if c.K8sHostID != nil && *c.K8sHostID > 0 {
+		return *c.K8sHostID
+	}
+	if cfg := c.K8sSessionConfig(); cfg != nil && cfg.HostID > 0 {
+		return cfg.HostID
+	}
+	if appCfg := c.K8sApplicationConfig(); appCfg != nil && appCfg.HostID > 0 {
+		return appCfg.HostID
+	}
+	return 0
 }
 
 func detailSeriesLabel(task *hostTask, serie promquery.Series) string {

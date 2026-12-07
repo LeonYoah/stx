@@ -31,6 +31,8 @@ import (
 	"time"
 
 	"github.com/prometheus/common/model"
+	authorizationv1 "k8s.io/api/authorization/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/LeonYoah/stx/internal/apps/cluster"
 	"github.com/LeonYoah/stx/internal/apps/monitor"
@@ -1050,6 +1052,10 @@ func (s *Service) collectK8sMetricsTargets(ctx context.Context, c *cluster.Clust
 			Transport:   rt,
 		})
 	}
+	if externalMode && !canProxyK8sPods(ctx, s.k8sManager, cfg.HostID, cfg.Namespace) {
+		masterServiceFallback()
+		return out
+	}
 	ops := k8s.NewSessionManager(s.k8sManager)
 	pods, err := ops.SessionPods(ctx, cfg, c.EffectiveClusterCode())
 	if err != nil {
@@ -1101,4 +1107,57 @@ func (s *Service) collectK8sMetricsTargets(ctx context.Context, c *cluster.Clust
 		masterServiceFallback()
 	}
 	return out
+}
+
+type k8sPodProxyPermEntry struct {
+	allowed   bool
+	expiresAt time.Time
+}
+
+var (
+	k8sPodProxyPermMu    sync.Mutex
+	k8sPodProxyPermCache = map[string]k8sPodProxyPermEntry{}
+)
+
+func canProxyK8sPods(ctx context.Context, mgr *k8s.ClientManager, hostID uint, namespace string) bool {
+	if mgr == nil || hostID == 0 {
+		return false
+	}
+	ns := strings.TrimSpace(namespace)
+	if ns == "" {
+		ns = "default"
+	}
+	key := fmt.Sprintf("%d:%s", hostID, ns)
+	now := time.Now()
+	k8sPodProxyPermMu.Lock()
+	if entry, ok := k8sPodProxyPermCache[key]; ok && now.Before(entry.expiresAt) {
+		k8sPodProxyPermMu.Unlock()
+		return entry.allowed
+	}
+	k8sPodProxyPermMu.Unlock()
+
+	clientset, err := mgr.Clientset(ctx, hostID)
+	if err != nil {
+		return false
+	}
+	ssarCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	resp, err := clientset.AuthorizationV1().SelfSubjectAccessReviews().Create(ssarCtx, &authorizationv1.SelfSubjectAccessReview{
+		Spec: authorizationv1.SelfSubjectAccessReviewSpec{
+			ResourceAttributes: &authorizationv1.ResourceAttributes{
+				Namespace:   ns,
+				Verb:        "get",
+				Resource:    "pods",
+				Subresource: "proxy",
+			},
+		},
+	}, metav1.CreateOptions{})
+	allowed := err == nil && resp != nil && resp.Status.Allowed
+	k8sPodProxyPermMu.Lock()
+	k8sPodProxyPermCache[key] = k8sPodProxyPermEntry{
+		allowed:   allowed,
+		expiresAt: time.Now().Add(5 * time.Minute),
+	}
+	k8sPodProxyPermMu.Unlock()
+	return allowed
 }

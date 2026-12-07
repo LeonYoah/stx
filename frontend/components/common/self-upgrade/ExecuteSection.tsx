@@ -148,7 +148,9 @@ export function ExecuteSection({
 
       <div className='grid gap-2 sm:grid-cols-2'>
         {displaySteps.map((step) => {
-          const detail = 'error' in step ? step.error || step.message : undefined;
+          const detail =
+            ('error' in step && step.error) ||
+            ('message' in step ? step.message : undefined);
           return (
             <div
               key={step.code}

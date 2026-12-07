@@ -46,6 +46,7 @@ import {HistorySection} from './HistorySection';
 import {
   normalizeVersion,
   STAGE_BLOCK_REASON_KEY,
+  isHostUpgradeSucceeded,
   stageBlockKind,
   statusPillClass,
   translateSafe,
@@ -96,6 +97,13 @@ const OVERALL_STATUS_KEYS: Record<string, string> = {
   cancelled: 'statusCancelled',
 };
 
+const TERMINAL_TASK_STATUSES = new Set([
+  'succeeded',
+  'failed',
+  'cancelled',
+  'rolled_back',
+]);
+
 export function SystemUpgradeMain() {
   const t = useTranslations('selfUpgrade');
   const [status, setStatus] = useState<StatusResponse | null>(null);
@@ -114,6 +122,7 @@ export function SystemUpgradeMain() {
   const statusRef = useRef<StatusResponse | null>(null);
   const actionRef = useRef<SelfUpgradeAction>(null);
   const tRef = useRef(t);
+  const settledTaskKeyRef = useRef<string | null | undefined>(undefined);
 
   statusRef.current = status;
   actionRef.current = activeAction;
@@ -150,9 +159,17 @@ export function SystemUpgradeMain() {
         setStatus(data);
         setErrorBanner(null);
         setReconnecting(false);
+        const task = data.active_task;
+        const taskKey = task ? `${task.id}:${task.status}` : null;
+        const taskJustSettled =
+          settledTaskKeyRef.current !== undefined &&
+          taskKey !== settledTaskKeyRef.current &&
+          Boolean(task && TERMINAL_TASK_STATUSES.has(task.status));
+        settledTaskKeyRef.current = taskKey;
         if (
           data.overall_status === 'succeeded' ||
-          data.overall_status === 'failed'
+          data.overall_status === 'failed' ||
+          taskJustSettled
         ) {
           void loadHistory();
         }
@@ -239,11 +256,12 @@ export function SystemUpgradeMain() {
       ? null
       : t(STAGE_BLOCK_REASON_KEY[stageBlock]);
 
+  const hostUpgradeSucceeded = isHostUpgradeSucceeded(status);
   const canUpgrade =
     !isContainerManaged &&
     status?.stage.status === 'staged' &&
     status.overall_status !== 'upgrading' &&
-    status.overall_status !== 'succeeded';
+    !hostUpgradeSucceeded;
 
   const executeBlockedReason = canUpgrade
     ? null
@@ -253,7 +271,7 @@ export function SystemUpgradeMain() {
         ? t('kubernetesExecuteDisabled')
         : status?.overall_status === 'upgrading'
           ? t('blockedUpgrading')
-          : status?.overall_status === 'succeeded'
+          : hostUpgradeSucceeded
             ? t('blockedCompleted')
             : status?.stage.status === 'staging'
               ? null
@@ -658,7 +676,7 @@ export function SystemUpgradeMain() {
                     done:
                       status.stage?.status === 'staged' ||
                       status.overall_status === 'upgrading' ||
-                      status.overall_status === 'succeeded',
+                      hostUpgradeSucceeded,
                     running: status.stage?.status === 'staging',
                   },
                   {
@@ -667,14 +685,14 @@ export function SystemUpgradeMain() {
                     active:
                       status.stage?.status === 'staged' ||
                       status.overall_status === 'upgrading',
-                    done: status.overall_status === 'succeeded',
+                    done: hostUpgradeSucceeded,
                     running: status.overall_status === 'upgrading',
                   },
                   {
                     key: 'verify',
                     label: t('step4Verify'),
-                    active: status.overall_status === 'succeeded',
-                    done: status.overall_status === 'succeeded',
+                    active: hostUpgradeSucceeded,
+                    done: hostUpgradeSucceeded,
                   },
                 ].map((step) => (
                   <div

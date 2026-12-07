@@ -95,6 +95,15 @@ export const STAGE_BLOCK_REASON_KEY: Record<
   alreadyStaged: 'blockedAlreadyStaged',
 };
 
+export function isHostUpgradeSucceeded(
+  status: StatusResponse | null | undefined,
+): boolean {
+  return (
+    status?.overall_status === 'succeeded' &&
+    status.active_task?.kind !== 'agent_rollout'
+  );
+}
+
 export function stageBlockKind(
   status: StatusResponse | null | undefined,
   newerThanStaged: boolean,
@@ -111,7 +120,7 @@ export function stageBlockKind(
   if (status?.stage.status === 'staging') {
     return 'staging';
   }
-  if (status?.overall_status === 'succeeded') {
+  if (isHostUpgradeSucceeded(status)) {
     return 'completed';
   }
   if (!status?.checked || !status.update_available) {

@@ -318,6 +318,16 @@ describe('stage (download / import) blocked reasons', () => {
       false,
       'completed',
     ],
+    [
+      'agent rollout succeeded with a newer release',
+      stagedStatus({
+        overall_status: 'succeeded',
+        stage: idle,
+        active_task: {id: 'r1', kind: 'agent_rollout', status: 'succeeded', cancellable: false},
+      }),
+      false,
+      null,
+    ],
     ['docker', stagedStatus({deployment_type: 'docker'}), false, 'docker'],
     ['kubernetes', stagedStatus({deployment_type: 'kubernetes'}), false, 'kubernetes'],
   ] as const)('%s', (_name, status, newer, expected) => {
@@ -555,5 +565,44 @@ describe('SystemUpgradeMain edge states', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('refreshes history once a dry run settles while the package stays staged', async () => {
+    selfUpgrade.getStatus
+      .mockResolvedValueOnce(
+        stagedStatus({
+          overall_status: 'upgrading',
+          active_task: {id: 't1', kind: 'execute', status: 'upgrading', dry_run: true, cancellable: false},
+        }),
+      )
+      .mockResolvedValue(
+        stagedStatus({
+          active_task: {id: 't1', kind: 'execute', status: 'succeeded', dry_run: true, cancellable: false},
+        }),
+      );
+    render(<SystemUpgradeMain />);
+    await waitFor(() => expect(selfUpgrade.getStatus).toHaveBeenCalledTimes(2), {
+      timeout: 3000,
+    });
+    await waitFor(() => expect(selfUpgrade.getHistory).toHaveBeenCalledTimes(2));
+  });
+
+  it('shows step messages when the step has no error', async () => {
+    selfUpgrade.getStatus.mockResolvedValue(
+      stagedStatus({
+        active_task: {
+          id: 't1',
+          kind: 'execute',
+          status: 'succeeded',
+          dry_run: true,
+          cancellable: false,
+          steps: [
+            {code: 'control_plane', label: 'control', status: 'succeeded', message: 'would replace stx binary'},
+          ],
+        },
+      }),
+    );
+    render(<SystemUpgradeMain />);
+    expect(await screen.findByText('would replace stx binary')).toBeTruthy();
   });
 });

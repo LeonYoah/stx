@@ -237,10 +237,13 @@ func TestDeploy_storageCredentialsSecretAndProductionPodTemplate(t *testing.T) {
 
 func TestManualCleanupCommandIncludesFullLifecycleResources(t *testing.T) {
 	cmd := ManualCleanupCommand("seatunnel", "demo")
-	for _, resource := range []string{"statefulset", "deployment", "service", "configmap", "secret", "serviceaccount", "role", "rolebinding", "pvc"} {
+	for _, resource := range []string{"statefulset", "deployment", "service", "configmap", "secret", "serviceaccount", "role", "rolebinding"} {
 		if !strings.Contains(cmd, resource) {
 			t.Fatalf("cleanup command missing %s: %s", resource, cmd)
 		}
+	}
+	if strings.Contains(cmd, ",pvc") {
+		t.Fatalf("cleanup command should preserve persistent volumes and omit pvc: %s", cmd)
 	}
 }
 

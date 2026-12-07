@@ -46,7 +46,7 @@ func ManualCleanupCommand(namespace, clusterCode string) string {
 	if ns == "" {
 		ns = "default"
 	}
-	return fmt.Sprintf("kubectl delete statefulset,deployment,service,configmap,secret,serviceaccount,role,rolebinding,pvc -n %s -l %s=%s,%s=%s",
+	return fmt.Sprintf("kubectl delete statefulset,deployment,service,configmap,secret,serviceaccount,role,rolebinding -n %s -l %s=%s,%s=%s",
 		ns, LabelManagedByKey, LabelManagedByValue, LabelClusterCodeKey, strings.TrimSpace(clusterCode))
 }
 

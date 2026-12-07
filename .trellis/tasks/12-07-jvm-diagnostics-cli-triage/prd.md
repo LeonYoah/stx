@@ -23,7 +23,9 @@
    - `thread_dump` 维持 **R1**；
    - `class_histogram` 定为 **R2**（可选 `-all` 避免强制 Full GC，受同 JVM 互斥与可取消规则约束）；
    - `jvm_dump` 维持 **R3**（管理员专属、单 JVM 10 分钟冷却、开始后不可取消）。
-5. **双底座统一契约**：主机 Agent 与 K8s 无 Agent（`pods/exec`）复用同一套 `DiagnosticResourceCode` 与返回结构；K8s 容器缺失 `pods/exec` RBAC、缺失 JDK 工具或环境受限时返回稳定原因码与提示，不崩溃。
+5. **双底座统一契约**：主机 Agent 与 K8s 无 Agent（`pods/exec`）复用同一套 `DiagnosticResourceCode` 与返回结构；K8s 容器缺失 `pods/exec` RBAC 或精简 JRE 镜像缺失 `jcmd`/`jstat` 时，直接返回稳定受限原因码与清晰提示（如建议改用含完整 JDK 的镜像），不做语义混淆的回退拼凑，不崩溃。
+6. **Web UI 同步接入**：Phase 1 同步在 Web 诊断中心开放 `thread_cpu`、`gc_stat`、`vm_info` 三项新诊断资源的触发与结果展示，遵循既有诊断中心交互与 i18n 规范。
+7. **Triage 命令归属**：一键集群排障快照主命令放在 `stx diagnostics triage <id>`，同时在 `stx cluster triage <id>` 保留别名/快捷入口。
 
 ## Requirements
 
@@ -38,6 +40,8 @@
   - 同时返回原始表格文本与结构化摘要（各代当前利用率、窗口内 YGC/FGC 次数与耗时增量、最近一次 GC 原因）。
 - **`vm_info`（R0）**：
   - 一次调用合并采集 `jcmd <pid> VM.flags`、`VM.uptime`、`VM.command_line`（及脱敏后的关键 `VM.system_properties`），用于秒级核对线上实际生效的堆配置、GC 算法、JVM 启动参数与 JDK 版本。
+- **Web 诊断中心同步接入**：
+  - Phase 1 在 Web 诊断中心的资源选择、任务触发与结果详情视图中同步支持 `thread_cpu`、`gc_stat`、`vm_info` 三项新资源（含 R0 风险标识与对应结果展示）。
 
 #### R2 `stxcli` 连续调用与终端直出优化
 - `stx diagnostics resource run <code>` 增加 `--wait` 与 `--timeout` 参数：开启 `--wait` 时阻塞等待执行完成，并将文本类诊断结果直接输出到终端（支持 `--output raw|table|json`），免去再手工执行 `stx execution wait` 与下载文件的二次跳转。
@@ -54,7 +58,7 @@
   - 补齐 `--previous`（拉取上一个已退出/OOMKilled 容器日志）、`--since`（如 `10m`/`1h`）与 `--filter`（含 `--context` 上下文行）。
 
 #### R4 一键集群排障快照（Cluster Triage）
-- 新增只读聚合接口与 CLI 命令（`stx cluster triage <id>`）：单条命令返回面向排障的紧凑总览，包含：
+- 新增只读聚合接口与 CLI 命令（主命令 `stx diagnostics triage <id>`，并在 `stx cluster triage <id>` 保留快捷入口/别名）：单条命令返回面向排障的紧凑总览，包含：
   - 集群基本状态与节点/Pod 存活清单（标注离线、重启次数、状态异常节点）；
   - 当前 `firing` 告警摘要；
   - 近期进程退出/自动拉起事件摘要（默认最近 1 小时）；
@@ -98,10 +102,10 @@
 
 ## Acceptance Criteria
 
-- [ ] **AC-1（Phase 1 JVM 诊断）**：主机节点与 K8s 常驻 Pod 均可通过 API 与 `stxcli` 执行 `thread_cpu`（含 `with_thread_dump` 联动）、`gc_stat`（连续采样 `jstat -gccause`）和 `vm_info`，R0 资源无需 `--confirm`，参数超限时被服务端与 Agent 双重拦截。
+- [ ] **AC-1（Phase 1 JVM 诊断与 Web 接入）**：主机节点与 K8s 常驻 Pod 均可通过 API、`stxcli` 与 Web 诊断中心触发并查看 `thread_cpu`（含 `with_thread_dump` 联动）、`gc_stat`（连续采样 `jstat -gccause`）和 `vm_info`；R0 资源免 `--confirm`，参数超限时被服务端与 Agent 双重拦截；K8s 精简 JRE 镜像缺失 `jcmd`/`jstat` 时返回稳定受限原因码与提示。
 - [ ] **AC-2（Phase 1 CLI 连续体验）**：`stx diagnostics resource run <r0_code> --cluster-id <id> --node-id <nid> --wait` 单条命令即可同步返回完整结果并支持 `--output raw|json`；预设组合命令可一次串行完成多项轻量排查。
 - [ ] **AC-3（Phase 1 日志检索）**：`stx cluster node logs` 支持 `--start-time`/`--end-time`、`--level`、`--filter` + `--context`（保留完整异常堆栈且不被默认 `tail 100` 提前截断）、跨节点并发检索与指定同目录日志文件（如 `gc.log`）；`stx cluster k8s-pod-logs` 支持 `--previous`、`--since`、`--filter`。
-- [ ] **AC-4（Phase 1 一键排障快照）**：`stx cluster triage <id>` 在单次调用内返回节点/Pod 存活、活跃告警、近期重启事件、Top 错误组、作业摘要与资源水位；无 Prometheus 时不报错并清晰标示降级。
+- [ ] **AC-4（Phase 1 一键排障快照）**：`stx diagnostics triage <id>`（及快捷入口 `stx cluster triage <id>`）在单次调用内返回节点/Pod 存活、活跃告警、近期重启事件、Top 错误组、作业摘要与资源水位；无 Prometheus 时不报错并清晰标示降级。
 - [ ] **AC-5（Phase 2 深化能力）**：`class_histogram`（R2，含互斥与取消）、`fd_socket`（R0）、`stx cluster k8s-events`、`stx cluster runtime-status` 在主机与 K8s 对应场景下通过单测与集成验证。
 - [ ] **AC-6（Phase 3 专项能力）**：`thread_dump` 连续采样与 `native_memory`（含未开启 NMT 时的 `/proc` 降级）通过验证。
 - [ ] **AC-7（契约与质量门禁）**：所有新增接口完成 `OperationSpec` 注册与 CLI 对齐，`go test ./...`、`cd agent && go test ./...` 及仓库合规检查全部通过。
@@ -115,6 +119,4 @@
 
 ## Open Questions
 
-1. **Web UI 同步节奏**：Phase 1 是否先聚焦后端 + Agent + `stxcli` 快速落地，Web 诊断中心前端面板在 Phase 1 末或 Phase 2 再统一接入新资源展示？
-2. **Triage 命令归属**：一键排障快照命名为 `stx cluster triage <id>` 还是 `stx diagnostics triage <id>` 更符合团队使用习惯？
-3. **K8s 精简镜像回退**：部分自定义 SeaTunnel 容器镜像仅含 JRE（无 `jcmd`/`jstat`），对于 `gc_stat`/`vm_info` 是否只需返回明确受限提示，还是需要优先回退读取 `/proc` + 引擎 JMX/REST 指标补齐基础信息？
+- 无阻塞问题（Web UI Phase 1 同步范围、Triage 命令归属与 K8s 精简 JRE 镜像策略均已确认并写入 Decisions）。

@@ -27,9 +27,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/LeonYoah/stx/internal/apps/audit"
+	"github.com/LeonYoah/stx/internal/apps/auth"
 	"github.com/LeonYoah/stx/internal/pkg/infra"
 	"github.com/LeonYoah/stx/internal/pkg/k8s"
 	"github.com/gin-gonic/gin"
+	"github.com/glebarez/sqlite"
+	"gorm.io/gorm"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
@@ -167,6 +171,74 @@ func TestDownloadK8sPodLogsHandler_SessionAndAppInstance(t *testing.T) {
 	}
 	if recApp.Header().Get("X-STX-Log-Source") != "k8s-application-pod" {
 		t.Fatalf("unexpected app source header: %q", recApp.Header().Get("X-STX-Log-Source"))
+	}
+}
+
+func TestGetK8sPodLogsHandlerRecordsAuditWithoutRawLogDetails(t *testing.T) {
+	ctx := context.Background()
+	cs := fake.NewSimpleClientset(&corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "sess-master-0",
+			Namespace: "sess-ns",
+			Labels: map[string]string{
+				k8s.LabelClusterCodeKey: "sesscode",
+				k8s.LabelComponentKey:   "master",
+			},
+		},
+	})
+	svc := setupK8sAppTestService(t, cs)
+	hostID := uint(1)
+	c := &Cluster{
+		Name:        "sess-audit",
+		ClusterCode: "sesscode",
+		InfraType:   string(infra.TypeK8sSession),
+		K8sHostID:   &hostID,
+		Config: ClusterConfig{
+			"kubernetes": map[string]interface{}{"host_id": 1, "namespace": "sess-ns"},
+		},
+	}
+	if err := svc.repo.Create(ctx, c); err != nil {
+		t.Fatalf("create cluster: %v", err)
+	}
+	database, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	if err := database.AutoMigrate(&audit.AuditLog{}); err != nil {
+		t.Fatalf("migrate audit logs: %v", err)
+	}
+	auditRepo := audit.NewRepository(database)
+	handler := NewHandler(svc, auditRepo)
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		auth.SetUserToContext(c, &auth.User{ID: 7, Username: "admin"})
+		c.Next()
+	})
+	router.GET("/api/v1/clusters/:id/k8s/pods/:pod/logs", handler.GetK8sPodLogsHandler)
+
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/clusters/1/k8s/pods/sess-master-0/logs?tail_lines=10&filter=ERROR&context=2&previous=true", nil)
+	request.Header.Set("X-STX-Client", "cli")
+	router.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("pod logs failed: code=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+	logs, total, err := auditRepo.ListAuditLogs(ctx, &audit.AuditLogFilter{Action: "cluster.k8s.pod.logs.read", IncludeAll: true})
+	if err != nil {
+		t.Fatalf("list audit logs: %v", err)
+	}
+	if total != 1 || len(logs) != 1 {
+		t.Fatalf("expected one audit row, total=%d len=%d", total, len(logs))
+	}
+	item := logs[0]
+	if item.UserID == nil || *item.UserID != 7 || item.RiskLevel != "R0" || item.ResultStatus != "succeeded" || item.ClientType != "cli" {
+		t.Fatalf("unexpected audit linkage: %+v", item)
+	}
+	for key := range item.Details {
+		if key == "logs" || key == "log_content" || key == "raw_logs" {
+			t.Fatalf("audit details must not contain raw log content: %#v", item.Details)
+		}
 	}
 }
 
@@ -318,5 +390,148 @@ func TestDownloadNodeLogs_ChunkedStreamExceeds500KBAndRedacts(t *testing.T) {
 	}
 	if strings.Contains(rec.Body.String(), "secret-past-500kb-boundary") || !strings.Contains(rec.Body.String(), "token=******") {
 		t.Fatalf("expected secret past 500KB boundary to be redacted")
+	}
+}
+
+func TestGetNodeLogsPassesPreciseSearchParamsAndRejectsTraversal(t *testing.T) {
+	ctx := context.Background()
+	svc := setupK8sAppTestService(t, fake.NewSimpleClientset())
+	now := time.Now()
+	svc.hostProvider = &fakeLogDownloadHostProvider{
+		hosts: map[uint]*HostInfo{
+			10: {ID: 10, AgentID: "agent-10", LastHeartbeat: &now},
+		},
+	}
+	sender := &recordingNodeLogSender{output: "password=super-secret-value\n"}
+	svc.agentSender = sender
+	c := &Cluster{
+		Name:           "bm-search",
+		DeploymentMode: DeploymentModeHybrid,
+		Version:        "3.1.0",
+		InstallDir:     "/opt/seatunnel",
+	}
+	if err := svc.repo.Create(ctx, c); err != nil {
+		t.Fatalf("create cluster: %v", err)
+	}
+	if err := svc.repo.AddNode(ctx, &ClusterNode{ClusterID: c.ID, HostID: 10, Role: NodeRoleMasterWorker}); err != nil {
+		t.Fatalf("add node: %v", err)
+	}
+
+	logs, err := svc.GetNodeLogs(ctx, c.ID, 1, &GetNodeLogsRequest{
+		Lines: 20, Mode: "tail", Filter: "OutOfMemory", Level: "ERROR", Regex: true, Context: 2,
+		StartTime: "2026-01-01T00:00:00Z", EndTime: "2026-01-01T01:00:00Z", File: "gc.log",
+	})
+	if err != nil {
+		t.Fatalf("GetNodeLogs: %v", err)
+	}
+	if strings.Contains(logs, "super-secret-value") || !strings.Contains(logs, "******") {
+		t.Fatalf("expected redacted node logs, got %q", logs)
+	}
+	expected := map[string]string{
+		"log_file":   "/opt/seatunnel/logs/gc.log",
+		"lines":      "20",
+		"mode":       "tail",
+		"filter":     "OutOfMemory",
+		"level":      "ERROR",
+		"regex":      "true",
+		"context":    "2",
+		"start_time": "2026-01-01T00:00:00Z",
+		"end_time":   "2026-01-01T01:00:00Z",
+	}
+	for key, value := range expected {
+		if sender.lastParams[key] != value {
+			t.Fatalf("param %s=%q, want %q; all=%#v", key, sender.lastParams[key], value, sender.lastParams)
+		}
+	}
+
+	if _, err := svc.GetNodeLogs(ctx, c.ID, 1, &GetNodeLogsRequest{File: "../gc.log"}); err == nil {
+		t.Fatal("expected sibling log path traversal rejection")
+	}
+	if _, err := svc.GetNodeLogs(ctx, c.ID, 1, &GetNodeLogsRequest{Date: "../secret"}); err == nil {
+		t.Fatal("expected log date path traversal rejection")
+	}
+}
+
+func TestFilterClusterLogLinesWithContext(t *testing.T) {
+	raw := "info before\nerror target\nstack line\ninfo after\n"
+	filtered := filterClusterLogLinesWithContext(raw, "target", 1)
+	if !strings.Contains(filtered, "info before") || !strings.Contains(filtered, "error target") || !strings.Contains(filtered, "stack line") || strings.Contains(filtered, "info after") {
+		t.Fatalf("unexpected filtered logs: %q", filtered)
+	}
+}
+
+func TestGetNodeLogsHandlerRecordsAuditWithoutRawLogDetails(t *testing.T) {
+	ctx := context.Background()
+	svc := setupK8sAppTestService(t, fake.NewSimpleClientset())
+	now := time.Now()
+	svc.hostProvider = &fakeLogDownloadHostProvider{
+		hosts: map[uint]*HostInfo{
+			10: {ID: 10, AgentID: "agent-10", LastHeartbeat: &now},
+		},
+	}
+	sender := &recordingNodeLogSender{output: "ERROR token=raw-secret\n"}
+	svc.agentSender = sender
+	c := &Cluster{
+		Name:           "bm-audit",
+		DeploymentMode: DeploymentModeHybrid,
+		Version:        "3.1.0",
+		InstallDir:     "/opt/seatunnel",
+	}
+	if err := svc.repo.Create(ctx, c); err != nil {
+		t.Fatalf("create cluster: %v", err)
+	}
+	if err := svc.repo.AddNode(ctx, &ClusterNode{ClusterID: c.ID, HostID: 10, Role: NodeRoleMasterWorker}); err != nil {
+		t.Fatalf("add node: %v", err)
+	}
+	database, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	if err := database.AutoMigrate(&audit.AuditLog{}); err != nil {
+		t.Fatalf("migrate audit logs: %v", err)
+	}
+	auditRepo := audit.NewRepository(database)
+	handler := NewHandler(svc, auditRepo)
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		auth.SetUserToContext(c, &auth.User{ID: 8, Username: "operator"})
+		c.Next()
+	})
+	router.GET("/api/v1/clusters/:id/nodes/:nodeId/logs", handler.GetNodeLogs)
+
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/clusters/1/nodes/1/logs?lines=10&filter=ERROR&context=2&file=gc.log", nil)
+	request.Header.Set("X-STX-Client", "cli")
+	router.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("node logs failed: code=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+	if strings.Contains(recorder.Body.String(), "raw-secret") {
+		t.Fatalf("response must redact log content: %s", recorder.Body.String())
+	}
+	logs, total, err := auditRepo.ListAuditLogs(ctx, &audit.AuditLogFilter{Action: "cluster.node.logs.read", IncludeAll: true})
+	if err != nil {
+		t.Fatalf("list audit logs: %v", err)
+	}
+	if total != 1 || len(logs) != 1 {
+		t.Fatalf("expected one audit row, total=%d len=%d", total, len(logs))
+	}
+	item := logs[0]
+	if item.UserID == nil || *item.UserID != 8 || item.RiskLevel != "R0" || item.ResultStatus != "succeeded" || item.ClientType != "cli" {
+		t.Fatalf("unexpected audit linkage: %+v", item)
+	}
+	for key := range item.Details {
+		if key == "logs" || key == "log_content" || key == "raw_logs" {
+			t.Fatalf("audit details must not contain raw log content: %#v", item.Details)
+		}
+	}
+}
+
+func TestFilterClusterLogLinesWithContextSupportsRegularExpressions(t *testing.T) {
+	raw := "before\nWARN direct memory\nERROR OutOfDirectMemoryError\nafter\nother\nTerminated: Reason=OOMKilled\noutside\nfar\n"
+	filtered := filterClusterLogLinesWithContext(raw, "OutOfDirectMemoryError|OOM", 1)
+	if !strings.Contains(filtered, "WARN direct memory") || !strings.Contains(filtered, "Terminated: Reason=OOMKilled") || strings.Contains(filtered, "far") {
+		t.Fatalf("regex log filtering mismatch: %q", filtered)
 	}
 }

@@ -24,12 +24,14 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/LeonYoah/stx/internal/apps/audit"
 	appconfig "github.com/LeonYoah/stx/internal/apps/config"
 	installerapp "github.com/LeonYoah/stx/internal/apps/installer"
 	"github.com/LeonYoah/stx/internal/apps/javaruntime"
@@ -131,6 +133,7 @@ type NodeStatusInfo struct {
 	ProcessPID    int        `json:"process_pid"`
 	MemberCount   *int       `json:"member_count,omitempty"`
 	WaitingReason string     `json:"waiting_reason,omitempty"`
+	Restarts      int32      `json:"restarts,omitempty"`
 }
 
 type OperationType string
@@ -2790,13 +2793,19 @@ func (s *Service) updateClusterStatusFromNodes(ctx context.Context, clusterID ui
 }
 
 type GetNodeLogsRequest struct {
-	Lines  int    `json:"lines" form:"lines"`
-	Mode   string `json:"mode" form:"mode"`
-	Filter string `json:"filter" form:"filter"`
-	Date   string `json:"date" form:"date"`
+	Lines     int    `json:"lines" form:"lines"`
+	Mode      string `json:"mode" form:"mode"`
+	Filter    string `json:"filter" form:"filter"`
+	Date      string `json:"date" form:"date"`
+	StartTime string `json:"start_time" form:"start_time"`
+	EndTime   string `json:"end_time" form:"end_time"`
+	Level     string `json:"level" form:"level"`
+	Regex     bool   `json:"regex" form:"regex"`
+	Context   int    `json:"context" form:"context"`
+	File      string `json:"file" form:"file"`
 }
 
-func (s *Service) resolveNodeLogTarget(ctx context.Context, clusterID uint, nodeID uint) (string, string, error) {
+func (s *Service) resolveNodeLogTarget(ctx context.Context, clusterID uint, nodeID uint, req *GetNodeLogsRequest) (string, string, error) {
 	node, err := s.repo.GetNodeByID(ctx, nodeID)
 	if err != nil {
 		return "", "", err
@@ -2850,11 +2859,36 @@ func (s *Service) resolveNodeLogTarget(ctx context.Context, clusterID uint, node
 		}
 	}
 
+	if req != nil {
+		if err := validateClusterLogDateSuffix(req.Date); err != nil {
+			return "", "", err
+		}
+		if strings.TrimSpace(req.File) != "" {
+			name := strings.TrimSpace(req.File)
+			if invalidClusterLogSiblingName(name) {
+				return "", "", fmt.Errorf("log file must be a sibling file name inside the node log directory")
+			}
+			logFile = path.Join(path.Dir(logFile), name)
+		}
+	}
+
 	return hostInfo.AgentID, logFile, nil
 }
 
+func invalidClusterLogSiblingName(name string) bool {
+	return name == "." || name == ".." || strings.Contains(name, "/") || strings.Contains(name, "\\") || strings.Contains(name, "\x00")
+}
+
+func validateClusterLogDateSuffix(date string) error {
+	trimmed := strings.TrimSpace(date)
+	if invalidClusterLogSiblingName(trimmed) {
+		return fmt.Errorf("log date must be a file suffix without path separators")
+	}
+	return nil
+}
+
 func (s *Service) GetNodeLogs(ctx context.Context, clusterID uint, nodeID uint, req *GetNodeLogsRequest) (string, error) {
-	agentID, logFile, err := s.resolveNodeLogTarget(ctx, clusterID, nodeID)
+	agentID, logFile, err := s.resolveNodeLogTarget(ctx, clusterID, nodeID, req)
 	if err != nil {
 		return "", err
 	}
@@ -2879,6 +2913,21 @@ func (s *Service) GetNodeLogs(ctx context.Context, clusterID uint, nodeID uint, 
 	if req.Date != "" {
 		params["date"] = req.Date
 	}
+	if req.StartTime != "" {
+		params["start_time"] = req.StartTime
+	}
+	if req.EndTime != "" {
+		params["end_time"] = req.EndTime
+	}
+	if req.Level != "" {
+		params["level"] = req.Level
+	}
+	if req.Regex {
+		params["regex"] = "true"
+	}
+	if req.Context > 0 {
+		params["context"] = fmt.Sprintf("%d", req.Context)
+	}
 
 	success, message, err := s.agentSender.SendCommand(ctx, agentID, "get_logs", params)
 	if err != nil {
@@ -2889,7 +2938,7 @@ func (s *Service) GetNodeLogs(ctx context.Context, clusterID uint, nodeID uint, 
 		return "", fmt.Errorf("failed to get logs: %s", message)
 	}
 
-	return message, nil
+	return audit.RedactText(message), nil
 }
 
 type nodeLogChunkPayload struct {
@@ -3015,7 +3064,7 @@ func (s *Service) OpenNodeLogsDownload(ctx context.Context, clusterID uint, node
 		return io.NopCloser(strings.NewReader(logs)), nil
 	}
 
-	agentID, logFile, err := s.resolveNodeLogTarget(ctx, clusterID, nodeID)
+	agentID, logFile, err := s.resolveNodeLogTarget(ctx, clusterID, nodeID, req)
 	if err != nil {
 		return nil, err
 	}

@@ -583,7 +583,16 @@ func (l *limitedReadCloser) Close() error {
 	return l.closer.Close()
 }
 
+type PodLogReadOptions struct {
+	SinceTime *time.Time
+	Previous  bool
+}
+
 func (s *SessionManager) PodLogs(ctx context.Context, cfg *SessionConfig, podName string, tailLines int64, sinceTime *time.Time) (string, error) {
+	return s.PodLogsWithOptions(ctx, cfg, podName, tailLines, &PodLogReadOptions{SinceTime: sinceTime})
+}
+
+func (s *SessionManager) PodLogsWithOptions(ctx context.Context, cfg *SessionConfig, podName string, tailLines int64, options *PodLogReadOptions) (string, error) {
 	clientset, err := s.manager.Clientset(ctx, cfg.HostID)
 	if err != nil {
 		return "", err
@@ -591,9 +600,12 @@ func (s *SessionManager) PodLogs(ctx context.Context, cfg *SessionConfig, podNam
 	tailLines = ClampPodLogTailLines(tailLines, 500)
 	limitBytes := PodLogLimitBytesForTailLines(tailLines)
 	opts := &corev1.PodLogOptions{TailLines: &tailLines, LimitBytes: &limitBytes}
-	if sinceTime != nil {
-		since := metav1.NewTime(*sinceTime)
+	if options != nil && options.SinceTime != nil {
+		since := metav1.NewTime(*options.SinceTime)
 		opts.SinceTime = &since
+	}
+	if options != nil {
+		opts.Previous = options.Previous
 	}
 	stream, err := clientset.CoreV1().Pods(cfg.Namespace).GetLogs(podName, opts).Stream(ctx)
 	if err != nil {
@@ -634,9 +646,13 @@ func readFirstNLogLines(r io.Reader, maxLines int64, maxBytes int64) (string, er
 }
 
 func (s *SessionManager) PodHeadLogs(ctx context.Context, cfg *SessionConfig, podName string, lines int64) (string, error) {
+	return s.PodHeadLogsWithOptions(ctx, cfg, podName, lines, nil)
+}
+
+func (s *SessionManager) PodHeadLogsWithOptions(ctx context.Context, cfg *SessionConfig, podName string, lines int64, options *PodLogReadOptions) (string, error) {
 	clamped := ClampPodLogTailLines(lines, 500)
 	limitBytes := PodLogLimitBytesForTailLines(clamped)
-	stream, err := s.StreamPodLogs(ctx, cfg, podName, limitBytes)
+	stream, err := s.StreamPodLogsWithOptions(ctx, cfg, podName, limitBytes, options)
 	if err != nil {
 		return "", err
 	}
@@ -649,6 +665,10 @@ func (s *SessionManager) PodHeadLogs(ctx context.Context, cfg *SessionConfig, po
 }
 
 func (s *SessionManager) StreamPodLogs(ctx context.Context, cfg *SessionConfig, podName string, maxBytes int64) (io.ReadCloser, error) {
+	return s.StreamPodLogsWithOptions(ctx, cfg, podName, maxBytes, nil)
+}
+
+func (s *SessionManager) StreamPodLogsWithOptions(ctx context.Context, cfg *SessionConfig, podName string, maxBytes int64, options *PodLogReadOptions) (io.ReadCloser, error) {
 	if cfg == nil {
 		return nil, fmt.Errorf("k8s: session config is required")
 	}
@@ -662,6 +682,13 @@ func (s *SessionManager) StreamPodLogs(ctx context.Context, cfg *SessionConfig, 
 	}
 	limitBytes := ClampPodLogDownloadBytes(maxBytes)
 	opts := &corev1.PodLogOptions{LimitBytes: &limitBytes}
+	if options != nil && options.SinceTime != nil {
+		since := metav1.NewTime(*options.SinceTime)
+		opts.SinceTime = &since
+	}
+	if options != nil {
+		opts.Previous = options.Previous
+	}
 	stream, err := clientset.CoreV1().Pods(cfg.Namespace).GetLogs(trimmedPod, opts).Stream(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("k8s: stream pod %q logs failed: %w", trimmedPod, err)

@@ -284,6 +284,83 @@ func TestDiagnosticsResourceRunSendsSingleResourceRequest(t *testing.T) {
 	}
 }
 
+func TestDiagnosticsResourceRunR0DoesNotRequireConfirmation(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path == "/api/v1/capabilities" {
+			writeDiagnosticsCapability(t, writer, "diagnostics.resource.run", "normal")
+			return
+		}
+		if request.Header.Get("X-STX-Confirm") != "" {
+			t.Fatalf("R0 诊断资源不应发送确认头 / R0 diagnostics resource must not send confirm header: %#v", request.Header)
+		}
+		if request.Header.Get("Idempotency-Key") == "" {
+			t.Fatalf("R0 诊断资源缺少幂等键 / R0 diagnostics resource misses idempotency key: %#v", request.Header)
+		}
+		if request.Method != http.MethodPost || request.URL.Path != "/api/v1/diagnostics/resources/gc_stat/run" {
+			t.Fatalf("R0 诊断资源请求错误 / R0 diagnostics resource request is incorrect: %s %s", request.Method, request.URL.Path)
+		}
+		var body map[string]any
+		if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
+			t.Fatalf("R0 请求正文解析失败 / decoding R0 request failed: %v", err)
+		}
+		pods, ok := body["pod_names"].([]any)
+		if !ok || len(pods) != 1 || pods[0] != "seatunnel-worker-0" {
+			t.Fatalf("R0 Pod 选择错误 / R0 pod selection is incorrect: %#v", body)
+		}
+		writeDiagnosticsTaskResponse(t, writer, map[string]any{"id": 43, "status": "running", "execution_id": "exec-resource-43"})
+	}))
+	defer server.Close()
+
+	store := newExecutionTestStore(t, server.URL, "test-token")
+	_, stderr, exitCode := runDiagnosticsCommand(t, store, "diagnostics", "resource", "run", "gc_stat", "--cluster-id", "6", "--pod", "seatunnel-worker-0")
+	if exitCode != int(clioutput.ExitSuccess) {
+		t.Fatalf("R0 诊断资源不应要求确认 / R0 diagnostics resource must not require confirmation: code=%d stderr=%s", exitCode, stderr)
+	}
+}
+
+func TestDiagnosticsResourceRunThreadCPUWithDumpStillRequiresConfirmation(t *testing.T) {
+	var calls int
+	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) { calls++ }))
+	defer server.Close()
+	store := newExecutionTestStore(t, server.URL, "test-token")
+	_, stderr, exitCode := runDiagnosticsCommand(t, store, "diagnostics", "resource", "run", "thread_cpu", "--cluster-id", "6", "--with-thread-dump")
+	if exitCode != int(clioutput.ExitConflict) || calls != 0 {
+		t.Fatalf("thread_cpu 关联线程栈必须要求确认 / correlated thread dump must require confirmation: code=%d calls=%d stderr=%s", exitCode, calls, stderr)
+	}
+}
+
+func TestDiagnosticsResourceRunWaitDownloadsAndRendersArtifact(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		switch request.URL.Path {
+		case "/api/v1/capabilities":
+			writeDiagnosticsCapability(t, writer, "diagnostics.resource.run", "normal")
+		case "/api/v1/diagnostics/resources/thread_cpu/run":
+			writeDiagnosticsTaskResponse(t, writer, map[string]any{"id": 43, "status": "running", "execution_id": "exec-resource-43"})
+		case "/api/v1/executions/exec-resource-43/wait":
+			_ = json.NewEncoder(writer).Encode(map[string]any{"data": map[string]any{"execution": map[string]any{
+				"execution_id": "exec-resource-43", "operation_id": "diagnostics.resource.run", "module_ref": "43", "status": "succeeded", "progress": 100,
+			}, "wait_timed_out": false}})
+		case "/api/v1/diagnostics/tasks/43/artifacts":
+			_ = json.NewEncoder(writer).Encode(map[string]any{"data": map[string]any{"items": []map[string]any{{"path": "jvm-live/thread-cpu-host-1-worker.json", "name": "thread-cpu-host-1-worker.json"}}}})
+		case "/api/v1/diagnostics/tasks/43/files/jvm-live/thread-cpu-host-1-worker.json":
+			_, _ = writer.Write([]byte(`{"status":"success","pid":12,"rows":[{"tid":1,"nid":"0x1","name":"main","cpu_percent":61.4,"state":"RUNNABLE","stack":"at example.Main.run(Main.java:1)"}]}`))
+		default:
+			t.Fatalf("意外请求 / unexpected request: %s %s", request.Method, request.URL.Path)
+		}
+	}))
+	defer server.Close()
+
+	store := newExecutionTestStore(t, server.URL, "test-token")
+	stdout, stderr, exitCode := runDiagnosticsCommand(t, store, "diagnostics", "resource", "run", "thread_cpu", "--cluster-id", "6", "--wait")
+	if exitCode != int(clioutput.ExitSuccess) {
+		t.Fatalf("等待并渲染诊断产物失败 / waiting and rendering artifact failed: code=%d stdout=%s stderr=%s", exitCode, stdout, stderr)
+	}
+	if !strings.Contains(stdout, "0x1") || !strings.Contains(stdout, "61.40%") || !strings.Contains(stdout, "Matched Stack") {
+		t.Fatalf("thread_cpu raw 输出错误 / thread_cpu raw output is incorrect: %s", stdout)
+	}
+}
+
 func TestDiagnosticsTaskCreateRequiresConfirmationBeforeNetwork(t *testing.T) {
 	var calls int
 	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) { calls++ }))
@@ -500,5 +577,35 @@ func writeDiagnosticsTaskResponse(t *testing.T, writer http.ResponseWriter, data
 	writer.Header().Set("Content-Type", "application/json")
 	if err := json.NewEncoder(writer).Encode(map[string]any{"data": data}); err != nil {
 		t.Fatalf("写入诊断任务响应失败 / writing diagnostics task response failed: %v", err)
+	}
+}
+
+func TestDiagnosticsTriagePrintsCompactSections(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.Method != http.MethodGet || request.URL.Path != "/api/v1/diagnostics/triage/6" {
+			t.Fatalf("unexpected triage request: %s %s", request.Method, request.URL.Path)
+		}
+		writeDiagnosticsTaskResponse(t, writer, map[string]any{
+			"cluster":      map[string]any{"name": "prod", "status": "running", "deployment_mode": "hybrid", "total_nodes": 2, "online_nodes": 2},
+			"nodes":        []map[string]any{{"host_name": "h1", "role": "master", "status": "running", "is_online": true}},
+			"alerts":       map[string]any{"firing": 0, "items": []map[string]any{}},
+			"events":       []map[string]any{},
+			"error_groups": []map[string]any{{"id": 3, "exception_class": "OOM", "occurrence_count": 4}},
+			"jobs":         map[string]any{"running": 2, "failed": 1},
+			"resources":    map[string]any{"prometheus_available": false, "degraded_reason": "not configured", "signals": []map[string]any{}},
+			"degraded":     true, "notes": []string{"prometheus unavailable: not configured"},
+		})
+	}))
+	defer server.Close()
+
+	store := newExecutionTestStore(t, server.URL, "test-token")
+	stdout, stderr, exitCode := runDiagnosticsCommand(t, store, "diagnostics", "triage", "6")
+	if exitCode != int(clioutput.ExitSuccess) {
+		t.Fatalf("triage failed: code=%d stdout=%s stderr=%s", exitCode, stdout, stderr)
+	}
+	for _, expected := range []string{"CLUSTER  prod", "ALERTS   none firing", "ERRORS   #3 OOM (4x)", "JOBS     2 running · 1 failed", "METRICS  degraded: not configured"} {
+		if !strings.Contains(stdout, expected) {
+			t.Fatalf("triage output missing %q: %s", expected, stdout)
+		}
 	}
 }

@@ -893,6 +893,8 @@ func (s *Service) executeDiagnosticPlanStep(ctx context.Context, task *Diagnosti
 		return s.executeCollectConfigSnapshotStep(ctx, task, step, nodeExecs, state, bundleDir)
 	case DiagnosticStepCodeCollectLogSample:
 		return s.executeCollectLogSampleStep(ctx, task, step, nodeExecs, state, bundleDir)
+	case DiagnosticStepCodeCollectThreadCPU, DiagnosticStepCodeCollectGCStat, DiagnosticStepCodeCollectVMInfo:
+		return s.executeCollectLiveJVMStep(ctx, task, step, nodeExecs, state, bundleDir)
 	case DiagnosticStepCodeCollectThreadDump:
 		return s.executeCollectThreadDumpStep(ctx, task, step, nodeExecs, state, bundleDir)
 	case DiagnosticStepCodeCollectJVMDump:

@@ -15,8 +15,6 @@
  * limitations under the License.
  */
 
-// Package diagnostics provides agent-side diagnostics evidence collection.
-// diagnostics 包提供 Agent 侧的诊断证据采集能力。
 package diagnostics
 
 import (
@@ -74,9 +72,6 @@ type JVMDumpResult struct {
 	CollectedAt    time.Time  `json:"collected_at"`
 }
 
-// CollectThreadDump 采集线程栈；javaHome 是节点配置的 JDK，非空时只使用其 bin 下的 jcmd/jstack。
-// CollectThreadDump collects a thread dump; javaHome is the node's configured JDK and, when set, only its bin
-// jcmd/jstack are used.
 func CollectThreadDump(ctx context.Context, installDir, role, outputDir, javaHome string) (*ThreadDumpResult, error) {
 	pid, err := findSeaTunnelPID(installDir, role)
 	if err != nil {
@@ -113,9 +108,6 @@ func CollectThreadDump(ctx context.Context, installDir, role, outputDir, javaHom
 	}, nil
 }
 
-// CollectJVMDump 生成 JVM Dump；javaHome 是节点配置的 JDK，非空时只使用其 bin 下的 jcmd/jmap。
-// CollectJVMDump creates a JVM dump; javaHome is the node's configured JDK and, when set, only its bin jcmd/jmap
-// are used.
 func CollectJVMDump(ctx context.Context, installDir, role, outputDir string, minFreeBytes int64, javaHome string) (*JVMDumpResult, error) {
 	pid, err := findSeaTunnelPID(installDir, role)
 	if err != nil {
@@ -194,13 +186,8 @@ func MarshalJVMDumpResult(result *JVMDumpResult) (string, error) {
 	return string(payload), nil
 }
 
-// lookupJDKTool 是诊断工具定位入口，测试可替换。
-// lookupJDKTool is the diagnostic tool lookup entry; tests may replace it.
 var lookupJDKTool = javaenv.LookupTool
 
-// jdkToolHint 返回工具缺失时的提示：配置了节点 JDK 时指出具体目录，否则保留原有 PATH 提示。
-// jdkToolHint returns the missing-tool hint: the concrete directory for a configured node JDK, otherwise the
-// original PATH hint.
 func jdkToolHint(javaHome, first, second string) error {
 	if strings.TrimSpace(javaHome) != "" {
 		binDir := filepath.Join(javaenv.NormalizeHome(javaHome), "bin")
@@ -273,40 +260,17 @@ func truncateCommandDetail(detail string, limit int) string {
 }
 
 func findSeaTunnelPID(installDir, role string) (int, error) {
-	const appMain = "org.apache.seatunnel.core.starter.seatunnel.SeaTunnelServer"
-
-	isHybridMode := role == "" || role == "hybrid" || role == "master/worker"
-	var cmd *exec.Cmd
-	if runtime.GOOS == "windows" {
-		cmd = exec.Command("wmic", "process", "where", fmt.Sprintf("CommandLine like '%%%s%%' and CommandLine like '%%SeaTunnel%%'", installDir), "get", "ProcessId")
-	} else {
-		var grepCmd string
-		if isHybridMode {
-			grepCmd = fmt.Sprintf("ps -ef | grep '%s' | grep '%s' | grep -v '\\-r master' | grep -v '\\-r worker' | grep -v grep | awk '{print $2}'", appMain, installDir)
-		} else {
-			grepCmd = fmt.Sprintf("ps -ef | grep '%s' | grep '%s' | grep '\\-r %s' | grep -v grep | awk '{print $2}'", appMain, installDir, role)
-		}
-		cmd = exec.Command("/bin/bash", "-c", grepCmd)
+	if runtime.GOOS == "linux" {
+		return findSeaTunnelPIDLinux(installDir, role)
 	}
-
-	output, err := cmd.Output()
+	if runtime.GOOS != "windows" {
+		return 0, fmt.Errorf("SeaTunnel process discovery is unsupported on %s", runtime.GOOS)
+	}
+	output, err := exec.Command("wmic", "process", "where", fmt.Sprintf("CommandLine like '%%%s%%' and CommandLine like '%%SeaTunnel%%'", installDir), "get", "ProcessId").Output()
 	if err != nil {
-		if runtime.GOOS != "windows" {
-			pattern := installDir
-			if !isHybridMode {
-				pattern = fmt.Sprintf("%s.*-r %s", installDir, role)
-			}
-			output, err = exec.Command("pgrep", "-f", pattern).Output()
-			if err != nil {
-				return 0, err
-			}
-		} else {
-			return 0, err
-		}
+		return 0, err
 	}
-
-	lines := strings.Split(strings.TrimSpace(string(output)), "\n")
-	for _, line := range lines {
+	for _, line := range strings.Split(strings.TrimSpace(string(output)), "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || line == "ProcessId" {
 			continue
@@ -317,6 +281,56 @@ func findSeaTunnelPID(installDir, role string) (int, error) {
 		}
 	}
 	return 0, fmt.Errorf("no SeaTunnel process found")
+}
+
+func findSeaTunnelPIDLinux(installDir, role string) (int, error) {
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		return 0, err
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		pid, convErr := strconv.Atoi(entry.Name())
+		if convErr != nil || pid <= 0 {
+			continue
+		}
+		content, readErr := os.ReadFile(filepath.Join("/proc", entry.Name(), "cmdline"))
+		if readErr != nil {
+			continue
+		}
+		if commandLineMatchesSeaTunnel(string(content), installDir, role) {
+			return pid, nil
+		}
+	}
+	return 0, fmt.Errorf("no SeaTunnel process found")
+}
+
+func commandLineMatchesSeaTunnel(commandLine, installDir, role string) bool {
+	const appMain = "org.apache.seatunnel.core.starter.seatunnel.SeaTunnelServer"
+	normalized := strings.ReplaceAll(commandLine, "\x00", " ")
+	if !strings.Contains(normalized, appMain) {
+		return false
+	}
+	if strings.TrimSpace(installDir) != "" && !strings.Contains(normalized, installDir) {
+		return false
+	}
+	isHybridMode := role == "" || role == "hybrid" || role == "master/worker"
+	fields := strings.Fields(normalized)
+	for index, field := range fields {
+		if field != "-r" || index+1 >= len(fields) {
+			continue
+		}
+		value := fields[index+1]
+		if isHybridMode && (value == "master" || value == "worker") {
+			return false
+		}
+		if !isHybridMode {
+			return value == role
+		}
+	}
+	return isHybridMode
 }
 
 func estimateJVMDumpBytes(pid int) int64 {

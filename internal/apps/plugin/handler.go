@@ -263,6 +263,11 @@ type DownloadPluginResponse struct {
 	Data     *DownloadProgress `json:"data"`
 }
 
+// @Produce json
+// @Param name path string true "Plugin name"
+// @Param request body DownloadPluginRequest true "Download request"
+// @Success 200 {object} DownloadPluginResponse
+// @Router /api/v1/plugins/{name}/download [post]
 func (h *Handler) DownloadPlugin(c *gin.Context) {
 	name := c.Param("name")
 	if name == "" {

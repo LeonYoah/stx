@@ -86,6 +86,20 @@ func TestAgentCommandSenderAdapterRecordsOwnerExecutionAndRedactsSecrets(t *test
 	}
 }
 
+func TestAgentCommandTypeMappingIncludesLiveJVMResources(t *testing.T) {
+	cases := map[string]pb.CommandType{
+		"thread_cpu": pb.CommandType_THREAD_CPU,
+		"gc_stat":    pb.CommandType_GC_STAT,
+		"vm_info":    pb.CommandType_VM_INFO,
+		"get_logs":   pb.CommandType_COLLECT_LOGS,
+	}
+	for commandType, expected := range cases {
+		if got := (&agentCommandSenderAdapter{}).stringToCommandType(commandType); got != expected {
+			t.Fatalf("mapStringToCommandType(%q)=%v, want %v", commandType, got, expected)
+		}
+	}
+}
+
 func TestAgentCommandSenderAdapterSkipsVolatileCheckProcessLogs(t *testing.T) {
 	database, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	if err != nil {

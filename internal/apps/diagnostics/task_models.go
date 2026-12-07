@@ -66,6 +66,9 @@ const (
 	DiagnosticStepCodeCollectAlertSnapshot  DiagnosticStepCode = "COLLECT_ALERT_SNAPSHOT"
 	DiagnosticStepCodeCollectConfigSnapshot DiagnosticStepCode = "COLLECT_CONFIG_SNAPSHOT"
 	DiagnosticStepCodeCollectLogSample      DiagnosticStepCode = "COLLECT_LOG_SAMPLE"
+	DiagnosticStepCodeCollectThreadCPU      DiagnosticStepCode = "COLLECT_THREAD_CPU"
+	DiagnosticStepCodeCollectGCStat         DiagnosticStepCode = "COLLECT_GC_STAT"
+	DiagnosticStepCodeCollectVMInfo         DiagnosticStepCode = "COLLECT_VM_INFO"
 	DiagnosticStepCodeCollectThreadDump     DiagnosticStepCode = "COLLECT_THREAD_DUMP"
 	DiagnosticStepCodeCollectJVMDump        DiagnosticStepCode = "COLLECT_JVM_DUMP"
 	DiagnosticStepCodeAssembleManifest      DiagnosticStepCode = "ASSEMBLE_MANIFEST"
@@ -123,6 +126,7 @@ type DiagnosticTaskNodeTarget struct {
 	Role          string `json:"role"`
 	AgentID       string `json:"agent_id"`
 	InstallDir    string `json:"install_dir"`
+	JavaHome      string `json:"java_home,omitempty"`
 	PodName       string `json:"pod_name,omitempty"`
 	Namespace     string `json:"namespace,omitempty"`
 }
@@ -169,12 +173,38 @@ func (m *DiagnosticLogMetadata) Scan(value interface{}) error {
 	return json.Unmarshal(bytes, m)
 }
 
+type DiagnosticResourceParams struct {
+	DurationSeconds         float64 `json:"duration_seconds,omitempty"`
+	Top                     int     `json:"top,omitempty"`
+	WithThreadDump          bool    `json:"with_thread_dump,omitempty"`
+	IntervalMS              int     `json:"interval_ms,omitempty"`
+	Count                   int     `json:"count,omitempty"`
+	IncludeSystemProperties bool    `json:"include_system_properties,omitempty"`
+}
+
+func (p DiagnosticResourceParams) Normalize() DiagnosticResourceParams {
+	if p.DurationSeconds <= 0 {
+		p.DurationSeconds = 2
+	}
+	if p.Top <= 0 {
+		p.Top = 20
+	}
+	if p.IntervalMS <= 0 {
+		p.IntervalMS = 1000
+	}
+	if p.Count <= 0 {
+		p.Count = 5
+	}
+	return p
+}
+
 type DiagnosticTaskOptions struct {
 	IncludeThreadDump bool                     `json:"include_thread_dump"`
 	IncludeJVMDump    bool                     `json:"include_jvm_dump"`
 	JVMDumpMinFreeMB  int                      `json:"jvm_dump_min_free_mb,omitempty"`
 	SelectedResources []DiagnosticResourceCode `json:"selected_resources,omitempty"`
 	ResourceOnly      bool                     `json:"resource_only,omitempty"`
+	ResourceParams    DiagnosticResourceParams `json:"resource_params,omitempty"`
 }
 
 func (o DiagnosticTaskOptions) Normalize() DiagnosticTaskOptions {
@@ -182,6 +212,7 @@ func (o DiagnosticTaskOptions) Normalize() DiagnosticTaskOptions {
 		o.JVMDumpMinFreeMB = 2048
 	}
 	o.SelectedResources = normalizeDiagnosticResourceCodes(o.SelectedResources)
+	o.ResourceParams = o.ResourceParams.Normalize()
 	if containsDiagnosticResource(o.SelectedResources, DiagnosticResourceThreadDump) {
 		o.IncludeThreadDump = true
 	}
@@ -228,11 +259,14 @@ func DefaultDiagnosticTaskSteps() []DiagnosticPlanStep {
 		{Sequence: 3, Code: DiagnosticStepCodeCollectAlertSnapshot, Title: bilingualText("收集告警快照", "Collect Alert Snapshot"), Description: bilingualText("采集相关告警状态与通知上下文。", "Collect related alert states and notification context."), NodeScoped: false, Required: true},
 		{Sequence: 4, Code: DiagnosticStepCodeCollectConfigSnapshot, Title: bilingualText("收集配置快照", "Collect Config Snapshot"), Description: bilingualText("导出 Seatunnel 与相关运行配置快照。", "Export Seatunnel runtime config snapshots and related settings."), NodeScoped: true, Required: true},
 		{Sequence: 5, Code: DiagnosticStepCodeCollectLogSample, Title: bilingualText("收集日志样本", "Collect Log Sample"), Description: bilingualText("采集错误附近日志样本和近期运行日志片段。", "Collect nearby log samples and recent runtime log fragments."), NodeScoped: true, Required: false},
-		{Sequence: 6, Code: DiagnosticStepCodeCollectThreadDump, Title: bilingualText("收集线程栈", "Collect Thread Dump"), Description: bilingualText("对选中节点执行线程栈采集。", "Collect thread dumps on selected nodes."), NodeScoped: true, Required: false},
-		{Sequence: 7, Code: DiagnosticStepCodeCollectJVMDump, Title: bilingualText("收集 JVM Dump", "Collect JVM Dump"), Description: bilingualText("对选中节点执行 JVM Dump 采集。", "Collect JVM dumps on selected nodes."), NodeScoped: true, Required: false},
-		{Sequence: 8, Code: DiagnosticStepCodeAssembleManifest, Title: bilingualText("生成 Manifest", "Assemble Manifest"), Description: bilingualText("生成机器可读的诊断证据清单。", "Generate a machine-readable diagnostic evidence manifest."), NodeScoped: false, Required: true},
-		{Sequence: 9, Code: DiagnosticStepCodeRenderHTMLSummary, Title: bilingualText("生成诊断报告", "Render Diagnostic Report"), Description: bilingualText("渲染 index.html 诊断报告，便于离线查看与分享。", "Render the offline diagnostic report for viewing and sharing."), NodeScoped: false, Required: true},
-		{Sequence: 10, Code: DiagnosticStepCodeComplete, Title: bilingualText("完成", "Complete"), Description: bilingualText("标记诊断任务完成并输出入口索引。", "Mark the diagnostic task as completed and publish the entry index."), NodeScoped: false, Required: true},
+		{Sequence: 6, Code: DiagnosticStepCodeCollectThreadCPU, Title: bilingualText("采样线程 CPU", "Sample Thread CPU"), Description: bilingualText("基于 /proc 采样线程 CPU 热点。", "Sample thread CPU hotspots from /proc."), NodeScoped: true, Required: false},
+		{Sequence: 7, Code: DiagnosticStepCodeCollectGCStat, Title: bilingualText("采样 GC 状态", "Sample GC Statistics"), Description: bilingualText("连续采样 JVM GC 代际利用率和回收次数。", "Sample JVM generation utilization and GC counts."), NodeScoped: true, Required: false},
+		{Sequence: 8, Code: DiagnosticStepCodeCollectVMInfo, Title: bilingualText("读取 JVM 运行参数", "Collect JVM Runtime Information"), Description: bilingualText("读取 JVM flags、启动命令和运行时间。", "Read JVM flags, command line, and uptime."), NodeScoped: true, Required: false},
+		{Sequence: 9, Code: DiagnosticStepCodeCollectThreadDump, Title: bilingualText("收集线程栈", "Collect Thread Dump"), Description: bilingualText("对选中节点执行线程栈采集。", "Collect thread dumps on selected nodes."), NodeScoped: true, Required: false},
+		{Sequence: 10, Code: DiagnosticStepCodeCollectJVMDump, Title: bilingualText("收集 JVM Dump", "Collect JVM Dump"), Description: bilingualText("对选中节点执行 JVM Dump 采集。", "Collect JVM dumps on selected nodes."), NodeScoped: true, Required: false},
+		{Sequence: 11, Code: DiagnosticStepCodeAssembleManifest, Title: bilingualText("生成 Manifest", "Assemble Manifest"), Description: bilingualText("生成机器可读的诊断证据清单。", "Generate a machine-readable diagnostic evidence manifest."), NodeScoped: false, Required: true},
+		{Sequence: 12, Code: DiagnosticStepCodeRenderHTMLSummary, Title: bilingualText("生成诊断报告", "Render Diagnostic Report"), Description: bilingualText("渲染 index.html 诊断报告，便于离线查看与分享。", "Render the offline diagnostic report for viewing and sharing."), NodeScoped: false, Required: true},
+		{Sequence: 13, Code: DiagnosticStepCodeComplete, Title: bilingualText("完成", "Complete"), Description: bilingualText("标记诊断任务完成并输出入口索引。", "Mark the diagnostic task as completed and publish the entry index."), NodeScoped: false, Required: true},
 	}
 }
 
@@ -379,15 +413,16 @@ type DiagnosticTaskLogFilter struct {
 }
 
 type CreateDiagnosticTaskRequest struct {
-	ClusterID       uint                     `json:"cluster_id"`
-	TriggerSource   DiagnosticTaskSourceType `json:"trigger_source"`
-	SourceRef       DiagnosticTaskSourceRef  `json:"source_ref"`
-	NodeScope       DiagnosticTaskNodeScope  `json:"node_scope,omitempty"`
-	SelectedNodeIDs []uint                   `json:"selected_node_ids"`
-	Options         DiagnosticTaskOptions    `json:"options"`
-	LookbackMinutes int                      `json:"lookback_minutes,omitempty"`
-	Summary         string                   `json:"summary"`
-	AutoStart       bool                     `json:"auto_start"`
+	ClusterID        uint                     `json:"cluster_id"`
+	TriggerSource    DiagnosticTaskSourceType `json:"trigger_source"`
+	SourceRef        DiagnosticTaskSourceRef  `json:"source_ref"`
+	NodeScope        DiagnosticTaskNodeScope  `json:"node_scope,omitempty"`
+	SelectedNodeIDs  []uint                   `json:"selected_node_ids"`
+	SelectedPodNames []string                 `json:"selected_pod_names,omitempty"`
+	Options          DiagnosticTaskOptions    `json:"options"`
+	LookbackMinutes  int                      `json:"lookback_minutes,omitempty"`
+	Summary          string                   `json:"summary"`
+	AutoStart        bool                     `json:"auto_start"`
 }
 
 type DiagnosticTaskListData struct {

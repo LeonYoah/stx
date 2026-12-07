@@ -21,7 +21,7 @@ import "testing"
 
 func TestDiagnosticResourceRegistryExcludesInternalSteps(t *testing.T) {
 	resources := ListDiagnosticResources()
-	if len(resources) != 7 {
+	if len(resources) != 10 {
 		t.Fatalf("公开诊断资源数量错误 / unexpected public diagnostics resource count: %d", len(resources))
 	}
 	for _, resource := range resources {
@@ -74,5 +74,46 @@ func TestValidateDiagnosticResourceSelectionRejectsUnknownCode(t *testing.T) {
 	err := validateDiagnosticResourceSelection(DiagnosticTaskOptions{SelectedResources: []DiagnosticResourceCode{"unknown"}})
 	if err == nil {
 		t.Fatal("未知诊断资源应被拒绝 / unknown diagnostics resource must be rejected")
+	}
+}
+
+func TestValidateDiagnosticResourceParamsEnforcesLiveJVMLimits(t *testing.T) {
+	if err := validateDiagnosticResourceParams(DiagnosticResourceThreadCPU, DiagnosticResourceParams{DurationSeconds: 11, Top: 20}); err == nil {
+		t.Fatal("thread_cpu 采样窗口超限应被拒绝 / thread_cpu duration beyond limit must be rejected")
+	}
+	if err := validateDiagnosticResourceParams(DiagnosticResourceThreadCPU, DiagnosticResourceParams{DurationSeconds: 2, Top: 101}); err == nil {
+		t.Fatal("thread_cpu Top 超限应被拒绝 / thread_cpu top beyond limit must be rejected")
+	}
+	if err := validateDiagnosticResourceParams(DiagnosticResourceGCStat, DiagnosticResourceParams{IntervalMS: 499, Count: 5}); err == nil {
+		t.Fatal("gc_stat 采样间隔过低应被拒绝 / gc_stat interval below limit must be rejected")
+	}
+	if err := validateDiagnosticResourceParams(DiagnosticResourceGCStat, DiagnosticResourceParams{IntervalMS: 1000, Count: 31}); err == nil {
+		t.Fatal("gc_stat 次数超限应被拒绝 / gc_stat count beyond limit must be rejected")
+	}
+	if err := validateDiagnosticResourceParams(DiagnosticResourceGCStat, DiagnosticResourceParams{IntervalMS: 3000, Count: 21}); err == nil {
+		t.Fatal("gc_stat 总时长超限应被拒绝 / gc_stat total duration beyond limit must be rejected")
+	}
+	if err := validateDiagnosticResourceParams(DiagnosticResourceThreadCPU, DiagnosticResourceParams{DurationSeconds: -1, Top: 20}); err == nil {
+		t.Fatal("thread_cpu 负数窗口应被拒绝 / negative thread_cpu duration must be rejected")
+	}
+	if err := validateDiagnosticResourceParams(DiagnosticResourceGCStat, DiagnosticResourceParams{IntervalMS: -1, Count: 5}); err == nil {
+		t.Fatal("gc_stat 负数间隔应被拒绝 / negative gc_stat interval must be rejected")
+	}
+	if err := validateDiagnosticResourceParams(DiagnosticResourceThreadCPU, DiagnosticResourceParams{DurationSeconds: 2, Top: 20}); err != nil {
+		t.Fatalf("合法 thread_cpu 参数不应失败 / valid thread_cpu params must pass: %v", err)
+	}
+	if err := validateDiagnosticResourceParams(DiagnosticResourceGCStat, DiagnosticResourceParams{IntervalMS: 1000, Count: 5}); err != nil {
+		t.Fatalf("合法 gc_stat 参数不应失败 / valid gc_stat params must pass: %v", err)
+	}
+}
+
+func TestDiagnosticExecutionRiskThreadCPUWithDumpIsR1(t *testing.T) {
+	req := &CreateDiagnosticTaskRequest{Options: DiagnosticTaskOptions{SelectedResources: []DiagnosticResourceCode{DiagnosticResourceThreadCPU}, ResourceParams: DiagnosticResourceParams{WithThreadDump: true}}}
+	if got := diagnosticTaskRiskLevel(req); string(got) != "R1" {
+		t.Fatalf("thread_cpu 关联线程栈风险错误 / correlated thread_cpu risk is incorrect: %s", got)
+	}
+	req = &CreateDiagnosticTaskRequest{Options: DiagnosticTaskOptions{SelectedResources: []DiagnosticResourceCode{DiagnosticResourceThreadCPU}}}
+	if got := diagnosticTaskRiskLevel(req); string(got) != "R0" {
+		t.Fatalf("普通 thread_cpu 风险错误 / plain thread_cpu risk is incorrect: %s", got)
 	}
 }

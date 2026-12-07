@@ -930,6 +930,9 @@ func (a *Agent) registerCommandHandlers() {
 
 	a.executor.RegisterHandler(pb.CommandType_COLLECT_LOGS, a.handleCollectLogsCommand)
 	a.executor.RegisterHandler(pb.CommandType_THREAD_DUMP, a.handleThreadDumpCommand)
+	a.executor.RegisterHandler(pb.CommandType_THREAD_CPU, a.handleThreadCPUCommand)
+	a.executor.RegisterHandler(pb.CommandType_GC_STAT, a.handleGCStatCommand)
+	a.executor.RegisterHandler(pb.CommandType_VM_INFO, a.handleVMInfoCommand)
 	a.executor.RegisterHandler(pb.CommandType_JVM_DUMP, a.handleJVMDumpCommand)
 
 	a.executor.RegisterHandler(pb.CommandType_DISCOVER_CLUSTERS, a.handleDiscoverClustersCommand)
@@ -1466,6 +1469,9 @@ func (a *Agent) handleCollectLogsCommand(ctx context.Context, cmd *pb.CommandReq
 	endTimeRaw := getParamString(cmd.Parameters, "end_time", "")
 
 	actualLogFile := logFile
+	if err := validateAgentLogDate(date); err != nil {
+		return executor.CreateErrorResponse(cmd.CommandId, err.Error()), nil
+	}
 	if date != "" {
 		datedFile := logFile + "." + date
 		if _, err := os.Stat(datedFile); err == nil {
@@ -1628,52 +1634,76 @@ func (a *Agent) handleCollectLogsCommand(ctx context.Context, cmd *pb.CommandReq
 		}
 		reporter.Report(100, "Logs collected")
 		return executor.CreateSuccessResponse(cmd.CommandId, string(encoded)), nil
-	case "head":
-		headCmd := exec.CommandContext(ctx, "head", "-n", strconv.Itoa(lines), actualLogFile)
-		output, err = headCmd.Output()
-		if err != nil {
-			output, err = readFirstNLines(actualLogFile, lines)
+	case "head", "all", "tail", "":
+		content, scanTruncated, readErr := readAgentLogScanWindow(actualLogFile, mode == "head")
+		if readErr != nil {
+			err = readErr
+			break
 		}
-		if err == nil && len(output) > 4*1024*1024 {
-			output = output[:4*1024*1024]
+		startTime, endTime, parseErr := parseAgentLogTimeRange(startTimeRaw, endTimeRaw)
+		if parseErr != nil {
+			return executor.CreateErrorResponse(cmd.CommandId, "Failed to parse time window: "+parseErr.Error()), nil
 		}
-	case "all":
-		output, err = os.ReadFile(actualLogFile)
-		if err == nil && (startTimeRaw != "" || endTimeRaw != "") {
-			startTime, parseStartErr := parseAgentLogWindowTime(startTimeRaw)
-			endTime, parseEndErr := parseAgentLogWindowTime(endTimeRaw)
-			if parseStartErr != nil || parseEndErr != nil {
-				return executor.CreateErrorResponse(cmd.CommandId, fmt.Sprintf("Failed to parse time window: start=%v end=%v", parseStartErr, parseEndErr)), nil
+		if !startTime.IsZero() || !endTime.IsZero() {
+			content = filterAgentLogWindowContent(content, startTime, endTime)
+		}
+		filteredLines, filterErr := filterAgentLogContent(content, agentLogFilterOptions{
+			Filter:  filter,
+			Level:   getParamString(cmd.Parameters, "level", ""),
+			Regex:   getParamBool(cmd.Parameters, "regex", false),
+			Context: getParamInt(cmd.Parameters, "context", 0),
+		})
+		if filterErr != nil {
+			return executor.CreateErrorResponse(cmd.CommandId, filterErr.Error()), nil
+		}
+		if mode != "all" {
+			filteredLines = truncateAgentLogLines(filteredLines, mode, lines)
+		}
+		if scanTruncated {
+			message := fmt.Sprintf("... [scan truncated: searched last %d MiB]", agentLogScanLimitBytes/1024/1024)
+			if mode == "head" {
+				message = fmt.Sprintf("... [scan truncated: searched first %d MiB]", agentLogScanLimitBytes/1024/1024)
 			}
-			filtered := filterAgentLogWindowContent(string(output), startTime, endTime)
-			output = []byte(filtered)
-		} else if err == nil && len(output) > 500*1024 {
-			output = output[:500*1024]
-			output = append(output, []byte("\n... [truncated]")...)
+			filteredLines = append([]string{message}, filteredLines...)
+		}
+		output = []byte(strings.Join(filteredLines, "\n"))
+		if mode == "all" && len(output) > 4*1024*1024 {
+			output = output[len(output)-4*1024*1024:]
 		}
 	default:
-		tailCmd := exec.CommandContext(ctx, "tail", "-n", strconv.Itoa(lines), actualLogFile)
-		output, err = tailCmd.Output()
-		if err != nil {
-			output, err = readLastNLines(actualLogFile, lines)
+		content, scanTruncated, readErr := readAgentLogScanWindow(actualLogFile, false)
+		if readErr != nil {
+			err = readErr
+			break
 		}
-		if err == nil && len(output) > 4*1024*1024 {
+		startTime, endTime, parseErr := parseAgentLogTimeRange(startTimeRaw, endTimeRaw)
+		if parseErr != nil {
+			return executor.CreateErrorResponse(cmd.CommandId, "Failed to parse time window: "+parseErr.Error()), nil
+		}
+		if !startTime.IsZero() || !endTime.IsZero() {
+			content = filterAgentLogWindowContent(content, startTime, endTime)
+		}
+		filteredLines, filterErr := filterAgentLogContent(content, agentLogFilterOptions{
+			Filter:  filter,
+			Level:   getParamString(cmd.Parameters, "level", ""),
+			Regex:   getParamBool(cmd.Parameters, "regex", false),
+			Context: getParamInt(cmd.Parameters, "context", 0),
+		})
+		if filterErr != nil {
+			return executor.CreateErrorResponse(cmd.CommandId, filterErr.Error()), nil
+		}
+		filteredLines = truncateAgentLogLines(filteredLines, "tail", lines)
+		if scanTruncated {
+			filteredLines = append([]string{fmt.Sprintf("... [scan truncated: searched last %d MiB]", agentLogScanLimitBytes/1024/1024)}, filteredLines...)
+		}
+		output = []byte(strings.Join(filteredLines, "\n"))
+		if len(output) > 4*1024*1024 {
 			output = output[len(output)-4*1024*1024:]
 		}
 	}
 
 	if err != nil {
 		return executor.CreateErrorResponse(cmd.CommandId, fmt.Sprintf("Failed to read log file: %v", err)), nil
-	}
-
-	if filter != "" {
-		filteredLines := []string{}
-		for _, line := range strings.Split(string(output), "\n") {
-			if strings.Contains(line, filter) {
-				filteredLines = append(filteredLines, line)
-			}
-		}
-		output = []byte(strings.Join(filteredLines, "\n"))
 	}
 
 	reporter.Report(100, "Logs collected")
@@ -1697,6 +1727,79 @@ func (a *Agent) handleThreadDumpCommand(ctx context.Context, cmd *pb.CommandRequ
 	}
 
 	reporter.Report(100, "Thread dump collected")
+	return executor.CreateSuccessResponse(cmd.CommandId, payload), nil
+}
+
+func (a *Agent) handleThreadCPUCommand(ctx context.Context, cmd *pb.CommandRequest, reporter executor.ProgressReporter) (*pb.CommandResponse, error) {
+	reporter.Report(10, "Collecting thread CPU samples...")
+
+	installDir := getParamString(cmd.Parameters, "install_dir", a.config.SeaTunnel.InstallDir)
+	role := getParamString(cmd.Parameters, "role", "")
+	durationSeconds := getParamFloat(cmd.Parameters, "duration_seconds", 2)
+	result, err := agentdiagnostics.CollectThreadCPU(
+		ctx,
+		installDir,
+		role,
+		javaenv.NormalizeHome(getParamString(cmd.Parameters, javaenv.ParamJavaHome, "")),
+		durationSeconds,
+		getParamInt(cmd.Parameters, "top", 20),
+		getParamBool(cmd.Parameters, "with_thread_dump", false),
+	)
+	if err != nil {
+		return executor.CreateErrorResponse(cmd.CommandId, fmt.Sprintf("Failed to collect thread CPU samples: %v", err)), nil
+	}
+	payload, err := agentdiagnostics.MarshalThreadCPUResult(result)
+	if err != nil {
+		return executor.CreateErrorResponse(cmd.CommandId, fmt.Sprintf("Failed to encode thread CPU result: %v", err)), nil
+	}
+	reporter.Report(100, "Thread CPU samples collected")
+	return executor.CreateSuccessResponse(cmd.CommandId, payload), nil
+}
+
+func (a *Agent) handleGCStatCommand(ctx context.Context, cmd *pb.CommandRequest, reporter executor.ProgressReporter) (*pb.CommandResponse, error) {
+	reporter.Report(10, "Collecting GC statistics...")
+
+	installDir := getParamString(cmd.Parameters, "install_dir", a.config.SeaTunnel.InstallDir)
+	role := getParamString(cmd.Parameters, "role", "")
+	result, err := agentdiagnostics.CollectGCStat(
+		ctx,
+		installDir,
+		role,
+		javaenv.NormalizeHome(getParamString(cmd.Parameters, javaenv.ParamJavaHome, "")),
+		getParamInt(cmd.Parameters, "interval_ms", 1000),
+		getParamInt(cmd.Parameters, "count", 5),
+	)
+	if err != nil {
+		return executor.CreateErrorResponse(cmd.CommandId, fmt.Sprintf("Failed to collect GC statistics: %v", err)), nil
+	}
+	payload, err := agentdiagnostics.MarshalGCStatResult(result)
+	if err != nil {
+		return executor.CreateErrorResponse(cmd.CommandId, fmt.Sprintf("Failed to encode GC statistics result: %v", err)), nil
+	}
+	reporter.Report(100, "GC statistics collected")
+	return executor.CreateSuccessResponse(cmd.CommandId, payload), nil
+}
+
+func (a *Agent) handleVMInfoCommand(ctx context.Context, cmd *pb.CommandRequest, reporter executor.ProgressReporter) (*pb.CommandResponse, error) {
+	reporter.Report(10, "Collecting JVM runtime information...")
+
+	installDir := getParamString(cmd.Parameters, "install_dir", a.config.SeaTunnel.InstallDir)
+	role := getParamString(cmd.Parameters, "role", "")
+	result, err := agentdiagnostics.CollectVMInfo(
+		ctx,
+		installDir,
+		role,
+		javaenv.NormalizeHome(getParamString(cmd.Parameters, javaenv.ParamJavaHome, "")),
+		getParamBool(cmd.Parameters, "include_system_properties", false),
+	)
+	if err != nil {
+		return executor.CreateErrorResponse(cmd.CommandId, fmt.Sprintf("Failed to collect JVM runtime information: %v", err)), nil
+	}
+	payload, err := agentdiagnostics.MarshalVMInfoResult(result)
+	if err != nil {
+		return executor.CreateErrorResponse(cmd.CommandId, fmt.Sprintf("Failed to encode JVM runtime information result: %v", err)), nil
+	}
+	reporter.Report(100, "JVM runtime information collected")
 	return executor.CreateSuccessResponse(cmd.CommandId, payload), nil
 }
 
@@ -1727,17 +1830,9 @@ func filterAgentLogWindowContent(content string, start, end time.Time) string {
 		hasTime bool
 		lines   []string
 	}
-	appendLine := func(entries []logEntry, current *logEntry, line string) ([]logEntry, *logEntry) {
-		if current == nil {
-			entries = append(entries, logEntry{lines: []string{line}})
-			return entries, &entries[len(entries)-1]
-		}
-		current.lines = append(current.lines, line)
-		return entries, current
-	}
 
 	entries := make([]logEntry, 0, 256)
-	var current *logEntry
+	currentIndex := -1
 	for _, line := range strings.Split(content, "\n") {
 		if ts, ok := parseAgentLogTimestamp(line); ok {
 			entries = append(entries, logEntry{
@@ -1745,10 +1840,15 @@ func filterAgentLogWindowContent(content string, start, end time.Time) string {
 				hasTime: true,
 				lines:   []string{line},
 			})
-			current = &entries[len(entries)-1]
+			currentIndex = len(entries) - 1
 			continue
 		}
-		entries, current = appendLine(entries, current, line)
+		if currentIndex < 0 {
+			entries = append(entries, logEntry{lines: []string{line}})
+			currentIndex = len(entries) - 1
+			continue
+		}
+		entries[currentIndex].lines = append(entries[currentIndex].lines, line)
 	}
 
 	filtered := make([]string, 0, len(entries))
@@ -1886,6 +1986,15 @@ func getParamInt(params map[string]string, key string, defaultValue int) int {
 		var result int
 		if _, err := fmt.Sscanf(v, "%d", &result); err == nil {
 			return result
+		}
+	}
+	return defaultValue
+}
+
+func getParamFloat(params map[string]string, key string, defaultValue float64) float64 {
+	if value, ok := params[key]; ok && strings.TrimSpace(value) != "" {
+		if parsed, err := strconv.ParseFloat(strings.TrimSpace(value), 64); err == nil {
+			return parsed
 		}
 	}
 	return defaultValue

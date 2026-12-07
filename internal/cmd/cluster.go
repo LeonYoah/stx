@@ -35,9 +35,10 @@ func addClusterWriteCommands(root *cobra.Command, storeProvider authStoreProvide
 	if clusterCommand == nil {
 		panic("generated cluster command is missing")
 	}
-	clusterCommand.AddCommand(newClusterCreateCommand(storeProvider), newClusterUpdateCommand(storeProvider))
+	clusterCommand.AddCommand(newClusterCreateCommand(storeProvider), newClusterUpdateCommand(storeProvider), newClusterTriageCommand(storeProvider))
 	clusterCommand.AddCommand(
 		newClusterKubernetesCreateCommand(storeProvider),
+		newClusterK8sPodLogsCommand(storeProvider),
 		newClusterK8sPodLogsDownloadCommand(storeProvider),
 		newClusterK8sConfigmapUpdateCommand(storeProvider),
 		newClusterK8sAppConfigResetCommand(storeProvider),

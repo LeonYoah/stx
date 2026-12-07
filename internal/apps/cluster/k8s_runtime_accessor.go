@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -136,6 +137,88 @@ func (s *Service) ReadK8sPodLogs(ctx context.Context, c *Cluster, podName string
 }
 
 func (s *Service) ReadK8sPodLogsWithMode(ctx context.Context, c *Cluster, podName string, lines int64, mode string, since *time.Time) (string, error) {
+	return s.readK8sPodLogsBase(ctx, c, podName, lines, mode, since, false)
+}
+
+func (s *Service) ReadK8sPodLogsAdvanced(ctx context.Context, c *Cluster, podName string, lines int64, mode string, since *time.Time, previous bool, filter string, contextLines int) (string, error) {
+	fetchLines := lines
+	if filter != "" && strings.EqualFold(strings.TrimSpace(mode), "tail") {
+		fetchLines = lines * 10
+		if fetchLines < 1000 {
+			fetchLines = 1000
+		}
+		if fetchLines > 2000 {
+			fetchLines = 2000
+		}
+	}
+	raw, err := s.readK8sPodLogsBase(ctx, c, podName, fetchLines, mode, since, previous)
+	if err != nil {
+		return "", err
+	}
+	filtered := filterClusterLogLinesWithContext(raw, filter, contextLines)
+	resultLines := strings.Split(strings.TrimSuffix(filtered, "\n"), "\n")
+	if filtered == "" {
+		resultLines = []string{}
+	}
+	limit := int(lines)
+	if limit <= 0 {
+		limit = 500
+	}
+	if len(resultLines) > limit {
+		if strings.EqualFold(strings.TrimSpace(mode), "head") {
+			resultLines = resultLines[:limit]
+		} else {
+			resultLines = resultLines[len(resultLines)-limit:]
+		}
+	}
+	return strings.Join(resultLines, "\n"), nil
+}
+
+func filterClusterLogLinesWithContext(raw, filter string, contextLines int) string {
+	trimmedFilter := strings.TrimSpace(filter)
+	if trimmedFilter == "" {
+		return raw
+	}
+	matches := func(line string) bool {
+		return strings.Contains(line, trimmedFilter)
+	}
+	if expression, err := regexp.Compile(trimmedFilter); err == nil {
+		matches = expression.MatchString
+	}
+	lines := strings.Split(strings.TrimSuffix(raw, "\n"), "\n")
+	if contextLines < 0 {
+		contextLines = 0
+	}
+	if contextLines > 20 {
+		contextLines = 20
+	}
+	included := make([]bool, len(lines))
+	for index, line := range lines {
+		if !matches(line) {
+			continue
+		}
+		start := index - contextLines
+		if start < 0 {
+			start = 0
+		}
+		end := index + contextLines
+		if end >= len(lines) {
+			end = len(lines) - 1
+		}
+		for current := start; current <= end; current++ {
+			included[current] = true
+		}
+	}
+	filtered := make([]string, 0, len(lines))
+	for index, line := range lines {
+		if included[index] {
+			filtered = append(filtered, line)
+		}
+	}
+	return strings.Join(filtered, "\n")
+}
+
+func (s *Service) readK8sPodLogsBase(ctx context.Context, c *Cluster, podName string, lines int64, mode string, since *time.Time, previous bool) (string, error) {
 	if c == nil || !c.IsKubernetes() {
 		return "", errors.New("cluster: not a kubernetes cluster")
 	}
@@ -153,9 +236,9 @@ func (s *Service) ReadK8sPodLogsWithMode(ctx context.Context, c *Cluster, podNam
 		}
 		appMgr := k8s.NewApplicationManager(s.k8sManager)
 		if isHead {
-			return appMgr.GetApplicationPodHeadLogs(ctx, meta.HostID, meta.Namespace, meta.ApplicationID, podName, lines)
+			return appMgr.GetApplicationPodHeadLogsWithOptions(ctx, meta.HostID, meta.Namespace, meta.ApplicationID, podName, lines, &k8s.PodLogReadOptions{SinceTime: since, Previous: previous})
 		}
-		return appMgr.GetApplicationPodLogs(ctx, meta.HostID, meta.Namespace, meta.ApplicationID, podName, lines, since)
+		return appMgr.GetApplicationPodLogsWithOptions(ctx, meta.HostID, meta.Namespace, meta.ApplicationID, podName, lines, &k8s.PodLogReadOptions{SinceTime: since, Previous: previous})
 	}
 	cfg, err := s.requireK8sSession(c)
 	if err != nil {
@@ -166,9 +249,9 @@ func (s *Service) ReadK8sPodLogsWithMode(ctx context.Context, c *Cluster, podNam
 		return "", err
 	}
 	if isHead {
-		return ops.PodHeadLogs(ctx, cfg, podName, lines)
+		return ops.PodHeadLogsWithOptions(ctx, cfg, podName, lines, &k8s.PodLogReadOptions{SinceTime: since, Previous: previous})
 	}
-	return ops.PodLogs(ctx, cfg, podName, lines, since)
+	return ops.PodLogsWithOptions(ctx, cfg, podName, lines, &k8s.PodLogReadOptions{SinceTime: since, Previous: previous})
 }
 
 func sanitizeClusterLogFilenamePart(raw string) string {

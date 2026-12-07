@@ -2056,7 +2056,10 @@ func diagnosticsReadOperationSpecs() []OperationSpec {
 		{Name: "min_occurrences", Location: InputQuery, Description: "Minimum occurrence count (inclusive)"},
 		{Name: "max_occurrences", Location: InputQuery, Description: "Maximum occurrence count (inclusive)"},
 	}
+	triageOperation := diagnosticsReadOperation("diagnostics.triage.read", []string{"diagnostics", "triage"}, "Get a compact cluster troubleshooting snapshot", "/api/v1/diagnostics/triage/:id", id, "stx diagnostics triage 6")
+	triageOperation.GeneratedCLI = false
 	return []OperationSpec{
+		triageOperation,
 		diagnosticsReadOperation("diagnostics.bootstrap.get", []string{"diagnostics", "bootstrap", "get"}, "Get diagnostics workspace bootstrap", "/api/v1/diagnostics/bootstrap",
 			[]InputSpec{{Name: "source", Location: InputQuery, Description: "Workspace entry source"}, {Name: "alert_id", Location: InputQuery, Description: "Related alert ID"}, {Name: "cluster_id", Location: InputQuery, Description: "Cluster ID"}, lang},
 			"stx diagnostics bootstrap get --cluster_id 6"),
@@ -2567,6 +2570,18 @@ func clusterAdditionalOperationSpecs() []OperationSpec {
 				{Name: "id", Location: InputPath, Required: true, Description: "Cluster ID"}, {Name: "nodeId", Location: InputPath, Required: true, Description: "Node ID"},
 				{Name: "lines", Location: InputQuery, Required: false, Description: "Number of log lines"}, {Name: "mode", Location: InputQuery, Required: false, Description: "Read mode: tail, head, or all"},
 				{Name: "filter", Location: InputQuery, Required: false, Description: "Log filter pattern"}, {Name: "date", Location: InputQuery, Required: false, Description: "Rolling log date suffix"},
+				{Name: "start_time", Location: InputQuery, Required: false, Description: "Start time in RFC3339 format"}, {Name: "end_time", Location: InputQuery, Required: false, Description: "End time in RFC3339 format"},
+				{Name: "level", Location: InputQuery, Required: false, Description: "Log level filter"}, {Name: "regex", Type: "bool", Location: InputQuery, Required: false, Description: "Treat filter as a regular expression"},
+				{Name: "context", Location: InputQuery, Required: false, Description: "Context lines around each match"}, {Name: "file", Location: InputQuery, Required: false, Description: "Sibling log file name inside the node log directory"},
+			}),
+		clusterGeneratedOperation("cluster.logs.search", []string{"cluster", "logs", "search"}, "Search logs across cluster nodes", "GET", "/api/v1/clusters/:id/logs/search", RiskR0,
+			"跨节点检索日志会并发消耗多个 Agent、网络和 STX 服务资源。", "stx cluster logs search 6 --filter ERROR --context 2", []InputSpec{
+				{Name: "id", Location: InputPath, Required: true, Description: "Cluster ID"},
+				{Name: "lines", Location: InputQuery, Required: false, Description: "Number of log lines per node"}, {Name: "mode", Location: InputQuery, Required: false, Description: "Read mode: tail, head, or all"},
+				{Name: "filter", Location: InputQuery, Required: false, Description: "Log filter pattern"}, {Name: "date", Location: InputQuery, Required: false, Description: "Rolling log date suffix"},
+				{Name: "start_time", Location: InputQuery, Required: false, Description: "Start time in RFC3339 format"}, {Name: "end_time", Location: InputQuery, Required: false, Description: "End time in RFC3339 format"},
+				{Name: "level", Location: InputQuery, Required: false, Description: "Log level filter"}, {Name: "regex", Type: "bool", Location: InputQuery, Required: false, Description: "Treat filter as a regular expression"},
+				{Name: "context", Location: InputQuery, Required: false, Description: "Context lines around each match"}, {Name: "file", Location: InputQuery, Required: false, Description: "Sibling log file name inside the node log directory"},
 			}),
 		{
 			ID: "cluster.node.logs-download", CommandPath: []string{"cluster", "node", "logs-download"}, Summary: "Download cluster node logs",

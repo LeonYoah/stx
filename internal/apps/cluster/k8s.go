@@ -26,6 +26,7 @@ import (
 	"io"
 	"net/http"
 	urlpkg "net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -1055,6 +1056,12 @@ func (h *Handler) GetK8sPodsHandler(c *gin.Context) {
 // @Produce json
 // @Param id path int true "集群 ID / Cluster ID"
 // @Param pod path string true "Pod 名 / Pod name"
+// @Param tail_lines query int false "Log line count"
+// @Param mode query string false "Read mode: tail or head"
+// @Param previous query bool false "Read logs from the previous container instance"
+// @Param since query string false "RFC3339 time or positive duration"
+// @Param filter query string false "Log filter pattern; regular expressions are supported"
+// @Param context query int false "Context lines around each match"
 // @Success 200 {object} map[string]interface{}
 // @Router /api/v1/clusters/{id}/k8s/pods/{pod}/logs [get]
 func (h *Handler) GetK8sPodLogsHandler(c *gin.Context) {
@@ -1078,12 +1085,50 @@ func (h *Handler) GetK8sPodLogsHandler(c *gin.Context) {
 	if mode != "head" {
 		mode = "tail"
 	}
-	logs, err := h.service.GetK8sPodLogsWithMode(c.Request.Context(), cluster, podName, tail, mode)
+	var since *time.Time
+	if sinceRaw := strings.TrimSpace(c.Query("since")); sinceRaw != "" {
+		parsed, parseErr := time.Parse(time.RFC3339, sinceRaw)
+		if parseErr != nil {
+			duration, durationErr := time.ParseDuration(sinceRaw)
+			if durationErr != nil || duration <= 0 {
+				c.JSON(http.StatusBadRequest, gin.H{"error_msg": "since must be RFC3339 or a positive duration"})
+				return
+			}
+			parsed = time.Now().Add(-duration)
+		}
+		since = &parsed
+	}
+	filter := c.Query("filter")
+	contextLines := 0
+	if contextRaw := c.Query("context"); contextRaw != "" {
+		if parsed, parseErr := strconv.Atoi(contextRaw); parseErr == nil {
+			contextLines = parsed
+		}
+	}
+	previous := strings.EqualFold(c.Query("previous"), "true")
+	logs, err := h.service.ReadK8sPodLogsAdvanced(c.Request.Context(), cluster, podName, int64(tail), mode, since, previous, filter, contextLines)
+	resultStatus := "succeeded"
+	if err != nil {
+		resultStatus = "failed"
+	}
+	_ = audit.RecordFromGin(c, h.auditRepo, clusterAuditUserID(c), clusterAuditUsername(c),
+		"cluster.k8s.pod.logs.read", "cluster_k8s_pod_logs", audit.UintID(cluster.ID)+"/"+podName, "", audit.AuditDetails{
+			"risk_level":         "R0",
+			"result_status":      resultStatus,
+			"client_type":        clusterAuditClientType(c),
+			"tail_lines":         tail,
+			"mode":               mode,
+			"previous":           previous,
+			"since":              c.Query("since"),
+			"has_filter":         filter != "",
+			"context":            contextLines,
+			"log_bytes_returned": len(logs),
+		})
 	if err != nil {
 		c.JSON(h.getStatusCodeForError(err), gin.H{"error_msg": err.Error()})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"error_msg": "", "data": gin.H{"logs": logs}})
+	c.JSON(http.StatusOK, gin.H{"error_msg": "", "data": gin.H{"logs": audit.RedactText(logs)}})
 }
 
 // @Summary 流式下载 Pod 完整日志 / Stream full logs of a Kubernetes pod

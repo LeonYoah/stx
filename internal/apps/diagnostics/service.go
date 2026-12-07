@@ -25,6 +25,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/LeonYoah/stx/internal/apps/audit"
 	"github.com/LeonYoah/stx/internal/apps/cluster"
 	appconfig "github.com/LeonYoah/stx/internal/apps/config"
 	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
@@ -82,6 +83,7 @@ type Service struct {
 	monitoringService          alertInstanceReader
 	agentSender                diagnosticAgentCommandSender
 	k8sAccessor                cluster.K8sRuntimeAccessor
+	auditRepo                  *audit.Repository
 	executionService           *executionapp.Service
 	taskEvents                 *diagnosticTaskEventHub
 	taskEventsOnce             sync.Once
@@ -89,6 +91,13 @@ type Service struct {
 	policyChecker              *AutoPolicyChecker
 	troubleshooting            *TroubleshootingService
 	inspectionCleanupLastSweep time.Time
+}
+
+func (s *Service) SetAuditRepository(repo *audit.Repository) {
+	if s == nil {
+		return
+	}
+	s.auditRepo = repo
 }
 
 func (s *Service) SetExecutionService(service *executionapp.Service) {

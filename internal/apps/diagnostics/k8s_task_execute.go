@@ -29,6 +29,7 @@ import (
 	"github.com/LeonYoah/stx/internal/apps/audit"
 	"github.com/LeonYoah/stx/internal/apps/cluster"
 	"github.com/LeonYoah/stx/internal/pkg/infra"
+	"github.com/LeonYoah/stx/internal/pkg/k8s"
 	"github.com/LeonYoah/stx/internal/pkg/locale"
 	"github.com/LeonYoah/stx/internal/pkg/timex"
 )
@@ -125,6 +126,9 @@ func diagnosticTaskRequiresK8sRuntimePods(options DiagnosticTaskOptions) bool {
 	for _, code := range normalized.SelectedResources {
 		switch code {
 		case DiagnosticResourceLogSample,
+			DiagnosticResourceThreadCPU,
+			DiagnosticResourceGCStat,
+			DiagnosticResourceVMInfo,
 			DiagnosticResourceThreadDump,
 			DiagnosticResourceJVMDump:
 			return true
@@ -181,7 +185,7 @@ func uniqueDiagnosticNodeExecutionRole(seen map[string]int, hostID uint, role st
 	return truncateString(base, maxBaseLen) + suffix
 }
 
-func (s *Service) buildK8sDiagnosticTaskTargets(ctx context.Context, clusterInfo *cluster.Cluster, options DiagnosticTaskOptions) (DiagnosticTaskNodeTargets, error) {
+func (s *Service) buildK8sDiagnosticTaskTargets(ctx context.Context, clusterInfo *cluster.Cluster, selectedNodeIDs []uint, selectedPodNames []string, options DiagnosticTaskOptions) (DiagnosticTaskNodeTargets, error) {
 	caps := clusterInfo.Capabilities()
 	if !caps.HasRuntimePods {
 		if diagnosticTaskRequiresK8sRuntimePods(options) {
@@ -231,12 +235,37 @@ func (s *Service) buildK8sDiagnosticTaskTargets(ctx context.Context, clusterInfo
 		return nil, fmt.Errorf("%w: failed to discover kubernetes pods: %v", ErrInvalidDiagnosticTaskRequest, err)
 	}
 
+	validPods := make([]*k8s.PodInfo, 0, len(pods))
+	for _, pod := range pods {
+		if pod != nil && strings.TrimSpace(pod.Name) != "" {
+			validPods = append(validPods, pod)
+		}
+	}
+	pods = validPods
+	sort.SliceStable(pods, func(i, j int) bool {
+		return pods[i].Name < pods[j].Name
+	})
+	selectedPods := make(map[string]struct{}, len(selectedPodNames)+len(selectedNodeIDs))
+	for _, name := range normalizeDiagnosticPodNames(selectedPodNames) {
+		selectedPods[name] = struct{}{}
+	}
+	for _, nodeID := range selectedNodeIDs {
+		if nodeID == 0 || int(nodeID) > len(pods) {
+			return nil, fmt.Errorf("%w: kubernetes pod selector %d is outside the runtime pod range 1-%d", ErrInvalidDiagnosticTaskRequest, nodeID, len(pods))
+		}
+		selectedPods[strings.TrimSpace(pods[nodeID-1].Name)] = struct{}{}
+	}
 	targets := make(DiagnosticTaskNodeTargets, 0, len(pods))
 	for _, pod := range pods {
 		if pod == nil || strings.TrimSpace(pod.Name) == "" {
 			continue
 		}
 		podName := strings.TrimSpace(pod.Name)
+		if len(selectedPods) > 0 {
+			if _, ok := selectedPods[podName]; !ok {
+				continue
+			}
+		}
 		targets = append(targets, DiagnosticTaskNodeTarget{
 			HostID:    hostID,
 			HostName:  podName,
@@ -245,6 +274,9 @@ func (s *Service) buildK8sDiagnosticTaskTargets(ctx context.Context, clusterInfo
 			PodName:   podName,
 			Namespace: namespace,
 		})
+	}
+	if len(targets) == 0 && len(selectedPods) > 0 {
+		return nil, fmt.Errorf("%w: selected pods are not part of the kubernetes runtime", ErrInvalidDiagnosticTaskRequest)
 	}
 	if len(targets) == 0 && !allowsEmptyPods {
 		return nil, fmt.Errorf("%w: kubernetes cluster has no pods available for diagnostics", ErrInvalidDiagnosticTaskRequest)
@@ -726,7 +758,7 @@ func (s *Service) executeCollectK8sLogSampleStep(
 
 	targets := sortedDiagnosticTaskTargets(task.SelectedNodes)
 	if len(targets) == 0 {
-		discovered, err := s.buildK8sDiagnosticTaskTargets(ctx, clusterInfo, DiagnosticTaskOptions{
+		discovered, err := s.buildK8sDiagnosticTaskTargets(ctx, clusterInfo, nil, nil, DiagnosticTaskOptions{
 			SelectedResources: []DiagnosticResourceCode{DiagnosticResourceLogSample},
 		})
 		if err != nil {

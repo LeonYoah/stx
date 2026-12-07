@@ -15,7 +15,7 @@
  * limitations under the License.
  */
 
-export type DiagnosticsTabKey = 'errors' | 'inspections' | 'memories';
+export type DiagnosticsTabKey = 'errors' | 'inspections' | 'memories' | 'live';
 export type DiagnosticsInspectionReportStatus =
   | 'pending'
   | 'running'
@@ -283,8 +283,88 @@ export type DiagnosticsResourceCode =
   | 'alert_snapshot'
   | 'config_snapshot'
   | 'log_sample'
+  | 'thread_cpu'
+  | 'gc_stat'
+  | 'vm_info'
   | 'thread_dump'
   | 'jvm_dump';
+
+export interface RunDiagnosticsResourceRequest {
+  cluster_id: number;
+  node_scope?: DiagnosticsTaskNodeScope;
+  selected_node_ids?: number[];
+  lookback_minutes?: number;
+  summary?: string;
+  duration_seconds?: number;
+  top?: number;
+  with_thread_dump?: boolean;
+  interval_ms?: number;
+  count?: number;
+  include_system_properties?: boolean;
+  pod_names?: string[];
+}
+
+export interface DiagnosticsArtifact {
+  path: string;
+  name: string;
+  size: number;
+  sha256: string;
+  media_type: string;
+}
+
+export interface DiagnosticsArtifactListData {
+  items: DiagnosticsArtifact[];
+  total: number;
+}
+
+export interface DiagnosticsThreadCPURow {
+  tid: number;
+  nid: string;
+  name: string;
+  cpu_percent: number;
+  total_cpu_seconds: number;
+  state: string;
+  stack?: string;
+}
+
+export interface DiagnosticsGCStatSample {
+  index: number;
+  s0: number;
+  s1: number;
+  e: number;
+  o: number;
+  m: number;
+  ccs?: number;
+  ygc: number;
+  ygct: number;
+  fgc: number;
+  fgct: number;
+  lgcc: string;
+  gcc: string;
+}
+
+export interface DiagnosticsLiveResult {
+  status?: string;
+  reason_code?: string;
+  message?: string;
+  pid?: number;
+  tool?: string;
+  rows?: DiagnosticsThreadCPURow[];
+  samples?: DiagnosticsGCStatSample[];
+  summary?: Record<string, string | number>;
+  raw_output?: string;
+  flags?: string;
+  uptime?: string;
+  command_line?: string;
+  system_properties?: string;
+  node_id?: number;
+  host_id?: number;
+  host_name?: string;
+  pod_name?: string;
+  namespace?: string;
+  role?: string;
+  [key: string]: unknown;
+}
 
 export interface DiagnosticsResourceDefinition {
   code: DiagnosticsResourceCode;
@@ -294,7 +374,7 @@ export interface DiagnosticsResourceDefinition {
   risk: 'R0' | 'R1' | 'R2' | 'R3';
   impact: string;
   timeout_seconds: number;
-  execution_location: 'control_plane' | 'agent';
+  execution_location: 'control_plane' | 'agent' | 'agent_or_k8s';
   result_type: string;
   bundle_allowed: boolean;
   admin_only: boolean;
@@ -322,6 +402,9 @@ export type DiagnosticsTaskStepCode =
   | 'COLLECT_ALERT_SNAPSHOT'
   | 'COLLECT_CONFIG_SNAPSHOT'
   | 'COLLECT_LOG_SAMPLE'
+  | 'COLLECT_THREAD_CPU'
+  | 'COLLECT_GC_STAT'
+  | 'COLLECT_VM_INFO'
   | 'COLLECT_THREAD_DUMP'
   | 'COLLECT_JVM_DUMP'
   | 'ASSEMBLE_MANIFEST'

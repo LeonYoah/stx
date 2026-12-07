@@ -1640,6 +1640,7 @@ func (s *Service) evaluateK8sAppInstanceHealth(ctx context.Context, c *Cluster, 
 			Status:        nodeStatus,
 			IsOnline:      p.Ready,
 			WaitingReason: p.WaitingReason,
+			Restarts:      p.RestartCount,
 		})
 	}
 	statusInfo.Nodes = nodes

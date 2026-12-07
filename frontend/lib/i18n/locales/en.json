@@ -2904,7 +2904,12 @@
       "silence": "Silence",
       "submit": "Submit",
       "test": "Test",
-      "test_connection": "Test Connection"
+      "test_connection": "Test Connection",
+      "cluster_k8s_pod_logs_read": "Read pod logs",
+      "cluster_logs_search": "Search cluster node logs",
+      "cluster_node_logs_read": "Read node logs",
+      "diagnostics_triage_read": "Read cluster triage snapshot",
+      "diagnostics_k8s_pod_exec": "Execute Kubernetes pod diagnostics"
     },
     "clientTypes": {
       "cli": "CLI",
@@ -2967,7 +2972,12 @@
       "sync_task": "Sync Task",
       "sync_task_alert": "Task Alert",
       "sync_task_permissions": "Task Permissions",
-      "troubleshooting_memory": "Troubleshooting Memory"
+      "troubleshooting_memory": "Troubleshooting Memory",
+      "cluster_k8s_pod_logs": "Kubernetes pod logs",
+      "cluster_logs": "Cluster logs",
+      "cluster_node_logs": "Node logs",
+      "cluster_triage": "Cluster triage snapshot",
+      "kubernetes_pod": "Kubernetes pod"
     },
     "clusterNodeResourceName": "Node {nodeId} in cluster {clusterId}",
     "clusterNodeWithName": "{clusterName} (Node {nodeId})",
@@ -5194,6 +5204,60 @@
     "missedNodesReminderDesc": "Missing hosts leaves the registered cluster node list incomplete. Confirm every host that runs this cluster is checked, then scan."
   },
   "diagnosticsCenter": {
+    "live": {
+      "title": "Live JVM Diagnostics Trigger",
+      "subtitle": "R0 resources do not need a second confirmation; stack correlation runs as R1.",
+      "cluster": "Cluster",
+      "selectCluster": "Select a cluster",
+      "node": "Node / Pod",
+      "selectNode": "Select a node",
+      "allNodes": "All nodes ({count})",
+      "loadingNodes": "Loading nodes…",
+      "loadNodesError": "Failed to load nodes",
+      "resource": "Diagnostic resource",
+      "resources": {
+        "thread_cpu": {
+          "title": "Thread CPU Hotspots",
+          "description": "Sample top threads from /proc and optionally correlate stacks by nid."
+        },
+        "gc_stat": {
+          "title": "GC Continuous Sampling",
+          "description": "Use jstat to sample generation utilization, GC deltas, and causes."
+        },
+        "vm_info": {
+          "title": "JVM Runtime Information",
+          "description": "Verify effective JVM flags, command line, JDK, and uptime."
+        }
+      },
+      "durationSeconds": "Window (seconds)",
+      "top": "Top threads",
+      "withThreadDump": "Correlate thread stacks",
+      "withThreadDumpHint": "Risk becomes R1; Thread.print runs at the end of the sampling window.",
+      "intervalMS": "Interval (ms)",
+      "count": "Samples",
+      "run": "Run diagnostics",
+      "collecting": "Collecting…",
+      "runStarted": "Diagnostics task started",
+      "runError": "Failed to start diagnostics",
+      "runFailed": "Diagnostics execution failed",
+      "riskHint": "Stack correlation runs jcmd or jstack and may briefly increase JVM load.",
+      "resultTitle": "Structured results",
+      "emptyResult": "Run a resource to see thread hotspots, GC trends, or JVM runtime information here.",
+      "loadResultError": "Failed to load diagnostics results",
+      "limited": "Limited",
+      "state": "State",
+      "thread": "Thread",
+      "oldGenerationTrend": "Old / Eden utilization trend",
+      "oldUsage": "Old",
+      "lastCause": "Last cause",
+      "uptime": "Uptime",
+      "heap": "Heap",
+      "flags": "JVM Flags",
+      "commandLine": "Command line",
+      "includeSystemProperties": "Include system properties",
+      "includeSystemPropertiesHint": "System properties can contain sensitive configuration; enable only when the full JVM environment is needed.",
+      "jdkToolMissing": "The container or node is missing full JDK tools (jcmd/jstat). Use a JDK-based image or configure a full JDK on the node."
+    },
     "title": "Diagnostics Center",
     "subtitle": "Investigate from error clues and inspection results; collect evidence and generate reports when needed.",
     "workspaceTitle": "Unified Diagnosis Workspace",
@@ -5202,6 +5266,7 @@
     "comingSoon": "{tab} will be implemented in upcoming phases.",
     "tabs": {
       "errors": "Errors",
+      "live": "Live Diagnostics",
       "inspections": "Inspections",
       "tasks": "Diagnosis Execution",
       "memories": "Playbooks"

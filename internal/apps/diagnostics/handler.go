@@ -154,6 +154,59 @@ func (h *Handler) RunDiagnosticResource(c *gin.Context) {
 	c.JSON(http.StatusCreated, Response{Data: localizeDiagnosticTask(task, diagnosticsLanguageFromRequest(c))})
 }
 
+// @Tags diagnostics
+// @Produce json
+// @Param id path int true "集群 ID"
+// @Success 200 {object} Response
+// @Failure 404 {object} Response
+// @Router /api/v1/diagnostics/triage/{id} [get]
+func (h *Handler) GetClusterTriage(c *gin.Context) {
+	clusterID, err := parseUintQueryValue(c.Param("id"), "id")
+	if err != nil {
+		c.JSON(http.StatusBadRequest, Response{ErrorMsg: err.Error()})
+		return
+	}
+	data, err := h.service.GetClusterTriageSnapshot(c.Request.Context(), clusterID)
+	resultStatus := "succeeded"
+	nodeCount := 0
+	firingAlerts := 0
+	degraded := false
+	if data != nil {
+		nodeCount = len(data.Nodes)
+		firingAlerts = data.Alerts.Firing
+		degraded = data.Degraded
+	}
+	if err != nil {
+		resultStatus = "failed"
+	}
+	if recordErr := audit.RecordFromGin(c, h.auditRepo, auth.GetUserIDFromContext(c), auth.GetUsernameFromContext(c),
+		"diagnostics.triage.read", "cluster_triage", audit.UintID(clusterID), "", audit.AuditDetails{
+			"risk_level":    "R0",
+			"result_status": resultStatus,
+			"client_type":   auditClientTypeForDiagnostics(c),
+			"node_count":    nodeCount,
+			"firing_alerts": firingAlerts,
+			"degraded":      degraded,
+		}); recordErr != nil {
+		logger.WarnF(c.Request.Context(), "[Diagnostics] 记录 Triage 审计失败: %v", recordErr)
+	}
+	if err != nil {
+		c.JSON(getDiagnosticsStatusCode(err), Response{ErrorMsg: err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, Response{Data: data})
+}
+
+func auditClientTypeForDiagnostics(c *gin.Context) string {
+	if strings.EqualFold(strings.TrimSpace(c.GetHeader("X-STX-Client")), "cli") {
+		return "cli"
+	}
+	if strings.TrimSpace(c.GetHeader("User-Agent")) == "" {
+		return "api"
+	}
+	return "web"
+}
+
 func (h *Handler) ListSeatunnelErrorGroups(c *gin.Context) {
 	filter, err := parseErrorGroupFilter(c)
 	if err != nil {
@@ -675,21 +728,28 @@ func (h *Handler) PreviewDiagnosticTaskHTML(c *gin.Context) {
 		return resolveDiagnosticLocalizedHTMLPath(task.IndexPath, lang)
 	})
 	if err != nil {
+		h.recordDiagnosticResourceAccessFailure(c, task, "diagnostics.file.preview", "html", "", err)
 		h.writeDiagnosticTaskFileError(c, err)
+		return
+	}
+	content, readErr := os.ReadFile(path)
+	if readErr != nil {
+		h.recordDiagnosticResourceAccessFailure(c, task, "diagnostics.file.preview", "html", filepath.Base(path), readErr)
+		c.JSON(http.StatusInternalServerError, Response{ErrorMsg: "failed to read diagnostic summary"})
 		return
 	}
 	if err := h.recordDiagnosticResourceAccess(c, task, "diagnostics.file.preview", "html", filepath.Base(path)); err != nil {
 		h.failDiagnosticResourceAccessAudit(c, task, "diagnostics.file.preview", err)
 		return
 	}
-
+	redacted := []byte(audit.RedactText(string(content)))
 	if c.Query("download") == "1" {
-		c.FileAttachment(path, fmt.Sprintf("diagnostic-task-%d-summary.html", task.ID))
+		c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=%q", fmt.Sprintf("diagnostic-task-%d-summary.html", task.ID)))
+		c.Data(http.StatusOK, "text/html; charset=utf-8", redacted)
 		return
 	}
 
-	c.Header("Content-Type", "text/html; charset=utf-8")
-	c.File(path)
+	c.Data(http.StatusOK, "text/html; charset=utf-8", redacted)
 }
 
 func (h *Handler) PreviewDiagnosticTaskFile(c *gin.Context) {
@@ -707,19 +767,59 @@ func (h *Handler) PreviewDiagnosticTaskFile(c *gin.Context) {
 		return filepath.Join(bundleDir, filepath.Clean(filepath.FromSlash(relativePath)))
 	})
 	if err != nil {
+		h.recordDiagnosticResourceAccessFailure(c, task, "diagnostics.file.read", strings.TrimPrefix(strings.ToLower(filepath.Ext(relativePath)), "."), relativePath, err)
 		h.writeDiagnosticTaskFileError(c, err)
 		return
 	}
-	if err := h.recordDiagnosticResourceAccess(c, task, "diagnostics.file.read", strings.TrimPrefix(strings.ToLower(filepath.Ext(path)), "."), relativePath); err != nil {
+	fileType := strings.TrimPrefix(strings.ToLower(filepath.Ext(path)), ".")
+	contentType, content, textual, readErr := readDiagnosticTextFilePreview(path)
+	if textual {
+		if readErr != nil {
+			h.recordDiagnosticResourceAccessFailure(c, task, "diagnostics.file.read", fileType, relativePath, readErr)
+			c.JSON(http.StatusInternalServerError, Response{ErrorMsg: "failed to read diagnostic bundle file"})
+			return
+		}
+		if err := h.recordDiagnosticResourceAccess(c, task, "diagnostics.file.read", fileType, relativePath); err != nil {
+			h.failDiagnosticResourceAccessAudit(c, task, "diagnostics.file.read", err)
+			return
+		}
+		c.Data(http.StatusOK, contentType, []byte(audit.RedactText(string(content))))
+		return
+	}
+	if err := h.recordDiagnosticResourceAccess(c, task, "diagnostics.file.read", fileType, relativePath); err != nil {
 		h.failDiagnosticResourceAccessAudit(c, task, "diagnostics.file.read", err)
 		return
 	}
+	c.File(path)
+}
 
-	switch strings.ToLower(filepath.Ext(path)) {
-	case ".html":
-		c.Header("Content-Type", "text/html; charset=utf-8")
-	case ".log", ".txt", ".json", ".yaml", ".yml", ".properties":
-		c.Header("Content-Type", "text/plain; charset=utf-8")
+func readDiagnosticTextFilePreview(path string) (string, []byte, bool, error) {
+	extension := strings.ToLower(filepath.Ext(path))
+	switch extension {
+	case ".html", ".log", ".txt", ".json", ".yaml", ".yml", ".properties":
+		content, err := os.ReadFile(path)
+		if err != nil {
+			return "", nil, true, err
+		}
+		contentType := "text/plain; charset=utf-8"
+		if extension == ".html" {
+			contentType = "text/html; charset=utf-8"
+		}
+		return contentType, content, true, nil
+	default:
+		return "", nil, false, nil
+	}
+}
+
+func writeDiagnosticFilePreview(c *gin.Context, path string) {
+	contentType, content, textual, err := readDiagnosticTextFilePreview(path)
+	if textual {
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, Response{ErrorMsg: "failed to read diagnostic bundle file"})
+			return
+		}
+		c.Data(http.StatusOK, contentType, []byte(audit.RedactText(string(content))))
+		return
 	}
 	c.File(path)
 }
@@ -799,6 +899,33 @@ func (h *Handler) failDiagnosticResourceAccessAudit(c *gin.Context, task *Diagno
 	c.JSON(http.StatusInternalServerError, Response{ErrorMsg: "failed to record diagnostic resource access"})
 }
 
+func (h *Handler) recordDiagnosticResourceAccessFailure(c *gin.Context, task *DiagnosticTask, action, fileType, relativePath string, cause error) {
+	if task == nil {
+		return
+	}
+	_ = audit.RecordFromGin(
+		c,
+		h.auditRepo,
+		auth.GetUserIDFromContext(c),
+		auth.GetUsernameFromContext(c),
+		action,
+		"diagnostic_resource",
+		audit.UintID(task.ID),
+		fileType,
+		audit.AuditDetails{
+			"task_id":       task.ID,
+			"execution_id":  task.ExecutionID,
+			"file_type":     fileType,
+			"relative_path": audit.RedactText(relativePath),
+			"result_status": "failed",
+			"risk_level":    string(diagnosticTaskOptionsRiskLevel(task.Options)),
+			"client_type":   auditClientTypeForDiagnostics(c),
+			"trigger":       "manual",
+			"error":         truncateDiagnosticAuditText(audit.RedactText(cause.Error()), 300),
+		},
+	)
+}
+
 func (h *Handler) recordDiagnosticResourceAccess(c *gin.Context, task *DiagnosticTask, action, fileType, relativePath string) error {
 	if task == nil {
 		return nil
@@ -807,8 +934,10 @@ func (h *Handler) recordDiagnosticResourceAccess(c *gin.Context, task *Diagnosti
 		"task_id":       task.ID,
 		"execution_id":  task.ExecutionID,
 		"file_type":     fileType,
-		"relative_path": relativePath,
+		"relative_path": audit.RedactText(relativePath),
 		"result_status": "succeeded",
+		"risk_level":    string(diagnosticTaskOptionsRiskLevel(task.Options)),
+		"client_type":   auditClientTypeForDiagnostics(c),
 		"trigger":       "manual",
 	}
 	return audit.RecordFromGin(
@@ -837,7 +966,7 @@ func (h *Handler) resolveDiagnosticTaskFile(c *gin.Context, selector func(task *
 
 	path := strings.TrimSpace(selector(task))
 	if path == "" {
-		return nil, "", os.ErrNotExist
+		return task, "", os.ErrNotExist
 	}
 
 	bundleDir := strings.TrimSpace(task.BundleDir)
@@ -847,17 +976,17 @@ func (h *Handler) resolveDiagnosticTaskFile(c *gin.Context, selector func(task *
 
 	absBundleDir, err := filepath.Abs(bundleDir)
 	if err != nil {
-		return nil, "", err
+		return task, "", err
 	}
 	absPath, err := filepath.Abs(path)
 	if err != nil {
-		return nil, "", err
+		return task, "", err
 	}
 	if absPath != absBundleDir && !strings.HasPrefix(absPath, absBundleDir+string(os.PathSeparator)) {
-		return nil, "", fmt.Errorf("diagnostics: invalid task file path")
+		return task, "", fmt.Errorf("diagnostics: invalid task file path")
 	}
 	if _, err := os.Stat(absPath); err != nil {
-		return nil, "", err
+		return task, "", err
 	}
 	return task, absPath, nil
 }

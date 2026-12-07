@@ -15,6 +15,7 @@
  * limitations under the License.
  */
 
+import apiClient from '../core/api-client';
 import {BaseService} from '../core/base.service';
 import {createWebExecutionHeaders} from '../core/execution-headers';
 import {getCurrentLocale} from '@/lib/i18n/config';
@@ -33,6 +34,7 @@ import type {
   BatchDeleteInspectionReportsData,
   BatchDeleteErrorGroupsData,
   UpdateDiagnosticsInspectionCleanupSettingsRequest,
+  DiagnosticsArtifactListData,
   DiagnosticsResourceDefinition,
   DiagnosticsTask,
   DiagnosticsTaskCreateRequestOptions,
@@ -43,6 +45,7 @@ import type {
   InspectionAutoPolicy,
   InspectionAutoPolicyListData,
   InspectionConditionTemplate,
+  RunDiagnosticsResourceRequest,
   StartDiagnosticsInspectionRequest,
   DiagnosticsWorkspaceBootstrapData,
   DiagnosticsWorkspaceBootstrapParams,
@@ -73,11 +76,6 @@ function withDiagnosticsLanguage(
 
 export class DiagnosticsService extends BaseService {
   protected static readonly basePath = '/diagnostics';
-
-  /**
-   * 获取已登记的诊断资源。
-   * List registered diagnostics resources.
-   */
   static async listResources(): Promise<DiagnosticsResourceDefinition[]> {
     const data = await this.get<DiagnosticsResourceDefinition[]>(
       '/resources',
@@ -85,11 +83,6 @@ export class DiagnosticsService extends BaseService {
     );
     return Array.isArray(data) ? data : [];
   }
-
-  /**
-   * 安全获取已登记的诊断资源。
-   * Safely list registered diagnostics resources.
-   */
   static async listResourcesSafe(): Promise<{
     success: boolean;
     data?: DiagnosticsResourceDefinition[];
@@ -104,11 +97,6 @@ export class DiagnosticsService extends BaseService {
       };
     }
   }
-
-  /**
-   * Get diagnostics workspace bootstrap payload.
-   * 获取诊断中心工作台初始化数据。
-   */
   static async getWorkspaceBootstrap(
     params?: DiagnosticsWorkspaceBootstrapParams,
   ): Promise<DiagnosticsWorkspaceBootstrapData> {
@@ -117,11 +105,6 @@ export class DiagnosticsService extends BaseService {
       withDiagnosticsLanguage(params as Record<string, unknown> | undefined),
     );
   }
-
-  /**
-   * Safely get diagnostics workspace bootstrap payload.
-   * 安全获取诊断中心工作台初始化数据。
-   */
   static async getWorkspaceBootstrapSafe(
     params?: DiagnosticsWorkspaceBootstrapParams,
   ): Promise<{
@@ -138,11 +121,6 @@ export class DiagnosticsService extends BaseService {
       return {success: false, error: errorMessage};
     }
   }
-
-  /**
-   * List diagnostics error groups.
-   * 获取诊断错误组列表。
-   */
   static async getErrorGroups(
     params?: DiagnosticsErrorGroupListParams,
   ): Promise<DiagnosticsErrorGroupListData> {
@@ -151,11 +129,6 @@ export class DiagnosticsService extends BaseService {
       withDiagnosticsLanguage(params as Record<string, unknown> | undefined),
     );
   }
-
-  /**
-   * Safely list diagnostics error groups.
-   * 安全获取诊断错误组列表。
-   */
   static async getErrorGroupsSafe(
     params?: DiagnosticsErrorGroupListParams,
   ): Promise<{
@@ -173,11 +146,6 @@ export class DiagnosticsService extends BaseService {
       };
     }
   }
-
-  /**
-   * List diagnostics error events.
-   * 获取诊断错误事件列表。
-   */
   static async getErrorEvents(
     params?: DiagnosticsErrorEventListParams,
   ): Promise<DiagnosticsErrorEventListData> {
@@ -186,11 +154,6 @@ export class DiagnosticsService extends BaseService {
       withDiagnosticsLanguage(params as Record<string, unknown> | undefined),
     );
   }
-
-  /**
-   * Safely list diagnostics error events.
-   * 安全获取诊断错误事件列表。
-   */
   static async getErrorEventsSafe(
     params?: DiagnosticsErrorEventListParams,
   ): Promise<{
@@ -208,11 +171,6 @@ export class DiagnosticsService extends BaseService {
       };
     }
   }
-
-  /**
-   * Get diagnostics error group detail.
-   * 获取诊断错误组详情。
-   */
   static async getErrorGroupDetail(
     groupId: number,
     eventLimit = 20,
@@ -229,11 +187,6 @@ export class DiagnosticsService extends BaseService {
       }),
     );
   }
-
-  /**
-   * Safely get diagnostics error group detail.
-   * 安全获取诊断错误组详情。
-   */
   static async getErrorGroupDetailSafe(
     groupId: number,
     eventLimit = 20,
@@ -256,11 +209,6 @@ export class DiagnosticsService extends BaseService {
       };
     }
   }
-
-  /**
-   * Start one diagnostics inspection.
-   * 发起一次诊断巡检。
-   */
   static async startInspection(
     payload: StartDiagnosticsInspectionRequest,
   ): Promise<DiagnosticsInspectionReportDetailData> {
@@ -270,11 +218,6 @@ export class DiagnosticsService extends BaseService {
       withDiagnosticsLanguage(),
     );
   }
-
-  /**
-   * Safely start one diagnostics inspection.
-   * 安全发起一次诊断巡检。
-   */
   static async startInspectionSafe(
     payload: StartDiagnosticsInspectionRequest,
   ): Promise<{
@@ -292,11 +235,6 @@ export class DiagnosticsService extends BaseService {
       };
     }
   }
-
-  /**
-   * List diagnostics inspection reports.
-   * 获取诊断巡检报告列表。
-   */
   static async getInspectionReports(
     params?: DiagnosticsInspectionReportListParams,
   ): Promise<DiagnosticsInspectionReportListData> {
@@ -305,11 +243,6 @@ export class DiagnosticsService extends BaseService {
       withDiagnosticsLanguage(params as Record<string, unknown> | undefined),
     );
   }
-
-  /**
-   * Safely list diagnostics inspection reports.
-   * 安全获取诊断巡检报告列表。
-   */
   static async getInspectionReportsSafe(
     params?: DiagnosticsInspectionReportListParams,
   ): Promise<{
@@ -327,11 +260,6 @@ export class DiagnosticsService extends BaseService {
       };
     }
   }
-
-  /**
-   * Get diagnostics inspection report detail.
-   * 获取诊断巡检报告详情。
-   */
   static async getInspectionReportDetail(
     reportId: number,
   ): Promise<DiagnosticsInspectionReportDetailData> {
@@ -340,11 +268,6 @@ export class DiagnosticsService extends BaseService {
       withDiagnosticsLanguage(),
     );
   }
-
-  /**
-   * Safely get diagnostics inspection report detail.
-   * 安全获取诊断巡检报告详情。
-   */
   static async getInspectionReportDetailSafe(reportId: number): Promise<{
     success: boolean;
     data?: DiagnosticsInspectionReportDetailData;
@@ -360,22 +283,12 @@ export class DiagnosticsService extends BaseService {
       };
     }
   }
-
-  /**
-   * Get global inspection record cleanup settings.
-   * 获取全局巡检记录清理设置。
-   */
   static async getInspectionCleanupSettings(): Promise<DiagnosticsInspectionCleanupSettings> {
     return this.get<DiagnosticsInspectionCleanupSettings>(
       '/inspection-cleanup-settings',
       withDiagnosticsLanguage(),
     );
   }
-
-  /**
-   * Safely get global inspection record cleanup settings.
-   * 安全获取全局巡检记录清理设置。
-   */
   static async getInspectionCleanupSettingsSafe(): Promise<{
     success: boolean;
     data?: DiagnosticsInspectionCleanupSettings;
@@ -391,11 +304,6 @@ export class DiagnosticsService extends BaseService {
       };
     }
   }
-
-  /**
-   * Update global inspection record cleanup settings.
-   * 更新全局巡检记录清理设置。
-   */
   static async updateInspectionCleanupSettings(
     payload: UpdateDiagnosticsInspectionCleanupSettingsRequest,
   ): Promise<DiagnosticsInspectionCleanupSettings> {
@@ -412,11 +320,6 @@ export class DiagnosticsService extends BaseService {
       },
     );
   }
-
-  /**
-   * Safely update global inspection record cleanup settings.
-   * 安全更新全局巡检记录清理设置。
-   */
   static async updateInspectionCleanupSettingsSafe(
     payload: UpdateDiagnosticsInspectionCleanupSettingsRequest,
   ): Promise<{
@@ -451,11 +354,6 @@ export class DiagnosticsService extends BaseService {
       },
     );
   }
-
-  /**
-   * Batch delete inspection reports with their bound diagnostic data.
-   * 批量删除巡检记录及其绑定的诊断数据。
-   */
   static async batchDeleteInspectionReports(
     ids: number[],
   ): Promise<BatchDeleteInspectionReportsData> {
@@ -472,11 +370,6 @@ export class DiagnosticsService extends BaseService {
       },
     );
   }
-
-  /**
-   * Safely batch delete inspection reports with their bound diagnostic data.
-   * 安全批量删除巡检记录及其绑定的诊断数据。
-   */
   static async batchDeleteInspectionReportsSafe(ids: number[]): Promise<{
     success: boolean;
     data?: BatchDeleteInspectionReportsData;
@@ -492,11 +385,6 @@ export class DiagnosticsService extends BaseService {
       };
     }
   }
-
-  /**
-   * Create one diagnostics task.
-   * 创建一条诊断任务。
-   */
   static async createTask(
     payload: CreateDiagnosticsTaskRequest,
     options?: DiagnosticsTaskCreateRequestOptions,
@@ -541,11 +429,6 @@ export class DiagnosticsService extends BaseService {
       throw error;
     }
   }
-
-  /**
-   * Safely create one diagnostics task.
-   * 安全创建一条诊断任务。
-   */
   static async createTaskSafe(
     payload: CreateDiagnosticsTaskRequest,
     options?: DiagnosticsTaskCreateRequestOptions,
@@ -564,10 +447,88 @@ export class DiagnosticsService extends BaseService {
     }
   }
 
-  /**
-   * List diagnostics tasks.
-   * 获取诊断任务列表。
-   */
+
+  static async runResource(
+    code: string,
+    payload: RunDiagnosticsResourceRequest,
+    options?: DiagnosticsTaskCreateRequestOptions,
+  ): Promise<DiagnosticsTask> {
+    const executionHeaders = createWebExecutionHeaders(
+      'diagnostics-resource-run',
+      {
+        idempotencyKey: options?.idempotency_key,
+        confirmationId: options?.confirmation_id,
+        confirmed: options?.confirmed,
+      },
+    );
+
+    try {
+      const data = await this.postWithConfig<DiagnosticsTask>(
+        `/resources/${encodeURIComponent(code)}/run`,
+        payload,
+        {
+          params: withDiagnosticsLanguage(),
+          headers: executionHeaders.headers,
+        },
+      );
+      return normalizeDiagnosticsTask(data);
+    } catch (error) {
+      const confirmationData = (
+        error as Error & {
+          data?: {confirmation_required?: boolean; confirmation_id?: string};
+        }
+      ).data;
+      if (
+        !options?.confirmation_id &&
+        confirmationData?.confirmation_required &&
+        confirmationData.confirmation_id
+      ) {
+        return this.runResource(code, payload, {
+          ...options,
+          confirmed: true,
+          idempotency_key: executionHeaders.idempotencyKey,
+          confirmation_id: confirmationData.confirmation_id,
+        });
+      }
+      throw error;
+    }
+  }
+
+  static async runResourceSafe(
+    code: string,
+    payload: RunDiagnosticsResourceRequest,
+    options?: DiagnosticsTaskCreateRequestOptions,
+  ): Promise<{success: boolean; data?: DiagnosticsTask; error?: string}> {
+    try {
+      return {success: true, data: await this.runResource(code, payload, options)};
+    } catch (error) {
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : '运行诊断资源失败',
+      };
+    }
+  }
+
+  static async listTaskArtifacts(taskId: number): Promise<DiagnosticsArtifactListData> {
+    const data = await this.get<DiagnosticsArtifactListData>(
+      `/tasks/${taskId}/artifacts`,
+      withDiagnosticsLanguage(),
+    );
+    return {...data, items: Array.isArray(data.items) ? data.items : []};
+  }
+
+  static async readTaskArtifactText(taskId: number, artifactPath: string): Promise<string> {
+    const encodedPath = artifactPath
+      .split('/')
+      .filter(Boolean)
+      .map((part) => encodeURIComponent(part))
+      .join('/');
+    const response = await apiClient.get<string>(
+      `/diagnostics/tasks/${taskId}/files/${encodedPath}`,
+      {responseType: 'text'},
+    );
+    return typeof response.data === 'string' ? response.data : String(response.data || '');
+  }
   static async listTasks(
     params?: DiagnosticsTaskListParams,
   ): Promise<DiagnosticsTaskListData> {
@@ -580,11 +541,6 @@ export class DiagnosticsService extends BaseService {
       items: Array.isArray(data.items) ? data.items : [],
     };
   }
-
-  /**
-   * Safely list diagnostics tasks.
-   * 安全获取诊断任务列表。
-   */
   static async listTasksSafe(params?: DiagnosticsTaskListParams): Promise<{
     success: boolean;
     data?: DiagnosticsTaskListData;
@@ -599,11 +555,6 @@ export class DiagnosticsService extends BaseService {
       };
     }
   }
-
-  /**
-   * Get diagnostics task detail.
-   * 获取诊断任务详情。
-   */
   static async getTask(taskId: number): Promise<DiagnosticsTask> {
     const data = await this.get<DiagnosticsTask>(
       `/tasks/${taskId}`,
@@ -611,11 +562,6 @@ export class DiagnosticsService extends BaseService {
     );
     return normalizeDiagnosticsTask(data);
   }
-
-  /**
-   * Safely get diagnostics task detail.
-   * 安全获取诊断任务详情。
-   */
   static async getTaskSafe(taskId: number): Promise<{
     success: boolean;
     data?: DiagnosticsTask;
@@ -630,11 +576,6 @@ export class DiagnosticsService extends BaseService {
       };
     }
   }
-
-  /**
-   * Start one diagnostics task.
-   * 启动一条诊断任务。
-   */
   static async startTask(taskId: number): Promise<DiagnosticsTask> {
     const data = await this.postWithParams<DiagnosticsTask>(
       `/tasks/${taskId}/start`,
@@ -643,11 +584,6 @@ export class DiagnosticsService extends BaseService {
     );
     return normalizeDiagnosticsTask(data);
   }
-
-  /**
-   * Safely start one diagnostics task.
-   * 安全启动一条诊断任务。
-   */
   static async startTaskSafe(taskId: number): Promise<{
     success: boolean;
     data?: DiagnosticsTask;
@@ -662,11 +598,6 @@ export class DiagnosticsService extends BaseService {
       };
     }
   }
-
-  /**
-   * List diagnostics task logs.
-   * 获取诊断任务日志。
-   */
   static async getTaskLogs(
     taskId: number,
     params?: DiagnosticsTaskLogQuery,
@@ -680,11 +611,6 @@ export class DiagnosticsService extends BaseService {
       items: Array.isArray(data.items) ? data.items : [],
     };
   }
-
-  /**
-   * Safely list diagnostics task logs.
-   * 安全获取诊断任务日志。
-   */
   static async getTaskLogsSafe(
     taskId: number,
     params?: DiagnosticsTaskLogQuery,
@@ -702,19 +628,9 @@ export class DiagnosticsService extends BaseService {
       };
     }
   }
-
-  /**
-   * Get the diagnostics task SSE url.
-   * 获取诊断任务 SSE 地址。
-   */
   static getTaskEventsUrl(taskId: number): string {
     return `/api/v1${this.basePath}/tasks/${taskId}/events/stream?lang=${getCurrentLocale()}`;
   }
-
-  /**
-   * Get the diagnostics task HTML summary url.
-   * 获取诊断任务 HTML 摘要地址。
-   */
   static getTaskHTMLUrl(taskId: number, download = false): string {
     const query = new URLSearchParams({
       lang: getCurrentLocale(),
@@ -724,21 +640,10 @@ export class DiagnosticsService extends BaseService {
     }
     return `/api/v1${this.basePath}/tasks/${taskId}/html?${query.toString()}`;
   }
-
-  /**
-   * Get the diagnostics task bundle download url.
-   * 获取诊断任务打包下载地址。
-   */
   static getTaskBundleUrl(taskId: number): string {
     return `/api/v1${this.basePath}/tasks/${taskId}/bundle`;
   }
 
-  // ─── Auto-Inspection Policy APIs ──────────────────────────────────────────
-
-  /**
-   * List builtin condition templates.
-   * 获取内置条件模板列表。
-   */
   static async listBuiltinConditionTemplates(): Promise<
     InspectionConditionTemplate[]
   > {
@@ -747,11 +652,6 @@ export class DiagnosticsService extends BaseService {
       withDiagnosticsLanguage(),
     );
   }
-
-  /**
-   * Safely list builtin condition templates.
-   * 安全获取内置条件模板列表。
-   */
   static async listBuiltinConditionTemplatesSafe(): Promise<{
     success: boolean;
     data?: InspectionConditionTemplate[];
@@ -767,11 +667,6 @@ export class DiagnosticsService extends BaseService {
       };
     }
   }
-
-  /**
-   * List auto-inspection policies.
-   * 获取自动巡检策略列表。
-   */
   static async listAutoPolicies(params?: {
     cluster_id?: number;
     page?: number;
@@ -782,11 +677,6 @@ export class DiagnosticsService extends BaseService {
       withDiagnosticsLanguage(params as Record<string, unknown> | undefined),
     );
   }
-
-  /**
-   * Safely list auto-inspection policies.
-   * 安全获取自动巡检策略列表。
-   */
   static async listAutoPoliciesSafe(params?: {
     cluster_id?: number;
     page?: number;
@@ -806,11 +696,6 @@ export class DiagnosticsService extends BaseService {
       };
     }
   }
-
-  /**
-   * Create an auto-inspection policy.
-   * 创建自动巡检策略。
-   */
   static async createAutoPolicy(
     payload: CreateInspectionAutoPolicyRequest,
   ): Promise<InspectionAutoPolicy> {
@@ -820,11 +705,6 @@ export class DiagnosticsService extends BaseService {
       withDiagnosticsLanguage(),
     );
   }
-
-  /**
-   * Safely create an auto-inspection policy.
-   * 安全创建自动巡检策略。
-   */
   static async createAutoPolicySafe(
     payload: CreateInspectionAutoPolicyRequest,
   ): Promise<{
@@ -842,22 +722,12 @@ export class DiagnosticsService extends BaseService {
       };
     }
   }
-
-  /**
-   * Get an auto-inspection policy by ID.
-   * 获取自动巡检策略详情。
-   */
   static async getAutoPolicy(id: number): Promise<InspectionAutoPolicy> {
     return this.get<InspectionAutoPolicy>(
       `/auto-policies/${id}`,
       withDiagnosticsLanguage(),
     );
   }
-
-  /**
-   * Safely get an auto-inspection policy by ID.
-   * 安全获取自动巡检策略详情。
-   */
   static async getAutoPolicySafe(id: number): Promise<{
     success: boolean;
     data?: InspectionAutoPolicy;
@@ -874,11 +744,6 @@ export class DiagnosticsService extends BaseService {
       };
     }
   }
-
-  /**
-   * Update an auto-inspection policy.
-   * 更新自动巡检策略。
-   */
   static async updateAutoPolicy(
     id: number,
     payload: UpdateInspectionAutoPolicyRequest,
@@ -889,11 +754,6 @@ export class DiagnosticsService extends BaseService {
       withDiagnosticsLanguage(),
     );
   }
-
-  /**
-   * Safely update an auto-inspection policy.
-   * 安全更新自动巡检策略。
-   */
   static async updateAutoPolicySafe(
     id: number,
     payload: UpdateInspectionAutoPolicyRequest,
@@ -912,19 +772,9 @@ export class DiagnosticsService extends BaseService {
       };
     }
   }
-
-  /**
-   * Delete an auto-inspection policy.
-   * 删除自动巡检策略。
-   */
   static async deleteAutoPolicy(id: number): Promise<void> {
     await this.delete<void>(`/auto-policies/${id}`, withDiagnosticsLanguage());
   }
-
-  /**
-   * Safely delete an auto-inspection policy.
-   * 安全删除自动巡检策略。
-   */
   static async deleteAutoPolicySafe(id: number): Promise<{
     success: boolean;
     error?: string;

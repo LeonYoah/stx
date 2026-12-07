@@ -98,7 +98,7 @@ func TestValidateRejectsRepeatedNonQueryInput(t *testing.T) {
 }
 
 func TestRegistryContainsGeneratedCLIReadBatches(t *testing.T) {
-	require.Len(t, Registry(), 339)
+	require.Len(t, Registry(), 341)
 
 	expected := map[string]struct{}{
 		"auth.user-info.get": {}, "auth.profile.update": {}, "admin.user.list": {}, "admin.user.get": {}, "admin.token.list": {}, "admin.retention.get": {}, "admin.retention.set": {},
@@ -112,7 +112,7 @@ func TestRegistryContainsGeneratedCLIReadBatches(t *testing.T) {
 		"cluster.runtime-storage.validate": {}, "cluster.runtime-storage.list": {},
 		"cluster.runtime-storage.preview": {}, "cluster.runtime-storage.checkpoint.inspect": {},
 		"cluster.runtime-storage.imap.inspect": {}, "installer.runtime-storage.validate": {},
-		"cluster.node.logs": {}, "host.java-runtimes.list": {}, "cluster.node.java-runtime": {},
+		"cluster.node.logs": {}, "cluster.logs.search": {}, "host.java-runtimes.list": {}, "cluster.node.java-runtime": {},
 		"cluster.start": {}, "cluster.stop": {}, "cluster.restart": {},
 		"cluster.node.start": {}, "cluster.node.stop": {}, "cluster.node.restart": {},
 		"cluster.java-proxy.status": {}, "cluster.java-proxy.logs": {},
@@ -156,7 +156,7 @@ func TestRegistryContainsGeneratedCLIReadBatches(t *testing.T) {
 		"host.test-connection": {}, "host.k8s-namespaces": {}, "host.k8s-namespace-objects": {}, "host.k8s-discover": {},
 		"host.k8s-local": {}, "host.k8s-local-register": {},
 		"cluster.k8s-scale": {}, "cluster.k8s-rollout-restart": {}, "cluster.k8s-upgrade-image": {},
-		"cluster.k8s-java-proxy-retry": {}, "cluster.k8s-pods": {}, "cluster.k8s-pod-logs": {}, "cluster.k8s-configmap": {},
+		"cluster.k8s-java-proxy-retry": {}, "cluster.k8s-pods": {}, "cluster.k8s-configmap": {},
 		"cluster.k8s-config-defaults": {}, "cluster.k8s-applications": {},
 	}
 	actual := make(map[string]struct{})

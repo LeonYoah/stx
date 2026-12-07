@@ -111,7 +111,7 @@ func (s *Service) CreateDiagnosticTask(ctx context.Context, req *CreateDiagnosti
 		return nil, err
 	}
 
-	nodeTargets, err := s.buildDiagnosticTaskNodeTargets(ctx, clusterID, requestedNodeIDs, options)
+	nodeTargets, err := s.buildDiagnosticTaskNodeTargets(ctx, clusterID, requestedNodeIDs, req.SelectedPodNames, options)
 	if err != nil {
 		return nil, err
 	}
@@ -295,7 +295,7 @@ func (s *Service) UpdateDiagnosticNodeExecution(ctx context.Context, node *Diagn
 	return nil
 }
 
-func (s *Service) buildDiagnosticTaskNodeTargets(ctx context.Context, clusterID uint, selectedNodeIDs []uint, options DiagnosticTaskOptions) (DiagnosticTaskNodeTargets, error) {
+func (s *Service) buildDiagnosticTaskNodeTargets(ctx context.Context, clusterID uint, selectedNodeIDs []uint, selectedPodNames []string, options DiagnosticTaskOptions) (DiagnosticTaskNodeTargets, error) {
 	if s.clusterService == nil {
 		return nil, fmt.Errorf("%w: cluster service is unavailable", ErrInvalidDiagnosticTaskRequest)
 	}
@@ -304,7 +304,7 @@ func (s *Service) buildDiagnosticTaskNodeTargets(ctx context.Context, clusterID 
 		return nil, err
 	}
 	if clusterInfo.Capabilities().IsKubernetes {
-		return s.buildK8sDiagnosticTaskTargets(ctx, clusterInfo, options)
+		return s.buildK8sDiagnosticTaskTargets(ctx, clusterInfo, selectedNodeIDs, selectedPodNames, options)
 	}
 	if len(clusterInfo.Nodes) == 0 {
 		if !diagnosticTaskRequiresNodeTargets(options) && len(selectedNodeIDs) == 0 {
@@ -332,6 +332,7 @@ func (s *Service) buildDiagnosticTaskNodeTargets(ctx context.Context, clusterID 
 			HostID:        node.HostID,
 			Role:          string(node.Role),
 			InstallDir:    strings.TrimSpace(node.InstallDir),
+			JavaHome:      strings.TrimSpace(node.JavaHome),
 		}
 		if target.InstallDir == "" {
 			target.InstallDir = strings.TrimSpace(clusterInfo.InstallDir)
@@ -351,6 +352,26 @@ func (s *Service) buildDiagnosticTaskNodeTargets(ctx context.Context, clusterID 
 		return nil, fmt.Errorf("%w: selected nodes are not part of the cluster", ErrInvalidDiagnosticTaskRequest)
 	}
 	return targets, nil
+}
+
+func normalizeDiagnosticPodNames(names []string) []string {
+	if len(names) == 0 {
+		return nil
+	}
+	result := make([]string, 0, len(names))
+	seen := make(map[string]struct{}, len(names))
+	for _, name := range names {
+		trimmed := strings.TrimSpace(name)
+		if trimmed == "" {
+			continue
+		}
+		if _, ok := seen[trimmed]; ok {
+			continue
+		}
+		seen[trimmed] = struct{}{}
+		result = append(result, trimmed)
+	}
+	return result
 }
 
 func resolveDiagnosticTaskClusterID(requestClusterID, sourceClusterID uint) (uint, error) {

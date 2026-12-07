@@ -2838,6 +2838,10 @@ func (a *ApplicationManager) GetApplicationPods(ctx context.Context, hostID uint
 }
 
 func (a *ApplicationManager) GetApplicationPodLogs(ctx context.Context, hostID uint, namespace, appID, podName string, tailLines int64, since *time.Time) (string, error) {
+	return a.GetApplicationPodLogsWithOptions(ctx, hostID, namespace, appID, podName, tailLines, &PodLogReadOptions{SinceTime: since})
+}
+
+func (a *ApplicationManager) GetApplicationPodLogsWithOptions(ctx context.Context, hostID uint, namespace, appID, podName string, tailLines int64, options *PodLogReadOptions) (string, error) {
 	trimmedPod := strings.TrimSpace(podName)
 	if trimmedPod == "" {
 		return "", fmt.Errorf("k8s: pod name is required")
@@ -2867,9 +2871,12 @@ func (a *ApplicationManager) GetApplicationPodLogs(ctx context.Context, hostID u
 		TailLines:  &tailLines,
 		LimitBytes: &limitBytes,
 	}
-	if since != nil {
-		t := metav1.NewTime(*since)
+	if options != nil && options.SinceTime != nil {
+		t := metav1.NewTime(*options.SinceTime)
 		opts.SinceTime = &t
+	}
+	if options != nil {
+		opts.Previous = options.Previous
 	}
 	for _, c := range matchedPod.Spec.Containers {
 		if c.Name == AppContainerName {
@@ -2890,9 +2897,13 @@ func (a *ApplicationManager) GetApplicationPodLogs(ctx context.Context, hostID u
 }
 
 func (a *ApplicationManager) GetApplicationPodHeadLogs(ctx context.Context, hostID uint, namespace, appID, podName string, lines int64) (string, error) {
+	return a.GetApplicationPodHeadLogsWithOptions(ctx, hostID, namespace, appID, podName, lines, nil)
+}
+
+func (a *ApplicationManager) GetApplicationPodHeadLogsWithOptions(ctx context.Context, hostID uint, namespace, appID, podName string, lines int64, options *PodLogReadOptions) (string, error) {
 	clamped := ClampPodLogTailLines(lines, 500)
 	limitBytes := PodLogLimitBytesForTailLines(clamped)
-	stream, err := a.StreamApplicationPodLogs(ctx, hostID, namespace, appID, podName, limitBytes)
+	stream, err := a.StreamApplicationPodLogsWithOptions(ctx, hostID, namespace, appID, podName, limitBytes, options)
 	if err != nil {
 		return "", err
 	}
@@ -2905,6 +2916,10 @@ func (a *ApplicationManager) GetApplicationPodHeadLogs(ctx context.Context, host
 }
 
 func (a *ApplicationManager) StreamApplicationPodLogs(ctx context.Context, hostID uint, namespace, appID, podName string, maxBytes int64) (io.ReadCloser, error) {
+	return a.StreamApplicationPodLogsWithOptions(ctx, hostID, namespace, appID, podName, maxBytes, nil)
+}
+
+func (a *ApplicationManager) StreamApplicationPodLogsWithOptions(ctx context.Context, hostID uint, namespace, appID, podName string, maxBytes int64, options *PodLogReadOptions) (io.ReadCloser, error) {
 	trimmedPod := strings.TrimSpace(podName)
 	if trimmedPod == "" {
 		return nil, fmt.Errorf("k8s: pod name is required")
@@ -2931,6 +2946,13 @@ func (a *ApplicationManager) StreamApplicationPodLogs(ctx context.Context, hostI
 	limitBytes := ClampPodLogDownloadBytes(maxBytes)
 	opts := &corev1.PodLogOptions{
 		LimitBytes: &limitBytes,
+	}
+	if options != nil && options.SinceTime != nil {
+		since := metav1.NewTime(*options.SinceTime)
+		opts.SinceTime = &since
+	}
+	if options != nil {
+		opts.Previous = options.Previous
 	}
 	for _, c := range matchedPod.Spec.Containers {
 		if c.Name == AppContainerName {

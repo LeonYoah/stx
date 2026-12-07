@@ -18,7 +18,11 @@
 package diagnostics
 
 import (
+	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/LeonYoah/stx/internal/apps/audit"
@@ -61,10 +65,25 @@ func TestRecordDiagnosticResourceAccessLinksUserExecutionAndFileType(t *testing.
 	if log.UserID == nil || *log.UserID != 17 || log.RequestID != "request-download-1" || log.ClientType != "cli" || log.ExecutionID != task.ExecutionID {
 		t.Fatalf("unexpected audit linkage: %+v", log)
 	}
-	if log.Details["file_type"] != "log" || log.Details["relative_path"] != "logs/seatunnel.log" {
+	if log.Details["file_type"] != "log" || log.Details["relative_path"] != "logs/seatunnel.log" || log.Details["risk_level"] != "R0" || log.Details["client_type"] != "cli" {
 		t.Fatalf("unexpected audit details: %#v", log.Details)
 	}
 	if _, exists := log.Details["content"]; exists {
 		t.Fatalf("audit details must not contain file content: %#v", log.Details)
+	}
+}
+
+func TestWriteDiagnosticFilePreviewRedactsSensitiveText(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	path := filepath.Join(t.TempDir(), "vm-info.json")
+	if err := os.WriteFile(path, []byte(`{"command_line":"java -Ddb.password=secret123"}`), 0o644); err != nil {
+		t.Fatalf("write preview fixture: %v", err)
+	}
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	writeDiagnosticFilePreview(c, path)
+	body := recorder.Body.String()
+	if recorder.Code != http.StatusOK || strings.Contains(body, "secret123") || !strings.Contains(body, "******") {
+		t.Fatalf("preview response was not redacted: status=%d body=%s", recorder.Code, body)
 	}
 }

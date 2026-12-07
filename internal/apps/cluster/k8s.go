@@ -646,7 +646,8 @@ func (s *Service) ensureNoHPAConflict(ctx context.Context, cfg *k8s.SessionConfi
 			return nil
 		}
 		if apierrors.IsForbidden(err) {
-			return fmt.Errorf("cluster: cannot verify HPA conflicts for %s/%s because horizontalpodautoscalers list is forbidden; grant read permission or remove the HPA before manual scaling", kind, name)
+			logger.WarnF(ctx, "cluster: skip HPA conflict check for %s/%s because horizontalpodautoscalers list is forbidden", kind, name)
+			return nil
 		}
 		return fmt.Errorf("cluster: verify HPA conflicts for %s/%s failed: %w", kind, name, err)
 	}

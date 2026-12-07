@@ -264,7 +264,7 @@ func writeDiagnosticResourceRaw(writer io.Writer, code string, results []diagnos
 			}
 		default:
 			if text, ok := item.Result.(string); ok {
-				if _, err := fmt.Fprintln(writer, sanitizeTerminalRawText(strings.TrimRight(text, "\n"))); err != nil {
+				if _, err := fmt.Fprintln(writer, strings.TrimRight(sanitizeTerminalRawText(text), "\n")); err != nil {
 					return err
 				}
 				continue

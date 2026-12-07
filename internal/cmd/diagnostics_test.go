@@ -612,7 +612,7 @@ func TestDiagnosticsTriagePrintsCompactSections(t *testing.T) {
 
 func TestWriteDiagnosticResourceRawPreservesPlainTextArtifacts(t *testing.T) {
 	var buf bytes.Buffer
-	stack := "\"main\" #1 prio=5 nid=0x1 runnable\n\tjava.lang.Thread.State: RUNNABLE\n\x1b[31mspoof\rhidden\n"
+	stack := "\"main\" #1 prio=5 nid=0x1 runnable\r\n\tjava.lang.Thread.State: RUNNABLE\n\x1b[31mspoof\rhidden\r\n"
 	err := writeDiagnosticResourceRaw(&buf, "thread_dump", []diagnosticResourceCollectedResult{
 		{Path: "thread-dumps/host-1-worker.txt", Result: stack},
 	})
@@ -626,8 +626,8 @@ func TestWriteDiagnosticResourceRawPreservesPlainTextArtifacts(t *testing.T) {
 	if strings.Contains(output, "\x1b") || strings.Contains(output, "\r") {
 		t.Fatalf("raw terminal control characters must be escaped, got: %q", output)
 	}
-	if !strings.Contains(output, `\x1b[31mspoof\x0dhidden`) {
-		t.Fatalf("expected escaped control characters, got: %q", output)
+	if !strings.Contains(output, `\x1b[31mspoof\x0dhidden`) || strings.HasSuffix(strings.TrimRight(output, "\n"), `\x0d`) {
+		t.Fatalf("expected escaped control characters without trailing CRLF artifact, got: %q", output)
 	}
 }
 

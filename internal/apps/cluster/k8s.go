@@ -869,7 +869,7 @@ func (s *Service) UpgradeK8sImage(ctx context.Context, cluster *Cluster, image s
 		if err := ops.PatchProxyImage(ctx, cfg, proxyDeployment, image); err != nil {
 			return fail(err)
 		}
-		if err := s.waitK8sWorkloadRollout(ctx, cfg, "Deployment", proxyDeployment); err != nil {
+		if err := s.waitK8sWorkloadRollout(ctx, cfg, "Deployment", proxyDeployment); err != nil && !apierrors.IsNotFound(err) {
 			return fail(err)
 		}
 	}

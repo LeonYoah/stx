@@ -34,6 +34,7 @@ import (
 	"github.com/LeonYoah/stx/internal/apps/audit"
 	installerapp "github.com/LeonYoah/stx/internal/apps/installer"
 	pluginapp "github.com/LeonYoah/stx/internal/apps/plugin"
+	"github.com/LeonYoah/stx/internal/logger"
 	"github.com/LeonYoah/stx/internal/pkg/httpx"
 	"github.com/LeonYoah/stx/internal/pkg/infra"
 	"github.com/LeonYoah/stx/internal/pkg/k8s"

@@ -388,6 +388,9 @@ func mergeExistingSecretEntries(existing map[string][]byte, desired map[string]s
 
 func ensureSessionStorageCredentialSecret(ctx context.Context, clientset kubernetes.Interface, cfg *SessionConfig, names *SessionResourceNames, code string, clusterID uint) error {
 	desired := storageCredentialEntries(cfg)
+	if len(desired) == 0 && len(storageCredentialEnv(cfg, names.StorageCredentialSecret)) == 0 {
+		return nil
+	}
 	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		existing, getErr := clientset.CoreV1().Secrets(cfg.Namespace).Get(ctx, names.StorageCredentialSecret, metav1.GetOptions{})
 		if apierrors.IsNotFound(getErr) {
@@ -413,6 +416,9 @@ func ensureSessionStorageCredentialSecret(ctx context.Context, clientset kuberne
 			return nil
 		}
 		if getErr != nil {
+			if len(desired) == 0 && apierrors.IsForbidden(getErr) {
+				return nil
+			}
 			return fmt.Errorf("k8s: get storage credential secret failed: %w", getErr)
 		}
 		if !isOwnedByCluster(existing.Labels, code) {

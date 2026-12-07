@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -42,6 +43,26 @@ func validateAgentLogDate(date string) error {
 	}
 	if trimmed == "." || trimmed == ".." || strings.Contains(trimmed, "/") || strings.Contains(trimmed, "\\") || strings.Contains(trimmed, "\x00") {
 		return fmt.Errorf("invalid log date suffix")
+	}
+	return nil
+}
+
+func validateAgentLogTargetBoundary(baseLogFile, targetLogFile string) error {
+	baseDir := filepath.Dir(baseLogFile)
+	resolvedBaseDir, err := filepath.EvalSymlinks(baseDir)
+	if err != nil {
+		return fmt.Errorf("resolve log directory: %w", err)
+	}
+	resolvedTarget, err := filepath.EvalSymlinks(targetLogFile)
+	if err != nil {
+		return fmt.Errorf("resolve log file: %w", err)
+	}
+	rel, err := filepath.Rel(resolvedBaseDir, resolvedTarget)
+	if err != nil {
+		return fmt.Errorf("verify log file boundary: %w", err)
+	}
+	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return fmt.Errorf("log file resolves outside the permitted log directory")
 	}
 	return nil
 }

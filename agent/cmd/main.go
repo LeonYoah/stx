@@ -1497,6 +1497,11 @@ func (a *Agent) handleCollectLogsCommand(ctx context.Context, cmd *pb.CommandReq
 	if statErr != nil {
 		return executor.CreateErrorResponse(cmd.CommandId, fmt.Sprintf("Failed to stat file: %v", statErr)), nil
 	}
+	if mode != "list" {
+		if err := validateAgentLogTargetBoundary(logFile, actualLogFile); err != nil {
+			return executor.CreateErrorResponse(cmd.CommandId, err.Error()), nil
+		}
+	}
 
 	if mode == "list" {
 		if !fileInfo.IsDir() {

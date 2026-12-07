@@ -18,6 +18,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -78,5 +80,35 @@ func TestFilterAgentLogWindowContentKeepsContinuationWithCorrectEntry(t *testing
 	filtered := filterAgentLogWindowContent(builder.String(), time.Date(2026, 1, 1, 10, 30, 0, 0, time.Local), time.Time{})
 	if strings.Contains(filtered, "continuation-after-reallocation") || !strings.Contains(filtered, "last") {
 		t.Fatalf("continuation ownership changed across entries: %q", filtered)
+	}
+}
+
+func TestValidateAgentLogTargetBoundaryRejectsExternalSymlink(t *testing.T) {
+	root := t.TempDir()
+	logDir := filepath.Join(root, "logs")
+	if err := os.MkdirAll(logDir, 0o755); err != nil {
+		t.Fatalf("mkdir logs: %v", err)
+	}
+	outsideFile := filepath.Join(root, "secret.txt")
+	if err := os.WriteFile(outsideFile, []byte("secret"), 0o600); err != nil {
+		t.Fatalf("write outside file: %v", err)
+	}
+	insideFile := filepath.Join(logDir, "gc.log")
+	if err := os.WriteFile(insideFile, []byte("gc"), 0o644); err != nil {
+		t.Fatalf("write inside file: %v", err)
+	}
+	escapeLink := filepath.Join(logDir, "escape.log")
+	if err := os.Symlink(outsideFile, escapeLink); err != nil {
+		t.Fatalf("create external symlink: %v", err)
+	}
+	internalLink := filepath.Join(logDir, "current-gc.log")
+	if err := os.Symlink(insideFile, internalLink); err != nil {
+		t.Fatalf("create internal symlink: %v", err)
+	}
+	if err := validateAgentLogTargetBoundary(insideFile, escapeLink); err == nil {
+		t.Fatal("expected external symlink to be rejected")
+	}
+	if err := validateAgentLogTargetBoundary(insideFile, internalLink); err != nil {
+		t.Fatalf("expected internal symlink to be accepted: %v", err)
 	}
 }

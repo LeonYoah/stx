@@ -239,8 +239,8 @@ func TestOverviewService_k8sClusterStatusAndHostNodeCounts(t *testing.T) {
 		t.Fatalf("fallback GetClusterSummaries: %v", err)
 	}
 	for _, s := range fbSummaries {
-		if s.ID == k8sCluster.ID && (s.Status != "running" || s.TotalNodes != 2 || s.OnlineNodes != 2) {
-			t.Fatalf("fallback k8s summary should remain healthy: %+v", s)
+		if s.ID == k8sCluster.ID && (s.Status != "unknown" || s.TotalNodes != 2 || s.OnlineNodes != 0 || s.RunningNodes != 0) {
+			t.Fatalf("fallback k8s summary must degrade to unknown without fabricated online nodes: %+v", s)
 		}
 	}
 }

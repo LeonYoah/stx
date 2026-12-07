@@ -258,6 +258,7 @@ func Serve() {
 
 			k8sClientManager := k8s.NewClientManager(host.K8sCredentialsLoaderFromRepository(hostRepo))
 			hostHandler.SetK8sClientManager(k8sClientManager)
+			hostService.StartK8sProbeLoop(context.Background(), k8sClientManager, time.Minute)
 
 			localRuntime := k8s.DetectLocalRuntime()
 			if localRuntime.InPod && localRuntime.AutoRegister {

@@ -39,9 +39,14 @@ const (
 	inspectionCheckK8sHostUnreachable         = "k8s_host_unreachable"
 	inspectionCheckK8sCompanionProxyUnhealthy = "k8s_companion_proxy_unhealthy"
 	inspectionCheckK8sAppInstanceFailed       = "k8s_app_instance_failed"
+	inspectionCheckK8sPodTerminated           = "k8s_pod_terminated"
+	inspectionCheckK8sPodTerminatingStuck     = "k8s_pod_terminating_stuck"
+	inspectionCheckK8sInitContainerFailed     = "k8s_init_container_failed"
 	k8sPodRestartWarningThreshold             = int32(3)
 	k8sPodRestartCriticalThreshold            = int32(10)
 	maxK8sWarningEventFindingsPerRun          = 20
+	k8sRestartRelevantWindow                  = 24 * time.Hour
+	k8sTerminatingStuckWindow                 = 10 * time.Minute
 )
 
 func (s *Service) evaluateK8sAppTemplateFindings(
@@ -148,6 +153,17 @@ func (s *Service) evaluateK8sRuntimeFindings(
 		pods, podsErr = accessor.ListK8sRuntimePods(ctx, clusterInfo)
 		if podsErr != nil {
 			logger.WarnF(ctx, "[DiagnosticsInspection] list k8s runtime pods failed: cluster_id=%d infra=%s err=%v", clusterInfo.ID, clusterInfo.InfraType, podsErr)
+			findings = append(findings, &ClusterInspectionFinding{
+				ClusterID:       clusterInfo.ID,
+				Severity:        InspectionFindingSeverityCritical,
+				Category:        "node_health",
+				CheckCode:       inspectionCheckK8sHostUnreachable,
+				CheckName:       bilingualText("Kubernetes APIServer 不可达", "Kubernetes APIServer Unreachable"),
+				Summary:         bilingualText(fmt.Sprintf("集群 %s 的运行时 Pod 无法读取，Kubernetes APIServer 可能不可达", clusterInfo.Name), fmt.Sprintf("Runtime pods for cluster %s cannot be listed; the Kubernetes APIServer may be unreachable", clusterInfo.Name)),
+				Recommendation:  bilingualText("检查 Kubernetes 主机网络、APIServer 地址、凭据有效期与 RBAC 权限。", "Check Kubernetes host networking, APIServer endpoint, credential expiry, and RBAC permissions."),
+				EvidenceSummary: truncateString(fmt.Sprintf("host_id=%d, namespace=%s, error=%v", hostID, namespace, podsErr), 1024),
+				RelatedHostID:   hostID,
+			})
 		} else {
 			podsChecked = true
 			findings = append(findings, evaluateK8sPodHealthFindings(clusterInfo, statusInfo, namespace, hostID, pods)...)
@@ -176,6 +192,177 @@ func isK8sCompletedAppInstance(clusterInfo *cluster.Cluster, statusInfo *cluster
 		return true
 	}
 	return clusterInfo.Status == cluster.ClusterStatusStopped && (statusInfo == nil || statusInfo.HealthStatus != cluster.HealthStatusUnhealthy)
+}
+
+func k8sTerminationRecentlyRelevant(termination *k8s.PodTerminationInfo, now time.Time) bool {
+	if termination == nil {
+		return false
+	}
+	if termination.FinishedAt.IsZero() {
+		return true
+	}
+	return !termination.FinishedAt.Before(now.UTC().Add(-k8sRestartRelevantWindow))
+}
+
+func k8sPodHasRecentTermination(pod *k8s.PodInfo, now time.Time) bool {
+	if pod == nil {
+		return false
+	}
+	if pod.Terminated != nil || k8sTerminationRecentlyRelevant(pod.LastTerminated, now) {
+		return true
+	}
+	for _, status := range pod.ContainerStatuses {
+		if status.Terminated != nil || k8sTerminationRecentlyRelevant(status.LastTerminated, now) {
+			return true
+		}
+	}
+	for _, status := range pod.InitContainerStatuses {
+		if status.Terminated != nil || k8sTerminationRecentlyRelevant(status.LastTerminated, now) {
+			return true
+		}
+	}
+	return false
+}
+
+func k8sTerminationAbnormal(termination *k8s.PodTerminationInfo) bool {
+	if termination == nil {
+		return false
+	}
+	reason := strings.ToLower(strings.TrimSpace(termination.Reason))
+	if termination.ExitCode != 0 {
+		return true
+	}
+	for _, token := range []string{"oomkilled", "evicted", "error", "deadlineexceeded", "containerstatusunknown"} {
+		if strings.Contains(reason, token) {
+			return true
+		}
+	}
+	return false
+}
+
+func k8sTerminationDescription(prefix string, termination *k8s.PodTerminationInfo) string {
+	if termination == nil {
+		return ""
+	}
+	reason := strings.TrimSpace(termination.Reason)
+	if reason == "" {
+		reason = fmt.Sprintf("exit_code=%d", termination.ExitCode)
+	}
+	if strings.TrimSpace(prefix) == "" {
+		return reason
+	}
+	return prefix + ":" + reason
+}
+
+func isK8sInitContainerWaitingAbnormal(reason string) bool {
+	lower := strings.ToLower(strings.TrimSpace(reason))
+	if lower == "" {
+		return false
+	}
+	for _, token := range []string{"crashloopbackoff", "imagepullbackoff", "errimagepull", "createcontainerconfigerror", "createcontainererror", "invalidimagename", "runcontainererror"} {
+		if strings.Contains(lower, token) {
+			return true
+		}
+	}
+	return false
+}
+
+func evaluateK8sInitContainerFinding(clusterInfo *cluster.Cluster, namespace string, hostID uint, pod *k8s.PodInfo, role string, now time.Time) *ClusterInspectionFinding {
+	if pod == nil {
+		return nil
+	}
+	evidence := make([]string, 0, len(pod.InitContainerStatuses))
+	critical := false
+	for _, status := range pod.InitContainerStatuses {
+		name := firstNonEmptyString(strings.TrimSpace(status.Name), "init-container")
+		if waiting := strings.TrimSpace(status.WaitingReason); waiting != "" && isK8sInitContainerWaitingAbnormal(waiting) {
+			evidence = append(evidence, fmt.Sprintf("%s waiting=%s", name, waiting))
+			critical = true
+		}
+		if status.Terminated != nil && status.Terminated.ExitCode != 0 {
+			evidence = append(evidence, fmt.Sprintf("%s terminated=%s", name, k8sTerminationDescription("", status.Terminated)))
+			critical = true
+		}
+		if status.LastTerminated != nil && status.LastTerminated.ExitCode != 0 && k8sTerminationRecentlyRelevant(status.LastTerminated, now) {
+			evidence = append(evidence, fmt.Sprintf("%s last_terminated=%s", name, k8sTerminationDescription("", status.LastTerminated)))
+			critical = true
+		}
+	}
+	if len(evidence) == 0 {
+		return nil
+	}
+	severity := InspectionFindingSeverityWarning
+	if critical {
+		severity = InspectionFindingSeverityCritical
+	}
+	podName := strings.TrimSpace(pod.Name)
+	return &ClusterInspectionFinding{
+		ClusterID:       clusterInfo.ID,
+		Severity:        severity,
+		Category:        "node_health",
+		CheckCode:       inspectionCheckK8sInitContainerFailed,
+		CheckName:       bilingualText("K8s InitContainer 异常", "K8s InitContainer Error"),
+		Summary:         bilingualText(fmt.Sprintf("Pod %s（%s）的 InitContainer 异常", podName, role), fmt.Sprintf("InitContainer for pod %s (%s) is abnormal", podName, role)),
+		Recommendation:  bilingualText("检查 InitContainer 日志、镜像拉取凭据、配置挂载与初始化命令。", "Inspect InitContainer logs, image pull credentials, config mounts, and initialization commands."),
+		EvidenceSummary: truncateString(fmt.Sprintf("namespace=%s, pod=%s, %s", namespace, podName, strings.Join(evidence, "; ")), 1024),
+		RelatedHostID:   hostID,
+	}
+}
+
+func evaluateK8sTerminatedFinding(clusterInfo *cluster.Cluster, namespace string, hostID uint, pod *k8s.PodInfo, role string, now time.Time) *ClusterInspectionFinding {
+	if pod == nil {
+		return nil
+	}
+	reasons := make([]string, 0, 4)
+	if k8sTerminationAbnormal(pod.Terminated) {
+		if value := k8sTerminationDescription("current", pod.Terminated); value != "" {
+			reasons = append(reasons, value)
+		}
+	}
+	if k8sTerminationRecentlyRelevant(pod.LastTerminated, now) && k8sTerminationAbnormal(pod.LastTerminated) {
+		if value := k8sTerminationDescription("last", pod.LastTerminated); value != "" {
+			reasons = append(reasons, value)
+		}
+	}
+	if podReason := strings.TrimSpace(pod.PodReason); strings.EqualFold(podReason, "Evicted") {
+		reasons = append(reasons, "pod:"+podReason)
+	}
+	if len(reasons) == 0 {
+		return nil
+	}
+	podName := strings.TrimSpace(pod.Name)
+	return &ClusterInspectionFinding{
+		ClusterID:       clusterInfo.ID,
+		Severity:        InspectionFindingSeverityCritical,
+		Category:        "node_health",
+		CheckCode:       inspectionCheckK8sPodTerminated,
+		CheckName:       bilingualText("K8s 容器异常终止", "K8s Container Terminated"),
+		Summary:         bilingualText(fmt.Sprintf("Pod %s（%s）存在异常终止：%s", podName, role, strings.Join(reasons, ",")), fmt.Sprintf("Pod %s (%s) has abnormal termination: %s", podName, role, strings.Join(reasons, ","))),
+		Recommendation:  bilingualText("查看当前与 previous 容器日志，核查 OOMKilled、Evicted、资源限额与节点压力。", "Inspect current and previous container logs; check OOMKilled, Evicted, resource limits, and node pressure."),
+		EvidenceSummary: truncateString(fmt.Sprintf("namespace=%s, pod=%s, phase=%s, restarts=%d, termination=%s", namespace, podName, pod.Phase, pod.Restarts, strings.Join(reasons, "; ")), 1024),
+		RelatedHostID:   hostID,
+	}
+}
+
+func evaluateK8sTerminatingStuckFinding(clusterInfo *cluster.Cluster, namespace string, hostID uint, pod *k8s.PodInfo, role string, now time.Time) *ClusterInspectionFinding {
+	if pod == nil || pod.DeletionTimestamp == nil {
+		return nil
+	}
+	if now.UTC().Sub(pod.DeletionTimestamp.UTC()) < k8sTerminatingStuckWindow {
+		return nil
+	}
+	podName := strings.TrimSpace(pod.Name)
+	return &ClusterInspectionFinding{
+		ClusterID:       clusterInfo.ID,
+		Severity:        InspectionFindingSeverityCritical,
+		Category:        "node_health",
+		CheckCode:       inspectionCheckK8sPodTerminatingStuck,
+		CheckName:       bilingualText("K8s Pod 卡死 Terminating", "K8s Pod Stuck Terminating"),
+		Summary:         bilingualText(fmt.Sprintf("Pod %s（%s）长时间处于 Terminating 状态", podName, role), fmt.Sprintf("Pod %s (%s) has been stuck in Terminating state", podName, role)),
+		Recommendation:  bilingualText("检查容器 graceful shutdown、finalizer、节点状态与存储卷卸载情况。", "Check graceful shutdown, finalizers, node health, and volume detach status."),
+		EvidenceSummary: fmt.Sprintf("namespace=%s, pod=%s, deletion_timestamp=%s", namespace, podName, pod.DeletionTimestamp.UTC().Format(time.RFC3339)),
+		RelatedHostID:   hostID,
+	}
 }
 
 func evaluateK8sPodHealthFindings(
@@ -245,7 +432,18 @@ func evaluateK8sPodHealthFindings(
 			}
 		}
 
-		if pod.Restarts >= k8sPodRestartWarningThreshold {
+		now := timex.Now().UTC()
+		if finding := evaluateK8sTerminatedFinding(clusterInfo, namespace, hostID, pod, role, now); finding != nil {
+			findings = append(findings, finding)
+		}
+		if finding := evaluateK8sTerminatingStuckFinding(clusterInfo, namespace, hostID, pod, role, now); finding != nil {
+			findings = append(findings, finding)
+		}
+		if finding := evaluateK8sInitContainerFinding(clusterInfo, namespace, hostID, pod, role, now); finding != nil {
+			findings = append(findings, finding)
+		}
+
+		if pod.Restarts >= k8sPodRestartWarningThreshold && k8sPodHasRecentTermination(pod, now) {
 			severity := InspectionFindingSeverityWarning
 			if pod.Restarts >= k8sPodRestartCriticalThreshold {
 				severity = InspectionFindingSeverityCritical

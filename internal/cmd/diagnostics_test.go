@@ -612,15 +612,22 @@ func TestDiagnosticsTriagePrintsCompactSections(t *testing.T) {
 
 func TestWriteDiagnosticResourceRawPreservesPlainTextArtifacts(t *testing.T) {
 	var buf bytes.Buffer
-	stack := "\"main\" #1 prio=5 nid=0x1 runnable\n   java.lang.Thread.State: RUNNABLE\n"
+	stack := "\"main\" #1 prio=5 nid=0x1 runnable\n\tjava.lang.Thread.State: RUNNABLE\n\x1b[31mspoof\rhidden\n"
 	err := writeDiagnosticResourceRaw(&buf, "thread_dump", []diagnosticResourceCollectedResult{
 		{Path: "thread-dumps/host-1-worker.txt", Result: stack},
 	})
 	if err != nil {
 		t.Fatalf("writeDiagnosticResourceRaw: %v", err)
 	}
-	if !strings.Contains(buf.String(), "java.lang.Thread.State: RUNNABLE") {
-		t.Fatalf("expected thread dump stack text, got: %q", buf.String())
+	output := buf.String()
+	if !strings.Contains(output, "\tjava.lang.Thread.State: RUNNABLE") {
+		t.Fatalf("expected thread dump stack text, got: %q", output)
+	}
+	if strings.Contains(output, "\x1b") || strings.Contains(output, "\r") {
+		t.Fatalf("raw terminal control characters must be escaped, got: %q", output)
+	}
+	if !strings.Contains(output, `\x1b[31mspoof\x0dhidden`) {
+		t.Fatalf("expected escaped control characters, got: %q", output)
 	}
 }
 

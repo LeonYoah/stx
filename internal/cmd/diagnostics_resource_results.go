@@ -264,7 +264,7 @@ func writeDiagnosticResourceRaw(writer io.Writer, code string, results []diagnos
 			}
 		default:
 			if text, ok := item.Result.(string); ok {
-				if _, err := fmt.Fprintln(writer, strings.TrimRight(text, "\n")); err != nil {
+				if _, err := fmt.Fprintln(writer, sanitizeTerminalRawText(strings.TrimRight(text, "\n"))); err != nil {
 					return err
 				}
 				continue
@@ -530,6 +530,24 @@ func diagnosticResultObject(value any) map[string]any {
 		return object
 	}
 	return map[string]any{}
+}
+
+func sanitizeTerminalRawText(text string) string {
+	normalized := strings.ReplaceAll(text, "\r\n", "\n")
+	var builder strings.Builder
+	builder.Grow(len(normalized))
+	for _, r := range normalized {
+		if r == '\n' || r == '\t' {
+			builder.WriteRune(r)
+			continue
+		}
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) {
+			fmt.Fprintf(&builder, "\\x%02x", r)
+			continue
+		}
+		builder.WriteRune(r)
+	}
+	return builder.String()
 }
 
 func objectRows(value any) []map[string]any {

@@ -837,7 +837,9 @@ func (s *Service) UpgradeK8sImage(ctx context.Context, cluster *Cluster, image s
 	fail := func(step error) error {
 		cluster.Config["upgrade_status"] = "failed"
 		cluster.Config["upgrade_error"] = step.Error()
-		_ = s.repo.Update(ctx, cluster)
+		updateCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		_ = s.repo.Update(updateCtx, cluster)
 		return step
 	}
 

@@ -594,10 +594,6 @@ if [[ "$LAYOUT" == "split" ]]; then
     chmod +x "$OUTPUT_DIR/stx-linux-${arch}"
     write_sha256 "$OUTPUT_DIR/stx-linux-${arch}"
 
-    cp "$BUILD_DIR/stx-agent-linux-${arch}" "$OUTPUT_DIR/stx-agent-linux-${arch}"
-    chmod +x "$OUTPUT_DIR/stx-agent-linux-${arch}"
-    write_sha256 "$OUTPUT_DIR/stx-agent-linux-${arch}"
-
     frontend_name="frontend-standalone-${APP_VERSION_SAFE}-linux-${arch}.tar.gz"
     frontend_alias="frontend-standalone-linux-${arch}.tar.gz"
     echo "creating $frontend_name"
@@ -613,8 +609,14 @@ if [[ "$LAYOUT" == "split" ]]; then
     fi
   done
 
-  # 发布跨架构通用的 stx-java-proxy 薄 jar（v2/v3）与启动脚本。
-  # Publish architecture-independent stx-java-proxy thin jars (v2/v3) and launcher script.
+  for agent_arch in amd64 arm64; do
+    if [[ -f "$BUILD_DIR/stx-agent-linux-${agent_arch}" ]]; then
+      cp "$BUILD_DIR/stx-agent-linux-${agent_arch}" "$OUTPUT_DIR/stx-agent-linux-${agent_arch}"
+      chmod +x "$OUTPUT_DIR/stx-agent-linux-${agent_arch}"
+      write_sha256 "$OUTPUT_DIR/stx-agent-linux-${agent_arch}"
+    fi
+  done
+
   for epoch in v2 v3; do
     epoch_jar="$BUILD_DIR/stx-java-proxy-${epoch}.jar"
     if [[ -f "$epoch_jar" ]]; then

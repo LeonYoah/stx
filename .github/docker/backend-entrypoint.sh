@@ -16,6 +16,8 @@
 
 set -euo pipefail
 
+BASE_DIR="${STX_BASE_DIR:-/opt/stx}"
+
 require_writable_dir() {
   local dir="$1"
   local probe="$dir/.stx-write-test"
@@ -30,24 +32,23 @@ require_writable_dir() {
   rm -f "$probe"
 }
 
-require_writable_dir /opt/stx/data
-require_writable_dir /opt/stx/lib
+require_writable_dir "$BASE_DIR/data"
+require_writable_dir "$BASE_DIR/lib"
 
-# 种子资产补齐：若 /opt/stx/lib 缺少内置代理或 Agent 资产（例如被宿主机空卷挂载覆盖），自动从种子目录补齐
-# Seed assets auto-completion: if /opt/stx/lib is missing builtin proxy or Agent assets (e.g. masked by host bind mount), seed from defaults
-if [[ -d /opt/stx/default-lib ]]; then
-  if ! cp -rn /opt/stx/default-lib/* /opt/stx/lib/ 2>/dev/null; then
-    echo "[entrypoint] failed to seed required assets into writable directory: /opt/stx/lib; check bind mount permissions and disk space" >&2
+if [[ -d "$BASE_DIR/default-lib" ]]; then
+  if ! cp -rf "$BASE_DIR/default-lib"/. "$BASE_DIR/lib/"; then
+    echo "[entrypoint] failed to sync bundled assets into writable directory: $BASE_DIR/lib; check bind mount permissions and disk space" >&2
     exit 1
+  fi
+  if [[ -d "$BASE_DIR/lib/agent" ]]; then
+    chmod +x "$BASE_DIR/lib/agent"/* 2>/dev/null || true
   fi
 fi
 
-# 如果没有传入参数，默认执行 server 命令
-# If no arguments provided, default to server subcommand
 if [[ "$#" -eq 0 ]]; then
-  exec /opt/stx/stx server
+  exec "$BASE_DIR/stx" server
 elif [[ "$1" == "server" || "$1" == "version" || "$1" == "help" || "$1" == -* ]]; then
-  exec /opt/stx/stx "$@"
+  exec "$BASE_DIR/stx" "$@"
 else
   exec "$@"
 fi

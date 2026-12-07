@@ -75,6 +75,18 @@ jobs:
           java-version: '11'
           cache: maven
 
+      - name: Restore frontend and release build caches
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.local/share/pnpm/store
+            ~/.cache/node/corepack
+            frontend/.next/cache
+            .cache/release/downloads
+          key: ${{ runner.os }}-release-pkg-${{ hashFiles('frontend/pnpm-lock.yaml', 'install/package-release.sh') }}
+          restore-keys: |
+            ${{ runner.os }}-release-pkg-
+
       - name: Build split release assets
         env:
           APP_VERSION: ${{ github.ref_name }}
@@ -93,6 +105,7 @@ jobs:
           path: dist/releases/**
           if-no-files-found: error
           retention-days: 30
+          compression-level: 0
 
   offline-bundles:
     name: Offline bundle (${{ matrix.variant }})
@@ -161,9 +174,11 @@ jobs:
 
   upgrade-gate:
     name: Upgrade gate (latest stable -> tag)
+    needs: [package-release]
     uses: ./.github/workflows/upgrade-from-latest.yml
     with:
       target_version: ${{ github.ref_name }}
+      packages_artifact_name: stx-packages-${{ github.ref_name }}
 
   publish-github-release:
     name: Publish GitHub Release Assets

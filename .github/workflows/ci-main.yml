@@ -128,8 +128,10 @@ jobs:
       - name: Syntax and shellcheck
         run: |
           scripts=(install/*.sh install/bin/*.sh scripts/check-release-asset-globs.sh
+            .github/docker/backend-entrypoint.sh .github/docker/all-in-one-entrypoint.sh
             scripts/check-k8s-manifests-schema.sh
             scripts/lib/upgrade-verify-common.sh scripts/test-upgrade-verify-common.sh
+            scripts/ci-upgrade-from-latest.sh scripts/ci-docker-compose-upgrade.sh
             scripts/ci-helm-kind-smoke.sh scripts/e2e/run-real-k8s-engine.sh
             scripts/test-e2e-scope-routing.sh
             scripts/test-release-download-lib.sh scripts/test-yaml-set-differential.sh scripts/release-deps-publish.sh

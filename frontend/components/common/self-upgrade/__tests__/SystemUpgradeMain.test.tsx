@@ -32,7 +32,6 @@ vi.mock('next-intl', () => ({
     values ? `${key}:${JSON.stringify(values)}` : key,
 }));
 
-// 页头动画依赖 matchMedia，与本测试无关 / the header animation needs matchMedia and is unrelated to this test
 vi.mock('@/components/common/layout/WorkspaceHeader', () => ({
   WorkspaceHeader: ({
     title,
@@ -113,7 +112,6 @@ function stagedStatus(extra: Partial<StatusResponse> = {}): StatusResponse {
 }
 
 beforeEach(() => {
-  // jsdom 没有 matchMedia；页面动画（gsap）会读取它 / jsdom lacks matchMedia, which the page animations (gsap) read
   if (!window.matchMedia) {
     window.matchMedia = ((query: string) => ({
       matches: false,
@@ -249,8 +247,6 @@ describe('SystemUpgradeMain execute buttons', () => {
 });
 
 describe('SystemUpgradeMain check for updates', () => {
-  // 服务重启后尚未检查：最新版本处应就地给出“检查更新”入口，而非只显示“—”
-  // Not yet checked after a restart: the latest-version slot offers an in-place "check for updates" entry instead of a bare "—"
   it('shows an inline check entry while unchecked and both entries call check', async () => {
     selfUpgrade.getStatus.mockResolvedValue(
       stagedStatus({
@@ -282,8 +278,6 @@ describe('SystemUpgradeMain check for updates', () => {
     await waitFor(() => expect(selfUpgrade.check).toHaveBeenCalledTimes(2));
   });
 
-  // 已检查后最新版本处显示版本号，不再出现就地检查入口
-  // Once checked, the latest-version slot shows the version and the inline entry is gone
   it('shows the latest version once checked', async () => {
     render(<SystemUpgradeMain />);
     await screen.findByText('v1.0.1');
@@ -378,7 +372,47 @@ describe('stage (download / import) blocked reasons', () => {
   });
 });
 
-describe('SystemUpgradeMain Kubernetes mode and standalone Agent rollout', () => {
+describe('SystemUpgradeMain container modes and standalone Agent rollout', () => {
+  it('renders Docker Compose guidance in Docker mode and triggers outdated Agent rollout after confirm', async () => {
+    selfUpgrade.getStatus.mockResolvedValue(
+      stagedStatus({
+        deployment_type: 'docker',
+        overall_status: 'up_to_date',
+        update_available: false,
+        stage: {status: 'idle', progress: 0, assets: [], cancellable: false},
+        docker_compose_upgrade_cmd: 'docker compose pull && docker compose up -d',
+      }),
+    );
+
+    render(<SystemUpgradeMain />);
+    const guidance = await screen.findByTestId('container-upgrade-guidance');
+    expect(guidance.textContent).toContain('dockerMode');
+    expect(guidance.textContent).toContain('docker compose pull && docker compose up -d');
+    expect(screen.getByTestId('self-upgrade-deployment-mode').textContent).toBe(
+      'dockerMode',
+    );
+    expect(screen.getByTestId('self-upgrade-download')).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
+    expect(screen.getByTestId('self-upgrade-start')).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
+
+    const rolloutBtn = screen.getByTestId('self-upgrade-rollout-agents');
+    fireEvent.click(rolloutBtn);
+    expect(selfUpgrade.rolloutAgents).not.toHaveBeenCalled();
+
+    const dialog = screen.getByTestId('self-upgrade-rollout-confirm');
+    fireEvent.click(
+      within(dialog).getByTestId('self-upgrade-rollout-confirm-apply'),
+    );
+    await waitFor(() =>
+      expect(selfUpgrade.rolloutAgents).toHaveBeenCalledWith({mode: 'apply'}),
+    );
+  });
+
   it('renders Helm upgrade guidance in Kubernetes mode and triggers outdated Agent rollout after confirm', async () => {
     selfUpgrade.getStatus.mockResolvedValue(
       stagedStatus({

@@ -62,6 +62,7 @@ var activeJobGuardStatuses = []JobStatus{
 	JobStatusCancelRequested,
 	JobStatusCancelling,
 	JobStatusDoingSavepoint,
+	JobStatusFailing,
 }
 
 func (r *Repository) ListActiveJobInstancesByTaskID(ctx context.Context, taskID uint, limit int) ([]*JobInstance, error) {

@@ -692,3 +692,22 @@ func TestSubmitGuardIgnoresActivePreviewRun(t *testing.T) {
 		t.Fatalf("expected active preview run not to block task submit, got %v", err)
 	}
 }
+
+func TestSubmitGuardBlocksFailingJob(t *testing.T) {
+	service, _, task := newOutcomeTestService(t, nil)
+	ctx := context.Background()
+
+	failingJob := &JobInstance{
+		TaskID:        task.ID,
+		RunType:       RunTypeRun,
+		PlatformJobID: "failing-active-1",
+		Status:        JobStatusFailing,
+		CreatedBy:     1,
+	}
+	if err := service.repo.CreateJobInstance(ctx, failingJob); err != nil {
+		t.Fatalf("create failing job: %v", err)
+	}
+	if err := service.guardTaskActiveJob(ctx, task.ID); !errors.Is(err, ErrTaskAlreadyRunning) {
+		t.Fatalf("expected ErrTaskAlreadyRunning while job is failing, got %v", err)
+	}
+}

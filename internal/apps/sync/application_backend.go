@@ -425,12 +425,17 @@ func (s *Service) submitApplicationTaskInstance(
 		retentionHours := 24
 		image := ""
 		hostID := uint(0)
+		workerCount := 0
 		if tplCfg != nil {
 			retentionHours = tplCfg.EphemeralRetentionHours
 			image = tplCfg.Image
 			hostID = tplCfg.HostID
+			workerCount = tplCfg.WorkerCount
 		} else if template.K8sHostID != nil {
 			hostID = *template.K8sHostID
+		}
+		if overrides != nil && overrides.WorkerCount != nil {
+			workerCount = *overrides.WorkerCount
 		}
 		if eph, regErr := s.appClusterProvider.RegisterEphemeralAppCluster(ctx, &clusterapp.RegisterEphemeralAppClusterRequest{
 			TemplateClusterID:       template.ID,
@@ -444,6 +449,7 @@ func (s *Service) submitApplicationTaskInstance(
 			MasterHTTPPort:          out.MasterHTTPPort,
 			JobMode:                 string(task.Mode),
 			EphemeralRetentionHours: retentionHours,
+			WorkerCount:             workerCount,
 		}); regErr == nil && eph != nil {
 			instance.SubmitSpec[submitSpecEphemeralClusterID] = eph.ID
 			_ = s.repo.UpdateJobStatus(ctx, instance.ID, []JobStatus{JobStatusPending, JobStatusRunning}, map[string]any{

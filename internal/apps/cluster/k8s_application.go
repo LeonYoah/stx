@@ -156,6 +156,7 @@ type K8sAppInstanceMeta struct {
 	SyncJobInstanceID       uint   `json:"sync_job_instance_id"`
 	FinishedAt              string `json:"finished_at,omitempty"`
 	EphemeralRetentionHours int    `json:"ephemeral_retention_hours,omitempty"`
+	WorkerCount             int    `json:"worker_count,omitempty"`
 }
 
 func (c *Cluster) K8sApplicationInstanceInfo() *K8sAppInstanceMeta {
@@ -1169,6 +1170,7 @@ type RegisterEphemeralAppClusterRequest struct {
 	MasterHTTPPort          int
 	JobMode                 string
 	EphemeralRetentionHours int
+	WorkerCount             int
 }
 
 func (s *Service) RegisterEphemeralAppCluster(ctx context.Context, req *RegisterEphemeralAppClusterRequest) (*Cluster, error) {
@@ -1189,6 +1191,7 @@ func (s *Service) RegisterEphemeralAppCluster(ctx context.Context, req *Register
 		TemplateID:              req.TemplateClusterID,
 		SyncJobInstanceID:       req.SyncJobInstanceID,
 		EphemeralRetentionHours: retention,
+		WorkerCount:             req.WorkerCount,
 	}
 	metaMap, err := structToJSONMap(meta)
 	if err != nil {
@@ -1284,6 +1287,7 @@ type K8sApplicationRunSummary struct {
 	MasterPodIP         string                      `json:"master_pod_ip,omitempty"`
 	RunningWorkers      int                         `json:"running_workers"`
 	TotalWorkers        int                         `json:"total_workers"`
+	ConfiguredWorkers   int                         `json:"configured_workers,omitempty"`
 	FailureReason       string                      `json:"failure_reason,omitempty"`
 	CreatedAt           time.Time                   `json:"created_at"`
 	FinishedAt          string                      `json:"finished_at,omitempty"`
@@ -1338,6 +1342,7 @@ func (s *Service) ListK8sApplications(ctx context.Context, templateID uint) ([]*
 		if meta != nil {
 			row.MasterPodName = meta.MasterPodName
 			row.MasterPodIP = meta.MasterPodIP
+			row.ConfiguredWorkers = meta.WorkerCount
 		}
 		if live, ok := liveByAppID[appID]; ok && live != nil {
 			row.K8sState = live.State

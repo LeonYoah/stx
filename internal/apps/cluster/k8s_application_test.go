@@ -1371,9 +1371,14 @@ func TestCleanupEphemeralAppClustersUsesParentTemplateLatestRetention(t *testing
 		Version:                 "3.1.1",
 		Image:                   "apache/seatunnel:3.1.1",
 		EphemeralRetentionHours: 24,
+		WorkerCount:             3,
 	})
 	if err != nil {
 		t.Fatalf("register ephemeral: %v", err)
+	}
+	runs, err := svc.ListK8sApplications(ctx, tplRes.Cluster.ID)
+	if err != nil || len(runs) != 1 || runs[0].ConfiguredWorkers != 3 {
+		t.Fatalf("expected configured_workers=3 in ListK8sApplications, err=%v runs=%+v", err, runs)
 	}
 	finishedAt := time.Now().UTC().Add(-18 * time.Hour)
 	if err := svc.UpdateEphemeralAppClusterStatus(ctx, inst.ID, ClusterStatusStopped, "ret-app-18h-master", "10.0.0.1", &finishedAt); err != nil {

@@ -1011,6 +1011,7 @@ export interface K8sAppRunInfo {
   master_pod_ip?: string;
   running_workers?: number;
   total_workers?: number;
+  configured_workers?: number;
   failure_reason?: string;
   created_at?: string;
   finished_at?: string;

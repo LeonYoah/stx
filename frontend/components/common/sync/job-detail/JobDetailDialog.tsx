@@ -253,6 +253,7 @@ export function JobDetailDialog({
 
   const displayStatus = getDisplayJobLifecycleStatus(job);
   const realtimeEntry = getRealtimeEntry(job);
+  const eventsSupported = realtimeEntry.supported || isK8sAppJob;
   const actions = getJobActionState(job, actionContext);
   const clusterId = getSyncJobClusterId(job);
   const engineJobId = String(job.engine_job_id || '').trim();
@@ -414,12 +415,12 @@ export function JobDetailDialog({
             <Tooltip>
               <TooltipTrigger asChild>
                 <span>
-                  <TabsTrigger value='events' disabled={!realtimeEntry.supported}>
+                  <TabsTrigger value='events' disabled={!eventsSupported}>
                     {t('tabs.events')}
                   </TabsTrigger>
                 </span>
               </TooltipTrigger>
-              {!realtimeEntry.supported ? <TooltipContent>{t('eventsUnsupported')}</TooltipContent> : null}
+              {!eventsSupported ? <TooltipContent>{t('eventsUnsupported')}</TooltipContent> : null}
             </Tooltip>
             {isK8sAppJob ? (
               <TabsTrigger
@@ -519,7 +520,7 @@ export function JobDetailDialog({
               {tab === 'logs' ? logsSlot : null}
             </TabsContent>
             <TabsContent value='events' className='mt-0! h-full min-h-0'>
-              <JobEventTimelineContent job={job} active={tab === 'events' && realtimeEntry.supported} />
+              <JobEventTimelineContent job={job} active={tab === 'events' && eventsSupported} />
             </TabsContent>
             {isK8sAppJob ? (
               <TabsContent

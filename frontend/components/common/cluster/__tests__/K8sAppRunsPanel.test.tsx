@@ -199,9 +199,24 @@ describe('ClusterService.listK8sApplications & K8sAppRunsPanel', () => {
     expect(screen.getByText('10.244.0.12')).toBeInTheDocument();
     expect(screen.getByText('2 / 2')).toBeInTheDocument();
     expect(screen.getByText('0 / 1')).toBeInTheDocument();
-    expect(screen.getAllByText('0 / 0')).toHaveLength(2);
+    expect(screen.queryByText('0 / 0')).not.toBeInTheDocument();
     expect(screen.getByText('2026-11-28T09:44:36Z')).toBeInTheDocument();
     expect(screen.getByText('2026-11-28T09:31:05Z')).toBeInTheDocument();
+  });
+
+  it('displays configured_workers for terminal runs when live workers are gone', async () => {
+    listK8sApplications.mockResolvedValueOnce([
+      {
+        ...canceledRunFromBackend,
+        running_workers: 0,
+        total_workers: 0,
+        configured_workers: 3,
+      },
+    ]);
+    renderPanel();
+
+    expect(await screen.findByText('3')).toBeInTheDocument();
+    expect(screen.queryByText('0 / 0')).not.toBeInTheDocument();
   });
 
   it('does not crash on empty objects or records with all optional fields undefined', async () => {

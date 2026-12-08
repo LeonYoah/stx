@@ -354,4 +354,41 @@ describe('K8sNodesPanel', () => {
     expect(panel.textContent).not.toContain('0%');
     expect(screen.queryByText(zhMessages.cluster.k8s.colCpu)).not.toBeInTheDocument();
   });
+
+  it('silently polls pod list every 10 seconds and clears timer on unmount', async () => {
+    vi.useFakeTimers();
+    try {
+      const cluster: ClusterInfo = {
+        id: 19,
+        name: 'k8s-poll',
+        cluster_code: 'k8s-poll',
+        description: '',
+        deployment_mode: DeploymentMode.SEPARATED,
+        infra_type: 'kubernetes_session',
+        version: '3.1.0',
+        status: ClusterStatus.RUNNING,
+        install_dir: '',
+        config: {},
+        node_count: 1,
+        online_nodes: 1,
+        created_at: '2026-11-28T00:00:00Z',
+        updated_at: '2026-11-28T00:00:00Z',
+      };
+
+      const {unmount} = render(
+        <NextIntlClientProvider locale='zh' messages={zhMessages}>
+          <K8sNodesPanel clusterId={cluster.id} cluster={cluster} />
+        </NextIntlClientProvider>,
+      );
+
+      expect(getK8sPods).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(10000);
+      expect(getK8sPods).toHaveBeenCalledTimes(2);
+      unmount();
+      await vi.advanceTimersByTimeAsync(20000);
+      expect(getK8sPods).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

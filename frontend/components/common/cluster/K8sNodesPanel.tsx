@@ -100,20 +100,34 @@ export function K8sNodesPanel({clusterId, cluster, readOnly = false, refreshTrig
   const expectedWorker = Number(k8sCfg['worker_replicas']) || 1;
   const expectedHybrid = Number(k8sCfg['hybrid_replicas']) || 1;
 
-  const loadPods = useCallback(async () => {
-    setLoading(true);
-    try {
-      const list = await services.cluster.getK8sPods(clusterId);
-      setPods(list);
-    } catch (e) {
-      toast.error((e as Error).message);
-    } finally {
-      setLoading(false);
-    }
-  }, [clusterId]);
+  const loadPods = useCallback(
+    async (options?: {silent?: boolean}) => {
+      const silent = options?.silent === true;
+      if (!silent) {
+        setLoading(true);
+      }
+      try {
+        const list = await services.cluster.getK8sPods(clusterId);
+        setPods(list);
+      } catch (e) {
+        if (!silent) {
+          toast.error((e as Error).message);
+        }
+      } finally {
+        if (!silent) {
+          setLoading(false);
+        }
+      }
+    },
+    [clusterId],
+  );
 
   useEffect(() => {
     void loadPods();
+    const timer = setInterval(() => {
+      void loadPods({silent: true});
+    }, 10000);
+    return () => clearInterval(timer);
   }, [loadPods]);
 
   const loadResources = useCallback(async () => {

@@ -3548,7 +3548,9 @@ const k8sResourceSummaryKey = "k8s_resource_summary"
 
 func (s *Service) RecordK8sAppResourcePeak(
 	ctx context.Context,
-	jobInstanceID uint,
+	templateClusterID uint,
+	namespace string,
+	applicationID string,
 	activePods int,
 	totalCPUCores float64,
 	totalMemoryBytes float64,
@@ -3556,11 +3558,12 @@ func (s *Service) RecordK8sAppResourcePeak(
 	oomKilled bool,
 	sampledAt time.Time,
 ) {
-	if s == nil || s.repo == nil || jobInstanceID == 0 {
+	appID := strings.TrimSpace(applicationID)
+	if s == nil || s.repo == nil || appID == "" || templateClusterID == 0 {
 		return
 	}
-	job, err := s.repo.GetJobInstanceByID(ctx, jobInstanceID)
-	if err != nil || job == nil {
+	job := s.findVerifiedK8sAppJob(ctx, templateClusterID, strings.TrimSpace(namespace), appID)
+	if job == nil {
 		return
 	}
 	if job.ResultPreview == nil {
@@ -3609,6 +3612,45 @@ func (s *Service) RecordK8sAppResourcePeak(
 	_ = s.repo.UpdateJobSyncMetadata(ctx, job.ID, map[string]any{
 		"result_preview": job.ResultPreview,
 	})
+}
+
+func (s *Service) findVerifiedK8sAppJob(ctx context.Context, templateClusterID uint, namespace, applicationID string) *JobInstance {
+	matches := func(job *JobInstance) bool {
+		if job == nil || job.SubmitSpec == nil {
+			return false
+		}
+		if stringValue(job.SubmitSpec, submitSpecAppBackendKey) != "kubernetes_application" {
+			return false
+		}
+		if strings.TrimSpace(stringValue(job.SubmitSpec, submitSpecAppIDKey)) != applicationID {
+			return false
+		}
+		specClusterID := uint(k8sSummaryInt(job.SubmitSpec, "cluster_id"))
+		if specClusterID != templateClusterID && job.ClusterID != templateClusterID {
+			return false
+		}
+		if namespace != "" {
+			if specNS := strings.TrimSpace(stringValue(job.SubmitSpec, submitSpecAppNamespaceKey)); specNS != "" && specNS != namespace {
+				return false
+			}
+		}
+		return true
+	}
+	if active, err := s.repo.ListNonTerminalJobInstances(ctx, 200); err == nil {
+		for _, job := range active {
+			if matches(job) {
+				return job
+			}
+		}
+	}
+	if recent, err := s.repo.ListRecentTerminalJobInstances(ctx, 100, time.Now().Add(-10*time.Minute)); err == nil {
+		for _, job := range recent {
+			if matches(job) {
+				return job
+			}
+		}
+	}
+	return nil
 }
 
 func k8sSummaryInt(m map[string]any, key string) int {

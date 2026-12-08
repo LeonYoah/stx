@@ -196,31 +196,31 @@ func TestK8sResourceCollectorWriteAppAggregatedAndActivePods(t *testing.T) {
 
 func TestK8sResourceCollectorRecordAppJobSamples(t *testing.T) {
 	collector := NewK8sResourceCollector(nil)
-	recorded := map[uint]K8sAppJobResourceSample{}
+	recorded := map[string]K8sAppJobResourceSample{}
 	collector.SetAppJobResourceRecorder(func(_ context.Context, sample K8sAppJobResourceSample) {
-		recorded[sample.JobInstanceID] = sample
+		recorded[sample.ApplicationID] = sample
 	})
 
 	result := &k8s.ResourceCollectionResult{
 		AppJobPods: []k8s.AppJobPodSummary{
-			{JobInstanceID: 101, ActivePods: 3, OOMKilled: false},
-			{JobInstanceID: 102, ActivePods: 1, OOMKilled: true},
+			{ApplicationID: "app-run-101", ActivePods: 3, OOMKilled: false},
+			{ApplicationID: "app-run-102", ActivePods: 1, OOMKilled: true},
 		},
 		Containers: []k8s.ContainerResourceUsage{
-			{PodName: "app-101-master-0", Role: "master", JobInstanceID: 101, CPUUsageCores: 0.4, MemoryWorkingSetByte: 500 << 20, MemoryLimitBytes: 1000 << 20},
-			{PodName: "app-101-worker-0", Role: "worker", JobInstanceID: 101, CPUUsageCores: 1.2, MemoryWorkingSetByte: 1800 << 20, MemoryLimitBytes: 2000 << 20},
+			{PodName: "app-101-master-0", Role: "master", ApplicationID: "app-run-101", CPUUsageCores: 0.4, MemoryWorkingSetByte: 500 << 20, MemoryLimitBytes: 1000 << 20},
+			{PodName: "app-101-worker-0", Role: "worker", ApplicationID: "app-run-101", CPUUsageCores: 1.2, MemoryWorkingSetByte: 1800 << 20, MemoryLimitBytes: 2000 << 20},
 		},
 	}
-	collector.recordAppJobSamples(context.Background(), result)
+	collector.recordAppJobSamples(context.Background(), 77, "st-apps", result)
 
-	s101, ok := recorded[101]
+	s101, ok := recorded["app-run-101"]
 	if !ok {
-		t.Fatalf("missing sample for job 101")
+		t.Fatalf("missing sample for app-run-101")
 	}
-	if s101.ActivePods != 3 || s101.TotalCPUCores != 1.6 || s101.MaxPodMemoryRatio != 90 || s101.OOMKilled {
+	if s101.TemplateClusterID != 77 || s101.Namespace != "st-apps" || s101.ActivePods != 3 || s101.TotalCPUCores != 1.6 || s101.MaxPodMemoryRatio != 90 || s101.OOMKilled {
 		t.Fatalf("unexpected sample 101 = %+v", s101)
 	}
-	s102, ok := recorded[102]
+	s102, ok := recorded["app-run-102"]
 	if !ok || !s102.OOMKilled || s102.ActivePods != 1 {
 		t.Fatalf("unexpected sample 102 = %+v", s102)
 	}

@@ -56,6 +56,7 @@ type ContainerResourceUsage struct {
 	Container            string  `json:"container"`
 	NodeName             string  `json:"node_name"`
 	Role                 string  `json:"role,omitempty"`
+	ApplicationID        string  `json:"application_id,omitempty"`
 	JobInstanceID        uint    `json:"job_instance_id,omitempty"`
 	OOMKilled            bool    `json:"oom_killed,omitempty"`
 	CPUUsageCores        float64 `json:"cpu_usage_cores"`
@@ -65,9 +66,10 @@ type ContainerResourceUsage struct {
 }
 
 type AppJobPodSummary struct {
-	JobInstanceID uint `json:"job_instance_id"`
-	ActivePods    int  `json:"active_pods"`
-	OOMKilled     bool `json:"oom_killed"`
+	ApplicationID string `json:"application_id,omitempty"`
+	JobInstanceID uint   `json:"job_instance_id,omitempty"`
+	ActivePods    int    `json:"active_pods"`
+	OOMKilled     bool   `json:"oom_killed"`
 }
 
 type NodeConditionInfo struct {
@@ -309,7 +311,7 @@ func (c *ResourceMetricsCollector) Collect(ctx context.Context, hostID uint, nam
 	}
 	podsByName := make(map[string]*corev1.Pod, len(podList.Items))
 	nodeSet := make(map[string]struct{})
-	appJobSummaryByID := make(map[uint]*AppJobPodSummary)
+	appJobSummaryByKey := make(map[string]*AppJobPodSummary)
 	for i := range podList.Items {
 		pod := &podList.Items[i]
 		podsByName[pod.Name] = pod
@@ -317,11 +319,20 @@ func (c *ResourceMetricsCollector) Collect(ctx context.Context, hostID uint, nam
 		if isRunning {
 			result.ActivePodCount++
 		}
-		if jobID := podJobInstanceID(pod); jobID > 0 {
-			entry, ok := appJobSummaryByID[jobID]
+		appID := podApplicationID(pod)
+		jobID := podJobInstanceID(pod)
+		if appID != "" || jobID > 0 {
+			key := appID
+			if key == "" {
+				key = "job:" + strconv.FormatUint(uint64(jobID), 10)
+			}
+			entry, ok := appJobSummaryByKey[key]
 			if !ok {
-				entry = &AppJobPodSummary{JobInstanceID: jobID}
-				appJobSummaryByID[jobID] = entry
+				entry = &AppJobPodSummary{ApplicationID: appID, JobInstanceID: jobID}
+				appJobSummaryByKey[key] = entry
+			}
+			if entry.JobInstanceID == 0 && jobID > 0 {
+				entry.JobInstanceID = jobID
 			}
 			if isRunning {
 				entry.ActivePods++
@@ -334,9 +345,9 @@ func (c *ResourceMetricsCollector) Collect(ctx context.Context, hostID uint, nam
 			nodeSet[node] = struct{}{}
 		}
 	}
-	if len(appJobSummaryByID) > 0 {
-		result.AppJobPods = make([]AppJobPodSummary, 0, len(appJobSummaryByID))
-		for _, entry := range appJobSummaryByID {
+	if len(appJobSummaryByKey) > 0 {
+		result.AppJobPods = make([]AppJobPodSummary, 0, len(appJobSummaryByKey))
+		for _, entry := range appJobSummaryByKey {
 			result.AppJobPods = append(result.AppJobPods, *entry)
 		}
 	}
@@ -379,6 +390,7 @@ func (c *ResourceMetricsCollector) collectL1(ctx context.Context, hostID uint, c
 		limitsByContainer := containerLimits(pod)
 		nodeName := strings.TrimSpace(pod.Spec.NodeName)
 		role := podRoleLabel(pod)
+		appID := podApplicationID(pod)
 		jobInstanceID := podJobInstanceID(pod)
 		oomByContainer := containerOOMKilledMap(pod)
 		for _, usage := range item.Containers {
@@ -389,6 +401,7 @@ func (c *ResourceMetricsCollector) collectL1(ctx context.Context, hostID uint, c
 				Container:            usage.Name,
 				NodeName:             nodeName,
 				Role:                 role,
+				ApplicationID:        appID,
 				JobInstanceID:        jobInstanceID,
 				OOMKilled:            oomByContainer[usage.Name],
 				CPUUsageCores:        quantityToCores(usage.Usage.Cpu()),
@@ -413,6 +426,13 @@ func podRoleLabel(pod *corev1.Pod) string {
 		return role
 	}
 	return strings.TrimSpace(pod.Labels[LabelComponentKey])
+}
+
+func podApplicationID(pod *corev1.Pod) string {
+	if pod == nil || len(pod.Labels) == 0 {
+		return ""
+	}
+	return strings.TrimSpace(pod.Labels[AppLabelApplicationID])
 }
 
 func podJobInstanceID(pod *corev1.Pod) uint {

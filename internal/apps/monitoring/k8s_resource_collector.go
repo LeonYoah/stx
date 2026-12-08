@@ -62,7 +62,10 @@ type K8sResourceSnapshot struct {
 }
 
 type K8sAppJobResourceSample struct {
-	JobInstanceID     uint      `json:"job_instance_id"`
+	TemplateClusterID uint      `json:"template_cluster_id"`
+	Namespace         string    `json:"namespace"`
+	ApplicationID     string    `json:"application_id"`
+	JobInstanceID     uint      `json:"job_instance_id,omitempty"`
 	ActivePods        int       `json:"active_pods"`
 	TotalCPUCores     float64   `json:"total_cpu_cores"`
 	TotalMemoryBytes  float64   `json:"total_memory_bytes"`
@@ -247,7 +250,7 @@ func (c *K8sResourceCollector) collectOneApplication(ctx context.Context, rc *k8
 	snapshot.Result = result
 	c.storeSnapshot(snapshot)
 	c.writeAppAggregatedSamples(ctx, item, appCfg.HostID, appCfg.Namespace, result)
-	c.recordAppJobSamples(ctx, result)
+	c.recordAppJobSamples(ctx, item.ID, appCfg.Namespace, result)
 }
 
 func (c *K8sResourceCollector) SnapshotOrCollectLive(ctx context.Context, clusterID uint) *K8sResourceSnapshot {
@@ -283,29 +286,40 @@ func (c *K8sResourceCollector) SnapshotOrCollectLive(ctx context.Context, cluste
 		return snapshot
 	}
 	snapshot.Result = result
-	c.recordAppJobSamples(ctx, result)
+	c.recordAppJobSamples(ctx, meta.TemplateID, meta.Namespace, result)
 	return snapshot
 }
 
-func (c *K8sResourceCollector) recordAppJobSamples(ctx context.Context, result *k8s.ResourceCollectionResult) {
+func (c *K8sResourceCollector) recordAppJobSamples(ctx context.Context, templateClusterID uint, namespace string, result *k8s.ResourceCollectionResult) {
 	if c == nil || c.appJobRecorder == nil || result == nil {
 		return
 	}
 	now := time.Now().UTC()
-	byJob := make(map[uint]*K8sAppJobResourceSample)
-	ensure := func(jobID uint) *K8sAppJobResourceSample {
-		entry, ok := byJob[jobID]
+	ns := strings.TrimSpace(namespace)
+	byApp := make(map[string]*K8sAppJobResourceSample)
+	ensure := func(appID string, jobID uint) *K8sAppJobResourceSample {
+		entry, ok := byApp[appID]
 		if !ok {
-			entry = &K8sAppJobResourceSample{JobInstanceID: jobID, SampledAt: now}
-			byJob[jobID] = entry
+			entry = &K8sAppJobResourceSample{
+				TemplateClusterID: templateClusterID,
+				Namespace:         ns,
+				ApplicationID:     appID,
+				JobInstanceID:     jobID,
+				SampledAt:         now,
+			}
+			byApp[appID] = entry
+		}
+		if entry.JobInstanceID == 0 && jobID > 0 {
+			entry.JobInstanceID = jobID
 		}
 		return entry
 	}
 	for _, podSummary := range result.AppJobPods {
-		if podSummary.JobInstanceID == 0 {
+		appID := strings.TrimSpace(podSummary.ApplicationID)
+		if appID == "" {
 			continue
 		}
-		entry := ensure(podSummary.JobInstanceID)
+		entry := ensure(appID, podSummary.JobInstanceID)
 		if podSummary.ActivePods > entry.ActivePods {
 			entry.ActivePods = podSummary.ActivePods
 		}
@@ -314,38 +328,39 @@ func (c *K8sResourceCollector) recordAppJobSamples(ctx context.Context, result *
 		}
 	}
 	type podMemAgg struct {
-		jobID   uint
+		appID   string
 		working float64
 		limit   float64
 	}
 	podMem := make(map[string]*podMemAgg)
-	podsByJob := make(map[uint]map[string]struct{})
+	podsByApp := make(map[string]map[string]struct{})
 	for _, container := range result.Containers {
-		if container.JobInstanceID == 0 {
+		appID := strings.TrimSpace(container.ApplicationID)
+		if appID == "" {
 			continue
 		}
-		entry := ensure(container.JobInstanceID)
+		entry := ensure(appID, container.JobInstanceID)
 		entry.TotalCPUCores += container.CPUUsageCores
 		entry.TotalMemoryBytes += container.MemoryWorkingSetByte
 		if container.OOMKilled {
 			entry.OOMKilled = true
 		}
 		if podName := strings.TrimSpace(container.PodName); podName != "" {
-			if podsByJob[container.JobInstanceID] == nil {
-				podsByJob[container.JobInstanceID] = make(map[string]struct{})
+			if podsByApp[appID] == nil {
+				podsByApp[appID] = make(map[string]struct{})
 			}
-			podsByJob[container.JobInstanceID][podName] = struct{}{}
+			podsByApp[appID][podName] = struct{}{}
 			pm, ok := podMem[podName]
 			if !ok {
-				pm = &podMemAgg{jobID: container.JobInstanceID}
+				pm = &podMemAgg{appID: appID}
 				podMem[podName] = pm
 			}
 			pm.working += container.MemoryWorkingSetByte
 			pm.limit += container.MemoryLimitBytes
 		}
 	}
-	for jobID, podSet := range podsByJob {
-		if entry := byJob[jobID]; entry != nil && entry.ActivePods < len(podSet) {
+	for appID, podSet := range podsByApp {
+		if entry := byApp[appID]; entry != nil && entry.ActivePods < len(podSet) {
 			entry.ActivePods = len(podSet)
 		}
 	}
@@ -354,11 +369,11 @@ func (c *K8sResourceCollector) recordAppJobSamples(ctx context.Context, result *
 			continue
 		}
 		ratio := (pm.working / pm.limit) * 100
-		if entry := byJob[pm.jobID]; entry != nil && ratio > entry.MaxPodMemoryRatio {
+		if entry := byApp[pm.appID]; entry != nil && ratio > entry.MaxPodMemoryRatio {
 			entry.MaxPodMemoryRatio = ratio
 		}
 	}
-	for _, sample := range byJob {
+	for _, sample := range byApp {
 		c.appJobRecorder(ctx, *sample)
 	}
 }

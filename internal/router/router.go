@@ -856,7 +856,9 @@ func Serve() {
 			k8sResourceCollector.SetAppJobResourceRecorder(func(recCtx context.Context, sample monitoringapp.K8sAppJobResourceSample) {
 				syncService.RecordK8sAppResourcePeak(
 					recCtx,
-					sample.JobInstanceID,
+					sample.TemplateClusterID,
+					sample.Namespace,
+					sample.ApplicationID,
 					sample.ActivePods,
 					sample.TotalCPUCores,
 					sample.TotalMemoryBytes,

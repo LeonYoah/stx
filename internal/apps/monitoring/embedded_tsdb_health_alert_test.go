@@ -88,6 +88,19 @@ func TestEvaluateEmbeddedTSDBHealth_FiresWithErrorAndRecovers(t *testing.T) {
 		t.Fatalf("expected stored firing embedded TSDB alert with startup error, err=%v stored=%+v", err, stored)
 	}
 
+	later := now.Add(2 * time.Hour)
+	if err := svc.evaluateEmbeddedTSDBHealth(ctx, later); err != nil {
+		t.Fatalf("evaluateEmbeddedTSDBHealth heartbeat refresh: %v", err)
+	}
+	refreshed, err := repo.GetRemoteAlertByFingerprintAndStartsAt(ctx, unresolved[0].Fingerprint, unresolved[0].StartsAt)
+	if err != nil || refreshed == nil || !refreshed.LastReceivedAt.Equal(later) {
+		t.Fatalf("expected LastReceivedAt refreshed on prolonged outage, err=%v refreshed=%+v", err, refreshed)
+	}
+	lifecycle, _ := resolveRemoteLifecycleStatus(refreshed.Status, refreshed.EndsAt, refreshed.LastReceivedAt, later.Add(10*time.Minute))
+	if lifecycle != AlertLifecycleStatusFiring {
+		t.Fatalf("expected firing lifecycle after prolonged outage heartbeat, got %s", lifecycle)
+	}
+
 	if err := embedts.Start(ctx, embedts.Options{Dir: t.TempDir()}); err != nil {
 		t.Fatalf("embedts.Start valid dir: %v", err)
 	}

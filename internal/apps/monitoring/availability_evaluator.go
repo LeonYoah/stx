@@ -586,14 +586,25 @@ func (s *Service) evaluateEmbeddedTSDBHealth(ctx context.Context, now time.Time)
 
 	storageDir := strings.TrimSpace(config.Config.Observability.Storage.Dir)
 	if !embedts.Ready() {
-		if active != nil {
-			return nil
-		}
 		reason := strings.TrimSpace(embedts.LastError())
 		if reason == "" {
 			reason = "embedded monitoring storage is not running (open failed or lock conflict)"
 		}
 		summary := "STX embedded TSDB unavailable: " + reason
+		nowUTC := now.UTC()
+		if active != nil {
+			fullRecord, err := s.repo.GetRemoteAlertByFingerprintAndStartsAt(ctx, active.Fingerprint, active.StartsAt)
+			if err != nil {
+				return err
+			}
+			if fullRecord != nil {
+				refreshed := *fullRecord
+				refreshed.Summary = summary
+				refreshed.Description = reason
+				refreshed.LastReceivedAt = nowUTC
+				return s.ingestRemoteAlertRecord(ctx, &refreshed)
+			}
+		}
 		labelsJSON, _ := json.Marshal(map[string]string{
 			"alertname":    embeddedTSDBAlertRuleKey,
 			"rule_key":     embeddedTSDBAlertRuleKey,
@@ -607,7 +618,6 @@ func (s *Service) evaluateEmbeddedTSDBHealth(ctx context.Context, now time.Time)
 			"summary":     summary,
 			"description": reason,
 		})
-		nowUTC := now.UTC()
 		record := &RemoteAlertRecord{
 			Fingerprint:     embeddedTSDBAlertFingerprint,
 			StartsAt:        nowUTC.Unix(),

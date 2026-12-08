@@ -15,7 +15,7 @@
  * limitations under the License.
  */
 
-import {render, screen} from '@testing-library/react';
+import {fireEvent, render, screen} from '@testing-library/react';
 import {NextIntlClientProvider} from 'next-intl';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import zh from '@/lib/i18n/locales/zh.json';
@@ -170,5 +170,63 @@ describe('PlatformTab', () => {
     expect(
       await screen.findByText('加载平台监控数据失败'),
     ).toBeTruthy();
+  });
+
+  it('renders db pool rows, slow-sql disclosure and expands details on click', async () => {
+    mock.getPlatformSnapshotSafe.mockResolvedValue({
+      success: true,
+      data: snapshot({
+        server: {
+          ...snapshot().server,
+          db_p95_seconds: 0.012,
+          db_slow_queries_1h: 2,
+          db_errors_1h: 1,
+          db_wait_duration_rate: 0.004,
+          db_slow_threshold_ms: 200,
+          db_pools: [
+            {name: 'write', open: 1, in_use: 1, wait_count_rate: 0, wait_duration_rate: 0},
+            {name: 'read', open: 8, in_use: 3, wait_count_rate: 0.1, wait_duration_rate: 0.002},
+          ],
+        },
+        recent_slow_sql: [
+          {
+            timestamp: '2025-01-01T12:00:00+08:00',
+            elapsed_ms: 350,
+            rows: 12,
+            op: 'select',
+            sql: 'select * from sync_jobs',
+          },
+        ],
+        slow_routes: [
+          {method: 'GET', route: '/api/v1/sync/jobs', p95_seconds: 0.8},
+        ],
+        error_routes: [
+          {method: 'POST', route: '/api/v1/clusters', error_rate: 0.5},
+        ],
+      } as unknown as PlatformSnapshotData),
+    });
+    renderTab();
+
+    expect(await screen.findByText('DB 查询 P95')).toBeTruthy();
+    expect(screen.getByText('慢 SQL (1h)')).toBeTruthy();
+    expect(screen.getByText('写连接池')).toBeTruthy();
+    expect(screen.getByText('读连接池')).toBeTruthy();
+    expect(screen.getByText('3/8')).toBeTruthy();
+
+    expect(screen.queryByText('select * from sync_jobs')).toBeNull();
+    fireEvent.click(screen.getByText('慢 SQL 与慢接口'));
+    expect(await screen.findByText('select * from sync_jobs')).toBeTruthy();
+    expect(screen.getByText('350ms')).toBeTruthy();
+    expect(screen.getByText(/\/api\/v1\/sync\/jobs/)).toBeTruthy();
+    expect(screen.getByText(/\/api\/v1\/clusters/)).toBeTruthy();
+  });
+
+  it('collapses to the no-slow-sql line when nothing is slow', async () => {
+    mock.getPlatformSnapshotSafe.mockResolvedValue({
+      success: true,
+      data: snapshot(),
+    });
+    renderTab();
+    expect(await screen.findByText('近 1 小时无慢 SQL')).toBeTruthy();
   });
 });

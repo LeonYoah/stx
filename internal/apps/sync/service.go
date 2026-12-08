@@ -32,6 +32,7 @@ import (
 	"strconv"
 	"strings"
 	gosync "sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/LeonYoah/stx/internal/apps/audit"
@@ -41,6 +42,7 @@ import (
 	"github.com/LeonYoah/stx/internal/db"
 	"github.com/LeonYoah/stx/internal/logger"
 	"github.com/LeonYoah/stx/internal/pkg/k8s"
+	"github.com/LeonYoah/stx/internal/pkg/selfmetrics"
 	"github.com/LeonYoah/stx/internal/pkg/locale"
 	"github.com/LeonYoah/stx/internal/pkg/schedulex"
 	"github.com/LeonYoah/stx/internal/pkg/syncalert"
@@ -97,6 +99,40 @@ type Service struct {
 	activeJobs          activeJobSnapshotState
 	appJobFailureHookMu gosync.RWMutex
 	appJobFailureHook   AppJobFailureHook
+
+	selfMetrics atomic.Pointer[selfmetrics.Metrics]
+}
+
+func (s *Service) SetSelfMetrics(m *selfmetrics.Metrics) {
+	if s == nil {
+		return
+	}
+	s.selfMetrics.Store(m)
+}
+
+func (s *Service) selfMetricsOrNil() *selfmetrics.Metrics {
+	if s == nil {
+		return nil
+	}
+	return s.selfMetrics.Load()
+}
+
+func (s *Service) observeReconcilerRound(d time.Duration) {
+	if m := s.selfMetricsOrNil(); m != nil {
+		m.RecordReconcilerRound(d)
+	}
+}
+
+func (s *Service) observeReconcilerError() {
+	if m := s.selfMetricsOrNil(); m != nil {
+		m.RecordReconcilerError()
+	}
+}
+
+func (s *Service) observeReconcilerBackoffDelta(delta int) {
+	if m := s.selfMetricsOrNil(); m != nil {
+		m.AddReconcilerBackoffClusters(delta)
+	}
 }
 
 type AppJobFailureHook func(ctx context.Context, templateClusterID uint, ephemeralClusterID uint, jobID uint, applicationID string)

@@ -934,9 +934,14 @@ func (s *Service) buildRemoteAlertInstances(ctx context.Context, filter *AlertIn
 			alertNameEN = strings.TrimSpace(def.NameEN)
 		}
 
+		instanceSourceType := AlertSourceTypeMetric
+		if isPlatformScopedRemoteAlert(row) {
+			instanceSourceType = AlertSourceTypePlatformHealth
+		}
+
 		item := &AlertInstance{
 			AlertID:         sourceKey,
-			SourceType:      AlertSourceTypeMetric,
+			SourceType:      instanceSourceType,
 			ClusterID:       strings.TrimSpace(row.ClusterID),
 			ClusterName:     strings.TrimSpace(row.ClusterName),
 			Severity:        AlertSeverity(strings.TrimSpace(row.Severity)),
@@ -1082,7 +1087,11 @@ var legacyAlertNameRuleKeys = map[string]string{
 }
 
 func remoteRecordRuleKey(record *RemoteAlertRecord) string {
-	return strings.TrimSpace(parseRemoteAlertLabels(record)["template_key"])
+	labels := parseRemoteAlertLabels(record)
+	if key := strings.TrimSpace(labels["rule_key"]); key != "" {
+		return key
+	}
+	return strings.TrimSpace(labels["template_key"])
 }
 
 func parseAlertSourceKey(sourceKey string) (*parsedAlertSourceKey, error) {

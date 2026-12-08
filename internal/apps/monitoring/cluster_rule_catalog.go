@@ -492,5 +492,5 @@ func lookupClusterRuleDefinition(ruleKey string) *ClusterRuleDefinition {
 			return def
 		}
 	}
-	return nil
+	return lookupPlatformRuleDefinition(key)
 }

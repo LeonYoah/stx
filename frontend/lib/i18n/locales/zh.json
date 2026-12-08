@@ -565,6 +565,7 @@
           "legendEmptySelection": "请至少选择一条曲线",
           "nodeFilter": "筛选节点",
           "allNodes": "全部节点 ({count})",
+          "clusterScope": "集群级",
           "time": "时间",
           "groups": {
             "jvm": "JVM 内存",

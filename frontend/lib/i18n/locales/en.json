@@ -565,6 +565,7 @@
           "legendEmptySelection": "Choose a series to show",
           "nodeFilter": "Filter node",
           "allNodes": "All nodes ({count})",
+          "clusterScope": "Cluster-wide",
           "time": "Time",
           "groups": {
             "jvm": "JVM memory",

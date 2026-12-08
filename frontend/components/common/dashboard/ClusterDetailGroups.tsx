@@ -271,8 +271,16 @@ export function ClusterDetailGroups({
     t.has(`panels.${item.key}`) ? t(`panels.${item.key}`) : item.key;
 
   const storeBars = useMemo(() => {
-    const owned = panelsByKey.get('store_owned')?.series ?? [];
-    const backup = panelsByKey.get('store_backup')?.series ?? [];
+    const owned = (panelsByKey.get('store_owned')?.series ?? []).filter(
+      (entry) =>
+        effectiveInstance === ALL_INSTANCES ||
+        entry.instance === effectiveInstance,
+    );
+    const backup = (panelsByKey.get('store_backup')?.series ?? []).filter(
+      (entry) =>
+        effectiveInstance === ALL_INSTANCES ||
+        entry.instance === effectiveInstance,
+    );
     const singleNode = new Set(owned.map((entry) => entry.instance)).size <= 1;
     const categories: string[] = [];
     const ownedValues: number[] = [];
@@ -292,7 +300,7 @@ export function ClusterDetailGroups({
       );
     }
     return {categories, ownedValues, backupValues};
-  }, [panelsByKey]);
+  }, [panelsByKey, effectiveInstance]);
 
   const metricRows = useMemo(() => {
     const build = (key: string, preferred: string[]) => {
@@ -310,6 +318,12 @@ export function ClusterDetailGroups({
         {value: number; peak: number; points: [number, number][]}
       >();
       for (const entry of item.series) {
+        if (
+          effectiveInstance !== ALL_INSTANCES &&
+          entry.instance !== effectiveInstance
+        ) {
+          continue;
+        }
         if (!preferred.includes(entry.label)) {
           continue;
         }
@@ -339,7 +353,7 @@ export function ClusterDetailGroups({
       deadlocked: build('deadlocked', ['deadlocked', 'monitor']),
       reject: build('reject', ['reject']),
     };
-  }, [panelsByKey]);
+  }, [panelsByKey, effectiveInstance]);
 
   const partitionDonut = useMemo(() => {
     const item = panelsByKey.get('partitions');
@@ -373,6 +387,12 @@ export function ClusterDetailGroups({
     const open = new Map<string, number>();
     const max = new Map<string, number>();
     for (const entry of item.series) {
+      if (
+        effectiveInstance !== ALL_INSTANCES &&
+        entry.instance !== effectiveInstance
+      ) {
+        continue;
+      }
       if (entry.label === 'open') {
         open.set(entry.instance, latestValue(entry.points));
       } else if (entry.label === 'max') {
@@ -388,7 +408,7 @@ export function ClusterDetailGroups({
         percent: maxFd > 0 ? (openFd / maxFd) * 100 : 0,
       };
     }).sort((a, b) => b.percent - a.percent);
-  }, [panelsByKey]);
+  }, [panelsByKey, effectiveInstance]);
 
   const eventSummary = useMemo(() => {
     const raw = data?.events ?? [];
@@ -723,8 +743,14 @@ export function ClusterDetailGroups({
             if (key === 'partitions') {
               return (
                 <div key={key} {...props}>
-                  <div className='mb-2 flex items-baseline gap-2'>
+                  <div className='mb-2 flex items-center gap-2'>
                     <h4 className='text-xs font-medium'>{title}</h4>
+                    <SoftChip
+                      tone='muted'
+                      className='px-1.5 py-0 text-[10px] font-medium'
+                    >
+                      {t('clusterScope')}
+                    </SoftChip>
                   </div>
                   <DonutChart
                     key='body'
@@ -828,11 +854,19 @@ export function ClusterDetailGroups({
             const chart = charts.get(item.key);
             return (
               <div key={key} {...props}>
-                <div className='mb-2 flex items-baseline gap-2'>
+                <div className='mb-2 flex items-center gap-2'>
                   <h4 className='text-xs font-medium'>{title}</h4>
                   <span className='text-[11px] text-muted-foreground'>
                     {t.has(`units.${item.unit}`) ? t(`units.${item.unit}`) : ''}
                   </span>
+                  {key === 'members' ? (
+                    <SoftChip
+                      tone='muted'
+                      className='px-1.5 py-0 text-[10px] font-medium'
+                    >
+                      {t('clusterScope')}
+                    </SoftChip>
+                  ) : null}
                 </div>
                 <LineChart
                   label={title}

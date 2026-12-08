@@ -3622,8 +3622,9 @@ func (s *Service) RecordK8sAppResourcePeak(
 	if len(samples) > 0 {
 		lastTS, _ = samples[len(samples)-1]["ts"].(string)
 	}
+	hasUsageMetrics := totalCPUCores > 0 || totalMemoryBytes > 0
 	sampleAdded := false
-	if tsStr != lastTS {
+	if hasUsageMetrics && tsStr != lastTS {
 		point := map[string]any{
 			"ts":                   tsStr,
 			"active_pods":          activePods,

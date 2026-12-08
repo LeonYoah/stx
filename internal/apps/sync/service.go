@@ -3644,15 +3644,8 @@ func (s *Service) findVerifiedK8sAppJob(ctx context.Context, templateClusterID u
 		}
 		return true
 	}
-	if active, err := s.repo.ListNonTerminalJobInstances(ctx, 200); err == nil {
-		for _, job := range active {
-			if matches(job) {
-				return job
-			}
-		}
-	}
-	if recent, err := s.repo.ListRecentTerminalJobInstances(ctx, 100, time.Now().Add(-10*time.Minute)); err == nil {
-		for _, job := range recent {
+	if candidates, err := s.repo.FindJobInstancesBySubmitSpecSubstring(ctx, applicationID, 20); err == nil {
+		for _, job := range candidates {
 			if matches(job) {
 				return job
 			}

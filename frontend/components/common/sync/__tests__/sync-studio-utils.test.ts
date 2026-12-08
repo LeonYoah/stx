@@ -28,6 +28,8 @@ import {
   clampStudioConsoleHeight,
   clampStudioLeftWidth,
   DEFAULT_STUDIO_LAYOUT_PREFS,
+  getJobStatusLabel,
+  isJobLifecycleActive,
   formatRateDisplay,
   isZeroMetricValue,
   detectVariables,
@@ -1735,5 +1737,15 @@ describe('nextJobLogTailLines', () => {
     expect(nextJobLogTailLines(2000)).toBe(5000);
     expect(nextJobLogTailLines(5000)).toBe(10000);
     expect(nextJobLogTailLines(10000)).toBeNull();
+  });
+});
+
+describe('K8s deploying lifecycle status', () => {
+  it('treats deploying and initializing as active lifecycle statuses', () => {
+    expect(isJobLifecycleActive('deploying')).toBe(true);
+    expect(isJobLifecycleActive('DEPLOYING')).toBe(true);
+    expect(isJobLifecycleActive('initializing')).toBe(true);
+    expect(getJobStatusLabel('deploying')).toBe('Deploying');
+    expect(getJobStatusLabel('initializing')).toBe('Initializing');
   });
 });

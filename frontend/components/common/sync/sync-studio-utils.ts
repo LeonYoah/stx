@@ -2955,6 +2955,8 @@ export function getJobStatusBadgeClass(status: string): string {
     case 'PENDING':
     case 'CREATED':
     case 'SCHEDULED':
+    case 'DEPLOYING':
+    case 'INITIALIZING':
     case 'STARTING':
     case 'SUBMITTED':
     case 'RECONCILING':
@@ -2993,6 +2995,10 @@ export function getJobStatusLabel(status: string): string {
       return 'Created';
     case 'SCHEDULED':
       return 'Scheduled';
+    case 'DEPLOYING':
+      return 'Deploying';
+    case 'INITIALIZING':
+      return 'Initializing';
     case 'STARTING':
       return 'Starting';
     case 'SUBMITTED':
@@ -3135,6 +3141,8 @@ export function isJobLifecycleActive(
     case 'PENDING':
     case 'CREATED':
     case 'SCHEDULED':
+    case 'DEPLOYING':
+    case 'INITIALIZING':
     case 'STARTING':
     case 'SUBMITTED':
     case 'RECONCILING':

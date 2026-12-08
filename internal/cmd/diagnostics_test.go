@@ -658,3 +658,55 @@ func TestDiagnosticHeapSummaryParsesHotSpotHeapFlags(t *testing.T) {
 		t.Fatalf("unexpected heap summary: %q", got)
 	}
 }
+
+func TestDiagnosticsAutoPolicyUpdatePreservesExistingTaskOptions(t *testing.T) {
+	var putBody map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		switch {
+		case request.URL.Path == "/api/v1/capabilities":
+			writeDiagnosticsCapability(t, writer, "diagnostics.auto-policy.update", "normal")
+		case request.Method == http.MethodGet && request.URL.Path == "/api/v1/diagnostics/auto-policies/18":
+			_ = json.NewEncoder(writer).Encode(map[string]any{
+				"data": map[string]any{
+					"id": 18,
+					"task_options": map[string]any{
+						"selected_resources": []string{"thread_cpu", "gc_stat"},
+						"jvm_dump_min_free_mb": 4096,
+						"resource_params": map[string]any{
+							"duration_seconds": 5,
+							"top":              30,
+							"with_thread_dump": true,
+						},
+					},
+				},
+			})
+		case request.Method == http.MethodPut && request.URL.Path == "/api/v1/diagnostics/auto-policies/18":
+			if err := json.NewDecoder(request.Body).Decode(&putBody); err != nil {
+				t.Fatalf("decode put body: %v", err)
+			}
+			_ = json.NewEncoder(writer).Encode(map[string]any{"data": map[string]any{"id": 18}})
+		default:
+			t.Fatalf("unexpected request: %s %s", request.Method, request.URL.Path)
+		}
+	}))
+	defer server.Close()
+
+	store := newExecutionTestStore(t, server.URL, "test-token")
+	_, stderr, exitCode := runDiagnosticsCommand(t, store, "diagnostics", "auto-policy", "update", "18", "--sort-by", "cpu_time", "--with-thread-dump=false", "--confirm")
+	if exitCode != int(clioutput.ExitSuccess) {
+		t.Fatalf("auto-policy update failed: code=%d stderr=%s", exitCode, stderr)
+	}
+	taskOptions, ok := putBody["task_options"].(map[string]any)
+	if !ok {
+		t.Fatalf("expected task_options in PUT body, got %#v", putBody)
+	}
+	selected, ok := taskOptions["selected_resources"].([]any)
+	if !ok || len(selected) != 2 || selected[0] != "thread_cpu" || selected[1] != "gc_stat" {
+		t.Fatalf("expected existing selected_resources to be preserved, got %#v", taskOptions["selected_resources"])
+	}
+	params, ok := taskOptions["resource_params"].(map[string]any)
+	if !ok || params["sort_by"] != "cpu_time" || params["duration_seconds"] != float64(5) || params["with_thread_dump"] != false {
+		t.Fatalf("expected merged resource_params with explicit false override, got %#v", taskOptions["resource_params"])
+	}
+}

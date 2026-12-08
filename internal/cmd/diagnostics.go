@@ -257,11 +257,34 @@ func newDiagnosticsAutoPolicyUpdateCommand(storeProvider authStoreProvider) *cob
 			if command.Flags().Changed("auto-start-task") {
 				body["auto_start_task"] = autoStartTask
 			}
-			mergeAutoPolicyTaskOptions(command, body, resources, jvmDumpMinFreeMB, resourceParams)
-			if len(body) == 0 {
+			needsExistingTaskOptions := requestFile == "" && (command.Flags().Changed("jvm-dump-min-free-mb") || diagnosticsResourceParamFlagsChanged(command))
+			if !needsExistingTaskOptions {
+				mergeAutoPolicyTaskOptions(command, body, resources, jvmDumpMinFreeMB, resourceParams)
+			}
+			if len(body) == 0 && !needsExistingTaskOptions {
 				return clioutput.NewError(clioutput.CodeUsage, "provide at least one update flag or --request-file", clioutput.ExitUsage, false)
 			}
 			path := "/api/v1/diagnostics/auto-policies/" + url.PathEscape(args[0])
+			if needsExistingTaskOptions {
+				client, headers, err := prepareSecureWrite(command, storeProvider, "diagnostics.auto-policy.update", &options, diagnosticsWriteImpact("diagnostics.auto-policy.update"))
+				if err != nil {
+					return err
+				}
+				var existing map[string]any
+				if _, err := client.RequestWithHeaders(command.Context(), http.MethodGet, path, nil, nil, &existing); err != nil {
+					return handleSecureWriteError(command, "diagnostics.auto-policy.update", err)
+				}
+				if existingOptions, ok := existing["task_options"].(map[string]any); ok {
+					body["task_options"] = existingOptions
+				}
+				mergeAutoPolicyTaskOptions(command, body, resources, jvmDumpMinFreeMB, resourceParams)
+				var data any
+				requestID, err := client.RequestWithHeaders(command.Context(), http.MethodPut, path, body, headers, &data)
+				if err != nil {
+					return handleSecureWriteError(command, "diagnostics.auto-policy.update", err)
+				}
+				return renderWriteResult(command, "diagnostics.auto-policy.update", requestID, data, diagnosticsAutoPolicyNextCommand(data))
+			}
 			return executeDiagnosticsWrite(command, storeProvider, "diagnostics.auto-policy.update", &options, http.MethodPut, path, body, diagnosticsAutoPolicyNextCommand)
 		},
 	}

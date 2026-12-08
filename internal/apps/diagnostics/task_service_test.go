@@ -389,31 +389,3 @@ func TestBuildDiagnosticLogCandidatesPrefersNodeScopedEvents(t *testing.T) {
 		}
 	}
 }
-
-func TestMergeAutoPolicyTaskOptionsPatchPreservesExistingSelection(t *testing.T) {
-	base := DiagnosticTaskOptions{
-		SelectedResources: []DiagnosticResourceCode{DiagnosticResourceThreadCPU, DiagnosticResourceGCStat},
-		JVMDumpMinFreeMB:  4096,
-		ResourceParams: DiagnosticResourceParams{
-			DurationSeconds: 5,
-			Top:             30,
-			IntervalMS:      1000,
-			Count:           5,
-		},
-	}
-	patch := DiagnosticTaskOptions{
-		ResourceParams: DiagnosticResourceParams{
-			SortBy: "cpu_time",
-		},
-	}
-	merged := mergeAutoPolicyTaskOptionsPatch(base, patch)
-	if len(merged.SelectedResources) != 2 || merged.SelectedResources[0] != DiagnosticResourceThreadCPU || merged.SelectedResources[1] != DiagnosticResourceGCStat {
-		t.Fatalf("existing selected_resources must be preserved: %#v", merged.SelectedResources)
-	}
-	if merged.JVMDumpMinFreeMB != 4096 || merged.ResourceParams.DurationSeconds != 5 || merged.ResourceParams.Top != 30 {
-		t.Fatalf("existing parameters must be preserved: %#v", merged)
-	}
-	if merged.ResourceParams.SortBy != "cpu_time" {
-		t.Fatalf("patched sort_by must be applied: %#v", merged.ResourceParams)
-	}
-}

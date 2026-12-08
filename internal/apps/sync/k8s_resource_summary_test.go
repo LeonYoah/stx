@@ -23,6 +23,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/LeonYoah/stx/internal/config"
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 	gormlogger "gorm.io/gorm/logger"
@@ -61,6 +62,11 @@ func TestDownsampleK8sResourceSamples(t *testing.T) {
 }
 
 func TestRecordK8sAppResourcePeakSQLiteLookupAndSamples(t *testing.T) {
+	prevObs := config.Config.Observability.Enabled
+	config.Config.Observability.Enabled = true
+	t.Cleanup(func() {
+		config.Config.Observability.Enabled = prevObs
+	})
 	database, err := gorm.Open(
 		sqlite.Open(fmt.Sprintf("file:%s?mode=memory&cache=shared", t.Name())),
 		&gorm.Config{Logger: gormlogger.Default.LogMode(gormlogger.Silent)},

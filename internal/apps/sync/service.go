@@ -3624,7 +3624,7 @@ func (s *Service) RecordK8sAppResourcePeak(
 	}
 	hasUsageMetrics := totalCPUCores > 0 || totalMemoryBytes > 0
 	sampleAdded := false
-	if hasUsageMetrics && tsStr != lastTS {
+	if config.Config.Observability.Enabled && hasUsageMetrics && tsStr != lastTS {
 		point := map[string]any{
 			"ts":                   tsStr,
 			"active_pods":          activePods,

@@ -344,7 +344,7 @@ func (s *Service) guardTaskActiveJob(ctx context.Context, taskID uint) error {
 	}
 	now := time.Now()
 	for _, job := range activeJobs {
-		if job == nil {
+		if job == nil || job.RunType == RunTypePreview {
 			continue
 		}
 		if job.Status == JobStatusPending && submitOutcomeIsUnknown(job) && !submitOutcomePending(job, now) {

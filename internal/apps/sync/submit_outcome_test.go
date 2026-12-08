@@ -673,3 +673,22 @@ func TestSubmitGuardBlocksActiveAndConcurrentTaskJobs(t *testing.T) {
 		t.Fatalf("concurrent submits: success=%d conflict=%d, want 1 and 1", successCount, conflictCount)
 	}
 }
+
+func TestSubmitGuardIgnoresActivePreviewRun(t *testing.T) {
+	service, _, task := newOutcomeTestService(t, nil)
+	ctx := context.Background()
+
+	previewJob := &JobInstance{
+		TaskID:        task.ID,
+		RunType:       RunTypePreview,
+		PlatformJobID: "preview-active-1",
+		Status:        JobStatusRunning,
+		CreatedBy:     1,
+	}
+	if err := service.repo.CreateJobInstance(ctx, previewJob); err != nil {
+		t.Fatalf("create preview job: %v", err)
+	}
+	if err := service.guardTaskActiveJob(ctx, task.ID); err != nil {
+		t.Fatalf("expected active preview run not to block task submit, got %v", err)
+	}
+}

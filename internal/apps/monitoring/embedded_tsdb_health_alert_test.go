@@ -110,7 +110,7 @@ func TestEvaluateEmbeddedTSDBHealth_FiresWithErrorAndRecovers(t *testing.T) {
 	}
 	foundPlatform := false
 	for _, item := range platformAlerts.Alerts {
-		if item != nil && item.RuleKey == embeddedTSDBAlertRuleKey && item.SourceType == AlertSourceTypePlatformHealth {
+		if item != nil && item.AlertName == embeddedTSDBAlertName && item.SourceType == AlertSourceTypePlatformHealth && item.RuleKey == "" {
 			foundPlatform = true
 			break
 		}
@@ -123,7 +123,7 @@ func TestEvaluateEmbeddedTSDBHealth_FiresWithErrorAndRecovers(t *testing.T) {
 		t.Fatalf("ListAlertInstances metric: %v", err)
 	}
 	for _, item := range metricAlerts.Alerts {
-		if item != nil && item.RuleKey == embeddedTSDBAlertRuleKey {
+		if item != nil && item.AlertName == embeddedTSDBAlertName {
 			t.Fatalf("expected embedded TSDB alert excluded from metric results, got %+v", item)
 		}
 	}

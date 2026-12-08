@@ -457,6 +457,12 @@ func (c *Client) Health(ctx context.Context) (string, map[string]any, error) {
 	return requestID, data, err
 }
 
+func (c *Client) HealthReady(ctx context.Context) (string, map[string]any, error) {
+	data := make(map[string]any)
+	requestID, err := c.Request(ctx, http.MethodGet, "/api/v1/health/ready", nil, &data)
+	return requestID, data, err
+}
+
 // ExecutionData 是 CLI 使用的公共执行记录。
 // ExecutionData is the shared execution record consumed by the CLI.
 type ExecutionData struct {

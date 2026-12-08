@@ -35,6 +35,7 @@ import {Button as UIButton} from '@/components/ui/button';
 import {Skeleton} from '@/components/ui/skeleton';
 import {HelpHint} from '@/components/common/HelpHint';
 import {resolveSupportedDiagnosticsResourceSet} from '../DiagnosticResourceSelector';
+import {DiagnosticsTaskArtifacts} from '../DiagnosticsTaskArtifacts';
 import {
   InspectionFindingCard,
   InspectionZeroState,
@@ -347,7 +348,8 @@ export function InspectionReportDetail({
                   ) : null}
                 </div>
                 {bundleTask ? (
-                  <div className='flex flex-wrap items-center gap-2'>
+                  <>
+                    <div className='flex flex-wrap items-center gap-2'>
                     <Button
                       type='button'
                       size='sm'
@@ -400,12 +402,16 @@ export function InspectionReportDetail({
                         {t('detailPage.regenerate')}
                       </Button>
                     ) : null}
-                    {taskIsLive ? (
-                      <span className='text-xs text-muted-foreground'>
-                        {t('refreshingLabel')}
-                      </span>
+                      {taskIsLive ? (
+                        <span className='text-xs text-muted-foreground'>
+                          {t('refreshingLabel')}
+                        </span>
+                      ) : null}
+                    </div>
+                    {bundleTask.status === 'succeeded' ? (
+                      <DiagnosticsTaskArtifacts taskId={bundleTask.id} />
                     ) : null}
-                  </div>
+                  </>
                 ) : (
                   <Button
                     type='button'

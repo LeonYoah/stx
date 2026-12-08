@@ -5205,16 +5205,7 @@
   },
   "diagnosticsCenter": {
     "live": {
-      "title": "实时 JVM 诊断资源触发器",
-      "subtitle": "R0 资源免二次确认；开启线程栈关联时按 R1 风险执行。",
-      "cluster": "集群",
-      "selectCluster": "选择集群",
       "node": "节点 / Pod",
-      "selectNode": "选择节点",
-      "allNodes": "全部节点（{count}）",
-      "loadingNodes": "加载节点中…",
-      "loadNodesError": "加载节点失败",
-      "resource": "诊断资源",
       "resources": {
         "thread_cpu": {
           "title": "线程 CPU 热点",
@@ -5232,18 +5223,9 @@
       "durationSeconds": "采样窗口（秒）",
       "top": "Top 线程数",
       "withThreadDump": "联动采集线程栈",
-      "withThreadDumpHint": "风险升级为 R1，窗口结束瞬间执行 Thread.print 并按 nid 关联。",
+      "withThreadDumpHint": "窗口结束瞬间执行 Thread.print 并按 nid 关联，可能短暂暂停目标 JVM。",
       "intervalMS": "采样间隔（毫秒）",
       "count": "采样次数",
-      "run": "开始诊断",
-      "collecting": "采集进行中…",
-      "runStarted": "诊断任务已启动",
-      "runError": "启动诊断失败",
-      "runFailed": "诊断执行失败",
-      "riskHint": "线程栈关联会执行 jcmd 或 jstack，可能短暂增加目标 JVM 负载。",
-      "resultTitle": "结构化结果",
-      "emptyResult": "选择资源并开始诊断后，这里会展示线程热点、GC 趋势或 JVM 参数。",
-      "loadResultError": "加载诊断结果失败",
       "limited": "受限",
       "state": "状态",
       "thread": "线程",
@@ -5256,7 +5238,8 @@
       "commandLine": "启动命令",
       "includeSystemProperties": "包含系统属性",
       "includeSystemPropertiesHint": "系统属性可能包含敏感配置，仅在需要核对完整 JVM 环境时开启。",
-      "jdkToolMissing": "容器或节点缺少完整 JDK 工具（jcmd/jstat）。请改用包含 JDK 的镜像，或在节点上配置完整 JDK。"
+      "jdkToolMissing": "容器或节点缺少完整 JDK 工具（jcmd/jstat）。请改用包含 JDK 的镜像，或在节点上配置完整 JDK。",
+      "totalCPU": "累计 CPU"
     },
     "title": "诊断中心",
     "subtitle": "从错误线索与巡检结果排查问题，按需采集证据并生成诊断报告。",
@@ -5266,7 +5249,6 @@
     "comingSoon": "{tab} 能力将在后续阶段逐步落地。",
     "tabs": {
       "errors": "错误",
-      "live": "实时诊断",
       "inspections": "巡检",
       "tasks": "诊断执行",
       "memories": "经验库"
@@ -5525,7 +5507,20 @@
       "loadError": "加载诊断资源失败",
       "selectedCount": "已选 {count} 项",
       "adminOnly": "仅管理员",
-      "unsupportedForCluster": "当前模式不支持"
+      "unsupportedForCluster": "当前模式不支持",
+      "briefPause": "短暂暂停",
+      "highRiskFullGC": "高风险 · 可能触发 Full GC（仅管理员）"
+    },
+    "resourceParams": {
+      "title": "高级配置",
+      "summary": "默认使用安全参数",
+      "customized": "已调整",
+      "threadCpuSection": "线程 CPU 热点",
+      "gcStatSection": "GC 连续采样",
+      "vmInfoSection": "JVM 运行参数",
+      "sortByLabel": "排序口径",
+      "sortByCpuPercent": "瞬时 CPU%（默认）",
+      "sortByCpuTime": "累计 CPU 时间"
     },
     "autoPolicies": {
       "create": "新建自动巡检",
@@ -5729,6 +5724,13 @@
       "entryRouteLabel": "进入方式：{source}",
       "diagnosisBasisLabel": "错误",
       "noDiagnosisBasis": "当前没有带入具体错误线索，本次会围绕所选集群做一次通用诊断。"
+    },
+    "artifacts": {
+      "title": "采集产物",
+      "subtitle": "共 {count} 个文件；JVM 数据已结构化展示",
+      "loading": "正在加载采集产物…",
+      "loadError": "加载采集产物失败",
+      "files": "文件列表（{count}）"
     }
   },
   "stUpgrade": {

@@ -52,6 +52,29 @@ SNAPSHOT end
 	}
 }
 
+func TestParseK8sThreadCPUResultSortsByCPUTime(t *testing.T) {
+	raw := `PID 42
+HZ 100
+SNAPSHOT start
+1|1 (hot-now) R 1 1 1 1 1 1 1 1 1 1 0 0 0 0 0 0 0 0
+2|2 (long-running) R 1 1 1 1 1 1 1 1 1 1 500 0 0 0 0 0 0 0
+SNAPSHOT end
+1|1 (hot-now) R 1 1 1 1 1 1 1 1 1 1 200 0 0 0 0 0 0 0
+2|2 (long-running) R 1 1 1 1 1 1 1 1 1 1 510 0 0 0 0 0 0 0
+`
+	result, err := parseK8sThreadCPUResult(raw, DiagnosticResourceParams{DurationSeconds: 2, Top: 2, SortBy: "cpu_time"})
+	if err != nil {
+		t.Fatalf("thread cpu 解析失败 / parsing thread cpu failed: %v", err)
+	}
+	rows := decodeThreadCPURows(result["rows"])
+	if len(rows) != 2 || rows[0]["tid"] != 2 || rows[1]["tid"] != 1 {
+		t.Fatalf("cpu_time 排序错误 / cpu_time ordering is incorrect: %#v", rows)
+	}
+	if result["sort_by"] != "cpu_time" {
+		t.Fatalf("结果缺少排序口径 / result sort_by is incorrect: %#v", result["sort_by"])
+	}
+}
+
 func TestK8sGCStatShellUsesGCCause(t *testing.T) {
 	if !strings.Contains(k8sJStatScript, `"$tool" -gccause "$pid" "$1" "$2"`) {
 		t.Fatalf("K8s jstat 脚本缺少 -gccause / k8s jstat script misses -gccause")

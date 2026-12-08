@@ -77,6 +77,23 @@ func TestValidateDiagnosticResourceSelectionRejectsUnknownCode(t *testing.T) {
 	}
 }
 
+func TestValidateDiagnosticResourceSelectionRejectsInvalidBundleParams(t *testing.T) {
+	err := validateDiagnosticResourceSelection(DiagnosticTaskOptions{
+		SelectedResources: []DiagnosticResourceCode{DiagnosticResourceLogSample, DiagnosticResourceGCStat},
+		ResourceParams:    DiagnosticResourceParams{IntervalMS: 3000, Count: 21},
+	})
+	if err == nil {
+		t.Fatal("巡检包 gc_stat 参数超限应被拒绝 / bundle gc_stat params beyond limit must be rejected")
+	}
+	err = validateDiagnosticResourceSelection(DiagnosticTaskOptions{
+		SelectedResources: []DiagnosticResourceCode{DiagnosticResourceThreadCPU},
+		ResourceParams:    DiagnosticResourceParams{DurationSeconds: 2, Top: 20},
+	})
+	if err != nil {
+		t.Fatalf("合法巡检包 thread_cpu 参数不应失败 / valid bundle thread_cpu params must pass: %v", err)
+	}
+}
+
 func TestValidateDiagnosticResourceParamsEnforcesLiveJVMLimits(t *testing.T) {
 	if err := validateDiagnosticResourceParams(DiagnosticResourceThreadCPU, DiagnosticResourceParams{DurationSeconds: 11, Top: 20}); err == nil {
 		t.Fatal("thread_cpu 采样窗口超限应被拒绝 / thread_cpu duration beyond limit must be rejected")
@@ -96,11 +113,20 @@ func TestValidateDiagnosticResourceParamsEnforcesLiveJVMLimits(t *testing.T) {
 	if err := validateDiagnosticResourceParams(DiagnosticResourceThreadCPU, DiagnosticResourceParams{DurationSeconds: -1, Top: 20}); err == nil {
 		t.Fatal("thread_cpu 负数窗口应被拒绝 / negative thread_cpu duration must be rejected")
 	}
+	if err := validateDiagnosticResourceParams(DiagnosticResourceThreadCPU, DiagnosticResourceParams{DurationSeconds: 2, Top: 20, SortBy: "name"}); err == nil {
+		t.Fatal("thread_cpu 非法排序口径应被拒绝 / invalid thread_cpu sort order must be rejected")
+	}
 	if err := validateDiagnosticResourceParams(DiagnosticResourceGCStat, DiagnosticResourceParams{IntervalMS: -1, Count: 5}); err == nil {
 		t.Fatal("gc_stat 负数间隔应被拒绝 / negative gc_stat interval must be rejected")
 	}
 	if err := validateDiagnosticResourceParams(DiagnosticResourceThreadCPU, DiagnosticResourceParams{DurationSeconds: 2, Top: 20}); err != nil {
 		t.Fatalf("合法 thread_cpu 参数不应失败 / valid thread_cpu params must pass: %v", err)
+	}
+	if err := validateDiagnosticResourceParams(DiagnosticResourceThreadCPU, DiagnosticResourceParams{DurationSeconds: 2, Top: 20, SortBy: "cpu_time"}); err != nil {
+		t.Fatalf("cpu_time 排序参数不应失败 / cpu_time sort params must pass: %v", err)
+	}
+	if got := (DiagnosticResourceParams{}).Normalize().SortBy; got != "cpu_percent" {
+		t.Fatalf("默认排序口径错误 / default sort order is incorrect: %q", got)
 	}
 	if err := validateDiagnosticResourceParams(DiagnosticResourceGCStat, DiagnosticResourceParams{IntervalMS: 1000, Count: 5}); err != nil {
 		t.Fatalf("合法 gc_stat 参数不应失败 / valid gc_stat params must pass: %v", err)

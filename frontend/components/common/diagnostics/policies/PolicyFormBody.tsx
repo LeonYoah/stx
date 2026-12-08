@@ -50,6 +50,7 @@ import {
 } from '@/components/common/schedule/CronExpressionEditor';
 import {HelpHint} from '@/components/common/HelpHint';
 import {DiagnosticResourceSelector} from '../DiagnosticResourceSelector';
+import {DiagnosticsResourceAdvancedFields} from '../ResourceAdvancedFields';
 import {
   applyConditionTextOverride,
   normalizeAutoPolicyTaskOptions,
@@ -816,6 +817,20 @@ export function PolicyFormBody({
                     selected_resources: resources,
                     include_thread_dump: resources.includes('thread_dump'),
                     include_jvm_dump: resources.includes('jvm_dump'),
+                  },
+                }))
+              }
+              disabled={saving}
+            />
+            <DiagnosticsResourceAdvancedFields
+              selectedResources={form.taskOptions.selected_resources || []}
+              value={form.taskOptions.resource_params}
+              onChange={(resourceParams) =>
+                setForm((f) => ({
+                  ...f,
+                  taskOptions: {
+                    ...f.taskOptions,
+                    resource_params: resourceParams,
                   },
                 }))
               }

@@ -34,9 +34,11 @@ import type {
   DiagnosticsInspectionFinding,
   DiagnosticsInspectionReport,
   DiagnosticsResourceCode,
+  DiagnosticsResourceParams,
   DiagnosticsTask,
 } from '@/lib/services/diagnostics';
 import {DiagnosticResourceSelector} from '../DiagnosticResourceSelector';
+import {DiagnosticsResourceAdvancedFields} from '../ResourceAdvancedFields';
 import {LOOKBACK_PRESET_MINUTES} from './inspection-utils';
 
 export interface InspectionStartedResult {
@@ -65,6 +67,8 @@ export function StartInspectionDialog({
   const [lookbackMinutes, setLookbackMinutes] = useState(30);
   const [errorThreshold, setErrorThreshold] = useState(1);
   const [resources, setResources] = useState<DiagnosticsResourceCode[]>([]);
+  const [resourceParams, setResourceParams] =
+    useState<DiagnosticsResourceParams>({});
   const [submitting, setSubmitting] = useState(false);
 
   const handleStart = useCallback(async () => {
@@ -106,6 +110,7 @@ export function StartInspectionDialog({
           include_jvm_dump: resources.includes('jvm_dump'),
           jvm_dump_min_free_mb: 2048,
           selected_resources: resources,
+          resource_params: resourceParams,
         },
         lookback_minutes: lookbackMinutes,
         auto_start: true,
@@ -132,6 +137,7 @@ export function StartInspectionDialog({
     lookbackMinutes,
     onOpenChange,
     onStarted,
+    resourceParams,
     resources,
     submitting,
     t,
@@ -203,6 +209,12 @@ export function StartInspectionDialog({
               selectedResources={resources}
               onChange={setResources}
               clusterOption={clusterOption}
+              disabled={submitting}
+            />
+            <DiagnosticsResourceAdvancedFields
+              selectedResources={resources}
+              value={resourceParams}
+              onChange={setResourceParams}
               disabled={submitting}
             />
           </div>

@@ -177,6 +177,7 @@ type DiagnosticResourceParams struct {
 	DurationSeconds         float64 `json:"duration_seconds,omitempty"`
 	Top                     int     `json:"top,omitempty"`
 	WithThreadDump          bool    `json:"with_thread_dump,omitempty"`
+	SortBy                  string  `json:"sort_by,omitempty"`
 	IntervalMS              int     `json:"interval_ms,omitempty"`
 	Count                   int     `json:"count,omitempty"`
 	IncludeSystemProperties bool    `json:"include_system_properties,omitempty"`
@@ -194,6 +195,9 @@ func (p DiagnosticResourceParams) Normalize() DiagnosticResourceParams {
 	}
 	if p.Count <= 0 {
 		p.Count = 5
+	}
+	if p.SortBy == "" {
+		p.SortBy = "cpu_percent"
 	}
 	return p
 }

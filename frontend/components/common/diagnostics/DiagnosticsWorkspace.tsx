@@ -37,7 +37,6 @@ import {
 } from '@/components/arc/tabs/tabs';
 import {WorkspaceHeader, ModuleNavTabs} from '@/components/common/layout';
 import {TroubleshootingMemoryCenter} from '@/components/common/troubleshooting';
-import {LiveDiagnosticsPanel} from './LiveDiagnosticsPanel';
 import {DiagnosticsClusterFilter} from './DiagnosticsClusterFilter';
 import {ErrorsPanel} from './errors/ErrorsPanel';
 import {InspectionsPanel} from './inspections/InspectionsPanel';
@@ -51,7 +50,10 @@ function resolveTab(
   if (tab === 'policies') {
     return 'inspections';
   }
-  if (tab === 'errors' || tab === 'inspections' || tab === 'memories' || tab === 'live') {
+  if (tab === 'live') {
+    return 'inspections';
+  }
+  if (tab === 'errors' || tab === 'inspections' || tab === 'memories') {
     return tab;
   }
   return fallback;
@@ -59,7 +61,6 @@ function resolveTab(
 
 const DIAGNOSTICS_TABS: DiagnosticsTabKey[] = [
   'errors',
-  'live',
   'inspections',
   'memories',
 ];
@@ -309,15 +310,6 @@ export function DiagnosticsWorkspace() {
               onSelectGroup={(value) =>
                 updateQuery({group_id: value ? String(value) : null})
               }
-              onClusterChange={handleClusterChange}
-            />
-          ) : null}
-        </TabsContent>
-        <TabsContent value='live' className='min-h-0 flex-1'>
-          {activeTab === 'live' ? (
-            <LiveDiagnosticsPanel
-              clusterId={clusterIdNumber}
-              clusterOptions={clusterOptions}
               onClusterChange={handleClusterChange}
             />
           ) : null}

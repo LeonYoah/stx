@@ -223,10 +223,23 @@ export function DiagnosticResourceSelector({
                   <span className='text-xs font-medium text-foreground'>
                     {localizeDiagnosticsText(resource.title)}
                   </span>
-                  <Badge variant='outline' className='h-5 px-1.5 text-[10px]'>
-                    {resource.risk}
-                  </Badge>
-                  {resource.admin_only ? (
+                  {resource.code === 'thread_dump' ? (
+                    <Badge
+                      variant='secondary'
+                      className='h-5 px-1.5 text-[10px]'
+                    >
+                      {t('briefPause')}
+                    </Badge>
+                  ) : null}
+                  {resource.code === 'jvm_dump' ? (
+                    <Badge
+                      variant='destructive'
+                      className='h-5 px-1.5 text-[10px]'
+                    >
+                      {t('highRiskFullGC')}
+                    </Badge>
+                  ) : null}
+                  {resource.admin_only && resource.code !== 'jvm_dump' ? (
                     <Badge
                       variant='destructive'
                       className='h-5 px-1.5 text-[10px]'

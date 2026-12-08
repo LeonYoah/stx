@@ -76,6 +76,7 @@ func (s *Service) executeCollectLiveJVMStep(ctx context.Context, task *Diagnosti
 			agentParams["duration_seconds"] = strconv.FormatFloat(params.DurationSeconds, 'f', -1, 64)
 			agentParams["top"] = strconv.Itoa(params.Top)
 			agentParams["with_thread_dump"] = strconv.FormatBool(params.WithThreadDump)
+			agentParams["sort_by"] = params.SortBy
 		case DiagnosticResourceGCStat:
 			agentParams["interval_ms"] = strconv.Itoa(params.IntervalMS)
 			agentParams["count"] = strconv.Itoa(params.Count)

@@ -15,7 +15,7 @@
  * limitations under the License.
  */
 
-export type DiagnosticsTabKey = 'errors' | 'inspections' | 'memories' | 'live';
+export type DiagnosticsTabKey = 'errors' | 'inspections' | 'memories';
 export type DiagnosticsInspectionReportStatus =
   | 'pending'
   | 'running'
@@ -289,6 +289,16 @@ export type DiagnosticsResourceCode =
   | 'thread_dump'
   | 'jvm_dump';
 
+export interface DiagnosticsResourceParams {
+  duration_seconds?: number;
+  top?: number;
+  with_thread_dump?: boolean;
+  sort_by?: 'cpu_percent' | 'cpu_time';
+  interval_ms?: number;
+  count?: number;
+  include_system_properties?: boolean;
+}
+
 export interface RunDiagnosticsResourceRequest {
   cluster_id: number;
   node_scope?: DiagnosticsTaskNodeScope;
@@ -298,6 +308,7 @@ export interface RunDiagnosticsResourceRequest {
   duration_seconds?: number;
   top?: number;
   with_thread_dump?: boolean;
+  sort_by?: 'cpu_percent' | 'cpu_time';
   interval_ms?: number;
   count?: number;
   include_system_properties?: boolean;
@@ -349,6 +360,7 @@ export interface DiagnosticsLiveResult {
   message?: string;
   pid?: number;
   tool?: string;
+  sort_by?: 'cpu_percent' | 'cpu_time';
   rows?: DiagnosticsThreadCPURow[];
   samples?: DiagnosticsGCStatSample[];
   summary?: Record<string, string | number>;
@@ -440,6 +452,7 @@ export interface DiagnosticsTaskOptions {
   jvm_dump_min_free_mb?: number;
   selected_resources?: DiagnosticsResourceCode[];
   resource_only?: boolean;
+  resource_params?: DiagnosticsResourceParams;
 }
 
 export interface DiagnosticsTaskCreateRequestOptions {

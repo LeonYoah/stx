@@ -79,6 +79,7 @@ type RunDiagnosticResourceRequest struct {
 	DurationSeconds         float64                 `json:"duration_seconds,omitempty"`
 	Top                     int                     `json:"top,omitempty"`
 	WithThreadDump          bool                    `json:"with_thread_dump,omitempty"`
+	SortBy                  string                  `json:"sort_by,omitempty"`
 	IntervalMS              int                     `json:"interval_ms,omitempty"`
 	Count                   int                     `json:"count,omitempty"`
 	IncludeSystemProperties bool                    `json:"include_system_properties,omitempty"`
@@ -142,6 +143,7 @@ func (s *Service) CreateDiagnosticResourceTask(ctx context.Context, code Diagnos
 		DurationSeconds: req.DurationSeconds,
 		Top:             req.Top,
 		WithThreadDump:  req.WithThreadDump,
+		SortBy:          req.SortBy,
 		IntervalMS:      req.IntervalMS,
 		Count:           req.Count,
 	}
@@ -266,6 +268,9 @@ func validateDiagnosticResourceParams(code DiagnosticResourceCode, params Diagno
 		if params.Top < 0 || params.Top > 100 {
 			return fmt.Errorf("%w: top must be between 1 and 100 when provided", ErrInvalidDiagnosticTaskRequest)
 		}
+		if params.SortBy != "" && params.SortBy != "cpu_percent" && params.SortBy != "cpu_time" {
+			return fmt.Errorf("%w: sort_by must be cpu_percent or cpu_time", ErrInvalidDiagnosticTaskRequest)
+		}
 	case DiagnosticResourceGCStat:
 		if params.IntervalMS < 0 || (params.IntervalMS != 0 && params.IntervalMS < 500) {
 			return fmt.Errorf("%w: interval_ms must be at least 500", ErrInvalidDiagnosticTaskRequest)
@@ -281,12 +286,16 @@ func validateDiagnosticResourceParams(code DiagnosticResourceCode, params Diagno
 }
 
 func validateDiagnosticResourceSelection(options DiagnosticTaskOptions) error {
-	for _, code := range options.SelectedResources {
+	selectedResources := normalizeDiagnosticResourceCodes(options.SelectedResources)
+	for _, code := range selectedResources {
 		if _, err := GetDiagnosticResource(code); err != nil {
 			return fmt.Errorf("%w: selected resource %q is unknown", ErrInvalidDiagnosticTaskRequest, code)
 		}
+		if err := validateDiagnosticResourceParams(code, options.ResourceParams); err != nil {
+			return err
+		}
 	}
-	if options.ResourceOnly && len(options.SelectedResources) != 1 {
+	if options.ResourceOnly && len(selectedResources) != 1 {
 		return fmt.Errorf("%w: resource-only task requires exactly one selected resource", ErrInvalidDiagnosticTaskRequest)
 	}
 	return nil

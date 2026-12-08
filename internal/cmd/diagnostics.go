@@ -149,12 +149,16 @@ func newDiagnosticsAutoPolicyCreateCommand(storeProvider authStoreProvider) *cob
 	var conditions, alertRuleKeys, resources []string
 	var cooldownMinutes, jvmDumpMinFreeMB int
 	var enabled, autoCreateTask, autoStartTask bool
+	var resourceParams diagnosticsResourceParamFlagValues
 	command := &cobra.Command{
 		Use:     "create",
 		Short:   "Create a diagnostic auto policy",
 		Example: "stx diagnostics auto-policy create --cluster-id 6 --name 'daily inspection' --condition SCHEDULED --resource config_snapshot --confirm",
 		Args:    usageArgs(cobra.NoArgs),
 		RunE: func(command *cobra.Command, _ []string) error {
+			if err := validateDiagnosticsResourceParamFlags(command, resourceParams); err != nil {
+				return err
+			}
 			body, err := requestBodyFromFile(requestFile)
 			if err != nil {
 				return err
@@ -186,7 +190,7 @@ func newDiagnosticsAutoPolicyCreateCommand(storeProvider authStoreProvider) *cob
 			if command.Flags().Changed("auto-start-task") || requestFile == "" {
 				body["auto_start_task"] = autoStartTask
 			}
-			mergeAutoPolicyTaskOptions(command, body, resources, jvmDumpMinFreeMB)
+			mergeAutoPolicyTaskOptions(command, body, resources, jvmDumpMinFreeMB, resourceParams)
 			if requestFile == "" && (clusterID == 0 || strings.TrimSpace(name) == "" || len(conditions) == 0) {
 				return clioutput.NewError(clioutput.CodeUsage, "--cluster-id, --name, and at least one --condition are required unless --request-file is used", clioutput.ExitUsage, false)
 			}
@@ -205,6 +209,7 @@ func newDiagnosticsAutoPolicyCreateCommand(storeProvider authStoreProvider) *cob
 	command.Flags().BoolVar(&autoStartTask, "auto-start-task", false, "Start the created diagnostic task automatically")
 	command.Flags().StringSliceVar(&resources, "resource", nil, "Diagnostic resource code for auto-created tasks; may be repeated")
 	command.Flags().IntVar(&jvmDumpMinFreeMB, "jvm-dump-min-free-mb", 0, "Minimum free memory required for JVM dump collection")
+	bindDiagnosticsResourceParamFlags(command, &resourceParams)
 	return command
 }
 
@@ -214,12 +219,16 @@ func newDiagnosticsAutoPolicyUpdateCommand(storeProvider authStoreProvider) *cob
 	var conditions, alertRuleKeys, resources []string
 	var cooldownMinutes, jvmDumpMinFreeMB int
 	var enabled, autoCreateTask, autoStartTask bool
+	var resourceParams diagnosticsResourceParamFlagValues
 	command := &cobra.Command{
 		Use:     "update <policy-id>",
 		Short:   "Update a diagnostic auto policy",
 		Example: "stx diagnostics auto-policy update 1 --enabled=false --confirm",
 		Args:    usageArgs(cobra.ExactArgs(1)),
 		RunE: func(command *cobra.Command, args []string) error {
+			if err := validateDiagnosticsResourceParamFlags(command, resourceParams); err != nil {
+				return err
+			}
 			body, err := requestBodyFromFile(requestFile)
 			if err != nil {
 				return err
@@ -248,7 +257,7 @@ func newDiagnosticsAutoPolicyUpdateCommand(storeProvider authStoreProvider) *cob
 			if command.Flags().Changed("auto-start-task") {
 				body["auto_start_task"] = autoStartTask
 			}
-			mergeAutoPolicyTaskOptions(command, body, resources, jvmDumpMinFreeMB)
+			mergeAutoPolicyTaskOptions(command, body, resources, jvmDumpMinFreeMB, resourceParams)
 			if len(body) == 0 {
 				return clioutput.NewError(clioutput.CodeUsage, "provide at least one update flag or --request-file", clioutput.ExitUsage, false)
 			}
@@ -267,6 +276,7 @@ func newDiagnosticsAutoPolicyUpdateCommand(storeProvider authStoreProvider) *cob
 	command.Flags().BoolVar(&autoStartTask, "auto-start-task", false, "Start the created diagnostic task automatically")
 	command.Flags().StringSliceVar(&resources, "resource", nil, "Diagnostic resource code for auto-created tasks; may be repeated")
 	command.Flags().IntVar(&jvmDumpMinFreeMB, "jvm-dump-min-free-mb", 0, "Minimum free memory required for JVM dump collection")
+	bindDiagnosticsResourceParamFlags(command, &resourceParams)
 	return command
 }
 
@@ -329,8 +339,78 @@ func normalizedCLIList(values []string) []string {
 	return result
 }
 
-func mergeAutoPolicyTaskOptions(command *cobra.Command, body map[string]any, resources []string, jvmDumpMinFreeMB int) {
-	if !command.Flags().Changed("resource") && !command.Flags().Changed("jvm-dump-min-free-mb") {
+type diagnosticsResourceParamFlagValues struct {
+	durationSeconds         float64
+	top                     int
+	withThreadDump          bool
+	sortBy                  string
+	intervalMS              int
+	count                   int
+	includeSystemProperties bool
+}
+
+func bindDiagnosticsResourceParamFlags(command *cobra.Command, values *diagnosticsResourceParamFlagValues) {
+	command.Flags().Float64Var(&values.durationSeconds, "duration-seconds", 2, "thread_cpu sampling window in seconds (max 10)")
+	command.Flags().IntVar(&values.top, "top", 20, "thread_cpu row limit (max 100)")
+	command.Flags().BoolVar(&values.withThreadDump, "with-thread-dump", false, "Correlate thread_cpu rows with a thread dump")
+	command.Flags().StringVar(&values.sortBy, "sort-by", "cpu_percent", "thread_cpu sort order: cpu_percent or cpu_time")
+	command.Flags().IntVar(&values.intervalMS, "interval-ms", 1000, "gc_stat sampling interval in milliseconds")
+	command.Flags().IntVar(&values.count, "count", 5, "gc_stat sample count")
+	command.Flags().BoolVar(&values.includeSystemProperties, "include-system-properties", false, "Include JVM system properties in vm_info output")
+}
+
+func diagnosticsResourceParamFlagsChanged(command *cobra.Command) bool {
+	for _, name := range []string{"duration-seconds", "top", "with-thread-dump", "sort-by", "interval-ms", "count", "include-system-properties"} {
+		if command.Flags().Changed(name) {
+			return true
+		}
+	}
+	return false
+}
+
+func validateDiagnosticsResourceParamFlags(command *cobra.Command, values diagnosticsResourceParamFlagValues) error {
+	if command.Flags().Changed("sort-by") && values.sortBy != "cpu_percent" && values.sortBy != "cpu_time" {
+		return clioutput.NewError(clioutput.CodeUsage, "--sort-by must be cpu_percent or cpu_time", clioutput.ExitUsage, false)
+	}
+	return nil
+}
+
+func mergeDiagnosticsResourceParamFlags(command *cobra.Command, target map[string]any, values diagnosticsResourceParamFlagValues) {
+	if !diagnosticsResourceParamFlagsChanged(command) {
+		return
+	}
+	params := make(map[string]any)
+	if existing, ok := target["resource_params"].(map[string]any); ok {
+		for key, value := range existing {
+			params[key] = value
+		}
+	}
+	if command.Flags().Changed("duration-seconds") {
+		params["duration_seconds"] = values.durationSeconds
+	}
+	if command.Flags().Changed("top") {
+		params["top"] = values.top
+	}
+	if command.Flags().Changed("with-thread-dump") {
+		params["with_thread_dump"] = values.withThreadDump
+	}
+	if command.Flags().Changed("sort-by") {
+		params["sort_by"] = values.sortBy
+	}
+	if command.Flags().Changed("interval-ms") {
+		params["interval_ms"] = values.intervalMS
+	}
+	if command.Flags().Changed("count") {
+		params["count"] = values.count
+	}
+	if command.Flags().Changed("include-system-properties") {
+		params["include_system_properties"] = values.includeSystemProperties
+	}
+	target["resource_params"] = params
+}
+
+func mergeAutoPolicyTaskOptions(command *cobra.Command, body map[string]any, resources []string, jvmDumpMinFreeMB int, resourceParams diagnosticsResourceParamFlagValues) {
+	if !command.Flags().Changed("resource") && !command.Flags().Changed("jvm-dump-min-free-mb") && !diagnosticsResourceParamFlagsChanged(command) {
 		return
 	}
 	taskOptions := make(map[string]any)
@@ -345,6 +425,7 @@ func mergeAutoPolicyTaskOptions(command *cobra.Command, body map[string]any, res
 	if command.Flags().Changed("jvm-dump-min-free-mb") {
 		taskOptions["jvm_dump_min_free_mb"] = jvmDumpMinFreeMB
 	}
+	mergeDiagnosticsResourceParamFlags(command, taskOptions, resourceParams)
 	body["task_options"] = taskOptions
 }
 
@@ -663,6 +744,7 @@ func newDiagnosticsTaskCreateCommand(storeProvider authStoreProvider) *cobra.Com
 	var includeThreadDump, includeJVMDump, autoStart bool
 	var jvmDumpMinFreeMB, lookbackMinutes int
 	var summary string
+	var resourceParams diagnosticsResourceParamFlagValues
 
 	command := &cobra.Command{
 		Use:     "create",
@@ -671,6 +753,9 @@ func newDiagnosticsTaskCreateCommand(storeProvider authStoreProvider) *cobra.Com
 		Example: "stx diagnostics task create --cluster-id 6 --summary 'check recent errors' --confirm",
 		Args:    usageArgs(cobra.NoArgs),
 		RunE: func(command *cobra.Command, _ []string) error {
+			if err := validateDiagnosticsResourceParamFlags(command, resourceParams); err != nil {
+				return err
+			}
 			body, err := requestBodyFromFile(requestFile)
 			if err != nil {
 				return err
@@ -702,7 +787,7 @@ func newDiagnosticsTaskCreateCommand(storeProvider authStoreProvider) *cobra.Com
 			if err := setDiagnosticsSourceRefFlags(command, body, errorGroupID, inspectionReportID, inspectionFindingID, alertID); err != nil {
 				return err
 			}
-			if err := setDiagnosticsOptionsFlags(command, body, includeThreadDump, includeJVMDump, jvmDumpMinFreeMB, selectedResources); err != nil {
+			if err := setDiagnosticsOptionsFlags(command, body, includeThreadDump, includeJVMDump, jvmDumpMinFreeMB, selectedResources, resourceParams); err != nil {
 				return err
 			}
 			if len(body) == 0 {
@@ -728,6 +813,7 @@ func newDiagnosticsTaskCreateCommand(storeProvider authStoreProvider) *cobra.Com
 	command.Flags().BoolVar(&includeJVMDump, "include-jvm-dump", false, "Include JVM dump collection; the server restricts this to administrators")
 	command.Flags().IntVar(&jvmDumpMinFreeMB, "jvm-dump-min-free-mb", 0, "Minimum free memory required for JVM dump collection")
 	command.Flags().StringSliceVar(&selectedResources, "resource", nil, "Diagnostic resource code to include; may be repeated")
+	bindDiagnosticsResourceParamFlags(command, &resourceParams)
 	command.Flags().IntVar(&lookbackMinutes, "lookback-minutes", 0, "Recent time window to inspect, in minutes")
 	command.Flags().StringVar(&summary, "summary", "", "Task summary")
 	command.Flags().BoolVar(&autoStart, "auto-start", false, "Start collection immediately after task creation")
@@ -761,8 +847,8 @@ func setDiagnosticsSourceRefFlags(command *cobra.Command, body map[string]any, e
 	return nil
 }
 
-func setDiagnosticsOptionsFlags(command *cobra.Command, body map[string]any, includeThreadDump, includeJVMDump bool, jvmDumpMinFreeMB int, selectedResources []string) error {
-	if !command.Flags().Changed("include-thread-dump") && !command.Flags().Changed("include-jvm-dump") && !command.Flags().Changed("jvm-dump-min-free-mb") && !command.Flags().Changed("resource") {
+func setDiagnosticsOptionsFlags(command *cobra.Command, body map[string]any, includeThreadDump, includeJVMDump bool, jvmDumpMinFreeMB int, selectedResources []string, resourceParams diagnosticsResourceParamFlagValues) error {
+	if !command.Flags().Changed("include-thread-dump") && !command.Flags().Changed("include-jvm-dump") && !command.Flags().Changed("jvm-dump-min-free-mb") && !command.Flags().Changed("resource") && !diagnosticsResourceParamFlagsChanged(command) {
 		return nil
 	}
 	options := make(map[string]any)
@@ -783,6 +869,7 @@ func setDiagnosticsOptionsFlags(command *cobra.Command, body map[string]any, inc
 	if command.Flags().Changed("resource") {
 		options["selected_resources"] = selectedResources
 	}
+	mergeDiagnosticsResourceParamFlags(command, options, resourceParams)
 	body["options"] = options
 	return nil
 }
@@ -797,6 +884,7 @@ func newDiagnosticsResourceRunCommand(storeProvider authStoreProvider) *cobra.Co
 	var lookbackMinutes, jvmDumpMinFreeMB int
 	var durationSeconds float64
 	var top, intervalMS, count int
+	var sortBy string
 	var withThreadDump, includeSystemProperties, wait bool
 	var timeout time.Duration
 	var summary string
@@ -844,6 +932,12 @@ func newDiagnosticsResourceRunCommand(storeProvider authStoreProvider) *cobra.Co
 			if command.Flags().Changed("with-thread-dump") {
 				body["with_thread_dump"] = withThreadDump
 			}
+			if command.Flags().Changed("sort-by") {
+				if sortBy != "cpu_percent" && sortBy != "cpu_time" {
+					return clioutput.NewError(clioutput.CodeUsage, "--sort-by must be cpu_percent or cpu_time", clioutput.ExitUsage, false)
+				}
+				body["sort_by"] = strings.TrimSpace(sortBy)
+			}
 			if command.Flags().Changed("interval-ms") {
 				body["interval_ms"] = intervalMS
 			}
@@ -870,7 +964,8 @@ func newDiagnosticsResourceRunCommand(storeProvider authStoreProvider) *cobra.Co
 	command.Flags().StringVar(&summary, "summary", "", "Task summary")
 	command.Flags().Float64Var(&durationSeconds, "duration-seconds", 2, "thread_cpu sampling window in seconds (max 10)")
 	command.Flags().IntVar(&top, "top", 20, "thread_cpu row limit (max 100)")
-	command.Flags().BoolVar(&withThreadDump, "with-thread-dump", false, "Correlate thread_cpu rows with a thread dump (risk R1)")
+	command.Flags().BoolVar(&withThreadDump, "with-thread-dump", false, "Correlate thread_cpu rows with a thread dump (may briefly pause the JVM)")
+	command.Flags().StringVar(&sortBy, "sort-by", "cpu_percent", "thread_cpu sort order: cpu_percent or cpu_time")
 	command.Flags().IntVar(&intervalMS, "interval-ms", 1000, "gc_stat sampling interval in milliseconds")
 	command.Flags().IntVar(&count, "count", 5, "gc_stat sample count")
 	command.Flags().BoolVar(&includeSystemProperties, "include-system-properties", false, "Include JVM system properties in vm_info output")

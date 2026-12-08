@@ -644,6 +644,16 @@ export class DiagnosticsService extends BaseService {
     return `/api/v1${this.basePath}/tasks/${taskId}/bundle`;
   }
 
+  static getTaskFileUrl(taskId: number, artifactPath: string): string {
+    const encodedPath = artifactPath
+      .split('/')
+      .filter(Boolean)
+      .map((part) => encodeURIComponent(part))
+      .join('/');
+    const query = new URLSearchParams({lang: getCurrentLocale()});
+    return `/api/v1${this.basePath}/tasks/${taskId}/files/${encodedPath}?${query.toString()}`;
+  }
+
   static async listBuiltinConditionTemplates(): Promise<
     InspectionConditionTemplate[]
   > {

@@ -690,3 +690,26 @@ func TestRegistryClusterListExposesAllScopes(t *testing.T) {
 	}
 	t.Fatal("cluster.list operation missing from registry")
 }
+
+func TestDiagnosticsResourceRunSortByContract(t *testing.T) {
+	var spec OperationSpec
+	for _, item := range Registry() {
+		if item.ID == "diagnostics.resource.run" {
+			spec = item
+			break
+		}
+	}
+	require.NotEmpty(t, spec.ID)
+	var sortBy *InputSpec
+	for i := range spec.Input {
+		if spec.Input[i].Name == "sort_by" {
+			sortBy = &spec.Input[i]
+			break
+		}
+	}
+	require.NotNil(t, sortBy)
+	require.Equal(t, InputBody, sortBy.Location)
+	require.False(t, sortBy.Required)
+	require.Contains(t, sortBy.Description, "cpu_time")
+	require.Contains(t, spec.Example, "--sort-by cpu_time")
+}

@@ -68,6 +68,7 @@ import {
   InspectionZeroState,
 } from './InspectionEvidenceView';
 import {formatDateTimeTz} from '@/lib/timezone';
+import {DiagnosticsTaskArtifacts} from './DiagnosticsTaskArtifacts';
 
 interface InspectionDetailPageProps {
   inspectionId: number;
@@ -668,6 +669,9 @@ export default function InspectionDetailPage({
                     </Button>
                   ) : null}
                 </div>
+                {bundleTask.status === 'succeeded' ? (
+                  <DiagnosticsTaskArtifacts taskId={bundleTask.id} />
+                ) : null}
               </div>
             ) : hasFindings ? (
               <div>

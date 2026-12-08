@@ -42,6 +42,7 @@ type ThreadCPUOptions struct {
 	DurationSeconds float64 `json:"duration_seconds"`
 	Top             int     `json:"top"`
 	WithThreadDump  bool    `json:"with_thread_dump"`
+	SortBy          string  `json:"sort_by"`
 }
 
 type ThreadCPURow struct {
@@ -65,6 +66,7 @@ type ThreadCPUResult struct {
 	DurationSeconds    float64        `json:"duration_seconds"`
 	Top                int            `json:"top"`
 	ThreadDumpIncluded bool           `json:"thread_dump_included"`
+	SortBy             string         `json:"sort_by"`
 	Rows               []ThreadCPURow `json:"rows"`
 	ThreadDumpPath     string         `json:"thread_dump_path,omitempty"`
 	CollectedAt        time.Time      `json:"collected_at"`
@@ -161,9 +163,16 @@ func detectProcClockTicks() int64 {
 	return 100
 }
 
-func NormalizeThreadCPUOptions(durationSeconds float64, top int, withThreadDump bool) (ThreadCPUOptions, error) {
+func NormalizeThreadCPUOptions(durationSeconds float64, top int, withThreadDump bool, sortBy string) (ThreadCPUOptions, error) {
 	if durationSeconds < 0 || top < 0 {
 		return ThreadCPUOptions{}, fmt.Errorf("duration_seconds and top must not be negative")
+	}
+	sortBy = strings.TrimSpace(sortBy)
+	if sortBy == "" {
+		sortBy = "cpu_percent"
+	}
+	if sortBy != "cpu_percent" && sortBy != "cpu_time" {
+		return ThreadCPUOptions{}, fmt.Errorf("sort_by must be cpu_percent or cpu_time")
 	}
 	if durationSeconds == 0 {
 		durationSeconds = 2
@@ -180,7 +189,7 @@ func NormalizeThreadCPUOptions(durationSeconds float64, top int, withThreadDump 
 	if top > 100 {
 		return ThreadCPUOptions{}, fmt.Errorf("top must be less than or equal to 100")
 	}
-	return ThreadCPUOptions{DurationSeconds: durationSeconds, Top: top, WithThreadDump: withThreadDump}, nil
+	return ThreadCPUOptions{DurationSeconds: durationSeconds, Top: top, WithThreadDump: withThreadDump, SortBy: sortBy}, nil
 }
 
 func NormalizeGCStatOptions(intervalMS, count int) (int, int, error) {
@@ -205,8 +214,8 @@ func NormalizeGCStatOptions(intervalMS, count int) (int, int, error) {
 	return intervalMS, count, nil
 }
 
-func CollectThreadCPU(ctx context.Context, installDir, role, javaHome string, durationSeconds float64, top int, withThreadDump bool) (*ThreadCPUResult, error) {
-	options, err := NormalizeThreadCPUOptions(durationSeconds, top, withThreadDump)
+func CollectThreadCPU(ctx context.Context, installDir, role, javaHome string, durationSeconds float64, top int, withThreadDump bool, sortBy string) (*ThreadCPUResult, error) {
+	options, err := NormalizeThreadCPUOptions(durationSeconds, top, withThreadDump, sortBy)
 	if err != nil {
 		return nil, err
 	}
@@ -217,6 +226,7 @@ func CollectThreadCPU(ctx context.Context, installDir, role, javaHome string, du
 		Tool:            "procfs",
 		DurationSeconds: options.DurationSeconds,
 		Top:             options.Top,
+		SortBy:          options.SortBy,
 		Rows:            []ThreadCPURow{},
 		CollectedAt:     time.Now().UTC(),
 	}
@@ -270,12 +280,7 @@ func CollectThreadCPU(ctx context.Context, installDir, role, javaHome string, du
 			State:           endStat.state,
 		})
 	}
-	sort.SliceStable(rows, func(i, j int) bool {
-		if rows[i].CPUPercent != rows[j].CPUPercent {
-			return rows[i].CPUPercent > rows[j].CPUPercent
-		}
-		return rows[i].TID < rows[j].TID
-	})
+	sortThreadCPURows(rows, options.SortBy)
 	if len(rows) > options.Top {
 		rows = rows[:options.Top]
 	}
@@ -305,6 +310,27 @@ func CollectThreadCPU(ctx context.Context, installDir, role, javaHome string, du
 		}
 	}
 	return result, nil
+}
+
+func sortThreadCPURows(rows []ThreadCPURow, sortBy string) {
+	sort.SliceStable(rows, func(i, j int) bool {
+		if sortBy == "cpu_time" {
+			if rows[i].TotalCPUSeconds != rows[j].TotalCPUSeconds {
+				return rows[i].TotalCPUSeconds > rows[j].TotalCPUSeconds
+			}
+			if rows[i].CPUPercent != rows[j].CPUPercent {
+				return rows[i].CPUPercent > rows[j].CPUPercent
+			}
+			return rows[i].TID < rows[j].TID
+		}
+		if rows[i].CPUPercent != rows[j].CPUPercent {
+			return rows[i].CPUPercent > rows[j].CPUPercent
+		}
+		if rows[i].TotalCPUSeconds != rows[j].TotalCPUSeconds {
+			return rows[i].TotalCPUSeconds > rows[j].TotalCPUSeconds
+		}
+		return rows[i].TID < rows[j].TID
+	})
 }
 
 func CollectGCStat(ctx context.Context, installDir, role, javaHome string, intervalMS, count int) (*GCStatResult, error) {

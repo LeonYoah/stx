@@ -43,6 +43,7 @@ export type {
   DiagnosticsInspectionTriggerSource,
   DiagnosticsResourceCode,
   DiagnosticsResourceDefinition,
+  DiagnosticsResourceParams,
   DiagnosticsArtifact,
   DiagnosticsArtifactListData,
   DiagnosticsGCStatSample,

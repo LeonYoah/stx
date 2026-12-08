@@ -48,8 +48,9 @@ func TestAgentCommandSenderAdapterRecordsOwnerExecutionAndRedactsSecrets(t *test
 		ClientType:    "cli",
 	})
 	startedAt := time.Now().Add(-time.Second)
-	adapter.recordCommandLog(ctx, "agent-1", "jvm_dump", map[string]string{
+	adapter.recordCommandLog(ctx, "agent-1", "thread_cpu", map[string]string{
 		"password": "command-secret",
+		"sort_by":  "cpu_time",
 		"path":     "/tmp/output.hprof",
 	}, startedAt, &pb.CommandResponse{
 		CommandId: "command-1",
@@ -65,7 +66,7 @@ func TestAgentCommandSenderAdapterRecordsOwnerExecutionAndRedactsSecrets(t *test
 	if commandLog.CreatedBy == nil || *commandLog.CreatedBy != 7 || commandLog.ExecutionID != "11111111-1111-1111-1111-111111111111" || commandLog.RequestID != "request-1" {
 		t.Fatalf("unexpected command linkage: %+v", commandLog)
 	}
-	if commandLog.Parameters["password"] != "******" || strings.Contains(commandLog.Output, "output-secret") {
+	if commandLog.Parameters["password"] != "******" || commandLog.Parameters["sort_by"] != "cpu_time" || strings.Contains(commandLog.Output, "output-secret") {
 		t.Fatalf("expected command secrets to be redacted, got parameters=%#v output=%q", commandLog.Parameters, commandLog.Output)
 	}
 

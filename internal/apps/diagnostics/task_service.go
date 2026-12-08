@@ -106,10 +106,10 @@ func (s *Service) CreateDiagnosticTask(ctx context.Context, req *CreateDiagnosti
 		return nil, fmt.Errorf("%w: unsupported trigger_source %q", ErrInvalidDiagnosticTaskRequest, triggerSource)
 	}
 
-	options := req.Options.Normalize()
-	if err := validateDiagnosticResourceSelection(options); err != nil {
+	if err := validateDiagnosticResourceSelection(req.Options); err != nil {
 		return nil, err
 	}
+	options := req.Options.Normalize()
 
 	nodeTargets, err := s.buildDiagnosticTaskNodeTargets(ctx, clusterID, requestedNodeIDs, req.SelectedPodNames, options)
 	if err != nil {

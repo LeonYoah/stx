@@ -1749,6 +1749,7 @@ func (a *Agent) handleThreadCPUCommand(ctx context.Context, cmd *pb.CommandReque
 		durationSeconds,
 		getParamInt(cmd.Parameters, "top", 20),
 		getParamBool(cmd.Parameters, "with_thread_dump", false),
+		getParamString(cmd.Parameters, "sort_by", "cpu_percent"),
 	)
 	if err != nil {
 		return executor.CreateErrorResponse(cmd.CommandId, fmt.Sprintf("Failed to collect thread CPU samples: %v", err)), nil

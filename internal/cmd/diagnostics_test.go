@@ -82,6 +82,10 @@ func TestDiagnosticsAutoPolicyCreateBuildsConditionsAndResources(t *testing.T) {
 		if !ok || len(taskOptions["selected_resources"].([]any)) != 2 {
 			t.Fatalf("自动巡检资源错误 / auto-policy resources are incorrect: %#v", body["task_options"])
 		}
+		resourceParams, ok := taskOptions["resource_params"].(map[string]any)
+		if !ok || resourceParams["duration_seconds"] != 3.5 || resourceParams["top"] != float64(30) || resourceParams["with_thread_dump"] != true || resourceParams["sort_by"] != "cpu_time" || resourceParams["interval_ms"] != float64(2000) || resourceParams["count"] != float64(4) || resourceParams["include_system_properties"] != true {
+			t.Fatalf("自动巡检高级资源参数错误 / auto-policy resource params are incorrect: %#v", taskOptions["resource_params"])
+		}
 		writeDiagnosticsTaskResponse(t, writer, map[string]any{"id": 18, "name": "scheduled-check"})
 	}))
 	defer server.Close()
@@ -90,6 +94,7 @@ func TestDiagnosticsAutoPolicyCreateBuildsConditionsAndResources(t *testing.T) {
 	stdout, stderr, exitCode := runDiagnosticsCommand(t, store,
 		"diagnostics", "auto-policy", "create", "--cluster-id", "6", "--name", "scheduled-check",
 		"--condition", "SCHEDULED", "--resource", "cluster_status", "--resource", "config_files",
+		"--duration-seconds", "3.5", "--top", "30", "--with-thread-dump", "--sort-by", "cpu_time", "--interval-ms", "2000", "--count", "4", "--include-system-properties",
 		"--confirm", "--idempotency-key", "auto-policy-create-key")
 	if exitCode != int(clioutput.ExitSuccess) || !strings.Contains(stdout, `"next_command":"stx diagnostics auto-policy get 18"`) {
 		t.Fatalf("自动巡检策略创建失败 / auto-policy create failed: code=%d stdout=%s stderr=%s", exitCode, stdout, stderr)
@@ -175,6 +180,10 @@ func TestDiagnosticsTaskCreateDefaultsToReadyWithoutAutoStart(t *testing.T) {
 		if !ok || options["include_thread_dump"] != true {
 			t.Fatalf("诊断选项错误 / diagnostics options are incorrect: %#v", body["options"])
 		}
+		resourceParams, ok := options["resource_params"].(map[string]any)
+		if !ok || resourceParams["duration_seconds"] != 2.5 || resourceParams["top"] != float64(10) || resourceParams["with_thread_dump"] != true || resourceParams["sort_by"] != "cpu_time" {
+			t.Fatalf("诊断高级资源参数错误 / diagnostics resource params are incorrect: %#v", options["resource_params"])
+		}
 		writeDiagnosticsTaskResponse(t, writer, map[string]any{
 			"id":           42,
 			"status":       "ready",
@@ -186,7 +195,8 @@ func TestDiagnosticsTaskCreateDefaultsToReadyWithoutAutoStart(t *testing.T) {
 	store := newExecutionTestStore(t, server.URL, "test-token")
 	stdout, stderr, exitCode := runDiagnosticsCommand(t, store,
 		"diagnostics", "task", "create", "--cluster-id", "6", "--summary", "recent errors",
-		"--include-thread-dump", "--confirm", "--idempotency-key", "diagnostic-create-key")
+		"--include-thread-dump", "--duration-seconds", "2.5", "--top", "10", "--with-thread-dump", "--sort-by", "cpu_time",
+		"--confirm", "--idempotency-key", "diagnostic-create-key")
 	if exitCode != int(clioutput.ExitSuccess) {
 		t.Fatalf("创建诊断任务失败 / creating diagnostics task failed: code=%d stdout=%s stderr=%s", exitCode, stdout, stderr)
 	}
@@ -252,7 +262,7 @@ func TestDiagnosticsResourceRunSendsSingleResourceRequest(t *testing.T) {
 		if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
 			t.Fatalf("读取单项诊断资源正文失败 / decoding single-resource request failed: %v", err)
 		}
-		if body["cluster_id"] != float64(6) || body["lookback_minutes"] != float64(30) {
+		if body["cluster_id"] != float64(6) || body["lookback_minutes"] != float64(30) || body["sort_by"] != "cpu_time" {
 			t.Fatalf("单项诊断资源正文错误 / single-resource request body is incorrect: %#v", body)
 		}
 		nodes, ok := body["selected_node_ids"].([]any)
@@ -270,7 +280,7 @@ func TestDiagnosticsResourceRunSendsSingleResourceRequest(t *testing.T) {
 	store := newExecutionTestStore(t, server.URL, "test-token")
 	stdout, stderr, exitCode := runDiagnosticsCommand(t, store,
 		"diagnostics", "resource", "run", "thread_dump", "--cluster-id", "6", "--node-id", "9",
-		"--lookback-minutes", "30", "--confirm", "--idempotency-key", "resource-run-key")
+		"--lookback-minutes", "30", "--sort-by", "cpu_time", "--confirm", "--idempotency-key", "resource-run-key")
 	if exitCode != int(clioutput.ExitSuccess) {
 		t.Fatalf("执行单项诊断资源失败 / running single diagnostics resource failed: code=%d stdout=%s stderr=%s", exitCode, stdout, stderr)
 	}
@@ -344,7 +354,7 @@ func TestDiagnosticsResourceRunWaitDownloadsAndRendersArtifact(t *testing.T) {
 		case "/api/v1/diagnostics/tasks/43/artifacts":
 			_ = json.NewEncoder(writer).Encode(map[string]any{"data": map[string]any{"items": []map[string]any{{"path": "jvm-live/thread-cpu-host-1-worker.json", "name": "thread-cpu-host-1-worker.json"}}}})
 		case "/api/v1/diagnostics/tasks/43/files/jvm-live/thread-cpu-host-1-worker.json":
-			_, _ = writer.Write([]byte(`{"status":"success","pid":12,"rows":[{"tid":1,"nid":"0x1","name":"main","cpu_percent":61.4,"state":"RUNNABLE","stack":"at example.Main.run(Main.java:1)"}]}`))
+			_, _ = writer.Write([]byte(`{"status":"success","pid":12,"host_name":"worker-a","sort_by":"cpu_time","rows":[{"tid":1,"nid":"0x1","name":"main","cpu_percent":61.4,"total_cpu_seconds":18.25,"state":"RUNNABLE","stack":"at example.Main.run(Main.java:1)"}]}`))
 		default:
 			t.Fatalf("意外请求 / unexpected request: %s %s", request.Method, request.URL.Path)
 		}
@@ -356,8 +366,19 @@ func TestDiagnosticsResourceRunWaitDownloadsAndRendersArtifact(t *testing.T) {
 	if exitCode != int(clioutput.ExitSuccess) {
 		t.Fatalf("等待并渲染诊断产物失败 / waiting and rendering artifact failed: code=%d stdout=%s stderr=%s", exitCode, stdout, stderr)
 	}
-	if !strings.Contains(stdout, "0x1") || !strings.Contains(stdout, "61.40%") || !strings.Contains(stdout, "Matched Stack") {
+	if !strings.Contains(stdout, "0x1") || !strings.Contains(stdout, "61.40%") || !strings.Contains(stdout, "18.25") || !strings.Contains(stdout, "Matched Stack") || !strings.Contains(stdout, "sort_by=cpu_time") {
 		t.Fatalf("thread_cpu raw 输出错误 / thread_cpu raw output is incorrect: %s", stdout)
+	}
+}
+
+func TestDiagnosticsResourceRunRejectsInvalidSortByBeforeNetwork(t *testing.T) {
+	var calls int
+	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) { calls++ }))
+	defer server.Close()
+	store := newExecutionTestStore(t, server.URL, "test-token")
+	_, stderr, exitCode := runDiagnosticsCommand(t, store, "diagnostics", "resource", "run", "thread_cpu", "--cluster-id", "6", "--sort-by", "name")
+	if exitCode != int(clioutput.ExitUsage) || calls != 0 {
+		t.Fatalf("非法排序口径应在本地拒绝 / invalid sort order must be rejected locally: code=%d calls=%d stderr=%s", exitCode, calls, stderr)
 	}
 }
 

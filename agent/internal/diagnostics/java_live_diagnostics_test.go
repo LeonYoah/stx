@@ -100,10 +100,10 @@ func TestStripJCmdPIDHeaderAndSummarizeVersion(t *testing.T) {
 }
 
 func TestLiveDiagnosticOptionLimits(t *testing.T) {
-	if _, err := NormalizeThreadCPUOptions(11, 20, false); err == nil {
+	if _, err := NormalizeThreadCPUOptions(11, 20, false, ""); err == nil {
 		t.Fatal("expected duration limit error")
 	}
-	if _, err := NormalizeThreadCPUOptions(2, 101, false); err == nil {
+	if _, err := NormalizeThreadCPUOptions(2, 101, false, ""); err == nil {
 		t.Fatal("expected top limit error")
 	}
 	if _, _, err := NormalizeGCStatOptions(499, 5); err == nil {
@@ -115,10 +115,33 @@ func TestLiveDiagnosticOptionLimits(t *testing.T) {
 	if _, _, err := NormalizeGCStatOptions(3000, 21); err == nil {
 		t.Fatal("expected total duration limit error")
 	}
-	if _, err := NormalizeThreadCPUOptions(-1, 20, false); err == nil {
+	if _, err := NormalizeThreadCPUOptions(-1, 20, false, ""); err == nil {
 		t.Fatal("expected negative duration error")
 	}
 	if _, _, err := NormalizeGCStatOptions(-1, 5); err == nil {
 		t.Fatal("expected negative interval error")
+	}
+}
+
+func TestThreadCPUSortByCPUTimeOrdersLongRunningThreads(t *testing.T) {
+	rows := []ThreadCPURow{
+		{TID: 1, CPUPercent: 90, TotalCPUSeconds: 5},
+		{TID: 2, CPUPercent: 10, TotalCPUSeconds: 500},
+		{TID: 3, CPUPercent: 90, TotalCPUSeconds: 50},
+	}
+	sortThreadCPURows(rows, "cpu_percent")
+	if rows[0].TID != 3 || rows[1].TID != 1 {
+		t.Fatalf("cpu_percent 排序错误 / cpu_percent ordering is incorrect: %#v", rows)
+	}
+	sortThreadCPURows(rows, "cpu_time")
+	if rows[0].TID != 2 || rows[1].TID != 3 || rows[2].TID != 1 {
+		t.Fatalf("cpu_time 排序错误 / cpu_time ordering is incorrect: %#v", rows)
+	}
+	options, err := NormalizeThreadCPUOptions(2, 20, false, "cpu_time")
+	if err != nil || options.SortBy != "cpu_time" {
+		t.Fatalf("cpu_time 排序参数不应失败 / cpu_time sort option must pass: %+v %v", options, err)
+	}
+	if _, err := NormalizeThreadCPUOptions(2, 20, false, "name"); err == nil {
+		t.Fatal("非法排序参数应被拒绝 / invalid sort option must be rejected")
 	}
 }

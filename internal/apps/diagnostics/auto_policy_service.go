@@ -26,8 +26,6 @@ import (
 	monitoringapp "github.com/LeonYoah/stx/internal/apps/monitoring"
 )
 
-// ListBuiltinConditionTemplates returns a copy of all built-in condition templates.
-// ListBuiltinConditionTemplates 返回所有内置条件模板的副本。
 func (s *Service) ListBuiltinConditionTemplates() []*InspectionConditionTemplate {
 	result := make([]*InspectionConditionTemplate, 0, len(BuiltinConditionTemplates))
 	for i := range BuiltinConditionTemplates {
@@ -40,8 +38,6 @@ func (s *Service) ListBuiltinConditionTemplates() []*InspectionConditionTemplate
 	return result
 }
 
-// CreateAutoPolicy creates a new auto-inspection policy.
-// CreateAutoPolicy 创建一条新的自动巡检策略。
 func (s *Service) CreateAutoPolicy(ctx context.Context, userID uint, req *CreateInspectionAutoPolicyRequest) (*InspectionAutoPolicyInfo, error) {
 	if s == nil || s.repo == nil {
 		return nil, ErrDiagnosticsRepositoryUnavailable
@@ -69,15 +65,14 @@ func (s *Service) CreateAutoPolicy(ctx context.Context, userID uint, req *Create
 		enabled = *req.Enabled
 	}
 
-	// Normalize task options for auto-created diagnostic tasks.
 	taskOptions := DiagnosticTaskOptions{}
 	if req.TaskOptions != nil {
+		if err := validateDiagnosticResourceSelection(*req.TaskOptions); err != nil {
+			return nil, err
+		}
 		taskOptions = req.TaskOptions.Normalize()
 	} else {
 		taskOptions = DefaultDiagnosticTaskOptions()
-	}
-	if err := validateDiagnosticResourceSelection(taskOptions); err != nil {
-		return nil, err
 	}
 
 	policy := &InspectionAutoPolicy{
@@ -96,8 +91,6 @@ func (s *Service) CreateAutoPolicy(ctx context.Context, userID uint, req *Create
 	return policy.ToInfo(), nil
 }
 
-// UpdateAutoPolicy updates an existing auto-inspection policy.
-// UpdateAutoPolicy 更新一条已有的自动巡检策略。
 func (s *Service) UpdateAutoPolicy(ctx context.Context, id uint, req *UpdateInspectionAutoPolicyRequest) (*InspectionAutoPolicyInfo, error) {
 	if s == nil || s.repo == nil {
 		return nil, ErrDiagnosticsRepositoryUnavailable
@@ -144,11 +137,10 @@ func (s *Service) UpdateAutoPolicy(ctx context.Context, id uint, req *UpdateInsp
 		policy.AutoStartTask = *req.AutoStartTask
 	}
 	if req.TaskOptions != nil {
-		options := req.TaskOptions.Normalize()
-		if err := validateDiagnosticResourceSelection(options); err != nil {
+		if err := validateDiagnosticResourceSelection(*req.TaskOptions); err != nil {
 			return nil, err
 		}
-		policy.TaskOptions = options
+		policy.TaskOptions = req.TaskOptions.Normalize()
 	}
 
 	if err := s.repo.UpdateAutoPolicy(ctx, policy); err != nil {
@@ -157,8 +149,6 @@ func (s *Service) UpdateAutoPolicy(ctx context.Context, id uint, req *UpdateInsp
 	return policy.ToInfo(), nil
 }
 
-// DeleteAutoPolicy deletes an auto-inspection policy by identifier.
-// DeleteAutoPolicy 根据标识删除一条自动巡检策略。
 func (s *Service) DeleteAutoPolicy(ctx context.Context, id uint) error {
 	if s == nil || s.repo == nil {
 		return ErrDiagnosticsRepositoryUnavailable
@@ -166,8 +156,6 @@ func (s *Service) DeleteAutoPolicy(ctx context.Context, id uint) error {
 	return s.repo.DeleteAutoPolicy(ctx, id)
 }
 
-// GetAutoPolicy returns one auto-inspection policy by identifier.
-// GetAutoPolicy 根据标识返回一条自动巡检策略。
 func (s *Service) GetAutoPolicy(ctx context.Context, id uint) (*InspectionAutoPolicyInfo, error) {
 	if s == nil || s.repo == nil {
 		return nil, ErrDiagnosticsRepositoryUnavailable
@@ -179,8 +167,6 @@ func (s *Service) GetAutoPolicy(ctx context.Context, id uint) (*InspectionAutoPo
 	return policy.ToInfo(), nil
 }
 
-// ListAutoPolicies returns paginated auto-inspection policies.
-// ListAutoPolicies 返回分页的自动巡检策略列表。
 func (s *Service) ListAutoPolicies(ctx context.Context, clusterID *uint, page, pageSize int) (*InspectionAutoPolicyListData, error) {
 	if s == nil || s.repo == nil {
 		return nil, ErrDiagnosticsRepositoryUnavailable
@@ -215,10 +201,6 @@ func (s *Service) ListAutoPolicies(ctx context.Context, clusterID *uint, page, p
 	}, nil
 }
 
-// WarnOnInvalidAutoPolicies 启动时扫描失效自动巡检策略（旧 PROM_* / NODE_UNHEALTHY 模板
-// 或未选规则的 ALERT_FIRING），记一条 WARN 并列出受影响策略 ID。
-// WarnOnInvalidAutoPolicies scans invalid auto policies at startup (retired PROM_* /
-// NODE_UNHEALTHY templates or ALERT_FIRING without rule keys) and logs one WARN with the IDs.
 func (s *Service) WarnOnInvalidAutoPolicies(ctx context.Context) {
 	if s == nil || s.repo == nil {
 		return
@@ -243,11 +225,6 @@ func validateAutoPolicyConditionsForUpdate(conditions InspectionConditionItems) 
 	return validateAutoPolicyConditions(conditions)
 }
 
-// validateAutoPolicyConditions 校验自动策略条件列表：条件码必须在内置模板内，
-// ALERT_FIRING 额外要求规则键非空且都在告警规则目录里，阈值与窗口在合法范围。
-// validateAutoPolicyConditions validates auto-policy conditions: template codes must exist in
-// the builtin list, ALERT_FIRING additionally requires at least one rule key present in the
-// alert rule catalog, and the threshold/window overrides must be within range.
 func validateAutoPolicyConditions(conditions InspectionConditionItems) error {
 	catalogKeys := alertRuleCatalogKeySet()
 	for index := range conditions {
@@ -280,8 +257,6 @@ func validateAutoPolicyConditions(conditions InspectionConditionItems) error {
 	return nil
 }
 
-// alertRuleCatalogKeySet 返回告警规则目录里全部可选规则键的集合。
-// alertRuleCatalogKeySet returns the set of all selectable rule keys in the alert rule catalog.
 func alertRuleCatalogKeySet() map[string]struct{} {
 	keys := make(map[string]struct{}, 16)
 	for _, item := range monitoringapp.AlertRuleCatalog("") {
@@ -293,8 +268,6 @@ func alertRuleCatalogKeySet() map[string]struct{} {
 	return keys
 }
 
-// normalizeAlertRuleKeys 去空白、去重规则键，保持原始顺序。
-// normalizeAlertRuleKeys trims and dedupes rule keys while preserving order.
 func normalizeAlertRuleKeys(ruleKeys []string) []string {
 	result := make([]string, 0, len(ruleKeys))
 	seen := make(map[string]struct{}, len(ruleKeys))

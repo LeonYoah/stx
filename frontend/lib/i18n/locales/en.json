@@ -5205,16 +5205,7 @@
   },
   "diagnosticsCenter": {
     "live": {
-      "title": "Live JVM Diagnostics Trigger",
-      "subtitle": "R0 resources do not need a second confirmation; stack correlation runs as R1.",
-      "cluster": "Cluster",
-      "selectCluster": "Select a cluster",
       "node": "Node / Pod",
-      "selectNode": "Select a node",
-      "allNodes": "All nodes ({count})",
-      "loadingNodes": "Loading nodes…",
-      "loadNodesError": "Failed to load nodes",
-      "resource": "Diagnostic resource",
       "resources": {
         "thread_cpu": {
           "title": "Thread CPU Hotspots",
@@ -5232,18 +5223,9 @@
       "durationSeconds": "Window (seconds)",
       "top": "Top threads",
       "withThreadDump": "Correlate thread stacks",
-      "withThreadDumpHint": "Risk becomes R1; Thread.print runs at the end of the sampling window.",
+      "withThreadDumpHint": "Thread.print runs at the end of the sampling window and correlates stacks by nid; it may briefly pause the target JVM.",
       "intervalMS": "Interval (ms)",
       "count": "Samples",
-      "run": "Run diagnostics",
-      "collecting": "Collecting…",
-      "runStarted": "Diagnostics task started",
-      "runError": "Failed to start diagnostics",
-      "runFailed": "Diagnostics execution failed",
-      "riskHint": "Stack correlation runs jcmd or jstack and may briefly increase JVM load.",
-      "resultTitle": "Structured results",
-      "emptyResult": "Run a resource to see thread hotspots, GC trends, or JVM runtime information here.",
-      "loadResultError": "Failed to load diagnostics results",
       "limited": "Limited",
       "state": "State",
       "thread": "Thread",
@@ -5256,7 +5238,8 @@
       "commandLine": "Command line",
       "includeSystemProperties": "Include system properties",
       "includeSystemPropertiesHint": "System properties can contain sensitive configuration; enable only when the full JVM environment is needed.",
-      "jdkToolMissing": "The container or node is missing full JDK tools (jcmd/jstat). Use a JDK-based image or configure a full JDK on the node."
+      "jdkToolMissing": "The container or node is missing full JDK tools (jcmd/jstat). Use a JDK-based image or configure a full JDK on the node.",
+      "totalCPU": "CPU time"
     },
     "title": "Diagnostics Center",
     "subtitle": "Investigate from error clues and inspection results; collect evidence and generate reports when needed.",
@@ -5266,7 +5249,6 @@
     "comingSoon": "{tab} will be implemented in upcoming phases.",
     "tabs": {
       "errors": "Errors",
-      "live": "Live Diagnostics",
       "inspections": "Inspections",
       "tasks": "Diagnosis Execution",
       "memories": "Playbooks"
@@ -5525,7 +5507,20 @@
       "loadError": "Failed to load diagnostics resources",
       "selectedCount": "{count} selected",
       "adminOnly": "Admin only",
-      "unsupportedForCluster": "Unsupported for cluster"
+      "unsupportedForCluster": "Unsupported for cluster",
+      "briefPause": "Brief pause",
+      "highRiskFullGC": "High risk · may trigger Full GC (admin only)"
+    },
+    "resourceParams": {
+      "title": "Advanced options",
+      "summary": "Safe defaults are used",
+      "customized": "Customized",
+      "threadCpuSection": "Thread CPU hotspots",
+      "gcStatSection": "GC continuous sampling",
+      "vmInfoSection": "JVM runtime information",
+      "sortByLabel": "Sort order",
+      "sortByCpuPercent": "Current CPU % (default)",
+      "sortByCpuTime": "Cumulative CPU time"
     },
     "autoPolicies": {
       "create": "New auto-inspection",
@@ -5729,6 +5724,13 @@
       "entryRouteLabel": "Entered from: {source}",
       "diagnosisBasisLabel": "Problem Clue",
       "noDiagnosisBasis": "No specific problem clue is attached right now, so this diagnosis will collect general evidence for the selected cluster."
+    },
+    "artifacts": {
+      "title": "Collected artifacts",
+      "subtitle": "{count} files; JVM data is shown as structured results",
+      "loading": "Loading collected artifacts…",
+      "loadError": "Failed to load collected artifacts",
+      "files": "File list ({count})"
     }
   },
   "stUpgrade": {

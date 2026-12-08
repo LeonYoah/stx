@@ -601,12 +601,7 @@ func parseK8sThreadCPUResult(raw string, params DiagnosticResourceParams) (map[s
 			"state":             endStat.state,
 		})
 	}
-	sort.SliceStable(rows, func(i, j int) bool {
-		if rows[i]["cpu_percent"].(float64) != rows[j]["cpu_percent"].(float64) {
-			return rows[i]["cpu_percent"].(float64) > rows[j]["cpu_percent"].(float64)
-		}
-		return rows[i]["tid"].(int) < rows[j]["tid"].(int)
-	})
+	sortK8sThreadCPURows(rows, params.SortBy)
 	if len(rows) > params.Top {
 		rows = rows[:params.Top]
 	}
@@ -617,9 +612,35 @@ func parseK8sThreadCPUResult(raw string, params DiagnosticResourceParams) (map[s
 		"duration_seconds":     params.DurationSeconds,
 		"top":                  params.Top,
 		"thread_dump_included": false,
+		"sort_by":              firstNonEmptyString(params.SortBy, "cpu_percent"),
 		"rows":                 rows,
 		"collected_at":         time.Now().UTC(),
 	}, nil
+}
+
+func sortK8sThreadCPURows(rows []map[string]any, sortBy string) {
+	sort.SliceStable(rows, func(i, j int) bool {
+		cpuPercentI := rows[i]["cpu_percent"].(float64)
+		cpuPercentJ := rows[j]["cpu_percent"].(float64)
+		totalI := rows[i]["total_cpu_seconds"].(float64)
+		totalJ := rows[j]["total_cpu_seconds"].(float64)
+		if sortBy == "cpu_time" {
+			if totalI != totalJ {
+				return totalI > totalJ
+			}
+			if cpuPercentI != cpuPercentJ {
+				return cpuPercentI > cpuPercentJ
+			}
+			return rows[i]["tid"].(int) < rows[j]["tid"].(int)
+		}
+		if cpuPercentI != cpuPercentJ {
+			return cpuPercentI > cpuPercentJ
+		}
+		if totalI != totalJ {
+			return totalI > totalJ
+		}
+		return rows[i]["tid"].(int) < rows[j]["tid"].(int)
+	})
 }
 
 func parseK8sLiveProcStat(tid int, content string) (k8sLiveThreadCPUStat, error) {

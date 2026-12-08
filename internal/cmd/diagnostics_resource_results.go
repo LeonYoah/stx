@@ -294,7 +294,7 @@ func writeDiagnosticCollectionHeader(writer io.Writer, code string, object map[s
 	}
 	switch code {
 	case "thread_cpu":
-		_, _ = fmt.Fprintf(writer, "[ok] %s%s · window=%ss · %s\n", target, pidLabel, decimalValue(object["duration_seconds"]), tool)
+		_, _ = fmt.Fprintf(writer, "[ok] %s%s · window=%ss · sort_by=%s · %s\n", target, pidLabel, decimalValue(object["duration_seconds"]), firstNonEmptyCLIString(diagnosticStringValue(object["sort_by"]), "cpu_percent"), tool)
 	case "gc_stat":
 		_, _ = fmt.Fprintf(writer, "[ok] %s%s · jstat -gccause %s %s %s\n", target, pidLabel, pid, numberValue(object["interval_ms"]), numberValue(object["count"]))
 	case "vm_info":
@@ -327,7 +327,7 @@ func writeDiagnosticResourceTable(writer io.Writer, code string, results []diagn
 
 func writeDiagnosticThreadCPUTable(writer io.Writer, results []diagnosticResourceCollectedResult, includeStacks bool) error {
 	table := tabwriter.NewWriter(writer, 0, 4, 2, ' ', 0)
-	if _, err := fmt.Fprintln(table, "TID\tNID\tCPU%\tSTATE\tTHREAD"); err != nil {
+	if _, err := fmt.Fprintln(table, "TID\tNID\tCPU%\tCPU_TIME_S\tSTATE\tTHREAD"); err != nil {
 		return err
 	}
 	type stackRow struct {
@@ -341,7 +341,7 @@ func writeDiagnosticThreadCPUTable(writer io.Writer, results []diagnosticResourc
 		for _, row := range objectRows(object["rows"]) {
 			nid := diagnosticStringValue(row["nid"])
 			cpu := formatPercentValue(row["cpu_percent"])
-			if _, err := fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\n", numberValue(row["tid"]), nid, cpu, diagnosticStringValue(row["state"]), diagnosticStringValue(row["name"])); err != nil {
+			if _, err := fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\t%s\n", numberValue(row["tid"]), nid, cpu, decimalValue(row["total_cpu_seconds"]), diagnosticStringValue(row["state"]), diagnosticStringValue(row["name"])); err != nil {
 				return err
 			}
 			if includeStacks && strings.TrimSpace(diagnosticStringValue(row["stack"])) != "" {

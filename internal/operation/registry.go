@@ -24,7 +24,7 @@ import (
 	"strings"
 )
 
-const RegistryRevision = 28
+const RegistryRevision = 29
 
 var registry = append([]OperationSpec{
 	{
@@ -2086,10 +2086,11 @@ func diagnosticsReadOperationSpecs() []OperationSpec {
 			Input: []InputSpec{
 				{Name: "code", Location: InputPath, Required: true, Description: "Diagnostic resource code"},
 				{Name: "request", Location: InputBody, Required: true, Description: "Single-resource execution request"},
+				{Name: "sort_by", Location: InputBody, Required: false, Description: "thread_cpu sort order: cpu_percent or cpu_time"},
 				{Name: "Idempotency-Key", Location: InputHeader, Required: true, Description: "Stable key for retrying the same request"},
 				{Name: "X-STX-Confirm", Location: InputHeader, Required: true, Description: "Explicit confirmation of the operation impact"},
 			},
-			Example: "stx diagnostics resource run thread_dump --cluster-id 6 --node-id 6 --confirm",
+			Example: "stx diagnostics resource run thread_cpu --cluster-id 6 --node-id 6 --sort-by cpu_time",
 			OutputExample: `{
   "api_version": "v1",
   "operation_id": "diagnostics.resource.run",

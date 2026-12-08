@@ -97,6 +97,7 @@ type Service struct {
 	activeJobs          activeJobSnapshotState
 	appJobFailureHookMu gosync.RWMutex
 	appJobFailureHook   AppJobFailureHook
+	resultPreviewMu     gosync.Mutex
 }
 
 type AppJobFailureHook func(ctx context.Context, templateClusterID uint, ephemeralClusterID uint, jobID uint, applicationID string)
@@ -3566,6 +3567,13 @@ func (s *Service) RecordK8sAppResourcePeak(
 	if job == nil {
 		return
 	}
+	s.resultPreviewMu.Lock()
+	defer s.resultPreviewMu.Unlock()
+	latest, err := s.repo.GetJobInstanceByID(ctx, job.ID)
+	if err != nil || latest == nil {
+		return
+	}
+	job = latest
 	if job.ResultPreview == nil {
 		job.ResultPreview = JSONMap{}
 	}

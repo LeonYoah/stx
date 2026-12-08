@@ -595,6 +595,15 @@ func (s *Service) applyApplicationObservation(ctx context.Context, instance *Job
 		s.archiveApplicationTerminalSnapshots(ctx, instance, obs.MasterPodName)
 	}
 
+	s.resultPreviewMu.Lock()
+	if latest, latestErr := s.repo.GetJobInstanceByID(ctx, instance.ID); latestErr == nil && latest != nil && latest.ResultPreview != nil {
+		if existingSummary, ok := latest.ResultPreview[k8sResourceSummaryKey]; ok {
+			if instance.ResultPreview == nil {
+				instance.ResultPreview = JSONMap{}
+			}
+			instance.ResultPreview[k8sResourceSummaryKey] = existingSummary
+		}
+	}
 	updates["result_preview"] = instance.ResultPreview
 	updates["status"] = nextStatus
 	if nextStatus == JobStatusCanceled || nextStatus == JobStatusSuccess || (nextStatus == JobStatusRunning && strings.TrimSpace(obs.ErrorMessage) == "") {
@@ -616,11 +625,13 @@ func (s *Service) applyApplicationObservation(ctx context.Context, instance *Job
 		instance.FinishedAt = finishedAt
 	}
 
-	if err := s.repo.UpdateJobStatus(ctx, instance.ID, []JobStatus{previousStatus}, updates); err != nil {
-		if errors.Is(err, ErrJobStatusChanged) {
+	updateErr := s.repo.UpdateJobStatus(ctx, instance.ID, []JobStatus{previousStatus}, updates)
+	s.resultPreviewMu.Unlock()
+	if updateErr != nil {
+		if errors.Is(updateErr, ErrJobStatusChanged) {
 			return s.repo.GetJobInstanceByID(ctx, instance.ID)
 		}
-		return instance, err
+		return instance, updateErr
 	}
 	instance.Status = nextStatus
 	instance.LastSyncedAt = &now

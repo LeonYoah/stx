@@ -783,10 +783,11 @@ func (r *Repository) FindJobInstancesBySubmitSpecSubstring(ctx context.Context, 
 	pattern := "%" + escaped + "%"
 	var instances []*JobInstance
 	query := r.db.WithContext(ctx)
-	if r.db.Dialector.Name() == "postgres" {
+	switch r.db.Dialector.Name() {
+	case "mysql":
+		query = query.Where(`CAST(submit_spec AS CHAR) LIKE ? ESCAPE '!'`, pattern)
+	default:
 		query = query.Where(`CAST(submit_spec AS TEXT) LIKE ? ESCAPE '!'`, pattern)
-	} else {
-		query = query.Where(`submit_spec LIKE ? ESCAPE '!'`, pattern)
 	}
 	if err := query.Order("id DESC").Limit(limit).Find(&instances).Error; err != nil {
 		return nil, err

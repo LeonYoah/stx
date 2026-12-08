@@ -18,8 +18,14 @@
 package sync
 
 import (
+	"context"
 	"fmt"
 	"testing"
+	"time"
+
+	"github.com/glebarez/sqlite"
+	"gorm.io/gorm"
+	gormlogger "gorm.io/gorm/logger"
 )
 
 func TestDownsampleK8sResourceSamples(t *testing.T) {
@@ -39,5 +45,58 @@ func TestDownsampleK8sResourceSamples(t *testing.T) {
 	}
 	if reduced[len(reduced)-1]["ts"] != samples[len(samples)-1]["ts"] {
 		t.Fatalf("last sample lost: got %v want %v", reduced[len(reduced)-1]["ts"], samples[len(samples)-1]["ts"])
+	}
+}
+
+func TestRecordK8sAppResourcePeakSQLiteLookupAndSamples(t *testing.T) {
+	database, err := gorm.Open(
+		sqlite.Open(fmt.Sprintf("file:%s?mode=memory&cache=shared", t.Name())),
+		&gorm.Config{Logger: gormlogger.Default.LogMode(gormlogger.Silent)},
+	)
+	if err != nil {
+		t.Fatalf("open sqlite failed: %v", err)
+	}
+	if err := database.AutoMigrate(&JobInstance{}); err != nil {
+		t.Fatalf("automigrate failed: %v", err)
+	}
+	repo := NewRepository(database)
+	svc := NewService(repo)
+	ctx := context.Background()
+
+	job := &JobInstance{
+		TaskID:        1,
+		PlatformJobID: "platform-job-k8s-app-1",
+		ClusterID:     2,
+		Status:        JobStatusRunning,
+		SubmitSpec: JSONMap{
+			submitSpecAppBackendKey:   "kubernetes_application",
+			submitSpecAppIDKey:        "app-verify-sqlite-blob-001",
+			submitSpecAppNamespaceKey: "st-apps",
+			"cluster_id":              2,
+		},
+	}
+	if err := repo.CreateJobInstance(ctx, job); err != nil {
+		t.Fatalf("create job failed: %v", err)
+	}
+
+	t1 := time.Date(2026, 12, 8, 8, 30, 0, 0, time.UTC)
+	t2 := t1.Add(30 * time.Second)
+	svc.RecordK8sAppResourcePeak(ctx, 2, "st-apps", "app-verify-sqlite-blob-001", 2, 0.35, 300<<20, 42.5, false, t1)
+	svc.RecordK8sAppResourcePeak(ctx, 2, "st-apps", "app-verify-sqlite-blob-001", 2, 0.62, 512<<20, 68.0, false, t2)
+
+	reloaded, err := repo.GetJobInstanceByID(ctx, job.ID)
+	if err != nil {
+		t.Fatalf("reload job failed: %v", err)
+	}
+	summary, ok := reloaded.ResultPreview[k8sResourceSummaryKey].(map[string]any)
+	if !ok {
+		t.Fatalf("expected k8s_resource_summary in result_preview, got %#v", reloaded.ResultPreview)
+	}
+	if got := k8sSummaryFloat64(summary, "peak_cpu_cores"); got != 0.62 {
+		t.Fatalf("peak_cpu_cores = %v, want 0.62", got)
+	}
+	samples := extractK8sResourceSamples(summary["samples"])
+	if len(samples) != 2 {
+		t.Fatalf("len(samples) = %d, want 2 (%#v)", len(samples), summary["samples"])
 	}
 }

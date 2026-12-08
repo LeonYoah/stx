@@ -139,6 +139,27 @@ export function InspectionReportDetail({
     };
   }, [bundleTask, pollBundleTask, taskIsLive]);
 
+  const openConfirmBundleDialog = useCallback(() => {
+    if (bundleTask?.options) {
+      setBundleOptions({
+        ...DEFAULT_BUNDLE_OPTIONS,
+        ...bundleTask.options,
+        selected_resources: bundleTask.options.selected_resources
+          ? [...bundleTask.options.selected_resources]
+          : undefined,
+        resource_params: bundleTask.options.resource_params
+          ? {...bundleTask.options.resource_params}
+          : undefined,
+      });
+    } else {
+      setBundleOptions(DEFAULT_BUNDLE_OPTIONS);
+    }
+    if (bundleTask?.lookback_minutes && bundleTask.lookback_minutes > 0) {
+      setBundleLookbackMinutes(bundleTask.lookback_minutes);
+    }
+    setConfirmDialogOpen(true);
+  }, [bundleTask]);
+
   const handleCreateBundle = useCallback(async () => {
     if (!report || creatingBundle) {
       return;
@@ -395,7 +416,7 @@ export function InspectionReportDetail({
                         type='button'
                         size='sm'
                         variant='secondary'
-                        onClick={() => setConfirmDialogOpen(true)}
+                        onClick={openConfirmBundleDialog}
                         disabled={creatingBundle}
                       >
                         <Package className='size-3.5' aria-hidden />
@@ -416,7 +437,7 @@ export function InspectionReportDetail({
                   <Button
                     type='button'
                     size='sm'
-                    onClick={() => setConfirmDialogOpen(true)}
+                    onClick={openConfirmBundleDialog}
                     disabled={creatingBundle}
                   >
                     <Package className='size-3.5' aria-hidden />
@@ -468,10 +489,25 @@ export function InspectionReportDetail({
                   checked={supportsThreadDump && bundleOptions.include_thread_dump}
                   disabled={!supportsThreadDump}
                   onCheckedChange={(checked) =>
-                    setBundleOptions((c) => ({
-                      ...c,
-                      include_thread_dump: checked,
-                    }))
+                    setBundleOptions((c) => {
+                      const nextSelected = c.selected_resources
+                        ? checked
+                          ? Array.from(
+                              new Set([
+                                ...c.selected_resources,
+                                'thread_dump' as const,
+                              ]),
+                            )
+                          : c.selected_resources.filter(
+                              (item) => item !== 'thread_dump',
+                            )
+                        : undefined;
+                      return {
+                        ...c,
+                        include_thread_dump: checked,
+                        selected_resources: nextSelected,
+                      };
+                    })
                   }
                   aria-label={t('detailPage.includeThreadDump')}
                 />
@@ -491,10 +527,25 @@ export function InspectionReportDetail({
                   checked={supportsJvmDump && bundleOptions.include_jvm_dump}
                   disabled={!supportsJvmDump}
                   onCheckedChange={(checked) =>
-                    setBundleOptions((c) => ({
-                      ...c,
-                      include_jvm_dump: checked,
-                    }))
+                    setBundleOptions((c) => {
+                      const nextSelected = c.selected_resources
+                        ? checked
+                          ? Array.from(
+                              new Set([
+                                ...c.selected_resources,
+                                'jvm_dump' as const,
+                              ]),
+                            )
+                          : c.selected_resources.filter(
+                              (item) => item !== 'jvm_dump',
+                            )
+                        : undefined;
+                      return {
+                        ...c,
+                        include_jvm_dump: checked,
+                        selected_resources: nextSelected,
+                      };
+                    })
                   }
                   aria-label={t('detailPage.includeJVMDump')}
                 />

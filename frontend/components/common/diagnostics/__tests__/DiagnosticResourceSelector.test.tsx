@@ -257,4 +257,133 @@ describe('Diagnostics capability gating', () => {
       ),
     ).toHaveLength(2);
   });
+
+  it('preserves existing JVM resources and resource_params when regenerating a bundle', async () => {
+    createTaskSafe.mockResolvedValueOnce({
+      success: true,
+      data: {
+        id: 102,
+        cluster_id: 21,
+        trigger_source: 'manual',
+        source_ref: {},
+        options: {
+          include_thread_dump: false,
+          include_jvm_dump: false,
+          jvm_dump_min_free_mb: 2048,
+          selected_resources: ['thread_cpu', 'gc_stat'],
+          resource_params: {sort_by: 'cpu_time', duration_seconds: 5},
+        },
+        status: 'pending',
+        lookback_minutes: 60,
+        current_step: 'COLLECT_ERROR_CONTEXT',
+        failure_step: 'COLLECT_ERROR_CONTEXT',
+        failure_reason: '',
+        selected_nodes: [],
+        summary: '',
+        bundle_dir: '',
+        manifest_path: '',
+        index_path: '',
+        created_by: 1,
+        created_by_name: 'admin',
+        created_at: '2026-11-28T10:00:00Z',
+        updated_at: '2026-11-28T10:00:00Z',
+      },
+    });
+
+    const report: DiagnosticsInspectionReport = {
+      id: 78,
+      cluster_id: 21,
+      cluster_name: 'host-cluster',
+      status: 'completed',
+      trigger_source: 'manual',
+      lookback_minutes: 60,
+      error_threshold: 1,
+      requested_by_user_id: 1,
+      requested_by: 'admin',
+      error_message: '',
+      summary: 'ok',
+      finding_total: 0,
+      critical_count: 0,
+      warning_count: 0,
+      info_count: 0,
+      finished_at: '2026-11-28T10:00:00Z',
+      created_at: '2026-11-28T09:30:00Z',
+      updated_at: '2026-11-28T10:00:00Z',
+    };
+
+    render(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <InspectionReportDetail
+          report={report}
+          findings={[]}
+          bundleTask={{
+            id: 101,
+            cluster_id: 21,
+            trigger_source: 'manual',
+            source_ref: {},
+            options: {
+              include_thread_dump: false,
+              include_jvm_dump: false,
+              jvm_dump_min_free_mb: 2048,
+              selected_resources: ['thread_cpu', 'gc_stat'],
+              resource_params: {sort_by: 'cpu_time', duration_seconds: 5},
+            },
+            status: 'failed',
+            lookback_minutes: 60,
+            current_step: 'COLLECT_ERROR_CONTEXT',
+            failure_step: 'COLLECT_ERROR_CONTEXT',
+            failure_reason: 'timeout',
+            selected_nodes: [],
+            summary: '',
+            bundle_dir: '',
+            manifest_path: '',
+            index_path: '',
+            created_by: 1,
+            created_by_name: 'admin',
+            created_at: '2026-11-28T10:00:00Z',
+            updated_at: '2026-11-28T10:00:00Z',
+            steps: [],
+            node_executions: [],
+          }}
+          loading={false}
+          clusterOptions={[
+            {
+              ...appClusterOption,
+              supported_resources: [
+                'error_context',
+                'thread_dump',
+                'thread_cpu',
+                'gc_stat',
+              ],
+            },
+          ]}
+          onBundleTaskChange={vi.fn()}
+        />
+      </NextIntlClientProvider>,
+    );
+
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: zh.diagnosticsCenter.inspections.detailPage.regenerate,
+      }),
+    );
+
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: zh.diagnosticsCenter.inspections.detailPage.confirmCreate,
+      }),
+    );
+
+    await waitFor(() => {
+      expect(createTaskSafe).toHaveBeenCalledWith(
+        expect.objectContaining({
+          lookback_minutes: 60,
+          options: expect.objectContaining({
+            selected_resources: ['thread_cpu', 'gc_stat'],
+            resource_params: {sort_by: 'cpu_time', duration_seconds: 5},
+          }),
+        }),
+      );
+    });
+  });
 });

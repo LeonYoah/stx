@@ -257,7 +257,7 @@ func newDiagnosticsAutoPolicyUpdateCommand(storeProvider authStoreProvider) *cob
 			if command.Flags().Changed("auto-start-task") {
 				body["auto_start_task"] = autoStartTask
 			}
-			needsExistingTaskOptions := requestFile == "" && (command.Flags().Changed("jvm-dump-min-free-mb") || diagnosticsResourceParamFlagsChanged(command))
+			needsExistingTaskOptions := requestFile == "" && !command.Flags().Changed("resource") && (command.Flags().Changed("jvm-dump-min-free-mb") || diagnosticsResourceParamFlagsChanged(command))
 			if !needsExistingTaskOptions {
 				mergeAutoPolicyTaskOptions(command, body, resources, jvmDumpMinFreeMB, resourceParams)
 			}
@@ -444,6 +444,8 @@ func mergeAutoPolicyTaskOptions(command *cobra.Command, body map[string]any, res
 	}
 	if command.Flags().Changed("resource") {
 		taskOptions["selected_resources"] = resources
+		delete(taskOptions, "include_thread_dump")
+		delete(taskOptions, "include_jvm_dump")
 	}
 	if command.Flags().Changed("jvm-dump-min-free-mb") {
 		taskOptions["jvm_dump_min_free_mb"] = jvmDumpMinFreeMB

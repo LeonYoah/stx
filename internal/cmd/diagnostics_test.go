@@ -710,3 +710,38 @@ func TestDiagnosticsAutoPolicyUpdatePreservesExistingTaskOptions(t *testing.T) {
 		t.Fatalf("expected merged resource_params with explicit false override, got %#v", taskOptions["resource_params"])
 	}
 }
+
+func TestDiagnosticsAutoPolicyUpdateWithResourceDoesNotInheritOldDumpFlags(t *testing.T) {
+	var putBody map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		switch {
+		case request.URL.Path == "/api/v1/capabilities":
+			writeDiagnosticsCapability(t, writer, "diagnostics.auto-policy.update", "normal")
+		case request.Method == http.MethodPut && request.URL.Path == "/api/v1/diagnostics/auto-policies/18":
+			if err := json.NewDecoder(request.Body).Decode(&putBody); err != nil {
+				t.Fatalf("decode put body: %v", err)
+			}
+			_ = json.NewEncoder(writer).Encode(map[string]any{"data": map[string]any{"id": 18}})
+		default:
+			t.Fatalf("unexpected request: %s %s", request.Method, request.URL.Path)
+		}
+	}))
+	defer server.Close()
+
+	store := newExecutionTestStore(t, server.URL, "test-token")
+	_, stderr, exitCode := runDiagnosticsCommand(t, store, "diagnostics", "auto-policy", "update", "18", "--resource", "gc_stat", "--count", "5", "--confirm")
+	if exitCode != int(clioutput.ExitSuccess) {
+		t.Fatalf("auto-policy update failed: code=%d stderr=%s", exitCode, stderr)
+	}
+	taskOptions, ok := putBody["task_options"].(map[string]any)
+	if !ok {
+		t.Fatalf("expected task_options in PUT body, got %#v", putBody)
+	}
+	if _, hasDump := taskOptions["include_jvm_dump"]; hasDump {
+		t.Fatalf("explicit --resource update must not inherit include_jvm_dump: %#v", taskOptions)
+	}
+	if _, hasThread := taskOptions["include_thread_dump"]; hasThread {
+		t.Fatalf("explicit --resource update must not inherit include_thread_dump: %#v", taskOptions)
+	}
+}

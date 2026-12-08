@@ -109,15 +109,42 @@ describe('JobK8sResourcesSection', () => {
     const job = {
       id: 3,
       status: 'running',
-      cluster_id: 11,
-      submit_spec: {execution_backend: 'kubernetes_application'},
+      cluster_id: 2,
+      submit_spec: {
+        execution_backend: 'kubernetes_application',
+        ephemeral_cluster_id: 11,
+      },
     } as unknown as SyncJobInstance;
     render(<JobK8sResourcesSection job={job} active />);
     await waitFor(() => {
       expect(screen.getByText('app-job-master-0')).toBeTruthy();
       expect(screen.getByText('app-job-worker-0')).toBeTruthy();
     });
+    expect(services.monitoring.getClusterK8sResources).toHaveBeenCalledWith(11);
     expect(screen.getByText('master')).toBeTruthy();
     expect(screen.getByText('worker')).toBeTruthy();
+  });
+
+  it('does not poll template cluster or savepoint_done jobs', () => {
+    const templateOnlyJob = {
+      id: 4,
+      status: 'running',
+      cluster_id: 2,
+      submit_spec: {execution_backend: 'kubernetes_application'},
+    } as unknown as SyncJobInstance;
+    render(<JobK8sResourcesSection job={templateOnlyJob} active />);
+    expect(services.monitoring.getClusterK8sResources).not.toHaveBeenCalled();
+
+    const savepointDoneJob = {
+      id: 5,
+      status: 'savepoint_done',
+      cluster_id: 2,
+      submit_spec: {
+        execution_backend: 'kubernetes_application',
+        ephemeral_cluster_id: 12,
+      },
+    } as unknown as SyncJobInstance;
+    render(<JobK8sResourcesSection job={savepointDoneJob} active />);
+    expect(services.monitoring.getClusterK8sResources).not.toHaveBeenCalled();
   });
 });

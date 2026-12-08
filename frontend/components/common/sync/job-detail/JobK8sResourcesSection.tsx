@@ -52,8 +52,25 @@ function isTerminalStatus(status?: string): boolean {
     s === 'failed' ||
     s === 'canceled' ||
     s === 'cancelled' ||
-    s === 'stopped'
+    s === 'stopped' ||
+    s === 'savepoint_done'
   );
+}
+
+function resolveEphemeralClusterId(
+  submitSpec: Record<string, unknown>,
+): number | null {
+  const raw = submitSpec['ephemeral_cluster_id'];
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
+    return raw;
+  }
+  if (typeof raw === 'string') {
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      return parsed;
+    }
+  }
+  return null;
 }
 
 function extractSummary(
@@ -134,19 +151,20 @@ export function JobK8sResourcesSection({
   );
   const [snapshot, setSnapshot] = useState<K8sResourceSnapshot | null>(null);
 
+  const ephemeralClusterId = resolveEphemeralClusterId(submitSpec);
   const shouldPollLive = Boolean(
-    active && isK8sAppJob && !terminal && job?.cluster_id && job.cluster_id > 0,
+    active && isK8sAppJob && !terminal && ephemeralClusterId,
   );
 
   useEffect(() => {
-    const clusterId = job?.cluster_id;
-    if (!shouldPollLive || !clusterId) {
+    if (!shouldPollLive || !ephemeralClusterId) {
       return;
     }
     let cancelled = false;
     const fetchOnce = async () => {
       try {
-        const res = await services.monitoring.getClusterK8sResources(clusterId);
+        const res =
+          await services.monitoring.getClusterK8sResources(ephemeralClusterId);
         if (!cancelled) {
           setSnapshot(res);
         }
@@ -162,7 +180,7 @@ export function JobK8sResourcesSection({
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [shouldPollLive, job?.cluster_id]);
+  }, [shouldPollLive, ephemeralClusterId]);
 
   if (!isK8sAppJob) {
     return null;

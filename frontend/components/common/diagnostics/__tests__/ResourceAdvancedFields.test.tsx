@@ -19,16 +19,16 @@ import {fireEvent, render, screen} from '@testing-library/react';
 import {NextIntlClientProvider} from 'next-intl';
 import {describe, expect, it, vi} from 'vitest';
 import zh from '@/lib/i18n/locales/zh.json';
-import {DiagnosticsResourceAdvancedFields} from '../ResourceAdvancedFields';
+import {DiagnosticResourceInlineFields} from '../ResourceAdvancedFields';
 
-function renderFields(
-  selectedResources: Array<'thread_cpu' | 'gc_stat' | 'vm_info' | 'log_sample'>,
+function renderInline(
+  code: 'thread_cpu' | 'gc_stat' | 'vm_info' | 'log_sample',
   onChange = vi.fn(),
 ) {
   const result = render(
     <NextIntlClientProvider locale='zh' messages={zh}>
-      <DiagnosticsResourceAdvancedFields
-        selectedResources={selectedResources}
+      <DiagnosticResourceInlineFields
+        code={code}
         value={{}}
         onChange={onChange}
       />
@@ -37,23 +37,16 @@ function renderFields(
   return {...result, onChange};
 }
 
-describe('DiagnosticsResourceAdvancedFields', () => {
-  it('renders nothing when no live JVM resource is selected', () => {
-    const {container} = renderFields(['log_sample']);
+describe('DiagnosticResourceInlineFields', () => {
+  it('renders nothing for resources without inline parameters', () => {
+    const {container} = renderInline('log_sample');
     expect(container).toBeEmptyDOMElement();
   });
 
-  it('shows selected resource sections and emits advanced params', () => {
-    const {onChange} = renderFields(['thread_cpu', 'gc_stat', 'vm_info']);
+  it('renders thread_cpu inline params and emits sort_by and with_thread_dump', () => {
+    const {onChange} = renderInline('thread_cpu');
 
-    fireEvent.click(screen.getByTestId('diagnostics-resource-advanced-toggle'));
-
-    expect(screen.getByText('线程 CPU 热点')).toBeInTheDocument();
-    expect(screen.getByText('GC 连续采样')).toBeInTheDocument();
-    expect(screen.getByText('JVM 运行参数')).toBeInTheDocument();
     expect(screen.getByText('采样窗口（秒）')).toBeInTheDocument();
-    expect(screen.getByText('采样间隔（毫秒）')).toBeInTheDocument();
-
     fireEvent.click(screen.getByRole('button', {name: '累计 CPU 时间'}));
     expect(onChange).toHaveBeenLastCalledWith(
       expect.objectContaining({sort_by: 'cpu_time'}),
@@ -67,7 +60,13 @@ describe('DiagnosticsResourceAdvancedFields', () => {
         with_thread_dump: true,
       }),
     );
+  });
 
+  it('renders gc_stat and vm_info inline params', () => {
+    renderInline('gc_stat');
+    expect(screen.getByText('采样间隔（毫秒）')).toBeInTheDocument();
+
+    const {onChange} = renderInline('vm_info');
     fireEvent.click(screen.getByRole('checkbox', {name: /包含系统属性/}));
     expect(onChange).toHaveBeenLastCalledWith(
       expect.objectContaining({include_system_properties: true}),

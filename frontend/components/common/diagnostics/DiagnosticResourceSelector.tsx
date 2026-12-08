@@ -28,9 +28,14 @@ import type {
   DiagnosticsClusterOption,
   DiagnosticsResourceCode,
   DiagnosticsResourceDefinition,
+  DiagnosticsResourceParams,
 } from '@/lib/services/diagnostics';
 import {Badge} from '@/components/ui/badge';
 import {Checkbox} from '@/components/ui/checkbox';
+import {
+  DiagnosticResourceInlineFields,
+  RESOURCES_WITH_INLINE_PARAMS,
+} from './ResourceAdvancedFields';
 import {localizeDiagnosticsText} from './text-utils';
 
 const APP_SUPPORTED_DIAGNOSTICS_RESOURCES: DiagnosticsResourceCode[] = [
@@ -65,6 +70,8 @@ export function resolveSupportedDiagnosticsResourceSet(
 type DiagnosticResourceSelectorProps = {
   selectedResources: DiagnosticsResourceCode[];
   onChange: (resources: DiagnosticsResourceCode[]) => void;
+  resourceParams?: DiagnosticsResourceParams;
+  onResourceParamsChange?: (value: DiagnosticsResourceParams) => void;
   clusterOption?: DiagnosticsClusterOption | null;
   supportedResources?: DiagnosticsResourceCode[] | null;
   disabled?: boolean;
@@ -74,6 +81,8 @@ type DiagnosticResourceSelectorProps = {
 export function DiagnosticResourceSelector({
   selectedResources,
   onChange,
+  resourceParams,
+  onResourceParamsChange,
   clusterOption,
   supportedResources,
   disabled = false,
@@ -200,72 +209,106 @@ export function DiagnosticResourceSelector({
             allowedSet && !allowedSet.has(resource.code),
           );
           const itemDisabled = disabled || adminLocked || clusterUnsupported;
+          const isChecked = checked && !clusterUnsupported;
+          const showInlineParams =
+            isChecked &&
+            Boolean(onResourceParamsChange) &&
+            RESOURCES_WITH_INLINE_PARAMS.has(resource.code);
+          const showRiskImpact =
+            resource.code === 'thread_dump' || resource.code === 'jvm_dump';
           return (
-            <label
+            <div
               key={resource.code}
               className={cn(
-                'flex items-start gap-2.5 rounded-lg border p-3 transition-colors',
-                checked && !clusterUnsupported && 'border-primary/50 bg-primary/5',
+                'rounded-lg border p-3 transition-colors',
+                isChecked && 'border-primary/50 bg-primary/5',
+                showInlineParams && 'sm:col-span-2',
                 itemDisabled && 'opacity-60',
-                !itemDisabled && 'cursor-pointer hover:bg-muted/30',
+                !itemDisabled && 'hover:bg-muted/30',
               )}
             >
-              <Checkbox
-                checked={checked && !clusterUnsupported}
-                disabled={itemDisabled}
-                onCheckedChange={(value) =>
-                  toggleResource(resource, value === true)
-                }
-                className='mt-0.5'
-              />
-              <span className='min-w-0 flex-1 space-y-1'>
-                <span className='flex flex-wrap items-center gap-1.5'>
-                  <span className='text-xs font-medium text-foreground'>
-                    {localizeDiagnosticsText(resource.title)}
+              <label
+                className={cn(
+                  'flex items-start gap-2.5',
+                  !itemDisabled && 'cursor-pointer',
+                )}
+              >
+                <Checkbox
+                  checked={isChecked}
+                  disabled={itemDisabled}
+                  onCheckedChange={(value) =>
+                    toggleResource(resource, value === true)
+                  }
+                  className='mt-0.5'
+                />
+                <span className='min-w-0 flex-1 space-y-1'>
+                  <span className='flex flex-wrap items-center gap-1.5'>
+                    <span className='text-xs font-medium text-foreground'>
+                      {localizeDiagnosticsText(resource.title)}
+                    </span>
+                    {resource.code === 'thread_dump' ? (
+                      <Badge
+                        variant='secondary'
+                        className='h-5 px-1.5 text-[10px]'
+                      >
+                        {t('briefPause')}
+                      </Badge>
+                    ) : null}
+                    {resource.code === 'jvm_dump' ? (
+                      <Badge
+                        variant='destructive'
+                        className='h-5 px-1.5 text-[10px]'
+                      >
+                        {t('highRiskFullGC')}
+                      </Badge>
+                    ) : null}
+                    {resource.admin_only && resource.code !== 'jvm_dump' ? (
+                      <Badge
+                        variant='destructive'
+                        className='h-5 px-1.5 text-[10px]'
+                      >
+                        <ShieldAlert className='mr-1 size-3.5' />
+                        {t('adminOnly')}
+                      </Badge>
+                    ) : null}
+                    {clusterUnsupported ? (
+                      <Badge
+                        variant='secondary'
+                        className='h-5 px-1.5 text-[10px]'
+                        data-testid={`diagnostic-resource-unsupported-${resource.code}`}
+                      >
+                        {t('unsupportedForCluster')}
+                      </Badge>
+                    ) : null}
                   </span>
-                  {resource.code === 'thread_dump' ? (
-                    <Badge
-                      variant='secondary'
-                      className='h-5 px-1.5 text-[10px]'
+                  <span className='block text-[11px] leading-4 text-muted-foreground'>
+                    {localizeDiagnosticsText(resource.description)}
+                  </span>
+                  {showRiskImpact ? (
+                    <span
+                      className={cn(
+                        'block text-[11px] leading-4',
+                        resource.code === 'jvm_dump'
+                          ? 'text-destructive'
+                          : 'text-amber-700 dark:text-amber-300',
+                      )}
                     >
-                      {t('briefPause')}
-                    </Badge>
-                  ) : null}
-                  {resource.code === 'jvm_dump' ? (
-                    <Badge
-                      variant='destructive'
-                      className='h-5 px-1.5 text-[10px]'
-                    >
-                      {t('highRiskFullGC')}
-                    </Badge>
-                  ) : null}
-                  {resource.admin_only && resource.code !== 'jvm_dump' ? (
-                    <Badge
-                      variant='destructive'
-                      className='h-5 px-1.5 text-[10px]'
-                    >
-                      <ShieldAlert className='mr-1 size-3.5' />
-                      {t('adminOnly')}
-                    </Badge>
-                  ) : null}
-                  {clusterUnsupported ? (
-                    <Badge
-                      variant='secondary'
-                      className='h-5 px-1.5 text-[10px]'
-                      data-testid={`diagnostic-resource-unsupported-${resource.code}`}
-                    >
-                      {t('unsupportedForCluster')}
-                    </Badge>
+                      {localizeDiagnosticsText(resource.impact)}
+                    </span>
                   ) : null}
                 </span>
-                <span className='block text-[11px] leading-4 text-muted-foreground'>
-                  {localizeDiagnosticsText(resource.description)}
-                </span>
-                <span className='block text-[11px] leading-4 text-amber-700 dark:text-amber-300'>
-                  {localizeDiagnosticsText(resource.impact)}
-                </span>
-              </span>
-            </label>
+              </label>
+              {showInlineParams && onResourceParamsChange ? (
+                <div className='mt-2.5 pl-6 border-t border-border/40 pt-3'>
+                  <DiagnosticResourceInlineFields
+                    code={resource.code}
+                    value={resourceParams}
+                    onChange={onResourceParamsChange}
+                    disabled={itemDisabled}
+                  />
+                </div>
+              ) : null}
+            </div>
           );
         })}
       </div>

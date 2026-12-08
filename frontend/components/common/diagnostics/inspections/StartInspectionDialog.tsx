@@ -38,7 +38,6 @@ import type {
   DiagnosticsTask,
 } from '@/lib/services/diagnostics';
 import {DiagnosticResourceSelector} from '../DiagnosticResourceSelector';
-import {DiagnosticsResourceAdvancedFields} from '../ResourceAdvancedFields';
 import {LOOKBACK_PRESET_MINUTES} from './inspection-utils';
 
 export interface InspectionStartedResult {
@@ -208,13 +207,9 @@ export function StartInspectionDialog({
             <DiagnosticResourceSelector
               selectedResources={resources}
               onChange={setResources}
+              resourceParams={resourceParams}
+              onResourceParamsChange={setResourceParams}
               clusterOption={clusterOption}
-              disabled={submitting}
-            />
-            <DiagnosticsResourceAdvancedFields
-              selectedResources={resources}
-              value={resourceParams}
-              onChange={setResourceParams}
               disabled={submitting}
             />
           </div>

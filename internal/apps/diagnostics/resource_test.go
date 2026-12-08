@@ -17,7 +17,10 @@
 
 package diagnostics
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestDiagnosticResourceRegistryExcludesInternalSteps(t *testing.T) {
 	resources := ListDiagnosticResources()
@@ -175,5 +178,19 @@ func TestIsRequiredDiagnosticStepFailsSingleSelectedResource(t *testing.T) {
 	}
 	if isRequiredDiagnosticStep(multiTask, gcStep) {
 		t.Fatal("optional step in multi-resource bundle must remain optional")
+	}
+}
+
+func TestDiagnosticResourceBilingualTextHasSingleSeparator(t *testing.T) {
+	for _, resource := range ListDiagnosticResources() {
+		for field, value := range map[string]string{
+			"title":       resource.Title,
+			"description": resource.Description,
+			"impact":      resource.Impact,
+		} {
+			if count := strings.Count(value, " / "); count > 1 {
+				t.Fatalf("resource %s %s contains %d bilingual separators: %q", resource.Code, field, count, value)
+			}
+		}
 	}
 }

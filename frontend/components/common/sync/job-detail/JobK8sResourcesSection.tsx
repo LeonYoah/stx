@@ -20,10 +20,6 @@
 import {useEffect, useMemo, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {LineChart} from '@/components/arc/line-chart/line-chart';
-import type {
-  LineChartDatum,
-  LineChartSeries,
-} from '@/components/arc/line-chart/line-chart';
 import {Badge} from '@/components/ui/badge';
 import {
   Table,
@@ -33,12 +29,19 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
+import {useLocale} from '@/lib/i18n';
 import services from '@/lib/services';
 import type {
   K8sContainerResource,
   K8sResourceSnapshot,
 } from '@/lib/services/monitoring/types';
 import type {SyncJobInstance} from '@/lib/services/sync';
+import {TrendSection} from './MetricsTrendView';
+import {
+  TREND_COLORS,
+  toLineChartData,
+  type TrendPoint,
+} from './metrics-trend-data';
 
 interface K8sJobResourceSample {
   ts: string;
@@ -59,7 +62,9 @@ interface K8sJobResourceSummary {
 }
 
 function isTerminalStatus(status?: string): boolean {
-  const s = String(status || '').trim().toLowerCase();
+  const s = String(status || '')
+    .trim()
+    .toLowerCase();
   return (
     s === 'success' ||
     s === 'finished' ||
@@ -146,17 +151,6 @@ function extractSummary(
   return hasValue ? summary : null;
 }
 
-function formatSampleClock(ts: string): string {
-  const date = new Date(ts);
-  if (Number.isNaN(date.getTime())) {
-    return ts;
-  }
-  const hh = String(date.getHours()).padStart(2, '0');
-  const mm = String(date.getMinutes()).padStart(2, '0');
-  const ss = String(date.getSeconds()).padStart(2, '0');
-  return `${hh}:${mm}:${ss}`;
-}
-
 function formatMemoryBytes(bytes?: number): string {
   if (!bytes || !Number.isFinite(bytes) || bytes <= 0) {
     return '—';
@@ -184,11 +178,31 @@ function formatRatio(used: number, limit: number): string | null {
 export function JobK8sResourcesSection({
   job,
   active,
+  view,
 }: {
   job: SyncJobInstance | null;
   active: boolean;
+  view: 'snapshot' | 'trend';
 }) {
   const t = useTranslations('workbenchStudio.jobDetail.metricsView');
+  const {locale} = useLocale();
+  const intlLocale = locale === 'zh' ? 'zh-CN' : 'en-US';
+  const axisFormat = useMemo(
+    () =>
+      new Intl.DateTimeFormat(intlLocale, {hour: '2-digit', minute: '2-digit'}),
+    [intlLocale],
+  );
+  const labelFormat = useMemo(
+    () =>
+      new Intl.DateTimeFormat(intlLocale, {
+        month: 'short',
+        day: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      }),
+    [intlLocale],
+  );
   const submitSpec = (job?.submit_spec ?? {}) as Record<string, unknown>;
   const isK8sAppJob =
     submitSpec['execution_backend'] === 'kubernetes_application';
@@ -201,7 +215,11 @@ export function JobK8sResourcesSection({
 
   const ephemeralClusterId = resolveEphemeralClusterId(submitSpec);
   const shouldPollLive = Boolean(
-    active && isK8sAppJob && !terminal && ephemeralClusterId,
+    active &&
+    view === 'snapshot' &&
+    isK8sAppJob &&
+    !terminal &&
+    ephemeralClusterId,
   );
 
   useEffect(() => {
@@ -231,35 +249,89 @@ export function JobK8sResourcesSection({
   }, [shouldPollLive, ephemeralClusterId]);
 
   const trendCharts = useMemo(() => {
-    const samples = summary?.samples ?? [];
-    if (samples.length < 2) {
+    const cpuPoints: TrendPoint[] = [];
+    const memoryPoints: TrendPoint[] = [];
+    for (const sample of summary?.samples ?? []) {
+      const ts = Date.parse(sample.ts);
+      if (!Number.isFinite(ts)) {
+        continue;
+      }
+      cpuPoints.push([ts, sample.cpu_cores]);
+      memoryPoints.push([ts, sample.memory_bytes]);
+    }
+    if (cpuPoints.length < 2) {
       return null;
     }
-    const cpuData: LineChartDatum[] = samples.map((s, idx) => ({
-      key: `${s.ts}-${idx}`,
-      label: formatSampleClock(s.ts),
-      values: {cpu: s.cpu_cores},
-    }));
-    const memData: LineChartDatum[] = samples.map((s, idx) => ({
-      key: `${s.ts}-${idx}`,
-      label: formatSampleClock(s.ts),
-      values: {memory: s.memory_bytes},
-    }));
-    const cpuSeries: LineChartSeries[] = [
-      {key: 'cpu', label: t('k8sResourcesColCpu')},
-    ];
-    const memSeries: LineChartSeries[] = [
-      {key: 'memory', label: t('k8sResourcesColMemory')},
-    ];
-    return {cpuData, memData, cpuSeries, memSeries};
-  }, [summary?.samples, t]);
+    const formatLabel = (ts: number) => labelFormat.format(new Date(ts));
+    const formatAxis = (ts: number) => axisFormat.format(new Date(ts));
+    return {
+      cpu: toLineChartData(
+        [
+          {
+            key: 'cpu',
+            name: t('k8sResourcesColCpu'),
+            points: cpuPoints,
+            color: TREND_COLORS.cpu,
+          },
+        ],
+        formatLabel,
+        formatAxis,
+      ),
+      memory: toLineChartData(
+        [
+          {
+            key: 'memory',
+            name: t('k8sResourcesColMemory'),
+            points: memoryPoints,
+            color: TREND_COLORS.memory,
+          },
+        ],
+        formatLabel,
+        formatAxis,
+      ),
+    };
+  }, [summary?.samples, t, labelFormat, axisFormat]);
 
   if (!isK8sAppJob) {
     return null;
   }
 
-  const containers: K8sContainerResource[] =
-    snapshot?.result?.containers ?? [];
+  if (view === 'trend') {
+    if (!trendCharts) {
+      return null;
+    }
+    return (
+      <div
+        className='mt-4 grid gap-4 md:grid-cols-2'
+        data-testid='job-k8s-resources-trends'
+      >
+        <TrendSection title={t('k8sResourcesTrendCpu')} unit='cores'>
+          <LineChart
+            label={t('k8sResourcesTrendCpu')}
+            data={trendCharts.cpu.data}
+            series={trendCharts.cpu.series}
+            height={200}
+            categoryLabel={t('k8sResourcesTrendTime')}
+            formatValue={(v) => `${v.toFixed(2)} cores`}
+            formatTick={(v) => v.toFixed(2)}
+          />
+        </TrendSection>
+        <TrendSection title={t('k8sResourcesTrendMemory')} unit='MiB'>
+          <LineChart
+            label={t('k8sResourcesTrendMemory')}
+            data={trendCharts.memory.data}
+            series={trendCharts.memory.series}
+            height={200}
+            categoryLabel={t('k8sResourcesTrendTime')}
+            formatValue={(v) => `${(v / 1024 ** 2).toFixed(0)} MiB`}
+            formatTick={(v) => (v / 1024 ** 2).toFixed(0)}
+          />
+        </TrendSection>
+      </div>
+    );
+  }
+
+  const containers: K8sContainerResource[] = snapshot?.result?.containers ?? [];
   const l1Available = snapshot?.result?.l1?.available ?? false;
   const l1Unavailable =
     shouldPollLive &&
@@ -272,12 +344,12 @@ export function JobK8sResourcesSection({
 
   return (
     <section
-      className='mt-4 rounded-lg border border-border/70 bg-card/40 p-3 space-y-3'
+      className='mt-4 space-y-3 border-t-[0.5px] border-border/80 pt-4'
       data-testid='job-k8s-resources-section'
     >
       <div className='flex flex-wrap items-center justify-between gap-2'>
         <div className='flex items-center gap-2'>
-          <span className='text-xs font-semibold text-foreground'>
+          <span className='text-xs font-medium text-foreground'>
             {t('k8sResourcesTitle')}
           </span>
           {!terminal && l1Available && containers.length > 0 ? (
@@ -299,76 +371,41 @@ export function JobK8sResourcesSection({
       </div>
 
       {summary ? (
-        <div className='grid grid-cols-2 gap-2 sm:grid-cols-4'>
-          <div className='rounded-md border border-border/60 bg-background/60 px-2.5 py-2'>
+        <div className='grid grid-cols-2 gap-4 sm:grid-cols-4'>
+          <div>
             <div className='text-[11px] text-muted-foreground'>
               {t('k8sResourcesPeakPods')}
             </div>
-            <div className='mt-0.5 text-sm font-semibold tabular-nums'>
+            <div className='mt-0.5 text-sm font-medium tabular-nums'>
               {summary.max_pods ?? '—'}
             </div>
           </div>
-          <div className='rounded-md border border-border/60 bg-background/60 px-2.5 py-2'>
+          <div>
             <div className='text-[11px] text-muted-foreground'>
               {t('k8sResourcesPeakCpu')}
             </div>
-            <div className='mt-0.5 text-sm font-semibold tabular-nums'>
+            <div className='mt-0.5 text-sm font-medium tabular-nums'>
               {formatCores(summary.peak_cpu_cores)}
             </div>
           </div>
-          <div className='rounded-md border border-border/60 bg-background/60 px-2.5 py-2'>
+          <div>
             <div className='text-[11px] text-muted-foreground'>
               {t('k8sResourcesPeakMem')}
             </div>
-            <div className='mt-0.5 text-sm font-semibold tabular-nums'>
+            <div className='mt-0.5 text-sm font-medium tabular-nums'>
               {formatMemoryBytes(summary.peak_memory_bytes)}
             </div>
           </div>
-          <div className='rounded-md border border-border/60 bg-background/60 px-2.5 py-2'>
+          <div>
             <div className='text-[11px] text-muted-foreground'>
               {t('k8sResourcesPeakPodMemRatio')}
             </div>
-            <div className='mt-0.5 text-sm font-semibold tabular-nums'>
+            <div className='mt-0.5 text-sm font-medium tabular-nums'>
               {summary.peak_pod_memory_ratio &&
               summary.peak_pod_memory_ratio > 0
                 ? `${summary.peak_pod_memory_ratio.toFixed(1)}%`
                 : '—'}
             </div>
-          </div>
-        </div>
-      ) : null}
-
-      {trendCharts ? (
-        <div
-          className='grid gap-3 md:grid-cols-2'
-          data-testid='job-k8s-resources-trends'
-        >
-          <div className='rounded-md border border-border/60 bg-background/60 p-2.5'>
-            <div className='mb-1.5 text-[11px] font-medium text-muted-foreground'>
-              {t('k8sResourcesTrendCpu')}
-            </div>
-            <LineChart
-              label={t('k8sResourcesTrendCpu')}
-              data={trendCharts.cpuData}
-              series={trendCharts.cpuSeries}
-              height={160}
-              categoryLabel={t('k8sResourcesTrendTime')}
-              formatValue={(v) => formatCores(v)}
-            />
-          </div>
-          <div className='rounded-md border border-border/60 bg-background/60 p-2.5'>
-            <div className='mb-1.5 text-[11px] font-medium text-muted-foreground'>
-              {t('k8sResourcesTrendMemory')}
-            </div>
-            <LineChart
-              label={t('k8sResourcesTrendMemory')}
-              data={trendCharts.memData}
-              series={trendCharts.memSeries}
-              height={160}
-              categoryLabel={t('k8sResourcesTrendTime')}
-              formatValue={(v) => formatMemoryBytes(v)}
-              formatTick={(v) => formatMemoryBytes(v)}
-            />
           </div>
         </div>
       ) : null}
@@ -380,7 +417,7 @@ export function JobK8sResourcesSection({
       ) : null}
 
       {!terminal && containers.length > 0 ? (
-        <div className='overflow-x-auto rounded-md border border-border/60'>
+        <div className='overflow-x-auto [&_tr]:border-b-[0.5px] [&_tr]:border-border/70'>
           <Table>
             <TableHeader>
               <TableRow>

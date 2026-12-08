@@ -25,6 +25,10 @@ vi.mock('next-intl', () => ({
   useTranslations: () => (key: string) => key,
 }));
 
+vi.mock('@/lib/i18n', () => ({
+  useLocale: () => ({locale: 'zh'}),
+}));
+
 vi.mock('@/components/arc/line-chart/line-chart', () => ({
   LineChart: ({label}: {label: string}) => (
     <div data-testid='k8s-resource-line-chart'>{label}</div>
@@ -51,12 +55,14 @@ describe('JobK8sResourcesSection', () => {
       cluster_id: 1,
       submit_spec: {execution_backend: 'session'},
     } as unknown as SyncJobInstance;
-    const {container} = render(<JobK8sResourcesSection job={job} active />);
+    const {container} = render(
+      <JobK8sResourcesSection job={job} active view='snapshot' />,
+    );
     expect(container.firstChild).toBeNull();
   });
 
-  it('renders persisted peak summary for finished k8s app jobs', () => {
-    const job = {
+  const finishedJobWithSamples = () =>
+    ({
       id: 2,
       status: 'success',
       cluster_id: 10,
@@ -86,15 +92,51 @@ describe('JobK8sResourcesSection', () => {
           ],
         },
       },
-    } as unknown as SyncJobInstance;
-    render(<JobK8sResourcesSection job={job} active />);
+    }) as unknown as SyncJobInstance;
+
+  it('renders peak cards without trend charts in snapshot view', () => {
+    render(
+      <JobK8sResourcesSection
+        job={finishedJobWithSamples()}
+        active
+        view='snapshot'
+      />,
+    );
     expect(screen.getByTestId('job-k8s-resources-section')).toBeTruthy();
     expect(screen.getByText('2.50 cores')).toBeTruthy();
     expect(screen.getByText('2.00 GiB')).toBeTruthy();
     expect(screen.getByText('88.5%')).toBeTruthy();
     expect(screen.getByText('k8sResourcesOomDetected')).toBeTruthy();
+    expect(screen.queryByTestId('job-k8s-resources-trends')).toBeNull();
+    expect(screen.queryAllByTestId('k8s-resource-line-chart')).toHaveLength(0);
+  });
+
+  it('renders only trend charts in trend view', () => {
+    render(
+      <JobK8sResourcesSection
+        job={finishedJobWithSamples()}
+        active
+        view='trend'
+      />,
+    );
     expect(screen.getByTestId('job-k8s-resources-trends')).toBeTruthy();
     expect(screen.getAllByTestId('k8s-resource-line-chart')).toHaveLength(2);
+    expect(screen.queryByText('2.50 cores')).toBeNull();
+    expect(screen.queryByText('k8sResourcesPeakBadge')).toBeNull();
+  });
+
+  it('renders nothing in trend view with fewer than two samples', () => {
+    const job = {
+      id: 6,
+      status: 'success',
+      cluster_id: 10,
+      submit_spec: {execution_backend: 'kubernetes_application'},
+      result_preview: {k8s_resource_summary: {max_pods: 2, peak_cpu_cores: 1}},
+    } as unknown as SyncJobInstance;
+    const {container} = render(
+      <JobK8sResourcesSection job={job} active view='trend' />,
+    );
+    expect(container.firstChild).toBeNull();
   });
 
   it('polls live master and worker container resources while running', async () => {
@@ -139,7 +181,7 @@ describe('JobK8sResourcesSection', () => {
         ephemeral_cluster_id: 11,
       },
     } as unknown as SyncJobInstance;
-    render(<JobK8sResourcesSection job={job} active />);
+    render(<JobK8sResourcesSection job={job} active view='snapshot' />);
     await waitFor(() => {
       expect(screen.getByText('app-job-master-0')).toBeTruthy();
       expect(screen.getByText('app-job-worker-0')).toBeTruthy();
@@ -156,7 +198,9 @@ describe('JobK8sResourcesSection', () => {
       cluster_id: 2,
       submit_spec: {execution_backend: 'kubernetes_application'},
     } as unknown as SyncJobInstance;
-    render(<JobK8sResourcesSection job={templateOnlyJob} active />);
+    render(
+      <JobK8sResourcesSection job={templateOnlyJob} active view='snapshot' />,
+    );
     expect(services.monitoring.getClusterK8sResources).not.toHaveBeenCalled();
 
     const savepointDoneJob = {
@@ -168,7 +212,23 @@ describe('JobK8sResourcesSection', () => {
         ephemeral_cluster_id: 12,
       },
     } as unknown as SyncJobInstance;
-    render(<JobK8sResourcesSection job={savepointDoneJob} active />);
+    render(
+      <JobK8sResourcesSection job={savepointDoneJob} active view='snapshot' />,
+    );
+    expect(services.monitoring.getClusterK8sResources).not.toHaveBeenCalled();
+  });
+
+  it('does not poll live resources in trend view', () => {
+    const runningJob = {
+      id: 7,
+      status: 'running',
+      cluster_id: 2,
+      submit_spec: {
+        execution_backend: 'kubernetes_application',
+        ephemeral_cluster_id: 13,
+      },
+    } as unknown as SyncJobInstance;
+    render(<JobK8sResourcesSection job={runningJob} active view='trend' />);
     expect(services.monitoring.getClusterK8sResources).not.toHaveBeenCalled();
   });
 });

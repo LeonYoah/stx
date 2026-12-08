@@ -48,10 +48,12 @@ export function JobMetricsPanel({
             <MetricsDialogContent
               job={job}
               unit={unit}
-              onOpenTrend={onViewChange ? () => onViewChange('trend') : undefined}
+              onOpenTrend={
+                onViewChange ? () => onViewChange('trend') : undefined
+              }
               onOpenCheckpoint={onOpenCheckpoint}
             />
-            <JobK8sResourcesSection job={job} active={active} />
+            <JobK8sResourcesSection job={job} active={active} view='snapshot' />
           </>
         ) : (
           <>
@@ -60,7 +62,7 @@ export function JobMetricsPanel({
               active={active && view === 'trend'}
               unit={unit}
             />
-            <JobK8sResourcesSection job={job} active={active} />
+            <JobK8sResourcesSection job={job} active={active} view='trend' />
           </>
         )}
       </div>

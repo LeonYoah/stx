@@ -19,6 +19,11 @@
 
 import {useEffect, useMemo, useState} from 'react';
 import {useTranslations} from 'next-intl';
+import {LineChart} from '@/components/arc/line-chart/line-chart';
+import type {
+  LineChartDatum,
+  LineChartSeries,
+} from '@/components/arc/line-chart/line-chart';
 import {Badge} from '@/components/ui/badge';
 import {
   Table,
@@ -35,6 +40,14 @@ import type {
 } from '@/lib/services/monitoring/types';
 import type {SyncJobInstance} from '@/lib/services/sync';
 
+interface K8sJobResourceSample {
+  ts: string;
+  active_pods: number;
+  cpu_cores: number;
+  memory_bytes: number;
+  max_pod_memory_ratio: number;
+}
+
 interface K8sJobResourceSummary {
   max_pods?: number;
   peak_cpu_cores?: number;
@@ -42,6 +55,7 @@ interface K8sJobResourceSummary {
   peak_pod_memory_ratio?: number;
   oom_killed?: boolean;
   last_sampled_at?: string;
+  samples?: K8sJobResourceSample[];
 }
 
 function isTerminalStatus(status?: string): boolean {
@@ -84,6 +98,27 @@ function extractSummary(
     return null;
   }
   const obj = raw as Record<string, unknown>;
+  const rawSamples = Array.isArray(obj.samples) ? obj.samples : [];
+  const samples: K8sJobResourceSample[] = [];
+  for (const item of rawSamples) {
+    if (!item || typeof item !== 'object') {
+      continue;
+    }
+    const row = item as Record<string, unknown>;
+    if (typeof row.ts !== 'string' || !row.ts) {
+      continue;
+    }
+    samples.push({
+      ts: row.ts,
+      active_pods: typeof row.active_pods === 'number' ? row.active_pods : 0,
+      cpu_cores: typeof row.cpu_cores === 'number' ? row.cpu_cores : 0,
+      memory_bytes: typeof row.memory_bytes === 'number' ? row.memory_bytes : 0,
+      max_pod_memory_ratio:
+        typeof row.max_pod_memory_ratio === 'number'
+          ? row.max_pod_memory_ratio
+          : 0,
+    });
+  }
   const summary: K8sJobResourceSummary = {
     max_pods: typeof obj.max_pods === 'number' ? obj.max_pods : undefined,
     peak_cpu_cores:
@@ -99,14 +134,27 @@ function extractSummary(
     oom_killed: Boolean(obj.oom_killed),
     last_sampled_at:
       typeof obj.last_sampled_at === 'string' ? obj.last_sampled_at : undefined,
+    samples: samples.length > 0 ? samples : undefined,
   };
   const hasValue =
     (summary.max_pods ?? 0) > 0 ||
     (summary.peak_cpu_cores ?? 0) > 0 ||
     (summary.peak_memory_bytes ?? 0) > 0 ||
     (summary.peak_pod_memory_ratio ?? 0) > 0 ||
-    Boolean(summary.oom_killed);
+    Boolean(summary.oom_killed) ||
+    samples.length > 0;
   return hasValue ? summary : null;
+}
+
+function formatSampleClock(ts: string): string {
+  const date = new Date(ts);
+  if (Number.isNaN(date.getTime())) {
+    return ts;
+  }
+  const hh = String(date.getHours()).padStart(2, '0');
+  const mm = String(date.getMinutes()).padStart(2, '0');
+  const ss = String(date.getSeconds()).padStart(2, '0');
+  return `${hh}:${mm}:${ss}`;
 }
 
 function formatMemoryBytes(bytes?: number): string {
@@ -181,6 +229,30 @@ export function JobK8sResourcesSection({
       window.clearInterval(timer);
     };
   }, [shouldPollLive, ephemeralClusterId]);
+
+  const trendCharts = useMemo(() => {
+    const samples = summary?.samples ?? [];
+    if (samples.length < 2) {
+      return null;
+    }
+    const cpuData: LineChartDatum[] = samples.map((s, idx) => ({
+      key: `${s.ts}-${idx}`,
+      label: formatSampleClock(s.ts),
+      values: {cpu: s.cpu_cores},
+    }));
+    const memData: LineChartDatum[] = samples.map((s, idx) => ({
+      key: `${s.ts}-${idx}`,
+      label: formatSampleClock(s.ts),
+      values: {memory: s.memory_bytes},
+    }));
+    const cpuSeries: LineChartSeries[] = [
+      {key: 'cpu', label: t('k8sResourcesColCpu')},
+    ];
+    const memSeries: LineChartSeries[] = [
+      {key: 'memory', label: t('k8sResourcesColMemory')},
+    ];
+    return {cpuData, memData, cpuSeries, memSeries};
+  }, [summary?.samples, t]);
 
   if (!isK8sAppJob) {
     return null;
@@ -262,6 +334,42 @@ export function JobK8sResourcesSection({
                 ? `${summary.peak_pod_memory_ratio.toFixed(1)}%`
                 : '—'}
             </div>
+          </div>
+        </div>
+      ) : null}
+
+      {trendCharts ? (
+        <div
+          className='grid gap-3 md:grid-cols-2'
+          data-testid='job-k8s-resources-trends'
+        >
+          <div className='rounded-md border border-border/60 bg-background/60 p-2.5'>
+            <div className='mb-1.5 text-[11px] font-medium text-muted-foreground'>
+              {t('k8sResourcesTrendCpu')}
+            </div>
+            <LineChart
+              label={t('k8sResourcesTrendCpu')}
+              unit='cores'
+              data={trendCharts.cpuData}
+              series={trendCharts.cpuSeries}
+              height={160}
+              categoryLabel={t('k8sResourcesTrendTime')}
+              formatValue={(v) => formatCores(v)}
+            />
+          </div>
+          <div className='rounded-md border border-border/60 bg-background/60 p-2.5'>
+            <div className='mb-1.5 text-[11px] font-medium text-muted-foreground'>
+              {t('k8sResourcesTrendMemory')}
+            </div>
+            <LineChart
+              label={t('k8sResourcesTrendMemory')}
+              data={trendCharts.memData}
+              series={trendCharts.memSeries}
+              height={160}
+              categoryLabel={t('k8sResourcesTrendTime')}
+              formatValue={(v) => formatMemoryBytes(v)}
+              formatTick={(v) => formatMemoryBytes(v)}
+            />
           </div>
         </div>
       ) : null}

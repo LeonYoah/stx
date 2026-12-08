@@ -25,6 +25,12 @@ vi.mock('next-intl', () => ({
   useTranslations: () => (key: string) => key,
 }));
 
+vi.mock('@/components/arc/line-chart/line-chart', () => ({
+  LineChart: ({label}: {label: string}) => (
+    <div data-testid='k8s-resource-line-chart'>{label}</div>
+  ),
+}));
+
 vi.mock('@/lib/services', () => ({
   default: {
     monitoring: {
@@ -62,6 +68,22 @@ describe('JobK8sResourcesSection', () => {
           peak_memory_bytes: 2 * 1024 ** 3,
           peak_pod_memory_ratio: 88.5,
           oom_killed: true,
+          samples: [
+            {
+              ts: '2026-12-08T07:45:00Z',
+              active_pods: 2,
+              cpu_cores: 0.4,
+              memory_bytes: 512 * 1024 ** 2,
+              max_pod_memory_ratio: 50,
+            },
+            {
+              ts: '2026-12-08T07:45:30Z',
+              active_pods: 3,
+              cpu_cores: 2.5,
+              memory_bytes: 2 * 1024 ** 3,
+              max_pod_memory_ratio: 88.5,
+            },
+          ],
         },
       },
     } as unknown as SyncJobInstance;
@@ -71,6 +93,8 @@ describe('JobK8sResourcesSection', () => {
     expect(screen.getByText('2.00 GiB')).toBeTruthy();
     expect(screen.getByText('88.5%')).toBeTruthy();
     expect(screen.getByText('k8sResourcesOomDetected')).toBeTruthy();
+    expect(screen.getByTestId('job-k8s-resources-trends')).toBeTruthy();
+    expect(screen.getAllByTestId('k8s-resource-line-chart')).toHaveLength(2);
   });
 
   it('polls live master and worker container resources while running', async () => {

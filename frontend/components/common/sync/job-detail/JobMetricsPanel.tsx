@@ -54,11 +54,14 @@ export function JobMetricsPanel({
             <JobK8sResourcesSection job={job} active={active} />
           </>
         ) : (
-          <MetricsTrendView
-            job={job}
-            active={active && view === 'trend'}
-            unit={unit}
-          />
+          <>
+            <MetricsTrendView
+              job={job}
+              active={active && view === 'trend'}
+              unit={unit}
+            />
+            <JobK8sResourcesSection job={job} active={active} />
+          </>
         )}
       </div>
     </div>

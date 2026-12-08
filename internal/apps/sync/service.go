@@ -25,6 +25,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -3545,7 +3546,10 @@ func (s *Service) clusterIsKubernetes(ctx context.Context, clusterID uint) bool 
 	return false
 }
 
-const k8sResourceSummaryKey = "k8s_resource_summary"
+const (
+	k8sResourceSummaryKey       = "k8s_resource_summary"
+	maxK8sResourceSummaryPoints = 120
+)
 
 func (s *Service) RecordK8sAppResourcePeak(
 	ctx context.Context,
@@ -3609,17 +3613,74 @@ func (s *Service) RecordK8sAppResourcePeak(
 		summary["oom_killed"] = true
 		changed = true
 	}
-	if !changed && summary["last_sampled_at"] != nil {
-		return
-	}
 	if sampledAt.IsZero() {
 		sampledAt = time.Now().UTC()
 	}
-	summary["last_sampled_at"] = sampledAt.UTC().Format(time.RFC3339)
+	tsStr := sampledAt.UTC().Format(time.RFC3339)
+	samples := extractK8sResourceSamples(summary["samples"])
+	lastTS := ""
+	if len(samples) > 0 {
+		lastTS, _ = samples[len(samples)-1]["ts"].(string)
+	}
+	sampleAdded := false
+	if tsStr != lastTS {
+		point := map[string]any{
+			"ts":                   tsStr,
+			"active_pods":          activePods,
+			"cpu_cores":            math.Round(totalCPUCores*1000) / 1000,
+			"memory_bytes":         math.Round(totalMemoryBytes),
+			"max_pod_memory_ratio": math.Round(maxPodMemoryRatio*100) / 100,
+		}
+		samples = append(samples, point)
+		if len(samples) > maxK8sResourceSummaryPoints {
+			samples = downsampleK8sResourceSamples(samples, maxK8sResourceSummaryPoints)
+		}
+		rawSamples := make([]any, len(samples))
+		for i, item := range samples {
+			rawSamples[i] = item
+		}
+		summary["samples"] = rawSamples
+		sampleAdded = true
+	}
+	if !changed && !sampleAdded && summary["last_sampled_at"] != nil {
+		return
+	}
+	summary["last_sampled_at"] = tsStr
 	job.ResultPreview[k8sResourceSummaryKey] = summary
 	_ = s.repo.UpdateJobSyncMetadata(ctx, job.ID, map[string]any{
 		"result_preview": job.ResultPreview,
 	})
+}
+
+func extractK8sResourceSamples(raw any) []map[string]any {
+	list, ok := raw.([]any)
+	if !ok || len(list) == 0 {
+		return nil
+	}
+	out := make([]map[string]any, 0, len(list))
+	for _, item := range list {
+		if m, ok := item.(map[string]any); ok {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+func downsampleK8sResourceSamples(samples []map[string]any, maxPoints int) []map[string]any {
+	if maxPoints < 2 || len(samples) <= maxPoints {
+		return samples
+	}
+	out := make([]map[string]any, 0, maxPoints)
+	step := float64(len(samples)-1) / float64(maxPoints-1)
+	for i := 0; i < maxPoints-1; i++ {
+		idx := int(math.Round(float64(i) * step))
+		if idx >= len(samples) {
+			idx = len(samples) - 1
+		}
+		out = append(out, samples[idx])
+	}
+	out = append(out, samples[len(samples)-1])
+	return out
 }
 
 func (s *Service) findVerifiedK8sAppJob(ctx context.Context, templateClusterID uint, namespace, applicationID string) *JobInstance {

@@ -75,6 +75,5 @@ func buildOTLPExporterOptions(endpoint string) []otlptracegrpc.Option {
 	}
 	return []otlptracegrpc.Option{
 		otlptracegrpc.WithEndpoint(endpoint),
-		otlptracegrpc.WithInsecure(),
 	}
 }

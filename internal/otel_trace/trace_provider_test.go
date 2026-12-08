@@ -59,6 +59,6 @@ func TestBuildOTLPExporterOptions(t *testing.T) {
 	require.Empty(t, buildOTLPExporterOptions("   "))
 	require.Len(t, buildOTLPExporterOptions("http://collector:4317/v1/traces"), 1)
 	require.Len(t, buildOTLPExporterOptions("https://collector:4317"), 1)
-	require.Len(t, buildOTLPExporterOptions("localhost:4317"), 2)
-	require.Len(t, buildOTLPExporterOptions("  localhost:4317  "), 2)
+	require.Len(t, buildOTLPExporterOptions("localhost:4317"), 1)
+	require.Len(t, buildOTLPExporterOptions("  localhost:4317  "), 1)
 }

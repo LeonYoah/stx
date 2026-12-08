@@ -3633,7 +3633,7 @@ func (s *Service) RecordK8sAppResourcePeak(
 		}
 		samples = append(samples, point)
 		if len(samples) > maxK8sResourceSummaryPoints {
-			samples = downsampleK8sResourceSamples(samples, maxK8sResourceSummaryPoints)
+			samples = downsampleK8sResourceSamples(samples, maxK8sResourceSummaryPoints/2)
 		}
 		rawSamples := make([]any, len(samples))
 		for i, item := range samples {

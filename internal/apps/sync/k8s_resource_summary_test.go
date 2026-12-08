@@ -29,22 +29,34 @@ import (
 )
 
 func TestDownsampleK8sResourceSamples(t *testing.T) {
-	samples := make([]map[string]any, 0, 200)
-	for i := 0; i < 200; i++ {
+	samples := make([]map[string]any, 0, maxK8sResourceSummaryPoints)
+	for i := 0; i < 250; i++ {
 		samples = append(samples, map[string]any{
 			"ts":        fmt.Sprintf("2026-12-08T08:%02d:%02dZ", i/60, i%60),
 			"cpu_cores": float64(i),
 		})
+		if len(samples) > maxK8sResourceSummaryPoints {
+			samples = downsampleK8sResourceSamples(samples, maxK8sResourceSummaryPoints/2)
+		}
 	}
-	reduced := downsampleK8sResourceSamples(samples, maxK8sResourceSummaryPoints)
-	if len(reduced) != maxK8sResourceSummaryPoints {
-		t.Fatalf("len(reduced) = %d, want %d", len(reduced), maxK8sResourceSummaryPoints)
+	if len(samples) > maxK8sResourceSummaryPoints {
+		t.Fatalf("len(samples) = %d, want <= %d", len(samples), maxK8sResourceSummaryPoints)
 	}
-	if reduced[0]["ts"] != samples[0]["ts"] {
-		t.Fatalf("first sample lost: got %v want %v", reduced[0]["ts"], samples[0]["ts"])
+	if samples[0]["cpu_cores"] != float64(0) {
+		t.Fatalf("first sample lost: got %v", samples[0]["cpu_cores"])
 	}
-	if reduced[len(reduced)-1]["ts"] != samples[len(samples)-1]["ts"] {
-		t.Fatalf("last sample lost: got %v want %v", reduced[len(reduced)-1]["ts"], samples[len(samples)-1]["ts"])
+	if samples[len(samples)-1]["cpu_cores"] != float64(249) {
+		t.Fatalf("last sample lost: got %v", samples[len(samples)-1]["cpu_cores"])
+	}
+	hasMiddle := false
+	for _, s := range samples {
+		if v, _ := s["cpu_cores"].(float64); v >= 80 && v <= 160 {
+			hasMiddle = true
+			break
+		}
+	}
+	if !hasMiddle {
+		t.Fatalf("middle history missing after repeated downsampling")
 	}
 }
 

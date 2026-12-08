@@ -29,6 +29,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 	"time"
 
@@ -468,11 +469,52 @@ func (c *Client) HealthReady(ctx context.Context) (string, map[string]any, error
 		var apiErr *APIError
 		if errors.As(cliErr.Cause, &apiErr) && apiErr.StatusCode == http.StatusServiceUnavailable && len(apiErr.Data) > 0 {
 			if json.Unmarshal(apiErr.Data, &data) == nil {
-				return requestID, data, nil
+				message := "server is not ready"
+				if summary := formatNotReadyComponents(data); summary != "" {
+					message = message + ": " + summary
+				}
+				return requestID, data, &clioutput.CLIError{
+					Code:      cliErr.Code,
+					Message:   message,
+					Retryable: cliErr.Retryable,
+					RequestID: requestID,
+					ExitCode:  cliErr.ExitCode,
+					Cause:     apiErr,
+				}
 			}
 		}
 	}
 	return requestID, data, err
+}
+
+func formatNotReadyComponents(data map[string]any) string {
+	components, ok := data["components"].(map[string]any)
+	if !ok || len(components) == 0 {
+		return ""
+	}
+	keys := make([]string, 0, len(components))
+	for k := range components {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	parts := make([]string, 0, len(keys))
+	for _, k := range keys {
+		comp, ok := components[k].(map[string]any)
+		if !ok {
+			continue
+		}
+		status, _ := comp["status"].(string)
+		if status == "ok" || status == "ready" || status == "disabled" {
+			continue
+		}
+		detail, _ := comp["error"].(string)
+		if detail != "" {
+			parts = append(parts, fmt.Sprintf("%s=%s (%s)", k, status, detail))
+		} else {
+			parts = append(parts, fmt.Sprintf("%s=%s", k, status))
+		}
+	}
+	return strings.Join(parts, ", ")
 }
 
 // ExecutionData 是 CLI 使用的公共执行记录。

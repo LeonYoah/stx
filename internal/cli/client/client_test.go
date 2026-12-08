@@ -209,8 +209,11 @@ func TestHealthReadyParsesServiceUnavailableBody(t *testing.T) {
 		t.Fatalf("创建客户端失败: %v", err)
 	}
 	_, data, err := client.HealthReady(context.Background())
-	if err != nil {
-		t.Fatalf("HealthReady 应保留 503 明细而不是报错: %v", err)
+	if err == nil {
+		t.Fatal("HealthReady 在 503 时应返回非空错误以保证非零退出码")
+	}
+	if !strings.Contains(err.Error(), "db_write=failed (ping timeout)") {
+		t.Fatalf("错误信息应包含失败组件明细: %v", err)
 	}
 	if data["status"] != "not_ready" {
 		t.Fatalf("status = %v", data["status"])

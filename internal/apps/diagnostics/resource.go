@@ -260,6 +260,9 @@ func diagnosticResourceForStep(code DiagnosticStepCode) (DiagnosticResourceCode,
 
 func validateDiagnosticResourceParams(code DiagnosticResourceCode, params DiagnosticResourceParams) error {
 	normalized := params.Normalize()
+	if params.SortBy != "" && params.SortBy != "cpu_percent" && params.SortBy != "cpu_time" {
+		return fmt.Errorf("%w: sort_by must be cpu_percent or cpu_time", ErrInvalidDiagnosticTaskRequest)
+	}
 	switch code {
 	case DiagnosticResourceThreadCPU:
 		if params.DurationSeconds < 0 || (params.DurationSeconds != 0 && params.DurationSeconds < 0.1) || params.DurationSeconds > 10 {
@@ -267,9 +270,6 @@ func validateDiagnosticResourceParams(code DiagnosticResourceCode, params Diagno
 		}
 		if params.Top < 0 || params.Top > 100 {
 			return fmt.Errorf("%w: top must be between 1 and 100 when provided", ErrInvalidDiagnosticTaskRequest)
-		}
-		if params.SortBy != "" && params.SortBy != "cpu_percent" && params.SortBy != "cpu_time" {
-			return fmt.Errorf("%w: sort_by must be cpu_percent or cpu_time", ErrInvalidDiagnosticTaskRequest)
 		}
 	case DiagnosticResourceGCStat:
 		if params.IntervalMS < 0 || (params.IntervalMS != 0 && params.IntervalMS < 500) {

@@ -116,6 +116,9 @@ func TestValidateDiagnosticResourceParamsEnforcesLiveJVMLimits(t *testing.T) {
 	if err := validateDiagnosticResourceParams(DiagnosticResourceThreadCPU, DiagnosticResourceParams{DurationSeconds: 2, Top: 20, SortBy: "name"}); err == nil {
 		t.Fatal("thread_cpu 非法排序口径应被拒绝 / invalid thread_cpu sort order must be rejected")
 	}
+	if err := validateDiagnosticResourceParams(DiagnosticResourceGCStat, DiagnosticResourceParams{IntervalMS: 1000, Count: 5, SortBy: "name"}); err == nil {
+		t.Fatal("非 thread_cpu 资源携带非法排序口径也应被拒绝 / invalid sort order must be rejected for other resources")
+	}
 	if err := validateDiagnosticResourceParams(DiagnosticResourceGCStat, DiagnosticResourceParams{IntervalMS: -1, Count: 5}); err == nil {
 		t.Fatal("gc_stat 负数间隔应被拒绝 / negative gc_stat interval must be rejected")
 	}

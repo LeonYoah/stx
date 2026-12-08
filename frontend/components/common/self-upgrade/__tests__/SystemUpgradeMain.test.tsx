@@ -605,4 +605,82 @@ describe('SystemUpgradeMain edge states', () => {
     render(<SystemUpgradeMain />);
     expect(await screen.findByText('would replace stx binary')).toBeTruthy();
   });
+
+  it('keeps check failure banner visible after background status refresh', async () => {
+    selfUpgrade.getStatus.mockResolvedValue(
+      stagedStatus({
+        checked: false,
+        update_available: false,
+        overall_status: 'idle',
+        stage: {mode: 'online', status: 'idle', progress: 0, assets: [], cancellable: false},
+      }),
+    );
+    selfUpgrade.check.mockResolvedValue({
+      current_version: '1.6.0',
+      latest_version: '',
+      update_available: false,
+      error_code: 'check_fail',
+      message: 'github api timeout',
+    });
+    render(<SystemUpgradeMain />);
+    const checkBtn = await screen.findByTestId('self-upgrade-check');
+    fireEvent.click(checkBtn);
+    await waitFor(() => expect(selfUpgrade.check).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText('errCheckFail')).toBeTruthy();
+  });
+
+  it('allows resetting a failed stage when cancellable is false', async () => {
+    selfUpgrade.getStatus.mockResolvedValue(
+      stagedStatus({
+        overall_status: 'failed',
+        stage: {
+          mode: 'online',
+          status: 'failed',
+          progress: 0,
+          target_version: '1.6.1',
+          assets: [{id: 'bundle', name: 'bundle', description: 'bundle', required: true, status: 'failed'}],
+          cancellable: false,
+          message: 'HTTP 404',
+        },
+      }),
+    );
+    selfUpgrade.cancelStage.mockResolvedValue({});
+    render(<SystemUpgradeMain />);
+    const resetBtn = await screen.findByRole('button', {name: 'resetStage'});
+    fireEvent.click(resetBtn);
+    await waitFor(() => expect(selfUpgrade.cancelStage).toHaveBeenCalledTimes(1));
+  });
+
+  it('localizes agent_rollout mode in upgrade history', async () => {
+    selfUpgrade.getStatus.mockResolvedValue(stagedStatus());
+    selfUpgrade.getHistory.mockResolvedValue([
+      {
+        id: 'h1',
+        from_version: '1.6.0',
+        to_version: '1.6.1',
+        mode: 'agent_rollout',
+        status: 'succeeded',
+        started_at: '2026-12-08T10:00:00Z',
+        finished_at: '2026-12-08T10:01:00Z',
+      },
+    ]);
+    render(<SystemUpgradeMain />);
+    expect(await screen.findByText('modeAgentRollout')).toBeTruthy();
+    expect(screen.queryByText('agent_rollout')).toBeNull();
+  });
+
+  it('unlocks staging when a newer version is available after host upgrade succeeded', async () => {
+    selfUpgrade.getStatus.mockResolvedValue(
+      stagedStatus({
+        overall_status: 'succeeded',
+        checked: true,
+        update_available: true,
+        latest_version: '1.6.2',
+        stage: {mode: 'online', status: 'idle', progress: 0, assets: [], cancellable: false},
+      }),
+    );
+    render(<SystemUpgradeMain />);
+    const dlBtn = await screen.findByTestId('self-upgrade-download');
+    expect(dlBtn.getAttribute('aria-disabled')).not.toBe('true');
+  });
 });

@@ -75,7 +75,8 @@
       "dragDropOrClick": "Drag and drop a file here, or click to choose",
       "selectedFile": "Selected file",
       "clearFile": "Clear selected file",
-      "uploading": "Uploading…"
+      "uploading": "Uploading…",
+      "invalidFileType": "Unsupported file type. Allowed: {accept}"
     },
     "dateRange": {
       "label": "Date range",
@@ -7469,6 +7470,8 @@
     "historyToggleDetails": "Toggle step details",
     "modeOnline": "Online",
     "modeOffline": "Offline",
+    "modeAgentRollout": "Agent rollout",
+    "resetStage": "Reset",
     "proxyMessagePrefix": "Proxy: {message}",
     "proxyStatusBadge": "Proxy {status}",
     "stagedOlderTitle": "Staged package is older than latest",

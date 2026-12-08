@@ -615,17 +615,17 @@ func (s *Service) rollbackProxyJarsOnNode(ctx context.Context, taskID string, st
 		}
 		n.ProxyStatus = ProxyRolledBack
 		n.ProxyMessage = locale.Pick(ctx, "proxy jar 已从备份恢复", "proxy jars restored from backup")
-		n.ProxyRestart, n.ProxyRestartMessage = summarizeProxyRollbackRestarts(parseProxyRestarts(out))
+		n.ProxyRestart, n.ProxyRestartMessage = summarizeProxyRollbackRestarts(ctx, parseProxyRestarts(out))
 	})
 }
 
-func summarizeProxyRollbackRestarts(list []proxyRestartEntry) (string, string) {
+func summarizeProxyRollbackRestarts(ctx context.Context, list []proxyRestartEntry) (string, string) {
 	for i := range list {
 		if list[i].Status == ProxyRestartRestarted {
 			list[i].Message = fmt.Sprintf("restarted on the restored jars (pid %d → %d)", list[i].OldPID, list[i].NewPID)
 		}
 	}
-	return summarizeProxyRestarts(list)
+	return summarizeProxyRestarts(ctx, list)
 }
 
 type proxyRestartEntry struct {
@@ -645,9 +645,9 @@ func parseProxyRestarts(out string) []proxyRestartEntry {
 	return res.Restarts
 }
 
-func summarizeProxyRestarts(list []proxyRestartEntry) (string, string) {
+func summarizeProxyRestarts(ctx context.Context, list []proxyRestartEntry) (string, string) {
 	if len(list) == 0 {
-		return ProxyRestartNotRunning, "no running stx-java-proxy on this node"
+		return ProxyRestartNotRunning, locale.Pick(ctx, "当前节点无运行中的 stx-java-proxy", "no running stx-java-proxy on this node")
 	}
 	rank := map[string]int{ProxyRestartFailed: 4, ProxyRestartRolledBack: 3, ProxyRestartRestarted: 2, ProxyRestartSkipped: 1, ProxyRestartNotRunning: 0}
 	worst := ""
@@ -789,9 +789,13 @@ func (s *Service) pushProxyJars(ctx context.Context, n AgentNodeUpgrade, target 
 		Reason    string   `json:"reason"`
 	}
 	_ = json.Unmarshal([]byte(out), &res)
-	restart, restartMsg := summarizeProxyRestarts(parseProxyRestarts(out))
+	restart, restartMsg := summarizeProxyRestarts(ctx, parseProxyRestarts(out))
 	if res.Skipped {
-		return proxyPushResult{status: ProxySkipped, msg: res.Reason, restart: restart, restartMsg: restartMsg}
+		reason := res.Reason
+		if reason == "no stx-java-proxy installation found on this node" {
+			reason = locale.Pick(ctx, "当前节点未安装 stx-java-proxy", res.Reason)
+		}
+		return proxyPushResult{status: ProxySkipped, msg: reason, restart: restart, restartMsg: restartMsg}
 	}
 	msg := locale.Pick(ctx, fmt.Sprintf("已更新 %d 个 jar（备份为 .bak）", len(res.Updated)), fmt.Sprintf("%d jar(s) updated in %s (backups kept as .bak)", len(res.Updated), res.TargetDir))
 	return proxyPushResult{status: ProxyUpdated, msg: msg, restart: restart, restartMsg: restartMsg}

@@ -40,6 +40,7 @@ import {
 const MODE_KEYS: Record<string, string> = {
   online: 'modeOnline',
   offline: 'modeOffline',
+  agent_rollout: 'modeAgentRollout',
 };
 
 const DEPLOYMENT_KEYS: Record<string, string> = {
@@ -250,7 +251,7 @@ export function HistorySection({
                           <div
                             key={st.code}
                             className={cn(
-                              'rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2',
+                              'min-w-0 rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2',
                               st.status === 'succeeded' && 'bg-emerald-500/10',
                               st.status === 'failed' && 'bg-destructive/10',
                               st.status !== 'succeeded' &&

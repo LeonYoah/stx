@@ -100,7 +100,8 @@ export function isHostUpgradeSucceeded(
 ): boolean {
   return (
     status?.overall_status === 'succeeded' &&
-    status.active_task?.kind !== 'agent_rollout'
+    status.active_task?.kind !== 'agent_rollout' &&
+    !status.update_available
   );
 }
 

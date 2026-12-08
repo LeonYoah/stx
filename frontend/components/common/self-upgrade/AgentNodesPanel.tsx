@@ -105,9 +105,9 @@ export function AgentNodeList({nodes}: {nodes: AgentNodeUpgrade[]}) {
         {nodes.map((node) => (
           <div
             key={node.host_id}
-            className='flex flex-wrap items-center gap-2 px-3 py-2'
+            className='flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 px-3 py-2'
           >
-            <div className='min-w-0 flex-1 space-y-0.5'>
+            <div className='min-w-0 sm:flex-1 space-y-0.5'>
               <div className='flex min-w-0 items-center gap-1.5 font-medium'>
                 <TruncatedText
                   text={node.host_name}
@@ -135,41 +135,43 @@ export function AgentNodeList({nodes}: {nodes: AgentNodeUpgrade[]}) {
                 </div>
               ) : null}
             </div>
-            <span className='font-mono tabular-nums text-muted-foreground shrink-0'>
-              {node.from_version || '—'} → {node.current_version || '—'}
-            </span>
-            {node.proxy_status ? (
+            <div className='flex flex-wrap items-center gap-1.5 shrink-0'>
+              <span className='font-mono tabular-nums text-muted-foreground shrink-0'>
+                {node.from_version || '—'} → {node.current_version || '—'}
+              </span>
+              {node.proxy_status ? (
+                <Badge
+                  variant='outline'
+                  className={cn(
+                    'text-xs font-normal shrink-0',
+                    toneClass[agentNodeTone(node.proxy_status)],
+                  )}
+                >
+                  {t('proxyStatusBadge', {status: label(node.proxy_status)})}
+                </Badge>
+              ) : null}
+              {node.proxy_restart ? (
+                <Badge
+                  variant='outline'
+                  data-testid='proxy-restart-badge'
+                  className={cn(
+                    'text-xs font-normal shrink-0',
+                    toneClass[agentNodeTone(node.proxy_restart)],
+                  )}
+                >
+                  {proxyRestartLabel(node.proxy_restart)}
+                </Badge>
+              ) : null}
               <Badge
                 variant='outline'
                 className={cn(
                   'text-xs font-normal shrink-0',
-                  toneClass[agentNodeTone(node.proxy_status)],
+                  toneClass[agentNodeTone(node.status)],
                 )}
               >
-                {t('proxyStatusBadge', {status: label(node.proxy_status)})}
+                {label(node.status)}
               </Badge>
-            ) : null}
-            {node.proxy_restart ? (
-              <Badge
-                variant='outline'
-                data-testid='proxy-restart-badge'
-                className={cn(
-                  'text-xs font-normal shrink-0',
-                  toneClass[agentNodeTone(node.proxy_restart)],
-                )}
-              >
-                {proxyRestartLabel(node.proxy_restart)}
-              </Badge>
-            ) : null}
-            <Badge
-              variant='outline'
-              className={cn(
-                'text-xs font-normal shrink-0',
-                toneClass[agentNodeTone(node.status)],
-              )}
-            >
-              {label(node.status)}
-            </Badge>
+            </div>
           </div>
         ))}
       </div>
@@ -268,7 +270,7 @@ export function AgentVersionsPanel({
           <div
             key={a.host_id}
             className={cn(
-              'rounded-lg px-3 py-2 flex items-center justify-between gap-2',
+              'min-w-0 rounded-lg px-3 py-2 flex items-center justify-between gap-2',
               a.up_to_date
                 ? 'bg-muted/35'
                 : 'bg-amber-500/10 text-foreground',

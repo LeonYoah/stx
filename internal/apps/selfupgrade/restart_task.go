@@ -374,11 +374,11 @@ func (s *Service) historyRecordLocked(from, status, failureStep, reason, code st
 	if s.task.StartedAt != nil {
 		started = *s.task.StartedAt
 	}
-	depType := "host"
-	if IsRunningInDocker() {
-		depType = "docker"
+	depType := currentDeploymentType()
+	mode := s.task.StageMode
+	if mode == "" {
+		mode = s.stage.Mode
 	}
-	mode := s.stage.Mode
 	if mode == "" {
 		mode = ModeOnline
 	}

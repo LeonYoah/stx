@@ -217,6 +217,8 @@ func (s *Service) Status() StatusResponse {
 		} else {
 			overall = StatusUpToDate
 		}
+	} else if s.lastCheck != nil && s.lastCheck.ErrorCode == CodeCheckFail {
+		overall = StatusFailed
 	}
 	deploymentType := currentDeploymentType()
 	upgradeCmd := ""
@@ -272,8 +274,9 @@ func (s *Service) Check(ctx context.Context, req CheckRequest) (*CheckResult, er
 			}
 			s.mu.Lock()
 			s.lastCheck = result
-			s.checked = true
+			s.checked = false
 			s.updateAvailable = false
+			s.latestVersion = ""
 			s.mu.Unlock()
 			return result, ErrCheckFail
 		case CodeAlreadyLatest:
@@ -316,8 +319,9 @@ func (s *Service) Check(ctx context.Context, req CheckRequest) (*CheckResult, er
 		}
 		s.mu.Lock()
 		s.lastCheck = result
-		s.checked = true
+		s.checked = false
 		s.updateAvailable = false
+		s.latestVersion = ""
 		s.mu.Unlock()
 		return result, fmt.Errorf("%w: %v", ErrCheckFail, err)
 	}
@@ -359,6 +363,11 @@ func (s *Service) Check(ctx context.Context, req CheckRequest) (*CheckResult, er
 func (s *Service) reconcileStageAfterCheckLocked(cur, latest string, available bool) bool {
 	if s.stage.Status == StatusStaging || (s.task != nil && (s.task.Status == StatusStaging || s.task.Status == StatusUpgrading)) {
 		return true
+	}
+	if available && s.task != nil && s.task.Status != StatusStaging && s.task.Status != StatusUpgrading {
+		if s.task.Kind == "agent_rollout" || stxversion.Compare(s.task.TargetVersion, latest) < 0 || s.task.Status == StatusFailed || s.task.Status == StatusCancelled {
+			s.task = nil
+		}
 	}
 	if s.stage.Status == StatusStaged {
 		if s.stagedPackageUsableLocked(cur) {
@@ -1398,11 +1407,22 @@ func (s *Service) ImportOffline(filename string, r io.Reader, simulateFailure st
 func (s *Service) CancelStage() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.stage.Status != StatusStaging || s.cancelF == nil {
-		return fmt.Errorf("%w: nothing cancellable", ErrInvalid())
+	if s.stage.Status == StatusStaging && s.cancelF != nil {
+		s.cancelF()
+		return nil
 	}
-	s.cancelF()
-	return nil
+	if s.stage.Status == StatusFailed || s.stage.Status == StatusCancelled {
+		s.stage = StageState{
+			Status:        StatusIdle,
+			Assets:        initialAssets(),
+			TargetVersion: s.latestVersion,
+		}
+		if s.task != nil && s.task.Kind == "stage" && s.task.Status != StatusStaging {
+			s.task = nil
+		}
+		return nil
+	}
+	return fmt.Errorf("%w: nothing cancellable", ErrInvalid())
 }
 
 func (s *Service) Execute(ctx context.Context, req ExecuteRequest) (*TaskState, error) {
@@ -1464,6 +1484,7 @@ func (s *Service) Execute(ctx context.Context, req ExecuteRequest) (*TaskState, 
 		ID:            taskID,
 		Kind:          "execute",
 		ExecutionMode: mode,
+		StageMode:     s.stage.Mode,
 		DryRun:        mode == ExecModeDryRun,
 		Status:        StatusUpgrading,
 		TargetVersion: target,
@@ -1675,7 +1696,10 @@ func (s *Service) runExecute(ctx context.Context, taskID, target, sim string, ap
 		durationMs = now.Sub(started).Milliseconds()
 	}
 	depType := currentDeploymentType()
-	mode := s.stage.Mode
+	mode := s.task.StageMode
+	if mode == "" {
+		mode = s.stage.Mode
+	}
 	if mode == "" {
 		mode = ModeOnline
 	}
@@ -1865,6 +1889,18 @@ func (s *Service) failStage(taskID string, err error, code, msg string) {
 		return
 	}
 	now := time.Now().UTC()
+	assetStatus := AssetFailed
+	if code == CodeCancelled {
+		assetStatus = AssetPending
+	}
+	for i := range s.stage.Assets {
+		if s.stage.Assets[i].Status == AssetLoading {
+			s.stage.Assets[i].Status = assetStatus
+			if assetStatus == AssetFailed && s.stage.Assets[i].Message == "" {
+				s.stage.Assets[i].Message = msg
+			}
+		}
+	}
 	s.stage.Status = StatusFailed
 	s.stage.ErrorCode = code
 	s.stage.Message = msg
@@ -1919,7 +1955,10 @@ func (s *Service) failExecute(taskID, step string, err error, code, msg string) 
 		durationMs = now.Sub(started).Milliseconds()
 	}
 	depType := currentDeploymentType()
-	mode := s.stage.Mode
+	mode := s.task.StageMode
+	if mode == "" {
+		mode = s.stage.Mode
+	}
 	if mode == "" {
 		mode = ModeOnline
 	}

@@ -142,7 +142,7 @@ export function StageSection({
                 {t('download')}
               </Button>
             </DisabledReasonTooltip>
-            {stage?.cancellable ? (
+            {stage?.cancellable || stage?.status === 'failed' ? (
               <Button
                 type='button'
                 size='sm'
@@ -151,7 +151,7 @@ export function StageSection({
                 disabled={anyOtherBusy}
                 onClick={() => void onCancelStage()}
               >
-                {t('cancel')}
+                {stage.cancellable ? t('cancel') : t('resetStage')}
               </Button>
             ) : null}
           </div>
@@ -175,7 +175,7 @@ export function StageSection({
             <FileUpload
               ref={fileUploadRef}
               variant='dropzone'
-              accept='.tar.gz,.tgz,.zip'
+              accept='.tar.gz,.gz,.tgz,.zip,application/gzip'
               resetOnSelect
               showClear={false}
               disabled={uploadBlocked}

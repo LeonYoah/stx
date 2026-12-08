@@ -150,14 +150,16 @@ export function SystemUpgradeMain() {
   }, []);
 
   const loadStatus = useCallback(
-    async (opts?: {background?: boolean}) => {
+    async (opts?: {background?: boolean; preserveErrorBanner?: boolean}) => {
       if (!opts?.background) {
         setRefreshing(true);
       }
       try {
         const data = await services.selfUpgrade.getStatus();
         setStatus(data);
-        setErrorBanner(null);
+        if (!opts?.preserveErrorBanner) {
+          setErrorBanner(null);
+        }
         setReconnecting(false);
         const task = data.active_task;
         const taskKey = task ? `${task.id}:${task.status}` : null;
@@ -296,11 +298,14 @@ export function SystemUpgradeMain() {
       const result = await services.selfUpgrade.check(
         simulate ? {simulate_failure: simulate} : {},
       );
+      let checkErrored = false;
       if (result.error_code === 'network_unreachable') {
         setErrorBanner(t('errNetworkUnreachable'));
         setStageTab('offline');
+        checkErrored = true;
       } else if (result.error_code === 'check_fail') {
         setErrorBanner(t('errCheckFail'));
+        checkErrored = true;
       } else if (result.stage_preserved && result.staged_version) {
         if (
           normalizeVersion(result.staged_version) ===
@@ -317,7 +322,7 @@ export function SystemUpgradeMain() {
       } else {
         toast.success(t('updateFound', {version: result.latest_version}));
       }
-      await loadStatus({background: true});
+      await loadStatus({background: true, preserveErrorBanner: checkErrored});
     } catch (err) {
       const apiErr = err as SelfUpgradeApiError;
       if (apiErr.errorCode === 'network_unreachable') {
@@ -330,7 +335,7 @@ export function SystemUpgradeMain() {
       } else {
         setErrorBanner(apiErr.message || t('errCheckFail'));
       }
-      await loadStatus({background: true});
+      await loadStatus({background: true, preserveErrorBanner: true});
     } finally {
       setActiveAction(null);
     }
@@ -665,7 +670,7 @@ export function SystemUpgradeMain() {
                     key: 'check',
                     label: t('step1Check'),
                     active: true,
-                    done: Boolean(status.checked),
+                    done: Boolean(status.checked) || hostUpgradeSucceeded,
                   },
                   {
                     key: 'stage',
@@ -750,8 +755,8 @@ export function SystemUpgradeMain() {
                     ? t('kubernetesNoticeDesc')
                     : t('dockerNoticeDesc')}
                 </p>
-                <div className='flex items-center justify-between gap-2 rounded-lg bg-muted/60 px-3 py-2 font-mono text-xs'>
-                  <code className='min-w-0 flex-1 overflow-x-auto whitespace-nowrap text-foreground select-all'>
+                <div className='flex items-center justify-between gap-2 rounded-lg bg-muted/60 px-3 py-2 text-xs'>
+                  <code className='min-w-0 flex-1 overflow-x-auto whitespace-nowrap font-mono text-foreground select-all'>
                     {containerUpgradeCmd}
                   </code>
                   <CopyButton
@@ -759,7 +764,7 @@ export function SystemUpgradeMain() {
                     label={t('dockerNoticeCopy')}
                     variant='plain'
                     size='sm'
-                    className='shrink-0'
+                    className='shrink-0 font-sans'
                   />
                 </div>
               </section>

@@ -75,7 +75,8 @@
       "dragDropOrClick": "拖拽文件到此处，或点击选择",
       "selectedFile": "已选文件",
       "clearFile": "清除已选文件",
-      "uploading": "上传中…"
+      "uploading": "上传中…",
+      "invalidFileType": "文件格式不支持，仅允许 {accept}"
     },
     "dateRange": {
       "label": "日期范围",
@@ -7469,6 +7470,8 @@
     "historyToggleDetails": "展开或收起步骤明细",
     "modeOnline": "在线下载",
     "modeOffline": "离线导入",
+    "modeAgentRollout": "Agent 同步",
+    "resetStage": "重置状态",
     "proxyMessagePrefix": "Proxy 信息：{message}",
     "proxyStatusBadge": "Proxy {status}",
     "stagedOlderTitle": "已预置版本早于最新版本",

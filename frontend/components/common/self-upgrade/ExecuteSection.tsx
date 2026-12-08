@@ -155,7 +155,7 @@ export function ExecuteSection({
             <div
               key={step.code}
               className={cn(
-                'rounded-lg px-3 py-2.5 flex items-center justify-between gap-2',
+                'min-w-0 rounded-lg px-3 py-2.5 flex items-center justify-between gap-2',
                 step.status === 'succeeded' && 'bg-emerald-500/10',
                 (step.status === 'running' || step.status === 'partial') &&
                   'bg-amber-500/10',

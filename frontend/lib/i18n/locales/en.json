@@ -2423,7 +2423,7 @@
       "appTemplateUpdated": "Application template updated",
       "cleanupEphemeral": "Clean up finished instances",
       "cleanupEphemeralTitle": "Clean up finished ephemeral instances",
-      "cleanupEphemeralDesc": "Removes finished ephemeral Application cluster records past retention without affecting parent templates or job history.",
+      "cleanupEphemeralDesc": "Removes finished ephemeral Application cluster records past each parent template's retention period (default 24h) without affecting parent templates or job history.",
       "cleanupEphemeralSuccess": "Cleaned up {deleted} ephemeral instances ({skipped} kept)",
       "appEmptyInstancesTitle": "No Application instances yet",
       "appEmptyInstancesDesc": "Submit a job targeting a Kubernetes Application template from Workbench to see auto-registered ephemeral instances here.",

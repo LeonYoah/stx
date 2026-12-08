@@ -582,8 +582,8 @@ export function ClusterMain() {
       const res = await services.cluster.cleanupEphemeralAppClusters();
       toast.success(
         t('cluster.k8s.cleanupEphemeralSuccess', {
-          deleted: res.deleted,
-          skipped: res.skipped,
+          deleted: res.deleted_count ?? 0,
+          skipped: res.skipped_count ?? 0,
         }),
       );
       setCleanupDialogOpen(false);

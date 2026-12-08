@@ -1406,6 +1406,7 @@ func (s *Service) CleanupEphemeralAppClusters(ctx context.Context, req *CleanupE
 	}
 	now := time.Now().UTC()
 	res := &CleanupEphemeralResult{DeletedIDs: []uint{}, Warnings: []string{}}
+	parentRetentionCache := make(map[uint]int)
 	deleteAllTerminal := req.OlderThanHours == nil && (req.All || (req.onlyExpiredExplicit && !req.OnlyExpired))
 	for _, row := range rows {
 		if row == nil || !row.AutoRegistered {
@@ -1431,6 +1432,22 @@ func (s *Service) CleanupEphemeralAppClusters(ctx context.Context, req *CleanupE
 				if parsed, parseErr := time.Parse(time.RFC3339, meta.FinishedAt); parseErr == nil {
 					refTime = parsed.UTC()
 				}
+			}
+		}
+		if row.ParentClusterID != nil && *row.ParentClusterID > 0 {
+			pid := *row.ParentClusterID
+			parentHours, cached := parentRetentionCache[pid]
+			if !cached {
+				parentHours = 0
+				if parentRow, getErr := s.repo.GetByID(ctx, pid, false); getErr == nil && parentRow != nil {
+					if parentCfg := parentRow.K8sApplicationConfig(); parentCfg != nil && parentCfg.EphemeralRetentionHours > 0 {
+						parentHours = parentCfg.EphemeralRetentionHours
+					}
+				}
+				parentRetentionCache[pid] = parentHours
+			}
+			if parentHours > 0 {
+				retentionHours = parentHours
 			}
 		}
 		if req.OlderThanHours != nil {

@@ -1027,8 +1027,10 @@ export interface K8sAppRunInfo {
 }
 
 export interface K8sAppEphemeralCleanupResult {
-  deleted: number;
-  skipped: number;
+  deleted_count: number;
+  skipped_count: number;
+  deleted_ids?: number[];
+  warnings?: string[];
 }
 
 export interface ResetK8sAppConfigMapFileResult {

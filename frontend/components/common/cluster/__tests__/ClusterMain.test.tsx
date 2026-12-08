@@ -1259,4 +1259,52 @@ describe('ClusterMain', () => {
       expect(deleteClusterSafe).toHaveBeenCalledWith(42, {forceDelete: true});
     });
   });
+
+  it('displays deleted_count and skipped_count including zero after ephemeral cleanup', async () => {
+    currentSearch = 'scope=app_instances';
+    const successSpy = vi.spyOn(toast, 'success').mockImplementation(() => '');
+    getClustersSafe.mockResolvedValue({
+      success: true,
+      data: {
+        total: 1,
+        clusters: [
+          makeCluster({
+            id: 99,
+            name: 'ephemeral-run-1',
+            status: ClusterStatus.STOPPED,
+            infra_type: 'kubernetes_application_instance',
+            auto_registered: true,
+            parent_cluster_id: 2,
+          }),
+        ],
+      },
+    });
+    cleanupEphemeralAppClusters.mockResolvedValueOnce({
+      deleted_count: 0,
+      skipped_count: 22,
+      deleted_ids: [],
+    });
+
+    renderMain();
+
+    const cleanupBtn = await screen.findByRole('button', {
+      name: zh.cluster.k8s.cleanupEphemeral,
+    });
+    fireEvent.click(cleanupBtn);
+
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog).toHaveTextContent(zh.cluster.k8s.cleanupEphemeralDesc);
+    fireEvent.click(
+      within(dialog).getByRole('button', {
+        name: zh.cluster.k8s.cleanupEphemeral,
+      }),
+    );
+
+    await waitFor(() => {
+      expect(successSpy).toHaveBeenCalledWith(
+        '已清理 0 个临时实例（保留 22 个）',
+      );
+    });
+    successSpy.mockRestore();
+  });
 });

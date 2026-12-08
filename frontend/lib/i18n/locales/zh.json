@@ -2423,7 +2423,7 @@
       "appTemplateUpdated": "Application 模板已更新",
       "cleanupEphemeral": "清理已完成实例",
       "cleanupEphemeralTitle": "清理已完成临时实例",
-      "cleanupEphemeralDesc": "仅清理已结束且超过保留期的临时 Application 实例登记记录，不影响父模板和历史作业记录。",
+      "cleanupEphemeralDesc": "按各父模板配置的运行记录保留时长（默认 24 小时）清理已结束的临时 Application 实例登记记录，不影响父模板和历史作业记录。",
       "cleanupEphemeralSuccess": "已清理 {deleted} 个临时实例（保留 {skipped} 个）",
       "appEmptyInstancesTitle": "暂无 Application 运行实例",
       "appEmptyInstancesDesc": "在数据同步工作台选择 Kubernetes Application 模板提交作业后，运行中的临时实例将自动登记在这里。",

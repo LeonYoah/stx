@@ -854,6 +854,15 @@ func Serve() {
 			syncService.SetApplicationClusterProvider(clusterService)
 			syncService.RegisterApplicationBackend(syncapp.NewK8sApplicationBackend(k8sClientManager, syncEngineClient))
 			k8sResourceCollector.SetAppJobResourceRecorder(func(recCtx context.Context, sample monitoringapp.K8sAppJobResourceSample) {
+				pods := make([]syncapp.K8sAppPodUsage, 0, len(sample.Pods))
+				for _, pod := range sample.Pods {
+					pods = append(pods, syncapp.K8sAppPodUsage{
+						Key:         pod.Key,
+						Role:        pod.Role,
+						CPUCores:    pod.CPUCores,
+						MemoryBytes: pod.MemoryBytes,
+					})
+				}
 				syncService.RecordK8sAppResourcePeak(
 					recCtx,
 					sample.TemplateClusterID,
@@ -864,6 +873,7 @@ func Serve() {
 					sample.TotalMemoryBytes,
 					sample.MaxPodMemoryRatio,
 					sample.OOMKilled,
+					pods,
 					sample.SampledAt,
 				)
 			})

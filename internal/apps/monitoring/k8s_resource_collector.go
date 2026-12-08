@@ -19,6 +19,8 @@ package monitoring
 
 import (
 	"context"
+	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -62,16 +64,36 @@ type K8sResourceSnapshot struct {
 }
 
 type K8sAppJobResourceSample struct {
-	TemplateClusterID uint      `json:"template_cluster_id"`
-	Namespace         string    `json:"namespace"`
-	ApplicationID     string    `json:"application_id"`
-	JobInstanceID     uint      `json:"job_instance_id,omitempty"`
-	ActivePods        int       `json:"active_pods"`
-	TotalCPUCores     float64   `json:"total_cpu_cores"`
-	TotalMemoryBytes  float64   `json:"total_memory_bytes"`
-	MaxPodMemoryRatio float64   `json:"max_pod_memory_ratio"`
-	OOMKilled         bool      `json:"oom_killed"`
-	SampledAt         time.Time `json:"sampled_at"`
+	TemplateClusterID uint                `json:"template_cluster_id"`
+	Namespace         string              `json:"namespace"`
+	ApplicationID     string              `json:"application_id"`
+	JobInstanceID     uint                `json:"job_instance_id,omitempty"`
+	ActivePods        int                 `json:"active_pods"`
+	TotalCPUCores     float64             `json:"total_cpu_cores"`
+	TotalMemoryBytes  float64             `json:"total_memory_bytes"`
+	MaxPodMemoryRatio float64             `json:"max_pod_memory_ratio"`
+	OOMKilled         bool                `json:"oom_killed"`
+	SampledAt         time.Time           `json:"sampled_at"`
+	Pods              []K8sAppJobPodUsage `json:"pods,omitempty"`
+}
+
+type K8sAppJobPodUsage struct {
+	Key         string  `json:"key"`
+	Role        string  `json:"role,omitempty"`
+	CPUCores    float64 `json:"cpu_cores"`
+	MemoryBytes float64 `json:"memory_bytes"`
+}
+
+var appJobWorkerPodSuffix = regexp.MustCompile(`-worker-(\d+)$`)
+
+func appJobPodSeriesKey(podName, role string) string {
+	if m := appJobWorkerPodSuffix.FindStringSubmatch(podName); m != nil {
+		return "worker-" + m[1]
+	}
+	if r := strings.ToLower(strings.TrimSpace(role)); r != "" {
+		return r
+	}
+	return podName
 }
 
 type AppJobResourceRecorder func(ctx context.Context, sample K8sAppJobResourceSample)
@@ -329,6 +351,8 @@ func (c *K8sResourceCollector) recordAppJobSamples(ctx context.Context, template
 	}
 	type podMemAgg struct {
 		appID   string
+		role    string
+		cpu     float64
 		working float64
 		limit   float64
 	}
@@ -355,6 +379,10 @@ func (c *K8sResourceCollector) recordAppJobSamples(ctx context.Context, template
 				pm = &podMemAgg{appID: appID}
 				podMem[podName] = pm
 			}
+			if pm.role == "" {
+				pm.role = strings.TrimSpace(container.Role)
+			}
+			pm.cpu += container.CPUUsageCores
 			pm.working += container.MemoryWorkingSetByte
 			pm.limit += container.MemoryLimitBytes
 		}
@@ -372,6 +400,36 @@ func (c *K8sResourceCollector) recordAppJobSamples(ctx context.Context, template
 		if entry := byApp[pm.appID]; entry != nil && ratio > entry.MaxPodMemoryRatio {
 			entry.MaxPodMemoryRatio = ratio
 		}
+	}
+	podNames := make([]string, 0, len(podMem))
+	for name := range podMem {
+		podNames = append(podNames, name)
+	}
+	sort.Strings(podNames)
+	usedKeys := make(map[string]map[string]struct{})
+	for _, name := range podNames {
+		pm := podMem[name]
+		entry := byApp[pm.appID]
+		if entry == nil {
+			continue
+		}
+		if usedKeys[pm.appID] == nil {
+			usedKeys[pm.appID] = make(map[string]struct{})
+		}
+		key := appJobPodSeriesKey(name, pm.role)
+		if _, dup := usedKeys[pm.appID][key]; dup {
+			key = name
+		}
+		usedKeys[pm.appID][key] = struct{}{}
+		entry.Pods = append(entry.Pods, K8sAppJobPodUsage{
+			Key:         key,
+			Role:        pm.role,
+			CPUCores:    pm.cpu,
+			MemoryBytes: pm.working,
+		})
+	}
+	for _, entry := range byApp {
+		sort.Slice(entry.Pods, func(i, j int) bool { return entry.Pods[i].Key < entry.Pods[j].Key })
 	}
 	for _, sample := range byApp {
 		c.appJobRecorder(ctx, *sample)

@@ -30,8 +30,13 @@ vi.mock('@/lib/i18n', () => ({
 }));
 
 vi.mock('@/components/arc/line-chart/line-chart', () => ({
-  LineChart: ({label}: {label: string}) => (
-    <div data-testid='k8s-resource-line-chart'>{label}</div>
+  LineChart: ({label, series}: {label: string; series: {key: string}[]}) => (
+    <div
+      data-testid='k8s-resource-line-chart'
+      data-series={series.map((item) => item.key).join(',')}
+    >
+      {label}
+    </div>
   ),
 }));
 
@@ -123,6 +128,71 @@ describe('JobK8sResourcesSection', () => {
     expect(screen.getAllByTestId('k8s-resource-line-chart')).toHaveLength(2);
     expect(screen.queryByText('2.50 cores')).toBeNull();
     expect(screen.queryByText('k8sResourcesPeakBadge')).toBeNull();
+  });
+
+  it('renders one line per pod when samples carry pod breakdown', () => {
+    const job = {
+      id: 8,
+      status: 'running',
+      cluster_id: 2,
+      submit_spec: {execution_backend: 'kubernetes_application'},
+      result_preview: {
+        k8s_resource_summary: {
+          max_pods: 3,
+          samples: [
+            {
+              ts: '2026-12-08T14:24:00Z',
+              cpu_cores: 1.8,
+              memory_bytes: 900 * 1024 ** 2,
+            },
+            {
+              ts: '2026-12-08T14:24:30Z',
+              cpu_cores: 0.6,
+              memory_bytes: 960 * 1024 ** 2,
+              pods: [
+                {
+                  key: 'worker-2',
+                  cpu_cores: 0.2,
+                  memory_bytes: 300 * 1024 ** 2,
+                },
+                {key: 'master', cpu_cores: 0.3, memory_bytes: 360 * 1024 ** 2},
+                {
+                  key: 'worker-1',
+                  cpu_cores: 0.1,
+                  memory_bytes: 300 * 1024 ** 2,
+                },
+              ],
+            },
+            {
+              ts: '2026-12-08T14:25:00Z',
+              cpu_cores: 0.5,
+              memory_bytes: 990 * 1024 ** 2,
+              pods: [
+                {key: 'master', cpu_cores: 0.2, memory_bytes: 370 * 1024 ** 2},
+                {
+                  key: 'worker-1',
+                  cpu_cores: 0.1,
+                  memory_bytes: 310 * 1024 ** 2,
+                },
+                {
+                  key: 'worker-2',
+                  cpu_cores: 0.2,
+                  memory_bytes: 310 * 1024 ** 2,
+                },
+              ],
+            },
+          ],
+        },
+      },
+    } as unknown as SyncJobInstance;
+    render(<JobK8sResourcesSection job={job} active view='trend' />);
+    const charts = screen.getAllByTestId('k8s-resource-line-chart');
+    expect(charts).toHaveLength(2);
+    for (const chart of charts) {
+      expect(chart.getAttribute('data-series')).toBe(
+        'master,worker-1,worker-2',
+      );
+    }
   });
 
   it('renders nothing in trend view with fewer than two samples', () => {

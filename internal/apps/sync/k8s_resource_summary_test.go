@@ -99,8 +99,12 @@ func TestRecordK8sAppResourcePeakSQLiteLookupAndSamples(t *testing.T) {
 
 	t1 := time.Date(2026, 12, 8, 8, 30, 0, 0, time.UTC)
 	t2 := t1.Add(30 * time.Second)
-	svc.RecordK8sAppResourcePeak(ctx, 2, "st-apps", "app-verify-sqlite-blob-001", 2, 0.35, 300<<20, 42.5, false, t1)
-	svc.RecordK8sAppResourcePeak(ctx, 2, "st-apps", "app-verify-sqlite-blob-001", 2, 0.62, 512<<20, 68.0, false, t2)
+	svc.RecordK8sAppResourcePeak(ctx, 2, "st-apps", "app-verify-sqlite-blob-001", 2, 0.35, 300<<20, 42.5, false, nil, t1)
+	svc.RecordK8sAppResourcePeak(ctx, 2, "st-apps", "app-verify-sqlite-blob-001", 2, 0.62, 512<<20, 68.0, false, []K8sAppPodUsage{
+		{Key: "master", Role: "master", CPUCores: 0.2004, MemoryBytes: 200 << 20},
+		{Key: "worker-1", Role: "worker", CPUCores: 0.4196, MemoryBytes: 312 << 20},
+		{Key: " "},
+	}, t2)
 
 	reloaded, err := repo.GetJobInstanceByID(ctx, job.ID)
 	if err != nil {
@@ -116,5 +120,16 @@ func TestRecordK8sAppResourcePeakSQLiteLookupAndSamples(t *testing.T) {
 	samples := extractK8sResourceSamples(summary["samples"])
 	if len(samples) != 2 {
 		t.Fatalf("len(samples) = %d, want 2 (%#v)", len(samples), summary["samples"])
+	}
+	if _, ok := samples[0]["pods"]; ok {
+		t.Fatalf("first sample should not carry pods: %#v", samples[0])
+	}
+	pods, ok := samples[1]["pods"].([]any)
+	if !ok || len(pods) != 2 {
+		t.Fatalf("second sample pods = %#v, want 2 entries", samples[1]["pods"])
+	}
+	worker, _ := pods[1].(map[string]any)
+	if worker["key"] != "worker-1" || worker["role"] != "worker" || k8sSummaryFloat64(worker, "cpu_cores") != 0.42 {
+		t.Fatalf("worker pod point = %#v", worker)
 	}
 }

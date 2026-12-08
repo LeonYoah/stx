@@ -39,12 +39,21 @@ import type {SyncJobInstance} from '@/lib/services/sync';
 import {TrendSection} from './MetricsTrendView';
 import {
   TREND_COLORS,
+  colorByTable,
   toLineChartData,
+  type NamedSeries,
   type TrendPoint,
 } from './metrics-trend-data';
 
+interface K8sJobPodUsage {
+  key: string;
+  cpu_cores: number;
+  memory_bytes: number;
+}
+
 interface K8sJobResourceSample {
   ts: string;
+  pods?: K8sJobPodUsage[];
   active_pods: number;
   cpu_cores: number;
   memory_bytes: number;
@@ -113,8 +122,25 @@ function extractSummary(
     if (typeof row.ts !== 'string' || !row.ts) {
       continue;
     }
+    const pods: K8sJobPodUsage[] = [];
+    for (const rawPod of Array.isArray(row.pods) ? row.pods : []) {
+      if (!rawPod || typeof rawPod !== 'object') {
+        continue;
+      }
+      const pod = rawPod as Record<string, unknown>;
+      if (typeof pod.key !== 'string' || !pod.key) {
+        continue;
+      }
+      pods.push({
+        key: pod.key,
+        cpu_cores: typeof pod.cpu_cores === 'number' ? pod.cpu_cores : 0,
+        memory_bytes:
+          typeof pod.memory_bytes === 'number' ? pod.memory_bytes : 0,
+      });
+    }
     samples.push({
       ts: row.ts,
+      ...(pods.length > 0 ? {pods} : {}),
       active_pods: typeof row.active_pods === 'number' ? row.active_pods : 0,
       cpu_cores: typeof row.cpu_cores === 'number' ? row.cpu_cores : 0,
       memory_bytes: typeof row.memory_bytes === 'number' ? row.memory_bytes : 0,
@@ -149,6 +175,21 @@ function extractSummary(
     Boolean(summary.oom_killed) ||
     samples.length > 0;
   return hasValue ? summary : null;
+}
+
+function podSeriesRank(key: string): number {
+  if (key === 'master') {
+    return 0;
+  }
+  return /^worker-\d+$/.test(key) ? 1 : 2;
+}
+
+function comparePodSeriesKeys(a: string, b: string): number {
+  const diff = podSeriesRank(a) - podSeriesRank(b);
+  if (diff !== 0) {
+    return diff;
+  }
+  return a.localeCompare(b, undefined, {numeric: true});
 }
 
 function formatMemoryBytes(bytes?: number): string {
@@ -249,28 +290,57 @@ export function JobK8sResourcesSection({
   }, [shouldPollLive, ephemeralClusterId]);
 
   const trendCharts = useMemo(() => {
-    const cpuPoints: TrendPoint[] = [];
-    const memoryPoints: TrendPoint[] = [];
-    for (const sample of summary?.samples ?? []) {
+    const timed = (summary?.samples ?? []).flatMap((sample) => {
       const ts = Date.parse(sample.ts);
-      if (!Number.isFinite(ts)) {
-        continue;
-      }
-      cpuPoints.push([ts, sample.cpu_cores]);
-      memoryPoints.push([ts, sample.memory_bytes]);
-    }
-    if (cpuPoints.length < 2) {
-      return null;
-    }
+      return Number.isFinite(ts) ? [{ts, sample}] : [];
+    });
+    const withPods = timed.filter(({sample}) => (sample.pods?.length ?? 0) > 0);
     const formatLabel = (ts: number) => labelFormat.format(new Date(ts));
     const formatAxis = (ts: number) => axisFormat.format(new Date(ts));
+    if (withPods.length >= 2) {
+      const keys = Array.from(
+        new Set(
+          withPods.flatMap(({sample}) =>
+            (sample.pods ?? []).map((pod) => pod.key),
+          ),
+        ),
+      ).sort(comparePodSeriesKeys);
+      const colors = colorByTable(keys);
+      const seriesOf = (pick: (pod: K8sJobPodUsage) => number): NamedSeries[] =>
+        keys.map((key) => ({
+          key,
+          name: key,
+          color: colors.get(key),
+          points: withPods.flatMap(({ts, sample}): TrendPoint[] => {
+            const pod = sample.pods?.find((item) => item.key === key);
+            return pod ? [[ts, pick(pod)]] : [];
+          }),
+        }));
+      return {
+        cpu: toLineChartData(
+          seriesOf((pod) => pod.cpu_cores),
+          formatLabel,
+          formatAxis,
+        ),
+        memory: toLineChartData(
+          seriesOf((pod) => pod.memory_bytes),
+          formatLabel,
+          formatAxis,
+        ),
+      };
+    }
+    if (timed.length < 2) {
+      return null;
+    }
     return {
       cpu: toLineChartData(
         [
           {
             key: 'cpu',
             name: t('k8sResourcesColCpu'),
-            points: cpuPoints,
+            points: timed.map(
+              ({ts, sample}): TrendPoint => [ts, sample.cpu_cores],
+            ),
             color: TREND_COLORS.cpu,
           },
         ],
@@ -282,7 +352,9 @@ export function JobK8sResourcesSection({
           {
             key: 'memory',
             name: t('k8sResourcesColMemory'),
-            points: memoryPoints,
+            points: timed.map(
+              ({ts, sample}): TrendPoint => [ts, sample.memory_bytes],
+            ),
             color: TREND_COLORS.memory,
           },
         ],
@@ -312,6 +384,8 @@ export function JobK8sResourcesSection({
             series={trendCharts.cpu.series}
             height={200}
             categoryLabel={t('k8sResourcesTrendTime')}
+            clearLabel={t('legendClear')}
+            resetLabel={t('legendAll')}
             formatValue={(v) => `${v.toFixed(2)} cores`}
             formatTick={(v) => v.toFixed(2)}
           />
@@ -323,6 +397,8 @@ export function JobK8sResourcesSection({
             series={trendCharts.memory.series}
             height={200}
             categoryLabel={t('k8sResourcesTrendTime')}
+            clearLabel={t('legendClear')}
+            resetLabel={t('legendAll')}
             formatValue={(v) => `${(v / 1024 ** 2).toFixed(0)} MiB`}
             formatTick={(v) => (v / 1024 ** 2).toFixed(0)}
           />

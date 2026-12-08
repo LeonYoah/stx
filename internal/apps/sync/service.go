@@ -3551,6 +3551,13 @@ const (
 	maxK8sResourceSummaryPoints = 120
 )
 
+type K8sAppPodUsage struct {
+	Key         string
+	Role        string
+	CPUCores    float64
+	MemoryBytes float64
+}
+
 func (s *Service) RecordK8sAppResourcePeak(
 	ctx context.Context,
 	templateClusterID uint,
@@ -3561,6 +3568,7 @@ func (s *Service) RecordK8sAppResourcePeak(
 	totalMemoryBytes float64,
 	maxPodMemoryRatio float64,
 	oomKilled bool,
+	pods []K8sAppPodUsage,
 	sampledAt time.Time,
 ) {
 	appID := strings.TrimSpace(applicationID)
@@ -3632,6 +3640,9 @@ func (s *Service) RecordK8sAppResourcePeak(
 			"memory_bytes":         math.Round(totalMemoryBytes),
 			"max_pod_memory_ratio": math.Round(maxPodMemoryRatio*100) / 100,
 		}
+		if podPoints := k8sResourcePodPoints(pods); len(podPoints) > 0 {
+			point["pods"] = podPoints
+		}
 		samples = append(samples, point)
 		if len(samples) > maxK8sResourceSummaryPoints {
 			samples = downsampleK8sResourceSamples(samples, maxK8sResourceSummaryPoints/2)
@@ -3651,6 +3662,26 @@ func (s *Service) RecordK8sAppResourcePeak(
 	_ = s.repo.UpdateJobSyncMetadata(ctx, job.ID, map[string]any{
 		"result_preview": job.ResultPreview,
 	})
+}
+
+func k8sResourcePodPoints(pods []K8sAppPodUsage) []any {
+	out := make([]any, 0, len(pods))
+	for _, pod := range pods {
+		key := strings.TrimSpace(pod.Key)
+		if key == "" {
+			continue
+		}
+		item := map[string]any{
+			"key":          key,
+			"cpu_cores":    math.Round(pod.CPUCores*1000) / 1000,
+			"memory_bytes": math.Round(pod.MemoryBytes),
+		}
+		if role := strings.TrimSpace(pod.Role); role != "" {
+			item["role"] = role
+		}
+		out = append(out, item)
+	}
+	return out
 }
 
 func extractK8sResourceSamples(raw any) []map[string]any {

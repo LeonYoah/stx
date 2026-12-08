@@ -19,6 +19,7 @@ package monitoring
 
 import (
 	"context"
+	"math"
 	"testing"
 	"time"
 
@@ -209,6 +210,9 @@ func TestK8sResourceCollectorRecordAppJobSamples(t *testing.T) {
 		Containers: []k8s.ContainerResourceUsage{
 			{PodName: "app-101-master-0", Role: "master", ApplicationID: "app-run-101", CPUUsageCores: 0.4, MemoryWorkingSetByte: 500 << 20, MemoryLimitBytes: 1000 << 20},
 			{PodName: "app-101-worker-0", Role: "worker", ApplicationID: "app-run-101", CPUUsageCores: 1.2, MemoryWorkingSetByte: 1800 << 20, MemoryLimitBytes: 2000 << 20},
+			{PodName: "app-101-worker-1", Role: "worker", ApplicationID: "app-run-101", CPUUsageCores: 0.3, MemoryWorkingSetByte: 600 << 20, MemoryLimitBytes: 2000 << 20},
+			{PodName: "app-102-x7k2p", Role: "master", ApplicationID: "app-run-102", CPUUsageCores: 0.1, MemoryWorkingSetByte: 100 << 20, MemoryLimitBytes: 1000 << 20},
+			{PodName: "app-102-q9z1m", Role: "master", ApplicationID: "app-run-102", CPUUsageCores: 0.2, MemoryWorkingSetByte: 150 << 20, MemoryLimitBytes: 1000 << 20},
 		},
 	}
 	collector.recordAppJobSamples(context.Background(), 77, "st-apps", result)
@@ -217,11 +221,27 @@ func TestK8sResourceCollectorRecordAppJobSamples(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing sample for app-run-101")
 	}
-	if s101.TemplateClusterID != 77 || s101.Namespace != "st-apps" || s101.ActivePods != 3 || s101.TotalCPUCores != 1.6 || s101.MaxPodMemoryRatio != 90 || s101.OOMKilled {
+	if s101.TemplateClusterID != 77 || s101.Namespace != "st-apps" || s101.ActivePods != 3 || math.Abs(s101.TotalCPUCores-1.9) > 1e-9 || s101.MaxPodMemoryRatio != 90 || s101.OOMKilled {
 		t.Fatalf("unexpected sample 101 = %+v", s101)
 	}
+	wantPods := []K8sAppJobPodUsage{
+		{Key: "master", Role: "master", CPUCores: 0.4, MemoryBytes: 500 << 20},
+		{Key: "worker-0", Role: "worker", CPUCores: 1.2, MemoryBytes: 1800 << 20},
+		{Key: "worker-1", Role: "worker", CPUCores: 0.3, MemoryBytes: 600 << 20},
+	}
+	if len(s101.Pods) != len(wantPods) {
+		t.Fatalf("sample 101 pods = %+v", s101.Pods)
+	}
+	for i, want := range wantPods {
+		if s101.Pods[i] != want {
+			t.Fatalf("sample 101 pod[%d] = %+v, want %+v", i, s101.Pods[i], want)
+		}
+	}
 	s102, ok := recorded["app-run-102"]
-	if !ok || !s102.OOMKilled || s102.ActivePods != 1 {
+	if !ok || !s102.OOMKilled || s102.ActivePods != 2 {
 		t.Fatalf("unexpected sample 102 = %+v", s102)
+	}
+	if len(s102.Pods) != 2 || s102.Pods[0].Key != "app-102-x7k2p" || s102.Pods[1].Key != "master" {
+		t.Fatalf("sample 102 duplicate master keys = %+v", s102.Pods)
 	}
 }

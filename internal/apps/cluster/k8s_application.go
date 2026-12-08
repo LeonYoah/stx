@@ -1406,7 +1406,11 @@ func (s *Service) CleanupEphemeralAppClusters(ctx context.Context, req *CleanupE
 	}
 	now := time.Now().UTC()
 	res := &CleanupEphemeralResult{DeletedIDs: []uint{}, Warnings: []string{}}
-	parentRetentionCache := make(map[uint]int)
+	type parentRetentionLookup struct {
+		hours int
+		err   error
+	}
+	parentRetentionCache := make(map[uint]parentRetentionLookup)
 	deleteAllTerminal := req.OlderThanHours == nil && (req.All || (req.onlyExpiredExplicit && !req.OnlyExpired))
 	for _, row := range rows {
 		if row == nil || !row.AutoRegistered {
@@ -1434,20 +1438,29 @@ func (s *Service) CleanupEphemeralAppClusters(ctx context.Context, req *CleanupE
 				}
 			}
 		}
-		if row.ParentClusterID != nil && *row.ParentClusterID > 0 {
+		if req.OlderThanHours == nil && !deleteAllTerminal && row.ParentClusterID != nil && *row.ParentClusterID > 0 {
 			pid := *row.ParentClusterID
-			parentHours, cached := parentRetentionCache[pid]
+			lookup, cached := parentRetentionCache[pid]
 			if !cached {
-				parentHours = 0
-				if parentRow, getErr := s.repo.GetByID(ctx, pid, false); getErr == nil && parentRow != nil {
+				parentRow, getErr := s.repo.GetByID(ctx, pid, false)
+				if getErr != nil {
+					if !errors.Is(getErr, ErrClusterNotFound) {
+						lookup.err = getErr
+					}
+				} else if parentRow != nil {
 					if parentCfg := parentRow.K8sApplicationConfig(); parentCfg != nil && parentCfg.EphemeralRetentionHours > 0 {
-						parentHours = parentCfg.EphemeralRetentionHours
+						lookup.hours = parentCfg.EphemeralRetentionHours
 					}
 				}
-				parentRetentionCache[pid] = parentHours
+				parentRetentionCache[pid] = lookup
 			}
-			if parentHours > 0 {
-				retentionHours = parentHours
+			if lookup.err != nil {
+				res.Warnings = append(res.Warnings, fmt.Sprintf("skip cluster %d: load parent template %d retention: %v", row.ID, pid, lookup.err))
+				res.SkippedCount++
+				continue
+			}
+			if lookup.hours > 0 {
+				retentionHours = lookup.hours
 			}
 		}
 		if req.OlderThanHours != nil {

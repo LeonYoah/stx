@@ -1083,6 +1083,23 @@ func escapeJavaProp(s string, isKey bool) string {
 	return b.String()
 }
 
+func mergeAppOwnershipLabels(base map[string]string, templateClusterID, syncJobInstanceID uint) map[string]string {
+	if len(base) == 0 && templateClusterID == 0 && syncJobInstanceID == 0 {
+		return nil
+	}
+	merged := make(map[string]string, len(base)+2)
+	for k, v := range base {
+		merged[k] = v
+	}
+	if templateClusterID > 0 {
+		merged[AppLabelSTXTemplateID] = strconv.FormatUint(uint64(templateClusterID), 10)
+	}
+	if syncJobInstanceID > 0 {
+		merged[AppLabelSTXJobInstanceID] = strconv.FormatUint(uint64(syncJobInstanceID), 10)
+	}
+	return merged
+}
+
 func serializeK8sPairs(pairs map[string]string) string {
 	if len(pairs) == 0 {
 		return ""
@@ -1599,8 +1616,8 @@ func buildApplicationSpecificationMapFromPlan(req *ApplicationSubmitRequest, pla
 		"kubernetes.master.jvm-options-file":        defaultDisabled(jvmMaster),
 		"kubernetes.worker.jvm-options-file":        defaultDisabled(jvmWorker),
 		"kubernetes.finished-job-retention-seconds": strconv.Itoa(cfg.RetentionSeconds),
-		"kubernetes.master.labels":                  serializeK8sPairs(cfg.MasterLabels),
-		"kubernetes.worker.labels":                  serializeK8sPairs(cfg.WorkerLabels),
+		"kubernetes.master.labels":                  serializeK8sPairs(mergeAppOwnershipLabels(cfg.MasterLabels, req.TemplateClusterID, req.SyncJobInstanceID)),
+		"kubernetes.worker.labels":                  serializeK8sPairs(mergeAppOwnershipLabels(cfg.WorkerLabels, req.TemplateClusterID, req.SyncJobInstanceID)),
 		"kubernetes.master.annotations":             serializeK8sPairs(cfg.MasterAnnotations),
 		"kubernetes.worker.annotations":             serializeK8sPairs(cfg.WorkerAnnotations),
 		"kubernetes.master.node-selector":           serializeK8sPairs(cfg.MasterNodeSelector),

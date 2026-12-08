@@ -835,6 +835,9 @@ export interface K8sContainerResource {
   namespace: string;
   container: string;
   node_name: string;
+  role?: string;
+  job_instance_id?: number;
+  oom_killed?: boolean;
   cpu_usage_cores: number;
   memory_working_set_bytes: number;
   cpu_limit_cores: number;

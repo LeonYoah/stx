@@ -21,6 +21,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -54,10 +55,19 @@ type ContainerResourceUsage struct {
 	Namespace            string  `json:"namespace"`
 	Container            string  `json:"container"`
 	NodeName             string  `json:"node_name"`
+	Role                 string  `json:"role,omitempty"`
+	JobInstanceID        uint    `json:"job_instance_id,omitempty"`
+	OOMKilled            bool    `json:"oom_killed,omitempty"`
 	CPUUsageCores        float64 `json:"cpu_usage_cores"`
 	MemoryWorkingSetByte float64 `json:"memory_working_set_bytes"`
 	CPULimitCores        float64 `json:"cpu_limit_cores"`
 	MemoryLimitBytes     float64 `json:"memory_limit_bytes"`
+}
+
+type AppJobPodSummary struct {
+	JobInstanceID uint `json:"job_instance_id"`
+	ActivePods    int  `json:"active_pods"`
+	OOMKilled     bool `json:"oom_killed"`
 }
 
 type NodeConditionInfo struct {
@@ -83,6 +93,7 @@ type ResourceCollectionResult struct {
 	L2             ResourceCapabilityStatus  `json:"l2"`
 	ActivePodCount int                       `json:"active_pod_count"`
 	Containers     []ContainerResourceUsage  `json:"containers,omitempty"`
+	AppJobPods     []AppJobPodSummary        `json:"app_job_pods,omitempty"`
 	Conditions     []NodeConditionInfo       `json:"conditions,omitempty"`
 	PVCs           []PVCUsage                `json:"pvcs,omitempty"`
 	Ephemeral      []PodEphemeralUsage       `json:"ephemeral,omitempty"`
@@ -298,14 +309,35 @@ func (c *ResourceMetricsCollector) Collect(ctx context.Context, hostID uint, nam
 	}
 	podsByName := make(map[string]*corev1.Pod, len(podList.Items))
 	nodeSet := make(map[string]struct{})
+	appJobSummaryByID := make(map[uint]*AppJobPodSummary)
 	for i := range podList.Items {
 		pod := &podList.Items[i]
 		podsByName[pod.Name] = pod
-		if pod.Status.Phase == corev1.PodRunning && pod.DeletionTimestamp == nil {
+		isRunning := pod.Status.Phase == corev1.PodRunning && pod.DeletionTimestamp == nil
+		if isRunning {
 			result.ActivePodCount++
+		}
+		if jobID := podJobInstanceID(pod); jobID > 0 {
+			entry, ok := appJobSummaryByID[jobID]
+			if !ok {
+				entry = &AppJobPodSummary{JobInstanceID: jobID}
+				appJobSummaryByID[jobID] = entry
+			}
+			if isRunning {
+				entry.ActivePods++
+			}
+			if podHasOOMKilled(pod) {
+				entry.OOMKilled = true
+			}
 		}
 		if node := strings.TrimSpace(pod.Spec.NodeName); node != "" {
 			nodeSet[node] = struct{}{}
+		}
+	}
+	if len(appJobSummaryByID) > 0 {
+		result.AppJobPods = make([]AppJobPodSummary, 0, len(appJobSummaryByID))
+		for _, entry := range appJobSummaryByID {
+			result.AppJobPods = append(result.AppJobPods, *entry)
 		}
 	}
 
@@ -346,6 +378,9 @@ func (c *ResourceMetricsCollector) collectL1(ctx context.Context, hostID uint, c
 		}
 		limitsByContainer := containerLimits(pod)
 		nodeName := strings.TrimSpace(pod.Spec.NodeName)
+		role := podRoleLabel(pod)
+		jobInstanceID := podJobInstanceID(pod)
+		oomByContainer := containerOOMKilledMap(pod)
 		for _, usage := range item.Containers {
 			limits := limitsByContainer[usage.Name]
 			result.Containers = append(result.Containers, ContainerResourceUsage{
@@ -353,6 +388,9 @@ func (c *ResourceMetricsCollector) collectL1(ctx context.Context, hostID uint, c
 				Namespace:            namespace,
 				Container:            usage.Name,
 				NodeName:             nodeName,
+				Role:                 role,
+				JobInstanceID:        jobInstanceID,
+				OOMKilled:            oomByContainer[usage.Name],
 				CPUUsageCores:        quantityToCores(usage.Usage.Cpu()),
 				MemoryWorkingSetByte: quantityToBytes(usage.Usage.Memory()),
 				CPULimitCores:        limits.cpuCores,
@@ -365,6 +403,49 @@ func (c *ResourceMetricsCollector) collectL1(ctx context.Context, hostID uint, c
 type containerResourceLimits struct {
 	cpuCores    float64
 	memoryBytes float64
+}
+
+func podRoleLabel(pod *corev1.Pod) string {
+	if pod == nil || len(pod.Labels) == 0 {
+		return ""
+	}
+	if role := strings.TrimSpace(pod.Labels[AppLabelRole]); role != "" {
+		return role
+	}
+	return strings.TrimSpace(pod.Labels[LabelComponentKey])
+}
+
+func podJobInstanceID(pod *corev1.Pod) uint {
+	if pod == nil || len(pod.Labels) == 0 {
+		return 0
+	}
+	raw := strings.TrimSpace(pod.Labels[AppLabelSTXJobInstanceID])
+	if raw == "" {
+		return 0
+	}
+	parsed, err := strconv.ParseUint(raw, 10, 64)
+	if err != nil {
+		return 0
+	}
+	return uint(parsed)
+}
+
+func containerOOMKilledMap(pod *corev1.Pod) map[string]bool {
+	out := make(map[string]bool)
+	if pod == nil {
+		return out
+	}
+	for _, st := range pod.Status.ContainerStatuses {
+		if (st.State.Terminated != nil && st.State.Terminated.Reason == "OOMKilled") ||
+			(st.LastTerminationState.Terminated != nil && st.LastTerminationState.Terminated.Reason == "OOMKilled") {
+			out[st.Name] = true
+		}
+	}
+	return out
+}
+
+func podHasOOMKilled(pod *corev1.Pod) bool {
+	return len(containerOOMKilledMap(pod)) > 0
 }
 
 func containerLimits(pod *corev1.Pod) map[string]containerResourceLimits {

@@ -853,6 +853,18 @@ func Serve() {
 			syncService.SetEngineClient(syncEngineClient)
 			syncService.SetApplicationClusterProvider(clusterService)
 			syncService.RegisterApplicationBackend(syncapp.NewK8sApplicationBackend(k8sClientManager, syncEngineClient))
+			k8sResourceCollector.SetAppJobResourceRecorder(func(recCtx context.Context, sample monitoringapp.K8sAppJobResourceSample) {
+				syncService.RecordK8sAppResourcePeak(
+					recCtx,
+					sample.JobInstanceID,
+					sample.ActivePods,
+					sample.TotalCPUCores,
+					sample.TotalMemoryBytes,
+					sample.MaxPodMemoryRatio,
+					sample.OOMKilled,
+					sample.SampledAt,
+				)
+			})
 			syncRuntimeResolver := syncapp.NewDefaultClusterRuntimeResolver(clusterRepo, hostRepo)
 			syncRuntimeResolver.SetK8sClientManager(k8sClientManager)
 			syncService.SetRuntimeResolver(syncRuntimeResolver)

@@ -20,14 +20,11 @@
 import {MetricsDialogContent} from '../StudioDialogs';
 import type {MetricUnitMode} from '../sync-studio-utils';
 import type {SyncJobInstance} from '@/lib/services/sync';
+import {JobK8sResourcesSection} from './JobK8sResourcesSection';
 import {MetricsTrendView} from './MetricsTrendView';
 
 export type MetricsView = 'snapshot' | 'trend';
 
-/**
- * 指标页签内容。快照 / 趋势与行数 / 体积切换放在详情页签同一行右侧，避免再叠一条分段条。
- * Metrics body. Snapshot / trend and rows / volume toggles sit on the detail tab row so no second strip stacks.
- */
 export function JobMetricsPanel({
   job,
   active,
@@ -47,12 +44,15 @@ export function JobMetricsPanel({
     <div className='flex h-full min-h-0 flex-col'>
       <div className='min-h-0 flex-1 overflow-auto'>
         {view === 'snapshot' ? (
-          <MetricsDialogContent
-            job={job}
-            unit={unit}
-            onOpenTrend={onViewChange ? () => onViewChange('trend') : undefined}
-            onOpenCheckpoint={onOpenCheckpoint}
-          />
+          <>
+            <MetricsDialogContent
+              job={job}
+              unit={unit}
+              onOpenTrend={onViewChange ? () => onViewChange('trend') : undefined}
+              onOpenCheckpoint={onOpenCheckpoint}
+            />
+            <JobK8sResourcesSection job={job} active={active} />
+          </>
         ) : (
           <MetricsTrendView
             job={job}

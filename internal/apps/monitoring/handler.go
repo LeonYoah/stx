@@ -88,7 +88,7 @@ func (h *Handler) GetClusterK8sResources(c *gin.Context) {
 		c.JSON(http.StatusOK, Response{Data: &K8sResourceSnapshot{ClusterID: uint(clusterID), Error: "collector unavailable"}})
 		return
 	}
-	snapshot := h.resourceScans.Snapshot(uint(clusterID))
+	snapshot := h.resourceScans.SnapshotOrCollectLive(c.Request.Context(), uint(clusterID))
 	if snapshot == nil {
 		snapshot = &K8sResourceSnapshot{ClusterID: uint(clusterID), Error: "no sample collected yet"}
 	}

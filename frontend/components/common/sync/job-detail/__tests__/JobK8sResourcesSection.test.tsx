@@ -1,0 +1,123 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *    http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import {render, screen, waitFor} from '@testing-library/react';
+import {afterEach, describe, expect, it, vi} from 'vitest';
+import {JobK8sResourcesSection} from '../JobK8sResourcesSection';
+import services from '@/lib/services';
+import type {SyncJobInstance} from '@/lib/services/sync';
+
+vi.mock('next-intl', () => ({
+  useTranslations: () => (key: string) => key,
+}));
+
+vi.mock('@/lib/services', () => ({
+  default: {
+    monitoring: {
+      getClusterK8sResources: vi.fn(),
+    },
+  },
+}));
+
+describe('JobK8sResourcesSection', () => {
+  afterEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('returns null for non-k8s-app jobs', () => {
+    const job = {
+      id: 1,
+      status: 'running',
+      cluster_id: 1,
+      submit_spec: {execution_backend: 'session'},
+    } as unknown as SyncJobInstance;
+    const {container} = render(<JobK8sResourcesSection job={job} active />);
+    expect(container.firstChild).toBeNull();
+  });
+
+  it('renders persisted peak summary for finished k8s app jobs', () => {
+    const job = {
+      id: 2,
+      status: 'success',
+      cluster_id: 10,
+      submit_spec: {execution_backend: 'kubernetes_application'},
+      result_preview: {
+        k8s_resource_summary: {
+          max_pods: 3,
+          peak_cpu_cores: 2.5,
+          peak_memory_bytes: 2 * 1024 ** 3,
+          peak_pod_memory_ratio: 88.5,
+          oom_killed: true,
+        },
+      },
+    } as unknown as SyncJobInstance;
+    render(<JobK8sResourcesSection job={job} active />);
+    expect(screen.getByTestId('job-k8s-resources-section')).toBeTruthy();
+    expect(screen.getByText('2.50 cores')).toBeTruthy();
+    expect(screen.getByText('2.00 GiB')).toBeTruthy();
+    expect(screen.getByText('88.5%')).toBeTruthy();
+    expect(screen.getByText('k8sResourcesOomDetected')).toBeTruthy();
+  });
+
+  it('polls live master and worker container resources while running', async () => {
+    vi.mocked(services.monitoring.getClusterK8sResources).mockResolvedValue({
+      cluster_id: 11,
+      collected_at: '2026-12-08T00:00:00Z',
+      result: {
+        l1: {available: true},
+        l2: {available: false},
+        containers: [
+          {
+            pod_name: 'app-job-master-0',
+            namespace: 'st-apps',
+            container: 'seatunnel',
+            node_name: 'node-1',
+            role: 'master',
+            cpu_usage_cores: 0.4,
+            cpu_limit_cores: 1,
+            memory_working_set_bytes: 512 * 1024 ** 2,
+            memory_limit_bytes: 1024 ** 3,
+          },
+          {
+            pod_name: 'app-job-worker-0',
+            namespace: 'st-apps',
+            container: 'seatunnel',
+            node_name: 'node-2',
+            role: 'worker',
+            cpu_usage_cores: 1.5,
+            cpu_limit_cores: 2,
+            memory_working_set_bytes: 1024 ** 3,
+            memory_limit_bytes: 2 * 1024 ** 3,
+          },
+        ],
+      },
+    });
+    const job = {
+      id: 3,
+      status: 'running',
+      cluster_id: 11,
+      submit_spec: {execution_backend: 'kubernetes_application'},
+    } as unknown as SyncJobInstance;
+    render(<JobK8sResourcesSection job={job} active />);
+    await waitFor(() => {
+      expect(screen.getByText('app-job-master-0')).toBeTruthy();
+      expect(screen.getByText('app-job-worker-0')).toBeTruthy();
+    });
+    expect(screen.getByText('master')).toBeTruthy();
+    expect(screen.getByText('worker')).toBeTruthy();
+  });
+});

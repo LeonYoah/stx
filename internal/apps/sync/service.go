@@ -3543,3 +3543,106 @@ func (s *Service) clusterIsKubernetes(ctx context.Context, clusterID uint) bool 
 	}
 	return false
 }
+
+const k8sResourceSummaryKey = "k8s_resource_summary"
+
+func (s *Service) RecordK8sAppResourcePeak(
+	ctx context.Context,
+	jobInstanceID uint,
+	activePods int,
+	totalCPUCores float64,
+	totalMemoryBytes float64,
+	maxPodMemoryRatio float64,
+	oomKilled bool,
+	sampledAt time.Time,
+) {
+	if s == nil || s.repo == nil || jobInstanceID == 0 {
+		return
+	}
+	job, err := s.repo.GetJobInstanceByID(ctx, jobInstanceID)
+	if err != nil || job == nil {
+		return
+	}
+	if job.ResultPreview == nil {
+		job.ResultPreview = JSONMap{}
+	}
+	summary := map[string]any{}
+	if existing, ok := job.ResultPreview[k8sResourceSummaryKey].(map[string]any); ok {
+		for k, v := range existing {
+			summary[k] = v
+		}
+	}
+	changed := false
+	prevMaxPods := k8sSummaryInt(summary, "max_pods")
+	if activePods > prevMaxPods {
+		summary["max_pods"] = activePods
+		changed = true
+	}
+	prevPeakCPU := k8sSummaryFloat64(summary, "peak_cpu_cores")
+	if totalCPUCores > prevPeakCPU {
+		summary["peak_cpu_cores"] = totalCPUCores
+		changed = true
+	}
+	prevPeakMem := k8sSummaryFloat64(summary, "peak_memory_bytes")
+	if totalMemoryBytes > prevPeakMem {
+		summary["peak_memory_bytes"] = totalMemoryBytes
+		changed = true
+	}
+	prevPeakRatio := k8sSummaryFloat64(summary, "peak_pod_memory_ratio")
+	if maxPodMemoryRatio > prevPeakRatio {
+		summary["peak_pod_memory_ratio"] = maxPodMemoryRatio
+		changed = true
+	}
+	prevOOM, _ := summary["oom_killed"].(bool)
+	if oomKilled && !prevOOM {
+		summary["oom_killed"] = true
+		changed = true
+	}
+	if !changed && summary["last_sampled_at"] != nil {
+		return
+	}
+	if sampledAt.IsZero() {
+		sampledAt = time.Now().UTC()
+	}
+	summary["last_sampled_at"] = sampledAt.UTC().Format(time.RFC3339)
+	job.ResultPreview[k8sResourceSummaryKey] = summary
+	_ = s.repo.UpdateJobSyncMetadata(ctx, job.ID, map[string]any{
+		"result_preview": job.ResultPreview,
+	})
+}
+
+func k8sSummaryInt(m map[string]any, key string) int {
+	val, ok := m[key]
+	if !ok || val == nil {
+		return 0
+	}
+	switch v := val.(type) {
+	case int:
+		return v
+	case int64:
+		return int(v)
+	case float64:
+		return int(v)
+	default:
+		return 0
+	}
+}
+
+func k8sSummaryFloat64(m map[string]any, key string) float64 {
+	val, ok := m[key]
+	if !ok || val == nil {
+		return 0
+	}
+	switch v := val.(type) {
+	case float64:
+		return v
+	case float32:
+		return float64(v)
+	case int:
+		return float64(v)
+	case int64:
+		return float64(v)
+	default:
+		return 0
+	}
+}

@@ -616,7 +616,7 @@ func (s *Service) SaveClusterRuleOverride(ctx context.Context, ruleKey string, c
 		return nil, fmt.Errorf("cluster id is required")
 	}
 	if isPlatformRuleKey(ruleKey) {
-		return nil, fmt.Errorf("platform rules do not support cluster-level overrides")
+		return nil, fmt.Errorf("%w: platform rules do not support cluster-level overrides", ErrClusterRuleUnsupportedField)
 	}
 	if err := s.validateClusterRuleSave(ctx, ruleKey, clusterID, fields); err != nil {
 		return nil, err

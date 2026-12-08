@@ -435,6 +435,8 @@ func TestSaveClusterRuleOverride_rejectsPlatformRules(t *testing.T) {
 		Enabled: &enabled,
 	})
 	require.Error(t, err)
+	require.ErrorIs(t, err, ErrClusterRuleUnsupportedField)
+	require.Equal(t, 400, clusterRuleErrorStatusCode(err))
 	require.Contains(t, err.Error(), "platform rules do not support cluster-level overrides")
 
 	_, err = service.SaveClusterRuleConfig(ctx, "stx_server_memory_high", &clusterRuleFields{

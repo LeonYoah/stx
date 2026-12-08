@@ -137,16 +137,55 @@ func (s *Service) UpdateAutoPolicy(ctx context.Context, id uint, req *UpdateInsp
 		policy.AutoStartTask = *req.AutoStartTask
 	}
 	if req.TaskOptions != nil {
-		if err := validateDiagnosticResourceSelection(*req.TaskOptions); err != nil {
+		merged := mergeAutoPolicyTaskOptionsPatch(policy.TaskOptions, *req.TaskOptions)
+		if err := validateDiagnosticResourceSelection(merged); err != nil {
 			return nil, err
 		}
-		policy.TaskOptions = req.TaskOptions.Normalize()
+		policy.TaskOptions = merged.Normalize()
 	}
 
 	if err := s.repo.UpdateAutoPolicy(ctx, policy); err != nil {
 		return nil, err
 	}
 	return policy.ToInfo(), nil
+}
+
+func mergeAutoPolicyTaskOptionsPatch(base, patch DiagnosticTaskOptions) DiagnosticTaskOptions {
+	if len(patch.SelectedResources) > 0 {
+		return patch
+	}
+	merged := base
+	if patch.IncludeThreadDump {
+		merged.IncludeThreadDump = true
+	}
+	if patch.IncludeJVMDump {
+		merged.IncludeJVMDump = true
+	}
+	if patch.JVMDumpMinFreeMB > 0 {
+		merged.JVMDumpMinFreeMB = patch.JVMDumpMinFreeMB
+	}
+	if patch.ResourceParams.DurationSeconds != 0 {
+		merged.ResourceParams.DurationSeconds = patch.ResourceParams.DurationSeconds
+	}
+	if patch.ResourceParams.Top != 0 {
+		merged.ResourceParams.Top = patch.ResourceParams.Top
+	}
+	if patch.ResourceParams.WithThreadDump {
+		merged.ResourceParams.WithThreadDump = true
+	}
+	if strings.TrimSpace(patch.ResourceParams.SortBy) != "" {
+		merged.ResourceParams.SortBy = patch.ResourceParams.SortBy
+	}
+	if patch.ResourceParams.IntervalMS != 0 {
+		merged.ResourceParams.IntervalMS = patch.ResourceParams.IntervalMS
+	}
+	if patch.ResourceParams.Count != 0 {
+		merged.ResourceParams.Count = patch.ResourceParams.Count
+	}
+	if patch.ResourceParams.IncludeSystemProperties {
+		merged.ResourceParams.IncludeSystemProperties = true
+	}
+	return merged
 }
 
 func (s *Service) DeleteAutoPolicy(ctx context.Context, id uint) error {

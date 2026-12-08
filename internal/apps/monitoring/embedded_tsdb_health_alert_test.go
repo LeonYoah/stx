@@ -26,6 +26,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/LeonYoah/stx/internal/apps/cluster"
+	"github.com/LeonYoah/stx/internal/apps/host"
+	"github.com/LeonYoah/stx/internal/apps/monitor"
 	"github.com/LeonYoah/stx/internal/config"
 	"github.com/LeonYoah/stx/internal/pkg/embedts"
 	"github.com/glebarez/sqlite"
@@ -49,7 +52,7 @@ func TestEvaluateEmbeddedTSDBHealth_FiresWithErrorAndRecovers(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
-	if err := database.AutoMigrate(&RemoteAlertRecord{}, &AlertState{}, &AlertPolicy{}, &NotificationChannel{}, &NotificationDelivery{}); err != nil {
+	if err := database.AutoMigrate(&RemoteAlertRecord{}, &AlertState{}, &AlertPolicy{}, &NotificationChannel{}, &NotificationDelivery{}, &monitor.ProcessEvent{}, &SyncAlertEpisode{}, &host.Host{}, &cluster.Cluster{}, &cluster.ClusterNode{}); err != nil {
 		t.Fatalf("automigrate: %v", err)
 	}
 	repo := NewRepository(database)
@@ -99,6 +102,30 @@ func TestEvaluateEmbeddedTSDBHealth_FiresWithErrorAndRecovers(t *testing.T) {
 	lifecycle, _ := resolveRemoteLifecycleStatus(refreshed.Status, refreshed.EndsAt, refreshed.LastReceivedAt, later.Add(10*time.Minute))
 	if lifecycle != AlertLifecycleStatusFiring {
 		t.Fatalf("expected firing lifecycle after prolonged outage heartbeat, got %s", lifecycle)
+	}
+
+	platformAlerts, err := svc.ListAlertInstances(ctx, &AlertInstanceFilter{SourceType: AlertSourceTypePlatformHealth})
+	if err != nil {
+		t.Fatalf("ListAlertInstances platform_health: %v", err)
+	}
+	foundPlatform := false
+	for _, item := range platformAlerts.Alerts {
+		if item != nil && item.RuleKey == embeddedTSDBAlertRuleKey && item.SourceType == AlertSourceTypePlatformHealth {
+			foundPlatform = true
+			break
+		}
+	}
+	if !foundPlatform {
+		t.Fatalf("expected embedded TSDB alert in platform_health results, got %+v", platformAlerts.Alerts)
+	}
+	metricAlerts, err := svc.ListAlertInstances(ctx, &AlertInstanceFilter{SourceType: AlertSourceTypeMetric})
+	if err != nil {
+		t.Fatalf("ListAlertInstances metric: %v", err)
+	}
+	for _, item := range metricAlerts.Alerts {
+		if item != nil && item.RuleKey == embeddedTSDBAlertRuleKey {
+			t.Fatalf("expected embedded TSDB alert excluded from metric results, got %+v", item)
+		}
 	}
 
 	if err := embedts.Start(ctx, embedts.Options{Dir: t.TempDir()}); err != nil {

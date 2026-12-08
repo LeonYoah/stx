@@ -607,6 +607,7 @@ func (s *Service) evaluateEmbeddedTSDBHealth(ctx context.Context, now time.Time)
 		}
 		labelsJSON, _ := json.Marshal(map[string]string{
 			"alertname":    embeddedTSDBAlertRuleKey,
+			"template_key": embeddedTSDBAlertRuleKey,
 			"rule_key":     embeddedTSDBAlertRuleKey,
 			"category":     string(AlertSourceTypePlatformHealth),
 			"severity":     string(AlertSeverityCritical),

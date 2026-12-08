@@ -434,7 +434,7 @@ func (s *Service) submitApplicationTaskInstance(
 		} else if template.K8sHostID != nil {
 			hostID = *template.K8sHostID
 		}
-		if overrides != nil && overrides.WorkerCount != nil {
+		if overrides != nil && overrides.WorkerCount != nil && *overrides.WorkerCount > 0 {
 			workerCount = *overrides.WorkerCount
 		}
 		if eph, regErr := s.appClusterProvider.RegisterEphemeralAppCluster(ctx, &clusterapp.RegisterEphemeralAppClusterRequest{

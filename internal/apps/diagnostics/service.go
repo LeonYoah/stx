@@ -307,6 +307,10 @@ func supportedDiagnosticResourcesForCluster(item *cluster.Cluster) []DiagnosticR
 			if caps.HasRuntimePods || (!caps.IsKubernetes && caps.HasPersistentNodes) {
 				resources = append(resources, def.Code)
 			}
+		case DiagnosticResourceThreadCPU, DiagnosticResourceGCStat, DiagnosticResourceVMInfo:
+			if caps.SupportsAgentMonitorConfig || caps.HasRuntimePods {
+				resources = append(resources, def.Code)
+			}
 		case DiagnosticResourceThreadDump, DiagnosticResourceJVMDump:
 			if caps.SupportsAgentMonitorConfig {
 				resources = append(resources, def.Code)

@@ -320,6 +320,9 @@ func TestGetWorkspaceBootstrap_ReturnsInfraTypeAndSupportedResources(t *testing.
 		DiagnosticResourceAlertSnapshot,
 		DiagnosticResourceConfig,
 		DiagnosticResourceLogSample,
+		DiagnosticResourceThreadCPU,
+		DiagnosticResourceGCStat,
+		DiagnosticResourceVMInfo,
 		DiagnosticResourceThreadDump,
 		DiagnosticResourceJVMDump,
 	}, byID[11].SupportedResources)
@@ -332,6 +335,9 @@ func TestGetWorkspaceBootstrap_ReturnsInfraTypeAndSupportedResources(t *testing.
 		DiagnosticResourceAlertSnapshot,
 		DiagnosticResourceConfig,
 		DiagnosticResourceLogSample,
+		DiagnosticResourceThreadCPU,
+		DiagnosticResourceGCStat,
+		DiagnosticResourceVMInfo,
 	}, byID[14].SupportedResources)
 
 	require.Contains(t, byID, uint(16))
@@ -351,5 +357,8 @@ func TestGetWorkspaceBootstrap_ReturnsInfraTypeAndSupportedResources(t *testing.
 		DiagnosticResourceAlertSnapshot,
 		DiagnosticResourceConfig,
 		DiagnosticResourceLogSample,
+		DiagnosticResourceThreadCPU,
+		DiagnosticResourceGCStat,
+		DiagnosticResourceVMInfo,
 	}, byID[17].SupportedResources)
 }

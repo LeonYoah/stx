@@ -496,3 +496,42 @@ func TestHistoryRecordPreservesOfflineStageModeAfterRestart(t *testing.T) {
 		t.Fatalf("rec.Mode = %s, want offline", rec.Mode)
 	}
 }
+
+func TestCheckDoesNotInterruptRestartAgentRollback(t *testing.T) {
+	s := newTestService(t)
+	origVer := stxversion.Version
+	t.Cleanup(func() { stxversion.Version = origVer })
+	stxversion.Version = "1.6.1"
+
+	s.mu.Lock()
+	s.agentRollbackRunning = true
+	s.task = &TaskState{
+		ID:            "restart-rollback-1",
+		Kind:          "execute",
+		Status:        StatusFailed,
+		TargetVersion: "1.6.2",
+		AgentNodes: []AgentNodeUpgrade{
+			{HostID: 1, AgentID: "a1", Status: NodeUpgradeSucceeded},
+		},
+	}
+	s.mu.Unlock()
+
+	if _, err := s.Check(context.Background(), CheckRequest{ForceLatest: "1.6.2"}); err != nil {
+		t.Fatal(err)
+	}
+	nodes := s.taskAgentNodes("restart-rollback-1")
+	if len(nodes) != 1 || nodes[0].AgentID != "a1" {
+		t.Fatalf("expected agent rollback nodes to stay intact during rollback, got %+v", nodes)
+	}
+
+	s.mu.Lock()
+	s.agentRollbackRunning = false
+	s.mu.Unlock()
+
+	if _, err := s.Check(context.Background(), CheckRequest{ForceLatest: "1.6.2"}); err != nil {
+		t.Fatal(err)
+	}
+	if s.Status().ActiveTask != nil {
+		t.Fatalf("expected failed task to be cleared once rollback completes, got %+v", s.Status().ActiveTask)
+	}
+}

@@ -130,8 +130,9 @@ type Service struct {
 	mockMode    bool
 	allowSim    bool
 
-	checked         bool
-	updateAvailable bool
+	checked              bool
+	updateAvailable      bool
+	agentRollbackRunning bool
 	latestVersion   string
 	releaseURL      string
 	lastCheck       *CheckResult
@@ -361,7 +362,7 @@ func (s *Service) Check(ctx context.Context, req CheckRequest) (*CheckResult, er
 }
 
 func (s *Service) reconcileStageAfterCheckLocked(cur, latest string, available bool) bool {
-	if s.stage.Status == StatusStaging || (s.task != nil && (s.task.Status == StatusStaging || s.task.Status == StatusUpgrading)) {
+	if s.agentRollbackRunning || s.stage.Status == StatusStaging || (s.task != nil && (s.task.Status == StatusStaging || s.task.Status == StatusUpgrading)) {
 		return true
 	}
 	if available && s.task != nil && s.task.Status != StatusStaging && s.task.Status != StatusUpgrading {

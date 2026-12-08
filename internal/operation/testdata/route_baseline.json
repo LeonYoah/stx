@@ -2,11 +2,11 @@
   "version": 1,
   "baseline_date": "2026-12-03",
   "summary": {
-    "route_count": 372,
+    "route_count": 373,
     "swagger_path_count": 176,
     "swagger_operation_count": 203,
     "swagger_documented_routes": 203,
-    "registered_operations": 339,
+    "registered_operations": 340,
     "route_exceptions": 33,
     "historical_gaps": 0
   },
@@ -1515,6 +1515,15 @@
       "operation_id": "health.get",
       "mode": "normal",
       "swagger": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/health/ready",
+      "source": "internal/router/router.go:186",
+      "status": "operation",
+      "operation_id": "health.ready.get",
+      "mode": "normal",
+      "swagger": false
     },
     {
       "method": "GET",

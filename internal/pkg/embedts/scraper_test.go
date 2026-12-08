@@ -347,6 +347,8 @@ func TestScraper_EmptyTargetsStillSelfScrapes(t *testing.T) {
 	s.refreshTargets(ctx)
 	s.scrapeRound(ctx)
 	s.scrapeRound(ctx)
+	require.NoError(t, SelfScrapeOnce(ctx))
+	require.NoError(t, SelfScrapeOnce(ctx))
 
 	vec := instantVector(t, ctx, `prometheus_tsdb_head_series{job="stx_embedded"}`, time.Now().Add(5*time.Millisecond))
 	require.NotEmpty(t, vec)
@@ -432,4 +434,44 @@ func TestScrapeOptionsFromObservability(t *testing.T) {
 	_, err = ScrapeOptionsFromObservability(configObservability("abc"))
 	require.Error(t, err)
 	require.True(t, strings.Contains(err.Error(), "scrape_interval"))
+}
+
+func TestScraper_SlowTargetDoesNotBlockSelfScrape(t *testing.T) {
+	ctx := context.Background()
+	require.NoError(t, Start(ctx, testOptions(t)))
+	t.Cleanup(func() { _ = embedtsCloseNoErr() })
+
+	block := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-block
+		w.Write([]byte("# TYPE x gauge\nx 1\n"))
+	}))
+	t.Cleanup(func() {
+		close(block)
+		server.Close()
+	})
+
+	s := newTestScraper(staticProvider([]ScrapeTarget{{URL: server.URL, Labels: map[string]string{"job": "slow"}}}))
+	s.opts.HTTPClient = &http.Client{Timeout: 5 * time.Second}
+	s.refreshTargets(ctx)
+
+	scrapeDone := make(chan struct{})
+	go func() {
+		s.scrapeRound(ctx)
+		close(scrapeDone)
+	}()
+
+	selfStart := time.Now()
+	require.NoError(t, SelfScrapeOnce(ctx))
+	require.Less(t, time.Since(selfStart), 2*time.Second)
+
+	select {
+	case <-scrapeDone:
+		t.Fatal("scrape round should still be blocked on the slow target")
+	default:
+	}
+}
+
+func embedtsCloseNoErr() error {
+	return Close()
 }

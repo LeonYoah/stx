@@ -21,12 +21,16 @@ import (
 	"context"
 	"sort"
 	"strconv"
+	"sync"
 	"time"
 
+
 	"github.com/LeonYoah/stx/internal/apps/host"
+	"github.com/LeonYoah/stx/internal/config"
 	"github.com/LeonYoah/stx/internal/logger"
 	"github.com/LeonYoah/stx/internal/pkg/embedts"
 	"github.com/LeonYoah/stx/internal/pkg/promquery"
+	"github.com/LeonYoah/stx/internal/pkg/selfmetrics"
 	"github.com/LeonYoah/stx/internal/version"
 )
 
@@ -59,6 +63,9 @@ type PlatformSnapshot struct {
 
 	Server *PlatformServerSnapshot `json:"server,omitempty"`
 	Agents []PlatformAgentSnapshot `json:"agents"`
+	RecentSlowSQL []selfmetrics.SlowSQLRecord `json:"recent_slow_sql,omitempty"`
+	SlowRoutes []PlatformRouteStat `json:"slow_routes,omitempty"`
+	ErrorRoutes []PlatformRouteStat `json:"error_routes,omitempty"`
 	// Trends 是 server 侧轻量趋势（最近 1h、60s 步长）；单条查询失败时该序列为 null。
 	// Trends is the lightweight server-side trend (last 1h at a 60s step); a failed
 	// query leaves its series null.
@@ -78,19 +85,46 @@ type PlatformTrends struct {
 // PlatformServerSnapshot 是 STX server 自身的进程与控制面指标快照。
 // PlatformServerSnapshot is the STX server process / control-plane metrics snapshot.
 type PlatformServerSnapshot struct {
-	Version         string               `json:"version"`
-	UptimeSeconds   float64              `json:"uptime_seconds"`
-	RSSBytes        float64              `json:"rss_bytes"`
-	HeapInuseBytes  float64              `json:"heap_inuse_bytes"`
-	Goroutines      float64              `json:"goroutines"`
-	HTTPRPS         float64              `json:"http_rps"`
-	HTTP5xxRatio    float64              `json:"http_5xx_ratio"`
-	HTTPP95Seconds  float64              `json:"http_p95_seconds"`
-	DBOpen          float64              `json:"db_open"`
-	DBInUse         float64              `json:"db_in_use"`
-	DBWaitCountRate float64              `json:"db_wait_count_rate"`
-	AgentsConnected float64              `json:"agents_connected"`
-	TSDB            PlatformTSDBSnapshot `json:"tsdb"`
+	Version            string               `json:"version"`
+	UptimeSeconds      float64              `json:"uptime_seconds"`
+	RSSBytes           float64              `json:"rss_bytes"`
+	HeapInuseBytes     float64              `json:"heap_inuse_bytes"`
+	Goroutines         float64              `json:"goroutines"`
+	HTTPRPS            float64              `json:"http_rps"`
+	HTTP5xxRatio       float64              `json:"http_5xx_ratio"`
+	HTTPP95Seconds     float64              `json:"http_p95_seconds"`
+	DBOpen             float64              `json:"db_open"`
+	DBInUse            float64              `json:"db_in_use"`
+	DBWaitCountRate    float64              `json:"db_wait_count_rate"`
+	DBP95Seconds       float64              `json:"db_p95_seconds"`
+	DBSlowQueries1h    float64              `json:"db_slow_queries_1h"`
+	DBErrors1h         float64              `json:"db_errors_1h"`
+	DBWaitDurationRate float64              `json:"db_wait_duration_rate"`
+	DBSlowThresholdMs  int                  `json:"db_slow_threshold_ms"`
+	DBPools            []PlatformDBPool     `json:"db_pools,omitempty"`
+	AgentsConnected    float64              `json:"agents_connected"`
+	CPURatio           float64              `json:"cpu_ratio"`
+	FDUsageRatio       float64              `json:"fd_usage_ratio"`
+	GCPauseSecondsRate float64              `json:"gc_pause_seconds_rate"`
+	GRPCActiveStreams  float64              `json:"grpc_active_streams"`
+	AlertDispatchDropped1h float64          `json:"alert_dispatch_dropped_1h"`
+	ReconcilerErrors1h     float64          `json:"reconciler_errors_1h"`
+	TSDB               PlatformTSDBSnapshot `json:"tsdb"`
+}
+
+type PlatformDBPool struct {
+	Name             string  `json:"name"`
+	Open             float64 `json:"open"`
+	InUse            float64 `json:"in_use"`
+	WaitCountRate    float64 `json:"wait_count_rate"`
+	WaitDurationRate float64 `json:"wait_duration_rate"`
+}
+
+type PlatformRouteStat struct {
+	Method     string  `json:"method"`
+	Route      string  `json:"route"`
+	P95Seconds float64 `json:"p95_seconds,omitempty"`
+	ErrorRate  float64 `json:"error_rate,omitempty"`
 }
 
 // PlatformTSDBSnapshot 是内嵌 tsdb 的存储概况（来自 embedts.GetStorageStatus）。
@@ -99,6 +133,9 @@ type PlatformTSDBSnapshot struct {
 	HeadSeries        uint64  `json:"head_series"`
 	BlocksBytes       int64   `json:"blocks_bytes"`
 	CompactionsFailed float64 `json:"compactions_failed"`
+	HeadBytes         int64   `json:"head_bytes"`
+	SizeRetentions    float64 `json:"size_retentions"`
+	OldestSampleMs    int64   `json:"oldest_sample_ms,omitempty"`
 }
 
 // PlatformAgentSnapshot 是一台 Agent 的自指标快照；指标缺失的字段为 null，
@@ -114,6 +151,8 @@ type PlatformAgentSnapshot struct {
 	Goroutines        *float64   `json:"goroutines"`
 	UptimeSeconds     *float64   `json:"uptime_seconds"`
 	CommandFailures1h *float64   `json:"command_failures_1h"`
+	HeapInuseBytes     *float64   `json:"heap_inuse_bytes"`
+	HeartbeatFailures1h *float64  `json:"heartbeat_failures_1h"`
 	LastReportAt      *time.Time `json:"last_report_at"`
 	Online            bool       `json:"online"`
 }
@@ -123,23 +162,41 @@ type PlatformAgentSnapshot struct {
 // platformSnapshotQueries lists every instant query the snapshot needs; each runs on
 // its own and degrades to 0/empty on failure so one bad query cannot sink the whole snapshot.
 const (
-	platformQueryBuildInfo    = `stx_server_build_info{job="stx_embedded"}`
-	platformQueryUptime       = `time() - process_start_time_seconds{job="stx_embedded"}`
-	platformQueryRSS          = `process_resident_memory_bytes{job="stx_embedded"}`
-	platformQueryHeap         = `go_memstats_heap_inuse_bytes{job="stx_embedded"}`
-	platformQueryGoroutines   = `go_goroutines{job="stx_embedded"}`
-	platformQueryHTTPRPS      = `sum(rate(stx_server_http_requests_total[5m]))`
-	platformQueryHTTP5xxRatio = `sum(rate(stx_server_http_requests_total{code="5xx"}[5m])) / sum(rate(stx_server_http_requests_total[5m]))`
-	platformQueryHTTPP95      = `histogram_quantile(0.95, sum by (le) (rate(stx_server_http_request_duration_seconds_bucket[5m])))`
-	platformQueryDBOpen       = `go_sql_open_connections{db_name="stx"}`
-	platformQueryDBInUse      = `go_sql_in_use_connections{db_name="stx"}`
-	platformQueryDBWaitRate   = `rate(go_sql_wait_count_total{db_name="stx"}[5m])`
-	platformQueryAgentsConn   = `stx_server_agents_connected`
-	platformQueryAgentRSS     = `stx_agent_process_resident_memory_bytes`
-	platformQueryAgentCPURate = `rate(stx_agent_process_cpu_seconds_total[5m])`
-	platformQueryAgentGorout  = `stx_agent_goroutines`
-	platformQueryAgentUptime  = `stx_agent_uptime_seconds`
-	platformQueryAgentCmdFail = `sum by (host_id) (increase(stx_agent_commands_total{result="failed"}[1h]))`
+	platformQueryBuildInfo       = `stx_server_build_info{job="stx_embedded"}`
+	platformQueryUptime          = `time() - process_start_time_seconds{job="stx_embedded"}`
+	platformQueryRSS             = `process_resident_memory_bytes{job="stx_embedded"}`
+	platformQueryHeap            = `go_memstats_heap_inuse_bytes{job="stx_embedded"}`
+	platformQueryGoroutines      = `go_goroutines{job="stx_embedded"}`
+	platformQueryHTTPRPS         = `sum(rate(stx_server_http_requests_total[5m]))`
+	platformQueryHTTP5xxRatio    = `sum(rate(stx_server_http_requests_total{code="5xx"}[5m])) / sum(rate(stx_server_http_requests_total[5m]))`
+	platformQueryHTTPP95         = `histogram_quantile(0.95, sum by (le) (rate(stx_server_http_request_duration_seconds_bucket[5m])))`
+	platformQueryDBOpen          = `sum(go_sql_open_connections{db_name=~"stx|stx_write|stx_read"})`
+	platformQueryDBInUse         = `sum(go_sql_in_use_connections{db_name=~"stx|stx_write|stx_read"})`
+	platformQueryDBWaitRate      = `sum(rate(go_sql_wait_count_total{db_name=~"stx|stx_write|stx_read"}[5m]))`
+	platformQueryDBP95           = `histogram_quantile(0.95, sum by (le) (rate(stx_server_db_query_duration_seconds_bucket[5m])))`
+	platformQueryDBSlow1h        = `sum(increase(stx_server_db_slow_queries_total[1h]))`
+	platformQueryDBErrors1h      = `sum(increase(stx_server_db_errors_total[1h]))`
+	platformQueryDBWaitDurRate   = `sum(rate(go_sql_wait_duration_seconds_total{db_name=~"stx|stx_write|stx_read"}[5m]))`
+	platformQueryDBPoolOpen      = `go_sql_open_connections{db_name=~"stx|stx_write|stx_read"}`
+	platformQueryDBPoolInUse     = `go_sql_in_use_connections{db_name=~"stx|stx_write|stx_read"}`
+	platformQueryDBPoolWaitCount = `sum by (db_name) (rate(go_sql_wait_count_total{db_name=~"stx|stx_write|stx_read"}[5m]))`
+	platformQueryDBPoolWaitDur   = `sum by (db_name) (rate(go_sql_wait_duration_seconds_total{db_name=~"stx|stx_write|stx_read"}[5m]))`
+	platformQuerySlowRoutes      = `topk(5, histogram_quantile(0.95, sum by (le, method, route) (rate(stx_server_http_request_duration_seconds_bucket[5m]))))`
+	platformQueryErrorRoutes     = `topk(5, sum by (method, route) (rate(stx_server_http_requests_total{code="5xx"}[5m])) > 0)`
+	platformQueryAgentsConn      = `stx_server_agents_connected`
+	platformQueryServerCPURate   = `rate(process_cpu_seconds_total{job="stx_embedded"}[5m])`
+	platformQueryFDRatio         = `process_open_fds{job="stx_embedded"} / process_max_fds{job="stx_embedded"}`
+	platformQueryGCPauseRate     = `rate(go_gc_duration_seconds_sum{job="stx_embedded"}[5m])`
+	platformQueryGRPCStreams     = `sum(stx_server_grpc_streams_active)`
+	platformQueryDispatchDropped = `sum(increase(stx_server_alert_dispatch_dropped_total[1h]))`
+	platformQueryReconcilerErrs  = `sum(increase(stx_server_reconciler_errors_total[1h]))`
+	platformQueryAgentHeap       = `stx_agent_heap_inuse_bytes`
+	platformQueryAgentHeartbeat  = `sum by (host_id) (increase(stx_agent_heartbeat_failures_total[1h]))`
+	platformQueryAgentRSS        = `stx_agent_process_resident_memory_bytes`
+	platformQueryAgentCPURate    = `rate(stx_agent_process_cpu_seconds_total[5m])`
+	platformQueryAgentGorout     = `stx_agent_goroutines`
+	platformQueryAgentUptime     = `stx_agent_uptime_seconds`
+	platformQueryAgentCmdFail    = `sum by (host_id) (increase(stx_agent_commands_total{result="failed"}[1h]))`
 	// 最近上报时间取样本自身的时间戳（TsMs），stx_agent_uptime_seconds 缺失时
 	// 回退 stx_host_load（旧版 Agent 只报主机指标）。
 	// Last-report time reads the samples' own timestamps (TsMs); stx_agent_uptime_seconds
@@ -153,18 +210,78 @@ const (
 // GetPlatformSnapshot assembles the platform self-monitoring snapshot.
 // When observability is unavailable it returns available=false plus the reason
 // (no error) so callers degrade through the shared empty-state path.
+const platformSnapshotCacheTTL = 5 * time.Second
+
 func (s *Service) GetPlatformSnapshot(ctx context.Context) (*PlatformSnapshot, error) {
+	if cached, ok := s.readPlatformSnapshotCache(); ok {
+		return cached, nil
+	}
+	v, err, _ := s.platformSnapshotGroup.Do("snapshot", func() (interface{}, error) {
+		if cached, ok := s.readPlatformSnapshotCache(); ok {
+			return cached, nil
+		}
+		snap := s.computePlatformSnapshot(ctx)
+		s.storePlatformSnapshotCache(snap)
+		return snap, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	snap, _ := v.(*PlatformSnapshot)
+	if snap == nil {
+		snap = &PlatformSnapshot{Agents: []PlatformAgentSnapshot{}}
+	}
+	return snap, nil
+}
+
+func (s *Service) readPlatformSnapshotCache() (*PlatformSnapshot, bool) {
+	s.platformSnapshotCacheMu.Lock()
+	defer s.platformSnapshotCacheMu.Unlock()
+	if s.platformSnapshotCache == nil || time.Now().After(s.platformSnapshotCacheUntil) {
+		return nil, false
+	}
+	return s.platformSnapshotCache, true
+}
+
+func (s *Service) storePlatformSnapshotCache(snap *PlatformSnapshot) {
+	s.platformSnapshotCacheMu.Lock()
+	defer s.platformSnapshotCacheMu.Unlock()
+	s.platformSnapshotCache = snap
+	s.platformSnapshotCacheUntil = time.Now().Add(platformSnapshotCacheTTL)
+}
+
+func (s *Service) computePlatformSnapshot(ctx context.Context) *PlatformSnapshot {
 	snap := &PlatformSnapshot{Agents: []PlatformAgentSnapshot{}}
 	if reason := promquery.UnavailableReason(); reason != "" {
 		snap.Reason = reason
-		return snap, nil
+		return snap
 	}
 	snap.Available = true
 	now := time.Now()
-	snap.Server = s.platformServerSnapshot(ctx, now)
-	snap.Agents = s.platformAgentSnapshots(ctx, now)
-	snap.Trends = platformTrends(ctx, now)
-	return snap, nil
+	platformParallel(
+		func() { snap.Server = s.platformServerSnapshot(ctx, now) },
+		func() { snap.Agents = s.platformAgentSnapshots(ctx, now) },
+		func() { snap.Trends = platformTrends(ctx, now) },
+		func() { snap.SlowRoutes = platformRouteStats(ctx, platformQuerySlowRoutes, now, true) },
+		func() { snap.ErrorRoutes = platformRouteStats(ctx, platformQueryErrorRoutes, now, false) },
+	)
+	snap.RecentSlowSQL = selfmetrics.RecentSlowSQL(platformRecentSlowSQLLimit)
+	return snap
+}
+
+func platformParallel(fns ...func()) {
+	var wg sync.WaitGroup
+	for _, fn := range fns {
+		if fn == nil {
+			continue
+		}
+		wg.Add(1)
+		go func(f func()) {
+			defer wg.Done()
+			f()
+		}(fn)
+	}
+	wg.Wait()
 }
 
 // platformTrends 组装固定四条 server 趋势：RSS / heap / QPS / 5xx 比例，最近 1h、
@@ -183,12 +300,14 @@ func platformTrends(ctx context.Context, now time.Time) *PlatformTrends {
 		}
 		return series[0].Points
 	}
-	return &PlatformTrends{
-		RSSBytes:       firstPoints(platformQueryRSS),
-		HeapInuseBytes: firstPoints(platformQueryHeap),
-		HTTPRPS:        firstPoints(platformQueryHTTPRPS),
-		HTTP5xxRatio:   firstPoints(platformQueryHTTP5xxRatio),
-	}
+	out := &PlatformTrends{}
+	platformParallel(
+		func() { out.RSSBytes = firstPoints(platformQueryRSS) },
+		func() { out.HeapInuseBytes = firstPoints(platformQueryHeap) },
+		func() { out.HTTPRPS = firstPoints(platformQueryHTTPRPS) },
+		func() { out.HTTP5xxRatio = firstPoints(platformQueryHTTP5xxRatio) },
+	)
+	return out
 }
 
 // platformServerSnapshot 查询 server 侧指标并拼装概况。
@@ -200,22 +319,41 @@ func (s *Service) platformServerSnapshot(ctx context.Context, now time.Time) *Pl
 			out.Version = v
 		}
 	}
-	out.UptimeSeconds = platformScalar(ctx, platformQueryUptime, now)
-	out.RSSBytes = platformScalar(ctx, platformQueryRSS, now)
-	out.HeapInuseBytes = platformScalar(ctx, platformQueryHeap, now)
-	out.Goroutines = platformScalar(ctx, platformQueryGoroutines, now)
-	out.HTTPRPS = platformScalar(ctx, platformQueryHTTPRPS, now)
-	out.HTTP5xxRatio = platformScalar(ctx, platformQueryHTTP5xxRatio, now)
-	out.HTTPP95Seconds = platformScalar(ctx, platformQueryHTTPP95, now)
-	out.DBOpen = platformScalar(ctx, platformQueryDBOpen, now)
-	out.DBInUse = platformScalar(ctx, platformQueryDBInUse, now)
-	out.DBWaitCountRate = platformScalar(ctx, platformQueryDBWaitRate, now)
-	out.AgentsConnected = platformScalar(ctx, platformQueryAgentsConn, now)
+	out.DBSlowThresholdMs = platformSlowThresholdMs()
+	platformParallel(
+		func() { out.UptimeSeconds = platformScalar(ctx, platformQueryUptime, now) },
+		func() { out.RSSBytes = platformScalar(ctx, platformQueryRSS, now) },
+		func() { out.HeapInuseBytes = platformScalar(ctx, platformQueryHeap, now) },
+		func() { out.Goroutines = platformScalar(ctx, platformQueryGoroutines, now) },
+		func() { out.HTTPRPS = platformScalar(ctx, platformQueryHTTPRPS, now) },
+		func() { out.HTTP5xxRatio = platformScalar(ctx, platformQueryHTTP5xxRatio, now) },
+		func() { out.HTTPP95Seconds = platformScalar(ctx, platformQueryHTTPP95, now) },
+		func() { out.DBOpen = platformScalar(ctx, platformQueryDBOpen, now) },
+		func() { out.DBInUse = platformScalar(ctx, platformQueryDBInUse, now) },
+		func() { out.DBWaitCountRate = platformScalar(ctx, platformQueryDBWaitRate, now) },
+		func() { out.DBP95Seconds = platformScalar(ctx, platformQueryDBP95, now) },
+		func() { out.DBSlowQueries1h = platformScalar(ctx, platformQueryDBSlow1h, now) },
+		func() { out.DBErrors1h = platformScalar(ctx, platformQueryDBErrors1h, now) },
+		func() { out.DBWaitDurationRate = platformScalar(ctx, platformQueryDBWaitDurRate, now) },
+		func() { out.DBPools = platformDBPools(ctx, now) },
+		func() { out.AgentsConnected = platformScalar(ctx, platformQueryAgentsConn, now) },
+		func() { out.CPURatio = platformScalar(ctx, platformQueryServerCPURate, now) },
+		func() { out.FDUsageRatio = platformScalar(ctx, platformQueryFDRatio, now) },
+		func() { out.GCPauseSecondsRate = platformScalar(ctx, platformQueryGCPauseRate, now) },
+		func() { out.GRPCActiveStreams = platformScalar(ctx, platformQueryGRPCStreams, now) },
+		func() { out.AlertDispatchDropped1h = platformScalar(ctx, platformQueryDispatchDropped, now) },
+		func() { out.ReconcilerErrors1h = platformScalar(ctx, platformQueryReconcilerErrs, now) },
+	)
 	if status, ok := embedts.GetStorageStatus(); ok {
 		out.TSDB = PlatformTSDBSnapshot{
 			HeadSeries:        status.HeadSeries,
 			BlocksBytes:       status.BlocksBytes,
 			CompactionsFailed: status.CompactionsFailed,
+			HeadBytes:         status.HeadBytes,
+			SizeRetentions:    status.SizeRetentions,
+		}
+		if status.HasOldest {
+			out.TSDB.OldestSampleMs = status.OldestSampleMs
 		}
 	}
 	return out
@@ -240,18 +378,26 @@ func (s *Service) platformAgentSnapshots(ctx context.Context, now time.Time) []P
 		return out
 	}
 
-	rss := platformByHost(ctx, platformQueryAgentRSS, now)
-	cpuRate := platformByHost(ctx, platformQueryAgentCPURate, now)
-	goroutines := platformByHost(ctx, platformQueryAgentGorout, now)
-	uptime := platformByHost(ctx, platformQueryAgentUptime, now)
-	cmdFail := platformByHost(ctx, platformQueryAgentCmdFail, now)
-	reportAt := platformLastReportAt(ctx, platformQueryAgentReportAt, now)
+	var rss, cpuRate, goroutines, uptime, cmdFail, heapInuse, heartbeatFail map[uint]*float64
+	var reportAt map[uint]int64
 	buildVersions := map[uint]string{}
-	for _, sample := range platformInstant(ctx, platformQueryAgentBuild, now) {
-		if hid, ok := platformHostID(sample.Metric); ok {
-			buildVersions[hid] = sample.Metric["version"]
-		}
-	}
+	platformParallel(
+		func() { rss = platformByHost(ctx, platformQueryAgentRSS, now) },
+		func() { cpuRate = platformByHost(ctx, platformQueryAgentCPURate, now) },
+		func() { goroutines = platformByHost(ctx, platformQueryAgentGorout, now) },
+		func() { uptime = platformByHost(ctx, platformQueryAgentUptime, now) },
+		func() { cmdFail = platformByHost(ctx, platformQueryAgentCmdFail, now) },
+		func() { heapInuse = platformByHost(ctx, platformQueryAgentHeap, now) },
+		func() { heartbeatFail = platformByHost(ctx, platformQueryAgentHeartbeat, now) },
+		func() { reportAt = platformLastReportAt(ctx, platformQueryAgentReportAt, now) },
+		func() {
+			for _, sample := range platformInstant(ctx, platformQueryAgentBuild, now) {
+				if hid, ok := platformHostID(sample.Metric); ok {
+					buildVersions[hid] = sample.Metric["version"]
+				}
+			}
+		},
+	)
 
 	timeout := s.platformHosts.GetHeartbeatTimeout()
 	since := s.platformHosts.GetProcessStartedAt()
@@ -282,6 +428,12 @@ func (s *Service) platformAgentSnapshots(ctx context.Context, now time.Time) []P
 		}
 		if v, ok := cmdFail[h.ID]; ok {
 			agent.CommandFailures1h = v
+		}
+		if v, ok := heapInuse[h.ID]; ok {
+			agent.HeapInuseBytes = v
+		}
+		if v, ok := heartbeatFail[h.ID]; ok {
+			agent.HeartbeatFailures1h = v
 		}
 		if v, ok := reportAt[h.ID]; ok {
 			ts := time.UnixMilli(v)
@@ -359,6 +511,98 @@ func platformByHost(ctx context.Context, promQL string, at time.Time) map[uint]*
 		}
 		v := sample.Value
 		out[hid] = &v
+	}
+	return out
+}
+
+const (
+	platformRecentSlowSQLLimit = 20
+	defaultDBSlowThresholdMs   = 200
+)
+
+func platformSlowThresholdMs() int {
+	if v := config.Config.Database.SlowThresholdMs; v > 0 {
+		return v
+	}
+	return defaultDBSlowThresholdMs
+}
+
+func platformDBPools(ctx context.Context, now time.Time) []PlatformDBPool {
+	open := platformByLabel(ctx, platformQueryDBPoolOpen, now, "db_name")
+	inUse := platformByLabel(ctx, platformQueryDBPoolInUse, now, "db_name")
+	waitCount := platformByLabel(ctx, platformQueryDBPoolWaitCount, now, "db_name")
+	waitDur := platformByLabel(ctx, platformQueryDBPoolWaitDur, now, "db_name")
+	names := map[string]struct{}{}
+	for name := range open {
+		names[name] = struct{}{}
+	}
+	for name := range inUse {
+		names[name] = struct{}{}
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	ordered := make([]string, 0, len(names))
+	for name := range names {
+		ordered = append(ordered, name)
+	}
+	sort.Strings(ordered)
+	out := make([]PlatformDBPool, 0, len(ordered))
+	for _, name := range ordered {
+		out = append(out, PlatformDBPool{
+			Name:             platformDBPoolDisplayName(name),
+			Open:             open[name],
+			InUse:            inUse[name],
+			WaitCountRate:    waitCount[name],
+			WaitDurationRate: waitDur[name],
+		})
+	}
+	return out
+}
+
+func platformDBPoolDisplayName(name string) string {
+	switch name {
+	case "stx_write":
+		return "write"
+	case "stx_read":
+		return "read"
+	default:
+		return "default"
+	}
+}
+
+func platformByLabel(ctx context.Context, promQL string, at time.Time, label string) map[string]float64 {
+	out := map[string]float64{}
+	for _, sample := range platformInstant(ctx, promQL, at) {
+		key := sample.Metric[label]
+		if key == "" {
+			continue
+		}
+		out[key] = sample.Value
+	}
+	return out
+}
+
+func platformRouteStats(ctx context.Context, promQL string, at time.Time, slow bool) []PlatformRouteStat {
+	samples := platformInstant(ctx, promQL, at)
+	if len(samples) == 0 {
+		return nil
+	}
+	out := make([]PlatformRouteStat, 0, len(samples))
+	for _, sample := range samples {
+		if sample.Value != sample.Value {
+			continue
+		}
+		stat := PlatformRouteStat{
+			Method: sample.Metric["method"],
+			Route:  sample.Metric["route"],
+		}
+		if slow {
+			stat.P95Seconds = sample.Value
+		} else {
+			stat.ErrorRate = sample.Value
+		}
+		out = append(out, stat)
 	}
 	return out
 }

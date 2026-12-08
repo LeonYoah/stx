@@ -288,6 +288,26 @@ func (s *scraper) run(ctx context.Context) {
 	defer refreshTicker.Stop()
 
 	s.scrapeRound(ctx)
+	selfDone := make(chan struct{})
+	go func() {
+		defer close(selfDone)
+		selfTicker := time.NewTicker(s.opts.Interval)
+		defer selfTicker.Stop()
+		if err := SelfScrapeOnce(ctx); err != nil {
+			logSelfScrapeError(ctx, err)
+		}
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-selfTicker.C:
+				if err := SelfScrapeOnce(ctx); err != nil {
+					logSelfScrapeError(ctx, err)
+				}
+			}
+		}
+	}()
+	defer func() { <-selfDone }()
 	for {
 		select {
 		case <-ctx.Done():
@@ -360,12 +380,6 @@ func (s *scraper) scrapeRound(ctx context.Context) {
 	targets := s.currentTargets()
 	if len(targets) > 0 {
 		s.scrapeTargets(ctx, targets)
-	}
-	// 即使没有 SeaTunnel 目标也要自抓取：否则空集群时 prometheus_tsdb_* / go_* 永远写不进 tsdb。
-	// Self-scrape even with zero SeaTunnel targets, otherwise prometheus_tsdb_* / go_* never
-	// land in the tsdb on an empty cluster.
-	if err := SelfScrapeOnce(ctx); err != nil {
-		logSelfScrapeError(ctx, err)
 	}
 }
 

@@ -6512,6 +6512,8 @@
     "recoverActionLabel": "恢复",
     "runActionLabel": "运行",
     "recoveringJob": "正在恢复任务",
+    "submittingJob": "正在提交任务...",
+    "stoppingJob": "正在停止任务...",
     "noRecoverSource": "当前没有可用于 Savepoint 恢复的历史运行实例",
     "recoverSubmitted": "恢复任务已提交",
     "saveRequiredTitle": "请先发布版本",

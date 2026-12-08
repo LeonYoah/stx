@@ -350,7 +350,12 @@ func (s *Service) submitScheduledTask(ctx context.Context, task *Task) error {
 	if err := validateTaskDefinition(scheduledTask.Definition); err != nil {
 		return err
 	}
+	unlock := s.lockTaskSubmit(scheduledTask.ID)
+	defer unlock()
 	if err := s.guardSubmitOutcomePending(ctx, scheduledTask.ID); err != nil {
+		return err
+	}
+	if err := s.guardTaskActiveJob(ctx, scheduledTask.ID); err != nil {
 		return err
 	}
 	platformJobID := s.nextJobID()

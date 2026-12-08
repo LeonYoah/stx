@@ -24,6 +24,7 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	gosync "sync"
 	"time"
 
 	"github.com/LeonYoah/stx/internal/apps/audit"
@@ -319,6 +320,37 @@ func (s *Service) guardSubmitOutcomePending(ctx context.Context, taskID uint) er
 		}
 		return fmt.Errorf("%w: job #%d is still being confirmed until %s; do not resubmit",
 			ErrSubmitOutcomePending, job.ID, submitOutcomeDeadline(job).UTC().Format(time.RFC3339))
+	}
+	return nil
+}
+
+func (s *Service) lockTaskSubmit(taskID uint) func() {
+	if s == nil || taskID == 0 {
+		return func() {}
+	}
+	val, _ := s.taskSubmitLocks.LoadOrStore(taskID, &gosync.Mutex{})
+	mu := val.(*gosync.Mutex)
+	mu.Lock()
+	return mu.Unlock
+}
+
+func (s *Service) guardTaskActiveJob(ctx context.Context, taskID uint) error {
+	if s == nil || s.repo == nil || taskID == 0 {
+		return nil
+	}
+	activeJobs, err := s.repo.ListActiveJobInstancesByTaskID(ctx, taskID, submitOutcomeGuardScanCap)
+	if err != nil {
+		return err
+	}
+	now := time.Now()
+	for _, job := range activeJobs {
+		if job == nil {
+			continue
+		}
+		if job.Status == JobStatusPending && submitOutcomeIsUnknown(job) && !submitOutcomePending(job, now) {
+			continue
+		}
+		return fmt.Errorf("%w: job #%d (%s) is still active", ErrTaskAlreadyRunning, job.ID, job.Status)
 	}
 	return nil
 }

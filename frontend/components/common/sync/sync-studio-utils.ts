@@ -192,6 +192,8 @@ export type PendingActionKind =
   | 'dag'
   | 'preview'
   | 'test_connections'
+  | 'run'
+  | 'stop'
   | 'recover';
 
 export interface TemplatePluginItem {
@@ -1906,6 +1908,10 @@ export function getPendingActionLabel(
       return t('preparingPreview');
     case 'recover':
       return t('recoveringJob');
+    case 'run':
+      return t('submittingJob');
+    case 'stop':
+      return t('stoppingJob');
     case 'test_connections':
       return t('testingConnections');
     default:

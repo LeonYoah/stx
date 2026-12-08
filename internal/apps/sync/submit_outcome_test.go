@@ -22,6 +22,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	gosync "sync"
 	"testing"
 	"time"
 
@@ -615,5 +616,60 @@ func TestCancelReturnsLatestWhenEngineFinishedFirst(t *testing.T) {
 	}
 	if result.Status != JobStatusCanceled {
 		t.Fatalf("expected the latest canceled row, got %s", result.Status)
+	}
+}
+
+func TestSubmitGuardBlocksActiveAndConcurrentTaskJobs(t *testing.T) {
+	service, _, task := newOutcomeTestService(t, nil)
+	ctx := context.Background()
+
+	first, err := service.SubmitTask(ctx, task.ID, 1, nil)
+	if err != nil {
+		t.Fatalf("first submit failed: %v", err)
+	}
+
+	_, err = service.SubmitTask(ctx, task.ID, 1, nil)
+	if !errors.Is(err, ErrTaskAlreadyRunning) {
+		t.Fatalf("expected ErrTaskAlreadyRunning on second submit, got %v", err)
+	}
+	if status := (&Handler{}).getStatusCodeForError(err); status != http.StatusConflict {
+		t.Fatalf("status code = %d, want 409", status)
+	}
+
+	if _, err := service.RecoverJob(ctx, first.ID, 1, nil); !errors.Is(err, ErrTaskAlreadyRunning) {
+		t.Fatalf("expected ErrTaskAlreadyRunning on recover while active, got %v", err)
+	}
+
+	if err := service.repo.UpdateJobStatus(ctx, first.ID, []JobStatus{first.Status}, map[string]any{"status": JobStatusCanceled}); err != nil {
+		t.Fatalf("mark job canceled failed: %v", err)
+	}
+
+	var wg gosync.WaitGroup
+	errs := make(chan error, 2)
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, submitErr := service.SubmitTask(ctx, task.ID, 1, nil)
+			errs <- submitErr
+		}()
+	}
+	wg.Wait()
+	close(errs)
+
+	successCount := 0
+	conflictCount := 0
+	for submitErr := range errs {
+		switch {
+		case submitErr == nil:
+			successCount++
+		case errors.Is(submitErr, ErrTaskAlreadyRunning):
+			conflictCount++
+		default:
+			t.Fatalf("unexpected concurrent submit error: %v", submitErr)
+		}
+	}
+	if successCount != 1 || conflictCount != 1 {
+		t.Fatalf("concurrent submits: success=%d conflict=%d, want 1 and 1", successCount, conflictCount)
 	}
 }

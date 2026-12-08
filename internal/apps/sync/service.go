@@ -93,6 +93,7 @@ type Service struct {
 	appClusterProvider  ApplicationClusterProvider
 	appBackends         []ApplicationBackend
 	k8sClientManager    *k8s.ClientManager
+	taskSubmitLocks     gosync.Map
 	appEndpointProbe    appEndpointProber
 	appFastReconcile    appFastReconcileTracker
 	activeJobs          activeJobSnapshotState
@@ -1299,6 +1300,14 @@ func (s *Service) PreviewTask(ctx context.Context, id uint, createdBy uint, opts
 	if clusterObj := s.getClusterByID(ctx, task.ClusterID); clusterObj != nil && !clusterObj.Capabilities().SupportsPreview {
 		return nil, ErrPreviewUnsupportedForCluster
 	}
+	unlock := s.lockTaskSubmit(task.ID)
+	defer unlock()
+	if err := s.guardSubmitOutcomePending(ctx, task.ID); err != nil {
+		return nil, err
+	}
+	if err := s.guardTaskActiveJob(ctx, task.ID); err != nil {
+		return nil, err
+	}
 	now := time.Now().UTC()
 	previewPlatformJobID := s.nextJobID()
 	instance := &JobInstance{
@@ -1853,7 +1862,12 @@ func (s *Service) submitNewTask(ctx context.Context, id uint, createdBy uint, op
 	if err != nil {
 		return nil, err
 	}
+	unlock := s.lockTaskSubmit(task.ID)
+	defer unlock()
 	if err := s.guardSubmitOutcomePending(ctx, task.ID); err != nil {
+		return nil, err
+	}
+	if err := s.guardTaskActiveJob(ctx, task.ID); err != nil {
 		return nil, err
 	}
 	jobID := s.nextJobID()
@@ -1917,7 +1931,12 @@ func (s *Service) RecoverJob(ctx context.Context, sourceJobID uint, createdBy ui
 	if taskExecutionMode(task) == "local" {
 		return nil, ErrLocalSavepointUnsupported
 	}
+	unlock := s.lockTaskSubmit(task.ID)
+	defer unlock()
 	if err := s.guardSubmitOutcomePending(ctx, task.ID); err != nil {
+		return nil, err
+	}
+	if err := s.guardTaskActiveJob(ctx, task.ID); err != nil {
 		return nil, err
 	}
 

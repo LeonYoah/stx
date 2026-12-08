@@ -29,6 +29,7 @@ import {
   clampStudioLeftWidth,
   DEFAULT_STUDIO_LAYOUT_PREFS,
   getJobStatusLabel,
+  getPendingActionLabel,
   isJobLifecycleActive,
   formatRateDisplay,
   isZeroMetricValue,
@@ -1747,5 +1748,10 @@ describe('K8s deploying lifecycle status', () => {
     expect(isJobLifecycleActive('initializing')).toBe(true);
     expect(getJobStatusLabel('deploying')).toBe('Deploying');
     expect(getJobStatusLabel('initializing')).toBe('Initializing');
+    const t = ((key: string) => key) as Parameters<
+      typeof getPendingActionLabel
+    >[0];
+    expect(getPendingActionLabel(t, 'run')).toBe('submittingJob');
+    expect(getPendingActionLabel(t, 'stop')).toBe('stoppingJob');
   });
 });

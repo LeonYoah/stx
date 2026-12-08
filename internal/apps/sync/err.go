@@ -107,6 +107,7 @@ var (
 
 var (
 	ErrSubmitOutcomePending = errors.New("sync: previous submit outcome is still being confirmed")
+	ErrTaskAlreadyRunning   = errors.New("sync: task already has an active job")
 	ErrInvalidTaskTimeout   = errors.New("sync: task timeout override must be between 1 and 120 minutes")
 )
 

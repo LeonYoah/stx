@@ -6512,6 +6512,8 @@
     "recoverActionLabel": "recover",
     "runActionLabel": "run",
     "recoveringJob": "Recovering job",
+    "submittingJob": "Submitting job...",
+    "stoppingJob": "Stopping job...",
     "noRecoverSource": "There is no historical run instance available for savepoint recovery",
     "recoverSubmitted": "Recovery job submitted",
     "saveRequiredTitle": "Publish a version first",

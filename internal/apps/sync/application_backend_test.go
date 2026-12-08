@@ -189,17 +189,6 @@ func TestK8sApplicationBackendSubmitReconcileRecoverCancelEvents(t *testing.T) {
 		t.Fatalf("unexpected K8s events: err=%v res=%+v", err, evRes)
 	}
 
-	recovered, err := syncSvc.RecoverJob(ctx, job.ID, 1, nil)
-	if err != nil {
-		t.Fatalf("RecoverJob failed: %v", err)
-	}
-	if recovered.PlatformJobID == job.PlatformJobID {
-		t.Fatalf("Application recover must generate a fresh job-id, got same %q", recovered.PlatformJobID)
-	}
-	if gotRestore := stringValue(recovered.SubmitSpec, submitSpecRestoreJobIDKey); gotRestore != job.EngineJobID {
-		t.Fatalf("expected restore_job_id=%q, got %q", job.EngineJobID, gotRestore)
-	}
-
 	canceled, err := syncSvc.CancelJob(ctx, job.ID, false)
 	if err != nil {
 		t.Fatalf("CancelJob failed: %v", err)
@@ -210,6 +199,17 @@ func TestK8sApplicationBackendSubmitReconcileRecoverCancelEvents(t *testing.T) {
 	ephAfter, _ := clusterSvc.Get(ctx, ephID)
 	if ephAfter.Status != clusterapp.ClusterStatusStopped {
 		t.Fatalf("expected ephemeral cluster stopped after cancel, got %s", ephAfter.Status)
+	}
+
+	recovered, err := syncSvc.RecoverJob(ctx, job.ID, 1, nil)
+	if err != nil {
+		t.Fatalf("RecoverJob failed: %v", err)
+	}
+	if recovered.PlatformJobID == job.PlatformJobID {
+		t.Fatalf("Application recover must generate a fresh job-id, got same %q", recovered.PlatformJobID)
+	}
+	if gotRestore := stringValue(recovered.SubmitSpec, submitSpecRestoreJobIDKey); gotRestore != job.EngineJobID {
+		t.Fatalf("expected restore_job_id=%q, got %q", job.EngineJobID, gotRestore)
 	}
 }
 

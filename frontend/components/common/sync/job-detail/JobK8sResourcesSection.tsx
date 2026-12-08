@@ -349,7 +349,6 @@ export function JobK8sResourcesSection({
             </div>
             <LineChart
               label={t('k8sResourcesTrendCpu')}
-              unit='cores'
               data={trendCharts.cpuData}
               series={trendCharts.cpuSeries}
               height={160}

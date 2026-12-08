@@ -2671,7 +2671,7 @@ func buildApplicationRuntimeStatus(namespace string, job *batchv1.Job, pods []co
 				res.RunningWorkers++
 			}
 		}
-		if summary.WaitingReason != "" {
+		if summary.WaitingReason != "" && !IsStartupWaitingReason(summary.WaitingReason) {
 			podFailureHints = append(podFailureHints, fmt.Sprintf("%s: %s %s", summary.Name, summary.WaitingReason, summary.Message))
 		}
 	}
@@ -2729,6 +2729,15 @@ func buildApplicationRuntimeStatus(namespace string, job *batchv1.Job, pods []co
 		res.FailureReason = strings.Join(podFailureHints, "; ")
 	}
 	return res
+}
+
+func IsStartupWaitingReason(reason string) bool {
+	switch strings.TrimSpace(reason) {
+	case "ContainerCreating", "PodInitializing":
+		return true
+	default:
+		return false
+	}
 }
 
 func isJobMarkedCanceled(job *batchv1.Job) bool {

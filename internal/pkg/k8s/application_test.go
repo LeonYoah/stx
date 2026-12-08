@@ -1824,3 +1824,92 @@ func TestTemplateRuntimeConfigMapReuseAndConcurrency(t *testing.T) {
 		}
 	})
 }
+
+func TestIsStartupWaitingReasonAndApplicationStatus(t *testing.T) {
+	if !IsStartupWaitingReason("ContainerCreating") || !IsStartupWaitingReason("PodInitializing") {
+		t.Fatalf("expected ContainerCreating and PodInitializing to be startup waiting reasons")
+	}
+	if IsStartupWaitingReason("ImagePullBackOff") || IsStartupWaitingReason("CrashLoopBackOff") {
+		t.Fatalf("expected ImagePullBackOff and CrashLoopBackOff not to be startup waiting reasons")
+	}
+
+	ctx := context.Background()
+	cs := fake.NewSimpleClientset(
+		&batchv1.Job{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "app-starting-1",
+				Namespace: "ns1",
+				Labels:    map[string]string{AppLabelApplicationID: "app-starting-1"},
+			},
+			Status: batchv1.JobStatus{Active: 1},
+		},
+		&corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "app-starting-1-master",
+				Namespace: "ns1",
+				Labels: map[string]string{
+					AppLabelApplicationID: "app-starting-1",
+					AppLabelRole:          AppRoleMaster,
+				},
+			},
+			Status: corev1.PodStatus{
+				Phase: corev1.PodPending,
+				ContainerStatuses: []corev1.ContainerStatus{
+					{
+						Name: "seatunnel",
+						State: corev1.ContainerState{
+							Waiting: &corev1.ContainerStateWaiting{Reason: "ContainerCreating"},
+						},
+					},
+				},
+			},
+		},
+		&batchv1.Job{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "app-pullfail-1",
+				Namespace: "ns1",
+				Labels:    map[string]string{AppLabelApplicationID: "app-pullfail-1"},
+			},
+			Status: batchv1.JobStatus{Active: 1},
+		},
+		&corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "app-pullfail-1-master",
+				Namespace: "ns1",
+				Labels: map[string]string{
+					AppLabelApplicationID: "app-pullfail-1",
+					AppLabelRole:          AppRoleMaster,
+				},
+			},
+			Status: corev1.PodStatus{
+				Phase: corev1.PodPending,
+				ContainerStatuses: []corev1.ContainerStatus{
+					{
+						Name: "seatunnel",
+						State: corev1.ContainerState{
+							Waiting: &corev1.ContainerStateWaiting{Reason: "ImagePullBackOff", Message: "pull failed"},
+						},
+					},
+				},
+			},
+		},
+	)
+
+	mgr := NewApplicationManager(newFakeAppClientManager(cs))
+
+	starting, err := mgr.GetApplicationStatus(ctx, 1, "ns1", "app-starting-1")
+	if err != nil {
+		t.Fatalf("GetApplicationStatus starting failed: %v", err)
+	}
+	if starting.State != AppStateDeploying || starting.FailureReason != "" {
+		t.Fatalf("expected deploying with empty failure reason for ContainerCreating, got %+v", starting)
+	}
+
+	pullFail, err := mgr.GetApplicationStatus(ctx, 1, "ns1", "app-pullfail-1")
+	if err != nil {
+		t.Fatalf("GetApplicationStatus pullFail failed: %v", err)
+	}
+	if !strings.Contains(pullFail.FailureReason, "ImagePullBackOff") {
+		t.Fatalf("expected ImagePullBackOff failure reason, got %+v", pullFail)
+	}
+}

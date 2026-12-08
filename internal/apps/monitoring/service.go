@@ -474,7 +474,11 @@ func (s *Service) embeddedTSDBComponent(obsCfg config.ObservabilityConfig) *Inte
 		},
 	}
 	if !component.Healthy {
-		component.Error = "monitoring storage is not running (open failed or not started yet)"
+		if lastErr := strings.TrimSpace(embedts.LastError()); lastErr != "" {
+			component.Error = lastErr
+		} else {
+			component.Error = "monitoring storage is not running (open failed or not started yet)"
+		}
 		return component
 	}
 	if status, ok := embedts.GetStorageStatus(); ok {

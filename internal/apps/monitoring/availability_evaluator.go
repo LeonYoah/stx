@@ -31,6 +31,8 @@ import (
 
 	"github.com/LeonYoah/stx/internal/apps/cluster"
 	"github.com/LeonYoah/stx/internal/apps/monitor"
+	"github.com/LeonYoah/stx/internal/config"
+	"github.com/LeonYoah/stx/internal/pkg/embedts"
 	"github.com/LeonYoah/stx/internal/pkg/k8s"
 	"github.com/LeonYoah/stx/internal/pkg/promquery"
 )
@@ -64,6 +66,11 @@ const (
 	availabilityDetailKeyLegacyOfflineEventID = "offline_event_id"
 	availabilityK8sClusterEvaluationTimeout   = 10 * time.Second
 	availabilityK8sConcurrentEvaluations      = 4
+	embeddedTSDBAlertFingerprint              = "stx_embedded_tsdb_unavailable"
+	embeddedTSDBAlertRuleKey                  = "stx_embedded_tsdb_unavailable"
+	embeddedTSDBAlertName                     = "STX Embedded TSDB Unavailable"
+	embeddedTSDBAlertClusterID                = "platform"
+	embeddedTSDBAlertClusterName              = "STX Platform"
 )
 
 var availabilityRuleEventTypes = map[string][2]monitor.ProcessEventType{
@@ -471,19 +478,25 @@ func availabilityK8sPodOfflineReasons(item *cluster.Cluster, cfg *k8s.SessionCon
 }
 
 func (s *Service) EvaluateAvailabilityAlerts(ctx context.Context) error {
-	if s == nil || s.clusterService == nil || s.monitorService == nil {
+	if s == nil {
 		return nil
+	}
+	now := timeNowUTC()
+	var evalErrs []error
+	if err := s.evaluateEmbeddedTSDBHealth(ctx, now); err != nil {
+		evalErrs = append(evalErrs, err)
+	}
+	if s.clusterService == nil || s.monitorService == nil {
+		return errors.Join(evalErrs...)
 	}
 	clusters, _, err := s.clusterService.List(ctx, &cluster.ClusterFilter{Page: 1, PageSize: 1000})
 	if err != nil {
-		return err
+		return errors.Join(append(evalErrs, err)...)
 	}
 
-	now := timeNowUTC()
 	signals := s.collectAvailabilityMetricSignals(ctx, now)
 	seen := map[availabilityPendingKey]struct{}{}
 	evaluated := map[uint]struct{}{}
-	var evalErrs []error
 	if err := s.reconcileStaleK8sAppSyncAlertEpisodes(ctx, clusters); err != nil {
 		evalErrs = append(evalErrs, err)
 	}
@@ -553,6 +566,84 @@ func (s *Service) EvaluateAvailabilityAlerts(ctx context.Context) error {
 		evaluator.prune(evaluated, seen)
 	}
 	return errors.Join(evalErrs...)
+}
+
+func (s *Service) evaluateEmbeddedTSDBHealth(ctx context.Context, now time.Time) error {
+	if s == nil || s.repo == nil || !config.Config.Observability.Enabled {
+		return nil
+	}
+	unresolved, err := s.repo.ListUnresolvedRemoteAlerts(ctx, []string{embeddedTSDBAlertClusterID})
+	if err != nil {
+		return err
+	}
+	var active *RemoteAlertRecord
+	for _, row := range unresolved {
+		if row != nil && row.Fingerprint == embeddedTSDBAlertFingerprint {
+			active = row
+			break
+		}
+	}
+
+	storageDir := strings.TrimSpace(config.Config.Observability.Storage.Dir)
+	if !embedts.Ready() {
+		if active != nil {
+			return nil
+		}
+		reason := strings.TrimSpace(embedts.LastError())
+		if reason == "" {
+			reason = "embedded monitoring storage is not running (open failed or lock conflict)"
+		}
+		summary := "STX embedded TSDB unavailable: " + reason
+		labelsJSON, _ := json.Marshal(map[string]string{
+			"alertname":    embeddedTSDBAlertRuleKey,
+			"rule_key":     embeddedTSDBAlertRuleKey,
+			"category":     string(AlertSourceTypePlatformHealth),
+			"severity":     string(AlertSeverityCritical),
+			"cluster_id":   embeddedTSDBAlertClusterID,
+			"cluster_name": embeddedTSDBAlertClusterName,
+			"storage_dir":  storageDir,
+		})
+		annotationsJSON, _ := json.Marshal(map[string]string{
+			"summary":     summary,
+			"description": reason,
+		})
+		nowUTC := now.UTC()
+		record := &RemoteAlertRecord{
+			Fingerprint:     embeddedTSDBAlertFingerprint,
+			StartsAt:        nowUTC.Unix(),
+			Status:          string(NotificationDeliveryEventTypeFiring),
+			Receiver:        managedAlertmanagerDefaultReceiver,
+			AlertName:       embeddedTSDBAlertName,
+			Severity:        string(AlertSeverityCritical),
+			ClusterID:       embeddedTSDBAlertClusterID,
+			ClusterName:     embeddedTSDBAlertClusterName,
+			Env:             "platform",
+			Summary:         summary,
+			Description:     reason,
+			LabelsJSON:      string(labelsJSON),
+			AnnotationsJSON: string(annotationsJSON),
+			LastReceivedAt:  nowUTC,
+		}
+		return s.ingestRemoteAlertRecord(ctx, record)
+	}
+
+	if active == nil {
+		return nil
+	}
+	fullRecord, err := s.repo.GetRemoteAlertByFingerprintAndStartsAt(ctx, active.Fingerprint, active.StartsAt)
+	if err != nil {
+		return err
+	}
+	if fullRecord == nil {
+		return nil
+	}
+	nowUTC := now.UTC()
+	resolved := *fullRecord
+	resolved.Status = string(NotificationDeliveryEventTypeResolved)
+	resolved.EndsAt = nowUTC.Unix()
+	resolved.ResolvedAt = &nowUTC
+	resolved.LastReceivedAt = nowUTC
+	return s.ingestRemoteAlertRecord(ctx, &resolved)
 }
 
 func (s *Service) isK8sApplicationCluster(ctx context.Context, clusterID uint) bool {

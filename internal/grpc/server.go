@@ -175,7 +175,18 @@ func (s *Server) Stop() {
 	s.logger.Info("Stopping gRPC server")
 
 	if s.grpcServer != nil {
-		s.grpcServer.GracefulStop()
+		done := make(chan struct{})
+		go func() {
+			s.grpcServer.GracefulStop()
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			s.logger.Warn("gRPC graceful stop timed out, forcing immediate stop")
+			s.grpcServer.Stop()
+			<-done
+		}
 	}
 
 	s.running = false

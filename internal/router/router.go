@@ -86,7 +86,8 @@ import (
 
 func Serve() {
 	auth.OnUserBound = audit.BindOperator
-	ctx := context.Background()
+	ctx, cancelRoot := context.WithCancel(context.Background())
+	defer cancelRoot()
 
 	otel_trace.Init()
 	defer otel_trace.Shutdown(ctx)
@@ -1258,6 +1259,7 @@ func Serve() {
 	go func() {
 		defer close(shutdownDone)
 		<-shutdownCtx.Done()
+		cancelRoot()
 		logger.Info(ctx, "HTTP server shutting down")
 		cleanupCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()

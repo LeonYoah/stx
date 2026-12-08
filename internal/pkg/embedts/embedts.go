@@ -297,9 +297,22 @@ func maxConcurrentQueries() int {
 }
 
 var (
-	instanceMu sync.RWMutex
-	current    *instance
+	instanceMu   sync.RWMutex
+	current      *instance
+	lastStartErr string
 )
+
+func setLastStartErr(msg string) {
+	instanceMu.Lock()
+	lastStartErr = msg
+	instanceMu.Unlock()
+}
+
+func LastError() string {
+	instanceMu.RLock()
+	defer instanceMu.RUnlock()
+	return lastStartErr
+}
 
 // Start 按参数打开 tsdb 并构造 PromQL 引擎，登记为包级实例；重复 Start 返回错误。
 // 打开失败不 panic——调用方应只记日志并让大盘走降级路径（Ready()=false）。
@@ -342,15 +355,16 @@ func Start(ctx context.Context, opts Options) error {
 	// avoiding a second slog pipeline next to zap.
 	db, err := tsdb.Open(opts.Dir, promslog.NewNopLogger(), reg, tsdbOpts, nil)
 	if err != nil {
-		return fmt.Errorf("open embedded tsdb at %q: %w", opts.Dir, err)
+		wrapped := fmt.Errorf("open embedded tsdb at %q: %w", opts.Dir, err)
+		setLastStartErr(wrapped.Error())
+		return wrapped
 	}
-	// 查询并发上限：跟踪文件 queries.active 放在 tsdb 目录（与 Prometheus 同做法），随 engine.Close 释放。
-	// Concurrent query cap: the queries.active tracking file lives in the tsdb dir (as Prometheus
-	// does) and is released by engine.Close.
 	tracker, err := promql.NewActiveQueryTracker(opts.Dir, maxConcurrentQueries(), promslog.NewNopLogger())
 	if err != nil {
 		_ = db.Close()
-		return fmt.Errorf("create embedded query tracker at %q: %w", opts.Dir, err)
+		wrapped := fmt.Errorf("create embedded query tracker at %q: %w", opts.Dir, err)
+		setLastStartErr(wrapped.Error())
+		return wrapped
 	}
 	engine := promql.NewEngine(promql.EngineOpts{
 		Logger:               promslog.NewNopLogger(),
@@ -395,6 +409,7 @@ func Start(ctx context.Context, opts Options) error {
 		return fmt.Errorf("embedded tsdb already started at %q", current.opts.Dir)
 	}
 	current = inst
+	lastStartErr = ""
 	// retention=0 在日志里展示为“不限 / unlimited”，与组件状态 meta 的 "unlimited" 一致。
 	// retention=0 logs as 不限 / unlimited, matching the "unlimited" component meta value.
 	retentionZh, retentionEn := "不限", "unlimited"

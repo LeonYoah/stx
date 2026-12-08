@@ -141,12 +141,16 @@ export function InspectionReportDetail({
 
   const openConfirmBundleDialog = useCallback(() => {
     if (bundleTask?.options) {
+      const inheritedResources = bundleTask.options.selected_resources
+        ? bundleTask.options.selected_resources.filter(
+            (item) => item !== 'jvm_dump',
+          )
+        : undefined;
       setBundleOptions({
         ...DEFAULT_BUNDLE_OPTIONS,
         ...bundleTask.options,
-        selected_resources: bundleTask.options.selected_resources
-          ? [...bundleTask.options.selected_resources]
-          : undefined,
+        include_jvm_dump: false,
+        selected_resources: inheritedResources,
         resource_params: bundleTask.options.resource_params
           ? {...bundleTask.options.resource_params}
           : undefined,

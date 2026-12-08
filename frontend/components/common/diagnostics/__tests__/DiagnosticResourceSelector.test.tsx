@@ -323,9 +323,9 @@ describe('Diagnostics capability gating', () => {
             source_ref: {},
             options: {
               include_thread_dump: false,
-              include_jvm_dump: false,
+              include_jvm_dump: true,
               jvm_dump_min_free_mb: 2048,
-              selected_resources: ['thread_cpu', 'gc_stat'],
+              selected_resources: ['thread_cpu', 'gc_stat', 'jvm_dump'],
               resource_params: {sort_by: 'cpu_time', duration_seconds: 5},
             },
             status: 'failed',
@@ -379,6 +379,7 @@ describe('Diagnostics capability gating', () => {
         expect.objectContaining({
           lookback_minutes: 60,
           options: expect.objectContaining({
+            include_jvm_dump: false,
             selected_resources: ['thread_cpu', 'gc_stat'],
             resource_params: {sort_by: 'cpu_time', duration_seconds: 5},
           }),

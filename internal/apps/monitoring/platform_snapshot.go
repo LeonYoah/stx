@@ -210,7 +210,11 @@ const (
 // GetPlatformSnapshot assembles the platform self-monitoring snapshot.
 // When observability is unavailable it returns available=false plus the reason
 // (no error) so callers degrade through the shared empty-state path.
-const platformSnapshotCacheTTL = 5 * time.Second
+const (
+	platformSnapshotCacheTTL     = 5 * time.Second
+	platformSnapshotQueryTimeout = 10 * time.Second
+	platformQueryParallelism     = 8
+)
 
 func (s *Service) GetPlatformSnapshot(ctx context.Context) (*PlatformSnapshot, error) {
 	if cached, ok := s.readPlatformSnapshotCache(); ok {
@@ -220,7 +224,9 @@ func (s *Service) GetPlatformSnapshot(ctx context.Context) (*PlatformSnapshot, e
 		if cached, ok := s.readPlatformSnapshotCache(); ok {
 			return cached, nil
 		}
-		snap := s.computePlatformSnapshot(ctx)
+		queryCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), platformSnapshotQueryTimeout)
+		defer cancel()
+		snap := s.computePlatformSnapshot(queryCtx)
 		s.storePlatformSnapshotCache(snap)
 		return snap, nil
 	})
@@ -271,6 +277,7 @@ func (s *Service) computePlatformSnapshot(ctx context.Context) *PlatformSnapshot
 
 func platformParallel(fns ...func()) {
 	var wg sync.WaitGroup
+	sem := make(chan struct{}, platformQueryParallelism)
 	for _, fn := range fns {
 		if fn == nil {
 			continue
@@ -278,6 +285,8 @@ func platformParallel(fns ...func()) {
 		wg.Add(1)
 		go func(f func()) {
 			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
 			f()
 		}(fn)
 	}

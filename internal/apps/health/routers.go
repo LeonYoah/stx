@@ -25,6 +25,7 @@
 package health
 
 import (
+	"strings"
 	"context"
 	"net/http"
 	"time"
@@ -79,24 +80,19 @@ func checkReadyDB(ctx context.Context) map[string]readyComponent {
 		out["db"] = readyComponent{Status: "failed", Error: "database connection unavailable"}
 		return out
 	}
-	allOK := true
 	for _, target := range targets {
 		pingCtx, cancel := context.WithTimeout(ctx, readyCheckTimeout)
 		err := target.DB.PingContext(pingCtx)
 		cancel()
 		key := "db"
 		if target.Name != "stx" {
-			key = "db_" + target.Name[len("stx_"):]
+			key = "db_" + strings.TrimPrefix(target.Name, "stx_")
 		}
 		if err != nil {
-			allOK = false
 			out[key] = readyComponent{Status: "failed", Error: err.Error()}
 		} else {
 			out[key] = readyComponent{Status: "ok"}
 		}
-	}
-	if !allOK {
-		return out
 	}
 	return out
 }

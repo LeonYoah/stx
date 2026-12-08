@@ -18,6 +18,7 @@
 package selfmetrics
 
 import (
+	"unicode/utf8"
 	"errors"
 	"fmt"
 	"strings"
@@ -113,7 +114,7 @@ func TestRecordDBQueryEvent_SlowAndErrorBothCounted(t *testing.T) {
 	require.Len(t, recent, 2)
 	require.Equal(t, "select * from hosts", recent[0].SQL)
 	require.Empty(t, recent[0].Error)
-	require.Equal(t, "update hosts set name='x'", recent[1].SQL)
+	require.Equal(t, "update hosts set name=?", recent[1].SQL)
 	require.Equal(t, "database is locked", recent[1].Error)
 	require.Equal(t, "req-1", recent[1].RequestID)
 	require.Equal(t, "update", recent[1].Op)
@@ -133,4 +134,38 @@ func TestRecordHTTPPanic(t *testing.T) {
 func TestDBHistogramBucketsExtendTo30s(t *testing.T) {
 	require.Contains(t, dbDurationBuckets, 30.0)
 	require.Contains(t, dbDurationBuckets, 10.0)
+}
+
+func TestTruncateRunesKeepsUTF8Boundary(t *testing.T) {
+	multi := strings.Repeat("中", 400)
+	out := truncateRunes(multi, maxRingSQLLength)
+	require.True(t, utf8.ValidString(out))
+	require.LessOrEqual(t, len(out), maxRingSQLLength)
+	require.NotEmpty(t, out)
+
+	ascii := strings.Repeat("a", maxRingSQLLength+10)
+	require.Len(t, truncateRunes(ascii, maxRingSQLLength), maxRingSQLLength)
+
+	short := "select 1"
+	require.Equal(t, short, truncateRunes(short, maxRingSQLLength))
+}
+
+func TestFingerprintSQLLiteralsStripsCredentials(t *testing.T) {
+	ring := NewSlowSQLRing(4)
+	ring.Add(SlowSQLRecord{
+		SQL: "INSERT INTO users (name, password, api_key) VALUES ('admin', 'pbkdf2$secret-hash', 'sk-live-key-123')",
+	})
+	out := ring.Recent(1)
+	require.Len(t, out, 1)
+	require.NotContains(t, out[0].SQL, "secret-hash")
+	require.NotContains(t, out[0].SQL, "sk-live-key-123")
+	require.NotContains(t, out[0].SQL, "admin'")
+	require.Equal(t, "INSERT INTO users (name, password, api_key) VALUES (?, ?, ?)", out[0].SQL)
+}
+
+func TestFingerprintSQLLiteralsHandlesEscapesAndUnterminated(t *testing.T) {
+	require.Equal(t, "select ? -- x", fingerprintSQLLiterals("select 'it''s' -- x"))
+	require.Equal(t, "select ?", fingerprintSQLLiterals("select 'unterminated"))
+	require.Equal(t, "select 1", fingerprintSQLLiterals("select 1"))
+	require.Equal(t, "select ?", fingerprintSQLLiterals("select 'a\\'b'"))
 }

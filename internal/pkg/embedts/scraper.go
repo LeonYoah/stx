@@ -287,7 +287,6 @@ func (s *scraper) run(ctx context.Context) {
 	defer scrapeTicker.Stop()
 	defer refreshTicker.Stop()
 
-	s.scrapeRound(ctx)
 	selfDone := make(chan struct{})
 	go func() {
 		defer close(selfDone)
@@ -308,6 +307,7 @@ func (s *scraper) run(ctx context.Context) {
 		}
 	}()
 	defer func() { <-selfDone }()
+	s.scrapeRound(ctx)
 	for {
 		select {
 		case <-ctx.Done():

@@ -18,6 +18,7 @@
 package selfmetrics
 
 import (
+	"strings"
 	"sync"
 	"time"
 )
@@ -57,12 +58,8 @@ func (r *SlowSQLRing) Add(rec SlowSQLRecord) {
 	if r == nil {
 		return
 	}
-	if len(rec.SQL) > maxRingSQLLength {
-		rec.SQL = rec.SQL[:maxRingSQLLength]
-	}
-	if len(rec.Error) > maxRingErrorLength {
-		rec.Error = rec.Error[:maxRingErrorLength]
-	}
+	rec.SQL = truncateRunes(fingerprintSQLLiterals(rec.SQL), maxRingSQLLength)
+	rec.Error = truncateRunes(rec.Error, maxRingErrorLength)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.buf[r.head] = rec
@@ -107,4 +104,47 @@ func RecentSlowSQL(limit int) []SlowSQLRecord {
 
 func resetDefaultSlowSQLRing() {
 	defaultSlowSQLRing.Reset()
+}
+
+func truncateRunes(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	end := 0
+	for i := range s {
+		if i > maxBytes {
+			break
+		}
+		end = i
+	}
+	return s[:end]
+}
+
+func fingerprintSQLLiterals(sql string) string {
+	var out strings.Builder
+	out.Grow(len(sql))
+	inLiteral := false
+	for i := 0; i < len(sql); i++ {
+		c := sql[i]
+		if inLiteral {
+			if c == '\'' {
+				if i+1 < len(sql) && sql[i+1] == '\'' {
+					i++
+					continue
+				}
+				inLiteral = false
+			}
+			if c == '\\' && i+1 < len(sql) {
+				i++
+			}
+			continue
+		}
+		if c == '\'' {
+			inLiteral = true
+			out.WriteByte('?')
+			continue
+		}
+		out.WriteByte(c)
+	}
+	return out.String()
 }

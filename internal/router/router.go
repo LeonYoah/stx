@@ -514,6 +514,7 @@ func Serve() {
 
 			monitoringRepo := monitoringapp.NewRepository(db.GetDB(context.Background()))
 			monitoringService := monitoringapp.NewService(clusterService, monitorService, monitoringRepo)
+			monitoringService.SetSelfMetrics(self)
 			retentionService.SetLocalAlertGuard(monitoringService.UnresolvedLocalAlertEventIDs)
 			monitorService.SetOnEventRecorded(monitoringService.DispatchAlertPolicyEvent)
 
@@ -1322,6 +1323,7 @@ func initGRPCServer(ctx context.Context, self *selfmetrics.Metrics) (*grpcServer
 	monitorService := monitor.NewService(monitorRepo)
 	monitoringRepo := monitoringapp.NewRepository(db.GetDB(ctx))
 	monitoringService := monitoringapp.NewService(clusterService, monitorService, monitoringRepo)
+	monitoringService.SetSelfMetrics(self)
 	monitorService.SetOnEventRecorded(monitoringService.DispatchAlertPolicyEvent)
 	grpcServer.SetClusterNodeProvider(&grpcClusterNodeProviderAdapter{
 		clusterService: clusterService,

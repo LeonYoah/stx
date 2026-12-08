@@ -70,7 +70,7 @@ func (s *Service) ListAlertInstances(ctx context.Context, filter *AlertInstanceF
 	items := make([]*AlertInstance, 0, 32)
 
 	includeLocal := filter.SourceType == "" || filter.SourceType == AlertSourceTypePlatformHealth
-	includeRemote := filter.SourceType == "" || filter.SourceType == AlertSourceTypeMetric
+	includeRemote := filter.SourceType == "" || filter.SourceType == AlertSourceTypeMetric || filter.SourceType == AlertSourceTypePlatformHealth
 	includeSync := filter.SourceType == "" || filter.SourceType == AlertSourceTypePlatformHealth || filter.SourceType == AlertSourceTypeJob
 
 	if includeLocal {
@@ -937,6 +937,9 @@ func (s *Service) buildRemoteAlertInstances(ctx context.Context, filter *AlertIn
 		instanceSourceType := AlertSourceTypeMetric
 		if isPlatformScopedRemoteAlert(row) {
 			instanceSourceType = AlertSourceTypePlatformHealth
+		}
+		if filter.SourceType != "" && filter.SourceType != instanceSourceType {
+			continue
 		}
 
 		item := &AlertInstance{

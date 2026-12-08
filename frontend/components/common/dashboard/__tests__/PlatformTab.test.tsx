@@ -229,4 +229,42 @@ describe('PlatformTab', () => {
     renderTab();
     expect(await screen.findByText('近 1 小时无慢 SQL')).toBeTruthy();
   });
+
+  it('counts ring-buffer records before tsdb catches up and rounds fractional increase', async () => {
+    mock.getPlatformSnapshotSafe.mockResolvedValue({
+      success: true,
+      data: snapshot({
+        server: {
+          ...snapshot().server,
+          db_slow_queries_1h: 0.4,
+          db_slow_threshold_ms: 200,
+        },
+        recent_slow_sql: [
+          {
+            timestamp: '2025-01-01T12:00:00+08:00',
+            elapsed_ms: 350,
+            rows: 12,
+            op: 'select',
+            sql: 'select * from sync_jobs',
+          },
+        ],
+      } as unknown as PlatformSnapshotData),
+    });
+    renderTab();
+    expect(await screen.findByText(/1 条慢 SQL/)).toBeTruthy();
+
+    mock.getPlatformSnapshotSafe.mockResolvedValue({
+      success: true,
+      data: snapshot({
+        server: {
+          ...snapshot().server,
+          db_slow_queries_1h: 9.6,
+          db_slow_threshold_ms: 200,
+        },
+        recent_slow_sql: [],
+      } as unknown as PlatformSnapshotData),
+    });
+    renderTab();
+    expect(await screen.findByText(/10 条慢 SQL/)).toBeTruthy();
+  });
 });

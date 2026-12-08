@@ -414,3 +414,31 @@ func TestBuildManagedRuleGroups_clusterOverride(t *testing.T) {
 func ptrInt(value int) *int {
 	return &value
 }
+
+func TestSaveClusterRuleConfig_disabledCriticalDoesNotRequireChannel(t *testing.T) {
+	service, _, _, ctx := setupMonitoringAlertPolicyService(t)
+
+	critical := string(AlertSeverityCritical)
+	disabled := false
+	_, err := service.SaveClusterRuleConfig(ctx, AlertRuleKeyNodeOffline, &clusterRuleFields{
+		Enabled:  &disabled,
+		Severity: &critical,
+	})
+	require.NoError(t, err, "disabling a critical rule must not require notification channels")
+}
+
+func TestSaveClusterRuleOverride_rejectsPlatformRules(t *testing.T) {
+	service, _, _, ctx := setupMonitoringAlertPolicyService(t)
+
+	enabled := true
+	_, err := service.SaveClusterRuleOverride(ctx, "stx_server_memory_high", 5, &clusterRuleFields{
+		Enabled: &enabled,
+	})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "platform rules do not support cluster-level overrides")
+
+	_, err = service.SaveClusterRuleConfig(ctx, "stx_server_memory_high", &clusterRuleFields{
+		Enabled: &enabled,
+	})
+	require.NoError(t, err, "global-layer config for platform rules stays allowed")
+}

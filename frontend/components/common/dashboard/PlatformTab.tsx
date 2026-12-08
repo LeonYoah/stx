@@ -686,13 +686,14 @@ function SlowSQLDisclosure({snapshot}: {snapshot?: PlatformSnapshotData}) {
     [snapshot?.recent_slow_sql],
   );
   const slowCount = snapshot?.server?.db_slow_queries_1h ?? 0;
+  const displayCount = Math.max(Math.round(slowCount), records.length);
   const threshold = snapshot?.server?.db_slow_threshold_ms ?? 0;
   const slowRoutes = snapshot?.slow_routes ?? [];
   const errorRoutes = snapshot?.error_routes ?? [];
 
   const summary =
-    slowCount > 0
-      ? t('slowSql.summary', {count: slowCount, threshold})
+    displayCount > 0
+      ? t('slowSql.summary', {count: displayCount, threshold})
       : t('slowSql.none');
 
   return (
@@ -707,7 +708,7 @@ function SlowSQLDisclosure({snapshot}: {snapshot?: PlatformSnapshotData}) {
         <span
           className={cn(
             'min-w-0 flex-1 truncate text-xs',
-            slowCount > 0
+            displayCount > 0
               ? 'text-amber-600 dark:text-amber-400'
               : 'text-muted-foreground',
           )}

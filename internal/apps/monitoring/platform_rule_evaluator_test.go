@@ -109,3 +109,55 @@ func TestMetricEvaluator_PlatformMemoryRuleFiresThroughDeliverySeam(t *testing.T
 	require.Equal(t, "STX server 内存过高", found.AlertName)
 	require.Equal(t, "STX server memory high", found.AlertNameEN)
 }
+
+func TestListAlertInstancesSourceTypeFilterSeparatesPlatformAlerts(t *testing.T) {
+	ctx := context.Background()
+	database, cleanup := setupMonitoringNotificationTestDB(t)
+	t.Cleanup(cleanup)
+	require.NoError(t, database.Exec("CREATE TABLE IF NOT EXISTS hosts (id INTEGER PRIMARY KEY, name TEXT, ip_address TEXT)").Error)
+	require.NoError(t, database.Exec("CREATE TABLE IF NOT EXISTS clusters (id INTEGER PRIMARY KEY, name TEXT)").Error)
+
+	repo := NewRepository(database)
+	service := NewService(nil, nil, repo)
+
+	platformRecord := &RemoteAlertRecord{
+		Fingerprint:    "fp-platform-1",
+		Status:         "firing",
+		AlertName:      "STX server 内存过高",
+		Severity:       "warning",
+		StartsAt:       time.Now().Add(-time.Minute).Unix(),
+		LastReceivedAt: time.Now(),
+		LabelsJSON:     `{"managed_by":"stx","rule_key":"stx_server_memory_high","scope":"platform","severity":"warning"}`,
+	}
+	require.NoError(t, repo.UpsertRemoteAlert(ctx, platformRecord))
+
+	metricRecord := &RemoteAlertRecord{
+		Fingerprint:    "fp-metric-1",
+		Status:         "firing",
+		AlertName:      "节点离线",
+		Severity:       "critical",
+		ClusterID:      "5",
+		ClusterName:    "c5",
+		Env:            "prod",
+		StartsAt:       time.Now().Add(-time.Minute).Unix(),
+		LastReceivedAt: time.Now(),
+		LabelsJSON:     `{"managed_by":"stx","rule_key":"node_offline","severity":"critical","cluster_id":"5"}`,
+	}
+	require.NoError(t, repo.UpsertRemoteAlert(ctx, metricRecord))
+
+	all, err := service.ListAlertInstances(ctx, &AlertInstanceFilter{})
+	require.NoError(t, err)
+	require.Len(t, all.Alerts, 2)
+
+	platformOnly, err := service.ListAlertInstances(ctx, &AlertInstanceFilter{SourceType: AlertSourceTypePlatformHealth})
+	require.NoError(t, err)
+	require.Len(t, platformOnly.Alerts, 1)
+	require.Equal(t, "stx_server_memory_high", platformOnly.Alerts[0].RuleKey)
+	require.Equal(t, AlertSourceTypePlatformHealth, platformOnly.Alerts[0].SourceType)
+
+	metricOnly, err := service.ListAlertInstances(ctx, &AlertInstanceFilter{SourceType: AlertSourceTypeMetric})
+	require.NoError(t, err)
+	require.Len(t, metricOnly.Alerts, 1)
+	require.Equal(t, "node_offline", metricOnly.Alerts[0].RuleKey)
+	require.Equal(t, AlertSourceTypeMetric, metricOnly.Alerts[0].SourceType)
+}

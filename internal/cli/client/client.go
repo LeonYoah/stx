@@ -460,6 +460,18 @@ func (c *Client) Health(ctx context.Context) (string, map[string]any, error) {
 func (c *Client) HealthReady(ctx context.Context) (string, map[string]any, error) {
 	data := make(map[string]any)
 	requestID, err := c.Request(ctx, http.MethodGet, "/api/v1/health/ready", nil, &data)
+	if err == nil {
+		return requestID, data, nil
+	}
+	var cliErr *clioutput.CLIError
+	if errors.As(err, &cliErr) {
+		var apiErr *APIError
+		if errors.As(cliErr.Cause, &apiErr) && apiErr.StatusCode == http.StatusServiceUnavailable && len(apiErr.Data) > 0 {
+			if json.Unmarshal(apiErr.Data, &data) == nil {
+				return requestID, data, nil
+			}
+		}
+	}
 	return requestID, data, err
 }
 

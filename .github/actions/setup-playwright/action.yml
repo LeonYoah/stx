@@ -1,0 +1,88 @@
+# Licensed to the Apache Software Foundation (ASF) under one or more
+# contributor license agreements.  See the NOTICE file distributed with
+# this work for additional information regarding copyright ownership.
+# The ASF licenses this file to You under the Apache License, Version 2.0
+# (the "License"); you may not use this file except in compliance with
+# the License.  You may obtain a copy of the License at
+#
+#    http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+name: Setup Playwright Chromium
+description: Cache Playwright Chromium browser and install Linux system dependencies only when missing
+
+inputs:
+  working-directory:
+    description: Frontend directory containing Playwright dependencies
+    required: false
+    default: frontend
+
+runs:
+  using: composite
+  steps:
+    - name: Resolve Playwright version
+      id: pw-version
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      run: |
+        PW_VERSION=$(node -p "require('./node_modules/@playwright/test/package.json').version")
+        echo "version=${PW_VERSION}" >> "$GITHUB_OUTPUT"
+
+    - name: Cache Playwright browsers
+      id: pw-cache
+      uses: actions/cache@v4
+      with:
+        path: ~/.cache/ms-playwright
+        key: playwright-chromium-${{ runner.os }}-${{ runner.arch }}-${{ steps.pw-version.outputs.version }}
+
+    - name: Install Playwright Chromium browser
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      run: |
+        CHROME_BIN=$(node -e "const { chromium } = require('@playwright/test'); console.log(chromium.executablePath());" 2>/dev/null || true)
+        if [ "${{ steps.pw-cache.outputs.cache-hit }}" != "true" ] || [ -z "${CHROME_BIN}" ] || [ ! -x "${CHROME_BIN}" ]; then
+          pnpm exec playwright install chromium
+        fi
+
+    - name: Ensure Playwright Chromium system dependencies
+      if: runner.os == 'Linux'
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      run: |
+        missing_libs=0
+        checked_bins=0
+        while IFS= read -r bin; do
+          [ -n "${bin}" ] && [ -x "${bin}" ] || continue
+          checked_bins=$((checked_bins + 1))
+          if ldd "${bin}" 2>/dev/null | grep -q "not found"; then
+            missing_libs=1
+            break
+          fi
+        done < <(find "${HOME}/.cache/ms-playwright" -maxdepth 4 -type f \( -name chrome -o -name headless_shell -o -name chrome-headless-shell \) 2>/dev/null)
+
+        if [ "${checked_bins}" -gt 0 ] && [ "${missing_libs}" -eq 0 ]; then
+          echo "All Playwright Chromium shared libraries are already present; skipping install-deps."
+          exit 0
+        fi
+
+        sudo tee /etc/apt/apt.conf.d/99playwright-timeout >/dev/null <<'EOF'
+        Acquire::http::Timeout "30";
+        Acquire::https::Timeout "30";
+        Acquire::Retries "3";
+        Acquire::ForceIPv4 "true";
+        EOF
+
+        for attempt in 1 2; do
+          if timeout 180 pnpm exec playwright install-deps chromium; then
+            exit 0
+          fi
+          if [ "${attempt}" -eq 1 ]; then
+            sudo rm -rf /var/lib/apt/lists/*
+          fi
+        done
+        exit 1

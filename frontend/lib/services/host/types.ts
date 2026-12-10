@@ -39,6 +39,45 @@ export type K8sNamespaceObjectKind =
   | 'sa_pull_secrets'
   | 'rbac_capabilities';
 
+export interface K8sTolerationSpec {
+  key: string;
+  operator?: 'Equal' | 'Exists';
+  value?: string;
+  effect?: '' | 'NoSchedule' | 'PreferNoSchedule' | 'NoExecute';
+}
+
+export interface K8sNodeLabelOption {
+  key: string;
+  value: string;
+  pair: string;
+  node_count: number;
+  system?: boolean;
+}
+
+export interface K8sNodeTaintOption {
+  key: string;
+  value?: string;
+  effect: string;
+  node_count: number;
+}
+
+export interface K8sNodeSchedulingSummary {
+  name: string;
+  ready: boolean;
+  unschedulable?: boolean;
+  labels: Record<string, string>;
+  taints: K8sTolerationSpec[];
+}
+
+export interface K8sNodeSchedulingCatalog {
+  available: boolean;
+  reason?: string;
+  node_count: number;
+  labels: K8sNodeLabelOption[];
+  taints: K8sNodeTaintOption[];
+  nodes: K8sNodeSchedulingSummary[];
+}
+
 export interface K8sKubeconfigContextSummary {
   name: string;
   cluster: string;

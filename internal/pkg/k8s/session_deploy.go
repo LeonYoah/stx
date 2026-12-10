@@ -716,6 +716,8 @@ func ensureSessionStatefulSet(ctx context.Context, clientset kubernetes.Interfac
 	}
 
 	gracePeriod := int64(120)
+	nodeSelector := cfg.EffectiveNodeSelectorForRole(role)
+	tolerations := cfg.EffectiveTolerationsForRole(role)
 	sts := &appsv1.StatefulSet{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      stsName,
@@ -737,6 +739,8 @@ func ensureSessionStatefulSet(ctx context.Context, clientset kubernetes.Interfac
 					AutomountServiceAccountToken:  automountSA,
 					TerminationGracePeriodSeconds: &gracePeriod,
 					ImagePullSecrets:              pullSecrets,
+					NodeSelector:                  nodeSelector,
+					Tolerations:                   tolerations,
 					Containers:                    []corev1.Container{container},
 					Volumes:                       volumes,
 				},

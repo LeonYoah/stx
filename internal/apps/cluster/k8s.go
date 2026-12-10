@@ -112,6 +112,12 @@ type K8sClusterCreateRequest struct {
 	Runtime            *k8s.SessionRuntimeConfig `json:"runtime,omitempty"`
 	Checkpoint         *k8s.SessionStorageSpec   `json:"checkpoint,omitempty"`
 	IMAP               *k8s.SessionStorageSpec   `json:"imap,omitempty"`
+	NodeSelector       map[string]string         `json:"node_selector,omitempty"`
+	MasterNodeSelector map[string]string         `json:"master_node_selector,omitempty"`
+	WorkerNodeSelector map[string]string         `json:"worker_node_selector,omitempty"`
+	Tolerations        []k8s.Toleration          `json:"tolerations,omitempty"`
+	MasterTolerations  []k8s.Toleration          `json:"master_tolerations,omitempty"`
+	WorkerTolerations  []k8s.Toleration          `json:"worker_tolerations,omitempty"`
 }
 
 func sessionConfigFromRequest(req *K8sClusterCreateRequest) (*k8s.SessionConfig, error) {
@@ -180,10 +186,22 @@ func sessionConfigFromRequest(req *K8sClusterCreateRequest) (*k8s.SessionConfig,
 	cfg.Runtime = req.Runtime
 	cfg.Checkpoint = req.Checkpoint
 	cfg.IMAP = req.IMAP
+	cfg.NodeSelector = req.NodeSelector
+	cfg.MasterNodeSelector = req.MasterNodeSelector
+	cfg.WorkerNodeSelector = req.WorkerNodeSelector
+	cfg.Tolerations = req.Tolerations
+	cfg.MasterTolerations = req.MasterTolerations
+	cfg.WorkerTolerations = req.WorkerTolerations
 	cfg.ApplyDefaults()
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
+	cfg.NodeSelector = k8s.NormalizeNodeSelector(cfg.NodeSelector)
+	cfg.MasterNodeSelector = k8s.NormalizeNodeSelector(cfg.MasterNodeSelector)
+	cfg.WorkerNodeSelector = k8s.NormalizeNodeSelector(cfg.WorkerNodeSelector)
+	cfg.Tolerations = k8s.NormalizeTolerations(cfg.Tolerations)
+	cfg.MasterTolerations = k8s.NormalizeTolerations(cfg.MasterTolerations)
+	cfg.WorkerTolerations = k8s.NormalizeTolerations(cfg.WorkerTolerations)
 	return cfg, nil
 }
 

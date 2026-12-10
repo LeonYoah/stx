@@ -38,6 +38,10 @@ import {
   deriveLinkedProxyNodePort,
   K8sJavaProxySection,
 } from '@/components/common/k8s/K8sJavaProxySection';
+import {
+  normalizeTolerationSpecs,
+  parseNodeSelectorPairs,
+} from '@/components/common/k8s/k8s-node-scheduling-utils';
 import {RuntimeAdvancedConfigCard} from '@/components/common/installer/RuntimeAdvancedConfigCard';
 import {isValidClusterCode, recommendClusterCode} from '@/lib/cluster-code';
 import {isLoopbackCallbackUrl} from '@/lib/backend-base-url';
@@ -632,6 +636,7 @@ export function K8sPrecheckContent({
         ...(form.event_report_enabled && form.stx_callback_url.trim()
           ? {stx_callback_url: form.stx_callback_url.trim()}
           : {}),
+        ...buildK8sSchedulingPayload(form),
       });
       setResult(response.data);
       onResult?.(response.data);
@@ -756,6 +761,41 @@ export function K8sPrecheckContent({
   );
 }
 
+export function buildK8sSchedulingPayload(
+  form: K8sWizardFormState,
+): Record<string, unknown> {
+  const splitActive =
+    form.deployment_mode !== 'hybrid' && form.split_node_scheduling;
+  if (splitActive) {
+    const masterSelector = parseNodeSelectorPairs(
+      form.master_node_selector_pairs,
+    ).map;
+    const workerSelector = parseNodeSelectorPairs(
+      form.worker_node_selector_pairs,
+    ).map;
+    const masterTols = normalizeTolerationSpecs(form.master_tolerations);
+    const workerTols = normalizeTolerationSpecs(form.worker_tolerations);
+    return {
+      ...(Object.keys(masterSelector).length > 0
+        ? {master_node_selector: masterSelector}
+        : {}),
+      ...(Object.keys(workerSelector).length > 0
+        ? {worker_node_selector: workerSelector}
+        : {}),
+      ...(masterTols.length > 0 ? {master_tolerations: masterTols} : {}),
+      ...(workerTols.length > 0 ? {worker_tolerations: workerTols} : {}),
+    };
+  }
+  const nodeSelector = parseNodeSelectorPairs(form.node_selector_pairs).map;
+  const tolerations = normalizeTolerationSpecs(form.tolerations);
+  return {
+    ...(Object.keys(nodeSelector).length > 0
+      ? {node_selector: nodeSelector}
+      : {}),
+    ...(tolerations.length > 0 ? {tolerations} : {}),
+  };
+}
+
 export function buildK8sCreatePayload(form: K8sWizardFormState): Record<string, unknown> {
   const masterNodePort = parseInt(form.master_node_port, 10);
   const proxyNodePort = deriveLinkedProxyNodePort(
@@ -858,5 +898,6 @@ export function buildK8sCreatePayload(form: K8sWizardFormState): Record<string, 
     },
     checkpoint: checkpointPayload,
     imap: imapPayload,
+    ...buildK8sSchedulingPayload(form),
   };
 }

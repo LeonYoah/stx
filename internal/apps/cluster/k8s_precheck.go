@@ -58,8 +58,14 @@ type K8sPrecheckRequest struct {
 	MasterHeapMB       int    `json:"master_heap_mb"`
 	WorkerHeapMB       int    `json:"worker_heap_mb"`
 	HybridHeapMB       int    `json:"hybrid_heap_mb"`
-	EnableEventChannel bool   `json:"enable_event_channel"`
-	STXCallbackURL     string `json:"stx_callback_url"`
+	EnableEventChannel bool              `json:"enable_event_channel"`
+	STXCallbackURL     string            `json:"stx_callback_url"`
+	NodeSelector       map[string]string `json:"node_selector,omitempty"`
+	MasterNodeSelector map[string]string `json:"master_node_selector,omitempty"`
+	WorkerNodeSelector map[string]string `json:"worker_node_selector,omitempty"`
+	Tolerations        []k8s.Toleration  `json:"tolerations,omitempty"`
+	MasterTolerations  []k8s.Toleration  `json:"master_tolerations,omitempty"`
+	WorkerTolerations  []k8s.Toleration  `json:"worker_tolerations,omitempty"`
 }
 
 type K8sPrecheckItem struct {
@@ -421,7 +427,112 @@ func (s *Service) K8sPrecheck(ctx context.Context, req *K8sPrecheckRequest) (*K8
 			add("sizing", "info", true, locale.Pick(ctx, "容器内存与堆配比合规（默认按容器内存 75% 推导，Xms = Xmx）", "container memory and heap sizing compliant (defaults to 75% of container memory with Xms = Xmx)"))
 		}
 	}
+
+	s.appendK8sSchedulingPrecheck(ctx, req, add)
 	return result, nil
+}
+
+func (s *Service) appendK8sSchedulingPrecheck(
+	ctx context.Context,
+	req *K8sPrecheckRequest,
+	add func(name, level string, passed bool, message string),
+) {
+	hasScheduling := len(req.NodeSelector) > 0 ||
+		len(req.MasterNodeSelector) > 0 ||
+		len(req.WorkerNodeSelector) > 0 ||
+		len(req.Tolerations) > 0 ||
+		len(req.MasterTolerations) > 0 ||
+		len(req.WorkerTolerations) > 0
+	if !hasScheduling {
+		return
+	}
+
+	var syntaxErrors []string
+	for _, check := range []struct {
+		field string
+		m     map[string]string
+	}{
+		{"node_selector", req.NodeSelector},
+		{"master_node_selector", req.MasterNodeSelector},
+		{"worker_node_selector", req.WorkerNodeSelector},
+	} {
+		if err := k8s.ValidateNodeSelectorMap(check.m, check.field); err != nil {
+			syntaxErrors = append(syntaxErrors, err.Error())
+		}
+	}
+	for _, check := range []struct {
+		field string
+		tols  []k8s.Toleration
+	}{
+		{"tolerations", req.Tolerations},
+		{"master_tolerations", req.MasterTolerations},
+		{"worker_tolerations", req.WorkerTolerations},
+	} {
+		for _, tol := range check.tols {
+			if err := k8s.ValidateTolerationSpec(tol, check.field); err != nil {
+				syntaxErrors = append(syntaxErrors, err.Error())
+			}
+		}
+	}
+	if len(syntaxErrors) > 0 {
+		add("node_scheduling", "error", false, strings.Join(syntaxErrors, "；"))
+		return
+	}
+
+	catalog, err := s.k8sManager.InspectNodeScheduling(ctx, req.HostID)
+	if err != nil || catalog == nil || !catalog.Available {
+		add("node_scheduling", "info", true, locale.Pick(
+			ctx,
+			"节点标签与污点容忍格式校验通过（当前凭证无读取节点权限，已跳过节点匹配检查）",
+			"Node labels and tolerations syntax is valid (node match check skipped without cluster node list permission)",
+		))
+		return
+	}
+
+	probeCfg := &k8s.SessionConfig{
+		DeploymentMode:     strings.ToLower(strings.TrimSpace(req.DeploymentMode)),
+		NodeSelector:       req.NodeSelector,
+		MasterNodeSelector: req.MasterNodeSelector,
+		WorkerNodeSelector: req.WorkerNodeSelector,
+		Tolerations:        req.Tolerations,
+		MasterTolerations:  req.MasterTolerations,
+		WorkerTolerations:  req.WorkerTolerations,
+	}
+	roles := []string{"master", "worker"}
+	if probeCfg.IsHybrid() {
+		roles = []string{"hybrid"}
+	}
+
+	var warnings []string
+	var summaries []string
+	for _, role := range roles {
+		sel := probeCfg.EffectiveNodeSelectorForRole(role)
+		tols := probeCfg.EffectiveTolerationSpecsForRole(role)
+		report := k8s.MatchNodesForScheduling(catalog.Nodes, sel, tols)
+		if report.MatchedSchedulable == 0 {
+			if report.MatchedBlockedByTaint > 0 {
+				warnings = append(warnings, fmt.Sprintf(
+					locale.Pick(ctx, "%s 匹配到 %d 个节点但全部存在未容忍污点，Pod 可能卡在 Pending", "%s matches %d node(s) but all have untolerated taints; pods may stay Pending"),
+					role, report.MatchedBlockedByTaint,
+				))
+			} else {
+				warnings = append(warnings, fmt.Sprintf(
+					locale.Pick(ctx, "%s 当前未匹配到任何可调度节点，Pod 可能卡在 Pending", "%s matches 0 schedulable nodes; pods may stay Pending"),
+					role,
+				))
+			}
+		} else {
+			summaries = append(summaries, fmt.Sprintf(
+				locale.Pick(ctx, "%s 命中 %d 个可调度节点", "%s matches %d schedulable node(s)"),
+				role, report.MatchedSchedulable,
+			))
+		}
+	}
+	if len(warnings) > 0 {
+		add("node_scheduling", "warning", true, strings.Join(warnings, "；"))
+		return
+	}
+	add("node_scheduling", "info", true, strings.Join(summaries, "；"))
 }
 
 // @Summary K8s 创建预检 / Kubernetes creation precheck

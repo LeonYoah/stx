@@ -55,6 +55,12 @@ func k8sOperationSpecs() []OperationSpec {
 			"stx host k8s-namespace-objects 1 seatunnel --kind secrets",
 		),
 		k8sReadOperation(
+			"host.k8s-node-scheduling", []string{"host", "k8s-node-scheduling"}, "Inspect Kubernetes cluster node labels and taints for pod scheduling",
+			"GET", "/api/v1/hosts/:id/k8s/node-scheduling",
+			[]InputSpec{{Name: "id", Location: InputPath, Required: true, Description: "Host ID"}},
+			"stx host k8s-node-scheduling 1",
+		),
+		k8sReadOperation(
 			"host.k8s-discover", []string{"host", "k8s-discover"}, "Discover adoptable SeaTunnel clusters in a namespace",
 			"GET", "/api/v1/hosts/:id/k8s/discover",
 			[]InputSpec{
@@ -104,6 +110,12 @@ func k8sOperationSpecs() []OperationSpec {
 				{Name: "namespace", Location: InputBody, Required: true, Description: "Target namespace"},
 				{Name: "deployment_mode", Flag: "deployment-mode", Location: InputBody, Required: false, Description: "Deployment mode (separated or hybrid)"},
 				{Name: "hybrid_workload_name", Flag: "hybrid-workload-name", Location: InputBody, Required: false, Description: "Hybrid StatefulSet or Deployment workload name"},
+				{Name: "node_selector", Flag: "node-selector", Location: InputBody, Required: false, Description: "Shared Kubernetes nodeSelector label map"},
+				{Name: "master_node_selector", Flag: "master-node-selector", Location: InputBody, Required: false, Description: "Master-only Kubernetes nodeSelector label map"},
+				{Name: "worker_node_selector", Flag: "worker-node-selector", Location: InputBody, Required: false, Description: "Worker-only Kubernetes nodeSelector label map"},
+				{Name: "tolerations", Location: InputBody, Required: false, Description: "Shared Kubernetes pod tolerations"},
+				{Name: "master_tolerations", Flag: "master-tolerations", Location: InputBody, Required: false, Description: "Master-only Kubernetes pod tolerations"},
+				{Name: "worker_tolerations", Flag: "worker-tolerations", Location: InputBody, Required: false, Description: "Worker-only Kubernetes pod tolerations"},
 			},
 			"stx cluster kubernetes-create --request-file cluster.json --confirm",
 		),

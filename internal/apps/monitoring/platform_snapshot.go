@@ -27,6 +27,7 @@ import (
 
 	"github.com/LeonYoah/stx/internal/apps/host"
 	"github.com/LeonYoah/stx/internal/config"
+	"github.com/LeonYoah/stx/internal/db"
 	"github.com/LeonYoah/stx/internal/logger"
 	"github.com/LeonYoah/stx/internal/pkg/embedts"
 	"github.com/LeonYoah/stx/internal/pkg/promquery"
@@ -526,14 +527,13 @@ func platformByHost(ctx context.Context, promQL string, at time.Time) map[uint]*
 
 const (
 	platformRecentSlowSQLLimit = 20
-	defaultDBSlowThresholdMs   = 1000
 )
 
 func platformSlowThresholdMs() int {
 	if v := config.Config.Database.SlowThresholdMs; v > 0 {
 		return v
 	}
-	return defaultDBSlowThresholdMs
+	return int(db.DefaultSlowSQLThreshold / time.Millisecond)
 }
 
 func platformDBPools(ctx context.Context, now time.Time) []PlatformDBPool {

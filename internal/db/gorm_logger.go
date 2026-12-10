@@ -32,7 +32,7 @@ import (
 )
 
 const (
-	defaultSlowSQLThreshold = 200 * time.Millisecond
+	DefaultSlowSQLThreshold = time.Second
 	maxLoggedSQLLength      = 2048
 )
 
@@ -109,7 +109,7 @@ type zapGormLogger struct {
 
 func newZapGormLogger(level gormlogger.LogLevel, slowThreshold time.Duration) gormlogger.Interface {
 	if slowThreshold <= 0 {
-		slowThreshold = defaultSlowSQLThreshold
+		slowThreshold = DefaultSlowSQLThreshold
 	}
 	return &zapGormLogger{
 		level:         level,
@@ -146,7 +146,7 @@ func (l *zapGormLogger) Trace(ctx context.Context, begin time.Time, fc func() (s
 	elapsed := time.Since(begin)
 	threshold := l.slowThreshold
 	if threshold <= 0 {
-		threshold = defaultSlowSQLThreshold
+		threshold = DefaultSlowSQLThreshold
 	}
 	isErr := err != nil && !errors.Is(err, gorm.ErrRecordNotFound)
 	isSlow := elapsed >= threshold

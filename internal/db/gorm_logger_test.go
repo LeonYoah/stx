@@ -131,6 +131,32 @@ func TestTrace_SensitiveSQLRedactedInEvent(t *testing.T) {
 	}
 }
 
+func TestTrace_DefaultSlowThresholdIsOneSecond(t *testing.T) {
+	var events []QueryEvent
+	SetQueryObserver(func(ev QueryEvent) {
+		events = append(events, ev)
+	})
+	defer SetQueryObserver(nil)
+
+	l := newZapGormLogger(gormlogger.Silent, 0)
+	l.Trace(context.Background(), time.Now().Add(-500*time.Millisecond), func() (string, int64) {
+		return "SELECT 1", 1
+	}, nil)
+	l.Trace(context.Background(), time.Now().Add(-1200*time.Millisecond), func() (string, int64) {
+		return "SELECT 2", 1
+	}, nil)
+
+	if len(events) != 2 {
+		t.Fatalf("expected 2 events, got %d", len(events))
+	}
+	if events[0].Slow {
+		t.Fatal("500ms query must not be marked slow under 1s default threshold")
+	}
+	if !events[1].Slow {
+		t.Fatal("1200ms query must be marked slow under 1s default threshold")
+	}
+}
+
 func TestDBStatsTargets_SQLiteSplitPools(t *testing.T) {
 	database := openSplitPoolTestDB(t)
 	targets := DBStatsTargets(database)

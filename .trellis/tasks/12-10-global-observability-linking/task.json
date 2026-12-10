@@ -3,7 +3,7 @@
   "name": "global-observability-linking",
   "title": "STX 全局可观测性内嵌总览、通用侧边抽屉与跨页双向带参联动",
   "description": "打通 STX 集群详情（物理机/VM、K8s Session、K8s App 模板与临时实例）、主机详情、首页监控大盘、告警中心与作业详情之间的可观测性断点：在集群与主机总览页按形态内嵌轻量核心监控面板，明细行与告警角标统一使用右侧抽屉原地查看，建立全站统一 URL 深链契约并完整落地 8 项 UI 质感与交互规范。",
-  "status": "planned",
+  "status": "planning",
   "dev_type": "frontend",
   "scope": "frontend,monitoring,cluster,host,dashboard,workbench,ui",
   "package": "frontend",

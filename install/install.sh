@@ -257,8 +257,12 @@ if [[ -n "$bundle_variant" && "$(stx_bundle_variant_arch "$bundle_variant" 2>/de
 fi
 
 EXISTING_CONFIG=""
-if [[ -f "$INSTALL_DIR/config.yaml" && "$PRESERVE_CONFIG" == "true" ]]; then
-  EXISTING_CONFIG="$INSTALL_DIR/config.yaml"
+PREVIOUS_SESSION_SECRET=""
+if [[ -f "$INSTALL_DIR/config.yaml" ]]; then
+  PREVIOUS_SESSION_SECRET="$(stx_yaml_get "$INSTALL_DIR/config.yaml" app.session_secret 2>/dev/null)"
+  if [[ "$PRESERVE_CONFIG" == "true" ]]; then
+    EXISTING_CONFIG="$INSTALL_DIR/config.yaml"
+  fi
 fi
 stx_load_install_defaults "$INSTALL_DIR" "$EXISTING_CONFIG"
 OWN_PORTS=""
@@ -641,7 +645,7 @@ if [[ -n "$BACKUP_CONFIG" && -f "$BACKUP_CONFIG" ]]; then
   stx_info "保留已有 config.yaml / existing config.yaml restored"
 elif [[ ! -f "$INSTALL_DIR/config.yaml" || "$PRESERVE_CONFIG" != "true" ]]; then
   cp "$INSTALL_DIR/config.example.yaml" "$INSTALL_DIR/config.yaml"
-  if ! stx_randomize_session_secret "$INSTALL_DIR/config.yaml"; then
+  if ! stx_prepare_session_secret "$INSTALL_DIR/config.yaml" "$PREVIOUS_SESSION_SECRET"; then
     stx_err "随机化 app.session_secret 失败 / failed to randomize app.session_secret"
     exit 1
   fi

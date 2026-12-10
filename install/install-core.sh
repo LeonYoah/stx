@@ -362,6 +362,15 @@ stx_randomize_session_secret() {
   stx_yaml_set "$file" "app.session_secret" "$(stx_yaml_quote "$secret")"
 }
 
+stx_prepare_session_secret() {
+  local file="$1" previous="${2:-}"
+  if [[ -n "$previous" ]]; then
+    stx_yaml_set "$file" "app.session_secret" "$(stx_yaml_quote "$previous")"
+    return 0
+  fi
+  stx_randomize_session_secret "$file"
+}
+
 stx_admin_login_ok() {
   local port="$1" user="$2" pw="$3" body esc_u esc_p
   esc_u="${user//\\/\\\\}"; esc_u="${esc_u//\"/\\\"}"

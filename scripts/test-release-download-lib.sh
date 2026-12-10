@@ -166,6 +166,12 @@ fi
 stx_yaml_set "$ycfg" "app.session_secret" "$(stx_yaml_quote "custom-secret")"
 stx_randomize_session_secret "$ycfg"
 check_eq "session secret custom preserved" "$(stx_yaml_get "$ycfg" app.session_secret)" "custom-secret"
+cp "$ROOT_DIR/config.example.yaml" "$ycfg"
+stx_prepare_session_secret "$ycfg" "legacy-secret"
+check_eq "session secret previous preserved" "$(stx_yaml_get "$ycfg" app.session_secret)" "legacy-secret"
+cp "$ROOT_DIR/config.example.yaml" "$ycfg"
+stx_prepare_session_secret "$ycfg" ""
+if [[ "$(stx_yaml_get "$ycfg" app.session_secret)" =~ ^[0-9a-f]{64}$ ]]; then echo "OK session secret prepared randomly"; else echo "FAIL session secret prepared randomly"; fail=1; fi
 rm -f "$ycfg" "$ycfg.bak"
 
 tmpdir="$(mktemp -d)"

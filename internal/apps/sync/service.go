@@ -295,6 +295,18 @@ func (s *Service) ListGlobalVariablesPaginated(ctx context.Context, page, size i
 	return masked, total, nil
 }
 
+func validateGlobalSecretVariableInput(ctx context.Context, value string) error {
+	if !strings.HasPrefix(value, secretbox.EncryptedPrefix) {
+		return nil
+	}
+	if _, err := secretbox.Decrypt(value); err != nil {
+		return errors.New(locale.Pick(ctx,
+			"密钥变量不能使用无法解密的密文格式",
+			"secret variables cannot use ciphertext that cannot be decrypted"))
+	}
+	return nil
+}
+
 func (s *Service) CreateGlobalVariable(ctx context.Context, req *CreateGlobalVariableRequest, createdBy uint) (*GlobalVariable, error) {
 	key, err := normalizeGlobalVariableKey(req.Key)
 	if err != nil {
@@ -311,6 +323,9 @@ func (s *Service) CreateGlobalVariable(ctx context.Context, req *CreateGlobalVar
 	valueType := normalizeGlobalVariableType(req.ValueType)
 	value := req.Value
 	if valueType == GlobalVariableTypeSecret {
+		if err := validateGlobalSecretVariableInput(ctx, value); err != nil {
+			return nil, err
+		}
 		value, err = secretbox.Encrypt(value)
 		if err != nil {
 			return nil, err
@@ -361,6 +376,9 @@ func (s *Service) UpdateGlobalVariable(ctx context.Context, id uint, req *Update
 	if item.ValueType == GlobalVariableTypeSecret {
 		plain := previousPlain
 		if trimmed != "" && trimmed != "******" {
+			if err := validateGlobalSecretVariableInput(ctx, req.Value); err != nil {
+				return nil, err
+			}
 			plain = req.Value
 		}
 		item.Value, err = secretbox.Encrypt(plain)
@@ -3476,7 +3494,7 @@ func (s *Service) resolveTaskVariables(ctx context.Context, task *Task, runtime 
 		if item.ValueType == GlobalVariableTypeSecret {
 			decrypted, err := secretbox.Decrypt(value)
 			if err != nil {
-				return nil, err
+				continue
 			}
 			value = decrypted
 		}

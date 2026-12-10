@@ -2893,3 +2893,28 @@ func TestLegacyPlaintextGlobalVariableStillResolves(t *testing.T) {
 		t.Fatalf("legacy plaintext secret was not resolved, got %q", resolved["legacy_password"])
 	}
 }
+func TestInvalidCiphertextGlobalVariableDoesNotBlockUnrelatedTasks(t *testing.T) {
+	service := newTestSyncService(t)
+	ctx := context.Background()
+	if err := service.repo.CreateGlobalVariable(ctx, &GlobalVariable{
+		Key:       "broken_password",
+		Value:     secretbox.EncryptedPrefix + "invalid",
+		ValueType: GlobalVariableTypeSecret,
+	}); err != nil {
+		t.Fatalf("create corrupt ciphertext global variable failed: %v", err)
+	}
+	resolved, err := service.resolveTaskContent(ctx, &Task{Content: "user = reader"}, nil)
+	if err != nil {
+		t.Fatalf("unrelated task was blocked by corrupt global secret: %v", err)
+	}
+	if resolved != "user = reader" {
+		t.Fatalf("unexpected unrelated task content: %q", resolved)
+	}
+	if _, err := service.CreateGlobalVariable(ctx, &CreateGlobalVariableRequest{
+		Key:       "ciphertext_password",
+		Value:     secretbox.EncryptedPrefix + "invalid",
+		ValueType: GlobalVariableTypeSecret,
+	}, 1); err == nil {
+		t.Fatalf("expected invalid ciphertext-shaped secret input to be rejected")
+	}
+}

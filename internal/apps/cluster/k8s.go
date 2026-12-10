@@ -205,6 +205,17 @@ func sessionConfigFromRequest(req *K8sClusterCreateRequest) (*k8s.SessionConfig,
 	cfg.Tolerations = k8s.NormalizeTolerations(cfg.Tolerations)
 	cfg.MasterTolerations = k8s.NormalizeTolerations(cfg.MasterTolerations)
 	cfg.WorkerTolerations = k8s.NormalizeTolerations(cfg.WorkerTolerations)
+	for _, item := range []struct {
+		spec *k8s.SessionStorageSpec
+		path string
+	}{
+		{cfg.Checkpoint, "kubernetes.checkpoint.secret_key"},
+		{cfg.IMAP, "kubernetes.imap.secret_key"},
+	} {
+		if item.spec != nil && strings.TrimSpace(item.spec.SecretKey) == "******" {
+			return nil, fmt.Errorf("%w: %s", audit.ErrMaskedSecretCannotBeRestored, item.path)
+		}
+	}
 	return cfg, nil
 }
 
@@ -285,7 +296,7 @@ func (s *Service) CreateKubernetes(ctx context.Context, req *K8sClusterCreateReq
 
 	cfg, err := sessionConfigFromRequest(&resolvedReq)
 	if err != nil {
-		return nil, err
+		return nil, localizeMaskedSecretRestoreError(ctx, err)
 	}
 	if resolvedReq.EnableEventChannel && strings.TrimSpace(resolvedReq.STXCallbackURL) != "" {
 		override := strings.TrimSpace(resolvedReq.STXCallbackURL)
@@ -392,7 +403,7 @@ func (s *Service) CreateKubernetes(ctx context.Context, req *K8sClusterCreateReq
 		resolvedSA, createRBAC := s.resolveK8sServiceAccountWithRBAC(ctx, req.HostID, cfg.Namespace, cfg.ServiceAccount, nil)
 		cfg.ServiceAccount = resolvedSA
 
-		k8sJSON, err := k8sConfigJSON(cfg)
+		k8sJSON, err := sessionConfigJSONForStorage(cfg)
 		if err != nil {
 			_ = s.repo.Delete(ctx, cluster.ID)
 			return nil, err
@@ -455,7 +466,7 @@ func (s *Service) CreateKubernetes(ctx context.Context, req *K8sClusterCreateReq
 			}
 		}
 	} else {
-		k8sJSON, err := k8sConfigJSON(cfg)
+		k8sJSON, err := sessionConfigJSONForStorage(cfg)
 		if err != nil {
 			return nil, err
 		}
@@ -812,7 +823,7 @@ func (s *Service) ScaleK8sComponent(ctx context.Context, cluster *Cluster, compo
 	} else {
 		return nil
 	}
-	k8sJSON, err := k8sConfigJSON(cfg)
+	k8sJSON, err := sessionConfigJSONForStorage(cfg)
 	if err != nil {
 		return err
 	}
@@ -1055,7 +1066,7 @@ func (s *Service) UpgradeK8sImage(ctx context.Context, cluster *Cluster, image s
 	} else if ver := k8s.ExtractSemverFromImage(image); ver != "" {
 		cluster.Version = ver
 	}
-	k8sJSON, err := k8sConfigJSON(cfg)
+	k8sJSON, err := sessionConfigJSONForStorage(cfg)
 	if err != nil {
 		return fail(err)
 	}
@@ -1235,6 +1246,17 @@ func (s *Service) WriteK8sConfigMapFile(ctx context.Context, cluster *Cluster, f
 	if err != nil {
 		return err
 	}
+	if strings.Contains(content, "******") {
+		files, readErr := s.ReadK8sConfigMap(ctx, cluster)
+		if readErr != nil {
+			return readErr
+		}
+		restored, restoreErr := audit.RestoreMaskedYAML(files[fileName], content)
+		if restoreErr != nil {
+			return localizeMaskedSecretRestoreError(ctx, restoreErr)
+		}
+		content = restored
+	}
 	ops := k8s.NewSessionManager(s.k8sManager)
 	return ops.WriteConfigMapFile(ctx, cfg, fileName, content, restart)
 }
@@ -1277,6 +1299,9 @@ func (h *Handler) CreateKubernetesCluster(c *gin.Context) {
 	if err != nil {
 		c.JSON(h.getStatusCodeForError(err), gin.H{"error_msg": err.Error()})
 		return
+	}
+	if result != nil {
+		result.Cluster = maskClusterEntityConfigForResponse(result.Cluster)
 	}
 	c.JSON(http.StatusOK, gin.H{"error_msg": "", "data": result})
 }
@@ -1526,7 +1551,11 @@ func (h *Handler) GetK8sConfigMap(c *gin.Context) {
 	if data == nil {
 		data = map[string]string{}
 	}
-	c.JSON(http.StatusOK, gin.H{"error_msg": "", "data": data})
+	redacted := make(map[string]string, len(data))
+	for name, content := range data {
+		redacted[name] = audit.RedactYAML(content)
+	}
+	c.JSON(http.StatusOK, gin.H{"error_msg": "", "data": redacted})
 }
 
 // @Summary 回写 ConfigMap 文件 / Write back a ConfigMap file
@@ -1666,7 +1695,7 @@ func (s *Service) executeK8sLifecycleOperation(ctx context.Context, cluster *Clu
 	result := &OperationResult{ClusterID: cluster.ID, Operation: operation, Success: true, NodeResults: []*NodeOperationResult{}}
 
 	persist := func() error {
-		k8sJSON, err := k8sConfigJSON(cfg)
+		k8sJSON, err := sessionConfigJSONForStorage(cfg)
 		if err != nil {
 			return err
 		}

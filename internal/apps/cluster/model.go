@@ -273,7 +273,7 @@ func (c *Cluster) ToClusterInfo() *ClusterInfo {
 		Version:             c.Version,
 		Status:              c.Status,
 		InstallDir:          c.InstallDir,
-		Config:              cfg,
+		Config:              maskK8sClusterConfigSecrets(cfg),
 		ConfigError:         c.ConfigScanError,
 		InfraType:           effectiveInfraType(c.InfraType),
 		K8sHostID:           c.K8sHostID,
@@ -350,6 +350,9 @@ func (c *Cluster) K8sApplicationConfig() *k8s.ApplicationTemplateConfig {
 	if err != nil {
 		return nil
 	}
+	if err := decryptApplicationConfigSecrets(cfg); err != nil {
+		return nil
+	}
 	return cfg
 }
 
@@ -363,6 +366,9 @@ func (c *Cluster) K8sSessionConfig() *k8s.SessionConfig {
 	}
 	cfg, err := k8s.ParseSessionConfig(raw)
 	if err != nil {
+		return nil
+	}
+	if err := decryptSessionConfigSecrets(cfg); err != nil {
 		return nil
 	}
 	return cfg

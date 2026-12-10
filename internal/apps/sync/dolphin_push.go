@@ -28,10 +28,9 @@ import (
 	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
 	"github.com/LeonYoah/stx/internal/pkg/locale"
 	"github.com/LeonYoah/stx/internal/pkg/schedulex"
+	"github.com/LeonYoah/stx/internal/utils/secretbox"
 )
 
-// ListSchedulerConnections 返回脱敏后的调度器连接列表。
-// ListSchedulerConnections returns scheduler connections with tokens masked.
 func (s *Service) ListSchedulerConnections(ctx context.Context) ([]*SchedulerConnection, error) {
 	items, err := s.repo.ListSchedulerConnections(ctx)
 	if err != nil {
@@ -43,8 +42,6 @@ func (s *Service) ListSchedulerConnections(ctx context.Context) ([]*SchedulerCon
 	return items, nil
 }
 
-// CreateSchedulerConnection 保存一条新的调度器连接。
-// CreateSchedulerConnection stores a new scheduler connection.
 func (s *Service) CreateSchedulerConnection(ctx context.Context, req *SchedulerConnectionRequest, createdBy uint) (*SchedulerConnection, error) {
 	item, err := normalizeSchedulerConnection(nil, req)
 	if err != nil {
@@ -52,6 +49,10 @@ func (s *Service) CreateSchedulerConnection(ctx context.Context, req *SchedulerC
 	}
 	if strings.TrimSpace(item.Token) == "" {
 		return nil, fmt.Errorf("%w: token is required", ErrSchedulerConnectionInvalid)
+	}
+	item.Token, err = secretbox.Encrypt(strings.TrimSpace(item.Token))
+	if err != nil {
+		return nil, err
 	}
 	item.CreatedBy = createdBy
 	if err := s.repo.CreateSchedulerConnection(ctx, item); err != nil {
@@ -61,14 +62,16 @@ func (s *Service) CreateSchedulerConnection(ctx context.Context, req *SchedulerC
 	return item, nil
 }
 
-// UpdateSchedulerConnection 更新调度器连接；空 token 表示保留原值。
-// UpdateSchedulerConnection updates a scheduler connection and keeps the previous token when the new one is empty.
 func (s *Service) UpdateSchedulerConnection(ctx context.Context, id uint, req *SchedulerConnectionRequest) (*SchedulerConnection, error) {
 	existing, err := s.repo.GetSchedulerConnectionByID(ctx, id)
 	if err != nil {
 		return nil, err
 	}
 	item, err := normalizeSchedulerConnection(existing, req)
+	if err != nil {
+		return nil, err
+	}
+	item.Token, err = secretbox.Encrypt(strings.TrimSpace(item.Token))
 	if err != nil {
 		return nil, err
 	}
@@ -79,8 +82,6 @@ func (s *Service) UpdateSchedulerConnection(ctx context.Context, id uint, req *S
 	return item, nil
 }
 
-// ListDolphinProjects 列出连接上的 Dolphin 项目。
-// ListDolphinProjects lists Dolphin projects available on a connection.
 func (s *Service) ListDolphinProjects(ctx context.Context, connectionID uint) ([]DolphinProject, error) {
 	client, _, err := s.dolphinClient(ctx, connectionID)
 	if err != nil {
@@ -96,8 +97,6 @@ func (s *Service) ListDolphinProjects(ctx context.Context, connectionID uint) ([
 	return items, nil
 }
 
-// ListDolphinWorkflows 列出项目下的工作流定义。
-// ListDolphinWorkflows lists workflow definitions in a project.
 func (s *Service) ListDolphinWorkflows(ctx context.Context, connectionID uint, projectCode int64) ([]DolphinWorkflowSummary, error) {
 	client, _, err := s.dolphinClient(ctx, connectionID)
 	if err != nil {
@@ -113,8 +112,6 @@ func (s *Service) ListDolphinWorkflows(ctx context.Context, connectionID uint, p
 	return items, nil
 }
 
-// GetDolphinWorkflow 读取工作流定义，供复用时勾选上下游。
-// GetDolphinWorkflow loads a workflow definition so callers can pick upstream/downstream nodes.
 func (s *Service) GetDolphinWorkflow(ctx context.Context, connectionID uint, projectCode, workflowCode int64) (*DolphinWorkflowDetail, error) {
 	client, _, err := s.dolphinClient(ctx, connectionID)
 	if err != nil {
@@ -133,8 +130,6 @@ func (s *Service) GetDolphinWorkflow(ctx context.Context, connectionID uint, pro
 		Relations:    make([]DolphinWorkflowRelation, 0, len(graph.Relations)),
 		Schedules:    []DolphinScheduleInfo{},
 	}
-	// 定时读取失败不影响查看工作流，只把原因带给前端。
-	// A failed schedule read does not block viewing the workflow; the reason is passed to the UI.
 	if schedules, scheduleErr := client.ListSchedules(ctx, projectCode, workflowCode); scheduleErr != nil {
 		detail.ScheduleError = scheduleErr.Error()
 	} else {
@@ -159,8 +154,6 @@ func (s *Service) GetDolphinWorkflow(ctx context.Context, connectionID uint, pro
 	return detail, nil
 }
 
-// GetDolphinScript 生成当前任务的 SHELL 节点脚本。
-// GetDolphinScript builds the SHELL node script for the current task.
 func (s *Service) GetDolphinScript(ctx context.Context, actor executionapp.Actor, taskID uint, variables map[string]string, workerGroup, environment string) (*DolphinScriptResult, error) {
 	task, err := s.GetTaskForActor(ctx, actor, taskID)
 	if err != nil {
@@ -172,8 +165,6 @@ func (s *Service) GetDolphinScript(ctx context.Context, actor executionapp.Actor
 	return BuildDolphinShellScript(task, variables, workerGroup, environment), nil
 }
 
-// GetDolphinTaskStatus 返回侧边栏需要的绑定、脚本和最近作业摘要。
-// GetDolphinTaskStatus returns the sidebar summary of binding, script, and recent jobs.
 func (s *Service) GetDolphinTaskStatus(ctx context.Context, actor executionapp.Actor, taskID uint) (*DolphinTaskStatus, error) {
 	task, err := s.GetTaskForActor(ctx, actor, taskID)
 	if err != nil {
@@ -193,14 +184,9 @@ func (s *Service) GetDolphinTaskStatus(ctx context.Context, actor executionapp.A
 	if binding != nil {
 		status.PushedVersion = binding.TaskVersion
 	}
-	// 带上任务配置的 STX 内置定时，推送弹窗据此告知 cron 是否被沿用（推到已有工作流时不沿用）。
-	// Include the task's STX built-in schedule so the push dialog can tell whether the cron carries over (it does
-	// not when pushing into an existing workflow).
 	if cfg, err := parseTaskSchedule(task.Definition); err == nil && cfg != nil && strings.TrimSpace(cfg.CronExpr) != "" {
 		status.BuiltinSchedule = &DolphinBuiltinSchedule{CronExpr: strings.TrimSpace(cfg.CronExpr), Timezone: cfg.Timezone, Enabled: cfg.Enabled}
 	}
-	// 侧栏展示即将推送的脚本时优先用已发布快照，避免把未发布草稿当成调度内容。
-	// Prefer the published snapshot for the sidebar script so unpublished drafts are not shown as the scheduled payload.
 	if published, err := s.taskFromCurrentPublishedVersion(ctx, task); err == nil {
 		status.Script = BuildDolphinShellScript(published, nil, "", "")
 	}
@@ -218,8 +204,6 @@ func (s *Service) GetDolphinTaskStatus(ctx context.Context, actor executionapp.A
 	return status, nil
 }
 
-// PushDolphin 把任务推送到 Dolphin：新建工作流、复用已有工作流，或只更新已绑定节点。
-// PushDolphin pushes a task into Dolphin as a new workflow, a reused workflow, or a node-only update.
 func (s *Service) PushDolphin(ctx context.Context, actor executionapp.Actor, taskID uint, req *DolphinPushRequest) (*DolphinPushResult, error) {
 	if req == nil {
 		return nil, ErrDolphinPushInvalid
@@ -265,8 +249,6 @@ func (s *Service) PushDolphin(ctx context.Context, actor executionapp.Actor, tas
 	script := BuildDolphinShellScript(task, req.Variables, req.WorkerGroup, req.Environment)
 	result := &DolphinPushResult{DryRun: req.DryRun, Mode: mode, Script: script, Cycle: false, Schedules: []DolphinScheduleInfo{}, SchedulesRestored: []int64{}}
 
-	// 已绑定的更新请求可以省略 connection_id / project_code，改从绑定回填。
-	// Bound update requests may omit connection_id / project_code; fall back to the saved binding.
 	if req.ConnectionID == 0 && binding != nil {
 		req.ConnectionID = binding.ConnectionID
 	}
@@ -285,9 +267,6 @@ func (s *Service) PushDolphin(ctx context.Context, actor executionapp.Actor, tas
 		return nil, fmt.Errorf("%w: project_code is required", ErrDolphinPushInvalid)
 	}
 
-	// 沿用 STX cron 只对新建工作流生效：已有工作流的定时是工作流级别的，覆盖会改变其他节点的运行时间。
-	// Carrying over the STX cron only applies to new workflows: an existing workflow's schedule is workflow-wide and
-	// overwriting it would change when every other node runs.
 	if req.UseBuiltinSchedule && mode != "new" {
 		result.Warning = joinWarning(result.Warning, locale.Pick(ctx, "use_builtin_schedule 仅对新建工作流生效；已有工作流沿用其自身定时，STX 内置定时将关闭", "use_builtin_schedule only applies to new workflows; an existing workflow keeps its own schedule and the STX built-in schedule is turned off"))
 	}
@@ -306,8 +285,6 @@ func (s *Service) PushDolphin(ctx context.Context, actor executionapp.Actor, tas
 	}
 }
 
-// UnbindDolphin 只删除 STX 侧绑定，不改 Dolphin 节点，也不吊销管理员签发的登录令牌。
-// UnbindDolphin removes the STX binding without changing Dolphin nodes or revoking admin-issued login tokens.
 func (s *Service) UnbindDolphin(ctx context.Context, actor executionapp.Actor, taskID uint) error {
 	task, err := s.GetTaskForActor(ctx, actor, taskID)
 	if err != nil {
@@ -349,11 +326,9 @@ func (s *Service) pushNewWorkflow(ctx context.Context, actor executionapp.Actor,
 		ExecutionType: "PARALLEL",
 		TenantCode:    "default",
 		GlobalParams:  "[]",
-		// 3.2+ 画布坐标是 [{taskCode,x,y}]，不能再写旧版 {"code":{"x","y"}}。
-		// 3.2+ canvas coordinates are [{taskCode,x,y}], not the legacy {"code":{"x","y"}} map.
-		Locations: fmt.Sprintf(`[{"taskCode":%d,"x":240,"y":160}]`, shell.Code),
-		Tasks:     []json.RawMessage{marshalRaw(shell)},
-		Relations: []json.RawMessage{marshalRaw(startRelation(shell))},
+		Locations:     fmt.Sprintf(`[{"taskCode":%d,"x":240,"y":160}]`, shell.Code),
+		Tasks:         []json.RawMessage{marshalRaw(shell)},
+		Relations:     []json.RawMessage{marshalRaw(startRelation(shell))},
 	}
 	created, err := client.CreateDefinition(ctx, projectCode, graph)
 	if err != nil {
@@ -604,12 +579,6 @@ func (s *Service) pushUpdateNode(ctx context.Context, actor executionapp.Actor, 
 	return result, nil
 }
 
-// readSchedulesForPush 在改动已有工作流之前读取其定时并写入结果。工作流在线时下线会连带下线定时，必须先记下谁原本在线，
-// 读不到就中止推送（不下线、不改图），避免事后无法恢复或把暂停的定时误开；工作流本就下线或只是预览时只记警告。
-// readSchedulesForPush reads an existing workflow's schedules into the result before anything is changed. Offlining
-// an online workflow also offlines its schedules, so which ones were online must be known first; when they cannot be
-// read the push aborts (no offline, no graph change) rather than being unable to restore them or re-enabling paused
-// ones. For workflows already offline, or a dry run, a read failure is only a warning.
 func readSchedulesForPush(ctx context.Context, client *DolphinClient, projectCode, workflowCode int64, wasOnline, dryRun bool, result *DolphinPushResult) ([]DolphinScheduleInfo, error) {
 	schedules, err := client.ListSchedules(ctx, projectCode, workflowCode)
 	if err != nil {
@@ -623,8 +592,6 @@ func readSchedulesForPush(ctx context.Context, client *DolphinClient, projectCod
 	return schedules, nil
 }
 
-// onlineScheduleIDs 返回处于在线状态的定时 ID。
-// onlineScheduleIDs returns the IDs of schedules that are online.
 func onlineScheduleIDs(schedules []DolphinScheduleInfo) []int64 {
 	ids := make([]int64, 0, len(schedules))
 	for _, item := range schedules {
@@ -635,11 +602,6 @@ func onlineScheduleIDs(schedules []DolphinScheduleInfo) []int64 {
 	return ids
 }
 
-// restoreOnlineSchedules 在工作流重新上线后，只把推送前在线的定时恢复在线（Dolphin 下线工作流时会连带下线定时）；
-// 推送前已暂停的定时保持暂停。返回推送后确认在线的原在线定时 ID。
-// restoreOnlineSchedules brings back online only the schedules that were online before the push, after the
-// workflow is re-onlined (Dolphin offlines schedules together with their workflow); schedules paused before the push
-// stay paused. Returns the previously online schedule IDs confirmed online afterwards.
 func restoreOnlineSchedules(ctx context.Context, client *DolphinClient, projectCode, workflowCode int64, wasOnline []int64) ([]int64, error) {
 	restored := make([]int64, 0, len(wasOnline))
 	if len(wasOnline) == 0 {
@@ -667,8 +629,6 @@ func restoreOnlineSchedules(ctx context.Context, client *DolphinClient, projectC
 	return restored, nil
 }
 
-// requirePublishedVersionForPush 推送必须绑到已发布版本：未发布拒绝；同一版本不能再更新。
-// requirePublishedVersionForPush binds push to a published version: unpublished tasks are rejected; the same version cannot be pushed again.
 func requirePublishedVersionForPush(task *Task, binding *TaskSchedulerBinding) error {
 	if task == nil || task.CurrentVersion <= 0 {
 		return ErrTaskNotPublished
@@ -682,8 +642,6 @@ func requirePublishedVersionForPush(task *Task, binding *TaskSchedulerBinding) e
 	return nil
 }
 
-// saveBindingAfterPush 写入绑定，并用探测到的 API 族生成控制台链接。
-// saveBindingAfterPush stores the binding and builds the console URL from the probed API family.
 func (s *Service) saveBindingAfterPush(ctx context.Context, taskID uint, conn *SchedulerConnection, projectCode, workflowCode, taskCode int64, workflowName string, pushedBy uint, apiStyle string, taskVersion int) (*TaskSchedulerBinding, error) {
 	now := time.Now()
 	item := &TaskSchedulerBinding{
@@ -716,7 +674,12 @@ func (s *Service) dolphinClient(ctx context.Context, connectionID uint) (*Dolphi
 	if strings.TrimSpace(conn.Token) == "" || strings.TrimSpace(conn.BaseURL) == "" {
 		return nil, nil, ErrSchedulerConnectionInvalid
 	}
-	client := newDolphinClient(conn, s.dolphinHTTPClient)
+	clientConn := *conn
+	clientConn.Token, err = secretbox.Decrypt(conn.Token)
+	if err != nil {
+		return nil, nil, err
+	}
+	client := newDolphinClient(&clientConn, s.dolphinHTTPClient)
 	if s.dolphinHTTPClient != nil {
 		client.httpClient = s.dolphinHTTPClient
 	}
@@ -901,10 +864,6 @@ func wrapOfflineWarning(warning string, err error) error {
 	return fmt.Errorf("%s: %w", warning, err)
 }
 
-// offlineAndReloadGraph 先 OFFLINE 再 GET，但整图正文以下线前副本回写。
-// 3.2 下线后 GET 可能清空 locations 或丢掉兄弟节点；PUT 会整图覆盖，绝不能用残缺结果去保存。
-// offlineAndReloadGraph takes the workflow OFFLINE then GETs it, but writes back the pre-OFFLINE graph body.
-// A 3.2 GET after OFFLINE may empty locations or drop siblings; PUT replaces the whole graph, so a partial result must not be saved.
 func offlineAndReloadGraph(ctx context.Context, client *DolphinClient, projectCode int64, graph *dolphinGraph, expectedVersion int) (*dolphinGraph, string, error) {
 	saved := snapshotDolphinGraph(graph)
 	if err := client.Release(ctx, projectCode, graph.Code, dolphinReleaseOffline); err != nil {

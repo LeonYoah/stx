@@ -154,7 +154,7 @@ func TestK8sPrecheck_SingleNamespaceMinimalRBAC(t *testing.T) {
 
 func TestK8sPrecheck_ZeroSecretsAndZeroProxy_InClusterAndCredentialChecks(t *testing.T) {
 	secretbox.SetSecret("test-precheck-secret")
-	t.Cleanup(func() { secretbox.SetSecret("") })
+	t.Cleanup(func() { secretbox.SetSecret("test-session-secret") })
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
 	require.NoError(t, db.AutoMigrate(&Cluster{}, &ClusterNode{}, &installerapp.ContainerRegistry{}))

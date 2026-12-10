@@ -33,16 +33,10 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"github.com/LeonYoah/stx/internal/utils/secretbox"
 )
 
-// 期望值由独立实现计算后硬编码（python hmac/base64 与 openssl dgst -hmac 结果一致）：
-//
-//	python3 -c "import hmac,hashlib,base64;s='SECfakeDingSecret123';ts=1793245483000;\
-//	  print(base64.b64encode(hmac.new(s.encode(),f'{ts}\n{s}'.encode(),hashlib.sha256).digest()).decode())"
-//	printf '1793245483000\nSECfakeDingSecret123' | openssl dgst -sha256 -hmac 'SECfakeDingSecret123' -binary | base64
-//	printf '' | openssl dgst -sha256 -hmac "$(printf '1793245483\nfakeFeishuSecret')" -binary | base64
-//
-// Expected values were computed with independent implementations (python hmac/base64 and openssl dgst -hmac agree).
 const (
 	dingTalkVectorSecret    = "SECfakeDingSecret123"
 	dingTalkVectorTimestamp = int64(1793245483000)
@@ -72,8 +66,6 @@ func TestSignFeishu_KnownVector(t *testing.T) {
 	}
 }
 
-// imCapture 是一个按路径返回固定响应的假 IM 平台，记录收到的请求。
-// imCapture is a fake IM platform that replies with a fixed body and records requests.
 type imCapture struct {
 	mu       gosync.Mutex
 	queries  []url.Values
@@ -264,6 +256,20 @@ func TestNotificationChannelDTO_RedactsSecretsAndUpdateKeepsThem(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var rawDing NotificationChannel
+	if err := repo.db.WithContext(ctx).Select("id", "secret").First(&rawDing, ding.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(rawDing.Secret, secretbox.EncryptedPrefix) {
+		t.Fatalf("new dingtalk secret was not encrypted at rest: %q", rawDing.Secret)
+	}
+	var rawMail NotificationChannel
+	if err := repo.db.WithContext(ctx).Select("id", "config_json").First(&rawMail, email.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(rawMail.ConfigJSON, secretbox.EncryptedPrefix) || strings.Contains(rawMail.ConfigJSON, "FAKE-SMTP-PASSWORD") {
+		t.Fatalf("new email password was not encrypted at rest: %s", rawMail.ConfigJSON)
+	}
 
 	list, err := service.ListNotificationChannels(ctx)
 	if err != nil {
@@ -291,15 +297,11 @@ func TestNotificationChannelDTO_RedactsSecretsAndUpdateKeepsThem(t *testing.T) {
 		t.Fatalf("unexpected masked email config: %+v", listedMail.Config.Email)
 	}
 
-	// 原样传回脱敏值：真实值保持不变。
-	// Sending the masked values back keeps the real values.
 	if _, err := service.UpdateNotificationChannel(ctx, ding.ID, &UpsertNotificationChannelRequest{
 		Name: "ding-renamed", Type: NotificationChannelTypeDingTalk, Enabled: &enabled, Endpoint: listedDing.Endpoint, Secret: listedDing.Secret,
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// 空密钥同样表示保持不变。
-	// An empty secret also means keep unchanged.
 	if _, err := service.UpdateNotificationChannel(ctx, feishu.ID, &UpsertNotificationChannelRequest{
 		Name: "feishu", Type: NotificationChannelTypeFeishu, Enabled: &enabled, Endpoint: "https://open.feishu.cn/open-apis/bot/v2/hook/******", Secret: "",
 	}); err != nil {
@@ -323,8 +325,6 @@ func TestNotificationChannelDTO_RedactsSecretsAndUpdateKeepsThem(t *testing.T) {
 		t.Fatalf("masked update must keep the SMTP password, got %q", cfg.Email.Password)
 	}
 
-	// 新值照常覆盖；改了地址却还带着占位符要报错。
-	// New values overwrite as usual; an edited address still holding the placeholder is rejected.
 	if _, err := service.UpdateNotificationChannel(ctx, ding.ID, &UpsertNotificationChannelRequest{
 		Name: "ding", Type: NotificationChannelTypeDingTalk, Enabled: &enabled, Endpoint: "https://oapi.dingtalk.com/robot/send?access_token=NEW", Secret: "SECnew",
 	}); err != nil {
@@ -397,8 +397,6 @@ func TestSendNotification_RedactsTokenInErrors(t *testing.T) {
 		t.Fatalf("delivery records leak token: %s", storedRaw)
 	}
 
-	// 历史记录（修复前写入的明文 URL）在返回时也会脱敏。
-	// Historical records (plain URLs written before the fix) are redacted on read as well.
 	legacy := toNotificationDeliveryDTO(&NotificationDelivery{LastError: `Post "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=FAKE-WECOM-KEY": EOF`})
 	if strings.Contains(legacy.LastError, "FAKE-WECOM-KEY") {
 		t.Fatalf("legacy last_error must be redacted on read: %s", legacy.LastError)
@@ -422,7 +420,7 @@ func TestRedactEndpointURL(t *testing.T) {
 }
 
 func TestTruncateUTF8Bytes_MultiByteSafe(t *testing.T) {
-	value := strings.Repeat("告警", 10) // 60 bytes
+	value := strings.Repeat("告警", 10)
 	for limit := 1; limit <= 61; limit++ {
 		got := truncateUTF8Bytes(value, limit, "…")
 		if len(got) > limit || !utf8.ValidString(got) {
@@ -437,8 +435,6 @@ func TestTruncateUTF8Bytes_MultiByteSafe(t *testing.T) {
 func TestSendNotification_WeComTruncatesTo2048Bytes(t *testing.T) {
 	capture := newIMCapture(t, `{"errcode":0,"errmsg":"ok"}`)
 	channel := &NotificationChannel{Type: NotificationChannelTypeWeCom, Endpoint: capture.server.URL + "/cgi-bin/webhook/send?key=k"}
-	// 复现实测：同步告警 + 500 字中文错误摘要，正文 2194 字节。
-	// Reproduce the measurement: a sync alert with a 500-character Chinese error summary, 2194 bytes of text.
 	text := "[STX][告警][严重] 任务 mysql-cdc-schema-demo · 作业运行失败\n错误摘要：" + strings.Repeat("连接数据库失败。", 90)
 	if len(text) <= weComTextContentMaxBytes {
 		t.Fatalf("fixture must exceed the limit, got %d bytes", len(text))
@@ -463,8 +459,6 @@ func TestSendNotification_WeComTruncatesTo2048Bytes(t *testing.T) {
 func TestSendNotification_FeishuBodyFits20KB(t *testing.T) {
 	capture := newIMCapture(t, `{"code":0,"msg":"success"}`)
 	channel := &NotificationChannel{Type: NotificationChannelTypeFeishu, Endpoint: capture.server.URL + "/open-apis/bot/v2/hook/x", Secret: feishuVectorSecret}
-	// 换行和 <> 会被 JSON 转义放大，中文是 3 字节。
-	// Newlines and <> are inflated by JSON escaping and Chinese is 3 bytes.
 	text := strings.Repeat("超长描述<ABC>\n", 3000)
 	if _, err := sendNotification(context.Background(), channel, textPayload(channel.Type, text)); err != nil {
 		t.Fatal(err)
@@ -509,8 +503,6 @@ func TestRemoteAndLocalAlertLongFieldsAreTruncated(t *testing.T) {
 	}
 }
 
-// silentSMTPServer 只接受 TCP 连接，从不发送 greeting。
-// silentSMTPServer accepts TCP connections and never sends a greeting.
 func silentSMTPServer(t *testing.T) (string, func()) {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -565,8 +557,6 @@ func TestSendEmailNotification_SilentServerTimesOut(t *testing.T) {
 		t.Fatalf("send must return within the timeout, took %s", elapsed)
 	}
 
-	// ctx 先到期时以 ctx 为准。
-	// A ctx deadline that comes first wins.
 	smtpIOTimeout = 30 * time.Second
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()

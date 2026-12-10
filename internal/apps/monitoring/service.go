@@ -817,6 +817,9 @@ func (s *Service) CreateNotificationChannel(ctx context.Context, req *UpsertNoti
 		return nil, newInvalidNotificationChannelError("%s", err.Error())
 	}
 
+	if err := encryptNotificationChannelForStorage(channel); err != nil {
+		return nil, err
+	}
 	if err := s.repo.CreateNotificationChannel(ctx, channel); err != nil {
 		return nil, err
 	}
@@ -852,6 +855,9 @@ func (s *Service) UpdateNotificationChannel(ctx context.Context, id uint, req *U
 	channel.Endpoint = nextChannel.Endpoint
 	channel.Secret = nextChannel.Secret
 
+	if err := encryptNotificationChannelForStorage(channel); err != nil {
+		return nil, err
+	}
 	if err := s.repo.SaveNotificationChannel(ctx, channel); err != nil {
 		return nil, err
 	}

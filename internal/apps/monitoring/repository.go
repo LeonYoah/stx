@@ -264,12 +264,20 @@ func (r *Repository) ListNotificationChannels(ctx context.Context) ([]*Notificat
 		Find(&channels).Error; err != nil {
 		return nil, err
 	}
+	for _, channel := range channels {
+		if err := decryptNotificationChannelSecrets(channel); err != nil {
+			return nil, err
+		}
+	}
 	return channels, nil
 }
 
 func (r *Repository) GetNotificationChannelByID(ctx context.Context, id uint) (*NotificationChannel, error) {
 	var channel NotificationChannel
 	if err := r.db.WithContext(ctx).First(&channel, id).Error; err != nil {
+		return nil, err
+	}
+	if err := decryptNotificationChannelSecrets(&channel); err != nil {
 		return nil, err
 	}
 	return &channel, nil

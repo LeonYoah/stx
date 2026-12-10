@@ -49,6 +49,7 @@ import (
 	"github.com/LeonYoah/stx/internal/pkg/syncalert"
 	"github.com/LeonYoah/stx/internal/pkg/timex"
 	"github.com/LeonYoah/stx/internal/seatunnel"
+	"github.com/LeonYoah/stx/internal/utils/secretbox"
 	"go.uber.org/zap"
 )
 
@@ -308,9 +309,16 @@ func (s *Service) CreateGlobalVariable(ctx context.Context, req *CreateGlobalVar
 		return nil, err
 	}
 	valueType := normalizeGlobalVariableType(req.ValueType)
+	value := req.Value
+	if valueType == GlobalVariableTypeSecret {
+		value, err = secretbox.Encrypt(value)
+		if err != nil {
+			return nil, err
+		}
+	}
 	item := &GlobalVariable{
 		Key:         key,
-		Value:       req.Value,
+		Value:       value,
 		ValueType:   valueType,
 		Description: strings.TrimSpace(req.Description),
 		CreatedBy:   createdBy,
@@ -345,12 +353,22 @@ func (s *Service) UpdateGlobalVariable(ctx context.Context, id uint, req *Update
 	if req.ValueType != "" {
 		item.ValueType = normalizeGlobalVariableType(req.ValueType)
 	}
+	previousPlain, err := secretbox.Decrypt(item.Value)
+	if err != nil {
+		return nil, err
+	}
+	trimmed := strings.TrimSpace(req.Value)
 	if item.ValueType == GlobalVariableTypeSecret {
-		trimmed := strings.TrimSpace(req.Value)
-
+		plain := previousPlain
 		if trimmed != "" && trimmed != "******" {
-			item.Value = req.Value
+			plain = req.Value
 		}
+		item.Value, err = secretbox.Encrypt(plain)
+		if err != nil {
+			return nil, err
+		}
+	} else if trimmed == "******" {
+		item.Value = previousPlain
 	} else {
 		item.Value = req.Value
 	}
@@ -3451,9 +3469,18 @@ func (s *Service) resolveTaskVariables(ctx context.Context, task *Task, runtime 
 		return nil, err
 	}
 	for _, item := range items {
-		if item != nil && strings.TrimSpace(item.Key) != "" {
-			result[strings.TrimSpace(item.Key)] = item.Value
+		if item == nil || strings.TrimSpace(item.Key) == "" {
+			continue
 		}
+		value := item.Value
+		if item.ValueType == GlobalVariableTypeSecret {
+			decrypted, err := secretbox.Decrypt(value)
+			if err != nil {
+				return nil, err
+			}
+			value = decrypted
+		}
+		result[strings.TrimSpace(item.Key)] = value
 	}
 	for key, value := range extractDefinitionVariables(task.Definition, "custom_variables") {
 		result[key] = value

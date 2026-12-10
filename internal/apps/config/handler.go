@@ -22,6 +22,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/LeonYoah/stx/internal/apps/audit"
 	"github.com/LeonYoah/stx/internal/apps/auth"
 	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
 	"github.com/LeonYoah/stx/internal/pkg/httpx"
@@ -63,7 +64,7 @@ func (h *Handler) GetClusterConfigs(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, Response{ErrorMsg: "", Data: configs})
+	c.JSON(http.StatusOK, Response{ErrorMsg: "", Data: sanitizeConfigInfosForResponse(configs)})
 }
 
 // @Summary 获取配置详情
@@ -89,7 +90,7 @@ func (h *Handler) GetConfig(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, Response{ErrorMsg: "", Data: config})
+	c.JSON(http.StatusOK, Response{ErrorMsg: "", Data: sanitizeConfigInfoForResponse(config)})
 }
 
 // @Summary 规范化配置内容
@@ -117,7 +118,7 @@ func (h *Handler) NormalizeConfig(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, Response{ErrorMsg: "", Data: map[string]string{"content": content}})
+	c.JSON(http.StatusOK, Response{ErrorMsg: "", Data: map[string]string{"content": audit.RedactYAML(content)}})
 }
 
 // @Summary 更新配置
@@ -174,7 +175,7 @@ func (h *Handler) UpdateConfig(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, Response{ErrorMsg: "", Data: config})
+	c.JSON(http.StatusOK, Response{ErrorMsg: "", Data: sanitizeConfigInfoForResponse(config)})
 }
 
 // @Summary 获取配置版本历史
@@ -196,7 +197,7 @@ func (h *Handler) GetConfigVersions(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, Response{ErrorMsg: "", Data: versions})
+	c.JSON(http.StatusOK, Response{ErrorMsg: "", Data: sanitizeConfigVersionsForResponse(versions)})
 }
 
 // @Summary 回滚配置
@@ -257,7 +258,7 @@ func (h *Handler) RollbackConfig(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, Response{ErrorMsg: "", Data: config})
+	c.JSON(http.StatusOK, Response{ErrorMsg: "", Data: sanitizeConfigInfoForResponse(config)})
 }
 
 // @Summary 推广配置到集群
@@ -383,7 +384,7 @@ func (h *Handler) SyncFromTemplate(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, Response{ErrorMsg: "", Data: config})
+	c.JSON(http.StatusOK, Response{ErrorMsg: "", Data: sanitizeConfigInfoForResponse(config)})
 }
 
 type InitClusterConfigsRequest struct {

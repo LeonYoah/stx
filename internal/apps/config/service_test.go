@@ -19,9 +19,13 @@ package config
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
+	"github.com/LeonYoah/stx/internal/apps/audit"
+	stxdb "github.com/LeonYoah/stx/internal/db"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 )
@@ -335,9 +339,6 @@ func TestUpdateNodeConfigSyncsJobLogModeMetadata(t *testing.T) {
 	}
 }
 
-// TestGetByClusterK8sEntriesAreTemplate 验证 K8s ConfigMap 合成条目带模板契约标志。
-// TestGetByClusterK8sEntriesAreTemplate verifies synthesized K8s ConfigMap entries carry
-// the template contract flags.
 func TestGetByClusterK8sEntriesAreTemplate(t *testing.T) {
 	svc := &Service{
 		k8sConfigMapSource: fakeK8sConfigMapSource{
@@ -388,4 +389,165 @@ func (f fakeK8sConfigMapSource) WriteK8sConfigMapFileByID(_ context.Context, _ u
 	}
 	f.files[fileName] = content
 	return nil
+}
+
+func TestUpdateConfigRestoresMaskedSecretsBeforeValidationAndSave(t *testing.T) {
+	service, db, _, _ := newConfigTestService(t)
+	ctx := context.Background()
+	hostID := uint(31)
+	config := &Config{
+		ClusterID:  12,
+		HostID:     &hostID,
+		ConfigType: ConfigTypeSeatunnel,
+		FilePath:   GetConfigFilePath(ConfigTypeSeatunnel),
+		Content: `seatunnel:
+  engine:
+    http:
+      enable-http: true
+      port: 8080
+    checkpoint:
+      storage:
+        plugin-config:
+          fs.s3a.secret.key: old-secret
+`,
+		Version:   1,
+		UpdatedBy: 1,
+	}
+	if err := db.WithContext(ctx).Create(config).Error; err != nil {
+		t.Fatalf("failed to create config: %v", err)
+	}
+
+	_, err := service.Update(ctx, config.ID, &UpdateConfigRequest{Content: `seatunnel:
+  engine:
+    http:
+      enable-http: true
+      port: 18082
+    checkpoint:
+      storage:
+        plugin-config:
+          fs.s3a.secret.key: "******"
+`}, 2)
+	if err != nil {
+		t.Fatalf("Update returned error: %v", err)
+	}
+	var stored Config
+	if err := db.WithContext(ctx).First(&stored, config.ID).Error; err != nil {
+		t.Fatalf("failed to reload config: %v", err)
+	}
+	if !strings.Contains(stored.Content.String(), "fs.s3a.secret.key: old-secret") || strings.Contains(stored.Content.String(), "******") {
+		t.Fatalf("masked secret was not restored in stored content:\n%s", stored.Content.String())
+	}
+	if !strings.Contains(stored.Content.String(), "port: 18082") {
+		t.Fatalf("non-secret update missing in stored content:\n%s", stored.Content.String())
+	}
+}
+
+func TestUpdateConfigRejectsUnrestorableMaskedSecret(t *testing.T) {
+	service, db, _, _ := newConfigTestService(t)
+	ctx := context.Background()
+	config := &Config{
+		ClusterID:  12,
+		ConfigType: ConfigTypeSeatunnel,
+		FilePath:   GetConfigFilePath(ConfigTypeSeatunnel),
+		Content: `seatunnel:
+  engine:
+    http:
+      enable-http: true
+`,
+		Version:   1,
+		UpdatedBy: 1,
+	}
+	if err := db.WithContext(ctx).Create(config).Error; err != nil {
+		t.Fatalf("failed to create config: %v", err)
+	}
+	_, err := service.Update(ctx, config.ID, &UpdateConfigRequest{Content: `seatunnel:
+  engine:
+    checkpoint:
+      storage:
+        plugin-config:
+          fs.s3a.secret.key: "******"
+`}, 2)
+	var validationErr *ValidationError
+	if !errors.As(err, &validationErr) {
+		t.Fatalf("expected ValidationError, got %v", err)
+	}
+}
+
+func TestSanitizeConfigInfoForResponseMasksWithoutMutatingSource(t *testing.T) {
+	source := &ConfigInfo{
+		Content:        "seatunnel:\n  engine:\n    password: plain-secret\n",
+		PendingContent: "password=pending-secret\n",
+	}
+	sanitized := sanitizeConfigInfoForResponse(source)
+	if strings.Contains(sanitized.Content, "plain-secret") || strings.Contains(sanitized.PendingContent, "pending-secret") {
+		t.Fatalf("sanitized response still contains secrets: %+v", sanitized)
+	}
+	if !strings.Contains(source.Content, "plain-secret") || !strings.Contains(source.PendingContent, "pending-secret") {
+		t.Fatalf("source config was mutated: %+v", source)
+	}
+}
+
+func TestUpdateConfigRestoresMaskedSecretsFromPendingBaselineFirst(t *testing.T) {
+	service, db, _, _ := newConfigTestService(t)
+	ctx := context.Background()
+	config := &Config{
+		ClusterID:  13,
+		ConfigType: ConfigTypeSeatunnel,
+		FilePath:   GetConfigFilePath(ConfigTypeSeatunnel),
+		Content: `seatunnel:
+  engine:
+    password: content-secret
+`,
+		PendingContent: `seatunnel:
+  engine:
+    password: pending-secret
+`,
+		Version:   1,
+		UpdatedBy: 1,
+	}
+	if err := db.WithContext(ctx).Create(config).Error; err != nil {
+		t.Fatalf("failed to create config: %v", err)
+	}
+	_, err := service.Update(ctx, config.ID, &UpdateConfigRequest{Content: "seatunnel:\n  engine:\n    password: \"******\"\n"}, 2)
+	if err != nil {
+		t.Fatalf("Update returned error: %v", err)
+	}
+	var stored Config
+	if err := db.WithContext(ctx).First(&stored, config.ID).Error; err != nil {
+		t.Fatalf("failed to reload config: %v", err)
+	}
+	if !strings.Contains(stored.Content.String(), "password: pending-secret") {
+		t.Fatalf("expected pending content baseline to win, got:\n%s", stored.Content.String())
+	}
+}
+
+func TestUpdateConfigUnchangedMaskedRoundTripDoesNotCreateVersion(t *testing.T) {
+	service, db, _, _ := newConfigTestService(t)
+	ctx := context.Background()
+	original := "seatunnel:\n  engine:\n    password: old-secret # keep\n"
+	config := &Config{
+		ClusterID:  14,
+		ConfigType: ConfigTypeSeatunnel,
+		FilePath:   GetConfigFilePath(ConfigTypeSeatunnel),
+		Content:    stxdb.ScriptText(original),
+		Version:    1,
+		UpdatedBy:  1,
+	}
+	if err := db.WithContext(ctx).Create(config).Error; err != nil {
+		t.Fatalf("failed to create config: %v", err)
+	}
+	updated, err := service.Update(ctx, config.ID, &UpdateConfigRequest{Content: audit.RedactYAML(original)}, 2)
+	if err != nil {
+		t.Fatalf("Update returned error: %v", err)
+	}
+	if updated.Version != 1 {
+		t.Fatalf("expected unchanged masked round trip to keep version 1, got %d", updated.Version)
+	}
+	var stored Config
+	if err := db.WithContext(ctx).First(&stored, config.ID).Error; err != nil {
+		t.Fatalf("failed to reload config: %v", err)
+	}
+	if stored.Content.String() != original {
+		t.Fatalf("expected original config to remain exact, got %q", stored.Content.String())
+	}
 }

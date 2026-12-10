@@ -110,6 +110,12 @@ jobs:
       - name: Runtime storage cross-layer contract
         run: python3 scripts/check_runtime_storage_contract.py
 
+      - name: Secret DTO policy unit tests
+        run: python3 -m unittest scripts/check_secret_dto_policy_test.py
+
+      - name: Secret DTO policy gate
+        run: python3 scripts/check_secret_dto_policy.py
+
       - name: Logging policy unit tests
         run: python3 -m unittest scripts/check_logging_policy_test.py
 

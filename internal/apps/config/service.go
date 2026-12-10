@@ -26,6 +26,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/LeonYoah/stx/internal/apps/audit"
 	"github.com/LeonYoah/stx/internal/db"
 	"github.com/LeonYoah/stx/internal/logger"
 	"github.com/LeonYoah/stx/internal/pkg/locale"
@@ -221,6 +222,24 @@ func (s *Service) Update(ctx context.Context, id uint, req *UpdateConfigRequest,
 	if err != nil {
 		return nil, err
 	}
+
+	baseline := config.Content.String()
+	if strings.TrimSpace(config.PendingContent.String()) != "" {
+		baseline = config.PendingContent.String()
+	}
+	restoredContent, err := audit.RestoreMaskedYAML(baseline, req.Content)
+	if err != nil {
+		if errors.Is(err, audit.ErrMaskedSecretCannotBeRestored) {
+			return nil, &ValidationError{
+				ConfigType: config.ConfigType,
+				Message: locale.Pick(ctx,
+					"配置中的掩码密钥无法按已保存配置还原，请显式填写新密钥",
+					"masked secrets in the configuration cannot be restored from the saved configuration; provide the new secret explicitly"),
+			}
+		}
+		return nil, err
+	}
+	req.Content = restoredContent
 
 	if err := validateConfigContent(config.ConfigType, req.Content); err != nil {
 		return nil, err

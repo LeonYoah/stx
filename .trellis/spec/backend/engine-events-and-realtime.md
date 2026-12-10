@@ -200,5 +200,5 @@ CLI：`stx sync job timeseries <id> [--range 1h] [--start <RFC3339|unix>] [--end
 - 正确：前端「作业全程」传 `start=started_at&end=finished_at`；运行中只传 `start`，让后端取 now。
 
 ## 已知限制
-- token 明文会出现在 seatunnel.yaml 里，而 config 接口返回配置正文时不做脱敏（这是已有行为，checkpoint 密钥也一样）。影响有限：这个 token 只能往该集群的接收接口发事件，伪造的状态事件只会触发一次从引擎拉真实状态。
+- token 明文仍会写入引擎节点的 seatunnel.yaml；config 与 K8s ConfigMap 接口返回配置正文时统一脱敏，客户端回传 `******` 时服务端按已保存配置恢复原值。影响有限：这个 token 只能往该集群的接收接口发事件，伪造的状态事件只会触发一次从引擎拉真实状态。
 - `STAIN_TRACE` 和 `JOB_STATUS` 共用一个容量 2000 的 ringbuffer。打开 stain trace 前要压低采样率，否则状态事件会被挤掉。

@@ -21,6 +21,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+
+	"github.com/LeonYoah/stx/internal/utils/secretbox"
 )
 
 func normalizeNotificationChannelConfig(channelType NotificationChannelType, config *NotificationChannelConfig) (*NotificationChannelConfig, error) {
@@ -65,7 +67,73 @@ func unmarshalNotificationChannelConfig(channelType NotificationChannelType, raw
 	if config.Email == nil {
 		return nil
 	}
-	return &NotificationChannelConfig{Email: config.Email.Normalize()}
+	normalized := config.Email.Normalize()
+	_ = decryptNotificationEmailPassword(normalized)
+	return &NotificationChannelConfig{Email: normalized}
+}
+
+func encryptNotificationChannelForStorage(channel *NotificationChannel) error {
+	if channel == nil {
+		return nil
+	}
+	if strings.TrimSpace(channel.Secret) != "" {
+		encrypted, err := secretbox.Encrypt(channel.Secret)
+		if err != nil {
+			return err
+		}
+		channel.Secret = encrypted
+	}
+	config := unmarshalNotificationChannelConfig(channel.Type, channel.ConfigJSON)
+	if config == nil || config.Email == nil || strings.TrimSpace(config.Email.Password) == "" {
+		return nil
+	}
+	encrypted, err := secretbox.Encrypt(config.Email.Password)
+	if err != nil {
+		return err
+	}
+	config.Email.Password = encrypted
+	payload, err := json.Marshal(config)
+	if err != nil {
+		return err
+	}
+	channel.ConfigJSON = string(payload)
+	return nil
+}
+
+func decryptNotificationEmailPassword(email *NotificationChannelEmailConfig) error {
+	if email == nil {
+		return nil
+	}
+	decrypted, err := secretbox.Decrypt(email.Password)
+	if err != nil {
+		return err
+	}
+	email.Password = decrypted
+	return nil
+}
+
+func decryptNotificationChannelSecrets(channel *NotificationChannel) error {
+	if channel == nil {
+		return nil
+	}
+	decrypted, err := secretbox.Decrypt(channel.Secret)
+	if err != nil {
+		return err
+	}
+	channel.Secret = decrypted
+	config := unmarshalNotificationChannelConfig(channel.Type, channel.ConfigJSON)
+	if config == nil {
+		return nil
+	}
+	if err := decryptNotificationEmailPassword(config.Email); err != nil {
+		return err
+	}
+	payload, err := json.Marshal(config)
+	if err != nil {
+		return err
+	}
+	channel.ConfigJSON = string(payload)
+	return nil
 }
 
 func deriveNotificationChannelEndpoint(channelType NotificationChannelType, endpoint string, config *NotificationChannelConfig) string {

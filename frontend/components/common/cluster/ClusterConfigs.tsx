@@ -638,9 +638,12 @@ export function ClusterConfigs({
     });
   }, [nodeConfigs, nodeFilter, nodeSearch]);
 
+  const editBaseline = editingConfig
+    ? editingConfig.pending_content || editingConfig.content
+    : '';
   const editDirty = Boolean(
     editingConfig &&
-      (editContent !== editingConfig.content || editComment.trim().length > 0),
+      (editContent !== editBaseline || editComment.trim().length > 0),
   );
 
   const handleSelectFile = (type: string) => {

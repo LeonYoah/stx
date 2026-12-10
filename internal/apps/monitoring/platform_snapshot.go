@@ -526,7 +526,7 @@ func platformByHost(ctx context.Context, promQL string, at time.Time) map[uint]*
 
 const (
 	platformRecentSlowSQLLimit = 20
-	defaultDBSlowThresholdMs   = 200
+	defaultDBSlowThresholdMs   = 1000
 )
 
 func platformSlowThresholdMs() int {

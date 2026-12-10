@@ -300,7 +300,7 @@ func validateGlobalSecretVariableInput(ctx context.Context, value string) error 
 		return nil
 	}
 	if _, err := secretbox.Decrypt(value); err != nil {
-		return errors.New(locale.Pick(ctx,
+		return fmt.Errorf("%w: %s", ErrGlobalVariableValueInvalid, locale.Pick(ctx,
 			"密钥变量不能使用无法解密的密文格式",
 			"secret variables cannot use ciphertext that cannot be decrypted"))
 	}

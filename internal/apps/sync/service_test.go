@@ -2914,7 +2914,7 @@ func TestInvalidCiphertextGlobalVariableDoesNotBlockUnrelatedTasks(t *testing.T)
 		Key:       "ciphertext_password",
 		Value:     secretbox.EncryptedPrefix + "invalid",
 		ValueType: GlobalVariableTypeSecret,
-	}, 1); err == nil {
-		t.Fatalf("expected invalid ciphertext-shaped secret input to be rejected")
+	}, 1); !errors.Is(err, ErrGlobalVariableValueInvalid) {
+		t.Fatalf("expected ErrGlobalVariableValueInvalid, got %v", err)
 	}
 }

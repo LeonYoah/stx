@@ -3123,6 +3123,7 @@
     "smartRepairHint": "Fixes known nesting issues based on the official SeaTunnel template, only for YAML that already parses. If indentation or structure can't be inferred safely, it reports the error without rewriting.",
     "smartRepair": "Smart Repair",
     "smartRepairSuccess": "YAML has been normalized. Please review the result before saving.",
+    "smartRepairMaskedSecretSkipped": "The repair was not applied because newly entered secrets would have been replaced with masks. Save directly or restore the original masks and retry.",
     "smartRepairFailed": "Smart repair failed",
     "contentPlaceholder": "Config content...",
     "versionHistory": "Version History",

@@ -118,6 +118,10 @@ const CONFIG_TYPE_I18N_KEY: Record<string, string> = {
 
 const CONFIGMAP_KEY_RE = /^[A-Za-z0-9._-]+$/;
 
+function countMaskedSecrets(content: string): number {
+  return (content.match(/\*\*\*\*\*\*/g) ?? []).length;
+}
+
 function validateCustomConfigFileName(
   raw: string,
   existingFiles: string[],
@@ -857,6 +861,10 @@ export function ClusterConfigs({
         config_type: editingConfig.config_type,
         content: editContent,
       });
+      if (countMaskedSecrets(normalized) > countMaskedSecrets(editContent)) {
+        toast.warning(t('config.smartRepairMaskedSecretSkipped'));
+        return;
+      }
       setEditContent(normalized);
       toast.success(t('config.smartRepairSuccess'));
     } catch (err) {

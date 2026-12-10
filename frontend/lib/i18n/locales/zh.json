@@ -3123,6 +3123,7 @@
     "smartRepairHint": "按 SeaTunnel 官方模板结构修复已知层级问题，只处理可正常解析的 YAML；缩进或结构错误无法安全判断时只报错，不会改写。",
     "smartRepair": "智能修复",
     "smartRepairSuccess": "已完成 YAML 规范化，请检查结果后再保存。",
+    "smartRepairMaskedSecretSkipped": "检测到新输入的密钥会在修复结果中变成掩码，为避免丢失，本次未应用修复；请直接保存或保留原有掩码后重试。",
     "smartRepairFailed": "智能修复失败",
     "contentPlaceholder": "配置内容...",
     "versionHistory": "版本历史",

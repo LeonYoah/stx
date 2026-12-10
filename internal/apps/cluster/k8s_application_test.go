@@ -502,12 +502,13 @@ func TestK8sApplicationPrecheckRBACRejectionAndDegradation(t *testing.T) {
 			return cs
 		}
 
+		trueVal := true
 		svcDenied := setupK8sAppTestService(t, newSSARFake(false))
 		deniedRes, err := svcDenied.K8sApplicationPrecheck(ctx, &K8sAppPrecheckRequest{
 			HostID:               1,
 			Namespace:            "app-ns",
 			ServiceAccount:       "seatunnel-application",
-			ExposeMasterNodePort: true,
+			ExposeMasterNodePort: &trueVal,
 		})
 		if err != nil {
 			t.Fatalf("precheck with denied services:delete failed: %v", err)
@@ -525,7 +526,6 @@ func TestK8sApplicationPrecheckRBACRejectionAndDegradation(t *testing.T) {
 			t.Fatalf("expected rbac_rest_nodeport_cleanup error item mentioning services (delete), got %+v", deniedRes.Items)
 		}
 
-		trueVal := true
 		tplRes, err := svcDenied.CreateK8sApplicationTemplate(ctx, &K8sAppTemplateRequest{
 			Name:                 "tpl-expose-nodeport",
 			HostID:               1,
@@ -553,6 +553,21 @@ func TestK8sApplicationPrecheckRBACRejectionAndDegradation(t *testing.T) {
 		}
 
 		falseVal := false
+		explicitFalseOverride, err := svcDenied.K8sApplicationPrecheck(ctx, &K8sAppPrecheckRequest{
+			HostID:               1,
+			Name:                 "tpl-expose-nodeport",
+			Namespace:            "app-ns",
+			ServiceAccount:       "seatunnel-application",
+			ExposeMasterNodePort: &falseVal,
+			TemplateClusterID:    tplRes.Cluster.ID,
+		})
+		if err != nil {
+			t.Fatalf("edit precheck with explicit expose_master_node_port=false failed: %v", err)
+		}
+		if !explicitFalseOverride.Passed {
+			t.Fatalf("expected edit precheck Passed=true when own name matches template_cluster_id and expose_master_node_port explicitly disabled, got %+v", explicitFalseOverride)
+		}
+
 		tplOffRes, err := svcDenied.CreateK8sApplicationTemplate(ctx, &K8sAppTemplateRequest{
 			Name:                 "tpl-expose-nodeport-off",
 			HostID:               1,
@@ -579,12 +594,36 @@ func TestK8sApplicationPrecheckRBACRejectionAndDegradation(t *testing.T) {
 			t.Fatalf("expected precheck Passed=true when template explicitly disables expose_master_node_port, got %+v", offPrecheck)
 		}
 
+		renameConflict, err := svcDenied.K8sApplicationPrecheck(ctx, &K8sAppPrecheckRequest{
+			HostID:               1,
+			Name:                 "tpl-expose-nodeport-off",
+			Namespace:            "app-ns",
+			ServiceAccount:       "seatunnel-application",
+			ExposeMasterNodePort: &falseVal,
+			TemplateClusterID:    tplRes.Cluster.ID,
+		})
+		if err != nil {
+			t.Fatalf("edit precheck with conflicting template name failed: %v", err)
+		}
+		if renameConflict.Passed {
+			t.Fatalf("expected edit precheck Passed=false when renamed to another existing template, got %+v", renameConflict)
+		}
+		foundDupErr := false
+		for _, item := range renameConflict.Items {
+			if item.Name == "cluster_name" && !item.Passed && item.Level == "error" {
+				foundDupErr = true
+			}
+		}
+		if !foundDupErr {
+			t.Fatalf("expected cluster_name error item on conflicting rename, got %+v", renameConflict.Items)
+		}
+
 		svcAllowed := setupK8sAppTestService(t, newSSARFake(true))
 		allowedRes, err := svcAllowed.K8sApplicationPrecheck(ctx, &K8sAppPrecheckRequest{
 			HostID:               1,
 			Namespace:            "app-ns",
 			ServiceAccount:       "seatunnel-application",
-			ExposeMasterNodePort: true,
+			ExposeMasterNodePort: &trueVal,
 		})
 		if err != nil {
 			t.Fatalf("precheck with allowed services:delete failed: %v", err)

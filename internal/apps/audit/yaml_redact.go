@@ -72,6 +72,11 @@ func RestoreMaskedYAML(saved, incoming string) (string, error) {
 		if len(savedRoots) != len(incomingRoots) {
 			return "", fmt.Errorf("%w: document count", ErrMaskedSecretCannotBeRestored)
 		}
+		if len(incomingRoots) > 1 {
+			if err := validatePositionalYAMLChildren(savedRoots, incomingRoots, "document"); err != nil {
+				return "", err
+			}
+		}
 		restored := 0
 		for index, incomingRoot := range incomingRoots {
 			count, err := restoreYAMLNode(savedRoots[index], incomingRoot, "")
@@ -279,6 +284,13 @@ func restoreYAMLNode(saved, incoming *yaml.Node, path string) (int, error) {
 		return restoredCount, nil
 	}
 	if incoming.Kind == yaml.SequenceNode {
+		var savedChildren []*yaml.Node
+		if saved != nil && saved.Kind == yaml.SequenceNode {
+			savedChildren = saved.Content
+		}
+		if err := validatePositionalYAMLChildren(savedChildren, incoming.Content, path); err != nil {
+			return 0, err
+		}
 		restored := 0
 		for index, child := range incoming.Content {
 			var savedChild *yaml.Node
@@ -294,6 +306,92 @@ func restoreYAMLNode(saved, incoming *yaml.Node, path string) (int, error) {
 		return restored, nil
 	}
 	return 0, nil
+}
+
+func validatePositionalYAMLChildren(savedChildren, incomingChildren []*yaml.Node, path string) error {
+	hasMaskedValue := false
+	for _, child := range incomingChildren {
+		if containsMaskedYAMLValue(child) {
+			hasMaskedValue = true
+			break
+		}
+	}
+	if !hasMaskedValue {
+		return nil
+	}
+	if len(savedChildren) != len(incomingChildren) {
+		return fmt.Errorf("%w: %s", ErrMaskedSecretCannotBeRestored, path)
+	}
+	for index, incomingChild := range incomingChildren {
+		savedFingerprint := positionalYAMLFingerprint(savedChildren[index])
+		incomingFingerprint := positionalYAMLFingerprint(incomingChild)
+		if savedFingerprint != incomingFingerprint {
+			return fmt.Errorf("%w: %s[%d]", ErrMaskedSecretCannotBeRestored, path, index)
+		}
+	}
+	return nil
+}
+
+func containsMaskedYAMLValue(node *yaml.Node) bool {
+	if node == nil {
+		return false
+	}
+	if node.Kind == yaml.ScalarNode && strings.Contains(node.Value, redactedValue) {
+		return true
+	}
+	if node.Kind == yaml.AliasNode && containsMaskedYAMLValue(node.Alias) {
+		return true
+	}
+	for _, child := range node.Content {
+		if containsMaskedYAMLValue(child) {
+			return true
+		}
+	}
+	return false
+}
+
+func positionalYAMLFingerprint(node *yaml.Node) string {
+	if node == nil {
+		return "null"
+	}
+	var output strings.Builder
+	writePositionalYAMLFingerprint(&output, node)
+	return output.String()
+}
+
+func writePositionalYAMLFingerprint(output *strings.Builder, node *yaml.Node) {
+	fmt.Fprintf(output, "k%d:", node.Kind)
+	switch node.Kind {
+	case yaml.ScalarNode:
+		value := node.Value
+		if node.Anchor != "" {
+			value = "<anchored>"
+		} else {
+			value = RedactText(value)
+		}
+		fmt.Fprintf(output, "%q;", value)
+	case yaml.AliasNode:
+		if node.Alias != nil && node.Alias.Anchor != "" {
+			fmt.Fprintf(output, "alias:%q;", node.Alias.Anchor)
+		} else {
+			output.WriteString("alias;")
+		}
+	case yaml.MappingNode:
+		for index := 0; index+1 < len(node.Content); index += 2 {
+			keyNode := node.Content[index]
+			valueNode := node.Content[index+1]
+			fmt.Fprintf(output, "%q:", keyNode.Value)
+			if isSensitiveKey(keyNode.Value) && (valueNode.Kind == yaml.ScalarNode || valueNode.Kind == yaml.AliasNode) {
+				output.WriteString("<secret>;")
+				continue
+			}
+			writePositionalYAMLFingerprint(output, valueNode)
+		}
+	default:
+		for _, child := range node.Content {
+			writePositionalYAMLFingerprint(output, child)
+		}
+	}
 }
 
 func restoreMaskedURLCredentials(saved, incoming string) (string, int) {

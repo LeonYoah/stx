@@ -334,3 +334,22 @@ func TestRestoreMaskedYAMLRejectsPartialRepeatedCredentialRoundTrip(t *testing.T
 		t.Fatalf("expected ambiguous repeated credential restore to fail, got %v", err)
 	}
 }
+func TestRestoreMaskedYAMLRejectsReorderedDocumentsInsteadOfSwappingCredentials(t *testing.T) {
+	saved := "name: first\npassword: first-secret\n---\nname: second\npassword: second-secret\n"
+	firstRedacted := RedactYAML("name: first\npassword: first-secret\n")
+	secondRedacted := RedactYAML("name: second\npassword: second-secret\n")
+	incoming := secondRedacted + "---\n" + firstRedacted
+	_, err := RestoreMaskedYAML(saved, incoming)
+	if !errors.Is(err, ErrMaskedSecretCannotBeRestored) {
+		t.Fatalf("expected reordered documents to be rejected, got %v", err)
+	}
+}
+
+func TestRestoreMaskedYAMLRejectsRemovedMaskedSequenceItem(t *testing.T) {
+	saved := "urls:\n  - http://reader:first-secret@example.com\n  - http://reader:second-secret@example.com\n"
+	incoming := "urls:\n  - http://reader:******@example.com\n"
+	_, err := RestoreMaskedYAML(saved, incoming)
+	if !errors.Is(err, ErrMaskedSecretCannotBeRestored) {
+		t.Fatalf("expected removed masked sequence item to be rejected, got %v", err)
+	}
+}

@@ -115,7 +115,7 @@ func parseYAMLMappingDocuments(content string) ([]*yaml.Node, []*yaml.Node, bool
 			return nil, nil, false
 		}
 		root := yamlDocumentRoot(document)
-		if root == nil || root.Kind != yaml.MappingNode {
+		if root == nil || (root.Kind != yaml.MappingNode && root.Kind != yaml.SequenceNode) {
 			return nil, nil, false
 		}
 		documents = append(documents, document)
@@ -353,6 +353,7 @@ func findYAMLMappingValue(mapping *yaml.Node, key string) *yaml.Node {
 
 func restoreMaskedTextAssignments(saved, incoming string) (string, error) {
 	savedValues := textAssignmentValues(saved)
+	usedKeys := make(map[string]bool)
 	savedLines := strings.Split(saved, "\n")
 	lines := strings.Split(incoming, "\n")
 	restored := 0
@@ -362,10 +363,13 @@ func restoreMaskedTextAssignments(saved, incoming string) (string, error) {
 		}
 		parts := maskedTextAssignmentPattern.FindStringSubmatch(line)
 		if len(parts) == 6 && isSensitiveKey(parts[2]) {
-			savedValue, ok := savedValues[parts[2]]
-			if !ok || strings.TrimSpace(savedValue) == "" {
+			savedValuesForKey := savedValues[parts[2]]
+			if len(savedValuesForKey) == 0 || strings.TrimSpace(savedValuesForKey[0]) == "" {
 				return "", fmt.Errorf("%w: %s", ErrMaskedSecretCannotBeRestored, parts[2])
 			}
+			savedValue := savedValuesForKey[0]
+			savedValues[parts[2]] = savedValuesForKey[1:]
+			usedKeys[parts[2]] = true
 			lines[index] = parts[1] + savedValue + parts[5]
 			restored++
 			continue
@@ -387,28 +391,32 @@ func restoreMaskedTextAssignments(saved, incoming string) (string, error) {
 			return "", fmt.Errorf("%w: line %d", ErrMaskedSecretCannotBeRestored, index+1)
 		}
 	}
+	for key := range usedKeys {
+		if len(savedValues[key]) > 0 {
+			return "", fmt.Errorf("%w: %s", ErrMaskedSecretCannotBeRestored, key)
+		}
+	}
 	if restored == 0 {
 		return incoming, nil
 	}
 	return strings.Join(lines, "\n"), nil
 }
 
-func textAssignmentValues(content string) map[string]string {
-	values := make(map[string]string)
+func textAssignmentValues(content string) map[string][]string {
+	values := make(map[string][]string)
+	tripleQuotedKeys := make(map[string]bool)
 	for _, parts := range tripleQuotedValuePattern.FindAllStringSubmatch(content, -1) {
 		if len(parts) == 3 && isSensitiveKey(parts[1]) && strings.TrimSpace(parts[2]) != "" {
-			values[parts[1]] = `"""` + parts[2] + `"""`
+			values[parts[1]] = append(values[parts[1]], `"""`+parts[2]+`"""`)
+			tripleQuotedKeys[parts[1]] = true
 		}
 	}
 	for _, line := range strings.Split(content, "\n") {
 		parts := textAssignmentLinePattern.FindStringSubmatch(line)
-		if len(parts) != 3 || !isSensitiveKey(parts[1]) {
+		if len(parts) != 3 || !isSensitiveKey(parts[1]) || tripleQuotedKeys[parts[1]] {
 			continue
 		}
-		if _, exists := values[parts[1]]; exists {
-			continue
-		}
-		values[parts[1]] = rawTextAssignmentValue(parts[2])
+		values[parts[1]] = append(values[parts[1]], rawTextAssignmentValue(parts[2]))
 	}
 	return values
 }

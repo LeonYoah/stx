@@ -287,3 +287,50 @@ func TestRestoreMaskedYAMLRestoresJvmCredentialAfterInsertedLine(t *testing.T) {
 		t.Fatalf("expected restored jvm credential, got %q", restored)
 	}
 }
+func TestRedactTextMasksAmpersandsInsideUnquotedCredential(t *testing.T) {
+	got := RedactText("password=alpha&beta\nurl=http://example.com?password=query-secret&x=1")
+	if strings.Contains(got, "alpha") || strings.Contains(got, "beta") || strings.Contains(got, "query-secret") {
+		t.Fatalf("credential fragments remained visible: %q", got)
+	}
+	if !strings.Contains(got, "x=1") {
+		t.Fatalf("trailing url query parameter was dropped: %q", got)
+	}
+}
+
+func TestRedactYAMLUsesASTForMixedMappingAndSequenceDocuments(t *testing.T) {
+	input := "credentials: &shared anchored-secret\npassword: *shared\n---\n- name: worker\n"
+	got := RedactYAML(input)
+	if strings.Contains(got, "anchored-secret") {
+		t.Fatalf("mixed yaml documents exposed aliased credential:\n%s", got)
+	}
+	if !strings.Contains(got, "name: worker") {
+		t.Fatalf("sequence document was not preserved:\n%s", got)
+	}
+	restored, err := RestoreMaskedYAML(input, got)
+	if err != nil {
+		t.Fatalf("restore mixed yaml documents: %v", err)
+	}
+	if restored != input {
+		t.Fatalf("expected original mixed yaml documents, got %q", restored)
+	}
+}
+func TestRestoreMaskedYAMLPreservesRepeatedJvmCredentialOrder(t *testing.T) {
+	saved := "-Dpassword=first-secret\n-Dpassword=second-secret\n"
+	incoming := "-Xmx1g\n-Dpassword=******\n-Dpassword=******\n"
+	restored, err := RestoreMaskedYAML(saved, incoming)
+	if err != nil {
+		t.Fatalf("restore repeated jvm credentials: %v", err)
+	}
+	if !strings.Contains(restored, "-Dpassword=first-secret") || !strings.Contains(restored, "-Dpassword=second-secret") {
+		t.Fatalf("repeated jvm credentials were not preserved in order: %q", restored)
+	}
+}
+
+func TestRestoreMaskedYAMLRejectsPartialRepeatedCredentialRoundTrip(t *testing.T) {
+	saved := "-Dpassword=first-secret\n-Dpassword=second-secret\n"
+	incoming := "-Dpassword=******\n"
+	_, err := RestoreMaskedYAML(saved, incoming)
+	if !errors.Is(err, ErrMaskedSecretCannotBeRestored) {
+		t.Fatalf("expected ambiguous repeated credential restore to fail, got %v", err)
+	}
+}

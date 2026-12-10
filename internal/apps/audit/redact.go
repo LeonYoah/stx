@@ -34,7 +34,7 @@ var (
 		"secret_key", "secretkey", "passphrase", "password_value", "secret_value", "token_value",
 		"credential_value", "access_key_id", "secret_access_key", "client_secret",
 	}
-	assignmentPattern             = regexp.MustCompile(`(?m)(["']?)([A-Za-z_][A-Za-z0-9_.-]*)(["']?)([ \t]*[:=][ \t]*)("[^"\\]*(?:\\.[^"\\]*)*"|'[^'\\]*(?:\\.[^'\\]*)*'|\{\{[^{}]*\}\}|\$\{[^{}]*\}|[^\s,;&}\]"']+)`)
+	assignmentPattern             = regexp.MustCompile(`(?m)(^|[\s,;{(]|-D|--)(["']?)([A-Za-z_][A-Za-z0-9_.-]*)(["']?)([ \t]*[:=][ \t]*)("[^"\\]*(?:\\.[^"\\]*)*"|'[^'\\]*(?:\\.[^'\\]*)*'|\{\{[^{}]*\}\}|\$\{[^{}]*\}|[^\s,;}\]"']+)`)
 	tripleQuotedAssignmentPattern = regexp.MustCompile(`(?ms)(["']?)([A-Za-z_][A-Za-z0-9_.-]*)(["']?)([ \t]*[:=][ \t]*)"""[\s\S]*?"""`)
 	camelBoundary                 = regexp.MustCompile(`([a-z0-9])([A-Z])`)
 	urlUserinfoPattern            = regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]*://[^\s/@:'"<>]+:)[^\s/@'"<>]+(@)`)
@@ -120,16 +120,16 @@ func redactAssignments(value string) string {
 		if len(parts) < 6 {
 			return match
 		}
-		if !isSensitiveKey(parts[2]) {
-			if inner := redactAssignments(parts[5]); inner != parts[5] {
-				return parts[1] + parts[2] + parts[3] + parts[4] + inner
+		if !isSensitiveKey(parts[3]) {
+			if inner := redactAssignments(parts[6]); inner != parts[6] {
+				return parts[1] + parts[2] + parts[3] + parts[4] + parts[5] + inner
 			}
 			return match
 		}
-		if IsVariablePlaceholder(parts[5]) {
+		if IsVariablePlaceholder(parts[6]) {
 			return match
 		}
-		return parts[1] + parts[2] + parts[3] + parts[4] + redactedValue
+		return parts[1] + parts[2] + parts[3] + parts[4] + parts[5] + redactedValue
 	})
 }
 

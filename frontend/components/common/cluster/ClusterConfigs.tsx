@@ -678,7 +678,7 @@ export function ClusterConfigs({
       return;
     }
     setEditingConfig(config);
-    setEditContent(config.content);
+    setEditContent(config.pending_content || config.content);
     setEditComment('');
     setEditDialogOpen(true);
   };

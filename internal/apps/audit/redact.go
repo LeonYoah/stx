@@ -34,7 +34,7 @@ var (
 		"secret_key", "secretkey", "passphrase", "password_value", "secret_value", "token_value",
 		"credential_value", "access_key_id", "secret_access_key", "client_secret",
 	}
-	assignmentPattern             = regexp.MustCompile(`(?m)(["']?)([A-Za-z_][A-Za-z0-9_.-]*)(["']?)([ \t]*[:=][ \t]*)("[^"\\]*(?:\\.[^"\\]*)*"|'[^'\\]*(?:\\.[^'\\]*)*'|\{\{[^{}]*\}\}|\$\{[^{}]*\}|[^\s,;}\]"']+)`)
+	assignmentPattern             = regexp.MustCompile(`(?m)(["']?)([A-Za-z_][A-Za-z0-9_.-]*)(["']?)([ \t]*[:=][ \t]*)("[^"\\]*(?:\\.[^"\\]*)*"|'[^'\\]*(?:\\.[^'\\]*)*'|\{\{[^{}]*\}\}|\$\{[^{}]*\}|[^\s,;&}\]"']+)`)
 	tripleQuotedAssignmentPattern = regexp.MustCompile(`(?ms)(["']?)([A-Za-z_][A-Za-z0-9_.-]*)(["']?)([ \t]*[:=][ \t]*)"""[\s\S]*?"""`)
 	camelBoundary                 = regexp.MustCompile(`([a-z0-9])([A-Z])`)
 	urlUserinfoPattern            = regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]*://[^\s/@:'"<>]+:)[^\s/@'"<>]+(@)`)
@@ -80,8 +80,14 @@ func RedactText(value string) string {
 	}
 	var decoded any
 	if json.Unmarshal([]byte(trimmed), &decoded) == nil {
-		if encoded, err := json.Marshal(redactValue(decoded)); err == nil {
-			return urlUserinfoPattern.ReplaceAllString(string(encoded), `${1}******${2}`)
+		switch decoded.(type) {
+		case map[string]any, []any:
+			redactedJSON := redactValue(decoded)
+			if !reflect.DeepEqual(decoded, redactedJSON) {
+				if encoded, err := json.Marshal(redactedJSON); err == nil {
+					return urlUserinfoPattern.ReplaceAllString(string(encoded), `${1}******${2}`)
+				}
+			}
 		}
 	}
 	value = redactSensitiveBlockScalars(value)

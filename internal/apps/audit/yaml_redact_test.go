@@ -205,3 +205,85 @@ func TestRestoreMaskedYAMLRestoresTripleQuotedHOCONSecret(t *testing.T) {
 		t.Fatalf("expected original triple quoted secret, got %q", restored)
 	}
 }
+func TestRedactYAMLPreservesLaterDocuments(t *testing.T) {
+	input := "password: first-secret\n---\nname: second-doc\n"
+	got := RedactYAML(input)
+	if strings.Contains(got, "first-secret") || !strings.Contains(got, "second-doc") {
+		t.Fatalf("expected all yaml documents to survive redaction, got:\n%s", got)
+	}
+	restored, err := RestoreMaskedYAML(input, got)
+	if err != nil {
+		t.Fatalf("restore multi-document round trip: %v", err)
+	}
+	if restored != input {
+		t.Fatalf("expected original multi-document yaml, got %q", restored)
+	}
+}
+
+func TestRedactYAMLMasksURLCredentialsInSequences(t *testing.T) {
+	input := "urls:\n  - http://reader:list-secret@example.com/events?token=list-query\n"
+	got := RedactYAML(input)
+	if strings.Contains(got, "list-secret") || strings.Contains(got, "list-query") {
+		t.Fatalf("sequence url credentials remained visible:\n%s", got)
+	}
+	restored, err := RestoreMaskedYAML(input, got)
+	if err != nil {
+		t.Fatalf("restore sequence url credentials: %v", err)
+	}
+	if restored != input {
+		t.Fatalf("expected original sequence url, got %q", restored)
+	}
+}
+
+func TestRedactYAMLMasksSensitiveAliasSourceAndRestoresIt(t *testing.T) {
+	input := "credentials: &shared anchored-secret\npassword: *shared\n"
+	got := RedactYAML(input)
+	if strings.Contains(got, "anchored-secret") {
+		t.Fatalf("aliased credential remained visible:\n%s", got)
+	}
+	restored, err := RestoreMaskedYAML(input, got)
+	if err != nil {
+		t.Fatalf("restore aliased credential: %v", err)
+	}
+	if restored != input {
+		t.Fatalf("expected original aliased credential, got %q", restored)
+	}
+}
+
+func TestRedactYAMLPreservesNumericStrings(t *testing.T) {
+	input := "id: \"9007199254740993\"\n"
+	if got := RedactYAML(input); got != input {
+		t.Fatalf("expected numeric string to remain exact, got %q", got)
+	}
+}
+
+func TestRedactTextDoesNotDropTrailingURLQueryParameters(t *testing.T) {
+	input := "url=http://example.com/events?password=query-secret&x=1"
+	got := RedactText(input)
+	if strings.Contains(got, "query-secret") || !strings.Contains(got, "x=1") {
+		t.Fatalf("unexpected query redaction: %q", got)
+	}
+}
+
+func TestRestoreMaskedYAMLPreservesQuotedPropertiesCredential(t *testing.T) {
+	saved := "password=\"quoted-secret\"\n"
+	restored, err := RestoreMaskedYAML(saved, RedactText(saved))
+	if err != nil {
+		t.Fatalf("restore quoted properties credential: %v", err)
+	}
+	if restored != saved {
+		t.Fatalf("expected original quoted credential, got %q", restored)
+	}
+}
+
+func TestRestoreMaskedYAMLRestoresJvmCredentialAfterInsertedLine(t *testing.T) {
+	saved := "-Dpassword=jvm-secret\n"
+	incoming := "-Xmx1g\n-Dpassword=******\n"
+	restored, err := RestoreMaskedYAML(saved, incoming)
+	if err != nil {
+		t.Fatalf("restore shifted jvm credential: %v", err)
+	}
+	if !strings.Contains(restored, "-Dpassword=jvm-secret") {
+		t.Fatalf("expected restored jvm credential, got %q", restored)
+	}
+}

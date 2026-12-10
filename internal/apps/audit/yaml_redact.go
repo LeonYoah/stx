@@ -18,8 +18,10 @@
 package audit
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"regexp"
 	"strings"
 
@@ -29,8 +31,8 @@ import (
 var ErrMaskedSecretCannotBeRestored = errors.New("masked secret cannot be restored")
 
 var (
-	maskedTextAssignmentPattern = regexp.MustCompile(`^(\s*(?:export\s+)?["']?([A-Za-z_][A-Za-z0-9_.-]*)["']?[ \t]*[:=][ \t]*)(["']?)\*\*\*\*\*\*(["']?)([ \t]*(?:[#;].*)?)$`)
-	textAssignmentLinePattern   = regexp.MustCompile(`^\s*(?:export\s+)?["']?([A-Za-z_][A-Za-z0-9_.-]*)["']?[ \t]*[:=][ \t]*(.*)$`)
+	maskedTextAssignmentPattern = regexp.MustCompile(`^(\s*(?:export\s+)?(?:-D)?["']?([A-Za-z_][A-Za-z0-9_.-]*)["']?[ \t]*[:=][ \t]*)(["']?)\*\*\*\*\*\*(["']?)([ \t]*(?:[#;].*)?)$`)
+	textAssignmentLinePattern   = regexp.MustCompile(`^\s*(?:export\s+)?(?:-D)?["']?([A-Za-z_][A-Za-z0-9_.-]*)["']?[ \t]*[:=][ \t]*(.*)$`)
 	tripleQuotedValuePattern    = regexp.MustCompile(`(?ms)(?:^|\n)\s*(?:export\s+)?["']?([A-Za-z_][A-Za-z0-9_.-]*)["']?[ \t]*[:=][ \t]*"""([\s\S]*?)"""`)
 	maskedURLUserinfoPattern    = regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]*://[^\s/@:'"<>]+:)\*\*\*\*\*\*(@)`)
 	urlUserinfoSecretPattern    = regexp.MustCompile(`(?i)[a-z][a-z0-9+.-]*://[^\s/@:'"<>]+:([^\s/@'"<>]+)@`)
@@ -40,62 +42,104 @@ func RedactYAML(content string) string {
 	if strings.TrimSpace(content) == "" {
 		return content
 	}
-	document, root, ok := parseYAMLMappingDocument(content)
+	documents, roots, ok := parseYAMLMappingDocuments(content)
 	if !ok {
 		return RedactText(content)
 	}
-	if !redactYAMLNode(root) {
+	changed := false
+	for _, root := range roots {
+		if redactYAMLNode(root) {
+			changed = true
+		}
+	}
+	if !changed {
 		return content
 	}
-	encoded, err := yaml.Marshal(document)
+	encoded, err := encodeYAMLDocuments(documents)
 	if err != nil {
 		return RedactText(content)
 	}
-	return string(encoded)
+	return encoded
 }
 
 func RestoreMaskedYAML(saved, incoming string) (string, error) {
 	if !strings.Contains(incoming, redactedValue) {
 		return incoming, nil
 	}
-	savedDocument, _, savedOK := parseYAMLMappingDocument(saved)
-	incomingDocument, _, incomingOK := parseYAMLMappingDocument(incoming)
+	savedDocuments, savedRoots, savedOK := parseYAMLMappingDocuments(saved)
+	incomingDocuments, incomingRoots, incomingOK := parseYAMLMappingDocuments(incoming)
 	if savedOK && incomingOK {
-		restored, err := restoreYAMLNode(yamlDocumentRoot(savedDocument), yamlDocumentRoot(incomingDocument), "")
-		if err != nil {
-			return "", err
+		if len(savedRoots) != len(incomingRoots) {
+			return "", fmt.Errorf("%w: document count", ErrMaskedSecretCannotBeRestored)
+		}
+		restored := 0
+		for index, incomingRoot := range incomingRoots {
+			count, err := restoreYAMLNode(savedRoots[index], incomingRoot, "")
+			if err != nil {
+				return "", err
+			}
+			restored += count
 		}
 		if restored == 0 {
 			return incoming, nil
 		}
-		encoded, err := yaml.Marshal(incomingDocument)
+		encoded, err := encodeYAMLDocuments(incomingDocuments)
 		if err != nil {
 			return "", err
 		}
-		if savedEncoded, marshalErr := yaml.Marshal(savedDocument); marshalErr == nil && string(savedEncoded) == string(encoded) {
+		if savedEncoded, marshalErr := encodeYAMLDocuments(savedDocuments); marshalErr == nil && savedEncoded == encoded {
 			return saved, nil
 		}
-		return string(encoded), nil
+		return encoded, nil
 	}
 	if incomingOK && !savedOK {
-		_, err := restoreYAMLNode(nil, yamlDocumentRoot(incomingDocument), "")
-		if err != nil {
-			return "", err
+		for _, root := range incomingRoots {
+			if _, err := restoreYAMLNode(nil, root, ""); err != nil {
+				return "", err
+			}
 		}
 	}
 	return restoreMaskedTextAssignments(saved, incoming)
 }
 
-func parseYAMLMappingDocument(content string) (*yaml.Node, *yaml.Node, bool) {
-	var document yaml.Node
-	if err := yaml.Unmarshal([]byte(content), &document); err != nil {
+func parseYAMLMappingDocuments(content string) ([]*yaml.Node, []*yaml.Node, bool) {
+	decoder := yaml.NewDecoder(strings.NewReader(content))
+	documents := make([]*yaml.Node, 0, 1)
+	roots := make([]*yaml.Node, 0, 1)
+	for {
+		document := &yaml.Node{}
+		if err := decoder.Decode(document); err != nil {
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			return nil, nil, false
+		}
+		root := yamlDocumentRoot(document)
+		if root == nil || root.Kind != yaml.MappingNode {
+			return nil, nil, false
+		}
+		documents = append(documents, document)
+		roots = append(roots, root)
+	}
+	if len(documents) == 0 {
 		return nil, nil, false
 	}
-	root := yamlDocumentRoot(&document)
-	if root == nil || root.Kind != yaml.MappingNode {
-		return nil, nil, false
+	return documents, roots, true
+}
+
+func encodeYAMLDocuments(documents []*yaml.Node) (string, error) {
+	var output bytes.Buffer
+	encoder := yaml.NewEncoder(&output)
+	for _, document := range documents {
+		if err := encoder.Encode(document); err != nil {
+			encoder.Close()
+			return "", err
+		}
 	}
-	return &document, root, true
+	if err := encoder.Close(); err != nil {
+		return "", err
+	}
+	return output.String(), nil
 }
 
 func yamlDocumentRoot(document *yaml.Node) *yaml.Node {
@@ -115,6 +159,17 @@ func redactYAMLNode(node *yaml.Node) bool {
 	if node == nil {
 		return false
 	}
+	if node.Kind == yaml.ScalarNode {
+		if node.Tag != "!!str" || strings.TrimSpace(node.Value) == "" {
+			return false
+		}
+		if redacted := RedactText(node.Value); redacted != node.Value {
+			node.Value = redacted
+			node.Style = 0
+			return true
+		}
+		return false
+	}
 	changed := false
 	if node.Kind == yaml.MappingNode {
 		for index := 0; index+1 < len(node.Content); index += 2 {
@@ -129,12 +184,14 @@ func redactYAMLNode(node *yaml.Node) bool {
 				}
 				continue
 			}
-			if valueNode.Kind == yaml.ScalarNode && valueNode.Tag == "!!str" && strings.TrimSpace(valueNode.Value) != "" {
-				if redacted := RedactText(valueNode.Value); redacted != valueNode.Value {
-					valueNode.Value = redacted
-					valueNode.Style = 0
+			if isSensitiveKey(keyNode.Value) && valueNode.Kind == yaml.AliasNode && valueNode.Alias != nil && valueNode.Alias.Kind == yaml.ScalarNode && strings.TrimSpace(valueNode.Alias.Value) != "" && !IsVariablePlaceholder(valueNode.Alias.Value) {
+				if valueNode.Alias.Value != redactedValue || valueNode.Alias.Tag != "!!str" || valueNode.Alias.Style != 0 {
+					valueNode.Alias.Value = redactedValue
+					valueNode.Alias.Tag = "!!str"
+					valueNode.Alias.Style = 0
 					changed = true
 				}
+				continue
 			}
 			if redactYAMLNode(valueNode) {
 				changed = true
@@ -196,6 +253,12 @@ func restoreYAMLNode(saved, incoming *yaml.Node, path string) (int, error) {
 		return restored, nil
 	}
 	if incoming.Kind == yaml.ScalarNode && incoming.Tag == "!!str" && strings.Contains(incoming.Value, redactedValue) {
+		if incoming.Value == redactedValue && incoming.Anchor != "" && saved != nil && saved.Kind == yaml.ScalarNode && saved.Anchor == incoming.Anchor && strings.TrimSpace(saved.Value) != "" {
+			incoming.Value = saved.Value
+			incoming.Tag = saved.Tag
+			incoming.Style = 0
+			return 1, nil
+		}
 		if saved == nil || saved.Kind != yaml.ScalarNode || strings.TrimSpace(saved.Value) == "" {
 			return 0, fmt.Errorf("%w: %s", ErrMaskedSecretCannotBeRestored, path)
 		}
@@ -303,11 +366,7 @@ func restoreMaskedTextAssignments(saved, incoming string) (string, error) {
 			if !ok || strings.TrimSpace(savedValue) == "" {
 				return "", fmt.Errorf("%w: %s", ErrMaskedSecretCannotBeRestored, parts[2])
 			}
-			quote := parts[3]
-			if quote != parts[4] {
-				quote = ""
-			}
-			lines[index] = parts[1] + quote + savedValue + quote + parts[5]
+			lines[index] = parts[1] + savedValue + parts[5]
 			restored++
 			continue
 		}
@@ -349,21 +408,33 @@ func textAssignmentValues(content string) map[string]string {
 		if _, exists := values[parts[1]]; exists {
 			continue
 		}
-		values[parts[1]] = unquoteTextAssignmentValue(strings.TrimSpace(parts[2]))
+		values[parts[1]] = rawTextAssignmentValue(parts[2])
 	}
 	return values
 }
 
-func unquoteTextAssignmentValue(value string) string {
-	if len(value) >= 2 {
-		first := value[0]
-		if first == '"' || first == '\'' {
-			for index := len(value) - 1; index > 0; index-- {
-				if value[index] == first {
-					return value[1:index]
-				}
+func rawTextAssignmentValue(value string) string {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return ""
+	}
+	if value[0] == '"' || value[0] == '\'' {
+		quote := value[0]
+		escaped := false
+		for index := 1; index < len(value); index++ {
+			if escaped {
+				escaped = false
+				continue
+			}
+			if value[index] == '\\' && quote == '"' {
+				escaped = true
+				continue
+			}
+			if value[index] == quote {
+				return value[:index+1]
 			}
 		}
+		return value
 	}
 	if comment := strings.Index(value, " #"); comment >= 0 {
 		value = strings.TrimSpace(value[:comment])

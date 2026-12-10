@@ -1347,4 +1347,55 @@ describe('Kubernetes Application UI flows', () => {
     expect(extFix).toHaveTextContent('name: ops-stx-mgr-role');
     expect(screen.getByTestId('k8s-app-host-detail-link')).toBeInTheDocument();
   });
+
+  it('passes template_cluster_id when re-running precheck in edit mode so own template name does not conflict', async () => {
+    k8sApplicationPrecheck.mockClear();
+    wrap(
+      <K8sAppTemplateDialog
+        open
+        onOpenChange={() => undefined}
+        template={{
+          id: 91,
+          name: 'st-dataops-dev',
+          cluster_code: 'stdataopsdev',
+          description: '',
+          deployment_mode: DeploymentMode.SEPARATED,
+          status: ClusterStatus.RUNNING,
+          infra_type: 'kubernetes_application_template',
+          k8s_host_id: 7,
+          k8s_namespace: 'seatunnel',
+          version: '3.1.0',
+          install_dir: '',
+          node_count: 0,
+          created_at: '',
+          updated_at: '',
+          config: {
+            kubernetes_application: {
+              host_id: 7,
+              namespace: 'seatunnel',
+              image: 'apache/seatunnel:3.1.0',
+              service_account: 'seatunnel-application',
+              master_http_port: 0,
+              enable_hazelcast_rest_v1: false,
+            },
+          },
+        }}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('k8s-app-precheck-btn')).not.toBeDisabled();
+    });
+    fireEvent.click(screen.getByTestId('k8s-app-precheck-btn'));
+
+    await waitFor(() => {
+      expect(k8sApplicationPrecheck).toHaveBeenCalledWith(
+        expect.objectContaining({
+          host_id: 7,
+          name: 'st-dataops-dev',
+          template_cluster_id: 91,
+        }),
+      );
+    });
+  });
 });

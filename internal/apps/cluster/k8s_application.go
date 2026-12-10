@@ -132,7 +132,7 @@ type K8sAppPrecheckRequest struct {
 	ConfigSource         k8s.ApplicationConfigSource     `json:"config_source"`
 	ExtraConfigMaps      []k8s.ApplicationConfigMapEntry `json:"extra_configmaps,omitempty"`
 	SecretRef            string                          `json:"secret_ref,omitempty"`
-	ExposeMasterNodePort bool                            `json:"expose_master_node_port,omitempty"`
+	ExposeMasterNodePort *bool                           `json:"expose_master_node_port,omitempty"`
 	TemplateClusterID    uint                            `json:"template_cluster_id,omitempty"`
 }
 
@@ -696,8 +696,8 @@ func (s *Service) K8sApplicationPrecheck(ctx context.Context, req *K8sAppPrechec
 		}
 	}
 
-	if strings.TrimSpace(req.Name) != "" {
-		if dup, err := s.repo.GetByName(ctx, strings.TrimSpace(req.Name)); err == nil && dup != nil {
+	if trimmedName := strings.TrimSpace(req.Name); trimmedName != "" {
+		if dup, err := s.repo.GetByName(ctx, trimmedName); err == nil && dup != nil && (req.TemplateClusterID == 0 || dup.ID != req.TemplateClusterID) {
 			add("cluster_name", "error", false, locale.Pick(ctx, "模板名称已存在，请更换名称", "template name already exists"))
 		} else {
 			add("cluster_name", "info", true, locale.Pick(ctx, "模板名称可用", "template name is available"))
@@ -725,8 +725,10 @@ func (s *Service) K8sApplicationPrecheck(ctx context.Context, req *K8sAppPrechec
 	}
 	add("api_connectivity", "info", true, fmt.Sprintf(locale.Pick(ctx, "API 可达，目标命名空间 %q 可访问", "API reachable; namespace %q accessible"), ns))
 
-	exposeMasterNodePort := req.ExposeMasterNodePort
-	if !exposeMasterNodePort && req.TemplateClusterID > 0 && s.repo != nil {
+	exposeMasterNodePort := false
+	if req.ExposeMasterNodePort != nil {
+		exposeMasterNodePort = *req.ExposeMasterNodePort
+	} else if req.TemplateClusterID > 0 && s.repo != nil {
 		if tpl, tplErr := s.repo.GetByID(ctx, req.TemplateClusterID, false); tplErr == nil && tpl != nil && tpl.IsK8sAppTemplate() {
 			if tplCfg := tpl.K8sApplicationConfig(); tplCfg != nil && tplCfg.AccessMode == k8s.AccessModeExternal && k8s.EffectiveExposeMasterNodePort(tplCfg) {
 				exposeMasterNodePort = true

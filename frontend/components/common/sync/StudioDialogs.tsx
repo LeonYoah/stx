@@ -25,11 +25,9 @@ import {
   ChevronDown,
   ChevronRight,
   CircleAlert,
-  CircleCheck,
   CircleHelp,
   Lightbulb,
   Search,
-  TriangleAlert,
 } from 'lucide-react';
 import {AnimatedExternalLinkIcon as ExternalLink} from '@/components/icons/animated';
 import {Badge} from '@/components/ui/badge';
@@ -59,7 +57,7 @@ import {
 } from '@/components/ui/tooltip';
 import {cn} from '@/lib/utils';
 import {ExpandableTextPanel, HelpPopover} from '@/components/common/layout';
-import type {SyncJobInstance, SyncValidateResult} from '@/lib/services/sync';
+import type {SyncJobInstance} from '@/lib/services/sync';
 import {
   buildMetricGroups,
   buildMetricFlowBar,
@@ -221,203 +219,10 @@ export function StudioActionErrorDialog({
   );
 }
 
-export function ValidationResultPanel({result}: {result: SyncValidateResult | null}) {
-  const t = useTranslations('workbenchStudio');
-  if (!result) {
-    return (
-      <div className='text-sm text-muted-foreground'>
-        {t('noValidationResults')}
-      </div>
-    );
-  }
-  const errors = result.errors ?? [];
-  const warnings = result.warnings ?? [];
-  const checks = result.checks ?? [];
-  const hasChecks = checks.length > 0;
-
-  const cleanSummary = (result.summary || '').replace(/^sync:\s*/, '').trim();
-  const filteredErrors = errors.filter((item) => {
-    const cleanItem = item.replace(/^sync:\s*/, '').trim();
-    return cleanItem !== cleanSummary;
-  });
-
-  return (
-    <div
-      className={cn(
-        'max-h-[70vh] overflow-auto pr-1',
-        hasChecks
-          ? 'grid gap-4 lg:grid-cols-[minmax(0,1fr)_360px]'
-          : 'flex flex-col gap-4 max-w-3xl mx-auto w-full',
-      )}
-    >
-      <div className='space-y-4'>
-        <div className='rounded-lg border border-border/60 bg-background/80 p-4'>
-          <div className='flex items-center justify-between gap-3'>
-            <div className='flex items-center gap-2'>
-              {result.valid ? (
-                <CircleCheck className='size-4 text-emerald-500' />
-              ) : (
-                <CircleAlert className='size-4 text-destructive' />
-              )}
-              <span className='text-sm font-medium'>{t('conclusion')}</span>
-            </div>
-            <Badge
-              variant='outline'
-              className={cn(
-                'rounded-sm border px-2 py-0.5 text-[11px]',
-                result.valid
-                  ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300'
-                  : 'border-red-200 bg-red-50 text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300',
-              )}
-            >
-              {result.valid ? t('passed') : t('notPassed')}
-            </Badge>
-          </div>
-          {cleanSummary ? (
-            <div className='mt-2.5 rounded-md bg-muted/30 p-2.5 font-mono text-xs leading-relaxed text-foreground break-all'>
-              {cleanSummary}
-            </div>
-          ) : null}
-        </div>
-
-        <div
-          className={cn(
-            'grid gap-4',
-            hasChecks ? 'lg:grid-cols-2' : 'grid-cols-1',
-          )}
-        >
-          {errors.length > 0 ? (
-            <div className='rounded-lg border border-border/60 bg-background/80 p-4'>
-              <div className='mb-3 flex items-center justify-between'>
-                <div className='text-sm font-medium flex items-center gap-1.5'>
-                  <CircleAlert className='size-3.5 text-destructive' />
-                  <span>{t('errors')}</span>
-                </div>
-                <Badge variant='outline' className='text-[10px] text-destructive'>
-                  {errors.length}
-                </Badge>
-              </div>
-              <div className='space-y-2'>
-                {(filteredErrors.length > 0 ? filteredErrors : errors).map((item, index) => (
-                  <div
-                    key={`${item}-${index}`}
-                    className='rounded-md border border-destructive/20 bg-destructive/5 px-3 py-2 text-xs leading-relaxed text-destructive break-all font-mono'
-                  >
-                    {item.replace(/^sync:\s*/, '')}
-                  </div>
-                ))}
-              </div>
-            </div>
-          ) : null}
-
-          {warnings.length > 0 ? (
-            <div className='rounded-lg border border-border/60 bg-background/80 p-4'>
-              <div className='mb-3 flex items-center justify-between'>
-                <div className='text-sm font-medium flex items-center gap-1.5'>
-                  <TriangleAlert className='size-3.5 text-amber-500' />
-                  <span>{t('warnings')}</span>
-                </div>
-                <Badge variant='outline' className='text-[10px] text-amber-600 dark:text-amber-400'>
-                  {warnings.length}
-                </Badge>
-              </div>
-              <div className='space-y-2'>
-                {warnings.map((item, index) => (
-                  <div
-                    key={`${item}-${index}`}
-                    className='rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-700 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300 break-all'
-                  >
-                    {item}
-                  </div>
-                ))}
-              </div>
-            </div>
-          ) : null}
-        </div>
-      </div>
-
-      {hasChecks ? (
-        <div className='rounded-lg border border-border/60 bg-background/80 p-4'>
-          <div className='mb-3 flex items-center justify-between'>
-            <div className='text-sm font-medium'>{t('connectionChecks')}</div>
-            <Badge variant='outline' className='text-[10px]'>
-              {checks.length}
-            </Badge>
-          </div>
-          <div className='space-y-3'>
-            {checks.map((check, index) => (
-              <div
-                key={`${check.node_id}-${check.connector_type}-${index}`}
-                className='rounded-lg border border-border/50 bg-muted/15 p-3'
-              >
-                <div className='flex items-start justify-between gap-3'>
-                  <div className='space-y-1'>
-                    <div className='flex items-center gap-2'>
-                      <span className='text-sm font-medium'>
-                        {check.connector_type}
-                      </span>
-                      {check.probe_method ? (
-                        <span className='inline-flex items-center rounded px-1.5 py-0.2 text-[10px] font-mono text-muted-foreground bg-muted/60 border border-border/40'>
-                          {check.probe_method}
-                        </span>
-                      ) : null}
-                    </div>
-                    <div className='text-xs text-muted-foreground'>
-                      {check.node_id}
-                    </div>
-                  </div>
-                  <Badge
-                    variant='outline'
-                    className={cn(
-                      'rounded-sm capitalize',
-                      check.status === 'success'
-                        ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300'
-                        : check.status === 'failed'
-                          ? 'border-red-200 bg-red-50 text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300'
-                          : check.status === 'incomplete' ||
-                              check.severity === 'warning'
-                            ? 'border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300'
-                            : 'border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-500/30 dark:bg-slate-500/10 dark:text-slate-300',
-                    )}
-                  >
-                    {check.status}
-                  </Badge>
-                </div>
-                {check.target ? (
-                  <div className='mt-2 break-all rounded-md bg-muted/30 px-2 py-1 font-mono text-[11px] text-muted-foreground'>
-                    {check.target}
-                  </div>
-                ) : null}
-                <div className='mt-2 text-xs text-muted-foreground'>
-                  {check.message}
-                </div>
-                {check.table_total || check.duration_ms ? (
-                  <div className='mt-1 flex flex-wrap gap-x-3 text-[11px] tabular-nums text-muted-foreground'>
-                    {check.table_total ? (
-                      <span className='whitespace-nowrap'>
-                        {t('connectionTestTables', {
-                          checked: check.table_verified ?? 0,
-                          total: check.table_total,
-                        })}
-                      </span>
-                    ) : null}
-                    {check.duration_ms ? (
-                      <span className='whitespace-nowrap'>
-                        {t('connectionTestDuration', {
-                          seconds: (check.duration_ms / 1000).toFixed(1),
-                        })}
-                      </span>
-                    ) : null}
-                  </div>
-                ) : null}
-              </div>
-            ))}
-          </div>
-        </div>
-      ) : null}
-    </div>
-  );
-}
+export {
+  ValidationResultPanel,
+  type ValidationResultPanelProps,
+} from './ValidationResultPanel';
 
 const FLOW_TONE_COLOR: Record<MetricFlowTone, string> = {
   neutral: 'var(--muted-foreground)',

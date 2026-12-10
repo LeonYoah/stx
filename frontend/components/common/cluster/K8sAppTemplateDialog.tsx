@@ -1172,6 +1172,7 @@ export function K8sAppTemplateDialog({
           : undefined,
         expose_master_node_port:
           effectiveAccessMode === 'external' ? exposeMasterNodePort : false,
+        template_cluster_id: isEdit ? template?.id : undefined,
       });
       setPrecheckResult(res);
       if (res.items.some((item) => item.name === 'host_not_found')) {
@@ -1203,10 +1204,12 @@ export function K8sAppTemplateDialog({
     image,
     imagePullSecret,
     imagePullStrategy,
+    isEdit,
     name,
     namespace,
     refreshK8sHosts,
     serviceAccount,
+    template?.id,
   ]);
 
   const buildPayload = (): K8sAppTemplateRequest => {

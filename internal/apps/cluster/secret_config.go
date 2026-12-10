@@ -82,6 +82,13 @@ func maskSessionStorageSecret(config map[string]interface{}, key string) {
 	if secretKey, ok := storage["secret_key"].(string); ok && strings.TrimSpace(secretKey) != "" {
 		storage["secret_key"] = "******"
 	}
+	if extra, ok := storage["extra"].(map[string]interface{}); ok {
+		for key, value := range extra {
+			if text, ok := value.(string); ok && audit.IsSensitiveKey(key) && strings.TrimSpace(text) != "" {
+				extra[key] = "******"
+			}
+		}
+	}
 }
 
 func cloneSessionStorageSpec(spec *k8s.SessionStorageSpec) *k8s.SessionStorageSpec {
@@ -113,28 +120,52 @@ func sessionConfigJSONForStorage(cfg *k8s.SessionConfig) (map[string]interface{}
 
 func encryptSessionConfigSecrets(cfg *k8s.SessionConfig) error {
 	for _, spec := range []*k8s.SessionStorageSpec{cfg.Checkpoint, cfg.IMAP} {
-		if spec == nil || strings.TrimSpace(spec.SecretKey) == "" {
+		if spec == nil {
 			continue
 		}
-		encrypted, err := secretbox.Encrypt(spec.SecretKey)
-		if err != nil {
-			return err
+		if strings.TrimSpace(spec.SecretKey) != "" {
+			encrypted, err := secretbox.Encrypt(spec.SecretKey)
+			if err != nil {
+				return err
+			}
+			spec.SecretKey = encrypted
 		}
-		spec.SecretKey = encrypted
+		for key, value := range spec.Extra {
+			if !audit.IsSensitiveKey(key) || strings.TrimSpace(value) == "" {
+				continue
+			}
+			encrypted, err := secretbox.Encrypt(value)
+			if err != nil {
+				return err
+			}
+			spec.Extra[key] = encrypted
+		}
 	}
 	return nil
 }
 
 func decryptSessionConfigSecrets(cfg *k8s.SessionConfig) error {
 	for _, spec := range []*k8s.SessionStorageSpec{cfg.Checkpoint, cfg.IMAP} {
-		if spec == nil || strings.TrimSpace(spec.SecretKey) == "" {
+		if spec == nil {
 			continue
 		}
-		decrypted, err := secretbox.Decrypt(spec.SecretKey)
-		if err != nil {
-			return err
+		if strings.TrimSpace(spec.SecretKey) != "" {
+			decrypted, err := secretbox.Decrypt(spec.SecretKey)
+			if err != nil {
+				return err
+			}
+			spec.SecretKey = decrypted
 		}
-		spec.SecretKey = decrypted
+		for key, value := range spec.Extra {
+			if !audit.IsSensitiveKey(key) || strings.TrimSpace(value) == "" {
+				continue
+			}
+			decrypted, err := secretbox.Decrypt(value)
+			if err != nil {
+				return err
+			}
+			spec.Extra[key] = decrypted
+		}
 	}
 	return nil
 }
@@ -267,15 +298,28 @@ func preserveSessionStorageSecret(next, previous *k8s.SessionStorageSpec, path s
 		return nil
 	}
 	secret := strings.TrimSpace(next.SecretKey)
-	if secret != "" && secret != "******" {
-		return nil
+	if secret == "" || secret == "******" {
+		if previous != nil && strings.TrimSpace(previous.SecretKey) != "" {
+			next.SecretKey = previous.SecretKey
+		} else if secret == "******" {
+			return fmt.Errorf("%w: %s", audit.ErrMaskedSecretCannotBeRestored, path)
+		}
 	}
-	if previous != nil && strings.TrimSpace(previous.SecretKey) != "" {
-		next.SecretKey = previous.SecretKey
-		return nil
-	}
-	if secret == "******" {
-		return fmt.Errorf("%w: %s", audit.ErrMaskedSecretCannotBeRestored, path)
+	for key, value := range next.Extra {
+		if !audit.IsSensitiveKey(key) {
+			continue
+		}
+		trimmed := strings.TrimSpace(value)
+		if trimmed != "" && trimmed != "******" {
+			continue
+		}
+		if previous != nil && strings.TrimSpace(previous.Extra[key]) != "" {
+			next.Extra[key] = previous.Extra[key]
+			continue
+		}
+		if trimmed == "******" {
+			return fmt.Errorf("%w: %s.extra.%s", audit.ErrMaskedSecretCannotBeRestored, path, key)
+		}
 	}
 	return nil
 }

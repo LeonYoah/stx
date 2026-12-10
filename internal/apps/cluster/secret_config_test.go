@@ -149,3 +149,53 @@ func TestApplicationTemplateRejectsUnrestorableMaskedExtraSecret(t *testing.T) {
 		t.Fatalf("expected ErrMaskedSecretCannotBeRestored, got %v", err)
 	}
 }
+func TestSessionStorageExtraSecretsAreEncryptedMaskedAndPreserved(t *testing.T) {
+	cfg := &k8s.SessionConfig{
+		HostID:    1,
+		Namespace: "ns",
+		Checkpoint: &k8s.SessionStorageSpec{Enabled: true, Extra: map[string]string{
+			"fs.s3a.secret.key": "extra-secret",
+			"endpoint":          "s3.example.com",
+		}},
+	}
+	stored, err := sessionConfigJSONForStorage(cfg)
+	if err != nil {
+		t.Fatalf("sessionConfigJSONForStorage: %v", err)
+	}
+	checkpoint := stored["checkpoint"].(map[string]interface{})
+	extra := checkpoint["extra"].(map[string]interface{})
+	if !strings.HasPrefix(extra["fs.s3a.secret.key"].(string), secretbox.EncryptedPrefix) {
+		t.Fatalf("storage extension credential was not encrypted: %+v", extra)
+	}
+	if extra["endpoint"] != "s3.example.com" {
+		t.Fatalf("ordinary storage extension changed: %+v", extra)
+	}
+	cluster := &Cluster{InfraType: string(infra.TypeK8sSession), Config: ClusterConfig{"kubernetes": stored}}
+	if got := cluster.K8sSessionConfig().Checkpoint.Extra["fs.s3a.secret.key"]; got != "extra-secret" {
+		t.Fatalf("storage extension credential did not decrypt, got %q", got)
+	}
+	info := cluster.ToClusterInfo()
+	infoExtra := info.Config["kubernetes"].(map[string]interface{})["checkpoint"].(map[string]interface{})["extra"].(map[string]interface{})
+	if infoExtra["fs.s3a.secret.key"] != "******" {
+		t.Fatalf("storage extension credential was not masked: %+v", infoExtra)
+	}
+	incoming := ClusterConfig{"kubernetes": map[string]interface{}{
+		"host_id":   float64(1),
+		"namespace": "ns",
+		"checkpoint": map[string]interface{}{
+			"enabled": true,
+			"extra": map[string]interface{}{
+				"fs.s3a.secret.key": "******",
+				"endpoint":          "s3.example.com",
+			},
+		},
+	}}
+	merged, err := mergeMaskedK8sConfigSecrets(ClusterConfig{"kubernetes": stored}, incoming)
+	if err != nil {
+		t.Fatalf("merge masked storage extension credential: %v", err)
+	}
+	mergedCluster := &Cluster{InfraType: string(infra.TypeK8sSession), Config: merged}
+	if got := mergedCluster.K8sSessionConfig().Checkpoint.Extra["fs.s3a.secret.key"]; got != "extra-secret" {
+		t.Fatalf("masked storage extension credential was not preserved, got %q", got)
+	}
+}

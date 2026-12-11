@@ -25,6 +25,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -32,6 +33,7 @@ import (
 	"strconv"
 	"strings"
 	gosync "sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/LeonYoah/stx/internal/apps/audit"
@@ -41,6 +43,7 @@ import (
 	"github.com/LeonYoah/stx/internal/db"
 	"github.com/LeonYoah/stx/internal/logger"
 	"github.com/LeonYoah/stx/internal/pkg/k8s"
+	"github.com/LeonYoah/stx/internal/pkg/selfmetrics"
 	"github.com/LeonYoah/stx/internal/pkg/locale"
 	"github.com/LeonYoah/stx/internal/pkg/schedulex"
 	"github.com/LeonYoah/stx/internal/pkg/syncalert"
@@ -92,11 +95,47 @@ type Service struct {
 	appClusterProvider  ApplicationClusterProvider
 	appBackends         []ApplicationBackend
 	k8sClientManager    *k8s.ClientManager
+	taskSubmitLocks     gosync.Map
 	appEndpointProbe    appEndpointProber
 	appFastReconcile    appFastReconcileTracker
 	activeJobs          activeJobSnapshotState
 	appJobFailureHookMu gosync.RWMutex
 	appJobFailureHook   AppJobFailureHook
+	resultPreviewMu     gosync.Mutex
+
+	selfMetrics atomic.Pointer[selfmetrics.Metrics]
+}
+
+func (s *Service) SetSelfMetrics(m *selfmetrics.Metrics) {
+	if s == nil {
+		return
+	}
+	s.selfMetrics.Store(m)
+}
+
+func (s *Service) selfMetricsOrNil() *selfmetrics.Metrics {
+	if s == nil {
+		return nil
+	}
+	return s.selfMetrics.Load()
+}
+
+func (s *Service) observeReconcilerRound(d time.Duration) {
+	if m := s.selfMetricsOrNil(); m != nil {
+		m.RecordReconcilerRound(d)
+	}
+}
+
+func (s *Service) observeReconcilerError() {
+	if m := s.selfMetricsOrNil(); m != nil {
+		m.RecordReconcilerError()
+	}
+}
+
+func (s *Service) observeReconcilerBackoffDelta(delta int) {
+	if m := s.selfMetricsOrNil(); m != nil {
+		m.AddReconcilerBackoffClusters(delta)
+	}
 }
 
 type AppJobFailureHook func(ctx context.Context, templateClusterID uint, ephemeralClusterID uint, jobID uint, applicationID string)
@@ -1297,6 +1336,14 @@ func (s *Service) PreviewTask(ctx context.Context, id uint, createdBy uint, opts
 	if clusterObj := s.getClusterByID(ctx, task.ClusterID); clusterObj != nil && !clusterObj.Capabilities().SupportsPreview {
 		return nil, ErrPreviewUnsupportedForCluster
 	}
+	unlock := s.lockTaskSubmit(task.ID)
+	defer unlock()
+	if err := s.guardSubmitOutcomePending(ctx, task.ID); err != nil {
+		return nil, err
+	}
+	if err := s.guardTaskActiveJob(ctx, task.ID); err != nil {
+		return nil, err
+	}
 	now := time.Now().UTC()
 	previewPlatformJobID := s.nextJobID()
 	instance := &JobInstance{
@@ -1851,7 +1898,12 @@ func (s *Service) submitNewTask(ctx context.Context, id uint, createdBy uint, op
 	if err != nil {
 		return nil, err
 	}
+	unlock := s.lockTaskSubmit(task.ID)
+	defer unlock()
 	if err := s.guardSubmitOutcomePending(ctx, task.ID); err != nil {
+		return nil, err
+	}
+	if err := s.guardTaskActiveJob(ctx, task.ID); err != nil {
 		return nil, err
 	}
 	jobID := s.nextJobID()
@@ -1915,7 +1967,12 @@ func (s *Service) RecoverJob(ctx context.Context, sourceJobID uint, createdBy ui
 	if taskExecutionMode(task) == "local" {
 		return nil, ErrLocalSavepointUnsupported
 	}
+	unlock := s.lockTaskSubmit(task.ID)
+	defer unlock()
 	if err := s.guardSubmitOutcomePending(ctx, task.ID); err != nil {
+		return nil, err
+	}
+	if err := s.guardTaskActiveJob(ctx, task.ID); err != nil {
 		return nil, err
 	}
 
@@ -3542,4 +3599,241 @@ func (s *Service) clusterIsKubernetes(ctx context.Context, clusterID uint) bool 
 		return clusterObj.IsKubernetes()
 	}
 	return false
+}
+
+const (
+	k8sResourceSummaryKey       = "k8s_resource_summary"
+	maxK8sResourceSummaryPoints = 120
+)
+
+type K8sAppPodUsage struct {
+	Key         string
+	Role        string
+	CPUCores    float64
+	MemoryBytes float64
+}
+
+func (s *Service) RecordK8sAppResourcePeak(
+	ctx context.Context,
+	templateClusterID uint,
+	namespace string,
+	applicationID string,
+	activePods int,
+	totalCPUCores float64,
+	totalMemoryBytes float64,
+	maxPodMemoryRatio float64,
+	oomKilled bool,
+	pods []K8sAppPodUsage,
+	sampledAt time.Time,
+) {
+	appID := strings.TrimSpace(applicationID)
+	if s == nil || s.repo == nil || appID == "" || templateClusterID == 0 {
+		return
+	}
+	job := s.findVerifiedK8sAppJob(ctx, templateClusterID, strings.TrimSpace(namespace), appID)
+	if job == nil {
+		return
+	}
+	s.resultPreviewMu.Lock()
+	defer s.resultPreviewMu.Unlock()
+	latest, err := s.repo.GetJobInstanceByID(ctx, job.ID)
+	if err != nil || latest == nil {
+		return
+	}
+	job = latest
+	if job.ResultPreview == nil {
+		job.ResultPreview = JSONMap{}
+	}
+	summary := map[string]any{}
+	if existing, ok := job.ResultPreview[k8sResourceSummaryKey].(map[string]any); ok {
+		for k, v := range existing {
+			summary[k] = v
+		}
+	}
+	changed := false
+	prevMaxPods := k8sSummaryInt(summary, "max_pods")
+	if activePods > prevMaxPods {
+		summary["max_pods"] = activePods
+		changed = true
+	}
+	prevPeakCPU := k8sSummaryFloat64(summary, "peak_cpu_cores")
+	if totalCPUCores > prevPeakCPU {
+		summary["peak_cpu_cores"] = totalCPUCores
+		changed = true
+	}
+	prevPeakMem := k8sSummaryFloat64(summary, "peak_memory_bytes")
+	if totalMemoryBytes > prevPeakMem {
+		summary["peak_memory_bytes"] = totalMemoryBytes
+		changed = true
+	}
+	prevPeakRatio := k8sSummaryFloat64(summary, "peak_pod_memory_ratio")
+	if maxPodMemoryRatio > prevPeakRatio {
+		summary["peak_pod_memory_ratio"] = maxPodMemoryRatio
+		changed = true
+	}
+	prevOOM, _ := summary["oom_killed"].(bool)
+	if oomKilled && !prevOOM {
+		summary["oom_killed"] = true
+		changed = true
+	}
+	if sampledAt.IsZero() {
+		sampledAt = time.Now().UTC()
+	}
+	tsStr := sampledAt.UTC().Format(time.RFC3339)
+	samples := extractK8sResourceSamples(summary["samples"])
+	lastTS := ""
+	if len(samples) > 0 {
+		lastTS, _ = samples[len(samples)-1]["ts"].(string)
+	}
+	hasUsageMetrics := totalCPUCores > 0 || totalMemoryBytes > 0
+	sampleAdded := false
+	if config.Config.Observability.Enabled && hasUsageMetrics && tsStr != lastTS {
+		point := map[string]any{
+			"ts":                   tsStr,
+			"active_pods":          activePods,
+			"cpu_cores":            math.Round(totalCPUCores*1000) / 1000,
+			"memory_bytes":         math.Round(totalMemoryBytes),
+			"max_pod_memory_ratio": math.Round(maxPodMemoryRatio*100) / 100,
+		}
+		if podPoints := k8sResourcePodPoints(pods); len(podPoints) > 0 {
+			point["pods"] = podPoints
+		}
+		samples = append(samples, point)
+		if len(samples) > maxK8sResourceSummaryPoints {
+			samples = downsampleK8sResourceSamples(samples, maxK8sResourceSummaryPoints/2)
+		}
+		rawSamples := make([]any, len(samples))
+		for i, item := range samples {
+			rawSamples[i] = item
+		}
+		summary["samples"] = rawSamples
+		sampleAdded = true
+	}
+	if !changed && !sampleAdded && summary["last_sampled_at"] != nil {
+		return
+	}
+	summary["last_sampled_at"] = tsStr
+	job.ResultPreview[k8sResourceSummaryKey] = summary
+	_ = s.repo.UpdateJobSyncMetadata(ctx, job.ID, map[string]any{
+		"result_preview": job.ResultPreview,
+	})
+}
+
+func k8sResourcePodPoints(pods []K8sAppPodUsage) []any {
+	out := make([]any, 0, len(pods))
+	for _, pod := range pods {
+		key := strings.TrimSpace(pod.Key)
+		if key == "" {
+			continue
+		}
+		item := map[string]any{
+			"key":          key,
+			"cpu_cores":    math.Round(pod.CPUCores*1000) / 1000,
+			"memory_bytes": math.Round(pod.MemoryBytes),
+		}
+		if role := strings.TrimSpace(pod.Role); role != "" {
+			item["role"] = role
+		}
+		out = append(out, item)
+	}
+	return out
+}
+
+func extractK8sResourceSamples(raw any) []map[string]any {
+	list, ok := raw.([]any)
+	if !ok || len(list) == 0 {
+		return nil
+	}
+	out := make([]map[string]any, 0, len(list))
+	for _, item := range list {
+		if m, ok := item.(map[string]any); ok {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+func downsampleK8sResourceSamples(samples []map[string]any, maxPoints int) []map[string]any {
+	if maxPoints < 2 || len(samples) <= maxPoints {
+		return samples
+	}
+	out := make([]map[string]any, 0, maxPoints)
+	step := float64(len(samples)-1) / float64(maxPoints-1)
+	for i := 0; i < maxPoints-1; i++ {
+		idx := int(math.Round(float64(i) * step))
+		if idx >= len(samples) {
+			idx = len(samples) - 1
+		}
+		out = append(out, samples[idx])
+	}
+	out = append(out, samples[len(samples)-1])
+	return out
+}
+
+func (s *Service) findVerifiedK8sAppJob(ctx context.Context, templateClusterID uint, namespace, applicationID string) *JobInstance {
+	matches := func(job *JobInstance) bool {
+		if job == nil || job.SubmitSpec == nil {
+			return false
+		}
+		if stringValue(job.SubmitSpec, submitSpecAppBackendKey) != "kubernetes_application" {
+			return false
+		}
+		if strings.TrimSpace(stringValue(job.SubmitSpec, submitSpecAppIDKey)) != applicationID {
+			return false
+		}
+		specClusterID := uint(k8sSummaryInt(job.SubmitSpec, "cluster_id"))
+		if specClusterID != templateClusterID && job.ClusterID != templateClusterID {
+			return false
+		}
+		if namespace != "" {
+			if specNS := strings.TrimSpace(stringValue(job.SubmitSpec, submitSpecAppNamespaceKey)); specNS != "" && specNS != namespace {
+				return false
+			}
+		}
+		return true
+	}
+	if candidates, err := s.repo.FindJobInstancesBySubmitSpecSubstring(ctx, applicationID, 20); err == nil {
+		for _, job := range candidates {
+			if matches(job) {
+				return job
+			}
+		}
+	}
+	return nil
+}
+
+func k8sSummaryInt(m map[string]any, key string) int {
+	val, ok := m[key]
+	if !ok || val == nil {
+		return 0
+	}
+	switch v := val.(type) {
+	case int:
+		return v
+	case int64:
+		return int(v)
+	case float64:
+		return int(v)
+	default:
+		return 0
+	}
+}
+
+func k8sSummaryFloat64(m map[string]any, key string) float64 {
+	val, ok := m[key]
+	if !ok || val == nil {
+		return 0
+	}
+	switch v := val.(type) {
+	case float64:
+		return v
+	case float32:
+		return float64(v)
+	case int:
+		return float64(v)
+	case int64:
+		return float64(v)
+	default:
+		return 0
+	}
 }

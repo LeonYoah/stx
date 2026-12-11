@@ -73,3 +73,21 @@ STX 控制面升级后（二进制原地升级、Docker 镜像替换或 `helm up
 - **无本地安装包的镜像底座豁免**：依赖容器镜像部署的底座（Kubernetes 等）不得阻塞在本地 `.tar.gz` 安装包与本地插件缓存检查上；上手引导 `resources` 步骤按目标集群或底座上下文自动识别镜像模式并免阻。
 - **空常驻节点模式（Application 模板）兼容**：`kubernetes_application_template` 等无常驻节点的模板，其节点列表为空（`nodes: []`）属常态；主机覆盖检查在节点列表为空时需回退到 `k8s_host_id`，健康度与完成态判定需以模板自身 `health_status` 为准，而非要求 `nodes.length > 0`。
 - **横切入口与引导目标绑定同步覆盖**：每新增集群详情形态（如独立抽屉 `K8sAppTemplateDrawer`、右侧速览栏 `DetailHost`）或主机/集群/模板增删改入口时，同步检查 `bindTargetCluster` 绑定、实时刷新事件 `notifyOnboardingResourcesChanged()` 及中英文文案覆盖。
+
+---
+
+## 7. 全局集群解绑与物理删除契约（Unbind vs Physical Delete）
+
+所有部署模式（`bare_metal`、`kubernetes_session`、`kubernetes_application_template`、`kubernetes_application_instance`、`yarn_session`）的集群删除接口（`DELETE /api/v1/clusters/:id?force_delete=false|true`）统一遵循 **「默认解绑、显式勾选才物理清理」** 契约：
+
+- **默认解绑（`force_delete=false`，非物理删除）**：
+  - **任意状态均允许执行**（包括 `running`、`deploying`、`stopped`、`error`、`created`），不得因集群处于运行中或卡在部署中而阻止用户解除控制面纳管。
+  - **不触碰业务引擎本体**：物理机不停止运行中的 SeaTunnel 引擎进程、不卸载 Agent、不删除主机安装目录；K8s Session 不删除或修改命名空间内的 SeaTunnel `StatefulSet` / `Deployment` / `Service` / `ConfigMap`。
+  - **清理 STX 控制面伴生组件**：物理机仅停止 STX 托管的 `stx-java-proxy`；K8s Session / Application 模板清理 `java_proxy.mode=managed` 的伴生 `stx-java-proxy`（无删除权限时缩容至 0，不影响 `reuse_cluster` / `external` / `disabled`）；Application 模板同步清理其 STX 托管 ConfigMap。
+  - 移除 STX 控制面数据库中的集群与节点登记记录。
+- **物理删除 / 卸载（`force_delete=true`，前端默认不勾选、必须由用户显式勾选）**：
+  - **任意状态均允许执行**，不再要求用户先手工停机再删除。
+  - **物理机 / 非 K8s 底座**：自动先向各节点 Agent 发送停止命令（停止 SeaTunnel 引擎进程与托管 `stx-java-proxy`），再删除各节点安装目录（不卸载 Agent），最后移除控制面记录。单节点移除（`RemoveNode`）仍保留运行态保护（`ErrNodeStillRunning`），防止集群存续期间误移除仍在运行的成员节点。
+  - **K8s Session（STX 部署 / 纳管已有）**：STX 部署集群卸载受管工作负载、Service 与受管 ConfigMap，纳管已有集群仅删除已登记工作负载与 Master Service，均**严禁删除外部 PVC**；卸载失败或 403 时透传错误并保留控制面记录。
+  - **K8s Application 临时实例**：删除时取消仍在运行的对应 K8s Job（不影响父模板、STX Java Proxy 与历史作业记录）。
+- **前端单一真源**：集群删除可用性与物理删除选项统一由 `frontend/components/common/cluster/useClusterLifecycle.tsx` 的 `getClusterActionFlags`、`resolveClusterDeleteForce` 和 `ClusterDeleteConfirmBody` 裁决，禁止在详情页或列表页各自手写分叉状态判断。

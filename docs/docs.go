@@ -1295,8 +1295,7 @@ const docTemplate = `{
                         "schema": {
                             "type": "object",
                             "additionalProperties": {
-                                "type": "integer",
-                                "format": "int64"
+                                "type": "integer"
                             }
                         }
                     },
@@ -4198,6 +4197,30 @@ const docTemplate = `{
                 "responses": {
                     "200": {
                         "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/health.HealthResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/health/ready": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "health"
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/health.HealthResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
                         "schema": {
                             "$ref": "#/definitions/health.HealthResponse"
                         }
@@ -10671,8 +10694,7 @@ const docTemplate = `{
                     "items": {
                         "type": "array",
                         "items": {
-                            "type": "number",
-                            "format": "float64"
+                            "type": "number"
                         }
                     }
                 }
@@ -10726,8 +10748,7 @@ const docTemplate = `{
                     "items": {
                         "type": "array",
                         "items": {
-                            "type": "number",
-                            "format": "float64"
+                            "type": "number"
                         }
                     }
                 }
@@ -11200,8 +11221,7 @@ const docTemplate = `{
                     "items": {
                         "type": "array",
                         "items": {
-                            "type": "number",
-                            "format": "float64"
+                            "type": "number"
                         }
                     }
                 }
@@ -11341,6 +11361,9 @@ const docTemplate = `{
                     "items": {
                         "type": "integer"
                     }
+                },
+                "sort_by": {
+                    "type": "string"
                 },
                 "summary": {
                     "type": "string"
@@ -12467,6 +12490,9 @@ const docTemplate = `{
                 "k8s_credential_expires_at": {
                     "type": "string"
                 },
+                "k8s_credential_warning": {
+                    "type": "string"
+                },
                 "k8s_default_service_account": {
                     "type": "string"
                 },
@@ -13473,11 +13499,6 @@ const docTemplate = `{
                 "MirrorSourceApache": "Apache 官方仓库",
                 "MirrorSourceHuaweiCloud": "华为云镜像"
             },
-            "x-enum-descriptions": [
-                "Apache 官方仓库",
-                "阿里云镜像",
-                "华为云镜像"
-            ],
             "x-enum-varnames": [
                 "MirrorSourceApache",
                 "MirrorSourceAliyun",
@@ -14369,8 +14390,7 @@ const docTemplate = `{
                     "items": {
                         "type": "array",
                         "items": {
-                            "type": "number",
-                            "format": "float64"
+                            "type": "number"
                         }
                     }
                 },
@@ -14418,8 +14438,7 @@ const docTemplate = `{
                     "items": {
                         "type": "array",
                         "items": {
-                            "type": "number",
-                            "format": "float64"
+                            "type": "number"
                         }
                     }
                 }
@@ -14757,8 +14776,7 @@ const docTemplate = `{
                 "status_counts": {
                     "type": "object",
                     "additionalProperties": {
-                        "type": "integer",
-                        "format": "int64"
+                        "type": "integer"
                     }
                 },
                 "total": {
@@ -14964,8 +14982,7 @@ const docTemplate = `{
                         "items": {
                             "type": "array",
                             "items": {
-                                "type": "number",
-                                "format": "float64"
+                                "type": "number"
                             }
                         }
                     }
@@ -15110,8 +15127,7 @@ const docTemplate = `{
                     "items": {
                         "type": "array",
                         "items": {
-                            "type": "number",
-                            "format": "float64"
+                            "type": "number"
                         }
                     }
                 },

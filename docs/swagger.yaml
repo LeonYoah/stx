@@ -2105,7 +2105,6 @@ definitions:
       points:
         items:
           items:
-            format: float64
             type: number
           type: array
         type: array
@@ -2141,7 +2140,6 @@ definitions:
       points:
         items:
           items:
-            format: float64
             type: number
           type: array
         type: array
@@ -2459,7 +2457,6 @@ definitions:
       points:
         items:
           items:
-            format: float64
             type: number
           type: array
         type: array
@@ -2554,6 +2551,8 @@ definitions:
         items:
           type: integer
         type: array
+      sort_by:
+        type: string
       summary:
         type: string
       top:
@@ -3361,6 +3360,8 @@ definitions:
         type: string
       k8s_credential_expires_at:
         type: string
+      k8s_credential_warning:
+        type: string
       k8s_default_service_account:
         type: string
       k8s_insecure_skip_tls:
@@ -4036,10 +4037,6 @@ definitions:
       MirrorSourceAliyun: 阿里云镜像
       MirrorSourceApache: Apache 官方仓库
       MirrorSourceHuaweiCloud: 华为云镜像
-    x-enum-descriptions:
-    - Apache 官方仓库
-    - 阿里云镜像
-    - 华为云镜像
     x-enum-varnames:
     - MirrorSourceApache
     - MirrorSourceAliyun
@@ -4652,7 +4649,6 @@ definitions:
       cdc_trend:
         items:
           items:
-            format: float64
             type: number
           type: array
         type: array
@@ -4685,7 +4681,6 @@ definitions:
       write_trend:
         items:
           items:
-            format: float64
             type: number
           type: array
         type: array
@@ -4908,7 +4903,6 @@ definitions:
         type: array
       status_counts:
         additionalProperties:
-          format: int64
           type: integer
         type: object
       total:
@@ -5052,7 +5046,6 @@ definitions:
         additionalProperties:
           items:
             items:
-              format: float64
               type: number
             type: array
           type: array
@@ -5157,7 +5150,6 @@ definitions:
         description: '[ts_ms, value]'
         items:
           items:
-            format: float64
             type: number
           type: array
         type: array
@@ -6370,7 +6362,6 @@ paths:
           description: OK
           schema:
             additionalProperties:
-              format: int64
               type: integer
             type: object
         "400":
@@ -8343,6 +8334,21 @@ paths:
       responses:
         "200":
           description: OK
+          schema:
+            $ref: '#/definitions/health.HealthResponse'
+      tags:
+      - health
+  /api/v1/health/ready:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/health.HealthResponse'
+        "503":
+          description: Service Unavailable
           schema:
             $ref: '#/definitions/health.HealthResponse'
       tags:

@@ -42,6 +42,10 @@ func TestRenderSeatunnelYAMLRuntimeOverrides(t *testing.T) {
 	assert.Contains(t, out, "fs.s3a.endpoint: https://s3.example.com")
 	assert.Contains(t, out, "s3.bucket: bkt")
 	assert.Contains(t, out, "namespace: ckpt")
+	assert.Contains(t, out, "fs.s3a.access.key: '${STX_CHECKPOINT_STORAGE_ACCESS_KEY}'")
+	assert.Contains(t, out, "fs.s3a.secret.key: '${STX_CHECKPOINT_STORAGE_SECRET_KEY}'")
+	assert.NotContains(t, out, "fs.s3a.access.key: ak")
+	assert.NotContains(t, out, "fs.s3a.secret.key: sk")
 }
 
 func TestRenderSeatunnelYAMLDefaultsUnchanged(t *testing.T) {
@@ -82,4 +86,19 @@ func TestSessionConfigFilesHybrid(t *testing.T) {
 	assert.NotContains(t, keys, "hazelcast-master.yaml")
 	sep := sessionConfigFiles(&SessionConfig{MasterHTTPPort: 8080, Namespace: "default", HazelcastPort: 5801}, "demo")
 	assert.Contains(t, sep, "hazelcast-master.yaml")
+}
+
+func TestRenderStorageCredentialsUseSecretEnvironmentReferences(t *testing.T) {
+	cfg := &SessionConfig{
+		Checkpoint: &SessionStorageSpec{Enabled: true, StorageType: "S3", AccessKey: "checkpoint-ak", SecretKey: "checkpoint-sk"},
+		IMAP:       &SessionStorageSpec{Enabled: true, StorageType: "OSS", AccessKey: "imap-ak", SecretKey: "imap-sk"},
+	}
+	seatunnelYAML := renderSeatunnelYAML(cfg)
+	hazelcastYAML := renderIMAPMapStoreYAML(cfg)
+	assert.Contains(t, seatunnelYAML, "fs.s3a.access.key: '${STX_CHECKPOINT_STORAGE_ACCESS_KEY}'")
+	assert.Contains(t, hazelcastYAML, "fs.oss.accessKeyId: '${STX_IMAP_STORAGE_ACCESS_KEY}'")
+	for _, plaintext := range []string{"checkpoint-ak", "checkpoint-sk", "imap-ak", "imap-sk"} {
+		assert.NotContains(t, seatunnelYAML, plaintext)
+		assert.NotContains(t, hazelcastYAML, plaintext)
+	}
 }

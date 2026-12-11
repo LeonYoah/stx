@@ -1009,3 +1009,30 @@ func TestClusterK8sPodLogsPrintsRawLogsAndSendsPreciseFilters(t *testing.T) {
 		t.Fatalf("explicit JSON output must stay structured: code=%d stdout=%s stderr=%s", exitCode, structured, stderr)
 	}
 }
+
+func TestClusterK8sPrecheckSendsReplicaContext(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path == "/api/v1/capabilities" {
+			writeClusterCapabilities(t, writer, "cluster.k8s-precheck", "R0")
+			return
+		}
+		var body map[string]any
+		if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		if request.Method != http.MethodPost || request.URL.Path != "/api/v1/clusters/k8s/precheck" ||
+			body["checkpoint_pvc"] != "checkpoint" || body["master_replicas"] != float64(2) || body["hybrid_replicas"] != float64(3) {
+			t.Fatalf("k8s precheck request mismatch: method=%s path=%s body=%#v", request.Method, request.URL.Path, body)
+		}
+		_ = json.NewEncoder(writer).Encode(map[string]any{"data": map[string]any{"passed": true, "items": []any{}}})
+	}))
+	defer server.Close()
+
+	store := newExecutionTestStore(t, server.URL, "test-token")
+	_, stderr, exitCode := runClusterCommand(t, store,
+		"cluster", "k8s-precheck", "--host-id", "1", "--namespace", "seatunnel", "--checkpoint-pvc", "checkpoint",
+		"--master-replicas", "2", "--hybrid-replicas", "3")
+	if exitCode != int(clioutput.ExitSuccess) {
+		t.Fatalf("k8s precheck command failed: code=%d stderr=%s", exitCode, stderr)
+	}
+}

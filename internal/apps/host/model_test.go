@@ -61,6 +61,9 @@ func TestHostK8sCredentialExpiryStatusLinkage(t *testing.T) {
 	if validInfo.Status != HostStatusConnected || !validInfo.IsOnline {
 		t.Fatalf("expected valid k8s host info status=connected is_online=true, got status=%s is_online=%v", validInfo.Status, validInfo.IsOnline)
 	}
+	if validInfo.K8sCredentialWarning != "critical" {
+		t.Fatalf("expected 24h credential expiry to be critical, got %q", validInfo.K8sCredentialWarning)
+	}
 
 	noExpiryHost := &Host{
 		ID:       16,
@@ -71,5 +74,13 @@ func TestHostK8sCredentialExpiryStatusLinkage(t *testing.T) {
 	noExpiryInfo := noExpiryHost.ToHostInfo(time.Minute, time.Time{})
 	if noExpiryInfo.Status != HostStatusConnected || !noExpiryInfo.IsOnline {
 		t.Fatalf("expected k8s host without expiry to remain connected, got status=%s is_online=%v", noExpiryInfo.Status, noExpiryInfo.IsOnline)
+	}
+	if noExpiryInfo.K8sCredentialWarning != "" {
+		t.Fatalf("expected no credential warning without expiry, got %q", noExpiryInfo.K8sCredentialWarning)
+	}
+	warningAt := time.Now().Add(15 * 24 * time.Hour)
+	warningHost := &Host{ID: 17, Name: "k8s-warning", HostType: HostTypeKubernetes, Status: HostStatusConnected, K8sCredentialExpiresAt: &warningAt}
+	if got := warningHost.ToHostInfo(time.Minute, time.Time{}).K8sCredentialWarning; got != "warning" {
+		t.Fatalf("expected 15d credential expiry warning, got %q", got)
 	}
 }

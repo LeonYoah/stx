@@ -199,8 +199,6 @@ func TestEvaluateAvailabilityAlerts_emitsAndResolvesNodeOfflineEpisode(t *testin
 
 	enableClusterRuleForDelivery(t, service, ctx, AlertRuleKeyNodeOffline, []uint{channel.ID})
 
-	// 第一次评估只记 pending 起点，未持续满 for 不触发。
-	// The first evaluation only records the pending start; nothing fires before for elapses.
 	if err := service.EvaluateAvailabilityAlerts(ctx); err != nil {
 		t.Fatalf("EvaluateAvailabilityAlerts returned error: %v", err)
 	}
@@ -232,6 +230,7 @@ func TestEvaluateAvailabilityAlerts_emitsAndResolvesNodeOfflineEpisode(t *testin
 	}) {
 		t.Fatalf("expected exactly one notification delivery, got %d", hitCount.Load())
 	}
+	waitForSentNotificationDelivery(t, ctx, repo, offlineEvent.ID, channel.ID)
 
 	if err := service.EvaluateAvailabilityAlerts(ctx); err != nil {
 		t.Fatalf("second EvaluateAvailabilityAlerts returned error: %v", err)
@@ -278,8 +277,6 @@ func TestEvaluateAvailabilityAlerts_emitsAndResolvesNodeOfflineEpisode(t *testin
 		t.Fatalf("expected recovery event after offline event, got offline=%s recovered=%s", offlineEvent.CreatedAt, recoveredEvent.CreatedAt)
 	}
 
-	// 等待告警实例状态异步更新为 resolved
-	// Wait for alert instance lifecycle status to be asynchronously updated to resolved
 	var alerts *AlertInstanceListData
 	if !waitForCondition(3*time.Second, func() bool {
 		var err error
@@ -423,21 +420,7 @@ func TestEvaluateAvailabilityAlerts_repeatsNodeOfflineReminderAfterCooldown(t *t
 		t.Fatal("expected node_offline event to exist")
 	}
 
-	// 等待投递记录落库并更新为 sent 状态（由于事件回调通过后台异步协程处理，需要等待落库完成）
-	// Wait for delivery record to be saved and updated to sent status (since event callback runs in background goroutine)
-	var delivery *NotificationDelivery
-	if !waitForCondition(3*time.Second, func() bool {
-		var err error
-		delivery, err = repo.GetNotificationDeliveryByDedupKey(
-			ctx,
-			buildLocalAlertSourceKey(offlineEvent.ID),
-			channel.ID,
-			string(NotificationDeliveryEventTypeFiring),
-		)
-		return err == nil && delivery != nil && delivery.SentAt != nil && NotificationDeliveryStatus(delivery.Status) == NotificationDeliveryStatusSent
-	}) {
-		t.Fatalf("expected sent delivery record, got %+v", delivery)
-	}
+	delivery := waitForSentNotificationDelivery(t, ctx, repo, offlineEvent.ID, channel.ID)
 
 	expiredSentAt := delivery.SentAt.UTC().Add(-2 * time.Minute)
 	if err := database.WithContext(ctx).
@@ -543,8 +526,6 @@ func TestEvaluateAvailabilityAlerts_keepsTransientAgentOfflinePendingUntilForEla
 	service.nodeHealthEvaluatorStartedAt = now.Add(-2 * time.Minute)
 	service.nodeHealthStartupSuppression = 30 * time.Second
 
-	// Agent 掉线但未持续满 for：只记 pending，不发任何事件。
-	// Agent down but the for window not yet covered: pending is recorded, no event is emitted.
 	agentSubject := availabilityPendingKey{RuleKey: clusterRuleKeyAgentOffline, ClusterID: testCluster.ID, HostID: 7}
 	if err := service.EvaluateAvailabilityAlerts(ctx); err != nil {
 		t.Fatalf("EvaluateAvailabilityAlerts during pending returned error: %v", err)
@@ -563,8 +544,6 @@ func TestEvaluateAvailabilityAlerts_keepsTransientAgentOfflinePendingUntilForEla
 		}
 	}
 
-	// 心跳中途恢复：pending 清零，不再触发。
-	// Heartbeat recovers midway: the pending start is cleared and nothing ever fires.
 	recoveredHeartbeat := time.Now().UTC()
 	hostProvider.hosts[7].LastHeartbeat = &recoveredHeartbeat
 	if err := service.EvaluateAvailabilityAlerts(ctx); err != nil {
@@ -665,8 +644,6 @@ func TestEvaluateAvailabilityAlerts_suppressesColdStartAgentOfflineUntilStartupW
 	if err := service.EvaluateAvailabilityAlerts(ctx); err != nil {
 		t.Fatalf("EvaluateAvailabilityAlerts within startup suppression returned error: %v", err)
 	}
-	// pending 已满也要被启动窗口压住。
-	// Even a fully matured pending is held back inside the startup window.
 	ageAvailabilityPending(service, agentSubject, time.Hour)
 	if err := service.EvaluateAvailabilityAlerts(ctx); err != nil {
 		t.Fatalf("EvaluateAvailabilityAlerts within startup suppression returned error: %v", err)
@@ -732,19 +709,12 @@ func TestAvailabilityNodeOfflineReasons_mergesProcessAndMetricReasons(t *testing
 		}
 	}
 
-	// Agent 掉线时进程侧与指标原因都不再产生（up==0 / node_state==0 的指标证据除外——
-	// 这里把指标信号也置空验证进程侧原因被抑制）。
-	// While the agent is down process-side reasons are suppressed (metric evidence would
-	// still count; here the signal maps are emptied to prove the process side is gated).
 	node.IsOnline = false
 	if reasons := availabilityNodeOfflineReasons(node, nil); len(reasons) != 0 {
 		t.Fatalf("expected no reasons while agent is offline, got %v", reasons)
 	}
 }
 
-// setupAvailabilityCluster 是可用性评估测试的公共装配：一个集群 + 若干节点 + AutoMonitor 配置。
-// setupAvailabilityCluster is the shared harness of the availability tests: one cluster with
-// the given nodes plus an AutoMonitor config.
 func setupAvailabilityCluster(t *testing.T, nodes []*clusterapp.ClusterNode, hosts map[uint]*clusterapp.HostInfo) (*gorm.DB, *Service, *monitor.Service, *clusterapp.Cluster, context.Context) {
 	t.Helper()
 	database, cleanup := setupMonitoringNodeOfflineTestDB(t)
@@ -821,9 +791,6 @@ func TestEvaluateAvailabilityAlerts_agentOfflineAloneWhenEngineMetricsUp(t *test
 	}
 	database, service, monitorService, testCluster, ctx := setupAvailabilityCluster(t, []*clusterapp.ClusterNode{node}, nil)
 
-	// Agent 心跳超时：主机离线；引擎指标没有 down 证据时只出 agent_offline，不出 node_offline。
-	// Agent heartbeat timed out so the host is offline; without engine-metric down evidence
-	// only agent_offline fires, never node_offline.
 	stale := time.Now().UTC().Add(-time.Hour)
 	providerHosts := map[uint]*clusterapp.HostInfo{
 		9: {ID: 9, Name: "host-9", IPAddress: "10.0.0.9", AgentID: "agent-9", AgentStatus: "installed", LastHeartbeat: &stale},
@@ -847,8 +814,6 @@ func TestEvaluateAvailabilityAlerts_agentOfflineAloneWhenEngineMetricsUp(t *test
 	if got := countAvailabilityEvents(t, database, testCluster.ID, monitor.EventTypeNodeOffline); got != 0 {
 		t.Fatalf("expected no node_offline event while only the agent is down, got %d", got)
 	}
-	// master_unavailable 也应触发：唯一的 master/worker 节点不健康。
-	// master_unavailable should fire too: the only master/worker node is unhealthy.
 	if !pendingSubjectExists(service, availabilityPendingKey{RuleKey: clusterRuleKeyMasterUnavailable, ClusterID: testCluster.ID}) {
 		t.Fatal("expected master_unavailable pending while the only master is unhealthy")
 	}
@@ -881,8 +846,6 @@ func TestEvaluateAvailabilityAlerts_masterUnavailableFiresAndRecovers(t *testing
 		t.Fatalf("expected one master_unavailable event, got %d", got)
 	}
 
-	// Master 恢复后写 master_recovered，阶段关闭。
-	// After the master recovers a master_recovered event closes the episode.
 	if err := database.WithContext(ctx).Model(&clusterapp.ClusterNode{}).Where("id = ?", master.ID).
 		Updates(map[string]interface{}{"status": clusterapp.NodeStatusRunning, "process_pid": 4242}).Error; err != nil {
 		t.Fatalf("failed to revive master node: %v", err)
@@ -912,8 +875,6 @@ func TestEvaluateAvailabilityAlerts_workerInsufficientFiresOnShortfall(t *testin
 	database, service, _, testCluster, ctx := setupAvailabilityCluster(t,
 		[]*clusterapp.ClusterNode{master, workerDown, workerUp}, nil)
 
-	// 阈值缺省 = 部署数 2，健康 1 → 触发。
-	// The default threshold is the deployed count (2); 1 healthy worker fires the alert.
 	subject := availabilityPendingKey{RuleKey: clusterRuleKeyWorkerInsufficient, ClusterID: testCluster.ID}
 	if err := service.EvaluateAvailabilityAlerts(ctx); err != nil {
 		t.Fatalf("EvaluateAvailabilityAlerts returned error: %v", err)
@@ -942,8 +903,6 @@ func TestEvaluateAvailabilityAlerts_pendingResetsWhenSubjectRecovers(t *testing.
 		t.Fatal("expected pending after the first unhealthy observation")
 	}
 
-	// 中途恢复一次：pending 清零；再次停止后计时从头开始。
-	// One recovery in between clears pending; after the node stops again the timer restarts.
 	if err := database.WithContext(ctx).Model(&clusterapp.ClusterNode{}).Where("id = ?", node.ID).
 		Updates(map[string]interface{}{"status": clusterapp.NodeStatusRunning, "process_pid": 4242}).Error; err != nil {
 		t.Fatalf("failed to revive node: %v", err)
@@ -966,9 +925,6 @@ func TestEvaluateAvailabilityAlerts_pendingResetsWhenSubjectRecovers(t *testing.
 	}
 }
 
-// ageAvailabilityPending 把主体的 pending 起点回拨，让 for 窗口立即满足，避免测试真等持续时间。
-// ageAvailabilityPending backdates a subject's pending start so the for window is already
-// covered, avoiding real waits in tests.
 func ageAvailabilityPending(service *Service, subject availabilityPendingKey, age time.Duration) {
 	service.availabilityEvaluator.mu.Lock()
 	defer service.availabilityEvaluator.mu.Unlock()
@@ -988,6 +944,30 @@ func ptrTime(value time.Time) *time.Time {
 
 func ptrBool(value bool) *bool {
 	return &value
+}
+
+func waitForSentNotificationDelivery(
+	t *testing.T,
+	ctx context.Context,
+	repo *Repository,
+	eventID uint,
+	channelID uint,
+) *NotificationDelivery {
+	t.Helper()
+	var delivery *NotificationDelivery
+	if !waitForCondition(3*time.Second, func() bool {
+		var err error
+		delivery, err = repo.GetNotificationDeliveryByDedupKey(
+			ctx,
+			buildLocalAlertSourceKey(eventID),
+			channelID,
+			string(NotificationDeliveryEventTypeFiring),
+		)
+		return err == nil && delivery != nil && delivery.SentAt != nil && NotificationDeliveryStatus(delivery.Status) == NotificationDeliveryStatusSent
+	}) {
+		t.Fatalf("expected sent delivery record, got %+v", delivery)
+	}
+	return delivery
 }
 
 func waitForCondition(timeout time.Duration, cond func() bool) bool {

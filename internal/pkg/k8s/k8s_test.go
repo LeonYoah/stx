@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -481,6 +482,56 @@ users:
 	})
 }
 
+func TestStreamingRESTConfigRemovesGlobalTimeout(t *testing.T) {
+	cfg := &rest.Config{Host: "https://example", Timeout: 15 * time.Second}
+	streaming := StreamingRESTConfig(cfg)
+	if streaming.Timeout != 0 {
+		t.Fatalf("streaming timeout = %s, want 0", streaming.Timeout)
+	}
+	if cfg.Timeout != 15*time.Second {
+		t.Fatalf("source config mutated: %s", cfg.Timeout)
+	}
+}
+
+func TestBuildRESTConfigRejectsExecAndLocalFileCredentials(t *testing.T) {
+	base := `apiVersion: v1
+kind: Config
+clusters:
+- name: test
+  cluster:
+    server: https://k8s.example:6443
+    insecure-skip-tls-verify: true
+contexts:
+- name: test
+  context:
+    cluster: test
+    user: test
+current-context: test
+users:
+- name: test
+  user:
+    %s
+`
+	cases := []struct {
+		name string
+		user string
+	}{
+		{"exec plugin", "exec:\n      command: aws"},
+		{"auth provider", "auth-provider:\n      name: gcp\n      config:\n        access-token: token"},
+		{"token file", "tokenFile: /tmp/token"},
+		{"client certificate file", "client-certificate: /tmp/client.crt"},
+		{"client key file", "client-key: /tmp/client.key"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := BuildRESTConfig(&Credentials{AuthMode: AuthModeKubeconfig, Kubeconfig: fmt.Sprintf(base, tc.user)})
+			if err == nil || !strings.Contains(err.Error(), "not allowed") && !strings.Contains(err.Error(), "local file") {
+				t.Fatalf("expected rejection error, got %v", err)
+			}
+		})
+	}
+}
+
 func TestTransport_baseURLs(t *testing.T) {
 	client := fake.NewSimpleClientset()
 	mgr := newTestManager(client)
@@ -590,6 +641,19 @@ func TestRBACRequiredRulesFollowRealModel(t *testing.T) {
 	}
 	if !seenOptional["secrets"] {
 		t.Fatal("RBACOptionalRules must include secrets")
+	}
+	observability := map[string]bool{}
+	for _, rule := range RBACObservabilityOptionalRules {
+		key := rule.Group + "/" + rule.Resource
+		if rule.Subresource != "" {
+			key += "/" + rule.Subresource
+		}
+		observability[key] = true
+	}
+	for _, key := range []string{"metrics.k8s.io/pods", "/nodes", "/nodes/proxy"} {
+		if !observability[key] {
+			t.Fatalf("RBACObservabilityOptionalRules missing %s", key)
+		}
 	}
 }
 
@@ -823,7 +887,12 @@ func TestSessionPods_tracesDeploymentThroughReplicaSet(t *testing.T) {
 
 	trueVal := true
 	mkChain := func(deployName, rsName, podName string) {
-		deploy := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: deployName, Namespace: "e2e-ns"}}
+		deploy := &appsv1.Deployment{
+			ObjectMeta: metav1.ObjectMeta{Name: deployName, Namespace: "e2e-ns"},
+			Spec: appsv1.DeploymentSpec{
+				Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": deployName}},
+			},
+		}
 		if _, err := client.AppsV1().Deployments("e2e-ns").Create(ctx, deploy, metav1.CreateOptions{}); err != nil {
 			t.Fatal(err)
 		}
@@ -843,6 +912,7 @@ func TestSessionPods_tracesDeploymentThroughReplicaSet(t *testing.T) {
 			ObjectMeta: metav1.ObjectMeta{
 				Name:      podName,
 				Namespace: "e2e-ns",
+				Labels:    map[string]string{"app": deployName},
 				OwnerReferences: []metav1.OwnerReference{
 					{Kind: "ReplicaSet", Name: rsName, Controller: &trueVal},
 				},
@@ -998,5 +1068,21 @@ func TestUninstallAdoptedWorkloads_forbiddenScalesToZeroAndReturnsError(t *testi
 	}
 	if sts.Spec.Replicas == nil || *sts.Spec.Replicas != 0 {
 		t.Fatalf("forbidden statefulset should be scaled to 0, got %v", sts.Spec.Replicas)
+	}
+}
+
+func TestSessionProxyPodsReturnsOnlyProxyPods(t *testing.T) {
+	ctx := context.Background()
+	client := fake.NewSimpleClientset(
+		&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "stx-java-proxy-e2e-abc", Namespace: "e2e-ns", Labels: map[string]string{LabelClusterCodeKey: "e2e", LabelComponentKey: "stx-java-proxy"}}, Status: corev1.PodStatus{Phase: corev1.PodRunning, Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}}},
+		&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "e2e-worker-0", Namespace: "e2e-ns", Labels: map[string]string{LabelClusterCodeKey: "e2e", LabelComponentKey: "worker"}}, Status: corev1.PodStatus{Phase: corev1.PodRunning}},
+	)
+	sm := NewSessionManager(newTestManager(client))
+	pods, err := sm.SessionProxyPods(ctx, testSessionConfig(), "e2e")
+	if err != nil {
+		t.Fatalf("SessionProxyPods: %v", err)
+	}
+	if len(pods) != 1 || pods[0].Name != "stx-java-proxy-e2e-abc" || pods[0].Role != "stx-java-proxy" || !pods[0].Ready {
+		t.Fatalf("unexpected proxy pods: %+v", pods)
 	}
 }

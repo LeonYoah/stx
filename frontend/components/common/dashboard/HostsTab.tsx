@@ -133,13 +133,7 @@ export function HostsTab({query}: {query: DashboardQuery}) {
     query.start ? 0 : HOSTS_POLL_MS,
   );
   const data = resource.data;
-  const hosts = useMemo(
-    () =>
-      (data?.hosts ?? []).filter(
-        (item) => item.host_type !== HostType.KUBERNETES,
-      ),
-    [data?.hosts],
-  );
+  const hosts = useMemo(() => data?.hosts ?? [], [data?.hosts]);
 
   const panelTitle = (item: HomeDetailPanel) =>
     t.has(`panels.${item.key}`) ? t(`panels.${item.key}`) : item.key;
@@ -378,12 +372,14 @@ function HostCard({
         </p>
       ) : metricsOff ? null : host.panels.every((item) => item.series.length === 0) ? (
         <p className='py-6 text-center text-xs text-muted-foreground'>
-          {t('noSamples')}
+          {isK8sHost ? t('k8sNoSamples') : t('noSamples')}
         </p>
       ) : (
         <div className='grid gap-3 md:grid-cols-2 xl:grid-cols-3'>
           {cellOrder.map((key) => {
             if (key === 'fs_used') {
+              const hasInodes = panelsByKey.has('fs_inodes');
+              const isK8sPvc = isK8sHost && !hasInodes;
               return (
                 <div
                   key='fs'
@@ -391,9 +387,11 @@ function HostCard({
                   data-testid={`host-panel-${host.id}-fs`}
                 >
                   <div className='mb-2 flex items-baseline gap-2'>
-                    <h4 className='text-xs font-medium'>{t('panels.fs')}</h4>
+                    <h4 className='text-xs font-medium'>
+                      {isK8sPvc ? t('panels.pvc') : t('panels.fs')}
+                    </h4>
                     <span className='text-[11px] text-muted-foreground'>
-                      {t('fsHint')}
+                      {isK8sPvc ? t('pvcHint') : t('fsHint')}
                     </span>
                   </div>
                   {fsRows.length === 0 ? (
@@ -405,7 +403,11 @@ function HostCard({
                       {fsRows.map((row) => (
                         <li
                           key={row.mount}
-                          className='grid grid-cols-[minmax(0,7rem)_1fr_2.6rem_1fr_2.6rem] items-center gap-2'
+                          className={
+                            isK8sPvc
+                              ? 'grid grid-cols-[minmax(0,10rem)_1fr_2.8rem] items-center gap-2'
+                              : 'grid grid-cols-[minmax(0,7rem)_1fr_2.6rem_1fr_2.6rem] items-center gap-2'
+                          }
                         >
                           <TruncatedText
                             text={row.mount}
@@ -422,15 +424,19 @@ function HostCard({
                           <span className='text-right font-mono text-[11px]'>
                             {Math.round(row.capacity)}%
                           </span>
-                          <Progress
-                            value={row.inodes}
-                            className='h-1.5'
-                            indicatorClassName={usageTone(row.inodes)}
-                            aria-label={`${row.mount} ${t('fsInodes')}`}
-                          />
-                          <span className='text-right font-mono text-[11px]'>
-                            {Math.round(row.inodes)}%
-                          </span>
+                          {isK8sPvc ? null : (
+                            <>
+                              <Progress
+                                value={row.inodes}
+                                className='h-1.5'
+                                indicatorClassName={usageTone(row.inodes)}
+                                aria-label={`${row.mount} ${t('fsInodes')}`}
+                              />
+                              <span className='text-right font-mono text-[11px]'>
+                                {Math.round(row.inodes)}%
+                              </span>
+                            </>
+                          )}
                         </li>
                       ))}
                     </ul>

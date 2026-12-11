@@ -557,6 +557,7 @@ func newClusterK8sAppConfigResetCommand(storeProvider authStoreProvider) *cobra.
 
 func newClusterK8sPrecheckCommand(storeProvider authStoreProvider) *cobra.Command {
 	var hostID int64
+	var masterReplicas, hybridReplicas int
 	var namespace, clusterName, deploymentMode, image, pullStrategy, pullSecrets, serviceAccount, checkpointPVC, requestFile string
 	command := &cobra.Command{
 		Use:     "k8s-precheck",
@@ -582,6 +583,8 @@ func newClusterK8sPrecheckCommand(storeProvider authStoreProvider) *cobra.Comman
 					"image_pull_secrets":  pullSecrets,
 					"service_account":     serviceAccount,
 					"checkpoint_pvc":      checkpointPVC,
+					"master_replicas":     masterReplicas,
+					"hybrid_replicas":     hybridReplicas,
 				}
 			}
 			client, err := clientForNamespace(storeProvider, "")
@@ -605,6 +608,8 @@ func newClusterK8sPrecheckCommand(storeProvider authStoreProvider) *cobra.Comman
 	command.Flags().StringVar(&pullSecrets, "image-pull-secrets", "", "Comma separated pull secret names")
 	command.Flags().StringVar(&serviceAccount, "service-account", "", "Service account name")
 	command.Flags().StringVar(&checkpointPVC, "checkpoint-pvc", "", "Checkpoint PVC name")
+	command.Flags().IntVar(&masterReplicas, "master-replicas", 0, "Planned master replicas")
+	command.Flags().IntVar(&hybridReplicas, "hybrid-replicas", 0, "Planned hybrid replicas")
 	command.Flags().StringVar(&requestFile, "request-file", "", "JSON file containing the complete request body")
 	return command
 }

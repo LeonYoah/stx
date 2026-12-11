@@ -791,4 +791,54 @@ describe('Execution channel badges in RunModeCell and ConsolePanel', () => {
       unmount();
     }
   });
+
+  it('enables the engine events tab for kubernetes_application jobs even when realtimeEntry.supported is false', () => {
+    const job = {
+      id: 44,
+      task_id: 20,
+      task_version: 1,
+      run_type: 'run' as const,
+      platform_job_id: '179674644642500000',
+      engine_job_id: '179674644642500000',
+      status: 'running',
+      started_at: '2026-12-08T16:14:06Z',
+      submit_spec: {
+        cluster_id: 2,
+        execution_backend: 'kubernetes_application',
+        application_id: 'k8sapp-stream-2-5f72d4f3db30',
+        ephemeral_cluster_id: 29,
+      },
+      result_preview: {},
+      logs: '',
+    };
+
+    render(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <JobDetailDialog
+          job={job as never}
+          open={true}
+          onOpenChange={vi.fn()}
+          tab='events'
+          onTabChange={vi.fn()}
+          actionContext={{
+            isAdmin: true,
+            isOwner: true,
+            canRun: true,
+            disableRecover: false,
+          }}
+          onRecover={vi.fn()}
+          onCancel={vi.fn()}
+          onSavepointStop={vi.fn()}
+          logsSlot={null}
+          checkpointSlot={null}
+          monacoTheme='vs-dark'
+        />
+      </NextIntlClientProvider>,
+    );
+
+    const eventsTab = screen.getByRole('tab', {
+      name: zh.workbenchStudio.jobDetail.tabs.events,
+    });
+    expect(eventsTab).not.toBeDisabled();
+  });
 });

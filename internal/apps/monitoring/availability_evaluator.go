@@ -31,6 +31,8 @@ import (
 
 	"github.com/LeonYoah/stx/internal/apps/cluster"
 	"github.com/LeonYoah/stx/internal/apps/monitor"
+	"github.com/LeonYoah/stx/internal/config"
+	"github.com/LeonYoah/stx/internal/pkg/embedts"
 	"github.com/LeonYoah/stx/internal/pkg/k8s"
 	"github.com/LeonYoah/stx/internal/pkg/promquery"
 )
@@ -56,11 +58,19 @@ const (
 
 const (
 	availabilityReasonHostOffline             = "host_offline"
+	availabilityReasonK8sAPIServerUnreachable = "k8s_apiserver_unreachable"
 	availabilityReasonNoHealthyMaster         = "no_healthy_master"
 	availabilityReasonWorkerBelowBaseline     = "worker_below_baseline"
 	availabilityEvaluationMode                = "availability"
 	availabilityDetailKeyFiringEventID        = "firing_event_id"
 	availabilityDetailKeyLegacyOfflineEventID = "offline_event_id"
+	availabilityK8sClusterEvaluationTimeout   = 10 * time.Second
+	availabilityK8sConcurrentEvaluations      = 4
+	embeddedTSDBAlertFingerprint              = "stx_embedded_tsdb_unavailable"
+	embeddedTSDBAlertRuleKey                  = "stx_embedded_tsdb_unavailable"
+	embeddedTSDBAlertName                     = "STX Embedded TSDB Unavailable"
+	embeddedTSDBAlertClusterID                = "platform"
+	embeddedTSDBAlertClusterName              = "STX Platform"
 )
 
 var availabilityRuleEventTypes = map[string][2]monitor.ProcessEventType{
@@ -468,22 +478,36 @@ func availabilityK8sPodOfflineReasons(item *cluster.Cluster, cfg *k8s.SessionCon
 }
 
 func (s *Service) EvaluateAvailabilityAlerts(ctx context.Context) error {
-	if s == nil || s.clusterService == nil || s.monitorService == nil {
+	if s == nil {
 		return nil
+	}
+	now := timeNowUTC()
+	var evalErrs []error
+	if err := s.evaluateEmbeddedTSDBHealth(ctx, now); err != nil {
+		evalErrs = append(evalErrs, err)
+	}
+	if s.clusterService == nil || s.monitorService == nil {
+		return errors.Join(evalErrs...)
 	}
 	clusters, _, err := s.clusterService.List(ctx, &cluster.ClusterFilter{Page: 1, PageSize: 1000})
 	if err != nil {
-		return err
+		return errors.Join(append(evalErrs, err)...)
 	}
 
-	now := timeNowUTC()
 	signals := s.collectAvailabilityMetricSignals(ctx, now)
 	seen := map[availabilityPendingKey]struct{}{}
 	evaluated := map[uint]struct{}{}
-	var evalErrs []error
 	if err := s.reconcileStaleK8sAppSyncAlertEpisodes(ctx, clusters); err != nil {
 		evalErrs = append(evalErrs, err)
 	}
+	type k8sEvaluationResult struct {
+		seen      map[availabilityPendingKey]struct{}
+		evaluated map[uint]struct{}
+		err       error
+	}
+	k8sResults := make(chan k8sEvaluationResult, len(clusters))
+	var k8sWG sync.WaitGroup
+	k8sSlots := make(chan struct{}, availabilityK8sConcurrentEvaluations)
 	for _, item := range clusters {
 		if item == nil {
 			continue
@@ -493,9 +517,18 @@ func (s *Service) EvaluateAvailabilityAlerts(ctx context.Context) error {
 			continue
 		}
 		if caps.IsKubernetes {
-			if err := s.evaluateK8sClusterAvailability(ctx, item, signals, evaluated, seen, now); err != nil {
-				evalErrs = append(evalErrs, err)
-			}
+			k8sWG.Add(1)
+			go func(target *cluster.Cluster) {
+				defer k8sWG.Done()
+				k8sSlots <- struct{}{}
+				defer func() { <-k8sSlots }()
+				clusterCtx, cancel := context.WithTimeout(ctx, availabilityK8sClusterEvaluationTimeout)
+				defer cancel()
+				localSeen := map[availabilityPendingKey]struct{}{}
+				localEvaluated := map[uint]struct{}{}
+				evalErr := s.evaluateK8sClusterAvailability(clusterCtx, target, signals, localEvaluated, localSeen, now)
+				k8sResults <- k8sEvaluationResult{seen: localSeen, evaluated: localEvaluated, err: evalErr}
+			}(item)
 			continue
 		}
 		cfg, err := s.monitorService.GetOrCreateConfig(ctx, item.ID)
@@ -516,10 +549,110 @@ func (s *Service) EvaluateAvailabilityAlerts(ctx context.Context) error {
 			evalErrs = append(evalErrs, err)
 		}
 	}
+	k8sWG.Wait()
+	close(k8sResults)
+	for result := range k8sResults {
+		for key := range result.seen {
+			seen[key] = struct{}{}
+		}
+		for clusterID := range result.evaluated {
+			evaluated[clusterID] = struct{}{}
+		}
+		if result.err != nil {
+			evalErrs = append(evalErrs, result.err)
+		}
+	}
 	if evaluator := s.availabilityEvaluator; evaluator != nil {
 		evaluator.prune(evaluated, seen)
 	}
 	return errors.Join(evalErrs...)
+}
+
+func (s *Service) evaluateEmbeddedTSDBHealth(ctx context.Context, now time.Time) error {
+	if s == nil || s.repo == nil || !config.Config.Observability.Enabled {
+		return nil
+	}
+	unresolved, err := s.repo.ListUnresolvedRemoteAlerts(ctx, []string{embeddedTSDBAlertClusterID})
+	if err != nil {
+		return err
+	}
+	var active *RemoteAlertRecord
+	for _, row := range unresolved {
+		if row != nil && row.Fingerprint == embeddedTSDBAlertFingerprint {
+			active = row
+			break
+		}
+	}
+
+	storageDir := strings.TrimSpace(config.Config.Observability.Storage.Dir)
+	if !embedts.Ready() {
+		reason := strings.TrimSpace(embedts.LastError())
+		if reason == "" {
+			reason = "embedded monitoring storage is not running (open failed or lock conflict)"
+		}
+		summary := "STX embedded TSDB unavailable: " + reason
+		nowUTC := now.UTC()
+		if active != nil {
+			fullRecord, err := s.repo.GetRemoteAlertByFingerprintAndStartsAt(ctx, active.Fingerprint, active.StartsAt)
+			if err != nil {
+				return err
+			}
+			if fullRecord != nil {
+				refreshed := *fullRecord
+				refreshed.Summary = summary
+				refreshed.Description = reason
+				refreshed.LastReceivedAt = nowUTC
+				return s.ingestRemoteAlertRecord(ctx, &refreshed)
+			}
+		}
+		labelsJSON, _ := json.Marshal(map[string]string{
+			"alertname":    embeddedTSDBAlertRuleKey,
+			"category":     string(AlertSourceTypePlatformHealth),
+			"severity":     string(AlertSeverityCritical),
+			"cluster_id":   embeddedTSDBAlertClusterID,
+			"cluster_name": embeddedTSDBAlertClusterName,
+			"storage_dir":  storageDir,
+		})
+		annotationsJSON, _ := json.Marshal(map[string]string{
+			"summary":     summary,
+			"description": reason,
+		})
+		record := &RemoteAlertRecord{
+			Fingerprint:     embeddedTSDBAlertFingerprint,
+			StartsAt:        nowUTC.Unix(),
+			Status:          string(NotificationDeliveryEventTypeFiring),
+			Receiver:        managedAlertmanagerDefaultReceiver,
+			AlertName:       embeddedTSDBAlertName,
+			Severity:        string(AlertSeverityCritical),
+			ClusterID:       embeddedTSDBAlertClusterID,
+			ClusterName:     embeddedTSDBAlertClusterName,
+			Env:             "platform",
+			Summary:         summary,
+			Description:     reason,
+			LabelsJSON:      string(labelsJSON),
+			AnnotationsJSON: string(annotationsJSON),
+			LastReceivedAt:  nowUTC,
+		}
+		return s.ingestRemoteAlertRecord(ctx, record)
+	}
+
+	if active == nil {
+		return nil
+	}
+	fullRecord, err := s.repo.GetRemoteAlertByFingerprintAndStartsAt(ctx, active.Fingerprint, active.StartsAt)
+	if err != nil {
+		return err
+	}
+	if fullRecord == nil {
+		return nil
+	}
+	nowUTC := now.UTC()
+	resolved := *fullRecord
+	resolved.Status = string(NotificationDeliveryEventTypeResolved)
+	resolved.EndsAt = nowUTC.Unix()
+	resolved.ResolvedAt = &nowUTC
+	resolved.LastReceivedAt = nowUTC
+	return s.ingestRemoteAlertRecord(ctx, &resolved)
 }
 
 func (s *Service) isK8sApplicationCluster(ctx context.Context, clusterID uint) bool {
@@ -591,6 +724,73 @@ func (s *Service) reconcileStaleK8sAppSyncAlertEpisodes(ctx context.Context, clu
 	return errors.Join(errs...)
 }
 
+func (s *Service) observeK8sAPIServerAvailability(
+	ctx context.Context,
+	item *cluster.Cluster,
+	hostID uint,
+	unhealthy bool,
+	observeErr error,
+	latestEvents *availabilityLatestEventIndex,
+	rule *resolvedRuleConfig,
+	now time.Time,
+) error {
+	if item == nil || hostID == 0 {
+		return nil
+	}
+	subject := availabilityPendingKey{RuleKey: clusterRuleKeyAgentOffline, ClusterID: item.ID, HostID: hostID}
+	event := &monitor.ProcessEvent{
+		ClusterID: item.ID,
+		HostID:    hostID,
+		EventType: monitor.EventTypeAgentOffline,
+	}
+	details := map[string]string{
+		"reason":          availabilityReasonK8sAPIServerUnreachable,
+		"host_id":         strconv.FormatUint(uint64(hostID), 10),
+		"evaluation_mode": availabilityEvaluationMode,
+	}
+	if observeErr != nil {
+		details["error"] = observeErr.Error()
+	}
+	return s.observeAvailabilitySubject(ctx, subject, unhealthy, latestEvents, rule, event, details, now)
+}
+
+func (s *Service) reconcileMissingK8sPodOfflineEvents(
+	ctx context.Context,
+	item *cluster.Cluster,
+	hostID uint,
+	latestEvents *availabilityLatestEventIndex,
+	seen map[availabilityPendingKey]struct{},
+	now time.Time,
+) error {
+	if item == nil || latestEvents == nil {
+		return nil
+	}
+	types := availabilityRuleEventTypes[AlertRuleKeyNodeOffline]
+	var errs []error
+	for i := range latestEvents.items {
+		event := &latestEvents.items[i]
+		if event.ClusterID != item.ID || event.NodeID != 0 || event.HostID != hostID || event.EventType != monitor.EventTypeNodeOffline {
+			continue
+		}
+		podName := strings.TrimSpace(event.ProcessName)
+		if podName == "" {
+			continue
+		}
+		subject := availabilityPendingKey{RuleKey: AlertRuleKeyNodeOffline, ClusterID: item.ID, NodeID: 0, HostID: hostID, ProcessName: podName}
+		if _, exists := seen[subject]; exists {
+			continue
+		}
+		latest := latestEvents.latest(subject, types)
+		if latest == nil || latest.EventType != monitor.EventTypeNodeOffline {
+			continue
+		}
+		if err := s.recordAvailabilityRecovered(ctx, subject, monitor.EventTypeNodeRecovered, latest, now); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
 func (s *Service) evaluateK8sClusterAvailability(
 	ctx context.Context,
 	item *cluster.Cluster,
@@ -620,12 +820,6 @@ func (s *Service) evaluateK8sClusterAvailability(
 		return nil
 	}
 	ops := k8s.NewSessionManager(s.k8sManager)
-	pods, err := ops.SessionPods(ctx, cfg, item.EffectiveClusterCode())
-	if err != nil {
-		return err
-	}
-	evaluated[item.ID] = struct{}{}
-
 	hostID := cfg.HostID
 	if item.K8sHostID != nil && *item.K8sHostID > 0 {
 		hostID = *item.K8sHostID
@@ -638,7 +832,7 @@ func (s *Service) evaluateK8sClusterAvailability(
 
 	var evalErrs []error
 	rules := map[string]*resolvedRuleConfig{}
-	for _, key := range []string{AlertRuleKeyNodeOffline, clusterRuleKeyMasterUnavailable, clusterRuleKeyWorkerInsufficient} {
+	for _, key := range []string{AlertRuleKeyNodeOffline, clusterRuleKeyAgentOffline, clusterRuleKeyMasterUnavailable, clusterRuleKeyWorkerInsufficient} {
 		rule, ruleErr := s.ResolveClusterRule(ctx, key, item.ID)
 		if ruleErr != nil {
 			evalErrs = append(evalErrs, ruleErr)
@@ -646,6 +840,37 @@ func (s *Service) evaluateK8sClusterAvailability(
 		}
 		rules[key] = rule
 	}
+
+	pods, err := ops.SessionPods(ctx, cfg, item.EffectiveClusterCode())
+	observeCtx, cancelObserve := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	apiErr := s.observeK8sAPIServerAvailability(observeCtx, item, hostID, err != nil, err, latestEvents, rules[clusterRuleKeyAgentOffline], now)
+	cancelObserve()
+	if apiErr != nil {
+		evalErrs = append(evalErrs, apiErr)
+	}
+	if err != nil {
+		evalErrs = append(evalErrs, err)
+		return errors.Join(evalErrs...)
+	}
+	if proxyPods, proxyErr := ops.SessionProxyPods(ctx, cfg, item.EffectiveClusterCode()); proxyErr == nil && len(proxyPods) > 0 {
+		seenPodNames := make(map[string]struct{}, len(pods)+len(proxyPods))
+		for _, pod := range pods {
+			if pod != nil {
+				seenPodNames[pod.Name] = struct{}{}
+			}
+		}
+		for _, pod := range proxyPods {
+			if pod == nil {
+				continue
+			}
+			if _, exists := seenPodNames[pod.Name]; exists {
+				continue
+			}
+			pods = append(pods, pod)
+			seenPodNames[pod.Name] = struct{}{}
+		}
+	}
+	evaluated[item.ID] = struct{}{}
 
 	actualMasters, healthyMasters := 0, 0
 	actualWorkers, healthyWorkers := 0, 0
@@ -656,8 +881,12 @@ func (s *Service) evaluateK8sClusterAvailability(
 			continue
 		}
 		podName := strings.TrimSpace(pod.Name)
+		proxyPod := strings.EqualFold(strings.TrimSpace(pod.Role), "stx-java-proxy") || strings.HasPrefix(podName, "stx-java-proxy-")
 		podRole := normalizeK8sPodRole(pod, cfg)
 		monitorRole := k8sPodMonitorRole(podRole)
+		if proxyPod {
+			monitorRole = "stx-java-proxy"
+		}
 		reasons := availabilityK8sPodOfflineReasons(item, cfg, pod, podRole, signals)
 		unhealthy := len(reasons) > 0
 
@@ -697,7 +926,7 @@ func (s *Service) evaluateK8sClusterAvailability(
 			evalErrs = append(evalErrs, obsErr)
 		}
 
-		if podRole == "master" || podRole == "hybrid" {
+		if !proxyPod && (podRole == "master" || podRole == "hybrid") {
 			actualMasters++
 			if !unhealthy {
 				healthyMasters++
@@ -705,12 +934,16 @@ func (s *Service) evaluateK8sClusterAvailability(
 				unhealthyMasterNames = append(unhealthyMasterNames, podName)
 			}
 		}
-		if podRole == "worker" || podRole == "hybrid" {
+		if !proxyPod && (podRole == "worker" || podRole == "hybrid") {
 			actualWorkers++
 			if !unhealthy {
 				healthyWorkers++
 			}
 		}
+	}
+
+	if staleErr := s.reconcileMissingK8sPodOfflineEvents(ctx, item, hostID, latestEvents, seen, now); staleErr != nil {
+		evalErrs = append(evalErrs, staleErr)
 	}
 
 	expectedMasters, expectedWorkers := resolveK8sExpectedReplicas(ctx, ops, cfg)

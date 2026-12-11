@@ -155,6 +155,26 @@ func (a *k8sManagerRuntimeAccessor) ExecuteK8sPodCommand(ctx context.Context, c 
 	return stdout.String(), stderr.String(), streamErr
 }
 
+func (a *k8sManagerRuntimeAccessor) ReadK8sPodLogsWithOptions(ctx context.Context, c *cluster.Cluster, podName string, tailLines int64, since *time.Time, options k8s.PodLogOptions) (string, error) {
+	if c == nil || c.IsK8sAppInstance() {
+		return a.ReadK8sPodLogs(ctx, c, podName, tailLines, since)
+	}
+	if !c.IsKubernetes() {
+		return "", errors.New("k8s: not a kubernetes cluster")
+	}
+	if !c.Capabilities().HasRuntimePods {
+		return "", errors.New("k8s: kubernetes application template has no runtime pods")
+	}
+	if a == nil || a.manager == nil {
+		return "", fmt.Errorf("k8s: client manager is unavailable")
+	}
+	cfg := c.K8sSessionConfig()
+	if cfg == nil {
+		return "", fmt.Errorf("k8s: session config is unavailable")
+	}
+	return k8s.NewSessionManager(a.manager).PodLogs(ctx, cfg, podName, tailLines, since, options)
+}
+
 func (a *k8sManagerRuntimeAccessor) ReadK8sEffectiveConfigFiles(ctx context.Context, c *cluster.Cluster) (string, map[string]string, error) {
 	if c == nil || !c.IsKubernetes() {
 		return "", nil, errors.New("k8s: not a kubernetes cluster")
@@ -218,6 +238,13 @@ func (a *k8sManagerRuntimeAccessor) ReadK8sEffectiveConfigFiles(ctx context.Cont
 	default:
 		return "", map[string]string{}, nil
 	}
+}
+
+func hybridWorkloadKindForDiagnostics(cfg *k8s.SessionConfig) string {
+	if cfg != nil && strings.EqualFold(strings.TrimSpace(cfg.MasterWorkloadKind), "Deployment") {
+		return "Deployment"
+	}
+	return "StatefulSet"
 }
 
 func (a *k8sManagerRuntimeAccessor) ListK8sWarningEvents(ctx context.Context, c *cluster.Cluster, pods []*k8s.PodInfo) ([]k8s.WarningEvent, error) {
@@ -297,40 +324,42 @@ func (a *k8sManagerRuntimeAccessor) ListK8sWarningEvents(ctx context.Context, c 
 		}
 	}
 	exactNames := make(map[string]struct{})
-	prefixes := make([]string, 0, 6)
 	addExact := func(name string) {
 		if trimmed := strings.TrimSpace(name); trimmed != "" {
 			exactNames[trimmed] = struct{}{}
-		}
-	}
-	addPrefix := func(name string) {
-		if trimmed := strings.TrimSpace(name); trimmed != "" {
-			prefixes = append(prefixes, trimmed+"-")
 		}
 	}
 	for _, pod := range pods {
 		if pod != nil {
 			addExact(pod.Name)
 			addExact(pod.WorkloadName)
-			addPrefix(pod.WorkloadName)
 		}
 	}
 	addExact(cfg.MasterWorkloadName)
-	addPrefix(cfg.MasterWorkloadName)
 	addExact(cfg.WorkerWorkloadName)
-	addPrefix(cfg.WorkerWorkloadName)
 	addExact(cfg.HybridWorkloadName)
-	addPrefix(cfg.HybridWorkloadName)
+	addStatefulPodNames := func(kind, workloadName string, replicas int) {
+		if strings.TrimSpace(workloadName) == "" || strings.EqualFold(strings.TrimSpace(kind), "Deployment") {
+			return
+		}
+		if replicas < 0 {
+			replicas = 0
+		}
+		for ordinal := 0; ordinal < replicas; ordinal++ {
+			addExact(fmt.Sprintf("%s-%d", strings.TrimSpace(workloadName), ordinal))
+		}
+	}
+	if cfg.IsHybrid() {
+		addStatefulPodNames(hybridWorkloadKindForDiagnostics(cfg), cfg.HybridWorkloadName, cfg.HybridReplicas)
+	} else {
+		addStatefulPodNames(cfg.MasterWorkloadKind, cfg.MasterWorkloadName, cfg.MasterReplicas)
+		addStatefulPodNames(cfg.WorkerWorkloadKind, cfg.WorkerWorkloadName, cfg.WorkerReplicas)
+	}
 	addExact(cfg.MasterServiceName)
 	addExact(cfg.ClusterServiceName)
 	addExact(cfg.ConfigMapName)
 	addExact(cfg.JavaProxy.DeploymentName)
-	addPrefix(cfg.JavaProxy.DeploymentName)
 	addExact(cfg.JavaProxy.ServiceName)
-	if code := strings.TrimSpace(c.ClusterCode); code != "" {
-		addExact(code)
-		addPrefix(code)
-	}
 	filtered := make([]k8s.WarningEvent, 0, len(events))
 	for _, ev := range events {
 		name := strings.TrimSpace(ev.InvolvedName)
@@ -339,13 +368,6 @@ func (a *k8sManagerRuntimeAccessor) ListK8sWarningEvents(ctx context.Context, c 
 		}
 		if _, ok := exactNames[name]; ok {
 			filtered = append(filtered, ev)
-			continue
-		}
-		for _, prefix := range prefixes {
-			if strings.HasPrefix(name, prefix) {
-				filtered = append(filtered, ev)
-				break
-			}
 		}
 	}
 	return filtered, nil

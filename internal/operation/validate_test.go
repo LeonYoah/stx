@@ -98,7 +98,7 @@ func TestValidateRejectsRepeatedNonQueryInput(t *testing.T) {
 }
 
 func TestRegistryContainsGeneratedCLIReadBatches(t *testing.T) {
-	require.Len(t, Registry(), 341)
+	require.Len(t, Registry(), 343)
 
 	expected := map[string]struct{}{
 		"auth.user-info.get": {}, "auth.profile.update": {}, "admin.user.list": {}, "admin.user.get": {}, "admin.token.list": {}, "admin.retention.get": {}, "admin.retention.set": {},
@@ -125,7 +125,7 @@ func TestRegistryContainsGeneratedCLIReadBatches(t *testing.T) {
 		"plugin.download.status.get": {}, "plugin.dependency.list": {}, "plugin.official-dependency.list": {},
 		"stupgrade.plan.get": {}, "stupgrade.task.list": {}, "stupgrade.task.get": {},
 		"stupgrade.task.steps": {}, "stupgrade.task.logs": {},
-		"monitoring.overview.get": {}, "monitoring.cluster.overview.get": {},
+		"monitoring.overview.get": {}, "monitoring.cluster.overview.get": {}, "monitoring.cluster.k8s-resources.get": {},
 		"monitoring.alert-policy.list": {}, "monitoring.alert-policy.execution.list": {},
 		"monitoring.alert-instance.list": {}, "monitoring.remote-alert.list": {},
 		"monitoring.cluster-rule.list": {}, "monitoring.cluster-rule.get": {},

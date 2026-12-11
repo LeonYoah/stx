@@ -1011,6 +1011,7 @@ export interface K8sAppRunInfo {
   master_pod_ip?: string;
   running_workers?: number;
   total_workers?: number;
+  configured_workers?: number;
   failure_reason?: string;
   created_at?: string;
   finished_at?: string;
@@ -1027,8 +1028,10 @@ export interface K8sAppRunInfo {
 }
 
 export interface K8sAppEphemeralCleanupResult {
-  deleted: number;
-  skipped: number;
+  deleted_count: number;
+  skipped_count: number;
+  deleted_ids?: number[];
+  warnings?: string[];
 }
 
 export interface ResetK8sAppConfigMapFileResult {

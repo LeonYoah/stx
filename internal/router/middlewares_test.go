@@ -29,7 +29,9 @@ import (
 	"unicode/utf8"
 
 	"github.com/LeonYoah/stx/internal/logger"
+	"github.com/LeonYoah/stx/internal/pkg/selfmetrics"
 	"github.com/gin-gonic/gin"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -369,4 +371,71 @@ func TestRecoveryMiddleware_LocalizedJSONResponse(t *testing.T) {
 	var bodyNoReqID map[string]any
 	require.NoError(t, json.Unmarshal(wNoReqID.Body.Bytes(), &bodyNoReqID))
 	assert.Equal(t, "Internal server error", bodyNoReqID["error_msg"])
+}
+
+func TestPanicChainRecords5xxAndPanicMetrics(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	logFile := filepath.Join(t.TempDir(), "panic-chain.log")
+	require.NoError(t, logger.InitWithOptions(logger.Options{
+		Level:    "info",
+		Format:   "json",
+		Output:   "file",
+		FilePath: logFile,
+	}))
+
+	self := selfmetrics.New("test", nil)
+	r := gin.New()
+	r.Use(self.GinMiddleware(), loggerMiddleware(), recoveryMiddleware(self.RecordHTTPPanic), localeMiddleware())
+	r.GET("/api/v1/boom", func(c *gin.Context) {
+		panic("boom")
+	})
+	r.GET("/api/v1/ok", func(c *gin.Context) {
+		c.Status(http.StatusOK)
+	})
+
+	wBoom := httptest.NewRecorder()
+	r.ServeHTTP(wBoom, httptest.NewRequest(http.MethodGet, "/api/v1/boom", nil))
+	assert.Equal(t, http.StatusInternalServerError, wBoom.Code)
+
+	wOK := httptest.NewRecorder()
+	r.ServeHTTP(wOK, httptest.NewRequest(http.MethodGet, "/api/v1/ok", nil))
+	assert.Equal(t, http.StatusOK, wOK.Code)
+
+	reg := prometheus.NewRegistry()
+	for _, collector := range self.Collectors() {
+		require.NoError(t, reg.Register(collector))
+	}
+	mfs, err := reg.Gather()
+	require.NoError(t, err)
+
+	var panics float64
+	var req5xx, req2xx float64
+	for _, mf := range mfs {
+		switch mf.GetName() {
+		case "stx_server_http_panics_total":
+			for _, m := range mf.GetMetric() {
+				panics += m.GetCounter().GetValue()
+			}
+		case "stx_server_http_requests_total":
+			for _, m := range mf.GetMetric() {
+				for _, lp := range m.GetLabel() {
+					if lp.GetName() == "code" && lp.GetValue() == "5xx" {
+						req5xx += m.GetCounter().GetValue()
+					}
+					if lp.GetName() == "code" && lp.GetValue() == "2xx" {
+						req2xx += m.GetCounter().GetValue()
+					}
+				}
+			}
+		}
+	}
+	assert.Equal(t, 1.0, panics)
+	assert.Equal(t, 1.0, req5xx)
+	assert.Equal(t, 1.0, req2xx)
+
+	_ = logger.Sync()
+	raw, err := os.ReadFile(logFile)
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), "http request panic")
+	assert.Contains(t, string(raw), "\"status\":500")
 }

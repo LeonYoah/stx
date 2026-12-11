@@ -109,6 +109,7 @@ import type {
   SyncTaskTreeNode,
   SyncTaskVersion,
   SyncValidateResult,
+  SyncValidationCheck,
   SyncAnalysisSnapshot,
 } from '@/lib/services/sync';
 import {Badge} from '@/components/ui/badge';
@@ -213,6 +214,7 @@ import {
   StudioActionErrorDialog,
   StudioErrorDiagnosticsView,
 } from './StudioDialogs';
+import {findCheckEditorLine} from './validation-result-utils';
 import {StudioAnalysisProgress} from './StudioAnalysisProgress';
 import {
   TreeView,
@@ -447,8 +449,12 @@ export function DataSyncStudio() {
   const [detailTab, setDetailTab] = useState<JobDetailTab>('topology');
   const [validationOpen, setValidationOpen] = useState(false);
   const [validationTitle, setValidationTitle] = useState('');
+  const [validationSource, setValidationSource] = useState<
+    'connection_test' | 'validate'
+  >('connection_test');
   const [validationResult, setValidationResult] =
     useState<SyncValidateResult | null>(null);
+  const pendingLocateLineRef = useRef<number | null>(null);
   const selectedScheduleNode = useMemo(
     () => (editor.id ? findTreeNode(tree, editor.id) : null),
     [editor.id, tree],
@@ -512,6 +518,21 @@ export function DataSyncStudio() {
   const analysisGenerationRef = useRef(0);
   const actionPendingRef = useRef<PendingActionKind | null>(null);
   actionPendingRef.current = actionPending;
+  const actionLockRef = useRef<PendingActionKind | null>(null);
+  const beginPendingAction = (kind: PendingActionKind): boolean => {
+    if (actionLockRef.current !== null || actionPendingRef.current !== null) {
+      return false;
+    }
+    actionLockRef.current = kind;
+    setActionPending(kind);
+    return true;
+  };
+  const endPendingAction = (kind: PendingActionKind) => {
+    if (actionLockRef.current === kind) {
+      actionLockRef.current = null;
+    }
+    setActionPending((current) => (current === kind ? null : current));
+  };
   const analysisRunning =
     actionPending === 'test_connections' || actionPending === 'dag';
   useEffect(() => {
@@ -1190,7 +1211,7 @@ export function DataSyncStudio() {
       isOwner: editor.isOwner ?? true,
       canRun: editor.canRun ?? true,
       currentUserId: currentUser?.id,
-      disableRecover: hasActiveRun || hasActivePreview,
+      disableRecover: hasActiveRun || hasActivePreview || actionPending !== null,
     }),
     [
       currentUser?.is_admin,
@@ -1199,6 +1220,7 @@ export function DataSyncStudio() {
       editor.canRun,
       hasActiveRun,
       hasActivePreview,
+      actionPending,
     ],
   );
   const confirmJobDelete = () => {
@@ -3790,10 +3812,12 @@ export function DataSyncStudio() {
     );
     if (!result.valid) {
       if (!analysisCancelRequestedRef.current) {
-        setValidationTitle(t('validateConfigTitle'));
+        setValidationSource('validate');
+        setValidationTitle(
+          t('preflightValidationTitle', {action: actionLabel}),
+        );
         setValidationResult(result);
         setValidationOpen(true);
-        toast.error(t('preflightValidationFailed', {action: actionLabel}));
       }
       return false;
     }
@@ -3934,6 +3958,7 @@ export function DataSyncStudio() {
       t('testConnectionsFailedTitle'),
       t,
     );
+    setValidationSource('connection_test');
     setValidationTitle(uiError.title);
     setValidationResult({
       valid: false,
@@ -3975,13 +4000,45 @@ export function DataSyncStudio() {
       );
       return;
     }
+    setValidationSource('connection_test');
     setValidationTitle(t('testConnections'));
     setValidationResult(snapshot.result);
     setValidationOpen(true);
-    if (snapshot.result.valid) {
-      toast.success(t('connectionsPassed'));
-    }
   };
+
+  const resolveValidationCheckLine = useCallback(
+    (check: SyncValidationCheck) => findCheckEditorLine(editor.content, check),
+    [editor.content],
+  );
+
+  const focusEditorLine = useCallback((lineNumber: number) => {
+    const editorInstance = editorInstanceRef.current;
+    const monaco = monacoInstanceRef.current;
+    if (!editorInstance || !monaco) {
+      return;
+    }
+    const model = editorInstance.getModel?.();
+    const maxColumn = model?.getLineMaxColumn?.(lineNumber) ?? 1;
+    editorInstance.revealLineInCenter?.(lineNumber);
+    editorInstance.setSelection?.(
+      new monaco.Selection(lineNumber, 1, lineNumber, maxColumn),
+    );
+    editorInstance.focus?.();
+  }, []);
+
+  const handleLocateValidationCheck = useCallback(
+    (_check: SyncValidationCheck, lineNumber: number) => {
+      pendingLocateLineRef.current = lineNumber;
+      setValidationOpen(false);
+      window.requestAnimationFrame(() => {
+        if (pendingLocateLineRef.current === lineNumber) {
+          pendingLocateLineRef.current = null;
+          focusEditorLine(lineNumber);
+        }
+      });
+    },
+    [focusEditorLine],
+  );
 
   const subscribeAnalysis = (analysisId: string) => {
     analysisSourceRef.current?.close();
@@ -4132,7 +4189,9 @@ export function DataSyncStudio() {
         ...nextDefinition,
       },
     };
-    setActionPending('preview');
+    if (!beginPendingAction('preview')) {
+      return;
+    }
     try {
       const job = await services.sync.previewTask(editor.id, {
         row_limit: normalizedRowLimit,
@@ -4149,7 +4208,7 @@ export function DataSyncStudio() {
         formatSyncUserFacingError(error, t('previewFailed'), t, {preview: true}),
       );
     } finally {
-      setActionPending((current) => (current === 'preview' ? null : current));
+      endPendingAction('preview');
     }
   };
 
@@ -4171,6 +4230,11 @@ export function DataSyncStudio() {
     if (!actionContext) {
       return;
     }
+    const pendingKind: PendingActionKind =
+      mode === 'recover' ? 'recover' : 'run';
+    if (!beginPendingAction(pendingKind)) {
+      return;
+    }
     try {
       const resolvedRecoverSourceId =
         mode === 'recover'
@@ -4178,9 +4242,6 @@ export function DataSyncStudio() {
           : null;
       if (mode === 'recover' && !resolvedRecoverSourceId) {
         throw new Error(t('noRecoverSource'));
-      }
-      if (mode === 'recover') {
-        setActionPending('recover');
       }
       const job =
         mode === 'recover'
@@ -4211,11 +4272,14 @@ export function DataSyncStudio() {
     } catch (error) {
       setActionError(formatSyncUserFacingError(error, t('runFailed'), t));
     } finally {
-      setActionPending((current) => (current === 'recover' ? null : current));
+      endPendingAction(pendingKind);
     }
   };
 
   const handleCancelJob = async (jobId: number, stopWithSavepoint = false) => {
+    if (!beginPendingAction('stop')) {
+      return;
+    }
     try {
       const cancelled = await services.sync.cancelJob(jobId, {
         stop_with_savepoint: stopWithSavepoint,
@@ -4232,6 +4296,8 @@ export function DataSyncStudio() {
       toast.error(
         error instanceof Error ? error.message : t('cancelTaskFailed'),
       );
+    } finally {
+      endPendingAction('stop');
     }
   };
 
@@ -4249,8 +4315,10 @@ export function DataSyncStudio() {
   };
 
   const handleRecoverFromHistory = (jobId: number) => {
+    if (!beginPendingAction('recover')) {
+      return;
+    }
     void (async () => {
-      setActionPending('recover');
       try {
         const job = await services.sync.recoverJob(jobId);
         if (editor.id) {
@@ -4265,7 +4333,7 @@ export function DataSyncStudio() {
           formatSyncUserFacingError(error, t('recoverActionLabel'), t),
         );
       } finally {
-        setActionPending((current) => (current === 'recover' ? null : current));
+        endPendingAction('recover');
       }
     })();
   };
@@ -5120,6 +5188,7 @@ export function DataSyncStudio() {
                           saving ||
                           hasActiveRun ||
                           hasActivePreview ||
+                          actionPending !== null ||
                           !editor.canRun,
                         onSelect: () => {
                           void handleRun('run');
@@ -5130,7 +5199,8 @@ export function DataSyncStudio() {
                         label: t('stop'),
                         icon: <Square />,
                         iconOnly: studioTopbarTier !== 'wide',
-                        disabled: activeJobs.length === 0,
+                        disabled:
+                          activeJobs.length === 0 || actionPending !== null,
                         onSelect: () => {
                           void handleStopActiveJob('normal');
                         },
@@ -5197,7 +5267,8 @@ export function DataSyncStudio() {
                           label: t('savepointStop'),
                           disabled:
                             executionMode === 'local' ||
-                            activeJobs.length === 0,
+                            activeJobs.length === 0 ||
+                            actionPending !== null,
                           onSelect: () => {
                             void handleStopActiveJob('savepoint');
                           },
@@ -6435,22 +6506,37 @@ export function DataSyncStudio() {
 
       <ArcDialog open={validationOpen} onOpenChange={setValidationOpen}>
         <ArcDialogContent
-          className={cn(
-            'arc-compact max-h-[85vh]!',
-            (validationResult?.checks?.length ?? 0) > 0
-              ? 'w-[min(94vw,1100px)]!'
-              : 'w-[min(94vw,680px)]!',
-          )}
+          aria-describedby={undefined}
+          data-testid='validation-result-dialog'
           title={validationTitle}
-          description={
-            validationResult?.summary &&
-            validationResult.summary.replace(/^sync:\s*/, '').trim() !==
-              validationTitle.trim()
-              ? validationResult.summary.replace(/^sync:\s*/, '')
-              : undefined
-          }
+          className={cn(
+            'arc-compact flex h-auto max-h-[85vh]! flex-col overflow-hidden',
+            (validationResult?.checks?.length ?? 0) > 0
+              ? 'w-[min(94vw,820px)]!'
+              : 'w-[min(94vw,640px)]!',
+          )}
+          bodyClassName='flex min-h-0 flex-1 flex-col overflow-hidden p-0!'
+          onCloseAutoFocus={(event) => {
+            if (pendingLocateLineRef.current !== null) {
+              const targetLine = pendingLocateLineRef.current;
+              pendingLocateLineRef.current = null;
+              event.preventDefault();
+              focusEditorLine(targetLine);
+            }
+          }}
         >
-          <ValidationResultPanel result={validationResult} />
+          <ValidationResultPanel
+            result={validationResult}
+            retesting={actionPending === 'test_connections'}
+            onRetest={
+              validationSource === 'connection_test' &&
+              (!editor.id || editor.canEdit)
+                ? () => void handleTestConnections()
+                : undefined
+            }
+            resolveEditorLine={resolveValidationCheckLine}
+            onLocateCheck={handleLocateValidationCheck}
+          />
         </ArcDialogContent>
       </ArcDialog>
 
@@ -6601,7 +6687,8 @@ export function DataSyncStudio() {
           isOwner: editor.isOwner ?? true,
           canRun: editor.canRun ?? true,
           currentUserId: currentUser?.id,
-          disableRecover: hasActiveRun || hasActivePreview,
+          disableRecover:
+            hasActiveRun || hasActivePreview || actionPending !== null,
         }}
         onRecover={handleRecoverFromHistory}
         onCancel={handleCancelJob}

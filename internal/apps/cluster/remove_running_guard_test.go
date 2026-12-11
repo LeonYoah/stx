@@ -61,7 +61,7 @@ func TestRemoveNodeRejectsRunningProcess(t *testing.T) {
 	}
 }
 
-func TestDeleteClusterRejectsWhenNodeStillRunningDespiteStoppedCluster(t *testing.T) {
+func TestDeleteClusterAllowsBothUnbindAndForceDeleteOnRunningNode(t *testing.T) {
 	db, cleanup := setupServiceTestDB(t)
 	defer cleanup()
 
@@ -69,34 +69,54 @@ func TestDeleteClusterRejectsWhenNodeStillRunningDespiteStoppedCluster(t *testin
 	svc := NewService(repo, NewMockHostProvider(), nil)
 	ctx := context.Background()
 
-	cluster, err := svc.Create(ctx, &CreateClusterRequest{
-		Name:           "delete-running-node-guard",
+	cluster1, err := svc.Create(ctx, &CreateClusterRequest{
+		Name:           "delete-running-node-unbind",
 		DeploymentMode: DeploymentModeHybrid,
 	})
 	if err != nil {
-		t.Fatalf("create cluster: %v", err)
+		t.Fatalf("create cluster1: %v", err)
 	}
-	if err := svc.UpdateStatus(ctx, cluster.ID, ClusterStatusError); err != nil {
-		t.Fatalf("set cluster error status: %v", err)
-	}
-	node := &ClusterNode{
-		ClusterID:     cluster.ID,
+	if err := repo.AddNode(ctx, &ClusterNode{
+		ClusterID:     cluster1.ID,
 		HostID:        1,
 		Role:          NodeRoleMasterWorker,
-		InstallDir:    "/opt/seatunnel",
+		InstallDir:    "/opt/seatunnel-1",
 		HazelcastPort: 5801,
 		Status:        NodeStatusRunning,
 		ProcessPID:    777,
+	}); err != nil {
+		t.Fatalf("add node1: %v", err)
 	}
-	if err := repo.AddNode(ctx, node); err != nil {
-		t.Fatalf("add node: %v", err)
+	if err := svc.Delete(ctx, cluster1.ID, false); err != nil {
+		t.Fatalf("expected unbind (force=false) to succeed when node is running, got %v", err)
+	}
+	if _, err := svc.Get(ctx, cluster1.ID); !errors.Is(err, ErrClusterNotFound) {
+		t.Fatalf("expected cluster1 removed after unbind, got %v", err)
 	}
 
-	if err := svc.Delete(ctx, cluster.ID, false); !errors.Is(err, ErrClusterHasRunningTask) {
-		t.Fatalf("expected ErrClusterHasRunningTask, got %v", err)
+	cluster2, err := svc.Create(ctx, &CreateClusterRequest{
+		Name:           "delete-running-node-force",
+		DeploymentMode: DeploymentModeHybrid,
+	})
+	if err != nil {
+		t.Fatalf("create cluster2: %v", err)
 	}
-	if _, err := svc.Get(ctx, cluster.ID); err != nil {
-		t.Fatalf("cluster must remain after rejected delete: %v", err)
+	if err := repo.AddNode(ctx, &ClusterNode{
+		ClusterID:     cluster2.ID,
+		HostID:        1,
+		Role:          NodeRoleMasterWorker,
+		InstallDir:    "/opt/seatunnel-2",
+		HazelcastPort: 5802,
+		Status:        NodeStatusRunning,
+		ProcessPID:    888,
+	}); err != nil {
+		t.Fatalf("add node2: %v", err)
+	}
+	if err := svc.Delete(ctx, cluster2.ID, true); err != nil {
+		t.Fatalf("expected force delete (force=true) to stop and remove running cluster, got %v", err)
+	}
+	if _, err := svc.Get(ctx, cluster2.ID); !errors.Is(err, ErrClusterNotFound) {
+		t.Fatalf("expected cluster2 removed after force delete, got %v", err)
 	}
 }
 

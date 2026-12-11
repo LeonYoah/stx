@@ -166,9 +166,7 @@ func (s *OverviewService) resolveK8sClusterOverview(ctx context.Context, c *clus
 	switch c.Status {
 	case cluster.ClusterStatusRunning:
 		if hostOnline {
-			snap.onlineNodes = total
-			snap.runningNodes = total
-			snap.healthStatus = cluster.HealthStatusHealthy
+			snap.healthStatus = cluster.HealthStatusUnknown
 		} else {
 			snap.healthStatus = cluster.HealthStatusUnhealthy
 		}
@@ -289,9 +287,10 @@ func (s *OverviewService) buildClusterSummaries(ctx context.Context, clusters []
 		if c.Capabilities().IsKubernetes {
 			snap := s.resolveK8sClusterOverview(ctx, c)
 			status := string(snap.status)
-			if snap.healthStatus == cluster.HealthStatusUnhealthy ||
-				(snap.status == cluster.ClusterStatusRunning && snap.totalNodes > 0 && snap.onlineNodes == 0) {
+			if snap.healthStatus == cluster.HealthStatusUnhealthy {
 				status = "unhealthy"
+			} else if snap.healthStatus == cluster.HealthStatusUnknown {
+				status = "unknown"
 			}
 			summaries = append(summaries, &ClusterSummary{
 				ID:             c.ID,

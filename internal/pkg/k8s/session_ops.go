@@ -35,18 +35,54 @@ import (
 	"k8s.io/client-go/util/retry"
 )
 
+type PodTerminationInfo struct {
+	Reason     string    `json:"reason,omitempty"`
+	ExitCode   int32     `json:"exit_code"`
+	FinishedAt time.Time `json:"finished_at,omitempty"`
+}
+
+type PodContainerResources struct {
+	CPURequest    string `json:"cpu_request,omitempty"`
+	CPULimit      string `json:"cpu_limit,omitempty"`
+	MemoryRequest string `json:"memory_request,omitempty"`
+	MemoryLimit   string `json:"memory_limit,omitempty"`
+}
+
+type PodContainerInfo struct {
+	Name      string                `json:"name"`
+	Image     string                `json:"image,omitempty"`
+	Resources PodContainerResources `json:"resources,omitempty"`
+}
+
+type PodContainerStatusInfo struct {
+	Name           string              `json:"name"`
+	Ready          bool                `json:"ready"`
+	RestartCount   int32               `json:"restart_count"`
+	WaitingReason  string              `json:"waiting_reason,omitempty"`
+	Terminated     *PodTerminationInfo `json:"terminated,omitempty"`
+	LastTerminated *PodTerminationInfo `json:"last_terminated,omitempty"`
+}
+
 type PodInfo struct {
-	Name          string    `json:"name"`
-	Role          string    `json:"role"`
-	Ready         bool      `json:"ready"`
-	Phase         string    `json:"phase"`
-	PodIP         string    `json:"pod_ip"`
-	NodeName      string    `json:"node_name"`
-	StartedAt     time.Time `json:"started_at,omitempty"`
-	Restarts      int32     `json:"restarts"`
-	WaitingReason string    `json:"waiting_reason,omitempty"`
-	WorkloadKind  string    `json:"workload_kind"`
-	WorkloadName  string    `json:"workload_name"`
+	Name                  string                   `json:"name"`
+	Role                  string                   `json:"role"`
+	Ready                 bool                     `json:"ready"`
+	Phase                 string                   `json:"phase"`
+	PodIP                 string                   `json:"pod_ip"`
+	NodeName              string                   `json:"node_name"`
+	StartedAt             time.Time                `json:"started_at,omitempty"`
+	Restarts              int32                    `json:"restarts"`
+	WaitingReason         string                   `json:"waiting_reason,omitempty"`
+	WorkloadKind          string                   `json:"workload_kind"`
+	WorkloadName          string                   `json:"workload_name"`
+	PodReason             string                   `json:"pod_reason,omitempty"`
+	DeletionTimestamp     *time.Time               `json:"deletion_timestamp,omitempty"`
+	MainContainerName     string                   `json:"main_container_name,omitempty"`
+	Containers            []PodContainerInfo       `json:"containers,omitempty"`
+	ContainerStatuses     []PodContainerStatusInfo `json:"container_statuses,omitempty"`
+	InitContainerStatuses []PodContainerStatusInfo `json:"init_container_statuses,omitempty"`
+	Terminated            *PodTerminationInfo      `json:"terminated,omitempty"`
+	LastTerminated        *PodTerminationInfo      `json:"last_terminated,omitempty"`
 }
 
 func (s *SessionManager) ListPodsByLabel(ctx context.Context, cfg *SessionConfig, labelSelector string) ([]*PodInfo, error) {
@@ -82,12 +118,83 @@ func workloadTargetForRole(cfg *SessionConfig, role string) (string, string) {
 	return cfg.WorkerWorkloadKind, cfg.WorkerWorkloadName
 }
 
+func podTerminationInfo(state *corev1.ContainerStateTerminated) *PodTerminationInfo {
+	if state == nil {
+		return nil
+	}
+	out := &PodTerminationInfo{
+		Reason:   strings.TrimSpace(state.Reason),
+		ExitCode: state.ExitCode,
+	}
+	if !state.FinishedAt.IsZero() {
+		out.FinishedAt = state.FinishedAt.Time.UTC()
+	}
+	return out
+}
+
+func podContainerStatusInfo(status corev1.ContainerStatus) PodContainerStatusInfo {
+	out := PodContainerStatusInfo{
+		Name:         status.Name,
+		Ready:        status.Ready,
+		RestartCount: status.RestartCount,
+	}
+	if status.State.Waiting != nil {
+		out.WaitingReason = strings.TrimSpace(status.State.Waiting.Reason)
+	}
+	out.Terminated = podTerminationInfo(status.State.Terminated)
+	out.LastTerminated = podTerminationInfo(status.LastTerminationState.Terminated)
+	return out
+}
+
+func podContainerResources(resources corev1.ResourceRequirements) PodContainerResources {
+	out := PodContainerResources{}
+	if quantity, ok := resources.Requests[corev1.ResourceCPU]; ok {
+		out.CPURequest = quantity.String()
+	}
+	if quantity, ok := resources.Limits[corev1.ResourceCPU]; ok {
+		out.CPULimit = quantity.String()
+	}
+	if quantity, ok := resources.Requests[corev1.ResourceMemory]; ok {
+		out.MemoryRequest = quantity.String()
+	}
+	if quantity, ok := resources.Limits[corev1.ResourceMemory]; ok {
+		out.MemoryLimit = quantity.String()
+	}
+	return out
+}
+
+func isMainBusinessContainer(container corev1.Container, workloadName string) bool {
+	name := strings.TrimSpace(container.Name)
+	if name == strings.TrimSpace(workloadName) || name == AppContainerName || name == "stx-java-proxy" {
+		return true
+	}
+	command := strings.ToLower(strings.Join(append(append([]string{}, container.Command...), container.Args...), " "))
+	return strings.Contains(command, "seatunnel-cluster.sh") || strings.Contains(command, "seatunnel")
+}
+
+func selectMainPodContainerName(pod *corev1.Pod, workloadName string) string {
+	if pod == nil || len(pod.Spec.Containers) == 0 {
+		return ""
+	}
+	for _, container := range pod.Spec.Containers {
+		if isMainBusinessContainer(container, workloadName) {
+			return container.Name
+		}
+	}
+	return pod.Spec.Containers[0].Name
+}
+
 func podToInfo(pod *corev1.Pod) *PodInfo {
 	info := &PodInfo{
-		Name:     pod.Name,
-		Phase:    string(pod.Status.Phase),
-		PodIP:    pod.Status.PodIP,
-		NodeName: pod.Spec.NodeName,
+		Name:      pod.Name,
+		Phase:     string(pod.Status.Phase),
+		PodIP:     pod.Status.PodIP,
+		NodeName:  pod.Spec.NodeName,
+		PodReason: strings.TrimSpace(pod.Status.Reason),
+	}
+	if pod.DeletionTimestamp != nil {
+		deletedAt := pod.DeletionTimestamp.Time.UTC()
+		info.DeletionTimestamp = &deletedAt
 	}
 	for _, cond := range pod.Status.Conditions {
 		if cond.Type == corev1.PodReady && cond.Status == corev1.ConditionTrue {
@@ -97,15 +204,40 @@ func podToInfo(pod *corev1.Pod) *PodInfo {
 	if pod.Status.StartTime != nil {
 		info.StartedAt = pod.Status.StartTime.Time
 	}
+	for _, container := range pod.Spec.Containers {
+		info.Containers = append(info.Containers, PodContainerInfo{
+			Name:      container.Name,
+			Image:     container.Image,
+			Resources: podContainerResources(container.Resources),
+		})
+	}
 	for _, cs := range pod.Status.ContainerStatuses {
+		status := podContainerStatusInfo(cs)
+		info.ContainerStatuses = append(info.ContainerStatuses, status)
 		info.Restarts += cs.RestartCount
 
-		if cs.State.Waiting != nil && cs.State.Waiting.Reason != "" {
+		if status.WaitingReason != "" {
 			if info.WaitingReason == "" {
-				info.WaitingReason = cs.State.Waiting.Reason
-			} else if !strings.Contains(info.WaitingReason, cs.State.Waiting.Reason) {
-				info.WaitingReason += ";" + cs.State.Waiting.Reason
+				info.WaitingReason = status.WaitingReason
+			} else if !strings.Contains(info.WaitingReason, status.WaitingReason) {
+				info.WaitingReason += ";" + status.WaitingReason
 			}
+		}
+		if info.Terminated == nil && status.Terminated != nil {
+			info.Terminated = status.Terminated
+		}
+		if info.LastTerminated == nil && status.LastTerminated != nil {
+			info.LastTerminated = status.LastTerminated
+		}
+	}
+	for _, cs := range pod.Status.InitContainerStatuses {
+		status := podContainerStatusInfo(cs)
+		info.InitContainerStatuses = append(info.InitContainerStatuses, status)
+		if info.Terminated == nil && status.Terminated != nil {
+			info.Terminated = status.Terminated
+		}
+		if info.LastTerminated == nil && status.LastTerminated != nil {
+			info.LastTerminated = status.LastTerminated
 		}
 	}
 	for _, ref := range pod.OwnerReferences {
@@ -115,6 +247,7 @@ func podToInfo(pod *corev1.Pod) *PodInfo {
 			break
 		}
 	}
+	info.MainContainerName = selectMainPodContainerName(pod, info.WorkloadName)
 
 	if strings.Contains(info.WorkloadName, "-hybrid") || pod.Labels[LabelComponentKey] == "hybrid" {
 		info.Role = "hybrid"
@@ -147,66 +280,60 @@ func (s *SessionManager) SessionPods(ctx context.Context, cfg *SessionConfig, cl
 	}
 	pods = engineOnly
 
+	type expectedWorkload struct {
+		kind string
+		name string
+	}
+
 	usesDeployment := strings.EqualFold(cfg.MasterWorkloadKind, "Deployment") || (!cfg.IsHybrid() && strings.EqualFold(cfg.WorkerWorkloadKind, "Deployment"))
-	var rsToDeploy map[string]string
-	resolveReplicaSets := func(clientset kubernetes.Interface) map[string]string {
-		if rsToDeploy != nil {
-			return rsToDeploy
-		}
-		rsToDeploy = map[string]string{}
+	resolveReplicaSetOwners := func(clientset kubernetes.Interface) error {
 		if !usesDeployment {
-			return rsToDeploy
+			return nil
 		}
-		if rsList, rsErr := clientset.AppsV1().ReplicaSets(cfg.Namespace).List(ctx, metav1.ListOptions{}); rsErr == nil {
-			for i := range rsList.Items {
-				rs := &rsList.Items[i]
-				for _, ref := range rs.OwnerReferences {
-					if ref.Kind == "Deployment" {
-						rsToDeploy[rs.Name] = ref.Name
-						break
-					}
+		replicaSetNames := map[string]struct{}{}
+		for _, pod := range pods {
+			if pod.WorkloadKind == "ReplicaSet" && pod.WorkloadName != "" {
+				replicaSetNames[pod.WorkloadName] = struct{}{}
+			}
+		}
+		deploymentByReplicaSet := map[string]string{}
+		for name := range replicaSetNames {
+			rs, rsErr := clientset.AppsV1().ReplicaSets(cfg.Namespace).Get(ctx, name, metav1.GetOptions{})
+			if apierrors.IsNotFound(rsErr) {
+				continue
+			}
+			if rsErr != nil {
+				return fmt.Errorf("k8s: get replicaset %q failed: %w", name, rsErr)
+			}
+			for _, ref := range rs.OwnerReferences {
+				if ref.Kind == "Deployment" {
+					deploymentByReplicaSet[name] = ref.Name
+					break
 				}
 			}
 		}
-		return rsToDeploy
-	}
-
-	if usesDeployment {
-		hasReplicaSetOwner := false
 		for _, pod := range pods {
 			if pod.WorkloadKind == "ReplicaSet" {
-				hasReplicaSetOwner = true
-				break
-			}
-		}
-		if hasReplicaSetOwner {
-			clientset, err := s.manager.Clientset(ctx, cfg.HostID)
-			if err != nil {
-				return nil, err
-			}
-			rsMap := resolveReplicaSets(clientset)
-			for _, pod := range pods {
-				if pod.WorkloadKind == "ReplicaSet" {
-					if deployName, ok := rsMap[pod.WorkloadName]; ok {
-						pod.WorkloadKind = "Deployment"
-						pod.WorkloadName = deployName
-					}
+				if deployName, ok := deploymentByReplicaSet[pod.WorkloadName]; ok {
+					pod.WorkloadKind = "Deployment"
+					pod.WorkloadName = deployName
 				}
 			}
 		}
+		return nil
 	}
 
-	expectedWorkloads := make([]string, 0, 2)
+	expectedWorkloads := make([]expectedWorkload, 0, 2)
 	if cfg.IsHybrid() {
 		if cfg.HybridWorkloadName != "" {
-			expectedWorkloads = append(expectedWorkloads, cfg.HybridWorkloadName)
+			expectedWorkloads = append(expectedWorkloads, expectedWorkload{kind: hybridWorkloadKindFor(cfg), name: cfg.HybridWorkloadName})
 		}
 	} else {
 		if cfg.MasterWorkloadName != "" {
-			expectedWorkloads = append(expectedWorkloads, cfg.MasterWorkloadName)
+			expectedWorkloads = append(expectedWorkloads, expectedWorkload{kind: cfg.MasterWorkloadKind, name: cfg.MasterWorkloadName})
 		}
 		if cfg.WorkerWorkloadName != "" {
-			expectedWorkloads = append(expectedWorkloads, cfg.WorkerWorkloadName)
+			expectedWorkloads = append(expectedWorkloads, expectedWorkload{kind: cfg.WorkerWorkloadKind, name: cfg.WorkerWorkloadName})
 		}
 	}
 	coveredWorkloads := make(map[string]bool, len(pods))
@@ -217,9 +344,19 @@ func (s *SessionManager) SessionPods(ctx context.Context, cfg *SessionConfig, cl
 	}
 	missingExpectedWorkload := false
 	for _, wl := range expectedWorkloads {
-		if !coveredWorkloads[wl] {
+		if !coveredWorkloads[wl.name] {
 			missingExpectedWorkload = true
 			break
+		}
+	}
+
+	if usesDeployment || missingExpectedWorkload {
+		clientset, clientErr := s.manager.Clientset(ctx, cfg.HostID)
+		if clientErr != nil {
+			return nil, clientErr
+		}
+		if err := resolveReplicaSetOwners(clientset); err != nil {
+			return nil, err
 		}
 	}
 
@@ -228,27 +365,62 @@ func (s *SessionManager) SessionPods(ctx context.Context, cfg *SessionConfig, cl
 		if err != nil {
 			return nil, err
 		}
-		list, err := clientset.CoreV1().Pods(cfg.Namespace).List(ctx, metav1.ListOptions{})
-		if err != nil {
-			return nil, fmt.Errorf("k8s: list pods failed: %w", err)
-		}
-		rsMap := resolveReplicaSets(clientset)
 		seen := map[string]bool{}
 		for _, pod := range pods {
 			seen[pod.Name] = true
 		}
-		for i := range list.Items {
-			pod := &list.Items[i]
-			info := podToInfo(pod)
-			if info.WorkloadKind == "ReplicaSet" {
-				if deployName, ok := rsMap[info.WorkloadName]; ok {
-					info.WorkloadKind = "Deployment"
-					info.WorkloadName = deployName
-				}
+		for _, workload := range expectedWorkloads {
+			if coveredWorkloads[workload.name] {
+				continue
 			}
-			if (info.WorkloadName == cfg.MasterWorkloadName || info.WorkloadName == cfg.WorkerWorkloadName || (cfg.HybridWorkloadName != "" && info.WorkloadName == cfg.HybridWorkloadName)) && !seen[info.Name] {
-				pods = append(pods, info)
-				seen[info.Name] = true
+			var selector *metav1.LabelSelector
+			switch workload.kind {
+			case "Deployment":
+				deployment, getErr := clientset.AppsV1().Deployments(cfg.Namespace).Get(ctx, workload.name, metav1.GetOptions{})
+				if apierrors.IsNotFound(getErr) {
+					continue
+				}
+				if getErr != nil {
+					return nil, fmt.Errorf("k8s: get deployment %q failed: %w", workload.name, getErr)
+				}
+				selector = deployment.Spec.Selector
+			case "StatefulSet", "":
+				statefulSet, getErr := clientset.AppsV1().StatefulSets(cfg.Namespace).Get(ctx, workload.name, metav1.GetOptions{})
+				if apierrors.IsNotFound(getErr) {
+					continue
+				}
+				if getErr != nil {
+					return nil, fmt.Errorf("k8s: get statefulset %q failed: %w", workload.name, getErr)
+				}
+				selector = statefulSet.Spec.Selector
+			default:
+				continue
+			}
+			if selector == nil {
+				continue
+			}
+			list, listErr := clientset.CoreV1().Pods(cfg.Namespace).List(ctx, metav1.ListOptions{LabelSelector: metav1.FormatLabelSelector(selector)})
+			if listErr != nil {
+				return nil, fmt.Errorf("k8s: list pods for workload %q failed: %w", workload.name, listErr)
+			}
+			for i := range list.Items {
+				info := podToInfo(&list.Items[i])
+				if info.WorkloadKind == "ReplicaSet" {
+					rs, rsErr := clientset.AppsV1().ReplicaSets(cfg.Namespace).Get(ctx, info.WorkloadName, metav1.GetOptions{})
+					if rsErr == nil {
+						for _, ref := range rs.OwnerReferences {
+							if ref.Kind == "Deployment" {
+								info.WorkloadKind = "Deployment"
+								info.WorkloadName = ref.Name
+								break
+							}
+						}
+					}
+				}
+				if info.WorkloadName == workload.name && !seen[info.Name] {
+					pods = append(pods, info)
+					seen[info.Name] = true
+				}
 			}
 		}
 	}
@@ -264,6 +436,23 @@ func (s *SessionManager) SessionPods(ctx context.Context, cfg *SessionConfig, cl
 		}
 	}
 	sort.Slice(pods, func(i, j int) bool { return pods[i].Name < pods[j].Name })
+	return pods, nil
+}
+
+func (s *SessionManager) SessionProxyPods(ctx context.Context, cfg *SessionConfig, clusterCode string) ([]*PodInfo, error) {
+	if cfg == nil {
+		return nil, fmt.Errorf("k8s: session config is required")
+	}
+	selector := LabelClusterCodeKey + "=" + clusterCode + "," + LabelComponentKey + "=stx-java-proxy"
+	pods, err := s.ListPodsByLabel(ctx, cfg, selector)
+	if err != nil {
+		return nil, err
+	}
+	for _, pod := range pods {
+		if pod != nil {
+			pod.Role = "stx-java-proxy"
+		}
+	}
 	return pods, nil
 }
 
@@ -449,8 +638,13 @@ func (s *SessionManager) PatchProxyImage(ctx context.Context, cfg *SessionConfig
 	return nil
 }
 
+func workloadImagePatch(containerName, image string) []byte {
+	return []byte(fmt.Sprintf(`{"spec":{"template":{"spec":{"containers":[{"name":%q,"image":%q}]}}}}`, containerName, image))
+}
+
 func patchWorkloadImage(ctx context.Context, clientset kubernetes.Interface, ns, kind, name, image string) error {
-	patch := []byte(fmt.Sprintf(`{"spec":{"template":{"spec":{"containers":[{"name":%q,"image":%q}]}}}}`, name, image))
+	containerName := name
+	patch := workloadImagePatch(containerName, image)
 
 	switch kind {
 	case "StatefulSet", "":
@@ -459,8 +653,8 @@ func patchWorkloadImage(ctx context.Context, clientset kubernetes.Interface, ns,
 			return fmt.Errorf("k8s: get statefulset %q failed: %w", name, err)
 		}
 		if len(sts.Spec.Template.Spec.Containers) > 0 {
-			patch = []byte(fmt.Sprintf(`{"spec":{"template":{"spec":{"containers":[{"name":%q,"image":%q}]}}}}`,
-				sts.Spec.Template.Spec.Containers[0].Name, image))
+			containerName = selectMainWorkloadContainerName(sts.Spec.Template.Spec.Containers, name)
+			patch = workloadImagePatch(containerName, image)
 		}
 		if _, err := clientset.AppsV1().StatefulSets(ns).Patch(ctx, name, types.StrategicMergePatchType, patch, metav1.PatchOptions{}); err != nil {
 			return fmt.Errorf("k8s: patch statefulset %q image failed: %w", name, err)
@@ -471,8 +665,8 @@ func patchWorkloadImage(ctx context.Context, clientset kubernetes.Interface, ns,
 			return fmt.Errorf("k8s: get deployment %q failed: %w", name, err)
 		}
 		if len(dep.Spec.Template.Spec.Containers) > 0 {
-			patch = []byte(fmt.Sprintf(`{"spec":{"template":{"spec":{"containers":[{"name":%q,"image":%q}]}}}}`,
-				dep.Spec.Template.Spec.Containers[0].Name, image))
+			containerName = selectMainWorkloadContainerName(dep.Spec.Template.Spec.Containers, name)
+			patch = workloadImagePatch(containerName, image)
 		}
 		if _, err := clientset.AppsV1().Deployments(ns).Patch(ctx, name, types.StrategicMergePatchType, patch, metav1.PatchOptions{}); err != nil {
 			return fmt.Errorf("k8s: patch deployment %q image failed: %w", name, err)
@@ -481,6 +675,18 @@ func patchWorkloadImage(ctx context.Context, clientset kubernetes.Interface, ns,
 		return fmt.Errorf("k8s: unsupported workload kind %q for image upgrade", kind)
 	}
 	return nil
+}
+
+func selectMainWorkloadContainerName(containers []corev1.Container, workloadName string) string {
+	if len(containers) == 0 {
+		return workloadName
+	}
+	for _, container := range containers {
+		if isMainBusinessContainer(container, workloadName) {
+			return container.Name
+		}
+	}
+	return containers[0].Name
 }
 
 func (s *SessionManager) ReadConfigMap(ctx context.Context, cfg *SessionConfig) (map[string]string, error) {
@@ -583,16 +789,70 @@ func (l *limitedReadCloser) Close() error {
 	return l.closer.Close()
 }
 
-type PodLogReadOptions struct {
-	SinceTime *time.Time
+type PodLogOptions struct {
+	Container string
 	Previous  bool
+	SinceTime *time.Time
 }
 
-func (s *SessionManager) PodLogs(ctx context.Context, cfg *SessionConfig, podName string, tailLines int64, sinceTime *time.Time) (string, error) {
-	return s.PodLogsWithOptions(ctx, cfg, podName, tailLines, &PodLogReadOptions{SinceTime: sinceTime})
+type PodLogReadOptions = PodLogOptions
+
+func firstPodLogOptions(options []PodLogOptions) PodLogOptions {
+	if len(options) == 0 {
+		return PodLogOptions{}
+	}
+	return options[0]
 }
 
-func (s *SessionManager) PodLogsWithOptions(ctx context.Context, cfg *SessionConfig, podName string, tailLines int64, options *PodLogReadOptions) (string, error) {
+func podLogOptionsSlice(options *PodLogReadOptions) []PodLogOptions {
+	if options == nil {
+		return nil
+	}
+	return []PodLogOptions{*options}
+}
+
+func resolvePodLogContainer(ctx context.Context, clientset kubernetes.Interface, namespace, podName, requested string) (string, error) {
+	if strings.TrimSpace(requested) != "" {
+		return strings.TrimSpace(requested), nil
+	}
+	pod, err := clientset.CoreV1().Pods(namespace).Get(ctx, podName, metav1.GetOptions{})
+	if err != nil {
+		return "", fmt.Errorf("k8s: get pod %q for log container selection failed: %w", podName, err)
+	}
+	if len(pod.Spec.Containers) <= 1 {
+		return "", nil
+	}
+	ownerName := ""
+	for _, ref := range pod.OwnerReferences {
+		ownerName = ref.Name
+		if ref.Kind == "StatefulSet" || ref.Kind == "ReplicaSet" {
+			break
+		}
+	}
+	return selectMainPodContainerName(pod, ownerName), nil
+}
+
+func applyPodLogOptions(ctx context.Context, clientset kubernetes.Interface, namespace, podName string, opts *corev1.PodLogOptions, options []PodLogOptions, sinceTime *time.Time) error {
+	logOptions := firstPodLogOptions(options)
+	if logOptions.SinceTime == nil {
+		logOptions.SinceTime = sinceTime
+	}
+	if logOptions.SinceTime != nil {
+		since := metav1.NewTime(*logOptions.SinceTime)
+		opts.SinceTime = &since
+	}
+	container, err := resolvePodLogContainer(ctx, clientset, namespace, podName, logOptions.Container)
+	if err != nil {
+		return err
+	}
+	if container != "" {
+		opts.Container = container
+	}
+	opts.Previous = logOptions.Previous
+	return nil
+}
+
+func (s *SessionManager) PodLogs(ctx context.Context, cfg *SessionConfig, podName string, tailLines int64, sinceTime *time.Time, options ...PodLogOptions) (string, error) {
 	clientset, err := s.manager.Clientset(ctx, cfg.HostID)
 	if err != nil {
 		return "", err
@@ -600,12 +860,8 @@ func (s *SessionManager) PodLogsWithOptions(ctx context.Context, cfg *SessionCon
 	tailLines = ClampPodLogTailLines(tailLines, 500)
 	limitBytes := PodLogLimitBytesForTailLines(tailLines)
 	opts := &corev1.PodLogOptions{TailLines: &tailLines, LimitBytes: &limitBytes}
-	if options != nil && options.SinceTime != nil {
-		since := metav1.NewTime(*options.SinceTime)
-		opts.SinceTime = &since
-	}
-	if options != nil {
-		opts.Previous = options.Previous
+	if err := applyPodLogOptions(ctx, clientset, cfg.Namespace, podName, opts, options, sinceTime); err != nil {
+		return "", err
 	}
 	stream, err := clientset.CoreV1().Pods(cfg.Namespace).GetLogs(podName, opts).Stream(ctx)
 	if err != nil {
@@ -617,6 +873,10 @@ func (s *SessionManager) PodLogsWithOptions(ctx context.Context, cfg *SessionCon
 		return "", fmt.Errorf("k8s: read pod %q logs stream failed: %w", podName, err)
 	}
 	return string(data), nil
+}
+
+func (s *SessionManager) PodLogsWithOptions(ctx context.Context, cfg *SessionConfig, podName string, tailLines int64, options *PodLogReadOptions) (string, error) {
+	return s.PodLogs(ctx, cfg, podName, tailLines, nil, podLogOptionsSlice(options)...)
 }
 
 func readFirstNLogLines(r io.Reader, maxLines int64, maxBytes int64) (string, error) {
@@ -664,11 +924,7 @@ func (s *SessionManager) PodHeadLogsWithOptions(ctx context.Context, cfg *Sessio
 	return data, nil
 }
 
-func (s *SessionManager) StreamPodLogs(ctx context.Context, cfg *SessionConfig, podName string, maxBytes int64) (io.ReadCloser, error) {
-	return s.StreamPodLogsWithOptions(ctx, cfg, podName, maxBytes, nil)
-}
-
-func (s *SessionManager) StreamPodLogsWithOptions(ctx context.Context, cfg *SessionConfig, podName string, maxBytes int64, options *PodLogReadOptions) (io.ReadCloser, error) {
+func (s *SessionManager) StreamPodLogs(ctx context.Context, cfg *SessionConfig, podName string, maxBytes int64, options ...PodLogOptions) (io.ReadCloser, error) {
 	if cfg == nil {
 		return nil, fmt.Errorf("k8s: session config is required")
 	}
@@ -682,12 +938,8 @@ func (s *SessionManager) StreamPodLogsWithOptions(ctx context.Context, cfg *Sess
 	}
 	limitBytes := ClampPodLogDownloadBytes(maxBytes)
 	opts := &corev1.PodLogOptions{LimitBytes: &limitBytes}
-	if options != nil && options.SinceTime != nil {
-		since := metav1.NewTime(*options.SinceTime)
-		opts.SinceTime = &since
-	}
-	if options != nil {
-		opts.Previous = options.Previous
+	if err := applyPodLogOptions(ctx, clientset, cfg.Namespace, trimmedPod, opts, options, nil); err != nil {
+		return nil, err
 	}
 	stream, err := clientset.CoreV1().Pods(cfg.Namespace).GetLogs(trimmedPod, opts).Stream(ctx)
 	if err != nil {
@@ -697,6 +949,10 @@ func (s *SessionManager) StreamPodLogsWithOptions(ctx context.Context, cfg *Sess
 		Reader: io.LimitReader(stream, limitBytes),
 		closer: stream,
 	}, nil
+}
+
+func (s *SessionManager) StreamPodLogsWithOptions(ctx context.Context, cfg *SessionConfig, podName string, maxBytes int64, options *PodLogReadOptions) (io.ReadCloser, error) {
+	return s.StreamPodLogs(ctx, cfg, podName, maxBytes, podLogOptionsSlice(options)...)
 }
 
 func (s *SessionManager) DeletePod(ctx context.Context, cfg *SessionConfig, podName string) error {

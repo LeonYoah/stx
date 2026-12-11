@@ -810,3 +810,40 @@ func TestK8sErrorLogCollector_StartStopGraceful(t *testing.T) {
 	collector.Stop()
 	collector.Stop()
 }
+
+type optionCapturingK8sAccessor struct {
+	cluster.K8sRuntimeAccessor
+	options []k8s.PodLogOptions
+}
+
+func (f *optionCapturingK8sAccessor) ReadK8sPodLogsWithOptions(_ context.Context, _ *cluster.Cluster, _ string, _ int64, _ *time.Time, options k8s.PodLogOptions) (string, error) {
+	f.options = append(f.options, options)
+	if options.Previous {
+		return "previous-line", nil
+	}
+	return "current-line", nil
+}
+
+func TestReadK8sPodLogsWithOptionsUsesMainContainerAndPrevious(t *testing.T) {
+	accessor := &optionCapturingK8sAccessor{}
+	pod := &k8s.PodInfo{Name: "demo-master-0", MainContainerName: "demo-master", Restarts: 1}
+	raw, err := readK8sPodLogsWithOptions(accessor, context.Background(), &cluster.Cluster{}, pod, "demo-master-0", 100, nil)
+	require.NoError(t, err)
+	assert.Equal(t, "previous-line\ncurrent-line", raw)
+	require.Len(t, accessor.options, 2)
+	assert.Equal(t, "demo-master", accessor.options[0].Container)
+	assert.False(t, accessor.options[0].Previous)
+	assert.Equal(t, "demo-master", accessor.options[1].Container)
+	assert.True(t, accessor.options[1].Previous)
+}
+
+func TestK8sPodHasInitContainerIssueDetectsPendingWaitingInit(t *testing.T) {
+	pod := &k8s.PodInfo{
+		Phase: "Pending",
+		InitContainerStatuses: []k8s.PodContainerStatusInfo{
+			{Name: "init-plugins", WaitingReason: "CrashLoopBackOff"},
+		},
+	}
+	assert.True(t, k8sPodHasInitContainerIssue(pod))
+	assert.False(t, k8sPodHasInitContainerIssue(&k8s.PodInfo{Phase: "Pending"}))
+}

@@ -20,6 +20,7 @@ package cluster
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/LeonYoah/stx/internal/pkg/infra"
 	"github.com/LeonYoah/stx/internal/pkg/k8s"
@@ -263,5 +264,61 @@ func TestDeleteK8sPodOwnershipGuard(t *testing.T) {
 	}
 	if _, err := client.CoreV1().Pods("seatunnel").Get(ctx, "foreign-pod", metav1.GetOptions{}); err != nil {
 		t.Fatal("foreign pod must not be deleted")
+	}
+}
+
+func TestUpgradeK8sImageRolloutFailureKeepsUpgradeState(t *testing.T) {
+	ctx := context.Background()
+	replicas := int32(1)
+	client := fake.NewSimpleClientset(
+		&appsv1.StatefulSet{
+			ObjectMeta: metav1.ObjectMeta{Name: "demo-master", Namespace: "seatunnel"},
+			Spec:       appsv1.StatefulSetSpec{Replicas: &replicas},
+			Status:     appsv1.StatefulSetStatus{UpdatedReplicas: 0, ReadyReplicas: 0, CurrentRevision: "rev-old", UpdateRevision: "rev-new"},
+		},
+		&appsv1.StatefulSet{
+			ObjectMeta: metav1.ObjectMeta{Name: "demo-worker", Namespace: "seatunnel"},
+			Spec:       appsv1.StatefulSetSpec{Replicas: &replicas},
+			Status:     appsv1.StatefulSetStatus{UpdatedReplicas: 1, ReadyReplicas: 1, CurrentRevision: "rev-new", UpdateRevision: "rev-new"},
+		},
+	)
+	db, cleanup := setupServiceTestDB(t)
+	defer cleanup()
+	repo := NewRepository(db)
+	svc := &Service{k8sManager: newFakeK8sManager(client), repo: repo}
+	cluster := newLifecycleCluster()
+	cluster.Config["kubernetes"].(map[string]interface{})["java_proxy"] = map[string]interface{}{"mode": "disabled"}
+	if err := repo.Create(ctx, cluster); err != nil {
+		t.Fatalf("create cluster: %v", err)
+	}
+	cluster, err := repo.GetByID(ctx, cluster.ID, true)
+	if err != nil {
+		t.Fatalf("reload cluster: %v", err)
+	}
+	oldTimeout, oldInterval := k8sUpgradeRolloutTimeout, k8sUpgradePollInterval
+	k8sUpgradeRolloutTimeout = 5 * time.Millisecond
+	k8sUpgradePollInterval = time.Millisecond
+	defer func() {
+		k8sUpgradeRolloutTimeout = oldTimeout
+		k8sUpgradePollInterval = oldInterval
+	}()
+
+	err = svc.UpgradeK8sImage(ctx, cluster, "apache/seatunnel:3.1.1", "3.1.1")
+	if err == nil {
+		t.Fatal("expected rollout verification failure")
+	}
+	reloaded, getErr := repo.GetByID(ctx, cluster.ID, false)
+	if getErr != nil {
+		t.Fatalf("reload after failure: %v", getErr)
+	}
+	if reloaded.Config["upgrade_status"] != "failed" {
+		t.Fatalf("upgrade_status=%v, want failed", reloaded.Config["upgrade_status"])
+	}
+	if reloaded.Config["upgrade_target_image"] != "apache/seatunnel:3.1.1" || reloaded.Config["upgrade_target_version"] != "3.1.1" {
+		t.Fatalf("upgrade target state was erased: %+v", reloaded.Config)
+	}
+	cfg := reloaded.K8sSessionConfig()
+	if cfg == nil || cfg.Image != "apache/seatunnel:3.1.0" {
+		t.Fatalf("db image advanced despite failed rollout: %+v", cfg)
 	}
 }

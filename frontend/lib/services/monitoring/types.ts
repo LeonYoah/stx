@@ -754,6 +754,9 @@ export interface PlatformTSDBStatus {
   head_series?: number;
   blocks_bytes?: number;
   compactions_failed?: number;
+  head_bytes?: number;
+  size_retentions?: number;
+  oldest_sample_ms?: number;
 }
 
 /** STX server 进程与控制面指标快照 / STX server process & control-plane snapshot. */
@@ -773,8 +776,45 @@ export interface PlatformServerSnapshot {
   db_in_use?: number;
   /** 近 5 分钟连接池等待速率 / Connection-pool wait rate over 5m. */
   db_wait_count_rate?: number;
+  db_p95_seconds?: number;
+  db_slow_queries_1h?: number;
+  db_errors_1h?: number;
+  db_wait_duration_rate?: number;
+  db_slow_threshold_ms?: number;
+  db_pools?: PlatformDBPool[];
   agents_connected?: number;
+  cpu_ratio?: number;
+  fd_usage_ratio?: number;
+  gc_pause_seconds_rate?: number;
+  grpc_active_streams?: number;
+  alert_dispatch_dropped_1h?: number;
+  reconciler_errors_1h?: number;
   tsdb?: PlatformTSDBStatus;
+}
+
+export interface PlatformDBPool {
+  name?: string;
+  open?: number;
+  in_use?: number;
+  wait_count_rate?: number;
+  wait_duration_rate?: number;
+}
+
+export interface PlatformSlowSQLRecord {
+  timestamp?: string;
+  elapsed_ms?: number;
+  rows?: number;
+  op?: string;
+  sql?: string;
+  error?: string;
+  request_id?: string;
+}
+
+export interface PlatformRouteStat {
+  method?: string;
+  route?: string;
+  p95_seconds?: number;
+  error_rate?: number;
 }
 
 /** 单个 Agent 进程指标快照；旧版 Agent 不上报时指标字段为 null。
@@ -790,6 +830,8 @@ export interface PlatformAgentSnapshot {
   uptime_seconds?: number | null;
   /** 近 1 小时失败指令数 / Failed commands over the last hour. */
   command_failures_1h?: number | null;
+  heap_inuse_bytes?: number | null;
+  heartbeat_failures_1h?: number | null;
   /** RFC3339 最近指标上报时间 / RFC3339 timestamp of the last metrics report. */
   last_report_at?: string | null;
   online: boolean;
@@ -810,6 +852,9 @@ export interface PlatformSnapshotData {
   server?: PlatformServerSnapshot;
   agents: PlatformAgentSnapshot[];
   trends?: PlatformTrends;
+  recent_slow_sql?: PlatformSlowSQLRecord[];
+  slow_routes?: PlatformRouteStat[];
+  error_routes?: PlatformRouteStat[];
 }
 
 export type AlertInstanceDeleteResultCode =
@@ -822,4 +867,58 @@ export interface BatchDeleteAlertInstancesData {
   results: {id: string; result: AlertInstanceDeleteResultCode}[];
   deleted: number;
   skipped: number;
+}
+
+export interface K8sResourceCapability {
+  available: boolean;
+  reason?: string;
+  checked_at?: string;
+}
+
+export interface K8sContainerResource {
+  pod_name: string;
+  namespace: string;
+  container: string;
+  node_name: string;
+  role?: string;
+  job_instance_id?: number;
+  oom_killed?: boolean;
+  cpu_usage_cores: number;
+  memory_working_set_bytes: number;
+  cpu_limit_cores: number;
+  memory_limit_bytes: number;
+}
+
+export interface K8sNodeConditionItem {
+  node_name: string;
+  condition: string;
+  active: boolean;
+}
+
+export interface K8sPVCUsageItem {
+  pod_name: string;
+  pvc_name: string;
+  used_bytes: number;
+  capacity_bytes: number;
+}
+
+export interface K8sPodEphemeralItem {
+  pod_name: string;
+  used_bytes: number;
+}
+
+export interface K8sResourceResult {
+  l1: K8sResourceCapability;
+  l2: K8sResourceCapability;
+  containers?: K8sContainerResource[];
+  conditions?: K8sNodeConditionItem[];
+  pvcs?: K8sPVCUsageItem[];
+  ephemeral?: K8sPodEphemeralItem[];
+}
+
+export interface K8sResourceSnapshot {
+  cluster_id: number;
+  collected_at: string;
+  result?: K8sResourceResult;
+  error?: string;
 }

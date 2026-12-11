@@ -42,6 +42,7 @@ const (
 	defaultK8sErrorInitialLookback     = 10 * time.Minute
 	defaultK8sAppTerminalLookback      = 30 * time.Minute
 	defaultK8sAppFailureCaptureTimeout = 10 * time.Second
+	defaultK8sClusterCollectTimeout    = 10 * time.Second
 	defaultK8sErrorPodLogTailLines     = int64(1000)
 	defaultK8sErrorMaxEntriesPerPod    = 100
 	k8sErrorPollOverlapWindow          = 2 * time.Second
@@ -289,8 +290,10 @@ func (c *K8sErrorLogCollector) CollectOnce(ctx context.Context) error {
 			continue
 		}
 
-		pods, podErr := c.k8sAccessor.ListK8sRuntimePods(ctx, item)
+		clusterCtx, cancelCluster := context.WithTimeout(ctx, defaultK8sClusterCollectTimeout)
+		pods, podErr := c.k8sAccessor.ListK8sRuntimePods(clusterCtx, item)
 		if podErr != nil {
+			cancelCluster()
 			pruneAllowed = false
 			logger.WarnF(ctx, "[DiagnosticsK8sCollector] list runtime pods failed: cluster_id=%d infra=%s err=%v", item.ID, item.InfraType, podErr)
 			continue
@@ -303,7 +306,11 @@ func (c *K8sErrorLogCollector) CollectOnce(ctx context.Context) error {
 		loc := resolveK8sErrorLogLocation(ctx, appCtx.targetClusterID(item.ID))
 
 		for _, pod := range pods {
-			if err := ctx.Err(); err != nil {
+			if err := clusterCtx.Err(); err != nil {
+				cancelCluster()
+				if errors.Is(err, context.DeadlineExceeded) {
+					break
+				}
 				return err
 			}
 			if pod == nil || strings.TrimSpace(pod.Name) == "" {
@@ -312,11 +319,12 @@ func (c *K8sErrorLogCollector) CollectOnce(ctx context.Context) error {
 			podName := strings.TrimSpace(pod.Name)
 			podKey := k8sPodCursorKey(item.ID, namespace, podName)
 			activeKeys[podKey] = struct{}{}
-			if strings.EqualFold(strings.TrimSpace(pod.Phase), "Pending") && pod.Restarts == 0 {
+			if strings.EqualFold(strings.TrimSpace(pod.Phase), "Pending") && pod.Restarts == 0 && !k8sPodHasInitContainerIssue(pod) {
 				continue
 			}
-			c.collectPodErrors(ctx, item, hostID, namespace, pod, podKey, loc, appCtx, false)
+			c.collectPodErrors(clusterCtx, item, hostID, namespace, pod, podKey, loc, appCtx, false)
 		}
+		cancelCluster()
 	}
 
 	if pruneAllowed {
@@ -505,6 +513,71 @@ func (c *K8sErrorLogCollector) hasMemoryCursor(podKey string) bool {
 	return cursor != nil && !cursor.LastPollAt.IsZero()
 }
 
+type k8sPodLogOptionsReader interface {
+	ReadK8sPodLogsWithOptions(ctx context.Context, c *cluster.Cluster, podName string, tailLines int64, since *time.Time, options k8s.PodLogOptions) (string, error)
+}
+
+func k8sPodHasInitContainerIssue(pod *k8s.PodInfo) bool {
+	if pod == nil {
+		return false
+	}
+	for _, status := range pod.InitContainerStatuses {
+		if strings.TrimSpace(status.WaitingReason) != "" {
+			return true
+		}
+		if status.Terminated != nil && status.Terminated.ExitCode != 0 {
+			return true
+		}
+		if status.LastTerminated != nil && status.LastTerminated.ExitCode != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func k8sPodShouldReadPreviousLogs(pod *k8s.PodInfo) bool {
+	if pod == nil {
+		return false
+	}
+	if pod.Restarts > 0 || pod.LastTerminated != nil || pod.Terminated != nil {
+		return true
+	}
+	for _, status := range pod.ContainerStatuses {
+		if status.RestartCount > 0 || status.LastTerminated != nil || status.Terminated != nil {
+			return true
+		}
+	}
+	return false
+}
+
+func readK8sPodLogsWithOptions(accessor cluster.K8sRuntimeAccessor, ctx context.Context, item *cluster.Cluster, pod *k8s.PodInfo, podName string, tailLines int64, since *time.Time) (string, error) {
+	optionsReader, ok := accessor.(k8sPodLogOptionsReader)
+	if !ok {
+		return accessor.ReadK8sPodLogs(ctx, item, podName, tailLines, since)
+	}
+	options := k8s.PodLogOptions{}
+	if pod != nil {
+		options.Container = strings.TrimSpace(pod.MainContainerName)
+	}
+	raw, err := optionsReader.ReadK8sPodLogsWithOptions(ctx, item, podName, tailLines, since, options)
+	if !k8sPodShouldReadPreviousLogs(pod) {
+		return raw, err
+	}
+	previousOptions := options
+	previousOptions.Previous = true
+	previousRaw, previousErr := optionsReader.ReadK8sPodLogsWithOptions(ctx, item, podName, tailLines, since, previousOptions)
+	if previousErr == nil && strings.TrimSpace(previousRaw) != "" {
+		if strings.TrimSpace(raw) == "" {
+			return previousRaw, nil
+		}
+		return previousRaw + "\n" + raw, nil
+	}
+	if err != nil && previousErr == nil {
+		return previousRaw, nil
+	}
+	return raw, err
+}
+
 func (c *K8sErrorLogCollector) collectPodErrors(
 	ctx context.Context,
 	item *cluster.Cluster,
@@ -538,11 +611,11 @@ func (c *K8sErrorLogCollector) collectPodErrors(
 	var rawLogs string
 	var err error
 	if immediateCapture && !hasMemCursor && !hasDBWatermark {
-		rawLogs, err = c.k8sAccessor.ReadK8sPodLogs(ctx, item, podName, c.tailLines, nil)
+		rawLogs, err = readK8sPodLogsWithOptions(c.k8sAccessor, ctx, item, pod, podName, c.tailLines, nil)
 	} else {
-		rawLogs, err = c.k8sAccessor.ReadK8sPodLogs(ctx, item, podName, c.tailLines, &sinceTime)
+		rawLogs, err = readK8sPodLogsWithOptions(c.k8sAccessor, ctx, item, pod, podName, c.tailLines, &sinceTime)
 		if err == nil && strings.TrimSpace(rawLogs) == "" && (immediateCapture || (item.IsK8sAppInstance() && !hasMemCursor && !hasDBWatermark)) {
-			rawLogs, err = c.k8sAccessor.ReadK8sPodLogs(ctx, item, podName, c.tailLines, nil)
+			rawLogs, err = readK8sPodLogsWithOptions(c.k8sAccessor, ctx, item, pod, podName, c.tailLines, nil)
 		}
 	}
 	if err != nil {

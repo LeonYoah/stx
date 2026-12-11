@@ -25,7 +25,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/LeonYoah/stx/internal/config"
 	"gorm.io/gorm"
@@ -90,7 +89,7 @@ func TestOpenDB_TranslateErrorAndQueryObserver(t *testing.T) {
 	}
 
 	var observed atomic.Int64
-	SetQueryObserver(func(_ time.Duration, _ error, _ bool) {
+	SetQueryObserver(func(_ QueryEvent) {
 		observed.Add(1)
 	})
 	defer SetQueryObserver(nil)

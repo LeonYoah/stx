@@ -494,6 +494,9 @@ rules:
   - apiGroups: [""]
     resources: ["pods"]
     verbs: ["get", "list"]
+  - apiGroups: ["metrics.k8s.io"]
+    resources: ["pods"]
+    verbs: ["get", "list"]
   - apiGroups: [""]
     resources: ["pods/log"]
     verbs: ["get"]
@@ -526,5 +529,27 @@ roleRef:
 `
 	if got := RenderNamespaceGrantYAML("seatunnel-prod", "stx-system", "stx", MinimalRBACOptions{}); got != expected {
 		t.Fatalf("namespace grant snapshot mismatch:\n%s", got)
+	}
+}
+
+func TestRenderNodeMetricsClusterRoleYAML(t *testing.T) {
+	out := RenderNodeMetricsClusterRoleYAML("stx-manager", "seatunnel")
+	for _, want := range []string{
+		"kind: ClusterRole",
+		`resources: ["nodes", "nodes/proxy"]`,
+		`verbs: ["get", "list"]`,
+		"kind: ClusterRoleBinding",
+		"namespace: seatunnel",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in output:\n%s", want, out)
+		}
+	}
+}
+
+func TestMinimalRBACIncludesMetricsGroup(t *testing.T) {
+	out := RenderMinimalRBACYAML("seatunnel")
+	if !strings.Contains(out, `apiGroups: ["metrics.k8s.io"]`) {
+		t.Errorf("minimal rbac missing metrics.k8s.io group:\n%s", out)
 	}
 }

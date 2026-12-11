@@ -287,30 +287,16 @@ func TestDeleteStopsSTXJavaProxy(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("add worker node: %v", err)
 	}
-	// 删除要求集群与节点均非运行态；先清节点状态/PID，再标集群 stopped。
-	// Delete rejects running cluster/node processes; clear node status/PID, then mark cluster stopped.
-	nodes, err := repo.GetNodesByClusterID(context.Background(), clusterInfo.ID)
-	if err != nil {
-		t.Fatalf("GetNodesByClusterID: %v", err)
-	}
-	for _, n := range nodes {
-		if err := service.UpdateNodeProcess(context.Background(), n.ID, 0, "stopped"); err != nil {
-			t.Fatalf("UpdateNodeProcess node=%d: %v", n.ID, err)
-		}
-		if err := service.UpdateNodeStatus(context.Background(), n.ID, NodeStatusStopped); err != nil {
-			t.Fatalf("UpdateNodeStatus node=%d: %v", n.ID, err)
-		}
-	}
-	if err := service.UpdateStatus(context.Background(), clusterInfo.ID, ClusterStatusStopped); err != nil {
-		t.Fatalf("UpdateStatus returned error: %v", err)
-	}
-
 	if err := service.Delete(context.Background(), clusterInfo.ID, false); err != nil {
 		t.Fatalf("Delete returned error: %v", err)
 	}
 
-	var seatunnelStops, proxyStops int
+	var seatunnelStops, proxyStops, removeDirCalls int
 	for _, cmd := range agentSender.commands {
+		if cmd.commandType == "remove_install_dir" {
+			removeDirCalls++
+			continue
+		}
 		if cmd.commandType != string(OperationStop) {
 			continue
 		}
@@ -326,11 +312,73 @@ func TestDeleteStopsSTXJavaProxy(t *testing.T) {
 		}
 		seatunnelStops++
 	}
-	if seatunnelStops != 2 {
-		t.Fatalf("expected 2 SeaTunnel stop commands, got %d (commands=%#v)", seatunnelStops, agentSender.commands)
+	if seatunnelStops != 0 {
+		t.Fatalf("expected 0 SeaTunnel stop commands on unbind (force=false), got %d (commands=%#v)", seatunnelStops, agentSender.commands)
+	}
+	if removeDirCalls != 0 {
+		t.Fatalf("expected 0 remove_install_dir commands on unbind (force=false), got %d", removeDirCalls)
 	}
 	if proxyStops != 1 {
 		t.Fatalf("expected 1 stx-java-proxy stop command, got %d (commands=%#v)", proxyStops, agentSender.commands)
+	}
+
+	agentSender.commands = nil
+	forceCluster, err := service.Create(context.Background(), &CreateClusterRequest{
+		Name:           "force-delete-proxy-test",
+		DeploymentMode: DeploymentModeSeparated,
+		Version:        "2.3.12",
+		InstallDir:     "/opt/seatunnel-force",
+	})
+	if err != nil {
+		t.Fatalf("Create force cluster failed: %v", err)
+	}
+	for _, entry := range []struct {
+		hostID uint
+		role   NodeRole
+	}{
+		{hostID: 1, role: NodeRoleMaster},
+		{hostID: 2, role: NodeRoleWorker},
+	} {
+		if _, err := service.AddNode(context.Background(), forceCluster.ID, &AddNodeRequest{
+			HostID:        entry.hostID,
+			Role:          entry.role,
+			InstallDir:    "/opt/seatunnel-force",
+			HazelcastPort: 5801,
+			APIPort:       8080,
+		}); err != nil {
+			t.Fatalf("AddNode failed: %v", err)
+		}
+	}
+	if err := service.UpdateStatus(context.Background(), forceCluster.ID, ClusterStatusRunning); err != nil {
+		t.Fatalf("UpdateStatus failed: %v", err)
+	}
+	if err := service.Delete(context.Background(), forceCluster.ID, true); err != nil {
+		t.Fatalf("Force delete running cluster failed: %v", err)
+	}
+	var forceEngineStops, forceProxyStops, forceRemoveDirs int
+	firstRemoveIdx := -1
+	lastStopIdx := -1
+	for idx, cmd := range agentSender.commands {
+		switch cmd.commandType {
+		case string(OperationStop):
+			lastStopIdx = idx
+			if cmd.params["service"] == "stx_java_proxy" {
+				forceProxyStops++
+			} else {
+				forceEngineStops++
+			}
+		case "remove_install_dir":
+			if firstRemoveIdx == -1 {
+				firstRemoveIdx = idx
+			}
+			forceRemoveDirs++
+		}
+	}
+	if forceEngineStops != 2 || forceProxyStops != 1 || forceRemoveDirs != 2 {
+		t.Fatalf("expected 2 engine stops, 1 proxy stop, 2 remove_install_dir on force delete; got engine=%d proxy=%d remove=%d", forceEngineStops, forceProxyStops, forceRemoveDirs)
+	}
+	if lastStopIdx >= firstRemoveIdx {
+		t.Fatalf("expected all stop commands before remove_install_dir, got lastStop=%d firstRemove=%d", lastStopIdx, firstRemoveIdx)
 	}
 }
 

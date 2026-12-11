@@ -81,7 +81,6 @@ import {
 import {
   isBareMetalInfra,
   isEphemeralAppCluster,
-  isK8sInfra,
 } from '@/lib/infra';
 import {notifyOnboardingResourcesChanged} from '@/lib/onboarding/events';
 import {useViewMorph, type ViewMorph} from '@/lib/animations/view-morph';
@@ -710,28 +709,17 @@ export function ClusterMain() {
       ),
     [clusters, selectedIds],
   );
-  const batchDeletableClusters = useMemo(
-    () => selectedClusters.filter((c) => getClusterActionFlags(c).canDelete),
-    [selectedClusters],
-  );
-  const batchSkippedCount =
-    selectedClusters.length - batchDeletableClusters.length;
   const batchHasBareMetal = useMemo(
-    () =>
-      batchDeletableClusters.some((c) => isBareMetalInfra(c.infra_type)),
-    [batchDeletableClusters],
-  );
-  const batchHasK8s = useMemo(
-    () => batchDeletableClusters.some((c) => isK8sInfra(c.infra_type)),
-    [batchDeletableClusters],
+    () => selectedClusters.some((c) => isBareMetalInfra(c.infra_type)),
+    [selectedClusters],
   );
   const batchHasK8sSession = useMemo(
     () =>
-      batchDeletableClusters.some((c) => {
+      selectedClusters.some((c) => {
         const kind = getClusterDeleteK8sKind(c);
         return kind === 'stx_deployed' || kind === 'adopted';
       }),
-    [batchDeletableClusters],
+    [selectedClusters],
   );
 
   const runBatchDelete = useCallback(async () => {
@@ -747,10 +735,6 @@ export function ClusterMain() {
       const target =
         clusters.find((c) => c.id === id) ??
         selectedClustersMapRef.current.get(id);
-      if (target && !getClusterActionFlags(target).canDelete) {
-        outcome.skipped += 1;
-        continue;
-      }
       const force = target
         ? resolveClusterDeleteForce(target, batchForceDelete)
         : batchForceDelete;
@@ -1462,21 +1446,6 @@ export function ClusterMain() {
         onConfirm={() => void runBatchDelete()}
       >
         <div className='space-y-2.5'>
-          {batchHasK8s ? (
-            <p className='text-xs leading-relaxed text-muted-foreground'>
-              {t('cluster.batchDeleteK8sHint')}
-            </p>
-          ) : null}
-          {batchSkippedCount > 0 ? (
-            <p
-              className='text-xs leading-relaxed text-amber-700 dark:text-amber-300'
-              data-testid='cluster-batch-delete-skipped-hint'
-            >
-              {t('cluster.batchDeleteSkippedHint', {
-                count: batchSkippedCount,
-              })}
-            </p>
-          ) : null}
           {batchHasBareMetal || batchHasK8sSession ? (
             <Checkbox
               checked={batchForceDelete}

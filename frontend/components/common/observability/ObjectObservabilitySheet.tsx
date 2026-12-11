@@ -17,7 +17,7 @@
 
 'use client';
 
-import {useCallback, useEffect, useMemo, useState} from 'react';
+import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import Link from 'next/link';
 import {useLocale, useTranslations} from 'next-intl';
 import {ArrowLeft, ArrowUpRight, RefreshCw} from 'lucide-react';
@@ -172,6 +172,15 @@ export function ObjectObservabilitySheet({
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const mountedRef = useRef(true);
+  const requestIdRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (open && target) {
@@ -186,6 +195,7 @@ export function ObjectObservabilitySheet({
       if (!open || !activeTarget) {
         return;
       }
+      const reqId = ++requestIdRef.current;
       if (silent) {
         setRefreshing(true);
       } else {
@@ -202,6 +212,9 @@ export function ObjectObservabilitySheet({
               range,
             }).catch(() => null),
           ]);
+          if (!mountedRef.current || requestIdRef.current !== reqId) {
+            return;
+          }
           setClusterData(clustersRes);
           setDetailData(detailRes);
         } else if (activeTarget.view === 'host') {
@@ -209,16 +222,24 @@ export function ObjectObservabilitySheet({
             cluster_id: activeTarget.clusterId,
             range,
           });
+          if (!mountedRef.current || requestIdRef.current !== reqId) {
+            return;
+          }
           setHostData(hostsRes);
         } else {
-          const res = await services.monitoring.getAlertInstances({
-            cluster_id: activeTarget.clusterId
-              ? String(activeTarget.clusterId)
-              : undefined,
-            status: 'firing',
-            page: 1,
-            page_size: 50,
-          });
+          const res = await (
+            services.monitoring?.getAlertInstances?.({
+              cluster_id: activeTarget.clusterId
+                ? String(activeTarget.clusterId)
+                : undefined,
+              status: 'firing',
+              page: 1,
+              page_size: 50,
+            }) ?? Promise.resolve(null)
+          );
+          if (!mountedRef.current || requestIdRef.current !== reqId) {
+            return;
+          }
           const rows = res?.alerts ?? [];
           const filtered = activeTarget.hostName
             ? rows.filter((item) => {
@@ -234,10 +255,15 @@ export function ObjectObservabilitySheet({
           setAlerts(filtered);
         }
       } catch (err) {
+        if (!mountedRef.current || requestIdRef.current !== reqId) {
+          return;
+        }
         setError(err instanceof Error ? err.message : String(err));
       } finally {
-        setLoading(false);
-        setRefreshing(false);
+        if (mountedRef.current && requestIdRef.current === reqId) {
+          setLoading(false);
+          setRefreshing(false);
+        }
       }
     },
     [open, activeTarget, range],

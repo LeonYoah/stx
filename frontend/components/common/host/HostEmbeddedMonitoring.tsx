@@ -17,7 +17,7 @@
 
 'use client';
 
-import {useCallback, useEffect, useMemo, useState} from 'react';
+import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import Link from 'next/link';
 import {useTranslations} from 'next-intl';
 import {ArrowUpRight, RefreshCw} from 'lucide-react';
@@ -77,9 +77,19 @@ export function HostEmbeddedMonitoring({host}: {host: HostInfo}) {
   const [error, setError] = useState<string | null>(null);
   const [sheetTarget, setSheetTarget] =
     useState<ObservabilitySheetTarget | null>(null);
+  const mountedRef = useRef(true);
+  const requestIdRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const loadMetrics = useCallback(
     async (silent = false) => {
+      const reqId = ++requestIdRef.current;
       if (silent) {
         setRefreshing(true);
       } else {
@@ -88,12 +98,20 @@ export function HostEmbeddedMonitoring({host}: {host: HostInfo}) {
       setError(null);
       try {
         const res = await HomeService.getHosts({range});
+        if (!mountedRef.current || requestIdRef.current !== reqId) {
+          return;
+        }
         setHostDashboard(res);
       } catch (err) {
+        if (!mountedRef.current || requestIdRef.current !== reqId) {
+          return;
+        }
         setError(err instanceof Error ? err.message : String(err));
       } finally {
-        setLoading(false);
-        setRefreshing(false);
+        if (mountedRef.current && requestIdRef.current === reqId) {
+          setLoading(false);
+          setRefreshing(false);
+        }
       }
     },
     [range],

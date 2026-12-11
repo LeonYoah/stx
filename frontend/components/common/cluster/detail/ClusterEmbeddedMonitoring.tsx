@@ -17,7 +17,7 @@
 
 'use client';
 
-import {useCallback, useEffect, useMemo, useState} from 'react';
+import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import Link from 'next/link';
 import {useTranslations} from 'next-intl';
 import {ArrowUpRight, RefreshCw} from 'lucide-react';
@@ -198,9 +198,19 @@ export function ClusterEmbeddedMonitoring({
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const mountedRef = useRef(true);
+  const requestIdRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const loadData = useCallback(
     async (silent = false) => {
+      const reqId = ++requestIdRef.current;
       if (silent) {
         setRefreshing(true);
       } else {
@@ -209,22 +219,43 @@ export function ClusterEmbeddedMonitoring({
       setError(null);
       try {
         if (caps.isK8sAppTemplate) {
-          const runs = await services.cluster.listK8sApplications(cluster.id);
+          const runs = await (
+            services.cluster?.listK8sApplications?.(cluster.id) ??
+            Promise.resolve([])
+          );
+          if (!mountedRef.current || requestIdRef.current !== reqId) {
+            return;
+          }
           setAppRuns(Array.isArray(runs) ? runs : []);
         } else if (caps.isK8sAppInstance) {
           const [snap, job] = await Promise.all([
-            services.monitoring.getClusterK8sResources(cluster.id).catch(() => null),
+            (
+              services.monitoring?.getClusterK8sResources?.(cluster.id) ??
+              Promise.resolve(null)
+            ).catch(() => null),
             cluster.source_job_instance_id
-              ? services.sync.getJob(cluster.source_job_instance_id).catch(() => null)
+              ? (
+                  services.sync?.getJob?.(cluster.source_job_instance_id) ??
+                  Promise.resolve(null)
+                ).catch(() => null)
               : Promise.resolve(null),
           ]);
+          if (!mountedRef.current || requestIdRef.current !== reqId) {
+            return;
+          }
           setK8sResources(snap);
           setSourceJob(job);
         } else if (caps.isK8sSession) {
           const [metrics, snap] = await Promise.all([
             HomeService.getClusters({cluster_id: cluster.id, range}),
-            services.monitoring.getClusterK8sResources(cluster.id).catch(() => null),
+            (
+              services.monitoring?.getClusterK8sResources?.(cluster.id) ??
+              Promise.resolve(null)
+            ).catch(() => null),
           ]);
+          if (!mountedRef.current || requestIdRef.current !== reqId) {
+            return;
+          }
           setClusterMetrics(metrics);
           setK8sResources(snap);
         } else {
@@ -232,13 +263,21 @@ export function ClusterEmbeddedMonitoring({
             cluster_id: cluster.id,
             range,
           });
+          if (!mountedRef.current || requestIdRef.current !== reqId) {
+            return;
+          }
           setClusterMetrics(metrics);
         }
       } catch (err) {
+        if (!mountedRef.current || requestIdRef.current !== reqId) {
+          return;
+        }
         setError(err instanceof Error ? err.message : String(err));
       } finally {
-        setLoading(false);
-        setRefreshing(false);
+        if (mountedRef.current && requestIdRef.current === reqId) {
+          setLoading(false);
+          setRefreshing(false);
+        }
       }
     },
     [

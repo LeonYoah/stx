@@ -18,6 +18,7 @@
 package cluster
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -105,25 +106,36 @@ func cloneSessionStorageSpec(spec *k8s.SessionStorageSpec) *k8s.SessionStorageSp
 	return &clone
 }
 
-func sessionConfigJSONForStorage(cfg *k8s.SessionConfig) (map[string]interface{}, error) {
+func sessionConfigJSONForStorage(ctx context.Context, cfg *k8s.SessionConfig) (map[string]interface{}, error) {
 	if cfg == nil {
 		return nil, nil
 	}
 	clone := *cfg
 	clone.Checkpoint = cloneSessionStorageSpec(cfg.Checkpoint)
 	clone.IMAP = cloneSessionStorageSpec(cfg.IMAP)
-	if err := encryptSessionConfigSecrets(&clone); err != nil {
+	if err := encryptSessionConfigSecrets(ctx, &clone); err != nil {
 		return nil, err
 	}
 	return k8sConfigJSON(&clone)
 }
 
-func encryptSessionConfigSecrets(cfg *k8s.SessionConfig) error {
-	for _, spec := range []*k8s.SessionStorageSpec{cfg.Checkpoint, cfg.IMAP} {
+func encryptSessionConfigSecrets(ctx context.Context, cfg *k8s.SessionConfig) error {
+	storages := []struct {
+		name string
+		spec *k8s.SessionStorageSpec
+	}{
+		{name: "checkpoint", spec: cfg.Checkpoint},
+		{name: "imap", spec: cfg.IMAP},
+	}
+	for _, storage := range storages {
+		spec := storage.spec
 		if spec == nil {
 			continue
 		}
 		if strings.TrimSpace(spec.SecretKey) != "" {
+			if err := validateSecretboxClientValue(ctx, spec.SecretKey, "kubernetes."+storage.name+".secret_key"); err != nil {
+				return err
+			}
 			encrypted, err := secretbox.Encrypt(spec.SecretKey)
 			if err != nil {
 				return err
@@ -134,12 +146,25 @@ func encryptSessionConfigSecrets(cfg *k8s.SessionConfig) error {
 			if !audit.IsSensitiveKey(key) || strings.TrimSpace(value) == "" {
 				continue
 			}
+			if err := validateSecretboxClientValue(ctx, value, "kubernetes."+storage.name+".extra."+key); err != nil {
+				return err
+			}
 			encrypted, err := secretbox.Encrypt(value)
 			if err != nil {
 				return err
 			}
 			spec.Extra[key] = encrypted
 		}
+	}
+	return nil
+}
+
+func validateSecretboxClientValue(ctx context.Context, value, path string) error {
+	if !strings.HasPrefix(strings.TrimSpace(value), secretbox.EncryptedPrefix) {
+		return nil
+	}
+	if _, err := secretbox.Decrypt(value); err != nil {
+		return newInvalidEncryptedSecretInputError(ctx, path)
 	}
 	return nil
 }
@@ -170,7 +195,7 @@ func decryptSessionConfigSecrets(cfg *k8s.SessionConfig) error {
 	return nil
 }
 
-func applicationConfigJSONForStorage(cfg *k8s.ApplicationTemplateConfig) (map[string]interface{}, error) {
+func applicationConfigJSONForStorage(ctx context.Context, cfg *k8s.ApplicationTemplateConfig) (map[string]interface{}, error) {
 	if cfg == nil {
 		return nil, nil
 	}
@@ -181,16 +206,19 @@ func applicationConfigJSONForStorage(cfg *k8s.ApplicationTemplateConfig) (map[st
 			clone.ExtraSecretData[key] = value
 		}
 	}
-	if err := encryptApplicationConfigSecrets(&clone); err != nil {
+	if err := encryptApplicationConfigSecrets(ctx, &clone); err != nil {
 		return nil, err
 	}
 	return structToJSONMap(&clone)
 }
 
-func encryptApplicationConfigSecrets(cfg *k8s.ApplicationTemplateConfig) error {
+func encryptApplicationConfigSecrets(ctx context.Context, cfg *k8s.ApplicationTemplateConfig) error {
 	for key, value := range cfg.ExtraSecretData {
 		if strings.TrimSpace(value) == "" {
 			continue
+		}
+		if err := validateSecretboxClientValue(ctx, value, "kubernetes_application.extra_secret_data."+key); err != nil {
+			return err
 		}
 		encrypted, err := secretbox.Encrypt(value)
 		if err != nil {
@@ -215,7 +243,7 @@ func decryptApplicationConfigSecrets(cfg *k8s.ApplicationTemplateConfig) error {
 	return nil
 }
 
-func mergeMaskedK8sConfigSecrets(existing, incoming ClusterConfig) (ClusterConfig, error) {
+func mergeMaskedK8sConfigSecrets(ctx context.Context, existing, incoming ClusterConfig) (ClusterConfig, error) {
 	merged := cloneClusterConfig(incoming)
 	if merged == nil {
 		return nil, nil
@@ -242,7 +270,7 @@ func mergeMaskedK8sConfigSecrets(existing, incoming ClusterConfig) (ClusterConfi
 		if err := preserveSessionStorageSecret(next.IMAP, previousStorageSpec(previous, func(cfg *k8s.SessionConfig) *k8s.SessionStorageSpec { return cfg.IMAP }), "kubernetes.imap.secret_key"); err != nil {
 			return nil, err
 		}
-		stored, err := sessionConfigJSONForStorage(next)
+		stored, err := sessionConfigJSONForStorage(ctx, next)
 		if err != nil {
 			return nil, err
 		}
@@ -277,7 +305,7 @@ func mergeMaskedK8sConfigSecrets(existing, incoming ClusterConfig) (ClusterConfi
 				return nil, fmt.Errorf("%w: kubernetes_application.extra_secret_data.%s", audit.ErrMaskedSecretCannotBeRestored, key)
 			}
 		}
-		stored, err := applicationConfigJSONForStorage(next)
+		stored, err := applicationConfigJSONForStorage(ctx, next)
 		if err != nil {
 			return nil, err
 		}

@@ -124,3 +124,38 @@ func TestCheckpointAndIMAPConfigAllowHdfsSitePathOnlyMode(t *testing.T) {
 		t.Fatalf("expected hdfs_site_path-only IMAP config to validate, got: %v", err)
 	}
 }
+
+func TestS3ConfigValidateRejectsInvalidEndpointScheme(t *testing.T) {
+	cfg := &CheckpointConfig{
+		StorageType:      CheckpointStorageS3,
+		Namespace:        "/seatunnel/checkpoint/",
+		StorageEndpoint:  "ftp://minio.local:9000",
+		StorageAccessKey: "ak",
+		StorageSecretKey: "sk",
+		StorageBucket:    "bucket",
+	}
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("expected invalid s3 endpoint scheme to be rejected")
+	}
+}
+
+func TestCheckpointPluginConfigNormalizesS3EffectiveSettings(t *testing.T) {
+	cfg := &CheckpointConfig{
+		StorageType:      CheckpointStorageS3,
+		Namespace:        "/seatunnel/checkpoint/",
+		StorageEndpoint:  "http://minio.local:9000",
+		StorageAccessKey: "ak",
+		StorageSecretKey: "sk",
+		StorageBucket:    "bucket",
+	}
+	pluginConfig, err := buildCheckpointPluginConfig(cfg)
+	if err != nil {
+		t.Fatalf("buildCheckpointPluginConfig failed: %v", err)
+	}
+	if pluginConfig["s3.bucket"] != "s3a://bucket" {
+		t.Fatalf("expected normalized bucket, got %#v", pluginConfig["s3.bucket"])
+	}
+	if pluginConfig["fs.s3a.connection.ssl.enabled"] != "false" || pluginConfig["fs.s3a.path.style.access"] != "true" {
+		t.Fatalf("expected local HTTP effective S3A settings, got %#v", pluginConfig)
+	}
+}

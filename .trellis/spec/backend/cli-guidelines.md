@@ -497,7 +497,7 @@ stx installer runtime-storage validate --request-file <json>
 - 列表响应的 `items` 必须始终是数组；没有文件时返回 `[]`，不能省略，也不能返回 `null`。
 - IMAP 为 `DISABLED` 时：`validate` 返回成功并说明无需外部存储；`list` 返回 `items: []`；`preview` 和 `inspect` 返回明确的关闭状态错误。
 - Agent 命令日志保留实际命令参数，但 access key、secret key 等敏感字段必须显示为掩码。
-- checkpoint / IMAP 校验的控制面 → Agent 参数必须完整透传 HDFS HA、Kerberos、`hdfs_site_path`、`disable_cache` 与 S3 credentials provider；HA RPC 地址按 `dfs.ha.namenodes.<nameservice>` 中的真实别名解析，不能假设别名固定为 `nn1/nn2`。
+- checkpoint / IMAP 校验的控制面 → Agent 参数必须完整透传 HDFS HA、Kerberos、`hdfs_site_path`、`disable_cache`、S3 credentials provider、`s3_path_style_access` 与 `s3_ssl_enabled`；HA RPC 地址按 `dfs.ha.namenodes.<nameservice>` 中的真实别名解析，不能假设别名固定为 `nn1/nn2`。
 
 ### 12.4 校验与错误对应表
 
@@ -544,6 +544,76 @@ if runtimeStorageValidationDisabled(kind, cfg) {
     return &RuntimeStorageListResult{Items: []RuntimeStorageListItem{}}, nil
 }
 ```
+
+
+### 12.8 S3 endpoint、bucket 与生效配置契约
+
+#### 范围 / 触发条件
+
+所有生成、探活、应用、列表、预览或检查 S3 checkpoint / IMAP 存储的代码都必须遵守。该契约同时适用于 AWS S3、MinIO 与其他私有化 S3 兼容存储，不得为某一厂商写特例。
+
+#### 签名与共享实现
+
+- 共享 helper：`internal/seatunnel/s3_storage.go` 中的 `NormalizeS3ABucket`、`S3AEndpointParts`、`ResolveS3ASSLEnabled`、`ResolveS3APathStyleAccess`、`ApplyS3AStorageConfig`。
+- 结构化请求新增可选布尔指针：`s3_path_style_access` / `s3_ssl_enabled`；缺省表示自动策略，不是关闭。
+- 引擎最终 YAML 只写具体值：`s3.bucket`、`fs.s3a.endpoint`、`fs.s3a.connection.ssl.enabled`、`fs.s3a.path.style.access`，不写 `auto`。
+
+#### 输入与规范化契约
+
+- endpoint 同时接受 `http(s)://host[:port]` 和旧格式 `host[:port]`；只允许 http/https scheme。
+- 显式 `http://` 派生 SSL false；显式 `https://` 派生 SSL true；无 scheme 按 Hadoop S3A 默认 HTTPS 语义处理，但调用方仍会把最终布尔值写入 YAML。调用方显式传入 `s3_ssl_enabled` 时优先于 scheme。
+- bucket 可输入裸 bucket 或 `s3://` / `s3a://` / `s3n://` 前缀；最终统一写成 `s3a://<bucket>`，因为 SeaTunnel S3 checkpoint 使用 Hadoop S3A。
+- path-style 缺省为 auto：`*.amazonaws.com` 使用 virtual-hosted，其他自托管 endpoint 使用 path-style；显式 `s3_path_style_access` 优先。
+- apply、probe、stat/list/preview 必须使用同一 effective config，不能只在临时 probe 中补参数。
+- Agent 与 Java Proxy 请求也使用同一规范化后的 plugin config / IMAP properties。
+- Kubernetes 控制面直连 Java Proxy 做 IMAP probe 时，除存储配置外还必须补 `type=hdfs`、`clusterName=<有效集群代码>`、`businessName=imap-probe`；这些字段是 probe 请求契约，不应写入持久化 YAML 以外的位置。缺少 `businessName` 时 Java Proxy 会拒绝初始化 IMAP probe。
+
+#### 校验与错误对应表
+
+| 情况 | 行为 |
+| --- | --- |
+| endpoint scheme 非 http/https | 校验失败，不生成 YAML、不调用 probe |
+| bucket 去前缀后为空 | 校验失败 |
+| AWS endpoint 未显式覆盖 path-style | `fs.s3a.path.style.access=false` |
+| 自托管 endpoint 未显式覆盖 path-style | `fs.s3a.path.style.access=true` |
+| endpoint 为 `http://` | `fs.s3a.connection.ssl.enabled=false` |
+| endpoint 为 `https://` | `fs.s3a.connection.ssl.enabled=true` |
+| endpoint 为旧格式 `host:port` | stat/list/preview 可解析，不再报 `first path segment in URL cannot contain colon` |
+| K8s IMAP probe 缺少 `businessName` / `clusterName` / `type` | 生成端必须补齐；缺失时 probe 失败且不得写回 ConfigMap |
+
+#### Good / Base / Bad
+
+- Good：用户输入 `http://minio.local:9000` 与裸 bucket `seatunnel-checkpoint`，apply/probe/list 都使用 `s3a://seatunnel-checkpoint`、HTTP SSL false、path-style true。
+- Base：AWS endpoint `https://s3.us-east-1.amazonaws.com` 自动使用 HTTPS 与 virtual-hosted。
+- Bad：probe 临时补 `fs.s3a.path.style.access=true`，但写入 YAML 或 list/preview 时丢失该参数。
+
+#### 必须有的测试
+
+- endpoint scheme、旧 host:port、AWS/自托管 path-style 矩阵单元测试。
+- apply/probe/安装配置断言最终 YAML 或请求包含四个 S3A effective key。
+- K8s IMAP probe 契约测试断言 decorator 写入 `type`、`clusterName`、`businessName`，checkpoint probe 不写入这些字段。
+- list/preview 使用同一 helper 构造 MinIO client，覆盖 legacy endpoint。
+- HDFS 单 NameNode、HA、自定义 namenode 别名、Kerberos 回归不受 S3 改动影响。
+
+#### 错误与正确示例
+
+错误：
+
+```go
+u, err := url.Parse(endpoint)
+client, err := minio.New(u.Host, &minio.Options{Secure: true})
+```
+
+正确：
+
+```go
+host, secure, err := seatunnel.S3AEndpointParts(endpoint, sslEnabled)
+lookup := minio.BucketLookupAuto
+if seatunnel.ResolveS3APathStyleAccess(endpoint, pathStyleAccess) {
+    lookup = minio.BucketLookupPath
+}
+```
+
 
 ## 13. 场景：内置 STX Skill 的语言选择与安装
 

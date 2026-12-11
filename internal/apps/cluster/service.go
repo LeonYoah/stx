@@ -691,7 +691,7 @@ func (s *Service) Update(ctx context.Context, id uint, req *UpdateClusterRequest
 	}
 
 	if req.Config != nil {
-		mergedConfig, err := mergeMaskedK8sConfigSecrets(cluster.Config, ClusterConfig(*req.Config))
+		mergedConfig, err := mergeMaskedK8sConfigSecrets(ctx, cluster.Config, ClusterConfig(*req.Config))
 		if err != nil {
 			return nil, localizeMaskedSecretRestoreError(ctx, err)
 		}

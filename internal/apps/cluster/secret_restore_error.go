@@ -40,6 +40,28 @@ func (e *localizedMaskedSecretRestoreError) Unwrap() error {
 	return e.cause
 }
 
+var ErrInvalidEncryptedSecretInput = errors.New("invalid encrypted secret input")
+
+type invalidEncryptedSecretInputError struct {
+	ctx   context.Context
+	path  string
+	cause error
+}
+
+func (e *invalidEncryptedSecretInputError) Error() string {
+	return locale.Pick(e.ctx,
+		"密钥不能使用无法解密的密文格式",
+		"secret values cannot use ciphertext that cannot be decrypted") + ": " + e.path
+}
+
+func (e *invalidEncryptedSecretInputError) Unwrap() error {
+	return e.cause
+}
+
+func newInvalidEncryptedSecretInputError(ctx context.Context, path string) error {
+	return &invalidEncryptedSecretInputError{ctx: ctx, path: path, cause: ErrInvalidEncryptedSecretInput}
+}
+
 func localizeMaskedSecretRestoreError(ctx context.Context, err error) error {
 	if err == nil || !errors.Is(err, audit.ErrMaskedSecretCannotBeRestored) {
 		return err

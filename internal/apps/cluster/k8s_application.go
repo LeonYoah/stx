@@ -511,7 +511,7 @@ func (s *Service) CreateK8sApplicationTemplate(ctx context.Context, req *K8sAppT
 		cfg.ConfigSource.Files = sortedMapKeys(files)
 	}
 
-	appMap, err := applicationConfigJSONForStorage(cfg)
+	appMap, err := applicationConfigJSONForStorage(ctx, cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -646,7 +646,7 @@ func (s *Service) UpdateK8sApplicationTemplate(ctx context.Context, id uint, req
 	}
 	existing.K8sHostID = &cfg.HostID
 
-	appMap, err := applicationConfigJSONForStorage(cfg)
+	appMap, err := applicationConfigJSONForStorage(ctx, cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -1041,7 +1041,7 @@ func (s *Service) writeK8sAppTemplateConfigMapFile(ctx context.Context, c *Clust
 		return err
 	}
 	cfg.ConfigSource.Files = sortedMapKeys(files)
-	appMap, err := applicationConfigJSONForStorage(cfg)
+	appMap, err := applicationConfigJSONForStorage(ctx, cfg)
 	if err != nil {
 		return err
 	}
@@ -1130,7 +1130,7 @@ func (s *Service) ResetK8sAppTemplateConfigMapFile(ctx context.Context, c *Clust
 		cfg.ConfigSource.ConfigMapName = cmName
 		cfg.ConfigSource.Files = sortedMapKeys(files)
 	}
-	appMap, err := applicationConfigJSONForStorage(cfg)
+	appMap, err := applicationConfigJSONForStorage(ctx, cfg)
 	if err != nil {
 		return nil, err
 	}

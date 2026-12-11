@@ -266,12 +266,7 @@ func buildCheckpointPluginConfig(cfg *CheckpointConfig) (map[string]string, erro
 	case CheckpointStorageS3:
 		pluginConfig["storage.type"] = "s3"
 		pluginConfig["namespace"] = namespace
-		if cfg.StorageBucket != "" {
-			pluginConfig["s3.bucket"] = cfg.StorageBucket
-		}
-		if cfg.StorageEndpoint != "" {
-			pluginConfig["fs.s3a.endpoint"] = cfg.StorageEndpoint
-		}
+		seatunnelmeta.ApplyS3AStorageConfig(pluginConfig, cfg.StorageEndpoint, cfg.StorageBucket, cfg.S3PathStyleAccess, cfg.S3SSLEnabled)
 		if cfg.StorageAccessKey != "" {
 			pluginConfig["fs.s3a.access.key"] = cfg.StorageAccessKey
 		}

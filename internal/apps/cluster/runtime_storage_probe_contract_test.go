@@ -30,7 +30,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestBuildEngineStorageProbeConfigS3Keys 验证 S3 键位为引擎原生小写契约。
 func TestBuildEngineStorageProbeConfigS3Keys(t *testing.T) {
 	cfg, err := installerapp.BuildEngineStorageProbeConfig(&installerapp.EngineStorageProbeFields{
 		StorageType: "S3",
@@ -47,13 +46,42 @@ func TestBuildEngineStorageProbeConfigS3Keys(t *testing.T) {
 	assert.Equal(t, "ak", cfg["fs.s3a.access.key"])
 	assert.Equal(t, "sk", cfg["fs.s3a.secret.key"])
 	assert.Equal(t, "org.apache.hadoop.fs.s3a.SimpleAWSCredentialsProvider", cfg["fs.s3a.aws.credentials.provider"])
+	assert.Equal(t, "false", cfg["fs.s3a.connection.ssl.enabled"])
+	assert.Equal(t, "true", cfg["fs.s3a.path.style.access"])
 	for _, wrong := range []string{"endpoint", "bucket", "access.key", "secret.key"} {
 		_, exists := cfg[wrong]
 		assert.False(t, exists, "wrong key %s must not exist", wrong)
 	}
 }
 
-// TestBuildEngineStorageProbeConfigHDFSHA 验证 HDFS HA 键位与 namenode 别名配对。
+func TestBuildEngineStorageProbeConfigS3EndpointMatrix(t *testing.T) {
+	cases := []struct {
+		name      string
+		endpoint  string
+		bucket    string
+		ssl       string
+		pathStyle string
+	}{
+		{name: "legacy host port", endpoint: "172.18.0.1:39100", bucket: "raw-bucket", ssl: "true", pathStyle: "true"},
+		{name: "local http", endpoint: "http://minio.local:9000", bucket: "s3a://raw-bucket", ssl: "false", pathStyle: "true"},
+		{name: "aws https", endpoint: "https://s3.us-east-1.amazonaws.com", bucket: "raw-bucket", ssl: "true", pathStyle: "false"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := installerapp.BuildEngineStorageProbeConfig(&installerapp.EngineStorageProbeFields{
+				StorageType: "S3",
+				Namespace:   "/probe/",
+				Bucket:      tc.bucket,
+				Endpoint:    tc.endpoint,
+			})
+			require.NoError(t, err)
+			assert.Equal(t, "s3a://raw-bucket", cfg["s3.bucket"])
+			assert.Equal(t, tc.ssl, cfg["fs.s3a.connection.ssl.enabled"])
+			assert.Equal(t, tc.pathStyle, cfg["fs.s3a.path.style.access"])
+		})
+	}
+}
+
 func TestBuildEngineStorageProbeConfigHDFSHA(t *testing.T) {
 	cfg, err := installerapp.BuildEngineStorageProbeConfig(&installerapp.EngineStorageProbeFields{
 		StorageType:             "HDFS",
@@ -71,8 +99,6 @@ func TestBuildEngineStorageProbeConfigHDFSHA(t *testing.T) {
 	assert.Equal(t, "10.0.0.2:8020", cfg["seatunnel.hadoop.dfs.namenode.rpc-address.stx-ha.nn2"])
 }
 
-// TestK8sProxyProbeBodyContract 用 external 模式直连 httptest，断言请求体精确契约
-// （顶层 plugin=hdfs、无遗留 probe 标志、config 引擎原生键）并验证 ok 解析。
 func TestK8sProxyProbeBodyContract(t *testing.T) {
 	var captured map[string]interface{}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -119,4 +145,24 @@ func TestK8sProxyProbeBodyContract(t *testing.T) {
 	assert.Equal(t, "http://minio:9000", configMap["fs.s3a.endpoint"])
 	_, wrongKey := configMap["endpoint"]
 	assert.False(t, wrongKey, "wrong key endpoint must not exist")
+}
+
+func TestBuildEngineStorageProbeConfigRejectsInvalidS3Scheme(t *testing.T) {
+	_, err := installerapp.BuildEngineStorageProbeConfig(&installerapp.EngineStorageProbeFields{
+		StorageType: "S3",
+		Namespace:   "/seatunnel/checkpoint/",
+		Endpoint:    "ftp://minio.local:9000",
+		Bucket:      "bucket",
+	})
+	assert.ErrorContains(t, err, "scheme must be http or https")
+}
+
+func TestDecorateK8sRuntimeProbeConfigAddsIMAPProbeFields(t *testing.T) {
+	cfg := decorateK8sRuntimeProbeConfig(&Cluster{ClusterCode: "vk8sess"}, installerapp.RuntimeStorageValidationIMAP, map[string]string{"storage.type": "s3"})
+	assert.Equal(t, "hdfs", cfg["type"])
+	assert.Equal(t, "imap-probe", cfg["businessName"])
+	assert.Equal(t, "vk8sess", cfg["clusterName"])
+
+	checkpoint := map[string]string{"storage.type": "s3"}
+	assert.NotContains(t, decorateK8sRuntimeProbeConfig(&Cluster{ClusterCode: "vk8sess"}, installerapp.RuntimeStorageValidationCheckpoint, checkpoint), "businessName")
 }

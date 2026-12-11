@@ -16,10 +16,11 @@
  */
 
 import {useState} from 'react';
-import {fireEvent, render, screen} from '@testing-library/react';
+import {fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {NextIntlClientProvider} from 'next-intl';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import zh from '@/lib/i18n/locales/zh.json';
+import services from '@/lib/services';
 import type {CheckpointConfig, IMAPConfig} from '@/lib/services/installer/types';
 import {ConfigStep} from '@/components/common/installer/ConfigStep';
 import {RuntimeStorageEditor} from '../RuntimeStorageEditor';
@@ -208,6 +209,76 @@ describe('HDFS Kerberos checkbox interaction', () => {
     fireEvent.click(checkbox);
     expect(checkbox).toHaveAttribute('aria-checked', 'false');
     expect(screen.queryByPlaceholderText('hdfs/nn@EXAMPLE.COM')).toBeNull();
+  });
+
+
+  it('submits effective S3 SSL and path-style settings in RuntimeStorageEditor', async () => {
+    const applyMock = vi.mocked(services.cluster.applyRuntimeStorageSafe);
+    applyMock.mockResolvedValue({
+      success: true,
+      data: {saved: true, restart_required: true, message: 'ok'},
+    });
+    render(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <RuntimeStorageEditor
+          clusterId={1}
+          kind='checkpoint'
+          spec={{
+            kind: 'checkpoint',
+            enabled: true,
+            external: true,
+            storage_type: 'S3',
+            namespace: '/seatunnel/checkpoint',
+            endpoint: 'minio.local:9000',
+            bucket: 's3a://bucket',
+            s3_path_style_access: true,
+            s3_ssl_enabled: false,
+            size_available: false,
+            total_size_bytes: 0,
+            cleanup_supported: false,
+          }}
+        />
+      </NextIntlClientProvider>,
+    );
+
+    fireEvent.click(screen.getByTestId('runtime-storage-checkpoint-save'));
+    await waitFor(() => expect(applyMock).toHaveBeenCalled());
+    const request = applyMock.mock.calls[0][2];
+    expect(request.s3_path_style_access).toBe(true);
+    expect(request.s3_ssl_enabled).toBe(false);
+  });
+
+  it('derives S3 SSL from an explicit endpoint scheme in RuntimeStorageEditor', async () => {
+    const applyMock = vi.mocked(services.cluster.applyRuntimeStorageSafe);
+    applyMock.mockResolvedValue({
+      success: true,
+      data: {saved: true, restart_required: true, message: 'ok'},
+    });
+    render(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <RuntimeStorageEditor
+          clusterId={1}
+          kind='checkpoint'
+          spec={{
+            kind: 'checkpoint',
+            enabled: true,
+            external: true,
+            storage_type: 'S3',
+            namespace: '/seatunnel/checkpoint',
+            endpoint: 'http://minio.local:9000',
+            bucket: 's3a://bucket',
+            s3_ssl_enabled: true,
+            size_available: false,
+            total_size_bytes: 0,
+            cleanup_supported: false,
+          }}
+        />
+      </NextIntlClientProvider>,
+    );
+
+    fireEvent.click(screen.getByTestId('runtime-storage-checkpoint-save'));
+    await waitFor(() => expect(applyMock).toHaveBeenCalled());
+    expect(applyMock.mock.calls[0][2].s3_ssl_enabled).toBe(false);
   });
 
   it('toggles Checkpoint and IMAP Kerberos checkboxes cleanly in ConfigStep', () => {

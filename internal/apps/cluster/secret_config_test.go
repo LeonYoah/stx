@@ -18,6 +18,7 @@
 package cluster
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -35,7 +36,7 @@ func TestSessionConfigStorageEncryptsAndAccessorsDecrypt(t *testing.T) {
 		Checkpoint: &k8s.SessionStorageSpec{Enabled: true, SecretKey: "checkpoint-secret"},
 		IMAP:       &k8s.SessionStorageSpec{Enabled: true, SecretKey: "imap-secret"},
 	}
-	stored, err := sessionConfigJSONForStorage(cfg)
+	stored, err := sessionConfigJSONForStorage(context.Background(), cfg)
 	if err != nil {
 		t.Fatalf("sessionConfigJSONForStorage: %v", err)
 	}
@@ -65,7 +66,7 @@ func TestApplicationConfigStorageEncryptsAndClusterInfoMasks(t *testing.T) {
 		Namespace:       "ns",
 		ExtraSecretData: map[string]string{"password": "app-secret"},
 	}
-	stored, err := applicationConfigJSONForStorage(cfg)
+	stored, err := applicationConfigJSONForStorage(context.Background(), cfg)
 	if err != nil {
 		t.Fatalf("applicationConfigJSONForStorage: %v", err)
 	}
@@ -91,7 +92,7 @@ func TestMergeMaskedK8sConfigSecretsPreservesSessionSecret(t *testing.T) {
 		Namespace:  "ns",
 		Checkpoint: &k8s.SessionStorageSpec{Enabled: true, SecretKey: "checkpoint-secret"},
 	}
-	previousStored, err := sessionConfigJSONForStorage(previous)
+	previousStored, err := sessionConfigJSONForStorage(context.Background(), previous)
 	if err != nil {
 		t.Fatalf("sessionConfigJSONForStorage: %v", err)
 	}
@@ -103,7 +104,7 @@ func TestMergeMaskedK8sConfigSecretsPreservesSessionSecret(t *testing.T) {
 			"secret_key": "******",
 		},
 	}}
-	merged, err := mergeMaskedK8sConfigSecrets(ClusterConfig{"kubernetes": previousStored}, incoming)
+	merged, err := mergeMaskedK8sConfigSecrets(context.Background(), ClusterConfig{"kubernetes": previousStored}, incoming)
 	if err != nil {
 		t.Fatalf("mergeMaskedK8sConfigSecrets: %v", err)
 	}
@@ -158,7 +159,7 @@ func TestSessionStorageExtraSecretsAreEncryptedMaskedAndPreserved(t *testing.T) 
 			"endpoint":          "s3.example.com",
 		}},
 	}
-	stored, err := sessionConfigJSONForStorage(cfg)
+	stored, err := sessionConfigJSONForStorage(context.Background(), cfg)
 	if err != nil {
 		t.Fatalf("sessionConfigJSONForStorage: %v", err)
 	}
@@ -190,12 +191,57 @@ func TestSessionStorageExtraSecretsAreEncryptedMaskedAndPreserved(t *testing.T) 
 			},
 		},
 	}}
-	merged, err := mergeMaskedK8sConfigSecrets(ClusterConfig{"kubernetes": stored}, incoming)
+	merged, err := mergeMaskedK8sConfigSecrets(context.Background(), ClusterConfig{"kubernetes": stored}, incoming)
 	if err != nil {
 		t.Fatalf("merge masked storage extension credential: %v", err)
 	}
 	mergedCluster := &Cluster{InfraType: string(infra.TypeK8sSession), Config: merged}
 	if got := mergedCluster.K8sSessionConfig().Checkpoint.Extra["fs.s3a.secret.key"]; got != "extra-secret" {
 		t.Fatalf("masked storage extension credential was not preserved, got %q", got)
+	}
+}
+
+func TestSessionConfigRejectsInvalidEncryptedSecretInput(t *testing.T) {
+	cfg := &k8s.SessionConfig{
+		HostID:     1,
+		Namespace:  "ns",
+		Checkpoint: &k8s.SessionStorageSpec{Enabled: true, SecretKey: secretbox.EncryptedPrefix + "bad"},
+	}
+	_, err := sessionConfigJSONForStorage(context.Background(), cfg)
+	if !errors.Is(err, ErrInvalidEncryptedSecretInput) {
+		t.Fatalf("expected ErrInvalidEncryptedSecretInput, got %v", err)
+	}
+}
+
+func TestSessionConfigRejectsInvalidEncryptedStorageExtraInput(t *testing.T) {
+	cfg := &k8s.SessionConfig{
+		HostID:    1,
+		Namespace: "ns",
+		Checkpoint: &k8s.SessionStorageSpec{Enabled: true, Extra: map[string]string{
+			"fs.s3a.secret.key": secretbox.EncryptedPrefix + "bad",
+		}},
+	}
+	_, err := sessionConfigJSONForStorage(context.Background(), cfg)
+	if !errors.Is(err, ErrInvalidEncryptedSecretInput) {
+		t.Fatalf("expected ErrInvalidEncryptedSecretInput, got %v", err)
+	}
+}
+
+func TestApplicationConfigRejectsInvalidEncryptedSecretInput(t *testing.T) {
+	cfg := &k8s.ApplicationTemplateConfig{
+		HostID:          1,
+		Namespace:       "ns",
+		ExtraSecretData: map[string]string{"password": secretbox.EncryptedPrefix + "bad"},
+	}
+	_, err := applicationConfigJSONForStorage(context.Background(), cfg)
+	if !errors.Is(err, ErrInvalidEncryptedSecretInput) {
+		t.Fatalf("expected ErrInvalidEncryptedSecretInput, got %v", err)
+	}
+}
+
+func TestInvalidEncryptedSecretInputMapsToBadRequest(t *testing.T) {
+	err := newInvalidEncryptedSecretInputError(context.Background(), "kubernetes.checkpoint.secret_key")
+	if got := (&Handler{}).getStatusCodeForError(err); got != 400 {
+		t.Fatalf("expected status 400, got %d", got)
 	}
 }

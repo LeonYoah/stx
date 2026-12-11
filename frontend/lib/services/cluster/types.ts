@@ -210,6 +210,8 @@ export interface RuntimeStorageSpec {
   hdfs_site_path?: string;
   disable_cache?: boolean;
   s3_credentials_provider?: string;
+  s3_path_style_access?: boolean;
+  s3_ssl_enabled?: boolean;
   size_available: boolean;
   total_size_bytes: number;
   cleanup_supported: boolean;

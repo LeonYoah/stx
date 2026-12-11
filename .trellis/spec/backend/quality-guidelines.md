@@ -63,7 +63,7 @@
 - **落库安全与日志隔离**：敏感凭据在数据库中优先使用加密存储，禁止明文落库；审计日志和运行日志中严禁打印任何密文或凭证内容。
 - **配置正文响应边界统一脱敏**：`internal/apps/config` 的配置列表、详情、版本、规范化结果以及各类写回响应，K8s ConfigMap 读取响应，都必须经 `audit.RedactYAML` 输出；service 内部读取、`PushConfigToNode`、运行时存储下发与模板同步仍使用明文。
 - **掩码回写必须按原配置还原**：`PUT /api/v1/configs/:id` 以非空 `pending_content` 优先、否则 `content` 为基线；K8s ConfigMap 写入以当前 ConfigMap 文件为基线。客户端提交 `******` 时调用 `audit.RestoreMaskedYAML` 按 YAML AST 路径（非 YAML 用 key=value 兜底）还原；无法还原必须返回 400，严禁把掩码写入数据库或 Kubernetes。
-- **`secretbox` 独立凭据覆盖范围**：K8s Session `kubernetes.checkpoint/imap.secret_key`、K8s Application `kubernetes_application.extra_secret_data`、全局 Secret 变量、通知渠道 IM secret 与邮箱密码、Dolphin Scheduler token 都必须用 `secretbox` 加密落库；读取侧依赖 `enc:v1:` 前缀解密，未加前缀的历史明文原样兼容，SQLite/MySQL/PostgreSQL 不新增 DDL。
+- **`secretbox` 独立凭据覆盖范围**：K8s Session `kubernetes.checkpoint/imap.secret_key`、K8s Application `kubernetes_application.extra_secret_data`、全局 Secret 变量、通知渠道 IM secret 与邮箱密码、Dolphin Scheduler token 都必须用 `secretbox` 加密落库；读取侧依赖 `enc:v1:` 前缀解密，未加前缀的历史明文原样兼容，SQLite/MySQL/PostgreSQL 不新增 DDL。客户端输入只要带 `enc:v1:` 前缀，入库前必须先试解密；无法解密必须返回 400，避免坏密文污染配置并阻断后续掩码还原。
 - **敏感 DTO 静态门禁**：新增或修改 `internal/apps/**/*.go` 响应结构时，敏感字段默认不得直接以 JSON 明文暴露；优先使用 `json:"-"`、`has_*` / `token_set` 元数据或固定脱敏。确属一次性签发 token、固定掩码 DTO 或共享配置 schema 的例外，必须在 `scripts/secret_dto_allowlist.json` 逐条登记原因；CI 通过 `scripts/check_secret_dto_policy.py` 阻断未登记违规。
 
 ### 部署会话 Cookie 约定

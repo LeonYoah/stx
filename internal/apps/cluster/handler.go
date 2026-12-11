@@ -1199,7 +1199,8 @@ func (h *Handler) getStatusCodeForError(err error) int {
 	case errors.Is(err, ErrRegistrySecretForbidden),
 		errors.Is(err, k8s.ErrWorkloadDeleteForbidden):
 		return http.StatusForbidden
-	case errors.Is(err, audit.ErrMaskedSecretCannotBeRestored):
+	case errors.Is(err, audit.ErrMaskedSecretCannotBeRestored),
+		errors.Is(err, ErrInvalidEncryptedSecretInput):
 		return http.StatusBadRequest
 	case errors.Is(err, ErrNodeAgentNotInstalled),
 		errors.Is(err, ErrInvalidHazelcastPort),

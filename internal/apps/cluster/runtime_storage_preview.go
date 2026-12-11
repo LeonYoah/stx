@@ -24,14 +24,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	neturl "net/url"
 	"regexp"
 	"strconv"
 	"strings"
 
 	installerapp "github.com/LeonYoah/stx/internal/apps/installer"
 	"github.com/minio/minio-go/v7"
-	"github.com/minio/minio-go/v7/pkg/credentials"
 )
 
 type RuntimeStoragePreviewResult struct {
@@ -680,21 +678,9 @@ func readS3RuntimeStorageBytes(
 	if strings.TrimSpace(cfg.AccessKey) == "" || strings.TrimSpace(cfg.SecretKey) == "" {
 		return nil, empty, fmt.Errorf("s3 credentials are unavailable")
 	}
-	parsed, err := neturl.Parse(strings.TrimSpace(cfg.Endpoint))
-	if err != nil {
-		return nil, empty, err
-	}
-	host := parsed.Host
-	if host == "" {
-		host = strings.TrimSpace(cfg.Endpoint)
-	}
 	bucket := sanitizeObjectStoreBucket(cfg.Bucket)
 	key := sanitizeObjectStorePrefix(path)
-	client, err := minio.New(host, &minio.Options{
-		Creds:        credentials.NewStaticV4(cfg.AccessKey, cfg.SecretKey, ""),
-		Secure:       strings.EqualFold(parsed.Scheme, "https"),
-		BucketLookup: minio.BucketLookupPath,
-	})
+	client, err := newS3RuntimeStorageClient(cfg)
 	if err != nil {
 		return nil, empty, err
 	}

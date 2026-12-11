@@ -27,6 +27,7 @@ import (
 	"strings"
 
 	installerapp "github.com/LeonYoah/stx/internal/apps/installer"
+	"github.com/LeonYoah/stx/internal/seatunnel"
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
 	"gopkg.in/yaml.v3"
@@ -53,6 +54,8 @@ type runtimeStorageResolvedConfig struct {
 	HdfsSitePath              string
 	DisableCache              *bool
 	S3CredentialsProvider     string
+	S3PathStyleAccess         *bool
+	S3SSLEnabled              *bool
 }
 
 func (s *Service) ValidateRuntimeStorage(
@@ -334,6 +337,8 @@ func checkpointValidationConfigFromCluster(raw map[string]interface{}) *installe
 		StorageSecretKey:          asString(raw["storage_secret_key"]),
 		StorageBucket:             asString(raw["storage_bucket"]),
 		S3CredentialsProvider:     asString(raw["s3_credentials_provider"]),
+		S3PathStyleAccess:         optionalBoolPtr(raw["s3_path_style_access"]),
+		S3SSLEnabled:              optionalBoolPtr(raw["s3_ssl_enabled"]),
 	}
 }
 
@@ -362,6 +367,8 @@ func imapValidationConfigFromCluster(raw map[string]interface{}) *installerapp.I
 		StorageSecretKey:          asString(raw["storage_secret_key"]),
 		StorageBucket:             asString(raw["storage_bucket"]),
 		S3CredentialsProvider:     asString(raw["s3_credentials_provider"]),
+		S3PathStyleAccess:         optionalBoolPtr(raw["s3_path_style_access"]),
+		S3SSLEnabled:              optionalBoolPtr(raw["s3_ssl_enabled"]),
 	}
 }
 
@@ -390,6 +397,8 @@ func parseCheckpointValidationConfigFromYAML(content string) *installerapp.Check
 		StorageAccessKey:          resolved.AccessKey,
 		StorageSecretKey:          resolved.SecretKey,
 		S3CredentialsProvider:     resolved.S3CredentialsProvider,
+		S3PathStyleAccess:         resolved.S3PathStyleAccess,
+		S3SSLEnabled:              resolved.S3SSLEnabled,
 	}
 }
 
@@ -418,6 +427,8 @@ func parseIMAPValidationConfigFromYAML(content string) *installerapp.IMAPConfig 
 		StorageAccessKey:          resolved.AccessKey,
 		StorageSecretKey:          resolved.SecretKey,
 		S3CredentialsProvider:     resolved.S3CredentialsProvider,
+		S3PathStyleAccess:         resolved.S3PathStyleAccess,
+		S3SSLEnabled:              resolved.S3SSLEnabled,
 	}
 }
 
@@ -485,6 +496,8 @@ func resolvedConfigFromPluginConfig(kind string, pluginConfig map[string]interfa
 		cfg.AccessKey = asString(pluginConfig["fs.s3a.access.key"])
 		cfg.SecretKey = asString(pluginConfig["fs.s3a.secret.key"])
 		cfg.S3CredentialsProvider = asString(pluginConfig["fs.s3a.aws.credentials.provider"])
+		cfg.S3PathStyleAccess = optionalBoolPtr(pluginConfig["fs.s3a.path.style.access"])
+		cfg.S3SSLEnabled = optionalBoolPtr(pluginConfig["fs.s3a.connection.ssl.enabled"])
 	case "OSS":
 		cfg.Endpoint = asString(pluginConfig["fs.oss.endpoint"])
 		cfg.Bucket = asString(pluginConfig["oss.bucket"])
@@ -598,6 +611,24 @@ func runtimeStorageHostResultFromCommandOutput(success bool, output string) *ins
 	}
 }
 
+func newS3RuntimeStorageClient(cfg *runtimeStorageResolvedConfig) (*minio.Client, error) {
+	host, secure, err := seatunnel.S3AEndpointParts(cfg.Endpoint, cfg.S3SSLEnabled)
+	if err != nil {
+		return nil, err
+	}
+	lookup := minio.BucketLookupAuto
+	if seatunnel.ResolveS3APathStyleAccess(cfg.Endpoint, cfg.S3PathStyleAccess) {
+		lookup = minio.BucketLookupPath
+	} else {
+		lookup = minio.BucketLookupDNS
+	}
+	return minio.New(host, &minio.Options{
+		Creds:        credentials.NewStaticV4(cfg.AccessKey, cfg.SecretKey, ""),
+		Secure:       secure,
+		BucketLookup: lookup,
+	})
+}
+
 func statS3RuntimeStorage(ctx context.Context, cfg *runtimeStorageResolvedConfig) (int64, error) {
 	if cfg == nil {
 		return 0, fmt.Errorf("storage config is nil")
@@ -609,21 +640,9 @@ func statS3RuntimeStorage(ctx context.Context, cfg *runtimeStorageResolvedConfig
 		return 0, fmt.Errorf("s3 credentials are unavailable")
 	}
 
-	parsed, err := neturl.Parse(strings.TrimSpace(cfg.Endpoint))
-	if err != nil {
-		return 0, err
-	}
-	host := parsed.Host
-	if host == "" {
-		host = strings.TrimSpace(cfg.Endpoint)
-	}
 	bucket := sanitizeObjectStoreBucket(cfg.Bucket)
 	prefix := sanitizeObjectStorePrefix(cfg.Namespace)
-	client, err := minio.New(host, &minio.Options{
-		Creds:        credentials.NewStaticV4(cfg.AccessKey, cfg.SecretKey, ""),
-		Secure:       strings.EqualFold(parsed.Scheme, "https"),
-		BucketLookup: minio.BucketLookupPath,
-	})
+	client, err := newS3RuntimeStorageClient(cfg)
 	if err != nil {
 		return 0, err
 	}
@@ -694,11 +713,11 @@ func runtimeStorageProxyParams(
 	switch kind {
 	case installerapp.RuntimeStorageValidationCheckpoint:
 		if checkpoint != nil {
-			fillRuntimeStorageProxyParams(params, string(checkpoint.StorageType), checkpoint.Namespace, checkpoint.HDFSNameNodeHost, checkpoint.HDFSNameNodePort, checkpoint.KerberosPrincipal, checkpoint.KerberosKeytabFilePath, checkpoint.HDFSHAEnabled, checkpoint.HDFSNameServices, checkpoint.HDFSHANamenodes, checkpoint.HDFSNamenodeRPCAddress1, checkpoint.HDFSNamenodeRPCAddress2, checkpoint.HDFSFailoverProxyProvider, checkpoint.HdfsSitePath, checkpoint.DisableCache, checkpoint.StorageEndpoint, checkpoint.S3CredentialsProvider, checkpoint.StorageAccessKey, checkpoint.StorageSecretKey, checkpoint.StorageBucket)
+			fillRuntimeStorageProxyParams(params, string(checkpoint.StorageType), checkpoint.Namespace, checkpoint.HDFSNameNodeHost, checkpoint.HDFSNameNodePort, checkpoint.KerberosPrincipal, checkpoint.KerberosKeytabFilePath, checkpoint.HDFSHAEnabled, checkpoint.HDFSNameServices, checkpoint.HDFSHANamenodes, checkpoint.HDFSNamenodeRPCAddress1, checkpoint.HDFSNamenodeRPCAddress2, checkpoint.HDFSFailoverProxyProvider, checkpoint.HdfsSitePath, checkpoint.DisableCache, checkpoint.StorageEndpoint, checkpoint.S3CredentialsProvider, checkpoint.S3PathStyleAccess, checkpoint.S3SSLEnabled, checkpoint.StorageAccessKey, checkpoint.StorageSecretKey, checkpoint.StorageBucket)
 		}
 	case installerapp.RuntimeStorageValidationIMAP:
 		if imap != nil {
-			fillRuntimeStorageProxyParams(params, string(imap.StorageType), imap.Namespace, imap.HDFSNameNodeHost, imap.HDFSNameNodePort, imap.KerberosPrincipal, imap.KerberosKeytabFilePath, imap.HDFSHAEnabled, imap.HDFSNameServices, imap.HDFSHANamenodes, imap.HDFSNamenodeRPCAddress1, imap.HDFSNamenodeRPCAddress2, imap.HDFSFailoverProxyProvider, imap.HdfsSitePath, imap.DisableCache, imap.StorageEndpoint, imap.S3CredentialsProvider, imap.StorageAccessKey, imap.StorageSecretKey, imap.StorageBucket)
+			fillRuntimeStorageProxyParams(params, string(imap.StorageType), imap.Namespace, imap.HDFSNameNodeHost, imap.HDFSNameNodePort, imap.KerberosPrincipal, imap.KerberosKeytabFilePath, imap.HDFSHAEnabled, imap.HDFSNameServices, imap.HDFSHANamenodes, imap.HDFSNamenodeRPCAddress1, imap.HDFSNamenodeRPCAddress2, imap.HDFSFailoverProxyProvider, imap.HdfsSitePath, imap.DisableCache, imap.StorageEndpoint, imap.S3CredentialsProvider, imap.S3PathStyleAccess, imap.S3SSLEnabled, imap.StorageAccessKey, imap.StorageSecretKey, imap.StorageBucket)
 		}
 	}
 	attachClusterJavaProxyPort(params, cluster)
@@ -734,6 +753,8 @@ func fillRuntimeStorageProxyParams(
 	disableCache *bool,
 	storageEndpoint string,
 	s3CredentialsProvider string,
+	s3PathStyleAccess *bool,
+	s3SSLEnabled *bool,
 	storageAccessKey string,
 	storageSecretKey string,
 	storageBucket string,
@@ -756,6 +777,12 @@ func fillRuntimeStorageProxyParams(
 	}
 	params["storage_endpoint"] = storageEndpoint
 	params["s3_credentials_provider"] = s3CredentialsProvider
+	if s3PathStyleAccess != nil {
+		params["s3_path_style_access"] = strconv.FormatBool(*s3PathStyleAccess)
+	}
+	if s3SSLEnabled != nil {
+		params["s3_ssl_enabled"] = strconv.FormatBool(*s3SSLEnabled)
+	}
 	params["storage_access_key"] = storageAccessKey
 	params["storage_secret_key"] = storageSecretKey
 	params["storage_bucket"] = storageBucket

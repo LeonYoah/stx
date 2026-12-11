@@ -403,7 +403,7 @@ func (s *Service) CreateKubernetes(ctx context.Context, req *K8sClusterCreateReq
 		resolvedSA, createRBAC := s.resolveK8sServiceAccountWithRBAC(ctx, req.HostID, cfg.Namespace, cfg.ServiceAccount, nil)
 		cfg.ServiceAccount = resolvedSA
 
-		k8sJSON, err := sessionConfigJSONForStorage(cfg)
+		k8sJSON, err := sessionConfigJSONForStorage(ctx, cfg)
 		if err != nil {
 			_ = s.repo.Delete(ctx, cluster.ID)
 			return nil, err
@@ -466,7 +466,7 @@ func (s *Service) CreateKubernetes(ctx context.Context, req *K8sClusterCreateReq
 			}
 		}
 	} else {
-		k8sJSON, err := sessionConfigJSONForStorage(cfg)
+		k8sJSON, err := sessionConfigJSONForStorage(ctx, cfg)
 		if err != nil {
 			return nil, err
 		}
@@ -823,7 +823,7 @@ func (s *Service) ScaleK8sComponent(ctx context.Context, cluster *Cluster, compo
 	} else {
 		return nil
 	}
-	k8sJSON, err := sessionConfigJSONForStorage(cfg)
+	k8sJSON, err := sessionConfigJSONForStorage(ctx, cfg)
 	if err != nil {
 		return err
 	}
@@ -1066,7 +1066,7 @@ func (s *Service) UpgradeK8sImage(ctx context.Context, cluster *Cluster, image s
 	} else if ver := k8s.ExtractSemverFromImage(image); ver != "" {
 		cluster.Version = ver
 	}
-	k8sJSON, err := sessionConfigJSONForStorage(cfg)
+	k8sJSON, err := sessionConfigJSONForStorage(ctx, cfg)
 	if err != nil {
 		return fail(err)
 	}
@@ -1695,7 +1695,7 @@ func (s *Service) executeK8sLifecycleOperation(ctx context.Context, cluster *Clu
 	result := &OperationResult{ClusterID: cluster.ID, Operation: operation, Success: true, NodeResults: []*NodeOperationResult{}}
 
 	persist := func() error {
-		k8sJSON, err := sessionConfigJSONForStorage(cfg)
+		k8sJSON, err := sessionConfigJSONForStorage(ctx, cfg)
 		if err != nil {
 			return err
 		}

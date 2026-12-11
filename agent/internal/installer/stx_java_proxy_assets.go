@@ -32,28 +32,13 @@ import (
 )
 
 const (
-	// stxJavaProxyAssetBaseEnvVar is an optional Control Plane asset base
-	// (…/api/v1/agent/assets) used to pull script/jar when local copies are missing.
-	// stxJavaProxyAssetBaseEnvVar 是可选的控制面资产基址（…/api/v1/agent/assets），
-	// 本地缺少脚本/jar 时用于拉取。
-	stxJavaProxyAssetBaseEnvVar = "STX_JAVA_PROXY_ASSET_BASE"
-
-	// stxJavaProxyControlPlaneLibDir is the default Control Plane lib dir on co-located hosts.
-	// stxJavaProxyControlPlaneLibDir 是同机部署时控制面默认 lib 目录。
-	stxJavaProxyControlPlaneLibDir = "/opt/stx/lib"
-
-	// stxJavaProxyControlPlaneScriptsDir is the default Control Plane scripts dir on co-located hosts.
-	// stxJavaProxyControlPlaneScriptsDir 是同机部署时控制面默认 scripts 目录。
+	stxJavaProxyAssetBaseEnvVar        = "STX_JAVA_PROXY_ASSET_BASE"
+	stxJavaProxyControlPlaneLibDir     = "/opt/stx/lib"
 	stxJavaProxyControlPlaneScriptsDir = "/opt/stx/scripts"
 )
 
 var stxJavaProxyAssetHTTPClient = &http.Client{Timeout: 60 * time.Second}
 
-// EnsureSTXJavaProxySupportAssets makes sure the Agent home has the launcher script and the
-// epoch jar for seatunnelVersion. It first copies from local Control Plane install paths when
-// present, then downloads from assetBaseURL (or STX_JAVA_PROXY_ASSET_BASE) when still missing.
-// EnsureSTXJavaProxySupportAssets 确保 Agent 主目录具备启动脚本与 seatunnelVersion 对应代际 jar。
-// 优先从同机控制面安装目录拷贝；仍缺时再从 assetBaseURL（或环境变量 STX_JAVA_PROXY_ASSET_BASE）下载。
 func EnsureSTXJavaProxySupportAssets(ctx context.Context, installDir, seatunnelVersion, assetBaseURL string) error {
 	home := resolveSTXJavaProxyHome(installDir)
 	scriptName := seatunnelmeta.STXJavaProxyScriptFileName
@@ -73,11 +58,6 @@ func EnsureSTXJavaProxySupportAssets(ctx context.Context, installDir, seatunnelV
 		base = strings.TrimRight(strings.TrimSpace(os.Getenv(stxJavaProxyAssetBaseEnvVar)), "/")
 	}
 
-	// 脚本是可选资产：默认 Go 直启不再使用它；有本地副本或资产基址时顺带保留（兼容旧 Agent 与人工使用），
-	// 缺失或下载失败只记告警，不阻塞启动。
-	// The script is an optional asset: the default direct-Java launch no longer uses it; when a local copy
-	// or asset base exists it is still staged (legacy agents / manual use), but a missing script or a failed
-	// download only logs a warning and never blocks startup.
 	if !fileExists(scriptDest) {
 		if copied := copyFirstExistingFile([]string{
 			filepath.Join(stxJavaProxyControlPlaneScriptsDir, scriptName),
@@ -105,8 +85,6 @@ func EnsureSTXJavaProxySupportAssets(ctx context.Context, installDir, seatunnelV
 		if copied := copyFirstExistingFile(localJarCandidates, jarDest); copied {
 			logger.InfoF(ctx, "[stx-java-proxy] staged jar from local path to %s", jarDest)
 		} else if base != "" {
-			// Prefer filename-style URL (same shape as .sh); fall back to ?version= for older control planes.
-			// 优先文件名路径（与 .sh 一致）；旧控制面再回退 ?version=。
 			epoch := seatunnelmeta.ProxyEpochForVersion(seatunnelVersion)
 			urls := []string{
 				base + "/" + jarName,
@@ -128,13 +106,38 @@ func EnsureSTXJavaProxySupportAssets(ctx context.Context, installDir, seatunnelV
 		}
 	}
 
-	// jar 是直启的核心必需项：所有来源都拿不到时必须报错（调用方会降级为告警，真正的阻塞在解析阶段）。
-	// The jar is the core requirement for direct launch: when every source misses it this is an error
-	// (callers degrade it to a warning; the real block happens at jar resolution).
 	if !fileExists(jarDest) {
 		return fmt.Errorf("stx-java-proxy jar %s is unavailable under %s", jarName, filepath.Dir(jarDest))
 	}
+
+	ensureOptionalPreviewSinkAssets(ctx, installDir, filepath.Dir(jarDest), seatunnelVersion, base)
 	return nil
+}
+
+func ensureOptionalPreviewSinkAssets(ctx context.Context, installDir, libDir, seatunnelVersion, assetBase string) {
+	for _, candidate := range seatunnelmeta.PreviewSinkJarCandidates(seatunnelVersion) {
+		dest := filepath.Join(libDir, candidate)
+		if fileExists(dest) {
+			continue
+		}
+		localCandidates := []string{
+			filepath.Join(stxJavaProxyControlPlaneLibDir, candidate),
+			filepath.Join("/opt/stx/default-lib", candidate),
+			filepath.Join(installDir, "lib", candidate),
+		}
+		if copied := copyFirstExistingFile(localCandidates, dest); copied {
+			logger.InfoF(ctx, "[stx-preview-sink] staged optional jar from local path to %s", dest)
+			continue
+		}
+		if assetBase == "" {
+			continue
+		}
+		if err := downloadSTXJavaProxyAsset(ctx, assetBase+"/"+candidate, dest); err != nil {
+			logger.WarnF(ctx, "[stx-preview-sink] optional jar %s unavailable: %v", candidate, err)
+			continue
+		}
+		logger.InfoF(ctx, "[stx-preview-sink] downloaded optional jar to %s", dest)
+	}
 }
 
 func copyFirstExistingFile(candidates []string, dest string) bool {

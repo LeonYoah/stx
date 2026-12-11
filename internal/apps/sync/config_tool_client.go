@@ -39,6 +39,7 @@ type ConfigToolClient interface {
 	ValidateConfigStream(ctx context.Context, endpoint *ConfigToolEndpoint, req *ConfigToolValidateRequest, onEvent func(ConfigToolStreamEvent)) (*ConfigToolValidateResponse, error)
 	InspectWebUIDAGStream(ctx context.Context, endpoint *ConfigToolEndpoint, req *ConfigToolContentRequest, onEvent func(ConfigToolStreamEvent)) (*ConfigToolWebUIDAGResponse, error)
 	PreviewSinkSaveModeStream(ctx context.Context, endpoint *ConfigToolEndpoint, req *ConfigToolSinkSaveModePreviewRequest, onEvent func(ConfigToolStreamEvent)) (*ConfigToolSinkSaveModePreviewResponse, error)
+	DeriveUnifiedPreview(ctx context.Context, endpoint *ConfigToolEndpoint, req *ConfigToolPreviewRequest) (*ConfigToolPreviewResponse, error)
 	DeriveSourcePreview(ctx context.Context, endpoint *ConfigToolEndpoint, req *ConfigToolPreviewRequest) (*ConfigToolPreviewResponse, error)
 	DeriveTransformPreview(ctx context.Context, endpoint *ConfigToolEndpoint, req *ConfigToolPreviewRequest) (*ConfigToolPreviewResponse, error)
 	ListPlugins(ctx context.Context, endpoint *ConfigToolEndpoint, req *ConfigToolPluginListRequest) (*ConfigToolPluginListResponse, error)
@@ -79,6 +80,7 @@ type ConfigToolPreviewRequest struct {
 	MetadataFields        map[string]interface{} `json:"metadataFields,omitempty"`
 	EnvOverrides          map[string]interface{} `json:"envOverrides,omitempty"`
 	HttpSink              map[string]interface{} `json:"httpSink,omitempty"`
+	PreviewSink           map[string]interface{} `json:"previewSink,omitempty"`
 }
 
 type ConfigToolValidateRequest struct {
@@ -238,9 +240,10 @@ type ConfigToolPreviewResponse struct {
 	Warnings       []string               `json:"warnings"`
 	Content        string                 `json:"content,omitempty"`
 	ContentFormat  string                 `json:"contentFormat,omitempty"`
-	Config         map[string]interface{} `json:"config,omitempty"`
-	Graph          ConfigToolGraph        `json:"graph"`
-	SimpleGraph    bool                   `json:"simpleGraph"`
+	Config          map[string]interface{} `json:"config,omitempty"`
+	Graph           ConfigToolGraph        `json:"graph"`
+	SimpleGraph     bool                   `json:"simpleGraph"`
+	PreviewSinkMode string                 `json:"preview_sink_mode,omitempty"`
 }
 
 type ConfigToolWebUIDAGVertexInfo struct {
@@ -366,6 +369,14 @@ func (c *DefaultConfigToolClient) InspectWebUIDAG(ctx context.Context, endpoint 
 func (c *DefaultConfigToolClient) ValidateConfig(ctx context.Context, endpoint *ConfigToolEndpoint, req *ConfigToolValidateRequest) (*ConfigToolValidateResponse, error) {
 	var result ConfigToolValidateResponse
 	if err := c.postJSON(ctx, endpoint, "/api/v1/config/validate", req, &result); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+func (c *DefaultConfigToolClient) DeriveUnifiedPreview(ctx context.Context, endpoint *ConfigToolEndpoint, req *ConfigToolPreviewRequest) (*ConfigToolPreviewResponse, error) {
+	var result ConfigToolPreviewResponse
+	if err := c.postJSON(ctx, endpoint, "/api/v1/config/preview/unified", req, &result); err != nil {
 		return nil, err
 	}
 	return &result, nil

@@ -837,6 +837,23 @@ download_support_assets() {
         exit 1
     fi
 
+    local preview_sink_url="${CONTROL_PLANE_ADDR}/api/v1/agent/assets/stx-preview-sink.jar"
+    local temp_preview_jar="/tmp/${SERVICE_NAME}-stx-preview-sink.jar"
+    rm -f "${temp_preview_jar}"
+    if command -v curl >/dev/null 2>&1; then
+        if ! curl -fsSL -o "${temp_preview_jar}" "${preview_sink_url}"; then
+            rm -f "${temp_preview_jar}"
+            log_warn "Failed to download optional stx-preview-sink.jar; preview will use HTTP fallback until staged"
+            log_warn "可选 stx-preview-sink.jar 下载失败，预览将暂时回退到 HTTP 模式"
+        fi
+    else
+        if ! wget -q -O "${temp_preview_jar}" "${preview_sink_url}"; then
+            rm -f "${temp_preview_jar}"
+            log_warn "Failed to download optional stx-preview-sink.jar; preview will use HTTP fallback until staged"
+            log_warn "可选 stx-preview-sink.jar 下载失败，预览将暂时回退到 HTTP 模式"
+        fi
+    fi
+
     log_info "Capability proxy assets downloaded"
     log_info "Capability proxy 资产下载完成"
 }
@@ -990,6 +1007,14 @@ install_support_assets() {
 
     mv "${temp_script}" "${CAPABILITY_PROXY_SCRIPT}"
     chmod +x "${CAPABILITY_PROXY_SCRIPT}"
+
+    local temp_preview_jar="/tmp/${SERVICE_NAME}-stx-preview-sink.jar"
+    if [ -s "${temp_preview_jar}" ]; then
+        mv "${temp_preview_jar}" "${SUPPORT_LIB_DIR}/stx-preview-sink.jar"
+        chmod 0644 "${SUPPORT_LIB_DIR}/stx-preview-sink.jar"
+        log_info "Preview sink jar installed to ${SUPPORT_LIB_DIR}/stx-preview-sink.jar"
+        log_info "Preview sink jar 已安装到 ${SUPPORT_LIB_DIR}/stx-preview-sink.jar"
+    fi
 
     log_info "Capability proxy script installed to ${CAPABILITY_PROXY_SCRIPT}"
     log_info "Capability proxy 脚本已安装到 ${CAPABILITY_PROXY_SCRIPT}"

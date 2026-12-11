@@ -807,6 +807,9 @@ func (s *Service) DeleteTaskForActor(ctx context.Context, actor executionapp.Act
 	}
 
 	return s.repo.Transaction(ctx, func(tx *Repository) error {
+		if err := tx.DeletePreviewSchemaEventsByTaskIDs(ctx, targetIDs); err != nil {
+			return err
+		}
 		if err := tx.DeletePreviewRowsByTaskIDs(ctx, targetIDs); err != nil {
 			return err
 		}
@@ -1401,6 +1404,9 @@ func (s *Service) PreviewTask(ctx context.Context, id uint, createdBy uint, opts
 			if len(previewResult.Graph.Nodes) > 0 {
 				instance.ResultPreview["graph"] = map[string]interface{}{"nodes": previewResult.Graph.Nodes, "edges": previewResult.Graph.Edges}
 			}
+			if strings.TrimSpace(previewResult.PreviewSinkMode) != "" {
+				instance.ResultPreview["preview_sink_mode"] = strings.TrimSpace(previewResult.PreviewSinkMode)
+			}
 		}
 		if s.engineClient != nil && s.runtimeResolver != nil {
 			endpoint, err := s.runtimeResolver.ResolveEngineEndpoint(ctx, task.ClusterID, task.Definition)
@@ -1479,15 +1485,16 @@ func (s *Service) GetPreviewSnapshot(ctx context.Context, jobID uint, tablePath 
 	if err != nil {
 		if errors.Is(err, ErrPreviewSessionNotFound) {
 			return &PreviewSnapshot{
-				JobInstanceID:  jobID,
-				PlatformJobID:  strings.TrimSpace(instance.PlatformJobID),
-				EngineJobID:    strings.TrimSpace(instance.EngineJobID),
-				Status:         string(instance.Status),
-				EmptyReason:    "preview_not_ready",
-				RowLimit:       normalizePreviewRowLimit(intValueOrZero(instance.SubmitSpec, "row_limit")),
-				TimeoutMinutes: normalizePreviewTimeoutMinutes(intValueOrZero(instance.SubmitSpec, "timeout_minutes")),
-				Tables:         []*PreviewTableData{},
-				Warnings:       stringSliceValue(instance.ResultPreview, "warnings"),
+				JobInstanceID:   jobID,
+				PlatformJobID:   strings.TrimSpace(instance.PlatformJobID),
+				EngineJobID:     strings.TrimSpace(instance.EngineJobID),
+				Status:          string(instance.Status),
+				EmptyReason:     "preview_not_ready",
+				RowLimit:        normalizePreviewRowLimit(intValueOrZero(instance.SubmitSpec, "row_limit")),
+				TimeoutMinutes:  normalizePreviewTimeoutMinutes(intValueOrZero(instance.SubmitSpec, "timeout_minutes")),
+				PreviewSinkMode: strings.TrimSpace(stringValue(instance.ResultPreview, "preview_sink_mode")),
+				Tables:          []*PreviewTableData{},
+				Warnings:        stringSliceValue(instance.ResultPreview, "warnings"),
 			}, nil
 		}
 		return nil, err
@@ -1513,11 +1520,13 @@ func (s *Service) GetPreviewSnapshot(ctx context.Context, jobID uint, tablePath 
 				_ = s.repo.UpdatePreviewTable(ctx, table)
 			}
 		}
+		cols := append([]string{}, table.Columns...)
 		tableData = append(tableData, &PreviewTableData{
-			ID:        table.ID,
-			TablePath: table.TablePath,
-			Columns:   append([]string(nil), table.Columns...),
-			RowCount:  table.RowCount,
+			ID:                table.ID,
+			TablePath:         table.TablePath,
+			Columns:           cols,
+			RowCount:          table.RowCount,
+			SchemaChangeCount: table.SchemaChangeCount,
 		})
 		if selected == nil {
 			selected = table
@@ -1532,35 +1541,73 @@ func (s *Service) GetPreviewSnapshot(ctx context.Context, jobID uint, tablePath 
 		if err != nil {
 			return nil, err
 		}
+		schemaEvents, err := s.repo.ListPreviewSchemaEventsByTableID(ctx, selected.ID)
+		if err != nil {
+			return nil, err
+		}
 		selectedRows := make([]map[string]interface{}, 0, len(rows))
 		for _, row := range rows {
 			selectedRows = append(selectedRows, cloneJSONMap(row.RowData))
 		}
-		selectedCols := selected.Columns
+		selectedSchemaChanges := make([]*PreviewSchemaChange, 0, len(schemaEvents))
+		for _, event := range schemaEvents {
+			if event == nil {
+				continue
+			}
+			beforeCols := make([]string, len(event.BeforeColumns))
+			copy(beforeCols, event.BeforeColumns)
+			afterCols := make([]string, len(event.AfterColumns))
+			copy(afterCols, event.AfterColumns)
+			change := &PreviewSchemaChange{
+				ID:            event.ID,
+				EventIndex:    event.EventIndex,
+				AfterRowIndex: event.AfterRowIndex,
+				SchemaVersion: event.SchemaVersion,
+				EventType:     event.EventType,
+				IsRestore:     event.IsRestore,
+				Statement:     event.Statement,
+				BeforeColumns: beforeCols,
+				AfterColumns:  afterCols,
+				OccurredAt:    event.OccurredAt.UTC().Format(time.RFC3339),
+			}
+			if len(event.Detail) > 0 {
+				change.Detail = cloneAnyMap(event.Detail)
+			}
+			selectedSchemaChanges = append(selectedSchemaChanges, change)
+		}
+		selectedCols := append([]string{}, selected.Columns...)
 		if len(schemaOrder) > 0 {
 			selectedCols = alignPreviewColumnsOrder(selectedCols, schemaOrder, nil)
 		}
+		schemaChangeCount := selected.SchemaChangeCount
+		if len(selectedSchemaChanges) > schemaChangeCount {
+			schemaChangeCount = len(selectedSchemaChanges)
+		}
 		selectedData = &PreviewTableData{
-			ID:        selected.ID,
-			TablePath: selected.TablePath,
-			Columns:   append([]string(nil), selectedCols...),
-			RowCount:  selected.RowCount,
-			Rows:      selectedRows,
+			ID:                selected.ID,
+			TablePath:         selected.TablePath,
+			Columns:           append([]string{}, selectedCols...),
+			RowCount:          selected.RowCount,
+			Rows:              selectedRows,
+			SchemaChangeCount: schemaChangeCount,
+			SchemaChanges:     selectedSchemaChanges,
 		}
 	}
 	snapshot := &PreviewSnapshot{
-		SessionID:      session.ID,
-		JobInstanceID:  jobID,
-		PlatformJobID:  session.PlatformJobID,
-		EngineJobID:    session.EngineJobID,
-		Status:         session.Status,
-		RowLimit:       session.RowLimit,
-		TimeoutMinutes: session.TimeoutMinutes,
-		TotalRows:      session.TotalRows,
-		TableCount:     session.TableCount,
-		Truncated:      session.Truncated,
-		Tables:         tableData,
-		SelectedTable:  selectedData,
+		SessionID:          session.ID,
+		JobInstanceID:      jobID,
+		PlatformJobID:      session.PlatformJobID,
+		EngineJobID:        session.EngineJobID,
+		Status:             session.Status,
+		RowLimit:           session.RowLimit,
+		TimeoutMinutes:     session.TimeoutMinutes,
+		TotalRows:          session.TotalRows,
+		TableCount:         session.TableCount,
+		TotalSchemaChanges: session.TotalSchemaChanges,
+		PreviewSinkMode:    strings.TrimSpace(stringValue(instance.ResultPreview, "preview_sink_mode")),
+		Truncated:          session.Truncated,
+		Tables:             tableData,
+		SelectedTable:      selectedData,
 	}
 	if len(tableData) == 0 {
 		snapshot.EmptyReason = "no_preview_rows"
@@ -1573,6 +1620,9 @@ func (s *Service) GetPreviewSnapshot(ctx context.Context, jobID uint, tablePath 
 			snapshot.ContentFormat = format
 		}
 		snapshot.Warnings = stringSliceValue(instance.ResultPreview, "warnings")
+		if snapshot.TotalSchemaChanges == 0 {
+			snapshot.TotalSchemaChanges = intValueOrZero(instance.ResultPreview, "preview_total_schema_changes")
+		}
 		if len(schemaOrder) > 0 {
 			previewChanged := false
 			if dsVal, ok := instance.ResultPreview["datasets"]; ok {
@@ -1829,6 +1879,9 @@ func (s *Service) cleanupExpiredPreviewSessions(ctx context.Context, ttl time.Du
 		}
 	}
 	return s.repo.Transaction(ctx, func(tx *Repository) error {
+		if err := tx.DeletePreviewSchemaEventsBySessionIDs(ctx, sessionIDs); err != nil {
+			return err
+		}
 		if err := tx.DeletePreviewRowsBySessionIDs(ctx, sessionIDs); err != nil {
 			return err
 		}
@@ -2819,7 +2872,7 @@ func (s *Service) derivePreviewPayload(ctx context.Context, task *Task, platform
 	if err != nil {
 		return nil, "", nil, nil
 	}
-	req, err := s.buildConfigToolPreviewRequest(ctx, task, platformJobID, opts)
+	req, sinkSpec, err := s.buildConfigToolPreviewRequestWithSink(ctx, task, platformJobID, opts)
 	if err != nil {
 		return nil, "", nil, err
 	}
@@ -2829,7 +2882,22 @@ func (s *Service) derivePreviewPayload(ctx context.Context, task *Task, platform
 	}
 	var resp *ConfigToolPreviewResponse
 	switch mode {
-	case "", "source":
+	case "", "unified":
+		resp, err = s.configToolClient.DeriveUnifiedPreview(ctx, endpoint, req)
+		if err != nil && isConfigToolNotFoundError(err) {
+			fallbackReq := *req
+			fallbackReq.PreviewSink = nil
+			sinkSpec.Mode = previewSinkModeFallback
+			sinkSpec.Warnings = mergePreviewWarnings(sinkSpec.Warnings, []string{
+				locale.Pick(
+					ctx,
+					"当前节点 stx-java-proxy 暂不支持 unified 预览接口，已自动回退到 HTTP 预览模式",
+					"Cluster stx-java-proxy does not support the unified preview endpoint yet; falling back to HTTP preview mode",
+				),
+			})
+			resp, err = s.configToolClient.DeriveSourcePreview(ctx, endpoint, &fallbackReq)
+		}
+	case "source":
 		resp, err = s.configToolClient.DeriveSourcePreview(ctx, endpoint, req)
 	case "transform":
 		resp, err = s.configToolClient.DeriveTransformPreview(ctx, endpoint, req)
@@ -2842,8 +2910,17 @@ func (s *Service) derivePreviewPayload(ctx context.Context, task *Task, platform
 	if resp == nil || !resp.OK || strings.TrimSpace(resp.Content) == "" {
 		return nil, "", nil, fmt.Errorf("sync: preview derive returned empty content")
 	}
+	resp.Warnings = mergePreviewWarnings(sinkSpec.Warnings, resp.Warnings)
+	if sinkSpec.Mode != "" {
+		resp.PreviewSinkMode = sinkSpec.Mode
+	}
 	resp.Content = rewritePluginIOKeysForLegacy(resp.Content, s.usesLegacyPluginIOKeys(ctx, task.ClusterID))
 	return []byte(resp.Content), normalizeSubmitFormat(resp.ContentFormat), resp, nil
+}
+
+func isConfigToolNotFoundError(err error) bool {
+	var ctErr *ConfigToolError
+	return errors.As(err, &ctErr) && ctErr.StatusCode == http.StatusNotFound
 }
 
 func (s *Service) resolveClusterCallbackBaseURL(ctx context.Context, clusterID uint) string {
@@ -2917,14 +2994,19 @@ func (s *Service) rewritePreviewHTTPSinkForCluster(ctx context.Context, clusterI
 }
 
 func (s *Service) buildConfigToolPreviewRequest(ctx context.Context, task *Task, platformJobID string, opts *PreviewTaskRequest) (*ConfigToolPreviewRequest, error) {
+	req, _, err := s.buildConfigToolPreviewRequestWithSink(ctx, task, platformJobID, opts)
+	return req, err
+}
+
+func (s *Service) buildConfigToolPreviewRequestWithSink(ctx context.Context, task *Task, platformJobID string, opts *PreviewTaskRequest) (*ConfigToolPreviewRequest, resolvedPreviewSinkSpec, error) {
 	contentReq, err := s.buildConfigToolContentRequest(ctx, task, buildTaskVariableRuntime(task, platformJobID))
 	if err != nil {
-		return nil, err
+		return nil, resolvedPreviewSinkSpec{}, err
 	}
 	httpSink := mapValue(task.Definition, "preview_http_sink", "http_sink")
 	httpSink = s.rewritePreviewHTTPSinkForCluster(ctx, task.ClusterID, httpSink)
 	if len(httpSink) == 0 {
-		return nil, ErrPreviewHTTPSinkEmpty
+		return nil, resolvedPreviewSinkSpec{}, ErrPreviewHTTPSinkEmpty
 	}
 	rowLimit := normalizePreviewRowLimit(intValueOrZero(task.Definition, "preview_row_limit"))
 	if opts != nil && opts.RowLimit > 0 {
@@ -2932,7 +3014,23 @@ func (s *Service) buildConfigToolPreviewRequest(ctx context.Context, task *Task,
 	}
 	httpSink = injectPreviewCollectIdentifiers(httpSink, strings.TrimSpace(platformJobID), rowLimit)
 	httpSink = injectPreviewCollectAuth(httpSink, strings.TrimSpace(platformJobID))
-	req := &ConfigToolPreviewRequest{ConfigToolContentRequest: *contentReq, PlatformJobID: strings.TrimSpace(platformJobID), EngineJobID: strings.TrimSpace(platformJobID), PreviewRowLimit: &rowLimit, OutputFormat: normalizePreviewOutputFormat(stringValue(task.Definition, "preview_output_format")), HttpSink: httpSink, EnvOverrides: mapValue(task.Definition, "preview_env_overrides", "env_overrides"), MetadataFields: mapValue(task.Definition, "preview_metadata_fields", "metadata_fields"), MetadataOutputDataset: strings.TrimSpace(stringValue(task.Definition, "preview_metadata_output_dataset")), SourceNodeID: strings.TrimSpace(stringValue(task.Definition, "preview_source_node_id", "source_node_id")), TransformNodeID: strings.TrimSpace(stringValue(task.Definition, "preview_transform_node_id", "transform_node_id"))}
+	sinkSpec := s.resolvePreviewSinkSpec(ctx, task, httpSink, rowLimit)
+	req := &ConfigToolPreviewRequest{
+		ConfigToolContentRequest: *contentReq,
+		PlatformJobID:            strings.TrimSpace(platformJobID),
+		EngineJobID:              strings.TrimSpace(platformJobID),
+		PreviewRowLimit:          &rowLimit,
+		OutputFormat:             normalizePreviewOutputFormat(stringValue(task.Definition, "preview_output_format")),
+		HttpSink:                 httpSink,
+		EnvOverrides:             mapValue(task.Definition, "preview_env_overrides", "env_overrides"),
+		MetadataFields:           mapValue(task.Definition, "preview_metadata_fields", "metadata_fields"),
+		MetadataOutputDataset:    strings.TrimSpace(stringValue(task.Definition, "preview_metadata_output_dataset")),
+		SourceNodeID:             strings.TrimSpace(stringValue(task.Definition, "preview_source_node_id", "source_node_id")),
+		TransformNodeID:          strings.TrimSpace(stringValue(task.Definition, "preview_transform_node_id", "transform_node_id")),
+	}
+	if sinkSpec.Mode == previewSinkModeDedicated && len(sinkSpec.SinkConfig) > 0 {
+		req.PreviewSink = sinkSpec.SinkConfig
+	}
 	if opts != nil {
 		if strings.TrimSpace(opts.SourceNodeID) != "" {
 			req.SourceNodeID = strings.TrimSpace(opts.SourceNodeID)
@@ -2953,7 +3051,7 @@ func (s *Service) buildConfigToolPreviewRequest(ctx context.Context, task *Task,
 	if index, ok := intValue(task.Definition, "preview_transform_index", "transform_index"); ok {
 		req.TransformIndex = &index
 	}
-	return req, nil
+	return req, sinkSpec, nil
 }
 
 func buildPreviewCollectToken(platformJobID string) string {
@@ -3015,6 +3113,10 @@ func normalizePreviewCollectRequest(req *PreviewCollectRequest, rawBody []byte) 
 	if req == nil {
 		return
 	}
+	if len(req.Events) > 0 {
+		normalizePreviewEventsRequest(req)
+		return
+	}
 	if strings.TrimSpace(req.PlatformJobID) == "" && strings.TrimSpace(req.EngineJobID) == "" && len(rawBody) == 0 {
 		return
 	}
@@ -3065,6 +3167,18 @@ func normalizePreviewCollectRequest(req *PreviewCollectRequest, rawBody []byte) 
 	}
 	rawOrderedKeys := extractOrderedKeysFromJSON(rawBody)
 	normalizePreviewRowsAndDataset(req, rawOrderedKeys)
+}
+
+func normalizePreviewEventsRequest(req *PreviewCollectRequest) {
+	if req == nil {
+		return
+	}
+	for i := range req.Events {
+		req.Events[i].Type = strings.TrimSpace(req.Events[i].Type)
+		req.Events[i].TableID = strings.TrimSpace(req.Events[i].TableID)
+		req.Events[i].RowKind = strings.TrimSpace(req.Events[i].RowKind)
+		req.Events[i].EventType = strings.TrimSpace(req.Events[i].EventType)
+	}
 }
 
 func normalizePreviewRowsAndDataset(req *PreviewCollectRequest, rawOrderedKeys ...[]string) {

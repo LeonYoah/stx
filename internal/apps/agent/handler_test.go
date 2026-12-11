@@ -15,8 +15,6 @@
  * limitations under the License.
  */
 
-// Package agent provides Agent distribution and management tests.
-// agent 包提供 Agent 分发和管理的测试。
 package agent
 
 import (
@@ -33,8 +31,6 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// setupTestRouter creates a test Gin router with the Agent handler.
-// setupTestRouter 创建带有 Agent 处理器的测试 Gin 路由器。
 func setupTestRouter(handler *Handler) *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
@@ -49,6 +45,14 @@ func setupTestRouter(handler *Handler) *gin.Engine {
 		handler.DownloadSTXJavaProxyEpochJarFor(c, "v3")
 	})
 	r.GET("/api/v1/agent/assets/stx-java-proxy.sh", handler.DownloadSTXJavaProxyScript)
+	r.GET("/api/v1/agent/assets/stx-preview-sink.jar", handler.DownloadPreviewSinkJar)
+	r.GET("/api/v1/agent/assets/stx-preview-sink-v2.jar", func(c *gin.Context) {
+		handler.DownloadPreviewSinkEpochJarFor(c, "v2")
+	})
+	r.GET("/api/v1/agent/assets/stx-preview-sink-v3.jar", func(c *gin.Context) {
+		handler.DownloadPreviewSinkEpochJarFor(c, "v3")
+	})
+	r.GET("/api/v1/agent/assets/stx-preview-sink-epoch/:epoch", handler.DownloadPreviewSinkEpochJar)
 	return r
 }
 
@@ -916,3 +920,79 @@ func TestGetInstallScriptUsesEndpointResolverAndForwardedOrigin(t *testing.T) {
 		t.Fatalf("install.sh missing --control-plane / --grpc-addr CLI override flags")
 	}
 }
+
+func TestDownloadPreviewSinkJar(t *testing.T) {
+	tempDir := t.TempDir()
+	proxyPath := filepath.Join(tempDir, "stx-java-proxy-v2.jar")
+	if err := os.WriteFile(proxyPath, []byte("proxy-v2"), 0o644); err != nil {
+		t.Fatalf("write proxy jar: %v", err)
+	}
+	handler := NewHandler(&HandlerConfig{STXJavaProxyJarPath: proxyPath})
+	router := setupTestRouter(handler)
+
+	req404, _ := http.NewRequest("GET", "/api/v1/agent/assets/stx-preview-sink.jar", nil)
+	w404 := httptest.NewRecorder()
+	router.ServeHTTP(w404, req404)
+	if w404.Code != http.StatusNotFound {
+		t.Fatalf("missing preview sink jar status = %d, want 404", w404.Code)
+	}
+
+	sinkPath := filepath.Join(tempDir, seatunnelmeta.PreviewSinkDefaultJarName)
+	if err := os.WriteFile(sinkPath, []byte("preview-sink-default"), 0o644); err != nil {
+		t.Fatalf("write preview sink jar: %v", err)
+	}
+
+	req200, _ := http.NewRequest("GET", "/api/v1/agent/assets/stx-preview-sink.jar?version=3.1.0", nil)
+	w200 := httptest.NewRecorder()
+	router.ServeHTTP(w200, req200)
+	if w200.Code != http.StatusOK || w200.Body.String() != "preview-sink-default" {
+		t.Fatalf("default preview sink jar = %d %q", w200.Code, w200.Body.String())
+	}
+
+	v3Path := filepath.Join(tempDir, "stx-preview-sink-v3.jar")
+	if err := os.WriteFile(v3Path, []byte("preview-sink-v3"), 0o644); err != nil {
+		t.Fatalf("write v3 preview sink jar: %v", err)
+	}
+	reqEpoch, _ := http.NewRequest("GET", "/api/v1/agent/assets/stx-preview-sink.jar?version=3.1.0", nil)
+	wEpoch := httptest.NewRecorder()
+	router.ServeHTTP(wEpoch, reqEpoch)
+	if wEpoch.Code != http.StatusOK || wEpoch.Body.String() != "preview-sink-v3" {
+		t.Fatalf("version-matched preview sink jar = %d %q", wEpoch.Code, wEpoch.Body.String())
+	}
+}
+
+func TestDownloadPreviewSinkEpochJar(t *testing.T) {
+	tempDir := t.TempDir()
+	proxyPath := filepath.Join(tempDir, "stx-java-proxy-v2.jar")
+	if err := os.WriteFile(proxyPath, []byte("proxy-v2"), 0o644); err != nil {
+		t.Fatalf("write proxy jar: %v", err)
+	}
+	v2SinkPath := filepath.Join(tempDir, "stx-preview-sink-v2.jar")
+	if err := os.WriteFile(v2SinkPath, []byte("preview-sink-v2"), 0o644); err != nil {
+		t.Fatalf("write v2 preview sink jar: %v", err)
+	}
+	handler := NewHandler(&HandlerConfig{STXJavaProxyJarPath: proxyPath})
+	router := setupTestRouter(handler)
+
+	req200, _ := http.NewRequest("GET", "/api/v1/agent/assets/stx-preview-sink-v2.jar", nil)
+	w200 := httptest.NewRecorder()
+	router.ServeHTTP(w200, req200)
+	if w200.Code != http.StatusOK || w200.Body.String() != "preview-sink-v2" {
+		t.Fatalf("v2 route = %d %q", w200.Code, w200.Body.String())
+	}
+
+	req404, _ := http.NewRequest("GET", "/api/v1/agent/assets/stx-preview-sink-v3.jar", nil)
+	w404 := httptest.NewRecorder()
+	router.ServeHTTP(w404, req404)
+	if w404.Code != http.StatusNotFound {
+		t.Fatalf("missing v3 route status = %d, want 404", w404.Code)
+	}
+
+	req400, _ := http.NewRequest("GET", "/api/v1/agent/assets/stx-preview-sink-epoch/bad-epoch", nil)
+	w400 := httptest.NewRecorder()
+	router.ServeHTTP(w400, req400)
+	if w400.Code != http.StatusBadRequest {
+		t.Fatalf("invalid epoch status = %d, want 400", w400.Code)
+	}
+}
+

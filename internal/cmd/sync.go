@@ -306,7 +306,7 @@ func newSyncTaskCreateCommand(storeProvider authStoreProvider) *cobra.Command {
 				"preview_http_sink": map[string]any{
 					"array_mode": false,
 				},
-				"preview_mode":            "source",
+				"preview_mode":            "unified",
 				"preview_output_format":   "hocon",
 				"preview_row_limit":       100,
 				"preview_timeout_minutes": 10,
@@ -656,14 +656,14 @@ func newSyncTaskPreviewCommand(storeProvider authStoreProvider) *cobra.Command {
 	var options secureWriteOptions
 	var rowLimit, timeoutMinutes int
 	var wait, noFollowLogs, eventsJSON bool
-	var timeoutRaw string
+	var timeoutRaw, previewMode string
 	var observationTimeout time.Duration
 
 	command := &cobra.Command{
 		Use:     "preview <id>",
 		Short:   "Start a preview sampling session for a sync task",
 		Long:    "Execute a lightweight sampling run to preview transformed and extracted records before submitting.",
-		Example: "stx sync task preview 1 --row-limit 10 --wait --confirm",
+		Example: "stx sync task preview 1 --mode unified --row-limit 10 --wait --confirm",
 		Args:    usageArgs(cobra.ExactArgs(1)),
 		RunE: func(command *cobra.Command, args []string) error {
 			taskID, err := parseTaskID(args[0])
@@ -674,6 +674,9 @@ func newSyncTaskPreviewCommand(storeProvider authStoreProvider) *cobra.Command {
 			body := map[string]any{
 				"row_limit":       rowLimit,
 				"timeout_minutes": timeoutMinutes,
+			}
+			if trimmedMode := strings.TrimSpace(previewMode); trimmedMode != "" {
+				body["mode"] = trimmedMode
 			}
 
 			operationID := "sync.task.preview"
@@ -721,6 +724,7 @@ func newSyncTaskPreviewCommand(storeProvider authStoreProvider) *cobra.Command {
 		},
 	}
 	addSecureWriteFlags(command, &options)
+	command.Flags().StringVar(&previewMode, "mode", "", "Preview derivation mode: unified, source, or transform (default: task/server default unified)")
 	command.Flags().IntVar(&rowLimit, "row-limit", 10, "Maximum number of rows to sample")
 	command.Flags().IntVar(&timeoutMinutes, "timeout-minutes", 2, "Preview session timeout in minutes")
 	command.Flags().BoolVar(&wait, "wait", false, "Poll GET /api/v1/sync/jobs/{id} until the preview job finishes")

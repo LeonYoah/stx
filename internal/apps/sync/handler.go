@@ -1086,7 +1086,7 @@ func (h *Handler) getStatusCodeForError(err error) int {
 		return http.StatusBadRequest
 	case errors.Is(err, ErrTaskArchived), errors.Is(err, ErrJobAlreadyFinished), errors.Is(err, ErrJobStatusChanged), errors.Is(err, ErrGlobalVariableKeyDuplicate), errors.Is(err, ErrTaskNameDuplicate), errors.Is(err, executionapp.ErrIdempotencyConflict), errors.Is(err, ErrAttachGenerationMismatch), errors.Is(err, ErrJobCancellingTimeout), errors.Is(err, ErrDolphinVersionConflict), errors.Is(err, ErrSchedulerBindingExists), errors.Is(err, ErrDolphinPushNoNewVersion), errors.Is(err, ErrSubmitOutcomePending), errors.Is(err, ErrTaskAlreadyRunning):
 		return http.StatusConflict
-	case errors.Is(err, ErrConnectorMissing), errors.Is(err, ErrConnectorInitFailed):
+	case errors.Is(err, ErrConnectorMissing), errors.Is(err, ErrConnectorInitFailed), errors.Is(err, ErrPreviewSinkIncompatible):
 		return http.StatusConflict
 	default:
 		return http.StatusInternalServerError

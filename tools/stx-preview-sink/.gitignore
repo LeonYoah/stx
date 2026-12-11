@@ -1,0 +1,4 @@
+target/
+compat-test/target/
+*.iml
+.flattened-pom.xml

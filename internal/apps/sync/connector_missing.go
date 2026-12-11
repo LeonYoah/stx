@@ -28,9 +28,13 @@ const ErrorCodeConnectorMissing = "connector_missing"
 
 const ErrorCodeConnectorInitFailed = "connector_init_failed"
 
+const ErrorCodePreviewSinkIncompatible = "preview_sink_incompatible"
+
 var ErrConnectorMissing = errors.New("sync: cluster is missing a required connector")
 
 var ErrConnectorInitFailed = errors.New("sync: connector is installed but the engine failed to initialize it")
+
+var ErrPreviewSinkIncompatible = errors.New("sync: preview sink jar is incompatible with the cluster SeaTunnel version")
 
 var engineConnectorMissingPattern = regexp.MustCompile(`(?i)Unable to create a (source|sink|transform) for identifier '([^']+)'`)
 
@@ -123,13 +127,55 @@ func (e *ConnectorInitFailedError) Unwrap() error {
 	return e.Cause
 }
 
+type PreviewSinkIncompatibleError struct {
+	Cause error
+}
+
+func (e *PreviewSinkIncompatibleError) Error() string {
+	return fmt.Sprintf("sync: preview sink jar is incompatible with the cluster SeaTunnel version (upgrade or epoch-split stx-preview-sink): %v", e.Cause)
+}
+
+func (e *PreviewSinkIncompatibleError) Is(target error) bool {
+	return target == ErrPreviewSinkIncompatible
+}
+
+func (e *PreviewSinkIncompatibleError) Unwrap() error {
+	return e.Cause
+}
+
+func isPreviewSinkIncompatibleMessage(message string) bool {
+	lower := strings.ToLower(strings.TrimSpace(message))
+	if lower == "" {
+		return false
+	}
+	hasPreviewAnchor := strings.Contains(lower, "stxpreview") ||
+		strings.Contains(lower, "io.github.leonyoah.stx.preview") ||
+		strings.Contains(lower, "io/github/leonyoah/stx/preview") ||
+		strings.Contains(lower, "stx-preview-sink") ||
+		strings.Contains(lower, "supportschemaevolutionsink")
+	if !hasPreviewAnchor {
+		return false
+	}
+	return strings.Contains(lower, "nosuchmethoderror") ||
+		strings.Contains(lower, "abstractmethoderror") ||
+		strings.Contains(lower, "incompatibleclasschangeerror") ||
+		strings.Contains(lower, "unsupportedclassversionerror") ||
+		strings.Contains(lower, "noclassdeffounderror") ||
+		strings.Contains(lower, "linkageerror") ||
+		strings.Contains(lower, "classnotfoundexception") ||
+		strings.Contains(lower, "verifyerror")
+}
+
 func classifyEngineSubmitError(err error) error {
 	if err == nil {
 		return nil
 	}
 	var unknownErr *EngineCallUnknownError
-	if errors.As(err, &unknownErr) || errors.Is(err, ErrConnectorMissing) {
+	if errors.As(err, &unknownErr) || errors.Is(err, ErrConnectorMissing) || errors.Is(err, ErrPreviewSinkIncompatible) {
 		return err
+	}
+	if isPreviewSinkIncompatibleMessage(err.Error()) {
+		return &PreviewSinkIncompatibleError{Cause: err}
 	}
 	match := engineConnectorMissingPattern.FindStringSubmatch(err.Error())
 	if match == nil || !engineMessageIndicatesMissingPlugin(err.Error()) {
@@ -180,6 +226,8 @@ func connectorNameTokens(name string) map[string]struct{} {
 
 func syncErrorCode(err error) string {
 	switch {
+	case errors.Is(err, ErrPreviewSinkIncompatible):
+		return ErrorCodePreviewSinkIncompatible
 	case errors.Is(err, ErrConnectorMissing):
 		return ErrorCodeConnectorMissing
 	case errors.Is(err, ErrConnectorInitFailed):

@@ -36,17 +36,25 @@ import (
 )
 
 type stubConfigToolClient struct {
-	webuiResp    *ConfigToolWebUIDAGResponse
-	webuiErr     error
-	dagResp      *ConfigToolDAGResponse
-	dagErr       error
-	validateResp *ConfigToolValidateResponse
-	validateErr  error
-	lastDAGReq   *ConfigToolContentRequest
-	lastWebUIReq *ConfigToolContentRequest
-	lastValidReq *ConfigToolValidateRequest
-	streamEvents []ConfigToolStreamEvent
-	streamBlock  chan struct{}
+	webuiResp     *ConfigToolWebUIDAGResponse
+	webuiErr      error
+	dagResp       *ConfigToolDAGResponse
+	dagErr        error
+	validateResp  *ConfigToolValidateResponse
+	validateErr   error
+	unifiedResp   *ConfigToolPreviewResponse
+	unifiedErr    error
+	sourceResp    *ConfigToolPreviewResponse
+	sourceErr     error
+	transformResp *ConfigToolPreviewResponse
+	transformErr  error
+	lastDAGReq    *ConfigToolContentRequest
+	lastWebUIReq  *ConfigToolContentRequest
+	lastValidReq  *ConfigToolValidateRequest
+	lastUnifiedReq *ConfigToolPreviewRequest
+	lastSourceReq *ConfigToolPreviewRequest
+	streamEvents  []ConfigToolStreamEvent
+	streamBlock   chan struct{}
 }
 
 func (s *stubConfigToolClient) InspectDAG(ctx context.Context, endpoint *ConfigToolEndpoint, req *ConfigToolContentRequest) (*ConfigToolDAGResponse, error) {
@@ -94,12 +102,18 @@ func (s *stubConfigToolClient) PreviewSinkSaveModeStream(ctx context.Context, en
 	return nil, nil
 }
 
+func (s *stubConfigToolClient) DeriveUnifiedPreview(ctx context.Context, endpoint *ConfigToolEndpoint, req *ConfigToolPreviewRequest) (*ConfigToolPreviewResponse, error) {
+	s.lastUnifiedReq = req
+	return s.unifiedResp, s.unifiedErr
+}
+
 func (s *stubConfigToolClient) DeriveSourcePreview(ctx context.Context, endpoint *ConfigToolEndpoint, req *ConfigToolPreviewRequest) (*ConfigToolPreviewResponse, error) {
-	return nil, nil
+	s.lastSourceReq = req
+	return s.sourceResp, s.sourceErr
 }
 
 func (s *stubConfigToolClient) DeriveTransformPreview(ctx context.Context, endpoint *ConfigToolEndpoint, req *ConfigToolPreviewRequest) (*ConfigToolPreviewResponse, error) {
-	return nil, nil
+	return s.transformResp, s.transformErr
 }
 
 func (s *stubConfigToolClient) ListPlugins(ctx context.Context, endpoint *ConfigToolEndpoint, req *ConfigToolPluginListRequest) (*ConfigToolPluginListResponse, error) {
@@ -179,11 +193,9 @@ func newTestSyncService(t *testing.T) *Service {
 	if err != nil {
 		t.Fatalf("failed to open sqlite: %v", err)
 	}
-	if err := database.AutoMigrate(&Task{}, &TaskVersion{}, &JobInstance{}, &GlobalVariable{}, &PreviewSession{}, &PreviewTable{}, &PreviewRow{}, &SchedulerConnection{}, &TaskSchedulerBinding{}, &JobTombstone{}); err != nil {
+	if err := database.AutoMigrate(&Task{}, &TaskVersion{}, &JobInstance{}, &GlobalVariable{}, &PreviewSession{}, &PreviewTable{}, &PreviewRow{}, &PreviewSchemaEvent{}, &SchedulerConnection{}, &TaskSchedulerBinding{}, &JobTombstone{}); err != nil {
 		t.Fatalf("failed to migrate sync models: %v", err)
 	}
-	// 每个 :memory: 连接都是独立的空库；对账在后台协程并发访问时必须共用同一个连接。
-	// Every :memory: connection is a separate empty database; background reconciles must share one connection.
 	if sqlDB, err := database.DB(); err == nil {
 		sqlDB.SetMaxOpenConns(1)
 	}
@@ -2932,3 +2944,171 @@ func TestTaskAccessLevelPermissions(t *testing.T) {
 		t.Fatalf("树节点 access_level/权限装饰错误: %+v", node)
 	}
 }
+
+func TestCollectPreviewEventsPreservesUnionColumnsDDLAndCleanup(t *testing.T) {
+	ctx := context.Background()
+	service := newTestSyncService(t)
+	folder, err := service.CreateTask(ctx, &CreateTaskRequest{
+		NodeType: string(TaskNodeTypeFolder),
+		Name:     "ddl-preview-folder",
+	}, 1)
+	if err != nil {
+		t.Fatalf("create folder: %v", err)
+	}
+	task, err := service.CreateTask(ctx, &CreateTaskRequest{
+		ParentID:      &folder.ID,
+		NodeType:      string(TaskNodeTypeFile),
+		Name:          "ddl-preview.conf",
+		ClusterID:     1,
+		Mode:          string(TaskModeStreaming),
+		ContentFormat: string(ContentFormatHOCON),
+		Content:       "env { job.mode = \"STREAMING\" }\nsource { MySQL-CDC {} }\nsink { Console {} }",
+		Definition:    JSONMap{"preview_row_limit": 2},
+	}, 1)
+	if err != nil {
+		t.Fatalf("create task: %v", err)
+	}
+	now := time.Now().UTC()
+	instance := &JobInstance{
+		TaskID:        task.ID,
+		TaskVersion:   1,
+		ClusterID:     1,
+		RunType:       RunTypePreview,
+		PlatformJobID: "stx-ddl-preview-1",
+		EngineJobID:   "engine-ddl-1",
+		Status:        JobStatusRunning,
+		ResultPreview: JSONMap{"preview_sink_mode": previewSinkModeDedicated},
+		StartedAt:     &now,
+		CreatedBy:     1,
+	}
+	if err := service.repo.CreateJobInstance(ctx, instance); err != nil {
+		t.Fatalf("create job instance: %v", err)
+	}
+	if err := service.ensurePreviewSession(ctx, task, instance, &PreviewTaskRequest{RowLimit: 2}); err != nil {
+		t.Fatalf("ensurePreviewSession: %v", err)
+	}
+
+	req := &PreviewCollectRequest{
+		PlatformJobID: "stx-ddl-preview-1",
+		Events: []PreviewCollectEvent{
+			{
+				Type:          "row",
+				TableID:       "db.orders",
+				RowKind:       "+I",
+				SchemaVersion: 1,
+				Columns:       []string{"id", "legacy_col"},
+				Data:          map[string]interface{}{"id": 1, "legacy_col": "v1"},
+			},
+			{
+				Type:          "schema_change",
+				TableID:       "db.orders",
+				SchemaVersion: 2,
+				EventType:     "ADD_COLUMN",
+				Statement:     "ALTER TABLE db.orders ADD COLUMN amount INT",
+				BeforeColumns: []string{"id", "legacy_col"},
+				AfterColumns:  []string{"id", "legacy_col", "amount"},
+				Detail:        map[string]interface{}{"column": "amount"},
+				OccurredAt:    "2026-12-11T10:00:00Z",
+			},
+			{
+				Type:          "schema_change",
+				TableID:       "db.orders",
+				SchemaVersion: 3,
+				EventType:     "DROP_COLUMN",
+				BeforeColumns: []string{"id", "legacy_col", "amount"},
+				AfterColumns:  []string{"id", "amount"},
+				Detail:        map[string]interface{}{"column": "legacy_col"},
+				OccurredAt:    "2026-12-11T10:00:01Z",
+			},
+			{
+				Type:          "row",
+				TableID:       "db.orders",
+				RowKind:       "+U",
+				SchemaVersion: 3,
+				Columns:       []string{"id", "amount"},
+				Data:          map[string]interface{}{"id": 2, "amount": 99},
+			},
+			{
+				Type:          "row",
+				TableID:       "db.orders",
+				RowKind:       "+I",
+				SchemaVersion: 3,
+				Columns:       []string{"id", "amount"},
+				Data:          map[string]interface{}{"id": 3, "amount": 100},
+			},
+			{
+				Type:          "schema_change",
+				TableID:       "db.orders",
+				SchemaVersion: 4,
+				EventType:     "ALTER_TABLE_COMMENT",
+				IsRestore:     true,
+				BeforeColumns: []string{"id", "amount"},
+				AfterColumns:  []string{"id", "amount"},
+				OccurredAt:    "2026-12-11T10:00:02Z",
+			},
+			{
+				Type:          "schema_change",
+				TableID:       "db.ddl_only",
+				SchemaVersion: 2,
+				EventType:     "ADD_COLUMN",
+				BeforeColumns: []string{"id"},
+				AfterColumns:  []string{"id", "tag"},
+				OccurredAt:    "2026-12-11T10:00:03Z",
+			},
+		},
+	}
+	normalizePreviewCollectRequest(req, nil)
+	if err := service.CollectPreview(ctx, req); err != nil {
+		t.Fatalf("CollectPreview events: %v", err)
+	}
+
+	snapOrders, err := service.GetPreviewSnapshot(ctx, instance.ID, "db.orders")
+	if err != nil {
+		t.Fatalf("GetPreviewSnapshot orders: %v", err)
+	}
+	if snapOrders.TotalRows != 2 || !snapOrders.Truncated {
+		t.Fatalf("expected 2 truncated rows, got total=%d truncated=%v", snapOrders.TotalRows, snapOrders.Truncated)
+	}
+	if snapOrders.TotalSchemaChanges != 4 {
+		t.Fatalf("expected 4 total schema changes across tables, got %d", snapOrders.TotalSchemaChanges)
+	}
+	if snapOrders.PreviewSinkMode != previewSinkModeDedicated {
+		t.Fatalf("expected preview_sink_mode=%q, got %q", previewSinkModeDedicated, snapOrders.PreviewSinkMode)
+	}
+	if snapOrders.SelectedTable == nil || snapOrders.SelectedTable.SchemaChangeCount != 3 || len(snapOrders.SelectedTable.SchemaChanges) != 3 {
+		t.Fatalf("unexpected selected orders schema changes: %+v", snapOrders.SelectedTable)
+	}
+	colsJoined := strings.Join(snapOrders.SelectedTable.Columns, ",")
+	if !strings.Contains(colsJoined, "legacy_col") || !strings.Contains(colsJoined, "amount") || !strings.Contains(colsJoined, "RowKind") {
+		t.Fatalf("union columns must retain pre-DDL legacy_col and post-DDL amount: %v", snapOrders.SelectedTable.Columns)
+	}
+	if snapOrders.SelectedTable.SchemaChanges[0].AfterRowIndex != 1 {
+		t.Fatalf("first DDL after_row_index = %d, want 1", snapOrders.SelectedTable.SchemaChanges[0].AfterRowIndex)
+	}
+	if !snapOrders.SelectedTable.SchemaChanges[2].IsRestore {
+		t.Fatalf("expected third DDL to preserve is_restore=true")
+	}
+
+	snapDDLOnly, err := service.GetPreviewSnapshot(ctx, instance.ID, "db.ddl_only")
+	if err != nil {
+		t.Fatalf("GetPreviewSnapshot ddl_only: %v", err)
+	}
+	if snapDDLOnly.EmptyReason != "" {
+		t.Fatalf("DDL-only table should not set empty_reason, got %q", snapDDLOnly.EmptyReason)
+	}
+	if snapDDLOnly.SelectedTable == nil || len(snapDDLOnly.SelectedTable.SchemaChanges) != 1 || len(snapDDLOnly.SelectedTable.Rows) != 0 {
+		t.Fatalf("unexpected ddl_only selected table: %+v", snapDDLOnly.SelectedTable)
+	}
+
+	if err := service.DeleteTask(ctx, task.ID); err != nil {
+		t.Fatalf("DeleteTask: %v", err)
+	}
+	var remainingEvents int64
+	if err := service.repo.db.Model(&PreviewSchemaEvent{}).Count(&remainingEvents).Error; err != nil {
+		t.Fatalf("count schema events: %v", err)
+	}
+	if remainingEvents != 0 {
+		t.Fatalf("expected 0 remaining PreviewSchemaEvent after DeleteTask, got %d", remainingEvents)
+	}
+}
+

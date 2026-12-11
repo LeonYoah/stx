@@ -1626,7 +1626,7 @@ export function buildTaskPayloadFromEditor(
       custom_variable_types: fromVariableTypes(customVariableRows),
       execution_mode: getExecutionMode(editor.definition),
       observability: getObservabilityMode(editor.definition),
-      preview_mode: 'source',
+      preview_mode: 'unified',
       preview_output_format: 'hocon',
       preview_row_limit:
         Number(toObject(editor.definition).preview_row_limit) > 0
@@ -2310,6 +2310,19 @@ export function formatSyncUserFacingError(
     .replace(/^java\.lang\.RuntimeException:\s*/, '')
     .replace(/^org\.apache\.seatunnel\.common\.exception\.\w+:\s*/, '')
     .trim();
+
+  if (
+    errorCode === 'preview_sink_incompatible' ||
+    /PREVIEW_SINK_INCOMPATIBLE/i.test(rawMessage)
+  ) {
+    return {
+      title: t('previewSinkIncompatibleTitle'),
+      description: cleanMessage || rawMessage,
+      category: 'runtime',
+      suggestion: t('previewSinkIncompatibleSuggestion'),
+      raw: rawMessage,
+    };
+  }
 
   if (
     errorCode === 'connector_init_failed' ||

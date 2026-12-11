@@ -216,20 +216,16 @@ export function getClusterActionFlags(
       canStart: false,
       canStop: false,
       canRestart: false,
-      canDelete: cluster.status !== ClusterStatus.DEPLOYING,
+      canDelete: true,
     };
   }
-  const isK8s = isK8sInfra(cluster.infra_type);
   return {
     canStart:
       cluster.status === ClusterStatus.CREATED ||
       cluster.status === ClusterStatus.STOPPED,
     canStop: cluster.status === ClusterStatus.RUNNING,
     canRestart: cluster.status === ClusterStatus.RUNNING,
-    canDelete: isK8s
-      ? cluster.status !== ClusterStatus.DEPLOYING
-      : cluster.status !== ClusterStatus.RUNNING &&
-        cluster.status !== ClusterStatus.DEPLOYING,
+    canDelete: true,
   };
 }
 

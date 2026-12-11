@@ -694,9 +694,13 @@ func TestDualSubstrate_DeleteProtectionBoundary(t *testing.T) {
 
 			switch substrate {
 			case infra.TypeBareMetal:
-				c := newDualSubstrateBareMetalCluster(t, repo, "bm-running", ClusterStatusRunning)
-				if err := svc.Delete(ctx, c.ID, false); !errors.Is(err, ErrClusterHasRunningTask) {
-					t.Fatalf("running bare_metal cluster Delete must return ErrClusterHasRunningTask, got %v", err)
+				cUnbind := newDualSubstrateBareMetalCluster(t, repo, "bm-running-unbind", ClusterStatusRunning)
+				if err := svc.Delete(ctx, cUnbind.ID, false); err != nil {
+					t.Fatalf("running bare_metal cluster unbind (force=false) must succeed, got %v", err)
+				}
+				cForce := newDualSubstrateBareMetalCluster(t, repo, "bm-running-force", ClusterStatusRunning)
+				if err := svc.Delete(ctx, cForce.ID, true); err != nil {
+					t.Fatalf("running bare_metal cluster force Delete (force=true) must stop and remove, got %v", err)
 				}
 
 			case infra.TypeK8sSession:
@@ -748,8 +752,8 @@ func TestDualSubstrate_DeleteProtectionBoundary(t *testing.T) {
 				if err := repo.Create(ctx, yarnRunning); err != nil {
 					t.Fatalf("create yarn cluster: %v", err)
 				}
-				if err := svc.Delete(ctx, yarnRunning.ID, false); !errors.Is(err, ErrClusterHasRunningTask) {
-					t.Fatalf("running non-K8s yarn_session Delete must enforce ErrClusterHasRunningTask, got %v", err)
+				if err := svc.Delete(ctx, yarnRunning.ID, false); err != nil {
+					t.Fatalf("running non-K8s yarn_session unbind (force=false) must succeed, got %v", err)
 				}
 			}
 		})

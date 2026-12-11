@@ -709,23 +709,17 @@ func (s *Service) Delete(ctx context.Context, id uint, forceRemoveInstallDir boo
 		return err
 	}
 
-	if !cluster.IsKubernetes() && (cluster.Status == ClusterStatusDeploying || cluster.Status == ClusterStatusRunning) {
-		return ErrClusterHasRunningTask
-	}
-
 	clusterWithNodes, err := s.repo.GetByID(ctx, id, true)
 	if err != nil {
 		return err
 	}
-	for i := range clusterWithNodes.Nodes {
-		if NodeHasActiveProcess(&clusterWithNodes.Nodes[i]) {
-			return ErrClusterHasRunningTask
-		}
-	}
-	if len(clusterWithNodes.Nodes) > 0 {
-		s.stopProcessesForDeletion(ctx, clusterWithNodes)
+
+	if !cluster.IsKubernetes() && len(clusterWithNodes.Nodes) > 0 {
 		if forceRemoveInstallDir {
+			s.stopProcessesForDeletion(ctx, clusterWithNodes)
 			s.removeInstallDirOnAgents(ctx, clusterWithNodes)
+		} else {
+			s.stopSTXJavaProxyForDeletion(ctx, clusterWithNodes)
 		}
 	}
 

@@ -1050,27 +1050,38 @@ func TestClusterServiceDeleteConstraint(t *testing.T) {
 	svc := NewService(repo, mockHostProvider, nil)
 	ctx := context.Background()
 
-	cluster, err := svc.Create(ctx, &CreateClusterRequest{
-		Name:           "running-cluster",
+	runningUnbind, err := svc.Create(ctx, &CreateClusterRequest{
+		Name:           "running-cluster-unbind",
 		DeploymentMode: DeploymentModeHybrid,
 	})
 	if err != nil {
 		t.Fatalf("Failed to create cluster: %v", err)
 	}
-
-	err = svc.UpdateStatus(ctx, cluster.ID, ClusterStatusRunning)
-	if err != nil {
+	if err := svc.UpdateStatus(ctx, runningUnbind.ID, ClusterStatusRunning); err != nil {
 		t.Fatalf("Failed to update status: %v", err)
 	}
-
-	err = svc.Delete(ctx, cluster.ID, false)
-	if err != ErrClusterHasRunningTask {
-		t.Errorf("Expected ErrClusterHasRunningTask, got: %v", err)
+	if err := svc.Delete(ctx, runningUnbind.ID, false); err != nil {
+		t.Errorf("Expected unbind (force=false) to succeed on running cluster, got: %v", err)
+	}
+	if _, err := svc.Get(ctx, runningUnbind.ID); err != ErrClusterNotFound {
+		t.Errorf("Expected ErrClusterNotFound after unbind, got: %v", err)
 	}
 
-	_, err = svc.Get(ctx, cluster.ID)
+	runningForce, err := svc.Create(ctx, &CreateClusterRequest{
+		Name:           "running-cluster-force",
+		DeploymentMode: DeploymentModeHybrid,
+	})
 	if err != nil {
-		t.Errorf("Cluster should still exist after failed deletion")
+		t.Fatalf("Failed to create second cluster: %v", err)
+	}
+	if err := svc.UpdateStatus(ctx, runningForce.ID, ClusterStatusRunning); err != nil {
+		t.Fatalf("Failed to update status: %v", err)
+	}
+	if err := svc.Delete(ctx, runningForce.ID, true); err != nil {
+		t.Errorf("Expected force delete (force=true) to stop and remove running cluster, got: %v", err)
+	}
+	if _, err := svc.Get(ctx, runningForce.ID); err != ErrClusterNotFound {
+		t.Errorf("Expected ErrClusterNotFound after force delete, got: %v", err)
 	}
 }
 

@@ -187,6 +187,7 @@
   - 整页 `html` 状态锁（如拖拽光标 `html[data-studio-resizing]`）必须写在非 CSS Module 文件中，否则 Next 生产构建报错。
   - 引入 Arc CSS Module 的单测依赖 `vitest.config.ts` 中 `css.postcss.plugins: []`。
   - beUI 图表进入视口才播放生长动画；多序列图表显式按语义色板（`TREND_COLORS` / `colorForLabels` / `SERIES_PALETTE`）着色，不依赖 Arc 默认灰阶。
+  - **时序折线统一走数据工具**：Arc `LineChart` 的时序数据**禁止**手写 `LineChartDatum` / `LineChartSeries`；一律用 `job-detail/metrics-trend-data.ts` 的 `toLineChartData`（单序列也要传语义色，如 `TREND_COLORS.cpu` / `TREND_COLORS.memory`），它负责 `axisLabel` 稀疏时间刻度与抽稀，漏传会导致线条灰阶、底部无时间轴。作业详情内的趋势卡片复用 `MetricsTrendView` 导出的 `TrendSection`（标题 + 单位）；字节、内存类刻度只输出数字并把单位放在 `TrendSection` 的 `unit`，避免 `762.9 MB` 这类长刻度撑出横向滚动。同一面板在「快照 / 趋势」子视图按职责拆分（快照放峰值与实时明细，趋势放折线），不得整块重复挂载。K8s App 作业资源趋势按 `k8s_resource_summary.samples[].pods[].key`（`master`、`worker-N`）每个 Pod 一条线、`colorByTable` 配色、不画总量线；历史样本没有 `pods` 时回退为作业汇总单线。
   - `/monitoring` 旧子路由与旧参数重定向并收敛至 `/monitoring?tab=alerts|rules|notify`。
 
 ---

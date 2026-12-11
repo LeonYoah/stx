@@ -771,6 +771,30 @@ func (r *Repository) UpdateJobSyncMetadata(ctx context.Context, id uint, updates
 	return r.db.WithContext(ctx).Model(&JobInstance{}).Where("id = ?", id).Updates(updates).Error
 }
 
+func (r *Repository) FindJobInstancesBySubmitSpecSubstring(ctx context.Context, needle string, limit int) ([]*JobInstance, error) {
+	needle = strings.TrimSpace(needle)
+	if needle == "" {
+		return nil, nil
+	}
+	if limit <= 0 {
+		limit = 20
+	}
+	escaped := strings.NewReplacer(`!`, `!!`, `%`, `!%`, `_`, `!_`).Replace(needle)
+	pattern := "%" + escaped + "%"
+	var instances []*JobInstance
+	query := r.db.WithContext(ctx)
+	switch r.db.Dialector.Name() {
+	case "mysql":
+		query = query.Where(`CAST(submit_spec AS CHAR) LIKE ? ESCAPE '!'`, pattern)
+	default:
+		query = query.Where(`CAST(submit_spec AS TEXT) LIKE ? ESCAPE '!'`, pattern)
+	}
+	if err := query.Order("id DESC").Limit(limit).Find(&instances).Error; err != nil {
+		return nil, err
+	}
+	return instances, nil
+}
+
 func (r *Repository) UpdateJobStatus(ctx context.Context, id uint, expected []JobStatus, updates map[string]any) error {
 	if len(expected) == 0 {
 		return ErrJobStatusChanged

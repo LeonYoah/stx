@@ -437,7 +437,7 @@ func (s *Service) evaluateK8sClusterHealth(ctx context.Context, cluster *Cluster
 		if pod.Ready {
 			ready++
 		}
-		if reason := strings.TrimSpace(pod.WaitingReason); reason != "" && !isK8sStartupWaitingReason(reason) {
+		if reason := strings.TrimSpace(pod.WaitingReason); reason != "" && !k8s.IsStartupWaitingReason(reason) {
 			bootFailures = append(bootFailures, fmt.Sprintf("%s: %s", pod.Name, reason))
 		} else if strings.EqualFold(strings.TrimSpace(pod.Phase), "Failed") {
 			bootFailures = append(bootFailures, fmt.Sprintf("%s: %s", pod.Name, pod.Phase))
@@ -592,13 +592,4 @@ func (s *Service) evaluateK8sClusterHealth(ctx context.Context, cluster *Cluster
 		}
 	}
 	statusInfo.HealthStatus = HealthStatusHealthy
-}
-
-func isK8sStartupWaitingReason(reason string) bool {
-	switch strings.TrimSpace(reason) {
-	case "ContainerCreating", "PodInitializing":
-		return true
-	default:
-		return false
-	}
 }

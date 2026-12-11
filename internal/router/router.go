@@ -86,7 +86,8 @@ import (
 
 func Serve() {
 	auth.OnUserBound = audit.BindOperator
-	ctx := context.Background()
+	ctx, cancelRoot := context.WithCancel(context.Background())
+	defer cancelRoot()
 
 	otel_trace.Init()
 	defer otel_trace.Shutdown(ctx)
@@ -269,6 +270,7 @@ func Serve() {
 
 			k8sClientManager := k8s.NewClientManager(host.K8sCredentialsLoaderFromRepository(hostRepo))
 			hostHandler.SetK8sClientManager(k8sClientManager)
+			hostService.StartK8sProbeLoop(context.Background(), k8sClientManager, time.Minute)
 
 			localRuntime := k8s.DetectLocalRuntime()
 			if localRuntime.InPod && localRuntime.AutoRegister {
@@ -625,7 +627,13 @@ func Serve() {
 				if err := monitoringService.StartMetricEvaluator(ctx); err != nil {
 					logger.ErrorF(ctx, "embedded alert evaluator failed to start, metric alerts will not be evaluated: %v", err)
 				}
+
 			}
+
+			k8sResourceCollector := monitoringapp.NewK8sResourceCollector(monitoringService)
+			k8sResourceCollector.Start(ctx)
+			defer k8sResourceCollector.Stop()
+			monitoringHandler.SetK8sResourceCollector(k8sResourceCollector)
 
 			monitoringRouter := apiV1Router.Group("/monitoring")
 			monitoringRouter.Use(auth.LoginRequired())
@@ -633,6 +641,7 @@ func Serve() {
 			{
 				monitoringRouter.GET("/overview", monitoringHandler.GetOverview)
 				monitoringRouter.GET("/clusters/:id/overview", monitoringHandler.GetClusterOverview)
+				monitoringRouter.GET("/clusters/:id/k8s-resources", monitoringHandler.GetClusterK8sResources)
 				monitoringRouter.GET("/alert-policies", monitoringHandler.ListAlertPolicies)
 				monitoringRouter.GET("/alert-policies/:id/executions", monitoringHandler.ListAlertPolicyExecutions)
 				monitoringRouter.POST("/alert-policies", monitoringHandler.CreateAlertPolicy)
@@ -858,6 +867,30 @@ func Serve() {
 			syncService.SetEngineClient(syncEngineClient)
 			syncService.SetApplicationClusterProvider(clusterService)
 			syncService.RegisterApplicationBackend(syncapp.NewK8sApplicationBackend(k8sClientManager, syncEngineClient))
+			k8sResourceCollector.SetAppJobResourceRecorder(func(recCtx context.Context, sample monitoringapp.K8sAppJobResourceSample) {
+				pods := make([]syncapp.K8sAppPodUsage, 0, len(sample.Pods))
+				for _, pod := range sample.Pods {
+					pods = append(pods, syncapp.K8sAppPodUsage{
+						Key:         pod.Key,
+						Role:        pod.Role,
+						CPUCores:    pod.CPUCores,
+						MemoryBytes: pod.MemoryBytes,
+					})
+				}
+				syncService.RecordK8sAppResourcePeak(
+					recCtx,
+					sample.TemplateClusterID,
+					sample.Namespace,
+					sample.ApplicationID,
+					sample.ActivePods,
+					sample.TotalCPUCores,
+					sample.TotalMemoryBytes,
+					sample.MaxPodMemoryRatio,
+					sample.OOMKilled,
+					pods,
+					sample.SampledAt,
+				)
+			})
 			syncRuntimeResolver := syncapp.NewDefaultClusterRuntimeResolver(clusterRepo, hostRepo)
 			syncRuntimeResolver.SetK8sClientManager(k8sClientManager)
 			syncService.SetRuntimeResolver(syncRuntimeResolver)
@@ -1239,6 +1272,7 @@ func Serve() {
 	go func() {
 		defer close(shutdownDone)
 		<-shutdownCtx.Done()
+		cancelRoot()
 		logger.Info(ctx, "HTTP server shutting down")
 		cleanupCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()

@@ -57,6 +57,11 @@ vi.mock('@/components/charts/composition-chart', () => ({
     </div>
   ),
 }));
+vi.mock('@/components/charts/bar-chart', () => ({
+  BarChart: ({categories}: {categories: string[]}) => (
+    <div data-testid='bar-chart'>{categories.join(',')}</div>
+  ),
+}));
 vi.mock('@/components/charts/status-bar', () => ({
   StatusBar: ({label, data}: {label: string; data: {status: string}[]}) => (
     <div data-testid='status-bar'>
@@ -472,7 +477,71 @@ describe('ClusterTab', () => {
                   ],
                 },
               ]
-            : [],
+            : group === 'store'
+              ? [
+                  {
+                    key: 'store_owned',
+                    unit: 'count',
+                    series: [
+                      {
+                        instance: '10.0.0.1:5801',
+                        label: 'running_job_info',
+                        points: [[0, 12]],
+                      },
+                      {
+                        instance: '10.0.0.2:5801',
+                        label: 'running_job_info',
+                        points: [[0, 8]],
+                      },
+                    ],
+                  },
+                  {
+                    key: 'store_backup',
+                    unit: 'count',
+                    series: [
+                      {
+                        instance: '10.0.0.1:5801',
+                        label: 'running_job_info',
+                        points: [[0, 2]],
+                      },
+                      {
+                        instance: '10.0.0.2:5801',
+                        label: 'running_job_info',
+                        points: [[0, 1]],
+                      },
+                    ],
+                  },
+                ]
+              : group === 'proc'
+                ? [
+                    {
+                      key: 'fds',
+                      unit: 'count',
+                      series: [
+                        {
+                          instance: '10.0.0.1:5801',
+                          label: 'open',
+                          points: [[0, 120]],
+                        },
+                        {
+                          instance: '10.0.0.1:5801',
+                          label: 'max',
+                          points: [[0, 1024]],
+                        },
+                        {
+                          instance: '10.0.0.2:5801',
+                          label: 'open',
+                          points: [[0, 240]],
+                        },
+                        {
+                          instance: '10.0.0.2:5801',
+                          label: 'max',
+                          points: [[0, 1024]],
+                        },
+                      ],
+                    },
+                  ]
+                : [],
       events: [],
       partial_errors: [],
     });
@@ -499,17 +568,43 @@ describe('ClusterTab', () => {
     fireEvent.click(within(section).getByRole('button', {name: '调度与集群'}));
     const reject = await within(section).findByTestId('detail-panel-reject');
     expect(reject.querySelector('article')).toBeNull();
-    expect(within(reject).getAllByTestId('status-bar')).toHaveLength(2);
+    expect(within(reject).getAllByTestId('status-bar')).toHaveLength(1);
+    expect(reject.textContent).toContain('10.0.0.1:5801');
+    expect(reject.textContent).not.toContain('10.0.0.2:5801');
+
     const selectBtn = within(section).getByTestId('detail-node-select');
     fireEvent.click(selectBtn);
     expect(screen.queryByRole('option', {name: 'prod'})).toBeNull();
     fireEvent.click(
       await screen.findByRole('option', {name: '10.0.0.2:5801'}),
     );
+    expect(within(reject).getAllByTestId('status-bar')).toHaveLength(1);
+    expect(reject.textContent).toContain('10.0.0.2:5801');
+    expect(reject.textContent).not.toContain('10.0.0.1:5801');
+
     const members = within(section).getByTestId('detail-panel-members');
+    expect(members.textContent).toContain('集群级');
     expect(
       within(members).getByTestId('line-chart').textContent,
     ).toContain('prod · members');
+
+    fireEvent.click(within(section).getByRole('button', {name: '状态存储'}));
+    const storeOwned = await within(section).findByTestId(
+      'detail-panel-store_owned',
+    );
+    expect(within(storeOwned).getByTestId('bar-chart').textContent).toBe(
+      'running_job_info',
+    );
+
+    fireEvent.click(within(section).getByRole('button', {name: '进程与类加载'}));
+    const fds = await within(section).findByTestId('detail-panel-fds');
+    expect(fds.textContent).toContain('10.0.0.2:5801');
+    expect(fds.textContent).not.toContain('10.0.0.1:5801');
+
+    fireEvent.click(within(section).getByTestId('detail-node-select'));
+    fireEvent.click(await screen.findByRole('option', {name: /全部节点/}));
+    expect(fds.textContent).toContain('10.0.0.1:5801');
+    expect(fds.textContent).toContain('10.0.0.2:5801');
   });
 
   it('excludes K8s Application templates and ephemeral instances from ClusterTab scope cards', async () => {

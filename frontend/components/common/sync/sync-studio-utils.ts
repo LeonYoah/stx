@@ -192,6 +192,8 @@ export type PendingActionKind =
   | 'dag'
   | 'preview'
   | 'test_connections'
+  | 'run'
+  | 'stop'
   | 'recover';
 
 export interface TemplatePluginItem {
@@ -1906,6 +1908,10 @@ export function getPendingActionLabel(
       return t('preparingPreview');
     case 'recover':
       return t('recoveringJob');
+    case 'run':
+      return t('submittingJob');
+    case 'stop':
+      return t('stoppingJob');
     case 'test_connections':
       return t('testingConnections');
     default:
@@ -2955,6 +2961,8 @@ export function getJobStatusBadgeClass(status: string): string {
     case 'PENDING':
     case 'CREATED':
     case 'SCHEDULED':
+    case 'DEPLOYING':
+    case 'INITIALIZING':
     case 'STARTING':
     case 'SUBMITTED':
     case 'RECONCILING':
@@ -2993,6 +3001,10 @@ export function getJobStatusLabel(status: string): string {
       return 'Created';
     case 'SCHEDULED':
       return 'Scheduled';
+    case 'DEPLOYING':
+      return 'Deploying';
+    case 'INITIALIZING':
+      return 'Initializing';
     case 'STARTING':
       return 'Starting';
     case 'SUBMITTED':
@@ -3135,6 +3147,8 @@ export function isJobLifecycleActive(
     case 'PENDING':
     case 'CREATED':
     case 'SCHEDULED':
+    case 'DEPLOYING':
+    case 'INITIALIZING':
     case 'STARTING':
     case 'SUBMITTED':
     case 'RECONCILING':

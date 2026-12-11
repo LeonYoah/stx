@@ -156,6 +156,7 @@ type K8sAppInstanceMeta struct {
 	SyncJobInstanceID       uint   `json:"sync_job_instance_id"`
 	FinishedAt              string `json:"finished_at,omitempty"`
 	EphemeralRetentionHours int    `json:"ephemeral_retention_hours,omitempty"`
+	WorkerCount             int    `json:"worker_count,omitempty"`
 }
 
 func (c *Cluster) K8sApplicationInstanceInfo() *K8sAppInstanceMeta {
@@ -1171,6 +1172,7 @@ type RegisterEphemeralAppClusterRequest struct {
 	MasterHTTPPort          int
 	JobMode                 string
 	EphemeralRetentionHours int
+	WorkerCount             int
 }
 
 func (s *Service) RegisterEphemeralAppCluster(ctx context.Context, req *RegisterEphemeralAppClusterRequest) (*Cluster, error) {
@@ -1191,6 +1193,7 @@ func (s *Service) RegisterEphemeralAppCluster(ctx context.Context, req *Register
 		TemplateID:              req.TemplateClusterID,
 		SyncJobInstanceID:       req.SyncJobInstanceID,
 		EphemeralRetentionHours: retention,
+		WorkerCount:             req.WorkerCount,
 	}
 	metaMap, err := structToJSONMap(meta)
 	if err != nil {
@@ -1286,6 +1289,7 @@ type K8sApplicationRunSummary struct {
 	MasterPodIP         string                      `json:"master_pod_ip,omitempty"`
 	RunningWorkers      int                         `json:"running_workers"`
 	TotalWorkers        int                         `json:"total_workers"`
+	ConfiguredWorkers   int                         `json:"configured_workers,omitempty"`
 	FailureReason       string                      `json:"failure_reason,omitempty"`
 	CreatedAt           time.Time                   `json:"created_at"`
 	FinishedAt          string                      `json:"finished_at,omitempty"`
@@ -1340,6 +1344,7 @@ func (s *Service) ListK8sApplications(ctx context.Context, templateID uint) ([]*
 		if meta != nil {
 			row.MasterPodName = meta.MasterPodName
 			row.MasterPodIP = meta.MasterPodIP
+			row.ConfiguredWorkers = meta.WorkerCount
 		}
 		if live, ok := liveByAppID[appID]; ok && live != nil {
 			row.K8sState = live.State
@@ -1408,6 +1413,11 @@ func (s *Service) CleanupEphemeralAppClusters(ctx context.Context, req *CleanupE
 	}
 	now := time.Now().UTC()
 	res := &CleanupEphemeralResult{DeletedIDs: []uint{}, Warnings: []string{}}
+	type parentRetentionLookup struct {
+		hours int
+		err   error
+	}
+	parentRetentionCache := make(map[uint]parentRetentionLookup)
 	deleteAllTerminal := req.OlderThanHours == nil && (req.All || (req.onlyExpiredExplicit && !req.OnlyExpired))
 	for _, row := range rows {
 		if row == nil || !row.AutoRegistered {
@@ -1433,6 +1443,31 @@ func (s *Service) CleanupEphemeralAppClusters(ctx context.Context, req *CleanupE
 				if parsed, parseErr := time.Parse(time.RFC3339, meta.FinishedAt); parseErr == nil {
 					refTime = parsed.UTC()
 				}
+			}
+		}
+		if req.OlderThanHours == nil && !deleteAllTerminal && row.ParentClusterID != nil && *row.ParentClusterID > 0 {
+			pid := *row.ParentClusterID
+			lookup, cached := parentRetentionCache[pid]
+			if !cached {
+				parentRow, getErr := s.repo.GetByID(ctx, pid, false)
+				if getErr != nil {
+					if !errors.Is(getErr, ErrClusterNotFound) {
+						lookup.err = getErr
+					}
+				} else if parentRow != nil {
+					if parentCfg := parentRow.K8sApplicationConfig(); parentCfg != nil && parentCfg.EphemeralRetentionHours > 0 {
+						lookup.hours = parentCfg.EphemeralRetentionHours
+					}
+				}
+				parentRetentionCache[pid] = lookup
+			}
+			if lookup.err != nil {
+				res.Warnings = append(res.Warnings, fmt.Sprintf("skip cluster %d: load parent template %d retention: %v", row.ID, pid, lookup.err))
+				res.SkippedCount++
+				continue
+			}
+			if lookup.hours > 0 {
+				retentionHours = lookup.hours
 			}
 		}
 		if req.OlderThanHours != nil {

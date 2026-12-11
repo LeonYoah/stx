@@ -70,6 +70,25 @@ func newHostDashboardService(queries *[]string) *HostDashboardService {
 			return []promquery.Series{
 				{Metric: map[string]string{"host_id": "1", "iface": "eth0"}, Points: [][2]float64{{1000, 1024}}},
 			}, nil
+		case strings.Contains(q, "stx_k8s_container_cpu_usage_cores"):
+			return []promquery.Series{
+				{Metric: map[string]string{"host_id": "3", "cluster_name": "k8s-sess"}, Points: [][2]float64{{1000, 0.45}}},
+			}, nil
+		case strings.Contains(q, "stx_k8s_container_memory_working_set_bytes"):
+			return []promquery.Series{
+				{Metric: map[string]string{"host_id": "3", "cluster_name": "k8s-sess"}, Points: [][2]float64{{1000, 512 << 20}}},
+			}, nil
+		case strings.Contains(q, "stx_k8s_active_pods"):
+			return []promquery.Series{
+				{Metric: map[string]string{"host_id": "3", "cluster_name": "k8s-sess"}, Points: [][2]float64{{1000, 2}}},
+			}, nil
+		case strings.Contains(q, "stx_k8s_pvc_used_bytes"):
+			return []promquery.Series{
+				{Metric: map[string]string{"host_id": "3", "namespace": "ns-a", "pvc": "data-0"}, Points: [][2]float64{{1000, 32}}},
+				{Metric: map[string]string{"host_id": "3", "namespace": "ns-b", "pvc": "data-0"}, Points: [][2]float64{{1000, 68}}},
+			}, nil
+		case strings.Contains(q, "stx_k8s_"):
+			return nil, nil
 		}
 		return []promquery.Series{{Metric: map[string]string{"host_id": "1"}, Points: [][2]float64{{1000, 1}}}}, nil
 	}
@@ -89,23 +108,33 @@ func TestHostDashboardPanelsAndSupport(t *testing.T) {
 	if err != nil {
 		t.Fatalf("dashboard: %v", err)
 	}
-	if got.Source != "prometheus" || len(got.Hosts) != 2 {
-		t.Fatalf("meta = %s hosts %d (want 2 bare-metal hosts only)", got.Source, len(got.Hosts))
+	if got.Source != "prometheus" || len(got.Hosts) != 3 {
+		t.Fatalf("meta = %s hosts %d (want 2 bare-metal + 1 kubernetes)", got.Source, len(got.Hosts))
 	}
 	for _, entry := range got.Hosts {
-		if entry.HostType != string(host.HostTypeBareMetal) {
-			t.Fatalf("non-bare-metal host leaked into host dashboard: %+v", entry)
+		if entry.HostType != string(host.HostTypeBareMetal) && entry.HostType != string(host.HostTypeKubernetes) {
+			t.Fatalf("unexpected host type in host dashboard: %+v", entry)
 		}
 	}
-	supported, unsupported := got.Hosts[0], got.Hosts[1]
-	if !supported.MetricsSupported || unsupported.MetricsSupported {
-		t.Fatalf("support flags = %v / %v", supported.MetricsSupported, unsupported.MetricsSupported)
+	supported, unsupported, k8sHost := got.Hosts[0], got.Hosts[1], got.Hosts[2]
+	if !supported.MetricsSupported || unsupported.MetricsSupported || !k8sHost.MetricsSupported {
+		t.Fatalf("support flags = %v / %v / %v", supported.MetricsSupported, unsupported.MetricsSupported, k8sHost.MetricsSupported)
 	}
 	if len(unsupported.Panels) != 0 {
 		t.Fatalf("unsupported panels = %d", len(unsupported.Panels))
 	}
 	if len(supported.Panels) != len(hostPanels) {
 		t.Fatalf("panels = %d want %d", len(supported.Panels), len(hostPanels))
+	}
+	if len(k8sHost.Panels) != 4 {
+		t.Fatalf("k8s panels = %d want 4 (cpu, memory, active_pods, fs_used): %+v", len(k8sHost.Panels), k8sHost.Panels)
+	}
+	for _, panel := range k8sHost.Panels {
+		if panel.Key == "fs_used" {
+			if len(panel.Series) != 2 || panel.Series[0].Label != "ns-a/data-0" || panel.Series[1].Label != "ns-b/data-0" {
+				t.Fatalf("k8s fs_used labels = %+v", panel.Series)
+			}
+		}
 	}
 	var cpu, net *DetailPanel
 	for i := range supported.Panels {
@@ -123,11 +152,14 @@ func TestHostDashboardPanelsAndSupport(t *testing.T) {
 		t.Fatalf("net panel = %+v", net)
 	}
 	joined := strings.Join(queries, "\n")
-	if !strings.Contains(joined, `host_id=~"1"`) || strings.Contains(joined, `|"2"`) || strings.Contains(joined, `2|"`) || strings.Contains(joined, `~"2"`) {
+	if !strings.Contains(joined, `host_id=~"1"`) || !strings.Contains(joined, `host_id=~"3"`) || strings.Contains(joined, `|"2"`) || strings.Contains(joined, `2|"`) || strings.Contains(joined, `~"2"`) {
 		t.Fatalf("bad selectors:\n%s", joined)
 	}
 	wantTasks := 0
 	for _, p := range hostPanels {
+		wantTasks += len(p.queries)
+	}
+	for _, p := range k8sHostPanels {
 		wantTasks += len(p.queries)
 	}
 	if len(queries) != wantTasks {
@@ -167,7 +199,7 @@ func TestHostDashboardWithoutPrometheus(t *testing.T) {
 	if err != nil {
 		t.Fatalf("dashboard: %v", err)
 	}
-	if got.Source != "none" || got.Reason == "" || len(got.Hosts) != 2 || !got.Hosts[0].MetricsSupported || len(got.Hosts[0].Panels) != 0 {
+	if got.Source != "none" || got.Reason == "" || len(got.Hosts) != 3 || !got.Hosts[0].MetricsSupported || len(got.Hosts[0].Panels) != 0 {
 		t.Fatalf("unavailable payload = %+v", got)
 	}
 }

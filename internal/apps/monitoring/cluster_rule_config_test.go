@@ -25,10 +25,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestClusterRuleCatalogKeys 断言目录恰好 21 条规则且键唯一。
-// TestClusterRuleCatalogKeys asserts the catalog holds exactly 21 unique rule keys.
 func TestClusterRuleCatalogKeys(t *testing.T) {
-	require.Len(t, clusterRuleCatalog, 21)
+	require.Len(t, clusterRuleCatalog, 24)
 	seen := map[string]struct{}{}
 	for _, def := range clusterRuleCatalog {
 		require.NotNil(t, def)

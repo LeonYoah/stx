@@ -339,6 +339,37 @@ async function waitForClusterHealthyStatus(
   return state.latest;
 }
 
+async function waitForClusterWorkersRegistered(
+  request: APIRequestContext,
+  clusterId: number,
+  minWorkers = 1,
+  timeoutMs = 120000,
+): Promise<void> {
+  const baseURL = getBackendBaseURL();
+  await expect
+    .poll(
+      async () => {
+        const resp = await request.get(
+          `${baseURL}/api/v1/clusters/${clusterId}/webui/overview`,
+        );
+        if (!resp.ok()) {
+          return 0;
+        }
+        try {
+          const payload = (await resp.json()) as {
+            workers?: number | string;
+          };
+          const count = Number(payload?.workers ?? 0);
+          return Number.isFinite(count) ? count : 0;
+        } catch {
+          return 0;
+        }
+      },
+      {timeout: timeoutMs, intervals: [1000, 2000, 3000]},
+    )
+    .toBeGreaterThanOrEqual(minWorkers);
+}
+
 function buildAdoptedHybridManifest(namespace: string, image: string): string {
   return `apiVersion: v1
 kind: Namespace
@@ -715,6 +746,7 @@ test.describe.serial('Kubernetes Real SeaTunnel Engine E2E', () => {
     expect(masterPod?.name).toBeTruthy();
 
     await waitForClusterHealthyStatus(request, clusterId, 180000);
+    await waitForClusterWorkersRegistered(request, clusterId, 1, 120000);
     await waitForClusterJavaProxyHealthy(request, clusterCtx, 240000);
 
     await assertReadOnlyInstalledPlugins(request, clusterCtx);

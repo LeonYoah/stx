@@ -186,7 +186,7 @@ func TestK8sApplicationTemplateManagedConfigMapAndEphemeralIsolation(t *testing.
 	if err != nil {
 		t.Fatalf("RegisterEphemeralAppCluster finished failed: %v", err)
 	}
-	past := time.Now().UTC().Add(-2 * time.Hour)
+	past := time.Now().UTC().Add(-25 * time.Hour)
 	_ = svc.UpdateEphemeralAppClusterStatus(ctx, finishedInst.ID, ClusterStatusStopped, "batch-run-bbb111222333-master", "10.0.0.6", &past)
 
 	_, _ = cs.BatchV1().Jobs("app-ns").Create(ctx, &batchv1.Job{
@@ -1376,5 +1376,81 @@ func TestK8sAppTemplateConfigMapValidationAndReset(t *testing.T) {
 	cmCleared, err := cs.CoreV1().ConfigMaps("app-ns").Get(ctx, "stx-app-cfg-cfgguard", metav1.GetOptions{})
 	if err != nil || len(cmCleared.Data) != 0 {
 		t.Fatalf("expected zero-delete RBAC fallback to clear ConfigMap data, err=%v data=%v", err, cmCleared.Data)
+	}
+}
+
+func TestCleanupEphemeralAppClustersUsesParentTemplateLatestRetention(t *testing.T) {
+	ctx := context.Background()
+	cs := fake.NewSimpleClientset(
+		&corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: "seatunnel-application", Namespace: "app-ns"}},
+	)
+	svc := setupK8sAppTestService(t, cs)
+	tplRes, err := svc.CreateK8sApplicationTemplate(ctx, &K8sAppTemplateRequest{
+		Name:                    "retention-tpl",
+		ClusterCode:             "rettpl",
+		HostID:                  1,
+		Namespace:               "app-ns",
+		Image:                   "apache/seatunnel:3.1.1",
+		ServiceAccount:          "seatunnel-application",
+		ConfigSource:            k8s.ApplicationConfigSource{Mode: k8s.ConfigSourceImageDefault},
+		JavaProxyMode:           string(k8s.JavaProxyModeDisabled),
+		EphemeralRetentionHours: 24,
+	})
+	if err != nil {
+		t.Fatalf("create template: %v", err)
+	}
+
+	inst, err := svc.RegisterEphemeralAppCluster(ctx, &RegisterEphemeralAppClusterRequest{
+		TemplateClusterID:       tplRes.Cluster.ID,
+		SyncJobInstanceID:       1,
+		ApplicationID:           "ret-app-18h",
+		HostID:                  1,
+		Namespace:               "app-ns",
+		AccessMode:              k8s.AccessModeInCluster,
+		Version:                 "3.1.1",
+		Image:                   "apache/seatunnel:3.1.1",
+		EphemeralRetentionHours: 24,
+		WorkerCount:             3,
+	})
+	if err != nil {
+		t.Fatalf("register ephemeral: %v", err)
+	}
+	runs, err := svc.ListK8sApplications(ctx, tplRes.Cluster.ID)
+	if err != nil || len(runs) != 1 || runs[0].ConfiguredWorkers != 3 {
+		t.Fatalf("expected configured_workers=3 in ListK8sApplications, err=%v runs=%+v", err, runs)
+	}
+	finishedAt := time.Now().UTC().Add(-18 * time.Hour)
+	if err := svc.UpdateEphemeralAppClusterStatus(ctx, inst.ID, ClusterStatusStopped, "ret-app-18h-master", "10.0.0.1", &finishedAt); err != nil {
+		t.Fatalf("update status: %v", err)
+	}
+
+	res24, err := svc.CleanupEphemeralAppClusters(ctx, &CleanupEphemeralRequest{OnlyExpired: true})
+	if err != nil {
+		t.Fatalf("cleanup at 24h failed: %v", err)
+	}
+	if res24.DeletedCount != 0 || res24.SkippedCount != 1 {
+		t.Fatalf("at 24h retention expected deleted=0 skipped=1, got %+v", res24)
+	}
+
+	if _, err := svc.UpdateK8sApplicationTemplate(ctx, tplRes.Cluster.ID, &K8sAppTemplateRequest{
+		Name:                    "retention-tpl",
+		ClusterCode:             "rettpl",
+		HostID:                  1,
+		Namespace:               "app-ns",
+		Image:                   "apache/seatunnel:3.1.1",
+		ServiceAccount:          "seatunnel-application",
+		ConfigSource:            k8s.ApplicationConfigSource{Mode: k8s.ConfigSourceImageDefault},
+		JavaProxyMode:           string(k8s.JavaProxyModeDisabled),
+		EphemeralRetentionHours: 12,
+	}); err != nil {
+		t.Fatalf("update template retention to 12h: %v", err)
+	}
+
+	res12, err := svc.CleanupEphemeralAppClusters(ctx, &CleanupEphemeralRequest{OnlyExpired: true})
+	if err != nil {
+		t.Fatalf("cleanup at 12h failed: %v", err)
+	}
+	if res12.DeletedCount != 1 || res12.SkippedCount != 0 {
+		t.Fatalf("at 12h retention expected deleted=1 skipped=0, got %+v", res12)
 	}
 }

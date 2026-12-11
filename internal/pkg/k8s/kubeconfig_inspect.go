@@ -31,6 +31,7 @@ import (
 	"time"
 
 	"k8s.io/client-go/tools/clientcmd"
+	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 )
 
 var (
@@ -368,6 +369,53 @@ func InspectKubeconfig(raw string, preferredContext string) *KubeconfigInspectRe
 	return res
 }
 
+func validateKubeconfigClusterNoLocalFiles(name string, cluster *clientcmdapi.Cluster) error {
+	if cluster != nil && strings.TrimSpace(cluster.CertificateAuthority) != "" {
+		return fmt.Errorf("k8s: kubeconfig cluster %q uses local file field certificate-authority; inline certificate-authority-data is required", name)
+	}
+	return nil
+}
+
+func validateKubeconfigAuthNoLocalFiles(name string, auth *clientcmdapi.AuthInfo) error {
+	if auth == nil {
+		return nil
+	}
+	if auth.Exec != nil {
+		return fmt.Errorf("k8s: kubeconfig user %q uses exec credential plugin, which is not allowed", name)
+	}
+	if auth.AuthProvider != nil {
+		return fmt.Errorf("k8s: kubeconfig user %q uses auth-provider credentials, which are not allowed", name)
+	}
+	localFields := make([]string, 0, 3)
+	if strings.TrimSpace(auth.TokenFile) != "" {
+		localFields = append(localFields, "tokenFile")
+	}
+	if strings.TrimSpace(auth.ClientCertificate) != "" {
+		localFields = append(localFields, "client-certificate")
+	}
+	if strings.TrimSpace(auth.ClientKey) != "" {
+		localFields = append(localFields, "client-key")
+	}
+	if len(localFields) > 0 {
+		return fmt.Errorf("k8s: kubeconfig user %q uses local file credential fields %s; inline credential data is required", name, strings.Join(localFields, ", "))
+	}
+	return nil
+}
+
+func validateKubeconfigNoLocalCredentialRefs(cfg *clientcmdapi.Config, contextName string) error {
+	if cfg == nil {
+		return fmt.Errorf("k8s: kubeconfig content is required")
+	}
+	ctxObj := cfg.Contexts[contextName]
+	if ctxObj == nil {
+		return fmt.Errorf("k8s: invalid kubeconfig: context %q not found", contextName)
+	}
+	if err := validateKubeconfigClusterNoLocalFiles(ctxObj.Cluster, cfg.Clusters[ctxObj.Cluster]); err != nil {
+		return err
+	}
+	return validateKubeconfigAuthNoLocalFiles(ctxObj.AuthInfo, cfg.AuthInfos[ctxObj.AuthInfo])
+}
+
 func NormalizeKubeconfig(raw, contextName, serverOverride string) (string, string, error) {
 	sanitized := SanitizeKubeconfig(raw)
 	if strings.TrimSpace(sanitized) == "" {
@@ -389,6 +437,9 @@ func NormalizeKubeconfig(raw, contextName, serverOverride string) (string, strin
 		} else {
 			return "", "", fmt.Errorf("k8s: invalid kubeconfig: current-context is required")
 		}
+	}
+	if err := validateKubeconfigNoLocalCredentialRefs(cfg, targetCtx); err != nil {
+		return "", "", err
 	}
 	ctxObj := cfg.Contexts[targetCtx]
 	if ctxObj == nil {

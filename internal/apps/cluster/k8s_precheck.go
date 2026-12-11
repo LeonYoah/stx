@@ -32,6 +32,7 @@ import (
 	"github.com/LeonYoah/stx/internal/pkg/k8s"
 	"github.com/LeonYoah/stx/internal/pkg/locale"
 	"github.com/gin-gonic/gin"
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -51,6 +52,8 @@ type K8sPrecheckRequest struct {
 	ImagePullSecrets   string `json:"image_pull_secrets"`
 	ServiceAccount     string `json:"service_account"`
 	CheckpointPVC      string `json:"checkpoint_pvc"`
+	MasterReplicas     int    `json:"master_replicas"`
+	HybridReplicas     int    `json:"hybrid_replicas"`
 	MasterMemory       string `json:"master_memory"`
 	WorkerMemory       string `json:"worker_memory"`
 	HybridMemory       string `json:"hybrid_memory"`
@@ -164,6 +167,30 @@ func (s *Service) K8sPrecheck(ctx context.Context, req *K8sPrecheckRequest) (*K8
 			}
 		}
 
+		metricsAllowed := false
+		nodesAllowed := false
+		nodesProxyAllowed := false
+		for _, item := range rbacItems {
+			switch {
+			case item.Group == "metrics.k8s.io" && item.Resource == "pods" && item.Verb == "list":
+				metricsAllowed = item.Allowed
+			case item.Group == "" && item.Resource == "nodes" && item.Verb == "list":
+				nodesAllowed = item.Allowed
+			case item.Group == "" && item.Resource == "nodes/proxy" && item.Verb == "get":
+				nodesProxyAllowed = item.Allowed
+			}
+		}
+		if metricsAllowed {
+			add("metrics_api", "info", true, locale.Pick(ctx, "可读取 metrics.k8s.io/pods，容器 CPU/内存监控可用", "metrics.k8s.io/pods is readable; container CPU and memory monitoring is available"))
+		} else {
+			add("metrics_api", "warning", true, locale.Pick(ctx, "缺少 metrics.k8s.io/pods 读取权限，容器 CPU/内存监控将不可用；不影响基础集群创建", "metrics.k8s.io/pods read permission is missing, so container CPU and memory monitoring will be unavailable; basic cluster creation is not blocked"))
+		}
+		if nodesAllowed && nodesProxyAllowed {
+			add("node_metrics", "info", true, locale.Pick(ctx, "可读取 nodes 与 nodes/proxy，PVC 与节点压力监控可用", "nodes and nodes/proxy are readable; PVC and node pressure monitoring is available"))
+		} else {
+			add("node_metrics", "warning", true, locale.Pick(ctx, "缺少 nodes 或 nodes/proxy 读取权限，PVC 与节点压力监控将降级；不影响基础集群创建", "nodes or nodes/proxy read permission is missing, so PVC and node pressure monitoring will be degraded; basic cluster creation is not blocked"))
+		}
+
 		accessMode := strings.TrimSpace(req.AccessMode)
 		if accessMode == "" {
 			accessMode = string(k8s.AccessModeInCluster)
@@ -204,14 +231,49 @@ func (s *Service) K8sPrecheck(ctx context.Context, req *K8sPrecheckRequest) (*K8
 	missing := []string{}
 	unverifiedObjects := []string{}
 	manualSecrets := []string{}
+	pvcProblems := []string{}
 	if pvc := strings.TrimSpace(req.CheckpointPVC); pvc != "" {
-		if _, err := clientset.CoreV1().PersistentVolumeClaims(namespace).Get(ctx, pvc, metav1.GetOptions{}); err != nil {
+		if claim, err := clientset.CoreV1().PersistentVolumeClaims(namespace).Get(ctx, pvc, metav1.GetOptions{}); err != nil {
 			if apierrors.IsForbidden(err) {
 				unverifiedObjects = append(unverifiedObjects, "PersistentVolumeClaim/"+pvc)
 			} else {
 				missing = append(missing, "PersistentVolumeClaim/"+pvc)
 			}
+		} else if claim != nil {
+			if claim.Status.Phase != corev1.ClaimBound {
+				pvcProblems = append(pvcProblems, fmt.Sprintf(locale.Pick(ctx, "PVC %q 当前状态为 %q，必须为 Bound", "PVC %q is %q and must be Bound"), pvc, claim.Status.Phase))
+			}
+			sharedReplicas := req.MasterReplicas
+			if req.DeploymentMode == "hybrid" {
+				sharedReplicas = req.HybridReplicas
+				if sharedReplicas <= 0 {
+					sharedReplicas = 2
+				}
+			} else if sharedReplicas <= 0 {
+				sharedReplicas = 1
+			}
+			if sharedReplicas > 1 {
+				rwx := false
+				accessModes := claim.Spec.AccessModes
+				if len(claim.Status.AccessModes) > 0 {
+					accessModes = claim.Status.AccessModes
+				}
+				for _, mode := range accessModes {
+					if mode == corev1.ReadWriteMany {
+						rwx = true
+						break
+					}
+				}
+				if !rwx {
+					pvcProblems = append(pvcProblems, fmt.Sprintf(locale.Pick(ctx, "PVC %q 将被 %d 个 Master/Hybrid 副本共享，但 AccessModes 不包含 ReadWriteMany，可能造成 Multi-Attach 卡死", "PVC %q is shared by %d master/hybrid replicas but AccessModes does not include ReadWriteMany, which can deadlock pods with Multi-Attach errors"), pvc, sharedReplicas))
+				}
+			}
 		}
+	}
+	if len(pvcProblems) > 0 {
+		add("checkpoint_pvc", "error", false, strings.Join(pvcProblems, "；"))
+	} else if strings.TrimSpace(req.CheckpointPVC) != "" && len(missing) == 0 && len(unverifiedObjects) == 0 {
+		add("checkpoint_pvc", "info", true, locale.Pick(ctx, "Checkpoint PVC 已绑定且访问模式满足副本共享要求", "checkpoint PVC is Bound and its access modes satisfy replica sharing"))
 	}
 	for _, secret := range strings.Split(req.ImagePullSecrets, ",") {
 		secret = strings.TrimSpace(secret)

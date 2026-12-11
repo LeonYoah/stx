@@ -762,3 +762,38 @@ func TestK8sManagerRuntimeAccessor_FakeClientsetAnd403Events(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, events)
 }
+
+func TestListK8sWarningEventsDoesNotPrefixMatchForeignWorkloads(t *testing.T) {
+	now := time.Now().UTC()
+	fakeCS := k8sfake.NewSimpleClientset(
+		&corev1.Event{
+			ObjectMeta:     metav1.ObjectMeta{Name: "ev-foreign", Namespace: "prod-ns"},
+			Type:           corev1.EventTypeWarning,
+			Reason:         "BackOff",
+			Message:        "foreign workload",
+			InvolvedObject: corev1.ObjectReference{Kind: "Pod", Name: "prod-cdc-worker-0"},
+			LastTimestamp:  metav1.NewTime(now),
+		},
+		&corev1.Event{
+			ObjectMeta:     metav1.ObjectMeta{Name: "ev-owned", Namespace: "prod-ns"},
+			Type:           corev1.EventTypeWarning,
+			Reason:         "FailedScheduling",
+			Message:        "owned workload",
+			InvolvedObject: corev1.ObjectReference{Kind: "Pod", Name: "prod-worker-0"},
+			LastTimestamp:  metav1.NewTime(now),
+		},
+	)
+	mgr := k8s.NewClientManagerWithFactory(
+		func(_ context.Context, _ uint) (*k8s.Credentials, error) {
+			return &k8s.Credentials{AuthMode: k8s.AuthModeToken, APIURL: "https://127.0.0.1:6443", Token: "test-token"}, nil
+		},
+		func(_ *rest.Config) (kubernetes.Interface, error) { return fakeCS, nil },
+	)
+	sessCluster := newK8sSessionClusterFixture(14, 15, "prod", "prod", "prod-ns")
+	accessor := newK8sManagerRuntimeAccessor(mgr, &fakeMultiClusterReader{clusters: []*cluster.Cluster{sessCluster}})
+
+	events, err := accessor.ListK8sWarningEvents(t.Context(), sessCluster, nil)
+	require.NoError(t, err)
+	require.Len(t, events, 1)
+	assert.Equal(t, "prod-worker-0", events[0].InvolvedName)
+}

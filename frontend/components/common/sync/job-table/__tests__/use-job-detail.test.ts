@@ -260,4 +260,48 @@ describe('useJobDetail', () => {
     await Promise.resolve();
     expect(getJob).not.toHaveBeenCalled();
   });
+
+  it('keeps polling while K8s application job is deploying until running', async () => {
+    vi.useFakeTimers();
+    getJob
+      .mockResolvedValueOnce(
+        full({
+          updated_at: T1,
+          status: 'pending',
+          result_preview: {job_status: 'deploying'},
+        }),
+      )
+      .mockResolvedValueOnce(
+        full({
+          updated_at: T2,
+          status: 'running',
+          result_preview: {job_status: 'RUNNING'},
+        }),
+      );
+    const {result} = renderHook(
+      ({job}) => useJobDetail({enabled: true, activePollMs: 3000, job}),
+      {
+        initialProps: {
+          job: summary({
+            updated_at: T1,
+            status: 'pending',
+            result_preview: {job_status: 'deploying'},
+          }),
+        },
+      },
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(getJob).toHaveBeenCalledTimes(1);
+    expect(result.current?.status).toBe('pending');
+
+    await act(async () => {
+      vi.advanceTimersByTime(3000);
+      await Promise.resolve();
+    });
+    expect(getJob).toHaveBeenCalledTimes(2);
+    expect(result.current?.status).toBe('running');
+  });
 });

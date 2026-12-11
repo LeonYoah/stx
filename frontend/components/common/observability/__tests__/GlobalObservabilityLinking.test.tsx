@@ -1005,4 +1005,81 @@ describe('Global observability linking flows', () => {
     expect(await screen.findByTestId('host-card-link-5')).toBeInTheDocument();
     expect(screen.queryByTestId('host-card-link-19')).not.toBeInTheDocument();
   });
+
+  it('HostEmbeddedMonitoring shows agent-not-installed message for bare-metal hosts without an agent', async () => {
+    mocks.getClustersSafe.mockResolvedValue({
+      success: true,
+      data: {clusters: []},
+    });
+    mocks.getClusters.mockResolvedValue({
+      source: 'prometheus',
+      range: '1h',
+      start_ms: 1700000000000,
+      end_ms: 1700003600000,
+      step_seconds: 60,
+      cell_seconds: 300,
+      clusters: [],
+      nodes: [],
+      signals: null,
+      series: [],
+    });
+    mocks.getAlertInstances.mockResolvedValue({
+      generated_at: '2026-12-10T10:00:00Z',
+      page: 1,
+      page_size: 50,
+      total: 0,
+      stats: {
+        firing: 0,
+        resolved: 0,
+        closed: 0,
+        critical: 0,
+        warning: 0,
+        acknowledged: 0,
+        silenced: 0,
+      },
+      alerts: [],
+    });
+    mocks.getHosts.mockResolvedValueOnce({
+      source: 'prometheus',
+      range: '1h',
+      step_seconds: 60,
+      start_ms: 1700000000000,
+      end_ms: 1700003600000,
+      hosts: [
+        {
+          id: 11,
+          name: 'baremetal-no-agent',
+          ip: '192.0.2.22',
+          host_type: 'bare_metal',
+          agent_status: 'not_installed',
+          cpu_cores: 0,
+          total_memory_bytes: 0,
+          metrics_supported: false,
+          panels: [],
+        },
+      ],
+    });
+
+    const host: HostInfo = {
+      id: 11,
+      name: 'baremetal-no-agent',
+      host_type: HostType.BARE_METAL,
+      description: '',
+      ip_address: '192.0.2.22',
+      status: HostStatus.OFFLINE,
+      agent_status: AgentStatus.NOT_INSTALLED,
+      cpu_usage: 0,
+      memory_usage: 0,
+      disk_usage: 0,
+      is_online: false,
+      last_check: null,
+      created_at: '2026-12-01T00:00:00Z',
+      updated_at: '2026-12-01T00:00:00Z',
+    };
+
+    wrap(<HostEmbeddedMonitoring host={host} />);
+
+    const emptyCard = await screen.findByTestId('obs-empty-agent_not_installed');
+    expect(emptyCard).toHaveTextContent('该主机未绑定 Agent，无主机指标');
+  });
 });

@@ -54,7 +54,7 @@ import {
   type HomeHostDashboard,
   type HomeHostEntry,
 } from '@/lib/services/dashboard';
-import type {HostInfo} from '@/lib/services/host/types';
+import {HostType, type HostInfo} from '@/lib/services/host/types';
 import {formatDateTimeMinuteTz} from '@/lib/timezone';
 
 const POLL_MS = 30_000;
@@ -301,7 +301,14 @@ export function HostEmbeddedMonitoring({host}: {host: HostInfo}) {
           heightClass='h-[150px]'
         />
       ) : matchedEntry && !matchedEntry.metrics_supported ? (
-        <ObservabilityEmptyCard kind='unsupported' heightClass='h-[120px]' />
+        <ObservabilityEmptyCard
+          kind={
+            host.host_type === HostType.BARE_METAL
+              ? 'agent_not_installed'
+              : 'unsupported'
+          }
+          heightClass='h-[120px]'
+        />
       ) : charts.cpu.data.length === 0 &&
         charts.memory.data.length === 0 &&
         charts.disk.data.length === 0 &&

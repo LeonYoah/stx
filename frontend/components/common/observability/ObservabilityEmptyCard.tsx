@@ -29,7 +29,8 @@ export type ObservabilityEmptyKind =
   | 'waiting_samples'
   | 'error'
   | 'no_runs'
-  | 'unsupported';
+  | 'unsupported'
+  | 'agent_not_installed';
 
 export function ObservabilityEmptyCard({
   kind,
@@ -60,9 +61,11 @@ export function ObservabilityEmptyCard({
         ? t('queryFailedTitle')
         : kind === 'no_runs'
           ? t('noRunsTitle')
-          : kind === 'unsupported'
-            ? t('hostMetricsUnsupported')
-            : t('waitingSamplesTitle');
+          : kind === 'agent_not_installed'
+            ? t('agentNotInstalled')
+            : kind === 'unsupported'
+              ? t('hostMetricsUnsupported')
+              : t('waitingSamplesTitle');
 
   const description =
     kind === 'tsdb_unavailable'
@@ -71,7 +74,7 @@ export function ObservabilityEmptyCard({
         ? errorDetail || undefined
         : kind === 'no_runs'
           ? t('noRunsDesc')
-          : kind === 'unsupported'
+          : kind === 'unsupported' || kind === 'agent_not_installed'
             ? undefined
             : t('waitingSamplesDesc');
 

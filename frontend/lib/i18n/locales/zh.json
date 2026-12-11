@@ -8236,7 +8236,8 @@
       "retry": "重试",
       "noRunsTitle": "近 24h 暂无运行记录",
       "noRunsDesc": "提交该模板的作业后将在此展示运行统计与峰值内存趋势。",
-      "hostMetricsUnsupported": "当前主机类型暂不支持系统资源时序采集"
+      "hostMetricsUnsupported": "当前主机类型暂不支持系统资源时序采集",
+      "agentNotInstalled": "该主机未绑定 Agent，无主机指标"
     }
   }
 }

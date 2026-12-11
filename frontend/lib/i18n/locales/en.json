@@ -8236,7 +8236,8 @@
       "retry": "Retry",
       "noRunsTitle": "No runs in the last 24h",
       "noRunsDesc": "Run statistics and peak memory trends appear after submitting jobs on this template.",
-      "hostMetricsUnsupported": "System metric series are not available for this host type"
+      "hostMetricsUnsupported": "System metric series are not available for this host type",
+      "agentNotInstalled": "No agent bound to this host — host metrics unavailable"
     }
   }
 }

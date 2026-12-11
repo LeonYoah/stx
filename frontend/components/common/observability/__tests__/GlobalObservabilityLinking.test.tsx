@@ -854,6 +854,99 @@ describe('Global observability linking flows', () => {
     });
   });
 
+  it('ClusterTab matches K8s Session service label when query.node is a pod name', async () => {
+    mocks.getClusters.mockResolvedValueOnce({
+      source: 'prometheus',
+      range: '1h',
+      start_ms: 1700000000000,
+      end_ms: 1700003600000,
+      step_seconds: 60,
+      cell_seconds: 300,
+      clusters: [
+        {
+          id: 53,
+          name: 'k8s-session-prod',
+          deployment_mode: 'hybrid',
+          infra_type: 'kubernetes_session',
+          status: 'running',
+          health: 'healthy',
+          online_nodes: 1,
+          total_nodes: 1,
+          running_jobs: 0,
+          active_alerts: 0,
+        },
+      ],
+      nodes: [
+        {
+          cluster_id: 53,
+          cluster_name: 'k8s-session-prod',
+          node_id: 2140064171,
+          instance: 'seatunnelsession-master-hybrid-0',
+          role: 'master/worker',
+          status: 'running',
+          agent_online: true,
+          heap_percent: 18,
+          cpu_cores: 0.03,
+        },
+      ],
+      signals: null,
+      series: [
+        {
+          key: 'heap',
+          label: 'seatunnelsession',
+          cluster_id: 53,
+          points: [[1700000000000, 18]],
+        },
+        {
+          key: 'heap',
+          label: 'other-cluster-pod',
+          cluster_id: 53,
+          points: [[1700000000000, 42]],
+        },
+      ],
+    });
+    mocks.getClustersDetail.mockResolvedValue({
+      source: 'prometheus',
+      range: '1h',
+      start_ms: 1700000000000,
+      end_ms: 1700003600000,
+      step_seconds: 60,
+      group: 'jvm',
+      panels: [],
+      events: [],
+    });
+
+    wrap(
+      <ClusterTab
+        query={{
+          tab: 'cluster',
+          range: '1h',
+          clusterId: 53,
+          node: 'seatunnelsession-master-hybrid-0',
+          status: '',
+          mode: '',
+          source: '',
+          q: '',
+          sort: '',
+          order: '',
+          page: 1,
+          listRange: '24h',
+          start: undefined,
+          end: undefined,
+        }}
+        update={() => undefined}
+      />,
+    );
+
+    const heapFigure = await screen.findByRole('figure', {
+      name: 'JVM 堆内存使用率',
+    });
+    await waitFor(() => {
+      expect(heapFigure).toHaveTextContent('seatunnelsession');
+      expect(heapFigure).not.toHaveTextContent('other-cluster-pod');
+    });
+  });
+
   it('HostsTab filters numeric query.host strictly by host id', async () => {
     mocks.getHosts.mockResolvedValueOnce({
       source: 'prometheus',

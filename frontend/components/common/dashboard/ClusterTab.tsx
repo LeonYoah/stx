@@ -115,9 +115,13 @@ function filterByNodeQuery<T>(
   if (exact.length > 0) {
     return exact;
   }
-  return items.filter((item) =>
-    getLabel(item).trim().toLowerCase().includes(lower),
-  );
+  return items.filter((item) => {
+    const candidate = getLabel(item).trim().toLowerCase();
+    return (
+      Boolean(candidate) &&
+      (candidate.includes(lower) || lower.includes(candidate))
+    );
+  });
 }
 
 export function ClusterTab({

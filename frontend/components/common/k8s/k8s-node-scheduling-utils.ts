@@ -278,3 +278,42 @@ export function matchSchedulingNodes(
     untoleratedTaints,
   };
 }
+
+export function nodeSelectorMapToPairs(
+  map?: Record<string, string> | null,
+): string[] {
+  if (!map) {
+    return [];
+  }
+  return Object.entries(map)
+    .filter(([key]) => key.trim().length > 0)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([key, value]) => `${key.trim()}=${(value ?? '').trim()}`);
+}
+
+export function areNodeSelectorMapsEqual(
+  a?: Record<string, string> | null,
+  b?: Record<string, string> | null,
+): boolean {
+  const keysA = Object.keys(a ?? {}).filter((k) => k.trim().length > 0);
+  const keysB = Object.keys(b ?? {}).filter((k) => k.trim().length > 0);
+  if (keysA.length !== keysB.length) {
+    return false;
+  }
+  return keysA.every((k) => (a?.[k] ?? '').trim() === (b?.[k] ?? '').trim());
+}
+
+export function areTolerationListsEqual(
+  a?: readonly K8sTolerationSpec[] | null,
+  b?: readonly K8sTolerationSpec[] | null,
+): boolean {
+  const normA = normalizeTolerationSpecs(a ?? []);
+  const normB = normalizeTolerationSpecs(b ?? []);
+  if (normA.length !== normB.length) {
+    return false;
+  }
+  const sig = (item: K8sTolerationSpec) =>
+    `${item.key}\u0000${item.operator ?? ''}\u0000${item.value ?? ''}\u0000${item.effect ?? ''}`;
+  const setA = new Set(normA.map(sig));
+  return normB.every((item) => setA.has(sig(item)));
+}

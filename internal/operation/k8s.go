@@ -160,6 +160,22 @@ func k8sOperationSpecs() []OperationSpec {
 				{Name: "target_version", Flag: "target-version", Location: InputBody, Required: false, Description: "Optional target SeaTunnel version"},
 			},
 		),
+		k8sClusterReadOperation(
+			"cluster.k8s-workload-spec", []string{"cluster", "k8s-workload-spec"}, "Read live kubernetes session workload sizing, scheduling, and ServiceAccount spec",
+			"GET", "/api/v1/clusters/:id/k8s/workload-spec",
+			[]InputSpec{{Name: "id", Location: InputPath, Required: true, Description: "Cluster ID"}},
+			"stx cluster k8s-workload-spec 1",
+		),
+		clusterBodyOperation(
+			"cluster.k8s-workload-spec-update", []string{"cluster", "k8s-workload-spec-update"}, "Partially update live kubernetes session workload sizing, scheduling, and ServiceAccount",
+			"PUT", "/api/v1/clusters/:id/k8s/workload-spec", RiskR1,
+			"修改工作负载规格、节点调度或 ServiceAccount 会触发 Pod 滚动重建，托管 STX Java Proxy 会同步继承主节点调度配置。",
+			[]InputSpec{
+				{Name: "id", Location: InputPath, Required: true, Description: "Cluster ID"},
+				{Name: "request", Location: InputBody, Required: true, Description: "Partial workload spec update payload"},
+			},
+			"stx cluster k8s-workload-spec-update 1 --request-file workload-spec.json --confirm",
+		),
 		clusterGeneratedOperation(
 			"cluster.k8s-java-proxy-retry", []string{"cluster", "k8s-java-proxy-retry"}, "Retry STX Java Proxy provisioning",
 			"POST", "/api/v1/clusters/:id/k8s/java-proxy/retry", RiskR1,

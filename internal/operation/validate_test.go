@@ -98,7 +98,7 @@ func TestValidateRejectsRepeatedNonQueryInput(t *testing.T) {
 }
 
 func TestRegistryContainsGeneratedCLIReadBatches(t *testing.T) {
-	require.Len(t, Registry(), 342)
+	require.Len(t, Registry(), 344)
 
 	expected := map[string]struct{}{
 		"auth.user-info.get": {}, "auth.profile.update": {}, "admin.user.list": {}, "admin.user.get": {}, "admin.token.list": {}, "admin.retention.get": {}, "admin.retention.set": {},
@@ -157,6 +157,7 @@ func TestRegistryContainsGeneratedCLIReadBatches(t *testing.T) {
 		"host.k8s-local": {}, "host.k8s-local-register": {},
 		"cluster.k8s-scale": {}, "cluster.k8s-rollout-restart": {}, "cluster.k8s-upgrade-image": {},
 		"cluster.k8s-java-proxy-retry": {}, "cluster.k8s-pods": {}, "cluster.k8s-pod-logs": {}, "cluster.k8s-configmap": {},
+		"cluster.k8s-workload-spec": {},
 		"cluster.k8s-config-defaults": {}, "cluster.k8s-applications": {},
 	}
 	actual := make(map[string]struct{})
@@ -518,7 +519,9 @@ func TestK8sOperationsRegistered(t *testing.T) {
 		"cluster.kubernetes-create":       {"POST", "/api/v1/clusters/kubernetes", RiskR1},
 		"cluster.k8s-scale":               {"POST", "/api/v1/clusters/:id/k8s/scale", RiskR1},
 		"cluster.k8s-rollout-restart":     {"POST", "/api/v1/clusters/:id/k8s/rollout-restart", RiskR1},
-		"cluster.k8s-upgrade-image":       {"POST", "/api/v1/clusters/:id/k8s/upgrade-image", RiskR1},
+		"cluster.k8s-upgrade-image":        {"POST", "/api/v1/clusters/:id/k8s/upgrade-image", RiskR1},
+		"cluster.k8s-workload-spec":        {"GET", "/api/v1/clusters/:id/k8s/workload-spec", RiskR0},
+		"cluster.k8s-workload-spec-update": {"PUT", "/api/v1/clusters/:id/k8s/workload-spec", RiskR1},
 		"cluster.k8s-pods":                {"GET", "/api/v1/clusters/:id/k8s/pods", RiskR0},
 		"cluster.k8s-pod-logs":            {"GET", "/api/v1/clusters/:id/k8s/pods/:pod/logs", RiskR0},
 		"cluster.k8s-pod-logs-download":   {"GET", "/api/v1/clusters/:id/k8s/pods/:pod/logs/download", RiskR0},

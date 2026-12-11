@@ -42,6 +42,7 @@ const getHostsSafe = vi.hoisted(() => vi.fn());
 const getLocalClusterSafe = vi.hoisted(() => vi.fn());
 const listK8sNamespaces = vi.hoisted(() => vi.fn());
 const listK8sNamespaceObjects = vi.hoisted(() => vi.fn());
+const getK8sNodeSchedulingSafe = vi.hoisted(() => vi.fn());
 const createK8sApplicationTemplate = vi.hoisted(() => vi.fn());
 const updateK8sApplicationTemplate = vi.hoisted(() => vi.fn());
 const k8sApplicationPrecheck = vi.hoisted(() => vi.fn());
@@ -62,6 +63,7 @@ vi.mock('@/lib/services', () => ({
       getLocalClusterSafe,
       listK8sNamespaces,
       listK8sNamespaceObjects,
+      getK8sNodeSchedulingSafe,
     },
     cluster: {
       createK8sApplicationTemplate,
@@ -137,6 +139,22 @@ describe('Kubernetes Application UI flows', () => {
     });
     getLocalClusterSafe.mockResolvedValue(null);
     listK8sNamespaces.mockResolvedValue(['seatunnel', 'analytics']);
+    getK8sNodeSchedulingSafe.mockResolvedValue({
+      success: true,
+      data: {
+        available: true,
+        node_count: 2,
+        labels: [
+          {key: 'role', value: 'master', pair: 'role=master', node_count: 1},
+          {key: 'role', value: 'worker', pair: 'role=worker', node_count: 1},
+        ],
+        taints: [],
+        nodes: [
+          {name: 'node-m', ready: true, labels: {role: 'master'}, taints: []},
+          {name: 'node-w', ready: true, labels: {role: 'worker'}, taints: []},
+        ],
+      },
+    });
     listContainerRegistries.mockResolvedValue([
       {id: 1, host: 'docker.io', is_system: true, has_auth: false},
       {id: 2, host: 'harbor.corp.com', has_auth: true},
@@ -679,18 +697,19 @@ describe('Kubernetes Application UI flows', () => {
     expect(
       screen.getByTestId('k8s-app-extra-pull-secrets-chip-reg-b'),
     ).toBeInTheDocument();
-    fireEvent.click(screen.getByTestId('k8s-app-split-node-selector-toggle'));
-    fireEvent.change(screen.getByTestId('k8s-app-master-node-selector'), {
-      target: {value: 'role=master'},
-    });
-    fireEvent.change(screen.getByTestId('k8s-app-worker-node-selector'), {
-      target: {value: 'role=worker'},
-    });
-    fireEvent.click(screen.getByTestId('k8s-app-master-tolerations-add'));
-    fireEvent.change(screen.getByTestId('k8s-app-master-tolerations-key-0'), {
+    fireEvent.click(screen.getByTestId('k8s-split-node-scheduling-toggle'));
+    const masterSelInput = screen.getByTestId('k8s-master-node-selector');
+    fireEvent.change(masterSelInput, {target: {value: 'role=master'}});
+    fireEvent.keyDown(masterSelInput, {key: 'Enter'});
+    const workerSelInput = screen.getByTestId('k8s-worker-node-selector');
+    fireEvent.change(workerSelInput, {target: {value: 'role=worker'}});
+    fireEvent.keyDown(workerSelInput, {key: 'Enter'});
+    fireEvent.click(screen.getByTestId('k8s-tolerations-toggle'));
+    fireEvent.click(screen.getByTestId('k8s-master-tolerations-add'));
+    fireEvent.change(screen.getByTestId('k8s-master-tolerations-key-0'), {
       target: {value: 'dedicated'},
     });
-    fireEvent.change(screen.getByTestId('k8s-app-master-tolerations-value-0'), {
+    fireEvent.change(screen.getByTestId('k8s-master-tolerations-value-0'), {
       target: {value: 'seatunnel'},
     });
     fireEvent.change(screen.getByTestId('k8s-app-master-labels'), {

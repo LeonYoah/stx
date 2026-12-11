@@ -371,7 +371,7 @@ func TestRegistryContainsDiscoveryOperationAndLegacyExceptions(t *testing.T) {
 	for _, exception := range RouteExceptions() {
 		exceptions[exception.Method+" "+exception.Route] = exception
 	}
-	require.Len(t, RouteExceptions(), 33)
+	require.Len(t, RouteExceptions(), 36)
 	require.Contains(t, exceptions, "GET /api/v1/version")
 	require.Contains(t, exceptions, "POST /api/v1/sync/engine-events/:cluster_id")
 	require.Contains(t, exceptions, "POST /api/v1/auth/login")
@@ -403,6 +403,9 @@ func TestRegistryContainsDiscoveryOperationAndLegacyExceptions(t *testing.T) {
 		"GET /api/v1/agent/assets/stx-java-proxy-v2.jar",
 		"GET /api/v1/agent/assets/stx-java-proxy-v3.jar",
 		"GET /api/v1/agent/assets/stx-java-proxy.sh",
+		"GET /api/v1/agent/assets/stx-preview-sink.jar",
+		"GET /api/v1/agent/assets/stx-preview-sink-v2.jar",
+		"GET /api/v1/agent/assets/stx-preview-sink-v3.jar",
 	} {
 		require.Contains(t, exceptions, route)
 	}
